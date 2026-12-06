@@ -134,7 +134,7 @@ KEPT_CATEGORIES = ["All", "Cosmetics", "Name Styles", "Maps", "Titles", "Trails"
 MUSIC_WORD = re.compile(r"(?i)music|album|soundtrack|track")
 
 
-def shop_problems(native):
+def shop_problems(native, rules=None):
     problems = []
     code = code_of(native)
     names = re.search(r"SHOP_TAB_NAMES\s*=>\s*new\[\]\s*\{(.*?)\};", code, re.S)
@@ -152,12 +152,23 @@ def shop_problems(native):
             problems.append("a Shop category names music: %r" % t[:60])
     if re.search(r"\bshopMusic\w*", mask_code(native)):
         problems.append("a Shop music section is still built")
+    # SHOP-REDESIGN-1: the drop moved from RefreshShop's buckets into
+    # ShopRules.SectionOfKind (the plan's section of a kind; -1 drops it), and
+    # RefreshShop reads that plan.
+    if rules is None:
+        rules = _read(os.path.join(PLUGIN, "ShopRules.cs"))
+    try:
+        kinds = code_of(rules, "internal static int SectionOfKind(string kind)")
+    except AssertionError as ex:
+        return problems + ["SectionOfKind: %s" % ex]
+    if len(re.findall(r'case "music_album": return -1;', kinds)) != 1:
+        problems.append("the shop's plan no longer drops a listed music row")
     try:
         refresh = code_of(native, "private static void RefreshShop()")
     except AssertionError as ex:
         return problems + ["RefreshShop: %s" % ex]
-    if len(re.findall(r'if \(it\.kind == "music_album"\)\s*\{\s*\}', refresh)) != 1:
-        problems.append("RefreshShop no longer drops a listed music row")
+    if refresh.count("ShopRules.Build(") != 1:
+        problems.append("RefreshShop no longer paints the shop's plan")
     return problems
 
 
@@ -167,15 +178,16 @@ def test_the_shop_lists_no_music_category():
 
 def test_a_planted_music_category_fails_the_check():
     native = _read(os.path.join(PLUGIN, "NativeUI.cs"))
+    rules = _read(os.path.join(PLUGIN, "ShopRules.cs"))
     plants = {
-        "name": native.replace('I18n.Tr("Dances") };', 'I18n.Tr("Dances"), I18n.Tr("Music") };', 1),
-        "desc": native.replace('            "Utility unlocks', '            "Full music albums for you.",\n            "Utility unlocks', 1),
-        "bucket": native.replace('else if (it.kind == "music_album") { }', 'else if (it.kind == "music_album") { others.Add(it); }', 1),
-        "section": native.replace("private static GameObject shopCursorHeader,", "private static GameObject shopMusicHeader, shopCursorHeader,", 1),
+        "name": (native.replace('I18n.Tr("Dances") };', 'I18n.Tr("Dances"), I18n.Tr("Music") };', 1), rules),
+        "desc": (native.replace('            "Utility unlocks', '            "Full music albums for you.",\n            "Utility unlocks', 1), rules),
+        "bucket": (native, rules.replace('case "music_album": return -1;', 'case "music_album": return (int)Sec.Others;', 1)),
+        "section": (native.replace("private static GameObject shopCursorHeader,", "private static GameObject shopMusicHeader, shopCursorHeader,", 1), rules),
     }
-    for label, text in plants.items():
-        assert text != native, ("the plant did not land", label)
-        assert shop_problems(text), "a planted music %s passed the check" % label
+    for label, (text, kinds) in plants.items():
+        assert (text, kinds) != (native, rules), ("the plant did not land", label)
+        assert shop_problems(text, kinds), "a planted music %s passed the check" % label
 
 
 # -- 3. the package template -------------------------------------------------------

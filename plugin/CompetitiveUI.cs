@@ -563,6 +563,7 @@ namespace CompetitiveRounds
                 DrawCompareSearch();
                 DrawLeaderboardSearch();
                 DrawCardStatsSearch();   // Aug 31 — Card Stats card search
+                DrawShopSearch();     // SHOP-REDESIGN-1 — the shop's search
                 DrawHistorySearch();  // Bug 263 — My Stats opponent search
                 DrawInfoSearch();     // Aug 23 r2 — Info library article search
                 DrawAdminSearch();    // ADMIN-UI-1: the admin pages' search field
@@ -2357,6 +2358,40 @@ namespace CompetitiveRounds
                     NativeUI.CardStatsSearch = next;
                     NativeUI.MarkDirty();
                 }
+            }
+            catch { /* search is best-effort cosmetic */ }
+        }
+
+        // SHOP-REDESIGN-1 (T2): the shop's search, the IMGUI-over-anchor clone
+        // again, gated to tab 4 like its siblings (the report screen, the popups
+        // over the page), own focus flag feeding the T-chat mutex. A key only
+        // writes NativeUI.ShopSearch, whose settle clock makes the one plan.
+        private static bool shopSearchFocused = false;
+        public static bool IsShopSearchFocused => shopSearchFocused;
+        private const string SHOP_SEARCH_CTRL = "ShopSearchField";
+        private static void DrawShopSearch()
+        {
+            shopSearchFocused = false;
+            try
+            {
+                if (!SessionReportRules.PageElementMayDraw(NativeUI.IsOpen, NativeUI.CurrentTab == 4, SessionReportView.Active) || PageImguiHidden) return;
+                Rect r = NativeUI.GetShopSearchScreenRect();
+                if (r.width < 1f || r.height < 1f) return;
+                if (compareSearchStyle == null)
+                    compareSearchStyle = new GUIStyle(GUI.skin.textField) { fontSize = 13, alignment = TextAnchor.MiddleLeft };
+                if (compareSearchHintStyle == null)
+                    compareSearchHintStyle = new GUIStyle(GUI.skin.label) { fontSize = 12, alignment = TextAnchor.MiddleLeft, richText = true };
+                float h = Mathf.Max(r.height, 22f);
+                var fieldRect = new Rect(r.x, r.y, Mathf.Max(r.width, 200f), h);
+                string cur = NativeUI.ShopSearch ?? "";
+                GUI.SetNextControlName(SHOP_SEARCH_CTRL);
+                string next = GUI.TextField(fieldRect, cur, compareSearchStyle);
+                shopSearchFocused = GUI.GetNameOfFocusedControl() == SHOP_SEARCH_CTRL;
+                if (string.IsNullOrEmpty(next))
+                    GUI.Label(new Rect(fieldRect.x + 6f, fieldRect.y, fieldRect.width - 8f, h),
+                              I18n.Tr("<color=#7788AA><i>search the shop...</i></color>"), compareSearchHintStyle);
+                if (next != cur)
+                    NativeUI.ShopSearch = next;
             }
             catch { /* search is best-effort cosmetic */ }
         }
@@ -8097,6 +8132,8 @@ namespace CompetitiveRounds
                 || adminSearchFocused
                 // BINDER-UI-1: the binder's search fields, same contract.
                 || binderSearchFocused || binderPlayerSearchFocused
+                // SHOP-REDESIGN-1: the shop's search field, same contract.
+                || shopSearchFocused
                 // Sept 6: the mail composer's subject/body fields, same contract (design B-4).
                 || MailUI.AnyFieldFocused) { quickChatOpen = false; DwClose(); CloseChatInput(discardDraft: false); return; }
 
@@ -8610,6 +8647,8 @@ namespace CompetitiveRounds
                 || histSearchFocused || infoSearchFocused || adminSearchFocused
                 || pickerSearchFocused || cardStatsSearchFocused
                 || binderSearchFocused || binderPlayerSearchFocused
+                // SHOP-REDESIGN-1: the shop's search field, same contract.
+                || shopSearchFocused
                 || MailUI.AnyFieldFocused) { DwClose(); return; }
             if (IsVanillaChatTyping()) { DwClose(); return; }
 
@@ -8899,6 +8938,8 @@ namespace CompetitiveRounds
                 || pickerSearchFocused
                 || cardStatsSearchFocused
                 || binderSearchFocused || binderPlayerSearchFocused
+                // SHOP-REDESIGN-1: the shop's search field, same contract.
+                || shopSearchFocused
                 || MailUI.AnyFieldFocused) { QcClose(); return; }
             if (IsVanillaChatTyping()) { QcClose(); return; }
 

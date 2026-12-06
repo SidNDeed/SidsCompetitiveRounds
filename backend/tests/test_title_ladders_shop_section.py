@@ -120,74 +120,85 @@ def test_the_titles_tab_and_its_deep_link_left_every_file():
 # ── L2: every ladder once, in the Titles section ─────────────────────────
 
 REFRESH_SHOP = "private static void RefreshShop()"
+SHOP_BUILD = "internal static Plan Build(Input inp)"
 
 
 def _section_order_ok(body):
+    """SHOP-REDESIGN-1: RefreshShop plans the ladders, hands the folded rungs to
+    ShopRules' plan, and paints the sections in the plan's order; inside the
+    section loop the Titles header and the free titles' grid are placed before
+    the ladder entries, and the priced titles' grid (the next section) after."""
     try:
         plan = body.index("TitleLaddersUI.PlanShopSection()")
-        fold = body.index("titles.RemoveAll(")
-        header = body.index("shopTitlesHeader.SetActive(true)")
-        free = body.index("for (int i = 0; i < freeTitles.Count")
-        paint = body.index("TitleLaddersUI.PaintShopEntries(")
-        paid = body.index("for (int i = 0; i < paidTitles.Count")
+        handed = body.index("LadderFolded = ladderFolded")
+        build = body.index("ShopRules.Build(inp)")
+        header = body.index("if (header != null && plan.TitlesHeader) header.transform.SetSiblingIndex(sibling++);")
+        free = body.index("grid.transform.SetSiblingIndex(sibling++);")
+        paint = body.index("sibling = TitleLaddersUI.PaintShopEntries(plan.LaddersShown, sibling,")
     except ValueError:
         return False
-    return plan < fold < header < free < paint < paid
+    return plan < handed < build < header < free < paint
 
 
 def test_the_ladders_are_planned_before_the_header_and_painted_between_the_title_groups():
     """The fold must precede the header decision (a section holding only
     ladders still gets its header, and a folded rung is not also drawn as an
-    ordinary row). Five-tier build (board row 29): the titles that cost
+    ordinary card). Five-tier build (board row 29): the titles that cost
     nothing come first, then the ladder entries, then the priced single
-    titles -- each painted once."""
+    titles -- each painted once. Since SHOP-REDESIGN-1 the fold, the split and
+    the header rule are ShopRules.Build's (suite `shop` executes them)."""
     body = code_of(_plugin("NativeUI.cs"), REFRESH_SHOP)
     assert _section_order_ok(body), body[:2000]
     assert body.count("TitleLaddersUI.PlanShopSection()") == 1
     assert body.count("TitleLaddersUI.PaintShopEntries(") == 1
-    assert body.count("titles.RemoveAll(") == 1
-    assert "if ((titles.Count > 0 || ladderRows > 0) && shopTitlesHeader != null)" in body
-    # All and Titles are the two filters that show the Titles section.
-    assert "bool showLadders = shopCategoryFilter == 0 || shopCategoryFilter == 4;" in body
+    assert body.count("ShopRules.Build(") == 1
+    # the entries follow the FREE titles' grid only
+    flat = " ".join(body.split())
+    assert "if (id == ShopRules.Sec.TitlesFree) sibling = TitleLaddersUI.PaintShopEntries(" in flat
+    rules = _plugin("ShopRules.cs")
+    # the priced titles are the section right after the free ones
+    assert re.search(r"enum Sec \{[^}]*\bTitlesFree, TitlesPaid\b", rules)
+    build = " ".join(code_of(rules, SHOP_BUILD).split())
+    fold = build.index("lists[s].RemoveAll(t => t.Sku != null && inp.LadderFolded.Contains(t.Sku));")
+    header = build.index("plan.TitlesHeader = plan[Sec.TitlesFree].Shown || plan[Sec.TitlesPaid].Shown || (plan.LaddersShown && inp.LadderRows > 0);")
+    assert fold < header
+    # All and Titles are the two filters that show the Titles section's ladders
+    # (and a search hides them: its rungs are searched as cards).
+    assert "plan.LaddersShown = (cat == CatAll || cat == CatTitles) && q.Length == 0;" in build
 
 
 def test_the_section_order_gate_can_fail():
     body = code_of(_plugin("NativeUI.cs"), REFRESH_SHOP)
-    fold = re.search(r"titles\.RemoveAll\([^;]*;", body).group(0)
-    moved = body.replace(fold, "", 1)
-    anchor = "else if (shopTitlesHeader != null) shopTitlesHeader.SetActive(false);"
+    paint = re.search(r"\n                if \(id == ShopRules\.Sec\.TitlesFree\)\n                    sibling = TitleLaddersUI\.PaintShopEntries\([^;]*;", body).group(0)
+    moved = body.replace(paint, "", 1)
+    anchor = "\n                var grid = shopGrids[sec];"
     assert moved.count(anchor) == 1
-    moved = moved.replace(anchor, anchor + fold, 1)
-    assert not _section_order_ok(moved), "a fold AFTER the header decision passed"
-    # the free titles painted after the ladders must fail too
-    free = re.search(r"            for \(int i = 0; i < freeTitles\.Count.*?\n            \}\n", body, re.S).group(0)
-    late = body.replace(free, "", 1)
-    paid_at = late.index("            for (int i = 0; i < paidTitles.Count")
-    late = late[:paid_at] + free + late[paid_at:]
-    assert not _section_order_ok(late), "free titles AFTER the ladder entries passed"
+    moved = moved.replace(anchor, paint + anchor, 1)
+    assert not _section_order_ok(moved), "ladder entries painted BEFORE the free titles' grid passed"
+    # the plan made before the ladders are planned must fail too
+    late = body.replace("var ladderFolded = TitleLaddersUI.PlanShopSection();", "", 1)
+    late = late.replace("var plan = ShopRules.Build(inp);",
+                        "var plan = ShopRules.Build(inp); var ladderFolded = TitleLaddersUI.PlanShopSection();", 1)
+    assert not _section_order_ok(late), "a plan made before the ladder plan passed"
 
 
 def test_the_free_titles_split_on_price_and_put_owned_first_stably():
-    nat = _plugin("NativeUI.cs")
-    body = " ".join(code_of(nat, REFRESH_SHOP).split())
-    assert "var freeTitles = titles.FindAll(t => t != null && t.price <= 0);" in body
-    assert "var paidTitles = titles.FindAll(t => t != null && t.price > 0);" in body
-    assert "freeTitles = OrderOwnedFirst(freeTitles);" in body
-    # every title is in exactly one group: the two predicates partition
-    assert body.count("titles.FindAll(") == 2
-    helper = " ".join(code_of(nat, "private static List<ApiClient.ShopItemData> OrderOwnedFirst("
-                                   "List<ApiClient.ShopItemData> items)").split())
+    rules = _plugin("ShopRules.cs")
+    build = " ".join(code_of(rules, SHOP_BUILD).split())
     # a partition, not List.Sort (unstable): each part keeps its order
-    assert "var outp = items.FindAll(t => t.owned);" in helper
-    assert "outp.AddRange(items.FindAll(t => !t.owned));" in helper
-    assert ".Sort(" not in helper
+    assert "var own = sorted.FindAll(t => t.Owned); own.AddRange(sorted.FindAll(t => !t.Owned));" in build
+    selftest = io.open(os.path.join(REPO, "tools", "client-rules-harness", "ShopRulesSelfTest.cs"), encoding="utf-8").read()
+    for case in ("plan: free titles owned first", "plan: titles for gold cheapest first",
+                 "plan: ladder rungs leave the list while the ladders show",
+                 "plan: the Titles header stands for ladders alone"):
+        assert '"' + case + '"' in selftest, case
 
 
 def test_the_entries_are_built_into_the_shop_rows_container_once():
     build = code_of(_plugin("NativeUI.cs"), "private static GameObject BuildShopTab(Transform parent)")
     assert build.count("TitleLaddersUI.BuildShopEntries(shopRowsContainer.transform)") == 1
-    pool = build.index("shopRows.Add(CreateShopRow(")
-    assert build.index("TitleLaddersUI.BuildShopEntries(") > pool
+    grids = build.index("shopGrids[g] = CreateShopGrid(shopRowsContainer.transform,")
+    assert build.index("TitleLaddersUI.BuildShopEntries(") > grids
 
 
 def _flat(text):

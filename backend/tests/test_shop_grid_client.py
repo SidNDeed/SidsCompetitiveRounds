@@ -175,3 +175,181 @@ def test_the_settle_time_and_the_cap_are_the_stated_numbers():
     rules = RULES.read_text(encoding="utf-8")
     assert re.search(r"internal const float SearchSettleSeconds = 0\.25f;", rules)
     assert re.search(r"internal const int CardCap = 400;", rules)
+
+
+# ── step 3: the page reads the plan (readers, each with its mutant) ─────────
+
+from collections import Counter  # noqa: E402
+
+from _cs_structure import code_of  # noqa: E402
+
+NATIVE = PLUGIN / "NativeUI.cs"
+COMPUI = PLUGIN / "CompetitiveUI.cs"
+SHOP_MEMBERS = (
+    "private static GameObject BuildShopTab(Transform parent)",
+    "private static ShopRow CreateShopRow(Transform parent, int idx)",
+    "private static void RefreshShop()",
+    "private static void ApplyShopRow(ShopRow r, ApiClient.ShopItemData it, int balance, ApiClient.PlayerStatsData s)",
+    "private static List<ShopRules.Item> MapShopItems(List<ApiClient.ShopItemData> src)",
+    "private static HashSet<string> ShopNewestFaceSkus()",
+    "private static string ShopGeneration(ApiClient.PlayerStatsData s)",
+    "private static void ReleaseShopCard(ShopRow r)",
+    "private static void ShopPoolReset()",
+    "private static GameObject CreateShopGrid(Transform parent, string name)",
+    "private static void SizeShopGrid(GameObject grid, int count)",
+    "private static void TickShopSearch()",
+    "private static void OpenShopArtistPicker()",
+    "private static void ToggleShopArtist(string name)",
+)
+# B1: the shop's request sites before this change (fe8d04e8) and after: the same
+# eleven, each once (the buy, the equips, the toggles, the admin's artist set and
+# its roster read). The grid, the search and the picker add none.
+SHOP_REQUESTS = Counter({
+    "AdminSetItemArtist": 1, "FetchArtistsList": 1, "PurchaseItem": 1, "SetActiveCursorColor": 1,
+    "SetActivePlayerColor": 1, "SetActivePlayerEffect": 1, "SetActiveTitle": 1, "SetActiveTrail": 1,
+    "SetHideGold": 1, "ToggleMapColor": 1, "ToggleNametagStyle": 1,
+})
+_REQUEST = re.compile(r"\bApiClient\.([A-Z]\w*)\s*\(")
+
+
+def _shop_code(native, compui):
+    return "\n".join([code_of(native, m) for m in SHOP_MEMBERS]
+                     + [code_of(compui, "private static void DrawShopSearch()")])
+
+
+def _requests(native, compui):
+    return Counter(_REQUEST.findall(_shop_code(native, compui)))
+
+
+def test_b1_the_shop_makes_the_same_requests_as_before():
+    native, compui = NATIVE.read_text(encoding="utf-8"), COMPUI.read_text(encoding="utf-8")
+    assert _requests(native, compui) == SHOP_REQUESTS
+    rules = RULES.read_text(encoding="utf-8")
+    assert not _REQUEST.search(rules), "the rules make no request"
+    # mutant: a refetch planted in the refresh is a new request site
+    planted = native.replace("var plan = ShopRules.Build(inp);", "var plan = ShopRules.Build(inp); ApiClient.FetchShopItems(null);", 1)
+    assert planted != native and _requests(planted, compui) != SHOP_REQUESTS
+
+
+def _b2_problems(native):
+    out = []
+    body = code_of(native, "private static void RefreshShop()")
+    flat = " ".join(body.split())
+    if flat.count("ShopRules.Build(inp)") != 1:
+        out.append("RefreshShop makes its plan other than once")
+    if flat.count("var d = ShopRules.Difference(shopHeld, plan); shopHeld = d.Applied;") != 1:
+        out.append("RefreshShop paints other than the difference from the plan it holds")
+    if "foreach (var op in d.Ops)" not in flat:
+        out.append("RefreshShop does not apply the difference's ops")
+    if flat.count("ApplyShopRow(") != 1 or flat.index("ApplyShopRow(") < flat.index("foreach (var op in d.Ops)"):
+        out.append("a card is painted outside the difference's ops")
+    if re.search(r"foreach \(var \w+ in (?:ApiClient\.CachedShopItems|plan\.Sections|plan\[)", flat):
+        out.append("RefreshShop walks the items or the plan's cards itself")
+    setter = " ".join(code_of(native, "public static string ShopSearch").split())
+    if "dirty" in setter or "MarkDirty" in setter:
+        out.append("a key marks the page (the settle clock makes the one plan)")
+    if "shopSearchClock.Typed(Time.realtimeSinceStartup);" not in setter:
+        out.append("a key does not stamp the settle clock")
+    tick = " ".join(code_of(native, "private static void TickShopSearch()").split())
+    if not tick.startswith("{ if (!shopSearchClock.Due(Time.realtimeSinceStartup)) return;"):
+        out.append("the search's plan is not gated by the settle clock")
+    if len(re.findall(r"^\s*shopSearchApplied\s*=(?!=)", code_of(native), re.M)) != 1:
+        out.append("the applied search has a writer besides the settle tick")
+    return out
+
+
+def test_b2_the_refresh_paints_the_difference_only():
+    native = NATIVE.read_text(encoding="utf-8")
+    assert _b2_problems(native) == []
+    mutants = {
+        "whole page": native.replace("var d = ShopRules.Difference(shopHeld, plan);", "var d = ShopRules.Difference(null, plan);", 1),
+        "key marks": native.replace("shopSearchClock.Typed(Time.realtimeSinceStartup);",
+                                    "shopSearchClock.Typed(Time.realtimeSinceStartup); dirty = true;", 1),
+        "no clock": native.replace("if (!shopSearchClock.Due(Time.realtimeSinceStartup)) return;", "", 1),
+    }
+    for label, text in mutants.items():
+        assert text != native, label
+        assert _b2_problems(text), "mutant %s passed" % label
+
+
+PRESS_GUARDS = (
+    ('"[SHOP] onClick ENTRY', "if (!ShopRules.PressAllowed(r.shown, r.binding, r.sku))"),
+    ('$"spv{idx}"', "if (!ShopRules.PressAllowed(rr.shown, rr.binding, rr.sku)) return;"),
+    ('$"sab{idx}"', "if (!ShopRules.PressAllowed(rr.shown, rr.binding, rr.sku)) return;"),
+    ('$"sa{idx}"', "if (r == null || !ShopRules.PressAllowed(r.shown, r.binding, r.sku)) return;"),
+)
+
+
+def _b5_problems(native):
+    out = []
+    card = code_of(native, "private static ShopRow CreateShopRow(Transform parent, int idx)")
+    for anchor, guard in PRESS_GUARDS:
+        at = card.find(anchor)
+        if at < 0:
+            out.append("no handler at %s" % anchor)
+            continue
+        nxt = card.find("UIFactory.CreateButton(", at + len(anchor))
+        span = card[at: nxt if nxt > 0 else len(card)]
+        if guard not in span:
+            out.append("the press at %s is not checked against its sku" % anchor)
+    buy = card[card.find('"[SHOP] onClick ENTRY'):]
+    if buy.count("ApiClient.PurchaseItem(id, r.sku, pcb)") != 1:
+        out.append("the buy no longer posts (id, sku, callback) as today")
+    elif buy.find("ShopRules.PressAllowed(") > buy.find("ApiClient.PurchaseItem("):
+        out.append("the buy posts before the binding is checked")
+    apply = code_of(native, "private static void ApplyShopRow(ShopRow r, ApiClient.ShopItemData it, int balance, ApiClient.PlayerStatsData s)")
+    if "r.shown = true;" not in apply or "r.binding = it.sku + " not in apply:
+        out.append("a painted card does not record its binding")
+    release = code_of(native, "private static void ReleaseShopCard(ShopRow r)")
+    for line in ("r.shown = false;", "r.binding = null;", "r.sku = null;"):
+        if line not in release:
+            out.append("a released card keeps a binding: %s" % line)
+    return out
+
+
+def test_b5_every_card_press_checks_the_bound_sku_and_the_buy_is_unchanged():
+    native = NATIVE.read_text(encoding="utf-8")
+    assert _b5_problems(native) == []
+    # ClickGuard (0.2 s) is applied by CreateButton itself, so every new button has it
+    factory = code_of(native, "public static GameObject CreateButton(string name,Transform parent,string label,")
+    assert "ClickGuard.Claim" in factory
+    for label, text in {
+        "buy unguarded": native.replace("if (!ShopRules.PressAllowed(r.shown, r.binding, r.sku)) { ", "if (false) { ", 1),
+        "release keeps": native.replace("            r.binding = null;\n", "", 1),
+    }.items():
+        assert text != native, label
+        assert _b5_problems(text), "mutant %s passed" % label
+
+
+def _b6_problems(native, compui):
+    out = []
+    shop = _shop_code(native, compui)
+    for word in ("EventSystem", "mainMenuGroup.SetActive", "JsonUtility"):
+        if word in shop:
+            out.append("the shop's code uses %s" % word)
+    draw = " ".join(code_of(compui, "private static void DrawShopSearch()").split())
+    gate = ("if (!SessionReportRules.PageElementMayDraw(NativeUI.IsOpen, NativeUI.CurrentTab == 4, "
+            "SessionReportView.Active) || PageImguiHidden) return;")
+    if gate not in draw:
+        out.append("the shop's search is not gated like the page's other fields")
+    if "NativeUI.MarkDirty" in draw or "dirty" in draw:
+        out.append("the search field marks the page itself")
+    if len(re.findall(r"^\s*\|\| shopSearchFocused\s*$", compui, re.M)) != 3:
+        out.append("the search's focus is not in the three chat mutexes")
+    if "tGLG=asm.GetType(\"UnityEngine.UI.GridLayoutGroup\")" not in native:
+        out.append("the grid is not resolved by reflection")
+    return out
+
+
+def test_b6_the_house_rules_hold():
+    native, compui = NATIVE.read_text(encoding="utf-8"), COMPUI.read_text(encoding="utf-8")
+    assert _b6_problems(native, compui) == []
+    one = "                || shopSearchFocused\n"
+    assert compui.count(one) == 3
+    for label, (n, c) in {
+        "mutex gone": (native, compui.replace(one, "", 1)),
+        "ungated": (native, compui.replace("NativeUI.CurrentTab == 4, SessionReportView.Active) || PageImguiHidden) return;\n                Rect r = NativeUI.GetShopSearchScreenRect();",
+                                            "true, false) || false) return;\n                Rect r = NativeUI.GetShopSearchScreenRect();", 1)),
+    }.items():
+        assert (n, c) != (native, compui), label
+        assert _b6_problems(n, c), "mutant %s passed" % label

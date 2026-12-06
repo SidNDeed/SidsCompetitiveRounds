@@ -59,6 +59,7 @@ namespace CompetitiveRounds
         internal static Type tImage, tButton, tCanvas, tLE;
         internal static Type tCanvasGroup;
         internal static Type tScrollRect;internal static Type tMask;internal static Type tRectMask2D;private static Type tVLG, tHLG, tCSF;
+        private static Type tGLG;   // SHOP-REDESIGN-1 (T1): GridLayoutGroup, by reflection like every layout group
         internal static Type tGR, tCanvasScaler;
         internal static Type tTMP;
         private static bool typesReady = false;
@@ -604,6 +605,7 @@ namespace CompetitiveRounds
         private static PropertyInfo pSRContent, pSRViewport, pSRVertical, pSRHorizontal, pSRMovementType, pSRScrollSensitivity;
         private static PropertyInfo pVLGSpacing, pVLGPadding, pVLGChildForceW, pVLGChildForceH, pVLGChildControlW, pVLGChildControlH;
         private static PropertyInfo pHLGSpacing, pHLGPadding, pHLGChildForceW, pHLGChildForceH, pHLGChildControlW, pHLGChildControlH;
+        private static PropertyInfo pGLGCellSize, pGLGSpacing, pGLGConstraint, pGLGConstraintCount, pGLGChildAlignment;
         private static PropertyInfo pCSFFit;
         private static PropertyInfo pLEMinW, pLEMinH, pLEPrefW, pLEPrefH, pLEFlexW, pLEFlexH, pLEIgnore;
         /// <summary>False while the base font's pick is provisional (FIX 1D), so the
@@ -618,6 +620,7 @@ namespace CompetitiveRounds
                 if(tImage==null)tImage=asm.GetType("UnityEngine.UI.Image"); if(tButton==null)tButton=asm.GetType("UnityEngine.UI.Button");
                 if(tScrollRect==null)tScrollRect=asm.GetType("UnityEngine.UI.ScrollRect"); if(tMask==null)tMask=asm.GetType("UnityEngine.UI.Mask");if(tRectMask2D==null)tRectMask2D=asm.GetType("UnityEngine.UI.RectMask2D");
                 if(tVLG==null)tVLG=asm.GetType("UnityEngine.UI.VerticalLayoutGroup"); if(tHLG==null)tHLG=asm.GetType("UnityEngine.UI.HorizontalLayoutGroup");
+                if(tGLG==null)tGLG=asm.GetType("UnityEngine.UI.GridLayoutGroup");
                 if(tCSF==null)tCSF=asm.GetType("UnityEngine.UI.ContentSizeFitter"); if(tLE==null)tLE=asm.GetType("UnityEngine.UI.LayoutElement");
                 if(tGR==null)tGR=asm.GetType("UnityEngine.UI.GraphicRaycaster"); if(tTMP==null)tTMP=asm.GetType("TMPro.TextMeshProUGUI");
                 if(tCanvas==null)tCanvas=asm.GetType("UnityEngine.Canvas"); if(tCanvasScaler==null)tCanvasScaler=asm.GetType("UnityEngine.UI.CanvasScaler");
@@ -635,6 +638,7 @@ namespace CompetitiveRounds
             pSRContent=tScrollRect?.GetProperty("content",bf);pSRViewport=tScrollRect?.GetProperty("viewport",bf);pSRVertical=tScrollRect?.GetProperty("vertical",bf);pSRHorizontal=tScrollRect?.GetProperty("horizontal",bf);pSRMovementType=tScrollRect?.GetProperty("movementType",bf);pSRScrollSensitivity=tScrollRect?.GetProperty("scrollSensitivity",bf);
             if(tVLG!=null){pVLGSpacing=tVLG.GetProperty("spacing",bf);pVLGPadding=tVLG.GetProperty("padding",bf);pVLGChildForceW=tVLG.GetProperty("childForceExpandWidth",bf);pVLGChildForceH=tVLG.GetProperty("childForceExpandHeight",bf);pVLGChildControlW=tVLG.GetProperty("childControlWidth",bf);pVLGChildControlH=tVLG.GetProperty("childControlHeight",bf);}
             if(tHLG!=null){pHLGSpacing=tHLG.GetProperty("spacing",bf);pHLGPadding=tHLG.GetProperty("padding",bf);pHLGChildForceW=tHLG.GetProperty("childForceExpandWidth",bf);pHLGChildForceH=tHLG.GetProperty("childForceExpandHeight",bf);pHLGChildControlW=tHLG.GetProperty("childControlWidth",bf);pHLGChildControlH=tHLG.GetProperty("childControlHeight",bf);}
+            if(tGLG!=null){pGLGCellSize=tGLG.GetProperty("cellSize",bf);pGLGSpacing=tGLG.GetProperty("spacing",bf);pGLGConstraint=tGLG.GetProperty("constraint",bf);pGLGConstraintCount=tGLG.GetProperty("constraintCount",bf);pGLGChildAlignment=tGLG.GetProperty("childAlignment",bf);}
             if(tCSF!=null)pCSFFit=tCSF.GetProperty("verticalFit",bf);
             if(tLE!=null){pLEMinW=tLE.GetProperty("minWidth",bf);pLEMinH=tLE.GetProperty("minHeight",bf);pLEPrefW=tLE.GetProperty("preferredWidth",bf);pLEPrefH=tLE.GetProperty("preferredHeight",bf);pLEFlexW=tLE.GetProperty("flexibleWidth",bf);pLEFlexH=tLE.GetProperty("flexibleHeight",bf);pLEIgnore=tLE.GetProperty("ignoreLayout",bf);}
             typesReady=true;return true;
@@ -996,6 +1000,22 @@ namespace CompetitiveRounds
 
         public static void AddVLG(GameObject go,float spacing=2,int padL=0,int padR=0,int padT=0,int padB=0,bool forceExpandW=true,bool forceExpandH=false){if(tVLG==null)return;var v=go.AddComponent(tVLG);pVLGSpacing?.SetValue(v,spacing);pVLGPadding?.SetValue(v,new RectOffset(padL,padR,padT,padB));pVLGChildForceW?.SetValue(v,forceExpandW);pVLGChildForceH?.SetValue(v,forceExpandH);pVLGChildControlW?.SetValue(v,true);pVLGChildControlH?.SetValue(v,true);}
         public static void AddHLG(GameObject go,float spacing=4,int padL=0,int padR=0,int padT=0,int padB=0,bool forceExpandW=false,bool forceExpandH=true){if(tHLG==null)return;var h=go.AddComponent(tHLG);pHLGSpacing?.SetValue(h,spacing);pHLGPadding?.SetValue(h,new RectOffset(padL,padR,padT,padB));pHLGChildForceW?.SetValue(h,forceExpandW);pHLGChildForceH?.SetValue(h,forceExpandH);pHLGChildControlW?.SetValue(h,true);pHLGChildControlH?.SetValue(h,true);}
+        /* SHOP-REDESIGN-1 (T1, after the community fork's helper, written again here):
+         * a fixed-column grid of fixed cells. GridLayoutGroup reports no preferred
+         * height to the parent VLG, so the caller keeps the grid's LayoutElement
+         * prefH at rows x cell + gaps (NativeUI.SizeShopGrid). Constraint 1 is
+         * FixedColumnCount; children are laid out in sibling order, inactive ones
+         * skipped. */
+        public static void AddGrid(GameObject go,float cellW,float cellH,float spacing,int columns)
+        {
+            if(tGLG==null||go==null)return;var g=go.AddComponent(tGLG);
+            pGLGCellSize?.SetValue(g,new Vector2(cellW,cellH));
+            pGLGSpacing?.SetValue(g,new Vector2(spacing,spacing));
+            if(pGLGConstraint!=null)pGLGConstraint.SetValue(g,Enum.ToObject(pGLGConstraint.PropertyType,1));
+            pGLGConstraintCount?.SetValue(g,Mathf.Max(1,columns));
+            if(pGLGChildAlignment!=null)pGLGChildAlignment.SetValue(g,Enum.ToObject(pGLGChildAlignment.PropertyType,(int)TextAnchor.UpperLeft));
+        }
+        public static void SetGridColumns(GameObject go,int columns){if(tGLG==null||go==null)return;var g=go.GetComponent(tGLG);if(g!=null&&pGLGConstraintCount!=null)pGLGConstraintCount.SetValue(g,Mathf.Max(1,columns));}
         public static void AddLE(GameObject go,float minW=-1,float minH=-1,float prefW=-1,float prefH=-1,float flexW=-1,float flexH=-1){if(tLE==null)return;var le=go.AddComponent(tLE);if(minW>=0)pLEMinW?.SetValue(le,minW);if(minH>=0)pLEMinH?.SetValue(le,minH);if(prefW>=0)pLEPrefW?.SetValue(le,prefW);if(prefH>=0)pLEPrefH?.SetValue(le,prefH);if(flexW>=0)pLEFlexW?.SetValue(le,flexW);if(flexH>=0)pLEFlexH?.SetValue(le,flexH);}
         // Update an EXISTING LayoutElement's preferredHeight (AddLE would stack a second component).
         /// <summary>UI pass 1: per line of a text as it was last laid out, how far its
@@ -1028,6 +1048,7 @@ namespace CompetitiveRounds
         // propagates up. Only use it where every ancestor is already flexW:1
         // (or explicitly flexW:0) — otherwise a fixed column silently stretches.
         public static void SetFlexW(GameObject go,float flexW){if(tLE==null||go==null)return;var le=go.GetComponent(tLE);if(le!=null)pLEFlexW?.SetValue(le,flexW);}
+        public static void SetFlexH(GameObject go,float flexH){if(tLE==null||go==null)return;var le=go.GetComponent(tLE);if(le!=null)pLEFlexH?.SetValue(le,flexH);}   // SHOP-REDESIGN-1: the card's description takes the height left
         /* Vertically center an HLG's children (childAlignment = MiddleLeft, TextAnchor 3).
          * Only meaningful with forceExpandH:false — with the default force-expand every
          * child is stretched to the row height and alignment never shows. Used by rows
@@ -3086,6 +3107,8 @@ namespace CompetitiveRounds
                 return;
             }
             dataCheckTimer+=Time.deltaTime;if(dataCheckTimer>=0.3f){dataCheckTimer=0f;int mc=ApiClient.CachedMatchHistory?.Count??0,lc=ApiClient.CachedLeaderboard?.entries?.Length??0,cc=ApiClient.CachedCardStats?.Count??0;if(mc!=lastMatchCount||lc!=lastLBCount||cc!=lastCardCount){lastMatchCount=mc;lastLBCount=lc;lastCardCount=cc;dirty=true;}}
+            // SHOP-REDESIGN-1 (B2): the shop search's settle clock, one plan per burst of keys.
+            TickShopSearch();
             // Bug 263: debounced server-side history search — 0.6s after the
             // last keystroke, fetch the name-filtered slice (the instant
             // client-side filter has been rendering meanwhile).
@@ -3473,7 +3496,7 @@ namespace CompetitiveRounds
             achRows.Clear();homeCosRows.Clear();_podiumLbRows.Clear();_podiumTeamRows.Clear();_podiumFfaRows.Clear();
             infoNavBtns.Clear();infoNavTexts.Clear();infoNavKeys.Clear();   // Info tab nav pool (#147/#149/#150)
             infoNavCatHdrs.Clear();infoNavCatOfBtn.Clear();infoNoMatchGO=null;infoSearchField=null;   // Info search pool (Aug 23 r2)
-            shopRows.Clear();shopRowPool.Clear();shopArtistBtns.Clear();shopArtistBtnTexts.Clear();shopArtistBtnNames.Clear();
+            shopRows.Clear();shopRowPool.Clear();ShopPoolReset();   // SHOP-REDESIGN-1: the grids, their card slots and the held plan
             musicAlbumHdrs.Clear();musicTrackRows.Clear();   // Music tab pools (#147/#149/#150)
             teamLBRows.Clear();teamHistRows.Clear();
             tSignupRowPool.Clear();tSignupRowTexts.Clear();tBracketRowPool.Clear();tBracketRowTexts.Clear();_tBracketRowPurposes.Clear();
@@ -12547,17 +12570,41 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         private static object txtShopBalance, txtShopStatus;
         private static GameObject shopRowsContainer, shopTitlesHeader, shopTrailsHeader, shopColorsHeader, shopNametagsHeader, shopPColorsHeader, shopDancesHeader;
         private static GameObject shopCursorHeader, shopEffectsHeader, shopFacesHeader, shopOtherHeader;
-        // Bug batch item 9: artist filter for the CHARACTER COSMETICS section.
-        // null = show all; otherwise the artist display name ("House" = unattributed).
-        private static string shopArtistFilter = null;
-        private static GameObject shopArtistFilterRow;
-        private static readonly List<GameObject> shopArtistBtns = new List<GameObject>();
-        private static readonly List<object> shopArtistBtnTexts = new List<object>();
-        private static readonly List<string> shopArtistBtnNames = new List<string>();
-        private const string SHOP_HOUSE_ARTIST = "House";
-        // Aug 7 item 10: sentinel for the "New" filter chip. A control char
-        // cannot collide with a user-authored artist display name.
-        private const string SHOP_NEW_FILTER = "\u0001new";
+        // SHOP-REDESIGN-1 (T3): the artist filter for the CHARACTER COSMETICS
+        // section is a multi-select picker (ShowPicker) over the credited names,
+        // in place of bug batch item 9's pooled button row. Empty = show all;
+        // otherwise the ticked display names ("House" = unattributed) and the
+        // "New" sentinel (Aug 7 item 10: a control char, so no artist name can
+        // take it). ShopRules keeps the names the roster still offers.
+        private static readonly List<string> shopArtistFilters = new List<string>();
+        private static readonly List<string> shopArtistRoster = new List<string>();
+        private static bool shopArtistNewOffered;
+        private static GameObject shopArtistDropBtn;
+        private static object shopArtistDropTxt;
+        private const string SHOP_HOUSE_ARTIST = ShopRules.HouseArtist;
+        private const string SHOP_NEW_FILTER = ShopRules.NewFilter;
+        // SHOP-REDESIGN-1 (T1): the card grid. One grid per section, cards made
+        // when a plan first needs them (B3); RefreshShop applies ShopRules'
+        // difference between the plan the page holds and the next one (B2).
+        private const float SHOP_CELL_W = 300f, SHOP_CELL_H = 300f, SHOP_CELL_SP = 8f;
+        private static int shopGridColumns = 3;
+        private static RectTransform shopContentRT;
+        private static object txtShopEquipHint;   // T4: the one equip line at the top
+        private static readonly GameObject[] shopGrids = new GameObject[ShopRules.SectionCount];
+        private static readonly List<ShopRow>[] shopSlots = NewShopSlots();   // per section, its cards in grid order
+        private static ShopRules.Plan shopHeld;   // what the page holds (Diff.Applied)
+        // T2: the search. The field shows shopSearchTyped; a plan reads only
+        // shopSearchApplied, which the settle clock moves 0.25 s after the
+        // last key (B2: a burst of keys makes one plan).
+        private static object shopSearchField;   // empty anchor label; CompetitiveUI paints the IMGUI field over it
+        private static string shopSearchTyped = "", shopSearchApplied = "";
+        private static readonly ShopRules.SettleClock shopSearchClock = new ShopRules.SettleClock();
+        private static List<ShopRow>[] NewShopSlots()
+        {
+            var a = new List<ShopRow>[ShopRules.SectionCount];
+            for (int i = 0; i < a.Length; i++) a[i] = new List<ShopRow>();
+            return a;
+        }
         // Shop category filter: 0=All, then categories ordered "cooler and more
         // affordable first" (v1.32 item 9): Cosmetics, Name Styles, Maps, Titles.
         // Clicking a tab narrows the scroll view to that category so users don't have to
@@ -12631,6 +12678,12 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             public GameObject swatchGO;
             public object[] swatchImgs = new object[3];
             public GameObject artistBtn;
+            // SHOP-REDESIGN-1: a card. The author's own line (T1); whether the card
+            // is shown and the binding it was painted with (the PoolBinding
+            // identity), which every press checks against its sku (B5).
+            public object txtArtist;
+            public bool shown;
+            public string binding;
         }
         private static List<ShopRow> shopRows = new List<ShopRow>();
 
@@ -12719,10 +12772,32 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             txtShopCategoryDesc = UIFactory.CreateText("SHDesc", panel.transform,
                 KbShopTabDesc(0), 13f, C_LABEL, UIFactory.AlignMidLeft, sizeDelta: new Vector2(900, 22));
 
+            // SHOP-REDESIGN-1 (T4): the equip note every character cosmetic's row
+            // carried is one line here, shown while that section shows.
+            txtShopEquipHint = UIFactory.CreateText("SHEquip", panel.transform,
+                "<color=#888>(equip in the character editor)</color>", 13f, C_LABEL, UIFactory.AlignMidLeft,
+                sizeDelta: new Vector2(900, 18));
+            // T2 + T3: the search box (an anchor the IMGUI field paints over, as
+            // every page search does) and the artist picker's button.
+            var filterRow = new GameObject("SHFilter");
+            filterRow.transform.SetParent(panel.transform, false);
+            filterRow.AddComponent<RectTransform>();
+            UIFactory.AddHLG(filterRow, spacing: 6, forceExpandH: true);
+            UIFactory.AddLE(filterRow, prefH: 26, minH: 26, flexH: 0);
+            shopSearchField = UIFactory.CreateText("SHSearch", filterRow.transform, "", 13f, C_WHITE,
+                UIFactory.AlignMidLeft, sizeDelta: new Vector2(260, 22));
+            UIFactory.CreateButton("SHSClr", filterRow.transform, "Clear", 12f, C_LABEL,
+                new Color(0.25f, 0.3f, 0.4f, 0.9f), () => { ShopSearch = ""; }, sizeDelta: new Vector2(60, 22));
+            shopArtistDropBtn = UIFactory.CreateButton("SHArtDrop", filterRow.transform, "Artists", 13f, C_LABEL, C_BTN,
+                OpenShopArtistPicker, sizeDelta: new Vector2(200, 24));
+            shopArtistDropTxt = UIFactory.GetButtonText(shopArtistDropBtn);
+            shopArtistDropBtn.SetActive(false);
+
             var sv = UIFactory.CreateScrollView("SHSV", panel.transform, spacing: 4);
             UIFactory.AddLE(sv.scrollGO, flexH: 1);
             shopRowsContainer = sv.content;
             shopScrollGO = sv.scrollGO;
+            shopContentRT = sv.contentRT;
 
             // Section headers - persistent; re-ordered in RefreshShop via SetSiblingIndex.
             shopTitlesHeader = CreateSectionHeader(shopRowsContainer.transform, "SHHT",
@@ -12743,31 +12818,17 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 "<color=#C8A0FF>=  PLAYER EFFECTS  =</color>");
             shopFacesHeader = CreateSectionHeader(shopRowsContainer.transform, "SHHFc",
                 "<color=#7FE8C3>=  CHARACTER COSMETICS  =</color>");
-            // Bug batch item 9: clickable artist boxes under the header filter the
-            // cosmetics list to one artist's creations. Populated per refresh.
-            shopArtistFilterRow = new GameObject("SHArtF");
-            shopArtistFilterRow.transform.SetParent(shopRowsContainer.transform, false);
-            shopArtistFilterRow.AddComponent<RectTransform>();
-            UIFactory.AddHLG(shopArtistFilterRow, spacing: 6, padL: 8, forceExpandH: false);
-            UIFactory.AddLE(shopArtistFilterRow, prefH: 36, minH: 36, flexH: 0);  // fits the 30px artist tabs
-            shopArtistFilterRow.SetActive(false);
             shopOtherHeader = CreateSectionHeader(shopRowsContainer.transform, "SHHOt",
                 "<color=#FFD94D>=  OTHER  =</color>");
 
-            // Pre-allocate 80 item rows; reused on refresh. v1.22.x nametag expansion pushes
-            // total shop items past 65 (16 titles + 12 trails + 22 colors + 17 nametags = 67),
-            // so 80 leaves comfortable headroom for more cosmetics.
-            // Row pool must exceed total shop_items count or trailing items silently stop
-            // rendering - users reported "maps disappearing from shop" when we passed 80.
-            // Current catalogue: 16 titles + 12 trails + 22 colors + ~40 nametags = ~90. Bump
-            // to 200 to cover the catalogue with comfortable headroom for future cosmetics.
-            // Sept 1: prod measured 248 catalog-ready rows + this batch's 14 = 262, so 200
-            // was ALREADY silently truncating the All tab (third strike of this exact cap —
-            // the history above records the first). 320, plus the render loop now LOGS when
-            // it runs dry (#98/no-silent-caps: the next overflow must be a grep, not a
-            // player report about "missing" items).
-            for (int i = 0; i < 320; i++)
-                shopRows.Add(CreateShopRow(shopRowsContainer.transform, i));
+            // SHOP-REDESIGN-1 (B3): no card is made here. Each section has its own
+            // grid; RefreshShop makes a card the first time a plan needs one in
+            // that section (CreateShopRow) and reuses it after, so the page holds
+            // at most the catalogue (ShopRules.CardCap guards it and LOGS when a
+            // plan wants more: #98, the old 80/200/320 pre-built pool ran dry three
+            // times). The 320 pre-built rows are gone.
+            for (int g = 0; g < ShopRules.SectionCount; g++)
+                shopGrids[g] = CreateShopGrid(shopRowsContainer.transform, "SHG" + g);
             // Item 12 follow-up (Sept 23): the title ladders' entries
             // (their sub-header, the one shared dropdown and the note row)
             // live in this container too; RefreshShop places them in the
@@ -12783,15 +12844,8 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         // CreateText receives a VARIABLE, so tools/i18n_extract.py harvests the
         // literals at the CreateSectionHeader CALL sites instead (arg 2).
         // Recoloring a header re-keys its translations (#289).
-        /// <summary>The Titles section's first group, owned before not owned,
-        /// each part keeping the order it came in (List.Sort is not stable,
-        /// so this partitions instead of sorting).</summary>
-        private static List<ApiClient.ShopItemData> OrderOwnedFirst(List<ApiClient.ShopItemData> items)
-        {
-            var outp = items.FindAll(t => t.owned);
-            outp.AddRange(items.FindAll(t => !t.owned));
-            return outp;
-        }
+        // (SHOP-REDESIGN-1: OrderOwnedFirst, the Titles section's owned-first
+        // partition, moved into ShopRules.Build with the rest of the order.)
 
         private static GameObject CreateSectionHeader(Transform parent, string name, string label)
         {
@@ -12816,8 +12870,11 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         {
             var row = new ShopRow();
             row.root = UIFactory.CreatePanel($"sr{idx}", parent, C_PANEL);
-            UIFactory.AddHLG(row.root, spacing: 10, padL: 10, padR: 10, padT: 6, padB: 6, forceExpandH: true);
-            UIFactory.AddLE(row.root, prefH: 44, flexH: 0);
+            // SHOP-REDESIGN-1 (T1): a card, after the community fork's layout written
+            // again here: name, rarity and price on top; a fixed picture box; the
+            // author as its own line; the description; the button row at the foot.
+            UIFactory.AddVLG(row.root, spacing: 3, padL: 8, padR: 8, padT: 6, padB: 6);
+            UIFactory.AddLE(row.root, prefW: SHOP_CELL_W, prefH: SHOP_CELL_H, flexW: 0, flexH: 0);
             int rowIdxCaptured = idx;
             UIFactory.AddClick(row.root, () =>
             {
@@ -12831,12 +12888,37 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 catch { }
             });
 
+            // The top line: the name with its rarity (left), the price (right).
+            var nameRow = new GameObject("nm");
+            nameRow.transform.SetParent(row.root.transform, false);
+            nameRow.AddComponent<RectTransform>();
+            UIFactory.AddHLG(nameRow, spacing: 4, forceExpandH: true);
+            UIFactory.AddLE(nameRow, prefH: 24, minH: 24, flexH: 0);
+            row.txtName = UIFactory.CreateText($"sn{idx}", nameRow.transform, "", 15f, C_WHITE,
+                UIFactory.AlignMidLeft, sizeDelta: new Vector2(200, 22));
+            UIFactory.SetBold(row.txtName, true);
+            /* item 7c sweep: shop item names are translatable (#298d); the name is cut
+             * to the card's budget (SHOP_NAME_BUDGET) before it is set. */
+            UIFactory.FitOneLine(row.txtName);
+            UIFactory.SetFlexW((row.txtName as Component)?.gameObject, 1f);
+            row.txtPrice = UIFactory.CreateText($"sp{idx}", nameRow.transform, "", 15f, C_GOLD,
+                UIFactory.AlignMidRight, sizeDelta: new Vector2(70, 22));
+            UIFactory.SetBold(row.txtPrice, true);
+
+            // The picture box, a fixed 116px whatever the kind: a face's art or a
+            // body glyph (112x112), or a map skin's three swatches, or nothing.
+            var artBox = new GameObject("artBox");
+            artBox.transform.SetParent(row.root.transform, false);
+            artBox.AddComponent<RectTransform>();
+            UIFactory.AddHLG(artBox, spacing: 6, forceExpandH: false);
+            UIFactory.SetHLGChildAlignMiddle(artBox);
+            UIFactory.AddLE(artBox, prefH: 116, minH: 116, flexH: 0);
             // Item 1: cosmetic art thumbnail (face items) — the actual PNG the
-            // player is buying, 40x40, left of the name.
+            // player is buying.
             row.artImgGO = new GameObject("art");
-            row.artImgGO.transform.SetParent(row.root.transform, false);
+            row.artImgGO.transform.SetParent(artBox.transform, false);
             row.artImgGO.AddComponent<RectTransform>();
-            UIFactory.AddLE(row.artImgGO, prefW: 40, minW: 40, prefH: 40, flexW: 0, flexH: 0);
+            UIFactory.AddLE(row.artImgGO, prefW: 112, minW: 112, prefH: 112, flexW: 0, flexH: 0);
             if (UIFactory.tImage != null)
             {
                 row.artImg = row.artImgGO.AddComponent(UIFactory.tImage);
@@ -12848,16 +12930,16 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             // Item 1: color-scheme swatches (map skins) — primary / secondary /
             // background squares so the scheme is visible before buying.
             row.swatchGO = new GameObject("sw");
-            row.swatchGO.transform.SetParent(row.root.transform, false);
+            row.swatchGO.transform.SetParent(artBox.transform, false);
             row.swatchGO.AddComponent<RectTransform>();
-            UIFactory.AddHLG(row.swatchGO, spacing: 3);
-            UIFactory.AddLE(row.swatchGO, prefW: 66, minW: 66, prefH: 22, flexW: 0, flexH: 0);
+            UIFactory.AddHLG(row.swatchGO, spacing: 6);
+            UIFactory.AddLE(row.swatchGO, prefW: 168, minW: 168, prefH: 52, flexW: 0, flexH: 0);
             for (int swi = 0; swi < 3; swi++)
             {
                 var s = new GameObject($"s{swi}");
                 s.transform.SetParent(row.swatchGO.transform, false);
                 s.AddComponent<RectTransform>();
-                UIFactory.AddLE(s, prefW: 20, minW: 20, prefH: 20, flexW: 0, flexH: 0);
+                UIFactory.AddLE(s, prefW: 52, minW: 52, prefH: 52, flexW: 0, flexH: 0);
                 if (UIFactory.tImage != null)
                 {
                     row.swatchImgs[swi] = s.AddComponent(UIFactory.tImage);
@@ -12866,35 +12948,28 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             }
             row.swatchGO.SetActive(false);
 
-            var info = new GameObject("info");
-            info.transform.SetParent(row.root.transform, false);
-            info.AddComponent<RectTransform>();
-            UIFactory.AddVLG(info, spacing: 0);
-            UIFactory.AddLE(info, flexW: 1);
-            row.txtName = UIFactory.CreateText($"sn{idx}", info.transform, "", 17f, C_WHITE,
-                UIFactory.AlignMidLeft, sizeDelta: new Vector2(500, 22));
-            UIFactory.SetBold(row.txtName, true);
-            /* item 7c sweep: 17pt in a 22px box; shop item names are translatable (#298d). */
-            UIFactory.FitOneLine(row.txtName);
-            // Height stays 18 (Codex review): the row is 44px with 6px top+bottom
-            // padding, so the info column only has 32px of inner space — 22+22
-            // ran 2px INTO the next row. The Name Styling preview is instead made
-            // to FIT this box (no inline <size=> upscaling; see the preview
-            // construction), which needs no layout budget at all.
-            // Aug 15 item 2: EXCEPT the size-family nametag skus, whose preview
-            // renders the sku's own <size=> tag and cannot fit 18px — those
-            // rows resize this box per fill (see tallPreview in ApplyShopRow),
-            // which is why the GO is captured here.
-            row.txtDesc = UIFactory.CreateText($"sd{idx}", info.transform, "", 13f, C_DIM,
-                UIFactory.AlignMidLeft, sizeDelta: new Vector2(500, 18));
+            // The author, its own line (T1; the name line no longer carries it).
+            row.txtArtist = UIFactory.CreateText($"sau{idx}", row.root.transform, "", 13f, C_LABEL,
+                UIFactory.AlignMidLeft, sizeDelta: new Vector2(280, 18));
+            UIFactory.FitOneLine(row.txtArtist);
+            // The description, wrapped in the room left. The Name Styling preview
+            // renders at its true size here (Aug 15 item 2: the size-family skus
+            // carry their own <size=> tag), so the box needs no per-fill resize.
+            row.txtDesc = UIFactory.CreateText($"sd{idx}", row.root.transform, "", 13f, C_DIM,
+                UIFactory.AlignTopLeft, sizeDelta: new Vector2(280, 18));
+            UIFactory.SetWordWrap(row.txtDesc, true);
             row.txtDescGO = (row.txtDesc as Component)?.gameObject;
+            UIFactory.SetFlexH(row.txtDescGO, 1f);
 
-            row.txtPrice = UIFactory.CreateText($"sp{idx}", row.root.transform, "", 17f, C_GOLD,
-                UIFactory.AlignMidRight, sizeDelta: new Vector2(120, 30));
-            UIFactory.SetBold(row.txtPrice, true);
+            // The button row at the card's foot.
+            var btnRow = new GameObject("btns");
+            btnRow.transform.SetParent(row.root.transform, false);
+            btnRow.AddComponent<RectTransform>();
+            UIFactory.AddHLG(btnRow, spacing: 4, forceExpandH: false);
+            UIFactory.AddLE(btnRow, prefH: 28, minH: 28, flexH: 0);
 
             int captured = idx;
-            row.buyBtn = UIFactory.CreateButton($"sb{idx}", row.root.transform,
+            row.buyBtn = UIFactory.CreateButton($"sb{idx}", btnRow.transform,
                 "Buy", 14f, C_WHITE, new Color(0.25f, 0.45f, 0.18f, 0.9f),
                 () =>
                 {
@@ -12907,6 +12982,8 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                         if (r == null) { Plugin.Log.LogWarning("[SHOP] row is null"); return; }
                         Plugin.Log.LogInfo($"[SHOP] row got sku={r.sku}");
                         if (string.IsNullOrEmpty(r.sku)) { Plugin.Log.LogWarning("[SHOP] empty sku - abort"); return; }
+                        // SHOP-REDESIGN-1 (B5): the card must be shown and bound to the sku it buys.
+                        if (!ShopRules.PressAllowed(r.shown, r.binding, r.sku)) { Plugin.Log.LogWarning("[SHOP] card not bound to its sku - abort"); return; }
                         string id = MatchTracker.LocalSteamId;
                         Plugin.Log.LogInfo($"[SHOP] steam id={id}");
                         if (string.IsNullOrEmpty(id) || id == "unknown") { Plugin.Log.LogWarning("[SHOP] no steam id yet - abort"); return; }
@@ -12945,7 +13022,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             // Preview button - visible on trail rows only. Spawns a cursor-following trail
             // locally (never published via Photon, so other mod players don't see it). Toggling
             // off, switching trails, or closing F5 all stop it.
-            row.previewBtn = UIFactory.CreateButton($"spv{idx}", row.root.transform,
+            row.previewBtn = UIFactory.CreateButton($"spv{idx}", btnRow.transform,
                 "Preview", 13f, C_WHITE, new Color(0.25f, 0.4f, 0.55f, 0.9f),
                 () =>
                 {
@@ -12953,6 +13030,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                     {
                         var rr = shopRows[captured];
                         if (rr == null || string.IsNullOrEmpty(rr.sku)) return;
+                        if (!ShopRules.PressAllowed(rr.shown, rr.binding, rr.sku)) return;   // SHOP-REDESIGN-1 (B5)
                         // Item 1: the button serves trails AND player effects;
                         // Aug 7 item 10 adds faces — those open the on-body
                         // preview modal (the artist renderer, view-only).
@@ -12976,7 +13054,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
 
             // Item 1 (admin-only): assign this cosmetic to an artist — a PICKER over
             // the defined artist roster, no steam-id typing (July 12 item 3).
-            row.artistBtn = UIFactory.CreateButton($"sab{idx}", row.root.transform,
+            row.artistBtn = UIFactory.CreateButton($"sab{idx}", btnRow.transform,
                 "Artist", 12f, C_WHITE, new Color(0.45f, 0.3f, 0.5f, 0.9f),
                 () =>
                 {
@@ -12984,6 +13062,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                     {
                         var rr = shopRows[captured];
                         if (rr == null || string.IsNullOrEmpty(rr.sku)) return;
+                        if (!ShopRules.PressAllowed(rr.shown, rr.binding, rr.sku)) return;   // SHOP-REDESIGN-1 (B5)
                         string skuForPick = rr.sku;
                         int surfaceAt = SurfaceTicket();   // M4 (FIX2): the page and request this completion may open over
                         ApiClient.FetchArtistsList(ok =>
@@ -13010,13 +13089,14 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             UIFactory.AddLE(row.artistBtn, prefW: 60, prefH: 28, flexW: 0, flexH: 0);
             row.artistBtn.SetActive(false);
 
-            row.setActiveBtn = UIFactory.CreateButton($"sa{idx}", row.root.transform,
+            row.setActiveBtn = UIFactory.CreateButton($"sa{idx}", btnRow.transform,
                 "Set Active", 13f, C_WHITE, new Color(0.3f, 0.3f, 0.5f, 0.9f),
                 () =>
                 {
                     try
                     {
                         var r = shopRows[captured];
+                        if (r == null || !ShopRules.PressAllowed(r.shown, r.binding, r.sku)) return;   // SHOP-REDESIGN-1 (B5)
                         string id = MatchTracker.LocalSteamId;
                         if (string.IsNullOrEmpty(id) || id == "unknown") return;
                         // SETTINGS-R5 H1: the operation is the row's bound snapshot - its
@@ -13121,366 +13201,323 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 UIFactory.SetText(txtShopCategoryDesc, KbShopTabDesc(di));
             }
 
-            var rawItems = ApiClient.CachedShopItems;
-            // Partition + sort: titles -> trails -> colors -> nametags -> player_colors. Cheapest first within each kind.
-            var titles = new List<ApiClient.ShopItemData>();
-            var trails = new List<ApiClient.ShopItemData>();
-            var colors = new List<ApiClient.ShopItemData>();
-            var nametags = new List<ApiClient.ShopItemData>();
-            var pcolors = new List<ApiClient.ShopItemData>();
-            var cursors = new List<ApiClient.ShopItemData>();
-            var effects = new List<ApiClient.ShopItemData>();
-            var faces = new List<ApiClient.ShopItemData>();
-            var dances = new List<ApiClient.ShopItemData>();
-            var others = new List<ApiClient.ShopItemData>();
-            if (rawItems != null)
-            {
-                foreach (var it in rawItems)
-                {
-                    if (it.kind == "trail") trails.Add(it);
-                    else if (it.kind == "color") colors.Add(it);
-                    else if (it.kind == "nametag") nametags.Add(it);
-                    else if (it.kind == "player_color") pcolors.Add(it);
-                    else if (it.kind == "cursor_color") cursors.Add(it);
-                    else if (it.kind == "player_effect") effects.Add(it);
-                    // Character cosmetics (v1.30, bug #55): their own category —
-                    // The report was them landing under Titles via the
-                    // catch-all on 1.29.1. Purchasable here, EQUIPPED in the
-                    // game's own character editor, so no Set Active button.
-                    else if (it.kind == "face") faces.Add(it);
-                    else if (it.kind == "dance") dances.Add(it);   // Aug 31: emote dances (server version-gates the rows to capable clients)
-                    // Music albums were withdrawn after community feedback; every
-                    // purchase refunded in full. A music row is DROPPED here, never
-                    // bucketed: the catch-all below is bug #55's exact trap, and
-                    // a server that still lists one must not put it under Titles.
-                    else if (it.kind == "music_album") { }
-                    else if (it.kind == "utility") others.Add(it);
-                    else titles.Add(it);
-                }
-                titles.Sort((a, b) => a.price.CompareTo(b.price));
-                trails.Sort((a, b) => a.price.CompareTo(b.price));
-                dances.Sort((a, b) => a.price.CompareTo(b.price));
-                // Colors sort (July 12 item 3): the VANILLA skins (Sky, Poison,
-                // Gold, ... — presets that just reproduce a vanilla art) group
-                // together at the top, custom-designed palettes after. Price then
-                // alphabetical within each group.
-                colors.Sort((a, b) => {
-                    bool va = CustomMapColors.IsVanillaStyled(a.sku);
-                    bool vb = CustomMapColors.IsVanillaStyled(b.sku);
-                    if (va != vb) return va ? -1 : 1;
-                    int p = a.price.CompareTo(b.price);
-                    if (p != 0) return p;
-                    return string.Compare(a.name, b.name, StringComparison.OrdinalIgnoreCase);
-                });
-                // Sort nametag items so the shop reads top-to-bottom: stackable formatting
-                // first (bold/italic/etc), then colors, highlights, sizes, fonts. Within
-                // each subgroup fall back to alphabetical.
-                nametags.Sort((a, b) =>
-                {
-                    // Neon items share the "color" subgroup but rank AFTER the plain
-                    // colors so they cluster as a premium block at the bottom of the
-                    // section instead of getting alphabetically interleaved.
-                    int rank(string sku) {
-                        if (sku.StartsWith("nametag_neon_", StringComparison.OrdinalIgnoreCase)) return 2;
-                        string sub = NametagStyler.GetSubgroup(sku);
-                        if (sub == null)   return 0;  // bold/italic/underline/strike
-                        if (sub == "color") return 1;
-                        if (sub == "glow")  return 3;
-                        if (sub == "size")  return 4;
-                        return 5;  // font
-                    }
-                    int r = rank(a.sku).CompareTo(rank(b.sku));
-                    if (r != 0) return r;
-                    // Within the neon block sort by price asc — keeps any future tier
-                    // (e.g. animated rainbow at 1500g) clustered with its peers.
-                    int p = a.price.CompareTo(b.price);
-                    if (p != 0) return p;
-                    return string.Compare(a.name, b.name, StringComparison.OrdinalIgnoreCase);
-                });
-                pcolors.Sort((a, b) => a.price.CompareTo(b.price));
-                cursors.Sort((a, b) => a.price.CompareTo(b.price));
-                effects.Sort((a, b) => a.price.CompareTo(b.price));
-                faces.Sort((a, b) => a.price.CompareTo(b.price));
-                others.Sort((a, b) => a.price.CompareTo(b.price));
-            }
-            var sorted = new List<ApiClient.ShopItemData>();
-            // Apply tab filter: keep only items matching the active category. Tab 0=All
-            // keeps every list; any other tab keeps ONLY its own list so the render loop
-            // skips the rest and their section headers hide via the if(count>0) gate.
-            // 1 Cosmetics, 2 Name Styles, 3 Maps, 4 Titles, 5 Trails, 6 Body Color, 7 Cursor, 8 Effects, 9 Other, 10 Dances.
-            if (shopCategoryFilter != 0)
-            {
-                if (shopCategoryFilter != 1) faces.Clear();
-                if (shopCategoryFilter != 2) nametags.Clear();
-                if (shopCategoryFilter != 3) colors.Clear();
-                if (shopCategoryFilter != 4) titles.Clear();
-                if (shopCategoryFilter != 5) trails.Clear();
-                if (shopCategoryFilter != 6) pcolors.Clear();
-                if (shopCategoryFilter != 7) cursors.Clear();
-                if (shopCategoryFilter != 8) effects.Clear();
-                if (shopCategoryFilter != 9) others.Clear();
-                if (shopCategoryFilter != 10) dances.Clear();   // Sept 1: Dances got a real tab
-            }
-
-            sorted.AddRange(faces);
-            sorted.AddRange(nametags);
-            sorted.AddRange(colors);
-            sorted.AddRange(titles);
-            sorted.AddRange(trails);
-            sorted.AddRange(pcolors);
-            sorted.AddRange(cursors);
-            sorted.AddRange(effects);
-            sorted.AddRange(others);
-
-            // Slot ordering inside the container (VLG renders in sibling order):
-            //   [Titles header][title rows...][Trails header][trail rows...][Colors header][color rows...]
-            int sibling = 0;
-            // Render order matches the tab order (v1.32 item 9):
-            // Cosmetics, Name Styles, Maps, Titles, Trails, Body Color, Cursor, Effects, Other.
-            int rowIdx = 0;
-            if (faces.Count > 0 && shopFacesHeader != null)
-            {
-                shopFacesHeader.SetActive(true);
-                shopFacesHeader.transform.SetSiblingIndex(sibling++);
-            }
-            else if (shopFacesHeader != null) shopFacesHeader.SetActive(false);
-            // Bug batch item 9: artist filter boxes + filtered face list. The row
-            // only appears when at least one cosmetic has a real artist credit.
-            var facesShown = faces;
-            {
-                bool anyCredited = false;
-                var artistNames = new List<string>();
-                foreach (var f in faces)
-                {
-                    string an = string.IsNullOrEmpty(f.artist_name) ? SHOP_HOUSE_ARTIST : f.artist_name;
-                    if (!string.IsNullOrEmpty(f.artist_name)) anyCredited = true;
-                    if (!artistNames.Contains(an)) artistNames.Add(an);
-                }
-                bool showFilter = faces.Count > 0 && anyCredited && shopArtistFilterRow != null;
-                if (shopArtistFilterRow != null) shopArtistFilterRow.SetActive(showFilter);
-                if (showFilter)
-                {
-                    artistNames.Sort(StringComparer.OrdinalIgnoreCase);
-                    // "House" sorts with the rest; pin it last so real artists lead.
-                    if (artistNames.Remove(SHOP_HOUSE_ARTIST)) artistNames.Add(SHOP_HOUSE_ARTIST);
-                    var btnNames = new List<string> { "" };  // "" = All
-                    /* Aug 7 item 10: "New" beside All — the same newest set the
-                     * Home panel shows. Sentinel is a control char: artist
-                     * names are user-authored, so the literal string "New"
-                     * could be hijacked by an artist named New. Only offered
-                     * when the newest cache has faces to filter by. */
-                    var newestFaceSkus = new HashSet<string>();
-                    var newest = ApiClient.CachedNewestCosmetics;
-                    if (newest != null)
-                        foreach (var nc in newest)
-                            if (nc != null && nc.kind == "face" && !string.IsNullOrEmpty(nc.sku))
-                                newestFaceSkus.Add(nc.sku);
-                    if (newestFaceSkus.Count > 0) btnNames.Add(SHOP_NEW_FILTER);
-                    btnNames.AddRange(artistNames);
-                    SyncShopArtistFilterButtons(btnNames);
-                    shopArtistFilterRow.transform.SetSiblingIndex(sibling++);
-                    if (shopArtistFilter == SHOP_NEW_FILTER)
-                    {
-                        facesShown = faces.FindAll(f => newestFaceSkus.Contains(f.sku));
-                        if (facesShown.Count == 0) { shopArtistFilter = null; facesShown = faces; }
-                    }
-                    else if (!string.IsNullOrEmpty(shopArtistFilter))
-                    {
-                        facesShown = faces.FindAll(f =>
-                            (string.IsNullOrEmpty(f.artist_name) ? SHOP_HOUSE_ARTIST : f.artist_name) == shopArtistFilter);
-                        if (facesShown.Count == 0) { shopArtistFilter = null; facesShown = faces; }
-                    }
-                }
-                else shopArtistFilter = null;
-            }
-            for (int i = 0; i < facesShown.Count && rowIdx < shopRows.Count; i++, rowIdx++)
-            {
-                ApplyShopRow(shopRows[rowIdx], facesShown[i], balance, s);
-                shopRows[rowIdx].root.transform.SetSiblingIndex(sibling++);
-            }
-
-            if (nametags.Count > 0 && shopNametagsHeader != null)
-            {
-                shopNametagsHeader.SetActive(true);
-                shopNametagsHeader.transform.SetSiblingIndex(sibling++);
-            }
-            else if (shopNametagsHeader != null) shopNametagsHeader.SetActive(false);
-            for (int i = 0; i < nametags.Count && rowIdx < shopRows.Count; i++, rowIdx++)
-            {
-                ApplyShopRow(shopRows[rowIdx], nametags[i], balance, s);
-                shopRows[rowIdx].root.transform.SetSiblingIndex(sibling++);
-            }
-
-            if (colors.Count > 0 && shopColorsHeader != null)
-            {
-                shopColorsHeader.SetActive(true);
-                shopColorsHeader.transform.SetSiblingIndex(sibling++);
-            }
-            else if (shopColorsHeader != null) shopColorsHeader.SetActive(false);
-            for (int i = 0; i < colors.Count && rowIdx < shopRows.Count; i++, rowIdx++)
-            {
-                ApplyShopRow(shopRows[rowIdx], colors[i], balance, s);
-                shopRows[rowIdx].root.transform.SetSiblingIndex(sibling++);
-            }
-
-            // Item 12 follow-up (Sept 23): the title ladders are entries
-            // of THIS section - one per ladder the answer carries.
-            // ORDER (five-tier build, board row 29): the titles that cost
-            // nothing (earned titles and 0-gold titles) first, owned ones
-            // ahead; then the ladders, grouped by ladder in the answer's
-            // order (animal, card, playstyle, shop, numeral) under their
-            // sub-header; then the single shop titles, cheapest first. Planned BEFORE the header decision: a line's
-            // rungs leave the ordinary list only when its entry renders
-            // (TitleLadderRules.PlanSection), so every rung shows exactly once
-            // (a row of its own with no board in hand, inside its entry with
-            // one), and a section holding only ladders still gets its header.
-            bool showLadders = shopCategoryFilter == 0 || shopCategoryFilter == 4;
+            // SHOP-REDESIGN-1 (B2): RefreshShop no longer repaints the page. It makes
+            // ShopRules' plan from the cached answers and the page's choices, and
+            // paints only the difference from the plan the page holds: a card whose
+            // place or state changed. A dirty mark that changes nothing (the most
+            // common, from the ~585 marking sites of plugin/) paints nothing.
+            // Item 12 follow-up (Sept 23) and the five-tier build (board row 29):
+            // the ladder entries are planned BEFORE the plan (and so before the
+            // header decision): a line's rungs leave the ordinary titles only
+            // while its entry renders (TitleLadderRules.PlanSection), so every
+            // rung shows exactly once, and a section of ladders alone keeps its
+            // header (plan.TitlesHeader).
             var ladderFolded = TitleLaddersUI.PlanShopSection();
-            titles.RemoveAll(t => t != null && t.sku != null && ladderFolded.Contains(t.sku));
-            int ladderRows = showLadders ? TitleLaddersUI.ShopSectionRows : 0;
-            if ((titles.Count > 0 || ladderRows > 0) && shopTitlesHeader != null)
+            var newestFaces = ShopNewestFaceSkus();
+            var inp = new ShopRules.Input
             {
-                shopTitlesHeader.SetActive(true);
-                shopTitlesHeader.transform.SetSiblingIndex(sibling++);
+                Items = MapShopItems(ApiClient.CachedShopItems),
+                Category = shopCategoryFilter,
+                Artists = shopArtistFilters,
+                NewestFaceSkus = newestFaces,
+                Search = shopSearchApplied,
+                LadderFolded = ladderFolded,
+                LadderRows = TitleLaddersUI.ShopSectionRows,
+                Balance = balance,
+                SelectedSku = shopSelectedSku,
+                Generation = ShopGeneration(s),
+                Active = it => ShopItemActive(s, it.Kind, it.Sku, it.Name),
+                Previewing = ShopItemPreviewing,
+                ArtReady = it => it.Kind != "face" || CustomCosmetics.GetShopSprite(it.Sku) != null,
+                ShownText = it => I18n.Tr(it.Name ?? "") + " " + I18n.Tr(it.Description ?? ""),
+            };
+            var plan = ShopRules.Build(inp);
+            // T3: the picker offers the roster the plan read, and keeps only the
+            // ticked names that still show something.
+            shopArtistRoster.Clear();
+            shopArtistRoster.AddRange(plan.ArtistRoster);
+            shopArtistNewOffered = newestFaces.Count > 0;
+            shopArtistFilters.Clear();
+            shopArtistFilters.AddRange(plan.ArtistsKept);
+            if (shopArtistDropBtn != null)
+            {
+                if (shopArtistDropBtn.activeSelf != plan.ArtistPickerShown) shopArtistDropBtn.SetActive(plan.ArtistPickerShown);
+                if (plan.ArtistPickerShown && shopArtistDropTxt != null)
+                {
+                    if (shopArtistFilters.Count == 0) UIFactory.SetText(shopArtistDropTxt, "Artists");
+                    else UIFactory.SetTextRaw(shopArtistDropTxt, I18n.Tr("Artists") + " (" + shopArtistFilters.Count.ToString(_INV) + ")");
+                }
             }
-            else if (shopTitlesHeader != null) shopTitlesHeader.SetActive(false);
-            var freeTitles = titles.FindAll(t => t != null && t.price <= 0);
-            var paidTitles = titles.FindAll(t => t != null && t.price > 0);
-            // Stable: owned first, then the order the price sort left.
-            freeTitles = OrderOwnedFirst(freeTitles);
-            for (int i = 0; i < freeTitles.Count && rowIdx < shopRows.Count; i++, rowIdx++)
+            // T4: the one equip line, while character cosmetics show.
+            var hintGo = (txtShopEquipHint as Component)?.gameObject;
+            if (hintGo != null && hintGo.activeSelf != plan.EquipHintShown) hintGo.SetActive(plan.EquipHintShown);
+
+            var d = ShopRules.Difference(shopHeld, plan);
+            shopHeld = d.Applied;
+            // #98 (no silent cap): a plan that wants more cards than the cap says so.
+            if (plan.Total > ShopRules.CardCap)
+                Plugin.Log.LogWarning($"[SHOP] row pool exhausted: {plan.Total} items for {ShopRules.CardCap} cards - trailing categories truncated (raise ShopRules.CardCap)");
+            foreach (var op in d.Ops)
             {
-                ApplyShopRow(shopRows[rowIdx], freeTitles[i], balance, s);
-                shopRows[rowIdx].root.transform.SetSiblingIndex(sibling++);
-            }
-            sibling = TitleLaddersUI.PaintShopEntries(showLadders, sibling, s != null ? balance : (int?)null);
-            for (int i = 0; i < paidTitles.Count && rowIdx < shopRows.Count; i++, rowIdx++)
-            {
-                ApplyShopRow(shopRows[rowIdx], paidTitles[i], balance, s);
-                shopRows[rowIdx].root.transform.SetSiblingIndex(sibling++);
+                int sec = (int)op.Section;
+                var slots = shopSlots[sec];
+                if (op.Card == null)
+                {
+                    if (op.Index < slots.Count) ReleaseShopCard(slots[op.Index]);
+                    continue;
+                }
+                // B3: a card is made the first time a plan needs this slot.
+                while (slots.Count <= op.Index && shopRows.Count < ShopRules.CardCap && shopGrids[sec] != null)
+                {
+                    var made = CreateShopRow(shopGrids[sec].transform, shopRows.Count);
+                    shopRows.Add(made);
+                    slots.Add(made);
+                }
+                if (op.Index >= slots.Count) continue;   // over the cap: logged above
+                var data = op.Card.It.Source as ApiClient.ShopItemData;
+                if (data != null) ApplyShopRow(slots[op.Index], data, balance, s);
             }
 
-            if (trails.Count > 0 && shopTrailsHeader != null)
+            // The sections in the tab order (v1.32 item 9): each header, then its
+            // grid. Titles: the header, the free titles' grid, the ladder entries,
+            // the priced titles' grid.
+            int sibling = 0;
+            for (int sec = 0; sec < ShopRules.SectionCount; sec++)
             {
-                shopTrailsHeader.SetActive(true);
-                shopTrailsHeader.transform.SetSiblingIndex(sibling++);
+                var id = (ShopRules.Sec)sec;
+                var header = ShopHeaderOf(id);
+                bool shown = d.Shown[sec];
+                if (id == ShopRules.Sec.TitlesFree)
+                {
+                    if (header != null && header.activeSelf != plan.TitlesHeader) header.SetActive(plan.TitlesHeader);
+                    if (header != null && plan.TitlesHeader) header.transform.SetSiblingIndex(sibling++);
+                }
+                else if (id != ShopRules.Sec.TitlesPaid && header != null)
+                {
+                    if (header.activeSelf != shown) header.SetActive(shown);
+                    if (shown) header.transform.SetSiblingIndex(sibling++);
+                }
+                var grid = shopGrids[sec];
+                if (grid != null)
+                {
+                    if (grid.activeSelf != shown) grid.SetActive(shown);
+                    if (shown)
+                    {
+                        grid.transform.SetSiblingIndex(sibling++);
+                        SizeShopGrid(grid, Math.Min(plan.Sections[sec].Cards.Count, shopSlots[sec].Count));
+                    }
+                }
+                if (id == ShopRules.Sec.TitlesFree)
+                    sibling = TitleLaddersUI.PaintShopEntries(plan.LaddersShown, sibling, s != null ? balance : (int?)null);
             }
-            else if (shopTrailsHeader != null) shopTrailsHeader.SetActive(false);
-            for (int i = 0; i < trails.Count && rowIdx < shopRows.Count; i++, rowIdx++)
-            {
-                ApplyShopRow(shopRows[rowIdx], trails[i], balance, s);
-                shopRows[rowIdx].root.transform.SetSiblingIndex(sibling++);
-            }
-
-            if (dances.Count > 0 && shopDancesHeader != null)
-            {
-                shopDancesHeader.SetActive(true);
-                shopDancesHeader.transform.SetSiblingIndex(sibling++);
-            }
-            else if (shopDancesHeader != null) shopDancesHeader.SetActive(false);
-            for (int i = 0; i < dances.Count && rowIdx < shopRows.Count; i++, rowIdx++)
-            {
-                ApplyShopRow(shopRows[rowIdx], dances[i], balance, s);
-                shopRows[rowIdx].root.transform.SetSiblingIndex(sibling++);
-            }
-
-            if (pcolors.Count > 0 && shopPColorsHeader != null)
-            {
-                shopPColorsHeader.SetActive(true);
-                shopPColorsHeader.transform.SetSiblingIndex(sibling++);
-            }
-            else if (shopPColorsHeader != null) shopPColorsHeader.SetActive(false);
-            for (int i = 0; i < pcolors.Count && rowIdx < shopRows.Count; i++, rowIdx++)
-            {
-                ApplyShopRow(shopRows[rowIdx], pcolors[i], balance, s);
-                shopRows[rowIdx].root.transform.SetSiblingIndex(sibling++);
-            }
-
-            if (cursors.Count > 0 && shopCursorHeader != null)
-            {
-                shopCursorHeader.SetActive(true);
-                shopCursorHeader.transform.SetSiblingIndex(sibling++);
-            }
-            else if (shopCursorHeader != null) shopCursorHeader.SetActive(false);
-            for (int i = 0; i < cursors.Count && rowIdx < shopRows.Count; i++, rowIdx++)
-            {
-                ApplyShopRow(shopRows[rowIdx], cursors[i], balance, s);
-                shopRows[rowIdx].root.transform.SetSiblingIndex(sibling++);
-            }
-
-            if (effects.Count > 0 && shopEffectsHeader != null)
-            {
-                shopEffectsHeader.SetActive(true);
-                shopEffectsHeader.transform.SetSiblingIndex(sibling++);
-            }
-            else if (shopEffectsHeader != null) shopEffectsHeader.SetActive(false);
-            for (int i = 0; i < effects.Count && rowIdx < shopRows.Count; i++, rowIdx++)
-            {
-                ApplyShopRow(shopRows[rowIdx], effects[i], balance, s);
-                shopRows[rowIdx].root.transform.SetSiblingIndex(sibling++);
-            }
-
-            if (others.Count > 0 && shopOtherHeader != null)
-            {
-                shopOtherHeader.SetActive(true);
-                shopOtherHeader.transform.SetSiblingIndex(sibling++);
-            }
-            else if (shopOtherHeader != null) shopOtherHeader.SetActive(false);
-            for (int i = 0; i < others.Count && rowIdx < shopRows.Count; i++, rowIdx++)
-            {
-                ApplyShopRow(shopRows[rowIdx], others[i], balance, s);
-                shopRows[rowIdx].root.transform.SetSiblingIndex(sibling++);
-            }
-
-            // Hide leftovers. Bound on rowIdx (rows actually filled this pass),
-            // not sorted.Count — the artist filter can shrink the face section,
-            // and stale rows between the two counts would keep old content.
-            int totalWanted = facesShown.Count + nametags.Count + colors.Count + titles.Count
-                + trails.Count + dances.Count + pcolors.Count + cursors.Count + effects.Count + others.Count;
-            if (totalWanted > shopRows.Count)
-                Plugin.Log.LogWarning($"[SHOP] row pool exhausted: {totalWanted} items for {shopRows.Count} rows - trailing categories truncated (raise the pool)");
-            for (int i = rowIdx; i < shopRows.Count; i++)
-                shopRows[i].root.SetActive(false);
         }
 
-        // Bug batch item 9: pooled filter buttons. names[0] is "" (All); the rest
-        // are artist display names. onClick reads the CURRENT name via the parallel
-        // list so pooled buttons survive roster changes between refreshes.
-        private static void SyncShopArtistFilterButtons(List<string> names)
+        // ── SHOP-REDESIGN-1: the grid, the search, the picker ─────────────
+
+        /// <summary>The shop's cached items as ShopRules reads them; the two sort
+        /// keys that live in Unity-side classes are read here.</summary>
+        private static List<ShopRules.Item> MapShopItems(List<ApiClient.ShopItemData> src)
         {
-            while (shopArtistBtns.Count < names.Count)
+            var outp = new List<ShopRules.Item>(src != null ? src.Count : 0);
+            if (src == null) return outp;
+            foreach (var it in src)
             {
-                int ii = shopArtistBtns.Count;
-                // 16pt / 150x30 (was 13pt / 120x24): the artist tabs are the section's
-                // primary navigation and read undersized next to the row text (Sid,
-                // July 13 item 2 — text is already bold via CreateText's default).
-                var b = UIFactory.CreateButton($"shArt{ii}", shopArtistFilterRow.transform, "", 16f, C_LABEL, C_BTN,
-                    () =>
-                    {
-                        string v = ii < shopArtistBtnNames.Count ? shopArtistBtnNames[ii] : "";
-                        shopArtistFilter = string.IsNullOrEmpty(v) ? null : v;
-                        dirty = true;
-                    }, sizeDelta: new Vector2(150, 30));
-                shopArtistBtns.Add(b);
-                shopArtistBtnTexts.Add(UIFactory.GetButtonText(b));
+                if (it == null) continue;
+                outp.Add(new ShopRules.Item
+                {
+                    Id = it.id, Sku = it.sku, Kind = it.kind, Name = it.name, Description = it.description,
+                    Rarity = it.rarity, PreviewColor = it.preview_color, ArtistName = it.artist_name,
+                    Price = it.price, StockLimit = it.stock_limit, StockSold = it.stock_sold, Owned = it.owned,
+                    VanillaStyled = it.kind == "color" && it.sku != null && CustomMapColors.IsVanillaStyled(it.sku),
+                    NametagRank = it.kind == "nametag" ? ShopNametagRank(it.sku) : 0,
+                    Source = it,
+                });
             }
-            while (shopArtistBtnNames.Count < shopArtistBtns.Count) shopArtistBtnNames.Add("");
-            for (int i = 0; i < shopArtistBtns.Count; i++)
+            return outp;
+        }
+
+        /// <summary>The nametag order RefreshShop sorted by: stackable formatting
+        /// first, then colours, the neon block, glows, sizes, fonts.</summary>
+        private static int ShopNametagRank(string sku)
+        {
+            if (string.IsNullOrEmpty(sku)) return 5;
+            if (sku.StartsWith("nametag_neon_", StringComparison.OrdinalIgnoreCase)) return 2;
+            string sub = NametagStyler.GetSubgroup(sku);
+            if (sub == null) return 0;    // bold/italic/underline/strike
+            if (sub == "color") return 1;
+            if (sub == "glow") return 3;
+            if (sub == "size") return 4;
+            return 5;                     // font
+        }
+
+        /// <summary>The face skus of the newest-cosmetics answer: the picker's "New".</summary>
+        private static HashSet<string> ShopNewestFaceSkus()
+        {
+            var set = new HashSet<string>();
+            var newest = ApiClient.CachedNewestCosmetics;
+            if (newest != null)
+                foreach (var nc in newest)
+                    if (nc != null && nc.kind == "face" && !string.IsNullOrEmpty(nc.sku))
+                        set.Add(nc.sku);
+            return set;
+        }
+
+        /// <summary>What every card's text depends on beyond its own item: the
+        /// language, the name the nametag previews show, the admin flag (the
+        /// Artist button) and the dance wheel's key (KbShopItemDesc).</summary>
+        private static string ShopGeneration(ApiClient.PlayerStatsData s)
+        {
+            string previewName = s?.display_name;
+            if (string.IsNullOrEmpty(previewName)) previewName = MatchTracker.LocalDisplayName;
+            return I18n.Locale + "|" + (previewName ?? "") + "|" + (ApiClient.IsAdmin ? "1" : "0") + "|"
+                   + KeybindRowFace(KeybindRules.DanceWheel);
+        }
+
+        /// <summary>Whether the item's preview runs, as its Preview button paints it.</summary>
+        private static bool ShopItemPreviewing(ShopRules.Item it)
+        {
+            if (it.Kind == "trail") return TrailPreview.IsActive && TrailPreview.ActiveSku == it.Sku;
+            if (it.Kind == "player_effect") return PlayerEffectCosmetic.PreviewSku == it.Sku;
+            if (it.Kind == "dance") return DanceEmotes.PreviewSku == it.Sku;
+            return false;
+        }
+
+        private static GameObject ShopHeaderOf(ShopRules.Sec id)
+        {
+            switch (id)
             {
-                bool used = i < names.Count;
-                shopArtistBtns[i].SetActive(used);
-                if (!used) continue;
-                shopArtistBtnNames[i] = names[i];
-                PoolBinding.Bind(shopArtistBtns[i], "f:" + names[i]);   // SETTINGS-R3 H2: the filter this button applies
-                bool active = string.IsNullOrEmpty(names[i]) ? shopArtistFilter == null : shopArtistFilter == names[i];
-                // Sentinel chips render translated labels; real artist names
-                // stay SetTextRaw (user-authored).
-                if (string.IsNullOrEmpty(names[i])) UIFactory.SetText(shopArtistBtnTexts[i], "All");
-                else if (names[i] == SHOP_NEW_FILTER) UIFactory.SetText(shopArtistBtnTexts[i], "New");
-                else UIFactory.SetTextRaw(shopArtistBtnTexts[i], names[i]);  /* find 15: artist names are user-authored */
-                UIFactory.SetImageColor(shopArtistBtns[i], active ? C_TABACT : C_BTN);
-                UIFactory.SetColor(shopArtistBtnTexts[i], active ? C_WHITE : C_LABEL);
+                case ShopRules.Sec.Faces: return shopFacesHeader;
+                case ShopRules.Sec.Nametags: return shopNametagsHeader;
+                case ShopRules.Sec.Colors: return shopColorsHeader;
+                case ShopRules.Sec.TitlesFree:
+                case ShopRules.Sec.TitlesPaid: return shopTitlesHeader;
+                case ShopRules.Sec.Trails: return shopTrailsHeader;
+                case ShopRules.Sec.Dances: return shopDancesHeader;
+                case ShopRules.Sec.PColors: return shopPColorsHeader;
+                case ShopRules.Sec.Cursors: return shopCursorHeader;
+                case ShopRules.Sec.Effects: return shopEffectsHeader;
+                default: return shopOtherHeader;
             }
+        }
+
+        /// <summary>A slot past a section's new count: hidden, unbound (its sku and
+        /// binding cleared, so no press acts on it), kept for the next bind.</summary>
+        private static void ReleaseShopCard(ShopRow r)
+        {
+            if (r == null) return;
+            r.shown = false;
+            r.binding = null;
+            r.sku = null;
+            PoolBinding.Bind(r.root, "");
+            if (r.artImg != null) TrackAnimatedThumb(r.artImg, null, 0f);
+            if (r.root != null && r.root.activeSelf) r.root.SetActive(false);
+        }
+
+        /// <summary>The page was rebuilt: the grids, their cards and the held plan
+        /// went with it (the BuildPage pool hygiene, #147/#149/#150).</summary>
+        private static void ShopPoolReset()
+        {
+            shopHeld = null;
+            for (int i = 0; i < ShopRules.SectionCount; i++) { shopGrids[i] = null; shopSlots[i].Clear(); }
+            shopArtistDropBtn = null; shopArtistDropTxt = null; shopSearchField = null; txtShopEquipHint = null; shopContentRT = null;
+        }
+
+        // One grid per section (T1, after the community fork's CreateShopGrid). It
+        // starts hidden; RefreshShop shows it and keeps its height (SizeShopGrid).
+        private static GameObject CreateShopGrid(Transform parent, string name)
+        {
+            var go = new GameObject(name);
+            go.transform.SetParent(parent, false);
+            go.AddComponent<RectTransform>();
+            UIFactory.AddGrid(go, SHOP_CELL_W, SHOP_CELL_H, SHOP_CELL_SP, shopGridColumns);
+            UIFactory.AddLE(go, prefH: 0, minH: 0, flexH: 0);
+            go.SetActive(false);
+            return go;
+        }
+
+        // The column count follows the LIVE content width (the scroll viewport
+        // changes with the window's aspect); the height is rows x cell + gaps,
+        // since GridLayoutGroup reports none to the parent.
+        private static void SizeShopGrid(GameObject grid, int count)
+        {
+            int cols = shopGridColumns;
+            try
+            {
+                float w = shopContentRT != null ? shopContentRT.rect.width : 0f;
+                if (w > 100f) cols = Mathf.Max(1, Mathf.FloorToInt((w + SHOP_CELL_SP) / (SHOP_CELL_W + SHOP_CELL_SP)));
+            }
+            catch { }
+            shopGridColumns = cols;
+            UIFactory.SetGridColumns(grid, cols);
+            int rows = (count + cols - 1) / cols;
+            UIFactory.SetPrefH(grid, rows * SHOP_CELL_H + Mathf.Max(0, rows - 1) * SHOP_CELL_SP);
+        }
+
+        // T2: the search box's text. A key only stamps the settle clock; the plan
+        // reads shopSearchApplied, which TickShopSearch moves once the keys stop
+        // for ShopRules.SearchSettleSeconds (B2: a burst of keys, one plan).
+        public static string ShopSearch
+        {
+            get { return shopSearchTyped; }
+            set
+            {
+                string v = ShopRules.CleanSearch(value);
+                if (shopSearchTyped == v) return;
+                shopSearchTyped = v;
+                shopSearchClock.Typed(Time.realtimeSinceStartup);
+            }
+        }
+        public static Rect GetShopSearchScreenRect()
+        {
+            try
+            {
+                var go = (shopSearchField as Component)?.gameObject;
+                if (go == null || !go.activeInHierarchy) return new Rect(0, 0, 0, 0);
+                var rt = go.GetComponent<RectTransform>();
+                if (rt == null) return new Rect(0, 0, 0, 0);
+                var c = new Vector3[4]; rt.GetWorldCorners(c);
+                float x = c[0].x, w = c[2].x - c[0].x, h = c[1].y - c[0].y;
+                float guiY = Screen.height - c[1].y;
+                if (w < 1f || h < 1f) return new Rect(0, 0, 0, 0);
+                return new Rect(x, guiY, w, h);
+            }
+            catch { return new Rect(0, 0, 0, 0); }
+        }
+        private static void TickShopSearch()
+        {
+            if (!shopSearchClock.Due(Time.realtimeSinceStartup)) return;
+            if (shopSearchApplied == shopSearchTyped) return;
+            shopSearchApplied = shopSearchTyped;
+            if (currentTab == 4) dirty = true;
+        }
+
+        // T3: the artist filter as a multi-select picker (ShowPicker), after the
+        // community fork's OpenShopArtistPicker. "New" leads when the newest
+        // answer has faces; real names follow, House last.
+        private static void OpenShopArtistPicker()
+        {
+            ShowPicker(I18n.Tr("Artists"),
+                () =>
+                {
+                    var list = new List<string>();
+                    if (shopArtistNewOffered) list.Add(SHOP_NEW_FILTER);
+                    list.AddRange(shopArtistRoster);
+                    return list;
+                },
+                k => k == SHOP_NEW_FILTER ? I18n.Tr("New") : k,
+                k => C_WHITE,
+                k => shopArtistFilters.Contains(k),
+                k => ToggleShopArtist(k),
+                multiSelect: true);
+        }
+
+        /// <summary>Ticks or unticks one artist name in the shop's own filter and
+        /// marks the page for a repaint.</summary>
+        private static void ToggleShopArtist(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return;
+            if (!shopArtistFilters.Remove(name)) shopArtistFilters.Add(name);
+            dirty = true;
         }
 
         // Aug 11 review find 3: stamped body-colour hexes can be near-black
@@ -13507,9 +13544,12 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             return ReadableColorRules.Hex(hex, "#FFFFFF", ReadableSurfaces.Model(surface));
         }
 
-        // Visible-character budget for a shop row's name cell — see the note at
-        // the SetTextRaw below for how ~52 falls out of the column's width.
-        private const int SHOP_NAME_BUDGET = 52;
+        // Visible-character budgets of a card's two one-line cells (SHOP-REDESIGN-1):
+        // the name line is the 284px card less the 70px price at 15pt, about 210px,
+        // about 22 characters at Gravity's ~0.62x-point-size average; the author
+        // line is 280px at 13pt, about 34. Both cut, never overflow the card.
+        private const int SHOP_NAME_BUDGET = 22;
+        private const int SHOP_ARTIST_BUDGET = 34;
 
         // ── Server-enum display vocab (Aug 15 item 3, Kyltist) ─────────────
         // shop_items.rarity / kind are finite server value sets rendered via
@@ -13714,12 +13754,15 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
              * The rarity moved to a local ONLY to charge its own width — it is a
              * variable either way, so nothing changes for the extractor (shop
              * display strings come from the tools/shop_strings.json snapshot). */
-            string nameDisp, artistDisp;
-            FitTwoParts(nameRaw, artistRaw, SHOP_NAME_BUDGET,
-                        4 + rarityDisp.Length + (artistRaw.Length > 0 ? 5 : 0), 0,
-                        out nameDisp, out artistDisp);
-            string artistTag = artistDisp.Length > 0 ? "  " + I18n.TrF("<color=#7FE8C3>by {0}</color>", artistDisp) : "";
-            UIFactory.SetTextRaw(r.txtName, ReadableColorRules.Spans($"<color={col}>{nameDisp}</color>  <color=#888>({rarityDisp})</color>{artistTag}", rowModel));
+            // SHOP-REDESIGN-1 (T1): the card's name line carries the name and the
+            // rarity, cut to the card's budget; the author has its own line, cut
+            // to its own ("by " is the structural part).
+            string nameDisp, artistDisp, unusedB;
+            FitTwoParts(nameRaw, "", SHOP_NAME_BUDGET, 4 + rarityDisp.Length, 0, out nameDisp, out unusedB);
+            FitTwoParts(artistRaw, "", SHOP_ARTIST_BUDGET, 3, 0, out artistDisp, out unusedB);
+            UIFactory.SetTextRaw(r.txtName, ReadableColorRules.Spans($"<color={col}>{nameDisp}</color>  <color=#888>({rarityDisp})</color>", rowModel));
+            UIFactory.SetTextRaw(r.txtArtist, artistDisp.Length > 0
+                ? ReadableColorRules.Spans(I18n.TrF("<color=#7FE8C3>by {0}</color>", artistDisp), rowModel) : "");
 
             // Item 1 previews. Face items: the actual PNG art. Map skins: the
             // designed color scheme as primary/secondary/background swatches.
@@ -13764,36 +13807,12 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             }
             else if (r.artImg != null) TrackAnimatedThumb(r.artImg, null, 0f);
             if (r.artImgGO != null && r.artImgGO.activeSelf != showArt) r.artImgGO.SetActive(showArt);
-            // Cosmetic art x2 (Sid, July 13 item 2): face rows get an 80x80 art
-            // thumbnail and a taller row; every other kind resets to the 40/44
-            // base because rows are pooled and reused across kinds. The bigArt
-            // split is load-bearing (July 21 item 9): body-color glyphs set
-            // showArt but must NOT double every row's height.
-            bool bigArt = showArt && it.kind == "face";
-            // Aug 7 item 10: face art 80->112 / row 88->120 ("make the preview
-            // pictures bigger"). Rows live inside SHSV's flexH:1 ScrollView, so
-            // taller rows only cost scroll length (#63/#199 do not bite here).
-            // Aug 15 item 2 (Kyltist, "Имя XL shows no preview"): the size
-            // nametag skus wrap the preview in their OWN <size=> tag (130-160%)
-            // — a ~27px line in the 18px desc box, which the global Truncate
-            // default clips WHOLE, so everything after "Preview:" vanished in
-            // every locale (the earlier fix at the preview construction removed
-            // only the bold-emphasis upscale, not the sku tags). Render the
-            // TRUE size in a taller box instead of shrinking it — showing the
-            // size IS the preview. nametag_float's <voffset> raises the line
-            // extents the same way, so it rides along. Both prefH AND minH
-            // must move (CreateText pins minH = sizeDelta.y — see SetMinH's
-            // note), and both states are asserted every fill because rows are
-            // pooled across kinds.
-            bool tallPreview = it.kind == "nametag"
-                && (NametagStyler.GetSubgroup(it.sku) == "size" || it.sku == "nametag_float");
-            if (r.artImgGO != null) UIFactory.SetPrefWH(r.artImgGO, bigArt ? 112 : 40, bigArt ? 112 : 40);
-            UIFactory.SetPrefH(r.root, bigArt ? 120 : tallPreview ? 64 : 44);
-            if (r.txtDescGO != null)
-            {
-                UIFactory.SetPrefH(r.txtDescGO, tallPreview ? 30 : 18);
-                UIFactory.SetMinH(r.txtDescGO, tallPreview ? 30 : 18);
-            }
+            // SHOP-REDESIGN-1 (T1): every card has the same fixed 116px picture box
+            // and a fixed cell, so nothing is resized per fill: the face art (Aug 7
+            // item 10's 112px) and the body glyph both stand at 112x112, and the
+            // size-family nametag previews (Aug 15 item 2: their own <size=> tag,
+            // nametag_float's <voffset>) render at their TRUE size in the wrapped
+            // description, which takes the card's free height.
             bool showSwatches = false;
             if (it.kind == "color" && r.swatchGO != null && CustomMapColors.IsCustomSku(it.sku))
             {
@@ -13890,8 +13909,8 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                         ? "  " + I18n.TrF("<color=#FFD94D>({0} of {1} left)</color>", left, it.stock_limit)
                         : "  " + I18n.Tr("<color=#FF6666>(SOLD OUT)</color>");
                 }
-                if (it.kind == "face")
-                    desc += "  " + I18n.Tr("<color=#888>(equip in the character editor)</color>");
+                // SHOP-REDESIGN-1 (T4): the face rows' "(equip in the character
+                // editor)" is the one line at the top of the shop (txtShopEquipHint).
                 if (it.kind == "dance")
                 {
                     // Bug 341: the duration is a client constant (DanceEmotes.Defs,
@@ -13938,6 +13957,8 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             bool isActiveUtility = it.kind == "utility" && isActive;
             r.paintedActive = isActive;
             PoolBinding.Bind(r.root, it.sku + "|" + it.id + "|" + it.kind + "|" + it.name + "|" + it.preview_color + "|" + it.price + "|" + r.paintedActive);
+            r.binding = it.sku + "|" + it.id + "|" + it.kind + "|" + it.name + "|" + it.preview_color + "|" + it.price + "|" + r.paintedActive;
+            r.shown = true;   // SHOP-REDESIGN-1 (B5): the press checks this binding and flag (ShopRules.PressAllowed)
             if (r.setActiveBtn != null)
             {
                 UIFactory.SetImageColor(r.setActiveBtn, isActive

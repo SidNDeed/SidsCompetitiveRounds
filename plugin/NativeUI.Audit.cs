@@ -25,6 +25,13 @@ namespace CompetitiveRounds
                 if (subs == 0) stops.Add(i.ToString(CultureInfo.InvariantCulture));
                 for (int s = 0; s < subs; s++) stops.Add(i.ToString(CultureInfo.InvariantCulture) + ":" + s.ToString(CultureInfo.InvariantCulture));
             }
+            // SHOP-REDESIGN-1 (B7): the shop's search answering a word, and the
+            // artist picker over the cosmetics grid.
+            if (tabPanels != null && tabPanels.Length > 4 && tabPanels[4] != null)
+            {
+                stops.Add("4:0:search");
+                stops.Add("4:" + ShopRules.CatCosmetics.ToString(CultureInfo.InvariantCulture) + ":picker");
+            }
             stops.Add("16");
             stops.Add(TAB_MAIL.ToString(CultureInfo.InvariantCulture));
             return stops;
@@ -34,10 +41,20 @@ namespace CompetitiveRounds
         {
             var parts = stop.Split(':');
             int tab = int.Parse(parts[0], CultureInfo.InvariantCulture);
+            HidePicker();   // SHOP-REDESIGN-1: the picker stop's picker never stands over the next stop
+            if (tab == 4) ShopSearch = "";
             DevOpenTab(tab, -1f, null);
             if (parts.Length < 2) return;
             int sub = int.Parse(parts[1], CultureInfo.InvariantCulture);
-            if (tab == 4) DevSetShopCategory(sub);
+            if (tab == 4)
+            {
+                DevSetShopCategory(sub);
+                // The search stop types one common letter (its plan lands after the
+                // settle time, inside the audit's 1.5 s settle); the picker stop opens
+                // the artist picker as its button does.
+                if (parts.Length > 2 && parts[2] == "search") ShopSearch = "a";
+                else if (parts.Length > 2 && parts[2] == "picker") OpenShopArtistPicker();
+            }
             else if (tab == TAB_SETTINGS) DevSettingsDirective(parts[1]);
             else if (tab == 6) OpenAdminPage(sub);   // the admin tab's pages (ADMIN-UI-1), as its sub-tab press opens one
         }
