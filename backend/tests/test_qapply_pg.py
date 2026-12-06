@@ -3063,7 +3063,8 @@ def test_f6_each_swept_handler_that_a_lock_reaches_ends_the_action(monkeypatch):
     route reaches turns this red. The service lookup's handler is reached
     by making its refresh fall due inside the unit (F7's interleaving)."""
     handlers = _f6_handlers()
-    assert len(handlers) == 42 and sum(1 for h in handlers if h[2] == "goes on") == 19, (
+    # 42 -> 44: client fold 7's fix 1 adds _log_not_recorded (#0 returns, 006100ff) and _report_obs_after_answer (#0 goes on, 1012e9ee).
+    assert len(handlers) == 44 and sum(1 for h in handlers if h[2] == "goes on") == 20, (
         "the sweep moved: re-pin with its reason", [(f, i, a) for f, i, a, _ in handlers])
     key = 0x5F6A11
 
