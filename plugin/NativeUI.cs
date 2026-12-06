@@ -2619,6 +2619,10 @@ namespace CompetitiveRounds
         /// not exist, so a Session button on a row of another player's game can
         /// never open. False while the local id is not known (empty, or the
         /// "unknown" placeholder): the button is then hidden.</summary>
+        /// <summary>P2-F4 (CLIENT-FOLD-7 FIX 1): a 1v1 row shows Session only when its own data proves a sitting
+        /// the report loads: the server's sitting head, a game id, and the game's end time (the report reads
+        /// the sitting from that end; a head with no end answers 404).</summary>
+        private static bool SittingSessionShown(ApiClient.MatchHistoryEntry e){return e!=null&&e.sitting_head&&!string.IsNullOrEmpty(e.match_id)&&!string.IsNullOrEmpty(e.ended_at);}
         private static bool IsOwnSessionPlayer(string steamId){string me=MatchTracker.LocalSteamId;return !string.IsNullOrEmpty(me)&&me!="unknown"&&!string.IsNullOrEmpty(steamId)&&steamId==me;}
 
         /// <summary>SESSION-BTN-1: did the signed-in player play this FFA game?
@@ -7389,7 +7393,9 @@ namespace CompetitiveRounds
                 // server answers a non-participant with not_found anyway, so a
                 // bystander gets no dead control.
                 var s=list[i];
+                // P2-F4: and only for a series with a recorded game in the row's own list (the report loads those games)
                 bool mine=!string.IsNullOrEmpty(meSteam)&&meSteam!="unknown"&&!string.IsNullOrEmpty(s.series_id)
+                          &&s.matches!=null&&s.matches.Count>0
                           &&(meSteam==s.solo_steam||meSteam==s.duo_a_steam||meSteam==s.duo_b_steam);
                 ovtRecentSessionKeys[i]=mine?s.series_id:null;
                 if(ovtRecentSessionBtns[i]!=null)PoolBinding.Bind(ovtRecentSessionBtns[i],ovtRecentSessionKeys[i]);   /* SETTINGS-R3 H2: the series the callback opens */
@@ -10467,8 +10473,8 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                         {
                             if (string.IsNullOrEmpty(sid)) return;
                             var me = MatchTracker.LocalSteamId;
-                            ApiClient.ArtistBlock(me, sid, true, (ok, resp) =>
-                                ShowArtistResult(ok, ok ? $"Blocked {pname}." : resp));
+                            ApiClient.ArtistBlock(me, sid, true, TicketedArtist(I18n.Tr("Block a Player..."), (ok, resp) =>
+                                ok ? $"Blocked {pname}." : resp));
                         });
                 }, sizeDelta: new Vector2(190, 28));
             // Round 3 item 2: artists submit their own cosmetics for review.
@@ -10695,11 +10701,12 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                                     () =>
                                 {
                                     string sid = MatchTracker.LocalSteamId;
+                                    int gifTicket = SurfaceTicket();   // P2-F1: the upload's answer shows on the page it was sent from
                                     ApiClient.ArtistSubmitCosmeticGif(sid, name, slot,
                                         Convert.ToBase64String(bytes), 1.30f, 0f, 0f,
                                         (ok, subId, resp) =>
                                     {
-                                        if (!ok || subId <= 0) { ShowArtistResult(false, resp); return; }
+                                        if (!ok || subId <= 0) { ShowArtistResultAt(gifTicket, I18n.Tr("Upload a Cosmetic..."), false, () => resp); return; }
                                         int surfaceAt = SurfaceTicket();   // M4 (FIX2): the page and request this completion may open over
                                         ApiClient.FetchCosmeticSubmissionPreview(sid, subId, (pOk, sub, _) =>
                                         {
@@ -10723,8 +10730,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                                             CompetitiveUI.OpenCosmeticTestPreview(f1, name, slot,
                                                 (sc, ox, oy) => ApiClient.ArtistUpdateCosmeticPlacement(
                                                     sid, subId, 1, sc, ox, oy,
-                                                    (uOk, uResp) => ShowArtistResult(uOk,
-                                                        uOk ? $"'{name}' submitted for review (animated - speed comes from the GIF)."
+                                                    TicketedArtist(I18n.Tr("Upload a Cosmetic..."), (uOk, uResp) => uOk ? $"'{name}' submitted for review (animated - speed comes from the GIF)."
                                                             : uResp)),
                                                 1.30f, 0f, 0f, "Set size");
                                         });
@@ -10752,8 +10758,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                         ApiClient.ArtistSubmitCosmeticAnimated(
                             MatchTracker.LocalSteamId, name, slot, b64s, fps,
                             renderScale, renderOffsetX, renderOffsetY,
-                            (ok, resp) => ShowArtistResult(ok,
-                                ok ? $"'{name}' submitted ({frames.Count} frames @ {fps:0.0}fps) for review."
+                            TicketedArtist(I18n.Tr("Upload a Cosmetic..."), (ok, resp) => ok ? $"'{name}' submitted ({frames.Count} frames @ {fps:0.0}fps) for review."
                                    : resp));
                     });
                 }, actionLabel: "Preview", showClear: false);
@@ -10774,8 +10779,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                         ApiClient.ArtistSubmitCosmetic(
                             MatchTracker.LocalSteamId, name, slot, b64,
                             renderScale, renderOffsetX, renderOffsetY,
-                            (ok, resp) => ShowArtistResult(ok,
-                                ok ? $"'{name}' submitted for scale/placement review. You'll see the status on this tab."
+                            TicketedArtist(I18n.Tr("Upload a Cosmetic..."), (ok, resp) => ok ? $"'{name}' submitted for scale/placement review. You'll see the status on this tab."
                                    : resp));
                     });
                 }, actionLabel: "Preview", showClear: false);
@@ -10862,9 +10866,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                                     Convert.ToBase64String(bytes),
                                     publishedScale, publishedOffset.x, publishedOffset.y,
                                     scale, offsetX, offsetY,
-                                    (saved, saveResp) => ShowArtistResult(
-                                        saved,
-                                        saved
+                                    TicketedArtist(I18n.Tr("Adjust Placement..."), (saved, saveResp) => saved
                                             ? $"'{item.name}' placement revision sent for admin review. Its current published placement stays active until the approved revision ships."
                                             : saveResp)),
                             publishedScale, publishedOffset.x, publishedOffset.y,
@@ -10908,9 +10910,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                                     ApiClient.ArtistUpdateCosmeticPlacement(
                                         MatchTracker.LocalSteamId, sub.id, sub.placement_revision,
                                         scale, offsetX, offsetY,
-                                        (saved, saveResp) => ShowArtistResult(
-                                            saved,
-                                            saved
+                                        TicketedArtist(I18n.Tr("Adjust Placement..."), (saved, saveResp) => saved
                                                 ? $"'{sub.name}' placement revision sent for admin review. The last approved placement stays active until this one is approved and shipped."
                                                 : saveResp)),
                                 sub.render_scale, sub.render_offset_x, sub.render_offset_y,
@@ -10927,6 +10927,27 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                                               : I18n.TrF("Failed: {0}", ExtractServerDetail(msg)),
                 ok ? new Color(0.4f, 0.9f, 0.5f) : new Color(1f, 0.45f, 0.4f));
             if (ok) AdminServerChanged();   // an alert or a role changed: the open Server page asks its lists again
+            dirty = true;
+        }
+
+        /// <summary>P2-F1 (CLIENT-FOLD-7 FIX 1): binds the page ticket to an artist or admin
+        /// answer that ShowArtistResult shows. Written as the send's callback argument, so the
+        /// ticket is taken when the request is sent (Ticketed); the words are made only when
+        /// the answer may show them.</summary>
+        private static Action<bool, string> TicketedArtist(string surface, Func<bool, string, string> words)
+        {
+            return Ticketed((ticket, ok, resp) => ShowArtistResultAt(ticket, surface, ok, () => words(ok, resp)));
+        }
+
+        /// <summary>P2-F1: an artist or admin answer is named in full (ShowArtistResult) only
+        /// while its ticket is due: the page it was sent from is still open and no newer
+        /// request was sent. Otherwise it shows the action's title and outcome alone
+        /// (ShowModerationLate), as every moderation answer does.</summary>
+        private static void ShowArtistResultAt(int ticket, string surface, bool ok, Func<string> words)
+        {
+            if (SurfaceDue(ticket)) { ShowArtistResult(ok, words()); return; }
+            ShowModerationLate(OverlayRules.ModerationShown(false, ok, surface, null, I18n.Tr("{0} - done"), I18n.Tr("{0} - refused")), ok);
+            if (ok) AdminServerChanged();
             dirty = true;
         }
 
@@ -11207,7 +11228,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                         {
                             if (string.IsNullOrEmpty(v)) { ShowArtistResult(false, "{\"detail\":\"name can't be empty\"}"); return; }
                             ApiClient.ArtistSetName(MatchTracker.LocalSteamId, rSku, v,
-                                (ok, resp) => ShowArtistResult(ok, ok ? "Renamed." : resp));
+                                TicketedArtist(I18n.Tr("Name"), (ok, resp) => ok ? "Renamed." : resp));
                         });
                 }, sizeDelta: new Vector2(56, 24));
                 UIFactory.CreateButton("ds", row.root.transform, "About", 13f, C_WHITE, C_BTN, () =>
@@ -11215,7 +11236,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                     string rSku = r.sku, rName = r.name;   // SETTINGS-R6 G19 F1
                     CompetitiveUI.OpenArtistInput($"Description - {rName}", "Shop description (max 200 chars)",
                         "", v => ApiClient.ArtistSetDesc(MatchTracker.LocalSteamId, rSku, v,
-                            (ok, resp) => ShowArtistResult(ok, ok ? "Description updated." : resp)));
+                            TicketedArtist(I18n.Tr("About"), (ok, resp) => ok ? "Description updated." : resp)));
                 }, sizeDelta: new Vector2(52, 24));
                 row.priceBtn = UIFactory.CreateButton("p", row.root.transform, "Price", 13f, C_WHITE, C_BTN, () =>
                 {
@@ -11227,7 +11248,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                             if (!int.TryParse(v, out nv) || nv < 0 || nv > 100000)
                             { ShowArtistResult(false, "{\"detail\":\"price must be 0-100000\"}"); return; }
                             ApiClient.ArtistSetPrice(MatchTracker.LocalSteamId, rSku, nv,
-                                (ok, resp) => ShowArtistResult(ok, ok ? $"{rName} is now {nv}g." : resp));
+                                TicketedArtist(I18n.Tr("Price"), (ok, resp) => ok ? $"{rName} is now {nv}g." : resp));
                         });
                 }, sizeDelta: new Vector2(60, 24));
                 row.stockBtn = UIFactory.CreateButton("s", row.root.transform, "Stock", 13f, C_WHITE, C_BTN, () =>
@@ -11242,7 +11263,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                             if (!int.TryParse(v, out nv) || nv < 0 || nv > 100000)
                             { ShowArtistResult(false, "{\"detail\":\"stock must be 0-100000\"}"); return; }
                             ApiClient.ArtistSetStock(MatchTracker.LocalSteamId, rSku, nv,
-                                (ok, resp) => ShowArtistResult(ok, ok ? $"{rName} stock set." : resp));
+                                TicketedArtist(I18n.Tr("Stock"), (ok, resp) => ok ? $"{rName} stock set." : resp));
                         });
                 }, sizeDelta: new Vector2(60, 24));
                 row.giftBtn = UIFactory.CreateButton("g", row.root.transform, "Gift", 13f, C_WHITE,
@@ -11258,7 +11279,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                         {
                             if (string.IsNullOrEmpty(sid)) return;
                             ApiClient.ArtistGift(MatchTracker.LocalSteamId, rSku, sid,
-                                (ok, resp) => ShowArtistResult(ok, ok ? $"Gifted {rName} to {pname}." : resp));
+                                TicketedArtist(I18n.Tr("Gift"), (ok, resp) => ok ? $"Gifted {rName} to {pname}." : resp));
                         });
                 }, sizeDelta: new Vector2(60, 24));
                 artistRows.Add(row);
@@ -11284,7 +11305,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                     string rSid = r.steamId, rName = r.name;   // SETTINGS-R6 G19 F1
                     CompetitiveUI.OpenConfirm($"Unblock {rName} from buying your items?", () =>
                         ApiClient.ArtistBlock(MatchTracker.LocalSteamId, rSid, false,
-                            (ok, resp) => ShowArtistResult(ok, ok ? $"{rName} unblocked." : resp)));
+                            TicketedArtist(I18n.Tr("Unblock"), (ok, resp) => ok ? $"{rName} unblocked." : resp)));
                 }, sizeDelta: new Vector2(70, 22));
                 artistBlockRows.Add(row);
             }
@@ -12980,7 +13001,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                             { names[ai] = roster[ai].display_name; ids[ai] = roster[ai].steam_id; }
                             CompetitiveUI.OpenArtistPicker($"Assign artist - {skuForPick}", names, ids,
                                 picked => ApiClient.AdminSetItemArtist(MatchTracker.LocalSteamId, skuForPick, picked,
-                                    (ok2, resp) => ShowArtistResult(ok2, ok2 ? $"{skuForPick} assigned." : resp)));
+                                    TicketedArtist(I18n.Tr("Artist"), (ok2, resp) => ok2 ? $"{skuForPick} assigned." : resp)));
                         });
                     }
                     catch (Exception ex) { Plugin.Log.LogWarning($"[SHOP-ARTIST] {ex.Message}"); }
@@ -17214,7 +17235,7 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
         private static void RefreshHistory(List<ApiClient.MatchHistoryEntry> ranked,List<ApiClient.MatchHistoryEntry> casual){/* Bug 263: while searching, the summary totals describe the UNFILTERED history — pages that don't exist under the filter (recon risk 1: the pager would advertise them and the prefetch-at-end trigger would loop). Use loaded counts only, and route the end-of-pages prefetch at the search cache instead. */bool hSearch=!string.IsNullOrEmpty(histSearch?.Trim());/* Review r1 find 5: the search stream is one chronological 400-row window split into two mode lists — an EMPTY category has no pager to reach older rows, so a mode whose matches sit beyond the window would falsely render as "none". Chain-fetch while either category is empty and rows remain (self-limiting: one in-flight fetch at a time; stops at loaded-all or first hit). */if(hSearch&&!ApiClient.MatchHistorySearchLoadedAll&&(ranked.Count==0||casual.Count==0))ApiClient.FetchMatchHistorySearch(MatchTracker.LocalSteamId,histSearch,append:true);CompetitiveUI.ClearCardHoverRegions();foreach(var r in rankedRows){r.root.SetActive(false);r.seriesGO.SetActive(false);}if(ranked.Count>0){var groups=GroupBySeries(ranked);int gpp=3,totalP=(groups.Count+gpp-1)/gpp;/* v1.33 lazy history (item 8): pager shows the FULL page count from the
  * server summary while only a window of matches is loaded; nearing the end
  * of the loaded window prefetches the next chunk. */int fullGroups=hSearch?groups.Count:Math.Max(groups.Count,ApiClient.HistoryTotalRankedGroups);int fullRankedP=Math.Max(totalP,(fullGroups+gpp-1)/gpp);rankedPage=Math.Max(0,Math.Min(rankedPage,totalP-1));if(rankedPage>=totalP-2){if(hSearch){if(!ApiClient.MatchHistorySearchLoadedAll)ApiClient.FetchMatchHistorySearch(MatchTracker.LocalSteamId,histSearch,append:true);}else if(!ApiClient.MatchHistoryLoadedAll)ApiClient.FetchMoreMatchHistory(MatchTracker.LocalSteamId);}int start=rankedPage*gpp,end=Math.Min(start+gpp,groups.Count);int ri=0;for(int g=start;g<end&&ri<rankedRows.Count;g++){var grp=groups[g];if(grp.matches.Count==0)continue;var first=grp.matches[0];if(grp.series_id!=null&&ri<rankedRows.Count){var row=rankedRows[ri];string score=first.series_score??"?-?";bool complete=false,won=false;string _rulesTag=RulesTag(first.has_rules,first.rules_ff,first.rules_sc);/* room rules (Sept 10): series-constant, so the header carries it */try{var p=score.Split('-');int mw=int.Parse(p[0]),tw=int.Parse(p[1]);complete=mw>=2||tw>=2;won=mw>tw;}catch{}UIFactory.SetTextRaw(row.txtSeriesHead,ComposeOpponentCell(row.txtSeriesHead,first,s=>(complete?I18n.TrF("Series {0} {1}  vs {2}",won?"W":"L",score,s):I18n.TrF("Series {0}  vs {1}  (in progress)",score,s))+_rulesTag,HIST_OPP_SERIES_PX,HIST_OPP_BUDGET_SERIES));UIFactory.SetColor(row.txtSeriesHead,complete?(won?C_GREEN:C_RED):C_GOLD);/* Sept 8: the series HEADER is the only place a ranked group renders the opponent's name — every game row under it is filled with indent:true, which nulls opponentSteamId and writes an empty name cell (FillRow below). Without this the hover profile card, which every other player-name surface registers, was unreachable for the whole Ranked History box while Casual (indent:false) and the leaderboard had it. One label = ONE player, which is what RegisterNameHover's contract requires; the 2v2/1v2/FFA history headers name 2-4 players in a single label and so cannot use it as-is. */ProfileCard.RegisterNameHover(row.txtSeriesHead,first.opponent_steam_id);/* The per-match row shows XP->gold (typically 4-5g/match); the series-win bonus (10-12g) was invisible because the history row never referenced series_gold_gained. Find the populated value across matches in this group (server sets it on the last-match-of-series row) and append to the elo line. */int grpSeriesGold=0;foreach(var mm in grp.matches)if(mm.series_gold_gained>grpSeriesGold)grpSeriesGold=mm.series_gold_gained;/* July 20 item 6: also show series gold when the elo delta is 0/absent — losers now
- * earn series gold (tier multipliers) and their rows previously hid it entirely. */if(complete&&(first.series_rating_change!=0f||grpSeriesGold>0)){float rc=first.series_rating_change;string goldStr=grpSeriesGold>0?$" <color=#FFD94D>+{grpSeriesGold}g</color>":"";string eloStr=rc!=0f?I18n.TrF("{0} elo",RatingDeltaText(rc)):"";UIFactory.SetText(row.txtSeriesElo,(eloStr+goldStr).TrimStart());UIFactory.SetColor(row.txtSeriesElo,rc>0?C_GREEN:rc<0?C_RED:C_GOLD);}else UIFactory.SetText(row.txtSeriesElo,"");row.seriesGO.SetActive(true);foreach(var m in grp.matches){if(ri>=rankedRows.Count)break;FillRow(rankedRows[ri],m,true);/* Sept 8 item 5: ONE "Session" per sitting+opponent in this box, on the NEWEST game of the group; the server flags that row (sitting_head, 3 h gap rule = My Stats Session Info) -> ?sitting=<match uuid>. Rows without the flag (old api) get no button. */if(m.sitting_head)SetSessionButton(rankedRows[ri],"sitting",m.match_id);ri++;}}else{FillRow(rankedRows[ri],first,false);if(first.sitting_head)SetSessionButton(rankedRows[ri],"sitting",first.match_id);ri++;}}rPrev.SetActive(rankedPage>0);rNext.SetActive(rankedPage<totalP-1||(hSearch?!ApiClient.MatchHistorySearchLoadedAll:!ApiClient.MatchHistoryLoadedAll));UIFactory.SetText(txtRankedPage,fullRankedP>1?$"{rankedPage+1}/{fullRankedP}":"");}else{rPrev.SetActive(false);rNext.SetActive(false);UIFactory.SetText(txtRankedPage,"");}foreach(var r in casualRows)r.root.SetActive(false);if(casual.Count>0){int mpp=6,totalP=(casual.Count+mpp-1)/mpp;int fullCasual=hSearch?casual.Count:Math.Max(casual.Count,ApiClient.HistoryTotalCasual);int fullCasualP=Math.Max(totalP,(fullCasual+mpp-1)/mpp);casualPage=Math.Max(0,Math.Min(casualPage,totalP-1));if(casualPage>=totalP-2){if(hSearch){if(!ApiClient.MatchHistorySearchLoadedAll)ApiClient.FetchMatchHistorySearch(MatchTracker.LocalSteamId,histSearch,append:true);}else if(!ApiClient.MatchHistoryLoadedAll)ApiClient.FetchMoreMatchHistory(MatchTracker.LocalSteamId);}int start=casualPage*mpp,end=Math.Min(start+mpp,casual.Count);for(int i=start;i<end;i++){int ri=i-start;if(ri<casualRows.Count){FillRow(casualRows[ri],casual[i],false);/* Sept 8 item 5: ONE "Session" per sitting+opponent, on the NEWEST game of the group (server flag sitting_head) -> ?sitting=<match uuid>; the Sept 6 per-room session_uuid runs put a button on every quick-queue game. */if(casual[i].sitting_head)SetSessionButton(casualRows[ri],"sitting",casual[i].match_id);}}cPrev.SetActive(casualPage>0);cNext.SetActive(casualPage<totalP-1||(hSearch?!ApiClient.MatchHistorySearchLoadedAll:!ApiClient.MatchHistoryLoadedAll));UIFactory.SetText(txtCasualPage,fullCasualP>1?$"{casualPage+1}/{fullCasualP}":"");}else{cPrev.SetActive(false);cNext.SetActive(false);UIFactory.SetText(txtCasualPage,"");}}
+ * earn series gold (tier multipliers) and their rows previously hid it entirely. */if(complete&&(first.series_rating_change!=0f||grpSeriesGold>0)){float rc=first.series_rating_change;string goldStr=grpSeriesGold>0?$" <color=#FFD94D>+{grpSeriesGold}g</color>":"";string eloStr=rc!=0f?I18n.TrF("{0} elo",RatingDeltaText(rc)):"";UIFactory.SetText(row.txtSeriesElo,(eloStr+goldStr).TrimStart());UIFactory.SetColor(row.txtSeriesElo,rc>0?C_GREEN:rc<0?C_RED:C_GOLD);}else UIFactory.SetText(row.txtSeriesElo,"");row.seriesGO.SetActive(true);foreach(var m in grp.matches){if(ri>=rankedRows.Count)break;FillRow(rankedRows[ri],m,true);/* Sept 8 item 5: ONE "Session" per sitting+opponent in this box, on the NEWEST game of the group; the server flags that row (sitting_head, 3 h gap rule = My Stats Session Info) -> ?sitting=<match uuid>. Rows without the flag (old api) get no button. */if(SittingSessionShown(m))SetSessionButton(rankedRows[ri],"sitting",m.match_id);ri++;}}else{FillRow(rankedRows[ri],first,false);if(SittingSessionShown(first))SetSessionButton(rankedRows[ri],"sitting",first.match_id);ri++;}}rPrev.SetActive(rankedPage>0);rNext.SetActive(rankedPage<totalP-1||(hSearch?!ApiClient.MatchHistorySearchLoadedAll:!ApiClient.MatchHistoryLoadedAll));UIFactory.SetText(txtRankedPage,fullRankedP>1?$"{rankedPage+1}/{fullRankedP}":"");}else{rPrev.SetActive(false);rNext.SetActive(false);UIFactory.SetText(txtRankedPage,"");}foreach(var r in casualRows)r.root.SetActive(false);if(casual.Count>0){int mpp=6,totalP=(casual.Count+mpp-1)/mpp;int fullCasual=hSearch?casual.Count:Math.Max(casual.Count,ApiClient.HistoryTotalCasual);int fullCasualP=Math.Max(totalP,(fullCasual+mpp-1)/mpp);casualPage=Math.Max(0,Math.Min(casualPage,totalP-1));if(casualPage>=totalP-2){if(hSearch){if(!ApiClient.MatchHistorySearchLoadedAll)ApiClient.FetchMatchHistorySearch(MatchTracker.LocalSteamId,histSearch,append:true);}else if(!ApiClient.MatchHistoryLoadedAll)ApiClient.FetchMoreMatchHistory(MatchTracker.LocalSteamId);}int start=casualPage*mpp,end=Math.Min(start+mpp,casual.Count);for(int i=start;i<end;i++){int ri=i-start;if(ri<casualRows.Count){FillRow(casualRows[ri],casual[i],false);/* Sept 8 item 5: ONE "Session" per sitting+opponent, on the NEWEST game of the group (server flag sitting_head) -> ?sitting=<match uuid>; the Sept 6 per-room session_uuid runs put a button on every quick-queue game. */if(SittingSessionShown(casual[i]))SetSessionButton(casualRows[ri],"sitting",casual[i].match_id);}}cPrev.SetActive(casualPage>0);cNext.SetActive(casualPage<totalP-1||(hSearch?!ApiClient.MatchHistorySearchLoadedAll:!ApiClient.MatchHistoryLoadedAll));UIFactory.SetText(txtCasualPage,fullCasualP>1?$"{casualPage+1}/{fullCasualP}":"");}else{cPrev.SetActive(false);cNext.SetActive(false);UIFactory.SetText(txtCasualPage,"");}}
 
         /// <summary>Half-point score format (item 4): each point is half a round, so
         /// "2-1 with 1-0 partial points" reads "2.5-1" instead of the old "2-1 1-0p".
@@ -21513,7 +21534,7 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
                                     if (armAge < 0.12f) return;
                                     recExclArmKey = null;
                                     ApiClient.AdminExcludeRecord(MatchTracker.LocalSteamId, board,
-                                        mid, exclSid, "admin removal via Records UI", (ok, resp) =>
+                                        mid, exclSid, "admin removal via Records UI", Ticketed((mtk, ok, resp) =>
                                         {
                                             if (ok)
                                             {
@@ -21525,14 +21546,19 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
                                                 // the render path actually refetches (F5).
                                                 ApiClient.RecordsBoards.Remove(board);
                                                 ApiClient.FetchRecordsBoard(board);
-                                                CompetitiveUI.ShowAdminNotification(I18n.Tr("Record removed."), Color.green, 4f);   // FIX 1B R2: an admin action's answer
                                             }
+                                            // P2-F1: the outcome is named on the page it was sent from, while it is the
+                                            // newest request; otherwise the action's title and outcome alone
+                                            if (!SurfaceDue(mtk))
+                                                ShowModerationLate(OverlayRules.ModerationShown(false, ok, I18n.Tr("Records"), null, I18n.Tr("{0} - done"), I18n.Tr("{0} - refused")), ok);
+                                            else if (ok)
+                                                CompetitiveUI.ShowAdminNotification(I18n.Tr("Record removed."), Color.green, 4f);   // FIX 1B R2: an admin action's answer
                                             else
                                                 CompetitiveUI.ShowAdminNotification(
                                                     I18n.TrF("Record removal failed: {0}", Trunc(resp ?? "", 60)),
                                                     Color.red, 6f);
                                             MarkDirty();
-                                        });
+                                        }));
                                 }, sizeDelta: new Vector2(18, 18));
                             var xRt = xBtn.GetComponent<RectTransform>();
                             xRt.anchorMin = xRt.anchorMax = xRt.pivot = new Vector2(0, 1);
@@ -29496,7 +29522,10 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                 // no participant filter) holds every series, and the report answers
                 // only a player of the set - so the button shows only where the
                 // signed-in player holds a seat; set at every bind, both ways.
-                bool sessionOwn = !string.IsNullOrEmpty(s.series_id) && mySlot != null && IsOwnSessionPlayer(mySlot.steam_id);
+                // P2-F4: and only for a series with a recorded game in the row's own list (the feed lists the
+                // series' games that are not invalidated; the report loads those games)
+                bool sessionOwn = !string.IsNullOrEmpty(s.series_id) && s.matches != null && s.matches.Count > 0
+                                  && mySlot != null && IsOwnSessionPlayer(mySlot.steam_id);
                 if (hdr.btnSession != null) hdr.btnSession.SetActive(sessionOwn);
                 // Honest height: pad 8 + l1 26 + spacing 2 + l2 24 = 60.
                 SetTeamHistRowPrefH(hdr, 60, 0);

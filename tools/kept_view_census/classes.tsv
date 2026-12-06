@@ -234,6 +234,7 @@ NametagGlowRenderer.cs	NametagGlowRenderer	ScanAndApply	ActiveFighters	N	cosmeti
 NativeUI.cs	NativeUI	BuildComparePlayerNemesisPanel	players	N	JSON record field	
 NativeUI.cs	NativeUI	BuildFfaRecentRowText	players	N	JSON record field	
 NativeUI.cs	NativeUI	DrawFfaRecentHoverGraph	players	N	JSON record field	
+NativeUI.cs	NativeUI	FfaSessionOwn	players	N	JSON record field (the recent match record's own player list, FfaRecentMatch.players)	
 NativeUI.cs	NativeUI	EstimateFfaRecentHeight	players	N	JSON record field	
 NativeUI.cs	NativeUI	RenderFfaBettingSection	players	N	JSON record field	
 NetworkReplicaDiagnostics.cs	NetworkReplicaSpectatorSnapshotPatch	Postfix	MasterClient	N	diagnostics	

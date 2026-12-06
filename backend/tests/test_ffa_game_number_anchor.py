@@ -5971,7 +5971,7 @@ def test_pg_a_realigned_resubmission_is_echoed_and_never_settled_twice():
     assert ahead.progress == {"games_played": 2, "expected_game": 3}, (
         "the refusal did not advertise the lobby's free slot")
     # The same number is in the detail string too, which is the marker the
-    # shipped live-points path already reads (ApiClient.cs:2844).
+    # shipped live-points path already reads (ApiClient.cs:3790).
     assert "expected_game=3" in ahead.detail
     # ...and it is a number this endpoint would SETTLE, which is the whole
     # point of advertising it: a realignment onto a number the rule refuses

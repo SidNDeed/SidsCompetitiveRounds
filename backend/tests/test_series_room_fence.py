@@ -219,6 +219,24 @@ def test_no_undecided_consumer_of_the_raw_series_id():
     )
 
 
+def test_the_ranked_exit_reads_the_rooms_record_not_the_raw_id():
+    """CLIENT-FOLD-7 FIX 1, ROUND-T2 R4: the ranked confirmed leave (EscLeaveRow) copies no series id: the
+    ranked exit names the series on the departing room's record (RoomExitMarks.Ranked1v1, written by
+    PublishActiveSeries through BindEverySeries, read by RoomExitLeaveRule.PlanExit). That record is the
+    reader this sweep names for the exit; a raw read put back at the leave is an undecided consumer."""
+    esc = (PLUGIN / "EscLeaveRow.cs").read_text(encoding="utf-8")
+    gsw = WATCHER_CS.read_text(encoding="utf-8")
+    api = (PLUGIN / "ApiClient.cs").read_text(encoding="utf-8")
+    assert esc.count("RoomExitMarks.Ranked1v1.NoteConfirmedLeave(PhotonNetwork.CurrentRoom?.Name);") == 1
+    assert gsw.count("RoomExitLeaveRule.PlanExit(RoomExitLeaveRule.LeaveTable.Ranked1v1, RoomExitMarks.Ranked1v1,") == 1
+    publish = api[api.index("public static void PublishActiveSeries(string seriesId, string room)"):]
+    publish = publish[:publish.index("\n        }")]
+    assert publish.count("RoomExitMarks.BindEverySeries(room, seriesId);") == 1
+    # the raw read put back at the confirmed leave is an offender of the sweep above
+    back = "            try { RoomExitMarks.Ranked1v1.NoteConfirmedLeave(PhotonNetwork.CurrentRoom?.Name, ApiClient.ActiveRankedSeriesId); } catch { }"
+    assert "ApiClient.ActiveRankedSeriesId" in back and not any(a in back for a in ALLOWED_RAW_READS)
+
+
 def test_the_sweep_can_actually_fail():
     """Negative control for the sweep: the allowlist must not be so broad that a
     plainly wrong consumer passes it."""

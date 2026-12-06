@@ -1052,11 +1052,13 @@
   "Couldn't change the Same cards preference - try again",
   "Couldn't change the lobby settings.",
   "Couldn't change the spectator setting - try again",
-  "Couldn't confirm 2v2 queue leave — the server will clear you shortly.",
-  "Couldn't confirm FFA leave — the server will clear you shortly.",
-  "Couldn't confirm queue leave — the server will clear you shortly.",
   "Couldn't confirm the {0} lobby leave — retrying in the background.",
-  "Couldn't confirm your 1v2 leave with the server — your seat frees itself within 15 minutes.",
+  "Couldn't confirm your 1v2 leave with the server — your seat frees itself within 15 minutes (later if the next series was being opened as you left).",
+  "Couldn't confirm your 2v2 leave with the server — your place frees itself in about 2 minutes (up to 18 if a match was already forming).",
+  "Couldn't confirm your 2v2 leave with the server — your seat frees itself within 15 minutes.",
+  "Couldn't confirm your FFA leave with the server — still retrying. If you close the game, your seat frees itself within 15 minutes (up to 17 if the lobby was starting).",
+  "Couldn't confirm your FFA leave with the server — your seat frees itself within 15 minutes (up to 17 if the lobby was starting).",
+  "Couldn't confirm your queue leave with the server — your queue place frees itself in about 2 minutes (up to 17 if a match was already forming).",
   "Couldn't get a link code",
   "Couldn't join that lobby.",
   "Couldn't join the 1v2 match — left the queue. Please requeue.",
@@ -3629,6 +3631,7 @@
   "You have too many proposals waiting - cancel one first",
   "You joined the match in progress. This game is unrated for you.",
   "You left that match",
+  "You left the 2v2 game — your seat frees itself within 15 minutes (later if the next series was being opened as you left); until then no new game can start for you.",
   "You should join Competitive Rounds, it's a discord community",
   "You show up.",
   "You two have made all the trades allowed today - try again after midnight UTC",
@@ -6995,7 +6998,7 @@
   "About": {
    "surface": "NativeUI",
    "location": "GetOrCreateArtistRow",
-   "kind": "CreateButton"
+   "kind": "CreateButton, Tr"
   },
   "About this library": {
    "surface": "InfoLibrary",
@@ -7149,8 +7152,8 @@
   },
   "Adjust Placement...": {
    "surface": "NativeUI",
-   "location": "BuildArtistTab",
-   "kind": "CreateButton"
+   "location": "BuildArtistTab, StartCosmeticPlacementAdjustment",
+   "kind": "CreateButton, Tr"
   },
   "Admin": {
    "surface": "BanRules, NativeUI, NativeUI.Admin",
@@ -8085,7 +8088,7 @@
   "Block a Player...": {
    "surface": "NativeUI",
    "location": "BuildArtistTab",
-   "kind": "CreateButton"
+   "kind": "CreateButton, Tr"
   },
   "Block debug overlay (corner): blocks you started vs blocks that actually absorbed a hit, plus why each one missed (too early / too slow / unblockable).": {
    "surface": "NativeUI",
@@ -9552,29 +9555,39 @@
    "location": "BuildSettingsTab",
    "kind": "Tr"
   },
-  "Couldn't confirm 2v2 queue leave — the server will clear you shortly.": {
-   "surface": "ApiClient",
-   "location": "LeaveTeamQueue",
-   "kind": "ShowNotification"
-  },
-  "Couldn't confirm FFA leave — the server will clear you shortly.": {
-   "surface": "ApiClient",
-   "location": "FfaLeaveQueue",
-   "kind": "ShowNotification"
-  },
-  "Couldn't confirm queue leave — the server will clear you shortly.": {
-   "surface": "ApiClient",
-   "location": "LeaveQueue",
-   "kind": "ShowNotification"
-  },
   "Couldn't confirm the {0} lobby leave — retrying in the background.": {
    "surface": "ApiClient",
    "location": "LeaveLobby",
    "kind": "TrF"
   },
-  "Couldn't confirm your 1v2 leave with the server — your seat frees itself within 15 minutes.": {
+  "Couldn't confirm your 1v2 leave with the server — your seat frees itself within 15 minutes (later if the next series was being opened as you left).": {
    "surface": "ApiClient",
    "location": "OvtLeaveQueue",
+   "kind": "ShowNotification"
+  },
+  "Couldn't confirm your 2v2 leave with the server — your place frees itself in about 2 minutes (up to 18 if a match was already forming).": {
+   "surface": "ApiClient",
+   "location": "LeaveTeamQueue",
+   "kind": "ShowNotification"
+  },
+  "Couldn't confirm your 2v2 leave with the server — your seat frees itself within 15 minutes.": {
+   "surface": "ApiClient",
+   "location": "TeamRoomExitLeave",
+   "kind": "ShowNotification"
+  },
+  "Couldn't confirm your FFA leave with the server — still retrying. If you close the game, your seat frees itself within 15 minutes (up to 17 if the lobby was starting).": {
+   "surface": "ApiClient",
+   "location": "FfaLeaveQueue",
+   "kind": "ShowNotification"
+  },
+  "Couldn't confirm your FFA leave with the server — your seat frees itself within 15 minutes (up to 17 if the lobby was starting).": {
+   "surface": "ApiClient",
+   "location": "FfaLeaveQueue",
+   "kind": "ShowNotification"
+  },
+  "Couldn't confirm your queue leave with the server — your queue place frees itself in about 2 minutes (up to 17 if a match was already forming).": {
+   "surface": "ApiClient",
+   "location": "LeaveQueue",
    "kind": "ShowNotification"
   },
   "Couldn't get a link code": {
@@ -10839,7 +10852,7 @@
   },
   "End alert": {
    "surface": "AdminMenuRules, NativeUI.Admin",
-   "location": "AdminMenuRules.Verdicts, NewAdminAlertRow",
+   "location": "AdminMenuRules.Verdicts, ConfirmAdminAlertEnd, NewAdminAlertRow",
    "kind": "CreateButton, Tr, table"
   },
   "End this alert for every player?\n\n\"{0}\"": {
@@ -11825,7 +11838,7 @@
   "Gift": {
    "surface": "NativeUI",
    "location": "GetOrCreateArtistRow",
-   "kind": "CreateButton"
+   "kind": "CreateButton, Tr"
   },
   "Gifted": {
    "surface": "NativeUI",
@@ -12008,14 +12021,14 @@
    "kind": "table"
   },
   "Grant Artist...": {
-   "surface": "AdminMenuRules",
-   "location": "AdminMenuRules.Launchers",
-   "kind": "table"
+   "surface": "AdminMenuRules, NativeUI.Admin",
+   "location": "AdminMenuRules.Launchers, BuildAdminServer",
+   "kind": "Tr, table"
   },
   "Grant Translator...": {
-   "surface": "AdminMenuRules",
-   "location": "AdminMenuRules.Launchers",
-   "kind": "table"
+   "surface": "AdminMenuRules, NativeUI.Admin",
+   "location": "AdminMenuRules.Launchers, BuildAdminTranslators",
+   "kind": "Tr, table"
   },
   "Grant a translation role - find the player": {
    "surface": "NativeUI.Admin",
@@ -16265,7 +16278,7 @@
   "Price": {
    "surface": "NativeUI",
    "location": "GetOrCreateArtistRow",
-   "kind": "CreateButton"
+   "kind": "CreateButton, Tr"
   },
   "Prices changed - refreshing them first": {
    "surface": "PlayerCardsUI",
@@ -17104,7 +17117,7 @@
   },
   "Records": {
    "surface": "NativeUI",
-   "location": "TrMetric",
+   "location": "BuildCompareRecordsPanel, TrMetric",
    "kind": "Tr"
   },
   "Red Cursor": {
@@ -17503,14 +17516,14 @@
    "kind": "Tr"
   },
   "Revoke Artist...": {
-   "surface": "AdminMenuRules",
-   "location": "AdminMenuRules.Launchers",
-   "kind": "table"
+   "surface": "AdminMenuRules, NativeUI.Admin",
+   "location": "AdminMenuRules.Launchers, BuildAdminServer",
+   "kind": "Tr, table"
   },
   "Revoke Translator...": {
-   "surface": "AdminMenuRules",
-   "location": "AdminMenuRules.Launchers",
-   "kind": "table"
+   "surface": "AdminMenuRules, NativeUI.Admin",
+   "location": "AdminMenuRules.Launchers, BuildAdminTranslators",
+   "kind": "Tr, table"
   },
   "Revoke which artist?": {
    "surface": "NativeUI.Admin",
@@ -18173,9 +18186,9 @@
    "kind": "table"
   },
   "Server Alert...": {
-   "surface": "AdminMenuRules",
-   "location": "AdminMenuRules.Launchers",
-   "kind": "table"
+   "surface": "AdminMenuRules, NativeUI.Admin",
+   "location": "AdminMenuRules.Launchers, BuildAdminServer",
+   "kind": "Tr, table"
   },
   "Server alert": {
    "surface": "NativeUI.Admin",
@@ -19140,7 +19153,7 @@
   "Stock": {
    "surface": "NativeUI",
    "location": "GetOrCreateArtistRow",
-   "kind": "CreateButton"
+   "kind": "CreateButton, Tr"
   },
   "Stop": {
    "surface": "NativeUI",
@@ -21125,7 +21138,7 @@
   "Unblock": {
    "surface": "NativeUI",
    "location": "GetOrCreateArtistBlockRow",
-   "kind": "CreateButton"
+   "kind": "CreateButton, Tr"
   },
   "Unblocked {0}.": {
    "surface": "MailUI",
@@ -21399,8 +21412,8 @@
   },
   "Upload a Cosmetic...": {
    "surface": "NativeUI",
-   "location": "BuildArtistTab",
-   "kind": "CreateButton"
+   "location": "BuildArtistTab, PickSlotAndSubmitAnimatedCosmetic, PickSlotAndSubmitCosmetic +1",
+   "kind": "CreateButton, Tr"
   },
   "Ursa Major": {
    "surface": "shop catalog",
@@ -22435,6 +22448,11 @@
   "You left that match": {
    "surface": "FfaReadmit",
    "location": "Refusal",
+   "kind": "ShowNotification"
+  },
+  "You left the 2v2 game — your seat frees itself within 15 minutes (later if the next series was being opened as you left); until then no new game can start for you.": {
+   "surface": "GameStateWatcher",
+   "location": "PollRoomState",
    "kind": "ShowNotification"
   },
   "You should join Competitive Rounds, it's a discord community": {
@@ -25009,7 +25027,7 @@
   },
   "{0} - done": {
    "surface": "NativeUI",
-   "location": "ShowModerationOk, ShowModerationRefusal",
+   "location": "BuildCompareRecordsPanel, ShowArtistResultAt, ShowModerationOk +1",
    "kind": "Tr"
   },
   "{0} - move.  {1} - jump": {
@@ -25029,7 +25047,7 @@
   },
   "{0} - refused": {
    "surface": "NativeUI",
-   "location": "ShowModerationOk, ShowModerationRefusal",
+   "location": "BuildCompareRecordsPanel, ShowArtistResultAt, ShowModerationOk +1",
    "kind": "Tr, TrF"
   },
   "{0} - shoot.  {1} - block": {

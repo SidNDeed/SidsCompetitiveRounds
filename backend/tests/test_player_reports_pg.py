@@ -833,12 +833,21 @@ def test_c3_the_retention_delete_runs_in_the_two_post_transactions_and_no_get_wr
         assert r.status_code == 200, r.text
         done = writes(env.last)
         assert [head(s) for s in done] == ["INSERT INTO player_reports", "DELETE FROM player_report_logs"], done
-        # The close: the UPDATE, its moderator-log record (JOIN-1), then the retention DELETE.
+        # The close: the closer's and the reported player's identity locks (JOIN-1:
+        # main._mail_lock_identities re-reads each player's row FOR NO KEY UPDATE, the
+        # two in sorted Steam id order; the statement is the same for both), then the
+        # UPDATE, its moderator-log record (JOIN-1), then the retention DELETE. A row
+        # lock reads as a write here, as writes() keeps it, so a GET that took one
+        # would read red below.
+        lock = fold(main._MAIL_IDENTITY_REREAD_SQL)
+        assert lock.count(":pid") == 1 and " FOR NO KEY UPDATE" in lock, lock
+        lock = lock.replace(":pid", "$1")                    # the driver's own placeholder
         r = await env.shut(adm, rid, "actioned", note="seen")
         assert r.status_code == 200, r.text
         done = writes(env.last)
-        assert [head(s, 3) for s in done] == ["UPDATE player_reports SET", "INSERT INTO admin_actions",
-                                              "DELETE FROM player_report_logs"], done
+        assert done[:2] == [lock, lock], done
+        assert [head(s, 3) for s in done[2:]] == ["UPDATE player_reports SET", "INSERT INTO admin_actions",
+                                                  "DELETE FROM player_report_logs"], done
         assert done[-1] == retention and env.last.count(retention) == 1
         # Every GET, answered or refused: no statement that writes, and both tables as they were.
         before = await env.fingerprint()
@@ -859,17 +868,19 @@ def test_c3_the_retention_delete_runs_in_the_two_post_transactions_and_no_get_wr
             assert writes(env.last) == [], (name, writes(env.last))
         assert await env.fingerprint() == before
         # A refused POST changes nothing and never reaches the retention DELETE.
-        # A close of a closed report sends its UPDATE, which finds no open row.
+        # A close of a closed report takes both identity locks and sends its UPDATE,
+        # which finds no open row; a player's close is refused before any lock.
         posts = [
             ("a submit again", lambda: env.submit(token, "1v2", g, ann.steam), 409, []),
             ("a submit without a session", lambda: env.submit(None, "1v2", g, ann.steam), 401, []),
-            ("a close again", lambda: env.shut(adm, rid, "dismissed"), 409, ["UPDATE player_reports"]),
+            ("a close again", lambda: env.shut(adm, rid, "dismissed"), 409, [lock, lock, "UPDATE player_reports"]),
             ("a close by a player", lambda: env.shut(me, rid, "dismissed"), 403, []),
         ]
         for name, post, want, sent in posts:
             r = await post()
             assert r.status_code == want, (name, r.text)
-            assert [head(x, 2) for x in writes(env.last)] == sent, (name, writes(env.last))
+            done = writes(env.last)
+            assert [x if x == lock else head(x, 2) for x in done] == sent, (name, done)
             assert retention not in env.last, name
         assert await env.fingerprint() == before
     run_env(monkeypatch, body, prefix="plrcensus")
@@ -1019,12 +1030,17 @@ LIVE_CHECK = ("    try:\n"
               "        closer_live = True\n"
               "    except _PlrHttpError:\n"
               "        closer_live = False\n")
+LOG_WRITE = "    await _plr_modlog_close(db, actor, closed[0], verdict, closed[1], note)\n"
 CLOSE_MUTANTS = {
     # m-b: a close that changed no row writes (and keeps) a record too
     "m-b": ((NO_ROW, NO_ROW + "        await _plr_modlog_close(db, req.admin_steam_id, rid, verdict, None, None)\n"
                               "        await db.commit()\n"),),
     # m-live: the closer's live check removed (every closer read as live)
     "m-live": ((LIVE_CHECK, "    closer_live = True\n"),),
+    # CLIENT-FOLD-7 FIX 1, P2-F7: the close committed before its log write
+    "m-commit-first": ((LOG_WRITE, "    await db.commit()\n" + LOG_WRITE),),
+    # ...and its control: a comment before the log write
+    "c-comment": ((LOG_WRITE, "    # control edit\n" + LOG_WRITE),),
 }
 
 
@@ -1175,6 +1191,59 @@ def test_join1_each_close_record_mutant_turns_its_node_red(monkeypatch, mutant, 
         bad = await case(env, _close_routes(mutant))
         assert any(want in b for b in bad), bad
     run_env(monkeypatch, body, prefix="plrjoinm")
+
+
+async def _close_log_fails_case(env, mod):
+    """CLIENT-FOLD-7 FIX 1, P2-F7: the close's moderator-log write fails (the
+    caller makes main._modlog_write raise). The failures (empty = as ruled):
+    the close must not answer 200, the report must be as it was (open, no
+    closer, no verdict), and no record may stand."""
+    _use_routes(env, mod)
+    adm = await env.admin()
+    reporter, reported = await env.players(2)
+    rid = await seed_report(env.conn, reporter.pid, reported.pid)
+    before = await env.fingerprint()
+    bad = []
+    r = await env.shut(adm, rid, "actioned", note="seen")
+    if r.status_code == 200:
+        bad.append("the close answered 200 with its log write failing")
+    if await env.fingerprint() != before:
+        bad.append("the close stayed with its log write failing")
+    if await _close_records(env):
+        bad.append("a record stands: %r" % (await _close_records(env),))
+    return bad
+
+
+def _failing_log(monkeypatch):
+    async def failing(*args, **kwargs):
+        raise RuntimeError("the moderator-log write failed (test)")
+    monkeypatch.setattr(main, "_modlog_write", failing)
+
+
+def test_p2f7_a_close_whose_log_write_fails_rolls_back_with_it(monkeypatch):
+    """CLIENT-FOLD-7 FIX 1, P2-F7: the close and its record are one transaction:
+    a failing log write leaves the report open and writes nothing."""
+    async def body(env):
+        _failing_log(monkeypatch)
+        bad = await _close_log_fails_case(env, routes)
+        assert not bad, bad
+    run_env(monkeypatch, body, prefix="plrf7")
+
+
+@pytest.mark.parametrize("variant,red", [("m-commit-first", True), ("c-comment", False)])
+def test_p2f7_the_commit_first_mutant_reds_and_the_control_stays_green(monkeypatch, variant, red):
+    """P2-F7: m-commit-first (the close committed before its log write) keeps
+    the close when the write fails, so the case returns its failure; c-comment
+    (a comment before the write) stays green. Each on a copy of the route
+    module's source run under a name of its own."""
+    async def body(env):
+        _failing_log(monkeypatch)
+        bad = await _close_log_fails_case(env, _close_routes(variant))
+        if red:
+            assert any("the close stayed with its log write failing" in b for b in bad), bad
+        else:
+            assert not bad, bad
+    run_env(monkeypatch, body, prefix="plrf7m")
 
 
 def test_the_log_route_serves_a_stored_log_as_text_through_the_scrub(monkeypatch):

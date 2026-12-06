@@ -2381,8 +2381,11 @@ namespace CompetitiveRounds
             CompetitiveRoundsBehaviour.HideMainMenu();
 
             string steamId = GameStateWatcher.LocalSteamId;
+            // OVT-LEAVE-1 turn 2: the player asked to leave nothing and is in
+            // the match it joined, so a failure of this clean-up is logged and
+            // not shown.
             if (!string.IsNullOrEmpty(steamId) && steamId != "unknown")
-                ApiClient.LeaveQueue(steamId);
+                ApiClient.LeaveQueue(steamId, showFailureNotice: false);
 
             // The 1v2 queue phase ends the moment the room join lands — reset
             // the status so the tab doesn't keep saying "Match found! Joining…"

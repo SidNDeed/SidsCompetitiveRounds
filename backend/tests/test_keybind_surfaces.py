@@ -573,7 +573,7 @@ def test_h1_fix4_each_hop_kind_is_classified_with_its_context(tmp_path):
 # ---- fix pass 5 (round 5 H1): the complete, cycle-safe attachment traversal ----
 
 # R5H1 (a): the six-hop path the round-4 bound printed DEAD and left unhashed
-# (plugin/InfoLibrary.cs:67,186-187; plugin/NativeUI.cs:2512,13637,13868,13891)
+# (plugin/InfoLibrary.cs:67,186-187; plugin/NativeUI.cs:3458,14734,15030,15061)
 PATH5 = ("InfoLibrary.cs:ControlsOutro", "InfoLibrary.cs:Categories", "InfoLibrary.cs:Find",
          "NativeUI.cs:InfoArticleMatches", "NativeUI.cs:ApplyInfoNavFilter", "NativeUI.cs:BuildInfoTab",
          "NativeUI.cs:BuildPage")

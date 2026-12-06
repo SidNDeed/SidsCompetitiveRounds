@@ -44,6 +44,24 @@ SWITCHES = {
 TIMES = {("PortraitRender.cs", "DanceEmotes.DevTeardownClearsFirst = tdMutant;"): 2,
          ("PortraitRender.cs", "finally { DanceEmotes.DevTeardownClearsFirst = false; }"): 2}
 OFF = {"devTradesHold": "false", "DevTeardownClearsFirst": "false", "devPage": "-1"}
+# CLIENT-FOLD-7 FIX 1, P2-N1: why each reset stands outside the broadcast identity gate. A reset writes only the
+# switch's off value (the claim holds it), so running for every player changes nothing a player sees.
+REASONS = {
+    ("PlayerCardsUI.cs", "devTradesHold = false;"):
+        "OnIdentityChanged runs for every identity change; the lever's stand-in trades answer must not outlive the "
+        "identity it was shown to, and for a player who never pulled the lever it writes the value already held",
+    ("PortraitRender.cs", "finally { DanceEmotes.DevTeardownClearsFirst = false; }"):
+        "the probe's own finally: the probe runs only from its lever, and the finally returns the switch to off on "
+        "every way out of it, a throw included",
+    ("PortraitRenderDance.cs", "finally { DanceEmotes.DevTeardownClearsFirst = false; }"):
+        "DanceRun's finally runs for every dance; the switch is set only under the lever's faultFrame option, and "
+        "the finally returns it to off on every way out, so an ordinary dance never ends with it on",
+    ("SessionReportView.cs", "private static int devPage = -1;"):
+        "the field's initializer: the off value before any lever",
+    ("SessionReportView.cs", "devPage = -1;"):
+        "Close and Draw: the lever asks for one page once; Draw spends the request when it shows that page and "
+        "Close drops an unspent one, for every viewer, so a later report never opens on a page a lever chose",
+}
 
 _CACHE = {}
 _MASKED = {}
@@ -99,6 +117,7 @@ def claim(src):
             body = _body(src[f], sig) if sig else strip_comments_only(src[f])
             assert body.count(st) == TIMES.get((f, st), 1), "%s: %r in %s" % (name, st, sig)
             if kind == "reset":
+                assert (f, st) in REASONS and REASONS[(f, st)].strip(), "%s: the reset %r in %s has no written reason" % (name, st, f)
                 vals = [v.strip() for v in _writes(st, name.split(".")[-1])]
                 assert vals == [OFF[name]], "%s: a reset writes %r, not its off value" % (name, vals)
 
@@ -142,6 +161,29 @@ def test_n1_a_reset_that_writes_on_is_red():
                               "finally { DanceEmotes.DevTeardownClearsFirst = true; }"), _control)
     _check(lambda s: _replace(s, "SessionReportView.cs", "            devPage = -1;\n            model = null;",
                               "            devPage = 0;\n            model = null;"), _control)
+
+
+def test_p2n1_every_off_only_reset_carries_its_reason_and_an_unreasoned_one_is_red():
+    # P2-N1: the four resets the review named (PlayerCardsUI OnIdentityChanged, PortraitRenderDance DanceRun's
+    # finally, SessionReportView Close and Draw) are rows of the table, each with its reason
+    for f, st in (("PlayerCardsUI.cs", "devTradesHold = false;"),
+                  ("PortraitRenderDance.cs", "finally { DanceEmotes.DevTeardownClearsFirst = false; }"),
+                  ("SessionReportView.cs", "devPage = -1;")):
+        assert any(r[0] == f and r[2] == st and r[3] == "reset" for rows in SWITCHES.values() for r in rows), (f, st)
+        assert (f, st) in REASONS
+    saved = dict(REASONS)
+    try:
+        del REASONS[("PortraitRenderDance.cs", "finally { DanceEmotes.DevTeardownClearsFirst = false; }")]
+        try:
+            claim(_tree())
+        except AssertionError:
+            pass
+        else:
+            raise AssertionError("a reset with no reason STAYED GREEN")
+    finally:
+        REASONS.clear()
+        REASONS.update(saved)
+    claim(_tree())
 
 
 def test_n1_a_new_writer_outside_the_named_ones_is_red():

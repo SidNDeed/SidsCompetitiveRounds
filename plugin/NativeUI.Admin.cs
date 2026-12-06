@@ -1740,7 +1740,7 @@ namespace CompetitiveRounds
                                 CompetitiveUI.OpenConfirm(
                                     I18n.TrF("Broadcast [{0}] \"{1}\" to ALL players? It stands until revoked.", cat.ToUpperInvariant(), Trunc(msg, 60)),
                                     () => ApiClient.AdminCreateAlert(cat, msg, 0,
-                                        (ok, resp) => ShowArtistResult(ok, ok ? I18n.Tr("Alert is live.") : resp)));
+                                        TicketedArtist(I18n.Tr("Server Alert..."), (ok, resp) => ok ? I18n.Tr("Alert is live.") : resp)));
                             });
                     },
                     actionLabel: I18n.Tr("Pick"), showClear: false, itemNoun: ""));
@@ -1751,7 +1751,7 @@ namespace CompetitiveRounds
                 // can't offer them — use the name search (elo disambiguates).
                 CompetitiveUI.OpenPlayerSearch(I18n.Tr("Grant the artist role - find the player"),
                     (sid, pname) => { if (!string.IsNullOrEmpty(sid)) ApiClient.AdminSetArtist(MatchTracker.LocalSteamId, sid, true,
-                        (ok, resp) => ShowArtistResult(ok, ok ? I18n.TrF("Artist role granted to {0}.", pname) : resp)); }));
+                        TicketedArtist(I18n.Tr("Grant Artist..."), (ok, resp) => ok ? I18n.TrF("Artist role granted to {0}.", pname) : resp)); }));
             AdminLauncher(slots, "AArtR", () =>
             {
                 // Bug batch item 5: revoking should list the CURRENT artists, not
@@ -1772,7 +1772,7 @@ namespace CompetitiveRounds
                     { names[ai] = roster[ai].display_name; ids[ai] = roster[ai].steam_id; }
                     CompetitiveUI.OpenArtistPicker(I18n.Tr("Revoke which artist?"), names, ids,
                         picked => { if (!string.IsNullOrEmpty(picked)) ApiClient.AdminSetArtist(MatchTracker.LocalSteamId, picked, false,
-                            (ok2, resp) => ShowArtistResult(ok2, ok2 ? I18n.Tr("Artist revoked.") : resp)); },
+                            TicketedArtist(I18n.Tr("Revoke Artist..."), (ok2, resp) => ok2 ? I18n.Tr("Artist revoked.") : resp)); },
                         actionLabel: I18n.Tr("Revoke"), showClear: false);
                 });
             });
@@ -1798,7 +1798,7 @@ namespace CompetitiveRounds
                             {
                                 if (string.IsNullOrEmpty(lang)) return;
                                 ApiClient.FollowUp(AuthorityNeed.Admin, nowId => ApiClient.AdminSetI18nGrant(nowId, sid, lang, true,
-                                    (ok, resp) => ShowArtistResult(ok, ok
+                                    TicketedArtist(I18n.Tr("Grant Translator..."), (ok, resp) => ok
                                         ? I18n.TrF("{0} can now translate {1}.", pname, lang.ToUpperInvariant())
                                         : resp)));
                             },
@@ -1843,7 +1843,7 @@ namespace CompetitiveRounds
                             if (bar <= 0) return;
                             ApiClient.FollowUp(AuthorityNeed.Admin, nowId => ApiClient.AdminSetI18nGrant(nowId,
                                 picked.Substring(0, bar), picked.Substring(bar + 1), false,
-                                (ok2, resp) => ShowArtistResult(ok2, ok2 ? I18n.Tr("Translation role revoked.") : resp)));
+                                TicketedArtist(I18n.Tr("Revoke Translator..."), (ok2, resp) => ok2 ? I18n.Tr("Translation role revoked.") : resp)));
                         },
                         actionLabel: I18n.Tr("Revoke"), showClear: false, itemNoun: "");
                 });
@@ -1965,7 +1965,7 @@ namespace CompetitiveRounds
         private static void ConfirmAdminAlertEnd(int id, string shown)
         {
             CompetitiveUI.OpenConfirm(I18n.TrF("End this alert for every player?\n\n\"{0}\"", shown),
-                () => ApiClient.AdminRevokeAlert(id, (ok, resp) => ShowArtistResult(ok, ok ? I18n.Tr("Alert revoked.") : resp)));
+                () => ApiClient.AdminRevokeAlert(id, TicketedArtist(I18n.Tr("End alert"), (ok, resp) => ok ? I18n.Tr("Alert revoked.") : resp)));
         }
 
         private static void ShowAdminRosterEntry(string steamId)
@@ -2028,7 +2028,7 @@ namespace CompetitiveRounds
 
         private static void StartAdminRosterAddFlow()
         {
-            var sid = MatchTracker.LocalSteamId;
+            string sid = MatchTracker.LocalSteamId;
             if (string.IsNullOrEmpty(sid) || !ApiClient.AdminViewerIsOwner) return;
             CompetitiveUI.OpenArtistInput(I18n.Tr("Add an admin"), I18n.Tr("Target Steam ID"), "", raw =>
             {

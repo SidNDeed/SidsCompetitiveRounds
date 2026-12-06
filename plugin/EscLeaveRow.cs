@@ -15,8 +15,14 @@ namespace CompetitiveRounds
         {
             try { Plugin.Log?.LogInfo("[LEAVE-ROW] confirmed leave (" + context + ")"); } catch { }
             // OVT-LEAVE-1: the player's own confirmed leave, marked for the
-            // room it leaves; the room-exit branch reads it once.
-            try { RoomExitMarks.Ovt1v2.NoteConfirmedLeave(PhotonNetwork.CurrentRoom?.Name); } catch { }
+            // room it leaves in every mode's marks; that mode's room-exit
+            // branch reads it once.
+            try { RoomExitMarks.EveryConfirmedLeave(PhotonNetwork.CurrentRoom?.Name); } catch { }
+            // LEAVE-FREE: the same mark for a ranked_ room (its marks stand
+            // outside the Every list). The series the exit names is the
+            // room's own record's (ROUND-T2 R1), not the binding read here:
+            // a game's report ends the binding until the next preflight.
+            try { RoomExitMarks.Ranked1v1.NoteConfirmedLeave(PhotonNetwork.CurrentRoom?.Name); } catch { }
             // Same transaction as the guarded MAIN MENU click: restore the
             // vanilla esc wiring, then the codebase's one honest
             // abort-to-menu lever. Each step isolated so the leave is

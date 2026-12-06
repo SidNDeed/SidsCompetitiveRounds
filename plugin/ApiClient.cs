@@ -727,6 +727,15 @@ namespace CompetitiveRounds
             Plugin.Instance.StartCoroutine(SteamAuthLoop());
             // Bug #65: replay match reports that failed in an earlier session.
             LoadOutbox();
+            // OVT-LEAVE-1 fix 2: the rooms this installation landed in, beside
+            // the outbox, read once before any poll can assemble a room.
+            try
+            {
+                RoomExitMarks.AttachRecord(RoomLandingRecord.OnDisk(
+                    Path.Combine(BepInEx.Paths.ConfigPath, RoomLandingRecord.FileName),
+                    line => Plugin.Log?.LogWarning(line)));
+            }
+            catch (Exception ex) { Plugin.Log?.LogWarning("[ROOM-LANDINGS] not attached: " + ex.GetType().Name); }
             // Aug 7 item 1: startup alerts fetch — covers the launch-time
             // window before the presence loop's first tick (15s) and players
             // launching mid-outage whose presence pings may never succeed.
@@ -7498,6 +7507,7 @@ namespace CompetitiveRounds
             CachedAdmins = new List<AdminUserEntry>();
             AdminAdminsLoaded = false;
             AdminAdminsError = "";
+            AdminViewerIsOwner = false;
             CachedChatMutes = new List<ChatMuteEntry>();
             CachedBridgeMutes = new List<BridgeMuteEntry>();
             ChatMutesLoaded = false;
@@ -9565,7 +9575,9 @@ namespace CompetitiveRounds
         // when the server proved this caller the owner (a verified session of
         // the owner's account). It decides whether the roster picker shows the
         // owner's add and remove controls; the server decides the changes
-        // themselves. False after a failed fetch and from a server without it.
+        // themselves. False after a failed fetch, from a server without it and
+        // at every drop of the admin data (DropAuthorityData): an identity
+        // change or a lost flag never keeps an earlier answer's owner controls.
         public static bool AdminViewerIsOwner { get; private set; }
         public static bool ChatMutesLoaded { get; private set; }
 
@@ -9876,7 +9888,7 @@ namespace CompetitiveRounds
         {
             string sig = ComputeAdminHmacHex($"admin:{adminSteamId}:admin_add:{targetSteamId}");
             string body = $"{{\"admin_steam_id\":\"{Escape(adminSteamId)}\",\"target_steam_id\":\"{Escape(targetSteamId)}\",\"hmac_signature\":\"{sig}\"}}";
-            Plugin.Instance.StartCoroutine(PostRequestWithRetry($"{baseUrl}/api/v1/admin/admins/add", body, (ok, resp) => callback?.Invoke(ok, resp)));
+            Plugin.Instance.StartCoroutine(PostRequestWithRetry($"{baseUrl}/api/v1/admin/admins/add", body, UnderSameAuthority((ok, resp) => callback?.Invoke(ok, resp))));
         }
 
         /// <summary>Owner-only (ROSTER-OWNER-1): remove an account from the admin
@@ -9886,7 +9898,7 @@ namespace CompetitiveRounds
         {
             string sig = ComputeAdminHmacHex($"admin:{adminSteamId}:admin_remove:{targetSteamId}");
             string body = $"{{\"admin_steam_id\":\"{Escape(adminSteamId)}\",\"target_steam_id\":\"{Escape(targetSteamId)}\",\"hmac_signature\":\"{sig}\"}}";
-            Plugin.Instance.StartCoroutine(PostRequestWithRetry($"{baseUrl}/api/v1/admin/admins/remove", body, (ok, resp) => callback?.Invoke(ok, resp)));
+            Plugin.Instance.StartCoroutine(PostRequestWithRetry($"{baseUrl}/api/v1/admin/admins/remove", body, UnderSameAuthority((ok, resp) => callback?.Invoke(ok, resp))));
         }
 
         private static List<AdminUserEntry> ParseAdminUsers(string json) => AdminRosterRules.ParseAdminUsers(json).ConvertAll(e => new AdminUserEntry { steam_id = e.steam_id, display_name = e.display_name, granted_by_steam_id = e.granted_by_steam_id, granted_by_name = e.granted_by_name, granted_at = e.granted_at, notes = e.notes });
@@ -14625,7 +14637,10 @@ namespace CompetitiveRounds
             ));
         }
 
-        public static void LeaveQueue(string steamId)
+        /// <param name="showFailureNotice">False only for the clean-up call made
+        /// when a ranked room join lands (Plugin.cs): that player asked to leave
+        /// nothing and is in the match, so a failure is logged and not shown.</param>
+        public static void LeaveQueue(string steamId, bool showFailureNotice = true)
         {
             if (CurrentQueueState == QueueState.Leaving) return; // leave already in flight
             if (CurrentQueueState == QueueState.Idle && !IsQueuePolling) return; // Already idle
@@ -14655,8 +14670,14 @@ namespace CompetitiveRounds
                     {
                         // Can't fix the row from here — the queue janitor prunes
                         // non-polling rows, so surface it and release the UI.
-                        Plugin.Log.LogWarning($"[QUEUE] Leave failed after retries: {response} — server will prune the stale row");
-                        CompetitiveUI.ShowNotification("Couldn't confirm queue leave — the server will clear you shortly.", new Color(1f, 0.6f, 0.2f), 5f);
+                        // OVT-LEAVE-1 turn 2: the truth and nothing more. A
+                        // searching row goes 30 s after its last poll, on a
+                        // 60 s sweep (main.py queue_cleanup_loop): about 2
+                        // minutes. A matched seat's lease, or one a room issue
+                        // took before the row went, lapses 15 minutes on.
+                        Plugin.Log.LogWarning($"[QUEUE] Leave failed after retries: {response} — the queue place frees itself when the row and its lease lapse, within 17 minutes");
+                        if (showFailureNotice)
+                            CompetitiveUI.ShowNotification("Couldn't confirm your queue leave with the server — your queue place frees itself in about 2 minutes (up to 17 if a match was already forming).", new Color(1f, 0.6f, 0.2f), 5f);
                     }
                     if (CurrentQueueState == QueueState.Leaving)
                         CurrentQueueState = QueueState.Idle;
@@ -16278,7 +16299,12 @@ namespace CompetitiveRounds
                     else
                     {
                         Plugin.Log.LogWarning($"[TEAM-QUEUE] Join failed: {response}");
-                        CompetitiveUI.ShowNotification("Couldn't join the 2v2 queue", new Color(1f, 0.4f, 0.4f));
+                        // LEAVE-FREE: a 409 says why in its own detail text.
+                        string joinConflict = ConflictDetail(response);
+                        if (joinConflict.Length > 0)
+                            CompetitiveUI.ShowNotification(joinConflict, new Color(1f, 0.4f, 0.4f));
+                        else
+                            CompetitiveUI.ShowNotification("Couldn't join the 2v2 queue", new Color(1f, 0.4f, 0.4f));
                     }
                 }
             ));
@@ -16304,6 +16330,7 @@ namespace CompetitiveRounds
             int gen = ++teamGen;
             CurrentTeamQueueState = TeamQueueState.Leaving;
             teamLeavingSince = Time.realtimeSinceStartup;
+            try { RoomExitMarks.Team2v2.NoteLeaveSent(fenceSeriesId, Time.realtimeSinceStartup); } catch { }
             // Eager poll disarm stays: it is what prevents a fresh poll from
             // re-adopting the match while the leave is in flight.
             IsTeamQueuePolling = false;
@@ -16317,6 +16344,7 @@ namespace CompetitiveRounds
                 leaveUrl, "",
                 (success, response) =>
                 {
+                    try { RoomExitMarks.Team2v2.NoteLeaveEnded(fenceSeriesId); } catch { }
                     if (gen != teamGen) return;  // watchdog recovered / new lifecycle
                     if (success)
                     {
@@ -16330,8 +16358,14 @@ namespace CompetitiveRounds
                     }
                     else
                     {
-                        Plugin.Log.LogWarning($"[TEAM-QUEUE] Leave failed after retries: {response} — server will prune the stale row");
-                        CompetitiveUI.ShowNotification("Couldn't confirm 2v2 queue leave — the server will clear you shortly.", new Color(1f, 0.6f, 0.2f), 5f);
+                        // OVT-LEAVE-1 turn 2: the truth and nothing more. A
+                        // searching row goes 30 s after its last poll, on a
+                        // 60 s sweep: about 2 minutes. A matched or ready row
+                        // goes at 90 s (about 150 s), and the lease (the
+                        // lock's, or one a teammate's room issue took before
+                        // the row went) lapses 15 minutes on.
+                        Plugin.Log.LogWarning($"[TEAM-QUEUE] Leave failed after retries: {response} — the place frees itself when the row and its lease lapse, within 18 minutes");
+                        CompetitiveUI.ShowNotification("Couldn't confirm your 2v2 leave with the server — your place frees itself in about 2 minutes (up to 18 if a match was already forming).", new Color(1f, 0.6f, 0.2f), 5f);
                     }
                     // F3/#249: the series belief clears on the RESPONSE, both
                     // outcomes — failure keeps today's best-effort semantics
@@ -16359,6 +16393,10 @@ namespace CompetitiveRounds
         public static void AbandonTeamAssembly(string steamId)
         {
             string fenceSeriesId = ActiveTeamSeriesId;
+            // OVT-LEAVE-1 turn 2, ROUND-T2 R1: noted in flight on the record of
+            // the room naming this series, so the exit that follows this
+            // call's restart sends no second leave.
+            try { RoomExitMarks.Team2v2.NoteLeaveSent(fenceSeriesId, Time.realtimeSinceStartup); } catch { }
             IsTeamQueuePolling = false;
             LastTeamPollData = null;
             Plugin.ClearPending2v2Slot();
@@ -16381,12 +16419,147 @@ namespace CompetitiveRounds
                     {
                         Plugin.Log.LogWarning($"[QUEUE-STALL] 2v2 assembly leave failed after retries: {response} — the server prunes the stale row");
                     }
+                    try { RoomExitMarks.Team2v2.NoteLeaveEnded(fenceSeriesId); } catch { }
                     if (string.Equals(ActiveTeamSeriesId, fenceSeriesId, StringComparison.Ordinal))
                         ActiveTeamSeriesId = null;
                     NativeUI.MarkDirty();
                 },
                 maxRetries: 3, retryDelay: 2f
             ));
+        }
+
+        /// <summary>OVT-LEAVE-1 turn 2: the 2v2 room exit's own leave, sent by
+        /// GameStateWatcher's team_ branch only when RoomExitLeaveRule's 2v2
+        /// table says so (the player's confirmed leave before any battle). Not
+        /// the gated LeaveTeamQueue: the queue state machine reads Idle once a
+        /// room is assigned, and that call returns at Idle. It is given its
+        /// fence, the departing room's own series (RoomExitLeaveRule.PlanExit,
+        /// ROUND-T2 R1, which also read the room's in-flight marker), and
+        /// refuses an empty one (an unfenced leave would release every lease
+        /// the player holds); it notes itself in flight on that room's record
+        /// until its answer; it sends no cause parameter (the route takes none); the series belief
+        /// clears in the RESPONSE, both outcomes, only while it still equals
+        /// the fence (#249).</summary>
+        public static void TeamRoomExitLeave(string steamId, string fenceSeriesId)
+        {
+            if (string.IsNullOrEmpty(fenceSeriesId)) return;
+            if (string.IsNullOrEmpty(steamId) || steamId == "unknown") return;
+            try { RoomExitMarks.Team2v2.NoteLeaveSent(fenceSeriesId, Time.realtimeSinceStartup); } catch { }
+            string leaveUrl = $"{baseUrl}/api/v1/team/queue/leave?steam_id={Escape(steamId)}"
+                              + $"&expected_series_id={UnityWebRequest.EscapeURL(fenceSeriesId)}";
+            Plugin.Instance.StartCoroutine(PostRequestWithRetry(
+                leaveUrl, "",
+                (success, response) =>
+                {
+                    try { RoomExitMarks.Team2v2.NoteLeaveEnded(fenceSeriesId); } catch { }
+                    if (success)
+                    {
+                        if (ExtractJsonBool(response ?? "", "stale"))
+                            Plugin.Log.LogInfo("[2v2-EXIT] fenced leave hit a newer incarnation — the old seat was already gone");
+                        else
+                            Plugin.Log.LogInfo("[2v2-EXIT] leave confirmed by the server");
+                    }
+                    else
+                    {
+                        // Sent only from a room before any battle: the lease is
+                        // the lock's or the room issue's, both taken before the
+                        // exit and renewed only by this seat's own in-match
+                        // ping, so it lapses within 15 minutes of the exit.
+                        Plugin.Log.LogWarning($"[2v2-EXIT] leave failed after retries: {response} — the seat frees itself when its lease lapses, within 15 minutes");
+                        CompetitiveUI.ShowNotification("Couldn't confirm your 2v2 leave with the server — your seat frees itself within 15 minutes.", new Color(1f, 0.6f, 0.2f), 5f);
+                    }
+                    // The exit branch cleared the belief only if it named this
+                    // room's series (ClearsBelief); this guarded clear is the
+                    // same rule for a caller that did not clear it.
+                    if (string.Equals(ActiveTeamSeriesId, fenceSeriesId, StringComparison.Ordinal))
+                        ActiveTeamSeriesId = null;
+                    NativeUI.MarkDirty();
+                },
+                maxRetries: 3, retryDelay: 2f
+            ));
+        }
+
+        /// <summary>LEAVE-FREE: POST /api/v1/team/queue/room-exit, the 2v2
+        /// room-exit cell (RoomExitLeaveRule.LeaveTable.Team2v2): frees this
+        /// seat of the series at once. Sent once per confirmed exit by the
+        /// polled room exit (PlanExit reads the confirmed mark once), fenced on
+        /// the series the departing room's record names, and noted in flight
+        /// on the rooms naming that series until its answer; RoomExitSend
+        /// bounds its attempts (RoomExitAttempts). The series belief clears on
+        /// a 200 only while it still names that series.</summary>
+        public static void TeamRoomExit(string steamId, string seriesId)
+        {
+            if (string.IsNullOrEmpty(steamId) || string.IsNullOrEmpty(seriesId)) return;
+            try { RoomExitMarks.Team2v2.NoteLeaveSent(seriesId, Time.realtimeSinceStartup); } catch { }
+            RoomExitSend("2v2-EXIT",
+                $"{baseUrl}/api/v1/team/queue/room-exit?steam_id={UnityWebRequest.EscapeURL(steamId)}&expected_series_id={UnityWebRequest.EscapeURL(seriesId)}",
+                ok =>
+                {
+                    try { RoomExitMarks.Team2v2.NoteLeaveEnded(seriesId); } catch { }
+                    if (ok && string.Equals(ActiveTeamSeriesId, seriesId, StringComparison.Ordinal))
+                        ActiveTeamSeriesId = null;
+                    NativeUI.MarkDirty();
+                });
+        }
+
+        /// <summary>LEAVE-FREE: POST /api/v1/ranked/queue/room-exit: releases
+        /// this seat's own ranked 1v1 lease for the series. Sent once per
+        /// confirmed exit of a ranked_ room, by the leaver and by the seat that
+        /// stays, each at its own exit, with the series the departing room's
+        /// record names (written by PublishActiveSeries, kept through a game's
+        /// report); noted in flight on that room until its answer.</summary>
+        public static void RankedRoomExit(string steamId, string seriesId)
+        {
+            if (string.IsNullOrEmpty(steamId) || string.IsNullOrEmpty(seriesId)) return;
+            try { RoomExitMarks.Ranked1v1.NoteLeaveSent(seriesId, Time.realtimeSinceStartup); } catch { }
+            RoomExitSend("1v1-EXIT",
+                $"{baseUrl}/api/v1/ranked/queue/room-exit?steam_id={UnityWebRequest.EscapeURL(steamId)}&expected_series_id={UnityWebRequest.EscapeURL(seriesId)}",
+                ok => { try { RoomExitMarks.Ranked1v1.NoteLeaveEnded(seriesId); } catch { } });
+        }
+
+        /// <summary>The one send of both room-exit calls. Its attempts, its
+        /// stop rule, its line and its notice are RoomExitLeaveRule
+        /// .RoomExitAttempts' (ROUND-T2 R2): at most RoomExitMaxAttempts
+        /// attempts (one send and two retries), another only after a network
+        /// error or a 5xx, never after a 4xx; the last answer is logged in one
+        /// line and raises no toast, a 404 from a server without the route
+        /// included. Each attempt here is one request; the stepper decides.</summary>
+        private static void RoomExitSend(string tag, string url, Action<bool> onAnswer)
+        {
+            if (Plugin.Instance == null) return;
+            Plugin.Instance.StartCoroutine(RoomExitSendRun(tag, url, onAnswer));
+        }
+
+        private static IEnumerator RoomExitSendRun(string tag, string url, Action<bool> onAnswer)
+        {
+            var run = new RoomExitLeaveRule.RoomExitAttempts(tag);
+            bool more = true;
+            while (more)
+            {
+                bool ok = false, answered = true;
+                string resp = null;
+                yield return Plugin.Instance.StartCoroutine(PostRequestWithRetryAnswered(
+                    url, "", (o, r, a) => { ok = o; resp = r; answered = a; }, maxRetries: 1, retryDelay: 0f));
+                long code = ok ? 200 : ExtractHttpStatus(resp);
+                more = run.Answered(ok, code, !ok && answered && code <= 0);
+                if (more) yield return new WaitForSecondsRealtime(2f);
+            }
+            if (run.Warn) Plugin.Log.LogWarning(run.Line);
+            else Plugin.Log.LogInfo(run.Line);
+            if (run.Notice != null)
+            {
+                try { CompetitiveUI.ShowNotification(run.Notice, new Color(1f, 0.6f, 0.2f), 5f); } catch { }
+            }
+            try { onAnswer?.Invoke(run.Ok); } catch { }
+        }
+
+        /// <summary>LEAVE-FREE: the server's own detail text of a 409 answer
+        /// (FastAPI's {"detail": "..."}), or "" for any other answer or a
+        /// detail that is not a string.</summary>
+        private static string ConflictDetail(string resp)
+        {
+            if (ExtractHttpStatus(resp) != 409) return "";
+            return ExtractJsonString(resp ?? "", "detail") ?? "";
         }
 
         public static void ReadyUpTeam(string steamId)
@@ -16574,6 +16747,8 @@ namespace CompetitiveRounds
                     IsTeamQueuePolling = false;
                     CurrentTeamQueueState = TeamQueueState.Idle;
                     ActiveTeamSeriesId = data.series_id;
+                    // ROUND-T2 R1: this room's exit names this series.
+                    try { RoomExitMarks.BindEverySeries(data.room_name, data.series_id); } catch { }
                     // Compute MY slot in the 4-player lineup: team_assigned (1 or 2)
                     // determines team-half, and steam-id sort within team determines
                     // which of the 2 within-team slots is mine. Server's lock-time
@@ -16645,6 +16820,9 @@ namespace CompetitiveRounds
                     try { PlayerColorCosmetic.PublishLocalProps(); } catch (Exception ex) { Plugin.Log.LogWarning($"[2v2] pre-join pcolor publish: {ex.Message}"); }
                     try { TrailCosmetic.PublishLocalProps(); } catch (Exception ex) { Plugin.Log.LogWarning($"[2v2] pre-join trail publish: {ex.Message}"); }
 
+                    // OVT-LEAVE-1 fix 1: this poll assembled the room in this
+                    // process; its first landing alone reads "before any battle".
+                    try { RoomExitMarks.EveryRoomAssembled(data.room_name); } catch { }
                     Plugin.SetPendingRoom(data.room_name, data.room_region, data.rules_prop, data.rules_src);
                     Plugin.Log.LogInfo($"[TEAM-QUEUE] All ready! Room: {data.room_name} (region: {data.room_region ?? "auto"}) series={data.series_id} my_slot={slot}");
                     CompetitiveUI.ShowNotification("4/4 ready! Joining 2v2...", Color.green, 5f);
@@ -17082,6 +17260,8 @@ namespace CompetitiveRounds
                     if (!string.IsNullOrEmpty(sid))
                     {
                         ActiveTeamSeriesId = sid;
+                        // ROUND-T2 R1: the same room, a new series for its exit.
+                        try { RoomExitMarks.BindEverySeries(roomId, sid); } catch { }
                         Plugin.Log.LogInfo($"[2v2-CONTINUATION] active series set to {sid} ({ExtractJsonString(resp, "status")})");
                         // Codex r2 f6: BOTH continuation branches ("created" and
                         // the idempotent "existing") now carry the frozen colour
@@ -17104,7 +17284,14 @@ namespace CompetitiveRounds
                         }
                     }
                 }
-                else Plugin.Log.LogWarning($"[2v2-CONTINUATION] request failed: {resp}");
+                else
+                {
+                    Plugin.Log.LogWarning($"[2v2-CONTINUATION] request failed: {resp}");
+                    // LEAVE-FREE: a 409 ("Continuation refused: a player left
+                    // the room") is shown in the server's own words.
+                    string refusal = ConflictDetail(resp);
+                    if (refusal.Length > 0) CompetitiveUI.ShowNotification(refusal, new Color(1f, 0.6f, 0.2f), 6f);
+                }
                 callback?.Invoke(ok);
             }));
         }
@@ -19209,6 +19396,9 @@ namespace CompetitiveRounds
         private static bool _ovtConsentQueueJoined = false;
         private static float _ovtLastAutoRejoinAt = -999f;
         private static float _ovtLeavingSince = -999f;
+        // ROUND-T2 R1: the series the 1v2 leave in flight is fenced on; a room
+        // exit's leave of another series is not held by it.
+        private static string _ovtLeavingFence = null;
         private static int ovtGen = 0;  // lifecycle generation — see queueGen
 
         public static void OvtJoinQueue(int preferredSide, bool soloExtraPick)
@@ -19290,10 +19480,14 @@ namespace CompetitiveRounds
             }));
         }
 
-        public static void OvtLeaveQueue(string cause = "")
+        public static void OvtLeaveQueue(string cause = "", string roomFence = null)
         {
             string sid = MatchTracker.LocalSteamId;
-            if (OvtQueueStatus == "leaving") return; // leave already in flight
+            // ROUND-T2 R1: the room exit passes its room's own series
+            // (roomFence), and only a leave of that same series in flight holds
+            // it; the menu passes none, and any leave in flight holds it.
+            if (OvtQueueStatus == "leaving"
+                && (roomFence == null || string.Equals(_ovtLeavingFence, roomFence, StringComparison.Ordinal))) return;
             // F3 (Codex r3): capture the series incarnation BEFORE any local
             // clear — this legacy public path used to null ActiveOvt1v2SeriesId
             // first and then build an UNFENCED leave URL, so a delayed retry
@@ -19301,7 +19495,7 @@ namespace CompetitiveRounds
             // DirectQueueLeave already fences). The id clears in the RESPONSE
             // handler (#249); the stuck-Leaving watchdog in TickLeaveRecovery
             // clears it if the callback dies with its coroutine host.
-            string fenceSeriesId = ActiveOvt1v2SeriesId;
+            string fenceSeriesId = roomFence ?? ActiveOvt1v2SeriesId;
             // Eager disarm stays: polling/lineup/pending-slot are the "stop
             // acting on it" half and must not survive into the leave window
             // (a lingering pending slot would still auto-join the ovt room).
@@ -19310,8 +19504,10 @@ namespace CompetitiveRounds
             Plugin.ClearPendingOvtSlot();
             if (string.IsNullOrEmpty(sid) || sid == "unknown")
             {
-                // No request can be sent — nothing to fence; local-only reset.
-                ActiveOvt1v2SeriesId = null;
+                // No request can be sent — nothing to fence; local-only reset
+                // (of this room's series only, when a room exit sent it).
+                if (roomFence == null || string.Equals(ActiveOvt1v2SeriesId, roomFence, StringComparison.Ordinal))
+                    ActiveOvt1v2SeriesId = null;
                 OvtQueueStatus = "";
                 return;
             }
@@ -19323,6 +19519,8 @@ namespace CompetitiveRounds
             int gen = ++ovtGen;
             OvtQueueStatus = "leaving";
             _ovtLeavingSince = Time.realtimeSinceStartup;
+            _ovtLeavingFence = fenceSeriesId;
+            try { RoomExitMarks.Ovt1v2.NoteLeaveSent(fenceSeriesId, Time.realtimeSinceStartup); } catch { }
             NativeUI.MarkDirty();
             string leaveUrl = $"{baseUrl}/api/v1/ovt/queue/leave?steam_id={UnityWebRequest.EscapeURL(sid)}"
                 + (string.IsNullOrEmpty(cause) ? "" : $"&cause={UnityWebRequest.EscapeURL(cause)}");
@@ -19332,6 +19530,7 @@ namespace CompetitiveRounds
                 leaveUrl, "",
                 (ok, resp) =>
                 {
+                    try { RoomExitMarks.Ovt1v2.NoteLeaveEnded(fenceSeriesId); } catch { }
                     if (gen != ovtGen) return;  // watchdog recovered / new lifecycle
                     if (ok)
                     {
@@ -19347,9 +19546,17 @@ namespace CompetitiveRounds
                         // OVT-LEAVE-1: the truth and nothing more. Nothing on
                         // the server clears the seat early; its lease lapses
                         // within 15 minutes of the lock or of the last
-                        // in-match ping, and then the seat frees itself.
-                        Plugin.Log.LogWarning($"[1v2] Leave failed after retries: {resp} — the seat frees itself when its lease lapses, within 15 minutes");
-                        CompetitiveUI.ShowNotification("Couldn't confirm your 1v2 leave with the server — your seat frees itself within 15 minutes.", new Color(1f, 0.6f, 0.2f), 5f);
+                        // in-match ping, and then the seat frees itself. The
+                        // longer case (fix 2): the reporter's request for the
+                        // next series, sent while this seat was still in the
+                        // room, keeps its roster through its retries, and its
+                        // success takes a new 900-second lease for this seat
+                        // from that moment (main.py 58776 at a07b60b5, no
+                        // leave check there); the code shows no latest moment
+                        // for that success, so the sentence names the state
+                        // and no number.
+                        Plugin.Log.LogWarning($"[1v2] Leave failed after retries: {resp} — the seat frees itself when its lease lapses, within 15 minutes, later if the next series was being opened");
+                        CompetitiveUI.ShowNotification("Couldn't confirm your 1v2 leave with the server — your seat frees itself within 15 minutes (later if the next series was being opened as you left).", new Color(1f, 0.6f, 0.2f), 5f);
                     }
                     // F3/#249: series belief clears on the RESPONSE, both
                     // outcomes — guarded so a NEWER series adopted mid-leave
@@ -19511,6 +19718,12 @@ namespace CompetitiveRounds
                         try { PlayerColorCosmetic.PublishLocalProps(); } catch (Exception ex) { Plugin.Log.LogWarning($"[1v2] pre-join pcolor publish: {ex.Message}"); }
                         try { TrailCosmetic.PublishLocalProps(); } catch (Exception ex) { Plugin.Log.LogWarning($"[1v2] pre-join trail publish: {ex.Message}"); }
 
+                        // OVT-LEAVE-1 fix 1: this poll assembled the room in
+                        // this process; its first landing alone reads "before
+                        // any battle".
+                        try { RoomExitMarks.EveryRoomAssembled(room); } catch { }
+                        // ROUND-T2 R1: this room's exit names this answer's series.
+                        try { RoomExitMarks.BindEverySeries(room, ExtractJsonString(resp, "series_id")); } catch { }
                         Plugin.SetPendingRoom(room, region, ExtractJsonString(resp, "rules_prop"), ExtractRulesSrc(resp));
                         Plugin.Log.LogInfo($"[1v2] All ready! Room: {room} (region: {region ?? "auto"}) series={ActiveOvt1v2SeriesId} side={OvtMySide} slot={slot}");
                         CompetitiveUI.ShowNotification(OvtMySide == 1
@@ -19644,9 +19857,15 @@ namespace CompetitiveRounds
                 if (ok && !string.IsNullOrEmpty(resp))
                 {
                     string sidNew = ExtractJsonString(resp, "series_id");
-                    if (!string.IsNullOrEmpty(sidNew)) { ActiveOvt1v2SeriesId = sidNew; Plugin.Log.LogInfo($"[1v2-CONTINUATION] active series set to {sidNew} ({ExtractJsonString(resp, "status")})"); }
+                    if (!string.IsNullOrEmpty(sidNew)) { ActiveOvt1v2SeriesId = sidNew; try { RoomExitMarks.BindEverySeries(roomId, sidNew); } catch { } Plugin.Log.LogInfo($"[1v2-CONTINUATION] active series set to {sidNew} ({ExtractJsonString(resp, "status")})"); }
                 }
-                else Plugin.Log.LogWarning($"[1v2-CONTINUATION] request failed: {resp}");
+                else
+                {
+                    Plugin.Log.LogWarning($"[1v2-CONTINUATION] request failed: {resp}");
+                    // LEAVE-FREE: the 409 in the server's own words, as in 2v2.
+                    string refusal = ConflictDetail(resp);
+                    if (refusal.Length > 0) CompetitiveUI.ShowNotification(refusal, new Color(1f, 0.6f, 0.2f), 6f);
+                }
                 callback?.Invoke(ok);
             }, maxRetries: 2, retryDelay: 2f));
         }
@@ -21024,7 +21243,22 @@ namespace CompetitiveRounds
                         Plugin.Log.LogWarning($"[FFA] Leave failed after retries: {resp} — re-arming the poll to recover");
                         OpenFfaLobbyId = OpenFfaLobbyId ?? expectedLobby;
                         IsFfaQueuePolling = !string.IsNullOrEmpty(OpenFfaLobbyId);
-                        CompetitiveUI.ShowNotification("Couldn't confirm FFA leave — the server will clear you shortly.", new Color(1f, 0.6f, 0.2f), 5f);
+                        // OVT-LEAVE-1 turn 2: the truth and nothing more. With
+                        // a lobby id the poll is re-armed above and retries the
+                        // leave while the seat stands; without one nothing is
+                        // retried. Once this client asks no more, a lease it
+                        // holds lapses within 15 minutes: an open seat's (5 min)
+                        // is renewed only by this client's polls, a locked
+                        // seat's (15 min) only by its own in-match ping. One
+                        // state takes a NEW lease after that: an open seat's row
+                        // counts as present for 75 s after its last poll, and a
+                        // host's start in that window locks it with a fresh
+                        // 15-minute assembly lease (main.py 61910, 62115,
+                        // 64738-64740), so up to about 16 minutes: hence "up to
+                        // 17 if the lobby was starting".
+                        CompetitiveUI.ShowNotification(IsFfaQueuePolling
+                            ? "Couldn't confirm your FFA leave with the server — still retrying. If you close the game, your seat frees itself within 15 minutes (up to 17 if the lobby was starting)."
+                            : "Couldn't confirm your FFA leave with the server — your seat frees itself within 15 minutes (up to 17 if the lobby was starting).", new Color(1f, 0.6f, 0.2f), 5f);
                     }
                     if (FfaQueueStatus == "leaving") FfaQueueStatus = "";
                     UpdateFfaQueueList(force: true);
@@ -24846,6 +25080,9 @@ namespace CompetitiveRounds
             // further join is coming to stamp that one.
             H2HRules.RoomSession.OnSeriesPublished(ref roomSession, seriesId, room,
                                                    inRoomHere, roomHere);
+            // ROUND-T2 R1: the ranked room's exit names this series, and keeps
+            // it when a game's report ends the binding (ClearActiveSeries).
+            try { RoomExitMarks.BindEverySeries(room, seriesId); } catch { }
         }
 
         /// <summary>THE join. One call, before anything in Plugin.OnJoinedRoom
@@ -25008,8 +25245,14 @@ namespace CompetitiveRounds
         /// <paramref name="gameRoomId"/> (Aug 13) is the PER-GAME identity of
         /// the game being abandoned — see the parameter's own note below for
         /// why it is deliberately not the whole report id.</summary>
+        /// <param name="pts">LEAVE-FREE: the game's half points, both sides
+        /// together; with <paramref name="rounds"/> (full rounds won, both
+        /// sides) it rides as &amp;pts= and &amp;rounds= (RoomExitLeaveRule.CasualDcPlayQuery).
+        /// The caller sends the report only at or above the play bar
+        /// (RoomExitLeaveRule.MeaningfulPlay). Negative omits both.</param>
         public static void ReportCasualDc(string reporterSteamId, string leaverSteamId, string roomId,
-                                          string leaverDisplayName = null, string gameRoomId = null)
+                                          string leaverDisplayName = null, string gameRoomId = null,
+                                          int pts = -1, int rounds = -1)
         {
             // §2c identity fence: the broadcast service account never reports.
             if (BroadcastMode.FenceBlocksFighterPath("report-casual-dc")) return;
@@ -25083,12 +25326,13 @@ namespace CompetitiveRounds
             string gid = (gameRoomId ?? "").Trim();
             if (gid.Length > 96) gid = "";
             if (gid.Length > 0) gameQ = $"&game_room_id={UnityWebRequest.EscapeURL(gid)}";
+            string playQ = (pts >= 0 && rounds >= 0) ? RoomExitLeaveRule.CasualDcPlayQuery(pts, rounds) : "";
             Plugin.Instance.StartCoroutine(PostRequest(
                 /* EscapeURL, never Escape() — the latter is the JSON string
                  * escaper and does nothing useful in a query string (review
                  * find 10). Harmless for numeric steam ids, wrong by
                  * construction. */
-                $"{baseUrl}/api/v1/matches/casual-dc?reporter_steam_id={UnityWebRequest.EscapeURL(reporterSteamId)}&leaver_steam_id={UnityWebRequest.EscapeURL(leaverSteamId)}&room_id={UnityWebRequest.EscapeURL(roomId)}{nameQ}{gameQ}",
+                $"{baseUrl}/api/v1/matches/casual-dc?reporter_steam_id={UnityWebRequest.EscapeURL(reporterSteamId)}&leaver_steam_id={UnityWebRequest.EscapeURL(leaverSteamId)}&room_id={UnityWebRequest.EscapeURL(roomId)}{nameQ}{gameQ}{playQ}",
                 "",
                 (success, response) =>
                 {

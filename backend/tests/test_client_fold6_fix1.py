@@ -279,7 +279,8 @@ def claim_m3(src):
     lam = tkc[ret:]
     assert "SurfaceTicket" not in lam, "the answer takes its own ticket"
     code = _mask(nu)
-    assert code.count("Ticketed((mtk, ok, resp) =>") == 9, code.count("Ticketed((mtk, ok, resp) =>")
+    # 10 since client fold 7 fix 1 P2-F1: the Records UI's admin removal answers under its page ticket too
+    assert code.count("Ticketed((mtk, ok, resp) =>") == 10, code.count("Ticketed((mtk, ok, resp) =>")
     args = re.findall(r"(?<![\w])ShowModeration(?:Result|Refusal|Ok)\((?!int )(\w+)", code)
     assert args and set(args) <= {"mtk", "surfaceAt", "ticket"}, sorted(set(args))
     assert "Ticketed(" not in _body(nu, "private static void ShowModerationLate(string late, bool ok)")
@@ -724,7 +725,8 @@ TOAST_PLAIN = {
     ("ApiClient.cs", "HandleSeatExpired"): 1,
     ("ApiClient.cs", "HandleState"): 1,
     ("ApiClient.cs", "JoinQueue"): 3,
-    ("ApiClient.cs", "JoinTeamQueue"): 5,
+    # CLIENT-FOLD-7 FIX 1 (ROUND-T2 R4, measured at the tip): LEAVE-FREE-1 (7a47576a) adds two notices here
+    ("ApiClient.cs", "JoinTeamQueue"): 6,
     ("ApiClient.cs", "Kick"): 2,
     ("ApiClient.cs", "LeaveLobby"): 1,
     ("ApiClient.cs", "LeaveQueue"): 1,
@@ -744,12 +746,19 @@ TOAST_PLAIN = {
     ("ApiClient.cs", "ReportMatch"): 2,
     ("ApiClient.cs", "ReportOvtMatch"): 2,
     ("ApiClient.cs", "ReportTeamMatch"): 3,
+    # CLIENT-FOLD-7 FIX 1 (R4): LEAVE-FREE-1's one server-detail notice of each continuation's failure
+    ("ApiClient.cs", "RequestContinuationSeries"): 1,
+    ("ApiClient.cs", "RequestOvtContinuationSeries"): 1,
     ("ApiClient.cs", "RequestSpectateGrantCore"): 7,
     ("ApiClient.cs", "SendEscapeRequest"): 2,
     ("ApiClient.cs", "SendLfpPing"): 6,
     ("ApiClient.cs", "SetRules"): 2,
+    # CLIENT-FOLD-7 FIX 1 (R2, R4): the room-exit send shows RoomExitAttempts.Notice, null for every answer
+    ("ApiClient.cs", "RoomExitSendRun"): 1,
     ("ApiClient.cs", "SpectatorBlocksQueue"): 1,
     ("ApiClient.cs", "StartLobby"): 1,
+    # CLIENT-FOLD-7 FIX 1 (R4): T2's 2v2 room-exit leave failure notice
+    ("ApiClient.cs", "TeamRoomExitLeave"): 1,
     ("ApiClient.cs", "ToggleRanked"): 1,
     ("ApiClient.cs", "TournamentForfeit"): 2,
     ("ApiClient.cs", "TournamentPlayNow"): 2,
@@ -795,7 +804,8 @@ TOAST_PLAIN = {
     ("GameStateWatcher.cs", "FireRequeue"): 3,
     ("GameStateWatcher.cs", "LeaveRoomForBan"): 1,
     ("GameStateWatcher.cs", "OnFfaGameOver"): 1,
-    ("GameStateWatcher.cs", "PollRoomState"): 9,
+    # CLIENT-FOLD-7 FIX 1 (R4): T2's held-seat notice of the 2v2 exit (no cell of today's table reaches it)
+    ("GameStateWatcher.cs", "PollRoomState"): 10,
     ("GameStateWatcher.cs", "TickBanSweep"): 2,
     ("GameStateWatcher.cs", "TickRequeueMachine"): 3,
     ("Keybinds.cs", "CommitRows"): 3,
@@ -862,7 +872,7 @@ TOAST_PLAIN = {
     ("SpectatorSync.cs", "PlayPointSequence"): 1,
     ("VanillaFixes.cs", "AfterSetRoomCode"): 1,
 }
-TOAST_COUNTS = (9, 18, 158, 307)   # admin members, admin sites, plain members, plain sites
+TOAST_COUNTS = (9, 18, 162, 313)   # admin members, admin sites, plain members, plain sites (counted at fix 1's tip)
 
 
 def claim_r2(texts):

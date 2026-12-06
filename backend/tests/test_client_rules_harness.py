@@ -2010,6 +2010,9 @@ BAN_SUITE_FLOOR = 525   # FIX 1 L3: + the note status case
     # BAN-R17's own-state calls, and two that stay refused
     "allow: /api/v1/queues/escape is sent",
     "allow: /api/v1/spectate/leave is sent",
+    # LEAVE-FREE-1: the two room exits
+    "allow: /api/v1/team/queue/room-exit is sent",
+    "allow: /api/v1/ranked/queue/room-exit is sent",
     "allow: /api/v1/queue/decline is refused",
     "allow: /api/v1/tournaments/7/matches/9/forfeit is refused",
     # the lock's fallback signs in again (B1) and shows a whole answer (B4)
@@ -2664,8 +2667,8 @@ def _roomexit_table_names():
 _ROOMEXIT_CASES = _roomexit_table_names() + [
     "1v2 table: the written table holds each of the 32 combinations of the five inputs once",
     "marks: the confirmed leave is read once at the exit and cleared there",
-    "marks: any room join clears the confirmed leave, the same room's join too",
-    "marks: the battle fact is read at the exit and cleared there",
+    "marks: the same room's join clears the confirmed leave; another room's join leaves it to that room's own exit",
+    "marks: the battle fact is read at the exit and kept there, for a return into the same room",
     "marks: a join of another room clears the battle fact of the first",
     "marks: an exit reads only its own room's facts",
     "marks: a room outside the marks' prefix is never marked",
@@ -2684,6 +2687,65 @@ _ROOMEXIT_CASES = _roomexit_table_names() + [
     "shape: the 1v2 table's in-room cell is TransportExit's in-room tag, inside the route's cause bound",
     "shape: a second mode's table drives the same checks, each cell by its way out and phase",
     "log: the line names the cause sent or none, the phase and why, and no id",
+    # LEAVE-FREE: the 2v2 table (RoomExitLeaveRule.LeaveTable.Team2v2), its
+    # mutant pair, the ranked 1v1 exit, the room-exit calls' answers and the
+    # casual DC report's bar.
+    "2v2 table: a confirmed exit after a battle -> the room-exit route",
+    "2v2 table: a confirmed exit with no battle -> the untagged leave",
+    "2v2 table: a transport loss after a battle sends nothing",
+    "2v2 table: a transport loss with no battle sends nothing",
+    "2v2 table: an empty fence sends nothing, in both phases",
+    "2v2 table: a team leave already in flight is not sent twice",
+    "2v2 table: a way out with no confirmed leave and no transport cause sends nothing",
+    "2v2 shape: the cells are the room-exit route, the untagged leave and nothing for transport",
+    "2v2 flow: a battle, then the player's own exit -> the room-exit route, sent once",
+    "2v2 flow mutation reds (the battle feed removed: the assembled room's exit sends the untagged leave)",
+    "2v2 flow control stays green (the battle fed after the confirmed leave)",
+    "2v2 log: the line names the room-exit route, the phase and why, and no id",
+    "2v2 M1 a confirmed exit with no battle sends the untagged leave, never the room-exit route",
+    "2v2 M1 mutation reds (the no-battle cell routed to the room-exit route)",
+    "2v2 M1 control stays green (the same cells written out by hand)",
+    "ranked: the leaver's confirmed exit sends the ranked room-exit once, naming the room's own series",
+    "ranked: the stayer's own confirmed exit after the other seat left sends it too, with its series id",
+    "ranked: an exit with no confirmed leave sends nothing, a transport loss too",
+    "ranked: a confirmed leave in a room with no series on its record sends nothing",
+    "ranked shape: both confirmed cells are the room-exit route, both transport cells nothing",
+    "record: a landing clears the confirmed leave; the same room keeps its series, another room's landing ends it",
+    "marks: the 2v2 and ranked marks cover their own rooms alone",
+    "record M1: in room A a match stages B; A's confirmed exit names A's series, B's record waits for B",
+    "record M1 mutation reds (B's series written over A's record, as the process-wide id was)",
+    "record M1 control stays green (B staged after A's confirmed leave)",
+    "record M1 mutation reds (the belief cleared by the confirmed cell alone: B's staged belief lost)",
+    "record M2: a report ends the ranked binding; a confirmed exit before the next preflight names the room's series",
+    "record M2 mutation reds (the report ends the room's record, as it ended the binding)",
+    "record M2 control stays green (the next preflight publishes the same series first)",
+    "record M3: after a relaunch, a readmission; a confirmed exit after a battle names the admitted series (2v2)",
+    "record M3 mutation reds (the readmission writes no record, as it set only the hold pin)",
+    "record M3 control stays green (the readmission's record written after the landing)",
+    "record M3 1v2: a transport return; a confirmed exit after a battle names the admitted series",
+    "record M3 1v2 mutation reds (the transport exit ends the record and the return writes none)",
+    "record M3 1v2 control stays green (the transport exit ends the record and the return writes it)",
+    "record M4: A's leave in flight, the player joins B; B's confirmed exit sends B's own call",
+    "record M4 mutation reds (one marker for every room: A's leave in flight holds B's)",
+    "record M4 control stays green (A's answer comes before B's exit)",
+    "record: this room's leave in flight holds its exit for at most 45 s; its answer ends the record",
+    "record relaunch: a leave in flight, a relaunch, a confirmed exit after a battle sends",
+    "record relaunch mutation reds (the stored marker read on the new process clock)",
+    "record relaunch control stays green (the old process's marker past the bound before the relaunch)",
+    "record landing first: B's landing noted before A's confirmed exit is planned; A's exit names A's series after its battle",
+    "record landing first mutation reds (the landing clears the confirmed room, as before)",
+    "record landing first control stays green (B's landing and A's exit in the usual order)",
+    "record: a leave marks every room naming its series, and its answer ends both",
+    "record: a write names its own room's series; a continuation replaces it; another mode's room is not kept",
+    "room-exit answer: an old server's 404 is logged, not sent again and shows nothing (2v2 and ranked)",
+    "room-exit retry: one send and at most two retries on a network error or a 5xx",
+    "room-exit retry: a 4xx is never sent again",
+    "room-exit retry: a 2xx ends the sends, and its line names no id",
+    "room-exit send: an attempt refused in this process ends the send, with no notice",
+    "casual gate: 2 half points and no round sends, and the query carries pts and rounds",
+    "casual gate: a full round won with under 2 half points sends",
+    "casual gate: below the bar (0 or 1 half point, no round) sends nothing",
+    "casual gate: the 4-0 game sends",
 ]
 
 
@@ -2701,6 +2763,123 @@ def test_the_roomexitleave_suite_ran_every_case_and_none_failed(harness_run):
 def test_each_roomexitleave_case_passes_with_a_measurement(harness_run, name):
     line = _named_case(harness_run, name, "roomexitleave")
     assert line.startswith("[roomexitleave] PASS"), line
+    assert " | got=" in line and not line.rstrip().endswith("| got="), (
+        "the case printed no measurement: " + line)
+
+
+# -- OVT-LEAVE-1 turn 2: the same rule with the 2v2 table (suite roomexitleave2v2)
+#
+# RoomExitLeaveTeamSelfTest.cs executes RoomExitLeaveRule.Decide with
+# LeaveTable.Team2v2: a confirmed leave before any battle sends the untagged
+# leave, a confirmed leave after one the room-exit route (LEAVE-FREE-1's table,
+# client fold 7 fix 1), every other combination sends nothing. The expected
+# column below is written from that table, not from the C#.
+def _roomexit_team_table_names():
+    names = []
+    yn = lambda b: "yes" if b else "no"
+    for fence in (False, True):
+        for flight in (False, True):
+            for battle in (False, True):
+                for confirmed in (False, True):
+                    for transport in (False, True):
+                        if not fence:
+                            cause, why = "nothing", "no fence"
+                        elif flight:
+                            cause, why = "nothing", "in flight"
+                        elif confirmed:
+                            cause, why = ("room-exit" if battle else '""'), "confirmed"
+                        elif transport:
+                            cause, why = "nothing", "transport"
+                        else:
+                            cause, why = "nothing", "unclassified"
+                        names.append("2v2 table: fence=%s in flight=%s battle=%s confirmed=%s transport=%s -> %s (%s)"
+                                     % ("set" if fence else "empty", yn(flight), yn(battle), yn(confirmed),
+                                        yn(transport), cause, why))
+    return names
+
+
+_ROOMEXIT_TEAM_CASES = _roomexit_team_table_names() + [
+    "2v2 table: the written table holds each of the 32 combinations of the five inputs once",
+    "2v2 table: only the confirmed leave sends: the untagged leave before any battle, the room-exit route after one",
+    "2v2 integrity: with a battle started no combination sends the untagged leave, and only the confirmed leave sends the room-exit route",
+    "2v2 clear: the belief clears in both confirmed cells (before and after a battle) and in no transport, unclassified, in-flight or no-fence cell",
+    "2v2 marks: a team room's exit consumes its confirmed leave and keeps its battle fact",
+    "2v2 marks: a 1v2 room is never marked by the team marks",
+    "2v2 marks: a rejoin of the same team room keeps its battle fact",
+    "2v2 marks: the team marks cover the team_ prefix and no other mode's",
+    "every mode: the confirmed-leave helper reaches the team marks and the 1v2 marks",
+    "every mode: the battle-start helper reaches the team marks and the 1v2 marks",
+    "every mode: the room-join helper clears the team marks and the 1v2 marks of a room with no confirmed departure",
+    "every mode: a confirmed departure not yet planned keeps its team marks and its 1v2 marks through a landing elsewhere, to its own exit",
+    "every mode: a team room's facts never reach the 1v2 marks",
+    "every mode: the helpers' list holds each mode's marks once",
+    "2v2 flow: the first picks, no battle yet, the player's own exit -> the untagged leave",
+    "2v2 flow: game 1 over, the picks of game 2, the player's own exit -> the room-exit route (the queue leave reads every leave alike, the room-exit route moves no series)",
+    "2v2 flow: a confirmed leave after a battle with a transport cause also recorded -> the room-exit route",
+    "2v2 flow: a confirmed leave in the first picks with a transport cause also recorded -> the untagged leave",
+    "2v2 flow: a transport loss in the first picks sends nothing",
+    "2v2 flow: a transport loss after a battle sends nothing",
+    "2v2 flow: a way out with no confirmed leave in the first picks sends nothing (a server cancel, a kick, the game's own button unguarded)",
+    "2v2 flow: a way out with no confirmed leave after a battle sends nothing",
+    "2v2 flow: a confirmed leave of one team room never reaches the exit of the next",
+    "2v2 fence: the reporter after the series completed (its id cleared) sends nothing",
+    "2v2 fence: a spectator (no series id ever adopted) sends nothing",
+    "2v2 fence: a leave in flight (the stall watchdog's abandon call or the menu's leave) is not sent twice",
+    "2v2 shape: the team table sends the untagged leave before a battle, the room-exit route after one, and nothing for transport",
+    "2v2 log: the line names the cause sent or none, the phase and why, and no id",
+    # OVT-LEAVE-1 turn 2 fix 1: the battle fact survives an exit, an unknown history is a battle
+    "every mode: 2v2, a battle, a lost connection's exit (the battle fact still stands after it), the same room joined again, a confirmed leave -> the room-exit route",
+    "every mode: 1v2, a battle, a lost connection's exit (the battle fact still stands after it), the same room joined again, a confirmed leave -> the in-room tag",
+    "every mode: 2v2, fresh marks (a relaunch), the hold return's join, a confirmed leave -> the room-exit route (an unknown history counts as a battle)",
+    "every mode: 1v2, fresh marks (a relaunch), the hold return's join, a confirmed leave -> the in-room tag (an unknown history counts as a battle)",
+    "every mode: 2v2, the assembled room's second landing in this process, a confirmed leave -> the room-exit route",
+    "every mode: 2v2, one room assembled and another joined, a confirmed leave -> the room-exit route",
+    "every mode: control, a fresh assembly's first landing and a confirmed leave before any battle -> the untagged leave in both modes",
+    "every mode: 2v2, another room joined from a fresh assembly drops the first room's battle fact",
+    "every mode: 2v2, a standing battle fact of the room outlasts the assembly and the first landing of the same room",
+    "every mode: 2v2, a second landing of the same room with no battle seen, a confirmed leave -> the room-exit route (after a battle)",
+    "every mode: 2v2, a room assembled, then another assembled, then the first joined -> the room-exit route (the fresh case ended)",
+    "every mode: 2v2, a room assembled, another room landed first, then the assembled room -> the room-exit route (any landing ends the fresh case)",
+    "every mode: the assembly helper reaches the team marks and the 1v2 marks",
+    "2v2 held: with LEAVE-FREE-1's table every confirmed cell sends, so no cell reaches the seat-held notice",
+    "2v2 held: on a table that sends nothing after a battle, the notice shows in the two confirmed cells after a battle and in no other cell",
+    "ffa exit: a readmitted seat leaving before its late entry seeds the game -> the in-room cause",
+    "ffa exit: control, a first entry before any game -> the untagged leave",
+    "ffa exit: a game started in the room -> the in-room cause, readmitted or not",
+    # OVT-LEAVE-1 turn 2 fix 2: the record of landings kept outside the process
+    "record: a battle, the game started again, the same room assembled and landed in, a confirmed leave -> the after-battle cell in both modes",
+    "record: no battle seen, the game started again, the same room assembled and landed in, a confirmed leave -> the after-battle cell in both modes (the unknown history)",
+    "record: control, a room not on the record, assembled and landed in, a confirmed leave before any battle -> the untagged leave in both modes",
+    "record: the landing is on the store when the landing's rule returns",
+    "record: at most 64 rooms, the oldest pruned at the write",
+    "record: with 64 rooms stamped ahead of the clock, the room a landing notes is kept and the oldest other goes",
+    "record: nothing older than 24 hours, pruned at each write",
+    "record: a file that cannot be parsed counts as empty, is logged once, and the next write is a whole record",
+    "record: a line that is not a name, a TAB and whole seconds makes the file unparseable",
+    "record: a record that cannot be read counts as empty and is logged once",
+    "record: a write that fails is logged once and this process still knows the room",
+    "record: a spectator's landing changes no mark (the fresh case and the seat room's battle fact stand) and is never recorded",
+    "record: the file's form reads back what it wrote",
+    "record: seconds beyond a DateTime's range are refused by the parse, the record counts as empty and is logged once, and the next write is a whole record that reads back",
+    "record: a record that cannot be parsed, attached to the static marks, is the record over the store and the next landing writes it",
+    "record: a name holding a TAB, CR or LF is left out of the file and logged once, and this process still knows the room",
+]
+
+
+def test_the_roomexitleave2v2_suite_ran_every_case_and_none_failed(harness_run):
+    suites = _suites(harness_run)
+    assert "roomexitleave2v2" in suites, "the roomexitleave2v2 suite did not report"
+    run, fail, verdict = suites["roomexitleave2v2"]
+    assert fail == 0 and verdict == "PASS", harness_run.stdout[-4000:]
+    printed = len(re.findall(r"^\[roomexitleave2v2\] (PASS|FAIL) ", harness_run.stdout, re.M))
+    assert printed == run, "the suite declared run=%d but printed %d case lines" % (run, printed)
+    assert run == len(_ROOMEXIT_TEAM_CASES), "the suite has %d cases, this pin names %d" % (run, len(_ROOMEXIT_TEAM_CASES))
+
+
+@pytest.mark.parametrize("name", _ROOMEXIT_TEAM_CASES)
+def test_each_roomexitleave2v2_case_passes_with_a_measurement(harness_run, name):
+    line = _named_case(harness_run, name, "roomexitleave2v2")
+    assert line.startswith("[roomexitleave2v2] PASS"), line
     assert " | got=" in line and not line.rstrip().endswith("| got="), (
         "the case printed no measurement: " + line)
 
