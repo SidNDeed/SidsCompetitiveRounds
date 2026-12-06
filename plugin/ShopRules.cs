@@ -1,57 +1,107 @@
 using System;
 using System.Collections.Generic;
+using System.Text;
 
 namespace CompetitiveRounds
 {
     /// <summary>
     /// SHOP-REDESIGN-1 (Sid's ask 13 of 4 Nov 2026): the shop's decisions, kept
-    /// free of Unity, Photon, BepInEx and I18n. RED FIRST: this commit holds
-    /// only the shape the pins in tools/client-rules-harness/ShopRulesSelfTest.cs
-    /// (suite "shop") call; every rule answers nothing yet, so the suite runs
-    /// red. The next commit writes the rules.
+    /// free of Unity, Photon, BepInEx and I18n so they run under a plain
+    /// compiler. From the raw items, the category, the artist set, the search
+    /// text and the player's state it makes a PLAN (per section, the ordered
+    /// cards with each card's state), and from two plans the DIFFERENCE the page
+    /// applies: only a card whose place or state changed is painted again
+    /// (bar B2). NativeUI hands it plain values and acts on what comes back;
+    /// the harness's half of this partial class
+    /// (tools/client-rules-harness/ShopRulesSelfTest.cs, suite "shop")
+    /// EXECUTES it, so the rules are run rather than asserted about as source
+    /// text (#391).
     /// </summary>
     internal static partial class ShopRules
     {
+        // ── The categories (SHOP_TAB_NAMES' order) and the sections ─────────
+
         internal const int CatAll = 0, CatCosmetics = 1, CatNameStyles = 2, CatMaps = 3, CatTitles = 4,
                            CatTrails = 5, CatBody = 6, CatCursor = 7, CatEffects = 8, CatOther = 9, CatDances = 10;
+
+        /// <summary>The sections in render order (the tab order, v1.32 item 9).
+        /// The Titles section is two grids: the titles that cost nothing, then
+        /// the title ladders' entries (not cards; TitleLaddersUI paints them),
+        /// then the titles for gold.</summary>
         internal enum Sec { Faces, Nametags, Colors, TitlesFree, TitlesPaid, Trails, Dances, PColors, Cursors, Effects, Others }
         internal const int SectionCount = 11;
+
+        /// <summary>The artist picker's "New" choice: a control character, so an
+        /// artist who calls himself New cannot take it (Aug 7 item 10).</summary>
         internal const string NewFilter = "\u0001new";
+        /// <summary>The artist name of a cosmetic with no credited artist.</summary>
         internal const string HouseArtist = "House";
+        /// <summary>The search waits this long after the last key before it
+        /// makes a plan (bar B2: one key, at most one plan).</summary>
         internal const float SearchSettleSeconds = 0.25f;
+        /// <summary>The most cards the page makes. A plan that wants more logs
+        /// the "pool exhausted" warning (#98: no silent cap); cards are made
+        /// when first needed, so the cap is a guard, not a pre-build.</summary>
         internal const int CardCap = 400;
+        /// <summary>The longest search text kept.</summary>
         internal const int SearchMax = 40;
 
+        /// <summary>One shop item as the rules read it. NativeUI fills it from
+        /// ApiClient.ShopItemData; VanillaStyled and NametagRank carry the two
+        /// sort keys that live in Unity-side classes.</summary>
         internal sealed class Item
         {
             public long Id;
             public string Sku, Kind, Name, Description, Rarity, PreviewColor, ArtistName;
             public int Price, StockLimit, StockSold;
             public bool Owned;
+            /// <summary>Colors: a preset that reproduces a vanilla art (CustomMapColors.IsVanillaStyled).</summary>
             public bool VanillaStyled;
+            /// <summary>Nametags: 0 stackable, 1 colour, 2 neon, 3 glow, 4 size, 5 font (RefreshShop's old rank).</summary>
             public int NametagRank;
+            /// <summary>The caller's own row (ApiClient.ShopItemData), untouched here.</summary>
             public object Source;
         }
 
+        /// <summary>Everything a plan is made from.</summary>
         internal sealed class Input
         {
             public List<Item> Items;
             public int Category;
+            /// <summary>The artist names ticked in the picker (NewFilter included).</summary>
             public ICollection<string> Artists;
+            /// <summary>The face skus of the newest cosmetics answer.</summary>
             public ICollection<string> NewestFaceSkus;
+            /// <summary>The SETTLED search text (never the text being typed).</summary>
             public string Search;
+            /// <summary>The title skus the ladder entries hold while they show (TitleLaddersUI.PlanShopSection).</summary>
             public ICollection<string> LadderFolded;
+            /// <summary>How many ladder entries the Titles section carries (TitleLaddersUI.ShopSectionRows).</summary>
             public int LadderRows;
             public int Balance;
             public string SelectedSku;
+            /// <summary>What every card's text depends on beyond its item: the language,
+            /// the name the nametag previews show, the admin flag, the dance key.</summary>
             public string Generation;
+            /// <summary>Whether the stats show the item equipped (NativeUI.ShopItemActive).</summary>
             public Func<Item, bool> Active;
+            /// <summary>Whether the item's preview runs (trail, effect, dance).</summary>
             public Func<Item, bool> Previewing;
+            /// <summary>Whether the item's picture is in hand (a face's art arrives late).</summary>
             public Func<Item, bool> ArtReady;
+            /// <summary>The words a player sees for the item, searched beside the raw
+            /// name, description, artist and sku (the translated name and text).</summary>
             public Func<Item, string> ShownText;
         }
 
-        internal sealed class Card { public Item It; public string Key; public string State; }
+        /// <summary>One card of a plan: the item, its key (kind and sku) and its
+        /// state, the signature of everything the card shows.</summary>
+        internal sealed class Card
+        {
+            public Item It;
+            public string Key;
+            public string State;
+        }
 
         internal sealed class Section
         {
@@ -63,47 +113,348 @@ namespace CompetitiveRounds
         internal sealed class Plan
         {
             public readonly Section[] Sections = new Section[SectionCount];
+            /// <summary>The Titles header stands (a title card or a ladder entry).</summary>
             public bool TitlesHeader;
             public bool LaddersShown;
             public bool ArtistPickerShown;
+            /// <summary>The picker's roster: credited names sorted, House last.</summary>
             public readonly List<string> ArtistRoster = new List<string>();
+            /// <summary>The ticked names after the roster and the result were checked.</summary>
             public readonly List<string> ArtistsKept = new List<string>();
+            /// <summary>The one equip line at the top (bar T4): while character cosmetics show.</summary>
             public bool EquipHintShown;
             public int Total;
-            public Plan() { for (int i = 0; i < SectionCount; i++) Sections[i] = new Section { Id = (Sec)i }; }
+
+            public Plan()
+            {
+                for (int i = 0; i < SectionCount; i++) Sections[i] = new Section { Id = (Sec)i };
+            }
             public Section this[Sec s] { get { return Sections[(int)s]; } }
         }
 
-        internal struct Op { public Sec Section; public int Index; public Card Card; }
+        /// <summary>One thing the page does to a card slot: bind slot Index of the
+        /// section to Card, or release the slot (Card null).</summary>
+        internal struct Op
+        {
+            public Sec Section;
+            public int Index;
+            public Card Card;
+        }
 
         internal sealed class Diff
         {
             public readonly List<Op> Ops = new List<Op>();
+            /// <summary>Whether each section's grid (and header) stands after the diff.</summary>
             public readonly bool[] Shown = new bool[SectionCount];
+            /// <summary>What the page holds after the ops: a shown section holds the new
+            /// plan's cards; a hidden one keeps the cards it was last painted with.</summary>
             public Plan Applied;
-            public int Binds { get { return 0; } }
-            public int Releases { get { return 0; } }
+            public int Binds { get { int n = 0; foreach (var o in Ops) if (o.Card != null) n++; return n; } }
+            public int Releases { get { int n = 0; foreach (var o in Ops) if (o.Card == null) n++; return n; } }
         }
 
-        internal static int SectionOfKind(string kind) { return 0; }
-        internal static int CategoryOf(Sec s) { return 0; }
-        internal static bool Matches(Item it, string q, Func<Item, string> shownText) { return true; }
-        internal static string CleanSearch(string s) { return s ?? ""; }
-        internal static string ArtistOf(Item it) { return ""; }
-        internal static int Compare(Sec s, Item a, Item b) { return 0; }
-        internal static string KeyOf(Item it) { return ""; }
-        internal static string StateOf(Item it, Input inp) { return ""; }
-        internal static Plan Build(Input inp) { return new Plan(); }
-        internal static Diff Difference(Plan held, Plan next) { return new Diff { Applied = new Plan() }; }
-        internal static int GrowSlots(int[] slots, Diff d) { return 0; }
-        internal static string BindingOf(Item it, bool paintedActive) { return ""; }
-        internal static bool PressAllowed(bool shown, string binding, string sku) { return true; }
+        // ── The plan ────────────────────────────────────────────────────────
 
+        /// <summary>Which section an item kind belongs to; -1 drops it. A music
+        /// row is dropped, never bucketed (the albums were withdrawn; bug #55's
+        /// catch-all must not put one under Titles). An unknown kind is a title,
+        /// as before. Titles are split by price later.</summary>
+        internal static int SectionOfKind(string kind)
+        {
+            switch (kind ?? "")
+            {
+                case "trail": return (int)Sec.Trails;
+                case "color": return (int)Sec.Colors;
+                case "nametag": return (int)Sec.Nametags;
+                case "player_color": return (int)Sec.PColors;
+                case "cursor_color": return (int)Sec.Cursors;
+                case "player_effect": return (int)Sec.Effects;
+                case "face": return (int)Sec.Faces;
+                case "dance": return (int)Sec.Dances;
+                case "music_album": return -1;
+                case "utility": return (int)Sec.Others;
+                default: return (int)Sec.TitlesFree;
+            }
+        }
+
+        /// <summary>The category that keeps a section (All keeps every one).</summary>
+        internal static int CategoryOf(Sec s)
+        {
+            switch (s)
+            {
+                case Sec.Faces: return CatCosmetics;
+                case Sec.Nametags: return CatNameStyles;
+                case Sec.Colors: return CatMaps;
+                case Sec.TitlesFree: case Sec.TitlesPaid: return CatTitles;
+                case Sec.Trails: return CatTrails;
+                case Sec.Dances: return CatDances;
+                case Sec.PColors: return CatBody;
+                case Sec.Cursors: return CatCursor;
+                case Sec.Effects: return CatEffects;
+                default: return CatOther;
+            }
+        }
+
+        /// <summary>The search over an item: name, description, artist and sku, and
+        /// the words the player sees, case ignored. An empty search keeps all.</summary>
+        internal static bool Matches(Item it, string q, Func<Item, string> shownText)
+        {
+            q = (q ?? "").Trim();
+            if (q.Length == 0) return true;
+            if (Has(it.Name, q) || Has(it.Description, q) || Has(it.ArtistName, q) || Has(it.Sku, q)) return true;
+            if (shownText != null)
+            {
+                string w = null;
+                try { w = shownText(it); } catch { }
+                if (Has(w, q)) return true;
+            }
+            return false;
+        }
+        private static bool Has(string s, string q) { return !string.IsNullOrEmpty(s) && s.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0; }
+
+        /// <summary>The search text as kept: at most SearchMax characters, no line breaks.</summary>
+        internal static string CleanSearch(string s)
+        {
+            s = (s ?? "").Replace("\r", "").Replace("\n", "");
+            return s.Length > SearchMax ? s.Substring(0, SearchMax) : s;
+        }
+
+        internal static string ArtistOf(Item it) { return string.IsNullOrEmpty(it.ArtistName) ? HouseArtist : it.ArtistName; }
+
+        /// <summary>The order inside a section, as RefreshShop had it: cheapest first;
+        /// colors vanilla presets first, then price, then name; nametags by their
+        /// rank, then price, then name. Stable: equal items keep the order they
+        /// came in, so a search that removes one card never reorders the rest.</summary>
+        internal static int Compare(Sec s, Item a, Item b)
+        {
+            if (s == Sec.Colors)
+            {
+                if (a.VanillaStyled != b.VanillaStyled) return a.VanillaStyled ? -1 : 1;
+                int p = a.Price.CompareTo(b.Price);
+                if (p != 0) return p;
+                return string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase);
+            }
+            if (s == Sec.Nametags)
+            {
+                int r = a.NametagRank.CompareTo(b.NametagRank);
+                if (r != 0) return r;
+                int p = a.Price.CompareTo(b.Price);
+                if (p != 0) return p;
+                return string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase);
+            }
+            return a.Price.CompareTo(b.Price);
+        }
+
+        private static List<Item> StableSort(Sec s, List<Item> items)
+        {
+            var idx = new List<KeyValuePair<int, Item>>(items.Count);
+            for (int i = 0; i < items.Count; i++) idx.Add(new KeyValuePair<int, Item>(i, items[i]));
+            idx.Sort((x, y) => { int c = Compare(s, x.Value, y.Value); return c != 0 ? c : x.Key.CompareTo(y.Key); });
+            var outp = new List<Item>(items.Count);
+            foreach (var kv in idx) outp.Add(kv.Value);
+            return outp;
+        }
+
+        /// <summary>A card's key: its kind and sku.</summary>
+        internal static string KeyOf(Item it) { return (it.Kind ?? "") + ":" + (it.Sku ?? ""); }
+
+        /// <summary>A card's state: everything the card shows, so two equal states
+        /// paint the same card. The item's own fields, whether it is owned,
+        /// affordable, equipped, selected, previewing, whether its picture is in
+        /// hand, and the generation (language, preview name, admin, dance key).</summary>
+        internal static string StateOf(Item it, Input inp)
+        {
+            bool afford = inp.Balance >= it.Price;
+            bool active = Ask(inp.Active, it), prev = Ask(inp.Previewing, it), art = Ask(inp.ArtReady, it);
+            bool sel = !string.IsNullOrEmpty(inp.SelectedSku) && inp.SelectedSku == it.Sku;
+            var sb = new StringBuilder(96);
+            sb.Append(it.Id).Append('|').Append(it.Name).Append('|').Append(it.Description).Append('|')
+              .Append(it.Price).Append('|').Append(it.Rarity).Append('|').Append(it.PreviewColor).Append('|')
+              .Append(it.ArtistName).Append('|').Append(it.StockLimit).Append('|').Append(it.StockSold).Append('|')
+              .Append(it.Owned ? '1' : '0').Append(afford ? '1' : '0').Append(active ? '1' : '0')
+              .Append(sel ? '1' : '0').Append(prev ? '1' : '0').Append(art ? '1' : '0').Append('|')
+              .Append(inp.Generation);
+            return sb.ToString();
+        }
+        private static bool Ask(Func<Item, bool> f, Item it) { if (f == null) return false; try { return f(it); } catch { return false; } }
+
+        /// <summary>The plan for one input. Nothing here touches the page.</summary>
+        internal static Plan Build(Input inp)
+        {
+            var plan = new Plan();
+            var lists = new List<Item>[SectionCount];
+            for (int i = 0; i < SectionCount; i++) lists[i] = new List<Item>();
+            int cat = inp.Category;
+            if (inp.Items != null)
+                foreach (var it in inp.Items)
+                {
+                    if (it == null) continue;
+                    int s = SectionOfKind(it.Kind);
+                    if (s < 0) continue;
+                    if (s == (int)Sec.TitlesFree && it.Price > 0) s = (int)Sec.TitlesPaid;
+                    if (cat != CatAll && CategoryOf((Sec)s) != cat) continue;
+                    lists[s].Add(it);
+                }
+            string q = (inp.Search ?? "").Trim();
+
+            // The ladders show on All and Titles with no search; while they show,
+            // the rungs they hold leave the ordinary list (each rung once).
+            plan.LaddersShown = (cat == CatAll || cat == CatTitles) && q.Length == 0;
+            if (plan.LaddersShown && inp.LadderFolded != null && inp.LadderFolded.Count > 0)
+                foreach (int s in new[] { (int)Sec.TitlesFree, (int)Sec.TitlesPaid })
+                    lists[s].RemoveAll(t => t.Sku != null && inp.LadderFolded.Contains(t.Sku));
+
+            // The artist picker: its roster comes from the category's faces before
+            // the search, so typing never changes the list it offers.
+            var faces = lists[(int)Sec.Faces];
+            bool anyCredited = false;
+            foreach (var f in faces)
+            {
+                if (!string.IsNullOrEmpty(f.ArtistName)) anyCredited = true;
+                string an = ArtistOf(f);
+                if (!plan.ArtistRoster.Contains(an)) plan.ArtistRoster.Add(an);
+            }
+            plan.ArtistRoster.Sort(StringComparer.OrdinalIgnoreCase);
+            if (plan.ArtistRoster.Remove(HouseArtist)) plan.ArtistRoster.Add(HouseArtist);
+            plan.ArtistPickerShown = faces.Count > 0 && anyCredited;
+            bool newOffered = inp.NewestFaceSkus != null && inp.NewestFaceSkus.Count > 0;
+            if (plan.ArtistPickerShown && inp.Artists != null)
+                foreach (var a in inp.Artists)
+                    if ((a == NewFilter && newOffered) || (a != NewFilter && plan.ArtistRoster.Contains(a)))
+                        if (!plan.ArtistsKept.Contains(a)) plan.ArtistsKept.Add(a);
+            if (plan.ArtistsKept.Count > 0)
+            {
+                var kept = faces.FindAll(f => plan.ArtistsKept.Contains(ArtistOf(f))
+                    || (plan.ArtistsKept.Contains(NewFilter) && inp.NewestFaceSkus.Contains(f.Sku)));
+                // A choice that shows nothing goes back to all (RefreshShop's old rule).
+                if (kept.Count == 0) plan.ArtistsKept.Clear();
+                else lists[(int)Sec.Faces] = kept;
+            }
+
+            int total = 0;
+            for (int s = 0; s < SectionCount; s++)
+            {
+                var sec = plan.Sections[s];
+                var sorted = StableSort((Sec)s, lists[s]);
+                // The free titles: owned first, each part in the price order.
+                if (s == (int)Sec.TitlesFree)
+                {
+                    var own = sorted.FindAll(t => t.Owned);
+                    own.AddRange(sorted.FindAll(t => !t.Owned));
+                    sorted = own;
+                }
+                foreach (var it in sorted)
+                {
+                    if (!Matches(it, q, inp.ShownText)) continue;
+                    sec.Cards.Add(new Card { It = it, Key = KeyOf(it), State = StateOf(it, inp) });
+                }
+                sec.Shown = sec.Cards.Count > 0;
+                total += sec.Cards.Count;
+            }
+            plan.Total = total;
+            plan.TitlesHeader = plan[Sec.TitlesFree].Shown || plan[Sec.TitlesPaid].Shown
+                                || (plan.LaddersShown && inp.LadderRows > 0);
+            plan.EquipHintShown = plan[Sec.Faces].Shown;
+            return plan;
+        }
+
+        // ── The difference ──────────────────────────────────────────────────
+
+        /// <summary>What the page does to go from the plan it holds to the next one.
+        /// A shown section binds slot i only where the card at i changed its key
+        /// or its state, and releases the slots past its new count. A hidden
+        /// section does nothing to its cards and keeps them as painted, so
+        /// showing it again costs only what changed meanwhile (a category click
+        /// applies only that category's cards).</summary>
+        internal static Diff Difference(Plan held, Plan next)
+        {
+            var d = new Diff { Applied = new Plan() };
+            d.Applied.TitlesHeader = next.TitlesHeader;
+            d.Applied.LaddersShown = next.LaddersShown;
+            d.Applied.ArtistPickerShown = next.ArtistPickerShown;
+            d.Applied.ArtistRoster.AddRange(next.ArtistRoster);
+            d.Applied.ArtistsKept.AddRange(next.ArtistsKept);
+            d.Applied.EquipHintShown = next.EquipHintShown;
+            d.Applied.Total = next.Total;
+            for (int s = 0; s < SectionCount; s++)
+            {
+                var nx = next.Sections[s];
+                var old = held != null ? held.Sections[s] : null;
+                var keep = d.Applied.Sections[s];
+                d.Shown[s] = nx.Shown;
+                if (!nx.Shown)
+                {
+                    keep.Shown = false;
+                    if (old != null) keep.Cards.AddRange(old.Cards);
+                    continue;
+                }
+                keep.Shown = true;
+                keep.Cards.AddRange(nx.Cards);
+                int oldCount = old != null ? old.Cards.Count : 0;
+                for (int i = 0; i < nx.Cards.Count; i++)
+                {
+                    var c = nx.Cards[i];
+                    if (i < oldCount && old.Cards[i].Key == c.Key && old.Cards[i].State == c.State) continue;
+                    d.Ops.Add(new Op { Section = (Sec)s, Index = i, Card = c });
+                }
+                for (int i = nx.Cards.Count; i < oldCount; i++)
+                    d.Ops.Add(new Op { Section = (Sec)s, Index = i, Card = null });
+            }
+            return d;
+        }
+
+        // ── The pool ────────────────────────────────────────────────────────
+
+        /// <summary>The card slots each section holds after a diff: a section's
+        /// slots grow to the most cards it ever showed and never shrink; a
+        /// released slot is kept for the next bind. Returns the total.</summary>
+        internal static int GrowSlots(int[] slots, Diff d)
+        {
+            foreach (var o in d.Ops)
+                if (o.Card != null && o.Index + 1 > slots[(int)o.Section]) slots[(int)o.Section] = o.Index + 1;
+            int t = 0;
+            foreach (int n in slots) t += n;
+            return t;
+        }
+
+        // ── The press (bar B5) ──────────────────────────────────────────────
+
+        /// <summary>The binding a card carries for its item: the PoolBinding
+        /// identity, first field the sku. A released card carries "".</summary>
+        internal static string BindingOf(Item it, bool paintedActive)
+        {
+            return (it.Sku ?? "") + "|" + it.Id + "|" + (it.Kind ?? "") + "|" + (it.Name ?? "") + "|"
+                   + (it.PreviewColor ?? "") + "|" + it.Price + "|" + paintedActive;
+        }
+
+        /// <summary>A press on a card acts only when the card is shown and the
+        /// binding it carries at the press names the sku the press acts on: a
+        /// released card, a hidden one, or one being bound to another item
+        /// refuses.</summary>
+        internal static bool PressAllowed(bool shown, string binding, string sku)
+        {
+            if (!shown || string.IsNullOrEmpty(binding) || string.IsNullOrEmpty(sku)) return false;
+            int bar = binding.IndexOf('|');
+            string bound = bar < 0 ? binding : binding.Substring(0, bar);
+            return bound == sku;
+        }
+
+        // ── The search's settle clock (bar B2) ──────────────────────────────
+
+        /// <summary>A key typed stamps the clock; the page asks Due each frame,
+        /// and Due answers true ONCE, SearchSettleSeconds after the last key.
+        /// So a burst of keys makes one plan.</summary>
         internal sealed class SettleClock
         {
-            internal void Typed(float now) { }
-            internal bool Pending { get { return false; } }
-            internal bool Due(float now) { return false; }
+            private float changedAt = -1f;
+            internal void Typed(float now) { changedAt = now; }
+            internal bool Pending { get { return changedAt >= 0f; } }
+            internal bool Due(float now)
+            {
+                if (changedAt < 0f || now - changedAt < SearchSettleSeconds) return false;
+                changedAt = -1f;
+                return true;
+            }
         }
     }
 }
