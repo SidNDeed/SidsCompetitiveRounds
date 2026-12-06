@@ -179,6 +179,8 @@ namespace CompetitiveRounds
     internal static class TabStatsOverlay { internal static void ClearCardBaselines() { } }
     internal static class BlockChain { internal static void Reset() { } }
     internal static class CombatTelemetry { internal static void ClearMatchState() { } }
+    // Both reset methods call CombatLedger.Reset() (5e97c0b7); the product's signature, as a stand-in.
+    internal static class CombatLedger { internal static void Reset() { } }
 
     internal static class TransportExit
     {
