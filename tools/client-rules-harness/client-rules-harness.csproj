@@ -248,6 +248,10 @@
          verbatim out of ApiClient. -->
     <Compile Include="../../plugin/AdminRosterRules.cs" />
     <Compile Include="AdminRosterRulesCases.cs" />
+    <!-- SHOP-REDESIGN-1 (Sid's ask 13): the shop's plan, its difference,
+         the search's settle clock, the card pool and the press rule. -->
+    <Compile Include="../../plugin/ShopRules.cs" />
+    <Compile Include="ShopRulesSelfTest.cs" />
   </ItemGroup>
 
 </Project>

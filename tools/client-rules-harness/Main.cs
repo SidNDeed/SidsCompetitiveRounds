@@ -405,6 +405,17 @@ namespace CompetitiveRounds.Harness
                           }))
                 return 2;
 
+            // SHOP-REDESIGN-1 (Sid's ask 13): the shop's plan and the difference
+            // the page applies, the search's settle clock, the card pool and the
+            // press rule, each claim with its mutant.
+            if (!RunSuite("shop", quiet, ref totalRun, ref totalFail, ref suites,
+                          () =>
+                          {
+                              var r = ShopRules.SelfTest();
+                              return new Suite(r.Passed + r.Failed, r.Failed, r.Report.ToString());
+                          }))
+                return 2;
+
             string verdict = suites > 0 && totalRun > 0 && totalFail == 0 ? "PASS" : "FAIL";
             Console.WriteLine("client-rules-harness suites=" + suites
                               + " run=" + totalRun + " fail=" + totalFail
