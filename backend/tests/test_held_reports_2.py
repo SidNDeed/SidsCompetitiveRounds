@@ -11,7 +11,10 @@ no("...") literal added to the verdict with no row, and two rows made to overlap
 own reading: a key dropped from its own helper only, a verdict return it cannot read refused, and D1's fallback
 read field by field. THE ONE RULE (round 2): a reader that meets a shape it does not read refuses and names the
 site; it never skips and never assumes. A skip stands only with its proof (a call site's `is not None`, a
-helper's own condition read, a language rule), and five planted edits are each refused by name.
+helper's own condition read, a language rule), and five planted edits are each refused by name. FIX 2 (the
+integrator's read of c5): a body that can run off its end returns None; every binding form; one list of writes;
+the list route over every named occurrence of a field; _qapply_recommend's bool() and _ffa_room_game_no read by
+structure. Each with its plants. What the census does not prove is written at census()'s head.
 T2 The key helpers beside the text helpers: the key's sentence is the text helper's sentence over every case.
 T3 Every recommend_why is at most 140 characters (the digest cuts at QDIG_BLOCKED_MAX), with no number, brace,
 bracket or double quote. Mutant: one sentence made longer.
@@ -57,24 +60,82 @@ def _own_returns(fn):
     return out
 
 
+def _runs_off(body):
+    """Can this block run off its end (a function's: return None)? NO when its last statement is a Return or a
+    Raise, or an If with an else whose two blocks both cannot; YES in every other case (FIX 2, F-A)."""
+    if not body:
+        return True
+    last = body[-1]
+    if isinstance(last, (ast.Return, ast.Raise)):
+        return False
+    if isinstance(last, ast.If) and last.orelse:
+        return _runs_off(last.body) or _runs_off(last.orelse)
+    return True
+
+
+_MUTATORS = ("update", "setdefault", "pop", "popitem", "clear", "__setitem__", "__delitem__")
+
+
+def _writes(root, name):
+    """The lines in root that write into the object name holds: a subscript or attribute store or delete on it,
+    an augmented assignment through it, or a call of one of _MUTATORS on it (FIX 2, F-C: one list for every use)."""
+    out = []
+    for n in ast.walk(root):
+        if isinstance(n, (ast.Subscript, ast.Attribute)) and isinstance(n.ctx, (ast.Store, ast.Del)) \
+                and ast.unparse(n.value) == name:
+            out.append(n.lineno)
+        elif isinstance(n, ast.AugAssign) and ast.unparse(n.target) == name:
+            out.append(n.lineno)
+        elif isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in _MUTATORS \
+                and ast.unparse(n.func.value) == name:
+            out.append(n.lineno)
+    return out
+
+
+# A match statement's captures, reached through getattr so a Python without `match` still imports this file.
+_MATCH_CAPTURES = tuple(getattr(ast, t) for t in ("MatchAs", "MatchStar") if hasattr(ast, t))
+_MATCH_MAPPING = getattr(ast, "MatchMapping", ())
+
+
 def _binds(scope, name, param=False):
     """Every binding of name in scope's OWN body, as [(statement, value)]: `name = value`, and `a, name = x, value`
-    read pairwise. A function nested in scope is its own scope (blocked()'s `key` is not the verdict's `key`), and
-    a comprehension's variable is its own; a nested `nonlocal` or `global` of name is refused. Any other form that
-    binds name (a parameter, `+=`, an annotation, `:=`, a loop or `with` or `except` target, an import, a `del`,
-    a tuple bound from no tuple) is refused, so a value is never missed without a sign (HELD-REPORTS-2 round 2).
-    With param, name is the parameter being read and only its rebinding counts."""
+    read pairwise. Every other form that binds name is refused, its line named:
+    - a parameter (unless param: then name is the parameter being read and only its rebinding counts);
+    - `+=`, an annotation, `:=` (in the body or in a comprehension), a `for`, `with` or `except` target, a `del`;
+    - an import of name, `import name.sub` among them;
+    - a nested def, async def or class statement named name; a `global` or `nonlocal` of name, in the body or in
+      a nested function or class;
+    - a match capture of name (`as name`, `*name`, a mapping's `**name`);
+    - a tuple bound from no tuple.
+    A nested function, lambda or class body is its own scope and is not read for bindings (blocked()'s `key` is
+    not the verdict's `key`); its decorators, defaults and bases are, as they run in scope. A comprehension's own
+    variable is its own scope (HELD-REPORTS-2 round 2, FIX 2 F-B)."""
     a = scope.args
     if not param and name in [x.arg for x in a.posonlyargs + a.args + a.kwonlyargs] + [x.arg for x in (a.vararg, a.kwarg) if x]:
         raise Unresolved("name %s is a parameter of %s (line %d)" % (name, scope.name, scope.lineno))
     out, stack = [], list(scope.body)
     while stack:
         n = stack.pop()
-        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+            if getattr(n, "name", None) == name:
+                raise Unresolved("name %s is bound by a nested %s at line %d" % (name, type(n).__name__, n.lineno))
             for m in ast.walk(n):
                 if isinstance(m, (ast.Nonlocal, ast.Global)) and name in m.names:
-                    raise Unresolved("name %s is rebound from a nested function at line %d" % (name, m.lineno))
+                    raise Unresolved("name %s is bound by a %s statement at line %d"
+                                     % (name, type(m).__name__.lower(), m.lineno))
+            # what runs in scope: decorators, defaults, bases and keywords
+            stack.extend(getattr(n, "decorator_list", []) + getattr(n, "bases", [])
+                         + [k.value for k in getattr(n, "keywords", [])])
+            if not isinstance(n, ast.ClassDef):
+                stack.extend(n.args.defaults + [d for d in n.args.kw_defaults if d is not None])
             continue
+        if isinstance(n, (ast.Nonlocal, ast.Global)) and name in n.names:
+            raise Unresolved("name %s is bound by a %s statement at line %d" % (name, type(n).__name__.lower(),
+                                                                              n.lineno))
+        if (_MATCH_CAPTURES and isinstance(n, _MATCH_CAPTURES) and n.name == name) or (
+                _MATCH_MAPPING and isinstance(n, _MATCH_MAPPING) and n.rest == name):
+            raise Unresolved("name %s is bound by a match capture (%s) at line %d" % (name, type(n).__name__,
+                                                                                     n.lineno))
         if isinstance(n, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
             for m in ast.walk(n):
                 if isinstance(m, ast.NamedExpr) and m.target.id == name:
@@ -102,7 +163,8 @@ def _binds(scope, name, param=False):
                                                                      getattr(n, "lineno", scope.lineno)))
         elif isinstance(n, ast.ExceptHandler) and n.name == name:
             raise Unresolved("name %s is bound by an except clause at line %d" % (name, n.lineno))
-        elif isinstance(n, (ast.Import, ast.ImportFrom)) and name in [(x.asname or x.name) for x in n.names]:
+        elif isinstance(n, (ast.Import, ast.ImportFrom)) and name in [
+                x.asname or (x.name.split(".")[0] if isinstance(n, ast.Import) else x.name) for x in n.names]:
             raise Unresolved("name %s is bound by an import at line %d" % (name, n.lineno))
         stack.extend(ast.iter_child_nodes(n))
     return out
@@ -110,8 +172,9 @@ def _binds(scope, name, param=False):
 
 class _Resolver:
     """The values an expression can yield: string constants and None, conditionals, `or`, awaits, names bound
-    in the scope (_binds), and calls of module functions (their returns, a bare return being None). None is KEPT
-    as a value: only a call site that proves it away removes it. Any other form is Unresolved."""
+    in the scope (_binds), and calls of module functions (their returns: a bare return, and a body that can run
+    off its end, being None). None is KEPT as a value: only a call site that proves it away removes it. Any other
+    form is Unresolved."""
 
     def __init__(self, funcs):
         self.funcs, self.memo = funcs, {}
@@ -125,6 +188,8 @@ class _Resolver:
             got = set()
             for r in _own_returns(self.funcs[fname]):
                 got |= {None} if r.value is None else self.values(r.value, self.funcs[fname])
+            if _runs_off(self.funcs[fname].body):
+                got.add(None)   # the return that is not written (FIX 2, F-A)
             self.memo[fname] = got
         if self.memo[fname] is None:
             raise Unresolved("%s is reached again while its returns are read" % fname)
@@ -187,11 +252,14 @@ def _nested(fn, name):
 
 
 def census(src):
-    """{(can_accept, can_credit, blocked_key): [lines]} and the claims [(text, held)], from main.py's text."""
+    """{(can_accept, can_credit, blocked_key): [lines]} and the claims [(text, held)], from main.py's text.
+    WHAT THE CENSUS DOES NOT PROVE: it reads syntax. It does not follow an alias of a name (`g2 = gate`), a write
+    made inside a callee to an object handed to it, a value that reaches a name through a call it does not read
+    (the harness between `verdicts` and `got["verdicts"]`), or reflection."""
     tree = ast.parse(src)
     funcs = {n.name: n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
-    # The two tables the census reads, each bound once at the top level to a dict of string constants and never
-    # written into anywhere (a subscript store or del, a mutating method, a `global` rebinding): else refused.
+    # The two tables the census reads, each bound once at the top level to a dict of string constants, with no
+    # write into either anywhere (_writes, or a `global` rebinding): else refused.
     dicts = {}
     for name in ("_QAPPLY_TEXTS", "_QAPPLY_CHECK_TEXT"):
         tops = [n for n in tree.body if isinstance(n, (ast.Assign, ast.AnnAssign, ast.AugAssign))
@@ -202,13 +270,10 @@ def census(src):
                 and all(isinstance(x, ast.Constant) and isinstance(x.value, str)
                         for x in tops[0].value.keys + tops[0].value.values)):
             raise Unresolved("%s is not one top-level dict of string constants" % name)
-        for n in ast.walk(tree):
-            if (isinstance(n, ast.Subscript) and isinstance(n.ctx, (ast.Store, ast.Del))
-                    and ast.unparse(n.value) == name) or (
-                    isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and ast.unparse(n.func.value) == name
-                    and n.func.attr in ("update", "setdefault", "pop", "popitem", "clear", "__setitem__")) or (
-                    isinstance(n, ast.Global) and name in n.names):
-                raise Unresolved("%s is written into at line %d" % (name, n.lineno))
+        written = _writes(tree, name) + [n.lineno for n in ast.walk(tree)
+                                         if isinstance(n, ast.Global) and name in n.names]
+        if written:
+            raise Unresolved("%s is written into at line %d" % (name, written[0]))
         dicts[name] = tops[0].value
     keys = {k.value for k in dicts["_QAPPLY_TEXTS"].keys}
     check_map = {k.value: v.value for k, v in zip(dicts["_QAPPLY_CHECK_TEXT"].keys, dicts["_QAPPLY_CHECK_TEXT"].values)}
@@ -296,8 +361,8 @@ def census(src):
     claims.append(("every word of _ffa_report_verify maps in _QAPPLY_CHECK_TEXT", words is not None))
 
     # The verdict's own returns: each is a no() call, a blocked() call, a constant four-field dict (the allowed
-    # Accept), or a conditional of those. Any other form (a helper's call, a name, a computed dict) is refused,
-    # so a verdict the census cannot read never passes without a sign.
+    # Accept), or a conditional of those. Any other form (a helper's call, a name, a computed dict, a bare return,
+    # a body that can run off its end) is refused, the site named.
     def own_return(e, line):
         if isinstance(e, ast.IfExp):
             own_return(e.body, line)
@@ -316,6 +381,9 @@ def census(src):
         if r.value is None:
             raise Unresolved("a bare return in the verdict at line %d" % r.lineno)
         own_return(r.value, r.lineno)
+    if _runs_off(v.body):
+        raise Unresolved("the verdict can run off its end after line %d (a return that is not written)"
+                         % v.body[-1].lineno)
 
     # blocked(key, reason), read by structure: (0) can_credit = named is not None and ..., (1) if not can_credit:
     # key = <the false keys>; reason = _QAPPLY_TEXTS[key], elif credited: key = 'sibling_credited'; reason = ...,
@@ -354,13 +422,13 @@ def census(src):
         passed.append((ast.unparse(h), c.lineno, set(res.returns(h.func.id))))
 
     top = [ast.unparse(s) for s in v.body]
-    # (a) the gate's key in blocked() is never "clock": no("clock") returns first, gate is bound once and never
-    # written into, and _qapply_gate_key yields "clock" only under `if not g['clock_ok']:` (read, else refused).
+    # (a) the gate's key in blocked() is never "clock": no("clock") returns first, gate is bound once with no
+    # write into it (_writes), and _qapply_gate_key yields "clock" only under `if not g['clock_ok']:` (read, else
+    # refused).
     i_clock = next((i for i, s in enumerate(top) if s == "if not gate['clock_ok']:\n    return no('clock')"), None)
     i_gate = next((i for i, s in enumerate(top) if s == "if not gate['ok']:\n    "
                    "return blocked(_qapply_gate_key(gate), _qapply_gate_text(gate))"), None)
-    gate_written = any(isinstance(n, (ast.Subscript, ast.Attribute)) and isinstance(n.ctx, (ast.Store, ast.Del))
-                       and ast.unparse(n.value) == "gate" for n in ast.walk(v))
+    gate_written = bool(_writes(v, "gate"))
     ref_a = (i_clock is not None and i_gate is not None and i_clock < i_gate and len(res.assigns(v, "gate")) == 1
              and not gate_written)
     claims.append(("(a) blocked(_qapply_gate_key(gate), ...) never carries clock", ref_a))
@@ -368,9 +436,19 @@ def census(src):
     # tail and named are each bound once from the one room; _ffa_named_game_number is, by structure, `tail =
     # _ffa_room_game_no(room_id)`, `if tail is None or ...: return None`, `return int(tail)`; and
     # _qapply_number_key yields "no_number" only under `if tail is None:` (read, else refused).
-    nb = [s for s in funcs["_ffa_named_game_number"].body
-          if not (isinstance(s, ast.Expr) and isinstance(s.value, ast.Constant) and isinstance(s.value.value, str))]
-    named_ok = (len(nb) == 3 and ast.unparse(nb[0]) == "tail = _ffa_room_game_no(room_id)"
+    def body_of(fn):
+        """fn's statements after its docstring."""
+        return [s for s in funcs[fn].body if not (isinstance(s, ast.Expr) and isinstance(s.value, ast.Constant)
+                                                  and isinstance(s.value.value, str))]
+    nb = body_of("_ffa_named_game_number")
+    # _ffa_room_game_no gives the same answer for the same room: by structure, its one parameter room_id, a regular
+    # expression search on the room text, and the return (FIX 2, F-F).
+    rg, rga = body_of("_ffa_room_game_no"), funcs["_ffa_room_game_no"].args
+    room_ok = ([x.arg for x in rga.args] == ["room_id"] and not rga.posonlyargs and not rga.vararg
+               and not rga.kwonlyargs and not rga.kwarg
+               and [ast.unparse(s) for s in rg] == ["m = _re.search(%r, room_id or '')" % r"_r(\d+)$",
+                                                    "return int(m.group(1)) if m else None"])
+    named_ok = (room_ok and len(nb) == 3 and ast.unparse(nb[0]) == "tail = _ffa_room_game_no(room_id)"
                 and isinstance(nb[1], ast.If) and isinstance(nb[1].test, ast.BoolOp)
                 and isinstance(nb[1].test.op, ast.Or) and ast.unparse(nb[1].test.values[0]) == "tail is None"
                 and not nb[1].orelse and [ast.unparse(s) for s in nb[1].body] == ["return None"]
@@ -405,12 +483,12 @@ def census(src):
     claims.append(("(False, False, 'ahead') is not an answer", (False, False, "ahead") not in answers))
 
     # The list's fallback for a verdict that failed or did not start.
-    # Every dict of the list route is read: one that names no verdict field gives none (no verdict field is
-    # written into the route by a subscript either, read below); the four fields exactly is the fallback, its
-    # three fields constants and its reason QDIG_ELIGIBILITY_FAILED; the four among others is the row, each
-    # field a read of verdict[<the same field>]. An unpacking, a computed key or any other shape is refused.
+    # Every dict of the list route is read: the four fields exactly is the fallback, its three fields constants
+    # and its reason QDIG_ELIGIBILITY_FAILED; the four among others is the row, each field a read of
+    # verdict[<the same field>]; one that names no verdict field gives none, by (1) below. An unpacking, a
+    # computed key or any other shape is refused.
     lst = funcs["admin_list_quarantine"]
-    fallbacks = 0
+    fallbacks, read_dicts = [], []
 
     def reads_verdict(val, name):
         inner = val.args[0] if (isinstance(val, ast.Call) and ast.unparse(val.func) == "bool"
@@ -419,15 +497,11 @@ def census(src):
             and ast.unparse(val.values[1]) == "''" else val)
         return ast.unparse(inner) == "verdict[%r]" % name
 
-    for n in ast.walk(lst):
-        if isinstance(n, ast.Subscript) and isinstance(n.ctx, (ast.Store, ast.Del)) \
-                and isinstance(n.slice, ast.Constant) and n.slice.value in FOUR_FIELDS:
-            raise Unresolved("the list route writes a verdict field by subscript at line %d" % n.lineno)
     for d in [x for x in ast.walk(lst) if isinstance(x, ast.Dict)]:
         ck = const_keys(d, "a dict in the list route")
         named = set(ck) & set(FOUR_FIELDS)
         if not named:
-            continue
+            continue   # no field named: (1) below reads every occurrence of a field name in the route
         if sorted(ck) == sorted(FOUR_FIELDS):
             if not (isinstance(field(d, "accept_blocked_reason"), ast.Name)
                     and field(d, "accept_blocked_reason").id == "QDIG_ELIGIBILITY_FAILED"):
@@ -435,15 +509,72 @@ def census(src):
             if not all(isinstance(field(d, f), ast.Constant) for f in ("can_accept", "can_credit", "blocked_key")):
                 raise Unresolved("the list's fallback computes a field at line %d" % d.lineno)
             add(field(d, "can_accept").value, field(d, "can_credit").value, field(d, "blocked_key").value, d.lineno)
-            fallbacks += 1
+            fallbacks.append(d)
         elif named == set(FOUR_FIELDS) and all(reads_verdict(field(d, f), f) for f in FOUR_FIELDS):
             pass   # the row: it passes the verdict's own fields through (bool() and `or ""` as written)
         else:
             raise Unresolved("a dict in the list route names a verdict field in a shape the census does not read "
                              "at line %d" % d.lineno)
-    claims.append(("the list route has exactly one fallback verdict", fallbacks == 1))
+        read_dicts.append(d)
+    claims.append(("the list route has exactly one fallback verdict", len(fallbacks) == 1))
+    # (3) The route calls _qapply_recommend once, with verdict["can_accept"], verdict["can_credit"],
+    # verdict["blocked_key"] in that order.
+    rcalls = [n for n in ast.walk(lst) if isinstance(n, ast.Call) and ast.unparse(n.func) == "_qapply_recommend"]
+    if not (len(rcalls) == 1 and not rcalls[0].keywords and [ast.unparse(x) for x in rcalls[0].args] == [
+            "verdict['can_accept']", "verdict['can_credit']", "verdict['blocked_key']"]):
+        raise Unresolved("the list route's _qapply_recommend call is not the form the census reads at line %d"
+                         % (rcalls[0].lineno if rcalls else lst.lineno))
+    # (1) Every occurrence of a field's name in the route, as a string constant or a keyword's name, stands at a
+    # site the census reads: a key of a read dict, or the slice of a verdict[...] read in the row or the call.
+    sites = {id(k) for d in read_dicts for k in d.keys}
+    for part in [val for d in read_dicts for val in d.values] + rcalls[0].args:
+        sites |= {id(s.slice) for s in ast.walk(part) if isinstance(s, ast.Subscript)
+                  and isinstance(s.ctx, ast.Load) and ast.unparse(s.value) == "verdict"}
+    for n in ast.walk(lst):
+        if isinstance(n, ast.Constant) and n.value in FOUR_FIELDS and id(n) not in sites:
+            raise Unresolved("the list route names %r at line %d, at a site the census does not read"
+                             % (n.value, n.lineno))
+        if isinstance(n, ast.keyword) and n.arg in FOUR_FIELDS:
+            raise Unresolved("the list route names %r as a keyword at line %d, at a site the census does not read"
+                             % (n.arg, n.value.lineno))
+    # (2) verdict is bound once, by <a read of the stored verdicts> or <the fallback dict>, the Or's last operand
+    # the fallback counted above; the stored verdicts are bound once to {} and written by one statement,
+    # verdicts[...] = await _qapply_verdict(...).
+    scopes = [lst] + [n for n in ast.walk(lst)
+                      if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n is not lst]
+    vb = [b for s in scopes for b in _binds(s, "verdict")]
+    sb = [b for s in scopes for b in _binds(s, "verdicts")]
+    vw = _writes(lst, "verdicts")
+    stores = [n for n in ast.walk(lst) if isinstance(n, ast.Assign) and len(n.targets) == 1
+              and isinstance(n.targets[0], ast.Subscript) and ast.unparse(n.targets[0].value) == "verdicts"]
+    if not (len(vb) == 1 and isinstance(vb[0][1], ast.BoolOp) and isinstance(vb[0][1].op, ast.Or)
+            and len(vb[0][1].values) == 2 and ast.unparse(vb[0][1].values[0]) == "got['verdicts'].get(str(r['id']))"
+            and len(fallbacks) == 1 and vb[0][1].values[1] is fallbacks[0]):
+        raise Unresolved("the list route's verdict is not bound once from the stored verdicts or the fallback "
+                         "(line %s)" % (", ".join(str(n) for n in sorted(s.lineno for s, _v in vb)) or lst.lineno))
+    if not (len(sb) == 1 and ast.unparse(sb[0][1]) == "{}" and len(vw) == 1 and len(stores) == 1
+            and stores[0].lineno == vw[0] and isinstance(stores[0].value, ast.Await)
+            and isinstance(stores[0].value.value, ast.Call)
+            and ast.unparse(stores[0].value.value.func) == "_qapply_verdict"):
+        raise Unresolved("the list route's stored verdicts are not bound once to {} and written by one "
+                         "verdicts[...] = await _qapply_verdict(...) (line %d)" % (vw[-1] if vw else lst.lineno))
+    # _qapply_recommend reads its three fields as bool(can_accept), bool(can_credit) and (blocked_key or ''), by
+    # structure: its parameters in that order, and one row filter over _QAPPLY_RECOMMEND (FIX 2, F-E). So a None
+    # can_accept or can_credit is read as False, and a None blocked_key as "".
+    rec = funcs["_qapply_recommend"]
+    rf = [n for n in ast.walk(rec) if isinstance(n, ast.ListComp)]
+    rif = rf[0].generators[0].ifs if len(rf) == 1 and len(rf[0].generators) == 1 else []
+    # The filter is read operand by operand, each unparsed alone: ast.unparse brackets an `and`'s later operands.
+    if not ([x.arg for x in rec.args.args] == ["can_accept", "can_credit", "blocked_key"] and len(rif) == 1
+            and ast.unparse(rf[0].generators[0].iter) == "_QAPPLY_RECOMMEND"
+            and ast.unparse(rf[0].generators[0].target) == "r"
+            and isinstance(rif[0], ast.BoolOp) and isinstance(rif[0].op, ast.And)
+            and [ast.unparse(x) for x in rif[0].values] == ["bool(can_accept) in r[1]", "bool(can_credit) in r[2]",
+                                                            "(blocked_key or '') in r[3]"]):
+        raise Unresolved("_qapply_recommend reads its fields in a form the census does not read (line %d)"
+                         % (rf[0].lineno if rf else rec.lineno))
     # D1's fallback: the one `if gate is None:` of _qdig_feed_keys; its body sets the three fields to constants
-    # (can_accept None is read as false by _qapply_recommend) and the reason to the list's QDIG_ELIGIBILITY_FAILED;
+    # (can_accept None is read as false by _qapply_recommend, read above) and the reason to QDIG_ELIGIBILITY_FAILED;
     # its else passes the verdict's own fields through; and the four names are bound nowhere else in the function.
     feed = funcs["_qdig_feed_keys"]
     ifs = [s for s in ast.walk(feed) if isinstance(s, ast.If) and ast.unparse(s.test) == "gate is None"]
@@ -598,6 +729,30 @@ REFUSALS = [
     # (4) the list's fallback with a dict unpacking.
     ("m11", '"blocked_key": "unchecked"}', '"blocked_key": "unchecked", **{"can_accept": True}}',
      r"a dict in the list route at line \d+ has a key the census does not read"),
+    # FIX 2 (the integrator's read of c5). F-A, the return that is not written: (i) the number helper's equal case
+    # runs off its end, a None the census keeps; (ii) the verdict's last return under an `if`.
+    ("fa1", '    return "behind"\n', '    if int(tail) < int(expected):\n        return "behind"\n',
+     r"a None reaches blocked_key at line \d+, with no call-site proof that removes it"),
+    ("fa2", '    return no("reporter") if seat else {',
+     '    if seat is not None:\n        return no("reporter") if seat else {',
+     r"the verdict can run off its end after line \d+"),
+    # F-D, the list route: a field named by a keyword after the row; verdict bound twice; the recommend call's
+    # arguments swapped.
+    ("fd1", '"blocked_key": verdict["blocked_key"] or "", "recommend": recommend, "recommend_why": recommend_why,\n'
+            '            })\n',
+     '"blocked_key": verdict["blocked_key"] or "", "recommend": recommend, "recommend_why": recommend_why,\n'
+     '            })\n            out[-1].update(can_accept=True)\n',
+     r"the list route names 'can_accept' as a keyword at line \d+, at a site the census does not read"),
+    ("fd2", '                                                         verdict["blocked_key"])\n',
+     '                                                         verdict["blocked_key"])\n'
+     '            verdict = dict(verdict)\n',
+     r"the list route's verdict is not bound once from the stored verdicts or the fallback \(line \d+, \d+\)"),
+    ("fd3", '_qapply_recommend(verdict["can_accept"], verdict["can_credit"],',
+     '_qapply_recommend(verdict["can_credit"], verdict["can_accept"],',
+     r"the list route's _qapply_recommend call is not the form the census reads at line \d+"),
+    # F-E, D1's None: _qapply_recommend's bool() read by structure.
+    ("fe", "bool(can_accept) in r[1]", "can_accept in r[1]",
+     r"_qapply_recommend reads its fields in a form the census does not read \(line \d+\)"),
 ]
 
 
@@ -608,6 +763,46 @@ def test_hr2_t1_census_refuses_a_shape_it_does_not_read(mid, old, new, refusal):
     by its own reader. The green base is test_hr2_t1_census_every_answer_meets_exactly_one_row on the real text."""
     with pytest.raises(Unresolved, match=refusal):
         census(_planted(_src(), old, new))
+
+
+TAIL_ANCHOR = '        return no("recorded")\n'   # the verdict's record check, after tail is bound: once in main.py
+BINDING_FORMS = [
+    ("def", "    def tail():\n        return None\n", r"a nested FunctionDef"),
+    ("async_def", "    async def tail():\n        return None\n", r"a nested AsyncFunctionDef"),
+    ("class", "    class tail:\n        pass\n", r"a nested ClassDef"),
+    ("match_as", "    match room:\n        case str() as tail:\n            pass\n", r"a match capture \(MatchAs\)"),
+    ("match_star", "    match room:\n        case [*tail]:\n            pass\n", r"a match capture \(MatchStar\)"),
+    ("match_rest", "    match room:\n        case {**tail}:\n            pass\n", r"a match capture \(MatchMapping\)"),
+    ("global", "    global tail\n", r"a global statement"),
+    ("nonlocal", "    nonlocal tail\n", r"a nonlocal statement"),
+    ("import_sub", "    import tail.sub\n", r"an import"),
+]
+
+
+@pytest.mark.parametrize("form,lines,named", BINDING_FORMS, ids=[f[0] for f in BINDING_FORMS])
+def test_hr2_t1_binds_refuses_every_other_binding_form(form, lines, named):
+    """FIX 2, F-B: _binds is total. Each binding form it does not read, planted on the verdict's `tail` (read by
+    claim (b)), is refused with the form named."""
+    planted = _planted(_src(), TAIL_ANCHOR, TAIL_ANCHOR + lines)
+    with pytest.raises(Unresolved, match=r"name tail is bound by %s at line \d+" % named):
+        census(planted)
+
+
+CLAIM_PLANTS = [
+    # F-C: the gate written by a method call between the clock check and the gate check.
+    ("fc", '        return no("clock")\n', '        return no("clock")\n    gate.pop("clock_ok", None)\n',
+     "(a) blocked(_qapply_gate_key(gate), ...) never carries clock"),
+    # F-F: _ffa_room_game_no read by structure; one statement changed.
+    ("ff", "    return int(m.group(1)) if m else None\n", "    return int(m.group(1)) + 1 if m else None\n",
+     "(b) with can_credit true the number key is never no_number"),
+]
+
+
+@pytest.mark.parametrize("mid,old,new,claim", CLAIM_PLANTS, ids=[c[0] for c in CLAIM_PLANTS])
+def test_hr2_t1_census_reports_a_claim_not_held(mid, old, new, claim):
+    """FIX 2, F-C and F-F: a claim whose proof the plant breaks is reported not held (the green base holds it)."""
+    _answers, claims = census(_planted(_src(), old, new))
+    assert claim in [c for c, held in claims if not held], claims
 
 
 BEFORE =os.path.join(HERE, "held_reports_2_verdict_before.txt")
