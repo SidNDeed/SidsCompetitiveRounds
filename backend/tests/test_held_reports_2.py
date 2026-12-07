@@ -1,5 +1,5 @@
-"""HELD-REPORTS-2: the held report's recommendation (design 6.3 of ai-collab/admin-clarity-1122, as ruled
-2026-12-07 in ai-collab/held-reports-2/RULING-H0-HR.md). Static: reads main.py's text and calls the pure
+"""HELD-REPORTS-2: the held report's recommendation (the held-report advice table, as ruled
+2026-12-07). Static: reads main.py's text and calls the pure
 functions; no database.
 
 T1 THE CENSUS. Every (can_accept, can_credit, blocked_key) the held-report list can answer, found from the
