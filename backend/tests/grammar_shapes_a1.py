@@ -70,8 +70,8 @@ A1_SPANS = (
     ('main.py', 63423, '_stamp_team_series_colors', 249),
     ('main.py', 68377, '_asm_sqlstate', 119),
     ('main.py', 71103, '_ffa_queue_poll_inner', 2993),
-    ('main.py', 82147, '_assert_no_service_subject', 96),
-    ('main.py', 82195, '_service_player_uuids', 191),  # MDPL class C: the lane's count at 1b1ecbe6 (+8)
+    ('main.py', 82240, '_assert_no_service_subject', 96),
+    ('main.py', 82288, '_service_player_uuids', 191),  # MDPL class C: the lane's count at 1b1ecbe6 (+8)
     ('match_hold.py', 212, 'caps_token_sql', 16),
     ('match_hold.py', 235, '_mode_or_400', 23),
     ('match_hold.py', 352, '_latch_sql', 78),
@@ -106,7 +106,7 @@ A1_SHAPES = frozenset({
     '<root>>AsyncFunctionDef(name=str,args=arguments,body=[Assign|Expr|For|Return],decorator_list=[],returns=-,type_comment=-,type_params=[])',  # main.py:63403
     '<root>>AsyncFunctionDef(name=str,args=arguments,body=[Assign|Expr|For|Return],decorator_list=[],returns=Name,type_comment=-,type_params=[])',  # main.py:62551
     '<root>>AsyncFunctionDef(name=str,args=arguments,body=[Assign|Expr|FunctionDef|If|Return|Try],decorator_list=[],returns=-,type_comment=-,type_params=[])',  # main.py:20822
-    '<root>>AsyncFunctionDef(name=str,args=arguments,body=[Assign|Expr|Global|If|Return],decorator_list=[],returns=Constant,type_comment=-,type_params=[])',  # main.py:82195
+    '<root>>AsyncFunctionDef(name=str,args=arguments,body=[Assign|Expr|Global|If|Return],decorator_list=[],returns=Constant,type_comment=-,type_params=[])',  # main.py:82288
     '<root>>AsyncFunctionDef(name=str,args=arguments,body=[Assign|Expr|If],decorator_list=[],returns=Constant,type_comment=-,type_params=[])',  # main.py:31474
     '<root>>AsyncFunctionDef(name=str,args=arguments,body=[Assign|Expr|If|Return],decorator_list=[],returns=-,type_comment=-,type_params=[])',  # main.py:19030
     '<root>>AsyncFunctionDef(name=str,args=arguments,body=[Assign|Expr|If|Return],decorator_list=[],returns=Name,type_comment=-,type_params=[])',  # match_hold.py:365
@@ -230,7 +230,7 @@ A1_SHAPES = frozenset({
     'Assign.value>IfExp(test=Name,body=Call,orelse=Tuple)',  # main.py:57132
     'Assign.value>IfExp(test=Name,body=Compare,orelse=Compare)',  # region_pick.py:248
     'Assign.value>IfExp(test=Name,body=Constant,orelse=Constant)',  # main.py:57135
-    'Assign.value>IfExp(test=Name,body=Name,orelse=BinOp)',  # main.py:82244
+    'Assign.value>IfExp(test=Name,body=Name,orelse=BinOp)',  # main.py:82337
     'Assign.value>IfExp(test=Name,body=Name,orelse=IfExp)',  # region_pick.py:250
     'Assign.value>JoinedStr(values=[Constant|FormattedValue])',  # main.py:22526
     'Assign.value>List(elts=[Dict],ctx=Load)',  # main.py:56012
@@ -319,8 +319,8 @@ A1_SHAPES = frozenset({
     'AsyncFunctionDef.body>If(test=BoolOp,body=[Expr],orelse=[])',  # main.py:31466
     'AsyncFunctionDef.body>If(test=BoolOp,body=[Expr|Return],orelse=[])',  # main.py:22421
     'AsyncFunctionDef.body>If(test=BoolOp,body=[Return],orelse=[])',  # main.py:20810
-    'AsyncFunctionDef.body>If(test=BoolOp,body=[Try],orelse=[])',  # main.py:82215
-    'AsyncFunctionDef.body>If(test=Call,body=[Raise],orelse=[])',  # main.py:82160
+    'AsyncFunctionDef.body>If(test=BoolOp,body=[Try],orelse=[])',  # main.py:82308
+    'AsyncFunctionDef.body>If(test=Call,body=[Raise],orelse=[])',  # main.py:82253
     'AsyncFunctionDef.body>If(test=Call,body=[Return],orelse=[])',  # main.py:18985
     'AsyncFunctionDef.body>If(test=Compare,body=[Assign],orelse=[])',  # main.py:20907
     'AsyncFunctionDef.body>If(test=Compare,body=[Assign|Expr],orelse=[Expr])',  # main.py:22385
@@ -360,7 +360,7 @@ A1_SHAPES = frozenset({
     'AsyncFunctionDef.body>While(test=Compare,body=[Assign|AugAssign|Break|Expr|If],orelse=[Expr|Raise])',  # main.py:55889
     'AsyncFunctionDef.decorator_list>Call(func=Attribute,args=[Constant],keywords=[keyword])',  # main.py:22207
     'AsyncFunctionDef.returns>Constant(value=NoneType)',  # main.py:4638
-    'AsyncFunctionDef.returns>Constant(value=str)',  # main.py:82195
+    'AsyncFunctionDef.returns>Constant(value=str)',  # main.py:82288
     'AsyncFunctionDef.returns>Name(id=str,ctx=Load)',  # main.py:62529
     'AsyncFunctionDef.returns>Subscript(value=Name,slice=Tuple,ctx=Load)',  # main.py:18902
     'AsyncWith.body>Assign(targets=[Name],value=Await,type_comment=-)',  # main.py:20815
@@ -467,7 +467,7 @@ A1_SHAPES = frozenset({
     'BinOp.op>Mult()',  # main.py:22421
     'BinOp.op>Sub()',  # main.py:20810
     'BinOp.right>BinOp(left=Name,op=Mod,right=Constant)',  # main.py:31488
-    'BinOp.right>BinOp(left=Name,op=Sub,right=Constant)',  # main.py:82246
+    'BinOp.right>BinOp(left=Name,op=Sub,right=Constant)',  # main.py:82339
     'BinOp.right>BoolOp(op=Or,values=[Constant|Subscript])',  # main.py:57871
     'BinOp.right>BoolOp(op=Or,values=[Subscript])',  # main.py:22374
     'BinOp.right>Call(func=Attribute,args=[],keywords=[])',  # main.py:71260
@@ -475,7 +475,7 @@ A1_SHAPES = frozenset({
     'BinOp.right>Call(func=Name,args=[Subscript],keywords=[])',  # main.py:57131
     'BinOp.right>Call(func=Name,args=[],keywords=[keyword])',  # main.py:22401
     'BinOp.right>Constant(value=NoneType)',  # main.py:18887
-    'BinOp.right>Constant(value=float)',  # main.py:82246
+    'BinOp.right>Constant(value=float)',  # main.py:82339
     'BinOp.right>Constant(value=int)',  # main.py:20781
     'BinOp.right>Constant(value=str)',  # main.py:71469
     'BinOp.right>IfExp(test=Compare,body=JoinedStr,orelse=Constant)',  # main.py:20906
@@ -508,7 +508,7 @@ A1_SHAPES = frozenset({
     'BoolOp.values>Compare(left=Attribute,ops=[NotEq],comparators=[Name])',  # region_pick.py:83
     'BoolOp.values>Compare(left=Await,ops=[Is],comparators=[Constant])',  # main.py:71389
     'BoolOp.values>Compare(left=BinOp,ops=[Gt],comparators=[Constant])',  # main.py:71598
-    'BoolOp.values>Compare(left=BinOp,ops=[Gt],comparators=[Name])',  # main.py:82216
+    'BoolOp.values>Compare(left=BinOp,ops=[Gt],comparators=[Name])',  # main.py:82309
     'BoolOp.values>Compare(left=BinOp,ops=[LtE],comparators=[Name])',  # region_pick.py:202
     'BoolOp.values>Compare(left=BinOp,ops=[Lt],comparators=[Name])',  # main.py:20810
     'BoolOp.values>Compare(left=BoolOp,ops=[Gt],comparators=[Constant])',  # main.py:57877
@@ -697,7 +697,7 @@ A1_SHAPES = frozenset({
     "Call.func>Attribute(value=Name,attr='flush',ctx=Load)",  # main.py:22593
     "Call.func>Attribute(value=Name,attr='format',ctx=Load)",  # main.py:55686
     "Call.func>Attribute(value=Name,attr='get',ctx=Load)",  # main.py:19010
-    "Call.func>Attribute(value=Name,attr='intersection',ctx=Load)",  # main.py:82160
+    "Call.func>Attribute(value=Name,attr='intersection',ctx=Load)",  # main.py:82253
     "Call.func>Attribute(value=Name,attr='items',ctx=Load)",  # main.py:20785
     "Call.func>Attribute(value=Name,attr='loads',ctx=Load)",  # main.py:20874
     "Call.func>Attribute(value=Name,attr='lower',ctx=Load)",  # main.py:63434
@@ -930,13 +930,13 @@ A1_SHAPES = frozenset({
     'DictComp.value>Subscript(value=Name,slice=Constant,ctx=Load)',  # main.py:56059
     'DictComp.value>Tuple(elts=[Constant],ctx=Load)',  # main.py:62537
     'ExceptHandler.body>Assign(targets=[Name],value=Constant,type_comment=-)',  # main.py:20876
-    'ExceptHandler.body>Assign(targets=[Name],value=Name,type_comment=-)',  # main.py:82291
+    'ExceptHandler.body>Assign(targets=[Name],value=Name,type_comment=-)',  # main.py:82384
     'ExceptHandler.body>Assign(targets=[Tuple],value=Tuple,type_comment=-)',  # main.py:20892
     'ExceptHandler.body>Expr(value=Await)',  # main.py:18955
     'ExceptHandler.body>Expr(value=Call)',  # main.py:20818
-    'ExceptHandler.body>If(test=BoolOp,body=[Expr|Raise],orelse=[])',  # main.py:82292
+    'ExceptHandler.body>If(test=BoolOp,body=[Expr|Raise],orelse=[])',  # main.py:82385
     'ExceptHandler.body>If(test=Compare,body=[Raise],orelse=[])',  # main.py:18956
-    'ExceptHandler.body>If(test=UnaryOp,body=[Expr|Raise],orelse=[])',  # main.py:82277
+    'ExceptHandler.body>If(test=UnaryOp,body=[Expr|Raise],orelse=[])',  # main.py:82370
     'ExceptHandler.body>Pass()',  # main.py:4691
     'ExceptHandler.body>Raise(exc=-,cause=-)',  # main.py:18958
     'ExceptHandler.body>Return(value=Constant)',  # main.py:62463
@@ -1208,7 +1208,7 @@ A1_SHAPES = frozenset({
     'If.body>Return(value=Subscript)',  # main.py:20811
     'If.body>Return(value=Tuple)',  # main.py:18921
     'If.body>Try(body=[Assign],handlers=[ExceptHandler],orelse=[],finalbody=[])',  # main.py:20873
-    'If.body>Try(body=[Assign|AsyncWith],handlers=[ExceptHandler],orelse=[],finalbody=[])',  # main.py:82228
+    'If.body>Try(body=[Assign|AsyncWith],handlers=[ExceptHandler],orelse=[],finalbody=[])',  # main.py:82321
     'If.body>Try(body=[AsyncWith],handlers=[ExceptHandler],orelse=[],finalbody=[])',  # main.py:55279
     'If.body>While(test=Compare,body=[Assign|AugAssign|Break|Expr|If],orelse=[Expr|Raise])',  # main.py:55752
     'If.orelse>Assign(targets=[Name],value=Await,type_comment=-)',  # main.py:22552
@@ -1244,9 +1244,9 @@ A1_SHAPES = frozenset({
     'If.test>BoolOp(op=Or,values=[Compare|UnaryOp])',  # main.py:63398
     'If.test>BoolOp(op=Or,values=[Name])',  # main.py:57177
     'If.test>BoolOp(op=Or,values=[UnaryOp])',  # region_pick.py:52
-    'If.test>Call(func=Attribute,args=[Await],keywords=[])',  # main.py:82172
+    'If.test>Call(func=Attribute,args=[Await],keywords=[])',  # main.py:82265
     'If.test>Call(func=Attribute,args=[Constant],keywords=[])',  # main.py:62426
-    'If.test>Call(func=Attribute,args=[Name],keywords=[])',  # main.py:82160
+    'If.test>Call(func=Attribute,args=[Name],keywords=[])',  # main.py:82253
     'If.test>Call(func=Name,args=[GeneratorExp],keywords=[])',  # main.py:18985
     'If.test>Call(func=Name,args=[Name],keywords=[])',  # main.py:62409
     'If.test>Call(func=Name,args=[Name|Subscript],keywords=[])',  # main.py:20884
@@ -1314,7 +1314,7 @@ A1_SHAPES = frozenset({
     'IfExp.body>Tuple(elts=[Subscript],ctx=Load)',  # main.py:20862
     "IfExp.orelse>Attribute(value=Name,attr='p1_series_wins',ctx=Load)",  # main.py:22700
     "IfExp.orelse>Attribute(value=Name,attr='p2_series_wins',ctx=Load)",  # main.py:22701
-    'IfExp.orelse>BinOp(left=Name,op=Sub,right=BinOp)',  # main.py:82246
+    'IfExp.orelse>BinOp(left=Name,op=Sub,right=BinOp)',  # main.py:82339
     'IfExp.orelse>Call(func=Name,args=[Call],keywords=[])',  # main.py:55381
     'IfExp.orelse>Call(func=Name,args=[Name],keywords=[])',  # main.py:18888
     'IfExp.orelse>Compare(left=BinOp,ops=[GtE],comparators=[Name])',  # region_pick.py:248
@@ -1467,9 +1467,9 @@ A1_SHAPES = frozenset({
     'SetComp.elt>Name(id=str,ctx=Load)',  # main.py:18918
     'SetComp.elt>Tuple(elts=[Name],ctx=Load)',  # main.py:19501
     'SetComp.generators>comprehension(target=Name,iter=BoolOp,ifs=[BoolOp],is_async=0)',  # region_pick.py:189
-    'SetComp.generators>comprehension(target=Name,iter=BoolOp,ifs=[Name],is_async=0)',  # main.py:82159
+    'SetComp.generators>comprehension(target=Name,iter=BoolOp,ifs=[Name],is_async=0)',  # main.py:82252
     'SetComp.generators>comprehension(target=Name,iter=Name,ifs=[Compare],is_async=0)',  # main.py:18918
-    'SetComp.generators>comprehension(target=Name,iter=Name,ifs=[],is_async=0)',  # main.py:82234
+    'SetComp.generators>comprehension(target=Name,iter=Name,ifs=[],is_async=0)',  # main.py:82327
     'SetComp.generators>comprehension(target=Tuple,iter=BoolOp,ifs=[BoolOp],is_async=0)',  # main.py:19501
     'Slice.lower>Constant(value=int)',  # region_pick.py:238
     'Slice.upper>Constant(value=int)',  # main.py:22526
@@ -1499,11 +1499,11 @@ A1_SHAPES = frozenset({
     'Try.body>Assign(targets=[Name],value=Await,type_comment=-)',  # main.py:20886
     'Try.body>Assign(targets=[Name],value=Call,type_comment=-)',  # main.py:20882
     'Try.body>Assign(targets=[Name],value=Dict,type_comment=-)',  # main.py:20855
-    'Try.body>Assign(targets=[Name],value=IfExp,type_comment=-)',  # main.py:82243
+    'Try.body>Assign(targets=[Name],value=IfExp,type_comment=-)',  # main.py:82336
     'Try.body>Assign(targets=[Name],value=List,type_comment=-)',  # main.py:20869
     'Try.body>Assign(targets=[Name],value=ListComp,type_comment=-)',  # main.py:20854
-    'Try.body>Assign(targets=[Name],value=Name,type_comment=-)',  # main.py:82252
-    'Try.body>Assign(targets=[Name],value=SetComp,type_comment=-)',  # main.py:82234
+    'Try.body>Assign(targets=[Name],value=Name,type_comment=-)',  # main.py:82345
+    'Try.body>Assign(targets=[Name],value=SetComp,type_comment=-)',  # main.py:82327
     'Try.body>Assign(targets=[Name],value=Subscript,type_comment=-)',  # main.py:18931
     'Try.body>Assign(targets=[Tuple],value=Call,type_comment=-)',  # main.py:20887
     'Try.body>Assign(targets=[Tuple],value=IfExp,type_comment=-)',  # main.py:63432
@@ -1527,7 +1527,7 @@ A1_SHAPES = frozenset({
     'Try.handlers>ExceptHandler(type=Name,name=-,body=[Return])',  # main.py:6883
     'Try.handlers>ExceptHandler(type=Name,name=str,body=[Assign])',  # main.py:20891
     'Try.handlers>ExceptHandler(type=Name,name=str,body=[Assign|Expr])',  # main.py:63442
-    'Try.handlers>ExceptHandler(type=Name,name=str,body=[Assign|Expr|If])',  # main.py:82257
+    'Try.handlers>ExceptHandler(type=Name,name=str,body=[Assign|Expr|If])',  # main.py:82350
     'Try.handlers>ExceptHandler(type=Name,name=str,body=[Expr])',  # main.py:20817
     'Try.handlers>ExceptHandler(type=Name,name=str,body=[Expr|If|Raise])',  # main.py:18952
     'Try.handlers>ExceptHandler(type=Name,name=str,body=[Return])',  # region_pick.py:182
@@ -1655,7 +1655,7 @@ A1_SHAPES = frozenset({
     'comprehension.ifs>Compare(left=Subscript,ops=[NotEq],comparators=[Name])',  # main.py:55353
     'comprehension.ifs>Compare(left=Subscript,ops=[NotEq],comparators=[Subscript])',  # main.py:59920
     'comprehension.ifs>Compare(left=Subscript,ops=[NotIn],comparators=[Name])',  # main.py:55411
-    'comprehension.ifs>Name(id=str,ctx=Load)',  # main.py:82159
+    'comprehension.ifs>Name(id=str,ctx=Load)',  # main.py:82252
     'comprehension.ifs>Subscript(value=Name,slice=Constant,ctx=Load)',  # main.py:71257
     'comprehension.iter>BoolOp(op=Or,values=[Name|Tuple])',  # main.py:19501
     'comprehension.iter>Call(func=Attribute,args=[Constant],keywords=[])',  # main.py:6882
@@ -1723,8 +1723,8 @@ A1_SHAPES = frozenset({
     'AsyncFunctionDef.args>arguments(posonlyargs=[],args=[arg],vararg=-,kwonlyargs=[arg],kw_defaults=[Constant],kwarg=-,defaults=[Tuple])',  # main.py:31474 _credit_team_bet_fighter_tax's arguments with the lane's keyword-only no_wait (4841af70)
     'AsyncFunctionDef.args>arguments(posonlyargs=[],args=[arg],vararg=-,kwonlyargs=[arg],kw_defaults=[Constant|NoneType],kwarg=-,defaults=[])',  # main.py:41853 _return_stake_exactly's arguments with the lane's keyword-only no_wait (4841af70)
     'arguments.defaults>Constant(value=bool)',  # main.py:57057 the lane's positional raise_retryable: bool = False (4e2841f1)
-    'Try.handlers>ExceptHandler(type=Tuple,name=-,body=[Raise])',  # main.py:82253 the lane's hand-back clause `except (_DeletionRowHeld, _DeletionPastDeadline): raise` (4841af70)
-    'ExceptHandler.type>Tuple(elts=[Name],ctx=Load)',  # main.py:82253 the hand-back clause's tuple of the two signal classes (4841af70)
+    'Try.handlers>ExceptHandler(type=Tuple,name=-,body=[Raise])',  # main.py:82346 the lane's hand-back clause `except (_DeletionRowHeld, _DeletionPastDeadline): raise` (4841af70)
+    'ExceptHandler.type>Tuple(elts=[Name],ctx=Load)',  # main.py:82346 the hand-back clause's tuple of the two signal classes (4841af70)
     "Call.keywords>keyword(arg='no_wait',value=Name)",  # main.py:31460 the lane's `no_wait=no_wait`, handed on at 8 sites in the five spans (4841af70)
     'Await.value>Call(func=Name,args=[Call|Name|Subscript],keywords=[keyword])',  # main.py:57165 _credit_team_bet_fighter_tax(..., no_wait=no_wait) in the payout (4841af70)
     'Try.handlers>ExceptHandler(type=Name,name=str,body=[Expr|If])',  # main.py:57180 the reconcile catch with the lane's retryable re-raise before its print (4e2841f1)
@@ -4793,21 +4793,21 @@ A1_POSITIONS = frozenset({
     ("') \u2014 janitor retries: '", 'const', '_reconcile_team_series_bets', ('body[1]', 'handlers[0]', 'body[1]', 'value', 'args[0]', 'values[4]')),
     # main.py:57183 _reconcile_team_series_bets: moved one place by the lane's retryable re-raise in the catch before it at main.py:57181 (4e2841f1)
     ("'[TEAM-BETS] reconcile failed for '", 'const', '_reconcile_team_series_bets', ('body[1]', 'handlers[0]', 'body[1]', 'value', 'args[0]', 'values[0]')),
-    # main.py:82278 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:82252 (4841af70)
+    # main.py:82371 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:82345 (4841af70)
     ("'[SERVICE-POLICY] uuid cache could not be filled: '", 'const', '_service_player_uuids', ('body[4]', 'body[0]', 'handlers[1]', 'body[0]', 'body[0]', 'value', 'args[0]', 'values[0]')),
-    # main.py:82280 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:82252 (4841af70)
+    # main.py:82373 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:82345 (4841af70)
     ('503', 'const', '_service_player_uuids', ('body[4]', 'body[0]', 'handlers[1]', 'body[0]', 'body[1]', 'exc', 'keywords[0]', 'value')),
-    # main.py:82281 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:82252 (4841af70)
+    # main.py:82374 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:82345 (4841af70)
     ("'service_policy_unavailable'", 'const', '_service_player_uuids', ('body[4]', 'body[0]', 'handlers[1]', 'body[0]', 'body[1]', 'exc', 'keywords[1]', 'value')),
-    # main.py:82292 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:82252 (4841af70)
+    # main.py:82385 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:82345 (4841af70)
     ('None', 'const', '_service_player_uuids', ('body[4]', 'body[0]', 'handlers[1]', 'body[2]', 'test', 'values[0]', 'comparators[0]')),
-    # main.py:82294 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:82252 (4841af70)
+    # main.py:82387 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:82345 (4841af70)
     ("'[SERVICE-POLICY] uuid cache refresh failed and the previous set is past its age bound: '", 'const', '_service_player_uuids', ('body[4]', 'body[0]', 'handlers[1]', 'body[2]', 'body[0]', 'value', 'args[0]', 'values[0]')),
-    # main.py:82297 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:82252 (4841af70)
+    # main.py:82390 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:82345 (4841af70)
     ('503', 'const', '_service_player_uuids', ('body[4]', 'body[0]', 'handlers[1]', 'body[2]', 'body[1]', 'exc', 'keywords[0]', 'value')),
-    # main.py:82298 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:82252 (4841af70)
+    # main.py:82391 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:82345 (4841af70)
     ("'service_policy_unavailable'", 'const', '_service_player_uuids', ('body[4]', 'body[0]', 'handlers[1]', 'body[2]', 'body[1]', 'exc', 'keywords[1]', 'value')),
-    # main.py:82300 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:82252 (4841af70)
+    # main.py:82393 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:82345 (4841af70)
     ("'[SERVICE-POLICY] uuid cache refresh failed, keeping the previous set within its age bound: '", 'const', '_service_player_uuids', ('body[4]', 'body[0]', 'handlers[1]', 'body[3]', 'value', 'args[0]', 'values[0]')),
     # MDPL class C (the integrator's ruling of 17 Nov 2026, 10:53:36Z): the three lane helpers the real a1
     # walks reach from the changed bet helpers (_deletion_bound_acts_on bcc99529, _retryable_for_caller 4e2841f1,
@@ -6523,25 +6523,25 @@ A1_ORDERS = frozenset({
     ('5b7bd4df8c70d269', 'order', '_reconcile_team_series_bets', ('body[1]', 'handlers[0]', 'body[0]', 'body[0]')),
     # main.py:57183 _reconcile_team_series_bets: moved one place by the lane's retryable re-raise in the catch before it at main.py:57181 (4e2841f1)
     ('442805385064e7db', 'order', '_reconcile_team_series_bets', ('body[1]', 'handlers[0]', 'body[1]')),
-    # main.py:82228 _service_player_uuids: its header: the lane's hand-back clause at main.py:82252 inside it (4841af70)
+    # main.py:82321 _service_player_uuids: its header: the lane's hand-back clause at main.py:82345 inside it (4841af70)
     ('4e8d9f8a2e65a3aa', 'order', '_service_player_uuids', ('body[4]', 'body[0]')),
-    # main.py:82256 _service_player_uuids: inside the lane's hand-back clause at main.py:82252 (4841af70)
+    # main.py:82349 _service_player_uuids: inside the lane's hand-back clause at main.py:82345 (4841af70)
     ('5b7bd4df8c70d269', 'order', '_service_player_uuids', ('body[4]', 'body[0]', 'handlers[0]', 'body[0]')),
-    # main.py:82277 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:82252 (4841af70)
+    # main.py:82370 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:82345 (4841af70)
     ('14ddac345e8eab66', 'order', '_service_player_uuids', ('body[4]', 'body[0]', 'handlers[1]', 'body[0]')),
-    # main.py:82278 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:82252 (4841af70)
+    # main.py:82371 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:82345 (4841af70)
     ('e9b6ddf2b4fb791b', 'order', '_service_player_uuids', ('body[4]', 'body[0]', 'handlers[1]', 'body[0]', 'body[0]')),
-    # main.py:82279 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:82252 (4841af70)
+    # main.py:82372 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:82345 (4841af70)
     ('464276c09d5d4cb6', 'order', '_service_player_uuids', ('body[4]', 'body[0]', 'handlers[1]', 'body[0]', 'body[1]')),
-    # main.py:82291 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:82252 (4841af70)
+    # main.py:82384 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:82345 (4841af70)
     ('b2db8feac9a9a697', 'order', '_service_player_uuids', ('body[4]', 'body[0]', 'handlers[1]', 'body[1]')),
-    # main.py:82292 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:82252 (4841af70)
+    # main.py:82385 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:82345 (4841af70)
     ('c790f305eb592372', 'order', '_service_player_uuids', ('body[4]', 'body[0]', 'handlers[1]', 'body[2]')),
-    # main.py:82294 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:82252 (4841af70)
+    # main.py:82387 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:82345 (4841af70)
     ('fca8da89bd1bec36', 'order', '_service_player_uuids', ('body[4]', 'body[0]', 'handlers[1]', 'body[2]', 'body[0]')),
-    # main.py:82296 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:82252 (4841af70)
+    # main.py:82389 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:82345 (4841af70)
     ('464276c09d5d4cb6', 'order', '_service_player_uuids', ('body[4]', 'body[0]', 'handlers[1]', 'body[2]', 'body[1]')),
-    # main.py:82300 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:82252 (4841af70)
+    # main.py:82393 _service_player_uuids: moved one place by the lane's hand-back clause before it at main.py:82345 (4841af70)
     ('2abe10cb71dffd66', 'order', '_service_player_uuids', ('body[4]', 'body[0]', 'handlers[1]', 'body[3]')),
     # MDPL class C (the integrator's ruling of 17 Nov 2026, 10:53:36Z): the three lane helpers the real a1
     # walks reach from the changed bet helpers (_deletion_bound_acts_on bcc99529, _retryable_for_caller 4e2841f1,
