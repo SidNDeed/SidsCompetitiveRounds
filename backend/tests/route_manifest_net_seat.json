@@ -628,7 +628,7 @@
           ],
           "main",
           "internal_quarantine_digest",
-          "031558f90deed8917c04ff930b4c4137be537873"
+          "bde5fc07063d7e861bd55570a5934f3b7acf8839"
         ],
         [
           "/api/v1/internal/recent-flags",

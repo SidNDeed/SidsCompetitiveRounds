@@ -7,7 +7,9 @@ verdict's own text (_qapply_verdict, its nested no() and blocked(), and the help
 the two fallbacks (the list's and D1's). Every answer meets EXACTLY ONE row of _QAPPLY_RECOMMEND, no two rows
 overlap, and every key a row names is answered. Row 10 (_QAPPLY_RECOMMEND_OTHER) is left for combinations the
 census shows cannot occur. Three mutants, each red for its named reason: a key taken out of its row, a new
-no("...") literal added to the verdict with no row, and two rows made to overlap.
+no("...") literal added to the verdict with no row, and two rows made to overlap. Three more on the census's
+own reading: a key dropped from its own helper only, a verdict return it cannot read refused, and D1's fallback
+read field by field.
 T2 The key helpers beside the text helpers: the key's sentence is the text helper's sentence over every case.
 T3 Every recommend_why is at most 140 characters (the digest cuts at QDIG_BLOCKED_MAX), with no number, brace,
 bracket or double quote. Mutant: one sentence made longer.
@@ -16,6 +18,8 @@ T4 The list row's three new keys repeat no existing key name, and their values a
 
 import ast
 import os
+
+import pytest
 
 import main
 
@@ -157,15 +161,29 @@ def census(src):
         for k in ks:
             add(False, credit, k, call.lineno)
 
-    # The verdict's own dict returns (the allowed Accept).
-    for r in _own_returns(v):
-        for d in [x for x in ast.walk(r) if isinstance(x, ast.Dict)]:
-            kv = {k.value: val for k, val in zip(d.keys, d.values) if isinstance(k, ast.Constant)}
-            if set(kv) != {"can_accept", "accept_blocked_reason", "can_credit", "blocked_key"}:
-                raise Unresolved("a verdict dict of another shape at line %d" % d.lineno)
+    # The verdict's own returns: each is a no() call, a blocked() call, a constant four-field dict (the allowed
+    # Accept), or a conditional of those. Any other form (a helper's call, a name, a computed dict) is refused,
+    # so a verdict the census cannot read never passes without a sign.
+    def own_return(e, line):
+        if isinstance(e, ast.IfExp):
+            own_return(e.body, line)
+            own_return(e.orelse, line)
+        elif isinstance(e, ast.Call) and isinstance(e.func, ast.Name) and e.func.id in ("no", "blocked"):
+            pass   # every no() and blocked() call of the verdict is read below
+        elif isinstance(e, ast.Dict):
+            kv = {k.value: val for k, val in zip(e.keys, e.values) if isinstance(k, ast.Constant)}
+            if len(kv) != len(e.keys) or set(kv) != {"can_accept", "accept_blocked_reason", "can_credit",
+                                                     "blocked_key"}:
+                raise Unresolved("a verdict dict of another shape at line %d" % e.lineno)
             if not all(isinstance(x, ast.Constant) for x in kv.values()):
-                raise Unresolved("a verdict dict with a computed field at line %d" % d.lineno)
-            add(kv["can_accept"].value, kv["can_credit"].value, kv["blocked_key"].value, d.lineno)
+                raise Unresolved("a verdict dict with a computed field at line %d" % e.lineno)
+            add(kv["can_accept"].value, kv["can_credit"].value, kv["blocked_key"].value, e.lineno)
+        else:
+            raise Unresolved("a verdict return the census cannot read at line %d: %s" % (line, ast.unparse(e)))
+    for r in _own_returns(v):
+        if r.value is None:
+            raise Unresolved("a bare return in the verdict at line %d" % r.lineno)
+        own_return(r.value, r.lineno)
 
     # blocked(key, reason): read its body as written.
     bsrc = [ast.unparse(s) for s in blocked.body]
@@ -179,15 +197,14 @@ def census(src):
     iff = blocked.body[1]
     false_keys = res.values(iff.body[0].value, blocked)
     cred_key = iff.orelse[0].body[0].value.value
-    passed = {}
+    passed = []   # (the helper call as written, its line, the keys it returns): each call kept apart
     bcalls = [n for n in ast.walk(v) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
               and n.func.id == "blocked"]
     for c in bcalls:
         h = c.args[0]
         if not (isinstance(h, ast.Call) and isinstance(h.func, ast.Name) and h.func.id in funcs):
             raise Unresolved("blocked() whose key is no helper call, line %d" % c.lineno)
-        for k in res.returns(h.func.id):
-            passed.setdefault(k, []).append(c.lineno)
+        passed.append((ast.unparse(h), c.lineno, set(res.returns(h.func.id))))
 
     top = [ast.unparse(s) for s in v.body]
     # (a) the gate's key in blocked() is never "clock": no("clock") returns first, and gate is assigned once.
@@ -205,13 +222,24 @@ def census(src):
     claims.append(("(b) with can_credit true the number key is never no_number", ref_b))
     claims.append(("blocked() replaces the passed key whenever can_credit is false",
                    len(iff.body) == 2 and all(isinstance(s, ast.Assign) for s in iff.body)))
-    true_keys = set(passed) - ({"clock"} if ref_a else set()) - ({"no_number"} if ref_b else set())
-    true_keys.add(cred_key)
+    # Each claim drops its one key from its one call only: (a) "clock" from the gate call the clock check
+    # stands before, (b) "no_number" from the number helper called on tail. Another helper's keys are kept whole.
+    gate_lines = ({n.lineno for n in ast.walk(v.body[i_gate]) if n in bcalls} if ref_a else set())
+    true_keys = {}
+    for call, line, ks in passed:
+        drop = set()
+        if call == "_qapply_gate_key(gate)" and line in gate_lines:
+            drop.add("clock")
+        if call == "_qapply_number_key(tail, expected)" and ref_b:
+            drop.add("no_number")
+        for k in ks - drop:
+            true_keys.setdefault(k, []).append(line)
+    true_keys.setdefault(cred_key, []).extend(c.lineno for c in bcalls)
     for k in false_keys:
         for c in bcalls:
             add(False, False, k, c.lineno)
-    for k in true_keys:
-        for line in passed.get(k) or [c.lineno for c in bcalls]:
+    for k, lines in true_keys.items():
+        for line in lines:
             add(False, True, k, line)
     claims.append(("(False, False, 'ahead') is not an answer", (False, False, "ahead") not in answers))
 
@@ -228,14 +256,30 @@ def census(src):
             add(kv["can_accept"].value, kv["can_credit"].value, kv["blocked_key"].value, d.lineno)
             fallbacks += 1
     claims.append(("the list route has exactly one fallback verdict", fallbacks == 1))
-    # D1's fallback (can_accept None, read as false by _qapply_recommend).
+    # D1's fallback: its three fields read from the branch as written (can_accept None is read as false by
+    # _qapply_recommend), and its reason the list's QDIG_ELIGIBILITY_FAILED.
     feed_if = next((s for s in ast.walk(funcs["_qdig_feed_keys"]) if isinstance(s, ast.If)
                     and ast.unparse(s.test) == "gate is None"), None)
-    body = [ast.unparse(s) for s in feed_if.body] if feed_if is not None else []
-    d1 = "can_credit = False" in body and "blocked_key = 'unchecked'" in body
-    claims.append(("D1's fallback is (None, False, 'unchecked')", d1))
+    got = {}
+    for s in (feed_if.body if feed_if is not None else []):
+        if not isinstance(s, ast.Assign) or len(s.targets) != 1:
+            raise Unresolved("D1's fallback holds a statement the census cannot read at line %d" % s.lineno)
+        t = s.targets[0]
+        pairs = (list(zip(t.elts, s.value.elts)) if isinstance(t, ast.Tuple) and isinstance(s.value, ast.Tuple)
+                 and len(t.elts) == len(s.value.elts) else [(t, s.value)])
+        for name, val in pairs:
+            if not isinstance(name, ast.Name):
+                raise Unresolved("D1's fallback assigns a target that is no name at line %d" % s.lineno)
+            got[name.id] = val
+    fields = ("can_accept", "can_credit", "blocked_key")
+    d1 = all(isinstance(got.get(f), ast.Constant) for f in fields)
+    claims.append(("D1's fallback sets can_accept, can_credit and blocked_key to constants", d1))
+    claims.append(("D1's fallback shows QDIG_ELIGIBILITY_FAILED", isinstance(got.get("blocked"), ast.Name)
+                   and got["blocked"].id == "QDIG_ELIGIBILITY_FAILED"))
     if d1:
-        add(False, False, UNCHECKED, funcs["_qdig_feed_keys"].lineno)
+        ca = got["can_accept"].value
+        add(False if ca is None else ca, got["can_credit"].value, got["blocked_key"].value,
+            funcs["_qdig_feed_keys"].lineno)
     return answers, claims
 
 
@@ -296,7 +340,43 @@ def test_hr2_t1_mutants_each_red_for_its_reason():
     assert any(f.startswith("rows 8 and P3 overlap") for f in fails), fails
 
 
-BEFORE = os.path.join(HERE, "held_reports_2_verdict_before.txt")
+def _planted(src, old, new):
+    assert src.count(old) == 1, ("the planted text is not found exactly once", old)
+    return src.replace(old, new)
+
+
+def test_hr2_t1_census_mutants_of_its_own_reading():
+    """The census's reading, each part with a mutant that turns it red.
+    (m4) Each claim drops its key from its own helper only: a "clock" planted in _qapply_number_key is an answer
+    (False, True, 'clock'), which no row holds; it is not dropped because the gate's claim (a) drops "clock".
+    (m5) A verdict return the census cannot read is refused: a helper's call, and a name.
+    (m6) D1's fallback is read field by field: its can_accept made True is the answer (True, False, 'unchecked'),
+    which no row holds."""
+    src = _src()
+    other = main._QAPPLY_RECOMMEND_OTHER
+    # The green base of all three: the real text reads whole, and none of the planted answers is in it.
+    base, _c = census(src)
+    assert not {(False, True, "clock"), (True, False, UNCHECKED)} & set(base), sorted(base, key=str)
+    m4 = _planted(src, '        return "no_number"\n',
+                  '        return "no_number"\n    if int(tail) < 0:\n        return "clock"\n')
+    m4_answers, m4_claims = census(m4)
+    assert [c for c, held in m4_claims if not held] == [], m4_claims
+    assert (False, True, "clock") in m4_answers, sorted(m4_answers, key=str)
+    assert "answer (False, True, 'clock') meets no row" in table_failures(m4_answers, main._QAPPLY_RECOMMEND, other)
+    anchor = '    if lobby is None: return no("no_lobby")  # noqa: E701\n'
+    for planted_return in ("_hr_planted(lobby)", "planted_verdict"):
+        m5 = _planted(src, anchor, anchor + "    if lobby is False: return %s  # noqa: E701\n" % planted_return)
+        with pytest.raises(Unresolved, match="a verdict return the census cannot read"):
+            census(m5)
+    m6 = _planted(src, "can_accept, blocked = None, QDIG_ELIGIBILITY_FAILED",
+                  "can_accept, blocked = True, QDIG_ELIGIBILITY_FAILED")
+    m6_answers, _c = census(m6)
+    assert (True, False, UNCHECKED) in m6_answers, sorted(m6_answers, key=str)
+    assert "answer (True, False, 'unchecked') meets no row" in table_failures(
+        m6_answers, main._QAPPLY_RECOMMEND, other)
+
+
+BEFORE =os.path.join(HERE, "held_reports_2_verdict_before.txt")
 BEFORE_SHA256 = "dab59c05e1c3fc5b66565ffdac164451fb9cdd4d40e72df3e19199e711843e70"
 
 

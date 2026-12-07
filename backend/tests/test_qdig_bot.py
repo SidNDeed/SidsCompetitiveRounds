@@ -705,3 +705,113 @@ def test_hr2_the_advice_never_stands_without_its_blocked_reason():
     old = {k: v for k, v in rows[0].items() if k not in ("can_credit", "blocked_key", "recommend", "recommend_why")}
     text = ns["_qdig_entry"]([old])
     assert "Server recommends" not in text and "Accept is blocked: " in text, text
+
+
+def _one_period(s):
+    """The digest's rule for a sentence's end, written here apart from the bot's _qdig_period: exactly one."""
+    return s if s.endswith(".") else s + "."
+
+
+def _group_advice(ns, pick):
+    """The advice part of an entry as ONE row gives it: its word, its sentence and its blocked reason."""
+    def md(s):
+        return ns["_qdig_md"](s, ns["QDIG_BLOCKED_MAX"])
+    return ("Server recommends: " + ns["QDIG_RECOMMEND_WORDS"][pick["recommend"]] + ". " + md(pick["recommend_why"])
+            + " Accept is blocked: " + _one_period(md(pick["accept_blocked_reason"])))
+
+
+def _group_failures(ns, groups):
+    return [n for n, (rows, pick) in enumerate(groups) if _group_advice(ns, pick) not in ns["_qdig_entry"](rows)]
+
+
+def test_hr2_a_mixed_game_takes_its_advice_and_reason_from_one_row():
+    """A game whose reports have different verdicts: the advice and the blocked reason are both the first
+    blocked row's. Games: (0) an allowed report, then a later-game block; (1) D1's unchecked row, then a
+    later-game block; (2) the same two the other way round. D1's unchecked row shows the list's
+    QDIG_ELIGIBILITY_FAILED, never the read-budget words. MUTANTS: the advice taken from the first row; the
+    reason taken from the first row; the advice taken from the last blocked row."""
+    f = fx.facts("C2")
+    allowed = feed_row(fx.row("C2"), f, gate=(0, 0))
+    later = feed_row(fx.row("C2"), f)
+    unchecked = feed_row(fx.row("C2"), f, gate=None)
+    assert [(r["blocked_key"], r["recommend"]) for r in (allowed, later, unchecked)] == [
+        ("", "accept"), ("later", "credit"), ("unchecked", "wait")]
+    assert unchecked["accept_blocked_reason"] == main.QDIG_ELIGIBILITY_FAILED
+    assert "read budget" not in unchecked["accept_blocked_reason"]
+    groups = [([allowed, later], later), ([unchecked, later], unchecked), ([later, unchecked], later)]
+    ns, _channel, _ = new_bot(FakeFeed([]))
+    assert _group_failures(ns, groups) == []
+    for old, new, red in (("pick = blocked[0] if blocked else r0", "pick = r0", [0]),
+                          ("blocked[0].get('accept_blocked_reason')", "r0.get('accept_blocked_reason')", [0]),
+                          ("pick = blocked[0] if blocked else r0", "pick = blocked[-1] if blocked else r0", [1, 2])):
+        m, _c, _ = mutant_bot(FakeFeed([]), old, new)
+        assert _group_failures(m, groups) == red, ("MUTANT not red as named", new)
+
+
+MAIN_SRC = os.path.join(HERE, "..", "api", "main.py")
+UNCHECKED_LINE = ("Server recommends: Wait. The server could not check just now. Look again later. "
+                  "Accept is blocked: The server could not check whether these players have played since; "
+                  "try again later.")
+
+
+def _feed_keys_with(old, new):
+    """main._qdig_feed_keys compiled from main.py's text with ONE planted change (`old`, found exactly once in
+    the function, made `new`), run in a copy of main's own globals."""
+    with open(MAIN_SRC, encoding="utf-8") as fh:
+        src = fh.read()
+    start = src.index("\ndef _qdig_feed_keys(") + 1
+    end = re.compile(r"\n(?=\S)").search(src, src.index("\n", start)).start() + 1
+    fn = src[start:end]
+    assert fn.count(old) == 1, ("the planted text is not found exactly once", old)
+    ns = dict(vars(main))
+    exec(compile(fn.replace(old, new), MAIN_SRC, "exec"), ns)
+    return ns["_qdig_feed_keys"]
+
+
+def test_hr2_d1_unchecked_row_renders_the_lists_text():
+    """D1's row whose verdict was not computed within the read budget shows the list's QDIG_ELIGIBILITY_FAILED,
+    and this RENDERED line is pinned. Green base: the real _qdig_feed_keys gives UNCHECKED_LINE. MUTANT: the
+    old literal put back in the feed's gate=None branch; the pinned line is gone and the read-budget words show."""
+    f = fx.facts("C2")
+    ns, _channel, _ = new_bot(FakeFeed([]))
+    row = feed_row(fx.row("C2"), f, gate=None)
+    lines = ns["_qdig_entry"]([row]).split("\n")
+    assert UNCHECKED_LINE in lines, lines[-3:]
+    keys = _feed_keys_with("None, QDIG_ELIGIBILITY_FAILED", 'None, "not computed within the read budget"')
+    r = fx.row("C2")
+    old = dict(row, **keys(r, fx.judge(main, r, f), f, None))
+    text = ns["_qdig_entry"]([old])
+    assert UNCHECKED_LINE not in text.split("\n") and "read budget" in text, "MUTANT not red: the old literal back"
+
+
+def _period_failures(ns):
+    """The four cases of a sentence's end in an entry, each by its name when its line is not as expected."""
+    f = fx.facts("C2")
+    base = feed_row(fx.row("C2"), f)
+    cases = (("reason with a period", dict(base, accept_blocked_reason="The lobby is still open."),
+              "Accept is blocked: The lobby is still open."),
+             ("reason without one", dict(base, accept_blocked_reason="The lobby is still open"),
+              "Accept is blocked: The lobby is still open."),
+             ("empty reason", dict(base, accept_blocked_reason=""),
+              "Accept is blocked: the server gave no reason."),
+             ("reporter ending in a period", dict(base, reporter_name="J.R."), "Reported by J.R. 1 report."))
+    bad = []
+    for name, row, want in cases:
+        lines = ns["_qdig_entry"]([row]).split("\n")
+        tail = want.split(": ", 1)[0] if want.startswith("Accept") else "Reported by"
+        hit = [x for x in lines if tail in x]
+        if len(hit) != 1 or not hit[0].endswith(want) or ".." in hit[0].replace("...", ""):
+            bad.append(name)
+    return bad
+
+
+def test_hr2_a_sentence_ends_with_one_period():
+    """_qdig_period, applied outside _qdig_md where a server text ends a sentence (the blocked reason, the
+    reporter names): a text that ends in a period gets none added, any other gets one, the empty reason reads
+    as today. Green base: the real helper, all four cases as written. MUTANT: the helper's test removed (a
+    period always added), so the two texts that end in one show a doubled period."""
+    ns, _channel, _ = new_bot(FakeFeed([]))
+    assert _period_failures(ns) == []
+    m, _c, _ = mutant_bot(FakeFeed([]), 'return text if text.endswith(".") else text + "."', 'return text + "."')
+    assert _period_failures(m) == ["reason with a period", "reporter ending in a period"], \
+        "MUTANT not red as named: the helper's test removed"

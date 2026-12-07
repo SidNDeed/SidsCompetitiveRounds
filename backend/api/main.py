@@ -79382,7 +79382,7 @@ async def _qapply_verdict(db, row, body) -> dict:
 # sentence per key. The rows are disjoint and matched exactly; a combination no row holds is _QAPPLY_RECOMMEND_OTHER.
 # A why is a fixed sentence with no number (the blocked reason shown beside it carries the figures), at most 140
 # characters, with no brace, bracket or double quote (the clients read the answer by hand). "unchecked" is the
-# blocked_key of a verdict that failed or did not start (the list's QDIG_ELIGIBILITY_FAILED, D1's read budget).
+# blocked_key of a verdict that failed or did not start (the list's or D1's): both show QDIG_ELIGIBILITY_FAILED.
 _QAPPLY_RECOMMEND = (
     ("1", (True,), (False,), ("",), "accept",
      "The server can record this game now, as it was reported, with ratings."),
@@ -81886,7 +81886,7 @@ def _qdig_feed_keys(row, v, facts, gate) -> dict:
     rep = body["reporter"]
     rep_name = _qdig_name(facts, rep, None) if rep else None
     if gate is None:
-        can_accept, blocked = None, "not computed within the read budget"
+        can_accept, blocked = None, QDIG_ELIGIBILITY_FAILED  # the list's text for the same unchecked state
         can_credit = False
         blocked_key = "unchecked"
     else:

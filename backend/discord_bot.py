@@ -13147,6 +13147,13 @@ def _qdig_md(value, limit: int) -> str:
     return _escape_md(s, limit)
 
 
+def _qdig_period(text: str) -> str:
+    """A sentence ended with exactly one period (HELD-REPORTS-2): a text that already ends in one (a server
+    sentence, a name such as "J.R.", or a cut that ends in "...") gets none added; any other text gets one.
+    It strips nothing. Applied OUTSIDE _qdig_md, to the escaped text."""
+    return text if text.endswith(".") else text + "."
+
+
 def _qdig_esc(name) -> str:
     """A display name for a Discord message (_qdig_md at QDIG_NAME_MAX)."""
     return _qdig_md(name, QDIG_NAME_MAX) or "unknown player"
@@ -13281,9 +13288,9 @@ def _qdig_entry(rows: list) -> str:
     advice = " ".join(part for part in (
         f"Server recommends: {word}. {_qdig_md(pick.get('recommend_why') or '', QDIG_BLOCKED_MAX)}" if word else "",
         f"Accept is blocked: "
-        f"{_qdig_md(blocked[0].get('accept_blocked_reason') or 'the server gave no reason', QDIG_BLOCKED_MAX)}."
+        f"{_qdig_period(_qdig_md(blocked[0].get('accept_blocked_reason') or 'the server gave no reason', QDIG_BLOCKED_MAX))}"
         if blocked else "") if part)
-    tail = ([f"Reported by {who}. {count}"] + ([advice] if advice else [])
+    tail = ([f"Reported by {_qdig_period(who)} {count}"] + ([advice] if advice else [])
             + ["[" + ", ".join(ids[:QDIG_ENTRY_IDS]) + more + "]"])
     # The head and tail are bounded line by line (about 1,500 characters at
     # the worst, every character escaped); what is left of QDIG_ENTRY_MAX
