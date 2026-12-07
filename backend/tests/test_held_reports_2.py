@@ -58,8 +58,17 @@ class _Resolver:
         self.funcs, self.memo = funcs, {}
 
     def assigns(self, scope, name):
-        return [n.value for n in ast.walk(scope) if isinstance(n, ast.Assign)
-                and any(isinstance(t, ast.Name) and t.id == name for t in n.targets)]
+        """Assignments to name in scope's OWN body: a function nested in it is its own scope (blocked()'s `key`
+        is not the verdict's `key`)."""
+        out, stack = [], list(scope.body)
+        while stack:
+            n = stack.pop()
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+                continue
+            if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == name for t in n.targets):
+                out.append(n.value)
+            stack.extend(ast.iter_child_nodes(n))
+        return out
 
     def returns(self, fname):
         if fname not in self.memo:
@@ -351,7 +360,7 @@ def test_hr2_t0_the_three_fields_are_todays_for_every_answer():
     once. The function is compared WHOLE with the frozen c1a6ba97 text (its hash pinned), the new field and its
     two key assignments taken out; nothing else may differ. A mutant (one sentence key changed) turns it red."""
     with open(BEFORE, "rb") as fh:
-        raw = fh.read()
+        raw = fh.read().replace(b"\r\n", b"\n")   # the hash is of the LF form, whatever the checkout's line ends
     import hashlib
     assert hashlib.sha256(raw).hexdigest() == BEFORE_SHA256, "the frozen c1a6ba97 verdict changed"
     before = ast.parse(raw.decode("utf-8")).body[0]
