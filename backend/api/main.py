@@ -79376,7 +79376,7 @@ async def _qapply_verdict(db, row, body) -> dict:
     return no("reporter") if seat else {"can_accept": True, "accept_blocked_reason": "", "can_credit": False, "blocked_key": ""}
 
 
-# HELD-REPORTS-2 (design 6.3 of ai-collab/admin-clarity-1122, as ruled 2026-12-07): the server's recommendation for
+# HELD-REPORTS-2 (the held-report advice table, as ruled 2026-12-07): the server's recommendation for
 # one held row, a pure function of the verdict's can_accept, can_credit and blocked_key. Each row:
 # (row, can_accept values, can_credit values, blocked_key values, recommend, why), where why is one sentence or a
 # sentence per key. The rows are disjoint and matched exactly; a combination no row holds is _QAPPLY_RECOMMEND_OTHER.
