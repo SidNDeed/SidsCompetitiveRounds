@@ -8306,15 +8306,15 @@ _VOIDED_STREAK_BUILD = 1
 # (#306). Absent on any build before it.
 _BAN_SWEEP_BUILD = 1
 
-# QAPPLY-1: 1 = this build's Accept of a held FFA report applies the game
-# through the report route's body (_qapply_run) and its Credit route pays XP
-# and gold without ratings, reported on /health as `qapply_build`. It names
-# build identity only: a stale box answers the same keys on every GET the
-# train reads, so without it the train could not tell a refreshed box from a
-# stale one (learnings 780, 794, 1186). A code constant, equal on both boxes
-# by construction, probed by the release train and read by nothing else
-# (#306). Absent on any build before it.
-_QAPPLY_BUILD = 1
+# QAPPLY-1: 1 = Accept of a held FFA report applies the game through the
+# report route's body (_qapply_run) and Credit pays XP and gold without
+# ratings; 2 = HELD-REPORTS-2: also, the held-report list and the digest feed
+# carry the server's recommendation. Reported on /health as `qapply_build`;
+# build identity only: without it the train could not tell a refreshed box
+# from a stale one (learnings 780, 794, 1186). A code constant, the same on
+# every box that runs this build, probed by the release train and read by
+# nothing else (#306). Absent before QAPPLY-1; 1 before HELD-REPORTS-2.
+_QAPPLY_BUILD = 2
 # Release-train verification plumbing, not a design mechanism: the build
 # marker of the batch in which typed text in the api's Discord channel posts,
 # stream posts and DMs, and in the bot's own messages, passes one helper once
