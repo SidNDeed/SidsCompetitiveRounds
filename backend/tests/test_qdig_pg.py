@@ -557,7 +557,8 @@ def test_pg_qdig_both_bots_read_the_real_answer(monkeypatch):
 # ── the Admin list ─────────────────────────────────────────────────────────
 
 ADMIN_KEYS = {"id", "mode", "reason", "score", "http_status", "created_at", "player_names", "room", "status",
-              "can_accept", "accept_blocked_reason", "can_credit"}
+              "can_accept", "accept_blocked_reason", "can_credit",
+              "blocked_key", "recommend", "recommend_why"}   # HELD-REPORTS-2: the server's recommendation
 
 
 def test_pg_qdig_the_admin_lists_strings(monkeypatch):
@@ -608,6 +609,15 @@ def test_pg_qdig_the_admin_lists_strings(monkeypatch):
     # received before it (R5).
     c2 = {r["id"]: r for r in rostered["reports"]}[C2]
     assert (c2["can_accept"], c2["accept_blocked_reason"]) == (False, main._QAPPLY_TEXTS["clock"])
+    # HELD-REPORTS-2: each row's blocked_key is the key of its own blocked sentence, and its recommendation is
+    # _qapply_recommend of the row's three fields (roster: discard; clock: wait).
+    assert (rep[1]["blocked_key"], rep[1]["recommend"]) == ("roster", "discard"), rep[1]
+    assert (c2["blocked_key"], c2["recommend"]) == ("clock", "wait"), c2
+    for r in rep + rostered["reports"]:
+        template = main._QAPPLY_TEXTS[r["blocked_key"]]
+        assert "{" in template or template == r["accept_blocked_reason"], (r["id"], r["blocked_key"])
+        assert (r["recommend"], r["recommend_why"]) == main._qapply_recommend(
+            r["can_accept"], r["can_credit"], r["blocked_key"]), r["id"]
 
 
 # ── /health ────────────────────────────────────────────────────────────────

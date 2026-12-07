@@ -78927,6 +78927,15 @@ def _qapply_number_text(tail, expected: int) -> str:
     return _QAPPLY_TEXTS["behind"].format(tail=int(tail))
 
 
+def _qapply_number_key(tail, expected: int) -> str:
+    """The _QAPPLY_TEXTS key of _qapply_number_text's sentence, in its order (HELD-REPORTS-2: the list's blocked_key)."""
+    if tail is None:
+        return "no_number"
+    if int(tail) > int(expected):
+        return "ahead"
+    return "behind"
+
+
 def _qapply_refusal_text(reason: str, report, progress) -> str:
     """The admin's sentence for a refusal of the body's capture helper under
     the replay (the word it would have stored)."""
@@ -79260,6 +79269,15 @@ def _qapply_gate_text(g: dict) -> str:
     return _QAPPLY_TEXTS["rating"].format(n=max(1, int(g["drift"])))
 
 
+def _qapply_gate_key(g: dict) -> str:
+    """The _QAPPLY_TEXTS key of _qapply_gate_text's sentence, in its order (HELD-REPORTS-2: the list's blocked_key)."""
+    if not g["clock_ok"]:
+        return "clock"
+    if g["later"]:
+        return "later"
+    return "rating"
+
+
 def _qapply_held_check(row, body):
     """The refusals both actions share before they touch the lobby: the mode,
     the word, and the stored body. Returns a _QAPPLY_TEXTS key, or None."""
@@ -79276,10 +79294,12 @@ async def _qapply_verdict(db, row, body) -> dict:
     """The list's and the digest's verdict for one held row: the READ form of the actions' checks (the
     receipt and the 168 bound as _qapply_held, the bans, the signature, the service accounts, _ffa_report_verify,
     the record, the game's claim, a lobby a ban ended, Credit's lobby test, the gate and the seat rules), with no row lock or key;
-    advisory: Accept and Credit decide again under their locks. {"can_accept", "accept_blocked_reason", "can_credit"}."""
+    advisory: Accept and Credit decide again under their locks. {"can_accept", "accept_blocked_reason", "can_credit",
+    "blocked_key"}: blocked_key is the _QAPPLY_TEXTS key of accept_blocked_reason, "" when Accept is allowed
+    (HELD-REPORTS-2; _qapply_recommend reads the three fields can_accept, can_credit and blocked_key)."""
     def no(key, credit=False, **kw):
         return {"can_accept": False, "accept_blocked_reason": _QAPPLY_TEXTS[key].format(**kw),
-                "can_credit": credit}
+                "can_credit": credit, "blocked_key": key}
     if (await db.execute(text(_QAPPLY_SQL_RECEIPT), {"qid": str(row["id"])})).scalar():  # R10: _qapply_held's checks, its order
         return no("credited_before")
     # Item 43: a deleted participant is answered before every refusal that reads the body (_qscrub_action_gate).
@@ -79340,18 +79360,77 @@ async def _qapply_verdict(db, row, body) -> dict:
     credited = (await db.execute(text(_QAPPLY_SQL_CLAIMS_CREDITED), {"lid": str(row["group_id"])})).scalars().all()
     seat = await _qapply_reporter_refused(db, lobby, row["group_id"], expected if named is None else named, report)
 
-    def blocked(reason: str) -> dict:
+    def blocked(key: str, reason: str) -> dict:
         can_credit = named is not None and _qapply_same_lobby(report, row) and not seat  # R10, F2b: Credit's tests
         if not can_credit:
-            reason = _QAPPLY_TEXTS["no_number" if named is None else "reporter" if _qapply_same_lobby(report, row) else "incomplete"]
+            key = "no_number" if named is None else "reporter" if _qapply_same_lobby(report, row) else "incomplete"
+            reason = _QAPPLY_TEXTS[key]
         elif credited:
+            key = "sibling_credited"
             reason = _QAPPLY_TEXTS["sibling_credited"].format(g=int(credited[-1]))
-        return {"can_accept": False, "accept_blocked_reason": reason, "can_credit": can_credit}
+        return {"can_accept": False, "accept_blocked_reason": reason, "can_credit": can_credit, "blocked_key": key}
     if not gate["ok"]:
-        return blocked(_qapply_gate_text(gate))
+        return blocked(_qapply_gate_key(gate), _qapply_gate_text(gate))
     if _ffa_game_number_refusal(tail, expected):
-        return blocked(_qapply_number_text(tail, expected))
-    return no("reporter") if seat else {"can_accept": True, "accept_blocked_reason": "", "can_credit": False}
+        return blocked(_qapply_number_key(tail, expected), _qapply_number_text(tail, expected))
+    return no("reporter") if seat else {"can_accept": True, "accept_blocked_reason": "", "can_credit": False, "blocked_key": ""}
+
+
+# HELD-REPORTS-2 (design 6.3 of ai-collab/admin-clarity-1122, as ruled 2026-12-07): the server's recommendation for
+# one held row, a pure function of the verdict's can_accept, can_credit and blocked_key. Each row:
+# (row, can_accept values, can_credit values, blocked_key values, recommend, why), where why is one sentence or a
+# sentence per key. The rows are disjoint and matched exactly; a combination no row holds is _QAPPLY_RECOMMEND_OTHER.
+# A why is a fixed sentence with no number (the blocked reason shown beside it carries the figures), at most 140
+# characters, with no brace, bracket or double quote (the clients read the answer by hand). "unchecked" is the
+# blocked_key of a verdict that failed or did not start (the list's QDIG_ELIGIBILITY_FAILED, D1's read budget).
+_QAPPLY_RECOMMEND = (
+    ("1", (True,), (False,), ("",), "accept",
+     "The server can record this game now, as it was reported, with ratings."),
+    ("2", (False,), (True,), ("later", "rating", "behind"), "credit",
+     "The game can no longer be recorded with ratings, but Credit can still pay its XP and gold."),
+    ("3", (False,), (True,), ("ahead",), "wait",
+     "An earlier game of this lobby must be recorded first. Accept that report if it is held; "
+     "if it never comes, Credit pays this one."),
+    ("4", (False,), (True,), ("sibling_credited",), "decide",
+     "Another report of this lobby was already credited. Credit this one only if it is a different game; "
+     "otherwise discard it."),
+    ("5", (False,), (False,), ("lobby_open", "readmit", "clock", "retry", "unchecked"), "wait", {
+        "lobby_open": "The lobby is still open. Look again after it has closed.",
+        "readmit": ("This lobby let players rejoin in the middle of a game, and such reports cannot be applied yet. "
+                    "Leave it for now."),
+        "clock": "Leave it for now; the server checks it again each time the list is read.",
+        "retry": "The server could not check just now. Look again later.",
+        "unchecked": "The server could not check just now. Look again later."}),
+    ("6", (False,), (False,), ("credited_before",), "discard",
+     "This report's XP and gold were already credited. Discard it."),
+    ("7", (False,), (False,), ("settled_by_hand", "recorded", "game_credited", "no_number", "word"), "discard",
+     "Nothing is left to record or pay from this report. Discard it."),
+    ("8", (False,), (False,), ("body", "unsigned", "no_lobby", "service", "account", "roster", "shape", "incomplete",
+                               "leave_figure", "limit", "downgrade", "reporter", "lobby_state"), "discard",
+     "This report cannot be applied. Discard it; if a player says a real game is missing, tell Sid."),
+    ("9", (False,), (False,), ("team",), "decide",
+     "Team reports cannot be applied or credited yet. Leave it, or discard it if the players do not miss the game."),
+    ("P1", (False,), (False,), ("ledger",), "wait",
+     "The server could not check just now. Look again later."),
+    ("P2", (False,), (False,), ("ban_ended",), "discard",
+     "A ban ended this lobby, so its games are not recorded. Discard it."),
+    ("P3", (False,), (False,), ("banned",), "decide",
+     "A player of this game is banned, and nothing is recorded while the ban lasts. "
+     "Leave it until the ban ends, or discard it."),
+)
+_QAPPLY_RECOMMEND_OTHER = ("10", "decide",
+                           "The server cannot tell which action fits; read the reason and decide, or leave it.")
+
+
+def _qapply_recommend(can_accept, can_credit, blocked_key) -> tuple:
+    """(recommend, recommend_why) for the verdict's three fields, from _QAPPLY_RECOMMEND: exactly one row, or
+    row 10. Advice only: Accept and Credit decide again under their locks, and nothing here moves a check."""
+    hits = [r for r in _QAPPLY_RECOMMEND
+            if bool(can_accept) in r[1] and bool(can_credit) in r[2] and (blocked_key or "") in r[3]]
+    if len(hits) != 1:
+        return _QAPPLY_RECOMMEND_OTHER[1], _QAPPLY_RECOMMEND_OTHER[2]
+    why = hits[0][5]
+    return hits[0][4], (why if isinstance(why, str) else why[blocked_key])
 
 
 async def _qapply_finish(db, ctx: dict, *, lobby_uuid, match_id, game: int, player_ids) -> None:
@@ -79592,7 +79671,9 @@ async def admin_list_quarantine(
     `can_credit` are computed SERVER-side from the read form of the held-report gate (_qapply_verdict: no row
     lock, so the verdict is advisory; Accept and Credit decide again under their locks). The client only renders
     them; the released client ignores `can_credit`. A verdict that failed, or that the read deadline did not let
-    start, reads QDIG_ELIGIBILITY_FAILED."""
+    start, reads QDIG_ELIGIBILITY_FAILED (blocked_key "unchecked"). HELD-REPORTS-2: `blocked_key`, `recommend` and
+    `recommend_why` are _qapply_recommend's, from the same three fields; the released client reads a row by key
+    name and ignores them."""
     async def read(h):
         try:
             await h.run(_require_admin, admin_steam_id, "quarantine", "list", hmac_signature)
@@ -79652,7 +79733,11 @@ async def admin_list_quarantine(
         for r, body in got["pairs"]:
             facts = _qscrub_row_facts(got["facts"], r)
             verdict = got["verdicts"].get(str(r["id"])) or {
-                "can_accept": False, "accept_blocked_reason": QDIG_ELIGIBILITY_FAILED, "can_credit": False}
+                "can_accept": False, "accept_blocked_reason": QDIG_ELIGIBILITY_FAILED, "can_credit": False,
+                "blocked_key": "unchecked"}
+            # HELD-REPORTS-2: the server's recommendation, from the verdict's three fields alone (no query).
+            recommend, recommend_why = _qapply_recommend(verdict["can_accept"], verdict["can_credit"],
+                                                         verdict["blocked_key"])
             # The human-readable result and reason, derived from the stored body
             # (the verbatim report, never trusted as authority): the score with
             # numbers, winner first, within the 64 characters the shipped client
@@ -79673,6 +79758,7 @@ async def admin_list_quarantine(
                 "can_accept": bool(verdict["can_accept"]),
                 "accept_blocked_reason": verdict["accept_blocked_reason"] or "",
                 "can_credit": bool(verdict["can_credit"]),
+                "blocked_key": verdict["blocked_key"] or "", "recommend": recommend, "recommend_why": recommend_why,
             })
         return {"reports": out}
 
@@ -81801,8 +81887,14 @@ def _qdig_feed_keys(row, v, facts, gate) -> dict:
     rep_name = _qdig_name(facts, rep, None) if rep else None
     if gate is None:
         can_accept, blocked = None, "not computed within the read budget"
+        can_credit = False
+        blocked_key = "unchecked"
     else:
         can_accept, blocked = gate["can_accept"], gate["accept_blocked_reason"]
+        can_credit = bool(gate["can_credit"])
+        blocked_key = gate["blocked_key"]
+    # HELD-REPORTS-2: the list's recommendation, the same pure function of the same three fields.
+    recommend, recommend_why = _qapply_recommend(can_accept, can_credit, blocked_key)
     report_names = {p["steam_id"]: p["name"] for p in body["players"]}
     played = _qdig_played_at(row, body)
     return {
@@ -81826,6 +81918,7 @@ def _qdig_feed_keys(row, v, facts, gate) -> dict:
                                       if d["field"] == "winner" else d["recorded"])}
                         for d in v["differences"]],
         "can_accept": can_accept, "accept_blocked_reason": blocked,
+        "can_credit": can_credit, "blocked_key": blocked_key, "recommend": recommend, "recommend_why": recommend_why,
         "posted": row.get("digest_posted_at") is not None,
     }
 

@@ -13108,7 +13108,8 @@ QDIG_POST_FRESH_S = 60                # item 43: the oldest feed read a post may
 QDIG_ENTRY_PLAYERS = 10               # the most players an entry lists
 QDIG_ENTRY_IDS = 5                    # the most row ids an entry closes with
 QDIG_ENTRY_REPORTERS = 3              # the most reporter names an entry lists
-QDIG_ENTRY_MAX = 1700                 # one game's entry, bounded by itself before packing
+QDIG_ENTRY_MAX = 1550                 # one game's entry, bounded by itself before packing; a LITERAL (HELD-REPORTS-2):
+                                      # the longest header, QDIG_BUTTONS and one entry at this bound fit one message
 QDIG_NAME_MAX = 32                    # a name, cut with a visible "..."
 QDIG_REASON_MAX = 240                 # the reason sentence, likewise
 QDIG_BLOCKED_MAX = 140                # the accept-blocked sentence, likewise
@@ -13117,9 +13118,15 @@ QDIG_DIFF_WORDS = {"winner": "winner", "roster": "number of players", "rounds_wo
                    "absent": "absent"}
 QDIG_HEADER = "Held game reports: results a player's game sent that the server did not record as sent."
 QDIG_HEADER_MORE = "Held game reports (continued):"
-QDIG_WHAT_YOU_CAN_DO = ("What you can do: in the Admin tab, Rejected Reports. Accept records the game with "
-                        "its ratings, wins, XP and gold. "
-                        "Discard marks it as dismissed.")
+# HELD-REPORTS-2: what each button of the Admin tab does, ONCE per message (after its header line), and the
+# words for the server's recommendation (each entry's "Server recommends: <word>. <why>").
+QDIG_BUTTONS = ("What each button does (Admin tab, Rejected Reports):\n"
+                "- Accept: Records the game now, as it was reported: ratings, wins, XP and gold.\n"
+                "- Credit: Pays the game's XP and gold to the players its award rules pay. "
+                "Ratings and wins do not change.\n"
+                "- Discard: Closes the report. Nothing is recorded or paid. It cannot be undone.")
+QDIG_RECOMMEND_WORDS = {"accept": "Accept", "credit": "Credit", "discard": "Discard", "wait": "Wait",
+                        "decide": "Decide"}
 def _qdig_md(value, limit: int) -> str:
     """THE one function every string that goes to Discord from a D1 row
     passes: names, the reason sentence, the reporter, the winner, the
@@ -13262,15 +13269,22 @@ def _qdig_entry(rows: list) -> str:
         count = f"{len(rows)} reports, same numbers."
     else:
         count = f"{len(rows)} reports with different numbers (the numbers above are the first one's)."
-    blocked = [r for r in rows if r.get("can_accept") is False]
+    # HELD-REPORTS-2: the server's recommendation and the blocked reason come from ONE row, the first whose Accept
+    # is not allowed (can_accept false, or a blocked_key: D1's unchecked row has can_accept None), else the first
+    # row. Wherever the advice names a blocked_key, the blocked reason with its figures stands beside it. A feed
+    # without the recommendation keys (an older api) draws no "Server recommends" part.
+    blocked = [r for r in rows if r.get("can_accept") is False or r.get("blocked_key")]
+    pick = blocked[0] if blocked else r0
+    word = QDIG_RECOMMEND_WORDS.get(pick.get("recommend"))
     ids = [_qdig_short_id(r.get("id")) for r in rows]
     more = f" +{len(ids) - QDIG_ENTRY_IDS} more" if len(ids) > QDIG_ENTRY_IDS else ""
-    tail = [f"Reported by {who}. {count}",
-            QDIG_WHAT_YOU_CAN_DO + (
-                f" Accept is blocked: "
-                f"{_qdig_md(blocked[0].get('accept_blocked_reason') or 'the server gave no reason', QDIG_BLOCKED_MAX)}."
-                if blocked else ""),
-            "[" + ", ".join(ids[:QDIG_ENTRY_IDS]) + more + "]"]
+    advice = " ".join(part for part in (
+        f"Server recommends: {word}. {_qdig_md(pick.get('recommend_why') or '', QDIG_BLOCKED_MAX)}" if word else "",
+        f"Accept is blocked: "
+        f"{_qdig_md(blocked[0].get('accept_blocked_reason') or 'the server gave no reason', QDIG_BLOCKED_MAX)}."
+        if blocked else "") if part)
+    tail = ([f"Reported by {who}. {count}"] + ([advice] if advice else [])
+            + ["[" + ", ".join(ids[:QDIG_ENTRY_IDS]) + more + "]"])
     # The head and tail are bounded line by line (about 1,500 characters at
     # the worst, every character escaped); what is left of QDIG_ENTRY_MAX
     # goes to the players first, then the differences, the rest as counts.
@@ -13315,11 +13329,12 @@ def _qdig_messages(games: list, quota: list) -> list:
     n = len(games)
     header = QDIG_HEADER + (f" {n} game{'s' if n != 1 else ''} need{'s' if n == 1 else ''} a decision."
                             if n else "")
-    out, cur, ids, qkeys = [], header, [], []
+    # HELD-REPORTS-2: every message carries QDIG_BUTTONS once, under its header line.
+    out, cur, ids, qkeys = [], header + "\n" + QDIG_BUTTONS, [], []
     for text, eids, ekeys in entries:
         if (ids or qkeys) and len(cur) + 2 + len(text) > QDIGEST_MESSAGE_LIMIT:
             out.append((cur, ids, qkeys))
-            cur, ids, qkeys = QDIG_HEADER_MORE, [], []
+            cur, ids, qkeys = QDIG_HEADER_MORE + "\n" + QDIG_BUTTONS, [], []
         cur = cur + "\n\n" + text
         ids, qkeys = ids + eids, qkeys + ekeys
     if ids or qkeys:
