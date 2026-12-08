@@ -375,6 +375,32 @@ COMBAT_WIRE_A1 = {
     ),
 }
 
+# The second wire amendment: the health of a dying player. One capability bit
+# above the first amendment's, valid only
+# beside the first amendment's own bit: without that bit the caps bound stays the
+# layout's, so the health bit alone is refused as `caps`. A record that carries it
+# has death rows with four more fields after the first amendment's fifteen, in
+# order: this seat's count of the dying player's health and maximum health at the
+# start of this seat's handling of the death (centi; all of int32, the lowest value
+# being the no-value mark: a count that was not finite or out of range; nothing is
+# clamped), whether this seat's own damage call sent the death (0 or 1), and the
+# death's kind (0 the game's death, 1 a death with a revive left). The values are
+# the seat's own word, stored as sent; no reader of the death rows changes its
+# answer on them. A record without the bit is checked exactly as before. Pinned by
+# the sha256 of its literal value, as the layout and the first amendment are.
+COMBAT_WIRE_A2 = {
+    "caps": {"health": 64},
+    "caps_hi": 127,
+    "widened": (
+        ("bd_s", (("hp", -2147483648, 2147483647), ("hp_max", -2147483648, 2147483647),
+                  ("sent_here", 0, 1), ("kind", 0, 1))),
+        ("bd_o", (("hp", -2147483648, 2147483647), ("hp_max", -2147483648, 2147483647),
+                  ("sent_here", 0, 1), ("kind", 0, 1))),
+    ),
+    "no_value": -2147483648,
+    "kind": {"die": 0, "phoenix": 1},
+}
+
 W = COMBAT_WIRE
 SPEC = dict(W["spec"])
 KEYS = tuple(k for k, _s in W["spec"])
@@ -452,10 +478,24 @@ FORCE_SENDER = {v: k for k, v in WA["force_sender"].items()}
 A1_REQUIRES = WA["requires"]
 DEATH_LISTS = tuple(k for k, _c in dict(W["sections"])["death"])
 
+# The second amendment's names, all read from its pinned value. Its fields follow
+# the first amendment's, so the first amendment's index is unchanged.
+WA2 = COMBAT_WIRE_A2
+CAPS_HEALTH = WA2["caps"]["health"]
+HEALTH_NONE = WA2["no_value"]
+HEALTH_KIND = dict(WA2["kind"])
+A2_WIDENED = dict(WA2["widened"])
+A2_FIELDS = {k: AMENDED_FIELDS[k] + tuple(extra) for k, extra in WA2["widened"]}
+IX_A2 = {k: _index(f) for k, f in A2_FIELDS.items()}
 
-def fields_of(key, amend):
+
+def fields_of(key, amend, health):
     """The field list of list `key`'s rows: the layout's own, or with
-    `amend` the amended one (the second revision) for the four widened lists."""
+    `amend` the amended one (the second revision) for the four widened lists,
+    and with `health` (the second amendment) the two death lists' rows with
+    its four fields after those."""
+    if health and key in A2_FIELDS:
+        return A2_FIELDS[key]
     if amend and key in AMENDED_FIELDS:
         return AMENDED_FIELDS[key]
     if amend and key == "p3top":
@@ -482,6 +522,14 @@ def amended(rec) -> bool:
     above says."""
     c = rec.get("caps") if isinstance(rec, dict) else None
     return isinstance(c, int) and not isinstance(c, bool) and bool(c & CAPS_AMEND)
+
+
+def health_rows(rec) -> bool:
+    """Whether a record carries the second amendment: its caps carry the
+    health bit beside the first amendment's bit. Its death rows then carry
+    the four health fields; every other record is checked as before (a
+    health bit without the first amendment's is refused at `caps`)."""
+    return amended(rec) and bool(rec["caps"] & CAPS_HEALTH)
 
 
 def has_rx(rec) -> bool:
@@ -518,13 +566,25 @@ def _group_ok(g, spec) -> bool:
     return len(shots) <= n and len(regens) <= nrg and ks == sorted(ks) and all(k <= n for k in ks)
 
 
-def check_field(key, v, amend) -> bool:
+def _caps_hi(key, amend, health):
+    """The highest value of int key `key`: the caps bound each amendment
+    widens (the second's only beside the first's), else the layout's."""
+    if key == "caps" and health:
+        return WA2["caps_hi"]
+    if key == "caps" and amend:
+        return WA["caps_hi"]
+    return SPEC[key][2]
+
+
+def check_field(key, v, amend, health=False) -> bool:
     """Whether `v` is inside the layout's bounds for `key`; `amend` widens
-    the two bounds the amendment widens (the caps value, the `p3top` mask)."""
+    the two bounds the amendment widens (the caps value, the `p3top` mask),
+    and `health` the caps value again and the death rows (the second
+    amendment's four fields)."""
     s = SPEC[key]
     kind = s[0]
     if kind == "int":
-        return _int_ok(v, s[1], WA["caps_hi"] if amend and key == "caps" else s[2])
+        return _int_ok(v, s[1], _caps_hi(key, amend, health))
     if kind == "enum":
         return isinstance(v, str) and v in s[1]
     if kind == "row":
@@ -534,7 +594,7 @@ def check_field(key, v, amend) -> bool:
     if kind == "hist":
         return isinstance(v, list) and len(v) == s[1] and all(_int_ok(x, s[2], s[3]) for x in v)
     if kind == "list":
-        fields = fields_of(key, amend)
+        fields = fields_of(key, amend, health)
         if not (isinstance(v, list) and len(v) <= s[1] and all(_row_ok(x, fields) for x in v)):
             return False
         return not (amend and key in DEATH_LISTS) or all(_forces_ok(x, key) for x in v)
@@ -575,10 +635,15 @@ def check_record(rec) -> None:
     their amended rows (a death row's empty force slot exactly the empty
     mark), and a section the push collector produces (chain, death) is
     claimed only with the push section: otherwise it is refused as
-    `caps.<section>_without_push`."""
+    `caps.<section>_without_push`.
+
+    A record whose caps also carry the health bit (the second amendment)
+    has the same keys; its two death lists hold rows with the four health
+    fields after the amended ones, each inside its bound."""
     if not isinstance(rec, dict):
         raise Refusal("record")
     amend = amended(rec)
+    health = health_rows(rec)
     want = KEYS + A1_KEYS if amend else KEYS
     keys = list(rec.keys())
     if keys != list(want):
@@ -586,7 +651,7 @@ def check_record(rec) -> None:
         extra = [k for k in keys if k not in want]
         raise Refusal((missing or extra or ["key_order"])[0])
     for key in KEYS:
-        if not check_field(key, rec[key], amend):
+        if not check_field(key, rec[key], amend, health):
             raise Refusal(key)
     for key in (A1_KEYS if amend else ()):
         if not check_amended_field(key, rec[key]):
@@ -725,17 +790,19 @@ def _max_row(fields):
     return [_widest(f[1], f[2]) for f in fields]
 
 
-def max_width_record(amend) -> dict:
+def max_width_record(amend, health) -> dict:
     """A valid record whose never-trimmed part is as wide as the layout
     allows: every field at its widest bound, every never-trimmed list at its
     cap, every trimmable list empty, every omit count at its widest. With
     `amend`, an amended record: the caps at the amendment's widest and the
-    amendment's never-trimmed keys at their widest after `omit`."""
+    amendment's never-trimmed keys at their widest after `omit`. With
+    `health` as well, the caps at the second amendment's widest (its death
+    lists are trimmable, so they stay empty here)."""
     out = {}
     for k, s in W["spec"]:
         kind = s[0]
         if kind == "int":
-            out[k] = _widest(s[1], WA["caps_hi"] if amend and k == "caps" else s[2])
+            out[k] = _widest(s[1], _caps_hi(k, amend, health))
         elif kind == "enum":
             out[k] = max(s[1], key=len)
         elif kind == "row":
@@ -764,10 +831,11 @@ def max_width_group(key: str) -> list:
             [_max_row(s[7]) for _i in range(s[6])]]
 
 
-def byte_proof(amend) -> dict:
+def byte_proof(amend, health) -> dict:
     """The exact bounds the budgeter guarantees, computed from the layout
     (with `amend`, for an amended record, whose never-trimmed part includes
-    the amendment's keys):
+    the amendment's keys; with `health` as well, for a record of the second
+    amendment, whose caps may be one digit wider):
 
       never_trimmed_max  the largest the never-trimmed part can serialize to;
       group_max          the largest one cycle group can serialize to;
@@ -778,7 +846,7 @@ def byte_proof(amend) -> dict:
                          largest and fewer than this many protected groups
                          (each with its own point and separators) the record
                          is under it."""
-    nt = len(dumps(max_width_record(amend)))
+    nt = len(dumps(max_width_record(amend, health)))
     group = max(len(dumps(max_width_group(k))) for k, _c in W["protect"])
     point = len(dumps(_max_row(SPEC["tb"][3])))
     per = group + point + GROUP_SEPARATORS

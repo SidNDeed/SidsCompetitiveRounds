@@ -285,6 +285,9 @@ PINNED_SHA = {
         "cf51bb58df95b57e062ad4dcbfc90c6d34b57469d58012e85108c308561b295f",
     ("combat_measures", "COMBAT_WIRE_A1"):
         "d303b52f7c482bce35db16627a29380a364bb8acfe0230c358b594ffc007c412",
+    # The second amendment (lane HD: the health fields of a death row).
+    ("combat_measures", "COMBAT_WIRE_A2"):
+        "7ac073549c36697f4f281bd302c5dcb34af84175a23f23db1ad2223d6af97ba1",
 }
 SWITCHES = {"seat_evidence_accept", "seat_evidence_worker", "seat_evidence_purge",
             "identity_clock_evidence_accept", "identity_clock_evidence_worker",

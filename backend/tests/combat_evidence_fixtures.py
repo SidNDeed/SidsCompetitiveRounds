@@ -403,7 +403,7 @@ def max_width_protected(n_groups=4):
     omit counts left room to grow at the same width), with `n_groups`
     widest-possible protected cycle groups per gun: every group named by a
     kept cycle summary."""
-    rec = cm.max_width_record(False)
+    rec = cm.max_width_record(False, False)
     rec["omit"] = {k: 9990000 for k in cm.OMIT_KEYS}
     lo = SPEC["cx_s"][3][0][1]
     for side in ("s", "o"):
@@ -564,7 +564,7 @@ def canonical_set():
     files["sign.json"] = (json.dumps(sign_set(), indent=1, sort_keys=True) + "\n").encode("ascii")
     files["integrator.json"] = (json.dumps(integrator_set(), indent=1, sort_keys=True)
                                 + "\n").encode("ascii")
-    files["byte_proof.json"] = (json.dumps(cm.byte_proof(False), indent=1, sort_keys=True)
+    files["byte_proof.json"] = (json.dumps(cm.byte_proof(False, False), indent=1, sort_keys=True)
                                 + "\n").encode("ascii")
     files["steering.json"] = (json.dumps(steering_set(), indent=1, sort_keys=True)
                               + "\n").encode("ascii")

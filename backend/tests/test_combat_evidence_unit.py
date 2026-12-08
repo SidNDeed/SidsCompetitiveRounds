@@ -85,7 +85,7 @@ def test_m3_the_envelope_takes_exactly_the_bound_and_refuses_one_byte_over():
 def test_m3_a_budgeted_record_near_the_bound_parses_whole():
     owner, _meas = fx.over_cap_pair()
     text = cm.budget_record(owner)
-    proof = cm.byte_proof(False)
+    proof = cm.byte_proof(False, False)
     # removal is whole entries: the budgeter stops at most one removed protected
     # group (with its point) under the bound
     assert cm.RECORD_MAX_BYTES - proof["group_max"] - proof["point_max"] - 2 < len(text)
@@ -158,8 +158,8 @@ def test_signing_is_its_own_canonical_and_needs_the_key():
 # -- the budgeter, the byte proof and the canonical fixture set (M6, A16, A25) ----------
 
 def test_a25_the_byte_proof_is_exact_for_the_widest_never_trimmed_part():
-    proof = cm.byte_proof(False)
-    widest = cm.max_width_record(False)
+    proof = cm.byte_proof(False, False)
+    widest = cm.max_width_record(False, False)
     cm.check_record(widest)
     assert len(cm.dumps(widest)) == proof["never_trimmed_max"] <= cm.RECORD_MAX_BYTES
     assert proof["protected_floor"] >= 1
@@ -184,7 +184,7 @@ def test_a25_a_record_far_over_the_bound_keeps_the_never_trimmed_part_and_the_fl
         if s[0] not in ("list", "groups") or s[2] == 0:
             if k != "omit":
                 assert out[k] == rec[k], k
-    assert _kept_protected(out) >= cm.byte_proof(False)["protected_floor"]
+    assert _kept_protected(out) >= cm.byte_proof(False, False)["protected_floor"]
     removed = sum(out["omit"][k] - rec["omit"][k] for k in cm.OMIT_KEYS)
     kept = len(out["sh_s"]) + len(out["sh_o"])
     assert removed == len(rec["sh_s"]) + len(rec["sh_o"]) - kept
@@ -2841,7 +2841,7 @@ def test_a1_a_record_without_the_bit_is_the_current_layout():
     assert guard.PINNED_SHA[("combat_measures", "COMBAT_WIRE")] == (
         "cf51bb58df95b57e062ad4dcbfc90c6d34b57469d58012e85108c308561b295f")
     with open(os.path.join(fx.FIXTURE_DIR, "byte_proof.json"), encoding="ascii") as f:
-        assert json.load(f) == cm.byte_proof(False)
+        assert json.load(f) == cm.byte_proof(False, False)
     n = 0
     for name in LEGACY_FIXTURES:
         with open(os.path.join(fx.FIXTURE_DIR, name), encoding="ascii") as f:
@@ -2899,8 +2899,8 @@ def test_a1_the_widened_bounds_hold_only_under_the_bit():
     assert e.value.field == "p3top"
     legacy["p3top"][0][mask] = 0
     cm.check_record(legacy)                                     # control
-    proof = cm.byte_proof(True)
-    widest = cm.max_width_record(True)
+    proof = cm.byte_proof(True, False)
+    widest = cm.max_width_record(True, False)
     cm.check_record(widest)
     assert cm.budget_record(widest) == cm.dumps(widest)
     assert proof["never_trimmed_max"] == len(cm.dumps(widest)) and proof["protected_floor"] >= 1
