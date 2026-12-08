@@ -1441,11 +1441,11 @@ class HealthResponse(BaseModel):
     # Read by the train. No default, as above. Absent on any build before it.
     leave_free_build: int
     # qapply_build: release-train verification plumbing, not a design
-    # mechanism (main._QAPPLY_BUILD; 1 = this build's Accept applies a held
-    # FFA report and its Credit route pays XP and gold without ratings). It
-    # names build identity only. A code constant, equal on both roles by
-    # construction. Probed by the release train and read by nothing else
-    # (#306). No default, as above. Absent on any build before it.
+    # mechanism (main._QAPPLY_BUILD; 1 = Accept applies a held FFA report and
+    # Credit pays XP and gold without ratings; 2 = HELD-REPORTS-2: also, the
+    # held-report list and digest feed carry the server's recommendation). It
+    # names build identity only, equal on both roles by construction. Probed
+    # by the release train, read by nothing else (#306). No default, as above.
     qapply_build: int
     # ban_sweep_build: release-train verification plumbing, not a design
     # mechanism (main._BAN_SWEEP_BUILD; 1 = this build refuses an actively

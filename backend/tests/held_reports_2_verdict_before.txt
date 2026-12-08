@@ -1,0 +1,80 @@
+async def _qapply_verdict(db, row, body) -> dict:
+    """The list's and the digest's verdict for one held row: the READ form of the actions' checks (the
+    receipt and the 168 bound as _qapply_held, the bans, the signature, the service accounts, _ffa_report_verify,
+    the record, the game's claim, a lobby a ban ended, Credit's lobby test, the gate and the seat rules), with no row lock or key;
+    advisory: Accept and Credit decide again under their locks. {"can_accept", "accept_blocked_reason", "can_credit"}."""
+    def no(key, credit=False, **kw):
+        return {"can_accept": False, "accept_blocked_reason": _QAPPLY_TEXTS[key].format(**kw),
+                "can_credit": credit}
+    if (await db.execute(text(_QAPPLY_SQL_RECEIPT), {"qid": str(row["id"])})).scalar():  # R10: _qapply_held's checks, its order
+        return no("credited_before")
+    # Item 43: a deleted participant is answered before every refusal that reads the body (_qscrub_action_gate).
+    gone = (await _qscrub_verdict_gone(db, row)) if row["mode"] == "ffa" and row["reason"] in _QAPPLY_SERVABLE_REASONS else None
+    if gone is not None: return no(gone)  # noqa: E701
+    key = _qapply_held_check(row, body)
+    if key is not None: return no(key)  # noqa: E701 (one line: main.py's line keys stay put)
+    report = body["report"]
+    if row["group_id"] is None: return no("no_lobby")  # noqa: E701
+    if (await db.execute(text(_QAPPLY_SQL_LOBBY_BEFORE_168), {"lid": str(row["group_id"]),
+            "bound": _QAPPLY_LOBBY_SETTLED_BEFORE})).scalar(): return no("settled_by_hand")  # noqa: E701
+    lobby = (await db.execute(text(_QAPPLY_SQL_LOBBY_READ),
+                              {"lid": str(row["group_id"])})).mappings().first()
+    if lobby is None: return no("no_lobby")  # noqa: E701
+    # The actions' ban read in its read form (no key, no line), then the game's state as Accept reads it (F1).
+    try:
+        await _ban_gate_any_or_raise(db, report.reported_by_steam_id, [p.steam_id for p in report.players], None, log=False)
+    except HTTPException:
+        return no("banned")
+    expected = max(int(lobby["games_played"] or 0), int(lobby["highest"] or 0)) + 1
+    room = (report.photon_room_id or "")[:64]
+    tail = _ffa_room_game_no(room)
+    named = _ffa_named_game_number(room)
+    if (await db.execute(text(_QAPPLY_SQL_RECORDED), {
+            "room": room, "lid": str(row["group_id"]),
+            "g": named if named is not None else 0})).scalar():
+        return no("recorded")
+    claim = await _qapply_claim_of(db, row["group_id"], _qapply_game_of(report, expected))
+    if claim is not None:
+        return no("game_credited" if claim == "credit" else "recorded")
+    if _ffa_lobby_ended_by_ban(lobby):
+        return no("ban_ended")
+    if lobby["readmit_v1"]:
+        return no("readmit")
+    if lobby["status"] == "active":
+        return no("lobby_open")
+    if f"lobby_{lobby['status']}" not in _QAPPLY_SERVABLE_REASONS:
+        return no("lobby_state")
+    # Credit's verifications, read form: the signature, the service accounts, _ffa_report_verify.
+    canonical = _verify_ffa_hmac(report)
+    if not canonical: return no("unsigned")  # noqa: E701
+    steams = [p.steam_id for p in report.players]
+    try:
+        await _assert_no_service_subject(db, affected_steam_ids=steams)
+    except HTTPException as ex:
+        return no("service" if ex.status_code == 403 else "retry")
+    prows = (await db.execute(text(_QAPPLY_SQL_LIVE_PLAYERS), {"sids": steams})).all()
+    word = _ffa_report_verify(report, canonical_form=canonical, lobby=lobby,
+                              id_by_steam={r.steam_id: r.id for r in prows})
+    if word is not None:
+        return no(_QAPPLY_CHECK_TEXT[word])
+    gate = await _qapply_gate(db, lobby=lobby, lobby_uuid=row["group_id"], game=expected,
+                              player_ids=row["player_ids"], received_at=row["created_at"],
+                              locked=False)
+    if not gate["clock_ok"]:
+        return no("clock")
+    # Credit pays only a named game (_qapply_credit), a credited sibling named in place of the reason; F2b: the seat rules.
+    credited = (await db.execute(text(_QAPPLY_SQL_CLAIMS_CREDITED), {"lid": str(row["group_id"])})).scalars().all()
+    seat = await _qapply_reporter_refused(db, lobby, row["group_id"], expected if named is None else named, report)
+
+    def blocked(reason: str) -> dict:
+        can_credit = named is not None and _qapply_same_lobby(report, row) and not seat  # R10, F2b: Credit's tests
+        if not can_credit:
+            reason = _QAPPLY_TEXTS["no_number" if named is None else "reporter" if _qapply_same_lobby(report, row) else "incomplete"]
+        elif credited:
+            reason = _QAPPLY_TEXTS["sibling_credited"].format(g=int(credited[-1]))
+        return {"can_accept": False, "accept_blocked_reason": reason, "can_credit": can_credit}
+    if not gate["ok"]:
+        return blocked(_qapply_gate_text(gate))
+    if _ffa_game_number_refusal(tail, expected):
+        return blocked(_qapply_number_text(tail, expected))
+    return no("reporter") if seat else {"can_accept": True, "accept_blocked_reason": "", "can_credit": False}

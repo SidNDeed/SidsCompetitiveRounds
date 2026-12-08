@@ -277,7 +277,7 @@
           ],
           "main",
           "admin_list_quarantine",
-          "57d4861dd0b23a3897a56bb44091856eb173da63"
+          "4322d53676d8dc7180978b46c5a524f8f64bd83a"
         ],
         [
           "/api/v1/admin/quarantine/triage",
@@ -628,7 +628,7 @@
           ],
           "main",
           "internal_quarantine_digest",
-          "290a25511385271f8f592a074321ef0866352f53"
+          "bde5fc07063d7e861bd55570a5934f3b7acf8839"
         ],
         [
           "/api/v1/internal/recent-flags",
@@ -1948,7 +1948,7 @@
           ],
           "main",
           "health_check",
-          "ba2941e874661469526a0a75f8efc0a60f5a6f13"
+          "c97d5457cebaca1049d4f6340b7e27d9b34a4f33"
         ],
         [
           "/api/v1/i18n/approved",
