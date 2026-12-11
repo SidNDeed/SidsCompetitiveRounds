@@ -146,8 +146,9 @@ def test_the_binder_sort_suite_ran_every_case_and_none_failed(harness_run):
         "the suite declared run=%d but printed %d case lines" % (run, printed))
     # A floor near the real count, not far below it: the suite ran 41 cases on
     # the commit that added it, and a floor 25 below that is a gate that cannot
-    # fail (#342). Raise it when cases are added.
-    assert run >= 38, "the BinderSortRules suite shrank to %d cases" % run
+    # fail (#342). 50 once bug 459 added the true-odds Rarity cases (nine, one
+    # of them a negative control). Raise it when cases are added.
+    assert run >= 48, "the BinderSortRules suite shrank to %d cases" % run
 
 
 def test_the_quick_shard_suite_ran_every_case_and_none_failed(harness_run):

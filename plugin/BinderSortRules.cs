@@ -205,6 +205,29 @@ namespace CompetitiveRounds
             return s.MintBoardRank > 0 ? s.MintBoardRank : int.MaxValue;
         }
 
+        /// <summary>The pack odds, in percent, as the server rolls them:
+        /// backend/api/player_cards.py PC_ECONOMY tier_pct (indexed here by
+        /// RarityOrder, legendary first), foil_pct and signed_pct. The band,
+        /// the foil roll and the signed roll are independent, so a print's
+        /// chance is their product. test_binder_rarity_odds_client.py holds
+        /// these equal to the server's numbers.</summary>
+        internal static readonly double[] TierPct = { 0.5, 3.5, 11.0, 25.0, 60.0 };
+        internal const double FoilPct = 0.5;
+        internal const double SignedPct = 0.05;
+
+        /// <summary>The chance, in percent, that one pack slot yields a print
+        /// of this band with these two flags. With today's odds every foil
+        /// or signed print is rarer than a plain Legendary, and within the
+        /// same flags a higher band is rarer. A RarityOrder outside the table
+        /// reads as Common, as PlayerCardsUI.RarityOrder maps any unknown
+        /// band.</summary>
+        internal static double PrintChance(Subject s)
+        {
+            int i = s.RarityOrder >= 0 && s.RarityOrder < TierPct.Length ? s.RarityOrder : TierPct.Length - 1;
+            double f = FoilPct / 100.0, g = SignedPct / 100.0;
+            return TierPct[i] * (s.Foil ? f : 1.0 - f) * (s.Signed ? g : 1.0 - g);
+        }
+
         /// <summary>The binder order: the chosen key first, then the shared
         /// tail (name, card, rarity, foil, signed, mint date, print id) under
         /// every mode, which is what makes the order total.</summary>
@@ -214,6 +237,10 @@ namespace CompetitiveRounds
             switch (mode)
             {
                 case Mode.Rarity:
+                    // Bug 459: the chance of pulling this kind of print,
+                    // rarest first, so a foil or signed card is placed by
+                    // what it really costs to find, not under its band.
+                    c = PrintChance(a).CompareTo(PrintChance(b)); if (c != 0) return c;
                     c = a.RarityOrder.CompareTo(b.RarityOrder); if (c != 0) return c;
                     c = (b.Foil ? 1 : 0).CompareTo(a.Foil ? 1 : 0); if (c != 0) return c;
                     c = (b.Signed ? 1 : 0).CompareTo(a.Signed ? 1 : 0); if (c != 0) return c;
@@ -303,6 +330,34 @@ namespace CompetitiveRounds
         }
 
         private static int Sign(int n) { return n < 0 ? -1 : (n > 0 ? 1 : 0); }
+
+        /// <summary>A print with a band and two flags; everything else the
+        /// order reads comes from P.</summary>
+        private static Subject K(string name, int rarityOrder, bool foil, bool signed)
+        {
+            var s = P("print-" + name, name, 1, false, true, 1000f);
+            s.RarityOrder = rarityOrder;
+            s.Foil = foil;
+            s.Signed = signed;
+            return s;
+        }
+
+        /// <summary>True when Rarity puts the first print before the second
+        /// in both argument orders.</summary>
+        private static bool RarerFirst(Subject rarer, Subject commoner)
+        {
+            return Compare(rarer, commoner, Mode.Rarity) < 0 && Compare(commoner, rarer, Mode.Rarity) > 0;
+        }
+
+        /// <summary>The Rarity key as it was before bug 459, kept only as the
+        /// negative control of the 459 cases. Never called by anything that
+        /// paints.</summary>
+        private static int BandFirstBefore459(Subject a, Subject b)
+        {
+            int c = a.RarityOrder.CompareTo(b.RarityOrder); if (c != 0) return c;
+            c = (b.Foil ? 1 : 0).CompareTo(a.Foil ? 1 : 0); if (c != 0) return c;
+            return (b.Signed ? 1 : 0).CompareTo(a.Signed ? 1 : 0);
+        }
 
         /// <summary>The cycler as it was before item 20: a hardcoded modulus
         /// over the first five members. Kept as the NEGATIVE CONTROL for the
@@ -546,6 +601,45 @@ namespace CompetitiveRounds
                       Sign(Compare(upper, lower, Mode.RatingPosition))
                       == Sign(string.CompareOrdinal("AAA", "bbb")),
                       "cmp=" + Compare(upper, lower, Mode.RatingPosition));
+            }
+
+            // ── bug 459: Rarity sorts by the true odds, rarest first ───────
+            // Each pair is named so the alphabetical tail would put the
+            // SECOND first: a pass means the odds decided, not the tail.
+            {
+                Check(r, "a foil Epic precedes a plain Legendary",
+                      RarerFirst(K("zzz", 1, true, false), K("aaa", 0, false, false)), "");
+                Check(r, "a signed Common precedes a plain Legendary",
+                      RarerFirst(K("zzz", 4, false, true), K("aaa", 0, false, false)), "");
+                Check(r, "a foil Rare precedes a foil Common",
+                      RarerFirst(K("zzz", 2, true, false), K("aaa", 4, true, false)), "");
+                Check(r, "a plain Legendary still precedes a plain Epic",
+                      RarerFirst(K("zzz", 0, false, false), K("aaa", 1, false, false)), "");
+                Check(r, "a signed Epic precedes a foil Legendary (1.75e-3 vs 2.5e-3 pct)",
+                      RarerFirst(K("zzz", 1, false, true), K("aaa", 0, true, false)), "");
+                Check(r, "a foil and signed Common precedes a signed Legendary",
+                      RarerFirst(K("zzz", 4, true, true), K("aaa", 0, false, true)), "");
+                Check(r, "an unknown band reads as Common",
+                      PrintChance(K("x", 9, false, false)) == PrintChance(K("y", 4, false, false)),
+                      "unknown=" + PrintChance(K("x", 9, false, false)));
+
+                // The twenty kinds of print have twenty different chances, so
+                // the odds alone order every pair of kinds.
+                var seen = new HashSet<double>();
+                for (int band = 0; band < TierPct.Length; band++)
+                    for (int fl = 0; fl < 4; fl++)
+                        seen.Add(PrintChance(K("k", band, (fl & 1) != 0, (fl & 2) != 0)));
+                Check(r, "the twenty kinds of print have distinct chances",
+                      seen.Count == TierPct.Length * 4, "distinct=" + seen.Count);
+
+                // NEGATIVE CONTROL (#391): the order before 459 (band, then
+                // foil, then signed) puts the plain Legendary first, so the
+                // first case measures the change.
+                var foilEpic = K("zzz", 1, true, false);
+                var plainLeg = K("aaa", 0, false, false);
+                Check(r, "control: the band-first order puts the Legendary first",
+                      BandFirstBefore459(plainLeg, foilEpic) < 0 && Compare(foilEpic, plainLeg, Mode.Rarity) < 0,
+                      "old=" + BandFirstBefore459(plainLeg, foilEpic));
             }
 
             return r;

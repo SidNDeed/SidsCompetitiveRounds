@@ -4,7 +4,9 @@ WHAT THIS FILE COVERS AND WHAT IT DOES NOT.
 
 The ordering rule itself is not asserted about here: it is EXECUTED, by
 `plugin/BinderSortRules.SelfTest` under `tools/client-rules-harness`, and gated
-by `test_client_rules_harness.py` (41 cases, two of them negative controls).
+by `test_client_rules_harness.py` (41 cases, two of them negative controls,
+when item 20 landed; bug 459 added nine true-odds Rarity cases and a third
+control).
 Writing a second, paraphrased copy of the rule in Python would be a gate that
 agrees with itself.
 
