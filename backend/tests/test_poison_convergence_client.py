@@ -451,6 +451,10 @@ V3_EXEMPT = {
                               "stages cr_pois4 (VerdictPatchesLive), so in a room where it fights the census "
                               "judges 0 and V3On is false; it never refuses the call and applies no damage "
                               "(test_poison_whole_room_gate_client.py, checks send, order and start)",
+    "PoisonFirstPointPatch": "applies bug 472's verdict at a game's first call-in; unattached, the machine never "
+                             "stages cr_pois4 (VerdictPatchesLive), so in a room where it fights the census "
+                             "judges 0 and V3On is false; a postfix that never refuses the call and applies no "
+                             "damage (test_poison_whole_room_gate_client.py, check first_point)",
     "DamageNumbers": "NoteDirectDrop (v1.41.0 item 21) feeds the local damage-number display only, after "
                      "the committed tick's or the correction funnel's health write; it returns nothing to v3 "
                      "and writes no health, so its DoDamage/Heal attachment does not change what v3 applies",
@@ -906,6 +910,8 @@ HOOKS = {
     "PoisonSync.OnVerdictEventData": (PS, None, "private static void OnVerdictEventData("),
     "PoisonVerdictSendPatch.Prefix": (PS, "internal static class PoisonVerdictSendPatch",
                                       "private static void Prefix(string __1)"),
+    "PoisonFirstPointPatch.After": (PS, "internal static class PoisonFirstPointPatch",
+                                    "private static void After(MapManager __instance)"),
     "PoisonSync.Tick": (PS, None, "internal static void Tick()"),
     "PoisonSync.V3Upkeep": (PS, None, "private static void V3Upkeep("),
     "PoisonSync.FillPendingAll": (PS, None, "private static void FillPendingAll("),
@@ -1060,8 +1066,10 @@ HOOK_MUTANTS = {
                                      "            prevArm = _currentArmClaim;\n            ArmEffect(null, null, null, hit);\n"),
     "PoisonSync.OnVerdictEventData": (PS, "            try { OnVerdictEvent(e.Sender, e.CustomData); } catch { }",
                                       "            OnVerdictEvent(e.Sender, e.CustomData);"),
-    "PoisonVerdictSendPatch.Prefix": (PS, 'HookGuard.Run(() => { if (__1 == "RPCA_NextRound") PoisonSync.SendVerdictBeforeBoundary(); });',
-                                      'if (__1 == "RPCA_NextRound") PoisonSync.SendVerdictBeforeBoundary();'),
+    "PoisonVerdictSendPatch.Prefix": (PS, 'HookGuard.Run(() => { if (__1 == "RPCA_NextRound" || PoisonSync.IsFirstPointCallIn(__1)) PoisonSync.SendVerdictBeforeBoundary(); });',
+                                      'if (__1 == "RPCA_NextRound" || PoisonSync.IsFirstPointCallIn(__1)) PoisonSync.SendVerdictBeforeBoundary();'),
+    "PoisonFirstPointPatch.After": (PS, "HookGuard.Run(() => PoisonSync.NoteFirstCallIn(__instance));",
+                                    "PoisonSync.NoteFirstCallIn(__instance);"),
     "PoisonSync.OnEvent": (PS, "            if (e.Code != EventCode) return;\n            try",
                            "            if (e.Code != EventCode) return;\n            V3Upkeep();\n            try"),
     "PoisonSync.Tick": (PS, "        internal static void Tick()\n        {\n            try",

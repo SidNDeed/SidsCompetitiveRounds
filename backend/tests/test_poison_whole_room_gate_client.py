@@ -152,8 +152,8 @@ def check_send(s, f, m, p):
             or "typeof(PhotonView), typeof(string), typeof(RpcTarget), typeof(Photon.Realtime.Player)," not in cls \
             or "typeof(bool), typeof(object[]) });" not in cls:
         probs.append("the verdict is not sent from PUN's one RPC send funnel")
-    if 'if (__1 == "RPCA_NextRound") PoisonSync.SendVerdictBeforeBoundary();' not in cls:
-        probs.append("the verdict is not sent for the point boundary alone")
+    if 'if (__1 == "RPCA_NextRound" || PoisonSync.IsFirstPointCallIn(__1)) PoisonSync.SendVerdictBeforeBoundary();' not in cls:
+        probs.append("the verdict is not sent for the point boundary and the first point's call-in alone")
     if "if (exception == null) PoisonSync.VerdictSendLive = true;" not in cls:
         probs.append("VerdictSendLive is not set only on attach")
     if "return false" in cls:
@@ -342,8 +342,54 @@ def check_start(s, f, m, p):
     if stg is None or "if (!PatchesLive || !VerdictPatchesLive)" not in stg:
         probs.append("a machine without every verdict patch advertises the capability")
     vl = _body(code, r"static bool VerdictPatchesLive\b")
-    if vl is None or "return StartLive && PointBoundaryLive && RpcStampLive && VerdictSendLive;" not in vl:
+    if vl is None or "return StartLive && PointBoundaryLive && RpcStampLive && VerdictSendLive && FirstPointLive;" not in vl:
         probs.append("VerdictPatchesLive does not name every patch the verdict rides on")
+    return probs
+
+
+def check_first_point(s, f, m, p):
+    # The first point has no RPCA_NextRound before it: its carrier is the
+    # master's first call-in after the game start, applied by the same rule.
+    code = _code(s)
+    probs = []
+    send = _send_class(s)
+    if send is None or "PoisonSync.IsFirstPointCallIn(__1)" not in send:
+        probs.append("the first point's call-in does not carry a verdict")
+    fc = _body(s, r"static bool IsFirstPointCallIn\s*\(")
+    if fc is None or 'return _firstPointPending && method == "RPCA_CallInNewMapAndMovePlayers";' not in fc:
+        probs.append("a call-in other than the first after a game start carries a verdict")
+    nf = _body(code, r"static void NoteFirstCallIn\s*\(")
+    if nf is None:
+        return probs + ["no NoteFirstCallIn"]
+    g = nf.find("if (!_firstPointPending) return;")
+    t = nf.find("if (view == null || !PoisonRpcStampPatch.TrySenderFor(view.ViewID, out sender)) return;")
+    c = nf.find("_firstPointPending = false;")
+    a = nf.find("ApplyAtBoundary(sender);")
+    if g < 0 or t < g or c < t or a < c:
+        probs.append("the first call-in is not applied by its PUN sender, once (a local call must leave it pending)")
+    ab = _body(code, r"static void ApplyAtBoundary\s*\(")
+    if ab is None or "_firstPointPending = false;" not in ab:
+        probs.append("a boundary does not end the first-point window (a later stamped call-in would apply 0 on one machine)")
+    rs = _body(code, r"static void ResetAtGameStart\s*\(")
+    if rs is None or "_firstPointPending = true;" not in rs:
+        probs.append("a game start does not wait for its first call-in")
+    rv = _body(code, r"static void ResetVerdict\s*\(")
+    if rv is None or "_firstPointPending = false;" not in rv:
+        probs.append("a room edge keeps a pending first point")
+    if '[HarmonyPatch(typeof(MapManager), "RPCA_CallInNewMapAndMovePlayers")]\n    internal static class PoisonFirstPointPatch' not in s:
+        probs.append("PoisonFirstPointPatch is not on MapManager.RPCA_CallInNewMapAndMovePlayers")
+    cls = _body(code, r"class\s+PoisonFirstPointPatch\b")
+    if cls is None:
+        return probs + ["no PoisonFirstPointPatch"]
+    if "[HarmonyPostfix]" not in cls or "[HarmonyPrefix]" in cls or "return false" in cls:
+        probs.append("the first-point hook is not a postfix (FfaLate_CallInHold_Patch's prefix can skip a prefix)")
+    if "HookGuard.Run(() => PoisonSync.NoteFirstCallIn(__instance));" not in cls:
+        probs.append("the first-point hook does not apply the verdict")
+    if "if (exception == null) PoisonSync.FirstPointLive = true;" not in cls:
+        probs.append("FirstPointLive is not set only on attach")
+    vl = _body(code, r"static bool VerdictPatchesLive\b")
+    if vl is None or "&& FirstPointLive;" not in vl:
+        probs.append("a machine without the first-point hook advertises the capability")
     return probs
 
 
@@ -421,6 +467,7 @@ CHECKS = {
     "apply": check_apply, "boundary": check_boundary, "event": check_event,
     "entrant": check_entrant, "publish": check_publish, "start": check_start,
     "reset": check_reset, "v3": check_v3, "readers": check_readers, "ghost_cap": check_ghost_cap,
+    "first_point": check_first_point,
 }
 
 FILES = {"s": SYNC, "f": PLUGIN / "VanillaFixes.cs", "m": PLUGIN / "Plugin.cs", "p": PLUGIN / "PeerBuildCore.cs"}
@@ -436,7 +483,7 @@ MUTANTS = [
     ("census", "s", "                    if (!ok) all = false;\n", ""),
     ("cap_key", "s", '"cr_pois4";   // bug 472 r3', '"cr_pois2";   // bug 472 r3'),
     ("cap_key", "p", '"cr_pois3", "cr_pois4"', '"cr_pois2", "cr_pois3"'),
-    ("send", "s", 'HookGuard.Run(() => { if (__1 == "RPCA_NextRound") PoisonSync.SendVerdictBeforeBoundary(); });',
+    ("send", "s", 'HookGuard.Run(() => { if (__1 == "RPCA_NextRound" || PoisonSync.IsFirstPointCallIn(__1)) PoisonSync.SendVerdictBeforeBoundary(); });',
      "HookGuard.Run(() => { PoisonSync.SendVerdictBeforeBoundary(); });"),
     ("send", "s", "            if (exception == null) PoisonSync.VerdictSendLive = true;\n", "            PoisonSync.VerdictSendLive = true;\n"),
     ("order", "s", "        [HarmonyPrefix]\n        private static void Prefix(string __1)",
@@ -449,8 +496,8 @@ MUTANTS = [
     ("apply", "s", "bool had = _nextValue >= 0 && boundarySender >= 0 && _nextFrom == boundarySender;",
      "bool had = _nextValue >= 0;"),
     ("apply", "s", "                int v = had ? _nextValue : 0;\n", "                int v = had ? _nextValue : _inForce;\n"),
-    ("apply", "s", "                _nextValue = -1;\n                _nextFrom = -1;\n                if (had)",
-     "                if (had)"),
+    ("apply", "s", "                _nextValue = -1;\n                _nextFrom = -1;\n                _firstPointPending = false;",
+     "                _firstPointPending = false;"),
     ("boundary", "s", "            ApplyAtBoundary(boundarySender);\n", ""),
     ("boundary", "s", "sender = _cur.Has && _cur.View == viewId ? _cur.Sender : -1;", "sender = _cur.Sender;"),
     ("event", "s", "                if (v != 0 && v != 1) return;\n", ""),
@@ -462,8 +509,26 @@ MUTANTS = [
     ("publish", "s", "{ WriteInForce(_inForce); return; }", "{ return; }"),
     ("start", "s", '                SetInForce(0, "game-start");\n', ""),
     ("start", "s", "if (!PatchesLive || !VerdictPatchesLive)", "if (!PatchesLive)"),
-    ("start", "s", "return StartLive && PointBoundaryLive && RpcStampLive && VerdictSendLive;",
-     "return StartLive && RpcStampLive && VerdictSendLive;"),
+    ("start", "s", "return StartLive && PointBoundaryLive && RpcStampLive && VerdictSendLive && FirstPointLive;",
+     "return StartLive && RpcStampLive && VerdictSendLive && FirstPointLive;"),
+    ("first_point", "s", 'if (__1 == "RPCA_NextRound" || PoisonSync.IsFirstPointCallIn(__1))', 'if (__1 == "RPCA_NextRound")'),
+    ("first_point", "s", 'return _firstPointPending && method == "RPCA_CallInNewMapAndMovePlayers";',
+     'return method == "RPCA_CallInNewMapAndMovePlayers";'),
+    ("first_point", "s", "                if (view == null || !PoisonRpcStampPatch.TrySenderFor(view.ViewID, out sender)) return;\n"
+                         "                _firstPointPending = false;\n",
+     "                _firstPointPending = false;\n"
+     "                if (view == null || !PoisonRpcStampPatch.TrySenderFor(view.ViewID, out sender)) return;\n"),
+    ("first_point", "s", "                ApplyAtBoundary(sender);\n", "                ApplyAtBoundary(-1);\n"),
+    ("first_point", "s", "                _awaitingEntry = false;\n                _firstPointPending = true;\n",
+     "                _awaitingEntry = false;\n"),
+    ("first_point", "s", "            _awaitingEntry = false;\n            _firstPointPending = false;\n",
+     "            _awaitingEntry = false;\n"),
+    ("first_point", "s", "        [HarmonyPostfix]\n        private static void After(MapManager __instance)",
+     "        [HarmonyPrefix]\n        private static void After(MapManager __instance)"),
+    ("first_point", "s", "            if (exception == null) PoisonSync.FirstPointLive = true;\n",
+     "            PoisonSync.FirstPointLive = true;\n"),
+    ("first_point", "s", "&& VerdictSendLive && FirstPointLive; }", "&& VerdictSendLive; }"),
+    ("first_point", "s", "                _firstPointPending = false;   // every boundary ends the first-point window\n", ""),
     ("reset", "s", "                ResetVerdict();   // bug 472: the next room's verdict is read afresh\n", ""),
     ("reset", "s", "            _inForce = 0;\n            _nextValue = -1;\n", "            _nextValue = -1;\n"),
     ("reset", "m", "            try { PoisonSync.ResetVerdict(); } catch { }   // bug 472: every room edge; the room's verdict is adopted on the next read\n", ""),

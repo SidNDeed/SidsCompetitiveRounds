@@ -553,7 +553,11 @@ namespace CompetitiveRounds
         // sender since the previous boundary, and with none it applies 0. So
         // an older or incapable sender, a lost send or a changed sender all
         // close to vanilla, and no machine changes mode between boundaries.
-        // The game start sets 0 on every machine: the first point is vanilla.
+        // The game start sets 0 on every machine. The first point has no
+        // RPCA_NextRound before it, so its boundary is the master's first
+        // RPCA_CallInNewMapAndMovePlayers after the start, by the same rule
+        // (IsFirstPointCallIn, PoisonFirstPointPatch); without it the first
+        // point of every game would be vanilla.
         //
         // ENTRANTS. The boundary's sender writes the value it applied to the
         // room property InForceProp right after the call (and 0 at a game
@@ -570,15 +574,17 @@ namespace CompetitiveRounds
         private static int _nextValue = -1;             // -1: none received since the last boundary
         private static int _nextFrom = -1;              // the actor that sent it
         private static bool _awaitingEntry;             // joined: adopt InForceProp until a boundary carries a verdict
+        private static bool _firstPointPending;         // a game started here: its first call-in carries the verdict
         private static string _verdictRoom = "";
         private static string _verdictLast = "";
 
         /// <summary>Set by the cleanups of the patches the verdict rides on,
         /// only when each attached (#83).</summary>
         internal static bool VerdictSendLive;
+        internal static bool FirstPointLive;
         internal static bool VerdictPatchesLive
         {
-            get { return StartLive && PointBoundaryLive && RpcStampLive && VerdictSendLive; }
+            get { return StartLive && PointBoundaryLive && RpcStampLive && VerdictSendLive && FirstPointLive; }
         }
 
         private static string VerdictPatchesMissing()
@@ -588,6 +594,7 @@ namespace CompetitiveRounds
             if (!PointBoundaryLive) m.Add("PoisonPointBoundary");
             if (!RpcStampLive) m.Add("PoisonRpcStamp");
             if (!VerdictSendLive) m.Add("PoisonVerdictSend");
+            if (!FirstPointLive) m.Add("PoisonFirstPoint");
             return m.Count == 0 ? "none" : string.Join(",", m.ToArray());
         }
 
@@ -755,6 +762,7 @@ namespace CompetitiveRounds
                 int v = had ? _nextValue : 0;
                 _nextValue = -1;
                 _nextFrom = -1;
+                _firstPointPending = false;   // every boundary ends the first-point window
                 if (had) _awaitingEntry = false;
                 else if (_awaitingEntry)
                 {
@@ -768,6 +776,44 @@ namespace CompetitiveRounds
             catch (Exception ex) { VanillaFixSupport.LogError("PoisonVerdict", ex); }
         }
 
+        /// <summary>The first point of a game has no RPCA_NextRound before it:
+        /// each machine runs DoStartGame from its own PlayerJoined. Its carrier
+        /// is the master's RPCA_CallInNewMapAndMovePlayers, sent to All at the
+        /// end of DoStartGame (MapManager.CallInNewMapAndMovePlayers sends only
+        /// from the master). A machine moves its players only after executing
+        /// it (WaitForMapToBeLoaded, then MovePlayers), so it precedes that
+        /// machine's first combat. WHILE THE START PICK PHASE RUNS (vanilla's
+        /// pickPhase, true by default and never cleared by the mod; FFA's
+        /// opening draw), the master sends it only after the start picks,
+        /// which every fighter makes inside its own DoStartGame, after its
+        /// ResetAtGameStart. Without a pick phase nothing orders a fighter's
+        /// reset before the call-in: a machine whose reset comes after it
+        /// runs the first point on 0, and agrees again from the first
+        /// boundary, which ends the window (ApplyAtBoundary). Only the first
+        /// call-in after a game start carries a verdict; later points keep
+        /// RPCA_NextRound.</summary>
+        internal static bool IsFirstPointCallIn(string method)
+        {
+            return _firstPointPending && method == "RPCA_CallInNewMapAndMovePlayers";
+        }
+
+        /// <summary>PoisonFirstPointPatch: this machine executed a call-in. A
+        /// call with no PUN sender (FfaLateEntry's local re-run for an entrant)
+        /// carries nothing and leaves the first point pending.</summary>
+        internal static void NoteFirstCallIn(MapManager mm)
+        {
+            try
+            {
+                if (!_firstPointPending) return;
+                var view = mm != null ? mm.GetComponent<PhotonView>() : null;
+                int sender;
+                if (view == null || !PoisonRpcStampPatch.TrySenderFor(view.ViewID, out sender)) return;
+                _firstPointPending = false;
+                ApplyAtBoundary(sender);
+            }
+            catch (Exception ex) { VanillaFixSupport.LogError("PoisonFirstPoint", ex); }
+        }
+
         /// <summary>Every machine at game start: 0, and the entrant property.</summary>
         internal static void ResetAtGameStart()
         {
@@ -778,6 +824,7 @@ namespace CompetitiveRounds
                 _nextValue = -1;
                 _nextFrom = -1;
                 _awaitingEntry = false;
+                _firstPointPending = true;
                 SetInForce(0, "game-start");
                 if (!LocalCapable()) return;
                 if (PhotonNetwork.IsMasterClient || ReadInForce(RoomInForceRaw()) == 1) WriteInForce(0);
@@ -830,6 +877,7 @@ namespace CompetitiveRounds
             _nextValue = -1;
             _nextFrom = -1;
             _awaitingEntry = false;
+            _firstPointPending = false;
             _verdictRoom = "";
             _verdictLast = "";
         }
@@ -3783,7 +3831,7 @@ namespace CompetitiveRounds
         [HarmonyPrefix]
         private static void Prefix(string __1)
         {
-            HookGuard.Run(() => { if (__1 == "RPCA_NextRound") PoisonSync.SendVerdictBeforeBoundary(); });
+            HookGuard.Run(() => { if (__1 == "RPCA_NextRound" || PoisonSync.IsFirstPointCallIn(__1)) PoisonSync.SendVerdictBeforeBoundary(); });
         }
 
         [HarmonyCleanup]
@@ -3792,6 +3840,28 @@ namespace CompetitiveRounds
             if (original != null) return exception;
             if (exception == null) PoisonSync.VerdictSendLive = true;
             return VanillaFixSupport.Cleanup("PoisonVerdictSend", exception);
+        }
+    }
+
+    /// <summary>Bug 472: the first point's carrier (PoisonSync.IsFirstPointCallIn).
+    /// A postfix, so FfaLate_CallInHold_Patch's refusing prefix cannot skip
+    /// it; the RPC's own body moves no player before it returns into this
+    /// postfix (the move is a coroutine that holds them unsimulated).</summary>
+    [HarmonyPatch(typeof(MapManager), "RPCA_CallInNewMapAndMovePlayers")]
+    internal static class PoisonFirstPointPatch
+    {
+        [HarmonyPostfix]
+        private static void After(MapManager __instance)
+        {
+            HookGuard.Run(() => PoisonSync.NoteFirstCallIn(__instance));
+        }
+
+        [HarmonyCleanup]
+        private static Exception Cleanup(MethodBase original, Exception exception)
+        {
+            if (original != null) return exception;
+            if (exception == null) PoisonSync.FirstPointLive = true;
+            return VanillaFixSupport.Cleanup("PoisonFirstPoint", exception);
         }
     }
 
