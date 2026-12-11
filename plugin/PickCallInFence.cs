@@ -25,37 +25,61 @@ namespace CompetitiveRounds
     /// dying), and the master ran an empty pick loop for the losing team. Its
     /// call-in reached this seat before this seat had even started its own
     /// pick: the log has "PICK PHASE", then "CALL IN NEW MAP", then the deal.
-    /// The pick then ran during combat, and this seat's RoundTransition ended
-    /// late, so it revived players and reopened battle mid-point.
     ///
-    /// THE CONTAINMENT. Once the master's call-in for the current transition
-    /// has arrived, that transition's pick phase is over on this seat:
+    /// THE CONTAINMENT. The first call-in after a transition starts closes that
+    /// transition's pick phase on this seat. The fence is read where each state
+    /// of a pick can still act:
     /// <list type="bullet">
-    /// <item>a DoPick that has not started yet is skipped (the TeamHold skip
-    /// pattern: an empty enumerator plus vanilla DoPick's own UI tail);</item>
-    /// <item>a pick that is running is ended locally: this seat's own deal is
-    /// stopped, the cards it spawned are removed through the owner's
-    /// <c>PhotonNetwork.Destroy</c>, and IsPicking drops so the waiting DoPick
-    /// returns. No RPC is sent: no RPCA_DonePicking (the master is not waiting
-    /// for one) and no card is awarded. A card the player had already picked
-    /// before the call-in was applied on every seat by vanilla and stays.</item>
+    /// <item>StartPick (where a pick really begins, whenever the DoPick that
+    /// calls it is first stepped, including a DoPick another patch held back):
+    /// a fenced pick does not start; IsPicking stays false, so vanilla DoPick
+    /// returns at once and runs its own UI tail.</item>
+    /// <item>ReplaceCards, this seat's deal (it runs only on the picker's own
+    /// seat): every deal created in a fenced transition is wrapped and stops
+    /// at its next step. That covers a deal under way, a deal held by the
+    /// #309 stale-list wait, the next deal that this seat's IDoEndPick starts
+    /// after a selection, and the final deal that would send
+    /// RPCA_DonePicking.</item>
+    /// <item>A pick under way at the call-in: the pick sequence is tracked
+    /// from StartPick to RPCA_DonePicking, so a picker who has just selected
+    /// (vanilla sets pickrID to -1 at once while IDoEndPick runs on) still
+    /// counts. It is ended locally. Before a selection, the cards this seat
+    /// spawned are removed through the owner's PhotonNetwork.Destroy and
+    /// only those entries leave the list. After a selection, IDoEndPick
+    /// cleans the cards up as vanilla does. Coroutines are never stopped
+    /// wholesale, so another picker's IDoEndPick cleanup still runs.</item>
     /// </list>
-    /// The seat's own RoundTransition then finishes right after the master's,
-    /// instead of whenever the orphaned pick would have ended.
+    /// No RPC is sent: no RPCA_DonePicking (the master is not waiting for one)
+    /// and no card is given. A card picked before the call-in was applied on
+    /// every seat by vanilla and stays. The 1v2 extra-pick grant
+    /// (OvtExtraPickPatch.ActivePickerId) is cleared with the sequence, so its
+    /// picker-restore repair cannot deal again in combat.
+    ///
+    /// WHICH CALL-IN COUNTS. Only the first one after this seat started a
+    /// transition (an accepted RPCA_NextRound, or DoStartGame). A later or
+    /// duplicate call-in is ignored, and so is one with no transition started
+    /// here (for example right after a mid-game rejoin). The master sends a
+    /// transition's call-in before the next transition's RPCA_NextRound, in
+    /// order, so a call-in is not taken for the wrong transition while the
+    /// master stays the same. The state is reset at every room exit.
     ///
     /// SCOPE. Every online room (Sid's ruling of 2026-12-11: a fix for a
     /// game-breaking failure may act in mixed rooms). Not offline (the seat is
     /// its own master), not on a spectator seat (it never picks), not in FFA
     /// (FfaMode replaces DoStartGame and the round flow and calls in maps
-    /// itself). The epoch is advanced only when vanilla will act on
-    /// RPCA_NextRound (isTransitioning false), and at every DoStartGame (the
-    /// opening pick, rematches included).</summary>
+    /// itself).</summary>
     internal static class PickCallInFence
     {
         internal const string Tag = "[PICK-FENCE]";
 
         private static int _epoch;
         private static int _callInEpoch = -1;
+        private static bool _awaitingCallIn;
+
+        // The pick sequence under way on this seat: StartPick to RPCA_DonePicking.
+        private static bool _seqActive;
+        private static int _seqPicker = -1;
+        private static bool _seqMine;
 
         internal static bool Eligible()
         {
@@ -69,31 +93,74 @@ namespace CompetitiveRounds
             catch { return false; }
         }
 
-        internal static void NewTransition(string why)
+        internal static int Epoch { get { return _epoch; } }
+
+        internal static void NewTransition()
         {
             _epoch++;
+            _awaitingCallIn = true;
         }
 
-        internal static bool CallInSeenThisTransition()
+        internal static void ResetForRoomChange()
         {
-            return _callInEpoch == _epoch;
+            _epoch++;
+            _awaitingCallIn = false;
+            _callInEpoch = -1;
+            _seqActive = false;
+            _seqPicker = -1;
+            _seqMine = false;
+        }
+
+        internal static bool Fenced()
+        {
+            return Eligible() && _callInEpoch == _epoch;
+        }
+
+        /// <summary>True when a deal created in transition <paramref name="createdEpoch"/>
+        /// must not take another step.</summary>
+        internal static bool BlocksDeal(int createdEpoch)
+        {
+            try { return createdEpoch == _callInEpoch && createdEpoch == _epoch && Eligible(); }
+            catch { return false; }
+        }
+
+        internal static void OnStartPick(CardChoice cc, int pickerID)
+        {
+            _seqActive = true;
+            _seqPicker = pickerID;
+            _seqMine = IsLocalPlayer(pickerID);
+        }
+
+        internal static void OnDonePicking()
+        {
+            _seqActive = false;
+            _seqPicker = -1;
+            _seqMine = false;
         }
 
         internal static void OnCallIn(int mapID)
         {
             if (!Eligible()) return;
+            if (!_awaitingCallIn) return;   // late, duplicate, or no transition started here
+            _awaitingCallIn = false;
             _callInEpoch = _epoch;
             var cc = CardChoice.instance;
-            if (cc == null || !cc.IsPicking) return;
+            if (cc == null) return;
+            if (!cc.IsPicking && !_seqActive) return;   // the healthy case
             EndRunningPick(cc, mapID);
         }
 
-        private static bool LocalIsPicker(CardChoice cc)
+        internal static void ClearExtraPickGrant()
+        {
+            try { OvtExtraPickPatch.ActivePickerId = -1; } catch { }
+        }
+
+        private static bool IsLocalPlayer(int playerID)
         {
             try
             {
-                if (cc.pickrID < 0 || PlayerManager.instance == null) return false;
-                var p = PlayerManager.instance.GetPlayerWithID(cc.pickrID);
+                if (playerID < 0 || PlayerManager.instance == null) return false;
+                var p = PlayerManager.instance.GetPlayerWithID(playerID);
                 return p != null && p.data != null && p.data.view != null && p.data.view.IsMine;
             }
             catch { return false; }
@@ -101,54 +168,57 @@ namespace CompetitiveRounds
 
         private static void EndRunningPick(CardChoice cc, int mapID)
         {
-            int picker = cc.pickrID;
-            bool mine = LocalIsPicker(cc);
+            int picker = _seqActive ? _seqPicker : cc.pickrID;
+            bool mine = _seqActive ? _seqMine : IsLocalPlayer(cc.pickrID);
+            // Vanilla DoPlayerSelect sets pickrID = -1 right after this seat's
+            // selection; IDoEndPick then cleans the offer up and starts the next
+            // deal, which BlocksDeal stops.
+            bool selected = mine && cc.pickrID == -1;
             int removed = 0;
-            if (mine)
+            if (mine && !selected)
             {
-                // This seat owns the deal (Pick()/IDoEndPick start ReplaceCards
-                // only on the picker's seat) and every coroutine on CardChoice
-                // here belongs to it: ReplaceCards, the #309 stale-list wait
-                // that wraps it, and IDoEndPick. Stopping them is what keeps a
-                // deal or a late RPCA_DonePicking from landing mid-combat.
-                try { cc.StopAllCoroutines(); } catch { }
                 try
                 {
                     var list = cc.spawnedCards;
                     if (list != null)
                     {
-                        for (int i = 0; i < list.Count; i++)
+                        for (int i = list.Count - 1; i >= 0; i--)
                         {
                             var go = list[i];
-                            if (go == null) continue;   // Unity fake-null: already gone
+                            if (go == null) continue;   // Unity fake-null: not ours to judge
                             var pv = go.GetComponent<PhotonView>();
-                            if (pv == null || !pv.IsMine) continue;
+                            if (pv == null || !pv.IsMine) continue;   // another owner's card: untouched
                             try { PhotonNetwork.Destroy(go); removed++; } catch { }
+                            list.RemoveAt(i);
                         }
-                        list.Clear();
                     }
                 }
                 catch { }
+            }
+            if (mine)
+            {
                 try { cc.isPlaying = false; } catch { }
                 try { cc.picks = 0; } catch { }
             }
-            // Local only, on every seat: the master has moved on, so the waiting
-            // DoPick must return (vanilla's tail hides the picker UI).
+            ClearExtraPickGrant();
             try { cc.pickrID = -1; } catch { }
             try { cc.IsPicking = false; } catch { }
+            OnDonePicking();
             Plugin.Log?.LogWarning(Tag + " the master called in map " + mapID.ToString(CultureInfo.InvariantCulture) +
-                " while pick for player " + picker.ToString(CultureInfo.InvariantCulture) +
-                " was still running (local picker=" + mine + ") - ended it locally, removed " +
+                " while the pick for player " + picker.ToString(CultureInfo.InvariantCulture) +
+                " was under way (local picker=" + mine + ", selected=" + selected + ") - ended it locally, removed " +
                 removed.ToString(CultureInfo.InvariantCulture) + " own card(s), no RPC sent (bug 475)");
         }
 
-        internal static IEnumerator SkippedPick()
+        internal static IEnumerator GuardDeal(IEnumerator inner, int createdEpoch)
         {
-            // Vanilla DoPick's own tail (CardChoice.DoPick): the round-end
-            // sequence has shown the picker visuals before DoPick is entered.
-            try { if (UIHandler.instance != null) UIHandler.instance.StopShowPicker(); } catch { }
-            try { if (CardChoiceVisuals.instance != null) CardChoiceVisuals.instance.Hide(); } catch { }
-            yield break;
+            while (true)
+            {
+                if (BlocksDeal(createdEpoch)) yield break;
+                // Unguarded on purpose: an exception from here is vanilla's own.
+                if (!inner.MoveNext()) yield break;
+                yield return inner.Current;
+            }
         }
     }
 
@@ -160,7 +230,7 @@ namespace CompetitiveRounds
             try
             {
                 if (__instance != null && !__instance.isTransitioning)
-                    PickCallInFence.NewTransition("next-round");
+                    PickCallInFence.NewTransition();
             }
             catch { }
         }
@@ -171,7 +241,7 @@ namespace CompetitiveRounds
     {
         private static void Prefix()
         {
-            try { PickCallInFence.NewTransition("start-game"); } catch { }
+            try { PickCallInFence.NewTransition(); } catch { }
         }
     }
 
@@ -185,24 +255,59 @@ namespace CompetitiveRounds
         }
     }
 
-    /// <summary>High priority so the TeamHold skip (Low, honours
-    /// __runOriginal) and the other DoPick prefixes see the skip.</summary>
-    [HarmonyPatch(typeof(CardChoice), "DoPick")]
-    internal static class PickCallInFence_DoPickPatch
+    /// <summary>Priority.Last so the 1v2 extra-pick grant (OvtExtraPickPatch,
+    /// a StartPick prefix) has been written before a fenced start clears it.
+    /// HarmonyX runs every prefix whatever another returns (#352).</summary>
+    [HarmonyPatch(typeof(CardChoice), "StartPick")]
+    internal static class PickCallInFence_StartPickPatch
     {
         [HarmonyPrefix]
-        [HarmonyPriority(Priority.High)]
-        private static bool Prefix(int picketIDToSet, ref IEnumerator __result)
+        [HarmonyPriority(Priority.Last)]
+        private static bool Prefix(CardChoice __instance, int pickerIDToSet)
         {
             try
             {
-                if (!PickCallInFence.Eligible() || !PickCallInFence.CallInSeenThisTransition()) return true;
-                __result = PickCallInFence.SkippedPick();
+                if (__instance == null) return true;
+                if (!PickCallInFence.Fenced())
+                {
+                    PickCallInFence.OnStartPick(__instance, pickerIDToSet);
+                    return true;
+                }
+                PickCallInFence.ClearExtraPickGrant();
+                __instance.pickrID = -1;
+                __instance.IsPicking = false;   // vanilla DoPick returns at once and hides the picker UI
                 Plugin.Log?.LogWarning(PickCallInFence.Tag + " the master already called in the next map; pick for player " +
-                    picketIDToSet.ToString(CultureInfo.InvariantCulture) + " skipped on this seat (bug 475)");
+                    pickerIDToSet.ToString(CultureInfo.InvariantCulture) + " not started on this seat (bug 475)");
                 return false;
             }
             catch { return true; }
+        }
+    }
+
+    [HarmonyPatch(typeof(CardChoice), "RPCA_DonePicking")]
+    internal static class PickCallInFence_DonePickingPatch
+    {
+        private static void Postfix()
+        {
+            try { PickCallInFence.OnDonePicking(); } catch { }
+        }
+    }
+
+    /// <summary>Priority.Last, so this wrapper is the outermost: a fenced deal
+    /// stops before it steps the #309 stale-list wait or vanilla's body.</summary>
+    [HarmonyPatch(typeof(CardChoice), "ReplaceCards")]
+    internal static class PickCallInFence_DealPatch
+    {
+        [HarmonyPostfix]
+        [HarmonyPriority(Priority.Last)]
+        private static void Postfix(ref IEnumerator __result)
+        {
+            try
+            {
+                if (__result == null || !PickCallInFence.Eligible()) return;
+                __result = PickCallInFence.GuardDeal(__result, PickCallInFence.Epoch);
+            }
+            catch { }
         }
     }
 }

@@ -6532,6 +6532,9 @@ namespace CompetitiveRounds
             try { VanillaFixSupport.ResetDiag(WeaponCooldownReset.DiagKey); } catch { }
             try { VanillaFixSupport.ResetDiag(WeaponCooldownReset.PhoenixDiagKey); } catch { }
             try { WeaponCooldownReset.ResetForRoomChange(); } catch { }
+            // Bug 475: the pick fence's transition and pick-sequence state dies
+            // with the room, so a rejoin starts with no call-in awaited.
+            try { PickCallInFence.ResetForRoomChange(); } catch { }
             // A ghost loop at the MENU is the most audible variant of the
             // sound leak — sweep once on the reliable exit edge (Aug 22).
             try { RoundSoundSweep.Schedule("room-leave"); } catch { }
