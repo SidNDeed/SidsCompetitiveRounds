@@ -8,76 +8,79 @@ using UnityEngine;
 
 namespace CompetitiveRounds
 {
-    /// <summary>Bug 429: one Phoenix death admitted, and one revive completed,
-    /// per life.
+    /// <summary>Bug 429: one Phoenix death per death, and one revive per life.
     ///
-    /// VANILLA (HealthHandler.cs, decompile). RPCA_Die_Phoenix admits a death
-    /// when the body is playing and not dead (:392). Phoenix never sets dead:
-    /// it sets isRespawning, deactivates the body and starts the charge, whose
-    /// end calls Revive (DeathEffect.RespawnPlayer; ours is
-    /// PhoenixRespawnPatch.SafeRespawn). More than one machine can send the
-    /// death RPC for one lethal hit, and the RPC handler does not test
-    /// isRespawning (only DoDamage does, :269), so a second copy is admitted
-    /// too: another life is taken (remainingRespawns-- again) and a second
-    /// charge runs, which revives and blocks a second time. The 429 log shows
-    /// two revive entries with different sinceAttack values.
+    /// VANILLA (HealthHandler.cs, decompile). Damage reaches every machine and
+    /// each machine runs DoDamage on its own copy of the body; every machine
+    /// whose local health crosses zero sends RPCA_Die_Phoenix to All (:286-290).
+    /// The handler admits on isPlaying && !dead only (:392) and Phoenix never
+    /// sets dead, so one death reaches every machine as up to one copy per
+    /// machine, and each copy takes a life (remainingRespawns--) and starts a
+    /// charge that revives and blocks. The 429 log shows two revive entries.
     ///
-    /// THE FIX, two halves, both only under the gate below:
-    /// 1. ADMISSION. A Phoenix death RPC for a body that is still respawning is
-    ///    a copy for the life already taken: it is skipped (vanilla's body
-    ///    does not run, so no life is taken and no charge starts). So is a
-    ///    copy whose PUN send stamp lies within DuplicateWindowMs of the last
-    ///    admitted death of that player: a genuine next death can only be sent
-    ///    after a revive, and a revive comes a full charge (2.53 s) after the
-    ///    previous death reached its sender, so it is stamped at least that
-    ///    long after the previous death's own stamp.
-    /// 2. COMPLETION. Each admitted death gets a serial; its charge revives and
-    ///    blocks only while that serial is still the player's latest AND the
-    ///    body is still respawning. A body that something else already revived
-    ///    (the round's own RevivePlayers at a point end, in any mode) is not
-    ///    revived again; this extends the FFA-only transition fence to every
-    ///    mode for the case where it matters, a life that has already been
-    ///    restored, and leaves the FFA fence itself untouched.
+    /// THE FIX (review r1 changed the method; DESIGN-FIX429-R2):
+    /// 1. THE DEATH IS ISSUED BY ITS OWNER. Under the gate, a send of
+    ///    RPCA_Die_Phoenix from a view this machine does not own is dropped at
+    ///    PUN's one send funnel, PhotonNetwork.RPC(view, method, target, player,
+    ///    encrypt, params) (PhotonNetwork.cs:2708), which every PhotonView.RPC
+    ///    and RpcSecure overload calls (PhotonView.cs:402-420). An RpcTarget.All
+    ///    send is executed on the sender inside that funnel (:2762-2765), so a
+    ///    dropped send is dropped on the sender as well. Receivers refuse
+    ///    NOTHING: every machine executes the same set of death RPCs, so lives
+    ///    and charges agree by construction, and every other consumer of the
+    ///    call sees only calls that every machine executes.
+    ///    Owner authority for the Phoenix branch is the accepted behaviour
+    ///    change: where the owner saw a hit blocked and a replica did not, the
+    ///    body lives; the replica keeps its local health at or below zero until
+    ///    the owner's next Phoenix death or a revive. DoDamage chooses Phoenix
+    ///    or final by remainingRespawns (:288), which every machine changes only
+    ///    by executing those same calls (:394, :338), so a replica cannot send a
+    ///    final death while the body has lives. Final deaths keep vanilla.
+    /// 2. ONE REVIVE PER LIFE. Each death vanilla admits gets a serial (counted
+    ///    by an observing postfix); its charge revives and blocks only while
+    ///    that serial is the latest and the body is still respawning, so a body
+    ///    the round's own RevivePlayers restored is not revived again. The
+    ///    count is taken in a void PREFIX on vanilla's own admission test
+    ///    (isPlaying && !dead, :391): the charge's RespawnPlayer, which reads
+    ///    the serial, runs INSIDE the body (DeathEffect.PlayDeath :78), so a
+    ///    postfix would count too late. No prefix on the call skips vanilla
+    ///    (CombatEvidence, NetworkSeat, TeamHold: all void), so the prefix's
+    ///    test admits exactly what the body admits.
     ///
-    /// GATE: a whole-room capability quorum over the pre-join cr_phx1 player
-    /// property, the cr_wcd1 shape, LATCHED when a game starts and at every
-    /// accepted point or round end, so one point runs on one decision. It
-    /// changes how many lives a duplicate costs and how often a body is
-    /// revived, which an unmodded peer would still do the vanilla way, so a
-    /// mixed room keeps vanilla. Empty roster fails closed; offline is true by
-    /// construction.
+    /// GATE: a whole-room capability quorum over the pre-join cr_phx2 player
+    /// property (the cr_wcd1 shape), evaluated live. It decides only whether
+    /// THIS machine drops its own non-owner copy; a machine that disagrees for
+    /// a moment sends a copy that every machine then admits alike (a vanilla
+    /// duplicate, never a split). Empty roster fails closed; offline is true.
     ///
     /// Bug 401 (diagnostic only, every client, ungated): after each completed
-    /// Phoenix revive one line with the body's position and whether it lies
-    /// inside vanilla's bounds, and at that player's next death one line with
-    /// the boundary hits counted since the revive. Changes no behaviour.</summary>
+    /// Phoenix revive one line with the position and whether it is inside
+    /// vanilla's bounds, and at the next death one line with the boundary hits
+    /// since. Changes no behaviour.</summary>
     internal static class PhoenixLifeGuard
     {
         internal const string Tag = "[PHOENIX-LIFE]";
 
-        /// <summary>A key is NEVER reused for changed semantics: cr_phx1 says
-        /// "I admit one Phoenix death and complete one revive per life". Any
-        /// change to that takes cr_phx2.</summary>
-        internal const string CapabilityProp = "cr_phx1";
+        /// <summary>cr_phx2 says "I issue Phoenix deaths only for bodies I own
+        /// and complete one revive per life". cr_phx1 (a receiver-side guard)
+        /// never shipped; the new key keeps any build with that meaning out.</summary>
+        internal const string CapabilityProp = "cr_phx2";
         internal const int CapabilityValue = 1;
 
         internal const string DiagKey = "phoenix-life-guard";
         internal const string Diag401Key = "phoenix-401-diag";
 
-        /// <summary>Below the 2.53 s charge, with room for clock estimates.</summary>
-        internal const int DuplicateWindowMs = 2000;
-
-        /// <summary>Set by the admission patch's cleanup, only when it attached (#83).</summary>
-        internal static bool PatchesLive;
+        /// <summary>Both patches' cleanups set these, only when they attached (#83).</summary>
+        internal static bool SendLive, SerialLive;
+        internal static bool PatchesLive { get { return SendLive && SerialLive; } }
 
         private static bool _staged;
         private static bool _stageFailedPermanently;
-        private static bool _latched;
-        private static bool _latchedOnce;
         private static string _lastLogKey = "";
+        private static int _cacheFrame = -1;
+        private static bool _cacheVerdict;
 
         private static readonly Dictionary<int, int> _serial = new Dictionary<int, int>();
-        private static readonly Dictionary<int, int> _lastStamp = new Dictionary<int, int>();
 
         // ── capability, the WeaponCooldownReset rules (#287) ─────────────────
 
@@ -159,7 +162,7 @@ namespace CompetitiveRounds
             for (int i = 0; i < list.Length; i++)
             {
                 var actor = list[i];
-                if (actor == null) continue;
+                if (actor == null) return false;   // an unreadable entry fails the census closed (472 r1, same class)
                 if (RoomActors.IsSpectatorReplicated(actor)) continue;
                 fighterCount++;
                 object v = null;
@@ -175,112 +178,84 @@ namespace CompetitiveRounds
             return all;
         }
 
-        private static bool Judge(out string where, out int fighters, out int missing)
-        {
-            where = "online"; fighters = 0; missing = -1;
-            if (Plugin.modDisabled || !PatchesLive) { where = "off"; return false; }
-            bool offline = false;
-            try { offline = PhotonNetwork.OfflineMode; } catch { }
-            if (offline) { where = "offline"; fighters = 1; return true; }
-            if (!PhotonNetwork.InRoom) { where = "no-room"; return false; }
-            return AllFightersCapable(out fighters, out missing);
-        }
-
-        /// <summary>Game start and every accepted point/round end.</summary>
-        internal static void Latch(string why)
-        {
-            try
-            {
-                string where; int fighters, missing;
-                bool all = Judge(out where, out fighters, out missing);
-                _latched = all;
-                _latchedOnce = true;
-                string key = (all ? "guard" : "vanilla") + "|" + where + "|" + fighters + "|" + missing;
-                if (key == _lastLogKey) return;
-                _lastLogKey = key;
-                Plugin.Log.LogInfo(Tag + " whole-room gate at " + why + ": " + (all ? "guard" : "vanilla")
-                    + " (" + where + ", fighters=" + fighters.ToString(CultureInfo.InvariantCulture)
-                    + (missing >= 0 ? ", first without " + CapabilityProp + "=actor "
-                        + missing.ToString(CultureInfo.InvariantCulture) : "") + ")");
-            }
-            catch (Exception ex) { _latched = false; VanillaFixSupport.LogError("PhoenixLifeGuard", ex); }
-        }
-
-        /// <summary>The latched decision; before the first latch of a room
-        /// (the start patch did not attach), the live judgement, which counts
-        /// every fighter present and so never opens with an unmodded peer.</summary>
+        /// <summary>Live, once per frame; fail-closed on every arm; logs a
+        /// CHANGE in the verdict.</summary>
         internal static bool Active()
         {
             try
             {
                 if (Plugin.modDisabled || !PatchesLive) return false;
-                if (_latchedOnce) return _latched;
-                string where; int fighters, missing;
-                return Judge(out where, out fighters, out missing);
+                if (Time.frameCount == _cacheFrame) return _cacheVerdict;
+                string where;
+                int fighters = 0, missing = -1;
+                bool v;
+                bool offline = false;
+                try { offline = PhotonNetwork.OfflineMode; } catch { }
+                if (offline) { v = true; where = "offline"; fighters = 1; }
+                else if (!PhotonNetwork.InRoom) { v = false; where = "no-room"; }
+                else { v = AllFightersCapable(out fighters, out missing); where = "online"; }
+                _cacheFrame = Time.frameCount;
+                _cacheVerdict = v;
+                string key = (v ? "owner-issued" : "vanilla") + "|" + where + "|" + fighters + "|" + missing;
+                if (key != _lastLogKey)
+                {
+                    _lastLogKey = key;
+                    Plugin.Log.LogInfo(Tag + " whole-room gate: " + (v ? "owner-issued" : "vanilla")
+                        + " (" + where + ", fighters=" + fighters.ToString(CultureInfo.InvariantCulture)
+                        + (missing >= 0 ? ", first without " + CapabilityProp + "=actor "
+                            + missing.ToString(CultureInfo.InvariantCulture) : "") + ")");
+                }
+                return v;
             }
-            catch { return false; }
+            catch (Exception ex)
+            {
+                VanillaFixSupport.LogError("PhoenixLifeGuard", ex);
+                return false;
+            }
         }
 
+        /// <summary>Every room edge: OnLeftRoom, OnDisconnected, OnJoinedRoom.
+        /// Serials, the 401 watches, the verdict log key and both diagnostic
+        /// budgets.</summary>
         internal static void ResetForRoomChange()
         {
-            _latched = false;
-            _latchedOnce = false;
             _lastLogKey = "";
+            _cacheFrame = -1;
             _serial.Clear();
-            _lastStamp.Clear();
             _oobSinceRevive.Clear();
+            VanillaFixSupport.ResetDiag(DiagKey);
+            VanillaFixSupport.ResetDiag(Diag401Key);
         }
 
-        // ── 1. admission ─────────────────────────────────────────────────────
+        // ── 1. the owner issues the death ────────────────────────────────────
 
-        /// <summary>RPCA_Die_Phoenix prefix. False skips vanilla's body for a
-        /// copy of a death already admitted for this life.</summary>
-        internal static bool Admit(HealthHandler hh)
+        internal const string PhoenixRpc = "RPCA_Die_Phoenix";
+
+        /// <summary>PUN send funnel prefix: true lets the send go.</summary>
+        internal static bool AllowSend(PhotonView view, string methodName)
+        {
+            if (methodName != PhoenixRpc) return true;
+            if (view == null || view.IsMine) return true;
+            if (!Active()) return true;
+            if (VanillaFixSupport.TryReserveDiag(DiagKey, 8))
+                VanillaFixSupport.WriteReservedDiag(Tag + " Phoenix death for view "
+                    + view.ViewID.ToString(CultureInfo.InvariantCulture)
+                    + " not sent from this machine: its owner issues it (bug 429)");
+            return false;
+        }
+
+        /// <summary>RPCA_Die_Phoenix void prefix, observing only: counts the
+        /// call when vanilla's body will admit it (isPlaying && !dead).</summary>
+        internal static void NoteAdmitted(HealthHandler hh)
         {
             var data = hh != null ? hh.data : null;
-            if (data == null || data.player == null) return true;
-            if (!data.isPlaying || data.dead) return true;   // vanilla ignores it itself
+            if (data == null || data.player == null) return;
+            if (!data.isPlaying || data.dead) return;
             int pid = data.player.PlayerID;
-
-            int ts = 0;
-            bool hasTs = false;
-            try
-            {
-                if (PoisonSync.RpcStampLive && data.view != null)
-                    hasTs = PoisonRpcStampPatch.TryFor(data.view.ViewID, out ts);
-            }
-            catch { hasTs = false; }
-
-            if (Active())
-            {
-                string why = null;
-                if (hh.isRespawning) why = "body still respawning";
-                else if (hasTs)
-                {
-                    int last;
-                    if (_lastStamp.TryGetValue(pid, out last))
-                    {
-                        int since = unchecked(ts - last);
-                        if (since >= 0 && since < DuplicateWindowMs)
-                            why = "sent " + since.ToString(CultureInfo.InvariantCulture) + " ms after the admitted death";
-                    }
-                }
-                if (why != null)
-                {
-                    VanillaFixSupport.DiagLimited(DiagKey,
-                        Tag + " duplicate Phoenix death for PlayerID=" + pid.ToString(CultureInfo.InvariantCulture)
-                        + " skipped (" + why + "): no second life taken, no second charge (bug 429)", 8);
-                    return false;
-                }
-            }
-
             int n;
             _serial.TryGetValue(pid, out n);
             _serial[pid] = n + 1;
-            if (hasTs) _lastStamp[pid] = ts;
-            else _lastStamp.Remove(pid);
             NoteDeath(pid, "phoenix");
-            return true;
         }
 
         internal static int CurrentSerial(int pid)
@@ -289,7 +264,7 @@ namespace CompetitiveRounds
             return _serial.TryGetValue(pid, out n) ? n : 0;
         }
 
-        // ── 2. completion ────────────────────────────────────────────────────
+        // ── 2. one revive per life ───────────────────────────────────────────
 
         /// <summary>SafeRespawn, before Revive and block: true when this
         /// charge's death is still the player's latest admitted one and the
@@ -304,9 +279,10 @@ namespace CompetitiveRounds
                 if (serial != CurrentSerial(pid)) why = "a later death was admitted";
                 else if (hh != null && !hh.isRespawning) why = "the body was already revived";
                 if (why == null) return true;
-                VanillaFixSupport.DiagLimited(DiagKey,
-                    Tag + " Phoenix revive for PlayerID=" + pid.ToString(CultureInfo.InvariantCulture)
-                    + " not repeated (" + why + "): one revive per life (bug 429)", 8);
+                if (VanillaFixSupport.TryReserveDiag(DiagKey, 8))
+                    VanillaFixSupport.WriteReservedDiag(Tag + " Phoenix revive for PlayerID="
+                        + pid.ToString(CultureInfo.InvariantCulture)
+                        + " not repeated (" + why + "): one revive per life (bug 429)");
                 return false;
             }
             catch { return true; }
@@ -322,14 +298,15 @@ namespace CompetitiveRounds
             {
                 if (target == null || target.data == null) return;
                 int pid = target.PlayerID;
+                _oobSinceRevive[pid] = 0;
+                if (!VanillaFixSupport.TryReserveDiag(Diag401Key, 12)) return;
                 Vector3 p = target.data.transform.position;
                 bool inBounds = p.x > -35.56f && p.x < 35.56f && p.y > -20f && p.y < 20f;
-                _oobSinceRevive[pid] = 0;
-                VanillaFixSupport.DiagLimited(Diag401Key,
+                VanillaFixSupport.WriteReservedDiag(
                     "[PHOENIX-DIAG] revived PlayerID=" + pid.ToString(CultureInfo.InvariantCulture)
                     + " at (" + p.x.ToString("0.00", CultureInfo.InvariantCulture) + ", "
                     + p.y.ToString("0.00", CultureInfo.InvariantCulture) + ") "
-                    + (inBounds ? "inside" : "OUTSIDE") + " vanilla bounds", 12);
+                    + (inBounds ? "inside" : "OUTSIDE") + " vanilla bounds");
             }
             catch { }
         }
@@ -353,36 +330,65 @@ namespace CompetitiveRounds
                 int n;
                 if (!_oobSinceRevive.TryGetValue(pid, out n)) return;
                 _oobSinceRevive.Remove(pid);
-                VanillaFixSupport.DiagLimited(Diag401Key,
+                if (!VanillaFixSupport.TryReserveDiag(Diag401Key, 12)) return;
+                VanillaFixSupport.WriteReservedDiag(
                     "[PHOENIX-DIAG] next death of PlayerID=" + pid.ToString(CultureInfo.InvariantCulture)
                     + " after a Phoenix revive: " + kind + ", boundary hits since the revive="
-                    + n.ToString(CultureInfo.InvariantCulture), 12);
+                    + n.ToString(CultureInfo.InvariantCulture));
             }
             catch { }
         }
     }
 
-    /// <summary>Bug 429 admission. Priority.First so the skip decision is
-    /// made before the other prefixes observe the RPC (they mirror vanilla's
-    /// guard and stay harmless on a skipped copy, which HarmonyX still shows
-    /// them, #352).</summary>
-    [HarmonyPatch(typeof(HealthHandler), "RPCA_Die_Phoenix")]
-    internal static class PhoenixLifeAdmitPatch
+    /// <summary>Bug 429: the send side. PUN's one funnel for every RPC send
+    /// (PhotonNetwork.RPC(PhotonView, string, RpcTarget, Player, bool,
+    /// object[])); a bool prefix that drops only a non-owner's
+    /// RPCA_Die_Phoenix under the gate and lets every other call through.</summary>
+    [HarmonyPatch]
+    internal static class PhoenixOwnerSendPatch
     {
-        [HarmonyPrefix]
-        [HarmonyPriority(Priority.First)]
-        private static bool Prefix(HealthHandler __instance)
+        private static MethodBase TargetMethod()
         {
-            try { return PhoenixLifeGuard.Admit(__instance); }
-            catch (Exception ex) { VanillaFixSupport.LogError("PhoenixLifeGuard", ex); return true; }
+            var m = AccessTools.Method(typeof(PhotonNetwork), "RPC", new[] {
+                typeof(PhotonView), typeof(string), typeof(RpcTarget), typeof(Photon.Realtime.Player),
+                typeof(bool), typeof(object[]) });
+            if (m == null) throw new Exception("PhotonNetwork.RPC(view, method, target, player, encrypt, params) not found - the Phoenix owner send is off");
+            return m;
+        }
+
+        [HarmonyPrefix]
+        private static bool Prefix(PhotonView __0, string __1)
+        {
+            try { return PhoenixLifeGuard.AllowSend(__0, __1); }
+            catch { return true; }
         }
 
         [HarmonyCleanup]
         private static Exception Cleanup(MethodBase original, Exception exception)
         {
             if (original != null) return exception;
-            if (exception == null) PhoenixLifeGuard.PatchesLive = true;
-            return VanillaFixSupport.Cleanup("PhoenixLifeGuard", exception);
+            if (exception == null) PhoenixLifeGuard.SendLive = true;
+            return VanillaFixSupport.Cleanup("PhoenixOwnerSend", exception);
+        }
+    }
+
+    /// <summary>Bug 429: the serial of each death vanilla admits. Observes
+    /// only: a void prefix, it refuses nothing (review r1).</summary>
+    [HarmonyPatch(typeof(HealthHandler), "RPCA_Die_Phoenix")]
+    internal static class PhoenixLifeSerialPatch
+    {
+        [HarmonyPrefix]
+        private static void Prefix(HealthHandler __instance)
+        {
+            try { PhoenixLifeGuard.NoteAdmitted(__instance); } catch { }
+        }
+
+        [HarmonyCleanup]
+        private static Exception Cleanup(MethodBase original, Exception exception)
+        {
+            if (original != null) return exception;
+            if (exception == null) PhoenixLifeGuard.SerialLive = true;
+            return VanillaFixSupport.Cleanup("PhoenixLifeSerial", exception);
         }
     }
 
@@ -412,41 +418,6 @@ namespace CompetitiveRounds
         private static void Postfix(OutOfBoundsHandler __instance)
         {
             try { if (__instance != null) PhoenixLifeGuard.NoteBoundaryHit(__instance.data); } catch { }
-        }
-    }
-
-    /// <summary>The gate is latched when a game starts...</summary>
-    [HarmonyPatch(typeof(GM_ArmsRace), "DoStartGame")]
-    internal static class PhoenixLifeStartPatch
-    {
-        [HarmonyPrefix]
-        private static void Prefix()
-        {
-            try { PhoenixLifeGuard.Latch("game-start"); } catch { }
-        }
-    }
-
-    /// <summary>...and at every accepted point or round end (isTransitioning
-    /// false to true; FFA's replacement leaves it untouched, so FFA keeps its
-    /// game-start decision).</summary>
-    [HarmonyPatch(typeof(GM_ArmsRace), "RPCA_NextRound")]
-    internal static class PhoenixLifeBoundaryPatch
-    {
-        [HarmonyPrefix]
-        private static void Prefix(GM_ArmsRace __instance, out bool __state)
-        {
-            __state = __instance != null && !__instance.isTransitioning;
-        }
-
-        [HarmonyPostfix]
-        private static void Postfix(GM_ArmsRace __instance, bool __state)
-        {
-            try
-            {
-                if (__state && __instance != null && __instance.isTransitioning)
-                    PhoenixLifeGuard.Latch("point-boundary");
-            }
-            catch { }
         }
     }
 }

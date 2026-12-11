@@ -1,10 +1,12 @@
-"""Client source checks for bug 429 (lane fix429-1211): one Phoenix death
-admitted, and one revive completed, per life, under a whole-room capability
-gate; plus the ungated bug-401 diagnostic.
+"""Client source checks for bug 429 (lane fix429-1211, review r2): under a
+whole-room capability gate the owner alone issues a Phoenix death (a
+non-owner's send is dropped at PUN's one send funnel), receivers refuse
+nothing, and each charge completes one revive per life; plus the ungated
+bug-401 diagnostic.
 
 Each check is a function from source text to a list of problems, and
-test_mutants_fail applies one textual mutation per check and requires that
-check to report a problem.
+test_mutants_fail applies behaviour mutations (several per check) and
+requires the named check to report a problem for every one.
 """
 import pathlib
 import re
@@ -63,47 +65,99 @@ def _body(code, header_rx):
     return None
 
 
-def check_admit(src):
-    body = _body(_code(src), r"static bool Admit\s*\(")
-    if body is None:
-        return ["no Admit"]
+CONSUMERS = (
+    PLUGIN / "CombatEvidence.cs",
+    PLUGIN / "NetworkSeatTelemetry.cs",
+    PLUGIN / "TeamHoldPatches.cs",
+    PLUGIN / "PoisonSync.cs",
+)
+
+_PHX_PATCH = '[HarmonyPatch(typeof(HealthHandler), "RPCA_Die_Phoenix")]'
+
+
+def _class_after(src, attr_at):
+    """The body of the first class declared after an attribute position."""
+    m = re.compile(r"\bclass\s+\w+").search(src, attr_at)
+    if not m:
+        return None
+    return _body(src, re.escape(src[m.start():m.end()]) + r"\b")
+
+
+def check_send(src):
+    code = _code(src)
     probs = []
-    g = body.find("if (Active())")
-    if g < 0:
-        return ["the duplicate test is not under the whole-room gate"]
-    gated = _body(body[g:], r"if \(Active\(\)\)")
-    if "if (hh.isRespawning) why =" not in gated:
-        probs.append("a copy for a body still respawning is admitted")
-    if "since >= 0 && since < DuplicateWindowMs" not in gated:
-        probs.append("a copy sent within the window of the admitted death is admitted")
-    if "return false;" not in gated:
-        probs.append("a duplicate does not skip vanilla's body")
-    tail = body[body.find(gated, g) + len(gated):]
-    if "_serial[pid] = n + 1;" not in tail:
-        probs.append("an admitted death gets no new serial")
+    if 'internal const string PhoenixRpc = "RPCA_Die_Phoenix";' not in src:
+        probs.append("the dropped method is not RPCA_Die_Phoenix")
+    body = _body(code, r"static bool AllowSend\s*\(")
+    if body is None:
+        return probs + ["no AllowSend"]
+    want = [
+        ("if (methodName != PhoenixRpc) return true;", "a send of another method is dropped"),
+        ("if (view == null || view.IsMine) return true;", "the owner's own send is dropped"),
+        ("if (!Active()) return true;", "sends are dropped outside the gate"),
+    ]
+    at = -1
+    for needle, why in want:
+        k = body.find(needle)
+        if k < 0 or k < at:
+            probs.append(why)
+        at = max(at, k)
+    if not body.rstrip("} \n").endswith("return false;"):
+        probs.append("a non-owner Phoenix send under the gate is not dropped")
+    pat = _body(code, r"class\s+PhoenixOwnerSendPatch\b")
+    if pat is None:
+        return probs + ["no PhoenixOwnerSendPatch"]
+    if "try { return PhoenixLifeGuard.AllowSend(__0, __1); }" not in pat:
+        probs.append("the funnel prefix does not return AllowSend")
+    for t in ("typeof(PhotonView)", "typeof(string)", "typeof(RpcTarget)",
+              "typeof(Photon.Realtime.Player)", "typeof(bool)", "typeof(object[])"):
+        if t not in pat:
+            probs.append("the patched funnel is not RPC(view, method, target, player, encrypt, params): " + t)
+    if 'AccessTools.Method(typeof(PhotonNetwork), "RPC"' not in src:
+        probs.append("the send patch is not on PhotonNetwork.RPC")
     return probs
 
 
-def check_window(src):
-    m = re.search(r"internal const int DuplicateWindowMs = (\d+);", src)
-    if not m:
-        return ["no DuplicateWindowMs"]
-    v = int(m.group(1))
-    # Below vanilla's 2.53 s charge, or a genuine next death is refused.
-    return [] if 0 < v < 2530 else ["DuplicateWindowMs %d is not inside (0, 2530)" % v]
-
-
-def check_prefix(src):
-    cls = _body(_code(src), r"class\s+PhoenixLifeAdmitPatch\b")
-    if cls is None:
-        return ["no PhoenixLifeAdmitPatch"]
+def check_no_refusal(guard_src, *consumer_srcs):
+    """No prefix on RPCA_Die_Phoenix returns a value, in this lane's file or
+    in the call's other consumers: the comment's claim that the serial
+    prefix admits exactly what the body admits rests on it."""
     probs = []
-    if "try { return PhoenixLifeGuard.Admit(__instance); }" not in cls:
-        probs.append("the prefix does not return Admit's decision")
-    if "[HarmonyPriority(Priority.First)]" not in cls:
-        probs.append("the admission prefix is not first")
-    if not re.search(r'\[HarmonyPatch\(typeof\(HealthHandler\), "RPCA_Die_Phoenix"\)\]\s*internal static class PhoenixLifeAdmitPatch', src):
-        probs.append("the admission patch is not on RPCA_Die_Phoenix")
+    for name, src in [("guard", guard_src)] + [("consumer%d" % i, s) for i, s in enumerate(consumer_srcs)]:
+        at = 0
+        while True:
+            k = src.find(_PHX_PATCH, at)
+            if k < 0:
+                break
+            at = k + 1
+            body = _class_after(src, k)
+            if body is None:
+                probs.append("%s: unreadable patch class" % name)
+                continue
+            if re.search(r"static\s+bool\s+\w+\s*\(", _code(body)):
+                probs.append("%s: a patch on RPCA_Die_Phoenix returns a value" % name)
+    return probs
+
+
+def check_serial(src):
+    code = _code(src)
+    probs = []
+    body = _body(code, r"static void NoteAdmitted\s*\(")
+    if body is None:
+        return ["no NoteAdmitted"]
+    if "if (!data.isPlaying || data.dead) return;" not in body:
+        probs.append("the serial does not follow vanilla's admission test")
+    if "isRespawning" in body:
+        probs.append("the serial reads isRespawning (vanilla admits a death while respawning)")
+    if "_serial[pid] = n + 1;" not in body:
+        probs.append("the serial is not advanced")
+    pat = _body(code, r"class\s+PhoenixLifeSerialPatch\b")
+    if pat is None:
+        return probs + ["no PhoenixLifeSerialPatch"]
+    if "[HarmonyPrefix]" not in pat or "PhoenixLifeGuard.NoteAdmitted(__instance)" not in pat:
+        probs.append("the serial is not counted in a prefix (RespawnPlayer runs inside the body)")
+    if "[HarmonyPostfix]" in pat:
+        probs.append("the serial patch has a postfix")
     return probs
 
 
@@ -118,6 +172,100 @@ def check_complete(src):
         probs.append("a charge for an older death still revives")
     if "else if (hh != null && !hh.isRespawning) why =" not in body:
         probs.append("a body already revived is revived again")
+    if "if (why == null) return true;" not in body:
+        probs.append("completion does not depend on the tests")
+    k = body.find("if (why == null) return true;")
+    if k < 0 or "return false;" not in body[k:]:
+        probs.append("a refused completion is not refused")
+    return probs
+
+
+def check_quorum(src):
+    body = _body(_code(src), r"static bool AllFightersCapable\s*\(")
+    if body is None:
+        return ["no AllFightersCapable"]
+    probs = []
+    if "if (fighterCount == 0) return false;" not in body:
+        probs.append("an empty fighter list does not fail closed")
+    if "if (actor == null) return false;" not in body:
+        probs.append("an unreadable entry does not fail the census closed")
+    if "IsSpectatorReplicated(" not in body:
+        probs.append("the quorum does not use the replicated spectator role")
+    k = body.find("if (!(v is int) || (int)v != CapabilityValue)")
+    if k < 0 or "all = false;" not in body[k:k + 120]:
+        probs.append("an incapable fighter does not fail the quorum")
+    return probs
+
+
+def check_reset(main_src, guard_src):
+    m, g = _code(main_src), _code(guard_src)
+    probs = []
+    call = "PhoenixLifeGuard.ResetForRoomChange();"
+    left = _body(m, r"public void OnLeftRoom\s*\(\s*\)")
+    if left is None or left.count(call) != 1:
+        probs.append("OnLeftRoom does not reset once")
+    disc = _body(m, r"public void OnDisconnected\s*\(")
+    if disc is None or disc.count(call) != 1:
+        probs.append("OnDisconnected does not reset once")
+    else:
+        r = disc.find("return;")
+        if r >= 0 and disc.find(call) > r:
+            probs.append("OnDisconnected resets after an early return")
+    join = _body(m, r"public void OnJoinedRoom\s*\(\s*\)")
+    if join is None or not join[1:].lstrip().startswith("try { " + call):
+        probs.append("OnJoinedRoom does not reset first")
+    body = _body(g, r"static void ResetForRoomChange\s*\(")
+    if body is None:
+        return probs + ["no ResetForRoomChange"]
+    for needle, why in (("_serial.Clear();", "serials survive a room edge"),
+                        ("_oobSinceRevive.Clear();", "401 watches survive a room edge"),
+                        ("ResetDiag(DiagKey);", "the verdict budget survives a room edge"),
+                        ("ResetDiag(Diag401Key);", "the 401 budget survives a room edge")):
+        if needle not in body:
+            probs.append(why)
+    return probs
+
+
+def check_no_latch(src):
+    probs = []
+    if "typeof(GM_ArmsRace)" in src:
+        probs.append("a game-start or point-boundary latch patch remains")
+    if re.search(r"\b_latch", _code(src)):
+        probs.append("a latched verdict remains")
+    act = _body(_code(src), r"static bool Active\s*\(")
+    if act is None or "AllFightersCapable(out fighters, out missing)" not in act:
+        probs.append("Active does not judge the room live")
+    return probs
+
+
+def check_diag_budget(src):
+    code = _code(src)
+    probs = []
+    for name in ("NoteRevived", "NoteDeath"):
+        body = _body(code, r"static void %s\s*\(" % name) or ""
+        r = body.find("TryReserveDiag(Diag401Key")
+        w = body.find("WriteReservedDiag(")
+        if r < 0 or w < 0 or r > w:
+            probs.append("%s builds its line before reserving the budget" % name)
+    if "DiagLimited(" in code:
+        probs.append("a diagnostic line is built before its budget is reserved")
+    return probs
+
+
+def check_wiring(main_src, fixes_src, peer_src):
+    m, f = _code(main_src), _code(fixes_src)
+    probs = []
+    for needle in ("PhoenixLifeGuard.StageCapability(", "PhoenixLifeGuard.RevokeCapability()"):
+        if m.count(needle) != 1:
+            probs.append("Plugin.cs: %s occurs %d times (want 1)" % (needle, m.count(needle)))
+    if m.count("PhoenixLifeGuard.ResetForRoomChange()") != 3:
+        probs.append("Plugin.cs: the reset is not on exactly the three room edges")
+    if f.count("PhoenixLifeGuard.StageCapability(") != 1:
+        probs.append("VanillaFixes.cs: no pre-join stage")
+    if '"cr_phx2"' not in peer_src:
+        probs.append("PeerBuildCore.ValueKeys lacks cr_phx2")
+    if '"cr_phx1"' in peer_src:
+        probs.append("PeerBuildCore.ValueKeys still lists cr_phx1")
     return probs
 
 
@@ -143,47 +291,6 @@ def check_saferespawn(fixes_src):
     return probs
 
 
-def check_quorum(src):
-    body = _body(_code(src), r"static bool AllFightersCapable\s*\(")
-    if body is None:
-        return ["no AllFightersCapable"]
-    probs = []
-    if "if (fighterCount == 0) return false;" not in body:
-        probs.append("an empty fighter list does not fail closed")
-    if "IsSpectatorReplicated(" not in body:
-        probs.append("the quorum does not use the replicated spectator role")
-    return probs
-
-
-def check_latch(src):
-    code = _code(src)
-    probs = []
-    st = _body(code, r"class\s+PhoenixLifeStartPatch\b")
-    if st is None or "PhoenixLifeGuard.Latch(" not in st:
-        probs.append("the gate is not latched at game start")
-    bd = _body(code, r"class\s+PhoenixLifeBoundaryPatch\b")
-    if bd is None or "PhoenixLifeGuard.Latch(" not in bd:
-        probs.append("the gate is not latched at the point boundary")
-    act = _body(code, r"static bool Active\s*\(")
-    if act is None or "if (_latchedOnce) return _latched;" not in act:
-        probs.append("Active does not read the latched decision")
-    return probs
-
-
-def check_wiring(main_src, fixes_src, peer_src):
-    m, f, p = _code(main_src), _code(fixes_src), _code(peer_src)
-    probs = []
-    for needle in ("PhoenixLifeGuard.StageCapability(", "PhoenixLifeGuard.RevokeCapability()",
-                   "PhoenixLifeGuard.ResetForRoomChange()"):
-        if m.count(needle) != 1:
-            probs.append("Plugin.cs: %s occurs %d times (want 1)" % (needle, m.count(needle)))
-    if f.count("PhoenixLifeGuard.StageCapability(") != 1:
-        probs.append("VanillaFixes.cs: no pre-join stage")
-    if '"cr_phx1"' not in peer_src:
-        probs.append("PeerBuildCore.ValueKeys lacks cr_phx1")
-    return probs
-
-
 def check_diag401(fixes_src, guard_src):
     f, g = _code(fixes_src), _code(guard_src)
     probs = []
@@ -201,31 +308,58 @@ def check_diag401(fixes_src, guard_src):
     return probs
 
 
+
 CHECKS = {
-    "admit": ((GUARD,), check_admit),
-    "window": ((GUARD,), check_window),
-    "prefix": ((GUARD,), check_prefix),
+    "send": ((GUARD,), check_send),
+    "no_refusal": ((GUARD,) + CONSUMERS, check_no_refusal),
+    "serial": ((GUARD,), check_serial),
     "complete": ((GUARD,), check_complete),
     "saferespawn": ((FIXES,), check_saferespawn),
     "quorum": ((GUARD,), check_quorum),
-    "latch": ((GUARD,), check_latch),
+    "reset": ((MAIN, GUARD), check_reset),
+    "no_latch": ((GUARD,), check_no_latch),
+    "diag_budget": ((GUARD,), check_diag_budget),
     "wiring": ((MAIN, FIXES, PEER), check_wiring),
     "diag401": ((FIXES, GUARD), check_diag401),
 }
 
-# One mutation per check: (file, old, new), the old text occurring once.
-MUTANTS = {
-    "admit": (GUARD, 'if (hh.isRespawning) why = "body still respawning";', ""),
-    "window": (GUARD, "internal const int DuplicateWindowMs = 2000;", "internal const int DuplicateWindowMs = 3000;"),
-    "prefix": (GUARD, "try { return PhoenixLifeGuard.Admit(__instance); }",
-               "try { PhoenixLifeGuard.Admit(__instance); return true; }"),
-    "complete": (GUARD, 'if (serial != CurrentSerial(pid)) why = "a later death was admitted";\n                else ', ""),
-    "saferespawn": (FIXES, "            if (!PhoenixLifeGuard.MayComplete(playerIDToRevive, lifeSerial, target.data.healthHandler))\n                yield break;\n", ""),
-    "quorum": (GUARD, "if (fighterCount == 0) return false;", "if (fighterCount == 0) return true;"),
-    "latch": (GUARD, '                    PhoenixLifeGuard.Latch("point-boundary");\n', "                    { }\n"),
-    "wiring": (MAIN, "            try { PhoenixLifeGuard.ResetForRoomChange(); } catch { }\n", ""),
-    "diag401": (FIXES, "                PhoenixLifeGuard.NoteRevived(target);   // bug 401 diagnostic, no behaviour\n", ""),
-}
+_RESET_LINE = "            try { PhoenixLifeGuard.ResetForRoomChange(); } catch { }"
+
+# Behaviour mutants: (check, file, old, new), the old text occurring once.
+MUTANTS = [
+    ("send", GUARD, "            if (methodName != PhoenixRpc) return true;\n", ""),
+    ("send", GUARD, "if (view == null || view.IsMine) return true;", "if (view == null) return true;"),
+    ("send", GUARD, "            if (!Active()) return true;\n            if (VanillaFixSupport.TryReserveDiag(DiagKey, 8))\n                VanillaFixSupport.WriteReservedDiag(Tag + \" Phoenix death for view \"",
+     "            if (VanillaFixSupport.TryReserveDiag(DiagKey, 8))\n                VanillaFixSupport.WriteReservedDiag(Tag + \" Phoenix death for view \""),
+    ("send", GUARD, "try { return PhoenixLifeGuard.AllowSend(__0, __1); }",
+     "try { PhoenixLifeGuard.AllowSend(__0, __1); return true; }"),
+    ("no_refusal", GUARD, "        private static void Prefix(HealthHandler __instance)\n        {\n            try { PhoenixLifeGuard.NoteAdmitted(__instance); } catch { }\n        }",
+     "        private static bool Prefix(HealthHandler __instance)\n        {\n            try { PhoenixLifeGuard.NoteAdmitted(__instance); } catch { }\n            return false;\n        }"),
+    ("serial", GUARD, "if (!data.isPlaying || data.dead) return;", "if (!data.isPlaying || data.dead || hh.isRespawning) return;"),
+    ("serial", GUARD, "        [HarmonyPrefix]\n        private static void Prefix(HealthHandler __instance)\n        {\n            try { PhoenixLifeGuard.NoteAdmitted",
+     "        [HarmonyPostfix]\n        private static void Postfix(HealthHandler __instance)\n        {\n            try { PhoenixLifeGuard.NoteAdmitted"),
+    ("complete", GUARD, "                if (why == null) return true;\n                if (VanillaFixSupport.TryReserveDiag(DiagKey, 8))\n                    VanillaFixSupport.WriteReservedDiag(Tag + \" Phoenix revive",
+     "                return true;\n                if (VanillaFixSupport.TryReserveDiag(DiagKey, 8))\n                    VanillaFixSupport.WriteReservedDiag(Tag + \" Phoenix revive"),
+    ("complete", GUARD, 'if (serial != CurrentSerial(pid)) why = "a later death was admitted";\n                else ', ""),
+    ("complete", GUARD, '                else if (hh != null && !hh.isRespawning) why = "the body was already revived";\n', ""),
+    ("saferespawn", FIXES, "            if (!PhoenixLifeGuard.MayComplete(playerIDToRevive, lifeSerial, target.data.healthHandler))\n                yield break;\n", ""),
+    ("quorum", GUARD, "if (fighterCount == 0) return false;", "if (fighterCount == 0) return true;"),
+    ("quorum", GUARD, "if (!(v is int) || (int)v != CapabilityValue)", "if (false)"),
+    ("quorum", GUARD, "if (actor == null) return false;", "if (actor == null) continue;"),
+    ("reset", MAIN, "OnRoomLeft(); } catch { }\n" + _RESET_LINE + "   // bug 429 r2: every room edge\n",
+     "OnRoomLeft(); } catch { }\n"),
+    ("reset", MAIN, "        public void OnJoinedRoom()\n        {\n" + _RESET_LINE + "   // bug 429 r2: every room edge\n",
+     "        public void OnJoinedRoom()\n        {\n"),
+    ("reset", MAIN, "ResetDiag(PhoenixLifeGuard.Diag401Key); } catch { }\n" + _RESET_LINE + "\n",
+     "ResetDiag(PhoenixLifeGuard.Diag401Key); } catch { }\n"),
+    ("reset", GUARD, "            _serial.Clear();\n", ""),
+    ("no_latch", GUARD, "    /// <summary>Bug 401 diagnostic: a final death ends the watch too.</summary>",
+     "    [HarmonyPatch(typeof(GM_ArmsRace), \"DoStartGame\")]\n    internal static class PhoenixLifeStartPatch { }\n\n    /// <summary>Bug 401 diagnostic: a final death ends the watch too.</summary>"),
+    ("diag_budget", GUARD, "                _oobSinceRevive[pid] = 0;\n                if (!VanillaFixSupport.TryReserveDiag(Diag401Key, 12)) return;\n",
+     "                _oobSinceRevive[pid] = 0;\n"),
+    ("wiring", PEER, '"cr_phx2", ', '"cr_phx1", '),
+    ("diag401", FIXES, "                PhoenixLifeGuard.NoteRevived(target);   // bug 401 diagnostic, no behaviour\n", ""),
+]
 
 
 def _run(key, override=None):
@@ -243,9 +377,9 @@ def test_checks_pass_on_the_tree():
 
 
 def test_mutants_fail():
-    assert set(MUTANTS) == set(CHECKS)
-    for key, (path, old, new) in MUTANTS.items():
+    assert {k for k, _, _, _ in MUTANTS} == set(CHECKS)
+    for key, path, old, new in MUTANTS:
         assert path in CHECKS[key][0], "mutant %s edits a file its check does not read" % key
         src = _read(path)
-        assert src.count(old) == 1, "mutant %s: its anchor occurs %d times" % (key, src.count(old))
-        assert _run(key, (path, src.replace(old, new))) != [], "mutant %s survived its check" % key
+        assert src.count(old) == 1, "mutant %s: its anchor occurs %d times: %r" % (key, src.count(old), old[:50])
+        assert _run(key, (path, src.replace(old, new))) != [], "mutant %s survived its check: %r" % (key, old[:50])

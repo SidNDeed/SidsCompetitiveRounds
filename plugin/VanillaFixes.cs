@@ -3617,7 +3617,7 @@ namespace CompetitiveRounds
                 // first — the fence is a property of the join op, not of a
                 // feature.
                 WeaponCooldownReset.StageCapability("pre-join");
-                // Bug 429's cr_phx1 rides the same fence for the same reason.
+                // Bug 429's cr_phx2 rides the same fence for the same reason.
                 PhoenixLifeGuard.StageCapability("pre-join");
             }
             catch (Exception ex) { VanillaFixSupport.LogError("GrowPreJoinSync", ex); }

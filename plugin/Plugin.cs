@@ -5759,6 +5759,7 @@ namespace CompetitiveRounds
             // statement, before any early return below. Idempotent: with no
             // room active it only re-bases per-room state.
             try { NetworkReplicaDiagnostics.OnRoomLeft(); } catch { }
+            try { PhoenixLifeGuard.ResetForRoomChange(); } catch { }   // bug 429 r2: every room edge
             // Broadcast r2 find 1: a full disconnect terminally resolves any
             // in-flight spectate JoinRoom op (the socket is gone; nothing can
             // deliver it). Must run before the diag early-return below.
@@ -5787,6 +5788,7 @@ namespace CompetitiveRounds
         }
         public void OnJoinedRoom()
         {
+            try { PhoenixLifeGuard.ResetForRoomChange(); } catch { }   // bug 429 r2: every room edge
             // v1.41.0 beta round 7, finding F29: every join, a rejoin of the
             // same room included, breaks the physical-game ordinal and the
             // game token this seat held (the poll can miss a leave+join inside
