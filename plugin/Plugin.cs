@@ -5617,6 +5617,7 @@ namespace CompetitiveRounds
         }
         public void OnRoomPropertiesUpdate(ExitGames.Client.Photon.Hashtable propertiesThatChanged)
         {
+            try { PoisonSync.OnRoomProps(propertiesThatChanged); } catch { }   // bug 472: remember the pending verdict
             // Item 19 edge E12: cr_ff (read by IsModIssuedRoom) is a ROOM
             // property that can land after the join. It triggers a fresh
             // evaluation and is logged; it never decides the face (fix pass 1,
@@ -5772,6 +5773,7 @@ namespace CompetitiveRounds
             // before the early return below, and idempotent.
             try { PickCallInFence.ResetForRoomChange(); } catch { }
             try { PhoenixLifeGuard.ResetForRoomChange(); } catch { }   // bug 429 r2: every room edge
+            try { PoisonSync.ResetVerdict(); } catch { }   // bug 472: every room edge
             // Broadcast r2 find 1: a full disconnect terminally resolves any
             // in-flight spectate JoinRoom op (the socket is gone; nothing can
             // deliver it). Must run before the diag early-return below.
@@ -5805,6 +5807,7 @@ namespace CompetitiveRounds
             // anything this join starts can reach a call-in.
             try { PickCallInFence.ResetForRoomChange(); } catch { }
             try { PhoenixLifeGuard.ResetForRoomChange(); } catch { }   // bug 429 r2: every room edge
+            try { PoisonSync.ResetVerdict(); } catch { }   // bug 472: every room edge; the room's verdict is adopted on the next read
             // v1.41.0 beta round 7, finding F29: every join, a rejoin of the
             // same room included, breaks the physical-game ordinal and the
             // game token this seat held (the poll can miss a leave+join inside
@@ -6514,6 +6517,7 @@ namespace CompetitiveRounds
             // state is cleared. Do not use the InRoom poll here: it turns false
             // during Leaving, before queued receive work and this callback.
             try { NetworkReplicaDiagnostics.OnRoomLeft(); } catch { }
+            try { PoisonSync.ResetVerdict(); } catch { }   // bug 472: every room edge
             // Esc-menu leave confirm: callback-bound disarm ATTEMPTS to
             // restore the vanilla wiring on the ACTUAL room exit (it catches
             // restore failure; the next successful Arm repairs that button).

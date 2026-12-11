@@ -138,11 +138,11 @@ namespace HitEvidenceTests
             var props = new Dictionary<string, string>
             {
                 { "u_id", "ACCOUNT-ID-MARKER" }, { "playerID", "1" }, { "cr_build", "1.41.0|standalone|0c36c644e658" },
-                { "cr_pois2", "1" }, { "cr_gstats", "9|9|9" }, { "cr_dc2", "2" },
+                { "cr_pois4", "1" }, { "cr_gstats", "9|9|9" }, { "cr_dc2", "2" },
             };
-            Eq("[PEER-BUILD] actor=3 keys=6 ours=4 list=cr_build,cr_dc2,cr_gstats,cr_pois2,playerID,u_id"
+            Eq("[PEER-BUILD] actor=3 keys=6 ours=4 list=cr_build,cr_dc2,cr_gstats,cr_pois4,playerID,u_id"
                + " cr_build=1.41.0|standalone|0c36c644e658 cr_dc2=2 cr_dc3=- cr_ffacfg=- cr_game_token_v=- cr_grow2=-"
-               + " cr_msv2=- cr_pois2=1 cr_pois3=- cr_prox1=- cr_saw1=- cr_wcd1=-",
+               + " cr_msv2=- cr_pghost1=- cr_pois3=- cr_pois4=1 cr_prox1=- cr_saw1=- cr_wcd1=-",
                PeerBuildCore.Line(3, props), "PEER-BUILD");
             // Merge pass 6, R-L1: the shared token's version and poison v3 are capabilities, so their values print.
             var caps = new Dictionary<string, string>(props) { { "cr_game_token_v", "2" }, { "cr_pois3", "1" } };
@@ -154,7 +154,7 @@ namespace HitEvidenceTests
             // A seat with none of our keys still gets its line, saying so.
             var vanilla = new Dictionary<string, string> { { "playerID", "2" }, { "u_id", "x" } };
             Eq("[PEER-BUILD] actor=2 keys=2 ours=none list=playerID,u_id cr_build=- cr_dc2=- cr_dc3=- cr_ffacfg=-"
-               + " cr_game_token_v=- cr_grow2=- cr_msv2=- cr_pois2=- cr_pois3=- cr_prox1=- cr_saw1=- cr_wcd1=-",
+               + " cr_game_token_v=- cr_grow2=- cr_msv2=- cr_pghost1=- cr_pois3=- cr_pois4=- cr_prox1=- cr_saw1=- cr_wcd1=-",
                PeerBuildCore.Line(2, vanilla), "PEER-BUILD vanilla");
             Check(PeerBuildCore.Line(5, new Dictionary<string, string>()).Contains(" keys=0 ours=none list=- "), "empty seat");
             // Tokens: unsafe characters masked, long ones cut.

@@ -51,6 +51,8 @@ namespace CompetitiveRounds
             "cr_pois2", "cr_pois3", "cr_prox1", "cr_rad1", "cr_saw1", "cr_wcd1",
             BuildProp, "cr_dc2", "cr_dc3", "cr_ffacfg", "cr_game_token_v", "cr_grow2", "cr_msv2",
             "cr_phx2", "cr_pois2", "cr_pois3", "cr_prox1", "cr_saw1", "cr_wcd1",
+            BuildProp, "cr_dc2", "cr_dc3", "cr_ffacfg", "cr_game_token_v", "cr_grow2", "cr_msv2",
+            "cr_pghost1", "cr_pois3", "cr_pois4", "cr_prox1", "cr_saw1", "cr_wcd1",
         };
 
         /// <summary>A printable token: characters outside [A-Za-z0-9_.|+:-] become
