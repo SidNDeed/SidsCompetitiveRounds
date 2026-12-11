@@ -1717,7 +1717,10 @@ namespace CompetitiveRounds
         {
             try
             {
-                __result = SafeRespawn(__instance, playerIDToRevive);
+                // Bug 429: this charge belongs to the death just admitted.
+                int serial = 0;
+                try { serial = PhoenixLifeGuard.CurrentSerial(playerIDToRevive); } catch { }
+                __result = SafeRespawn(__instance, playerIDToRevive, serial);
                 return false;
             }
             catch (Exception ex)
@@ -1834,7 +1837,7 @@ namespace CompetitiveRounds
             catch { }
         }
 
-        private static System.Collections.IEnumerator SafeRespawn(DeathEffect fx, int playerIDToRevive)
+        private static System.Collections.IEnumerator SafeRespawn(DeathEffect fx, int playerIDToRevive, int lifeSerial)
         {
             // Codex design find 4: in FFA, a Phoenix that charges across a
             // point resolution must NOT fire its delayed Revive+DoBlock into
@@ -1924,9 +1927,15 @@ namespace CompetitiveRounds
                 yield break;
             }
 
+            // Bug 429: revive and block once per admitted life, under the
+            // whole-room gate (PhoenixLifeGuard); outside it, vanilla.
+            if (!PhoenixLifeGuard.MayComplete(playerIDToRevive, lifeSerial, target.data.healthHandler))
+                yield break;
+
             try
             {
                 target.data.healthHandler.Revive(isFullRevive: false);
+                PhoenixLifeGuard.NoteRevived(target);   // bug 401 diagnostic, no behaviour
                 // Stage 2 S0: the revive completed, so the slot's next death is
                 // a new key of the accepted-death ledger.
                 TeamHoldGlue.OnPhoenixRevived(playerIDToRevive);
@@ -3612,6 +3621,8 @@ namespace CompetitiveRounds
                 AbyssalRoundReset.StageCapability("pre-join");
                 // Bug 465's cr_rad1 rides the same fence for the same reason.
                 RadianceTargetFix.StageCapability("pre-join");
+                // Bug 429's cr_phx2 rides the same fence for the same reason.
+                PhoenixLifeGuard.StageCapability("pre-join");
             }
             catch (Exception ex) { VanillaFixSupport.LogError("GrowPreJoinSync", ex); }
         }

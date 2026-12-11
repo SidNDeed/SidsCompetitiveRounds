@@ -39,6 +39,7 @@ namespace CompetitiveRounds
         /// ProximityVictim, DcReportSync x2, SawTargetSync, GrowNormalize,
         /// WeaponCooldownReset, AbyssalRoundReset, FfaMapScale, FfaCardSequence, the shared game
         /// WeaponCooldownReset, RadianceTargetFix, FfaMapScale, FfaCardSequence, the shared game
+        /// WeaponCooldownReset, PhoenixLifeGuard, FfaMapScale, FfaCardSequence, the shared game
         /// token's version). test_peer_build_and_evidence_gates_client.py holds
         /// this list equal to the plugin's cr_ constants whose name says
         /// capability (Capability or CAP).</summary>
@@ -48,6 +49,8 @@ namespace CompetitiveRounds
             "cr_pois2", "cr_pois3", "cr_prox1", "cr_saw1", "cr_wcd1",
             BuildProp, "cr_dc2", "cr_dc3", "cr_ffacfg", "cr_game_token_v", "cr_grow2", "cr_msv2",
             "cr_pois2", "cr_pois3", "cr_prox1", "cr_rad1", "cr_saw1", "cr_wcd1",
+            BuildProp, "cr_dc2", "cr_dc3", "cr_ffacfg", "cr_game_token_v", "cr_grow2", "cr_msv2",
+            "cr_phx2", "cr_pois2", "cr_pois3", "cr_prox1", "cr_saw1", "cr_wcd1",
         };
 
         /// <summary>A printable token: characters outside [A-Za-z0-9_.|+:-] become

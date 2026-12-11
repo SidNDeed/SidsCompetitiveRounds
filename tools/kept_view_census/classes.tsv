@@ -448,3 +448,4 @@ AbyssalRoundReset.cs	AbyssalRoundReset	TryApplyFromRoom	MasterClient	N	the same 
 RadianceTargetFix.cs	RadianceTargetFix	AllFightersCapable	PlayerList	R	whole-room capability quorum over every non-spectator actor, kept or not: an unkept actor only makes the quorum stricter	
 RadianceTargetFix.cs	RadianceTargetFix	ClosestLiveVisibleOpponent	GetPlayersInTeam	N	bug 465: the Radiance wave owner's target among the other team, vanilla's own roster read with the liveness test on the candidate; its only caller returns first under FfaMode.EngineActive(), so a gated (FFA) room never reaches it	
 RadianceTargetFix.cs	RadianceTargetFix	ObserveWave	GetPlayersInTeam	N	bug 465 miss diagnostic: log text only, owner side; its only caller returns first under FfaMode.EngineActive()	
+PhoenixLifeGuard.cs	PhoenixLifeGuard	AllFightersCapable	PlayerList	R	whole-room capability quorum over every non-spectator actor, kept or not: an unkept actor only makes the quorum stricter	
