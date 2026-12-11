@@ -61,7 +61,7 @@ using-directive ends and the stall detector's stream-snapshot field;
 1142 with the late i18n lane's ServerTextRules.cs using-directive end;
 1152 with the session report's play stats: the wire parser's case labels
 of ParsePlayStats, ParseGame[pstats] and Parse[pstats_v]; 1156 with
-ROSTER-OWNER-1: the roster answer's status words in AdminRosterOkText).
+ROSTER-OWNER-1: the roster answer's status words in AdminRosterOkText; 1159 with FIX-475: harmony:PickCallInFence.cs:PickCallInFence_CallInPatch.Postfix#1(MapManager.RPCA_CallInNewMapAndMovePlayers), harmony:PickCallInFence.cs:PickCallInFence_DealPatch.Postfix#3(CardChoice.ReplaceCards), harmony:PickCallInFence.cs:PickCallInFence_StartPickPatch.Prefix#3(CardChoice.StartPick)).
 """
 from __future__ import annotations
 
@@ -1929,6 +1929,9 @@ FIX5_ENDS = [
     ('unity-TeamColorIdentity.cs-TeamColorNametagTint.Update', 'unity:TeamColorIdentity.cs:TeamColorNametagTint.Update', 'TeamColorIdentity.cs:Update'),
     ('unity-VanillaFixes.cs-PlayerNicknameLabelRefresher.OnEnable', 'unity:VanillaFixes.cs:PlayerNicknameLabelRefresher.OnEnable', 'VanillaFixes.cs:OnEnable'),
     ('unity-VanillaFixes.cs-PlayerNicknameRepairDriver.Update', 'unity:VanillaFixes.cs:PlayerNicknameRepairDriver.Update', 'VanillaFixes.cs:Update'),
+    ('harmony-PickCallInFence.cs-PickCallInFence_CallInPatch.Postfix-1-MapManager.RPCA_CallInNewMapAndMovePlayers', 'harmony:PickCallInFence.cs:PickCallInFence_CallInPatch.Postfix#1(MapManager.RPCA_CallInNewMapAndMovePlayers)', 'PickCallInFence.cs:Postfix#1'),
+    ('harmony-PickCallInFence.cs-PickCallInFence_DealPatch.Postfix-3-CardChoice.ReplaceCards', 'harmony:PickCallInFence.cs:PickCallInFence_DealPatch.Postfix#3(CardChoice.ReplaceCards)', 'PickCallInFence.cs:Postfix#3'),
+    ('harmony-PickCallInFence.cs-PickCallInFence_StartPickPatch.Prefix-3-CardChoice.StartPick', 'harmony:PickCallInFence.cs:PickCallInFence_StartPickPatch.Prefix#3(CardChoice.StartPick)', 'PickCallInFence.cs:Prefix#3'),
 ]
 PIN5 = "backend/tests/test_keybind_surfaces.py::test_h1_fix5_each_unresolved_end_is_pinned_in_source[%s]"
 
@@ -1936,7 +1939,7 @@ PIN5 = "backend/tests/test_keybind_surfaces.py::test_h1_fix5_each_unresolved_end
 def test_h1_fix5_the_end_table_is_every_unresolved_end_beyond_the_four(attach4):
     st, cman, att, aman = attach4
     names = [n for i, n, m in FIX5_ENDS]
-    assert len(names) == len(set(names)) == len({i for i, n, m in FIX5_ENDS}) == 1156
+    assert len(names) == len(set(names)) == len({i for i, n, m in FIX5_ENDS}) == 1159
     extra = set(att["unresolved"]) - set(names)
     assert len(extra) == 4 and RESET_MENU in extra, sorted(extra)
     assert set(names) <= set(att["unresolved"]), sorted(set(names) - set(att["unresolved"]))
