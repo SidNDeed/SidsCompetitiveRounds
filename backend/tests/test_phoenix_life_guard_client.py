@@ -204,6 +204,14 @@ def check_quorum(src):
     return probs
 
 
+# The other fixes' room-edge resets, in the order they stand at the head of
+# OnJoinedRoom (bug 475's pick fence before, bug 472's verdict after).
+_JOIN_PEER_RESETS = (
+    "try { PickCallInFence.ResetForRoomChange(); } catch { }",
+    "try { PoisonSync.ResetVerdict(); } catch { }",
+)
+
+
 def check_reset(main_src, guard_src):
     m, g = _code(main_src), _code(guard_src)
     probs = []
@@ -219,7 +227,14 @@ def check_reset(main_src, guard_src):
         if r >= 0 and disc.find(call) > r:
             probs.append("OnDisconnected resets after an early return")
     join = _body(m, r"public void OnJoinedRoom\s*\(\s*\)")
-    if join is None or not join[1:].lstrip().startswith("try { " + call):
+    # First = before anything else the join does. Only the other fixes'
+    # room-edge clears of their own state (named, a closed list) may share
+    # the head of OnJoinedRoom with it; their order there changes nothing.
+    head = join[1:].lstrip() if join is not None else ""
+    for peer in _JOIN_PEER_RESETS:
+        if head.startswith(peer):
+            head = head[len(peer):].lstrip()
+    if join is None or not head.startswith("try { " + call):
         probs.append("OnJoinedRoom does not reset first")
     body = _body(g, r"static void ResetForRoomChange\s*\(")
     if body is None:
@@ -385,10 +400,20 @@ MUTANTS = [
     ("quorum", GUARD, "if (fighterCount == 0) return false;", "if (fighterCount == 0) return true;"),
     ("quorum", GUARD, "if (!(v is int) || (int)v != CapabilityValue)", "if (false)"),
     ("quorum", GUARD, "if (actor == null) return false;", "if (actor == null) continue;"),
-    ("reset", MAIN, "OnRoomLeft(); } catch { }\n" + _RESET_LINE + "   // bug 429 r2: every room edge\n",
-     "OnRoomLeft(); } catch { }\n"),
-    ("reset", MAIN, "        public void OnJoinedRoom()\n        {\n" + _RESET_LINE + "   // bug 429 r2: every room edge\n",
-     "        public void OnJoinedRoom()\n        {\n"),
+    # OnDisconnected (bug 472's comment ends at "edge" there, and goes on in OnJoinedRoom)
+    ("reset", MAIN, "PickCallInFence.ResetForRoomChange(); } catch { }\n" + _RESET_LINE + "   // bug 429 r2: every room edge\n"
+     "            try { PoisonSync.ResetVerdict(); } catch { }   // bug 472: every room edge\n",
+     "PickCallInFence.ResetForRoomChange(); } catch { }\n"
+     "            try { PoisonSync.ResetVerdict(); } catch { }   // bug 472: every room edge\n"),
+    # OnJoinedRoom: the reset taken out
+    ("reset", MAIN, "PickCallInFence.ResetForRoomChange(); } catch { }\n" + _RESET_LINE + "   // bug 429 r2: every room edge\n"
+     "            try { PoisonSync.ResetVerdict(); } catch { }   // bug 472: every room edge;",
+     "PickCallInFence.ResetForRoomChange(); } catch { }\n"
+     "            try { PoisonSync.ResetVerdict(); } catch { }   // bug 472: every room edge;"),
+    # OnJoinedRoom: other work put before the reset (the peer list is closed)
+    ("reset", MAIN, "anything this join starts can reach a call-in.\n            try { PickCallInFence.ResetForRoomChange(); } catch { }\n" + _RESET_LINE,
+     "anything this join starts can reach a call-in.\n            try { PickCallInFence.ResetForRoomChange(); } catch { }\n"
+     "            AvatarDefaults.Evaluate(\"join\");\n" + _RESET_LINE),
     ("reset", MAIN, "ResetDiag(PhoenixLifeGuard.Diag401Key); } catch { }\n" + _RESET_LINE + "\n",
      "ResetDiag(PhoenixLifeGuard.Diag401Key); } catch { }\n"),
     ("reset", GUARD, "            _serial.Clear();\n", ""),
