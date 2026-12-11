@@ -3608,6 +3608,8 @@ namespace CompetitiveRounds
                 // first — the fence is a property of the join op, not of a
                 // feature.
                 WeaponCooldownReset.StageCapability("pre-join");
+                // Bug 466's cr_aby1 rides the same fence for the same reason.
+                AbyssalRoundReset.StageCapability("pre-join");
             }
             catch (Exception ex) { VanillaFixSupport.LogError("GrowPreJoinSync", ex); }
         }
