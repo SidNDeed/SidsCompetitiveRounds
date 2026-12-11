@@ -274,7 +274,10 @@ namespace CompetitiveRounds
                 if (!had || !(prev > 0f && sep < 0f)) continue;
                 if (spentThisFrame || w.Logged.Contains(pid)) continue;
                 w.Logged.Add(pid);
-                VanillaFixSupport.DiagLimited(MissKey,
+                // Budget first (review r1): a spent budget builds no line and
+                // casts no ray.
+                if (!VanillaFixSupport.TryReserveDiag(MissKey, 12)) return;
+                VanillaFixSupport.WriteReservedDiag(
                     "[RADIANCE-DIAG] wave of PlayerID=" + owner.PlayerID.ToString(CultureInfo.InvariantCulture)
                     + " passed over PlayerID=" + pid.ToString(CultureInfo.InvariantCulture)
                     + " with no hit: separation " + prev.ToString("0.00", CultureInfo.InvariantCulture)
@@ -284,7 +287,7 @@ namespace CompetitiveRounds
                     + ", frame " + (Time.deltaTime * 1000f).ToString("0.0", CultureInfo.InvariantCulture) + " ms"
                     + ", target dead=" + (p.data.dead ? "yes" : "no")
                     + ", wave already spent=" + (done ? "yes" : "no")
-                    + ", sight " + Blocker(pm, centre, p), 12);
+                    + ", sight " + Blocker(pm, centre, p));
             }
         }
 
@@ -313,8 +316,14 @@ namespace CompetitiveRounds
     /// <summary>Bug 465: the gated replacement of LineRangeEffect.Update
     /// outside FFA. FFA returns at once: its own replacement
     /// (LineRangeEffect_FfaOwnerExclusion_Patch) decides there and returns
-    /// false, and HarmonyX runs every prefix (#352). Every arm that has
-    /// applied nothing returns true, so vanilla runs as before.</summary>
+    /// false, and HarmonyX runs every prefix (#352).
+    /// THE CONTRACT (review r1): the setup paths BEFORE the replacement takes
+    /// the wave (FFA, a spent or foreign wave, the gate closed, a missing owner
+    /// or line, a fault while choosing the target) return true, so vanilla
+    /// runs as before. Once it has taken the wave, EVERY exit returns false:
+    /// no target, out of the band, a hit, or a fault while hitting. Returning
+    /// true there would run vanilla's mis-indexed targeting for that frame,
+    /// the very defect this replaces.</summary>
     [HarmonyPatch(typeof(LineRangeEffect), "Update")]
     internal static class RadianceTargetPatch
     {

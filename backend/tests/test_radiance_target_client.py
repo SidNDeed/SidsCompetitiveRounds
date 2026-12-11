@@ -165,6 +165,35 @@ def check_diag(src):
     return probs
 
 
+def check_taken(src):
+    """Review r1: once the replacement has taken the wave, every exit returns
+    false (no target, out of band, a hit, a fault while hitting); only the
+    setup paths before it return true."""
+    p = _prefix(src) or ""
+    probs = []
+    t = p.find("target = RadianceTargetFix.ClosestLiveVisibleOpponent(__instance);")
+    if t < 0:
+        return ["no target choice"]
+    after = p[p.find("}", p.find("catch (Exception ex)", t)) + 1:]
+    if "if (target == null) return false;" not in after:
+        probs.append("no target hands the frame back to vanilla")
+    if "return true;" in after:
+        probs.append("an exit after the wave is taken returns true")
+    if not after.rstrip().rstrip("}").rstrip().endswith("return false;"):
+        probs.append("the replacement does not end by returning false")
+    return probs
+
+
+def check_diag_budget(src):
+    ob = _body(_code(src), r"static void ObserveWave\s*\(") or ""
+    g = ob.find("if (!VanillaFixSupport.TryReserveDiag(MissKey, 12)) return;")
+    w = ob.find("VanillaFixSupport.WriteReservedDiag(")
+    k = ob.find("Blocker(pm, centre, p)")
+    if g < 0 or not (g < w < k):
+        return ["the budget is not tested before the line is built and the ray cast"]
+    return [] if "DiagLimited(MissKey" not in ob else ["the line still goes through DiagLimited"]
+
+
 def check_wiring(main_src, fixes_src, peer_src):
     m, f = _code(main_src), _code(fixes_src)
     probs = []
@@ -190,6 +219,8 @@ CHECKS = {
     "target": ((FIX,), check_target),
     "quorum": ((FIX,), check_quorum),
     "diag": ((FIX,), check_diag),
+    "taken": ((FIX,), check_taken),
+    "diag_budget": ((FIX,), check_diag_budget),
     "wiring": ((MAIN, FIXES, PEER), check_wiring),
 }
 
@@ -206,6 +237,8 @@ MUTANTS = {
                '[HarmonyPatch(typeof(PlayerManager), "GetClosestPlayerInTeam")]\n    internal static class RadianceTargetPatch'),
     "quorum": (FIX, "if (fighterCount == 0) return false;", "if (fighterCount == 0) return true;"),
     "diag": (FIX, "                RadianceTargetFix.ObserveWave(__instance);\n", ""),
+    "taken": (FIX, "if (target == null) return false;", "if (target == null) return true;"),
+    "diag_budget": (FIX, "                if (!VanillaFixSupport.TryReserveDiag(MissKey, 12)) return;\n", ""),
     "wiring": (MAIN, "            try { RadianceTargetFix.ResetForRoomChange(); } catch { }\n", ""),
 }
 def _run(key, override=None):
