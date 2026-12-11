@@ -3610,6 +3610,8 @@ namespace CompetitiveRounds
                 WeaponCooldownReset.StageCapability("pre-join");
                 // Bug 466's cr_aby1 rides the same fence for the same reason.
                 AbyssalRoundReset.StageCapability("pre-join");
+                // Bug 465's cr_rad1 rides the same fence for the same reason.
+                RadianceTargetFix.StageCapability("pre-join");
             }
             catch (Exception ex) { VanillaFixSupport.LogError("GrowPreJoinSync", ex); }
         }

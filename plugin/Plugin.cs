@@ -3741,6 +3741,8 @@ namespace CompetitiveRounds
             try { WeaponCooldownReset.StageCapability("tick"); } catch { }
             // Bug 466: the round-end Abyssal reset capability, same staging rules.
             try { AbyssalRoundReset.StageCapability("tick"); } catch { }
+            // Bug 465: the Radiance target capability, same staging rules.
+            try { RadianceTargetFix.StageCapability("tick"); } catch { }
             // Same one-shot pre-join stage for the saw-targeting capability
             // (bug #380's gated half). Self-guarded, so this is free once staged.
             try { SawTargetSync.StageCapability("tick"); } catch { }
@@ -3863,6 +3865,7 @@ namespace CompetitiveRounds
                         try { ProximityVictimGate.RepublishCapability(); } catch { }
                         try { WeaponCooldownReset.RevokeCapability(); } catch { }
                         try { AbyssalRoundReset.RevokeCapability(); } catch { }
+                        try { RadianceTargetFix.RevokeCapability(); } catch { }
                         try { SawTargetSync.RevokeCapability(); } catch { }
                         // Same for the DC-election capability: a disabled mod runs no
                         // election at all, and a peer counting us as a census seat
@@ -6550,6 +6553,9 @@ namespace CompetitiveRounds
             try { PickCallInFence.ResetForRoomChange(); } catch { }
             try { VanillaFixSupport.ResetDiag(AbyssalRoundReset.DiagKey); } catch { }
             try { AbyssalRoundReset.ResetForRoomChange(); } catch { }
+            try { VanillaFixSupport.ResetDiag(RadianceTargetFix.DiagKey); } catch { }
+            try { VanillaFixSupport.ResetDiag(RadianceTargetFix.MissKey); } catch { }
+            try { RadianceTargetFix.ResetForRoomChange(); } catch { }
             // A ghost loop at the MENU is the most audible variant of the
             // sound leak — sweep once on the reliable exit edge (Aug 22).
             try { RoundSoundSweep.Schedule("room-leave"); } catch { }
