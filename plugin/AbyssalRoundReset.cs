@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using System.Linq;
 using System.Reflection;
 using HarmonyLib;
 using Photon.Pun;
@@ -207,6 +208,117 @@ namespace CompetitiveRounds
         internal static void ResetForRoomChange()
         {
             _lastLogKey = "";
+            _pendingKey = null;
+        }
+
+        // ── One verdict per transition (review round 1, MEDIUM) ────────────
+        //
+        // Each machine used to judge the quorum itself at its own RPCA_NextRound,
+        // so a join or leave still in flight could make the master reset while
+        // a peer refused, or the reverse. Now the MASTER alone judges, at its
+        // accepted RPCA_NextRound, and publishes the verdict as a room property
+        // keyed by that transition: "<master actor>|<key>|<1 or 0>", the key
+        // being RPCA_NextRound's six arguments, which every machine receives
+        // identically and which change at every transition of a game. Every
+        // modded machine applies the reset when the verdict for ITS pending
+        // transition says yes, whenever it arrives, until the call-in of the
+        // next map (the end of the pick): the master at once, the others on
+        // the property's arrival (or at their RPCA_NextRound when it came
+        // first). A verdict from anyone but the current master, for another
+        // transition, or arriving after the call-in is ignored, and a lost one
+        // is never applied: every such case leaves vanilla's own reset at the
+        // post-pick revive, which is today's behaviour.
+        internal const string VerdictProp = "cr_aby1v";
+        private static string _pendingKey;
+
+        internal static string TransitionKey(int losing, int winning, int p1Points, int p2Points, int p1Rounds, int p2Rounds)
+        {
+            return string.Join(":", new[] { losing, winning, p1Points, p2Points, p1Rounds, p2Rounds }
+                .Select(i => i.ToString(CultureInfo.InvariantCulture)).ToArray());
+        }
+
+        /// <summary>RPCA_NextRound accepted on this machine (false to true on
+        /// isTransitioning). Offline the machine is the whole room and decides
+        /// for itself; online only the master decides.</summary>
+        internal static void OnTransition(string key)
+        {
+            _pendingKey = key;
+            bool offline = false;
+            try { offline = PhotonNetwork.OfflineMode; } catch { }
+            if (offline)
+            {
+                if (ShouldApply()) Apply("offline");
+                return;
+            }
+            if (!PhotonNetwork.InRoom || PhotonNetwork.CurrentRoom == null) { _pendingKey = null; return; }
+            if (PhotonNetwork.IsMasterClient)
+            {
+                bool yes = ShouldApply();
+                try
+                {
+                    PhotonNetwork.CurrentRoom.SetCustomProperties(new ExitGames.Client.Photon.Hashtable
+                    {
+                        { VerdictProp, PhotonNetwork.LocalPlayer.ActorNumber.ToString(CultureInfo.InvariantCulture)
+                            + "|" + key + "|" + (yes ? "1" : "0") }
+                    });
+                }
+                catch (Exception ex) { VanillaFixSupport.LogError("AbyssalRoundReset", ex); }
+                if (yes) Apply("master verdict");
+                else _pendingKey = null;
+                return;
+            }
+            TryApplyFromRoom("own transition");
+        }
+
+        /// <summary>Plugin.OnRoomPropertiesUpdate.</summary>
+        internal static void OnRoomProps(ExitGames.Client.Photon.Hashtable changed)
+        {
+            try
+            {
+                if (changed == null || !changed.ContainsKey(VerdictProp)) return;
+                TryApplyFromRoom("verdict arrived");
+            }
+            catch (Exception ex) { VanillaFixSupport.LogError("AbyssalRoundReset", ex); }
+        }
+
+        /// <summary>The call-in of the next map ends the pick: a verdict after
+        /// it is too late to be an early reset.</summary>
+        internal static void EndPending()
+        {
+            _pendingKey = null;
+        }
+
+        private static void TryApplyFromRoom(string why)
+        {
+            try
+            {
+                if (_pendingKey == null) return;
+                if (Plugin.modDisabled || !PatchesLive || !_staged) { _pendingKey = null; return; }
+                var room = PhotonNetwork.CurrentRoom;
+                var master = PhotonNetwork.MasterClient;
+                if (room == null || master == null || room.CustomProperties == null) return;
+                object raw;
+                if (!room.CustomProperties.TryGetValue(VerdictProp, out raw)) return;
+                var s = raw as string;
+                if (s == null) return;
+                var parts = s.Split('|');
+                if (parts.Length != 3) return;
+                if (parts[0] != master.ActorNumber.ToString(CultureInfo.InvariantCulture)) return;
+                if (parts[1] != _pendingKey) return;   // another transition's verdict: wait for ours
+                if (parts[2] == "1") Apply(why);
+                else _pendingKey = null;
+            }
+            catch (Exception ex) { VanillaFixSupport.LogError("AbyssalRoundReset", ex); }
+        }
+
+        private static void Apply(string why)
+        {
+            _pendingKey = null;   // once per transition
+            int reset = ResetAll();
+            if (reset > 0)
+                VanillaFixSupport.DiagLimited(DiagKey,
+                    "AbyssalRoundReset: reset " + reset.ToString(CultureInfo.InvariantCulture) +
+                    " Abyssal Countdown(s) at the point/round end instead of at the post-pick revive (bug 466, " + why + ")", 6);
         }
 
         /// <summary>Runs the card's own reset on every live AbyssalCountdown
@@ -240,17 +352,14 @@ namespace CompetitiveRounds
 
         [HarmonyPostfix]
         [HarmonyPriority(Priority.Last)]
-        private static void Postfix(GM_ArmsRace __instance, bool __state)
+        private static void Postfix(GM_ArmsRace __instance, bool __state, int losingTeamID, int winningTeamID,
+                                    int p1PointsSet, int p2PointsSet, int p1RoundsSet, int p2RoundsSet)
         {
             try
             {
                 if (!__state || __instance == null || !__instance.isTransitioning) return;
-                if (!AbyssalRoundReset.ShouldApply()) return;
-                int reset = AbyssalRoundReset.ResetAll();
-                if (reset > 0)
-                    VanillaFixSupport.DiagLimited(AbyssalRoundReset.DiagKey,
-                        "AbyssalRoundReset: reset " + reset.ToString(CultureInfo.InvariantCulture) +
-                        " Abyssal Countdown(s) at the point/round end instead of at the post-pick revive (bug 466)", 6);
+                AbyssalRoundReset.OnTransition(AbyssalRoundReset.TransitionKey(
+                    losingTeamID, winningTeamID, p1PointsSet, p2PointsSet, p1RoundsSet, p2RoundsSet));
             }
             catch (Exception ex) { VanillaFixSupport.LogError("AbyssalRoundReset", ex); }
         }
@@ -261,6 +370,20 @@ namespace CompetitiveRounds
             if (original != null) return exception;
             if (exception == null) AbyssalRoundReset.PatchesLive = true;
             return VanillaFixSupport.Cleanup("AbyssalRoundReset", exception);
+        }
+    }
+
+    /// <summary>The call-in of the next map ends the pick, and with it the
+    /// window in which a late verdict may still reset (bug 466). If this does
+    /// not attach, the window runs to the next transition, where the pending
+    /// key is replaced: a stale verdict never matches a new key.</summary>
+    [HarmonyPatch(typeof(MapManager), "RPCA_CallInNewMapAndMovePlayers")]
+    internal static class AbyssalRoundResetCallInPatch
+    {
+        [HarmonyPostfix]
+        private static void Postfix()
+        {
+            try { AbyssalRoundReset.EndPending(); } catch { }
         }
     }
 }

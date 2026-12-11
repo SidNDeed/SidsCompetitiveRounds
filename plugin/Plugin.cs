@@ -5619,6 +5619,8 @@ namespace CompetitiveRounds
             // RJ Stage 2 (S4 step 5): an absent seat's grant (cr_tap) is
             // applied through the one seat-log writer on every client.
             try { TeamHoldPick.OnRoomProps(propertiesThatChanged); } catch { }
+            // Bug 466: the master's one verdict for this transition.
+            try { AbyssalRoundReset.OnRoomProps(propertiesThatChanged); } catch { }
         }
         public void OnMasterClientSwitched(Photon.Realtime.Player newMasterClient)
         {
