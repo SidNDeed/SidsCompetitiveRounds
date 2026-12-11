@@ -181,10 +181,33 @@ def check_callin(src):
     return probs
 
 
+ROOM_PATHS = (
+    ("OnLeftRoom", r"public void OnLeftRoom\s*\("),
+    ("OnDisconnected", r"public void OnDisconnected\s*\("),
+    ("OnJoinedRoom", r"public void OnJoinedRoom\s*\("),
+)
+
+
 def check_room(main_src):
+    """The fence resets on each documented room edge: the reliable exit, a
+    disconnect that may never reach OnLeftRoom, and every join (review r2)."""
     code = _code(main_src)
-    n = code.count("PickCallInFence.ResetForRoomChange()")
-    return [] if n == 1 else ["Plugin.cs resets the pick fence %d times at the room exit (want 1)" % n]
+    probs = []
+    for name, rx in ROOM_PATHS:
+        body = _body(code, rx)
+        if body is None:
+            probs.append("no " + name)
+            continue
+        n = body.count("PickCallInFence.ResetForRoomChange()")
+        if n != 1:
+            probs.append("%s resets the pick fence %d times (want 1)" % (name, n))
+    if "OnDisconnected" not in " ".join(probs):
+        body = _body(code, r"public void OnDisconnected\s*\(")
+        r = body.find("PickCallInFence.ResetForRoomChange()")
+        e = body.find("if (Diag2v2.PendingSlot() < 0) return;")
+        if e >= 0 and r > e:
+            probs.append("OnDisconnected resets the pick fence after an early return")
+    return probs
 
 
 def check_extra(src):
@@ -223,7 +246,9 @@ CHECKS = {
     "selected": (FENCE, check_selected),
     "cancel": (FENCE, check_cancel),
     "callin": (FENCE, check_callin),
-    "room": (MAIN, check_room),
+    "room_left": (MAIN, check_room),
+    "room_disconnected": (MAIN, check_room),
+    "room_joined": (MAIN, check_room),
     "extra": (FENCE, check_extra),
     "part_a": (FIXES, check_part_a),
 }
@@ -236,7 +261,14 @@ MUTANTS = {
     "cancel": ("ClearExtraPickGrant();\n            try { cc.pickrID = -1; } catch { }",
                "ClearExtraPickGrant();\n            cc.StopAllCoroutines();\n            try { cc.pickrID = -1; } catch { }"),
     "callin": ("if (!_awaitingCallIn) return;", ""),
-    "room": ("try { PickCallInFence.ResetForRoomChange(); } catch { }", ""),
+    # One mutant per room edge (review r2): each anchor holds the comment line
+    # above its call, so it names exactly one path.
+    "room_left": ("// with the room, so a rejoin starts with no call-in awaited.\n"
+                  "            try { PickCallInFence.ResetForRoomChange(); } catch { }", ""),
+    "room_disconnected": ("// before the early return below, and idempotent.\n"
+                          "            try { PickCallInFence.ResetForRoomChange(); } catch { }", ""),
+    "room_joined": ("// anything this join starts can reach a call-in.\n"
+                    "            try { PickCallInFence.ResetForRoomChange(); } catch { }", ""),
     "extra": ("                PickCallInFence.ClearExtraPickGrant();\n                __instance.pickrID = -1;",
               "                __instance.pickrID = -1;"),
     "part_a": ("cache[global::Player.VAR_TEAMID] = slot;", ""),
