@@ -61,7 +61,7 @@ using-directive ends and the stall detector's stream-snapshot field;
 1142 with the late i18n lane's ServerTextRules.cs using-directive end;
 1152 with the session report's play stats: the wire parser's case labels
 of ParsePlayStats, ParseGame[pstats] and Parse[pstats_v]; 1156 with
-ROSTER-OWNER-1: the roster answer's status words in AdminRosterOkText; 1159 with FIX-475: harmony:PickCallInFence.cs:PickCallInFence_CallInPatch.Postfix#1(MapManager.RPCA_CallInNewMapAndMovePlayers), harmony:PickCallInFence.cs:PickCallInFence_DealPatch.Postfix#3(CardChoice.ReplaceCards), harmony:PickCallInFence.cs:PickCallInFence_StartPickPatch.Prefix#3(CardChoice.StartPick)).
+ROSTER-OWNER-1: the roster answer's status words in AdminRosterOkText; 1159 with FIX-475: harmony:PickCallInFence.cs:PickCallInFence_CallInPatch.Postfix#1(MapManager.RPCA_CallInNewMapAndMovePlayers), harmony:PickCallInFence.cs:PickCallInFence_DealPatch.Postfix#3(CardChoice.ReplaceCards), harmony:PickCallInFence.cs:PickCallInFence_StartPickPatch.Prefix#3(CardChoice.StartPick); 1173 with FOLD-1211: harmony:AbyssalRoundReset.cs:AbyssalRoundResetPatch.Cleanup(GM_ArmsRace.RPCA_NextRound), harmony:AbyssalRoundReset.cs:AbyssalRoundResetPatch.Postfix#1(GM_ArmsRace.RPCA_NextRound), harmony:PhoenixLifeGuard.cs:PhoenixDiagFinalDeathPatch.Prefix#3(HealthHandler.RPCA_Die), harmony:PhoenixLifeGuard.cs:PhoenixLifeSerialPatch.Cleanup#2(HealthHandler.RPCA_Die_Phoenix), harmony:PhoenixLifeGuard.cs:PhoenixLifeSerialPatch.Prefix#2(HealthHandler.RPCA_Die_Phoenix), harmony:PhoenixLifeGuard.cs:PhoenixOwnerSendPatch.Prefix#1(?), harmony:PoisonSync.cs:PoisonArmPatch.Prefix#5(RayHitPoison.DoHitEffect), harmony:PoisonSync.cs:PoisonDeathFlushPatch.After#6(HealthHandler.RPCA_Die), harmony:PoisonSync.cs:PoisonFirstPointPatch.After#3(MapManager.RPCA_CallInNewMapAndMovePlayers), harmony:PoisonSync.cs:PoisonFirstPointPatch.Cleanup#5(MapManager.RPCA_CallInNewMapAndMovePlayers), harmony:PoisonSync.cs:PoisonHitBracketPatch.Prefix#4(ProjectileHit.Hit), harmony:PoisonSync.cs:PoisonPhoenixBoundaryPatch.After#5(HealthHandler.RPCA_Die_Phoenix), harmony:PoisonSync.cs:PoisonPointBoundaryPatch.After#4(?), harmony:PoisonSync.cs:PoisonVerdictSendPatch.Prefix#2(?), harmony:PoisonSync.cs:PoisonWholeRoomStartPatch.Before#2(GM_ArmsRace.DoStartGame), harmony:PoisonSync.cs:PoisonWholeRoomStartPatch.Cleanup#3(GM_ArmsRace.DoStartGame), harmony:PoisonSync.cs:SawPointEvidencePatch.Before#1(Saw.Update), harmony:RadianceTargetFix.cs:RadianceTargetPatch.Cleanup(LineRangeEffect.Update), harmony:RadianceTargetFix.cs:RadianceTargetPatch.Postfix(LineRangeEffect.Update), harmony:RadianceTargetFix.cs:RadianceTargetPatch.Prefix(LineRangeEffect.Update)).
 """
 from __future__ import annotations
 
@@ -1773,20 +1773,14 @@ FIX5_ENDS = [
     ('harmony-Plugin.cs-QuickplayChurnFreezePatch.Postfix-3-NetworkConnectionHandler.OnPlayerEnteredRoom', 'harmony:Plugin.cs:QuickplayChurnFreezePatch.Postfix#3(NetworkConnectionHandler.OnPlayerEnteredRoom)', 'Plugin.cs:Postfix#3'),
     ('harmony-PoisonSync.cs-PointEndEvidencePatch.After-2', 'harmony:PoisonSync.cs:PointEndEvidencePatch.After#2(?)', 'PoisonSync.cs:After#2'),
     ('harmony-PoisonSync.cs-PoisonArmPatch.Finalizer-3-RayHitPoison.DoHitEffect', 'harmony:PoisonSync.cs:PoisonArmPatch.Finalizer#3(RayHitPoison.DoHitEffect)', 'PoisonSync.cs:Finalizer#3'),
-    ('harmony-PoisonSync.cs-PoisonArmPatch.Prefix-4-RayHitPoison.DoHitEffect', 'harmony:PoisonSync.cs:PoisonArmPatch.Prefix#4(RayHitPoison.DoHitEffect)', 'PoisonSync.cs:Prefix#4'),
-    ('harmony-PoisonSync.cs-PoisonDeathFlushPatch.After-5-HealthHandler.RPCA_Die', 'harmony:PoisonSync.cs:PoisonDeathFlushPatch.After#5(HealthHandler.RPCA_Die)', 'PoisonSync.cs:After#5'),
     ('harmony-PoisonSync.cs-PoisonDotSchedulerPatch.Cleanup-2-DamageOverTime.TakeDamageOverTime', 'harmony:PoisonSync.cs:PoisonDotSchedulerPatch.Cleanup#2(DamageOverTime.TakeDamageOverTime)', 'PoisonSync.cs:Cleanup#2'),
     ('harmony-PoisonSync.cs-PoisonDotSchedulerPatch.Prefix-1-DamageOverTime.TakeDamageOverTime', 'harmony:PoisonSync.cs:PoisonDotSchedulerPatch.Prefix#1(DamageOverTime.TakeDamageOverTime)', 'PoisonSync.cs:Prefix#1'),
     ('harmony-PoisonSync.cs-PoisonHitBracketPatch.Finalizer-2-ProjectileHit.Hit', 'harmony:PoisonSync.cs:PoisonHitBracketPatch.Finalizer#2(ProjectileHit.Hit)', 'PoisonSync.cs:Finalizer#2'),
-    ('harmony-PoisonSync.cs-PoisonHitBracketPatch.Prefix-3-ProjectileHit.Hit', 'harmony:PoisonSync.cs:PoisonHitBracketPatch.Prefix#3(ProjectileHit.Hit)', 'PoisonSync.cs:Prefix#3'),
-    ('harmony-PoisonSync.cs-PoisonPhoenixBoundaryPatch.After-4-HealthHandler.RPCA_Die_Phoenix', 'harmony:PoisonSync.cs:PoisonPhoenixBoundaryPatch.After#4(HealthHandler.RPCA_Die_Phoenix)', 'PoisonSync.cs:After#4'),
     ('harmony-PoisonSync.cs-PoisonPhoenixBoundaryPatch.Threw-3-HealthHandler.RPCA_Die_Phoenix', 'harmony:PoisonSync.cs:PoisonPhoenixBoundaryPatch.Threw#3(HealthHandler.RPCA_Die_Phoenix)', 'PoisonSync.cs:Threw#3'),
-    ('harmony-PoisonSync.cs-PoisonPointBoundaryPatch.After-3', 'harmony:PoisonSync.cs:PoisonPointBoundaryPatch.After#3(?)', 'PoisonSync.cs:After#3'),
     ('harmony-PoisonSync.cs-PoisonPointBoundaryPatch.Threw-2', 'harmony:PoisonSync.cs:PoisonPointBoundaryPatch.Threw#2(?)', 'PoisonSync.cs:Threw#2'),
     ('harmony-PoisonSync.cs-PoisonReviveFencePatch.AfterRevive-HealthHandler.Revive', 'harmony:PoisonSync.cs:PoisonReviveFencePatch.AfterRevive(HealthHandler.Revive)', 'PoisonSync.cs:AfterRevive'),
     ('harmony-PoisonSync.cs-PoisonReviveFencePatch.Threw-1-HealthHandler.Revive', 'harmony:PoisonSync.cs:PoisonReviveFencePatch.Threw#1(HealthHandler.Revive)', 'PoisonSync.cs:Threw#1'),
     ('harmony-PoisonSync.cs-SawPointEvidencePatch.After-1-Saw.Update', 'harmony:PoisonSync.cs:SawPointEvidencePatch.After#1(Saw.Update)', 'PoisonSync.cs:After#1'),
-    ('harmony-PoisonSync.cs-SawPointEvidencePatch.Before-Saw.Update', 'harmony:PoisonSync.cs:SawPointEvidencePatch.Before(Saw.Update)', 'PoisonSync.cs:Before'),
     ('harmony-ProximityVictimPatches.cs-DealDamageToPlayerFreshVictimPatch.BeforeGo-1-DealDamageToPlayer.Go', 'harmony:ProximityVictimPatches.cs:DealDamageToPlayerFreshVictimPatch.BeforeGo#1(DealDamageToPlayer.Go)', 'ProximityVictimPatches.cs:BeforeGo#1'),
     ('harmony-ProximityVictimPatches.cs-StunPlayerFreshVictimPatch.BeforeGo-2-StunPlayer.Go', 'harmony:ProximityVictimPatches.cs:StunPlayerFreshVictimPatch.BeforeGo#2(StunPlayer.Go)', 'ProximityVictimPatches.cs:BeforeGo#2'),
     ('harmony-ProximityVictimPatches.cs-TeleportToOpponentFreshVictimPatch.BeforeGo-3-TeleportToOpponent.Go', 'harmony:ProximityVictimPatches.cs:TeleportToOpponentFreshVictimPatch.BeforeGo#3(TeleportToOpponent.Go)', 'ProximityVictimPatches.cs:BeforeGo#3'),
@@ -1932,6 +1926,26 @@ FIX5_ENDS = [
     ('harmony-PickCallInFence.cs-PickCallInFence_CallInPatch.Postfix-1-MapManager.RPCA_CallInNewMapAndMovePlayers', 'harmony:PickCallInFence.cs:PickCallInFence_CallInPatch.Postfix#1(MapManager.RPCA_CallInNewMapAndMovePlayers)', 'PickCallInFence.cs:Postfix#1'),
     ('harmony-PickCallInFence.cs-PickCallInFence_DealPatch.Postfix-3-CardChoice.ReplaceCards', 'harmony:PickCallInFence.cs:PickCallInFence_DealPatch.Postfix#3(CardChoice.ReplaceCards)', 'PickCallInFence.cs:Postfix#3'),
     ('harmony-PickCallInFence.cs-PickCallInFence_StartPickPatch.Prefix-3-CardChoice.StartPick', 'harmony:PickCallInFence.cs:PickCallInFence_StartPickPatch.Prefix#3(CardChoice.StartPick)', 'PickCallInFence.cs:Prefix#3'),
+    ('harmony-AbyssalRoundReset.cs-AbyssalRoundResetPatch.Cleanup-GM_ArmsRace.RPCA_NextRound', 'harmony:AbyssalRoundReset.cs:AbyssalRoundResetPatch.Cleanup(GM_ArmsRace.RPCA_NextRound)', 'AbyssalRoundReset.cs:Cleanup'),
+    ('harmony-AbyssalRoundReset.cs-AbyssalRoundResetPatch.Postfix-1-GM_ArmsRace.RPCA_NextRound', 'harmony:AbyssalRoundReset.cs:AbyssalRoundResetPatch.Postfix#1(GM_ArmsRace.RPCA_NextRound)', 'AbyssalRoundReset.cs:Postfix#1'),
+    ('harmony-PhoenixLifeGuard.cs-PhoenixDiagFinalDeathPatch.Prefix-3-HealthHandler.RPCA_Die', 'harmony:PhoenixLifeGuard.cs:PhoenixDiagFinalDeathPatch.Prefix#3(HealthHandler.RPCA_Die)', 'PhoenixLifeGuard.cs:Prefix#3'),
+    ('harmony-PhoenixLifeGuard.cs-PhoenixLifeSerialPatch.Cleanup-2-HealthHandler.RPCA_Die_Phoenix', 'harmony:PhoenixLifeGuard.cs:PhoenixLifeSerialPatch.Cleanup#2(HealthHandler.RPCA_Die_Phoenix)', 'PhoenixLifeGuard.cs:Cleanup#2'),
+    ('harmony-PhoenixLifeGuard.cs-PhoenixLifeSerialPatch.Prefix-2-HealthHandler.RPCA_Die_Phoenix', 'harmony:PhoenixLifeGuard.cs:PhoenixLifeSerialPatch.Prefix#2(HealthHandler.RPCA_Die_Phoenix)', 'PhoenixLifeGuard.cs:Prefix#2'),
+    ('harmony-PhoenixLifeGuard.cs-PhoenixOwnerSendPatch.Prefix-1', 'harmony:PhoenixLifeGuard.cs:PhoenixOwnerSendPatch.Prefix#1(?)', 'PhoenixLifeGuard.cs:Prefix#1'),
+    ('harmony-PoisonSync.cs-PoisonArmPatch.Prefix-5-RayHitPoison.DoHitEffect', 'harmony:PoisonSync.cs:PoisonArmPatch.Prefix#5(RayHitPoison.DoHitEffect)', 'PoisonSync.cs:Prefix#5'),
+    ('harmony-PoisonSync.cs-PoisonDeathFlushPatch.After-6-HealthHandler.RPCA_Die', 'harmony:PoisonSync.cs:PoisonDeathFlushPatch.After#6(HealthHandler.RPCA_Die)', 'PoisonSync.cs:After#6'),
+    ('harmony-PoisonSync.cs-PoisonFirstPointPatch.After-3-MapManager.RPCA_CallInNewMapAndMovePlayers', 'harmony:PoisonSync.cs:PoisonFirstPointPatch.After#3(MapManager.RPCA_CallInNewMapAndMovePlayers)', 'PoisonSync.cs:After#3'),
+    ('harmony-PoisonSync.cs-PoisonFirstPointPatch.Cleanup-5-MapManager.RPCA_CallInNewMapAndMovePlayers', 'harmony:PoisonSync.cs:PoisonFirstPointPatch.Cleanup#5(MapManager.RPCA_CallInNewMapAndMovePlayers)', 'PoisonSync.cs:Cleanup#5'),
+    ('harmony-PoisonSync.cs-PoisonHitBracketPatch.Prefix-4-ProjectileHit.Hit', 'harmony:PoisonSync.cs:PoisonHitBracketPatch.Prefix#4(ProjectileHit.Hit)', 'PoisonSync.cs:Prefix#4'),
+    ('harmony-PoisonSync.cs-PoisonPhoenixBoundaryPatch.After-5-HealthHandler.RPCA_Die_Phoenix', 'harmony:PoisonSync.cs:PoisonPhoenixBoundaryPatch.After#5(HealthHandler.RPCA_Die_Phoenix)', 'PoisonSync.cs:After#5'),
+    ('harmony-PoisonSync.cs-PoisonPointBoundaryPatch.After-4', 'harmony:PoisonSync.cs:PoisonPointBoundaryPatch.After#4(?)', 'PoisonSync.cs:After#4'),
+    ('harmony-PoisonSync.cs-PoisonVerdictSendPatch.Prefix-2', 'harmony:PoisonSync.cs:PoisonVerdictSendPatch.Prefix#2(?)', 'PoisonSync.cs:Prefix#2'),
+    ('harmony-PoisonSync.cs-PoisonWholeRoomStartPatch.Before-2-GM_ArmsRace.DoStartGame', 'harmony:PoisonSync.cs:PoisonWholeRoomStartPatch.Before#2(GM_ArmsRace.DoStartGame)', 'PoisonSync.cs:Before#2'),
+    ('harmony-PoisonSync.cs-PoisonWholeRoomStartPatch.Cleanup-3-GM_ArmsRace.DoStartGame', 'harmony:PoisonSync.cs:PoisonWholeRoomStartPatch.Cleanup#3(GM_ArmsRace.DoStartGame)', 'PoisonSync.cs:Cleanup#3'),
+    ('harmony-PoisonSync.cs-SawPointEvidencePatch.Before-1-Saw.Update', 'harmony:PoisonSync.cs:SawPointEvidencePatch.Before#1(Saw.Update)', 'PoisonSync.cs:Before#1'),
+    ('harmony-RadianceTargetFix.cs-RadianceTargetPatch.Cleanup-LineRangeEffect.Update', 'harmony:RadianceTargetFix.cs:RadianceTargetPatch.Cleanup(LineRangeEffect.Update)', 'RadianceTargetFix.cs:Cleanup'),
+    ('harmony-RadianceTargetFix.cs-RadianceTargetPatch.Postfix-LineRangeEffect.Update', 'harmony:RadianceTargetFix.cs:RadianceTargetPatch.Postfix(LineRangeEffect.Update)', 'RadianceTargetFix.cs:Postfix'),
+    ('harmony-RadianceTargetFix.cs-RadianceTargetPatch.Prefix-LineRangeEffect.Update', 'harmony:RadianceTargetFix.cs:RadianceTargetPatch.Prefix(LineRangeEffect.Update)', 'RadianceTargetFix.cs:Prefix'),
 ]
 PIN5 = "backend/tests/test_keybind_surfaces.py::test_h1_fix5_each_unresolved_end_is_pinned_in_source[%s]"
 
@@ -1939,7 +1953,7 @@ PIN5 = "backend/tests/test_keybind_surfaces.py::test_h1_fix5_each_unresolved_end
 def test_h1_fix5_the_end_table_is_every_unresolved_end_beyond_the_four(attach4):
     st, cman, att, aman = attach4
     names = [n for i, n, m in FIX5_ENDS]
-    assert len(names) == len(set(names)) == len({i for i, n, m in FIX5_ENDS}) == 1159
+    assert len(names) == len(set(names)) == len({i for i, n, m in FIX5_ENDS}) == 1173
     extra = set(att["unresolved"]) - set(names)
     assert len(extra) == 4 and RESET_MENU in extra, sorted(extra)
     assert set(names) <= set(att["unresolved"]), sorted(set(names) - set(att["unresolved"]))
