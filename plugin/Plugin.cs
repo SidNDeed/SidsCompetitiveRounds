@@ -3739,6 +3739,8 @@ namespace CompetitiveRounds
             // one-shot, compat-gated, idle-states-only staging the two above
             // use, on the same always-on tick for the same reason.
             try { WeaponCooldownReset.StageCapability("tick"); } catch { }
+            // Bug 466: the round-end Abyssal reset capability, same staging rules.
+            try { AbyssalRoundReset.StageCapability("tick"); } catch { }
             // Same one-shot pre-join stage for the saw-targeting capability
             // (bug #380's gated half). Self-guarded, so this is free once staged.
             try { SawTargetSync.StageCapability("tick"); } catch { }
@@ -3860,6 +3862,7 @@ namespace CompetitiveRounds
                         // disable produces.
                         try { ProximityVictimGate.RepublishCapability(); } catch { }
                         try { WeaponCooldownReset.RevokeCapability(); } catch { }
+                        try { AbyssalRoundReset.RevokeCapability(); } catch { }
                         try { SawTargetSync.RevokeCapability(); } catch { }
                         // Same for the DC-election capability: a disabled mod runs no
                         // election at all, and a peer counting us as a census seat
@@ -5616,6 +5619,8 @@ namespace CompetitiveRounds
             // RJ Stage 2 (S4 step 5): an absent seat's grant (cr_tap) is
             // applied through the one seat-log writer on every client.
             try { TeamHoldPick.OnRoomProps(propertiesThatChanged); } catch { }
+            // Bug 466: the master's one verdict for this transition.
+            try { AbyssalRoundReset.OnRoomProps(propertiesThatChanged); } catch { }
         }
         public void OnMasterClientSwitched(Photon.Realtime.Player newMasterClient)
         {
@@ -6543,6 +6548,8 @@ namespace CompetitiveRounds
             // Bug 475: the pick fence's transition and pick-sequence state dies
             // with the room, so a rejoin starts with no call-in awaited.
             try { PickCallInFence.ResetForRoomChange(); } catch { }
+            try { VanillaFixSupport.ResetDiag(AbyssalRoundReset.DiagKey); } catch { }
+            try { AbyssalRoundReset.ResetForRoomChange(); } catch { }
             // A ghost loop at the MENU is the most audible variant of the
             // sound leak — sweep once on the reliable exit edge (Aug 22).
             try { RoundSoundSweep.Schedule("room-leave"); } catch { }
