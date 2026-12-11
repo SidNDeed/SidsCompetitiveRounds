@@ -5756,6 +5756,10 @@ namespace CompetitiveRounds
             // statement, before any early return below. Idempotent: with no
             // room active it only re-bases per-room state.
             try { NetworkReplicaDiagnostics.OnRoomLeft(); } catch { }
+            // Bug 475 (review r2 LOW): the pick fence's state dies with the room
+            // on this path too, since a socket loss may never reach OnLeftRoom;
+            // before the early return below, and idempotent.
+            try { PickCallInFence.ResetForRoomChange(); } catch { }
             // Broadcast r2 find 1: a full disconnect terminally resolves any
             // in-flight spectate JoinRoom op (the socket is gone; nothing can
             // deliver it). Must run before the diag early-return below.
@@ -5784,6 +5788,10 @@ namespace CompetitiveRounds
         }
         public void OnJoinedRoom()
         {
+            // Bug 475 (review r2 LOW): every join starts the pick fence afresh,
+            // whatever exit path (or none) the previous room took. First, before
+            // anything this join starts can reach a call-in.
+            try { PickCallInFence.ResetForRoomChange(); } catch { }
             // v1.41.0 beta round 7, finding F29: every join, a rejoin of the
             // same room included, breaks the physical-game ordinal and the
             // game token this seat held (the poll can miss a leave+join inside
@@ -6532,6 +6540,9 @@ namespace CompetitiveRounds
             try { VanillaFixSupport.ResetDiag(WeaponCooldownReset.DiagKey); } catch { }
             try { VanillaFixSupport.ResetDiag(WeaponCooldownReset.PhoenixDiagKey); } catch { }
             try { WeaponCooldownReset.ResetForRoomChange(); } catch { }
+            // Bug 475: the pick fence's transition and pick-sequence state dies
+            // with the room, so a rejoin starts with no call-in awaited.
+            try { PickCallInFence.ResetForRoomChange(); } catch { }
             // A ghost loop at the MENU is the most audible variant of the
             // sound leak — sweep once on the reliable exit edge (Aug 22).
             try { RoundSoundSweep.Schedule("room-leave"); } catch { }

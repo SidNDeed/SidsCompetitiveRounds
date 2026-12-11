@@ -441,3 +441,4 @@ VanillaFixes.cs	SawLiveTargetPatch	RestoreOrder	players	R	restores the raw list'
 VanillaFixes.cs	SawTargetSync	AllFightersCapable	PlayerList	R	whole-room capability quorum over every non-spectator actor, kept or not: an unkept actor only makes the quorum stricter	
 VanillaFixes.cs	WeaponCooldownReset	AllFightersCapable	PlayerList	R	whole-room capability quorum over every non-spectator actor, kept or not: an unkept actor only makes the quorum stricter	
 VanillaFixes.cs	WeaponCooldownReset	ApplyToAll	players	R	a per-boundary cooldown reset on every body vanilla holds; it chooses no target, point or report	
+PickCallInFence.cs	PickCallInFence	IsLocalPlayer	GetPlayerWithID	N	local picker (IsMine) only: whether the running pick is this seat's own, so the fence ends only its own cards; chooses no target, count or send	
