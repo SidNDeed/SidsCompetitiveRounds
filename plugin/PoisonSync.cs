@@ -472,6 +472,11 @@ namespace CompetitiveRounds
                 if (view == null) return false;
                 var owner = view.Owner;
                 if (owner == null) return false;
+                // Bug 472: the protocol replaces vanilla's damage over time only
+                // when EVERY fighter in the room runs it. An unmodded peer keeps
+                // its own vanilla simulation and can start a death from it, so a
+                // mixed room stays on vanilla for every victim, on every seat.
+                if (!RoomAllCapable()) return false;
 
                 string room = PhotonNetwork.CurrentRoom != null ? (PhotonNetwork.CurrentRoom.Name ?? "") : "";
                 if (room != _capRoom) { _capRoom = room; _capCache.Clear(); }
@@ -489,6 +494,102 @@ namespace CompetitiveRounds
                 return ok;
             }
             catch { return false; }
+        }
+
+        // ── Whole-room gate (bug 472) ──────────────────────────────────────
+        //
+        // CapableVictim used to read only the victim OWNER's capability, so in
+        // a room with an unmodded peer the protocol still replaced vanilla's
+        // damage over time for every modded victim, while the unmodded peer
+        // went on simulating vanilla's and could start the death from its own
+        // copy (472: a death at 9,197 health on the victim's screen). Only v3
+        // carried an all-fighter check.
+        //
+        // The decision: every non-spectator in the replicated player list
+        // advertises CapabilityProp (the same raw, replicated census ScanRoster
+        // uses, so every seat counts the same actors from the same bytes); an
+        // empty or unreadable list fails closed. Before a game starts the
+        // decision is read live (nothing deals damage over time yet, and a peer
+        // that is still arriving must count). At game start and at every point
+        // boundary it is LATCHED for the point, so a mode never changes inside
+        // a life: scheduling, echo acceptance and the ghost fallback all read
+        // this one latch through CapableVictim. The latch resets at room exit.
+        private const int AllCapLive = -1;
+        private static int _allCapLatch = AllCapLive;   // -1 live, 0 vanilla, 1 protocol
+        private static string _allCapRoom = "";
+        private static string _allCapLast = "";
+
+        internal static bool RoomAllCapable()
+        {
+            try
+            {
+                string room = PhotonNetwork.CurrentRoom != null ? (PhotonNetwork.CurrentRoom.Name ?? "") : "";
+                if (room != _allCapRoom) { _allCapRoom = room; _allCapLatch = AllCapLive; }
+                // The FFA engine runs its own round flow with no RPCA_NextRound
+                // boundary to re-latch at, so under it the decision stays live
+                // (an FFA room admits mod clients only; a latch taken before a
+                // late entrant's properties arrived would hold for the game).
+                bool ffa = false;
+                try { ffa = FfaMode.EngineActive(); } catch { }
+                if (!ffa && _allCapLatch != AllCapLive) return _allCapLatch == 1;
+                string detail;
+                return JudgeAllCapable(out detail);
+            }
+            catch { return false; }
+        }
+
+        private static bool JudgeAllCapable(out string detail)
+        {
+            detail = "";
+            try
+            {
+                var list = RawNonSpectators();
+                if (list == null || list.Count == 0) { detail = "no fighters"; return false; }
+                bool all = true;
+                var parts = new List<string>(list.Count);
+                foreach (var p in list)
+                {
+                    bool ok = false;
+                    object v;
+                    if (p != null && p.CustomProperties != null
+                        && p.CustomProperties.TryGetValue(CapabilityProp, out v) && v is int)
+                        ok = ((int)v) == CapabilityValue;
+                    if (!ok) all = false;
+                    parts.Add((p != null ? p.ActorNumber : -1) + ":" + (ok ? "y" : "n"));
+                }
+                detail = string.Join(",", parts.ToArray());
+                return all;
+            }
+            catch (Exception ex) { detail = "error:" + ex.GetType().Name; return false; }
+        }
+
+        /// <summary>Game start and every point boundary: fix the decision for
+        /// the point that follows. One line whenever the decision changes.</summary>
+        internal static void LatchAllCapable(string why)
+        {
+            try
+            {
+                if (!PhotonNetwork.InRoom || PhotonNetwork.OfflineMode) return;
+                string room = PhotonNetwork.CurrentRoom != null ? (PhotonNetwork.CurrentRoom.Name ?? "") : "";
+                if (room != _allCapRoom) { _allCapRoom = room; _allCapLatch = AllCapLive; }
+                string detail;
+                bool all = JudgeAllCapable(out detail);
+                _allCapLatch = all ? 1 : 0;
+                string line = (all ? "protocol" : "vanilla") + " caps=" + detail;
+                if (line != _allCapLast)
+                {
+                    _allCapLast = line;
+                    Plugin.Log.LogInfo("[POISON-CAP] whole-room gate at " + why + ": " + line);
+                }
+            }
+            catch { _allCapLatch = 0; }
+        }
+
+        private static void ResetAllCapable()
+        {
+            _allCapLatch = AllCapLive;
+            _allCapRoom = "";
+            _allCapLast = "";
         }
 
         // ── Roster awareness (victim-private, feeds HonorBlock only) ───────
@@ -958,6 +1059,7 @@ namespace CompetitiveRounds
             {
                 _capCache.Clear();
                 _capRoom = "";
+                ResetAllCapable();   // bug 472: the next room is judged afresh
                 _lastSeq.Clear();
                 _streams.Clear();
                 _lastHeardServerTs.Clear();
@@ -1641,6 +1743,7 @@ namespace CompetitiveRounds
             bool inRoom = true;   // a fault reading the room state still records (or breaks): fail closed
             try { inRoom = PhotonNetwork.InRoom && !PhotonNetwork.OfflineMode; } catch { }
             if (!inRoom) return;
+            LatchAllCapable("point-boundary");   // bug 472: the decision for the next point
             int ts = 0;
             bool stamped = false;
             bool recorded = false;
@@ -3381,6 +3484,22 @@ namespace CompetitiveRounds
             if (!taken) return;
             try { PointEvidence.PointEnd(); } catch { }
             try { PointEvidence.GameOverCheck(__instance); } catch { }
+        }
+    }
+
+    /// <summary>Bug 472: the whole-room gate is latched when a game starts, so
+    /// the first point runs on one decision, and is re-latched at every point
+    /// boundary (PoisonSync.NotePointBoundary). If this class does not attach,
+    /// the first point reads the decision live, which still counts every
+    /// fighter present: the gate never opens with an unmodded peer in the
+    /// list.</summary>
+    [HarmonyPatch(typeof(GM_ArmsRace), "DoStartGame")]
+    internal static class PoisonWholeRoomStartPatch
+    {
+        [HarmonyPrefix]
+        private static void Before()
+        {
+            HookGuard.Run(() => PoisonSync.LatchAllCapable("game-start"));
         }
     }
 
