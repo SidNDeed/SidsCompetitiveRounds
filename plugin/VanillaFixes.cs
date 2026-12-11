@@ -3608,6 +3608,8 @@ namespace CompetitiveRounds
                 // first — the fence is a property of the join op, not of a
                 // feature.
                 WeaponCooldownReset.StageCapability("pre-join");
+                // Bug 465's cr_rad1 rides the same fence for the same reason.
+                RadianceTargetFix.StageCapability("pre-join");
             }
             catch (Exception ex) { VanillaFixSupport.LogError("GrowPreJoinSync", ex); }
         }
