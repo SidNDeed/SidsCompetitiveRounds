@@ -442,10 +442,11 @@ V3_EXEMPT = {
     "StaleProjectileSweepPatch": "NoteRoundBoundary feeds ShadowDot's silence-report window only; no health",
     "EndScreenKillPatch": "v3 reads RefusesNow() as a state predicate (LiveReplica keeps a fighter's regular "
                           "tick out of the refusal window); its prefix's attachment does not change that read",
-    "PoisonWholeRoomStartPatch": "latches bug 472's whole-room gate at game start; unattached, the first "
-                                 "point reads the same decision live, which still counts every fighter "
-                                 "present, and v3 already requires every fighter's cr_pois3, so nothing v3 "
-                                 "applies changes",
+    "PoisonWholeRoomStartPatch": "publishes bug 472's pending room verdict at game start and resets the "
+                                 "verdict in force to 0; unattached, the machine never stages cr_pois2 "
+                                 "(StartLive), so every room it is in stays on verdict 0 (vanilla, and no v3: "
+                                 "V3On reads the verdict first); nothing v3 applies changes "
+                                 "(test_poison_whole_room_gate_client.py, checks start and v3)",
     "DamageNumbers": "NoteDirectDrop (v1.41.0 item 21) feeds the local damage-number display only, after "
                      "the committed tick's or the correction funnel's health write; it returns nothing to v3 "
                      "and writes no health, so its DoDamage/Heal attachment does not change what v3 applies",

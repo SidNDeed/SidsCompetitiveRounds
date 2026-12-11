@@ -441,3 +441,5 @@ VanillaFixes.cs	SawLiveTargetPatch	RestoreOrder	players	R	restores the raw list'
 VanillaFixes.cs	SawTargetSync	AllFightersCapable	PlayerList	R	whole-room capability quorum over every non-spectator actor, kept or not: an unkept actor only makes the quorum stricter	
 VanillaFixes.cs	WeaponCooldownReset	AllFightersCapable	PlayerList	R	whole-room capability quorum over every non-spectator actor, kept or not: an unkept actor only makes the quorum stricter	
 VanillaFixes.cs	WeaponCooldownReset	ApplyToAll	players	R	a per-boundary cooldown reset on every body vanilla holds; it chooses no target, point or report	
+PoisonSync.cs	PoisonSync	PublishIfPublisher	IsMasterClient	R	bug 472: the verdict publisher is the current master by the replicated role, raw by design; an incapable master hands publishing to the lowest capable fighter, and the log names which	
+PoisonSync.cs	PoisonSync	PublishIfPublisher	MasterClient	R	bug 472: the current master, read only for its replicated cr_pois2, to decide whether a stand-in publishes	

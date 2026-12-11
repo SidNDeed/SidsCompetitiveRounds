@@ -1102,6 +1102,14 @@ namespace CompetitiveRounds
                 // (PoisonSync) instead, which needs no unanimity because the decision
                 // is made once by the victim rather than agreed room-wide.
                 if (!VanillaFixSupport.GameplayScope()) return;
+                // Bug 472 r1: the bypass is correct only when EVERY machine that
+                // simulates this victim forces it. Online, that is a room whose
+                // published verdict is 1 (every fighter runs a build carrying
+                // this patch) and a victim whose owner forces it on its own body
+                // (cr_pghost1). This line is the gate's only change; the arm
+                // below is unchanged.
+                var ghostView = __instance.GetComponent<PhotonView>();
+                if (!PoisonSync.RoomVerdictOn() || !PoisonSync.OwnerHasGhost(ghostView)) return;
 
                 // FALLBACK ARM ONLY. Three cases route past this patch:
                 //
@@ -1174,6 +1182,7 @@ namespace CompetitiveRounds
         private static Exception Cleanup(MethodBase original, Exception exception)
         {
             if (original != null) return exception;
+            if (exception == null) PoisonSync.GhostLive = true;
             return VanillaFixSupport.Cleanup("PoisonGhost", exception);
         }
     }
