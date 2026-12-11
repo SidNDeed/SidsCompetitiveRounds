@@ -6217,6 +6217,30 @@ namespace CompetitiveRounds
                 pre[global::Player.VAR_PLAYERID] = slot;
                 pre[global::Player.VAR_TEAMID] = slot;
                 local.SetCustomProperties(pre);
+                // Bug 475: write the slot into OUR OWN cache as well. Rooms keep
+                // PUN's broadcastPropsChangeToAll default (true), so
+                // OpSetPropertiesOfActor does not apply a change to the setter's
+                // cache; it lands only when the server echoes it. Vanilla's
+                // AssignPlayerID, right after the instantiate, re-sends the WHOLE
+                // cache (Player.AssignPlayerID: LocalPlayer.CustomProperties, one
+                // key changed, SetCustomProperties). A seat that hosted an earlier
+                // room still caches t_id=0 from it, so that re-send carried t_id=0
+                // after our t_id=1, until AssignTeamID's re-send restored it. A
+                // peer whose Player.Start reads in that gap takes team 0 for our
+                // body; the 475 master behaved exactly as if it had (every point
+                // to team 0 while team 0's only player died). Setting the cache
+                // here makes every later re-send from it carry the slot; the
+                // echo then writes the same values.
+                try
+                {
+                    var cache = local.CustomProperties;
+                    if (cache != null)
+                    {
+                        cache[global::Player.VAR_PLAYERID] = slot;
+                        cache[global::Player.VAR_TEAMID] = slot;
+                    }
+                }
+                catch (Exception ex) { VanillaFixSupport.LogError("LocalPlayerIdPublishCache", ex); }
                 VanillaFixSupport.DiagLimited(
                     "LocalPlayerIdPublish",
                     "published p_id/t_id=" + slot + " ahead of the local spawn so peers read the slot before the body (bug 329)", 20);
