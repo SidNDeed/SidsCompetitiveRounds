@@ -174,6 +174,13 @@ def check_complete(src):
         probs.append("a body already revived is revived again")
     if "if (why == null) return true;" not in body:
         probs.append("completion does not depend on the tests")
+    # Data flow (r2 LOW): the only writes to why are its null start and the
+    # two refusal reasons, all before the success test, so nothing between a
+    # refusal and the test can clear it.
+    writes = [mm.start() for mm in re.finditer(r"\bwhy\s*=(?!=)", body)]
+    succ = body.find("if (why == null) return true;")
+    if len(writes) != 3 or "string why = null;" not in body or succ < 0 or max(writes) > succ:
+        probs.append("a refusal reason can be cleared before the success test")
     k = body.find("if (why == null) return true;")
     if k < 0 or "return false;" not in body[k:]:
         probs.append("a refused completion is not refused")
@@ -235,6 +242,11 @@ def check_no_latch(src):
     act = _body(_code(src), r"static bool Active\s*\(")
     if act is None or "AllFightersCapable(out fighters, out missing)" not in act:
         probs.append("Active does not judge the room live")
+    # r2 LOW: the per-frame cache may answer only within the frame it was
+    # filled; any other condition on it holds an old verdict (a latch).
+    elif "if (Time.frameCount == _cacheFrame) return _cacheVerdict;" not in act \
+            or act.count("return _cacheVerdict;") != 1:
+        probs.append("Active answers from a verdict held beyond its frame")
     return probs
 
 
@@ -380,8 +392,10 @@ MUTANTS = [
     ("reset", MAIN, "ResetDiag(PhoenixLifeGuard.Diag401Key); } catch { }\n" + _RESET_LINE + "\n",
      "ResetDiag(PhoenixLifeGuard.Diag401Key); } catch { }\n"),
     ("reset", GUARD, "            _serial.Clear();\n", ""),
-    ("no_latch", GUARD, "    /// <summary>Bug 401 diagnostic: a final death ends the watch too.</summary>",
-     "    [HarmonyPatch(typeof(GM_ArmsRace), \"DoStartGame\")]\n    internal static class PhoenixLifeStartPatch { }\n\n    /// <summary>Bug 401 diagnostic: a final death ends the watch too.</summary>"),
+    ("no_latch", GUARD, "if (Time.frameCount == _cacheFrame) return _cacheVerdict;",
+     "if (_cacheFrame >= 0) return _cacheVerdict;"),
+    ("complete", GUARD, "                if (why == null) return true;\n                if (VanillaFixSupport.TryReserveDiag(DiagKey, 8))\n                    VanillaFixSupport.WriteReservedDiag(Tag + \" Phoenix revive",
+     "                why = null;\n                if (why == null) return true;\n                if (VanillaFixSupport.TryReserveDiag(DiagKey, 8))\n                    VanillaFixSupport.WriteReservedDiag(Tag + \" Phoenix revive"),
     ("diag_budget", GUARD, "                _oobSinceRevive[pid] = 0;\n                if (!VanillaFixSupport.TryReserveDiag(Diag401Key, 12)) return;\n",
      "                _oobSinceRevive[pid] = 0;\n"),
     ("stage", GUARD, "return SendLive && SerialLive;", "return SerialLive;"),
