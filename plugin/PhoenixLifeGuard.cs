@@ -92,8 +92,8 @@ namespace CompetitiveRounds
                 if (!PatchesLive)
                 {
                     _stageFailedPermanently = true;
-                    Plugin.Log.LogError(Tag + " RPCA_Die_Phoenix patch did NOT attach - "
-                        + "the one-life Phoenix guard is disabled for this session (vanilla everywhere)");
+                    Plugin.Log.LogError(Tag + " the send-funnel or serial patch did NOT attach - "
+                        + CapabilityProp + " is not staged and the Phoenix guard is off for this session (vanilla everywhere)");
                     return;
                 }
                 if (!Plugin.compatCheckComplete) return;

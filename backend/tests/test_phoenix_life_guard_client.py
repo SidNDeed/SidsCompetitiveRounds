@@ -252,6 +252,32 @@ def check_diag_budget(src):
     return probs
 
 
+def check_stage(guard_src, main_src):
+    """cr_phx2 is staged only while both patches attached and the mod is
+    enabled, and revoked in the compatibility gate beside cr_pois2."""
+    g, m = _code(guard_src), _code(main_src)
+    probs = []
+    if "internal static bool PatchesLive { get { return SendLive && SerialLive; } }" not in g:
+        probs.append("the capability does not need both patches attached")
+    body = _body(g, r"static void StageCapability\s*\(")
+    if body is None:
+        return probs + ["no StageCapability"]
+    pl = body.find("if (!PatchesLive)")
+    md = body.find("if (Plugin.modDisabled) { _stageFailedPermanently = true; return; }")
+    st = body.find("local.SetCustomProperties(")
+    if pl < 0 or st < 0 or pl > st:
+        probs.append("a machine whose patches did not attach can stage the capability")
+    elif "_stageFailedPermanently = true;" not in body[pl:pl + 120] or "return;" not in body[pl:st]:
+        probs.append("an unattached patch does not stop the stage")
+    if md < 0 or md > st:
+        probs.append("a disabled mod can stage the capability")
+    p = m.find("PoisonSync.RevokeCapability();")
+    r = m.find("PhoenixLifeGuard.RevokeCapability();")
+    if p < 0 or r < 0 or abs(r - p) > 4000:
+        probs.append("cr_phx2 is not revoked beside cr_pois2 in the compatibility gate")
+    return probs
+
+
 def check_wiring(main_src, fixes_src, peer_src):
     m, f = _code(main_src), _code(fixes_src)
     probs = []
@@ -319,6 +345,7 @@ CHECKS = {
     "reset": ((MAIN, GUARD), check_reset),
     "no_latch": ((GUARD,), check_no_latch),
     "diag_budget": ((GUARD,), check_diag_budget),
+    "stage": ((GUARD, MAIN), check_stage),
     "wiring": ((MAIN, FIXES, PEER), check_wiring),
     "diag401": ((FIXES, GUARD), check_diag401),
 }
@@ -357,6 +384,9 @@ MUTANTS = [
      "    [HarmonyPatch(typeof(GM_ArmsRace), \"DoStartGame\")]\n    internal static class PhoenixLifeStartPatch { }\n\n    /// <summary>Bug 401 diagnostic: a final death ends the watch too.</summary>"),
     ("diag_budget", GUARD, "                _oobSinceRevive[pid] = 0;\n                if (!VanillaFixSupport.TryReserveDiag(Diag401Key, 12)) return;\n",
      "                _oobSinceRevive[pid] = 0;\n"),
+    ("stage", GUARD, "return SendLive && SerialLive;", "return SerialLive;"),
+    ("stage", GUARD, "                if (!PatchesLive)\n                {\n                    _stageFailedPermanently = true;", "                if (false)\n                {\n                    _stageFailedPermanently = true;"),
+    ("stage", GUARD, "                if (Plugin.modDisabled) { _stageFailedPermanently = true; return; }\n", ""),
     ("wiring", PEER, '"cr_phx2", ', '"cr_phx1", '),
     ("diag401", FIXES, "                PhoenixLifeGuard.NoteRevived(target);   // bug 401 diagnostic, no behaviour\n", ""),
 ]
