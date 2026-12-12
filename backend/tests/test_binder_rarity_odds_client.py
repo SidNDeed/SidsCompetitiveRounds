@@ -10,6 +10,10 @@ sort "true". The server rolls with backend/api/player_cards.py PC_ECONOMY
 RarityOrder, legendary first (PlayerCardsUI.RarityOrder). A change to either
 side alone fails here. test_constants_mutant_fails changes one client number
 and requires the check to fail.
+
+It also holds SelfTest case (a)'s hand-written order of the twenty kinds of
+print (band x foil x signed) equal to the order the server's numbers give, so
+that literal is an independent expectation rather than a copy of PrintChance.
 """
 import ast
 import pathlib
@@ -65,17 +69,73 @@ def test_client_odds_equal_the_server_odds():
 
 
 def test_constants_mutant_fails():
+    # The mutant is derived from the value the client declares today, so a
+    # change made to both sides at once still has a mutant to fail on.
     src = _client_src()
-    old = "internal const double SignedPct = 0.05;"
+    m = re.search(r"internal const double SignedPct = ([0-9.]+);", src)
+    assert m, "SignedPct is not declared"
+    old = m.group(0)
     assert src.count(old) == 1
-    assert _problems(src.replace(old, "internal const double SignedPct = 0.5;")) != []
+    mutant = "internal const double SignedPct = %r;" % (float(m.group(1)) * 10.0)
+    assert mutant != old
+    assert _problems(src.replace(old, mutant)) != []
+
+
+def _rarity_case_body(src):
+    m = re.search(r"case Mode\.Rarity:(.*?)break;", src, re.S)
+    assert m, "no Rarity case"
+    # comments removed, so a call named only in a comment does not count
+    return re.sub(r"//[^\n]*", "", m.group(1))
 
 
 def test_rarity_mode_reads_the_chance_first():
-    # The comparator's Rarity case must read PrintChance before any band key.
-    src = _client_src()
-    m = re.search(r"case Mode\.Rarity:(.*?)break;", src, re.S)
-    assert m, "no Rarity case"
-    body = m.group(1)
+    # The comparator's Rarity case must separate known from unknown bands
+    # first, then read PrintChance before any band key.
+    body = _rarity_case_body(_client_src())
+    assert body.find("BandKnown(") >= 0
     assert body.find("PrintChance(") >= 0
+    assert body.find("BandKnown(") < body.find("PrintChance(")
     assert body.find("PrintChance(") < body.find("RarityOrder")
+
+
+LETTERS = ("L", "E", "R", "U", "C")   # BANDS order, legendary first
+
+
+def _hand_order(src):
+    """SelfTest case (a)'s literal: the twenty kinds, rarest first."""
+    m = re.search(r"string\[\] rarestFirst = \{([^}]*)\};", src)
+    assert m, "case (a)'s rarestFirst literal is not in BinderSortRules.cs"
+    return re.findall(r'"([^"]*)"', m.group(1))
+
+
+def _server_order():
+    """The twenty kinds sorted by the chance the server's own numbers give:
+    band odds times the two independent finish rolls (roll_flags)."""
+    tiers, foil_pct, signed_pct = _server_odds()
+    f, g = foil_pct / 100.0, signed_pct / 100.0
+    kinds = []
+    for letter, tier in zip(LETTERS, tiers):
+        for foil in (False, True):
+            for signed in (False, True):
+                flags = ("f" if foil else "") + ("s" if signed else "")
+                label = letter + (" " + flags if flags else "")
+                chance = tier * (f if foil else 1.0 - f) * (g if signed else 1.0 - g)
+                kinds.append((chance, label))
+    chances = [c for c, _ in kinds]
+    assert len(set(chances)) == len(chances), "two kinds share a chance; the order is not defined by the odds"
+    return [label for _, label in sorted(kinds)]
+
+
+def test_the_hand_written_order_is_the_servers_order():
+    hand = _hand_order(_client_src())
+    assert len(hand) == 20 and len(set(hand)) == 20, hand
+    assert hand == _server_order()
+
+
+def test_the_hand_written_order_check_can_fail():
+    # The control: the literal with two neighbours swapped no longer matches.
+    src = _client_src()
+    hand = _hand_order(src)
+    swapped = list(hand)
+    swapped[2], swapped[3] = swapped[3], swapped[2]
+    assert swapped != _server_order()

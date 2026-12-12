@@ -147,8 +147,11 @@ def test_the_binder_sort_suite_ran_every_case_and_none_failed(harness_run):
     # A floor near the real count, not far below it: the suite ran 41 cases on
     # the commit that added it, and a floor 25 below that is a gate that cannot
     # fail (#342). 50 once bug 459 added the true-odds Rarity cases (nine, one
-    # of them a negative control). Raise it when cases are added.
-    assert run >= 48, "the BinderSortRules suite shrank to %d cases" % run
+    # of them a negative control), 53 once its fix pass added the hand-written
+    # order, the seeded binder and the tie. The floor is that count, and each
+    # bug 459 case is also required by name below. Raise it when cases are
+    # added.
+    assert run >= 53, "the BinderSortRules suite shrank to %d cases" % run
 
 
 def test_the_quick_shard_suite_ran_every_case_and_none_failed(harness_run):
@@ -224,6 +227,20 @@ def test_q5_the_balance_demand_overlap_ran_and_each_case_passed(harness_run, nam
     "a stored member name round-trips",
     "a numeric string is not a member name",
     "the stored value is a name, never an ordinal",
+    # bug 459: the Rarity sort by the chance of the kind of print
+    "a foil Epic precedes a plain Legendary",
+    "a signed Common precedes a plain Legendary",
+    "a foil Rare precedes a foil Common",
+    "a plain Legendary still precedes a plain Epic",
+    "a signed Epic precedes a foil Legendary (1.75e-3 vs 2.5e-3 pct)",
+    "a foil and signed Common precedes a signed Legendary",
+    "an unknown band sorts after every known print, and two unknown bands skip the chance",
+    "the twenty kinds of print have distinct chances",
+    "control: the band-first order puts the Legendary first",
+    # bug 459 fix pass: the order against independent expectations
+    "the twenty kinds sort in the order written out by hand",
+    "a seeded binder of 240 prints: the chance never falls among known prints, unknown bands come last, and the order is total",
+    "two prints of one kind tie on the chance and are ordered by the tail",
 ])
 def test_the_binder_sort_guarantees_each_have_a_case(harness_run, name):
     line = _named_case(harness_run, name, "bindersort")

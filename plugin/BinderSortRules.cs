@@ -92,6 +92,11 @@ namespace CompetitiveRounds
             internal string MintedAt;
             internal string Name;
             internal int RarityOrder;      // 0 legendary .. 4 common
+            // Bug 459: true when the answer carried no band, or one that is
+            // none of the five. RarityOrder then holds Common for display; the
+            // Rarity sort places the print after every known one instead.
+            // The default (false) is a known band.
+            internal bool BandUnknown;
             internal bool Foil;
             internal bool Signed;
             internal int EditionNo;        // int.MaxValue when the edition id is not a number
@@ -218,14 +223,23 @@ namespace CompetitiveRounds
         /// <summary>The chance, in percent, that one pack slot yields a print
         /// of this band with these two flags. With today's odds every foil
         /// or signed print is rarer than a plain Legendary, and within the
-        /// same flags a higher band is rarer. A RarityOrder outside the table
-        /// reads as Common, as PlayerCardsUI.RarityOrder maps any unknown
-        /// band.</summary>
+        /// same flags a higher band is rarer. Compare asks this only of a
+        /// print whose band is known (BandKnown); an unknown band has no
+        /// chance here and sorts after every known print. The clamp below
+        /// only keeps an out-of-table index from throwing.</summary>
         internal static double PrintChance(Subject s)
         {
             int i = s.RarityOrder >= 0 && s.RarityOrder < TierPct.Length ? s.RarityOrder : TierPct.Length - 1;
             double f = FoilPct / 100.0, g = SignedPct / 100.0;
             return TierPct[i] * (s.Foil ? f : 1.0 - f) * (s.Signed ? g : 1.0 - g);
+        }
+
+        /// <summary>Whether the Rarity sort may read this print's chance: the
+        /// caller saw one of the five bands, and the index is in the table.
+        /// </summary>
+        internal static bool BandKnown(Subject s)
+        {
+            return !s.BandUnknown && s.RarityOrder >= 0 && s.RarityOrder < TierPct.Length;
         }
 
         /// <summary>The binder order: the chosen key first, then the shared
@@ -240,10 +254,17 @@ namespace CompetitiveRounds
                     // Bug 459: the chance of pulling this kind of print,
                     // rarest first, so a foil or signed card is placed by
                     // what it really costs to find, not under its band.
-                    c = PrintChance(a).CompareTo(PrintChance(b)); if (c != 0) return c;
-                    c = a.RarityOrder.CompareTo(b.RarityOrder); if (c != 0) return c;
-                    c = (b.Foil ? 1 : 0).CompareTo(a.Foil ? 1 : 0); if (c != 0) return c;
-                    c = (b.Signed ? 1 : 0).CompareTo(a.Signed ? 1 : 0); if (c != 0) return c;
+                    // Known bands first; two unknown bands have no chance to
+                    // compare and go straight to the shared tail.
+                    bool ka = BandKnown(a), kb = BandKnown(b);
+                    c = (ka ? 0 : 1).CompareTo(kb ? 0 : 1); if (c != 0) return c;
+                    if (ka)
+                    {
+                        c = PrintChance(a).CompareTo(PrintChance(b)); if (c != 0) return c;
+                        c = a.RarityOrder.CompareTo(b.RarityOrder); if (c != 0) return c;
+                        c = (b.Foil ? 1 : 0).CompareTo(a.Foil ? 1 : 0); if (c != 0) return c;
+                        c = (b.Signed ? 1 : 0).CompareTo(a.Signed ? 1 : 0); if (c != 0) return c;
+                    }
                     break;
                 case Mode.Edition:
                     c = a.EditionNo.CompareTo(b.EditionNo); if (c != 0) return c;
@@ -605,23 +626,49 @@ namespace CompetitiveRounds
 
             // ── bug 459: Rarity sorts by the true odds, rarest first ───────
             // Each pair is named so the alphabetical tail would put the
-            // SECOND first: a pass means the odds decided, not the tail.
+            // SECOND first: a pass means the odds decided, not the tail. Each
+            // prints both comparisons as its measurement.
             {
-                Check(r, "a foil Epic precedes a plain Legendary",
-                      RarerFirst(K("zzz", 1, true, false), K("aaa", 0, false, false)), "");
-                Check(r, "a signed Common precedes a plain Legendary",
-                      RarerFirst(K("zzz", 4, false, true), K("aaa", 0, false, false)), "");
-                Check(r, "a foil Rare precedes a foil Common",
-                      RarerFirst(K("zzz", 2, true, false), K("aaa", 4, true, false)), "");
-                Check(r, "a plain Legendary still precedes a plain Epic",
-                      RarerFirst(K("zzz", 0, false, false), K("aaa", 1, false, false)), "");
-                Check(r, "a signed Epic precedes a foil Legendary (1.75e-3 vs 2.5e-3 pct)",
-                      RarerFirst(K("zzz", 1, false, true), K("aaa", 0, true, false)), "");
-                Check(r, "a foil and signed Common precedes a signed Legendary",
-                      RarerFirst(K("zzz", 4, true, true), K("aaa", 0, false, true)), "");
-                Check(r, "an unknown band reads as Common",
-                      PrintChance(K("x", 9, false, false)) == PrintChance(K("y", 4, false, false)),
-                      "unknown=" + PrintChance(K("x", 9, false, false)));
+                var x1 = K("zzz", 1, true, false); var y1 = K("aaa", 0, false, false);
+                Check(r, "a foil Epic precedes a plain Legendary", RarerFirst(x1, y1),
+                      "ab=" + Compare(x1, y1, Mode.Rarity) + " ba=" + Compare(y1, x1, Mode.Rarity));
+                var x2 = K("zzz", 4, false, true); var y2 = K("aaa", 0, false, false);
+                Check(r, "a signed Common precedes a plain Legendary", RarerFirst(x2, y2),
+                      "ab=" + Compare(x2, y2, Mode.Rarity) + " ba=" + Compare(y2, x2, Mode.Rarity));
+                var x3 = K("zzz", 2, true, false); var y3 = K("aaa", 4, true, false);
+                Check(r, "a foil Rare precedes a foil Common", RarerFirst(x3, y3),
+                      "ab=" + Compare(x3, y3, Mode.Rarity) + " ba=" + Compare(y3, x3, Mode.Rarity));
+                var x4 = K("zzz", 0, false, false); var y4 = K("aaa", 1, false, false);
+                Check(r, "a plain Legendary still precedes a plain Epic", RarerFirst(x4, y4),
+                      "ab=" + Compare(x4, y4, Mode.Rarity) + " ba=" + Compare(y4, x4, Mode.Rarity));
+                var x5 = K("zzz", 1, false, true); var y5 = K("aaa", 0, true, false);
+                Check(r, "a signed Epic precedes a foil Legendary (1.75e-3 vs 2.5e-3 pct)", RarerFirst(x5, y5),
+                      "ab=" + Compare(x5, y5, Mode.Rarity) + " ba=" + Compare(y5, x5, Mode.Rarity));
+                var x6 = K("zzz", 4, true, true); var y6 = K("aaa", 0, false, true);
+                Check(r, "a foil and signed Common precedes a signed Legendary", RarerFirst(x6, y6),
+                      "ab=" + Compare(x6, y6, Mode.Rarity) + " ba=" + Compare(y6, x6, Mode.Rarity));
+
+                // An unknown band sorts after every known print, whatever its
+                // flags, and two unknown bands are ordered by the shared tail
+                // alone. The foil-and-signed unknown is named so the tail puts
+                // it SECOND to the plain unknown, which the chance would not.
+                var unkFs = K("bbb", 4, true, true); unkFs.BandUnknown = true;
+                var unkPlain = K("aaa", 4, false, false); unkPlain.BandUnknown = true;
+                var outOfTable = K("ccc", 9, true, false);   // flag clear, index outside the table
+                var plainCommon = K("zzz", 4, false, false);  // the commonest known kind
+                // the control: the same foil-and-signed print with its band known
+                // reads as a Common and leads the plain Common
+                var knownFs = unkFs; knownFs.BandUnknown = false;
+                int unkVsCommon = Compare(unkFs, plainCommon, Mode.Rarity);
+                int commonVsUnk = Compare(plainCommon, unkFs, Mode.Rarity);
+                int ootVsCommon = Compare(outOfTable, plainCommon, Mode.Rarity);
+                int twoUnknown = Compare(unkPlain, unkFs, Mode.Rarity);
+                int knownVsCommon = Compare(knownFs, plainCommon, Mode.Rarity);
+                Check(r, "an unknown band sorts after every known print, and two unknown bands skip the chance",
+                      unkVsCommon > 0 && commonVsUnk < 0 && ootVsCommon > 0 && twoUnknown < 0 && knownVsCommon < 0,
+                      "unk-vs-common=" + unkVsCommon + " common-vs-unk=" + commonVsUnk
+                      + " out-of-table-vs-common=" + ootVsCommon + " plain-unk-vs-fs-unk=" + twoUnknown
+                      + " control-known=" + knownVsCommon);
 
                 // The twenty kinds of print have twenty different chances, so
                 // the odds alone order every pair of kinds.
@@ -640,6 +687,108 @@ namespace CompetitiveRounds
                 Check(r, "control: the band-first order puts the Legendary first",
                       BandFirstBefore459(plainLeg, foilEpic) < 0 && Compare(foilEpic, plainLeg, Mode.Rarity) < 0,
                       "old=" + BandFirstBefore459(plainLeg, foilEpic));
+            }
+
+            // ── bug 459 (a): the twenty kinds against an order written by hand ─
+            // The expected order is a literal, worked out from today's odds and
+            // NOT computed by PrintChance, so a wrong lookup in PrintChance
+            // cannot move it. test_binder_rarity_odds_client.py parses this
+            // literal and requires it to equal the order the server's own
+            // numbers give. L E R U C = the five bands, f = foil, s = signed.
+            {
+                string[] rarestFirst = {
+                    "L fs", "E fs", "R fs", "U fs", "C fs", "L s", "E s", "L f", "R s", "U s",
+                    "E f", "C s", "R f", "U f", "C f", "L", "E", "R", "U", "C" };
+                const string bandLetters = "LERUC";
+                var kinds = new List<Subject>();
+                for (int band = 0; band < bandLetters.Length; band++)
+                    for (int fl = 0; fl < 4; fl++)
+                    {
+                        bool foil = (fl & 1) != 0, signed = (fl & 2) != 0;
+                        string flags = (foil ? "f" : "") + (signed ? "s" : "");
+                        kinds.Add(K(bandLetters[band] + (flags.Length > 0 ? " " + flags : ""), band, foil, signed));
+                    }
+                kinds.Sort((x, y) => Compare(x, y, Mode.Rarity));
+                var got = new string[kinds.Count];
+                for (int i = 0; i < kinds.Count; i++) got[i] = kinds[i].Name;
+                int firstDiff = got.Length == rarestFirst.Length ? -1 : 0;
+                for (int i = 0; firstDiff < 0 && i < got.Length; i++)
+                    if (got[i] != rarestFirst[i]) firstDiff = i;
+                Check(r, "the twenty kinds sort in the order written out by hand",
+                      got.Length == 20 && firstDiff < 0,
+                      "first-diff=" + firstDiff + " order=" + string.Join(",", got));
+            }
+
+            // ── bug 459 (b): a seeded binder the size of a real snapshot ───
+            // 240 prints: every band and every flag mix ten times, plus unknown
+            // bands (some flagged unknown, some with an index outside the
+            // table), names that collide so the tail runs deep, and a fixed
+            // shuffle. A plain LCG, not System.Random, so the set is the same
+            // on every runtime.
+            {
+                uint seed = 459u;
+                var set = new List<Subject>();
+                var mixes = new bool[6, 4];
+                for (int i = 0; i < 240; i++)
+                {
+                    seed = seed * 1664525u + 1013904223u;
+                    int band = i % 6;                   // 5 = an unknown band
+                    int fl = (i / 6) % 4;
+                    var s = K("n" + ((seed >> 16) % 9u), band == 5 ? 4 : band, (fl & 1) != 0, (fl & 2) != 0);
+                    s.PrintId = "p" + i.ToString("D3");
+                    s.MintedAt = "2026-09-" + (1u + (seed >> 8) % 28u).ToString("D2") + "T00:00:00";
+                    if (band == 5)
+                    {
+                        if (((seed >> 4) & 1u) == 0u) s.BandUnknown = true;
+                        else s.RarityOrder = 9;
+                    }
+                    mixes[band, fl] = true;
+                    set.Add(s);
+                }
+                for (int i = set.Count - 1; i > 0; i--)
+                {
+                    seed = seed * 1664525u + 1013904223u;
+                    int j = (int)((seed >> 8) % (uint)(i + 1));
+                    var t = set[i]; set[i] = set[j]; set[j] = t;
+                }
+                set.Sort((x, y) => Compare(x, y, Mode.Rarity));
+
+                int mixCount = 0;
+                foreach (bool m in mixes) if (m) mixCount++;
+                int known = 0, unknown = 0, drops = 0, unknownBeforeKnown = 0, nonStrict = 0;
+                bool seenUnknown = false;
+                for (int i = 0; i < set.Count; i++)
+                {
+                    bool k = BandKnown(set[i]);
+                    if (k) { known++; if (seenUnknown) unknownBeforeKnown++; }
+                    else { unknown++; seenUnknown = true; }
+                    if (i > 0 && k && BandKnown(set[i - 1]) && PrintChance(set[i - 1]) > PrintChance(set[i])) drops++;
+                }
+                for (int i = 0; i < set.Count; i++)
+                    for (int j = i + 1; j < set.Count; j++)
+                        if (!(Compare(set[i], set[j], Mode.Rarity) < 0 && Compare(set[j], set[i], Mode.Rarity) > 0))
+                            nonStrict++;
+                Check(r, "a seeded binder of 240 prints: the chance never falls among known prints, unknown bands come last, and the order is total",
+                      set.Count >= 200 && mixCount == 24 && known > 0 && unknown > 0
+                      && drops == 0 && unknownBeforeKnown == 0 && nonStrict == 0,
+                      "n=" + set.Count + " mixes=" + mixCount + " known=" + known + " unknown=" + unknown
+                      + " drops=" + drops + " unknown-before-known=" + unknownBeforeKnown
+                      + " non-strict-pairs=" + nonStrict);
+            }
+
+            // ── bug 459 (c): a genuine tie on the chance ───────────────────
+            {
+                var tieZ = K("zzz", 2, true, false);
+                var tieA = K("aaa", 2, true, false);
+                bool equalChance = PrintChance(tieZ) == PrintChance(tieA);
+                int az = Compare(tieA, tieZ, Mode.Rarity), za = Compare(tieZ, tieA, Mode.Rarity);
+                // the mutation: swap the two names, and the tail flips the pair
+                var swapZ = tieZ; swapZ.Name = "aaa";
+                var swapA = tieA; swapA.Name = "zzz";
+                int swapped = Compare(swapA, swapZ, Mode.Rarity);
+                Check(r, "two prints of one kind tie on the chance and are ordered by the tail",
+                      equalChance && az < 0 && za > 0 && swapped > 0,
+                      "equal-chance=" + equalChance + " az=" + az + " za=" + za + " swapped=" + swapped);
             }
 
             return r;

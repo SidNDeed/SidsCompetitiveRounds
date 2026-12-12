@@ -6,7 +6,7 @@ The ordering rule itself is not asserted about here: it is EXECUTED, by
 `plugin/BinderSortRules.SelfTest` under `tools/client-rules-harness`, and gated
 by `test_client_rules_harness.py` (41 cases, two of them negative controls,
 when item 20 landed; bug 459 added nine true-odds Rarity cases and a third
-control).
+control, and its fix pass three more).
 Writing a second, paraphrased copy of the rule in Python would be a gate that
 agrees with itself.
 
@@ -186,8 +186,10 @@ def gate_the_restore_runs_before_the_sort(ui_src):
     paint that made the sort available -- the first paint that has an answer.
     """
     block = code_of(ui_src, "private static void RefreshBinder(ApiClient.PcMe me)")
+    assert "BinderSortRules.Resolve(" in block, "the restore is never resolved"
+    assert "keyed.Sort(" in block, "RefreshBinder no longer sorts the built keys"
     at_resolve = block.index("BinderSortRules.Resolve(")
-    at_sort = block.index("sorted.Sort(CompareForBinder)")
+    at_sort = block.index("keyed.Sort(")
     assert at_resolve < at_sort, (
         "the restore is resolved after the list has already been ordered")
     assert "pendingBinderSort.HasValue" in block[:at_sort]
@@ -195,16 +197,39 @@ def gate_the_restore_runs_before_the_sort(ui_src):
         assert outcome in block, "%s is never acted on" % outcome
 
 
+def _sort_call(block):
+    """The whole `keyed.Sort(...)` call, from its name to its matching close
+    parenthesis, so a lambda body spread over several lines is read whole."""
+    at = block.index("keyed.Sort(")
+    depth = 0
+    for k in range(at + len("keyed.Sort"), len(block)):
+        if block[k] == "(":
+            depth += 1
+        elif block[k] == ")":
+            depth -= 1
+            if depth == 0:
+                return block[at:k + 1]
+    raise AssertionError("the keyed.Sort call is never closed")
+
+
 def gate_the_comparator_has_one_definition(ui_src):
-    """CompareForBinder delegates; the order is not written twice.
+    """RefreshBinder's sort delegates to BinderSortRules.Compare; the order is
+    not written twice.
 
     Two copies of a comparator is two things to keep in step, and only one of
     them would be the one the harness runs.
     """
-    block = code_of(ui_src, "private static int CompareForBinder(ApiClient.PcPrint a, ApiClient.PcPrint b)")
-    assert "BinderSortRules.Compare(SortKey(a), SortKey(b), binderSort)" in block, block
-    assert "switch" not in block, (
-        "CompareForBinder still carries per-mode branches of its own")
+    block = code_of(ui_src, "private static void RefreshBinder(ApiClient.PcMe me)")
+    assert block.count("keyed.Sort(") == 1, (
+        "RefreshBinder sorts the built keys %d times" % block.count("keyed.Sort("))
+    call = _sort_call(block)
+    assert "BinderSortRules.Compare(x.Key, y.Key, mode)" in call, call
+    assert "switch" not in call, (
+        "the binder's sort carries per-mode branches of its own: " + call)
+    assert "var mode = binderSort;" in block, "the sort does not read the chosen mode"
+    assert "sorted.Sort(" not in block, "the prints are sorted a second time"
+    assert "CompareForBinder" not in ui_src, (
+        "a second comparator over the prints is back in PlayerCardsUI.cs")
 
 
 def gate_the_key_is_bound_under_the_existing_section(plugin_src):
@@ -356,9 +381,21 @@ MUTATIONS = [
       "                        pendingBinderSort = null;")),
     ("the comparator grows a second copy of the order",
      gate_the_comparator_has_one_definition, UI,
-     ("            return BinderSortRules.Compare(SortKey(a), SortKey(b), binderSort);",
-      "            switch (binderSort) { default: break; }\n"
-      "            return BinderSortRules.Compare(SortKey(a), SortKey(b), binderSort);")),
+     ("                keyed.Sort((x, y) => BinderSortRules.Compare(x.Key, y.Key, mode));",
+      "                keyed.Sort((x, y) =>\n"
+      "                {\n"
+      "                    switch (mode) { default: break; }\n"
+      "                    return BinderSortRules.Compare(x.Key, y.Key, mode);\n"
+      "                });")),
+    ("a per-print comparator comes back beside the keyed sort",
+     gate_the_comparator_has_one_definition, UI,
+     ("        private static void RefreshBinder(ApiClient.PcMe me)",
+      "        private static int CompareForBinder(ApiClient.PcPrint a, ApiClient.PcPrint b)\n"
+      "        {\n"
+      "            return BinderSortRules.Compare(SortKey(a), SortKey(b), binderSort);\n"
+      "        }\n"
+      "\n"
+      "        private static void RefreshBinder(ApiClient.PcMe me)")),
     ("the key bound under a second section heading",
      gate_the_key_is_bound_under_the_existing_section, PLUGIN,
      ('"Player Cards", "BinderSort", "Name",', '"PlayerCards", "BinderSort", "Name",')),

@@ -2287,6 +2287,16 @@ namespace CompetitiveRounds
         /// free of both and can be run under a plain compiler.</summary>
         private static BinderSortRules.Subject SortKey(ApiClient.PcPrint p)
         {
+            // Bug 459: the band is the one the print carries now, the one the
+            // binder shows; a print whose band a migration changed sorts by its
+            // new band. A rarity the answer did not carry, or one that is none
+            // of the five names, is marked unknown for the Rarity sort, which
+            // places it after every known print. RarityOrder still maps it to
+            // Common for every other reader, as it always has.
+            string band = p.rarity;
+            bool bandKnown = !p.rarity_absent
+                && (band == "legendary" || band == "epic" || band == "rare"
+                    || band == "uncommon" || band == "common");
             return new BinderSortRules.Subject
             {
                 PrintId = p.print_id,
@@ -2294,7 +2304,8 @@ namespace CompetitiveRounds
                 EditionId = p.edition_id,
                 MintedAt = p.minted_at,
                 Name = SafeName(p),
-                RarityOrder = RarityOrder(p.rarity),
+                RarityOrder = RarityOrder(band),
+                BandUnknown = !bandKnown,
                 Foil = p.foil,
                 Signed = p.signed,
                 EditionNo = EditionNo(p),
@@ -2306,15 +2317,6 @@ namespace CompetitiveRounds
                 Rated = p.subject_rated,
                 Rating = p.subject_rating,
             };
-        }
-
-        /// <summary>The binder order. The rule itself is BinderSortRules.Compare,
-        /// which the harness runs: the chosen key first, then the name order as
-        /// the tiebreaker under every mode (and the whole order under Name),
-        /// down to the print id so the order is total.</summary>
-        private static int CompareForBinder(ApiClient.PcPrint a, ApiClient.PcPrint b)
-        {
-            return BinderSortRules.Compare(SortKey(a), SortKey(b), binderSort);
         }
 
         private static void RefreshBinder(ApiClient.PcMe me)
@@ -2342,8 +2344,21 @@ namespace CompetitiveRounds
             sorted.Clear(); faceCounts.Clear();
             if (col != null)
             {
-                sorted.AddRange(col.prints);
-                sorted.Sort(CompareForBinder);
+                // The binder order. The rule itself is BinderSortRules.Compare,
+                // which the harness runs: the chosen key first, then the name
+                // order as the tiebreaker under every mode (and the whole order
+                // under Name), down to the print id so the order is total.
+                // Each print's key is built ONCE per refresh, not on every
+                // comparison: SortKey resolves the display name, and an empty
+                // name looks up a translation. Compare reads only the keys,
+                // and its order is total, so the result is the order sorting
+                // the prints directly gave.
+                var keyed = new List<KeyValuePair<BinderSortRules.Subject, ApiClient.PcPrint>>(col.prints.Count);
+                foreach (var p in col.prints)
+                    keyed.Add(new KeyValuePair<BinderSortRules.Subject, ApiClient.PcPrint>(SortKey(p), p));
+                var mode = binderSort;
+                keyed.Sort((x, y) => BinderSortRules.Compare(x.Key, y.Key, mode));
+                foreach (var kv in keyed) sorted.Add(kv.Value);
                 foreach (var p in sorted) { string k = FaceKey(p); int n; faceCounts.TryGetValue(k, out n); faceCounts[k] = n + 1; }
                 // Board row 25: a picked card that left the collection (a
                 // refetch, a discard, another device) is no longer picked.

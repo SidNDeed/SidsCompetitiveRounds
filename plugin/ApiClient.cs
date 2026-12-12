@@ -4729,6 +4729,10 @@ namespace CompetitiveRounds
             // list, where a print a data deletion removed is named by its id
             // alone ({"print_id": ..., "gone": true}).
             public bool gone;
+            // Bug 459: true when the answer carried no rarity at all (absent or
+            // null), so `rarity` above holds the "common" default and not a band
+            // the server sent. Only the binder's Rarity sort reads it.
+            public bool rarity_absent;
             public int pool_rank, board_rank, series_wins, series_losses, slot;
             public int discard_shards = -1;   // what the discard paid; -1 = not discarded, or an answer without the field
             // v22 7: copies of this exact card the opener held BEFORE this slot,
@@ -6282,6 +6286,7 @@ namespace CompetitiveRounds
                 edition_id = PcStr(PcTopLevel(obj, "edition_id")),
                 minted_at = PcStr(PcTopLevel(obj, "minted_at")),
                 rarity = PcStr(PcTopLevel(obj, "rarity")) ?? "common",
+                rarity_absent = !PcHas(obj, "rarity"),
                 foil = PcBool(PcTopLevel(obj, "foil")),
                 signed = PcBool(PcTopLevel(obj, "signed")),
                 pool_rank = PcInt(PcTopLevel(obj, "pool_rank")),
