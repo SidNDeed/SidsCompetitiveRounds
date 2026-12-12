@@ -51682,7 +51682,8 @@ async def list_bug_reports(
     # field's default in schemas.py exists precisely so an OLDER admin client
     # ignores the key. This parameter is what makes the two separable by
     # QUERY. Omitted, the list holds player-filed reports only (kind='report');
-    # `kind=all` lists both kinds, and `kind=auto` the automatic uploads alone.
+    # `kind=all` or `kind=ALL` lists both kinds, and `kind=auto` the automatic
+    # uploads alone.
     kind: str | None = Query(None, max_length=16),
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
@@ -51697,14 +51698,14 @@ async def list_bug_reports(
     filters = []
     params: dict = {"limit": limit, "offset": offset}
     if status:
-        filters.append("status = :status")
+        filters.append("status = CAST(:status AS text)")
         params["status"] = status.lower()
     if severity:
-        filters.append("severity = :severity")
+        filters.append("severity = CAST(:severity AS text)")
         params["severity"] = severity.lower()
     if not kind:
         filters.append("kind = 'report'")
-    elif kind.lower() != "all":
+    elif kind not in ("all", "ALL"):
         filters.append("kind = CAST(:kind AS text)")
         params["kind"] = kind.lower()
     where = " WHERE " + " AND ".join(filters) if filters else ""
@@ -51712,9 +51713,15 @@ async def list_bug_reports(
     # (migration 336) and a player-filed ticket are otherwise the same row in
     # this list. No kind, or an empty `kind=`, lists player-filed reports only:
     # the in-game admin list sends none, and an automatic log there read as an
-    # open, low ticket. `kind=all` in any case (`ALL` too) lists both kinds in
-    # the same order; any other value is lowercased and bound as text, so
-    # `auto` or `report` selects one kind and an unknown value selects nothing.
+    # open, low ticket. Exactly two spellings, `kind=all` and `kind=ALL`, list
+    # both kinds in the same order (round 2). Any other value -- a mixed
+    # spelling such as `All` included -- is lowercased and bound as text, as
+    # the release before this one bound every kind, so `auto` or `report`
+    # selects one kind and an unknown value, `All` among them, selects nothing.
+    #
+    # EVERY BOUND VALUE IS TYPED IN THE STATEMENT (round 2): status, severity
+    # and kind by `CAST(... AS text)`, the page by `CAST(... AS integer)`, so
+    # no parameter's type is left to the expression around it (#275/#448).
     #
     # AN OLD API BOX ANSWERS BY THE OLD RULE (#266): no kind lists both kinds
     # there, and `kind=all` is bound as a kind and lists nothing. A tool asking
@@ -51726,7 +51733,7 @@ async def list_bug_reports(
                         log_filename, log_bytes, kind
                    FROM bug_reports{where}
                   ORDER BY created_at DESC
-                  LIMIT :limit OFFSET :offset"""),
+                  LIMIT CAST(:limit AS integer) OFFSET CAST(:offset AS integer)"""),
         params,
     )
     return {
