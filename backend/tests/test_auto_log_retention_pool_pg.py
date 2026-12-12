@@ -183,8 +183,11 @@ async def _until(predicate, cap_s=10.0, step=0.02):
 
 async def _seed(engine, logdir, n_due):
     """A bare `bug_reports` of the columns retention reads: `n_due` automatic
-    rows past fourteen days with blobs on the volume, two bug reports as old,
-    and two young automatic rows."""
+    rows past the retention period with blobs on the volume, two bug reports
+    as old, and two automatic rows ten days old -- inside the period, and
+    so the rows a prune below the period would wrongly take (the callers here
+    still ask for days=7, and the pruner's floor must raise it)."""
+    period = auto_logs.AUTO_LOG_RETENTION_DAYS
     from sqlalchemy import text
     async with engine.begin() as conn:
         await conn.execute(text("DROP TABLE IF EXISTS bug_reports"))
@@ -200,16 +203,18 @@ async def _seed(engine, logdir, n_due):
                 "INSERT INTO bug_reports (id, kind, created_at, log_filename) "
                 "VALUES (CAST(:id AS uuid), 'auto', now() - make_interval("
                 "days => CAST(:d AS integer)), :n)"),
-                {"id": str(UUID(int=0x9000 + i)), "d": 20 + i, "n": name})
+                {"id": str(UUID(int=0x9000 + i)), "d": period + 6 + i,
+                 "n": name})
         for i in range(2):
             await conn.execute(text(
                 "INSERT INTO bug_reports (id, kind, created_at) VALUES "
-                "(CAST(:id AS uuid), 'report', now() - make_interval(days => 30))"),
-                {"id": str(UUID(int=0xA000 + i))})
+                "(CAST(:id AS uuid), 'report', now() - make_interval("
+                "days => CAST(:d AS integer)))"),
+                {"id": str(UUID(int=0xA000 + i)), "d": period + 10})
             await conn.execute(text(
                 "INSERT INTO bug_reports (id, kind, created_at, log_filename) "
                 "VALUES (CAST(:id AS uuid), 'auto', now() - make_interval("
-                "days => 1), :n)"),
+                "days => 10), :n)"),
                 {"id": str(UUID(int=0xB000 + i)), "n": "young-%d.log.gz" % i})
 
 
@@ -217,8 +222,10 @@ async def _counts(engine):
     from sqlalchemy import text
     async with engine.connect() as conn:
         rows = (await conn.execute(text(
-            "SELECT kind, created_at < now() - make_interval(days => 14) AS old, "
-            "count(*) AS n FROM bug_reports GROUP BY 1, 2"))).all()
+            "SELECT kind, created_at < now() - make_interval("
+            "days => CAST(:p AS integer)) AS old, "
+            "count(*) AS n FROM bug_reports GROUP BY 1, 2"),
+            {"p": auto_logs.AUTO_LOG_RETENTION_DAYS})).all()
     return {(r[0], bool(r[1])): int(r[2]) for r in rows}
 
 
@@ -250,7 +257,7 @@ async def _drive(logdir, stall, n=30):
             async with Session() as s:          # what get_db gives a request
                 try:
                     await auto_logs.run_auto_log_prune(
-                        x_internal_key="shh", days=14, db=s)
+                        x_internal_key="shh", days=7, db=s)
                     return 200
                 except HTTPException as e:
                     return e.status_code
@@ -406,7 +413,7 @@ def test_a_pass_whose_lock_another_session_holds_is_refused_holding_nothing(
                 async with Session() as s:
                     try:
                         await auto_logs.run_auto_log_prune(
-                            x_internal_key="shh", days=14, db=s)
+                            x_internal_key="shh", days=7, db=s)
                         status = 200
                     except HTTPException as e:
                         status = e.status_code
@@ -415,7 +422,7 @@ def test_a_pass_whose_lock_another_session_holds_is_refused_holding_nothing(
             after = await _counts(engine)
             async with Session() as s:
                 out = await auto_logs.run_auto_log_prune(
-                    x_internal_key="shh", days=14, db=s)
+                    x_internal_key="shh", days=7, db=s)
             return status, out_after_refusal, before, after, out
         finally:
             async with engine.begin() as conn:
@@ -432,4 +439,8 @@ def test_a_pass_whose_lock_another_session_holds_is_refused_holding_nothing(
     assert status == 409, status
     assert out_after_refusal == 0, out_after_refusal
     assert after == before, (before, after)
+    # THREE, NOT FIVE (AUTOLOG-BIN-1 round 1). The call asked for days=7;
+    # the pruner raises it to the retention period, so the three rows past
+    # the period go and the two ten-day automatic rows stay. A pruner
+    # without its floor would take those two as well.
     assert out["rows"] == 3, out

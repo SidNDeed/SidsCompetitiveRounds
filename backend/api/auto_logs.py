@@ -286,9 +286,20 @@ AUTO_LOG_REVISION = 1
 # are one change and neither works alone.
 AUTO_LOG_PER_STEAM_PER_DAY = 12
 
-# 90 days (order AUTOLOG-BIN-1, raised from 14). Bug reports keep their
+# 14 days until AUTOLOG-BIN-2 (order AUTOLOG-BIN-1). Bug reports keep their
 # no-retention posture; this applies to kind='auto' rows and nothing else.
-AUTO_LOG_RETENTION_DAYS = 90
+#
+# IT IS A FLOOR AND NOT AN EXACT AGE (AUTOLOG-BIN-1 round 1). No row is
+# removed younger than this: `prune_auto_logs` raises any smaller `days` to it,
+# so no caller, route or test prunes below the period. A row is removed AT
+# MOST this period plus: one hour (the sweep's tick, `AUTO_LOG_SWEEP_EVERY_S`);
+# one more hour for every further `_PRUNE_BATCH` (200) rows that came due in
+# the same hour, since a pass takes 200 and the rest wait for the next tick;
+# `_PRUNE_HOLD_S` (six hours) for every failed unlink of its blob, and for as
+# long as that unlink keeps failing; and any time the primary is down or its
+# sweep is failing. At today's rate (a few rows a day) that is the period plus
+# one hour.
+AUTO_LOG_RETENTION_DAYS = 14
 
 # Read ceiling for the raw request body, ahead of any parsing. It is tighter
 # than the 16 MB header gate in main's rate_limit_gate and it is NOT strictly
@@ -703,7 +714,7 @@ _PRUNE_BATCH = 200
 # comes back read-only after a host incident, or the container loses write
 # permission on a subtree, and from then on every pass reads that same batch,
 # keeps all of it, deletes nothing, and never reaches a row newer than them.
-# The ninety-day rule would then be unenforced for the whole corpus while
+# The retention period would then be unenforced for the whole corpus while
 # each pass still printed a line that reads like a working sweep.
 #
 # So a failed unlink parks the row's id until a deadline and the next pass
@@ -1927,7 +1938,8 @@ async def _reserve_stamp_and_write(own: "_MarkedBlob", data: bytes,
         #
         # This corpus and the bug form's attachments share one directory, and
         # this is the half that grows by itself: up to twelve blobs per
-        # opted-in account per day, held ninety days. When the volume fills,
+        # opted-in account per day, held at least 14 days. When the volume
+        # fills,
         # THIS route handles it correctly -- it unlinks, answers 503, and the
         # client tries after the next match. `submit_bug_report` does not: its
         # write failure is caught, logged and fallen through, so the report
@@ -2882,7 +2894,8 @@ def _unlink_due_blobs(base, plan) -> tuple[list, str | None]:
 
 @_one_retention_pass_at_a_time
 async def prune_auto_logs(db: AsyncSession, *, days: int = AUTO_LOG_RETENTION_DAYS) -> dict:
-    """Unlink the blobs of kind='auto' rows older than `days`, then delete the
+    """Unlink the blobs of kind='auto' rows older than `days` -- never fewer
+    than `AUTO_LOG_RETENTION_DAYS`, the floor applied below -- then delete the
     rows whose blob is gone.
 
     ONLY kind='auto'. The predicate is the whole safety property here: bug
@@ -2983,6 +2996,13 @@ async def prune_auto_logs(db: AsyncSession, *, days: int = AUTO_LOG_RETENTION_DA
     regardless. This is new interval arithmetic, so it uses make_interval.
     """
     from main import BUG_REPORT_LOG_DIR
+
+    # THE FLOOR LIVES HERE, in the one pruner the hourly sweep, the upload's
+    # opportunistic pass and the internal route all share (AUTOLOG-BIN-1 round
+    # 1). A smaller `days` -- the route accepts 1 -- is raised to the period,
+    # so no caller can remove a log younger than `AUTO_LOG_RETENTION_DAYS`.
+    # A larger one is honoured. Both statements below bind this value.
+    days = max(int(days), AUTO_LOG_RETENTION_DAYS)
 
     # Expire the holds first, so the ids handed to the query are only the ones
     # still cooling down and a fault that has been repaired is retried.
@@ -3826,7 +3846,8 @@ async def _opportunistic_prune() -> None:
 
 
 async def auto_log_retention_loop() -> None:
-    """THE thing that enforces the ninety-day rule. Started from main's
+    """THE thing that enforces the retention period (a floor, with the
+    bound it is kept to stated at `AUTO_LOG_RETENTION_DAYS`). Started from main's
     ``lifespan`` on the PRIMARY only, because every pass DELETEs and a delete
     raises in recovery on the standby.
 
@@ -3945,6 +3966,10 @@ async def run_auto_log_prune(
     # None as the Python default, so both entry points land on the same number.
     # (A first attempt at this fix used `Query(None, ...)`, which is still a
     # Query instance and changed nothing; the test below caught it.)
+    #
+    # This clamp is NOT the floor: a days below the retention period is raised
+    # to it inside `prune_auto_logs`, the pruner every caller shares, so a
+    # call with days=1 prunes at the period like the hourly sweep does.
     requested = AUTO_LOG_RETENTION_DAYS if days is None else days
     try:
         return await prune_auto_logs(db, days=max(1, min(int(requested), 365)))

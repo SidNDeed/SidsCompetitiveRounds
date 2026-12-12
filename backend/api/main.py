@@ -4253,7 +4253,7 @@ async def lifespan(app: FastAPI):
                 tasks.append(asyncio.create_task(_pc_steam_sweep_loop()))
             # Automatic post-match log retention (v1.41.0 Item 3). PRIMARY
             # ONLY: every pass DELETEs, and a delete raises in recovery. This
-            # is the ONLY thing that enforces the fourteen-day rule -- the
+            # is the ONLY thing that enforces the retention period -- the
             # opportunistic prune inside the upload route collects nothing once
             # uploads stop, which is precisely when a corpus needs collecting.
             #
@@ -51705,16 +51705,16 @@ async def list_bug_reports(
     if not kind:
         filters.append("kind = 'report'")
     elif kind.lower() != "all":
-        filters.append("kind = :kind")
+        filters.append("kind = CAST(:kind AS text)")
         params["kind"] = kind.lower()
     where = " WHERE " + " AND ".join(filters) if filters else ""
     # `kind` is SELECTed and carried out: an automatic post-match upload
     # (migration 336) and a player-filed ticket are otherwise the same row in
-    # this list. With no kind given the list holds player-filed reports only:
+    # this list. No kind, or an empty `kind=`, lists player-filed reports only:
     # the in-game admin list sends none, and an automatic log there read as an
-    # open, low ticket. `kind=all` lists both kinds in the same order; any
-    # other value is bound as given, so `auto` or `report` selects one kind
-    # and an unknown value selects nothing.
+    # open, low ticket. `kind=all` in any case (`ALL` too) lists both kinds in
+    # the same order; any other value is lowercased and bound as text, so
+    # `auto` or `report` selects one kind and an unknown value selects nothing.
     #
     # AN OLD API BOX ANSWERS BY THE OLD RULE (#266): no kind lists both kinds
     # there, and `kind=all` is bound as a kind and lists nothing. A tool asking

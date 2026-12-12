@@ -845,7 +845,7 @@ def test_the_prune_unlinks_only_auto_blobs_and_then_deletes_their_rows(logdir):
     assert "ANY(CAST(:ids AS uuid[]))" in del_sql, del_sql
     ids = db.params_for("DELETE FROM bug_reports")[0]["ids"]
     assert ids == [R1] and all(isinstance(i, UUID) for i in ids), ids
-    assert db.params_for(DUE_KEY)[0]["days"] == 90
+    assert db.params_for(DUE_KEY)[0]["days"] == 14
     assert out == {"rows": 1, "blobs": 1, "retained": 0, "undurable": 0,
                    "due": 1, "held": 0}
     assert keep.exists() and not drop.exists()
@@ -927,7 +927,7 @@ def test_a_head_of_unremovable_blobs_does_not_block_newer_rows(logdir):
     """THE STUCK HEAD. The sweep reads the OLDEST rows first and keeps the
     ones whose blob it could not remove, so without a hold those same rows are
     the whole of every future selection: the pass deletes nothing, never
-    reaches a younger row, and the ninety-day rule quietly stops being
+    reaches a younger row, and the 14-day rule quietly stops being
     enforced for the entire corpus while each pass still prints a line that
     reads like a working sweep.
 
@@ -1113,10 +1113,75 @@ def test_the_prune_endpoint_needs_the_internal_key(logdir, monkeypatch):
 def test_the_prune_endpoint_runs_with_the_internal_key(logdir, monkeypatch):
     monkeypatch.setenv("API_SECRET_KEY", "shh")
     db = Scripted({DUE_KEY: [[]]})
-    assert _run(auto_logs.run_auto_log_prune(x_internal_key="shh", days=30, db=db)) == {
+    # 120, ABOVE the period: a days the floor leaves alone, so this still
+    # reads the value through. A days below the period is the floor's case
+    # (`test_no_caller_prunes_below_the_retention_period`).
+    assert _run(auto_logs.run_auto_log_prune(x_internal_key="shh", days=120, db=db)) == {
         "rows": 0, "blobs": 0, "retained": 0, "undurable": 0, "due": 0,
         "held": 0}
-    assert db.params_for(DUE_KEY)[0]["days"] == 30
+    assert db.params_for(DUE_KEY)[0]["days"] == 120
+
+
+# ── the floor: no caller prunes below the period (AUTOLOG-BIN-1 round 1) ─────
+#
+# The route accepted days=1, so one call removed logs two days old. The floor
+# lives in the SHARED pruner, so the hourly sweep, the upload's opportunistic
+# pass, the internal route and any test all meet it. Each case reads the
+# `days` the due SELECT bound; the mutation test lowers the floor at its one
+# site and must redden the rule.
+
+_FLOOR_SITE = "days = max(int(days), AUTO_LOG_RETENTION_DAYS)\n"
+
+
+def _floor_failures(prune, monkeypatch):
+    """One line per (caller, days asked) that binds anything but the floor's
+    answer; empty when every caller holds. `prune` is put where the internal
+    route looks it up, so the route is driven through the same pruner."""
+    period = auto_logs.AUTO_LOG_RETENTION_DAYS
+    monkeypatch.setenv("API_SECRET_KEY", "shh")
+    monkeypatch.setattr(auto_logs, "prune_auto_logs", prune)
+    failures = []
+    for asked, expected in ((1, period), (period - 1, period),
+                            (period, period), (period + 30, period + 30)):
+        callers = (
+            ("the pruner", lambda db: prune(db, days=asked)),
+            ("the internal route", lambda db: auto_logs.run_auto_log_prune(
+                x_internal_key="shh", days=asked, db=db)),
+        )
+        for caller, call in callers:
+            db = Scripted({DUE_KEY: [[]]})
+            _run(call(db))
+            got = db.params_for(DUE_KEY)[0]["days"]
+            if got != expected:
+                failures.append("%s asked for days=%d bound %r, expected %d"
+                                % (caller, asked, got, expected))
+    return failures
+
+
+def test_no_caller_prunes_below_the_retention_period(logdir, monkeypatch):
+    """HIGH 1 of AUTOLOG-BIN-1 round 1. A days below the period is raised to
+    it by the pruner itself; one above it is honoured."""
+    failures = _floor_failures(auto_logs.prune_auto_logs, monkeypatch)
+    assert not failures, failures
+
+
+@pytest.mark.parametrize("lowered", [
+    "days = max(int(days), 1)\n",
+    "days = max(int(days), AUTO_LOG_RETENTION_DAYS - 1)\n",
+    "days = int(days)\n",
+])
+def test_a_lowered_floor_reddens_the_floor_rule(logdir, monkeypatch, lowered):
+    """MUTATION: the floor lowered at its one site must fail the rule above.
+    TWIN: the same floor spelled the other way round must pass it, so the red
+    is about the floor and not about the site being edited."""
+    mutant = _exec_mutant(auto_logs.prune_auto_logs, _FLOOR_SITE, lowered)
+    assert _floor_failures(mutant, monkeypatch), (
+        "the floor rule still passes with %r, so it proves nothing about the "
+        "pruner's floor" % lowered)
+    twin = _exec_mutant(auto_logs.prune_auto_logs, _FLOOR_SITE,
+                        "days = max(AUTO_LOG_RETENTION_DAYS, int(days))\n")
+    assert not _floor_failures(twin, monkeypatch), (
+        "the inert twin reds, so the mutant is reacting to the edit itself")
 
 
 def test_an_empty_secret_never_authorises_the_prune(logdir, monkeypatch):
@@ -1199,8 +1264,8 @@ def test_the_published_limits_are_what_this_release_promises():
     """
     assert auto_logs.AUTO_LOG_PER_STEAM_PER_DAY == 12, (
         "the per-account bucket is no longer 12 uploads per rolling 24 hours")
-    assert auto_logs.AUTO_LOG_RETENTION_DAYS == 90, (
-        "retention is no longer 90 days -- order AUTOLOG-BIN-1")
+    assert auto_logs.AUTO_LOG_RETENTION_DAYS == 14, (
+        "retention is no longer 14 days -- order AUTOLOG-BIN-1")
     assert auto_logs.AUTO_LOG_MAX_BODY_BYTES == 14 * 1024 * 1024, (
         "the request-body ceiling is no longer 14 MiB")
     assert schemas.BUG_REPORT_LOG_MAX_CHARS == 12_000_000, (
@@ -1221,7 +1286,7 @@ def test_the_routes_are_mounted_where_the_client_half_looks_for_them():
 
 
 def test_retention_is_enforced_by_a_scheduled_sweep_on_the_primary():
-    """THE THING THAT MAKES NINETY DAYS A RULE RATHER THAN A HOPE.
+    """THE THING THAT MAKES FOURTEEN DAYS A RULE RATHER THAN A HOPE.
 
     Every other retention test in this file INVOKES `prune_auto_logs`
     directly, so all of them pass against a sweep that nothing ever calls --
@@ -2760,7 +2825,7 @@ def test_the_admin_list_can_be_filtered_to_player_filed_reports(admin):
                                severity=None, kind="report", limit=50, offset=0, db=db))
     sql = db.sql_for(LIST_KEY)[0]
     params = db.params_for(LIST_KEY)[0]
-    assert "kind = :kind" in sql, (
+    assert "kind = CAST(:kind AS text)" in sql, (
         "?kind is accepted and then ignored, which is the shape of a filter "
         "that silently returns everything: %s" % sql)
     assert params.get("kind") == "report", params
@@ -2772,7 +2837,7 @@ def test_the_admin_list_can_be_filtered_to_player_filed_reports(admin):
     _run(main.list_bug_reports(admin_steam_id=STEAM, hmac_signature="s", status=None,
                                severity=None, kind=None, limit=50, offset=0, db=plain))
     plain_sql = plain.sql_for(LIST_KEY)[0]
-    assert "kind = :kind" not in plain_sql and "WHERE kind = 'report'" in plain_sql, (
+    assert ":kind" not in plain_sql and "WHERE kind = 'report'" in plain_sql, (
         "with no kind given the list must hold player-filed reports only: %s"
         % plain_sql)
     assert "kind" not in plain.params_for(LIST_KEY)[0], plain.params_for(LIST_KEY)[0]
@@ -2782,7 +2847,8 @@ def test_the_admin_list_can_be_filtered_to_player_filed_reports(admin):
 #
 # The in-game admin list sends no kind, so the default is what it shows:
 # player-filed reports only. `kind=all` lists both kinds in the same order;
-# any other value is bound as given, so `auto` and `report` select one kind
+# any other value is lowercased and bound as text (`CAST(:kind AS text)`, the
+# owner's form for a bound value), so `auto` and `report` select one kind
 # and an unknown value selects nothing. Each rule is read off the WHERE text
 # and the bound values the handler builds against the canned database, and
 # each has a mutation of the handler's own source that must redden it
@@ -2837,18 +2903,18 @@ def _rule_kind_all_has_no_kind_filter(fn):
 
 def _rule_auto_and_report_are_bound(fn):
     return _list_rule_failures(fn, [
-        ("auto", None, " WHERE kind = :kind", dict(_PAGE, kind="auto")),
-        ("AUTO", None, " WHERE kind = :kind", dict(_PAGE, kind="auto")),
-        ("report", None, " WHERE kind = :kind", dict(_PAGE, kind="report")),
-        ("auto", "OPEN", " WHERE status = :status AND kind = :kind",
+        ("auto", None, " WHERE kind = CAST(:kind AS text)", dict(_PAGE, kind="auto")),
+        ("AUTO", None, " WHERE kind = CAST(:kind AS text)", dict(_PAGE, kind="auto")),
+        ("report", None, " WHERE kind = CAST(:kind AS text)", dict(_PAGE, kind="report")),
+        ("auto", "OPEN", " WHERE status = :status AND kind = CAST(:kind AS text)",
          dict(_PAGE, status="open", kind="auto")),
     ])
 
 
 def _rule_an_unknown_kind_stays_bound(fn):
     return _list_rule_failures(fn, [
-        ("bogus", None, " WHERE kind = :kind", dict(_PAGE, kind="bogus")),
-        ("Reports", None, " WHERE kind = :kind", dict(_PAGE, kind="reports")),
+        ("bogus", None, " WHERE kind = CAST(:kind AS text)", dict(_PAGE, kind="bogus")),
+        ("Reports", None, " WHERE kind = CAST(:kind AS text)", dict(_PAGE, kind="reports")),
     ])
 
 
@@ -2870,7 +2936,8 @@ def test_the_admin_list_with_kind_all_holds_both_kinds_in_the_same_order(admin):
 
 def test_the_admin_list_binds_kind_auto_and_kind_report(admin):
     """B2. `kind=auto` and `kind=report` are served as before: the bound
-    `kind = :kind`, lowercased, and no fixed predicate beside it."""
+    `kind = CAST(:kind AS text)`, lowercased, and no fixed predicate beside
+    it."""
     failures = _rule_auto_and_report_are_bound(main.list_bug_reports)
     assert not failures, failures
 
@@ -2880,6 +2947,19 @@ def test_the_admin_list_binds_an_unknown_kind_as_given(admin):
     not fall back to the default or to both kinds."""
     failures = _rule_an_unknown_kind_stays_bound(main.list_bug_reports)
     assert not failures, failures
+
+
+def test_an_empty_kind_and_a_capital_all_are_intended(admin):
+    """MEDIUM 2 of AUTOLOG-BIN-1 round 1, kept as intended and listed in the
+    order note. An explicit empty `kind=` used to list both kinds and now lists
+    player-filed reports only. `kind=ALL` used to be bound as 'all' and list
+    nothing, and now lists both kinds. Each is pinned on its own here, so a
+    later change to either is a decision and not a side effect."""
+    where, bound = _list_where(main.list_bug_reports, "")
+    assert (where, bound) == (" WHERE kind = 'report'" + _LIST_TAIL,
+                              dict(_PAGE)), (where, bound)
+    where, bound = _list_where(main.list_bug_reports, "ALL")
+    assert (where, bound) == (_LIST_TAIL, dict(_PAGE)), (where, bound)
 
 
 _LIST_KIND_RULES = {
@@ -2892,7 +2972,8 @@ _LIST_KIND_RULES = {
         [('elif kind.lower() != "all":', "elif True:")]),
     "auto_and_report_are_bound": (
         _rule_auto_and_report_are_bound,
-        [('filters.append("kind = :kind")', 'filters.append("kind = \'report\'")')]),
+        [('filters.append("kind = CAST(:kind AS text)")',
+          'filters.append("kind = \'report\'")')]),
     "an_unknown_kind_stays_bound": (
         _rule_an_unknown_kind_stays_bound,
         [('elif kind.lower() != "all":',
