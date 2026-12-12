@@ -286,9 +286,9 @@ AUTO_LOG_REVISION = 1
 # are one change and neither works alone.
 AUTO_LOG_PER_STEAM_PER_DAY = 12
 
-# Sid's answer (a) in the plan: 14 days. Bug reports keep their no-retention
-# posture; this applies to kind='auto' rows and nothing else.
-AUTO_LOG_RETENTION_DAYS = 14
+# 90 days (order AUTOLOG-BIN-1, raised from 14). Bug reports keep their
+# no-retention posture; this applies to kind='auto' rows and nothing else.
+AUTO_LOG_RETENTION_DAYS = 90
 
 # Read ceiling for the raw request body, ahead of any parsing. It is tighter
 # than the 16 MB header gate in main's rate_limit_gate and it is NOT strictly
@@ -703,7 +703,7 @@ _PRUNE_BATCH = 200
 # comes back read-only after a host incident, or the container loses write
 # permission on a subtree, and from then on every pass reads that same batch,
 # keeps all of it, deletes nothing, and never reaches a row newer than them.
-# The fourteen-day rule would then be unenforced for the whole corpus while
+# The ninety-day rule would then be unenforced for the whole corpus while
 # each pass still printed a line that reads like a working sweep.
 #
 # So a failed unlink parks the row's id until a deadline and the next pass
@@ -1927,7 +1927,7 @@ async def _reserve_stamp_and_write(own: "_MarkedBlob", data: bytes,
         #
         # This corpus and the bug form's attachments share one directory, and
         # this is the half that grows by itself: up to twelve blobs per
-        # opted-in account per day, held fourteen days. When the volume fills,
+        # opted-in account per day, held ninety days. When the volume fills,
         # THIS route handles it correctly -- it unlinks, answers 503, and the
         # client tries after the next match. `submit_bug_report` does not: its
         # write failure is caught, logged and fallen through, so the report
@@ -3826,7 +3826,7 @@ async def _opportunistic_prune() -> None:
 
 
 async def auto_log_retention_loop() -> None:
-    """THE thing that enforces the fourteen-day rule. Started from main's
+    """THE thing that enforces the ninety-day rule. Started from main's
     ``lifespan`` on the PRIMARY only, because every pass DELETEs and a delete
     raises in recovery on the standby.
 

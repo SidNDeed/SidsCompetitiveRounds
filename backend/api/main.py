@@ -51681,8 +51681,8 @@ async def list_bug_reports(
     # admin SEE which row is which once the page has been fetched, and that
     # field's default in schemas.py exists precisely so an OLDER admin client
     # ignores the key. This parameter is what makes the two separable by
-    # QUERY. Omitted, the list is unchanged and shows both -- an admin should
-    # be able to see automatic uploads, just not have to wade through them.
+    # QUERY. Omitted, the list holds player-filed reports only (kind='report');
+    # `kind=all` lists both kinds, and `kind=auto` the automatic uploads alone.
     kind: str | None = Query(None, max_length=16),
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
@@ -51702,24 +51702,24 @@ async def list_bug_reports(
     if severity:
         filters.append("severity = :severity")
         params["severity"] = severity.lower()
-    if kind:
+    if not kind:
+        filters.append("kind = 'report'")
+    elif kind.lower() != "all":
         filters.append("kind = :kind")
         params["kind"] = kind.lower()
     where = " WHERE " + " AND ".join(filters) if filters else ""
     # `kind` is SELECTed and carried out: an automatic post-match upload
     # (migration 336) and a player-filed ticket are otherwise the same row in
-    # this list, and the triage actions beside them -- status, comment -- mean
-    # completely different things for the two. The list is deliberately not
-    # filtered to kind='report' BY DEFAULT -- an admin should be able to see
-    # automatic uploads, just not mistake one for a ticket somebody is waiting
-    # on, and not have to page past them to find one. `?kind=report` is the
-    # filter that does the second half; the default answers as it always did.
+    # this list. With no kind given the list holds player-filed reports only:
+    # the in-game admin list sends none, and an automatic log there read as an
+    # open, low ticket. `kind=all` lists both kinds in the same order; any
+    # other value is bound as given, so `auto` or `report` selects one kind
+    # and an unknown value selects nothing.
     #
-    # AN OLD API BOX IGNORES AN UNKNOWN QUERY PARAMETER AND ANSWERS 200 (#266).
-    # A new admin client asking for `kind=report` against a box that has not
-    # been deployed yet gets the UNFILTERED list back, looking filtered. That
-    # is the standby-drift signature exactly, and it is why this endpoint has
-    # to be live on both boxes before the filter is trusted.
+    # AN OLD API BOX ANSWERS BY THE OLD RULE (#266): no kind lists both kinds
+    # there, and `kind=all` is bound as a kind and lists nothing. A tool asking
+    # for `kind=all` must see this endpoint live on both boxes before it trusts
+    # an empty page.
     rows = await db.execute(
         text(f"""SELECT id, bug_number, created_at, steam_id, display_name, mod_version,
                         severity, category, status, description,

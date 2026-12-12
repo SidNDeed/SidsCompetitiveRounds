@@ -845,7 +845,7 @@ def test_the_prune_unlinks_only_auto_blobs_and_then_deletes_their_rows(logdir):
     assert "ANY(CAST(:ids AS uuid[]))" in del_sql, del_sql
     ids = db.params_for("DELETE FROM bug_reports")[0]["ids"]
     assert ids == [R1] and all(isinstance(i, UUID) for i in ids), ids
-    assert db.params_for(DUE_KEY)[0]["days"] == 14
+    assert db.params_for(DUE_KEY)[0]["days"] == 90
     assert out == {"rows": 1, "blobs": 1, "retained": 0, "undurable": 0,
                    "due": 1, "held": 0}
     assert keep.exists() and not drop.exists()
@@ -927,7 +927,7 @@ def test_a_head_of_unremovable_blobs_does_not_block_newer_rows(logdir):
     """THE STUCK HEAD. The sweep reads the OLDEST rows first and keeps the
     ones whose blob it could not remove, so without a hold those same rows are
     the whole of every future selection: the pass deletes nothing, never
-    reaches a younger row, and the fourteen-day rule quietly stops being
+    reaches a younger row, and the ninety-day rule quietly stops being
     enforced for the entire corpus while each pass still prints a line that
     reads like a working sweep.
 
@@ -1199,8 +1199,8 @@ def test_the_published_limits_are_what_this_release_promises():
     """
     assert auto_logs.AUTO_LOG_PER_STEAM_PER_DAY == 12, (
         "the per-account bucket is no longer 12 uploads per rolling 24 hours")
-    assert auto_logs.AUTO_LOG_RETENTION_DAYS == 14, (
-        "retention is no longer 14 days -- Sid's answer (a) in the plan")
+    assert auto_logs.AUTO_LOG_RETENTION_DAYS == 90, (
+        "retention is no longer 90 days -- order AUTOLOG-BIN-1")
     assert auto_logs.AUTO_LOG_MAX_BODY_BYTES == 14 * 1024 * 1024, (
         "the request-body ceiling is no longer 14 MiB")
     assert schemas.BUG_REPORT_LOG_MAX_CHARS == 12_000_000, (
@@ -1221,7 +1221,7 @@ def test_the_routes_are_mounted_where_the_client_half_looks_for_them():
 
 
 def test_retention_is_enforced_by_a_scheduled_sweep_on_the_primary():
-    """THE THING THAT MAKES FOURTEEN DAYS A RULE RATHER THAN A HOPE.
+    """THE THING THAT MAKES NINETY DAYS A RULE RATHER THAN A HOPE.
 
     Every other retention test in this file INVOKES `prune_auto_logs`
     directly, so all of them pass against a sweep that nothing ever calls --
@@ -2016,14 +2016,13 @@ def _summary_row(**over):
 
 
 def test_the_admin_list_says_which_rows_are_an_automatic_upload(admin):
-    """Both kinds are listed -- an admin should SEE automatic uploads -- but
-    the list has to say which is which, because the triage affordances beside
-    a row (status, comment) reach a waiting player for one and nobody for the
-    other."""
+    """With kind=all both kinds are listed, and the list has to say which is
+    which, because the triage affordances beside a row (status, comment)
+    reach a waiting player for one and nobody for the other."""
     db = Scripted({LIST_KEY: [[_summary_row(kind="auto", bug_number=41),
                                _summary_row(kind="report", bug_number=42)]]})
     out = _run(main.list_bug_reports(admin_steam_id=STEAM, hmac_signature="s", status=None,
-                                  severity=None, kind=None, limit=50, offset=0, db=db))
+                                  severity=None, kind="all", limit=50, offset=0, db=db))
     got = {r["bug_number"]: r["kind"] for r in out["reports"]}
     assert got == {41: "auto", 42: "report"}, got
 
@@ -2194,11 +2193,13 @@ _KIND_SITES = {
     "submit_bug_report": ("kind = 'report' AND ", 1),
     "recent_bug_reports": ("kind = 'report' AND ", 2),
     "recent_bug_report_events": ("br.kind = 'report' AND ", 2),
+    # The admin list's default, taken when no kind is given (AUTOLOG-BIN-1).
+    "list_bug_reports": ("kind = 'report'", 1),
 }
 
-# The two readers that CARRY the column out rather than filtering on it. The
-# predicate is a selected column, so the mutation is its removal from the
-# select list.
+# The two readers that CARRY the column out (the list also filters on it by
+# default, in the table above). The predicate here is a selected column, so
+# the mutation is its removal from the select list.
 _KIND_CARRIERS = {
     "list_bug_reports": ("log_filename, log_bytes, kind", "log_filename, log_bytes"),
     "get_bug_report": ("created_at, updated_at, kind", "created_at, updated_at"),
@@ -2764,14 +2765,152 @@ def test_the_admin_list_can_be_filtered_to_player_filed_reports(admin):
         "that silently returns everything: %s" % sql)
     assert params.get("kind") == "report", params
 
-    # THE CONTROL: omitted, the list is unchanged and shows both kinds. A
-    # predicate that appeared unconditionally would hide automatic uploads
-    # from an admin who did not ask, which is the opposite mistake.
+    # THE CONTROL: omitted, the list holds player-filed reports only, by a
+    # fixed predicate and not the bound one -- nothing is bound for a kind the
+    # caller did not send. `kind=all` is how a caller asks for both kinds.
     plain = Scripted({LIST_KEY: [[_summary_row()]]})
     _run(main.list_bug_reports(admin_steam_id=STEAM, hmac_signature="s", status=None,
                                severity=None, kind=None, limit=50, offset=0, db=plain))
-    assert "kind = :kind" not in plain.sql_for(LIST_KEY)[0], (
-        "the list now filters by kind even when no kind was asked for")
+    plain_sql = plain.sql_for(LIST_KEY)[0]
+    assert "kind = :kind" not in plain_sql and "WHERE kind = 'report'" in plain_sql, (
+        "with no kind given the list must hold player-filed reports only: %s"
+        % plain_sql)
+    assert "kind" not in plain.params_for(LIST_KEY)[0], plain.params_for(LIST_KEY)[0]
+
+
+# ── what each kind value selects (order AUTOLOG-BIN-1, B1-B4) ────────────────
+#
+# The in-game admin list sends no kind, so the default is what it shows:
+# player-filed reports only. `kind=all` lists both kinds in the same order;
+# any other value is bound as given, so `auto` and `report` select one kind
+# and an unknown value selects nothing. Each rule is read off the WHERE text
+# and the bound values the handler builds against the canned database, and
+# each has a mutation of the handler's own source that must redden it
+# (`_main_mutant`: a copy, compiled without the route decorator).
+
+_LIST_TAIL = " ORDER BY created_at DESC LIMIT :limit OFFSET :offset"
+
+
+def _list_where(fn, kind, status=None):
+    """What `fn` sends for one call: the SQL after `FROM bug_reports` (the
+    WHERE clause and the order) and the bound values."""
+    db = Scripted({LIST_KEY: [[_summary_row()]]})
+    _run(fn(admin_steam_id=STEAM, hmac_signature="s", status=status,
+            severity=None, kind=kind, limit=50, offset=0, db=db))
+    sql = db.sql_for(LIST_KEY)
+    assert len(sql) == 1, sql
+    return sql[0].split("FROM bug_reports", 1)[1], db.params_for(LIST_KEY)[0]
+
+
+def _list_rule_failures(fn, cases):
+    """`cases` is [(kind, status, the WHERE text, the bound values)]; returns
+    one line per case `fn` does not answer exactly, empty when all hold."""
+    failures = []
+    for kind, status, where, bound in cases:
+        got_where, got_bound = _list_where(fn, kind, status)
+        if (got_where, got_bound) != (where + _LIST_TAIL, bound):
+            failures.append("kind=%r status=%r: sent %r with %r, expected %r with %r"
+                            % (kind, status, got_where, got_bound,
+                               where + _LIST_TAIL, bound))
+    return failures
+
+
+_PAGE = {"limit": 50, "offset": 0}
+
+
+def _rule_no_kind_is_player_filed_only(fn):
+    return _list_rule_failures(fn, [
+        (None, None, " WHERE kind = 'report'", dict(_PAGE)),
+        ("", None, " WHERE kind = 'report'", dict(_PAGE)),
+        (None, "OPEN", " WHERE status = :status AND kind = 'report'",
+         dict(_PAGE, status="open")),
+    ])
+
+
+def _rule_kind_all_has_no_kind_filter(fn):
+    return _list_rule_failures(fn, [
+        ("all", None, "", dict(_PAGE)),
+        ("ALL", None, "", dict(_PAGE)),
+        ("All", "OPEN", " WHERE status = :status", dict(_PAGE, status="open")),
+    ])
+
+
+def _rule_auto_and_report_are_bound(fn):
+    return _list_rule_failures(fn, [
+        ("auto", None, " WHERE kind = :kind", dict(_PAGE, kind="auto")),
+        ("AUTO", None, " WHERE kind = :kind", dict(_PAGE, kind="auto")),
+        ("report", None, " WHERE kind = :kind", dict(_PAGE, kind="report")),
+        ("auto", "OPEN", " WHERE status = :status AND kind = :kind",
+         dict(_PAGE, status="open", kind="auto")),
+    ])
+
+
+def _rule_an_unknown_kind_stays_bound(fn):
+    return _list_rule_failures(fn, [
+        ("bogus", None, " WHERE kind = :kind", dict(_PAGE, kind="bogus")),
+        ("Reports", None, " WHERE kind = :kind", dict(_PAGE, kind="reports")),
+    ])
+
+
+def test_the_admin_list_with_no_kind_holds_player_filed_reports_only(admin):
+    """B1. The in-game admin list sends no kind; an automatic upload there
+    read as a low, open player report. No kind (or an empty one) is a fixed
+    `kind = 'report'` predicate, beside any other filter, with nothing bound
+    for it."""
+    failures = _rule_no_kind_is_player_filed_only(main.list_bug_reports)
+    assert not failures, failures
+
+
+def test_the_admin_list_with_kind_all_holds_both_kinds_in_the_same_order(admin):
+    """B3. `kind=all`, in any case, is the list the default used to give: no
+    kind predicate, `kind` not bound, created_at DESC."""
+    failures = _rule_kind_all_has_no_kind_filter(main.list_bug_reports)
+    assert not failures, failures
+
+
+def test_the_admin_list_binds_kind_auto_and_kind_report(admin):
+    """B2. `kind=auto` and `kind=report` are served as before: the bound
+    `kind = :kind`, lowercased, and no fixed predicate beside it."""
+    failures = _rule_auto_and_report_are_bound(main.list_bug_reports)
+    assert not failures, failures
+
+
+def test_the_admin_list_binds_an_unknown_kind_as_given(admin):
+    """B4. Any other value is bound as before, so it selects no row; it does
+    not fall back to the default or to both kinds."""
+    failures = _rule_an_unknown_kind_stays_bound(main.list_bug_reports)
+    assert not failures, failures
+
+
+_LIST_KIND_RULES = {
+    # name -> (the rule, the change to list_bug_reports that must redden it)
+    "no_kind_is_player_filed_only": (
+        _rule_no_kind_is_player_filed_only,
+        [('filters.append("kind = \'report\'")', "pass")]),
+    "kind_all_has_no_kind_filter": (
+        _rule_kind_all_has_no_kind_filter,
+        [('elif kind.lower() != "all":', "elif True:")]),
+    "auto_and_report_are_bound": (
+        _rule_auto_and_report_are_bound,
+        [('filters.append("kind = :kind")', 'filters.append("kind = \'report\'")')]),
+    "an_unknown_kind_stays_bound": (
+        _rule_an_unknown_kind_stays_bound,
+        [('elif kind.lower() != "all":',
+          'elif kind.lower() in ("auto", "report"):')]),
+}
+
+
+@pytest.mark.parametrize("name", sorted(_LIST_KIND_RULES))
+def test_each_list_kind_rule_has_a_mutation_that_reddens_it(admin, name):
+    """CONTROL: the live handler passes the rule. MUTATION: the same rule run
+    against a copy of the handler with one line changed must fail."""
+    rule, pairs = _LIST_KIND_RULES[name]
+    assert not rule(main.list_bug_reports), (
+        "%s: the live handler fails its own rule" % name)
+    mutant = _main_mutant("list_bug_reports", pairs)
+    assert rule(mutant), (
+        "%s: the rule still passes with %r applied, so it proves nothing "
+        "about the handler" % (name, pairs))
 
 
 def test_an_upload_stops_before_it_eats_the_reserve_the_bug_form_needs(logdir, verified,
