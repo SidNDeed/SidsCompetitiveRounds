@@ -12583,10 +12583,24 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         private static object shopArtistDropTxt;
         private const string SHOP_HOUSE_ARTIST = ShopRules.HouseArtist;
         private const string SHOP_NEW_FILTER = ShopRules.NewFilter;
+        // Shop fix 7: the picker's "All", the one-click way back to every artist
+        // the old button row had. A control char like "New", so no artist name can
+        // take it; never kept in shopArtistFilters (a pick of it clears them).
+        private const string SHOP_ALL_FILTER = "\u0001all";
         // SHOP-REDESIGN-1 (T1): the card grid. One grid per section, cards made
         // when a plan first needs them (B3); RefreshShop applies ShopRules'
         // difference between the plan the page holds and the next one (B2).
-        private const float SHOP_CELL_W = 300f, SHOP_CELL_H = 300f, SHOP_CELL_SP = 8f;
+        // Shop fix 7: the cell is one name line (20px) taller than S1's 300 so the
+        // name block holds two lines; the picture, the author line, the button
+        // row and the description keep S1's room.
+        private const float SHOP_CELL_W = 300f, SHOP_CELL_H = 320f, SHOP_CELL_SP = 8f;
+        // The card's fixed rows: the name block (two 22px lines), the picture box,
+        // the author's line and the button row, with 6+6 padding and 3px between
+        // the five rows. The description takes the rest: SHOP_DESC_H (90, as in
+        // S1) on the card's inner width SHOP_DESC_W (300 less 8+8 padding).
+        private const float SHOP_NAME_H = 44f, SHOP_ART_H = 116f, SHOP_ARTIST_H = 18f, SHOP_BTN_H = 28f;
+        private const float SHOP_DESC_W = SHOP_CELL_W - 16f;
+        private const float SHOP_DESC_H = SHOP_CELL_H - 12f - SHOP_NAME_H - SHOP_ART_H - SHOP_ARTIST_H - SHOP_BTN_H - 4f * 3f;
         private static int shopGridColumns = 3;
         private static RectTransform shopContentRT;
         private static object txtShopEquipHint;   // T4: the one equip line at the top
@@ -12682,6 +12696,9 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             // is shown and the binding it was painted with (the PoolBinding
             // identity), which every press checks against its sku (B5).
             public object txtArtist;
+            // Shop fix 7: the card's fixed notes (stock left, SOLD OUT, out of
+            // stock, a dance's length) under the price, outside the description.
+            public object txtNote;
             public bool shown;
             public string binding;
         }
@@ -12871,8 +12888,9 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             var row = new ShopRow();
             row.root = UIFactory.CreatePanel($"sr{idx}", parent, C_PANEL);
             // SHOP-REDESIGN-1 (T1): a card, after the community fork's layout written
-            // again here: name, rarity and price on top; a fixed picture box; the
-            // author as its own line; the description; the button row at the foot.
+            // again here: name and rarity on top; a fixed picture box (shop fix 7:
+            // the price and the fixed notes on its free side); the author as its
+            // own line; the description; the button row at the foot.
             UIFactory.AddVLG(row.root, spacing: 3, padL: 8, padR: 8, padT: 6, padB: 6);
             UIFactory.AddLE(row.root, prefW: SHOP_CELL_W, prefH: SHOP_CELL_H, flexW: 0, flexH: 0);
             int rowIdxCaptured = idx;
@@ -12888,22 +12906,18 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 catch { }
             });
 
-            // The top line: the name with its rarity (left), the price (right).
-            var nameRow = new GameObject("nm");
-            nameRow.transform.SetParent(row.root.transform, false);
-            nameRow.AddComponent<RectTransform>();
-            UIFactory.AddHLG(nameRow, spacing: 4, forceExpandH: true);
-            UIFactory.AddLE(nameRow, prefH: 24, minH: 24, flexH: 0);
-            row.txtName = UIFactory.CreateText($"sn{idx}", nameRow.transform, "", 15f, C_WHITE,
-                UIFactory.AlignMidLeft, sizeDelta: new Vector2(200, 22));
+            // The name block (shop fix 7): the name with its rarity on the card's
+            // whole inner width, wrapped to at most two lines, so the old shop's
+            // budget (SHOP_NAME_BUDGET, 52) shows whole: 52 characters at 15pt are
+            // about 484px, more than two lines beside the 70px price (2 x 210px)
+            // hold, so the price moved to the picture box's free side (priceCol).
+            row.txtName = UIFactory.CreateText($"sn{idx}", row.root.transform, "", 15f, C_WHITE,
+                UIFactory.AlignMidLeft, sizeDelta: new Vector2(SHOP_DESC_W, SHOP_NAME_H));
             UIFactory.SetBold(row.txtName, true);
             /* item 7c sweep: shop item names are translatable (#298d); the name is cut
-             * to the card's budget (SHOP_NAME_BUDGET) before it is set. */
-            UIFactory.FitOneLine(row.txtName);
-            UIFactory.SetFlexW((row.txtName as Component)?.gameObject, 1f);
-            row.txtPrice = UIFactory.CreateText($"sp{idx}", nameRow.transform, "", 15f, C_GOLD,
-                UIFactory.AlignMidRight, sizeDelta: new Vector2(70, 22));
-            UIFactory.SetBold(row.txtPrice, true);
+             * to the card's budget (SHOP_NAME_BUDGET) before it is set, then wraps in
+             * its two-line box (Truncate, CreateText's default, past the second). */
+            UIFactory.SetWordWrap(row.txtName, true); UIFactory.SetRightMargin(row.txtName, 2f);
 
             // The picture box, a fixed 116px whatever the kind: a face's art or a
             // body glyph (112x112), or a map skin's three swatches, or nothing.
@@ -12912,7 +12926,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             artBox.AddComponent<RectTransform>();
             UIFactory.AddHLG(artBox, spacing: 6, forceExpandH: false);
             UIFactory.SetHLGChildAlignMiddle(artBox);
-            UIFactory.AddLE(artBox, prefH: 116, minH: 116, flexH: 0);
+            UIFactory.AddLE(artBox, prefH: SHOP_ART_H, minH: SHOP_ART_H, flexH: 0);
             // Item 1: cosmetic art thumbnail (face items) — the actual PNG the
             // player is buying.
             row.artImgGO = new GameObject("art");
@@ -12948,9 +12962,29 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             }
             row.swatchGO.SetActive(false);
 
+            // Shop fix 7: the price and the card's fixed notes on the picture box's
+            // free side. The picture keeps its 112px (the swatches their 168px);
+            // this column takes the width left (166px beside a picture, 110px
+            // beside the swatches, the whole 284px with neither). The notes (stock
+            // left, SOLD OUT, out of stock, a dance's length) wrap and are never
+            // cut (Overflow), and are no part of the description's flexible box.
+            var priceCol = new GameObject("pc");
+            priceCol.transform.SetParent(artBox.transform, false);
+            priceCol.AddComponent<RectTransform>();
+            UIFactory.AddVLG(priceCol, spacing: 2);
+            UIFactory.AddLE(priceCol, minW: 60, prefH: SHOP_ART_H - 4f, flexW: 1, flexH: 0);
+            row.txtPrice = UIFactory.CreateText($"sp{idx}", priceCol.transform, "", 15f, C_GOLD,
+                UIFactory.AlignMidRight, sizeDelta: new Vector2(70, 22));
+            UIFactory.SetBold(row.txtPrice, true);
+            row.txtNote = UIFactory.CreateText($"sno{idx}", priceCol.transform, "", 13f, C_DIM,
+                UIFactory.AlignTopRight, sizeDelta: new Vector2(70, 18));
+            UIFactory.SetWordWrap(row.txtNote, true); UIFactory.SetRightMargin(row.txtNote, 2f);
+            UIFactory.SetOverflowMode(row.txtNote, 0);
+            UIFactory.SetFlexH((row.txtNote as Component)?.gameObject, 1f);
+
             // The author, its own line (T1; the name line no longer carries it).
             row.txtArtist = UIFactory.CreateText($"sau{idx}", row.root.transform, "", 13f, C_LABEL,
-                UIFactory.AlignMidLeft, sizeDelta: new Vector2(280, 18));
+                UIFactory.AlignMidLeft, sizeDelta: new Vector2(280, SHOP_ARTIST_H));
             UIFactory.FitOneLine(row.txtArtist);
             // The description, wrapped in the room left. The Name Styling preview
             // renders at its true size here (Aug 15 item 2: the size-family skus
@@ -12966,7 +13000,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             btnRow.transform.SetParent(row.root.transform, false);
             btnRow.AddComponent<RectTransform>();
             UIFactory.AddHLG(btnRow, spacing: 4, forceExpandH: false);
-            UIFactory.AddLE(btnRow, prefH: 28, minH: 28, flexH: 0);
+            UIFactory.AddLE(btnRow, prefH: SHOP_BTN_H, minH: SHOP_BTN_H, flexH: 0);
 
             int captured = idx;
             row.buyBtn = UIFactory.CreateButton($"sb{idx}", btnRow.transform,
@@ -13018,6 +13052,9 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 sizeDelta: new Vector2(80, 28));
             UIFactory.AddLE(row.buyBtn, prefW: 80, prefH: 28, flexW: 0, flexH: 0);
             row.buyBtnTxt = UIFactory.GetButtonText(row.buyBtn);
+            // Shop fix 7: the button holds the longer of its two labels in every language (uk "Розпродано", ten
+            // letters at 14pt, wants about 97 of 80), as the Preview button below does.
+            UIFactory.HoldLongest(row.buyBtn, row.buyBtnTxt, 8f, "Buy", "Sold out");
 
             // Preview button - visible on trail rows only. Spawns a cursor-following trail
             // locally (never published via Photon, so other mod players don't see it). Toggling
@@ -13087,6 +13124,8 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 },
                 sizeDelta: new Vector2(60, 28));
             UIFactory.AddLE(row.artistBtn, prefW: 60, prefH: 28, flexW: 0, flexH: 0);
+            // Shop fix 7: "Художник" and "Konstnär" (eight letters at 12pt, about 70 with the pad) want more than 60.
+            UIFactory.HoldLongest(row.artistBtn, UIFactory.GetButtonText(row.artistBtn), 8f, "Artist");
             row.artistBtn.SetActive(false);
 
             row.setActiveBtn = UIFactory.CreateButton($"sa{idx}", btnRow.transform,
@@ -13168,6 +13207,9 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 },
                 sizeDelta: new Vector2(100, 28));
             UIFactory.AddLE(row.setActiveBtn, prefW: 100, prefH: 28, flexW: 0, flexH: 0);
+            // Shop fix 7: the button holds every label ApplyShopRow gives it, in every language (uk "Приховати
+            // золото", sixteen letters at 13pt, wants about 139 of 100).
+            UIFactory.HoldLongest(row.setActiveBtn, UIFactory.GetButtonText(row.setActiveBtn), 8f, "Set Active", "Unequip", "Equip", "Remove", "Show Gold", "Hide Gold");
 
             row.root.SetActive(false);
             return row;
@@ -13492,30 +13534,34 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         }
 
         // T3: the artist filter as a multi-select picker (ShowPicker), after the
-        // community fork's OpenShopArtistPicker. "New" leads when the newest
-        // answer has faces; real names follow, House last.
+        // community fork's OpenShopArtistPicker. Shop fix 7: "All" leads, as the
+        // old button row's first button did (the same "All" key), and reads as
+        // ticked while no artist is; "New" follows when the newest answer has
+        // faces; real names follow, House last.
         private static void OpenShopArtistPicker()
         {
             ShowPicker(I18n.Tr("Artists"),
                 () =>
                 {
-                    var list = new List<string>();
+                    var list = new List<string> { SHOP_ALL_FILTER };
                     if (shopArtistNewOffered) list.Add(SHOP_NEW_FILTER);
                     list.AddRange(shopArtistRoster);
                     return list;
                 },
-                k => k == SHOP_NEW_FILTER ? I18n.Tr("New") : k,
+                k => k == SHOP_ALL_FILTER ? I18n.Tr("All") : k == SHOP_NEW_FILTER ? I18n.Tr("New") : k,
                 k => C_WHITE,
-                k => shopArtistFilters.Contains(k),
+                k => k == SHOP_ALL_FILTER ? shopArtistFilters.Count == 0 : shopArtistFilters.Contains(k),
                 k => ToggleShopArtist(k),
                 multiSelect: true);
         }
 
-        /// <summary>Ticks or unticks one artist name in the shop's own filter and
+        /// <summary>Ticks or unticks one artist name in the shop's own filter, or
+        /// for the picker's "All" clears the filter (every artist shows), and
         /// marks the page for a repaint.</summary>
         private static void ToggleShopArtist(string name)
         {
             if (string.IsNullOrEmpty(name)) return;
+            if (name == SHOP_ALL_FILTER) { shopArtistFilters.Clear(); dirty = true; return; }
             if (!shopArtistFilters.Remove(name)) shopArtistFilters.Add(name);
             dirty = true;
         }
@@ -13544,11 +13590,14 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             return ReadableColorRules.Hex(hex, "#FFFFFF", ReadableSurfaces.Model(surface));
         }
 
-        // Visible-character budgets of a card's two one-line cells (SHOP-REDESIGN-1):
-        // the name line is the 284px card less the 70px price at 15pt, about 210px,
-        // about 22 characters at Gravity's ~0.62x-point-size average; the author
-        // line is 280px at 13pt, about 34. Both cut, never overflow the card.
-        private const int SHOP_NAME_BUDGET = 22;
+        // Visible-character budgets of a card's name block and author line.
+        // Shop fix 7: the name keeps the old shop's budget, 52 with the rarity's
+        // "  (" + ")" (so the name's own pool is 48 less the rarity, never less
+        // than the old line gave it); the name block is the card's 284px at 15pt
+        // over two lines, about 568px, and 52 characters at Gravity's
+        // ~0.62x-point-size average are about 484px. The author line is 280px at
+        // 13pt, about 34 (SHOP-REDESIGN-1). Both cut, never overflow the card.
+        private const int SHOP_NAME_BUDGET = 52;
         private const int SHOP_ARTIST_BUDGET = 34;
 
         // ── Server-enum display vocab (Aug 15 item 3, Kyltist) ─────────────
@@ -13711,6 +13760,24 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             }
         }
 
+        /// <summary>Shop fix 7: the description cut by measure to the card's box
+        /// (SHOP_DESC_W wide, SHOP_DESC_H high, as the label draws it, in bold),
+        /// ending in TextFitRules' three dots when it is cut. Not TMP's Ellipsis
+        /// mode (1): it inserts U+2026, which the Gravity atlas lacks (#47). A cut
+        /// that would end inside a tag stops before the tag. The text itself when
+        /// it fits or when the measure is not available (0).</summary>
+        private static string FitShopDesc(object label, string desc, string rowModel)
+        {
+            bool cut;
+            string fit = TextFitRules.CutAtEnd(desc ?? "", SHOP_DESC_H,
+                t => UIFactory.MeasureTextHeight(label, "<b>" + ReadableColorRules.Spans(t, rowModel) + "</b>", SHOP_DESC_W), out cut);
+            if (!cut) return fit;
+            string body = fit.Substring(0, fit.Length - TextFitRules.Dots.Length);
+            int lt = body.LastIndexOf('<');
+            if (lt >= 0 && lt > body.LastIndexOf('>')) body = body.Substring(0, lt).TrimEnd();
+            return body + TextFitRules.Dots;
+        }
+
         private static void ApplyShopRow(ShopRow r, ApiClient.ShopItemData it, int balance, ApiClient.PlayerStatsData s)
         {
             r.itemId = it.id;
@@ -13754,9 +13821,10 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
              * The rarity moved to a local ONLY to charge its own width — it is a
              * variable either way, so nothing changes for the extractor (shop
              * display strings come from the tools/shop_strings.json snapshot). */
-            // SHOP-REDESIGN-1 (T1): the card's name line carries the name and the
-            // rarity, cut to the card's budget; the author has its own line, cut
-            // to its own ("by " is the structural part).
+            // SHOP-REDESIGN-1 (T1): the card's name block carries the name and the
+            // rarity, cut to the old shop's budget (shop fix 7) and wrapped to two
+            // lines; the author has its own line, cut to its own ("by " is the
+            // structural part).
             string nameDisp, artistDisp, unusedB;
             FitTwoParts(nameRaw, "", SHOP_NAME_BUDGET, 4 + rarityDisp.Length, 0, out nameDisp, out unusedB);
             FitTwoParts(artistRaw, "", SHOP_ARTIST_BUDGET, 3, 0, out artistDisp, out unusedB);
@@ -13850,6 +13918,9 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             // compensate for the bold preview specifically by upsizing it AND brightening it,
             // so it pops against the surrounding bold-grey label text.
             UIFactory.SetBold(r.txtDesc, true);
+            // Shop fix 7: the card's fixed notes (txtNote, under the price), never
+            // appended to the description, so a long description cannot cut them.
+            string note = "";
             if (it.kind == "nametag")
             {
                 string previewName = s?.display_name;
@@ -13894,20 +13965,20 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 // line above for why). Mod-authored suffixes are Tr'd/TrF'd
                 // BEFORE concatenation (compose-after-Tr, #298c).
                 string desc = KbShopItemDesc(it.description);   // item 17: the dance rows name the bound wheel key
-                // Limited-stock counter (v1.30). The artist byline lives on the
-                // NAME line only now (round 3 item 1 — twice per row was noise).
+                // Limited-stock counter (v1.30), now a fixed note under the price
+                // (shop fix 7). The artist byline lives on its own line.
                 if (it.stock_limit < 0)
                 {
                     // Round 3 item 2: newly-approved community cosmetics are born
                     // out of stock until the artist opens sales.
-                    desc += "  " + I18n.Tr("<color=#FF6666>(OUT OF STOCK - artist hasn't opened sales yet)</color>");
+                    note = I18n.Tr("<color=#FF6666>(OUT OF STOCK - artist hasn't opened sales yet)</color>");
                 }
                 else if (it.stock_limit > 0)
                 {
                     int left = Math.Max(0, it.stock_limit - it.stock_sold);
-                    desc += left > 0
-                        ? "  " + I18n.TrF("<color=#FFD94D>({0} of {1} left)</color>", left, it.stock_limit)
-                        : "  " + I18n.Tr("<color=#FF6666>(SOLD OUT)</color>");
+                    note = left > 0
+                        ? I18n.TrF("<color=#FFD94D>({0} of {1} left)</color>", left, it.stock_limit)
+                        : I18n.Tr("<color=#FF6666>(SOLD OUT)</color>");
                 }
                 // SHOP-REDESIGN-1 (T4): the face rows' "(equip in the character
                 // editor)" is the one line at the top of the shop (txtShopEquipHint).
@@ -13918,17 +13989,20 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                     // duration" prose finally carries the number.
                     float dur = DanceEmotes.DurationForSku(it.sku);
                     if (dur > 0f)
-                        desc += "  " + I18n.TrF("<color=#E0C8D8>({0} s)</color>", dur.ToString("0.#", _INV));
+                        note += (note.Length > 0 ? "  " : "") + I18n.TrF("<color=#E0C8D8>({0} s)</color>", dur.ToString("0.#", _INV));
                 }
-                // SetTextRaw stays deliberate: the COMPOSED string (desc +
-                // stock/editor suffixes) can never be a whole-string catalogue
-                // key — every part was translated individually above (#298c).
-                UIFactory.SetTextRaw(r.txtDesc, ReadableColorRules.Spans(desc, rowModel));
                 // Recycled row - if it was previously showing a glow / typeface preview,
                 // restore the originals in the same order as apply (font first, glow second).
+                // Shop fix 7: before the text, so the cut below measures the plain font.
                 NametagFontRenderer.ApplyFontToLabel(r.txtDesc, "", shopPreviewOriginalFonts);
                 NametagGlowRenderer.ApplyGlowToLabel(r.txtDesc, "", shopPreviewOriginalMats, shopPreviewGlowMatCache);
+                // Shop fix 7: a description longer than the card's box ends in three dots.
+                desc = FitShopDesc(r.txtDesc, desc, rowModel);
+                // SetTextRaw stays deliberate: the description (Tr'd in
+                // KbShopItemDesc, then cut) is set as composed (#298c).
+                UIFactory.SetTextRaw(r.txtDesc, ReadableColorRules.Spans(desc, rowModel));
             }
+            if (r.txtNote != null) UIFactory.SetTextRaw(r.txtNote, note.Length > 0 ? ReadableColorRules.Spans(note, rowModel) : "");
             UIFactory.SetText(r.txtPrice, $"{it.price}g");
 
             bool ownsThis = it.owned;
