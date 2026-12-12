@@ -239,6 +239,7 @@
   "<color=#7788AA>-> {0} bet {1}g on {2} - pending</color>",
   "<color=#7788AA><i>search cards...</i></color>",
   "<color=#7788AA><i>search players...</i></color>",
+  "<color=#7788AA><i>search the shop...</i></color>",
   "<color=#7788AA><i>search...</i></color>",
   "<color=#7788AA><i>subject</i></color>",
   "<color=#7788AA><i>write your message... (plain text, no formatting)</i></color>",
@@ -402,6 +403,7 @@
   "<color=#FFCC44>Searching…</color> {0} in lobby <color=#888>(locks at 3)</color>",
   "<color=#FFCC44>UNRATED</color> — stats, gold and XP count. Ratings never change.",
   "<color=#FFCC44>You are the host.</color> Waiting for players - {0}/{1} needed to start.",
+  "<color=#FFCC66>{0} more items match than the shop can show - narrow the search or pick a category.</color>",
   "<color=#FFD080>Match-found screen might be stuck</color>",
   "<color=#FFD080>The other player has not joined the game yet</color>",
   "<color=#FFD850>1st</color>",
@@ -5490,6 +5492,11 @@
    "location": "DrawBinderPlayerSearch, DrawCompareSearch, DrawHistorySearch +1",
    "kind": "Tr"
   },
+  "<color=#7788AA><i>search the shop...</i></color>": {
+   "surface": "CompetitiveUI",
+   "location": "DrawShopSearch",
+   "kind": "Tr"
+  },
   "<color=#7788AA><i>search...</i></color>": {
    "surface": "CompetitiveUI",
    "location": "DrawAdminSearch, DrawInfoSearch, DrawPickerSearch",
@@ -5537,8 +5544,8 @@
   },
   "<color=#888>(equip in the character editor)</color>": {
    "surface": "NativeUI",
-   "location": "ApplyShopRow",
-   "kind": "Tr"
+   "location": "BuildShopTab",
+   "kind": "CreateText"
   },
   "<color=#888>(in progress)</color>": {
    "surface": "NativeUI",
@@ -6303,6 +6310,11 @@
   "<color=#FFCC44>You are the host.</color> Waiting for players - {0}/{1} needed to start.": {
    "surface": "NativeUI",
    "location": "RefreshFfaTab",
+   "kind": "TrF"
+  },
+  "<color=#FFCC66>{0} more items match than the shop can show - narrow the search or pick a category.</color>": {
+   "surface": "NativeUI",
+   "location": "ShowShopCapNote",
    "kind": "TrF"
   },
   "<color=#FFD080>Match-found screen might be stuck</color>": {
@@ -7238,7 +7250,7 @@
   "All": {
    "surface": "AdminPageRules, NativeUI, PlayerReportUI",
    "location": "(file scope), BuildCardStatsTab, DrawAdmin +2",
-   "kind": "SetText, Tr"
+   "kind": "Tr"
   },
   "All (merged)": {
    "surface": "NativeUI",
@@ -7531,9 +7543,9 @@
    "kind": "Tr"
   },
   "Artists": {
-   "surface": "NativeUI.Admin",
-   "location": "FillAdminServer",
-   "kind": "Tr"
+   "surface": "NativeUI, NativeUI.Admin",
+   "location": "BuildShopTab, FillAdminServer, OpenShopArtistPicker +1",
+   "kind": "CreateButton, SetText, Tr"
   },
   "Ascendant": {
    "surface": "shop catalog",
@@ -9082,7 +9094,7 @@
   },
   "Clear": {
    "surface": "NativeUI, NativeUI.Keybinds",
-   "location": "BuildCompareTab, BuildInfoTab, BuildLeaderboardTab +2",
+   "location": "BuildCompareTab, BuildInfoTab, BuildLeaderboardTab +3",
    "kind": "CreateButton, Tr"
   },
   "Clear Search": {
@@ -14512,8 +14524,8 @@
   },
   "New": {
    "surface": "NativeUI",
-   "location": "SyncShopArtistFilterButtons",
-   "kind": "SetText"
+   "location": "OpenShopArtistPicker",
+   "kind": "Tr"
   },
   "New end: {0} days after the ban's start (the longest a ban lasts).": {
    "surface": "BanRules",
