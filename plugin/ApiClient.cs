@@ -155,6 +155,12 @@ namespace CompetitiveRounds
             public int xp_for_next_level;
             public int best_ranked_streak;
             public int best_casual_streak;
+            // Bug report 463: the current casual game streak from the server's
+            // full-history walk (the one best_casual_streak comes from), SIGNED like
+            // current_ranked_game_streak (negative = loss streak). An absent key leaves
+            // it 0 (JsonUtility keeps the default); the profile shows only this number,
+            // 0 as an empty line, never a local count. Flat int => JsonUtility (#73).
+            public int current_casual_streak;
             // July 21 item 8: seconds until the next LFP Discord ping is allowed
             // (0 = available now). Flat int — JsonUtility parses free (learning #73).
             public int lfp_seconds_left;
@@ -721,6 +727,15 @@ namespace CompetitiveRounds
             Plugin.Instance.StartCoroutine(SteamAuthLoop());
             // Bug #65: replay match reports that failed in an earlier session.
             LoadOutbox();
+            // OVT-LEAVE-1 fix 2: the rooms this installation landed in, beside
+            // the outbox, read once before any poll can assemble a room.
+            try
+            {
+                RoomExitMarks.AttachRecord(RoomLandingRecord.OnDisk(
+                    Path.Combine(BepInEx.Paths.ConfigPath, RoomLandingRecord.FileName),
+                    line => Plugin.Log?.LogWarning(line)));
+            }
+            catch (Exception ex) { Plugin.Log?.LogWarning("[ROOM-LANDINGS] not attached: " + ex.GetType().Name); }
             // Aug 7 item 1: startup alerts fetch — covers the launch-time
             // window before the presence loop's first tick (15s) and players
             // launching mid-outage whose presence pings may never succeed.
@@ -736,6 +751,9 @@ namespace CompetitiveRounds
             while (true)
             {
                 try { SteamAuth.MaybeRefresh(); } catch { }
+                // The ban lane: the locked client's status poll (no session
+                // is held while locked, so this runs every 3 s).
+                try { BanState.Tick(); } catch { }
                 yield return new WaitForSecondsRealtime(
                     SteamAuth.HasFreshToken ? 30f : 3f);
             }
@@ -3074,7 +3092,7 @@ namespace CompetitiveRounds
         private static IEnumerator SeatEvidencePostRaw(string url, string body, Func<bool> beforeSend, Func<string> clockHeader, Action<bool, bool, string, bool> callback)
         {
             Action<bool, bool, string, bool> answer = (left, ok, text, carried) => { try { callback(left, ok, text, carried); } catch { } };
-            if (ConsentBlocksRequest(url)) { answer(false, false, "no-consent", false); yield break; }
+            { string localRefusal = LocalRefusal(url); if (localRefusal != null) { answer(false, false, localRefusal, false); yield break; } }
             bool refused = false;
             if (SensitiveTransportBlocked(url, body, (ok0, text0) => refused = true) || refused)
             {
@@ -3086,7 +3104,10 @@ namespace CompetitiveRounds
                 answer(false, false, "no-session", false); yield break;
             }
             byte[] raw = Encoding.UTF8.GetBytes(body ?? "");
-            using (var request = new UnityWebRequest(url, "POST"))
+            string refusalNow;
+            var built = BuildRequest(url, "POST", out refusalNow);
+            if (built == null) { answer(false, false, refusalNow, false); yield break; }
+            using (var request = built)
             {
                 if (raw.Length > 0) request.uploadHandler = new UploadHandlerRaw(raw);
                 request.downloadHandler = new DownloadHandlerBuffer();
@@ -3115,7 +3136,7 @@ namespace CompetitiveRounds
                 if (HandleVersionGate(request)) { answer(true, false, "outdated", true); yield break; }
                 HandleSessionReject(request, token);
                 bool success = request.result == UnityWebRequest.Result.Success;
-                NoteResult(success, request.responseCode);
+                NoteResult(success, request);
                 answer(true, success, success ? request.downloadHandler.text : FormatRequestError(request), true);
             }
         }
@@ -4000,6 +4021,15 @@ namespace CompetitiveRounds
             _ladderEpoch++;
             CachedTitleLadders = null; TitleLaddersError = null;
             TitleLaddersFetchedAt = -1f; ladderAttemptAt = -100f;
+            // Authority (F1, CLIENT-FOLD-4-FIX1): the flags and everything an admin or
+            // moderator route filled belong to the identity they were answered for. Both
+            // flags go false and the admin data is dropped, the authority epoch first
+            // (inside DropAuthorityData), so an answer already on the wire for the previous
+            // identity changes nothing. The status is asked again for a resolved new
+            // identity by the identity hook (GameStateWatcher.NoteIdentityTransition).
+            IsAdmin = false;
+            IsChatModerator = false;
+            DropAuthorityData();
             NativeUI.MarkDirty();
         }
 
@@ -4009,12 +4039,12 @@ namespace CompetitiveRounds
             if (!string.IsNullOrEmpty(steamId)) url += $"?steam_id={Escape(steamId)}";
             int gen = ++_shopSnapshotGen;
             int epoch = _shopCacheEpoch;
-            // Anonymous fetch => "" — ApplyShopSnapshot drops it (an
-            // unauthenticated response must never touch entitlements).
+            // Anonymous fetch => "" — the identity check at landing treats it
+            // as current only while the local identity is still unresolved.
             string entitlementSid = string.IsNullOrEmpty(steamId) ? "" : steamId;
             Plugin.Instance.StartCoroutine(GetRequest(url, (success, response) =>
             {
-                if (!success) { Plugin.Log.LogWarning($"[SHOP] list failed: {response}"); return; }
+                if (!success) { Plugin.Log.LogWarning("[SHOP] list " + AnswerNote(false, response)); return; }
                 // I10: parse into a LOCAL first; the raw cache commits only
                 // while consent, identity, epoch and dispatch generation are
                 // ALL still current — a slow pre-revoke / pre-purchase /
@@ -4042,21 +4072,13 @@ namespace CompetitiveRounds
                 }
                 else
                 {
-                    Plugin.Log.LogInfo($"[SHOP] stale shop snapshot dropped (gen {gen}, epoch {epoch}/{_shopCacheEpoch})");
+                    Plugin.Log.LogInfo("[SHOP] stale shop snapshot dropped (a newer read or identity owns the cache)");
                 }
-                // Entitlements ride the same snapshot but keep their OWN
-                // identity + generation-floor gates, so they get the parsed
-                // list whether or not the raw cache committed. Consent gate:
-                // a revoke that lands while this response is in flight must
-                // outrank it (G11) — GetRequest only checks consent at
-                // dispatch, so the landing side re-checks here. Guarded so a
-                // music-side throw can never break shop rendering.
-                try
-                {
-                    if (Plugin.DataConsentGranted)
-                        MusicEntitlements.ApplyShopSnapshot(entitlementSid, gen, items);
-                }
-                catch (Exception ex) { Plugin.Log.LogWarning($"[MUSIC] entitlement snapshot apply failed: {ex.Message}"); }
+                // The music albums were withdrawn after community feedback;
+                // every purchase refunded in full. The snapshot no longer
+                // feeds MusicEntitlements: this client holds no album as
+                // owned, whatever a server lists, so none can be selected,
+                // played or fetched.
                 NativeUI.MarkDirty();
             }));
         }
@@ -5858,7 +5880,7 @@ namespace CompetitiveRounds
 
         private static IEnumerator GetMotionAtlas(string url, int cap, Action<bool, byte[], long, string> callback)
         {
-            if (ConsentBlocksRequest(url)) { callback(false, null, 0, "no-consent"); yield break; }
+            { string localRefusal = LocalRefusal(url); if (localRefusal != null) { callback(false, null, 0, localRefusal); yield break; } }
             // Verified reads (requirements 33-34): the same hold and the same
             // refusal retries as GetRequest.
             var rgAttempts = new ReadGateRules.Attempts();
@@ -5867,9 +5889,12 @@ namespace CompetitiveRounds
             string rgFail = null;
             yield return ReadGateHold(url, w => rgFail = w);
             if (rgFail != null) { callback(false, null, 0, rgFail); yield break; }
+            string refusalNow;
+            var built = BuildRequest(url, null, out refusalNow);
+            if (built == null) { callback(false, null, 0, refusalNow); yield break; }
             NoteAttempt();
             ReadGateRules.Verdict rgv;
-            using (var request = UnityWebRequest.Get(url))
+            using (var request = built)
             {
                 var handler = new CappedDownload(cap);
                 request.downloadHandler = handler;
@@ -5880,11 +5905,11 @@ namespace CompetitiveRounds
 
                 if (HandleVersionGate(request)) { callback(false, null, 426, "outdated"); yield break; }
                 rgv = ReadGateVerdict(request, ReadGateBody(request, handler), rgAttempts, _rgTok);
-                if (rgv.Next != ReadGateRules.Next.Deliver) NoteResult(false, request.responseCode);
+                if (rgv.Next != ReadGateRules.Next.Deliver) NoteResult(false, request);
                 else
                 {
                 bool success = request.result == UnityWebRequest.Result.Success;
-                NoteResult(success, request.responseCode);
+                NoteResult(success, request);
                 byte[] data = null;
                 string err = null;
                 if (handler.Refused) { success = false; err = "over the " + cap + "-byte cap"; }
@@ -6045,7 +6070,7 @@ namespace CompetitiveRounds
 
         private static IEnumerator GetBytes(string url, int cap, Action<bool, byte[], long> callback)
         {
-            if (ConsentBlocksRequest(url)) { callback(false, null, 0); yield break; }
+            if (LocalRefusal(url) != null) { callback(false, null, 0); yield break; }
             // Verified reads (requirements 33-34): the same hold and the same
             // refusal retries as GetRequest.
             var rgAttempts = new ReadGateRules.Attempts();
@@ -6054,9 +6079,12 @@ namespace CompetitiveRounds
             string rgFail = null;
             yield return ReadGateHold(url, w => rgFail = w);
             if (rgFail != null) { callback(false, null, 0); yield break; }
+            string refusalNow;
+            var built = BuildRequest(url, null, out refusalNow);
+            if (built == null) { callback(false, null, 0); yield break; }
             NoteAttempt();
             ReadGateRules.Verdict rgv;
-            using (var request = UnityWebRequest.Get(url))
+            using (var request = built)
             {
                 var handler = new CappedDownload(cap);
                 request.downloadHandler = handler;
@@ -6067,11 +6095,11 @@ namespace CompetitiveRounds
 
                 if (HandleVersionGate(request)) { callback(false, null, 426); yield break; }
                 rgv = ReadGateVerdict(request, ReadGateBody(request, handler), rgAttempts, _rgTok);
-                if (rgv.Next != ReadGateRules.Next.Deliver) NoteResult(false, request.responseCode);
+                if (rgv.Next != ReadGateRules.Next.Deliver) NoteResult(false, request);
                 else
                 {
                 bool success = request.result == UnityWebRequest.Result.Success;
-                NoteResult(success, request.responseCode);
+                NoteResult(success, request);
                 byte[] data = null;
                 if (handler.Refused)
                 {
@@ -6107,9 +6135,12 @@ namespace CompetitiveRounds
         /// handling, same "HTTP &lt;code&gt;: &lt;body&gt;" error format.</summary>
         private static IEnumerator PostBytes(string url, byte[] body, string contentType, Action<bool, string> callback)
         {
-            if (ConsentBlocksRequest(url)) { callback(false, "no-consent"); yield break; }
+            { string localRefusal = LocalRefusal(url); if (localRefusal != null) { callback(false, localRefusal); yield break; } }
+            string refusalNow;
+            var built = BuildRequest(url, "POST", out refusalNow);
+            if (built == null) { callback(false, refusalNow); yield break; }
             NoteAttempt();
-            using (var request = new UnityWebRequest(url, "POST"))
+            using (var request = built)
             {
                 request.uploadHandler = new UploadHandlerRaw(body);
                 // The handler's own type as well as the header: the motion writer
@@ -6127,7 +6158,7 @@ namespace CompetitiveRounds
                 if (HandleVersionGate(request)) { callback(false, "outdated"); yield break; }
                 HandleSessionReject(request, _sentTok);
                 bool success = request.result == UnityWebRequest.Result.Success;
-                NoteResult(success, request.responseCode);
+                NoteResult(success, request);
                 callback(success, success ? request.downloadHandler.text : FormatRequestError(request));
             }
         }
@@ -6458,6 +6489,16 @@ namespace CompetitiveRounds
         {
             CachedPcCollection = col;
             PcCollectionFetchedAt = Time.realtimeSinceStartup;
+        }
+
+        /// <summary>BINDER-UI-1 B7, broadcast-seat lever only: a stand-in trades
+        /// answer (summary and full) for the look pictures. Never called on a
+        /// real answer path.</summary>
+        internal static void DevSetTrades(PcTradeFull full)
+        {
+            CachedPcTradeSummary = full; CachedPcTrades = full;
+            PcTradeSummaryFetchedAt = PcTradesFetchedAt = Time.realtimeSinceStartup;
+            PcTradeSummaryError = null; PcTradesError = null;
         }
 
         internal static PcPackAnswer ParsePcPackAnswer(string json)
@@ -7250,8 +7291,19 @@ namespace CompetitiveRounds
             Plugin.Instance.StartCoroutine(DoDelete(url, callback));
         }
 
+        /// <summary>What DeletePlayerData's callback carries when a ban is why
+        /// nothing was deleted: the lock's word (BanState.Refusal), and the
+        /// server's 409 read as it.</summary>
+        internal const string DeleteRefusedBanned = "banned";
+
+        /// <summary>The ban half of the local check alone (consent is not asked:
+        /// a player who revoked it may still delete): while the account is
+        /// banned nothing is built, as deletion opens again when the ban has
+        /// ended (the server answers 409 until then).</summary>
         private static IEnumerator DoDelete(string url, Action<bool, string> callback)
         {
+            string refused = BanState.Refusal(url);
+            if (refused != null) { callback(false, refused); yield break; }
             using (var request = UnityWebRequest.Delete(url))
             {
                 request.downloadHandler = new DownloadHandlerBuffer();
@@ -7265,6 +7317,11 @@ namespace CompetitiveRounds
                 // gated call so the next attempt re-mints instead of failing
                 // with the same dead token until natural expiry.
                 if (!success) HandleSessionReject(request, sentToken);
+                // The server's own refusal while a ban lasts (409 "Banned: ...")
+                // reads as the lock's word, so the row says when deletion opens.
+                string why;
+                if (!success && BanRules.IsBannedSignInRefusal("HTTP " + request.responseCode + ": " + (request.downloadHandler?.text ?? ""), out why))
+                { callback(false, DeleteRefusedBanned); yield break; }
                 callback(success, success ? (request.downloadHandler?.text ?? "") : request.error);
             }
         }
@@ -7284,8 +7341,22 @@ namespace CompetitiveRounds
         // Cached lists, refreshed by FetchFlaggedMatches / FetchBannedUsers.
         public static List<FlaggedMatchEntry> CachedFlaggedMatches { get; private set; } = new List<FlaggedMatchEntry>();
         public static List<BannedUserEntry> CachedBannedUsers { get; private set; } = new List<BannedUserEntry>();
+        /// <summary>The banned list's read, for the Banned tab's heading (the
+        /// look of 2026-11-24, L3; F4 and F7 of CLIENT-FOLD-4-FIX1): the read
+        /// under way (one InFlightMark: each read is a new generation and only
+        /// the newest one's answer is taken; a read given up by its host or its
+        /// bound counts as failed), the time (UTC) of the list read last (the
+        /// one CachedBannedUsers holds; null before the first), and whether the
+        /// newest read failed. Written only by FetchBannedUsers, its answer and
+        /// the authority drop.</summary>
+        internal static readonly InFlightMark BannedUsersMark = new InFlightMark(InFlightMark.AdminReadSeconds);
+        public static bool BannedUsersBusy { get { return BannedUsersMark.Busy(FlightHost.Now); } }
+        public static bool BannedUsersGaveUp { get { return BannedUsersMark.GaveUp(FlightHost.Now); } }
+        public static DateTime? BannedUsersReadAt { get; private set; }
+        public static bool BannedUsersReadFailed { get; private set; }
         public static List<QuarantineReportEntry> CachedQuarantineReports { get; private set; } = new List<QuarantineReportEntry>();
-        public static bool IsAdminQuarantineLoading { get; private set; }
+        private static readonly FlightFlag QuarantineFlight = FlightHost.AdminFlag();   // M3 (FIX2): host, bound and generation
+        public static bool IsAdminQuarantineLoading => QuarantineFlight.On;
         public static bool AdminQuarantineLoaded { get; private set; }
         public static string AdminQuarantineError { get; private set; } = "";
 
@@ -7307,6 +7378,17 @@ namespace CompetitiveRounds
         public class BannedUserEntry
         {
             public string id, steam_id, display_name, reason, banned_by_steam_id, banned_at;
+            // The ban lane (B4): the end of the ban. seconds_left is null when the
+            // server holds no end; seconds_left_known is false on a server that does
+            // not send the key (then no time is shown and Length is hidden).
+            public string expires_at;
+            public long? seconds_left;
+            public bool seconds_left_known;
+            public float fetched_at;
+            // The whole entry as BanRules read it, a newer server's keys
+            // included (CONTRACT-BAN-1124); the fields above are its first
+            // eight, as the older screens read them.
+            internal BanRules.BanEntry rec;
         }
 
         public class QuarantineReportEntry
@@ -7320,9 +7402,10 @@ namespace CompetitiveRounds
 
         public static void CheckAdminStatus(string steamId, Action<bool> callback = null)
         {
-            if (string.IsNullOrEmpty(steamId)) { IsAdmin = false; IsChatModerator = false; callback?.Invoke(false); return; }
+            if (string.IsNullOrEmpty(steamId)) { SetAuthority(false, false); callback?.Invoke(false); return; }
             string url = $"{baseUrl}/api/v1/admin/check-status?steam_id={steamId}";
-            Plugin.Instance.StartCoroutine(GetRequest(url, (ok, body) =>
+            // F1: the answer is taken only under the identity it was asked for.
+            Plugin.Instance.StartCoroutine(GetRequest(url, UnderSameAuthority((ok, body) =>
             {
                 bool admin = false, chatMod = false;
                 if (ok && !string.IsNullOrEmpty(body))
@@ -7330,15 +7413,126 @@ namespace CompetitiveRounds
                     admin = body.Contains("\"is_admin\":true") || body.Contains("\"is_admin\": true");
                     chatMod = body.Contains("\"chat_moderator\":true") || body.Contains("\"chat_moderator\": true");
                 }
-                IsAdmin = admin;
-                IsChatModerator = chatMod || admin;
-                Plugin.Log.LogInfo($"[ADMIN] check-status for {steamId}: is_admin={admin} chat_moderator={IsChatModerator}");
+                SetAuthority(admin, chatMod || admin);
+                Plugin.Log.LogInfo("[ADMIN] check-status: " + (admin ? "admin" : "not admin") + (IsChatModerator ? ", chat moderator" : ""));
                 callback?.Invoke(admin);
-                // Artist status rides the same one-shot init call site — a
-                // separate CheckArtistStatus call everywhere CheckAdminStatus is
-                // invoked would just duplicate wiring.
-                CheckArtistStatus(steamId);
-            }));
+                // Artist status rides the same call (asked at each resolved identity
+                // by the identity hook) — a separate CheckArtistStatus call everywhere
+                // CheckAdminStatus is invoked would just duplicate wiring.
+                FollowUp(AuthorityNeed.Identity, sid => CheckArtistStatus(sid));   // H2: sent as the identity current now
+            })));
+        }
+
+        // ---- F1 (CLIENT-FOLD-4-FIX1): authority and the admin data belong to one identity ----
+        //
+        // The authority epoch advances at every change of the local identity (the step
+        // from unknown to a known id included: OnLocalIdentityChanged) and at every loss
+        // of a flag (SetAuthority), both through DropAuthorityData. The answer of the
+        // status request and of every admin or moderator read is taken only under the
+        // epoch it was sent under (UnderSameAuthority): an answer of an earlier epoch
+        // changes no flag, no data and no page. DropAuthorityData is the one list of what
+        // those routes fill; the identity hook and the flags' loss both call it, and no
+        // caller keeps a list of its own.
+        private static int _authorityEpoch;
+        private static int _authorityAskedIn = -1;   // the epoch whose status request was sent
+
+        /// <summary>The status request, once per authority epoch, for a resolved identity:
+        /// the identity hook asks it at each change (GameStateWatcher.NoteIdentityTransition)
+        /// and the plugin's start asks it when Steam resolves; whichever can send first sends,
+        /// and the other asks nothing.</summary>
+        internal static void AskAuthorityOnce(string steamId)
+        {
+            if (string.IsNullOrEmpty(steamId) || steamId == "unknown" || Plugin.Instance == null) return;
+            if (_authorityAskedIn == _authorityEpoch) return;
+            _authorityAskedIn = _authorityEpoch;
+            CheckAdminStatus(steamId);
+        }
+
+        /// <summary>The completion of a request to an admin or moderator route, a read or a
+        /// write (H2, CLIENT-FOLD-4-FIX2), run only while the authority epoch it was sent
+        /// under is still the current one. An answer of an earlier epoch changes no state,
+        /// starts no request, invokes no callback and shows nothing; it writes its outcome
+        /// note alone (AnswerNote: the outcome, the status code and the length).</summary>
+        private static Action<bool, string> UnderSameAuthority(Action<bool, string> answer)
+        {
+            int sent = _authorityEpoch;
+            return AuthorityRules.Under(() => _authorityEpoch, sent, answer,
+                (ok, body) => Plugin.Log?.LogInfo("[ADMIN] an answer sent under an earlier authority was dropped: " + AnswerNote(ok, body)));
+        }
+
+        /// <summary>A follow-up request that a completion starts (a list read again after a
+        /// write): sent as the identity current now, and only while it holds the flag the
+        /// route needs; the request carries its own authority epoch (its own send wraps its
+        /// answer). Never a value captured for the first request.</summary>
+        internal static void FollowUp(AuthorityNeed need, Action<string> send)
+        {
+            string sid = AuthorityRules.FollowUpId(MatchTracker.LocalSteamId, need, IsAdmin, IsChatModerator);
+            if (sid != null) send(sid);
+        }
+
+        /// <summary>The flags as the status answer gives them. The loss of either flag
+        /// drops the admin data; the UI follows a gained flag in the same tick. The same flags
+        /// again (an ordinary player's answer once per authority epoch, FIX 1B R6c) change
+        /// nothing, so nothing follows and no window over a page closes.</summary>
+        private static void SetAuthority(bool admin, bool chatModerator)
+        {
+            bool lost = (IsAdmin && !admin) || (IsChatModerator && !chatModerator);
+            bool changed = IsAdmin != admin || IsChatModerator != chatModerator;
+            IsAdmin = admin;
+            IsChatModerator = chatModerator;
+            if (lost) DropAuthorityData();
+            else if (changed) NativeUI.FollowAuthority();
+            else NativeUI.MarkDirty();
+        }
+
+        /// <summary>Drops everything an admin or moderator route filled, here and on every
+        /// surface that shows it, after advancing the authority epoch; then the UI follows
+        /// the flags (NativeUI.FollowAuthority). Called by OnLocalIdentityChanged and by the
+        /// flags' loss (SetAuthority) alone. One statement per field: the census test
+        /// (test_client_fold_fix1.py, F1) finds the fields by the routes' callbacks and
+        /// holds each one here.</summary>
+        internal static void DropAuthorityData()
+        {
+            _authorityEpoch++;
+            CachedFlaggedMatches = new List<FlaggedMatchEntry>();
+            CachedBannedUsers = new List<BannedUserEntry>();
+            BannedUsersMark.Clear();
+            BannedUsersReadAt = null;
+            BannedUsersReadFailed = false;
+            CachedQuarantineReports = new List<QuarantineReportEntry>();
+            QuarantineFlight.Clear();
+            AdminQuarantineLoaded = false;
+            AdminQuarantineError = "";
+            CachedAdminSeries = new List<AdminSeriesEntry>();
+            CachedAdmins = new List<AdminUserEntry>();
+            AdminAdminsLoaded = false;
+            AdminAdminsError = "";
+            AdminViewerIsOwner = false;
+            CachedChatMutes = new List<ChatMuteEntry>();
+            CachedBridgeMutes = new List<BridgeMuteEntry>();
+            ChatMutesLoaded = false;
+            ChatMutesError = "";
+            CachedAdminAlerts = new List<AlertEntry>();
+            CachedI18nGrants = null;
+            CachedBugReports = new List<BugReportSummary>();
+            CachedBugReportDetail = null;
+            CachedCosmeticFrames.Clear();
+            CosmeticFrameProgress.Clear();
+            _cosmeticFramesRequested.Clear();
+            AlertsList.Clear();
+            AdminsList.Clear();
+            ArtistsList.Clear();
+            TranslatorsList.Clear();
+            FlaggedList.Clear();
+            SeriesList.Clear();
+            RejectedList.Clear();
+            MutesList.Clear();
+            // Each surface drops its own; a throw in one does not keep the next one's.
+            try { NativeUI.DropAdminData(); } catch (Exception ex) { Plugin.Log?.LogWarning("[ADMIN] the admin pages' drop failed: " + ex.GetType().Name); }
+            try { BanAdminUI.DropAll(); } catch (Exception ex) { Plugin.Log?.LogWarning("[ADMIN] the ban windows' drop failed: " + ex.GetType().Name); }
+            try { PlayerReportUI.DropAdminData(); } catch (Exception ex) { Plugin.Log?.LogWarning("[ADMIN] the report viewer's drop failed: " + ex.GetType().Name); }
+            try { CompetitiveUI.DropAdminData(); } catch (Exception ex) { Plugin.Log?.LogWarning("[ADMIN] the review windows' drop failed: " + ex.GetType().Name); }
+            NativeUI.FollowAuthority();
         }
 
         // ── Artist (v1.30) ────────────────────────────────────
@@ -7375,7 +7569,7 @@ namespace CompetitiveRounds
                 if (ok && !string.IsNullOrEmpty(body))
                     artist = body.Contains("\"is_artist\":true") || body.Contains("\"is_artist\": true");
                 IsArtist = artist;
-                if (artist) Plugin.Log.LogInfo($"[ARTIST] {steamId} is an artist");
+                if (artist) Plugin.Log.LogInfo("[ARTIST] the local account is an artist");
                 callback?.Invoke(artist);
             }));
         }
@@ -7520,8 +7714,11 @@ namespace CompetitiveRounds
         public static List<ArtistBlockEntry> CachedAllArtists { get; private set; } = new List<ArtistBlockEntry>();
         public static void FetchArtistsList(Action<bool> callback = null)
         {
+            callback = AskList(ArtistsList, callback);
+            int lg = ArtistsList.Gen;
             Plugin.Instance.StartCoroutine(GetRequest($"{baseUrl}/api/v1/artists", (ok, resp) =>
             {
+                if (!ArtistsList.IsCurrent(lg)) return;   // M2 (FIX 1): an older read's answer keeps nothing of itself
                 if (ok)
                 {
                     var list = new List<ArtistBlockEntry>();
@@ -7537,7 +7734,7 @@ namespace CompetitiveRounds
                             if (!string.IsNullOrEmpty(a.steam_id)) list.Add(a);
                         }
                     }
-                    catch (Exception ex) { Plugin.Log.LogWarning($"[ARTIST] roster parse: {ex.Message}"); }
+                    catch (Exception ex) { Plugin.Log.LogWarning("[ARTIST] roster parse: " + ex.GetType().Name); }
                     CachedAllArtists = list;
                 }
                 callback?.Invoke(ok);
@@ -7924,7 +8121,7 @@ namespace CompetitiveRounds
             Plugin.Instance.StartCoroutine(GetRequest(
                 $"{baseUrl}/api/v1/admin/cosmetic-frames?admin_steam_id={Escape(adminSteamId)}"
                 + $"&submission_id={submissionId}&sig={sig}",
-                (ok, resp) =>
+                UnderSameAuthority((ok, resp) =>
                 {
                     if (!ok) { _cosmeticFramesRequested.Remove(submissionId); return; }
                     try
@@ -7943,13 +8140,13 @@ namespace CompetitiveRounds
                         CachedCosmeticFrames[submissionId] = new List<string>();
                         CosmeticFrameProgress[submissionId] = new CosmeticFrameProgressInfo
                         { total = frameNos.Count, done = frameNos.Count == 0 };
-                        if (frameNos.Count > 0)
-                            Plugin.Instance.StartCoroutine(
-                                FetchCosmeticFramesSequential(adminSteamId, submissionId, sig, frameNos));
+                        if (frameNos.Count > 0)   // H2: the frames' reads go as the identity current now, each under its own epoch
+                            FollowUp(AuthorityNeed.Admin, sid => Plugin.Instance.StartCoroutine(
+                                FetchCosmeticFramesSequential(sid, submissionId, ComputeAdminHmacHex($"admin:{sid}:cosmetic-frames:{submissionId}"), frameNos)));
                         NativeUI.MarkDirty();
                     }
-                    catch (Exception ex) { Plugin.Log.LogWarning($"[COSMETIC] frames metadata parse: {ex.Message}"); }
-                }));
+                    catch (Exception ex) { Plugin.Log.LogWarning("[COSMETIC] frames metadata parse: " + ex.GetType().Name); }
+                })));
         }
 
         private static IEnumerator FetchCosmeticFramesSequential(
@@ -7962,11 +8159,12 @@ namespace CompetitiveRounds
                 bool got = false;
                 for (int attempt = 0; attempt < 2 && !got; attempt++)
                 {
-                    bool ok = false; string body = null;
+                    bool ok = false, answered = false; string body = null;
                     yield return GetRequest(
                         $"{baseUrl}/api/v1/admin/cosmetic-frames?admin_steam_id={Escape(adminSteamId)}"
                         + $"&submission_id={submissionId}&frame_no={fn}&sig={sig}",
-                        (o, r) => { ok = o; body = r; });
+                        UnderSameAuthority((o, r) => { answered = true; ok = o; body = r; }));
+                    if (!answered) yield break;   // F1: an answer of an earlier authority epoch ends the reads
                     if (ok && !string.IsNullOrEmpty(body))
                     {
                         string b64 = ExtractJsonString(body, "png_base64");
@@ -7987,7 +8185,7 @@ namespace CompetitiveRounds
                     // One retry spent — stop here and show what arrived (a
                     // contiguous prefix keeps the cycle coherent; skipping a
                     // MIDDLE frame would scramble the animation order).
-                    Plugin.Log.LogWarning($"[COSMETIC] frame {fn} of submission {submissionId} failed twice — showing {st.fetched}/{st.total} extra frames");
+                    Plugin.Log.LogWarning("[COSMETIC] a frame of a submission failed twice; the frames read so far are shown");
                     st.failed = true;
                     break;
                 }
@@ -8090,7 +8288,7 @@ namespace CompetitiveRounds
             string sig = ComputeAdminHmacHex($"admin:{adminSteamId}:cosmetic-subs:list");
             Plugin.Instance.StartCoroutine(GetRequest(
                 $"{baseUrl}/api/v1/admin/cosmetic-submissions?admin_steam_id={Escape(adminSteamId)}&sig={sig}",
-                (ok, resp) =>
+                UnderSameAuthority((ok, resp) =>
                 {
                     var list = new List<CosmeticSubmission>();
                     if (ok)
@@ -8099,10 +8297,10 @@ namespace CompetitiveRounds
                         {
                             list = ParseCosmeticSubmissionArray(resp);
                         }
-                        catch (Exception ex) { Plugin.Log.LogWarning($"[COSMETIC] admin-subs parse: {ex.Message}"); }
+                        catch (Exception ex) { Plugin.Log.LogWarning("[COSMETIC] admin-subs parse: " + ex.GetType().Name); }
                     }
                     callback?.Invoke(ok, list);
-                }));
+                })));
         }
 
         // [N1 client half] sessionAware — private artist read (unreleased
@@ -8203,7 +8401,7 @@ namespace CompetitiveRounds
             string sig = ComputeAdminHmacHex($"admin:{adminSteamId}:cosmetic-releases:list");
             string url = $"{baseUrl}/api/v1/admin/cosmetic-release-candidates"
                        + $"?admin_steam_id={Escape(adminSteamId)}&sig={sig}";
-            Plugin.Instance.StartCoroutine(GetRequest(url, (ok, resp) =>
+            Plugin.Instance.StartCoroutine(GetRequest(url, UnderSameAuthority((ok, resp) =>
             {
                 var list = new List<CosmeticReleaseCandidate>();
                 if (ok)
@@ -8241,12 +8439,12 @@ namespace CompetitiveRounds
                     }
                     catch (Exception ex)
                     {
-                        Plugin.Log.LogWarning($"[COSMETIC] release queue parse: {ex.Message}");
+                        Plugin.Log.LogWarning("[COSMETIC] release queue parse: " + ex.GetType().Name);
                         ok = false;
                     }
                 }
                 callback?.Invoke(ok, list, resp);
-            }));
+            })));
         }
 
         public static void AdminReviewCosmetic(string adminSteamId, int submissionId, bool approve,
@@ -8266,11 +8464,11 @@ namespace CompetitiveRounds
                        + $"&expected_revision={expectedRevision}&scale_centi={scaleCenti}"
                        + $"&offset_x_milli={offsetXMilli}&offset_y_milli={offsetYMilli}"
                        + $"&note={UnityWebRequest.EscapeURL(note ?? "")}&sig={sig}";
-            Plugin.Instance.StartCoroutine(PostRequest(url, "", (ok, resp) =>
+            Plugin.Instance.StartCoroutine(PostRequest(url, "", UnderSameAuthority((ok, resp) =>
             {
-                Plugin.Log.LogInfo($"[COSMETIC] review #{submissionId} {action}: ok={ok}");
+                Plugin.Log.LogInfo($"[COSMETIC] review: ok={ok}");
                 callback?.Invoke(ok, resp);
-            }));
+            })));
         }
 
         public static void ArtistGift(string steamId, string sku, string targetSteamId, Action<bool, string> callback = null)
@@ -8300,6 +8498,21 @@ namespace CompetitiveRounds
         private static string Trunc120(string s) =>
             string.IsNullOrEmpty(s) ? "" : (s.Length > 120 ? s.Substring(0, 120) + "..." : s);
 
+        /// <summary>FIX 1 L3: the HTTP status GetRequest measured for the answer whose completion
+        /// is running: set around its callback and put back after it, 0 outside one.</summary>
+        private static long _answerStatus;
+
+        /// <summary>F3 (CLIENT-FOLD-4-FIX1): what an admin or moderator request writes
+        /// about its answer. The log is uploaded (with a bug report, and by the log upload), so it holds
+        /// the outcome, the status code and the length, never the body of an answer or
+        /// of an error (which can carry another account's id, name, reason or region).</summary>
+        /// FIX 1 L3: the status is the one measured for this answer (BanRules.NoteStatus): a default
+        /// GET's refusal reaches its completion as Unity's error line, which carries no "HTTP nnn:".
+        internal static string AnswerNote(bool ok, string answer)
+        {
+            return (ok ? "OK" : "FAIL") + " (HTTP " + BanRules.NoteStatus(answer, _answerStatus) + ", " + (answer ?? "").Length + " chars)";
+        }
+
         // ── Admin ↔ translation moderators (bug #158) ─────────
         // The server half of this has existed since the i18n infrastructure
         // landed; the client half was missing from the repo entirely when the
@@ -8321,13 +8534,16 @@ namespace CompetitiveRounds
         public static void FetchI18nGrants(string adminSteamId, Action<bool> callback = null)
         {
             if (string.IsNullOrEmpty(adminSteamId)) { callback?.Invoke(false); return; }
+            callback = AskList(TranslatorsList, callback);
+            int lg = TranslatorsList.Gen;
             string sig = ComputeAdminHmacHex($"admin:{adminSteamId}:i18n_grants_list:");
             string url = $"{baseUrl}/api/v1/admin/i18n/grants/list?admin_steam_id={Escape(adminSteamId)}&sig={sig}";
-            Plugin.Instance.StartCoroutine(GetRequest(url, (ok, resp) =>
+            Plugin.Instance.StartCoroutine(GetRequest(url, UnderSameAuthority((ok, resp) =>
             {
+                if (!TranslatorsList.IsCurrent(lg)) return;   // M2 (FIX 1): an older read's answer keeps nothing of itself
                 if (!ok || string.IsNullOrEmpty(resp))
                 {
-                    Plugin.Log.LogWarning($"[ADMIN] i18n grants list failed: {Trunc120(resp)}");
+                    Plugin.Log.LogWarning("[ADMIN] i18n grants list " + AnswerNote(false, resp));
                     callback?.Invoke(false);
                     return;
                 }
@@ -8353,10 +8569,10 @@ namespace CompetitiveRounds
                 }
                 catch (Exception ex)
                 {
-                    Plugin.Log.LogWarning($"[ADMIN] i18n grants parse: {ex.Message}");
+                    Plugin.Log.LogWarning("[ADMIN] i18n grants parse: " + ex.GetType().Name);
                     callback?.Invoke(false);
                 }
-            }));
+            })));
         }
 
         public static void AdminSetI18nGrant(string adminSteamId, string targetSteamId,
@@ -8372,14 +8588,14 @@ namespace CompetitiveRounds
                 + $"\"language_code\":\"{Escape(languageCode)}\","
                 + $"\"scope\":\"{scope}\",\"action\":\"{action}\","
                 + $"\"signature\":\"{sig}\"}}";
-            Plugin.Instance.StartCoroutine(PostRequest($"{baseUrl}/api/v1/admin/i18n/grants", body, (ok, resp) =>
+            Plugin.Instance.StartCoroutine(PostRequest($"{baseUrl}/api/v1/admin/i18n/grants", body, UnderSameAuthority((ok, resp) =>
             {
-                Plugin.Log.LogInfo($"[ADMIN] i18n {action} {languageCode} -> {targetSteamId}: ok={ok} resp={Trunc120(resp)}");
+                Plugin.Log.LogInfo("[ADMIN] i18n grant change: " + AnswerNote(ok, resp));
                 // Keep the roster honest for the next picker open without
                 // making the caller remember to refetch.
-                if (ok) FetchI18nGrants(adminSteamId);
+                if (ok) FollowUp(AuthorityNeed.Admin, sid => FetchI18nGrants(sid));   // H2: sent as the identity current now
                 callback?.Invoke(ok, resp);
-            }));
+            })));
         }
 
         // ── Admin ↔ artist management (v1.30, item 1) ─────────
@@ -8387,77 +8603,122 @@ namespace CompetitiveRounds
         {
             string sig = ComputeAdminHmacHex($"admin:{adminSteamId}:artist-set:{targetSteamId}:{(grant ? 1 : 0)}");
             string url = $"{baseUrl}/api/v1/admin/artists/set?admin_steam_id={Escape(adminSteamId)}&target_steam_id={Escape(targetSteamId)}&grant={(grant ? "true" : "false")}&sig={sig}";
-            Plugin.Instance.StartCoroutine(PostRequest(url, "", (ok, resp) =>
+            Plugin.Instance.StartCoroutine(PostRequest(url, "", UnderSameAuthority((ok, resp) =>
             {
-                Plugin.Log.LogInfo($"[ADMIN] artist-set {targetSteamId} grant={grant}: ok={ok} resp={Trunc120(resp)}");
+                Plugin.Log.LogInfo("[ADMIN] artist-set " + (grant ? "grant" : "revoke") + ": " + AnswerNote(ok, resp));
                 callback?.Invoke(ok, resp);
-            }));
+            })));
         }
 
         public static void AdminSetItemArtist(string adminSteamId, string sku, string artistSteamId, Action<bool, string> callback = null)
         {
             string sig = ComputeAdminHmacHex($"admin:{adminSteamId}:item-artist:{sku}:{artistSteamId ?? ""}");
             string url = $"{baseUrl}/api/v1/admin/shop/set-artist?admin_steam_id={Escape(adminSteamId)}&sku={Escape(sku)}&artist_steam_id={Escape(artistSteamId ?? "")}&sig={sig}";
-            Plugin.Instance.StartCoroutine(PostRequest(url, "", (ok, resp) =>
+            Plugin.Instance.StartCoroutine(PostRequest(url, "", UnderSameAuthority((ok, resp) =>
             {
-                Plugin.Log.LogInfo($"[ADMIN] item-artist {sku} -> {artistSteamId}: ok={ok} resp={Trunc120(resp)}");
-                if (ok) FetchShopItems(adminSteamId);
+                Plugin.Log.LogInfo("[ADMIN] item-artist: " + AnswerNote(ok, resp));
+                if (ok) FollowUp(AuthorityNeed.Admin, sid => FetchShopItems(sid));   // H2: sent as the identity current now
                 callback?.Invoke(ok, resp);
-            }));
+            })));
         }
 
         public static void FetchFlaggedMatches(string adminSteamId, bool includeReviewed = false, Action<bool> callback = null)
         {
             if (string.IsNullOrEmpty(adminSteamId)) { callback?.Invoke(false); return; }
+            callback = AskList(FlaggedList, callback);
+            int lg = FlaggedList.Gen;
             string sig = ComputeAdminHmacHex($"admin:{adminSteamId}:list_flagged:");
             string url = $"{baseUrl}/api/v1/admin/flagged-matches?admin_steam_id={adminSteamId}&hmac_signature={sig}&include_reviewed={(includeReviewed?"true":"false")}&limit=50";
-            Plugin.Instance.StartCoroutine(GetRequest(url, (ok, body) =>
+            Plugin.Instance.StartCoroutine(GetRequest(url, UnderSameAuthority((ok, body) =>
             {
-                if (!ok) { Plugin.Log.LogWarning($"[ADMIN] flagged fetch failed: {body}"); callback?.Invoke(false); return; }
+                if (!FlaggedList.IsCurrent(lg)) return;   // M2 (FIX 1): an older read's answer keeps nothing of itself
+                if (!ok) { Plugin.Log.LogWarning("[ADMIN] flagged fetch " + AnswerNote(false, body)); callback?.Invoke(false); return; }
                 try
                 {
                     CachedFlaggedMatches = ParseFlaggedMatches(body);
                     NativeUI.MarkDirty();
                     callback?.Invoke(true);
                 }
-                catch (Exception ex) { Plugin.Log.LogWarning($"[ADMIN] flagged parse: {ex.Message}"); callback?.Invoke(false); }
-            }));
+                catch (Exception ex) { Plugin.Log.LogWarning("[ADMIN] flagged parse: " + ex.GetType().Name); callback?.Invoke(false); }
+            })));
         }
 
-        public static void FetchBannedUsers(string adminSteamId, Action<bool> callback = null)
+        public static void FetchBannedUsers(string adminSteamId)
         {
-            if (string.IsNullOrEmpty(adminSteamId)) { callback?.Invoke(false); return; }
+            // F7: a read that cannot be sent, or that fails, takes the number off
+            // the tab's heading (BanRules.BansHead); the rows of the last good
+            // read stay, and the line under the heading says the read failed and
+            // when those rows were read. A new read is always sent (a ban or an
+            // unban asks for the list it changed); it replaces the one under way,
+            // whose answer is then not taken (F4).
+            // CLIENT-FOLD-6 FIX 1C C2: the read takes no callback; its answer is
+            // said only by its state (CachedBannedUsers, BannedUsersReadAt,
+            // BannedUsersReadFailed). A replaced read's answer returns at its
+            // BannedUsersMark.End(gen) check below, so a callback would be dropped
+            // there; one added later needs AskList's hand-over (FIX 1B R1).
+            if (string.IsNullOrEmpty(adminSteamId)) { BannedUsersReadFailed = true; NativeUI.MarkDirty(); return; }
             string sig = ComputeAdminHmacHex($"admin:{adminSteamId}:list_bans:");
             string url = $"{baseUrl}/api/v1/admin/banned-users?admin_steam_id={adminSteamId}&hmac_signature={sig}";
-            Plugin.Instance.StartCoroutine(GetRequest(url, (ok, body) =>
+            int gen = BannedUsersMark.Begin(FlightHost.OfPlugin(), FlightHost.Now);
+            NativeUI.MarkDirty();
+            Plugin.Instance.StartCoroutine(GetRequest(url, UnderSameAuthority((ok, body) =>
             {
-                if (!ok) { Plugin.Log.LogWarning($"[ADMIN] bans fetch failed: {body}"); callback?.Invoke(false); return; }
+                if (!BannedUsersMark.End(gen)) return;   // F4: a replaced read's answer changes nothing
+                if (!ok)
+                {
+                    BannedUsersReadFailed = true;
+                    NativeUI.MarkDirty();
+                    Plugin.Log.LogWarning("[ADMIN] bans fetch " + AnswerNote(false, body));
+                    return;
+                }
                 // Aug 7 item 7: MarkDirty on success — on the dedicated Banned
                 // tab this is the ONLY fetch, so without it the list renders
                 // stale until something else dirties the UI (it used to be
                 // masked by FetchFlaggedMatches running alongside).
-                try { CachedBannedUsers = ParseBannedUsers(body); NativeUI.MarkDirty(); callback?.Invoke(true); }
-                catch (Exception ex) { Plugin.Log.LogWarning($"[ADMIN] bans parse: {ex.Message}"); callback?.Invoke(false); }
-            }));
+                List<BannedUserEntry> read;
+                try { read = ParseBannedUsers(body); }
+                catch (Exception ex)
+                {
+                    BannedUsersReadFailed = true;
+                    NativeUI.MarkDirty();
+                    Plugin.Log.LogWarning("[ADMIN] bans parse: " + ex.GetType().Name);
+                    return;
+                }
+                CachedBannedUsers = read;
+                BannedUsersReadAt = DateTime.UtcNow;
+                BannedUsersReadFailed = false;
+                NativeUI.MarkDirty();
+            })));
+        }
+
+        /// <summary>The Banned tab's Refresh (L3): one more read of the list,
+        /// none while a read of it is under way.</summary>
+        public static void ReadBannedUsersAgain(string adminSteamId)
+        {
+            if (BannedUsersBusy) return;
+            FetchBannedUsers(adminSteamId);
         }
 
         public static void FetchAdminQuarantine(string adminSteamId, Action<bool> callback = null)
         {
             if (string.IsNullOrEmpty(adminSteamId)) { callback?.Invoke(false); return; }
-            IsAdminQuarantineLoading = true;
+            int qG = QuarantineFlight.Set();
             AdminQuarantineError = "";
             NativeUI.MarkDirty();
+            callback = AskList(RejectedList, callback);
+            int lg = RejectedList.Gen;
             string sig = ComputeAdminHmacHex($"admin:{adminSteamId}:quarantine:list");
             string url = $"{baseUrl}/api/v1/admin/quarantine"
                        + $"?admin_steam_id={UnityWebRequest.EscapeURL(adminSteamId)}"
                        + $"&hmac_signature={UnityWebRequest.EscapeURL(sig)}";
-            Plugin.Instance.StartCoroutine(GetRequest(url, (ok, body) =>
+            Plugin.Instance.StartCoroutine(GetRequest(url, UnderSameAuthority((ok, body) =>
             {
-                IsAdminQuarantineLoading = false;
+                QuarantineFlight.Release(qG);   // the quarantine's own flight mark (its generation qG) first
+                if (!RejectedList.IsCurrent(lg)) return;   // M2 (FIX 1): an older read's answer keeps nothing of itself
                 if (!ok)
                 {
                     AdminQuarantineError = string.IsNullOrEmpty(body) ? "request failed" : body;
-                    Plugin.Log.LogWarning($"[ADMIN] quarantine fetch failed: {body}");
+                    Plugin.Log.LogWarning("[ADMIN] quarantine fetch " + AnswerNote(false, body));
                     NativeUI.MarkDirty();
                     callback?.Invoke(false);
                     return;
@@ -8473,11 +8734,11 @@ namespace CompetitiveRounds
                 catch (Exception ex)
                 {
                     AdminQuarantineError = "response parse failed";
-                    Plugin.Log.LogWarning($"[ADMIN] quarantine parse: {ex.Message}");
+                    Plugin.Log.LogWarning("[ADMIN] quarantine parse: " + ex.GetType().Name);
                     NativeUI.MarkDirty();
                     callback?.Invoke(false);
                 }
-            }));
+            })));
         }
 
         public static void AdminQuarantineDiscard(
@@ -8492,7 +8753,7 @@ namespace CompetitiveRounds
             string url = $"{baseUrl}/api/v1/admin/quarantine/"
                        + $"{UnityWebRequest.EscapeURL(reportId ?? "")}/discard";
             Plugin.Instance.StartCoroutine(PostRequest(
-                url, body, (ok, resp) => callback?.Invoke(ok, resp)));
+                url, body, UnderSameAuthority((ok, resp) => callback?.Invoke(ok, resp))));
         }
 
         public static void AdminQuarantineAccept(
@@ -8506,7 +8767,7 @@ namespace CompetitiveRounds
             string url = $"{baseUrl}/api/v1/admin/quarantine/"
                        + $"{UnityWebRequest.EscapeURL(reportId ?? "")}/accept";
             Plugin.Instance.StartCoroutine(PostRequest(
-                url, body, (ok, resp) => callback?.Invoke(ok, resp)));
+                url, body, UnderSameAuthority((ok, resp) => callback?.Invoke(ok, resp))));
         }
 
         private static List<QuarantineReportEntry> ParseQuarantineReports(string body)
@@ -8539,32 +8800,41 @@ namespace CompetitiveRounds
             return list;
         }
 
-        public static void AdminBan(string adminSteamId, string targetSteamId, string reason, Action<bool, string> callback = null)
+        /// <summary>POST /api/v1/admin/ban. The ban lane (B4, B7), one-year rule:
+        /// BanRules.DurationFragment says what is sent (a new ban's minutes, or
+        /// nothing for the server's one year). `lengthChange` is the Banned
+        /// Users tab's Length button: the field always goes (minutes, or null
+        /// for the ban's start plus the maximum), which on an active ban
+        /// changes its end and nothing else. The signed string does not change.</summary>
+        public static void AdminBan(string adminSteamId, string targetSteamId, string reason, Action<bool, string> callback = null,
+                                    int durationMinutes = 0, bool lengthChange = false)
         {
             string sig = ComputeAdminHmacHex($"admin:{adminSteamId}:ban:{targetSteamId}");
-            string body = $"{{\"admin_steam_id\":\"{Escape(adminSteamId)}\",\"target_steam_id\":\"{Escape(targetSteamId)}\",\"reason\":\"{Escape(reason)}\",\"hmac_signature\":\"{sig}\"}}";
-            Plugin.Instance.StartCoroutine(PostRequestWithRetry($"{baseUrl}/api/v1/admin/ban", body, (ok, resp) => callback?.Invoke(ok, resp)));
+            string body = $"{{\"admin_steam_id\":\"{Escape(adminSteamId)}\",\"target_steam_id\":\"{Escape(targetSteamId)}\",\"reason\":\"{Escape(reason)}\""
+                          + BanRules.DurationFragment(durationMinutes, lengthChange)
+                          + $",\"hmac_signature\":\"{sig}\"}}";
+            Plugin.Instance.StartCoroutine(PostRequestWithRetry($"{baseUrl}/api/v1/admin/ban", body, UnderSameAuthority((ok, resp) => callback?.Invoke(ok, resp))));
         }
 
         public static void AdminUnban(string adminSteamId, string targetSteamId, Action<bool, string> callback = null)
         {
             string sig = ComputeAdminHmacHex($"admin:{adminSteamId}:unban:{targetSteamId}");
             string body = $"{{\"admin_steam_id\":\"{Escape(adminSteamId)}\",\"target_steam_id\":\"{Escape(targetSteamId)}\",\"hmac_signature\":\"{sig}\"}}";
-            Plugin.Instance.StartCoroutine(PostRequestWithRetry($"{baseUrl}/api/v1/admin/unban", body, (ok, resp) => callback?.Invoke(ok, resp)));
+            Plugin.Instance.StartCoroutine(PostRequestWithRetry($"{baseUrl}/api/v1/admin/unban", body, UnderSameAuthority((ok, resp) => callback?.Invoke(ok, resp))));
         }
 
         public static void AdminGrantAchievement(string adminSteamId, string targetSteamId, string achievementKey, Action<bool, string> callback = null)
         {
             string sig = ComputeAdminHmacHex($"admin:{adminSteamId}:grant_achievement:{targetSteamId}");
             string body = $"{{\"admin_steam_id\":\"{Escape(adminSteamId)}\",\"target_steam_id\":\"{Escape(targetSteamId)}\",\"achievement_key\":\"{Escape(achievementKey)}\",\"hmac_signature\":\"{sig}\"}}";
-            Plugin.Instance.StartCoroutine(PostRequestWithRetry($"{baseUrl}/api/v1/admin/grant-achievement", body, (ok, resp) => callback?.Invoke(ok, resp)));
+            Plugin.Instance.StartCoroutine(PostRequestWithRetry($"{baseUrl}/api/v1/admin/grant-achievement", body, UnderSameAuthority((ok, resp) => callback?.Invoke(ok, resp))));
         }
 
         public static void AdminReverseSeries(string adminSteamId, string seriesId, string reason, Action<bool, string> callback = null)
         {
             string sig = ComputeAdminHmacHex($"admin:{adminSteamId}:reverse_series:{seriesId}");
             string body = $"{{\"admin_steam_id\":\"{Escape(adminSteamId)}\",\"series_id\":\"{Escape(seriesId)}\",\"reason\":\"{Escape(reason)}\",\"hmac_signature\":\"{sig}\"}}";
-            Plugin.Instance.StartCoroutine(PostRequestWithRetry($"{baseUrl}/api/v1/admin/reverse-series", body, (ok, resp) => callback?.Invoke(ok, resp)));
+            Plugin.Instance.StartCoroutine(PostRequestWithRetry($"{baseUrl}/api/v1/admin/reverse-series", body, UnderSameAuthority((ok, resp) => callback?.Invoke(ok, resp))));
         }
 
         /// <summary>Exclude one record row from the Records boards (Sid, Aug 18:
@@ -8581,7 +8851,7 @@ namespace CompetitiveRounds
                         + $"\"match_id\":\"{Escape(matchId)}\",\"steam_id\":\"{Escape(steamId ?? "")}\","
                         + $"\"reason\":\"{Escape(reason ?? "")}\",\"signature\":\"{sig}\"}}";
             Plugin.Instance.StartCoroutine(PostRequestWithRetry($"{baseUrl}/api/v1/admin/records/exclude", body,
-                (ok, resp) => callback?.Invoke(ok, resp)));
+                UnderSameAuthority((ok, resp) => callback?.Invoke(ok, resp))));
         }
 
         public static void AdminReviewFlag(
@@ -8599,7 +8869,7 @@ namespace CompetitiveRounds
             string sig = ComputeAdminHmacHex(
                 $"admin:{adminSteamId}:review_flag:{flagId}:{action}:{evidenceRevision}");
             string body = $"{{\"admin_steam_id\":\"{Escape(adminSteamId)}\",\"flag_id\":\"{Escape(flagId)}\",\"review_action\":\"{Escape(action)}\",\"evidence_revision\":{evidenceRevision},\"signature_version\":3,\"hmac_signature\":\"{sig}\"}}";
-            Plugin.Instance.StartCoroutine(PostRequestWithRetry($"{baseUrl}/api/v1/admin/review-flag", body, (ok, resp) => callback?.Invoke(ok, resp)));
+            Plugin.Instance.StartCoroutine(PostRequestWithRetry($"{baseUrl}/api/v1/admin/review-flag", body, UnderSameAuthority((ok, resp) => callback?.Invoke(ok, resp))));
         }
 
         public static void AdminResolveFlagRestoration(
@@ -8612,7 +8882,7 @@ namespace CompetitiveRounds
                         + $"\"hmac_signature\":\"{sig}\"}}";
             Plugin.Instance.StartCoroutine(PostRequestWithRetry(
                 $"{baseUrl}/api/v1/admin/resolve-flag-restoration",
-                body, (ok, resp) => callback?.Invoke(ok, resp)));
+                body, UnderSameAuthority((ok, resp) => callback?.Invoke(ok, resp))));
         }
 
         // ── Admin: recent-series log + 2v2 resolve/reverse (in-mod series management) ──
@@ -8635,14 +8905,17 @@ namespace CompetitiveRounds
         public static void FetchAdminRecentSeries(string adminSteamId, Action<bool> callback = null)
         {
             if (string.IsNullOrEmpty(adminSteamId)) { callback?.Invoke(false); return; }
+            callback = AskList(SeriesList, callback);
+            int lg = SeriesList.Gen;
             string sig = ComputeAdminHmacHex($"admin:{adminSteamId}:list_recent_series:");
             string url = $"{baseUrl}/api/v1/admin/recent-series?admin_steam_id={adminSteamId}&hmac_signature={sig}&limit=40";
-            Plugin.Instance.StartCoroutine(GetRequest(url, (ok, body) =>
+            Plugin.Instance.StartCoroutine(GetRequest(url, UnderSameAuthority((ok, body) =>
             {
-                if (!ok) { Plugin.Log.LogWarning($"[ADMIN] recent-series fetch failed: {body}"); callback?.Invoke(false); return; }
+                if (!SeriesList.IsCurrent(lg)) return;   // M2 (FIX 1): an older read's answer keeps nothing of itself
+                if (!ok) { Plugin.Log.LogWarning("[ADMIN] recent-series fetch " + AnswerNote(false, body)); callback?.Invoke(false); return; }
                 try { CachedAdminSeries = ParseAdminSeries(body); callback?.Invoke(true); }
-                catch (Exception ex) { Plugin.Log.LogWarning($"[ADMIN] recent-series parse: {ex.Message}"); callback?.Invoke(false); }
-            }));
+                catch (Exception ex) { Plugin.Log.LogWarning("[ADMIN] recent-series parse: " + ex.GetType().Name); callback?.Invoke(false); }
+            })));
         }
 
         /// <summary>Award ('complete', winnerTeam 1/2) or 'void' an incomplete 2v2 series.
@@ -8655,7 +8928,7 @@ namespace CompetitiveRounds
             string q = $"action={action}&admin_steam_id={adminSteamId}&hmac_signature={sig}";
             if (action == "complete") q += $"&winner_team={winnerTeam}";
             string url = $"{baseUrl}/api/v1/admin/team/series/{seriesId}/resolve?{q}";
-            Plugin.Instance.StartCoroutine(PostRequestWithRetry(url, "{}", (ok, resp) => callback?.Invoke(ok, resp)));
+            Plugin.Instance.StartCoroutine(PostRequestWithRetry(url, "{}", UnderSameAuthority((ok, resp) => callback?.Invoke(ok, resp))));
         }
 
         /// <summary>Reverse a COMPLETED 2v2 series (undo ratings/gold, cancel it).</summary>
@@ -8663,7 +8936,7 @@ namespace CompetitiveRounds
         {
             string sig = ComputeAdminHmacHex($"admin:{adminSteamId}:reverse_team_series:{seriesId}");
             string body = $"{{\"admin_steam_id\":\"{Escape(adminSteamId)}\",\"series_id\":\"{Escape(seriesId)}\",\"reason\":\"{Escape(reason)}\",\"hmac_signature\":\"{sig}\"}}";
-            Plugin.Instance.StartCoroutine(PostRequestWithRetry($"{baseUrl}/api/v1/admin/team/reverse-series", body, (ok, resp) => callback?.Invoke(ok, resp)));
+            Plugin.Instance.StartCoroutine(PostRequestWithRetry($"{baseUrl}/api/v1/admin/team/reverse-series", body, UnderSameAuthority((ok, resp) => callback?.Invoke(ok, resp))));
         }
 
         private static List<AdminSeriesEntry> ParseAdminSeries(string body)
@@ -8765,16 +9038,16 @@ namespace CompetitiveRounds
             if (string.IsNullOrEmpty(adminSteamId)) { callback?.Invoke(false); return; }
             string sig = ComputeAdminHmacHex($"admin:{adminSteamId}:bug_reports:list");
             string url = $"{baseUrl}/api/v1/bug-reports?admin_steam_id={adminSteamId}&hmac_signature={sig}&limit=100";
-            Plugin.Instance.StartCoroutine(GetRequest(url, (ok, body) =>
+            Plugin.Instance.StartCoroutine(GetRequest(url, UnderSameAuthority((ok, body) =>
             {
-                if (!ok) { Plugin.Log.LogWarning($"[BUG-REPORTS] fetch failed: {body}"); callback?.Invoke(false); return; }
+                if (!ok) { Plugin.Log.LogWarning("[BUG-REPORTS] fetch " + AnswerNote(false, body)); callback?.Invoke(false); return; }
                 try
                 {
                     CachedBugReports = ParseBugReportList(body);
                     callback?.Invoke(true);
                 }
-                catch (Exception ex) { Plugin.Log.LogWarning($"[BUG-REPORTS] parse: {ex.Message}"); callback?.Invoke(false); }
-            }));
+                catch (Exception ex) { Plugin.Log.LogWarning("[BUG-REPORTS] parse: " + ex.GetType().Name); callback?.Invoke(false); }
+            })));
         }
 
         public static void FetchBugReportDetail(string adminSteamId, string reportId, Action<bool> callback = null)
@@ -8782,16 +9055,16 @@ namespace CompetitiveRounds
             if (string.IsNullOrEmpty(adminSteamId) || string.IsNullOrEmpty(reportId)) { callback?.Invoke(false); return; }
             string sig = ComputeAdminHmacHex($"admin:{adminSteamId}:bug_reports:{reportId}");
             string url = $"{baseUrl}/api/v1/bug-reports/{reportId}?admin_steam_id={adminSteamId}&hmac_signature={sig}&include_log=true";
-            Plugin.Instance.StartCoroutine(GetRequest(url, (ok, body) =>
+            Plugin.Instance.StartCoroutine(GetRequest(url, UnderSameAuthority((ok, body) =>
             {
-                if (!ok) { Plugin.Log.LogWarning($"[BUG-REPORTS] detail fetch failed: {body}"); callback?.Invoke(false); return; }
+                if (!ok) { Plugin.Log.LogWarning("[BUG-REPORTS] detail fetch " + AnswerNote(false, body)); callback?.Invoke(false); return; }
                 try
                 {
                     CachedBugReportDetail = ParseBugReportDetail(body);
                     callback?.Invoke(true);
                 }
-                catch (Exception ex) { Plugin.Log.LogWarning($"[BUG-REPORTS] detail parse: {ex.Message}"); callback?.Invoke(false); }
-            }));
+                catch (Exception ex) { Plugin.Log.LogWarning("[BUG-REPORTS] detail parse: " + ex.GetType().Name); callback?.Invoke(false); }
+            })));
         }
 
         private static List<BugReportSummary> ParseBugReportList(string json)
@@ -8883,7 +9156,7 @@ namespace CompetitiveRounds
                     }
                 }
             }
-            catch (Exception ex) { Plugin.Log.LogWarning($"[BUG-REPORTS] events parse: {ex.Message}"); }
+            catch (Exception ex) { Plugin.Log.LogWarning("[BUG-REPORTS] events parse: " + ex.GetType().Name); }
             return detail;
         }
 
@@ -8895,7 +9168,7 @@ namespace CompetitiveRounds
             string body = $"{{\"admin_steam_id\":\"{Escape(adminSteamId)}\",\"hmac_signature\":\"{sig}\",\"comment\":\"{Escape(comment ?? "")}\"}}";
             Plugin.Instance.StartCoroutine(PostRequest(
                 $"{baseUrl}/api/v1/bug-reports/{reportId}/comment", body,
-                (ok, resp) => callback?.Invoke(ok, resp)));
+                UnderSameAuthority((ok, resp) => callback?.Invoke(ok, resp))));
         }
 
         public static void AdminBugReportStatus(string adminSteamId, string reportId, string newStatus, string comment, Action<bool, string> callback = null)
@@ -8913,7 +9186,218 @@ namespace CompetitiveRounds
             sb.Append("}");
             Plugin.Instance.StartCoroutine(PostRequest(
                 $"{baseUrl}/api/v1/bug-reports/{reportId}/status", sb.ToString(),
-                (ok, resp) => callback?.Invoke(ok, resp)));
+                UnderSameAuthority((ok, resp) => callback?.Invoke(ok, resp))));
+        }
+
+        // ── Ask 14: player reports ────────────────────────────────────────
+        // What a press may send and what each answer closes are
+        // PlayerReportRules' (executed by the client-rules harness); these five
+        // calls only carry. The submit's body has no field for who reports:
+        // the server takes the reporter from the session StampVersionHeader
+        // attaches and from nothing else. Each callback's first argument is
+        // the HTTP status, 0 when no answer reached this process.
+
+        /// <summary>GET /api/v1/player-reports/games: the caller's own recent
+        /// games, each with its other players, and what is left of the day's
+        /// limit (-1 when the answer does not say). One attempt: a refusal
+        /// reaches the form as it came. The last argument of
+        /// <paramref name="done"/> is the session token the GET carried as its
+        /// transport stamped it, null when nothing went out.</summary>
+        internal static void FetchReportableGames(Action<int, string, List<PlayerReportRules.Game>, int, string> done)
+        {
+            if (Plugin.Instance == null) { done(0, "", null, -1, null); return; }
+            long code = 0;
+            string carried = null;
+            Plugin.Instance.StartCoroutine(GetRequest($"{baseUrl}/api/v1/player-reports/games", (ok, text) =>
+            {
+                if (!ok)
+                {
+                    int status = code > 0 ? (int)code : PlayerReportRules.StatusOf(false, text);
+                    Plugin.Log.LogWarning("[PLAYER-REPORT] the games read failed: status " + status);
+                    done(status, PlayerReportRules.ErrorCode(text), null, -1, carried);
+                    return;
+                }
+                List<PlayerReportRules.Game> games = null;
+                int remaining = -1;
+                try { games = ParseReportableGames(text, out remaining); }
+                catch (Exception ex) { Plugin.Log.LogWarning("[PLAYER-REPORT] games parse: " + ex.GetType().Name); }
+                if (games == null) done(0, "", null, -1, carried);
+                else done(200, "", games, remaining, carried);
+            }, detailedErrors: true, sessionAware: true, singleAttempt: true,
+               onTokenSent: tok => carried = tok, onResponseCode: c => code = c));
+        }
+
+        /// <summary>The games answer. Names are other players' text, so the
+        /// array and each object are cut by the string-aware slicers, and a
+        /// game's own keys are read from the part before its players.</summary>
+        private static List<PlayerReportRules.Game> ParseReportableGames(string json, out int remaining)
+        {
+            var list = new List<PlayerReportRules.Game>();
+            remaining = -1;
+            if (string.IsNullOrEmpty(json)) return list;
+            if (json.IndexOf("\"remaining\":", StringComparison.Ordinal) >= 0)
+                remaining = Math.Max(0, ExtractJsonInt(json, "remaining"));
+            int key = json.IndexOf("\"games\":", StringComparison.Ordinal);
+            int open = key >= 0 ? json.IndexOf('[', key) : -1;
+            int close = open >= 0 ? FindMatchingBracketStringAware(json, open) : -1;
+            if (open < 0 || close <= open) return list;
+            foreach (string g in SliceTopLevelObjects(json.Substring(open + 1, close - open - 1)))
+            {
+                var others = new List<PlayerReportRules.Other>();
+                int oKey = g.IndexOf("\"others\":", StringComparison.Ordinal);
+                int oOpen = oKey >= 0 ? g.IndexOf('[', oKey) : -1;
+                int oClose = oOpen >= 0 ? FindMatchingBracketStringAware(g, oOpen) : -1;
+                if (oOpen >= 0 && oClose > oOpen)
+                {
+                    foreach (string o in SliceTopLevelObjects(g.Substring(oOpen + 1, oClose - oOpen - 1)))
+                    {
+                        string steam = ExtractJsonString(o, "steam_id");
+                        if (steam.Length == 0) continue;
+                        others.Add(new PlayerReportRules.Other(steam, ExtractJsonString(o, "name"), ExtractJsonBool(o, "reported")));
+                    }
+                }
+                string head = oKey > 0 ? g.Substring(0, oKey) : g;
+                string id = ExtractJsonString(head, "id");
+                if (id.Length == 0 || others.Count == 0) continue;
+                list.Add(new PlayerReportRules.Game(ExtractJsonString(head, "kind"), id,
+                                                    ExtractJsonString(head, "ended_at"), others.ToArray()));
+            }
+            return list;
+        }
+
+        /// <summary>POST /api/v1/player-reports with a body PlayerReportRules.BuildBody
+        /// made on the form's worker. <paramref name="sensitiveProbe"/> is
+        /// SensitiveBodyProbe of that body, computed where it was built. The
+        /// last argument of <paramref name="done"/> is the session token the POST
+        /// carried as its transport stamped it, null when nothing went out.</summary>
+        internal static void SubmitPlayerReportBody(byte[] body, string sensitiveProbe, Action<int, string, bool, string> done)
+        {
+            if (Plugin.Instance == null) { done(0, "", false, null); return; }
+            string carried = null;
+            Plugin.Instance.StartCoroutine(PostRequestRaw(
+                $"{baseUrl}/api/v1/player-reports", body,
+                (ok, response) =>
+                {
+                    int status = PlayerReportRules.StatusOf(ok, response);
+                    if (ok) Plugin.Log.LogInfo("[PLAYER-REPORT] submitted");
+                    else Plugin.Log.LogWarning("[PLAYER-REPORT] submit answered status " + status);
+                    done(status, ok ? "" : PlayerReportRules.ErrorCode(response), ok && PlayerReportRules.LogStored(response),
+                         carried);
+                },
+                sensitiveProbe: sensitiveProbe ?? "", onTokenSent: tok => carried = tok));
+        }
+
+        /// <summary>GET /api/v1/admin/player-reports: the reports (open first)
+        /// and the count of open ones. Signed with this lane's own action
+        /// word, immediately before the dispatch (ComputeAdminHmacHex).</summary>
+        internal static void FetchPlayerReports(string adminSteamId, string statusFilter, int limit,
+                                                Action<int, string, List<PlayerReportRules.Report>, int> done)
+        {
+            if (Plugin.Instance == null || string.IsNullOrEmpty(adminSteamId)) { done(0, "", null, 0); return; }
+            string sig = ComputeAdminHmacHex(PlayerReportRules.AdminCanonical(
+                adminSteamId, PlayerReportRules.ActionList, PlayerReportRules.TargetList));
+            string url = $"{baseUrl}/api/v1/admin/player-reports?admin_steam_id={adminSteamId}&hmac_signature={sig}&limit={limit}";
+            if (!string.IsNullOrEmpty(statusFilter)) url += "&status=" + statusFilter;
+            long code = 0;
+            Plugin.Instance.StartCoroutine(GetRequest(url, UnderSameAuthority((ok, text) =>
+            {
+                if (!ok)
+                {
+                    int status = code > 0 ? (int)code : PlayerReportRules.StatusOf(false, text);
+                    Plugin.Log.LogWarning("[PLAYER-REPORT] the admin list failed: status " + status);
+                    done(status, PlayerReportRules.ErrorCode(text), null, 0);
+                    return;
+                }
+                List<PlayerReportRules.Report> reports = null;
+                int openTotal = 0, leftOut = 0;
+                try { reports = ParsePlayerReports(text, out leftOut); openTotal = Math.Max(0, ExtractJsonInt(text, "open_total")); }
+                catch (Exception ex) { Plugin.Log.LogWarning("[PLAYER-REPORT] list parse: " + ex.GetType().Name); }
+                if (reports == null) { done(0, "", null, 0); return; }
+                // One line per list read, and it carries counts only.
+                Plugin.Log.LogInfo("[PLAYER-REPORT] the admin list: " + reports.Count + " rows, " + leftOut + " left out for the form of the id");
+                done(200, "", reports, openTotal);
+            }), detailedErrors: true, singleAttempt: true, onResponseCode: c => code = c));
+        }
+
+        /// <summary>The admin list. Details and names are players' text: the
+        /// array and its objects are cut by the string-aware slicers, and
+        /// every row is flat (no key repeats inside a nested object).
+        /// <paramref name="leftOut"/> counts the rows whose id is not in the
+        /// form the server writes.</summary>
+        private static List<PlayerReportRules.Report> ParsePlayerReports(string json, out int leftOut)
+        {
+            var list = new List<PlayerReportRules.Report>();
+            leftOut = 0;
+            if (string.IsNullOrEmpty(json)) return list;
+            int key = json.IndexOf("\"reports\":", StringComparison.Ordinal);
+            int open = key >= 0 ? json.IndexOf('[', key) : -1;
+            int close = open >= 0 ? FindMatchingBracketStringAware(json, open) : -1;
+            if (open < 0 || close <= open) return list;
+            foreach (string o in SliceTopLevelObjects(json.Substring(open + 1, close - open - 1)))
+            {
+                var r = new PlayerReportRules.Report();
+                r.Id = ExtractJsonString(o, "id");
+                // The id goes into a URL: the server's form or no row. A row left
+                // out is counted, and its id is written nowhere.
+                if (!PlayerReportRules.IsReportId(r.Id)) { leftOut++; continue; }
+                r.CreatedAt = ExtractJsonString(o, "created_at");
+                r.Status = ExtractJsonString(o, "status");
+                r.Reason = ExtractJsonString(o, "reason");
+                r.Details = ExtractJsonString(o, "details");
+                r.GameKind = ExtractJsonString(o, "game_kind");
+                r.GameId = ExtractJsonString(o, "game_id");
+                r.GameEndedAt = ExtractJsonString(o, "game_ended_at");
+                r.ReporterSteamId = ExtractJsonString(o, "reporter_steam_id");
+                r.ReporterName = ExtractJsonString(o, "reporter_name");
+                r.ReportedSteamId = ExtractJsonString(o, "reported_steam_id");
+                r.ReportedName = ExtractJsonString(o, "reported_name");
+                r.Reporters30d = ExtractJsonInt(o, "reporters_30d");
+                r.HasLog = ExtractJsonBool(o, "has_log");
+                r.ClosedAt = ExtractJsonString(o, "closed_at");
+                r.ClosedBy = ExtractJsonString(o, "closed_by");
+                r.CloseNote = ExtractJsonString(o, "close_note");
+                list.Add(r);
+            }
+            return list;
+        }
+
+        /// <summary>GET /api/v1/admin/player-reports/{id}/log: the stored log as
+        /// text (the server scrubs it again on the way out).</summary>
+        internal static void FetchPlayerReportLog(string adminSteamId, string reportId, Action<int, string, string> done)
+        {
+            if (Plugin.Instance == null || string.IsNullOrEmpty(adminSteamId) || !PlayerReportRules.IsReportId(reportId))
+            { done(0, "", null); return; }
+            string sig = ComputeAdminHmacHex(PlayerReportRules.AdminCanonical(adminSteamId, PlayerReportRules.ActionLog, reportId));
+            string url = $"{baseUrl}/api/v1/admin/player-reports/{reportId}/log?admin_steam_id={adminSteamId}&hmac_signature={sig}";
+            long code = 0;
+            Plugin.Instance.StartCoroutine(GetRequest(url, UnderSameAuthority((ok, text) =>
+            {
+                int status = ok ? 200 : (code > 0 ? (int)code : PlayerReportRules.StatusOf(false, text));
+                done(status, ok ? "" : PlayerReportRules.ErrorCode(text), ok ? (text ?? "") : null);
+            }), detailedErrors: true, singleAttempt: true, onResponseCode: c => code = c));
+        }
+
+        /// <summary>POST /api/v1/admin/player-reports/{id}/close. The signature
+        /// covers the report AND the verdict, so one made to dismiss a report
+        /// does not verify for marking it actioned.</summary>
+        internal static void ClosePlayerReport(string adminSteamId, string reportId, string verdict, string note,
+                                               Action<int, string> done)
+        {
+            if (Plugin.Instance == null || string.IsNullOrEmpty(adminSteamId) || !PlayerReportRules.IsReportId(reportId)
+                || !PlayerReportRules.IsVerdict(verdict))
+            { done(0, ""); return; }
+            string sig = ComputeAdminHmacHex(PlayerReportRules.AdminCanonical(
+                adminSteamId, PlayerReportRules.ActionClose, PlayerReportRules.CloseTarget(reportId, verdict)));
+            var sb = new System.Text.StringBuilder();
+            sb.Append("{\"admin_steam_id\":").Append(PlayerReportRules.JsonText(adminSteamId));
+            sb.Append(",\"hmac_signature\":").Append(PlayerReportRules.JsonText(sig));
+            sb.Append(",\"verdict\":").Append(PlayerReportRules.JsonText(verdict));
+            if (!string.IsNullOrEmpty(note))
+                sb.Append(",\"note\":").Append(PlayerReportRules.JsonText(PlayerReportRules.Cut(note, PlayerReportRules.NoteMax)));
+            sb.Append("}");
+            Plugin.Instance.StartCoroutine(PostRequest(
+                $"{baseUrl}/api/v1/admin/player-reports/{reportId}/close", sb.ToString(),
+                UnderSameAuthority((ok, resp) => done(PlayerReportRules.StatusOf(ok, resp), ok ? "" : PlayerReportRules.ErrorCode(resp)))));
         }
 
         // Manual JSON parsers (the existing pattern in this file: JsonUtility silently fails on nested arrays).
@@ -8967,26 +9451,56 @@ namespace CompetitiveRounds
             return list;
         }
 
+        /// <summary>The banned list, read whole by BanRules.ParseBanList. A body
+        /// that is not the list throws: the caller logs it and keeps the list
+        /// it has.</summary>
         private static List<BannedUserEntry> ParseBannedUsers(string json)
         {
+            var parsed = BanRules.ParseBanList(json);
+            if (!parsed.Parsed) throw new FormatException("not the banned list");
             var list = new List<BannedUserEntry>();
-            if (string.IsNullOrEmpty(json)) return list;
-            var parts = json.Split(new[] { "\"id\":\"" }, StringSplitOptions.None);
-            for (int i = 1; i < parts.Length; i++)
-            {
-                var chunk = parts[i];
-                int qend = chunk.IndexOf('"');
-                if (qend < 0) continue;
-                var e = new BannedUserEntry();
-                e.id = chunk.Substring(0, qend);
-                e.steam_id = ExtractJsonString(chunk, "steam_id");
-                e.display_name = ExtractJsonString(chunk, "display_name");
-                e.reason = ExtractJsonString(chunk, "reason");
-                e.banned_by_steam_id = ExtractJsonString(chunk, "banned_by_steam_id");
-                e.banned_at = ExtractJsonString(chunk, "banned_at");
-                list.Add(e);
-            }
+            foreach (BanRules.BanEntry b in parsed.Bans)
+                list.Add(new BannedUserEntry
+                {
+                    id = b.Id,
+                    steam_id = b.SteamId,
+                    display_name = b.Name,
+                    reason = b.Reason,
+                    banned_by_steam_id = b.BannedBy,
+                    banned_at = b.BannedAt,
+                    expires_at = b.ExpiresAt,
+                    seconds_left = b.SecondsLeft,
+                    seconds_left_known = b.SecondsLeftKnown,
+                    fetched_at = Time.realtimeSinceStartup,
+                    rec = b,
+                });
             return list;
+        }
+
+        /// <summary>POST /api/v1/admin/ban/details (action ban_details, target =
+        /// the banned id): the details, the kept name, or both
+        /// (BanRules.DetailsBody). One attempt: the editor keeps the text, and
+        /// the admin presses Save again.</summary>
+        internal static void SaveBanDetails(string adminSteamId, string targetSteamId, BanRules.DetailsSave save,
+                                            Action<bool, string> done)
+        {
+            if (Plugin.Instance == null || string.IsNullOrEmpty(adminSteamId) || string.IsNullOrEmpty(targetSteamId) || save == null)
+            { done(false, ""); return; }
+            string sig = ComputeAdminHmacHex($"admin:{adminSteamId}:{BanRules.ActionDetails}:{targetSteamId}");
+            Plugin.Instance.StartCoroutine(PostRequest(baseUrl + BanRules.PathDetails,
+                BanRules.DetailsBody(adminSteamId, targetSteamId, save, sig), UnderSameAuthority(done)));
+        }
+
+        /// <summary>GET /api/v1/admin/bans/links (action ban_links, target = the
+        /// banned id): the regions and the linked accounts.</summary>
+        internal static void FetchBanLinks(string adminSteamId, string targetSteamId, Action<bool, string> done)
+        {
+            if (Plugin.Instance == null || string.IsNullOrEmpty(adminSteamId) || string.IsNullOrEmpty(targetSteamId))
+            { done(false, ""); return; }
+            string sig = ComputeAdminHmacHex($"admin:{adminSteamId}:{BanRules.ActionLinks}:{targetSteamId}");
+            string url = baseUrl + BanRules.PathLinks
+                         + $"?admin_steam_id={adminSteamId}&target_steam_id={targetSteamId}&hmac_signature={sig}";
+            Plugin.Instance.StartCoroutine(GetRequest(url, UnderSameAuthority(done), detailedErrors: true));
         }
 
         // ── Admin panel: roster, audit log, T-chat moderation (Aug 7) ─────────
@@ -8999,7 +9513,8 @@ namespace CompetitiveRounds
         // Canonicals are verified against the live handlers in main.py, not
         // transcribed: _admin_canonical is "admin:{admin}:{action}:{target}" and
         //   /admin/admins            -> action "admins_list",        target ""
-        //   /admin/actions           -> action "admin_actions_list", target ""
+        //   /admin/overview          -> action "overview",           target ""
+        //   /admin/modlog            -> action "modlog_list",        target ""
         //   /chat/moderate/delete    -> action "chat_delete",        target "{message_id}"
         //   /chat/moderate/mute      -> action "chat_mute",          target "{steam}:{chan|all}"
         //   /chat/moderate/unmute    -> action "chat_unmute",        target "{steam}:{chan|all}"
@@ -9021,15 +9536,6 @@ namespace CompetitiveRounds
         public class AdminUserEntry
         {
             public string steam_id, display_name, granted_by_steam_id, granted_by_name, granted_at, notes;
-        }
-
-        public class AdminActionEntry
-        {
-            public string id, admin_steam_id, admin_name, action, target_steam_id, target_name;
-            public string target_match_id, target_series_id, created_at;
-            // Raw JSONB blob, verbatim. Carries user-authored text (chat bodies,
-            // ban reasons), so a renderer must treat it as hostile input.
-            public string details;
         }
 
         public class ChatMuteEntry
@@ -9055,15 +9561,12 @@ namespace CompetitiveRounds
         }
 
         public static List<AdminUserEntry> CachedAdmins { get; private set; } = new List<AdminUserEntry>();
-        public static List<AdminActionEntry> CachedAdminActions { get; private set; } = new List<AdminActionEntry>();
-        public static int CachedAdminActionsTotal { get; private set; }
         public static List<ChatMuteEntry> CachedChatMutes { get; private set; } = new List<ChatMuteEntry>();
         public static List<BridgeMuteEntry> CachedBridgeMutes { get; private set; } = new List<BridgeMuteEntry>();
         // Last refusal text per surface, mirroring AdminQuarantineError: the fetch
         // callbacks are Action<bool>, so this is where a 403 explains itself.
         // Cleared on every success so a stale message can't outlive its cause.
         public static string AdminAdminsError { get; private set; } = "";
-        public static string AdminActionsError { get; private set; } = "";
         public static string ChatMutesError { get; private set; } = "";
         // "Loaded" distinguishes an empty list from one that was never fetched —
         // without it the panel shows "no admins" before the first request lands.
@@ -9072,25 +9575,29 @@ namespace CompetitiveRounds
         // when the server proved this caller the owner (a verified session of
         // the owner's account). It decides whether the roster picker shows the
         // owner's add and remove controls; the server decides the changes
-        // themselves. False after a failed fetch and from a server without it.
+        // themselves. False after a failed fetch, from a server without it and
+        // at every drop of the admin data (DropAuthorityData): an identity
+        // change or a lost flag never keeps an earlier answer's owner controls.
         public static bool AdminViewerIsOwner { get; private set; }
-        public static bool AdminActionsLoaded { get; private set; }
         public static bool ChatMutesLoaded { get; private set; }
 
         public static void FetchAdminAdmins(string adminSteamId, Action<bool> callback = null)
         {
             if (string.IsNullOrEmpty(adminSteamId)) { callback?.Invoke(false); return; }
+            callback = AskList(AdminsList, callback);
+            int lg = AdminsList.Gen;
             string sig = ComputeAdminHmacHex($"admin:{adminSteamId}:admins_list:");
             string url = $"{baseUrl}/api/v1/admin/admins"
                        + $"?admin_steam_id={UnityWebRequest.EscapeURL(adminSteamId)}"
                        + $"&hmac_signature={UnityWebRequest.EscapeURL(sig)}";
-            Plugin.Instance.StartCoroutine(GetRequest(url, (ok, body) =>
+            Plugin.Instance.StartCoroutine(GetRequest(url, UnderSameAuthority((ok, body) =>
             {
+                if (!AdminsList.IsCurrent(lg)) return;   // M2 (FIX 1): an older read's answer keeps nothing of itself
                 if (!ok)
                 {
                     AdminViewerIsOwner = false;
                     AdminAdminsError = string.IsNullOrEmpty(body) ? "request failed" : body;
-                    Plugin.Log.LogWarning($"[ADMIN] admins fetch failed: {Trunc120(body)}");
+                    Plugin.Log.LogWarning("[ADMIN] admins fetch " + AnswerNote(false, body));
                     NativeUI.MarkDirty();
                     callback?.Invoke(false);
                     return;
@@ -9109,78 +9616,58 @@ namespace CompetitiveRounds
                 {
                     AdminViewerIsOwner = false;
                     AdminAdminsError = "response parse failed";
-                    Plugin.Log.LogWarning($"[ADMIN] admins parse: {ex.Message}");
+                    Plugin.Log.LogWarning("[ADMIN] admins parse: " + ex.GetType().Name);
                     NativeUI.MarkDirty();
                     callback?.Invoke(false);
                 }
-            }, detailedErrors: true));
+            }), detailedErrors: true));
         }
 
-        /// <summary>Page of the admin_actions audit log, newest first. `action` and
-        /// `targetSteamId` are optional filters (empty = no filter). Bounds mirror
-        /// the server's Query constraints so a slider overrun becomes a clamp
-        /// rather than a 422 the admin has to decode.</summary>
-        public static void FetchAdminActions(string adminSteamId, int limit, int offset,
-            string action, string targetSteamId, Action<bool> callback = null)
+        /// <summary>The Overview's read (CONTRACT-ADMIN-1124 item 1). `done` gets
+        /// the answer's code as well: 404 is a server without the route.</summary>
+        public static void FetchAdminOverview(string adminSteamId, Action<bool, long, string> done)
         {
-            if (string.IsNullOrEmpty(adminSteamId)) { callback?.Invoke(false); return; }
-            limit = Mathf.Clamp(limit, 1, 200);
-            offset = Mathf.Max(0, offset);
-            action = ClampLen(action, 32);
-            targetSteamId = ClampLen(targetSteamId, 20);
-            string sig = ComputeAdminHmacHex($"admin:{adminSteamId}:admin_actions_list:");
-            string url = $"{baseUrl}/api/v1/admin/actions"
+            FetchAdminRead(adminSteamId, AdminModel.OverviewPath, AdminModel.OverviewAction, "", done);
+        }
+
+        /// <summary>One page of the moderator log. `query` is AdminPageRules.LogQuery's.</summary>
+        public static void FetchModlog(string adminSteamId, string query, Action<bool, long, string> done)
+        {
+            FetchAdminRead(adminSteamId, AdminModel.ModlogPath, AdminModel.ModlogAction, query, done);
+        }
+
+        private static void FetchAdminRead(string adminSteamId, string path, string action, string query, Action<bool, long, string> done)
+        {
+            if (string.IsNullOrEmpty(adminSteamId)) { done(false, 0, ""); return; }
+            string sig = ComputeAdminHmacHex($"admin:{adminSteamId}:{action}:");
+            string url = $"{baseUrl}{path}"
                        + $"?admin_steam_id={UnityWebRequest.EscapeURL(adminSteamId)}"
                        + $"&hmac_signature={UnityWebRequest.EscapeURL(sig)}"
-                       + $"&limit={limit}&offset={offset}"
-                       + $"&action={UnityWebRequest.EscapeURL(action)}"
-                       + $"&target_steam_id={UnityWebRequest.EscapeURL(targetSteamId)}";
-            Plugin.Instance.StartCoroutine(GetRequest(url, (ok, body) =>
+                       + (string.IsNullOrEmpty(query) ? "" : "&" + query);
+            long code = 0;
+            Plugin.Instance.StartCoroutine(GetRequest(url, UnderSameAuthority((ok, body) =>
             {
-                if (!ok)
-                {
-                    AdminActionsError = string.IsNullOrEmpty(body) ? "request failed" : body;
-                    Plugin.Log.LogWarning($"[ADMIN] actions fetch failed: {Trunc120(body)}");
-                    NativeUI.MarkDirty();
-                    callback?.Invoke(false);
-                    return;
-                }
-                try
-                {
-                    CachedAdminActions = ParseAdminActions(body);
-                    // `total` is a top-level sibling of the array; read it from the
-                    // body AFTER the array has been sliced out of the way so a
-                    // "total" key nested in someone's details blob can't win.
-                    CachedAdminActionsTotal = ExtractJsonInt(StripArray(body, "actions"), "total");
-                    AdminActionsLoaded = true;
-                    AdminActionsError = "";
-                    Plugin.Log.LogInfo($"[ADMIN] actions: {CachedAdminActions.Count} of {CachedAdminActionsTotal}");
-                    NativeUI.MarkDirty();
-                    callback?.Invoke(true);
-                }
-                catch (Exception ex)
-                {
-                    AdminActionsError = "response parse failed";
-                    Plugin.Log.LogWarning($"[ADMIN] actions parse: {ex.Message}");
-                    NativeUI.MarkDirty();
-                    callback?.Invoke(false);
-                }
-            }, detailedErrors: true));
+                if (!ok) Plugin.Log.LogWarning($"[ADMIN] {action} failed ({code}, {(body ?? "").Length} chars)");
+                done(ok, code, body);
+            }), detailedErrors: true, onResponseCode: c => code = c));
         }
 
         public static void FetchChatMutes(string steamId, Action<bool> callback = null)
         {
             if (string.IsNullOrEmpty(steamId)) { callback?.Invoke(false); return; }
+            callback = AskList(MutesList, callback);
+            int lg = MutesList.Gen;
             string sig = ComputeAdminHmacHex($"admin:{steamId}:chat_mutes_list:");
             string url = $"{baseUrl}/api/v1/chat/moderate/mutes"
                        + $"?steam_id={UnityWebRequest.EscapeURL(steamId)}"
                        + $"&hmac_signature={UnityWebRequest.EscapeURL(sig)}";
-            Plugin.Instance.StartCoroutine(GetRequest(url, (ok, body) =>
+            Plugin.Instance.StartCoroutine(GetRequest(url, UnderSameAuthority((ok, body) =>
             {
+                if (!MutesList.IsCurrent(lg)) return;   // M2 (FIX 1): an older read's answer keeps nothing of itself
                 if (!ok)
                 {
                     ChatMutesError = string.IsNullOrEmpty(body) ? "request failed" : body;
-                    Plugin.Log.LogWarning($"[CHAT-MOD] mutes fetch failed: {Trunc120(body)}");
+                    Plugin.Log.LogWarning("[CHAT-MOD] mutes fetch " + AnswerNote(false, body));
                     NativeUI.MarkDirty();
                     callback?.Invoke(false);
                     return;
@@ -9198,11 +9685,11 @@ namespace CompetitiveRounds
                 catch (Exception ex)
                 {
                     ChatMutesError = "response parse failed";
-                    Plugin.Log.LogWarning($"[CHAT-MOD] mutes parse: {ex.Message}");
+                    Plugin.Log.LogWarning("[CHAT-MOD] mutes parse: " + ex.GetType().Name);
                     NativeUI.MarkDirty();
                     callback?.Invoke(false);
                 }
-            }, detailedErrors: true));
+            }), detailedErrors: true));
         }
 
         /// <summary>Soft-delete one T-chat message. Idempotent server-side (a second
@@ -9224,11 +9711,11 @@ namespace CompetitiveRounds
             // re-sending a request the server has already judged (#252 — a 4xx
             // means "the server spoke", not "the transport may have dropped it").
             Plugin.Instance.StartCoroutine(PostRequest(
-                $"{baseUrl}/api/v1/chat/moderate/delete", body, (ok, resp) =>
+                $"{baseUrl}/api/v1/chat/moderate/delete", body, UnderSameAuthority((ok, resp) =>
             {
-                Plugin.Log.LogInfo($"[CHAT-MOD] delete msg {mid}: ok={ok} resp={Trunc120(resp)}");
+                Plugin.Log.LogInfo("[CHAT-MOD] delete msg: " + AnswerNote(ok, resp));
                 callback?.Invoke(ok, resp);
-            }));
+            })));
         }
 
         /// <summary>Mute a steam_id. `channel` null/blank means EVERY channel, which
@@ -9266,15 +9753,14 @@ namespace CompetitiveRounds
                 + $"\"duration_minutes\":{(durationMinutes > 0 ? durationMinutes.ToString(System.Globalization.CultureInfo.InvariantCulture) : "null")},"
                 + $"\"hmac_signature\":\"{sig}\"}}";
             Plugin.Instance.StartCoroutine(PostRequest(
-                $"{baseUrl}/api/v1/chat/moderate/mute", body, (ok, resp) =>
+                $"{baseUrl}/api/v1/chat/moderate/mute", body, UnderSameAuthority((ok, resp) =>
             {
-                Plugin.Log.LogInfo($"[CHAT-MOD] mute {targetSteamId} in [{chan ?? "ALL"}] "
-                                 + $"for {(durationMinutes > 0 ? durationMinutes + "m" : "ever")}: ok={ok} resp={Trunc120(resp)}");
+                Plugin.Log.LogInfo("[CHAT-MOD] mute: " + AnswerNote(ok, resp));
                 // Keep the mute list honest for the next panel open without making
                 // the caller remember to refetch (mirrors AdminSetI18nGrant).
-                if (ok) FetchChatMutes(steamId);
+                if (ok) FollowUp(AuthorityNeed.Moderator, sid => FetchChatMutes(sid));   // H2: sent as the identity current now
                 callback?.Invoke(ok, resp);
-            }));
+            })));
         }
 
         /// <summary>Revoke mutes for a steam_id. `channel` null/blank clears every
@@ -9294,12 +9780,12 @@ namespace CompetitiveRounds
                 + $"\"channel\":{(chan == null ? "null" : $"\"{Escape(chan)}\"")},"
                 + $"\"hmac_signature\":\"{sig}\"}}";
             Plugin.Instance.StartCoroutine(PostRequest(
-                $"{baseUrl}/api/v1/chat/moderate/unmute", body, (ok, resp) =>
+                $"{baseUrl}/api/v1/chat/moderate/unmute", body, UnderSameAuthority((ok, resp) =>
             {
-                Plugin.Log.LogInfo($"[CHAT-MOD] unmute {targetSteamId} in [{chan ?? "their scope"}]: ok={ok} resp={Trunc120(resp)}");
-                if (ok) FetchChatMutes(steamId);
+                Plugin.Log.LogInfo("[CHAT-MOD] unmute: " + AnswerNote(ok, resp));
+                if (ok) FollowUp(AuthorityNeed.Moderator, sid => FetchChatMutes(sid));   // H2: sent as the identity current now
                 callback?.Invoke(ok, resp);
-            }));
+            })));
         }
 
         /// <summary>The unified mod verb (design v3 S6): mute the AUTHOR of one
@@ -9323,12 +9809,12 @@ namespace CompetitiveRounds
                 + $"\"duration_minutes\":{(durationMinutes > 0 ? durationMinutes.ToString(System.Globalization.CultureInfo.InvariantCulture) : "null")},"
                 + $"\"hmac_signature\":\"{sig}\"}}";
             Plugin.Instance.StartCoroutine(PostRequest(
-                $"{baseUrl}/api/v1/chat/moderate/mute-by-message", body, (ok, resp) =>
+                $"{baseUrl}/api/v1/chat/moderate/mute-by-message", body, UnderSameAuthority((ok, resp) =>
             {
-                Plugin.Log.LogInfo($"[CHAT-MOD] mute-by-message #{mid}: ok={ok} resp={Trunc120(resp)}");
-                if (ok) FetchChatMutes(steamId);
+                Plugin.Log.LogInfo("[CHAT-MOD] mute-by-message: " + AnswerNote(ok, resp));
+                if (ok) FollowUp(AuthorityNeed.Moderator, sid => FetchChatMutes(sid));   // H2: sent as the identity current now
                 callback?.Invoke(ok, resp);
-            }));
+            })));
         }
 
         /// <summary>Revoke one platform-identity (bridge) mute by its own row id.
@@ -9346,12 +9832,12 @@ namespace CompetitiveRounds
                 + $"\"mute_id\":{mid},"
                 + $"\"hmac_signature\":\"{sig}\"}}";
             Plugin.Instance.StartCoroutine(PostRequest(
-                $"{baseUrl}/api/v1/chat/moderate/bridge-unmute", body, (ok, resp) =>
+                $"{baseUrl}/api/v1/chat/moderate/bridge-unmute", body, UnderSameAuthority((ok, resp) =>
             {
-                Plugin.Log.LogInfo($"[CHAT-MOD] bridge unmute #{mid}: ok={ok} resp={Trunc120(resp)}");
-                if (ok) FetchChatMutes(steamId);
+                Plugin.Log.LogInfo("[CHAT-MOD] bridge unmute: " + AnswerNote(ok, resp));
+                if (ok) FollowUp(AuthorityNeed.Moderator, sid => FetchChatMutes(sid));   // H2: sent as the identity current now
                 callback?.Invoke(ok, resp);
-            }));
+            })));
         }
 
         /// <summary>Whole-channel lockdown toggle (design v3 S7; admin only —
@@ -9368,11 +9854,11 @@ namespace CompetitiveRounds
                 + $"\"locked\":{(locked ? "true" : "false")},"
                 + $"\"hmac_signature\":\"{sig}\"}}";
             Plugin.Instance.StartCoroutine(PostRequest(
-                $"{baseUrl}/api/v1/chat/moderate/lockdown", body, (ok, resp) =>
+                $"{baseUrl}/api/v1/chat/moderate/lockdown", body, UnderSameAuthority((ok, resp) =>
             {
-                Plugin.Log.LogInfo($"[CHAT-MOD] lockdown={locked}: ok={ok} resp={Trunc120(resp)}");
+                Plugin.Log.LogInfo("[CHAT-MOD] lockdown " + (locked ? "on" : "off") + ": " + AnswerNote(ok, resp));
                 callback?.Invoke(ok, resp);
-            }));
+            })));
         }
 
         /// <summary>Byte-for-byte mirror of the server's own channel normalization
@@ -9402,7 +9888,7 @@ namespace CompetitiveRounds
         {
             string sig = ComputeAdminHmacHex($"admin:{adminSteamId}:admin_add:{targetSteamId}");
             string body = $"{{\"admin_steam_id\":\"{Escape(adminSteamId)}\",\"target_steam_id\":\"{Escape(targetSteamId)}\",\"hmac_signature\":\"{sig}\"}}";
-            Plugin.Instance.StartCoroutine(PostRequestWithRetry($"{baseUrl}/api/v1/admin/admins/add", body, (ok, resp) => callback?.Invoke(ok, resp)));
+            Plugin.Instance.StartCoroutine(PostRequestWithRetry($"{baseUrl}/api/v1/admin/admins/add", body, UnderSameAuthority((ok, resp) => callback?.Invoke(ok, resp))));
         }
 
         /// <summary>Owner-only (ROSTER-OWNER-1): remove an account from the admin
@@ -9412,42 +9898,10 @@ namespace CompetitiveRounds
         {
             string sig = ComputeAdminHmacHex($"admin:{adminSteamId}:admin_remove:{targetSteamId}");
             string body = $"{{\"admin_steam_id\":\"{Escape(adminSteamId)}\",\"target_steam_id\":\"{Escape(targetSteamId)}\",\"hmac_signature\":\"{sig}\"}}";
-            Plugin.Instance.StartCoroutine(PostRequestWithRetry($"{baseUrl}/api/v1/admin/admins/remove", body, (ok, resp) => callback?.Invoke(ok, resp)));
+            Plugin.Instance.StartCoroutine(PostRequestWithRetry($"{baseUrl}/api/v1/admin/admins/remove", body, UnderSameAuthority((ok, resp) => callback?.Invoke(ok, resp))));
         }
 
         private static List<AdminUserEntry> ParseAdminUsers(string json) => AdminRosterRules.ParseAdminUsers(json).ConvertAll(e => new AdminUserEntry { steam_id = e.steam_id, display_name = e.display_name, granted_by_steam_id = e.granted_by_steam_id, granted_by_name = e.granted_by_name, granted_at = e.granted_at, notes = e.notes });
-
-        private static List<AdminActionEntry> ParseAdminActions(string json)
-        {
-            var list = new List<AdminActionEntry>();
-            if (string.IsNullOrEmpty(json)) return list;
-            if (!LocateArray(json, "actions", out int open, out int close)) return list;
-            foreach (string chunk in SliceTopLevelObjects(json.Substring(open + 1, close - open - 1)))
-            {
-                // `details` is a nested JSONB object whose keys collide with this
-                // entry's own ("author_steam_id", "moderator_steam_id", "channel",
-                // "reason"...). The scalar readers below are plain IndexOf lookups
-                // with no notion of depth, so the blob has to come OUT of the chunk
-                // before them — otherwise a details key wins whenever it appears
-                // first, and the log renders another player's steam id as the target.
-                string details = TakeNestedObject(chunk, "details", out string flat);
-                var e = new AdminActionEntry
-                {
-                    id = ExtractJsonString(flat, "id"),
-                    admin_steam_id = ExtractJsonString(flat, "admin_steam_id"),
-                    admin_name = ExtractJsonString(flat, "admin_name"),
-                    action = ExtractJsonString(flat, "action"),
-                    target_steam_id = ExtractJsonString(flat, "target_steam_id"),
-                    target_name = ExtractJsonString(flat, "target_name"),
-                    target_match_id = ExtractJsonString(flat, "target_match_id"),
-                    target_series_id = ExtractJsonString(flat, "target_series_id"),
-                    created_at = ExtractJsonString(flat, "created_at"),
-                    details = details,
-                };
-                if (!string.IsNullOrEmpty(e.id)) list.Add(e);
-            }
-            return list;
-        }
 
         private static List<ChatMuteEntry> ParseChatMutes(string json)
         {
@@ -9505,37 +9959,52 @@ namespace CompetitiveRounds
             return list;
         }
 
-        /// <summary>Lift the object value of `key` out of `chunk`: returns it raw and
-        /// writes the remainder — with the whole `"key":{...}` pair excised — to
-        /// `rest`. That remainder is no longer valid JSON (it keeps a dangling
-        /// comma), which is fine: every reader that consumes it is a substring
-        /// lookup, not a parser. Returns "" (and `rest` unchanged) when the value is
-        /// absent or null, so a NULL details column degrades to an empty blob.</summary>
-        private static string TakeNestedObject(string chunk, string key, out string rest)
-        {
-            rest = chunk;
-            if (string.IsNullOrEmpty(chunk)) return "";
-            int k = FindKeyOutsideStrings(chunk, key);
-            if (k < 0) return "";
-            // Step past the `"key":` needle and demand a '{' right there rather than
-            // scanning for the next one — with a null value that scan would happily
-            // swallow an unrelated sibling object.
-            int v = k + key.Length + 3;
-            while (v < chunk.Length && (chunk[v] == ' ' || chunk[v] == '\t')) v++;
-            if (v >= chunk.Length || chunk[v] != '{') return "";
-            int close = FindMatchingBraceStringAware(chunk, v);
-            if (close <= v) return "";
-            rest = chunk.Remove(k, close - k + 1);
-            return chunk.Substring(v, close - v + 1);
-        }
+        // ── The one /mod/check request per id (the ban lane, A5) ──────────
+        /// <summary>The client's book of /mod/check requests
+        /// (BanRules.ModCheckBook). The room sweep, the opponent check and the
+        /// admin length step all ask through ModCheckAsk, so the askers of an
+        /// id share one request and its answer is stored once.</summary>
+        internal static readonly BanRules.ModCheckBook ModCheckRequests = new BanRules.ModCheckBook();
 
-        /// <summary>The body with `key`'s array removed, so a scalar reader can't be
-        /// captured by a same-named key nested inside it.</summary>
-        private static string StripArray(string json, string key)
+        /// <summary>GET /api/v1/mod/check/{id} through the book: joins the
+        /// request in flight for the id, or sends one on the plugin's host.
+        /// `callback` gets the answer of the request it joined, once, when
+        /// that request lands; it is never called when that request ends
+        /// without an answer (its host ended, it could not be started, or it
+        /// was superseded). An id that is not a Steam id is answered at once
+        /// as failed.</summary>
+        internal static void ModCheckAsk(string steamId, Action<BanRules.ModCheckAnswer> callback)
         {
-            if (string.IsNullOrEmpty(json)) return "";
-            if (!LocateArray(json, key, out int open, out int close)) return json;
-            return json.Remove(open, close - open + 1);
+            double asked = Time.realtimeSinceStartup;
+            var host = Plugin.Instance;
+            if (host == null || !BanRules.IsSteamId(steamId))
+            {
+                try { callback?.Invoke(BanRules.ModCheckAnswer.Of(steamId, false, "not sent", asked, asked)); } catch { }
+                return;
+            }
+            long seq;
+            if (!ModCheckRequests.Join(steamId, asked, host, callback, out seq)) return;
+            try
+            {
+                host.StartCoroutine(GetRequest(
+                    $"{baseUrl}/api/v1/mod/check/{steamId}",
+                    (success, response) =>
+                    {
+                        var a = BanRules.ModCheckAnswer.Of(steamId, success, response, asked, Time.realtimeSinceStartup);
+                        foreach (var waiter in ModCheckRequests.Land(steamId, seq, a))
+                        {
+                            try { waiter(a); }
+                            catch (Exception ex) { Plugin.Log.LogWarning("[BAN] a /mod/check answer handler threw: " + ex.GetType().Name); }
+                        }
+                    }));
+            }
+            catch
+            {
+                // Not started: the slot is freed, and what the caller sees is
+                // what it saw before the book (the exception).
+                ModCheckRequests.Abandon(steamId, seq);
+                throw;
+            }
         }
 
         // ── Opponent ranked check ─────────────────────────────
@@ -9548,10 +10017,18 @@ namespace CompetitiveRounds
                 return;
             }
 
-            Plugin.Instance.StartCoroutine(GetRequest(
-                $"{baseUrl}/api/v1/mod/check/{steamId}",
-                (success, response) =>
+            // The request is the shared one (ModCheckAsk, the ban lane's A5):
+            // the room sweep or the admin length step may be asking about the
+            // same id. What follows is the shipped check; its leave and its
+            // notice run only on BanRules.OpponentCheckActs's terms (A4, A3):
+            // a fresh answer requested in the stay that was on at the ask,
+            // landing in that stay, for an opponent still in the room.
+            long askStay = GameStateWatcher.BanStaySeqNow;
+            double askBegan = GameStateWatcher.BanStayBeganAtNow;
+            ModCheckAsk(steamId, answer =>
                 {
+                    bool success = answer.Ok;
+                    string response = answer.Body;
                     if (success)
                     {
                         try
@@ -9562,12 +10039,16 @@ namespace CompetitiveRounds
                             // series spins up around a ban-aborted match.
                             if (data.banned)
                             {
-                                Plugin.Log.LogWarning($"[BAN] Opponent {steamId} is mod-banned ({data.ban_reason}) — leaving match");
-                                CompetitiveUI.ShowNotification(
-                                    "Your opponent is banned from the mod - leaving match.",
-                                    new Color(1f, 0.3f, 0.3f), 8f);
-                                try { if (Photon.Pun.PhotonNetwork.InRoom) Photon.Pun.PhotonNetwork.LeaveRoom(); }
-                                catch (Exception ex) { Plugin.Log.LogWarning($"[BAN] LeaveRoom failed: {ex.Message}"); }
+                                if (BanRules.OpponentCheckActs(askStay, askBegan, GameStateWatcher.BanStaySeqNow, answer, GameStateWatcher.BanIdInRoomNow(steamId), Time.realtimeSinceStartup))
+                                {
+                                    Plugin.Log.LogWarning("[BAN] the opponent is mod-banned — leaving match");
+                                    CompetitiveUI.ShowNotification(
+                                        "Your opponent is banned from the mod - leaving match.",
+                                        new Color(1f, 0.3f, 0.3f), 8f);
+                                    try { if (Photon.Pun.PhotonNetwork.InRoom) Photon.Pun.PhotonNetwork.LeaveRoom(); }
+                                    catch (Exception ex) { Plugin.Log.LogWarning("[BAN] LeaveRoom failed: " + ex.GetType().Name); }
+                                }
+                                else Plugin.Log.LogInfo("[BAN] the opponent is mod-banned; not a fresh answer of the stay that asked, or the opponent has left - no leave");
                                 callback(false);
                                 return;
                             }
@@ -9582,11 +10063,10 @@ namespace CompetitiveRounds
                     }
                     else
                     {
-                        Plugin.Log.LogWarning($"Opponent rank check failed: {response}");
+                        Plugin.Log.LogWarning("Opponent rank check " + AnswerNote(false, response));
                         callback(false);
                     }
-                }
-            ));
+                });
         }
 
         // ── Match reporting ───────────────────────────────────
@@ -10324,32 +10804,6 @@ namespace CompetitiveRounds
             ));
         }
 
-        // Signature of the last cosmetic set we pushed to Photon — publish only on change.
-        private static string _lastPublishedCosmeticSig;
-
-        private static string BuildCosmeticSig(PlayerStatsData s)
-        {
-            if (s == null) return "";
-            try
-            {
-                return string.Join("|", new[]
-                {
-                    s.active_trail_sku ?? "", s.active_trail_color ?? "",
-                    s.active_player_color_sku ?? "", s.active_player_color_hex ?? "",
-                    s.active_player_effect_sku ?? "",
-                    s.active_cursor_color_sku ?? "", s.active_cursor_color_hex ?? "",
-                    s.active_title ?? "", s.active_title_color ?? "",
-                    s.display_name ?? "",
-                    s.active_nametag_skus != null ? string.Join(",", s.active_nametag_skus) : "",
-                });
-            }
-            catch { return Guid.NewGuid().ToString(); } // never block a publish on a sig failure
-        }
-
-        /// <summary>Force the next stats refresh to republish cosmetics (used by the
-        /// shop equip paths so a just-equipped item still pushes immediately).</summary>
-        public static void InvalidateCosmeticSig() { _lastPublishedCosmeticSig = null; }
-
         public static void FetchPlayerStats(string steamId, bool force = false)
         {
             if (string.IsNullOrEmpty(steamId) || steamId == "unknown") return;
@@ -10391,21 +10845,40 @@ namespace CompetitiveRounds
                             // player props persist for the room lifetime and the
                             // room-join hooks republish on entry, so identical
                             // re-publishes add nothing.
+                            // Ask 3: the decision is per carrier, against what that
+                            // carrier last WROTE, whichever route wrote it: each
+                            // publisher records in CosmeticCarrierLedger. The old gate
+                            // compared a signature that only this refresh recorded, so
+                            // a room join or a pre-join publish from an empty cache
+                            // left "" in the room, and the refill, matching the
+                            // signature, never replaced it.
                             // Spectator: publishes NOTHING to the watched room
                             // (Codex r1 find 13 — a stats refresh mid-session
-                            // was re-publishing cosmetic props).
-                            string cosmeticSig = RoomActors.LocalIsSpectator
-                                ? _lastPublishedCosmeticSig
-                                : BuildCosmeticSig(CachedPlayerStats);
-                            if (cosmeticSig != _lastPublishedCosmeticSig)
+                            // was re-publishing cosmetic props); the ledger owes a
+                            // spectator no room carrier.
+                            var ledger = CosmeticCarrierLedger.Shared;
+                            bool spectator = RoomActors.LocalIsSpectator;
+                            var cached = CachedPlayerStats;
+                            if (ledger.Owes(CosmeticCarrier.Trail, TrailCosmetic.CarrierValue(cached), spectator))
                             {
-                                _lastPublishedCosmeticSig = cosmeticSig;
                                 try { TrailCosmetic.PublishLocalProps(); } catch { }
+                            }
+                            if (ledger.Owes(CosmeticCarrier.Color, PlayerColorCosmetic.CarrierValue(cached), spectator))
+                            {
                                 try { PlayerColorCosmetic.PublishLocalProps(); } catch { }
+                            }
+                            if (ledger.Owes(CosmeticCarrier.Effect, PlayerEffectCosmetic.CarrierValue(cached), spectator))
+                            {
                                 try { PlayerEffectCosmetic.PublishLocalProps(); } catch { }
-                                // Cursor color is local-only — re-apply the tinted hardware cursor.
+                            }
+                            // Cursor color is local-only — re-apply the tinted hardware cursor.
+                            if (ledger.Owes(CosmeticCarrier.Cursor, CursorColorCosmetic.CarrierValue(cached), spectator))
+                            {
                                 try { CursorColorCosmetic.ApplyFromStats(); } catch { }
-                                // Re-publish nametag styles into LocalPlayer.NickName too.
+                            }
+                            // Re-publish nametag styles into LocalPlayer.NickName too.
+                            if (ledger.Owes(CosmeticCarrier.Nametag, NametagStyler.CarrierValue(cached), spectator))
+                            {
                                 try { NametagStyler.PublishToPhoton(); } catch { }
                             }
                         }
@@ -11275,7 +11748,7 @@ namespace CompetitiveRounds
                 if (success && !string.IsNullOrEmpty(response))
                 {
                     try { ok = parse(response); }
-                    catch (Exception ex) { Plugin.Log.LogWarning($"[COMPARE] {cacheKey} parse failed: {ex.Message}"); }
+                    catch (Exception ex) { Plugin.Log.LogWarning("[COMPARE] parse failed: " + ex.GetType().Name); }
                 }
                 if (ok)
                 {
@@ -14164,7 +14637,10 @@ namespace CompetitiveRounds
             ));
         }
 
-        public static void LeaveQueue(string steamId)
+        /// <param name="showFailureNotice">False only for the clean-up call made
+        /// when a ranked room join lands (Plugin.cs): that player asked to leave
+        /// nothing and is in the match, so a failure is logged and not shown.</param>
+        public static void LeaveQueue(string steamId, bool showFailureNotice = true)
         {
             if (CurrentQueueState == QueueState.Leaving) return; // leave already in flight
             if (CurrentQueueState == QueueState.Idle && !IsQueuePolling) return; // Already idle
@@ -14194,8 +14670,14 @@ namespace CompetitiveRounds
                     {
                         // Can't fix the row from here — the queue janitor prunes
                         // non-polling rows, so surface it and release the UI.
-                        Plugin.Log.LogWarning($"[QUEUE] Leave failed after retries: {response} — server will prune the stale row");
-                        CompetitiveUI.ShowNotification("Couldn't confirm queue leave — the server will clear you shortly.", new Color(1f, 0.6f, 0.2f), 5f);
+                        // OVT-LEAVE-1 turn 2: the truth and nothing more. A
+                        // searching row goes 30 s after its last poll, on a
+                        // 60 s sweep (main.py queue_cleanup_loop): about 2
+                        // minutes. A matched seat's lease, or one a room issue
+                        // took before the row went, lapses 15 minutes on.
+                        Plugin.Log.LogWarning($"[QUEUE] Leave failed after retries: {response} — the queue place frees itself when the row and its lease lapse, within 17 minutes");
+                        if (showFailureNotice)
+                            CompetitiveUI.ShowNotification("Couldn't confirm your queue leave with the server — your queue place frees itself in about 2 minutes (up to 17 if a match was already forming).", new Color(1f, 0.6f, 0.2f), 5f);
                     }
                     if (CurrentQueueState == QueueState.Leaving)
                         CurrentQueueState = QueueState.Idle;
@@ -15462,7 +15944,7 @@ namespace CompetitiveRounds
                         AnnounceUnseenAlerts(list);
                         NativeUI.MarkDirty();
                     }
-                    catch (Exception ex) { Plugin.Log.LogWarning($"[ALERTS] parse: {ex.Message}"); }
+                    catch (Exception ex) { Plugin.Log.LogWarning("[ALERTS] parse: " + ex.GetType().Name); }
                 }));
         }
 
@@ -15506,7 +15988,7 @@ namespace CompetitiveRounds
                     PlayerPrefs.Save();
                 }
             }
-            catch (Exception ex) { Plugin.Log.LogWarning($"[ALERTS] announce: {ex.Message}"); }
+            catch (Exception ex) { Plugin.Log.LogWarning("[ALERTS] announce: " + ex.GetType().Name); }
         }
 
         // Admin side — mirrors AdminBan's shape. The create canonical binds
@@ -15519,12 +16001,12 @@ namespace CompetitiveRounds
             string msg = (message ?? "").Trim();
             string sig = ComputeAdminHmacHex($"admin:{admin}:alert_create:{category}:{ComputeSha256Hex(msg).Substring(0, 16)}");
             string json = $"{{\"admin_steam_id\":\"{Escape(admin)}\",\"category\":\"{Escape(category)}\",\"message\":\"{JsonEscapeFull(msg)}\",\"expires_minutes\":{(expiresMinutes > 0 ? expiresMinutes.ToString() : "null")},\"hmac_signature\":\"{sig}\"}}";
-            Plugin.Instance.StartCoroutine(PostRequestWithRetry($"{baseUrl}/api/v1/admin/alerts", json, (ok, resp) =>
+            Plugin.Instance.StartCoroutine(PostRequestWithRetry($"{baseUrl}/api/v1/admin/alerts", json, UnderSameAuthority((ok, resp) =>
             {
-                Plugin.Log.LogInfo($"[ALERTS] create ok={ok} resp={(resp != null && resp.Length > 200 ? resp.Substring(0, 200) : resp)}");
-                if (ok) FetchActiveAlerts();
+                Plugin.Log.LogInfo("[ALERTS] create " + AnswerNote(ok, resp));
+                if (ok) FollowUp(AuthorityNeed.Identity, _ => FetchActiveAlerts());   // H2: a follow-up of its own, under the identity current now
                 cb?.Invoke(ok, resp);
-            }));
+            })));
         }
 
         public static void AdminRevokeAlert(int alertId, Action<bool, string> cb = null)
@@ -15532,24 +16014,49 @@ namespace CompetitiveRounds
             string admin = MatchTracker.LocalSteamId;
             string sig = ComputeAdminHmacHex($"admin:{admin}:alert_revoke:{alertId}");
             string json = $"{{\"admin_steam_id\":\"{Escape(admin)}\",\"alert_id\":{alertId},\"hmac_signature\":\"{sig}\"}}";
-            Plugin.Instance.StartCoroutine(PostRequestWithRetry($"{baseUrl}/api/v1/admin/alerts/revoke", json, (ok, resp) =>
+            Plugin.Instance.StartCoroutine(PostRequestWithRetry($"{baseUrl}/api/v1/admin/alerts/revoke", json, UnderSameAuthority((ok, resp) =>
             {
-                Plugin.Log.LogInfo($"[ALERTS] revoke {alertId} ok={ok}");
-                if (ok) FetchActiveAlerts();
+                Plugin.Log.LogInfo($"[ALERTS] revoke ok={ok}");
+                if (ok) FollowUp(AuthorityNeed.Identity, _ => FetchActiveAlerts());   // H2: a follow-up of its own, under the identity current now
                 cb?.Invoke(ok, resp);
-            }));
+            })));
+        }
+
+        // The state of each list the admin pages show. A fetcher wraps its callback
+        // with AskList, so both ends of every read reach the page.
+        // M3: each list's "under way" is an in-flight mark on the game's clock (FlightHost).
+        internal static readonly AdminModel.ListState AlertsList = NewList(), AdminsList = NewList(),
+            ArtistsList = NewList(), TranslatorsList = NewList(), FlaggedList = NewList(),
+            SeriesList = NewList(), RejectedList = NewList(), MutesList = NewList();
+
+        private static AdminModel.ListState NewList() { return new AdminModel.ListState(() => FlightHost.Now); }
+
+        private static Action<bool> AskList(AdminModel.ListState state, Action<bool> then)
+        {
+            // FIX 1B R1: the caller's callback waits in the list's state; the newest read's answer calls it
+            // (an answer of a read that a newer one replaced keeps nothing and calls nothing)
+            int g = state.Begin(FlightHost.OfPlugin(), then);   // M3: host gone, bound and generation (InFlightMark)
+            NativeUI.MarkDirty();
+            return ok =>
+            {
+                try { state.Answer(g, ok, DateTime.UtcNow); }
+                finally { NativeUI.MarkDirty(); }
+            };
         }
 
         public static List<AlertEntry> CachedAdminAlerts = new List<AlertEntry>();
-        public static void FetchAdminAlerts(Action onDone = null)
+        public static void FetchAdminAlerts(Action<bool> onDone = null)
         {
+            onDone = AskList(AlertsList, onDone);
+            int lg = AlertsList.Gen;
             string admin = MatchTracker.LocalSteamId;
             string sig = ComputeAdminHmacHex($"admin:{admin}:alerts_list:");
             Plugin.Instance.StartCoroutine(GetRequest(
                 $"{baseUrl}/api/v1/admin/alerts/list?admin_steam_id={Escape(admin)}&sig={sig}",
-                (ok, resp) =>
+                UnderSameAuthority((ok, resp) =>
                 {
-                    if (!ok) return;
+                    if (!AlertsList.IsCurrent(lg)) return;   // M2 (FIX 1): an older read's answer keeps nothing of itself
+                    if (!ok) { onDone(false); return; }
                     try
                     {
                         var list = new List<AlertEntry>();
@@ -15573,11 +16080,10 @@ namespace CompetitiveRounds
                             }
                         }
                         CachedAdminAlerts = list;
-                        NativeUI.MarkDirty();
-                        onDone?.Invoke();
                     }
-                    catch (Exception ex) { Plugin.Log.LogWarning($"[ALERTS] admin list parse: {ex.Message}"); }
-                }));
+                    catch (Exception ex) { Plugin.Log.LogWarning("[ALERTS] admin list parse: " + ex.GetType().Name); onDone(false); return; }
+                    onDone(true);
+                })));
         }
 
         // ════════════════════════════════════════════════════════════
@@ -15793,7 +16299,12 @@ namespace CompetitiveRounds
                     else
                     {
                         Plugin.Log.LogWarning($"[TEAM-QUEUE] Join failed: {response}");
-                        CompetitiveUI.ShowNotification("Couldn't join the 2v2 queue", new Color(1f, 0.4f, 0.4f));
+                        // LEAVE-FREE: a 409 says why in its own detail text.
+                        string joinConflict = ConflictDetail(response);
+                        if (joinConflict.Length > 0)
+                            CompetitiveUI.ShowNotification(joinConflict, new Color(1f, 0.4f, 0.4f));
+                        else
+                            CompetitiveUI.ShowNotification("Couldn't join the 2v2 queue", new Color(1f, 0.4f, 0.4f));
                     }
                 }
             ));
@@ -15819,6 +16330,7 @@ namespace CompetitiveRounds
             int gen = ++teamGen;
             CurrentTeamQueueState = TeamQueueState.Leaving;
             teamLeavingSince = Time.realtimeSinceStartup;
+            try { RoomExitMarks.Team2v2.NoteLeaveSent(fenceSeriesId, Time.realtimeSinceStartup); } catch { }
             // Eager poll disarm stays: it is what prevents a fresh poll from
             // re-adopting the match while the leave is in flight.
             IsTeamQueuePolling = false;
@@ -15832,6 +16344,7 @@ namespace CompetitiveRounds
                 leaveUrl, "",
                 (success, response) =>
                 {
+                    try { RoomExitMarks.Team2v2.NoteLeaveEnded(fenceSeriesId); } catch { }
                     if (gen != teamGen) return;  // watchdog recovered / new lifecycle
                     if (success)
                     {
@@ -15845,8 +16358,14 @@ namespace CompetitiveRounds
                     }
                     else
                     {
-                        Plugin.Log.LogWarning($"[TEAM-QUEUE] Leave failed after retries: {response} — server will prune the stale row");
-                        CompetitiveUI.ShowNotification("Couldn't confirm 2v2 queue leave — the server will clear you shortly.", new Color(1f, 0.6f, 0.2f), 5f);
+                        // OVT-LEAVE-1 turn 2: the truth and nothing more. A
+                        // searching row goes 30 s after its last poll, on a
+                        // 60 s sweep: about 2 minutes. A matched or ready row
+                        // goes at 90 s (about 150 s), and the lease (the
+                        // lock's, or one a teammate's room issue took before
+                        // the row went) lapses 15 minutes on.
+                        Plugin.Log.LogWarning($"[TEAM-QUEUE] Leave failed after retries: {response} — the place frees itself when the row and its lease lapse, within 18 minutes");
+                        CompetitiveUI.ShowNotification("Couldn't confirm your 2v2 leave with the server — your place frees itself in about 2 minutes (up to 18 if a match was already forming).", new Color(1f, 0.6f, 0.2f), 5f);
                     }
                     // F3/#249: the series belief clears on the RESPONSE, both
                     // outcomes — failure keeps today's best-effort semantics
@@ -15874,6 +16393,10 @@ namespace CompetitiveRounds
         public static void AbandonTeamAssembly(string steamId)
         {
             string fenceSeriesId = ActiveTeamSeriesId;
+            // OVT-LEAVE-1 turn 2, ROUND-T2 R1: noted in flight on the record of
+            // the room naming this series, so the exit that follows this
+            // call's restart sends no second leave.
+            try { RoomExitMarks.Team2v2.NoteLeaveSent(fenceSeriesId, Time.realtimeSinceStartup); } catch { }
             IsTeamQueuePolling = false;
             LastTeamPollData = null;
             Plugin.ClearPending2v2Slot();
@@ -15896,12 +16419,147 @@ namespace CompetitiveRounds
                     {
                         Plugin.Log.LogWarning($"[QUEUE-STALL] 2v2 assembly leave failed after retries: {response} — the server prunes the stale row");
                     }
+                    try { RoomExitMarks.Team2v2.NoteLeaveEnded(fenceSeriesId); } catch { }
                     if (string.Equals(ActiveTeamSeriesId, fenceSeriesId, StringComparison.Ordinal))
                         ActiveTeamSeriesId = null;
                     NativeUI.MarkDirty();
                 },
                 maxRetries: 3, retryDelay: 2f
             ));
+        }
+
+        /// <summary>OVT-LEAVE-1 turn 2: the 2v2 room exit's own leave, sent by
+        /// GameStateWatcher's team_ branch only when RoomExitLeaveRule's 2v2
+        /// table says so (the player's confirmed leave before any battle). Not
+        /// the gated LeaveTeamQueue: the queue state machine reads Idle once a
+        /// room is assigned, and that call returns at Idle. It is given its
+        /// fence, the departing room's own series (RoomExitLeaveRule.PlanExit,
+        /// ROUND-T2 R1, which also read the room's in-flight marker), and
+        /// refuses an empty one (an unfenced leave would release every lease
+        /// the player holds); it notes itself in flight on that room's record
+        /// until its answer; it sends no cause parameter (the route takes none); the series belief
+        /// clears in the RESPONSE, both outcomes, only while it still equals
+        /// the fence (#249).</summary>
+        public static void TeamRoomExitLeave(string steamId, string fenceSeriesId)
+        {
+            if (string.IsNullOrEmpty(fenceSeriesId)) return;
+            if (string.IsNullOrEmpty(steamId) || steamId == "unknown") return;
+            try { RoomExitMarks.Team2v2.NoteLeaveSent(fenceSeriesId, Time.realtimeSinceStartup); } catch { }
+            string leaveUrl = $"{baseUrl}/api/v1/team/queue/leave?steam_id={Escape(steamId)}"
+                              + $"&expected_series_id={UnityWebRequest.EscapeURL(fenceSeriesId)}";
+            Plugin.Instance.StartCoroutine(PostRequestWithRetry(
+                leaveUrl, "",
+                (success, response) =>
+                {
+                    try { RoomExitMarks.Team2v2.NoteLeaveEnded(fenceSeriesId); } catch { }
+                    if (success)
+                    {
+                        if (ExtractJsonBool(response ?? "", "stale"))
+                            Plugin.Log.LogInfo("[2v2-EXIT] fenced leave hit a newer incarnation — the old seat was already gone");
+                        else
+                            Plugin.Log.LogInfo("[2v2-EXIT] leave confirmed by the server");
+                    }
+                    else
+                    {
+                        // Sent only from a room before any battle: the lease is
+                        // the lock's or the room issue's, both taken before the
+                        // exit and renewed only by this seat's own in-match
+                        // ping, so it lapses within 15 minutes of the exit.
+                        Plugin.Log.LogWarning($"[2v2-EXIT] leave failed after retries: {response} — the seat frees itself when its lease lapses, within 15 minutes");
+                        CompetitiveUI.ShowNotification("Couldn't confirm your 2v2 leave with the server — your seat frees itself within 15 minutes.", new Color(1f, 0.6f, 0.2f), 5f);
+                    }
+                    // The exit branch cleared the belief only if it named this
+                    // room's series (ClearsBelief); this guarded clear is the
+                    // same rule for a caller that did not clear it.
+                    if (string.Equals(ActiveTeamSeriesId, fenceSeriesId, StringComparison.Ordinal))
+                        ActiveTeamSeriesId = null;
+                    NativeUI.MarkDirty();
+                },
+                maxRetries: 3, retryDelay: 2f
+            ));
+        }
+
+        /// <summary>LEAVE-FREE: POST /api/v1/team/queue/room-exit, the 2v2
+        /// room-exit cell (RoomExitLeaveRule.LeaveTable.Team2v2): frees this
+        /// seat of the series at once. Sent once per confirmed exit by the
+        /// polled room exit (PlanExit reads the confirmed mark once), fenced on
+        /// the series the departing room's record names, and noted in flight
+        /// on the rooms naming that series until its answer; RoomExitSend
+        /// bounds its attempts (RoomExitAttempts). The series belief clears on
+        /// a 200 only while it still names that series.</summary>
+        public static void TeamRoomExit(string steamId, string seriesId)
+        {
+            if (string.IsNullOrEmpty(steamId) || string.IsNullOrEmpty(seriesId)) return;
+            try { RoomExitMarks.Team2v2.NoteLeaveSent(seriesId, Time.realtimeSinceStartup); } catch { }
+            RoomExitSend("2v2-EXIT",
+                $"{baseUrl}/api/v1/team/queue/room-exit?steam_id={UnityWebRequest.EscapeURL(steamId)}&expected_series_id={UnityWebRequest.EscapeURL(seriesId)}",
+                ok =>
+                {
+                    try { RoomExitMarks.Team2v2.NoteLeaveEnded(seriesId); } catch { }
+                    if (ok && string.Equals(ActiveTeamSeriesId, seriesId, StringComparison.Ordinal))
+                        ActiveTeamSeriesId = null;
+                    NativeUI.MarkDirty();
+                });
+        }
+
+        /// <summary>LEAVE-FREE: POST /api/v1/ranked/queue/room-exit: releases
+        /// this seat's own ranked 1v1 lease for the series. Sent once per
+        /// confirmed exit of a ranked_ room, by the leaver and by the seat that
+        /// stays, each at its own exit, with the series the departing room's
+        /// record names (written by PublishActiveSeries, kept through a game's
+        /// report); noted in flight on that room until its answer.</summary>
+        public static void RankedRoomExit(string steamId, string seriesId)
+        {
+            if (string.IsNullOrEmpty(steamId) || string.IsNullOrEmpty(seriesId)) return;
+            try { RoomExitMarks.Ranked1v1.NoteLeaveSent(seriesId, Time.realtimeSinceStartup); } catch { }
+            RoomExitSend("1v1-EXIT",
+                $"{baseUrl}/api/v1/ranked/queue/room-exit?steam_id={UnityWebRequest.EscapeURL(steamId)}&expected_series_id={UnityWebRequest.EscapeURL(seriesId)}",
+                ok => { try { RoomExitMarks.Ranked1v1.NoteLeaveEnded(seriesId); } catch { } });
+        }
+
+        /// <summary>The one send of both room-exit calls. Its attempts, its
+        /// stop rule, its line and its notice are RoomExitLeaveRule
+        /// .RoomExitAttempts' (ROUND-T2 R2): at most RoomExitMaxAttempts
+        /// attempts (one send and two retries), another only after a network
+        /// error or a 5xx, never after a 4xx; the last answer is logged in one
+        /// line and raises no toast, a 404 from a server without the route
+        /// included. Each attempt here is one request; the stepper decides.</summary>
+        private static void RoomExitSend(string tag, string url, Action<bool> onAnswer)
+        {
+            if (Plugin.Instance == null) return;
+            Plugin.Instance.StartCoroutine(RoomExitSendRun(tag, url, onAnswer));
+        }
+
+        private static IEnumerator RoomExitSendRun(string tag, string url, Action<bool> onAnswer)
+        {
+            var run = new RoomExitLeaveRule.RoomExitAttempts(tag);
+            bool more = true;
+            while (more)
+            {
+                bool ok = false, answered = true;
+                string resp = null;
+                yield return Plugin.Instance.StartCoroutine(PostRequestWithRetryAnswered(
+                    url, "", (o, r, a) => { ok = o; resp = r; answered = a; }, maxRetries: 1, retryDelay: 0f));
+                long code = ok ? 200 : ExtractHttpStatus(resp);
+                more = run.Answered(ok, code, !ok && answered && code <= 0);
+                if (more) yield return new WaitForSecondsRealtime(2f);
+            }
+            if (run.Warn) Plugin.Log.LogWarning(run.Line);
+            else Plugin.Log.LogInfo(run.Line);
+            if (run.Notice != null)
+            {
+                try { CompetitiveUI.ShowNotification(run.Notice, new Color(1f, 0.6f, 0.2f), 5f); } catch { }
+            }
+            try { onAnswer?.Invoke(run.Ok); } catch { }
+        }
+
+        /// <summary>LEAVE-FREE: the server's own detail text of a 409 answer
+        /// (FastAPI's {"detail": "..."}), or "" for any other answer or a
+        /// detail that is not a string.</summary>
+        private static string ConflictDetail(string resp)
+        {
+            if (ExtractHttpStatus(resp) != 409) return "";
+            return ExtractJsonString(resp ?? "", "detail") ?? "";
         }
 
         public static void ReadyUpTeam(string steamId)
@@ -16089,6 +16747,8 @@ namespace CompetitiveRounds
                     IsTeamQueuePolling = false;
                     CurrentTeamQueueState = TeamQueueState.Idle;
                     ActiveTeamSeriesId = data.series_id;
+                    // ROUND-T2 R1: this room's exit names this series.
+                    try { RoomExitMarks.BindEverySeries(data.room_name, data.series_id); } catch { }
                     // Compute MY slot in the 4-player lineup: team_assigned (1 or 2)
                     // determines team-half, and steam-id sort within team determines
                     // which of the 2 within-team slots is mine. Server's lock-time
@@ -16160,6 +16820,9 @@ namespace CompetitiveRounds
                     try { PlayerColorCosmetic.PublishLocalProps(); } catch (Exception ex) { Plugin.Log.LogWarning($"[2v2] pre-join pcolor publish: {ex.Message}"); }
                     try { TrailCosmetic.PublishLocalProps(); } catch (Exception ex) { Plugin.Log.LogWarning($"[2v2] pre-join trail publish: {ex.Message}"); }
 
+                    // OVT-LEAVE-1 fix 1: this poll assembled the room in this
+                    // process; its first landing alone reads "before any battle".
+                    try { RoomExitMarks.EveryRoomAssembled(data.room_name); } catch { }
                     Plugin.SetPendingRoom(data.room_name, data.room_region, data.rules_prop, data.rules_src);
                     Plugin.Log.LogInfo($"[TEAM-QUEUE] All ready! Room: {data.room_name} (region: {data.room_region ?? "auto"}) series={data.series_id} my_slot={slot}");
                     CompetitiveUI.ShowNotification("4/4 ready! Joining 2v2...", Color.green, 5f);
@@ -16597,6 +17260,8 @@ namespace CompetitiveRounds
                     if (!string.IsNullOrEmpty(sid))
                     {
                         ActiveTeamSeriesId = sid;
+                        // ROUND-T2 R1: the same room, a new series for its exit.
+                        try { RoomExitMarks.BindEverySeries(roomId, sid); } catch { }
                         Plugin.Log.LogInfo($"[2v2-CONTINUATION] active series set to {sid} ({ExtractJsonString(resp, "status")})");
                         // Codex r2 f6: BOTH continuation branches ("created" and
                         // the idempotent "existing") now carry the frozen colour
@@ -16619,7 +17284,14 @@ namespace CompetitiveRounds
                         }
                     }
                 }
-                else Plugin.Log.LogWarning($"[2v2-CONTINUATION] request failed: {resp}");
+                else
+                {
+                    Plugin.Log.LogWarning($"[2v2-CONTINUATION] request failed: {resp}");
+                    // LEAVE-FREE: a 409 ("Continuation refused: a player left
+                    // the room") is shown in the server's own words.
+                    string refusal = ConflictDetail(resp);
+                    if (refusal.Length > 0) CompetitiveUI.ShowNotification(refusal, new Color(1f, 0.6f, 0.2f), 6f);
+                }
                 callback?.Invoke(ok);
             }));
         }
@@ -17843,6 +18515,50 @@ namespace CompetitiveRounds
             /// era's numbers.</summary>
             public bool bulletStatsKnown = true;
             public float activeSeconds;
+            // Ask 9 stage B (migration 403): the reporter's observation of this
+            // seat's foe damage total, kills, deaths, cumulative-kills series
+            // (the 3 s grid) and death marks (seconds since match start, the
+            // point markers' clock). Null = not recorded, omitted on the wire
+            // (#257). Advisory: outside every frozen canonical.
+            public int? damageDealt, kills, deaths;
+            public string killTimeline, deathTimes;
+        }
+
+        /// <summary>Ask 9 stage B (migration 403): the five combat facts of a seat
+        /// blob, each only when recorded (null = omitted, #257). Shared by the
+        /// 2v2/1v2 blob writer and the FFA entry's inline blob.</summary>
+        private static void AppendCombatFacts(StringBuilder sb, TeamTelemetry t)
+        {
+            if (t.damageDealt.HasValue)
+                sb.Append($"\"damage_dealt\":{Math.Max(0, Math.Min(10000000, t.damageDealt.Value))},");
+            if (t.kills.HasValue)
+                sb.Append($"\"kills\":{Math.Max(0, Math.Min(2000, t.kills.Value))},");
+            if (t.deaths.HasValue)
+                sb.Append($"\"deaths\":{Math.Max(0, Math.Min(2000, t.deaths.Value))},");
+            if (!string.IsNullOrEmpty(t.killTimeline))
+                sb.Append($"\"kill_timeline\":\"{Escape(ClampTimeline(t.killTimeline, 512))}\",");
+            if (!string.IsNullOrEmpty(t.deathTimes))
+                sb.Append($"\"death_times\":\"{Escape(ClampTimeline(t.deathTimes, 512))}\",");
+        }
+
+        /// <summary>A seat blob's active_seconds as its JSON value: within
+        /// TeamPlayerTelemetry's bound (0 to 86,400 s), one decimal, and null
+        /// ("not recorded", #257) when the float is not finite, which no bound
+        /// can clamp and which is no JSON number. Shared by the 2v2/1v2 blob
+        /// writer and the FFA entry's inline blob.</summary>
+        private static string ActiveSecondsJson(float seconds)
+        {
+            if (float.IsNaN(seconds) || float.IsInfinity(seconds)) return "null";
+            return Math.Min(86400f, Math.Max(0f, seconds)).ToString("F1", System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        /// <summary>Ask 9 stage B: the 2v2 and 1v2 reports' point events, the
+        /// 1v1 report's two CSVs (512-char columns). Nothing when unrecorded.</summary>
+        private static void AppendPointEvents(StringBuilder sb, string pointTimeline, string pointTimes)
+        {
+            if (string.IsNullOrEmpty(pointTimeline) || string.IsNullOrEmpty(pointTimes)) return;
+            sb.Append($"\"point_timeline\":\"{Escape(ClampTimeline(pointTimeline, 512))}\",");
+            sb.Append($"\"point_times\":\"{Escape(ClampTimeline(pointTimes, 512))}\",");
         }
 
         private static void AppendTeamTelemetry(StringBuilder sb, string slot, TeamTelemetry t)
@@ -17858,18 +18574,22 @@ namespace CompetitiveRounds
             // An empty string is stored as NULL server-side, so an old/unwired
             // caller costs nothing beyond two bytes on the wire.
             sb.Append($"\"damage_dealt_timeline\":\"{Escape(ClampTimeline(t.damageTimeline, 1024))}\",");
+            // Round 1 F2 (ask 9 stage B): every counter is clamped to the schema's upper bound
+            // (TeamPlayerTelemetry: 1,000,000 shots and blocks, 10,000,000 keys, 86,400 s), here and
+            // in the FFA inline blob, so one wild peer counter cannot reject the whole report.
             // null, not 0, when the peer predates the epoch: the server column is `int | None` so "not recorded" survives the wire, and a real 0 would read as "fired no shots".
             sb.Append(t.bulletStatsKnown
-                ? $"\"bullets_fired\":{Math.Max(0, t.bulletsFired)},"
+                ? $"\"bullets_fired\":{Math.Min(1000000, Math.Max(0, t.bulletsFired))},"
                 : "\"bullets_fired\":null,");
             // null, not 0, when the peer predates the epoch: the server column is `int | None` so "not recorded" survives the wire, and a real 0 would read as "fired no shots".
             sb.Append(t.bulletStatsKnown
-                ? $"\"bullets_hit\":{Math.Max(0, t.bulletsHit)},"
+                ? $"\"bullets_hit\":{Math.Min(1000000, Math.Max(0, t.bulletsHit))},"
                 : "\"bullets_hit\":null,");
-            sb.Append($"\"blocks_activated\":{Math.Max(0, t.blocksActivated)},");
-            sb.Append($"\"blocks_successful\":{Math.Max(0, t.blocksSuccessful)},");
-            sb.Append($"\"keys_pressed\":{Math.Max(0, t.keysPressed)},");
-            sb.Append($"\"active_seconds\":{Math.Max(0f, t.activeSeconds).ToString("F1", System.Globalization.CultureInfo.InvariantCulture)}");
+            sb.Append($"\"blocks_activated\":{Math.Min(1000000, Math.Max(0, t.blocksActivated))},");
+            sb.Append($"\"blocks_successful\":{Math.Min(1000000, Math.Max(0, t.blocksSuccessful))},");
+            sb.Append($"\"keys_pressed\":{Math.Min(10000000, Math.Max(0, t.keysPressed))},");
+            AppendCombatFacts(sb, t);   // ask 9 stage B
+            sb.Append($"\"active_seconds\":{ActiveSecondsJson(t.activeSeconds)}");
             sb.Append("},");
         }
 
@@ -17907,7 +18627,11 @@ namespace CompetitiveRounds
             // ordering as the fps/telemetry args above. Null = not captured
             // (field omitted). ADVISORY: outside the frozen 11-field canonical.
             string t1aEndStats = null, string t1bEndStats = null,
-            string t2aEndStats = null, string t2bEndStats = null)
+            string t2aEndStats = null, string t2bEndStats = null,
+            // Ask 9 stage B (migration 403): the game's point events, side 1 on
+            // the left, the two CSVs the 1v1 report sends. Null/empty = omitted.
+            // ADVISORY: outside the frozen 11-field canonical.
+            string pointTimeline = null, string pointTimes = null)
         {
             if (RoomActors.LocalIsSpectator) return;   // spectator: never reports (design §3.5)
             // §2c identity fence: the broadcast account never reports.
@@ -17946,6 +18670,7 @@ namespace CompetitiveRounds
             AppendTeamTelemetry(sb, "t1b", t1bTele);
             AppendTeamTelemetry(sb, "t2a", t2aTele);
             AppendTeamTelemetry(sb, "t2b", t2bTele);
+            AppendPointEvents(sb, pointTimeline, pointTimes);   // ask 9 stage B
 
             string canonical =
                 $"{t1aSteam}:{t1bSteam}:{t2aSteam}:{t2bSteam}:" +
@@ -18102,7 +18827,12 @@ namespace CompetitiveRounds
             // every game recorded before migration 201 — forward-only, and a row
             // without it must register NO hover target rather than a flat zero.
             public string damage_dealt_timeline;
+            // Client fold fix 1 (R2-M1): each counter is RECORD_NONE when the
+            // server served null (not recorded); a ratio is shown only when both
+            // of its operands were recorded.
             public int ping_avg, bullets_fired, bullets_hit, blocks_activated, blocks_successful;
+            public bool HitRecorded() { return bullets_fired >= 0 && bullets_hit >= 0; }
+            public bool BlockRecorded() { return blocks_activated >= 0 && blocks_successful >= 0; }
         }
 
         [Serializable]
@@ -18323,11 +19053,12 @@ namespace CompetitiveRounds
                                 hit_timeline = ExtractJsonString(ob, "hit_timeline"),
                                 block_timeline = ExtractJsonString(ob, "block_timeline"),
                                 damage_dealt_timeline = ExtractJsonString(ob, "damage_dealt_timeline"),
-                                ping_avg = ExtractJsonInt(ob, "ping_avg"),
-                                bullets_fired = ExtractJsonInt(ob, "bullets_fired"),
-                                bullets_hit = ExtractJsonInt(ob, "bullets_hit"),
-                                blocks_activated = ExtractJsonInt(ob, "blocks_activated"),
-                                blocks_successful = ExtractJsonInt(ob, "blocks_successful"),
+                                // Client fold fix 1 (R2-M1): null = RECORD_NONE, not recorded.
+                                ping_avg = ExtractNullableInt(ob, "ping_avg"),
+                                bullets_fired = ExtractNullableInt(ob, "bullets_fired"),
+                                bullets_hit = ExtractNullableInt(ob, "bullets_hit"),
+                                blocks_activated = ExtractNullableInt(ob, "blocks_activated"),
+                                blocks_successful = ExtractNullableInt(ob, "blocks_successful"),
                             };
                             tc = oE + 1;
                         }
@@ -18665,6 +19396,9 @@ namespace CompetitiveRounds
         private static bool _ovtConsentQueueJoined = false;
         private static float _ovtLastAutoRejoinAt = -999f;
         private static float _ovtLeavingSince = -999f;
+        // ROUND-T2 R1: the series the 1v2 leave in flight is fenced on; a room
+        // exit's leave of another series is not held by it.
+        private static string _ovtLeavingFence = null;
         private static int ovtGen = 0;  // lifecycle generation — see queueGen
 
         public static void OvtJoinQueue(int preferredSide, bool soloExtraPick)
@@ -18746,10 +19480,14 @@ namespace CompetitiveRounds
             }));
         }
 
-        public static void OvtLeaveQueue(string cause = "")
+        public static void OvtLeaveQueue(string cause = "", string roomFence = null)
         {
             string sid = MatchTracker.LocalSteamId;
-            if (OvtQueueStatus == "leaving") return; // leave already in flight
+            // ROUND-T2 R1: the room exit passes its room's own series
+            // (roomFence), and only a leave of that same series in flight holds
+            // it; the menu passes none, and any leave in flight holds it.
+            if (OvtQueueStatus == "leaving"
+                && (roomFence == null || string.Equals(_ovtLeavingFence, roomFence, StringComparison.Ordinal))) return;
             // F3 (Codex r3): capture the series incarnation BEFORE any local
             // clear — this legacy public path used to null ActiveOvt1v2SeriesId
             // first and then build an UNFENCED leave URL, so a delayed retry
@@ -18757,7 +19495,7 @@ namespace CompetitiveRounds
             // DirectQueueLeave already fences). The id clears in the RESPONSE
             // handler (#249); the stuck-Leaving watchdog in TickLeaveRecovery
             // clears it if the callback dies with its coroutine host.
-            string fenceSeriesId = ActiveOvt1v2SeriesId;
+            string fenceSeriesId = roomFence ?? ActiveOvt1v2SeriesId;
             // Eager disarm stays: polling/lineup/pending-slot are the "stop
             // acting on it" half and must not survive into the leave window
             // (a lingering pending slot would still auto-join the ovt room).
@@ -18766,8 +19504,10 @@ namespace CompetitiveRounds
             Plugin.ClearPendingOvtSlot();
             if (string.IsNullOrEmpty(sid) || sid == "unknown")
             {
-                // No request can be sent — nothing to fence; local-only reset.
-                ActiveOvt1v2SeriesId = null;
+                // No request can be sent — nothing to fence; local-only reset
+                // (of this room's series only, when a room exit sent it).
+                if (roomFence == null || string.Equals(ActiveOvt1v2SeriesId, roomFence, StringComparison.Ordinal))
+                    ActiveOvt1v2SeriesId = null;
                 OvtQueueStatus = "";
                 return;
             }
@@ -18779,6 +19519,8 @@ namespace CompetitiveRounds
             int gen = ++ovtGen;
             OvtQueueStatus = "leaving";
             _ovtLeavingSince = Time.realtimeSinceStartup;
+            _ovtLeavingFence = fenceSeriesId;
+            try { RoomExitMarks.Ovt1v2.NoteLeaveSent(fenceSeriesId, Time.realtimeSinceStartup); } catch { }
             NativeUI.MarkDirty();
             string leaveUrl = $"{baseUrl}/api/v1/ovt/queue/leave?steam_id={UnityWebRequest.EscapeURL(sid)}"
                 + (string.IsNullOrEmpty(cause) ? "" : $"&cause={UnityWebRequest.EscapeURL(cause)}");
@@ -18788,6 +19530,7 @@ namespace CompetitiveRounds
                 leaveUrl, "",
                 (ok, resp) =>
                 {
+                    try { RoomExitMarks.Ovt1v2.NoteLeaveEnded(fenceSeriesId); } catch { }
                     if (gen != ovtGen) return;  // watchdog recovered / new lifecycle
                     if (ok)
                     {
@@ -18800,8 +19543,20 @@ namespace CompetitiveRounds
                     }
                     else
                     {
-                        Plugin.Log.LogWarning($"[1v2] Leave failed after retries: {resp} — server will prune the stale row");
-                        CompetitiveUI.ShowNotification("Couldn't confirm 1v2 queue leave — the server will clear you shortly.", new Color(1f, 0.6f, 0.2f), 5f);
+                        // OVT-LEAVE-1: the truth and nothing more. Nothing on
+                        // the server clears the seat early; its lease lapses
+                        // within 15 minutes of the lock or of the last
+                        // in-match ping, and then the seat frees itself. The
+                        // longer case (fix 2): the reporter's request for the
+                        // next series, sent while this seat was still in the
+                        // room, keeps its roster through its retries, and its
+                        // success takes a new 900-second lease for this seat
+                        // from that moment (main.py 58776 at a07b60b5, no
+                        // leave check there); the code shows no latest moment
+                        // for that success, so the sentence names the state
+                        // and no number.
+                        Plugin.Log.LogWarning($"[1v2] Leave failed after retries: {resp} — the seat frees itself when its lease lapses, within 15 minutes, later if the next series was being opened");
+                        CompetitiveUI.ShowNotification("Couldn't confirm your 1v2 leave with the server — your seat frees itself within 15 minutes (later if the next series was being opened as you left).", new Color(1f, 0.6f, 0.2f), 5f);
                     }
                     // F3/#249: series belief clears on the RESPONSE, both
                     // outcomes — guarded so a NEWER series adopted mid-leave
@@ -18963,6 +19718,12 @@ namespace CompetitiveRounds
                         try { PlayerColorCosmetic.PublishLocalProps(); } catch (Exception ex) { Plugin.Log.LogWarning($"[1v2] pre-join pcolor publish: {ex.Message}"); }
                         try { TrailCosmetic.PublishLocalProps(); } catch (Exception ex) { Plugin.Log.LogWarning($"[1v2] pre-join trail publish: {ex.Message}"); }
 
+                        // OVT-LEAVE-1 fix 1: this poll assembled the room in
+                        // this process; its first landing alone reads "before
+                        // any battle".
+                        try { RoomExitMarks.EveryRoomAssembled(room); } catch { }
+                        // ROUND-T2 R1: this room's exit names this answer's series.
+                        try { RoomExitMarks.BindEverySeries(room, ExtractJsonString(resp, "series_id")); } catch { }
                         Plugin.SetPendingRoom(room, region, ExtractJsonString(resp, "rules_prop"), ExtractRulesSrc(resp));
                         Plugin.Log.LogInfo($"[1v2] All ready! Room: {room} (region: {region ?? "auto"}) series={ActiveOvt1v2SeriesId} side={OvtMySide} slot={slot}");
                         CompetitiveUI.ShowNotification(OvtMySide == 1
@@ -19096,9 +19857,15 @@ namespace CompetitiveRounds
                 if (ok && !string.IsNullOrEmpty(resp))
                 {
                     string sidNew = ExtractJsonString(resp, "series_id");
-                    if (!string.IsNullOrEmpty(sidNew)) { ActiveOvt1v2SeriesId = sidNew; Plugin.Log.LogInfo($"[1v2-CONTINUATION] active series set to {sidNew} ({ExtractJsonString(resp, "status")})"); }
+                    if (!string.IsNullOrEmpty(sidNew)) { ActiveOvt1v2SeriesId = sidNew; try { RoomExitMarks.BindEverySeries(roomId, sidNew); } catch { } Plugin.Log.LogInfo($"[1v2-CONTINUATION] active series set to {sidNew} ({ExtractJsonString(resp, "status")})"); }
                 }
-                else Plugin.Log.LogWarning($"[1v2-CONTINUATION] request failed: {resp}");
+                else
+                {
+                    Plugin.Log.LogWarning($"[1v2-CONTINUATION] request failed: {resp}");
+                    // LEAVE-FREE: the 409 in the server's own words, as in 2v2.
+                    string refusal = ConflictDetail(resp);
+                    if (refusal.Length > 0) CompetitiveUI.ShowNotification(refusal, new Color(1f, 0.6f, 0.2f), 6f);
+                }
                 callback?.Invoke(ok);
             }, maxRetries: 2, retryDelay: 2f));
         }
@@ -19186,7 +19953,12 @@ namespace CompetitiveRounds
             // 10-field canonical below.
             string soloEndStats = null,
             string duoAEndStats = null,
-            string duoBEndStats = null)
+            string duoBEndStats = null,
+            // Ask 9 stage B (migration 403): per-seat telemetry blobs (the 2v2
+            // shape, ovt_match_telemetry) and the point events, solo on the
+            // left. Null = omitted. ADVISORY: outside the frozen 10-field canonical.
+            TeamTelemetry soloTele = null, TeamTelemetry duoATele = null, TeamTelemetry duoBTele = null,
+            string pointTimeline = null, string pointTimes = null)
         {
             if (RoomActors.LocalIsSpectator) return;   // spectator: never reports (design §3.5)
             // §2c identity fence: the broadcast account never reports.
@@ -19221,6 +19993,11 @@ namespace CompetitiveRounds
             sb.Append($"\"solo_damage_timeline\":\"{Escape(ClampTimeline(soloDamageTimeline, 1024))}\",");
             sb.Append($"\"duo_a_damage_timeline\":\"{Escape(ClampTimeline(duoADamageTimeline, 1024))}\",");
             sb.Append($"\"duo_b_damage_timeline\":\"{Escape(ClampTimeline(duoBDamageTimeline, 1024))}\",");
+            // Ask 9 stage B: the seat blobs and the point events (advisory).
+            AppendTeamTelemetry(sb, "solo", soloTele);
+            AppendTeamTelemetry(sb, "duo_a", duoATele);
+            AppendTeamTelemetry(sb, "duo_b", duoBTele);
+            AppendPointEvents(sb, pointTimeline, pointTimes);
             string canonical = $"{soloSteam}:{duoASteam}:{duoBSteam}:{soloRounds}:{duoRounds}:" +
                                $"{(isRanked ? "true" : "false")}:{reporterSteam}:{room ?? ""}:{winnerSide}:{seriesId}";
             sb.Append(GameIdAdvisory(reporterSteam, room));   // KX6, advisory
@@ -20131,7 +20908,12 @@ namespace CompetitiveRounds
             }));
         }
 
-        public static void FfaJoinLobby(string lobbyId, string password = null)
+        // SETTINGS-R7 H4: `recovery` is decided by the CALLER when it calls (the
+        // background same-lobby rejoin passes true; a join the player starts -
+        // a browser row's Join, a password re-prompt - passes false), never read
+        // here from the lobby poll's OpenFfaLobbyId, which an answer can rewrite
+        // between the player's press and the call.
+        public static void FfaJoinLobby(string lobbyId, string password = null, bool recovery = false)
         {
             if (SpectatorBlocksQueue()) return;
             NoteQueueRequestInFlight();   // r3: WATCH is blocked for the whole join round-trip   // design §3.1
@@ -20142,7 +20924,7 @@ namespace CompetitiveRounds
                 return;
             }
             if (!FfaLobbyActionPreflight(out string sid)) return;
-            bool wasRecovery = OpenFfaLobbyId == lobbyId;
+            bool wasRecovery = recovery;
             if (!wasRecovery) _ffaLeaveIntent = false;
             _ffaLastLobbyPassword = password;
             int gen = ++ffaGen;
@@ -20461,7 +21243,22 @@ namespace CompetitiveRounds
                         Plugin.Log.LogWarning($"[FFA] Leave failed after retries: {resp} — re-arming the poll to recover");
                         OpenFfaLobbyId = OpenFfaLobbyId ?? expectedLobby;
                         IsFfaQueuePolling = !string.IsNullOrEmpty(OpenFfaLobbyId);
-                        CompetitiveUI.ShowNotification("Couldn't confirm FFA leave — the server will clear you shortly.", new Color(1f, 0.6f, 0.2f), 5f);
+                        // OVT-LEAVE-1 turn 2: the truth and nothing more. With
+                        // a lobby id the poll is re-armed above and retries the
+                        // leave while the seat stands; without one nothing is
+                        // retried. Once this client asks no more, a lease it
+                        // holds lapses within 15 minutes: an open seat's (5 min)
+                        // is renewed only by this client's polls, a locked
+                        // seat's (15 min) only by its own in-match ping. One
+                        // state takes a NEW lease after that: an open seat's row
+                        // counts as present for 75 s after its last poll, and a
+                        // host's start in that window locks it with a fresh
+                        // 15-minute assembly lease (main.py 61910, 62115,
+                        // 64738-64740), so up to about 16 minutes: hence "up to
+                        // 17 if the lobby was starting".
+                        CompetitiveUI.ShowNotification(IsFfaQueuePolling
+                            ? "Couldn't confirm your FFA leave with the server — still retrying. If you close the game, your seat frees itself within 15 minutes (up to 17 if the lobby was starting)."
+                            : "Couldn't confirm your FFA leave with the server — your seat frees itself within 15 minutes (up to 17 if the lobby was starting).", new Color(1f, 0.6f, 0.2f), 5f);
                     }
                     if (FfaQueueStatus == "leaving") FfaQueueStatus = "";
                     UpdateFfaQueueList(force: true);
@@ -20887,7 +21684,7 @@ namespace CompetitiveRounds
                         Plugin.Log.LogWarning("[FFA-LOBBY] membership row vanished server-side — attempting same-lobby rejoin");
                         // Re-send the remembered password: a private lobby's
                         // recovery rejoin 403s without it (v1.37).
-                        FfaJoinLobby(OpenFfaLobbyId, _ffaLastLobbyPassword);
+                        FfaJoinLobby(OpenFfaLobbyId, _ffaLastLobbyPassword, recovery: true);
                     }
                 }
                 NativeUI.MarkDirty();
@@ -22549,9 +23346,13 @@ namespace CompetitiveRounds
                 Plugin.Instance.StartCoroutine(PostRequest($"{baseUrl}/api/v1/{mode}/lobby/prefs",
                     $"{{\"steam_id\":\"{Escape(sid)}\",\"expected_lobby_id\":\"{Escape(pend.LobbyId)}\"{fieldJson}}}", (ok, resp) =>
                 {
+                    // CLIENT-FOLD-6 FIX 1C C8: the request's own single-flight slot, keyed by its own
+                    // generation, is released before the lobby check: create, join, leave and the
+                    // stuck-leave watchdog move gen without releasing it, and the drain then waited
+                    // out the 25 s lapse. A newer request owns the slot (pg != prefsGen) and keeps it.
+                    if (pg == prefsGen) prefsInFlight = false;
                     if (g != gen) return;
                     if (pg != prefsGen) return;   // stale generation — newest request owns the state
-                    prefsInFlight = false;
                     if (ok)
                     {
                         // Acked: drop the pending entry unless the user changed
@@ -23200,11 +24001,12 @@ namespace CompetitiveRounds
                                         points_total = ExtractJsonInt(pObj, "points_total"),
                                         kills = ExtractJsonInt(pObj, "kills"),
                                         fps_avg = ExtractJsonInt(pObj, "fps_avg"),
-                                        ping_avg = ExtractJsonInt(pObj, "ping_avg"),
-                                        bullets_fired = ExtractJsonInt(pObj, "bullets_fired"),
-                                        bullets_hit = ExtractJsonInt(pObj, "bullets_hit"),
-                                        blocks_activated = ExtractJsonInt(pObj, "blocks_activated"),
-                                        blocks_successful = ExtractJsonInt(pObj, "blocks_successful"),
+                                        // Client fold fix 1 (R2-M1): null = RECORD_NONE, not recorded.
+                                        ping_avg = ExtractNullableInt(pObj, "ping_avg"),
+                                        bullets_fired = ExtractNullableInt(pObj, "bullets_fired"),
+                                        bullets_hit = ExtractNullableInt(pObj, "bullets_hit"),
+                                        blocks_activated = ExtractNullableInt(pObj, "blocks_activated"),
+                                        blocks_successful = ExtractNullableInt(pObj, "blocks_successful"),
                                         fps_timeline = ExtractJsonString(pObj, "fps_timeline"),
                                         ping_timeline = ExtractJsonString(pObj, "ping_timeline"),
                                         hit_timeline = ExtractJsonString(pObj, "hit_timeline"),
@@ -24042,16 +24844,17 @@ namespace CompetitiveRounds
                     sb.Append($"\"block_timeline\":\"{Escape(ClampTimeline(t.blockTimeline, 1024))}\",");
                     // null, not 0, when the peer predates the epoch: the server column is `int | None` so "not recorded" survives the wire, and a real 0 would read as "fired no shots".
                     sb.Append(t.bulletStatsKnown
-                        ? $"\"bullets_fired\":{Math.Max(0, t.bulletsFired)},"
+                        ? $"\"bullets_fired\":{Math.Min(1000000, Math.Max(0, t.bulletsFired))},"
                         : "\"bullets_fired\":null,");
                     // null, not 0, when the peer predates the epoch: the server column is `int | None` so "not recorded" survives the wire, and a real 0 would read as "fired no shots".
                     sb.Append(t.bulletStatsKnown
-                        ? $"\"bullets_hit\":{Math.Max(0, t.bulletsHit)},"
+                        ? $"\"bullets_hit\":{Math.Min(1000000, Math.Max(0, t.bulletsHit))},"
                         : "\"bullets_hit\":null,");
-                    sb.Append($"\"blocks_activated\":{Math.Max(0, t.blocksActivated)},");
-                    sb.Append($"\"blocks_successful\":{Math.Max(0, t.blocksSuccessful)},");
-                    sb.Append($"\"keys_pressed\":{Math.Max(0, t.keysPressed)},");
-                    sb.Append($"\"active_seconds\":{Math.Max(0f, t.activeSeconds).ToString("F1", System.Globalization.CultureInfo.InvariantCulture)}");
+                    sb.Append($"\"blocks_activated\":{Math.Min(1000000, Math.Max(0, t.blocksActivated))},");
+                    sb.Append($"\"blocks_successful\":{Math.Min(1000000, Math.Max(0, t.blocksSuccessful))},");
+                    sb.Append($"\"keys_pressed\":{Math.Min(10000000, Math.Max(0, t.keysPressed))},");
+                    AppendCombatFacts(sb, t);   // ask 9 stage B: deaths and death marks (the ledger fills only those for FFA)
+                    sb.Append($"\"active_seconds\":{ActiveSecondsJson(t.activeSeconds)}");
                     sb.Append("}");
                 }
                 // Aug 12 item 1 — end-of-game build. Last field of the entry so
@@ -24277,6 +25080,9 @@ namespace CompetitiveRounds
             // further join is coming to stamp that one.
             H2HRules.RoomSession.OnSeriesPublished(ref roomSession, seriesId, room,
                                                    inRoomHere, roomHere);
+            // ROUND-T2 R1: the ranked room's exit names this series, and keeps
+            // it when a game's report ends the binding (ClearActiveSeries).
+            try { RoomExitMarks.BindEverySeries(room, seriesId); } catch { }
         }
 
         /// <summary>THE join. One call, before anything in Plugin.OnJoinedRoom
@@ -24439,8 +25245,14 @@ namespace CompetitiveRounds
         /// <paramref name="gameRoomId"/> (Aug 13) is the PER-GAME identity of
         /// the game being abandoned — see the parameter's own note below for
         /// why it is deliberately not the whole report id.</summary>
+        /// <param name="pts">LEAVE-FREE: the game's half points, both sides
+        /// together; with <paramref name="rounds"/> (full rounds won, both
+        /// sides) it rides as &amp;pts= and &amp;rounds= (RoomExitLeaveRule.CasualDcPlayQuery).
+        /// The caller sends the report only at or above the play bar
+        /// (RoomExitLeaveRule.MeaningfulPlay). Negative omits both.</param>
         public static void ReportCasualDc(string reporterSteamId, string leaverSteamId, string roomId,
-                                          string leaverDisplayName = null, string gameRoomId = null)
+                                          string leaverDisplayName = null, string gameRoomId = null,
+                                          int pts = -1, int rounds = -1)
         {
             // §2c identity fence: the broadcast service account never reports.
             if (BroadcastMode.FenceBlocksFighterPath("report-casual-dc")) return;
@@ -24514,12 +25326,13 @@ namespace CompetitiveRounds
             string gid = (gameRoomId ?? "").Trim();
             if (gid.Length > 96) gid = "";
             if (gid.Length > 0) gameQ = $"&game_room_id={UnityWebRequest.EscapeURL(gid)}";
+            string playQ = (pts >= 0 && rounds >= 0) ? RoomExitLeaveRule.CasualDcPlayQuery(pts, rounds) : "";
             Plugin.Instance.StartCoroutine(PostRequest(
                 /* EscapeURL, never Escape() — the latter is the JSON string
                  * escaper and does nothing useful in a query string (review
                  * find 10). Harmless for numeric steam ids, wrong by
                  * construction. */
-                $"{baseUrl}/api/v1/matches/casual-dc?reporter_steam_id={UnityWebRequest.EscapeURL(reporterSteamId)}&leaver_steam_id={UnityWebRequest.EscapeURL(leaverSteamId)}&room_id={UnityWebRequest.EscapeURL(roomId)}{nameQ}{gameQ}",
+                $"{baseUrl}/api/v1/matches/casual-dc?reporter_steam_id={UnityWebRequest.EscapeURL(reporterSteamId)}&leaver_steam_id={UnityWebRequest.EscapeURL(leaverSteamId)}&room_id={UnityWebRequest.EscapeURL(roomId)}{nameQ}{gameQ}{playQ}",
                 "",
                 (success, response) =>
                 {
@@ -24713,6 +25526,16 @@ namespace CompetitiveRounds
             // v22 §1.3: the mod's locale, informational only (never signed); the
             // server folds it to a locale it serves, else English.
             try { req.SetRequestHeader("X-Locale", string.IsNullOrEmpty(I18n.Locale) ? "en" : I18n.Locale); } catch { }
+            // The ban lane (B6): the ban session rides the two /ban/ routes
+            // and nothing else, under the same transport rule as the session
+            // token.
+            try
+            {
+                string banTok = BanState.Token;
+                if (!string.IsNullOrEmpty(banTok) && BanRules.CarriesBanToken(req.url) && CredentialedTransportAllowed(req.url))
+                    req.SetRequestHeader("X-Ban-Token", banTok);
+            }
+            catch { }
             try
             {
                 if (!string.IsNullOrEmpty(SteamAuth.SessionToken))
@@ -24738,6 +25561,18 @@ namespace CompetitiveRounds
         /// SteamAuth asks it before requesting a ticket and PostSteamAuth before
         /// exchanging one: one rule, asked at both ends.</summary>
         internal static bool TicketExchangeAllowed() => CredentialedTransportAllowed(baseUrl);
+
+        /// <summary>The session token a request to the current base would
+        /// carry if StampVersionHeader stamped it now: "" when there is none,
+        /// or when the transport withholds it (CredentialedTransportAllowed,
+        /// the stamp's own rule). The player report form marks the sign-in it
+        /// holds by this reading, so that mark and the one its requests report
+        /// through onTokenSent name the same thing, what a request carries.</summary>
+        internal static string SessionTokenToStamp()
+        {
+            string tok = SteamAuth.SessionToken;
+            return !string.IsNullOrEmpty(tok) && CredentialedTransportAllowed(baseUrl) ? tok : "";
+        }
 
         /// <summary>The refusal notice, once per session: a log line and a
         /// toast. "Until it is back", not "this session": on the backup
@@ -24793,15 +25628,25 @@ namespace CompetitiveRounds
                     {
                         try
                         {
+                            // The ban lane (B5, D5): what the answer does to the
+                            // lock is BanRules.Lock.SignInAnswer's (a 409 whose
+                            // detail starts with "Banned" locks the client, a
+                            // success that set a session unlocks it); the reason
+                            // is an admin's text and is not logged. The finally
+                            // below ends the ticket on every path.
+                            string token = success ? ExtractJsonString(response, "session_token") : null;
+                            if (!string.IsNullOrEmpty(token))
+                            {
+                                int expiresIn = ExtractJsonInt(response, "expires_in");
+                                SteamAuth.SetSession(token, expiresIn > 0 ? expiresIn : 86400);
+                            }
+                            bool bannedRefusal = BanState.OnSignInAnswer(success, response, !string.IsNullOrEmpty(token));
                             if (!success)
                             {
-                                Plugin.Log.LogWarning($"[STEAM-AUTH] session exchange failed: {response}");
+                                if (!bannedRefusal) Plugin.Log.LogWarning($"[STEAM-AUTH] session exchange failed: {response}");
                                 return;
                             }
-                            string token = ExtractJsonString(response, "session_token");
-                            int expiresIn = ExtractJsonInt(response, "expires_in");
-                            if (!string.IsNullOrEmpty(token)) SteamAuth.SetSession(token, expiresIn > 0 ? expiresIn : 86400);
-                            else Plugin.Log.LogWarning("[STEAM-AUTH] session response had no token");
+                            if (string.IsNullOrEmpty(token)) Plugin.Log.LogWarning("[STEAM-AUTH] session response had no token");
                         }
                         finally
                         {
@@ -24816,6 +25661,84 @@ namespace CompetitiveRounds
                 Plugin.Log.LogWarning($"[STEAM-AUTH] session exchange not started: {ex.Message}");
                 end("not started");
             }
+        }
+
+        // ── The ban routes (ask 2026-11-13; design note contract table) ─────
+        // POST /auth/steam/banned (a Steam-verified ticket; an active ban) mints
+        // the ban session; GET /ban/me, POST and GET /ban/appeal carry it as
+        // X-Ban-Token (StampVersionHeader). Until a server has them they answer
+        // 404 and BanState falls back to GET /mod/check/{own}. Every answer is
+        // read by BanRules; nothing here decides.
+
+        /// <summary>Exchange a Steam ticket for a ban session. `onEnded` is
+        /// called exactly once, on every path (SteamAuth cancels the ticket
+        /// there), and BanState.OnMintAnswer exactly once as well.</summary>
+        internal static void PostSteamBanned(string ticketHex, Action<string> onEnded)
+        {
+            bool ended = false;
+            Action<bool, string, string> end = (ok, resp, outcome) =>
+            {
+                if (ended) return;
+                ended = true;
+                try { BanState.OnMintAnswer(ok, resp); } catch (Exception ex) { Plugin.Log.LogWarning($"[BAN] mint answer threw: {ex.Message}"); }
+                try { onEnded?.Invoke(outcome); } catch (Exception ex) { Plugin.Log.LogWarning($"[STEAM-AUTH] ticket end hook threw: {ex.Message}"); }
+            };
+            string sid = SteamAuth.Identity();
+            if (string.IsNullOrEmpty(sid) || sid == "unknown" || Plugin.Instance == null) { end(false, "", "not sent: no identity"); return; }
+            if (!TicketExchangeAllowed())
+            {
+                NoteTicketExchangeRefused();
+                end(false, "", "not sent: plaintext base");
+                return;
+            }
+            string json = $"{{\"steam_id\":\"{Escape(sid)}\",\"ticket_hex\":\"{Escape(ticketHex)}\",\"mod_version\":\"{Escape(Plugin.ModVersion ?? "0.0.0")}\"}}";
+            try
+            {
+                Plugin.Instance.StartCoroutine(PostRequest(
+                    $"{baseUrl}/api/v1/auth/steam/banned", json,
+                    (success, response) => end(success, response, success ? "answered" : "failed"),
+                    timeoutSeconds: SecureRouteRules.SteamAuthExchangeTimeoutSeconds,
+                    redactErrorText: true));
+            }
+            catch (Exception ex)
+            {
+                Plugin.Log.LogWarning($"[BAN] ban session exchange not started: {ex.Message}");
+                end(false, "", "not started");
+            }
+        }
+
+        /// <summary>GET /api/v1/ban/me with the ban session.</summary>
+        internal static void BanMe(Action<bool, string> callback)
+        {
+            if (Plugin.Instance == null) { try { callback(false, "not ready"); } catch { } return; }
+            Plugin.Instance.StartCoroutine(GetRequest($"{baseUrl}/api/v1/ban/me", callback, detailedErrors: true));
+        }
+
+        /// <summary>The fallback: GET /api/v1/mod/check/{own}, which requires
+        /// nothing of its caller and carries part 1's ban keys.</summary>
+        internal static void BanOwnCheck(string ownSteamId, Action<bool, string> callback)
+        {
+            if (Plugin.Instance == null || !BanRules.IsSteamId(ownSteamId)) { try { callback(false, "not ready"); } catch { } return; }
+            Plugin.Instance.StartCoroutine(GetRequest($"{baseUrl}/api/v1/mod/check/{ownSteamId}", callback, detailedErrors: true));
+        }
+
+        /// <summary>POST /api/v1/ban/appeal: one message to the admins. The
+        /// request names no recipient; the server addresses every admin.</summary>
+        internal static void BanAppealSend(string subject, string body, string idempotencyKey, Action<bool, string> callback)
+        {
+            if (Plugin.Instance == null) { try { callback(false, "not ready"); } catch { } return; }
+            string json = "{\"subject\":\"" + JsonEscapeFull(subject) + "\",\"body\":\"" + JsonEscapeFull(body)
+                          + "\",\"idempotency_key\":\"" + Escape(idempotencyKey) + "\"}";
+            Plugin.Instance.StartCoroutine(PostRequest($"{baseUrl}/api/v1/ban/appeal", json, callback));
+        }
+
+        /// <summary>GET /api/v1/ban/appeal: the player's own appeal thread.</summary>
+        internal static void BanAppealThread(string cursor, Action<bool, string> callback)
+        {
+            if (Plugin.Instance == null) { try { callback(false, "not ready"); } catch { } return; }
+            string url = $"{baseUrl}/api/v1/ban/appeal?limit=50"
+                         + (string.IsNullOrEmpty(cursor) ? "" : "&cursor=" + UnityWebRequest.EscapeURL(cursor));
+            Plugin.Instance.StartCoroutine(GetRequest(url, callback, detailedErrors: true));
         }
 
         // Paths that MUST work before consent is granted (version probe so we can auto-update
@@ -24833,6 +25756,37 @@ namespace CompetitiveRounds
             if (Plugin.DataConsentGranted) return false;
             if (IsConsentBypassed(url)) return false;
             return true;
+        }
+
+        /// <summary>The one local refusal every request path runs before it
+        /// builds a request (the eight helpers that construct one): null when
+        /// the request may go, else the word its callback is handed instead of
+        /// an answer. "no-consent" first, as it always was; then the ban lock
+        /// (ask 2026-11-13, B6): while this account is banned every path but
+        /// BanRules.AllowList answers "banned" and logs
+        /// "[BAN-LOCK] refused &lt;path&gt;" once per path
+        /// (backend/tests/test_ban_lock_census.py holds every construction in
+        /// the plugin to this check or to its named list).</summary>
+        private static string LocalRefusal(string url)
+        {
+            if (ConsentBlocksRequest(url)) return "no-consent";
+            return BanState.Refusal(url);
+        }
+
+        /// <summary>The one place the shared send paths build a request (B3),
+        /// at every attempt: a first send, a retry after a delay, a send
+        /// released from the read gate's hold, an outbox send. LocalRefusal
+        /// decides at the moment of building; a refusal builds nothing and
+        /// hands back its reason. `method` null is a GET built by
+        /// UnityWebRequest.Get (with its download buffer); any other method is
+        /// a bare request the caller fills. backend/tests/test_ban_lock_census.py
+        /// holds every construction in the plugin to this method, to its own
+        /// named list, or to the chat socket's check.</summary>
+        private static UnityWebRequest BuildRequest(string url, string method, out string refusal)
+        {
+            refusal = LocalRefusal(url);
+            if (refusal != null) return null;
+            return method == null ? UnityWebRequest.Get(url) : new UnityWebRequest(url, method);
         }
 
         /// <summary>Hook from the consent modal — kick the initial data fetches the moment
@@ -24985,10 +25939,16 @@ namespace CompetitiveRounds
         public static bool LastResponseWasMaintenance = false;
         private static int _apiAttemptSerial;
         private static void NoteAttempt() { LastApiAttemptAt = Time.unscaledTime; _apiAttemptSerial++; }
-        private static void NoteResult(bool success, long httpCode)
+        /// <summary>FIX 1 L4: only the server's maintenance answer (503 with error "maintenance",
+        /// ServerTextRules.IsMaintenance) raises the maintenance state; another 503 (a session check
+        /// that could not be made, a contended queue, the read-only standby) is a failure like any other.</summary>
+        private static void NoteResult(bool success, UnityWebRequest request)
         {
-            if (success) { LastApiSuccessAt = Time.unscaledTime; LastResponseWasMaintenance = false; }
-            else if (httpCode == 503) { LastResponseWasMaintenance = true; }
+            if (success) { LastApiSuccessAt = Time.unscaledTime; LastResponseWasMaintenance = false; return; }
+            long code = request != null ? request.responseCode : 0;
+            string body = null;
+            if (code == 503) { try { body = request.downloadHandler != null ? request.downloadHandler.text : null; } catch { body = null; } }
+            if (ServerTextRules.IsMaintenance(code, body)) LastResponseWasMaintenance = true;
         }
 
         // A request this client aborts itself (PostRequestRaw's abortIf: the
@@ -25247,16 +26207,20 @@ namespace CompetitiveRounds
             bool detailedErrors = false, bool sessionAware = false,
             string extraHeaderName = null, string extraHeaderValue = null,
             string extraHeader2Name = null, string extraHeader2Value = null,
+            bool singleAttempt = false, Action<string> onTokenSent = null,
             Action<long> onResponseCode = null)
         {
             // Both pre-wire refusals report 0 before the callback they hand back.
             // SensitiveTransportBlocked invokes the callback itself, so it is given
             // a wrapper rather than the raw one — otherwise the code would arrive
             // after the body it describes.
-            if (ConsentBlocksRequest(url))
             {
-                if (onResponseCode != null) onResponseCode(0);
-                callback(false, "no-consent"); yield break;
+                string localRefusal = LocalRefusal(url);
+                if (localRefusal != null)
+                {
+                    if (onResponseCode != null) onResponseCode(0);
+                    callback(false, localRefusal); yield break;
+                }
             }
             if (SensitiveTransportBlocked(url, null, (ok0, body0) =>
                 {
@@ -25277,9 +26241,16 @@ namespace CompetitiveRounds
                     if (onResponseCode != null) onResponseCode(0);
                     callback(false, rgFail); yield break;
                 }
+                string refusalNow;
+                var built = BuildRequest(url, null, out refusalNow);
+                if (built == null)
+                {
+                    if (onResponseCode != null) onResponseCode(0);
+                    callback(false, refusalNow); yield break;
+                }
                 NoteAttempt();
                 ReadGateRules.Verdict rgv;
-                using (var request = UnityWebRequest.Get(url))
+                using (var request = built)
                 {
                     StampVersionHeader(request);
                     if (!string.IsNullOrEmpty(extraHeaderName) && extraHeaderValue != null)
@@ -25292,6 +26263,16 @@ namespace CompetitiveRounds
                     // session was already minted.
                     string _sentTok = sessionAware ? SteamAuth.SessionToken : null;
                     string _rgTok = SteamAuth.SessionToken;
+                    // onTokenSent: the token this attempt carries, as stamped above
+                    // ("" when none was, or the transport withheld it). An owner
+                    // that closes something for a sign-in keys it by this token,
+                    // not by the one it held when it asked (ask 14 R1 H1).
+                    if (onTokenSent != null)
+                    {
+                        string stamped = "";
+                        try { stamped = request.GetRequestHeader("X-Session-Token") ?? ""; } catch { }
+                        try { onTokenSent(stamped); } catch { }
+                    }
                     request.timeout = 20;
                     yield return request.SendWebRequest();
 
@@ -25303,19 +26284,31 @@ namespace CompetitiveRounds
                     }
                     string rgBody = null;
                     try { rgBody = request.downloadHandler?.text; } catch { }
-                    rgv = ReadGateVerdict(request, rgBody, rgAttempts, _rgTok);
-                    if (rgv.Next == ReadGateRules.Next.Deliver)
+                    rgv = ReadGateVerdict(request, rgBody, rgAttempts, _rgTok, !singleAttempt);
+                    // singleAttempt (off by default; only the player report form's
+                    // three reads pass it): their owner closes its own requests
+                    // after a refusal (C4), so the first answer, a gate refusal
+                    // included, is delivered and nothing is sent again (ask 14 R1
+                    // H2), and the verdict's line says so (R2 L1). The hold
+                    // before the send runs as for every caller.
+                    if (rgv.Next == ReadGateRules.Next.Deliver || singleAttempt)
                     {
-                        if (sessionAware) HandleSessionReject(request, _sentTok);
+                        if (sessionAware && rgv.Next == ReadGateRules.Next.Deliver) HandleSessionReject(request, _sentTok);
                         bool success = request.result == UnityWebRequest.Result.Success;
-                        NoteResult(success, request.responseCode);
+                        NoteResult(success, request);
                         if (onResponseCode != null) onResponseCode(request.responseCode);
-                        callback(success, success
-                            ? request.downloadHandler.text
-                            : (detailedErrors ? FormatRequestError(request) : request.error));
+                        long heldStatus = _answerStatus;   // FIX 1 L3: the completion's notes read the measured status
+                        _answerStatus = request.responseCode;
+                        try
+                        {
+                            callback(success, success
+                                ? request.downloadHandler.text
+                                : (detailedErrors ? FormatRequestError(request) : request.error));
+                        }
+                        finally { _answerStatus = heldStatus; }
                         yield break;
                     }
-                    NoteResult(false, request.responseCode);
+                    NoteResult(false, request);
                 }
                 if (rgv.Next == ReadGateRules.Next.DelayRetry)
                     yield return new WaitForSecondsRealtime((float)rgv.Delay);
@@ -25339,10 +26332,15 @@ namespace CompetitiveRounds
             while (true)
             {
                 double w = Time.realtimeSinceStartup - t0;
-                var h = rules.ShouldHold(url, CredentialedTransportAllowed(url), SteamAuth.HasFreshToken, w);
+                // A /ban/ route carrying the ban session is credentialed in
+                // its own class (the ban lane), so it is not held for a
+                // session a banned account can never get.
+                bool credentialed = SteamAuth.HasFreshToken
+                                    || (BanRules.CarriesBanToken(url) && BanState.Token != null);
+                var h = rules.ShouldHold(url, CredentialedTransportAllowed(url), credentialed, w);
                 if (h == ReadGateRules.Hold.Send)
                 {
-                    if (waited) Plugin.Log.LogInfo($"[READ-GATE] held {(int)(w * 1000)} ms");
+                    if (waited) Plugin.Log.LogInfo("[READ-GATE] held until the session was ready");
                     yield break;
                 }
                 if (h == ReadGateRules.Hold.FailSecureRoute)
@@ -25353,7 +26351,7 @@ namespace CompetitiveRounds
                 }
                 if (h == ReadGateRules.Hold.FailPending)
                 {
-                    Plugin.Log.LogWarning($"[READ-GATE] held {(int)(w * 1000)} ms without a session; not sent ({ReadGateRules.FailPendingWord})");
+                    Plugin.Log.LogWarning($"[READ-GATE] held without a session; not sent ({ReadGateRules.FailPendingWord})");
                     failed(ReadGateRules.FailPendingWord);
                     yield break;
                 }
@@ -25363,9 +26361,11 @@ namespace CompetitiveRounds
         }
 
         /// <summary>The rules' verdict on one answer, with the session reject
-        /// and the log line its retry calls for. Never a toast.</summary>
+        /// and the log line it calls for (ReadGateRules.VerdictLine). A caller
+        /// that does not retry passes <paramref name="retries"/> false, and its
+        /// line says the answer went to its owner. Never a toast.</summary>
         private static ReadGateRules.Verdict ReadGateVerdict(UnityWebRequest req, string body,
-            ReadGateRules.Attempts attempts, string sentToken)
+            ReadGateRules.Attempts attempts, string sentToken, bool retries = true)
         {
             long code = req.responseCode;
             if (code != 401 && code != 503)
@@ -25374,14 +26374,12 @@ namespace CompetitiveRounds
             try { cc = req.GetResponseHeader("Cache-Control"); } catch { }
             var v = ReadGateRules.Current.OnRefusal(code, body, cc, attempts);
             if (v.PassToSessionReject) HandleSessionReject(req, sentToken);
-            if (v.Next == ReadGateRules.Next.ResessionRetry)
-                Plugin.Log.LogInfo($"[READ-GATE] retried after refusal ({v.Refusal})");
-            else if (v.Next == ReadGateRules.Next.DelayRetry && v.ReplicationRetry > 0)
-                Plugin.Log.LogInfo($"[READ-GATE] replication pending, retry {v.ReplicationRetry}");
-            else if (v.Next == ReadGateRules.Next.DelayRetry)
-                Plugin.Log.LogInfo($"[READ-GATE] gate unavailable, retry once after {v.Delay:0} s");
-            else if (v.Refusal.Length > 0)
-                Plugin.Log.LogWarning($"[READ-GATE] refused again ({v.Refusal}); reported as a failure");
+            bool warning;
+            string line = ReadGateRules.VerdictLine(v, retries, out warning);
+            if (line != null)
+            {
+                if (warning) Plugin.Log.LogWarning(line); else Plugin.Log.LogInfo(line);
+            }
             return v;
         }
 
@@ -25484,18 +26482,26 @@ namespace CompetitiveRounds
         /// this client SENDING the rest of a body — it cannot recall bytes the
         /// server has already read, which is why the consent caption promises
         /// the first and not the second.</param>
+        /// <param name="onTokenSent">Called once, before the send, with the
+        /// session token the request carries as stamped ("" when none was, or
+        /// the transport withheld it). Null for every caller but the player
+        /// report form's submit, which keys a 401 by it (ask 14 R1 H1).</param>
         private static IEnumerator PostRequestRaw(string url, byte[] bodyRaw,
                                                   Action<bool, string> callback,
                                                   string sensitiveProbe = null,
                                                   Func<bool> abortIf = null,
                                                   Action<bool> onTokenStamped = null,
                                                   int timeoutSeconds = 20,
-                                                  bool redactErrorText = false)
+                                                  bool redactErrorText = false,
+                                                  Action<string> onTokenSent = null)
         {
-            if (ConsentBlocksRequest(url)) { callback(false, "no-consent"); yield break; }
+            { string localRefusal = LocalRefusal(url); if (localRefusal != null) { callback(false, localRefusal); yield break; } }
             if (SensitiveTransportBlocked(url, sensitiveProbe, callback)) yield break;
+            string refusalNow;
+            var built = BuildRequest(url, "POST", out refusalNow);
+            if (built == null) { callback(false, refusalNow); yield break; }
             var attemptMark = MarkApiAttempt();
-            using (var request = new UnityWebRequest(url, "POST"))
+            using (var request = built)
             {
                 if (bodyRaw != null && bodyRaw.Length > 0)
                 {
@@ -25515,6 +26521,12 @@ namespace CompetitiveRounds
                     bool stamped = false;
                     try { stamped = !string.IsNullOrEmpty(request.GetRequestHeader("X-Session-Token")); } catch { }
                     try { onTokenStamped(stamped); } catch { }
+                }
+                if (onTokenSent != null)
+                {
+                    string carried = "";
+                    try { carried = request.GetRequestHeader("X-Session-Token") ?? ""; } catch { }
+                    try { onTokenSent(carried); } catch { }
                 }
 
                 if (abortIf == null)
@@ -25554,7 +26566,7 @@ namespace CompetitiveRounds
                 if (HandleVersionGate(request)) { callback(false, "outdated"); yield break; }
                 HandleSessionReject(request, _sentTok);
                 bool success = request.result == UnityWebRequest.Result.Success;
-                NoteResult(success, request.responseCode);
+                NoteResult(success, request);
                 callback(
                     success,
                     success
@@ -25637,10 +26649,13 @@ namespace CompetitiveRounds
 
         private static IEnumerator SendRequest(string method, string url, string json, Action<bool, string> callback)
         {
-            if (ConsentBlocksRequest(url)) { callback(false, "no-consent"); yield break; }
+            { string localRefusal = LocalRefusal(url); if (localRefusal != null) { callback(false, localRefusal); yield break; } }
             if (SensitiveTransportBlocked(url, json, callback)) yield break;
+            string refusalNow;
+            var built = BuildRequest(url, method, out refusalNow);
+            if (built == null) { callback(false, refusalNow); yield break; }
             NoteAttempt();
-            using (var request = new UnityWebRequest(url, method))
+            using (var request = built)
             {
                 if (!string.IsNullOrEmpty(json))
                 {
@@ -25658,7 +26673,7 @@ namespace CompetitiveRounds
                 if (HandleVersionGate(request)) { callback(false, "outdated"); yield break; }
                 HandleSessionReject(request, _sentTok);
                 bool success = request.result == UnityWebRequest.Result.Success;
-                NoteResult(success, request.responseCode);
+                NoteResult(success, request);
                 callback(success, success ? request.downloadHandler.text : FormatRequestError(request));
             }
         }
@@ -25737,12 +26752,15 @@ namespace CompetitiveRounds
                                                                 Action<bool> onTokenStamped = null)
         {
             bool allAnswered = true;
-            if (ConsentBlocksRequest(url)) { callback(false, "no-consent", true); yield break; }
+            { string localRefusal = LocalRefusal(url); if (localRefusal != null) { callback(false, localRefusal, true); yield break; } }
             if (SensitiveTransportBlocked(url, json, (ok, resp) => callback(ok, resp, true))) yield break;
             for (int attempt = 1; attempt <= maxRetries; attempt++)
             {
+                string refusalNow;
+                var built = BuildRequest(url, "POST", out refusalNow);
+                if (built == null) { callback(false, refusalNow, true); yield break; }
                 NoteAttempt();
-                using (var request = new UnityWebRequest(url, "POST"))
+                using (var request = built)
                 {
                     if (!string.IsNullOrEmpty(json))
                     {
@@ -25768,7 +26786,7 @@ namespace CompetitiveRounds
                     HandleSessionReject(request, _sentTok);
 
                     bool success = request.result == UnityWebRequest.Result.Success;
-                    NoteResult(success, request.responseCode);
+                    NoteResult(success, request);
                     if (success)
                     {
                         callback(true, request.downloadHandler.text, allAnswered);
@@ -25779,8 +26797,7 @@ namespace CompetitiveRounds
                     // reports 0 here exactly when no HTTP status was received.
                     if (request.responseCode <= 0) allAnswered = false;
 
-                    Plugin.Log.LogWarning($"[HTTP] POST attempt {attempt}/{maxRetries} failed: {request.error}"
-                        + $" (status={request.responseCode})");
+                    Plugin.Log.LogWarning($"[HTTP] a POST attempt failed (status={request.responseCode})");
 
                     if (stopOn != null && stopOn(request))
                     {

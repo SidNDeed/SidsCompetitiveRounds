@@ -120,6 +120,8 @@ from schemas import (
 # added to the shared block above re-fingerprints every route that reaches any
 # schema name (45 handlers to re-review for an import line). Kept apart, the
 # only route whose fingerprint moves is the one that reaches these: h2h_summary.
+# The observation rule's name walk, in its own statement for the same reason.
+from schemas import not_recorded_fields as _schema_not_recorded_fields
 from schemas import (
     H2HProfileBlock,
     H2HModesBlock,
@@ -5115,7 +5117,7 @@ async def _ovt_horizon_candidates(db, days: int, limit: int):
     Idleness is measured from SERVER-CLOCK columns only: `ovt_series.created_at`
     (NOW() at insert) and, per game, `GREATEST(ovt_matches.ended_at,
     ovt_matches.created_at)` — the report sink writes `ended_at` as NOW()
-    (PIN main.py:61030 ":started, NOW(),") and `created_at` defaults to NOW()
+    (PIN main.py:61150 ":started, NOW(),") and `created_at` defaults to NOW()
     by schema. `ovt_matches.started_at`
     is the one client-supplied stamp on that row and is deliberately NOT read
     here: a client-attested value may only move the server toward the
@@ -5181,7 +5183,7 @@ async def _ovt_settle_horizon_row(db, series_id, days: int) -> bool:
     report advances the tally and can complete the series. The bound the code
     actually holds is the ordering one — this settlement and that report
     serialise on the same series row lock: the report sink's lock waits
-    (PIN main.py:60829 "SELECT * FROM ovt_series WHERE id = :sid FOR NO KEY UPDATE"),
+    (PIN main.py:60948 "SELECT * FROM ovt_series WHERE id = :sid FOR NO KEY UPDATE"),
     this one declines. Whichever commits second observes the first, and a
     report arriving after the void is recorded and paid on the settled-without
     -play arm of `submit_ovt_match` rather than lost.
@@ -5251,7 +5253,7 @@ async def _ovt_settle_horizon_row(db, series_id, days: int) -> bool:
         return False
     # 'canceled', one L. Every other ovt path uses that spelling and the
     # continuation's prior-series lookup filters on it
-    # (PIN main.py:60127 "WHERE status IN ('completed', 'canceled', 'cancelled')"); the
+    # (PIN main.py:60153 "WHERE status IN ('completed', 'canceled', 'cancelled')"); the
     # janitor's original 'cancelled' made its own rows invisible to that lookup
     # and backend/sql/145_ovt_status_spelling.sql had to normalise them. A third
     # spelling would reopen that hole, so the VOID is carried by
@@ -6568,6 +6570,11 @@ app.include_router(tournaments_router)
 # module rebinds the one name.
 import match_hold as _match_hold
 app.include_router(_match_hold.router)
+# Ask 14 (the player report form): the five player-report routes. The module
+# reaches main's session readers, admin checks, identity locks and log
+# helpers by late imports inside its functions, as match_hold does.
+import player_reports as _player_reports
+app.include_router(_player_reports.plr_router)
 
 # Mail <-> Discord relay (v1.41.0 item 5). Importing here is safe because
 # mail_discord imports nothing from main; the reverse dependency is supplied
@@ -7162,6 +7169,14 @@ _RL_SENSITIVE_PREFIXES = (
     # same class of near-miss as the /bug-reports/ trailing slash above, in
     # the harmless direction here).
     "/api/v1/music/rate",
+    # Player reports (ask 14). The submit can carry megabytes of log and the
+    # games read runs one statement over four tables; the admin log download
+    # returns megabytes, as /bug-reports/ does. The first entry has NO
+    # trailing slash on purpose: it covers the submit route itself and the
+    # games route under it. The second keeps its slash so the admin list
+    # stays in the ordinary bucket.
+    "/api/v1/player-reports",
+    "/api/v1/admin/player-reports/",
 )
 _RL_MAX_BODY = 16 * 1024 * 1024   # 16 MB hard cap (log clamp is 12 MB)
 _RL_LAST_PRUNE = [0.0]
@@ -49589,6 +49604,14 @@ async def delete_player_data(steam_id: str, request: Request, sig: str = Query(.
     await db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:sid))"), {"sid": steam_id})
     await db.execute(text("DELETE FROM steam_sessions WHERE steam_id = :sid"), {"sid": steam_id}); await db.execute(text("DELETE FROM ban_sessions WHERE steam_id = :sid"), {"sid": steam_id})  # BAN-MAIL-1: the ban session goes with the account
     await db.execute(text("DELETE FROM player_blocks WHERE blocker_id = :pid OR blocked_id = :pid"), {"pid": pid})
+    # Player reports (ask 14, migration 407). Every report this account filed
+    # or is named in goes, and its attached log with it (ON DELETE CASCADE
+    # from the report row). A report this account closed as an admin keeps
+    # its verdict and loses its closer. Handled by name, both sides, in the
+    # form of player_blocks above: the players row is anonymised and never
+    # deleted, so no foreign key action fires for it (#437).
+    await db.execute(text("DELETE FROM player_reports WHERE reporter_id = :pid OR reported_id = :pid"), {"pid": pid})
+    await db.execute(text("UPDATE player_reports SET closed_by = NULL WHERE closed_by = :pid"), {"pid": pid})
     # In-game mail (Sept 6 item b, B-8; migration 297). The player row is
     # ANONYMISED, so mail_blocks' ON DELETE CASCADE never fires (#437) — every
     # mail table is handled by name. The inbox and addressee envelopes go
@@ -59109,8 +59132,9 @@ def _ovt_canonical_duo(report):
     the client sent) and before any comparison or write, so everything after
     it reads one order. Every seat-keyed field travels with its own player:
     the two PlayerMatchData records (steam id, name, cards, end stats), the
-    two fps averages and the two damage timelines. A copy, never an in-place
-    edit, so the caller's object keeps the order it arrived in.
+    two fps averages, the two damage timelines and the two telemetry blobs
+    (migration 403; Codex ASK9-R1 M1). A copy, never an in-place edit, so
+    the caller's object keeps the order it arrived in.
     """
     if report.duo_a.steam_id <= report.duo_b.steam_id:
         return report
@@ -59119,6 +59143,8 @@ def _ovt_canonical_duo(report):
         "duo_a_fps": report.duo_b_fps, "duo_b_fps": report.duo_a_fps,
         "duo_a_damage_timeline": report.duo_b_damage_timeline,
         "duo_b_damage_timeline": report.duo_a_damage_timeline,
+        "duo_a_telemetry": report.duo_b_telemetry,
+        "duo_b_telemetry": report.duo_a_telemetry,
     })
 
 
@@ -60337,17 +60363,38 @@ def _report_steams(mode, report):
     return {report.solo.steam_id, report.duo_a.steam_id, report.duo_b.steam_id}
 
 
+# The reporter's OBSERVATIONAL facts in a seat blob: the damage stream (V3 S5)
+# and, since migration 403, the damage total, kills, deaths, kill series and
+# death marks (ask 9). The seat's own telemetry (fps, ping, hit, block, the
+# counters) is a peer's heartbeat, not the reporter's view, and stays.
+_CLASS_R_BLOB_FIELDS = ("damage_dealt_timeline", "damage_dealt", "kills", "deaths",
+                        "kill_timeline", "death_times")
+
+
+def _class_r_blob(t):
+    """A seat blob with the reporter's observational facts NULL (Codex
+    ASK9-R1 M2); None stays None."""
+    if t is None:
+        return None
+    return t.model_copy(update={k: None for k in _CLASS_R_BLOB_FIELDS})
+
+
 def _class_r_report(mode, report):
-    """A class R report settles with its damage timelines NULL (V3 S5)."""
+    """A class R report settles with the reporter's observational fields NULL
+    (V3 S5; ask 9): the legacy damage CSVs, every seat blob's observational
+    facts (_CLASS_R_BLOB_FIELDS) and the game's point events, which are the
+    reporter's partial view of the score as well."""
+    upd = {"point_timeline": None, "point_times": None}
     if mode == "ovt":
-        return report.model_copy(update={"solo_damage_timeline": None,
-                                         "duo_a_damage_timeline": None,
-                                         "duo_b_damage_timeline": None})
-    upd = {}
-    for k in ("t1a_telemetry", "t1b_telemetry", "t2a_telemetry", "t2b_telemetry"):
+        upd.update({"solo_damage_timeline": None, "duo_a_damage_timeline": None,
+                    "duo_b_damage_timeline": None})
+        seats = ("solo_telemetry", "duo_a_telemetry", "duo_b_telemetry")
+    else:
+        seats = ("t1a_telemetry", "t1b_telemetry", "t2a_telemetry", "t2b_telemetry")
+    for k in seats:
         t = getattr(report, k)
         if t is not None:
-            upd[k] = t.model_copy(update={"damage_dealt_timeline": None})
+            upd[k] = _class_r_blob(t)
     return report.model_copy(update=upd)
 
 
@@ -60744,7 +60791,79 @@ async def _report_window_janitor() -> dict:
 
 
 
+async def _log_not_recorded(kind: str, report, request) -> None:
+    """ONE log line for a report request whose advisory observations had any
+    value taken as not recorded (schemas.NotRecordedWhenInvalid), naming the
+    report kind and the fields, never a value. The names come from comparing
+    the validated report with the request's decoded body (FastAPI parsed it
+    already; Request.json() returns that copy). A call with no request (the
+    FFA journal settlement) or no readable body logs nothing. Its one caller
+    is _report_obs_after_answer, below. Total: the body read, the name walk
+    and the print all stand inside one guard, so nothing here can fail a
+    request."""
+    try:
+        reader = getattr(request, "json", None)
+        if reader is None:
+            return
+        sent = await reader()
+        names = _schema_not_recorded_fields(report, sent)
+        if names:
+            print(f"[REPORT-OBS] {kind} report: taken as not recorded: {', '.join(names)}")
+    except Exception:  # noqa: BLE001 -- a log line, never a refusal
+        return
+
+
+import functools as _obs_functools  # noqa: E402
+import inspect as _obs_inspect  # noqa: E402
+
+
+def _report_obs_after_answer(kind: str):
+    """The decorator each report route that takes an observation blob carries,
+    directly under its @app.post. The REPORT-OBS line is written after the
+    route function has RETURNED its answer, and only then: a request that
+    ends in an exception, raised by the route or by anything it calls, writes
+    no line, and neither does a returned answer whose status_code is 400 or
+    above. So the line is written for a settled answer, a duplicate answer and
+    an accepted-window (202) answer, at most once per call. functools.wraps
+    keeps the signature FastAPI reads (inspect.signature follows __wrapped__);
+    report and request are taken by name or by position. What FastAPI
+    registers is this wrapper; _keep_route_body, above @app.post, leaves the
+    module name bound to the route function itself. The line is written by
+    the total helper inside its own guard, so it never changes the answer."""
+    def wrap(route):
+        signature = _obs_inspect.signature(route)
+
+        @_obs_functools.wraps(route)
+        async def answered(*args, **kwargs):
+            answer = await route(*args, **kwargs)
+            try:
+                status = getattr(answer, "status_code", None)
+                if not (isinstance(status, int) and status >= 400):
+                    given = signature.bind_partial(*args, **kwargs).arguments
+                    await _log_not_recorded(kind, given.get("report"), given.get("request"))
+            except Exception:  # noqa: BLE001 -- a log line, never a refusal
+                pass
+            return answer
+
+        answered.report_obs_kind = kind
+        return answered
+    return wrap
+
+
+def _keep_route_body(endpoint):
+    """Stands ABOVE @app.post on each route that carries
+    _report_obs_after_answer: FastAPI has registered the wrapper, and the
+    module name stays bound to the route function itself (its __wrapped__).
+    So every reader of the route's own compiled code (the /health markers
+    derived from co_names and co_consts) reads the body, and a direct caller
+    (the FFA journal settlement, which passes no request) calls the body and
+    writes no REPORT-OBS line, as before the wrapper."""
+    return getattr(endpoint, "__wrapped__", endpoint)
+
+
+@_keep_route_body
 @app.post("/api/v1/ovt/matches", response_model=OvtMatchResponse, tags=["1v2 Matches"])
+@_report_obs_after_answer("1v2")
 async def submit_ovt_match(report: OvtMatchReport, request: Request, db: AsyncSession = Depends(get_db)):
     """Record one 1v2 game. Advances the series (first to 2), applies gold+XP
     (NO rating at launch), stores the full replay surface. Concurrency-safe:
@@ -61025,10 +61144,12 @@ async def _settle_ovt_report(db: AsyncSession, report: OvtMatchReport, *,
                 is_ranked, started_at, ended_at,
                 solo_rating_at, duo_a_rating_at, duo_b_rating_at,
                 solo_damage_timeline, duo_a_damage_timeline, duo_b_damage_timeline,
-                solo_end_stats, duo_a_end_stats, duo_b_end_stats)
+                solo_end_stats, duo_a_end_stats, duo_b_end_stats,
+                point_timeline, point_times)
             VALUES (:id, :sid, :solo, :da, :db, :sr, :dr, :sp, :dp, :ws,
                     :sf, :daf, :dbf, :dur, :room, :gv, :reg, :hmac, :rep, false, :started, NOW(),
-                    :sra, :dar, :dbr, :sdt, :dadt, :dbdt, :ses, :daes, :dbes)
+                    :sra, :dar, :dbr, :sdt, :dadt, :dbdt, :ses, :daes, :dbes,
+                    :ptl, :pts)
         """), {"id": match_id, "sid": series_uuid, "solo": solo_id, "da": duo_a_id, "db": duo_b_id,
                # Aug 12 item 1 (migration 216) — per-seat end-of-game build,
                # read off each seat's PlayerMatchData so no seat mapping is
@@ -61049,6 +61170,9 @@ async def _settle_ovt_report(db: AsyncSession, report: OvtMatchReport, *,
                "sdt": (report.solo_damage_timeline or None),
                "dadt": (report.duo_a_damage_timeline or None),
                "dbdt": (report.duo_b_damage_timeline or None),
+               # Ask 9 (migration 403): the point events, solo on the left; advisory.
+               "ptl": (report.point_timeline or None),
+               "pts": (report.point_times or None),
                # Snapshot the ratings the multiplier was computed from — these
                # three columns were dead (NULL on all 11 legacy rows) and without
                # them no audit or back-pay can reproduce what was actually paid
@@ -61071,6 +61195,30 @@ async def _settle_ovt_report(db: AsyncSession, report: OvtMatchReport, *,
         return await _already_recorded()
     if _insert_savepoint is not None:
         await _insert_savepoint.commit()
+
+    # Ask 9 (migration 403): per-seat telemetry rows, the 2v2 shape. Seats whose
+    # blob never reached the reporter (old-client peers, old clients) arrive as
+    # None: no row, and the report falls back to the match row's damage CSV.
+    for pid_t, tele in ((solo_id, report.solo_telemetry), (duo_a_id, report.duo_a_telemetry),
+                        (duo_b_id, report.duo_b_telemetry)):
+        if tele is None or pid_t is None:
+            continue
+        await db.execute(text("""
+            INSERT INTO ovt_match_telemetry (match_id, player_id, fps_timeline, ping_timeline, ping_avg,
+                hit_timeline, block_timeline, damage_dealt_timeline, bullets_fired, bullets_hit,
+                blocks_activated, blocks_successful, keys_pressed, active_seconds,
+                damage_dealt, kills, deaths, kill_timeline, death_times)
+            VALUES (:m, :p, :ft, :pt, :pa, :ht, :bt, :dt, :bf, :bh, :ba, :bs, :kp, :asec,
+                    :dmg, :k, :d, :ktl, :dtl)
+            ON CONFLICT (match_id, player_id) DO NOTHING
+        """), {"m": match_id, "p": pid_t,
+               "ft": tele.fps_timeline or None, "pt": tele.ping_timeline or None, "pa": tele.ping_avg,
+               "ht": tele.hit_timeline or None, "bt": tele.block_timeline or None,
+               "dt": tele.damage_dealt_timeline or None,
+               "bf": tele.bullets_fired, "bh": tele.bullets_hit, "ba": tele.blocks_activated,
+               "bs": tele.blocks_successful, "kp": tele.keys_pressed, "asec": tele.active_seconds,
+               "dmg": tele.damage_dealt, "k": tele.kills, "d": tele.deaths,
+               "ktl": tele.kill_timeline or None, "dtl": tele.death_times or None})
 
     if outcome is not None:
         outcome.update(new_settlement=True,
@@ -61144,7 +61292,7 @@ async def _settle_ovt_report(db: AsyncSession, report: OvtMatchReport, *,
     # above is `FOR NO KEY UPDATE` with NO `SKIP LOCKED`: it WAITS. The 1v2
     # horizon janitor takes the same mode on the same row WITH `SKIP LOCKED`
     # — its locking read is
-    # PIN main.py:5220 "SELECT status FROM ovt_series WHERE id = CAST(:sid AS uuid)"
+    # PIN main.py:5222 "SELECT status FROM ovt_series WHERE id = CAST(:sid AS uuid)"
     # and the clause is the line under it. So the two can
     # never both decide this row: either the janitor meets this report's lock
     # and DECLINES the row for that tick, or it commits its void first and
@@ -73116,7 +73264,9 @@ def _ffa_missing_leave_figure(report) -> list[str]:
             and getattr(p, "game_points_at_leave", None) is None]
 
 
+@_keep_route_body
 @app.post("/api/v1/ffa/matches", response_model=FfaMatchResponse, tags=["FFA Matches"])
+@_report_obs_after_answer("FFA")
 async def submit_ffa_match(report: FfaMatchReport, request: Request, db: AsyncSession = Depends(get_db)):
     """Record one FFA game and apply pairwise Glicko + XP/gold inline (an FFA
     match is a complete rated unit). Placements are computed SERVER-side from
@@ -74098,10 +74248,11 @@ async def submit_ffa_match(report: FfaMatchReport, request: Request, db: AsyncSe
                 blocks_activated, blocks_successful, keys_pressed, active_seconds,
                 fps_timeline, ping_timeline, hit_timeline, block_timeline,
                 damage_dealt, damage_dealt_timeline, kill_timeline, absent, exclusion_reasons, end_stats,
-                game_points_at_leave, left_early_involuntary)
+                game_points_at_leave, left_early_involuntary, deaths, death_times)
             VALUES (:m, :p, :slot, :rw, :pt, :k, :pl, :le, :rb, :ra, :rc, :xp, :g, :fps, :ping,
                     :bf, :bh, :ba, :bs, :kp, :asec, :ft, :pt2, :ht, :bt,
-                    :dmg, :dmgtl, :killtl, :absent, CAST(:er AS text[]), :estats, :gpal, :lei)
+                    :dmg, :dmgtl, :killtl, :absent, CAST(:er AS text[]), :estats, :gpal, :lei,
+                    :deaths, :dtl)
         """), {"m": match_id, "p": pid, "slot": p.slot, "rw": p.rounds_won, "pt": p.points_total,
                "k": int(getattr(p, "kills", 0) or 0),
                # Aug 12 item 1 (migration 216) — this player's end-of-game
@@ -74151,6 +74302,12 @@ async def submit_ffa_match(report: FfaMatchReport, request: Request, db: AsyncSe
                          else (getattr(p, "damage_dealt_timeline", None) or None)),
                "killtl": (None if _rdm_settle in ("r", "l")
                           else (getattr(p, "kill_timeline", None) or None)),
+               # Ask 9 (migration 403): deaths observed by the reporter, from the
+               # entry's telemetry blob (the signed kills stay on the entry); the
+               # same partial-observation NULLing as the timelines above.
+               "deaths": (None if (_rdm_settle in ("r", "l") or tel is None) else tel.deaths),
+               "dtl": (None if (_rdm_settle in ("r", "l") or tel is None)
+                       else (tel.death_times or None)),
                "pl": placements[p.steam_id], "le": bool(p.left_early),
                "rb": old_r, "ra": (old_r + chg) if (old_r is not None and chg is not None) else None,
                "rc": chg, "xp": xp_g, "g": gold_g,
@@ -76846,7 +77003,9 @@ async def player_ovt_history(steam_id: str, limit: int = Query(10, ge=1, le=30),
     return {"games": games}
 
 
+@_keep_route_body
 @app.post("/api/v1/team/matches", response_model=TeamMatchResponse, tags=["Team Matches"])
+@_report_obs_after_answer("2v2")
 async def submit_team_match(report: TeamMatchReport, request: Request, db: AsyncSession = Depends(get_db)):
     """Submitted by the lowest-Steam-ID participant after a 2v2 game ends.
     HMAC verifies the canonical 11-field message. On series completion, applies
@@ -77195,6 +77354,10 @@ async def _settle_team_report(db: AsyncSession, report: TeamMatchReport, *,
         t1b_end_stats=_clean_end_stats(report.t1b.end_stats),
         t2a_end_stats=_clean_end_stats(report.t2a.end_stats),
         t2b_end_stats=_clean_end_stats(report.t2b.end_stats),
+        # Ask 9 (migration 403): the point events; advisory, outside the HMAC.
+        # Empty collapses to NULL: "not recorded", never an empty game (#257).
+        point_timeline=(report.point_timeline or None),
+        point_times=(report.point_times or None),
     )
     db.add(new_match)
     await db.flush()
@@ -77247,6 +77410,12 @@ async def _settle_team_report(db: AsyncSession, report: TeamMatchReport, *,
             blocks_successful=tele.blocks_successful,
             keys_pressed=tele.keys_pressed,
             active_seconds=tele.active_seconds,
+            # Ask 9 (migration 403): combat facts per slot, same NULL rule.
+            damage_dealt=tele.damage_dealt,
+            kills=tele.kills,
+            deaths=tele.deaths,
+            kill_timeline=(tele.kill_timeline or None),
+            death_times=(tele.death_times or None),
         ))
 
     # Per-match XP awards. Higher base than 1v1 so wins land in user's
@@ -78467,17 +78636,22 @@ async def team_all_series_paged(
                 tele_by_match.setdefault(str(t["match_id"]), {})[sid_for] = {
                     "fps_timeline": t["fps_timeline"],
                     "ping_timeline": t["ping_timeline"],
-                    "ping_avg": t["ping_avg"] or 0,
+                    # Client fold fix 1 (R2-M1): a counter not recorded (NULL,
+                    # schemas.NotRecordedWhenInvalid) is served as null, never
+                    # as a measured 0. Both clients' ExtractJsonInt read a JSON
+                    # null as 0 (the released one shows that 0 until the next
+                    # client); the fold client reads these five as nullable.
+                    "ping_avg": t["ping_avg"],
                     "hit_timeline": t["hit_timeline"],
                     "block_timeline": t["block_timeline"],
                     # Aug-7b item 3 — NULL passes straight through (no `or ""`):
                     # a row with no timeline must register no hover graph at all
                     # rather than an empty one.
                     "damage_dealt_timeline": t["damage_dealt_timeline"],
-                    "bullets_fired": t["bullets_fired"] or 0,
-                    "bullets_hit": t["bullets_hit"] or 0,
-                    "blocks_activated": t["blocks_activated"] or 0,
-                    "blocks_successful": t["blocks_successful"] or 0,
+                    "bullets_fired": t["bullets_fired"],
+                    "bullets_hit": t["bullets_hit"],
+                    "blocks_activated": t["blocks_activated"],
+                    "blocks_successful": t["blocks_successful"],
                 }
         for m in m_rows:
             # Review [5]: key FPS by the MATCH row's own slot ids (mid-series
@@ -84814,11 +84988,13 @@ _REPORT_NOT_FOUND = "not_found"
 # code points, not bytes, so 40 four-byte code points per card name put the
 # 1v1 worst case far past 512 KB - cap arithmetic can only estimate; the fit
 # step is what makes the number true.) A typical BO3 is ~40 KB; the sizing:
-#   sample pairs  <= _REPORT_SAMPLE_PAIRS_BUDGET (12,288 x <= 17 B = ~209 KB).
+#   sample pairs  <= _REPORT_SAMPLE_PAIRS_BUDGET (13,824 x <= 17 B = ~235 KB).
 #       Per stream per game the cap is
-#       clamp(budget // (games x players x 8), _REPORT_SAMPLES_MIN, _REPORT_SAMPLES_MAX):
+#       clamp(budget // (games x players x 9), _REPORT_SAMPLES_MIN, _REPORT_SAMPLES_MAX):
 #       1 game 1v1 -> 128 samples; 24 games 1v1 -> 32; 24 games 2v2 -> 16
-#       (16 x 24 x 4 x 7 streams = 10,752 pairs); FFA is one game of <= 10
+#       (16 x 24 x 4 x 9 streams = 13,824 pairs, the budget: since migration
+#       403 a 2v2/1v2 seat carries kills and score beside the seven, ask 9 /
+#       Codex ASK9-R1); FFA is one game of <= 10
 #       players x 9 streams x 128 = 11,520 pairs. A stream longer than its
 #       cap is DECIMATED (evenly spaced indices, first and last kept — #318),
 #       never head- or tail-truncated.
@@ -84840,7 +85016,7 @@ _REPORT_NOT_FOUND = "not_found"
 # Change a constant here and the
 # test's literal bound is what tells you the truth.
 _REPORT_MAX_BYTES = 512 * 1024
-_REPORT_SAMPLE_PAIRS_BUDGET = 12288
+_REPORT_SAMPLE_PAIRS_BUDGET = 13824
 _REPORT_SAMPLES_MAX = 128
 _REPORT_SAMPLES_MIN = 16
 _REPORT_CARD_BUDGET = 1024
@@ -84850,9 +85026,10 @@ _REPORT_CARD_NAME_MAX = 40
 _REPORT_DEATHS_MAX = 48
 _REPORT_NAME_MAX = 32
 # The divisor in the sample cap: the largest stream count a 2-to-4 player
-# mode carries (1v1: 8 incl. score). FFA carries 9 but is always ONE game,
-# which the budget arithmetic above absorbs (11,520 < 12,288).
-_REPORT_STREAMS_PER_PLAYER = 8
+# mode carries (2v2/1v2 since migration 403: 9 incl. score and kills; 1v1: 8).
+# FFA carries 9 but is always ONE game, which the budget arithmetic above
+# absorbs (11,520 < 13,824).
+_REPORT_STREAMS_PER_PLAYER = 9
 
 # (stream name, slot column, pair index) — the pair index selects one side of
 # a "left:right" cumulative pair series; None means a plain integer series.
@@ -84861,7 +85038,7 @@ _REPORT_SLOT_STREAMS = (
     ("shots", "hit", 0), ("hits", "hit", 1),
     ("blocks", "block", 0), ("blocks_ok", "block", 1),
     ("fps", "fps", None), ("ping", "ping", None),
-    ("kills", "killtl", None),          # FFA only (ffa_match_players.kill_timeline)
+    ("kills", "killtl", None),          # ffa_match_players.kill_timeline; 2v2/1v2 telemetry (ask 9)
 )
 
 # The caller's player row, resolved BEFORE any games statement so every loader
@@ -84889,8 +85066,10 @@ _REPORT_1V1_SQL = """
            m.p1_end_stats, m.p2_end_stats,
            m.p1_bullets_fired, m.p1_bullets_hit, m.p1_blocks_activated, m.p1_blocks_successful,
            m.p1_keys_pressed, m.p1_active_seconds, m.p1_damage_dealt, m.p1_deaths,
+           m.p1_deaths_boundary, m.p1_deaths_own_bullet,
            m.p2_bullets_fired, m.p2_bullets_hit, m.p2_blocks_activated, m.p2_blocks_successful,
            m.p2_keys_pressed, m.p2_active_seconds, m.p2_damage_dealt, m.p2_deaths,
+           m.p2_deaths_boundary, m.p2_deaths_own_bullet,
            m.p1_xp_gained, m.p2_xp_gained,
            rs.rules AS rules,
            BOOL_AND(m.is_ranked) OVER () AS all_ranked,
@@ -84952,6 +85131,7 @@ _REPORT_TEAM_SQL = """
            tm.t1a_id, tm.t1b_id, tm.t2a_id, tm.t2b_id,
            tm.t1_rounds_won, tm.t2_rounds_won, tm.t1_points_total, tm.t2_points_total,
            tm.t1a_end_stats, tm.t1b_end_stats, tm.t2a_end_stats, tm.t2b_end_stats,
+           tm.point_timeline, tm.point_times,
            ts.rules AS rules,
            COUNT(*) OVER () AS total_rows
       FROM team_matches tm
@@ -84969,7 +85149,8 @@ _REPORT_TEAM_TELE_SQL = """
     SELECT tt.match_id, tt.player_id, tt.fps_timeline, tt.ping_timeline,
            tt.hit_timeline, tt.block_timeline, tt.damage_dealt_timeline,
            tt.bullets_fired, tt.bullets_hit, tt.blocks_activated, tt.blocks_successful,
-           tt.keys_pressed, tt.active_seconds
+           tt.keys_pressed, tt.active_seconds,
+           tt.damage_dealt, tt.kills, tt.deaths, tt.kill_timeline, tt.death_times
       FROM team_match_telemetry tt
      WHERE tt.match_id = ANY(CAST(:mids AS uuid[]))
 """
@@ -84989,6 +85170,7 @@ _REPORT_OVT_SQL = """
            om.solo_rounds_won, om.duo_rounds_won, om.solo_points_total, om.duo_points_total,
            om.solo_damage_timeline, om.duo_a_damage_timeline, om.duo_b_damage_timeline,
            om.solo_end_stats, om.duo_a_end_stats, om.duo_b_end_stats,
+           om.point_timeline, om.point_times,
            os.rules AS rules, os.solo_extra_pick AS solo_extra_pick,
            COUNT(*) OVER () AS total_rows
       FROM ovt_matches om
@@ -85002,6 +85184,17 @@ _REPORT_OVT_WHERE = {
     "series": "om.series_id = CAST(:key AS uuid)",
     "match": "om.id = CAST(:key AS uuid)",
 }
+# Ask 9 (migration 403): the 1v2 seats' telemetry rows, the 2v2 statement's
+# shape plus the five combat columns; one statement for every game.
+_REPORT_OVT_TELE_SQL = """
+    SELECT ot.match_id, ot.player_id, ot.fps_timeline, ot.ping_timeline,
+           ot.hit_timeline, ot.block_timeline, ot.damage_dealt_timeline,
+           ot.bullets_fired, ot.bullets_hit, ot.blocks_activated, ot.blocks_successful,
+           ot.keys_pressed, ot.active_seconds,
+           ot.damage_dealt, ot.kills, ot.deaths, ot.kill_timeline, ot.death_times
+      FROM ovt_match_telemetry ot
+     WHERE ot.match_id = ANY(CAST(:mids AS uuid[]))
+"""
 # The FFA match row counts for the caller only when the caller PLAYED it: an
 # `absent` roster row is a frozen-roster ghost (left in an earlier game of the
 # sitting, #227) — the same predicate the profile card uses.
@@ -85024,7 +85217,7 @@ _REPORT_FFA_PLAYERS_SQL = """
            fp.damage_dealt_timeline, fp.kill_timeline, fp.damage_dealt,
            fp.end_stats, fp.color_hex,
            fp.bullets_fired, fp.bullets_hit, fp.blocks_activated, fp.blocks_successful,
-           fp.keys_pressed, fp.active_seconds, fp.kills
+           fp.keys_pressed, fp.active_seconds, fp.kills, fp.deaths, fp.death_times
       FROM ffa_match_players fp
      WHERE fp.match_id = ANY(CAST(:mids AS uuid[])) AND NOT fp.absent
      ORDER BY fp.match_id, fp.placement ASC, fp.slot ASC
@@ -85337,6 +85530,8 @@ def _report_points(point_times, point_timeline, sid_a, sid_b, cap=_REPORT_SAMPLE
             a, b = int(a_s), int(b_s)
         except (TypeError, ValueError):
             continue
+        if not math.isfinite(t):
+            continue   # "nan"/"inf" parse as floats JSON cannot carry (Codex ASK9-R1 M3)
         score_a.append([t, a])
         score_b.append([t, b])
         if a > prev_a and len(deaths) < _REPORT_DEATHS_MAX:
@@ -85399,10 +85594,15 @@ def _report_ffa_scores(timeline, slots, duration_s, cap=_REPORT_SAMPLES_MAX):
 
 
 def _report_slot(pid, rounds, points, fps=None, ping=None, hit=None, block=None,
-                 dmg=None, end_stats=None, totals=None, killtl=None, xp=None):
+                 dmg=None, end_stats=None, totals=None, killtl=None, xp=None, death_times=None):
+    """ONE slot shape for every mode (ask 9): a loader that lacks a fact leaves
+    its key None, so the per-player keys of the envelope are the same in 1v1,
+    2v2, 1v2 and FFA and the client needs no per-mode shape. `death_times` is
+    the stored CSV of this player's death seconds (migration 403); the game
+    JSON turns it into the `deaths` events."""
     return {"pid": str(pid) if pid is not None else None, "rounds": rounds, "points": points,
             "fps": fps, "ping": ping, "hit": hit, "block": block, "dmg": dmg, "killtl": killtl,
-            "end_stats": end_stats, "totals": totals or {}, "xp": xp}
+            "end_stats": end_stats, "totals": totals or {}, "xp": xp, "death_times": death_times}
 
 
 def _report_totals(shots=None, hits=None, blocks=None, blocks_ok=None, keys=None,
@@ -85427,6 +85627,57 @@ def _report_totals(shots=None, hits=None, blocks=None, blocks_ok=None, keys=None
         except (TypeError, ValueError):
             pass
     return out
+
+
+def _report_sides(slots, sid_of):
+    """The two sides of a game as steam-id lists: the `team` the mode's loader
+    put on each slot (2v2: 1 and 2; 1v2: solo 1, duo 2), else the two slots of
+    a 1v1. FFA has no sides (its scores come from the half-point event list)."""
+    if slots and all(s.get("team") in (1, 2) for s in slots):
+        a = [sid_of[s["pid"]] for s in slots if s["team"] == 1 and sid_of.get(s["pid"]) is not None]
+        b = [sid_of[s["pid"]] for s in slots if s["team"] == 2 and sid_of.get(s["pid"]) is not None]
+        return a, b
+    if len(slots) == 2:
+        a, b = sid_of.get(slots[0]["pid"]), sid_of.get(slots[1]["pid"])
+        return ([a] if a else []), ([b] if b else [])
+    return [], []
+
+
+def _report_death_events(slots, sid_of, cap=_REPORT_DEATHS_MAX):
+    """Recorded deaths (migration 403 `death_times`: seconds since match start,
+    per slot) -> the game's `deaths` events in time order, the first `cap`.
+    Empty when no slot carries the column (older games), so the caller keeps
+    the 1v1 inference from the point events."""
+    out = []
+    for s in slots:
+        sid = sid_of.get(s.get("pid"))
+        raw = s.get("death_times")
+        if sid is None or not raw or not isinstance(raw, str):
+            continue
+        for tok in raw.split(","):
+            try:
+                t = round(float(tok), 1)
+            except (TypeError, ValueError):
+                continue
+            if not math.isfinite(t):
+                continue   # "nan"/"inf" parse as floats JSON cannot carry (Codex ASK9-R1 M3)
+            out.append({"t": t, "id": sid})
+    out.sort(key=lambda e: e["t"])
+    return out[:cap]
+
+
+def _report_1v1_kills(opp_deaths, opp_boundary, opp_own_bullet):
+    """1v1 kills derived from the OTHER fighter's deaths (migration 191): a
+    death that was neither the boundary nor the fighter's own bullet was this
+    player's kill, the only other damage source in a 1v1. None when the
+    opponent's deaths were not recorded; the boundary and own-bullet counters
+    are NULL on games before 191 and then count as zero."""
+    if opp_deaths is None:
+        return None
+    try:
+        return max(0, int(opp_deaths) - int(opp_boundary or 0) - int(opp_own_bullet or 0))
+    except (TypeError, ValueError):
+        return None
 
 
 def _report_game_json(game, sid_of, cards_by_match, sample_cap=_REPORT_SAMPLES_MAX,
@@ -85469,15 +85720,26 @@ def _report_game_json(game, sid_of, cards_by_match, sample_cap=_REPORT_SAMPLES_M
         if sid is not None:
             gold[sid] = int(amt)
     deaths = []
-    if game.get("point_times") and len(slots) == 2:
-        sid_a, sid_b = sid_of.get(slots[0]["pid"]), sid_of.get(slots[1]["pid"])
-        if sid_a and sid_b:
-            sa, sb, deaths = _report_points(game.get("point_times"), game.get("point_timeline"),
-                                            sid_a, sid_b, sample_cap)
-            if sa:
-                timelines.setdefault(sid_a, {})["score"] = sa
-                timelines.setdefault(sid_b, {})["score"] = sb
-                available.add("score")
+    # Ask 9: the score streams are per SIDE (1v1's two fighters, 2v2's two
+    # teams, 1v2's solo and duo), every player of a side carrying its stream,
+    # so the client's race reads the same in every two-sided mode.
+    side_a, side_b = _report_sides(slots, sid_of)
+    if game.get("point_times") and side_a and side_b:
+        sa, sb, inferred = _report_points(game.get("point_times"), game.get("point_timeline"),
+                                          side_a[0], side_b[0], sample_cap)
+        if sa:
+            for sid in side_a:
+                timelines.setdefault(sid, {})["score"] = sa
+            for sid in side_b:
+                timelines.setdefault(sid, {})["score"] = sb
+            available.add("score")
+        # Only a 1v1 point implies a death (the other fighter's); a team's point
+        # ends on its LAST death, so the team modes report death_times instead.
+        if len(side_a) == 1 and len(side_b) == 1:
+            deaths = inferred
+    recorded = _report_death_events(slots, sid_of)
+    if recorded:
+        deaths = recorded
     if game.get("ffa_timeline"):
         # FFA: the match row's half-point event list, one score stream per
         # PLAYING slot (absent rows never reach `slots`).
@@ -85620,7 +85882,9 @@ async def _report_load_1v1(db, selector, key, cpid):
                              _report_totals(r["p1_bullets_fired"], r["p1_bullets_hit"],
                                             r["p1_blocks_activated"], r["p1_blocks_successful"],
                                             r["p1_keys_pressed"], r["p1_active_seconds"],
-                                            r["p1_damage_dealt"], r["p1_deaths"]),
+                                            r["p1_damage_dealt"], r["p1_deaths"],
+                                            kills=_report_1v1_kills(r["p2_deaths"], r.get("p2_deaths_boundary"),
+                                                                    r.get("p2_deaths_own_bullet"))),
                              xp=r.get("p1_xp_gained")),
                 _report_slot(r["player2_id"], r["p2_rounds_won"], r["p2_points_total"],
                              r["p2_fps_timeline"], r["p2_ping_timeline"], r["p2_hit_timeline"],
@@ -85628,7 +85892,9 @@ async def _report_load_1v1(db, selector, key, cpid):
                              _report_totals(r["p2_bullets_fired"], r["p2_bullets_hit"],
                                             r["p2_blocks_activated"], r["p2_blocks_successful"],
                                             r["p2_keys_pressed"], r["p2_active_seconds"],
-                                            r["p2_damage_dealt"], r["p2_deaths"]),
+                                            r["p2_damage_dealt"], r["p2_deaths"],
+                                            kills=_report_1v1_kills(r["p1_deaths"], r.get("p1_deaths_boundary"),
+                                                                    r.get("p1_deaths_own_bullet"))),
                              xp=r.get("p2_xp_gained")),
             ],
         })
@@ -85660,11 +85926,17 @@ async def _report_load_team(db, selector, key, cpid):
                              t.get("damage_dealt_timeline"), r[f"{slot}_end_stats"],
                              _report_totals(t.get("bullets_fired"), t.get("bullets_hit"),
                                             t.get("blocks_activated"), t.get("blocks_successful"),
-                                            t.get("keys_pressed"), t.get("active_seconds")))
+                                            t.get("keys_pressed"), t.get("active_seconds"),
+                                            damage=t.get("damage_dealt"), deaths=t.get("deaths"),
+                                            kills=t.get("kills")),
+                             killtl=t.get("kill_timeline"), death_times=t.get("death_times"))
             s["team"] = team
             slots.append(s)
         games.append({"id": r["id"], "started_at": r["started_at"], "duration_s": r["duration_s"],
                       "series_id": r["series_id"], "rules": _rules_history(r["rules"]),
+                      # Ask 9 (migration 403): the point events, team 1 on the left;
+                      # None on games reported before the columns existed
+                      "point_times": r.get("point_times"), "point_timeline": r.get("point_timeline"),
                       "slots": slots})
     return games, total
 
@@ -85674,6 +85946,12 @@ async def _report_load_ovt(db, selector, key, cpid):
                               {"key": key, "cpid": cpid, "lim": _REPORT_MAX_GAMES + 1})
     rows, total = _report_take(rows)
     games = []
+    if rows:
+        # Ask 9 (migration 403): per-seat telemetry rows like the 2v2 loader's;
+        # a seat without a row (an older game) keeps the match row's damage CSV.
+        tele = await _report_rows(db, _REPORT_OVT_TELE_SQL,
+                                  {"mids": [str(r["id"]) for r in rows]})
+        tele_by = {(str(t["match_id"]), str(t["player_id"])): t for t in tele}
     for r in rows:
         slots = []
         for slot, team, rounds, points in (
@@ -85683,13 +85961,24 @@ async def _report_load_ovt(db, selector, key, cpid):
             pid = r[f"{slot}_id"]
             if pid is None:
                 continue
-            s = _report_slot(pid, rounds, points, dmg=r[f"{slot}_damage_timeline"],
-                             end_stats=r[f"{slot}_end_stats"])
+            t = tele_by.get((str(r["id"]), str(pid))) or {}
+            s = _report_slot(pid, rounds, points, t.get("fps_timeline"), t.get("ping_timeline"),
+                             t.get("hit_timeline"), t.get("block_timeline"),
+                             t.get("damage_dealt_timeline") or r[f"{slot}_damage_timeline"],
+                             r[f"{slot}_end_stats"],
+                             _report_totals(t.get("bullets_fired"), t.get("bullets_hit"),
+                                            t.get("blocks_activated"), t.get("blocks_successful"),
+                                            t.get("keys_pressed"), t.get("active_seconds"),
+                                            damage=t.get("damage_dealt"), deaths=t.get("deaths"),
+                                            kills=t.get("kills")),
+                             killtl=t.get("kill_timeline"), death_times=t.get("death_times"))
             s["team"] = team
             slots.append(s)
         games.append({"id": r["id"], "started_at": r["started_at"], "duration_s": r["duration_s"],
                       "series_id": r["series_id"],
                       "rules": _rules_history(r["rules"], r["solo_extra_pick"]),
+                      # Ask 9 (migration 403): the point events, solo on the left
+                      "point_times": r.get("point_times"), "point_timeline": r.get("point_timeline"),
                       "slots": slots})
     return games, total
 
@@ -85752,8 +86041,10 @@ def _report_ffa_slot(fp):
                      _report_totals(fp["bullets_fired"], fp["bullets_hit"],
                                     fp["blocks_activated"], fp["blocks_successful"],
                                     fp["keys_pressed"], fp["active_seconds"],
-                                    damage=fp["damage_dealt"], kills=fp["kills"]),
-                     killtl=fp["kill_timeline"], xp=fp.get("xp_gained"))
+                                    damage=fp["damage_dealt"], kills=fp["kills"],
+                                    deaths=fp.get("deaths")),
+                     killtl=fp["kill_timeline"], xp=fp.get("xp_gained"),
+                     death_times=fp.get("death_times"))
     s["slot"] = fp["slot"]
     s["placement"] = fp["placement"]
     s["rating_before"] = fp["rating_before"]
@@ -86363,6 +86654,7 @@ _SESSION_REPORT_NAMED = {
     "_REPORT_OS_SQL": _REPORT_OS_SQL,
     "_REPORT_OVT_SQL": _REPORT_OVT_SQL,
     "_REPORT_OVT_WHERE": _REPORT_OVT_WHERE,
+    "_REPORT_OVT_TELE_SQL": _REPORT_OVT_TELE_SQL,
     "_REPORT_FFA_SQL": _REPORT_FFA_SQL,
     "_REPORT_FFA_PLAYERS_SQL": _REPORT_FFA_PLAYERS_SQL,
     "_REPORT_KIND_SQL": _REPORT_KIND_SQL,
@@ -92277,9 +92569,9 @@ _QSCRUB_TEAM_SEATS = ("t1a", "t1b", "t2a", "t2b")
 _QSCRUB_REF_FIELDS = {"ffa": ("winner_steam_id", "reported_by_steam_id"), "team": ("reported_by_steam_id",)}
 _QSCRUB_SEAT = frozenset(_QSCRUB_TEAM_SEATS)
 _QSCRUB_TELEMETRY_TEXT = frozenset({"fps_timeline", "ping_timeline", "hit_timeline", "block_timeline",
-                                    "damage_dealt_timeline"})
+                                    "damage_dealt_timeline", "kill_timeline", "death_times"})
 _QSCRUB_TELEMETRY_NUM = frozenset({"ping_avg", "bullets_fired", "bullets_hit", "blocks_activated",
-                                   "blocks_successful", "keys_pressed", "active_seconds"})
+                                   "blocks_successful", "keys_pressed", "active_seconds", "damage_dealt", "kills", "deaths"})
 _QSCRUB_TEAM_FPS = frozenset({"t1a_fps", "t1b_fps", "t2a_fps", "t2b_fps"})
 _QSCRUB_TEAM_TELEMETRY = frozenset({"t1a_telemetry", "t1b_telemetry", "t2a_telemetry", "t2b_telemetry"})
 
@@ -92315,7 +92607,7 @@ _QSCRUB_LEAF_CLASS = {
         ((_QSCRUB_SEAT, "display_name"), "b"),
         ((_QSCRUB_TEAM_TELEMETRY, _QSCRUB_TELEMETRY_TEXT), "c"),
         ((_QSCRUB_TEAM_TELEMETRY, _QSCRUB_TELEMETRY_NUM), "d"),
-        (("game_version",), "c"), (("game_id",), "c"),
+        (("game_version",), "c"), (("game_id",), "c"), ((frozenset({"point_timeline", "point_times"}),), "c"),
         (("photon_room_id",), "room"),
         ((_QSCRUB_SEAT, "end_stats"), "end_stats"),
         (("series_id",), "uuid"), (("region",), "region"), (("match_duration",), "d"), (("started_at",), "d"),

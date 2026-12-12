@@ -171,7 +171,7 @@ namespace CompetitiveRounds
         internal static ConfigEntry<bool> BroadcastEnabled;
         internal static ConfigEntry<string> BroadcastStatusPath;   // §3b lease file
         internal static ConfigEntry<bool> BroadcastHideChatPane;   // broadcast seat only
-        internal static ConfigEntry<bool> BroadcastCustomMusic;    // broadcast seat only — custom album autoplay + credit (music v3 §7)
+        internal static ConfigEntry<bool> BroadcastCustomMusic;    // broadcast seat only — plays album files already on its disk; no download path
         internal static ConfigEntry<string> BroadcastTestMapSkin;  // broadcast seat only — map-skin test lever
         internal static ConfigEntry<bool> BroadcastTestMapSkinSandbox;    // broadcast seat only — auto LOCAL→SANDBOX for the lever
         internal static ConfigEntry<int> BroadcastTestMapSkinTourSeconds; // broadcast seat only — advance a comma list every N s
@@ -907,7 +907,7 @@ namespace CompetitiveRounds
             );
             ScreenShakeStrength = Config.Bind(
                 "UI", "ScreenShakeStrength",
-                "Full",
+                "Off",
                 "Camera screen shake on hits/deaths/shots. Full = vanilla. Reduced = softer. Off = none. "
                 + "Local only — opponents still see theirs. Valid values: Full, Reduced, Off."
             );
@@ -943,15 +943,17 @@ namespace CompetitiveRounds
             );
             ChromaticAberrationEnabled = Config.Bind(
                 "UI", "ChromaticAberrationEnabled",
-                true,
+                false,
                 "The RGB color-fringing distortion that pulses on shots/hits/deaths. Turn OFF for crisp edges and a tiny FPS gain (local only)."
             );
-            // Default MUST be "Full": a Config.Bind default is written to disk on
-            // first launch and never revisited (learning #190), so this is the one
-            // shot at what every existing install gets. Full = today's rendering.
+            // Config.Bind uses this default only when the cfg holds no
+            // BloomStrength entry - a fresh install, a cfg from before the key
+            // existed, or the key removed by hand - and writes it then
+            // (learning #190); a value already stored is kept as it is.
+            // Reduced since ask item 10 (7 Nov 2026); Full is the vanilla rendering.
             BloomStrength = Config.Bind(
                 "UI", "BloomStrength",
-                "Full",
+                "Reduced",
                 "Strength of the post-processing GLOW (bloom) — the soft halo around bright cosmetics, map art and effects. "
                 + "Full = vanilla. Reduced = smaller, dimmer halo. Off = no halo at all. Local only, and it never hides "
                 + "anything: the cosmetic/map itself still renders exactly the same, only the halo around it changes. "
@@ -1149,7 +1151,7 @@ namespace CompetitiveRounds
             );
             MusicProbeEnabled = Config.Bind(
                 "Music", "StreamProbe", false,
-                "Diagnostic, off by default. Measures STREAMED music playback on this machine and writes [MUSIC-PROBE] lines to the BepInEx log; it plays on its own private audio source and never touches your music settings. Only useful if you have been asked for a measurement. Refused inside an online room. Set this to true and RESTART — the file is only read at startup while the probe is off. Once it is on, both keys are re-read from disk every 2 seconds, so turning this back to false ends a run in progress."
+                "Diagnostic, off by default. Measures STREAMED music playback on this machine and writes [MUSIC-PROBE] lines to the BepInEx log; it plays on its own private audio source and never touches your music settings. Only useful if you have been asked for a measurement. Refused inside an online room, and on any seat but the broadcast seat with BroadcastCustomMusic on (the only seat that reads album files). Set this to true and RESTART — the file is only read at startup while the probe is off. Once it is on, both keys are re-read from disk every 2 seconds, so turning this back to false ends a run in progress."
             );
             MusicProbeRun = Config.Bind(
                 "Music", "StreamProbeRun", "",
@@ -1157,7 +1159,7 @@ namespace CompetitiveRounds
             );
             MusicTestScript = Config.Bind(
                 "Music", "TestScript", "",
-                "A ';'-separated music-engine exercise (Sept 7 design v2 section 2.5), run once per distinct value (including the value present at startup) and logged as [MUSIC-SELFTEST] lines. Named steps s1..s6, s4neg, s6neg and openall, plus album:<sku>, play:<sku>/<idx>, preview:<sku>/<idx>, fail:<sku>/<idx>, seek:len-<n>, loop:on|off, shuffle:on|off, select:<sku>:<i,j,..>|all, stall, unstall, wait:<sec>, stop, reset. Broadcast seat only, except a script of nothing but openall (the design v3 D12 gate), which runs on any seat; clear it when done."
+                "A ';'-separated music-engine exercise (Sept 7 design v2 section 2.5), run once per distinct value (including the value present at startup) and logged as [MUSIC-SELFTEST] lines. Named steps s1..s6, s4neg, s6neg and openall, plus album:<sku>, play:<sku>/<idx>, preview:<sku>/<idx>, fail:<sku>/<idx>, seek:len-<n>, loop:on|off, shuffle:on|off, select:<sku>:<i,j,..>|all, stall, unstall, wait:<sec>, stop, reset. Broadcast seat only; a script with a step that names album files (every named step, album, play and select of an album, preview, fail, reset) runs only while BroadcastCustomMusic is on; clear it when done."
             );
             MusicShuffle = Config.Bind(
                 "Music", "MusicShuffle", false,
@@ -1254,6 +1256,10 @@ namespace CompetitiveRounds
                 "Broadcast", "HideChatPane", true,
                 "Hide the floating in-game chat pane on the broadcast seat so stream frames stay clean. Only consulted on the broadcast identity."
             );
+            // The released description, unchanged. Since the albums were
+            // withdrawn the pack is the album files already in this seat's
+            // plugin folder: nothing is downloaded, and without valid files the
+            // game's own soundtrack plays (MusicEngine.TickBroadcastEdges).
             BroadcastCustomMusic = Config.Bind(
                 "Broadcast", "BroadcastCustomMusic", true,
                 "Broadcast seat only: play the custom album pack instead of vanilla music, with the permanent on-stream credit line. Overrides SELECTION and ownership only - the seat's normal Music shuffle/loop settings still apply. Only consulted on the broadcast identity; grants nothing to players."
@@ -1279,7 +1285,7 @@ namespace CompetitiveRounds
             );
             BroadcastTestPress = Config.Bind(
                 "Broadcast", "TestPress", "",
-                "Broadcast seat only: 'ObjectName[:nonce]' presses the named button on the open F5 overlay through the button's own click path (e.g. SPortal:1 for the Translate portal button, ScrMod:1 for the scrmod.com link). The value at launch is the baseline and never fires; each later different non-empty value presses once. Clear it when done."
+                "Broadcast seat only: 'ObjectName[:nonce]' presses the named button on the open F5 overlay through the button's own click path (e.g. SPortal:1 for the Translate portal button, ScrMod:1 for the scrmod.com link). 'menu:ObjectName[:nonce]' presses the main-menu row of that name (e.g. menu:Quit:1) while the overlay is closed; menu:Online opens the game's own preset page. 'audit:word' writes to the log what a player would see wrong on the open surfaces (cut, overlapping, outside, dead, double, faint); 'audit-all[:nonce]' opens each tab and sub-tab first, 'audit-all:langs' in each language. The value at launch is the baseline and never fires; each later different non-empty value presses once. Clear it when done."
             );
             BroadcastTestSecureUrl = Config.Bind(
                 "Broadcast", "TestSecureUrl", "",
@@ -2375,8 +2381,11 @@ namespace CompetitiveRounds
             CompetitiveRoundsBehaviour.HideMainMenu();
 
             string steamId = GameStateWatcher.LocalSteamId;
+            // OVT-LEAVE-1 turn 2: the player asked to leave nothing and is in
+            // the match it joined, so a failure of this clean-up is logged and
+            // not shown.
             if (!string.IsNullOrEmpty(steamId) && steamId != "unknown")
-                ApiClient.LeaveQueue(steamId);
+                ApiClient.LeaveQueue(steamId, showFailureNotice: false);
 
             // The 1v2 queue phase ends the moment the room join lands — reset
             // the status so the tab doesn't keep saying "Match found! Joining…"
@@ -2899,7 +2908,9 @@ namespace CompetitiveRounds
 
         /// <summary>Board row 27 and 33a witnesses: press a named button on the
         /// open F5 overlay through the ClickHandler a real click runs (#420:
-        /// synthetic mouse input never reaches the overlay on this VM). The
+        /// synthetic mouse input never reaches the overlay on this VM); with
+        /// "menu:" a main-menu row (MainMenuRowRules.PressesMenuRow has the
+        /// grammar; the game's preset page opens by "menu:Online"). The
         /// TestQuit grammar, except that every new value fires once rather than
         /// once per process. Broadcast identity only (the caller has already
         /// checked), after the same 2 s cfg reload.</summary>
@@ -2913,9 +2924,12 @@ namespace CompetitiveRounds
                 if (string.Equals(want, _testPressLast, StringComparison.Ordinal)) return;
                 _testPressLast = want;
                 if (want.Length == 0) return;
-                int colon = want.IndexOf(':');
-                string name = colon >= 0 ? want.Substring(0, colon).Trim() : want;
-                Plugin.Log.LogInfo($"[UI] TestPress -> {name}: {NativeUI.DevPressButton(name)}");
+                if (UiAudit.TryLever(want)) return;   // UI pass 1 (U5): audit:<word>, audit-all[:langs]
+                string name;
+                bool menu = MainMenuRowRules.PressesMenuRow(want, out name);
+                string outcome = menu ? NativeUI.DevPressMenuRow(name) : NativeUI.DevPressButton(name);
+                if (menu) name = MainMenuRowRules.MenuPress + name;
+                Plugin.Log.LogInfo($"[UI] TestPress -> {name}: {outcome}");
             }
             catch (Exception ex) { Plugin.Log.LogWarning($"[UI] TestPress lever failed: {ex.Message}"); }
         }
@@ -3761,6 +3775,9 @@ namespace CompetitiveRounds
             // handed to the request here, on the always-on tick, so a report
             // whose page closed while it was building is still sent.
             try { CompetitiveUI.PumpBugFormBundle(); } catch { }
+            // Ask 14: the same hand-over for a player report's body, and the
+            // admins' log view's line split.
+            try { PlayerReportUI.Pump(); } catch { }
             // [CLOCK]: one time line a minute, so every mod line can be placed
             // within a minute and two seats aligned on the Photon server clock.
             try { LogClock.Tick(); } catch { }
@@ -3908,10 +3925,12 @@ namespace CompetitiveRounds
             GameStateWatcher.Initialize();
             CardImageLoader.Initialize();
             try { CustomCosmetics.Initialize(); } catch (Exception ex) { Plugin.Log.LogWarning($"[COSMETIC] init failed: {ex.Message}"); }
-            // Music: assets FIRST (tier-tree resolution + stale-revision/orphan
-            // sweep must finish before the engine creates any AudioSource —
-            // MusicAssets contract), then the engine's static init/host spawn.
-            try { MusicAssets.Initialize(); } catch (Exception ex) { Plugin.Log.LogWarning($"[MUSIC] assets init failed: {ex.Message}"); }
+            // Music: the engine's static init/host spawn (the game's own
+            // soundtrack and the Music page's transport). The custom albums
+            // were withdrawn after community feedback; every purchase refunded
+            // in full. The client holds no music download path; the local
+            // album folder is resolved only on the broadcast seat with
+            // BroadcastCustomMusic on (MusicEngine.TickBroadcastEdges).
             try { MusicEngine.Initialize(); } catch (Exception ex) { Plugin.Log.LogWarning($"[MUSIC] engine init failed: {ex.Message}"); }
             // Bug 333 step 2: colour-emoji atlas (levers, cache dir, starting state; no decode or download here).
             try { EmojiSprites.Initialize(); } catch (Exception ex) { Plugin.Log.LogWarning($"[EMOJI] init failed: {ex.Message}"); }
@@ -3982,17 +4001,10 @@ namespace CompetitiveRounds
                     try { ApiClient.FetchPlayerStats(sid); } catch { }
                     try { ApiClient.FetchMatchHistory(sid); } catch { }
                     try { ApiClient.FetchBlockedPlayers(sid); } catch { }
-                    try { ApiClient.CheckAdminStatus(sid); } catch { }
+                    try { ApiClient.AskAuthorityOnce(sid); } catch { }   // once per identity: the identity hook may have asked it already
                     // Warm the shop cache so the character editor knows owned
                     // cosmetics even if the F5 page was never opened this session.
                     try { ApiClient.FetchShopItems(sid); } catch { }
-                    // Broadcast identity resolution site (music contract): the
-                    // broadcast predicate is undecidable until the steam id
-                    // resolves — kick the engine once here so the broadcast
-                    // seat's bootstrap (full-tier fetch + custom autoplay)
-                    // fires without waiting for a tab open. A no-op mode
-                    // recompute on every other seat.
-                    try { MusicEngine.Reconcile("broadcast-identity"); } catch { }
                     yield break;
                 }
                 yield return new WaitForSeconds(0.5f);
@@ -4074,6 +4086,9 @@ namespace CompetitiveRounds
             try { PlayerColorCosmetic.OnHostDestroyed(this); } catch { }
             // Finalize this host's entered request before this teardown creates its replacement.
             try { FfaReadmit.OnHostDestroyed(this); } catch { }
+            // The /mod/check requests this host was running end here without
+            // an answer; their waiters are never called (BAN-R19).
+            try { ApiClient.ModCheckRequests.HostEnded(this); } catch { }
             // The same fact by a second route: Unity cancels Application.exitCancellationToken
             // in Internal_ApplicationQuit before it invokes the quitting subscribers, and only
             // after wantsToQuit let the quit through, so a quitting subscriber of another mod
@@ -5685,6 +5700,8 @@ namespace CompetitiveRounds
         }
         public void OnDisconnected(Photon.Realtime.DisconnectCause cause)
         {
+            // The ban sweep's stay ends with the connection (A2).
+            try { GameStateWatcher.EndBanStay(); } catch { }
             // Bug 392 items A(2)+B: this is the ONLY place the DisconnectCause
             // exists on this client, and it was logged and dropped — so no
             // exit hook could tell a transport failure from a player who chose
@@ -5808,6 +5825,9 @@ namespace CompetitiveRounds
             try { PickCallInFence.ResetForRoomChange(); } catch { }
             try { PhoenixLifeGuard.ResetForRoomChange(); } catch { }   // bug 429 r2: every room edge
             try { PoisonSync.ResetVerdict(); } catch { }   // bug 472: every room edge; the room's verdict is adopted on the next read
+            // The ban sweep: every join, a rejoin of the same room included,
+            // begins a new stay; nothing of the last one carries over (A2).
+            try { GameStateWatcher.BeginBanStay(true); } catch { }
             // v1.41.0 beta round 7, finding F29: every join, a rejoin of the
             // same room included, breaks the physical-game ordinal and the
             // game token this seat held (the poll can miss a leave+join inside
@@ -6485,6 +6505,8 @@ namespace CompetitiveRounds
             // hooks read it immediately after a disconnect-driven leave, and
             // the join edge plus the validity window are what bound it.
             try { TransportExit.ClearSilence(); } catch { }
+            // The ban sweep's stay ends with the room (A2).
+            try { GameStateWatcher.EndBanStay(); } catch { }
             // Release B §1: the head-to-head line dies with the room — first
             // statement (same reason as OnDisconnected). Idempotent.
             try { H2HSummary.Invalidate(); } catch { }
@@ -7281,7 +7303,36 @@ namespace CompetitiveRounds
         private static string ColorHex(Color c) =>
             $"#{(int)(c.r * 255):X2}{(int)(c.g * 255):X2}{(int)(c.b * 255):X2}";
 
-        public static IEnumerator RetintAfterChildrenSpawn(GameObject visualizer, int pickerTeamID, int pickerID, int pickerActor = -1)
+        // Ask 3 (S2): the pick body on screen, so that a colour property
+        // change landing while the popup is up repaints it. One body exists at
+        // a time: vanilla destroys currentSkin on every Show. R1 (H2): the
+        // binding decides which body a paint may touch. A Show resets it at
+        // once, a Hide invalidates it, and its generation keeps a superseded
+        // coroutine or a late callback off a replaced or hidden body.
+        internal static readonly PickBodyBinding Binding = new PickBodyBinding();
+        private static GameObject _shownBody;
+        private static int _shownTeam, _shownPickerID;
+        private static Color? _paintedCustom;
+
+        /// <summary>Ask 3 R1 (H2): a Show replaces the body. Called first in the
+        /// Show postfix, before any return and before the coroutine starts;
+        /// returns the Show's generation.</summary>
+        internal static int BeginShow()
+        {
+            _shownBody = null;
+            _paintedCustom = null;
+            return Binding.BeginShow();
+        }
+
+        /// <summary>Ask 3 R1 (H2): a Hide closes the popup, so nothing stays bound.</summary>
+        internal static void OnHidden()
+        {
+            Binding.Hide();
+            _shownBody = null;
+            _paintedCustom = null;
+        }
+
+        public static IEnumerator RetintAfterChildrenSpawn(GameObject visualizer, int pickerTeamID, int pickerID, int pickerActor, int binding)
         {
             // NO position mutation here — ever. The clone lives under
             // CardChoiceVisuals' root, which vanilla scales to 33x when shown
@@ -7302,6 +7353,88 @@ namespace CompetitiveRounds
             }
             if (visualizer == null) yield break;
 
+            // Ask 3 (S2): this body is the one on screen until the next Show.
+            // R1 (H2): unless a later Show or a Hide superseded this Show during
+            // the wait; then this body is not on screen, and nothing is painted.
+            if (!Binding.TryBind(binding, pickerActor)) yield break;
+            _shownBody = visualizer;
+            _shownTeam = pickerTeamID;
+            _shownPickerID = pickerID;
+            _paintedCustom = null;
+            Paint(visualizer, pickerTeamID, pickerID, pickerActor, "show");
+            Binding.FirstPaintFinished(binding);
+
+            // v1.30 (#58 "no body, cosmetics still show"): the picker's body IS the
+            // clone's root particle system (learning #96 — vanilla Play()s exactly
+            // one PS at Show-time, before children spawn). If it isn't emitting by
+            // now, kick it — and ALWAYS log its state so the next report tells us
+            // which layer failed instead of guessing. Never Pause/Stop/Clear (#96/#108).
+            try
+            {
+                var bodyPs = visualizer.GetComponent<ParticleSystem>() ?? visualizer.GetComponentInChildren<ParticleSystem>(true);
+                if (bodyPs != null)
+                {
+                    bool wasPlaying = bodyPs.isPlaying;
+                    if (!wasPlaying) bodyPs.Play(true);
+                    Plugin.Log.LogInfo($"[CARDPICK-BODY] pickerID={pickerID} ps={bodyPs.gameObject.name} wasPlaying={wasPlaying} count={bodyPs.particleCount} activeInHierarchy={bodyPs.gameObject.activeInHierarchy} worldPos={bodyPs.transform.position}");
+                }
+                else
+                {
+                    Plugin.Log.LogWarning($"[CARDPICK-BODY] pickerID={pickerID} NO ParticleSystem found on visualizer — body cannot render");
+                }
+            }
+            catch (Exception ex) { Plugin.Log.LogWarning($"[CARDPICK-BODY] check failed: {ex.Message}"); }
+
+        }
+
+        /// <summary>Ask 3 (S2): a player's properties changed. When the change
+        /// carries their colour and their body is the pick body on screen,
+        /// repaint it from the property, as the in-match bodies already do
+        /// (PlayerColorCosmetic.OnPlayerPropertiesChanged calls this). The local
+        /// picker's own republish counts: the pick body shows what the room shows.</summary>
+        internal static void OnPickerPropertiesChanged(int actor, bool colourKeyChanged)
+        {
+            bool alive = _shownBody != null;
+            if (!Binding.ShouldRepaint(alive, actor, colourKeyChanged)) return;
+            Paint(_shownBody, _shownTeam, _shownPickerID, Binding.BoundActor, "property");
+        }
+
+        // Ask 3 R1 (M2): the live particles of a tinted body system, recoloured
+        // in place as MapPhysicalColorPatch.RetintLiveParticles does (#108). Each
+        // particle keeps its alpha, position and lifetime; only the ones whose
+        // colour looks wrong change. Nothing is paused, stopped or cleared (#96).
+        // The caller never runs it inside the MapTransition window (#45/#85).
+        private static ParticleSystem.Particle[] _liveBuf;
+        private static int RecolourLiveParticles(ParticleSystem ps, Color desired, Func<Color, bool> looksWrong)
+        {
+            try
+            {
+                int live = ps.particleCount;
+                if (live <= 0) return 0;
+                if (_liveBuf == null || _liveBuf.Length < live)
+                    _liveBuf = new ParticleSystem.Particle[Mathf.Max(live, 256)];
+                int n = ps.GetParticles(_liveBuf);
+                byte r = (byte)Mathf.Clamp(Mathf.RoundToInt(desired.r * 255f), 0, 255);
+                byte g = (byte)Mathf.Clamp(Mathf.RoundToInt(desired.g * 255f), 0, 255);
+                byte b = (byte)Mathf.Clamp(Mathf.RoundToInt(desired.b * 255f), 0, 255);
+                int changed = 0;
+                for (int i = 0; i < n; i++)
+                {
+                    Color32 cur = _liveBuf[i].startColor;
+                    if (!looksWrong(cur)) continue;
+                    _liveBuf[i].startColor = new Color32(r, g, b, cur.a);
+                    changed++;
+                }
+                if (changed > 0) ps.SetParticles(_liveBuf, n);
+                return changed;
+            }
+            catch { return 0; }
+        }
+
+        /// <summary>Paint the pick body from the picker's colour property (or
+        /// the team colour), at Show and again on a colour property change.</summary>
+        private static void Paint(GameObject visualizer, int pickerTeamID, int pickerID, int pickerActor, string why)
+        {
             TryResolveTeamColors();
             Color desired = (pickerTeamID == 1) ? teamColor1 : teamColor0;
             Color wrongTeam = (pickerTeamID == 1) ? teamColor0 : teamColor1;
@@ -7339,12 +7472,17 @@ namespace CompetitiveRounds
             }
             catch { }
 
-            int sprites = 0, particles = 0, skinFields = 0;
+            int sprites = 0, particles = 0, skinFields = 0, liveParticles = 0;
             try
             {
+                // Ask 3 (S2): a repaint also replaces the custom colour this
+                // body's last paint applied, so one custom colour can follow
+                // another and an emptied property restores the team colour.
+                Color? before = _paintedCustom;
                 Func<Color, bool> looksWrong = c =>
-                    hasCustom ? (IsCloseHue(c, teamColor0) || IsCloseHue(c, teamColor1))
-                              : IsCloseHue(c, wrongTeam);
+                    (hasCustom ? (IsCloseHue(c, teamColor0) || IsCloseHue(c, teamColor1))
+                               : IsCloseHue(c, wrongTeam))
+                    || (before.HasValue && IsCloseHue(c, before.Value));
 
                 // 1) Replace SpriteRenderer colors that look like the WRONG team's hue.
                 var sprs = visualizer.GetComponentsInChildren<SpriteRenderer>(true);
@@ -7371,6 +7509,14 @@ namespace CompetitiveRounds
                         sc.color = new Color(desired.r, desired.g, desired.b, current.a);
                         main.startColor = sc;
                         particles++;
+                        // Ask 3 R1 (M2): startColor covers the particles emitted from
+                        // now on, so the live ones are recoloured in place (#108),
+                        // each keeping its alpha and lifetime, and no mixture of the
+                        // old colour and the new one lingers. Never inside the
+                        // MapTransition window (#45/#85); there the start colour alone
+                        // applies, and the old particles run out.
+                        if (!MapPhysicalColorPatch.InMapTransition())
+                            liveParticles += RecolourLiveParticles(ps, desired, looksWrong);
                     }
                 }
 
@@ -7406,29 +7552,10 @@ namespace CompetitiveRounds
             // resolution, filter miss) indistinguishable from "retint never
             // ran" — the #83/#286 prove-the-surface-is-reached rule. One line
             // per pick, alongside the existing [CARDPICK-DIAG]/[CARDPICK-BODY].
-            Plugin.Log.LogInfo($"[CARDPICK-TINT] pickerID={pickerID} team={pickerTeamID} custom={hasCustom} retinted: sprites={sprites} particles={particles} skinFields={skinFields}");
-
-            // v1.30 (#58 "no body, cosmetics still show"): the picker's body IS the
-            // clone's root particle system (learning #96 — vanilla Play()s exactly
-            // one PS at Show-time, before children spawn). If it isn't emitting by
-            // now, kick it — and ALWAYS log its state so the next report tells us
-            // which layer failed instead of guessing. Never Pause/Stop/Clear (#96/#108).
-            try
-            {
-                var bodyPs = visualizer.GetComponent<ParticleSystem>() ?? visualizer.GetComponentInChildren<ParticleSystem>(true);
-                if (bodyPs != null)
-                {
-                    bool wasPlaying = bodyPs.isPlaying;
-                    if (!wasPlaying) bodyPs.Play(true);
-                    Plugin.Log.LogInfo($"[CARDPICK-BODY] pickerID={pickerID} ps={bodyPs.gameObject.name} wasPlaying={wasPlaying} count={bodyPs.particleCount} activeInHierarchy={bodyPs.gameObject.activeInHierarchy} worldPos={bodyPs.transform.position}");
-                }
-                else
-                {
-                    Plugin.Log.LogWarning($"[CARDPICK-BODY] pickerID={pickerID} NO ParticleSystem found on visualizer — body cannot render");
-                }
-            }
-            catch (Exception ex) { Plugin.Log.LogWarning($"[CARDPICK-BODY] check failed: {ex.Message}"); }
-
+            string lead = why == "show" ? "" : "repaint after a colour change ";
+            string live = why == "show" ? "" : $" live={liveParticles}";
+            Plugin.Log.LogInfo($"[CARDPICK-TINT] {lead}pickerID={pickerID} team={pickerTeamID} custom={hasCustom} retinted: sprites={sprites} particles={particles} skinFields={skinFields}{live}");
+            _paintedCustom = hasCustom ? desired : (Color?)null;
         }
 
         // RGB distance — works for any hue without needing to convert to HSV.
@@ -7486,6 +7613,9 @@ namespace CompetitiveRounds
         static void Postfix(CardChoiceVisuals __instance, int pickerID)
         {
             LastShownPickerIndex = pickerID;
+            // Ask 3 R1 (H2): this Show replaces the pick body, so the tinter's
+            // binding resets before any return below.
+            int tintBinding = CardPickBodyTinter.BeginShow();
             // Item 19 fix pass 3 (H3): set once this Show reached the carrier
             // ledger as a REMOTE picker's popup; every other Show (the local
             // picker, offline, or any early return or fault below) ends the
@@ -7576,7 +7706,7 @@ namespace CompetitiveRounds
                         if (Plugin.Instance != null && skin != null)
                         {
                             Plugin.Instance.StartCoroutine(
-                                CardPickBodyTinter.RetintAfterChildrenSpawn(skin, picker.TeamID, pickerID, pv.Owner.ActorNumber));
+                                CardPickBodyTinter.RetintAfterChildrenSpawn(skin, picker.TeamID, pickerID, pv.Owner.ActorNumber, tintBinding));
                         }
                     }
                     Plugin.Log.LogInfo($"[CARDPICK-DIAG] pickerID={pickerID} actor={pv.Owner.ActorNumber} pid={picker.PlayerID} team={picker.TeamID} isLocal={picker.IsLocal} currentSkin: {skinDesc}");
@@ -7607,6 +7737,10 @@ namespace CompetitiveRounds
         {
             try { PopupCarriers.Ended(); }
             catch (Exception ex) { Plugin.Log.LogWarning($"[POPUP] Hide postfix error: {ex.Message}"); }
+            // Ask 3 R1 (H2): a hidden popup shows no pick body, so the tinter's
+            // binding ends here and no later colour change paints the hidden one.
+            try { CardPickBodyTinter.OnHidden(); }
+            catch (Exception ex) { Plugin.Log.LogWarning($"[CARDPICK-TINT] Hide reset failed: {ex.Message}"); }
         }
     }
 
@@ -8689,8 +8823,9 @@ namespace CompetitiveRounds
         private static bool loggedBudgetExhausted = false;
 
         /// <summary>
-        /// Resets injector state — called when persistent object respawns
-        /// so the button gets re-injected on the new scene.
+        /// Resets injector state — called when persistent object respawns.
+        /// The row may still stand in the menu: TryInject's one decision
+        /// (MainMenuRowRules.RowAction) adopts it instead of making another.
         /// </summary>
         public static void Reset()
         {
@@ -8702,6 +8837,10 @@ namespace CompetitiveRounds
 
         public static void TryInject()
         {
+            // A row made on an earlier tick stands inactive until MenuRowClone's
+            // rule shows it (its inherited components gone, its making whole).
+            if (injectedButton != null && !injectedButton.activeSelf) MenuRowClone.Show(injectedButton);
+
             // Don't spam checks — once per second
             checkTimer += Time.deltaTime;
             if (checkTimer < 1f) return;
@@ -8735,8 +8874,22 @@ namespace CompetitiveRounds
                 loggedBudgetExhausted = false;
             }
 
-            // Already injected and button still exists
-            if (injected && injectedButton != null) return;
+            // The one decision (MainMenuRowRules.RowAction): the row the injector
+            // holds is kept; a row of the mod that stands while the injector holds
+            // none (the host respawn's Reset) is adopted; only then is one made.
+            List<GameObject> standing = injectedButton != null ? null : MainMenuRows.StandingModRows();
+            switch (MainMenuRowRules.RowAction(injectedButton != null, standing != null ? standing.Count : 0))
+            {
+                case MenuRowAction.Keep:
+                    return;
+                case MenuRowAction.Adopt:
+                    injectedButton = standing[0];
+                    injected = true;
+                    retryCount = 0;
+                    for (int i = 1; i < standing.Count; i++) { standing[i].SetActive(false); UnityEngine.Object.Destroy(standing[i]); }
+                    Plugin.Log.LogInfo("[MENU] the mod's row that stands is kept; no row is made");
+                    return;
+            }
 
             // Button was destroyed (scene change) — allow re-injection
             if (injected && injectedButton == null)
@@ -8804,39 +8957,12 @@ namespace CompetitiveRounds
             // the mod's menu entry was never created and those players never
             // found F5 either. The component is locale-independent and the
             // mod already knows it (it destroys it on the clone below).
-            ListMenuButton quitButton = null;
-            foreach (var btn in allButtons)
-            {
-                try
-                {
-                    if (btn != null && btn.GetComponent<QuitButton>() != null)
-                    {
-                        quitButton = btn;
-                        break;
-                    }
-                }
-                catch { }
-            }
-            if (quitButton == null)
-            {
-                // Literal-text fallback (pre-fix behavior) in case a future
-                // game build moves the component off the ListMenuButton GO.
-                foreach (var btn in allButtons)
-                {
-                    try
-                    {
-                        var tmpComp = btn.GetComponentInChildren(cachedTmpType, true);
-                        if (tmpComp == null) continue;
-                        string text = (textProp.GetValue(tmpComp) as string ?? "").Trim().ToUpper();
-                        if (text == "QUIT")
-                        {
-                            quitButton = btn;
-                            break;
-                        }
-                    }
-                    catch { }
-                }
-            }
+            // The literal text stays the fallback, in case a future game build
+            // moves the component off the ListMenuButton GO. One rule decides
+            // both (MainMenuRowRules.QuitRow): a row by one of the mod's own
+            // names is never the QUIT row (fold fix 1; its clone keeps QuitButton
+            // until the end of the frame it was made in).
+            ListMenuButton quitButton = MainMenuRows.FindQuitRow(allButtons, null);
 
             if (quitButton == null)
             {
@@ -8854,8 +8980,14 @@ namespace CompetitiveRounds
                 Plugin.Log.LogInfo($"[MENU] Found QUIT button at {templateTransform.name}, parent: {container.name}");
 
             // Clone the QUIT button
-            var clone = UnityEngine.Object.Instantiate(templateTransform.gameObject, container);
-            clone.name = "CompetitiveRoundsButton";
+            // MenuRowClone makes the row inactive, destroys its QuitButton and GoBack
+            // (#13: a click would quit the game), switches every persistent call of
+            // its Button off, removes the runtime listeners and adds the row's click,
+            // all in this call. ListMenuButton stays: it is the hover bar and the text
+            // colour only. TryInject shows the row on a later tick.
+            var clone = MenuRowClone.Make(templateTransform.gameObject, container, MainMenuRowRules.ModRowName,
+                go => go.AddComponent<CompetitiveMenuButton>().OnButtonClick, "main menu row");
+            if (clone == null) return;
 
             // Insert above QUIT — layout group will handle spacing automatically
             clone.transform.SetSiblingIndex(templateTransform.GetSiblingIndex());
@@ -8879,46 +9011,18 @@ namespace CompetitiveRounds
             if (!textSet)
                 Plugin.Log.LogWarning("[MENU] Could not set button text");
 
-            // ── FIX: Keep ListMenuButton for hover highlight ──
-            // ListMenuButton is purely visual — it handles text color, hover bar animation,
-            // font sizing. It has NO page/action fields (verified from Assembly-CSharp.dll).
-            // The actual click behavior comes from QuitButton, GoBack, and Button.onClick,
-            // which we remove/override below. Keeping ListMenuButton = orange hover bar works!
-
-            // CRITICAL: Remove QuitButton component — without this, clicking quits the game
-            try
-            {
-                var quitComp = clone.GetComponent<QuitButton>();
-                if (quitComp != null)
-                    UnityEngine.Object.Destroy(quitComp);
-            }
-            catch { }
-
-            // Also remove GoBack if present
-            try
-            {
-                var goBack = clone.GetComponent<GoBack>();
-                if (goBack != null)
-                    UnityEngine.Object.Destroy(goBack);
-            }
-            catch { }
-
-            // Add our click handler component
-            clone.AddComponent<CompetitiveMenuButton>();
-
             injectedButton = clone;
             injected = true;
-            if (!loggedFirstInjection)
-            {
-                Plugin.Log.LogInfo("[MENU] Competitive button injected into main menu!");
-                loggedFirstInjection = true;
-            }
+            loggedFirstInjection = true;
+            Plugin.Log.LogInfo("[MENU] Competitive button injected into main menu!");
+            Plugin.Log.LogInfo("[MENU] Button onClick wired successfully");
         }
     }
 
     /// <summary>
-    /// Simple MonoBehaviour attached to the injected menu button.
-    /// Detects pointer clicks and opens the overlay.
+    /// Simple MonoBehaviour attached to the injected menu button (MenuRowClone.Make
+    /// adds it and wires OnButtonClick as the row's click). It opens the overlay
+    /// and keeps the row's text.
     /// </summary>
     public class CompetitiveMenuButton : MonoBehaviour
     {
@@ -8929,50 +9033,10 @@ namespace CompetitiveRounds
 
         private void Start()
         {
-            // Cache the TMP component and text property for text enforcement
+            // Cache the TMP component and text property for text enforcement.
+            // The click was wired by MenuRowClone.Make in the making call; nothing
+            // is wired here.
             CacheTmpReferences();
-
-            // Try to wire into the Unity Button onClick via reflection
-            try
-            {
-                System.Type buttonType = null;
-                foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
-                {
-                    buttonType = asm.GetType("UnityEngine.UI.Button");
-                    if (buttonType != null) break;
-                }
-
-                if (buttonType != null)
-                {
-                    var btn = GetComponent(buttonType);
-                    if (btn != null)
-                    {
-                        // Clear existing listeners
-                        var onClickProp = buttonType.GetProperty("onClick",
-                            System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
-                        if (onClickProp != null)
-                        {
-                            var onClick = onClickProp.GetValue(btn);
-                            // RemoveAllListeners
-                            var removeAll = onClick.GetType().GetMethod("RemoveAllListeners");
-                            if (removeAll != null) removeAll.Invoke(onClick, null);
-
-                            // AddListener with our action
-                            var addListener = onClick.GetType().GetMethod("AddListener");
-                            if (addListener != null)
-                            {
-                                var action = (UnityEngine.Events.UnityAction)OnButtonClick;
-                                addListener.Invoke(onClick, new object[] { action });
-                                Plugin.Log.LogInfo("[MENU] Button onClick wired successfully");
-                            }
-                        }
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                Plugin.Log.LogWarning($"[MENU] Button wiring failed: {ex.Message}");
-            }
         }
 
         private void CacheTmpReferences()
@@ -9017,7 +9081,7 @@ namespace CompetitiveRounds
             catch { }
         }
 
-        private void OnButtonClick()
+        internal void OnButtonClick()
         {
             Plugin.Log.LogInfo("[MENU] Competitive button clicked!");
             CompetitiveUI.ToggleOverlay();
@@ -9347,7 +9411,7 @@ namespace CompetitiveRounds
             if (instance != null)
             {
                 instance.shouldFlash = true;
-                Plugin.Log.LogInfo($"[FLASH] Flash requested (focused={Application.isFocused}, handle={instance.gameWindowHandle})");
+                Plugin.Log.LogInfo("[FLASH] Flash requested (" + (Application.isFocused ? "focused" : "not focused") + ")");
             }
             else
             {
@@ -11010,6 +11074,7 @@ namespace CompetitiveRounds
                 {
                     Color secondary = CustomMapColors.GetSecondaryColor(sku);
                     string baseArt = CustomMapColors.GetBaseArt(sku);
+                    bool keepBase = CustomMapColors.KeepsBaseArtColors(sku);   // ask 4: Purgatory
                     var ah = ArtHandler.instance;
                     if (ah != null && ah.arts != null)
                     {
@@ -11092,6 +11157,20 @@ namespace CompetitiveRounds
                             // Premium sparkle skins: the atmosphere particles ARE the visible
                             // glitter (the wall border systems are thin edge strips), so they
                             // get the full-brightness two-color glint instead of the dim haze.
+                            // Ask 4 (Nov 2026): a KeepBaseArtColors skin shows the base art
+                            // at its OWN colours (Purgatory = Underworld's load-order state,
+                            // held), so its wall and backdrop slabs are handed back to
+                            // vanilla here instead of being two-toned. The restore matters:
+                            // these systems are shared across arts and keep the previous
+                            // skin's tint until something repaints them. The art-disable
+                            // pass above, and the canvas, lighting and embers below, still
+                            // run for this skin.
+                            if (keepBase)
+                            {
+                                RestoreVanillaArtParts();
+                                Plugin.Log.LogInfo($"[MAPCOLOR] sku={sku}: base art '{baseArt}' kept at its own colours (no slab tint)");
+                                continue;
+                            }
                             Color? atmoSparkle = CustomMapColors.GetSparkleColor(sku);
                             for (int i = 0; i < partsArr.Length; i++)
                             {
@@ -11757,8 +11836,21 @@ namespace CompetitiveRounds
                     bool light = Plugin.MapLightingEnabled == null || Plugin.MapLightingEnabled.Value;
                     if (!light)
                     {
-                        PaintFlatBackdrop();
-                        _flatBackdropActive = true;
+                        // Ask 4: a KeepBaseArtColors skin shows the art's OWN sky with
+                        // lighting off as well (its reference frame predates the slate
+                        // pass), so undo any slate and leave the sky vanilla instead of
+                        // painting it (Codex ASK4-R1 M3).
+                        var keepSku = MapColorState.CurrentSku;
+                        if (!string.IsNullOrEmpty(keepSku) && CustomMapColors.KeepsBaseArtColors(keepSku))
+                        {
+                            RestoreVanillaSky();
+                            _flatBackdropActive = false;
+                        }
+                        else
+                        {
+                            PaintFlatBackdrop();
+                            _flatBackdropActive = true;
+                        }
                     }
                     else if (_flatBackdropActive)
                     {
@@ -12106,6 +12198,9 @@ namespace CompetitiveRounds
                 var ah = ArtHandler.instance;
                 var bgGO = ah != null ? ah.m_background : null;
                 if (bgGO == null) return 0;
+                // Ask 4 (Nov 2026): a KeepBaseArtColors skin keeps the vanilla sky as well;
+                // undo any earlier skin's tint on these shared systems and stop here.
+                if (CustomMapColors.KeepsBaseArtColors(sku)) { RestoreVanillaSky(); return 0; }
                 Color? bgN = CustomMapColors.GetBackgroundColor(sku) ?? CustomMapColors.GetMapBlockColor(sku);
                 if (!bgN.HasValue) return 0;
                 Color bg = SaturateColor(bgN.Value, 1.15f);
@@ -12325,7 +12420,11 @@ namespace CompetitiveRounds
 
         private static System.Collections.IEnumerator DelayedBackdrop(int hostId)
         {
-            while (Time.time < _tintNotBefore) yield return null;
+            // Also re-check the transition state at wake, as DelayedApplyTints does
+            // (Codex ASK4-R1 HIGH): the deadline is pushed only by NextArt CALLS, and a
+            // Move can begin up to ~0.1 s before its NextArt, so a deadline expiring in
+            // that window used to reach ApplyBackdropNow's particle writes mid-move.
+            while (Time.time < _tintNotBefore || InMapTransition()) yield return null;
             // A newer host claimed the slot while we slept — it owns the apply.
             if (_backdropPassHostId != hostId) yield break;
             _backdropPassPending = false;
@@ -12345,7 +12444,10 @@ namespace CompetitiveRounds
 
         private static System.Collections.IEnumerator DelayedRestoreVanillaSky(int gen, string why)
         {
-            while (Time.time < _tintNotBefore) yield return null;
+            // Same wake-time transition check as DelayedApplyTints and DelayedBackdrop
+            // (Codex ASK4-R1 HIGH): RestoreVanillaSky and RestoreVanillaArtParts write
+            // particles and must not land inside a Move.
+            while (Time.time < _tintNotBefore || InMapTransition()) yield return null;
             if (gen != _pendingTintGen) yield break;          // a skin claimed the slot
             var live = MapColorState.CurrentSku;
             if (!string.IsNullOrEmpty(live) && CustomMapColors.IsCustomSku(live)) yield break;

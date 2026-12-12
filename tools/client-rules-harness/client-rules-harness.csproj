@@ -125,6 +125,15 @@
                         rule functions one at a time against copies of these
                         files and checks each control's FAIL set.
 
+      BanRules.cs       the ban lane (ask 2026-11-13): the time-left formatter
+                        and the countdown that never reads the PC clock, the
+                        three ban answers read with each new key absent, null
+                        and present, the lock's allow-list, the lock's ticket
+                        and poll schedule, the shared /mod/check book, the room
+                        sweep's stay, free moment and plan, and the admin
+                        length step. Its cases live in the harness-only
+                        BanRulesSelfTest.cs.
+
       ServerTextRules.cs    server text on the shop, ladder, artist and Recent
                         Series surfaces (v1.41.0 late i18n): a refusal is read
                         as "HTTP status: body", its body parsed as one JSON
@@ -178,6 +187,8 @@
     <Compile Include="../../plugin/NameGlyphs.cs" />
     <Compile Include="../../plugin/SessionReportRules.cs" />
     <Compile Include="SessionReportRulesSelfTest.cs" />
+    <Compile Include="../../plugin/KillCreditRules.cs" />
+    <Compile Include="KillCreditRulesSelfTest.cs" />
     <Compile Include="../../plugin/SessionReportPlayStats.cs" />
     <Compile Include="SessionReportPlayStatsSelfTest.cs" />
     <Compile Include="../../plugin/ShowcaseRules.cs" />
@@ -185,6 +196,13 @@
     <Compile Include="../../plugin/DamageNumberRules.cs" />
     <Compile Include="../../plugin/AvatarDefaultRules.cs" />
     <Compile Include="AvatarDefaultRulesSelfTest.cs" />
+    <Compile Include="../../plugin/AvatarGridRules.cs" />
+    <Compile Include="../../plugin/MainMenuRowRules.cs" />
+    <Compile Include="AvatarGridRulesSelfTest.cs" />
+    <Compile Include="../../plugin/InputSurfaceRules.cs" />
+    <Compile Include="InputSurfaceRulesSelfTest.cs" />
+    <Compile Include="../../plugin/TextFitRules.cs" />
+    <Compile Include="TextFitRulesSelfTest.cs" />
     <Compile Include="../../plugin/ServerTextRules.cs" />
     <Compile Include="ServerTextRulesSelfTest.cs" />
     <Compile Include="KeybindFix2Controls.cs" />
@@ -193,6 +211,39 @@
     <Compile Include="../../plugin/ReadGateRules.cs" />
     <Compile Include="ReadGateRulesSelfTest.cs" />
     <Compile Include="FfaLeaveFigureRefusalCases.cs" />
+    <Compile Include="../../plugin/BanRules.cs" />
+    <Compile Include="BanRulesSelfTest.cs" />
+    <Compile Include="../../plugin/BanListRules.cs" />
+    <Compile Include="BanListRulesSelfTest.cs" />
+    <Compile Include="../../plugin/AdminMenuRules.cs" />
+    <Compile Include="AdminMenuRulesSelfTest.cs" />
+    <Compile Include="../../plugin/AdminChartRules.cs" />
+    <Compile Include="AdminChartRulesSelfTest.cs" />
+    <Compile Include="../../plugin/AdminModel.cs" />
+    <Compile Include="AdminModelSelfTest.cs" />
+    <Compile Include="../../plugin/AdminPageRules.cs" />
+    <Compile Include="AdminPageRulesSelfTest.cs" />
+    <Compile Include="../../plugin/CosmeticCarrierLedger.cs" />
+    <Compile Include="CosmeticCarrierLedgerSelfTest.cs" />
+    <Compile Include="../../plugin/PlayerReportRules.cs" />
+    <Compile Include="PlayerReportRulesSelfTest.cs" />
+    <Compile Include="../../plugin/PageBackdropRules.cs" />
+    <Compile Include="../../plugin/ReadableColorRules.cs" />
+    <Compile Include="../../plugin/ReadableSurfaces.cs" />
+    <Compile Include="../../plugin/BoardTextRules.cs" />
+    <Compile Include="../../plugin/UiAuditRules.cs" />
+    <Compile Include="../../plugin/RecordLineRules.cs" />
+    <Compile Include="UiPassRulesSelfTest.cs" />
+    <Compile Include="../../plugin/OverlayRules.cs" />
+    <Compile Include="../../plugin/InFlightRules.cs" />
+    <Compile Include="OverlayRulesSelfTest.cs" />
+    <Compile Include="../../plugin/TransportExit.cs" />
+    <Compile Include="../../plugin/RoomExitLeaveRule.cs" />
+    <Compile Include="RoomExitLeaveRuleSelfTest.cs" />
+    <Compile Include="../../plugin/BinderViewRules.cs" />
+    <Compile Include="BinderViewRulesSelfTest.cs" />
+    <Compile Include="RoomExitLeaveTeamSelfTest.cs" />
+    <Compile Include="BuiltDllScanSelfTest.cs" />
     <!-- ROSTER-OWNER-1 (ruling Q4): the admin roster answer's readers, moved
          verbatim out of ApiClient. -->
     <Compile Include="../../plugin/AdminRosterRules.cs" />

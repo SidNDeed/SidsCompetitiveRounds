@@ -3,11 +3,13 @@ Pydantic schemas for API request and response validation.
 These define the JSON shape of data going in and out of the API.
 """
 
+import functools
 from datetime import datetime
-from typing import Any
+from typing import Annotated, Any, get_args
 from uuid import UUID
 
-from pydantic import BaseModel, Field, field_validator, model_serializer
+from pydantic import (BaseModel, Field, ValidationError, WrapValidator, field_validator,
+                      model_serializer)
 
 import log_redaction as _schema_logred   # the credential rule (standard library only); BugReportRequest applies it before its clamps
 
@@ -2097,26 +2099,126 @@ class TeamQueuePollResponse(BaseModel):
         return out
 
 
+# ── Advisory observations: a value its field refuses is "not recorded" ──────
+
+def _not_recorded_when_invalid(value, handler):
+    """Run the field's own declaration (its type, bound or length) on
+    `value`; a value it refuses becomes None. A value it accepts comes back
+    exactly as the declaration alone would make it."""
+    try:
+        return handler(value)
+    except ValidationError:
+        return None
+
+
+# The one rule of the advisory observations a 2v2, 1v2 or FFA report carries
+# outside its HMAC canonical: every field of a TeamPlayerTelemetry blob, each
+# such blob as a whole (the 2v2 and 1v2 seat blobs, the FFA entry's
+# telemetry), and the 2v2 and 1v2 reports' point_timeline and point_times.
+# A value such a field refuses (wrong type, outside its bound, over its
+# length, not finite) is taken as None, "not recorded" (NULL in the row,
+# #257), and the report is validated, settled and answered exactly as one
+# without that field. Every signed or required field keeps its declaration
+# and its 422. The marker goes in the field's Annotated type with the bound in
+# its Field(...): pydantic applies the Field's constraints inside the wrap, so
+# the bound is written once, at the field. The api logs the names of the
+# fields a request had taken as not recorded (main._log_not_recorded, through
+# not_recorded_fields below).
+NotRecordedWhenInvalid = WrapValidator(_not_recorded_when_invalid)
+
+
+def carries_not_recorded_rule(info) -> bool:
+    """True when the FieldInfo `info` carries NotRecordedWhenInvalid."""
+    return any(getattr(m, "func", None) is _not_recorded_when_invalid
+               for m in info.metadata)
+
+
+def _model_types(annotation) -> list:
+    """The BaseModel classes named anywhere in `annotation`."""
+    found = []
+    if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+        found.append(annotation)
+    for arg in get_args(annotation):
+        found.extend(_model_types(arg))
+    return found
+
+
+@functools.lru_cache(maxsize=None)
+def _reaches_rule(cls) -> bool:
+    """True when a field of `cls`, or of a model one of its fields names,
+    carries the rule."""
+    for info in cls.model_fields.values():
+        if carries_not_recorded_rule(info):
+            return True
+        if any(t is not cls and _reaches_rule(t) for t in _model_types(info.annotation)):
+            return True
+    return False
+
+
+def not_recorded_fields(model: BaseModel, sent: Any, prefix: str = "") -> list[str]:
+    """The dotted names ("t1a_telemetry.kills", "players[2].telemetry") of
+    the fields carrying NotRecordedWhenInvalid that `model` holds as None
+    although `sent`, the decoded body it was validated from, carried a value
+    for them: the values their declarations refused. Names only, never a
+    value. A `sent` that is not a dict names nothing."""
+    out: list[str] = []
+    if not isinstance(sent, dict):
+        return out
+    for name, info in type(model).model_fields.items():
+        if name not in sent:
+            continue
+        held, given = getattr(model, name, None), sent[name]
+        if held is None:
+            if given is not None and carries_not_recorded_rule(info):
+                out.append(prefix + name)
+        elif isinstance(held, BaseModel):
+            if _reaches_rule(type(held)):
+                out.extend(not_recorded_fields(held, given, f"{prefix}{name}."))
+        elif isinstance(held, list) and isinstance(given, list) and len(held) == len(given):
+            for i, (h, g) in enumerate(zip(held, given)):
+                if isinstance(h, BaseModel) and _reaches_rule(type(h)):
+                    out.extend(not_recorded_fields(h, g, f"{prefix}{name}[{i}]."))
+    return out
+
+
 class TeamPlayerTelemetry(BaseModel):
-    """Per-player 2v2 telemetry (July 22, migration 142). Advisory — NOT in
-    the HMAC. The reporter's own slot comes from its counters; the other three
+    """Per-player 2v2 telemetry (July 22, migration 142); since migration 403
+    the 1v2 seat blob too, and the FFA entry's telemetry. Advisory — NOT in
+    any HMAC. The reporter's own slot comes from its counters; the other
     slots from each peer's cr_gstats Photon prop. Bounds mirror MatchReport's
-    so a crafted value can't overflow a column and 500 the submit."""
-    fps_timeline: str | None = Field(None, max_length=512)
-    ping_timeline: str | None = Field(None, max_length=512)
-    ping_avg: int | None = Field(None, ge=0, le=30000)
-    hit_timeline: str | None = Field(None, max_length=1024)
-    block_timeline: str | None = Field(None, max_length=1024)
+    so a crafted value can't overflow a column and 500 the submit; every
+    field carries NotRecordedWhenInvalid, so a value outside its bound is
+    stored as NULL and never refuses the report."""
+    fps_timeline: Annotated[str | None, NotRecordedWhenInvalid] = Field(None, max_length=512)
+    ping_timeline: Annotated[str | None, NotRecordedWhenInvalid] = Field(None, max_length=512)
+    ping_avg: Annotated[int | None, NotRecordedWhenInvalid] = Field(None, ge=0, le=30000)
+    hit_timeline: Annotated[str | None, NotRecordedWhenInvalid] = Field(None, max_length=1024)
+    block_timeline: Annotated[str | None, NotRecordedWhenInvalid] = Field(None, max_length=1024)
     # Aug 7 — cumulative damage-dealt CSV, matching the column migration 201
     # adds to team_match_telemetry. None from clients that predate it; NULL is
     # "not recorded", which is a different fact from a real zero (#257).
-    damage_dealt_timeline: str | None = Field(None, max_length=1024)
-    bullets_fired: int | None = Field(None, ge=0, le=1000000)
-    bullets_hit: int | None = Field(None, ge=0, le=1000000)
-    blocks_activated: int | None = Field(None, ge=0, le=1000000)
-    blocks_successful: int | None = Field(None, ge=0, le=1000000)
-    keys_pressed: int | None = Field(None, ge=0, le=10000000)
-    active_seconds: float | None = Field(None, ge=0, le=86400)
+    damage_dealt_timeline: Annotated[str | None, NotRecordedWhenInvalid] = Field(None, max_length=1024)
+    bullets_fired: Annotated[int | None, NotRecordedWhenInvalid] = Field(None, ge=0, le=1000000)
+    bullets_hit: Annotated[int | None, NotRecordedWhenInvalid] = Field(None, ge=0, le=1000000)
+    blocks_activated: Annotated[int | None, NotRecordedWhenInvalid] = Field(None, ge=0, le=1000000)
+    blocks_successful: Annotated[int | None, NotRecordedWhenInvalid] = Field(None, ge=0, le=1000000)
+    keys_pressed: Annotated[int | None, NotRecordedWhenInvalid] = Field(None, ge=0, le=10000000)
+    active_seconds: Annotated[float | None, NotRecordedWhenInvalid] = Field(None, ge=0, le=86400)
+    # Ask 9 (Nov 2026, migration 403): the combat facts every mode's session
+    # report needs on every slot, so the report has ONE data model instead of a
+    # 1v1 shape the other modes only partly fill. Advisory, outside every HMAC
+    # canonical; None from clients that predate them, and NULL in the row is
+    # "not recorded", never zero (#257). damage_dealt is this player's total
+    # (the 1v1 and FFA entries already carry theirs); kills and deaths are the
+    # reporter's observation of this player (FFA's SIGNED kills stay on the
+    # entry); kill_timeline is cumulative on the fps grid like
+    # damage_dealt_timeline; death_times is the seconds since match start of
+    # each death ("12.4,47.0"), the grammar matches.point_times uses.
+    damage_dealt: Annotated[int | None, NotRecordedWhenInvalid] = Field(None, ge=0, le=10000000)
+    kills: Annotated[int | None, NotRecordedWhenInvalid] = Field(None, ge=0, le=2000)
+    deaths: Annotated[int | None, NotRecordedWhenInvalid] = Field(None, ge=0, le=2000)
+    kill_timeline: Annotated[str | None, NotRecordedWhenInvalid] = Field(None, max_length=512)
+    death_times: Annotated[str | None, NotRecordedWhenInvalid] = Field(None, max_length=512)
 
 
 class TeamMatchReport(BaseModel):
@@ -2150,16 +2252,23 @@ class TeamMatchReport(BaseModel):
     t2b_fps: int | None = Field(None, ge=0, le=10000)
     # July 22 — per-slot telemetry blobs (timelines + hit/block counters).
     # None from old clients; slots whose peer data never reached the reporter
-    # are None individually.
-    t1a_telemetry: TeamPlayerTelemetry | None = None
-    t1b_telemetry: TeamPlayerTelemetry | None = None
-    t2a_telemetry: TeamPlayerTelemetry | None = None
-    t2b_telemetry: TeamPlayerTelemetry | None = None
+    # are None individually, and so is a blob that is not an object.
+    t1a_telemetry: Annotated[TeamPlayerTelemetry | None, NotRecordedWhenInvalid] = None
+    t1b_telemetry: Annotated[TeamPlayerTelemetry | None, NotRecordedWhenInvalid] = None
+    t2a_telemetry: Annotated[TeamPlayerTelemetry | None, NotRecordedWhenInvalid] = None
+    t2b_telemetry: Annotated[TeamPlayerTelemetry | None, NotRecordedWhenInvalid] = None
     # Stage 2 (V3 S5): the advisory game id of a flagged room's report and
     # its separate signature over "game-id:{G}:{reporter}:{room}", outside
     # the frozen eleven-field canonical. None from every other report.
     game_id: str | None = Field(None, max_length=64)
     game_id_sig: str | None = Field(None, max_length=128)
+    # Ask 9 (migration 403): the game's point events, the pair
+    # matches.point_timeline / point_times carries for 1v1 ("1:0,1:1": the two
+    # sides' totals after each point; the seconds of each). The reporter's
+    # GameStateWatcher polls them in every room; team 1 is the left side.
+    # Advisory, outside the frozen 11-field canonical; NotRecordedWhenInvalid.
+    point_timeline: Annotated[str | None, NotRecordedWhenInvalid] = Field(None, max_length=512)
+    point_times: Annotated[str | None, NotRecordedWhenInvalid] = Field(None, max_length=512)
 
 
 class TeamMatchResponse(BaseModel):
@@ -2253,6 +2362,16 @@ class OvtMatchReport(BaseModel):
     # the frozen ten-field canonical. None from every other report.
     game_id: str | None = Field(None, max_length=64)
     game_id_sig: str | None = Field(None, max_length=128)
+    # Ask 9 (migration 403): per-seat telemetry blobs like the 2v2 report's
+    # (fps/ping/hit/block/damage timelines, counters, kills, deaths), stored
+    # in ovt_match_telemetry, plus the game's point events (solo is the left
+    # side). None from clients that predate them. Advisory, outside the
+    # frozen 10-field canonical; NotRecordedWhenInvalid on each.
+    solo_telemetry: Annotated[TeamPlayerTelemetry | None, NotRecordedWhenInvalid] = None
+    duo_a_telemetry: Annotated[TeamPlayerTelemetry | None, NotRecordedWhenInvalid] = None
+    duo_b_telemetry: Annotated[TeamPlayerTelemetry | None, NotRecordedWhenInvalid] = None
+    point_timeline: Annotated[str | None, NotRecordedWhenInvalid] = Field(None, max_length=512)
+    point_times: Annotated[str | None, NotRecordedWhenInvalid] = Field(None, max_length=512)
 
 
 class OvtMatchResponse(BaseModel):
@@ -2414,7 +2533,8 @@ class FfaPlayerEntry(BaseModel):
     # private-roll games each client only knows its own, so entries here are
     # best-effort and bounded.
     card_offers: list[CardOfferEntry] = Field(default_factory=list, max_length=1024)
-    telemetry: TeamPlayerTelemetry | None = None
+    # The entry's inline blob: NotRecordedWhenInvalid, as every seat blob.
+    telemetry: Annotated[TeamPlayerTelemetry | None, NotRecordedWhenInvalid] = None
     # End-of-game build stats (migration 216) — see PlayerMatchData.end_stats
     # for the format. FFA does not use PlayerMatchData, so the field is
     # declared here too. Outside the frozen "ffa:"-tagged HMAC canonical.

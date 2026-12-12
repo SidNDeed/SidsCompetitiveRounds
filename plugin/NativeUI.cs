@@ -9,7 +9,8 @@ using UnityEngine;
 
 namespace CompetitiveRounds
 {
-    // Frame-based debounce - prevents ClickHandler + standard Button from both firing
+    // Per-key debounce - one activation per gesture for a control with two
+    // click sources (its ClickHandler poller and its uGUI Button).
     internal static class ClickGuard
     {
         // Bug #73: the guard used to be one GLOBAL 0.2s window — clicking any
@@ -17,11 +18,29 @@ namespace CompetitiveRounds
         // Artist sub-tab) inside the window was silently swallowed, which read
         // as "sometimes the tab doesn't respond". The guard only exists to
         // dedup the SAME control's Button+ClickHandler double-fire (learning
-        // #7), so the window is now per-control. Callers without a key share
-        // one legacy bucket (still deduped against themselves only).
+        // #7), so the window is now per-control. SETTINGS-R3 M1: every
+        // caller passes its own control's key (no parameterless overload;
+        // checker gate G7-guardkey); a null key still falls back to one
+        // shared bucket so a slip cannot throw. The gate refuses a written
+        // parameterless or literal-null claim; it cannot see a variable
+        // that is null at run time. One key is shared on purpose: the
+        // consent prompt's Decline, "Decline anyway" and Back
+        // (CompetitiveUI consentDeclineClickKey) claim one key so a click
+        // that opens the confirmation cannot also answer it.
+        // Ask item 10 (SETTINGS-R2 H1): a factory control's two sources no
+        // longer invoke separately. For a pointer click its uGUI Button's
+        // listener only asks the ClickHandler to resolve the frame's gesture
+        // (ClickHandler.Poll), so one gesture reaches onClick at most once
+        // whatever the order; a Submit (keyboard or gamepad on the selected
+        // Button) is one activation through the same claim. What
+        // this window still does: calls made in ONE frame read the same
+        // Time.unscaledTime, so a second claim of the same key in that frame
+        // sees a zero interval and is refused, however long the frame took;
+        // and a second activation of the SAME control less than 0.2 s after
+        // the first (a double-click) counts once. Keys are per control, so
+        // deliberate clicks on DIFFERENT controls inside 0.2 s all act.
         private static readonly Dictionary<object, float> _lastByKey = new Dictionary<object, float>();
         private static readonly object _legacyKey = new object();
-        public static bool Claim() => Claim(null);
         public static bool Claim(object key)
         {
             key = key ?? _legacyKey;
@@ -41,7 +60,7 @@ namespace CompetitiveRounds
         internal static Type tCanvasGroup;
         internal static Type tScrollRect;internal static Type tMask;internal static Type tRectMask2D;private static Type tVLG, tHLG, tCSF;
         internal static Type tGR, tCanvasScaler;
-        private static Type tTMP;
+        internal static Type tTMP;
         private static bool typesReady = false;
         private static object tmpFont; private static bool fontReady = false;
 
@@ -124,9 +143,11 @@ namespace CompetitiveRounds
              * still holding, and a destroyed Material is exactly what bricked
              * chat in the first place.
              *
-             * No rebuild: the clone is taken from whatever label happens to be
-             * rendering on our font when it is built, so rebuilding it on every
-             * toggle did two bad things. It leaked one HideAndDontSave material
+             * No rebuild: when this was written the clone was taken from whatever
+             * label happened to be rendering on our font when it was built (since
+             * FIX 1D it is the picked font asset's own material and no label
+             * donates it), so rebuilding it on every toggle did two bad things,
+             * and the first still holds today. It leaked one HideAndDontSave material
              * per click, unbounded across a session of testing; and it gave a
              * live nametag glow/outline clone — same font asset, so it passes
              * the source filter — a fresh chance each time to become the source
@@ -435,60 +456,32 @@ namespace CompetitiveRounds
             try
             {
                 if (tmpFont == null) { weightMatTried = false; return null; }   // retry once the font resolves
-                /* Clone what is ACTUALLY RENDERING, not what looks canonical.
-                 * The font asset's `material` is its DEFAULT; a label can be on
-                 * a different one (ROUNDS' own presets, our glow/typeface
-                 * clones), and cloning the wrong source is how a rendering
-                 * change ends up doing nothing (#263). Prefer a live label's
-                 * fontSharedMaterial and fall back to the asset's default. */
-                Material baseMat = null;
-                try
-                {
-                    if (pTmpFontSharedMat == null)
-                        pTmpFontSharedMat = tTMP.GetProperty("fontSharedMaterial",
-                            BindingFlags.Public | BindingFlags.Instance);
-                    /* The label MUST be on OUR font asset — but NOT for the
-                     * reason this comment used to give. It claimed TMP's
-                     * fontSharedMaterial setter rejects a material whose atlas
-                     * does not match the component's font asset and logs a
-                     * warning. Decompiled from the shipped assembly, the
-                     * singular setter is `if (!(m_sharedMaterial == value))
-                     * SetSharedMaterial(value)` and SetSharedMaterial is
-                     * `m_sharedMaterial = mat; m_padding = ...;
-                     * SetMaterialDirty();` — no atlas check, no rejection, no
-                     * warning. It ACCEPTS the mismatch.
-                     *
-                     * Which makes the filter more important, not less: a clone
-                     * taken from a label on a different font asset would be
-                     * assigned happily and then render the WRONG GLYPHS out of
-                     * the wrong atlas, instead of failing loudly. Keep the
-                     * check; the reason is corrupted output, not a no-op. */
-                    foreach (var live in UnityEngine.Object.FindObjectsOfType(tTMP))
-                    {
-                        if (pTmpFont?.GetValue(live) != tmpFont) continue;
-                        var lm = pTmpFontSharedMat?.GetValue(live) as Material;
-                        /* And it must not be one of OUR OWN runtime clones. Every
-                         * material this mod builds at runtime is HideAndDontSave
-                         * (the heavy clone here, NametagGlowRenderer's per-SKU glow
-                         * and podium-outline clones); ROUNDS' own materials are
-                         * loaded assets and are not. Cloning a glow clone would
-                         * bake somebody's coloured outline into every mod label —
-                         * and the top-left nametag is on our font asset, so it
-                         * passes the font test above. A flags test rather than a
-                         * name test: a name grep for each clone spelling is a
-                         * check that silently stops matching the day one of them
-                         * is renamed (#342). */
-                        if (lm != null && lm.hideFlags != HideFlags.HideAndDontSave
-                            && lm.name.IndexOf("SCR heavy", StringComparison.Ordinal) < 0)
-                        { baseMat = lm; break; }
-                    }
-                }
-                catch { }
-                if (baseMat == null) baseMat = FontDefaultMaterial();
+                /* Bug report 470, FIX 1D: the clone's base is the PICKED font
+                 * asset's own material (FontDefaultMaterial, TMP_Asset's
+                 * `material` field), and no label donates it. That is the
+                 * material a label CreateText makes is on before the heavy swap:
+                 * CreateText changes the label's font asset to tmpFont, and on a
+                 * change of asset TMP's font setter runs LoadFontAsset, which
+                 * does `m_sharedMaterial = m_fontAsset.material` (decompiled from
+                 * the Unity.TextMeshPro.dll this game ships, lesson 590).
+                 *
+                 * It used to be taken from the first active label on tmpFont that
+                 * FindObjectsOfType returned whose material was not one of ours,
+                 * an order nothing here fixed, with the asset's material only as
+                 * the fall-back. A label on tmpFont can carry a material of
+                 * another asset: TMP's fontSharedMaterial setter is
+                 * `if (!(m_sharedMaterial == value)) SetSharedMaterial(value)`
+                 * with no atlas check (decompiled from the same assembly), so a
+                 * clone of such a label's material would render tmpFont's glyph
+                 * indices out of another atlas; and our own runtime clones (this
+                 * heavy one, NametagGlowRenderer's glow clones) are on our font
+                 * asset too. Taking the asset's own material leaves none of them
+                 * a way in. */
+                Material baseMat = FontDefaultMaterial();
                 if (baseMat == null)
                 {
-                    // No live label yet AND no default: not a failure, just too
-                    // early. Allow a retry rather than disabling for the session.
+                    // No default yet: not a failure, just too early. Allow a
+                    // retry rather than disabling for the session.
                     weightMatTried = false;
                     return null;
                 }
@@ -606,13 +599,16 @@ namespace CompetitiveRounds
         public static Type tListMenu, tListMenuPage, tGoBack;
         private static PropertyInfo pTmpText, pTmpFontSize, pTmpColor, pTmpAlignment, pTmpFont, pTmpOverflow, pTmpRichText, pTmpFontStyle, pTmpRaycastTarget, pTmpCharSpacing;
         private static PropertyInfo pImgColor, pImgRaycastTarget;
+        internal static PropertyInfo pCanvasRenderMode,pCanvasWorldCamera; // ask 5 (Codex r1 H3): resolved once in InitTypes so ClickHandler.ResolveCamera does no lookup in its Update path
         private static PropertyInfo pBtnOnClick; private static MethodInfo mOnClickAdd;
         private static PropertyInfo pSRContent, pSRViewport, pSRVertical, pSRHorizontal, pSRMovementType, pSRScrollSensitivity;
         private static PropertyInfo pVLGSpacing, pVLGPadding, pVLGChildForceW, pVLGChildForceH, pVLGChildControlW, pVLGChildControlH;
         private static PropertyInfo pHLGSpacing, pHLGPadding, pHLGChildForceW, pHLGChildForceH, pHLGChildControlW, pHLGChildControlH;
         private static PropertyInfo pCSFFit;
         private static PropertyInfo pLEMinW, pLEMinH, pLEPrefW, pLEPrefH, pLEFlexW, pLEFlexH, pLEIgnore;
-        public static bool Ready => typesReady && fontReady;
+        /// <summary>False while the base font's pick is provisional (FIX 1D), so the
+        /// next Open calls InitFont for its second look.</summary>
+        public static bool Ready => typesReady && fontReady && !fontPickProvisional;
 
         public static bool InitTypes()
         {
@@ -634,7 +630,7 @@ namespace CompetitiveRounds
             pTmpText=tTMP.GetProperty("text",bf);pTmpFontSize=tTMP.GetProperty("fontSize",bf);pTmpColor=tTMP.GetProperty("color",bf);
             pTmpAlignment=tTMP.GetProperty("alignment",bf);pTmpFont=tTMP.GetProperty("font",bf);pTmpOverflow=tTMP.GetProperty("overflowMode",bf);
             pTmpRichText=tTMP.GetProperty("richText",bf);pTmpFontStyle=tTMP.GetProperty("fontStyle",bf);pTmpRaycastTarget=tTMP.GetProperty("raycastTarget",bf);pTmpCharSpacing=tTMP.GetProperty("characterSpacing",bf);
-            pImgColor=tImage.GetProperty("color",bf);pImgRaycastTarget=tImage.GetProperty("raycastTarget",bf);
+            pImgColor=tImage.GetProperty("color",bf);pImgRaycastTarget=tImage.GetProperty("raycastTarget",bf);pCanvasRenderMode=tCanvas?.GetProperty("renderMode",bf);pCanvasWorldCamera=tCanvas?.GetProperty("worldCamera",bf);
             pBtnOnClick=tButton.GetProperty("onClick",bf); if(pBtnOnClick!=null)mOnClickAdd=pBtnOnClick.PropertyType.GetMethod("AddListener",new Type[]{typeof(UnityEngine.Events.UnityAction)});
             pSRContent=tScrollRect?.GetProperty("content",bf);pSRViewport=tScrollRect?.GetProperty("viewport",bf);pSRVertical=tScrollRect?.GetProperty("vertical",bf);pSRHorizontal=tScrollRect?.GetProperty("horizontal",bf);pSRMovementType=tScrollRect?.GetProperty("movementType",bf);pSRScrollSensitivity=tScrollRect?.GetProperty("scrollSensitivity",bf);
             if(tVLG!=null){pVLGSpacing=tVLG.GetProperty("spacing",bf);pVLGPadding=tVLG.GetProperty("padding",bf);pVLGChildForceW=tVLG.GetProperty("childForceExpandWidth",bf);pVLGChildForceH=tVLG.GetProperty("childForceExpandHeight",bf);pVLGChildControlW=tVLG.GetProperty("childControlWidth",bf);pVLGChildControlH=tVLG.GetProperty("childControlHeight",bf);}
@@ -653,11 +649,91 @@ namespace CompetitiveRounds
              * relaunch). SetLocale now re-arms on a language switch; this
              * covers the player who never switches: each Open() retries a
              * failed install exactly once more. Cheap — Ready is a bool. */
-            if(fontReady){if(!UnicodeFallback.Ready){try{UnicodeFallback.Retry();}catch{}}return true;}
+            if(fontReady&&!fontPickProvisional){if(!UnicodeFallback.Ready){try{UnicodeFallback.Retry();}catch{}}return true;}
             if(!typesReady)return false;
-            foreach(var tmp in UnityEngine.Object.FindObjectsOfType(tTMP)){try{var f=pTmpFont?.GetValue(tmp);if(f!=null){tmpFont=f;fontReady=true;/* UnicodeFallback replaces the old TryInstallUnicodeFallback path entirely: this TMP build only ships CreateFontAsset(Font) overloads, both of which return null for a dynamic OS font, so that path could never produce an asset (verified in the shipped Unity.TextMeshPro.dll). The new builder goes through the TextCore FontEngine with a font FILE instead. */try{UnicodeFallback.Install();}catch(Exception ex){Plugin.Log.LogWarning("[FONT] UnicodeFallback.Install: "+ex.Message);}return true;}}catch{}}
-            return false;
+            /* Bug report 470, FIX 1D: the base font is picked by NAME (BaseFontRules,
+             * ReadableColorRules.cs) among every font asset in memory, not taken from
+             * the first text object found. The first found is still read: it is the
+             * rule's last arm, and InitFont still waits for a live label that carries
+             * a font, as before. */
+            object first=null;
+            foreach(var tmp in UnityEngine.Object.FindObjectsOfType(tTMP)){try{var f=pTmpFont?.GetValue(tmp);if(f!=null){first=f;break;}}catch{}}
+            if(fontReady)
+            {
+                /* The second look at a PROVISIONAL pick (one not by the preferred
+                 * name: Ready reads false while it stands, so the next Open calls
+                 * here once more), judged by BaseFontRules.Again, then settled
+                 * whatever it finds. `built`: a label was made (every CreateText
+                 * label is tracked through ApplyWeightMaterial) or a material was
+                 * resolved from the provisional asset; replacing it then would draw
+                 * the UI in two weights at once, so the rule keeps it and the line
+                 * says so. */
+                List<string> names2;List<UnityEngine.Object> assets2;
+                FontCandidates(first,out names2,out assets2);
+                bool built=weightLabels.Count>0||weightMat!=null||baseFontMat!=null;
+                string provisional=FontName(tmpFont),now,arm2;
+                string outcome=BaseFontRules.Again(provisional,built,names2,FontName(first),out now,out arm2);
+                if(outcome==BaseFontRules.Replace){var to=AssetNamed(now,arm2,first,assets2);if(to!=null)tmpFont=to;}
+                if(outcome==BaseFontRules.KeepProvisional)Plugin.Log.LogWarning(BaseFontRules.AgainLine(outcome,provisional,now,arm2));
+                else Plugin.Log.LogInfo(BaseFontRules.AgainLine(outcome,provisional,now,arm2));
+                fontPickProvisional=false;
+                if(!UnicodeFallback.Ready){try{UnicodeFallback.Retry();}catch{}}
+                return true;
+            }
+            if(first==null)return false;
+            string arm,firstName;
+            object picked=PickBaseFont(first,out arm,out firstName);
+            tmpFont=picked;fontReady=true;fontPickProvisional=arm!=BaseFontRules.Preferred;
+            Plugin.Log.LogInfo(BaseFontRules.ProbeLine(FontName(picked),arm,firstName));
+            /* UnicodeFallback replaces the old TryInstallUnicodeFallback path entirely: this TMP build only ships CreateFontAsset(Font) overloads, both of which return null for a dynamic OS font, so that path could never produce an asset (verified in the shipped Unity.TextMeshPro.dll). The new builder goes through the TextCore FontEngine with a font FILE instead. */
+            try{UnicodeFallback.Install();}catch(Exception ex){Plugin.Log.LogWarning("[FONT] UnicodeFallback.Install: "+ex.Message);}
+            return true;
         }
+
+        /// <summary>Bug report 470, FIX 1D: true while the base font was picked by an
+        /// arm other than the preferred name and has not had its second look.</summary>
+        private static bool fontPickProvisional;
+
+        /// <summary>The base font asset by BaseFontRules: the candidates are every
+        /// TMP_FontAsset in memory (Resources.FindObjectsOfTypeAll, the call the
+        /// [TYPEFACE] listing makes), the first found is the font of the first live
+        /// label. When two assets carry the picked name, the one that label carries
+        /// is taken if it is among them, else the first listed.</summary>
+        private static object PickBaseFont(object first,out string arm,out string firstName)
+        {
+            firstName=FontName(first);
+            List<string> names;List<UnityEngine.Object> assets;
+            FontCandidates(first,out names,out assets);
+            string want=BaseFontRules.Pick(names,firstName,out arm);
+            object a=AssetNamed(want,arm,first,assets);
+            if(a==null){arm=BaseFontRules.FirstFound;return first;}
+            return a;
+        }
+
+        /// <summary>Every TMP_FontAsset in memory, with its name.</summary>
+        private static void FontCandidates(object first,out List<string> names,out List<UnityEngine.Object> assets)
+        {
+            names=new List<string>();assets=new List<UnityEngine.Object>();
+            try
+            {
+                Type tFont=tTMP.Assembly.GetType("TMPro.TMP_FontAsset")??first?.GetType();
+                if(tFont!=null)foreach(var o in Resources.FindObjectsOfTypeAll(tFont)){if(o==null)continue;names.Add(o.name);assets.Add(o);}
+            }
+            catch{}
+        }
+
+        /// <summary>The asset a rule's name stands for: the first found for that arm;
+        /// otherwise the first live label's font when it carries the name, else the
+        /// first asset listed with it; null when none is listed.</summary>
+        private static object AssetNamed(string want,string arm,object first,List<UnityEngine.Object> assets)
+        {
+            if(arm==BaseFontRules.FirstFound)return first;
+            if(first!=null&&FontName(first)==want)return first;
+            for(int i=0;i<assets.Count;i++)if(assets[i]!=null&&assets[i].name==want)return assets[i];
+            return null;
+        }
+
+        private static string FontName(object o){try{var u=o as UnityEngine.Object;return u==null?null:u.name;}catch{return null;}}
 
         // ── Unicode font fallback (v1.29, multi-language support) ─────────────
         // ROUNDS' Gravity SDF atlas has no Cyrillic / CJK / most non-ASCII —
@@ -891,6 +967,14 @@ namespace CompetitiveRounds
         SetOverflowMode(tmp,3);
         return tmp;}
 
+        /* One gesture result (SETTINGS-R2 H1): the ClickHandler poller resolves
+         * the press and the release, and for a pointer click the uGUI Button's
+         * listener only asks it to resolve the frame now (ClickHandler.
+         * ButtonListener), so a release the gesture cancels (a drag, a press it
+         * never saw, a pooled row bound to another identity) activates nothing
+         * from either source. A Submit on the selected Button activates it once
+         * (ClickHandler.FromButton). onClick claims the button's own ClickGuard
+         * key (bug #73: per control). */
         public static GameObject CreateButton(string name,Transform parent,string label,float fontSize,Color textColor,Color bgColor,UnityEngine.Events.UnityAction onClick,Vector2? sizeDelta=null)
         {
             var sz=sizeDelta??new Vector2(100,28);var go=CreatePanel(name,parent,bgColor,sizeDelta:sz);var rt=go.GetComponent<RectTransform>();rt.anchorMin=rt.anchorMax=new Vector2(0.5f,0.5f);rt.sizeDelta=sz;AddLE(go,prefW:sz.x,prefH:sz.y);
@@ -898,8 +982,7 @@ namespace CompetitiveRounds
             var txtRT=go.transform.GetChild(0).GetComponent<RectTransform>();txtRT.anchorMin=Vector2.zero;txtRT.anchorMax=Vector2.one;txtRT.offsetMin=Vector2.zero;txtRT.offsetMax=Vector2.zero;
             var innerLE=go.transform.GetChild(0).GetComponent(tLE);if(innerLE!=null)UnityEngine.Object.Destroy(innerLE as UnityEngine.Object);
             var btn=go.AddComponent(tButton);try{var tgt=tButton.GetProperty("targetGraphic",BindingFlags.Public|BindingFlags.Instance);var img=go.GetComponent(tImage);if(tgt!=null&&img!=null)tgt.SetValue(btn,img);}catch{}
-            if(pBtnOnClick!=null&&mOnClickAdd!=null&&onClick!=null){var guarded=new UnityEngine.Events.UnityAction(()=>{if(ClickGuard.Claim(go))onClick();});mOnClickAdd.Invoke(pBtnOnClick.GetValue(btn),new object[]{guarded});}
-            if(onClick!=null){var ch=go.AddComponent<ClickHandler>();ch.onClick=()=>{if(ClickGuard.Claim(go))onClick();};}
+            if(onClick!=null){var ch=go.AddComponent<ClickHandler>();ch.onClick=()=>{if(ClickGuard.Claim(go))onClick();};if(pBtnOnClick!=null&&mOnClickAdd!=null)mOnClickAdd.Invoke(pBtnOnClick.GetValue(btn),new object[]{ClickHandler.ButtonListener(go)});}
             return go;
         }
 
@@ -915,11 +998,30 @@ namespace CompetitiveRounds
         public static void AddHLG(GameObject go,float spacing=4,int padL=0,int padR=0,int padT=0,int padB=0,bool forceExpandW=false,bool forceExpandH=true){if(tHLG==null)return;var h=go.AddComponent(tHLG);pHLGSpacing?.SetValue(h,spacing);pHLGPadding?.SetValue(h,new RectOffset(padL,padR,padT,padB));pHLGChildForceW?.SetValue(h,forceExpandW);pHLGChildForceH?.SetValue(h,forceExpandH);pHLGChildControlW?.SetValue(h,true);pHLGChildControlH?.SetValue(h,true);}
         public static void AddLE(GameObject go,float minW=-1,float minH=-1,float prefW=-1,float prefH=-1,float flexW=-1,float flexH=-1){if(tLE==null)return;var le=go.AddComponent(tLE);if(minW>=0)pLEMinW?.SetValue(le,minW);if(minH>=0)pLEMinH?.SetValue(le,minH);if(prefW>=0)pLEPrefW?.SetValue(le,prefW);if(prefH>=0)pLEPrefH?.SetValue(le,prefH);if(flexW>=0)pLEFlexW?.SetValue(le,flexW);if(flexH>=0)pLEFlexH?.SetValue(le,flexH);}
         // Update an EXISTING LayoutElement's preferredHeight (AddLE would stack a second component).
-        public static void SetPrefH(GameObject go,float prefH){if(tLE==null||go==null)return;var le=go.GetComponent(tLE);if(le!=null)pLEPrefH?.SetValue(le,prefH);}
+        /// <summary>UI pass 1: per line of a text as it was last laid out, how far its
+        /// top is above the text's end; empty when it cannot be read.</summary>
+        public static float[] LineTopsFromTheEnd(object tmp)
+        {
+            try
+            {
+                var info=tTMP.GetProperty("textInfo",BindingFlags.Public|BindingFlags.Instance)?.GetValue(tmp);
+                if(info==null)return new float[0];
+                int count=(int)info.GetType().GetField("lineCount").GetValue(info);
+                var lines=(Array)info.GetType().GetField("lineInfo").GetValue(info);
+                var up=lines.GetType().GetElementType().GetField("ascender");
+                var down=lines.GetType().GetElementType().GetField("descender");
+                var tops=new float[count];
+                for(int i=0;i<count;i++)tops[i]=(float)up.GetValue(lines.GetValue(i))-(float)down.GetValue(lines.GetValue(count-1));
+                return tops;
+            }
+            catch{return new float[0];}
+        }
+        public static void SetPrefH(GameObject go,float prefH){if(tLE==null||go==null)return;var le=go.GetComponent(tLE);if(le!=null)pLEPrefH?.SetValue(le,prefH);}/* Read it back (ADMIN-UI-1 F6: a list's place is sized to its rows); 0 when unset. */public static float GetPrefH(GameObject go){if(tLE==null||go==null||pLEPrefH==null)return 0f;var le=go.GetComponent(tLE);if(le==null)return 0f;try{float v=(float)pLEPrefH.GetValue(le);return v>0f?v:0f;}catch{return 0f;}}
         // Same, for width. CreateButton bakes prefW from its sizeDelta and the
         // label child has NO LayoutElement (it is anchor-stretched and its LE is
         // destroyed), so a button can never grow to fit its own text — a caller
         // that writes a variable-length label must re-derive prefW itself.
+        public static float GetPrefW(GameObject go){if(tLE==null||go==null)return 0f;var le=go.GetComponent(tLE);try{return le!=null&&pLEPrefW!=null?Mathf.Max(0f,(float)pLEPrefW.GetValue(le)):0f;}catch{return 0f;}}
         public static void SetPrefW(GameObject go,float prefW){if(tLE==null||go==null)return;var le=go.GetComponent(tLE);if(le!=null)pLEPrefW?.SetValue(le,prefW);}
         // Same, for flexibleWidth. Note #132's inverse: a layout group DERIVES
         // its own flexibleWidth from max(children), so setting this on a cell
@@ -943,14 +1045,30 @@ namespace CompetitiveRounds
         public static void SetMinW(GameObject go,float minW){if(tLE==null||go==null)return;var le=go.GetComponent(tLE);if(le!=null)pLEMinW?.SetValue(le,minW);}
         public static void SetPrefWH(GameObject go,float prefW,float prefH){if(tLE==null||go==null)return;var le=go.GetComponent(tLE);if(le==null)return;pLEPrefW?.SetValue(le,prefW);pLEPrefH?.SetValue(le,prefH);}
         // Make an EXISTING panel clickable (Button on its own Image) — same wiring as
-        // CreateButton but without spawning a new GO. Child buttons still win raycasts.
-        public static void AddClick(GameObject go,UnityEngine.Events.UnityAction onClick){
+        // CreateButton but without spawning a new GO: one gesture result, the Button's
+        // listener resolving it through the poller, onClick claiming go's own key.
+        /* yieldToChildControls: the poller acts only on a gesture this panel
+         * OWNS (ClickHandler.OwnsPoint: the topmost descendant raycast graphic
+         * under the point belongs to no nearer ClickHandler or Selectable). That
+         * matches uGUI's routing for the hierarchies this mod builds (no
+         * descendant under a CanvasGroup with blocksRaycasts off, no nested
+         * Canvas overriding the sorting, no custom raycast filter); it does not
+         * implement those rules. The Button half takes no flag: for a pointer
+         * click its listener only asks the poller, which applies it; a Submit
+         * on the selected panel Button is the panel's own activation. */
+        public static void AddClick(GameObject go,UnityEngine.Events.UnityAction onClick,bool yieldToChildControls=false){
             if(go==null||tButton==null||onClick==null)return;
+            var gk=go;
             var btn=go.AddComponent(tButton);
             try{var tgt=tButton.GetProperty("targetGraphic",BindingFlags.Public|BindingFlags.Instance);var img=go.GetComponent(tImage);if(tgt!=null&&img!=null)tgt.SetValue(btn,img);}catch{}
-            if(pBtnOnClick!=null&&mOnClickAdd!=null){var guarded=new UnityEngine.Events.UnityAction(()=>{if(ClickGuard.Claim(go))onClick();});mOnClickAdd.Invoke(pBtnOnClick.GetValue(btn),new object[]{guarded});}
-            var ch=go.AddComponent<ClickHandler>();ch.onClick=()=>{if(ClickGuard.Claim(go))onClick();};
+            var ch=go.AddComponent<ClickHandler>();ch.yieldToChildControls=yieldToChildControls;ch.onClick=()=>{if(ClickGuard.Claim(gk))onClick();};
+            if(pBtnOnClick!=null&&mOnClickAdd!=null)mOnClickAdd.Invoke(pBtnOnClick.GetValue(btn),new object[]{ClickHandler.ButtonListener(gk)});
         }
+        /// <summary>Client fold fix 1 (M2): the click handler CreateButton put on go acts
+        /// while ClickHandler.ModalBlockInput is set (bypassModalBlock), still not under
+        /// a backdrop-less modal (BypassSuspended). Sets that one flag; the handler's
+        /// callback is not touched. False when go carries no handler.</summary>
+        public static bool ActUnderModalBlock(GameObject go){var ch=go!=null?go.GetComponent<ClickHandler>():null;if(ch==null)return false;ch.bypassModalBlock=true;return true;}
         public static Component CreateFillBar(string name,Transform parent,Color bgColor,Color fillColor,float height=8f){var bgGO=new GameObject(name+"_BG");bgGO.transform.SetParent(parent,false);bgGO.AddComponent<RectTransform>();AddLE(bgGO,prefH:height,flexH:0);bgGO.AddComponent(tImage);pImgColor?.SetValue(bgGO.GetComponent(tImage),bgColor);var fGO=new GameObject(name+"_Fill");fGO.transform.SetParent(bgGO.transform,false);var fRT=fGO.AddComponent<RectTransform>();fRT.anchorMin=Vector2.zero;fRT.anchorMax=new Vector2(0f,1f);fRT.offsetMin=Vector2.zero;fRT.offsetMax=Vector2.zero;fGO.AddComponent(tImage);pImgColor?.SetValue(fGO.GetComponent(tImage),fillColor);return fRT;}
         public static void SetFill(Component f,float a){if(f==null)return;var rt=f as RectTransform;if(rt!=null)rt.anchorMax=new Vector2(Mathf.Clamp01(a),1f);}
         public static void SetText(object t,string s){if(t==null)return;
@@ -1088,6 +1206,57 @@ namespace CompetitiveRounds
             catch{return 0f;}
         }
 
+        /// <summary>Fold fix 1 (F6): a label in a row whose text grows (a level, its
+        /// points, a total) is as wide as the text it shows. Called after the text
+        /// is written: the width TMP measures for it, two pixels over, becomes the
+        /// cell's preferred AND minimum width, so the row neither cuts nor squeezes
+        /// it, in any language. A measurement that is not available (0) leaves the
+        /// built width; the cell is FitOneLine, so its text then runs on instead of
+        /// being cut.</summary>
+        public static void HoldWidth(object t)
+        {
+            var go=(t as Component)?.gameObject;
+            if(go==null)return;
+            float w=MeasureTextWidth(t,GetTmpText(t));
+            if(w<=0f)return;
+            w=Mathf.Ceil(w)+2f;
+            SetPrefW(go,w);
+            SetMinW(go,w);
+        }
+
+        /// <summary>UI pass 1 (1B, the look's CUT by stem): a box holds its longest text of the five languages.
+        /// <paramref name="label"/>'s own TMP settings measure every catalogue form of each English source given
+        /// (I18n.AllForms), each as the label draws it (in <b> when its text is rich); the widest, two pixels over plus
+        /// <paramref name="pad"/>, becomes <paramref name="box"/>'s
+        /// preferred and minimum width when it is wider than the box's built width. A measurement that is not
+        /// available (0) leaves the built width. The widths are kept per sources and measured size, so a list of
+        /// rows measures once.</summary>
+        public static float HoldLongest(GameObject box,object label,float pad,params string[] english)
+        {
+            if(box==null||label==null||english==null||english.Length==0)return 0f;
+            float probe=MeasureTextWidth(label,english[0]);
+            if(probe<=0f)return 0f;
+            // 1B: each form is measured as the label draws it: CreateText, SetText and SetTextRaw wrap a rich text in <b>,
+            // and a bold text is wider; UiAudit measures the drawn text, <b> and all
+            bool bold=true;try{if(pTmpRichText!=null)bold=(bool)pTmpRichText.GetValue(label);}catch{}
+            string key=string.Join("\u0001",english)+"|"+Mathf.Round(probe*100f)+"|"+Mathf.Round(pad*100f)+(bold?"|b":"");
+            float w;
+            if(!holdLongest.TryGetValue(key,out w))
+            {
+                w=0f;
+                foreach(var e in english)foreach(var f in I18n.AllForms(e))w=Mathf.Max(w,MeasureTextWidth(label,bold?_BoldWrap(f):f));
+                w=Mathf.Ceil(w)+2f+pad;
+                holdLongest[key]=w;
+            }
+            if(tLE==null||pLEPrefW==null)return w;
+            var les=box.GetComponents(tLE);
+            float built=0f;
+            foreach(var le in les){try{built=Mathf.Max(built,(float)pLEPrefW.GetValue(le));}catch{}}
+            if(les.Length>0&&w>built)foreach(var le in les){pLEPrefW.SetValue(le,w);pLEMinW?.SetValue(le,w);}
+            return w;
+        }
+        private static readonly Dictionary<string,float> holdLongest=new Dictionary<string,float>();
+
         /// <summary>TMP's preferred HEIGHT for <paramref name="text"/> wrapped at
         /// <paramref name="width"/>: GetPreferredValues(string,float,float) with an
         /// unbounded height, parsed with this component's real font, size, style
@@ -1111,6 +1280,38 @@ namespace CompetitiveRounds
         }
 
         public static void FitOneLine(object t){SetOverflowMode(t,0);SetWordWrap(t,false);}
+
+        /// <summary>UI pass 1 (1B, the look's OUTSIDE): InfoBody and HRelT ran 1.1 to 1.6 px past their windows; a
+        /// wrapped text keeps its lines <paramref name="px"/> inside its right edge. TMP's wrap test leaves out the bold
+        /// spacing it then adds after a line's last letter (about 0.07 em, 1.6 px at 23 pt), so a line that just fits
+        /// its box ends that far past it; 0.1 em, rounded up, keeps it inside.</summary>
+        public static void SetRightMargin(object t,float px){if(t==null||tTMP==null)return;try{var p=tTMP.GetProperty("margin",BindingFlags.Public|BindingFlags.Instance);if(p==null)return;var m=(Vector4)p.GetValue(t,null);m.z=px;p.SetValue(t,m,null);}catch{}}
+
+        /// <summary>UI pass 1 (1B, the look's ROW WITH A BUTTON AT ITS END): a text cell that leads its row takes the
+        /// row's width less what follows it. Every LayoutElement of the cell is made flexible from nothing, so the row's
+        /// layout gives it that room and each button keeps its own width. Returns the room: the row's width less its
+        /// padding and less every other active cell (its widest LayoutElement) with the row's spacing; 0 when the row
+        /// has no width.</summary>
+        public static float TakeRoomBesideEnd(object cell)
+        {
+            var me=(cell as Component)?.transform;
+            var row=me!=null?me.parent as RectTransform:null;
+            if(row==null||tLE==null)return 0f;
+            foreach(var le in me.GetComponents(tLE))try{pLEPrefW.SetValue(le,0f,null);pLEMinW.SetValue(le,0f,null);pLEFlexW.SetValue(le,1f,null);}catch{}
+            if(row.rect.width<=0f)return 0f;
+            float gap=0f,room=row.rect.width;
+            var h=tHLG!=null?row.GetComponent(tHLG):null;
+            if(h!=null)try{gap=(float)pHLGSpacing.GetValue(h,null);var pad=pHLGPadding.GetValue(h,null) as RectOffset;if(pad!=null)room-=pad.horizontal;}catch{}
+            for(int i=0;i<row.childCount;i++)
+            {
+                var ch=row.GetChild(i).gameObject;
+                if(ch==me.gameObject||!ch.activeSelf)continue;
+                float w=0f;
+                foreach(var le in ch.GetComponents(tLE))try{w=Mathf.Max(w,Mathf.Max((float)pLEPrefW.GetValue(le,null),(float)pLEMinW.GetValue(le,null)));}catch{}
+                room-=w+gap;
+            }
+            return Mathf.Max(0f,room);
+        }
         public static void SetCharSpacing(object t,float spacing){if(t!=null)pTmpCharSpacing?.SetValue(t,spacing);}
         public static void SetImageColor(GameObject go,Color c){if(go==null)return;var img=go.GetComponent(tImage);if(img!=null)pImgColor?.SetValue(img,c);}
         /// <summary>Item 13 round-2 R4: an image's colour as rendered, for
@@ -1251,7 +1452,48 @@ namespace CompetitiveRounds
         public const int AlignTopLeft=257,AlignTopCenter=258,AlignTopRight=260,AlignMidLeft=513,AlignMidCenter=514,AlignMidRight=516;
     }
 
-    // ClickHandler - camera-aware click detection for ROUNDS' ScreenSpaceCamera Canvas
+    // ClickHandler - camera-aware click detection for ROUNDS' ScreenSpaceCamera Canvas.
+    //
+    // The gesture (ask item 10, SETTINGS-R1 H1, SETTINGS-R2 H1 and H2): a
+    // click is a press AND a release. On the left-button press the handler
+    // records the press if it is eligible at that point (active, not
+    // modal-blocked, not under a pinned profile card, the point inside its
+    // rect and every ancestor mask, and - with yieldToChildControls - this
+    // handler OWNS the point, OwnsPoint below), with the pooled-row identity
+    // (PoolBinding) it saw. Nothing runs on the press. On the release it
+    // invokes onClick once, only if the press was recorded, the pointer never
+    // moved the EventSystem's pixelDragThreshold (10 px when unreadable) from
+    // the press point while held, the row identity is the one the press saw,
+    // and the handler is still eligible at the release point. Past the
+    // threshold the gesture is a drag and stays cancelled even if the pointer
+    // comes back, so a scroll drag that starts on a control activates
+    // nothing. That is this handler's rule, not uGUI's: uGUI runs a release
+    // before its drag step and can click a Button the pointer dragged away
+    // from and back to, which is why the Button no longer decides. The
+    // record ends at its release, a new press, the button found up without
+    // a release edge, CarryPress, destruction, or an enable that cannot
+    // vouch for the gesture (see OnDisable/OnEnable); a disable alone keeps
+    // it, and FlushRelease decides a release before a repaint runs.
+    //
+    // One result per frame (Poll): the handler's Update and its uGUI Button's
+    // listener (ButtonListener, wired by CreateButton, AddClick and
+    // WireButton) both call Poll, which runs the frame's press, track and
+    // release steps once, whichever asks first. For a pointer click the
+    // listener invokes nothing itself. A Button listener call in a frame
+    // with no left release at all (a Submit on the selected Button) is one
+    // activation gated only on active and enabled, a callback and the modal
+    // block - there is no point, drag or row identity to test
+    // (FromButton, SubmitActivate).
+    //
+    // Ownership: with yieldToChildControls, the owner of a point is found as
+    // uGUI dispatches it in the hierarchies this mod builds - the topmost
+    // raycast-target graphic under the point among this handler's
+    // descendants (the last in hierarchy order), walked up to the nearest
+    // ancestor-or-self carrying a ClickHandler or a Selectable. It assumes no
+    // descendant under a CanvasGroup with blocksRaycasts off, no nested
+    // Canvas overriding the sorting and no custom raycast filter, and
+    // implements none of those rules. The handler acts only when that owner
+    // is itself, or when no descendant graphic is under the point.
     public class ClickHandler : MonoBehaviour
     {
         public System.Action onClick;
@@ -1262,26 +1504,476 @@ namespace CompetitiveRounds
         private void ResolveCamera()
         {
             cameraResolved=true;canvasCamera=null;Transform t=transform;
-            while(t!=null){var cc=t.GetComponent(UIFactory.tCanvas);if(cc!=null){try{var bf=BindingFlags.Public|BindingFlags.Instance;int rm=(int)UIFactory.tCanvas.GetProperty("renderMode",bf).GetValue(cc);if(rm!=0){canvasCamera=UIFactory.tCanvas.GetProperty("worldCamera",bf)?.GetValue(cc) as Camera;if(canvasCamera==null)canvasCamera=Camera.main;}}catch{}break;}t=t.parent;}
+            while(t!=null){var cc=t.GetComponent(UIFactory.tCanvas);if(cc!=null){try{var rmP=UIFactory.pCanvasRenderMode;int rm=rmP!=null?(int)rmP.GetValue(cc):0;if(rm!=0){canvasCamera=UIFactory.pCanvasWorldCamera?.GetValue(cc) as Camera;if(canvasCamera==null)canvasCamera=Camera.main;}}catch{}break;}t=t.parent;}
         }
         // When true, ClickHandlers ignore clicks — an IMGUI modal owns the screen.
         // Bug #75: the uGUI click-blocker only stops EventSystem raycasts, but
-        // ClickHandler polls Input.GetMouseButtonDown directly and does its own
+        // ClickHandler polls the mouse button directly and does its own
         // hit test, bypassing the blocker entirely — so shop/artist buttons behind
         // the artist price/stock modal still fired ("clickable through the menu").
         // CompetitiveUI sets this whenever any IMGUI modal is open, the same
         // condition that drives the uGUI blocker.
         public static bool ModalBlockInput;
-        // Set on handlers that belong to the CURRENT modal itself (e.g. the
-        // info-popup's click-anywhere-to-close backdrop) so they keep working
-        // while ModalBlockInput suppresses every handler BEHIND the modal.
+        // Set on handlers outside every surface that stay alive while
+        // ModalBlockInput suppresses the page (the header strip's icons). What
+        // belongs to a surface acts by standing under its root while it is the
+        // top one (InputSurfaceRules), marked or not.
         public bool bypassModalBlock;
         // Sept 7 item 1 (contract 7 / 1-1a): while a BACKDROPLESS modal (confirm,
         // player search, mail report modal, session report, ...) is up, every
-        // bypass handler in every popup is inert as well — such a modal is
+        // handler in every popup is inert as well, such a modal being
         // topmost by definition. Written ONLY by CompetitiveUI, beside
         // ModalBlockInput's single writer.
         public static bool BypassSuspended;
+        // Ask item 10: a settings line is one click target that holds its own
+        // controls. With this set, the handler acts only on a gesture it OWNS
+        // (OwnsPoint): one whose topmost descendant graphic belongs to no
+        // nearer ClickHandler or Selectable. Off, the handler acts on any
+        // gesture inside its rect, whatever its descendants hold.
+        public bool yieldToChildControls;
+        private bool pressed, dragged;
+        private float drivenUntil = -1f;   // DriveGesture in flight: real input ignored until then (self-expiring)
+        private Vector3 pressPos;
+        private int polledFrame = -1;                      // the frame Poll last read real input in
+        private bool drvRelease; private Vector3 drvAt;    // DriveGesture's release, consumed by the first Poll
+        private PoolBinding pressBinding; private object pressIdentity;   // the pooled-row identity the press saw
+        private Transform pressRoot; private ulong pressDigest; private int pressDigestN; private double pressMicros;   // SETTINGS-R6: what the row showed at the press (RowDigest)
+        private int disabledFrame = -1;                    // the frame of the last OnDisable (SETTINGS-R3 M2)
+        private static bool drvBtnSet, drvBtnUp;           // DriveButtonFrame's frame fact (a left release or not) for one listener call
+        // SETTINGS-R4 M1: the handlers holding a live press, for FlushRelease.
+        // Added on a press and by CarryPress (and at an enable that keeps a
+        // press); removed on a clear, a release and OnDestroy; a destroyed or
+        // inactive member is skipped and removed by the flush itself.
+        private static readonly HashSet<ClickHandler> livePresses = new HashSet<ClickHandler>();
+        /// <summary>SETTINGS-R6 (ruling ASK10-R6-A1): why the last decided
+        /// release did not act ("identity": SameTarget; "display": SameDisplay;
+        /// null: it acted or was not a click), and the digest's cost - the press
+        /// read plus the release read of each decided gesture - for the drive.</summary>
+        internal static string LastRefusal;
+        internal static double DigestLastMicros, DigestMaxMicros; internal static int DigestGestures;
+        /// <summary>The settings drive's negative control (dneg): while set,
+        /// SameDisplay admits every release, so the display witnesses show the
+        /// comparison is what refuses them. Written only through
+        /// DriveSetSkipDisplay, which only NativeUI.SettingsDrive.cs calls
+        /// (G21-digest), and reset there in a finally.</summary>
+        internal static bool DriveSkipDisplay { get; private set; }
+        internal static void DriveSetSkipDisplay(bool on) { DriveSkipDisplay = on; }
+
+        /// <summary>The owner rule, as uGUI dispatches a press in the
+        /// hierarchies this mod builds: among this handler's active
+        /// descendants, the enabled raycast-target graphics under the point;
+        /// the last in depth-first hierarchy order is drawn last, so it is the
+        /// one uGUI hits when no nested Canvas overrides the sorting; from it,
+        /// the nearest ancestor-or-self holding a ClickHandler or a Selectable
+        /// owns the point. Not modelled (none occurs under a settings row): a
+        /// CanvasGroup with blocksRaycasts off, a nested sorting Canvas, a
+        /// graphic's custom raycast filter, depth and culling rules. True when
+        /// that owner is this handler's own GameObject, or when no descendant
+        /// graphic is under the point (the handler's own surface).</summary>
+        private bool OwnsPoint(Vector3 point)
+        {
+            Type sel = UIFactory.tButton != null ? UIFactory.tButton.BaseType : null;   // UnityEngine.UI.Selectable
+            Transform top = null;
+            foreach (var t in GetComponentsInChildren<RectTransform>(false))
+            {
+                if (t == rt) continue;
+                if (IsRaycastGraphic(t) && ContainsScreenPoint(t, point)) top = t;
+            }
+            if (top == null) return true;
+            for (Transform c = top; c != null; c = c.parent)
+            {
+                if (c == transform) return true;
+                if (c.GetComponent<ClickHandler>() != null || (sel != null && c.GetComponent(sel) != null)) return false;
+            }
+            return true;
+        }
+
+        private static Type tGraphic; private static PropertyInfo pGraphicRaycast; private static bool graphicTried;
+        /// <summary>An enabled UnityEngine.UI.Graphic (an Image, a TMP text)
+        /// whose raycastTarget is true: the candidates uGUI's raycaster
+        /// considers. uGUI applies more (a CanvasGroup's blocksRaycasts, a
+        /// graphic's raycast filter, culling); this check does not.</summary>
+        internal static bool IsRaycastGraphic(Transform t)
+        {
+            if (!graphicTried)
+            {
+                graphicTried = true;
+                try
+                {
+                    // Image : MaskableGraphic : Graphic, all in the UI assembly.
+                    for (var b = UIFactory.tImage; b != null; b = b.BaseType)
+                        if (b.FullName == "UnityEngine.UI.Graphic") { tGraphic = b; break; }
+                    pGraphicRaycast = tGraphic?.GetProperty("raycastTarget", BindingFlags.Public | BindingFlags.Instance);
+                }
+                catch { tGraphic = null; }
+            }
+            if (tGraphic == null || pGraphicRaycast == null) return false;
+            try
+            {
+                var g = t.GetComponent(tGraphic) as Behaviour;
+                return g != null && g.enabled && (bool)pGraphicRaycast.GetValue(g);
+            }
+            catch { return false; }
+        }
+
+        private static PropertyInfo pEsCurrent, pEsDragThreshold; private static bool esTried;
+        /// <summary>The EventSystem's pixelDragThreshold (read, never written:
+        /// the EventSystem itself is never touched), 10 px when unreadable -
+        /// the distance at which uGUI turns a press into a drag.</summary>
+        internal static float DragThreshold()
+        {
+            if (!esTried)
+            {
+                esTried = true;
+                try
+                {
+                    Type tEs = UIFactory.tButton != null ? UIFactory.tButton.Assembly.GetType("UnityEngine.EventSystems.EventSystem") : null;
+                    if (tEs == null)
+                        foreach (var asm in AppDomain.CurrentDomain.GetAssemblies()) { tEs = asm.GetType("UnityEngine.EventSystems.EventSystem"); if (tEs != null) break; }
+                    pEsCurrent = tEs?.GetProperty("current", BindingFlags.Public | BindingFlags.Static);
+                    pEsDragThreshold = tEs?.GetProperty("pixelDragThreshold", BindingFlags.Public | BindingFlags.Instance);
+                }
+                catch { pEsCurrent = null; pEsDragThreshold = null; }
+            }
+            try
+            {
+                var es = pEsCurrent?.GetValue(null, null);
+                if (es != null && pEsDragThreshold != null) { int px = (int)pEsDragThreshold.GetValue(es, null); if (px > 0) return px; }
+            }
+            catch { }
+            return 10f;
+        }
+
+        /// <summary>F9 (CLIENT-FOLD-4-FIX1, lesson 1337): does the surface that owns the
+        /// input own what stands at t: the click gate's own rule over the open surfaces,
+        /// for a thing that carries no mark (the cut-text line asks it per cell).</summary>
+        internal static bool SurfaceOwns(Transform t)
+        {
+            return t != null && OwnerAllows(t, false);
+        }
+
+        /// <summary>Fold fix 1 (F5): the modal question of the press, the release
+        /// and the Submit, asked in one place (OwnerAllows).</summary>
+        private bool ModalAllows()
+        {
+            return OwnerAllows(transform, bypassModalBlock);
+        }
+
+        /// <summary>The one place the click gate's rule is asked:
+        /// InputSurfaceRules.Acts over the open surfaces.</summary>
+        private static bool OwnerAllows(Transform t, bool bypass)
+        {
+            return InputSurfaceRules.Acts(ModalBlockInput, BypassSuspended, InputSurface.Under(t), bypass);
+        }
+
+        /// <summary>Every gate a press and its release must both pass.</summary>
+        private bool Eligible(Vector3 mp)
+        {
+            if (rt == null || onClick == null || !isActiveAndEnabled) return false;   // a disabled handler (SetButtonInteractable) never acts
+            if (!ModalAllows()) return false;
+            if (!cameraResolved) ResolveCamera();
+            if (ChatOverlayTmp.OwnsScreenPoint(mp)) return false;/* Ask 2 (Nov 2026): a SOLID chat panel (SCR menu open) owns the clicks over its body, like the pinned card below; without this a control hidden under the opaque panel still fired (Codex ASK2-R1 M1). False whenever the panel is translucent, so rounds are unchanged. Checked at the press and at the release, as every gate here is. */
+            if (ProfileCard.SwallowsClickAt(mp)) return false;/* Sept 6 item a: a PINNED profile card owns the clicks over its own body and nothing else (design v2 A-1); this poll never saw uGUI raycasts (#141) */
+            return ContainsScreenPoint(rt, mp) && IsInsideAncestorMasks(mp) && (!yieldToChildControls || OwnsPoint(mp));
+        }
+
+        /// <summary>UI pass 1 (U5, read by UiAudit alone): the gate that stops a click
+        /// at this point, or null. Eligible decides; the rest only names it.</summary>
+        internal string GateAt(Vector3 mp)
+        {
+            if (Eligible(mp)) return null;
+            if (rt == null || onClick == null) return "no callback";
+            if (!isActiveAndEnabled) return GateDisabled;
+            if (!ModalAllows()) return GateBehind;
+            if (ChatOverlayTmp.OwnsScreenPoint(mp)) return "the chat panel takes the click";
+            if (ProfileCard.SwallowsClickAt(mp)) return "the pinned card takes the click";
+            return !ContainsScreenPoint(rt, mp) || !IsInsideAncestorMasks(mp) ? "its centre is masked" : GateOwnControl;
+        }
+        internal const string GateDisabled = "greyed", GateBehind = "the top surface takes the click", GateOwnControl = "a control of its own takes the click";
+
+        /// <summary>The press: record it when eligible; never invoke.</summary>
+        private void GesturePress(Vector3 mp)
+        {
+            pressed = false; dragged = false;
+            if (!Eligible(mp)) return;
+            pressed = true; pressPos = mp;
+            pressBinding = GetComponentInParent<PoolBinding>(); pressIdentity = pressBinding != null ? pressBinding.Identity : null;
+            pressRoot = RowDigest.RootOf(this); pressDigest = RowDigest.Timed(pressRoot, out pressDigestN, out pressMicros);
+            livePresses.Add(this);
+        }
+
+        /// <summary>While held: a pointer that has moved the drag threshold
+        /// from the press point makes the gesture a drag, for good.</summary>
+        private void GestureTrack(Vector3 mp)
+        {
+            if (!pressed || dragged) return;
+            float th = DragThreshold();
+            if ((mp - pressPos).sqrMagnitude >= th * th) dragged = true;
+        }
+
+        /// <summary>The release: one invoke, only for a recorded, undragged
+        /// press on the same pooled-row identity, whose handler is still
+        /// eligible at the release point.</summary>
+        private void GestureRelease(Vector3 mp)
+        {
+            LastRefusal = pressed && !dragged ? "identity" : null;   // SameDisplay replaces it once the identity holds
+            bool click = pressed && !dragged && SameTarget() && SameDisplay();
+            pressed = false; dragged = false; pressBinding = null; pressIdentity = null; pressRoot = null;
+            livePresses.Remove(this);
+            if (click && Eligible(mp)) onClick.Invoke();
+        }
+
+        /// <summary>SETTINGS-R2 H2: the release acts on what the press saw.
+        /// False when the nearest PoolBinding above this handler is another
+        /// one than at the press, or is now bound to a different identity (a
+        /// pooled row refilled with another card, player or entry between
+        /// the press and the release). A repaint that binds the same identity
+        /// keeps the gesture.</summary>
+        private bool SameTarget()
+        {
+            var now = GetComponentInParent<PoolBinding>();
+            if (now != pressBinding) return false;
+            return now == null || Equals(now.Identity, pressIdentity);
+        }
+
+        /// <summary>SETTINGS-R6 (ruling ASK10-R6-A1, learning #265 at run
+        /// time): the release acts on what the row SHOWED at the press. The
+        /// row is RowDigest.RootOf (the outermost PoolBinding holder above the
+        /// handler, else the handler); false when that root is another object
+        /// than at the press or its digest - every rendered text, sprite,
+        /// colour, toggle, slider, interactable and active flag under it -
+        /// differs. A repaint that shows the same values keeps the gesture.
+        /// Records the release read's cost beside the press read's.</summary>
+        private bool SameDisplay()
+        {
+            var root = RowDigest.RootOf(this);
+            int n; double us;
+            ulong d = RowDigest.Timed(root, out n, out us);
+            DigestLastMicros = pressMicros + us; DigestGestures++;
+            if (DigestLastMicros > DigestMaxMicros) DigestMaxMicros = DigestLastMicros;
+            bool same = DriveSkipDisplay || (root == pressRoot && d == pressDigest && n == pressDigestN);
+            LastRefusal = same ? null : "display";
+            return same;
+        }
+
+        /// <summary>SETTINGS-R3 M2 and R4 M1, the press lifetime: a press
+        /// ends at its own release (acting only when undragged and SameTarget
+        /// and Eligible admit it), a new press, a poll that finds the button
+        /// up with no release edge seen, CarryPress moving it to another
+        /// handler, the object's destruction, or an enable that cannot vouch
+        /// for the gesture - one in a later frame than the disable, ALWAYS,
+        /// even while the button is still held (the handler missed that
+        /// interval's release and drag edges; G13b), or one in the same frame
+        /// while the left button is neither held nor released in this frame.
+        /// So only a SAME-FRAME hide and show preserves a press: a repaint
+        /// that hides and shows the control in one frame keeps it, also in
+        /// the frame of its release, which Poll then decides exactly as it
+        /// would without the repaint; a control hidden in frame F and shown
+        /// again in a later frame under a held press activates nothing at
+        /// that release (SETTINGS-R5 M1). A repaint entry that runs before the
+        /// handlers' own Update calls FlushRelease first, so the release is
+        /// decided before anything is hidden or destroyed.</summary>
+        private void OnDisable() { disabledFrame = Time.frameCount; drvRelease = false; }
+        private void OnEnable()
+        {
+            if (!pressed) return;
+            bool driven = Time.unscaledTime < drivenUntil;
+            bool held = driven || Input.GetMouseButton(0);
+            bool releasedNow = !driven && Input.GetMouseButtonUp(0);
+            // a later-frame enable ends the press unconditionally, held or not;
+            // a same-frame enable keeps it while held or released this frame
+            if (disabledFrame != Time.frameCount || (!held && !releasedNow)) { ClearPress(); return; }
+            livePresses.Add(this);
+        }
+        private void OnDestroy() { livePresses.Remove(this); }
+        private void ClearPress() { pressed = false; dragged = false; pressBinding = null; pressIdentity = null; pressRoot = null; livePresses.Remove(this); }
+
+        /// <summary>SETTINGS-R4 M1, the release flush. In a frame with a left
+        /// release (or a driven release handed to a handler), every active
+        /// handler holding a press runs its Poll now - the same once-per-
+        /// frame step its Update and its Button listener run, so the release
+        /// is decided exactly as Poll would decide it and the later Poll is a
+        /// no-op. Called first by every repaint entry that can run before the
+        /// handlers' Update (NativeUI.Tick, RefreshLiveSeries, the tile
+        /// face/text swaps), so no repaint hides, disables or destroys a
+        /// control between its release and that decision. Iterates a
+        /// snapshot; destroyed and inactive members are skipped and removed
+        /// (an enable that keeps a press adds it back).</summary>
+        internal static void FlushRelease()
+        {
+            if (livePresses.Count == 0) return;
+            bool realUp = Input.GetMouseButtonUp(0);
+            foreach (var h in new List<ClickHandler>(livePresses))
+            {
+                if (h == null || !h.isActiveAndEnabled || !h.pressed) { livePresses.Remove(h); continue; }
+                bool driven = Time.unscaledTime < h.drivenUntil;
+                if (driven ? h.drvRelease : realUp) h.Poll();
+            }
+        }
+
+        /// <summary>SETTINGS-R3 M2: a presentation swap that hides the handler
+        /// holding a press and shows another one for the same target (a
+        /// player-card tile's face and text block) moves the press to the
+        /// shown handler, which then resolves the release; the hidden one
+        /// keeps nothing. SETTINGS-R6: `swap` is the swap itself (its
+        /// SetActive calls and the placement after them). The row's display
+        /// is compared BEFORE the swap - a press whose row already changed is
+        /// cleared, as its release would refuse it - and the carried baseline
+        /// is read AFTER the swap, so the swap is the only change vouched for.</summary>
+        internal static void CarryPress(GameObject from, GameObject to, System.Action swap)
+        {
+            var a = from != null ? from.GetComponent<ClickHandler>() : null;
+            var b = to != null ? to.GetComponent<ClickHandler>() : null;
+            bool carry = a != null && b != null && a != b && a.pressed;
+            if (carry && !a.SameDisplay()) { a.ClearPress(); carry = false; }
+            if (swap != null) swap();
+            if (!carry) return;
+            b.pressed = true; b.dragged = a.dragged; b.pressPos = a.pressPos;
+            b.pressBinding = a.pressBinding; b.pressIdentity = a.pressIdentity;
+            b.pressRoot = RowDigest.RootOf(b); b.pressDigest = RowDigest.Timed(b.pressRoot, out b.pressDigestN, out b.pressMicros);
+            b.drivenUntil = a.drivenUntil; b.disabledFrame = Time.frameCount;
+            livePresses.Add(b);
+            a.ClearPress();
+        }
+
+        /// <summary>SETTINGS-R3 M2 and R4 M1: true while an active, enabled
+        /// handler under root holds a press whose button is still down, or was
+        /// released in this frame and not yet decided (or a driven gesture is
+        /// in flight): a renderer that would destroy and rebuild those
+        /// controls defers until the release is consumed.</summary>
+        internal static bool PressHeldUnder(Transform root)
+        {
+            if (root == null) return false;
+            foreach (var h in root.GetComponentsInChildren<ClickHandler>(false))
+                if (h.isActiveAndEnabled && h.pressed && (Time.unscaledTime < h.drivenUntil || Input.GetMouseButton(0) || Input.GetMouseButtonUp(0))) return true;
+            return false;
+        }
+
+        /// <summary>The uGUI Button's listener for a control this handler
+        /// polls (CreateButton, AddClick, WireButton): FromButton.</summary>
+        internal static UnityEngine.Events.UnityAction ButtonListener(GameObject go)
+        {
+            return () => { var h = go != null ? go.GetComponent<ClickHandler>() : null; if (h != null) h.FromButton(); };
+        }
+
+        /// <summary>The Button half. uGUI invokes onClick for a pointer click,
+        /// which it only sends in a frame with a left release, and for a
+        /// Submit (keyboard or gamepad on the selected Button). A frame with a
+        /// left release takes the POINTER path and nothing else: the listener
+        /// only resolves the frame's gesture (Poll), which acts on a press it
+        /// recorded inside this control, undragged, on the same identity, and
+        /// refuses a release whose press it never saw (a press outside the
+        /// control, or one made while the handler was disabled). Only a call
+        /// in a frame with NO left release is a Submit: one activation
+        /// (SubmitActivate) through onClick and its ClickGuard claim. A Submit
+        /// that coincides with a left release is refused; the user presses
+        /// again. While a DriveGesture is in flight the call is that gesture's
+        /// uGUI half, so it counts as a release.</summary>
+        internal void FromButton()
+        {
+            bool up;
+            if (drvBtnSet) { drvBtnSet = false; up = drvBtnUp; }
+            else if (Time.unscaledTime < drivenUntil) up = true;
+            else up = Input.GetMouseButtonUp(0);
+            Poll();                                        // this frame's pointer step (real input once per frame)
+            if (up) return;                                // a left release: the pointer path, decided by Poll alone
+            SubmitActivate();
+        }
+
+        /// <summary>A Submit: one activation, with the gates that have no
+        /// point to test (active and enabled, a callback, not behind a
+        /// modal); no drag or release semantics. Reached only from a
+        /// FromButton call in a frame without a left release.</summary>
+        private void SubmitActivate()
+        {
+            if (rt == null || onClick == null || !isActiveAndEnabled) return;
+            if (!ModalAllows()) return;
+            onClick.Invoke();
+        }
+
+        /// <summary>The settings drive's Button seam (NativeUI.SettingsDrive.cs
+        /// only): `invokeButton` runs the Button's real onClick with this
+        /// call's frame fact - a left release this frame or not - in place of
+        /// the mouse. mouseUp true is the pointer path: never a Submit.</summary>
+        internal static bool DriveButtonFrame(bool mouseUp, System.Func<bool> invokeButton)
+        {
+            drvBtnSet = true; drvBtnUp = mouseUp;
+            try { return invokeButton(); }
+            finally { drvBtnSet = false; }
+        }
+
+        /// <summary>The settings drive's seam (called from
+        /// NativeUI.SettingsDrive.cs only; no key, button or console command
+        /// reaches it). One driven gesture, delivered to every active
+        /// ClickHandler under `root` as a real press reaches every poller: each
+        /// runs its real press path at pressAt; after `hold` seconds `held`
+        /// runs (a witness reads what the press alone left); then, in one
+        /// frame, each handler is handed the release at releaseAt and resolves
+        /// it through its real Poll (track, then release). `released` (where a
+        /// witness invokes the uGUI Button's listener) runs before the pollers
+        /// when uguiFirst - uGUI's order, a release before its drag step - and
+        /// after them otherwise; either way the gesture resolves once. Those
+        /// handlers ignore real mouse input while it is in flight
+        /// (self-expiring one second past the hold).</summary>
+        internal static IEnumerator DriveGesture(Transform root, Vector3 pressAt, Vector3 releaseAt, float hold,
+            System.Action held, System.Action released, bool uguiFirst = false)
+        {
+            var hs = root != null ? root.GetComponentsInChildren<ClickHandler>(false) : new ClickHandler[0];
+            float until = Time.unscaledTime + Mathf.Max(0f, hold);
+            foreach (var h in hs) { h.drivenUntil = until + 1f; h.GesturePress(pressAt); }
+            while (Time.unscaledTime < until) yield return 0f;
+            try
+            {
+                if (held != null) held();
+                hs = DriveRecollect(root, hs);   // a handler `held` showed (a carried press) receives the release too
+                foreach (var h in hs) if (h != null) { h.drvRelease = true; h.drvAt = releaseAt; }
+                if (uguiFirst && released != null) released();
+                foreach (var h in hs) if (h != null) h.Poll();
+                if (!uguiFirst && released != null) released();
+            }
+            finally { foreach (var h in hs) if (h != null) { h.drivenUntil = -1f; h.drvRelease = false; } }
+        }
+
+        private static ClickHandler[] DriveRecollect(Transform root, ClickHandler[] hs)
+        {
+            var all = new List<ClickHandler>(hs);
+            if (root != null) foreach (var h in root.GetComponentsInChildren<ClickHandler>(false)) if (!all.Contains(h)) all.Add(h);
+            return all.ToArray();
+        }
+
+        /// <summary>The drive's screen point at fractions (fx, fy) of a
+        /// target's rect, through this handler's canvas camera: the projection
+        /// its own hit test uses.</summary>
+        internal Vector3 DriveScreenPoint(RectTransform target, float fx, float fy)
+        {
+            if (!cameraResolved) ResolveCamera();
+            var c = new Vector3[4];
+            target.GetWorldCorners(c);
+            float minX = float.PositiveInfinity, minY = float.PositiveInfinity;
+            float maxX = float.NegativeInfinity, maxY = float.NegativeInfinity;
+            for (int i = 0; i < 4; i++)
+            {
+                Vector3 s = canvasCamera != null ? canvasCamera.WorldToScreenPoint(c[i]) : c[i];
+                minX = Mathf.Min(minX, s.x); minY = Mathf.Min(minY, s.y);
+                maxX = Mathf.Max(maxX, s.x); maxY = Mathf.Max(maxY, s.y);
+            }
+            return new Vector3(Mathf.Lerp(minX, maxX, fx), Mathf.Lerp(minY, maxY, fy), 0f);
+        }
+
+        private static readonly float[] DevPoints = { 0.5f, 0.25f, 0.75f };
+        /// <summary>The broadcast seat's lever (NativeUI.DevPressUnder): would a
+        /// press inside this control pass every gate of a press (Eligible)? Asked
+        /// at the centre and at the quarter points of its rect; false: no point of
+        /// it takes a click.</summary>
+        internal bool DevTakesClick()
+        {
+            if (rt == null) return false;
+            foreach (float fy in DevPoints)
+                foreach (float fx in DevPoints)
+                    if (Eligible(DriveScreenPoint(rt, fx, fy))) return true;
+            return false;
+        }
+
         private bool ContainsScreenPoint(RectTransform target, Vector3 point)
         {
             if (target == null) return false;
@@ -1328,21 +2020,252 @@ namespace CompetitiveRounds
             }
             return true;
         }
-        private void Update()
+        private void Update(){Poll();}
+
+        /// <summary>The frame's gesture step, run once per frame whichever
+        /// source asks first: this handler's Update or its uGUI Button's
+        /// listener (ButtonListener). While a DriveGesture is in flight real
+        /// input is ignored, and the drive's release is resolved by the first
+        /// Poll that sees it.</summary>
+        private void Poll()
         {
-            if(rt==null||onClick==null||!gameObject.activeInHierarchy)return;
-            if(ModalBlockInput&&(!bypassModalBlock||BypassSuspended))return;
-            if(!Input.GetMouseButtonDown(0))return;
-            if(!cameraResolved)ResolveCamera();
-            Vector3 mp=Input.mousePosition;
-            if(ProfileCard.SwallowsClickAt(mp))return;/* Sept 6 item a: a PINNED profile card owns the clicks over its own body and nothing else (design v2 A-1); this poll never saw uGUI raycasts (#141) */
-            if(ContainsScreenPoint(rt,mp)&&IsInsideAncestorMasks(mp))onClick.Invoke();
+            if(rt==null||onClick==null)return;
+            bool down,up,held;Vector3 mp;
+            if(Time.unscaledTime<drivenUntil){if(!drvRelease)return;drvRelease=false;down=false;up=true;held=false;mp=drvAt;}
+            else{if(polledFrame==Time.frameCount)return;polledFrame=Time.frameCount;down=Input.GetMouseButtonDown(0);up=Input.GetMouseButtonUp(0);held=Input.GetMouseButton(0);mp=Input.mousePosition;}
+            if(!down&&!pressed)return;
+            // A press and its release can land in ONE frame (a quick click at
+            // a low frame rate): the press is recorded first, then released.
+            if(down)GesturePress(mp);
+            if(!pressed)return;
+            GestureTrack(mp);
+            if(up)GestureRelease(mp);
+            else if(!held)ClearPress();   // the release edge was missed (focus loss): nothing fires
+        }
+    }
+
+    // SETTINGS-R2 H2: the semantic identity a POOLED row is bound to - a row
+    // or tile built once and refilled with other data while it stays active.
+    // Its fill function calls Bind(root, identity) on every fill; a
+    // ClickHandler under that root records the identity at the press and
+    // cancels the release when it changed, so a release never acts on a card,
+    // player or entry other than the one pressed. Binding the same identity
+    // again (a repaint) changes nothing.
+    public class PoolBinding : MonoBehaviour
+    {
+        internal object Identity;
+        internal static void Bind(GameObject root, object identity)
+        {
+            if (root == null) return;
+            var b = root.GetComponent<PoolBinding>();
+            if (b == null) b = root.AddComponent<PoolBinding>();
+            b.Identity = identity;
+        }
+    }
+
+    // SETTINGS-R6 (ruling ASK10-R6-A1): a renderer that changes while the
+    // operation of every control on its row stays the same (an animation, an
+    // asynchronously arriving decoration). RowDigest skips its subtree. Every
+    // marking site is pinned with the binding or witness that covers what it
+    // shows (G21-volatile); a renderer showing an operation's datum is never
+    // marked. A renderer that should have been marked fails as a refusal.
+    public class DigestVolatile : MonoBehaviour { }
+
+    // SETTINGS-R7 H2: a COLOUR-ONLY volatile mark. On a marked object (the
+    // root included) RowDigest skips each Graphic's colour and reads its text
+    // with rich-text colour tags removed: a per-frame tint or a colour tick
+    // never changes the digest, while the characters, the sprite, the active
+    // flag and every other renderer stay hashed. Pinned like DigestVolatile.
+    public class DigestTint : MonoBehaviour { }
+
+    // SETTINGS-R6 (ruling ASK10-R6-A1): the digest of what a row renders,
+    // read from its renderers by reflection, compared by ClickHandler at the
+    // release against the press (SameDisplay). Read: every transform under
+    // the root, inactive ones included, in hierarchy order - its sibling
+    // index and active flag; for an object active in the hierarchy, each
+    // uGUI Graphic's colour, enabled flag and its text, sprite or texture
+    // (by instance), each Selectable's interactable flag and its isOn or
+    // value, a CanvasGroup's alpha and a ClickHandler's enabled flag. Sizes
+    // and positions are not read. FNV-1a 64 over the values, plus the count.
+    internal static class RowDigest
+    {
+        internal static void Volatile(GameObject go)
+        {
+            if (go != null && go.GetComponent<DigestVolatile>() == null) go.AddComponent<DigestVolatile>();
+        }
+
+        internal static void VolatileTint(GameObject go)
+        {
+            if (go != null && go.GetComponent<DigestTint>() == null) go.AddComponent<DigestTint>();
+        }
+
+        // SETTINGS-R7 H2: the text a tint mark hashes: rich-text colour tags
+        // (<color=...>, </color>, any case) removed, every other character kept.
+        private static string StripColourTags(string s)
+        {
+            var buf = new char[s.Length];
+            int n = 0, i = 0;
+            while (i < s.Length)
+            {
+                int j = i + 1;
+                if (s[i] == '<' && j < s.Length && s[j] == '/') j++;
+                int k = j + 5;
+                if (s[i] == '<' && k < s.Length && (s[j] | 32) == 'c' && (s[j + 1] | 32) == 'o' && (s[j + 2] | 32) == 'l'
+                    && (s[j + 3] | 32) == 'o' && (s[j + 4] | 32) == 'r' && (s[k] == '>' || (s[k] == '=' && j == i + 1)))
+                {
+                    int e = k;
+                    while (e < s.Length && s[e] != '>') e++;
+                    if (e < s.Length) { i = e + 1; continue; }
+                }
+                buf[n++] = s[i++];
+            }
+            return new string(buf, 0, n);
+        }
+
+        /// <summary>The row a handler belongs to: the OUTERMOST PoolBinding
+        /// holder at or above it (the whole bound entity), or the handler's
+        /// own object when nothing above it is bound.</summary>
+        internal static Transform RootOf(Component h)
+        {
+            if (h == null) return null;
+            Transform best = null;
+            for (var t = h.transform; t != null; t = t.parent) if (t.GetComponent<PoolBinding>() != null) best = t;
+            return best != null ? best : h.transform;
+        }
+
+        private static Type tGraphic, tSelectable, tCanvasGroup; private static bool typesTried;
+        private static readonly Dictionary<Type, PropertyInfo[]> props = new Dictionary<Type, PropertyInfo[]>();
+        private static readonly List<Component> comps = new List<Component>();
+        private static readonly List<Transform> stack = new List<Transform>();
+
+        private static void Types()
+        {
+            typesTried = true;
+            try
+            {
+                for (var b = UIFactory.tImage; b != null; b = b.BaseType)
+                    if (b.FullName == "UnityEngine.UI.Graphic") { tGraphic = b; break; }
+                tSelectable = UIFactory.tButton != null ? UIFactory.tButton.BaseType : null;
+                tCanvasGroup = UIFactory.tCanvasGroup;
+            }
+            catch { }
+        }
+
+        private static PropertyInfo Prop(Type t, string name, Type ret)
+        {
+            try
+            {
+                foreach (var p in t.GetProperties(BindingFlags.Public | BindingFlags.Instance))
+                    if (p.Name == name && p.CanRead && p.GetIndexParameters().Length == 0 && (ret == null || ret.IsAssignableFrom(p.PropertyType)))
+                        return p;
+            }
+            catch { }
+            return null;
+        }
+
+        private static PropertyInfo[] PropsOf(Type t)
+        {
+            PropertyInfo[] a;
+            if (props.TryGetValue(t, out a)) return a;
+            var l = new List<PropertyInfo>();
+            if (tGraphic != null && tGraphic.IsAssignableFrom(t))
+            {
+                l.Add(Prop(t, "color", typeof(Color)));
+                l.Add(Prop(t, "text", typeof(string)));
+                l.Add(Prop(t, "sprite", typeof(Sprite)));
+                l.Add(Prop(t, "texture", typeof(Texture)));
+            }
+            if (tSelectable != null && tSelectable.IsAssignableFrom(t))
+            {
+                l.Add(Prop(t, "interactable", typeof(bool)));
+                l.Add(Prop(t, "isOn", typeof(bool)));
+                l.Add(Prop(t, "value", typeof(float)));
+            }
+            if (tCanvasGroup != null && tCanvasGroup.IsAssignableFrom(t)) l.Add(Prop(t, "alpha", typeof(float)));
+            l.RemoveAll(p => p == null);
+            a = l.ToArray();
+            props[t] = a;
+            return a;
+        }
+
+        private static ulong Mix(ulong h, ulong v)
+        {
+            for (int i = 0; i < 8; i++) { h ^= v & 0xffUL; h *= 1099511628211UL; v >>= 8; }
+            return h;
+        }
+
+        private static ulong MixValue(ulong h, object v)
+        {
+            if (v == null) return Mix(h, 0x9e3779b97f4a7c15UL);
+            var s = v as string;
+            if (s != null) { h = Mix(h, (ulong)s.Length); foreach (char c in s) h = Mix(h, c); return h; }
+            if (v is bool) return Mix(h, (bool)v ? 3UL : 5UL);
+            if (v is float) return Mix(h, (uint)BitConverter.SingleToInt32Bits((float)v));
+            if (v is Color) { var c = (Color)v; h = MixValue(h, c.r); h = MixValue(h, c.g); h = MixValue(h, c.b); return MixValue(h, c.a); }
+            var o = v as UnityEngine.Object;
+            if (o != null) return Mix(h, (uint)o.GetInstanceID());
+            if (v is UnityEngine.Object) return Mix(h, 0x7fUL);   // a destroyed object
+            return Mix(h, (uint)v.GetHashCode());
+        }
+
+        /// <summary>The digest of everything under root (see the class
+        /// comment); count is the number of transforms read.</summary>
+        internal static ulong Read(Transform root, out int count)
+        {
+            count = 0;
+            ulong h = 14695981039346656037UL;
+            if (root == null) return 0UL;
+            if (!typesTried) Types();
+            stack.Clear(); stack.Add(root);
+            while (stack.Count > 0)
+            {
+                var t = stack[stack.Count - 1]; stack.RemoveAt(stack.Count - 1);
+                if (t == null) continue;
+                count++;
+                h = Mix(h, (ulong)t.GetSiblingIndex());
+                if (t != root && t.GetComponent<DigestVolatile>() != null) { h = Mix(h, 0x56UL); continue; }
+                var go = t.gameObject;
+                h = Mix(h, go.activeSelf ? 1UL : 2UL);
+                if (go.activeInHierarchy)
+                {
+                    bool tint = go.GetComponent<DigestTint>() != null;   // SETTINGS-R7 H2
+                    comps.Clear(); go.GetComponents(comps);
+                    foreach (var c in comps)
+                    {
+                        if (c == null) continue;
+                        var ty = c.GetType();
+                        var ps = PropsOf(ty);
+                        bool graphic = tGraphic != null && tGraphic.IsAssignableFrom(ty);
+                        if (graphic || c is ClickHandler || (tSelectable != null && tSelectable.IsAssignableFrom(ty)))
+                            h = Mix(h, ((Behaviour)c).enabled ? 7UL : 11UL);
+                        foreach (var p in ps)
+                        {
+                            if (tint && p.PropertyType == typeof(Color)) { h = Mix(h, 0x54UL); continue; }   // PropsOf: colour is the one Color property
+                            object v;
+                            try { v = p.GetValue(c, null); } catch { v = ""; }
+                            if (tint && v is string) v = StripColourTags((string)v);   // PropsOf: text is the one string property
+                            h = MixValue(h, v);
+                        }
+                    }
+                }
+                for (int i = t.childCount - 1; i >= 0; i--) stack.Add(t.GetChild(i));
+            }
+            return h;
+        }
+
+        /// <summary>Read, with its cost in microseconds.</summary>
+        internal static ulong Timed(Transform root, out int count, out double micros)
+        {
+            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            ulong d = Read(root, out count);
+            micros = (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000000.0 / System.Diagnostics.Stopwatch.Frequency;
+            return d;
         }
     }
 
     public static partial class NativeUI
     {
-        private static readonly Color C_BG=new Color(0.06f,0.07f,0.09f,0.96f),C_PANEL=new Color(0.10f,0.11f,0.14f,0.92f);
+        private static readonly Color C_BG=new Color(0.06f,0.07f,0.09f,PageBackdropRules.OverAGame),C_PANEL=new Color(0.10f,0.11f,0.14f,0.92f);
         private static readonly Color C_WHITE=Color.white,C_SUB=new Color(0.8f,0.85f,1f),C_LABEL=new Color(0.7f,0.7f,0.75f);
         private static readonly Color C_GOLD=new Color(1f,0.85f,0.3f),C_BLUE=new Color(0.4f,0.8f,1f),C_GREEN=Color.green,C_RED=new Color(1f,0.4f,0.4f),C_DIM=new Color(0.5f,0.5f,0.55f);
         private static readonly Color C_TAB=new Color(0.16f,0.17f,0.22f,0.90f),C_TABACT=new Color(0.22f,0.38f,0.65f,0.95f),C_BTN=new Color(0.18f,0.20f,0.26f,0.92f);
@@ -1364,6 +2287,8 @@ namespace CompetitiveRounds
         /// a deferred action armed against one page instance compares this so a
         /// rebuild back to the same tab, or a close/reopen, never replays it.</summary>
         internal static int PageGeneration;
+        /// <summary>M7 (CLIENT-FOLD-4-FIX2): counts the openings of the overlay (Open, before its build).</summary>
+        internal static int AdminOpening;
         private static Component listMenu;
         private static GameObject[] tabPanels;
         // (item 7 reorg) Two-row navigation: 9 top-level GROUP buttons + a sub-tab
@@ -1387,7 +2312,7 @@ namespace CompetitiveRounds
             a.SetActive(false);
             return a;
         }
-        private static object txtRating,txtRD,txtLevel,txtXPProg,txtTotalXP,txtTopLeftName;private static Component xpFill;
+        private static object txtRating,txtRD,txtLevel,txtXPProg,txtTotalXP,txtTopLeftName,txtPageTitle;private static Component xpFill;
         /* Aug 31: caches for the styled top-left name (typeface/glow follow the
          * shop-preview pattern — originals keyed by label, one glow material
          * clone per sku). Cleared on page rebuild AND on typeface change
@@ -1418,21 +2343,18 @@ namespace CompetitiveRounds
                     ? s.display_name : (MatchTracker.LocalDisplayName ?? s?.display_name ?? "");
                 string safeNm = (nm ?? "").Replace("<", "(").Replace(">", ")");
                 var skus = s?.active_nametag_skus;
-                string styled = safeNm;
-                try
+                var fl = new List<string>();
+                if (skus != null) foreach (var k in skus) if (NametagStyler.GetSubgroup(k) != "size") fl.Add(k);
+                Func<string, string> style = plain =>
                 {
-                    if (skus != null && skus.Count > 0)
-                    {
-                        var fl = new List<string>();
-                        foreach (var k in skus) if (NametagStyler.GetSubgroup(k) != "size") fl.Add(k);
-                        styled = NametagStyler.Wrap(safeNm, fl);
-                    }
-                }
-                catch { }
+                    try { return fl.Count > 0 ? NametagStyler.Wrap(plain, fl) : plain; } catch { return plain; }
+                };
+                string styled = style(safeNm);
+                float room = TopNameRoom();
                 string tf = "", gl = "";
                 try { tf = NametagStyler.GetActiveTypefaceSku(skus) ?? ""; } catch { }
                 try { gl = NametagStyler.GetActiveGlowSku(skus) ?? ""; } catch { }
-                string sig = styled + "|" + tf + "|" + gl;
+                string sig = styled + "|" + tf + "|" + gl + "|" + (int)room;
                 if (sig == topNameLastSig) return;
                 topNameLastSig = sig;
                 if (tf != topNameLastTypeface)
@@ -1450,9 +2372,29 @@ namespace CompetitiveRounds
                 }
                 UIFactory.SetTextRaw(txtTopLeftName, styled);
                 try { NametagFontRenderer.ApplyFontToLabel(txtTopLeftName, tf, topNameOriginalFonts); } catch { }
+                // UI pass 1 (U4): measured in the typeface it is drawn in, cut only where
+                // the page's title begins, whole on hover.
+                bool cut;
+                string fits = TextFitRules.CutAtEnd(safeNm, room, s2 => UIFactory.MeasureTextWidth(txtTopLeftName, style(s2)), out cut);
+                if (cut) UIFactory.SetTextRaw(txtTopLeftName, style(fits));
+                CutTip.Note(txtTopLeftName, fits, safeNm, "");
                 try { NametagGlowRenderer.ApplyGlowToLabel(txtTopLeftName, gl, topNameOriginalMats, topNameGlowMatCache); } catch { }
             }
             catch { }
+        }
+
+        /// <summary>UI pass 1 (U4): the room of the name at the top left, up to the
+        /// beginning of the page's title (its text stands centred in its own cell).
+        /// The built 280 until the row has been laid out.</summary>
+        private static float TopNameRoom()
+        {
+            var name = (txtTopLeftName as Component)?.GetComponent<RectTransform>();
+            var title = (txtPageTitle as Component)?.GetComponent<RectTransform>();
+            float w = UIFactory.MeasureTextWidth(txtPageTitle, UIFactory.GetTmpText(txtPageTitle));
+            if (name == null || title == null || w <= 0f || title.rect.width <= 0f) return 280f;
+            float centre = name.parent.InverseTransformPoint(title.TransformPoint(title.rect.center)).x;
+            float left = name.parent.InverseTransformPoint(name.TransformPoint(name.rect.min)).x;
+            return BoardTextRules.RoomBefore(left, centre, w, 20f, 280f);
         }
         /* Aug 12 item 2: the rating pane was structurally single-mode (one big
          * number + one RD line, both 1v1). These three carry the per-mode block
@@ -1664,12 +2606,31 @@ namespace CompetitiveRounds
         /// "Session" button. The binding lives ON the row and is read at click
         /// time (#265) — never an index into a cache that a refresh may reorder.
         /// `sel` is series / match / session; null hides the button.</summary>
-        private static void SetSessionButton(HistoryRow row,string sel,string key){if(row==null)return;bool on=!string.IsNullOrEmpty(sel)&&!string.IsNullOrEmpty(key);row.sessionSel=on?sel:null;row.sessionKey=on?key:null;if(row.btnSession!=null&&row.btnSession.activeSelf!=on)row.btnSession.SetActive(on);}
+        private static void SetSessionButton(HistoryRow row,string sel,string key){if(row==null)return;bool on=!string.IsNullOrEmpty(sel)&&!string.IsNullOrEmpty(key);row.sessionSel=on?sel:null;row.sessionKey=on?key:null;PoolBinding.Bind(row.root,row.currentMatchId+"|"+row.sessionSel+"|"+row.sessionKey);/* SETTINGS-R4 H1: the session the button opens */if(row.btnSession!=null&&row.btnSession.activeSelf!=on)row.btnSession.SetActive(on);}
 
         /// <summary>Sept 6 item c: open the interactive session report (F5-owned
         /// IMGUI pager, SessionReportView) on one set. Shared by the Ranked/Casual
         /// rows, the 2v2 series headers and the FFA recent rows.</summary>
         internal static void OpenSessionReport(string sel,string key){if(string.IsNullOrEmpty(sel)||string.IsNullOrEmpty(key))return;try{SessionReportView.Open(sel,key);}catch(Exception ex){Plugin.Log.LogWarning($"[SESSION-REPORT] open: {ex.Message}");}}
+
+        /// <summary>SESSION-BTN-1 (bug report 471): is `steamId` the signed-in
+        /// player? GET /api/v1/report is participant-only per game: a caller who
+        /// did not play the set receives the same 404 not_found as a set that does
+        /// not exist, so a Session button on a row of another player's game can
+        /// never open. False while the local id is not known (empty, or the
+        /// "unknown" placeholder): the button is then hidden.</summary>
+        /// <summary>P2-F4 (CLIENT-FOLD-7 FIX 1): a 1v1 row shows Session only when its own data proves a sitting
+        /// the report loads: the server's sitting head, a game id, and the game's end time (the report reads
+        /// the sitting from that end; a head with no end answers 404).</summary>
+        private static bool SittingSessionShown(ApiClient.MatchHistoryEntry e){return e!=null&&e.sitting_head&&!string.IsNullOrEmpty(e.match_id)&&!string.IsNullOrEmpty(e.ended_at);}
+        private static bool IsOwnSessionPlayer(string steamId){string me=MatchTracker.LocalSteamId;return !string.IsNullOrEmpty(me)&&me!="unknown"&&!string.IsNullOrEmpty(steamId)&&steamId==me;}
+
+        /// <summary>SESSION-BTN-1: did the signed-in player play this FFA game?
+        /// The FFA recent lists (GET /api/v1/ffa/recent, no participant filter)
+        /// hold everyone's games. The report's FFA rule counts a seat only when
+        /// its ffa_match_players row is NOT absent (#227), so an absent roster
+        /// row does not count here either.</summary>
+        private static bool FfaSessionOwn(ApiClient.FfaRecentMatch match){if(match==null||string.IsNullOrEmpty(match.match_id)||match.players==null)return false;foreach(var p in match.players){if(p!=null&&!p.absent&&IsOwnSessionPlayer(p.steam_id))return true;}return false;}
 
         /// <summary>Sept 6 item c: is the pointer over this ACTIVE control? Same
         /// world-corner -> screen test as ClickHandler.ContainsScreenPoint (ROUNDS'
@@ -1750,10 +2711,16 @@ namespace CompetitiveRounds
         private static int h2hSeriesTotalPages = 1; // set by BuildViewHistoryText, read by the pager refresh
         private static GameObject h2hPager, h2hPrev, h2hNext; private static object txtH2hPage;
         private static string lbSort="rating";private static bool lbSortDesc=true;private static object[] lbSortTexts;private static GameObject[] lbSortBtns;
-        private static int lbPage=0;private static object txtLBPage;private static GameObject lbPrev,lbNext,lbBlockBtn,lbBlockRow;private static object lbBlockTxt;
+        private static int lbPage=0;private static int lbPagePainted=0;/* SETTINGS-R6 G19 F2: the page the pager shows */private static object txtLBPage;private static GameObject lbPrev,lbNext,lbBlockBtn,lbBlockRow;private static object lbBlockTxt;/* SETTINGS-R6 G19 F2: the player and the avoid state the button shows, written with it */private static string lbBlockPaintedSid;private static bool lbBlockPaintedBlocked;
         // July 17 round 3 (Sid item 10): admin-only click-to-copy Steam ID row.
         private static object txtLBSteamId;
         private static GameObject lbGraphPanel;
+        // UI pass 1, turn 2 (step 3): the Leaderboard graph's height is ONE value, read by the panel's
+        // LayoutElement at build time and by BuildFormGraph for the height it draws in and sets on the panel.
+        // The rating graph's axis row adds its band (the buttons under the caption's band); the plot keeps
+        // its height and every other graph form keeps 110.
+        private const float LB_GRAPH_H = 110f, LB_GRAPH_CAPTION_BAND = 20f, LB_GRAPH_AXIS_BAND = 20f, LB_GRAPH_AXIS_GAP = 2f;
+        private static float LbGraphHeight(bool axisRow) { return LB_GRAPH_H + (axisRow ? LB_GRAPH_AXIS_BAND : 0f); }
         private static object txtRecentSeries;
         /* Report 3 follow-up: the Recent Ranked Series page is one TMP element per
          * series row (recentSeriesRows, built lazily under recentSeriesRowsParent),
@@ -1768,7 +2735,7 @@ namespace CompetitiveRounds
         private class LBRow{public GameObject root,hlWrap;public object txtRank,txtLv,txtName,txtRating,txtW,txtL,txtWL,txtGold;public string steamId;}
         private static List<CardRow> cardRows=new List<CardRow>();private static int cardFilter;private static string cardSort="times_picked";private static bool cardSortDesc=true;
         private static object[] cardSortTexts;private static GameObject[] cardSortBtns,cardFilterBtns;private static object[] cardFilterTexts;
-        private class CardRow{public GameObject root;public GameObject hl;public object txtName,txtRarity,txtPicks,txtWins,txtWR,txtPass,txtTier;public GameObject tierBtn;public string cardName;}
+        private class CardRow{public GameObject root;public GameObject hl;public object txtName,txtRarity,txtPicks,txtWins,txtWR,txtPass,txtTier;public GameObject tierBtn;public string cardName;public int filter;public string tier;}
         private static List<AchRow> achRows=new List<AchRow>();
         private class AchRow{public GameObject root;public GameObject main;public object txtIcon,txtName,txtDesc,txtDate;public string key;}
         private static object txtRankedStatus,txtQueueInfo,txtMatchFound,txtConnectLabel;
@@ -1805,22 +2772,29 @@ namespace CompetitiveRounds
         /// "the F5 chat panel covers this" — which is only true on ONE of the 14
         /// tabs; on the other 13, arriving chat was invisible.</summary>
         public static bool HomeChatPaneVisible => isOpen && currentTab == TAB_HOME;
-        public static void Toggle(){if(isOpen)Close();else Open();}
+        public static void Toggle(){if(BanUI.PageOpen){BanUI.ClosePage();return;}if(isOpen)Close();else Open();}
         public static void MarkDirty()=>dirty=true;
         public static void SetLinkCode(string code){if(txtLinkCode!=null)UIFactory.SetTextRaw(txtLinkCode,I18n.TrF("<color=#00FFFF>{0}</color>  - type <color=#FFFFFF>!link {1}</color> in Discord",code,code));}
 
         public static void Open()
         {
             if(!UIFactory.Ready){UIFactory.InitTypes();UIFactory.InitFont();}if(!UIFactory.Ready)return;
+            // The ban lane (ask 2026-11-13, B5/B6): while this account is
+            // banned the menu's one entry opens the ban page instead of the
+            // tabs. The overlay canvas still comes up: the click blocker the
+            // page's modal term raises is its child.
+            if(BanState.Locked){try{EnsureOverlayCanvas();}catch{}BanUI.ShowPage();return;}
             /* Bug #46: use IsInOnlineRoom, not IsInRoom — Photon's OfflineMode (Sandbox)
              * counts as "in a room" and lingers at the main menu after leaving Sandbox,
              * which kept inGameMode=true and hid the ranked Disable button until relaunch. */
+            AdminOpening++;   // M7 (FIX2): a new opening; AskOnOpen remembers only the last page asked within it (L5, FIX 1)
             bool inRoom=GameStateWatcher.IsInOnlineRoom;
             inGameMode=inRoom;
             // Always use our own overlay canvas - guarantees we render on top of all ROUNDS UI
             EnsureOverlayCanvas();
             bool builtThisOpen=false;
-            if(!pageBuilt||pageGO==null||pageGO.transform.parent!=overlayCanvasGO.transform){if(pageGO!=null)UnityEngine.Object.Destroy(pageGO);pageBuilt=false;BuildPage(overlayCanvasGO.transform);if(!pageBuilt)return;builtThisOpen=true;}
+            if(!pageBuilt||pageGO==null||pageGO.transform.parent!=overlayCanvasGO.transform){if(pageGO!=null){pageGO.SetActive(false);UnityEngine.Object.Destroy(pageGO);}/* SETTINGS-R3 M3: inactive now, destroyed at frame end, so no old control resolves a release against the rebuilt pools */pageBuilt=false;BuildPage(overlayCanvasGO.transform);if(!pageBuilt)return;builtThisOpen=true;}
+            SyncPageBackdrop();
             pageGO.SetActive(true);
             // ForceUpdateCanvases is a synchronous whole-canvas layout rebuild — one of the
             // F5-open hitches (v1.29). Only needed right after a fresh BuildPage; a plain
@@ -1844,7 +2818,61 @@ namespace CompetitiveRounds
         /// bypassModalBlock and the IMGUI amount prompt renders independent
         /// of IsOpen — either surviving a close can stake real gold over
         /// live combat).</summary>
-        private static void TeardownOverlaySurfaces(){try{ProfileCard.Teardown();}catch{}try{PlayerCardsUI.OnOverlayClosed();}catch{}/* Sept 12 (Player Cards): the full-screen card view is a persistent overlay child - it closes on EVERY close path (#369), and the next open counts as a tab visit */try{TitleLaddersUI.CollapseDropdown();}catch{}/* Five-tier ladders (board row 29): the ladder dropdown under its Shop entry closes on EVERY close path (#369), so the Shop never reopens on a ladder left open */try{PlayerCardFaces.Clear();}catch{}try{PlayerCardMotion.Clear();}catch{}/* dance cards S5.7: the playback's overlays, atlases and in-flight answers go with the faces *//* Sept 6 item a: the hover profile card, pinned or not, closes on every page close/recovery path (#369) */try{HideTournamentBetsPopup();}catch{}try{HideRecentTournamentsPopup();}catch{}try{CancelCustomBet();}catch{}try{TrailPreview.Stop();}catch{}try{PlayerEffectCosmetic.StopPreview();}catch{}try{DanceEmotes.StopPreview();}catch{}try{MusicEngine.StopPreviewAndRestore();}catch{}/* music preview restores the pre-preview owner (generation-fenced, safe always) - THE canonical call site, per the module contract */try{HideInfoPopup();}catch{}try{HideCardPreview();}catch{}/* Aug 6 review find 3: an Escape with the picker dropdown open left a full-screen raycast-blocking dim over live gameplay and PickerOpen stuck true forever. */try{HidePicker();}catch{}try{SessionReportView.Close();}catch{}/* Sept 6 item c: the session report closes on EVERY close path (#369) */try{CloseUtilityPopup();}catch{}/* Sept 7 item 1: the mail/music popup, its child prompts and the report modal close on EVERY close path (#369) */try{MailUI.OnOverlayClosed();}catch{}/* Sept 6 mail: composer text focus + report modal released on EVERY close path (design B-4) */SetClickBlocker(false);SetMenuFade(false);/* fade must never survive a close (an in-game bleed hunt on the second seat) */try{EventSystemGuard.OnCaptureEnd();}catch{}/* nav-submit ownership released on EVERY close path (Aug 30 r2 HIGH) */}
+        /// <summary>H1 (CLIENT-FOLD-4-FIX2): the surfaces that stand over a page of the
+        /// overlay, ONE list: the Bans page's details editor and links window, the list
+        /// picker, the info popup, CompetitiveUI's prompts and admin windows, and the
+        /// player report form and the admin report viewer, and (FIX 1 M3/M4) the binder's
+        /// large card view, trade confirm view and player match list, so a late answer of
+        /// the card view finds its request closed. Each closer empties what its
+        /// surface was opened with. Add a future surface over a page HERE, never to one
+        /// caller.</summary>
+        internal static readonly SurfaceSet PageSurfaces = new SurfaceSet()
+            .Add("bans windows", BanAdminUI.CloseWindows)
+            .Add("list picker", HidePicker)
+            .Add("info popup", HideInfoPopup)
+            .Add("prompts and admin windows", CompetitiveUI.ClosePageSurfaces)
+            .Add("report surfaces", PlayerReportUI.ClosePageSurfaces)
+            .Add("trail preview", TrailPreview.Stop)
+            .Add("binder card view", PlayerCardsUI.HideCardPopup)
+            .Add("binder confirm view", PlayerCardsUI.CloseConfirmView)
+            .Add("binder player list", PlayerCardsUI.ClosePlayerList);
+
+        /// <summary>Closes PageSurfaces, every closer even when one throws. Called at
+        /// every departure from a page: a change of tab (SwitchTab, which the tab
+        /// buttons and both DevOpenTab levers reach), a change of admin page
+        /// (OpenAdminPage), and through TeardownOverlaySurfaces the overlay's close, its
+        /// rebuild after a change of language and its recovery after a host respawn;
+        /// and by DropAdminData at a change of identity or the loss of a flag. A
+        /// failure note names the exception's type alone (M1).</summary>
+        internal static void ClosePageWindows()
+        {
+            PageEpoch++;
+            PageSurfaces.CloseAll((name, ex) => Plugin.Log?.LogWarning("[NATIVE] a surface over the page did not close (" + ex.GetType().Name + ")"));
+        }
+
+        /// <summary>M4 (CLIENT-FOLD-4-FIX2): moves at every departure from a page
+        /// (ClosePageWindows), so a ticket taken before it is no longer due.</summary>
+        internal static int PageEpoch;
+        private static int surfaceAsked, surfacePageAt;
+
+        /// <summary>M4: taken by a request whose completion opens a window, picker or
+        /// prompt, before its send; the newest ticket and the page it was taken over.</summary>
+        internal static int SurfaceTicket()
+        {
+            surfaceAsked++;
+            surfacePageAt = PageEpoch;
+            return surfaceAsked;
+        }
+
+        /// <summary>M4: the completion's first statement. True only while the overlay is
+        /// open, the page the ticket was taken over is still the open page, and no newer
+        /// ticket was taken (OverlayRules.SurfaceDue).</summary>
+        internal static bool SurfaceDue(int ticket)
+        {
+            return OverlayRules.SurfaceDue(ticket, surfaceAsked, surfacePageAt, PageEpoch, isOpen);
+        }
+
+        private static void TeardownOverlaySurfaces(){ClosePageWindows();CutTip.Hide();/* UI pass 1 (U4): it is ticked by the open page alone */try{ProfileCard.Teardown();}catch{}try{PlayerCardsUI.OnOverlayClosed();}catch{}/* Sept 12 (Player Cards): the full-screen card view is a persistent overlay child - it closes on EVERY close path (#369), and the next open counts as a tab visit */try{TitleLaddersUI.CollapseDropdown();}catch{}/* Five-tier ladders (board row 29): the ladder dropdown under its Shop entry closes on EVERY close path (#369), so the Shop never reopens on a ladder left open */try{PlayerCardFaces.Clear();}catch{}try{PlayerCardMotion.Clear();}catch{}/* dance cards S5.7: the playback's overlays, atlases and in-flight answers go with the faces *//* Sept 6 item a: the hover profile card, pinned or not, closes on every page close/recovery path (#369) */try{HideTournamentBetsPopup();}catch{}try{HideRecentTournamentsPopup();}catch{}try{CancelCustomBet();}catch{}try{PlayerEffectCosmetic.StopPreview();}catch{}try{DanceEmotes.StopPreview();}catch{}try{MusicEngine.StopPreviewAndRestore();}catch{}/* music preview restores the pre-preview owner (generation-fenced, safe always) - THE canonical call site, per the module contract */try{HideCardPreview();}catch{}/* Aug 6 review find 3: an Escape with the picker dropdown open left a full-screen raycast-blocking dim over live gameplay and PickerOpen stuck true forever. *//* H1: the list picker and the info popup close in ClosePageWindows, the one list */try{SessionReportView.Close();}catch{}/* Sept 6 item c: the session report closes on EVERY close path (#369) */try{CloseUtilityPopup();}catch{}/* Sept 7 item 1: the mail/music popup, its child prompts and the report modal close on EVERY close path (#369) */try{MailUI.OnOverlayClosed();}catch{}/* Sept 6 mail: composer text focus + report modal released on EVERY close path (design B-4) */SetClickBlocker(false);SetMenuFade(false);/* fade must never survive a close (an in-game bleed hunt on the second seat) */try{EventSystemGuard.OnCaptureEnd();}catch{}/* nav-submit ownership released on EVERY close path (Aug 30 r2 HIGH) */}
 
         public static void Close(){showcaseOwned=false;pendingInfoScroll=-1f;PageGeneration++;/* any close — operator or automation — revokes showcase ownership (Aug 30) */if(pageGO!=null)pageGO.SetActive(false);isOpen=false;TeardownOverlaySurfaces();Plugin.Log.LogInfo("[NATIVE] Closed competitive page");}
 
@@ -1885,6 +2913,21 @@ namespace CompetitiveRounds
         // 30500" attempt could never draw it in front. Instead fade the page to
         // near-transparent while previewing: the aura (following the cursor) is
         // fully visible and the buttons stay clickable through the CanvasGroup.
+        // UI pass 1 (U1): the page's background is opaque while the game's main menu
+        // stands behind it (PageBackdropRules). Asked at Open and once per open frame:
+        // two bool reads, a write on a change only.
+        private static GameObject pageBgGO;
+        private static float pageBgAlpha;
+        private static void SyncPageBackdrop()
+        {
+            bool menu = false;
+            try { var mm = MainMenuHandler.instance; menu = mm != null && mm.isOpen; } catch { }
+            float want = PageBackdropRules.PageAlpha(GameStateWatcher.IsInOnlineRoom, menu);
+            if (want == pageBgAlpha || pageBgGO == null) return;
+            pageBgAlpha = want;
+            UIFactory.SetImageColor(pageBgGO, new Color(C_BG.r, C_BG.g, C_BG.b, want));
+        }
+
         private static object menuFadeCG;
         public static void SetMenuFade(bool on)
         {
@@ -1962,18 +3005,32 @@ namespace CompetitiveRounds
         {
             get
             {
-                try { return isOpen && pageBuilt && pageGO != null && pageGO.activeInHierarchy; }
+                // The ban page (ask 2026-11-13) captures while it is drawn.
+                try { return (isOpen && pageBuilt && pageGO != null && pageGO.activeInHierarchy) || BanUI.PageCapturing; }
                 catch { return false; }
             }
         }
 
         public static void Tick()
         {
+            // SETTINGS-R4 M1, R5 L1: Unity may run this before or after the
+            // ClickHandlers' own Update in a frame (either order is permitted).
+            // When Tick runs first, this flush decides the frame's release
+            // before any repaint below can hide, disable or destroy the pressed
+            // control; when a handler's Update ran first, its Poll already
+            // decided it and this flush finds nothing left to do.
+            ClickHandler.FlushRelease();
             // Item 13 round 2: the settings driven-input harness ticks before the
             // open gate, so a scenario that closes or rebuilds the page keeps going.
             SettingsDriveTick();
+            // The ban lane: no tab page stays open on a locked account, and the
+            // Settings delete row's arm ends with the lock. This runs on every
+            // Tick, the page open or not, so a row armed before the lock came
+            // is disarmed when the page next opens.
+            if(BanState.Locked){deleteArmed=false;if(isOpen){Close();return;}}
             if(!isOpen||!pageBuilt)return;
             ApplyPendingInfoScroll();
+            SyncPageBackdrop();
             if(pageGO==null||!pageGO.activeInHierarchy)
             {
                 // Page host destroyed under us (scene change / UI-host
@@ -1993,24 +3050,24 @@ namespace CompetitiveRounds
                 TeardownOverlaySurfaces();
                 return;
             }
-            // Item 13 round 2 (design T5-b): each Escape read below is EscDown() -
-            // the real key, or a press the settings driven-input harness made this frame.
-            // Sept 6 item c: an open session report owns Escape — one press closes
-            // the report, the next closes the page. Consumed here in Update so no
-            // OnGUI consumer sees the same press (the view itself is IMGUI).
-            if(SessionReportView.Active&&EscDown()){EscConsumedFrame=Time.frameCount;SessionReportView.Close();return;}
-            // Sept 7 item 1: a utility popup owns Escape — topmost surface first,
-            // one per press: the mail report modal, then a confirm / recipient
-            // picker, then the popup itself; the page closes on the NEXT press.
-            // (Guard first: a flag with no visible popup would hold every
-            // ClickHandler blocked, so it expires instead — #276/#430.)
+            // Sept 7 item 1: a utility popup flag with no visible popup would hold every
+            // ClickHandler blocked, so it expires instead (#276/#430), before the
+            // Escape rule below reads it.
             if(utilKind!=UtilKind.None&&(utilPopupGO==null||!utilPopupGO.activeSelf)){Plugin.Log.LogWarning("[UTIL-POPUP] flag set with no visible popup - closing");CloseUtilityPopup();}
-            if(UtilityPopupOpen&&EscDown()){EscConsumedFrame=Time.frameCount;bool took=false;try{took=MailUI.ConsumeEscape();}catch{}if(!took){try{took=CompetitiveUI.ConsumePromptEscape();}catch{}}if(!took)CloseUtilityPopup();return;}
-            // Item 13: an open prompt (the settings page's dropdown picker first) owns Escape before the page
-            // does - topmost surface first, one per press (CompetitiveUI.ConsumePromptEscape).
-            if(EscDown()){bool tookPrompt=false;try{tookPrompt=CompetitiveUI.ConsumePromptEscape();}catch{}if(tookPrompt){EscConsumedFrame=Time.frameCount;return;}}
-            if(EscDown()){EscConsumedFrame=Time.frameCount;/* Sept 6 item a: a PINNED profile card is the topmost surface — Escape unpins it and the page stays. */if(ProfileCard.ConsumeEscape())return;Close();return;}
+            // M5 (CLIENT-FOLD-4-FIX2): the page's one read of Escape. EscDown() is the
+            // real key, or a press the settings driven-input harness made this frame
+            // (item 13 round 2, design T5-b). One rule (OverlayRules.EscapeCloses,
+            // through CompetitiveUI.ConsumePromptEscape) names the topmost surface over
+            // the page - the session report, the utility popup and its report modal,
+            // a prompt, an admin window, the player report screens, the chat box, a
+            // pinned profile card (Sept 6 items a and c, Sept 7 item 1, items 13 and
+            // 17, F5) - and it closes alone; the page closes only on a press that no
+            // surface takes. Consumed here in Update and stamped (EscConsumedFrame),
+            // so no IMGUI Escape branch acts on the same press
+            // (OverlayInputGate.EscapeConsumedThisFrame).
+            if(EscDown()){EscConsumedFrame=Time.frameCount;bool took=false;try{took=CompetitiveUI.ConsumePromptEscape();}catch{}if(!took)Close();return;}
             try{ProfileCard.Tick();}catch(Exception ex){VanillaFixSupport.DiagLimited("ProfileCard","tick failed: "+ex.Message,5);}/* Sept 6 item a: name-hover dwell, open, follow, pin */
+            try{CutTip.Tick();}catch(Exception ex){VanillaFixSupport.DiagLimited("CutTip","tick failed: "+ex.Message,5);}/* UI pass 1 (U4): a cut name shows whole under the mouse */
             // r8 find 1: a bet-row refresh deferred by the mid-click guard
             // lands here on the first fully-released frame.
             if(tournBetsFillPending&&!Input.GetMouseButton(0)&&!Input.GetMouseButtonUp(0)){try{RefreshTournamentBets();}catch{}}
@@ -2211,62 +3268,61 @@ namespace CompetitiveRounds
         // pooled row that is currently inactive is harmless.
         private static readonly List<object[]> _podiumTeamRows = new List<object[]>();
         private static readonly List<object[]> _podiumFfaRows = new List<object[]>();
-        // Dark SDF outline on podium rows' cells so text stays readable over the
-        // gold/silver/bronze tints (Sid: the elo on a tinted row was hard to read). Original
-        // materials keyed by label; one outline clone per base material.
-        private static readonly Dictionary<object, Material> _lbOutlineOrig = new Dictionary<object, Material>();
-        private static readonly Dictionary<Material, Material> _lbOutlineCache = new Dictionary<Material, Material>();
-        private static void SetLbRowOutline(LBRow row, bool on)
-        {
-            if (row == null) return;
-            NametagGlowRenderer.ApplyOutlineToLabel(row.txtRank,   on, _lbOutlineOrig, _lbOutlineCache);
-            NametagGlowRenderer.ApplyOutlineToLabel(row.txtLv,     on, _lbOutlineOrig, _lbOutlineCache);
-            NametagGlowRenderer.ApplyOutlineToLabel(row.txtName,   on, _lbOutlineOrig, _lbOutlineCache);
-            NametagGlowRenderer.ApplyOutlineToLabel(row.txtRating, on, _lbOutlineOrig, _lbOutlineCache);
-            NametagGlowRenderer.ApplyOutlineToLabel(row.txtW,      on, _lbOutlineOrig, _lbOutlineCache);
-            NametagGlowRenderer.ApplyOutlineToLabel(row.txtL,      on, _lbOutlineOrig, _lbOutlineCache);
-            NametagGlowRenderer.ApplyOutlineToLabel(row.txtWL,     on, _lbOutlineOrig, _lbOutlineCache);
-            NametagGlowRenderer.ApplyOutlineToLabel(row.txtGold,   on, _lbOutlineOrig, _lbOutlineCache);
-        }
-        // Aug 12 item 2c: the same readability outline for the 2v2 and FFA
-        // boards. They now carry the same gold/silver/bronze row tint, so they
-        // inherit the same problem it was added for (an elo that is hard to
-        // read over the tint). Shares _lbOutlineOrig/_lbOutlineCache on
-        // purpose: the store is keyed by LABEL and the clone cache by BASE
-        // MATERIAL, and every board's cells come off the one Gravity SDF
-        // material, so all three boards want exactly one clone between them.
-        private static void SetTeamLbRowOutline(TeamLBRow row, bool on)
-        {
-            if (row == null) return;
-            NametagGlowRenderer.ApplyOutlineToLabel(row.txtRank,   on, _lbOutlineOrig, _lbOutlineCache);
-            NametagGlowRenderer.ApplyOutlineToLabel(row.txtName,   on, _lbOutlineOrig, _lbOutlineCache);
-            NametagGlowRenderer.ApplyOutlineToLabel(row.txtRating, on, _lbOutlineOrig, _lbOutlineCache);
-            NametagGlowRenderer.ApplyOutlineToLabel(row.txtWL,     on, _lbOutlineOrig, _lbOutlineCache);
-            NametagGlowRenderer.ApplyOutlineToLabel(row.txtWR,     on, _lbOutlineOrig, _lbOutlineCache);
-            NametagGlowRenderer.ApplyOutlineToLabel(row.txtMate,   on, _lbOutlineOrig, _lbOutlineCache);
-            NametagGlowRenderer.ApplyOutlineToLabel(row.txtGold,   on, _lbOutlineOrig, _lbOutlineCache);
-            NametagGlowRenderer.ApplyOutlineToLabel(row.txtXp,     on, _lbOutlineOrig, _lbOutlineCache);
-        }
-        private static void SetFfaLbRowOutline(FfaLBRow row, bool on)
-        {
-            if (row == null) return;
-            NametagGlowRenderer.ApplyOutlineToLabel(row.txtRank,   on, _lbOutlineOrig, _lbOutlineCache);
-            NametagGlowRenderer.ApplyOutlineToLabel(row.txtName,   on, _lbOutlineOrig, _lbOutlineCache);
-            NametagGlowRenderer.ApplyOutlineToLabel(row.txtRating, on, _lbOutlineOrig, _lbOutlineCache);
-            NametagGlowRenderer.ApplyOutlineToLabel(row.txtGames,  on, _lbOutlineOrig, _lbOutlineCache);
-            NametagGlowRenderer.ApplyOutlineToLabel(row.txtWins,   on, _lbOutlineOrig, _lbOutlineCache);
-            NametagGlowRenderer.ApplyOutlineToLabel(row.txtTop3,   on, _lbOutlineOrig, _lbOutlineCache);
-            NametagGlowRenderer.ApplyOutlineToLabel(row.txtAvgPl,  on, _lbOutlineOrig, _lbOutlineCache);
-            NametagGlowRenderer.ApplyOutlineToLabel(row.txtWR,     on, _lbOutlineOrig, _lbOutlineCache);
-        }
-        // The 1v1 podium tints, verbatim (alphas already halved once — 0.22
-        // "read too strong behind text"). Shared so the three boards cannot
-        // drift into three slightly different golds.
+        // Bug report 470 (the top three rows): the three boards' rows carry no
+        // outline. Every text of a row reads on the row's tint by the rule: its
+        // cell colour comes from ReadableSurfaces' cell table (CellColor below),
+        // shown as written where it reads on every row and lifted against the
+        // row's model (RowBack) where it does not; the rank and title colours
+        // go through ReadableColorRules.Hex against RowBack, and the name
+        // cell's colour tags through ReadableColorRules.Spans against it.
+        // The podium tints, shared so the three boards cannot drift into three
+        // slightly different golds. The alphas were halved from 0.22 ("read too
+        // strong behind text") and, for bug report 470 (the top three rows),
+        // halved again: gold 0.11 to 0.055, silver and bronze 0.10 to 0.05. The
+        // canvas lays a translucent image in linear light, so at the old alphas
+        // the bands over the 1v1 board's ground #0E1616 showed #5E5114, #434548
+        // and #48301A on screen (build 6ec98b7e); at these alphas
+        // ReadableColorRules.TintedOn gives #453C15, #313435 and #342518. These
+        // three alphas stand here alone; the client rules harness's Tints()
+        // carries the same five tints, and test_client_rules_harness.py refuses
+        // the two when one number differs.
         private static Color PodiumRowTint(int rank)
-            => rank == 1 ? new Color(1f, 0.84f, 0f, 0.11f)
-             : rank == 2 ? new Color(0.75f, 0.75f, 0.78f, 0.10f)
-             : rank == 3 ? new Color(0.8f, 0.5f, 0.2f, 0.10f)
+            => rank == 1 ? new Color(1f, 0.84f, 0f, 0.055f)
+             : rank == 2 ? new Color(0.75f, 0.75f, 0.78f, 0.05f)
+             : rank == 3 ? new Color(0.8f, 0.5f, 0.2f, 0.05f)
              : new Color(0.15f, 0.15f, 0.2f, 0.01f);
+        /// <summary>Bug report 470 (the top three rows): what a text on a board row stands on at the lightest, the
+        /// row's tint laid over the page's lightest dark in linear light (ReadableColorRules.TintedBackground), as the
+        /// canvas lays it. Every text on the row is judged against it: a server colour (the 1v1 rating's rank colour, a
+        /// title), the name cell's colour tags, and the cells of ReadableSurfaces' table that are Lifted (CellColor).
+        /// The bytes' own blend, the model before this, put the gold row at #333324 where linear light gives #615326
+        /// at the old alpha; judged against the bytes' blend, 89 of the ladder's 130 results on the five rows read
+        /// under 4.5 to 1 against the linear-light background, 2.66 at worst (Advanced IV on the gold row).</summary>
+        private static string RowBack(Color tint) => ReadableColorRules.TintedBackground(tint.r, tint.g, tint.b, tint.a);
+        /// <summary>Bug report 470: a colour drawn as text on a surface whose model is <paramref name="back"/>
+        /// ("#RRGGBB"): the very colour given where ReadableColorRules.Hex keeps it there, else the colour Hex
+        /// lifts it to against that background.</summary>
+        internal static Color OnSurface(Color c, string back)
+        {
+            string hex = ReadableSurfaces.HexOf(c.r, c.g, c.b), shown = ReadableColorRules.Hex(hex, hex, back);
+            Color lifted;
+            return shown == hex || !ColorUtility.TryParseHtmlString(shown, out lifted) ? c : lifted;
+        }
+        /// <summary>Bug report 470 (the top three rows): a board cell's colour from ReadableSurfaces' cell table on a
+        /// row whose texts stand on <paramref name="back"/> (RowBack of the row's tint): ReadableSurfaces.CellOn, the
+        /// table's own channels where that keeps the cell as written.</summary>
+        private static Color CellColor(ReadableSurfaces.Cell cell, string back)
+        {
+            string shown = ReadableSurfaces.CellOn(cell, back);
+            Color lifted;
+            return shown == cell.Hex || !ColorUtility.TryParseHtmlString(shown, out lifted) ? CellColor(cell) : lifted;
+        }
+        /// <summary>A board cell's colour as the table writes it (a cell that is shown as written on every row).</summary>
+        private static Color CellColor(ReadableSurfaces.Cell cell) => new Color(cell.R, cell.G, cell.B);
+        /// <summary>UI pass 1 (1B, the look's FAINT silver row): the 1v1 board's row tint, the one its highlight is
+        /// painted with and its texts are judged against (in linear light, RowBack): the selection's blue, else the
+        /// podium's.</summary>
+        private static Color LbRowTint(int rank, bool selected) => selected ? new Color(0.2f, 0.25f, 0.4f, 0.4f) : PodiumRowTint(rank);
         /// <summary>Give a pooled board row the background Image the tint is
         /// written to. Painted on the row ROOT rather than an inserted wrapper
         /// object: the root already carries the row's HLG and padding, so this
@@ -2297,7 +3353,7 @@ namespace CompetitiveRounds
             for (int i = 0; i < title.Length; i++)
             {
                 bool glint = ((i + (int)tick) % 3) == 0;
-                sb.Append("<color=").Append(glint ? "#FFFFFF" : hex).Append(">")
+                sb.Append("<color=").Append(glint ? ReadableSurfaces.TitleGlint.Hex : hex).Append(">")
                   .Append(title[i]).Append("</color>");
             }
             sb.Append("<color=").Append(hex).Append(">]</color></b>");
@@ -2418,7 +3474,7 @@ namespace CompetitiveRounds
             infoNavBtns.Clear();infoNavTexts.Clear();infoNavKeys.Clear();   // Info tab nav pool (#147/#149/#150)
             infoNavCatHdrs.Clear();infoNavCatOfBtn.Clear();infoNoMatchGO=null;infoSearchField=null;   // Info search pool (Aug 23 r2)
             shopRows.Clear();shopRowPool.Clear();shopArtistBtns.Clear();shopArtistBtnTexts.Clear();shopArtistBtnNames.Clear();
-            shopMusicTrackRows.Clear();musicAlbumHdrs.Clear();musicTrackRows.Clear();   // Music tab + shop expansion pools (#147/#149/#150)
+            musicAlbumHdrs.Clear();musicTrackRows.Clear();   // Music tab pools (#147/#149/#150)
             teamLBRows.Clear();teamHistRows.Clear();
             tSignupRowPool.Clear();tSignupRowTexts.Clear();tBracketRowPool.Clear();tBracketRowTexts.Clear();_tBracketRowPurposes.Clear();
             tTournBetRowPool.Clear();
@@ -2429,8 +3485,6 @@ namespace CompetitiveRounds
              * stay blank, and Save sends an empty set the server rejects
              * silently. */
             _tVoteLocalEdited = false; _tVoteSlotSig = "";
-            adminFlagRowPool.Clear();adminBanRowPool.Clear();adminSeriesRowPool.Clear();adminActLogRowPool.Clear();
-            adminQuarantineRowPool.Clear();adminQuarantineRowBindings.Clear();
             artistRows.Clear();artistBlockRows.Clear();liveBetRowPool.Clear();
             comparePickerRows.Clear();comparePickerTexts.Clear();comparePickerSteamIds.Clear();
             ffaBrowserRows.Clear();ffaBetLobbyRows.Clear();ffaCfgHostBtns.Clear();
@@ -2445,7 +3499,7 @@ namespace CompetitiveRounds
              * PropertyInfo is type-owned, not page-owned, so it stays.) */
             _animThumbs.Clear();_animThumbLastIdx.Clear();
             pageGO=new GameObject("CompetitiveRoundsPage");pageGO.transform.SetParent(canvasParent,false);var rt=pageGO.AddComponent<RectTransform>();rt.anchorMin=Vector2.zero;rt.anchorMax=Vector2.one;rt.offsetMin=Vector2.zero;rt.offsetMax=Vector2.zero;pageGO.SetActive(false);
-            var bgGO=UIFactory.CreatePanel("BG",pageGO.transform,C_BG);var bgImg=bgGO.GetComponent(UIFactory.tImage);if(bgImg!=null)UIFactory.tImage.GetProperty("raycastTarget",BindingFlags.Public|BindingFlags.Instance)?.SetValue(bgImg,true);
+            var bgGO=UIFactory.CreatePanel("BG",pageGO.transform,C_BG);pageBgGO=bgGO;pageBgAlpha=C_BG.a;/* UI pass 1 (U1): SyncPageBackdrop owns the alpha from here */var bgImg=bgGO.GetComponent(UIFactory.tImage);if(bgImg!=null)UIFactory.tImage.GetProperty("raycastTarget",BindingFlags.Public|BindingFlags.Instance)?.SetValue(bgImg,true);
             var content=new GameObject("Content");content.transform.SetParent(pageGO.transform,false);var crt=content.AddComponent<RectTransform>();crt.anchorMin=Vector2.zero;crt.anchorMax=Vector2.one;crt.offsetMin=new Vector2(30,10);crt.offsetMax=new Vector2(-30,-10);UIFactory.AddVLG(content,spacing:4,padL:8,padR:8,padT:8,padB:8);
 
             /* Title banner trimmed 42->30px (July 12 round 2, item 1): the sub-tab
@@ -2467,7 +3521,8 @@ namespace CompetitiveRounds
             topNameOriginalFonts.Clear();topNameOriginalMats.Clear();topNameGlowMatCache.Clear();
             RefreshTopLeftName();
             /* item 7c sweep (#297): box under ~1.4x the font size, translated content. */
-            var titleTxt=UIFactory.CreateText("Title",titleRow.transform,"SID'S COMPETITIVE ROUNDS",24f,C_WHITE,UIFactory.AlignMidCenter,sizeDelta:new Vector2(0,30));
+            UIFactory.SetOverflowMode(pnTop,0);UIFactory.SetWordWrap(pnTop,false);/* UI pass 1 (U4): cut by measure (RefreshTopLeftName) at the page's title, never at the 280 box */
+            var titleTxt=txtPageTitle=UIFactory.CreateText("Title",titleRow.transform,"SID'S COMPETITIVE ROUNDS",24f,C_WHITE,UIFactory.AlignMidCenter,sizeDelta:new Vector2(0,30));
             UIFactory.FitOneLine(titleTxt);
             var titleTxtGO=(titleTxt as Component)?.gameObject;if(titleTxtGO!=null){if(UIFactory.tLE!=null){var tle=titleTxtGO.GetComponent(UIFactory.tLE);if(tle!=null)UnityEngine.Object.Destroy(tle as UnityEngine.Object);}UIFactory.AddLE(titleTxtGO,flexW:1,prefH:42);}
             /* Utility strip = name box (280) minus BackBtn (85), so the flexW title
@@ -2509,7 +3564,7 @@ namespace CompetitiveRounds
             tIndRow.SetActive(false);
             tournamentIndRow = tIndRow;
             BuildTabBar(content.transform);
-            tabPanels=new GameObject[NUM_TABS];tabPanels[0]=BuildMyStatsTab(content.transform);tabPanels[1]=BuildLeaderboardTab(content.transform);tabPanels[2]=BuildCardStatsTab(content.transform);tabPanels[3]=BuildAchievementsTab(content.transform);tabPanels[4]=BuildShopTab(content.transform);tabPanels[5]=BuildSettingsTab(content.transform);tabPanels[6]=BuildAdminTab(content.transform);tabPanels[7]=BuildTournamentsTab(content.transform);tabPanels[8]=BuildTeamTab(content.transform);tabPanels[9]=BuildCompareTab(content.transform);tabPanels[10]=BuildArtistTab(content.transform);tabPanels[11]=BuildOneVTwoTab(content.transform,11);tabPanels[12]=BuildFfaTab(content.transform,12);tabPanels[13]=BuildHomeTab(content.transform);tabPanels[14]=BuildBannedTab(content.transform);tabPanels[15]=BuildInfoTab(content.transform);tabPanels[TAB_COLLECTION]=BuildCollectionTab(content.transform);BuildUtilityPopup(pageGO.transform);/* Sept 7 item 1: Music (16) and Mail (17) are popup bodies, not tabs — their slots stay null and SwitchTab null-skips them */
+            tabPanels=new GameObject[NUM_TABS];tabPanels[0]=BuildMyStatsTab(content.transform);tabPanels[1]=BuildLeaderboardTab(content.transform);tabPanels[2]=BuildCardStatsTab(content.transform);tabPanels[3]=BuildAchievementsTab(content.transform);tabPanels[4]=BuildShopTab(content.transform);tabPanels[5]=BuildSettingsTab(content.transform);tabPanels[6]=BuildAdminTab(content.transform);tabPanels[7]=BuildTournamentsTab(content.transform);tabPanels[8]=BuildTeamTab(content.transform);tabPanels[9]=BuildCompareTab(content.transform);tabPanels[10]=BuildArtistTab(content.transform);tabPanels[11]=BuildOneVTwoTab(content.transform,11);tabPanels[12]=BuildFfaTab(content.transform,12);tabPanels[13]=BuildHomeTab(content.transform);tabPanels[15]=BuildInfoTab(content.transform);tabPanels[TAB_COLLECTION]=BuildCollectionTab(content.transform);BuildUtilityPopup(pageGO.transform);/* Sept 7 item 1: Music (16) and Mail (17) are popup bodies, not tabs — their slots stay null and SwitchTab null-skips them */
             // (The [ID] button's position is set in CreateHistoryRow itself, so
             // it cannot desync from tab-build ordering.)
 
@@ -2537,7 +3592,7 @@ namespace CompetitiveRounds
              * and reads the same in every catalogue. */
             UIFactory.CreateButton("ScrMod",bottom.transform,"scrmod.com",14f,Color.white,new Color(0.16f,0.42f,0.36f,0.92f),()=>{Application.OpenURL("https://scrmod.com/");},sizeDelta:new Vector2(110,26));
             var bSp=new GameObject("S");bSp.transform.SetParent(bottom.transform,false);bSp.AddComponent<RectTransform>();UIFactory.AddLE(bSp,flexW:1);
-            UIFactory.CreateButton("RefreshBtn",bottom.transform,"Refresh",15f,C_WHITE,C_BTN,()=>{if(Time.unscaledTime>=_nextManualRefreshAt){_nextManualRefreshAt=Time.unscaledTime+2f;RefreshData();dirty=true;}else{CompetitiveUI.ShowNotification("Refreshing too fast - give it a sec",Color.yellow,1.5f);}},sizeDelta:new Vector2(85,26));
+            UIFactory.CreateButton("RefreshBtn",bottom.transform,"Refresh",15f,C_WHITE,C_BTN,()=>{if(Time.unscaledTime>=_nextManualRefreshAt){_nextManualRefreshAt=Time.unscaledTime+2f;RefreshData(true);RefreshOpenTabData();dirty=true;}else{CompetitiveUI.ShowNotification("Refreshing too fast - give it a sec",Color.yellow,1.5f);}},sizeDelta:new Vector2(85,26));
             SwitchTab(TAB_HOME);pageBuilt=true;Plugin.Log.LogInfo("[NATIVE] Competitive page built");
             }catch(Exception ex){Plugin.Log.LogError($"[NATIVE] BuildPage failed: {ex}");pageBuilt=false;}
         }
@@ -2688,6 +3743,23 @@ namespace CompetitiveRounds
             catch { return new Rect(0, 0, 0, 0); }
         }
 
+        /// <summary>UI pass 1: the GUI-space x the hint begins at: in the button's own
+        /// row, after its buttons and after what the queue line shows. Over the button
+        /// stands the player's name.</summary>
+        internal static float RankedHintLeft(Rect anchor)
+        {
+            try
+            {
+                var rt = (txtQueueInfo as Component)?.GetComponent<RectTransform>();
+                if (rt == null || !rt.gameObject.activeInHierarchy) return anchor.xMax + 8f;
+                var c = new Vector3[4]; rt.GetWorldCorners(c);
+                string t = UIFactory.GetTmpText(txtQueueInfo);
+                float w = string.IsNullOrEmpty(t) ? 0f : UIFactory.MeasureTextWidth(txtQueueInfo, t) * rt.lossyScale.x;
+                return Mathf.Max(anchor.xMax, c[0].x + w) + 8f;
+            }
+            catch { return anchor.xMax + 8f; }
+        }
+
         private static bool RankedHintWanted()
         {
             var sid = MatchTracker.LocalSteamId;
@@ -2742,7 +3814,9 @@ namespace CompetitiveRounds
                 }
                 if (!rankedHintActive || qSearchBtn == null) return;
                 float hue = (Time.unscaledTime * 0.35f) % 1f;
-                var c = Color.HSVToRGB(hue, 0.65f, 0.80f); c.a = 0.95f;
+                // UI pass 1 (1B, the look's FAINT "Search Ranked": its white label read 2.0 to 1 on the pulse): the brightness
+                // is the highest at which white reads 4.5 to 1 at every hue (0.46: 4.8 at the worst, the yellow; 0.80 gave 1.7).
+                var c = Color.HSVToRGB(hue, 0.65f, 0.46f); c.a = 0.95f;
                 UIFactory.SetImageColor(qSearchBtn, c);
                 if (!rankedHintToastShown)
                 {
@@ -2761,6 +3835,7 @@ namespace CompetitiveRounds
              * with it. */
             txtRankedStatus=UIFactory.CreateText("RS",row.transform,"RANKED: OFF",18f,Color.gray,UIFactory.AlignMidLeft,sizeDelta:new Vector2(140,28));UIFactory.SetBold(txtRankedStatus,true);
             qSearchBtn=UIFactory.CreateButton("Search",row.transform,"Search Ranked",15f,C_WHITE,C_BTN,()=>{MarkRankedHintSeen();var id=MatchTracker.LocalSteamId;if(!string.IsNullOrEmpty(id)&&id!="unknown")ApiClient.JoinQueue(id,MatchTracker.LocalDisplayName,null,false);},sizeDelta:new Vector2(130,26));
+            RowDigest.VolatileTint(qSearchBtn);   // SETTINGS-R7 H2: TickRankedHint tints the button every frame; Search consumes no colour
             qCancelBtn=UIFactory.CreateButton("Cancel",row.transform,"Cancel",15f,C_WHITE,C_BTN,()=>ApiClient.LeaveQueue(MatchTracker.LocalSteamId),sizeDelta:new Vector2(70,26));
             /* July 21 item 8: pings the Discord "Ranked Looking For Player" role so
              * players who aren't in-game right now get poked. Gated: Discord linked +
@@ -2769,6 +3844,13 @@ namespace CompetitiveRounds
             lfpBtn=UIFactory.CreateButton("LfpPing",row.transform,"RLFP Ping",15f,C_WHITE,C_BTN,()=>OnLfpButton(),sizeDelta:new Vector2(95,26));
             rankOnBtn=UIFactory.CreateButton("RankOn",row.transform,"Enable",15f,C_GREEN,C_BTN,()=>{Plugin.RankedEnabled.Value=true;var id=MatchTracker.LocalSteamId;if(!string.IsNullOrEmpty(id)&&id!="unknown")ApiClient.ToggleRanked(id,true);dirty=true;},sizeDelta:new Vector2(70,26));
             rankOffBtn=UIFactory.CreateButton("RankOff",row.transform,"Disable",15f,C_RED,C_BTN,()=>{Plugin.RankedEnabled.Value=false;var id=MatchTracker.LocalSteamId;if(!string.IsNullOrEmpty(id)&&id!="unknown"){ApiClient.ToggleRanked(id,false);if(ApiClient.CurrentQueueState!=ApiClient.QueueState.Idle)ApiClient.LeaveQueue(id);}dirty=true;},sizeDelta:new Vector2(70,26));
+            /* UI pass 1 (1B, the look's CUT by stem; the header is on every page): the status and each button of
+             * the row hold their longest text of the five languages (the look: RANKED: and Disable were cut). */
+            UIFactory.HoldLongest((txtRankedStatus as Component)?.gameObject,txtRankedStatus,0f,"RANKED: ON","RANKED: OFF");
+            UIFactory.HoldLongest(qSearchBtn,UIFactory.GetButtonText(qSearchBtn),8f,"Search Ranked");
+            UIFactory.HoldLongest(qCancelBtn,UIFactory.GetButtonText(qCancelBtn),8f,"Cancel");
+            UIFactory.HoldLongest(rankOnBtn,UIFactory.GetButtonText(rankOnBtn),8f,"Enable");
+            UIFactory.HoldLongest(rankOffBtn,UIFactory.GetButtonText(rankOffBtn),8f,"Disable");
             txtQueueInfo=UIFactory.CreateText("QI",row.transform,"",18f,C_BLUE,UIFactory.AlignMidLeft,sizeDelta:new Vector2(340,28));UIFactory.SetBold(txtQueueInfo,true);
             /* Bug: "Searching... 6m 39s +/-800 (2 in q" — the baked 340-unit prefW
              * clipped the status tail while ~950 units of spacer sat unused to its
@@ -2819,15 +3901,10 @@ namespace CompetitiveRounds
         private static string[] GROUP_LABELS=>new[]{I18n.Tr("Home"),I18n.Tr("My Stats"),I18n.Tr("Leaderboard"),I18n.Tr("Tournaments"),I18n.Tr("Multiplayer"),I18n.Tr("Shop"),I18n.Tr("Admin"),I18n.Tr("Settings")};
         // Sept 7 item 1: Music (16) and Mail (17) left the bar — both open as
         // popups from the header icons (BuildUtilityStrip / OpenUtilityPopup).
-        private static readonly int[][] GROUP_MEMBERS={new[]{13},new[]{0,2,3},new[]{1,9},new[]{7},new[]{8,11,12},new[]{4,10,18},new[]{6,14},new[]{5,15}};
+        private static readonly int[][] GROUP_MEMBERS={new[]{13},new[]{0,2,3},new[]{1,9},new[]{7},new[]{8,11,12},new[]{4,10,18},new[]{6},new[]{5,15}};
         private const int GROUP_ADMIN=6;   // GROUP_LABELS index of the admin-gated slot (6 since the Music and Mail slots left the bar, Sept 7)
         private static int GroupOf(int tabIdx){for(int g=0;g<GROUP_MEMBERS.Length;g++)for(int m=0;m<GROUP_MEMBERS[g].Length;m++)if(GROUP_MEMBERS[g][m]==tabIdx)return g;return 0;}
-        /* Aug 7 item 7: the Banned sub-tab is ADMIN-only (its only fetch is the
-         * admin-HMAC banned list). Gating here also keeps the sub-tab bar
-         * hidden for chat moderators — their Admin group then has one visible
-         * member, which is exactly the <2-members condition that suppresses
-         * the bar. */
-        private static bool TabVisible(int i){if(i==10)return ApiClient.IsArtist;if(i==TAB_BANNED)return ApiClient.IsAdmin;return true;}
+        private static bool TabVisible(int i){if(i==10)return ApiClient.IsArtist;return true;}
 
         /* Aug 7 review find 2: T-chat moderation is NOT an admin-only power on the
          * server. A live `chat_moderate` language grant authorises mute / unmute /
@@ -2957,7 +4034,35 @@ namespace CompetitiveRounds
         // controls interactable for the host only, labels visible to all).
         private static GameObject ffaSettingsRow;
         private static object txtFfaCfgTarget, txtFfaCfgCand, txtFfaCfgPicks, txtFfaCfgCap;
+        // SETTINGS-R6 G19 F2: the value each stepper shows, written with its text
+        // (-1 before the first paint, when a step refuses).
+        private static int ffaTargetPainted = -1, ffaCandPainted = -1, ffaPicksPainted = -1, ffaCapPainted = -1;
+        // SETTINGS-R7 H1: a bound control group. The controls whose callbacks
+        // read a painted operand and the renderer of that operand are its
+        // children, and it carries the PoolBinding, so RowDigest.RootOf picks
+        // it and the release-time digest covers the value the callback reads
+        // (a repaint during the hold refuses the release).
+        private static GameObject MkBoundGroup(string name, Transform parent, float spacing, string identity)
+        {
+            var g = new GameObject(name); g.transform.SetParent(parent, false); g.AddComponent<RectTransform>();
+            UIFactory.AddHLG(g, spacing: spacing);
+            PoolBinding.Bind(g, identity);
+            return g;
+        }
+        private static int FfaCfgShown(string field)
+        {
+            switch (field)
+            {
+                case "score_target": return ffaTargetPainted;
+                case "card_candidates": return ffaCandPainted;
+                case "initial_picks": return ffaPicksPainted;
+                case "card_cap": return ffaCapPainted;
+                default: return -1;
+            }
+        }
         private static GameObject ffaCfgSameBtn, ffaCfgRankedBtn;   // sudden-death toggle cut (r4 HIGH)
+        // SETTINGS-R6 G19 F2: the values those two buttons show, written with their labels.
+        private static bool ffaSamePainted, ffaRankedPainted;
         private static readonly List<GameObject> ffaCfgHostBtns = new List<GameObject>();
         private static float ffaCfgTickAt;   // 1s dirty ticker while lock countdown live (#62)
         private static GameObject ffaBrowserContainer;
@@ -2995,6 +4100,13 @@ namespace CompetitiveRounds
             // CLICK (#265).
             public List<ApiClient.LobbyBetTarget> betTargets;
             public int betAmount;
+            // SETTINGS-R7 H1: the join preferences this row's Join sends, copied
+            // from the painted pref controls at FILL and carried in the row's
+            // binding identity (a repaint with other prefs rebinds the row, so a
+            // held Join's release is refused by SameTarget). The pref labels
+            // cannot share the pooled row's digest root.
+            public int prefTeamBound, prefSideBound;
+            public bool prefExtraBound;
         }
         private static readonly List<HostLobbyBrowserRow> teamLobbyBrowserRows = new List<HostLobbyBrowserRow>();
         private static readonly List<HostLobbyBrowserRow> ovtLobbyBrowserRows = new List<HostLobbyBrowserRow>();
@@ -3264,11 +4376,14 @@ namespace CompetitiveRounds
              * inside ~1824, and the trailing flexW:1 spacer absorbs the rest. */
             UIFactory.AddHLG(ffaSettingsRow,spacing:5);UIFactory.AddLE(ffaSettingsRow,prefH:32,flexH:0);
             ffaCfgHostBtns.Clear();
-            Action<string,string,Func<int>,int,int> mkStepper=(label,field,get,min,max)=>{
+            Action<string,string,int,int> mkStepper=(label,field,min,max)=>{
                 UIFactory.CreateText("L_"+field,ffaSettingsRow.transform,label,15f,C_LABEL,UIFactory.AlignMidRight,sizeDelta:new Vector2(label.Length*11+18,28));
-                var minus=UIFactory.CreateButton("M_"+field,ffaSettingsRow.transform,"-",16f,C_WHITE,C_BTN,()=>{int v=Mathf.Clamp(get()-1,min,max);ApiClient.FfaSetLobbySetting(field,v);dirty=true;},sizeDelta:new Vector2(28,28));
-                var valTxt=UIFactory.CreateText("V_"+field,ffaSettingsRow.transform,"?",17f,C_WHITE,UIFactory.AlignMidCenter,sizeDelta:new Vector2(28,28));
-                var plus=UIFactory.CreateButton("P_"+field,ffaSettingsRow.transform,"+",16f,C_WHITE,C_BTN,()=>{int v=Mathf.Clamp(get()+1,min,max);ApiClient.FfaSetLobbySetting(field,v);dirty=true;},sizeDelta:new Vector2(28,28));
+                // SETTINGS-R7 H1: -/value/+ share one bound group, so the value
+                // text FfaCfgShown reads back is inside both steppers' digest root.
+                var stepGrp=MkBoundGroup("G_"+field,ffaSettingsRow.transform,5,"ffacfg|"+field);
+                var minus=UIFactory.CreateButton("M_"+field,stepGrp.transform,"-",16f,C_WHITE,C_BTN,()=>{int cur=FfaCfgShown(field);if(cur<0)return;int v=Mathf.Clamp(cur-1,min,max);ApiClient.FfaSetLobbySetting(field,v);dirty=true;},sizeDelta:new Vector2(28,28));
+                var valTxt=UIFactory.CreateText("V_"+field,stepGrp.transform,"?",17f,C_WHITE,UIFactory.AlignMidCenter,sizeDelta:new Vector2(28,28));
+                var plus=UIFactory.CreateButton("P_"+field,stepGrp.transform,"+",16f,C_WHITE,C_BTN,()=>{int cur=FfaCfgShown(field);if(cur<0)return;int v=Mathf.Clamp(cur+1,min,max);ApiClient.FfaSetLobbySetting(field,v);dirty=true;},sizeDelta:new Vector2(28,28));
                 ffaCfgHostBtns.Add(minus);ffaCfgHostBtns.Add(plus);
                 // #217/#5-r5: explicit case per field — the old bare `else`
                 // caught card_cap and would silently bind a 4th field's text
@@ -3278,10 +4393,10 @@ namespace CompetitiveRounds
                 else if(field=="initial_picks")txtFfaCfgPicks=valTxt;
                 else if(field=="card_cap")txtFfaCfgCap=valTxt;
             };
-            mkStepper(I18n.Tr("First to:"),"score_target",()=>ApiClient.FfaLobbyCfgTarget,3,10);
-            mkStepper(I18n.Tr("Card draw:"),"card_candidates",()=>ApiClient.FfaLobbyCfgCand,1,5);
-            mkStepper(I18n.Tr("Opening draws:"),"initial_picks",()=>ApiClient.FfaLobbyCfgPicks,1,4);
-            mkStepper(I18n.Tr("Max cards:"),"card_cap",()=>ApiClient.FfaLobbyCfgCap,3,6);
+            mkStepper(I18n.Tr("First to:"),"score_target",3,10);
+            mkStepper(I18n.Tr("Card draw:"),"card_candidates",1,5);
+            mkStepper(I18n.Tr("Opening draws:"),"initial_picks",1,4);
+            mkStepper(I18n.Tr("Max cards:"),"card_cap",3,6);
             /* The two BOOLEAN settings render their value inside the button
              * label, so unlike the steppers (separate label + value texts)
              * hiding the button hides the VALUE too. They are therefore NOT
@@ -3294,7 +4409,7 @@ namespace CompetitiveRounds
                       * 16pt/172 on purpose — uk "Same cards: OFF" is 20 chars,
                       * about 170px at 16pt bold, so this box has no slack to give
                       * back and a 15pt/160 "normalisation" would clip it. */
-                     ApiClient.FfaSetLobbySetting("same_card_rule",0,!ApiClient.FfaLobbyCfgSame,true);dirty=true;},sizeDelta:new Vector2(172,28));
+                     ApiClient.FfaSetLobbySetting("same_card_rule",0,!ffaSamePainted,true);dirty=true;},sizeDelta:new Vector2(172,28));
             /* Aug 6 item 10 — SUDDEN DEATH IS CUT FROM THIS RELEASE.
              *
              * Codex round 4 (HIGH): the suppression decision reads each
@@ -3319,7 +4434,7 @@ namespace CompetitiveRounds
              */
             ffaCfgRankedBtn=UIFactory.CreateButton("FfaCfgRk",ffaSettingsRow.transform,"Ranked",16f,C_WHITE,C_BTN,
                 ()=>{if(!ApiClient.FfaLobbyIsHost){CompetitiveUI.ShowNotification("Only the host can change lobby settings.",C_DIM,3f);return;}
-                     ApiClient.FfaSetLobbySetting("is_ranked",0,!ApiClient.FfaLobbyCfgRanked,true);dirty=true;},sizeDelta:new Vector2(110,28));
+                     ApiClient.FfaSetLobbySetting("is_ranked",0,!ffaRankedPainted,true);dirty=true;},sizeDelta:new Vector2(110,28));
             var ffaCfgSp=new GameObject("FfaCfgSp");ffaCfgSp.transform.SetParent(ffaSettingsRow.transform,false);ffaCfgSp.AddComponent<RectTransform>();UIFactory.AddLE(ffaCfgSp,flexW:1);
             ffaSettingsRow.SetActive(false);
 
@@ -3509,8 +4624,8 @@ namespace CompetitiveRounds
             UIFactory.AddLE(row.root,prefH:22,minH:22,flexH:0);
             // Aug 12 item 2c: podium row tint (the 1v1 board's hlWrap equivalent).
             AddRowBackground(row.root);
-            row.txtRank  =UIFactory.CreateText("r", row.root.transform,"",15f,C_GOLD, UIFactory.AlignMidLeft,  sizeDelta:new Vector2(FFA_LB_COL_W[0],22));
-            row.txtName  =UIFactory.CreateText("n", row.root.transform,"",15f,C_WHITE,UIFactory.AlignMidLeft,  sizeDelta:new Vector2(FFA_LB_COL_W[1],22));
+            row.txtRank  =UIFactory.CreateText("r", row.root.transform,"",15f,CellColor(ReadableSurfaces.RankBelow), UIFactory.AlignMidLeft,  sizeDelta:new Vector2(FFA_LB_COL_W[0],22));
+            row.txtName  =UIFactory.CreateText("n", row.root.transform,"",15f,CellColor(ReadableSurfaces.PlayerName),UIFactory.AlignMidLeft,  sizeDelta:new Vector2(FFA_LB_COL_W[1],22));
             // Truncate (mode 3), not the TMP default Overflow: a long
             // "name [title]" combo was painting straight into the Rating
             // column (galaxy ice report, July 29). Not Ellipsis — Gravity
@@ -3528,13 +4643,13 @@ namespace CompetitiveRounds
              * tight-cell threshold, so the fallback-metrics risk that justifies
              * Overflow elsewhere does not apply here. */
             UIFactory.SetWordWrap(row.txtName,false);
-            row.txtRating=UIFactory.CreateText("rt",row.root.transform,"",15f,C_WHITE,UIFactory.AlignMidCenter,sizeDelta:new Vector2(FFA_LB_COL_W[2],22));
+            row.txtRating=UIFactory.CreateText("rt",row.root.transform,"",15f,CellColor(ReadableSurfaces.Rating),UIFactory.AlignMidCenter,sizeDelta:new Vector2(FFA_LB_COL_W[2],22));
             UIFactory.SetBold(row.txtRating,true);
-            row.txtGames =UIFactory.CreateText("g", row.root.transform,"",14f,C_LABEL,UIFactory.AlignMidCenter,sizeDelta:new Vector2(FFA_LB_COL_W[3],22));
-            row.txtWins  =UIFactory.CreateText("w", row.root.transform,"",14f,C_LABEL,UIFactory.AlignMidCenter,sizeDelta:new Vector2(FFA_LB_COL_W[4],22));
-            row.txtTop3  =UIFactory.CreateText("t3",row.root.transform,"",14f,C_LABEL,UIFactory.AlignMidCenter,sizeDelta:new Vector2(FFA_LB_COL_W[5],22));
-            row.txtAvgPl =UIFactory.CreateText("ap",row.root.transform,"",14f,C_LABEL,UIFactory.AlignMidCenter,sizeDelta:new Vector2(FFA_LB_COL_W[6],22));
-            row.txtWR    =UIFactory.CreateText("wr",row.root.transform,"",14f,C_LABEL,UIFactory.AlignMidCenter,sizeDelta:new Vector2(FFA_LB_COL_W[7],22));
+            row.txtGames =UIFactory.CreateText("g", row.root.transform,"",14f,CellColor(ReadableSurfaces.Figures),UIFactory.AlignMidCenter,sizeDelta:new Vector2(FFA_LB_COL_W[3],22));
+            row.txtWins  =UIFactory.CreateText("w", row.root.transform,"",14f,CellColor(ReadableSurfaces.Figures),UIFactory.AlignMidCenter,sizeDelta:new Vector2(FFA_LB_COL_W[4],22));
+            row.txtTop3  =UIFactory.CreateText("t3",row.root.transform,"",14f,CellColor(ReadableSurfaces.Figures),UIFactory.AlignMidCenter,sizeDelta:new Vector2(FFA_LB_COL_W[5],22));
+            row.txtAvgPl =UIFactory.CreateText("ap",row.root.transform,"",14f,CellColor(ReadableSurfaces.Figures),UIFactory.AlignMidCenter,sizeDelta:new Vector2(FFA_LB_COL_W[6],22));
+            row.txtWR    =UIFactory.CreateText("wr",row.root.transform,"",14f,CellColor(ReadableSurfaces.Figures),UIFactory.AlignMidCenter,sizeDelta:new Vector2(FFA_LB_COL_W[7],22));
             row.root.SetActive(false);
             return row;
         }
@@ -3601,6 +4716,8 @@ namespace CompetitiveRounds
                 ()=>{if(!string.IsNullOrEmpty(row.watchGameId))ApiClient.RequestSpectateGrant(row.watchGameId);},
                 sizeDelta:new Vector2(64,22));
             UIFactory.AddLE(row.watchBtn,prefW:64,prefH:22,flexW:0,flexH:0);
+            // UI pass 1 (1B, the look's CUT watch): the button holds its longest form (uk wanted 69.7 of 64); the header text gives way
+            UIFactory.HoldLongest(row.watchBtn,UIFactory.GetButtonText(row.watchBtn),8f,"WATCH");
             row.watchBtn.SetActive(false);
             row.root.SetActive(false);
             return row;
@@ -3683,7 +4800,7 @@ namespace CompetitiveRounds
             line.AddComponent<RectTransform>();
             UIFactory.AddHLG(line,spacing:4,forceExpandH:false);
             UIFactory.AddLE(line,prefH:25,minH:25,flexH:0);
-            row.txtPlacement=CreateFfaTextCell("Place",line.transform,36,UIFactory.AlignMidLeft,16f,C_DIM);
+            row.txtPlacement=CreateFfaTextCell("Place",line.transform,36,UIFactory.AlignMidLeft,16f,OnSurface(C_DIM,ReadableSurfaces.Model(ReadableSurfaces.FfaRecentRow)));   // bug report 470: on the FFA recent row
             row.txtIdentity=CreateFfaTextCell("Identity",line.transform,260,UIFactory.AlignMidLeft,16f,C_WHITE,true,150);
             // Truncate long name+title combos at the cell edge instead of
             // painting over the score dots (same fix as the FFA leaderboard).
@@ -3708,7 +4825,7 @@ namespace CompetitiveRounds
             row.halfDotsGO.AddComponent<RectTransform>();
             UIFactory.AddHLG(row.halfDotsGO,spacing:2,padT:7,padB:7,forceExpandH:false);
             UIFactory.AddLE(row.halfDotsGO,prefW:0,prefH:25,flexW:0,flexH:0);
-            row.txtHalfOverflow=CreateFfaTextCell("HalfMore",line.transform,32,UIFactory.AlignMidLeft,14f,C_DIM);
+            row.txtHalfOverflow=CreateFfaTextCell("HalfMore",line.transform,32,UIFactory.AlignMidLeft,14f,OnSurface(C_DIM,ReadableSurfaces.Model(ReadableSurfaces.FfaRecentRow)));
             row.halfOverflowGO=(row.txtHalfOverflow as Component)?.gameObject;
             row.txtHalves=CreateFfaTextCell("Halves",line.transform,50,UIFactory.AlignMidLeft,15f,C_LABEL);
             row.txtKills=CreateFfaTextCell("Kills",line.transform,42,UIFactory.AlignMidLeft,15f,C_LABEL);
@@ -3722,8 +4839,9 @@ namespace CompetitiveRounds
             stats.transform.SetParent(row.root.transform,false);
             stats.AddComponent<RectTransform>();
             UIFactory.AddHLG(stats,spacing:6,forceExpandH:false);
-            UIFactory.AddLE(stats,prefH:19,minH:19,flexH:0);
-            CreateFfaTextCell("StatsPad",stats.transform,34,UIFactory.AlignMidLeft,13f,C_DIM);
+            // UI pass 1 (1B, the look's OVERLAP class 2): the row is as high as its 25 px cells; at 19 they reached into the Cards line under it
+            UIFactory.AddLE(stats,prefH:25,minH:25,flexH:0);
+            CreateFfaTextCell("StatsPad",stats.transform,34,UIFactory.AlignMidLeft,13f,OnSurface(C_DIM,ReadableSurfaces.Model(ReadableSurfaces.FfaRecentRow)));
             row.txtHit=CreateFfaTextCell("Hit",stats.transform,104,UIFactory.AlignMidLeft,13f,C_LABEL);
             row.txtBlock=CreateFfaTextCell("Block",stats.transform,112,UIFactory.AlignMidLeft,13f,C_LABEL);
             row.txtFps=CreateFfaTextCell("Fps",stats.transform,74,UIFactory.AlignMidLeft,13f,C_LABEL);
@@ -3731,9 +4849,11 @@ namespace CompetitiveRounds
             // Aug 6 item 4 — avg DPS. Row budget: 34+104+112+74+74+86 = 484 plus
             // 5 gaps of 6 = 514, well inside the FFA row width.
             row.txtDps=CreateFfaTextCell("Dps",stats.transform,86,UIFactory.AlignMidLeft,13f,C_LABEL);
+            // UI pass 1 (1B, the look's CUT Stats/Hit): the cell holds its format with "100" in the hole in every language (ru wanted 105.8 of 104); the column has room beyond the row's 514.
+            UIFactory.HoldLongest((row.txtHit as Component)?.gameObject,row.txtHit,Mathf.Max(0f,UIFactory.MeasureTextWidth(row.txtHit,"100")-UIFactory.MeasureTextWidth(row.txtHit,"{0}")),"<color=#FF9988>Hit</color> {0}%");
             row.statsGO=stats;
 
-            row.txtCards=UIFactory.CreateText("Cards",row.root.transform,"",15f,new Color(0.4f,0.47f,0.55f),
+            row.txtCards=UIFactory.CreateText("Cards",row.root.transform,"",15f,OnSurface(new Color(0.4f,0.47f,0.55f),ReadableSurfaces.Model(ReadableSurfaces.FfaRecentRow)),
                 UIFactory.AlignTopLeft,sizeDelta:new Vector2(0,20));
             UIFactory.SetWordWrap(row.txtCards,true);
             UIFactory.SetTextAutoHeight(row.txtCards,20);
@@ -3801,16 +4921,52 @@ namespace CompetitiveRounds
             return UnicodeFallback.SafeGlyphs(sb.ToString()).Replace("&","&amp;").Replace("<","&lt;").Replace(">","&gt;");
         }
 
+        private static float ffaIdentityAgainAt;
+        /// <summary>UI pass 1 (U4): a recent FFA row's name and title in the room the
+        /// rest of its line leaves, the title cut first and the name only as far as the
+        /// title needs it (BoardTextRules.NameRoom); both whole on hover.</summary>
+        private static void FillFfaIdentity(FfaRecentPlayerRow ui,ApiClient.FfaRecentPlayer player,string nameColor,string left)
+        {
+            object cell=ui.txtIdentity;
+            string name=FfaSafeRich(player.display_name??"?"),title=FfaSafeRich(player.title??"");
+            float room=RoomInLine(cell,4f);
+            // A row shown for the first time has no layout yet: filled once more when it has.
+            if(room<=0f&&ui.root.activeInHierarchy&&Time.unscaledTime>=ffaIdentityAgainAt){ffaIdentityAgainAt=Time.unscaledTime+1f;dirty=true;}
+            if(left.Length>0)room-=UIFactory.MeasureTextWidth(cell,left);
+            bool cut;
+            float titleW=title.Length==0?0f:UIFactory.MeasureTextWidth(cell," ["+title+"]");
+            Func<string,float> width=s=>UIFactory.MeasureTextWidth(cell,s);
+            string shownName=room>0f?TextFitRules.CutAtEnd(name,BoardTextRules.NameRoom(room,titleW),width,out cut):Trunc(name,18);
+            string shown=$"<color={nameColor}>{shownName}</color>";
+            if(title.Length>0)
+                shown+=room>0f?LbTitleSpan(cell,shown,title,FfaTitleHex(player.title_color),room,false)
+                              :$" <color={FfaTitleHex(player.title_color)}>[{Trunc(title,16)}]</color>";
+            CutTip.Note(cell,shown,name,title);
+            UIFactory.SetTextRaw(cell,shown+left);
+        }
+
+        /// <summary>UI pass 1 (U4): what a row's line leaves for one of its cells: the
+        /// line's width less the preferred widths of the others that are shown. 0 until
+        /// the line has been laid out.</summary>
+        private static float RoomInLine(object cell,float spacing)
+        {
+            var me=(cell as Component)?.transform;
+            var line=me!=null?me.parent as RectTransform:null;
+            if(line==null||line.rect.width<=0f)return 0f;
+            float taken=0f;
+            for(int i=0;i<line.childCount;i++)
+            {
+                var ch=line.GetChild(i);
+                if(ch==me||!ch.gameObject.activeSelf)continue;
+                taken+=UIFactory.GetPrefW(ch.gameObject)+spacing;
+            }
+            return Mathf.Max(0f,line.rect.width-taken);
+        }
+
+        /// <summary>A title on the FFA tab's recent match row, judged against that row (bug report 470).</summary>
         private static string FfaTitleHex(string value)
         {
-            if(string.IsNullOrEmpty(value))return "#FFD94D";
-            try
-            {
-                if(ColorUtility.TryParseHtmlString(value,out Color parsed))
-                    return "#"+ColorUtility.ToHtmlStringRGB(parsed);
-            }
-            catch{}
-            return "#FFD94D";
+            return ReadableColorRules.Hex(value,"#FFD94D",ReadableSurfaces.Model(ReadableSurfaces.FfaRecentRow));
         }
 
         private static int FfaGameNumber(string room)
@@ -3822,6 +4978,16 @@ namespace CompetitiveRounds
                 System.Globalization.CultureInfo.InvariantCulture,out int game)&&game>0)return game;
             return -1;
         }
+
+        /// <summary>UI pass 1 (1B, the look's FAINT FFA cards): the cards line's two greys read on its row (#1F222B): the
+        /// hint #556270 (2.56 to 1) becomes #7A8DA0 (4.65) and the label #667788 (3.45) #7E93A8 (5.01), each raised in
+        /// value with its hue and saturation kept, the label still over the hint and under the cards (#8FA0B0, 5.92).
+        /// Both colours stand inside catalogue keys, so they change after the lookup, in every language. Bug report 470:
+        /// ReadableSurfaces models the row as #20232D (its tint over the page in linear light), where the two read 4.59
+        /// and 4.95 and the cards 5.84; the line is then passed through the rule against that row where it is shown.</summary>
+        private static string FfaCardsReadable(string line)
+            => string.IsNullOrEmpty(line) ? line
+             : line.Replace("<color=#556270>", "<color=#7A8DA0>").Replace("<color=#667788>", "<color=#7E93A8>");
 
         // The inline line shows only the FINAL HAND (the cards still held at
         // game end) — the full mixed-color stream wrapped 2-3 lines per player
@@ -4029,9 +5195,12 @@ namespace CompetitiveRounds
         private static void BuildFfaRecentRowText(ApiClient.FfaRecentMatch match,FfaRecentMatchRow row)
         {
             if(match==null||row==null)return;
-            row.currentMatchId=match.match_id;
+            row.currentMatchId=match.match_id; PoolBinding.Bind(row.root,match.match_id);
             if(row.btnId!=null)row.btnId.SetActive(!string.IsNullOrEmpty(match.match_id));
-            if(row.btnSession!=null)row.btnSession.SetActive(!string.IsNullOrEmpty(match.match_id));   // Sept 6 item c
+            // Sept 6 item c. SESSION-BTN-1 (bug report 471): only on a game the
+            // signed-in player played; set at every bind, both ways, so a
+            // recycled row never keeps the previous game's state.
+            if(row.btnSession!=null)row.btnSession.SetActive(FfaSessionOwn(match));
             string date="";
             if(!string.IsNullOrEmpty(match.ended_at)&&DateTime.TryParse(match.ended_at,
                 System.Globalization.CultureInfo.InvariantCulture,
@@ -4044,10 +5213,11 @@ namespace CompetitiveRounds
             string gameText=game>0?I18n.TrF("Game {0}",game):I18n.Tr("Game ?");
             string hover=!string.IsNullOrEmpty(match.timeline)
                 ?"  "+I18n.Tr("<color=#777>(hover for score graph)</color>"):"";
-            UIFactory.SetTextRaw(row.txtHeader,
+            // Bug report 470: every colour of the header reads on the recent match row.
+            UIFactory.SetTextRaw(row.txtHeader,ReadableColorRules.Spans(
                 I18n.TrF("<color=#DDDDDD>{0}</color> <color=#777>-</color> {1} players <color=#777>-</color> <color=#8FA3B8>{2}</color> <color=#777>-</color> {3}",
                     date,playerCount,duration,gameText)
-                +FfaSettingsSummary(match)+hover);
+                +FfaSettingsSummary(match)+hover,ReadableSurfaces.Model(ReadableSurfaces.FfaRecentRow)));
 
             var players=new List<ApiClient.FfaRecentPlayer>(match.players??new List<ApiClient.FfaRecentPlayer>());
             players.Sort((a,b)=>(a?.placement>0?a.placement:99).CompareTo(b?.placement>0?b.placement:99));
@@ -4075,13 +5245,11 @@ namespace CompetitiveRounds
                 // Aug 11 review find: dots keep the RAW stamp (graph/dot
                 // identity match), but TEXT gets the lightness floor —
                 // Charcoal/Obsidian stamps were near-invisible as text.
-                string stampTextHex=stampHex!=null?ReadableNameColor(stampHex):null;
+                string stampTextHex=stampHex!=null?ReadableNameColor(stampHex,ReadableSurfaces.FfaRecentRow):null;
                 UIFactory.SetText(ui.txtPlacement,placement>0?$"#{placement}":"#?");
                 // Name first, THEN the title — every other surface renders
                 // "name [title]" (leaderboards, chat); this row was the one
                 // place with the order flipped (Sid, July 29 item 1).
-                string title=string.IsNullOrEmpty(player.title)?""
-                    :$" <color={FfaTitleHex(player.title_color)}>[{FfaSafeRich(Trunc(player.title,16))}]</color>";
                 string nameColor=winner?"#FFD700":"#FFFFFF";
                 /* Leading space INSIDE the key: a spaceless "(left)" token fails the
                    extractor's single-token rule and could never be harvested. */
@@ -4092,13 +5260,10 @@ namespace CompetitiveRounds
                    the wording the report was about. A row the server did not
                    mark stays exactly as it was. */
                 string left=player.left_early
-                    ?I18n.Tr(player.left_early_involuntary
+                    ?ReadableColorRules.Spans(I18n.Tr(player.left_early_involuntary
                              ?" <color=#888888>(disconnected)</color>"
-                             :" <color=#888888>(left)</color>")
+                             :" <color=#888888>(left)</color>"),ReadableSurfaces.Model(ReadableSurfaces.FfaRecentRow))   // bug report 470: on the recent match row
                     :"";
-                UIFactory.SetTextRaw(ui.txtIdentity,
-                    $"<color={nameColor}>{FfaSafeRich(Trunc(player.display_name??"?",18))}</color>{title}{left}");
-
                 int points=Math.Max(0,player.rounds_won);
                 int leftover=Math.Max(0,player.points_total-points*2);
                 int shownHalves=Math.Min(FFA_HALF_DOT_CAP,leftover);
@@ -4120,7 +5285,6 @@ namespace CompetitiveRounds
                     UIFactory.SetText(ui.txtElo,$"<color={(player.rating_change>=0?"#00FF00":"#FF6666")}>{elo}</color>");
                 }
                 else UIFactory.SetText(ui.txtElo,"");
-
                 // Telemetry line. Rows predating the FFA telemetry migration
                 // carry nothing, so the whole line hides rather than showing a
                 // row of dashes.
@@ -4144,9 +5308,9 @@ namespace CompetitiveRounds
                      * therefore stays a second key alongside the whole-wrapped one
                      * the 1v1 history row uses. Wrapping the WHOLE string to merge
                      * them would tint the number too — a silent restyle. */
-                    if(player.bullets_fired>0)
+                    if(player.bullets_fired>0&&player.bullets_hit>=0)   // client fold fix 1 (R2-M1): both operands recorded
                         hitTxt=I18n.TrF("<color=#FF9988>Hit</color> {0}%",(100f*player.bullets_hit/player.bullets_fired).ToString("F0",inv));
-                    if(player.blocks_activated>0)
+                    if(player.blocks_activated>0&&player.blocks_successful>=0)
                         /* Colour hoisted out of the literal so the key is the plain "Block {0}%",
                          * matching the sibling call sites that already use it. The tag
                          * used to close after the word, leaving the percentage
@@ -4206,11 +5370,13 @@ namespace CompetitiveRounds
                     }
                 }
 
-                string cards=BuildFfaCardsText(player,out string cardsHover);
+                // UI pass 1 (1B, the look's FAINT FFA cards): the line's greys raised to read on the row (FfaCardsReadable)
+                string cards=FfaCardsReadable(BuildFfaCardsText(player,out string cardsHover));
                 ui.cardsHoverText=cardsHover;
                 if(ui.cardsGO!=null)ui.cardsGO.SetActive(!string.IsNullOrEmpty(cards));
-                if(!string.IsNullOrEmpty(cards))UIFactory.SetText(ui.txtCards,cards);
+                if(!string.IsNullOrEmpty(cards))UIFactory.SetText(ui.txtCards,ReadableColorRules.Spans(cards,ReadableSurfaces.Model(ReadableSurfaces.FfaRecentRow)));
                 ui.root.SetActive(true);
+                FillFfaIdentity(ui,player,nameColor,left);   // UI pass 1 (U4): last, its neighbours say how much is left
             }
             if(row.timelineMatchId!=match.match_id||row.timelineSource!=match.timeline)
             {
@@ -4698,14 +5864,17 @@ namespace CompetitiveRounds
                 ffaSettingsRow.SetActive(showCfg);
                 if(showCfg)
                 {
-                    UIFactory.SetText(txtFfaCfgTarget,ApiClient.FfaLobbyCfgTarget.ToString());
-                    UIFactory.SetText(txtFfaCfgCand,ApiClient.FfaLobbyCfgCand.ToString());
-                    UIFactory.SetText(txtFfaCfgPicks,ApiClient.FfaLobbyCfgPicks.ToString());
-                    UIFactory.SetText(txtFfaCfgCap,ApiClient.FfaLobbyCfgCap.ToString());
+                    ffaTargetPainted=ApiClient.FfaLobbyCfgTarget;ffaCandPainted=ApiClient.FfaLobbyCfgCand;
+                    ffaPicksPainted=ApiClient.FfaLobbyCfgPicks;ffaCapPainted=ApiClient.FfaLobbyCfgCap;
+                    UIFactory.SetText(txtFfaCfgTarget,ffaTargetPainted.ToString());
+                    UIFactory.SetText(txtFfaCfgCand,ffaCandPainted.ToString());
+                    UIFactory.SetText(txtFfaCfgPicks,ffaPicksPainted.ToString());
+                    UIFactory.SetText(txtFfaCfgCap,ffaCapPainted.ToString());
+                    ffaSamePainted=ApiClient.FfaLobbyCfgSame;ffaRankedPainted=ApiClient.FfaLobbyCfgRanked;
                     UIFactory.SetText(UIFactory.GetButtonText(ffaCfgSameBtn),
-                        ApiClient.FfaLobbyCfgSame?"Same cards: ON":"Same cards: OFF");
+                        ffaSamePainted?"Same cards: ON":"Same cards: OFF");
                     UIFactory.SetText(UIFactory.GetButtonText(ffaCfgRankedBtn),
-                        ApiClient.FfaLobbyCfgRanked?"Ranked":"Casual");
+                        ffaRankedPainted?"Ranked":"Casual");
                     bool host=ApiClient.FfaLobbyIsHost;
                     foreach(var b in ffaCfgHostBtns)if(b!=null)b.SetActive(host);
                 }
@@ -4766,42 +5935,47 @@ namespace CompetitiveRounds
                 if(i>=lb.Count){row.root.SetActive(false);continue;}
                 var e=lb[i];
                 bool me=e.steam_id==MatchTracker.LocalSteamId;
+                string rowBack=RowBack(PodiumRowTint(e.rank));   // bug report 470: what every text of this row stands on
                 UIFactory.SetText(row.txtRank,$"#{e.rank}");
-                UIFactory.SetColor(row.txtRank,
-                    e.rank==1?new Color(1f,0.84f,0f):
-                    e.rank==2?new Color(0.75f,0.75f,0.75f):
-                    e.rank==3?new Color(0.8f,0.5f,0.2f):C_GOLD);
-                string nameDisplay=(e.is_online?OnlineDot+" ":"")+InactiveName(Nm(e.display_name,14),e.inactive);   // bug 342 + item d; report 3's name sanitiser
+                UIFactory.SetColor(row.txtRank,CellColor(ReadableSurfaces.RankCell(e.rank),rowBack));
+                string nameDisplay=(e.is_online?OnlineDot+" ":"")+InactiveName(BoardName(row.txtName,e.display_name,e.title,ffaLbFit.Name),e.inactive);   // bug 342 + item d; report 3's name sanitiser
+                nameDisplay=ReadableColorRules.Spans(nameDisplay,rowBack);   // bug report 470: the online dot and an inactive name's grey read on the row
                 if(!string.IsNullOrEmpty(e.title))
                 {
-                    string col=string.IsNullOrEmpty(e.title_color)?"#FFD94D":e.title_color;
+                    string col=ReadableColorRules.Hex(e.title_color,"#FFD94D",RowBack(PodiumRowTint(e.rank)));   // UI pass 1 (1B, the look's FAINT silver row): the title reads on the row's own tint
                     if(IsPodiumTitle(e.title))
                     {
                         // Aug 12 item 2c: animated tick, not frozen at 0; and
                         // the tick entry stores the same de-prefixed text.
                         string ttl=PodiumTitleOnOwnBoard(e.title,"FFA");
-                        _podiumFfaRows.Add(new object[]{row.txtName,nameDisplay,ttl,col});
+                        RowDigest.VolatileTint((row.txtName as Component)?.gameObject);/* SETTINGS-R7 H2: TickPodiumSparkle's colour tags */_podiumFfaRows.Add(new object[]{row.txtName,nameDisplay,ttl,col});
                         nameDisplay=$"{nameDisplay} {PodiumSparkleSpan(ttl,col,_podiumTick)}";
                     }
                     // Five-tier ladders (board row 29): measured with the name in the
-                    // 220 px cell (FFA_LB_COL_W[1]), as on the F5 board; a 16-character
-                    // cap alone clipped "[Intermediate" behind a long name.
-                    else nameDisplay=nameDisplay+LbTitleSpan(row.txtName,nameDisplay,Trunc(e.title,16),col,FFA_LB_COL_W[1],false);
+                    // player column (220 px as built, ffaLbFit), as on the F5 board; a
+                    // 16-character cap alone clipped "[Intermediate" behind a long name.
+                    else nameDisplay=nameDisplay+LbTitleSpan(row.txtName,nameDisplay,Trunc(e.title,16),col,ffaLbFit.Name,false);
                 }
+                CutTip.Note(row.txtName,nameDisplay,Nm(e.display_name),IsPodiumTitle(e.title)?PodiumTitleOnOwnBoard(e.title,"FFA"):e.title);
                 UIFactory.SetTextRaw(row.txtName,nameDisplay);
-                UIFactory.SetColor(row.txtName,me?C_GREEN:C_WHITE);
+                UIFactory.SetColor(row.txtName,CellColor(me?ReadableSurfaces.PlayerNameLocal:ReadableSurfaces.PlayerName));
                 ProfileCard.RegisterNameHover(row.txtName,e.steam_id);   // Sept 6 item a
-                if(e.rd>0)UIFactory.SetText(row.txtRating,$"{e.rating} <size=72%><color=#9AA0A6>~{e.rd}</color></size>");
+                if(e.rd>0)UIFactory.SetText(row.txtRating,$"{e.rating} <size=72%><color={ReadableSurfaces.CellOn(ReadableSurfaces.Deviation,rowBack)}>~{e.rd}</color></size>");
                 else UIFactory.SetText(row.txtRating,$"{e.rating}");
                 UIFactory.SetText(row.txtGames,$"{e.games_played}");
                 UIFactory.SetText(row.txtWins,$"{e.wins}");
                 UIFactory.SetText(row.txtTop3,$"{e.top3}");
                 UIFactory.SetText(row.txtAvgPl,e.avg_placement>0f?$"{e.avg_placement:F1}":"-");
                 UIFactory.SetText(row.txtWR,$"{e.win_rate*100f:F0}%");
-                // Aug 12 item 2c: podium tint + readability outline.
+                // Aug 12 item 2c: the podium tint.
                 UIFactory.SetImageColor(row.root,PodiumRowTint(e.rank));
-                SetFfaLbRowOutline(row,e.rank<=3);
                 row.root.SetActive(true);
+            }
+            if(FitBoard(ffaLbFit,ffaLbHeaderTexts,c=>ffaLbSortBtns[c]!=null?ffaLbSortBtns[c]:(ffaLbHeaderTexts[c] as Component)?.gameObject,
+                        Math.Min(lb.Count,ffaLbRows.Count),r=>FfaLbCells(ffaLbRows[r])))
+            {
+                foreach(var r in ffaLbRows)SetBoardCells(FfaLbCells(r),ffaLbFit);
+                dirty=true;
             }
             if(txtFfaLbHeader!=null)
                 UIFactory.SetTextRaw(txtFfaLbHeader,lb.Count==0
@@ -4876,6 +6050,22 @@ namespace CompetitiveRounds
             }
         }
 
+        /// <summary>SETTINGS-R4 H1: an FFA bet row's binding key - lobby, game
+        /// number, player and the name the prompt shows. The settings drive's
+        /// witness g18 binds through this same function.</summary>
+        internal static string FfaBetKey(string lobbyId,int gameNumber,string steamId,string name)
+        {
+            return lobbyId+"|"+gameNumber+"|"+steamId+"|"+name;
+        }
+
+        /// <summary>SETTINGS-R4 H1: the Forfeit button's binding key, the
+        /// (tournament, match) it was painted for, or "none". The settings
+        /// drive's witness g19 binds through this same function.</summary>
+        internal static string ForfeitKey(string tournamentId,string matchId)
+        {
+            return string.IsNullOrEmpty(tournamentId)||string.IsNullOrEmpty(matchId)?"none":tournamentId+":"+matchId;
+        }
+
         private static void RenderFfaBettingSection()
         {
             if(ffaBetPanel==null||ffaBetContainer==null)return;
@@ -4914,7 +6104,7 @@ namespace CompetitiveRounds
                 if(eligibleSeat&&!specG.spectatable)
                     note+="  <color=#777>"+FfaSafeRich(ApiClient.SpectateReasonShort(specG.disabled_reason))+"</color>";
                 UIFactory.SetTextRaw(ui.txtHeader,I18n.TrF("Game {0} - {1} players",lobby.game_number,count)+note);
-                ui.watchGameId=canWatch?specG.game_id:null;
+                ui.watchGameId=canWatch?specG.game_id:null; PoolBinding.Bind(ui.root,lobby.lobby_id+"|"+ui.watchGameId);   /* SETTINGS-R4 H1: the game WATCH opens */
                 if(ui.watchBtn!=null)ui.watchBtn.SetActive(canWatch);
                 while(ui.players.Count<playerRows)
                     ui.players.Add(CreateFfaBetPlayerRow(ui.root.transform,$"Player{ui.players.Count}"));
@@ -4927,6 +6117,10 @@ namespace CompetitiveRounds
                     playerUi.steamId=player.steam_id;
                     playerUi.displayName=player.display_name??"Player";
                     playerUi.gameNumber=lobby.game_number;
+                    // SETTINGS-R4 H1: bound by the complete target the Bet button
+                    // opens (lobby, game number, player, the name the prompt
+                    // shows): a slot refilled with game N+1 cancels a held press.
+                    PoolBinding.Bind(playerUi.root,FfaBetKey(lobby.lobby_id,playerUi.gameNumber,player.steam_id,playerUi.displayName));
                     UIFactory.SetTextRaw(playerUi.txtName,FfaSafeRich(Trunc(playerUi.displayName,28)));
                     UIFactory.SetText(playerUi.txtRating,$"{player.rating}");
                     UIFactory.SetText(playerUi.txtOdds,"x"+player.odds_multiplier.ToString(
@@ -5030,6 +6224,8 @@ namespace CompetitiveRounds
                 },
                 sizeDelta:new Vector2(88,26));
             SetFfaLayoutWidth(row.joinBtn,88f,0f,88f);
+            // UI pass 1 (1B, the look's CUT Join): the button holds its longest form; the info column, the row's flexible member, gives the room.
+            UIFactory.HoldLongest(row.joinBtn,UIFactory.GetButtonText(row.joinBtn),8f,"Join");
             row.betBtn=UIFactory.CreateButton("Bet",row.root.transform,"Bet",16f,C_WHITE,
                 new Color(0.35f,0.28f,0.10f,0.95f),
                 // CreateButton already claims the per-control guard — a Claim
@@ -5099,7 +6295,7 @@ namespace CompetitiveRounds
                     if(lobbies==null||i>=lobbies.Count)
                     { row.betTargets=null; row.betAmount=0; row.root.SetActive(false); continue; }
                     var l=lobbies[i];
-                    row.lobbyId=l.lobby_id;
+                    row.lobbyId=l.lobby_id; PoolBinding.Bind(row.root,l.lobby_id);
                     row.hasPassword=l.has_password;
                     int ageMin=l.age_seconds/60;
                     string age=ageMin>0?$"{ageMin}m":$"{l.age_seconds}s";
@@ -5115,6 +6311,10 @@ namespace CompetitiveRounds
                     var belief=LobbyBetBeliefFor("ffa",l.lobby_id);
                     row.betTargets=l.bet_targets;
                     row.betAmount=l.my_bet_amount>0?l.my_bet_amount:(belief!=null?belief.amount:0);
+                    // SETTINGS-R4 H1: Join reads hasPassword; Bet places when
+                    // betAmount is 0 and CANCELS when it is not, over betTargets:
+                    // all of it is the target a held press keeps.
+                    PoolBinding.Bind(row.root,row.lobbyId+"|"+row.hasPassword+"|"+row.betAmount+"|"+LobbyTargetsKey(row.betTargets));
                     string betTag="";
                     if(row.betAmount>0)
                     {
@@ -5250,7 +6450,7 @@ namespace CompetitiveRounds
                 string title="";
                 if(!string.IsNullOrEmpty(m.title))
                 {
-                    string tc=SafeHexColor(m.title_color)??"#9AA6B5";
+                    string tc=ReadableColorRules.Hex(SafeHexColor(m.title_color),"#9AA6B5");
                     title=$" <color={tc}>{FfaSafeRich(Trunc(m.title,14))}</color>";
                 }
                 string est=(showUnestablished&&!m.established)?" 1v1":"";
@@ -5283,7 +6483,7 @@ namespace CompetitiveRounds
                 }
                 var m=members[i];
                 string sid=steamIdOf(m);
-                row.targetSteamId=sid;   // #265: bind what this row RENDERS
+                row.targetSteamId=sid; PoolBinding.Bind(row.root,sid);   // #265: bind what this row RENDERS
                 UIFactory.SetTextRaw(row.txt,lineFor(m));
                 row.kickBtn.SetActive(localIsHost&&!string.IsNullOrEmpty(sid)&&sid!=mySid);
                 row.root.SetActive(true);
@@ -5326,6 +6526,8 @@ namespace CompetitiveRounds
                 ()=>{JoinHostLobbyRow(row,team);dirty=true;},
                 sizeDelta:new Vector2(80,24));
             SetFfaLayoutWidth(row.joinBtn,80f,0f,80f);
+            // UI pass 1 (1B, the look's CUT Join): the button holds its longest form (uk wanted 94.3 of 80); the lobby's info column gives the room.
+            UIFactory.HoldLongest(row.joinBtn,UIFactory.GetButtonText(row.joinBtn),8f,"Join");
             // 2v2 only: the server never opens lobby bets on 1v2, and the fill
             // pass gates on `team` as well so a future payload change can't
             // surface the button there by accident.
@@ -5348,20 +6550,24 @@ namespace CompetitiveRounds
             // Capture NOW (#265): the pooled row is rebound on refresh, and
             // the password modal outlives this click.
             string id=row.lobbyId;
+            // SETTINGS-R6 G19 F1/F2: the preferences the controls showed,
+            // held by value for the password modal's continuation. R7 H1: the
+            // row's bound copies (its identity carries them), never the statics.
+            int tPref=row.prefTeamBound,oSide=row.prefSideBound;bool oExtra=row.prefExtraBound;
             if(row.hasPassword)
             {
                 CompetitiveUI.OpenArtistInput(
                     team?I18n.Tr("Private 2v2 lobby"):I18n.Tr("Private 1v2 lobby"),
                     I18n.Tr("Password"),"",
                     pw=>{
-                        if(team)ApiClient.TeamLobbyJoin(id,teamLobbyPrefTeam,pw);
-                        else ApiClient.OvtLobbyJoin(id,ovtPreferredSide,ovtSoloExtraPick,pw);
+                        if(team)ApiClient.TeamLobbyJoin(id,tPref,pw);
+                        else ApiClient.OvtLobbyJoin(id,oSide,oExtra,pw);
                         dirty=true;
                     });
                 return;
             }
-            if(team)ApiClient.TeamLobbyJoin(id,teamLobbyPrefTeam,null);
-            else ApiClient.OvtLobbyJoin(id,ovtPreferredSide,ovtSoloExtraPick,null);
+            if(team)ApiClient.TeamLobbyJoin(id,tPref,null);
+            else ApiClient.OvtLobbyJoin(id,oSide,oExtra,null);
         }
 
         /// <summary>Codex r1 f6: hydrate the local Side/Extra/Team control
@@ -5402,6 +6608,7 @@ namespace CompetitiveRounds
             if(headerTxt==null||bodyTxt==null||browserHost==null)return;
             bool seated=!string.IsNullOrEmpty(cli.OpenLobbyId);
             bool leaving=cli.Status=="leaving";
+            if(team)teamSeatedPainted=seated;else ovtSeatedPainted=seated;   // SETTINGS-R6 G19 F2
             HydrateHostLobbyPrefControls(cli,team);
             // A live locked group in this mode owns the tab flow — lobby
             // controls step aside (mirror of the FFA locked gate).
@@ -5418,6 +6625,7 @@ namespace CompetitiveRounds
                 // Aug 8 (Sid): "Team 1"/"Team 2" everywhere in the lobby
                 // surfaces — the button said Orange/Blue while the member rows
                 // said T1/T2. Color NAMES arrive with the team-color pass.
+                if(team)teamPrefPainted=teamLobbyPrefTeam;   // SETTINGS-R6 G19 F2
                 UIFactory.SetTextRaw(UIFactory.GetButtonText(prefBtn),
                     teamLobbyPrefTeam==1?I18n.Tr("Team: <color=#FFB347>1</color>")
                     :teamLobbyPrefTeam==2?I18n.Tr("Team: <color=#88AAFF>2</color>"):I18n.Tr("Team: Any"));
@@ -5452,10 +6660,12 @@ namespace CompetitiveRounds
                 rulesRow.SetActive(showRules);
                 if(showRules)
                 {
+                    bool ff=cli.FriendlyFire,sc=cli.SameCards;   // SETTINGS-R6 G19 F2: what the buttons show
+                    if(team){teamFfPainted=ff;teamScPainted=sc;}else{ovtFfPainted=ff;ovtScPainted=sc;}
                     if(ffBtn!=null)UIFactory.SetTextRaw(UIFactory.GetButtonText(ffBtn),
-                        cli.FriendlyFire?I18n.Tr("Friendly fire: ON"):I18n.Tr("Friendly fire: OFF"));
+                        ff?I18n.Tr("Friendly fire: ON"):I18n.Tr("Friendly fire: OFF"));
                     if(scBtn!=null)UIFactory.SetTextRaw(UIFactory.GetButtonText(scBtn),
-                        cli.SameCards?I18n.Tr("Same cards: ON"):I18n.Tr("Same cards: OFF"));
+                        sc?I18n.Tr("Same cards: ON"):I18n.Tr("Same cards: OFF"));
                 }
             }
             string browseHdr=team?I18n.Tr("<b>Hosted 2v2 Lobbies</b>"):I18n.Tr("<b>Custom 1v2 Lobbies</b>");
@@ -5526,7 +6736,7 @@ namespace CompetitiveRounds
                     if(lobbies==null||i>=lobbies.Count)
                     { row.betTargets=null; row.betAmount=0; row.root.SetActive(false); continue; }
                     var l=lobbies[i];
-                    row.lobbyId=l.lobby_id;
+                    row.lobbyId=l.lobby_id; PoolBinding.Bind(row.root,l.lobby_id);
                     row.hasPassword=l.has_password;
                     int ageMin=l.age_seconds/60;
                     string age=ageMin>0?$"{ageMin}m":$"{l.age_seconds}s";
@@ -5541,6 +6751,9 @@ namespace CompetitiveRounds
                     var belief=LobbyBetBeliefFor("team",l.lobby_id);
                     row.betTargets=l.bet_targets;
                     row.betAmount=l.my_bet_amount>0?l.my_bet_amount:(belief!=null?belief.amount:0);
+                    row.prefTeamBound=teamPrefPainted;row.prefSideBound=ovtSidePainted;row.prefExtraBound=ovtExtraPainted;   // SETTINGS-R7 H1
+                    PoolBinding.Bind(row.root,row.lobbyId+"|"+row.hasPassword+"|"+row.betAmount+"|"+LobbyTargetsKey(row.betTargets)
+                        +"|p"+(team?row.prefTeamBound.ToString():row.prefSideBound+","+row.prefExtraBound));   // SETTINGS-R4 H1: as the FFA browser row; R7 H1: and the prefs its Join sends
                     string betTag="";
                     if(row.betAmount>0)
                     {
@@ -5601,6 +6814,13 @@ namespace CompetitiveRounds
         private static GameObject ovtLeaveBtn, ovtSideBtn, ovtExtraBtn, ovtSoloLbContainer, ovtDuoLbContainer, ovtRecentContainer, ovtRecentPrevBtn, ovtRecentNextBtn;
         private static int ovtPreferredSide = 0;   // 0 any, 1 solo, 2 duo
         private static bool ovtSoloExtraPick = false;
+        // SETTINGS-R6 G19 F2: what the side and extra-pick buttons and the
+        // seated panel last showed, written with them (the section renderer
+        // re-hydrates the preferences AFTER the button labels are painted).
+        private static int ovtSidePainted; private static bool ovtExtraPainted, ovtSeatedPainted;
+        private static int teamPrefPainted; private static bool teamSeatedPainted;
+        // SETTINGS-R6 G19 F2: the room rules each lobby's two rule buttons show.
+        private static bool ovtFfPainted, ovtScPainted, teamFfPainted, teamScPainted;
         /// <summary>Aug 8: the extra pick is the HOST's setting. Seated =
         /// render the host member's row value (ground truth from the state
         /// payload); browsing = the local toggle that rides create/join.
@@ -5729,19 +6949,24 @@ namespace CompetitiveRounds
             UIFactory.FitOneLine(txtOvtHostLobbyHeader);
             var o1hCtl=new GameObject("O1HCtl");o1hCtl.transform.SetParent(ovtHostPanel.transform,false);o1hCtl.AddComponent<RectTransform>();
             UIFactory.AddHLG(o1hCtl,spacing:8);UIFactory.AddLE(o1hCtl,prefH:32,minH:32,flexH:0);
-            ovtLobbyCreateBtn=UIFactory.CreateButton("O1HCreate",o1hCtl.transform,"Create Lobby",16f,C_WHITE,new Color(0.25f,0.45f,0.18f,0.9f),
-                ()=>{ApiClient.OvtLobbyCreate(ovtPreferredSide,ovtSoloExtraPick);dirty=true;},sizeDelta:new Vector2(160,28));
-            ovtLobbyCreatePrivBtn=UIFactory.CreateButton("O1HPriv",o1hCtl.transform,"Create Private...",16f,C_WHITE,new Color(0.40f,0.30f,0.55f,0.9f),
-                ()=>{CompetitiveUI.OpenArtistInput(I18n.Tr("Create Private 1v2 Lobby"),I18n.Tr("Password (share it with friends)"),"",
-                    pw=>{ApiClient.OvtLobbyCreate(ovtPreferredSide,ovtSoloExtraPick,pw);dirty=true;});},sizeDelta:new Vector2(180,28));
-            ovtSideBtn=UIFactory.CreateButton("O1HSide",o1hCtl.transform,"Side: Any",16f,C_WHITE,C_BTN,
+            // SETTINGS-R7 H1: Create/Private read ovtSidePainted and
+            // ovtExtraPainted (the Side and Extra labels) and Side/Extra read
+            // ovtSeatedPainted (the Create buttons' shown state): one bound group.
+            var o1hPrefs=MkBoundGroup("O1HPrefs",o1hCtl.transform,8,"o1h-prefs");
+            ovtLobbyCreateBtn=UIFactory.CreateButton("O1HCreate",o1hPrefs.transform,"Create Lobby",16f,C_WHITE,new Color(0.25f,0.45f,0.18f,0.9f),
+                ()=>{ApiClient.OvtLobbyCreate(ovtSidePainted,ovtExtraPainted);dirty=true;},sizeDelta:new Vector2(160,28));
+            ovtLobbyCreatePrivBtn=UIFactory.CreateButton("O1HPriv",o1hPrefs.transform,"Create Private...",16f,C_WHITE,new Color(0.40f,0.30f,0.55f,0.9f),
+                ()=>{int oSide=ovtSidePainted;bool oExtra=ovtExtraPainted;   // SETTINGS-R6 G19 F1
+                    CompetitiveUI.OpenArtistInput(I18n.Tr("Create Private 1v2 Lobby"),I18n.Tr("Password (share it with friends)"),"",
+                    pw=>{ApiClient.OvtLobbyCreate(oSide,oExtra,pw);dirty=true;});},sizeDelta:new Vector2(180,28));
+            ovtSideBtn=UIFactory.CreateButton("O1HSide",o1hPrefs.transform,"Side: Any",16f,C_WHITE,C_BTN,
                 ()=>{
-                    ovtPreferredSide=(ovtPreferredSide+1)%3;
+                    ovtPreferredSide=(ovtSidePainted+1)%3;   // SETTINGS-R6 G19 F2: from what the button showed
                     // Codex r1 f4: seated members PATCH the one changed field
                     // via /lobby/prefs — never a whole lobby-JOIN resend
                     // (which raced Start and resent stale sibling fields).
                     // 0 (Any) is an explicit value and IS sent.
-                    if(!string.IsNullOrEmpty(ApiClient.OvtLobby.OpenLobbyId))
+                    if(ovtSeatedPainted)
                         ApiClient.OvtLobbyPrefsSide(ovtPreferredSide);
                     dirty=true;
                 },sizeDelta:new Vector2(120,28));
@@ -5749,19 +6974,22 @@ namespace CompetitiveRounds
              * server's hosted Start reads only the host's value. Non-hosts
              * see it; only the host's click changes it (FFA settings-row
              * host-gating pattern - the server stays the real gate). */
-            ovtExtraBtn=UIFactory.CreateButton("O1HExtra",o1hCtl.transform,"Solo extra pick (host): OFF",16f,C_WHITE,C_BTN,
+            ovtExtraBtn=UIFactory.CreateButton("O1HExtra",o1hPrefs.transform,"Solo extra pick (host): OFF",16f,C_WHITE,C_BTN,
                 ()=>{
-                    bool seated=!string.IsNullOrEmpty(ApiClient.OvtLobby.OpenLobbyId);
+                    bool seated=ovtSeatedPainted;   // SETTINGS-R6 G19 F2
                     if(seated&&!ApiClient.OvtLobby.IsHost)
                     {
                         CompetitiveUI.ShowNotification(I18n.Tr("Only the host decides this."),C_DIM,3f);
                         return;
                     }
-                    ovtSoloExtraPick=!OvtEffectiveExtraPick();
+                    ovtSoloExtraPick=!ovtExtraPainted;   // SETTINGS-R6 G19 F2: from what the button showed
                     // Codex r1 f4: single-field PATCH (see the Side button).
                     if(seated)ApiClient.OvtLobbyPrefsExtraPick(ovtSoloExtraPick);
                     dirty=true;
                 },sizeDelta:new Vector2(250,28));
+            // UI pass 1 (1B, the look's CUT ONHSide/ONHExtra): both setting buttons hold their longest label of the five languages (uk Side wanted 155.3 of 120, es Extra 321.4 of 250); the row keeps room.
+            UIFactory.HoldLongest(ovtSideBtn,UIFactory.GetButtonText(ovtSideBtn),8f,"Side: Any","Side: Solo","Side: Duo");
+            UIFactory.HoldLongest(ovtExtraBtn,UIFactory.GetButtonText(ovtExtraBtn),8f,"Solo extra pick (host): OFF","Solo extra pick (host): ON");
             ovtLobbyStartBtn=UIFactory.CreateButton("O1HStart",o1hCtl.transform,"Start Game",16f,C_WHITE,new Color(0.55f,0.42f,0.10f,0.95f),
                 ()=>{ApiClient.OvtLobby.StartLobby();dirty=true;},sizeDelta:new Vector2(190,28));
             ovtLobbyStartBtn.SetActive(false);
@@ -5772,9 +7000,9 @@ namespace CompetitiveRounds
             var o1hRules=new GameObject("O1HRules");o1hRules.transform.SetParent(ovtHostPanel.transform,false);o1hRules.AddComponent<RectTransform>();
             UIFactory.AddHLG(o1hRules,spacing:8);UIFactory.AddLE(o1hRules,prefH:34,minH:34,flexH:0);
             ovtLobbyFfBtn=UIFactory.CreateButton("O1HFf",o1hRules.transform,"Friendly fire: ON",16f,C_WHITE,C_BTN,
-                ()=>{ApiClient.OvtLobby.SetRules(!ApiClient.OvtLobby.FriendlyFire,null);dirty=true;},sizeDelta:new Vector2(220,28));
+                ()=>{ApiClient.OvtLobby.SetRules(!ovtFfPainted,null);dirty=true;},sizeDelta:new Vector2(220,28));
             ovtLobbyScBtn=UIFactory.CreateButton("O1HSc",o1hRules.transform,"Same cards: OFF",16f,C_WHITE,C_BTN,
-                ()=>{ApiClient.OvtLobby.SetRules(null,!ApiClient.OvtLobby.SameCards);dirty=true;},sizeDelta:new Vector2(220,28));
+                ()=>{ApiClient.OvtLobby.SetRules(null,!ovtScPainted);dirty=true;},sizeDelta:new Vector2(220,28));
             ovtLobbyRulesRow=o1hRules;
             ovtLobbyRulesRow.SetActive(false);
             // QUEUE-flow escape (post-Start locks, legacy states) - kept from
@@ -5919,10 +7147,12 @@ namespace CompetitiveRounds
                             // 60-char name, and its counterpart above is four words —
                             // a sentence here is clipped before it says anything.
                             : $"<color=#888>{FfaSafeRich(ApiClient.SpectateReasonShort(g.disabled_reason))}</color>";
-                        UIFactory.SetTextRaw(row.txt,
-                            $"<color=#DDD>{FfaSafeRich(Trunc(g.names, 60))}</color>  " + tail);
-                        row.gameId = canWatch ? g.game_id : null;
+                        // UI pass 1 (1B, the look's ROW WITH A BUTTON AT ITS END): one line format; the count or the reason at its end shows whole
+                        Func<string[], string> oline = n => $"<color=#DDD>{FfaSafeRich(n[0])}</color>  " + tail;
+                        UIFactory.SetTextRaw(row.txt, oline(new[] { g.names ?? "" }));
+                        row.gameId = canWatch ? g.game_id : null; PoolBinding.Bind(row.root, LiveRowKey(null, g) + "|" + row.gameId);
                         if (row.watchBtn != null) row.watchBtn.SetActive(canWatch);
+                        FillBesideEnd(row.txt, oline, g.names ?? "");
                         shown++;
                     }
                 }
@@ -5968,10 +7198,12 @@ namespace CompetitiveRounds
             // Codex r1 f6: hydrate BEFORE the button text renders (the shared
             // section renderer also hydrates, but it runs after these writes).
             HydrateHostLobbyPrefControls(ApiClient.OvtLobby,team:false);
-            if(ovtSideBtn!=null)UIFactory.SetText(UIFactory.GetButtonText(ovtSideBtn),ovtPreferredSide==1?"Side: Solo":ovtPreferredSide==2?"Side: Duo":"Side: Any");
+            ovtSidePainted=ovtPreferredSide;
+            if(ovtSideBtn!=null)UIFactory.SetText(UIFactory.GetButtonText(ovtSideBtn),ovtSidePainted==1?"Side: Solo":ovtSidePainted==2?"Side: Duo":"Side: Any");
             // Aug 8: host's setting - seated members render the HOST's row
             // value (ground truth from the state payload), not their local.
-            if(ovtExtraBtn!=null)UIFactory.SetText(UIFactory.GetButtonText(ovtExtraBtn),OvtEffectiveExtraPick()?"Solo extra pick (host): ON":"Solo extra pick (host): OFF");
+            ovtExtraPainted=OvtEffectiveExtraPick();
+            if(ovtExtraBtn!=null)UIFactory.SetText(UIFactory.GetButtonText(ovtExtraBtn),ovtExtraPainted?"Solo extra pick (host): ON":"Solo extra pick (host): OFF");
             bool polling=ApiClient.IsOvtQueuePolling;
             // Locked = a lock landed (pending slot / active series) even though
             // polling stopped. In that state Join must stay HIDDEN (re-joining
@@ -6106,7 +7338,7 @@ namespace CompetitiveRounds
                 var e=lb[i];
                 comp.gameObject.SetActive(true);
                 bool me=e.steam_id==MatchTracker.LocalSteamId;
-                string nameCol=!string.IsNullOrEmpty(e.title_color)?e.title_color:(me?"#88FF88":"#FFFFFF");
+                string nameCol=!string.IsNullOrEmpty(e.title_color)?ReadableColorRules.Hex(e.title_color,"#FFFFFF"):(me?"#88FF88":"#FFFFFF");
                 string rankCol=e.rank==1?"#FFD700":e.rank==2?"#C0C0C0":e.rank==3?"#CD7F32":"#FFD94D";
                 UIFactory.SetTextRaw(pool[i],
                     $"<color={rankCol}>#{e.rank}</color>  {(e.is_online?OnlineDot+" ":"")}{(e.inactive?InactiveName(Nm(e.display_name,14),true):$"<color={nameCol}>{Nm(e.display_name,14)}</color>")}  {e.wins}-{e.losses} <color=#66DD66>({e.win_rate:F0}%)</color>  <color=#888>Lv{e.level}</color>");ProfileCard.RegisterNameHover(pool[i],e.steam_id);/* Sept 6 item a: one player per label */
@@ -6161,9 +7393,12 @@ namespace CompetitiveRounds
                 // server answers a non-participant with not_found anyway, so a
                 // bystander gets no dead control.
                 var s=list[i];
+                // P2-F4: and only for a series with a recorded game in the row's own list (the report loads those games)
                 bool mine=!string.IsNullOrEmpty(meSteam)&&meSteam!="unknown"&&!string.IsNullOrEmpty(s.series_id)
+                          &&s.matches!=null&&s.matches.Count>0
                           &&(meSteam==s.solo_steam||meSteam==s.duo_a_steam||meSteam==s.duo_b_steam);
                 ovtRecentSessionKeys[i]=mine?s.series_id:null;
+                if(ovtRecentSessionBtns[i]!=null)PoolBinding.Bind(ovtRecentSessionBtns[i],ovtRecentSessionKeys[i]);   /* SETTINGS-R3 H2: the series the callback opens */
                 if(ovtRecentSessionBtns[i]!=null&&ovtRecentSessionBtns[i].activeSelf!=mine)ovtRecentSessionBtns[i].SetActive(mine);
                 int h=lines*24+10;
                 UIFactory.SetPrefH(comp.gameObject,h);
@@ -6319,14 +7554,30 @@ namespace CompetitiveRounds
         /// press counts: active in the hierarchy, and exactly one carrying the
         /// name. Returns the outcome for the lever's log line, naming the label
         /// of the button just before it in its row (read from the TMP text).
-        /// Gated by the caller on the broadcast identity.</summary>
+        /// Gated by the caller on the broadcast identity. The name is looked for in
+        /// the root of the top surface that owns the input first, then on the
+        /// page; the press itself asks the handler's own gate (DevTakesClick), so a
+        /// control a click could not act on is refused here too.</summary>
         internal static string DevPressButton(string name)
         {
             if (string.IsNullOrEmpty(name)) return "no button name given";
+            Transform top = InputSurface.TopRoot;
+            if (top != null)
+            {
+                string there = DevPressUnder(top, name);
+                if (there != null) return there;
+            }
             if (!isOpen || pageGO == null) return "the overlay is closed";
+            return DevPressUnder(pageGO.transform, name) ?? "no such button on the open overlay";
+        }
+
+        /// <summary>The press itself, under one root; null when no active button
+        /// there carries the name.</summary>
+        private static string DevPressUnder(Transform root, string name)
+        {
             ClickHandler found = null;
             int count = 0;
-            foreach (var t in pageGO.GetComponentsInChildren<Transform>(false))
+            foreach (var t in root.GetComponentsInChildren<Transform>(false))
             {
                 if (t == null || t.name != name) continue;
                 var ch = t.GetComponent<ClickHandler>();
@@ -6334,24 +7585,56 @@ namespace CompetitiveRounds
                 count++;
                 found = ch;
             }
-            if (count == 0) return "no such button on the open overlay";
+            if (count == 0) return null;
             if (count > 1) return count + " buttons carry that name; pressed none";
-            var tr = found.transform;
-            string before = "(first in its row)";
-            int i = tr.GetSiblingIndex();
-            if (i > 0 && tr.parent != null)
-            {
-                var prev = tr.parent.GetChild(i - 1).gameObject;
-                string label = null;
-                try
-                {
-                    var tmp = UIFactory.GetButtonText(prev);
-                    label = tmp?.GetType().GetProperty("text", BindingFlags.Public | BindingFlags.Instance)?.GetValue(tmp, null) as string;
-                }
-                catch { }
-                before = string.IsNullOrEmpty(label) ? prev.name : System.Text.RegularExpressions.Regex.Replace(label, "<[^>]+>", "");
-            }
+            string before = DevLabelBefore(found.transform);
+            if (!found.DevTakesClick()) return "the control takes no click (after " + before + ")";
             found.onClick();
+            return "pressed (after " + before + ")";
+        }
+
+        /// <summary>The object name of the button or row just before this one. F3
+        /// (CLIENT-FOLD-4-FIX1): the lever's answer goes to the log, and the log
+        /// leaves the machine with a bug report, so it names controls by object name
+        /// alone and reads no control's shown text (a row's text can be a player's
+        /// name or a ban's reason).</summary>
+        private static string DevLabelBefore(Transform tr)
+        {
+            int i = tr.GetSiblingIndex();
+            if (i <= 0 || tr.parent == null) return "(first in its row)";
+            return tr.parent.GetChild(i - 1).gameObject.name;
+        }
+
+        /// <summary>Fold fix 1 (F4): press the main-menu row of that name through
+        /// its Button's onClick, as a click on it would. Only a row a player could
+        /// press counts: no surface of the mod is over the menu, the row is active
+        /// under the game's MainMenuHandler (the page that is up), exactly one
+        /// carries the name, and its Button takes clicks. Gated by the caller on
+        /// the broadcast identity.</summary>
+        internal static string DevPressMenuRow(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return "no row name given";
+            if (isOpen) return "the overlay is open";
+            if (CompetitiveUI.InputOwnedOverMenu) return "another surface owns the input";
+            if (UIFactory.tButton == null) return "the button type is not resolved";
+            Transform found = null;
+            int count = 0;
+            foreach (var row in UnityEngine.Object.FindObjectsOfType<ListMenuButton>())
+            {
+                if (row == null || row.gameObject.name != name || row.GetComponentInParent<MainMenuHandler>() == null) continue;
+                count++;
+                found = row.transform;
+            }
+            if (count == 0) return "no such row on the main menu";
+            if (count > 1) return count + " rows carry that name; pressed none";
+            var bf = BindingFlags.Public | BindingFlags.Instance;
+            var button = found.GetComponent(UIFactory.tButton);
+            var onClick = button != null ? UIFactory.tButton.GetProperty("onClick", bf)?.GetValue(button) as UnityEngine.Events.UnityEvent : null;
+            if (onClick == null) return "the row has no button";
+            if (!(UIFactory.tButton.GetMethod("IsInteractable", Type.EmptyTypes)?.Invoke(button, null) is bool takes) || !takes)
+                return "the row's button takes no click";
+            string before = DevLabelBefore(found);
+            onClick.Invoke();
             return "pressed (after " + before + ")";
         }
 
@@ -6546,6 +7829,7 @@ namespace CompetitiveRounds
             try
             {
                 if (isOpen) return false;   // an operator's page — never claim it
+                if (BanState.Locked || BanUI.PageOpen) return false;   // the ban page is not the page
                 Open();
                 if (!InputCaptureActive) { showcaseOwned = false; return false; }
                 showcaseOwned = true;
@@ -6689,11 +7973,12 @@ namespace CompetitiveRounds
         /// from outside, #622). Never user navigation.</summary>
         internal static void DevOpenTab(int idx)
         {
+            if (BanState.Locked) return;   // the ban page has no tabs
             try { Open(); SwitchTab(idx); MarkDirty(); }
             catch (Exception ex) { Plugin.Log.LogWarning("[NATIVE] dev open tab threw: " + ex.Message); }
         }
 
-        private static void SwitchTab(int idx){if(idx!=currentTab){/* Music design F13: leaving a tab terminates any live shop music preview. Generation-fenced and safe always, so a stale/no-preview call is a no-op. */try{MusicEngine.StopPreviewAndRestore();}catch{}try{TitleLaddersUI.CollapseDropdown();}catch{}/* five-tier ladders: the ladder dropdown belongs to the Shop page it was opened on */}currentTab=idx;PageGeneration++;CompetitiveUI.ClearCardHoverRegions();ProfileCard.ClearHoverTargets();/* Sept 6 item a (review a-M2): name targets die with the tab, not with every list refresh */for(int i=0;i<NUM_TABS;i++){if(tabPanels[i]!=null)tabPanels[i].SetActive(i==idx);}UpdateTabBarVisual();/* Item 17 fix pass 2 (M2): the Info article repaints here, before the frame that shows it, when the bindings moved since it was painted */if(idx==TAB_INFO){try{KbRepaintInfoIfDue();}catch(Exception kbe){Plugin.Log.LogWarning("[KEYBIND] Info repaint: "+kbe.Message);}}if(idx==1){lbTabRefreshAt=Time.unscaledTime+30f;ApiClient.FetchLeaderboard();ApiClient.FetchRecentSeries();ApiClient.FetchRecentMultimodeSeries();ApiClient.FetchActiveSeries();ApiClient.FetchRankTiers();var sid=MatchTracker.LocalSteamId;if(!string.IsNullOrEmpty(sid)&&sid!="unknown")ApiClient.FetchMyBets(sid);}if(idx==2&&ApiClient.CachedCardStats==null)ApiClient.FetchCardStats(200,MatchTracker.LocalSteamId);if(idx==3&&ApiClient.CachedAchievements==null){var id=MatchTracker.LocalSteamId;if(!string.IsNullOrEmpty(id)&&id!="unknown")ApiClient.FetchAchievements(id);}if(idx==4){var id=MatchTracker.LocalSteamId;if(!string.IsNullOrEmpty(id)&&id!="unknown"){ApiClient.FetchShopItems(id);ApiClient.FetchInventory(id);}else ApiClient.FetchShopItems();ApiClient.FetchNewestCosmetics();/* Aug 7 item 10: the New chip needs the newest cache; Home used to be its only fetch site */TitleLaddersUI.OnShopEntered();/* item 12 follow-up: the ladder entries live in the Shop's Titles section */}if(idx==6){var id=MatchTracker.LocalSteamId;if(!string.IsNullOrEmpty(id)&&ApiClient.IsAdmin){ApiClient.FetchFlaggedMatches(id);ApiClient.FetchAdminRecentSeries(id);ApiClient.FetchAdminQuarantine(id);ApiClient.FetchAdminActions(id,25,0,"","",null);}}if(idx==TAB_BANNED){var id=MatchTracker.LocalSteamId;if(!string.IsNullOrEmpty(id)&&ApiClient.IsAdmin)ApiClient.FetchBannedUsers(id);}if(idx==7){/* Participant-first sub-tab (Aug 30, owner: "still no Forfeit button in
+        private static void SwitchTab(int idx){if(idx!=currentTab){ClosePageWindows();/* F5: a window over the page closes with its page *//* Music design F13: leaving a tab terminates any live shop music preview. Generation-fenced and safe always, so a stale/no-preview call is a no-op. */try{MusicEngine.StopPreviewAndRestore();}catch{}try{TitleLaddersUI.CollapseDropdown();}catch{}/* five-tier ladders: the ladder dropdown belongs to the Shop page it was opened on */}currentTab=idx;PageGeneration++;CompetitiveUI.ClearCardHoverRegions();ProfileCard.ClearHoverTargets();/* Sept 6 item a (review a-M2): name targets die with the tab, not with every list refresh */for(int i=0;i<NUM_TABS;i++){if(tabPanels[i]!=null)tabPanels[i].SetActive(i==idx);}UpdateTabBarVisual();/* Item 17 fix pass 2 (M2): the Info article repaints here, before the frame that shows it, when the bindings moved since it was painted */if(idx==TAB_INFO){try{KbRepaintInfoIfDue();}catch(Exception kbe){Plugin.Log.LogWarning("[KEYBIND] Info repaint: "+kbe.Message);}}if(idx==1){lbTabRefreshAt=Time.unscaledTime+30f;ApiClient.FetchLeaderboard();ApiClient.FetchRecentSeries();ApiClient.FetchRecentMultimodeSeries();ApiClient.FetchActiveSeries();ApiClient.FetchRankTiers();var sid=MatchTracker.LocalSteamId;if(!string.IsNullOrEmpty(sid)&&sid!="unknown")ApiClient.FetchMyBets(sid);}if(idx==2&&ApiClient.CachedCardStats==null)ApiClient.FetchCardStats(200,MatchTracker.LocalSteamId);if(idx==3&&ApiClient.CachedAchievements==null){var id=MatchTracker.LocalSteamId;if(!string.IsNullOrEmpty(id)&&id!="unknown")ApiClient.FetchAchievements(id);}if(idx==4){var id=MatchTracker.LocalSteamId;if(!string.IsNullOrEmpty(id)&&id!="unknown"){ApiClient.FetchShopItems(id);ApiClient.FetchInventory(id);}else ApiClient.FetchShopItems();ApiClient.FetchNewestCosmetics();/* Aug 7 item 10: the New chip needs the newest cache; Home used to be its only fetch site */TitleLaddersUI.OnShopEntered();/* item 12 follow-up: the ladder entries live in the Shop's Titles section */}if(idx==6)AdminTabOpened();/* ADMIN-UI-1: the open sub-tab's page and its reads (NativeUI.Admin.cs) */if(idx==7){/* Participant-first sub-tab (Aug 30, owner: "still no Forfeit button in
 tournaments"): the My Match panel — Ready Up / Play Now / FORFEIT — is gated by the
 sub-tab kind fence, so a participant whose live match sits under the OTHER kind's
 sub-tab opened the tab and saw nothing concedable. On tab entry only (manual sub-tab
@@ -6721,7 +8006,8 @@ poll makes fresh data the norm, so staleness fails NEUTRAL). */try{var mine=ApiC
         {
             var r=new HomeCosRow();
             r.root=new GameObject($"hcos{idx}");r.root.transform.SetParent(parent,false);r.root.AddComponent<RectTransform>();
-            UIFactory.AddHLG(r.root,spacing:8,padL:2,padR:2,forceExpandH:true);UIFactory.AddLE(r.root,prefH:80,minH:80,flexH:0);
+            // UI pass 1 (1B, the look's CUT hcosN/t): 80 is the row's floor, not its height, so a wrapped fourth line grows it.
+            UIFactory.AddHLG(r.root,spacing:8,padL:2,padR:2,forceExpandH:true);UIFactory.AddLE(r.root,minH:80,flexH:0);
             r.artGO=new GameObject("art");r.artGO.transform.SetParent(r.root.transform,false);r.artGO.AddComponent<RectTransform>();
             // Item 4: art doubled 38 -> 76, text 14 -> 17.
             UIFactory.AddLE(r.artGO,prefW:76,minW:76,prefH:76,flexW:0,flexH:0);
@@ -6732,7 +8018,8 @@ poll makes fresh data the norm, so staleness fails NEUTRAL). */try{var mine=ApiC
                 try{UIFactory.tImage.GetProperty("raycastTarget",BindingFlags.Public|BindingFlags.Instance)?.SetValue(r.artImg,false);}catch{}
             }
             r.txt=UIFactory.CreateText("t",r.root.transform,"",17f,C_WHITE,UIFactory.AlignMidLeft,sizeDelta:new Vector2(310,76));
-            UIFactory.SetWordWrap(r.txt,false);
+            // UI pass 1 (1B, the look's CUT hcosN/t): the text wraps inside its 310 px (es wanted 352.7; the rarity words alone outgrow it) and its height follows its lines.
+            UIFactory.SetWordWrap(r.txt,true);UIFactory.SetPrefH((r.txt as Component)?.gameObject,-1f);
             r.root.SetActive(false);
             return r;
         }
@@ -6783,7 +8070,7 @@ poll makes fresh data the norm, so staleness fails NEUTRAL). */try{var mine=ApiC
         /* Coarse by design (Sid's item 6): no exact minutes — under an hour is
          * just "recently online", beyond that flat hours. */
         private static string FmtAgo(int minutes){if(minutes<60)return I18n.Tr("recently online");return I18n.TrF("{0}h ago",minutes/60);}
-        private static string HomeTitleSpan(ApiClient.OnlinePlayerEntry p){if(string.IsNullOrEmpty(p.title))return "";string tc=string.IsNullOrEmpty(p.titleColor)?"#FFFFFF":p.titleColor;return $" <b><color={tc}>[{HomeSan(p.title)}]</color></b>";}
+        private static string HomeTitleSpan(ApiClient.OnlinePlayerEntry p){if(string.IsNullOrEmpty(p.title))return "";string tc=ReadableColorRules.Hex(p.titleColor,"#FFFFFF");return $" <b><color={tc}>[{HomeSan(p.title)}]</color></b>";}
         private static GameObject BuildHomeTab(Transform parent)
         {
             var panel=new GameObject("Home");panel.transform.SetParent(parent,false);panel.AddComponent<RectTransform>();UIFactory.AddVLG(panel,spacing:6);UIFactory.AddLE(panel,flexH:1);
@@ -6814,7 +8101,7 @@ poll makes fresh data the norm, so staleness fails NEUTRAL). */try{var mine=ApiC
             txtHomeOnline=UIFactory.CreateText("HOnT",onSV.content.transform,$"<color=#888><i>{I18n.Tr("Loading...")}</i></color>",15f,C_WHITE,UIFactory.AlignTopLeft,sizeDelta:new Vector2(380,24));
             UIFactory.SetWordWrap(txtHomeOnline,true);UIFactory.SetTextAutoHeight(txtHomeOnline);
             /* Discord Link panel (moved from My Stats — same statics rewired). */
-            var linkBox=UIFactory.CreatePanel("LkB",left.transform,C_PANEL);UIFactory.AddVLG(linkBox,spacing:4,padL:10,padR:10,padT:6,padB:6);UIFactory.AddLE(linkBox,flexH:0);UIFactory.CreateText("LkL",linkBox.transform,"Discord Link",19f,new Color(0.55f,0.55f,0.95f),sizeDelta:new Vector2(340,28));var lkRow=new GameObject("LkR");lkRow.transform.SetParent(linkBox.transform,false);lkRow.AddComponent<RectTransform>();UIFactory.AddHLG(lkRow,spacing:8);UIFactory.AddLE(lkRow,prefH:28);/* 160 wide (Sid, Aug 18): 13 bold chars at 15pt clipped in the old 130px box — rendered "Get Link Cod". */linkCodeBtn=UIFactory.CreateButton("LkBtn",lkRow.transform,"Get Link Code",15f,C_WHITE,C_BTN,()=>{var id=MatchTracker.LocalSteamId;if(!string.IsNullOrEmpty(id)&&id!="unknown")ApiClient.GenerateLinkCode(id);},sizeDelta:new Vector2(160,26));/* Click-to-reveal on the link text - Discord ID/username defaults hidden for streamers.
+            var linkBox=UIFactory.CreatePanel("LkB",left.transform,C_PANEL);UIFactory.AddVLG(linkBox,spacing:4,padL:10,padR:10,padT:6,padB:6);UIFactory.AddLE(linkBox,flexH:0);UIFactory.CreateText("LkL",linkBox.transform,"Discord Link",19f,new Color(0.55f,0.55f,0.95f),sizeDelta:new Vector2(340,28));var lkRow=new GameObject("LkR");lkRow.transform.SetParent(linkBox.transform,false);lkRow.AddComponent<RectTransform>();UIFactory.AddHLG(lkRow,spacing:8);UIFactory.AddLE(lkRow,prefH:28);/* 160 wide (per request, Aug 18): 13 bold chars at 15pt clipped in the old 130px box — rendered "Get Link Cod". */linkCodeBtn=UIFactory.CreateButton("LkBtn",lkRow.transform,"Get Link Code",15f,C_WHITE,C_BTN,()=>{var id=MatchTracker.LocalSteamId;if(!string.IsNullOrEmpty(id)&&id!="unknown")ApiClient.GenerateLinkCode(id);},sizeDelta:new Vector2(160,26));/* UI pass 1 (1B, the look's CUT LkBtn): the button holds its longest form (uk wanted 191.5 of 160); lkRow holds only the button. */UIFactory.HoldLongest(linkCodeBtn,UIFactory.GetButtonText(linkCodeBtn),8f,"Get Link Code");/* Click-to-reveal on the link text - Discord ID/username defaults hidden for streamers.
  * TMP text IS already a Graphic; adding an Image to the same GO throws. Just enable its own raycastTarget. */
             /* Bug #274 (broadcast): this text used to sit INSIDE lkRow, whose
              * HLG has ~400px to give while its children asked for 160 (button) +
@@ -6841,7 +8128,7 @@ poll makes fresh data the norm, so staleness fails NEUTRAL). */try{var mine=ApiC
              * 400 would. Do NOT "fix" this by raising the button's or this element's
              * prefW inside lkRow — that re-creates the same over-commit and
              * regresses the Aug-18 "Get Link Cod" button fix noted above. */
-            txtLinkCode=UIFactory.CreateText("LkC",linkBox.transform,"Type !link CODE in Discord",15f,C_DIM,sizeDelta:new Vector2(340,26),raycastTarget:true);UIFactory.SetWordWrap(txtLinkCode,true);UIFactory.SetTextAutoHeight(txtLinkCode);{var lkTextComp=txtLinkCode as Component;if(lkTextComp!=null){var ch=lkTextComp.gameObject.AddComponent<ClickHandler>();ch.onClick=()=>{if(ClickGuard.Claim()){discordRevealed=!discordRevealed;dirty=true;}};}}
+            txtLinkCode=UIFactory.CreateText("LkC",linkBox.transform,"Type !link CODE in Discord",15f,C_DIM,sizeDelta:new Vector2(340,26),raycastTarget:true);UIFactory.SetWordWrap(txtLinkCode,true);UIFactory.SetTextAutoHeight(txtLinkCode);{var lkTextComp=txtLinkCode as Component;if(lkTextComp!=null){var ch=lkTextComp.gameObject.AddComponent<ClickHandler>();ch.onClick=()=>{if(ClickGuard.Claim(lkTextComp.gameObject)){discordRevealed=!discordRevealed;dirty=true;}};}}
             /* Newest cosmetics — now shows the ACTUAL art (animated included),
              * so it's taller and eats flex space the Players box used to take
              * (Sid feedback). prefH 300 vs the old 170; Players (onBox flexH:1)
@@ -6860,6 +8147,8 @@ poll makes fresh data the norm, so staleness fails NEUTRAL). */try{var mine=ApiC
             var relSV=UIFactory.CreateScrollView("HRelSV",relBox.transform,spacing:0);UIFactory.AddLE(relSV.scrollGO,flexH:1);
             txtHomeReleases=UIFactory.CreateText("HRelT",relSV.content.transform,"<color=#888><i>Loading release notes...</i></color>",14f,C_WHITE,UIFactory.AlignTopLeft,sizeDelta:new Vector2(560,24));
             UIFactory.SetWordWrap(txtHomeReleases,true);UIFactory.SetTextAutoHeight(txtHomeReleases);
+            // UI pass 1 (1B, the look's OUTSIDE): HRelT ran 1.1 px past its window in es; its lines wrap 0.1 em inside the right edge
+            UIFactory.SetRightMargin(txtHomeReleases,2f);
             /* Bug #160, second half: this column is flexW:1, so its width tracks
              * the resolution while the text sat at a fixed 560px and wrapped
              * there on every monitor. Stretch the element across the scroll
@@ -6875,7 +8164,8 @@ poll makes fresh data the norm, so staleness fails NEUTRAL). */try{var mine=ApiC
              * refreshed in RefreshChatLog so the active channel is VISIBLE. */
             var chHdrRow=new GameObject("CHRow");chHdrRow.transform.SetParent(chatBox.transform,false);chHdrRow.AddComponent<RectTransform>();UIFactory.AddHLG(chHdrRow,spacing:6);UIFactory.AddLE(chHdrRow,prefH:26,minH:26,flexH:0);
             txtChatHeader=UIFactory.CreateText("CH",chHdrRow.transform,I18n.TrF("Chat  <color=#888>(press {0} to chat)</color>",KeybindRowFace(KeybindRules.ChatOpen)),17f,new Color(0.7f,0.85f,1f),UIFactory.AlignMidLeft,sizeDelta:new Vector2(460,26));
-            var chHdrSp=new GameObject("S");chHdrSp.transform.SetParent(chHdrRow.transform,false);chHdrSp.AddComponent<RectTransform>();UIFactory.AddLE(chHdrSp,flexW:1);
+            // UI pass 1 (1B, the look's CUT CHRow/CH): the header, not the spacer, takes the row's slack (460 -> about 498 of the ~966 row; sv wanted 467.6); RefreshChatLog cuts the muted names by measure.
+            var chHdrSp=new GameObject("S");chHdrSp.transform.SetParent(chHdrRow.transform,false);chHdrSp.AddComponent<RectTransform>();UIFactory.AddLE(chHdrSp,flexW:0);UIFactory.SetFlexW((txtChatHeader as Component)?.gameObject,1f);
             /* item 13: two separate controls. Width budget for this row is the chat
              * box's inner width (~966 at the 1920 width-matched canvas): 460 header
              * + 150 + 300 + 3x6 spacing = 928, so the flex spacer still has slack. */
@@ -6925,7 +8215,8 @@ poll makes fresh data the norm, so staleness fails NEUTRAL). */try{var mine=ApiC
                 sb.Append("\n"+I18n.Tr("<color=#99AAEE>Recently online</color>")+"\n");
                 if(rec==null||rec.Count==0)sb.Append("<color=#888><i>-</i></color>\n");
                 else foreach(var p in rec)sb.Append($"{HomeSan(p.name)}{HomeTitleSpan(p)}  <color=#8FA3B8>{p.rating}</color>  <color=#777>{FmtAgo(p.minutesAgo)}</color>\n");
-                sb.Append("\n"+I18n.Tr("<color=#666><i>Hide yourself here: Settings -> Privacy & account -> Appear offline.</i></color>"));
+                // UI pass 1 (1B, the look's FAINT Home online hint): #666 read 3.00 to 1 on #181B22; its colour goes through the one rule
+                sb.Append("\n"+ReadableColorRules.Spans(I18n.Tr("<color=#666><i>Hide yourself here: Settings -> Privacy & account -> Appear offline.</i></color>"),ReadableColorRules.Background));
                 UIFactory.SetTextRaw(txtHomeOnline,sb.ToString());
             }
             /* Latest releases (GitHub). */
@@ -6998,15 +8289,13 @@ poll makes fresh data the norm, so staleness fails NEUTRAL). */try{var mine=ApiC
                     // as a flat preview_color swatch (the "green square"). Skip it.
                     if((c.kind??"")=="face"&&CustomCosmetics.GetShopSprite(c.sku)==null)
                     {if(row.artImg!=null)TrackAnimatedThumb(row.artImg,null,0f);row.root.SetActive(false);continue;}
-                    // Music albums render only when this build's compiled catalog
-                    // knows the sku (design [F3] client half — the server already
-                    // version-gates; this is the skew defense, same shape as the
-                    // face-sprite skip above).
-                    bool isMusic=(c.kind??"")=="music_album";
-                    var musicAlb=isMusic?MusicCatalog.Get(c.sku):null;
-                    if(isMusic&&musicAlb==null)
+                    // Music albums were withdrawn after community feedback; every
+                    // purchase refunded in full. A music row never renders here,
+                    // whatever the server lists (same shape as the face-sprite
+                    // skip above).
+                    if((c.kind??"")=="music_album")
                     {if(row.artImg!=null)TrackAnimatedThumb(row.artImg,null,0f);row.root.SetActive(false);continue;}
-                    string col=!string.IsNullOrEmpty(c.previewColor)&&c.previewColor.StartsWith("#")?c.previewColor:"#FFFFFF";
+                    string col=ReadableColorRules.Hex(c.previewColor,"#FFFFFF");
                     // kind/rarity are finite server sets — routed through the
                     // literal-switch helpers so the words are real harvested
                     // keys (Aug 15 item 3; Tr(variable) alone never harvests).
@@ -7014,7 +8303,8 @@ poll makes fresh data the norm, so staleness fails NEUTRAL). */try{var mine=ApiC
                     string artistLine=!string.IsNullOrEmpty(c.artistName)?"  "+I18n.TrF("<color=#888>by {0}</color>",HomeSan(c.artistName)):"";
                     // F14: same ISO-date preference as the caption above.
                     string addedDisp=c.dateIso.HasValue?DateFmt.Short(c.dateIso.Value):c.added;
-                    string addedTag=!string.IsNullOrEmpty(addedDisp)?$"  <color=#666>{addedDisp}</color>":"";
+                    // UI pass 1 (1B, the look's FAINT Home date): the date read 3.00 to 1 on #181B22; #888, the grey of the line's "by" credit, reads 4.86
+                    string addedTag=!string.IsNullOrEmpty(addedDisp)?$"  <color=#888>{addedDisp}</color>":"";
                     // July 17 round 4: not-yet-opened artist items show as a
                     // tease — the artist sets the real price when opening
                     // sales, so the seed price would mislead.
@@ -7023,12 +8313,7 @@ poll makes fresh data the norm, so staleness fails NEUTRAL). */try{var mine=ApiC
                     // the runtime Tr lookup (design-Q4 reversal, Aug 15
                     // item 1); a catalogue miss falls back to the raw English.
                     string nameDisp=I18n.Tr(c.name);
-                    // Music rows: genre + catalog artist credit REPLACE the
-                    // "(kind, rarity)" form — attribution renders from the
-                    // compiled catalog, never the server row (design [F1]).
-                    string line2=isMusic
-                        ?$"<color=#8FA3B8>{HomeSan(musicAlb.Genre??"")}</color>  "+I18n.TrF("<color=#888>by {0}</color>",HomeSan(musicAlb.ArtistName??""))+addedTag
-                        :$"<color=#8FA3B8>({HomeSan(kind)}, {HomeSan(TrRarity(c.rarity))})</color>{artistLine}{addedTag}";
+                    string line2=$"<color=#8FA3B8>({HomeSan(kind)}, {HomeSan(TrRarity(c.rarity))})</color>{artistLine}{addedTag}";
                     UIFactory.SetTextRaw(row.txt,
                         $"<color={col}>{HomeSan(nameDisp)}</color>  {priceTag}\n"+line2);
                     if(row.artImg!=null)
@@ -7036,13 +8321,6 @@ poll makes fresh data the norm, so staleness fails NEUTRAL). */try{var mine=ApiC
                         var pSprite=UIFactory.tImage.GetProperty("sprite",BindingFlags.Public|BindingFlags.Instance);
                         var pColor=UIFactory.tImage.GetProperty("color",BindingFlags.Public|BindingFlags.Instance);
                         var sp=CustomCosmetics.GetShopSprite(c.sku);
-                        if(sp==null&&isMusic)
-                        {
-                            // Cover art lives in the previews tier; a Home music
-                            // row is one of its download triggers (design §3).
-                            sp=GetMusicCoverSprite(c.sku);
-                            try{MusicAssets.EnsureTier(MusicTier.Previews,"home-row");}catch{}
-                        }
                         if(sp!=null)
                         {
                             // Real cosmetic art (face PNGs) — white tint, register
@@ -7056,7 +8334,7 @@ poll makes fresh data the norm, so staleness fails NEUTRAL). */try{var mine=ApiC
                             // Kinds with no shipped art (titles/trails/colors/nametags)
                             // — a solid preview_color swatch (a null-sprite Image
                             // renders as its color).
-                            Color sw;if(!ColorUtility.TryParseHtmlString(col,out sw))sw=new Color(0.4f,0.42f,0.5f);sw.a=1f;
+                            Color sw;if(!ColorUtility.TryParseHtmlString(c.previewColor??"",out sw))sw=new Color(0.4f,0.42f,0.5f);sw.a=1f;
                             try{pSprite?.SetValue(row.artImg,null);pColor?.SetValue(row.artImg,sw);}catch{}
                             TrackAnimatedThumb(row.artImg,null,0f);
                         }
@@ -7094,11 +8372,11 @@ poll makes fresh data the norm, so staleness fails NEUTRAL). */try{var mine=ApiC
            history column. Setting flexW:0 here (as #132's rule would suggest for a
            fixed-prefW column) silently handed all of that slack to Ranked/Casual History
            and squeezed this column to a bare 380 -- Sid caught it immediately. #132's rule
-           is about columns that must NOT stretch; this one always did. */UIFactory.AddLE(leftSV.scrollGO,prefW:380,minW:340,flexW:1,flexH:1);var left=leftSV.content;UIFactory.AddLE(left,flexH:0);var rBox=UIFactory.CreatePanel("RB",left.transform,C_PANEL);UIFactory.AddVLG(rBox,spacing:2,padL:10,padR:10,padT:6,padB:6);UIFactory.AddLE(rBox,flexH:0);var glHdr=UIFactory.CreateText("RL",rBox.transform,"Glicko-2 Rating",19f,C_SUB,sizeDelta:new Vector2(250,28));UIFactory.SetCharSpacing(glHdr,1f);var rRow=new GameObject("RR");rRow.transform.SetParent(rBox.transform,false);rRow.AddComponent<RectTransform>();UIFactory.AddHLG(rRow,spacing:12);UIFactory.AddLE(rRow,prefH:38);txtRating=UIFactory.CreateText("Rat",rRow.transform,"1500",30f,C_WHITE,UIFactory.AlignMidLeft,sizeDelta:new Vector2(110,38));UIFactory.SetBold(txtRating,true);txtRD=UIFactory.CreateText("RD",rRow.transform,"RD: 350",18f,C_LABEL,UIFactory.AlignMidLeft,sizeDelta:new Vector2(240,38));/* Aug 13: appending the rank role here pushed the string past the 240px box — it rendered "RD: 127  Peak: 2455  Ra" and stopped. CreateText bakes prefW from sizeDelta and AddHLG defaults forceExpandW:false, so the row's surplus sat EMPTY to the right while the line wrapped and the global Truncate default dropped line 2 whole (#292/#297). "Grand Master III" is the longest tier and translates longer still, so this is sized by layout, not by trimming the text. flexW:1 claims that surplus (txtRating keeps its own prefW, so it is never compressed); FitOneLine makes the narrow-window case overflow rightward into the same dead space instead of vanishing. Safe per #132 because every ancestor here is already flexW:1 (the xBox spacer already forces it). */UIFactory.SetFlexW((txtRD as Component)?.gameObject,1f);UIFactory.FitOneLine(txtRD);/* Aug 12 item 2: per-mode block under the 1v1 headline. Deliberately NOT folded into the big number's row — the 30pt figure stays unambiguously 1v1 and its "1v1" marker rides the standing line below, which keeps the existing txtRating/txtRD strings (and their four translations) untouched (#289). FitOneLine on every line: these are single-line cells receiving TRANSLATED text, and the global Truncate default drops the WHOLE line when OS-fallback metrics overflow a tight box (#297). */txtStand1v1=UIFactory.CreateText("St1",rBox.transform,"",15f,C_LABEL,UIFactory.AlignMidLeft,sizeDelta:new Vector2(340,20));UIFactory.FitOneLine(txtStand1v1);txtRate2v2=UIFactory.CreateText("R2v2",rBox.transform,"",15f,C_WHITE,UIFactory.AlignMidLeft,sizeDelta:new Vector2(340,20));UIFactory.FitOneLine(txtRate2v2);txtRateFfa=UIFactory.CreateText("RFfa",rBox.transform,"",15f,C_WHITE,UIFactory.AlignMidLeft,sizeDelta:new Vector2(340,20));UIFactory.FitOneLine(txtRateFfa);var xBox=UIFactory.CreatePanel("XB",left.transform,C_PANEL);UIFactory.AddVLG(xBox,spacing:2,padL:10,padR:10,padT:6,padB:6);UIFactory.AddLE(xBox,flexH:0);var lvRow=new GameObject("LR");lvRow.transform.SetParent(xBox.transform,false);lvRow.AddComponent<RectTransform>();UIFactory.AddHLG(lvRow,spacing:8);UIFactory.AddLE(lvRow,prefH:28);txtLevel=UIFactory.CreateText("Lv",lvRow.transform,"Level 1",19f,C_BLUE,UIFactory.AlignMidLeft,sizeDelta:new Vector2(100,28));UIFactory.SetBold(txtLevel,true);txtXPProg=UIFactory.CreateText("XPP",lvRow.transform,"",16f,C_LABEL,UIFactory.AlignMidLeft,sizeDelta:new Vector2(130,28));var xSp=new GameObject("S");xSp.transform.SetParent(lvRow.transform,false);xSp.AddComponent<RectTransform>();UIFactory.AddLE(xSp,flexW:1);/* Aug-3 item: 7-figure totals render "1,144,819 XP" (~115-125px at 16pt bold) and the 110px cell truncated the last glyph. The row's flexW:1 spacer carries ~460px of surplus, so this comes out of dead space. */txtTotalXP=UIFactory.CreateText("TXP",lvRow.transform,"0 XP",16f,C_LABEL,UIFactory.AlignMidRight,sizeDelta:new Vector2(170,28));xpFill=UIFactory.CreateFillBar("XP",xBox.transform,new Color(0.2f,0.2f,0.25f,0.8f),new Color(0.3f,0.7f,1f,0.9f),10f);var recBox=UIFactory.CreatePanel("RecB",left.transform,C_PANEL);UIFactory.AddVLG(recBox,spacing:1,padL:10,padR:10,padT:6,padB:6);UIFactory.AddLE(recBox,flexH:0);UIFactory.CreateText("RecL",recBox.transform,"Win/Loss Record",19f,C_SUB,sizeDelta:new Vector2(340,28));txtRankedRec=UIFactory.CreateText("RR",recBox.transform,"",16f,C_WHITE,sizeDelta:new Vector2(340,24));txtRankedStrk=UIFactory.CreateText("RS",recBox.transform,"",15f,C_LABEL,sizeDelta:new Vector2(340,44));txtTeam2v2Rec=UIFactory.CreateText("T2",recBox.transform,"",16f,C_WHITE,sizeDelta:new Vector2(340,24));txtTeam2v2Strk=UIFactory.CreateText("T2S",recBox.transform,"",15f,C_LABEL,sizeDelta:new Vector2(340,22));/* Bug #130: 1v2 (split by seat) + FFA. Placed with the other per-mode lines, above Casual. */txtOvtRec=UIFactory.CreateText("O12",recBox.transform,"",16f,C_WHITE,sizeDelta:new Vector2(340,24));/* Overflow, not the global Truncate: this cell is written through WriteModeLine, which may split it onto two lines, and 24px at 16pt is inside the ratio where a translated line off the OS-fallback atlas is dropped whole (#297). */UIFactory.FitOneLine(txtOvtRec);txtFfaRec=UIFactory.CreateText("FFR",recBox.transform,"",16f,C_WHITE,sizeDelta:new Vector2(340,24));txtFfaExtra=UIFactory.CreateText("FFX",recBox.transform,"",15f,C_LABEL,sizeDelta:new Vector2(340,22));txtCasualRec=UIFactory.CreateText("CR",recBox.transform,"",16f,C_WHITE,sizeDelta:new Vector2(340,24));txtCasualStrk=UIFactory.CreateText("CS",recBox.transform,"",15f,C_LABEL,sizeDelta:new Vector2(340,22));txtSweeps=UIFactory.CreateText("SW",recBox.transform,"",16f,C_WHITE,sizeDelta:new Vector2(340,24));txtTotalRec=UIFactory.CreateText("TR",recBox.transform,"",15f,C_LABEL,sizeDelta:new Vector2(340,22));txtAccuracy=UIFactory.CreateText("AC",recBox.transform,"",15f,C_LABEL,sizeDelta:new Vector2(340,44));var sesBox=UIFactory.CreatePanel("SB",left.transform,C_PANEL);UIFactory.AddVLG(sesBox,spacing:3,padL:10,padR:10,padT:8,padB:8);UIFactory.AddLE(sesBox,flexH:0);UIFactory.CreateText("SL",sesBox.transform,"Session Info",19f,new Color(0.7f,0.8f,1f),sizeDelta:new Vector2(340,28));txtSessionSum=UIFactory.CreateText("SS",sesBox.transform,"No games this session",17f,C_DIM,sizeDelta:new Vector2(340,26));txtSessionSplit=UIFactory.CreateText("SSp",sesBox.transform,"",16f,C_LABEL,sizeDelta:new Vector2(340,24));txtSessionSweeps=UIFactory.CreateText("SSw",sesBox.transform,"",16f,C_WHITE,sizeDelta:new Vector2(340,24));txtSessionOppLifetime=UIFactory.CreateText("SOL",sesBox.transform,"",15f,new Color(0.6f,0.75f,1f),sizeDelta:new Vector2(340,22));sessionOppContainer=new GameObject("SOC");sessionOppContainer.transform.SetParent(sesBox.transform,false);sessionOppContainer.AddComponent<RectTransform>();UIFactory.AddVLG(sessionOppContainer,spacing:1);
+           is about columns that must NOT stretch; this one always did. */UIFactory.AddLE(leftSV.scrollGO,prefW:380,minW:340,flexW:1,flexH:1);var left=leftSV.content;UIFactory.AddLE(left,flexH:0);var rBox=UIFactory.CreatePanel("RB",left.transform,C_PANEL);UIFactory.AddVLG(rBox,spacing:2,padL:10,padR:10,padT:6,padB:6);UIFactory.AddLE(rBox,flexH:0);var glHdr=UIFactory.CreateText("RL",rBox.transform,"Glicko-2 Rating",19f,C_SUB,sizeDelta:new Vector2(250,28));UIFactory.SetCharSpacing(glHdr,1f);var rRow=new GameObject("RR");rRow.transform.SetParent(rBox.transform,false);rRow.AddComponent<RectTransform>();UIFactory.AddHLG(rRow,spacing:12);UIFactory.AddLE(rRow,prefH:38);txtRating=UIFactory.CreateText("Rat",rRow.transform,"1500",30f,C_WHITE,UIFactory.AlignMidLeft,sizeDelta:new Vector2(110,38));UIFactory.SetBold(txtRating,true);txtRD=UIFactory.CreateText("RD",rRow.transform,"RD: 350",18f,C_LABEL,UIFactory.AlignMidLeft,sizeDelta:new Vector2(240,38));/* Aug 13: appending the rank role here pushed the string past the 240px box — it rendered "RD: 127  Peak: 2455  Ra" and stopped. CreateText bakes prefW from sizeDelta and AddHLG defaults forceExpandW:false, so the row's surplus sat EMPTY to the right while the line wrapped and the global Truncate default dropped line 2 whole (#292/#297). "Grand Master III" is the longest tier and translates longer still, so this is sized by layout, not by trimming the text. flexW:1 claims that surplus (txtRating keeps its own prefW, so it is never compressed); FitOneLine makes the narrow-window case overflow rightward into the same dead space instead of vanishing. Safe per #132 because every ancestor here is already flexW:1 (the xBox spacer already forces it). */UIFactory.SetFlexW((txtRD as Component)?.gameObject,1f);UIFactory.FitOneLine(txtRD);/* Aug 12 item 2: per-mode block under the 1v1 headline. Deliberately NOT folded into the big number's row — the 30pt figure stays unambiguously 1v1 and its "1v1" marker rides the standing line below, which keeps the existing txtRating/txtRD strings (and their four translations) untouched (#289). FitOneLine on every line: these are single-line cells receiving TRANSLATED text, and the global Truncate default drops the WHOLE line when OS-fallback metrics overflow a tight box (#297). */txtStand1v1=UIFactory.CreateText("St1",rBox.transform,"",15f,C_LABEL,UIFactory.AlignMidLeft,sizeDelta:new Vector2(340,20));UIFactory.FitOneLine(txtStand1v1);txtRate2v2=UIFactory.CreateText("R2v2",rBox.transform,"",15f,C_WHITE,UIFactory.AlignMidLeft,sizeDelta:new Vector2(340,20));UIFactory.FitOneLine(txtRate2v2);txtRateFfa=UIFactory.CreateText("RFfa",rBox.transform,"",15f,C_WHITE,UIFactory.AlignMidLeft,sizeDelta:new Vector2(340,20));UIFactory.FitOneLine(txtRateFfa);var xBox=UIFactory.CreatePanel("XB",left.transform,C_PANEL);UIFactory.AddVLG(xBox,spacing:2,padL:10,padR:10,padT:6,padB:6);UIFactory.AddLE(xBox,flexH:0);var lvRow=new GameObject("LR");lvRow.transform.SetParent(xBox.transform,false);lvRow.AddComponent<RectTransform>();UIFactory.AddHLG(lvRow,spacing:8);UIFactory.AddLE(lvRow,prefH:28);txtLevel=UIFactory.CreateText("Lv",lvRow.transform,"Level 1",19f,C_BLUE,UIFactory.AlignMidLeft,sizeDelta:new Vector2(100,28));UIFactory.SetBold(txtLevel,true);UIFactory.FitOneLine(txtLevel);txtXPProg=UIFactory.CreateText("XPP",lvRow.transform,"",16f,C_LABEL,UIFactory.AlignMidLeft,sizeDelta:new Vector2(130,28));UIFactory.FitOneLine(txtXPProg);/* Fold fix 1 (F6): the three labels of this row take the width their text measures (UIFactory.HoldWidth, after each write in RefreshStats); "27920/74254 XP" is wider than the 130 this cell is built with. */var xSp=new GameObject("S");xSp.transform.SetParent(lvRow.transform,false);xSp.AddComponent<RectTransform>();UIFactory.AddLE(xSp,flexW:1);/* Aug-3 item: 7-figure totals render "1,144,819 XP" (~115-125px at 16pt bold) and the 110px cell truncated the last glyph. The row's flexW:1 spacer carries ~460px of surplus, so this comes out of dead space. */txtTotalXP=UIFactory.CreateText("TXP",lvRow.transform,"0 XP",16f,C_LABEL,UIFactory.AlignMidRight,sizeDelta:new Vector2(170,28));UIFactory.FitOneLine(txtTotalXP);xpFill=UIFactory.CreateFillBar("XP",xBox.transform,new Color(0.2f,0.2f,0.25f,0.8f),new Color(0.3f,0.7f,1f,0.9f),10f);var recBox=UIFactory.CreatePanel("RecB",left.transform,C_PANEL);UIFactory.AddVLG(recBox,spacing:1,padL:10,padR:10,padT:6,padB:6);UIFactory.AddLE(recBox,flexH:0);UIFactory.CreateText("RecL",recBox.transform,"Win/Loss Record",19f,C_SUB,sizeDelta:new Vector2(340,28));txtRankedRec=UIFactory.CreateText("RR",recBox.transform,"",16f,C_WHITE,sizeDelta:new Vector2(340,24));txtRankedStrk=UIFactory.CreateText("RS",recBox.transform,"",15f,C_LABEL,sizeDelta:new Vector2(340,44));txtTeam2v2Rec=UIFactory.CreateText("T2",recBox.transform,"",16f,C_WHITE,sizeDelta:new Vector2(340,24));txtTeam2v2Strk=UIFactory.CreateText("T2S",recBox.transform,"",15f,C_LABEL,sizeDelta:new Vector2(340,22));/* Bug #130: 1v2 (split by seat) + FFA. Placed with the other per-mode lines, above Casual. */txtOvtRec=UIFactory.CreateText("O12",recBox.transform,"",16f,C_WHITE,sizeDelta:new Vector2(340,24));/* Overflow, not the global Truncate: this cell is written through WriteModeLine, which may split it onto two lines, and 24px at 16pt is inside the ratio where a translated line off the OS-fallback atlas is dropped whole (#297). */UIFactory.FitOneLine(txtOvtRec);txtFfaRec=UIFactory.CreateText("FFR",recBox.transform,"",16f,C_WHITE,sizeDelta:new Vector2(340,24));txtFfaExtra=UIFactory.CreateText("FFX",recBox.transform,"",15f,C_LABEL,sizeDelta:new Vector2(340,22));txtCasualRec=UIFactory.CreateText("CR",recBox.transform,"",16f,C_WHITE,sizeDelta:new Vector2(340,24));txtCasualStrk=UIFactory.CreateText("CS",recBox.transform,"",15f,C_LABEL,sizeDelta:new Vector2(340,22));txtSweeps=UIFactory.CreateText("SW",recBox.transform,"",16f,C_WHITE,sizeDelta:new Vector2(340,24));txtTotalRec=UIFactory.CreateText("TR",recBox.transform,"",15f,C_LABEL,sizeDelta:new Vector2(340,22));txtAccuracy=UIFactory.CreateText("AC",recBox.transform,"",15f,C_LABEL,sizeDelta:new Vector2(340,44));var sesBox=UIFactory.CreatePanel("SB",left.transform,C_PANEL);UIFactory.AddVLG(sesBox,spacing:3,padL:10,padR:10,padT:8,padB:8);UIFactory.AddLE(sesBox,flexH:0);UIFactory.CreateText("SL",sesBox.transform,"Session Info",19f,new Color(0.7f,0.8f,1f),sizeDelta:new Vector2(340,28));txtSessionSum=UIFactory.CreateText("SS",sesBox.transform,"No games this session",17f,C_DIM,sizeDelta:new Vector2(340,26));txtSessionSplit=UIFactory.CreateText("SSp",sesBox.transform,"",16f,C_LABEL,sizeDelta:new Vector2(340,24));txtSessionSweeps=UIFactory.CreateText("SSw",sesBox.transform,"",16f,C_WHITE,sizeDelta:new Vector2(340,24));txtSessionOppLifetime=UIFactory.CreateText("SOL",sesBox.transform,"",15f,new Color(0.6f,0.75f,1f),sizeDelta:new Vector2(340,22));sessionOppContainer=new GameObject("SOC");sessionOppContainer.transform.SetParent(sesBox.transform,false);sessionOppContainer.AddComponent<RectTransform>();UIFactory.AddVLG(sessionOppContainer,spacing:1);
         /* Discord Link + chat panels moved to the Home tab (v1.33) — the left
          * column here keeps rating/XP/record/session; Home is the social hub. */
-        var right=new GameObject("Right");right.transform.SetParent(panel.transform,false);right.AddComponent<RectTransform>();UIFactory.AddVLG(right,spacing:4);UIFactory.AddLE(right,flexW:1,flexH:1);var rkBox=UIFactory.CreatePanel("RkB",right.transform,C_PANEL);UIFactory.AddVLG(rkBox,spacing:1,padL:8,padR:8,padT:6,padB:6);UIFactory.AddLE(rkBox,flexH:1);UIFactory.CreateText("RkH",rkBox.transform,"Ranked History",21f,C_GOLD,sizeDelta:new Vector2(250,30));/* Bug 263: opponent-name search — the 4th instance of the IMGUI-over-anchor field (CompetitiveUI.DrawHistorySearch draws over HSLbl; focus-mutexed vs T-chat). One box filters the ranked AND casual lists. No flexW:1 spacers (learning #132). */var hSr=new GameObject("HistSearch");hSr.transform.SetParent(rkBox.transform,false);hSr.AddComponent<RectTransform>();UIFactory.AddHLG(hSr,spacing:6);UIFactory.AddLE(hSr,prefH:24,flexH:0,flexW:0);UIFactory.CreateText("HSc",hSr.transform,"<color=#8899AA>Search</color>",13f,C_LABEL,UIFactory.AlignMidLeft,sizeDelta:new Vector2(52,22));histSearchField=UIFactory.CreateText("HSLbl",hSr.transform,"",13f,C_WHITE,UIFactory.AlignMidLeft,sizeDelta:new Vector2(240,22));UIFactory.CreateButton("HSClr",hSr.transform,"Clear",11f,C_LABEL,new Color(0.25f,0.3f,0.4f,0.9f),()=>{HistorySearch="";},sizeDelta:new Vector2(48,20));txtOppSummary=UIFactory.CreateText("OS",rkBox.transform,"",15f,new Color(0.7f,0.8f,1f),sizeDelta:new Vector2(500,22));var rkSV=UIFactory.CreateScrollView("RkSV",rkBox.transform,spacing:1);UIFactory.AddLE(rkSV.scrollGO,flexH:1);rankedContainer=rkSV.content;for(int i=0;i<15;i++)rankedRows.Add(CreateHistoryRow(rankedContainer.transform,$"rr{i}"));var rPg=new GameObject("RPg");rPg.transform.SetParent(rkBox.transform,false);rPg.AddComponent<RectTransform>();UIFactory.AddHLG(rPg,spacing:6,forceExpandH:true);UIFactory.AddLE(rPg,prefH:20,flexH:0);var rS1=new GameObject("S");rS1.transform.SetParent(rPg.transform,false);rS1.AddComponent<RectTransform>();UIFactory.AddLE(rS1,flexW:1);rPrev=UIFactory.CreateButton("rP",rPg.transform,"< Prev",10f,C_LABEL,C_BTN,()=>{if(rankedPage>0){rankedPage--;dirty=true;}},sizeDelta:new Vector2(50,18));txtRankedPage=UIFactory.CreateText("rPI",rPg.transform,"",10f,C_LABEL,UIFactory.AlignMidCenter,sizeDelta:new Vector2(35,18));rNext=UIFactory.CreateButton("rN",rPg.transform,"Next >",10f,C_LABEL,C_BTN,()=>{rankedPage++;dirty=true;},sizeDelta:new Vector2(50,18));var rS2=new GameObject("S");rS2.transform.SetParent(rPg.transform,false);rS2.AddComponent<RectTransform>();UIFactory.AddLE(rS2,flexW:1);/* Aug-3 item: ES "Cartas: COMPLETO" is ~110px at the 12pt floor and Truncate cut it to "Cartas: COMPLE". The pager row's two flexW:1 spacers hold ~700px of surplus, so widening costs nothing. */rCardModeBtn=UIFactory.CreateButton("rCm",rPg.transform,"",10f,C_LABEL,C_BTN,ToggleHistoryCardMode,sizeDelta:new Vector2(150,18));rCardModeTxt=UIFactory.GetButtonText(rCardModeBtn);
-        var csBox=UIFactory.CreatePanel("CsB",right.transform,C_PANEL);UIFactory.AddVLG(csBox,spacing:1,padL:8,padR:8,padT:6,padB:6);UIFactory.AddLE(csBox,flexH:1);UIFactory.CreateText("CsH",csBox.transform,"Casual History",21f,C_SUB,sizeDelta:new Vector2(250,30));var csSV=UIFactory.CreateScrollView("CsSV",csBox.transform,spacing:1);UIFactory.AddLE(csSV.scrollGO,flexH:1);casualContainer=csSV.content;for(int i=0;i<12;i++)casualRows.Add(CreateHistoryRow(casualContainer.transform,$"cr{i}"));var cPg=new GameObject("CPg");cPg.transform.SetParent(csBox.transform,false);cPg.AddComponent<RectTransform>();UIFactory.AddHLG(cPg,spacing:6,forceExpandH:true);UIFactory.AddLE(cPg,prefH:20,flexH:0);var cS1=new GameObject("S");cS1.transform.SetParent(cPg.transform,false);cS1.AddComponent<RectTransform>();UIFactory.AddLE(cS1,flexW:1);cPrev=UIFactory.CreateButton("cP",cPg.transform,"< Prev",10f,C_LABEL,C_BTN,()=>{if(casualPage>0){casualPage--;dirty=true;}},sizeDelta:new Vector2(50,18));txtCasualPage=UIFactory.CreateText("cPI",cPg.transform,"",10f,C_LABEL,UIFactory.AlignMidCenter,sizeDelta:new Vector2(35,18));cNext=UIFactory.CreateButton("cN",cPg.transform,"Next >",10f,C_LABEL,C_BTN,()=>{casualPage++;dirty=true;},sizeDelta:new Vector2(50,18));var cS2=new GameObject("S");cS2.transform.SetParent(cPg.transform,false);cS2.AddComponent<RectTransform>();UIFactory.AddLE(cS2,flexW:1);/* Same widening as the ranked pager above (item: "Cartas: COMPLE"). */cCardModeBtn=UIFactory.CreateButton("cCm",cPg.transform,"",10f,C_LABEL,C_BTN,ToggleHistoryCardMode,sizeDelta:new Vector2(150,18));cCardModeTxt=UIFactory.GetButtonText(cCardModeBtn);return outer;}
+        var right=new GameObject("Right");right.transform.SetParent(panel.transform,false);right.AddComponent<RectTransform>();UIFactory.AddVLG(right,spacing:4);UIFactory.AddLE(right,flexW:1,flexH:1);var rkBox=UIFactory.CreatePanel("RkB",right.transform,C_PANEL);UIFactory.AddVLG(rkBox,spacing:1,padL:8,padR:8,padT:6,padB:6);UIFactory.AddLE(rkBox,flexH:1);UIFactory.CreateText("RkH",rkBox.transform,"Ranked History",21f,C_GOLD,sizeDelta:new Vector2(250,30));/* Bug 263: opponent-name search — the 4th instance of the IMGUI-over-anchor field (CompetitiveUI.DrawHistorySearch draws over HSLbl; focus-mutexed vs T-chat). One box filters the ranked AND casual lists. No flexW:1 spacers (learning #132). */var hSr=new GameObject("HistSearch");hSr.transform.SetParent(rkBox.transform,false);hSr.AddComponent<RectTransform>();UIFactory.AddHLG(hSr,spacing:6);UIFactory.AddLE(hSr,prefH:24,flexH:0,flexW:0);UIFactory.CreateText("HSc",hSr.transform,"<color=#8899AA>Search</color>",13f,C_LABEL,UIFactory.AlignMidLeft,sizeDelta:new Vector2(52,22));histSearchField=UIFactory.CreateText("HSLbl",hSr.transform,"",13f,C_WHITE,UIFactory.AlignMidLeft,sizeDelta:new Vector2(240,22));var hsClr=UIFactory.CreateButton("HSClr",hSr.transform,"Clear",11f,C_LABEL,new Color(0.25f,0.3f,0.4f,0.9f),()=>{HistorySearch="";},sizeDelta:new Vector2(48,20));/* UI pass 1 (1B, the look's CUT HSClr): the button holds its longest form (uk wanted 50.8 of 48). */UIFactory.HoldLongest(hsClr,UIFactory.GetButtonText(hsClr),8f,"Clear");txtOppSummary=UIFactory.CreateText("OS",rkBox.transform,"",15f,new Color(0.7f,0.8f,1f),sizeDelta:new Vector2(500,22));var rkSV=UIFactory.CreateScrollView("RkSV",rkBox.transform,spacing:1);UIFactory.AddLE(rkSV.scrollGO,flexH:1);rankedContainer=rkSV.content;for(int i=0;i<15;i++)rankedRows.Add(CreateHistoryRow(rankedContainer.transform,$"rr{i}"));var rPg=new GameObject("RPg");rPg.transform.SetParent(rkBox.transform,false);rPg.AddComponent<RectTransform>();UIFactory.AddHLG(rPg,spacing:6,forceExpandH:true);UIFactory.AddLE(rPg,prefH:20,flexH:0);var rS1=new GameObject("S");rS1.transform.SetParent(rPg.transform,false);rS1.AddComponent<RectTransform>();UIFactory.AddLE(rS1,flexW:1);rPrev=UIFactory.CreateButton("rP",rPg.transform,"< Prev",10f,C_LABEL,C_BTN,()=>{if(rankedPage>0){rankedPage--;dirty=true;}},sizeDelta:new Vector2(50,18));txtRankedPage=UIFactory.CreateText("rPI",rPg.transform,"",10f,C_LABEL,UIFactory.AlignMidCenter,sizeDelta:new Vector2(35,18));rNext=UIFactory.CreateButton("rN",rPg.transform,"Next >",10f,C_LABEL,C_BTN,()=>{rankedPage++;dirty=true;},sizeDelta:new Vector2(50,18));/* UI pass 1 (1B, the look's CUT sN): the ranked pager's buttons hold their longest form, as the series pager's do. */UIFactory.HoldLongest(rPrev,UIFactory.GetButtonText(rPrev),8f,"< Prev");UIFactory.HoldLongest(rNext,UIFactory.GetButtonText(rNext),8f,"Next >");var rS2=new GameObject("S");rS2.transform.SetParent(rPg.transform,false);rS2.AddComponent<RectTransform>();UIFactory.AddLE(rS2,flexW:1);/* Aug-3 item: ES "Cartas: COMPLETO" is ~110px at the 12pt floor and Truncate cut it to "Cartas: COMPLE". The pager row's two flexW:1 spacers hold ~700px of surplus, so widening costs nothing. */rCardModeBtn=UIFactory.CreateButton("rCm",rPg.transform,"",10f,C_LABEL,C_BTN,ToggleHistoryCardMode,sizeDelta:new Vector2(150,18));rCardModeTxt=UIFactory.GetButtonText(rCardModeBtn);UIFactory.SetTextRaw(rCardModeTxt,HistoryCardModeLabel());/* UI pass 1: a history without a row never filled it */
+        var csBox=UIFactory.CreatePanel("CsB",right.transform,C_PANEL);UIFactory.AddVLG(csBox,spacing:1,padL:8,padR:8,padT:6,padB:6);UIFactory.AddLE(csBox,flexH:1);UIFactory.CreateText("CsH",csBox.transform,"Casual History",21f,C_SUB,sizeDelta:new Vector2(250,30));var csSV=UIFactory.CreateScrollView("CsSV",csBox.transform,spacing:1);UIFactory.AddLE(csSV.scrollGO,flexH:1);casualContainer=csSV.content;for(int i=0;i<12;i++)casualRows.Add(CreateHistoryRow(casualContainer.transform,$"cr{i}"));var cPg=new GameObject("CPg");cPg.transform.SetParent(csBox.transform,false);cPg.AddComponent<RectTransform>();UIFactory.AddHLG(cPg,spacing:6,forceExpandH:true);UIFactory.AddLE(cPg,prefH:20,flexH:0);var cS1=new GameObject("S");cS1.transform.SetParent(cPg.transform,false);cS1.AddComponent<RectTransform>();UIFactory.AddLE(cS1,flexW:1);cPrev=UIFactory.CreateButton("cP",cPg.transform,"< Prev",10f,C_LABEL,C_BTN,()=>{if(casualPage>0){casualPage--;dirty=true;}},sizeDelta:new Vector2(50,18));txtCasualPage=UIFactory.CreateText("cPI",cPg.transform,"",10f,C_LABEL,UIFactory.AlignMidCenter,sizeDelta:new Vector2(35,18));cNext=UIFactory.CreateButton("cN",cPg.transform,"Next >",10f,C_LABEL,C_BTN,()=>{casualPage++;dirty=true;},sizeDelta:new Vector2(50,18));/* UI pass 1 (1B, the look's CUT sN): the casual pager's buttons hold their longest form, as the series pager's do. */UIFactory.HoldLongest(cPrev,UIFactory.GetButtonText(cPrev),8f,"< Prev");UIFactory.HoldLongest(cNext,UIFactory.GetButtonText(cNext),8f,"Next >");var cS2=new GameObject("S");cS2.transform.SetParent(cPg.transform,false);cS2.AddComponent<RectTransform>();UIFactory.AddLE(cS2,flexW:1);/* Same widening as the ranked pager above (item: "Cartas: COMPLE"). */cCardModeBtn=UIFactory.CreateButton("cCm",cPg.transform,"",10f,C_LABEL,C_BTN,ToggleHistoryCardMode,sizeDelta:new Vector2(150,18));cCardModeTxt=UIFactory.GetButtonText(cCardModeBtn);UIFactory.SetTextRaw(cCardModeTxt,HistoryCardModeLabel());return outer;}
 
         private static HistoryRow CreateHistoryRow(Transform parent,string name){var row=new HistoryRow();row.seriesGO=new GameObject(name+"s");row.seriesGO.transform.SetParent(parent,false);row.seriesGO.AddComponent<RectTransform>();UIFactory.AddHLG(row.seriesGO,spacing:4,padL:4);UIFactory.AddLE(row.seriesGO,prefH:25);row.txtSeriesHead=UIFactory.CreateText("sh",row.seriesGO.transform,"",19f,C_GREEN,sizeDelta:new Vector2(500,25));row.txtSeriesElo=UIFactory.CreateText("se",row.seriesGO.transform,"",19f,C_GREEN,UIFactory.AlignMidRight,sizeDelta:new Vector2(160,25));/* item 7c: 19pt in a 25px box — an OS-fallback (Cyrillic) line does not fit and Truncate drops it whole. Both carry translated text ("Series {0} {1}  vs {2}", "{0} elo"). */UIFactory.FitOneLine(row.txtSeriesHead);UIFactory.FitOneLine(row.txtSeriesElo);row.seriesGO.SetActive(false);row.root=new GameObject(name);row.root.transform.SetParent(parent,false);row.root.AddComponent<RectTransform>();UIFactory.AddVLG(row.root,spacing:0,padL:4);var main=new GameObject("m");main.transform.SetParent(row.root.transform,false);main.AddComponent<RectTransform>();UIFactory.AddHLG(main,spacing:4);UIFactory.AddLE(main,prefH:25);/* Feedback item 4: txtResult width hugs the score text (was 200 — the dead right half pushed the ID button visually next to "vs Player" instead of the score). */row.txtResult=UIFactory.CreateText("r",main.transform,"",19f,C_GREEN,UIFactory.AlignMidLeft,sizeDelta:new Vector2(132,25));/* July 22 item 6: tiny click-to-copy game-ID button. Sits OUTSIDE txtResult's rect so the score hover graph keeps its region. Ordered FIRST (before the score) in both ranked and casual history — next to the scoring column, not the "vs Player" text. Setting the sibling index here, at creation, is deliberate: doing it from BuildPage instead would silently no-op if tab construction ever became lazy or reordered (learning #91/#158). Later-created children append after it, so index 0 stays index 0. */row.btnId=UIFactory.CreateButton("id",main.transform,"ID",9f,C_DIM,C_BTN,()=>CopyGameCode(row.currentMatchId),sizeDelta:new Vector2(24,17));row.btnId.transform.SetSiblingIndex(0);row.btnId.SetActive(false);/* Sept 6 batch (Group 4 item c): "Session" opens the interactive set report. A fixed-width SLOT stays active on every row so the cells to its right never shift when a row has no button (an inactive HLG child takes no space) — only the button inside toggles. Sibling index 2 = right after the score cell. #265: the click reads the row's OWN binding, written by SetSessionButton in the same refresh that filled the row. */var sesSlot=new GameObject("ss");sesSlot.transform.SetParent(main.transform,false);sesSlot.AddComponent<RectTransform>();UIFactory.AddLE(sesSlot,minW:50,prefW:50,prefH:17);sesSlot.transform.SetSiblingIndex(1);/* Sept 8 item 5: ID, Session, then W/L + score (pushed right by the slot) */row.btnSession=UIFactory.CreateButton("ses",sesSlot.transform,I18n.Tr("Session"),9f,C_DIM,C_BTN,()=>OpenSessionReport(row.sessionSel,row.sessionKey),sizeDelta:new Vector2(50,17));var sesRt=row.btnSession.GetComponent<RectTransform>();if(sesRt!=null){sesRt.anchorMin=Vector2.zero;sesRt.anchorMax=Vector2.one;sesRt.offsetMin=Vector2.zero;sesRt.offsetMax=Vector2.zero;}row.btnSession.SetActive(false);row.txtOpp=UIFactory.CreateText("o",main.transform,"",18f,C_WHITE,UIFactory.AlignMidLeft,sizeDelta:new Vector2(296,25));/* Sept 6 (item i): 240 -> 296. The row HLG had ~66px of surplus in its flex spacer (the txtXP note below: ~966 usable, 900 preferred); this takes 56 of it and leaves ~10. NOT the 330 first proposed: that over-budgets the row by ~24px, and an over-budget HLG compresses every cell and paints overflow across neighbours (#199/#245). Text is fitted by PIXELS in ComposeOpponentCell (HIST_OPP_ROW_PX). *//* item 7c: opponent names are user-authored and routinely Cyrillic — 18pt in 25px is under the fallback line box. */UIFactory.FitOneLine(row.txtOpp);row.txtFps=UIFactory.CreateText("fp",main.transform,"",14f,C_LABEL,UIFactory.AlignMidLeft,sizeDelta:new Vector2(120,25));var spFp=new GameObject("Sfp");spFp.transform.SetParent(main.transform,false);spFp.AddComponent<RectTransform>();UIFactory.AddLE(spFp,prefW:22,flexW:0);row.txtPing=UIFactory.CreateText("pg",main.transform,"",14f,C_LABEL,UIFactory.AlignMidLeft,sizeDelta:new Vector2(150,25));/* July 22: FPS and Ping are SEPARATE hover targets, spaced apart */var sp=new GameObject("S");sp.transform.SetParent(main.transform,false);sp.AddComponent<RectTransform>();UIFactory.AddLE(sp,flexW:1);/* Aug-3 item 14 (per-game gold vanished): cd73a96 made TMP Truncate the
            CreateText default; this cell was NEVER wide enough for "+943xp +10g"
@@ -7130,7 +8408,7 @@ UIFactory.SetWordWrap(txtMyBets,true);UIFactory.SetTextAutoHeight(txtMyBets);UIF
 liveBetsPager.SetActive(false);
 /* Visual spacer between Live and Recent panels - was visually jammed previously. */
 {var liveRecentSpacer=new GameObject("LRSp");liveRecentSpacer.transform.SetParent(seriesCol.transform,false);liveRecentSpacer.AddComponent<RectTransform>();UIFactory.AddLE(liveRecentSpacer,prefH:18,minH:18,flexH:0);}
-UIFactory.CreateText("RSL",seriesCol.transform,"Recent Ranked Series",17f,new Color(0.6f,0.67f,0.93f),UIFactory.AlignMidLeft,sizeDelta:new Vector2(280,26));var rsSV=UIFactory.CreateScrollView("RSSV",seriesCol.transform,spacing:1);UIFactory.AddLE(rsSV.scrollGO,flexH:1);txtRecentSeries=UIFactory.CreateText("RST",rsSV.content.transform,"Loading...",16f,C_DIM,sizeDelta:new Vector2(380,20));recentSeriesRows.Clear();recentSeriesRowsParent=rsSV.content.transform;/* Round 5 item 1: no wrap — names are truncated to fit and residue clips at the mask. */UIFactory.SetWordWrap(txtRecentSeries,false);UIFactory.SetTextAutoHeight(txtRecentSeries);var sPg=new GameObject("SPg");sPg.transform.SetParent(seriesCol.transform,false);sPg.AddComponent<RectTransform>();UIFactory.AddHLG(sPg,spacing:4,forceExpandH:true);UIFactory.AddLE(sPg,prefH:20,flexH:0);var sS1=new GameObject("S");sS1.transform.SetParent(sPg.transform,false);sS1.AddComponent<RectTransform>();UIFactory.AddLE(sS1,flexW:1);seriesPrev=UIFactory.CreateButton("sP",sPg.transform,"< Prev",10f,C_LABEL,C_BTN,()=>{if(recentSeriesPage>0){recentSeriesPage--;dirty=true;}},sizeDelta:new Vector2(50,18));txtSeriesPage=UIFactory.CreateText("sPI",sPg.transform,"",10f,C_LABEL,UIFactory.AlignMidCenter,sizeDelta:new Vector2(35,18));seriesNext=UIFactory.CreateButton("sN",sPg.transform,"Next >",10f,C_LABEL,C_BTN,()=>{recentSeriesPage++;dirty=true;},sizeDelta:new Vector2(50,18));var sS2=new GameObject("S");sS2.transform.SetParent(sPg.transform,false);sS2.AddComponent<RectTransform>();UIFactory.AddLE(sS2,flexW:1);/* === MIDDLE: Leaderboard list === */var mid=new GameObject("LBMid");mid.transform.SetParent(panel.transform,false);mid.AddComponent<RectTransform>();UIFactory.AddVLG(mid,spacing:2);/* Round 5 item 2 + round 6: width = exactly the table (768) + slack. flexW:0 is LOAD-BEARING — the pager row's internal flexW:1 spacers otherwise bubble up as the column's flexible width (layout groups inherit max child flex), stretching it ~100px past the table: that WAS the dead wheel-scroll strip beyond Gold, and it dragged the anchored sub-tabs off the table's center. */UIFactory.AddLE(mid,prefW:772,minW:620,flexW:0,flexH:1);/* Round 5 item 3: sub-tabs live at the TOP OF THIS COLUMN — the side panels keep full height. */MakeSubTabAnchor(1,mid.transform,true);/* July 22 item 8: search row under the sub-tabs — IMGUI field drawn over the empty anchor (CompetitiveUI.DrawLeaderboardSearch), focus-mutexed vs T-chat. No flexW:1 spacers here (learning #132 — this column's flexW:0 is load-bearing). */var lbSr=new GameObject("LBSearch");lbSr.transform.SetParent(mid.transform,false);lbSr.AddComponent<RectTransform>();UIFactory.AddHLG(lbSr,spacing:6);UIFactory.AddLE(lbSr,prefH:24,flexH:0,flexW:0);UIFactory.CreateText("LBSc",lbSr.transform,"<color=#8899AA>Search</color>",13f,C_LABEL,UIFactory.AlignMidLeft,sizeDelta:new Vector2(52,22));lbSearchField=UIFactory.CreateText("LBSLbl",lbSr.transform,"",13f,C_WHITE,UIFactory.AlignMidLeft,sizeDelta:new Vector2(240,22));UIFactory.CreateButton("LBSClr",lbSr.transform,"Clear",11f,C_LABEL,new Color(0.25f,0.3f,0.4f,0.9f),()=>{lbSearch="";dirty=true;},sizeDelta:new Vector2(48,20));string[]hL={I18n.Tr("#"),I18n.Tr("Lv"),I18n.Tr("Player"),I18n.Tr("Rating"),I18n.Tr("W"),I18n.Tr("L"),I18n.Tr("W/L"),I18n.Tr("Gold")};string[]hK={"rank","level","display_name","rating","wins","losses","wl_ratio","gold"};var hRow=new GameObject("LBH");hRow.transform.SetParent(mid.transform,false);hRow.AddComponent<RectTransform>();UIFactory.AddHLG(hRow,spacing:2,forceExpandH:true);UIFactory.AddLE(hRow,prefH:28,minH:28,flexH:0);lbSortTexts=new object[hL.Length];lbSortBtns=new GameObject[hL.Length];/* Round 4 item 4: no centering spacers — table fills the column flush-left. */for(int hi=0;hi<hL.Length;hi++){int idx=hi;string arrow=lbSort==hK[hi]?(lbSortDesc?" v":" ^"):"";var hBtn=UIFactory.CreateButton($"LH{hi}",hRow.transform,hL[hi]+arrow,14f,lbSort==hK[hi]?C_WHITE:C_LABEL,lbSort==hK[hi]?C_TABACT:C_TAB,()=>{if(lbSort==hK[idx])lbSortDesc=!lbSortDesc;else{lbSort=hK[idx];lbSortDesc=(idx>=3);}dirty=true;},sizeDelta:new Vector2(LB_COL_W[hi],22));if(UIFactory.tLE!=null){var el=hBtn.GetComponent(UIFactory.tLE);if(el!=null)UnityEngine.Object.Destroy(el as UnityEngine.Object);}UIFactory.AddLE(hBtn,prefW:LB_COL_W[hi],prefH:22,flexH:0);lbSortBtns[hi]=hBtn;lbSortTexts[hi]=UIFactory.GetButtonText(hBtn);}var sv=UIFactory.CreateScrollView("LBSV",mid.transform);UIFactory.AddLE(sv.scrollGO,flexH:1);lbListScrollGO=sv.scrollGO;/* Aug 31: captured for the showcase scroll-to-row lever (the #439-family gap: this scrollGO used to be a local). */for(int i=0;i<100;i++)lbRows.Add(CreateLBRow(sv.content.transform,$"lb{i}",i));var lbPg=new GameObject("LBPg");lbPg.transform.SetParent(mid.transform,false);lbPg.AddComponent<RectTransform>();UIFactory.AddHLG(lbPg,spacing:6,forceExpandH:true);UIFactory.AddLE(lbPg,prefH:24,flexH:0);txtLBCount=UIFactory.CreateText("LBC",lbPg.transform,"",15f,C_LABEL,sizeDelta:new Vector2(230,22));/* item d: room for "{0} active players ({1}d)" - the window is a server setting (ApiClient.LeaderboardActiveDays), so the count is an argument, not a literal */var lbS1=new GameObject("S");lbS1.transform.SetParent(lbPg.transform,false);lbS1.AddComponent<RectTransform>();UIFactory.AddLE(lbS1,flexW:1);lbPrev=UIFactory.CreateButton("lbP",lbPg.transform,"< Prev",13f,C_LABEL,C_BTN,()=>{if(lbPage>0){lbPage--;dirty=true;}},sizeDelta:new Vector2(60,22));txtLBPage=UIFactory.CreateText("lbPI",lbPg.transform,"",13f,C_LABEL,UIFactory.AlignMidCenter,sizeDelta:new Vector2(40,22));lbNext=UIFactory.CreateButton("lbN",lbPg.transform,"Next >",13f,C_LABEL,C_BTN,()=>{lbPage++;dirty=true;},sizeDelta:new Vector2(60,22));/* === RIGHT: Player detail === */var right=UIFactory.CreatePanel("LBR",panel.transform,C_PANEL);UIFactory.AddVLG(right,spacing:4,padL:12,padR:12,padT:8,padB:8);/* prefW mirrors the LEFT column so the table centers (round 7). */UIFactory.AddLE(right,prefW:400,flexW:1,flexH:1);txtLBPlayerName=UIFactory.CreateText("LBName",right.transform,"Click a player",20f,C_WHITE,UIFactory.AlignMidLeft,sizeDelta:new Vector2(340,26));UIFactory.SetBold(txtLBPlayerName,true);/* item 7c sweep: 20pt in a 26px box holding a user-authored display name (routinely Cyrillic). */UIFactory.FitOneLine(txtLBPlayerName);lbGraphPanel=new GameObject("Graph");lbGraphPanel.transform.SetParent(right.transform,false);var grt=lbGraphPanel.AddComponent<RectTransform>();UIFactory.AddLE(lbGraphPanel,prefH:110,minH:110,flexH:0);/* Add mask to clip graph bars within bounds */var gMaskImg=lbGraphPanel.AddComponent(UIFactory.tImage);UIFactory.tImage.GetProperty("color",BindingFlags.Public|BindingFlags.Instance)?.SetValue(gMaskImg,new Color(0,0,0,0.01f));if(UIFactory.tMask!=null){var gMask=lbGraphPanel.AddComponent(UIFactory.tMask);try{UIFactory.tMask.GetProperty("showMaskGraphic",BindingFlags.Public|BindingFlags.Instance)?.SetValue(gMask,false);}catch{}}lbGraphPanel.SetActive(false);
+UIFactory.CreateText("RSL",seriesCol.transform,"Recent Ranked Series",17f,new Color(0.6f,0.67f,0.93f),UIFactory.AlignMidLeft,sizeDelta:new Vector2(280,26));var rsSV=UIFactory.CreateScrollView("RSSV",seriesCol.transform,spacing:1);UIFactory.AddLE(rsSV.scrollGO,flexH:1);txtRecentSeries=UIFactory.CreateText("RST",rsSV.content.transform,"Loading...",16f,C_DIM,sizeDelta:new Vector2(380,20));recentSeriesRows.Clear();recentSeriesRowsParent=rsSV.content.transform;/* Round 5 item 1: no wrap — names are truncated to fit and residue clips at the mask. */UIFactory.SetWordWrap(txtRecentSeries,false);UIFactory.SetTextAutoHeight(txtRecentSeries);var sPg=new GameObject("SPg");sPg.transform.SetParent(seriesCol.transform,false);sPg.AddComponent<RectTransform>();UIFactory.AddHLG(sPg,spacing:4,forceExpandH:true);UIFactory.AddLE(sPg,prefH:20,flexH:0);var sS1=new GameObject("S");sS1.transform.SetParent(sPg.transform,false);sS1.AddComponent<RectTransform>();UIFactory.AddLE(sS1,flexW:1);seriesPrev=UIFactory.CreateButton("sP",sPg.transform,"< Prev",10f,C_LABEL,C_BTN,()=>{if(recentSeriesPage>0){recentSeriesPage--;dirty=true;}},sizeDelta:new Vector2(50,18));txtSeriesPage=UIFactory.CreateText("sPI",sPg.transform,"",10f,C_LABEL,UIFactory.AlignMidCenter,sizeDelta:new Vector2(35,18));seriesNext=UIFactory.CreateButton("sN",sPg.transform,"Next >",10f,C_LABEL,C_BTN,()=>{recentSeriesPage++;dirty=true;},sizeDelta:new Vector2(50,18));/* UI pass 1 (1B, the look's CUT sN): both pager buttons hold their longest form (ru "Next >" wanted 50.4 of 50); spacers flank the pager. */UIFactory.HoldLongest(seriesPrev,UIFactory.GetButtonText(seriesPrev),8f,"< Prev");UIFactory.HoldLongest(seriesNext,UIFactory.GetButtonText(seriesNext),8f,"Next >");var sS2=new GameObject("S");sS2.transform.SetParent(sPg.transform,false);sS2.AddComponent<RectTransform>();UIFactory.AddLE(sS2,flexW:1);/* === MIDDLE: Leaderboard list === */var mid=new GameObject("LBMid");mid.transform.SetParent(panel.transform,false);mid.AddComponent<RectTransform>();UIFactory.AddVLG(mid,spacing:2);/* Round 5 item 2 + round 6: width = exactly the table (768) + slack. flexW:0 is LOAD-BEARING — the pager row's internal flexW:1 spacers otherwise bubble up as the column's flexible width (layout groups inherit max child flex), stretching it ~100px past the table: that WAS the dead wheel-scroll strip beyond Gold, and it dragged the anchored sub-tabs off the table's center. */UIFactory.AddLE(mid,prefW:772,minW:620,flexW:0,flexH:1);/* Round 5 item 3: sub-tabs live at the TOP OF THIS COLUMN — the side panels keep full height. */MakeSubTabAnchor(1,mid.transform,true);/* July 22 item 8: search row under the sub-tabs — IMGUI field drawn over the empty anchor (CompetitiveUI.DrawLeaderboardSearch), focus-mutexed vs T-chat. No flexW:1 spacers here (learning #132 — this column's flexW:0 is load-bearing). */var lbSr=new GameObject("LBSearch");lbSr.transform.SetParent(mid.transform,false);lbSr.AddComponent<RectTransform>();UIFactory.AddHLG(lbSr,spacing:6);UIFactory.AddLE(lbSr,prefH:24,flexH:0,flexW:0);UIFactory.CreateText("LBSc",lbSr.transform,"<color=#8899AA>Search</color>",13f,C_LABEL,UIFactory.AlignMidLeft,sizeDelta:new Vector2(52,22));lbSearchField=UIFactory.CreateText("LBSLbl",lbSr.transform,"",13f,C_WHITE,UIFactory.AlignMidLeft,sizeDelta:new Vector2(240,22));var lbsClr=UIFactory.CreateButton("LBSClr",lbSr.transform,"Clear",11f,C_LABEL,new Color(0.25f,0.3f,0.4f,0.9f),()=>{lbSearch="";dirty=true;},sizeDelta:new Vector2(48,20));/* UI pass 1 (1B, the look's CUT LBSClr): the button holds its longest form (uk wanted 50.8 of 48). */UIFactory.HoldLongest(lbsClr,UIFactory.GetButtonText(lbsClr),8f,"Clear");string[]hL={I18n.Tr("#"),I18n.Tr("Lv"),I18n.Tr("Player"),I18n.Tr("Rating"),I18n.Tr("W"),I18n.Tr("L"),I18n.Tr("W/L"),I18n.Tr("Gold")};string[]hK={"rank","level","display_name","rating","wins","losses","wl_ratio","gold"};var hRow=new GameObject("LBH");hRow.transform.SetParent(mid.transform,false);hRow.AddComponent<RectTransform>();UIFactory.AddHLG(hRow,spacing:2,forceExpandH:true);UIFactory.AddLE(hRow,prefH:28,minH:28,flexH:0);lbSortTexts=new object[hL.Length];lbSortBtns=new GameObject[hL.Length];/* Round 4 item 4: no centering spacers — table fills the column flush-left. */for(int hi=0;hi<hL.Length;hi++){int idx=hi;string arrow=lbSort==hK[hi]?(lbSortDesc?" v":" ^"):"";var hBtn=UIFactory.CreateButton($"LH{hi}",hRow.transform,hL[hi]+arrow,14f,lbSort==hK[hi]?C_WHITE:C_LABEL,lbSort==hK[hi]?C_TABACT:C_TAB,()=>{if(lbSort==hK[idx])lbSortDesc=!lbSortDesc;else{lbSort=hK[idx];lbSortDesc=(idx>=3);}dirty=true;},sizeDelta:new Vector2(LB_COL_W[hi],22));if(UIFactory.tLE!=null){var el=hBtn.GetComponent(UIFactory.tLE);if(el!=null)UnityEngine.Object.Destroy(el as UnityEngine.Object);}UIFactory.AddLE(hBtn,prefW:LB_COL_W[hi],prefH:22,flexH:0);lbSortBtns[hi]=hBtn;lbSortTexts[hi]=UIFactory.GetButtonText(hBtn);}var sv=UIFactory.CreateScrollView("LBSV",mid.transform);UIFactory.AddLE(sv.scrollGO,flexH:1);lbListScrollGO=sv.scrollGO;/* Aug 31: captured for the showcase scroll-to-row lever (the #439-family gap: this scrollGO used to be a local). */for(int i=0;i<100;i++)lbRows.Add(CreateLBRow(sv.content.transform,$"lb{i}",i));var lbPg=new GameObject("LBPg");lbPg.transform.SetParent(mid.transform,false);lbPg.AddComponent<RectTransform>();UIFactory.AddHLG(lbPg,spacing:6,forceExpandH:true);UIFactory.AddLE(lbPg,prefH:24,flexH:0);/* SETTINGS-R7 H1: Prev/Next read lbPagePainted, which txtLBPage shows: the bar is their bound root */ PoolBinding.Bind(lbPg,"lbpager");txtLBCount=UIFactory.CreateText("LBC",lbPg.transform,"",15f,C_LABEL,sizeDelta:new Vector2(230,22));RowDigest.Volatile((txtLBCount as Component)?.gameObject);/* item d: room for "{0} active players ({1}d)" - the window is a server setting (ApiClient.LeaderboardActiveDays), so the count is an argument, not a literal */var lbS1=new GameObject("S");lbS1.transform.SetParent(lbPg.transform,false);lbS1.AddComponent<RectTransform>();UIFactory.AddLE(lbS1,flexW:1);lbPrev=UIFactory.CreateButton("lbP",lbPg.transform,"< Prev",13f,C_LABEL,C_BTN,()=>{if(lbPagePainted>0){lbPage=lbPagePainted-1;dirty=true;}},sizeDelta:new Vector2(60,22));txtLBPage=UIFactory.CreateText("lbPI",lbPg.transform,"",13f,C_LABEL,UIFactory.AlignMidCenter,sizeDelta:new Vector2(40,22));lbNext=UIFactory.CreateButton("lbN",lbPg.transform,"Next >",13f,C_LABEL,C_BTN,()=>{lbPage=lbPagePainted+1;dirty=true;},sizeDelta:new Vector2(60,22));/* === RIGHT: Player detail === */var right=UIFactory.CreatePanel("LBR",panel.transform,C_PANEL);UIFactory.AddVLG(right,spacing:4,padL:12,padR:12,padT:8,padB:8);/* prefW mirrors the LEFT column so the table centers (round 7). */UIFactory.AddLE(right,prefW:400,flexW:1,flexH:1);txtLBPlayerName=UIFactory.CreateText("LBName",right.transform,"Click a player",20f,C_WHITE,UIFactory.AlignMidLeft,sizeDelta:new Vector2(340,26));UIFactory.SetBold(txtLBPlayerName,true);/* item 7c sweep: 20pt in a 26px box holding a user-authored display name (routinely Cyrillic). */UIFactory.FitOneLine(txtLBPlayerName);lbGraphPanel=new GameObject("Graph");lbGraphPanel.transform.SetParent(right.transform,false);var grt=lbGraphPanel.AddComponent<RectTransform>();UIFactory.AddLE(lbGraphPanel,prefH:LbGraphHeight(false),minH:LbGraphHeight(false),flexH:0);/* Add mask to clip graph bars within bounds */var gMaskImg=lbGraphPanel.AddComponent(UIFactory.tImage);UIFactory.tImage.GetProperty("color",BindingFlags.Public|BindingFlags.Instance)?.SetValue(gMaskImg,new Color(0,0,0,0.01f));if(UIFactory.tMask!=null){var gMask=lbGraphPanel.AddComponent(UIFactory.tMask);try{UIFactory.tMask.GetProperty("showMaskGraphic",BindingFlags.Public|BindingFlags.Instance)?.SetValue(gMask,false);}catch{}}lbGraphPanel.SetActive(false);
 var lbDetailSV=UIFactory.CreateScrollView("LBDSV",right.transform,spacing:0);UIFactory.AddLE(lbDetailSV.scrollGO,flexH:1);lbDetailScrollGO=lbDetailSV.scrollGO;/* Aug 31: captured for the showcase profile-sweep lever. */txtLBDetail=UIFactory.CreateText("LBD",lbDetailSV.content.transform,"",16f,C_DIM,sizeDelta:new Vector2(340,24));UIFactory.SetTextAutoHeight(txtLBDetail);
 /* H2H series pager (item 10 rework) — the "Series vs You" pager used to be parented to
  * the right column ABOVE the detail scroll view, so it floated at the top of the panel
@@ -7158,8 +8436,8 @@ txtLBAch=UIFactory.CreateText("LBDAch",lbDetailSV.content.transform,"",16f,C_DIM
    scroll can't reach it. With wrap on, TMP computes proper line count from
    the 340 px-wide text box and the scroll content sizes correctly. */
 UIFactory.SetWordWrap(txtLBDetail, true);
-UIFactory.CreateText("LBDScrollHint",right.transform,"<color=#777><i>hover the panel and scroll for more</i></color>",11f,C_DIM,UIFactory.AlignMidCenter,sizeDelta:new Vector2(340,15));
-lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.transform,false);lbBlockRow.AddComponent<RectTransform>();UIFactory.AddHLG(lbBlockRow,spacing:0);UIFactory.AddLE(lbBlockRow,prefH:28,minH:28,flexH:0);lbBlockBtn=UIFactory.CreateButton("LBBlock",lbBlockRow.transform,"Avoid in Ranked Matchmaking",14f,C_WHITE,new Color(0.5f,0.15f,0.15f,0.9f),()=>{if(string.IsNullOrEmpty(selectedSteamId)||selectedSteamId==MatchTracker.LocalSteamId)return;string myId=MatchTracker.LocalSteamId;if(ApiClient.IsPlayerBlocked(selectedSteamId))ApiClient.UnblockPlayer(myId,selectedSteamId);else ApiClient.BlockPlayer(myId,selectedSteamId);},sizeDelta:new Vector2(270,24));var lbBlockSpacer=new GameObject("S");lbBlockSpacer.transform.SetParent(lbBlockRow.transform,false);lbBlockSpacer.AddComponent<RectTransform>();UIFactory.AddLE(lbBlockSpacer,flexW:1);lbBlockBtn.SetActive(true);lbBlockRow.SetActive(false);lbBlockTxt=UIFactory.GetButtonText(lbBlockBtn);
+/* UI pass 1 (1B, the look's CUT LBR/LBDScrollHint): 20 high, not 15: the line at the 12pt floor did not fit (ru, uk). */UIFactory.CreateText("LBDScrollHint",right.transform,"<color=#777><i>hover the panel and scroll for more</i></color>",11f,C_DIM,UIFactory.AlignMidCenter,sizeDelta:new Vector2(340,20));
+lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.transform,false);lbBlockRow.AddComponent<RectTransform>();UIFactory.AddHLG(lbBlockRow,spacing:0);UIFactory.AddLE(lbBlockRow,prefH:28,minH:28,flexH:0);lbBlockBtn=UIFactory.CreateButton("LBBlock",lbBlockRow.transform,"Avoid in Ranked Matchmaking",14f,C_WHITE,new Color(0.5f,0.15f,0.15f,0.9f),()=>{/* SETTINGS-R6 G19 F2: the player and the state the button showed */string bSid=lbBlockPaintedSid;if(string.IsNullOrEmpty(bSid)||bSid==MatchTracker.LocalSteamId)return;string myId=MatchTracker.LocalSteamId;if(lbBlockPaintedBlocked)ApiClient.UnblockPlayer(myId,bSid);else ApiClient.BlockPlayer(myId,bSid);},sizeDelta:new Vector2(270,24));var lbBlockSpacer=new GameObject("S");lbBlockSpacer.transform.SetParent(lbBlockRow.transform,false);lbBlockSpacer.AddComponent<RectTransform>();UIFactory.AddLE(lbBlockSpacer,flexW:1);lbBlockBtn.SetActive(true);lbBlockRow.SetActive(false);lbBlockTxt=UIFactory.GetButtonText(lbBlockBtn);
         /* July 17 round 3 (Sid item 10): admin-only Steam ID row, click-to-
          * copy (first systemCopyBuffer use in the mod — plain IMGUIModule
          * API, no reflection needed). Visibility handled in RefreshLeaderboard
@@ -7169,7 +8447,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         ((Component)txtLBSteamId).gameObject.SetActive(false);
         return panel;}
 
-        private static LBRow CreateLBRow(Transform parent,string name,int rowIndex){var row=new LBRow();row.root=new GameObject(name);row.root.transform.SetParent(parent,false);row.root.AddComponent<RectTransform>();UIFactory.AddHLG(row.root,spacing:0,forceExpandH:true);UIFactory.AddLE(row.root,prefH:28);/* Round 4 item 4: no centering spacers — rows align flush with the header. */row.hlWrap=new GameObject("W");row.hlWrap.transform.SetParent(row.root.transform,false);row.hlWrap.AddComponent<RectTransform>();UIFactory.AddHLG(row.hlWrap,spacing:2,forceExpandH:true);if(UIFactory.tImage!=null){var img=row.hlWrap.AddComponent(UIFactory.tImage);UIFactory.tImage.GetProperty("color",BindingFlags.Public|BindingFlags.Instance)?.SetValue(img,new Color(0.15f,0.15f,0.2f,0.01f));UIFactory.tImage.GetProperty("raycastTarget",BindingFlags.Public|BindingFlags.Instance)?.SetValue(img,true);}row.txtRank=UIFactory.CreateText("r",row.hlWrap.transform,"",15f,C_GOLD,UIFactory.AlignMidCenter,sizeDelta:new Vector2(LB_COL_W[0],25));row.txtLv=UIFactory.CreateText("l",row.hlWrap.transform,"",15f,C_BLUE,UIFactory.AlignMidCenter,sizeDelta:new Vector2(LB_COL_W[1],25));row.txtName=UIFactory.CreateText("n",row.hlWrap.transform,"",16f,C_WHITE,UIFactory.AlignMidLeft,sizeDelta:new Vector2(LB_COL_W[2],25));row.txtRating=UIFactory.CreateText("rt",row.hlWrap.transform,"",16f,C_WHITE,UIFactory.AlignMidCenter,sizeDelta:new Vector2(LB_COL_W[3],25));UIFactory.SetBold(row.txtRating,true);row.txtW=UIFactory.CreateText("w",row.hlWrap.transform,"",15f,C_GREEN,UIFactory.AlignMidCenter,sizeDelta:new Vector2(LB_COL_W[4],25));row.txtL=UIFactory.CreateText("ls",row.hlWrap.transform,"",15f,C_RED,UIFactory.AlignMidCenter,sizeDelta:new Vector2(LB_COL_W[5],25));row.txtWL=UIFactory.CreateText("wl",row.hlWrap.transform,"",15f,C_LABEL,UIFactory.AlignMidCenter,sizeDelta:new Vector2(LB_COL_W[6],25));row.txtGold=UIFactory.CreateText("gd",row.hlWrap.transform,"",15f,C_GOLD,UIFactory.AlignMidCenter,sizeDelta:new Vector2(LB_COL_W[7],25));UIFactory.SetBold(row.txtGold,true);int idx=rowIndex;var ch=row.root.AddComponent<ClickHandler>();ch.onClick=()=>{if(ClickGuard.Claim()&&idx>=0&&idx<lbRows.Count&&!string.IsNullOrEmpty(lbRows[idx].steamId)){string sid=lbRows[idx].steamId;h2hSeriesPage=0;if(selectedSteamId==sid){selectedSteamId="";selectedStats=null;selectedViewHistory=null;}else{/* shared fenced transaction (Aug 30) — see SelectLeaderboardPlayerFenced */SelectLeaderboardPlayerFenced(sid);}dirty=true;}};row.root.SetActive(false);return row;}
+        private static LBRow CreateLBRow(Transform parent,string name,int rowIndex){var row=new LBRow();row.root=new GameObject(name);row.root.transform.SetParent(parent,false);row.root.AddComponent<RectTransform>();UIFactory.AddHLG(row.root,spacing:0,forceExpandH:true);UIFactory.AddLE(row.root,prefH:28);/* Round 4 item 4: no centering spacers — rows align flush with the header. */row.hlWrap=new GameObject("W");row.hlWrap.transform.SetParent(row.root.transform,false);row.hlWrap.AddComponent<RectTransform>();UIFactory.AddHLG(row.hlWrap,spacing:2,forceExpandH:true);if(UIFactory.tImage!=null){var img=row.hlWrap.AddComponent(UIFactory.tImage);UIFactory.tImage.GetProperty("color",BindingFlags.Public|BindingFlags.Instance)?.SetValue(img,new Color(0.15f,0.15f,0.2f,0.01f));UIFactory.tImage.GetProperty("raycastTarget",BindingFlags.Public|BindingFlags.Instance)?.SetValue(img,true);}row.txtRank=UIFactory.CreateText("r",row.hlWrap.transform,"",15f,CellColor(ReadableSurfaces.RankBelow),UIFactory.AlignMidCenter,sizeDelta:new Vector2(LB_COL_W[0],25));row.txtLv=UIFactory.CreateText("l",row.hlWrap.transform,"",15f,CellColor(ReadableSurfaces.Level),UIFactory.AlignMidCenter,sizeDelta:new Vector2(LB_COL_W[1],25));row.txtName=UIFactory.CreateText("n",row.hlWrap.transform,"",16f,CellColor(ReadableSurfaces.PlayerName),UIFactory.AlignMidLeft,sizeDelta:new Vector2(LB_COL_W[2],25));row.txtRating=UIFactory.CreateText("rt",row.hlWrap.transform,"",16f,CellColor(ReadableSurfaces.Rating),UIFactory.AlignMidCenter,sizeDelta:new Vector2(LB_COL_W[3],25));UIFactory.SetBold(row.txtRating,true);row.txtW=UIFactory.CreateText("w",row.hlWrap.transform,"",15f,CellColor(ReadableSurfaces.Wins),UIFactory.AlignMidCenter,sizeDelta:new Vector2(LB_COL_W[4],25));row.txtL=UIFactory.CreateText("ls",row.hlWrap.transform,"",15f,CellColor(ReadableSurfaces.Losses),UIFactory.AlignMidCenter,sizeDelta:new Vector2(LB_COL_W[5],25));row.txtWL=UIFactory.CreateText("wl",row.hlWrap.transform,"",15f,CellColor(ReadableSurfaces.Figures),UIFactory.AlignMidCenter,sizeDelta:new Vector2(LB_COL_W[6],25));row.txtGold=UIFactory.CreateText("gd",row.hlWrap.transform,"",15f,CellColor(ReadableSurfaces.Gold),UIFactory.AlignMidCenter,sizeDelta:new Vector2(LB_COL_W[7],25));UIFactory.SetBold(row.txtGold,true);int idx=rowIndex;var ch=row.root.AddComponent<ClickHandler>();ch.onClick=()=>{if(ClickGuard.Claim(row.root)&&idx>=0&&idx<lbRows.Count&&!string.IsNullOrEmpty(lbRows[idx].steamId)){string sid=lbRows[idx].steamId;h2hSeriesPage=0;if(selectedSteamId==sid){selectedSteamId="";selectedStats=null;selectedViewHistory=null;}else{/* shared fenced transaction (Aug 30) — see SelectLeaderboardPlayerFenced */SelectLeaderboardPlayerFenced(sid);}dirty=true;}};row.root.SetActive(false);return row;}
 
         private static GameObject BuildCardStatsTab(Transform parent){var panel=new GameObject("CardStats");panel.transform.SetParent(parent,false);panel.AddComponent<RectTransform>();UIFactory.AddVLG(panel,spacing:4);UIFactory.AddLE(panel,flexH:1);/* v1.33 item 4: Card Stats is a My Stats sub-tab — anchor row up top (the
         panel is an unpadded VLG, so the bar lands at the standard position). */MakeSubTabAnchor(2,panel.transform,true);var fBar=new GameObject("Filt");fBar.transform.SetParent(panel.transform,false);fBar.AddComponent<RectTransform>();UIFactory.AddHLG(fBar,spacing:4,padL:12,forceExpandH:true);UIFactory.AddLE(fBar,prefH:34,minH:34,flexH:0);
@@ -7181,6 +8459,8 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         UIFactory.SetBold(UIFactory.GetButtonText(expBtnInline),true);
         if(UIFactory.tLE!=null){var el=expBtnInline.GetComponent(UIFactory.tLE);if(el!=null)UnityEngine.Object.Destroy(el as UnityEngine.Object);}
         UIFactory.AddLE(expBtnInline,prefW:180,minW:180,prefH:30,minH:30,flexH:0,flexW:0);
+        // UI pass 1 (1B, the look's CUT ExpBtn): the button holds its longest form (uk wanted 187.3 of 180).
+        float expW=Mathf.Max(180f,UIFactory.HoldLongest(expBtnInline,UIFactory.GetButtonText(expBtnInline),8f,"Export Tier List"));
         // Open Tier List Folder sits RIGHT BESIDE Export (Sid July 12 item 4 —
         // it originally landed on the far right of the row). Opens the export
         // directory (<ROUNDS>\CompetitiveRoundsTierLists) in Explorer.
@@ -7195,6 +8475,8 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         },sizeDelta:new Vector2(180,30));
         if(UIFactory.tLE!=null){var ofEl=openFolderBtn.GetComponent(UIFactory.tLE);if(ofEl!=null)UnityEngine.Object.Destroy(ofEl as UnityEngine.Object);}
         UIFactory.AddLE(openFolderBtn,prefW:180,minW:180,prefH:30,minH:30,flexH:0,flexW:0);UIFactory.SetBold(UIFactory.GetButtonText(openFolderBtn),true);
+        // UI pass 1 (1B, the look's CUT ExpDir): the button holds its longest form (ru wanted 196.1 of 180).
+        float dirW=Mathf.Max(180f,UIFactory.HoldLongest(openFolderBtn,UIFactory.GetButtonText(openFolderBtn),8f,"Open Tier List Folder"));
         var fSp1=new GameObject("S");fSp1.transform.SetParent(fBar.transform,false);fSp1.AddComponent<RectTransform>();UIFactory.AddLE(fSp1,flexW:1);string[]fN={I18n.Tr("All"),I18n.Tr("Ranked"),I18n.Tr("Casual")};cardFilterBtns=new GameObject[3];cardFilterTexts=new object[3];
         // Filter buttons sized to share the same total span as the data
         // columns below them (Tier→Pass% sum from CS_COL_W). 3 buttons, no
@@ -7205,11 +8487,11 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         for(int i=0;i<3;i++){int idx=i;var btn=UIFactory.CreateButton($"F{i}",fBar.transform,fN[i],18f,C_LABEL,i==0?C_TABACT:C_TAB,()=>{cardFilter=idx;string r=idx==1?"true":idx==2?"false":null;ApiClient.FetchCardStats(200,MatchTracker.LocalSteamId,"times_picked",r);LoadCardTiersForCurrentFilter();for(int fi=0;fi<3;fi++){UIFactory.SetImageColor(cardFilterBtns[fi],fi==idx?C_TABACT:C_TAB);if(cardFilterTexts[fi]!=null){UIFactory.SetColor(cardFilterTexts[fi],fi==idx?C_WHITE:C_LABEL);UIFactory.SetBold(cardFilterTexts[fi],fi==idx);}}dirty=true;},sizeDelta:new Vector2(perFilterW,30));if(UIFactory.tLE!=null){var el=btn.GetComponent(UIFactory.tLE);if(el!=null)UnityEngine.Object.Destroy(el as UnityEngine.Object);}UIFactory.AddLE(btn,prefW:perFilterW,minW:perFilterW,prefH:30,minH:30,flexH:0,flexW:0);UIFactory.SetBold(UIFactory.GetButtonText(btn),true);cardFilterBtns[i]=btn;cardFilterTexts[i]=UIFactory.GetButtonText(btn);}var fSp2=new GameObject("S");fSp2.transform.SetParent(fBar.transform,false);fSp2.AddComponent<RectTransform>();UIFactory.AddLE(fSp2,flexW:1);
         // Right-side balance spacer = the two left buttons' width (2x180 + 4
         // spacing) so the filter buttons stay centered above the data columns.
-        var fBalance=new GameObject("FBal");fBalance.transform.SetParent(fBar.transform,false);fBalance.AddComponent<RectTransform>();UIFactory.AddLE(fBalance,prefW:364,minW:364,flexW:0);
+        var fBalance=new GameObject("FBal");fBalance.transform.SetParent(fBar.transform,false);fBalance.AddComponent<RectTransform>();UIFactory.AddLE(fBalance,prefW:expW+4f+dirW,minW:expW+4f+dirW,flexW:0);/* UI pass 1 (1B, the look's CUT ExpBtn/ExpDir): the balance follows the two held buttons, so the filters stay centred. */
         // Header — Tier first (matches the data row's column order). All 7 are
         // sortable by clicking the column header. Sizes bumped 20% with bold
         // labels (matches the bumped data rows).
-        string[]hL={I18n.Tr("Tier"),I18n.Tr("Card"),I18n.Tr("Rarity"),I18n.Tr("Picks"),I18n.Tr("Wins"),I18n.Tr("WR%"),I18n.Tr("Pass%")};string[]hK={"tier","card_name","card_rarity","times_picked","wins_with_card","win_rate","pass_rate"};var hRow=new GameObject("CHR");hRow.transform.SetParent(panel.transform,false);hRow.AddComponent<RectTransform>();UIFactory.AddHLG(hRow,spacing:2,padL:12,forceExpandH:true);UIFactory.AddLE(hRow,prefH:32,minH:32,flexH:0);cardSortTexts=new object[7];cardSortBtns=new GameObject[7];
+        string[]hL={I18n.Tr("Tier"),I18n.Tr("Card"),I18n.Tr("Rarity"),I18n.Tr("Picks"),I18n.Tr("Wins"),I18n.Tr("WR%"),I18n.Tr("Pass%")};string[]hK={"tier","card_name","card_rarity","times_picked","wins_with_card","win_rate","pass_rate"};/* UI pass 1 (1B, the look's CUT CSN): hL's English sources, for UIFactory.HoldLongest. */string[]hE={"Tier","Card","Rarity","Picks","Wins","WR%","Pass%"};var hRow=new GameObject("CHR");hRow.transform.SetParent(panel.transform,false);hRow.AddComponent<RectTransform>();UIFactory.AddHLG(hRow,spacing:2,padL:12,forceExpandH:true);UIFactory.AddLE(hRow,prefH:32,minH:32,flexH:0);cardSortTexts=new object[7];cardSortBtns=new GameObject[7];
         /* Aug 31 (Sid): card SEARCH lives here — left side of the sorter row,
          * directly under the Export Tier List button above. Empty anchor label;
          * the real input is IMGUI drawn over it (CompetitiveUI.DrawCardStatsSearch,
@@ -7218,7 +8500,8 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
          * (same trick as the filter bar's 364 balance spacer). */
         cardStatsSearchField=UIFactory.CreateText("CSSearch",hRow.transform,"",13f,C_WHITE,UIFactory.AlignMidLeft,sizeDelta:new Vector2(200,24));
         UIFactory.CreateButton("CSSClr",hRow.transform,"X",12f,C_LABEL,new Color(0.25f,0.3f,0.4f,0.9f),()=>{CardStatsSearch="";},sizeDelta:new Vector2(22,22));
-        var csHSp1=new GameObject("S");csHSp1.transform.SetParent(hRow.transform,false);csHSp1.AddComponent<RectTransform>();UIFactory.AddLE(csHSp1,flexW:1);for(int hi=0;hi<7;hi++){int idx=hi;string arrow=cardSort==hK[hi]?(cardSortDesc?" v":" ^"):"";var hBtn=UIFactory.CreateButton($"CS{hi}",hRow.transform,hL[hi]+arrow,18f,cardSort==hK[hi]?C_WHITE:C_LABEL,cardSort==hK[hi]?C_TABACT:C_TAB,()=>{if(cardSort==hK[idx])cardSortDesc=!cardSortDesc;else{cardSort=hK[idx];cardSortDesc=true;}dirty=true;},sizeDelta:new Vector2(CS_COL_W[hi],26));if(UIFactory.tLE!=null){var el=hBtn.GetComponent(UIFactory.tLE);if(el!=null)UnityEngine.Object.Destroy(el as UnityEngine.Object);}UIFactory.AddLE(hBtn,prefW:CS_COL_W[hi],prefH:26,flexH:0);UIFactory.SetBold(UIFactory.GetButtonText(hBtn),true);cardSortBtns[hi]=hBtn;cardSortTexts[hi]=UIFactory.GetButtonText(hBtn);}
+        var csHSp1=new GameObject("S");csHSp1.transform.SetParent(hRow.transform,false);csHSp1.AddComponent<RectTransform>();UIFactory.AddLE(csHSp1,flexW:1);for(int hi=0;hi<7;hi++){int idx=hi;string arrow=cardSort==hK[hi]?(cardSortDesc?" v":" ^"):"";var hBtn=UIFactory.CreateButton($"CS{hi}",hRow.transform,hL[hi]+arrow,18f,cardSort==hK[hi]?C_WHITE:C_LABEL,cardSort==hK[hi]?C_TABACT:C_TAB,()=>{if(cardSort==hK[idx])cardSortDesc=!cardSortDesc;else{cardSort=hK[idx];cardSortDesc=true;}dirty=true;},sizeDelta:new Vector2(CS_COL_W[hi],26));if(UIFactory.tLE!=null){var el=hBtn.GetComponent(UIFactory.tLE);if(el!=null)UnityEngine.Object.Destroy(el as UnityEngine.Object);}UIFactory.AddLE(hBtn,prefW:CS_COL_W[hi],prefH:26,flexH:0);UIFactory.SetBold(UIFactory.GetButtonText(hBtn),true);/* UI pass 1 (1B, the look's CUT CSN): the header holds its longest form with its sort mark (uk "Wins" wanted 92.9 of 76); the rows, built after it, take the same width. */CS_COL_W[hi]=Mathf.Max(CS_COL_W[hi],UIFactory.HoldLongest(hBtn,UIFactory.GetButtonText(hBtn),8f+Mathf.Max(UIFactory.MeasureTextWidth(UIFactory.GetButtonText(hBtn)," v"),UIFactory.MeasureTextWidth(UIFactory.GetButtonText(hBtn)," ^")),hE[hi]));cardSortBtns[hi]=hBtn;cardSortTexts[hi]=UIFactory.GetButtonText(hBtn);}
+        /* UI pass 1 (1B, the look's CUT CSN): the filter buttons span the held columns too; they were sized from the widths before the header held its forms. */{float held=0f;for(int ci=0;ci<CS_COL_W.Length;ci++)held+=CS_COL_W[ci];float pf=Mathf.Floor((held-2f*2f)/3f);if(pf>perFilterW&&UIFactory.tLE!=null){var bf=BindingFlags.Public|BindingFlags.Instance;var pw=UIFactory.tLE.GetProperty("preferredWidth",bf);var mw=UIFactory.tLE.GetProperty("minWidth",bf);for(int fi=0;fi<3;fi++){if(cardFilterBtns[fi]==null)continue;foreach(var le in cardFilterBtns[fi].GetComponents(UIFactory.tLE)){try{pw?.SetValue(le,pf);mw?.SetValue(le,pf);}catch{}}}}}
         var hSp=new GameObject("S");hSp.transform.SetParent(hRow.transform,false);hSp.AddComponent<RectTransform>();UIFactory.AddLE(hSp,flexW:1);
         /* Right balance = search anchor (200) + clear (22) + 2x spacing (4). */
         var csHBal=new GameObject("CSBal");csHBal.transform.SetParent(hRow.transform,false);csHBal.AddComponent<RectTransform>();UIFactory.AddLE(csHBal,prefW:226,minW:226,flexW:0);
@@ -7249,7 +8532,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
              * of line, still fits) and gets FitOneLine so the taller line can
              * never trip the Truncate default and blank the cell (#297). */
             row.tierBtn=UIFactory.CreateButton("tb",row.hl.transform,"-",24f,Color.black,new Color(0.18f,0.20f,0.24f,0.85f),
-                ()=>{ if(string.IsNullOrEmpty(row.cardName))return; CycleCardTierInPlace(row,row.cardName); },
+                ()=>{ if(string.IsNullOrEmpty(row.cardName))return; CycleCardTierInPlace(row,row.cardName,row.filter,row.tier); },
                 sizeDelta:new Vector2(CS_COL_W[0],30));
             row.txtTier=UIFactory.GetButtonText(row.tierBtn);
             UIFactory.SetBold(row.txtTier,true);
@@ -7265,7 +8548,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             try
             {
                 var nm=row.txtName as Component;
-                if(nm!=null){var ch=nm.gameObject.AddComponent<ClickHandler>();ch.onClick=()=>{ if(ClickGuard.Claim() && !string.IsNullOrEmpty(row.cardName)) ShowCardPreview(row.cardName); };}
+                if(nm!=null){var ch=nm.gameObject.AddComponent<ClickHandler>();ch.onClick=()=>{ if(ClickGuard.Claim(nm.gameObject) && !string.IsNullOrEmpty(row.cardName)) ShowCardPreview(row.cardName); };}
             }catch{}
             var sp=new GameObject("S");sp.transform.SetParent(row.root.transform,false);sp.AddComponent<RectTransform>();UIFactory.AddLE(sp,flexW:1);row.root.SetActive(false);return row;}
 
@@ -7670,6 +8953,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 cardPreviewGO = new GameObject("CR_CardPreview");
                 cardPreviewGO.hideFlags = HideFlags.HideAndDontSave;
                 cardPreviewGO.transform.SetParent(overlayCanvasGO.transform, false);
+                cardPreviewGO.AddComponent<InputSurface>();
                 var prRT = cardPreviewGO.AddComponent<RectTransform>();
                 prRT.anchorMin = Vector2.zero; prRT.anchorMax = Vector2.one;
                 prRT.offsetMin = Vector2.zero; prRT.offsetMax = Vector2.zero;
@@ -7684,7 +8968,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 if (bdImg != null) UIFactory.tImage.GetProperty("raycastTarget", BindingFlags.Public | BindingFlags.Instance)?.SetValue(bdImg, true);
                 var bdClick = bd.AddComponent<ClickHandler>();
                 bdClick.bypassModalBlock = true;   // Sept 8 r1b M1: CardPreviewOpen now owns input (ModalBlockInput); the dismiss must still run
-                bdClick.onClick = () => { if (ClickGuard.Claim()) HideCardPreview(); };
+                bdClick.onClick = () => { if (ClickGuard.Claim(bd)) HideCardPreview(); };
 
                 // Image-first popup: if we have card art on disk, show
                 // the image as the popup body. The art already contains
@@ -7701,7 +8985,8 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 cardPreviewBoundSprite = cardSprite;
 
                 // Centered card panel.
-                var card = UIFactory.CreatePanel("Card", cardPreviewGO.transform, new Color(0.10f, 0.12f, 0.16f, 0.97f));
+                // UI pass 1 (1B, the look's OVERLAP class 1): a popup's box is opaque; at 0.97 the page's texts read through it (the game blends in linear space)
+                var card = UIFactory.CreatePanel("Card", cardPreviewGO.transform, new Color(0.10f, 0.12f, 0.16f, PageBackdropRules.Opaque));
                 var cardRT = card.GetComponent<RectTransform>();
                 cardRT.anchorMin = new Vector2(0.5f, 0.5f);
                 cardRT.anchorMax = new Vector2(0.5f, 0.5f);
@@ -7848,6 +9133,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 langPromptGO = new GameObject("CR_LangPrompt");
                 langPromptGO.hideFlags = HideFlags.HideAndDontSave;
                 langPromptGO.transform.SetParent(overlayCanvasGO.transform, false);
+                langPromptGO.AddComponent<InputSurface>();
                 var rt = langPromptGO.AddComponent<RectTransform>();
                 rt.anchorMin = Vector2.zero; rt.anchorMax = Vector2.one;
                 rt.offsetMin = Vector2.zero; rt.offsetMax = Vector2.zero;
@@ -7857,7 +9143,8 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 bdRT.offsetMin = Vector2.zero; bdRT.offsetMax = Vector2.zero;
                 var bdImg = bd.GetComponent(UIFactory.tImage);
                 if (bdImg != null) UIFactory.tImage.GetProperty("raycastTarget", BindingFlags.Public | BindingFlags.Instance)?.SetValue(bdImg, true);
-                var box = UIFactory.CreatePanel("Box", langPromptGO.transform, new Color(0.10f, 0.12f, 0.16f, 0.97f));
+                // UI pass 1 (1B, the look's OVERLAP class 1): a popup's box is opaque; at 0.97 the page's texts read through it (the game blends in linear space)
+                var box = UIFactory.CreatePanel("Box", langPromptGO.transform, new Color(0.10f, 0.12f, 0.16f, PageBackdropRules.Opaque));
                 var boxRT = box.GetComponent<RectTransform>();
                 boxRT.anchorMin = new Vector2(0.5f, 0.5f); boxRT.anchorMax = new Vector2(0.5f, 0.5f);
                 boxRT.pivot = new Vector2(0.5f, 0.5f);
@@ -7919,7 +9206,12 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         // click on it closes the popup and opens the modal (see OnBugIcon).
         internal enum UtilKind { None, Mail, Music }
         private static UtilKind utilKind = UtilKind.None;
-        private static GameObject utilStripGO, utilMailIconGO, utilMusicIconGO, utilBugIconGO, utilBadgeGO;
+        private static GameObject utilStripGO, utilMailIconGO, utilMusicIconGO, utilBugIconGO, utilReportIconGO, utilBadgeGO;
+        /// <summary>The strip's icon size and pitch. Ask 14 made it four icons
+        /// at pitch 47; 36f is the smaller size kept ready, and neither the
+        /// pitch nor a slot changes with it.</summary>
+        private const float UtilIconSize = 40f;
+        private const float UtilIconPitch = 47f;
         private static object utilBadgeTxt, utilTitleTxt;
         private static GameObject utilPopupGO, utilBoxGO, utilBodyGO, mailBodyGO, musicBodyGO;
         private static RectTransform utilBoxRT;
@@ -7934,7 +9226,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             get { try { return MailUI.ModalOpen || CompetitiveUI.PromptOpen; } catch { return false; } }
         }
 
-        /// <summary>BuildPage: the three 40 px icon buttons in the title row's
+        /// <summary>BuildPage: the four 40 px icon buttons in the title row's
         /// 195 px balancer slot, plus the unread badge on the mail icon.</summary>
         private static void BuildUtilityStrip(Transform titleRow)
         {
@@ -7947,25 +9239,28 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             // keep 40x40, overhanging the row by 5 px top and bottom (nothing
             // masks the header). CreateIconButton: sprite + preserveAspect, no
             // hover tint; the pressed feedback is the popup opening.
-            utilMusicIconGO = UIFactory.CreateIconButton(utilStripGO.transform, "UtilMusic", "ic_music.png", 40f, () => OpenUtilityPopup(UtilKind.Music));
-            utilMailIconGO = UIFactory.CreateIconButton(utilStripGO.transform, "UtilMail", "ic_mail.png", 40f, () => OpenUtilityPopup(UtilKind.Mail));
-            utilBugIconGO = UIFactory.CreateIconButton(utilStripGO.transform, "UtilBug", "ic_bug.png", 40f, OnBugIcon);
+            utilMusicIconGO = UIFactory.CreateIconButton(utilStripGO.transform, "UtilMusic", "ic_music.png", UtilIconSize, () => OpenUtilityPopup(UtilKind.Music));
+            utilMailIconGO = UIFactory.CreateIconButton(utilStripGO.transform, "UtilMail", "ic_mail.png", UtilIconSize, () => OpenUtilityPopup(UtilKind.Mail));
+            utilBugIconGO = UIFactory.CreateIconButton(utilStripGO.transform, "UtilBug", "ic_bug.png", UtilIconSize, OnBugIcon);
+            utilReportIconGO = UIFactory.CreateIconButton(utilStripGO.transform, "UtilReport", "ic_report.png", UtilIconSize, OnReportIcon);
             // Right inset 14 keeps the badge's overhang short of the BACK button,
             // so Mail keeps that slot: the badge reaches 19 px right of its
             // icon's right edge (anchor (1,1), offset 6, half of 26), which from
-            // -14 stops 5 px past the strip edge, while from -66 it would reach
-            // -47 and collide with the 12 px gap and the icon beyond it. Bug
-            // takes the slot Music held and Music moves one pitch further left;
-            // 118 + 40 = 158 is still inside the 195 px balancer and prefW is
-            // unchanged, so the title's optical centre does not move.
-            const float utilPitch = 40f + 12f;
+            // -14 stops 5 px past the strip edge, while from the next slot it
+            // would lie over the gap and the icon beyond it. Ask 14 adds a
+            // fourth icon: four at pitch 47 fill the 195 px balancer to the last
+            // pixel (14 + 3 * 47 + 40 = 195), with 7 px between icons where there
+            // were 12, and prefW is unchanged, so the title's optical centre does
+            // not move. From the right: Mail, Bug, Report, Music.
             PlaceUtilIcon(utilMailIconGO, -14f);
-            PlaceUtilIcon(utilBugIconGO, -14f - utilPitch);
-            PlaceUtilIcon(utilMusicIconGO, -14f - 2f * utilPitch);
+            PlaceUtilIcon(utilBugIconGO, -14f - UtilIconPitch);
+            PlaceUtilIcon(utilReportIconGO, -14f - 2f * UtilIconPitch);
+            PlaceUtilIcon(utilMusicIconGO, -14f - 3f * UtilIconPitch);
             var tint = new Color(0.85f, 0.87f, 0.92f, 1f);
             UIFactory.SetImageColor(utilMusicIconGO, tint);
             UIFactory.SetImageColor(utilMailIconGO, tint);
             UIFactory.SetImageColor(utilBugIconGO, tint);
+            UIFactory.SetImageColor(utilReportIconGO, tint);
             // The bug icon's click has to survive the mail/music popup's own
             // ModalBlockInput, so its ClickHandler carries bypassModalBlock;
             // OnBugIcon re-checks WHICH surface is blocking (see there).
@@ -7973,6 +9268,13 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             {
                 var bugClick = utilBugIconGO.GetComponent<ClickHandler>();
                 if (bugClick != null) bugClick.bypassModalBlock = true;
+            }
+            // The report icon sits under the same popup, so it carries the same
+            // flag, and OnReportIcon repeats OnBugIcon's first line.
+            if (utilReportIconGO != null)
+            {
+                var reportClick = utilReportIconGO.GetComponent<ClickHandler>();
+                if (reportClick != null) reportClick.bypassModalBlock = true;
             }
             if (utilMailIconGO != null)
             {
@@ -8009,7 +9311,8 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             // for nothing else, so no feature can quietly capture it (#306).
             // GetEmbeddedSprite caches by suffix, so this read costs a dictionary
             // hit and reports what CreateIconButton actually got.
-            Plugin.Log.LogInfo("[UTIL-STRIP] icons=3 bug=" + (GetEmbeddedSprite("ic_bug.png") != null ? 1 : 0));
+            Plugin.Log.LogInfo("[UTIL-STRIP] icons=4 bug=" + (GetEmbeddedSprite("ic_bug.png") != null ? 1 : 0)
+                               + " report=" + (GetEmbeddedSprite("ic_report.png") != null ? 1 : 0));
         }
 
         /// <summary>Bug icon: raises the IMGUI bug-report modal, closing the
@@ -8036,6 +9339,22 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             CompetitiveUI.OpenBugReportModal();
         }
 
+        /// <summary>Report icon (ask 14): raises the IMGUI player report form by
+        /// OnBugIcon's rule and for its reason. The handler carries
+        /// bypassModalBlock so it is alive under the mail/music popup, and the
+        /// first line narrows that back to the popup. The form's own flag is in
+        /// BackdroplessModalOpen (PlayerReportUI.AnyOpen), so the handler
+        /// refuses at ClickHandler.Update once the form is up.</summary>
+        private static void OnReportIcon()
+        {
+            if (ClickHandler.ModalBlockInput && !UtilityPopupOpen) return;
+            if (UtilityPopupOpen) CloseUtilityPopup();
+            // Emitted only here: its presence says a click at this icon reached
+            // the body (the bug icon's line, for the same reason).
+            Plugin.Log.LogInfo("[UTIL-STRIP] report icon -> player report form");
+            PlayerReportUI.Open();
+        }
+
         private static void PlaceUtilIcon(GameObject go, float right)
         {
             if (go == null) return;
@@ -8043,7 +9362,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             rt.anchorMin = rt.anchorMax = new Vector2(1f, 0.5f);
             rt.pivot = new Vector2(1f, 0.5f);
             rt.anchoredPosition = new Vector2(right, 0f);
-            rt.sizeDelta = new Vector2(40f, 40f);
+            rt.sizeDelta = new Vector2(UtilIconSize, UtilIconSize);
         }
 
         /// <summary>64x64 antialiased disc (4x4 supersampled coverage), cached
@@ -8113,13 +9432,15 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             utilKind = UtilKind.None;
             utilPopupGO = new GameObject("UtilPopup");
             utilPopupGO.transform.SetParent(pageParent, false);
+            utilPopupGO.AddComponent<InputSurface>();
             var rt = utilPopupGO.AddComponent<RectTransform>();
             rt.anchorMin = Vector2.zero; rt.anchorMax = Vector2.one;
             rt.offsetMin = Vector2.zero; rt.offsetMax = Vector2.zero;
             // CreatePanel: full-rect, raycastTarget on — absorbs EventSystem
             // clicks to the page beneath; the raw-poll half is ModalBlockInput.
             var bd = UIFactory.CreatePanel("BD", utilPopupGO.transform, new Color(0f, 0f, 0f, 0.6f));
-            utilBoxGO = UIFactory.CreatePanel("Box", utilPopupGO.transform, new Color(0.10f, 0.12f, 0.16f, 0.97f));
+            // UI pass 1 (1B, the look's OVERLAP class 1): a popup's box is opaque; at 0.97 the page's texts read through it (the game blends in linear space)
+            utilBoxGO = UIFactory.CreatePanel("Box", utilPopupGO.transform, new Color(0.10f, 0.12f, 0.16f, PageBackdropRules.Opaque));
             utilBoxRT = utilBoxGO.GetComponent<RectTransform>();
             utilBoxRT.anchorMin = utilBoxRT.anchorMax = new Vector2(0.5f, 0.5f);
             utilBoxRT.pivot = new Vector2(0.5f, 0.5f);
@@ -8217,13 +9538,10 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 }
                 else
                 {
-                    // The former Music-tab entry work (SwitchTab's tab-16 branch,
-                    // contract 7 / 1-2): a previews-tier trigger (design §3;
-                    // idempotent once ready / in flight / gave up) and a shop
-                    // fetch that refreshes entitlements (ApplyShopSnapshot rides it).
-                    try { MusicAssets.EnsureTier(MusicTier.Previews, "music-popup"); } catch (Exception ex) { Plugin.Log.LogWarning($"[MUSIC-UI] EnsureTier: {ex.Message}"); }
-                    var _muid = MatchTracker.LocalSteamId;
-                    if (!string.IsNullOrEmpty(_muid) && _muid != "unknown") ApiClient.FetchShopItems(_muid);
+                    // The music albums were withdrawn after community feedback;
+                    // every purchase refunded in full. Opening the Music popup
+                    // starts no asset download and no shop fetch: the page
+                    // holds the game's own soundtrack only.
                     try { RefreshMusicTab(); } catch (Exception ex) { Plugin.Log.LogWarning($"[UTIL-POPUP] music refresh: {ex.Message}"); }
                 }
                 MarkPopupChildrenInteractive(utilPopupGO);
@@ -8295,6 +9613,13 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         // r8 find 1: a refresh requested mid-click retries from Tick() on
         // the first frame with the mouse fully released.
         private static bool tournBetsFillPending;
+        // SETTINGS-R7 H5: RefreshTournamentBets' deferral reads its held-input
+        // source here. Production's source is the physical mouse
+        // (PhysicalMouseHeld, the field's initializer); only the settings drive
+        // replaces it (sf9 drives a held press the physical mouse never shows)
+        // and puts it back in the release's frame and in SettingsDriveFinish.
+        internal static System.Func<bool> TournBetsMouseHeld = PhysicalMouseHeld;
+        private static bool PhysicalMouseHeld() { return Input.GetMouseButton(0) || Input.GetMouseButtonUp(0); }
 
         public static void HideTournamentBetsPopup()
         {
@@ -8330,6 +9655,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 tournBetsPopupGO = new GameObject("CR_TournBetsPopup");
                 tournBetsPopupGO.hideFlags = HideFlags.HideAndDontSave;
                 tournBetsPopupGO.transform.SetParent(overlayCanvasGO.transform, false);
+                tournBetsPopupGO.AddComponent<InputSurface>();
                 var rt = tournBetsPopupGO.AddComponent<RectTransform>();
                 rt.anchorMin = Vector2.zero; rt.anchorMax = Vector2.one;
                 rt.offsetMin = Vector2.zero; rt.offsetMax = Vector2.zero;
@@ -8341,7 +9667,8 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 var bdImg = bd.GetComponent(UIFactory.tImage);
                 if (bdImg != null) UIFactory.tImage.GetProperty("raycastTarget", BindingFlags.Public | BindingFlags.Instance)?.SetValue(bdImg, true);
 
-                var box = UIFactory.CreatePanel("Box", tournBetsPopupGO.transform, new Color(0.10f, 0.12f, 0.16f, 0.97f));
+                // UI pass 1 (1B, the look's OVERLAP class 1): a popup's box is opaque; at 0.97 the page's texts read through it (the game blends in linear space)
+                var box = UIFactory.CreatePanel("Box", tournBetsPopupGO.transform, new Color(0.10f, 0.12f, 0.16f, PageBackdropRules.Opaque));
                 var boxRT = box.GetComponent<RectTransform>();
                 boxRT.anchorMin = new Vector2(0.5f, 0.5f);
                 boxRT.anchorMax = new Vector2(0.5f, 0.5f);
@@ -8453,6 +9780,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 recentTournPopupGO = new GameObject("CR_RecentTournPopup");
                 recentTournPopupGO.hideFlags = HideFlags.HideAndDontSave;
                 recentTournPopupGO.transform.SetParent(overlayCanvasGO.transform, false);
+                recentTournPopupGO.AddComponent<InputSurface>();
                 var rt = recentTournPopupGO.AddComponent<RectTransform>();
                 rt.anchorMin = Vector2.zero; rt.anchorMax = Vector2.one;
                 rt.offsetMin = Vector2.zero; rt.offsetMax = Vector2.zero;
@@ -8464,7 +9792,8 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 var bdImg = bd.GetComponent(UIFactory.tImage);
                 if (bdImg != null) UIFactory.tImage.GetProperty("raycastTarget", BindingFlags.Public | BindingFlags.Instance)?.SetValue(bdImg, true);
 
-                var box = UIFactory.CreatePanel("Box", recentTournPopupGO.transform, new Color(0.10f, 0.12f, 0.16f, 0.97f));
+                // UI pass 1 (1B, the look's OVERLAP class 1): a popup's box is opaque; at 0.97 the page's texts read through it (the game blends in linear space)
+                var box = UIFactory.CreatePanel("Box", recentTournPopupGO.transform, new Color(0.10f, 0.12f, 0.16f, PageBackdropRules.Opaque));
                 var boxRT = box.GetComponent<RectTransform>();
                 boxRT.anchorMin = new Vector2(0.5f, 0.5f);
                 boxRT.anchorMax = new Vector2(0.5f, 0.5f);
@@ -8716,8 +10045,11 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 HideInfoPopup();
                 EnsureOverlayCanvas();
                 infoPopupGO = new GameObject("CR_InfoPopup");
+                // M2 (FIX2): opened by a holder of a flag it may show admin data; the audit then writes no shown text of it
+                if (ApiClient.IsAdmin || ApiClient.IsChatModerator) infoPopupGO.AddComponent<AdminDataMark>();
                 infoPopupGO.hideFlags = HideFlags.HideAndDontSave;
                 infoPopupGO.transform.SetParent(overlayCanvasGO.transform, false);
+                infoPopupGO.AddComponent<InputSurface>();
                 var rt = infoPopupGO.AddComponent<RectTransform>();
                 rt.anchorMin = Vector2.zero; rt.anchorMax = Vector2.one;
                 rt.offsetMin = Vector2.zero; rt.offsetMax = Vector2.zero;
@@ -8730,10 +10062,11 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 if (bdImg != null) UIFactory.tImage.GetProperty("raycastTarget", BindingFlags.Public | BindingFlags.Instance)?.SetValue(bdImg, true);
                 var bdClick = bd.AddComponent<ClickHandler>();
                 bdClick.bypassModalBlock = true;
-                int opened = Time.frameCount;   // not on the frame that opened it: a popup a ClickHandler opens shares its mouse-down (PlayerCardsUI.OnTileClick)
+                int opened = Time.frameCount;   // not on the frame that opened it: a press and release inside one frame (a quick click at a low frame rate) reach a handler created earlier in that frame (PlayerCardsUI.OnTileClick)
                 bdClick.onClick = () => { if (Time.frameCount != opened && ClickGuard.Claim(bd)) HideInfoPopup(); };
 
-                var box = UIFactory.CreatePanel("Box", infoPopupGO.transform, new Color(0.10f, 0.12f, 0.16f, 0.97f));
+                // UI pass 1 (1B, the look's OVERLAP class 1): a popup's box is opaque; at 0.97 the page's texts read through it (the game blends in linear space)
+                var box = UIFactory.CreatePanel("Box", infoPopupGO.transform, new Color(0.10f, 0.12f, 0.16f, PageBackdropRules.Opaque));
                 var boxRT = box.GetComponent<RectTransform>();
                 boxRT.anchorMin = new Vector2(0.5f, 0.5f);
                 boxRT.anchorMax = new Vector2(0.5f, 0.5f);
@@ -8770,7 +10103,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 UIFactory.CreateText("IPHint", box.transform, "<color=#888>click anywhere to close</color>",
                     22f, C_DIM, UIFactory.AlignMidCenter, sizeDelta: new Vector2(900, 34));
             }
-            catch (Exception ex) { Plugin.Log.LogWarning($"[INFO-POPUP] show: {ex.Message}"); }
+            catch (Exception ex) { Plugin.Log.LogWarning("[INFO-POPUP] show: " + ex.GetType().Name); }
         }
 
         public static void HideInfoPopup()
@@ -8783,7 +10116,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                     infoPopupGO = null;
                 }
             }
-            catch (Exception ex) { Plugin.Log.LogWarning($"[INFO-POPUP] destroy: {ex.Message}"); }
+            catch (Exception ex) { Plugin.Log.LogWarning("[INFO-POPUP] destroy: " + ex.GetType().Name); }
         }
 
         // Filters (0=All,1=Ranked,2=Casual) whose tier fetch has COMPLETED this
@@ -8841,12 +10174,18 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         var panel=new GameObject("Achievements");panel.transform.SetParent(achOuter.transform,false);panel.AddComponent<RectTransform>();UIFactory.AddVLG(panel,spacing:6,padL:20,padR:20,padT:10);UIFactory.AddLE(panel,flexH:1);UIFactory.CreateText("AchH",panel.transform,"Achievements",22f,C_GOLD,UIFactory.AlignTopCenter,sizeDelta:new Vector2(600,30));var countRow=new GameObject("AchCnt");countRow.transform.SetParent(panel.transform,false);countRow.AddComponent<RectTransform>();UIFactory.AddLE(countRow,prefH:22);txtAchCount=UIFactory.CreateText("AC",countRow.transform,"",15f,C_DIM,UIFactory.AlignMidCenter,sizeDelta:new Vector2(400,22));
         // Sort bar (Card Stats header pattern).
         var sortRow=new GameObject("AchSort");sortRow.transform.SetParent(panel.transform,false);sortRow.AddComponent<RectTransform>();UIFactory.AddHLG(sortRow,spacing:6);UIFactory.AddLE(sortRow,prefH:24,flexH:0);
-        UIFactory.CreateText("AchSortL",sortRow.transform,"Sort:",14f,C_DIM,UIFactory.AlignMidLeft,sizeDelta:new Vector2(46,22));
+        var achSortL=UIFactory.CreateText("AchSortL",sortRow.transform,"Sort:",14f,C_DIM,UIFactory.AlignMidLeft,sizeDelta:new Vector2(46,22));
+        // UI pass 1 (1B, the look's CUT AchSort/AchSortL): the label holds its longest form (ru wanted 90.6 of 46); the row has room.
+        UIFactory.HoldLongest((achSortL as Component)?.gameObject,achSortL,0f,"Sort:");
         achSortDefBtn=UIFactory.CreateButton("AchSD",sortRow.transform,"Default",12f,C_WHITE,C_BTN,()=>{achSort="default";achSortDesc=false;dirty=true;},sizeDelta:new Vector2(72,22));
         achSortRarBtn=UIFactory.CreateButton("AchSR",sortRow.transform,"Rarity",12f,C_WHITE,C_BTN,()=>{if(achSort=="rarity")achSortDesc=!achSortDesc;else{achSort="rarity";achSortDesc=false;}dirty=true;},sizeDelta:new Vector2(72,22));
         achSortGoldBtn=UIFactory.CreateButton("AchSG",sortRow.transform,"Gold",12f,C_WHITE,C_BTN,()=>{if(achSort=="gold")achSortDesc=!achSortDesc;else{achSort="gold";achSortDesc=false;}dirty=true;},sizeDelta:new Vector2(72,22));
         achSortDateBtn=UIFactory.CreateButton("AchSDt",sortRow.transform,"Date Earned",12f,C_WHITE,C_BTN,()=>{if(achSort=="date")achSortDesc=!achSortDesc;else{achSort="date";achSortDesc=false;}dirty=true;},sizeDelta:new Vector2(100,22));
-        UIFactory.CreateText("AchClickHint",sortRow.transform,"<color=#667>click an achievement to see who earned it</color>",12f,C_DIM,UIFactory.AlignMidLeft,sizeDelta:new Vector2(320,22));
+        // UI pass 1 (1B, the look's CUT AchSDt): the button holds its longest form (uk wanted 101.1 of 100).
+        UIFactory.HoldLongest(achSortDateBtn,UIFactory.GetButtonText(achSortDateBtn),8f,"Date Earned");
+        var achClickHint=UIFactory.CreateText("AchClickHint",sortRow.transform,"<color=#667>click an achievement to see who earned it</color>",12f,C_DIM,UIFactory.AlignMidLeft,sizeDelta:new Vector2(320,22));
+        // UI pass 1 (1B, the look's CUT AchSort/AchClickHint): the hint holds its longest form (uk wanted 360.8 of 320); the row has room.
+        UIFactory.HoldLongest((achClickHint as Component)?.gameObject,achClickHint,0f,"<color=#667>click an achievement to see who earned it</color>");
         var sv=UIFactory.CreateScrollView("AchSV",panel.transform,spacing:4);UIFactory.AddLE(sv.scrollGO,flexH:1);achRows.Clear();int _achIdx=0;foreach(var kvp in ApiClient.AchievementDefs){var row=new AchRow();string key=kvp.Key;string[]def=kvp.Value;row.key=key;
         /* July 22 item 1: each row is a VLG WRAPPER (root, auto-height) holding the
          * clickable HLG strip (main). The shared earners panel re-parents under the
@@ -8961,8 +10300,8 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             }
             if(achSortDesc&&achSort!="default")keys.Reverse();   // re-click = other direction
             int unlocked=0,i=0;
-            foreach(var key in keys){if(i>=achRows.Count)break;var row=achRows[i];string[]def=ApiClient.AchievementDefs[key];row.key=key;bool got=gotOf(key);if(got)unlocked++;
-            UIFactory.SetText(row.txtIcon,got?"[X]":"[ ]");UIFactory.SetColor(row.txtIcon,got?C_GOLD:new Color(0.3f,0.3f,0.35f));
+            foreach(var key in keys){if(i>=achRows.Count)break;var row=achRows[i];string[]def=ApiClient.AchievementDefs[key];row.key=key;PoolBinding.Bind(row.root,key);bool got=gotOf(key);if(got)unlocked++;
+            UIFactory.SetText(row.txtIcon,got?"[X]":"[ ]");UIFactory.SetColor(row.txtIcon,got?C_GOLD:new Color(0.51f,0.51f,0.6f));/* UI pass 1 (1B, the look's FAINT achievement box): a locked row's "[ ]" read 2.05 to 1 on #191B23; raised in value, hue kept: #828299, 4.58 */
             UIFactory.SetText(row.txtName,I18n.Tr(def[0]));UIFactory.SetColor(row.txtName,got?C_WHITE:C_DIM);
             {float gp=pctOf(key);string ds=I18n.Tr(def[1]);if(gp>0f)ds+=I18n.TrF("  <color=#66AACC>{0:F1}% of players have this</color>",gp);UIFactory.SetText(row.txtDesc,ds);}
             UIFactory.SetColor(row.txtDesc,got?C_LABEL:new Color(0.4f,0.4f,0.45f));
@@ -9022,10 +10361,10 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                                     var en=es[e];string rt=en.rating>=0?en.rating.ToString():"--";string d="";
                                     if(!string.IsNullOrEmpty(en.unlocked_at)&&en.unlocked_at!="null"){try{d=DateFmt.Full(DateTime.Parse(en.unlocked_at));}catch{}}
                                     string ttl="";
-                                    if(!string.IsNullOrEmpty(en.title)){string tc=string.IsNullOrEmpty(en.title_color)?"#CCCCCC":en.title_color;ttl=$" <b><color={tc}>[{en.title}]</color></b>";}
+                                    if(!string.IsNullOrEmpty(en.title)){string tc=ReadableColorRules.Hex(en.title_color,"#CCCCCC",ReadableSurfaces.Model(ReadableSurfaces.AchievementEarners));ttl=$" <b><color={tc}>[{en.title}]</color></b>";}
                                     sb.Append($"<color=#889>{e+1}.</color> {Nm(en.display_name,24)}{ttl}  <color=#66CCFF>{rt}</color>  <color=#667>{d}</color>\n");
                                 }
-                                UIFactory.SetText(achEarnersBody,sb.ToString());
+                                UIFactory.SetText(achEarnersBody,ReadableColorRules.Spans(sb.ToString(),ReadableSurfaces.Model(ReadableSurfaces.AchievementEarners)));   // bug report 470: on the earners panel
                             }
                             bool pag=totalPages>1;
                             if(achEarnPager!=null)achEarnPager.SetActive(pag);
@@ -9052,7 +10391,6 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             public string sku, name;
             public int price, stock;
             public bool catalogReady;
-            public bool isMusic;   // N16: music rows re-label the Name modal (storefront-only boundary)
         }
         private class ArtistBlockRow
         {
@@ -9067,6 +10405,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         private static object txtArtistStatus, txtArtistSubs, txtArtistSales;
         private static bool cosmeticPlacementLoading;
         private static int cosmeticPlacementLoadTicket;
+        private static int cosmeticPlacementSurfaceAt;
 
         private static GameObject BuildArtistTab(Transform parent)
         {
@@ -9079,9 +10418,11 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
 
             UIFactory.CreateText("ArtH", panel.transform, "Artist Studio", 22f, C_GOLD,
                 UIFactory.AlignTopLeft, sizeDelta: new Vector2(600, 30));
-            UIFactory.CreateText("ArtHint", panel.transform,
+            var artHint = UIFactory.CreateText("ArtHint", panel.transform,
                 "Manage your cosmetics and earn 30% on each paid purchase - gifts and your own buys pay nothing. Size or placement changes return to admin review; unsuitable art may be rejected or adjusted.",
                 13f, C_LABEL, UIFactory.AlignTopLeft, sizeDelta: new Vector2(900, 32));
+            // UI pass 1 (1B, the look's CUT Artist/ArtHint): the hint wraps inside the panel's width (uk wanted 1826.5 of 1804) and its height follows its lines; 32 stays the floor.
+            UIFactory.SetWordWrap(artHint, true); UIFactory.SetPrefH((artHint as Component)?.gameObject, -1f);
             txtArtistStatus = UIFactory.CreateText("ArtSt", panel.transform, "", 14f, C_LABEL,
                 UIFactory.AlignTopLeft, sizeDelta: new Vector2(900, 22));
 
@@ -9132,15 +10473,15 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                         {
                             if (string.IsNullOrEmpty(sid)) return;
                             var me = MatchTracker.LocalSteamId;
-                            ApiClient.ArtistBlock(me, sid, true, (ok, resp) =>
-                                ShowArtistResult(ok, ok ? $"Blocked {pname}." : resp));
+                            ApiClient.ArtistBlock(me, sid, true, TicketedArtist(I18n.Tr("Block a Player..."), (ok, resp) =>
+                                ok ? $"Blocked {pname}." : resp));
                         });
                 }, sizeDelta: new Vector2(190, 28));
             // Round 3 item 2: artists submit their own cosmetics for review.
             UIFactory.CreateButton("ArtUpBtn", blockRow.transform,
                 "Upload a Cosmetic...", 14f, C_WHITE, new Color(0.2f, 0.4f, 0.55f, 0.9f),
                 StartCosmeticUpload, sizeDelta: new Vector2(190, 28));
-            UIFactory.CreateButton("ArtUpDir", blockRow.transform,
+            var artUpDir = UIFactory.CreateButton("ArtUpDir", blockRow.transform,
                 "Open Upload Folder", 14f, C_WHITE, new Color(0.25f, 0.35f, 0.55f, 0.95f), () =>
                 {
                     try
@@ -9150,6 +10491,8 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                     }
                     catch (Exception ex) { Plugin.Log.LogWarning($"[COSMETIC] open folder: {ex.Message}"); }
                 }, sizeDelta: new Vector2(180, 28));
+            // UI pass 1 (1B, the look's CUT ArtUpDir): the button holds its longest form (uk wanted 209.5 of 180); the row's spacer gives the room.
+            UIFactory.HoldLongest(artUpDir, UIFactory.GetButtonText(artUpDir), 8f, "Open Upload Folder");
             UIFactory.CreateButton("ArtPlace", blockRow.transform,
                 "Adjust Placement...", 14f, C_WHITE, new Color(0.35f, 0.3f, 0.55f, 0.95f),
                 StartCosmeticPlacementAdjustment, sizeDelta: new Vector2(175, 28));
@@ -9358,13 +10701,16 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                                     () =>
                                 {
                                     string sid = MatchTracker.LocalSteamId;
+                                    int gifTicket = SurfaceTicket();   // P2-F1: the upload's answer shows on the page it was sent from
                                     ApiClient.ArtistSubmitCosmeticGif(sid, name, slot,
                                         Convert.ToBase64String(bytes), 1.30f, 0f, 0f,
                                         (ok, subId, resp) =>
                                     {
-                                        if (!ok || subId <= 0) { ShowArtistResult(false, resp); return; }
+                                        if (!ok || subId <= 0) { ShowArtistResultAt(gifTicket, I18n.Tr("Upload a Cosmetic..."), false, () => resp); return; }
+                                        int surfaceAt = SurfaceTicket();   // M4 (FIX2): the page and request this completion may open over
                                         ApiClient.FetchCosmeticSubmissionPreview(sid, subId, (pOk, sub, _) =>
                                         {
+                                            if (!SurfaceDue(surfaceAt)) return;   // M4: the page was left or a newer request was sent
                                             string png64 = pOk ? sub?.png_base64 : null;
                                             if (string.IsNullOrEmpty(png64))
                                             {
@@ -9384,8 +10730,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                                             CompetitiveUI.OpenCosmeticTestPreview(f1, name, slot,
                                                 (sc, ox, oy) => ApiClient.ArtistUpdateCosmeticPlacement(
                                                     sid, subId, 1, sc, ox, oy,
-                                                    (uOk, uResp) => ShowArtistResult(uOk,
-                                                        uOk ? $"'{name}' submitted for review (animated - speed comes from the GIF)."
+                                                    TicketedArtist(I18n.Tr("Upload a Cosmetic..."), (uOk, uResp) => uOk ? $"'{name}' submitted for review (animated - speed comes from the GIF)."
                                                             : uResp)),
                                                 1.30f, 0f, 0f, "Set size");
                                         });
@@ -9413,8 +10758,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                         ApiClient.ArtistSubmitCosmeticAnimated(
                             MatchTracker.LocalSteamId, name, slot, b64s, fps,
                             renderScale, renderOffsetX, renderOffsetY,
-                            (ok, resp) => ShowArtistResult(ok,
-                                ok ? $"'{name}' submitted ({frames.Count} frames @ {fps:0.0}fps) for review."
+                            TicketedArtist(I18n.Tr("Upload a Cosmetic..."), (ok, resp) => ok ? $"'{name}' submitted ({frames.Count} frames @ {fps:0.0}fps) for review."
                                    : resp));
                     });
                 }, actionLabel: "Preview", showClear: false);
@@ -9435,8 +10779,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                         ApiClient.ArtistSubmitCosmetic(
                             MatchTracker.LocalSteamId, name, slot, b64,
                             renderScale, renderOffsetX, renderOffsetY,
-                            (ok, resp) => ShowArtistResult(ok,
-                                ok ? $"'{name}' submitted for scale/placement review. You'll see the status on this tab."
+                            TicketedArtist(I18n.Tr("Upload a Cosmetic..."), (ok, resp) => ok ? $"'{name}' submitted for scale/placement review. You'll see the status on this tab."
                                    : resp));
                     });
                 }, actionLabel: "Preview", showClear: false);
@@ -9444,13 +10787,19 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
 
         private static void StartCosmeticPlacementAdjustment()
         {
-            if (cosmeticPlacementLoading)
+            // CLIENT-FOLD-6 FIX 1C C8: the load counts only while its own answer may still land. Its
+            // completion's first statement is the M4 page check, which drops the answer after a departure,
+            // a newer surface ticket or the overlay's close, before the flag is reached. So the click is
+            // refused only while the flag stands and the load's own ticket is still due; past that check
+            // the flag is cleared, and a dropped load leaves nothing standing.
+            if (cosmeticPlacementLoading && SurfaceDue(cosmeticPlacementSurfaceAt))
             {
                 CompetitiveUI.ShowNotification(
                     "The selected cosmetic is still loading.",
                     new Color(0.55f, 0.75f, 1f), 3f);
                 return;
             }
+            cosmeticPlacementLoading = false;
             var all = ApiClient.CachedMySubmissions;
             var editable = all == null
                 ? new List<ApiClient.CosmeticSubmission>()
@@ -9517,9 +10866,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                                     Convert.ToBase64String(bytes),
                                     publishedScale, publishedOffset.x, publishedOffset.y,
                                     scale, offsetX, offsetY,
-                                    (saved, saveResp) => ShowArtistResult(
-                                        saved,
-                                        saved
+                                    TicketedArtist(I18n.Tr("Adjust Placement..."), (saved, saveResp) => saved
                                             ? $"'{item.name}' placement revision sent for admin review. Its current published placement stays active until the approved revision ships."
                                             : saveResp)),
                             publishedScale, publishedOffset.x, publishedOffset.y,
@@ -9536,9 +10883,12 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                     int ticket = ++cosmeticPlacementLoadTicket;
                     CompetitiveUI.ShowNotification(
                         "Loading the reviewed cosmetic...", new Color(0.55f, 0.75f, 1f), 3f);
+                    int surfaceAt = SurfaceTicket();   // M4 (FIX2): the page and request this completion may open over
+                    cosmeticPlacementSurfaceAt = surfaceAt;   // FIX 1C C8: the load's own ticket, read by StartCosmeticPlacementAdjustment
                     ApiClient.FetchCosmeticSubmissionPreview(
                         MatchTracker.LocalSteamId, submissionId, (ok, sub, resp) =>
                         {
+                            if (!SurfaceDue(surfaceAt)) return;   // M4: the page was left or a newer request was sent
                             if (ticket != cosmeticPlacementLoadTicket) return;
                             cosmeticPlacementLoading = false;
                             if (!ok || sub == null)
@@ -9560,9 +10910,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                                     ApiClient.ArtistUpdateCosmeticPlacement(
                                         MatchTracker.LocalSteamId, sub.id, sub.placement_revision,
                                         scale, offsetX, offsetY,
-                                        (saved, saveResp) => ShowArtistResult(
-                                            saved,
-                                            saved
+                                        TicketedArtist(I18n.Tr("Adjust Placement..."), (saved, saveResp) => saved
                                                 ? $"'{sub.name}' placement revision sent for admin review. The last approved placement stays active until this one is approved and shipped."
                                                 : saveResp)),
                                 sub.render_scale, sub.render_offset_x, sub.render_offset_y,
@@ -9574,10 +10922,32 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         private static void ShowArtistResult(bool ok, string msg)
         {
             string known = ok ? null : TrShopRefusal(msg);
-            CompetitiveUI.ShowNotification(ok ? (string.IsNullOrEmpty(msg) ? "Done." : msg)
+            CompetitiveUI.ShowAdminNotification(ok ? (string.IsNullOrEmpty(msg) ? "Done." : msg)
                                               : known != null ? I18n.TrF("Failed: {0}", known)
-                                              : $"Failed: {ExtractServerDetail(msg)}",
+                                              : I18n.TrF("Failed: {0}", ExtractServerDetail(msg)),
                 ok ? new Color(0.4f, 0.9f, 0.5f) : new Color(1f, 0.45f, 0.4f));
+            if (ok) AdminServerChanged();   // an alert or a role changed: the open Server page asks its lists again
+            dirty = true;
+        }
+
+        /// <summary>P2-F1 (CLIENT-FOLD-7 FIX 1): binds the page ticket to an artist or admin
+        /// answer that ShowArtistResult shows. Written as the send's callback argument, so the
+        /// ticket is taken when the request is sent (Ticketed); the words are made only when
+        /// the answer may show them.</summary>
+        private static Action<bool, string> TicketedArtist(string surface, Func<bool, string, string> words)
+        {
+            return Ticketed((ticket, ok, resp) => ShowArtistResultAt(ticket, surface, ok, () => words(ok, resp)));
+        }
+
+        /// <summary>P2-F1: an artist or admin answer is named in full (ShowArtistResult) only
+        /// while its ticket is due: the page it was sent from is still open and no newer
+        /// request was sent. Otherwise it shows the action's title and outcome alone
+        /// (ShowModerationLate), as every moderation answer does.</summary>
+        private static void ShowArtistResultAt(int ticket, string surface, bool ok, Func<string> words)
+        {
+            if (SurfaceDue(ticket)) { ShowArtistResult(ok, words()); return; }
+            ShowModerationLate(OverlayRules.ModerationShown(false, ok, surface, null, I18n.Tr("{0} - done"), I18n.Tr("{0} - refused")), ok);
+            if (ok) AdminServerChanged();
             dirty = true;
         }
 
@@ -9667,6 +11037,10 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         {
             if (!ApiClient.IsArtist) { UIFactory.SetText(txtArtistStatus, "This account isn't registered as an artist."); return; }
             var items = ApiClient.CachedArtistItems;
+            // The music albums were withdrawn after community feedback; every
+            // purchase refunded in full. Their rows are not listed here, so
+            // nothing on this tab can rename, reprice or gift one.
+            if (items != null) items = items.FindAll(x => x != null && x.kind != "music_album");
             var blocks = ApiClient.CachedArtistBlocks;
             UIFactory.SetTextRaw(txtArtistStatus, items == null || items.Count == 0
                 ? I18n.Tr("<color=#888>No items assigned to you yet - art gets wired to your account when it ships in a mod update.</color>")
@@ -9680,13 +11054,11 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                     var row = GetOrCreateArtistRow(i++);
                     row.sku = it.sku; row.name = it.name; row.price = it.price;
                     row.stock = it.stock_limit; row.catalogReady = it.catalog_ready;
-                    // Batch-2 C (M2): music stock is SERVER-REJECTED (albums
-                    // sell unlimited) — hide the lever so the UI never invites
-                    // a 4xx; the server keeps the real gate. Name/Price/About/
-                    // Gift stay (the shipped music mutations).
-                    bool isMusicRow = it.kind == "music_album";
-                    row.isMusic = isMusicRow;   // N16: the Name modal labels music renames storefront-only
-                    if (row.stockBtn != null) row.stockBtn.SetActive(it.catalog_ready && !isMusicRow);
+                    // SETTINGS-R5 H2: the row's callbacks act on all of it (the
+                    // SKU, name, price, stock and readiness shown), so a press
+                    // held across a refill that changes any of them does nothing.
+                    PoolBinding.Bind(row.root, row.sku + "|" + row.name + "|" + row.price + "|" + row.stock + "|" + row.catalogReady);
+                    if (row.stockBtn != null) row.stockBtn.SetActive(it.catalog_ready);
                     if (row.giftBtn != null) row.giftBtn.SetActive(it.catalog_ready);
                     // Item 9: cosmetic art thumbnail (face items have runtime sprites;
                     // other kinds simply hide the slot).
@@ -9705,24 +11077,22 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                     // Item 7: Tr the status literals at assignment; the row
                     // template composes from translated parts, written Raw
                     // (it.name is artist/user data and stays raw).
-                    // M2: the music branch comes FIRST — a music row's stock
-                    // column must never render the cosmetic "NOT OPENED - set
-                    // stock" prompt (that lever is server-rejected for music).
-                    string stockStr = isMusicRow
-                        ? I18n.Tr("Albums have unlimited stock")
-                        : !it.catalog_ready
+                    string stockStr = !it.catalog_ready
                             ? I18n.Tr("<color=#FFD94D>APPROVED - awaiting mod update</color>")
                             : it.stock_limit < 0
                                 ? I18n.Tr("<color=#FF6666>NOT OPENED - set stock to start selling!</color>")
                                 : it.stock_limit > 0
                                     ? I18n.TrF("{0} of {1} left", Math.Max(0, it.stock_limit - it.sold), it.stock_limit)
                                     : I18n.Tr("unlimited");
-                    UIFactory.SetTextRaw(row.txtInfo,
-                        $"<b>{it.name}</b> <color=#888>({I18n.Tr(it.kind)}, {I18n.Tr(it.rarity)})</color>  " +
+                    // UI pass 1 (1B, the look's ROW WITH A BUTTON AT ITS END): one line format; it takes the row beside the five buttons (a 400 box cut it), the item's name cut by measure, the counts whole
+                    string infoTail = $" <color=#888>({I18n.Tr(it.kind)}, {I18n.Tr(it.rarity)})</color>  " +
                         $"<color=#FFD94D>{it.price}g</color>  <color=#7FE8C3>{stockStr}</color>  " +
                         I18n.TrF("<color=#888>sold {0}, gifted {1}</color>", Math.Max(0, it.sold - it.gifted), it.gifted) +
-                        (it.earned > 0 ? "  " + I18n.TrF("<color=#FFD94D>earned {0}g</color>", it.earned) : ""));
+                        (it.earned > 0 ? "  " + I18n.TrF("<color=#FFD94D>earned {0}g</color>", it.earned) : "");
+                    Func<string[], string> infoLine = n => $"<b>{n[0]}</b>" + infoTail;
+                    UIFactory.SetTextRaw(row.txtInfo, infoLine(new[] { it.name ?? "" }));
                     row.root.SetActive(true);
+                    FillBesideEnd(row.txtInfo, infoLine, it.name ?? "");
                 }
             }
             for (int j = i; j < artistRows.Count; j++) artistRows[j].root.SetActive(false);
@@ -9798,9 +11168,12 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 foreach (var b in blocks)
                 {
                     var row = GetOrCreateArtistBlockRow(bi++);
-                    row.steamId = b.steam_id; row.name = b.display_name;
-                    UIFactory.SetTextRaw(row.txtInfo, $"{b.display_name}  <color=#888>({b.steam_id})</color>");
+                    row.steamId = b.steam_id; row.name = b.display_name; PoolBinding.Bind(row.root, row.steamId + "|" + row.name);   // SETTINGS-R5 H2: the player shown, id and name
+                    // UI pass 1 (1B, the look's ROW WITH A BUTTON AT ITS END): the line takes the row beside Unblock, the name cut by measure, the id whole
+                    Func<string[], string> blockLine = n => $"{n[0]}  <color=#888>({b.steam_id})</color>";
+                    UIFactory.SetTextRaw(row.txtInfo, blockLine(new[] { b.display_name ?? "" }));
                     row.root.SetActive(true);
+                    FillBesideEnd(row.txtInfo, blockLine, b.display_name ?? "");
                 }
             }
             for (int j = bi; j < artistBlockRows.Count; j++) artistBlockRows[j].root.SetActive(false);
@@ -9845,56 +11218,52 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 // July 12: artists control the NAME + DESCRIPTION of their art too.
                 UIFactory.CreateButton("nm", row.root.transform, "Name", 13f, C_WHITE, C_BTN, () =>
                 {
-                    // N16/M8: a music rename is STOREFRONT-ONLY — the server
-                    // rewrites the shop_items row while every client's Music
-                    // tab and now-playing keep the COMPILED album name
-                    // (MusicCatalog is immutable per build). The modal says
-                    // that boundary out loud instead of implying the whole
-                    // album renames.
-                    string nmTitle = r.isMusic
-                        ? I18n.TrF("Shop listing name - {0}", r.name ?? "")
-                        : $"Rename - {r.name}";
-                    string nmHint = r.isMusic
-                        ? I18n.Tr("Shop listing name only - the Music tab and now-playing keep the compiled album name (max 64 chars)")
-                        : "New display name (max 64 chars)";
+                    // SETTINGS-R6 G19 F1: the dialog's continuation holds
+                    // the values this release read, never the pooled row.
+                    string rSku = r.sku, rName = r.name ?? "";
+                    string nmTitle = $"Rename - {rName}";
+                    string nmHint = "New display name (max 64 chars)";
                     CompetitiveUI.OpenArtistInput(nmTitle, nmHint,
-                        r.name ?? "", v =>
+                        rName, v =>
                         {
                             if (string.IsNullOrEmpty(v)) { ShowArtistResult(false, "{\"detail\":\"name can't be empty\"}"); return; }
-                            ApiClient.ArtistSetName(MatchTracker.LocalSteamId, r.sku, v,
-                                (ok, resp) => ShowArtistResult(ok, ok ? "Renamed." : resp));
+                            ApiClient.ArtistSetName(MatchTracker.LocalSteamId, rSku, v,
+                                TicketedArtist(I18n.Tr("Name"), (ok, resp) => ok ? "Renamed." : resp));
                         });
                 }, sizeDelta: new Vector2(56, 24));
                 UIFactory.CreateButton("ds", row.root.transform, "About", 13f, C_WHITE, C_BTN, () =>
                 {
-                    CompetitiveUI.OpenArtistInput($"Description - {r.name}", "Shop description (max 200 chars)",
-                        "", v => ApiClient.ArtistSetDesc(MatchTracker.LocalSteamId, r.sku, v,
-                            (ok, resp) => ShowArtistResult(ok, ok ? "Description updated." : resp)));
+                    string rSku = r.sku, rName = r.name;   // SETTINGS-R6 G19 F1
+                    CompetitiveUI.OpenArtistInput($"Description - {rName}", "Shop description (max 200 chars)",
+                        "", v => ApiClient.ArtistSetDesc(MatchTracker.LocalSteamId, rSku, v,
+                            TicketedArtist(I18n.Tr("About"), (ok, resp) => ok ? "Description updated." : resp)));
                 }, sizeDelta: new Vector2(52, 24));
                 row.priceBtn = UIFactory.CreateButton("p", row.root.transform, "Price", 13f, C_WHITE, C_BTN, () =>
                 {
-                    CompetitiveUI.OpenArtistInput($"Set price - {r.name}", "New price in gold (0-100000)",
+                    string rSku = r.sku, rName = r.name;   // SETTINGS-R6 G19 F1
+                    CompetitiveUI.OpenArtistInput($"Set price - {rName}", "New price in gold (0-100000)",
                         r.price.ToString(), v =>
                         {
                             int nv;
                             if (!int.TryParse(v, out nv) || nv < 0 || nv > 100000)
                             { ShowArtistResult(false, "{\"detail\":\"price must be 0-100000\"}"); return; }
-                            ApiClient.ArtistSetPrice(MatchTracker.LocalSteamId, r.sku, nv,
-                                (ok, resp) => ShowArtistResult(ok, ok ? $"{r.name} is now {nv}g." : resp));
+                            ApiClient.ArtistSetPrice(MatchTracker.LocalSteamId, rSku, nv,
+                                TicketedArtist(I18n.Tr("Price"), (ok, resp) => ok ? $"{rName} is now {nv}g." : resp));
                         });
                 }, sizeDelta: new Vector2(60, 24));
                 row.stockBtn = UIFactory.CreateButton("s", row.root.transform, "Stock", 13f, C_WHITE, C_BTN, () =>
                 {
                     if (!r.catalogReady)
                     { ShowArtistResult(false, "{\"detail\":\"art is still awaiting a mod update\"}"); return; }
-                    CompetitiveUI.OpenArtistInput($"Set stock - {r.name}", "Max copies (0 = unlimited)",
+                    string rSku = r.sku, rName = r.name;   // SETTINGS-R6 G19 F1
+                    CompetitiveUI.OpenArtistInput($"Set stock - {rName}", "Max copies (0 = unlimited)",
                         r.stock.ToString(), v =>
                         {
                             int nv;
                             if (!int.TryParse(v, out nv) || nv < 0 || nv > 100000)
                             { ShowArtistResult(false, "{\"detail\":\"stock must be 0-100000\"}"); return; }
-                            ApiClient.ArtistSetStock(MatchTracker.LocalSteamId, r.sku, nv,
-                                (ok, resp) => ShowArtistResult(ok, ok ? $"{r.name} stock set." : resp));
+                            ApiClient.ArtistSetStock(MatchTracker.LocalSteamId, rSku, nv,
+                                TicketedArtist(I18n.Tr("Stock"), (ok, resp) => ok ? $"{rName} stock set." : resp));
                         });
                 }, sizeDelta: new Vector2(60, 24));
                 row.giftBtn = UIFactory.CreateButton("g", row.root.transform, "Gift", 13f, C_WHITE,
@@ -9904,12 +11273,13 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                     { ShowArtistResult(false, "{\"detail\":\"art is still awaiting a mod update\"}"); return; }
                     // Item 8: search by name (elo shown beside each result so a
                     // rename-imposter can't receive someone else's gift).
-                    CompetitiveUI.OpenPlayerSearch($"Gift {r.name} - find the recipient",
+                    string rSku = r.sku, rName = r.name;   // SETTINGS-R6 G19 F1
+                    CompetitiveUI.OpenPlayerSearch($"Gift {rName} - find the recipient",
                         (sid, pname) =>
                         {
                             if (string.IsNullOrEmpty(sid)) return;
-                            ApiClient.ArtistGift(MatchTracker.LocalSteamId, r.sku, sid,
-                                (ok, resp) => ShowArtistResult(ok, ok ? $"Gifted {r.name} to {pname}." : resp));
+                            ApiClient.ArtistGift(MatchTracker.LocalSteamId, rSku, sid,
+                                TicketedArtist(I18n.Tr("Gift"), (ok, resp) => ok ? $"Gifted {rName} to {pname}." : resp));
                         });
                 }, sizeDelta: new Vector2(60, 24));
                 artistRows.Add(row);
@@ -9932,17 +11302,41 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 var r = row;
                 row.unblockBtn = UIFactory.CreateButton("u", row.root.transform, "Unblock", 12f, C_WHITE, C_BTN, () =>
                 {
-                    CompetitiveUI.OpenConfirm($"Unblock {r.name} from buying your items?", () =>
-                        ApiClient.ArtistBlock(MatchTracker.LocalSteamId, r.steamId, false,
-                            (ok, resp) => ShowArtistResult(ok, ok ? $"{r.name} unblocked." : resp)));
+                    string rSid = r.steamId, rName = r.name;   // SETTINGS-R6 G19 F1
+                    CompetitiveUI.OpenConfirm($"Unblock {rName} from buying your items?", () =>
+                        ApiClient.ArtistBlock(MatchTracker.LocalSteamId, rSid, false,
+                            TicketedArtist(I18n.Tr("Unblock"), (ok, resp) => ok ? $"{rName} unblocked." : resp)));
                 }, sizeDelta: new Vector2(70, 22));
                 artistBlockRows.Add(row);
             }
             return artistBlockRows[idx];
         }
 
-        private static void RefreshData(){string id=MatchTracker.LocalSteamId;if(!string.IsNullOrEmpty(id)&&id!="unknown"){ApiClient.FetchPlayerStats(id);ApiClient.FetchMatchHistory(id);ApiClient.FetchAchievements(id);ApiClient.FetchTeamStats(id);}if(currentTab==1){ApiClient.FetchLeaderboard();ApiClient.FetchRecentSeries();ApiClient.FetchRecentMultimodeSeries();}if(currentTab==8){ApiClient.FetchTeamLeaderboard(200,ApiClient.CachedTeamLeaderboardSort??"rating");/* 342 review M2 + r5 L1: manual refresh on the 2v2 board (tab 8) */}if(currentTab==2){ApiClient.FetchCardStats(200,MatchTracker.LocalSteamId);LoadCardTiersForCurrentFilter();}}
-        private static void RefreshCurrentTab(){RefreshQueueUI();RefreshVersionStatus();if(SettingsWitnessRows)SettingsWitnessShowRows();else{RefreshServerBanner();RefreshAlertBanner();RefreshTournamentGameIndicator();}RefreshTopLeftName();/* Aug 31 r1 find 6: every tab keeps the header name current (change-guarded). *//* Admin/Artist button visibility - the async checks can flip on late. */UpdateTabBarVisual();switch(currentTab){case 0:RefreshMyStats();break;case 1:RefreshLeaderboard();RefreshRecentSeries();RefreshLiveSeries();break;case 2:RefreshCardStats();break;case 3:RefreshAchievements();break;case 4:RefreshShop();break;case 5:RefreshSettings();break;case 6:RefreshAdmin();break;case 7:RefreshTournaments();break;case 8:RefreshTeamTab();break;case 9:RefreshCompare();break;case 10:RefreshArtistTab();break;case 11:RefreshOneVTwoTab();break;case 12:RefreshFfaTab();break;case 13:RefreshHomeTab();break;case 14:RefreshBannedTab();break;case TAB_COLLECTION:PlayerCardsUI.Refresh();break;}if(utilKind!=UtilKind.None)RefreshUtilityPopup();/* Sept 7 item 1: a dirty repaint reaches the open popup, not only the tab beneath */}
+        private static void RefreshData(bool press=false){string id=MatchTracker.LocalSteamId;if(!string.IsNullOrEmpty(id)&&id!="unknown"){ApiClient.FetchPlayerStats(id);ApiClient.FetchMatchHistory(id);ApiClient.FetchAchievements(id);ApiClient.FetchTeamStats(id);}if(currentTab==1){ApiClient.FetchLeaderboard();ApiClient.FetchRecentSeries();ApiClient.FetchRecentMultimodeSeries();}if(currentTab==8){ApiClient.FetchTeamLeaderboard(200,ApiClient.CachedTeamLeaderboardSort??"rating");/* 342 review M2 + r5 L1: manual refresh on the 2v2 board (tab 8) */}if(currentTab==2){ApiClient.FetchCardStats(200,MatchTracker.LocalSteamId);LoadCardTiersForCurrentFilter();}if(currentTab==6)RefreshAdminData(press);/* ADMIN-UI-1: the open admin page alone */}
+
+        /// <summary>UI pass 1 (U6): the one Refresh button fetches what the OPEN tab
+        /// shows (RefreshData has the player's own and the boards of 1, 2, 3 and 8).
+        /// The admin tab is not here: RefreshData reads its open page alone
+        /// (RefreshAdminData, ADMIN-UI-1's pages), so nothing is read twice.</summary>
+        private static void RefreshOpenTabData()
+        {
+            string id=MatchTracker.LocalSteamId;
+            bool known=!string.IsNullOrEmpty(id)&&id!="unknown";
+            switch(currentTab)
+            {
+                case 1: ApiClient.FetchActiveSeries();ApiClient.FetchRankTiers();if(known)ApiClient.FetchMyBets(id);break;
+                case 4: if(known){ApiClient.FetchShopItems(id);ApiClient.FetchInventory(id);}else ApiClient.FetchShopItems();ApiClient.FetchNewestCosmetics();break;
+                case 7: ApiClient.FetchTournamentCurrent(id,force:true);ApiClient.FetchSiteTournamentHistory();ApiClient.FetchActiveSeries();if(known){ApiClient.FetchPlayerTournaments(id);ApiClient.FetchMyBets(id);}break;
+                case 8: if(known)ApiClient.FetchTeamMatchHistory(id);break;
+                case 9: ApiClient.FetchLeaderboard();break;
+                case 10: if(known&&ApiClient.IsArtist){ApiClient.FetchArtistItems(id);ApiClient.FetchMySubmissions(id);ApiClient.FetchArtistSales(id);}break;
+                case 11: ApiClient.FetchOvtLeaderboard();ApiClient.FetchOvtLeaderboard(200,"solo");ApiClient.FetchOvtLeaderboard(200,"duo");ApiClient.FetchOvtRecent(ovtRecentPageReq);break;
+                case 12: ApiClient.FetchFfaLeaderboard(200,ffaLbSortReq);ApiClient.FetchFfaRecent(ffaRecentPageReq,5);ApiClient.FetchFfaRecent(ffaRecentCasPageReq,5,false);ApiClient.FetchFfaBettable(id);ApiClient.UpdateFfaQueueList(force:true);break;
+                case TAB_HOME: ApiClient.FetchOnlinePlayers();ApiClient.FetchNewestCosmetics();ApiClient.FetchReleaseNotes();break;
+                case TAB_COLLECTION: if(known){ApiClient.FetchPcMe(id,true);ApiClient.FetchPcCollection(id);}break;
+            }
+        }
+        private static void RefreshCurrentTab(){RefreshQueueUI();RefreshVersionStatus();if(SettingsWitnessRows)SettingsWitnessShowRows();else{RefreshServerBanner();RefreshAlertBanner();RefreshTournamentGameIndicator();}RefreshTopLeftName();/* Aug 31 r1 find 6: every tab keeps the header name current (change-guarded). *//* Admin/Artist button visibility - the async checks can flip on late. */UpdateTabBarVisual();switch(currentTab){case 0:RefreshMyStats();break;case 1:RefreshLeaderboard();RefreshRecentSeries();RefreshLiveSeries();break;case 2:RefreshCardStats();break;case 3:RefreshAchievements();break;case 4:RefreshShop();break;case 5:RefreshSettings();break;case 6:RefreshAdmin();break;case 7:RefreshTournaments();break;case 8:RefreshTeamTab();break;case 9:RefreshCompare();break;case 10:RefreshArtistTab();break;case 11:RefreshOneVTwoTab();break;case 12:RefreshFfaTab();break;case 13:RefreshHomeTab();break;case TAB_COLLECTION:PlayerCardsUI.Refresh();break;}if(utilKind!=UtilKind.None)RefreshUtilityPopup();/* Sept 7 item 1: a dirty repaint reaches the open popup, not only the tab beneath */}
 
         // Match IDs for which we've already auto-enabled ranked. Prevents the
         // every-refresh toggle from re-firing and re-posting /toggle-ranked
@@ -10063,6 +11457,13 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         private static void RefreshLiveSeries()
         {
             if (txtLiveSeries == null) return;
+            // SETTINGS-R3 M2 and R4 M1: the rebuild below destroys and recreates
+            // every pooled row's controls. A release in this frame is decided
+            // first (FlushRelease); a press still held, or released but not
+            // yet decided, defers the rebuild (the next dirty repaint after
+            // the release redraws).
+            ClickHandler.FlushRelease();
+            if (liveBetsContainer != null && ClickHandler.PressHeldUnder(liveBetsContainer.transform)) return;
             // Redraw the header each refresh with an alternating bright/dim dot color. The
             // filled/empty state is flipped in MaybeRefreshLiveSeries so it ticks exactly once
             // per real server poll. We alternate COLOR instead of glyph because the Gravity
@@ -10072,6 +11473,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             // consistent so the pulse is focal, not distracting.
             if (txtLiveHeader != null)
             {
+                // UI pass 1 (1B, the look's FAINT live dot): named as meant: #552233 is the pulse's dim beat, a mark and no word (the audit's MARK); the label stays #FF6688, 6.14 to 1
                 string dotColor = liveHeaderPulseFilled ? "#FF6688" : "#552233";
                 UIFactory.SetText(txtLiveHeader, I18n.TrF("<color={0}>*</color> <color=#FF6688>Live Ranked Games</color>", dotColor));
             }
@@ -10383,16 +11785,68 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                         ApiClient.SpectateReasonShort(g.disabled_reason), 11f, C_DIM,
                         UIFactory.AlignMidLeft, sizeDelta: new Vector2(190, 22));
                     UIFactory.SetWordWrap(off, false);
+                    // UI pass 1 (1B, the look's ROW WITH A BUTTON AT ITS END): the refusal that ends the row is as wide as its text, the names take the rest
+                    UIFactory.HoldWidth(off);
                 }
                 else
                 {
                     string gameId = g.game_id;   // #265: bind the ENTITY at fill time
-                    UIFactory.CreateButton("watch", row.transform, I18n.Tr("WATCH"), 12f, Color.white,
+                    var liveWatch = UIFactory.CreateButton("watch", row.transform, I18n.Tr("WATCH"), 12f, Color.white,
                         new Color(0.16f, 0.32f, 0.45f),
                         () => ApiClient.RequestSpectateGrant(gameId),
                         sizeDelta: new Vector2(64, 22));
+                    // UI pass 1 (1B, the look's CUT watch): the button holds its longest form (uk wanted 69.7 of 64 and wrapped).
+                    UIFactory.HoldLongest(liveWatch, UIFactory.GetButtonText(liveWatch), 8f, "WATCH");
                 }
             }
+            // UI pass 1 (1B, the look's ROW WITH A BUTTON AT ITS END): the names fit beside WATCH or the refusal, cut by measure at their end
+            FillBesideEnd(t, n => $"{tag} <color=#DDD>{FfaSafeRich(n[0])}</color>", g.names ?? "");
+        }
+
+        private static readonly Dictionary<int,float> besideEndWidth=new Dictionary<int,float>();
+        /// <summary>UI pass 1 (1B, the look's ROW WITH A BUTTON AT ITS END): a live 2v2 row lost its rating's end at
+        /// WATCH. The one rule of a row whose text leads it and a button or a refusal label ends it. The text cell
+        /// takes the row's width less what follows it (UIFactory.TakeRoomBesideEnd). Its line, made by
+        /// <paramref name="line"/> from <paramref name="names"/>, is written whole when it fits; else each name is cut
+        /// by measure in the line (TextFitRules.CutAtEnd) to its share of what the rest of the line leaves
+        /// (BoardTextRules.NameShares), so the ratings and the end of the line show whole, and the whole line shows on
+        /// hover (CutTip). <paramref name="names"/> are raw; the line escapes them. A row not laid out yet keeps the
+        /// text it was built with; a shown row is filled once more whenever its width differs from its last fill's.</summary>
+        private static void FillBesideEnd(object cell,Func<string[],string> line,params string[] names)
+        {
+            var go=(cell as Component)?.gameObject;
+            var rowRT=go!=null?go.transform.parent as RectTransform:null;
+            if(rowRT==null)return;
+            float room=UIFactory.TakeRoomBesideEnd(cell)-2f;
+            // A row filled before its first layout reads a width that is not its own (0, or a new RectTransform's 100).
+            float was;
+            int id=rowRT.GetInstanceID();
+            if(go.activeInHierarchy&&(!besideEndWidth.TryGetValue(id,out was)||Mathf.Abs(was-rowRT.rect.width)>0.5f)){besideEndWidth[id]=rowRT.rect.width;dirty=true;}
+            Func<string,float> width=s=>UIFactory.MeasureTextWidth(cell,s);
+            string whole=line(names);
+            float all=width(whole);
+            if(room<=0f||all<=0f)return;
+            string shown=whole;
+            if(all>room)
+            {
+                var none=new string[names.Length];
+                for(int i=0;i<none.Length;i++)none[i]="";
+                float rest=width(line(none));
+                var want=new float[names.Length];
+                var inLine=new Func<string,float>[names.Length];
+                for(int i=0;i<names.Length;i++)
+                {
+                    int at=i;
+                    inLine[i]=s=>{var one=(string[])none.Clone();one[at]=s;return width(line(one))-rest;};
+                    want[i]=inLine[i](names[i]);
+                }
+                var share=BoardTextRules.NameShares(want,room-rest);
+                var cut=new string[names.Length];
+                for(int i=0;i<names.Length;i++){bool c;cut[i]=TextFitRules.CutAtEnd(names[i],Mathf.Max(1f,share[i]),inLine[i],out c);}
+                shown=line(cut);
+            }
+            CutTip.Note(cell,shown,GameStateWatcher.StripRichText(whole),"");
+            UIFactory.SetTextRaw(cell,shown);
         }
 
         private static void ApplyHeaderRow(GameObject row, ApiClient.ActiveSeriesEntry s)
@@ -10419,15 +11873,17 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             {
                 tag = $"<color=#888><b>[{I18n.Tr("PRIVATE")}]</b></color>  ";
             }
-            string line = tag +
-                          $"<color=#AAF>{Nm(s.p1_name, 12)}</color> ({s.p1_rating})  " +
+            // UI pass 1 (1B, the look's ROW WITH A BUTTON AT ITS END): one line format, names raw into it (Nm in the line); built whole, then fitted beside the button by measure
+            Func<string[], string> line = n => tag +
+                          $"<color=#AAF>{Nm(n[0])}</color> ({s.p1_rating})  " +
                           $"<b>{s.p1_wins}-{s.p2_wins}</b>  " +
-                          $"<color=#FAA>{Nm(s.p2_name, 12)}</color> ({s.p2_rating})";
-            var t = UIFactory.CreateText("h", row.transform, line, 15f, C_WHITE,
+                          $"<color=#FAA>{Nm(n[1])}</color> ({s.p2_rating})";
+            var t = UIFactory.CreateText("h", row.transform, line(new[] { s.p1_name ?? "", s.p2_name ?? "" }), 15f, C_WHITE,
                 UIFactory.AlignMidLeft, sizeDelta: new Vector2(384, 24));
             UIFactory.SetBold(t, true);
             UIFactory.SetWordWrap(t, false);
             AddSpectateButton(row.transform, s.series_id, s.p1_steam_id, s.p2_steam_id);
+            FillBesideEnd(t, line, s.p1_name ?? "", s.p2_name ?? "");
         }
 
         /// <summary>Aug 7 item 13: the eligibility matcher, extracted from
@@ -10522,6 +11978,8 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                         ApiClient.SpectateReasonShort(match.disabled_reason), 11f, C_DIM,
                         UIFactory.AlignMidLeft, sizeDelta: new Vector2(190, 22));
                     UIFactory.SetWordWrap(lbl, false);
+                    // UI pass 1 (1B, the look's ROW WITH A BUTTON AT ITS END): the refusal that ends the row is as wide as its text, the line takes the rest
+                    UIFactory.HoldWidth(lbl);
                     return;
                 }
                 string gameId = match.game_id;   // capture the ENTITY, not the cache index
@@ -10529,6 +11987,8 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                     I18n.Tr("WATCH"), 12f, Color.white, new Color(0.16f, 0.32f, 0.45f),
                     () => ApiClient.RequestSpectateGrant(gameId),
                     sizeDelta: new Vector2(64, 22));
+                // UI pass 1 (1B, the look's CUT watch): the button holds its longest form, as the live row's does.
+                UIFactory.HoldLongest(btn, UIFactory.GetButtonText(btn), 8f, "WATCH");
             }
             catch { }
         }
@@ -10601,6 +12061,8 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             AddBetButton(row.transform, s.series_id, steamId, 500);
             AddBetButton(row.transform, s.series_id, steamId, 2000);
             AddCustomBetButton(row.transform, s.series_id, steamId, 0, false, Trunc(name, 14));
+            // UI pass 1 (1B, the look's ROW WITH A BUTTON AT ITS END): the label fits beside the bet buttons, the name cut by measure, the odds whole
+            FillBesideEnd(betLabel, n => $"Bet on <b>{Nm(n[0])}</b> @{odds:F1}x:", (betOnP1 ? s.p1_name : s.p2_name) ?? "");
         }
 
         // 2v2 live-series row builders (parallel to ApplyHeaderRow / ApplyBetRow).
@@ -10612,15 +12074,17 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             // frozen body-colour identity; unstamped rows keep the classic hues.
             string h1 = SafeStampTextHex(s.t1_color_hex) ?? "#AAF";
             string h2 = SafeStampTextHex(s.t2_color_hex) ?? "#FAA";
-            string line = $"<color=#FFB347>2v2</color>  " +
-                          $"<color={h1}>{Nm(s.t1a_name, 7)}({s.t1a_rating})+{Nm(s.t1b_name, 7)}({s.t1b_rating})</color>  " +
+            // UI pass 1 (1B, the look's ROW WITH A BUTTON AT ITS END): this row lost its rating's end at WATCH; one line format, its four names fitted by measure
+            Func<string[], string> line = n => $"<color=#FFB347>2v2</color>  " +
+                          $"<color={h1}>{Nm(n[0])}({s.t1a_rating})+{Nm(n[1])}({s.t1b_rating})</color>  " +
                           $"<b>{s.t1_wins}-{s.t2_wins}</b>  " +
-                          $"<color={h2}>{Nm(s.t2a_name, 7)}({s.t2a_rating})+{Nm(s.t2b_name, 7)}({s.t2b_rating})</color>";
-            var t = UIFactory.CreateText("hdr", row.transform, line,
+                          $"<color={h2}>{Nm(n[2])}({s.t2a_rating})+{Nm(n[3])}({s.t2b_rating})</color>";
+            var t = UIFactory.CreateText("hdr", row.transform, line(new[] { s.t1a_name ?? "", s.t1b_name ?? "", s.t2a_name ?? "", s.t2b_name ?? "" }),
                 14f, C_WHITE, UIFactory.AlignMidLeft, sizeDelta: new Vector2(560, 24));
             UIFactory.SetWordWrap(t, false);
             UIFactory.SetBold(t, true);
             AddSpectateButton(row.transform, s.series_id);
+            FillBesideEnd(t, line, s.t1a_name ?? "", s.t1b_name ?? "", s.t2a_name ?? "", s.t2b_name ?? "");
         }
 
         private static void ApplyTeamBetRow(GameObject row, ApiClient.ActiveTeamSeriesEntry s, int team)
@@ -10685,6 +12149,9 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             AddTeamBetButton(row.transform, s.series_id, team, 500);
             AddTeamBetButton(row.transform, s.series_id, team, 2000);
             AddCustomBetButton(row.transform, s.series_id, null, team, true, teamLabel);
+            // UI pass 1 (1B, the look's ROW WITH A BUTTON AT ITS END): the label fits beside the bet buttons, the names cut by measure, the odds whole
+            FillBesideEnd(betLabel, n => $"Bet on <b>{sideName} ({Nm(n[0])}+{Nm(n[1])})</b> @{odds:F1}x:",
+                (team == 1 ? s.t1a_name : s.t2a_name) ?? "", (team == 1 ? s.t1b_name : s.t2b_name) ?? "");
         }
 
         // ── Custom bet amount prompt (v1.29, F6) ─────────────────────────────
@@ -10992,6 +12459,17 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         /// <summary>The browser row's Bet/Cancel click. existingAmount &gt; 0
         /// means a bet is already down on this lobby, in which case the button
         /// withdraws it instead of opening a second one.</summary>
+        /// <summary>SETTINGS-R4 H1: a lobby's bet targets as a binding key
+        /// (each id and name, in order): a list's own reference or type name
+        /// would compare equal across different targets.</summary>
+        private static string LobbyTargetsKey(List<ApiClient.LobbyBetTarget> ts)
+        {
+            if (ts == null) return "-";
+            var sb = new System.Text.StringBuilder();
+            foreach (var x in ts) sb.Append(x != null ? x.id + "=" + x.name : "-").Append(';');
+            return sb.ToString();
+        }
+
         private static void ClickLobbyBet(string mode, string lobbyId,
             List<ApiClient.LobbyBetTarget> targets, int existingAmount)
         {
@@ -11041,8 +12519,8 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
 
         private static void AddBetButton(Transform parent, string seriesId, string betOnSteamId, int amount)
         {
-            // CreateButton already wraps onClick in ClickGuard.Claim() at both the Button.onClick
-            // listener AND the auxiliary ClickHandler. A second Claim() inside the body always
+            // CreateButton already wraps onClick in ClickGuard.Claim(go), the button's own key,
+            // for each activation. A second claim of that key inside the body always
             // returned false (the first Claim consumed the budget), so every bet click was
             // silently dropped - Sid clicked many times and only saw "[BET]" log lines never appear.
             var btn = UIFactory.CreateButton($"b{amount}", parent,
@@ -11068,7 +12546,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         // -- Shop Tab -------------------------------------------
         private static object txtShopBalance, txtShopStatus;
         private static GameObject shopRowsContainer, shopTitlesHeader, shopTrailsHeader, shopColorsHeader, shopNametagsHeader, shopPColorsHeader, shopDancesHeader;
-        private static GameObject shopCursorHeader, shopEffectsHeader, shopFacesHeader, shopOtherHeader, shopMusicHeader;
+        private static GameObject shopCursorHeader, shopEffectsHeader, shopFacesHeader, shopOtherHeader;
         // Bug batch item 9: artist filter for the CHARACTER COSMETICS section.
         // null = show all; otherwise the artist display name ("House" = unattributed).
         private static string shopArtistFilter = null;
@@ -11090,9 +12568,14 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         private static object[] shopTabTexts;
         private static object txtShopCategoryDesc;
         // Index order MUST match the filter switch in RefreshShop:
-        // 0 All, 1 Cosmetics, 2 Name Styles, 3 Maps, 4 Titles, 5 Trails, 6 Body Color, 7 Cursor, 8 Effects, 9 Other, 10 Dances, 11 Music.
+        // 0 All, 1 Cosmetics, 2 Name Styles, 3 Maps, 4 Titles, 5 Trails, 6 Body Color, 7 Cursor, 8 Effects, 9 Other, 10 Dances.
+        // The music albums were withdrawn after community feedback; every
+        // purchase refunded in full. Their category was the LAST index (11),
+        // so taking it out moved no other index.
         // i18n: property for the same access-time-translation reason as TAB_NAMES.
-        private static string[] SHOP_TAB_NAMES => new[] { I18n.Tr("All"), I18n.Tr("Cosmetics"), I18n.Tr("Name Styles"), I18n.Tr("Maps"), I18n.Tr("Titles"), I18n.Tr("Trails"), I18n.Tr("Body/Team Color"), I18n.Tr("Cursor"), I18n.Tr("Effects"), I18n.Tr("Other"), I18n.Tr("Dances"), I18n.Tr("Music") };
+        private static string[] SHOP_TAB_NAMES => new[] { I18n.Tr("All"), I18n.Tr("Cosmetics"), I18n.Tr("Name Styles"), I18n.Tr("Maps"), I18n.Tr("Titles"), I18n.Tr("Trails"), I18n.Tr("Body/Team Color"), I18n.Tr("Cursor"), I18n.Tr("Effects"), I18n.Tr("Other"), I18n.Tr("Dances") };
+        // UI pass 1 (1B, the look's CUT ShTabN): the English sources of SHOP_TAB_NAMES, in its order, for UIFactory.HoldLongest.
+        private static readonly string[] SHOP_TAB_EN = { "All", "Cosmetics", "Name Styles", "Maps", "Titles", "Trails", "Body/Team Color", "Cursor", "Effects", "Other", "Dances" };
         // i18n (impl-r2 I16 residual): raw English table — BOTH render sites pass
         // entries through I18n.Tr(variable), which call-site harvesting cannot see
         // (#295a), so tools/i18n_extract.py harvests this initializer directly
@@ -11110,7 +12593,6 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             "In-combat particle aura around your character. Only visible to modded players.",
             "Utility unlocks (e.g. hide your gold total on the leaderboard).",
             "Emote dances for the hold-{0} wheel. Your character busts the move for everyone running the mod - but your own controls lock until the dance ends, so dance wisely.",
-            "Full music albums that replace ROUNDS' combat soundtrack for you. Click an album row for 30-second track previews; after buying, pick tracks and control playback in the Music tab.",
         };
         private static List<GameObject> shopRowPool = new List<GameObject>();
         // Per-row glow-preview state. NametagGlowRenderer.ApplyGlowToLabel caches the unmodified
@@ -11133,14 +12615,15 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             public string sku;
             public string previewColor;
             public int previewPrice;
-            // M6: the price this row PAINTED, written in the same fill as the
-            // price cell for EVERY kind — the Buy click attests this exact
-            // value (music rows), never the live cache's, so a refresh that
-            // swaps the cache under a painted row can't change what the buyer
-            // is agreeing to. -1 = no fill has run yet.
-            public int purchasePrice = -1;
             public string kind;
             public string displayName;   // Aug 7 item 10: for the body-preview modal title
+            // SETTINGS-R5 H1: the Set Active button's whole operation as painted -
+            // the item's own name and preview colour (untranslated, as the stats
+            // carry them) and whether it was shown equipped (the button read
+            // Unequip / Remove / Show Gold). The click acts on these, never on
+            // the shop cache, and refuses when the stats have moved since.
+            public string itemName, itemColor;
+            public bool paintedActive;
             // Item 1 previews: cosmetic art thumbnail (faces), 3-color scheme
             // swatches (map skins), and the admin-only "assign artist" button.
             public GameObject artImgGO;
@@ -11150,21 +12633,6 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             public GameObject artistBtn;
         }
         private static List<ShopRow> shopRows = new List<ShopRow>();
-
-        // Music click-to-expand child rows (design §6). Pooled once per page;
-        // albumSku/trackIdx are the per-fill entity binding (#265) that the
-        // Preview callback reads — a refresh can reorder the cache under a
-        // painted row, the binding cannot drift from the visible text.
-        private class MusicShopTrackRow
-        {
-            public GameObject root;
-            public object txtTitle, txtLen;
-            public GameObject previewBtn; public object previewBtnTxt;
-            public string albumSku; public int trackIdx;
-        }
-        private static readonly List<MusicShopTrackRow> shopMusicTrackRows = new List<MusicShopTrackRow>();
-        private static GameObject shopMusicStash, shopMusicTracksPanel;
-        private static object shopMusicTracksHint;
 
         // Sept 10 (Player Cards): the Collection tab. NativeUI owns the panel
         // and the Shop-group sub-tab anchor; PlayerCardsUI builds the body.
@@ -11184,7 +12652,9 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         /// their tier popup report through the Shop's own status line, like
         /// every Shop row. `s` arrives translated (or as server text), so it
         /// is set raw.</summary>
-        internal static void SetShopStatus(string s) { UIFactory.SetTextRaw(txtShopStatus, s); }
+        // FIX 1B R4: the message's tags lifted against the page the status line stands on. FIX 1C C3: every write of
+        // the status line after its creation goes through here (the Shop's buy and equip answers too).
+        internal static void SetShopStatus(string s) { UIFactory.SetTextRaw(txtShopStatus, ReadableColorRules.Spans(s ?? "", ReadableColorRules.Background)); }
 
         private static GameObject BuildShopTab(Transform parent)
         {
@@ -11241,6 +12711,8 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 UIFactory.AddLE(tb, prefH: 26, minH: 26, flexW: 1, flexH: 0);
                 shopTabBtns[i] = tb;
                 shopTabTexts[i] = UIFactory.GetButtonText(tb);
+                // UI pass 1 (1B, the look's CUT ShTabN): each tab holds its longest name of the five languages (es was cut at 158.5); the bar keeps room.
+                UIFactory.HoldLongest(tb, shopTabTexts[i], 8f, SHOP_TAB_EN[i]);
             }
 
             // Description of the active tab - updated on each RefreshShop.
@@ -11259,8 +12731,6 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 "<color=#A0D4FF>=  TRAILS  =</color>");
             shopDancesHeader = CreateSectionHeader(shopRowsContainer.transform, "SHHDn",
                 "<color=#FFC8F0>=  DANCES  =</color>");
-            shopMusicHeader = CreateSectionHeader(shopRowsContainer.transform, "SHHMu",
-                "<color=#8FB8FF>=  MUSIC  =</color>");
             shopColorsHeader = CreateSectionHeader(shopRowsContainer.transform, "SHHC",
                 "<color=#B0FFB0>=  MAP COLORS  =</color>");
             shopNametagsHeader = CreateSectionHeader(shopRowsContainer.transform, "SHHN",
@@ -11303,76 +12773,6 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             // live in this container too; RefreshShop places them in the
             // Titles section.
             TitleLaddersUI.BuildShopEntries(shopRowsContainer.transform);
-
-            // ── Music click-to-expand track panel (design §6) ──────────────
-            // ONE shared panel parked in a stash OUTSIDE the scroll content;
-            // RefreshShopMusicExpansion re-parents it into shopRowsContainer
-            // directly below the selected music row (the achievements-earners
-            // pattern adapted to the flat row pool — see that method's note).
-            // Fixed prefH inside scroll content (#63), sized per fill.
-            shopMusicStash = new GameObject("SHMusStash");
-            shopMusicStash.transform.SetParent(panel.transform, false);
-            shopMusicStash.AddComponent<RectTransform>();
-            UIFactory.AddLE(shopMusicStash, prefH: 0, minH: 0, flexH: 0);
-            shopMusicTracksPanel = UIFactory.CreatePanel("SHMusT", shopMusicStash.transform, new Color(0.10f, 0.12f, 0.17f, 0.95f));
-            UIFactory.AddVLG(shopMusicTracksPanel, spacing: 2, padL: 14, padR: 10, padT: 5, padB: 5);
-            UIFactory.AddLE(shopMusicTracksPanel, prefH: 96, minH: 34, flexH: 0);
-            shopMusicTracksHint = UIFactory.CreateText("SHMusTH", shopMusicTracksPanel.transform,
-                "", 13f, C_DIM, UIFactory.AlignMidLeft, sizeDelta: new Vector2(700, 20));
-            // r11 finding 6: the pool is sized from the CATALOG (the longest album),
-            // never a literal — 12 rows hid Clavar la Bala's tracks 13/14.
-            int shopTrackRows = 12;
-            try
-            {
-                var albums = MusicCatalog.Albums;
-                if (albums != null)
-                    foreach (var alb in albums)
-                        if (alb != null && alb.Tracks != null && alb.Tracks.Length > shopTrackRows) shopTrackRows = alb.Tracks.Length;
-            }
-            catch { }
-            for (int i = 0; i < shopTrackRows; i++)
-            {
-                var tr = new MusicShopTrackRow();
-                tr.root = new GameObject($"shMusTr{i}");
-                tr.root.transform.SetParent(shopMusicTracksPanel.transform, false);
-                tr.root.AddComponent<RectTransform>();
-                UIFactory.AddHLG(tr.root, spacing: 8, forceExpandH: true);
-                UIFactory.AddLE(tr.root, prefH: 26, minH: 26, flexH: 0);
-                tr.txtTitle = UIFactory.CreateText($"shMusTrT{i}", tr.root.transform, "", 14f, C_WHITE,
-                    UIFactory.AlignMidLeft, sizeDelta: new Vector2(480, 20));
-                UIFactory.FitOneLine(tr.txtTitle);
-                tr.txtLen = UIFactory.CreateText($"shMusTrL{i}", tr.root.transform, "", 13f, C_DIM,
-                    UIFactory.AlignMidRight, sizeDelta: new Vector2(56, 20));
-                var trCap = tr;   // #265: callback reads the row's CURRENT binding, never a cache index
-                tr.previewBtn = UIFactory.CreateButton($"shMusTrP{i}", tr.root.transform,
-                    "Preview", 13f, C_WHITE, new Color(0.25f, 0.4f, 0.55f, 0.9f),
-                    () =>
-                    {
-                        // ClickGuard already claimed by CreateButton (#158) — never re-claim here.
-                        try
-                        {
-                            if (string.IsNullOrEmpty(trCap.albumSku)) return;
-                            if (!MusicAssets.TierReady(MusicTier.Previews))
-                            {
-                                // Not downloaded yet: the click IS the trigger (design §3).
-                                MusicAssets.EnsureTier(MusicTier.Previews, "shop-preview");
-                                dirty = true;
-                                return;
-                            }
-                            // Streamed music (Sept 7 design v2 §2.3): the click queues the
-                            // request; the engine's tick opens the file. Nothing decodes here.
-                            MusicEngine.TogglePreview(trCap.albumSku, trCap.trackIdx);
-                            dirty = true;   // repaint Preview <-> Stop
-                        }
-                        catch (Exception ex) { Plugin.Log.LogWarning($"[SHOP-MUSIC] preview: {ex.Message}"); }
-                    },
-                    sizeDelta: new Vector2(90, 24));
-                UIFactory.AddLE(tr.previewBtn, prefW: 90, prefH: 24, flexW: 0, flexH: 0);
-                tr.previewBtnTxt = UIFactory.GetButtonText(tr.previewBtn);
-                tr.root.SetActive(false);
-                shopMusicTrackRows.Add(tr);
-            }
-            shopMusicTracksPanel.SetActive(false);
 
             return panel;
         }
@@ -11511,7 +12911,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                         Plugin.Log.LogInfo($"[SHOP] steam id={id}");
                         if (string.IsNullOrEmpty(id) || id == "unknown") { Plugin.Log.LogWarning("[SHOP] no steam id yet - abort"); return; }
                         Plugin.Log.LogInfo("[SHOP] setting status");
-                        UIFactory.SetTextRaw(txtShopStatus, I18n.TrF("Buying {0}...", r.sku));
+                        SetShopStatus(I18n.TrF("Buying {0}...", r.sku));
                         Plugin.Log.LogInfo("[SHOP] calling PurchaseItem");
                         Action<bool, string> pcb = (ok, resp) =>
                         {
@@ -11522,20 +12922,15 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                             // NEW click at the repainted price is required;
                             // never auto-retry at the new price.
                             if (!ok && resp == ApiClient.PriceChangedSentinel)
-                                UIFactory.SetTextRaw(txtShopStatus,
+                                SetShopStatus(
                                     I18n.Tr("<color=#FF8888>The price changed - check the new price and buy again.</color>"));
                             else
-                                UIFactory.SetTextRaw(txtShopStatus, ok
+                                SetShopStatus(ok
                                     ? I18n.Tr("<color=#88FF88>Purchased!</color>")
                                     : I18n.TrF("<color=#FF8888>Purchase failed: {0}</color>", TrShopRefusal(resp) ?? resp));
                             dirty = true;
                         };
-                        if (r.kind == "music_album")
-                            // M6: attest the PAINTED row's price (purchasePrice is
-                            // written in the same fill that paints the price cell).
-                            ApiClient.PurchaseItem(id, r.sku, pcb, expectedPrice: r.purchasePrice);
-                        else
-                            ApiClient.PurchaseItem(id, r.sku, pcb);   // non-music: no attestation (old contract)
+                        ApiClient.PurchaseItem(id, r.sku, pcb);
                         Plugin.Log.LogInfo("[SHOP] onClick EXIT normally");
                     }
                     catch (Exception ex)
@@ -11576,6 +12971,8 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 sizeDelta: new Vector2(80, 28));
             UIFactory.AddLE(row.previewBtn, prefW: 80, prefH: 28, flexW: 0, flexH: 0);
             row.previewBtnTxt = UIFactory.GetButtonText(row.previewBtn);
+            // UI pass 1 (1B, the look's CUT spvN): the button holds the longer of its two labels in every language (sv wanted 86.4 of 80); the row's info column gives the room.
+            UIFactory.HoldLongest(row.previewBtn, row.previewBtnTxt, 8f, "Preview", "Stop");
 
             // Item 1 (admin-only): assign this cosmetic to an artist — a PICKER over
             // the defined artist roster, no steam-id typing (July 12 item 3).
@@ -11588,8 +12985,10 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                         var rr = shopRows[captured];
                         if (rr == null || string.IsNullOrEmpty(rr.sku)) return;
                         string skuForPick = rr.sku;
+                        int surfaceAt = SurfaceTicket();   // M4 (FIX2): the page and request this completion may open over
                         ApiClient.FetchArtistsList(ok =>
                         {
+                            if (!SurfaceDue(surfaceAt)) return;   // M4: the page was left or a newer request was sent
                             var roster = ApiClient.CachedAllArtists;
                             if (roster == null || roster.Count == 0)
                             {
@@ -11602,7 +13001,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                             { names[ai] = roster[ai].display_name; ids[ai] = roster[ai].steam_id; }
                             CompetitiveUI.OpenArtistPicker($"Assign artist - {skuForPick}", names, ids,
                                 picked => ApiClient.AdminSetItemArtist(MatchTracker.LocalSteamId, skuForPick, picked,
-                                    (ok2, resp) => ShowArtistResult(ok2, ok2 ? $"{skuForPick} assigned." : resp)));
+                                    TicketedArtist(I18n.Tr("Artist"), (ok2, resp) => ok2 ? $"{skuForPick} assigned." : resp)));
                         });
                     }
                     catch (Exception ex) { Plugin.Log.LogWarning($"[SHOP-ARTIST] {ex.Message}"); }
@@ -11620,130 +13019,29 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                         var r = shopRows[captured];
                         string id = MatchTracker.LocalSteamId;
                         if (string.IsNullOrEmpty(id) || id == "unknown") return;
-                        // Resolve kind before logging so the message actually reflects reality.
-                        var cachedItems = ApiClient.CachedShopItems;
-                        string kind = "";
-                        string itemName = "";
+                        // SETTINGS-R5 H1: the operation is the row's bound snapshot - its
+                        // kind, SKU, item id, name and colour, and the equipped state it
+                        // was painted with. A release after the stats moved (an equip
+                        // from elsewhere, a refetch) refuses and repaints instead of
+                        // turning Set Active into Unequip, or the reverse.
+                        string kind = r.kind ?? "";
+                        string itemName = r.itemName ?? "";
                         string itemSku = r.sku;
-                        string itemColor = "";
-                        if (cachedItems != null)
-                            foreach (var it in cachedItems)
-                                if (it.id == r.itemId) { kind = it.kind; itemName = it.name; itemColor = it.preview_color; break; }
+                        string itemColor = r.itemColor ?? "";
+                        bool painted = r.paintedActive;
                         Plugin.Log.LogInfo($"[SHOP] Set Active clicked sku={r.sku} kind={kind}");
-
-                        // Detect re-click of an already-equipped single-active item
-                        // → unequip path. Backend's _set_active_cosmetic clears
-                        // the active_*_id when item_id is None, so we send 0
-                        // (translated to omitted query param in ApiClient).
-                        var cached = ApiClient.CachedPlayerStats;
-                        // Compare titles by SKU (active_title holds the DISPLAY name, which
-                        // the dynamic Current Rank title rewrites to e.g. "Master" — name
-                        // equality made an equipped rank title look unequipped, #48).
-                        // Name fallback covers stats cached by a pre-1.29.1 server.
-                        bool clickedActiveTitle = kind == "title" && cached != null
-                            && (!string.IsNullOrEmpty(cached.active_title_sku)
-                                ? cached.active_title_sku == itemSku
-                                : cached.active_title == itemName);
-                        bool clickedActiveTrail = kind == "trail" && cached != null && cached.active_trail_sku == itemSku;
-                        bool unequipping = clickedActiveTitle || clickedActiveTrail;
-                        long apiItemId = unequipping ? 0L : r.itemId;
-
-                        // Optimistic UI update - flip the cached stats IMMEDIATELY so Refresh
-                        // reflects the equip without waiting for the server round-trip + FetchPlayerStats.
-                        if (cached != null)
+                        if (ShopItemActive(ApiClient.CachedPlayerStats, r.kind, r.sku, r.itemName) != painted)
                         {
-                            if (kind == "title")
-                            {
-                                if (clickedActiveTitle)
-                                {
-                                    cached.active_title = null;
-                                    cached.active_title_color = null;
-                                    cached.active_title_sku = null;
-                                }
-                                else
-                                {
-                                    cached.active_title = itemName;
-                                    cached.active_title_color = itemColor;
-                                    cached.active_title_sku = itemSku;
-                                }
-                            }
-                            else if (kind == "trail")
-                            {
-                                if (clickedActiveTrail)
-                                {
-                                    cached.active_trail_sku = null;
-                                    cached.active_trail_color = null;
-                                }
-                                else
-                                {
-                                    cached.active_trail_sku = itemSku;
-                                    cached.active_trail_color = itemColor;
-                                }
-                            }
-                            else if (kind == "color")
-                            {
-                                // Multi-equip colors: toggle in/out of the active list.
-                                if (cached.active_color_skus == null)
-                                    cached.active_color_skus = new List<string>();
-                                if (cached.active_color_skus.Contains(itemSku))
-                                    cached.active_color_skus.Remove(itemSku);
-                                else
-                                    cached.active_color_skus.Add(itemSku);
-                                // Keep the legacy single-field in sync with the first entry
-                                // so callers reading active_color_sku see something sensible.
-                                cached.active_color_sku = cached.active_color_skus.Count > 0
-                                    ? cached.active_color_skus[0] : null;
-                            }
-                            else if (kind == "nametag")
-                            {
-                                if (cached.active_nametag_skus == null)
-                                    cached.active_nametag_skus = new List<string>();
-                                if (cached.active_nametag_skus.Contains(itemSku))
-                                {
-                                    cached.active_nametag_skus.Remove(itemSku);
-                                }
-                                else
-                                {
-                                    // Single-active subgroups: remove any existing same-subgroup
-                                    // sku before adding ours. Mirrors server enforcement so the
-                                    // optimistic preview lines up with what the server will do.
-                                    string sub = NametagStyler.GetSubgroup(itemSku);
-                                    if (sub != null)
-                                        cached.active_nametag_skus.RemoveAll(
-                                            s => NametagStyler.GetSubgroup(s) == sub);
-                                    cached.active_nametag_skus.Add(itemSku);
-                                }
-                            }
-                            else if (kind == "player_color")
-                            {
-                                // Single-equip; toggling re-equips the same SKU (clears via re-click).
-                                bool same = cached.active_player_color_sku == itemSku;
-                                cached.active_player_color_sku = same ? null : itemSku;
-                                cached.active_player_color_hex = same ? null : itemColor;
-                                cached.active_player_color_name = same ? null : itemName;
-                            }
-                            else if (kind == "cursor_color")
-                            {
-                                bool same = cached.active_cursor_color_sku == itemSku;
-                                cached.active_cursor_color_sku = same ? null : itemSku;
-                                cached.active_cursor_color_hex = same ? null : itemColor;
-                            }
-                            else if (kind == "player_effect")
-                            {
-                                bool same = cached.active_player_effect_sku == itemSku;
-                                cached.active_player_effect_sku = same ? null : itemSku;
-                            }
-                            else if (kind == "utility")
-                            {
-                                // Hide Gold toggle — flip the cached flag for instant UI feedback.
-                                cached.hide_gold = !cached.hide_gold;
-                            }
+                            Plugin.Log.LogInfo($"[SHOP] Set Active on {r.sku}: the equipped state moved since the paint; refused");
                             dirty = true;
+                            return;
                         }
+                        long apiItemId = painted ? 0L : r.itemId;
+                        ShopApplyOptimisticEquip(kind, itemSku, itemName, itemColor, painted);
 
                         Action<bool, string> cb = (ok, resp) =>
                         {
-                            UIFactory.SetTextRaw(txtShopStatus, ok
+                            SetShopStatus(ok
                                 ? I18n.Tr("<color=#88FF88>Equipped.</color>")
                                 : $"<color=#FF8888>{I18n.TrF("Failed: {0}", resp)}</color>");
                             dirty = true;
@@ -11779,20 +13077,11 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                         if (kind == "trail") ApiClient.SetActiveTrail(id, apiItemId, cb);
                         else if (kind == "color") ApiClient.ToggleMapColor(id, r.itemId, cb);
                         else if (kind == "nametag") ApiClient.ToggleNametagStyle(id, r.itemId, cb);
-                        else if (kind == "player_color")
-                            // After the optimistic toggle, cached holds post-click state: sku still
-                            // set → equipped (send itemId); cleared → unequipped (send 0). Without
-                            // this check unequip sent the item_id back and the server re-equipped it,
-                            // so the body color reverted after a second / on refresh (a tester's report).
-                            ApiClient.SetActivePlayerColor(id, (cached != null && cached.active_player_color_sku == itemSku) ? r.itemId : 0L, cb);
-                        else if (kind == "cursor_color")
-                            // After the optimistic toggle, cached holds post-click state: sku still
-                            // set → equipped (send itemId); cleared → unequipped (send 0).
-                            ApiClient.SetActiveCursorColor(id, (cached != null && cached.active_cursor_color_sku == itemSku) ? r.itemId : 0L, cb);
-                        else if (kind == "player_effect")
-                            ApiClient.SetActivePlayerEffect(id, (cached != null && cached.active_player_effect_sku == itemSku) ? r.itemId : 0L, cb);
-                        else if (kind == "utility")
-                            ApiClient.SetHideGold(id, cached != null && cached.hide_gold, cb);
+                        // single-active kinds: shown equipped = unequip (0), else equip this item
+                        else if (kind == "player_color") ApiClient.SetActivePlayerColor(id, apiItemId, cb);
+                        else if (kind == "cursor_color") ApiClient.SetActiveCursorColor(id, apiItemId, cb);
+                        else if (kind == "player_effect") ApiClient.SetActivePlayerEffect(id, apiItemId, cb);
+                        else if (kind == "utility") ApiClient.SetHideGold(id, !painted, cb);
                         else ApiClient.SetActiveTitle(id, apiItemId, cb);
                     }
                     catch (Exception ex) { Plugin.Log.LogError($"[SHOP] setActive threw: {ex}"); }
@@ -11843,7 +13132,6 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             var effects = new List<ApiClient.ShopItemData>();
             var faces = new List<ApiClient.ShopItemData>();
             var dances = new List<ApiClient.ShopItemData>();
-            var musicAlbums = new List<ApiClient.ShopItemData>();
             var others = new List<ApiClient.ShopItemData>();
             if (rawItems != null)
             {
@@ -11861,26 +13149,17 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                     // game's own character editor, so no Set Active button.
                     else if (it.kind == "face") faces.Add(it);
                     else if (it.kind == "dance") dances.Add(it);   // Aug 31: emote dances (server version-gates the rows to capable clients)
-                    // Music albums (Sept 2): render ONLY skus this build's compiled
-                    // MusicCatalog knows — an unknown music sku is dropped at
-                    // partition, never bucketed (design [F3]; the catch-all below
-                    // is bug #55's exact trap).
-                    else if (it.kind == "music_album") { if (MusicCatalog.Get(it.sku) != null) musicAlbums.Add(it); }
+                    // Music albums were withdrawn after community feedback; every
+                    // purchase refunded in full. A music row is DROPPED here, never
+                    // bucketed: the catch-all below is bug #55's exact trap, and
+                    // a server that still lists one must not put it under Titles.
+                    else if (it.kind == "music_album") { }
                     else if (it.kind == "utility") others.Add(it);
                     else titles.Add(it);
                 }
                 titles.Sort((a, b) => a.price.CompareTo(b.price));
                 trails.Sort((a, b) => a.price.CompareTo(b.price));
                 dances.Sort((a, b) => a.price.CompareTo(b.price));
-                // Music: newest release first. released_iso is yyyy-mm-dd, so
-                // ordinal string compare IS date order; undated rows sort last.
-                musicAlbums.Sort((a, b) =>
-                {
-                    bool na = string.IsNullOrEmpty(a.released_iso), nb = string.IsNullOrEmpty(b.released_iso);
-                    if (na != nb) return na ? 1 : -1;
-                    if (!na) { int c = string.CompareOrdinal(b.released_iso, a.released_iso); if (c != 0) return c; }
-                    return string.Compare(a.name, b.name, StringComparison.OrdinalIgnoreCase);
-                });
                 // Colors sort (July 12 item 3): the VANILLA skins (Sky, Poison,
                 // Gold, ... — presets that just reproduce a vanilla art) group
                 // together at the top, custom-designed palettes after. Price then
@@ -11941,7 +13220,6 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 if (shopCategoryFilter != 8) effects.Clear();
                 if (shopCategoryFilter != 9) others.Clear();
                 if (shopCategoryFilter != 10) dances.Clear();   // Sept 1: Dances got a real tab
-                if (shopCategoryFilter != 11) musicAlbums.Clear();
             }
 
             sorted.AddRange(faces);
@@ -12106,18 +13384,6 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 shopRows[rowIdx].root.transform.SetSiblingIndex(sibling++);
             }
 
-            if (musicAlbums.Count > 0 && shopMusicHeader != null)
-            {
-                shopMusicHeader.SetActive(true);
-                shopMusicHeader.transform.SetSiblingIndex(sibling++);
-            }
-            else if (shopMusicHeader != null) shopMusicHeader.SetActive(false);
-            for (int i = 0; i < musicAlbums.Count && rowIdx < shopRows.Count; i++, rowIdx++)
-            {
-                ApplyShopRow(shopRows[rowIdx], musicAlbums[i], balance, s);
-                shopRows[rowIdx].root.transform.SetSiblingIndex(sibling++);
-            }
-
             if (pcolors.Count > 0 && shopPColorsHeader != null)
             {
                 shopPColorsHeader.SetActive(true);
@@ -12170,15 +13436,11 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             // not sorted.Count — the artist filter can shrink the face section,
             // and stale rows between the two counts would keep old content.
             int totalWanted = facesShown.Count + nametags.Count + colors.Count + titles.Count
-                + trails.Count + dances.Count + musicAlbums.Count + pcolors.Count + cursors.Count + effects.Count + others.Count;
+                + trails.Count + dances.Count + pcolors.Count + cursors.Count + effects.Count + others.Count;
             if (totalWanted > shopRows.Count)
                 Plugin.Log.LogWarning($"[SHOP] row pool exhausted: {totalWanted} items for {shopRows.Count} rows - trailing categories truncated (raise the pool)");
             for (int i = rowIdx; i < shopRows.Count; i++)
                 shopRows[i].root.SetActive(false);
-            // LAST, deliberately: the loops above assign sibling indices while
-            // the shared track panel may still sit inside the container, so it
-            // can only be positioned after every row holds its final index.
-            RefreshShopMusicExpansion();
         }
 
         // Bug batch item 9: pooled filter buttons. names[0] is "" (All); the rest
@@ -12209,6 +13471,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 shopArtistBtns[i].SetActive(used);
                 if (!used) continue;
                 shopArtistBtnNames[i] = names[i];
+                PoolBinding.Bind(shopArtistBtns[i], "f:" + names[i]);   // SETTINGS-R3 H2: the filter this button applies
                 bool active = string.IsNullOrEmpty(names[i]) ? shopArtistFilter == null : shopArtistFilter == names[i];
                 // Sentinel chips render translated labels; real artist names
                 // stay SetTextRaw (user-authored).
@@ -12231,16 +13494,17 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             return s == null ? null : ReadableNameColor(s);
         }
 
-        // Bug #63: shop-item NAME colors get a lightness floor so dark preview
-        // colors (deep map-skin hues) stay readable on the dark panel.
+        // Bug #63: shop-item NAME colors stay readable on the dark panel; the one
+        // rule for every colour the server sends (UI pass 1, U3).
         internal static string ReadableNameColor(string hex)
         {
-            if (string.IsNullOrEmpty(hex)) return "#FFFFFF";
-            Color c;
-            if (!ColorUtility.TryParseHtmlString(hex.StartsWith("#") ? hex : "#" + hex, out c)) return "#FFFFFF";
-            float lum = 0.299f * c.r + 0.587f * c.g + 0.114f * c.b;
-            if (lum < 0.45f) c = Color.Lerp(c, Color.white, (0.45f - lum) / 0.45f * 0.8f);
-            return "#" + ColorUtility.ToHtmlStringRGB(c);
+            return ReadableColorRules.Hex(hex, "#FFFFFF");
+        }
+        /// <summary>Bug report 470: ReadableNameColor against the surface the name stands on (a name of
+        /// ReadableSurfaces' table), where that is lighter than the page.</summary>
+        internal static string ReadableNameColor(string hex, string surface)
+        {
+            return ReadableColorRules.Hex(hex, "#FFFFFF", ReadableSurfaces.Model(surface));
         }
 
         // Visible-character budget for a shop row's name cell — see the note at
@@ -12282,25 +13546,150 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 case "player_color":  return I18n.Tr("player color");
                 case "cursor_color":  return I18n.Tr("cursor color");
                 case "player_effect": return I18n.Tr("player effect");
-                case "music_album":   return I18n.Tr("music album");
                 case "utility":       return I18n.Tr("utility");
                 default:              return I18n.Tr((kind ?? "").Replace('_', ' '));
+            }
+        }
+
+        /// <summary>SETTINGS-R5 H1: whether the stats show this shop item
+        /// equipped - the one rule the row paints (ApplyShopRow) and the Set
+        /// Active click re-checks against the painted state.</summary>
+        private static bool ShopItemActive(ApiClient.PlayerStatsData s, string kind, string sku, string name)
+        {
+            if (s == null) return false;
+            // Sku compare, name fallback for pre-1.29.1 server payloads: the dynamic
+            // Current Rank title's DISPLAY name is rewritten to the live rank (#48).
+            if (kind == "title") return !string.IsNullOrEmpty(s.active_title_sku) ? s.active_title_sku == sku : s.active_title == name;
+            if (kind == "trail") return s.active_trail_sku == sku;
+            if (kind == "color") return s.active_color_skus != null && s.active_color_skus.Contains(sku);
+            if (kind == "nametag") return s.active_nametag_skus != null && s.active_nametag_skus.Contains(sku);
+            if (kind == "player_color") return s.active_player_color_sku == sku;
+            if (kind == "cursor_color") return s.active_cursor_color_sku == sku;
+            if (kind == "player_effect") return s.active_player_effect_sku == sku;
+            // Utility (hide-gold) is a stateful toggle, not an equip - "active" means the mask is ON.
+            if (kind == "utility") return sku == "util_hide_gold" && s.hide_gold;
+            return false;
+        }
+
+        /// <summary>The Set Active click's optimistic update: flip the cached
+        /// stats IMMEDIATELY so Refresh reflects the equip without waiting for
+        /// the server round-trip + FetchPlayerStats. Display state only; what
+        /// the click sends is decided from the row's bound snapshot.</summary>
+        private static void ShopApplyOptimisticEquip(string kind, string itemSku, string itemName, string itemColor, bool painted)
+        {
+            var cached = ApiClient.CachedPlayerStats;
+            bool clickedActiveTitle = kind == "title" && painted, clickedActiveTrail = kind == "trail" && painted;
+            if (cached != null)
+            {
+                if (kind == "title")
+                {
+                    if (clickedActiveTitle)
+                    {
+                        cached.active_title = null;
+                        cached.active_title_color = null;
+                        cached.active_title_sku = null;
+                    }
+                    else
+                    {
+                        cached.active_title = itemName;
+                        cached.active_title_color = itemColor;
+                        cached.active_title_sku = itemSku;
+                    }
+                }
+                else if (kind == "trail")
+                {
+                    if (clickedActiveTrail)
+                    {
+                        cached.active_trail_sku = null;
+                        cached.active_trail_color = null;
+                    }
+                    else
+                    {
+                        cached.active_trail_sku = itemSku;
+                        cached.active_trail_color = itemColor;
+                    }
+                }
+                else if (kind == "color")
+                {
+                    // Multi-equip colors: toggle in/out of the active list.
+                    if (cached.active_color_skus == null)
+                        cached.active_color_skus = new List<string>();
+                    if (cached.active_color_skus.Contains(itemSku))
+                        cached.active_color_skus.Remove(itemSku);
+                    else
+                        cached.active_color_skus.Add(itemSku);
+                    // Keep the legacy single-field in sync with the first entry
+                    // so callers reading active_color_sku see something sensible.
+                    cached.active_color_sku = cached.active_color_skus.Count > 0
+                        ? cached.active_color_skus[0] : null;
+                }
+                else if (kind == "nametag")
+                {
+                    if (cached.active_nametag_skus == null)
+                        cached.active_nametag_skus = new List<string>();
+                    if (cached.active_nametag_skus.Contains(itemSku))
+                    {
+                        cached.active_nametag_skus.Remove(itemSku);
+                    }
+                    else
+                    {
+                        // Single-active subgroups: remove any existing same-subgroup
+                        // sku before adding ours. Mirrors server enforcement so the
+                        // optimistic preview lines up with what the server will do.
+                        string sub = NametagStyler.GetSubgroup(itemSku);
+                        if (sub != null)
+                            cached.active_nametag_skus.RemoveAll(
+                                s => NametagStyler.GetSubgroup(s) == sub);
+                        cached.active_nametag_skus.Add(itemSku);
+                    }
+                }
+                else if (kind == "player_color")
+                {
+                    // Single-equip; toggling re-equips the same SKU (clears via re-click).
+                    bool same = cached.active_player_color_sku == itemSku;
+                    cached.active_player_color_sku = same ? null : itemSku;
+                    cached.active_player_color_hex = same ? null : itemColor;
+                    cached.active_player_color_name = same ? null : itemName;
+                }
+                else if (kind == "cursor_color")
+                {
+                    bool same = cached.active_cursor_color_sku == itemSku;
+                    cached.active_cursor_color_sku = same ? null : itemSku;
+                    cached.active_cursor_color_hex = same ? null : itemColor;
+                }
+                else if (kind == "player_effect")
+                {
+                    bool same = cached.active_player_effect_sku == itemSku;
+                    cached.active_player_effect_sku = same ? null : itemSku;
+                }
+                else if (kind == "utility")
+                {
+                    // Hide Gold toggle — flip the cached flag for instant UI feedback.
+                    cached.hide_gold = !cached.hide_gold;
+                }
+                dirty = true;
             }
         }
 
         private static void ApplyShopRow(ShopRow r, ApiClient.ShopItemData it, int balance, ApiClient.PlayerStatsData s)
         {
             r.itemId = it.id;
-            r.sku = it.sku;
+            r.sku = it.sku;   // the row is bound once, below, when its painted state is known
             r.kind = it.kind;
             r.displayName = I18n.Tr(it.name);   // Aug 7 item 10 (Tr'd Aug 15 item 1 — modal title)
+            r.itemName = it.name; r.itemColor = it.preview_color;   // SETTINGS-R5 H1: as the stats carry them
             // Click-to-highlight: tint the whole row while selected. Rows are
             // pooled, so both states must be asserted on every fill.
-            UIFactory.SetImageColor(r.root, (!string.IsNullOrEmpty(shopSelectedSku) && shopSelectedSku == it.sku) ? C_ROWSEL : C_PANEL);
+            bool rowSel = !string.IsNullOrEmpty(shopSelectedSku) && shopSelectedSku == it.sku;
+            UIFactory.SetImageColor(r.root, rowSel ? C_ROWSEL : C_PANEL);
+            // Bug report 470: every text of the row is judged against the surface it stands on, the row or the
+            // selected row (ReadableSurfaces' table), each pooled label again on every fill.
+            string rowSurface = rowSel ? ReadableSurfaces.ShopSelectedRow : ReadableSurfaces.ShopRow;
+            string rowModel = ReadableSurfaces.Model(rowSurface);
             // Bug #63: dark preview colors made some NAMES unreadable on
             // the dark panel — floor the name color's lightness (swatches/art
             // elsewhere keep the true color).
-            string col = ReadableNameColor(it.preview_color);
+            string col = ReadableNameColor(it.preview_color, rowSurface);
             // Item 9: artist credit inline — makes the by-artist grouping legible.
             // Aug 15 item 1 (Kyltist): names go through Tr for ALL items now —
             // the old "artist-authored stays raw" split (design Q4, reversed by
@@ -12309,12 +13698,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             // inviting the work). A catalogue miss falls back to the raw
             // English, so untranslated items render exactly as before. The
             // artist HANDLE stays raw — it is identity, not prose.
-            // Sept 2: music credit lives on the DESC line (mirroring the Music
-            // tab's meta line) — zeroing it here keeps the name-line byline
-            // from doubling it once the server attributes music rows (round 3
-            // item 1 precedent: twice per row was noise). Zeroed BEFORE
-            // FitTwoParts so the shared budget excludes it too.
-            string artistRaw = it.kind == "music_album" ? "" : (it.artist_name ?? "");
+            string artistRaw = it.artist_name ?? "";
             string nameRaw = I18n.Tr(it.name);
             string rarityDisp = TrRarity(it.rarity);
             /* Aug-3 review find F5 (audit of the FitOneLine sweep). r.txtName now
@@ -12335,7 +13719,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                         4 + rarityDisp.Length + (artistRaw.Length > 0 ? 5 : 0), 0,
                         out nameDisp, out artistDisp);
             string artistTag = artistDisp.Length > 0 ? "  " + I18n.TrF("<color=#7FE8C3>by {0}</color>", artistDisp) : "";
-            UIFactory.SetTextRaw(r.txtName, $"<color={col}>{nameDisp}</color>  <color=#888>({rarityDisp})</color>{artistTag}");
+            UIFactory.SetTextRaw(r.txtName, ReadableColorRules.Spans($"<color={col}>{nameDisp}</color>  <color=#888>({rarityDisp})</color>{artistTag}", rowModel));
 
             // Item 1 previews. Face items: the actual PNG art. Map skins: the
             // designed color scheme as primary/secondary/background swatches.
@@ -12378,32 +13762,6 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 }
                 TrackAnimatedThumb(r.artImg, null, 0f);   // pooled row: clear any face-frame registration
             }
-            // Music albums (Sept 2): the cover PNG rides the previews tier, so
-            // until it downloads the album's preview_color fills the slot as a
-            // swatch (a null-sprite Image renders as its color, the Home
-            // pattern). A shop music row is itself a previews-tier trigger.
-            else if (it.kind == "music_album" && r.artImg != null)
-            {
-                var spMus = GetMusicCoverSprite(it.sku);
-                var pSpriteM = UIFactory.tImage.GetProperty("sprite", BindingFlags.Public | BindingFlags.Instance);
-                var pColorM = UIFactory.tImage.GetProperty("color", BindingFlags.Public | BindingFlags.Instance);
-                try
-                {
-                    if (spMus != null) { pSpriteM?.SetValue(r.artImg, spMus); pColorM?.SetValue(r.artImg, Color.white); }
-                    else
-                    {
-                        Color swM;
-                        string rawM = !string.IsNullOrEmpty(it.preview_color) && it.preview_color.StartsWith("#") ? it.preview_color : "#FFFFFF";
-                        if (!ColorUtility.TryParseHtmlString(rawM, out swM)) swM = new Color(0.4f, 0.42f, 0.5f);
-                        swM.a = 1f;
-                        pSpriteM?.SetValue(r.artImg, null); pColorM?.SetValue(r.artImg, swM);
-                    }
-                    showArt = true;
-                }
-                catch { }
-                TrackAnimatedThumb(r.artImg, null, 0f);
-                try { MusicAssets.EnsureTier(MusicTier.Previews, "shop-row"); } catch { }
-            }
             else if (r.artImg != null) TrackAnimatedThumb(r.artImg, null, 0f);
             if (r.artImgGO != null && r.artImgGO.activeSelf != showArt) r.artImgGO.SetActive(showArt);
             // Cosmetic art x2 (Sid, July 13 item 2): face rows get an 80x80 art
@@ -12411,7 +13769,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             // base because rows are pooled and reused across kinds. The bigArt
             // split is load-bearing (July 21 item 9): body-color glyphs set
             // showArt but must NOT double every row's height.
-            bool bigArt = showArt && (it.kind == "face" || it.kind == "music_album");   // Sept 2: album covers get the face-size treatment (swatch fallback included — the big slot IS the row's identity)
+            bool bigArt = showArt && it.kind == "face";
             // Aug 7 item 10: face art 80->112 / row 88->120 ("make the preview
             // pictures bigger"). Rows live inside SHSV's flexH:1 ScrollView, so
             // taller rows only cost scroll length (#63/#199 do not bite here).
@@ -12478,7 +13836,8 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 string previewName = s?.display_name;
                 if (string.IsNullOrEmpty(previewName)) previewName = MatchTracker.LocalDisplayName;
                 if (string.IsNullOrEmpty(previewName)) previewName = "Sid";
-                string wrapped = NametagStyler.WrapForSku(previewName, it.sku);
+                // UI pass 1 (1B, the look's FAINT shop previews): a gradient's dark end read 1.40 to 2.60 on #191B23; every colour of the preview goes through the one rule (4.5 or more on the page's lightest dark, 4.68 or more there); bug report 470: against the row it stands on (rowModel: the shop's row, whose model is the page's, or the selected row)
+                string wrapped = ReadableColorRules.Spans(NametagStyler.WrapForSku(previewName, it.sku), rowModel);
                 // Bold-specific emphasis: extra-large + pure white so the bold preview reads
                 // as visually heavier than the surrounding bold-grey description text.
                 // NO inline <size=> upscaling (Sid: "previews aren't showing anything
@@ -12499,7 +13858,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                     : sub == "size"  ? I18n.Tr("one size at a time")
                     : sub == "typeface" ? I18n.Tr("one typeface at a time - modded players only")
                     : I18n.Tr("one font at a time");
-                UIFactory.SetTextRaw(r.txtDesc, I18n.TrF("Preview: {0}  <color=#888>({1})</color>", previewWrap, hint));
+                UIFactory.SetTextRaw(r.txtDesc, ReadableColorRules.Spans(I18n.TrF("Preview: {0}  <color=#888>({1})</color>", previewWrap, hint), rowModel));
                 // ORDER IS LOAD-BEARING: typeface first, glow second. Setting TMP_Text.font
                 // resets fontMaterial to the new font asset's default - if we applied glow
                 // first, that swap would wipe the glow material. Apply font first, THEN layer
@@ -12508,35 +13867,6 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 NametagFontRenderer.ApplyFontToLabel(r.txtDesc, typefaceSku, shopPreviewOriginalFonts);
                 string glowSku = sub == "glow" ? it.sku : "";
                 NametagGlowRenderer.ApplyGlowToLabel(r.txtDesc, glowSku, shopPreviewOriginalMats, shopPreviewGlowMatCache);
-            }
-            else if (it.kind == "music_album")
-            {
-                // Track count / total length / genre from the COMPILED catalog
-                // (the partition already dropped unknown skus, so the server-
-                // description fallback is belt-and-suspenders only).
-                var albDesc = MusicCatalog.Get(it.sku);
-                string mdesc = albDesc != null
-                    ? I18n.TrF("{0} tracks - {1} - {2}",
-                        albDesc.Tracks != null ? albDesc.Tracks.Length : 0,
-                        FmtTrackLen(MusicAlbumTotalSeconds(albDesc)),
-                        albDesc.Genre ?? "")
-                    : I18n.Tr(it.description ?? "");
-                // Sept 2 feedback ("shop lacks artist credit"): the SERVER's
-                // attribution wins when present (music rows become attributed
-                // this batch); the compiled catalog is the fallback for
-                // un-attributed rows. The handle is identity — raw, never Tr'd.
-                // "<color=#888>by {0}</color>" is the existing Home-row key.
-                string musArtist = !string.IsNullOrEmpty(it.artist_name)
-                    ? it.artist_name
-                    : (albDesc != null ? albDesc.ArtistName ?? "" : "");
-                if (!string.IsNullOrEmpty(musArtist))
-                    mdesc += "  " + I18n.TrF("<color=#888>by {0}</color>", HomeSan(musArtist));
-                mdesc += "  " + I18n.Tr("<color=#888>(click the row to preview tracks)</color>");
-                UIFactory.SetTextRaw(r.txtDesc, mdesc);
-                // Recycled row: restore any glow/typeface preview, same order
-                // rule as the generic branch (font first, glow second).
-                NametagFontRenderer.ApplyFontToLabel(r.txtDesc, "", shopPreviewOriginalFonts);
-                NametagGlowRenderer.ApplyGlowToLabel(r.txtDesc, "", shopPreviewOriginalMats, shopPreviewGlowMatCache);
             }
             else
             {
@@ -12574,21 +13904,21 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 // SetTextRaw stays deliberate: the COMPOSED string (desc +
                 // stock/editor suffixes) can never be a whole-string catalogue
                 // key — every part was translated individually above (#298c).
-                UIFactory.SetTextRaw(r.txtDesc, desc);
+                UIFactory.SetTextRaw(r.txtDesc, ReadableColorRules.Spans(desc, rowModel));
                 // Recycled row - if it was previously showing a glow / typeface preview,
                 // restore the originals in the same order as apply (font first, glow second).
                 NametagFontRenderer.ApplyFontToLabel(r.txtDesc, "", shopPreviewOriginalFonts);
                 NametagGlowRenderer.ApplyGlowToLabel(r.txtDesc, "", shopPreviewOriginalMats, shopPreviewGlowMatCache);
             }
             UIFactory.SetText(r.txtPrice, $"{it.price}g");
-            r.purchasePrice = it.price;   // M6: bound to the PAINTED price, same statement group as the cell above
 
             bool ownsThis = it.owned;
             bool canAfford = balance >= it.price;
             bool soldOut = !ownsThis && it.stock_limit > 0 && it.stock_sold >= it.stock_limit;
             if (ownsThis) UIFactory.SetColor(r.txtPrice, C_GREEN);
             else if (canAfford) UIFactory.SetColor(r.txtPrice, C_GOLD);
-            else UIFactory.SetColor(r.txtPrice, C_DIM);
+            else UIFactory.SetColor(r.txtPrice, OnSurface(C_DIM, rowModel));
+            UIFactory.SetColor(r.txtDesc, OnSurface(C_DIM, rowModel));   // bug report 470: the description's grey on this row
 
             r.buyBtn.SetActive(!ownsThis);
             if (r.buyBtnTxt != null)
@@ -12600,29 +13930,18 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                     : new Color(0.25f, 0.25f, 0.28f, 0.8f));
             }
             r.setActiveBtn.SetActive(ownsThis && (it.kind == "title" || it.kind == "trail" || it.kind == "color" || it.kind == "nametag" || it.kind == "player_color" || it.kind == "cursor_color" || it.kind == "player_effect" || it.kind == "utility"));
-            // Sku compare, name fallback for pre-1.29.1 server payloads: the dynamic
-            // Current Rank title's DISPLAY name is rewritten to the live rank, so name
-            // equality showed it unequipped while equipped (#48).
-            bool isActiveTitle = s != null && it.kind == "title"
-                && (!string.IsNullOrEmpty(s.active_title_sku)
-                    ? s.active_title_sku == it.sku
-                    : s.active_title == it.name);
-            bool isActiveTrail = s != null && it.kind == "trail" && s.active_trail_sku == it.sku;
-            bool isActiveColor = s != null && it.kind == "color"
-                && s.active_color_skus != null && s.active_color_skus.Contains(it.sku);
-            bool isActiveNametag = s != null && it.kind == "nametag" && s.active_nametag_skus != null
-                && s.active_nametag_skus.Contains(it.sku);
-            bool isActivePlayerColor = s != null && it.kind == "player_color" && s.active_player_color_sku == it.sku;
-            bool isActiveCursor = s != null && it.kind == "cursor_color" && s.active_cursor_color_sku == it.sku;
-            bool isActiveEffect = s != null && it.kind == "player_effect" && s.active_player_effect_sku == it.sku;
-            // Utility (hide-gold) is a stateful toggle, not an equip — "active" means the mask is ON.
-            bool isActiveUtility = s != null && it.kind == "utility" && it.sku == "util_hide_gold" && s.hide_gold;
-            bool isActive = isActiveTitle || isActiveTrail || isActiveColor || isActiveNametag
-                || isActivePlayerColor || isActiveCursor || isActiveEffect || isActiveUtility;
+            // SETTINGS-R5 H1: the one rule (ShopItemActive) the Set Active click
+            // re-checks. SETTINGS-R4 H1, R5 H1: the row is bound by everything
+            // its buttons act on - the item id the purchase sends, its kind,
+            // name, preview colour, the price on screen and the painted state.
+            bool isActive = ShopItemActive(s, it.kind, it.sku, it.name);
+            bool isActiveUtility = it.kind == "utility" && isActive;
+            r.paintedActive = isActive;
+            PoolBinding.Bind(r.root, it.sku + "|" + it.id + "|" + it.kind + "|" + it.name + "|" + it.preview_color + "|" + it.price + "|" + r.paintedActive);
             if (r.setActiveBtn != null)
             {
                 UIFactory.SetImageColor(r.setActiveBtn, isActive
-                    ? new Color(0.2f, 0.55f, 0.2f, 0.95f)   // active = green
+                    ? new Color(0.18f, 0.5f, 0.18f, 0.95f)   // active = green (FIX 1 M5: its white label reads 5.14 to 1; 0.2, 0.55, 0.2 read 4.41)
                     : new Color(0.3f, 0.3f, 0.5f, 0.9f));   // inactive = default
                 var txtComp = UIFactory.GetButtonText(r.setActiveBtn);
                 // Colors are multi-equip (cycle via Shift) and nametags are stackable so
@@ -12692,11 +14011,12 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         // The UI is a pure VIEW: every control calls the MusicEngine contract
         // and never touches AudioSources (design §4/§5). Rows are pooled and
         // entity-bound per fill (#265).
-        private static object txtMusicMode, txtMusicNow, txtMusicDlStatus;
-        private static GameObject musicStatusRow, musicRetryBtn;
+        // The custom music albums were withdrawn after community feedback;
+        // every purchase refunded in full. The page keeps the game's own
+        // soundtrack and the transport; it builds no album list, no ratings,
+        // no download status and no Retry.
+        private static object txtMusicMode, txtMusicNow;
         private static GameObject musicPlayBtn, musicLoopBtn, musicShuffleBtn;
-        private static GameObject musicStatusLineGo;     // the engine's status line (Downloading n% / Failed / Not installed) in the slot the Prepare button held until Sept 7 design v2 §7 Item 2
-        private static object musicStatusLineTxt;
         private static object musicSeekElapsed, musicSeekTotal;
         private static UIFactory.SliderHandle musicSeekSlider, musicVolSlider;
         private static float musicSeekPollAt;
@@ -12717,11 +14037,6 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             public GameObject selBtn; public object selBtnTxt;
             public object txtTitle, txtLen;
             public GameObject playBtn;
-            // Batch-2 stars (design v4 §2): own-rating star buttons + the
-            // public aggregate text, living in the musRateSlot container.
-            // Custom albums only — vanilla/menu rows keep them hidden (M18).
-            public GameObject[] starBtns = new GameObject[5];
-            public object txtAgg;
             public string albumSku; public int trackIdx; public bool menuOnly;
         }
         private static readonly List<MusicAlbumHdrRow> musicAlbumHdrs = new List<MusicAlbumHdrRow>();
@@ -12743,46 +14058,6 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
 
         private static string FmtTrackLen(float seconds)
         { int t = Mathf.Max(0, Mathf.RoundToInt(seconds)); return $"{t / 60}:{t % 60:D2}"; }
-
-        private static float MusicAlbumTotalSeconds(MusicAlbumDef alb)
-        {
-            float t = 0f;
-            if (alb != null && alb.Tracks != null)
-                foreach (var tr in alb.Tracks) if (tr != null) t += tr.DurationSeconds;
-            return t;
-        }
-
-        /* Album covers ride the previews tier on disk; loaded once per sku and
-         * cached. A MISS is deliberately NOT cached — PathFor answers null until
-         * the tier installs, and the next refresh after the download lands must
-         * pick the art up. */
-        private static readonly Dictionary<string, Sprite> _musicCoverSprites = new Dictionary<string, Sprite>();
-        private static Sprite GetMusicCoverSprite(string albumSku)
-        {
-            if (string.IsNullOrEmpty(albumSku)) return null;
-            Sprite cached;
-            if (_musicCoverSprites.TryGetValue(albumSku, out cached)) return cached;
-            Sprite made = null;
-            try
-            {
-                var alb = MusicCatalog.Get(albumSku);
-                string path = alb != null && !string.IsNullOrEmpty(alb.CoverPngFile) ? MusicAssets.PathFor(alb.CoverPngFile) : null;
-                if (path != null && System.IO.File.Exists(path))
-                {
-                    var bytes = System.IO.File.ReadAllBytes(path);
-                    var tex = new Texture2D(2, 2, TextureFormat.RGBA32, false);
-                    if (tex.LoadImage(bytes))
-                    {
-                        tex.hideFlags = HideFlags.HideAndDontSave;
-                        made = Sprite.Create(tex, new Rect(0, 0, tex.width, tex.height), new Vector2(0.5f, 0.5f));
-                        made.hideFlags = HideFlags.HideAndDontSave;
-                    }
-                }
-            }
-            catch (Exception ex) { Plugin.Log.LogWarning($"[MUSIC-UI] cover load failed ({albumSku}): {ex.Message}"); }
-            if (made != null) _musicCoverSprites[albumSku] = made;
-            return made;
-        }
 
         /* v3 G14: the menu theme is enumerated SEPARATELY by the engine and has
          * no index in the combat-track space, so its accessor is OPTIONAL
@@ -12844,22 +14119,6 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             // unchanged inside the content: fixed prefH children only.
             var sv = UIFactory.CreateScrollView("MusSV", panel.transform, spacing: 4);
             UIFactory.AddLE(sv.scrollGO, flexH: 1);
-            // Download status + manual Retry (design §3: one auto retry per
-            // tier per session, then this control). Lives INSIDE the scroll
-            // content above the albums; RefreshMusicTab pins it at sibling 0.
-            musicStatusRow = new GameObject("MusStatus");
-            musicStatusRow.transform.SetParent(sv.content.transform, false);
-            musicStatusRow.AddComponent<RectTransform>();
-            UIFactory.AddHLG(musicStatusRow, spacing: 8, forceExpandH: true);
-            UIFactory.AddLE(musicStatusRow, prefH: 26, minH: 26, flexH: 0);
-            txtMusicDlStatus = UIFactory.CreateText("MusDlSt", musicStatusRow.transform, "", 13f, C_LABEL,
-                UIFactory.AlignMidLeft, sizeDelta: new Vector2(760, 22));
-            UIFactory.FitOneLine(txtMusicDlStatus);
-            musicRetryBtn = UIFactory.CreateButton("MusRetry", musicStatusRow.transform, "Retry", 13f, C_WHITE,
-                new Color(0.6f, 0.4f, 0.1f, 0.9f), () => MusicUiCall("retry", MusicAssets.RetryFailedTier), sizeDelta: new Vector2(80, 24));
-            UIFactory.AddLE(musicRetryBtn, prefW: 80, prefH: 24, flexW: 0, flexH: 0);
-            musicRetryBtn.SetActive(false);
-            musicStatusRow.SetActive(false);
             // Pools parent directly into the scroll content (shop pattern);
             // every child carries a fixed prefH, never flexH (#63).
             for (int i = 0; i < 8; i++) musicAlbumHdrs.Add(CreateMusicAlbumHdr(sv.content.transform, i));
@@ -12914,14 +14173,6 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             var musVanBtn = UIFactory.CreateButton("MusVan", rowC.transform, "Use vanilla music", 13f, C_WHITE,
                 new Color(0.3f, 0.3f, 0.5f, 0.9f), () => MusicUiCall("use-vanilla", MusicEngine.UseVanilla), sizeDelta: new Vector2(170, 26));
             UIFactory.AddLE(musVanBtn, prefW: 170, prefH: 26, flexW: 0, flexH: 0);
-            // Sept 7 design v2 §7 Item 2: the Prepare button is gone (music is
-            // streamed; no click opens anything). Its slot carries the engine's
-            // status line instead — loading progress, files not installed, or
-            // failed tracks — hidden while it has nothing to say (RefreshMusicTab).
-            // CreateText sizes its own LayoutElement.
-            musicStatusLineTxt = UIFactory.CreateText("MusStatus", rowC.transform, "", 13f, C_DIM, UIFactory.AlignMidLeft, sizeDelta: new Vector2(230, 26));
-            musicStatusLineGo = (musicStatusLineTxt as Component)?.gameObject;
-            if (musicStatusLineGo != null) musicStatusLineGo.SetActive(false);
             var csp1 = new GameObject("S"); csp1.transform.SetParent(rowC.transform, false); csp1.AddComponent<RectTransform>(); UIFactory.AddLE(csp1, flexW: 1);
             // Centered cluster: shuffle | stop | prev | play-pause | next | loop.
             // Shuffle/loop tint (green = on) painted in RefreshMusicTab.
@@ -13044,48 +14295,17 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             // overflow stays bounded in practice — track titles are compiled-
             // catalog authored, far shorter than the stretched box.
             UIFactory.SetFlexW(((Component)t.txtTitle).gameObject, 1f);
-            // RATINGS (batch-2 §2, fills the musRateSlot placeholder): five
-            // star icon-buttons showing the caller's OWN rating + the public
-            // aggregate text. CUSTOM albums only — vanilla and menu-only rows
-            // keep every child hidden (M18: runtime-discovered vanilla indices
-            // are not durable rating identities; their slot stays EMPTY so the
-            // length/Play columns don't shift between sections). Sprites are
-            // embedded PNGs (Gravity lacks the star glyph — #30/#47); on/off
-            // sprite + tint painted per fill in FillMusicTrackRow.
+            // The slot the custom albums' rating stars used. The albums were
+            // withdrawn, so it holds nothing; it stays as the same fixed-width
+            // empty column the game's own soundtrack rows always had, so their
+            // length and Play columns do not move.
             var rateSlot = new GameObject("musRateSlot");
             rateSlot.transform.SetParent(t.root.transform, false);
             rateSlot.AddComponent<RectTransform>();
             UIFactory.AddHLG(rateSlot, spacing: 4, forceExpandH: false);
             UIFactory.SetHLGChildAlignMiddle(rateSlot);
             UIFactory.AddLE(rateSlot, prefW: 150, minW: 150, prefH: 22, flexW: 0, flexH: 0);
-            for (int si = 0; si < 5; si++)
-            {
-                int starN = si + 1;   // 1..5, captured per button
-                // Click star N = rate N; clicking your CURRENT rating clears
-                // (Rate(...,0)). Reads the row's live binding (#265); the
-                // repaint comes from the store's optimistic apply + dirty.
-                // CreateIconButton's AddClick already claims ClickGuard (#158)
-                // — never re-claim here.
-                t.starBtns[si] = UIFactory.CreateIconButton(rateSlot.transform, $"musSt{idx}_{starN}", "mus_ic_star_off.png", 16f,
-                    () =>
-                    {
-                        try
-                        {
-                            if (string.IsNullOrEmpty(t.albumSku) || t.menuOnly || t.albumSku == MusicCatalog.VANILLA_SKU) return;
-                            int own = 0;
-                            try { own = MusicRatings.GetOwn(t.albumSku, t.trackIdx); } catch { }
-                            MusicRatings.Rate(t.albumSku, t.trackIdx, starN == own ? 0 : starN);
-                        }
-                        catch (Exception ex) { Plugin.Log.LogWarning($"[MUSIC-UI] rate: {ex.Message}"); }
-                        dirty = true;
-                    });
-            }
-            // Collective aggregate beside the stars: "4.2 (12)", dash before
-            // any effective rating exists, "" on non-ratable rows.
-            t.txtAgg = UIFactory.CreateText($"musTrA{idx}", rateSlot.transform, "", 10f, C_DIM,
-                UIFactory.AlignMidLeft, sizeDelta: new Vector2(46, 18));
-            UIFactory.FitOneLine(t.txtAgg);
-            t.txtLen = UIFactory.CreateText($"musTrL{idx}", t.root.transform, "", 12f, C_DIM,
+            t.txtLen =UIFactory.CreateText($"musTrL{idx}", t.root.transform, "", 12f, C_DIM,
                 UIFactory.AlignMidRight, sizeDelta: new Vector2(56, 18));
             t.playBtn = UIFactory.CreateButton($"musTrP{idx}", t.root.transform, "Play", 13f, C_WHITE,
                 new Color(0.25f, 0.4f, 0.55f, 0.9f),
@@ -13102,13 +14322,15 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                     dirty = true;
                 }, sizeDelta: new Vector2(70, 22));
             UIFactory.AddLE(t.playBtn, prefW: 70, prefH: 22, flexW: 0, flexH: 0);
+            // UI pass 1 (1B, the look's CUT musTrPN): the button holds "Play" in every language (uk wanted 75 of 70); the title, the row's flexible member, gives the room.
+            UIFactory.HoldLongest(t.playBtn, UIFactory.GetButtonText(t.playBtn), 8f, "Play");
             t.root.SetActive(false);
             return t;
         }
 
         private static void FillMusicTrackRow(MusicTrackRow t, string albumSku, int trackIdx, string title, float lenSeconds, bool menuOnly)
         {
-            t.albumSku = albumSku; t.trackIdx = trackIdx; t.menuOnly = menuOnly;   // #265: binding written WITH the visible text
+            t.albumSku = albumSku; t.trackIdx = trackIdx; t.menuOnly = menuOnly;
             bool sel = false;
             if (!menuOnly) { try { sel = MusicEngine.IsSelected(albumSku, trackIdx); } catch { } }
             // Menu theme (D3): listed, tagged, but neither selectable nor
@@ -13125,40 +14347,9 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             UIFactory.SetTextRaw(t.txtTitle, HomeSan(title ?? "") + tag);
             UIFactory.SetColor(t.txtTitle, (sel || menuOnly) ? C_WHITE : C_LABEL);
             UIFactory.SetTextRaw(t.txtLen, lenSeconds > 0f ? FmtTrackLen(lenSeconds) : "");
-            // Stars (batch-2 §2): custom albums only — vanilla + menu rows
-            // leave the whole slot empty (M18). Pooled rows: both states are
-            // asserted every fill. Filled = star_on tinted gold, empty =
-            // star_off tinted grey; the aggregate is the DELAYED public value
-            // (dash until any rating is effective).
-            bool ratable = !menuOnly && albumSku != MusicCatalog.VANILLA_SKU;
-            int own = 0;
-            if (ratable) { try { own = MusicRatings.GetOwn(albumSku, trackIdx); } catch { } }
-            for (int si = 0; si < t.starBtns.Length; si++)
-            {
-                var sb = t.starBtns[si];
-                if (sb == null) continue;
-                if (sb.activeSelf != ratable) sb.SetActive(ratable);
-                if (!ratable) continue;
-                bool fill = own >= si + 1;
-                UIFactory.SetImageSprite(sb, GetEmbeddedSprite(fill ? "mus_ic_star_on.png" : "mus_ic_star_off.png"));
-                UIFactory.SetImageColor(sb, fill ? C_GOLD : MUS_ICON_OFF);
-            }
-            if (t.txtAgg != null)
-            {
-                string agg = "";
-                if (ratable)
-                {
-                    agg = "-";
-                    try
-                    {
-                        float aAvg; int aCnt;
-                        if (MusicRatings.TryGetTrack(albumSku, trackIdx, out aAvg, out aCnt))
-                            agg = $"{aAvg.ToString("0.0", _INV)} ({aCnt})";   // #47: invariant — no locale comma
-                    }
-                    catch { }
-                }
-                UIFactory.SetTextRaw(t.txtAgg, agg);
-            }
+            // #265: binding written WITH the visible text; SETTINGS-R4 H1: and the menu-only state the click
+            // reads (the rating stars are gone with the music albums, so no rating is part of it)
+            PoolBinding.Bind(t.root, albumSku + "|" + trackIdx + "|" + menuOnly);
             t.root.SetActive(true);
         }
 
@@ -13227,7 +14418,9 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         // v1.41.0 item 23c: the album note. AUTHORED text like the by-line
         // itself (MusicCatalog.cs header, #368): rendered raw and never
         // translated, so its words read the same in every locale.
-        // Shown beside the album by-line and in the now-playing readout only.
+        // Shown in the now-playing readout only: the album list and its
+        // by-line left with the withdrawn custom albums, and the readout names
+        // a custom album only while one plays, which this client never starts.
         // Round 2 (L2): ONE style for both places, an ABSOLUTE size, and
         // that size is 14 pt. Captured on the broadcast seat's 1080p window
         // (bold-wrapped by SetTextRaw, heavy material): at 12 pt the hyphen
@@ -13275,16 +14468,6 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             try { loop = MusicEngine.LoopEnabled; shuf = MusicEngine.ShuffleEnabled; } catch { }
             if (musicLoopBtn != null) UIFactory.SetImageColor(musicLoopBtn, loop ? MUS_ICON_ON : MUS_ICON_OFF);
             if (musicShuffleBtn != null) UIFactory.SetImageColor(musicShuffleBtn, shuf ? MUS_ICON_ON : MUS_ICON_OFF);
-            // Sept 7 design v2 §7 Item 2: the engine's status line (loading
-            // progress / files not installed / failed tracks) in the slot the
-            // Prepare button used to occupy; hidden when it has nothing to say.
-            if (musicStatusLineGo != null)
-            {
-                string st = null;
-                try { st = MusicEngine.MusicStatusLine(); } catch { }
-                musicStatusLineGo.SetActive(!string.IsNullOrEmpty(st));
-                if (!string.IsNullOrEmpty(st) && musicStatusLineTxt != null) UIFactory.SetTextRaw(musicStatusLineTxt, st);
-            }
             // Volume: the persisted config value IS the state (the contract's
             // SetVolumePercent writes it); silent so the repaint can't re-seek
             // the engine's volume path.
@@ -13295,24 +14478,16 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             // to the previously-sent number would be swallowed by the guard.
             musicVolLastSent = vol;
             UpdateMusicSeekRow();
-            string status = null; bool retry = false;
-            try { status = MusicAssets.TierStatusLine(); retry = MusicAssets.RetryAvailable; } catch { }
-            if (musicStatusRow != null) musicStatusRow.SetActive(!string.IsNullOrEmpty(status) || retry);
-            if (txtMusicDlStatus != null) UIFactory.SetTextRaw(txtMusicDlStatus, status ?? "");
-            if (musicRetryBtn != null) musicRetryBtn.SetActive(retry);
 
-            // Album sections — vanilla FIRST (design §5), then owned customs.
-            // Sibling 0 is pinned to the status row: it shares the scroll
-            // content with the pools, and the loops below renumber everything else.
-            if (musicStatusRow != null) musicStatusRow.transform.SetSiblingIndex(0);
-            int sibling = 1, rowI = 0, hdrI = 0;
+            // The one album section: the game's own soundtrack (design §5).
+            int sibling = 0, rowI = 0, hdrI = 0;
             int vCount = 0; try { vCount = MusicEngine.VanillaTrackCount; } catch { }
             if (vCount > 0 && hdrI < musicAlbumHdrs.Count)
             {
                 var h = musicAlbumHdrs[hdrI++];
                 if (h.artGO != null && h.artGO.activeSelf) h.artGO.SetActive(false);   // the OST ships no cover art
                 SetMusicAlbumHdrHeight(h, hasArt: false);
-                h.albumSku = MusicCatalog.VANILLA_SKU;   // #265 binding — the master switch covers the vanilla album too
+                h.albumSku = MusicCatalog.VANILLA_SKU; PoolBinding.Bind(h.root, MusicCatalog.VANILLA_SKU);   // #265 binding — the master switch covers the vanilla album too
                 PaintMusicAlbumToggle(h);
                 float vTotal = 0f;
                 for (int i = 0; i < vCount; i++) { try { vTotal += MusicEngine.VanillaTrackLength(i); } catch { } }
@@ -13335,67 +14510,6 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                     FillMusicTrackRow(musicTrackRows[rowI], MusicCatalog.VANILLA_SKU, -1, mtTitle, mtLen, menuOnly: true);
                     musicTrackRows[rowI].root.transform.SetSiblingIndex(sibling++);
                     rowI++;
-                }
-            }
-            foreach (var alb in MusicCatalog.Albums)
-            {
-                if (alb == null) continue;
-                bool owns = false; try { owns = MusicEntitlements.Owns(alb.Sku); } catch { }
-                if (!owns) continue;
-                if (hdrI >= musicAlbumHdrs.Count)
-                { Plugin.Log.LogWarning("[MUSIC-UI] album header pool exhausted (raise the pool)"); break; }
-                var h = musicAlbumHdrs[hdrI++];
-                h.albumSku = alb.Sku;   // #265 binding for the master switch
-                PaintMusicAlbumToggle(h);
-                var spCover = GetMusicCoverSprite(alb.Sku);
-                if (h.artImg != null)
-                {
-                    var pSp = UIFactory.tImage.GetProperty("sprite", BindingFlags.Public | BindingFlags.Instance);
-                    var pCol = UIFactory.tImage.GetProperty("color", BindingFlags.Public | BindingFlags.Instance);
-                    try
-                    {
-                        if (spCover != null) { pSp?.SetValue(h.artImg, spCover); pCol?.SetValue(h.artImg, Color.white); }
-                        else { pSp?.SetValue(h.artImg, null); pCol?.SetValue(h.artImg, new Color(0.35f, 0.30f, 0.28f, 1f)); }
-                    }
-                    catch { }
-                    if (h.artGO != null && !h.artGO.activeSelf) h.artGO.SetActive(true);
-                }
-                SetMusicAlbumHdrHeight(h, hasArt: true);
-                int n = alb.Tracks != null ? alb.Tracks.Length : 0;
-                // Album/artist/genre metadata renders RAW — never through Tr.
-                // The compiled-catalog rule (MusicCatalog header, #368) is the
-                // authority: authored identity is not translatable prose, and
-                // I18n.Tr(variable) is unharvestable anyway (#295a).
-                UIFactory.SetTextRaw(h.txtName, $"<color=#FFD94D>{HomeSan(alb.AlbumName ?? "")}</color>");
-                // Batch-2 §2: album aggregate beside the artist/genre line —
-                // the delayed public value from TryGetAlbum; nothing rendered
-                // until any rating is effective. Custom albums only by
-                // construction (this loop never sees vanilla).
-                // N12/M20: BOTH counts, labeled — one listener rating all 12
-                // tracks must not read like 12 listeners, so the bare "(12)"
-                // is out and the rating/listener split is explicit.
-                string albAgg = "";
-                try
-                {
-                    float alAvg; int alCnt, alRaters;
-                    if (MusicRatings.TryGetAlbum(alb.Sku, out alAvg, out alCnt, out alRaters))
-                        albAgg = "  -  <color=#FFD94D>"
-                            + I18n.TrF("{0} ({1} ratings, {2} listeners)",
-                                alAvg.ToString("0.0", _INV), alCnt, alRaters)   // #47: invariant avg
-                            + "</color>";
-                }
-                catch { }
-                UIFactory.SetTextRaw(h.txtMeta,
-                    I18n.TrF("by {0}", HomeSan(alb.ArtistName ?? "")) + MusicAlbumNote(alb) + $"  -  {HomeSan(alb.Genre ?? "")}  -  "
-                    + I18n.TrF("{0} tracks", n) + $"  -  {FmtTrackLen(MusicAlbumTotalSeconds(alb))}" + albAgg);
-                h.root.SetActive(true);
-                h.root.transform.SetSiblingIndex(sibling++);
-                if (n > musicTrackRows.Count - rowI)
-                    Plugin.Log.LogWarning($"[MUSIC-UI] track row pool exhausted: {n} tracks, {musicTrackRows.Count - rowI} rows left (raise the pool)");
-                for (int i = 0; i < n && rowI < musicTrackRows.Count; i++, rowI++)
-                {
-                    FillMusicTrackRow(musicTrackRows[rowI], alb.Sku, i, alb.Tracks[i] != null ? alb.Tracks[i].Title : "", alb.Tracks[i] != null ? alb.Tracks[i].DurationSeconds : 0f, menuOnly: false);
-                    musicTrackRows[rowI].root.transform.SetSiblingIndex(sibling++);
                 }
             }
             for (int i = rowI; i < musicTrackRows.Count; i++)
@@ -13428,19 +14542,12 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             if (musicSeekTotal != null) UIFactory.SetTextRaw(musicSeekTotal, FmtTrackLen(du));
         }
 
-        /* Throttled ticker (#62 pattern): the engine's mode / now-playing /
-         * download status change without anything flipping `dirty`, so a cheap
-         * 2s signature poll is the flip source. Also armed while a music row
-         * is selected on the SHOP tab, so a naturally-ending 30s preview
-         * repaints its Stop label back to Preview. */
+        /* Throttled ticker (#62 pattern): the engine's mode / now-playing
+         * change without anything flipping `dirty`, so a cheap 2s signature
+         * poll is the flip source while the Music popup is open. */
         private static void MaybeRefreshMusicTab()
         {
-            bool shopPreviewLive = currentTab == 4 && !string.IsNullOrEmpty(shopSelectedSku) && MusicCatalog.Get(shopSelectedSku) != null;
-            if (utilKind != UtilKind.Music && !shopPreviewLive) return;   // Sept 7 item 1: the Music popup, not a tab
-            // Batch-2 §2: ratings refresh while the Music popup is open — the
-            // store owns the throttle (60s) and flips NativeUI.MarkDirty when
-            // a fetch lands, so no sig component is needed here.
-            if (utilKind == UtilKind.Music) { try { MusicRatings.FetchIfStale(); } catch { } }
+            if (utilKind != UtilKind.Music) return;   // Sept 7 item 1: the Music popup, not a tab
             // Seek-line micro-ticker: the position moves continuously, but a
             // full tab repaint for it would be #162-class waste — update just
             // the slider + time labels at 4 Hz, with no dirty flip.
@@ -13454,84 +14561,16 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             string sig;
             try
             {
-                sig = $"{MusicEngine.Mode}|{MusicEngine.IsPlayingNow}|{MusicEngine.NowPlayingLine()}|{MusicAssets.TierStatusLine()}|{MusicAssets.RetryAvailable}|{(Plugin.MusicVolume != null ? Plugin.MusicVolume.Value : 100)}|{MusicEngine.LoopEnabled}|{MusicEngine.ShuffleEnabled}|{MusicEngine.ClipStateGeneration}";   // r5 LOW 9 / Sept 7 v2: the status line (Downloading n% / Failed / Not installed) follows clip state
+                sig = $"{MusicEngine.Mode}|{MusicEngine.IsPlayingNow}|{MusicEngine.NowPlayingLine()}|{(Plugin.MusicVolume != null ? Plugin.MusicVolume.Value : 100)}|{MusicEngine.LoopEnabled}|{MusicEngine.ShuffleEnabled}";
             }
             catch { return; }
             if (sig != musicTabSig) { musicTabSig = sig; dirty = true; }
         }
 
-        /* Click-to-expand track list on shop music rows (design §6). ONE shared
-         * panel, parked in a stash OUTSIDE the scroll content and re-parented
-         * below the selected music row — the achievements-earners pattern
-         * adapted to the flat pooled row list: with no per-row wrapper the
-         * panel is inserted as a container SIBLING via SetSiblingIndex.
-         * MUST run as RefreshShop's LAST step: the render loops assign sibling
-         * indices while the panel may still sit inside the container, so
-         * positioning before they finish would drift the insertion point (the
-         * row-pool corruption class). Expansion is keyed off shopSelectedSku —
-         * one selection state, so a click on any non-music row collapses it. */
-        private static void RefreshShopMusicExpansion()
-        {
-            if (shopMusicTracksPanel == null || shopMusicStash == null) return;
-            ShopRow selRow = null;
-            var alb = !string.IsNullOrEmpty(shopSelectedSku) ? MusicCatalog.Get(shopSelectedSku) : null;
-            if (alb != null)
-                foreach (var r2 in shopRows)
-                    if (r2 != null && r2.kind == "music_album" && r2.sku == shopSelectedSku
-                        && r2.root != null && r2.root.activeSelf) { selRow = r2; break; }
-            bool show = alb != null && selRow != null;
-            // Always detach to the stash FIRST: while the panel sits inside the
-            // container, SetSiblingIndex counts it too, so an insertion behind
-            // a row the panel currently PRECEDES lands one slot too far. From
-            // the stash, the row's index is exact.
-            if (shopMusicTracksPanel.transform.parent != shopMusicStash.transform)
-                shopMusicTracksPanel.transform.SetParent(shopMusicStash.transform, false);
-            if (show)
-            {
-                shopMusicTracksPanel.transform.SetParent(shopRowsContainer.transform, false);
-                shopMusicTracksPanel.transform.SetSiblingIndex(selRow.root.transform.GetSiblingIndex() + 1);
-            }
-            shopMusicTracksPanel.SetActive(show);
-            if (!show) return;
-            // Expansion is a previews-tier trigger (design §3); idempotent.
-            try { MusicAssets.EnsureTier(MusicTier.Previews, "shop-expand"); } catch { }
-            bool ready = false; try { ready = MusicAssets.TierReady(MusicTier.Previews); } catch { }
-            if (shopMusicTracksHint != null)
-            {
-                if (ready) UIFactory.SetText(shopMusicTracksHint, "30-second previews - they stop on their own");
-                else { string st = null; try { st = MusicAssets.TierStatusLine(); } catch { } UIFactory.SetTextRaw(shopMusicTracksHint, st ?? ""); }
-            }
-            int n = alb.Tracks != null ? alb.Tracks.Length : 0;
-            for (int i = 0; i < shopMusicTrackRows.Count; i++)
-            {
-                var tr = shopMusicTrackRows[i];
-                if (tr == null || tr.root == null) continue;
-                if (i >= n) { if (tr.root.activeSelf) tr.root.SetActive(false); continue; }
-                tr.albumSku = alb.Sku; tr.trackIdx = i;   // #265 binding
-                UIFactory.SetTextRaw(tr.txtTitle, HomeSan(alb.Tracks[i] != null ? alb.Tracks[i].Title ?? "" : ""));
-                UIFactory.SetTextRaw(tr.txtLen, alb.Tracks[i] != null ? FmtTrackLen(alb.Tracks[i].DurationSeconds) : "");
-                bool previewing = false; try { previewing = MusicEngine.IsPreviewing(alb.Sku, i); } catch { }
-                if (tr.previewBtnTxt != null)
-                {
-                    if (!ready) UIFactory.SetText(tr.previewBtnTxt, "Downloading...");
-                    else UIFactory.SetText(tr.previewBtnTxt, previewing ? "Stop" : "Preview");
-                }
-                UIFactory.SetImageColor(tr.previewBtn, previewing
-                    ? new Color(0.5f, 0.3f, 0.25f, 0.9f)    // active preview = warm red (trail-row convention)
-                    : new Color(0.25f, 0.4f, 0.55f, 0.9f));
-                tr.root.SetActive(true);
-            }
-            if (n > shopMusicTrackRows.Count)
-                Plugin.Log.LogWarning($"[SHOP] music track-row pool exhausted: {n} tracks for {shopMusicTrackRows.Count} rows (raise the pool)");
-            // Sized per content (#63: fixed prefH inside scroll content):
-            // pad 5+5 + hint 20 + per-row 26 + 2 spacing each.
-            UIFactory.SetPrefH(shopMusicTracksPanel, 34f + n * 28f);
-        }
-
         // -- Settings Tab ----------------------------------------
         private static object txtConsentStatus, txtDeleteStatus;
         private static GameObject consentToggleBtn, deleteBtn, confirmDeleteBtn, cancelDelBtn, notifToggleBtn;
-        private static GameObject fpsToggleBtn, fpsCapToggleBtn, deepIdleToggleBtn, pingToggleBtn, lagNoticesToggleBtn, inactiveBoardsToggleBtn, ingameChatToggleBtn, trailToggleBtn, blockDbgToggleBtn, playerColorToggleBtn, inputOverlayToggleBtn, cursorShapeBtn, chatTtlBtn, avatarAutoBtn, avatarModBtn, avatarVanBtn;
+        private static GameObject fpsToggleBtn, fpsCapToggleBtn, deepIdleToggleBtn, pingToggleBtn, lagNoticesToggleBtn, inactiveBoardsToggleBtn, ingameChatToggleBtn, trailToggleBtn, blockDbgToggleBtn, playerColorToggleBtn, inputOverlayToggleBtn, cursorShapeBtn, chatTtlBtn;
         // Music opt-ins (design §8): menu playback + credit toast.
         private static GameObject menuMusicToggleBtn, musicCreditToggleBtn;
         private static object menuMusicToggleTxt, musicCreditToggleTxt;
@@ -13558,7 +14597,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         // Bug #159: heavier menu text (the game's own font at a higher SDF weight).
         private static GameObject heavyFontBtn;
         private static object heavyFontTxt;
-        private static object consentToggleTxt, notifToggleTxt, fpsToggleTxt, fpsCapToggleTxt, deepIdleToggleTxt, muteBgToggleTxt, pingToggleTxt, lagNoticesToggleTxt, inactiveBoardsToggleTxt, ingameChatToggleTxt, trailToggleTxt, blockDbgToggleTxt, playerColorToggleTxt, inputOverlayToggleTxt, cursorShapeTxt, chatTtlTxt, avatarAutoTxt, avatarModTxt, avatarVanTxt;
+        private static object consentToggleTxt, notifToggleTxt, fpsToggleTxt, fpsCapToggleTxt, deepIdleToggleTxt, muteBgToggleTxt, pingToggleTxt, lagNoticesToggleTxt, inactiveBoardsToggleTxt, ingameChatToggleTxt, trailToggleTxt, blockDbgToggleTxt, playerColorToggleTxt, inputOverlayToggleTxt, cursorShapeTxt, chatTtlTxt;
         private static GameObject muteBgToggleBtn;
         // v1.26.8 perf-pass toggles. Master + 7 per-patch flags; renders in a
         // collapsible section at the bottom of the Settings panel.
@@ -13571,6 +14610,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         private static object _perfSectionHeaderTxt;
         private static GameObject _perfSectionBody;
         private static bool deleteArmed = false;
+        private static int sdrArmFrame = -1;   // the frame the delete row was armed in (SETTINGS-R2 M1)
 
         /// <summary>Bug 180: "How stats are tracked" explainer body.
         /// PROPERTY, not const — the literal must sit inside I18n.Tr at a
@@ -13723,9 +14763,11 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 13f, C_LABEL, UIFactory.AlignMidLeft, sizeDelta: new Vector2(52, 22));
             infoSearchField = UIFactory.CreateText("ISLbl", isr.transform, "",
                 13f, C_WHITE, UIFactory.AlignMidLeft, sizeDelta: new Vector2(210, 22));
-            UIFactory.CreateButton("ISClr", isr.transform, "Clear", 11f, C_LABEL,
+            var isClr = UIFactory.CreateButton("ISClr", isr.transform, "Clear", 11f, C_LABEL,
                 new Color(0.25f, 0.3f, 0.4f, 0.9f), () => { InfoSearch = ""; },
                 sizeDelta: new Vector2(48, 20));
+            // UI pass 1 (1B, the look's CUT ISClr): the button holds its longest form (uk wanted 50.8 of 48); the search texts give the one pixel the row lacks.
+            UIFactory.HoldLongest(isClr, UIFactory.GetButtonText(isClr), 8f, "Clear");
             var navSV = UIFactory.CreateScrollView("InfoNavSV", nav.transform, spacing: 2);
             UIFactory.AddLE(navSV.scrollGO, flexH: 1);
             infoNavBtns.Clear(); infoNavTexts.Clear(); infoNavKeys.Clear();
@@ -13778,6 +14820,8 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             infoBodyTxt = UIFactory.CreateText("InfoBody", sv.content.transform, "", 23f,
                 new Color(0.84f, 0.85f, 0.90f), UIFactory.AlignTopLeft, sizeDelta: new Vector2(1180, 400));
             UIFactory.SetWordWrap(infoBodyTxt, true);
+            // UI pass 1 (1B, the look's OUTSIDE): InfoBody ran 1.1 to 1.6 px past its 1180 window; its lines wrap 0.1 em inside the right edge
+            UIFactory.SetRightMargin(infoBodyTxt, 3f);
             UIFactory.SetTextAutoHeight(infoBodyTxt);
             // CreateText bakes minH = sizeDelta.y (the #199 compression
             // guard), which in this scroll content RESERVES 400px under any
@@ -13959,6 +15003,8 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                     var extra = UIFactory.CreateText("InfoBodyX", content, "", 23f,
                         new Color(0.84f, 0.85f, 0.90f), UIFactory.AlignTopLeft, sizeDelta: new Vector2(1180, 400));
                     UIFactory.SetWordWrap(extra, true);
+                    // UI pass 1 (1B, the look's OUTSIDE): a segment's body stands in InfoBody's window and wraps inside it the same way
+                    UIFactory.SetRightMargin(extra, 3f);
                     UIFactory.SetTextAutoHeight(extra);
                     UIFactory.SetTextRaw(extra, LinkifyInfoBody(segText));
                     var ego = (extra as Component)?.gameObject;
@@ -14114,6 +15160,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 if (rt == null) return;
                 var c = new Vector3[4]; rt.GetWorldCorners(c);
                 Vector3 mp = Input.mousePosition;
+                if (ChatOverlayTmp.OwnsScreenPoint(mp)) return;   // Ask 2: a solid chat panel over the article owns the click (sibling of ClickHandler.Update)
                 if (mp.x < c[0].x || mp.x > c[2].x || mp.y < c[0].y || mp.y > c[1].y) return;
                 string key = TmpLinkAtScreenPoint(infoBodyTxt, mp);
                 // Segmented articles carry cross-refs in their extra text
@@ -14410,7 +15457,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 "and it never touches your stats, gold or rating."),
                 () =>
                 {
-                    // No ClickGuard.Claim() here - CreateButton already guards
+                    // No ClickGuard.Claim here - CreateButton already guards
                     // this control, and a second claim on the same key in the
                     // same frame is always rejected (learning #158).
                     // Item 13 round 2 (design T5-a): while a settings test drives
@@ -14582,30 +15629,6 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 () => CursorColorCosmetic.CurrentShape,
                 id => { CursorColorCosmetic.SetShape(id); dirty = true; });
             cursorShapeTxt = UIFactory.GetButtonText(cursorShapeBtn);
-            // Item 19: two default avatars. Each row's writer is edge E8 (it
-            // evaluates the room's choice at once, so turning the switch off
-            // while a room has switched you gives your own face back now).
-            avatarAutoBtn = SettingsSwitch(subVisuals.transform, "SAvAuto", I18n.Tr("Modded eyes, mouths and details are drawn by the mod. A player without the mod sees an empty slot where each one should be. This picks the plain preset for you in games where that would happen, and gives you your own face back when you leave."),
-                () => Plugin.AvatarAutoSwitch != null && Plugin.AvatarAutoSwitch.Value,
-                () =>
-                {
-                    Plugin.Log.LogInfo("[SETTINGS] Avatar auto-switch toggled");
-                    if (Plugin.AvatarAutoSwitch != null) AvatarDefaults.SetAuto(!Plugin.AvatarAutoSwitch.Value);
-                    dirty = true;
-                });
-            avatarAutoTxt = UIFactory.GetButtonText(avatarAutoBtn);
-            avatarModBtn = SettingsDropdown(subVisuals.transform, "SAvMod", I18n.Tr("The preset you wear everywhere the mod is running: ranked, 2v2, 1v2, FFA and private games where everyone has the mod."),
-                AvatarDefaults.ModdedOptionIds,
-                () => (Plugin.AvatarModdedPreset != null ? Plugin.AvatarModdedPreset.Value : -1).ToString(System.Globalization.CultureInfo.InvariantCulture),
-                id => { AvatarDefaults.SetModded(AvatarDefaults.ParseSlot(id)); dirty = true; },
-                AvatarDefaults.ModdedOptionNames, I18n.Tr("Modded avatar"));
-            avatarModTxt = UIFactory.GetButtonText(avatarModBtn);
-            avatarVanBtn = SettingsDropdown(subVisuals.transform, "SAvVan", I18n.Tr("The preset you wear in Quick Match and in any game where somebody does not have the mod. Only presets a base-game player's own game can load are offered here, because those are the only ones an unmodded opponent can actually see. To make a preset an unmodded opponent can see: open the character menu, choose an empty preset, and build the face from base-game eyes, mouths and details only."),
-                AvatarDefaults.VanillaOptionIds,
-                () => (Plugin.AvatarVanillaPreset != null ? Plugin.AvatarVanillaPreset.Value : -1).ToString(System.Globalization.CultureInfo.InvariantCulture),
-                id => { if (id != "none") AvatarDefaults.SetVanilla(AvatarDefaults.ParseSlot(id)); dirty = true; },
-                AvatarDefaults.VanillaOptionNames, I18n.Tr("Vanilla avatar"));
-            avatarVanTxt = UIFactory.GetButtonText(avatarVanBtn);
 
             // -- Performance --
             fpsToggleBtn = SettingsSwitch(subPerf.transform, "SFPS", I18n.Tr("Frames per second, top-left corner. Handy for checking whether a setting actually helped."),
@@ -14929,7 +15952,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             autoLogToggleTxt = UIFactory.GetButtonText(autoLogToggleBtn);
             PlayerCardsUI.BuildSettingsRows(subPrivacy.transform);   // Sept 10 (Player Cards): the three consent rows, design v4 section 12
             // -- Delete my data (last on the last sub-tab, so it is hard to click
-            // accidentally). One row, three buttons, one help button and one
+            // accidentally). One row, three buttons and one
             // combined help pane (design section 6.1).
             UIFactory.CreateText("SDL", subPrivacy.transform, "Delete My Data", 15f, new Color(1f, 0.6f, 0.6f),
                 UIFactory.AlignMidLeft, sizeDelta: new Vector2(700, 22));
@@ -14943,7 +15966,13 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 new Vector2(200, 26),
                 () =>
                 {
-                    if (!ClickGuard.Claim()) return;
+                    // SETTINGS-R2 M1: each of the three buttons claims only its
+                    // own key (SettingsDestructive's CreateButton). The arming
+                    // gesture cannot reach the two buttons it reveals across
+                    // frames (a handler records only a press it saw while
+                    // active); sdrArmFrame refuses them in the arming frame
+                    // itself (a press and release inside one frame).
+                    sdrArmFrame = Time.frameCount;
                     deleteArmed = true;
                     dirty = true;
                 });
@@ -14951,10 +15980,15 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 new Vector2(220, 26),
                 () =>
                 {
-                    if (!ClickGuard.Claim()) return;
+                    if (Time.frameCount == sdrArmFrame) return;   // the arming gesture's own frame (M1)
                     var id = MatchTracker.LocalSteamId;
                     if (string.IsNullOrEmpty(id) || id == "unknown") return;
                     deleteArmed = false;
+                    // Ask 2026-11-24 (C5): no deletion is asked for while banned.
+                    // The page is never open on a locked account (Open shows the
+                    // ban page; Tick closes the page and disarms this row); this
+                    // refusal covers a release Tick flushes in the lock's frame.
+                    if (BanState.Locked) { dirty = true; return; }
                     // Item 13 round 2: while a settings test drives this page the
                     // confirmation reaches a stub and no deletion request is sent.
                     if (SettingsTestRunning)
@@ -14975,8 +16009,13 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                         }
                         else
                         {
+                            // The look of 2026-11-24, L4: the server's refusal
+                            // reads as a refusal, in the colour of this press's
+                            // other failure.
                             if (txtDeleteStatus != null)
-                                UIFactory.SetTextRaw(txtDeleteStatus, I18n.TrF("<color=#FF6666>Deletion failed: {0}</color>", msg));
+                                UIFactory.SetTextRaw(txtDeleteStatus, msg == ApiClient.DeleteRefusedBanned
+                                    ? "<color=#FF6666>" + BanRules.DeletionLine() + "</color>"
+                                    : I18n.TrF("<color=#FF6666>Deletion failed: {0}</color>", msg));
                         }
                         dirty = true;
                     });
@@ -14986,7 +16025,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 new Vector2(90, 26),
                 () =>
                 {
-                    if (!ClickGuard.Claim()) return;
+                    if (Time.frameCount == sdrArmFrame) return;   // the arming gesture's own frame (M1)
                     deleteArmed = false;
                     dirty = true;
                 });
@@ -15204,9 +16243,6 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             if (ingameChatToggleTxt != null && Plugin.ShowIngameChat != null) PaintIngameChat(ingameChatToggleTxt, CompetitiveUI.CurrentChatOverlayMode());
             if (chatTtlTxt != null) PaintChatTtl(chatTtlTxt, Plugin.ChatOverlaySeconds != null ? Plugin.ChatOverlaySeconds.Value : 25f);
             if (cursorShapeTxt != null) PaintCursorShape(cursorShapeTxt, CursorColorCosmetic.CurrentShape);
-            if (avatarAutoTxt != null && Plugin.AvatarAutoSwitch != null) PaintAvatarAuto(avatarAutoTxt, Plugin.AvatarAutoSwitch.Value);
-            if (avatarModTxt != null && Plugin.AvatarModdedPreset != null) PaintAvatarModded(avatarModTxt, Plugin.AvatarModdedPreset.Value);
-            if (avatarVanTxt != null && Plugin.AvatarVanillaPreset != null) PaintAvatarVanilla(avatarVanTxt, Plugin.AvatarVanillaPreset.Value);
             if (trailToggleTxt != null && Plugin.ShowTrails != null) PaintTrails(trailToggleTxt, Plugin.ShowTrails.Value);
             if (blockDbgToggleTxt != null && Plugin.ShowBlockDebug != null) PaintBlockDebug(blockDbgToggleTxt, Plugin.ShowBlockDebug.Value);
             if (playerColorToggleTxt != null && Plugin.ShowPlayerColors != null) PaintPlayerColors(playerColorToggleTxt, Plugin.ShowPlayerColors.Value);
@@ -15453,26 +16489,6 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             UIFactory.SetTextRaw(t, I18n.TrF("Cursor: <color=#88CCFF>{0}</color>", ShapeLabelTr(id)));
         }
 
-        // Item 19: the switch's two states are whole-string keys (never
-        // label + Tr("ON"), #298c); the dropdowns compose an already
-        // translated value into a translated template and paint raw.
-        private static void PaintAvatarAuto(object t, bool on)
-        {
-            UIFactory.SetText(t, on
-                ? "Avatar auto-switch: <color=#88CCFF>ON</color>"
-                : "Avatar auto-switch: <color=#88CCFF>OFF</color>");
-        }
-
-        private static void PaintAvatarModded(object t, int v)
-        {
-            UIFactory.SetTextRaw(t, I18n.TrF("Modded avatar: <color=#88CCFF>{0}</color>", AvatarDefaults.PresetLabel(v)));
-        }
-
-        private static void PaintAvatarVanilla(object t, int v)
-        {
-            UIFactory.SetTextRaw(t, I18n.TrF("Vanilla avatar: <color=#88CCFF>{0}</color>", AvatarDefaults.PresetLabel(v)));
-        }
-
         private static void PaintTrails(object t, bool on)
         {
             UIFactory.SetText(t, on
@@ -15698,6 +16714,11 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         }
         private static float _multiAutoFetchAt=-999f;
 
+        /// <summary>UI pass 1 (1B, the look's CUT Content/RSRN): whether one Recent-Series line fits its row, measured
+        /// with the rows' own style (the status element's) against the width of the column the rows fill. A room or a
+        /// measure not yet known (0) counts as fitting, so the line stays as built.</summary>
+        private static bool SeriesFits(string line){var rt=recentSeriesRowsParent as RectTransform;float room=rt!=null?rt.rect.width-2f:0f;if(room<=0f)return true;float w=UIFactory.MeasureTextWidth(txtRecentSeries,line);return w<=0f||w<=room;}
+
         /// <summary>One Recent-Series line for a non-1v1 mode. The winner side,
         /// score and labels arrive already composed from the server, so this only
         /// formats. Mode tag is ASCII (#47 - the game font has no box-draw or
@@ -15718,11 +16739,17 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             // wide as the 1v1 row above it (2x16 names + two "(1842)" tags). The
             // unrated modes carry no elo tails, so they get that space back.
             int budget=(wElo.Length==0&&lElo.Length==0)?44:36;
-            string leftFit,rightFit;
-            FitLabelPair(m.left_label??"?",ServerTextRules.SeriesRightLabel(m.mode,m.right_label)??"?",budget,out leftFit,out rightFit);
-            string line=$"<color=#8899AA>{tag}</color> <color=#FFFFFF>{Nm(leftFit)}</color>{wElo}"
-                      +$"  <b>{ServerTextRules.SeriesScore(m.mode,m.score)}</b>  <color=#AAAAAA>{Nm(rightFit)}</color>{lElo}"
-                      +(m.mode=="ffa"?FfaSettingsSummary(m.ffa_settings):RulesTag(m.has_rules,m.rules_ff,m.rules_sc,m.mode=="1v2"?(bool?)m.rules_xp:null))+"\n";
+            string leftFit,rightFit,line;
+            // UI pass 1 (1B, the look's CUT Content/RSRN): the label budget gives way by measure, two characters a step down to 12, so the tag, the score, the ratings and the settings or rules tag stay whole.
+            string tailT=m.mode=="ffa"?FfaSettingsSummary(m.ffa_settings):RulesTag(m.has_rules,m.rules_ff,m.rules_sc,m.mode=="1v2"?(bool?)m.rules_xp:null);
+            for(;;budget-=2)
+            {
+                FitLabelPair(m.left_label??"?",ServerTextRules.SeriesRightLabel(m.mode,m.right_label)??"?",budget,out leftFit,out rightFit);
+                line=$"<color=#8899AA>{tag}</color> <color=#FFFFFF>{Nm(leftFit)}</color>{wElo}"
+                    +$"  <b>{ServerTextRules.SeriesScore(m.mode,m.score)}</b>  <color=#AAAAAA>{Nm(rightFit)}</color>{lElo}"+tailT;
+                if(budget<=12||SeriesFits(line))break;
+            }
+            line+="\n";
             if(m.bets!=null)
             {
                 foreach(var b in m.bets)
@@ -15730,19 +16757,26 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                     // bet_on_label is a full team label for 2v2 ("A + B"), so it
                     // needs the same per-name fitting as the header (#126) — a flat
                     // Trunc here produced the same "bet on GalaxyIce + .." rows.
-                    string who=b.bettor_name==myName?I18n.Tr("<b>You</b>"):FfaSafeRich(Trunc(b.bettor_name??"?",14));
-                    string on=FfaSafeRich(FitLabel(b.bet_on_label??"?",22));
-                    // Explicit server state, never `payout > amount` — that test
-                    // renders a REFUND as a loss (#107). Mod furniture TrF'd;
-                    // names/labels are server/user data riding in holes.
-                    if(b.state=="won")
-                        line+="    "+I18n.TrF("<color=#88CC88>-> {0} bet {1}g on {2} -> <b>+{3}g</b></color>",who,b.amount,on,b.payout)+"\n";
-                    else if(b.state=="refunded")
-                        line+="    "+I18n.TrF("<color=#AA9955>-> {0} bet {1}g on {2} - refunded</color>",who,b.amount,on)+"\n";
-                    else if(b.state=="open")
-                        line+="    "+I18n.TrF("<color=#7788AA>-> {0} bet {1}g on {2} - pending</color>",who,b.amount,on)+"\n";
-                    else
-                        line+="    "+I18n.TrF("<color=#664444>-> {0} bet {1}g on {2} - lost</color>",who,b.amount,on)+"\n";
+                    // UI pass 1 (1B, the look's CUT Content/RSRN): the bettor and the label give way by measure, two characters a step down to 8, so the amounts and the outcome stay whole.
+                    int betAt=line.Length;
+                    for(int nb=22;;nb-=2)
+                    {
+                        line=line.Substring(0,betAt);
+                        string who=b.bettor_name==myName?I18n.Tr("<b>You</b>"):FfaSafeRich(Trunc(b.bettor_name??"?",Math.Min(14,nb)));
+                        string on=FfaSafeRich(FitLabel(b.bet_on_label??"?",nb));
+                        // Explicit server state, never `payout > amount` — that test
+                        // renders a REFUND as a loss (#107). Mod furniture TrF'd;
+                        // names/labels are server/user data riding in holes.
+                        if(b.state=="won")
+                            line+="    "+I18n.TrF("<color=#88CC88>-> {0} bet {1}g on {2} -> <b>+{3}g</b></color>",who,b.amount,on,b.payout)+"\n";
+                        else if(b.state=="refunded")
+                            line+="    "+I18n.TrF("<color=#AA9955>-> {0} bet {1}g on {2} - refunded</color>",who,b.amount,on)+"\n";
+                        else if(b.state=="open")
+                            line+="    "+I18n.TrF("<color=#7788AA>-> {0} bet {1}g on {2} - pending</color>",who,b.amount,on)+"\n";
+                        else
+                            line+="    "+I18n.TrF("<color=#664444>-> {0} bet {1}g on {2} - lost</color>",who,b.amount,on).Replace("<color=#664444>","<color=#AF7676>")+"\n";   // UI pass 1 (1B, the look's FAINT lost bets): #664444 read 2.03 to 1 on #181B22; #AF7676 reads 4.66, hue and saturation kept, still the dimmest bet; the key keeps its colour, so it changes after the lookup
+                        if(nb<=8||SeriesFits(line.Substring(betAt).TrimEnd('\n')))break;
+                    }
                 }
             }
             return line;
@@ -15860,7 +16894,11 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 // carried blanked all 50 rows -- every name goes through Nm, and
                 // each row now has its own element.
                 string wNameT=Nm(wName,16), lNameT=Nm(lName,16);
-                string txt=$"<color={wCol}>{wNameT}</color>{wRatingTag}{wElo}  <b>{wScore}-{lScore}</b>  <color={lCol}>{lNameT}</color>{lRatingTag}{lElo}{RulesTag(s.has_rules,s.rules_ff,s.rules_sc)}\n";
+                // UI pass 1 (1B, the look's CUT Content/RSRN): the names give way by measure, two characters a step down to 6, so the ratings, the score and the rules tag stay whole.
+                string rulesT=RulesTag(s.has_rules,s.rules_ff,s.rules_sc);
+                string txt="";
+                for(int nc=14;;nc-=2){txt=$"<color={wCol}>{wNameT}</color>{wRatingTag}{wElo}  <b>{wScore}-{lScore}</b>  <color={lCol}>{lNameT}</color>{lRatingTag}{lElo}{rulesT}";if(nc<6||SeriesFits(txt))break;wNameT=Nm(wName,nc);lNameT=Nm(lName,nc);}
+                txt+="\n";
                 // Bet sub-rows under each series. Indent + smaller font + green for winners,
                 // dim grey for losers. Show "AsteRiA bet 500g on Sid -> +505g" style.
                 if (s.bets != null && s.bets.Count > 0)
@@ -15871,7 +16909,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                         if (b.won)
                             txt += $"    <color=#88CC88>-> {bettorTag} bet {b.amount}g on {Nm(b.bet_on_name ?? "?", 12)} -> <b>+{b.payout}g</b></color>\n";
                         else
-                            txt += $"    <color=#664444>-> {bettorTag} bet {b.amount}g on {Nm(b.bet_on_name ?? "?", 12)} - lost</color>\n";
+                            txt += $"    <color=#AF7676>-> {bettorTag} bet {b.amount}g on {Nm(b.bet_on_name ?? "?", 12)} - lost</color>\n";   // UI pass 1 (1B, the look's FAINT lost bets): the same #AF7676 as the translated line, 4.66 to 1
                     }
                 }
                 rows.Add(txt);
@@ -15982,7 +17020,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         /// mid-life column), so nothing prints a zero it did not receive.
         ///
         /// Deliberately reuses the pane headline's ALREADY-SHIPPED key
-        /// "RD: {0:F0}    Peak: {1:F0}" — same holes, same arg types, so it
+        /// "RD: {0:N0}    Peak: {1:N0}" — same holes, same arg types, so it
         /// needs no new translation and the 2v2/FFA lines read identically to
         /// the 1v1 line above them. A stored peak can be NULL on a row that
         /// predates its column; peak is by definition never below the current
@@ -15994,10 +17032,10 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         private static string RatingBits(float rating,float rd,float peak)
         {
             if(rating<=0f)return "";
-            string head="<b>"+rating.ToString("F0",_INV)+"</b>";
+            string head="<b>"+RecordLineRules.Num(rating)+"</b>";
             if(rd<=0f)return head;
             return head+"  <color=#888>"
-                 +I18n.TrF("RD: {0:F0}    Peak: {1:F0}",rd,Mathf.Max(peak,rating))+"</color>";
+                 +I18n.TrF("RD: {0:N0}    Peak: {1:N0}",rd,Mathf.Max(peak,rating))+"</color>";
         }
 
         /// <summary>Head + standing tail for each mode, kept SEPARATE because
@@ -16048,7 +17086,9 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         private static string OvtStandingTail(ApiClient.PlayerStatsData s)
         {
             if(s==null)return "";
-            return StandingTail(s.ovt_standing,s.ovt_standing_population);
+            string t;   // the accessor owns the not-on-that-board answer; the words say which board
+            if(!ApiClient.TryFormatStanding(s.ovt_standing,s.ovt_standing_population,out t))return "";
+            return "<color=#888>"+I18n.TrF("1v2 board: #{0} of {1}",RecordLineRules.Num(s.ovt_standing),RecordLineRules.Num(s.ovt_standing_population))+"</color>";
         }
 
         /// <summary>Write one mode line, MEASURED rather than budgeted: the
@@ -16157,8 +17197,8 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             int osw=s.ovt_solo_wins,osl=s.ovt_solo_losses,odw=s.ovt_duo_wins,odl=s.ovt_duo_losses;
             if(osw+osl+odw+odl<=0)
                 return hideWhenUnplayed?"":I18n.Tr("<color=#9BE8A0>1v2:</color> -");
-            string solo=osw+osl>0?I18n.TrF("Solo {0}W/{1}L",osw,osl):I18n.Tr("Solo -");
-            string duo=odw+odl>0?I18n.TrF("Duo {0}W/{1}L",odw,odl):I18n.Tr("Duo -");
+            string solo=osw+osl>0?I18n.TrF("Solo {0}W / {1}L ({2})",RecordLineRules.Num(osw),RecordLineRules.Num(osl),RecordLineRules.Share(osw,osl)):I18n.Tr("Solo none");
+            string duo=odw+odl>0?I18n.TrF("Duo {0}W / {1}L ({2})",RecordLineRules.Num(odw),RecordLineRules.Num(odl),RecordLineRules.Share(odw,odl)):I18n.Tr("Duo none");
             return I18n.TrF("<color=#9BE8A0>1v2:</color> {0}  <color=#888>|</color>  {1}",solo,duo);
         }
 
@@ -16167,33 +17207,35 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         defaulted to steam_id during the get_or_create_player initial creation). User reported
         "all of my names are showing up as the steam id instead of the name in the top left". */
         RefreshTopLeftName();   // Aug 31: shared helper — see its comment (review r1 finds 6/7)
-        UIFactory.SetText(txtRating,$"{s.rating:F0}");/* Aug 13 (owner): the rank TIER sits beside the 1v1 Peak, in the tier's own colour. rank_color is pushed from the real Discord role colours - the same source the leaderboard's rating cell uses - so the two surfaces cannot disagree about what Gold looks like. Reuses the leaderboard detail's EXISTING "Rank:" key verbatim, so this adds no translation (#289). SetTextRaw because both halves are translated separately and a composed string must never be looked up again (#298c). Omitted entirely when the server sent no tier, rather than emitting an empty colour tag. */string _rkCol=string.IsNullOrEmpty(s.rank_color)?"#FFFFFF":s.rank_color;string _rkTier=string.IsNullOrEmpty(s.rank_name)?"":"    "+I18n.TrF("Rank: <b><color={0}>{1}</color></b>",_rkCol,s.rank_name);UIFactory.SetTextRaw(txtRD,I18n.TrF("RD: {0:F0}    Peak: {1:F0}",s.rating_deviation,s.peak_rating)+_rkTier);/* Aug 12 item 2: the per-mode block under the 1v1 headline. */RefreshModeRatingPane(s);UIFactory.SetText(txtLevel,I18n.TrF("Level {0}",s.level));if(s.level<100&&s.xp_for_next_level>0){UIFactory.SetText(txtXPProg,I18n.TrF("{0}/{1} XP",s.xp_into_level,s.xp_for_next_level));UIFactory.SetFill(xpFill,(float)s.xp_into_level/s.xp_for_next_level);}else{UIFactory.SetText(txtXPProg,"MAX");UIFactory.SetFill(xpFill,1f);}UIFactory.SetText(txtTotalXP,I18n.TrF("{0:N0} XP",s.total_xp));var history=ApiClient.CachedMatchHistory;var sR=history?.FindAll(m=>m.is_ranked)??new List<ApiClient.MatchHistoryEntry>();var sC=history?.FindAll(m=>!m.is_ranked)??new List<ApiClient.MatchHistoryEntry>();/* Bug 263: while a search query is active the HISTORY LISTS render from the server-filtered search cache (or an instant client-side filter until it arrives) — but ONLY the lists: streaks and summary stats keep the unfiltered sR/sC (review r1 find 4: substituting filtered data corrupted the displayed global casual streak). */var hR=sR;var hC=sC;{string _hq=histSearch?.Trim()??"";if(_hq.Length>0){List<ApiClient.MatchHistoryEntry> filtered;if(ApiClient.MatchHistorySearch!=null&&string.Equals(ApiClient.MatchHistorySearchQuery,ApiClient.CanonicalizeHistoryQuery(_hq),StringComparison.Ordinal))filtered=ApiClient.MatchHistorySearch;else filtered=history?.FindAll(m=>!string.IsNullOrEmpty(m.opponent_name)&&m.opponent_name.IndexOf(_hq,StringComparison.OrdinalIgnoreCase)>=0)??new List<ApiClient.MatchHistoryEntry>();hR=filtered.FindAll(m=>m.is_ranked);hC=filtered.FindAll(m=>!m.is_ranked);}}
+        UIFactory.SetText(txtRating,RecordLineRules.Num(s.rating));/* Aug 13 (owner): the rank TIER sits beside the 1v1 Peak, in the tier's own colour. rank_color is pushed from the real Discord role colours - the same source the leaderboard's rating cell uses - so the two surfaces cannot disagree about what Gold looks like. Reuses the leaderboard detail's EXISTING "Rank:" key verbatim, so this adds no translation (#289). SetTextRaw because both halves are translated separately and a composed string must never be looked up again (#298c). Omitted entirely when the server sent no tier, rather than emitting an empty colour tag. */string _rkCol=ReadableColorRules.Hex(s.rank_color,"#FFFFFF");string _rkTier=string.IsNullOrEmpty(s.rank_name)?"":"    "+I18n.TrF("Rank: <b><color={0}>{1}</color></b>",_rkCol,s.rank_name);UIFactory.SetTextRaw(txtRD,I18n.TrF("RD: {0:N0}    Peak: {1:N0}",s.rating_deviation,s.peak_rating)+_rkTier);/* Aug 12 item 2: the per-mode block under the 1v1 headline. */RefreshModeRatingPane(s);UIFactory.SetText(txtLevel,I18n.TrF("Level {0}",s.level));if(s.level<100&&s.xp_for_next_level>0){UIFactory.SetText(txtXPProg,I18n.TrF("{0:N0} / {1:N0} XP",s.xp_into_level,s.xp_for_next_level));UIFactory.SetFill(xpFill,(float)s.xp_into_level/s.xp_for_next_level);}else{UIFactory.SetText(txtXPProg,"MAX");UIFactory.SetFill(xpFill,1f);}UIFactory.SetText(txtTotalXP,I18n.TrF("{0:N0} XP",s.total_xp));UIFactory.HoldWidth(txtLevel);UIFactory.HoldWidth(txtXPProg);UIFactory.HoldWidth(txtTotalXP);var history=ApiClient.CachedMatchHistory;var sR=history?.FindAll(m=>m.is_ranked)??new List<ApiClient.MatchHistoryEntry>();var sC=history?.FindAll(m=>!m.is_ranked)??new List<ApiClient.MatchHistoryEntry>();/* Bug 263: while a search query is active the HISTORY LISTS render from the server-filtered search cache (or an instant client-side filter until it arrives) — but ONLY the lists: streaks and summary stats keep the unfiltered sR/sC (review r1 find 4: substituting filtered data corrupted the displayed global casual streak). */var hR=sR;var hC=sC;{string _hq=histSearch?.Trim()??"";if(_hq.Length>0){List<ApiClient.MatchHistoryEntry> filtered;if(ApiClient.MatchHistorySearch!=null&&string.Equals(ApiClient.MatchHistorySearchQuery,ApiClient.CanonicalizeHistoryQuery(_hq),StringComparison.Ordinal))filtered=ApiClient.MatchHistorySearch;else filtered=history?.FindAll(m=>!string.IsNullOrEmpty(m.opponent_name)&&m.opponent_name.IndexOf(_hq,StringComparison.OrdinalIgnoreCase)>=0)??new List<ApiClient.MatchHistoryEntry>();hR=filtered.FindAll(m=>m.is_ranked);hC=filtered.FindAll(m=>!m.is_ranked);}}
 /* Casual W/L + sweeps come from the SERVER stats, not a local history scan:
  * since the v1.32.1 lazy history load the cache only holds the head ~400
  * matches, so scanning it understated lifetime numbers (Sid: "casual losses
  * gone" — his 28 lifetime losses had 1 inside the window). sR/sC stay for
  * the CURRENT-streak calcs, which are inherently recent. */
-int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_taken;int rW=s.ranked_series_wins,rL=s.ranked_series_losses;UIFactory.SetText(txtRankedRec,rW+rL>0?I18n.TrF("<color=#FFD94D>Ranked (series):</color> {0}W / {1}L ({2})",rW,rL,rL>0?$"{(float)rW/rL:F1}":$"{rW}:0"):I18n.Tr("<color=#FFD94D>Ranked:</color> -"));/* July 20 item 5: the old single line mixed UNITS — "Streak" was per-GAME
+int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_taken;int rW=s.ranked_series_wins,rL=s.ranked_series_losses;UIFactory.SetText(txtRankedRec,rW+rL>0?I18n.TrF("<color=#FFD94D>Ranked (series):</color> {0}W / {1}L ({2})",RecordLineRules.Num(rW),RecordLineRules.Num(rL),RecordLineRules.Share(rW,rL)):I18n.Tr("<color=#FFD94D>Ranked:</color> -"));/* July 20 item 5: the old single line mixed UNITS — "Streak" was per-GAME
  * (client calc over the cached history head) while "Best" was per-SERIES
  * (server walk) with no label; Sid's real 177-game best never displayed and
  * "Best: 128W" (his true series best) read as an uncounted game streak.
  * Now: two labeled lines, both from new server fields (full-history, no
- * 400-row cache cap); client CalcStreak stays only as an old-server fallback. */
-{int gCur=s.current_ranked_game_streak!=0?s.current_ranked_game_streak:(sR.Count>0?CalcStreak(sR):0);int gBest=s.best_ranked_game_streak;int srCur=s.current_ranked_series_streak;int srBest=s.best_ranked_series_streak>0?s.best_ranked_series_streak:s.best_ranked_streak;if(gCur==0&&gBest==0&&srCur==0&&srBest==0)UIFactory.SetText(txtRankedStrk,"");else{string gc=gCur>=0?"#00FF00":"#FF6666";string sc2=srCur>=0?"#00FF00":"#FF6666";string l1=(gCur>=0?I18n.TrF("  <color={0}>Game streak: {1}W</color>",gc,gCur):I18n.TrF("  <color={0}>Game streak: {1}L</color>",gc,-gCur))+(gBest>0?I18n.TrF("  Best: {0}W",gBest):"");string l2=(srCur>=0?I18n.TrF("  <color={0}>Series streak: {1}W</color>",sc2,srCur):I18n.TrF("  <color={0}>Series streak: {1}L</color>",sc2,-srCur))+(srBest>0?I18n.TrF("  Best: {0}W",srBest):"");UIFactory.SetText(txtRankedStrk,l1+"\n"+l2);}}/* 2v2 line — shows the parallel Glicko / W-L / streak. Hidden when no 2v2 series played, since the row otherwise reads as a confusing 0-0/1500 default. */{var t2=ApiClient.CachedTeamStats;if(t2!=null&&(t2.series_wins+t2.series_losses)>0){string ratio=t2.series_losses>0?$"{(float)t2.series_wins/t2.series_losses:F1}":t2.series_wins>0?$"{t2.series_wins}:0":"0:0";UIFactory.SetText(txtTeam2v2Rec,I18n.TrF("<color=#FFB347>2v2:</color> {0}W / {1}L ({2})  <color=#888>Rating:</color> {3:F0}  <color=#888>Peak:</color> {4:F0}",t2.series_wins,t2.series_losses,ratio,t2.rating,t2.peak_rating));int st2=t2.current_streak;if(st2!=0){string c2=st2>0?"#00FF00":"#FF6666";UIFactory.SetText(txtTeam2v2Strk,st2>0?I18n.TrF("  <color={0}>Streak: {1}W</color>",c2,st2):I18n.TrF("  <color={0}>Streak: {1}L</color>",c2,-st2));}else UIFactory.SetText(txtTeam2v2Strk,"");}else{UIFactory.SetText(txtTeam2v2Rec,I18n.Tr("<color=#FFB347>2v2:</color> -"));UIFactory.SetText(txtTeam2v2Strk,"");}}/* Bug #130: 1v2 (split by seat, like the 1v2 tab) and FFA. Same
+ * 400-row cache cap). Both read the server's numbers only: a series a
+ * moderator voided stays out of every shown streak, and only the server's
+ * walks can leave it out (the loaded history rows cannot mark it). */
+{int gCur=s.current_ranked_game_streak;int gBest=s.best_ranked_game_streak;int srCur=s.current_ranked_series_streak;int srBest=s.best_ranked_series_streak>0?s.best_ranked_series_streak:s.best_ranked_streak;if(gCur==0&&gBest==0&&srCur==0&&srBest==0)UIFactory.SetText(txtRankedStrk,"");else{string gc=gCur>=0?"#00FF00":"#FF6666";string sc2=srCur>=0?"#00FF00":"#FF6666";string l1=(gCur>=0?I18n.TrF("  <color={0}>Game streak: {1}W</color>",gc,gCur):I18n.TrF("  <color={0}>Game streak: {1}L</color>",gc,-gCur))+(gBest>0?I18n.TrF("  Best: {0}W",gBest):"");string l2=(srCur>=0?I18n.TrF("  <color={0}>Series streak: {1}W</color>",sc2,srCur):I18n.TrF("  <color={0}>Series streak: {1}L</color>",sc2,-srCur))+(srBest>0?I18n.TrF("  Best: {0}W",srBest):"");UIFactory.SetText(txtRankedStrk,l1+"\n"+l2);}}/* 2v2 line — shows the parallel Glicko / W-L / streak. Hidden when no 2v2 series played, since the row otherwise reads as a confusing 0-0/1500 default. */{var t2=ApiClient.CachedTeamStats;if(t2!=null&&(t2.series_wins+t2.series_losses)>0){UIFactory.SetText(txtTeam2v2Rec,I18n.TrF("<color=#FFB347>2v2:</color> {0}W / {1}L ({2})",RecordLineRules.Num(t2.series_wins),RecordLineRules.Num(t2.series_losses),RecordLineRules.Share(t2.series_wins,t2.series_losses)));/* UI pass 1 (U6): its rating and peak stand in the Glicko-2 card */int st2=t2.current_streak;if(st2!=0){string c2=st2>0?"#00FF00":"#FF6666";UIFactory.SetText(txtTeam2v2Strk,st2>0?I18n.TrF("  <color={0}>Streak: {1}W</color>",c2,st2):I18n.TrF("  <color={0}>Streak: {1}L</color>",c2,-st2));}else UIFactory.SetText(txtTeam2v2Strk,"");}else{UIFactory.SetText(txtTeam2v2Rec,I18n.Tr("<color=#FFB347>2v2:</color> -"));UIFactory.SetText(txtTeam2v2Strk,"");}}/* Bug #130: 1v2 (split by seat, like the 1v2 tab) and FFA. Same
         "hide behind a dash when unplayed" rule as the 2v2 line above — a 0-0 row
         reads as a bug. 1v2 carries no rating anywhere in the client (Aug 13):
         nothing server-side writes glicko_ratings_1v2.rating, so the mode has a
-        record and a board position and no Elo at all. *//* Aug 13 (owner): 1v2 left the Glicko-2 block, so its BOARD POSITION arrives here beside the W/L - the 1v2 board is ordered by games then win rate, which makes the standing a record fact rather than a rating one. Written through WriteModeLine, not SetText, because the composed line plus "Rank #n of N" measures past this cell in several locales: WriteModeLine moves the standing onto a second line inside the SAME element and grows it, so nothing is clipped away and no width is guessed (#292). */WriteModeLine(txtOvtRec,OvtRecordHead(s),OvtStandingTail(s),24f);{int fg=s.ffa_games,fw=s.ffa_wins;if(fg>0){float wr=100f*fw/fg;float t3=100f*s.ffa_top3/fg;UIFactory.SetText(txtFfaRec,I18n.TrF("<color=#C48CFF>FFA:</color> {0}W / {1}L ({2:F0}% win)",fw,fg-fw,wr));/* Gate on the COUNT of games carrying damage telemetry, not on the value
+        record and a board position and no Elo at all. *//* Aug 13 (owner): 1v2 left the Glicko-2 block, so its BOARD POSITION arrives here beside the W/L - the 1v2 board is ordered by games then win rate, which makes the standing a record fact rather than a rating one. Written through WriteModeLine, not SetText, because the composed line plus "Rank #n of N" measures past this cell in several locales: WriteModeLine moves the standing onto a second line inside the SAME element and grows it, so nothing is clipped away and no width is guessed (#292). */WriteModeLine(txtOvtRec,OvtRecordHead(s),OvtStandingTail(s),24f);{int fg=s.ffa_games,fw=s.ffa_wins;if(fg>0){float t3=100f*s.ffa_top3/fg;UIFactory.SetText(txtFfaRec,I18n.TrF("<color=#C48CFF>FFA:</color> {0}W / {1}L ({2})",RecordLineRules.Num(fw),RecordLineRules.Num(fg-fw),RecordLineRules.Share(fw,fg-fw)));/* Gate on the COUNT of games carrying damage telemetry, not on the value
         (review find): pre-telemetry games have no data at all, but a real game
-        where the player dealt zero damage is a legitimate 0.0 that must show. */string dmg=s.ffa_damage_games>0?I18n.TrF("  Dmg/game: {0:F0}",s.ffa_avg_damage):"";UIFactory.SetText(txtFfaExtra,I18n.TrF("  Top 3: {0:F0}%  Kills/game: {1:F1}  Avg place: {2:F1}{3}",t3,s.ffa_avg_kills,s.ffa_avg_placement,dmg));}else{UIFactory.SetText(txtFfaRec,I18n.Tr("<color=#C48CFF>FFA:</color> -"));UIFactory.SetText(txtFfaExtra,"");}}UIFactory.SetText(txtCasualRec,cW+cL>0?I18n.TrF("Casual: {0}W / {1}L ({2})",cW,cL,cL>0?$"{(float)cW/cL:F1}":cW>0?$"{cW}:0":""):I18n.Tr("Casual: -"));if(sC.Count>0){int st=CalcStreak(sC);string c=st>0?"#00FF00":"#FF6666";UIFactory.SetText(txtCasualStrk,(st>0?I18n.TrF("  <color={0}>Streak: {1}W</color>",c,st):I18n.TrF("  <color={0}>Streak: {1}L</color>",c,-st))+(s.best_casual_streak>0?I18n.TrF("  Best: {0}W",s.best_casual_streak):""));}else UIFactory.SetText(txtCasualStrk,"");UIFactory.SetText(txtSweeps,I18n.TrF("Sweeps: <color=#00FF00>5-0 x{0}</color>  <color=#FF6666>0-5 x{1}</color>",sweepG,sweepT));UIFactory.SetText(txtTotalRec,I18n.TrF("Total: {0} ({1}W / {2}L)  <color=#FFD94D>Gold: {3}</color>",s.total_matches,s.wins,s.losses,s.gold_earned - s.gold_spent));/* Hit% / Block% lifetime - one-sided totals (only the reporter-side's client has these
+        where the player dealt zero damage is a legitimate 0.0 that must show. */string dmg=s.ffa_damage_games>0?I18n.TrF("  Dmg/game: {0:F0}",s.ffa_avg_damage):"";UIFactory.SetText(txtFfaExtra,I18n.TrF("  Top 3: {0:F0}%  Kills/game: {1:F1}  Avg place: {2:F1}{3}",t3,s.ffa_avg_kills,s.ffa_avg_placement,dmg));}else{UIFactory.SetText(txtFfaRec,I18n.Tr("<color=#C48CFF>FFA:</color> -"));UIFactory.SetText(txtFfaExtra,"");}}UIFactory.SetText(txtCasualRec,cW+cL>0?I18n.TrF("Casual: {0}W / {1}L ({2})",RecordLineRules.Num(cW),RecordLineRules.Num(cL),RecordLineRules.Share(cW,cL)):I18n.Tr("Casual: -"));/* Bug report 463: the casual streak is the server's current_casual_streak (its full-history walk, the same one "Best" comes from), and nothing else: a voided series stays out of it, which a count over the loaded history rows could not do. The server always sends the field, so a 0 is a real 0: beside a best above 0 the line shows 0W and the best, and it is empty only when the best is 0 too, as for any player who never had a streak. The ranked game streak above reads its server number the same way. */{int st=s.current_casual_streak;if(st!=0||s.best_casual_streak>0){string c=st>=0?"#00FF00":"#FF6666";UIFactory.SetText(txtCasualStrk,(st>=0?I18n.TrF("  <color={0}>Streak: {1}W</color>",c,st):I18n.TrF("  <color={0}>Streak: {1}L</color>",c,-st))+(s.best_casual_streak>0?I18n.TrF("  Best: {0}W",s.best_casual_streak):""));}else UIFactory.SetText(txtCasualStrk,"");}UIFactory.SetText(txtSweeps,I18n.TrF("Sweeps: <color=#00FF00>5-0 x{0}</color>  <color=#FF6666>0-5 x{1}</color>",RecordLineRules.Num(sweepG),RecordLineRules.Num(sweepT)));UIFactory.SetText(txtTotalRec,I18n.TrF("Total: {0} ({1}W / {2}L)  <color=#FFD94D>Gold: {3}</color>",RecordLineRules.Num(s.total_matches),RecordLineRules.Num(s.wins),RecordLineRules.Num(s.losses),RecordLineRules.Num(s.gold_earned - s.gold_spent)));/* Hit% / Block% lifetime - one-sided totals (only the reporter-side's client has these
  * counters). Split across two lines in the 44px-tall txtAccuracy field because the
  * combined string overflows 340px at 15pt and TMP wordwrap clips the second line
  * when the field is only 22px tall. Newline gives TMP a proper 2-line render. */
-{string hitLine=s.bullets_fired>0?I18n.TrF("<color=#FF9988>Hit:</color> {0:F1}% ({1}/{2})",(float)s.bullets_hit*100f/s.bullets_fired,s.bullets_hit,s.bullets_fired):I18n.Tr("<color=#FF9988>Hit:</color> -");string blkLine=s.blocks_activated>0?I18n.TrF("<color=#99CCFF>Block:</color> {0:F1}% ({1}/{2})",(float)s.blocks_successful*100f/s.blocks_activated,s.blocks_successful,s.blocks_activated):I18n.Tr("<color=#99CCFF>Block:</color> -");UIFactory.SetText(txtAccuracy,$"{hitLine}\n{blkLine}");}RefreshHistory(hR,hC);RefreshSession();}
+{string hitLine=s.bullets_fired>0?I18n.TrF("<color=#FF9988>Hit:</color> {0:F1}% ({1}/{2})",(float)s.bullets_hit*100f/s.bullets_fired,RecordLineRules.Num(s.bullets_hit),RecordLineRules.Num(s.bullets_fired)):I18n.Tr("<color=#FF9988>Hit:</color> -");string blkLine=s.blocks_activated>0?I18n.TrF("<color=#99CCFF>Block:</color> {0:F1}% ({1}/{2})",(float)s.blocks_successful*100f/s.blocks_activated,RecordLineRules.Num(s.blocks_successful),RecordLineRules.Num(s.blocks_activated)):I18n.Tr("<color=#99CCFF>Block:</color> -");UIFactory.SetText(txtAccuracy,$"{hitLine}\n{blkLine}");}RefreshHistory(hR,hC);RefreshSession();}
         private static void RefreshHistory(List<ApiClient.MatchHistoryEntry> ranked,List<ApiClient.MatchHistoryEntry> casual){/* Bug 263: while searching, the summary totals describe the UNFILTERED history — pages that don't exist under the filter (recon risk 1: the pager would advertise them and the prefetch-at-end trigger would loop). Use loaded counts only, and route the end-of-pages prefetch at the search cache instead. */bool hSearch=!string.IsNullOrEmpty(histSearch?.Trim());/* Review r1 find 5: the search stream is one chronological 400-row window split into two mode lists — an EMPTY category has no pager to reach older rows, so a mode whose matches sit beyond the window would falsely render as "none". Chain-fetch while either category is empty and rows remain (self-limiting: one in-flight fetch at a time; stops at loaded-all or first hit). */if(hSearch&&!ApiClient.MatchHistorySearchLoadedAll&&(ranked.Count==0||casual.Count==0))ApiClient.FetchMatchHistorySearch(MatchTracker.LocalSteamId,histSearch,append:true);CompetitiveUI.ClearCardHoverRegions();foreach(var r in rankedRows){r.root.SetActive(false);r.seriesGO.SetActive(false);}if(ranked.Count>0){var groups=GroupBySeries(ranked);int gpp=3,totalP=(groups.Count+gpp-1)/gpp;/* v1.33 lazy history (item 8): pager shows the FULL page count from the
  * server summary while only a window of matches is loaded; nearing the end
  * of the loaded window prefetches the next chunk. */int fullGroups=hSearch?groups.Count:Math.Max(groups.Count,ApiClient.HistoryTotalRankedGroups);int fullRankedP=Math.Max(totalP,(fullGroups+gpp-1)/gpp);rankedPage=Math.Max(0,Math.Min(rankedPage,totalP-1));if(rankedPage>=totalP-2){if(hSearch){if(!ApiClient.MatchHistorySearchLoadedAll)ApiClient.FetchMatchHistorySearch(MatchTracker.LocalSteamId,histSearch,append:true);}else if(!ApiClient.MatchHistoryLoadedAll)ApiClient.FetchMoreMatchHistory(MatchTracker.LocalSteamId);}int start=rankedPage*gpp,end=Math.Min(start+gpp,groups.Count);int ri=0;for(int g=start;g<end&&ri<rankedRows.Count;g++){var grp=groups[g];if(grp.matches.Count==0)continue;var first=grp.matches[0];if(grp.series_id!=null&&ri<rankedRows.Count){var row=rankedRows[ri];string score=first.series_score??"?-?";bool complete=false,won=false;string _rulesTag=RulesTag(first.has_rules,first.rules_ff,first.rules_sc);/* room rules (Sept 10): series-constant, so the header carries it */try{var p=score.Split('-');int mw=int.Parse(p[0]),tw=int.Parse(p[1]);complete=mw>=2||tw>=2;won=mw>tw;}catch{}UIFactory.SetTextRaw(row.txtSeriesHead,ComposeOpponentCell(row.txtSeriesHead,first,s=>(complete?I18n.TrF("Series {0} {1}  vs {2}",won?"W":"L",score,s):I18n.TrF("Series {0}  vs {1}  (in progress)",score,s))+_rulesTag,HIST_OPP_SERIES_PX,HIST_OPP_BUDGET_SERIES));UIFactory.SetColor(row.txtSeriesHead,complete?(won?C_GREEN:C_RED):C_GOLD);/* Sept 8: the series HEADER is the only place a ranked group renders the opponent's name — every game row under it is filled with indent:true, which nulls opponentSteamId and writes an empty name cell (FillRow below). Without this the hover profile card, which every other player-name surface registers, was unreachable for the whole Ranked History box while Casual (indent:false) and the leaderboard had it. One label = ONE player, which is what RegisterNameHover's contract requires; the 2v2/1v2/FFA history headers name 2-4 players in a single label and so cannot use it as-is. */ProfileCard.RegisterNameHover(row.txtSeriesHead,first.opponent_steam_id);/* The per-match row shows XP->gold (typically 4-5g/match); the series-win bonus (10-12g) was invisible because the history row never referenced series_gold_gained. Find the populated value across matches in this group (server sets it on the last-match-of-series row) and append to the elo line. */int grpSeriesGold=0;foreach(var mm in grp.matches)if(mm.series_gold_gained>grpSeriesGold)grpSeriesGold=mm.series_gold_gained;/* July 20 item 6: also show series gold when the elo delta is 0/absent — losers now
- * earn series gold (tier multipliers) and their rows previously hid it entirely. */if(complete&&(first.series_rating_change!=0f||grpSeriesGold>0)){float rc=first.series_rating_change;string goldStr=grpSeriesGold>0?$" <color=#FFD94D>+{grpSeriesGold}g</color>":"";string eloStr=rc!=0f?I18n.TrF("{0} elo",RatingDeltaText(rc)):"";UIFactory.SetText(row.txtSeriesElo,(eloStr+goldStr).TrimStart());UIFactory.SetColor(row.txtSeriesElo,rc>0?C_GREEN:rc<0?C_RED:C_GOLD);}else UIFactory.SetText(row.txtSeriesElo,"");row.seriesGO.SetActive(true);foreach(var m in grp.matches){if(ri>=rankedRows.Count)break;FillRow(rankedRows[ri],m,true);/* Sept 8 item 5: ONE "Session" per sitting+opponent in this box, on the NEWEST game of the group; the server flags that row (sitting_head, 3 h gap rule = My Stats Session Info) -> ?sitting=<match uuid>. Rows without the flag (old api) get no button. */if(m.sitting_head)SetSessionButton(rankedRows[ri],"sitting",m.match_id);ri++;}}else{FillRow(rankedRows[ri],first,false);if(first.sitting_head)SetSessionButton(rankedRows[ri],"sitting",first.match_id);ri++;}}rPrev.SetActive(rankedPage>0);rNext.SetActive(rankedPage<totalP-1||(hSearch?!ApiClient.MatchHistorySearchLoadedAll:!ApiClient.MatchHistoryLoadedAll));UIFactory.SetText(txtRankedPage,fullRankedP>1?$"{rankedPage+1}/{fullRankedP}":"");}else{rPrev.SetActive(false);rNext.SetActive(false);UIFactory.SetText(txtRankedPage,"");}foreach(var r in casualRows)r.root.SetActive(false);if(casual.Count>0){int mpp=6,totalP=(casual.Count+mpp-1)/mpp;int fullCasual=hSearch?casual.Count:Math.Max(casual.Count,ApiClient.HistoryTotalCasual);int fullCasualP=Math.Max(totalP,(fullCasual+mpp-1)/mpp);casualPage=Math.Max(0,Math.Min(casualPage,totalP-1));if(casualPage>=totalP-2){if(hSearch){if(!ApiClient.MatchHistorySearchLoadedAll)ApiClient.FetchMatchHistorySearch(MatchTracker.LocalSteamId,histSearch,append:true);}else if(!ApiClient.MatchHistoryLoadedAll)ApiClient.FetchMoreMatchHistory(MatchTracker.LocalSteamId);}int start=casualPage*mpp,end=Math.Min(start+mpp,casual.Count);for(int i=start;i<end;i++){int ri=i-start;if(ri<casualRows.Count){FillRow(casualRows[ri],casual[i],false);/* Sept 8 item 5: ONE "Session" per sitting+opponent, on the NEWEST game of the group (server flag sitting_head) -> ?sitting=<match uuid>; the Sept 6 per-room session_uuid runs put a button on every quick-queue game. */if(casual[i].sitting_head)SetSessionButton(casualRows[ri],"sitting",casual[i].match_id);}}cPrev.SetActive(casualPage>0);cNext.SetActive(casualPage<totalP-1||(hSearch?!ApiClient.MatchHistorySearchLoadedAll:!ApiClient.MatchHistoryLoadedAll));UIFactory.SetText(txtCasualPage,fullCasualP>1?$"{casualPage+1}/{fullCasualP}":"");}else{cPrev.SetActive(false);cNext.SetActive(false);UIFactory.SetText(txtCasualPage,"");}}
+ * earn series gold (tier multipliers) and their rows previously hid it entirely. */if(complete&&(first.series_rating_change!=0f||grpSeriesGold>0)){float rc=first.series_rating_change;string goldStr=grpSeriesGold>0?$" <color=#FFD94D>+{grpSeriesGold}g</color>":"";string eloStr=rc!=0f?I18n.TrF("{0} elo",RatingDeltaText(rc)):"";UIFactory.SetText(row.txtSeriesElo,(eloStr+goldStr).TrimStart());UIFactory.SetColor(row.txtSeriesElo,rc>0?C_GREEN:rc<0?C_RED:C_GOLD);}else UIFactory.SetText(row.txtSeriesElo,"");row.seriesGO.SetActive(true);foreach(var m in grp.matches){if(ri>=rankedRows.Count)break;FillRow(rankedRows[ri],m,true);/* Sept 8 item 5: ONE "Session" per sitting+opponent in this box, on the NEWEST game of the group; the server flags that row (sitting_head, 3 h gap rule = My Stats Session Info) -> ?sitting=<match uuid>. Rows without the flag (old api) get no button. */if(SittingSessionShown(m))SetSessionButton(rankedRows[ri],"sitting",m.match_id);ri++;}}else{FillRow(rankedRows[ri],first,false);if(SittingSessionShown(first))SetSessionButton(rankedRows[ri],"sitting",first.match_id);ri++;}}rPrev.SetActive(rankedPage>0);rNext.SetActive(rankedPage<totalP-1||(hSearch?!ApiClient.MatchHistorySearchLoadedAll:!ApiClient.MatchHistoryLoadedAll));UIFactory.SetText(txtRankedPage,fullRankedP>1?$"{rankedPage+1}/{fullRankedP}":"");}else{rPrev.SetActive(false);rNext.SetActive(false);UIFactory.SetText(txtRankedPage,"");}foreach(var r in casualRows)r.root.SetActive(false);if(casual.Count>0){int mpp=6,totalP=(casual.Count+mpp-1)/mpp;int fullCasual=hSearch?casual.Count:Math.Max(casual.Count,ApiClient.HistoryTotalCasual);int fullCasualP=Math.Max(totalP,(fullCasual+mpp-1)/mpp);casualPage=Math.Max(0,Math.Min(casualPage,totalP-1));if(casualPage>=totalP-2){if(hSearch){if(!ApiClient.MatchHistorySearchLoadedAll)ApiClient.FetchMatchHistorySearch(MatchTracker.LocalSteamId,histSearch,append:true);}else if(!ApiClient.MatchHistoryLoadedAll)ApiClient.FetchMoreMatchHistory(MatchTracker.LocalSteamId);}int start=casualPage*mpp,end=Math.Min(start+mpp,casual.Count);for(int i=start;i<end;i++){int ri=i-start;if(ri<casualRows.Count){FillRow(casualRows[ri],casual[i],false);/* Sept 8 item 5: ONE "Session" per sitting+opponent, on the NEWEST game of the group (server flag sitting_head) -> ?sitting=<match uuid>; the Sept 6 per-room session_uuid runs put a button on every quick-queue game. */if(SittingSessionShown(casual[i]))SetSessionButton(casualRows[ri],"sitting",casual[i].match_id);}}cPrev.SetActive(casualPage>0);cNext.SetActive(casualPage<totalP-1||(hSearch?!ApiClient.MatchHistorySearchLoadedAll:!ApiClient.MatchHistoryLoadedAll));UIFactory.SetText(txtCasualPage,fullCasualP>1?$"{casualPage+1}/{fullCasualP}":"");}else{cPrev.SetActive(false);cNext.SetActive(false);UIFactory.SetText(txtCasualPage,"");}}
 
         /// <summary>Half-point score format (item 4): each point is half a round, so
         /// "2-1 with 1-0 partial points" reads "2.5-1" instead of the old "2-1 1-0p".
@@ -16203,7 +17245,7 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
         /// rendered "6-x" (Sid's July 12 item 1). Treat >=2 as already-counted.</summary>
         private static string FmtHalfScore(int rounds,int pts){if(pts>=2)pts=0;return pts>0?(rounds+pts*0.5f).ToString("0.#",System.Globalization.CultureInfo.InvariantCulture):rounds.ToString();}
 
-        private static void FillRow(HistoryRow row,ApiClient.MatchHistoryEntry m,bool indent){string r=m.won?"W":"L";Color c=m.won?C_GREEN:C_RED;UIFactory.SetText(row.txtResult,$"{(indent?"    ":"  ")}{r}  {FmtHalfScore(m.player_rounds_won,m.player_points)}-{FmtHalfScore(m.opponent_rounds_won,m.opponent_points)}");UIFactory.SetColor(row.txtResult,c);/* r2 find 3 / Sept 6 item i: the pixel fit is what keeps this cell out of the FPS column, because FitOneLine leaves it unclipped — and since item i it is the ONLY bound that binds (ComposeOpponentCell: full label, else title dropped whole, else the bare name clipped); the character budget is the fallback for a label TMP cannot measure. HIST_OPP_ROW_PX = the 296px cell less a hair of slack. *//* r3 find 14: TrF the whole template — `$"vs {name}"` produced the dynamic string "vs Alice", which can never match the catalogue key "vs {0}", so this cell stayed English in es/ru (compose-after-Tr, learning #298c). Raw because the text is already translated. */UIFactory.SetTextRaw(row.txtOpp,indent?"":ComposeOpponentCell(row.txtOpp,m,s=>I18n.TrF("vs {0}",s),HIST_OPP_ROW_PX,HIST_OPP_BUDGET_ROW));row.opponentSteamId=indent?null:m.opponent_steam_id;ProfileCard.RegisterNameHover(row.txtOpp,row.opponentSteamId);/* Sept 6 item a: the cell names ONE player (A-6); an indented series sub-row renders no name and registers nothing */UIFactory.SetText(row.txtFps,BuildFpsTag(m));UIFactory.SetText(row.txtPing,BuildPingTag(m));RegisterTeleGraphRectFor(row.txtFps,m.player_fps_timeline,m.opp_fps_timeline,false,m.point_times,m.point_timeline,durationSeconds:m.duration_seconds);RegisterTeleGraphRectFor(row.txtPing,m.player_ping_timeline,m.opp_ping_timeline,true,m.point_times,m.point_timeline,durationSeconds:m.duration_seconds);/* Item 4: per-game combat stats under the FPS line. Only rows with telemetry (post-mig-111 + both mods) render; old rows stay clean. July 22 item 1: split into per-player elements — hovering a Hit% pops that player's fired-vs-hit graph, a Block% pops dmg-taken-vs-blocks, all with point markers. */{string durTag=m.duration_seconds>0?$"      <color=#8FA3B8>{m.duration_seconds/60}:{m.duration_seconds%60:00}</color>":"";UIFactory.SetText(row.txtStats,durTag);string hy="",by="",ky="",ho="",bo="",ko="";if(m.player_bullets_fired>0||m.player_blocks_activated>0){float hp=m.player_bullets_fired>0?100f*m.player_bullets_hit/m.player_bullets_fired:0f;float bp=m.player_blocks_activated>0?100f*m.player_blocks_successful/m.player_blocks_activated:0f;float kps=m.player_active_seconds>0.5f?m.player_keys_pressed/m.player_active_seconds:0f;hy=I18n.TrF("<color=#99B3E6>You: Hit {0}%</color>",hp.ToString("F0",_INV));by=$"<color=#99B3E6>{I18n.TrF("Block {0}%",bp.ToString("F0",_INV))}</color>";ky=$"<color=#99B3E6>{I18n.TrF("{0} keys/s",kps.ToString("F1",_INV))}</color>";if(m.opp_bullets_fired>0||m.opp_blocks_activated>0){/* #308: this disjunction opens the OPPONENT block for blocks alone, which is correct for Block% and keys/s -- but the Hit cell below must gate on opp_bullets_fired SPECIFICALLY. A pre-epoch peer sends JSON null for bullets (ExtractJsonInt reads null back as 0) while opp_blocks_activated stays real, so gating Hit on this disjunction rendered "Opp: Hit 0%" from numbers the epoch deliberately withheld, and registered a hover graph drawn from the un-withheld series underneath it. */float ohp=m.opp_bullets_fired>0?100f*m.opp_bullets_hit/m.opp_bullets_fired:0f;float obp=m.opp_blocks_activated>0?100f*m.opp_blocks_successful/m.opp_blocks_activated:0f;float okps=m.opp_active_seconds>0.5f?m.opp_keys_pressed/m.opp_active_seconds:0f;if(m.opp_bullets_fired>0)ho=I18n.TrF("<color=#E69988>Opp: Hit {0}%</color>",ohp.ToString("F0",_INV));bo=$"<color=#E69988>{I18n.TrF("Block {0}%",obp.ToString("F0",_INV))}</color>";ko=$"<color=#E69988>{I18n.TrF("{0} keys/s",okps.ToString("F1",_INV))}</color>";}}
+        private static void FillRow(HistoryRow row,ApiClient.MatchHistoryEntry m,bool indent){/* SETTINGS-R4 H1: bound by SetSessionButton below (match, session) */string r=m.won?"W":"L";Color c=m.won?C_GREEN:C_RED;UIFactory.SetText(row.txtResult,$"{(indent?"    ":"  ")}{r}  {FmtHalfScore(m.player_rounds_won,m.player_points)}-{FmtHalfScore(m.opponent_rounds_won,m.opponent_points)}");UIFactory.SetColor(row.txtResult,c);/* r2 find 3 / Sept 6 item i: the pixel fit is what keeps this cell out of the FPS column, because FitOneLine leaves it unclipped — and since item i it is the ONLY bound that binds (ComposeOpponentCell: full label, else title dropped whole, else the bare name clipped); the character budget is the fallback for a label TMP cannot measure. HIST_OPP_ROW_PX = the 296px cell less a hair of slack. *//* r3 find 14: TrF the whole template — `$"vs {name}"` produced the dynamic string "vs Alice", which can never match the catalogue key "vs {0}", so this cell stayed English in es/ru (compose-after-Tr, learning #298c). Raw because the text is already translated. */UIFactory.SetTextRaw(row.txtOpp,indent?"":ComposeOpponentCell(row.txtOpp,m,s=>I18n.TrF("vs {0}",s),HIST_OPP_ROW_PX,HIST_OPP_BUDGET_ROW));row.opponentSteamId=indent?null:m.opponent_steam_id;ProfileCard.RegisterNameHover(row.txtOpp,row.opponentSteamId);/* Sept 6 item a: the cell names ONE player (A-6); an indented series sub-row renders no name and registers nothing */UIFactory.SetText(row.txtFps,BuildFpsTag(m));UIFactory.SetText(row.txtPing,BuildPingTag(m));RegisterTeleGraphRectFor(row.txtFps,m.player_fps_timeline,m.opp_fps_timeline,false,m.point_times,m.point_timeline,durationSeconds:m.duration_seconds);RegisterTeleGraphRectFor(row.txtPing,m.player_ping_timeline,m.opp_ping_timeline,true,m.point_times,m.point_timeline,durationSeconds:m.duration_seconds);/* Item 4: per-game combat stats under the FPS line. Only rows with telemetry (post-mig-111 + both mods) render; old rows stay clean. July 22 item 1: split into per-player elements — hovering a Hit% pops that player's fired-vs-hit graph, a Block% pops dmg-taken-vs-blocks, all with point markers. */{string durTag=m.duration_seconds>0?$"      <color=#8FA3B8>{m.duration_seconds/60}:{m.duration_seconds%60:00}</color>":"";UIFactory.SetText(row.txtStats,durTag);string hy="",by="",ky="",ho="",bo="",ko="";if(m.player_bullets_fired>0||m.player_blocks_activated>0){float hp=m.player_bullets_fired>0?100f*m.player_bullets_hit/m.player_bullets_fired:0f;float bp=m.player_blocks_activated>0?100f*m.player_blocks_successful/m.player_blocks_activated:0f;float kps=m.player_active_seconds>0.5f?m.player_keys_pressed/m.player_active_seconds:0f;hy=I18n.TrF("<color=#99B3E6>You: Hit {0}%</color>",hp.ToString("F0",_INV));by=$"<color=#99B3E6>{I18n.TrF("Block {0}%",bp.ToString("F0",_INV))}</color>";ky=$"<color=#99B3E6>{I18n.TrF("{0} keys/s",kps.ToString("F1",_INV))}</color>";if(m.opp_bullets_fired>0||m.opp_blocks_activated>0){/* #308: this disjunction opens the OPPONENT block for blocks alone, which is correct for Block% and keys/s -- but the Hit cell below must gate on opp_bullets_fired SPECIFICALLY. A pre-epoch peer sends JSON null for bullets (ExtractJsonInt reads null back as 0) while opp_blocks_activated stays real, so gating Hit on this disjunction rendered "Opp: Hit 0%" from numbers the epoch deliberately withheld, and registered a hover graph drawn from the un-withheld series underneath it. */float ohp=m.opp_bullets_fired>0?100f*m.opp_bullets_hit/m.opp_bullets_fired:0f;float obp=m.opp_blocks_activated>0?100f*m.opp_blocks_successful/m.opp_blocks_activated:0f;float okps=m.opp_active_seconds>0.5f?m.opp_keys_pressed/m.opp_active_seconds:0f;if(m.opp_bullets_fired>0)ho=I18n.TrF("<color=#E69988>Opp: Hit {0}%</color>",ohp.ToString("F0",_INV));bo=$"<color=#E69988>{I18n.TrF("Block {0}%",obp.ToString("F0",_INV))}</color>";ko=$"<color=#E69988>{I18n.TrF("{0} keys/s",okps.ToString("F1",_INV))}</color>";}}
         /* Aug 6 item 4: avg DPS = damage dealt / game length. A row whose damage
          * column is NULL shows a DASH rather than "0.0 dps" (#257 — 0 is a real
          * value here: a player can genuinely deal no damage).
@@ -16617,7 +17659,9 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
                     float bp = tele.blocks_activated > 0 ? 100f * tele.blocks_successful / tele.blocks_activated : 0f;
                     string fpsPart = favg > 0 ? favg + "fps " : "";
                     string pingPart = tele.ping_avg > 0 ? tele.ping_avg + "ms " : "";
-                    s = $"<color={hex}>{nm}</color> <color=#8FA3B8>{fpsPart}{pingPart}Hit {hp:F0}% Blk {bp:F0}%</color>";
+                    // Client fold fix 1 (R2-M1): a ratio only when both of its operands were recorded.
+                    string ratios = ((tele.HitRecorded() ? $"Hit {hp:F0}% " : "") + (tele.BlockRecorded() ? $"Blk {bp:F0}%" : "")).TrimEnd();
+                    s = $"<color={hex}>{nm}</color> <color=#8FA3B8>{(fpsPart + pingPart + ratios).TrimEnd()}</color>";
                 }
                 else if (favg > 0)
                 {
@@ -16857,7 +17901,7 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
             // short title ("MVP") must still render.
             if (ttl.Length < rawTitle.Length && ttl.Length < TITLE_MIN_VISIBLE)
                 return Trunc(rawName, nameOnly);
-            string col = string.IsNullOrEmpty(m.opponent_title_color) ? "#CCCCCC" : m.opponent_title_color;
+            string col = ReadableColorRules.Hex(m.opponent_title_color,"#CCCCCC");
             // Podium detection reads the RAW title — matching is by exact text, so a
             // truncated one would silently stop qualifying for the glitter span.
             if (IsPodiumTitle(rawTitle))
@@ -17031,6 +18075,73 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
             }
         }
 
+        /// <summary>UI pass 1 (U4): a board's columns and what they have become.</summary>
+        private sealed class BoardFit
+        {
+            internal readonly float[] Built;
+            internal readonly int Player;
+            internal float[] Now;
+            internal object Head;   // the header the widths were written to (a page rebuild makes another)
+            internal BoardFit(float[] built,int player){Built=built;Now=(float[])built.Clone();Player=player;}
+            internal float Name=>Now[Player];
+        }
+        private static object[] LbCells(LBRow r){return new object[]{r.txtRank,r.txtLv,r.txtName,r.txtRating,r.txtW,r.txtL,r.txtWL,r.txtGold};}
+        private static object[] FfaLbCells(FfaLBRow r){return new object[]{r.txtRank,r.txtName,r.txtRating,r.txtGames,r.txtWins,r.txtTop3,r.txtAvgPl,r.txtWR};}
+        private static object[] TeamLbCells(TeamLBRow r){return new object[]{r.txtRank,r.txtName,r.txtRating,r.txtWL,r.txtWR,r.txtMate,r.txtGold,r.txtXp};}
+        private static void SetBoardCells(object[] cells,BoardFit fit){for(int c=0;c<cells.Length;c++)UIFactory.SetPrefW((cells[c] as Component)?.gameObject,fit.Now[c]);}
+        private static float[] Widths(int[] w){var f=new float[w.Length];for(int i=0;i<w.Length;i++)f[i]=w[i];return f;}
+        private static readonly BoardFit lbFit=new BoardFit(LB_COL_W,2),ffaLbFit=new BoardFit(Widths(FFA_LB_COL_W),1);   // teamLbFit stands at TLB_COL_W: a static is made in the order it is written in
+
+        /// <summary>UI pass 1 (U4): after a fill, the player column takes the room its
+        /// neighbours' header and widest cell do not need (BoardTextRules.Columns).
+        /// True when a width moved: the names are then filled again. Two texts per
+        /// column are measured, and the layout is written on a change only.</summary>
+        private static bool FitBoard(BoardFit fit,object[] heads,Func<int,GameObject> headCell,int rows,Func<int,object[]> cells)
+        {
+            if(heads==null||heads.Length!=fit.Built.Length||rows==0)return false;
+            if(!ReferenceEquals(fit.Head,heads[fit.Player])){fit.Head=heads[fit.Player];fit.Now=(float[])fit.Built.Clone();}
+            var longest=new string[heads.Length];
+            var at=new object[heads.Length];
+            for(int r=0;r<rows;r++)
+            {
+                var row=cells(r);
+                for(int c=0;c<row.Length;c++)
+                {
+                    if(c==fit.Player)continue;
+                    string t=UIFactory.GetTmpText(row[c]);
+                    if(t==null||(longest[c]!=null&&GameStateWatcher.StripRichText(t).Length<=GameStateWatcher.StripRichText(longest[c]).Length))continue;
+                    longest[c]=t;at[c]=row[c];
+                }
+            }
+            var need=new float[heads.Length];
+            for(int c=0;c<heads.Length;c++)
+            {
+                if(c==fit.Player||heads[c]==null)continue;
+                // UI pass 1 (1B, Q7): the 2v2 board draws no sort mark; on that board the room kept here for " v" is spare, and is left
+                string head=(UIFactory.GetTmpText(heads[c])??"").Replace(" v","").Replace(" ^","");
+                float h=UIFactory.MeasureTextWidth(heads[c],head+" v"),b=UIFactory.MeasureTextWidth(at[c],longest[c]);
+                if(h>0f&&(b>0f||string.IsNullOrEmpty(GameStateWatcher.StripRichText(longest[c]??""))))need[c]=Mathf.Max(h+10f,b+10f);
+            }
+            var w=BoardTextRules.Columns(fit.Built,need,fit.Player);
+            bool moved=false;
+            for(int c=0;c<w.Length;c++)if(Mathf.Abs(w[c]-fit.Now[c])>0.5f)moved=true;
+            if(!moved)return false;
+            fit.Now=w;
+            for(int c=0;c<w.Length;c++)UIFactory.SetPrefW(headCell(c),w[c]);
+            return true;
+        }
+
+        /// <summary>UI pass 1 (U4): a board's name cut by measure, and only as far as
+        /// the title needs the room; the inactive mark and the online dot stand
+        /// outside of it.</summary>
+        private static string BoardName(object cell,string name,string title,float width)
+        {
+            string safe=Nm(name);
+            float t=string.IsNullOrEmpty(title)?0f:UIFactory.MeasureTextWidth(cell," ["+title+"]");
+            bool cut;
+            return TextFitRules.CutAtEnd(safe,BoardTextRules.NameRoom(width-24f,t),s=>UIFactory.MeasureTextWidth(cell,s),out cut);
+        }
+
         /// <summary>A leaderboard row's title span (the F5 1v1 board, bold, and
         /// the FFA board, plain): " [title]" in its colour, measured together
         /// with the name the cell already holds
@@ -17054,14 +18165,14 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
             }
             return "";
         }
-        private static void RefreshLeaderboard(){_podiumLbRows.Clear();lbSelRenderAbsIdx=-1;/* Aug 31 showcase scroll-to-row: reset, re-recorded below when the selected row renders. *//* Item 1 (the "Oro v" bug): translate the base label FIRST, then append the arrow, and write Raw so the composed string is never re-looked-up. */string[]hL={I18n.Tr("#"),I18n.Tr("Lv"),I18n.Tr("Player"),I18n.Tr("Rating"),I18n.Tr("W"),I18n.Tr("L"),I18n.Tr("W/L"),I18n.Tr("Gold")};string[]hK={"rank","level","display_name","rating","wins","losses","wl_ratio","gold"};if(lbSortTexts!=null)for(int i=0;i<hK.Length&&i<lbSortTexts.Length;i++){if(lbSortTexts[i]==null)continue;string arrow=lbSort==hK[i]?(lbSortDesc?" v":" ^"):"";UIFactory.SetTextRaw(lbSortTexts[i],hL[i]+arrow);UIFactory.SetColor(lbSortTexts[i],lbSort==hK[i]?C_WHITE:C_LABEL);if(lbSortBtns!=null&&i<lbSortBtns.Length)UIFactory.SetImageColor(lbSortBtns[i],lbSort==hK[i]?C_TABACT:C_TAB);}var board=ApiClient.CachedLeaderboard;foreach(var r in lbRows)r.root.SetActive(false);if(board==null||board.entries==null||board.entries.Length==0){UIFactory.SetText(txtLBDetail,"No leaderboard data");UIFactory.SetText(txtLBDetailB,"");UIFactory.SetText(txtLBCount,"");return;}var entries=new List<ApiClient.LeaderboardEntry>(board.entries);switch(lbSort){case "rank":entries.Sort((a,b)=>lbSortDesc?b.rank.CompareTo(a.rank):a.rank.CompareTo(b.rank));break;case "level":entries.Sort((a,b)=>lbSortDesc?b.level.CompareTo(a.level):a.level.CompareTo(b.level));break;case "display_name":entries.Sort((a,b)=>lbSortDesc?string.Compare(b.display_name,a.display_name,StringComparison.OrdinalIgnoreCase):string.Compare(a.display_name,b.display_name,StringComparison.OrdinalIgnoreCase));break;case "rating":entries.Sort((a,b)=>lbSortDesc?b.rating.CompareTo(a.rating):a.rating.CompareTo(b.rating));break;case "wins":entries.Sort((a,b)=>lbSortDesc?b.wins.CompareTo(a.wins):a.wins.CompareTo(b.wins));break;case "losses":entries.Sort((a,b)=>lbSortDesc?b.losses.CompareTo(a.losses):a.losses.CompareTo(b.losses));break;case "wl_ratio":entries.Sort((a,b)=>{float ra=a.losses>0?(float)a.wins/a.losses:a.wins*100f;float rb=b.losses>0?(float)b.wins/b.losses:b.wins*100f;return lbSortDesc?rb.CompareTo(ra):ra.CompareTo(rb);});break;case "gold":/* Aug 6 item 6: hide_gold players carry gold==-1 — treat as +infinity so they sit at the TOP of the default descending sort (they were sorting below 0-gold players). */entries.Sort((a,b)=>{int ga=a.gold<0?int.MaxValue:a.gold;int gb=b.gold<0?int.MaxValue:b.gold;return lbSortDesc?gb.CompareTo(ga):ga.CompareTo(gb);});break;}/* July 22 item 8: search filter (whole board is client-side; ~500 cap). Reset to page 0 when the query changes. */if(lbSearchField!=null)UIFactory.SetText(lbSearchField,"");string lbQ=(lbSearch??"").Trim();if(lbQ!=lbSearchLast){lbSearchLast=lbQ;lbPage=0;}if(lbQ.Length>0)entries.RemoveAll(e=>e.display_name==null||e.display_name.IndexOf(lbQ,StringComparison.OrdinalIgnoreCase)<0);int lbPP=100,lbTotalP=(entries.Count+lbPP-1)/lbPP;lbPage=Math.Max(0,Math.Min(lbPage,lbTotalP-1));int lbStart=lbPage*lbPP,lbEnd=Math.Min(lbStart+lbPP,entries.Count);for(int i=lbStart;i<lbEnd&&(i-lbStart)<lbRows.Count;i++){var e=entries[i];var row=lbRows[i-lbStart];row.steamId=e.steam_id;bool local=e.steam_id==MatchTracker.LocalSteamId;string ratio=e.losses>0?$"{(float)e.wins/e.losses:F1}":e.wins>0?$"{e.wins}:0":"0:0";UIFactory.SetText(row.txtRank,$"{e.rank}");UIFactory.SetColor(row.txtRank,e.rank==1?new Color(1f,0.84f,0f):e.rank==2?new Color(0.75f,0.75f,0.75f):e.rank==3?new Color(0.8f,0.5f,0.2f):C_GOLD);UIFactory.SetText(row.txtLv,$"{e.level}");string _lbName=(e.is_online?OnlineDot+" ":"")+InactiveName(Nm(e.display_name,20),e.inactive);/* report 3: the one name sanitiser */if(!string.IsNullOrEmpty(e.title)){string _tc=string.IsNullOrEmpty(e.title_color)?"#FFFFFF":e.title_color;if(IsPodiumTitle(e.title)){/* Aug 31: the server now ships "1v1 1st Place"; on the 1v1 board itself the prefix says nothing — strip it exactly as the 2v2/FFA boards strip theirs (both the stored tick entry and the immediate span, or the first sparkle tick repaints the prefix back). */string _pt=PodiumTitleOnOwnBoard(e.title,"1v1");_podiumLbRows.Add(new object[]{row.txtName,_lbName,_pt,_tc});_lbName=$"{_lbName} {PodiumSparkleSpan(_pt,_tc,_podiumTick)}";}else{/* Five-tier ladders (board row 29): the name cell is LB_COL_W[2] (300 px); the title is measured WITH the name and elided to fit, never appended raw past the cell. */_lbName=_lbName+LbTitleSpan(row.txtName,_lbName,e.title,_tc,LB_COL_W[2]);}}/* SetTextRaw (find 15): a bare display name must never hit the translation catalogue — a player literally named "Done." would render as "Hecho.". */UIFactory.SetTextRaw(row.txtName,_lbName);UIFactory.SetColor(row.txtName,local?C_GREEN:C_WHITE);ProfileCard.RegisterNameHover(row.txtName,e.steam_id);/* Sept 6 item a *//* v1.29: rating cell carries the Discord rank-role color, so ranks read at a glance */string _rc=string.IsNullOrEmpty(e.rank_color)?"#FFFFFF":e.rank_color;UIFactory.SetText(row.txtRating,$"<color={_rc}>{e.rating}</color>");UIFactory.SetText(row.txtW,$"{e.wins}");UIFactory.SetText(row.txtL,$"{e.losses}");UIFactory.SetText(row.txtWL,ratio);if(e.gold<0){UIFactory.SetText(row.txtGold,"<color=#888><i>Hidden</i></color>");}else{UIFactory.SetText(row.txtGold,e.gold>0?$"{e.gold}":"0");}bool sel=e.steam_id==selectedSteamId;if(sel)lbSelRenderAbsIdx=i;/* Aug 31: absolute index in the SORTED+FILTERED list, recorded AS RENDERED so the showcase scroll-to-row lever never has to re-derive the sort (#330 — one mechanism, not two copies). */ /* podium tint alphas halved per Sid feedback — 0.22 read too strong behind text */UIFactory.SetImageColor(row.hlWrap,sel?new Color(0.2f,0.25f,0.4f,0.4f):e.rank==1?new Color(1f,0.84f,0f,0.11f):e.rank==2?new Color(0.75f,0.75f,0.78f,0.10f):e.rank==3?new Color(0.8f,0.5f,0.2f,0.10f):new Color(0.15f,0.15f,0.2f,0.01f));SetLbRowOutline(row,e.rank<=3);row.root.SetActive(true);}UIFactory.SetTextRaw(txtLBCount,lbQ.Length>0?I18n.TrF("{0} of {1} players",entries.Count,board.total_players):((Plugin.ShowInactiveOnBoards!=null&&Plugin.ShowInactiveOnBoards.Value)?I18n.TrF("{0} players ranked",board.total_players):(ApiClient.LeaderboardActiveDays>0?I18n.TrF("{0} active players ({1}d)",board.total_players,ApiClient.LeaderboardActiveDays):I18n.TrF("{0} active players",board.total_players))));lbPrev.SetActive(lbPage>0);lbNext.SetActive(lbPage<lbTotalP-1);UIFactory.SetText(txtLBPage,lbTotalP>1?$"{lbPage+1}/{lbTotalP}":"");if(!string.IsNullOrEmpty(selectedSteamId)&&selectedStats!=null){var ps=selectedStats;UIFactory.SetTextRaw(txtLBPlayerName,$"{Nm(ps.display_name)}   <color=#66CCFF>{I18n.TrF("Level {0}",ps.level)}</color>");ProfileCard.RegisterNameHover(txtLBPlayerName,selectedSteamId);/* Sept 6 item a */string _rkLine=!string.IsNullOrEmpty(ps.rank_name)?I18n.TrF("Rank: <b><color={0}>{1}</color></b>",string.IsNullOrEmpty(ps.rank_color)?"#FFFFFF":ps.rank_color,ps.rank_name):"";string _modeBlock=ModeRatingBlock(ps);/* Every emitted mode row ends in a newline; one more creates exactly one empty line before the match summary. */string detail="\n"+(_rkLine.Length>0?_rkLine+"\n":"")+_modeBlock+(_modeBlock.Length>0?"\n":"")+I18n.TrF("{0} matches ({1}W / {2}L)  WR: {3}%",ps.total_matches,ps.wins,ps.losses,(ps.total_matches>0?ps.wins*100f/ps.total_matches:0f).ToString("F0",_INV))+"\n";if(ps.ranked_series_wins+ps.ranked_series_losses>0)detail+=I18n.TrF("<color=#FFD94D>Ranked (series): {0}W / {1}L</color>",ps.ranked_series_wins,ps.ranked_series_losses)+"\n";/* Leave % - denominator includes DCs as their own events */if(ps.ranked_dc_count>0||ps.ranked_series_wins+ps.ranked_series_losses>0){int totalRanked=ps.ranked_series_wins+ps.ranked_series_losses+ps.ranked_dc_count;int dc=ps.ranked_dc_count;if(totalRanked>0){float pct=(float)dc/totalRanked*100f;string dcCol=pct<5f?"#44AA44":pct<15f?"#DDAA33":"#FF4444";detail+=I18n.TrF("<color={0}>Leave: {1}/{2} ({3}%)</color>",dcCol,dc,totalRanked,pct.ToString("F0",_INV))+"\n";}}/* Hit% / Block% - lifetime counters driven by Harmony patches (Gun.Attack / HealthHandler.TakeDamage / Block.TryBlock / Block.DoBlock). Accumulates only when this player reported a match. Show a dash for players who haven't reported yet so the rows stay consistent with the My Stats Record section (instead of silently disappearing). */{string hitLine=ps.bullets_fired>0?I18n.TrF("<color=#FF9988>Hit:</color> {0}% <color=#888>({1}/{2})</color>",((float)ps.bullets_hit*100f/ps.bullets_fired).ToString("F1",_INV),ps.bullets_hit,ps.bullets_fired):I18n.Tr("<color=#FF9988>Hit:</color> -");string blkLine=ps.blocks_activated>0?I18n.TrF("<color=#99CCFF>Block:</color> {0}% <color=#888>({1}/{2})</color>",((float)ps.blocks_successful*100f/ps.blocks_activated).ToString("F1",_INV),ps.blocks_successful,ps.blocks_activated):I18n.Tr("<color=#99CCFF>Block:</color> -");detail+=$"{hitLine}\n{blkLine}\n";}/* Head to head — server-computed (full matches table) replaces the
+        private static void RefreshLeaderboard(){_podiumLbRows.Clear();lbSelRenderAbsIdx=-1;/* Aug 31 showcase scroll-to-row: reset, re-recorded below when the selected row renders. *//* Item 1 (the "Oro v" bug): translate the base label FIRST, then append the arrow, and write Raw so the composed string is never re-looked-up. */string[]hL={I18n.Tr("#"),I18n.Tr("Lv"),I18n.Tr("Player"),I18n.Tr("Rating"),I18n.Tr("W"),I18n.Tr("L"),I18n.Tr("W/L"),I18n.Tr("Gold")};string[]hK={"rank","level","display_name","rating","wins","losses","wl_ratio","gold"};if(lbSortTexts!=null)for(int i=0;i<hK.Length&&i<lbSortTexts.Length;i++){if(lbSortTexts[i]==null)continue;string arrow=lbSort==hK[i]?(lbSortDesc?" v":" ^"):"";UIFactory.SetTextRaw(lbSortTexts[i],hL[i]+arrow);UIFactory.SetColor(lbSortTexts[i],lbSort==hK[i]?C_WHITE:C_LABEL);if(lbSortBtns!=null&&i<lbSortBtns.Length)UIFactory.SetImageColor(lbSortBtns[i],lbSort==hK[i]?C_TABACT:C_TAB);}var board=ApiClient.CachedLeaderboard;foreach(var r in lbRows)r.root.SetActive(false);if(board==null||board.entries==null||board.entries.Length==0){UIFactory.SetText(txtLBDetail,"No leaderboard data");UIFactory.SetText(txtLBDetailB,"");UIFactory.SetText(txtLBCount,"");return;}var entries=new List<ApiClient.LeaderboardEntry>(board.entries);switch(lbSort){case "rank":entries.Sort((a,b)=>lbSortDesc?b.rank.CompareTo(a.rank):a.rank.CompareTo(b.rank));break;case "level":entries.Sort((a,b)=>lbSortDesc?b.level.CompareTo(a.level):a.level.CompareTo(b.level));break;case "display_name":entries.Sort((a,b)=>lbSortDesc?string.Compare(b.display_name,a.display_name,StringComparison.OrdinalIgnoreCase):string.Compare(a.display_name,b.display_name,StringComparison.OrdinalIgnoreCase));break;case "rating":entries.Sort((a,b)=>lbSortDesc?b.rating.CompareTo(a.rating):a.rating.CompareTo(b.rating));break;case "wins":entries.Sort((a,b)=>lbSortDesc?b.wins.CompareTo(a.wins):a.wins.CompareTo(b.wins));break;case "losses":entries.Sort((a,b)=>lbSortDesc?b.losses.CompareTo(a.losses):a.losses.CompareTo(b.losses));break;case "wl_ratio":entries.Sort((a,b)=>{float ra=a.losses>0?(float)a.wins/a.losses:a.wins*100f;float rb=b.losses>0?(float)b.wins/b.losses:b.wins*100f;return lbSortDesc?rb.CompareTo(ra):ra.CompareTo(rb);});break;case "gold":/* Aug 6 item 6: hide_gold players carry gold==-1 — treat as +infinity so they sit at the TOP of the default descending sort (they were sorting below 0-gold players). */entries.Sort((a,b)=>{int ga=a.gold<0?int.MaxValue:a.gold;int gb=b.gold<0?int.MaxValue:b.gold;return lbSortDesc?gb.CompareTo(ga):ga.CompareTo(gb);});break;}/* July 22 item 8: search filter (whole board is client-side; ~500 cap). Reset to page 0 when the query changes. */if(lbSearchField!=null)UIFactory.SetText(lbSearchField,"");string lbQ=(lbSearch??"").Trim();if(lbQ!=lbSearchLast){lbSearchLast=lbQ;lbPage=0;}if(lbQ.Length>0)entries.RemoveAll(e=>e.display_name==null||e.display_name.IndexOf(lbQ,StringComparison.OrdinalIgnoreCase)<0);int lbPP=100,lbTotalP=(entries.Count+lbPP-1)/lbPP;lbPage=Math.Max(0,Math.Min(lbPage,lbTotalP-1));int lbStart=lbPage*lbPP,lbEnd=Math.Min(lbStart+lbPP,entries.Count);for(int i=lbStart;i<lbEnd&&(i-lbStart)<lbRows.Count;i++){var e=entries[i];var row=lbRows[i-lbStart];row.steamId=e.steam_id;PoolBinding.Bind(row.root,e.steam_id);bool local=e.steam_id==MatchTracker.LocalSteamId;string _back=RowBack(LbRowTint(e.rank,e.steam_id==selectedSteamId));/* bug report 470: what every text of this row stands on */string ratio=e.losses>0?$"{(float)e.wins/e.losses:F1}":e.wins>0?$"{e.wins}:0":"0:0";UIFactory.SetText(row.txtRank,$"{e.rank}");UIFactory.SetColor(row.txtRank,CellColor(ReadableSurfaces.RankCell(e.rank),_back));UIFactory.SetText(row.txtLv,$"{e.level}");string _lbName=(e.is_online?OnlineDot+" ":"")+InactiveName(BoardName(row.txtName,e.display_name,e.title,lbFit.Name),e.inactive);/* report 3: the one name sanitiser */_lbName=ReadableColorRules.Spans(_lbName,_back);/* bug report 470: the online dot and an inactive name's grey (ReadableSurfaces.OnlineDot, PlayerNameInactive) read on the row */if(!string.IsNullOrEmpty(e.title)){/* UI pass 1 (1B, the look's FAINT silver row): the title reads on the row's own tint */string _tc=ReadableColorRules.Hex(e.title_color,"#FFFFFF",RowBack(LbRowTint(e.rank,e.steam_id==selectedSteamId)));if(IsPodiumTitle(e.title)){/* Aug 31: the server now ships "1v1 1st Place"; on the 1v1 board itself the prefix says nothing — strip it exactly as the 2v2/FFA boards strip theirs (both the stored tick entry and the immediate span, or the first sparkle tick repaints the prefix back). */string _pt=PodiumTitleOnOwnBoard(e.title,"1v1");RowDigest.VolatileTint((row.txtName as Component)?.gameObject);/* SETTINGS-R7 H2: TickPodiumSparkle's colour tags */_podiumLbRows.Add(new object[]{row.txtName,_lbName,_pt,_tc});_lbName=$"{_lbName} {PodiumSparkleSpan(_pt,_tc,_podiumTick)}";}else{/* Five-tier ladders (board row 29): the name cell is the player column (300 px as built, lbFit); the title is measured WITH the name and elided to fit, never appended raw past the cell. */_lbName=_lbName+LbTitleSpan(row.txtName,_lbName,e.title,_tc,lbFit.Name);}}CutTip.Note(row.txtName,_lbName,Nm(e.display_name),IsPodiumTitle(e.title)?PodiumTitleOnOwnBoard(e.title,"1v1"):e.title);/* SetTextRaw (find 15): a bare display name must never hit the translation catalogue — a player literally named "Done." would render as "Hecho.". */UIFactory.SetTextRaw(row.txtName,_lbName);UIFactory.SetColor(row.txtName,CellColor(local?ReadableSurfaces.PlayerNameLocal:ReadableSurfaces.PlayerName));ProfileCard.RegisterNameHover(row.txtName,e.steam_id);/* Sept 6 item a *//* v1.29: rating cell carries the Discord rank-role color, so ranks read at a glance */string _rc=ReadableColorRules.Hex(e.rank_color,"#FFFFFF",RowBack(LbRowTint(e.rank,e.steam_id==selectedSteamId)));/* UI pass 1 (1B, the look's FAINT silver row): lifted for the bare page, a rank colour read 3.65 to 1 at worst on the silver row; now 4.5 on the row's tint */UIFactory.SetText(row.txtRating,$"<color={_rc}>{e.rating}</color>");UIFactory.SetText(row.txtW,$"{e.wins}");UIFactory.SetText(row.txtL,$"{e.losses}");UIFactory.SetColor(row.txtL,CellColor(ReadableSurfaces.Losses,_back));UIFactory.SetText(row.txtWL,ratio);if(e.gold<0){UIFactory.SetTextRaw(row.txtGold,ReadableColorRules.Spans(I18n.Tr("<color=#888><i>Hidden</i></color>"),_back));}else{UIFactory.SetText(row.txtGold,e.gold>0?$"{e.gold}":"0");}bool sel=e.steam_id==selectedSteamId;if(sel)lbSelRenderAbsIdx=i;/* Aug 31: absolute index in the SORTED+FILTERED list, recorded AS RENDERED so the showcase scroll-to-row lever never has to re-derive the sort (#330 — one mechanism, not two copies). */ /* podium tint alphas halved on feedback — 0.22 read too strong behind text */UIFactory.SetImageColor(row.hlWrap,LbRowTint(e.rank,sel));/* UI pass 1 (1B, the look's FAINT silver row): the same tints, from the one place the row's texts are judged against */row.root.SetActive(true);}if(FitBoard(lbFit,lbSortTexts,c=>lbSortBtns[c],Math.Min(lbEnd-lbStart,lbRows.Count),r=>LbCells(lbRows[r]))){foreach(var r in lbRows)SetBoardCells(LbCells(r),lbFit);dirty=true;}UIFactory.SetTextRaw(txtLBCount,lbQ.Length>0?I18n.TrF("{0} of {1} players",entries.Count,board.total_players):((Plugin.ShowInactiveOnBoards!=null&&Plugin.ShowInactiveOnBoards.Value)?I18n.TrF("{0} players ranked",board.total_players):(ApiClient.LeaderboardActiveDays>0?I18n.TrF("{0} active players ({1}d)",board.total_players,ApiClient.LeaderboardActiveDays):I18n.TrF("{0} active players",board.total_players))));lbPagePainted=lbPage;lbPrev.SetActive(lbPage>0);lbNext.SetActive(lbPage<lbTotalP-1);UIFactory.SetText(txtLBPage,lbTotalP>1?$"{lbPage+1}/{lbTotalP}":"");if(!string.IsNullOrEmpty(selectedSteamId)&&selectedStats!=null){var ps=selectedStats;UIFactory.SetTextRaw(txtLBPlayerName,$"{Nm(ps.display_name)}   <color=#66CCFF>{I18n.TrF("Level {0}",ps.level)}</color>");ProfileCard.RegisterNameHover(txtLBPlayerName,selectedSteamId);/* Sept 6 item a */string _rkLine=!string.IsNullOrEmpty(ps.rank_name)?I18n.TrF("Rank: <b><color={0}>{1}</color></b>",ReadableColorRules.Hex(ps.rank_color,"#FFFFFF"),ps.rank_name):"";string _modeBlock=ModeRatingBlock(ps);/* Every emitted mode row ends in a newline; one more creates exactly one empty line before the match summary. */string detail="\n"+(_rkLine.Length>0?_rkLine+"\n":"")+_modeBlock+(_modeBlock.Length>0?"\n":"")+I18n.TrF("{0} matches ({1}W / {2}L)  WR: {3}%",ps.total_matches,ps.wins,ps.losses,(ps.total_matches>0?ps.wins*100f/ps.total_matches:0f).ToString("F0",_INV))+"\n";if(ps.ranked_series_wins+ps.ranked_series_losses>0)detail+=I18n.TrF("<color=#FFD94D>Ranked (series): {0}W / {1}L</color>",ps.ranked_series_wins,ps.ranked_series_losses)+"\n";/* Leave % - denominator includes DCs as their own events */if(ps.ranked_dc_count>0||ps.ranked_series_wins+ps.ranked_series_losses>0){int totalRanked=ps.ranked_series_wins+ps.ranked_series_losses+ps.ranked_dc_count;int dc=ps.ranked_dc_count;if(totalRanked>0){float pct=(float)dc/totalRanked*100f;string dcCol=pct<5f?"#44AA44":pct<15f?"#DDAA33":"#FF4444";detail+=I18n.TrF("<color={0}>Leave: {1}/{2} ({3}%)</color>",dcCol,dc,totalRanked,pct.ToString("F0",_INV))+"\n";}}/* Hit% / Block% - lifetime counters driven by Harmony patches (Gun.Attack / HealthHandler.TakeDamage / Block.TryBlock / Block.DoBlock). Accumulates only when this player reported a match. Show a dash for players who haven't reported yet so the rows stay consistent with the My Stats Record section (instead of silently disappearing). */{string hitLine=ps.bullets_fired>0?I18n.TrF("<color=#FF9988>Hit:</color> {0}% <color=#888>({1}/{2})</color>",((float)ps.bullets_hit*100f/ps.bullets_fired).ToString("F1",_INV),ps.bullets_hit,ps.bullets_fired):I18n.Tr("<color=#FF9988>Hit:</color> -");string blkLine=ps.blocks_activated>0?I18n.TrF("<color=#99CCFF>Block:</color> {0}% <color=#888>({1}/{2})</color>",((float)ps.blocks_successful*100f/ps.blocks_activated).ToString("F1",_INV),ps.blocks_successful,ps.blocks_activated):I18n.Tr("<color=#99CCFF>Block:</color> -");detail+=$"{hitLine}\n{blkLine}\n";}/* Head to head — server-computed (full matches table) replaces the
  * earlier client-side iteration over CachedMatchHistory which was
  * limited to the viewer's most-recent 500 matches and silently dropped
  * H2H rows for older opponents. */if(selectedSteamId!=MatchTracker.LocalSteamId){int h2hW=ps.h2h_ranked_wins,h2hL=ps.h2h_ranked_losses,h2hCW=ps.h2h_casual_wins,h2hCL=ps.h2h_casual_losses,h2hSW=ps.h2h_series_wins,h2hSL=ps.h2h_series_losses;int h2hAll=h2hW+h2hCW,h2hAllL=h2hL+h2hCL;if(h2hAll+h2hAllL>0){string h2hColor=h2hAll>h2hAllL?"#00FF00":h2hAll<h2hAllL?"#FF6666":"#AAAAAA";detail+="\n"+I18n.TrF("<b>vs You:</b> <color={0}>{1}W - {2}L ({3} games)</color>",h2hColor,h2hAll,h2hAllL,h2hAll+h2hAllL)+"\n";if(h2hSW+h2hSL>0)detail+="  "+I18n.TrF("Ranked Series: {0}W / {1}L",h2hSW,h2hSL)+"\n";if(h2hCW+h2hCL>0)detail+="  "+I18n.TrF("Casual: {0}W / {1}L",h2hCW,h2hCL)+"\n";}}/* Mod version this player was last seen running (X-Mod-Version
  * header on their last mod-only API call). Helps testers tell at a
  * glance who's on a build that has a given fix. *//* July 22 item 8: opt-in Discord display name, right above the Mod line. Server already nulls discord_display_name for non-opted-in third-party views; the show_discord check is the client-side second layer. */if(ps.show_discord&&!string.IsNullOrEmpty(ps.discord_display_name)){detail+="\n"+I18n.Tr("<color=#888>Discord:</color>")+$" <color=#8899FF>@{Nm(ps.discord_display_name,24)}</color>";}if(!string.IsNullOrEmpty(ps.mod_version)){string mvCol=ps.mod_version==Plugin.ModVersion?"#88FF88":"#FFD94D";detail+="\n"+I18n.Tr("<color=#888>Mod:</color>")+$" <color={mvCol}>v{ps.mod_version}</color>\n";}else{detail+="\n"+I18n.Tr("<color=#888>Mod: <i>not detected</i></color>")+"\n";}/* Top cards with win rates */if(ps.top_card_names!=null&&ps.top_card_names.Count>0){detail+="\n"+I18n.Tr("<color=#99AAEE>Top Cards:</color>")+"\n";for(int ci=0;ci<ps.top_card_names.Count&&ci<8;ci++){string picks=ps.top_card_picks.Count>ci?$" ({ps.top_card_picks[ci]}x)":"";float wr=ps.top_card_win_rates!=null&&ps.top_card_win_rates.Count>ci?ps.top_card_win_rates[ci]*100f:0f;string wrCol=wr>=55?"#00FF00":wr<=45?"#FF6666":"#AAAAAA";detail+=$"  {CardTextLocalizer.PrettyName(ps.top_card_names[ci],ps.top_card_names[ci])}{picks}  <color={wrCol}>{wr:F0}%</color>\n";}}/* Tournament placements + recent results for the viewed player. Trophy counts stay inline (compact), recent list is capped to 4 rows so the detail doesn't grow off-screen. */if(ApiClient.CachedPlayerTournaments.TryGetValue(selectedSteamId,out var _tHist)&&_tHist!=null&&(_tHist.participant_count>0)){detail+="\n"+I18n.Tr("<color=#FFD94D>Tournaments:</color>")+" ";detail+=I18n.TrF("<color=#FFE580>1stx{0}</color>  <color=#C8C8C8>2ndx{1}</color>  <color=#D4894A>3rdx{2}</color>  <color=#888>(played {3})</color>",_tHist.winner_count,_tHist.runner_up_count,_tHist.third_place_count,_tHist.participant_count)+"\n";if(_tHist.recent!=null&&_tHist.recent.Length>0){int shown=0;foreach(var te in _tHist.recent){if(shown>=4)break;string dt=te.ended_at;try{if(!string.IsNullOrEmpty(dt))dt=DateFmt.FullShortYear(TimeZoneInfo.ConvertTimeFromUtc(DateTime.Parse(te.ended_at,null,System.Globalization.DateTimeStyles.RoundtripKind).ToUniversalTime(),_ResolveTz()));}catch{}string placeTxt=te.placed_rank==1?"<color=#FFE580>1st</color>":te.placed_rank==2?"<color=#C8C8C8>2nd</color>":te.placed_rank==3?"<color=#D4894A>3rd</color>":$"<color=#888>-</color>";detail+=$"  {dt}  {placeTxt}  <color=#888>({te.signup_count}p)</color>\n";shown++;}}}/* Composition (item 10 + July 12 item 5): main text = stats + Series-vs-You
  * (so the pager GameObject right after it lands directly under the series
- * list); achievements render in their own element BELOW the pager. */string _histPart;string _seriesPart=BuildViewHistoryText(out _histPart);UIFactory.SetTextRaw(txtLBDetail,detail+_seriesPart);UIFactory.SetTextRaw(txtLBDetailB,_histPart);UIFactory.SetTextRaw(txtLBAch,GetAchievementText());/* Rating line graph - use elo history if available, fall back to form */BuildFormGraph(ps.rating_history,ps.rating_history_times,ps.recent_form);/* Block row - always show but hide button for self to prevent layout shift */if(lbBlockRow!=null){lbBlockRow.SetActive(true);bool notSelf=selectedSteamId!=MatchTracker.LocalSteamId;lbBlockBtn.SetActive(notSelf);if(notSelf&&lbBlockTxt!=null){bool blocked=ApiClient.IsPlayerBlocked(selectedSteamId);UIFactory.SetText(lbBlockTxt,blocked?"Stop Avoiding in Ranked":"Avoid in Ranked Matchmaking");UIFactory.SetImageColor(lbBlockBtn,blocked?new Color(0.15f,0.3f,0.15f,0.9f):new Color(0.5f,0.15f,0.15f,0.9f));}}
+ * list); achievements render in their own element BELOW the pager. */string _histPart;string _seriesPart=BuildViewHistoryText(out _histPart);UIFactory.SetTextRaw(txtLBDetail,detail+_seriesPart);UIFactory.SetTextRaw(txtLBDetailB,_histPart);UIFactory.SetTextRaw(txtLBAch,GetAchievementText());/* Rating line graph - use elo history if available, fall back to form */BuildFormGraph(ps.rating_history,ps.rating_history_times,ps.recent_form);/* Block row - always show but hide button for self to prevent layout shift */if(lbBlockRow!=null){lbBlockRow.SetActive(true);bool notSelf=selectedSteamId!=MatchTracker.LocalSteamId;lbBlockBtn.SetActive(notSelf);lbBlockPaintedSid=notSelf?selectedSteamId:null;if(notSelf&&lbBlockTxt!=null){bool blocked=ApiClient.IsPlayerBlocked(selectedSteamId);lbBlockPaintedBlocked=blocked;UIFactory.SetText(lbBlockTxt,blocked?"Stop Avoiding in Ranked":"Avoid in Ranked Matchmaking");UIFactory.SetImageColor(lbBlockBtn,blocked?new Color(0.15f,0.3f,0.15f,0.9f):new Color(0.5f,0.15f,0.15f,0.9f));}}
 /* Admin-only Steam ID (Sid item 10) - IsAdmin resolves async, so gate here
  * in the refresh (late-resolution pattern), not at build time. */if(txtLBSteamId!=null){var _sidGO=((Component)txtLBSteamId).gameObject;bool showSid=ApiClient.IsAdmin&&!string.IsNullOrEmpty(selectedSteamId);if(_sidGO.activeSelf!=showSid)_sidGO.SetActive(showSid);if(showSid)UIFactory.SetTextRaw(txtLBSteamId,I18n.Tr("<color=#888>Steam ID:</color>")+$" <color=#9AD0FF>{selectedSteamId}</color> "+I18n.Tr("<color=#666>(click to copy)</color>"));}}else{UIFactory.SetText(txtLBPlayerName,"Click a player");UIFactory.SetText(txtLBDetail,"");UIFactory.SetText(txtLBDetailB,"");UIFactory.SetText(txtLBAch,"");BuildFormGraph(null,null,null);if(lbBlockRow!=null)lbBlockRow.SetActive(false);if(txtLBSteamId!=null)((Component)txtLBSteamId).gameObject.SetActive(false);if(h2hPager!=null)h2hPager.SetActive(false);}}
 
@@ -17120,13 +18231,19 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
             float[] pts = gy;
             int n = pts.Length;
             float xMin = gx[0], xRange = Mathf.Max(gx[n-1] - xMin, 1e-3f);
-            // July 21 item 6: keep in sync with the lbGraphPanel LayoutElement
-            // (prefH/minH at build time) — a mismatch clips or letterboxes.
-            float graphH = 110f;
+            // July 21 item 6, made one value in UI pass 1 turn 2 (step 3): the
+            // panel's LayoutElement takes the height this graph draws in
+            // (LbGraphHeight), so it neither clips nor letterboxes; the rating
+            // graph's axis row adds its band, every other form keeps 110.
+            float graphH = LbGraphHeight(useElo);
+            UIFactory.SetPrefH(lbGraphPanel, graphH);
+            UIFactory.SetMinH(lbGraphPanel, graphH);
             // padR reserves the right gutter for the fixed rating-line labels;
             // the data line ends just short of them. Sept 6 (item f): the Elo
-            // graph's padB is the band that holds the axis caption and buttons.
-            float padL = 6f, padR = 44f, padT = 18f, padB = useElo ? 20f : 6f;
+            // graph's padB holds the axis caption's band directly under the plot
+            // and, under it, the axis buttons' band (turn 2), so the plot keeps
+            // its 72 units.
+            float padL = 6f, padR = 44f, padT = 18f, padB = useElo ? LB_GRAPH_CAPTION_BAND + LB_GRAPH_AXIS_BAND : 6f;
             // The old hardcoded 310px was the panel width of an ancient layout —
             // after the round-5/6/7 leaderboard reworks the panel is ~506px, so
             // the line visibly stopped ~3/5 of the way across. Read the LIVE
@@ -17157,33 +18274,50 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
             // Remove LayoutElement so it doesn't affect VLG
             var le=lGO.GetComponent(UIFactory.tLE);if(le!=null)UnityEngine.Object.Destroy(le as UnityEngine.Object);}}catch{}
 
-            // Sept 6 (item f): axis buttons (bottom-right, Elo only) and the caption
-            // naming the active axis (bottom-left). Both sit in the padB band under
-            // the plot (widened to 20px for the Elo graph), LEFT of the right gutter
-            // that holds the reference-line labels, so nothing overlaps. A button
-            // persists the mode and marks the tab dirty; RefreshCurrentTab then
-            // redraws this graph through RefreshLeaderboard.
+            // Sept 6 (item f), laid out again in UI pass 1 turn 2 (step 3): the
+            // caption naming the active axis keeps the band directly under the
+            // plot, at the panel's width less its pads; the three axis buttons
+            // stand in a band of their own under it, right-aligned to the panel's
+            // right pad. The buttons take one common width, the longest label of
+            // the five languages (HoldLongest, as DrawCompareAxisControls); when
+            // three at that width do not fit the row, each takes its own longest.
+            // A button persists the mode and marks the tab dirty; RefreshCurrentTab
+            // then redraws this graph through RefreshLeaderboard.
             if (useElo)
             {
-                const float abw = 56f, abh = 14f, abGap = 2f;
+                const float abh = 16f;
+                float room = panelW - padL - padR;
+                var axisBtns = new GameObject[RatingGraphAxis.Modes.Length];
+                var own = new float[axisBtns.Length];
+                float common = 56f;
                 for (int bi = 0; bi < RatingGraphAxis.Modes.Length; bi++)
                 {
                     string m = RatingGraphAxis.Modes[bi];
                     bool active = m == axisMode;
                     var tb = UIFactory.CreateButton($"GAx{bi}", lbGraphPanel.transform, RatingGraphAxis.Label(m), 9f,
                         active ? C_WHITE : C_LABEL, active ? C_TABACT : C_TAB,
-                        () => { RatingGraphAxis.Set(m); dirty = true; }, sizeDelta: new Vector2(abw, abh));
+                        () => { RatingGraphAxis.Set(m); dirty = true; }, sizeDelta: new Vector2(common, abh));
                     var tle = tb.GetComponent(UIFactory.tLE); if (tle != null) UnityEngine.Object.Destroy(tle as UnityEngine.Object);
-                    var trt = tb.GetComponent<RectTransform>();
-                    trt.anchorMin = trt.anchorMax = new Vector2(1f, 0f); trt.pivot = new Vector2(1f, 0f);
-                    trt.anchoredPosition = new Vector2(-padR - 2f - (RatingGraphAxis.Modes.Length - 1 - bi) * (abw + abGap), 2f);
-                    trt.sizeDelta = new Vector2(abw, abh);
                     try { UIFactory.FitOneLine(UIFactory.GetButtonText(tb)); } catch { }
+                    own[bi] = Mathf.Max(56f, UIFactory.HoldLongest(tb, UIFactory.GetButtonText(tb), 8f, AXIS_EN[bi]));
+                    common = Mathf.Max(common, own[bi]);
+                    axisBtns[bi] = tb;
+                }
+                bool same = axisBtns.Length * common + (axisBtns.Length - 1) * LB_GRAPH_AXIS_GAP <= room;
+                float right = 0f;
+                for (int bi = axisBtns.Length - 1; bi >= 0; bi--)
+                {
+                    float bw = same ? common : own[bi];
+                    var trt = axisBtns[bi].GetComponent<RectTransform>();
+                    trt.anchorMin = trt.anchorMax = new Vector2(1f, 0f); trt.pivot = new Vector2(1f, 0f);
+                    trt.anchoredPosition = new Vector2(-padR - right, (LB_GRAPH_AXIS_BAND - abh) / 2f);
+                    trt.sizeDelta = new Vector2(bw, abh);
+                    right += bw + LB_GRAPH_AXIS_GAP;
                 }
                 var cap = UIFactory.CreateText("GAxCap", lbGraphPanel.transform, $"<color=#777>{RatingGraphAxis.Caption(axisMode)}</color>",
-                    9f, C_DIM, UIFactory.AlignMidLeft, sizeDelta: new Vector2(230, 12));
+                    9f, C_DIM, UIFactory.AlignMidLeft, sizeDelta: new Vector2(room, 16));
                 UIFactory.FitOneLine(cap);
-                try{var cGO=(cap as Component)?.gameObject;if(cGO!=null){var crt=cGO.GetComponent<RectTransform>();crt.anchorMin=Vector2.zero;crt.anchorMax=Vector2.zero;crt.pivot=Vector2.zero;crt.anchoredPosition=new Vector2(padL+2f,2f);crt.sizeDelta=new Vector2(230,12);var cle=cGO.GetComponent(UIFactory.tLE);if(cle!=null)UnityEngine.Object.Destroy(cle as UnityEngine.Object);}}catch{}
+                try{var cGO=(cap as Component)?.gameObject;if(cGO!=null){var crt=cGO.GetComponent<RectTransform>();crt.anchorMin=Vector2.zero;crt.anchorMax=Vector2.zero;crt.pivot=Vector2.zero;crt.anchoredPosition=new Vector2(padL,LB_GRAPH_AXIS_BAND+(LB_GRAPH_CAPTION_BAND-16f)/2f);crt.sizeDelta=new Vector2(room,16);var cle=cGO.GetComponent(UIFactory.tLE);if(cle!=null)UnityEngine.Object.Destroy(cle as UnityEngine.Object);}}catch{}
             }
 
             // Find Y range
@@ -17653,6 +18787,14 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
         private static GameObject pickerGO, pickerListContent;
         private static RectTransform pickerBoxRT;
         private static object pickerSearchAnchor, pickerCountTxt;
+        /* Fold fix 1 (F7): a row's text starts at the row's left edge and is cut
+         * only at its end, by measure. The rows that are cut, with their whole
+         * text: CompetitiveUI.DrawPickerHover shows it for the one under the
+         * pointer. A hover line and not a second line in the row: a ban row's
+         * whole text needs three or four lines, and the list is there to be
+         * looked through. */
+        private const float PICKER_ROW_W = 560f, PICKER_ROW_PAD = 10f;
+        private static readonly List<KeyValuePair<RectTransform, string>> pickerCutRows = new List<KeyValuePair<RectTransform, string>>();
         private static string pickerSearch = "";
         private static readonly List<string> pickerItems = new List<string>();
         /* The item set is a SUPPLIER, not a snapshot: the card list arrives from
@@ -17662,6 +18804,11 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
          * RefreshCompare nudges it when the supplied count changes. */
         private static Func<List<string>> pickerItemsFn;
         private static Func<string, string> pickerLabelFn;
+        // The ban picker's filter reads BanPickerSearch instead of the label:
+        // each ban's kept name and details, which its row does not show. A
+        // flag, not a delegate, so the release that opens the picker passes
+        // no method (the click rule, G19).
+        private static bool pickerSearchBans;
         private static Func<string, Color> pickerColorFn;
         private static Func<string, bool> pickerSelectedFn;
         private static Action<string> pickerPickFn;
@@ -17713,11 +18860,12 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
         private static void ShowPicker(string title, Func<List<string>> items,
                                       Func<string, string> label, Func<string, Color> color,
                                       Func<string, bool> isSelected, Action<string> onPick,
-                                      bool multiSelect, string note = null)
+                                      bool multiSelect, string note = null, bool searchBans = false)
         {
             try
             {
                 HidePicker();
+                pickerSearchBans = searchBans;
                 EnsureOverlayCanvas();
                 pickerTitle = title ?? "";
                 pickerItemsFn = items;
@@ -17728,8 +18876,11 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
                 pickerSearch = "";
 
                 pickerGO = new GameObject("CR_Picker");
+                // M2 (FIX2): opened by a holder of a flag it may show admin data; the audit then writes no shown text of it
+                if (ApiClient.IsAdmin || ApiClient.IsChatModerator) pickerGO.AddComponent<AdminDataMark>();
                 pickerGO.hideFlags = HideFlags.HideAndDontSave;
                 pickerGO.transform.SetParent(overlayCanvasGO.transform, false);
+                pickerGO.AddComponent<InputSurface>();
                 var rt = pickerGO.AddComponent<RectTransform>();
                 rt.anchorMin = Vector2.zero; rt.anchorMax = Vector2.one;
                 rt.offsetMin = Vector2.zero; rt.offsetMax = Vector2.zero;
@@ -17757,7 +18908,8 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
                     if (ClickGuard.Claim(bd)) HidePicker();
                 };
 
-                var box = UIFactory.CreatePanel("Box", pickerGO.transform, new Color(0.10f, 0.12f, 0.16f, 0.98f));
+                // UI pass 1 (1B, the look's OVERLAP class 1): a popup's box is opaque; at 0.97 the page's texts read through it (the game blends in linear space)
+                var box = UIFactory.CreatePanel("Box", pickerGO.transform, new Color(0.10f, 0.12f, 0.16f, PageBackdropRules.Opaque));
                 var boxRT = box.GetComponent<RectTransform>();
                 boxRT.anchorMin = new Vector2(0.5f, 0.5f);
                 boxRT.anchorMax = new Vector2(0.5f, 0.5f);
@@ -17820,7 +18972,7 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
 
                 RebuildPickerList();
             }
-            catch (Exception ex) { Plugin.Log.LogWarning($"[PICKER] show: {ex.Message}"); }
+            catch (Exception ex) { Plugin.Log.LogWarning("[PICKER] show: " + ex.GetType().Name); }
         }
 
         /// <summary>True when the cursor is over the picker's box. The picker
@@ -17848,13 +19000,15 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
                 if (pickerGO != null) { UnityEngine.Object.Destroy(pickerGO); pickerGO = null; }
                 pickerBoxRT = null;
                 pickerListContent = null; pickerSearchAnchor = null; pickerCountTxt = null;
+                pickerCutRows.Clear();
                 pickerSearch = "";
                 pickerItems.Clear();
                 pickerItemsFn = null;
-                pickerLabelFn = null; pickerColorFn = null; pickerSelectedFn = null; pickerPickFn = null;
+                pickerLabelFn = null; pickerSearchBans = false; pickerColorFn = null; pickerSelectedFn = null; pickerPickFn = null;
+                pickerTitle = ""; pickerMulti = false;   // H1: nothing the picker was opened with stays
                 dirty = true;
             }
-            catch (Exception ex) { Plugin.Log.LogWarning($"[PICKER] hide: {ex.Message}"); }
+            catch (Exception ex) { Plugin.Log.LogWarning("[PICKER] hide: " + ex.GetType().Name); }
         }
 
         /// <summary>Rebuild the visible rows from pickerItems + the filter. Rows
@@ -17877,6 +19031,7 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
 
                 for (int c = pickerListContent.transform.childCount - 1; c >= 0; c--)
                     UnityEngine.Object.Destroy(pickerListContent.transform.GetChild(c).gameObject);
+                pickerCutRows.Clear();
 
                 string q = (pickerSearch ?? "").Trim();
                 var shown = new List<string>();
@@ -17884,7 +19039,7 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
                 {
                     // Filter on the TRANSLATED label — the user is reading and
                     // typing the displayed text, not the raw English switch key.
-                    string disp = pickerLabelFn != null ? pickerLabelFn(key) : key;
+                    string disp = pickerSearchBans ? BanPickerSearch(key) : pickerLabelFn != null ? pickerLabelFn(key) : key;
                     if (q.Length == 0 || (disp ?? "").IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0
                         || (key ?? "").IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0)
                         shown.Add(key);
@@ -17919,8 +19074,7 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
                     string mark = pickerMulti
                         ? (sel ? "<color=#77FF99>[X]</color> " : "<color=#555>[ ]</color> ")
                         : (sel ? "<color=#77FF99>></color> " : "  ");
-                    var b = UIFactory.CreateButton($"Pk{i}", pickerListContent.transform,
-                        $"{mark}<color=#{ColorToHex(col)}>{FfaSafeRich(disp)}</color>", 15f, C_WHITE,
+                    var b = UIFactory.CreateButton($"Pk{i}", pickerListContent.transform, "", 15f, C_WHITE,
                         sel ? new Color(0.18f, 0.30f, 0.24f, 0.95f) : C_TAB,
                         // CreateButton already wraps this in ClickGuard.Claim —
                         // claiming again here would be a same-frame no-op (#158).
@@ -17931,17 +19085,72 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
                             else RebuildPickerList();   // refresh the [X] marks in place
                             dirty = true;
                         },
-                        sizeDelta: new Vector2(560, 26));
+                        sizeDelta: new Vector2(PICKER_ROW_W, 26));
                     // Explicit prefH: a scroll-view child with no preferred height
-                    // sizes to zero inside the viewport (#63).
-                    UIFactory.AddLE(b, prefW: 560, prefH: 26, flexW: 0, flexH: 0);
+                    // sizes to zero inside the viewport (#63). A ban's row (the
+                    // look of 2026-11-24, L2: Q1's one-line row was cut, its id
+                    // lost) is as high as the text it draws, wrapped at the row's
+                    // width (BanRules.PickerRowHeight; the list scrolls).
+                    float rowH = pickerSearchBans ? (float)BanRules.PickerRowHeight(disp) : 26f;
+                    UIFactory.AddLE(b, prefW: PICKER_ROW_W, minH: pickerSearchBans ? rowH : -1f, prefH: rowH, flexW: 0, flexH: 0);
                     // The row text is sized for the base font; a translated label
                     // in an OS-fallback script has taller metrics and the global
-                    // Truncate default would drop the whole line (#292/#297).
-                    UIFactory.FitOneLine(UIFactory.GetButtonText(b));
+                    // Truncate default would drop the whole line (#292/#297). A
+                    // ban's row wraps instead, inside the height measured for it.
+                    var rowTxt = UIFactory.GetButtonText(b);
+                    if (pickerSearchBans) UIFactory.SetWordWrap(rowTxt, true);
+                    else UIFactory.FitOneLine(rowTxt);
+                    UIFactory.SetAlign(rowTxt, UIFactory.AlignMidLeft);
+                    var rowTxtRT = (rowTxt as Component)?.GetComponent<RectTransform>();
+                    if (rowTxtRT != null)
+                    {
+                        rowTxtRT.offsetMin = new Vector2(PICKER_ROW_PAD, 0f);
+                        rowTxtRT.offsetMax = new Vector2(-PICKER_ROW_PAD, 0f);
+                    }
+                    string lead = $"{mark}<color=#{ColorToHex(col)}>";
+                    Func<string, string> composed = t => lead + FfaSafeRich(t) + "</color>";
+                    // FOLD-FIX-1's order: the text is set after the layout lines
+                    // above. A ban's row draws its text whole: nothing is cut.
+                    if (pickerSearchBans) { UIFactory.SetTextRaw(rowTxt, composed(disp)); continue; }
+                    bool cut;
+                    string fits = TextFitRules.CutAtEnd(disp, PICKER_ROW_W - 2f * PICKER_ROW_PAD,
+                        t => UIFactory.MeasureTextWidth(rowTxt, "<b>" + composed(t) + "</b>"), out cut);
+                    UIFactory.SetTextRaw(rowTxt, composed(fits));
+                    if (cut) pickerCutRows.Add(new KeyValuePair<RectTransform, string>(b.GetComponent<RectTransform>(), disp));
                 }
             }
-            catch (Exception ex) { Plugin.Log.LogWarning($"[PICKER] rebuild: {ex.Message}"); }
+            catch (Exception ex) { Plugin.Log.LogWarning("[PICKER] rebuild: " + ex.GetType().Name); }
+        }
+
+        /// <summary>Fold fix 1 (F7): the whole text of the cut row under the pointer
+        /// and that row's place on the screen (GUI coordinates), or null: only while
+        /// the picker is the top surface, and only inside the list's own view. The
+        /// picker's canvas is ScreenSpaceOverlay, so world corners are pixels.</summary>
+        internal static string PickerCutRowUnderPointer(out Rect row)
+        {
+            row = new Rect(0, 0, 0, 0);
+            try
+            {
+                if (pickerGO == null || pickerListContent == null || InputSurface.TopRoot != pickerGO.transform) return null;
+                Vector2 mp = Input.mousePosition;
+                if (!PickerPixelRect(pickerListContent.transform.parent as RectTransform).Contains(mp)) return null;
+                foreach (var c in pickerCutRows)
+                {
+                    Rect r = PickerPixelRect(c.Key);
+                    if (!r.Contains(mp)) continue;
+                    row = new Rect(r.x, Screen.height - r.yMax, r.width, r.height);
+                    return c.Value;
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        private static Rect PickerPixelRect(RectTransform rt)
+        {
+            if (rt == null) return new Rect(0, 0, 0, 0);
+            var c = new Vector3[4]; rt.GetWorldCorners(c);
+            return new Rect(c[0].x, c[0].y, c[2].x - c[0].x, c[2].y - c[0].y);
         }
 
         /// <summary>Open the metric dropdown for whichever sub-tab is active.</summary>
@@ -18322,18 +19531,22 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
                 {
                     int idx = comparePickerRows.Count;
                     var b = UIFactory.CreateButton($"cmpP{idx}", comparePickerContent.transform, "",
-                        13f, C_WHITE, C_TAB, () => ToggleCompareSelect(idx), sizeDelta: new Vector2(168, 24));
-                    UIFactory.AddLE(b, prefW: 168, prefH: 24, flexW: 0, flexH: 0);
+                        13f, C_WHITE, C_TAB, () => ToggleCompareSelect(idx), sizeDelta: new Vector2(COMPARE_ROW_W, 24));
+                    UIFactory.AddLE(b, prefW: COMPARE_ROW_W, prefH: 24, flexW: 0, flexH: 0);
                     comparePickerRows.Add(b);
                     comparePickerTexts.Add(UIFactory.GetButtonText(b));
                 }
                 var row = comparePickerRows[i];
                 row.SetActive(true);
+                PoolBinding.Bind(row, "p:" + e.steam_id);   // SETTINGS-R3 H2: namespaced, so a card or the empty state never matches
                 bool sel = compareSelected.Contains(e.steam_id);
                 int selOrder = compareSelected.IndexOf(e.steam_id);
                 Color swatch = sel && selOrder >= 0 ? COMPARE_COLORS[selOrder % COMPARE_COLORS.Length] : C_LABEL;
                 string dot = sel ? $"<color=#{ColorToHex(swatch)}>[X]</color> " : "<color=#555>[ ]</color> ";
-                UIFactory.SetText(comparePickerTexts[i], $"{dot}{Nm(e.display_name, 16)}  <color=#888>{e.rating}</color>");
+                string tail = $"  <color=#888>{e.rating}</color>";
+                string rowText = dot + ComparePickName(comparePickerTexts[i], Nm(e.display_name), dot + tail) + tail;
+                CutTip.Note(comparePickerTexts[i], rowText, Nm(e.display_name), "");
+                UIFactory.SetTextRaw(comparePickerTexts[i], rowText);
                 UIFactory.SetImageColor(row, sel ? new Color(0.2f, 0.3f, 0.25f, 0.9f) : C_TAB);
             }
             for (int i = n; i < comparePickerRows.Count; i++) comparePickerRows[i].SetActive(false);
@@ -18412,26 +19625,25 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
                 {
                     int idx = comparePickerRows.Count;
                     var b = UIFactory.CreateButton($"cmpP{idx}", comparePickerContent.transform, "",
-                        13f, C_WHITE, C_TAB, () => ToggleCompareSelect(idx), sizeDelta: new Vector2(168, 24));
-                    UIFactory.AddLE(b, prefW: 168, prefH: 24, flexW: 0, flexH: 0);
+                        13f, C_WHITE, C_TAB, () => ToggleCompareSelect(idx), sizeDelta: new Vector2(COMPARE_ROW_W, 24));
+                    UIFactory.AddLE(b, prefW: COMPARE_ROW_W, prefH: 24, flexW: 0, flexH: 0);
                     comparePickerRows.Add(b);
                     comparePickerTexts.Add(UIFactory.GetButtonText(b));
                 }
                 var row = comparePickerRows[i];
                 row.SetActive(true);
+                PoolBinding.Bind(row, "c:" + card);   // SETTINGS-R3 H2
                 bool sel = compareCardsSelected.Contains(card);
                 Color cc = CardColorFor(card);
                 string disp2 = CardTextLocalizer.PrettyName(card, card) ?? card;
                 string mark = sel ? "<color=#77FF99>[X]</color> " : "<color=#555>[ ]</color> ";
-                /* 14 visible name characters, not the player list's 16: the card
-                 * row carries a wider trailing stat (pick counts run to 4-5
-                 * digits where a rating is always 4) inside the same 168px row,
-                 * and the global Truncate default would drop the overflow rather
-                 * than wrap it (#292). Card names are DB-stored strings, so they
+                /* Cut by measure (UI pass 1). Card names are DB-stored strings, so they
                  * go through FfaSafeRich before reaching TMP rich text. */
-                UIFactory.SetTextRaw(comparePickerTexts[i],
-                    $"{mark}<color=#{ColorToHex(cc)}>{FfaSafeRich(Trunc(disp2, 14))}</color>"
-                    + $"  <color=#888>{ent.times_picked}</color>");
+                string tail2 = $"  <color=#888>{ent.times_picked}</color>";
+                string safe2 = FfaSafeRich(disp2);
+                string row2 = mark + $"<color=#{ColorToHex(cc)}>{ComparePickName(comparePickerTexts[i], safe2, mark + tail2)}</color>" + tail2;
+                CutTip.Note(comparePickerTexts[i], row2, safe2, "");
+                UIFactory.SetTextRaw(comparePickerTexts[i], row2);
                 UIFactory.SetImageColor(row, sel ? new Color(0.2f, 0.3f, 0.25f, 0.9f) : C_TAB);
             }
             for (int i = n; i < comparePickerRows.Count; i++) comparePickerRows[i].SetActive(false);
@@ -18448,8 +19660,8 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
                     // run when nothing is visible — so a user who opens Compare
                     // straight onto Cards has no row to write into yet.
                     var b0 = UIFactory.CreateButton("cmpP0", comparePickerContent.transform, "",
-                        13f, C_WHITE, C_TAB, () => ToggleCompareSelect(0), sizeDelta: new Vector2(168, 24));
-                    UIFactory.AddLE(b0, prefW: 168, prefH: 24, flexW: 0, flexH: 0);
+                        13f, C_WHITE, C_TAB, () => ToggleCompareSelect(0), sizeDelta: new Vector2(COMPARE_ROW_W, 24));
+                    UIFactory.AddLE(b0, prefW: COMPARE_ROW_W, prefH: 24, flexW: 0, flexH: 0);
                     comparePickerRows.Add(b0);
                     comparePickerTexts.Add(UIFactory.GetButtonText(b0));
                 }
@@ -18460,12 +19672,24 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
                 // Slot 0 must not resolve to a real card while it shows this.
                 if (comparePickerSteamIds.Count == 0) comparePickerSteamIds.Add("");
                 comparePickerSteamIds[0] = "";
+                PoolBinding.Bind(comparePickerRows[0], "e:");   // SETTINGS-R3 H2: a press on a player or card row is void here
             }
 
             // Cards metrics all render into the chart panel.
             if (compareGraphPanel != null) compareGraphPanel.SetActive(true);
             if (compareCardsScroll != null) compareCardsScroll.SetActive(false);
             BuildCompareCardMetric(metricName);
+        }
+
+        /* The picker's rows: 228 of the column's 252, so a strip to click and scroll in
+         * without selecting stays at the right (it was 168, and a name with its rating
+         * was cut on both sides). */
+        private const float COMPARE_ROW_W = 228f;
+
+        private static string ComparePickName(object cell, string name, string rest)
+        {
+            bool cut;
+            return TextFitRules.CutAtEnd(name, COMPARE_ROW_W - 12f - UIFactory.MeasureTextWidth(cell, rest), s => UIFactory.MeasureTextWidth(cell, s), out cut);
         }
 
         private static string ColorToHex(Color c)
@@ -18638,13 +19862,20 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
             }
         }
 
+        /// <summary>UI pass 1 (1B, the look's OVERLAP CmpAx): RatingGraphAxis.Label's English sources, in the order of
+        /// RatingGraphAxis.Modes (Updates, Calendar, SinceFirst), for UIFactory.HoldLongest.</summary>
+        private static readonly string[] AXIS_EN = { "Updates", "Calendar", "Since first" };
         /// <summary>Sept 6 (item f): the three axis buttons (bottom-right, under the
         /// plot) and the caption naming the active axis (bottom-left) of the Compare
         /// Elo chart. A button persists the mode and marks the tab dirty; the
         /// refresh re-dispatches into BuildCompareGraph, which reads the mode.</summary>
         private static void DrawCompareAxisControls(string axisMode, float W, float padL, float padR)
         {
-            const float bw = 78f, bh = 18f, gap = 4f;
+            const float bh = 18f, gap = 4f;
+            // UI pass 1 (1B, the look's OVERLAP CmpAx): the three buttons take the width of the longest label of the five
+            // languages (es "Desde el primero" ran 3.9 px out of 78 into "Calendario"); made and measured first, then placed
+            float bw = 78f;
+            var axisBtns = new GameObject[RatingGraphAxis.Modes.Length];
             for (int bi = 0; bi < RatingGraphAxis.Modes.Length; bi++)
             {
                 string m = RatingGraphAxis.Modes[bi];
@@ -18653,11 +19884,16 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
                     active ? C_WHITE : C_LABEL, active ? C_TABACT : C_TAB,
                     () => { RatingGraphAxis.Set(m); dirty = true; }, sizeDelta: new Vector2(bw, bh));
                 var tle = tb.GetComponent(UIFactory.tLE); if (tle != null) UnityEngine.Object.Destroy(tle as UnityEngine.Object);
-                var trt = tb.GetComponent<RectTransform>();
+                try { UIFactory.FitOneLine(UIFactory.GetButtonText(tb)); } catch { }
+                bw = Mathf.Max(bw, UIFactory.HoldLongest(tb, UIFactory.GetButtonText(tb), 8f, AXIS_EN[bi]));
+                axisBtns[bi] = tb;
+            }
+            for (int bi = 0; bi < axisBtns.Length; bi++)
+            {
+                var trt = axisBtns[bi].GetComponent<RectTransform>();
                 trt.anchorMin = trt.anchorMax = Vector2.zero; trt.pivot = Vector2.zero;
                 trt.anchoredPosition = new Vector2(W - padR - (RatingGraphAxis.Modes.Length - bi) * (bw + gap), 3f);
                 trt.sizeDelta = new Vector2(bw, bh);
-                try { UIFactory.FitOneLine(UIFactory.GetButtonText(tb)); } catch { }
             }
             MakeGraphLabel("CmpXLbl", $"<color=#888>{RatingGraphAxis.Caption(axisMode)}</color>",
                 new Vector2(0, 0), new Vector2(padL, 5f),
@@ -20243,8 +21479,7 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
                             nameCell = $"{bold}<color=#{nameHex}>{FfaSafeRich(Trunc(d.names[r], 16))}</color>{boldEnd}";
                             if (rich && d.titles.Count > r && !string.IsNullOrEmpty(d.titles[r]))
                             {
-                                string tc = (d.titleColors.Count > r && !string.IsNullOrEmpty(d.titleColors[r]))
-                                    ? d.titleColors[r] : "#FFD94D";
+                                string tc = ReadableColorRules.Hex(d.titleColors.Count > r ? d.titleColors[r] : null, "#FFD94D");
                                 nameCell += $" <color={tc}>[{FfaSafeRich(Trunc(d.titles[r], 10))}]</color>";
                             }
                             if (rich && d.ratings.Count > r && d.ratings[r] > 0)
@@ -20299,7 +21534,7 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
                                     if (armAge < 0.12f) return;
                                     recExclArmKey = null;
                                     ApiClient.AdminExcludeRecord(MatchTracker.LocalSteamId, board,
-                                        mid, exclSid, "admin removal via Records UI", (ok, resp) =>
+                                        mid, exclSid, "admin removal via Records UI", Ticketed((mtk, ok, resp) =>
                                         {
                                             if (ok)
                                             {
@@ -20311,14 +21546,19 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
                                                 // the render path actually refetches (F5).
                                                 ApiClient.RecordsBoards.Remove(board);
                                                 ApiClient.FetchRecordsBoard(board);
-                                                CompetitiveUI.ShowNotification(I18n.Tr("Record removed."), Color.green, 4f);
                                             }
+                                            // P2-F1: the outcome is named on the page it was sent from, while it is the
+                                            // newest request; otherwise the action's title and outcome alone
+                                            if (!SurfaceDue(mtk))
+                                                ShowModerationLate(OverlayRules.ModerationShown(false, ok, I18n.Tr("Records"), null, I18n.Tr("{0} - done"), I18n.Tr("{0} - refused")), ok);
+                                            else if (ok)
+                                                CompetitiveUI.ShowAdminNotification(I18n.Tr("Record removed."), Color.green, 4f);   // FIX 1B R2: an admin action's answer
                                             else
-                                                CompetitiveUI.ShowNotification(
+                                                CompetitiveUI.ShowAdminNotification(
                                                     I18n.TrF("Record removal failed: {0}", Trunc(resp ?? "", 60)),
                                                     Color.red, 6f);
                                             MarkDirty();
-                                        });
+                                        }));
                                 }, sizeDelta: new Vector2(18, 18));
                             var xRt = xBtn.GetComponent<RectTransform>();
                             xRt.anchorMin = xRt.anchorMax = xRt.pivot = new Vector2(0, 1);
@@ -20371,8 +21611,7 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
         {
             if (d.titles.Count > r && !string.IsNullOrEmpty(d.titles[r]))
             {
-                string tc = (d.titleColors.Count > r && !string.IsNullOrEmpty(d.titleColors[r]))
-                    ? d.titleColors[r] : "#FFD94D";
+                string tc = ReadableColorRules.Hex(d.titleColors.Count > r ? d.titleColors[r] : null, "#FFD94D");
                 sb.Append(" <color=").Append(tc).Append(">[").Append(FfaSafeRich(d.titles[r])).Append("]</color>");
             }
             if (d.ratings.Count > r && d.ratings[r] > 0)
@@ -21225,7 +22464,7 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
         // bottom regardless of direction. Comparator pulls each card's tier
         // from cardTierMap keyed by the active filter.
         int TierRank(string tier){if(string.IsNullOrEmpty(tier))return 99;switch(tier){case "S":return 0;case "A":return 1;case "B":return 2;case "C":return 3;case "D":return 4;case "E":return 5;case "F":return 6;}return 99;}
-        switch(cardSort){case "tier":merged.Sort((a,b)=>{int ar=TierRank(cardTierMap.TryGetValue(CardTierKey(cardFilter,a.card_name),out var av)?av:"");int br=TierRank(cardTierMap.TryGetValue(CardTierKey(cardFilter,b.card_name),out var bv)?bv:"");return cardSortDesc?ar.CompareTo(br):br.CompareTo(ar);});break;case "card_name":merged.Sort((a,b)=>cardSortDesc?string.Compare(b.card_name,a.card_name,StringComparison.OrdinalIgnoreCase):string.Compare(a.card_name,b.card_name,StringComparison.OrdinalIgnoreCase));break;case "card_rarity":merged.Sort((a,b)=>cardSortDesc?string.Compare(b.card_rarity,a.card_rarity,StringComparison.OrdinalIgnoreCase):string.Compare(a.card_rarity,b.card_rarity,StringComparison.OrdinalIgnoreCase));break;case "times_picked":merged.Sort((a,b)=>cardSortDesc?b.times_picked.CompareTo(a.times_picked):a.times_picked.CompareTo(b.times_picked));break;case "wins_with_card":merged.Sort((a,b)=>cardSortDesc?b.wins_with_card.CompareTo(a.wins_with_card):a.wins_with_card.CompareTo(b.wins_with_card));break;case "win_rate":merged.Sort((a,b)=>cardSortDesc?b.win_rate.CompareTo(a.win_rate):a.win_rate.CompareTo(b.win_rate));break;case "pass_rate":merged.Sort((a,b)=>cardSortDesc?b.pass_rate.CompareTo(a.pass_rate):a.pass_rate.CompareTo(b.pass_rate));break;default:merged.Sort((a,b)=>cardSortDesc?b.times_picked.CompareTo(a.times_picked):a.times_picked.CompareTo(b.times_picked));break;}for(int i=0;i<merged.Count&&i<cardRows.Count;i++){var c=merged[i];var row=cardRows[i];float wr=c.win_rate*100;Color wrColor=wr>=55?C_GREEN:wr<=45?C_RED:C_WHITE;row.cardName=c.card_name;/* Item B: DISPLAY-only localized card name (game's own string table);
+        switch(cardSort){case "tier":merged.Sort((a,b)=>{int ar=TierRank(cardTierMap.TryGetValue(CardTierKey(cardFilter,a.card_name),out var av)?av:"");int br=TierRank(cardTierMap.TryGetValue(CardTierKey(cardFilter,b.card_name),out var bv)?bv:"");return cardSortDesc?ar.CompareTo(br):br.CompareTo(ar);});break;case "card_name":merged.Sort((a,b)=>cardSortDesc?string.Compare(b.card_name,a.card_name,StringComparison.OrdinalIgnoreCase):string.Compare(a.card_name,b.card_name,StringComparison.OrdinalIgnoreCase));break;case "card_rarity":merged.Sort((a,b)=>cardSortDesc?string.Compare(b.card_rarity,a.card_rarity,StringComparison.OrdinalIgnoreCase):string.Compare(a.card_rarity,b.card_rarity,StringComparison.OrdinalIgnoreCase));break;case "times_picked":merged.Sort((a,b)=>cardSortDesc?b.times_picked.CompareTo(a.times_picked):a.times_picked.CompareTo(b.times_picked));break;case "wins_with_card":merged.Sort((a,b)=>cardSortDesc?b.wins_with_card.CompareTo(a.wins_with_card):a.wins_with_card.CompareTo(b.wins_with_card));break;case "win_rate":merged.Sort((a,b)=>cardSortDesc?b.win_rate.CompareTo(a.win_rate):a.win_rate.CompareTo(b.win_rate));break;case "pass_rate":merged.Sort((a,b)=>cardSortDesc?b.pass_rate.CompareTo(a.pass_rate):a.pass_rate.CompareTo(b.pass_rate));break;default:merged.Sort((a,b)=>cardSortDesc?b.times_picked.CompareTo(a.times_picked):a.times_picked.CompareTo(b.times_picked));break;}for(int i=0;i<merged.Count&&i<cardRows.Count;i++){var c=merged[i];var row=cardRows[i];float wr=c.win_rate*100;Color wrColor=wr>=55?C_GREEN:wr<=45?C_RED:C_WHITE;row.cardName=c.card_name;row.filter=cardFilter;PoolBinding.Bind(row.root,c.card_name+"|"+row.filter);/* SETTINGS-R4 H1: the card and the filter its tier belongs to *//* Item B: DISPLAY-only localized card name (game's own string table);
         row.cardName stays the English identity for sort/click/tier keys. Raw write —
         card names must never pass the translation catalogue. */UIFactory.SetTextRaw(row.txtName,CardTextLocalizer.PrettyName(c.card_name,c.card_name)??"?");string rarity=c.card_rarity??"Unknown";/* Rarity VALUE display map: finite server set, each literal inline in a Tr call so
         the extractor harvests it (Tr(variable) harvests nothing — learning #295a); the switch
@@ -21235,6 +22474,8 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
                 string key=CardTierKey(cardFilter,c.card_name);
                 string tierLetter=cardTierMap.TryGetValue(key,out var tv)?tv:"";
                 ApplyRowTierVisuals(row, tierLetter);
+                // SETTINGS-R5 H1: the tier shown is part of what the badge's cycle acts on
+                row.tier = tierLetter; PoolBinding.Bind(row.root, c.card_name + "|" + row.filter + "|" + row.tier);
                 row.root.SetActive(true);}}
 
         // Update one row's tier display in place (no full re-render). Used both
@@ -21265,18 +22506,25 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
         // Click-time tier cycle. Updates state + writes to server + repaints
         // ONLY this single row's visuals — no full re-render and no re-sort,
         // so the row stays put under the user's cursor for follow-up clicks.
-        private static void CycleCardTierInPlace(CardRow row, string cardName)
+        private static void CycleCardTierInPlace(CardRow row, string cardName, int boundFilter, string boundTier)
         {
             if (string.IsNullOrEmpty(cardName)) return;
+            // SETTINGS-R4 H1: the tier belongs to the filter the row was painted
+            // under; a filter switched since then writes nothing.
+            if (cardFilter != boundFilter) return;
             string filterStr = cardFilter == 1 ? "ranked" : cardFilter == 2 ? "casual" : "all";
             string key = CardTierKey(cardFilter, cardName);
             string current = cardTierMap.TryGetValue(key, out var c) ? c : "";
-            int idx = Array.IndexOf(TIER_CYCLE, current);
+            // SETTINGS-R5 H1: the cycle steps from the tier the badge SHOWED; a
+            // tier changed since the paint (a tier fetch) writes nothing.
+            if (current != boundTier) return;
+            int idx = Array.IndexOf(TIER_CYCLE, boundTier);
             if (idx < 0) idx = 0;
             string next = TIER_CYCLE[(idx + 1) % TIER_CYCLE.Length];
             cardTierMap[key] = next;
             ApiClient.SetCardTier(MatchTracker.LocalSteamId, cardName, filterStr, next);
             ApplyRowTierVisuals(row, next);
+            row.tier = next; PoolBinding.Bind(row.root, cardName + "|" + boundFilter + "|" + row.tier);   // the badge now shows `next`
             // No `dirty = true` — re-sort would shift cards mid-click and the
             // user would end up cycling a different card on their next tap.
         }
@@ -22102,7 +23350,7 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
                 string titleTag = "";
                 if (!string.IsNullOrEmpty(title))
                 {
-                    string col = string.IsNullOrEmpty(titleColor) ? "#CCCCCC" : titleColor;
+                    string col = ReadableColorRules.Hex(titleColor, "#CCCCCC");
                     titleTag = $" <color={col}>[{Escape(title)}]</color>";
                 }
                 string line = $"{prefix} <b>{Escape(name)}</b>{titleTag}{ratingTag}: {Escape(message)}";
@@ -22471,11 +23719,12 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
                 // copy only shows while the chat panel itself is up.
                 string mutedLine = "";
                 try { mutedLine = CompetitiveUI.MutedPlayersLine(); } catch { }
-                UIFactory.SetTextRaw(txtChatHeader,
-                    mutedLine.Length > 0
-                        ? I18n.TrF("Viewing: {0}  <color=#888>(press {1} to chat)</color>", ChatChannelDisplayName(filter), KeybindRowFace(KeybindRules.ChatOpen))
-                          + "  <color=#997766>" + mutedLine + "</color>"
-                        : I18n.TrF("Viewing: {0}  <color=#888>(press {1} to chat)</color>", ChatChannelDisplayName(filter), KeybindRowFace(KeybindRules.ChatOpen)));
+                string head = I18n.TrF("Viewing: {0}  <color=#888>(press {1} to chat)</color>", ChatChannelDisplayName(filter), KeybindRowFace(KeybindRules.ChatOpen));
+                // UI pass 1 (1B, the look's CUT CHRow/CH): the muted names are cut by measure to the room the head leaves, so the head stays whole on its one line.
+                var chRt = (txtChatHeader as Component)?.transform as RectTransform;
+                if (mutedLine.Length > 0 && chRt != null && chRt.rect.width > 0f)
+                    mutedLine = UIFactory.FitToWidth(txtChatHeader, mutedLine, Mathf.Max(1f, chRt.rect.width - UIFactory.MeasureTextWidth(txtChatHeader, head + "  ") - 4f));
+                UIFactory.SetTextRaw(txtChatHeader, mutedLine.Length > 0 ? head + "  <color=#997766>" + mutedLine + "</color>" : head);
             }
             if (chatViewBtn != null)
                 UIFactory.SetTextRaw(UIFactory.GetButtonText(chatViewBtn), I18n.Tr("Change view"));
@@ -22557,6 +23806,16 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
             }
             catch { }
             if (!canScroll) yield break;
+            try
+            {
+                // UI pass 1: the box is as high as the whole lines that fit its 240, so no
+                // line is cut in half at its upper edge while it shows the newest one.
+                float box = BoardTextRules.WholeLines(240f, UIFactory.LineTopsFromTheEnd(txtChatLog));
+                UIFactory.SetPrefH(chatScrollRect.gameObject, box);
+                UIFactory.SetMinH(chatScrollRect.gameObject, box);
+                UIFactory.tCanvas?.GetMethod("ForceUpdateCanvases", BindingFlags.Public | BindingFlags.Static)?.Invoke(null, null);
+            }
+            catch { }
             try
             {
                 // ScrollRect.verticalNormalizedPosition: 0 = bottom, 1 = top.
@@ -22706,7 +23965,6 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
         // presence response lands (0 would be a lie — we ourselves are online).
         private static string OnlineSuffix(){int on=ApiClient.CachedOnlineCount;return on>0?I18n.TrF("  <color=#7FDBFF>|</color>  <color=#AAAAAA>{0} online</color>",on):"";}
 
-        private static int CalcStreak(List<ApiClient.MatchHistoryEntry> m){if(m==null||m.Count==0)return 0;bool t=m[0].won;int c=0;for(int i=0;i<m.Count;i++){if(m[i].won==t)c++;else break;}return t?c:-c;}
         private static string Trunc(string s,int max){if(string.IsNullOrEmpty(s))return "";if(max<=2)return s.Length<=max?s:"..";if(s.Length<=max)return s;int cut=max-2;if(char.IsHighSurrogate(s[cut-1]))cut--;/* report 3: never cut a surrogate pair in half */return s.Substring(0,cut)+"..";}
         /// <summary>Report 3 (2026-09-30): a player-authored name for a list
         /// panel's TMP text, cut to `max` and passed through the one name
@@ -22925,60 +24183,9 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
         private static List<SGroup> GroupBySeries(List<ApiClient.MatchHistoryEntry> ranked){var groups=new List<SGroup>();SGroup cur=new SGroup{series_id=null,matches=null};foreach(var m in ranked){string sid=m.series_id;bool has=!string.IsNullOrEmpty(sid)&&sid!="null";if(has&&cur.matches!=null&&cur.series_id==sid)cur.matches.Add(m);else{if(cur.matches!=null&&cur.matches.Count>0)groups.Add(cur);cur=new SGroup{series_id=has?sid:null,matches=new List<ApiClient.MatchHistoryEntry>{m}};}}if(cur.matches!=null&&cur.matches.Count>0)groups.Add(cur);return groups;}
         internal static Type TImage=>UIFactory.tImage;internal static Type TButton=>UIFactory.tButton;
 
-        // -- Admin tab ------------------------------------------
-        // Visible only when ApiClient.IsAdmin == true (gated in BuildTabBar / RefreshCurrentTab).
-        // Shows: flagged matches with [Confirm Cheat]/[False Positive] buttons; banned users with
-        // [Unban] button; three buttons opening an IMGUI prompt for Ban / Grant Achievement / Reverse Series.
-        private static GameObject adminFlagsContainer;
-        private static GameObject adminBansContainer;
-        private static object txtAdminFlagsHdr, txtAdminBansHdr;
-        // Aug 7 item 7: in-panel Action Log (right column of ASplit).
-        private static GameObject adminActLogContainer;
-        private static object txtAdminActLogHdr;
-        private static List<object> adminActLogRowPool = new List<object>();
-        private static List<GameObject> adminFlagRowPool = new List<GameObject>();
-        private static List<GameObject> adminBanRowPool = new List<GameObject>();
-        private static GameObject adminSeriesContainer;
-        private static object txtAdminSeriesHdr;
-        private static List<GameObject> adminSeriesRowPool = new List<GameObject>();
-        private static GameObject adminQuarantineContainer;
-        private static object txtAdminQuarantineHdr;
-        private static List<GameObject> adminQuarantineRowPool = new List<GameObject>();
-        private static List<ApiClient.QuarantineReportEntry> adminQuarantineRowBindings = new List<ApiClient.QuarantineReportEntry>();
-        private const int ADMIN_QUARANTINE_ROW_CAP = 20;
-        /* Every section of the Admin panel a chat moderator must NOT see. The tab
-         * is now reachable by two different authorities (CanModerateChat), so the
-         * panel has to gate its own contents — the tab button alone no longer
-         * implies "this player is an admin". Collected while BuildAdminTab runs
-         * and toggled by ApplyAdminPanelScope. A moderator is left with the
-         * header and the T-chat row. */
-        private static readonly List<GameObject> adminOnlySections = new List<GameObject>();
-        private static object txtAdminPanelHdr;
-
-        /// <summary>Show or hide the admin-only half of the Admin panel, and title
-        /// it for whoever is looking. Called at BUILD time as well as from
-        /// RefreshAdmin: SwitchTab activates the panel and only marks the UI
-        /// dirty, so a refresh-only gate would show a moderator the full admin
-        /// panel for the frame between the two. Building hidden is the fail-safe
-        /// direction — IsAdmin resolves asynchronously, so the worst case is an
-        /// admin seeing their own panel a frame late.</summary>
-        private static void ApplyAdminPanelScope()
-        {
-            bool full = ApiClient.IsAdmin;
-            for (int i = 0; i < adminOnlySections.Count; i++)
-                if (adminOnlySections[i] != null) adminOnlySections[i].SetActive(full);
-            UIFactory.SetText(txtAdminPanelHdr, full
-                ? "<b>Admin Panel</b>  <color=#888>(admins only)</color>"
-                : "<b>Chat Moderation</b>  <color=#888>(your granted channels only)</color>");
-        }
-
-        /* Supported translation languages, mirroring the server's I18N_LANGS —
-         * it rejects anything else outright (a transposed code would mint a
-         * grant no pack can ever serve). Labels stay in their own language, as
-         * they do in the Settings picker; codes are the wire values and must
-         * never be translated. */
-        private static readonly string[] I18N_GRANT_LANG_LABELS = { "Espanol (es)", "Russkiy (ru)", "Ukrainska (uk)", "Svenska (sv)" };
-        private static readonly string[] I18N_GRANT_LANG_CODES = { "es", "ru", "uk", "sv" };
+        // The Bans page's read line (ABRead) and its credit line (ABCredit), drawn by BuildBannedTab
+        // (BAN-CLIENT-1); the admin panel's other fields stand in NativeUI.Admin.cs since ADMIN-UI-1.
+        private static object txtAdminBansCredit, txtAdminBansRead;
 
         /// <summary>Removes an author's hard line breaks so the renderer can do
         /// the wrapping (bug #160). A single newline inside a paragraph becomes
@@ -23034,10 +24241,11 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                 string t = l.TrimStart();
                 return t.Length > 0 && !StartsBullet(t) && t[0] != '#';
             }
+            bool joined = false;   // a joined line loses its indent: one blank where the break was (UI pass 1)
             for (int i = 0; i < lines.Length; i++)
             {
                 string cur = lines[i];
-                sb.Append(cur.TrimEnd());
+                sb.Append(joined ? cur.Trim() : cur.TrimEnd());
                 if (i == lines.Length - 1) break;
                 string next = lines[i + 1];
                 bool joinable = cur.Trim().Length > 0            // not a blank line
@@ -23045,312 +24253,13 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                              && (IsContinuation(next)            // bullet continuation joins up
                                  || (!StartsStructure(cur) && !StartsStructure(next)));
                 sb.Append(joinable ? " " : "\n");
+                joined = joinable;
             }
             return sb.ToString();
         }
 
-        private static GameObject BuildAdminTab(Transform parent)
-        {
-            var panel = new GameObject("AdminPanel");
-            panel.transform.SetParent(parent, false);
-            panel.AddComponent<RectTransform>();
-            UIFactory.AddVLG(panel, spacing: 6, padL: 8, padR: 8, padT: 6, padB: 6);
-            UIFactory.AddLE(panel, flexH: 1);
-            // Aug 7 item 7: the Admin group now has a Banned sibling — without
-            // an anchor on THIS panel the shared sub-tab bar can never show
-            // here (the #1 way a tab restructure "does nothing" in playtest).
-            MakeSubTabAnchor(6, panel.transform, true);
-
-            // BuildPage re-runs on a language switch, so the collected set has to
-            // start empty or it accumulates destroyed objects across rebuilds.
-            adminOnlySections.Clear();
-
-            var hdrRow = new GameObject("AHdr"); hdrRow.transform.SetParent(panel.transform, false); hdrRow.AddComponent<RectTransform>();
-            UIFactory.AddHLG(hdrRow, spacing: 8); UIFactory.AddLE(hdrRow, prefH: 32, flexH: 0);
-            txtAdminPanelHdr = UIFactory.CreateText("AT", hdrRow.transform, "<b>Admin Panel</b>  <color=#888>(admins only)</color>", 18f, new Color(1f, 0.7f, 0.3f), UIFactory.AlignMidLeft, sizeDelta: new Vector2(600, 28));
-            UIFactory.CreateButton("ARefresh", hdrRow.transform, "Refresh", 13f, C_WHITE, C_BTN, () =>
-            {
-                var sid = MatchTracker.LocalSteamId;
-                if (string.IsNullOrEmpty(sid)) return;
-                // Every fetch below is admin-HMAC gated, so for a moderator they
-                // are four guaranteed 403s. Refresh what a moderator can actually
-                // read instead — the mute list is the only live data on their view.
-                if (!ApiClient.IsAdmin) { ApiClient.FetchChatMutes(sid); return; }
-                ApiClient.FetchFlaggedMatches(sid); ApiClient.FetchBannedUsers(sid); ApiClient.FetchAdminRecentSeries(sid); ApiClient.FetchAdminQuarantine(sid);
-            }, sizeDelta: new Vector2(90, 26));
-
-            var actionRow = new GameObject("AAct"); actionRow.transform.SetParent(panel.transform, false); actionRow.AddComponent<RectTransform>();
-            adminOnlySections.Add(actionRow);
-            UIFactory.AddHLG(actionRow, spacing: 8); UIFactory.AddLE(actionRow, prefH: 30, flexH: 0);
-            UIFactory.CreateButton("ABan", actionRow.transform, "Ban Steam ID...", 13f, C_WHITE, new Color(0.55f, 0.15f, 0.15f, 0.9f), () =>
-                StartAdminBanFlow(), sizeDelta: new Vector2(140, 26));
-            UIFactory.CreateButton("AGrant", actionRow.transform, "Grant Achievement...", 13f, C_WHITE, new Color(0.2f, 0.45f, 0.2f, 0.9f), () =>
-                CompetitiveUI.OpenAdminPrompt("grant"), sizeDelta: new Vector2(170, 26));
-            UIFactory.CreateButton("ARev", actionRow.transform, "Reverse Series...", 13f, C_WHITE, new Color(0.45f, 0.3f, 0.55f, 0.9f), () =>
-                StartAdminReverseFlow(), sizeDelta: new Vector2(150, 26));
-            UIFactory.CreateButton("ABugRpt", actionRow.transform, "Bug Reports...", 13f, C_WHITE, new Color(0.2f, 0.3f, 0.5f, 0.9f), () =>
-                CompetitiveUI.OpenBugReportAdminViewer(), sizeDelta: new Vector2(150, 26));
-            var artistActionRow = new GameObject("AArtistAct");
-            artistActionRow.transform.SetParent(panel.transform, false);
-            artistActionRow.AddComponent<RectTransform>();
-            adminOnlySections.Add(artistActionRow);
-            UIFactory.AddHLG(artistActionRow, spacing: 8);
-            UIFactory.AddLE(artistActionRow, prefH: 30, flexH: 0);
-            // Item 1 (v1.30): artist-role management. Assigning ITEMS to an
-            // artist lives on the shop rows (admin-only "Artist" button there).
-            UIFactory.CreateButton("AArtG", artistActionRow.transform, "Grant Artist...", 13f, C_WHITE, new Color(0.3f, 0.45f, 0.35f, 0.9f), () =>
-                // Grant targets someone who ISN'T an artist yet, so the roster
-                // can't offer them — use the name search (elo disambiguates).
-                CompetitiveUI.OpenPlayerSearch("Grant the artist role - find the player",
-                    (sid, pname) => { if (!string.IsNullOrEmpty(sid)) ApiClient.AdminSetArtist(MatchTracker.LocalSteamId, sid, true,
-                        (ok, resp) => ShowArtistResult(ok, ok ? $"Artist role granted to {pname}." : resp)); }),
-                sizeDelta: new Vector2(130, 26));
-            UIFactory.CreateButton("AArtR", artistActionRow.transform, "Revoke Artist...", 13f, C_WHITE, new Color(0.45f, 0.3f, 0.3f, 0.9f), () =>
-                // Bug batch item 5: revoking should list the CURRENT artists, not
-                // ask for a raw Steam64.
-                ApiClient.FetchArtistsList(ok =>
-                {
-                    var roster = ApiClient.CachedAllArtists;
-                    if (roster == null || roster.Count == 0)
-                    {
-                        ShowArtistResult(false, "{\"detail\":\"no artists defined\"}");
-                        return;
-                    }
-                    var names = new string[roster.Count];
-                    var ids = new string[roster.Count];
-                    for (int ai = 0; ai < roster.Count; ai++)
-                    { names[ai] = roster[ai].display_name; ids[ai] = roster[ai].steam_id; }
-                    CompetitiveUI.OpenArtistPicker("Revoke which artist?", names, ids,
-                        picked => { if (!string.IsNullOrEmpty(picked)) ApiClient.AdminSetArtist(MatchTracker.LocalSteamId, picked, false,
-                            (ok2, resp) => ShowArtistResult(ok2, ok2 ? "Artist revoked." : resp)); },
-                        actionLabel: "Revoke", showClear: false);
-                }),
-                sizeDelta: new Vector2(135, 26));
-            // Round 3 item 2: review queue for artist-submitted cosmetics.
-            UIFactory.CreateButton("ACosR", artistActionRow.transform, "Cosmetic Reviews...", 13f, C_WHITE, new Color(0.3f, 0.4f, 0.55f, 0.9f), () =>
-                CompetitiveUI.OpenCosmeticReview(), sizeDelta: new Vector2(150, 26));
-            /* Bug #158: translation-moderator roles. Rebuilt — the server half
-             * has been live since the i18n infrastructure shipped, but the
-             * client half was absent from the entire repo when the report
-             * arrived. Same two-button shape as the artist roles directly
-             * above (search to grant, roster-pick to revoke) because a grant
-             * targets someone who by definition is NOT on the roster yet. */
-            UIFactory.CreateButton("ATrG", artistActionRow.transform, "Grant Translator...", 13f, C_WHITE, new Color(0.28f, 0.42f, 0.5f, 0.9f), () =>
-                CompetitiveUI.OpenPlayerSearch(I18n.Tr("Grant a translation role - find the player"),
-                    (sid, pname) =>
-                    {
-                        if (string.IsNullOrEmpty(sid)) return;
-                        // Language second: the grant is per-language, and the
-                        // server rejects any code outside the supported set.
-                        CompetitiveUI.OpenArtistPicker(I18n.TrF("Which language for {0}?", pname),
-                            I18N_GRANT_LANG_LABELS, I18N_GRANT_LANG_CODES,
-                            lang =>
-                            {
-                                if (string.IsNullOrEmpty(lang)) return;
-                                ApiClient.AdminSetI18nGrant(MatchTracker.LocalSteamId, sid, lang, true,
-                                    (ok, resp) => ShowArtistResult(ok, ok
-                                        ? I18n.TrF("{0} can now translate {1}.", pname, lang.ToUpperInvariant())
-                                        : resp));
-                            },
-                            actionLabel: I18n.Tr("Grant"), showClear: false, itemNoun: "");
-                    }),
-                sizeDelta: new Vector2(155, 26));
-            UIFactory.CreateButton("ATrR", artistActionRow.transform, "Revoke Translator...", 13f, C_WHITE, new Color(0.45f, 0.3f, 0.3f, 0.9f), () =>
-                ApiClient.FetchI18nGrants(MatchTracker.LocalSteamId, ok =>
-                {
-                    var roster = ApiClient.CachedI18nGrants;
-                    if (!ok || roster == null)
-                    { ShowArtistResult(false, "{\"detail\":\"could not load the translator roster\"}"); return; }
-                    if (roster.Count == 0)
-                    { ShowArtistResult(false, "{\"detail\":\"nobody holds a translation role\"}"); return; }
-                    /* One entry per (player, language) — a moderator for both
-                     * languages appears twice, because revoking is per-language
-                     * and collapsing them would make one click ambiguous. The
-                     * id carries both halves so the callback needs no lookup. */
-                    var names = new string[roster.Count];
-                    var ids = new string[roster.Count];
-                    for (int gi = 0; gi < roster.Count; gi++)
-                    {
-                        string who = string.IsNullOrEmpty(roster[gi].display_name)
-                                   ? roster[gi].steam_id : roster[gi].display_name;
-                        // Escape: these names are user-authored and the picker
-                        // renders rich text — an unescaped <size=40> would let one
-                        // roster entry cover or spoof its neighbours (r2 find 18).
-                        names[gi] = $"{Escape(who)}  [{(roster[gi].language_code ?? "").ToUpperInvariant()}]";
-                        ids[gi] = roster[gi].steam_id + "|" + roster[gi].language_code;
-                    }
-                    CompetitiveUI.OpenArtistPicker(I18n.Tr("Revoke which translation role?"), names, ids,
-                        picked =>
-                        {
-                            if (string.IsNullOrEmpty(picked)) return;
-                            // LastIndexOf, not IndexOf (r2 find 17): the id half
-                            // is a free-text column that may itself contain '|',
-                            // while a language code never does — so the FINAL
-                            // separator is the only unambiguous one.
-                            int bar = picked.LastIndexOf('|');
-                            if (bar <= 0) return;
-                            ApiClient.AdminSetI18nGrant(MatchTracker.LocalSteamId,
-                                picked.Substring(0, bar), picked.Substring(bar + 1), false,
-                                (ok2, resp) => ShowArtistResult(ok2, ok2 ? I18n.Tr("Translation role revoked.") : resp));
-                        },
-                        actionLabel: I18n.Tr("Revoke"), showClear: false, itemNoun: "");
-                }),
-                sizeDelta: new Vector2(160, 26));
-            UIFactory.CreateButton("ACosQ", artistActionRow.transform, "Approved Update Queue...", 13f, C_WHITE, new Color(0.35f, 0.3f, 0.6f, 0.95f), () =>
-                CompetitiveUI.OpenCosmeticReleaseQueue(), sizeDelta: new Vector2(190, 26));
-
-            /* Aug 7 item 4: the four moderation surfaces that had no client code
-             * at all. Width budget for this row: 130+165+165+185+235 = 880 plus
-             * 4 gaps of 8 = 912, against the ~1828px the panel's content width
-             * gives an HLG at the 1920-unit canvas — half of it spare, so nothing
-             * here compresses a neighbour (#199/#245).
-             * Each button is sized for a TRANSLATED label, not the English one:
-             * CreateButton routes its text through CreateText, which calls
-             * I18n.Tr, and the global Truncate default would drop the tail of a
-             * ~30%-longer ru/es label in an English-sized box (#292). At 13pt
-             * Gravity averages ~8px per glyph, so 235px carries ~29 characters
-             * against "Delete Chat Message..."'s 22. */
-            var modActionRow = new GameObject("AModAct");
-            modActionRow.transform.SetParent(panel.transform, false);
-            modActionRow.AddComponent<RectTransform>();
-            UIFactory.AddHLG(modActionRow, spacing: 8);
-            UIFactory.AddLE(modActionRow, prefH: 30, flexH: 0);
-            // The roster and the audit log are admin-HMAC endpoints, so they join
-            // the admin-only set even though they share this row with the three
-            // controls a moderator is here for.
-            adminOnlySections.Add(UIFactory.CreateButton("AAdmins", modActionRow.transform, "Admins...", 13f, C_WHITE, new Color(0.28f, 0.38f, 0.5f, 0.9f), () =>
-                OpenAdminRosterPicker(), sizeDelta: new Vector2(130, 26)));
-            adminOnlySections.Add(UIFactory.CreateButton("AActions", modActionRow.transform, "Action Log...", 13f, C_WHITE, new Color(0.3f, 0.34f, 0.42f, 0.9f), () =>
-                OpenAdminActionLogPicker(0), sizeDelta: new Vector2(165, 26)));
-            /* Aug 7 item 1: standing server alerts — compose (category picker →
-             * message prompt → confirm) and revoke (recent-alert picker). */
-            adminOnlySections.Add(UIFactory.CreateButton("AAlertNew", modActionRow.transform, "Server Alert...", 13f, C_WHITE, new Color(0.55f, 0.38f, 0.12f, 0.9f), () =>
-                CompetitiveUI.OpenArtistPicker(I18n.Tr("Alert category"),
-                    new[] { "Outage", "Issue", "Update", "Info" },
-                    new[] { "outage", "issue", "update", "info" },
-                    cat =>
-                    {
-                        if (string.IsNullOrEmpty(cat)) return;
-                        CompetitiveUI.OpenArtistInput(I18n.Tr("Server alert"), I18n.Tr("Message (shown to every player)"), "",
-                            msg =>
-                            {
-                                if (string.IsNullOrEmpty(msg) || msg.Trim().Length == 0) return;
-                                CompetitiveUI.OpenConfirm(
-                                    I18n.TrF("Broadcast [{0}] \"{1}\" to ALL players? It stands until revoked.", cat.ToUpperInvariant(), Trunc(msg, 60)),
-                                    () => ApiClient.AdminCreateAlert(cat, msg, 0,
-                                        (ok, resp) => ShowArtistResult(ok, ok ? I18n.Tr("Alert is live.") : resp)));
-                            });
-                    },
-                    actionLabel: I18n.Tr("Pick"), showClear: false, itemNoun: ""),
-                sizeDelta: new Vector2(150, 26)));
-            adminOnlySections.Add(UIFactory.CreateButton("AAlertEnd", modActionRow.transform, "End Alert...", 13f, C_WHITE, new Color(0.42f, 0.3f, 0.3f, 0.9f), () =>
-                ApiClient.FetchAdminAlerts(() =>
-                {
-                    var alerts = ApiClient.CachedAdminAlerts;
-                    if (alerts == null || alerts.Count == 0)
-                    { ShowArtistResult(false, "{\"detail\":\"no alerts on record\"}"); return; }
-                    var names = new string[alerts.Count];
-                    var ids = new string[alerts.Count];
-                    for (int ai = 0; ai < alerts.Count; ai++)
-                    {
-                        names[ai] = $"[{alerts[ai].category}] {Trunc(alerts[ai].message, 40)}";
-                        ids[ai] = alerts[ai].id.ToString();
-                    }
-                    CompetitiveUI.OpenArtistPicker(I18n.Tr("Revoke which alert?"), names, ids,
-                        aid =>
-                        {
-                            if (string.IsNullOrEmpty(aid) || !int.TryParse(aid, out int idNum)) return;
-                            ApiClient.AdminRevokeAlert(idNum,
-                                (ok, resp) => ShowArtistResult(ok, ok ? I18n.Tr("Alert revoked.") : resp));
-                        },
-                        actionLabel: I18n.Tr("Revoke"), showClear: false, itemNoun: "");
-                }),
-                sizeDelta: new Vector2(135, 26)));
-            UIFactory.CreateButton("AMutes", modActionRow.transform, "Chat Mutes...", 13f, C_WHITE, new Color(0.34f, 0.32f, 0.45f, 0.9f), () =>
-                OpenChatMutePicker(), sizeDelta: new Vector2(165, 26));
-            UIFactory.CreateButton("AMuteNew", modActionRow.transform, "Mute Player...", 13f, C_WHITE, new Color(0.5f, 0.33f, 0.2f, 0.9f), () =>
-                StartChatMuteFlow(), sizeDelta: new Vector2(185, 26));
-            UIFactory.CreateButton("AChatDel", modActionRow.transform, "Delete Chat Message...", 13f, C_WHITE, new Color(0.5f, 0.22f, 0.22f, 0.9f), () =>
-                OpenChatDeletePicker(), sizeDelta: new Vector2(235, 26));
-            // Mute-by-message (design v3 S6): works on BRIDGED chatters too
-            // (Twitch/YouTube/Discord), which the player-search flow above
-            // structurally cannot reach — they have no players row. Left
-            // un-wrapped like its three siblings: the server scopes language
-            // moderators to their own rows and refuses the rest verbatim.
-            UIFactory.CreateButton("AMuteMsg", modActionRow.transform, "Mute From Message...", 13f, C_WHITE, new Color(0.55f, 0.3f, 0.35f, 0.9f), () =>
-                OpenChatMuteFromMessagePicker(), sizeDelta: new Vector2(215, 26));
-            // Whole-channel lockdown (design v3 S7) — the biggest hammer, so
-            // admin HMAC only (wrapped like the other admin-only buttons).
-            adminOnlySections.Add(UIFactory.CreateButton("ALockdown", modActionRow.transform, "Chat Lockdown...", 13f, C_WHITE, new Color(0.45f, 0.2f, 0.2f, 0.9f), () =>
-                StartChatLockdownFlow(), sizeDelta: new Vector2(175, 26)));
-
-            // Recent Ranked Series — the main series-management section (Award/Void/Reverse).
-            var seriesHdrRow = new GameObject("ASHRow"); seriesHdrRow.transform.SetParent(panel.transform, false); seriesHdrRow.AddComponent<RectTransform>();
-            adminOnlySections.Add(seriesHdrRow);
-            UIFactory.AddHLG(seriesHdrRow, spacing: 8); UIFactory.AddLE(seriesHdrRow, prefH: 24, flexH: 0);
-            txtAdminSeriesHdr = UIFactory.CreateText("ASH", seriesHdrRow.transform, "Recent Ranked Series", 16f, new Color(0.6f, 0.85f, 1f), UIFactory.AlignMidLeft, sizeDelta: new Vector2(700, 22));
-            UIFactory.SetBold(txtAdminSeriesHdr, true);
-            var seriesSV = UIFactory.CreateScrollView("ASSV", panel.transform, spacing: 3);
-            adminOnlySections.Add(seriesSV.scrollGO);
-            // Responsive 1:2 split: enough series space to operate at 1024x576,
-            // while Flagged Matches receives the larger share at every height.
-            UIFactory.AddLE(seriesSV.scrollGO, minH: 80, flexH: 1);
-            adminSeriesContainer = seriesSV.content;
-
-            // Rejected reports are independently scrollable and client-capped:
-            // the Admin panel's outer VLG cannot absorb an unbounded fixed-height
-            // list on wide monitors (#199/#245). Each child has prefH (#63).
-            var quarantineHdrRow = new GameObject("AQHRow"); quarantineHdrRow.transform.SetParent(panel.transform, false); quarantineHdrRow.AddComponent<RectTransform>();
-            adminOnlySections.Add(quarantineHdrRow);
-            UIFactory.AddHLG(quarantineHdrRow, spacing: 8); UIFactory.AddLE(quarantineHdrRow, prefH: 24, flexH: 0);
-            txtAdminQuarantineHdr = UIFactory.CreateText("AQH", quarantineHdrRow.transform, "Rejected Reports", 16f, new Color(1f, 0.65f, 0.35f), UIFactory.AlignMidLeft, sizeDelta: new Vector2(700, 22));
-            UIFactory.SetBold(txtAdminQuarantineHdr, true);
-            var quarantineSV = UIFactory.CreateScrollView("AQSV", panel.transform, spacing: 3);
-            adminOnlySections.Add(quarantineSV.scrollGO);
-            UIFactory.AddLE(quarantineSV.scrollGO, minH: 72, flexH: 1);
-            adminQuarantineContainer = quarantineSV.content;
-
-            var split = new GameObject("ASplit"); split.transform.SetParent(panel.transform, false); split.AddComponent<RectTransform>();
-            adminOnlySections.Add(split);
-            UIFactory.AddHLG(split, spacing: 8); UIFactory.AddLE(split, minH: 140, flexH: 2);
-
-            // Left column: flagged matches.
-            var leftCol = new GameObject("AFLeft"); leftCol.transform.SetParent(split.transform, false); leftCol.AddComponent<RectTransform>();
-            UIFactory.AddVLG(leftCol, spacing: 4); UIFactory.AddLE(leftCol, flexW: 1, flexH: 1);
-            txtAdminFlagsHdr = UIFactory.CreateText("AFH", leftCol.transform, "Flagged Matches", 16f, new Color(1f, 0.55f, 0.3f), sizeDelta: new Vector2(500, 24));
-            UIFactory.SetBold(txtAdminFlagsHdr, true);
-            var flagSV = UIFactory.CreateScrollView("AFSV", leftCol.transform, spacing: 2);
-            UIFactory.AddLE(flagSV.scrollGO, flexH: 1);
-            adminFlagsContainer = flagSV.content;
-
-            /* Right column (Aug 7 item 7): the ACTION LOG, in-panel, where the
-             * banned list used to sit — bans moved to the dedicated Banned
-             * sub-tab. Same width-budget discipline as the old bans header
-             * (#199/#245/#132: header flexW:1 + button flexW:0 inside 360). */
-            var rightCol = new GameObject("AFRight"); rightCol.transform.SetParent(split.transform, false); rightCol.AddComponent<RectTransform>();
-            UIFactory.AddVLG(rightCol, spacing: 4); UIFactory.AddLE(rightCol, prefW: 360, flexH: 1);
-            var actHdrRow = new GameObject("AALRow"); actHdrRow.transform.SetParent(rightCol.transform, false); actHdrRow.AddComponent<RectTransform>();
-            UIFactory.AddHLG(actHdrRow, spacing: 6); UIFactory.AddLE(actHdrRow, prefH: 26, flexH: 0);
-            txtAdminActLogHdr = UIFactory.CreateText("AALH", actHdrRow.transform, "Action Log", 16f, new Color(0.72f, 0.80f, 1f), UIFactory.AlignMidLeft, sizeDelta: new Vector2(232, 24));
-            UIFactory.SetBold(txtAdminActLogHdr, true);
-            {
-                var hdrGO = (txtAdminActLogHdr as Component)?.gameObject;
-                if (hdrGO != null) UIFactory.AddLE(hdrGO, minW: 180, prefW: 232, flexW: 1, flexH: 0);
-            }
-            var actFullBtn = UIFactory.CreateButton("AALFull", actHdrRow.transform, "Full log...", 12f, C_WHITE,
-                new Color(0.28f, 0.30f, 0.38f, 0.95f), () => OpenAdminActionLogPicker(0), sizeDelta: new Vector2(100, 24));
-            UIFactory.AddLE(actFullBtn, prefW: 100, prefH: 24, flexW: 0, flexH: 0);
-            var actSV = UIFactory.CreateScrollView("AALSV", rightCol.transform, spacing: 2);
-            UIFactory.AddLE(actSV.scrollGO, flexH: 1);
-            adminActLogContainer = actSV.content;
-
-            ApplyAdminPanelScope();
-            return panel;
-        }
-
-        /// <summary>Aug 7 item 7: the dedicated Banned sub-tab — the banned
-        /// list moved here wholesale from the Admin panel's bottom-right
-        /// column, gaining the full tab height. Reuses BuildAdminBanRow /
+        /// <summary>Aug 7 item 7: the banned list with the full page height; since
+        /// ADMIN-UI-1 it is the body of the Admin tab's Bans page. Reuses BuildAdminBanRow /
         /// FillAdminBanRow / ConfirmUnban / OpenBanSearchPicker unchanged.</summary>
         private static GameObject BuildBannedTab(Transform parent)
         {
@@ -23359,129 +24268,104 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             panel.AddComponent<RectTransform>();
             UIFactory.AddVLG(panel, spacing: 6, padL: 8, padR: 8, padT: 6, padB: 6);
             UIFactory.AddLE(panel, flexH: 1);
-            MakeSubTabAnchor(TAB_BANNED, panel.transform, true);
 
             var bansHdrRow = new GameObject("ABHRow"); bansHdrRow.transform.SetParent(panel.transform, false); bansHdrRow.AddComponent<RectTransform>();
             UIFactory.AddHLG(bansHdrRow, spacing: 6); UIFactory.AddLE(bansHdrRow, prefH: 28, flexH: 0);
-            txtAdminBansHdr = UIFactory.CreateText("ABH", bansHdrRow.transform, "Banned Players", 17f, new Color(1f, 0.45f, 0.45f), UIFactory.AlignMidLeft, sizeDelta: new Vector2(400, 26));
+            txtAdminBansHdr = UIFactory.CreateText("ABH", bansHdrRow.transform, "Banned Players", 17f, C_SUB, UIFactory.AlignMidLeft, sizeDelta: new Vector2(400, 26));
             UIFactory.SetBold(txtAdminBansHdr, true);
             {
                 var hdrGO = (txtAdminBansHdr as Component)?.gameObject;
                 if (hdrGO != null) UIFactory.AddLE(hdrGO, minW: 200, prefW: 400, flexW: 1, flexH: 0);
             }
-            var banSearchBtn = UIFactory.CreateButton("ABSearch", bansHdrRow.transform, "Search...", 13f, C_WHITE,
-                new Color(0.28f, 0.30f, 0.38f, 0.95f), OpenBanSearchPicker, sizeDelta: new Vector2(110, 26));
-            UIFactory.AddLE(banSearchBtn, prefW: 110, prefH: 26, flexW: 0, flexH: 0);
+            // Ask 15: the label says what the picker does (it ends in ConfirmUnban);
+            // a launcher, so the launcher colour, sized from its translated label.
+            var banSearchBtn = UIFactory.CreateButton("ABSearch", bansHdrRow.transform, "Find and Unban...", 13f, C_WHITE,
+                AdminToneColour(AdminMenuRules.Tone.Launcher), OpenBanSearchPicker, sizeDelta: AdminLauncherSize("Find and Unban..."));
+            UIFactory.AddLE(banSearchBtn, prefW: AdminLauncherSize("Find and Unban...").x, prefH: 26, flexW: 0, flexH: 0);
+            // The look of 2026-11-24, L3: one control on the tab reads the list
+            // again, as the Admin page's Refresh does (an admin with an id), and
+            // never while a read of it is under way (ReadBannedListAgain).
+            var banRefreshBtn = UIFactory.CreateButton("ABRefresh", bansHdrRow.transform, "Refresh", 13f, C_WHITE,
+                AdminToneColour(AdminMenuRules.Tone.Launcher), ReadBannedListAgain, sizeDelta: AdminLauncherSize("Refresh"));
+            UIFactory.AddLE(banRefreshBtn, prefW: AdminLauncherSize("Refresh").x, prefH: 26, flexW: 0, flexH: 0);
+            // L3: what the list shown is: being read, read at a time, or not
+            // read (with the time of the list still shown). One line, at InkPt.
+            txtAdminBansRead = UIFactory.CreateText("ABRead", panel.transform, "", BanRules.InkPt, C_LABEL, UIFactory.AlignMidLeft,
+                sizeDelta: new Vector2(1200, (float)BanRules.LineHeight(BanRules.InkPt) + 2f));
+            UIFactory.FitOneLine(txtAdminBansRead);
             var banSV = UIFactory.CreateScrollView("ABSV", panel.transform, spacing: 2);
             UIFactory.AddLE(banSV.scrollGO, flexH: 1);
             adminBansContainer = banSV.content;
+            // The region file's licence: its credit stands once on this tab,
+            // small and not translated, whenever a row draws a region
+            // (BanRules.ListCreditLine); the Links window draws its own. Made
+            // at BanRules.InkPt, the size where the hyphen of "DB-IP.com"
+            // draws (look 2026-11-24, L1).
+            txtAdminBansCredit = UIFactory.CreateText("ABCredit", panel.transform, "", BanRules.InkPt, C_LABEL, UIFactory.AlignMidLeft,
+                sizeDelta: new Vector2(600, (float)BanRules.LineHeight(BanRules.InkPt)));
+            UIFactory.FitOneLine(txtAdminBansCredit);
+            (txtAdminBansCredit as Component)?.gameObject.SetActive(false);
             return panel;
         }
 
         private static void RefreshBannedTab()
         {
-            // Admin-only data; the tab itself is IsAdmin-gated in TabVisible,
-            // but the authority resolves asynchronously — mirror RefreshAdmin.
-            if (!ApiClient.IsAdmin) return;
+            // Admin-only data, and the page is built when it is first opened.
+            if (!ApiClient.IsAdmin || adminBansContainer == null) return;
             var bans = ApiClient.CachedBannedUsers ?? new List<ApiClient.BannedUserEntry>();
-            UIFactory.SetText(txtAdminBansHdr, $"Banned Users ({bans.Count})");
+            // F7: the heading is the one list caption every admin list uses
+            // (BanRules.BansHead over AdminPageRules.ListHead): never read, no
+            // number; read, the number; the newest read failed (or was given up,
+            // F4) after a good one, no number, while the rows of that good read
+            // stay below. The line under the heading says the read failed and
+            // when the rows shown were read.
+            bool read = ApiClient.BannedUsersReadAt.HasValue;
+            bool busy = ApiClient.BannedUsersBusy;
+            bool failed = ApiClient.BannedUsersReadFailed || ApiClient.BannedUsersGaveUp;
+            string when = read ? ReadClock(ApiClient.BannedUsersReadAt.Value) : "";
+            UIFactory.SetTextRaw(txtAdminBansHdr, BanRules.BansHead(read, failed, busy, bans.Count, when));
+            UIFactory.SetText(txtAdminBansRead, BanRules.ListReadText(busy, failed, when));
             for (int i = bans.Count; i < adminBanRowPool.Count; i++) adminBanRowPool[i].SetActive(false);
             for (int i = 0; i < bans.Count; i++)
             {
                 if (i >= adminBanRowPool.Count) adminBanRowPool.Add(BuildAdminBanRow(adminBansContainer.transform, i));
                 FillAdminBanRow(adminBanRowPool[i], bans[i]);
             }
+            var recs = new List<BanRules.BanEntry>();
+            foreach (var b in bans) if (b != null) recs.Add(b.rec);
+            string credit = BanRules.ListCreditLine(recs);
+            var creditGO = (txtAdminBansCredit as Component)?.gameObject;
+            if (creditGO != null)
+            {
+                creditGO.SetActive(credit.Length > 0);
+                if (credit.Length > 0) UIFactory.SetTextRaw(txtAdminBansCredit, credit);
+            }
         }
 
-        private static void RefreshAdmin()
+        /// <summary>The Banned tab's Refresh (L3): the list is read again for
+        /// an admin with an id; ApiClient sends no second read while one is
+        /// under way.</summary>
+        private static void ReadBannedListAgain()
         {
-            /* The tab is reachable by two authorities now (find 2), so decide what
-             * this panel IS before rendering anything. Re-applied every refresh
-             * rather than only at build: IsAdmin and the moderator probe both
-             * resolve asynchronously and can flip on after the panel exists — the
-             * same reason UpdateTabBarVisual repaints the tab buttons. */
-            ApplyAdminPanelScope();
-            // Everything below renders into a container that is now hidden, and
-            // every list it reads is admin-only data a moderator never fetches.
-            if (!ApiClient.IsAdmin) return;
+            var sid = MatchTracker.LocalSteamId;
+            if (string.IsNullOrEmpty(sid) || !ApiClient.IsAdmin) return;
+            ApiClient.ReadBannedUsersAgain(sid);
+        }
 
-            // Flag rows
-            var flags = ApiClient.CachedFlaggedMatches ?? new List<ApiClient.FlaggedMatchEntry>();
-            UIFactory.SetText(txtAdminFlagsHdr, $"Flagged Matches ({flags.Count} actionable)");
-            // Hide pooled rows past current count
-            for (int i = flags.Count; i < adminFlagRowPool.Count; i++) adminFlagRowPool[i].SetActive(false);
-            for (int i = 0; i < flags.Count; i++)
-            {
-                if (i >= adminFlagRowPool.Count) adminFlagRowPool.Add(BuildAdminFlagRow(adminFlagsContainer.transform, i));
-                FillAdminFlagRow(adminFlagRowPool[i], flags[i]);
-            }
-
-            // Action Log rows (Aug 7 item 7 — in-panel where the bans sat; the
-            // bans render in RefreshBannedTab now). Plain text rows; the Full
-            // log button keeps search/paging/details.
-            var acts = ApiClient.CachedAdminActions ?? new List<ApiClient.AdminActionEntry>();
-            int actShown = Math.Min(25, acts.Count);
-            UIFactory.SetText(txtAdminActLogHdr, ApiClient.CachedAdminActionsTotal > 0
-                ? $"Action Log ({ApiClient.CachedAdminActionsTotal})" : "Action Log");
-            for (int i = actShown; i < adminActLogRowPool.Count; i++)
-            { var go = (adminActLogRowPool[i] as Component)?.gameObject; if (go != null) go.SetActive(false); }
-            for (int i = 0; i < actShown; i++)
-            {
-                if (i >= adminActLogRowPool.Count)
-                {
-                    var t = UIFactory.CreateText($"AAL{i}", adminActLogContainer.transform, "", 12f, C_LABEL,
-                        UIFactory.AlignMidLeft, sizeDelta: new Vector2(340, 18));
-                    UIFactory.FitOneLine(t);   // one-line cells, translated-metrics class (#292/#297)
-                    adminActLogRowPool.Add(t);
-                }
-                var rowGO = (adminActLogRowPool[i] as Component)?.gameObject;
-                if (rowGO != null) rowGO.SetActive(true);
-                // AdminActionLabel already routes every user-authored field
-                // through AdminDisplay (hostile-input flattening).
-                UIFactory.SetTextRaw(adminActLogRowPool[i], AdminActionLabel(acts[i].id));
-            }
-
-            // Recent series rows (Award/Void/Reverse)
-            var series = ApiClient.CachedAdminSeries ?? new List<ApiClient.AdminSeriesEntry>();
-            int needResolve = 0;
-            foreach (var s in series) if (s.incomplete && s.ladder == "2v2") needResolve++;
-            UIFactory.SetText(txtAdminSeriesHdr, needResolve > 0
-                ? $"Recent Ranked Series  <color=#FFCC44>({needResolve} 2v2 need resolving)</color>"
-                : "Recent Ranked Series");
-            for (int i = series.Count; i < adminSeriesRowPool.Count; i++) adminSeriesRowPool[i].SetActive(false);
-            for (int i = 0; i < series.Count; i++)
-            {
-                if (i >= adminSeriesRowPool.Count) adminSeriesRowPool.Add(BuildAdminSeriesRow(adminSeriesContainer.transform, i));
-                FillAdminSeriesRow(adminSeriesRowPool[i], series[i]);
-            }
-
-            // Quarantined match reports. The server's can_accept decision is
-            // authoritative; the client only renders it and disables the button.
-            var rejected = ApiClient.CachedQuarantineReports ?? new List<ApiClient.QuarantineReportEntry>();
-            int shown = Math.Min(ADMIN_QUARANTINE_ROW_CAP, rejected.Count);
-            string qHeader;
-            if (ApiClient.IsAdminQuarantineLoading && !ApiClient.AdminQuarantineLoaded)
-                qHeader = "Rejected Reports (loading...)";
-            else if (!string.IsNullOrEmpty(ApiClient.AdminQuarantineError))
-                qHeader = $"Rejected Reports ({rejected.Count})  <color=#FF7777>refresh failed</color>";
-            else if (rejected.Count > shown)
-                qHeader = $"Rejected Reports ({rejected.Count}, showing {shown})";
-            else
-                qHeader = $"Rejected Reports ({rejected.Count})";
-            UIFactory.SetText(txtAdminQuarantineHdr, qHeader);
-            for (int i = shown; i < adminQuarantineRowPool.Count; i++) adminQuarantineRowPool[i].SetActive(false);
-            for (int i = 0; i < shown; i++)
-            {
-                if (i >= adminQuarantineRowPool.Count)
-                    adminQuarantineRowPool.Add(BuildAdminQuarantineRow(adminQuarantineContainer.transform, i));
-                FillAdminQuarantineRow(adminQuarantineRowPool[i], rejected[i]);
-            }
+        /// <summary>The local time a list was read: "14:05", with the day in
+        /// front when it is not today's (AdminDay: its year when not this
+        /// year's).</summary>
+        private static string ReadClock(DateTime utc)
+        {
+            DateTime t = utc.ToLocalTime();
+            string hm = t.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture);
+            return t.Date == DateTime.Now.Date ? hm : AdminDay(t) + " " + hm;
         }
 
         private static GameObject BuildAdminQuarantineRow(Transform parent, int idx)
         {
             while (adminQuarantineRowBindings.Count <= idx) adminQuarantineRowBindings.Add(null);
-            var row = UIFactory.CreatePanel($"AQ{idx}", parent, new Color(0.19f, 0.14f, 0.11f, 0.9f));
+            var row = UIFactory.CreatePanel($"AQ{idx}", parent, C_PANEL);
             UIFactory.AddHLG(row, spacing: 6, padL: 6, padR: 6, padT: 4, padB: 4);
             UIFactory.AddLE(row, prefH: 128, flexH: 0);
 
@@ -23501,13 +24385,15 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
 
             var actions = new GameObject("AQActions"); actions.transform.SetParent(row.transform, false); actions.AddComponent<RectTransform>();
             UIFactory.AddVLG(actions, spacing: 4);
-            UIFactory.AddLE(actions, prefW: 88, prefH: 60, flexW: 0, flexH: 0);
+            // Ask 15: the pair shares the wider of its two translated labels.
+            int verdictW = AdminMenuRules.SharedVerdictWidth(new[] { I18n.Tr("Accept"), I18n.Tr("Discard") });
+            UIFactory.AddLE(actions, prefW: verdictW + AdminMenuRules.VerdictColumnPad, prefH: 60, flexW: 0, flexH: 0);
             UIFactory.CreateButton($"AQA{idx}", actions.transform, "Accept", 11f, C_WHITE,
-                new Color(0.2f, 0.45f, 0.2f, 0.9f),
-                () => OnAdminQuarantineAction(idx, true), sizeDelta: new Vector2(84, 27));
+                AdminVerdictColour("Accept", true),
+                () => OnAdminQuarantineAction(idx, true), sizeDelta: new Vector2(verdictW, 27));
             UIFactory.CreateButton($"AQD{idx}", actions.transform, "Discard", 11f, C_WHITE,
-                new Color(0.5f, 0.25f, 0.16f, 0.9f),
-                () => OnAdminQuarantineAction(idx, false), sizeDelta: new Vector2(84, 27));
+                AdminVerdictColour("Discard", true),
+                () => OnAdminQuarantineAction(idx, false), sizeDelta: new Vector2(verdictW, 27));
             row.SetActive(false);
             return row;
         }
@@ -23519,31 +24405,32 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             if (int.TryParse(sfx, out int rowIndex)
                 && rowIndex >= 0 && rowIndex < adminQuarantineRowBindings.Count)
                 adminQuarantineRowBindings[rowIndex] = e;
+            PoolBinding.Bind(row, e != null ? e.id : null);   // SETTINGS-R3 H2: Accept/Discard act on this report
             string players;
             if (e.player_names == null || e.player_names.Count == 0)
-                players = "(players unavailable)";
+                players = I18n.Tr("(players unavailable)");
             else
             {
                 var names = new List<string>();
                 foreach (string name in e.player_names)
-                    names.Add(AdminDisplay(string.IsNullOrWhiteSpace(name) ? "(deleted player)" : name, 24));
+                    names.Add(string.IsNullOrWhiteSpace(name) ? I18n.Tr("(deleted player)") : AdminDisplay(name, 24));
                 players = string.Join(" vs ", names.ToArray());
             }
-
+            /* ADMIN-UI-1 F4: the words the client writes on this row are read through the catalogue; the server's values stand as sent. */
             string when = FormatAdminQuarantineTime(e.created_at);
-            string mode = AdminDisplay(string.IsNullOrEmpty(e.mode) ? "unknown" : e.mode, 12);
+            string mode = string.IsNullOrEmpty(e.mode) ? I18n.Tr("unknown") : AdminDisplay(e.mode, 12);
             /* Codex round-3 residual 11: 20 chars hid team 2 of a 2v2 score
              * ("A + B 2 | C + D 1" runs ~30-55). The server composes and
              * bounds the string (names pre-trimmed), so give it the room. */
-            string score = AdminDisplay(string.IsNullOrEmpty(e.score) ? "score unavailable" : e.score, 64);
-            string room = AdminDisplay(string.IsNullOrEmpty(e.room) ? "room unavailable" : e.room, 24);
+            string score = string.IsNullOrEmpty(e.score) ? I18n.Tr("score unavailable") : AdminDisplay(e.score, 64);
+            string room = string.IsNullOrEmpty(e.room) ? I18n.Tr("room unavailable") : AdminDisplay(e.room, 24);
             string topLine = $"<color=#FFB46A>[{mode}]</color> {when}  <b>{score}</b>  <color=#778899>{room}</color>";
-            string playersLine = $"Players: {players}";
-            string reasonLine = $"Rejected: {AdminDisplay(string.IsNullOrEmpty(e.reason) ? "reason unavailable" : e.reason, 140)}"
+            string playersLine = I18n.TrF("Players: {0}", players);
+            string reasonLine = I18n.TrF("Rejected: {0}", string.IsNullOrEmpty(e.reason) ? I18n.Tr("reason unavailable") : AdminDisplay(e.reason, 140))
                               + (e.http_status > 0 ? $"  <color=#888>HTTP {e.http_status}</color>" : "");
             string blockedLine = e.can_accept
-                ? $"<color=#77CC88>Status: {AdminDisplay(string.IsNullOrEmpty(e.status) ? "pending" : e.status, 24)}; safe to accept</color>"
-                : $"<color=#FFAA66>Accept blocked: {AdminDisplay(string.IsNullOrEmpty(e.accept_blocked_reason) ? "server did not provide a reason" : e.accept_blocked_reason, 140)}</color>";
+                ? "<color=#77CC88>" + I18n.TrF("Status: {0}; safe to accept", string.IsNullOrEmpty(e.status) ? I18n.Tr("pending") : AdminDisplay(e.status, 24)) + "</color>"
+                : "<color=#FFAA66>" + I18n.TrF("Accept blocked: {0}", string.IsNullOrEmpty(e.accept_blocked_reason) ? I18n.Tr("the server gave no reason") : AdminDisplay(e.accept_blocked_reason, 140)) + "</color>";
 
             SetAdminRowText(row.transform.Find($"AQInfo/AQT{sfx}"), topLine);
             SetAdminRowText(row.transform.Find($"AQInfo/AQP{sfx}"), playersLine);
@@ -23554,9 +24441,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             if (accept != null)
             {
                 SetButtonInteractable(accept, e.can_accept);
-                UIFactory.SetImageColor(accept, e.can_accept
-                    ? new Color(0.2f, 0.45f, 0.2f, 0.9f)
-                    : new Color(0.18f, 0.18f, 0.18f, 0.75f));
+                UIFactory.SetImageColor(accept, AdminVerdictColour("Accept", e.can_accept));
                 UIFactory.SetColor(UIFactory.GetButtonText(accept), e.can_accept ? C_WHITE : C_DIM);
             }
         }
@@ -23574,30 +24459,30 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             string sid = MatchTracker.LocalSteamId;
             if (string.IsNullOrEmpty(sid) || string.IsNullOrEmpty(e.id)) return;
 
-            string verb = accept ? "Accept" : "Discard";
+            // ADMIN-UI-1 F4: the question and the answers in whole sentences of the catalogue.
             string players = e.player_names == null || e.player_names.Count == 0
-                ? "this rejected report"
+                ? I18n.Tr("this rejected report")
                 : string.Join(" vs ", e.player_names.Select(n => AdminDisplay(n, 24)).ToArray());
             string question = accept
-                ? $"Accept the rejected report for {players}?\n\nServer eligibility will be rechecked."
-                : $"Discard the rejected report for {players}?\n\nThis cannot be accepted later.";
+                ? I18n.TrF("Accept the rejected report for {0}?\n\nServer eligibility will be rechecked.", players)
+                : I18n.TrF("Discard the rejected report for {0}?\n\nThis cannot be accepted later.", players);
             CompetitiveUI.OpenConfirm(question, () =>
             {
                 Action<bool, string> done = (ok, resp) =>
                 {
                     string detail = ApiClient.ExtractJsonStringPublic(resp ?? "", "detail");
-                    if (string.IsNullOrEmpty(detail)) detail = resp;
+                    if (string.IsNullOrEmpty(detail)) detail = resp; string why = string.IsNullOrEmpty(detail) ? I18n.Tr("the request failed") : AdminDisplay(detail, 180);
                     if (ok)
                     {
-                        CompetitiveUI.ShowNotification(
-                            accept ? "Report approved for recovery - an ordered replay is still required." : "Report dismissed for good.",
+                        CompetitiveUI.ShowAdminNotification(
+                            accept ? I18n.Tr("Report approved for recovery - an ordered replay is still required.") : I18n.Tr("Report dismissed for good."),
                             new Color(0.45f, 0.9f, 0.5f), 4f);
-                        ApiClient.FetchAdminQuarantine(sid);
+                        ApiClient.FollowUp(AuthorityNeed.Admin, nowId => ApiClient.FetchAdminQuarantine(nowId));
                     }
                     else
                     {
-                        CompetitiveUI.ShowNotification(
-                            $"{verb} failed: {AdminDisplay(string.IsNullOrEmpty(detail) ? "request failed" : detail, 180)}",
+                        CompetitiveUI.ShowAdminNotification(
+                            accept ? I18n.TrF("Accept failed: {0}", why) : I18n.TrF("Discard failed: {0}", why),
                             new Color(1f, 0.45f, 0.35f), 7f);
                     }
                 };
@@ -23620,7 +24505,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                 System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal,
                 out DateTime parsed))
                 return DateFmt.Short(parsed) + " " + parsed.ToString("HH:mm 'UTC'", System.Globalization.CultureInfo.InvariantCulture);
-            return "time unavailable";
+            return I18n.Tr("time unavailable");
         }
 
         private static string AdminDisplay(string value, int max)
@@ -23670,7 +24555,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
 
         private static GameObject BuildAdminFlagRow(Transform parent, int idx)
         {
-            var row = UIFactory.CreatePanel($"AF{idx}", parent, new Color(0.18f, 0.13f, 0.13f, 0.85f));
+            var row = UIFactory.CreatePanel($"AF{idx}", parent, C_PANEL);
             UIFactory.AddHLG(row, spacing: 6, padL: 6, padR: 6, padT: 4, padB: 4);
             UIFactory.AddLE(row, prefH: 38, flexH: 0);
             var txt = UIFactory.CreateText("AFT", row.transform, "", 13f, C_WHITE, UIFactory.AlignMidLeft, sizeDelta: new Vector2(420, 30));
@@ -23695,15 +24580,15 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             // Decisions live in the evidence viewer so admins see the telemetry
             // before choosing Cheat or False positive.
             UIFactory.CreateButton($"AFDT{idx}", row.transform, "Details", 11f, C_WHITE,
-                new Color(0.25f, 0.38f, 0.55f, 0.95f), () => { },
-                sizeDelta: new Vector2(76, 26));
+                AdminVerdictColour("Details", true), () => { },
+                sizeDelta: new Vector2(AdminMenuRules.VerdictWidth(I18n.Tr("Details")), 26));
             row.SetActive(false);
             return row;
         }
 
         private static void FillAdminFlagRow(GameObject row, ApiClient.FlaggedMatchEntry e)
         {
-            row.SetActive(true);
+            row.SetActive(true);   // SETTINGS-R5 H1: WireButton binds each button it rewires to that button's whole operation; a row binding is never the one a button press reads
             // First child = text. The button onClicks are set below.
             var txt = row.transform.Find("AFT");
             if (txt != null)
@@ -23711,13 +24596,13 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                 string when = "";
                 try { if (!string.IsNullOrEmpty(e.created_at)) when = DateTime.Parse(e.created_at).ToString("HH:mm"); } catch { }
                 string verdict = e.restoration_required
-                    ? "<color=#FFCC44>FALSE+ / MANUAL REPAIR</color>"
+                    ? "<color=#FFCC44>" + I18n.Tr("FALSE+ / MANUAL REPAIR") + "</color>"
                     : e.auto_invalidated
-                        ? "<color=#FF6666>auto-inv</color>"
-                        : "<color=#DDAA44>advisory</color>";
-                string mode = e.is_ranked ? "R" : "C";
+                        ? "<color=#FF6666>" + I18n.Tr("auto-inv") + "</color>"
+                        : "<color=#DDAA44>" + I18n.Tr("advisory") + "</color>";
+                string mode = e.is_ranked ? I18n.Tr("Ranked") : I18n.Tr("Casual");   // ADMIN-UI-1 F4: the words of the row through the catalogue
                 string duration = string.IsNullOrEmpty(e.duration_text)
-                    ? (e.duration_seconds > 0 ? e.duration_seconds + "s" : "not recorded")
+                    ? (e.duration_seconds > 0 ? I18n.TrF("{0} sec", e.duration_seconds) : I18n.Tr("not recorded"))
                     : e.duration_text;
                 string line = $"[{when}] <b>{e.flag_reason}</b> {verdict}  "
                             + $"{Trunc(HomeSan(e.p1_name), 12)} vs {Trunc(HomeSan(e.p2_name), 12)}  "
@@ -23727,30 +24612,174 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                     if (c.GetType().Name == "TextMeshProUGUI") { UIFactory.SetText(c, line); break; }
             }
             var details = row.transform.Find("AFDT" + row.name.Substring(2));
-            if (details != null) WireButton(details.gameObject, () => CompetitiveUI.OpenFlagEvidence(e));
+            if (details != null) WireButton(details.gameObject, "evidence|" + e.id, () => CompetitiveUI.OpenFlagEvidence(e));
         }
 
+        /// <summary>One ban, whole, without a click (ask 2026-11-24): the name
+        /// (or the word that says why there is none) and the time left; the
+        /// Steam id as text with its Copy button, the ban's date and the admin;
+        /// the whole reason; the moderators' details when there are any; the
+        /// region and the number of linked accounts. Every text but the id line
+        /// wraps and grows the row: its floor is BanRules.TextHeight, its height
+        /// what the text needs, and the tab scrolls.</summary>
         private static GameObject BuildAdminBanRow(Transform parent, int idx)
         {
-            var row = UIFactory.CreatePanel($"AB{idx}", parent, new Color(0.2f, 0.13f, 0.13f, 0.85f));
-            UIFactory.AddHLG(row, spacing: 6, padL: 6, padR: 6, padT: 4, padB: 4);
-            UIFactory.AddLE(row, prefH: 32, flexH: 0);
-            UIFactory.CreateText("ABT", row.transform, "", 13f, C_WHITE, UIFactory.AlignMidLeft, sizeDelta: new Vector2(220, 26));
-            UIFactory.CreateButton($"ABU{idx}", row.transform, "Unban", 11f, C_WHITE, new Color(0.2f, 0.45f, 0.2f, 0.9f), () => { }, sizeDelta: new Vector2(70, 24));
+            var row = UIFactory.CreatePanel($"AB{idx}", parent, C_PANEL);
+            UIFactory.AddHLG(row, spacing: 6, padL: 6, padR: 6, padT: BanRules.RowPad, padB: BanRules.RowPad, forceExpandH: false);
+            UIFactory.AddLE(row, minH: 32, flexH: 0);
+            var col = new GameObject("ABC");
+            col.transform.SetParent(row.transform, false);
+            col.AddComponent<RectTransform>();
+            UIFactory.AddVLG(col, spacing: BanRules.RowGap);
+            // prefW pins the column: a wrapped text reports its unwrapped
+            // width upward otherwise (#132).
+            UIFactory.AddLE(col, prefW: 600, minW: 200, flexW: 1);
+            BanRowLine(col.transform, "ABT", BanRules.RowHeadPt, C_WHITE);
+            var idLine = new GameObject("ABI");
+            idLine.transform.SetParent(col.transform, false);
+            idLine.AddComponent<RectTransform>();
+            UIFactory.AddHLG(idLine, spacing: 10, forceExpandH: false);
+            UIFactory.AddLE(idLine, minH: BanRules.RowIdLine, prefH: BanRules.RowIdLine, flexH: 0);
+            // The id line holds the id and Copy alone: the id takes its own
+            // width (no size of its own), so the button stands right after it.
+            UIFactory.FitOneLine(UIFactory.CreateText("ABID", idLine.transform, "", BanRules.RowTextPt, C_LABEL, UIFactory.AlignMidLeft, sizeDelta: Vector2.zero));
+            UIFactory.CreateButton($"ABCP{idx}", idLine.transform, "Copy", 11f, C_WHITE, AdminVerdictColour("Copy", true), () => { }, sizeDelta: new Vector2(AdminMenuRules.SharedVerdictWidth(new[] { I18n.Tr("Copy"), I18n.Tr("Copied") }), 22));
+            // The date and the admin: a wrapped line of its own (a long name or
+            // a longer language never runs on under the buttons).
+            BanRowLine(col.transform, "ABM", BanRules.RowTextPt, C_LABEL);
+            BanRowLine(col.transform, "ABR", BanRules.RowTextPt, C_LABEL);
+            BanRowLine(col.transform, "ABDT", BanRules.RowTextPt, C_WHITE);
+            BanRowLine(col.transform, "ABP", BanRules.RowTextPt, C_LABEL);
+            // The admin menu's rule (ask 15): only Unban is a verdict; the others
+            // take the launcher tone.
+            UIFactory.CreateButton($"ABD{idx}", row.transform, "Details", 11f, C_WHITE, AdminVerdictColour("Details", true), () => { }, sizeDelta: new Vector2(AdminMenuRules.VerdictWidth(I18n.Tr("Details")), 24));
+            UIFactory.CreateButton($"ABL{idx}", row.transform, "Time left", 11f, C_WHITE, AdminVerdictColour("Time left", true), () => { }, sizeDelta: new Vector2(AdminMenuRules.VerdictWidth(I18n.Tr("Time left")), 24));
+            UIFactory.CreateButton($"ABK{idx}", row.transform, "Links", 11f, C_WHITE, AdminVerdictColour("Links", true), () => { }, sizeDelta: new Vector2(AdminMenuRules.VerdictWidth(I18n.Tr("Links")), 24));
+            UIFactory.CreateButton($"ABU{idx}", row.transform, "Unban", 11f, C_WHITE, AdminVerdictColour("Unban", true), () => { }, sizeDelta: new Vector2(AdminMenuRules.VerdictWidth(I18n.Tr("Unban")), 24));
             row.SetActive(false);
             return row;
         }
 
+        private static void BanRowLine(Transform col, string name, int pt, Color color)
+        {
+            var t = UIFactory.CreateText(name, col, "", pt, color, UIFactory.AlignTopLeft, sizeDelta: new Vector2(0, 16));
+            UIFactory.SetWordWrap(t, true);
+            UIFactory.SetTextAutoHeight(t, (float)BanRules.LineHeight(pt));
+        }
+
+        /// <summary>Writes one wrapped line of a ban's row: hidden when empty,
+        /// its height never under what `measured` needs at the row's width.
+        /// Raw: other people's text never goes through the catalogue.</summary>
+        private static void SetBanRowLine(GameObject row, string name, string text, string measured, int pt)
+        {
+            var at = row.transform.Find("ABC/" + name);
+            if (at == null) return;
+            at.gameObject.SetActive(measured.Length > 0);
+            if (measured.Length == 0) return;
+            foreach (var c in at.GetComponents<Component>())
+                if (c.GetType().Name == "TextMeshProUGUI")
+                {
+                    UIFactory.SetTextRaw(c, text);
+                    UIFactory.SetTextAutoHeight(c, (float)BanRules.TextHeight(measured, pt, BanRules.RowColumn()));
+                    break;
+                }
+        }
+
+        private static void SetBanRowText(GameObject row, string path, string text)
+        {
+            var at = row.transform.Find(path);
+            if (at == null) return;
+            foreach (var c in at.GetComponents<Component>())
+                if (c.GetType().Name == "TextMeshProUGUI") { UIFactory.SetTextRaw(c, text); break; }
+        }
+
+        /// <summary>AdminDisplay without a cut: the whole text on one line.</summary>
+        internal static string AdminWhole(string value) { return AdminDisplay(value, 1 << 20); }
+
+        /// <summary>A server date in the player's own order and time zone; a
+        /// plain day stays that day; "" for anything else (left out).</summary>
+        internal static string AdminDate(string iso)
+        {
+            DateTime d;
+            if (string.IsNullOrEmpty(iso)) return "";
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            if (iso.Length <= 10)
+                return DateTime.TryParse(iso, inv, System.Globalization.DateTimeStyles.None, out d) ? AdminDay(d) : "";
+            return DateTime.TryParse(iso, inv,
+                System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal, out d)
+                ? AdminDay(d.ToLocalTime()) : "";
+        }
+
+        /// <summary>The day of a date the lane draws (AdminDate, the length
+        /// confirm's end, the list's read time): without its year when it is
+        /// this year's (11/20), with it otherwise (11/20/2025). The look of
+        /// 2026-11-24, L7: a ban may run a year, and one with no end can be
+        /// older.</summary>
+        private static string AdminDay(DateTime d)
+        {
+            return d.Year == DateTime.Now.Year ? DateFmt.Short(d) : DateFmt.Full(d);
+        }
+
+        private static readonly BanRules.CopyMark banCopy = new BanRules.CopyMark();
+
+        /// <summary>One press of a row's Copy: the id to the clipboard, the
+        /// button answers for a moment, then the page is painted again.</summary>
+        private static void CopyBannedId(string steamId)
+        {
+            if (!banCopy.Press(steamId, Time.realtimeSinceStartup, s => GUIUtility.systemCopyBuffer = s)) return;
+            dirty = true;
+            if (Plugin.Instance != null) Plugin.Instance.StartCoroutine(RepaintAfterCopy());
+        }
+
+        private static IEnumerator RepaintAfterCopy()
+        {
+            yield return new WaitForSecondsRealtime((float)BanRules.CopyMark.ShownSeconds + 0.1f);
+            dirty = true;
+        }
+
         private static void FillAdminBanRow(GameObject row, ApiClient.BannedUserEntry e)
         {
-            row.SetActive(true);
-            var txt = row.transform.Find("ABT");
-            if (txt != null)
+            var b = e.rec;
+            row.SetActive(b != null);   // SETTINGS-R5 H1: every button is bound by WireButton to the ban it acts on
+            if (b == null) return;
+            // Names, reasons, details and regions are other people's text:
+            // AdminDisplay flattens markup and control characters, every line is
+            // set raw, and nothing is cut.
+            var t = BanRules.RowText(b, BannedRowTimeLeft(e), AdminWhole, AdminDate);
+            SetBanRowLine(row, "ABT",
+                (t.Name.Length > 0 ? "<b>" + t.Name + "</b>" : "")
+                + (t.Word.Length > 0 ? (t.Name.Length > 0 ? "  " : "") + "<color=#FFD27F>" + t.Word + "</color>" : "")
+                + (t.Left.Length > 0 ? "  <color=#FFB0B0>" + t.Left + "</color>" : ""),
+                t.Head(), BanRules.RowHeadPt);
+            SetBanRowText(row, "ABC/ABI/ABID", t.Id);
+            SetBanRowLine(row, "ABM", t.Meta, t.Meta, BanRules.RowTextPt);
+            SetBanRowLine(row, "ABR", "<color=#DDDDDD>" + t.Reason + "</color>", t.Reason, BanRules.RowTextPt);
+            SetBanRowLine(row, "ABDT", "<color=#CFE3FF>" + t.Details + "</color>", t.Details, BanRules.RowTextPt);
+            SetBanRowLine(row, "ABP", "<color=#AAB4C0>" + t.Place + "</color>", t.Place, BanRules.RowTextPt);
+            string n = row.name.Substring(2);
+            var copyBtn = row.transform.Find("ABC/ABI/ABCP" + n);
+            if (copyBtn != null)
             {
-                string line = $"<b>{Trunc(e.display_name ?? e.steam_id, 16)}</b>  <color=#999>{Trunc(e.reason, 28)}</color>";
-                foreach (var c in txt.GetComponents<Component>()) if (c.GetType().Name == "TextMeshProUGUI") { UIFactory.SetText(c, line); break; }
+                UIFactory.SetTextRaw(UIFactory.GetButtonText(copyBtn.gameObject), banCopy.Label(e.steam_id, Time.realtimeSinceStartup));
+                WireButton(copyBtn.gameObject, "bancopy|" + e.steam_id, () => CopyBannedId(e.steam_id));
             }
-            var unbanBtn = row.transform.Find("ABU" + row.name.Substring(2));
+            // The two windows read the ban through the entry `e` (a server
+            // record: its rec is set once, by the parse), never through a
+            // local the click rule cannot type.
+            var detailsBtn = row.transform.Find("ABD" + n);
+            if (detailsBtn != null) WireButton(detailsBtn.gameObject, "bandetails|" + e.steam_id + "|" + e.display_name, () => BanAdminUI.OpenDetails(e.rec));
+            var linksBtn = row.transform.Find("ABK" + n);
+            if (linksBtn != null) WireButton(linksBtn.gameObject, "banlinks|" + e.steam_id + "|" + e.display_name, () => BanAdminUI.OpenLinks(e.rec));
+            var lengthBtn = row.transform.Find("ABL" + n);
+            if (lengthBtn != null)
+            {
+                // A server that sends no end time cannot change one either.
+                lengthBtn.gameObject.SetActive(e.seconds_left_known);
+                // SETTINGS-R5 H1: bound to the operation (the player, the name
+                // shown and the reason the new length keeps), as Unban is.
+                WireButton(lengthBtn.gameObject, "banlength|" + e.steam_id + "|" + e.display_name + "|" + e.reason, () => StartBanLengthChange(e));
+            }
+            var unbanBtn = row.transform.Find("ABU" + n);
             // Aug 7 item 4: unbanning used to fire on the raw click. Every
             // DESTRUCTIVE admin control in this panel now goes through the same
             // confirm the series controls use — the ban list is a dense pooled
@@ -23760,7 +24789,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             // the deliberate exception — it is additive, and its second field is
             // a fixed picker rather than free text, so a mis-click grants a
             // listed achievement rather than destroying anything.)
-            if (unbanBtn != null) WireButton(unbanBtn.gameObject, () => ConfirmUnban(e.steam_id, e.display_name));
+            if (unbanBtn != null) WireButton(unbanBtn.gameObject, "unban|" + e.steam_id + "|" + e.display_name, () => ConfirmUnban(e.steam_id, e.display_name));
         }
 
         /// <summary>Confirm + unban, shared by the inline row button and the
@@ -23770,13 +24799,16 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             var sid = MatchTracker.LocalSteamId;
             if (string.IsNullOrEmpty(sid) || string.IsNullOrEmpty(targetSteamId)) return;
             string who = AdminDisplay(string.IsNullOrEmpty(displayName) ? targetSteamId : displayName, 28);
-            CompetitiveUI.OpenConfirm($"Unban {who}?\n\n{targetSteamId}\n\nThey can queue and report matches again immediately.", () =>
+            CompetitiveUI.OpenConfirm(I18n.TrF("Unban {0}?\n\n{1}\n\nThey can queue and report matches again immediately.", who, targetSteamId), () =>
             {
-                ApiClient.AdminUnban(sid, targetSteamId, (ok, resp) =>
+                ApiClient.AdminUnban(sid, targetSteamId, Ticketed((mtk, ok, resp) =>
                 {
-                    Plugin.Log.LogInfo($"[ADMIN] unban {targetSteamId}: {(ok ? "OK" : "FAIL")} {resp}");
-                    if (ok) { ApiClient.FetchBannedUsers(sid); ApiClient.FetchFlaggedMatches(sid); }
-                });
+                    Plugin.Log.LogInfo("[ADMIN] unban: " + ApiClient.AnswerNote(ok, resp));
+                    if (ok) { ApiClient.FollowUp(AuthorityNeed.Admin, nowId => ApiClient.FetchBannedUsers(nowId)); ApiClient.FollowUp(AuthorityNeed.Admin, nowId => ApiClient.FetchFlaggedMatches(nowId)); }
+                    // L3 by class: a failed unban is said, as a failed ban and a
+                    // failed length change are (it was a log line only).
+                    else ShowModerationRefusal(mtk, I18n.Tr("Unban"), resp);
+                }));
             });
         }
 
@@ -23809,13 +24841,18 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             {
                 string target = (raw ?? "").Trim();
                 if (string.IsNullOrEmpty(target)) return;
-                CompetitiveUI.OpenArtistInput(I18n.TrF("Ban {0}", target), I18n.Tr("Reason (optional)"), "", why =>
+                // The ban lane (B4): the length step, between the target and
+                // the reason (BAN-R14's choices, offered as BAN-R16 allows).
+                PickBanLength(target, target, minutes =>
                 {
-                    // "violation" is the same fallback the old prompt applied, so
-                    // an empty reason still produces the ban row it always did.
-                    string reason = (why ?? "").Trim();
-                    if (string.IsNullOrEmpty(reason)) reason = "violation";
-                    ConfirmAdminBan(sid, target, reason);
+                    CompetitiveUI.OpenArtistInput(I18n.TrF("Ban {0}", target), I18n.Tr("Reason (optional)"), "", why =>
+                    {
+                        // "violation" is the same fallback the old prompt applied, so
+                        // an empty reason still produces the ban row it always did.
+                        string reason = (why ?? "").Trim();
+                        if (string.IsNullOrEmpty(reason)) reason = "violation";
+                        ConfirmAdminBan(sid, target, reason, minutes);
+                    });
                 });
             });
         }
@@ -23824,7 +24861,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
         /// re-reading the id is the whole point of the step — that is the digit
         /// a mistype lands in, and no name is available to cross-check it
         /// against (the target may not be in any cache).</summary>
-        private static void ConfirmAdminBan(string sid, string targetSteamId, string reason)
+        private static void ConfirmAdminBan(string sid, string targetSteamId, string reason, int minutes)
         {
             if (string.IsNullOrEmpty(sid) || string.IsNullOrEmpty(targetSteamId)) return;
             // AdminDisplay because the reason is free text the operator just
@@ -23832,19 +24869,122 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             // treatment every other operator-authored string in this panel gets.
             string why = AdminDisplay(reason, 80);
             CompetitiveUI.OpenConfirm(
-                $"Ban this Steam ID?\n\n{targetSteamId}\n\nReason: {why}\n\n"
-                + "It ends their sessions and clears their queue state immediately.",
-                () => ApiClient.AdminBan(sid, targetSteamId, reason, (ok, resp) =>
+                I18n.TrF("Ban this Steam ID?\n\n{0}\n\nLength: {1}\n\nReason: {2}", targetSteamId, I18n.Tr(BanRules.LengthText(minutes)), why) + "\n\n"
+                + I18n.Tr("It ends their sessions and clears their queue state immediately."),
+                () => ApiClient.AdminBan(sid, targetSteamId, reason, Ticketed((mtk, ok, resp) =>
                 {
-                    Plugin.Log.LogInfo($"[ADMIN] ban {targetSteamId}: {(ok ? "OK" : "FAIL")} {resp}");
+                    Plugin.Log.LogInfo("[ADMIN] ban: " + ApiClient.AnswerNote(ok, resp));
                     // Mirrors the old prompt's refresh set: a new ban can also
-                    // resolve a flag, so both lists are re-pulled.
-                    if (ok) { ApiClient.FetchBannedUsers(sid); ApiClient.FetchFlaggedMatches(sid); }
+                    // resolve a flag, so both lists are re-pulled. BAN-R16: the
+                    // admin is shown the length the SERVER recorded, read from
+                    // its answer, never the one that was asked.
+                    if (ok)
+                    {
+                        ShowModerationOk(mtk, I18n.Tr("Ban"), BanRules.RecordedLengthLine(resp, false), new Color(0.4f, 1f, 0.5f), 8f);
+                        ApiClient.FollowUp(AuthorityNeed.Admin, nowId => ApiClient.FetchBannedUsers(nowId)); ApiClient.FollowUp(AuthorityNeed.Admin, nowId => ApiClient.FetchFlaggedMatches(nowId));
+                    }
                     // Aug 7 item 7: surface failures — the server's new
                     // ban-velocity 429 (5 bans / 5 min) was invisible while
                     // this branch only logged ("the button does nothing").
-                    else ShowModerationRefusal(I18n.Tr("Ban"), resp);
-                }));
+                    else ShowModerationRefusal(mtk, I18n.Tr("Ban"), resp);
+                }), minutes));
+        }
+
+        /// <summary>The ban lane (B4, B7; BAN-R16): the length step, shared
+        /// by a new ban and the Length button. The target's /mod/check is
+        /// asked first, through the shared request (ApiClient.ModCheckAsk),
+        /// and the step offers BanRules.LengthOfferFor's choices: every length
+        /// up to one year when that answer carries ban_seconds_left, otherwise
+        /// the longest alone and one line that says why. `onPicked` gets
+        /// minutes, 1 to BanRules.DurationMinutesMax; a cancel never calls it.</summary>
+        private static void PickBanLength(string who, string targetSteamId, Action<int> onPicked)
+        {
+            int surfaceAt = SurfaceTicket();   // M4 (FIX2): the page and request this completion may open over
+            ApiClient.ModCheckAsk(targetSteamId, answer =>
+            {
+                if (!SurfaceDue(surfaceAt)) return;   // M4: the page was left or a newer request was sent
+                var offer = BanRules.LengthOfferFor(answer);
+                if (offer.Note != null)
+                    CompetitiveUI.ShowAdminNotification(offer.Note, new Color(1f, 0.8f, 0.4f), 8f);
+                CompetitiveUI.OpenArtistPicker(I18n.TrF("How long for {0}?", who),
+                    offer.Labels, offer.Ids,
+                    id =>
+                    {
+                        if (string.IsNullOrEmpty(id)) return;   // cancelled
+                        if (id == BanRules.CustomLengthId)
+                        {
+                            CompetitiveUI.OpenArtistInput(I18n.TrF("How long for {0}?", who), BanRules.CustomDaysPrompt(), "", raw =>
+                            {
+                                int m;
+                                if (!BanRules.CustomDaysToMinutes(raw, out m))
+                                {
+                                    CompetitiveUI.ShowAdminNotification(BanRules.CustomDaysRefusal(), new Color(1f, 0.6f, 0.4f), 5f);
+                                    return;
+                                }
+                                onPicked(m);
+                            });
+                            return;
+                        }
+                        int minutes = BanRules.LengthIdMinutes(id);
+                        if (minutes < 0) return;
+                        onPicked(minutes);
+                    },
+                    actionLabel: I18n.Tr("Next"), showClear: false, itemNoun: "", showIds: false);
+            });
+        }
+
+        /// <summary>The Time left button: a new end for an active ban, with a
+        /// confirm that shows the time left now, the new length
+        /// (BanRules.LengthChangeText) and the end after the change. The reason
+        /// does not change.</summary>
+        private static void StartBanLengthChange(ApiClient.BannedUserEntry e)
+        {
+            var sid = MatchTracker.LocalSteamId;
+            if (e == null || string.IsNullOrEmpty(sid) || string.IsNullOrEmpty(e.steam_id)) return;
+            string who = AdminDisplay(e.rec != null ? BanRules.Who(e.rec, AdminWhole) : e.steam_id, 60);
+            string target = e.steam_id;
+            string reason = string.IsNullOrEmpty(e.reason) ? "violation" : e.reason;
+            PickBanLength(who, target, minutes =>
+            {
+                // What is left now, and the end after the change, both counted
+                // from the server's own times (BanRules.EndAfterChange).
+                // An end later than the ban's start plus the maximum is said in
+                // place of an end: the server refuses it (BanRules.EndTaken).
+                string now = BannedRowTimeLeft(e);
+                string after = BanRules.EndAfterChangeLine(
+                    BanRules.EndAfterChange(e.banned_at, e.expires_at, BannedSecondsLeft(e), minutes),
+                    BanRules.LatestEnd(e.banned_at),
+                    d => { var l = d.ToLocalTime(); return AdminDay(l) + " " + l.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture); });
+                // The whole confirm in the admin's language, as the row is.
+                CompetitiveUI.OpenConfirm(
+                    I18n.Tr("Change the length of this ban?") + "\n\n" + who + "\n" + target + "\n\n"
+                    + (now.Length > 0 ? I18n.TrF("Time left now: {0}", now) + "\n" : "")
+                    + BanRules.LengthChangeText(minutes)
+                    + (after.Length > 0 ? "\n" + after : "") + "\n\n" + I18n.Tr("The reason stays as it is."),
+                    () => ApiClient.AdminBan(sid, target, reason, Ticketed((mtk, ok, resp) =>
+                    {
+                        Plugin.Log.LogInfo($"[ADMIN] ban length {(ok ? "OK" : "FAIL")}");
+                        if (ok)
+                        {
+                            ShowModerationOk(mtk, I18n.Tr("Time left"), BanRules.RecordedLengthLine(resp, true), new Color(0.4f, 1f, 0.5f), 8f);
+                            ApiClient.FollowUp(AuthorityNeed.Admin, nowId => ApiClient.FetchBannedUsers(nowId));
+                        }
+                        else ShowModerationRefusal(mtk, I18n.Tr("Time left"), resp);
+                    }), minutes, lengthChange: true));
+            });
+        }
+
+        /// <summary>A banned row's time left ("3d 4h 0m left", in the admin's
+        /// language); "end not reported" for the key with no value (every ban
+        /// ends: never "permanent"); "" when the server sends no end key.</summary>
+        private static string BannedRowTimeLeft(ApiClient.BannedUserEntry e)
+        {
+            return e == null ? "" : BanRules.RowTimeLeft(e.seconds_left_known, BannedSecondsLeft(e));
+        }
+
+        private static long? BannedSecondsLeft(ApiClient.BannedUserEntry e)
+        {
+            return BanRules.SecondsLeftNow(e.seconds_left, e.fetched_at, Time.realtimeSinceStartup);
         }
 
         /* Same treatment for the reverse-by-UUID path, which was unconfirmed for
@@ -23868,12 +25008,12 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                     string reason = (why ?? "").Trim();
                     if (string.IsNullOrEmpty(reason)) reason = "admin_reverse";   // the prompt's old default
                     CompetitiveUI.OpenConfirm(
-                        $"Reverse this ranked 1v1 series?\n\n{seriesId}\n\nReason: {AdminDisplay(reason, 80)}\n\n"
-                        + "Undoes the ratings + gold and cancels the series.",
+                        I18n.TrF("Reverse this ranked 1v1 series?\n\n{0}\n\nReason: {1}", seriesId, AdminDisplay(reason, 80)) + "\n\n"
+                        + I18n.Tr("Undoes the ratings + gold and cancels the series."),
                         () => ApiClient.AdminReverseSeries(sid, seriesId, reason, (ok, resp) =>
                         {
-                            Plugin.Log.LogInfo($"[ADMIN] reverse {seriesId}: {(ok ? "OK" : "FAIL")} {resp}");
-                            if (ok) ApiClient.FetchAdminRecentSeries(sid);
+                            Plugin.Log.LogInfo("[ADMIN] reverse: " + ApiClient.AnswerNote(ok, resp));
+                            if (ok) ApiClient.FollowUp(AuthorityNeed.Admin, nowId => ApiClient.FetchAdminRecentSeries(nowId));
                         }));
                 });
             });
@@ -23913,7 +25053,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                 _ => new Color(1f, 0.62f, 0.62f),
                 _ => false,                       // no persistent selection in this list
                 sid => { var e = FindBannedUser(sid); ConfirmUnban(sid, e?.display_name); },
-                multiSelect: false);
+                multiSelect: false, searchBans: true);
         }
 
         private static ApiClient.BannedUserEntry FindBannedUser(string steamId)
@@ -23924,25 +25064,28 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             return null;
         }
 
-        /// <summary>One picker row: name, ban date, reason and the raw id, as
-        /// PLAIN text. No markup here on purpose — RebuildPickerList runs every
-        /// label through FfaSafeRich, which escapes '&lt;' and '&gt;', so a colour
-        /// tag would render as literal "&amp;lt;color=..." — and the same string is
-        /// what the search filter matches, so markup would also make tag text
-        /// searchable. Colour comes from the picker's colour callback instead.
-        /// Names and reasons are free text written by other people; AdminDisplay
-        /// flattens control characters and angle brackets (all four fields end up
-        /// searchable, so a name, a reason word, a date or a bare Steam64 all
-        /// find the row).</summary>
+        /// <summary>One picker row: the name (or the word that says why there
+        /// is none), ban date, time left, reason and the raw id, as PLAIN text
+        /// (BanRules.PickerLabel). No markup here on purpose — RebuildPickerList
+        /// runs every label through FfaSafeRich, which escapes '&lt;' and '&gt;',
+        /// so a colour tag would render as literal "&amp;lt;color=..." — and the
+        /// same string is what the search filter matches, so markup would also
+        /// make tag text searchable. Colour comes from the picker's colour
+        /// callback instead. Names and reasons are free text written by other
+        /// people; AdminDisplay flattens control characters and angle brackets.</summary>
         private static string BanPickerLabel(string steamId)
         {
             var e = FindBannedUser(steamId);
-            if (e == null) return steamId;
-            string name = AdminDisplay(string.IsNullOrEmpty(e.display_name) ? steamId : e.display_name, 22);
-            string reason = AdminDisplay(e.reason, 40);
-            string when = "";
-            try { if (!string.IsNullOrEmpty(e.banned_at)) when = DateFmt.Short(DateTime.Parse(e.banned_at)) + "  "; } catch { }
-            return $"{name}   {when}{reason}   {steamId}";
+            return e == null || e.rec == null ? I18n.Tr("name not known") + "   " + steamId
+                 : BanRules.PickerLabel(e.rec, BannedRowTimeLeft(e), AdminWhole, AdminDate);
+        }
+
+        /// <summary>What the search reads: the row as it stands and the
+        /// moderators' details, which the row does not show.</summary>
+        private static string BanPickerSearch(string steamId)
+        {
+            var e = FindBannedUser(steamId);
+            return BanRules.PickerSearchText(e == null ? null : e.rec, BanPickerLabel(steamId), AdminWhole);
         }
 
         // -- Moderation: admin roster, audit log, chat mutes, chat deletion -
@@ -23977,7 +25120,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
         /// a refusal from an outage; only the JSON envelope is unwrapped.</summary>
         private static string ModerationFailure(string resp)
         {
-            if (string.IsNullOrEmpty(resp)) return "request failed";
+            if (string.IsNullOrEmpty(resp)) return I18n.Tr("the request failed");
             string prefix = "", rest = resp;
             if (rest.StartsWith("HTTP ", StringComparison.Ordinal))
             {
@@ -23991,30 +25134,60 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
         /// <summary>A refusal goes to the POPUP, not a toast: ShowNotification
         /// early-returns when the player has notifications switched off, and an
         /// admin who did that would otherwise click a moderation button and see
-        /// nothing happen at all. Falls back to the toast when the page is shut
-        /// (a late response must not throw a full-screen modal over gameplay).
+        /// nothing happen at all. FIX 1 M3: the popup opens only while the page ticket
+        /// taken at the send (Ticketed) is due: the page it was asked from is still open
+        /// and no newer request was sent. Otherwise the answer shows as ShowModerationLate
+        /// (the action's title and outcome, nothing of the answer), so a late response
+        /// never throws a modal over another page or over gameplay.
         /// A GET's refusal arrives via ApiClient's per-surface error string
         /// because those callbacks are Action&lt;bool&gt; and carry no text.</summary>
-        private static void ShowModerationRefusal(string surface, string raw)
+        private static void ShowModerationRefusal(int ticket, string surface, string raw)
         {
-            string text = ModerationFailure(raw);
-            Plugin.Log.LogWarning($"[CHAT-MOD] {surface} refused: {text}");
-            if (IsOpen) ShowInfoPopup($"{surface} - refused", text);
-            else CompetitiveUI.ShowNotification($"{surface}: {text}", new Color(1f, 0.45f, 0.35f), 8f);
+            // M1 (FIX2): the log holds the outcome note only; the action's label and the server's words stay on screen
+            Plugin.Log.LogWarning("[CHAT-MOD] a moderation action was refused: " + ApiClient.AnswerNote(false, raw));
+            string late = OverlayRules.ModerationShown(SurfaceDue(ticket), false, surface, null, I18n.Tr("{0} - done"), I18n.Tr("{0} - refused"));
+            if (late == null) ShowInfoPopupRaw(I18n.TrF("{0} - refused", surface), ModerationFailure(raw));   // ADMIN-UI-1 F4: the title through the catalogue, the server's words as sent
+            else ShowModerationLate(late, false);
             dirty = true;
         }
 
-        private static void ShowModerationOk(string message)
+        /// <summary>FIX 1 M3: a success names its target only on the page it was asked
+        /// from, while it is the current request; otherwise ShowModerationLate.</summary>
+        private static void ShowModerationOk(int ticket, string surface, string message, Color color, float duration)
         {
-            Plugin.Log.LogInfo($"[CHAT-MOD] {message}");
-            CompetitiveUI.ShowNotification(message, new Color(0.45f, 0.9f, 0.5f), 4f);
+            Plugin.Log.LogInfo("[CHAT-MOD] a moderation action succeeded");   // M1 (FIX2): the message names the target; it is shown, never logged
+            bool due = SurfaceDue(ticket);
+            string shown = OverlayRules.ModerationShown(due, true, surface, message, I18n.Tr("{0} - done"), I18n.Tr("{0} - refused"));
+            if (due) CompetitiveUI.ShowAdminNotification(shown, color, duration);
+            else ShowModerationLate(shown, true);
             dirty = true;
         }
 
-        private static void ShowModerationResult(bool ok, string surface, string okText, string resp)
+        private static readonly Color ModerationOkColor = new Color(0.45f, 0.9f, 0.5f);
+
+        private static void ShowModerationResult(int ticket, bool ok, string surface, string okText, string resp)
         {
-            if (ok) ShowModerationOk(okText);
-            else ShowModerationRefusal(surface, resp);
+            if (ok) ShowModerationOk(ticket, surface, okText, ModerationOkColor, 4f);
+            else ShowModerationRefusal(ticket, surface, resp);
+        }
+
+        /// <summary>FIX 1 M3: what a moderation answer shows once its page was left or a
+        /// newer request was sent: a toast with the action's title and its outcome, the
+        /// text OverlayRules.ModerationShown made (FIX 1C). It carries nothing of the answer
+        /// (no name, no server words) and goes with the next page departure like every
+        /// admin toast (M1).</summary>
+        private static void ShowModerationLate(string late, bool ok)
+        {
+            CompetitiveUI.ShowAdminNotification(late, ok ? ModerationOkColor : new Color(1f, 0.45f, 0.35f), 6f);
+        }
+
+        /// <summary>FIX 1 M3: binds the page ticket to a moderation completion. Written as
+        /// the send's callback argument, so the ticket is taken when the request is sent
+        /// (SurfaceTicket), and the completion reads it as its first parameter.</summary>
+        private static Action<bool, string> Ticketed(Action<int, bool, string> done)
+        {
+            int ticket = SurfaceTicket();
+            return (ok, resp) => done(ticket, ok, resp);
         }
 
         // -- Admin roster --------------------------------------------------
@@ -24038,221 +25211,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             string by = AdminDisplay(string.IsNullOrEmpty(e.granted_by_name) ? e.granted_by_steam_id : e.granted_by_name, 20);
             string when = "";
             try { if (!string.IsNullOrEmpty(e.granted_at)) when = DateFmt.Short(DateTime.Parse(e.granted_at)) + "  "; } catch { }
-            return $"{name}   {when}{(string.IsNullOrEmpty(by) ? "" : "by " + by + "   ")}{steamId}";
-        }
-
-        private static void OpenAdminRosterPicker()
-        {
-            var sid = MatchTracker.LocalSteamId;
-            if (string.IsNullOrEmpty(sid)) return;
-            ApiClient.FetchAdminAdmins(sid, ok =>
-            {
-                if (!ok) { ShowModerationRefusal("Admin roster", ApiClient.AdminAdminsError); return; }
-                ShowPicker(I18n.Tr("Admins - type to search"),
-                    () =>
-                    {
-                        var keys = new List<string>();
-                        // ROSTER-OWNER-1 (O8): the owner's first row opens the add
-                        // flow. Shown only when the server's roster answer said this
-                        // caller is the owner; the routes check it again.
-                        if (ApiClient.AdminViewerIsOwner) keys.Add(ADMIN_ROSTER_ADD);
-                        var src = ApiClient.CachedAdmins;
-                        if (src != null)
-                            foreach (var a in src)
-                                if (a != null && !string.IsNullOrEmpty(a.steam_id)) keys.Add(a.steam_id);
-                        return keys;
-                    },
-                    // The brackets stay outside the key: the extractor skips a
-                    // literal that opens with '[' (a log tag), so the words are Tr'd alone.
-                    key => key == ADMIN_ROSTER_ADD ? "[ " + I18n.Tr("Add an admin...") + " ]" : AdminRosterLabel(key),
-                    key => key == ADMIN_ROSTER_ADD ? new Color(0.55f, 0.95f, 0.6f) : new Color(0.65f, 0.85f, 1f),
-                    _ => false,                       // nothing stays selected
-                    steamId =>
-                    {
-                        if (steamId == ADMIN_ROSTER_ADD) { StartAdminRosterAddFlow(); return; }
-                        // The owner picking ANOTHER admin's row is asked whether to
-                        // remove it; the owner's own row and every other viewer keep
-                        // the read-only record below (the server keeps the owner's
-                        // row in any case: 409 owner_row_kept).
-                        if (ApiClient.AdminViewerIsOwner && steamId != sid)
-                        {
-                            var r = FindAdminUser(steamId);
-                            ConfirmAdminRosterRemove(sid, steamId, r?.display_name);
-                            return;
-                        }
-                        var e = FindAdminUser(steamId);
-                        if (e == null) return;
-                        // The roster is informational; picking opens the full
-                        // record because `notes` never fits on a one-line row.
-                        ShowInfoPopup("Admin",
-                            $"{AdminDisplay(string.IsNullOrEmpty(e.display_name) ? steamId : e.display_name, 60)}\n"
-                          + $"{steamId}\n\n"
-                          + $"Granted: {AdminDisplay(e.granted_at, 40)}\n"
-                          + $"Granted by: {AdminDisplay(string.IsNullOrEmpty(e.granted_by_name) ? e.granted_by_steam_id : e.granted_by_name, 60)}\n\n"
-                          + $"Notes: {AdminDisplay(string.IsNullOrEmpty(e.notes) ? "(none)" : e.notes, 600)}");
-                    },
-                    multiSelect: false);
-            });
-        }
-
-        /* ROSTER-OWNER-1 (O8): the owner's add and remove. The add row's key
-         * starts with a control character, as the action log's paging rows do,
-         * so no Steam id can equal it. Each confirm captures the ids when it
-         * opens, so a refresh between the question and Yes cannot retarget it;
-         * only Yes sends. The result is the server's word (ShowModerationResult),
-         * and the roster is fetched again and reopened, so the list shown is
-         * the server's list after the change. */
-        private const string ADMIN_ROSTER_ADD = "\u0001add-admin";
-
-        private static void StartAdminRosterAddFlow()
-        {
-            var sid = MatchTracker.LocalSteamId;
-            if (string.IsNullOrEmpty(sid)) return;
-            CompetitiveUI.OpenArtistInput(I18n.Tr("Add an admin"), I18n.Tr("Target Steam ID"), "", raw =>
-            {
-                string target = (raw ?? "").Trim();
-                if (string.IsNullOrEmpty(target)) return;
-                CompetitiveUI.OpenConfirm(
-                    I18n.TrF("Add this Steam ID to the admin list?\n\n{0}\n\nThey can use every admin control at once.",
-                             AdminDisplay(target, 40)),
-                    () => ApiClient.AdminRosterAdd(sid, target, (ok, resp) =>
-                    {
-                        Plugin.Log.LogInfo($"[ADMIN] roster add {target}: {(ok ? "OK" : "FAIL")} {resp}");
-                        ShowModerationResult(ok, I18n.Tr("Add an admin"), AdminRosterOkText(resp, target), resp);
-                        if (ok) OpenAdminRosterPicker();       // a refusal keeps its popup in front
-                    }));
-            });
-        }
-
-        private static void ConfirmAdminRosterRemove(string sid, string targetSteamId, string displayName)
-        {
-            if (string.IsNullOrEmpty(sid) || string.IsNullOrEmpty(targetSteamId)) return;
-            string who = AdminDisplay(string.IsNullOrEmpty(displayName) ? targetSteamId : displayName, 28);
-            CompetitiveUI.OpenConfirm(
-                I18n.TrF("Remove from the admin list?\n\n{0}\n{1}\n\nTheir admin controls stop at once.", who, targetSteamId),
-                () => ApiClient.AdminRosterRemove(sid, targetSteamId, (ok, resp) =>
-                {
-                    Plugin.Log.LogInfo($"[ADMIN] roster remove {targetSteamId}: {(ok ? "OK" : "FAIL")} {resp}");
-                    ShowModerationResult(ok, I18n.Tr("Remove an admin"), AdminRosterOkText(resp, targetSteamId), resp);
-                    if (ok) OpenAdminRosterPicker();       // a refusal keeps its popup in front
-                }));
-        }
-
-        /// <summary>The success toast from the server's status word: a press that
-        /// changed nothing (already_admin, not_admin) says so.</summary>
-        private static string AdminRosterOkText(string resp, string targetSteamId)
-        {
-            string status = ApiClient.ExtractJsonStringPublic(resp ?? "", "status");
-            string id = AdminDisplay(targetSteamId, 40);
-            switch (status)
-            {
-                case "added": return I18n.TrF("Added to the admin list: {0}", id);
-                case "already_admin": return I18n.TrF("Already on the admin list: {0}", id);
-                case "removed": return I18n.TrF("Removed from the admin list: {0}", id);
-                case "not_admin": return I18n.TrF("Not on the admin list: {0}", id);
-                default: return I18n.TrF("Admin list updated: {0}", id);
-            }
-        }
-
-        // -- Admin action log ----------------------------------------------
-        private const int ADMIN_ACTION_PAGE = 100;
-        /* Paging sentinels. The picker treats its item keys as opaque strings and
-         * dispatches on equality, so the only requirement is that no server row
-         * id can equal one — a leading control character guarantees that against
-         * the log's ids. They are ROWS in the list rather than extra chrome
-         * because the picker's box is fixed and has no room for a footer.
-         * The text filter only ever searches the LOADED page; paging is what
-         * reaches the rest of the log. */
-        private const string ADMIN_ACTION_NEWER = "\u0001newer";
-        private const string ADMIN_ACTION_OLDER = "\u0001older";
-        private static int adminActionsOffset;
-
-        private static ApiClient.AdminActionEntry FindAdminAction(string id)
-        {
-            var src = ApiClient.CachedAdminActions;
-            if (src == null || string.IsNullOrEmpty(id)) return null;
-            foreach (var a in src) if (a != null && a.id == id) return a;
-            return null;
-        }
-
-        private static string AdminActionLabel(string id)
-        {
-            // ASCII arrows and brackets only: the picker escapes '<' and '>', so
-            // a "->"-style marker is the widest thing that survives intact.
-            if (id == ADMIN_ACTION_NEWER) return $"[ Newer {ADMIN_ACTION_PAGE} ]";
-            if (id == ADMIN_ACTION_OLDER) return $"[ Older {ADMIN_ACTION_PAGE} ]";
-            var e = FindAdminAction(id);
-            if (e == null) return id;
-            string who = AdminDisplay(string.IsNullOrEmpty(e.admin_name) ? e.admin_steam_id : e.admin_name, 20);
-            string what = AdminDisplay(e.action, 28);
-            string target = AdminDisplay(string.IsNullOrEmpty(e.target_name) ? e.target_steam_id : e.target_name, 22);
-            return $"{FormatAdminQuarantineTime(e.created_at)}   {who} -> {what}"
-                 + (string.IsNullOrEmpty(target) ? "" : $"   {target}");
-        }
-
-        private static void OpenAdminActionLogPicker(int offset)
-        {
-            var sid = MatchTracker.LocalSteamId;
-            if (string.IsNullOrEmpty(sid)) return;
-            if (offset < 0) offset = 0;
-            // No filters: the picker's own text box filters the loaded page, and
-            // a server-side action/target filter would need a second prompt for
-            // a log this small.
-            ApiClient.FetchAdminActions(sid, ADMIN_ACTION_PAGE, offset, "", "", ok =>
-            {
-                if (!ok) { ShowModerationRefusal("Action log", ApiClient.AdminActionsError); return; }
-                adminActionsOffset = offset;
-                int loaded = ApiClient.CachedAdminActions?.Count ?? 0;
-                int total = ApiClient.CachedAdminActionsTotal;
-                ShowPicker(
-                    I18n.TrF("Admin action log ({0}-{1} of {2})",
-                             (offset + (loaded > 0 ? 1 : 0)).ToString(_INV),
-                             (offset + loaded).ToString(_INV), total.ToString(_INV)),
-                    () =>
-                    {
-                        var keys = new List<string>();
-                        if (adminActionsOffset > 0) keys.Add(ADMIN_ACTION_NEWER);
-                        var src = ApiClient.CachedAdminActions;
-                        if (src != null)
-                            foreach (var a in src)
-                                if (a != null && !string.IsNullOrEmpty(a.id)) keys.Add(a.id);
-                        /* A FULL page also offers "older" even when the total is
-                         * missing (0): a total the response never carried would
-                         * otherwise dead-end paging at page 1 with no way to tell
-                         * that from a genuinely short log. */
-                        int have = src?.Count ?? 0;
-                        int knownTotal = ApiClient.CachedAdminActionsTotal;
-                        if (adminActionsOffset + have < knownTotal
-                            || (knownTotal <= 0 && have >= ADMIN_ACTION_PAGE))
-                            keys.Add(ADMIN_ACTION_OLDER);
-                        return keys;
-                    },
-                    AdminActionLabel,
-                    k => k == ADMIN_ACTION_NEWER || k == ADMIN_ACTION_OLDER
-                         ? new Color(0.55f, 0.75f, 1f) : new Color(0.82f, 0.84f, 0.88f),
-                    _ => false,
-                    k =>
-                    {
-                        if (k == ADMIN_ACTION_NEWER) { OpenAdminActionLogPicker(adminActionsOffset - ADMIN_ACTION_PAGE); return; }
-                        if (k == ADMIN_ACTION_OLDER) { OpenAdminActionLogPicker(adminActionsOffset + ADMIN_ACTION_PAGE); return; }
-                        var e = FindAdminAction(k);
-                        if (e == null) return;
-                        /* `details` is the raw JSONB blob and carries whatever the
-                         * action recorded — chat message bodies, ban reasons,
-                         * display names. AdminDisplay is what makes it safe to put
-                         * in a rich-text element: it turns '<' and '>' into square
-                         * brackets, so a body containing tag shapes renders as
-                         * literal text instead of restyling the popup (#237). */
-                        ShowInfoPopup("Admin action",
-                            $"{AdminDisplay(e.action, 40)}   {FormatAdminQuarantineTime(e.created_at)}\n\n"
-                          + $"By: {AdminDisplay(string.IsNullOrEmpty(e.admin_name) ? e.admin_steam_id : e.admin_name, 60)}  ({AdminDisplay(e.admin_steam_id, 20)})\n"
-                          + $"Target: {AdminDisplay(string.IsNullOrEmpty(e.target_name) ? e.target_steam_id : e.target_name, 60)}  ({AdminDisplay(e.target_steam_id, 20)})\n"
-                          + (string.IsNullOrEmpty(e.target_match_id) ? "" : $"Match: {AdminDisplay(e.target_match_id, 40)}\n")
-                          + (string.IsNullOrEmpty(e.target_series_id) ? "" : $"Series: {AdminDisplay(e.target_series_id, 40)}\n")
-                          + $"\nDetails: {AdminDisplay(string.IsNullOrEmpty(e.details) ? "(none)" : e.details, 2000)}");
-                    },
-                    multiSelect: false);
-            });
+            return $"{name}   {when}{(string.IsNullOrEmpty(by) ? "" : I18n.TrF("granted by {0}", by) + "   ")}{steamId}";
         }
 
         // -- T-chat mutes ---------------------------------------------------
@@ -24260,7 +25219,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
         /// channel. Rendered "ALL" so it can never be read as "no channel".</summary>
         private static string ChatChannelLabel(string channel)
         {
-            return string.IsNullOrEmpty(channel) ? "ALL" : AdminDisplay(channel, 12).ToUpperInvariant();
+            return string.IsNullOrEmpty(channel) ? I18n.Tr("ALL") : AdminDisplay(channel, 12).ToUpperInvariant();
         }
 
         /* Picker keys are TYPED — "s:<id>" for chat_mutes rows, "b:<id>" for
@@ -24293,9 +25252,9 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                 string bname = AdminDisplay(string.IsNullOrEmpty(b.display_name)
                     ? (string.IsNullOrEmpty(b.platform_login) ? b.platform_user_id : b.platform_login)
                     : b.display_name, 22);
-                string buntil = b.permanent ? "permanent"
-                              : string.IsNullOrEmpty(b.expires_at) ? "no expiry recorded"
-                              : "until " + FormatAdminQuarantineTime(b.expires_at);
+                string buntil = b.permanent ? I18n.Tr("permanent")
+                              : string.IsNullOrEmpty(b.expires_at) ? I18n.Tr("no expiry recorded")
+                              : I18n.TrF("until {0}", FormatAdminQuarantineTime(b.expires_at));
                 string breason = AdminDisplay(b.reason, 28);
                 return $"[{AdminDisplay(b.platform, 8).ToUpperInvariant()}] {bname}   [{ChatChannelLabel(b.channel)}]   {buntil}"
                      + (string.IsNullOrEmpty(breason) ? "" : $"   {breason}");
@@ -24303,9 +25262,9 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             var e = FindChatMute(key);
             if (e == null) return key;
             string name = AdminDisplay(string.IsNullOrEmpty(e.display_name) ? e.steam_id : e.display_name, 22);
-            string until = e.permanent ? "permanent"
-                         : string.IsNullOrEmpty(e.expires_at) ? "no expiry recorded"
-                         : "until " + FormatAdminQuarantineTime(e.expires_at);
+            string until = e.permanent ? I18n.Tr("permanent")
+                         : string.IsNullOrEmpty(e.expires_at) ? I18n.Tr("no expiry recorded")
+                         : I18n.TrF("until {0}", FormatAdminQuarantineTime(e.expires_at));
             string reason = AdminDisplay(e.reason, 32);
             return $"{name}   [{ChatChannelLabel(e.channel)}]   {until}"
                  + (string.IsNullOrEmpty(reason) ? "" : $"   {reason}")
@@ -24316,9 +25275,11 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
         {
             var sid = MatchTracker.LocalSteamId;
             if (string.IsNullOrEmpty(sid)) return;
+            int surfaceAt = SurfaceTicket();   // M4 (FIX2): the page and request this completion may open over
             ApiClient.FetchChatMutes(sid, ok =>
             {
-                if (!ok) { ShowModerationRefusal("Chat mutes", ApiClient.ChatMutesError); return; }
+                if (!SurfaceDue(surfaceAt)) return;   // M4: the page was left or a newer request was sent
+                if (!ok) { ShowModerationRefusal(surfaceAt, I18n.Tr("Chat mutes"), ApiClient.ChatMutesError); return; }
                 ShowPicker(I18n.Tr("Chat mutes - type to search"),
                     () =>
                     {
@@ -24361,12 +25322,12 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                     : b.display_name, 28);
                 string plat = AdminDisplay(b.platform, 10).ToUpperInvariant();
                 string btail = b.platform == "twitch"
-                    ? "Their Twitch-side ban/timeout is lifted too."
-                    : "Their messages relay again immediately.";
+                    ? I18n.Tr("Their Twitch-side ban/timeout is lifted too.")
+                    : I18n.Tr("Their messages relay again immediately.");
                 CompetitiveUI.OpenConfirm(
-                    $"Unmute [{plat}] {bwho}?\n\n{btail}",
+                    I18n.TrF("Unmute [{0}] {1}?", plat, bwho) + "\n\n" + btail,
                     () => ApiClient.AdminChatBridgeUnmute(sid, muteId,
-                        (ok, resp) => ShowModerationResult(ok, "Unmute", $"Unmuted [{plat}] {bwho}.", resp)));
+                        Ticketed((mtk, ok, resp) => ShowModerationResult(mtk, ok, I18n.Tr("Unmute"), I18n.TrF("Unmuted [{0}] {1}.", plat, bwho), resp))));
                 return;
             }
             var e = FindChatMute(key);
@@ -24380,12 +25341,12 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             // that player the caller is entitled to clear — not just this row. Say
             // so, or an admin unmuting one line silently lifts three.
             string tail = string.IsNullOrEmpty(channel)
-                ? "This clears every chat mute on them that you are allowed to clear."
-                : "They can post there again immediately.";
+                ? I18n.Tr("This clears every chat mute on them that you are allowed to clear.")
+                : I18n.Tr("They can post there again immediately.");
             CompetitiveUI.OpenConfirm(
-                $"Unmute {who} in [{chan}]?\n\n{target}\n\n{tail}",
+                I18n.TrF("Unmute {0} in [{1}]?\n\n{2}", who, chan, target) + "\n\n" + tail,
                 () => ApiClient.AdminChatUnmute(sid, target, channel,
-                    (ok, resp) => ShowModerationResult(ok, "Unmute", $"Unmuted {who} in [{chan}].", resp)));
+                    Ticketed((mtk, ok, resp) => ShowModerationResult(mtk, ok, I18n.Tr("Unmute"), I18n.TrF("Unmuted {0} in [{1}].", who, chan), resp))));
         }
 
         /* Channel and duration menus for a NEW mute. "*" is the all-channels
@@ -24411,7 +25372,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
         private static string ChatMuteDurationLabel(string id)
         {
             for (int i = 0; i < CHAT_MUTE_DURATION_IDS.Length; i++)
-                if (CHAT_MUTE_DURATION_IDS[i] == id) return CHAT_MUTE_DURATION_LABELS[i];
+                if (CHAT_MUTE_DURATION_IDS[i] == id) return AdminPageRules.PickerWord(CHAT_MUTE_DURATION_LABELS[i]);
             return id;
         }
 
@@ -24431,13 +25392,13 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                     // rich text and a display name is someone else's free text.
                     string who = AdminDisplay(string.IsNullOrEmpty(pname) ? target : pname, 28);
                     CompetitiveUI.OpenArtistPicker(I18n.TrF("Which channel for {0}?", who),
-                        CHAT_MUTE_CHANNEL_LABELS, CHAT_MUTE_CHANNEL_IDS,
+                        AdminPageRules.PickerWords(CHAT_MUTE_CHANNEL_LABELS), CHAT_MUTE_CHANNEL_IDS,
                         chanId =>
                         {
                             if (string.IsNullOrEmpty(chanId)) return;   // cancelled
                             string channel = chanId == "*" ? null : chanId;
                             CompetitiveUI.OpenArtistPicker(I18n.TrF("How long for {0}?", who),
-                                CHAT_MUTE_DURATION_LABELS, CHAT_MUTE_DURATION_IDS,
+                                AdminPageRules.PickerWords(CHAT_MUTE_DURATION_LABELS), CHAT_MUTE_DURATION_IDS,
                                 durId =>
                                 {
                                     if (string.IsNullOrEmpty(durId)) return;   // cancelled
@@ -24468,22 +25429,22 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
         {
             string chan = ChatChannelLabel(channel);
             string tail = minutes > 0
-                ? "They cannot post there until it expires."
-                : "It lasts until someone unmutes them.";
+                ? I18n.Tr("They cannot post there until it expires.")
+                : I18n.Tr("It lasts until someone unmutes them.");
             /* Echoed back so the operator sees what will be stored, and through
              * AdminDisplay because it is free text they just typed rendering
              * into a rich-text confirm body — the same treatment the ban reason
              * and every other operator string in this panel gets. A blank reason
              * drops the line entirely rather than showing "Reason: ". */
-            string whyLine = string.IsNullOrEmpty(reason) ? "" : $"Reason: {AdminDisplay(reason, 80)}\n\n";
+            string whyLine = string.IsNullOrEmpty(reason) ? "" : I18n.TrF("Reason: {0}", AdminDisplay(reason, 80)) + "\n\n";
             CompetitiveUI.OpenConfirm(
-                $"Mute {who} in [{chan}] for {durLabel}?\n\n{target}\n\n{whyLine}{tail}",
+                I18n.TrF("Mute {0} in [{1}] for {2}?\n\n{3}", who, chan, durLabel, target) + "\n\n" + whyLine + tail,
                 // The reason is NOT in the HMAC canonical
                 // (admin:{admin}:chat_mute:{target}:{channel|all}), so passing it
                 // cannot move the signature; the server clamps it to 256.
                 () => ApiClient.AdminChatMute(sid, target, channel, minutes,
-                    (ok, resp) => ShowModerationResult(ok, "Mute",
-                        $"Muted {who} in [{chan}] for {durLabel}.", resp), reason));
+                    Ticketed((mtk, ok, resp) => ShowModerationResult(mtk, ok, I18n.Tr("Mute"),
+                        I18n.TrF("Muted {0} in [{1}] for {2}.", who, chan, durLabel), resp)), reason));
         }
 
         // -- T-chat message removal -----------------------------------------
@@ -24554,9 +25515,9 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             if (!int.TryParse(key, out id) || id <= 0) return;
             string preview = ChatDeleteLabel(key);
             CompetitiveUI.OpenConfirm(
-                $"Delete this chat message?\n\n{preview}\n\nIt disappears for everyone in that channel.",
+                I18n.TrF("Delete this chat message?\n\n{0}\n\nIt disappears for everyone in that channel.", preview),
                 () => ApiClient.AdminChatDelete(sid, id,
-                    (ok, resp) => ShowModerationResult(ok, "Delete message", $"Message #{key} deleted.", resp)));
+                    Ticketed((mtk, ok, resp) => ShowModerationResult(mtk, ok, I18n.Tr("Delete message"), I18n.TrF("Message #{0} deleted.", key), resp))));
         }
 
         // -- Mute-from-message (design v3 S6) --------------------------------
@@ -24621,7 +25582,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             if (!int.TryParse(key, out id) || id <= 0) return;
             string preview = ChatMuteMsgLabel(key);
             CompetitiveUI.OpenArtistPicker(I18n.Tr("How long?"),
-                CHAT_MUTE_DURATION_LABELS, CHAT_MUTE_DURATION_IDS,
+                AdminPageRules.PickerWords(CHAT_MUTE_DURATION_LABELS), CHAT_MUTE_DURATION_IDS,
                 durId =>
                 {
                     if (string.IsNullOrEmpty(durId)) return;   // cancelled
@@ -24637,13 +25598,13 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                              * purge is what clears the last 24h of their lines
                              * from every platform at the same time. */
                             CompetitiveUI.OpenConfirm(
-                                $"Mute the author of this message for {ChatMuteDurationLabel(durId)}?\n\n{preview}\n\n"
-                              + "Their recent messages (last 24h) are removed from every "
-                              + "platform, and a Twitch author is banned/timed out on Twitch too.",
+                                I18n.TrF("Mute the author of this message for {0}?\n\n{1}", ChatMuteDurationLabel(durId), preview) + "\n\n"
+                              + I18n.Tr("Their recent messages (last 24h) are removed from every "
+                              + "platform, and a Twitch author is banned/timed out on Twitch too."),
                                 () => ApiClient.AdminChatMuteByMessage(sid, id, minutes,
                                     (why ?? "").Trim(), purge: true,
-                                    (ok, resp) => ShowModerationResult(ok, "Mute",
-                                        "Author muted and their recent messages removed.", resp)));
+                                    Ticketed((mtk, ok, resp) => ShowModerationResult(mtk, ok, I18n.Tr("Mute"),
+                                        I18n.Tr("Author muted and their recent messages removed."), resp))));
                         });
                 },
                 actionLabel: I18n.Tr("Next"), showClear: false, itemNoun: "");
@@ -24667,14 +25628,14 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                     if (choice != "lock" && choice != "unlock") return;
                     bool locked = choice == "lock";
                     string body = locked
-                        ? "Lock chat EVERYWHERE?\n\nIn-game sends, Discord relay and stream-chat "
+                        ? I18n.Tr("Lock chat EVERYWHERE?\n\nIn-game sends, Discord relay and stream-chat "
                           + "relay all pause; Twitch chat goes emote-only. Native Twitch/YouTube "
-                          + "chats keep scrolling on their own platforms."
-                        : "Unlock chat everywhere?";
+                          + "chats keep scrolling on their own platforms.")
+                        : I18n.Tr("Unlock chat everywhere?");
                     CompetitiveUI.OpenConfirm(body,
                         () => ApiClient.AdminChatLockdown(sid, locked,
-                            (ok, resp) => ShowModerationResult(ok, "Lockdown",
-                                locked ? "Chat locked everywhere." : "Chat unlocked.", resp)));
+                            Ticketed((mtk, ok, resp) => ShowModerationResult(mtk, ok, I18n.Tr("Lockdown"),
+                                locked ? I18n.Tr("Chat locked everywhere.") : I18n.Tr("Chat unlocked."), resp))));
                 },
                 actionLabel: I18n.Tr("Next"), showClear: false, itemNoun: "");
         }
@@ -24682,7 +25643,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
         // -- Admin recent-series rows -------------------------------------
         private static GameObject BuildAdminSeriesRow(Transform parent, int idx)
         {
-            var row = UIFactory.CreatePanel($"AS{idx}", parent, new Color(0.13f, 0.15f, 0.19f, 0.9f));
+            var row = UIFactory.CreatePanel($"AS{idx}", parent, C_PANEL);
             UIFactory.AddVLG(row, spacing: 2, padL: 6, padR: 6, padT: 4, padB: 4);
             UIFactory.AddLE(row, prefH: 52, flexH: 0);
 
@@ -24692,9 +25653,12 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             UIFactory.SetWordWrap(info, false);
             var infoGO = top.transform.Find($"ASI{idx}")?.gameObject;
             if (infoGO != null) UIFactory.AddLE(infoGO, flexW: 1, flexH: 0);
-            UIFactory.CreateButton($"ASB1{idx}", top.transform, "", 11f, C_WHITE, new Color(0.2f, 0.45f, 0.2f, 0.9f), () => { }, sizeDelta: new Vector2(78, 24));
-            UIFactory.CreateButton($"ASB2{idx}", top.transform, "", 11f, C_WHITE, new Color(0.2f, 0.45f, 0.2f, 0.9f), () => { }, sizeDelta: new Vector2(78, 24));
-            UIFactory.CreateButton($"ASB3{idx}", top.transform, "", 11f, C_WHITE, new Color(0.5f, 0.35f, 0.15f, 0.9f), () => { }, sizeDelta: new Vector2(78, 24));
+            // Ask 15: the three share the widest of the four translated verdict
+            // labels FillAdminSeriesRow may put on them; colours follow the kind.
+            int verdictW = AdminMenuRules.SharedVerdictWidth(new[] { I18n.Tr("Win T1"), I18n.Tr("Win T2"), I18n.Tr("Void Series"), I18n.Tr("Reverse") });
+            UIFactory.CreateButton($"ASB1{idx}", top.transform, "", 11f, C_WHITE, AdminVerdictColour("Win T1", true), () => { }, sizeDelta: new Vector2(verdictW, 24));
+            UIFactory.CreateButton($"ASB2{idx}", top.transform, "", 11f, C_WHITE, AdminVerdictColour("Win T2", true), () => { }, sizeDelta: new Vector2(verdictW, 24));
+            UIFactory.CreateButton($"ASB3{idx}", top.transform, "", 11f, C_WHITE, AdminVerdictColour("Void Series", true), () => { }, sizeDelta: new Vector2(verdictW, 24));
 
             var cards = UIFactory.CreateText($"ASC{idx}", row.transform, "", 11f, new Color(0.6f, 0.6f, 0.62f), UIFactory.AlignMidLeft, sizeDelta: new Vector2(760, 18));
             UIFactory.SetWordWrap(cards, false);
@@ -24738,13 +25702,13 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                 lines.Add(line);
             }
             lineCount = Math.Max(1, lines.Count);
-            string s = lines.Count > 0 ? string.Join("\n", lines) : "(no cards recorded)";
+            string s = lines.Count > 0 ? string.Join("\n", lines) : I18n.Tr("(no cards recorded)");
             return $"<color=#888>{s}</color>";
         }
 
         private static void FillAdminSeriesRow(GameObject row, ApiClient.AdminSeriesEntry e)
         {
-            row.SetActive(true);
+            row.SetActive(true); PoolBinding.Bind(row, e.series_id);
             string sfx = row.name.Substring(2);
 
             string ladderCol = e.ladder == "2v2" ? "#88CCFF" : "#CFA0FF";
@@ -24752,9 +25716,9 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             string teamB = e.num_players == 4 ? $"{Trunc(e.p3_name, 10)}+{Trunc(e.p4_name, 10)}" : Trunc(e.p2_name, 14);
             if (e.winner_team == 1) teamA = $"<b>{teamA}</b>";
             else if (e.winner_team == 2) teamB = $"<b>{teamB}</b>";
-            string dcStr = string.IsNullOrEmpty(e.dc_name) ? "" : $"  <color=#FF8888>DC:{Trunc(e.dc_name, 10)}</color>";
+            string dcStr = string.IsNullOrEmpty(e.dc_name) ? "" : "  <color=#FF8888>" + I18n.TrF("DC: {0}", Trunc(e.dc_name, 10)) + "</color>";
             string statusCol = e.incomplete ? "#FFCC44" : (e.status == "completed" ? "#88DD88" : "#AAAAAA");
-            string line = $"<b>#{e.series_number}</b> <color={ladderCol}>{e.ladder}</color>  {teamA} <b>{e.score}</b> {teamB}{dcStr}  <color={statusCol}>{e.status}</color>";
+            string line = $"<b>#{e.series_number}</b> <color={ladderCol}>{e.ladder}</color>  {teamA} <b>{e.score}</b> {teamB}{dcStr}  <color={statusCol}>{AdminPageRules.SeriesStatus(e.status)}</color>";
             var infoT = row.transform.Find("AStop/ASI" + sfx);
             if (infoT != null) foreach (var c in infoT.GetComponents<Component>()) if (c.GetType().Name == "TextMeshProUGUI") { UIFactory.SetText(c, line); break; }
 
@@ -24772,34 +25736,48 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             var b1 = row.transform.Find("AStop/ASB1" + sfx)?.gameObject;
             var b2 = row.transform.Find("AStop/ASB2" + sfx)?.gameObject;
             var b3 = row.transform.Find("AStop/ASB3" + sfx)?.gameObject;
-            void setBtn(GameObject b, bool show, string label, Color col, Action onClick)
+            // SETTINGS-R5 H1: each button is bound to its whole operation (the
+            // series, the action and the winner), so a press held while the row
+            // turns Win T1 into Reverse - the series completing under it - is
+            // refused at the release and no confirmation opens.
+            void setBtn(GameObject b, bool show, string label, Color col, string op, Action onClick)
             {
                 if (b == null) return;
                 b.SetActive(show);
                 if (!show) return;
                 UIFactory.SetText(UIFactory.GetButtonText(b), label);
                 UIFactory.SetImageColor(b, col);
-                WireButton(b, onClick);
+                WireButton(b, op, onClick);
             }
 
             if (e.ladder == "2v2" && e.incomplete)
             {
-                setBtn(b1, true, "Win T1", new Color(0.2f, 0.45f, 0.2f, 0.9f), () => ConfirmResolveTeam(e, "complete", 1));
-                setBtn(b2, true, "Win T2", new Color(0.2f, 0.45f, 0.2f, 0.9f), () => ConfirmResolveTeam(e, "complete", 2));
-                setBtn(b3, true, "Void", new Color(0.5f, 0.35f, 0.15f, 0.9f), () => ConfirmResolveTeam(e, "void", 0));
+                // Ask 15: the labels are source keys now (the rule's Verdicts table; Void Series is a key of its own, apart from the noun Void) and the colours are the rule's. setBtn's UIFactory.SetText translates as well, as it did on main.
+                // SETTINGS-R5 H1: each button carries its operation key (series, action, winner).
+                setBtn(b1, true, I18n.Tr("Win T1"), AdminVerdictColour("Win T1", true), AdminOpKey(e.series_id, "complete", 1), () => ConfirmResolveTeam(e, "complete", 1));
+                setBtn(b2, true, I18n.Tr("Win T2"), AdminVerdictColour("Win T2", true), AdminOpKey(e.series_id, "complete", 2), () => ConfirmResolveTeam(e, "complete", 2));
+                setBtn(b3, true, I18n.Tr("Void Series"), AdminVerdictColour("Void Series", true), AdminOpKey(e.series_id, "void", 0), () => ConfirmResolveTeam(e, "void", 0));
             }
             else if (e.status == "completed")
             {
-                setBtn(b1, true, "Reverse", new Color(0.55f, 0.2f, 0.5f, 0.9f), () => ConfirmReverseSeries(e));
-                setBtn(b2, false, "", C_BTN, null);
-                setBtn(b3, false, "", C_BTN, null);
+                setBtn(b1, true, I18n.Tr("Reverse"), AdminVerdictColour("Reverse", true), AdminOpKey(e.series_id, "reverse", 0), () => ConfirmReverseSeries(e));
+                setBtn(b2, false, "", C_BTN, null, null);
+                setBtn(b3, false, "", C_BTN, null, null);
             }
             else
             {
-                setBtn(b1, false, "", C_BTN, null);
-                setBtn(b2, false, "", C_BTN, null);
-                setBtn(b3, false, "", C_BTN, null);
+                setBtn(b1, false, "", C_BTN, null, null);
+                setBtn(b2, false, "", C_BTN, null, null);
+                setBtn(b3, false, "", C_BTN, null, null);
             }
+        }
+
+        /// <summary>SETTINGS-R5 H1: an admin series button's whole operation -
+        /// the series, the action and the winner it awards. The settings
+        /// drive's witness g22 binds through this same function.</summary>
+        internal static string AdminOpKey(string seriesId, string action, int winner)
+        {
+            return seriesId + "|" + action + "|" + winner;
         }
 
         private static void ConfirmResolveTeam(ApiClient.AdminSeriesEntry e, string action, int winner)
@@ -24807,14 +25785,14 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             var sid = MatchTracker.LocalSteamId;
             if (string.IsNullOrEmpty(sid)) return;
             string what = action == "void"
-                ? "VOID this series (no result, no rating/gold)"
-                : $"award the win to Team {winner} ({SeriesPairName(e, winner)}) — applies Glicko + gold now";
-            CompetitiveUI.OpenConfirm($"2v2 series #{e.series_number}\n\n{what}?", () =>
+                ? I18n.TrF("2v2 series #{0}\n\nVOID this series (no result, no rating/gold)?", e.series_number)
+                : I18n.TrF("2v2 series #{0}\n\naward the win to Team {1} ({2}) — applies Glicko + gold now?", e.series_number, winner, SeriesPairName(e, winner));
+            CompetitiveUI.OpenConfirm(what, () =>   // ADMIN-UI-1 F4: whole sentences of the catalogue
             {
                 ApiClient.AdminResolveTeamSeries(sid, e.series_id, action, winner, (ok, resp) =>
                 {
-                    Plugin.Log.LogInfo($"[ADMIN] resolve {action} T{winner} on {e.series_id}: {(ok ? "OK" : "FAIL")} {resp}");
-                    if (ok) ApiClient.FetchAdminRecentSeries(sid);
+                    Plugin.Log.LogInfo("[ADMIN] resolve: " + ApiClient.AnswerNote(ok, resp));
+                    if (ok) ApiClient.FollowUp(AuthorityNeed.Admin, nowId => ApiClient.FetchAdminRecentSeries(nowId));
                 });
             });
         }
@@ -24823,24 +25801,28 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
         {
             var sid = MatchTracker.LocalSteamId;
             if (string.IsNullOrEmpty(sid)) return;
-            CompetitiveUI.OpenConfirm($"Reverse {e.ladder} series #{e.series_number}?\n\nUndoes the ratings + gold and cancels the series.", () =>
+            CompetitiveUI.OpenConfirm(I18n.TrF("Reverse {0} series #{1}?\n\nUndoes the ratings + gold and cancels the series.", e.ladder, e.series_number), () =>
             {
                 Action<bool, string> done = (ok, resp) =>
                 {
-                    Plugin.Log.LogInfo($"[ADMIN] reverse {e.series_id}: {(ok ? "OK" : "FAIL")} {resp}");
-                    if (ok) ApiClient.FetchAdminRecentSeries(sid);
+                    Plugin.Log.LogInfo("[ADMIN] reverse: " + ApiClient.AnswerNote(ok, resp));
+                    if (ok) ApiClient.FollowUp(AuthorityNeed.Admin, nowId => ApiClient.FetchAdminRecentSeries(nowId));
                 };
                 if (e.ladder == "2v2") ApiClient.AdminReverseTeamSeries(sid, e.series_id, "admin_reverse", done);
                 else ApiClient.AdminReverseSeries(sid, e.series_id, "admin_reverse", done);
             });
         }
 
-        // Replace a Button's onClick listeners - clears via Button.onClick.RemoveAllListeners then re-adds.
-        // Avoids stacking handlers when we re-fill a pooled row with a new entry.
-        private static void WireButton(GameObject btn, Action onClick)
+        // Replace a Button's onClick listeners - clears via Button.onClick.RemoveAllListeners then re-adds
+        // the one-gesture listener. Avoids stacking handlers when we re-fill a pooled row with a new entry.
+        // SETTINGS-R5 H1: `op` names the whole operation the new callback performs;
+        // the button is bound to it before the callback is replaced, so a press
+        // held across a re-wire to another operation is refused at the release.
+        private static void WireButton(GameObject btn, object op, Action onClick)
         {
             try
             {
+                PoolBinding.Bind(btn, op);
                 var btnComp = btn.GetComponent(UIFactory.tButton);
                 if (btnComp == null) return;
                 var onClickProp = UIFactory.tButton.GetProperty("onClick", BindingFlags.Public | BindingFlags.Instance);
@@ -24856,15 +25838,20 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                         // parameterless Claim() shares one global key, so
                         // clicking Details on two different flagged rows inside
                         // 0.2s silently swallowed the second click.
-                        UnityEngine.Events.UnityAction guarded = () => { if (ClickGuard.Claim(btn)) onClick(); };
-                        add.Invoke(ev, new object[] { guarded });
+                        // SETTINGS-R2 H1: the Button's listener resolves a pointer
+                        // click through the ClickHandler's gesture; a Submit is one
+                        // activation (ClickHandler.FromButton).
+                        add.Invoke(ev, new object[] { ClickHandler.ButtonListener(btn) });
                     }
                 }
-                // Also rewire the secondary ClickHandler attached by CreateButton.
+                // The ClickHandler is the one source that invokes; the pooled
+                // row's fill binds its identity (PoolBinding), so a release
+                // after a refill to another entry acts on nothing.
                 var ch = btn.GetComponent<ClickHandler>();
-                if (ch != null) ch.onClick = () => { if (ClickGuard.Claim(btn)) onClick(); };
+                if (ch == null) ch = btn.AddComponent<ClickHandler>();
+                ch.onClick = () => { if (ClickGuard.Claim(btn)) onClick(); };
             }
-            catch (Exception ex) { Plugin.Log.LogWarning($"[ADMIN] WireButton failed: {ex.Message}"); }
+            catch (Exception ex) { Plugin.Log.LogWarning("[ADMIN] WireButton failed: " + ex.GetType().Name); }
         }
 
 
@@ -24913,6 +25900,11 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
         private static GameObject tForfeitBtn;
         private static string tForfeitArmKey = null;
         private static float tForfeitArmedAt = -1f;
+        // SETTINGS-R4 H1: the (tournament, match) key the last paint showed
+        // the button for ("none" while hidden); also its PoolBinding identity,
+        // so a press held across a repaint that changes it does nothing, and
+        // OnForfeitClicked refuses a derived key that is not this one.
+        private static string tForfeitPaintedKey = "none";
 
         // The exact snapshot OBJECT the last COMPLETE RefreshTournaments
         // pass painted. Null whenever no clean paint stands: the
@@ -24993,6 +25985,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             }
             if (matchId == null) return;
             string key = t.tournament_id + ":" + matchId;
+            if (ForfeitKey(t.tournament_id, matchId) != tForfeitPaintedKey) return;   // SETTINGS-R4 H1: only the match the button was painted for
             float nowT = Time.unscaledTime;
             if (tForfeitArmKey == key && tForfeitArmedAt > 0f)
             {
@@ -25007,7 +26000,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                     ApiClient.TournamentForfeit(t.tournament_id, matchId, MatchTracker.LocalSteamId);
                     return;
                 }
-                // <0.35s: a hyper-fast second mousedown — fall through and
+                // <0.35s: a hyper-fast second click — fall through and
                 // RE-ARM (resets the clock; never fires). >4s: expired —
                 // re-arm likewise.
             }
@@ -25140,6 +26133,8 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             txtTState = UIFactory.CreateText("TS", hdrBox.transform, "Loading...", 24f, C_GOLD, UIFactory.AlignMidLeft, sizeDelta: new Vector2(410, 32));
             /* item 7c sweep (#297): box under ~1.4x the font size, translated content. */
             UIFactory.FitOneLine(txtTState);
+            // UI pass 1 (1B, the look's OUTSIDE): the es and uk state ran 64 and 74 px past its 430 column; it wraps in its box, as high as its lines
+            UIFactory.SetWordWrap(txtTState, true); UIFactory.SetTextAutoHeight(txtTState, 32f);
             UIFactory.SetBold(txtTState, true);
             txtTWhen = UIFactory.CreateText("TW", hdrBox.transform, "", 17f, C_SUB, UIFactory.AlignMidLeft, sizeDelta: new Vector2(410, 26));
             UIFactory.SetWordWrap(txtTWhen, true);
@@ -25188,7 +26183,9 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             // (SizeTzNowCell) so no locale can outgrow it either.
             UIFactory.CreateText("TZL", tzRow.transform, "Timezone:", 14f, C_LABEL, UIFactory.AlignMidLeft, sizeDelta: new Vector2(112, 24));
             txtTTzButton = UIFactory.CreateButton("TZBtn", tzRow.transform, _TzLabel(), 14f, C_WHITE, C_BTN, () => _CycleTz(), sizeDelta: new Vector2(80, 24));
-            UIFactory.CreateText("TDL", tzRow.transform, "Clock:", 14f, C_LABEL, UIFactory.AlignMidLeft, sizeDelta: new Vector2(56, 24));
+            var tdl = UIFactory.CreateText("TDL", tzRow.transform, "Clock:", 14f, C_LABEL, UIFactory.AlignMidLeft, sizeDelta: new Vector2(56, 24));
+            // UI pass 1 (1B, the look's CUT TZRow/TDL): the label holds its longest form (uk wanted 73.3 of 56); the row (346) stays inside the column's 360 minimum.
+            UIFactory.HoldLongest((tdl as Component)?.gameObject, tdl, 0f, "Clock:");
             txtTDateFmtButton = UIFactory.CreateButton("TDFBtn", tzRow.transform, _DateFormat(), 14f, C_WHITE, C_BTN, () => _CycleDateFormat(), sizeDelta: new Vector2(60, 24));
             var tzNowRow = new GameObject("TZNowRow"); tzNowRow.transform.SetParent(left.transform, false);
             tzNowRow.AddComponent<RectTransform>();
@@ -25205,7 +26202,8 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             var sRow = new GameObject("TSAct"); sRow.transform.SetParent(left.transform, false);
             sRow.AddComponent<RectTransform>();
             UIFactory.AddHLG(sRow, spacing: 6, forceExpandH: true);
-            UIFactory.AddLE(sRow, prefH: 30, flexH: 0);
+            // UI pass 1 (1B, the look's CUT TSAct/TDG): 30 is the row's floor, not its height, so a wrapped gate line grows it.
+            UIFactory.AddLE(sRow, minH: 30, flexH: 0);
             txtTSignupBtn = UIFactory.CreateButton("TSign", sRow.transform, "Sign Up for Tournament", 15f, C_WHITE, new Color(0.22f, 0.50f, 0.30f, 0.95f),
                 () =>
                 {
@@ -25244,6 +26242,8 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                 }, sizeDelta: new Vector2(150, 28));
             txtTUnsignupBtn.SetActive(false);
             txtTDiscordGate = UIFactory.CreateText("TDG", sRow.transform, "", 13f, new Color(1f, 0.6f, 0.4f), UIFactory.AlignMidLeft, sizeDelta: new Vector2(260, 28));
+            // UI pass 1 (1B, the look's CUT TSAct/TDG): the gate line takes the row's free width and wraps inside it (en wanted 265.7 of 260, ru 435.3); its height follows its lines.
+            { var tdgGO = (txtTDiscordGate as Component)?.gameObject; UIFactory.SetFlexW(tdgGO, 1f); UIFactory.SetWordWrap(txtTDiscordGate, true); UIFactory.SetPrefH(tdgGO, -1f); }
 
             // Penalty line
             txtTPenalty = UIFactory.CreateText("TPen", left.transform, "", 14f, C_LABEL, UIFactory.AlignMidLeft, sizeDelta: new Vector2(400, 22));
@@ -25264,6 +26264,8 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             // here just scrolls (#63 rules hold).
             txtTVoteHdr = UIFactory.CreateText("TVH", voteBox.transform, "Pick Your Start Times (as many as you like)", 16f, C_SUB, UIFactory.AlignMidLeft, sizeDelta: new Vector2(410, 44));
             UIFactory.SetWordWrap(txtTVoteHdr, true);
+            // UI pass 1 (1B, the look's CUT TVoteBox/TVH): the header's height follows its wrapped lines (es, ru and uk wanted 57.6 to 63.9 of 44); the box has no fixed height, so the column scrolls (the TW pattern).
+            UIFactory.SetPrefH((txtTVoteHdr as Component)?.gameObject, -1f);
             tTimeVoteRow = new GameObject("TVR"); tTimeVoteRow.transform.SetParent(voteBox.transform, false);
             tTimeVoteRow.AddComponent<RectTransform>(); UIFactory.AddVLG(tTimeVoteRow, spacing: 2);
             // Item 2 (July 17 round 2): 8 slots in TWO columns of 4 — half the
@@ -25297,7 +26299,8 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             }
             var submitRow = new GameObject("TVSub"); submitRow.transform.SetParent(voteBox.transform, false);
             submitRow.AddComponent<RectTransform>(); UIFactory.AddHLG(submitRow, spacing: 6);
-            UIFactory.AddLE(submitRow, prefH: 28, flexH: 0);
+            // UI pass 1 (1B, the look's CUT TVSub/TFC): 28 is the row's floor, not its height, so a wrapped count line grows it.
+            UIFactory.AddLE(submitRow, minH: 28, flexH: 0);
             tVoteSaveBtn = UIFactory.CreateButton("TVSubmit", submitRow.transform, "Save Votes", 15f, C_WHITE, new Color(0.22f, 0.38f, 0.65f, 0.95f), () =>
             {
                 // Fenced: tSlotChecked indices are only meaningful against
@@ -25322,7 +26325,9 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             if (UIFactory.tLE != null) { var svEl = tVoteSaveBtn.GetComponent(UIFactory.tLE); if (svEl != null) UnityEngine.Object.Destroy(svEl as UnityEngine.Object); }
             UIFactory.AddLE(tVoteSaveBtn, prefW: 120, minW: 120, prefH: 26, flexW: 0);
             txtTForceCount = UIFactory.CreateText("TFC", submitRow.transform, "", 13f, C_DIM, UIFactory.AlignMidLeft, sizeDelta: new Vector2(280, 26));
-            { var tfcGO = (txtTForceCount as Component)?.gameObject; if (tfcGO != null && UIFactory.tLE != null) { var tfcEl = tfcGO.GetComponent(UIFactory.tLE); if (tfcEl != null) UnityEngine.Object.Destroy(tfcEl as UnityEngine.Object); UIFactory.AddLE(tfcGO, minW: 60, prefW: 280, prefH: 26, minH: 26, flexW: 0); } }
+            { var tfcGO = (txtTForceCount as Component)?.gameObject; if (tfcGO != null && UIFactory.tLE != null) { var tfcEl = tfcGO.GetComponent(UIFactory.tLE); if (tfcEl != null) UnityEngine.Object.Destroy(tfcEl as UnityEngine.Object); UIFactory.AddLE(tfcGO, minW: 60, prefW: 280, minH: 26, flexW: 1); } }
+            // UI pass 1 (1B, the look's CUT TVSub/TFC): the count line takes the row's free width and wraps inside it (es wanted 299, uk 334.6 of 280); its height follows its lines.
+            UIFactory.SetWordWrap(txtTForceCount, true);
             txtTForceBtn = UIFactory.CreateButton("TFS", submitRow.transform, "Force Start", 15f, C_WHITE, new Color(0.55f, 0.35f, 0.15f, 0.95f), () =>
             {
                 var t = TFencedTournament();
@@ -25383,7 +26388,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             // the player has already been moved back to the main menu.
             txtTReconnectBtn = UIFactory.CreateButton("TRC_btn", matchBtnRow.transform, "Reconnect to Match", 14f, C_WHITE, new Color(0.22f, 0.38f, 0.65f, 0.95f), () =>
             {
-                var t = ApiClient.CachedTournament;
+                var t = TFencedTournament();   // SETTINGS-R6 G19 F2: the snapshot the panel painted
                 if (t == null || t.matches == null) return;
                 foreach (var m in t.matches)
                 {
@@ -25424,12 +26429,12 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             // v1.39.1 r2 find 5 closed BY CONSTRUCTION: CreateButton wires
             // NEITHER event source when onClick is null (both the Unity
             // Button.onClick and its ClickHandler registration are gated on
-            // it), so this control gets exactly ONE source — the mousedown
-            // ClickHandler attached below. One physical press therefore
-            // produces exactly one activation: the release-side
-            // Button.onClick that let a single slow press satisfy BOTH
-            // confirm stages across the 0.2s ClickGuard does not exist on
-            // this control. The two-stage arm itself (0.35s minimum, 4s
+            // it), so this control gets exactly ONE source — the ClickHandler
+            // attached below, which acts once per press-and-release gesture
+            // (on the release; a drag or a release outside the button acts
+            // not at all). One gesture therefore produces at most one
+            // activation, so a single slow press can never satisfy BOTH
+            // confirm stages. The two-stage arm itself (0.35s minimum, 4s
             // expiry, key-scoped) lives in OnForfeitClicked.
             tForfeitBtn = UIFactory.CreateButton("TFf", ffRow.transform, "Forfeit", 14f, C_WHITE,
                 new Color(0.55f, 0.20f, 0.18f, 0.95f), null, sizeDelta: new Vector2(210, 24));
@@ -25538,7 +26543,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                 var ch = row.AddComponent<ClickHandler>();
                 ch.onClick = () =>
                 {
-                    if (!ClickGuard.Claim()) return;
+                    if (!ClickGuard.Claim(row)) return;
                     if (idx >= _tBracketRowPurposes.Count) return;
                     var pur = _tBracketRowPurposes[idx];
                     if (!pur.isHeader || string.IsNullOrEmpty(pur.groupKey)) return;
@@ -26224,7 +27229,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             // INITIAL fill, which runs inside the opening click's mouse-up
             // frame: Tick() retries on the first fully-released frame, so
             // the popup never sits empty.
-            if (Input.GetMouseButton(0) || Input.GetMouseButtonUp(0))
+            if (TournBetsMouseHeld())
             {
                 tournBetsFillPending = true;
                 return;
@@ -26300,6 +27305,8 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                 tTournBetRowPool.Add(go);
             }
             var row = tTournBetRowPool[idx];
+            // UI pass 1 (1B, the look's ROW WITH A BUTTON AT ITS END): old cells go out first, as in GetOrCreateLiveRow (Destroy waits for the frame's end); a refilled row's room counts only its new cells
+            for (int i = 0; i < row.transform.childCount; i++) row.transform.GetChild(i).gameObject.SetActive(false);
             for (int i = row.transform.childCount - 1; i >= 0; i--)
                 UnityEngine.Object.Destroy(row.transform.GetChild(i).gameObject);
             row.SetActive(true);
@@ -26512,6 +27519,9 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                 // On first render after fetch, reflect server-side vote state in the UI checkboxes.
                 if (i >= tSlotChecked.Count) tSlotChecked.Add(alreadyVoted);
                 else if (!_tVoteLocalEdited) tSlotChecked[i] = alreadyVoted;
+                // SETTINGS-R3 H2: the slot this checkbox toggles; SETTINGS-R4 H1:
+                // and the state it shows, which the toggle flips.
+                PoolBinding.Bind(tSlotToggles[i], t.tournament_id + "|" + iso + "|" + tSlotChecked[i]);
                 UIFactory.SetText(UIFactory.GetButtonText(tSlotToggles[i]), tSlotChecked[i] ? "[X]" : "[ ]");
                 int votes; tallies.TryGetValue(iso, out votes);
                 // Compact "(N)" + tz-less label + no wrap: the two-column cell
@@ -26766,6 +27776,8 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             // the click handler independently rechecks the window).
             string ffKey = (showForfeit && !string.IsNullOrEmpty(t.tournament_id))
                 ? t.tournament_id + ":" + myReadyMatchId : null;
+            tForfeitPaintedKey = ForfeitKey(showForfeit ? t.tournament_id : null, myReadyMatchId);
+            PoolBinding.Bind(tForfeitBtn, tForfeitPaintedKey);   // SETTINGS-R4 H1
             if (tForfeitArmKey != null
                 && (ffKey == null || tForfeitArmKey != ffKey
                     || Time.unscaledTime - tForfeitArmedAt > 4f))
@@ -26812,7 +27824,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                     {
                         string fitTitle = Trunc(s.title, 18);
                         string fitName = Trunc(name, Math.Max(6, 28 - fitTitle.Length));
-                        string tcol = string.IsNullOrEmpty(s.title_color) ? "#FFD94D" : s.title_color;
+                        string tcol = ReadableColorRules.Hex(s.title_color,"#FFD94D");
                         name = $"{fitName} <color={tcol}>[{fitTitle}]</color>";
                     }
                     // Priority: placement > bracket progress > ready/forfeit/penalty.
@@ -27136,7 +28148,9 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
         private class TeamLBRow { public GameObject root; public object txtRank, txtName, txtRating, txtWL, txtWR, txtMate, txtGold, txtXp; }
         // 2v2 leaderboard column widths — shared by header + rows so sort
         // labels sit directly above their data column.
-        private static readonly int[] TLB_COL_W = new int[] { 36, 200, 70, 80, 60, 92, 76, 88 };
+        // UI pass 1 (1B, the look's CUT tlbN/rt): the rating cell holds "8888 ±888" in its own format (the look: "1804 ±224" wanted 71.8 of 70); its 14 px come from the player column, which takes back what the others leave at fill time.
+        private static readonly int[] TLB_COL_W = new int[] { 36, 186, 84, 80, 60, 92, 76, 88 };
+        private static readonly BoardFit teamLbFit = new BoardFit(Widths(TLB_COL_W), 1);
 
         private static GameObject BuildTeamTab(Transform parent)
         {
@@ -27227,7 +28241,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             UIFactory.AddHLG(btnRow, spacing: 8);
             UIFactory.AddLE(btnRow, prefH: 32, minH: 32, flexH: 0);
 
-            // UIFactory.CreateButton already wraps onClick in ClickGuard.Claim() (line 102).
+            // UIFactory.CreateButton already wraps onClick in ClickGuard.Claim(go), the button's own key.
             // Adding another guard inside the lambda double-claims and silently absorbs every
             // click — see logs-snapshot bepinex-20260424_161027.log for the smoking gun.
             teamSearchBtn = UIFactory.CreateButton("TSB", btnRow.transform, "Search Random", 16f, C_WHITE,
@@ -27314,29 +28328,34 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             thlCtl.AddComponent<RectTransform>();
             UIFactory.AddHLG(thlCtl, spacing: 8);
             UIFactory.AddLE(thlCtl, prefH: 32, minH: 32, flexH: 0);
-            teamLobbyCreateBtn = UIFactory.CreateButton("THLCreate", thlCtl.transform, "Create Lobby", 15f, C_WHITE,
+            // SETTINGS-R7 H1: Create/Private read teamPrefPainted (the Team
+            // label) and Team reads teamSeatedPainted (the Create buttons'
+            // shown state): one bound group.
+            var thlPrefs = MkBoundGroup("THLPrefs", thlCtl.transform, 8, "thl-prefs");
+            teamLobbyCreateBtn = UIFactory.CreateButton("THLCreate", thlPrefs.transform, "Create Lobby", 15f, C_WHITE,
                 new Color(0.25f, 0.45f, 0.18f, 0.9f),
-                () => { ApiClient.TeamLobbyCreate(teamLobbyPrefTeam); dirty = true; },
+                () => { ApiClient.TeamLobbyCreate(teamPrefPainted); dirty = true; },
                 sizeDelta: new Vector2(150, 26));
-            teamLobbyCreatePrivBtn = UIFactory.CreateButton("THLPriv", thlCtl.transform, "Create Private...", 15f, C_WHITE,
+            teamLobbyCreatePrivBtn = UIFactory.CreateButton("THLPriv", thlPrefs.transform, "Create Private...", 15f, C_WHITE,
                 new Color(0.40f, 0.30f, 0.55f, 0.9f),
                 () =>
                 {
+                    int tPref = teamPrefPainted;   // SETTINGS-R6 G19 F1
                     CompetitiveUI.OpenArtistInput(I18n.Tr("Create Private 2v2 Lobby"),
                         I18n.Tr("Password (share it with friends)"), "",
-                        pw => { ApiClient.TeamLobbyCreate(teamLobbyPrefTeam, pw); dirty = true; });
+                        pw => { ApiClient.TeamLobbyCreate(tPref, pw); dirty = true; });
                 },
                 sizeDelta: new Vector2(170, 26));
-            teamLobbyPrefBtn = UIFactory.CreateButton("THLPref", thlCtl.transform, "Team: Any", 15f, C_WHITE, C_BTN,
+            teamLobbyPrefBtn = UIFactory.CreateButton("THLPref", thlPrefs.transform, "Team: Any", 15f, C_WHITE, C_BTN,
                 () =>
                 {
-                    teamLobbyPrefTeam = (teamLobbyPrefTeam + 1) % 3;
+                    teamLobbyPrefTeam = (teamPrefPainted + 1) % 3;   // SETTINGS-R6 G19 F2: from what the button showed
                     // Codex r1 f4/f7: seated members PATCH the one field via
                     // /lobby/prefs — including 0 ("Any"), which used to send
                     // NOTHING and leave the stale claim standing at Start.
                     // Browsing (not seated) keeps the local value that rides
                     // the next create/join body.
-                    if (!string.IsNullOrEmpty(ApiClient.TeamLobby.OpenLobbyId))
+                    if (teamSeatedPainted)
                         ApiClient.TeamLobbyPrefs(teamLobbyPrefTeam);
                     dirty = true;
                 },
@@ -27364,10 +28383,10 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             UIFactory.AddHLG(thlRules, spacing: 8);
             UIFactory.AddLE(thlRules, prefH: 32, minH: 32, flexH: 0);
             teamLobbyFfBtn = UIFactory.CreateButton("THLFf", thlRules.transform, "Friendly fire: ON", 15f, C_WHITE, C_BTN,
-                () => { ApiClient.TeamLobby.SetRules(!ApiClient.TeamLobby.FriendlyFire, null); dirty = true; },
+                () => { ApiClient.TeamLobby.SetRules(!teamFfPainted, null); dirty = true; },
                 sizeDelta: new Vector2(200, 26));
             teamLobbyScBtn = UIFactory.CreateButton("THLSc", thlRules.transform, "Same cards: OFF", 15f, C_WHITE, C_BTN,
-                () => { ApiClient.TeamLobby.SetRules(null, !ApiClient.TeamLobby.SameCards); dirty = true; },
+                () => { ApiClient.TeamLobby.SetRules(null, !teamScPainted); dirty = true; },
                 sizeDelta: new Vector2(200, 26));
             teamLobbyRulesRow = thlRules;
             teamLobbyRulesRow.SetActive(false);
@@ -27633,12 +28652,15 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                 UIFactory.AlignMidLeft, sizeDelta: new Vector2(830, 22));
             var txtComp = r.txt as Component;
             if (txtComp != null) UIFactory.AddLE(txtComp.gameObject, prefW: 830, flexW: 0, flexH: 0);
+            RowDigest.Volatile((r.txt as Component)?.gameObject);   // SETTINGS-R7 H2: names and the watching count; Watch reads only the bound game id
             UIFactory.SetWordWrap(r.txt, false);
             r.watchBtn = UIFactory.CreateButton("watch", r.root.transform,
                 I18n.Tr("WATCH"), 12f, Color.white, new Color(0.16f, 0.32f, 0.45f),
                 () => { if (!string.IsNullOrEmpty(r.gameId)) ApiClient.RequestSpectateGrant(r.gameId); },
                 sizeDelta: new Vector2(64, 22));
             UIFactory.AddLE(r.watchBtn, prefW: 64, prefH: 22, flexW: 0, flexH: 0);
+            // UI pass 1 (1B, the look's CUT watch): the button holds its longest form (uk wanted 69.7 of 64); the line takes the rest (FillBesideEnd)
+            UIFactory.HoldLongest(r.watchBtn, UIFactory.GetButtonText(r.watchBtn), 8f, "WATCH");
             r.watchBtn.SetActive(false);
             return r;
         }
@@ -27775,7 +28797,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                     if (!capturedRow.isHeader) return;
                     if (string.IsNullOrEmpty(capturedRow.seriesKey)) return;
                     // Sept 6 item c: a press on the header's own Session button must not
-                    // ALSO toggle the series — two raw-poll handlers see one mouse-down.
+                    // ALSO toggle the series — two raw-poll handlers see one gesture (this row does not yield).
                     if (PointerOverActive(capturedRow.btnSession)) return;
                     bool cur;
                     _teamSeriesExpanded.TryGetValue(capturedRow.seriesKey, out cur);
@@ -27798,21 +28820,21 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             UIFactory.AddLE(row.root, prefH: 22, minH: 22, flexH: 0);
             // Aug 12 item 2c: podium row tint (the 1v1 board's hlWrap equivalent).
             AddRowBackground(row.root);
-            row.txtRank   = UIFactory.CreateText("r",  row.root.transform, "", 15f, C_GOLD,  UIFactory.AlignMidLeft,   sizeDelta: new Vector2(TLB_COL_W[0], 22));
-            row.txtName   = UIFactory.CreateText("n",  row.root.transform, "", 15f, C_WHITE, UIFactory.AlignMidLeft,   sizeDelta: new Vector2(TLB_COL_W[1], 22));
+            row.txtRank   = UIFactory.CreateText("r",  row.root.transform, "", 15f, CellColor(ReadableSurfaces.RankBelow),  UIFactory.AlignMidLeft,   sizeDelta: new Vector2(TLB_COL_W[0], 22));
+            row.txtName   = UIFactory.CreateText("n",  row.root.transform, "", 15f, CellColor(ReadableSurfaces.PlayerName), UIFactory.AlignMidLeft,   sizeDelta: new Vector2(TLB_COL_W[1], 22));
             /* Same as the FFA leaderboard's name cell: this inherits CreateText's
              * Truncate default but NOT no-wrap, so an over-long "name [title]"
              * wraps into a second line the 22px box cannot show and Truncate
              * drops that remainder, silently losing the [title]. Wrap off
              * restores a horizontal clip at the box edge instead. */
             UIFactory.SetWordWrap(row.txtName, false);
-            row.txtRating = UIFactory.CreateText("rt", row.root.transform, "", 15f, C_WHITE, UIFactory.AlignMidCenter, sizeDelta: new Vector2(TLB_COL_W[2], 22));
+            row.txtRating = UIFactory.CreateText("rt", row.root.transform, "", 15f, CellColor(ReadableSurfaces.Rating), UIFactory.AlignMidCenter, sizeDelta: new Vector2(TLB_COL_W[2], 22));
             UIFactory.SetBold(row.txtRating, true);
-            row.txtWL   = UIFactory.CreateText("wl",   row.root.transform, "", 14f, C_LABEL, UIFactory.AlignMidCenter, sizeDelta: new Vector2(TLB_COL_W[3], 22));
-            row.txtWR   = UIFactory.CreateText("wr",   row.root.transform, "", 14f, C_LABEL, UIFactory.AlignMidCenter, sizeDelta: new Vector2(TLB_COL_W[4], 22));
-            row.txtMate = UIFactory.CreateText("mt",   row.root.transform, "", 14f, C_LABEL, UIFactory.AlignMidCenter, sizeDelta: new Vector2(TLB_COL_W[5], 22));
-            row.txtGold = UIFactory.CreateText("g",    row.root.transform, "", 14f, C_LABEL, UIFactory.AlignMidCenter, sizeDelta: new Vector2(TLB_COL_W[6], 22));
-            row.txtXp   = UIFactory.CreateText("xp",   row.root.transform, "", 14f, C_LABEL, UIFactory.AlignMidCenter, sizeDelta: new Vector2(TLB_COL_W[7], 22));
+            row.txtWL   = UIFactory.CreateText("wl",   row.root.transform, "", 14f, CellColor(ReadableSurfaces.Figures), UIFactory.AlignMidCenter, sizeDelta: new Vector2(TLB_COL_W[3], 22));
+            row.txtWR   = UIFactory.CreateText("wr",   row.root.transform, "", 14f, CellColor(ReadableSurfaces.Figures), UIFactory.AlignMidCenter, sizeDelta: new Vector2(TLB_COL_W[4], 22));
+            row.txtMate = UIFactory.CreateText("mt",   row.root.transform, "", 14f, CellColor(ReadableSurfaces.Figures), UIFactory.AlignMidCenter, sizeDelta: new Vector2(TLB_COL_W[5], 22));
+            row.txtGold = UIFactory.CreateText("g",    row.root.transform, "", 14f, CellColor(ReadableSurfaces.Figures), UIFactory.AlignMidCenter, sizeDelta: new Vector2(TLB_COL_W[6], 22));
+            row.txtXp   = UIFactory.CreateText("xp",   row.root.transform, "", 14f, CellColor(ReadableSurfaces.Figures), UIFactory.AlignMidCenter, sizeDelta: new Vector2(TLB_COL_W[7], 22));
             row.root.SetActive(false);
             return row;
         }
@@ -27991,6 +29013,15 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                                   + "none of them and a status answer can be missing them; "
                                   + "either way this is about the ANSWER and says nothing "
                                   + "about whether the row holds a marker"));
+        }
+
+        /// <summary>SETTINGS-R4 M2: a live row's binding key, read the same way
+        /// by both live lists: the spectate game when there is one, else the
+        /// series with an explicit absent marker (a null game never
+        /// dereferenced, never equal to a present game's key).</summary>
+        internal static string LiveRowKey(string seriesId, ApiClient.SpectateGameInfo g)
+        {
+            return g != null ? "g|" + g.game_id : "s|" + (seriesId ?? "") + "|absent";
         }
 
         private static void RefreshTeamTab()
@@ -28219,13 +29250,18 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                     string whyOff = (g != null && !g.spectatable && !onRoster)
                         ? $"  <color=#888>{FfaSafeRich(ApiClient.SpectateReasonShort(g.disabled_reason))}</color>"
                         : "";
-                    UIFactory.SetTextRaw(row.txt,
-                        $"<color={lh1}>{FfaSafeRich(Trunc(ts.t1a_name, 7))}({ts.t1a_rating})+{FfaSafeRich(Trunc(ts.t1b_name, 7))}({ts.t1b_rating})</color>"
+                    // UI pass 1 (1B, the look's ROW WITH A BUTTON AT ITS END): one line format; built whole, fitted beside WATCH below
+                    Func<string[], string> tline = n => $"<color={lh1}>{FfaSafeRich(n[0])}({ts.t1a_rating})+{FfaSafeRich(n[1])}({ts.t1b_rating})</color>"
                         + $"  <b>{ts.t1_wins}-{ts.t2_wins}</b>  "
-                        + $"<color={lh2}>{FfaSafeRich(Trunc(ts.t2a_name, 7))}({ts.t2a_rating})+{FfaSafeRich(Trunc(ts.t2b_name, 7))}({ts.t2b_rating})</color>"
-                        + whyOff);
-                    row.gameId = canWatch ? g.game_id : null;
+                        + $"<color={lh2}>{FfaSafeRich(n[2])}({ts.t2a_rating})+{FfaSafeRich(n[3])}({ts.t2b_rating})</color>"
+                        + whyOff;
+                    UIFactory.SetTextRaw(row.txt, tline(new[] { ts.t1a_name ?? "", ts.t1b_name ?? "", ts.t2a_name ?? "", ts.t2b_name ?? "" }));
+                    // SETTINGS-R4 M2: a series whose spectate entry has not
+                    // arrived binds its own absent key; the refresh goes on.
+                    row.gameId = canWatch ? g.game_id : null; PoolBinding.Bind(row.root, LiveRowKey(ts.series_id, g) + "|" + row.gameId);
                     if (row.watchBtn != null) row.watchBtn.SetActive(canWatch);
+                    // UI pass 1 (1B, the look's ROW WITH A BUTTON AT ITS END): the line fits beside WATCH, its names cut by measure
+                    FillBesideEnd(row.txt, tline, ts.t1a_name ?? "", ts.t1b_name ?? "", ts.t2a_name ?? "", ts.t2b_name ?? "");
                 }
             }
 
@@ -28239,8 +29275,8 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                 for (int hi = 0; hi < teamLBSortKeys.Length; hi++)
                 {
                     bool active = teamLBSortKeys[hi] != null && teamLBSortKeys[hi] == sortKey;
-                    // Item 1 fix family: Tr the base label, append the arrow,
-                    // write Raw (a "Gold v" key can never exist).
+                    // Item 1 fix family: Tr the base label, write Raw. UI pass 1 (1B, Q7 ruled (a)): this board sorts
+                    // one way only, so its sorted header draws no mark; the fill and the label's colour below mark the sort.
                     string label;
                     switch (hi)
                     {
@@ -28254,11 +29290,12 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                         case 7: label = I18n.Tr("XP"); break;
                         default: label = ""; break;
                     }
-                    if (active) label += " v";
                     UIFactory.SetTextRaw(teamLBHeaderTexts[hi], label);
                     if (teamLBSortBtns[hi] != null)
                         UIFactory.SetImageColor(teamLBSortBtns[hi],
                             active ? new Color(0.30f, 0.40f, 0.55f, 0.95f) : new Color(0.18f, 0.20f, 0.24f, 0.85f));
+                    // UI pass 1 (1B, the look's FAINT sort header): the active sort's label read 2.99 to 1 on its blue; white reads 6.2
+                    if (teamLBSortBtns[hi] != null) UIFactory.SetColor(teamLBHeaderTexts[hi], active ? C_WHITE : C_LABEL);
                 }
             }
 
@@ -28271,17 +29308,16 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                 if (i >= lb.Count) { row.root.SetActive(false); continue; }
                 var e = lb[i];
                 bool me = e.steam_id == MatchTracker.LocalSteamId;
+                string rowBack = RowBack(PodiumRowTint(e.rank));   // bug report 470: what every text of this row stands on
                 UIFactory.SetText(row.txtRank, $"#{e.rank}");
                 // v1.32 item 1: podium rank numbers read gold/silver/bronze here too.
-                UIFactory.SetColor(row.txtRank,
-                    e.rank == 1 ? new Color(1f, 0.84f, 0f) :
-                    e.rank == 2 ? new Color(0.75f, 0.75f, 0.75f) :
-                    e.rank == 3 ? new Color(0.8f, 0.5f, 0.2f) : C_GOLD);
+                UIFactory.SetColor(row.txtRank, CellColor(ReadableSurfaces.RankCell(e.rank), rowBack));
                 // Title goes AFTER the name in [brackets] (matches 1v1 lb).
-                string nameDisplay = (e.is_online ? OnlineDot + " " : "") + InactiveName(Trunc(e.display_name, 14), e.inactive);   // bug 342 + item d
+                string nameDisplay = (e.is_online ? OnlineDot + " " : "") + InactiveName(BoardName(row.txtName, e.display_name, e.title, teamLbFit.Name), e.inactive);   // bug 342 + item d
+                nameDisplay = ReadableColorRules.Spans(nameDisplay, rowBack);   // bug report 470: the online dot and an inactive name's grey read on the row
                 if (!string.IsNullOrEmpty(e.title))
                 {
-                    string col = string.IsNullOrEmpty(e.title_color) ? "#FFD94D" : e.title_color;
+                    string col = ReadableColorRules.Hex(e.title_color,"#FFD94D",RowBack(PodiumRowTint(e.rank)));   // UI pass 1 (1B, the look's FAINT silver row): the title reads on the row's own tint
                     if (IsPodiumTitle(e.title))
                     {
                         // Aug 12 item 2c: registered for the animated tick
@@ -28289,19 +29325,21 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                         // the SAME (de-prefixed) text this render uses, or the
                         // first glitter frame would silently change the label.
                         string ttl = PodiumTitleOnOwnBoard(e.title, "2v2");
+                        RowDigest.VolatileTint((row.txtName as Component)?.gameObject);   // SETTINGS-R7 H2: TickPodiumSparkle's colour tags
                         _podiumTeamRows.Add(new object[] { row.txtName, nameDisplay, ttl, col });
                         nameDisplay = $"{nameDisplay} {PodiumSparkleSpan(ttl, col, _podiumTick)}";
                     }
-                    else nameDisplay = $"{nameDisplay} <color={col}>[{Trunc(e.title, 12)}]</color>";
+                    else nameDisplay = nameDisplay + LbTitleSpan(row.txtName, nameDisplay, e.title, col, teamLbFit.Name, false);
                 }
+                CutTip.Note(row.txtName, nameDisplay, Nm(e.display_name), IsPodiumTitle(e.title) ? PodiumTitleOnOwnBoard(e.title, "2v2") : e.title);
                 UIFactory.SetTextRaw(row.txtName, nameDisplay);
-                UIFactory.SetColor(row.txtName, me ? C_GREEN : C_WHITE);
+                UIFactory.SetColor(row.txtName, CellColor(me ? ReadableSurfaces.PlayerNameLocal : ReadableSurfaces.PlayerName));
                 ProfileCard.RegisterNameHover(row.txtName, e.steam_id);   // Sept 6 item a
                 // Show 2v2 elo WITH rating deviation (±RD) so confidence is visible.
                 // Lower RD = more settled rating. Dim/smaller so it doesn't crowd
                 // the headline number. rd defaults to 0 if the server omitted it.
                 if (e.rd > 0)
-                    UIFactory.SetText(row.txtRating, $"{e.rating} <size=72%><color=#9AA0A6>±{e.rd}</color></size>");
+                    UIFactory.SetText(row.txtRating, $"{e.rating} <size=72%><color={ReadableSurfaces.CellOn(ReadableSurfaces.Deviation, rowBack)}>±{e.rd}</color></size>");
                 else
                     UIFactory.SetText(row.txtRating, $"{e.rating}");
                 UIFactory.SetText(row.txtWL, $"{e.series_wins}-{e.series_losses}");
@@ -28309,13 +29347,17 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                 UIFactory.SetText(row.txtMate, e.avg_teammate_elo > 0 ? $"{e.avg_teammate_elo}" : "—");
                 UIFactory.SetText(row.txtGold, $"{e.team_gold_earned}");
                 UIFactory.SetText(row.txtXp,   $"{e.team_xp_earned}");
-                // Aug 12 item 2c: podium tint + the readability outline that
-                // has to come with it. No selection branch — unlike the 1v1
+                // Aug 12 item 2c: the podium tint. No selection branch — unlike the 1v1
                 // board these rows are not clickable, so there is no selected
                 // state to paint.
                 UIFactory.SetImageColor(row.root, PodiumRowTint(e.rank));
-                SetTeamLbRowOutline(row, e.rank <= 3);
                 row.root.SetActive(true);
+            }
+            if (FitBoard(teamLbFit, teamLBHeaderTexts, c => teamLBSortBtns[c] != null ? teamLBSortBtns[c] : (teamLBHeaderTexts[c] as Component)?.gameObject,
+                         Math.Min(lb.Count, teamLBRows.Count), r => TeamLbCells(teamLBRows[r])))
+            {
+                foreach (var r in teamLBRows) SetBoardCells(TeamLbCells(r), teamLbFit);
+                dirty = true;
             }
             /* Bug #76: the leaderboard's INNER ScrollRect captured mouse-wheel
              * events even when its content fit its viewport (nothing to
@@ -28463,7 +29505,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
 
                 var hdr = teamHistRows[rowIdx++];
                 hdr.isHeader = true;
-                hdr.seriesKey = s.series_id ?? "";
+                hdr.seriesKey = s.series_id ?? ""; PoolBinding.Bind(hdr.root, "s|" + s.series_id);
                 // Compact header: one rich line — caret + outcome/score + date +
                 // your elo delta + your econ. The vs-line (line2) shows the teams.
                 UIFactory.SetTextRaw(hdr.txtLine1,
@@ -28476,7 +29518,15 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                 hdr.matchKey = null;
                 if (hdr.btnId != null) hdr.btnId.SetActive(false);
                 // Sept 6 item c: one "Session" per 2v2 series, on its header -> ?series=.
-                if (hdr.btnSession != null) hdr.btnSession.SetActive(!string.IsNullOrEmpty(s.series_id));
+                // SESSION-BTN-1 (bug report 471): this feed (/team/all-series-paged,
+                // no participant filter) holds every series, and the report answers
+                // only a player of the set - so the button shows only where the
+                // signed-in player holds a seat; set at every bind, both ways.
+                // P2-F4: and only for a series with a recorded game in the row's own list (the feed lists the
+                // series' games that are not invalidated; the report loads those games)
+                bool sessionOwn = !string.IsNullOrEmpty(s.series_id) && s.matches != null && s.matches.Count > 0
+                                  && mySlot != null && IsOwnSessionPlayer(mySlot.steam_id);
+                if (hdr.btnSession != null) hdr.btnSession.SetActive(sessionOwn);
                 // Honest height: pad 8 + l1 26 + spacing 2 + l2 24 = 60.
                 SetTeamHistRowPrefH(hdr, 60, 0);
                 hdr.root.SetActive(true);
@@ -28515,7 +29565,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
                     var row = teamHistRows[rowIdx++];
                     row.isHeader = false;
                     row.seriesKey = s.series_id ?? "";
-                    row.matchKey = m.match_id;
+                    row.matchKey = m.match_id; PoolBinding.Bind(row.root, "m|" + m.match_id + "|" + row.seriesKey);   // SETTINGS-R4 H1: and the series the row opens
                     if (row.btnSession != null) row.btnSession.SetActive(false);   // Sept 6 item c: header-only
                     string durChip = m.duration_seconds > 0 ?
                         $"  <color=#8FA3B8><size=85%>{m.duration_seconds / 60}:{m.duration_seconds % 60:00}</size></color>" : "";
@@ -28631,7 +29681,7 @@ qSearchBtn.SetActive(ranked&&qs==ApiClient.QueueState.Idle&&!inRankedMatch);qCan
             string title = "";
             if (!string.IsNullOrEmpty(s.title))
             {
-                string col = string.IsNullOrEmpty(s.title_color) ? "#FFD94D" : s.title_color;
+                string col = ReadableColorRules.Hex(s.title_color,"#FFD94D");
                 title = $" <color={col}>[{Trunc(s.title, 10)}]</color>";
             }
             string elo = s.rating > 0 ? $" <size=78%><color=#9AA0A6>{s.rating}</color></size>" : "";

@@ -909,7 +909,7 @@ def test_k33_k43_spawn_gate_and_late_spawn():
 # ================================================================ K10, K13, N11, WP2 (labels)
 
 I3_SITES = {
-    "room_exit": ("GameStateWatcher.cs", "PollRoomState", 'FfaMode.GameStartedInRoom ? ApiClient.FfaInRoomExitCause() : ""'),
+    "room_exit": ("GameStateWatcher.cs", "PollRoomState", 'RoomExitLeaveRule.FfaExitCause(FfaMode.GameStartedInRoom, rdmRoom, ApiClient.FfaInRoomExitCause)'),
     "stall_bail": ("GameStateWatcher.cs", "PollRoomState", '"assembly_bail"'),
     "seat_abandon": ("GameStateWatcher.cs", "PollRoomState", '"seat_abandon"'),
     "fresh_cancel": ("FfaMode.cs", "LeaveBelowMinimum", '"fresh_cancel"'),

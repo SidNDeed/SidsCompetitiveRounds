@@ -1096,9 +1096,9 @@ def test_the_tail_is_appended_and_the_route_changes_two_lines():
     # _REPORT_CARD_STATEMENTS binding line (a statement joined onto that line
     # with ';' was hidden from every reader that works line by line).
     assert lines[42] == "import combat_evidence as _cbev, combat_player_events as _cpe"
-    assert lines[85239] == ("_REPORT_CARD_STATEMENTS = {mode: _report_card_sql(*spec) for mode, spec in "
+    assert lines[85432] == ("_REPORT_CARD_STATEMENTS = {mode: _report_card_sql(*spec) for mode, spec in "
                             "_REPORT_CARD_TABLES.items()}")
-    assert lines[85240] == "_REPORT_COMBAT_RECORDS_SQL = _cpe.COMBAT_RECORDS_FOR_MATCHES_SQL"
+    assert lines[85433] == "_REPORT_COMBAT_RECORDS_SQL = _cpe.COMBAT_RECORDS_FOR_MATCHES_SQL"
 
 
 def test_the_bounded_part_controls_each_red_on_a_copy_of_main():
@@ -1648,7 +1648,9 @@ def test_fg_the_servers_middle_gives_each_shared_vectors_value():
 # -- RULING-16 F-C: today's body against the base commit's own ---------------------------
 
 _BASE_BODIES = Path(__file__).resolve().parent / "report_base_bodies.json"
-_LANE_BASE = "5921072537b7008850cf3e94dd3fe238a30150b4"
+# The base is the tree without the lane: since the client fold joined (trial merge 6af1f9e5), the fold's tip
+# 27448294, whose route carries ask 9's telemetry kills key; the file was made again there.
+_LANE_BASE = "274482948440d3e21f5541b5c40a647902a1fa68"
 
 
 def _check_base_bodies(got, kept):

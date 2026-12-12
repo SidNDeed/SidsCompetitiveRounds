@@ -2185,8 +2185,12 @@ namespace CompetitiveRounds
                 float bp = tele.blocks_activated > 0 ? 100f * tele.blocks_successful / tele.blocks_activated : 0f;
                 string fpsPart = favg > 0 ? favg.ToString(INV) + "fps " : "";
                 string pingPart = tele.ping_avg > 0 ? tele.ping_avg.ToString(INV) + "ms " : "";
-                return "<color=" + hex + ">" + nm + "</color> <color=#8FA3B8>" + fpsPart + pingPart
-                    + I18n.TrF("Hit {0}% Blk {1}%", hp.ToString("F0", INV), bp.ToString("F0", INV)) + "</color>";
+                // Client fold fix 1 (R2-M1): a ratio only when both of its operands were recorded.
+                string ratios = tele.HitRecorded() && tele.BlockRecorded()
+                    ? I18n.TrF("Hit {0}% Blk {1}%", hp.ToString("F0", INV), bp.ToString("F0", INV))
+                    : tele.HitRecorded() ? I18n.TrF("<color=#FF9988>Hit</color> {0}%", hp.ToString("F0", INV))
+                    : tele.BlockRecorded() ? I18n.TrF("Block {0}%", bp.ToString("F0", INV)) : "";
+                return "<color=" + hex + ">" + nm + "</color> <color=#8FA3B8>" + (fpsPart + pingPart + ratios).TrimEnd() + "</color>";
             }
             if (favg > 0)
                 return "<color=" + hex + ">" + nm + "</color> <color=#8FA3B8>" + favg.ToString(INV) + "fps</color>";
@@ -3162,7 +3166,7 @@ namespace CompetitiveRounds
                 bool ok = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
                 if (!ok) return FALLBACK;
             }
-            return hex;
+            return ReadableColorRules.Hex(hex, FALLBACK);   // UI pass 1 (U3)
         }
 
         private static string Trunc(string s, int n)

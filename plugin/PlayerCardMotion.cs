@@ -36,7 +36,7 @@ namespace CompetitiveRounds
 
         private sealed class Entry
         {
-            internal string FaceRev, MotionRev, Locale, TileKey, CardKey;
+            internal string FaceRev, MotionRev, Locale, Addr;   // Addr: "print/motion_rev/locale" (SizeFallback's address)
             internal int Frames, Ms;
             internal bool Has;
         }
@@ -68,6 +68,7 @@ namespace CompetitiveRounds
         private static readonly MotionRequestGate gate = new MotionRequestGate();
         private static readonly AtlasBudget budget = new AtlasBudget();
         private static readonly FrameGate frameGate = new FrameGate();
+        private static readonly SizeFallback sizes = new SizeFallback();   // kept across visits and Clear(): once an address
         private static readonly Dictionary<string, Entry> entries = new Dictionary<string, Entry>(StringComparer.Ordinal);
         private static readonly HashSet<string> asked = new HashSet<string>(StringComparer.Ordinal);
         private static readonly Dictionary<string, Atlas> atlases = new Dictionary<string, Atlas>(StringComparer.Ordinal);
@@ -278,8 +279,7 @@ namespace CompetitiveRounds
                     if (r.Has)
                     {
                         e.FaceRev = r.FaceRev; e.MotionRev = r.MotionRev; e.Frames = r.Frames; e.Ms = r.Ms;
-                        e.TileKey = AtlasKey(r.PrintId, r.MotionRev, locale, "tile");
-                        e.CardKey = AtlasKey(r.PrintId, r.MotionRev, locale, "card");
+                        e.Addr = AtlasAddr(r.PrintId, r.MotionRev, locale);
                         has++;
                     }
                     entries[r.PrintId] = e;
@@ -297,9 +297,9 @@ namespace CompetitiveRounds
             Plugin.Log.LogInfo($"[MOTION] read refused: HTTP {code} {err} -> {next} (visit {serial})");
         }
 
-        private static string AtlasKey(string printId, string rev, string locale, string size)
+        private static string AtlasAddr(string printId, string rev, string locale)
         {
-            return printId + "/" + rev + "/" + locale + "/" + size;
+            return printId + "/" + rev + "/" + locale;
         }
 
         // -- the overlays (S5.4, S5.5) ---------------------------------------------
@@ -313,9 +313,11 @@ namespace CompetitiveRounds
             if (!entries.TryGetValue(p.print_id, out e) || !e.Has || e.FaceRev != p.face_rev || e.Locale != loc) return;
             var c = clips.Get(ClipKey(s), s.BindSeq);
             if (c.State == ClipState.Done) return;
-            string key = card ? e.CardKey : e.TileKey;
+            // The larger name first; the released one once its address fell back (SizeFallback).
+            string size = sizes.Pick(e.Addr, card);
+            string key = e.Addr + "/" + size;
             Atlas a;
-            if (!atlases.TryGetValue(key, out a)) a = Want(key, p.print_id, e, card ? "card" : "tile", card);
+            if (!atlases.TryGetValue(key, out a)) a = Want(key, p.print_id, e, size, card);
             pinned.Add(key);   // wanted on screen now: never evicted from under it
             if (a.State == AtlasState.Queued) a.Wanted = true;
             if (a.State != AtlasState.Ready) return;
@@ -430,8 +432,18 @@ namespace CompetitiveRounds
             double now = Time.unscaledTime;
             if (!ok || data == null)
             {
+                // A larger name the server does not know, or over its cap: the
+                // released name is asked next, once for this address, and the
+                // gate is not told (COSMETIC-ANIM-1).
                 double retryAt;
-                var next = gate.OnAnswer(serial, now, DevStatus((int)code), ApiClient.PcErrorCode(err), ApiClient.PcRetryAfterRaw(err), a.Key, out retryAt);
+                MotionRequestGate.Next next;
+                if (SizeFallback.Route(sizes, gate, AtlasAddr(a.PrintId, a.MotionRev, a.Locale), a.Size, serial, now, DevStatus((int)code),
+                                       ApiClient.PcErrorCode(err), ApiClient.PcRetryAfterRaw(err), a.Key, out next, out retryAt))
+                {
+                    atlases.Remove(a.Key);
+                    Plugin.Log.LogInfo($"[MOTION] atlas {a.Size} {a.PrintId}: HTTP {code} -> the released size {PlayerCardMotionCore.Released(a.Size)}");
+                    return;
+                }
                 if (serial != visit.Serial) atlases.Remove(a.Key);   // an older visit's request: the current visit may ask once itself
                 else if (next == MotionRequestGate.Next.Retry)
                 {

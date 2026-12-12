@@ -69,7 +69,7 @@ ACTION_GROUPS: dict[str, frozenset] = {
     "m_reversed": frozenset({"reverse_series", "reverse_match", "reverse_team_series",
                              "pc_trade_reverse"}),
     "m_other": frozenset({"ban_rate_blocked", "unban", "chat_unmute", "chat_unmute_bridge",
-                          "chat_lockdown", "chat_spam_pattern", "modcase_act", "mail_broadcast",
+                          "chat_lockdown", "chat_spam_pattern", "modcase_act", "player_reports_close", "mail_broadcast",
                           "mail_bulk_grant", "mail_bulk_grant_revoke", "grant_achievement",
                           "team_glicko_rebuild", "pc_portrait_clear", "pc_snapshot", "ffa_g3_seat",
                           "artist-set", "item-artist", "cosmetic-approve", "cosmetic-deny",

@@ -766,8 +766,12 @@ def test_route_manifest_net_seat_is_exhaustive_and_fails_closed_on_drift():
     # mail relay routes, the pending-DM recheck, the face preview, the batch discard) plus main's 6
     # verified-reads control routes; the auto-log upload and prune, added on both sides, count once.
     # The two sides' own histories follow: the lane's on the assertion, main's below it.
-    assert len(manifest) == 454   # LEAVE-FREE-1 (migration 438): 450 plus POST /api/v1/team/queue/room-exit and POST /api/v1/ranked/queue/room-exit (statically-nonconsumer, a group of their own, first fingerprints by the re-pin tool, confirmed by its dry run after the write); the stack claude/stack-1129, closing commit: 447 plus ADMIN-OVERVIEW-1's three admin read routes (GET /api/v1/admin/overview, /admin/bans/ended, /admin/player-file); TRADE-GOLD-1 (migration 434) with main 68c0ef63 merged in: 445 plus POST /api/v1/admin/pc/trades/gold-pause and POST /api/v1/admin/pc/trades/review-params (statically-nonconsumer, in the group of the trade reversal, their rows carried from the lane's manifest; the re-pin tool measures the same fingerprints on the merged tree); BAN-MAIL-1 step 6: 444 plus GET /api/v1/ban/appeal (statically-nonconsumer, first fingerprint by the re-pin tool); BAN-MAIL-1 step 5: 443 plus POST /api/v1/ban/appeal (statically-nonconsumer, first fingerprint by the re-pin tool); BAN-MAIL-1 step 4: 442 plus GET /api/v1/ban/me (statically-nonconsumer, first fingerprint by the re-pin tool); BAN-MAIL-1 step 3: 441 plus POST /api/v1/auth/steam/banned (statically-nonconsumer, first fingerprint by the re-pin tool); ALT-BAN-1 (turn 2, step 6): 440 plus GET /api/v1/admin/bans/links (statically-nonconsumer, first fingerprint by the re-pin tool); BAN-RECORD-1 (migration 429): 439 plus POST /api/v1/admin/ban/details (statically-nonconsumer, first fingerprint by the re-pin tool); QAPPLY-1: 438 plus the held-report Credit route (statically-nonconsumer, in the group of Accept and Discard); MODLOG-1 at its merge of main ac07e3e5 (migration 420): 436 plus the moderator log's two read routes (statically-nonconsumer); QDIG-1 (migration 419): 435 plus the digest posted route (statically-nonconsumer); lobby invites (migration 416): 430 plus the five invite routes; first fingerprints by the re-pin tool, confirmed by its dry run after the write
+    assert len(manifest) == 459   # the client fold 7 backend pins (5 Dec 2026), measured on the merged tree b804456f: B f6f351f1's 450 plus main c1a6ba97's four routes (ROSTER-OWNER-1's two admin roster writes, LEAVE-FREE-1's two room exits) and the client fold f1a83592's five player report routes (ask 14), nine different routes; the four rows of main's routes taken from main's blob, the fold's five from its blob, ROUTE ORDER 459 by repin_route_manifest.py
+    # the client fold's line (f1a83592), kept as text: len(manifest) == 455   # the trial join of the client fold and the stack (claude/b11-trial-1201, 1 Dec 2026): the stack's 450 plus the fold's five player report routes (ask 14), 436 + 5 + 14 over main 07087fe3, read from the manifest's groups
+    # main's line (c1a6ba97), kept as text: len(manifest) == 454   # LEAVE-FREE-1 (migration 438): 450 plus POST /api/v1/team/queue/room-exit and POST /api/v1/ranked/queue/room-exit (statically-nonconsumer, a group of their own, first fingerprints by the re-pin tool, confirmed by its dry run after the write); the stack claude/stack-1129, closing commit: 447 plus ADMIN-OVERVIEW-1's three admin read routes (GET /api/v1/admin/overview, /admin/bans/ended, /admin/player-file); TRADE-GOLD-1 (migration 434) with main 68c0ef63 merged in: 445 plus POST /api/v1/admin/pc/trades/gold-pause and POST /api/v1/admin/pc/trades/review-params (statically-nonconsumer, in the group of the trade reversal, their rows carried from the lane's manifest; the re-pin tool measures the same fingerprints on the merged tree); BAN-MAIL-1 step 6: 444 plus GET /api/v1/ban/appeal (statically-nonconsumer, first fingerprint by the re-pin tool); BAN-MAIL-1 step 5: 443 plus POST /api/v1/ban/appeal (statically-nonconsumer, first fingerprint by the re-pin tool); BAN-MAIL-1 step 4: 442 plus GET /api/v1/ban/me (statically-nonconsumer, first fingerprint by the re-pin tool); BAN-MAIL-1 step 3: 441 plus POST /api/v1/auth/steam/banned (statically-nonconsumer, first fingerprint by the re-pin tool); ALT-BAN-1 (turn 2, step 6): 440 plus GET /api/v1/admin/bans/links (statically-nonconsumer, first fingerprint by the re-pin tool); BAN-RECORD-1 (migration 429): 439 plus POST /api/v1/admin/ban/details (statically-nonconsumer, first fingerprint by the re-pin tool); QAPPLY-1: 438 plus the held-report Credit route (statically-nonconsumer, in the group of Accept and Discard); MODLOG-1 at its merge of main ac07e3e5 (migration 420): 436 plus the moderator log's two read routes (statically-nonconsumer); QDIG-1 (migration 419): 435 plus the digest posted route (statically-nonconsumer); lobby invites (migration 416): 430 plus the five invite routes; first fingerprints by the re-pin tool, confirmed by its dry run after the write
+    # the stack's line, kept as text: len(manifest) == 450   # the stack claude/stack-1129, closing commit: 447 plus ADMIN-OVERVIEW-1's three admin read routes (GET /api/v1/admin/overview, /admin/bans/ended, /admin/player-file); TRADE-GOLD-1 (migration 434) with main 68c0ef63 merged in: 445 plus POST /api/v1/admin/pc/trades/gold-pause and POST /api/v1/admin/pc/trades/review-params (statically-nonconsumer, in the group of the trade reversal, their rows carried from the lane's manifest; the re-pin tool measures the same fingerprints on the merged tree); BAN-MAIL-1 step 6: 444 plus GET /api/v1/ban/appeal (statically-nonconsumer, first fingerprint by the re-pin tool); BAN-MAIL-1 step 5: 443 plus POST /api/v1/ban/appeal (statically-nonconsumer, first fingerprint by the re-pin tool); BAN-MAIL-1 step 4: 442 plus GET /api/v1/ban/me (statically-nonconsumer, first fingerprint by the re-pin tool); BAN-MAIL-1 step 3: 441 plus POST /api/v1/auth/steam/banned (statically-nonconsumer, first fingerprint by the re-pin tool); ALT-BAN-1 (turn 2, step 6): 440 plus GET /api/v1/admin/bans/links (statically-nonconsumer, first fingerprint by the re-pin tool); BAN-RECORD-1 (migration 429): 439 plus POST /api/v1/admin/ban/details (statically-nonconsumer, first fingerprint by the re-pin tool); QAPPLY-1: 438 plus the held-report Credit route (statically-nonconsumer, in the group of Accept and Discard); MODLOG-1 at its merge of main ac07e3e5 (migration 420): 436 plus the moderator log's two read routes (statically-nonconsumer); QDIG-1 (migration 419): 435 plus the digest posted route (statically-nonconsumer); lobby invites (migration 416): 430 plus the five invite routes; first fingerprints by the re-pin tool, confirmed by its dry run after the write
     # the lane's own line (ADMIN-OVERVIEW-1), kept as text: len(manifest) == 448   # ADMIN-OVERVIEW-1 (migration 432) on its merge of main 68c0ef63: 445 plus GET /api/v1/admin/overview, GET /api/v1/admin/bans/ended and GET /api/v1/admin/player-file (statically-nonconsumer, a group of their own, first fingerprints by the re-pin tool); BAN-MAIL-1 step 6: 444 plus GET /api/v1/ban/appeal (statically-nonconsumer, first fingerprint by the re-pin tool); BAN-MAIL-1 step 5: 443 plus POST /api/v1/ban/appeal (statically-nonconsumer, first fingerprint by the re-pin tool); BAN-MAIL-1 step 4: 442 plus GET /api/v1/ban/me (statically-nonconsumer, first fingerprint by the re-pin tool); BAN-MAIL-1 step 3: 441 plus POST /api/v1/auth/steam/banned (statically-nonconsumer, first fingerprint by the re-pin tool); ALT-BAN-1 (turn 2, step 6): 440 plus GET /api/v1/admin/bans/links (statically-nonconsumer, first fingerprint by the re-pin tool); BAN-RECORD-1 (migration 429): 439 plus POST /api/v1/admin/ban/details (statically-nonconsumer, first fingerprint by the re-pin tool); QAPPLY-1: 438 plus the held-report Credit route (statically-nonconsumer, in the group of Accept and Discard); MODLOG-1 at its merge of main ac07e3e5 (migration 420): 436 plus the moderator log's two read routes (statically-nonconsumer); QDIG-1 (migration 419): 435 plus the digest posted route (statically-nonconsumer); lobby invites (migration 416): 430 plus the five invite routes; first fingerprints by the re-pin tool, confirmed by its dry run after the write
+    # the client fold's line, kept as text: len(manifest) == 441   # client fold 2: 436 plus ask 14's five player report routes (the lane measured its 5 on its own base: 430 plus 5); QDIG-1 (migration 419): 435 plus the digest posted route (statically-nonconsumer); lobby invites (migration 416): 430 plus the five invite routes; first fingerprints by the re-pin tool, confirmed by its dry run after the write
     # admin evidence report re-land (2026-10-29), claude/admin-evidence-server refit onto main 3fc331e2: main's 426 plus the lane's 4 (the four GET report routes under /api/v1/internal/evidence-report/: game, series, pair and player, the admin-authorized-consumer class), confirmed by the re-pin dry run
     # combat evidence re-land (2026-10-29), claude/combat-evidence-server refit onto main 3f4c9fc9: main's 424 plus the lane's 2 (the combat record route and the admin combat-evidence view), confirmed by the re-pin dry run
     # card draw evidence re-land (2026-10-29), claude/card-draw-server refit onto main 15da9a83: main's 421 plus the lane's 3 (the card record route, the admin card-evidence view and the card-pool census registration), measured by the step 5 dry re-pin of the refit (424 live) and written by its commit (b)
@@ -821,8 +825,12 @@ def test_route_manifest_net_seat_is_exhaustive_and_fails_closed_on_drift():
     # trunk fold (2026-10-15): the union of the lane's 395 and main's 395 over their shared 387 is
     # 401: the lane's 6 plus main's 6 plus the 2 auto-log routes both sides added (all
     # statically-nonconsumer). The lane's history is on the assertion, main's below it.
-    assert len(static) == 449   # LEAVE-FREE-1 (migration 438): 445 plus the 2v2 and the ranked room-exit routes; the stack claude/stack-1129, closing commit: 442 plus ADMIN-OVERVIEW-1's three admin read routes; TRADE-GOLD-1 (migration 434) with main 68c0ef63 merged in: 440 plus the trade gold pause and review parameters routes; BAN-MAIL-1 step 6: 439 plus GET /api/v1/ban/appeal; BAN-MAIL-1 step 5: 438 plus POST /api/v1/ban/appeal; BAN-MAIL-1 step 4: 437 plus GET /api/v1/ban/me; BAN-MAIL-1 step 3: 436 plus the ban session mint; ALT-BAN-1 (turn 2, step 6): 435 plus the ban links route; BAN-RECORD-1 (migration 429): 434 plus the ban details route; QAPPLY-1: 433 plus the held-report Credit route; MODLOG-1 at its merge of main ac07e3e5 (migration 420): 431 plus the moderator log's two read routes; QDIG-1 (migration 419): 430 plus the digest posted route; lobby invites (migration 416): 425 plus the five invite routes; all statically-nonconsumer (first fingerprints by the re-pin tool)
+    assert len(static) == 454   # the client fold 7 backend pins (5 Dec 2026), measured on the merged tree b804456f: B f6f351f1's 445 plus main c1a6ba97's four routes (ROSTER-OWNER-1's two admin roster writes, LEAVE-FREE-1's two room exits) and the client fold f1a83592's five player report routes (ask 14), nine different routes; all nine new routes statically-nonconsumer
+    # the client fold's line (f1a83592), kept as text: len(static) == 450   # the trial join of the client fold and the stack (claude/b11-trial-1201, 1 Dec 2026): the stack's 445 plus the fold's five, all statically-nonconsumer, 431 + 5 + 14 over main 07087fe3, read from the manifest's groups
+    # main's line (c1a6ba97), kept as text: len(static) == 449   # LEAVE-FREE-1 (migration 438): 445 plus the 2v2 and the ranked room-exit routes; the stack claude/stack-1129, closing commit: 442 plus ADMIN-OVERVIEW-1's three admin read routes; TRADE-GOLD-1 (migration 434) with main 68c0ef63 merged in: 440 plus the trade gold pause and review parameters routes; BAN-MAIL-1 step 6: 439 plus GET /api/v1/ban/appeal; BAN-MAIL-1 step 5: 438 plus POST /api/v1/ban/appeal; BAN-MAIL-1 step 4: 437 plus GET /api/v1/ban/me; BAN-MAIL-1 step 3: 436 plus the ban session mint; ALT-BAN-1 (turn 2, step 6): 435 plus the ban links route; BAN-RECORD-1 (migration 429): 434 plus the ban details route; QAPPLY-1: 433 plus the held-report Credit route; MODLOG-1 at its merge of main ac07e3e5 (migration 420): 431 plus the moderator log's two read routes; QDIG-1 (migration 419): 430 plus the digest posted route; lobby invites (migration 416): 425 plus the five invite routes; all statically-nonconsumer (first fingerprints by the re-pin tool)
+    # the stack's line, kept as text: len(static) == 445   # the stack claude/stack-1129, closing commit: 442 plus ADMIN-OVERVIEW-1's three admin read routes; TRADE-GOLD-1 (migration 434) with main 68c0ef63 merged in: 440 plus the trade gold pause and review parameters routes; BAN-MAIL-1 step 6: 439 plus GET /api/v1/ban/appeal; BAN-MAIL-1 step 5: 438 plus POST /api/v1/ban/appeal; BAN-MAIL-1 step 4: 437 plus GET /api/v1/ban/me; BAN-MAIL-1 step 3: 436 plus the ban session mint; ALT-BAN-1 (turn 2, step 6): 435 plus the ban links route; BAN-RECORD-1 (migration 429): 434 plus the ban details route; QAPPLY-1: 433 plus the held-report Credit route; MODLOG-1 at its merge of main ac07e3e5 (migration 420): 431 plus the moderator log's two read routes; QDIG-1 (migration 419): 430 plus the digest posted route; lobby invites (migration 416): 425 plus the five invite routes; all statically-nonconsumer (first fingerprints by the re-pin tool)
     # the lane's own line (ADMIN-OVERVIEW-1), kept as text: len(static) == 443   # ADMIN-OVERVIEW-1 (migration 432): 440 plus the admin pages' three read routes; BAN-MAIL-1 step 6: 439 plus GET /api/v1/ban/appeal; BAN-MAIL-1 step 5: 438 plus POST /api/v1/ban/appeal; BAN-MAIL-1 step 4: 437 plus GET /api/v1/ban/me; BAN-MAIL-1 step 3: 436 plus the ban session mint; ALT-BAN-1 (turn 2, step 6): 435 plus the ban links route; BAN-RECORD-1 (migration 429): 434 plus the ban details route; QAPPLY-1: 433 plus the held-report Credit route; MODLOG-1 at its merge of main ac07e3e5 (migration 420): 431 plus the moderator log's two read routes; QDIG-1 (migration 419): 430 plus the digest posted route; lobby invites (migration 416): 425 plus the five invite routes; all statically-nonconsumer (first fingerprints by the re-pin tool)
+    # the client fold's line, kept as text: len(static) == 436   # client fold 2: 431 plus ask 14's five, all statically-nonconsumer; QDIG-1 (migration 419): 430 plus the digest posted route; lobby invites (migration 416): 425 plus the five invite routes; all statically-nonconsumer (first fingerprints by the re-pin tool)
     # combat evidence re-land (2026-10-29): main's 423 plus the lane's 2, both statically-nonconsumer (426 rows, one sentinel-exercised)
     # card draw evidence re-land (2026-10-29): main's 420 plus the lane's 3, all statically-nonconsumer (424 rows, one sentinel-exercised; measured by the step 5 dry re-pin of the refit, written by its commit (b))
     # identity-clock evidence re-land (2026-10-29): main's 417 plus the lane's 3, all statically-nonconsumer (421 rows, one sentinel-exercised)
@@ -1338,6 +1346,28 @@ def test_the_helper_closure_stays_affordable():
     # bounds, as both medians do; no count is added up from the lanes'
     # numbers. The route counts are 454 rows and 449 static (main's 450 and
     # 445 plus the four routes, all statically-nonconsumer).
+    # The client fold 7 backend pins (5 Dec 2026): the client fold f1a83592 and
+    # main c1a6ba97 (the stack above) in one tree, b804456f. The six tiers
+    # measured by this file's own walk at B and at the merged tree (routes;
+    # code median/p90/worst; all median/p90/worst):
+    #   B f6f351f1                    449  89 / 243 / 760        256 / 465 / 1068
+    #   merged b804456f               458  89 / 239 / 768        257 / 465 / 1077
+    #
+    # The worst route is GET /api/v1/health on both trees. Its code closure on
+    # the merged tree holds B's 760 bindings and 8 more, by name:
+    #   main._BAN_LEFT_CLOCK_BUILD, main._LEAVE_FREE_BUILD,
+    #   main._QCLOSE_BUILD, main._REPORT_OVT_TELE_SQL,
+    #   main._ROSTER_OWNER_BUILD, main._report_1v1_kills,
+    #   main._report_death_events, main._report_sides.
+    # Four are main's build markers (the stack's lanes), four the client fold's
+    # session report helpers, as each side's own paragraph names them; none
+    # leaves (the merged dump minus B's is those names, B's minus the merged
+    # is empty). The whole tier reads 9 over B's: those code bindings and
+    # 1 import-tier binding(s), the fold's schemas.functools by its paragraph
+    # below. The two worst bounds move to the measured values, 768 and 1077, for
+    # that reason and no other; the medians and p90s measure at or under their
+    # bounds and stand. No count is added up from the sides' numbers. The
+    # route counts are 459 rows and 454 static.
     assert code_median <= 93, f"median code closure {code_median} of {total}"
     # Discord collection landing (2026-09-26): the p90 moved for measured
     # growth. The same walk with the same route seeds over each tree:
@@ -2157,6 +2187,23 @@ def test_the_helper_closure_stays_affordable():
     # folded in by name. The bound moves to 651, the measured value, for that
     # reason and no other; the other five bounds stand (93, 239, 261, 453,
     # 984), and the route counts are 448 rows and 443 static.
+    # Client fold 2 (2026-11-18), eight client lanes and main 07087fe3: 597
+    # measured at GET /api/v1/health of 5771 indexed bindings over 440 routes,
+    # against 593 of 5644 over 435 on main. +4, all ask 9's session report
+    # helpers the route's walk reaches by name where it reached main's report
+    # helpers (_REPORT_OVT_TELE_SQL, _report_1v1_kills, _report_death_events,
+    # _report_sides); nothing main reached is missing. The bound moves to 627,
+    # ~5% over the measurement, for that reason and no other.
+    # The trial join of the client fold and the stack's tip ff3766cd
+    # (claude/b11-trial-1201, 1 Dec 2026), measured by this walk on the
+    # joined tree: 454 routes and 6703 indexed bindings; code median / p90 /
+    # worst 89 / 239 / 764, whole 257 / 465 / 1073, the worst at GET
+    # /api/v1/health in both tiers. Against the stack's 760 the health
+    # route's code closure is +4 by name, the fold's four session report
+    # helpers above (main._REPORT_OVT_TELE_SQL, _report_1v1_kills,
+    # _report_death_events, _report_sides); nothing the stack reached is
+    # missing. The bound moves to 764, the measured value, for that reason
+    # and no other; the median and p90 bounds stand.
     # BAN-LEFT-CLOCK-1 at f28ec1c5 (2026-12-01), measured by this file's
     # rows: main f6f351f1 reads 760 of 6559 indexed bindings by row mctl1,
     # run on a scratch commit over main that sets only this bound to 0, so
@@ -2181,7 +2228,7 @@ def test_the_helper_closure_stays_affordable():
     # base's 760. The difference is one, the lane's build marker
     # main._LEAVE_FREE_BUILD, which the health route reads in both arms. The
     # bound moves to 761, the measured value, for that reason and no other.
-    assert code_worst <= 764, f"worst code closure {code_worst} of {total}"
+    assert code_worst <= 768, f"worst code closure {code_worst} of {total}"
 
     # Imports are counted separately rather than folded in or waved through.
     # They roughly triple the closure -- measured 69 / 119 / 308 -- and that is
@@ -2757,6 +2804,12 @@ def test_the_helper_closure_stays_affordable():
     # session_stats._pstats_hits (FIX 4), the code binding counted in the
     # code tier above; no import line is new and no binding leaves. The bound
     # moves to 931, the measured value, for that reason and no other.
+    # The trial join of the client fold and the stack's tip ff3766cd
+    # (claude/b11-trial-1201, 1 Dec 2026): 1073 measured at GET
+    # /api/v1/health, of 6703 indexed bindings (the stack's 1068): +5 by
+    # name, the fold's four code bindings counted in the code tier above
+    # and one import line, schemas.functools. The bound moves to 1073, the
+    # measured value, for that reason and no other.
     # BAN-LEFT-CLOCK-1 at 27dd4841 (2026-12-01), measured by this file's
     # rows: main f6f351f1 reads 1068 of 6559 indexed bindings by row mctl2,
     # run on a scratch commit over main that sets only this bound to 0, so
@@ -2786,7 +2839,7 @@ def test_the_helper_closure_stays_affordable():
     # reads in both arms, the code binding counted in the code tier above.
     # The bound moves to 1069, the measured value, for that reason and no
     # other.
-    assert all_worst <= 1072, f"worst closure {all_worst} of {total}"
+    assert all_worst <= 1077, f"worst closure {all_worst} of {total}"
 
 
 def _route_covering(module, name):

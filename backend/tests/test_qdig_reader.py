@@ -577,10 +577,21 @@ def test_the_generated_cases_cover_every_field_of_every_level():
 
 @pytest.mark.parametrize("level,field,kind", _CASES, ids=[f"{a}.{b}={c}" for a, b, c in _CASES])
 def test_every_field_given_a_json_type_it_does_not_accept_is_malformed(level, field, kind):
+    """A field the strict model refuses makes the body MALFORMED, except an
+    advisory observation (schemas.NotRecordedWhenInvalid: a telemetry blob,
+    each of its fields, the 2v2/1v2 point fields), which the settlement's
+    own model takes as not recorded (client fold fix 1, H1): the body then
+    reads as valid, as the settlement would settle it, with that field None."""
     _, mode, make, model, at = _LEVEL[level]
     body = make()
     at(body)[field] = copy.deepcopy(_KIND_SAMPLE[kind])
     v = main._qdig_read_body(_row(mode, json.dumps(body)))
+    if schemas.carries_not_recorded_rule(model.model_fields[field]):
+        assert v["ok"] is True, (level, field, kind, v["why"])
+        if v["report"] is not None:
+            held = at(v["report"].model_dump())
+            assert held[field] is None, (level, field, kind, held[field])
+        return
     assert v["ok"] is False, f"{level}.{field} as a JSON {kind} was read as valid"
     assert v["why"] in main.QDIG_MALFORMED_WORDS, (level, field, kind, v["why"])
 

@@ -38,6 +38,7 @@ ACTIONS: dict[str, str] = {
     "chat_spam_pattern": "Spam pattern changed",
     # Mail
     "modcase_act": "Mail case closed",
+    "player_reports_close": "Player report closed",
     "mail_broadcast": "Mail broadcast",
     "mail_bulk_grant": "Mail bulk-send grant",
     "mail_bulk_grant_revoke": "Mail bulk-send grant revoked",
@@ -327,6 +328,9 @@ def _sentence(word: str, details, ended=None) -> str:
         if act == "dismiss":
             return "Dismissed a mail case."
         return f"Closed a mail case ({act})." if act else "Closed a mail case."
+    if word == "player_reports_close":
+        verdict = d.get("verdict")
+        return f"Closed a player report ({verdict})." if verdict else "Closed a player report."
     if word == "mail_broadcast":
         n = _num(d.get("recipients"))
         return f"Sent a mail broadcast to {_plural(n, 'player')}." if n is not None else "Sent a mail broadcast."

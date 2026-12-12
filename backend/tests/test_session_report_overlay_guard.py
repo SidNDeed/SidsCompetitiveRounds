@@ -44,8 +44,12 @@ FIELDS = {
     "DrawLeaderboardSearch": "lbSearchFocused",
     "DrawCardStatsSearch": "cardStatsSearchFocused",
     "DrawInfoSearch": "infoSearchFocused",
+    "DrawAdminSearch": "adminSearchFocused",
     "DrawHistorySearch": "histSearchFocused",
     "DrawPlayerSearch": None,
+    # BINDER-UI-1 B2 and B3: the binder's card search and player search on the Collection tab
+    "DrawBinderSearch": "binderSearchFocused",
+    "DrawBinderPlayerSearch": "binderPlayerSearchFocused",
 }
 # the page's other IMGUI drawn after the report: the first-timer callout above
 # the Search Ranked button (display only, so there is no focus flag)
@@ -53,6 +57,13 @@ CALLOUTS = {
     "DrawRankedHintCallout": None,
 }
 PAGE = dict(FIELDS, **CALLOUTS)
+# Client fold fix 1 (M4, 4fc5cc60): these fields also return while a player
+# report screen hides the page block, by the same guard line ending
+# `|| PageImguiHidden) return;` (the picker's field is gated where DrawUI
+# calls it, and the admin player search is a modal of its own)
+UNDER_REPORT_SCREENS = {"DrawCompareSearch", "DrawLeaderboardSearch", "DrawCardStatsSearch",
+                        "DrawInfoSearch", "DrawHistorySearch", "DrawAdminSearch", "DrawBinderSearch",
+                        "DrawBinderPlayerSearch"}
 # every other draw DrawUI makes after the report, and why it sits on top of it
 ON_TOP = {
     "DrawMapColorToast": "a short toast naming the map skin the player just cycled to",
@@ -83,7 +94,7 @@ NOT_PAGE = {
     # when the five-tier ladders replaced it with a dropdown: merge pass 5.)
 }
 GUARD = re.compile(r"if \(!SessionReportRules\.PageElementMayDraw\(NativeUI\.IsOpen, [^;]*?, "
-                   r"SessionReportView\.Active\)\) return;")
+                   r"SessionReportView\.Active\)( \|\| PageImguiHidden)?\) return;")
 TOOLTIP_GUARD = re.compile(r"if\(!SessionReportRules\.PageElementMayDraw\(isOpen,currentTab==(\d+),"
                            r"SessionReportView\.Active\)\|\|CompetitiveUI\.PageImguiHidden\)return;")
 FIRST_CONTROL = re.compile(r"GUI\.(TextField|Label|Button|DrawTexture)\(")
@@ -131,6 +142,10 @@ def _problems(src):
         if len(guards) != 1:
             out.append("%s asks %d times" % (name, len(guards)))
             continue
+        if name in UNDER_REPORT_SCREENS and not guards[0].group(1):
+            out.append("%s does not stand down under a report screen" % name)
+        if name not in UNDER_REPORT_SCREENS and guards[0].group(1):
+            out.append("%s stands down under a report screen it is not listed for" % name)
         ctl = FIRST_CONTROL.search(body)
         if ctl is None or ctl.start() < guards[0].start():
             out.append("%s paints before it asks" % name)
@@ -229,7 +244,7 @@ def test_the_report_is_drawn_before_the_page_elements():
     at = src.find(REPORT_CALL)
     assert at > 0
     for name in ("DrawCompareSearch();", "DrawLeaderboardSearch();", "DrawCardStatsSearch();",
-                 "DrawHistorySearch();", "DrawInfoSearch();", "DrawPickerSearch();", "DrawPlayerSearch();",
+                 "DrawHistorySearch();", "DrawInfoSearch();", "DrawAdminSearch();", "DrawPickerSearch();", "DrawPlayerSearch();",
                  "DrawRankedHintCallout();"):
         assert src.find(name, at) > at, name + " is no longer drawn after the report"
 
@@ -269,9 +284,28 @@ def test_control_a_guard_after_the_first_control_is_caught():
 
 def test_control_a_guard_on_another_flag_is_caught():
     src = UI.read_text(encoding="utf-8")
-    bad = _mutate(src, "DrawInfoSearch", lambda b: b.replace("SessionReportView.Active)) return;",
-                                                              "NativeUI.PickerOpen)) return;", 1))
+    bad = _mutate(src, "DrawInfoSearch", lambda b: b.replace("SessionReportView.Active) || PageImguiHidden) return;",
+                                                              "NativeUI.PickerOpen) || PageImguiHidden) return;", 1))
+    assert bad != src
     assert _problems(bad) == ["DrawInfoSearch asks 0 times"]
+
+
+def test_control_a_search_back_on_its_gate_before_the_report_screens_is_caught():
+    """The leaderboard search's guard as it stood before client fold fix 1
+    (M4): the session report asked, a player report screen not."""
+    src = UI.read_text(encoding="utf-8")
+    bad = _mutate(src, "DrawLeaderboardSearch", lambda b: b.replace(
+        "SessionReportView.Active) || PageImguiHidden) return;", "SessionReportView.Active)) return;", 1))
+    assert bad != src
+    assert _problems(bad) == ["DrawLeaderboardSearch does not stand down under a report screen"]
+
+
+def test_control_the_report_screen_term_on_an_unlisted_element_is_caught():
+    src = UI.read_text(encoding="utf-8")
+    bad = _mutate(src, "DrawRankedHintCallout", lambda b: b.replace(
+        "SessionReportView.Active)) return;", "SessionReportView.Active) || PageImguiHidden) return;", 1))
+    assert bad != src
+    assert _problems(bad) == ["DrawRankedHintCallout stands down under a report screen it is not listed for"]
 
 
 def test_control_a_new_unguarded_field_is_caught():

@@ -128,6 +128,19 @@ side thirteen more (408) and item 43 thirteen more (408), and no function is
 counted by both, so 395 + 13 + 13 = 421. Computed at the merge; the stack's
 closing commit measures it with main._janitor_sql_inventory() on the merged
 tree.
+
+At the client fold 2 tip the tree reads 383 and 0: ask 9 (migration 403)
+adds one statement, _settle_ovt_report's INSERT INTO ovt_match_telemetry, a
+literal; every other statement of main's 382 stands, as
+main._janitor_sql_from_sources measures main 07087fe3 and the fold's tree.
+
+On the trial join of the client fold (claude/client-fold-1125, 383 and 0)
+with the stack's tip ff3766cd (421 and 0) on claude/b11-trial-1201 (1 Dec
+2026) the tree reads 422 and 0 by the sum: both counted from main 07087fe3's
+382, the fold one more (ask 9's INSERT INTO ovt_match_telemetry in
+_settle_ovt_report) and the stack thirty-nine more, so 382 + 1 + 39 = 422.
+Computed at the merge, not measured: main._janitor_sql_inventory() on the
+merged tree confirms it or names the statement counted by both.
 """
 import asyncio
 import os
@@ -143,7 +156,7 @@ sys.path.insert(0, os.path.normpath(os.path.join(HERE, "..", "api")))
 import main  # noqa: E402
 import models  # noqa: E402
 
-STATEMENTS, DYNAMIC = 422, 0   # LEAVE-FREE-1: 421 + 1, _lf_sweep_release (the sweep's release of a settled series' team leases, FOR UPDATE SKIP LOCKED), measured at cbcd574c against main ff3766cd's 421 / 0; the stack of item 43 (computed at the merge, measured in its closing commit), 408 item 43 alone (from 395), 405 before ALT-BAN-1's step 5, 400 the stack and the account deletion lane, 400 CHEAT-ALT-1 alone, 395 the stack alone, 387 the account deletion lane alone, 382 before both, 371 before QDIG-1 (see the module docstring)
+STATEMENTS, DYNAMIC = 423, 0   # the client fold 7 backend pins (5 Dec 2026), measured on the merged tree b804456f by main._janitor_sql_inventory (423 / 0): main c1a6ba97's 422 (LEAVE-FREE-1's _lf_sweep_release) and the client fold f1a83592's 422 (the trial join's) each stand one over B f6f351f1's 421, two different statements; 422 the trial join of the client fold and the stack (computed at the merge), 421 the stack of item 43 (measured in its closing commit), 383 the client fold alone, 408 item 43 alone (from 395), 405 before ALT-BAN-1's step 5, 400 the stack and the account deletion lane, 400 CHEAT-ALT-1 alone, 395 the stack alone, 387 the account deletion lane alone, 382 before both, 371 before QDIG-1 (see the module docstring)
 ROOT = (("main", "root"),)
 DEF = re.compile(r"\((\w+)\.unbanned_at IS NULL AND \(\1\.expires_at IS NULL OR \1\.expires_at > NOW\(\)\)\)")
 # the sites that were dynamic on 88a0a2bf, and the alias each one's definition call names

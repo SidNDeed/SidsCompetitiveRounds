@@ -19,9 +19,9 @@ namespace CompetitiveRounds
             {
                 case "SAnimCos": PlayerEffectCosmetic.SetAnimatedCosmetics(true); return true;
                 case "SBlkDbg": NativeUI.SetShowBlockDebug(false); return true;
-                case "SBloom": MapPhysicalColorPatch.BloomStrengthSetting.Set("Full"); return true;
+                case "SBloom": MapPhysicalColorPatch.BloomStrengthSetting.Set("Reduced"); return true;
                 case "SChatTtl": Plugin.SetChatOverlaySeconds(25f); return true;
-                case "SChromAb": MapPhysicalColorPatch.ChromaticAberrationSetting.Set(true); return true;
+                case "SChromAb": MapPhysicalColorPatch.ChromaticAberrationSetting.Set(false); return true;
                 case "SCursor": CursorColorCosmetic.SetShape("default"); return true;
                 case "SDeepIdle": NativeUI.SetDeepIdleUnfocused(true); return true;
                 case "SDmgNum": DamageNumbers.Set("Off"); return true;
@@ -49,7 +49,7 @@ namespace CompetitiveRounds
                 case "SPerf_Stun": PerfPatches.SetPatch("Stun", true); return true;
                 case "SPing": NativeUI.SetShowRegionPing(true); return true;
                 case "SShad": MapPhysicalColorPatch.RenderPerfSettings.SetShadows(true); return true;
-                case "SShake": ScreenshakerDisablePatch.Set("Full"); return true;
+                case "SShake": ScreenshakerDisablePatch.Set("Off"); return true;
                 case "STrail": TrailCosmetic.SetShowTrails(true); return true;
                 default: return false;
             }
@@ -65,14 +65,11 @@ namespace CompetitiveRounds
                 case "SAnimCos": return true;
                 case "SAppOff": return false;
                 case "SAutoLog": return true;
-                case "SAvAuto": return true;
-                case "SAvMod": return -1;
-                case "SAvVan": return -1;
                 case "SBlkDbg": return false;
-                case "SBloom": return "Full";
+                case "SBloom": return "Reduced";
                 case "SCT": return true;
                 case "SChatTtl": return 25f;
-                case "SChromAb": return true;
+                case "SChromAb": return false;
                 case "SCursor": return "default";
                 case "SDateFmt": return "MDY";
                 case "SDeepIdle": return true;
@@ -110,7 +107,7 @@ namespace CompetitiveRounds
                 case "SPing": return true;
                 case "SPrefSC": return false;
                 case "SShad": return true;
-                case "SShake": return "Full";
+                case "SShake": return "Off";
                 case "SShowDc": return false;
                 case "STrail": return true;
                 default: return null;
@@ -123,15 +120,13 @@ namespace CompetitiveRounds
         {
             switch (key)
             {
-                case "SAvMod": return AvatarDefaults.PresetLabel(-1);
-                case "SAvVan": return AvatarDefaults.PresetLabel(-1);
-                case "SBloom": return I18n.Tr("Full".ToUpperInvariant());
+                case "SBloom": return I18n.Tr("Reduced".ToUpperInvariant());
                 case "SChatTtl": return Plugin.ChatOverlaySecondsLabel(25f);
                 case "SCursor": return I18n.Tr(CursorColorCosmetic.ShapeLabel("default"));
                 case "SLang": return NativeUI.LanguageName(I18n.SuggestFromOs());
                 case "SPcDnc": return PlayerCardsUI.DanceOptionLabel("0");
                 case "SPcPre": return PlayerCardsUI.PresetLabel(-1);
-                case "SShake": return I18n.Tr("Full".ToUpperInvariant());
+                case "SShake": return I18n.Tr("Off".ToUpperInvariant());
                 default: return null;
             }
         }

@@ -28,9 +28,9 @@ def _nat():
 
 
 FFA_SITES = {
-    "the FFA recent-match row": r"\[\{FfaSafeRich\(Trunc\(player\.title,(\d+)\)\)\}\]",
+    "the FFA recent-match row": r"\[\{Trunc\(title,(\d+)\)\}\]",   # only until the line is laid out; then measured (UI pass 1)
     "the FFA leaderboard row":
-        r"LbTitleSpan\(row\.txtName,nameDisplay,Trunc\(e\.title,(\d+)\),col,FFA_LB_COL_W\[1\],false\)",
+        r"LbTitleSpan\(row\.txtName,nameDisplay,Trunc\(e\.title,(\d+)\),col,ffaLbFit\.Name,false\)",
 }
 
 
@@ -53,9 +53,9 @@ def test_the_ffa_title_caps_hold_the_longest_tier_name():
 
 def test_the_ffa_cap_gate_can_fail():
     src = _nat()
-    for old, new in (("Trunc(e.title,16),col,FFA_LB_COL_W[1]", "Trunc(e.title,12),col,FFA_LB_COL_W[1]"),
-                     ("[{FfaSafeRich(Trunc(player.title,16))}]", "[{FfaSafeRich(Trunc(player.title,14))}]"),
-                     ("LbTitleSpan(row.txtName,nameDisplay,Trunc(e.title,16),col,FFA_LB_COL_W[1],false)",
+    for old, new in (("Trunc(e.title,16),col,ffaLbFit.Name", "Trunc(e.title,12),col,ffaLbFit.Name"),
+                     ("[{Trunc(title,16)}]", "[{Trunc(title,14)}]"),
+                     ("LbTitleSpan(row.txtName,nameDisplay,Trunc(e.title,16),col,ffaLbFit.Name,false)",
                       "$\" <color={col}>[{Trunc(e.title,16)}]</color>\"")):
         assert src.count(old) == 1, old
         assert _cap_problems(src.replace(old, new, 1)), new
@@ -65,7 +65,7 @@ def test_the_ffa_cap_gate_can_fail():
 
 LB = "private static void RefreshLeaderboard()"
 SPAN = "private static string LbTitleSpan(object cell,string name,string title,string col,float width,bool bold=true)"
-CALL = "_lbName=_lbName+LbTitleSpan(row.txtName,_lbName,e.title,_tc,LB_COL_W[2]);"
+CALL = "_lbName=_lbName+LbTitleSpan(row.txtName,_lbName,e.title,_tc,lbFit.Name);"
 
 
 def _flat(t):
@@ -81,6 +81,9 @@ def _f5_problems(src):
         bad.append("a raw title is appended to the name cell")
     if "LB_COL_W={40,40,300," not in code_of(src).replace(" ", ""):
         bad.append("the name column is not the 300 px cell")
+    # UI pass 1: the column starts from those widths and only grows (BoardTextRules.Columns)
+    if "lbFit=new BoardFit(LB_COL_W,2)" not in code_of(src):
+        bad.append("the board's fit does not start from its built widths")
     span = _flat(code_of(src, SPAN))
     for need in ("float w=UIFactory.MeasureTextWidth(cell,name+full);",
                  "if(w<=0f||w<=limit)return full;",

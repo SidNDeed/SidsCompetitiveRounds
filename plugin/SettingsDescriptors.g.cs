@@ -26,66 +26,63 @@ namespace CompetitiveRounds
     {
         internal static readonly SettingsDescriptor[] All =
         {
-            new SettingsDescriptor("SAllowSpec", "SWITCH", "privacy", false, true, "SAllowSpec", "SAllowSpec_q", "painted_literal", "ON"),
-            new SettingsDescriptor("SAnimCos", "SWITCH", "visuals", true, true, "SAnimCos", "SAnimCos_q", "painted_literal", "ON"),
-            new SettingsDescriptor("SAppOff", "SWITCH", "privacy", false, true, "SAppOff", "SAppOff_q", "painted_literal", "OFF"),
-            new SettingsDescriptor("SAutoLog", "SWITCH", "privacy", false, true, "SAutoLog", "SAutoLog_q", "painted_literal", "ON"),
-            new SettingsDescriptor("SAvAuto", "SWITCH", "visuals", false, true, "SAvAuto", "SAvAuto_q", "painted_literal", "ON"),
-            new SettingsDescriptor("SAvMod", "DROPDOWN", "visuals", false, true, "SAvMod", "SAvMod_q", "painted_runtime", null),
-            new SettingsDescriptor("SAvVan", "DROPDOWN", "visuals", false, true, "SAvVan", "SAvVan_q", "painted_runtime", null),
-            new SettingsDescriptor("SBlkDbg", "SWITCH", "ingame", true, true, "SBlkDbg", "SBlkDbg_q", "painted_literal", "OFF"),
-            new SettingsDescriptor("SBloom", "SEGMENTED", "visuals", true, true, "SBloom", "SBloom_q", "painted_runtime", null),
-            new SettingsDescriptor("SCT", "SWITCH", "privacy", false, true, "SCT", "SCT_q", "painted_after_change", "Granted"),
-            new SettingsDescriptor("SChatTtl", "SLIDER", "chatmail", true, true, "SChatTtl", "SChatTtl_q", "painted_runtime", null),
-            new SettingsDescriptor("SChromAb", "SWITCH", "visuals", true, true, "SChromAb", "SChromAb_q", "painted_literal", "ON"),
-            new SettingsDescriptor("SCursor", "DROPDOWN", "visuals", true, true, "SCursor", "SCursor_q", "painted_runtime", null),
-            new SettingsDescriptor("SDBtn", "DESTRUCTIVE", "privacy", false, false, "SDR", "SDR_q", "when_to_press", "only to leave for good"),
-            new SettingsDescriptor("SDCBtn", "DESTRUCTIVE", "privacy", false, false, "SDR", "SDR_q", "when_to_press", "only after reading the armed warning"),
-            new SettingsDescriptor("SDXBtn", "DESTRUCTIVE", "privacy", false, false, "SDR", "SDR_q", "when_to_press", "whenever you armed it by accident"),
-            new SettingsDescriptor("SDateFmt", "DROPDOWN", "langmenus", false, true, "SDateFmt", "SDateFmt_q", "painted_literal", "Month/Day/Year (US)"),
-            new SettingsDescriptor("SDeepIdle", "SWITCH", "perf", true, true, "SDeepIdle", "SDeepIdle_q", "painted_literal", "ON"),
-            new SettingsDescriptor("SDmgNum", "SEGMENTED", "ingame", true, true, "SDmgNum", "SDmgNum_q", "painted_literal", "OFF"),
-            new SettingsDescriptor("SEBtn", "ACTION", "ingame", false, false, "SEBtn", "SEBtn_q", "when_to_press", "when the game thinks you are still queued"),
-            new SettingsDescriptor("SFPS", "SWITCH", "perf", true, true, "SFPS", "SFPS_q", "painted_literal", "ON"),
-            new SettingsDescriptor("SFPSCap", "SWITCH", "perf", true, true, "SFPSCap", "SFPSCap_q", "painted_literal", "ON"),
-            new SettingsDescriptor("SHeavyFont", "SWITCH", "langmenus", true, true, "SHeavyFont", "SHeavyFont_q", "painted_literal", "ON"),
-            new SettingsDescriptor("SHpPrec", "SEGMENTED", "ingame", true, true, "SHpPrec", "SHpPrec_q", "painted_literal", "ROUNDED"),
-            new SettingsDescriptor("SIgChat", "SEGMENTED", "chatmail", true, true, "SIgChat", "SIgChat_q", "painted_literal", "ON"),
-            new SettingsDescriptor("SInactiveLb", "SWITCH", "langmenus", true, true, "SInactiveLb", "SInactiveLb_q", "painted_literal", "OFF"),
-            new SettingsDescriptor("SInfoOpen", "ACTION", "langmenus", false, false, "SInfoOpen", "SInfoOpen_q", "when_to_press", "before asking in Discord"),
-            new SettingsDescriptor("SInpOv", "SWITCH", "ingame", true, true, "SInpOv", "SInpOv_q", "painted_literal", "OFF"),
-            new SettingsDescriptor("SLagNotice", "SWITCH", "ingame", true, true, "SLagNotice", "SLagNotice_q", "painted_literal", "ON"),
-            new SettingsDescriptor("SLang", "DROPDOWN", "langmenus", false, true, "SLang", "SLang_q", "painted_runtime", null),
-            new SettingsDescriptor("SLight", "SWITCH", "visuals", true, true, "SLight", "SLight_q", "painted_literal", "ON"),
-            new SettingsDescriptor("SMailBlocked", "DISCLOSURE", "chatmail", false, false, "SMailBlocked", "SMailBlocked_q", "when_to_press", "when you want to unblock someone"),
-            new SettingsDescriptor("SMailFrom", "DROPDOWN", "chatmail", false, true, "SMailFrom", "SMailFrom_q", "painted_literal", "Everyone"),
-            new SettingsDescriptor("SMailRelay", "SWITCH", "chatmail", false, true, "SMailRelay", "SMailRelay_q", "painted_literal", "On"),
-            new SettingsDescriptor("SMenuMus", "SEGMENTED", "sound", true, true, "SMenuMus", "SMenuMus_q", "painted_literal", "Default"),
-            new SettingsDescriptor("SMusCredit", "SWITCH", "sound", true, true, "SMusCredit", "SMusCredit_q", "painted_literal", "OFF"),
-            new SettingsDescriptor("SMuteBg", "SWITCH", "sound", true, true, "SMuteBg", "SMuteBg_q", "painted_literal", "OFF"),
-            new SettingsDescriptor("SNT", "SWITCH", "chatmail", true, true, "SNT", "SNT_q", "painted_literal", "ON"),
-            new SettingsDescriptor("SPColor", "SWITCH", "visuals", true, true, "SPColor", "SPColor_q", "painted_literal", "ON"),
-            new SettingsDescriptor("SPcAnn", "SWITCH", "privacy", false, true, "SPcAnn", "SPcAnn_q", "painted_literal", "ON"),
-            new SettingsDescriptor("SPcDnc", "DROPDOWN", "privacy", false, true, "SPcDnc", "SPcDnc_q", "painted_runtime", null),
-            new SettingsDescriptor("SPcPre", "DROPDOWN", "privacy", false, true, "SPcPre", "SPcPre_q", "painted_runtime", null),
-            new SettingsDescriptor("SPcPub", "SWITCH", "privacy", false, true, "SPcPub", "SPcPub_q", "painted_literal", "ON"),
-            new SettingsDescriptor("SPcTrd", "SWITCH", "privacy", false, true, "SPcTrd", "SPcTrd_q", "painted_literal", "ON"),
-            new SettingsDescriptor("SPerfH", "DISCLOSURE", "perf", false, false, "SPerfH", "SPerfH_q", "when_to_press", "when the count beside it is not 7/7"),
-            new SettingsDescriptor("SPerf_BulletCap", "SWITCH", "perf", true, true, "SPerf_BulletCap", "SPerf_BulletCap_q", "painted_literal", "ON"),
-            new SettingsDescriptor("SPerf_EdgeBn", "SWITCH", "perf", true, true, "SPerf_EdgeBn", "SPerf_EdgeBn_q", "painted_literal", "ON"),
-            new SettingsDescriptor("SPerf_HitSnd", "SWITCH", "perf", true, true, "SPerf_HitSnd", "SPerf_HitSnd_q", "painted_literal", "ON"),
-            new SettingsDescriptor("SPerf_Master", "SWITCH", "perf", true, true, "SPerf_Master", "SPerf_Master_q", "painted_literal", "ON"),
-            new SettingsDescriptor("SPerf_Menu", "SWITCH", "perf", true, true, "SPerf_Menu", "SPerf_Menu_q", "painted_literal", "ON"),
-            new SettingsDescriptor("SPerf_OOB", "SWITCH", "perf", true, true, "SPerf_OOB", "SPerf_OOB_q", "painted_literal", "OFF"),
-            new SettingsDescriptor("SPerf_PoolInit", "SWITCH", "perf", true, true, "SPerf_PoolInit", "SPerf_PoolInit_q", "painted_literal", "ON"),
-            new SettingsDescriptor("SPerf_Stun", "SWITCH", "perf", true, true, "SPerf_Stun", "SPerf_Stun_q", "painted_literal", "ON"),
-            new SettingsDescriptor("SPing", "SWITCH", "ingame", true, true, "SPing", "SPing_q", "painted_literal", "ON"),
-            new SettingsDescriptor("SPortal", "ACTION", "langmenus", false, false, "SPortal", "SPortal_q", "when_to_press", "when you want to help translate the mod"),
-            new SettingsDescriptor("SPrefSC", "SWITCH", "ingame", false, true, "SPrefSC", "SPrefSC_q", "painted_literal", "OFF"),
-            new SettingsDescriptor("SShad", "SWITCH", "visuals", true, true, "SShad", "SShad_q", "painted_literal", "ON"),
-            new SettingsDescriptor("SShake", "SEGMENTED", "visuals", true, true, "SShake", "SShake_q", "painted_runtime", null),
-            new SettingsDescriptor("SShowDc", "SWITCH", "privacy", false, true, "SShowDc", "SShowDc_q", "painted_literal", "OFF"),
-            new SettingsDescriptor("STrail", "SWITCH", "visuals", true, true, "STrail", "STrail_q", "painted_literal", "ON"),
+            new SettingsDescriptor("SAllowSpec", "SWITCH", "privacy", false, true, "SAllowSpec", "SAllowSpec_l", "painted_literal", "ON"),
+            new SettingsDescriptor("SAnimCos", "SWITCH", "visuals", true, true, "SAnimCos", "SAnimCos_l", "painted_literal", "ON"),
+            new SettingsDescriptor("SAppOff", "SWITCH", "privacy", false, true, "SAppOff", "SAppOff_l", "painted_literal", "OFF"),
+            new SettingsDescriptor("SAutoLog", "SWITCH", "privacy", false, true, "SAutoLog", "SAutoLog_l", "painted_literal", "ON"),
+            new SettingsDescriptor("SBlkDbg", "SWITCH", "ingame", true, true, "SBlkDbg", "SBlkDbg_l", "painted_literal", "OFF"),
+            new SettingsDescriptor("SBloom", "SEGMENTED", "visuals", true, true, "SBloom", "SBloom_l", "painted_runtime", null),
+            new SettingsDescriptor("SCT", "SWITCH", "privacy", false, true, "SCT", "SCT_l", "painted_after_change", "Granted"),
+            new SettingsDescriptor("SChatTtl", "SLIDER", "chatmail", true, true, "SChatTtl", "SChatTtl_l", "painted_runtime", null),
+            new SettingsDescriptor("SChromAb", "SWITCH", "visuals", true, true, "SChromAb", "SChromAb_l", "painted_literal", "OFF"),
+            new SettingsDescriptor("SCursor", "DROPDOWN", "visuals", true, true, "SCursor", "SCursor_l", "painted_runtime", null),
+            new SettingsDescriptor("SDBtn", "DESTRUCTIVE", "privacy", false, false, "SDR", "SDR_l", "when_to_press", "only to leave for good"),
+            new SettingsDescriptor("SDCBtn", "DESTRUCTIVE", "privacy", false, false, "SDR", "SDR_l", "when_to_press", "only after reading the armed warning"),
+            new SettingsDescriptor("SDXBtn", "DESTRUCTIVE", "privacy", false, false, "SDR", "SDR_l", "when_to_press", "whenever you armed it by accident"),
+            new SettingsDescriptor("SDateFmt", "DROPDOWN", "langmenus", false, true, "SDateFmt", "SDateFmt_l", "painted_literal", "Month/Day/Year (US)"),
+            new SettingsDescriptor("SDeepIdle", "SWITCH", "perf", true, true, "SDeepIdle", "SDeepIdle_l", "painted_literal", "ON"),
+            new SettingsDescriptor("SDmgNum", "SEGMENTED", "ingame", true, true, "SDmgNum", "SDmgNum_l", "painted_literal", "OFF"),
+            new SettingsDescriptor("SEBtn", "ACTION", "ingame", false, false, "SEBtn", "SEBtn_l", "when_to_press", "when the game thinks you are still queued"),
+            new SettingsDescriptor("SFPS", "SWITCH", "perf", true, true, "SFPS", "SFPS_l", "painted_literal", "ON"),
+            new SettingsDescriptor("SFPSCap", "SWITCH", "perf", true, true, "SFPSCap", "SFPSCap_l", "painted_literal", "ON"),
+            new SettingsDescriptor("SHeavyFont", "SWITCH", "langmenus", true, true, "SHeavyFont", "SHeavyFont_l", "painted_literal", "ON"),
+            new SettingsDescriptor("SHpPrec", "SEGMENTED", "ingame", true, true, "SHpPrec", "SHpPrec_l", "painted_literal", "ROUNDED"),
+            new SettingsDescriptor("SIgChat", "SEGMENTED", "chatmail", true, true, "SIgChat", "SIgChat_l", "painted_literal", "ON"),
+            new SettingsDescriptor("SInactiveLb", "SWITCH", "langmenus", true, true, "SInactiveLb", "SInactiveLb_l", "painted_literal", "OFF"),
+            new SettingsDescriptor("SInfoOpen", "ACTION", "langmenus", false, false, "SInfoOpen", "SInfoOpen_l", "when_to_press", "before asking in Discord"),
+            new SettingsDescriptor("SInpOv", "SWITCH", "ingame", true, true, "SInpOv", "SInpOv_l", "painted_literal", "OFF"),
+            new SettingsDescriptor("SLagNotice", "SWITCH", "ingame", true, true, "SLagNotice", "SLagNotice_l", "painted_literal", "ON"),
+            new SettingsDescriptor("SLang", "DROPDOWN", "langmenus", false, true, "SLang", "SLang_l", "painted_runtime", null),
+            new SettingsDescriptor("SLight", "SWITCH", "visuals", true, true, "SLight", "SLight_l", "painted_literal", "ON"),
+            new SettingsDescriptor("SMailBlocked", "DISCLOSURE", "chatmail", false, false, "SMailBlocked", "SMailBlocked_l", "when_to_press", "when you want to unblock someone"),
+            new SettingsDescriptor("SMailFrom", "DROPDOWN", "chatmail", false, true, "SMailFrom", "SMailFrom_l", "painted_literal", "Everyone"),
+            new SettingsDescriptor("SMailRelay", "SWITCH", "chatmail", false, true, "SMailRelay", "SMailRelay_l", "painted_literal", "On"),
+            new SettingsDescriptor("SMenuMus", "SEGMENTED", "sound", true, true, "SMenuMus", "SMenuMus_l", "painted_literal", "Default"),
+            new SettingsDescriptor("SMusCredit", "SWITCH", "sound", true, true, "SMusCredit", "SMusCredit_l", "painted_literal", "OFF"),
+            new SettingsDescriptor("SMuteBg", "SWITCH", "sound", true, true, "SMuteBg", "SMuteBg_l", "painted_literal", "OFF"),
+            new SettingsDescriptor("SNT", "SWITCH", "chatmail", true, true, "SNT", "SNT_l", "painted_literal", "ON"),
+            new SettingsDescriptor("SPColor", "SWITCH", "visuals", true, true, "SPColor", "SPColor_l", "painted_literal", "ON"),
+            new SettingsDescriptor("SPcAnn", "SWITCH", "privacy", false, true, "SPcAnn", "SPcAnn_l", "painted_literal", "ON"),
+            new SettingsDescriptor("SPcDnc", "DROPDOWN", "privacy", false, true, "SPcDnc", "SPcDnc_l", "painted_runtime", null),
+            new SettingsDescriptor("SPcPre", "DROPDOWN", "privacy", false, true, "SPcPre", "SPcPre_l", "painted_runtime", null),
+            new SettingsDescriptor("SPcPub", "SWITCH", "privacy", false, true, "SPcPub", "SPcPub_l", "painted_literal", "ON"),
+            new SettingsDescriptor("SPcTrd", "SWITCH", "privacy", false, true, "SPcTrd", "SPcTrd_l", "painted_literal", "ON"),
+            new SettingsDescriptor("SPerfH", "DISCLOSURE", "perf", false, false, "SPerfH", "SPerfH_l", "when_to_press", "when the count beside it is not 7/7"),
+            new SettingsDescriptor("SPerf_BulletCap", "SWITCH", "perf", true, true, "SPerf_BulletCap", "SPerf_BulletCap_l", "painted_literal", "ON"),
+            new SettingsDescriptor("SPerf_EdgeBn", "SWITCH", "perf", true, true, "SPerf_EdgeBn", "SPerf_EdgeBn_l", "painted_literal", "ON"),
+            new SettingsDescriptor("SPerf_HitSnd", "SWITCH", "perf", true, true, "SPerf_HitSnd", "SPerf_HitSnd_l", "painted_literal", "ON"),
+            new SettingsDescriptor("SPerf_Master", "SWITCH", "perf", true, true, "SPerf_Master", "SPerf_Master_l", "painted_literal", "ON"),
+            new SettingsDescriptor("SPerf_Menu", "SWITCH", "perf", true, true, "SPerf_Menu", "SPerf_Menu_l", "painted_literal", "ON"),
+            new SettingsDescriptor("SPerf_OOB", "SWITCH", "perf", true, true, "SPerf_OOB", "SPerf_OOB_l", "painted_literal", "OFF"),
+            new SettingsDescriptor("SPerf_PoolInit", "SWITCH", "perf", true, true, "SPerf_PoolInit", "SPerf_PoolInit_l", "painted_literal", "ON"),
+            new SettingsDescriptor("SPerf_Stun", "SWITCH", "perf", true, true, "SPerf_Stun", "SPerf_Stun_l", "painted_literal", "ON"),
+            new SettingsDescriptor("SPing", "SWITCH", "ingame", true, true, "SPing", "SPing_l", "painted_literal", "ON"),
+            new SettingsDescriptor("SPortal", "ACTION", "langmenus", false, false, "SPortal", "SPortal_l", "when_to_press", "when you want to help translate the mod"),
+            new SettingsDescriptor("SPrefSC", "SWITCH", "ingame", false, true, "SPrefSC", "SPrefSC_l", "painted_literal", "OFF"),
+            new SettingsDescriptor("SShad", "SWITCH", "visuals", true, true, "SShad", "SShad_l", "painted_literal", "ON"),
+            new SettingsDescriptor("SShake", "SEGMENTED", "visuals", true, true, "SShake", "SShake_l", "painted_runtime", null),
+            new SettingsDescriptor("SShowDc", "SWITCH", "privacy", false, true, "SShowDc", "SShowDc_l", "painted_literal", "OFF"),
+            new SettingsDescriptor("STrail", "SWITCH", "visuals", true, true, "STrail", "STrail_l", "painted_literal", "ON"),
         };
 
         internal static SettingsDescriptor Find(string key)
@@ -103,9 +100,6 @@ namespace CompetitiveRounds
                 case "SAnimCos": return I18n.Tr("turn it off on a weak GPU; nothing is hidden");
                 case "SAppOff": return I18n.Tr("it only hides you from Home lists; it does not hide matches");
                 case "SAutoLog": return I18n.Tr("sends the same logs the report form sends without you filing one; worth turning on if you have ever filed a report");
-                case "SAvAuto": return I18n.Tr("keeps a modded avatar out of games where it renders with holes");
-                case "SAvMod": return I18n.Tr("any preset; this is the one you wear everywhere else");
-                case "SAvVan": return I18n.Tr("only presets an unmodded opponent's own loader can resolve are visible to them");
                 case "SBlkDbg": return I18n.Tr("a debugging overlay, not a HUD");
                 case "SBloom": return I18n.Tr("painted-in glow stays whatever you pick");
                 case "SCT": return I18n.Tr("ranked is disabled until you grant it; revoking it again turns ranked back off");
@@ -156,7 +150,7 @@ namespace CompetitiveRounds
                 case "SPortal": return I18n.Tr("it opens a browser; nothing in game changes");
                 case "SPrefSC": return I18n.Tr("applies only when everyone in the room agrees");
                 case "SShad": return I18n.Tr("off keeps lighting and drops the beams");
-                case "SShake": return I18n.Tr("Reduced keeps the hit feedback without the camera motion");
+                case "SShake": return I18n.Tr("Off stops the screen shake and touches no other hit effect");
                 case "SShowDc": return I18n.Tr("opt-in, and it needs a linked Discord to do anything");
                 case "STrail": return I18n.Tr("cosmetic only");
                 default: return null;
@@ -168,9 +162,6 @@ namespace CompetitiveRounds
         {
             switch (key)
             {
-                case "SAvAuto": return I18n.Tr("Modded eyes, mouths and details are drawn by the mod. A player without the mod sees an empty slot where each one should be. This picks the plain preset for you in games where that would happen, and gives you your own face back when you leave.");
-                case "SAvMod": return I18n.Tr("The preset you wear everywhere the mod is running: ranked, 2v2, 1v2, FFA and private games where everyone has the mod.");
-                case "SAvVan": return I18n.Tr("The preset you wear in Quick Match and in any game where somebody does not have the mod. Only presets a base-game player's own game can load are offered here, because those are the only ones an unmodded opponent can actually see. To make a preset an unmodded opponent can see: open the character menu, choose an empty preset, and build the face from base-game eyes, mouths and details only.");
                 case "SDBtn": return I18n.Tr("Arms the deletion. This press deletes nothing: the row swaps to a confirm button and a cancel button, and only the confirm performs it.");
                 case "SDXBtn": return I18n.Tr("Puts the delete row back to its normal state. Nothing has been deleted at this point, so cancelling costs nothing and the row can be armed again.");
                 case "SEBtn": return I18n.Tr("Leaves every queue this client believes it is in - ranked, casual and tournament - and clears the local queue state with them. It is safe to press when you are not queued.");
@@ -205,9 +196,6 @@ namespace CompetitiveRounds
         {
             switch (key)
             {
-                case "SAvAuto":
-                case "SAvMod":
-                case "SAvVan":
                 case "SPcPre":
                     return I18n.Tr("a picture choice has no right answer");
                 case "SLang":

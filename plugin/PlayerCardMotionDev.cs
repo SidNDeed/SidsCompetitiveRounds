@@ -30,8 +30,21 @@ namespace CompetitiveRounds
         {
             internal int ReadStatus = 200, AtlasStatus = 200, PendingFirst, Frames = 120, Ms = 50, Delay = 1, RevBump;
             internal string ReadError, AtlasError;
-            internal byte[] CardPng, TilePng;
+            internal byte[] CardPng, TilePng, CardLargePng, TileLargePng;
+            internal bool OldServer;   // COSMETIC-ANIM-1: the larger names answer 404 "Not found", as a server before the size table does
             internal string Source = "synthetic";
+
+            internal byte[] Png(string size)
+            {
+                switch (size)
+                {
+                    case PlayerCardMotionCore.CARD: return CardPng;
+                    case PlayerCardMotionCore.TILE: return TilePng;
+                    case PlayerCardMotionCore.CARD_LARGE: return CardLargePng;
+                    case PlayerCardMotionCore.TILE_LARGE: return TileLargePng;
+                    default: return null;
+                }
+            }
             internal readonly Dictionary<string, int> PendingSeen = new Dictionary<string, int>(StringComparer.Ordinal);
         }
         private static Fake DevFake;
@@ -120,11 +133,13 @@ namespace CompetitiveRounds
             Action act;
             if (seen < f.PendingFirst)
                 act = () => cb(false, null, 503, "HTTP 503: {\"detail\":{\"error\":\"motion_pending\",\"retry_after\":1}}");
+            else if (f.OldServer && PlayerCardMotionCore.Released(size) != null)
+                act = () => cb(false, null, 404, "HTTP 404: {\"detail\":\"Not found\"}");
             else if (f.AtlasStatus != 200)
                 act = () => cb(false, null, f.AtlasStatus, "HTTP " + f.AtlasStatus + ": {\"detail\":{\"error\":\"" + (f.AtlasError ?? "refused") + "\"}}");
             else
             {
-                var png = size == "card" ? f.CardPng : f.TilePng;
+                var png = f.Png(size);
                 act = () => cb(png != null, png, png != null ? 200 : 404, png != null ? null : "HTTP 404: no fixture");
             }
             devDue.Add(new KeyValuePair<int, Action>(Time.frameCount + f.Delay, act));
@@ -189,18 +204,27 @@ namespace CompetitiveRounds
             return o.TryGetValue(k, out v) && double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out r) ? r : d;
         }
 
-        /// <summary>seed[,n=20][,frames=120][,ms=50][,noise][,card=file][,tile=file][,delay=1]:
+        /// <summary>seed[,n=20][,frames=120][,ms=50][,noise][,card=file][,tile=file][,card384=file][,tile144=file][,oldserver][,delay=1]:
         /// a synthetic binder of n prints whose faces carry face_rev "dev", and
         /// the fake transport answering every read with motion and every atlas
-        /// with a generated atlas (or a file from BepInEx/dance_corpus).</summary>
+        /// with a generated atlas of the asked size name (or a file from
+        /// BepInEx/dance_corpus); `oldserver` answers the larger names 404.
+        /// seed,look=old|new[,n=20][,frames=120][,ms=50]: the fixture dance of
+        /// DevLook instead (COSMETIC-ANIM-1, M6).</summary>
         private static void DevSeed(Dictionary<string, string> o)
         {
+            if (o.ContainsKey("look")) { DevLook(o); return; }
             var f = new Fake { Frames = DevInt(o, "frames", 120), Ms = DevInt(o, "ms", 50), Delay = Math.Max(0, DevInt(o, "delay", 1)) };
             bool noise = o.ContainsKey("noise");
             string cardFile, tileFile;
             o.TryGetValue("card", out cardFile); o.TryGetValue("tile", out tileFile);
-            f.CardPng = DevLoad(cardFile) ?? DevAtlasPng(f.Frames, "card", noise, 1);
-            f.TilePng = DevLoad(tileFile) ?? DevAtlasPng(f.Frames, "tile", noise, 2);
+            f.CardPng = DevLoad(cardFile) ?? DevAtlasPng(f.Frames, PlayerCardMotionCore.CARD, noise, 1);
+            f.TilePng = DevLoad(tileFile) ?? DevAtlasPng(f.Frames, PlayerCardMotionCore.TILE, noise, 2);
+            string cardLargeFile, tileLargeFile;
+            o.TryGetValue(PlayerCardMotionCore.CARD_LARGE, out cardLargeFile); o.TryGetValue(PlayerCardMotionCore.TILE_LARGE, out tileLargeFile);
+            f.CardLargePng = DevLoad(cardLargeFile) ?? DevAtlasPng(f.Frames, PlayerCardMotionCore.CARD_LARGE, noise, 1);
+            f.TileLargePng = DevLoad(tileLargeFile) ?? DevAtlasPng(f.Frames, PlayerCardMotionCore.TILE_LARGE, noise, 2);
+            f.OldServer = o.ContainsKey("oldserver");
             if (cardFile != null || tileFile != null) f.Source = "file card=" + (cardFile ?? "-") + " tile=" + (tileFile ?? "-");
             else if (noise) f.Source = "synthetic+noise";
             Clear();
@@ -210,6 +234,122 @@ namespace CompetitiveRounds
             PlayerCardsUI.DevMotionAct("seed", n);
             Plugin.Log.LogInfo("[MOTION-DEV] seeded n=" + n + " frames=" + f.Frames + " ms=" + f.Ms + " card_png=" + (f.CardPng != null ? f.CardPng.Length : 0)
                 + "B tile_png=" + (f.TilePng != null ? f.TilePng.Length : 0) + "B source=" + f.Source + " delay=" + f.Delay);
+        }
+
+        private static bool DevIsCardKey(string key)
+        {
+            return key.EndsWith("/" + PlayerCardMotionCore.CARD, StringComparison.Ordinal)
+                || key.EndsWith("/" + PlayerCardMotionCore.CARD_LARGE, StringComparison.Ordinal);
+        }
+
+        /// <summary>seed,look=old|new[,n=20][,frames=120][,ms=50] (COSMETIC-ANIM-1,
+        /// M6): a synthetic binder whose prints play ONE fixture dance -- a stick
+        /// dancer over fine rings, stripes and a hairline grid, drawn from one
+        /// picture in the 590 capture's own coordinates and box-sampled into each
+        /// size's cell -- from STAND-IN answers: look=new answers the larger names
+        /// (card384, tile144); look=old answers them 404 "Not found" as a server
+        /// before the size table does, so the client's own fallback asks the
+        /// released names (card, tile). Each look takes fresh addresses (its own
+        /// motion_rev), so an earlier look's fallback does not carry over. Then
+        /// `motion:card,i=0` opens the full card and `motion:close` closes it.</summary>
+        private static void DevLook(Dictionary<string, string> o)
+        {
+            bool old = o["look"].Equals("old", StringComparison.OrdinalIgnoreCase);
+            var f = new Fake { Frames = Math.Max(1, Math.Min(PlayerCardMotionCore.FRAMES_MAX, DevInt(o, "frames", 120))), Ms = DevInt(o, "ms", 50), Delay = 1 };
+            var sw = Stopwatch.StartNew();
+            f.CardPng = DevDanceAtlas(f.Frames, PlayerCardMotionCore.CARD);
+            f.TilePng = DevDanceAtlas(f.Frames, PlayerCardMotionCore.TILE);
+            f.CardLargePng = DevDanceAtlas(f.Frames, PlayerCardMotionCore.CARD_LARGE);
+            f.TileLargePng = DevDanceAtlas(f.Frames, PlayerCardMotionCore.TILE_LARGE);
+            f.OldServer = old;
+            f.RevBump = 1000 + devRun;
+            f.Source = "look-" + (old ? "old" : "new");
+            Clear();
+            DevFake = f;
+            devReads = devAtlases = 0; devReadTimes.Clear(); devReadyAt.Clear();
+            int n = DevInt(o, "n", 20);
+            PlayerCardsUI.DevMotionAct("seed", n);
+            Plugin.Log.LogInfo("[MOTION-LOOK] size=" + (old ? "old (stand-in server without the size table: the client falls back to card/tile)" : "new (card384/tile144)")
+                + " n=" + n + " frames=" + f.Frames + " ms=" + f.Ms + " built_ms=" + sw.ElapsedMilliseconds
+                + " png card=" + f.CardPng.Length + " tile=" + f.TilePng.Length + " card384=" + f.CardLargePng.Length + " tile144=" + f.TileLargePng.Length);
+        }
+
+        /// <summary>One frame's pose of the fixture dance (phase t in [0, 1)):
+        /// the sway and both arms' vectors, worked out once a frame.</summary>
+        private static double[] DevDancePose(double t)
+        {
+            double st = Math.Sin(2 * Math.PI * t);
+            var pose = new double[5];
+            pose[0] = 30.0 * st;
+            for (int j = 0; j < 2; j++)
+            {
+                int side = j == 0 ? -1 : 1;
+                double ang = (20 + 55 * st * side) * Math.PI / 180.0;
+                pose[1 + 2 * j] = side * 150 * Math.Cos(ang);
+                pose[2 + 2 * j] = -150 * Math.Sin(ang);
+            }
+            return pose;
+        }
+
+        /// <summary>The fixture dance's picture at (u, v) of the 590 capture frame
+        /// in a pose (DevDancePose): RGB.</summary>
+        private static void DevDancePixel(double u, double v, double[] pose, out int r, out int g, out int b)
+        {
+            double sway = pose[0];
+            r = 12; g = 15; b = 32;
+            // fine concentric rings (a 3 px period) behind the dancer's head
+            double hx = 295 + sway, hy = 150;
+            double dr = Math.Sqrt((u - hx) * (u - hx) + (v - hy) * (v - hy));
+            if (dr < 95) { bool on = ((int)(dr / 3.0)) % 2 == 0; r = on ? 235 : 40; g = on ? 220 : 50; b = on ? 120 : 90; }
+            // the body: an ellipse with 2 px stripes
+            double bx = 295 + sway * 0.5, by = 360;
+            if ((u - bx) * (u - bx) / (70.0 * 70.0) + (v - by) * (v - by) / (110.0 * 110.0) < 1.0)
+            {
+                bool stripe = ((int)((u + v) / 2.0)) % 2 == 0;
+                r = stripe ? 230 : 120; g = stripe ? 90 : 40; b = stripe ? 60 : 30;
+            }
+            // two arms swinging with the phase
+            for (int j = 0; j < 2; j++)
+            {
+                int side = j == 0 ? -1 : 1;
+                double x0 = bx + side * 60, y0 = 300, dx = pose[1 + 2 * j], dy = pose[2 + 2 * j];
+                double len2 = dx * dx + dy * dy, s = ((u - x0) * dx + (v - y0) * dy) / len2;
+                if (s < 0) s = 0; if (s > 1) s = 1;
+                double px = x0 + s * dx - u, py = y0 + s * dy - v;
+                if (px * px + py * py < 11 * 11) { r = 250; g = 240; b = 230; }
+            }
+            // a hairline grid along the bottom (1 px lines every 4 px)
+            if (v > 490 && v < 570 && u > 60 && u < 530 && (((int)u) % 4 == 0 || ((int)v) % 4 == 0)) { r = 200; g = 230; b = 255; }
+        }
+
+        /// <summary>The fixture dance's atlas at a size name: each cell the 590
+        /// picture of its frame box-sampled (2 x 2 per cell pixel) to the cell.</summary>
+        private static byte[] DevDanceAtlas(int frames, string size)
+        {
+            int cell, w, h;
+            if (!PlayerCardMotionCore.AtlasShape(frames, size, out cell, out w, out h)) return null;
+            var rgba = new byte[w * h * 4];
+            double scale = (double)DanceMotionCore.FRAME_EDGE / cell;
+            for (int k = 0; k < frames; k++)
+            {
+                var pose = DevDancePose((double)k / frames);
+                int cx = (k % PlayerCardMotionCore.ATLAS_COLUMNS) * cell, cy = (k / PlayerCardMotionCore.ATLAS_COLUMNS) * cell;
+                for (int y = 0; y < cell; y++)
+                    for (int x = 0; x < cell; x++)
+                    {
+                        int sr = 0, sg = 0, sb = 0;
+                        for (int sy = 0; sy < 2; sy++)
+                            for (int sx = 0; sx < 2; sx++)
+                            {
+                                int pr, pg, pb;
+                                DevDancePixel((x + (sx + 0.5) / 2.0) * scale, (y + (sy + 0.5) / 2.0) * scale, pose, out pr, out pg, out pb);
+                                sr += pr; sg += pg; sb += pb;
+                            }
+                        int i = ((cy + y) * w + cx + x) * 4;
+                        rgba[i] = (byte)(sr / 4); rgba[i + 1] = (byte)(sg / 4); rgba[i + 2] = (byte)(sb / 4); rgba[i + 3] = 255;
+                    }
+            }
+            return ScrPng.EncodeRgba(rgba, w, h, false);
         }
 
         private static byte[] DevLoad(string name)
@@ -314,7 +454,7 @@ namespace CompetitiveRounds
             while (Time.unscaledTime < until && run == devRun)
             {
                 if (tileOnly) ready = devReadyAt.Count >= 10;
-                else foreach (var kv in devReadyAt) if (kv.Key.EndsWith("/card", StringComparison.Ordinal)) ready = true;
+                else foreach (var kv in devReadyAt) if (DevIsCardKey(kv.Key)) ready = true;
                 if (ready) { yield return null; yield return null; break; }
                 yield return null;
             }
@@ -418,7 +558,7 @@ namespace CompetitiveRounds
         /// the fake bumping the motion revision each cycle so every cycle
         /// downloads, decodes, evicts and destroys; after the teardown the
         /// counts of band textures, cell sprites and overlay roots return to the
-        /// baseline and the budget never held more than 64 MiB. Mutant: the
+        /// baseline and the budget never held more than CACHE_CAP_BYTES. Mutant: the
         /// eviction skips the sprite destroy. Control: a single visit.</summary>
         private static IEnumerator DevT40(int run, Dictionary<string, string> o)
         {
@@ -445,7 +585,7 @@ namespace CompetitiveRounds
                 bool card = false;
                 while (Time.unscaledTime < until && run == devRun && !card)
                 {
-                    foreach (var kv in devReadyAt) if (kv.Key.EndsWith("/card", StringComparison.Ordinal)) card = true;
+                    foreach (var kv in devReadyAt) if (DevIsCardKey(kv.Key)) card = true;
                     maxHeld = Math.Max(maxHeld, budget.Total);
                     yield return null;
                 }

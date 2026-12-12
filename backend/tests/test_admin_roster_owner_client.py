@@ -288,7 +288,7 @@ def test_t10_the_roster_list_and_owner_flag_on_the_shipped_readers(harness_run):
 #
 # Each confirmation the owner rows open passes OpenConfirm an I18n.TrF call
 # whose text is one plain literal, the form of the file's translated confirm
-# (the broadcast's, NativeUI.cs:23238-23239). tools/i18n_extract.py harvests
+# (the broadcast's, NativeUI.Admin.cs:1740-1741). tools/i18n_extract.py harvests
 # argument 0 of every I18n.TrF call, so the generator makes the key; no text
 # is built in place ($"..." or a + of literals).
 
@@ -334,8 +334,11 @@ def check_confirm_texts(src):
             raise AssertionError((method, "a text built in place", text[:120]))
 
 
+# CLIENT-FOLD-7: the client fold draws the admin roster as rows on the admin
+# Server page, so the two owner flows live in plugin/NativeUI.Admin.cs (the
+# port after merge 2, ruling Q1); the texts are the lane's, unchanged.
 def test_the_owner_rows_confirmation_texts_go_through_trf():
-    check_confirm_texts(_plugin("NativeUI.cs"))
+    check_confirm_texts(_plugin("NativeUI.Admin.cs"))
 
 
 @pytest.mark.parametrize("method", CONFIRM_METHODS)
@@ -343,7 +346,7 @@ def test_the_confirmation_check_names_a_text_built_in_place(method, capsys):
     """One mutant per statement: the method's text as the tip built it, put
     back into the check's own copy of NativeUI.cs (the lane's text standing
     once), turns the check red and names that method. No file is changed."""
-    src = _plugin("NativeUI.cs")
+    src = _plugin("NativeUI.Admin.cs")
     check_confirm_texts(src)                                                 # control before
     now, tip = CONFIRM_TEXTS[method]
     assert src.count(now) == 1, (method, "the lane's text stands %d times" % src.count(now))

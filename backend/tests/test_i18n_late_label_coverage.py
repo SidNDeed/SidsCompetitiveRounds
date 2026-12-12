@@ -373,6 +373,17 @@ def client_refusals(rules=None):
 # before they call the map; every other object detail is mapped in the rules.
 SENTINEL_DICT = {(409, "price_changed")}
 
+# The music albums were withdrawn after community feedback; every purchase
+# was refunded in full. The server still holds these refusals, but this client
+# lists no album to buy and none in the artist tab, so no client request can
+# draw them and the map holds no row for them. When the server drops one, its
+# line here goes too (test_the_withdrawn_refusals_are_still_sent_and_unmapped).
+WITHDRAWN = {
+    (426, "dict", "music_purchase_requires_update"),
+    (409, "exact", "This album requires a newer mod version"),
+    (409, "exact", "Music albums have no stock — they are unlimited by design"),
+}
+
 # Templates whose hole carries an exception's or a chunk's text, not a number.
 TEXT_HOLES = {
     "bad frame PNG: {0}",
@@ -402,7 +413,7 @@ BAN_ANSWERS_UNLABELLED = {
 def coverage_gaps(server, client):
     gaps = []
     for status, kind, text in sorted(server):
-        if (status, kind, text) in BAN_ANSWERS_UNLABELLED:
+        if (status, kind, text) in WITHDRAWN or (status, kind, text) in BAN_ANSWERS_UNLABELLED:
             continue
         if kind == "dict":
             ok = (status, text) in client["dict"] | SENTINEL_DICT
@@ -469,11 +480,26 @@ def test_the_enumeration_reaches_every_shop_and_artist_route():
                 assert '"%s",' % p in rg, p
     # the request helpers answer the version gate's 426 themselves
     assert re.search(r'"outdated"', _member(_read(API), "private static bool HandleVersionGate("))
-    assert {(s, t) for s, k, t in server if k == "dict"} == client_refusals()["dict"] | SENTINEL_DICT
+    assert ({(s, t) for s, k, t in server if k == "dict" and (s, k, t) not in WITHDRAWN}
+            == client_refusals()["dict"] | SENTINEL_DICT)
 
 
 def test_every_reachable_refusal_is_mapped():
     assert coverage_gaps(server_refusals(), client_refusals()) == []
+
+
+def test_the_withdrawn_refusals_are_still_sent_and_unmapped():
+    server = server_refusals()
+    client = client_refusals()
+    assert WITHDRAWN <= server, sorted(WITHDRAWN - server)
+    mapped = ({(s, "exact", t) for s, t in client["exact"]} | {(s, "dict", t) for s, t in client["dict"]})
+    assert WITHDRAWN & mapped == set(), sorted(WITHDRAWN & mapped)
+    rules = _read(RULES)
+    for _, _, text in WITHDRAWN:
+        assert '"%s"' % text not in rules, text
+    # Control: a planted row for one of them is read as mapped.
+    body = "if (k == \"409|This album requires a newer mod version\") return I18n.Tr(\"This album requires a newer mod version\");"
+    assert _rows_of(body) == [("409", "This album requires a newer mod version", "This album requires a newer mod version")]
 
 
 def test_no_mapping_is_stale():
@@ -995,12 +1021,16 @@ def test_team_queue_status_words_are_keys():
     assert native.count('$"<color=#88FF88>{q.status}</color>"') == 1   # an unknown status only
 
 
-def test_admin_rows_keep_raw_status_words():
-    # admin-only surfaces, exempt by design: the admin series list and the
-    # bug-report detail popup show the database's own status words
+def test_admin_rows_read_status_words_through_the_catalogue():
+    # the admin series list is a page of the admin panel: the states the client knows are read
+    # through the catalogue, any other as the server sent it (RULING-ADMIN-UI-LOOK1-T2-2114Z
+    # lines 26 to 27: every text of the seven pages that the client builds), counted inside
+    # FillAdminSeriesRow alone; the bug-report detail popup, admin-only and exempt by design,
+    # still shows the database's own status words
     native = _read("plugin/NativeUI.cs")
     admin = _member(native, "private static void FillAdminSeriesRow(GameObject row, ApiClient.AdminSeriesEntry e)")
-    assert "{e.status}" in admin
+    assert admin.count("{AdminPageRules.SeriesStatus(e.status)}") == 1
+    assert admin.count("{e.status}") == 0
     assert "<b>status:</b> {d.status}" in _read("plugin/CompetitiveUI.cs")
 
 

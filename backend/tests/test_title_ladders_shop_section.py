@@ -42,8 +42,10 @@ EXPECTED_TABS = ["My Stats", "Leaderboard", "Card Stats", "Achievements", "Shop"
                  "Collection"]
 EXPECTED_CONSTS = {"TAB_HOME": 13, "TAB_BANNED": 14, "TAB_INFO": 15,
                    "TAB_SETTINGS": 5, "TAB_COLLECTION": 18, "TAB_MAIL": 17}
+# ADMIN-UI-1: the Banned tab (14) is the Admin tab's Bans page, so the Admin
+# group holds 6 alone (it held [6, 14]); TAB_BANNED keeps its index and name.
 EXPECTED_GROUPS = [[13], [0, 2, 3], [1, 9], [7], [8, 11, 12], [4, 10, 18],
-                   [6, 14], [5, 15]]
+                   [6], [5, 15]]
 
 
 def _tab_table(src):
@@ -87,6 +89,8 @@ def test_every_tab_keeps_its_index_and_its_name():
     ("NUM_TABS=19;", "NUM_TABS=20;"),
     # the Shop group regains the removed member
     ("new[]{4,10,18}", "new[]{4,10,18,19}"),
+    # the Banned tab returns to the Admin group's bar
+    ("new[]{6}", "new[]{6,14}"),
     # a named index moves
     ("TAB_COLLECTION=18;", "TAB_COLLECTION=19;"),
 ])
@@ -333,12 +337,15 @@ def test_the_lever_opens_and_closes_and_clicks_nothing():
 # ── L4: the button ───────────────────────────────────────────────────────
 
 def test_the_button_decides_at_click_time_and_buys_only_what_the_decision_names():
+    # The button carries the SKU and price it was painted with; the click buys
+    # only when the fresh decision still names both (settings rows R4 H1).
     body = code_of(_plugin("TitleLaddersUI.cs"),
-                   "private static void OnActionClicked(string lineId)")
+                   "private static void OnActionClicked(string lineId, string boundSku, int boundPrice)")
     order = [body.index(s) for s in (
         "DecideFor(",
         "if (!d.Enabled || string.IsNullOrEmpty(d.TargetSku))",
-        "ln.rungs[i].sku == d.TargetSku",
+        "if (d.TargetSku != boundSku || d.Price != boundPrice)",
+        "ln.rungs[i].sku == boundSku",
         "if (devBoard != null)",
         "ApiClient.PurchaseItem(")]
     assert order == sorted(order), order
@@ -347,11 +354,11 @@ def test_the_button_decides_at_click_time_and_buys_only_what_the_decision_names(
 
 def test_every_painted_button_reads_its_label_and_state_from_the_rules():
     src = _plugin("TitleLaddersUI.cs")
-    paint = code_of(src, "private static void PaintAction(GameObject btn, object txt, TitleLadderRules.Decision d)")
+    paint = code_of(src, "private static void PaintAction(GameObject btn, object txt, TitleLadderRules.Decision d, string back)")
     assert "ActionLabel(d)" in paint
     assert "NativeUI.SetButtonInteractable(btn, d.Enabled)" in paint
     code = code_of(src)
-    assert "PaintAction(e.btn, e.btnTxt, d);" in code
+    assert "PaintAction(e.btn, e.btnTxt, d, back);" in code   # CLIENT-FOLD-6 FIX 1 M5: the entry model the button lies on
     label = code_of(src, "private static string ActionLabel(TitleLadderRules.Decision d)")
     for key in ('I18n.Tr("Maxed")', 'I18n.Tr("Upgrade")', 'I18n.Tr("Buy")'):
         assert key in label, key
@@ -372,7 +379,7 @@ def test_the_entry_row_yields_only_to_an_enabled_button():
     build = code_of(_plugin("TitleLaddersUI.cs"), "private static Entry BuildEntry(Transform parent, int idx)")
     assert "if (e.enabled && NativeUI.PointerOverActive(e.btn)) return;" in build
     assert "ToggleDropdown(e.line);" in build
-    assert "OnActionClicked(e.line)" in build
+    assert "OnActionClicked(e.line, e.sku, e.price)" in build
 
 
 def test_a_local_board_never_buys_or_wears():

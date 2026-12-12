@@ -37,6 +37,8 @@ PORTAL_TOKEN = "rg-portal-token-" + "a" * 32
 FILL = {
     "/api/v1/bug-reports/{report_id}": ({"report_id": "00000000-0000-4000-8000-000000000001"}, {}),
     "/api/v1/bug-reports/{report_id}/log": ({"report_id": "00000000-0000-4000-8000-000000000001"}, {}),
+    "/api/v1/admin/player-reports/{report_id}/log": (
+        {"report_id": "00000000-0000-4000-8000-000000000003"}, {}),
     "/api/v1/admin/quarantine/triage/{mode}/{group_id}": (
         {"mode": "ffa", "group_id": "00000000-0000-4000-8000-000000000002"}, {}),
     "/api/v1/admin/pc/trades": ({}, {"steam_id": PLAYER_ID}),
@@ -57,6 +59,8 @@ FILL = {
 NON_AUTH_ANSWER = {
     "/api/v1/bug-reports/{report_id}": 404,
     "/api/v1/bug-reports/{report_id}/log": 404,
+    # the player report's log view (ask 14): signed for a report this schema does not hold
+    "/api/v1/admin/player-reports/{report_id}/log": 404,
     "/api/v1/i18n/history": 404,
     # the four admin evidence views (admin evidence report landing, 2026-10-29):
     # signed with no target, the handler's one-of answer follows the signature
@@ -190,12 +194,17 @@ def test_portal_class_requires_token(client, route):
 
 
 def test_every_class_member_was_exercised():
-    """The parametrisation is the class list: 31 + 7, none dropped."""
+    """The parametrisation is the class list: 33 + 7, none dropped."""
     # admin evidence report re-land (2026-10-29): the four admin evidence views
     # (seat, card, combat, identity-clock) join ADMIN_SIGNED; 22 before.
     # MODLOG-1: the moderator log read (/api/v1/admin/modlog) joins; 26 before.
     # ALT-BAN-1: the links read (/api/v1/admin/bans/links, main.py admin_ban_links) joins; 27 before.
     # ADMIN-OVERVIEW-1: the admin pages' three reads join; 28 before.
-    assert len(ADMIN_ROUTES) == len(read_gate.ADMIN_SIGNED) == 31
+    # ask 14 (the player report form), on the client fold: the admin list and
+    # the log view join ADMIN_SIGNED; 26 before on the fold's base.
+    # The trial join of the client fold and the stack (claude/b11-trial-1201):
+    # 26 on main 07087fe3, the stack's five and the fold's two, read from the
+    # joined read_gate.ADMIN_SIGNED: 33.
+    assert len(ADMIN_ROUTES) == len(read_gate.ADMIN_SIGNED) == 33
     assert len(PORTAL_ROUTES) == len(read_gate.PORTAL) == 7
     assert set(NON_AUTH_ANSWER) <= set(read_gate.ADMIN_SIGNED) | set(read_gate.PORTAL)

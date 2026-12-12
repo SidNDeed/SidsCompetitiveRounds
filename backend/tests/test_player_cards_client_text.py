@@ -273,12 +273,15 @@ def test_the_compose_freezes_and_the_busy_retry_is_fenced_while_an_attempt_is_pe
     pick = body("private static void ToggleComposeCard(Tile t, bool mine)")
     assert "if (p == null || !composing" in pick
     assert pick.index("if (p == null || !composing") < pick.index(gate % "pick") < pick.index("var side = ")
-    new = body("private static void StartCompose(string toSteamId, string name, string preselect)")
-    assert new.index(gate % "new") < new.index("EndCompose();")
-    search = body("private static void StartTradeSearch(string preselect)")
-    assert search.index(gate % "search") < search.index("CompetitiveUI.OpenPlayerSearch(")
-    # the real Back button and the lever's "back" are the one frozen handler
-    assert '"Back", 14f, C_WHITE, C_BTN, OnComposeBack, sizeDelta' in src
+    # BINDER-UI-1 B4/B5: a new proposal starts at Trade on a binder card (the
+    # compose screen and its player search left the Trades sub tab); Trade is
+    # frozen by the same gate before it touches the proposal
+    trade = body("private static void OnTradeClick(Tile t)")
+    assert trade.index(gate % "trade") < trade.index("BinderViewRules.Tray(") < trade.index("BeginTray(id);")
+    # the tray's Cancel and the lever's "back" are the one frozen Back handler
+    assert "private static void OnTrayCancel() { OnComposeBack(); }" in src
+    # CLIENT-FOLD-6 FIX 1B R4: the label is lifted against its own button laid on the binder's model
+    assert '"Cancel", 14f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(BinderModel, C_BTN.r, C_BTN.g, C_BTN.b, C_BTN.a)), C_BTN, OnTrayCancel, sizeDelta' in src
     assert 'case "back": OnComposeBack(); break;' in src
     assert "() => { EndCompose(); NativeUI.MarkDirty(); }" not in src
     # the fence runs before the retry does
@@ -329,8 +332,17 @@ def test_the_trades_cache_takes_an_answer_only_through_the_ordering_fence():
     for write in ("CachedPcTrades = f;", "PcTradesFetchedAt = Time.realtimeSinceStartup;",
                   "CachedPcTradeSummary = f;", "PcTradeSummaryFetchedAt = PcTradesFetchedAt;"):
         assert write in fenced, write
-    # the two slots are written nowhere else but the clear
-    assert api.count("CachedPcTradeSummary = ") == 3 and api.count("CachedPcTrades = ") == 2
+    # the two slots are written nowhere else but the clear (BINDER-UI-1 B7: and
+    # the look lever's stand-in setter, which writes each slot once and is
+    # called from the stand-in alone, which only a lever reaches)
+    dev = _span(api, "internal static void DevSetTrades(PcTradeFull full)", end)
+    assert dev.count("CachedPcTradeSummary = ") == 1 and dev.count("CachedPcTrades = ") == 1
+    rest = api.replace(dev, "")
+    assert rest.count("CachedPcTradeSummary = ") == 3 and rest.count("CachedPcTrades = ") == 2
+    client = CLIENT.read_text(encoding="utf-8")
+    assert client.count("ApiClient.DevSetTrades(") == 1
+    assert "ApiClient.DevSetTrades(" in _span(client, "private static void DevTradesStandIn()", end)
+    assert api.count("DevSetTrades(") == 1
     assert "CachedPcTradeSummary = null; CachedPcTrades = null;" in api
     clear = _span(api, "private static void ClearPcTradeCaches()", end)
     assert "pcTradeFence.Clear(); pcTradesStaleReask = false;" in clear
@@ -501,7 +513,11 @@ def test_the_binder_tile_layout_repairs_are_pinned_one_by_one():
     src = CLIENT.read_text(encoding="utf-8")
     tile = _span(src, 't.face = UIFactory.CreatePanel(name + "_f"', "private static string RatingLine")
     assert "UIFactory.AddLE(t.face, prefW: 0, prefH: 0, flexH: 1, flexW: 1);" in tile
-    assert "UIFactory.AddLE(t.actions, prefH: 22, minH: 22, flexH: 0);" in tile
+    # BINDER-UI-1 B1: the row's height is the view rule's RowH (22, held by the
+    # rules harness's same-box cases), so both views keep one tile box
+    assert "UIFactory.AddLE(t.actions, prefH: BinderViewRules.RowH, minH: BinderViewRules.RowH, flexH: 0);" in tile
+    rules = (ROOT / "plugin" / "BinderViewRules.cs").read_text(encoding="utf-8")
+    assert "InnerPadY = 4f, RowH = 22f;" in rules
     assert "foreach (var o in new[] { t.btnDiscardTxt, t.btnDupesTxt })" in tile
     assert "if (o != null) { UIFactory.SetOverflowMode(o, 2); UIFactory.SetWordWrap(o, false); }" in tile
     assert "btnView" not in src

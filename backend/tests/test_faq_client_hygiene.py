@@ -208,15 +208,18 @@ _ATTRIBUTION_SHAPES = (
 # refused unless it is the maintainer or one of these, and each of these is a
 # word the shapes actually meet in these files (the test that keeps the gate
 # free of identifiers fails on one they do not): the C# types that precede
-# "found" in declarations ("ClickHandler found = null;"), the noun in "Match
+# "found" in declarations ("ClickHandler found = null;",
+# "Transform found = null;"), the noun in "Match
 # found", the "Not" of "Not found", the generic noun in "User reported", the
 # update method a comment says it is called from ("(from Tick, ..."), the tab
 # a bug title names ("Bug #130: My Stats"), the article in an article's "A
-# saw's spinning loop" (the tool), and three words in capitals for emphasis:
-# "ARE wanted", and "NO" and "ONE" opening a bug title.
+# saw's spinning loop" (the tool), three words in capitals for emphasis:
+# "ARE wanted", and "NO" and "ONE" opening a bug title, and the label of the
+# 1v2 queue's side setting button, named in a comment on the width that
+# button's longest label needs (a setting, no person).
 _NOT_PEOPLE = frozenset([
-    "CardInfo", "ClickHandler", "Component", "Match", "Not", "User",
-    "Tick", "My", "A", "ARE", "NO", "ONE",
+    "CardInfo", "ClickHandler", "Component", "Transform", "Match", "Not", "User",
+    "Tick", "My", "A", "ARE", "NO", "ONE", "Side",
 ])
 
 _CATALOGUE_ENTRY = re.compile(r'^\s*\["((?:[^"\\]|\\.)*)"\]\s*=\s*"((?:[^"\\]|\\.)*)",?\s*$')
@@ -472,6 +475,7 @@ def test_the_detector_refuses_each_class_it_exists_for():
     possessive = refused("/// " + _MAINTAINER + "'s screenshot shows it")
     assert not possessive, "the maintainer's screenshot was refused"
     assert not refused("ClickHandler found = null;"), "a declaration was read as a person"
+    assert not refused("Transform found = null;"), "a declaration was read as a person"
     assert not refused("Nästan svarta block på svart bakgrund"), (
         "a non-ASCII word was split into a handle")
     assert not refused("// " + "Us" + "ers send via hotkey T"), "a bare word was read as a path"

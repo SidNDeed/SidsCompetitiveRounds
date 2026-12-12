@@ -10,7 +10,7 @@ player, or a system action on the way) and is in the reach check too.
 MOD = "MOD"
 NOT = "NOT"
 
-FAMILIES = ("bans", "chat", "mail_case", "results", "cards", "grants")
+FAMILIES = ("bans", "chat", "mail_case", "results", "cards", "grants", "player_reports")
 # read: a GET (it changes no moderator state); own: the caller's own
 # account, settings, mail, cards or submissions; gameplay: queues, lobbies,
 # matches, series, bets, spectating, tournaments and the evidence a game
@@ -38,6 +38,7 @@ CENSUS = {
     ('POST', '/api/v1/admin/pc/trades/reverse'): (MOD, 'cards', (('main', '_admin_pc_trade_reverse_tx'), )),  # main.admin_pc_trade_reverse
     ('POST', '/api/v1/admin/pc/trades/gold-pause'): (MOD, 'cards', (('main', '_admin_pc_trade_gold_pause_tx'), )),  # main.admin_pc_trade_gold_pause
     ('POST', '/api/v1/admin/pc/trades/review-params'): (MOD, 'cards', (('main', '_admin_pc_trade_review_params_tx'), )),  # main.admin_pc_trade_review_params
+    ('POST', '/api/v1/admin/player-reports/{report_id}/close'): (MOD, 'player_reports', (('player_reports', '_plr_modlog_close'), )),  # player_reports.admin_close_player_report (JOIN-1)
     ('POST', '/api/v1/admin/quarantine/{qid}/accept'): (MOD, 'results', (('main', '_qapply_finish'), )),  # main.admin_accept_quarantine
     ('POST', '/api/v1/admin/quarantine/{qid}/credit'): (MOD, 'results', (('main', '_qapply_credit'), )),  # main.admin_credit_quarantine
     ('POST', '/api/v1/admin/quarantine/{qid}/discard'): (MOD, 'results', (('main', 'admin_discard_quarantine'), )),  # main.admin_discard_quarantine
@@ -99,6 +100,8 @@ CENSUS = {
     ('POST', '/api/v1/admin/pc/snapshot'): (NOT, 'config', (('main', 'admin_pc_snapshot'), )),  # main.admin_pc_snapshot
     ('GET', '/api/v1/admin/pc/trades'): (NOT, 'read', ()),  # main.admin_pc_trades
     ('GET', '/api/v1/admin/player-file'): (NOT, 'read', ()),  # main.admin_player_file
+    ('GET', '/api/v1/admin/player-reports'): (NOT, 'read', ()),  # player_reports.admin_list_player_reports (JOIN-1)
+    ('GET', '/api/v1/admin/player-reports/{report_id}/log'): (NOT, 'read', ()),  # player_reports.admin_player_report_log (JOIN-1)
     ('GET', '/api/v1/admin/quarantine'): (NOT, 'read_upkeep', ()),  # main.admin_list_quarantine
     ('GET', '/api/v1/admin/quarantine/triage'): (NOT, 'read_upkeep', ()),  # main.admin_quarantine_triage
     ('GET', '/api/v1/admin/quarantine/triage/{mode}/{group_id}'): (NOT, 'read_upkeep', ()),  # main.admin_quarantine_triage_group
@@ -351,6 +354,8 @@ CENSUS = {
     ('POST', '/api/v1/pc/trades/cancel'): (NOT, 'own', ()),  # main.pc_trade_cancel
     ('POST', '/api/v1/pc/trades/decline'): (NOT, 'own', ()),  # main.pc_trade_decline
     ('POST', '/api/v1/pc/trades/propose'): (NOT, 'own', ()),  # main.pc_trade_propose
+    ('POST', '/api/v1/player-reports'): (NOT, 'own', ()),  # player_reports.submit_player_report (JOIN-1)
+    ('GET', '/api/v1/player-reports/games'): (NOT, 'read', ()),  # player_reports.my_reportable_games (JOIN-1)
     ('POST', '/api/v1/players/block'): (NOT, 'own', ()),  # main.block_player
     ('GET', '/api/v1/players/blocks/{steam_id}'): (NOT, 'read', ()),  # main.get_player_blocks
     ('GET', '/api/v1/players/by-discord/{discord_id}'): (NOT, 'read', ()),  # main.get_player_by_discord

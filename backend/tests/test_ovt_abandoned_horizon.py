@@ -2599,6 +2599,15 @@ def test_the_duo_pair_is_put_in_one_order_and_every_seat_field_travels_with_it()
     assert (arrived.duo_a.steam_id, arrived.duo_b.steam_id) == (hi, lo)
     # ...and a report already in order comes back as the SAME object.
     assert main._ovt_canonical_duo(canon) is canon
+    # Ask 9 (Codex ASK9-R1 M1): the two telemetry blobs, when DISTINCT, travel
+    # with their seats too (the derived-field check above passes on None==None).
+    blobs = arrived.model_copy(update={
+        "duo_a_telemetry": schemas.TeamPlayerTelemetry(fps_timeline="60,61", kills=2, death_times="30"),
+        "duo_b_telemetry": schemas.TeamPlayerTelemetry(fps_timeline="30,31", kills=0, death_times="12,47")})
+    swapped = main._ovt_canonical_duo(blobs)
+    assert swapped.duo_a_telemetry == blobs.duo_b_telemetry
+    assert swapped.duo_b_telemetry == blobs.duo_a_telemetry
+    assert swapped.duo_a_telemetry.kills == 0 and swapped.duo_b_telemetry.kills == 2
 
     # Ordinal, not numeric: "95..." sorts after "900..." as strings.
     short, longer = "9500000000000391", "90000000000003912"
@@ -2607,6 +2616,28 @@ def test_the_duo_pair_is_put_in_one_order_and_every_seat_field_travels_with_it()
         "duo_a": arrived.duo_a.model_copy(update={"steam_id": short}),
         "duo_b": arrived.duo_b.model_copy(update={"steam_id": longer})})
     assert main._ovt_canonical_duo(mixed).duo_a.steam_id == longer
+
+
+def test_a_class_r_1v2_report_settles_with_every_observational_fact_null():
+    """Codex ASK9-R1 M2: a readmitted reporter's 1v2 report settles with the
+    legacy damage CSVs, every seat blob's observational facts and the point
+    events NULL; each seat's own heartbeat telemetry stays; a copy."""
+    import schemas
+    blob = schemas.TeamPlayerTelemetry(fps_timeline="60,61", ping_avg=20, damage_dealt_timeline="0,50",
+                                       damage_dealt=50, kills=1, deaths=2, kill_timeline="0,1",
+                                       death_times="30,90")
+    arrived = _sink_report(str(uuid.uuid4()), _game_room(1), SIDS[0], SIDS[1], SIDS[2]).model_copy(update={
+        "solo_telemetry": blob, "duo_a_telemetry": blob, "solo_damage_timeline": "0,50",
+        "point_timeline": "0:1,1:1", "point_times": "30,90"})
+    r = main._class_r_report("ovt", arrived)
+    assert (r.point_timeline, r.point_times, r.solo_damage_timeline) == (None, None, None)
+    for seat in ("solo_telemetry", "duo_a_telemetry"):
+        t = getattr(r, seat)
+        assert (t.fps_timeline, t.ping_avg) == ("60,61", 20), "the seat's own heartbeat stays"
+        assert (t.damage_dealt_timeline, t.damage_dealt, t.kills, t.deaths, t.kill_timeline,
+                t.death_times) == (None,) * 6, seat
+    assert r.duo_b_telemetry is None
+    assert arrived.solo_telemetry.kills == 1 and arrived.point_times == "30,90", "a copy, never in place"
 
 
 def test_the_report_is_canonicalised_before_any_slot_comparison_or_write():
@@ -3368,3 +3399,89 @@ def test_submit_ovt_match_delegates_to_settle_ovt_report():
                 if isinstance(n, ast.Constant) and isinstance(n.value, str)]
     for needle in ("FOR NO KEY UPDATE", "INSERT INTO ovt_matches"):
         assert not any(needle in literal for literal in literals), needle
+
+
+def _served(path):
+    """The endpoint FastAPI registered for POST `path`: the route under
+    main._report_obs_after_answer, which writes the REPORT-OBS line after the
+    route answered (the module name stays the route body, which writes none)."""
+    hits = [r.endpoint for r in main.app.routes
+            if getattr(r, "path", None) == path and "POST" in (getattr(r, "methods", None) or ())]
+    assert len(hits) == 1, (path, len(hits))
+    return hits[0]
+
+
+class _BodyRequest:
+    """The decoded body, as Request.json() returns it once FastAPI parsed
+    it: all main._log_not_recorded reads off a request (the session check is
+    replaced by _sink_patch)."""
+
+    def __init__(self, body):
+        self._body = body
+
+    async def json(self):
+        return self._body
+
+
+@live
+def test_a_1v2_report_with_a_bad_observation_is_recorded_without_it(monkeypatch):
+    """H1 (client fold fix 1), through the REAL handler with the REAL
+    signature check: a signed 1v2 report whose seat blobs carry a value
+    outside its field's bound, a non-finite float or a blob that is no
+    object, and whose point_timeline is overlong, is recorded as a report
+    without them: the game row stands, each such column is NULL, every valid
+    sibling is kept, and the api logged one line naming the kind and the
+    fields. The seat telemetry table is migration 403's own CREATE TABLE."""
+    import contextlib
+    import io
+    import schemas
+    _sink_patch(monkeypatch)
+    sql_403 = (REPO_ROOT / "backend" / "sql" / "403_report_mode_parity.sql").read_text(encoding="utf-8")
+    m = re.search(r"^CREATE TABLE IF NOT EXISTS ovt_match_telemetry \(.*?^\);", sql_403, re.M | re.S)
+    assert m, "403 no longer creates ovt_match_telemetry"
+    create = re.sub(r"--[^\n]*", "", m.group(0)[:-1]).strip()
+    schema = "DROP TABLE IF EXISTS ovt_match_telemetry;\n" + _sink_schema() + "\n" + create + ";"
+    solo, duo_a, duo_b = SIDS
+
+    async def go():
+        engine = _engine()
+        try:
+            await _reset(engine, schema)
+            Session = async_sessionmaker(engine, expire_on_commit=False)
+            async with engine.begin() as conn:
+                sid = await _sink_series(conn, (solo, duo_a, duo_b))
+            room = _game_room(401)
+            body = _sink_report(sid, room, solo, duo_a, duo_b).model_dump(mode="json")
+            body["solo_telemetry"] = {"active_seconds": float("inf"), "ping_avg": 50}
+            body["duo_a_telemetry"] = {"kills": -1, "deaths": 2, "fps_timeline": "30,31"}
+            body["duo_b_telemetry"] = 7
+            body.update(point_timeline="9" * 513, point_times="30,90")
+            report = schemas.OvtMatchReport.model_validate(body)
+            buf = io.StringIO()
+            async with Session() as db:
+                with contextlib.redirect_stdout(buf):
+                    answer = await _served("/api/v1/ovt/matches")(report, _BodyRequest(body), db)
+            obs = [ln for ln in buf.getvalue().splitlines() if ln.startswith("[REPORT-OBS]")]
+            assert obs == ["[REPORT-OBS] 1v2 report: taken as not recorded: "
+                           "solo_telemetry.active_seconds, duo_a_telemetry.kills, "
+                           "duo_b_telemetry, point_timeline"], obs
+            async with engine.connect() as conn:
+                row = (await conn.execute(text(
+                    "SELECT id, point_timeline, point_times FROM ovt_matches"
+                    " WHERE photon_room_id = :r"), {"r": room})).one()
+                assert str(row.id) == str(answer.match_id), (row, answer)
+                assert (row.point_timeline, row.point_times) == (None, "30,90"), row
+                tel = {r.steam_id: r for r in (await conn.execute(text(
+                    "SELECT p.steam_id, t.kills, t.deaths, t.fps_timeline, t.active_seconds,"
+                    "       t.ping_avg"
+                    "  FROM ovt_match_telemetry t JOIN players p ON p.id = t.player_id"
+                    " WHERE t.match_id = :m"), {"m": row.id})).all()}
+            assert set(tel) == {solo, duo_a}, sorted(tel)
+            assert (tel[solo].active_seconds, tel[solo].ping_avg) == (None, 50), tel[solo]
+            assert (tel[duo_a].kills, tel[duo_a].deaths, tel[duo_a].fps_timeline) == (
+                None, 2, "30,31"), tel[duo_a]
+        finally:
+            async with engine.begin() as conn:
+                await conn.execute(text("DROP TABLE IF EXISTS ovt_match_telemetry"))
+            await engine.dispose()
+    _run(go())

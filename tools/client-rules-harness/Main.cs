@@ -128,6 +128,14 @@ namespace CompetitiveRounds.Harness
                           }))
                 return 2;
 
+            if (!RunSuite("killcredit", quiet, ref totalRun, ref totalFail, ref suites,
+                          () =>
+                          {
+                              var r = KillCreditRules.SelfTest();
+                              return new Suite(r.Passed + r.Failed, r.Failed, r.Report.ToString());
+                          }))
+                return 2;
+
             if (!RunSuite("showcase", quiet, ref totalRun, ref totalFail, ref suites,
                           () =>
                           {
@@ -158,6 +166,35 @@ namespace CompetitiveRounds.Harness
                           () =>
                           {
                               var r = AvatarDefaultRulesCases.SelfTest();
+                              return new Suite(r.Passed + r.Failed, r.Failed, r.Report.ToString());
+                          }))
+                return 2;
+
+            // Ask 5 (the ask of 25 Nov): the numbers on the game's own preset
+            // grid, the choices under it and the main menu's rows, Unity-free.
+            if (!RunSuite("avatargrid", quiet, ref totalRun, ref totalFail, ref suites,
+                          () =>
+                          {
+                              var r = AvatarGridRulesCases.SelfTest();
+                              return new Suite(r.Passed + r.Failed, r.Failed, r.Report.ToString());
+                          }))
+                return 2;
+
+            // Fold fix 1 (F5): which click handlers act while a surface owns
+            // the input, Unity-free.
+            if (!RunSuite("inputsurface", quiet, ref totalRun, ref totalFail, ref suites,
+                          () =>
+                          {
+                              var r = InputSurfaceRulesCases.SelfTest();
+                              return new Suite(r.Passed + r.Failed, r.Failed, r.Report.ToString());
+                          }))
+                return 2;
+
+            // Fold fix 1 (F7): a one-line text that is too wide ends in three dots.
+            if (!RunSuite("textfit", quiet, ref totalRun, ref totalFail, ref suites,
+                          () =>
+                          {
+                              var r = TextFitRulesCases.SelfTest();
                               return new Suite(r.Passed + r.Failed, r.Failed, r.Report.ToString());
                           }))
                 return 2;
@@ -219,6 +256,17 @@ namespace CompetitiveRounds.Harness
                           }))
                 return 2;
 
+            // The ban lane (ask 2026-11-13): the countdown formatter, the
+            // three ban answers read with every new key optional, the lock's
+            // allow-list, the room sweep's cache and the admin length step.
+            if (!RunSuite("ban", quiet, ref totalRun, ref totalFail, ref suites,
+                          () =>
+                          {
+                              var r = BanRules.SelfTest();
+                              return new Suite(r.Passed + r.Failed, r.Failed, r.Report.ToString());
+                          }))
+                return 2;
+
             // FAQ-R2 M2: the leave-figure 422 is non-terminal in both
             // IsTerminalRefusal overloads, with a mutant per overload.
             if (!RunSuite("ffaleavefigure", quiet, ref totalRun, ref totalFail, ref suites,
@@ -226,6 +274,124 @@ namespace CompetitiveRounds.Harness
                           {
                               var r = FfaLeaveFigureRefusalCases.Run();
                               return new Suite(r.Run, r.Fail, r.Report.ToString());
+                          }))
+                return 2;
+
+            // Ask 15 (the admin menu reorganised): button widths from translated
+            // labels, row packing, pages, scope and colour slots, over every locale.
+            if (!RunSuite("adminmenu", quiet, ref totalRun, ref totalFail, ref suites,
+                          () =>
+                          {
+                              var r = AdminMenuRules.SelfTest();
+                              return new Suite(r.Passed + r.Failed, r.Failed, r.Report.ToString());
+                          }))
+                return 2;
+
+            // ADMIN-UI-1 (A3, A5, the pages' words): the drawings' arithmetic and
+            // palette, the two answers' parser, the words over every locale.
+            if (!RunSuite("admincharts", quiet, ref totalRun, ref totalFail, ref suites,
+                          () =>
+                          {
+                              var r = AdminChartRules.SelfTest();
+                              return new Suite(r.Passed + r.Failed, r.Failed, r.Report.ToString());
+                          }))
+                return 2;
+
+            if (!RunSuite("adminmodel", quiet, ref totalRun, ref totalFail, ref suites,
+                          () =>
+                          {
+                              var r = AdminModel.SelfTest();
+                              return new Suite(r.Passed + r.Failed, r.Failed, r.Report.ToString());
+                          }))
+                return 2;
+
+            if (!RunSuite("adminpages", quiet, ref totalRun, ref totalFail, ref suites,
+                          () =>
+                          {
+                              var r = AdminPageRules.SelfTest();
+                              return new Suite(r.Passed + r.Failed, r.Failed, r.Report.ToString());
+                          }))
+                return 2;
+
+            // Ask 3: what each cosmetic carrier last wrote, and the pick
+            // body's repaint on a colour change.
+            if (!RunSuite("cosmeticcarrier", quiet, ref totalRun, ref totalFail, ref suites,
+                          () =>
+                          {
+                              var r = CosmeticCarrierLedgerCases.SelfTest();
+                              return new Suite(r.Passed + r.Failed, r.Failed, r.Report.ToString());
+                          }))
+                return 2;
+
+            // Ask 14 (the player report form): what a press may send, what each
+            // answer closes, the request's body, and the rows in every locale.
+            if (!RunSuite("playerreport", quiet, ref totalRun, ref totalFail, ref suites,
+                          () =>
+                          {
+                              var r = PlayerReportRules.SelfTest();
+                              return new Suite(r.Passed + r.Failed, r.Failed, r.Report.ToString());
+                          }))
+                return 2;
+
+            // UI pass 1: the page's alpha, the portrait, readable colours, a name's
+            // room, the audit's judgement and the record lines.
+            if (!RunSuite("uipass", quiet, ref totalRun, ref totalFail, ref suites,
+                          () =>
+                          {
+                              var r = UiPassRulesCases.SelfTest();
+                              return new Suite(r.Passed + r.Failed, r.Failed, r.Report.ToString());
+                          }))
+                return 2;
+
+            // CLIENT-FOLD-4-FIX1: the overlay's pure decisions (what an Escape
+            // closes, and the fix's other rules as OverlayRules.cs holds them).
+            if (!RunSuite("overlay", quiet, ref totalRun, ref totalFail, ref suites,
+                          () =>
+                          {
+                              var r = OverlayRulesCases.SelfTest();
+                              return new Suite(r.Passed + r.Failed, r.Failed, r.Report.ToString());
+                          }))
+                return 2;
+
+            // OVT-LEAVE-1: the room-exit leave rule (what a seat sends when it
+            // leaves an ovt_ room), its 1v2 table and the room facts it reads.
+            if (!RunSuite("roomexitleave", quiet, ref totalRun, ref totalFail, ref suites,
+                          () =>
+                          {
+                              var r = RoomExitLeaveRuleCases.SelfTest();
+                              return new Suite(r.Passed + r.Failed, r.Failed, r.Report.ToString());
+                          }))
+                return 2;
+
+            // BINDER-UI-1 (the Collection tab's binder): the clean view and its
+            // options, the card search, the player search's clock, their binder
+            // and the trade tray's one-player rule.
+            if (!RunSuite("binderview", quiet, ref totalRun, ref totalFail, ref suites,
+                          () =>
+                          {
+                              var r = BinderViewRules.SelfTest();
+                              return new Suite(r.Passed + r.Failed, r.Failed, r.Report.ToString());
+                          }))
+                return 2;
+
+            // OVT-LEAVE-1 turn 2: the same rule with the 2v2 table, the team
+            // room's marks and the helpers that feed every mode's marks.
+            if (!RunSuite("roomexitleave2v2", quiet, ref totalRun, ref totalFail, ref suites,
+                          () =>
+                          {
+                              var r = RoomExitLeaveTeamCases.SelfTest();
+                              return new Suite(r.Passed + r.Failed, r.Failed, r.Report.ToString());
+                          }))
+                return 2;
+
+            // The built mod DLL's bytes: the standalone variant marker in UTF-16LE,
+            // no other variant's marker and no path text; the scanner is proven on
+            // planted bytes first, and the case prints the hash of the file it read.
+            if (!RunSuite("dllscan", quiet, ref totalRun, ref totalFail, ref suites,
+                          () =>
+                          {
+                              var r = BuiltDllScan.SelfTest();
+                              return new Suite(r.Passed + r.Failed, r.Failed, r.Report.ToString());
                           }))
                 return 2;
 

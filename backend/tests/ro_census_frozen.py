@@ -3942,7 +3942,7 @@ FROZEN_COUNT = (COARSE_COUNT + COMPLETE_COUNT + R10_COUNT + R10_MERGE_COUNT
 # re-derivation; FROZEN_COUNT is 898 after the stack's block above (890 on the lane alone).
 MDPL_FROZEN = {
     'api/main.py': [
-        # main.py:48691, the docstring of _deletion_arm_every_statement, prose matched by the word PostgreSQL;
+        # main.py:48706, the docstring of _deletion_arm_every_statement, prose matched by the word PostgreSQL;
         #  it holds no DSN
         ('dsntext', ('MDPL r1, the hold-time figure; r2 HIGH 1, one armed path. For the\n'
                      "    length of one attempt, every statement the attempt's connection sends\n"
@@ -3983,7 +3983,7 @@ MDPL_FROZEN = {
                      '    most until its deadline (at most _DELETION_BUDGET_S after arrival)\n'
                      "    plus one arming's round trip, then its rollback. Returns the undo,\n"
                      '    which the bound runs when the attempt ends.')),
-        # main.py:48976, the docstring of _deletion_bounded, prose matched by the word PostgreSQL; it holds no
+        # main.py:48991, the docstring of _deletion_bounded, prose matched by the word PostgreSQL; it holds no
         #  DSN
         ('dsntext', ("The account deletion's bound (MDPL R6). The whole transaction runs\n"
                      '    again from fresh reads when PostgreSQL ends it as a deadlock victim or\n'
@@ -4000,7 +4000,7 @@ MDPL_FROZEN = {
                      '    round trip. Used up: 503 account_cleanup_contended with nothing written;\n'
                      '    the client\'s line reads "Deletion failed", which is true, and a second\n'
                      "    click starts afresh. FastAPI reads the wrapped function's signature.")),
-        # main.py:48657, the docstring of _deletion_signal_of, prose matched by the word PostgreSQL; it holds
+        # main.py:48672, the docstring of _deletion_signal_of, prose matched by the word PostgreSQL; it holds
         #  no DSN
         ('dsntext', ("The deletion's signal for a PostgreSQL error inside an attempt, or\n"
                      '    None when the error is not one of its two timeouts: a 57014\n'
@@ -4008,20 +4008,20 @@ MDPL_FROZEN = {
                      '    deadline has passed, is _DeletionPastDeadline; a 55P03 before it is a\n'
                      '    lock wait that reached _DELETION_WAIT_CAP_S, a held row or key\n'
                      '    (_DeletionRowHeld).')),
-        # main.py:48681, _deletion_listen: SQLAlchemy's event module, to add the before_cursor_execute
+        # main.py:48696, _deletion_listen: SQLAlchemy's event module, to add the before_cursor_execute
         #  listener that arms one attempt's statements on that attempt's own connection
         ('import', 'from sqlalchemy import event'),
-        # main.py:48686, _deletion_unlisten: the same module, to remove that listener
+        # main.py:48701, _deletion_unlisten: the same module, to remove that listener
         ('import', 'from sqlalchemy import event'),
     ],
     'api/main.py#complete': [
-        # main.py:48854, `getattr(db, "__dict__", {})` in the attempt's undo: the session's own instance
+        # main.py:48869, `getattr(db, "__dict__", {})` in the attempt's undo: the session's own instance
         #  attributes, so that only the methods the attempt set are taken back
         ('alias', 'str __dict__'),
-        # main.py:48857, the undo removes a method the attempt set, only while the session still holds that
+        # main.py:48872, the undo removes a method the attempt set, only while the session still holds that
         #  same function
         ('dynamic', 'delattr(db, name)'),
-        # main.py:48851, puts the attempt's armed flush, commit and begin_nested on the session
+        # main.py:48866, puts the attempt's armed flush, commit and begin_nested on the session
         ('dynamic', 'setattr(db, name, fn)'),
     ],
     'tests/closed_walk.py#complete': [
@@ -4182,3 +4182,114 @@ MOTION_SIZE_COUNT = 1
 for _k, _v in MOTION_SIZE_FROZEN.items():
     FROZEN[_k] = list(FROZEN.get(_k, [])) + list(_v)
 FROZEN_COUNT = FROZEN_COUNT + MOTION_SIZE_COUNT
+# The trial join of the client fold and the server stack (Beta 11, the integrator's ruling of 1 Dec 2026
+# 08:26:40Z on the question of 08:25:02Z): three forms of api/main.py, two coarse and one complete, all from the
+# fold's REPORT-OBS wrapper (1012e9ee), each row below with its file:line at the joined main.py and its reason.
+# Two are docstrings matched as text and one is the attribute name functools.wraps sets; none opens a
+# connection, names a DSN or a role, or runs an identity statement. Frozen by hand, not by a re-derivation;
+# FROZEN_COUNT is 911 after this block (908 before it).
+REPORT_OBS_FROZEN = {
+    'api/main.py': [
+        # main.py:60821, the docstring of _report_obs_after_answer (def at 60287): prose on when the REPORT-OBS
+        #  line is written; it holds no DSN
+        ('dsntext', ('The decorator each report route that takes an observation blob carries,\n'
+                     '    directly under its @app.post. The REPORT-OBS line is written after the\n'
+                     '    route function has RETURNED its answer, and only then: a request that\n'
+                     '    ends in an exception, raised by the route or by anything it calls, writes\n'
+                     '    no line, and neither does a returned answer whose status_code is 400 or\n'
+                     '    above. So the line is written for a settled answer, a duplicate answer and\n'
+                     '    an accepted-window (202) answer, at most once per call. functools.wraps\n'
+                     '    keeps the signature FastAPI reads (inspect.signature follows __wrapped__);\n'
+                     '    report and request are taken by name or by position. What FastAPI\n'
+                     '    registers is this wrapper; _keep_route_body, above @app.post, leaves the\n'
+                     '    module name bound to the route function itself. The line is written by\n'
+                     '    the total helper inside its own guard, so it never changes the answer.')),
+        # main.py:60854, the docstring of _keep_route_body (def at 60320): prose on which function the module
+        #  name stays bound to; it holds no DSN
+        ('dsntext', ('Stands ABOVE @app.post on each route that carries\n'
+                     '    _report_obs_after_answer: FastAPI has registered the wrapper, and the\n'
+                     '    module name stays bound to the route function itself (its __wrapped__).\n'
+                     "    So every reader of the route's own compiled code (the /health markers\n"
+                     '    derived from co_names and co_consts) reads the body, and a direct caller\n'
+                     '    (the FFA journal settlement, which passes no request) calls the body and\n'
+                     '    writes no REPORT-OBS line, as before the wrapper.')),
+    ],
+    'api/main.py#complete': [
+        # main.py:60861, _keep_route_body's getattr(endpoint, "__wrapped__", endpoint): the attribute
+        #  functools.wraps sets on the wrapper, read to reach the route function itself
+        ('alias', 'str __wrapped__'),
+    ],
+}
+REPORT_OBS_COUNT = 3
+for _k, _v in REPORT_OBS_FROZEN.items():
+    FROZEN[_k] = list(FROZEN.get(_k, [])) + list(_v)
+FROZEN_COUNT = FROZEN_COUNT + REPORT_OBS_COUNT
+
+# The four forms of the fold's not-recorded observation rule (Beta 11 fold join, fix 13d; the integrator's
+# judgement of 1 Dec 2026 on RO-CENSUS-FOUR-P4.md): one complete form of api/schemas.py and three forms of
+# tests/test_title_ladder_hooks_live.py, all from the client fold's fix 1 of 19 Nov (006100ff, 76d5b62e),
+# which the fold never froze. Each row below with its file:line at the joined tip and its reason. None opens a
+# connection other than the live test's own, names a DSN or a role of its own, or runs an identity
+# statement. Frozen by hand, not by a re-derivation; FROZEN_COUNT is 915 after this block (911 before it).
+OBS_NOT_RECORDED_FROZEN = {
+    'api/schemas.py#complete': [
+        # schemas.py:2131, the not-recorded name walk: getattr(model, name, None) reads a declared field of the
+        #  validated report model; the name comes from the model's own model_fields, never from the request body
+        ('dynamic', 'getattr(model, name, None)'),
+    ],
+    'tests/test_title_ladder_hooks_live.py': [
+        # test_title_ladder_hooks_live.py:2402, the sixth call of the harness's bound opener, in the 2v2/1v2
+        #  REPORT-OBS live case: the attribute load (the five other calls are frozen above)
+        ('opener', 'Load harness.connect_bound'),
+    ],
+    'tests/test_title_ladder_hooks_live.py#complete': [
+        # test_title_ladder_hooks_live.py:2402, the same call: the file's own DSN variable and the case's schema
+        ('call', 'harness.connect_bound(DSN, schema)'),
+        # test_title_ladder_hooks_live.py:2377, the new case's inner coroutine around the :2402 call, as each
+        #  of the file's 21 other cases has one
+        ('wrapper', ('async def _go():\n'
+                     '    async with _case() as (schema, sm):\n'
+                     '        ids = await _seed(sm)\n'
+                     "        if mode == '2v2':\n"
+                     "            sid = await _team_series(sm, ids, 'team_lhOBS')\n"
+                     "            body = _report_2v2(sid, 'team_lhOBS_000001_r1').model_dump(mode='json')\n"
+                     "            body['t1b_telemetry'] = {'kills': 2001, 'deaths': 3, 'fps_timeline': '60,61'}\n"
+                     "            body['t2a_telemetry'] = 'not-an-object'\n"
+                     "            body.update(point_timeline='1:0,2:0', point_times='9' * 513)\n"
+                     '            report = schemas.TeamMatchReport.model_validate(body)\n'
+                     "            fn, want = (_served('/api/v1/team/matches'), 't1b_telemetry.kills, t2a_telemetry, point_times')\n"
+                     '        else:\n'
+                     '            lid = await _ffa_lobby(sm, ids)\n'
+                     "            body = _report_ffa(lid, 'ffa_lhOBS_r1', _ffa_game(), P1).model_dump(mode='json')\n"
+                     "            body['players'][1]['telemetry'] = {'deaths': 2001, 'death_times': '12.5,40', 'ping_avg': 40}\n"
+                     "            body['players'][2]['telemetry'] = [1, 2]\n"
+                     '            report = schemas.FfaMatchReport.model_validate(body)\n'
+                     "            fn, want = (_served('/api/v1/ffa/matches'), 'players[1].telemetry.deaths, players[2].telemetry')\n"
+                     '        async with sm() as db:\n'
+                     '            answer, exc, lines = await _call(fn, report, _BodyRequest(body), db)\n'
+                     '        assert exc is None and answer is not None, (answer, exc, lines)\n'
+                     "        obs = [ln for ln in lines if ln.startswith('[REPORT-OBS]')]\n"
+                     "        assert obs == [f'[REPORT-OBS] {mode} report: taken as not recorded: {want}'], obs\n"
+                     '        assert len(hook_calls) == 1 and hook_calls[0][1] == str(answer.match_id), hook_calls\n'
+                     '        conn = await harness.connect_bound(DSN, schema)\n'
+                     '        try:\n'
+                     "            if mode == '2v2':\n"
+                     "                row = await conn.fetchrow('SELECT point_timeline, point_times FROM team_matches WHERE id = $1', answer.match_id)\n"
+                     "                assert (row['point_timeline'], row['point_times']) == ('1:0,2:0', None), row\n"
+                     "                tel = {r['steam_id']: r for r in await conn.fetch('SELECT p.steam_id, t.kills, t.deaths, t.fps_timeline   FROM team_match_telemetry t JOIN players p ON p.id = t.player_id  WHERE t.match_id = $1', answer.match_id)}\n"
+                     '                assert set(tel) == {P2}, sorted(tel)\n'
+                     "                assert (tel[P2]['kills'], tel[P2]['deaths'], tel[P2]['fps_timeline']) == (None, 3, '60,61'), dict(tel[P2])\n"
+                     '            else:\n'
+                     "                rows = {r['steam_id']: r for r in await conn.fetch('SELECT p.steam_id, f.deaths, f.death_times, f.ping_avg, f.placement   FROM ffa_match_players f JOIN players p ON p.id = f.player_id  WHERE f.match_id = $1', answer.match_id)}\n"
+                     '                assert set(rows) == {P1, P2, P3, P4}, sorted(rows)\n'
+                     "                assert (rows[P2]['deaths'], rows[P2]['death_times'], rows[P2]['ping_avg']) == (None, '12.5,40', 40), dict(rows[P2])\n"
+                     "                assert (rows[P3]['deaths'], rows[P3]['death_times'], rows[P3]['ping_avg']) == (None, None, None), dict(rows[P3])\n"
+                     "                assert rows[P1]['placement'] == 1, dict(rows[P1])\n"
+                     '        finally:\n'
+                     '            await conn.close()')),
+    ],
+}
+OBS_NOT_RECORDED_COUNT = 4
+for _k, _v in OBS_NOT_RECORDED_FROZEN.items():
+    FROZEN[_k] = list(FROZEN.get(_k, [])) + list(_v)
+FROZEN_COUNT = FROZEN_COUNT + OBS_NOT_RECORDED_COUNT

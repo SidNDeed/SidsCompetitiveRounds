@@ -329,26 +329,33 @@ def test_s7_s24_each_room_edge_evaluates_and_reds_only_its_own_row(edge, other):
 
 # S8 ------------------------------------------------------------------------
 
-ROWS = {"auto": ('"SAvAuto"', "avatarAutoTxt =", "AvatarDefaults.SetAuto(", "internal static void SetAuto(bool on)", 'Evaluate("E8-auto");'),
-        "mod": ('"SAvMod"', "avatarModTxt =", "AvatarDefaults.SetModded(", "internal static void SetModded(int slot)", 'Evaluate("E8-modded");'),
-        "van": ('"SAvVan"', "avatarVanTxt =", "AvatarDefaults.SetVanilla(", "internal static void SetVanilla(int slot)", 'Evaluate("E8-vanilla");')}
+# Ask 5, turn 2 (the ask of 25 Nov): the three settings rows left the
+# settings menu; the three choices under the game's own preset grid call the
+# same writers, each from its own case of AvatarGridControls.Step, and each
+# writer is still edge E8.
+GC = "AvatarGridControls.cs"
+STEP = "internal static bool Step(AvatarChoice kind)"
+ROWS = {"auto": ("case AvatarChoice.Auto:", "AvatarDefaults.SetAuto(", "internal static void SetAuto(bool on)", 'Evaluate("E8-auto");'),
+        "mod": ("case AvatarChoice.Modded:", "AvatarDefaults.SetModded(", "internal static void SetModded(int slot)", 'Evaluate("E8-modded");'),
+        "van": ("case AvatarChoice.Vanilla:", "AvatarDefaults.SetVanilla(", "internal static void SetVanilla(int slot)", 'Evaluate("E8-vanilla");')}
 
 
 def _s8(src, row):
-    key, end, setter, sig, _ = ROWS[row]
-    t = src[NU]
-    assert t.count(key + ", I18n.Tr(") == 1
-    i = t.index(key + ", I18n.Tr(")
-    j = t.index(end, i)
-    assert _code(t[i:j]).count(setter) == 1, "the %s row's callback does not call its writer" % row
+    case, setter, sig, _ = ROWS[row]
+    step = _body(src[GC], STEP)
+    assert step.count(case) == 1, "the %s choice has %d cases" % (row, step.count(case))
+    i = step.index(case)
+    j = step.index("break;", i)
+    assert step[i:j].count(setter) == 1, "the %s choice does not call its writer" % row
+    assert sum(_code(t).count(setter) for t in src.values()) == 1, "the %s writer has another caller" % row
     assert _body(src[AD], sig, "internal static class AvatarDefaults").count("Evaluate(") == 1
 
 
 @pytest.mark.parametrize("row,other", [("auto", "mod"), ("mod", "van"), ("van", "auto")])
-def test_s8_each_settings_row_is_edge_e8(row, other):
+def test_s8_each_choice_under_the_grid_is_edge_e8(row, other):
     _check(lambda s: _s8(s, row),
-           lambda s: _drop(s, AD, ROWS[row][4]),
-           lambda s: _drop(s, AD, ROWS[other][4]))
+           lambda s: _drop(s, AD, ROWS[row][3]),
+           lambda s: _drop(s, AD, ROWS[other][3]))
 
 
 # S9 / S10 / S13 / S25 (the apply) -------------------------------------------
@@ -1358,6 +1365,119 @@ def test_s36_a_select_outside_the_held_depth_reds():
 # test to go red on each and stay green on a neighbouring twin.
 
 PRODPROBE = Path(REPO) / "tools" / "item19-controls" / "prodprobe"
+# FIX 1 N2: the plugin files the production probe compiles (its csproj names the same set)
+PROBE_PLUGIN_SET = (AD, AR, "AvatarGridRules.cs")
+_TYPE_DECL = re.compile(r"^[ \t]*(?:(?:public|internal|private|protected|static|sealed|abstract|partial|readonly)\s+)*"
+                        r"(?:class|struct|enum|interface)\s+(\w+)", re.M)
+
+
+_TOP_TYPES = {}
+
+
+def _top_types(text):
+    """The types a file declares at namespace level (brace depth 0 or 1), kept per text."""
+    got = _TOP_TYPES.get(text)
+    if got is None:
+        m = mask_code(text) if "class" in text or "enum" in text or "struct" in text else ""
+        got, depth, last = set(), 0, 0
+        for mo in _TYPE_DECL.finditer(m):
+            seg = m[last:mo.start()]
+            depth += seg.count("{") - seg.count("}")
+            last = mo.start()
+            if depth <= 1:
+                got.add(mo.group(1))
+        _TOP_TYPES[text] = got
+    return got
+
+
+def _probe_src(src):
+    s = dict(src)
+    for k, f in (("@stubs", "Stubs.cs"), ("@csproj", "item19-prodprobe.csproj")):
+        with io.open(str(PRODPROBE / f), encoding="utf-8") as fh:
+            s[k] = fh.read()
+    return s
+
+
+# FIX 1B R5c: an identifier of the code that is not a member's name: not after a dot (a member access), and not
+# before an opening parenthesis (a method's call or declaration) unless after `new` (a construction). FIX 1C C5: a
+# type named through the plugin's one namespace (`CompetitiveRounds.T`, `global::CompetitiveRounds.T`) is read too:
+# the identifier after that prefix is a top-level plugin type, whatever follows it
+_IDENT = re.compile(r"(?<![\w@.])(?:global::)?CompetitiveRounds\.([A-Za-z_]\w*)"
+                    r"|\bnew\s+(?:(?:global::)?CompetitiveRounds\.)?([A-Za-z_]\w*)|(?<![\w@.])([A-Za-z_]\w*)\b(?!\s*\()")
+
+
+def probe_set_closes(src):
+    """The probe builds only if every plugin type its plugin files name is in the set or
+    stood in for by Stubs.cs, and its csproj compiles exactly that set (N2: AvatarDefaults
+    came to name AvatarGridRules and AvatarGridControls; neither was in the set)."""
+    items = re.findall(r'<Compile Include="([^"]+)"', src["@csproj"])
+    pset = [f for f in items if f not in ("Stubs.cs", "ProdProbe.cs")]
+    plugin_types = set()
+    for f, t in src.items():
+        if f.endswith(".cs") and not f.startswith("@"):
+            plugin_types.update(_top_types(t))
+    have = set(_TYPE_DECL.findall(mask_code(src["@stubs"])))
+    for f in pset:
+        have.update(_TYPE_DECL.findall(src[f]))
+    named = set()
+    for f in pset:
+        # FIX 1B R5c: ONE rule for every form a type's name takes (a field or parameter type, a cast, `is`,
+        # `typeof`, a static access, a construction, a generic argument, an array): every identifier of the code,
+        # strings and comments blanked (mask_code), that is a plugin type's name; a member's name is not read
+        # (_IDENT), and a type named through the plugin's namespace, plain or global::, is read (FIX 1C C5)
+        named.update(a or b or c for a, b, c in _IDENT.findall(mask_code(src[f])))
+    missing = sorted((named & plugin_types) - have)
+    assert not missing, "the probe's set names plugin types it neither compiles nor stubs: %s" % missing
+
+
+def test_n2_the_production_probe_compiles_every_plugin_type_its_files_name():
+    items = re.findall(r'<Compile Include="([^"]+)"', _probe_src({})["@csproj"])
+    assert sorted(items) == sorted(("Stubs.cs", "ProdProbe.cs") + PROBE_PLUGIN_SET), items   # the fixture copies this set
+    _check(lambda s: probe_set_closes(_probe_src(s) if "@stubs" not in s else s),
+           lambda s: _replace(_probe_src(s), "@csproj", '    <Compile Include="AvatarGridRules.cs" />\n', ""),
+           lambda s: _replace(_probe_src(s), "@stubs", "        internal static int Painted;", "        internal static int Painted;   // control"))
+
+
+def test_n2_r5c_every_form_of_a_type_name_is_read_and_a_string_or_comment_is_not():
+    """FIX 1B R5c: a plugin type the probe neither compiles nor stubs, planted in a probe file in each form, is red;
+    the same name in a string or a comment stays green."""
+    base = _probe_src(_tree())
+    probe_set_closes(base)
+    have = set(_TYPE_DECL.findall(mask_code(base["@stubs"])))
+    for f in PROBE_PLUGIN_SET:
+        have.update(_TYPE_DECL.findall(base[f]))
+    outside = sorted(t for f, x in base.items() if f.endswith(".cs") and not f.startswith("@") for t in _top_types(x)
+                     if t not in have)
+    assert len(outside) >= 2, "fewer than two plugin types stand outside the probe's set to plant"
+    # FIX 1C C5: two plugin types, each in every form, the namespace-prefixed ones among them
+    for ty in outside[:2]:
+        forms = {"field type": "static %s f;" % ty, "parameter type": "static void M(%s p) { }" % ty,
+                 "cast": "static object M(object o) { return (%s)o; }" % ty, "is": "static bool M(object o) { return o is %s; }" % ty,
+                 "typeof": "static object M() { return typeof(%s); }" % ty, "static access": "static object M() { return %s.X; }" % ty,
+                 "construction": "static object M() { return new %s(); }" % ty,
+                 "generic argument": "static object M() { return new System.Collections.Generic.List<%s>(); }" % ty,
+                 "array": "static %s[] f;" % ty,
+                 "namespace field type": "static CompetitiveRounds.%s f;" % ty,
+                 "namespace construction": "static object M() { return new CompetitiveRounds.%s(); }" % ty,
+                 "global namespace field type": "static global::CompetitiveRounds.%s f;" % ty,
+                 "global namespace construction": "static object M() { return new global::CompetitiveRounds.%s(); }" % ty,
+                 "namespace static access": "static object M() { return CompetitiveRounds.%s.X; }" % ty}
+        for form, member in forms.items():
+            planted = dict(base)
+            planted[AD] = base[AD] + "\ninternal static class ZzPlant { %s }\n" % member
+            try:
+                probe_set_closes(planted)
+            except AssertionError as e:
+                assert ty in str(e), (form, str(e))
+            else:
+                raise AssertionError("the %s form of %s was not read" % (form, ty))
+    for form, member in {"string": "static string S = \"%s\";" % ty, "comment": "// %s\n" % ty}.items():
+        ctl = dict(base)
+        ctl[AD] = base[AD] + "\ninternal static class ZzPlant { %s }\n" % member
+        probe_set_closes(ctl)
+    _check(lambda s: probe_set_closes(_probe_src(s) if "@stubs" not in s else s),
+           lambda s: _replace(_probe_src(s), "@stubs", "    internal static class AvatarGridControls\n", "    internal static class AvatarGridControlsGone\n"),
+           lambda s: _replace(_probe_src(s), "@stubs", "            Painted++;", "            Painted += 1;"))
 PRODPROBE_IDS = ("H6a", "H6b", "H6c", "H9c", "H9s", "M3t", "BRM4", "M8apply", "M8room", "L1sprite", "L1announce",
                  # fix pass 3 (Codex BUILD round 3): a debt cleared only on a committed
                  # read-back (H9t, H9r, M3x), the line on every exit (M8e2, M8e3,
@@ -1397,7 +1517,9 @@ def prodprobe(tmp_path_factory):
     d = tmp_path_factory.mktemp("prodprobe")
     for f in ("Stubs.cs", "ProdProbe.cs", "item19-prodprobe.csproj"):
         shutil.copyfile(str(PRODPROBE / f), str(d / f))
-    for f in (AD, AR):
+    # FIX 1 N2: AvatarDefaults names AvatarGridRules (copied, the real file) and
+    # AvatarGridControls.Paint (a stand-in in Stubs.cs: the controls need the reflection UI)
+    for f in PROBE_PLUGIN_SET:
         shutil.copyfile(str(PLUGIN / f), str(d / f))
     b = subprocess.run([dotnet, "build", str(d / "item19-prodprobe.csproj"), "-c", "Release", "-nologo", "-v", "q"],
                        capture_output=True, text=True, timeout=600)
@@ -1425,35 +1547,31 @@ def test_s35_the_production_evaluator_holds(prodprobe, pid):
     assert verdict == "PASS", "%s: %s" % (pid, detail)
 
 
-# i18n gate part 3 (design 2.10): 25 new keys (the two swap refusals are not on
-# this lane) plus the reused "Preset {0}" carry es/ru/uk/sv drafts -----------
+# i18n gate part 3 (design 2.10): item 19's keys plus the reused "Preset {0}"
+# carry es/ru/uk/sv drafts. Ask 5, turn 2: the 18 keys of the settings rows
+# (labels, help bodies, reasons, option labels) and of the grid's legend left
+# with them, no code draws them; the three choices' words under the game's own
+# grid joined. 25 - 18 + 3 = 10. ADD 2 (L3, L4): the red line's one key of
+# that turn (never released) gave way to two red-line keys, one per reason a
+# red tile's preset is not used, and four answers to a press that changes
+# nothing. 10 - 1 + 6 = 15 -------------------------------------------------------
 
 ITEM19_LITERALS = [
-    "Avatar auto-switch: <color=#88CCFF>ON</color>",
-    "Avatar auto-switch: <color=#88CCFF>OFF</color>",
-    "Modded avatar: <color=#88CCFF>{0}</color>",
-    "Vanilla avatar: <color=#88CCFF>{0}</color>",
-    "Modded avatar",
-    "Vanilla avatar",
-    "Not set",
-    "Preset {0} — has items an unmodded player cannot see",
-    "No preset is free of modded items yet.",
-    "Avatar defaults",
-    "Gold ring: your modded default",
-    "Blue ring: your vanilla default",
-    "Both rings: this preset is both of your defaults",
-    "Red ring: this preset has items an unmodded player cannot see, so it cannot be your vanilla default",
+    "Avatar auto-switch: <color=#88FF88>ON</color>",
+    "Avatar auto-switch: <color=#FF9966>OFF</color>",
+    "Modded avatar, <color=#FFD94D>gold ring</color>: {0}",
+    "Vanilla avatar, <color=#7FD4FF>blue ring</color>: {0}",
+    "<color=#FF6B6B>Red ring</color> on preset {0}: it has items an unmodded player cannot see, so it is not used as your vanilla avatar",
+    "<color=#FF6B6B>Red ring</color> on preset {0}: it has never been customised, so it is not used as your vanilla avatar",
+    "Change this in the menu, outside a game room",
+    "Your own avatar is being put back first: try again in a moment",
+    "No preset has been customised yet: build one in the character menu first",
+    "No preset an unmodded player can see yet: build one from base-game items only",
     "Switched to your vanilla avatar for this room.",
     "Switched back to your modded avatar.",
     "Your vanilla avatar preset has items an unmodded player cannot see, so your avatar was not switched.",
     "That preset has never been customised, so your avatar was not switched.",
     "To make a preset an unmodded opponent can see: open the character menu, choose an empty preset, and build the face from base-game eyes, mouths and details only.",
-    "Modded eyes, mouths and details are drawn by the mod. A player without the mod sees an empty slot where each one should be. This picks the plain preset for you in games where that would happen, and gives you your own face back when you leave.",
-    "The preset you wear everywhere the mod is running: ranked, 2v2, 1v2, FFA and private games where everyone has the mod.",
-    "The preset you wear in Quick Match and in any game where somebody does not have the mod. Only presets a base-game player's own game can load are offered here, because those are the only ones an unmodded opponent can actually see. To make a preset an unmodded opponent can see: open the character menu, choose an empty preset, and build the face from base-game eyes, mouths and details only.",
-    "keeps a modded avatar out of games where it renders with holes",
-    "any preset; this is the one you wear everywhere else",
-    "only presets an unmodded opponent's own loader can resolve are visible to them",
 ]
 REUSED = "Preset {0}"
 _ENTRY = re.compile(r'\[("(?:[^"\\]|\\.)*")\]\s*=\s*("(?:[^"\\]|\\.)*")')
@@ -1482,7 +1600,7 @@ def test_i18n_every_item_19_literal_is_a_harvested_source_key():
         strings = set(json.load(fh)["strings"])
     missing = [k for k in ITEM19_LITERALS + [REUSED] if k not in strings]
     assert not missing, missing
-    assert len(set(ITEM19_LITERALS)) == 25
+    assert len(set(ITEM19_LITERALS)) == 15
 
 
 def test_i18n_part_3_every_key_carries_four_drafts():

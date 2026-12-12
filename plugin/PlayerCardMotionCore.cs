@@ -16,21 +16,54 @@ namespace CompetitiveRounds
         internal const int ATLAS_COLUMNS = 8;              // pc_motion.ATLAS_COLUMNS
         internal const int CARD_CELL = 256, TILE_CELL = 96; // pc_motion.CARD_CELL / TILE_CELL
         internal const int CARD_ATLAS_MAX_BYTES = 12 << 20, TILE_ATLAS_MAX_BYTES = 6 << 20;
+        // COSMETIC-ANIM-1: the server's size table (CONTRACT-MOTION-SIZES). The
+        // released names "card" and "tile" stand as before; the larger names are
+        // asked first and fall back to the released name once an address
+        // (SizeFallback) when the server does not know them or the atlas is over
+        // its cap.
+        internal const string CARD = "card", TILE = "tile", CARD_LARGE = "card384", TILE_LARGE = "tile144";
+        internal const int CARD_LARGE_CELL = 384, TILE_LARGE_CELL = 144;
+        internal const int CARD_LARGE_MAX_BYTES = 27 << 20, TILE_LARGE_MAX_BYTES = 27 << 19;
         internal const int FRAMES_MAX = 120;
         internal const double COOLDOWN_429_S = 60.0;       // S2.7: a 429 stops every motion request this long
-        internal const long CACHE_CAP_BYTES = 64L << 20;   // S5.6: decoded atlases, width x height x 4
+        // S5.6: decoded atlases, width x height x 4, capped at ONE card384 atlas of
+        // 120 frames (3072 x 5760 x 4 = 70,778,880) and FOUR tile144 atlases of 120
+        // frames (4 x 1152 x 2160 x 4 = 39,813,120): 110,592,000 bytes (105.5 MiB).
+        internal const long CACHE_CAP_BYTES = 110592000L;
 
         // The overlay's box on the face, as fractions of the 750x1050 card (the
         // tile is the same box at half size): the portrait window
         // (pc_motion.CARD_WINDOW = 80,150,670,740) that the atlas cells crop.
         internal const float WIN_X = 80f / 750f, WIN_Y = 150f / 1050f, WIN_W = 590f / 750f, WIN_H = 590f / 1050f;
 
+        /// <summary>One row of the size table: the cell edge and the encoded
+        /// byte cap of a size name. False for a name the table does not hold.</summary>
+        internal static bool SizeRow(string size, out int cell, out int cap)
+        {
+            switch (size)
+            {
+                case CARD: cell = CARD_CELL; cap = CARD_ATLAS_MAX_BYTES; return true;
+                case TILE: cell = TILE_CELL; cap = TILE_ATLAS_MAX_BYTES; return true;
+                case CARD_LARGE: cell = CARD_LARGE_CELL; cap = CARD_LARGE_MAX_BYTES; return true;
+                case TILE_LARGE: cell = TILE_LARGE_CELL; cap = TILE_LARGE_MAX_BYTES; return true;
+                default: cell = 0; cap = 0; return false;
+            }
+        }
+
+        /// <summary>The name asked first for the full card or a tile.</summary>
+        internal static string Preferred(bool card) { return card ? CARD_LARGE : TILE_LARGE; }
+
+        /// <summary>The released name a larger name falls back to; null for a
+        /// released name or an unknown one (nothing falls back from them).</summary>
+        internal static string Released(string size) { return size == CARD_LARGE ? CARD : size == TILE_LARGE ? TILE : null; }
+
         /// <summary>Cell edge, atlas width and height for `frames` at `size`
-        /// ("card" or "tile"): eight columns, row-major, ceil(frames / 8) rows.
-        /// False for an unknown size or a frame count outside 1-120.</summary>
+        /// (a name of the size table): eight columns, row-major, ceil(frames / 8)
+        /// rows. False for an unknown size or a frame count outside 1-120.</summary>
         internal static bool AtlasShape(int frames, string size, out int cell, out int w, out int h)
         {
-            cell = size == "card" ? CARD_CELL : size == "tile" ? TILE_CELL : 0;
+            int cap;
+            if (!SizeRow(size, out cell, out cap)) cell = 0;
             w = h = 0;
             if (cell == 0 || frames < 1 || frames > FRAMES_MAX) return false;
             w = ATLAS_COLUMNS * cell;
@@ -38,7 +71,7 @@ namespace CompetitiveRounds
             return true;
         }
 
-        internal static int AtlasByteCap(string size) { return size == "card" ? CARD_ATLAS_MAX_BYTES : TILE_ATLAS_MAX_BYTES; }
+        internal static int AtlasByteCap(string size) { int cell, cap; return SizeRow(size, out cell, out cap) ? cap : 0; }
 
         /// <summary>The IHDR before anything allocates by it: exactly the shape
         /// the frame count implies, 8-bit RGBA, not interlaced.</summary>
@@ -251,9 +284,69 @@ namespace CompetitiveRounds
         internal void Reset() { _stoppedSerial = -1; _retrySerial = -1; _retried.Clear(); }
     }
 
+    /// <summary>The larger size names' fallback (COSMETIC-ANIM-1). An address is
+    /// one print's motion at one locale, "print/motion_rev/locale". The larger
+    /// name is asked first. A 404 on it -- an older server answers a name it
+    /// does not know with 404 "Not found", and every server answers an atlas
+    /// over its cap with 404 motion_too_large -- moves that address to the
+    /// released name: the larger address is remembered and not asked again while it
+    /// stands among the last MAX_KEYS addresses remembered (an older one is let go
+    /// and may be asked once more), the request gate is not told, and the released name's own answer
+    /// goes through the gate as before (any refusal of it ends the visit's
+    /// requests). Nothing else falls back; a released name never does.</summary>
+    internal sealed class SizeFallback
+    {
+        internal const int MAX_KEYS = 4096;
+        internal const string UNKNOWN_NAME = "http", TOO_LARGE = "motion_too_large";
+
+        /// <summary>The order of a refused atlas answer: the fallback first; the
+        /// gate only when it does not fall back. True when it fell back (the
+        /// gate was not told; `next` is Stop and unused).</summary>
+        internal static bool Route(SizeFallback fb, MotionRequestGate gate, string addr, string size, int serial, double now,
+                                   int status, string error, int retryAfter, string key, out MotionRequestGate.Next next, out double retryAt)
+        {
+            retryAt = 0;
+            next = MotionRequestGate.Next.Stop;
+            if (fb.OnRefusal(addr, size, status, error)) return true;
+            next = gate.OnAnswer(serial, now, status, error, retryAfter, key, out retryAt);
+            return false;
+        }
+        private readonly HashSet<string> _fell = new HashSet<string>(StringComparer.Ordinal);
+        private readonly Queue<string> _order = new Queue<string>();
+
+        internal int Count { get { return _fell.Count; } }
+
+        /// <summary>The size name to ask for `addr` on the full card or a tile.</summary>
+        internal string Pick(string addr, bool card)
+        {
+            string large = PlayerCardMotionCore.Preferred(card);
+            return _fell.Contains(addr + "/" + large) ? PlayerCardMotionCore.Released(large) : large;
+        }
+
+        /// <summary>A refusal of `size` at `addr` with HTTP `status` and the
+        /// error code ApiClient.PcErrorCode read from it: true when it falls back
+        /// (the caller drops that atlas and asks the released name next, without
+        /// telling the gate); false when the gate decides as today. Only the
+        /// atlas route's two 404 answers fall back: the plain-string detail
+        /// "Not found" (read as "http": a name the server does not know) and
+        /// motion_too_large (over the name's cap).</summary>
+        internal bool OnRefusal(string addr, string size, int status, string error)
+        {
+            if (status != 404 || PlayerCardMotionCore.Released(size) == null) return false;
+            if (error != UNKNOWN_NAME && error != TOO_LARGE) return false;
+            string k = addr + "/" + size;
+            if (_fell.Contains(k)) return false;
+            _fell.Add(k);
+            _order.Enqueue(k);
+            while (_order.Count > MAX_KEYS) _fell.Remove(_order.Dequeue());
+            return true;
+        }
+    }
+
     /// <summary>The decoded-atlas budget (S5.6): an LRU keyed (print,
     /// motion_rev, size), each entry counted as width x height x 4, capped at
-    /// 64 MiB. Entries with a live overlay are pinned and never evicted; when
+    /// CACHE_CAP_BYTES (one card384 atlas and four tile144 atlases of 120
+    /// frames). Entries with a live overlay are pinned and never evicted; when
     /// every remaining entry is pinned the cap is exceeded rather than a face
     /// blanked (PlayerCardFaces.Admit's rule). An evicted key is handed to
     /// `release`, which destroys every cell sprite and then the texture.</summary>

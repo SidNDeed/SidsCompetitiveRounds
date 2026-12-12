@@ -1481,3 +1481,42 @@ def test_every_unguarded_statement_kind_is_named_in_the_prose_that_discloses_it(
         "claim counts as disclosed, so this check cannot tell a disclosure "
         "from a passing mention: %r"
         % (_undisclosed_statement_work(elsewhere),))
+
+
+# -- Client fold fix 1 (M1): the fold's migrations carry 403's four limits --------------
+
+_FOLD_LIMITS = (
+    "SET LOCAL lock_timeout = '5s';",
+    "SET LOCAL idle_in_transaction_session_timeout = '5s';",
+    "SET LOCAL statement_timeout = '25s';",
+    "SET LOCAL synchronous_commit = local;",
+)
+_FOLD_FILES = ("403_report_mode_parity.sql", "rollback_403_report_mode_parity.sql",
+               "406_purgatory_map_skin.sql", "rollback_406_purgatory_map_skin.sql",
+               "407_player_reports.sql", "rollback_407_player_reports.sql")
+
+
+@pytest.mark.parametrize("filename", _FOLD_FILES)
+def test_each_fold_migration_sets_403s_four_limits_first_in_its_one_transaction(filename):
+    """The statements of each file, comments and blank lines left out, are
+    BEGIN, then exactly 403's four SET LOCAL limits, before any other
+    statement; one BEGIN and one COMMIT, the COMMIT last. A file that sets a
+    limit twice, sets another value, or sets it after the first statement
+    that can take a lock fails here."""
+    lines = [ln.strip() for ln in (SQL_DIR / filename).read_text(encoding="utf-8").splitlines()]
+    code = [ln for ln in lines if ln and not ln.startswith("--")]
+    assert code.count("BEGIN;") == 1 and code.count("COMMIT;") == 1, (filename, code[:3], code[-3:])
+    assert code[-1] == "COMMIT;", (filename, code[-1])
+    start = code.index("BEGIN;")
+    assert tuple(code[start + 1:start + 5]) == _FOLD_LIMITS, (filename, code[start + 1:start + 5])
+    assert sum(1 for ln in code if ln.startswith("SET LOCAL")) == 4, filename
+
+
+@pytest.mark.parametrize("filename", _FOLD_FILES)
+def test_each_fold_migration_states_the_locks_it_takes(filename):
+    """The header (the comment lines before BEGIN) has a LOCKS statement. What
+    the 407 pair's statement says is measured against the database in
+    test_player_reports_pg.py; 403's paragraph names its ACCESS EXCLUSIVE."""
+    text = (SQL_DIR / filename).read_text(encoding="utf-8")
+    header = text.split("\nBEGIN", 1)[0]
+    assert re.search(r"^--\s*(LOCKS\b|.*ACCESS EXCLUSIVE)", header, re.MULTILINE), filename

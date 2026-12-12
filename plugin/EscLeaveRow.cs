@@ -14,6 +14,15 @@ namespace CompetitiveRounds
         internal static void Request(string context)
         {
             try { Plugin.Log?.LogInfo("[LEAVE-ROW] confirmed leave (" + context + ")"); } catch { }
+            // OVT-LEAVE-1: the player's own confirmed leave, marked for the
+            // room it leaves in every mode's marks; that mode's room-exit
+            // branch reads it once.
+            try { RoomExitMarks.EveryConfirmedLeave(PhotonNetwork.CurrentRoom?.Name); } catch { }
+            // LEAVE-FREE: the same mark for a ranked_ room (its marks stand
+            // outside the Every list). The series the exit names is the
+            // room's own record's (ROUND-T2 R1), not the binding read here:
+            // a game's report ends the binding until the next preflight.
+            try { RoomExitMarks.Ranked1v1.NoteConfirmedLeave(PhotonNetwork.CurrentRoom?.Name); } catch { }
             // Same transaction as the guarded MAIN MENU click: restore the
             // vanilla esc wiring, then the codebase's one honest
             // abort-to-menu lever. Each step isolated so the leave is
@@ -242,37 +251,28 @@ namespace CompetitiveRounds
                     var ch = container.GetChild(i);
                     if (ch == null || ReferenceEquals(ch, disc.transform)) continue;
                     if (ch.GetComponent<ListMenuButton>() == null) continue;
+                    if (ch.GetComponent<MenuRowClone.Made>() != null) continue;   // never a row of the mod
                     template = ch; break;
                 }
                 if (template == null) return false;
 
-                clone = UnityEngine.Object.Instantiate(template.gameObject, container);
-                clone.name = "CR_LeaveMatchRow";
+                // MenuRowClone.Make, in this one call: the clone is made inactive,
+                // its QuitButton and GoBack (#13) are destroyed, EVERY persistent
+                // call is switched Off (RemoveAllListeners does not touch
+                // serialized calls, so an Options-template clone would still open
+                // Options without it), the runtime listeners are removed and
+                // OnRowClicked is added. A clone where any step failed is destroyed
+                // inactive and null comes back (null too, with no clone made, for a
+                // template that is a row of the mod). Object.Destroy takes the
+                // stripped components off at the
+                // frame's end, so MenuRowClone.Show refuses it in the frame it was
+                // made and while an inherited QuitButton or GoBack still reads live;
+                // the row is shown
+                // only on a later Reconcile, through MenuRowClone.Show.
+                clone = MenuRowClone.Make(template.gameObject, container, "CR_LeaveMatchRow",
+                    go => OnRowClicked, "leave row");
+                if (clone == null) return false;
                 clone.transform.SetSiblingIndex(disc.transform.GetSiblingIndex());
-
-                // Strip behaviours that would act (#13) and DISABLE every
-                // persistent call — RemoveAllListeners does not touch
-                // serialized calls, so an Options-template clone would still
-                // open Options without this.
-                foreach (var qb in clone.GetComponentsInChildren<QuitButton>(true))
-                    UnityEngine.Object.Destroy(qb);
-                foreach (var gb in clone.GetComponentsInChildren<GoBack>(true))
-                    UnityEngine.Object.Destroy(gb);
-                var btnType = UIFactory.tButton;
-                var btn = btnType != null ? clone.GetComponent(btnType) : null;
-                if (btn == null) { UnityEngine.Object.Destroy(clone); return false; }
-                var onClick = btnType.GetProperty("onClick")?.GetValue(btn) as UnityEngine.Events.UnityEventBase;
-                if (onClick == null) { UnityEngine.Object.Destroy(clone); return false; }
-                for (int i = 0; i < onClick.GetPersistentEventCount(); i++)
-                {
-                    try { onClick.SetPersistentListenerState(i, UnityEngine.Events.UnityEventCallState.Off); }
-                    catch { UnityEngine.Object.Destroy(clone); return false; }
-                }
-                var add = onClick.GetType().GetMethod("AddListener", new Type[] { typeof(UnityEngine.Events.UnityAction) });
-                if (add == null) { UnityEngine.Object.Destroy(clone); return false; }
-                var removeAll = onClick.GetType().GetMethod("RemoveAllListeners");
-                try { removeAll?.Invoke(onClick, null); } catch { }
-                add.Invoke(onClick, new object[] { (UnityEngine.Events.UnityAction)OnRowClicked });
 
                 // TMP label handle (TMP_Text reflected — no TMPro reference).
                 rowTmp = null; tmpTextProp = null;
@@ -304,7 +304,13 @@ namespace CompetitiveRounds
 
         private static void SetRowVisible(bool on)
         {
-            try { if (rowGO != null && rowGO.activeSelf != on) rowGO.SetActive(on); } catch { }
+            try
+            {
+                if (rowGO == null || rowGO.activeSelf == on) return;
+                if (on) MenuRowClone.Show(rowGO);   // the one gate for a clone's activation
+                else rowGO.SetActive(false);
+            }
+            catch { }
         }
 
         private static void SetLabel(bool confirming)

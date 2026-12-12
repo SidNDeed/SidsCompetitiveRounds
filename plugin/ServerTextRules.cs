@@ -77,6 +77,18 @@ namespace CompetitiveRounds
             return r;
         }
 
+        /// <summary>FIX 1 L4: the server's maintenance answer: status 503 and a body that is one
+        /// JSON object whose "error" is the string "maintenance" (main.py's maintenance_gate,
+        /// {"error": "maintenance", "retry_after": 30}). Every other 503 (session_check_unavailable,
+        /// read_replica, queue_contended, a proxy's page) is not.</summary>
+        internal static bool IsMaintenance(long status, string body)
+        {
+            if (status != 503 || string.IsNullOrEmpty(body)) return false;
+            Dictionary<string, string> m; string raw, err;
+            return Members(body.Trim(), out m) && m.TryGetValue("error", out raw)
+                   && JsonString(raw.Trim(), out err) && err == "maintenance";
+        }
+
         /// <summary>True when resp is a refusal with this status whose detail is
         /// an object with error == code.</summary>
         internal static bool IsDetailError(string resp, int status, string code)
@@ -100,10 +112,12 @@ namespace CompetitiveRounds
 
         // An object-shaped detail. price_changed (409) is answered by both
         // purchase callbacks before this is called (the sentinel PurchaseItem hands them).
+        // The one other code, music_purchase_requires_update (426), left with the
+        // music albums: they were withdrawn after community feedback, every
+        // purchase refunded in full, and this client lists none to buy. No
+        // object-shaped detail is mapped now; the reader stays for the next one.
         private static string TrRefusalObject(int status, string code)
         {
-            string k = status + "|" + code;
-            if (k == "426|music_purchase_requires_update") return I18n.Tr("This album requires a newer mod version");
             return null;
         }
 
@@ -133,7 +147,6 @@ namespace CompetitiveRounds
             if (k == "410|Account deleted") return I18n.Tr("Account deleted");
             if (k == "404|Item not found") return I18n.Tr("Item not found");
             if (k == "409|This cosmetic is approved but has not shipped in the mod yet") return I18n.Tr("This cosmetic is approved but has not shipped in the mod yet");
-            if (k == "409|This album requires a newer mod version") return I18n.Tr("This album requires a newer mod version");
             if (k == "409|This item requires a newer mod version") return I18n.Tr("This item requires a newer mod version");
             if (k == "403|Unlocked by achievement, not purchasable") return I18n.Tr("Unlocked by achievement, not purchasable");
             if (k == "403|This artist has restricted you from buying their items") return I18n.Tr("This artist has restricted you from buying their items");
@@ -164,7 +177,6 @@ namespace CompetitiveRounds
             if (k == "400|Invalid PNG data") return I18n.Tr("Invalid PNG data");
             if (k == "404|Artist-owned face cosmetic not found") return I18n.Tr("Artist-owned face cosmetic not found");
             if (k == "409|This cosmetic has not shipped yet; adjust its existing submission instead") return I18n.Tr("This cosmetic has not shipped yet; adjust its existing submission instead");
-            if (k == "409|Music albums have no stock — they are unlimited by design") return I18n.Tr("Music albums have no stock — they are unlimited by design");
             if (k == "409|This cosmetic has not shipped in the mod yet; stock stays closed until it does") return I18n.Tr("This cosmetic has not shipped in the mod yet; stock stays closed until it does");
             if (k == "409|This cosmetic has not shipped in the mod yet and cannot be gifted") return I18n.Tr("This cosmetic has not shipped in the mod yet and cannot be gifted");
             if (k == "404|Player not found — they need to have used the mod once") return I18n.Tr("Player not found — they need to have used the mod once");
@@ -505,8 +517,9 @@ namespace CompetitiveRounds
 
         /// <summary>Every member of ONE JSON object, key to its raw value span;
         /// false on a duplicate key, junk between members, an unbalanced
-        /// value or anything after the closing brace.</summary>
-        private static bool Members(string s, out Dictionary<string, string> members)
+        /// value or anything after the closing brace. Internal: BanRules reads
+        /// the ban answers with it (one reader, not two).</summary>
+        internal static bool Members(string s, out Dictionary<string, string> members)
         {
             members = new Dictionary<string, string>(StringComparer.Ordinal);
             if (s == null) return false;
@@ -529,6 +542,30 @@ namespace CompetitiveRounds
                 i = Ws(s, ve);
                 if (i < s.Length && s[i] == ',') { i = Ws(s, i + 1); continue; }
                 if (i < s.Length && s[i] == '}') return Ws(s, i + 1) == s.Length;
+                return false;
+            }
+        }
+
+        /// <summary>Every element of ONE JSON array, as raw value spans; false
+        /// on junk between elements, an unbalanced value or anything after the
+        /// closing bracket. The array twin of Members (BanRules reads the
+        /// appeal thread's items with it).</summary>
+        internal static bool Elements(string s, out List<string> items)
+        {
+            items = new List<string>();
+            if (s == null) return false;
+            int i = Ws(s, 0);
+            if (i >= s.Length || s[i] != '[') return false;
+            i = Ws(s, i + 1);
+            if (i < s.Length && s[i] == ']') return Ws(s, i + 1) == s.Length;
+            while (true)
+            {
+                int ve = ValueEnd(s, i);
+                if (ve < 0) return false;
+                items.Add(s.Substring(i, ve - i));
+                i = Ws(s, ve);
+                if (i < s.Length && s[i] == ',') { i = Ws(s, i + 1); continue; }
+                if (i < s.Length && s[i] == ']') return Ws(s, i + 1) == s.Length;
                 return false;
             }
         }
@@ -588,7 +625,7 @@ namespace CompetitiveRounds
         }
 
         /// <summary>A raw span that is exactly one JSON string, unescaped.</summary>
-        private static bool JsonString(string raw, out string val)
+        internal static bool JsonString(string raw, out string val)
         {
             val = null;
             if (string.IsNullOrEmpty(raw) || raw.Length < 2 || raw[0] != '"' || StringEnd(raw, 0) != raw.Length - 1)

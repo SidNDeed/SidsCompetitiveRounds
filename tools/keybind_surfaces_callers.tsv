@@ -69,15 +69,15 @@ Keybinds.cs:Override	Keybinds.cs:ApplyJoin	1	299f79c617f04fad	display	writes the
 Keybinds.cs:Override	Keybinds.cs:ApplyReady	1	af1649f08e31c9bb	display	writes the ready-up prompt's label, or restores the vanilla one
 Keybinds.cs:Override	Keybinds.cs:RefreshAll	1	77055b81e0837fd7	display	after every commit: restores every overridden prompt, or re-applies each visible one
 NativeUI.Keybinds.cs:KbDescHpPrecision	NativeUI.Keybinds.cs:KbRefreshNamedDescs	1	c5f21af97f724f1e	display	re-sets the setting's description, the record field the Settings tab shows
-NativeUI.Keybinds.cs:KbDescHpPrecision	NativeUI.cs:BuildSettingsTab	1	b9ee5280ea8f1741	display	builds the setting with its description
+NativeUI.Keybinds.cs:KbDescHpPrecision	NativeUI.cs:BuildSettingsTab	1	3a6a4eb0076c948e	display	builds the setting with its description
 NativeUI.Keybinds.cs:KbDescInGameChat	NativeUI.Keybinds.cs:KbRefreshNamedDescs	1	c5f21af97f724f1e	display	re-sets the setting's description, the record field the Settings tab shows
-NativeUI.Keybinds.cs:KbDescInGameChat	NativeUI.cs:BuildSettingsTab	1	b9ee5280ea8f1741	display	builds the setting with its description
+NativeUI.Keybinds.cs:KbDescInGameChat	NativeUI.cs:BuildSettingsTab	1	3a6a4eb0076c948e	display	builds the setting with its description
 NativeUI.Keybinds.cs:KbDescInputOverlay	NativeUI.Keybinds.cs:KbRefreshNamedDescs	1	c5f21af97f724f1e	display	re-sets the setting's description, the record field the Settings tab shows
-NativeUI.Keybinds.cs:KbDescInputOverlay	NativeUI.cs:BuildSettingsTab	1	b9ee5280ea8f1741	display	builds the setting with its description
+NativeUI.Keybinds.cs:KbDescInputOverlay	NativeUI.cs:BuildSettingsTab	1	3a6a4eb0076c948e	display	builds the setting with its description
 NativeUI.Keybinds.cs:KbMoveAndJumpFaces	NativeUI.Keybinds.cs:KbDescInputOverlay	1	8594568d04fc1e1e	pass	the input overlay setting's description
-NativeUI.Keybinds.cs:KbShopItemDesc	NativeUI.cs:ApplyShopRow	1	34c81894b9442b91	display	a shop row's description
-NativeUI.Keybinds.cs:KbShopTabDesc	NativeUI.cs:BuildShopTab	1	9ad00e7d5574301b	display	the shop tab's first description
-NativeUI.Keybinds.cs:KbShopTabDesc	NativeUI.cs:RefreshShop	1	8b8203cc5001dd68	display	the shop category's description
+NativeUI.Keybinds.cs:KbShopItemDesc	NativeUI.cs:ApplyShopRow	1	957d000dc47e5410	display	a shop row's description
+NativeUI.Keybinds.cs:KbShopTabDesc	NativeUI.cs:BuildShopTab	1	77d8271c7a502c7c	display	the shop tab's first description
+NativeUI.Keybinds.cs:KbShopTabDesc	NativeUI.cs:RefreshShop	1	706bdb104483db2f	display	the shop category's description
 NativeUI.Keybinds.cs:KeybindChangedToast	Keybinds.cs:OnRoundStart	1	9e044bb0ab3c4cd7	display	shows the binding-changed toast at the round start
 NativeUI.Keybinds.cs:KeybindFace	NativeUI.Keybinds.cs:KeybindRowFace	1	8ad08b4f28d18909	producer	a row's face
 NativeUI.Keybinds.cs:KeybindJoinPrompt	Keybinds.cs:ApplyJoin	1	299f79c617f04fad	display	writes the join prompt's label
@@ -87,10 +87,10 @@ NativeUI.Keybinds.cs:KeybindOverlayCap	CompetitiveUI.cs:DrawInputOverlay	7	86fd3
 NativeUI.Keybinds.cs:KeybindOverlayCap	CompetitiveUI.cs:OverlaySmall	1	334e56040f37e9d3	pass	whether an input overlay cap label takes the small font
 NativeUI.Keybinds.cs:KeybindOverlayCap	NativeUI.Keybinds.cs:KeybindSemanticCap	1	2a6753ea506e8ca2	producer	the broadcast HUD's cap label
 NativeUI.Keybinds.cs:KeybindReadyPrompt	Keybinds.cs:ApplyReady	1	af1649f08e31c9bb	display	writes the ready-up prompt's label
-NativeUI.Keybinds.cs:KeybindRowFace	CompetitiveUI.cs:DrawChatInput	1	4be333f13d21acf3	display	the chat input's channel hint
-NativeUI.Keybinds.cs:KeybindRowFace	CompetitiveUI.cs:DrawDanceWheel	2	a3b6dcb6d2012b67	display	the dance wheel's hint and its loading notice
+NativeUI.Keybinds.cs:KeybindRowFace	CompetitiveUI.cs:DrawChatInput	1	82dad71a3d84a0f1	display	the chat input's channel hint
+NativeUI.Keybinds.cs:KeybindRowFace	CompetitiveUI.cs:DrawDanceWheel	2	4770265756bcb399	display	the dance wheel's hint and its loading notice
 NativeUI.Keybinds.cs:KeybindRowFace	CompetitiveUI.cs:DrawMatchFoundStuckOverlay	1	5aed2f90e72a9624	retired	the stuck-room overlay's text; the overlay is detached in source (its only call, CompetitiveUI.DrawUI, is commented out as intentionally not called), so it is a retired display consumer: the oracle is red the moment it is referenced again (fix pass 4 H1)
-NativeUI.Keybinds.cs:KeybindRowFace	CompetitiveUI.cs:DrawQuickChat	1	6ea6e40bf85a9330	display	the quick-chat wheel's hint
+NativeUI.Keybinds.cs:KeybindRowFace	CompetitiveUI.cs:DrawQuickChat	1	741b441d0ed88a3c	display	the quick-chat wheel's hint
 NativeUI.Keybinds.cs:KeybindRowFace	InfoLibrary.cs:ControlsOutro	9	a54cf12152ac3e29	display	an Info article's text: the article table's Body / Segments delegates read it and the Info tab renders it through SelectInfoArticle's repaint gate; the derivation stops at the delegate (a disclosed limit)
 NativeUI.Keybinds.cs:KeybindRowFace	InfoLibrary.cs:Cosmetics	1	24b3d09ed8e4e910	display	an Info article's text: the article table's Body / Segments delegates read it and the Info tab renders it through SelectInfoArticle's repaint gate; the derivation stops at the delegate (a disclosed limit)
 NativeUI.Keybinds.cs:KeybindRowFace	InfoLibrary.cs:Spectating	1	9768193b3172cf7f	display	an Info article's text: the article table's Body / Segments delegates read it and the Info tab renders it through SelectInfoArticle's repaint gate; the derivation stops at the delegate (a disclosed limit)
@@ -105,12 +105,12 @@ NativeUI.Keybinds.cs:KeybindRowFace	NativeUI.Keybinds.cs:KbShopTabDesc	1	7d48383
 NativeUI.Keybinds.cs:KeybindRowFace	NativeUI.Keybinds.cs:KeybindChangedToast	1	eb3ea4f80d78430c	pass	the binding-changed toast's text
 NativeUI.Keybinds.cs:KeybindRowFace	NativeUI.Keybinds.cs:KeybindJoinPrompt	1	946fbd2796b0356d	pass	the join prompt's text
 NativeUI.Keybinds.cs:KeybindRowFace	NativeUI.Keybinds.cs:KeybindOverlayCap	1	a021ca9b932a57f7	producer	the input overlay's cap
-NativeUI.Keybinds.cs:KeybindRowFace	NativeUI.Keybinds.cs:KeybindPaintRow	1	befb2074ef840355	display	the Controls row's key face
+NativeUI.Keybinds.cs:KeybindRowFace	NativeUI.Keybinds.cs:KeybindPaintRow	1	d530dd4705735b97	display	the Controls row's key face
 NativeUI.Keybinds.cs:KeybindRowFace	NativeUI.Keybinds.cs:KeybindReadyPrompt	1	d6ed6b5d91337bfb	pass	the ready-up prompt's text
 NativeUI.Keybinds.cs:KeybindRowFace	NativeUI.Keybinds.cs:KeybindRenderPane	1	5c52385ad591cdba	display	the Controls pane's Currently line
-NativeUI.Keybinds.cs:KeybindRowFace	NativeUI.cs:BuildHomeTab	1	2856179c91037de4	display	the Home tab's chat header
+NativeUI.Keybinds.cs:KeybindRowFace	NativeUI.cs:BuildHomeTab	1	5117ee3aabb6811e	display	the Home tab's chat header
 NativeUI.Keybinds.cs:KeybindRowFace	NativeUI.cs:LangChatNoteText	1	70fe946c6fc4e401	pass	the Settings language note's text
-NativeUI.Keybinds.cs:KeybindRowFace	NativeUI.cs:RefreshChatLog	3	3b5e2bc0ec7d3713	display	the chat log's viewing and typing headers
+NativeUI.Keybinds.cs:KeybindRowFace	NativeUI.cs:RefreshChatLog	2	945561683acf6664	display	the chat log's viewing and typing headers
 NativeUI.Keybinds.cs:KeybindRowFace	TabStatsOverlay.cs:EnsureLocaleStrings	1	93fc783d6c55ee7a	display	the scoreboard overlay's hint, cached in a field the overlay draws; the derivation stops at the field (a disclosed limit)
 NativeUI.Keybinds.cs:KeybindSemanticCap	BroadcastHud.cs:DrawActionRow	5	678af5032a0311e6	display	the broadcast HUD's action-row cap labels
 NativeUI.cs:LangChatNoteText	NativeUI.Keybinds.cs:KbRepaintLangNoteIfDue	1	0a4ff18e05f501c4	display	repaints the language note through its gate

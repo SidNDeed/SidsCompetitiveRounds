@@ -393,7 +393,8 @@ namespace CompetitiveRounds
         {
             if (_batchFailureLogged) return;
             _batchFailureLogged = true;
-            Plugin.Log.LogWarning("[FONT] glyph batch failed: " + UnwrapMessage(ex)
+            var cause = Unwrap(ex);   // M1 (FIX2): the exception's type, never its text
+            Plugin.Log.LogWarning("[FONT] glyph batch failed: " + cause.GetType().Name
                 + " (repeats are silent until the next locale switch)");
         }
 
@@ -555,16 +556,17 @@ namespace CompetitiveRounds
                 {
                     state.FaceLoadFailures++;
                     skippedFont = true;
+                    var cause = Unwrap(faceEx);   // M1 (FIX2): the exception's type, never its text
                     if (state.FaceLoadFailures >= MaxFaceLoadFailures)
                     {
                         state.Disabled = true;
-                        Plugin.Log.LogWarning("[FONT] fallback '" + state.Name + "' disabled after "
-                            + state.FaceLoadFailures + " face-load failures: " + UnwrapMessage(faceEx));
+                        Plugin.Log.LogWarning("[FONT] a fallback font is disabled after "
+                            + MaxFaceLoadFailures + " face-load failures: " + cause.GetType().Name);
                     }
                     else if (state.FaceLoadFailures == 1)
                     {
-                        Plugin.Log.LogWarning("[FONT] face load failed for '" + state.Name
-                            + "' — skipped this pass: " + UnwrapMessage(faceEx));
+                        Plugin.Log.LogWarning("[FONT] a fallback font's face load failed, skipped this pass: "
+                            + cause.GetType().Name);
                     }
                     continue;
                 }
@@ -809,17 +811,29 @@ namespace CompetitiveRounds
             }
             catch { }
 
+            /* Before the UI's font is picked: the asset BaseFontRules would pick
+             * (bug report 470, FIX 1D), so the fallbacks land on the weight the UI
+             * will be drawn in. When the rule names none of the assets listed, the
+             * first Gravity asset of the listing, else its first asset, as before. */
             UnityEngine.Object[] loaded = Resources.FindObjectsOfTypeAll(_fontAssetType);
-            object first = null;
+            UnityEngine.Object first = null, firstGravity = null;
+            var names = new List<string>();
             for (int i = 0; i < loaded.Length; i++)
             {
                 if (loaded[i] == null || loaded[i].name.StartsWith("CR_Fallback_", StringComparison.Ordinal))
                     continue;
+                names.Add(loaded[i].name);
                 if (first == null) first = loaded[i];
-                if (loaded[i].name.StartsWith("Gravity-", StringComparison.OrdinalIgnoreCase))
-                    return loaded[i];
+                if (firstGravity == null && loaded[i].name.StartsWith("Gravity-", StringComparison.OrdinalIgnoreCase))
+                    firstGravity = loaded[i];
             }
-            return first;
+            UnityEngine.Object asBefore = firstGravity != null ? firstGravity : first;
+            string arm;
+            string want = BaseFontRules.Pick(names, asBefore == null ? null : asBefore.name, out arm);
+            if (arm != BaseFontRules.FirstFound)
+                for (int i = 0; i < loaded.Length; i++)
+                    if (loaded[i] != null && loaded[i].name == want) return loaded[i];
+            return asBefore;
         }
 
         private static void EnsureFaceLoaded(string path)
@@ -1039,9 +1053,14 @@ namespace CompetitiveRounds
 
         private static string UnwrapMessage(Exception ex)
         {
+            return Unwrap(ex).Message;
+        }
+
+        private static Exception Unwrap(Exception ex)
+        {
             while (ex is TargetInvocationException && ex.InnerException != null)
                 ex = ex.InnerException;
-            return ex.Message;
+            return ex;
         }
 
         private sealed class FontState
