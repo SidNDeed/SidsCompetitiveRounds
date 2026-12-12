@@ -552,6 +552,11 @@ CUT_HOLDS = (
     ('UIFactory.HoldLongest(r.watchBtn, UIFactory.GetButtonText(r.watchBtn), 8f, "WATCH")', 1),
     ('UIFactory.HoldLongest(tb, shopTabTexts[i], 8f, SHOP_TAB_EN[i])', 1),
     ('UIFactory.HoldLongest(row.previewBtn, row.previewBtnTxt, 8f, "Preview", "Stop")', 1),
+    # shop fix 7 (F3): the card's other three buttons hold their longest labels too
+    ('UIFactory.HoldLongest(row.buyBtn, row.buyBtnTxt, 8f, "Buy", "Sold out")', 1),
+    ('UIFactory.HoldLongest(row.artistBtn, UIFactory.GetButtonText(row.artistBtn), 8f, "Artist")', 1),
+    ('UIFactory.HoldLongest(row.setActiveBtn, UIFactory.GetButtonText(row.setActiveBtn), 8f, '
+     '"Set Active", "Unequip", "Equip", "Remove", "Show Gold", "Hide Gold")', 1),
     ('UIFactory.HoldLongest(t.playBtn, UIFactory.GetButtonText(t.playBtn), 8f, "Play")', 1),
     ('UIFactory.HoldLongest((tdl as Component)?.gameObject, tdl, 0f, "Clock:")', 1),
     ('bw = Mathf.Max(bw, UIFactory.HoldLongest(tb, UIFactory.GetButtonText(tb), 8f, AXIS_EN[bi]));', 1),

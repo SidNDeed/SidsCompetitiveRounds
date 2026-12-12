@@ -983,7 +983,7 @@ def test_the_sql_boards_win_rate_value_is_a_fraction():
     """1v1 and 2v2 produce win_rate in SQL, so PostgreSQL evaluates the
     handler's own expression here and the test reads the number back.
 
-    The renderers on both sides multiply by 100 (NativeUI.cs:5992, NativeUI.cs:29367).
+    The renderers on both sides multiply by 100 (NativeUI.cs:5992, NativeUI.cs:29441).
     Wrapping either expression as `100 * ROUND(...)` therefore ships a rate
     100x too large, and it is that VALUE this rejects -- the substring
     assertions above stay green through exactly that edit.

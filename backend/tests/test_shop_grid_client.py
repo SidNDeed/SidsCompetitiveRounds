@@ -16,6 +16,14 @@ Required behaviour:
     ShopRulesSelfTest.cs): each claim runs on the real rule and on a mutant
     that must fail (B9). The fixture never ships in the plugin.
 
+  * Shop fix 7 (Sid, 12 Dec: the grid keeps every option the shop had): the
+    artist picker leads with a one-click "All" that clears the filter (F1);
+    an item name keeps the old 52-character budget in a two-line name block,
+    the card one name line taller and every other row as in S1 (F2); the
+    card's buttons hold their longest label in every catalogue (F3); the
+    stock, SOLD OUT and length notes stand under the price, never in the
+    description, and a cut description ends in three dots (F4).
+
 The harness rows need the harness build (dotnet opt-in) and skip where that
 is not opted into; the source rows read the files.
 """
@@ -200,6 +208,7 @@ SHOP_MEMBERS = (
     "private static void TickShopSearch()",
     "private static void OpenShopArtistPicker()",
     "private static void ToggleShopArtist(string name)",
+    "private static string FitShopDesc(object label, string desc, string rowModel)",
 )
 # B1: the shop's request sites before this change (fe8d04e8) and after: the same
 # eleven, each once (the buy, the equips, the toggles, the admin's artist set and
@@ -353,3 +362,236 @@ def test_b6_the_house_rules_hold():
     }.items():
         assert (n, c) != (native, compui), label
         assert _b6_problems(n, c), "mutant %s passed" % label
+
+
+# ── shop fix 7: the grid keeps every option the shop had at fe8d04e8 ─────────
+
+APPLY_SIG = "private static void ApplyShopRow(ShopRow r, ApiClient.ShopItemData it, int balance, ApiClient.PlayerStatsData s)"
+CARD_SIG = "private static ShopRow CreateShopRow(Transform parent, int idx)"
+FIT_SIG = "private static string FitShopDesc(object label, string desc, string rowModel)"
+
+
+def _flat(native, sig):
+    return " ".join(code_of(native, sig).split())
+
+
+def _j1_problems(native):
+    """F1: the old button row's first button, "All" (fe8d04e8: names[0] = "",
+    painted SetText(.., "All"), a click set the filter to null), is the
+    picker's first entry: the same "All" key, ticked while no artist is, and
+    a pick of it clears the filter. "New" and the roster follow it."""
+    out = []
+    if r'private const string SHOP_ALL_FILTER = "\u0001all";' not in native:
+        out.append("the All entry is not a control-char sentinel no artist name can take")
+    picker = _flat(native, "private static void OpenShopArtistPicker()")
+    order = ("var list = new List<string> { SHOP_ALL_FILTER };",
+             "if (shopArtistNewOffered) list.Add(SHOP_NEW_FILTER);",
+             "list.AddRange(shopArtistRoster);")
+    at = [picker.find(p) for p in order]
+    if min(at) < 0 or at != sorted(at):
+        out.append("the picker does not list All, then New, then the roster")
+    if 'k => k == SHOP_ALL_FILTER ? I18n.Tr("All") : k == SHOP_NEW_FILTER ? I18n.Tr("New") : k,' not in picker:
+        out.append("All is not labelled with the old row's \"All\" key")
+    if "k => k == SHOP_ALL_FILTER ? shopArtistFilters.Count == 0 : shopArtistFilters.Contains(k)," not in picker:
+        out.append("All does not read as ticked while no artist is")
+    if "k => ToggleShopArtist(k), multiSelect: true);" not in picker:
+        out.append("the pick is not the one toggle, or the picker is no longer multi-select")
+    toggle = _flat(native, "private static void ToggleShopArtist(string name)")
+    if "if (name == SHOP_ALL_FILTER) { shopArtistFilters.Clear(); dirty = true; return; }" not in toggle:
+        out.append("a pick of All does not clear the filter")
+    elif toggle.find("SHOP_ALL_FILTER") > toggle.find("shopArtistFilters.Remove(name)"):
+        out.append("All is ticked like a name before it clears")
+    return out
+
+
+def test_f1_the_artist_picker_leads_with_all_which_clears_the_filter():
+    native = NATIVE.read_text(encoding="utf-8")
+    assert _j1_problems(native) == []
+    for label, text in {
+        "no All": native.replace("var list = new List<string> { SHOP_ALL_FILTER };", "var list = new List<string>();", 1),
+        "All clears nothing": native.replace("{ shopArtistFilters.Clear(); dirty = true; return; }", "{ dirty = true; return; }", 1),
+        "All never ticked": native.replace("k => k == SHOP_ALL_FILTER ? shopArtistFilters.Count == 0 : shopArtistFilters.Contains(k),",
+                                           "k => shopArtistFilters.Contains(k),", 1),
+        "All raw": native.replace('k => k == SHOP_ALL_FILTER ? I18n.Tr("All") :', 'k => k == SHOP_ALL_FILTER ? "All" :', 1),
+    }.items():
+        assert text != native, label
+        assert _j1_problems(text), "mutant %s passed" % label
+
+
+_CELL = re.compile(r"private const float SHOP_CELL_W = (\d+)f, SHOP_CELL_H = (\d+)f, SHOP_CELL_SP = 8f;")
+_ROWS = re.compile(r"private const float SHOP_NAME_H = (\d+)f, SHOP_ART_H = (\d+)f, SHOP_ARTIST_H = (\d+)f, SHOP_BTN_H = (\d+)f;")
+DESC_H = "private const float SHOP_DESC_H = SHOP_CELL_H - 12f - SHOP_NAME_H - SHOP_ART_H - SHOP_ARTIST_H - SHOP_BTN_H - 4f * 3f;"
+CARD_ROWS = (
+    "UIFactory.AddVLG(row.root, spacing: 3, padL: 8, padR: 8, padT: 6, padB: 6);",
+    "UIFactory.AddLE(row.root, prefW: SHOP_CELL_W, prefH: SHOP_CELL_H, flexW: 0, flexH: 0);",
+    'row.txtName = UIFactory.CreateText($"sn{idx}", row.root.transform, "", 15f, C_WHITE, '
+    "UIFactory.AlignMidLeft, sizeDelta: new Vector2(SHOP_DESC_W, SHOP_NAME_H));",
+    "UIFactory.SetWordWrap(row.txtName, true);",
+    "UIFactory.AddLE(artBox, prefH: SHOP_ART_H, minH: SHOP_ART_H, flexH: 0);",
+    "UIFactory.AddLE(row.artImgGO, prefW: 112, minW: 112, prefH: 112, flexW: 0, flexH: 0);",
+    "sizeDelta: new Vector2(280, SHOP_ARTIST_H));",
+    "UIFactory.SetFlexH(row.txtDescGO, 1f);",
+    "UIFactory.AddLE(btnRow, prefH: SHOP_BTN_H, minH: SHOP_BTN_H, flexH: 0);",
+)
+
+
+def _j2_problems(native):
+    """F2: an item name is never cut shorter than at fe8d04e8, where the
+    name, its rarity and the artist shared SHOP_NAME_BUDGET = 52 (structural
+    4 + rarity, + 5 with an artist). The card keeps 52 for the name and its
+    rarity (the artist has its own line), the name block wraps to two lines,
+    and the card grows by exactly one name line over S1's 300: the picture
+    (116), the author line (18), the button row (28) and the description's
+    room (90) stay as S1 made them."""
+    out = []
+    if "private const int SHOP_NAME_BUDGET = 52;" not in native:
+        out.append("the name budget is not the old 52")
+    apply = _flat(native, APPLY_SIG)
+    if apply.count('FitTwoParts(nameRaw, "", SHOP_NAME_BUDGET, 4 + rarityDisp.Length, 0, out nameDisp, out unusedB);') != 1:
+        out.append("the name's pool is not the budget less the rarity's structure alone")
+    card = _flat(native, CARD_SIG)
+    for line in CARD_ROWS:
+        if line not in card:
+            out.append("the card row is not as stated: " + line)
+    if "FitOneLine(row.txtName)" in card:
+        out.append("the name is held to one line")
+    cell, rows = _CELL.search(native), _ROWS.search(native)
+    if not cell or not rows or DESC_H not in native:
+        out.append("the card's sizes are not stated")
+        return out
+    width, height = int(cell.group(1)), int(cell.group(2))
+    name_h, art_h, artist_h, btn_h = (int(g) for g in rows.groups())
+    if width != 300 or (art_h, artist_h, btn_h) != (116, 18, 28):
+        out.append("a fixed row other than the name changed size")
+    if name_h != 2 * 22 or height - 300 != name_h - 24:
+        out.append("the card did not grow by exactly the name's second line")
+    if height - 12 - name_h - art_h - artist_h - btn_h - 4 * 3 != 90:
+        out.append("the description lost room")
+    return out
+
+
+def test_f2_the_name_keeps_the_old_budget_on_two_lines_and_nothing_else_shrinks():
+    native = NATIVE.read_text(encoding="utf-8")
+    assert _j2_problems(native) == []
+    for label, text in {
+        "S1 budget": native.replace("private const int SHOP_NAME_BUDGET = 52;", "private const int SHOP_NAME_BUDGET = 22;", 1),
+        "one line": native.replace("UIFactory.SetWordWrap(row.txtName, true);", "UIFactory.FitOneLine(row.txtName);", 1),
+        "not grown": native.replace("SHOP_CELL_H = 320f", "SHOP_CELL_H = 300f", 1),
+        "picture paid": native.replace("SHOP_ART_H = 116f", "SHOP_ART_H = 96f", 1),
+        "artist charged": native.replace('SHOP_NAME_BUDGET, 4 + rarityDisp.Length, 0,', 'SHOP_NAME_BUDGET, 9 + rarityDisp.Length, 0,', 1),
+    }.items():
+        assert text != native, label
+        assert _j2_problems(text), "mutant %s passed" % label
+
+
+BUTTON_HOLDS = (
+    ("r.buyBtnTxt", 'UIFactory.HoldLongest(row.buyBtn, row.buyBtnTxt, 8f, "Buy", "Sold out");'),
+    ("r.previewBtnTxt", 'UIFactory.HoldLongest(row.previewBtn, row.previewBtnTxt, 8f, "Preview", "Stop");'),
+    ("txtComp", 'UIFactory.HoldLongest(row.setActiveBtn, UIFactory.GetButtonText(row.setActiveBtn), 8f, '
+                '"Set Active", "Unequip", "Equip", "Remove", "Show Gold", "Hide Gold");'),
+)
+ARTIST_HOLD = 'UIFactory.HoldLongest(row.artistBtn, UIFactory.GetButtonText(row.artistBtn), 8f, "Artist");'
+
+
+def _j3_problems(native):
+    """F3: each card button holds its longest label of the catalogues
+    (UIFactory.HoldLongest measures every I18n.AllForms form): every label
+    ApplyShopRow paints on a button, and the one it is made with, is among
+    the English sources its hold names."""
+    out = []
+    card, apply = _flat(native, CARD_SIG), _flat(native, APPLY_SIG)
+    for target, hold in BUTTON_HOLDS:
+        if card.count(hold) != 1:
+            out.append("no hold: " + hold)
+            continue
+        held = set(re.findall(r'"([^"]*)"', hold))
+        painted = re.findall(r"UIFactory\.SetText\(%s, ([^;]*)\);" % re.escape(target), apply)
+        if not painted:
+            out.append("no label painted on " + target)
+        for lit in re.findall(r'"([^"]*)"', " ".join(painted)):
+            if lit not in held:
+                out.append("%s is painted %r, which its hold does not name" % (target, lit))
+    if card.count(ARTIST_HOLD) != 1:
+        out.append("no hold: " + ARTIST_HOLD)
+    for made, hold in (('"Buy", 14f', BUTTON_HOLDS[0][1]), ('"Preview", 13f', BUTTON_HOLDS[1][1]),
+                       ('"Set Active", 13f', BUTTON_HOLDS[2][1]), ('"Artist", 12f', ARTIST_HOLD)):
+        if made not in card or made.split(",")[0] not in hold:
+            out.append("the label %s is made but not held" % made)
+    return out
+
+
+def test_f3_every_card_button_holds_its_longest_translated_label():
+    native = NATIVE.read_text(encoding="utf-8")
+    assert _j3_problems(native) == []
+    for label, text in {
+        "buy unheld": native.replace('            UIFactory.HoldLongest(row.buyBtn, row.buyBtnTxt, 8f, "Buy", "Sold out");\n', "", 1),
+        "a label unheld": native.replace('"Show Gold", "Hide Gold");', '"Show Gold");', 1),
+        "a new label": native.replace('isActiveUtility ? "Show Gold" : "Hide Gold"', 'isActiveUtility ? "Gold On" : "Hide Gold"', 1),
+        "artist unheld": native.replace("            " + ARTIST_HOLD + "\n", "", 1),
+    }.items():
+        assert text != native, label
+        assert _j3_problems(text), "mutant %s passed" % label
+
+
+NOTE_WRITES = (
+    'note = I18n.Tr("<color=#FF6666>(OUT OF STOCK - artist hasn\'t opened sales yet)</color>");',
+    'note = left > 0 ? I18n.TrF("<color=#FFD94D>({0} of {1} left)</color>", left, it.stock_limit) '
+    ': I18n.Tr("<color=#FF6666>(SOLD OUT)</color>");',
+    'note += (note.Length > 0 ? "  " : "") + I18n.TrF("<color=#E0C8D8>({0} s)</color>", dur.ToString("0.#", _INV));',
+)
+NOTE_CELL = (
+    "priceCol.transform.SetParent(artBox.transform, false);",
+    'row.txtPrice = UIFactory.CreateText($"sp{idx}", priceCol.transform,',
+    'row.txtNote = UIFactory.CreateText($"sno{idx}", priceCol.transform,',
+    "UIFactory.SetWordWrap(row.txtNote, true);",
+    "UIFactory.SetOverflowMode(row.txtNote, 0);",
+)
+
+
+def _j4_problems(native):
+    """F4: the stock-left, SOLD OUT, out-of-stock and dance-length notes are
+    written to their own text under the price (never cut: wrapped, Overflow),
+    never appended to the description; a description longer than the card's
+    box is cut by measure and ends in TextFitRules' three dots (TMP's
+    Ellipsis mode stays unused, #47)."""
+    out = []
+    apply, card, fit = _flat(native, APPLY_SIG), _flat(native, CARD_SIG), _flat(native, FIT_SIG)
+    if "desc +=" in apply:
+        out.append("something is appended to the description")
+    for w in NOTE_WRITES:
+        if apply.count(" ".join(w.split())) != 1:   # _flat folds the "  " separator too
+            out.append("the note is not written as stated: " + w)
+    if apply.count("UIFactory.SetTextRaw(r.txtNote, note.Length > 0 ? ReadableColorRules.Spans(note, rowModel) : \"\");") != 1:
+        out.append("the note is not painted on every fill")
+    seq = ('NametagFontRenderer.ApplyFontToLabel(r.txtDesc, "", shopPreviewOriginalFonts);',
+           "desc = FitShopDesc(r.txtDesc, desc, rowModel);",
+           "UIFactory.SetTextRaw(r.txtDesc, ReadableColorRules.Spans(desc, rowModel));")
+    at = [apply.find(p) for p in seq]
+    if min(at) < 0 or at != sorted(at):
+        out.append("the description is not cut, in its plain font, before it is set")
+    for line in NOTE_CELL:
+        if line not in card:
+            out.append("the note's cell is not as stated: " + line)
+    for need in ('TextFitRules.CutAtEnd(desc ?? "", SHOP_DESC_H,', "SHOP_DESC_W), out cut);",
+                 "if (!cut) return fit;", "return body + TextFitRules.Dots;"):
+        if need not in fit:
+            out.append("the cut is not as stated: " + need)
+    if re.search(r"SetOverflowMode\([^;]*,\s*1\)", card + apply + fit):
+        out.append("a card text uses TMP's Ellipsis mode")
+    return out
+
+
+def test_f4_the_notes_stand_under_the_price_and_a_cut_description_ends_in_dots():
+    native = NATIVE.read_text(encoding="utf-8")
+    assert _j4_problems(native) == []
+    for label, text in {
+        "length on desc": native.replace('note += (note.Length > 0 ? "  " : "") + I18n.TrF("<color=#E0C8D8>',
+                                         'desc += "  " + I18n.TrF("<color=#E0C8D8>', 1),
+        "uncut": native.replace("                desc = FitShopDesc(r.txtDesc, desc, rowModel);\n", "", 1),
+        "ellipsis": native.replace("UIFactory.SetWordWrap(row.txtDesc, true);",
+                                   "UIFactory.SetWordWrap(row.txtDesc, true); UIFactory.SetOverflowMode(row.txtDesc, 1);", 1),
+        "note truncated": native.replace("UIFactory.SetOverflowMode(row.txtNote, 0);", "UIFactory.SetOverflowMode(row.txtNote, 3);", 1),
+        "no dots": native.replace("return body + TextFitRules.Dots;", "return body;", 1),
+    }.items():
+        assert text != native, label
+        assert _j4_problems(text), "mutant %s passed" % label
