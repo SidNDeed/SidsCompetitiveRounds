@@ -23624,6 +23624,7 @@ hop	KeybindRules.cs:ToString	2d6f5cb4fb08dad6	HitEvidenceCore.cs:F	ref>HitEviden
 hop	KeybindRules.cs:ToString	2d7bbd40804f111d	PortraitRender.cs:MakeGround	ref[.Append(#0)]>PortraitRender.cs:MakeGround
 hop	KeybindRules.cs:ToString	2dacc5f80c2bc963	AvatarDefaults.cs:TickPortraits	ref[Plugin.Log.LogInfo(#0)]>AvatarDefaults.cs:TickPortraits
 hop	KeybindRules.cs:ToString	2de6da897a062e29	NativeUI.cs:ChatDeleteLabel	ref>NativeUI.cs:ChatDeleteLabel
+hop	KeybindRules.cs:ToString	2decd1332b4481fa	NetworkReplicaDiagnostics.cs:OrphanByText	ref>NetworkReplicaDiagnostics.cs:OrphanByText
 hop	KeybindRules.cs:ToString	2df6dc48fe57012c	SessionReportModel.cs:Build	ref>SessionReportModel.cs:Build
 hop	KeybindRules.cs:ToString	2e0f4051212c1d33	NativeUI.cs:BuildTeamMembersString	ref>NativeUI.cs:BuildTeamMembersString
 hop	KeybindRules.cs:ToString	2e5916536e48ec53	TeamHoldNet.cs:TryParseBind	ref>TeamHoldNet.cs:TryParseBind
@@ -23794,6 +23795,7 @@ hop	KeybindRules.cs:ToString	5918474df4bc0c82	Plugin.cs:PublishLocal#2	entry[str
 hop	KeybindRules.cs:ToString	59839af7dc883dfb	GameStateWatcher.cs:DevGstatsSentinelTest	ref>GameStateWatcher.cs:DevGstatsSentinelTest
 hop	KeybindRules.cs:ToString	5991da7da301fb26	TeamHoldNet.cs:TryParseClaim	ref[SeatDeckLog.Emit(#0)]>TeamHoldNet.cs:TryParseClaim
 hop	KeybindRules.cs:ToString	5a15cc061410e69d	FfaNumberingRules.cs:NewSeat#1	ref[new Seat(#1)]>FfaNumberingRules.cs:NewSeat#1
+hop	KeybindRules.cs:ToString	5a2a9336e60ca3f0	NetworkReplicaDiagnostics.cs:OrphanByText	ref[.Append(#0)]>NetworkReplicaDiagnostics.cs:OrphanByText
 hop	KeybindRules.cs:ToString	5a60b65fdae9d081	NativeUI.cs:CardsToChips	ref>NativeUI.cs:CardsToChips
 hop	KeybindRules.cs:ToString	5ab31e44b97e2fe3	NativeUI.cs:_FmtSlot	dispatch[case "EU"]{EU}>NativeUI.cs:_FmtSlot
 hop	KeybindRules.cs:ToString	5b15035ddf17c976	PlayerCardMotionDev.cs:DevF3	ref>PlayerCardMotionDev.cs:DevF3
@@ -23820,6 +23822,7 @@ hop	KeybindRules.cs:ToString	5fa5604299b805ce	FfaLateRules.cs:Hex16	ref>FfaLateR
 hop	KeybindRules.cs:ToString	5fa8d6973b0087c0	RosterCensus.cs:Describe	ref[.Append(#0)]>RosterCensus.cs:Describe
 hop	KeybindRules.cs:ToString	5ff5ef02cc5ec39e	SpectatorTeardownProbe.cs:CloseWindow	ref[.LogInfo(#0)]>SpectatorTeardownProbe.cs:CloseWindow
 hop	KeybindRules.cs:ToString	60125e8ccfdd5747	NativeUI.cs:ParseFfaTimeline	ref>NativeUI.cs:ParseFfaTimeline
+hop	KeybindRules.cs:ToString	602e5c614c3ed3c0	NetworkReplicaDiagnostics.cs:LogGameLine	ref[VanillaFixSupport.DiagLimited(#1)]>NetworkReplicaDiagnostics.cs:LogGameLine
 hop	KeybindRules.cs:ToString	6049b836ef450b4f	NativeUI.Settings.cs:SelfTestActiveBodies	ref[on.Add(#0)]>NativeUI.Settings.cs:SelfTestActiveBodies
 hop	KeybindRules.cs:ToString	60a4280f97a9eb3b	LetterboxClear.cs:AdaptClearDepth	ref[Plugin.Log.LogInfo(#0)]>LetterboxClear.cs:AdaptClearDepth
 hop	KeybindRules.cs:ToString	613f1724f8e27b5c	ServerTextRules.cs:RefusalTemplate	ref[Regex.Match(#1)]>ServerTextRules.cs:RefusalTemplate
@@ -23908,7 +23911,6 @@ hop	KeybindRules.cs:ToString	73b423c1759407ea	ApiClient.cs:AdminCreateAlert	ref>
 hop	KeybindRules.cs:ToString	7418361d04562185	Plugin.cs:MaybeRigDump	ref[Plugin.Log.LogInfo(#0)]>Plugin.cs:MaybeRigDump
 hop	KeybindRules.cs:ToString	74a1ec572f3b120a	MusicStreamProbe.cs:F0	ref>MusicStreamProbe.cs:F0
 hop	KeybindRules.cs:ToString	74a4b7960441639a	PoisonLedgerCore.cs:ToString	ref>PoisonLedgerCore.cs:ToString
-hop	KeybindRules.cs:ToString	74e59dc787a3f242	NetworkReplicaDiagnostics.cs:LogGameLine	ref[VanillaFixSupport.DiagLimited(#1)]>NetworkReplicaDiagnostics.cs:LogGameLine
 hop	KeybindRules.cs:ToString	74ef2e924fb982bc	FfaMode.cs:FfaPickPhase	ref[WriteResultProp(#0)]>FfaMode.cs:FfaPickPhase
 hop	KeybindRules.cs:ToString	753db3ee19e22db7	PortraitRender.cs:Run	delegate[.Append(#0)/string.Join(#1)/salts.ConvertAll(#0=>)]>PortraitRender.cs:Run
 hop	KeybindRules.cs:ToString	755d24ca28b36378	PortraitRender.cs:Summary#4	ref>PortraitRender.cs:Summary#4
@@ -23984,7 +23986,6 @@ hop	KeybindRules.cs:ToString	8b0c754a9e82f8f5	PortraitRenderDance.cs:DanceRun	re
 hop	KeybindRules.cs:ToString	8b476121abd9d430	RosterCensus.cs:FormatDeclinedNotice	ref>RosterCensus.cs:FormatDeclinedNotice
 hop	KeybindRules.cs:ToString	8b7a974511f6a388	Gate0WiringFormat.cs:CountToken	ref>Gate0WiringFormat.cs:CountToken
 hop	KeybindRules.cs:ToString	8bfe3b18f90efe6a	PlayerCardsUI.cs:DevSeedMotionPrints	entry[ApiClient.PcPrint.print_id]>PlayerCardsUI.cs:DevSeedMotionPrints
-hop	KeybindRules.cs:ToString	8c5d7336eb2d9e72	NetworkReplicaDiagnostics.cs:OrphanByText	ref[.Append(#0)]>NetworkReplicaDiagnostics.cs:OrphanByText
 hop	KeybindRules.cs:ToString	8c7b66e52e43c757	ApiClient.cs:ComputeAdminHmacHex	ref>ApiClient.cs:ComputeAdminHmacHex
 hop	KeybindRules.cs:ToString	8c9d7c559fd3a6cd	MusicEngine.cs:SuccessorRef	ref[IsFailedKey(#0)]>MusicEngine.cs:SuccessorRef
 hop	KeybindRules.cs:ToString	8d33f9747d9e49d6	VanillaFixes.cs:ComputeDecision	ref[Plugin.Log.LogInfo(#0)]>VanillaFixes.cs:ComputeDecision
@@ -24177,6 +24178,7 @@ hop	KeybindRules.cs:ToString	bf0cfc07657fa3f0	PortraitGrade.cs:ReadGradeSource	r
 hop	KeybindRules.cs:ToString	bf161c8baca2513c	PortraitGrade.cs:OnLightProbe	ref[Plugin.Log.LogInfo(#0)]>PortraitGrade.cs:OnLightProbe
 hop	KeybindRules.cs:ToString	bf645fce7e7709be	SeatEvidence.cs:BuildCaptures	ref[Plugin.Log.LogInfo(#0)]>SeatEvidence.cs:BuildCaptures
 hop	KeybindRules.cs:ToString	c00bca45ede914a6	FfaAssembly.cs:CensusBody	ref>FfaAssembly.cs:CensusBody
+hop	KeybindRules.cs:ToString	c062b77210e3a5f7	NetworkReplicaDiagnostics.cs:EmitGameTailSummary	ref[VanillaFixSupport.DiagLimited(#1)]>NetworkReplicaDiagnostics.cs:EmitGameTailSummary
 hop	KeybindRules.cs:ToString	c0759c8187a68a99	Plugin.cs:FloorCensus	ref>Plugin.cs:FloorCensus
 hop	KeybindRules.cs:ToString	c0ffccbdae1620ba	NativeUI.SettingsDrive.cs:DrvPrefHash	ref[DrvHex(#0)/System.Text.Encoding.UTF8.GetBytes(#0)]>NativeUI.SettingsDrive.cs:DrvPrefHash
 hop	KeybindRules.cs:ToString	c109b5c742942766	NativeUI.cs:BuildCompareBarChart	ref[MakeGraphLabel(#1)]>NativeUI.cs:BuildCompareBarChart
@@ -24200,7 +24202,6 @@ hop	KeybindRules.cs:ToString	c47e292e76ddbdc2	DateFmt.cs:MonthDay	dispatch[case 
 hop	KeybindRules.cs:ToString	c522bc11f3bae0bb	NativeUI.SettingsDrive.cs:DrvBloomState	ref[parts.Add(#0)]>NativeUI.SettingsDrive.cs:DrvBloomState
 hop	KeybindRules.cs:ToString	c59318fb9a652743	TeamHoldNet.cs:I	ref>TeamHoldNet.cs:I
 hop	KeybindRules.cs:ToString	c59597045dfbf872	PcQuickShardRules.cs:OwnershipCases	ref[Check(#3)]>PcQuickShardRules.cs:OwnershipCases
-hop	KeybindRules.cs:ToString	c5b5c9b11819946a	NetworkReplicaDiagnostics.cs:EmitGameTailSummary	ref[VanillaFixSupport.DiagLimited(#1)]>NetworkReplicaDiagnostics.cs:EmitGameTailSummary
 hop	KeybindRules.cs:ToString	c64cad654e054493	SessionReportModel.cs:PerGame	ref>SessionReportModel.cs:PerGame
 hop	KeybindRules.cs:ToString	c6a8dec6a1169d18	VanillaFixes.cs:BeforeJoin	ref[FfaMode.StageJoinNumbering(#2)]>VanillaFixes.cs:BeforeJoin
 hop	KeybindRules.cs:ToString	c6d94de9864afbeb	SeatEvidence.cs:Answer	ref[case default/Plugin.Log.LogInfo(#0)]>SeatEvidence.cs:Answer
@@ -24258,7 +24259,6 @@ hop	KeybindRules.cs:ToString	d4ed1d1ef761c483	MusicEngine.cs:TsMusicVoices	ref[.
 hop	KeybindRules.cs:ToString	d53547d88ef38f8f	SeatEvidenceCore.cs:Write	ref[sb.Append(#0)]>SeatEvidenceCore.cs:Write
 hop	KeybindRules.cs:ToString	d535cf454f2c3436	NativeUI.cs:BuildFfaCardsText	ref>NativeUI.cs:BuildFfaCardsText
 hop	KeybindRules.cs:ToString	d5b16fa5f80208c0	SpectatorViewState.cs:TeamScoreText	ref>SpectatorViewState.cs:TeamScoreText
-hop	KeybindRules.cs:ToString	d5b7ce22834a0e89	NetworkReplicaDiagnostics.cs:OrphanByText	ref>NetworkReplicaDiagnostics.cs:OrphanByText
 hop	KeybindRules.cs:ToString	d5ebb9b6f296dab0	CompetitiveUI.cs:QcEnsureStyles	ref[Plugin.Log.LogInfo(#0)]>CompetitiveUI.cs:QcEnsureStyles
 hop	KeybindRules.cs:ToString	d656524deff23da0	DanceMotionCore.cs:SelfCheck	ref>DanceMotionCore.cs:SelfCheck
 hop	KeybindRules.cs:ToString	d67d4f4029776414	AvatarDefaults.cs:ModdedOptionIds	ref>AvatarDefaults.cs:ModdedOptionIds
@@ -24714,10 +24714,10 @@ hop	Keybinds.cs:ToString	27bb8dfaf619643d	field:ApiClient.cs:body	field[body]>Ap
 hop	Keybinds.cs:ToString	27f75bc5a0292afc	ApiClient.cs:ToggleRanked	ref[Plugin.Instance.StartCoroutine(#0)/PostRequest(#0)/ComputeHmacHex(#0)]>ApiClient.cs:ToggleRanked
 hop	Keybinds.cs:ToString	281bfab8e5212aee	PcTradeRules.cs:TradeDigest	ref[sb.Append(#0)]>PcTradeRules.cs:TradeDigest
 hop	Keybinds.cs:ToString	282e8ae13fa7f7d5	FfaReadmit.cs:I	ref>FfaReadmit.cs:I
-hop	Keybinds.cs:ToString	28881cb4f3c347c5	NetworkReplicaDiagnostics.cs:OrphanByText	ref[.Append(#0)]>NetworkReplicaDiagnostics.cs:OrphanByText
 hop	Keybinds.cs:ToString	28c829000c759b31	NativeUI.cs:ModeRatingBlock	ref>NativeUI.cs:ModeRatingBlock
 hop	Keybinds.cs:ToString	28cb59336f02d747	PortraitRender.cs:Sha12	ref>PortraitRender.cs:Sha12
 hop	Keybinds.cs:ToString	28d37f69ba21e8f5	PortraitRender.cs:ParticleDetail	ref>PortraitRender.cs:ParticleDetail
+hop	Keybinds.cs:ToString	290826fe72ff8998	NetworkReplicaDiagnostics.cs:OrphanByText	ref[.Append(#0)]>NetworkReplicaDiagnostics.cs:OrphanByText
 hop	Keybinds.cs:ToString	29a185792eaf15b4	CardDrawEvidence.cs:TakeCensus	ref[Plugin.Log.LogInfo(#0)]>CardDrawEvidence.cs:TakeCensus
 hop	Keybinds.cs:ToString	2a1a7167776d336e	MusicEngine.cs:IsTrackLoadPending	ref[Clips.TryGetValue(#0)]>MusicEngine.cs:IsTrackLoadPending
 hop	Keybinds.cs:ToString	2a2b292739ad5ca9	GameStateWatcher.cs:IdentifyLocalPlayer	ref>GameStateWatcher.cs:IdentifyLocalPlayer
@@ -24765,7 +24765,6 @@ hop	Keybinds.cs:ToString	3418f572dcaf56f8	ApiClient.cs:ParseJsonStringArray	ref[
 hop	Keybinds.cs:ToString	347598d8774f4431	PortraitGrade.cs:GradeSwatchRun	ref[File.WriteAllText(#1)]>PortraitGrade.cs:GradeSwatchRun
 hop	Keybinds.cs:ToString	353bc89b9ad826fa	FfaMode.cs:WriteResultProp	ref>FfaMode.cs:WriteResultProp
 hop	Keybinds.cs:ToString	35bc4cd64edfb11f	SessionReportModel.cs:PerGame	ref>SessionReportModel.cs:PerGame
-hop	Keybinds.cs:ToString	35de82b59bffa0cc	NetworkReplicaDiagnostics.cs:OrphanByText	ref>NetworkReplicaDiagnostics.cs:OrphanByText
 hop	Keybinds.cs:ToString	35ecf118fc1a57d6	SeatDeckLog.cs:Tuple	ref>SeatDeckLog.cs:Tuple
 hop	Keybinds.cs:ToString	36115743f5ddf409	SessionReportModel.cs:Signed	ref>SessionReportModel.cs:Signed
 hop	Keybinds.cs:ToString	365318724c8e3528	TeamHoldNet.cs:TryParseClaim	ref[SeatDeckLog.Emit(#0)]>TeamHoldNet.cs:TryParseClaim
@@ -24866,6 +24865,7 @@ hop	Keybinds.cs:ToString	501e2907db244b5b	RegionPingSweep.cs:TryStart	ref[.LogIn
 hop	Keybinds.cs:ToString	5036277c0f445fab	DanceStep0Probe.cs:BodyProbe	ref[Plugin.Log.LogInfo(#0)]>DanceStep0Probe.cs:BodyProbe
 hop	Keybinds.cs:ToString	5048b5c5ba0f9a67	GameStateWatcher.cs:MacroTimelineForPeer	ref>GameStateWatcher.cs:MacroTimelineForPeer
 hop	Keybinds.cs:ToString	5079b7659d168162	DateFmt.cs:Full	dispatch[case "YMD"]{YMD}>DateFmt.cs:Full
+hop	Keybinds.cs:ToString	507d77a9d4b6625f	NetworkReplicaDiagnostics.cs:LogGameLine	ref[VanillaFixSupport.DiagLimited(#1)]>NetworkReplicaDiagnostics.cs:LogGameLine
 hop	Keybinds.cs:ToString	50cace81c70512a7	PeerFreezeStats.cs:RunSentinel	entry[[4]/Payload(#1)]>PeerFreezeStats.cs:RunSentinel
 hop	Keybinds.cs:ToString	50cc559387bbab78	InfoViz.cs:TextFallback	dispatch[case "refresh-window-sequences"]{refresh-window-sequences}>InfoViz.cs:TextFallback
 hop	Keybinds.cs:ToString	50cd36a00c66c892	MusicEngine.cs:ArmFade	ref[SafeLog(#1)]>MusicEngine.cs:ArmFade
@@ -25019,7 +25019,6 @@ hop	Keybinds.cs:ToString	7597a85ab06c1e63	ApiClient.cs:AnnounceUnseenAlerts	dele
 hop	Keybinds.cs:ToString	7599ae6920e15188	PortraitRender.cs:HexOf	ref>PortraitRender.cs:HexOf
 hop	Keybinds.cs:ToString	75a934c040952ac4	H2HRules.cs:SeriesJoin	ref>H2HRules.cs:SeriesJoin
 hop	Keybinds.cs:ToString	75ebf92e24305850	NativeUI.cs:BuildCompareBarChart	ref[MakeGraphLabel(#1)]>NativeUI.cs:BuildCompareBarChart
-hop	Keybinds.cs:ToString	76185d380b6cf732	NetworkReplicaDiagnostics.cs:LogGameLine	ref[VanillaFixSupport.DiagLimited(#1)]>NetworkReplicaDiagnostics.cs:LogGameLine
 hop	Keybinds.cs:ToString	76c1ae12fab8345b	NativeUI.Settings.cs:SettingsCheckA5A8	ref>NativeUI.Settings.cs:SettingsCheckA5A8
 hop	Keybinds.cs:ToString	771a0432b5f01729	PostSessionReport.cs:TeleCellText	ref[I18n.TrF(#1)]>PostSessionReport.cs:TeleCellText
 hop	Keybinds.cs:ToString	77804c25ef82adda	AbyssalRoundReset.cs:TryApplyFromRoom	ref>AbyssalRoundReset.cs:TryApplyFromRoom
@@ -25150,6 +25149,7 @@ hop	Keybinds.cs:ToString	9a964f48e69c2bb8	PortraitRender.cs:SweepEntry	ref[.Appe
 hop	Keybinds.cs:ToString	9b3e43ed8781b031	PortraitRender.cs:ParticlePinReport	ref>PortraitRender.cs:ParticlePinReport
 hop	Keybinds.cs:ToString	9b5907f2465c95ca	InfoViz.cs:BuildAchievementTiers	ref[Lbl(#1)]>InfoViz.cs:BuildAchievementTiers
 hop	Keybinds.cs:ToString	9ba02bcc1553297d	DateFmt.cs:MonthDay	dispatch[case "DMY"]{DMY}>DateFmt.cs:MonthDay
+hop	Keybinds.cs:ToString	9c328ab5b311b82a	NetworkReplicaDiagnostics.cs:OrphanByText	ref>NetworkReplicaDiagnostics.cs:OrphanByText
 hop	Keybinds.cs:ToString	9c5ef27eff310001	VanillaFixes.cs:RestoreOrder	ref[VanillaFixSupport.DiagLimited(#1)]>VanillaFixes.cs:RestoreOrder
 hop	Keybinds.cs:ToString	9c9f4f903a836a74	AutoLogUpload.cs:EnsureStartup	ref>AutoLogUpload.cs:EnsureStartup
 hop	Keybinds.cs:ToString	9ca5dc6656463be9	Plugin.cs:Prefix#14	ref>Plugin.cs:Prefix#14
@@ -25213,6 +25213,7 @@ hop	Keybinds.cs:ToString	ac7e437b537d1ae2	MailClient.cs:IdArray	ref>MailClient.c
 hop	Keybinds.cs:ToString	ac8746df9c0b451f	NativeUI.SettingsDrive.cs:DriveR4	ref>NativeUI.SettingsDrive.cs:DriveR4
 hop	Keybinds.cs:ToString	acdfd892da171407	PhoenixLifeGuard.cs:NoteDeath	ref[VanillaFixSupport.WriteReservedDiag(#0)]>PhoenixLifeGuard.cs:NoteDeath
 hop	Keybinds.cs:ToString	acf0b2aecb5959ba	FfaReadmitEntryRules.cs:RequestBody	ref>FfaReadmitEntryRules.cs:RequestBody
+hop	Keybinds.cs:ToString	ad42f33c167dbd4a	NetworkReplicaDiagnostics.cs:EmitGameTailSummary	ref[VanillaFixSupport.DiagLimited(#1)]>NetworkReplicaDiagnostics.cs:EmitGameTailSummary
 hop	Keybinds.cs:ToString	adaa21e3b4aa18b2	TeamGameNumber.cs:DrawNonce	ref[sb.Append(#0)]>TeamGameNumber.cs:DrawNonce
 hop	Keybinds.cs:ToString	adb73f8116e23d3f	Plugin.cs:PublishLocal#2	entry[string.Join(#1)/[1]]>Plugin.cs:PublishLocal#2
 hop	Keybinds.cs:ToString	adf572da7cfcaeac	NativeUI.cs:BuildFfaRecentRowText	ref[I18n.TrF(#1)]>NativeUI.cs:BuildFfaRecentRowText
@@ -25401,7 +25402,6 @@ hop	Keybinds.cs:ToString	df1ac29db3f17e0a	NativeUI.cs:FormatAdminQuarantineTime	
 hop	Keybinds.cs:ToString	df32064b651bb399	GameStateWatcher.cs:TryResolveOpponent	ref>GameStateWatcher.cs:TryResolveOpponent
 hop	Keybinds.cs:ToString	df974e2460843753	PortraitGrade.cs:FinishBake	ref[.Append(#0)]>PortraitGrade.cs:FinishBake
 hop	Keybinds.cs:ToString	dfacc06e61b5d250	PortraitRender.cs:DanceProbeFrames	ref>PortraitRender.cs:DanceProbeFrames
-hop	Keybinds.cs:ToString	e000df19097749bd	NetworkReplicaDiagnostics.cs:EmitGameTailSummary	ref[VanillaFixSupport.DiagLimited(#1)]>NetworkReplicaDiagnostics.cs:EmitGameTailSummary
 hop	Keybinds.cs:ToString	e0574eefd9563cef	FfaReadmitEntryRules.cs:I	ref>FfaReadmitEntryRules.cs:I
 hop	Keybinds.cs:ToString	e063b80723566116	Plugin.cs:SteamIdOf	ref>Plugin.cs:SteamIdOf
 hop	Keybinds.cs:ToString	e11e80d16e3ca511	Keybinds.cs:StMutationVerdict	ref[Plugin.Log.LogInfo(#0)]>Keybinds.cs:StMutationVerdict
@@ -28779,9 +28779,9 @@ hop	NetJitterBudgetCore.cs:ResetRoom	d53b553e8a9dfee2	NetworkReplicaDiagnostics.
 hop	NetJitterBudgetCore.cs:ResetRoom	e3b8fdc576aef586	NetworkReplicaDiagnostics.cs:OnRoomJoined	ref>NetworkReplicaDiagnostics.cs:OnRoomJoined
 hop	NetJitterBudgetCore.cs:SummaryFields	6e46940da4e14558	NetworkSeatTelemetry.cs:LogGameSummary	ref[.Append(#0)]>NetworkSeatTelemetry.cs:LogGameSummary
 hop	NetJitterBudgetCore.cs:SummaryFields	b98b650cf2743223	NetworkReplicaDiagnostics.cs:EmitRoomSummary	ref[.LogInfo(#0)]>NetworkReplicaDiagnostics.cs:EmitRoomSummary
+hop	NetworkReplicaDiagnostics.cs:ActorSummary	09e0ccb749f75d04	NetworkReplicaDiagnostics.cs:LogGameLine	ref[VanillaFixSupport.DiagLimited(#1)]>NetworkReplicaDiagnostics.cs:LogGameLine
 hop	NetworkReplicaDiagnostics.cs:ActorSummary	10ffa52492c70079	NetworkReplicaDiagnostics.cs:EmitRoomSummary	ref[.LogInfo(#0)]>NetworkReplicaDiagnostics.cs:EmitRoomSummary
-hop	NetworkReplicaDiagnostics.cs:ActorSummary	848a7ba8b65677b6	NetworkReplicaDiagnostics.cs:LogGameLine	ref[VanillaFixSupport.DiagLimited(#1)]>NetworkReplicaDiagnostics.cs:LogGameLine
-hop	NetworkReplicaDiagnostics.cs:ActorSummary	ad17b5789115bacd	NetworkReplicaDiagnostics.cs:EmitGameTailSummary	ref[VanillaFixSupport.DiagLimited(#1)]>NetworkReplicaDiagnostics.cs:EmitGameTailSummary
+hop	NetworkReplicaDiagnostics.cs:ActorSummary	5610e667ac2002b5	NetworkReplicaDiagnostics.cs:EmitGameTailSummary	ref[VanillaFixSupport.DiagLimited(#1)]>NetworkReplicaDiagnostics.cs:EmitGameTailSummary
 hop	NetworkReplicaDiagnostics.cs:BeginGame	163a241b23eb909b	NetworkReplicaDiagnostics.cs:SpectatorSnapshotAccepted	ref>NetworkReplicaDiagnostics.cs:SpectatorSnapshotAccepted
 hop	NetworkReplicaDiagnostics.cs:BeginGame	641edea20b866fb2	NetworkReplicaDiagnostics.cs:SpectatorTerminalObserved	ref>NetworkReplicaDiagnostics.cs:SpectatorTerminalObserved
 hop	NetworkReplicaDiagnostics.cs:BeginGame	ab6161c57b52d277	NetworkReplicaDiagnostics.cs:SpectatorBoundaryObserved	ref>NetworkReplicaDiagnostics.cs:SpectatorBoundaryObserved
@@ -28793,8 +28793,8 @@ hop	NetworkReplicaDiagnostics.cs:CommitTiming	4d1051062e80eff8	NetworkReplicaDia
 hop	NetworkReplicaDiagnostics.cs:CountAndForwardOrphanWarning	ed2a09e992bce520	NetworkReplicaDiagnostics.cs:Transpiler	delegate[AccessTools.Method(#1)/&]>NetworkReplicaDiagnostics.cs:Transpiler
 hop	NetworkReplicaDiagnostics.cs:CountSuppressedSpectatorOrphan	86b6419257904ac3	NetworkReplicaDiagnostics.cs:AfterSpectatorMute	ref>NetworkReplicaDiagnostics.cs:AfterSpectatorMute
 hop	NetworkReplicaDiagnostics.cs:DistinctText	472699c425a7192c	NetworkReplicaDiagnostics.cs:EmitRoomSummary	ref[.LogInfo(#0)]>NetworkReplicaDiagnostics.cs:EmitRoomSummary
-hop	NetworkReplicaDiagnostics.cs:DistinctText	6adb5e67626b3d9b	NetworkReplicaDiagnostics.cs:LogGameLine	ref[VanillaFixSupport.DiagLimited(#1)]>NetworkReplicaDiagnostics.cs:LogGameLine
-hop	NetworkReplicaDiagnostics.cs:DistinctText	9b7716faec2a74d7	NetworkReplicaDiagnostics.cs:EmitGameTailSummary	ref[VanillaFixSupport.DiagLimited(#1)]>NetworkReplicaDiagnostics.cs:EmitGameTailSummary
+hop	NetworkReplicaDiagnostics.cs:DistinctText	f5fc5bc19295ae03	NetworkReplicaDiagnostics.cs:LogGameLine	ref[VanillaFixSupport.DiagLimited(#1)]>NetworkReplicaDiagnostics.cs:LogGameLine
+hop	NetworkReplicaDiagnostics.cs:DistinctText	fb3e7a757a61a64d	NetworkReplicaDiagnostics.cs:EmitGameTailSummary	ref[VanillaFixSupport.DiagLimited(#1)]>NetworkReplicaDiagnostics.cs:EmitGameTailSummary
 hop	NetworkReplicaDiagnostics.cs:EmitGameCheckpoint	f87f64874fdea1bb	NetworkReplicaDiagnostics.cs:OnGameEnded	ref>NetworkReplicaDiagnostics.cs:OnGameEnded
 hop	NetworkReplicaDiagnostics.cs:EmitGameSummary	42f32a0456a455c4	NetworkReplicaDiagnostics.cs:BeginGame	ref>NetworkReplicaDiagnostics.cs:BeginGame
 hop	NetworkReplicaDiagnostics.cs:EmitGameSummary	79e404fe0b0629c3	NetworkReplicaDiagnostics.cs:OnRoomJoined	ref>NetworkReplicaDiagnostics.cs:OnRoomJoined
@@ -28831,7 +28831,8 @@ hop	NetworkReplicaDiagnostics.cs:OnGameStarted	a5ac135169b1fbe5	GameStateWatcher
 hop	NetworkReplicaDiagnostics.cs:OnRoomJoined	ba4472e180c7531c	Plugin.cs:OnJoinedRoom	ref>Plugin.cs:OnJoinedRoom
 hop	NetworkReplicaDiagnostics.cs:OnRoomLeft	bf05b901bb5e9fbf	Plugin.cs:OnDisconnected	ref>Plugin.cs:OnDisconnected
 hop	NetworkReplicaDiagnostics.cs:OnRoomLeft	e5da6a90e5d469d6	Plugin.cs:OnLeftRoom	ref>Plugin.cs:OnLeftRoom
-hop	NetworkReplicaDiagnostics.cs:OrphanByText	859979499199e22b	NetworkReplicaDiagnostics.cs:LogGameLine	ref[VanillaFixSupport.DiagLimited(#1)]>NetworkReplicaDiagnostics.cs:LogGameLine
+hop	NetworkReplicaDiagnostics.cs:OrphanByText	6a1b79f7f0135ab9	NetworkReplicaDiagnostics.cs:LogGameLine	ref[VanillaFixSupport.DiagLimited(#1)]>NetworkReplicaDiagnostics.cs:LogGameLine
+hop	NetworkReplicaDiagnostics.cs:OrphanByText	89c4dec159c42f09	NetworkReplicaDiagnostics.cs:EmitGameTailSummary	ref[VanillaFixSupport.DiagLimited(#1)]>NetworkReplicaDiagnostics.cs:EmitGameTailSummary
 hop	NetworkReplicaDiagnostics.cs:Record	0c9b5da78dabca73	FfaAssembly.cs:ParseAnswer	delegate[FfaReadmitEntryRules.GrantKind(#4)/&]>FfaAssembly.cs:ParseAnswer
 hop	NetworkReplicaDiagnostics.cs:Record	4564202aac726485	NetworkReplicaDiagnostics.cs:CommitTiming	ref>NetworkReplicaDiagnostics.cs:CommitTiming
 hop	NetworkReplicaDiagnostics.cs:Record	5fc36ea491430ac6	RoomActors.cs:IsUnauthorized	delegate[FfaReadmitEntryRules.KindRUnauthorized(#2)/&]>RoomActors.cs:IsUnauthorized
@@ -41240,7 +41241,6 @@ hop	PoisonLedgerCore.cs:ToString	06f8e637efbb0629	FfaAssembly.cs:Unescape	ref>Ff
 hop	PoisonLedgerCore.cs:ToString	071fabcd7ac25c4d	DateFmt.cs:FullShortYear	dispatch[case "YMD"]{YMD}>DateFmt.cs:FullShortYear
 hop	PoisonLedgerCore.cs:ToString	085cbb961d649beb	PoisonSync.cs:StageCapability	ref[Plugin.Log.LogInfo(#0)]>PoisonSync.cs:StageCapability
 hop	PoisonLedgerCore.cs:ToString	088627d498dc6202	MusicEngine.cs:Tick	ref[SafeLog(#1)]>MusicEngine.cs:Tick
-hop	PoisonLedgerCore.cs:ToString	08e589748af00057	NetworkReplicaDiagnostics.cs:OrphanByText	ref>NetworkReplicaDiagnostics.cs:OrphanByText
 hop	PoisonLedgerCore.cs:ToString	08f167b0c7890dcb	ServerTextRules.cs:RefusalTemplate	ref[sb.Append(#0)/Regex.Escape(#0)]>ServerTextRules.cs:RefusalTemplate
 hop	PoisonLedgerCore.cs:ToString	08f3b7cd7d7ee012	CompetitiveUI.cs:DrawCustomBetPrompt	ref>CompetitiveUI.cs:DrawCustomBetPrompt
 hop	PoisonLedgerCore.cs:ToString	092f60760b27893f	Gate0WiringFormat.cs:CountToken	ref>Gate0WiringFormat.cs:CountToken
@@ -41564,6 +41564,7 @@ hop	PoisonLedgerCore.cs:ToString	56ea15e8e664cbce	NativeUI.cs:RefreshChatLog	ref
 hop	PoisonLedgerCore.cs:ToString	56f6fa25e0cb6094	PeerFreezeStats.cs:ReportFields	ref>PeerFreezeStats.cs:ReportFields
 hop	PoisonLedgerCore.cs:ToString	577a9b1299261718	PortraitRender.cs:ParticlePinReport	ref>PortraitRender.cs:ParticlePinReport
 hop	PoisonLedgerCore.cs:ToString	577c795c27d76c23	PcTradeRules.cs:TradeDigest	ref>PcTradeRules.cs:TradeDigest
+hop	PoisonLedgerCore.cs:ToString	5788c9e9c1b73ce7	NetworkReplicaDiagnostics.cs:EmitGameTailSummary	ref[VanillaFixSupport.DiagLimited(#1)]>NetworkReplicaDiagnostics.cs:EmitGameTailSummary
 hop	PoisonLedgerCore.cs:ToString	57f771ec3e42ebd8	SpectatorTeardownProbe.cs:DropReasons	ref>SpectatorTeardownProbe.cs:DropReasons
 hop	PoisonLedgerCore.cs:ToString	5817969a54f4d28d	IdentityClockCore.cs:Hex	ref[sb.Append(#0)]>IdentityClockCore.cs:Hex
 hop	PoisonLedgerCore.cs:ToString	588d5495c226ca40	NativeUI.cs:RefreshTeamTab	ref[string.Format(#2)]>NativeUI.cs:RefreshTeamTab
@@ -41604,7 +41605,6 @@ hop	PoisonLedgerCore.cs:ToString	6012eb5044a2ffb4	MusicEngine.cs:TsKeysReused	re
 hop	PoisonLedgerCore.cs:ToString	605125e387f48516	PcQuickShardRules.cs:TombstoneCases	ref[Check(#3)]>PcQuickShardRules.cs:TombstoneCases
 hop	PoisonLedgerCore.cs:ToString	60f42e1715ec89e8	HitEvidenceCore.cs:ShotObsLine	ref>HitEvidenceCore.cs:ShotObsLine
 hop	PoisonLedgerCore.cs:ToString	612ddfc0c56fed16	DateFmt.cs:Short	ref[case default]>DateFmt.cs:Short
-hop	PoisonLedgerCore.cs:ToString	618fa3e9c35b4a32	NetworkReplicaDiagnostics.cs:LogGameLine	ref[VanillaFixSupport.DiagLimited(#1)]>NetworkReplicaDiagnostics.cs:LogGameLine
 hop	PoisonLedgerCore.cs:ToString	61bcd8f8df1cd8fd	PortraitRender.cs:ParticlePinReport	ref[.Append(#0)]>PortraitRender.cs:ParticlePinReport
 hop	PoisonLedgerCore.cs:ToString	62720734b0d0810d	TeamColorIdentity.cs:TryReadEquipped	ref>TeamColorIdentity.cs:TryReadEquipped
 hop	PoisonLedgerCore.cs:ToString	6285f740998636d6	TeamHoldWriter.cs:OnSecondDeparture	ref[Plugin.Log.LogInfo(#0)]>TeamHoldWriter.cs:OnSecondDeparture
@@ -41691,6 +41691,7 @@ hop	PoisonLedgerCore.cs:ToString	7732cc085da8e3c6	TeamHoldRules.cs:I	ref>TeamHol
 hop	PoisonLedgerCore.cs:ToString	775caf386eb286e2	NativeUI.cs:BuildStatBlockFromFallback	ref>NativeUI.cs:BuildStatBlockFromFallback
 hop	PoisonLedgerCore.cs:ToString	7776a4a0f92273c5	IdentityClockCore.cs:FlushCaptures	ref[info(#0)]>IdentityClockCore.cs:FlushCaptures
 hop	PoisonLedgerCore.cs:ToString	778df09c4a202b1b	MailUI.cs:FingerprintOf	ref>MailUI.cs:FingerprintOf
+hop	PoisonLedgerCore.cs:ToString	77d012a2b9a3cd68	NetworkReplicaDiagnostics.cs:LogGameLine	ref[VanillaFixSupport.DiagLimited(#1)]>NetworkReplicaDiagnostics.cs:LogGameLine
 hop	PoisonLedgerCore.cs:ToString	77ed9f26f8f13829	SessionReportModel.cs:Cell	ref>SessionReportModel.cs:Cell
 hop	PoisonLedgerCore.cs:ToString	78333225039efe06	DanceMotionCore.cs:BuildContainer	ref[header.Contains(#0)]>DanceMotionCore.cs:BuildContainer
 hop	PoisonLedgerCore.cs:ToString	7867ca13a72e3e53	EmojiSprites.cs:Escape	ref>EmojiSprites.cs:Escape
@@ -41763,6 +41764,7 @@ hop	PoisonLedgerCore.cs:ToString	88cbbe4b8fd310d2	FfaMode.cs:OnGameStart	ref[Joi
 hop	PoisonLedgerCore.cs:ToString	88ce6e52b6384d46	NativeUI.SettingsDrive.cs:DrvPrefHash	ref[.Append(#0)]>NativeUI.SettingsDrive.cs:DrvPrefHash
 hop	PoisonLedgerCore.cs:ToString	88de3f9cffb7ad97	LogScrub.cs:SelfTest	ref[CountResidues(#0)]>LogScrub.cs:SelfTest
 hop	PoisonLedgerCore.cs:ToString	89795ac257c2fc38	AvatarDefaults.cs:ModdedOptionIds	ref>AvatarDefaults.cs:ModdedOptionIds
+hop	PoisonLedgerCore.cs:ToString	8a58603eddb6cb5a	NetworkReplicaDiagnostics.cs:OrphanByText	ref[.Append(#0)]>NetworkReplicaDiagnostics.cs:OrphanByText
 hop	PoisonLedgerCore.cs:ToString	8a79b362a20cc847	NativeUI.SettingsDrive.cs:DrvNum	ref>NativeUI.SettingsDrive.cs:DrvNum
 hop	PoisonLedgerCore.cs:ToString	8a872050ca9c1522	FfaMode.cs:DamageTimelineFor	delegate[string.Join(#1)/l.Items.ConvertAll(#0=>)]>FfaMode.cs:DamageTimelineFor
 hop	PoisonLedgerCore.cs:ToString	8a92d30a9683c405	NativeUI.cs:RenderFfaBettingSection	ref[UIFactory.SetText(#1)]>NativeUI.cs:RenderFfaBettingSection
@@ -41771,6 +41773,7 @@ hop	PoisonLedgerCore.cs:ToString	8adfd228ddd0dbd7	NativeUI.SettingsDrive.cs:DrvS
 hop	PoisonLedgerCore.cs:ToString	8b0ed1e0ca0c2011	GameStateWatcher.cs:TryReportOvtMatch	ref>GameStateWatcher.cs:TryReportOvtMatch
 hop	PoisonLedgerCore.cs:ToString	8b22e9811c35a2f7	SessionReportModel.cs:BuildSide	entry[s.Tiles.Add(#0)/Tile.Value/I18n.TrF(#1)]>SessionReportModel.cs:BuildSide
 hop	PoisonLedgerCore.cs:ToString	8b754057cfd7f181	VanillaFixes.cs:RemoveHealthRow	ref[VanillaFixSupport.DiagLimited(#1)]>VanillaFixes.cs:RemoveHealthRow
+hop	PoisonLedgerCore.cs:ToString	8c3df361e2c52c53	NetworkReplicaDiagnostics.cs:OrphanByText	ref>NetworkReplicaDiagnostics.cs:OrphanByText
 hop	PoisonLedgerCore.cs:ToString	8c84c9f961584ed1	PortraitRenderDanceDev.cs:DanceDevCorpus	ref[File.WriteAllText(#1)]>PortraitRenderDanceDev.cs:DanceDevCorpus
 hop	PoisonLedgerCore.cs:ToString	8cabe4870e42357e	NativeUI.Settings.cs:SettingsAsStr	ref>NativeUI.Settings.cs:SettingsAsStr
 hop	PoisonLedgerCore.cs:ToString	8d392090fe57f839	ApiClient.cs:FfaSetLobbySetting	ref>ApiClient.cs:FfaSetLobbySetting
@@ -41779,7 +41782,6 @@ hop	PoisonLedgerCore.cs:ToString	8d6aeca3bcdc7bed	NativeUI.cs:PodiumSparkleSpan	
 hop	PoisonLedgerCore.cs:ToString	8db8baa6286fa8cd	NativeUI.cs:RefreshMyBetsLedger	ref[sb.Append(#0)/I18n.TrF(#1)]>NativeUI.cs:RefreshMyBetsLedger
 hop	PoisonLedgerCore.cs:ToString	8e4bf27b615851dc	DcReporterElection.cs:Readable	ref[new Seat(#3)]>DcReporterElection.cs:Readable
 hop	PoisonLedgerCore.cs:ToString	8e63b9105314d614	DateFmt.cs:Full	ref[case default]>DateFmt.cs:Full
-hop	PoisonLedgerCore.cs:ToString	8e72bcaf0315bd60	NetworkReplicaDiagnostics.cs:EmitGameTailSummary	ref[VanillaFixSupport.DiagLimited(#1)]>NetworkReplicaDiagnostics.cs:EmitGameTailSummary
 hop	PoisonLedgerCore.cs:ToString	8ef4af48f52deacd	H2HRules.cs:Room	ref>H2HRules.cs:Room
 hop	PoisonLedgerCore.cs:ToString	8f0708c7a18dc2f8	PlayerCardsUI.cs:DanceItemLabel	ref>PlayerCardsUI.cs:DanceItemLabel
 hop	PoisonLedgerCore.cs:ToString	8f180c266f866969	AutoLogUpload.cs:EnsureStartup	ref>AutoLogUpload.cs:EnsureStartup
@@ -41918,7 +41920,6 @@ hop	PoisonLedgerCore.cs:ToString	b4b02a249ff856c1	NativeUI.cs:_FmtSlot	dispatch[
 hop	PoisonLedgerCore.cs:ToString	b4f71b183af68cd8	NativeUI.cs:OpenAdminActionLogPicker	delegate[ApiClient.FetchAdminActions(#5=>)/=>{}/ShowPicker(#0)/I18n.TrF(#1)]>NativeUI.cs:OpenAdminActionLogPicker
 hop	PoisonLedgerCore.cs:ToString	b51a79a6930998db	ApiClient.cs:ComputeHmac	ref>ApiClient.cs:ComputeHmac
 hop	PoisonLedgerCore.cs:ToString	b51c3c6777a17ab7	BroadcastMode.cs:WriteStatusFile	ref[File.WriteAllText(#1)]>BroadcastMode.cs:WriteStatusFile
-hop	PoisonLedgerCore.cs:ToString	b593ab1fc5aa9eca	NetworkReplicaDiagnostics.cs:OrphanByText	ref[.Append(#0)]>NetworkReplicaDiagnostics.cs:OrphanByText
 hop	PoisonLedgerCore.cs:ToString	b5f302e2e76b96a0	FfaAssembly.cs:PostFailed	ref>FfaAssembly.cs:PostFailed
 hop	PoisonLedgerCore.cs:ToString	b66262015d8a6e79	PortraitRender.cs:SafeTag	ref>PortraitRender.cs:SafeTag
 hop	PoisonLedgerCore.cs:ToString	b675c8e90a10e902	CompetitiveUI.cs:FlowTipColumns	ref>CompetitiveUI.cs:FlowTipColumns
@@ -55448,6 +55449,7 @@ hop	TeamGameNumber.cs:ToString	081baedf3406b7c8	IdentityClockEvidence.cs:BuildEn
 hop	TeamGameNumber.cs:ToString	083edd3ee9423bfc	FfaMode.cs:OnGameStart	ref[JoinTimeline.Step(#1)]>FfaMode.cs:OnGameStart
 hop	TeamGameNumber.cs:ToString	0842db4110668f48	PostSessionReport.cs:TeleCellText	ref[I18n.TrF(#2)]>PostSessionReport.cs:TeleCellText
 hop	TeamGameNumber.cs:ToString	0857ea00897c9951	MusicEngine.cs:DeliveryStalled	ref>MusicEngine.cs:DeliveryStalled
+hop	TeamGameNumber.cs:ToString	0859602f4cb24ebe	NetworkReplicaDiagnostics.cs:LogGameLine	ref[VanillaFixSupport.DiagLimited(#1)]>NetworkReplicaDiagnostics.cs:LogGameLine
 hop	TeamGameNumber.cs:ToString	0867b9ca87ce984f	PcQuickShardRules.cs:SelfTest	ref[Check(#3)]>PcQuickShardRules.cs:SelfTest
 hop	TeamGameNumber.cs:ToString	09e73c8cfa8dce20	ApiClient.cs:LogSecureAttempt	ref>ApiClient.cs:LogSecureAttempt
 hop	TeamGameNumber.cs:ToString	0a3fe0f2a6f6ac6f	TeamColorIdentity.cs:Tint	ref>TeamColorIdentity.cs:Tint
@@ -55526,7 +55528,6 @@ hop	TeamGameNumber.cs:ToString	1c2b2711d61ae632	GameStateWatcher.cs:BuildGstatsP
 hop	TeamGameNumber.cs:ToString	1c31f0a8690d15f4	BroadcastHud.cs:CardAbbrev	ref>BroadcastHud.cs:CardAbbrev
 hop	TeamGameNumber.cs:ToString	1c7135e6ae613a38	Plugin.cs:ProbeDancePose	ref[Plugin.Log.LogInfo(#0)]>Plugin.cs:ProbeDancePose
 hop	TeamGameNumber.cs:ToString	1c9fea4b9f63f0ac	BroadcastMode.cs:BeginAcquisition	entry[SpectateAcquisition.TicketId]>BroadcastMode.cs:BeginAcquisition
-hop	TeamGameNumber.cs:ToString	1cfee86d7d694e70	NetworkReplicaDiagnostics.cs:OrphanByText	ref>NetworkReplicaDiagnostics.cs:OrphanByText
 hop	TeamGameNumber.cs:ToString	1d95bc457ad6c797	NativeUI.Settings.cs:SelfTestA2a	ref[StBad(#0)]>NativeUI.Settings.cs:SelfTestA2a
 hop	TeamGameNumber.cs:ToString	1d9f8ea22c0afcfa	Keybinds.cs:StMutationVerdict	ref[Plugin.Log.LogInfo(#0)]>Keybinds.cs:StMutationVerdict
 hop	TeamGameNumber.cs:ToString	1e0e9894cdbb9fb7	NativeUI.SettingsDrive.cs:DrvHex	ref[sb.Append(#0)]>NativeUI.SettingsDrive.cs:DrvHex
@@ -55744,7 +55745,6 @@ hop	TeamGameNumber.cs:ToString	50660783f86a2a0b	IdentityClockCore.cs:ReadStr	ref
 hop	TeamGameNumber.cs:ToString	50cec11129bc876e	CompetitiveUI.cs:RefreshMatchStatusCache	ref[int.TryParse(#0)]>CompetitiveUI.cs:RefreshMatchStatusCache
 hop	TeamGameNumber.cs:ToString	512926923a4077f4	TeamGameNumber.cs:ChainNonce	ref>TeamGameNumber.cs:ChainNonce
 hop	TeamGameNumber.cs:ToString	513471f0ad15ab76	ApiClient.cs:AdminCreateAlert	ref>ApiClient.cs:AdminCreateAlert
-hop	TeamGameNumber.cs:ToString	51f8bac54fedc689	NetworkReplicaDiagnostics.cs:EmitGameTailSummary	ref[VanillaFixSupport.DiagLimited(#1)]>NetworkReplicaDiagnostics.cs:EmitGameTailSummary
 hop	TeamGameNumber.cs:ToString	523530de9bf223e3	PortraitRender.cs:Upload	ref[ApiClient.PcPortraitUpload(#1)]>PortraitRender.cs:Upload
 hop	TeamGameNumber.cs:ToString	542928c20fbb5317	IdentityClockEvidence.cs:BootLine	ref>IdentityClockEvidence.cs:BootLine
 hop	TeamGameNumber.cs:ToString	546c7d42bf97d39e	Plugin.cs:PublishLocal#2	entry[string.Join(#1)/[7]]>Plugin.cs:PublishLocal#2
@@ -55819,6 +55819,7 @@ hop	TeamGameNumber.cs:ToString	67a89bf3674bdb97	TopStripBand.cs:Join	ref>TopStri
 hop	TeamGameNumber.cs:ToString	686ec734337d6e15	LogScrub.cs:RedactedTicket	ref[b.Append(#0)]>LogScrub.cs:RedactedTicket
 hop	TeamGameNumber.cs:ToString	6873aad718cd8af0	MusicEngine.cs:Tick	ref[SafeLog(#1)]>MusicEngine.cs:Tick
 hop	TeamGameNumber.cs:ToString	68eed3a69b35555b	ServerTextRules.cs:RefusalTemplate	ref[Regex.Match(#1)]>ServerTextRules.cs:RefusalTemplate
+hop	TeamGameNumber.cs:ToString	69895fb31149423e	NetworkReplicaDiagnostics.cs:OrphanByText	ref[.Append(#0)]>NetworkReplicaDiagnostics.cs:OrphanByText
 hop	TeamGameNumber.cs:ToString	6a248bbcbdb938bb	ApiClient.cs:TournamentTimeVote	ref[Plugin.Instance.StartCoroutine(#0)/PostRequest(#1)]>ApiClient.cs:TournamentTimeVote
 hop	TeamGameNumber.cs:ToString	6a24a8cc6a96905c	NativeUI.Settings.cs:SettingsSelfTestStart	ref[Plugin.Log.LogInfo(#0)]>NativeUI.Settings.cs:SettingsSelfTestStart
 hop	TeamGameNumber.cs:ToString	6a24c93b08570102	NetJitterBudgetCore.cs:SummaryFields	ref[.Append(#0)]>NetJitterBudgetCore.cs:SummaryFields
@@ -55905,7 +55906,6 @@ hop	TeamGameNumber.cs:ToString	7fab6aaf2f07e81f	BroadcastMode.cs:SafeRoomDesc	re
 hop	TeamGameNumber.cs:ToString	7faf2e8d4dbeced2	FfaReadmitEntryRules.cs:Sha256Hex	ref[sb.Append(#0)]>FfaReadmitEntryRules.cs:Sha256Hex
 hop	TeamGameNumber.cs:ToString	7ff76c08423b7f4d	LogScrub.cs:JoinUsers	ref>LogScrub.cs:JoinUsers
 hop	TeamGameNumber.cs:ToString	800f9ec498dbf481	TeamHoldNet.cs:I	ref>TeamHoldNet.cs:I
-hop	TeamGameNumber.cs:ToString	80251326e81fd501	NetworkReplicaDiagnostics.cs:OrphanByText	ref[.Append(#0)]>NetworkReplicaDiagnostics.cs:OrphanByText
 hop	TeamGameNumber.cs:ToString	8034bdfdb1cb8752	SeatDeckLog.cs:Describe	ref>SeatDeckLog.cs:Describe
 hop	TeamGameNumber.cs:ToString	8047566d48128a27	TeamGameNumber.cs:ChainNonce	ref[sb.Append(#0)]>TeamGameNumber.cs:ChainNonce
 hop	TeamGameNumber.cs:ToString	804c963d003e2a42	NativeUI.cs:BuildCompareCardGrid	ref[UIFactory.CreateText(#2)]>NativeUI.cs:BuildCompareCardGrid
@@ -56022,6 +56022,7 @@ hop	TeamGameNumber.cs:ToString	9ad8e959d61667a6	FfaLateRules.cs:Ints	ref[sb.Appe
 hop	TeamGameNumber.cs:ToString	9b045762c2d62f0f	DamageNumberRules.cs:SelfTest	delegate[=>{}]>DamageNumberRules.cs:SelfTest
 hop	TeamGameNumber.cs:ToString	9b0571a086245d8a	FfaCardSequence.cs:DryRun	ref>FfaCardSequence.cs:DryRun
 hop	TeamGameNumber.cs:ToString	9b05f38cbe53082d	MusicEngine.cs:ResidencyFields	ref>MusicEngine.cs:ResidencyFields
+hop	TeamGameNumber.cs:ToString	9b98224eefd2f4fb	NetworkReplicaDiagnostics.cs:EmitGameTailSummary	ref[VanillaFixSupport.DiagLimited(#1)]>NetworkReplicaDiagnostics.cs:EmitGameTailSummary
 hop	TeamGameNumber.cs:ToString	9bb052f02cbb524e	VanillaFixes.cs:ClassifyLoopVoice	ref>VanillaFixes.cs:ClassifyLoopVoice
 hop	TeamGameNumber.cs:ToString	9bd62ffad600b3b8	MusicEngine.cs:OpenStreamedClip	ref[string.Equals(#0)]>MusicEngine.cs:OpenStreamedClip
 hop	TeamGameNumber.cs:ToString	9c3ad3ac1f4de823	LagNotices.cs:LogEdge	ref[.LogInfo(#0)]>LagNotices.cs:LogEdge
@@ -56260,7 +56261,6 @@ hop	TeamGameNumber.cs:ToString	dc31c785f7db6e4a	FpsFocusCore.cs:EncodeRetained	r
 hop	TeamGameNumber.cs:ToString	dc813c72805e1412	Plugin.cs:StateName	ref>Plugin.cs:StateName
 hop	TeamGameNumber.cs:ToString	dc81e1a015de2616	NativeUI.cs:RefreshHomeTab	ref[UIFactory.SetTextRaw(#1)]>NativeUI.cs:RefreshHomeTab
 hop	TeamGameNumber.cs:ToString	dcf1be17d7c49453	MusicEngine.cs:RecoverFailedCurrent	ref[string.Equals(#0)]>MusicEngine.cs:RecoverFailedCurrent
-hop	TeamGameNumber.cs:ToString	dd7c801dfda53fa6	NetworkReplicaDiagnostics.cs:LogGameLine	ref[VanillaFixSupport.DiagLimited(#1)]>NetworkReplicaDiagnostics.cs:LogGameLine
 hop	TeamGameNumber.cs:ToString	de553dda44943721	FfaLateRules.cs:Ints	ref>FfaLateRules.cs:Ints
 hop	TeamGameNumber.cs:ToString	de8382d34470ec2b	PortraitRenderDanceDev.cs:DanceDevReport	ref>PortraitRenderDanceDev.cs:DanceDevReport
 hop	TeamGameNumber.cs:ToString	df0177fd90fcfce9	ProfileCard.cs:Unescape	ref>ProfileCard.cs:Unescape
@@ -56327,6 +56327,7 @@ hop	TeamGameNumber.cs:ToString	edccc4b776450a57	GameStateWatcher.cs:NotifyPlayer
 hop	TeamGameNumber.cs:ToString	ede844e32d470b82	PlayerCardMotionDev.cs:DevF	ref>PlayerCardMotionDev.cs:DevF
 hop	TeamGameNumber.cs:ToString	edef3618170b19db	EmojiSprites.cs:NeutraliseSpriteTags	ref>EmojiSprites.cs:NeutraliseSpriteTags
 hop	TeamGameNumber.cs:ToString	ee9a5a3f41102314	SpectatorTeardownProbe.cs:LogTotals	ref[.LogInfo(#0)]>SpectatorTeardownProbe.cs:LogTotals
+hop	TeamGameNumber.cs:ToString	eeb42c8178b26c41	NetworkReplicaDiagnostics.cs:OrphanByText	ref>NetworkReplicaDiagnostics.cs:OrphanByText
 hop	TeamGameNumber.cs:ToString	eee1a135293907a9	NetJitterBudgetCore.cs:SummaryFields	ref>NetJitterBudgetCore.cs:SummaryFields
 hop	TeamGameNumber.cs:ToString	ef4fb3769bc8881d	H2HRules.cs:Describe	ref>H2HRules.cs:Describe
 hop	TeamGameNumber.cs:ToString	ef54a19e81e06f88	TeamHoldWriter.cs:Expire	ref[Plugin.Log.LogInfo(#0)]>TeamHoldWriter.cs:Expire
@@ -56972,6 +56973,7 @@ hop	TeamHoldRules.cs:ToString	14dc2036284cc0df	TeamHoldPick.cs:OnSkipped	ref>Tea
 hop	TeamHoldRules.cs:ToString	156d6dc1927f63d1	DanceMotionCore.cs:SelfCheck	ref>DanceMotionCore.cs:SelfCheck
 hop	TeamHoldRules.cs:ToString	1589e549dbe346f0	SpectatorTeardownProbe.cs:CloseWindow	ref[.Append(#0)]>SpectatorTeardownProbe.cs:CloseWindow
 hop	TeamHoldRules.cs:ToString	16a9ef61e91e13e8	PostSessionReport.cs:ComposeFfaMiniPanel	ref[AddLabel(#5)/I18n.TrF(#4)]>PostSessionReport.cs:ComposeFfaMiniPanel
+hop	TeamHoldRules.cs:ToString	16b78c27a5f47f0c	NetworkReplicaDiagnostics.cs:OrphanByText	ref[.Append(#0)]>NetworkReplicaDiagnostics.cs:OrphanByText
 hop	TeamHoldRules.cs:ToString	16e1c1f1b460d1f1	StatusIndicatorGuard.cs:DumpIndicatorOnce	ref[.LogInfo(#0)]>StatusIndicatorGuard.cs:DumpIndicatorOnce
 hop	TeamHoldRules.cs:ToString	16ed8ec7a42f7c9b	NativeUI.SettingsDrive.cs:DrvColor	ref>NativeUI.SettingsDrive.cs:DrvColor
 hop	TeamHoldRules.cs:ToString	170c0d0d799ee9ee	AudioSelfCheck.cs:Snapshot	ref[.Append(#0)]>AudioSelfCheck.cs:Snapshot
@@ -56995,6 +56997,7 @@ hop	TeamHoldRules.cs:ToString	20071084596cd79e	IdentityClockCore.cs:Hex	ref>Iden
 hop	TeamHoldRules.cs:ToString	2007c56fd5e7f3d9	Plugin.cs:PublishLocal#2	entry[string.Join(#1)/[11]]>Plugin.cs:PublishLocal#2
 hop	TeamHoldRules.cs:ToString	2024c4fc76c487b5	ChatClient.cs:RunLoop	ref>ChatClient.cs:RunLoop
 hop	TeamHoldRules.cs:ToString	204f5440862356bc	PortraitRender.cs:ParticlePinReport	ref>PortraitRender.cs:ParticlePinReport
+hop	TeamHoldRules.cs:ToString	2139ddc36d4671c3	NetworkReplicaDiagnostics.cs:OrphanByText	ref>NetworkReplicaDiagnostics.cs:OrphanByText
 hop	TeamHoldRules.cs:ToString	218af142057639d6	SeatDeckLog.cs:Commit	ref[_committed.Add(#0)]>SeatDeckLog.cs:Commit
 hop	TeamHoldRules.cs:ToString	219e04c9c3fdb6e2	VanillaFixes.cs:DiagnoseMissingDrillEffect	ref[VanillaFixSupport.DiagLimited(#1)]>VanillaFixes.cs:DiagnoseMissingDrillEffect
 hop	TeamHoldRules.cs:ToString	219f37bf3f18ed92	FfaNumberingRules.cs:ResValue	ref>FfaNumberingRules.cs:ResValue
@@ -57065,7 +57068,6 @@ hop	TeamHoldRules.cs:ToString	2e5677e3f320c0a3	Keybinds.cs:NoteHook	ref[VanillaF
 hop	TeamHoldRules.cs:ToString	2f1e04f394823e82	PortraitRender.cs:LegTrace	ref[.Append(#0)]>PortraitRender.cs:LegTrace
 hop	TeamHoldRules.cs:ToString	2f80533d508e9a7d	SessionReportModel.cs:BuildLane	ref>SessionReportModel.cs:BuildLane
 hop	TeamHoldRules.cs:ToString	2f874d298e062eb4	NativeUI.cs:JoinTeamCards	ref>NativeUI.cs:JoinTeamCards
-hop	TeamHoldRules.cs:ToString	2fa17407ac88ef98	NetworkReplicaDiagnostics.cs:EmitGameTailSummary	ref[VanillaFixSupport.DiagLimited(#1)]>NetworkReplicaDiagnostics.cs:EmitGameTailSummary
 hop	TeamHoldRules.cs:ToString	2fd5268da5cbc63a	NativeUI.cs:BuildAdminTab	delegate[adminOnlySections.Add(#0)/UIFactory.CreateButton(#6=>)/ApiClient.FetchAdminAlerts(#0=>)/=>{}]>NativeUI.cs:BuildAdminTab
 hop	TeamHoldRules.cs:ToString	30a3d3ce8a16b277	FfaLateEntry.cs:SendSnapshot	ref[JoinTimeline.Step(#1)]>FfaLateEntry.cs:SendSnapshot
 hop	TeamHoldRules.cs:ToString	30afdc993896951a	NativeUI.cs:BuildPlayerModeHistoryText	ref>NativeUI.cs:BuildPlayerModeHistoryText
@@ -57082,7 +57084,6 @@ hop	TeamHoldRules.cs:ToString	341d55cf8294f66e	InfoViz.cs:BuildAchievementTiers	
 hop	TeamHoldRules.cs:ToString	3451d73e31c7869c	MusicEngine.cs:OracleDump	ref>MusicEngine.cs:OracleDump
 hop	TeamHoldRules.cs:ToString	346c433bb3504666	NametagGlowRenderer.cs:ScanAndApply	ref>NametagGlowRenderer.cs:ScanAndApply
 hop	TeamHoldRules.cs:ToString	35417d93397ba0b8	PlayerCardsUI.cs:JoinIntents	ref>PlayerCardsUI.cs:JoinIntents
-hop	TeamHoldRules.cs:ToString	3543d10c4725bdd0	NetworkReplicaDiagnostics.cs:OrphanByText	ref[.Append(#0)]>NetworkReplicaDiagnostics.cs:OrphanByText
 hop	TeamHoldRules.cs:ToString	35aae315b7c6ba39	NativeUI.cs:RecordValueText	ref[case default]>NativeUI.cs:RecordValueText
 hop	TeamHoldRules.cs:ToString	36110d98834b11ed	MusicEngine.cs:TsEventDump	ref>MusicEngine.cs:TsEventDump
 hop	TeamHoldRules.cs:ToString	364e7693e6203bf9	SeatDeckLog.cs:Describe	ref>SeatDeckLog.cs:Describe
@@ -57148,6 +57149,7 @@ hop	TeamHoldRules.cs:ToString	436e2020361d5895	NativeUI.cs:FormatCardLine	ref>Na
 hop	TeamHoldRules.cs:ToString	4370a8750109dc55	CompetitiveUI.cs:QcEnsureStyles	ref[Plugin.Log.LogInfo(#0)]>CompetitiveUI.cs:QcEnsureStyles
 hop	TeamHoldRules.cs:ToString	439ef92e2fde183f	DcReporterElection.cs:RunSentinel	ref>DcReporterElection.cs:RunSentinel
 hop	TeamHoldRules.cs:ToString	43ea782ee2599fdd	Plugin.cs:OnDisconnected	ref>Plugin.cs:OnDisconnected
+hop	TeamHoldRules.cs:ToString	44029f63bdcf2b57	NetworkReplicaDiagnostics.cs:LogGameLine	ref[VanillaFixSupport.DiagLimited(#1)]>NetworkReplicaDiagnostics.cs:LogGameLine
 hop	TeamHoldRules.cs:ToString	440d0732fc5eca3b	NativeUI.cs:RefreshMyBetsLedger	ref>NativeUI.cs:RefreshMyBetsLedger
 hop	TeamHoldRules.cs:ToString	44591068a6835e62	CardImageLoader.cs:NormalizeKey	ref>CardImageLoader.cs:NormalizeKey
 hop	TeamHoldRules.cs:ToString	448b5a65ed4bf9c9	FfaMode.cs:PublishSharedDeadline	ref[SetRoomProp(#1)]>FfaMode.cs:PublishSharedDeadline
@@ -57284,7 +57286,6 @@ hop	TeamHoldRules.cs:ToString	66e1e3a6edddc42f	H2HRules.cs:SeriesPublish	ref>H2H
 hop	TeamHoldRules.cs:ToString	67e4d1001c36a8a6	NameGlyphs.cs:Dump	ref[.Append(#0)]>NameGlyphs.cs:Dump
 hop	TeamHoldRules.cs:ToString	68a6dd130b2d9f32	ServerTextRules.cs:JsonString	ref>ServerTextRules.cs:JsonString
 hop	TeamHoldRules.cs:ToString	6972c6f0aff91981	NativeUI.cs:LobbyBetTargetLabel	ref>NativeUI.cs:LobbyBetTargetLabel
-hop	TeamHoldRules.cs:ToString	69effc936fd46430	NetworkReplicaDiagnostics.cs:OrphanByText	ref>NetworkReplicaDiagnostics.cs:OrphanByText
 hop	TeamHoldRules.cs:ToString	69f2fc380d5f9b04	NativeUI.Settings.cs:SelfTestA2a	ref>NativeUI.Settings.cs:SelfTestA2a
 hop	TeamHoldRules.cs:ToString	6a686cd2007b876c	SessionReportModel.cs:FfaScoreLabel	ref[I18n.TrF(#2)]>SessionReportModel.cs:FfaScoreLabel
 hop	TeamHoldRules.cs:ToString	6a9c4b566f27f7c0	field:ApiClient.cs:body	field[body]>ApiClient.cs:(file scope)
@@ -57314,6 +57315,7 @@ hop	TeamHoldRules.cs:ToString	706fa1e9a5877bb4	PortraitGrade.cs:CsLiteral	ref[.A
 hop	TeamHoldRules.cs:ToString	7078f0e716f7e77f	NativeUI.SettingsDrive.cs:DrvChatOption	ref[Array.IndexOf(#1)]>NativeUI.SettingsDrive.cs:DrvChatOption
 hop	TeamHoldRules.cs:ToString	70911319fa4c6a4f	AbyssalRoundReset.cs:TryApplyFromRoom	ref>AbyssalRoundReset.cs:TryApplyFromRoom
 hop	TeamHoldRules.cs:ToString	70e2f03e31ddb984	NativeUI.Keybinds.cs:KeybindChangedToast	ref[I18n.TrF(#1)]>NativeUI.Keybinds.cs:KeybindChangedToast
+hop	TeamHoldRules.cs:ToString	70e80e66f3b36f4c	NetworkReplicaDiagnostics.cs:EmitGameTailSummary	ref[VanillaFixSupport.DiagLimited(#1)]>NetworkReplicaDiagnostics.cs:EmitGameTailSummary
 hop	TeamHoldRules.cs:ToString	7152146f25d59ccc	FfaMode.cs:OnGameStart	ref[JoinTimeline.Step(#1)]>FfaMode.cs:OnGameStart
 hop	TeamHoldRules.cs:ToString	71c65d3c5f394f87	NativeUI.cs:JoinFitted	ref>NativeUI.cs:JoinFitted
 hop	TeamHoldRules.cs:ToString	71ce6ef8579c7b8d	TrailRenderer.cs:DelayedAttachAll	ref>TrailRenderer.cs:DelayedAttachAll
@@ -57506,7 +57508,6 @@ hop	TeamHoldRules.cs:ToString	a388a4de56ff87f5	LagNotices.cs:Render	ref[.Append(
 hop	TeamHoldRules.cs:ToString	a3a2ddf0bb4a75f2	NativeUI.cs:RefreshMyBetsLedger	ref[sb.Append(#0)/I18n.TrF(#1)]>NativeUI.cs:RefreshMyBetsLedger
 hop	TeamHoldRules.cs:ToString	a3cc37cc486452bc	PeerFreezeStats.cs:RunSentinel	entry[[4]/Payload(#1)]>PeerFreezeStats.cs:RunSentinel
 hop	TeamHoldRules.cs:ToString	a4436e83eeb9dc75	TeamHoldPick.cs:OnSkipped	ref[Plugin.Log.LogInfo(#0)]>TeamHoldPick.cs:OnSkipped
-hop	TeamHoldRules.cs:ToString	a488a55536288786	NetworkReplicaDiagnostics.cs:LogGameLine	ref[VanillaFixSupport.DiagLimited(#1)]>NetworkReplicaDiagnostics.cs:LogGameLine
 hop	TeamHoldRules.cs:ToString	a4cb165cb3751d48	PortraitRender.cs:ProductRun	ref[Plugin.Log.LogInfo(#0)]>PortraitRender.cs:ProductRun
 hop	TeamHoldRules.cs:ToString	a4f4e6df67742c22	TeamHoldWriter.cs:RunWriter	ref>TeamHoldWriter.cs:RunWriter
 hop	TeamHoldRules.cs:ToString	a506ceaa2d8f7497	LogScrub.cs:ProfilePattern	ref[new Regex(#0)]>LogScrub.cs:ProfilePattern
@@ -68551,7 +68552,7 @@ member	NetJitterBudgetCore.cs:ResetRoom	9126eb18d1586f1f
 member	NetJitterBudgetCore.cs:SummaryFields	140872c190e151c2
 member	NetworkReplicaDiagnostics.cs:ActorSummary	c8ad152d98697df6
 member	NetworkReplicaDiagnostics.cs:AfterSpectatorMute	db51c78de56aa483
-member	NetworkReplicaDiagnostics.cs:BeginGame	749b54649938b39c
+member	NetworkReplicaDiagnostics.cs:BeginGame	72d06dabcb83d78e
 member	NetworkReplicaDiagnostics.cs:Cleanup#1	0f1b1a41ffdafff3
 member	NetworkReplicaDiagnostics.cs:Cleanup#2	ddac76284431101d
 member	NetworkReplicaDiagnostics.cs:Cleanup#3	648593aaf0838691
@@ -68566,14 +68567,14 @@ member	NetworkReplicaDiagnostics.cs:CountSuppressedSpectatorOrphan	15b91eed10af5
 member	NetworkReplicaDiagnostics.cs:DistinctText	d244f5c8f611eb58
 member	NetworkReplicaDiagnostics.cs:EmitGameCheckpoint	c1fa6415d1abab80
 member	NetworkReplicaDiagnostics.cs:EmitGameSummary	7db19a3a19bf96d6
-member	NetworkReplicaDiagnostics.cs:EmitGameTailSummary	c12d937acac81a81
+member	NetworkReplicaDiagnostics.cs:EmitGameTailSummary	1ff3b5c148887329
 member	NetworkReplicaDiagnostics.cs:EmitRoomSummary	d34e47351821b35d
 member	NetworkReplicaDiagnostics.cs:EmitViewLines	ef1ad941b5008f07
 member	NetworkReplicaDiagnostics.cs:EnsureRoom	883d068af4e7fc9a
 member	NetworkReplicaDiagnostics.cs:FlushOpenArrivalGaps	da0a939094ba9acb
 member	NetworkReplicaDiagnostics.cs:GetOrCreateActor	0553ae698357913a
 member	NetworkReplicaDiagnostics.cs:HookCostLine	93e9342ec9be5159
-member	NetworkReplicaDiagnostics.cs:LogGameLine	6657226862993c96
+member	NetworkReplicaDiagnostics.cs:LogGameLine	0e612b9e93f68d7e
 member	NetworkReplicaDiagnostics.cs:Observe	b0a4640a303a2b13
 member	NetworkReplicaDiagnostics.cs:OnAcceptedDeath	c1f59528e6f6c669
 member	NetworkReplicaDiagnostics.cs:OnAcceptedRevive	0ddb5f3dc3dc603b
@@ -68581,7 +68582,7 @@ member	NetworkReplicaDiagnostics.cs:OnGameEnded	d6a23c78f9b9386e
 member	NetworkReplicaDiagnostics.cs:OnGameStarted	70235343c767a29c
 member	NetworkReplicaDiagnostics.cs:OnRoomJoined	aafe213f8d550b97
 member	NetworkReplicaDiagnostics.cs:OnRoomLeft	0a95416913afb6ce
-member	NetworkReplicaDiagnostics.cs:OrphanByText	3a77b474da3f4b75
+member	NetworkReplicaDiagnostics.cs:OrphanByText	a097520255585d3c
 member	NetworkReplicaDiagnostics.cs:Postfix#1	7f00ab1d43569c34
 member	NetworkReplicaDiagnostics.cs:Postfix#2	0bbf45a3f6c402f1
 member	NetworkReplicaDiagnostics.cs:Postfix#3	60a4c19d7716b169
@@ -68593,7 +68594,7 @@ member	NetworkReplicaDiagnostics.cs:Record	750cdc8e7bf5a58c
 member	NetworkReplicaDiagnostics.cs:RecordMovementSample	25d374b0ee987e33
 member	NetworkReplicaDiagnostics.cs:Reset	4c7492ed3950fbf8
 member	NetworkReplicaDiagnostics.cs:ResetGame	df02fe36317afb1b
-member	NetworkReplicaDiagnostics.cs:ResetState	ea345f27600f902d
+member	NetworkReplicaDiagnostics.cs:ResetState	c39f2cd927cb64c1
 member	NetworkReplicaDiagnostics.cs:SetBattleActive	18d988faceefcac2
 member	NetworkReplicaDiagnostics.cs:SnapshotRemoteStreams	4c8a3bd1c8159b44
 member	NetworkReplicaDiagnostics.cs:SpectatorBattleActive	81c89f69193b9ceb
@@ -68603,7 +68604,7 @@ member	NetworkReplicaDiagnostics.cs:SpectatorTerminalObserved	83fb598b2c0812c9
 member	NetworkReplicaDiagnostics.cs:TargetMethod#2	49b7f9f6f66d4113
 member	NetworkReplicaDiagnostics.cs:TargetMethod#4	8295cfe2a4d3099d
 member	NetworkReplicaDiagnostics.cs:TrackDistinct	bce893755e9a1d2d
-member	NetworkReplicaDiagnostics.cs:TrackOrphanBy	2026518b30887202
+member	NetworkReplicaDiagnostics.cs:TrackOrphanBy	726e13d71d50be9a
 member	NetworkReplicaDiagnostics.cs:Transpiler	494a1c92fe928753
 member	NetworkSeatTelemetry.cs:AppendLiveReportFields	f9884069f4383813
 member	NetworkSeatTelemetry.cs:AppendReportFields	8bacfb241ec96e86
@@ -70819,12 +70820,12 @@ sink	CompetitiveUI.cs:DrawChatInput	2	1	f2b16c849c09700e	attached	CompetitiveUI.
 sink	CompetitiveUI.cs:DrawDanceWheel	2	1	75517cbac7d14c37	attached	CompetitiveUI.cs:DrawUI
 sink	CompetitiveUI.cs:DrawInputOverlay	2	1	5412be93d9435cb0	attached	CompetitiveUI.cs:DrawUI
 sink	CompetitiveUI.cs:DrawQuickChat	2	1	e23b05213e46a588	attached	CompetitiveUI.cs:DrawUI
-sink	InfoLibrary.cs:ControlsOutro	6019	58348	1d0fe0230a6e5e44	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
-sink	InfoLibrary.cs:Cosmetics	6019	58348	1d0fe0230a6e5e44	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
-sink	InfoLibrary.cs:Spectating	6019	58348	1d0fe0230a6e5e44	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
-sink	InfoLibrary.cs:StartHere	6019	58348	1d0fe0230a6e5e44	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
-sink	InfoLibrary.cs:VanillaBugs	6019	58348	1d0fe0230a6e5e44	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
-sink	InfoViz.cs:BuildKeyboard	6019	58348	1d0fe0230a6e5e44	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:ControlsOutro	6019	58349	b5ec1b4f9f35107a	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:Cosmetics	6019	58349	b5ec1b4f9f35107a	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:Spectating	6019	58349	b5ec1b4f9f35107a	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:StartHere	6019	58349	b5ec1b4f9f35107a	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoLibrary.cs:VanillaBugs	6019	58349	b5ec1b4f9f35107a	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
+sink	InfoViz.cs:BuildKeyboard	6019	58349	b5ec1b4f9f35107a	attached	BroadcastHud.cs:Draw,CompetitiveUI.cs:DrawUI,GameStateWatcher.cs:PollMatchState,Keybinds.cs:CommitRows,NativeUI.Keybinds.cs:KeybindPaintAll,NativeUI.Settings.cs:SettingsRenderPane,NativeUI.Settings.cs:SettingsShowExtras,NativeUI.cs:BuildPage,NativeUI.cs:RefreshCurrentTab,NativeUI.cs:SelectInfoArticle
 sink	Keybinds.cs:ApplyJoin	5	4	116d269dcc76ee4c	attached	Keybinds.cs:CommitRows
 sink	Keybinds.cs:ApplyReady	5	4	3bb007885d986e1f	attached	Keybinds.cs:CommitRows
 sink	Keybinds.cs:OnRoundStart	9	9	0d7fe9d8cb1f4889	attached	GameStateWatcher.cs:PollMatchState

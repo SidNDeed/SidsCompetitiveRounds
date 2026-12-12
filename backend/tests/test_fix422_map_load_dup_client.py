@@ -88,9 +88,24 @@ def check_target(src):
     return probs
 
 
+# The whole Prefix body, comments removed and string contents emptied. Read
+# whole, not by fragments (round B LOW 1): a condition added anywhere, such as
+# a constant false beside the handle compare, would make the skip reach every
+# completion, and fragment checks pass it.
+PREFIX_BODY = (
+    "{ try { if (SpectatorPatchSupport.Suppress) return true; "
+    "var cur = __instance.currentMap; if (cur == null) return true; "
+    "if (!scene.IsValid()) return true; "
+    "if (scene != cur.Scene) return true; "
+    'Plugin.Log?.LogInfo("" + scene.name + ""); return false; '
+    "} catch { return true; } }"
+)
+
+
 def check_prefix(src):
-    """Spectators first, then a null current map, then the handle compare;
-    the one false return follows all three; any exception runs vanilla."""
+    """Spectators first, then a null current map, then a valid handle, then
+    the handle compare; the one false return sits right under the compare and
+    nowhere else; any exception runs vanilla. The body is compared whole."""
     probs = []
     code = _code(src)
     m = re.search(r"\[HarmonyPriority\(Priority\.First\)\]\s*private\s+static\s+bool\s+Prefix\s*"
@@ -99,9 +114,12 @@ def check_prefix(src):
         return ["Prefix(MapManager __instance, Scene scene) at Priority.First missing"]
     body = _body(code, re.escape(code[m.start():m.end()]))
     flat = _squash(body)
+    if flat != PREFIX_BODY:
+        probs.append("the Prefix body is not exactly the guard: " + flat[:160])
     steps = [
         "try { if (SpectatorPatchSupport.Suppress) return true;",
         "var cur = __instance.currentMap; if (cur == null) return true;",
+        "if (!scene.IsValid()) return true;",
         "if (scene != cur.Scene) return true;",
     ]
     at = 0
@@ -117,7 +135,7 @@ def check_prefix(src):
         probs.append("return false comes before the handle compare")
     if not flat.endswith("} catch { return true; } }"):
         probs.append("the catch does not fall back to vanilla (return true)")
-    if flat.count("return true;") != 4:
+    if flat.count("return true;") != 5:
         probs.append("Prefix has an extra or missing pass-through")
     return probs
 
@@ -164,6 +182,17 @@ MUTANTS = [
     ("prefix", GUARD, "        [HarmonyPriority(Priority.First)]\n", ""),
     # M8: the catch returns false
     ("prefix", GUARD, "            catch { return true; }", "            catch { return false; }"),
+    # M9: a constant false beside the compare, so every completion is skipped (round B LOW 1)
+    ("prefix", GUARD, "if (scene != cur.Scene) return true;", "if (false && scene != cur.Scene) return true;"),
+    # M10: a constant-false pass-through inserted right before the compare
+    ("prefix", GUARD, "                if (scene != cur.Scene) return true;\n",
+     "                if (cur == null && scene.IsValid()) return true;\n                if (scene != cur.Scene) return true;\n"),
+    # M11: an invalid handle no longer passes through
+    ("prefix", GUARD, "                if (!scene.IsValid()) return true;\n", ""),
+    # M12: a throw after the compare sends every duplicate through the catch
+    # to the base game's handler (the model trial's LOW on 108950fd)
+    ("prefix", GUARD, "                if (scene != cur.Scene) return true;\n",
+     "                if (scene != cur.Scene) return true;\n                if (scene == cur.Scene) throw new Exception();\n"),
 ]
 
 

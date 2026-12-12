@@ -60,6 +60,15 @@ namespace CompetitiveRounds
         // "other") and the first OrphanByFirstIds distinct view ids each.
         // View ids and actor numbers only: a view this seat lacks has no
         // prefab name here, and the field carries no player id.
+        // The tally is fed only for an orphan with a known remote sender, so
+        // its sum need not equal the game's orphan total; the field prints
+        // the difference as rest=. It is printed LAST on both game lines
+        // ([NET-GAME] and [NET-GAME-TAIL]), so the fields before it keep
+        // their place for raw log readers that clip a long line (the in-game
+        // log viewer cuts each row at 1,000 characters, CompetitiveUI.cs
+        // SplitViewerLines). Like the
+        // other counters here it relies on PUN dispatching on Unity's main
+        // thread; it takes no lock.
         private const int MaxOrphanByActors = 8;
         private const int OrphanByFirstIds = 4;
         private sealed class OrphanBy
@@ -72,6 +81,7 @@ namespace CompetitiveRounds
         private static readonly Dictionary<int, OrphanBy> GameOrphanBy =
             new Dictionary<int, OrphanBy>(MaxOrphanByActors);
         private static int _gameOrphanByOther;
+        private static long _gameOrphanByAttributed;
 
         private static bool _roomActive;
         private static bool _gameActive;
@@ -743,6 +753,7 @@ namespace CompetitiveRounds
             GameOrphanViews.Clear();
             GameOrphanBy.Clear();
             _gameOrphanByOther = 0;
+            _gameOrphanByAttributed = 0;
             foreach (ActorStats actor in Actors.Values) actor.ResetGame();
             // r2 MEDIUM 7 / r3 MEDIUM 9: EVERY spectator game boundary opens the
             // seat frame telemetry here — the one place spectator games begin —
@@ -1083,7 +1094,8 @@ namespace CompetitiveRounds
                 " orphanSerFinal=" + _gameOrphans.ToString(CultureInfo.InvariantCulture) +
                 " orphanViewsFinal=" + DistinctText(
                     GameOrphanViews.Count, _gameOrphanViewsOverflowed) +
-                ActorSummary(game: true),
+                ActorSummary(game: true) +
+                " orphanByFinal=" + OrphanByText(),
                 GameSummaryLogMaximumPerRoom);
         }
 
@@ -1100,9 +1112,9 @@ namespace CompetitiveRounds
                 " tail=" + tailDuration.ToString(CultureInfo.InvariantCulture) + "ms" +
                 " orphanSer=" + _gameOrphans.ToString(CultureInfo.InvariantCulture) +
                 " orphanViews=" + DistinctText(GameOrphanViews.Count, _gameOrphanViewsOverflowed) +
-                " orphanBy=" + OrphanByText() +
                 " droppedActorEvents=" + _gameDroppedActorEvents.ToString(CultureInfo.InvariantCulture) +
-                ActorSummary(game: true),
+                ActorSummary(game: true) +
+                " orphanBy=" + OrphanByText(),
                 GameSummaryLogMaximumPerRoom);
         }
 
@@ -1231,6 +1243,7 @@ namespace CompetitiveRounds
 
         private static void TrackOrphanBy(int actor, int viewId)
         {
+            _gameOrphanByAttributed++;
             OrphanBy o;
             if (!GameOrphanBy.TryGetValue(actor, out o))
             {
@@ -1246,7 +1259,10 @@ namespace CompetitiveRounds
 
         private static string OrphanByText()
         {
-            if (GameOrphanBy.Count == 0 && _gameOrphanByOther == 0) return "none";
+            long rest = _gameOrphans - _gameOrphanByAttributed;
+            if (rest < 0) rest = 0;
+            if (GameOrphanBy.Count == 0 && _gameOrphanByOther == 0)
+                return rest > 0 ? "none,rest=" + rest.ToString(CultureInfo.InvariantCulture) : "none";
             var sb = new StringBuilder();
             foreach (KeyValuePair<int, OrphanBy> kv in GameOrphanBy)
             {
@@ -1268,6 +1284,7 @@ namespace CompetitiveRounds
                 if (sb.Length > 0) sb.Append(',');
                 sb.Append("other=").Append(_gameOrphanByOther.ToString(CultureInfo.InvariantCulture));
             }
+            if (rest > 0) sb.Append(",rest=").Append(rest.ToString(CultureInfo.InvariantCulture));
             return sb.ToString();
         }
 
@@ -1318,6 +1335,7 @@ namespace CompetitiveRounds
             GameOrphanViews.Clear();
             GameOrphanBy.Clear();
             _gameOrphanByOther = 0;
+            _gameOrphanByAttributed = 0;
         }
 
         private sealed class ActorStats

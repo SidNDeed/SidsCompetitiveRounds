@@ -21,26 +21,49 @@ namespace CompetitiveRounds
     /// either FINISHED, and then no CALL IN.
     ///
     /// THE FIX. A run of the handler for the scene that is already current
-    /// (the same scene handle) is skipped. The skipped copy stays subscribed,
-    /// so the second scene is wrapped by it in vanilla's own order: it becomes
-    /// current, and the first is exited and unloaded. A later load of a map
-    /// with the same name is a new scene handle and runs as normal.
+    /// (the same valid scene handle) is skipped. Vanilla's first run removes
+    /// one of the two registrations (:155); a skipped run removes none, so
+    /// one registration is left, and the second scene's sceneLoaded runs it
+    /// in vanilla's own order: that scene becomes current, and the first is
+    /// exited and unloaded. A later load of a map with the same name is a new
+    /// scene handle and runs as normal. An invalid handle is never skipped.
     ///
     /// WHERE IT ACTS. In every room. It repairs a seat that would otherwise
-    /// wait without end, and the master still chooses every map and every
-    /// call-in, so it changes no game decision. A crash-type fault is fixed in
-    /// every room, also where not everyone runs the mod (Sid's ruling).
+    /// wait without end. The master still chooses every map. On a seat that
+    /// is not the master it changes no game decision. On a MASTER that itself
+    /// overlaps, it changes the id the master's call-in sends
+    /// (GM_ArmsRace.cs:230, :252, :299 read currentLevelID): the live second
+    /// scene's id, where the base game would send the first scene's, which it
+    /// has scheduled to unload. The 422 path cannot overlap on the master: its
+    /// two loads are GameOverRematch's (:342) and DoStartGame's (:214), and
+    /// at least one frame (:381) and 0.25 s (:210) separate them there, while
+    /// an additive load completes the next frame. Only a receiver, which gets
+    /// both loads over the network, can take them in one frame.
+    /// THE MIXED CORNER, stated so it can be tested: where both the master and
+    /// a fighter overlap and only one of them has this guard, the seat on the
+    /// other scene waits without end; without the guard both would stand on a
+    /// scene scheduled to unload.
+    /// A crash-type fault is fixed in every room, also where not everyone runs
+    /// the mod (Sid's ruling).
+    /// BETWEEN THE TWO COMPLETIONS one registration stays live, for about one
+    /// frame on an overlapped seat. The only other scene the game loads is the
+    /// main scene, LoadScene(0, Single) (GameManager.cs:60, the restart). If it
+    /// completes in that frame, the handler finds no Map, logs the base game's
+    /// error and throws at MapManager.cs:154 before it unsubscribes, exactly as
+    /// the base game does when the restart lands while any single load is
+    /// pending. No additive scene without a Map root loads during a game.
     /// Spectators are left alone: the prefix returns at once for them, and
     /// their own RPCA_LoadLevel gate (SpectatorSync.GateMapLoad) admits one
     /// load at a time, drops a repeat of the active scene and queues a
     /// different one. On any exception the handler runs as vanilla's.
     ///
     /// ORDER. This relies on the scenes completing in the order their loads
-    /// started, as the engine's load queue runs them. If the second scene
-    /// completed first, the seat would end on the first scene and wait, as
-    /// the 422 seat did; the game's own handler in that order would enter a
-    /// map it has already scheduled to unload. Both are faults; neither is
-    /// the order the engine runs.</summary>
+    /// started. The game starts both with LoadScene, and the engine's load
+    /// queue is not in the decompile, so that order is assumed here, not
+    /// shown. If the second scene completed first, this fix would leave the
+    /// seat on the first scene, waiting as the 422 seat did; without the fix,
+    /// the game's own handler would in that order enter a map it has already
+    /// scheduled to unload. Both are faults.</summary>
     [HarmonyPatch]
     internal static class MapLoadDuplicateGuard_Patch
     {
@@ -62,6 +85,7 @@ namespace CompetitiveRounds
                 if (SpectatorPatchSupport.Suppress) return true;
                 var cur = __instance.currentMap;
                 if (cur == null) return true;
+                if (!scene.IsValid()) return true;
                 if (scene != cur.Scene) return true;
                 Plugin.Log?.LogInfo("[MAPLOAD-DUP] skipped a second completion for scene '" + scene.name
                     + "'; the next loaded scene keeps its handler");
