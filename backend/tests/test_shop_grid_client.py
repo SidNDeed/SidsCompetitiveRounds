@@ -129,6 +129,18 @@ SHOP_CASES = (
     "mutant pool-no-reuse: a new card per bind reds the pool claim",
     "mutant press-no-sku: ignoring the binding's sku reds the press claim",
     "mutant search-name-only: a name-only search reds the fields claim",
+    # shop fix 8 (HIGH 1): a press buys only what its card showed when it began
+    "moment: the click guard's time is 0.2 s",
+    "mutant moment-no-fresh: ignoring when the slot was bound reds the same-frame claim",
+    "mutant moment-no-release: ignoring a rebind after the press reds the press-rebind-release claim",
+    "mutant moment-refuse-all: refusing every press reds the untouched-slot claim",
+    # shop fix 8 (HIGH 2): every visible card gets a slot when the visible plan fits
+    "reclaim: a plan that fits leaves nothing unslotted",
+    "mutant pool-no-reclaim: hidden sections keeping their slots reds the reclaim claim",
+    "mutant pool-holds-unslotted: holding a card with no slot as painted reds the unslotted claim",
+    # shop fix 8 (MEDIUM 1): an open picker follows a refresh
+    "mutant picker-no-new: a stamp blind to New reds the new-arrives claim",
+    "mutant picker-stale-roster: a stamp blind to the roster and the ticks reds the artist-leaves claim",
 )
 _CASE_LINE = re.compile(r"^\[shop\] (PASS|FAIL) \| case=([^|]+?) \|", re.M)
 
@@ -158,7 +170,9 @@ def test_every_bar_claim_has_its_mutant():
     (the press), and T2's fields, each run against a mutant of the rule."""
     mutants = [c for c in SHOP_CASES if c.startswith("mutant ")]
     for claim in ("nothing-changed", "buy claim", "category claim", "narrowed-search claim",
-                  "search-key claim", "one-plan claim", "pool claim", "press claim", "fields claim"):
+                  "search-key claim", "one-plan claim", "pool claim", "press claim", "fields claim",
+                  "same-frame claim", "press-rebind-release claim", "untouched-slot claim",
+                  "reclaim claim", "unslotted claim", "new-arrives claim", "artist-leaves claim"):
         assert any(claim in m for m in mutants), claim
 
 
@@ -246,7 +260,7 @@ def _b2_problems(native):
     flat = " ".join(body.split())
     if flat.count("ShopRules.Build(inp)") != 1:
         out.append("RefreshShop makes its plan other than once")
-    if flat.count("var d = ShopRules.Difference(shopHeld, plan); shopHeld = d.Applied;") != 1:
+    if flat.count("var d = ShopRules.Difference(shopHeld, plan, ShopSlotCounts(), ShopRules.CardCap); shopHeld = d.Applied;") != 1:
         out.append("RefreshShop paints other than the difference from the plan it holds")
     if "foreach (var op in d.Ops)" not in flat:
         out.append("RefreshShop does not apply the difference's ops")
@@ -271,7 +285,7 @@ def test_b2_the_refresh_paints_the_difference_only():
     native = NATIVE.read_text(encoding="utf-8")
     assert _b2_problems(native) == []
     mutants = {
-        "whole page": native.replace("var d = ShopRules.Difference(shopHeld, plan);", "var d = ShopRules.Difference(null, plan);", 1),
+        "whole page": native.replace("var d = ShopRules.Difference(shopHeld, plan,", "var d = ShopRules.Difference(null, plan,", 1),
         "key marks": native.replace("shopSearchClock.Typed(Time.realtimeSinceStartup);",
                                     "shopSearchClock.Typed(Time.realtimeSinceStartup); dirty = true;", 1),
         "no clock": native.replace("if (!shopSearchClock.Due(Time.realtimeSinceStartup)) return;", "", 1),
@@ -381,7 +395,8 @@ def _j1_problems(native):
     picker's first entry: the same "All" key, ticked while no artist is, and
     a pick of it clears the filter. "New" and the roster follow it."""
     out = []
-    if r'private const string SHOP_ALL_FILTER = "\u0001all";' not in native:
+    # shop fix 8: read from code with comments stripped, so a value standing only in a comment fails
+    if r'private const string SHOP_ALL_FILTER = "\u0001all";' not in code_of(native):
         out.append("the All entry is not a control-char sentinel no artist name can take")
     picker = _flat(native, "private static void OpenShopArtistPicker()")
     order = ("var list = new List<string> { SHOP_ALL_FILTER };",
@@ -413,6 +428,9 @@ def test_f1_the_artist_picker_leads_with_all_which_clears_the_filter():
         "All never ticked": native.replace("k => k == SHOP_ALL_FILTER ? shopArtistFilters.Count == 0 : shopArtistFilters.Contains(k),",
                                            "k => shopArtistFilters.Contains(k),", 1),
         "All raw": native.replace('k => k == SHOP_ALL_FILTER ? I18n.Tr("All") :', 'k => k == SHOP_ALL_FILTER ? "All" :', 1),
+        "sentinel in a comment only": native.replace(
+            r'private const string SHOP_ALL_FILTER = "\u0001all";',
+            '// private const string SHOP_ALL_FILTER = "\\u0001all";\n        private const string SHOP_ALL_FILTER = "all";', 1),
     }.items():
         assert text != native, label
         assert _j1_problems(text), "mutant %s passed" % label
@@ -444,7 +462,10 @@ def _j2_problems(native):
     (116), the author line (18), the button row (28) and the description's
     room (90) stay as S1 made them."""
     out = []
-    if "private const int SHOP_NAME_BUDGET = 52;" not in native:
+    # shop fix 8: the declarations are read from code with comments stripped,
+    # so a right value standing only in a comment fails
+    code = code_of(native)
+    if "private const int SHOP_NAME_BUDGET = 52;" not in code:
         out.append("the name budget is not the old 52")
     apply = _flat(native, APPLY_SIG)
     if apply.count('FitTwoParts(nameRaw, "", SHOP_NAME_BUDGET, 4 + rarityDisp.Length, 0, out nameDisp, out unusedB);') != 1:
@@ -455,8 +476,8 @@ def _j2_problems(native):
             out.append("the card row is not as stated: " + line)
     if "FitOneLine(row.txtName)" in card:
         out.append("the name is held to one line")
-    cell, rows = _CELL.search(native), _ROWS.search(native)
-    if not cell or not rows or DESC_H not in native:
+    cell, rows = _CELL.search(code), _ROWS.search(code)
+    if not cell or not rows or DESC_H not in code:
         out.append("the card's sizes are not stated")
         return out
     width, height = int(cell.group(1)), int(cell.group(2))
@@ -479,6 +500,13 @@ def test_f2_the_name_keeps_the_old_budget_on_two_lines_and_nothing_else_shrinks(
         "not grown": native.replace("SHOP_CELL_H = 320f", "SHOP_CELL_H = 300f", 1),
         "picture paid": native.replace("SHOP_ART_H = 116f", "SHOP_ART_H = 96f", 1),
         "artist charged": native.replace('SHOP_NAME_BUDGET, 4 + rarityDisp.Length, 0,', 'SHOP_NAME_BUDGET, 9 + rarityDisp.Length, 0,', 1),
+        "budget in a comment only": native.replace(
+            "private const int SHOP_NAME_BUDGET = 52;",
+            "// private const int SHOP_NAME_BUDGET = 52;\n        private const int SHOP_NAME_BUDGET = 22;", 1),
+        "cell in a comment only": native.replace(
+            "private const float SHOP_CELL_W = 300f, SHOP_CELL_H = 320f, SHOP_CELL_SP = 8f;",
+            "/* private const float SHOP_CELL_W = 300f, SHOP_CELL_H = 320f, SHOP_CELL_SP = 8f; */\n"
+            "        private const float SHOP_CELL_W = 300f, SHOP_CELL_H = 300f, SHOP_CELL_SP = 8f;", 1),
     }.items():
         assert text != native, label
         assert _j2_problems(text), "mutant %s passed" % label
@@ -491,6 +519,11 @@ BUTTON_HOLDS = (
                 '"Set Active", "Unequip", "Equip", "Remove", "Show Gold", "Hide Gold");'),
 )
 ARTIST_HOLD = 'UIFactory.HoldLongest(row.artistBtn, UIFactory.GetButtonText(row.artistBtn), 8f, "Artist");'
+HOLD_SIG = "public static float HoldLongest(GameObject box,object label,float pad,params string[] english)"
+HOLD_WORK = (
+    "foreach(var e in english)foreach(var f in I18n.AllForms(e))w=Mathf.Max(w,MeasureTextWidth(label,bold?_BoldWrap(f):f));",
+    "if(les.Length>0&&w>built)foreach(var le in les){pLEPrefW.SetValue(le,w);pLEMinW?.SetValue(le,w);}",
+)
 
 
 def _j3_problems(native):
@@ -513,6 +546,14 @@ def _j3_problems(native):
                 out.append("%s is painted %r, which its hold does not name" % (target, lit))
     if card.count(ARTIST_HOLD) != 1:
         out.append("no hold: " + ARTIST_HOLD)
+    # shop fix 8: the helper itself measures every catalogue form and widens its
+    # box, so a hold that does nothing fails here
+    hold = _flat(native, HOLD_SIG)
+    for need in HOLD_WORK:
+        if need not in hold:
+            out.append("the hold helper does not do its work: " + need)
+    if hold.count("return 0f;") != 2:
+        out.append("the hold helper returns before it measures")
     for made, hold in (('"Buy", 14f', BUTTON_HOLDS[0][1]), ('"Preview", 13f', BUTTON_HOLDS[1][1]),
                        ('"Set Active", 13f', BUTTON_HOLDS[2][1]), ('"Artist", 12f', ARTIST_HOLD)):
         if made not in card or made.split(",")[0] not in hold:
@@ -528,6 +569,8 @@ def test_f3_every_card_button_holds_its_longest_translated_label():
         "a label unheld": native.replace('"Show Gold", "Hide Gold");', '"Show Gold");', 1),
         "a new label": native.replace('isActiveUtility ? "Show Gold" : "Hide Gold"', 'isActiveUtility ? "Gold On" : "Hide Gold"', 1),
         "artist unheld": native.replace("            " + ARTIST_HOLD + "\n", "", 1),
+        "helper no-op": native.replace(HOLD_SIG + "\n        {\n", HOLD_SIG + "\n        {\n            return 0f;\n", 1),
+        "helper widens nothing": native.replace(HOLD_WORK[1], "", 1),
     }.items():
         assert text != native, label
         assert _j3_problems(text), "mutant %s passed" % label
@@ -572,7 +615,7 @@ def _j4_problems(native):
     for line in NOTE_CELL:
         if line not in card:
             out.append("the note's cell is not as stated: " + line)
-    for need in ('TextFitRules.CutAtEnd(desc ?? "", SHOP_DESC_H,', "SHOP_DESC_W), out cut);",
+    for need in ('TextFitRules.CutAtEnd(desc ?? "", SHOP_DESC_H,', "SHOP_DESC_W), SHOP_DESC_BUDGET, out cut);",
                  "if (!cut) return fit;", "return body + TextFitRules.Dots;"):
         if need not in fit:
             out.append("the cut is not as stated: " + need)
@@ -595,3 +638,212 @@ def test_f4_the_notes_stand_under_the_price_and_a_cut_description_ends_in_dots()
     }.items():
         assert text != native, label
         assert _j4_problems(text), "mutant %s passed" % label
+
+
+# ── shop fix 8: the round's findings (the rules run in suite `shop` and `textfit`) ─
+
+TEXTFIT = PLUGIN / "TextFitRules.cs"
+REFRESH_SIG = "private static void RefreshShop()"
+RELEASE_SIG = "private static void ReleaseShopCard(ShopRow r)"
+
+
+def _h1_problems(native):
+    """HIGH 1: a press buys only the item its card showed when the press began.
+    Every rebind of a card is stamped (count, frame, time), every left press
+    stamps its moment and each card's count, and the buy and the equip ask
+    ShopRules.SlotPressBuys before they post."""
+    out = []
+    card = _flat(native, CARD_SIG)
+    buy = card[card.find('"[SHOP] onClick ENTRY'):]
+    fresh_at = buy.find('if (!ShopPressFresh(r)) { Plugin.Log.LogWarning("[SHOP] card rebound at the press - abort"); return; }')
+    if fresh_at < 0 or fresh_at > buy.find("ApiClient.PurchaseItem("):
+        out.append("the buy does not refuse a card rebound at the press before it posts")
+    equip = card[card.find('$"sa{idx}"'):]
+    if "if (!ShopPressFresh(r)) return;" not in equip:
+        out.append("the equip does not refuse a card rebound at the press")
+    if ("return ShopRules.SlotPressBuys(frame, at, r.boundFrame, r.boundAt, atPress, r.binds, ShopRules.ClickGuardSeconds);"
+            not in _flat(native, "private static bool ShopPressFresh(ShopRow r)")):
+        out.append("the press check is not the rule's")
+    if "r.binds++; r.boundFrame = Time.frameCount; r.boundAt = Time.unscaledTime;" not in _flat(native, "private static void StampShopBind(ShopRow r, string binding)"):
+        out.append("a rebind is not stamped")
+    if "StampShopBind(r, it.sku + " not in _flat(native, APPLY_SIG) or "StampShopBind(r, null);" not in _flat(native, RELEASE_SIG):
+        out.append("a paint or a release does not stamp the card")
+    press = _flat(native, "private static void StampShopPress()")
+    if "foreach (var r in shopRows) if (r != null) r.pressBinds = r.binds;" not in press or "shopPressFrame = Time.frameCount;" not in press:
+        out.append("a left press does not stamp its moment and each card's count")
+    if "StampShopPress();" not in _flat(native, "public static void Tick()"):
+        out.append("the press stamp does not run each frame")
+    return out
+
+
+def test_fix8_high1_a_press_buys_only_what_its_card_showed():
+    native = NATIVE.read_text(encoding="utf-8")
+    assert _h1_problems(native) == []
+    for label, text in {
+        "buy unchecked": native.replace('if (!ShopPressFresh(r)) { Plugin.Log.LogWarning("[SHOP] card rebound at the press - abort"); return; }', "", 1),
+        "no bind stamp": native.replace("            r.binds++;\n", "", 1),
+        "no press stamp": native.replace("            StampShopPress();   //", "            //", 1),
+    }.items():
+        assert text != native, label
+        assert _h1_problems(text), "mutant %s passed" % label
+
+
+def _h2_problems(native):
+    """HIGH 2: the refresh diffs over the pool (ShopRules.Difference with the
+    slot counts and the cap), hands slots over before the ops, and a visible
+    plan over the cap says so in the log and on the screen."""
+    out = []
+    flat = _flat(native, REFRESH_SIG)
+    if "ShopRules.Difference(shopHeld, plan, ShopSlotCounts(), ShopRules.CardCap)" not in flat:
+        out.append("the refresh does not diff over the pool")
+    mv, op = flat.find("foreach (var mv in d.Moves) MoveShopSlots(mv);"), flat.find("foreach (var op in d.Ops)")
+    if mv < 0 or mv > op:
+        out.append("the slots are not handed over before the ops")
+    if "if (d.Unslotted > 0) Plugin.Log.LogWarning(" not in flat or "ShowShopCapNote(d.Unslotted);" not in flat:
+        out.append("a plan over the cap is not logged and shown")
+    if "plan.Total > ShopRules.CardCap" in flat:
+        out.append("the cap warning still reads the whole plan, not the visible cards")
+    note = _flat(native, "private static void ShowShopCapNote(int unslotted)")
+    if 'I18n.TrF("<color=#FFCC66>{0} more items match than the shop can show' not in note or "go.SetActive(on)" not in note:
+        out.append("the screen does not say the plan is over the cap")
+    move = _flat(native, "private static void MoveShopSlots(ShopRules.Move mv)")
+    for need in ("from.RemoveAt(from.Count - 1);", "ReleaseShopCard(row);",
+                 "row.root.transform.SetParent(grid.transform, false);", "to.Add(row);"):
+        if need not in move:
+            out.append("a moved slot is not handed over: " + need)
+    if "n[i] = shopSlots[i].Count;" not in _flat(native, "private static int[] ShopSlotCounts()"):
+        out.append("the pool is not read from the slot lists")
+    return out
+
+
+def test_fix8_high2_every_visible_card_gets_a_slot_and_an_over_cap_plan_says_so():
+    native = NATIVE.read_text(encoding="utf-8")
+    assert _h2_problems(native) == []
+    for label, text in {
+        "no moves": native.replace("            foreach (var mv in d.Moves) MoveShopSlots(mv);\n", "", 1),
+        "silent cap": native.replace("            ShowShopCapNote(d.Unslotted);\n", "", 1),
+        "pool ignored": native.replace("ShopRules.Difference(shopHeld, plan, ShopSlotCounts(), ShopRules.CardCap)",
+                                       "ShopRules.Difference(shopHeld, plan)", 1),
+    }.items():
+        assert text != native, label
+        assert _h2_problems(text), "mutant %s passed" % label
+
+
+def _m1_problems(native):
+    """MEDIUM 1: an open artist picker follows a refresh, as the old chips did:
+    after the roster, New and the kept names are set, a change to what the
+    shop's open picker shows rebuilds it."""
+    out = []
+    flat = _flat(native, REFRESH_SIG)
+    stamp = "string pickerNow = ShopRules.PickerStamp(shopArtistNewOffered, shopArtistRoster, shopArtistFilters);"
+    rebuild = ("if (pickerGO != null && pickerPickFn != null && pickerPickFn == shopArtistPickFn && pickerNow != shopArtistPickerStamp) "
+               "{ shopArtistPickerStamp = pickerNow; RebuildPickerList(); }")
+    kept = flat.find("shopArtistFilters.AddRange(plan.ArtistsKept);")
+    if stamp not in flat or rebuild not in flat:
+        out.append("a refresh does not rebuild the open picker when what it shows changed")
+    elif kept < 0 or flat.find(stamp) < kept:
+        out.append("the picker is compared before New and the kept names are set")
+    opener = _flat(native, "private static void OpenShopArtistPicker()")
+    if "pickerPickFn = shopArtistPickFn;" not in opener or "shopArtistPickerStamp = ShopRules.PickerStamp(" not in opener:
+        out.append("the open picker is not marked as the shop's with what it showed")
+    return out
+
+
+def test_fix8_medium1_an_open_picker_follows_a_refresh():
+    native = NATIVE.read_text(encoding="utf-8")
+    assert _m1_problems(native) == []
+    for label, text in {
+        "never rebuilt": native.replace("shopArtistPickerStamp = pickerNow;\n                RebuildPickerList();",
+                                        "shopArtistPickerStamp = pickerNow;", 1),
+        "not marked": native.replace("            pickerPickFn = shopArtistPickFn;\n", "", 1),
+    }.items():
+        assert text != native, label
+        assert _m1_problems(text), "mutant %s passed" % label
+
+
+def _m2_problems(native, textfit):
+    """MEDIUM 2: every cut card text ends in the dots on each path: the name and
+    its rarity never wrap to a cut third line, the styled nametag preview is cut
+    like a description, and a measurement of 0 falls back to the character
+    budget (TextFitRules.CutAtEnd with a budget)."""
+    out = []
+    apply = _flat(native, APPLY_SIG)
+    order = ('FitTwoParts(artistRaw, "", SHOP_ARTIST_BUDGET, 3, 0, out artistDisp, out unusedB);',
+             "nameDisp = FitShopName(r.txtName, nameDisp, col, rarityDisp, rowModel);",
+             "UIFactory.SetTextRaw(r.txtName,")
+    at = [apply.find(p) for p in order]
+    if min(at) < 0 or at != sorted(at):
+        out.append("the name is not fitted to its two lines before it is set")
+    name = _flat(native, "private static string FitShopName(object label, string name, string col, string rarityDisp, string rowModel)")
+    if 'TextFitRules.CutAtEnd(name ?? "", SHOP_NAME_H + 1f,' not in name or "SHOP_NAME_BUDGET, out cut);" not in name:
+        out.append("the name is not cut by its block's height with the budget behind it")
+    # _flat folds the literal's "  " separator to one space
+    if ('string previewLine = FitShopDesc(r.txtDesc, I18n.TrF("Preview: {0} <color=#888>({1})</color>", previewWrap, hint), rowModel);' not in apply
+            or "UIFactory.SetTextRaw(r.txtDesc, ReadableColorRules.Spans(previewLine, rowModel));" not in apply):
+        out.append("the styled nametag preview skips the cut")
+    if "SHOP_DESC_W), SHOP_DESC_BUDGET, out cut);" not in _flat(native, FIT_SIG) or "private const int SHOP_DESC_BUDGET = 140;" not in code_of(native):
+        out.append("the description has no character budget behind a blind measure")
+    fit = " ".join(code_of(textfit).split())
+    for need in ("if (budget <= 0 || text.Length <= budget) return text;",
+                 "return Beginning(text, Math.Max(0, budget - Dots.Length)) + Dots;"):
+        if need not in fit:
+            out.append("a blind measure does not fall back to the budget: " + need)
+    return out
+
+
+def test_fix8_medium2_every_cut_card_text_ends_in_the_dots():
+    native, textfit = NATIVE.read_text(encoding="utf-8"), TEXTFIT.read_text(encoding="utf-8")
+    assert _m2_problems(native, textfit) == []
+    for label, (n, t) in {
+        "name uncut": (native.replace("            nameDisp = FitShopName(r.txtName, nameDisp, col, rarityDisp, rowModel);", "           ", 1), textfit),
+        "preview raw": (native.replace("ReadableColorRules.Spans(previewLine, rowModel)",
+                                       'ReadableColorRules.Spans(I18n.TrF("Preview: {0}  <color=#888>({1})</color>", previewWrap, hint), rowModel)', 1), textfit),
+        "desc no budget": (native.replace("SHOP_DESC_W), SHOP_DESC_BUDGET, out cut);", "SHOP_DESC_W), out cut);", 1), textfit),
+        "blind uncut": (native, textfit.replace("return Beginning(text, Math.Max(0, budget - Dots.Length)) + Dots;", "return text;", 1)),
+    }.items():
+        assert (n, t) != (native, textfit), label
+        assert _m2_problems(n, t), "mutant %s passed" % label
+
+
+SEARCH_ANCHOR = re.compile(r'shopSearchField = UIFactory\.CreateText\("SHSearch", filterRow\.transform, "", 13f, C_WHITE,\s*'
+                           r'UIFactory\.AlignMidLeft, sizeDelta: new Vector2\((\d+), 22\)\);')
+
+
+def _m3_problems(native, compui):
+    """MEDIUM 3: the shop's search field is its anchor's rect at every scale, so
+    it never lies over Clear (at 1280x720 the 260-unit anchor is about 173 px,
+    and Clear starts one 6-unit gap after it); its text is bold."""
+    out = []
+    draw = " ".join(code_of(compui, "private static void DrawShopSearch()").split())
+    if "var fieldRect = ShopSearchFieldRect(r);" not in draw or "GUI.TextField(fieldRect, cur, shopSearchStyle);" not in draw:
+        out.append("the field is not drawn in its anchor's rect")
+    if "Mathf.Max(r.width" in draw:
+        out.append("the field is widened past its anchor")
+    if draw.count("fontStyle = FontStyle.Bold") != 2:
+        out.append("the search text and its hint are not bold")
+    rect = " ".join(code_of(compui, "internal static Rect ShopSearchFieldRect(Rect anchor)").split())
+    if rect != "{ return new Rect(anchor.x, anchor.y, anchor.width, anchor.height); }":
+        out.append("the field's rect is not exactly the anchor's")
+    m = SEARCH_ANCHOR.search(code_of(native))
+    if not m or "UIFactory.AddHLG(filterRow, spacing: 6, forceExpandH: true);" not in code_of(native):
+        out.append("the anchor and its row are not as stated")
+    else:
+        for scale in (720 / 1080, 1.0, 2160 / 1080):
+            anchor_w = int(m.group(1)) * scale
+            clear_left = (int(m.group(1)) + 6) * scale
+            if not anchor_w < clear_left:
+                out.append("the field covers Clear at scale %.2f" % scale)
+    return out
+
+
+def test_fix8_medium3_the_search_field_fits_its_anchor_and_covers_nothing():
+    native, compui = NATIVE.read_text(encoding="utf-8"), COMPUI.read_text(encoding="utf-8")
+    assert _m3_problems(native, compui) == []
+    for label, (n, c) in {
+        "widened": (native, compui.replace("return new Rect(anchor.x, anchor.y, anchor.width, anchor.height);",
+                                           "return new Rect(anchor.x, anchor.y, Mathf.Max(anchor.width, 200f), anchor.height);", 1)),
+        "old rect": (native, compui.replace("var fieldRect = ShopSearchFieldRect(r);",
+                                            "var fieldRect = new Rect(r.x, r.y, Mathf.Max(r.width, 200f), r.height);", 1)),
+    }.items():
+        assert (n, c) != (native, compui), label
+        assert _m3_problems(n, c), "mutant %s passed" % label

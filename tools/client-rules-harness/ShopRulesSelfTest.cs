@@ -32,7 +32,213 @@ namespace CompetitiveRounds
             PoolCases(r);
             PressCases(r);
             MutantCases(r);
+            MomentCases(r);
+            ReclaimCases(r);
+            PickerCases(r);
             return r;
+        }
+
+        // ── Shop fix 8 (HIGH 1): the press buys what the card showed at the press ─
+
+        private delegate bool MomentFn(int pressFrame, float pressAt, int boundFrame, float boundAt,
+                                       int bindsAtPress, int bindsNow, float guard);
+
+        /// <summary>The page's frame order on one slot: bound to A at frame 1, then
+        /// in frame 40 (t 2.0 s) a repaint binds B and the press lands; the
+        /// release comes at frame 44.</summary>
+        private static bool ClaimSameFrame(MomentFn fn, out string why)
+        {
+            // the repaint ran first: the press sees B's bind stamped in its own frame
+            bool repaintFirst = fn(40, 2.0f, 40, 2.0f, 2, 2, ClickGuardSeconds);
+            // the press ran first: the bind count moves before the release
+            bool pressFirst = fn(40, 2.0f, 1, 0.1f, 1, 2, ClickGuardSeconds);
+            // a rebind inside the click guard's time before the press
+            bool justBefore = fn(40, 2.0f, 37, 1.9f, 2, 2, ClickGuardSeconds);
+            why = "repaint first " + repaintFirst + " press first " + pressFirst + " guard " + justBefore;
+            return !repaintFirst && !pressFirst && !justBefore;
+        }
+
+        /// <summary>Press on A at frame 40, a repaint binds B at frame 42, the
+        /// release at frame 44 (B's bind is older than the guard by then).</summary>
+        private static bool ClaimBetween(MomentFn fn, out string why)
+        {
+            bool buys = fn(40, 2.0f, 1, 0.1f, 1, 2, ClickGuardSeconds);
+            why = "buys " + buys;
+            return !buys;
+        }
+
+        /// <summary>A slot bound at frame 1 and untouched since: the press buys.</summary>
+        private static bool ClaimUntouched(MomentFn fn, out string why)
+        {
+            bool buys = fn(40, 2.0f, 1, 0.1f, 1, 1, ClickGuardSeconds);
+            why = "buys " + buys;
+            return buys;
+        }
+
+        private static bool MutantMomentNoFresh(int pressFrame, float pressAt, int boundFrame, float boundAt,
+                                                int bindsAtPress, int bindsNow, float guard)
+        {
+            return bindsNow == bindsAtPress;
+        }
+
+        private static bool MutantMomentNoRelease(int pressFrame, float pressAt, int boundFrame, float boundAt,
+                                                  int bindsAtPress, int bindsNow, float guard)
+        {
+            return boundFrame != pressFrame && pressAt - boundAt >= guard;
+        }
+
+        private static bool MutantMomentRefuseAll(int pressFrame, float pressAt, int boundFrame, float boundAt,
+                                                  int bindsAtPress, int bindsNow, float guard)
+        {
+            return false;
+        }
+
+        private static void MomentCases(SelfTestResult r)
+        {
+            string a, b;
+            Eq(r, "moment: the click guard's time is 0.2 s", ClickGuardSeconds, 0.2f);
+            Mutant(r, "mutant moment-no-fresh: ignoring when the slot was bound reds the same-frame claim",
+                   ClaimSameFrame(SlotPressBuys, out a), a, ClaimSameFrame(MutantMomentNoFresh, out b), b);
+            Mutant(r, "mutant moment-no-release: ignoring a rebind after the press reds the press-rebind-release claim",
+                   ClaimBetween(SlotPressBuys, out a), a, ClaimBetween(MutantMomentNoRelease, out b), b);
+            Mutant(r, "mutant moment-refuse-all: refusing every press reds the untouched-slot claim",
+                   ClaimUntouched(SlotPressBuys, out a), a, ClaimUntouched(MutantMomentRefuseAll, out b), b);
+        }
+
+        // ── Shop fix 8 (HIGH 2): every visible card gets a slot when the plan fits ─
+
+        private delegate Diff PoolDiffFn(Plan held, Plan next, int[] slots, int cap);
+
+        /// <summary>200 faces, 200 name styles and one trail: All wants 401.</summary>
+        private static List<Item> FullPools()
+        {
+            var l = new List<Item>();
+            for (int i = 0; i < 200; i++) l.Add(I("face", "fc_p" + i.ToString("000"), 100 + i));
+            for (int i = 0; i < 200; i++) l.Add(I("nametag", "nt_p" + i.ToString("000"), 100 + i, rank: i % 4));
+            l.Add(I("trail", "tr_last", 50, name: "Last Trail"));
+            return l;
+        }
+
+        /// <summary>The page's half (RefreshShop): the moves, then each op, a card
+        /// made while the pool has room. Returns the (section, sku) cards painted.</summary>
+        private static HashSet<string> PaintPool(int[] slots, Diff d, int cap)
+        {
+            var painted = new HashSet<string>();
+            foreach (var m in d.Moves)
+            {
+                int n = Math.Min(m.Count, slots[(int)m.From]);
+                slots[(int)m.From] -= n; slots[(int)m.To] += n;
+            }
+            foreach (var o in d.Ops)
+            {
+                if (o.Card == null) continue;
+                int s = (int)o.Section, total = 0;
+                foreach (int x in slots) total += x;
+                while (slots[s] <= o.Index && total < cap) { slots[s]++; total++; }
+                if (o.Index < slots[s]) painted.Add(s + ":" + o.Card.It.Sku);
+            }
+            return painted;
+        }
+
+        /// <summary>Both pools full under All, then Trails alone: the trail is
+        /// painted, and the pool never passes the cap.</summary>
+        private static bool ClaimReclaim(PoolDiffFn diff, out string why)
+        {
+            var fx = FullPools();
+            var slots = new int[SectionCount];
+            var d1 = diff(null, Build(In(fx)), (int[])slots.Clone(), CardCap);
+            PaintPool(slots, d1, CardCap);
+            int full = slots[(int)Sec.Faces] + slots[(int)Sec.Nametags];
+            var d2 = diff(d1.Applied, Build(In(fx, CatTrails)), (int[])slots.Clone(), CardCap);
+            var painted = PaintPool(slots, d2, CardCap);
+            int total = 0;
+            foreach (int x in slots) total += x;
+            bool shown = painted.Contains((int)Sec.Trails + ":tr_last");
+            why = "faces+styles " + full + " trail painted " + shown + " pool " + total;
+            return full == CardCap && shown && total <= CardCap;
+        }
+
+        /// <summary>All over the cap: the card with no slot is not held as painted,
+        /// and the diff counts it, which the page shows and logs.</summary>
+        private static bool ClaimUnslotted(PoolDiffFn diff, out string why)
+        {
+            var d = diff(null, Build(In(FullPools())), new int[SectionCount], CardCap);
+            int held = 0;
+            for (int s = 0; s < SectionCount; s++) held += d.Applied.Sections[s].Cards.Count;
+            why = "held " + held + " unslotted " + d.Unslotted;
+            return held == CardCap && d.Unslotted == 1;
+        }
+
+        private static Diff MutantPoolNoReclaim(Plan held, Plan next, int[] slots, int cap)
+        {
+            return Difference(held, next);
+        }
+
+        private static Diff MutantPoolHoldsUnslotted(Plan held, Plan next, int[] slots, int cap)
+        {
+            var d = Difference(held, next, slots, cap);
+            for (int s = 0; s < SectionCount; s++)
+                if (next.Sections[s].Shown)
+                {
+                    d.Applied.Sections[s].Cards.Clear();
+                    d.Applied.Sections[s].Cards.AddRange(next.Sections[s].Cards);
+                }
+            return d;
+        }
+
+        private static void ReclaimCases(SelfTestResult r)
+        {
+            string a, b;
+            var one = Difference(null, Build(In(Fx(), CatTrails)), new int[SectionCount], CardCap);
+            Eq(r, "reclaim: a plan that fits leaves nothing unslotted", one.Unslotted, 0);
+            Mutant(r, "mutant pool-no-reclaim: hidden sections keeping their slots reds the reclaim claim",
+                   ClaimReclaim(Difference, out a), a, ClaimReclaim(MutantPoolNoReclaim, out b), b);
+            Mutant(r, "mutant pool-holds-unslotted: holding a card with no slot as painted reds the unslotted claim",
+                   ClaimUnslotted(Difference, out a), a, ClaimUnslotted(MutantPoolHoldsUnslotted, out b), b);
+        }
+
+        // ── Shop fix 8 (MEDIUM 1): an open picker follows a refresh ─────────
+
+        private delegate string StampFn(bool newOffered, IList<string> roster, IList<string> kept);
+
+        /// <summary>New arrives after the picker opened: what it shows changes.</summary>
+        private static bool ClaimNewArrives(StampFn fn, out string why)
+        {
+            var roster = new List<string> { "Nix", "Ola", HouseArtist };
+            bool moved = fn(false, roster, new List<string>()) != fn(true, roster, new List<string>());
+            why = "changed " + moved;
+            return moved;
+        }
+
+        /// <summary>The ticked artist leaves the roster and the filter clears: what
+        /// the picker shows changes (All is ticked again).</summary>
+        private static bool ClaimArtistLeaves(StampFn fn, out string why)
+        {
+            bool moved = fn(false, new List<string> { "Nix", HouseArtist }, new List<string> { "Nix" })
+                         != fn(false, new List<string> { HouseArtist }, new List<string>());
+            bool still = fn(false, new List<string> { "Nix" }, new List<string> { "Nix" })
+                         == fn(false, new List<string> { "Nix" }, new List<string> { "Nix" });
+            why = "changed " + moved + " same when nothing changed " + still;
+            return moved && still;
+        }
+
+        private static string MutantStampNoNew(bool newOffered, IList<string> roster, IList<string> kept)
+        {
+            return PickerStamp(false, roster, kept);
+        }
+
+        private static void PickerCases(SelfTestResult r)
+        {
+            string a, b;
+            Mutant(r, "mutant picker-no-new: a stamp blind to New reds the new-arrives claim",
+                   ClaimNewArrives(PickerStamp, out a), a, ClaimNewArrives(MutantStampNoNew, out b), b);
+            Mutant(r, "mutant picker-stale-roster: a stamp blind to the roster and the ticks reds the artist-leaves claim",
+                   ClaimArtistLeaves(PickerStamp, out a), a, ClaimArtistLeaves(MutantStampStale, out b), b);
+        }
+
+        private static string MutantStampStale(bool newOffered, IList<string> roster, IList<string> kept)
+        {
+            return PickerStamp(newOffered, null, null);
         }
 
         // ── The fixture ─────────────────────────────────────────────────────

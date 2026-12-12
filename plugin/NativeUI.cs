@@ -3109,6 +3109,7 @@ namespace CompetitiveRounds
             dataCheckTimer+=Time.deltaTime;if(dataCheckTimer>=0.3f){dataCheckTimer=0f;int mc=ApiClient.CachedMatchHistory?.Count??0,lc=ApiClient.CachedLeaderboard?.entries?.Length??0,cc=ApiClient.CachedCardStats?.Count??0;if(mc!=lastMatchCount||lc!=lastLBCount||cc!=lastCardCount){lastMatchCount=mc;lastLBCount=lc;lastCardCount=cc;dirty=true;}}
             // SHOP-REDESIGN-1 (B2): the shop search's settle clock, one plan per burst of keys.
             TickShopSearch();
+            StampShopPress();   // shop fix 8 (HIGH 1): the press's moment and each card's bind count
             // Bug 263: debounced server-side history search — 0.6s after the
             // last keystroke, fetch the name-filtered slice (the instant
             // client-side filter has been rendering meanwhile).
@@ -12604,6 +12605,11 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         private static int shopGridColumns = 3;
         private static RectTransform shopContentRT;
         private static object txtShopEquipHint;   // T4: the one equip line at the top
+        private static object txtShopCap;   // shop fix 8 (HIGH 2): a visible plan over the cap says so here
+        // Shop fix 8 (MEDIUM 1): the artist picker's pick, so a refresh knows the
+        // open picker is the shop's, and what it showed when last built.
+        private static readonly Action<string> shopArtistPickFn = k => ToggleShopArtist(k);
+        private static string shopArtistPickerStamp = "";
         private static readonly GameObject[] shopGrids = new GameObject[ShopRules.SectionCount];
         private static readonly List<ShopRow>[] shopSlots = NewShopSlots();   // per section, its cards in grid order
         private static ShopRules.Plan shopHeld;   // what the page holds (Diff.Applied)
@@ -12701,8 +12707,52 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             public object txtNote;
             public bool shown;
             public string binding;
+            // Shop fix 8 (HIGH 1): the slot's bind count and the frame and time of
+            // its last rebind, and its bind count at the last left press
+            // (ShopRules.SlotPressBuys reads them).
+            public int binds;
+            public int boundFrame = -1;
+            public float boundAt = -1000f;
+            public int pressBinds;
         }
         private static List<ShopRow> shopRows = new List<ShopRow>();
+        // Shop fix 8 (HIGH 1): the frame and time of the last left press, stamped
+        // once per frame by StampShopPress with every card's bind count.
+        private static int shopPressFrame = -1;
+        private static float shopPressAt = -1000f;
+
+        /// <summary>Shop fix 8 (HIGH 1): on a frame with a left press, stamps the
+        /// press's frame and time and each card's bind count at that moment.</summary>
+        private static void StampShopPress()
+        {
+            if (!Input.GetMouseButtonDown(0)) return;
+            shopPressFrame = Time.frameCount;
+            shopPressAt = Time.unscaledTime;
+            foreach (var r in shopRows) if (r != null) r.pressBinds = r.binds;
+        }
+
+        /// <summary>Shop fix 8 (HIGH 1): a press acts only on the item its card
+        /// showed when the press began. A pointer release reads the press stamp; a
+        /// Submit (a frame with no left release) is its own press.</summary>
+        private static bool ShopPressFresh(ShopRow r)
+        {
+            if (r == null) return false;
+            bool pointer = Input.GetMouseButtonUp(0);
+            int frame = pointer ? shopPressFrame : Time.frameCount;
+            float at = pointer ? shopPressAt : Time.unscaledTime;
+            int atPress = pointer ? r.pressBinds : r.binds;
+            return ShopRules.SlotPressBuys(frame, at, r.boundFrame, r.boundAt, atPress, r.binds, ShopRules.ClickGuardSeconds);
+        }
+
+        /// <summary>Shop fix 8 (HIGH 1): a card's binding changes; its bind count
+        /// and the frame and time of the change are stamped.</summary>
+        private static void StampShopBind(ShopRow r, string binding)
+        {
+            if (r == null || r.binding == binding) return;
+            r.binds++;
+            r.boundFrame = Time.frameCount;
+            r.boundAt = Time.unscaledTime;
+        }
 
         // Sept 10 (Player Cards): the Collection tab. NativeUI owns the panel
         // and the Shop-group sub-tab anchor; PlayerCardsUI builds the body.
@@ -12794,6 +12844,11 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             txtShopEquipHint = UIFactory.CreateText("SHEquip", panel.transform,
                 "<color=#888>(equip in the character editor)</color>", 13f, C_LABEL, UIFactory.AlignMidLeft,
                 sizeDelta: new Vector2(900, 18));
+            // Shop fix 8 (HIGH 2): the over-the-cap line, hidden until a visible plan needs it.
+            txtShopCap = UIFactory.CreateText("SHCap", panel.transform, "", 13f, C_LABEL, UIFactory.AlignMidLeft,
+                sizeDelta: new Vector2(900, 18));
+            UIFactory.FitOneLine(txtShopCap);
+            (txtShopCap as Component)?.gameObject.SetActive(false);
             // T2 + T3: the search box (an anchor the IMGUI field paints over, as
             // every page search does) and the artist picker's button.
             var filterRow = new GameObject("SHFilter");
@@ -13018,6 +13073,8 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                         if (string.IsNullOrEmpty(r.sku)) { Plugin.Log.LogWarning("[SHOP] empty sku - abort"); return; }
                         // SHOP-REDESIGN-1 (B5): the card must be shown and bound to the sku it buys.
                         if (!ShopRules.PressAllowed(r.shown, r.binding, r.sku)) { Plugin.Log.LogWarning("[SHOP] card not bound to its sku - abort"); return; }
+                        // Shop fix 8 (HIGH 1): the card was not rebound in the press's frame, the click guard's time before it, or since.
+                        if (!ShopPressFresh(r)) { Plugin.Log.LogWarning("[SHOP] card rebound at the press - abort"); return; }
                         string id = MatchTracker.LocalSteamId;
                         Plugin.Log.LogInfo($"[SHOP] steam id={id}");
                         if (string.IsNullOrEmpty(id) || id == "unknown") { Plugin.Log.LogWarning("[SHOP] no steam id yet - abort"); return; }
@@ -13136,6 +13193,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                     {
                         var r = shopRows[captured];
                         if (r == null || !ShopRules.PressAllowed(r.shown, r.binding, r.sku)) return;   // SHOP-REDESIGN-1 (B5)
+                        if (!ShopPressFresh(r)) return;   // shop fix 8 (HIGH 1): an equip acts on what the press saw
                         string id = MatchTracker.LocalSteamId;
                         if (string.IsNullOrEmpty(id) || id == "unknown") return;
                         // SETTINGS-R5 H1: the operation is the row's bound snapshot - its
@@ -13294,11 +13352,25 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             var hintGo = (txtShopEquipHint as Component)?.gameObject;
             if (hintGo != null && hintGo.activeSelf != plan.EquipHintShown) hintGo.SetActive(plan.EquipHintShown);
 
-            var d = ShopRules.Difference(shopHeld, plan);
-            shopHeld = d.Applied;
-            // #98 (no silent cap): a plan that wants more cards than the cap says so.
-            if (plan.Total > ShopRules.CardCap)
-                Plugin.Log.LogWarning($"[SHOP] row pool exhausted: {plan.Total} items for {ShopRules.CardCap} cards - trailing categories truncated (raise ShopRules.CardCap)");
+            // Shop fix 8 (MEDIUM 1): an open artist picker follows the refresh (New
+            // arriving, a ticked name leaving), as the old chips repainted.
+            string pickerNow = ShopRules.PickerStamp(shopArtistNewOffered, shopArtistRoster, shopArtistFilters);
+            if (pickerGO != null && pickerPickFn != null && pickerPickFn == shopArtistPickFn && pickerNow != shopArtistPickerStamp)
+            {
+                shopArtistPickerStamp = pickerNow;
+                RebuildPickerList();
+            }
+
+            // Shop fix 8 (HIGH 2): the difference over the pool. Every card of the
+            // visible plan gets a slot whenever the visible plan fits the cap
+            // (hidden sections hand theirs over first, d.Moves); a card with no
+            // slot is not held as painted.
+            var d = ShopRules.Difference(shopHeld, plan, ShopSlotCounts(), ShopRules.CardCap); shopHeld = d.Applied;
+            // #98 (no silent cap): a visible plan over the cap says so, in the log and on the screen.
+            if (d.Unslotted > 0)
+                Plugin.Log.LogWarning($"[SHOP] row pool exhausted: {d.Unslotted} shown items have no card of {ShopRules.CardCap} - narrow the search or the category (raise ShopRules.CardCap)");
+            ShowShopCapNote(d.Unslotted);
+            foreach (var mv in d.Moves) MoveShopSlots(mv);
             foreach (var op in d.Ops)
             {
                 int sec = (int)op.Section;
@@ -13444,10 +13516,50 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
 
         /// <summary>A slot past a section's new count: hidden, unbound (its sku and
         /// binding cleared, so no press acts on it), kept for the next bind.</summary>
+        /// <summary>Shop fix 8 (HIGH 2): each section's slot count now, for
+        /// ShopRules.Difference's pool.</summary>
+        private static int[] ShopSlotCounts()
+        {
+            var n = new int[ShopRules.SectionCount];
+            for (int i = 0; i < n.Length; i++) n[i] = shopSlots[i].Count;
+            return n;
+        }
+
+        /// <summary>Shop fix 8 (HIGH 2): hands Count cards from the end of one
+        /// section's slots to the end of another's grid; each is released here
+        /// and bound by the ops that follow.</summary>
+        private static void MoveShopSlots(ShopRules.Move mv)
+        {
+            var from = shopSlots[(int)mv.From];
+            var to = shopSlots[(int)mv.To];
+            var grid = shopGrids[(int)mv.To];
+            if (grid == null) return;
+            for (int i = 0; i < mv.Count && from.Count > 0; i++)
+            {
+                var row = from[from.Count - 1];
+                from.RemoveAt(from.Count - 1);
+                ReleaseShopCard(row);
+                if (row != null && row.root != null) row.root.transform.SetParent(grid.transform, false);
+                to.Add(row);
+            }
+        }
+
+        /// <summary>Shop fix 8 (HIGH 2): the line that says a visible plan is over
+        /// the cap; hidden while every shown item has a card.</summary>
+        private static void ShowShopCapNote(int unslotted)
+        {
+            var go = (txtShopCap as Component)?.gameObject;
+            if (go == null) return;
+            bool on = unslotted > 0;
+            if (go.activeSelf != on) go.SetActive(on);
+            if (on) UIFactory.SetTextRaw(txtShopCap, I18n.TrF("<color=#FFCC66>{0} more items match than the shop can show - narrow the search or pick a category.</color>", unslotted));
+        }
+
         private static void ReleaseShopCard(ShopRow r)
         {
             if (r == null) return;
             r.shown = false;
+            StampShopBind(r, null);   // shop fix 8 (HIGH 1): a release is a rebind
             r.binding = null;
             r.sku = null;
             PoolBinding.Bind(r.root, "");
@@ -13553,6 +13665,10 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 k => k == SHOP_ALL_FILTER ? shopArtistFilters.Count == 0 : shopArtistFilters.Contains(k),
                 k => ToggleShopArtist(k),
                 multiSelect: true);
+            // Shop fix 8 (MEDIUM 1): the open picker is the shop's; a refresh that
+            // changes what it shows rebuilds it (RefreshShop).
+            pickerPickFn = shopArtistPickFn;
+            shopArtistPickerStamp = ShopRules.PickerStamp(shopArtistNewOffered, shopArtistRoster, shopArtistFilters);
         }
 
         /// <summary>Ticks or unticks one artist name in the shop's own filter, or
@@ -13769,13 +13885,31 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         private static string FitShopDesc(object label, string desc, string rowModel)
         {
             bool cut;
+            // Shop fix 8 (MEDIUM 2): a height measurement of 0 falls back to the
+            // character budget, so the text is still cut and ends in the dots.
             string fit = TextFitRules.CutAtEnd(desc ?? "", SHOP_DESC_H,
-                t => UIFactory.MeasureTextHeight(label, "<b>" + ReadableColorRules.Spans(t, rowModel) + "</b>", SHOP_DESC_W), out cut);
+                t => UIFactory.MeasureTextHeight(label, "<b>" + ReadableColorRules.Spans(t, rowModel) + "</b>", SHOP_DESC_W), SHOP_DESC_BUDGET, out cut);
             if (!cut) return fit;
             string body = fit.Substring(0, fit.Length - TextFitRules.Dots.Length);
             int lt = body.LastIndexOf('<');
             if (lt >= 0 && lt > body.LastIndexOf('>')) body = body.Substring(0, lt).TrimEnd();
             return body + TextFitRules.Dots;
+        }
+
+        /// <summary>Shop fix 8 (MEDIUM 2): the description's character budget, used
+        /// only when the label cannot be measured (about four 13pt lines).</summary>
+        private const int SHOP_DESC_BUDGET = 140;
+
+        /// <summary>Shop fix 8 (MEDIUM 2): the name block holds two lines. A name
+        /// whose line with its rarity would wrap to a third is cut by measure, so
+        /// the rarity stays on screen and the cut name ends in the dots; a
+        /// measurement of 0 keeps the name the character budget already cut.</summary>
+        private static string FitShopName(object label, string name, string col, string rarityDisp, string rowModel)
+        {
+            bool cut;
+            return TextFitRules.CutAtEnd(name ?? "", SHOP_NAME_H + 1f,
+                t => UIFactory.MeasureTextHeight(label, "<b>" + ReadableColorRules.Spans($"<color={col}>{t}</color>  <color=#888>({rarityDisp})</color>", rowModel) + "</b>", SHOP_DESC_W),
+                SHOP_NAME_BUDGET, out cut);
         }
 
         private static void ApplyShopRow(ShopRow r, ApiClient.ShopItemData it, int balance, ApiClient.PlayerStatsData s)
@@ -13828,6 +13962,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             string nameDisp, artistDisp, unusedB;
             FitTwoParts(nameRaw, "", SHOP_NAME_BUDGET, 4 + rarityDisp.Length, 0, out nameDisp, out unusedB);
             FitTwoParts(artistRaw, "", SHOP_ARTIST_BUDGET, 3, 0, out artistDisp, out unusedB);
+            nameDisp = FitShopName(r.txtName, nameDisp, col, rarityDisp, rowModel);   // shop fix 8 (MEDIUM 2): never a cut third line
             UIFactory.SetTextRaw(r.txtName, ReadableColorRules.Spans($"<color={col}>{nameDisp}</color>  <color=#888>({rarityDisp})</color>", rowModel));
             UIFactory.SetTextRaw(r.txtArtist, artistDisp.Length > 0
                 ? ReadableColorRules.Spans(I18n.TrF("<color=#7FE8C3>by {0}</color>", artistDisp), rowModel) : "");
@@ -13948,12 +14083,16 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                     : sub == "size"  ? I18n.Tr("one size at a time")
                     : sub == "typeface" ? I18n.Tr("one typeface at a time - modded players only")
                     : I18n.Tr("one font at a time");
-                UIFactory.SetTextRaw(r.txtDesc, ReadableColorRules.Spans(I18n.TrF("Preview: {0}  <color=#888>({1})</color>", previewWrap, hint), rowModel));
+                // Shop fix 8 (MEDIUM 2): the styled preview is cut like every description,
+                // measured in the typeface it draws in, so a long one ends in the dots.
+                string typefaceSku = sub == "typeface" ? it.sku : "";
+                NametagFontRenderer.ApplyFontToLabel(r.txtDesc, typefaceSku, shopPreviewOriginalFonts);
+                string previewLine = FitShopDesc(r.txtDesc, I18n.TrF("Preview: {0}  <color=#888>({1})</color>", previewWrap, hint), rowModel);
+                UIFactory.SetTextRaw(r.txtDesc, ReadableColorRules.Spans(previewLine, rowModel));
                 // ORDER IS LOAD-BEARING: typeface first, glow second. Setting TMP_Text.font
                 // resets fontMaterial to the new font asset's default - if we applied glow
                 // first, that swap would wipe the glow material. Apply font first, THEN layer
                 // the glow material on top of whatever font-material TMP just assigned.
-                string typefaceSku = sub == "typeface" ? it.sku : "";
                 NametagFontRenderer.ApplyFontToLabel(r.txtDesc, typefaceSku, shopPreviewOriginalFonts);
                 string glowSku = sub == "glow" ? it.sku : "";
                 NametagGlowRenderer.ApplyGlowToLabel(r.txtDesc, glowSku, shopPreviewOriginalMats, shopPreviewGlowMatCache);
@@ -14031,6 +14170,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             bool isActiveUtility = it.kind == "utility" && isActive;
             r.paintedActive = isActive;
             PoolBinding.Bind(r.root, it.sku + "|" + it.id + "|" + it.kind + "|" + it.name + "|" + it.preview_color + "|" + it.price + "|" + r.paintedActive);
+            StampShopBind(r, it.sku + "|" + it.id + "|" + it.kind + "|" + it.name + "|" + it.preview_color + "|" + it.price + "|" + r.paintedActive);
             r.binding = it.sku + "|" + it.id + "|" + it.kind + "|" + it.name + "|" + it.preview_color + "|" + it.price + "|" + r.paintedActive;
             r.shown = true;   // SHOP-REDESIGN-1 (B5): the press checks this binding and flag (ShopRules.PressAllowed)
             if (r.setActiveBtn != null)

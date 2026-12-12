@@ -151,6 +151,25 @@ namespace CompetitiveRounds
             public Plan Applied;
             public int Binds { get { int n = 0; foreach (var o in Ops) if (o.Card != null) n++; return n; } }
             public int Releases { get { int n = 0; foreach (var o in Ops) if (o.Card == null) n++; return n; } }
+            /// <summary>Shop fix 8 (HIGH 2): the cards handed from one section's slot
+            /// list to another's, taken from the giver's end, applied in order before
+            /// the ops. Empty without a pool.</summary>
+            public readonly List<Move> Moves = new List<Move>();
+            /// <summary>Each section's slot count after the moves and the ops; null
+            /// without a pool.</summary>
+            public int[] Slots;
+            /// <summary>The shown cards that got no slot: only a visible plan over
+            /// the cap has any, and the page says so on the screen and in the log.</summary>
+            public int Unslotted;
+        }
+
+        /// <summary>Shop fix 8 (HIGH 2): Count cards leave the end of From's slot
+        /// list for the end of To's.</summary>
+        internal struct Move
+        {
+            public Sec From;
+            public Sec To;
+            public int Count;
         }
 
         // ── The plan ────────────────────────────────────────────────────────
@@ -403,6 +422,61 @@ namespace CompetitiveRounds
             return d;
         }
 
+        /// <summary>Shop fix 8 (HIGH 2): the difference over a pool of at most cap
+        /// cards, slots holding each section's slot count now. Every card of the
+        /// visible plan gets a slot whenever the visible plan fits the cap: a
+        /// section short of slots takes new cards while the pool has room, then
+        /// the slots of hidden sections, then the released slots past a shown
+        /// section's count (Moves). A section never holds more cards than slots,
+        /// so a card that got no slot is never recorded as painted, and a hidden
+        /// section that gave slots away paints those cards again when it shows.
+        /// Unslotted counts the shown cards left over.</summary>
+        internal static Diff Difference(Plan held, Plan next, int[] slots, int cap)
+        {
+            var d = Difference(held, next);
+            if (slots == null || slots.Length != SectionCount) return d;
+            var have = (int[])slots.Clone();
+            var need = new int[SectionCount];
+            int total = 0;
+            for (int s = 0; s < SectionCount; s++)
+            {
+                need[s] = next.Sections[s].Shown ? next.Sections[s].Cards.Count : 0;
+                total += have[s];
+            }
+            for (int s = 0; s < SectionCount; s++)
+            {
+                int want = need[s] - have[s];
+                if (want <= 0) continue;
+                int fresh = Math.Min(want, Math.Max(0, cap - total));
+                have[s] += fresh; total += fresh; want -= fresh;
+                // pass 0: hidden sections give their slots; pass 1: shown sections
+                // give the released slots past their count
+                for (int pass = 0; pass < 2 && want > 0; pass++)
+                    for (int t = SectionCount - 1; t >= 0 && want > 0; t--)
+                    {
+                        if (t == s) continue;
+                        bool hidden = !next.Sections[t].Shown;
+                        int spare = pass == 0 ? (hidden ? have[t] : 0) : (hidden ? 0 : have[t] - need[t]);
+                        int take = Math.Min(spare, want);
+                        if (take <= 0) continue;
+                        d.Moves.Add(new Move { From = (Sec)t, To = (Sec)s, Count = take });
+                        have[t] -= take; have[s] += take; want -= take;
+                    }
+            }
+            int unslotted = 0;
+            for (int s = 0; s < SectionCount; s++)
+            {
+                var keep = d.Applied.Sections[s].Cards;
+                if (keep.Count <= have[s]) continue;
+                if (next.Sections[s].Shown) unslotted += keep.Count - have[s];
+                keep.RemoveRange(have[s], keep.Count - have[s]);
+            }
+            d.Ops.RemoveAll(o => o.Index >= have[(int)o.Section]);
+            d.Slots = have;
+            d.Unslotted = unslotted;
+            return d;
+        }
+
         // ── The pool ────────────────────────────────────────────────────────
 
         /// <summary>The card slots each section holds after a diff: a section's
@@ -437,6 +511,38 @@ namespace CompetitiveRounds
             int bar = binding.IndexOf('|');
             string bound = bar < 0 ? binding : binding.Substring(0, bar);
             return bound == sku;
+        }
+
+        // ── The press's moment (shop fix 8, HIGH 1) ─────────────────────────
+
+        /// <summary>The click guard's time (ClickGuard, 0.2 s).</summary>
+        internal const float ClickGuardSeconds = 0.2f;
+
+        /// <summary>A press buys only the item its card showed when the press
+        /// began: it refuses when the slot was rebound in the press's frame, or
+        /// less than guard seconds before the press, or between the press and the
+        /// release (the slot's bind count moved). An untouched slot buys.</summary>
+        internal static bool SlotPressBuys(int pressFrame, float pressAt, int boundFrame, float boundAt,
+                                           int bindsAtPress, int bindsNow, float guard)
+        {
+            if (bindsNow != bindsAtPress) return false;
+            if (boundFrame == pressFrame) return false;
+            return pressAt - boundAt >= guard;
+        }
+
+        // ── The open picker (shop fix 8, MEDIUM 1) ──────────────────────────
+
+        /// <summary>What an open artist picker shows: the New choice, the roster
+        /// and the ticked names. A refresh that changes it rebuilds the open
+        /// picker, as the old chips repainted on every refresh.</summary>
+        internal static string PickerStamp(bool newOffered, IList<string> roster, IList<string> kept)
+        {
+            var sb = new StringBuilder(newOffered ? "N" : "-");
+            sb.Append('\u0002');
+            if (roster != null) foreach (var n in roster) sb.Append(n).Append('\u0001');
+            sb.Append('\u0002');
+            if (kept != null) foreach (var n in kept) sb.Append(n).Append('\u0001');
+            return sb.ToString();
         }
 
         // ── The search's settle clock (bar B2) ──────────────────────────────

@@ -2369,6 +2369,23 @@ namespace CompetitiveRounds
         private static bool shopSearchFocused = false;
         public static bool IsShopSearchFocused => shopSearchFocused;
         private const string SHOP_SEARCH_CTRL = "ShopSearchField";
+        // Shop fix 8 (MEDIUM 3, and the search's bold text): the shop field's own styles.
+        private static GUIStyle shopSearchStyle, shopSearchHintStyle;
+
+        /// <summary>Shop fix 8 (MEDIUM 3): the shop's search field is exactly the
+        /// anchor's rect, never widened past it onto the Clear button beside it.</summary>
+        internal static Rect ShopSearchFieldRect(Rect anchor)
+        {
+            return new Rect(anchor.x, anchor.y, anchor.width, anchor.height);
+        }
+
+        /// <summary>Shop fix 8 (MEDIUM 3): the field's text size for its height:
+        /// full at 22 px and over, smaller in a smaller anchor, never under 9.</summary>
+        internal static int ShopSearchFontSize(float height, int full)
+        {
+            return Mathf.Clamp(Mathf.FloorToInt(full * Mathf.Min(1f, height / 22f)), 9, full);
+        }
+
         private static void DrawShopSearch()
         {
             shopSearchFocused = false;
@@ -2377,19 +2394,24 @@ namespace CompetitiveRounds
                 if (!SessionReportRules.PageElementMayDraw(NativeUI.IsOpen, NativeUI.CurrentTab == 4, SessionReportView.Active) || PageImguiHidden) return;
                 Rect r = NativeUI.GetShopSearchScreenRect();
                 if (r.width < 1f || r.height < 1f) return;
-                if (compareSearchStyle == null)
-                    compareSearchStyle = new GUIStyle(GUI.skin.textField) { fontSize = 13, alignment = TextAnchor.MiddleLeft };
-                if (compareSearchHintStyle == null)
-                    compareSearchHintStyle = new GUIStyle(GUI.skin.label) { fontSize = 12, alignment = TextAnchor.MiddleLeft, richText = true };
-                float h = Mathf.Max(r.height, 22f);
-                var fieldRect = new Rect(r.x, r.y, Mathf.Max(r.width, 200f), h);
+                if (shopSearchStyle == null)
+                    shopSearchStyle = new GUIStyle(GUI.skin.textField) { fontSize = 13, alignment = TextAnchor.MiddleLeft, fontStyle = FontStyle.Bold };
+                if (shopSearchHintStyle == null)
+                    shopSearchHintStyle = new GUIStyle(GUI.skin.label) { fontSize = 12, alignment = TextAnchor.MiddleLeft, richText = true, fontStyle = FontStyle.Bold };
+                // Shop fix 8 (MEDIUM 3): the field is its anchor, at 1280x720 and at the
+                // largest scale alike, so it never lies over Clear; the text size
+                // follows the anchor's height (13 at full size, never under 9).
+                var fieldRect = ShopSearchFieldRect(r);
+                float h = fieldRect.height;
+                shopSearchStyle.fontSize = ShopSearchFontSize(h, 13);
+                shopSearchHintStyle.fontSize = ShopSearchFontSize(h, 12);
                 string cur = NativeUI.ShopSearch ?? "";
                 GUI.SetNextControlName(SHOP_SEARCH_CTRL);
-                string next = GUI.TextField(fieldRect, cur, compareSearchStyle);
+                string next = GUI.TextField(fieldRect, cur, shopSearchStyle);
                 shopSearchFocused = GUI.GetNameOfFocusedControl() == SHOP_SEARCH_CTRL;
                 if (string.IsNullOrEmpty(next))
                     GUI.Label(new Rect(fieldRect.x + 6f, fieldRect.y, fieldRect.width - 8f, h),
-                              I18n.Tr("<color=#7788AA><i>search the shop...</i></color>"), compareSearchHintStyle);
+                              I18n.Tr("<color=#7788AA><i>search the shop...</i></color>"), shopSearchHintStyle);
                 if (next != cur)
                     NativeUI.ShopSearch = next;
             }

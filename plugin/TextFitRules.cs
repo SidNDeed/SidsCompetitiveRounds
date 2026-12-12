@@ -14,8 +14,25 @@ namespace CompetitiveRounds
         /// with the dots, never half a surrogate pair; cut says which.</summary>
         internal static string CutAtEnd(string text, float max, Func<string, float> width, out bool cut)
         {
+            return CutAtEnd(text, max, width, int.MaxValue, out cut);
+        }
+
+        /// <summary>Shop fix 8 (MEDIUM 2): as above, but a measure that is not
+        /// available (0) falls back to the character budget: a text longer than
+        /// budget keeps its first budget - 3 characters (never half a surrogate
+        /// pair) and ends in the dots.</summary>
+        internal static string CutAtEnd(string text, float max, Func<string, float> width, int budget, out bool cut)
+        {
             cut = false;
-            if (string.IsNullOrEmpty(text) || !(max > 0f) || !(width(text) > max)) return text ?? "";
+            if (string.IsNullOrEmpty(text) || !(max > 0f)) return text ?? "";
+            float whole = width(text);
+            if (!(whole > 0f))
+            {
+                if (budget <= 0 || text.Length <= budget) return text;
+                cut = true;
+                return Beginning(text, Math.Max(0, budget - Dots.Length)) + Dots;
+            }
+            if (!(whole > max)) return text;
             cut = true;
             int lo = 0, hi = text.Length - 1;
             while (lo < hi)

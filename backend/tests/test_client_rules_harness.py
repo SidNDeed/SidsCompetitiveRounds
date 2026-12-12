@@ -1690,6 +1690,10 @@ _FIT_CASES = [
     "cut: never half a surrogate pair",
     "cut: a measure that is not available cuts nothing",
     "cut: no room leaves the dots alone, no text stays empty",
+    # shop fix 8 (MEDIUM 2): a blind measure falls back to the character budget
+    "cut: a measure that is not available cuts at the character budget and ends in the dots",
+    "cut: a measure that is not available keeps a text within the budget whole",
+    "mutant cut-no-budget: ignoring the budget on a blind measure reds the budget claim",
 ]
 
 
