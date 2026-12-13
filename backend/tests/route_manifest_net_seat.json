@@ -1948,7 +1948,7 @@
           ],
           "main",
           "health_check",
-          "c97d5457cebaca1049d4f6340b7e27d9b34a4f33"
+          "0937c4d088570566516923d3de78c4ba5b4e6cf9"
         ],
         [
           "/api/v1/i18n/approved",
@@ -3758,7 +3758,7 @@
           ],
           "auto_logs",
           "upload_auto_log",
-          "b782233a4a436d6798706349159500ed09bb6947"
+          "175798c7106c7ff021562481c59e6d0177dbd069"
         ],
         [
           "/api/v1/internal/logs/auto/prune",
@@ -3767,7 +3767,7 @@
           ],
           "auto_logs",
           "run_auto_log_prune",
-          "1705944250b013b6460170086ce8bc1aa9d1c734"
+          "0124d4f1507d14de5d95ba3d9f3b3123a6512250"
         ]
       ]
     },
@@ -4268,7 +4268,7 @@
       [
         "main",
         "lifespan",
-        "977a17ed932f70bb42923fbfd1dc7c2875c83ff2"
+        "19d38a9a31bba3fdd8c7edf456507e7682f82c3c"
       ]
     ]
   },
