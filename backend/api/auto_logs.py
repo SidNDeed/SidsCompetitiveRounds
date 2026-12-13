@@ -272,12 +272,12 @@ from schemas import BUG_REPORT_LOG_MAX_CHARS
 router = APIRouter(prefix="/api/v1/logs", tags=["Auto Logs"])
 
 # The revision /health reports as `auto_log` while this module's upload route
-# is mounted (main._auto_log_health_word). Release-train verification
-# plumbing: the train accepts a deploy of this route on the word the route's
-# own presence produces, on both boxes and through the edge. 1 = the revival
-# build (merged with main e9a3f1e1, migration 373). Bumped by the change that
-# alters what a deploy of this route must prove; read by nothing else (#306).
-AUTO_LOG_REVISION = 1
+# is mounted (main._auto_log_health_word). Release-train plumbing, read by
+# nothing else (#306): the word the route's own presence produces, on both
+# boxes and through the edge. Bumped by a change whose deploy the train must
+# tell from the build before. 1 = the revival build (migration 373); 2 =
+# AUTOLOG-BIN-1: the bug list without automatic logs, a 14-day prune floor.
+AUTO_LOG_REVISION = 2
 
 # Its own 24 h bucket, counted over kind='auto' rows only, so an auto upload
 # can never spend a player's 10-reports-a-day budget and a player at their

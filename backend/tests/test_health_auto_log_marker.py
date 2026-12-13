@@ -1,19 +1,26 @@
 """The /health word that says this box serves the automatic log upload.
 
 `auto_log` is the release train's acceptance signal for the automatic
-post-match log upload: absent on the build production runs today, which has
-no such route; auto_logs.AUTO_LOG_REVISION on this build, where POST
-/api/v1/logs/auto is mounted; 0 on a build that imports the module but does
-not mount the route. The train reads absent as the OLD build, the revision as
-the NEW one, and anything else as neither.
+post-match log upload: auto_logs.AUTO_LOG_REVISION on a build that mounts
+POST /api/v1/logs/auto; 0 on a build that imports the module but does not
+mount the route; absent on a build from before the route. It reads 2 on this
+build, AUTOLOG-BIN-1, and 1 on the build before it, the revival. The train
+reads 1 as the OLD build, 2 as the NEW one, and anything else as neither.
 
 The word is DERIVED from the routing table that answers requests, not written
 down beside it (#342), so it is the route's own signal (#438/#443): a box that
 reads the revision is a box whose app routes the upload.
+
+One mutant per arm of health_check: that arm alone answers 1, as the build
+before this one did, and the check turns red and names the arm. The control
+per arm replaces the word beside it, seat_evidence, and stays green.
 """
+import ast
 import inspect
 import os
 import sys
+
+import pytest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.normpath(os.path.join(HERE, "..", "api")))
@@ -22,6 +29,10 @@ from test_player_cards_server import _run                        # noqa: E402
 import auto_logs                                                 # noqa: E402
 import main                                                      # noqa: E402
 import schemas                                                   # noqa: E402
+
+# The revision this build's two arms must read. The build before it reads 1.
+BUILD = 2
+ARMS = ("ok", "degraded")
 
 
 class _Up:
@@ -34,15 +45,63 @@ class _Down:
         raise OSError("database unreachable")
 
 
-def _health():
+def _health(check=main.health_check):
     """(connected answer, degraded answer) as the response model renders them."""
-    return (_run(main.health_check(db=_Up())).model_dump(),
-            _run(main.health_check(db=_Down())).model_dump())
+    return (_run(check(db=_Up())).model_dump(),
+            _run(check(db=_Down())).model_dump())
+
+
+def _word_problems(check=main.health_check):
+    """Each arm of a health_check whose word is not this build's, named by the
+    `status` of its own answer; empty when both arms read it."""
+    return [f"{answer['status']} arm reads {answer['auto_log']}"
+            for answer in _health(check) if answer["auto_log"] != BUILD]
+
+
+def _with_word(arm, key, value):
+    """A copy of health_check that passes the constant `value` for the keyword
+    `key` in one arm ("ok": the try body, "degraded": its handlers). It is
+    compiled over main's own names and without its decorator, so it registers
+    no route and main keeps its own."""
+    tree = ast.parse(inspect.getsource(main.health_check))
+    (check,) = tree.body
+    check.decorator_list = []
+    (tried,) = [s for s in check.body if isinstance(s, ast.Try)]
+    (word,) = [k for s in (tried.body if arm == "ok" else tried.handlers)
+               for k in ast.walk(s) if isinstance(k, ast.keyword) and k.arg == key]
+    word.value = ast.copy_location(ast.Constant(value), word.value)
+    names = dict(vars(main))
+    exec(compile(tree, main.__file__, "exec"), names)
+    return names["health_check"]
 
 
 def _is_upload(r):
     return (getattr(r, "path", None) == "/api/v1/logs/auto"
             and "POST" in (getattr(r, "methods", None) or ()))
+
+
+def test_both_arms_read_this_builds_revision():
+    """The build mark of AUTOLOG-BIN-1. The lane adds no route, so this word
+    alone tells the train this build from the one before it."""
+    assert auto_logs.AUTO_LOG_REVISION == BUILD
+    assert _word_problems() == []
+
+
+@pytest.mark.parametrize("arm", ARMS)
+def test_an_arm_that_answers_the_build_before_turns_the_check_red(arm):
+    """The mutant per arm: that arm alone answers 1, and the check names it."""
+    assert _word_problems(_with_word(arm, "auto_log", 1)) == [f"{arm} arm reads 1"]
+
+
+@pytest.mark.parametrize("arm", ARMS)
+def test_control_the_word_beside_it_replaced_leaves_the_check_green(arm):
+    """The control: the same replacement of seat_evidence, the next word of
+    that arm, changes that arm's answer and leaves this check green."""
+    check = _with_word(arm, "seat_evidence", 7)
+    read = {answer["status"]: answer["seat_evidence"] for answer in _health(check)}
+    assert sorted(read) == ["degraded", "ok"]
+    assert [a for a in ARMS if read[a] == 7] == [arm], read
+    assert _word_problems(check) == []
 
 
 def test_the_word_reports_the_route_it_is_named_after(monkeypatch):
@@ -53,7 +112,6 @@ def test_the_word_reports_the_route_it_is_named_after(monkeypatch):
     the revision either way would be a stamp, true on a box that does not
     serve the upload (#342).
     """
-    assert auto_logs.AUTO_LOG_REVISION >= 1
     assert sum(1 for r in main.app.routes if _is_upload(r)) == 1
     mounted_up, mounted_down = _health()
 
