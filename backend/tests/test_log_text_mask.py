@@ -10,6 +10,7 @@ whose message the control names; a failure at any other assertion does not
 count.
 """
 
+import ast
 import os
 import re
 import sys
@@ -1519,3 +1520,77 @@ def test_control_empty_function_body():
     def empty(text, kind="bundle"):
         pass
     expect_check_fails("mask_log_text", empty, check_revision, "revision: type")
+
+
+# ---- the route manifest's fold by name ---------------------------------------
+# The route manifest gate (test_route_manifest_net_seat.py) resolves a bare name
+# in every api module and folds each match into a route's fingerprint. A name
+# that log_text_mask.py binds at its top level and that another api module also
+# spells would put this module into the fingerprints of routes that never run
+# it, and every change here would move them. So every import here is aliased
+# with the module's own prefix, and the check below requires that no other api
+# module spells any top-level name of this module.
+
+API_DIR = os.path.join(HERE, "..", "api")
+
+
+def _module_level_names(source):
+    """The names a module binds at its top level: defs, classes, assigned
+    names and import aliases."""
+    names = set()
+    for node in ast.parse(source).body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            names.add(node.name)
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+            for target in (node.targets if isinstance(node, ast.Assign) else [node.target]):
+                names.update(n.id for n in ast.walk(target) if isinstance(n, ast.Name))
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            names.update((a.asname or a.name).split(".")[0] for a in node.names)
+    return names
+
+
+def _spelled_names(source):
+    """Every name a module spells bare anywhere: a Name, a def or class name,
+    an import alias or a parameter."""
+    names = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Name):
+            names.add(node.id)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            names.add(node.name)
+        elif isinstance(node, ast.alias):
+            names.add((node.asname or node.name).split(".")[0])
+        elif isinstance(node, ast.arg):
+            names.add(node.arg)
+    return names
+
+
+def _clashes(mine, others):
+    return {name: sorted(fn for fn, spelled in others.items() if name in spelled)
+            for name in sorted(mine) if any(name in spelled for spelled in others.values())}
+
+
+def test_no_module_level_name_is_spelled_by_another_api_module():
+    with open(os.path.join(API_DIR, "log_text_mask.py"), encoding="utf-8") as handle:
+        mine = _module_level_names(handle.read())
+    # The reader sees the aliased imports and the renamed constant, so the
+    # check runs over what the module really binds.
+    assert {"_ltm_ipaddress", "_ltm_re", "_ltm_array", "_ltm_dataclass", "_ltm_Dict",
+            "_ltm_Iterator", "_ltm_List", "_ltm_Optional", "_ltm_Sequence", "_ltm_Tuple",
+            "_LTM_VERSION", "mask_log_text", "MaskResult", "MASK_REVISION"} <= mine, sorted(mine)
+    others = {}
+    for name in sorted(os.listdir(API_DIR)):
+        path = os.path.join(API_DIR, name)
+        if name.endswith(".py") and name != "log_text_mask.py" and os.path.isfile(path):
+            with open(path, encoding="utf-8") as handle:
+                others[name] = _spelled_names(handle.read())
+    assert len(others) >= 30, sorted(others)
+    assert _clashes(mine, others) == {}
+
+
+def test_the_spelling_check_finds_a_plain_import_and_a_shared_name():
+    others = {"x.py": _spelled_names("import re\nimport ipaddress\n\n"
+                                     "def mask_log_text(a):\n    return re.sub('a', '', a)\n")}
+    mine = _module_level_names("import re\nimport ipaddress as _i\nLIST = 1\n\n"
+                               "def mask_log_text(raw):\n    return raw\n")
+    assert _clashes(mine, others) == {"mask_log_text": ["x.py"], "re": ["x.py"]}

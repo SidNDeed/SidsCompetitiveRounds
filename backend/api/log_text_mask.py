@@ -76,6 +76,10 @@ ADDRESSES (every kind)
   and at most 2147483647 (the range of a System.Version part). Everywhere
   else, text that parses as an address is masked, a four-part version number
   included.
+  The client's build-property line ("[BUILD-PROP] staged cr_build=...",
+  plugin/PeerBuild.cs:90) is not a template: its version is the mod's own,
+  which has three parts, and a form of fewer than four parts is never masked
+  (STATED LIMITS), so that line keeps its version without one.
 
 CHAT TEXT (kind "bundle")
 - Records are split on CRLF, LF and a lone CR. A record starts at a line in
@@ -125,17 +129,21 @@ STATED LIMITS
 - A typed message that itself holds a line break followed by text in the
   exact form of a record start cannot be told from a real record: the lines
   after such a break are kept.
+- A line that matches one of the two exempt templates from its start to its
+  end keeps the text of its version field, a four-part decimal text included.
+  A typed message can form such a line only through the limit above.
 - A gap mark of an older client that this module does not recognise opens no
   gap: the lines after it are kept, unless they follow a chat record.
 - Chat text written by a line form that chat_forms() does not list stays.
 Session tickets, home paths and Discord ids are other code's job.
 """
 
-import ipaddress
-import re
-from array import array
-from dataclasses import dataclass
-from typing import Dict, Iterator, List, Optional, Sequence, Tuple
+import ipaddress as _ltm_ipaddress
+import re as _ltm_re
+from array import array as _ltm_array
+from dataclasses import dataclass as _ltm_dataclass
+from typing import (Dict as _ltm_Dict, Iterator as _ltm_Iterator, List as _ltm_List,
+                    Optional as _ltm_Optional, Sequence as _ltm_Sequence, Tuple as _ltm_Tuple)
 
 MASK_REVISION = 3
 
@@ -147,7 +155,7 @@ COUNT_KEYS = ("addr_occurrences", "addr_distinct", "chat_out", "chat_in",
 MAX_IPV6_CHARS = 45
 
 # The client's cut mark line: plugin/LogBundleCore.cs lines 37 and 211-215.
-_CAP_LINE_RE = re.compile(
+_CAP_LINE_RE = _ltm_re.compile(
     r"\[LOG-CAP\] omitted bytes [0-9]+ to [0-9]+ \([0-9]+ bytes\) of a [0-9]+-byte file; "
     r"kept the first [0-9]+ and the last [0-9]+ bytes \(cap [0-9]+\)")
 
@@ -155,7 +163,7 @@ _CAP_LINE_RE = re.compile(
 # plugin/LogBundleCore.cs lines 354, 358, 361 (the sizes are written with N0,
 # digits with the group separator of the client's culture) and 364.
 _SIZE_FIELD = r"[0-9]+(?:[,.'  ’ ][0-9]+)*"
-_SECTION_RE = re.compile(
+_SECTION_RE = _ltm_re.compile(
     r"===== (?:BepInEx LogOutput-prev\.log|BepInEx LogOutput\.log|Unity Player\.log) "
     r"\[.*\]  \(" + _SIZE_FIELD + r" chars, cap " + _SIZE_FIELD + r"\) =====")
 _SECTION_MARK = "===== "
@@ -169,17 +177,17 @@ _LEVELS = tuple(level.ljust(7) for level in
 _MAX_SOURCE_CHARS = 128
 
 # The two exempt templates (version_field), each matched whole.
-_VERSION = r"(?P<v>(?:0|[1-9][0-9]{0,9})(?:\.(?:0|[1-9][0-9]{0,9})){1,3})"
-_LOAD_ENTRY_RE = re.compile(
-    r"\[Info   :   BepInEx\] Loading \[[^\[\]\r\n]+ " + _VERSION + r"\]")
-_MOD_BANNER_RE = re.compile(
-    r"\[Info   :Competitive ROUNDS\] Competitive ROUNDS v" + _VERSION
+_LTM_VERSION = r"(?P<v>(?:0|[1-9][0-9]{0,9})(?:\.(?:0|[1-9][0-9]{0,9})){1,3})"
+_LOAD_ENTRY_RE = _ltm_re.compile(
+    r"\[Info   :   BepInEx\] Loading \[[^\[\]\r\n]+ " + _LTM_VERSION + r"\]")
+_MOD_BANNER_RE = _ltm_re.compile(
+    r"\[Info   :Competitive ROUNDS\] Competitive ROUNDS v" + _LTM_VERSION
     + r" initializing \(consent=[^\r\n]*\)\.\.\.")
 _EXEMPT_LINE_START = "[Info   :"
 _MAX_VERSION_PART = 2147483647
 
-_EOL_RE = re.compile(r"\r\n?|\n")
-_RUN_RE = re.compile(r"[0-9A-Fa-fxX:.]+")
+_EOL_RE = _ltm_re.compile(r"\r\n?|\n")
+_RUN_RE = _ltm_re.compile(r"[0-9A-Fa-fxX:.]+")
 _ZONE_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-")
 # The run characters that are not letters or digits (M12 (b)).
 _SEPARATORS = frozenset(".:")
@@ -188,17 +196,17 @@ _MIN_ADDRESS_CHARS = 2
 _HEX_DIGITS = frozenset("0123456789abcdefABCDEF")
 _DECIMAL_DIGITS = frozenset("0123456789")
 _OCTAL_DIGITS = frozenset("01234567")
-_NO_ENDS: Tuple[int, ...] = ()
+_NO_ENDS: _ltm_Tuple[int, ...] = ()
 
 # The first 12 bytes of an IPv4-mapped IPv6 address.
 _MAPPED_PREFIX = bytes(10) + b"\xff\xff"
 
 
-@dataclass(frozen=True)
+@_ltm_dataclass(frozen=True)
 class MaskResult:
     """The masked text, the counts (keys: COUNT_KEYS) and the mask revision."""
     text: str
-    counts: Dict[str, int]
+    counts: _ltm_Dict[str, int]
     revision: int
 
 
@@ -208,7 +216,7 @@ class _Held:
     For a block, own_end is the line end of the mark line before it."""
     __slots__ = ("start", "head", "direction", "chars", "lines", "own_end", "last_removed")
 
-    def __init__(self, start: int, head: str, direction: Optional[str], chars: int,
+    def __init__(self, start: int, head: str, direction: _ltm_Optional[str], chars: int,
                  own_end: str) -> None:
         self.start = start
         self.head = head
@@ -216,7 +224,7 @@ class _Held:
         self.chars = chars
         self.lines = 0
         self.own_end = own_end
-        self.last_removed: Optional[str] = None
+        self.last_removed: _ltm_Optional[str] = None
 
 
 # ---- the rules, one small module-level function each ----------------------
@@ -226,7 +234,7 @@ def masks_chat(kind: str) -> bool:
     return kind != "chat_evidence"
 
 
-def chat_forms() -> Tuple[Tuple[str, str], ...]:
+def chat_forms() -> _ltm_Tuple[_ltm_Tuple[str, str], ...]:
     """The chat form table: (marker, direction) for each client line form that
     writes message text behind its marker. The size-only form
     "[CHAT] -> sent (<n>B)" (plugin/ChatClient.cs:579) is not listed."""
@@ -240,11 +248,11 @@ def chat_forms() -> Tuple[Tuple[str, str], ...]:
     )
 
 
-def find_chat_form(line: str) -> Optional[Tuple[int, str]]:
+def find_chat_form(line: str) -> _ltm_Optional[_ltm_Tuple[int, str]]:
     """Where the body begins and its direction, for the marker of
     chat_forms() that comes first on the line; None when the line holds no
     marker."""
-    best: Optional[Tuple[int, int, str]] = None
+    best: _ltm_Optional[_ltm_Tuple[int, int, str]] = None
     for marker, direction in chat_forms():
         at = line.find(marker)
         if at >= 0 and (best is None or at < best[0]):
@@ -264,7 +272,7 @@ def chat_note(direction: str, chars: int, lines: int) -> str:
     return "<chat " + direction + ", " + str(chars) + " chars, " + str(lines) + " lines removed>"
 
 
-def loader_prefix(line: str) -> Optional[Tuple[str, int]]:
+def loader_prefix(line: str) -> _ltm_Optional[_ltm_Tuple[str, int]]:
     """(source without padding, offset of the message) for a line in the
     strict form of the loader's own lines, or None."""
     if len(line) < 21 or line[0] != "[" or line[8] != ":" or line[1:8] not in _LEVELS:
@@ -319,7 +327,7 @@ def opens_gap(line: str, loader_form: bool) -> bool:
     return loader_form and is_section_header(line)
 
 
-def kept_line_end(own_end: str, last_removed: Optional[str]) -> str:
+def kept_line_end(own_end: str, last_removed: _ltm_Optional[str]) -> str:
     """The line end of a note line: its own, except when the last removed
     line was the end of a text without a final line end."""
     if last_removed == "":
@@ -327,7 +335,7 @@ def kept_line_end(own_end: str, last_removed: Optional[str]) -> str:
     return own_end
 
 
-def iter_lines(text: str) -> Iterator[Tuple[int, int, int]]:
+def iter_lines(text: str) -> _ltm_Iterator[_ltm_Tuple[int, int, int]]:
     """(start, end of the content, end of the line end) for each line, one at
     a time. CRLF, LF and a lone CR end a line; a text that ends with a line end
     has no empty last line."""
@@ -348,14 +356,14 @@ def can_start(line: str, index: int) -> bool:
     return ch in _HEX_DIGITS
 
 
-def part_ends(line: str, index: int, run_end: int) -> List[Tuple[int, int]]:
+def part_ends(line: str, index: int, run_end: int) -> _ltm_List[_ltm_Tuple[int, int]]:
     """Every end the dotted part that begins at line[index] can take, with its
     value, shortest first: (end, value). Decimal when it begins with 1-9.
     Otherwise its leading run of zeros is read once and offers one end, at the
     run's end; then octal digits follow, or, behind a single 0, an x, a run of
     hex zeros read the same way, and hex digits. Reading stops at the first
     character that would make the part invalid or its value pass 255."""
-    ends: List[Tuple[int, int]] = []
+    ends: _ltm_List[_ltm_Tuple[int, int]] = []
     if index >= run_end or line[index] not in _DECIMAL_DIGITS:
         return ends
     digits, base = _DECIMAL_DIGITS, 10
@@ -383,7 +391,7 @@ def part_ends(line: str, index: int, run_end: int) -> List[Tuple[int, int]]:
     return ends
 
 
-def parse_ipv4(text: str) -> Optional[bytes]:
+def parse_ipv4(text: str) -> _ltm_Optional[bytes]:
     """The 4 bytes of a dotted quad (decimal, octal or hex parts), or None."""
     parts = text.split(".")
     if len(parts) != 4:
@@ -397,24 +405,24 @@ def parse_ipv4(text: str) -> Optional[bytes]:
     return bytes(values)
 
 
-def parse_ipv6(text: str) -> Optional[bytes]:
+def parse_ipv6(text: str) -> _ltm_Optional[bytes]:
     """The 16 bytes of an IPv6 address, or None."""
     if ":" not in text:
         return None
     try:
-        return ipaddress.IPv6Address(text).packed
+        return _ltm_ipaddress.IPv6Address(text).packed
     except ValueError:
         return None
 
 
-def packed_of(text: str) -> Optional[bytes]:
+def packed_of(text: str) -> _ltm_Optional[bytes]:
     """The bytes of an address text: IPv6 when it holds a colon, else IPv4."""
     if ":" in text:
         return parse_ipv6(text)
     return parse_ipv4(text)
 
 
-def place_ends(line: str, start: int, run_end: int) -> Sequence[int]:
+def place_ends(line: str, start: int, run_end: int) -> _ltm_Sequence[int]:
     """Every end of an address that begins at line[start] and ends at or
     before run_end, longest first. An IPv6 text holds a colon and an IPv4 text
     none, so no end is offered twice."""
@@ -442,7 +450,7 @@ def zone_end(line: str, end: int, limit: int) -> int:
     return index if index > end + 1 else end
 
 
-def version_field(line: str) -> Optional[Tuple[int, int]]:
+def version_field(line: str) -> _ltm_Optional[_ltm_Tuple[int, int]]:
     """The version field rule: the span of <version> when the whole line is
     one of the two exempt templates (the module comment), its parts decimal
     and at most _MAX_VERSION_PART; None otherwise."""
@@ -457,13 +465,13 @@ def version_field(line: str) -> Optional[Tuple[int, int]]:
     return None
 
 
-def in_version_field(field: Optional[Tuple[int, int]], start: int, end: int) -> bool:
+def in_version_field(field: _ltm_Optional[_ltm_Tuple[int, int]], start: int, end: int) -> bool:
     """True when line[start:end] lies inside the version field (from
     version_field) of its line."""
     return field is not None and field[0] <= start and end <= field[1]
 
 
-def label_for(table: Dict[bytes, str], packed: bytes) -> str:
+def label_for(table: _ltm_Dict[bytes, str], packed: bytes) -> str:
     """The label table rule: one label per distinct address in this text, in
     order of first appearance. An IPv4-mapped IPv6 address is looked up by
     its IPv4 bytes, so it shares the IPv4 address's label."""
@@ -492,7 +500,8 @@ def readable_char(ch: str) -> bool:
     return ch not in _SEPARATORS
 
 
-def choose_parses(line: str, run_start: int, run_end: int) -> Tuple[Sequence[int], Sequence[int]]:
+def choose_parses(line: str, run_start: int,
+                  run_end: int) -> _ltm_Tuple[_ltm_Sequence[int], _ltm_Sequence[int]]:
     """M12 (a): of the sets of addresses of the run line[run_start:run_end]
     that do not overlap, the one with the most covered characters, then the
     fewest starts that follow a word character (follows_word). One pass from
@@ -505,10 +514,10 @@ def choose_parses(line: str, run_start: int, run_end: int) -> Tuple[Sequence[int
     address the best set takes at that place when the set reaches it, else
     -1; far[o] is the end of the longest address that begins there, else 0."""
     size = run_end - run_start
-    cover = array("q", [0]) * (size + 1)
-    words = array("q", [0]) * (size + 1)
-    pick = array("q", [-1]) * size
-    far = array("q", [0]) * size
+    cover = _ltm_array("q", [0]) * (size + 1)
+    words = _ltm_array("q", [0]) * (size + 1)
+    pick = _ltm_array("q", [-1]) * size
+    far = _ltm_array("q", [0]) * size
     for offset in range(size - 1, -1, -1):
         start = run_start + offset
         skip_cover = cover[offset + 1]
@@ -534,7 +543,8 @@ def choose_parses(line: str, run_start: int, run_end: int) -> Tuple[Sequence[int
     return pick, far
 
 
-def run_spans(line: str, run_start: int, run_end: int) -> Iterator[Tuple[int, int, int, int]]:
+def run_spans(line: str, run_start: int,
+              run_end: int) -> _ltm_Iterator[_ltm_Tuple[int, int, int, int]]:
     """The taken addresses of one run, in order, as (start, end, span start,
     span end): the span is what the label replaces. M12 (b): a stretch inside
     some address but outside every taken one that holds a readable_char is
@@ -543,7 +553,7 @@ def run_spans(line: str, run_start: int, run_end: int) -> Iterator[Tuple[int, in
     an address that overlaps no taken one would have been taken.) One pass
     from the left over the tables of choose_parses."""
     pick, far = choose_parses(line, run_start, run_end)
-    pending: Optional[List[int]] = None    # the last taken address, not yet given
+    pending: _ltm_Optional[_ltm_List[int]] = None    # the last taken address, not yet given
     taken_end = run_start                  # the end of the last taken address
     reach = run_start                      # the end of the furthest address begun so far
     gap_start = -1                         # the start of the current stretch, or -1
@@ -582,15 +592,15 @@ def run_spans(line: str, run_start: int, run_end: int) -> Iterator[Tuple[int, in
         yield pending[0], pending[1], pending[2], pending[3]
 
 
-def mask_addresses(line: str, table: Dict[bytes, str], counts: Dict[str, int],
-                   out: List[str]) -> bool:
+def mask_addresses(line: str, table: _ltm_Dict[bytes, str], counts: _ltm_Dict[str, int],
+                   out: _ltm_List[str]) -> bool:
     """Append the line to out with each address replaced by its label, and
     count each label. Returns False, having appended nothing, when nothing was
     replaced. A zone behind an IPv6 label is passed over only once the next
     address of the line is known, and ends where that address begins."""
     copied = 0
     wrote = False
-    field: Optional[Tuple[int, int]] = None
+    field: _ltm_Optional[_ltm_Tuple[int, int]] = None
     field_read = False
     zone_from = -1      # the end of the last label, when a zone may follow it
     for run in _RUN_RE.finditer(line):
@@ -631,11 +641,11 @@ def mask_log_text(text: str, kind: str = "bundle") -> MaskResult:
     """Mask the whole decoded text of a log as the module comment says. Works
     line by line into one list of pieces and joins it once."""
     counts = {key: 0 for key in COUNT_KEYS}
-    table: Dict[bytes, str] = {}
+    table: _ltm_Dict[bytes, str] = {}
     chat_on = masks_chat(kind)
-    out: List[str] = []
+    out: _ltm_List[str] = []
     copied = 0
-    held: Optional[_Held] = None
+    held: _ltm_Optional[_Held] = None
     gap = False          # the line before opened a gap (gap mark or header)
     mark_end = ""        # the line end of that line
     loader_form = True   # the current section is in the loader's form
@@ -688,8 +698,8 @@ def mask_log_text(text: str, kind: str = "bundle") -> MaskResult:
 
 # ---- helpers --------------------------------------------------------------
 
-def _emit_held(out: List[str], text: str, copied: int, held: _Held, resume: int,
-               table: Dict[bytes, str], counts: Dict[str, int]) -> int:
+def _emit_held(out: _ltm_List[str], text: str, copied: int, held: _Held, resume: int,
+               table: _ltm_Dict[bytes, str], counts: _ltm_Dict[str, int]) -> int:
     """Append the text before the held line and, for a chat line, its note
     line; return the offset where copying resumes (behind the last removed
     line). A removed block leaves nothing; the mark line before it loses its
@@ -706,7 +716,7 @@ def _emit_held(out: List[str], text: str, copied: int, held: _Held, resume: int,
     return resume
 
 
-def _ipv4_part(part: str) -> Optional[int]:
+def _ipv4_part(part: str) -> _ltm_Optional[int]:
     """One part of a dotted quad by the standard rule: decimal (at most three
     digits, no leading zero), octal behind a leading 0 (only the digits 0-7),
     hex behind a leading 0x; at most 255; None otherwise."""
@@ -729,7 +739,7 @@ def _ipv4_part(part: str) -> Optional[int]:
     return value if value <= 255 else None
 
 
-def _ipv4_ends(line: str, start: int, run_end: int) -> List[int]:
+def _ipv4_ends(line: str, start: int, run_end: int) -> _ltm_List[int]:
     """Every end of a dotted quad that begins at line[start], longest first.
     The first three parts run to their dot; the last may end at any end that
     part_ends offers. A start on a zero that follows a zero is not tried
@@ -759,14 +769,14 @@ def _ipv6_shape(colons: int, double: bool, dots: int) -> bool:
     return (colons == 7 and dots == 0) or (colons == 6 and dots == 3)
 
 
-def _ipv6_ends(line: str, start: int, run_end: int) -> List[int]:
+def _ipv6_ends(line: str, start: int, run_end: int) -> _ltm_List[int]:
     """Every end of an IPv6 address that begins at line[start], longest first.
     Looks at most MAX_IPV6_CHARS characters ahead and stops at a group of more
     than four characters, an x, a ninth colon, a second double colon, a dot
     before the second colon, a colon behind a dot or a fourth dot: no end
     behind those can pass _ipv6_shape. An end may fall inside a group."""
     limit = min(run_end, start + MAX_IPV6_CHARS)
-    shaped: Optional[List[int]] = None
+    shaped: _ltm_Optional[_ltm_List[int]] = None
     colons = 0
     dots = 0
     group = 0
