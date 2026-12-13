@@ -148,10 +148,11 @@ def test_the_binder_sort_suite_ran_every_case_and_none_failed(harness_run):
     # the commit that added it, and a floor 25 below that is a gate that cannot
     # fail (#342). 50 once bug 459 added the true-odds Rarity cases (nine, one
     # of them a negative control), 53 once its fix pass added the hand-written
-    # order, the seeded binder and the tie. The floor is that count, and each
-    # bug 459 case is also required by name below. Raise it when cases are
-    # added.
-    assert run >= 53, "the BinderSortRules suite shrank to %d cases" % run
+    # order, the seeded binder and the tie, 62 once fix order 3 added the
+    # wire-to-order case, the four refresh cases and their four mutants. The
+    # floor is that count, and each bug 459 case is also required by name
+    # below. Raise it when cases are added.
+    assert run >= 62, "the BinderSortRules suite shrank to %d cases" % run
 
 
 def test_the_quick_shard_suite_ran_every_case_and_none_failed(harness_run):
@@ -241,6 +242,16 @@ def test_q5_the_balance_demand_overlap_ran_and_each_case_passed(harness_run, nam
     "the twenty kinds sort in the order written out by hand",
     "a seeded binder of 240 prints: the chance never falls among known prints, unknown bands come last, and the order is total",
     "two prints of one kind tie on the chance and are ordered by the tail",
+    # bug 459 fix order 3: the production parse, key and refresh, executed
+    "wire to order: the five bands, a missing key, JSON null, an unfamiliar band and an unrated Rare parse, key and sort as written by hand",
+    "mutant 1, Rare and Uncommon swapped in RarityOrder, reds the wire-to-order case",
+    "mutant 2, && s.Rated added to BandKnown, reds the wire-to-order case",
+    "mutant 5, absent always false in ReadRarity, reds the wire-to-order case",
+    "refresh, Apply: the first refresh after a restore sorts under the restored mode and emits its ids",
+    "refresh, Keep: the restore stays pending and the current mode sorts",
+    "refresh, DropForSession: the restore is cleared and the current mode sorts",
+    "refresh with no collection yet: the restore still applies, and no ids are emitted",
+    "mutant 3, the mode taken before Resolve, reds the Apply refresh case",
 ])
 def test_the_binder_sort_guarantees_each_have_a_case(harness_run, name):
     line = _named_case(harness_run, name, "bindersort")

@@ -7,7 +7,8 @@ What this file holds is the one thing the harness cannot see: that the
 client's copy of the pack odds equals the server's, which is what makes the
 sort "true". The server rolls with backend/api/player_cards.py PC_ECONOMY
 (tier_pct, foil_pct, signed_pct); the client's TierPct is indexed by
-RarityOrder, legendary first (PlayerCardsUI.RarityOrder). A change to either
+RarityOrder, legendary first (BinderSortRules.RarityOrder, which
+PlayerCardsUI.RarityOrder delegates to). A change to either
 side alone fails here. test_constants_mutant_fails changes one client number
 and requires the check to fail.
 
@@ -126,16 +127,55 @@ def _server_order():
     return [label for _, label in sorted(kinds)]
 
 
+def _order_problems(hand):
+    """THE check of case (a)'s literal, used by the real test and by its
+    control, so the control runs the same comparison the real test relies on.
+    Empty when the literal is twenty distinct kinds in the server's order."""
+    probs = []
+    if len(hand) != 20 or len(set(hand)) != 20:
+        probs.append("the literal is not twenty distinct kinds: %r" % (hand,))
+    if hand != _server_order():
+        probs.append("the literal is not the server's order: %r" % (hand,))
+    return probs
+
+
+def _swapped(hand):
+    """The literal with two neighbours swapped: still twenty distinct kinds,
+    no longer the server's order."""
+    swapped = list(hand)
+    swapped[2], swapped[3] = swapped[3], swapped[2]
+    return swapped
+
+
 def test_the_hand_written_order_is_the_servers_order():
     hand = _hand_order(_client_src())
-    assert len(hand) == 20 and len(set(hand)) == 20, hand
-    assert hand == _server_order()
+    assert _order_problems(hand) == []
 
 
 def test_the_hand_written_order_check_can_fail():
-    # The control: the literal with two neighbours swapped no longer matches.
-    src = _client_src()
-    hand = _hand_order(src)
-    swapped = list(hand)
-    swapped[2], swapped[3] = swapped[3], swapped[2]
-    assert swapped != _server_order()
+    # The control: the same check refuses the literal with two neighbours
+    # swapped. This is the test that reds if the comparison in
+    # _order_problems is deleted (mutant 4, below).
+    swapped = _swapped(_hand_order(_client_src()))
+    assert len(set(swapped)) == 20
+    assert _order_problems(swapped) != []
+
+
+def test_mutant_4_the_order_checks_comparison_deleted_is_caught_by_the_control():
+    # MUTANT 4: _order_problems with its comparison against the server's
+    # order deleted, rebuilt from this file's own text. It still passes the
+    # real literal, so only the control can catch it: the mutant must accept
+    # the swapped copy the real check refuses.
+    import inspect
+    src = inspect.getsource(_order_problems)
+    old = ("    if hand != _server_order():\n"
+           "        probs.append(\"the literal is not the server's order: %r\" % (hand,))\n")
+    assert src.count(old) == 1, "the comparison is no longer in _order_problems"
+    ns = dict(globals())
+    exec(src.replace(old, ""), ns)
+    mutant = ns["_order_problems"]
+    hand = _hand_order(_client_src())
+    swapped = _swapped(hand)
+    assert mutant(hand) == []                 # the real test alone stays green
+    assert _order_problems(swapped) != []     # the control, on the real check
+    assert mutant(swapped) == []              # ...goes red on the mutant

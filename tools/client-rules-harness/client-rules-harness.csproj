@@ -161,6 +161,7 @@
     <Compile Include="../../plugin/KeybindRules.cs" />
     <Compile Include="../../plugin/RosterCensusRules.cs" />
     <Compile Include="../../plugin/BinderSortRules.cs" />
+    <Compile Include="../../plugin/PrintWireRules.cs" />
     <Compile Include="../../plugin/PcQuickShardRules.cs" />
     <Compile Include="../../plugin/TitleLadderRules.cs" />
     <Compile Include="TitleLadderRulesSelfTest.cs" />
