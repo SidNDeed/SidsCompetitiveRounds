@@ -61,29 +61,29 @@ COVERED = (
     ('a1', 'main.py', 22791, 22793, 'queue_poll'),
     # MDPL class C (ruling 10:53:36Z): _deletion_lock_party_row's plain read, at its line in C's tree (1b1ecbe6)
     ('a1', 'main.py', 48912, 48912, '_deletion_lock_party_row'),
-    ('a1', 'main.py', 55782, 55785, 'team_queue_poll'),
-    ('a1', 'main.py', 55813, 55815, 'team_queue_poll'),
-    ('a1', 'main.py', 55937, 55941, 'team_queue_poll'),
-    ('a1', 'main.py', 55942, 55943, 'team_queue_poll'),
-    ('a1', 'main.py', 55992, 55994, 'team_queue_poll'),
-    ('a1', 'main.py', 57120, 57124, '_reconcile_team_series_bets'),
-    ('a1', 'main.py', 57824, 57826, '_team_lock_family_pick'),
-    ('a1', 'main.py', 57856, 57856, '_team_lock_family_pick'),
-    ('a1', 'main.py', 57922, 57924, '_team_resolve_live_family'),
-    ('a1', 'main.py', 59872, 59874, 'ovt_queue_poll'),
-    ('a1', 'main.py', 59912, 59915, 'ovt_queue_poll'),
-    ('a1', 'main.py', 62540, 62545, '_rules_members'),
-    ('a1', 'main.py', 63391, 63397, '_player_body_color'),
-    ('a1', 'main.py', 71642, 71644, '_ffa_queue_poll_inner'),
-    ('a1', 'main.py', 71664, 71666, '_ffa_queue_poll_inner'),
-    ('a1', 'main.py', 71707, 71711, '_ffa_queue_poll_inner'),
-    ('a1', 'main.py', 71721, 71723, '_ffa_queue_poll_inner'),
-    ('a1', 'main.py', 82323, 82326, '_service_player_uuids'),
+    ('a1', 'main.py', 55789, 55792, 'team_queue_poll'),
+    ('a1', 'main.py', 55820, 55822, 'team_queue_poll'),
+    ('a1', 'main.py', 55944, 55948, 'team_queue_poll'),
+    ('a1', 'main.py', 55949, 55950, 'team_queue_poll'),
+    ('a1', 'main.py', 55999, 56001, 'team_queue_poll'),
+    ('a1', 'main.py', 57127, 57131, '_reconcile_team_series_bets'),
+    ('a1', 'main.py', 57831, 57833, '_team_lock_family_pick'),
+    ('a1', 'main.py', 57863, 57863, '_team_lock_family_pick'),
+    ('a1', 'main.py', 57929, 57931, '_team_resolve_live_family'),
+    ('a1', 'main.py', 59879, 59881, 'ovt_queue_poll'),
+    ('a1', 'main.py', 59919, 59922, 'ovt_queue_poll'),
+    ('a1', 'main.py', 62547, 62552, '_rules_members'),
+    ('a1', 'main.py', 63398, 63404, '_player_body_color'),
+    ('a1', 'main.py', 71649, 71651, '_ffa_queue_poll_inner'),
+    ('a1', 'main.py', 71671, 71673, '_ffa_queue_poll_inner'),
+    ('a1', 'main.py', 71714, 71718, '_ffa_queue_poll_inner'),
+    ('a1', 'main.py', 71728, 71730, '_ffa_queue_poll_inner'),
+    ('a1', 'main.py', 82330, 82333, '_service_player_uuids'),
     ('a1', 'match_hold.py', 382, 385, '_hold_latch'),
     ('a1', 'match_report_window.py', 87, 89, 'series_holds'),
     ('a1', 'tournaments.py', 303, 309, '_region_candidate_volumes'),
-    ('gate', 'main.py', 69935, 69938, '_rdm_row'),
-    ('gate', 'main.py', 70021, 70024, '_rdm_claim'),
+    ('gate', 'main.py', 69942, 69945, '_rdm_row'),
+    ('gate', 'main.py', 70028, 70031, '_rdm_claim'),
     ('gate', 'match_hold.py', 243, 243, '_ctx_now'),
     ('gate', 'match_hold.py', 826, 829, '_open_attempt_row'),
 )
@@ -102,11 +102,11 @@ WRITERS = (
     ('a1', 'main.py', 48910, 48910, '_deletion_lock_party_row'),
     # MDPL class C (ruling 12:03:04Z, Q2): _deletion_lock_party_row's identity-key try-lock, at its line in C's tree
     ('a1', 'main.py', 48918, 48918, '_deletion_lock_party_row'),
-    ('a1', 'main.py', 57092, 57096, '_reconcile_team_series_bets'),
-    ('a1', 'main.py', 57117, 57119, '_reconcile_team_series_bets'),
-    ('a1', 'main.py', 57766, 57768, '_team_quartet_lock'),
-    ('a1', 'main.py', 57831, 57846, '_team_lock_family_pick'),
-    ('gate', 'main.py', 70031, 70033, '_rdm_claim'),
+    ('a1', 'main.py', 57099, 57103, '_reconcile_team_series_bets'),
+    ('a1', 'main.py', 57124, 57126, '_reconcile_team_series_bets'),
+    ('a1', 'main.py', 57773, 57775, '_team_quartet_lock'),
+    ('a1', 'main.py', 57838, 57853, '_team_lock_family_pick'),
+    ('gate', 'main.py', 70038, 70040, '_rdm_claim'),
     ('gate', 'match_hold.py', 570, 570, '_hold_row'),
 )
 
@@ -119,11 +119,11 @@ WRITERS = (
 # the transaction at the end of every run of the position found no row
 # beyond the declared expected ones (unexpected_locks); a position that ran
 # but whose read found one is ('lock', rows) and leaves the claim: measured
-# at 57824 (the advisory transaction lock 57766 took earlier in the same
+# at 57831 (the advisory transaction lock 57773 took earlier in the same
 # transaction; r9-ro-measure1, RF/r9/ro). A position read under a grant whose
 # read found one keeps its role outcome here and its grant outcome in
 # GRANT_OUTCOME ('lock under grant'): 18963, 18978, 18989, 19016 (the
-# FOR NO KEY UPDATE of 18943), 57856 (57831's FOR UPDATE), 71642 (an
+# FOR NO KEY UPDATE of 18943), 57863 (57838's FOR UPDATE), 71649 (an
 # advisory lock and ffa_queue row locks) and match_hold.py:382 (380's
 # UPDATE).
 OUTCOME = {
@@ -139,29 +139,29 @@ OUTCOME = {
     ('a1', 'main.py', 22791, 22793, 'queue_poll'): ('not reached', 'main.py:22245', '25006'),
     # MDPL class C: the plain read, not reached under the role (the lock before it is refused)
     ('a1', 'main.py', 48912, 48912, '_deletion_lock_party_row'): ('not reached', 'main.py:48910', '25006'),
-    ('a1', 'main.py', 55782, 55785, 'team_queue_poll'): ('not reached', 'main.py:18485', '25006'),
-    ('a1', 'main.py', 55813, 55815, 'team_queue_poll'): ('not reached', 'main.py:18485', '25006'),
-    ('a1', 'main.py', 55937, 55941, 'team_queue_poll'): ('not reached', 'main.py:18485', '25006'),
-    ('a1', 'main.py', 55942, 55943, 'team_queue_poll'): ('not reached', 'main.py:18485', '25006'),
-    ('a1', 'main.py', 55992, 55994, 'team_queue_poll'): ('ok-under-grant', ('UPDATE team_queue',), 0, ('not reached', 'main.py:18485', '25006')),
-    ('a1', 'main.py', 57120, 57124, '_reconcile_team_series_bets'): ('not reached', 'main.py:57092', '25006'),
-    ('a1', 'main.py', 57824, 57826, '_team_lock_family_pick'): ('lock', ('advisory ExclusiveLock',)),
-    ('a1', 'main.py', 57856, 57856, '_team_lock_family_pick'): ('not reached', 'main.py:57831', '25006'),
-    ('a1', 'main.py', 57922, 57924, '_team_resolve_live_family'): ('not reached', 'main.py:57831', '25006'),
-    ('a1', 'main.py', 59872, 59874, 'ovt_queue_poll'): ('not reached', 'main.py:18488', '25006'),
-    ('a1', 'main.py', 59912, 59915, 'ovt_queue_poll'): ('ok-under-grant', ('DELETE ovt_queue', 'UPDATE ovt_queue'), 0, ('not reached', 'main.py:18488', '25006')),
-    ('a1', 'main.py', 62540, 62545, '_rules_members'): 'ok',
-    ('a1', 'main.py', 63391, 63397, '_player_body_color'): 'ok',
-    ('a1', 'main.py', 71642, 71644, '_ffa_queue_poll_inner'): ('not reached', 'main.py:19506', '25006'),
-    ('a1', 'main.py', 71664, 71666, '_ffa_queue_poll_inner'): ('ok-under-grant', ('DELETE ffa_queue', 'UPDATE ffa_assembly_seats', 'UPDATE ffa_lobbies', 'UPDATE ffa_queue'), 0, ('not reached', 'main.py:19506', '25006')),
-    ('a1', 'main.py', 71707, 71711, '_ffa_queue_poll_inner'): ('ok-under-grant', ('DELETE ffa_queue', 'UPDATE ffa_assembly_seats', 'UPDATE ffa_lobbies', 'UPDATE ffa_queue'), 0, ('not reached', 'main.py:19506', '25006')),
-    ('a1', 'main.py', 71721, 71723, '_ffa_queue_poll_inner'): ('not reached', 'main.py:19506', '25006'),
-    ('a1', 'main.py', 82323, 82326, '_service_player_uuids'): 'ok',
+    ('a1', 'main.py', 55789, 55792, 'team_queue_poll'): ('not reached', 'main.py:18485', '25006'),
+    ('a1', 'main.py', 55820, 55822, 'team_queue_poll'): ('not reached', 'main.py:18485', '25006'),
+    ('a1', 'main.py', 55944, 55948, 'team_queue_poll'): ('not reached', 'main.py:18485', '25006'),
+    ('a1', 'main.py', 55949, 55950, 'team_queue_poll'): ('not reached', 'main.py:18485', '25006'),
+    ('a1', 'main.py', 55999, 56001, 'team_queue_poll'): ('ok-under-grant', ('UPDATE team_queue',), 0, ('not reached', 'main.py:18485', '25006')),
+    ('a1', 'main.py', 57127, 57131, '_reconcile_team_series_bets'): ('not reached', 'main.py:57099', '25006'),
+    ('a1', 'main.py', 57831, 57833, '_team_lock_family_pick'): ('lock', ('advisory ExclusiveLock',)),
+    ('a1', 'main.py', 57863, 57863, '_team_lock_family_pick'): ('not reached', 'main.py:57838', '25006'),
+    ('a1', 'main.py', 57929, 57931, '_team_resolve_live_family'): ('not reached', 'main.py:57838', '25006'),
+    ('a1', 'main.py', 59879, 59881, 'ovt_queue_poll'): ('not reached', 'main.py:18488', '25006'),
+    ('a1', 'main.py', 59919, 59922, 'ovt_queue_poll'): ('ok-under-grant', ('DELETE ovt_queue', 'UPDATE ovt_queue'), 0, ('not reached', 'main.py:18488', '25006')),
+    ('a1', 'main.py', 62547, 62552, '_rules_members'): 'ok',
+    ('a1', 'main.py', 63398, 63404, '_player_body_color'): 'ok',
+    ('a1', 'main.py', 71649, 71651, '_ffa_queue_poll_inner'): ('not reached', 'main.py:19506', '25006'),
+    ('a1', 'main.py', 71671, 71673, '_ffa_queue_poll_inner'): ('ok-under-grant', ('DELETE ffa_queue', 'UPDATE ffa_assembly_seats', 'UPDATE ffa_lobbies', 'UPDATE ffa_queue'), 0, ('not reached', 'main.py:19506', '25006')),
+    ('a1', 'main.py', 71714, 71718, '_ffa_queue_poll_inner'): ('ok-under-grant', ('DELETE ffa_queue', 'UPDATE ffa_assembly_seats', 'UPDATE ffa_lobbies', 'UPDATE ffa_queue'), 0, ('not reached', 'main.py:19506', '25006')),
+    ('a1', 'main.py', 71728, 71730, '_ffa_queue_poll_inner'): ('not reached', 'main.py:19506', '25006'),
+    ('a1', 'main.py', 82330, 82333, '_service_player_uuids'): 'ok',
     ('a1', 'match_hold.py', 382, 385, '_hold_latch'): ('not reached', 'match_hold.py:381', '25006'),
     ('a1', 'match_report_window.py', 87, 89, 'series_holds'): 'ok',
     ('a1', 'tournaments.py', 303, 309, '_region_candidate_volumes'): 'ok',
-    ('gate', 'main.py', 69935, 69938, '_rdm_row'): 'ok',
-    ('gate', 'main.py', 70021, 70024, '_rdm_claim'): 'ok',
+    ('gate', 'main.py', 69942, 69945, '_rdm_row'): 'ok',
+    ('gate', 'main.py', 70028, 70031, '_rdm_claim'): 'ok',
     ('gate', 'match_hold.py', 243, 243, '_ctx_now'): 'ok',
     ('gate', 'match_hold.py', 826, 829, '_open_attempt_row'): 'ok',
 }
@@ -173,12 +173,12 @@ OUTCOME = {
 # Ruling R-A: every WRITERS position answers 'lock' in the walks' lookup,
 # and each lock moves to the bound measured here: refused under the role
 # (25006) for the 10 reached (18482, 18485, 18488, 18491, 18943, 19506,
-# 57092, 57831, 70031, match_hold.py:570); not reached for 18949 (after
-# 18943) and 57117 (after 57092); and for main.py:18931 (a transaction-local
-# set_config of lock_timeout) and main.py:57766 (pg_advisory_xact_lock),
+# 57099, 57838, 70038, match_hold.py:570); not reached for 18949 (after
+# 18943) and 57124 (after 57099); and for main.py:18931 (a transaction-local
+# set_config of lock_timeout) and main.py:57773 (pg_advisory_xact_lock),
 # 'ok' under the role, so their bound is the walk's lock rule alone (a
 # QUESTION for the reviewer). Round 9 (E2): the lock read now measures the
-# writers too: 57766 is ('lock', ('advisory ExclusiveLock',)), its advisory
+# writers too: 57773 is ('lock', ('advisory ExclusiveLock',)), its advisory
 # lock measured; 18931 holds no lock beyond the expected rows. Round 10
 # (REHEARSAL-R9-A1 (B)): its transaction-local set_config of lock_timeout
 # is now MEASURED as an effect by the continuity bracket's residue reading
@@ -199,11 +199,11 @@ WRITER_OUTCOME = {
     ('a1', 'main.py', 48910, 48910, '_deletion_lock_party_row'): '25006',
     # MDPL class C: the identity-key try-lock, not reached under the role (the lock before it is refused)
     ('a1', 'main.py', 48918, 48918, '_deletion_lock_party_row'): ('not reached', 'main.py:48910', '25006'),
-    ('a1', 'main.py', 57092, 57096, '_reconcile_team_series_bets'): '25006',
-    ('a1', 'main.py', 57117, 57119, '_reconcile_team_series_bets'): ('not reached', 'main.py:57092', '25006'),
-    ('a1', 'main.py', 57766, 57768, '_team_quartet_lock'): ('lock', ('advisory ExclusiveLock',)),
-    ('a1', 'main.py', 57831, 57846, '_team_lock_family_pick'): '25006',
-    ('gate', 'main.py', 70031, 70033, '_rdm_claim'): '25006',
+    ('a1', 'main.py', 57099, 57103, '_reconcile_team_series_bets'): '25006',
+    ('a1', 'main.py', 57124, 57126, '_reconcile_team_series_bets'): ('not reached', 'main.py:57099', '25006'),
+    ('a1', 'main.py', 57773, 57775, '_team_quartet_lock'): ('lock', ('advisory ExclusiveLock',)),
+    ('a1', 'main.py', 57838, 57853, '_team_lock_family_pick'): '25006',
+    ('gate', 'main.py', 70038, 70040, '_rdm_claim'): '25006',
     ('gate', 'match_hold.py', 570, 570, '_hold_row'): '25006',
 }
 
@@ -221,29 +221,29 @@ VISITED_WRITES = (
     ('a1', 'main.py', 22834, 22842, 'queue_poll'),
     ('a1', 'main.py', 31461, 31463, '_credit_bet_fighter_tax'),
     ('a1', 'main.py', 41931, 41935, '_return_stake_exactly'),
-    ('a1', 'main.py', 56095, 56109, 'team_queue_poll'),
-    ('a1', 'main.py', 56128, 56136, 'team_queue_poll'),
-    ('a1', 'main.py', 56139, 56158, 'team_queue_poll'),
-    ('a1', 'main.py', 57141, 57146, '_reconcile_team_series_bets'),
-    ('a1', 'main.py', 57149, 57152, '_reconcile_team_series_bets'),
-    ('a1', 'main.py', 57160, 57162, '_reconcile_team_series_bets'),
-    ('a1', 'main.py', 57884, 57889, '_team_lock_family_pick'),
-    ('a1', 'main.py', 57974, 57985, '_team_relock_existing_series'),
-    ('a1', 'main.py', 57994, 58016, '_team_relock_existing_series'),
-    ('a1', 'main.py', 58023, 58025, '_team_relock_existing_series'),
-    ('a1', 'main.py', 59943, 59950, 'ovt_queue_poll'),
-    ('a1', 'main.py', 59956, 59961, 'ovt_queue_poll'),
-    ('a1', 'main.py', 63464, 63470, '_stamp_team_series_colors'),
-    ('a1', 'main.py', 71738, 71746, '_ffa_queue_poll_inner'),
-    ('a1', 'main.py', 71748, 71754, '_ffa_queue_poll_inner'),
+    ('a1', 'main.py', 56102, 56116, 'team_queue_poll'),
+    ('a1', 'main.py', 56135, 56143, 'team_queue_poll'),
+    ('a1', 'main.py', 56146, 56165, 'team_queue_poll'),
+    ('a1', 'main.py', 57148, 57153, '_reconcile_team_series_bets'),
+    ('a1', 'main.py', 57156, 57159, '_reconcile_team_series_bets'),
+    ('a1', 'main.py', 57167, 57169, '_reconcile_team_series_bets'),
+    ('a1', 'main.py', 57891, 57896, '_team_lock_family_pick'),
+    ('a1', 'main.py', 57981, 57992, '_team_relock_existing_series'),
+    ('a1', 'main.py', 58001, 58023, '_team_relock_existing_series'),
+    ('a1', 'main.py', 58030, 58032, '_team_relock_existing_series'),
+    ('a1', 'main.py', 59950, 59957, 'ovt_queue_poll'),
+    ('a1', 'main.py', 59963, 59968, 'ovt_queue_poll'),
+    ('a1', 'main.py', 63471, 63477, '_stamp_team_series_colors'),
+    ('a1', 'main.py', 71745, 71753, '_ffa_queue_poll_inner'),
+    ('a1', 'main.py', 71755, 71761, '_ffa_queue_poll_inner'),
     ('a1', 'match_hold.py', 381, 381, '_hold_latch'),
-    ('gate', 'main.py', 67562, 67574, '_asm_deferred_departure'),
-    ('gate', 'main.py', 67577, 67579, '_asm_deferred_departure'),
-    ('gate', 'main.py', 67580, 67582, '_asm_deferred_departure'),
-    ('gate', 'main.py', 69650, 69652, '_rdm_attempt'),
-    ('gate', 'main.py', 69751, 69755, '_rdm_end_hold'),
-    ('gate', 'main.py', 69760, 69764, '_rdm_end_hold'),
-    ('gate', 'main.py', 69766, 69771, '_rdm_end_hold'),
+    ('gate', 'main.py', 67569, 67581, '_asm_deferred_departure'),
+    ('gate', 'main.py', 67584, 67586, '_asm_deferred_departure'),
+    ('gate', 'main.py', 67587, 67589, '_asm_deferred_departure'),
+    ('gate', 'main.py', 69657, 69659, '_rdm_attempt'),
+    ('gate', 'main.py', 69758, 69762, '_rdm_end_hold'),
+    ('gate', 'main.py', 69767, 69771, '_rdm_end_hold'),
+    ('gate', 'main.py', 69773, 69778, '_rdm_end_hold'),
     # Round 11, rule N member (B) (ruling FOUR-R11-A20 (1)): the gate walk
     # discharges _guard_identities' sorted and .mappings().all by their bound
     # and now walks on, reaching three more executes (the live enumeration at
@@ -307,9 +307,9 @@ GRANT_OUTCOME = {
         ('lock under grant', ('UPDATE players',), ('relation RowShareLock idx_players_active', 'relation RowShareLock idx_players_discord', 'relation RowShareLock idx_players_last_seen', 'relation RowShareLock idx_players_mod_version', 'relation RowShareLock idx_players_steam', 'relation RowShareLock players', 'relation RowShareLock players_discord_id_key', 'relation RowShareLock players_pc_game_portrait_hash_idx', 'relation RowShareLock players_pc_steam_portrait_hash_idx', 'relation RowShareLock players_pc_steam_portrait_next_at_idx', 'relation RowShareLock players_pkey', 'relation RowShareLock players_steam_id_key', 'transactionid ExclusiveLock')),
     ('a1', 'main.py', 19016, 19026, '_lease_admission_gate'):
         ('lock under grant', ('UPDATE players',), ('relation RowShareLock idx_players_active', 'relation RowShareLock idx_players_discord', 'relation RowShareLock idx_players_last_seen', 'relation RowShareLock idx_players_mod_version', 'relation RowShareLock idx_players_steam', 'relation RowShareLock players', 'relation RowShareLock players_discord_id_key', 'relation RowShareLock players_pc_game_portrait_hash_idx', 'relation RowShareLock players_pc_steam_portrait_hash_idx', 'relation RowShareLock players_pc_steam_portrait_next_at_idx', 'relation RowShareLock players_pkey', 'relation RowShareLock players_steam_id_key', 'transactionid ExclusiveLock')),
-    ('a1', 'main.py', 57856, 57856, '_team_lock_family_pick'):
+    ('a1', 'main.py', 57863, 57863, '_team_lock_family_pick'):
         ('lock under grant', ('UPDATE team_series',), ('relation RowShareLock idx_team_series_dc_fallback_at', 'relation RowShareLock idx_team_series_dc_grace', 'relation RowShareLock idx_team_series_status', 'relation RowShareLock idx_team_series_t1a', 'relation RowShareLock idx_team_series_t1b', 'relation RowShareLock idx_team_series_t2a', 'relation RowShareLock idx_team_series_t2b', 'relation RowShareLock team_series', 'relation RowShareLock team_series_pkey', 'transactionid ExclusiveLock')),
-    ('a1', 'main.py', 71642, 71644, '_ffa_queue_poll_inner'):
+    ('a1', 'main.py', 71649, 71651, '_ffa_queue_poll_inner'):
         ('lock under grant', ('DELETE ffa_queue', 'UPDATE ffa_assembly_seats', 'UPDATE ffa_lobbies', 'UPDATE ffa_queue'), ('advisory ExclusiveLock', 'relation RowShareLock ffa_queue', 'relation RowShareLock ffa_queue_pkey', 'relation RowShareLock idx_ffa_queue_held_until', 'relation RowShareLock idx_ffa_queue_lobby', 'relation RowShareLock idx_ffa_queue_status', 'transactionid ExclusiveLock')),
     ('a1', 'match_hold.py', 382, 385, '_hold_latch'):
         ('lock under grant', ('UPDATE team_series',), ('relation RowExclusiveLock idx_team_series_dc_fallback_at', 'relation RowExclusiveLock idx_team_series_dc_grace', 'relation RowExclusiveLock idx_team_series_status', 'relation RowExclusiveLock idx_team_series_t1a', 'relation RowExclusiveLock idx_team_series_t1b', 'relation RowExclusiveLock idx_team_series_t2a', 'relation RowExclusiveLock idx_team_series_t2b', 'relation RowExclusiveLock team_series', 'relation RowExclusiveLock team_series_pkey', 'transactionid ExclusiveLock')),
@@ -319,21 +319,21 @@ GRANT_OUTCOME = {
         ('not reached under grant', ('DELETE queue_blocks', 'UPDATE queue_blocks', 'UPDATE ranked_queue'), None),
     ('a1', 'main.py', 22791, 22793, 'queue_poll'):
         ('not reached under grant', ('DELETE queue_blocks', 'UPDATE queue_blocks', 'UPDATE ranked_queue'), None),
-    ('a1', 'main.py', 55782, 55785, 'team_queue_poll'):
+    ('a1', 'main.py', 55789, 55792, 'team_queue_poll'):
         ('not reached under grant', ('UPDATE team_queue',), None),
-    ('a1', 'main.py', 55813, 55815, 'team_queue_poll'):
+    ('a1', 'main.py', 55820, 55822, 'team_queue_poll'):
         ('not reached under grant', ('UPDATE team_queue',), None),
-    ('a1', 'main.py', 55937, 55941, 'team_queue_poll'):
+    ('a1', 'main.py', 55944, 55948, 'team_queue_poll'):
         ('not reached under grant', ('UPDATE team_queue',), None),
-    ('a1', 'main.py', 55942, 55943, 'team_queue_poll'):
+    ('a1', 'main.py', 55949, 55950, 'team_queue_poll'):
         ('not reached under grant', ('UPDATE team_queue',), None),
-    ('a1', 'main.py', 57120, 57124, '_reconcile_team_series_bets'):
+    ('a1', 'main.py', 57127, 57131, '_reconcile_team_series_bets'):
         ('not reached under grant', ('UPDATE team_series',), None),
-    ('a1', 'main.py', 57922, 57924, '_team_resolve_live_family'):
+    ('a1', 'main.py', 57929, 57931, '_team_resolve_live_family'):
         ('not reached under grant', ('UPDATE team_series',), None),
-    ('a1', 'main.py', 59872, 59874, 'ovt_queue_poll'):
+    ('a1', 'main.py', 59879, 59881, 'ovt_queue_poll'):
         ('not reached under grant', ('DELETE ovt_queue', 'UPDATE ovt_queue'), None),
-    ('a1', 'main.py', 71721, 71723, '_ffa_queue_poll_inner'):
+    ('a1', 'main.py', 71728, 71730, '_ffa_queue_poll_inner'):
         ('not reached under grant', ('DELETE ffa_queue', 'UPDATE ffa_assembly_seats', 'UPDATE ffa_lobbies', 'UPDATE ffa_queue'), None),
     # MDPL class C: the plain read under UPDATE players, reached with no row, holding the lock's locks
     ('a1', 'main.py', 48912, 48912, '_deletion_lock_party_row'):
@@ -1292,14 +1292,14 @@ class CountingSession(RecordingSession):
 REFUSER_GRANTS = {
     "main.py:18943": ("UPDATE players",),
     "main.py:18485": ("UPDATE team_queue",),
-    # then main.py:59640 (DELETE ovt_queue ... FOR UPDATE), 42501 under
+    # then main.py:59647 (DELETE ovt_queue ... FOR UPDATE), 42501 under
     # UPDATE ovt_queue alone (rb-measure-2)
     "main.py:18488": ("UPDATE ovt_queue", "DELETE ovt_queue"),
     # then main.py:18491 (ffa_queue FOR UPDATE, a WRITERS lock), 42501
-    # under UPDATE ffa_lobbies alone (rb-measure-2); then main.py:71133
+    # under UPDATE ffa_lobbies alone (rb-measure-2); then main.py:71140
     # (DELETE FROM ffa_queue ... FOR UPDATE SKIP LOCKED), 42501 under those
     # two (r8-w30b-sr-widen-measure-1)
-    # then main.py:69287 (UPDATE ffa_assembly_seats), 42501 under the grants before it (r8-w30b-sr-widen-measure-2)
+    # then main.py:69294 (UPDATE ffa_assembly_seats), 42501 under the grants before it (r8-w30b-sr-widen-measure-2)
     "main.py:19506": (
         "UPDATE ffa_lobbies",
         "UPDATE ffa_queue",
@@ -1311,8 +1311,8 @@ REFUSER_GRANTS = {
     # main.py:18482 (ranked_queue FOR UPDATE, a WRITERS lock), 42501 under
     # those two (r8-w30b-sr-widen-measure-1)
     "main.py:22245": ("DELETE queue_blocks", "UPDATE queue_blocks", "UPDATE ranked_queue"),
-    "main.py:57092": ("UPDATE team_series",),
-    "main.py:57831": ("UPDATE team_series",),
+    "main.py:57099": ("UPDATE team_series",),
+    "main.py:57838": ("UPDATE team_series",),
     "match_hold.py:381": ("UPDATE team_series",),
     # MDPL class C: _deletion_lock_party_row's no-wait lock (main.py:48910), FOR NO KEY UPDATE of players
     "main.py:48910": ("UPDATE players",),
