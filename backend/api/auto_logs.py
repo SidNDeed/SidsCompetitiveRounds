@@ -2985,7 +2985,7 @@ async def prune_auto_logs(db: AsyncSession, *, days: int = AUTO_LOG_RETENTION_DA
 
     THE AGE IS COUNTED IN 24-HOUR INTERVALS, NEVER IN CALENDAR DAYS
     (AUTOLOG-BIN-1 round 2). Both statements below take `:days` times a fixed
-    24-hour interval off NOW(). PostgreSQL adds and subtracts calendar days on
+    24-hour interval off NOW(). The server adds and subtracts calendar days on
     a timestamptz in the session's time zone, and the spring clock change makes
     one calendar day 23 hours long, so a calendar-day cutoff taken across it
     admits a row up to an hour short of the period -- and unlinks its blob.
