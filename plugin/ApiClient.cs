@@ -4729,6 +4729,10 @@ namespace CompetitiveRounds
             // list, where a print a data deletion removed is named by its id
             // alone ({"print_id": ..., "gone": true}).
             public bool gone;
+            // Bug 459: true when the answer carried no rarity at all (absent or
+            // null), so `rarity` above holds the "common" default and not a band
+            // the server sent. Only the binder's Rarity sort reads it.
+            public bool rarity_absent;
             public int pool_rank, board_rank, series_wins, series_losses, slot;
             public int discard_shards = -1;   // what the discard paid; -1 = not discarded, or an answer without the field
             // v22 7: copies of this exact card the opener held BEFORE this slot,
@@ -6136,110 +6140,18 @@ namespace CompetitiveRounds
         //    and "shards" / "status" / "reason" recur inside nested objects) ──
         private static string PcShort(string s) => s == null ? "null" : (s.Length > 160 ? s.Substring(0, 160) + "..." : s);
 
+        // PcTopLevel, PcRawValue, PcStr and PcHas live in PrintWireRules.cs,
+        // moved there verbatim so the harness runs the parse the binder's
+        // Rarity sort starts from (bug 459). These delegates keep every caller
+        // here unchanged.
         /// <summary>Raw value of `key` at the TOP level of the first JSON
         /// object in `json` (depth 1), or null.</summary>
-        internal static string PcTopLevel(string json, string key)
-        {
-            if (string.IsNullOrEmpty(json) || string.IsNullOrEmpty(key)) return null;
-            int n = json.Length;
-            int start = json.IndexOf('{');
-            if (start < 0) return null;
-            string needle = "\"" + key + "\"";
-            int depth = 0; bool inStr = false;
-            for (int i = start; i < n; i++)
-            {
-                char c = json[i];
-                if (inStr) { if (c == '\\') i++; else if (c == '"') inStr = false; continue; }
-                if (c == '"')
-                {
-                    if (depth == 1 && string.CompareOrdinal(json, i, needle, 0, needle.Length) == 0)
-                    {
-                        int j = i + needle.Length;
-                        while (j < n && (json[j] == ' ' || json[j] == '\t' || json[j] == '\r' || json[j] == '\n')) j++;
-                        if (j < n && json[j] == ':')
-                        {
-                            j++;
-                            while (j < n && (json[j] == ' ' || json[j] == '\t' || json[j] == '\r' || json[j] == '\n')) j++;
-                            return PcRawValue(json, j);
-                        }
-                    }
-                    inStr = true; continue;
-                }
-                if (c == '{' || c == '[') depth++;
-                else if (c == '}' || c == ']') { depth--; if (depth <= 0) return null; }
-            }
-            return null;
-        }
-
-        private static string PcRawValue(string json, int j)
-        {
-            int n = json.Length;
-            if (j >= n) return null;
-            char c = json[j];
-            if (c == '"')
-            {
-                int k = j + 1;
-                while (k < n) { if (json[k] == '\\') { k += 2; continue; } if (json[k] == '"') break; k++; }
-                // An UNTERMINATED string token means a truncated body, not a value.
-                // Returning the fragment let a cut-off `{"error":"outdated` read back
-                // as the global version floor and gate the whole UI — precisely the
-                // direction HandleVersionGate documents it must never take, and the
-                // gate is sticky once set (r5 finding). Null here is what every caller
-                // of this parser wants from a body it cannot fully read.
-                if (k >= n) return null;
-                return json.Substring(j, k + 1 - j);
-            }
-            if (c == '{' || c == '[')
-            {
-                int d = 0; bool s = false;
-                for (int k = j; k < n; k++)
-                {
-                    char ch = json[k];
-                    if (s) { if (ch == '\\') k++; else if (ch == '"') s = false; continue; }
-                    if (ch == '"') { s = true; continue; }
-                    if (ch == '{' || ch == '[') d++;
-                    else if (ch == '}' || ch == ']') { d--; if (d == 0) return json.Substring(j, k + 1 - j); }
-                }
-                return null;
-            }
-            int e = j;
-            while (e < n && json[e] != ',' && json[e] != '}' && json[e] != ']') e++;
-            return json.Substring(j, e - j).Trim();
-        }
+        internal static string PcTopLevel(string json, string key) { return PrintWireRules.PcTopLevel(json, key); }
 
         /// <summary>A raw JSON string token → its value (quotes stripped,
         /// escapes decoded); a non-string raw token comes back as-is; null /
         /// "null" → null.</summary>
-        internal static string PcStr(string raw)
-        {
-            if (raw == null || raw == "null") return null;
-            if (raw.Length < 2 || raw[0] != '"') return raw;
-            var sb = new StringBuilder(raw.Length);
-            for (int i = 1; i < raw.Length - 1; i++)
-            {
-                char c = raw[i];
-                if (c != '\\' || i + 1 >= raw.Length - 1) { sb.Append(c); continue; }
-                char e = raw[++i];
-                switch (e)
-                {
-                    case 'n': sb.Append('\n'); break;
-                    case 'r': sb.Append('\r'); break;
-                    case 't': sb.Append('\t'); break;
-                    case 'b': sb.Append('\b'); break;
-                    case 'f': sb.Append('\f'); break;
-                    case 'u':
-                        if (i + 4 < raw.Length)
-                        {
-                            int cp;
-                            if (int.TryParse(raw.Substring(i + 1, 4), System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out cp))
-                            { sb.Append((char)cp); i += 4; }
-                        }
-                        break;
-                    default: sb.Append(e); break;
-                }
-            }
-            return sb.ToString();
-        }
+        internal static string PcStr(string raw) { return PrintWireRules.PcStr(raw); }
         internal static int PcInt(string raw)
         {
             if (string.IsNullOrEmpty(raw) || raw == "null") return 0;
@@ -6267,11 +6179,15 @@ namespace CompetitiveRounds
         }
         internal static bool PcBool(string raw) => raw == "true";
         /// <summary>`true` when the top-level key is present and not JSON null.</summary>
-        internal static bool PcHas(string json, string key) { string r = PcTopLevel(json, key); return r != null && r != "null"; }
+        internal static bool PcHas(string json, string key) { return PrintWireRules.PcHas(json, key); }
 
         internal static PcPrint ParsePcPrint(string obj)
         {
             if (string.IsNullOrEmpty(obj)) return null;
+            // Bug 459: the band and whether the answer carried one, read by
+            // PrintWireRules.ReadRarity, which the harness executes.
+            bool bandAbsent;
+            string band = PrintWireRules.ReadRarity(obj, out bandAbsent);
             var p = new PcPrint
             {
                 print_id = PcStr(PcTopLevel(obj, "print_id")),
@@ -6281,7 +6197,8 @@ namespace CompetitiveRounds
                 subject_deleted = PcBool(PcTopLevel(obj, "subject_deleted")),
                 edition_id = PcStr(PcTopLevel(obj, "edition_id")),
                 minted_at = PcStr(PcTopLevel(obj, "minted_at")),
-                rarity = PcStr(PcTopLevel(obj, "rarity")) ?? "common",
+                rarity = band,
+                rarity_absent = bandAbsent,
                 foil = PcBool(PcTopLevel(obj, "foil")),
                 signed = PcBool(PcTopLevel(obj, "signed")),
                 pool_rank = PcInt(PcTopLevel(obj, "pool_rank")),

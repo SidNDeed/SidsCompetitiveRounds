@@ -61,7 +61,8 @@ using-directive ends and the stall detector's stream-snapshot field;
 1142 with the late i18n lane's ServerTextRules.cs using-directive end;
 1152 with the session report's play stats: the wire parser's case labels
 of ParsePlayStats, ParseGame[pstats] and Parse[pstats_v]; 1156 with
-ROSTER-OWNER-1: the roster answer's status words in AdminRosterOkText).
+ROSTER-OWNER-1: the roster answer's status words in AdminRosterOkText;
+1157 with bug 459's PrintWireRules.cs using-directive end).
 """
 from __future__ import annotations
 
@@ -1551,6 +1552,7 @@ FIX5_ENDS = [
     ('field-PostSessionReport.cs', 'field:PostSessionReport.cs:?', 'DamageNumberRules.cs:Text#1'),
     ('field-PostSessionReport.cs-_allTagStrip', 'field:PostSessionReport.cs:_allTagStrip', 'DamageNumberRules.cs:Text#1'),
     ('field-PostSessionReport.cs-_tagStrip', 'field:PostSessionReport.cs:_tagStrip', 'DamageNumberRules.cs:Text#1'),
+    ('field-PrintWireRules.cs', 'field:PrintWireRules.cs:?', 'DamageNumberRules.cs:Text#1'),
     ('field-ProfileCard.cs', 'field:ProfileCard.cs:?', 'DamageNumberRules.cs:Text#1'),
     ('field-RegionPingSweep.cs', 'field:RegionPingSweep.cs:?', 'DamageNumberRules.cs:Text#1'),
     ('field-RegionPingSweep.cs-SessionNonce', 'field:RegionPingSweep.cs:SessionNonce', 'KeybindRules.cs:ToString'),
@@ -1936,7 +1938,7 @@ PIN5 = "backend/tests/test_keybind_surfaces.py::test_h1_fix5_each_unresolved_end
 def test_h1_fix5_the_end_table_is_every_unresolved_end_beyond_the_four(attach4):
     st, cman, att, aman = attach4
     names = [n for i, n, m in FIX5_ENDS]
-    assert len(names) == len(set(names)) == len({i for i, n, m in FIX5_ENDS}) == 1156
+    assert len(names) == len(set(names)) == len({i for i, n, m in FIX5_ENDS}) == 1157
     extra = set(att["unresolved"]) - set(names)
     assert len(extra) == 4 and RESET_MENU in extra, sorted(extra)
     assert set(names) <= set(att["unresolved"]), sorted(set(names) - set(att["unresolved"]))

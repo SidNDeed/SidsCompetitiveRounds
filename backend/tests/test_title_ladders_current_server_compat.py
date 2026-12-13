@@ -8,11 +8,13 @@ server did not send.
 
 How it is proven. The shipped parser (ApiClient's title-ladder members and the
 json helpers they call, SliceTopLevelObjects from AdminRosterRules.cs, where
-it lives since ROSTER-OWNER-1) and the Titles section's text and rung members
-(TitleLaddersUI) are copied out of the plugin sources at test time, compiled
-beside the real plugin/TitleLadderRules.cs (tools/tests/title-ladders-compat)
-and run over answer files. This file is the oracle: it reads the same answers
-and compares what the client parsed, planned, decided and wrote.
+it lives since ROSTER-OWNER-1 and PcTopLevel, PcRawValue and PcStr from
+PrintWireRules.cs, where they live since RARITY-FX) and the Titles section's
+text and rung members (TitleLaddersUI) are copied out of the plugin sources at
+test time, compiled beside the real plugin/TitleLadderRules.cs
+(tools/tests/title-ladders-compat) and run over answer files. This file is the
+oracle: it reads the same answers and compares what the client parsed,
+planned, decided and wrote.
 
 The answers:
   * fixtures/title_ladders_current_answer.json: the live answer of the current
@@ -62,9 +64,6 @@ API_MEMBERS = [
     "internal class TitleLadderRung",
     "internal class TitleLadderLine",
     "internal class TitleLadders",
-    "internal static string PcTopLevel(string json, string key)",
-    "private static string PcRawValue(string json, int j)",
-    "internal static string PcStr(string raw)",
     "internal static int PcInt(string raw)",
     "internal static bool PcBool(string raw)",
     "internal static long PcLong(string raw)",
@@ -77,6 +76,15 @@ API_MEMBERS = [
 # the body is copied from its new home into the same ApiClient stub.
 RULES_MEMBERS = [
     "internal static List<string> SliceTopLevelObjects(string json)",
+]
+# RARITY-FX (bug 459): PcTopLevel, PcRawValue and PcStr moved verbatim into
+# plugin/PrintWireRules.cs; ApiClient keeps one-line delegates to PcTopLevel
+# and PcStr, so their bodies are copied from their new home into the same
+# ApiClient stub, as SliceTopLevelObjects is.
+WIRE_MEMBERS = [
+    "internal static string PcTopLevel(string json, string key)",
+    "private static string PcRawValue(string json, int j)",
+    "internal static string PcStr(string raw)",
 ]
 UI_MEMBERS = [
     "private const int MAX_LINES",
@@ -155,6 +163,8 @@ def _extracted():
     out += [_public(_member(api, s, "ApiClient.cs")) for s in API_MEMBERS]
     rules = _read("AdminRosterRules.cs")
     out += [_public(_member(rules, s, "AdminRosterRules.cs")) for s in RULES_MEMBERS]
+    wire = _read("PrintWireRules.cs")
+    out += [_public(_member(wire, s, "PrintWireRules.cs")) for s in WIRE_MEMBERS]
     out += ["    }", "    internal static class TitleLaddersUI", "    {",
             "        // A locally loaded board: none here, as on a seat with no dev board.",
             "        private static object devBoard = null;"]
