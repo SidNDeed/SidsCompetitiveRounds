@@ -478,6 +478,62 @@ def test_column_options_lose_the_servers_version_key_alone(given, want):
     assert got == want, (given, got)
 
 
+# (name, what the column holds, what options_sql reads), as text, since the
+# driver's own list shows no first index. The server's own commands write none
+# of these but the first: SET, RESET and the version all end in
+# transformRelOptions, which takes no NULL element, builds from index 1 and
+# gives NULL for no entry. A direct write to the catalog can make the others,
+# and the plain column told them apart. The last row is the one limit that
+# options_sql names.
+HELD = (
+    ("no_list", None, None),
+    ("empty", "{}", "{}"),
+    ("null_element", "{n_distinct=5,NULL}", "{n_distinct=5,NULL}"),
+    ("first_index_0", "[0:1]={n_distinct=5,n_distinct_inherited=7}", "[0:1]={n_distinct=5,n_distinct_inherited=7}"),
+    ("null_element_beside_the_key", "{NULL,pg_attver=556870007504,n_distinct=5}", "{NULL,n_distinct=5}"),
+    ("first_index_0_beside_the_key", "[0:1]={pg_attver=556870007504,n_distinct=5}", "{n_distinct=5}"),
+)
+HELD_LIST = "$1::pg_catalog.text::pg_catalog.text[]"
+
+
+def _reads_wrong(definition):
+    """{name: what `definition` reads} for the rows of HELD that it reads wrong."""
+    r7._require()
+    got = {name: asyncio.run(r7._fetchval("SELECT (%s)::pg_catalog.text" % definition, given))
+           for name, given, _want in HELD}
+    return {name: got[name] for name, _given, want in HELD if got[name] != want}
+
+
+def test_column_options_without_the_key_read_as_the_column_holds_them():
+    """Only a list with the server's key is built again (catalog_all.options_sql),
+    and then only the key goes."""
+    assert _reads_wrong(ca.options_sql(HELD_LIST)) == {}
+
+
+BEFORE = ("(SELECT pg_catalog.array_agg(o.v ORDER BY o.n) FROM pg_catalog.unnest(%s) WITH ORDINALITY o(v, n) "
+          "WHERE pg_catalog.substr(o.v, 1, 10) <> 'pg_attver=')" % HELD_LIST)
+HAS_THE_KEY = ("EXISTS (SELECT 1 FROM pg_catalog.unnest(%s) o(v) WHERE pg_catalog.substr(o.v, 1, 10) = 'pg_attver=')"
+               % HELD_LIST)
+
+
+@pytest.mark.parametrize("old, new, wrong", [
+    (ca.options_sql(HELD_LIST), BEFORE, ["empty", "null_element", "first_index_0", "null_element_beside_the_key"]),
+    ("ELSE %s END" % HELD_LIST, "ELSE NULLIF(%s, '{}') END" % HELD_LIST, ["empty"]),
+    ("ELSE %s END" % HELD_LIST, "ELSE pg_catalog.array_remove(%s, NULL) END" % HELD_LIST, ["null_element"]),
+    (HAS_THE_KEY, "%s <> '{}'" % HELD_LIST, ["first_index_0"]),
+    ("IS DISTINCT FROM", "<>", ["null_element_beside_the_key"]),
+], ids=["every_list_built_again", "the_empty_list_as_none", "a_null_element_dropped", "every_full_list_built_again",
+        "a_null_element_dropped_beside_the_key"])
+def test_each_part_of_options_sql_is_held_by_its_own_row(old, new, wrong):
+    """options_sql with one part changed reads exactly the rows `wrong` wrong.
+    The first change is the definition as it stood before lists without the
+    key were left alone."""
+    right = ca.options_sql(HELD_LIST)
+    assert right.count(old) == 1, old
+    got = _reads_wrong(right.replace(old, new))
+    assert sorted(got) == sorted(wrong), got
+
+
 def test_type_change_before_a_dropped_column_moves_no_row_of_it(r11_db):
     """On PostgreSQL 16.16 a type change gives every later column of the table
     a new version, a dropped one too (heap.c, SetAttributeVersions). The
