@@ -530,6 +530,56 @@ namespace CompetitiveRounds
             return pressAt - boundAt >= guard;
         }
 
+        // ── The press on the Shop page (shop fix 9, rules 3 and 12) ─────────
+
+        /// <summary>The last left press on the Shop page. The page looks once a
+        /// frame. Only a press while the Shop panel is the active one is stamped
+        /// and visits the cards; a press on any other page does no shop work. A
+        /// stamp belongs to the visit it was made in (the page's generation, which
+        /// moves when a tab is switched and when the page opens or closes): asked
+        /// in another visit it is no press.</summary>
+        internal sealed class PressWatch
+        {
+            private int visit = -1;
+            private int frame = -1;
+            private float at = -1000f;
+            private bool held;
+
+            /// <summary>One look a frame: pressed says that the button went down in
+            /// this frame, heldNow that it is down at the frame's end. keep is
+            /// called once for each card, and only for a press while the Shop panel
+            /// is active.</summary>
+            internal void Look<T>(bool shopActive, bool pressed, bool heldNow, int visitNow, int frameNow, float now,
+                                  List<T> cards, Action<T> keep) where T : class
+            {
+                if (!shopActive) return;
+                held = heldNow;
+                if (!pressed) return;
+                visit = visitNow;
+                frame = frameNow;
+                at = now;
+                foreach (var c in cards) if (c != null) keep(c);
+            }
+
+            /// <summary>The stamped press's frame in this visit; -1 for none.</summary>
+            internal int FrameIn(int visitNow) { return visitNow == visit ? frame : -1; }
+
+            /// <summary>The stamped press's time in this visit; long past for none.</summary>
+            internal float AtIn(int visitNow) { return visitNow == visit ? at : -1000f; }
+
+            /// <summary>Which moment an action on a card takes as its press: true
+            /// for the stamped one, false for this frame. A release takes the
+            /// stamped press; an action with no release (a Submit) is its own. A
+            /// frame with both a press and a release is decided before its look: if
+            /// the stamped press was still held at the last look, the release is
+            /// that press's; if not, the click began and ended in this frame and is
+            /// its own press (a slow machine's click).</summary>
+            internal bool ReadsStamp(int visitNow, bool pressedNow, bool releasedNow)
+            {
+                return releasedNow && (!pressedNow || (held && visitNow == visit));
+            }
+        }
+
         // ── The open picker (shop fix 8, MEDIUM 1) ──────────────────────────
 
         /// <summary>What an open artist picker shows: the New choice, the roster

@@ -3109,7 +3109,7 @@ namespace CompetitiveRounds
             dataCheckTimer+=Time.deltaTime;if(dataCheckTimer>=0.3f){dataCheckTimer=0f;int mc=ApiClient.CachedMatchHistory?.Count??0,lc=ApiClient.CachedLeaderboard?.entries?.Length??0,cc=ApiClient.CachedCardStats?.Count??0;if(mc!=lastMatchCount||lc!=lastLBCount||cc!=lastCardCount){lastMatchCount=mc;lastLBCount=lc;lastCardCount=cc;dirty=true;}}
             // SHOP-REDESIGN-1 (B2): the shop search's settle clock, one plan per burst of keys.
             TickShopSearch();
-            StampShopPress();   // shop fix 8 (HIGH 1): the press's moment and each card's bind count
+            StampShopPress();   // shop fix 8 (HIGH 1): the press's moment and each card's bind count; fix 9: on the Shop page only
             // Bug 263: debounced server-side history search — 0.6s after the
             // last keystroke, fetch the name-filtered slice (the instant
             // client-side filter has been rendering meanwhile).
@@ -12708,39 +12708,47 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             public bool shown;
             public string binding;
             // Shop fix 8 (HIGH 1): the slot's bind count and the frame and time of
-            // its last rebind, and its bind count at the last left press
-            // (ShopRules.SlotPressBuys reads them).
+            // its last rebind, and its bind count at the last left press on the
+            // Shop page (ShopRules.SlotPressBuys reads them).
             public int binds;
             public int boundFrame = -1;
             public float boundAt = -1000f;
             public int pressBinds;
         }
         private static List<ShopRow> shopRows = new List<ShopRow>();
-        // Shop fix 8 (HIGH 1): the frame and time of the last left press, stamped
-        // once per frame by StampShopPress with every card's bind count.
-        private static int shopPressFrame = -1;
-        private static float shopPressAt = -1000f;
+        // Shop fix 8 (HIGH 1): the frame and time of the last left press on the
+        // Shop page, stamped by StampShopPress with every card's bind count.
+        private static readonly ShopRules.PressWatch shopPress = new ShopRules.PressWatch();
+        private static readonly Action<ShopRow> keepShopPressBinds = r => r.pressBinds = r.binds;
+
+        /// <summary>Shop fix 9 (rules 3 and 12): true while the Shop panel is the
+        /// active one. The shop's press work runs only then.</summary>
+        private static bool ShopPanelActive()
+        {
+            var shopPanel = tabPanels != null ? tabPanels[4] : null;
+            return shopPanel != null && shopPanel.activeInHierarchy;
+        }
 
         /// <summary>Shop fix 8 (HIGH 1): on a frame with a left press, stamps the
-        /// press's frame and time and each card's bind count at that moment.</summary>
+        /// press's frame and time and each card's bind count at that moment. Shop
+        /// fix 9 (rules 3 and 12): only while the Shop panel is the active one, and
+        /// for this visit of the page; a press on another page visits no card.</summary>
         private static void StampShopPress()
         {
-            if (!Input.GetMouseButtonDown(0)) return;
-            shopPressFrame = Time.frameCount;
-            shopPressAt = Time.unscaledTime;
-            foreach (var r in shopRows) if (r != null) r.pressBinds = r.binds;
+            shopPress.Look(ShopPanelActive(), Input.GetMouseButtonDown(0), Input.GetMouseButton(0), PageGeneration, Time.frameCount, Time.unscaledTime, shopRows, keepShopPressBinds);
         }
 
         /// <summary>Shop fix 8 (HIGH 1): a press acts only on the item its card
         /// showed when the press began. A pointer release reads the press stamp; a
-        /// Submit (a frame with no left release) is its own press.</summary>
+        /// Submit (a frame with no left release) is its own press. Shop fix 9: so is
+        /// a click that begins and ends in one frame (PressWatch.ReadsStamp).</summary>
         private static bool ShopPressFresh(ShopRow r)
         {
             if (r == null) return false;
-            bool pointer = Input.GetMouseButtonUp(0);
-            int frame = pointer ? shopPressFrame : Time.frameCount;
-            float at = pointer ? shopPressAt : Time.unscaledTime;
-            int atPress = pointer ? r.pressBinds : r.binds;
+            bool stamped = shopPress.ReadsStamp(PageGeneration, Input.GetMouseButtonDown(0), Input.GetMouseButtonUp(0));
+            int frame = stamped ? shopPress.FrameIn(PageGeneration) : Time.frameCount;
+            float at = stamped ? shopPress.AtIn(PageGeneration) : Time.unscaledTime;
+            int atPress = stamped ? r.pressBinds : r.binds;
             return ShopRules.SlotPressBuys(frame, at, r.boundFrame, r.boundAt, atPress, r.binds, ShopRules.ClickGuardSeconds);
         }
 

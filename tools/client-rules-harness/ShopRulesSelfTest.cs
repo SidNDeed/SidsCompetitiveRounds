@@ -33,6 +33,7 @@ namespace CompetitiveRounds
             PressCases(r);
             MutantCases(r);
             MomentCases(r);
+            WatchCases(r);
             ReclaimCases(r);
             PickerCases(r);
             return r;
@@ -103,6 +104,180 @@ namespace CompetitiveRounds
                    ClaimBetween(SlotPressBuys, out a), a, ClaimBetween(MutantMomentNoRelease, out b), b);
             Mutant(r, "mutant moment-refuse-all: refusing every press reds the untouched-slot claim",
                    ClaimUntouched(SlotPressBuys, out a), a, ClaimUntouched(MutantMomentRefuseAll, out b), b);
+        }
+
+        // ── Shop fix 9 (rules 3 and 12): a press does shop work on the Shop page only ─
+
+        /// <summary>A card slot as the press sees it, bound in frame 1.</summary>
+        private sealed class WatchCard
+        {
+            internal int Binds = 1, PressBinds, BoundFrame = 1, Visits;
+            internal float BoundAt = 0.05f;
+        }
+
+        /// <summary>The rule as shipped, or with one part of it taken out.</summary>
+        private sealed class TestWatch
+        {
+            private readonly PressWatch w = new PressWatch();
+            internal bool Stamps = true, Gated = true, PerVisit = true;
+            internal bool? Held;   // a mutant's answer to "is the button held"; null for the real one
+
+            internal void Look(bool shopActive, bool pressed, bool held, int visit, int frame, float now,
+                               List<WatchCard> cards, Action<WatchCard> keep)
+            {
+                if (Stamps) w.Look(shopActive || !Gated, pressed, Held ?? held, PerVisit ? visit : 0, frame, now, cards, keep);
+            }
+
+            internal int FrameIn(int visit) { return w.FrameIn(PerVisit ? visit : 0); }
+            internal float AtIn(int visit) { return w.AtIn(PerVisit ? visit : 0); }
+            internal bool ReadsStamp(int visit, bool pressed, bool released)
+            {
+                return w.ReadsStamp(PerVisit ? visit : 0, pressed, released);
+            }
+        }
+
+        /// <summary>The page's frames, 20 a second, as NativeUI runs them. Each Open
+        /// is a visit, with the Shop panel active or not.</summary>
+        private sealed class WatchPage
+        {
+            private readonly TestWatch watch;
+            private readonly List<WatchCard> cards;
+            private int visit, frame = 10;
+            private bool shop, down;
+            internal readonly WatchCard A = new WatchCard(), B = new WatchCard();
+
+            internal WatchPage(TestWatch watch)
+            {
+                this.watch = watch;
+                cards = new List<WatchCard> { A, null, B };
+            }
+
+            internal int Visits { get { return A.Visits + B.Visits; } }
+            internal int StampIn(int v) { return watch.FrameIn(v); }
+            internal void Open(bool shopPage) { visit++; shop = shopPage; }
+            internal void Rebind(WatchCard c) { c.Binds++; c.BoundFrame = frame; c.BoundAt = frame * 0.05f; }
+            internal void Wait(int frames) { for (int i = 0; i < frames; i++) Frame(); }
+
+            /// <summary>One frame: the card under the pointer decides first, as
+            /// ShopPressFresh does, then comes the look. A press and a release in
+            /// one frame leave the button as it was before. True when the card
+            /// acts.</summary>
+            internal bool Frame(bool pressed = false, bool released = false, WatchCard on = null)
+            {
+                frame++;
+                float now = frame * 0.05f;
+                bool acts = false;
+                if (on != null)
+                {
+                    bool stamped = watch.ReadsStamp(visit, pressed, released);
+                    acts = SlotPressBuys(stamped ? watch.FrameIn(visit) : frame, stamped ? watch.AtIn(visit) : now,
+                                         on.BoundFrame, on.BoundAt, stamped ? on.PressBinds : on.Binds, on.Binds, ClickGuardSeconds);
+                }
+                if (pressed != released) down = pressed;
+                watch.Look(shop, pressed, down, visit, frame, now, cards, c => { c.Visits++; c.PressBinds = c.Binds; });
+                return acts;
+            }
+        }
+
+        /// <summary>On the Shop page each press visits each card once. Its release
+        /// acts on a card untouched since and refuses one rebound in between.</summary>
+        private static bool ClaimOnPage(TestWatch watch, out string why)
+        {
+            var p = new WatchPage(watch);
+            p.Open(true);
+            p.Frame(pressed: true);
+            bool untouched = p.Frame(released: true, on: p.A);
+            p.Frame(pressed: true);
+            p.Rebind(p.B);
+            bool rebound = p.Frame(released: true, on: p.B);
+            why = "visits " + p.Visits + " untouched " + untouched + " rebound " + rebound;
+            return p.Visits == 4 && untouched && !rebound;
+        }
+
+        /// <summary>After a visit to the shop, five presses on another page visit no
+        /// card and change no counter: not a card's, not the stamp.</summary>
+        private static bool ClaimOffTab(TestWatch watch, out string why)
+        {
+            var p = new WatchPage(watch);
+            p.Open(true);
+            p.Frame(pressed: true);
+            p.Frame(released: true);
+            int visits = p.Visits, stamp = p.StampIn(1);
+            p.Open(false);
+            p.A.Binds += 3;   // what a visit to the card would copy
+            for (int i = 0; i < 5; i++) { p.Frame(pressed: true); p.Frame(released: true); }
+            why = "visits " + visits + " then " + p.Visits + ", stamp " + stamp + " then " + p.StampIn(1) + ", kept " + p.A.PressBinds;
+            return visits == 2 && p.Visits == 2 && stamp == 11 && p.StampIn(1) == 11 && p.A.PressBinds == 1;
+        }
+
+        /// <summary>A press made before the page was left is no press after the
+        /// return; a press in the new visit is one.</summary>
+        private static bool ClaimExit(TestWatch watch, out string why)
+        {
+            var p = new WatchPage(watch);
+            p.Open(true);
+            p.Frame(pressed: true);
+            p.Open(false);
+            p.Wait(1);
+            p.Open(true);
+            bool old = p.Frame(released: true, on: p.A);
+            p.Frame(pressed: true);
+            bool fresh = p.Frame(released: true, on: p.A);
+            why = "old press " + old + " new press " + fresh;
+            return !old && fresh;
+        }
+
+        /// <summary>On a slow machine each click begins and ends in one frame, and
+        /// each is its own press: the first of the visit acts, one 0.1 s after the
+        /// card was bound anew is refused, and one 0.35 s after it acts.</summary>
+        private static bool ClaimOneFrame(TestWatch watch, out string why)
+        {
+            var p = new WatchPage(watch);
+            p.Open(false);
+            p.Frame(pressed: true, released: true);
+            p.Open(true);
+            p.Wait(1);
+            bool first = p.Frame(pressed: true, released: true, on: p.A);
+            p.Rebind(p.A);
+            p.Wait(1);
+            bool early = p.Frame(pressed: true, released: true, on: p.A);
+            p.Wait(4);
+            bool later = p.Frame(pressed: true, released: true, on: p.A);
+            why = "first " + first + " early " + early + " later " + later;
+            return first && !early && later;
+        }
+
+        /// <summary>A card is bound anew while a press on it is held. The release
+        /// comes 0.35 s after that bind and in the frame of the next press: it is
+        /// still the held press's, and it refuses.</summary>
+        private static bool ClaimHeld(TestWatch watch, out string why)
+        {
+            var p = new WatchPage(watch);
+            p.Open(true);
+            p.Frame(pressed: true);
+            p.Rebind(p.A);
+            p.Wait(6);
+            bool acts = p.Frame(pressed: true, released: true, on: p.A);
+            why = "acts " + acts;
+            return !acts;
+        }
+
+        private static void WatchCases(SelfTestResult r)
+        {
+            string a, b;
+            Eq(r, "watch: no press made, none is read", new PressWatch().FrameIn(0), -1);
+            Eq(r, "watch: a release reads the stamped press", new PressWatch().ReadsStamp(0, false, true), true);
+            Eq(r, "watch: a Submit is its own press", new PressWatch().ReadsStamp(0, false, false), false);
+            Mutant(r, "mutant watch-never: a look that stamps nothing reds the on-page claim",
+                   ClaimOnPage(new TestWatch(), out a), a, ClaimOnPage(new TestWatch { Stamps = false }, out b), b);
+            Mutant(r, "mutant watch-no-gate: a look that works on every page reds the off-tab claim",
+                   ClaimOffTab(new TestWatch(), out a), a, ClaimOffTab(new TestWatch { Gated = false }, out b), b);
+            Mutant(r, "mutant watch-keeps-stamp: a stamp read in another visit reds the exit claim",
+                   ClaimExit(new TestWatch(), out a), a, ClaimExit(new TestWatch { PerVisit = false }, out b), b);
+            Mutant(r, "mutant watch-always-held: a press thought held after its release reds the one-frame claim",
+                   ClaimOneFrame(new TestWatch(), out a), a, ClaimOneFrame(new TestWatch { Held = true }, out b), b);
+            Mutant(r, "mutant watch-never-held: a press thought released while it is held reds the held claim",
+                   ClaimHeld(new TestWatch(), out a), a, ClaimHeld(new TestWatch { Held = false }, out b), b);
         }
 
         // ── Shop fix 8 (HIGH 2): every visible card gets a slot when the plan fits ─

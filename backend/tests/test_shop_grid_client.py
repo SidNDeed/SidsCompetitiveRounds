@@ -141,6 +141,15 @@ SHOP_CASES = (
     # shop fix 8 (MEDIUM 1): an open picker follows a refresh
     "mutant picker-no-new: a stamp blind to New reds the new-arrives claim",
     "mutant picker-stale-roster: a stamp blind to the roster and the ticks reds the artist-leaves claim",
+    # shop fix 9 (rules 3 and 12): a press does shop work on the Shop page only
+    "watch: no press made, none is read",
+    "watch: a release reads the stamped press",
+    "watch: a Submit is its own press",
+    "mutant watch-never: a look that stamps nothing reds the on-page claim",
+    "mutant watch-no-gate: a look that works on every page reds the off-tab claim",
+    "mutant watch-keeps-stamp: a stamp read in another visit reds the exit claim",
+    "mutant watch-always-held: a press thought held after its release reds the one-frame claim",
+    "mutant watch-never-held: a press thought released while it is held reds the held claim",
 )
 _CASE_LINE = re.compile(r"^\[shop\] (PASS|FAIL) \| case=([^|]+?) \|", re.M)
 
@@ -172,7 +181,8 @@ def test_every_bar_claim_has_its_mutant():
     for claim in ("nothing-changed", "buy claim", "category claim", "narrowed-search claim",
                   "search-key claim", "one-plan claim", "pool claim", "press claim", "fields claim",
                   "same-frame claim", "press-rebind-release claim", "untouched-slot claim",
-                  "reclaim claim", "unslotted claim", "new-arrives claim", "artist-leaves claim"):
+                  "reclaim claim", "unslotted claim", "new-arrives claim", "artist-leaves claim",
+                  "on-page claim", "off-tab claim", "exit claim", "one-frame claim", "held claim"):
         assert any(claim in m for m in mutants), claim
 
 
@@ -645,6 +655,12 @@ def test_f4_the_notes_stand_under_the_price_and_a_cut_description_ends_in_dots()
 TEXTFIT = PLUGIN / "TextFitRules.cs"
 REFRESH_SIG = "private static void RefreshShop()"
 RELEASE_SIG = "private static void ReleaseShopCard(ShopRow r)"
+STAMP_SIG = "private static void StampShopPress()"
+FRESH_SIG = "private static bool ShopPressFresh(ShopRow r)"
+# The page's one look at a left press, and what it keeps of each card.
+LOOK = ("shopPress.Look(ShopPanelActive(), Input.GetMouseButtonDown(0), Input.GetMouseButton(0), PageGeneration, "
+        "Time.frameCount, Time.unscaledTime, shopRows, keepShopPressBinds);")
+KEEP_BINDS = "private static readonly Action<ShopRow> keepShopPressBinds = r => r.pressBinds = r.binds;"
 
 
 def _h1_problems(native):
@@ -668,8 +684,7 @@ def _h1_problems(native):
         out.append("a rebind is not stamped")
     if "StampShopBind(r, it.sku + " not in _flat(native, APPLY_SIG) or "StampShopBind(r, null);" not in _flat(native, RELEASE_SIG):
         out.append("a paint or a release does not stamp the card")
-    press = _flat(native, "private static void StampShopPress()")
-    if "foreach (var r in shopRows) if (r != null) r.pressBinds = r.binds;" not in press or "shopPressFrame = Time.frameCount;" not in press:
+    if LOOK not in _flat(native, STAMP_SIG) or KEEP_BINDS not in native:
         out.append("a left press does not stamp its moment and each card's count")
     if "StampShopPress();" not in _flat(native, "public static void Tick()"):
         out.append("the press stamp does not run each frame")
@@ -686,6 +701,50 @@ def test_fix8_high1_a_press_buys_only_what_its_card_showed():
     }.items():
         assert text != native, label
         assert _h1_problems(text), "mutant %s passed" % label
+
+
+# ── shop fix 9, slice 1 (rules 3 and 12): a press does shop work on the Shop page only ─
+
+def _gate_problems(native):
+    """Rules 3 and 12. The behaviour runs in suite `shop` (the `watch` cases);
+    this holds the page to it: the one look at a press asks for the active Shop
+    panel, a stamp is read in the visit it was made in, the rule chooses the
+    press that a click reads, nothing else visits the cards on a press, and the
+    search's settle tick stands outside the gate."""
+    out = []
+    if ("var shopPanel = tabPanels != null ? tabPanels[4] : null; return shopPanel != null && shopPanel.activeInHierarchy;"
+            not in _flat(native, "private static bool ShopPanelActive()")):
+        out.append("the gate is not the active Shop panel")
+    look = _flat(native, STAMP_SIG)
+    if LOOK not in look or look.count(";") != 1:
+        out.append("the stamp does more than the one gated look")
+    fresh = _flat(native, FRESH_SIG)
+    if "shopPress.FrameIn(PageGeneration)" not in fresh or "shopPress.AtIn(PageGeneration)" not in fresh:
+        out.append("a stamp is read outside the visit it was made in")
+    if "bool stamped = shopPress.ReadsStamp(PageGeneration, Input.GetMouseButtonDown(0), Input.GetMouseButtonUp(0));" not in fresh:
+        out.append("the press a click reads is not the rule's")
+    if native.count(".pressBinds = ") != 1 or native.count("shopPress.Look(") != 1:
+        out.append("a second place does a press's shop work")
+    if "TickShopSearch(); StampShopPress();" not in _flat(native, "public static void Tick()"):
+        out.append("the search's settle tick does not stand beside the look")
+    return out
+
+
+def test_fix9_slice1_a_press_does_shop_work_on_the_shop_page_only():
+    native = NATIVE.read_text(encoding="utf-8")
+    assert _gate_problems(native) == []
+    for label, text in {
+        "any page": native.replace("shopPress.Look(ShopPanelActive(), ", "shopPress.Look(true, ", 1),
+        "a panel that is built, shown or not": native.replace(
+            "return shopPanel != null && shopPanel.activeInHierarchy;", "return shopPanel != null;", 1),
+        "a stamp of any visit": native.replace("shopPress.AtIn(PageGeneration)", "shopPress.AtIn(0)", 1),
+        "a stamp read at every release": native.replace(
+            "shopPress.ReadsStamp(PageGeneration, Input.GetMouseButtonDown(0), Input.GetMouseButtonUp(0))", "Input.GetMouseButtonUp(0)", 1),
+        "a second walk": native.replace(
+            "            TickShopSearch();\n", "            foreach (var r in shopRows) r.pressBinds = r.binds;\n            TickShopSearch();\n", 1),
+    }.items():
+        assert text != native, label
+        assert _gate_problems(text), "mutant %s passed" % label
 
 
 def _h2_problems(native):
