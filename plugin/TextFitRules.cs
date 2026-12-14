@@ -43,6 +43,62 @@ namespace CompetitiveRounds
             return Beginning(text, lo) + Dots;
         }
 
+        /// <summary>Shop fix 9 (rule 17): how many lines a text takes at a width when
+        /// nothing can be measured: its visible characters (no tag counts) at 0.62 of
+        /// the font size each, and its own line breaks. A word that does not fit its
+        /// line starts the next one, as it does on the screen. No text takes no line;
+        /// a width that is not known breaks nothing.</summary>
+        internal static int LinesAt(string text, float width, float fontSize)
+        {
+            if (string.IsNullOrEmpty(text)) return 0;
+            int room = width > 0f && fontSize > 0f ? Math.Max(1, (int)(width / (fontSize * 0.62f))) : int.MaxValue;
+            int lines = 1, line = 0, word = 0;
+            for (int i = 0; i < text.Length; i++)
+            {
+                char c = text[i];
+                int end = c == '<' ? TagEnd(text, i) : -1;
+                bool breaks = c == '\n' || (end > 0 && string.Compare(text, i, "<br>", 0, 4, StringComparison.OrdinalIgnoreCase) == 0);
+                if (breaks)
+                {
+                    EndWord(room, ref lines, ref line, ref word);
+                    lines++;
+                    line = 0;
+                }
+                else if (end < 0 && c == ' ')
+                {
+                    EndWord(room, ref lines, ref line, ref word);
+                    line++;
+                }
+                else if (end < 0 && c != '\r' && !char.IsLowSurrogate(c)) word++;
+                if (end > 0) i = end;
+            }
+            EndWord(room, ref lines, ref line, ref word);
+            return lines;
+        }
+
+        /// <summary>Puts a word on the line, or on the next one when it does not fit;
+        /// a word longer than a line is broken.</summary>
+        private static void EndWord(int room, ref int lines, ref int line, ref int word)
+        {
+            if (word == 0) return;
+            if (line > 0 && word > room - line) { lines++; line = 0; }
+            line += word;
+            word = 0;
+            while (line > room) { lines++; line -= room; }
+        }
+
+        /// <summary>Where the tag that starts at this bracket ends, or -1 when the
+        /// bracket is a character of the text.</summary>
+        private static int TagEnd(string text, int at)
+        {
+            if (at + 1 >= text.Length) return -1;
+            char first = text[at + 1];
+            if (first != '/' && first != '#' && !char.IsLetter(first)) return -1;
+            int end = text.IndexOf('>', at);
+            int next = text.IndexOf('<', at + 1);
+            return end > 0 && (next < 0 || next > end) ? end : -1;
+        }
+
         private static string Beginning(string text, int n)
         {
             if (n > 0 && char.IsHighSurrogate(text[n - 1])) n--;

@@ -186,6 +186,18 @@ SHOP_CASES = (
     "mutant feed-late-end: an end from before the list was dropped reds the dropped claim",
     "mutant line-ladders-ignored: the no-match line over ladder content reds the ladder claim",
     "mutant line-worn-is-a-match: worn cards counted as matches red the worn claim",
+    "lines: each word that ends the request before it leaves has its own line, and none of them names Refresh",
+    "mutant line-refresh-without-a-request: the refresh hint where the client sends nothing reds the word claim",
+    "mutant line-no-consent: the refresh hint without consent reds the word claim",
+    "mutant line-no-secure-route: the refresh hint without the secure connection reds the word claim",
+    "mutant line-no-session: the refresh hint without a session reds the word claim",
+    "mutant line-banned: the refresh hint for a banned account reds the word claim",
+    "mutant line-unknown-word: the refresh hint for a word outside the table reds the word claim",
+    # shop fix 9 (rules 8 and 17): the overflow notice stands whole in its box, in every language
+    "notice: each locale's text with 9999 in it fits its box at the panel's width",
+    "mutant notice-one-line: a box of one line reds the locale claim",
+    "mutant lines-count-tags: markup counted as characters reds the tag claim",
+    "mutant lines-no-breaks: a text with its own line breaks counted as one line reds the break claim",
 )
 _CASE_LINE = re.compile(r"^\[shop\] (PASS|FAIL) \| case=([^|]+?) \|", re.M)
 
@@ -227,7 +239,8 @@ def test_every_bar_claim_has_its_mutant():
                   "not-worn claim", "multi-equip claim", "the face claim", "legacy-name claim", "folded-rung claim",
                   "later-section claim", "many-worn claim", "shrink claim",
                   "the loading claim", "the unavailable claim", "the retained claim", "two-requests claim",
-                  "the dropped claim", "the ladder claim", "the worn claim"):
+                  "the dropped claim", "the ladder claim", "the worn claim", "the word claim",
+                  "the locale claim", "the tag claim", "the break claim"):
         assert any(claim in m for m in mutants), claim
 
 
@@ -274,7 +287,9 @@ SHOP_MEMBERS = (
     "private static ShopRules.Worn ShopWorn(ApiClient.PlayerStatsData s)",
     "private static HashSet<string> ShopWornFaces()",
     "private static string ShopGeneration(ApiClient.PlayerStatsData s)",
+    "private static void ShowShopCapNote(int unslotted)",
     "private static bool ShowShopLine(ShopRules.PageLine line)",
+    "private static string ShopLineWords(ShopRules.PageLine line)",
     "private static void ReleaseShopCard(ShopRow r)",
     "private static void ShopPoolReset()",
     "private static GameObject CreateShopGrid(Transform parent, string name)",
@@ -293,6 +308,9 @@ SHOP_REQUESTS = Counter({
     "SetHideGold": 1, "ToggleMapColor": 1, "ToggleNametagStyle": 1,
 })
 _REQUEST = re.compile(r"\bApiClient\.([A-Z]\w*)\s*\(")
+# Calls that send nothing: ShopRefusedNow says whether a request would be sent now
+# (test_fix9_slice6_the_question_whether_it_would_be_sent_only_reads).
+NO_REQUEST = {"ShopRefusedNow"}
 
 
 def _shop_code(native, compui):
@@ -301,7 +319,7 @@ def _shop_code(native, compui):
 
 
 def _requests(native, compui):
-    return Counter(_REQUEST.findall(_shop_code(native, compui)))
+    return Counter(n for n in _REQUEST.findall(_shop_code(native, compui)) if n not in NO_REQUEST)
 
 
 def test_b1_the_shop_makes_the_same_requests_as_before():
@@ -1009,8 +1027,16 @@ CONSENT_SIG = "public static void OnConsentChanged()"
 LINE_WORDS = {
     "Loading": "Loading...",
     "Unavailable": "The shop could not be loaded. Press Refresh to try again.",
+    "NoConsent": "Grant data consent first (Settings)",
+    "NoSecureRoute": "Secure connection unavailable - signed-in features are off until it is back.",
+    "NoSession": "Steam sign-in still pending - try again in a moment.",
+    "NotSent": "The shop could not be loaded.",
     "NoMatch": "Nothing in the shop matches. Change the search, the artists or the category.",
 }
+# The lines of a page whose next request the client would not send.
+NOT_SENT_LINES = ("NoConsent", "NoSecureRoute", "NoSession", "NotSent")
+ASKS = ("string refused = feed == ShopRules.FeedState.Unavailable ? ApiClient.ShopRefusedNow() : null;",
+        "ShowShopLine(ShopRules.LineOf(feed, plan, inp.LadderRows, refused))")
 
 
 def _feed_problems(api):
@@ -1049,16 +1075,21 @@ def _line_problems(native):
     if "UIFactory.SetWordWrap(txtShopLine, true); (txtShopLine as Component)?.gameObject.SetActive(false);" not in build:
         out.append("the line does not wrap, or does not start hidden")
     refresh = _flat(page, REFRESH_SIG)
-    asked = refresh.find("bool lineOn = ShowShopLine(ShopRules.LineOf(ApiClient.ShopFeed.State, plan, inp.LadderRows));")
+    asked = refresh.find("var feed = ApiClient.ShopFeed.State; %s bool lineOn = %s;" % ASKS)
     if not 0 <= refresh.find("var plan = ShopRules.Build(inp);") < asked:
-        out.append("the page does not ask the rule for its line after the plan")
+        out.append("the page does not ask the rule for its line after the plan, with the word that only a list that could not be had asks for")
+    if refresh.count("ShopRefusedNow") != 1:
+        out.append("the page asks whether a request would be sent at another place too")
     if "int sibling = lineOn ? 1 : 0;" not in refresh:
         out.append("the sections do not stand below the line")
     show = _flat(page, "private static bool ShowShopLine(ShopRules.PageLine line)")
-    words = ('string words = line == ShopRules.PageLine.Loading ? I18n.Tr("%(Loading)s") '
-             ': line == ShopRules.PageLine.Unavailable ? I18n.Tr("%(Unavailable)s") : I18n.Tr("%(NoMatch)s");' % LINE_WORDS)
-    if words not in show:
-        out.append("the line does not say the state's own words")
+    if "string words = ShopLineWords(line);" not in show:
+        out.append("the line does not say the state's words")
+    words = _flat(page, "private static string ShopLineWords(ShopRules.PageLine line)")
+    for state, text in LINE_WORDS.items():
+        label = "default" if state == "NoMatch" else "case ShopRules.PageLine." + state
+        if '%s: return I18n.Tr("%s");' % (label, text) not in words:
+            out.append("the line does not say its own words for " + state)
     if "go.transform.SetSiblingIndex(0);" not in show:
         out.append("the line does not stand first while it shows")
     if "bool same = words == shopLineText;" not in show or "if (!same) UIFactory.SetTextRaw(txtShopLine, words);" not in show:
@@ -1071,16 +1102,44 @@ def _line_problems(native):
     return out
 
 
-def _line_row_problems(catalogues):
-    """Each of the line's words has one row in each catalogue, with the key's tags."""
+def _catalogue_parts(catalogues):
+    """Each language with the text of its catalogue."""
+    starts = [catalogues.index("Dictionary<string, string> %s = " % lang) for lang in ("ES", "RU", "UK", "SV")]
+    return [(lang, catalogues[at:end])
+            for lang, at, end in zip(("ES", "RU", "UK", "SV"), starts, starts[1:] + [len(catalogues)])]
+
+
+def _rows_of(part, key):
+    """The values that one catalogue gives a key, with their \\u escapes read."""
+    rows = re.findall(r'^\s*\["%s"\] = "([^"]+)",$' % re.escape(key), part, re.M)
+    return [re.sub(r"\\u([0-9A-Fa-f]{4})", lambda m: chr(int(m.group(1), 16)), row) for row in rows]
+
+
+def _line_row_problems(catalogues, keys=tuple(LINE_WORDS.values())):
+    """Each of these keys has one row in each catalogue, with the key's tags."""
     out = []
     marks = re.compile(r"<[^>]+>|\{\d+\}")
-    starts = [catalogues.index("Dictionary<string, string> %s = " % lang) for lang in ("ES", "RU", "UK", "SV")]
-    for lang, at, end in zip(("ES", "RU", "UK", "SV"), starts, starts[1:] + [len(catalogues)]):
-        for key in LINE_WORDS.values():
-            rows = re.findall(r'^\s*\["%s"\] = "([^"]+)",$' % re.escape(key), catalogues[at:end], re.M)
+    for lang, part in _catalogue_parts(catalogues):
+        for key in keys:
+            rows = _rows_of(part, key)
             if len(rows) != 1 or rows[0] == key or marks.findall(rows[0]) != marks.findall(key):
                 out.append("%s has no row of its own for: %s" % (lang, key))
+    return out
+
+
+def _hint_problems(catalogues):
+    """Where the client would send nothing, no sentence names the Refresh button;
+    where it would, the sentence does. Read with the button's name in each language."""
+    sentences = [("EN", "Refresh", {state: [text] for state, text in LINE_WORDS.items()})]
+    for lang, part in _catalogue_parts(catalogues):
+        name = _rows_of(part, "Refresh")
+        sentences.append((lang, name[0] if name else "", {s: _rows_of(part, t) for s, t in LINE_WORDS.items()}))
+    out = []
+    for lang, name, rows in sentences:
+        for state in NOT_SENT_LINES + ("Unavailable",):
+            named = [bool(name) and name.lower() in row.lower() for row in rows[state]]
+            if named != [state == "Unavailable"]:
+                out.append("%s: the sentence for %s is wrong about Refresh" % (lang, state))
     return out
 
 
@@ -1108,7 +1167,7 @@ def test_fix9_slice5_a_page_with_nothing_to_list_says_why():
     }.items():
         assert text != api, label
         assert _feed_problems(text), "mutant %s passed" % label
-    asks = "ShowShopLine(ShopRules.LineOf(ApiClient.ShopFeed.State, plan, inp.LadderRows))"
+    asks = ASKS[1]
     for label, text in {
         "a header before it": native.replace(
             "            txtShopLine = UIFactory.CreateText(",
@@ -1127,6 +1186,218 @@ def test_fix9_slice5_a_page_with_nothing_to_list_says_why():
         at = catalogues.rindex('            ["%s"] = ' % key)
         gone = catalogues[:at] + catalogues[catalogues.index("\n", at) + 1:]
         assert _line_row_problems(gone), "a missing row passed: " + key
+
+
+URL_SIG = "private static string ShopItemsUrl(string steamId)"
+REFUSED_SIG = "internal static string ShopRefusedNow()"
+RESTORED_SIG = "private static void OnSecureRouteRestored(SecureRouteRules.Route route, SecureRouteRules.Conclusion c)"
+READ_HOLD_SIG = "private static IEnumerator ReadGateHold(string url, Action<string> failed)"
+LOCAL_SIG = "private static string LocalRefusal(string url)"
+LINE_OF_SIG = "internal static PageLine LineOf(FeedState feed, Plan plan, int ladderRows, string refused)"
+REFUSED_BODY = (
+    "{ string url = ShopItemsUrl(null); string word = LocalRefusal(url); if (word != null) return word; "
+    "switch (ReadGateRules.Current.ShouldHold(url, CredentialedTransportAllowed(url), SteamAuth.HasFreshToken, 0)) "
+    "{ case ReadGateRules.Hold.FailSecureRoute: return ReadGateRules.FailSecureRouteWord; "
+    "case ReadGateRules.Hold.Wait: case ReadGateRules.Hold.FailPending: return ReadGateRules.FailPendingWord; "
+    "default: return null; } }")
+# The rule's line for each word: the words are the gate's constants and LocalRefusal's literal.
+WORD_LINES = (
+    "if (refused == null) return PageLine.Unavailable;",
+    'if (refused == "no-consent") return PageLine.NoConsent;',
+    "if (refused == ReadGateRules.FailSecureRouteWord) return PageLine.NoSecureRoute;",
+    "if (refused == ReadGateRules.FailPendingWord) return PageLine.NoSession;",
+    "return PageLine.NotSent;",
+)
+
+
+def _refused_problems(api, rules):
+    """The client says whether it would send the shop's request by the same address
+    and the same two gates that the request itself passes, and each answer has its
+    line. The page is marked when the secure connection is back."""
+    out = []
+    if not _flat(_part(api, FETCH_SIG, "public static void FetchInventory(string steamId)"), FETCH_SIG).startswith(
+            "{ string url = ShopItemsUrl(steamId); int gen = "):
+        out.append("the request builds an address of its own")
+    if api.count("/api/v1/shop/items") != 1 or "/api/v1/shop/items" not in _flat(_part(api, URL_SIG, REFUSED_SIG), URL_SIG):
+        out.append("the shop's address is built at more than one place")
+    if _flat(_part(api, REFUSED_SIG, FETCH_SIG), REFUSED_SIG) != REFUSED_BODY:
+        out.append("the question does not ask the local refusal, then the read gate, and nothing else")
+    hold = _flat(_part(api, READ_HOLD_SIG, "private static ReadGateRules.Verdict ReadGateVerdict("), READ_HOLD_SIG)
+    if ("var rules = ReadGateRules.Current;" not in hold
+            or "rules.ShouldHold(url, CredentialedTransportAllowed(url), credentialed, w)" not in hold):
+        out.append("the request's own hold asks the gate something else")
+    if 'return "no-consent";' not in _flat(_part(api, LOCAL_SIG, "private static UnityWebRequest BuildRequest("), LOCAL_SIG):
+        out.append("the local refusal has another word for missing consent")
+    if "if (feed == FeedState.Unavailable) { " + " ".join(WORD_LINES) + " }" not in _flat(rules, LINE_OF_SIG):
+        out.append("a word does not have its own line")
+    restored = _flat(_part(api, RESTORED_SIG, "private static void FinishPortalPress("), RESTORED_SIG)
+    if not restored.endswith("NativeUI.MarkDirty(); }") or "FetchShopItems" in restored:
+        out.append("the secure connection's return does not mark the page, or asks for the list")
+    return out
+
+
+def test_fix9_slice6_the_line_names_refresh_only_where_refresh_sends_a_request():
+    """Shop fix 9, rule 7. The lines run in suite `shop` (the `lines` case and its
+    mutant for each word); this holds the client, the page and the catalogues to it."""
+    api, native = API.read_text(encoding="utf-8"), NATIVE.read_text(encoding="utf-8")
+    rules, catalogues = RULES.read_text(encoding="utf-8"), CATALOGUES.read_text(encoding="utf-8")
+    assert _refused_problems(api, rules) == []
+    assert _hint_problems(catalogues) == []
+    marks = "            NativeUI.MarkDirty();\n        }\n\n        /// <summary>The answer to a portal press"
+    for label, text in {
+        "an address of its own": api.replace("string url = ShopItemsUrl(steamId);", 'string url = $"{baseUrl}/api/v1/shop/items";', 1),
+        "another address": api.replace("string url = ShopItemsUrl(null);", 'string url = $"{baseUrl}/api/v1/mod-version";', 1),
+        "consent and the ban unasked": api.replace(
+            "            string word = LocalRefusal(url);\n            if (word != null) return word;\n            switch", "            switch", 1),
+        "no secure route, and the hint": api.replace(
+            "case ReadGateRules.Hold.FailSecureRoute: return ReadGateRules.FailSecureRouteWord;",
+            "case ReadGateRules.Hold.FailSecureRoute: return null;", 1),
+        "a wait, and the hint": api.replace("                case ReadGateRules.Hold.Wait:\n", "", 1),
+        "no session, and the hint": api.replace(
+            "case ReadGateRules.Hold.FailPending: return ReadGateRules.FailPendingWord;",
+            "case ReadGateRules.Hold.FailPending: return null;", 1),
+        "a session that is not there": api.replace("SteamAuth.HasFreshToken, 0))", "true, 0))", 1),
+        "a restore unseen": api.replace(marks, marks.replace("            NativeUI.MarkDirty();\n", ""), 1),
+        "a restore that sends": api.replace(marks, "            FetchShopItems();\n" + marks, 1),
+    }.items():
+        assert text != api, label
+        assert _refused_problems(text, rules), "mutant %s passed" % label
+    for line in WORD_LINES[1:]:
+        text = rules.replace(line, re.sub(r"PageLine\.\w+;$", "PageLine.Unavailable;", line), 1)
+        assert text != rules, line
+        assert _refused_problems(api, text), "a word with the refresh hint passed: " + line
+    for label, text in {
+        "asked at every refresh": native.replace(ASKS[0], "string refused = ApiClient.ShopRefusedNow();", 1),
+        "never asked": native.replace(ASKS[0], "string refused = null;", 1),
+        "the word unheard": native.replace(ASKS[1], ASKS[1].replace("refused", "null"), 1),
+    }.items():
+        assert text != native, label
+        assert _line_problems(text), "mutant %s passed" % label
+    for state in NOT_SENT_LINES:
+        own = 'PageLine.%s: return I18n.Tr("%s");' % (state, LINE_WORDS[state])
+        text = native.replace(own, own.replace(LINE_WORDS[state], LINE_WORDS["Unavailable"]), 1)
+        assert text != native, state
+        assert _line_problems(text), "the refresh hint passed for " + state
+    at = catalogues.index('            ["%s"] = ' % LINE_WORDS["NotSent"])
+    end = catalogues.index("\n", at)
+    hinted = catalogues[:at] + '            ["%s"] = "Pulsa Recargar.",' % LINE_WORDS["NotSent"] + catalogues[end:]
+    assert _hint_problems(hinted), "a translation that names Refresh passed"
+    assert _line_row_problems(catalogues[:at] + catalogues[end + 1:]), "a missing row passed"
+
+
+def _reads_only_problems(api):
+    """What ShopRefusedNow and the address under it call and write."""
+    out = []
+    calls = {"ShopItemsUrl", "LocalRefusal", "ReadGateRules.Current.ShouldHold", "CredentialedTransportAllowed",
+             "string.IsNullOrEmpty", "Escape", "if", "switch"}
+    part = _part(api, URL_SIG, FETCH_SIG)
+    for sig in (URL_SIG, REFUSED_SIG):
+        body = _flat(part, sig)
+        for name in re.findall(r"([A-Za-z_][\w.]*)\s*\(", body):
+            if name not in calls:
+                out.append("%s calls %s" % (sig, name))
+        for name in re.findall(r"([A-Za-z_][\w.]*)\s*(?:\+|-|\?\?)?=(?![=>])", re.sub(r'\$?"[^"]*"', '""', body)):
+            if name not in ("url", "word"):
+                out.append("%s writes %s" % (sig, name))
+        if re.search(r"\+\+|--|ShopFeed|CachedShopItems|_shop", body):
+            out.append("%s touches the list, its feed or its counters" % sig)
+    return out
+
+
+def test_fix9_slice6_the_question_whether_it_would_be_sent_only_reads():
+    """ShopRefusedNow leaves the feed and the cache as they were: it sends nothing,
+    tells the feed nothing and writes no field."""
+    api = API.read_text(encoding="utf-8")
+    assert _reads_only_problems(api) == []
+    first = "            string url = ShopItemsUrl(null);\n"
+    for label, planted in {
+        "the feed emptied": "ShopFeed.Emptied();",
+        "the feed told of a request": "ShopFeed.Sent(_shopSnapshotGen);",
+        "the list dropped": "CachedShopItems = null;",
+        "a request sent": "FetchShopItems();",
+        "a counter moved": "_shopSnapshotGen++;",
+        "the page marked": "NativeUI.MarkDirty();",
+    }.items():
+        text = api.replace(first, first + "            " + planted + "\n", 1)
+        assert text != api, label
+        assert _reads_only_problems(text), "mutant %s passed" % label
+
+
+NOTICE = "<color=#FFCC66>{0} more items match than the shop can show - narrow the search or pick a category.</color>"
+NOTICE_SIG = "private static void ShowShopCapNote(int unslotted)"
+
+
+def _notice_problems(native, selftest):
+    """The overflow notice wraps at the panel's inner width, is written only when its
+    words change, and its box has the height of the text it shows. The case in suite
+    `shop` runs on the page's own text, font and width."""
+    out = []
+    page = _part(native, BUILD_SIG, APPLY_SIG)
+    build = _flat(page, BUILD_SIG)
+    if ('txtShopCap = UIFactory.CreateText("SHCap", panel.transform, "", SHOP_CAP_FONT, ' not in build
+            or "UIFactory.SetWordWrap(txtShopCap, true);" not in build or "FitOneLine(txtShopCap)" in build):
+        out.append("the notice does not wrap")
+    note = _flat(page, NOTICE_SIG)
+    for part, what in (
+        ('string words = I18n.TrF("%s", unslotted);' % NOTICE, "the notice does not say its words"),
+        ("var panel = go.transform.parent as RectTransform; "
+         "float width = panel != null ? panel.rect.width - 2f * SHOP_PANEL_PAD : 0f; if (!(width > 0f)) width = SHOP_CAP_W;",
+         "the notice is not measured at the panel's inner width"),
+        ("bool same = words == shopCapText; if (same && Mathf.Abs(width - shopCapWidth) < 0.5f) return; "
+         "if (!same) UIFactory.SetTextRaw(txtShopCap, words); shopCapText = words; shopCapWidth = width;",
+         "the notice is written though its words did not change"),
+        ('float high = UIFactory.MeasureTextHeight(txtShopCap, "<b>" + words + "</b>", width); '
+         "if (!(high > 0f)) high = TextFitRules.LinesAt(words, width, SHOP_CAP_FONT) * SHOP_CAP_FONT * 1.25f;",
+         "the height is not the measured one, or the estimate where nothing is measured"),
+        ("UIFactory.SetPrefH(go, Mathf.Ceil(high)); UIFactory.SetMinH(go, Mathf.Ceil(high));",
+         "the box does not take the text's height"),
+    ):
+        if part not in note:
+            out.append(what)
+    if 'txtShopCap = null; shopCapText = ""; shopCapWidth = 0f;' not in _flat(page, "private static void ShopPoolReset()"):
+        out.append("a rebuilt page keeps the old notice")
+    # the page is 1920 wide, 30 + 8 in from each side, and the panel 20 more
+    for part in ("new Vector2(1920,1080)",
+                 "crt.offsetMin=new Vector2(30,10);crt.offsetMax=new Vector2(-30,-10);UIFactory.AddVLG(content,spacing:4,padL:8,padR:8,",
+                 "private const float SHOP_CAP_FONT = 13f, SHOP_CAP_W = 900f, SHOP_PANEL_PAD = 20f;"):
+        if part not in native:
+            out.append("the page's numbers are not the case's: " + part)
+    if "UIFactory.AddVLG(panel, spacing: 6, padL: 20, padR: 20," not in build:
+        out.append("the panel's padding is not the notice's")
+    if "NoticeFont = 13f, PanelWidth = %df, " % (1920 - 2 * (30 + 8 + 20)) not in selftest or '"%s";' % NOTICE not in selftest:
+        out.append("the case runs on another text, font or width")
+    return out
+
+
+def test_fix9_slice6_the_overflow_notice_stands_whole_in_its_box():
+    """Shop fix 9, rules 8 and 17. The estimate and the texts run in suite `shop`
+    (the `notice` and `lines` cases)."""
+    native, selftest = NATIVE.read_text(encoding="utf-8"), SELFTEST.read_text(encoding="utf-8")
+    catalogues = CATALOGUES.read_text(encoding="utf-8")
+    assert _notice_problems(native, selftest) == []
+    assert _line_row_problems(catalogues, (NOTICE,)) == []
+    for label, text in {
+        "one line": native.replace("UIFactory.SetWordWrap(txtShopCap, true);", "UIFactory.FitOneLine(txtShopCap);", 1),
+        "the built width": native.replace("panel.rect.width - 2f * SHOP_PANEL_PAD : 0f", "SHOP_CAP_W : 0f", 1),
+        "written each time": native.replace("if (!same) UIFactory.SetTextRaw(txtShopCap, words);",
+                                            "UIFactory.SetTextRaw(txtShopCap, words);", 1),
+        "no estimate": native.replace("TextFitRules.LinesAt(words, width, SHOP_CAP_FONT) * SHOP_CAP_FONT * 1.25f", "18f", 1),
+        "one fixed height": native.replace("            UIFactory.SetPrefH(go, Mathf.Ceil(high));\n", "", 1),
+        "a box that gives way": native.replace("            UIFactory.SetMinH(go, Mathf.Ceil(high));\n", "", 1),
+        "kept over a rebuild": native.replace('            txtShopCap = null; shopCapText = ""; shopCapWidth = 0f;\n', "", 1),
+    }.items():
+        assert text != native, label
+        assert _notice_problems(text, selftest), "mutant %s passed" % label
+    other = selftest.replace("narrow the search or pick a category", "narrow the search", 1)
+    assert other != selftest and _notice_problems(native, other), "a case on another text passed"
+    for lang, part in _catalogue_parts(catalogues):
+        row = re.search(r'^ *\["%s"\] = ".*\n' % re.escape(NOTICE), part, re.M).group(0)
+        key, value = row.split("] = ", 1)
+        for label, changed in {"no row": "", "no number": key + "] = " + value.replace("{0}", ""),
+                               "no colour": key + "] = " + value.replace("</color>", "")}.items():
+            text = catalogues.replace(part, part.replace(row, changed, 1), 1)
+            assert text != catalogues, (lang, label)
+            assert _line_row_problems(text, (NOTICE,)), "mutant %s passed in %s" % (label, lang)
 
 
 def _m1_problems(native):

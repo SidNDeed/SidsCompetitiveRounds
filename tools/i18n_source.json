@@ -3194,6 +3194,7 @@
   "The server refused this request ({0}).",
   "The server refused: {0}",
   "The server's answer could not be read.",
+  "The shop could not be loaded.",
   "The shop could not be loaded. Press Refresh to try again.",
   "The subject contains characters that are not allowed.",
   "The subject is too long ({0} characters max).",
@@ -12050,8 +12051,8 @@
    "kind": "Tr"
   },
   "Grant data consent first (Settings)": {
-   "surface": "PlayerCardsUI",
-   "location": "ReasonText",
+   "surface": "NativeUI, PlayerCardsUI",
+   "location": "ReasonText, ShopLineWords",
    "kind": "Tr"
   },
   "Grant the artist role - find the player": {
@@ -14991,7 +14992,7 @@
   },
   "Nothing in the shop matches. Change the search, the artists or the category.": {
    "surface": "NativeUI",
-   "location": "ShowShopLine",
+   "location": "ShopLineWords",
    "kind": "Tr"
   },
   "Nothing playing": {
@@ -18015,8 +18016,8 @@
    "kind": "Tr"
   },
   "Secure connection unavailable - signed-in features are off until it is back.": {
-   "surface": "ApiClient",
-   "location": "NoteTicketExchangeRefused",
+   "surface": "ApiClient, NativeUI",
+   "location": "NoteTicketExchangeRefused, ShopLineWords",
    "kind": "Tr"
   },
   "Sekhmet": {
@@ -19105,8 +19106,8 @@
    "kind": "Tr"
   },
   "Steam sign-in still pending - try again in a moment.": {
-   "surface": "ApiClient",
-   "location": "GenerateLinkCode",
+   "surface": "ApiClient, NativeUI",
+   "location": "GenerateLinkCode, ShopLineWords",
    "kind": "Tr"
   },
   "Steel Gradient": {
@@ -20269,9 +20270,14 @@
    "location": "OpenLinks",
    "kind": "Tr"
   },
+  "The shop could not be loaded.": {
+   "surface": "NativeUI",
+   "location": "ShopLineWords",
+   "kind": "Tr"
+  },
   "The shop could not be loaded. Press Refresh to try again.": {
    "surface": "NativeUI",
-   "location": "ShowShopLine",
+   "location": "ShopLineWords",
    "kind": "Tr"
   },
   "The subject contains characters that are not allowed.": {

@@ -37,6 +37,7 @@ namespace CompetitiveRounds
             PickerCases(r);
             PinCases(r);
             FeedCases(r);
+            NoticeCases(r);
             return r;
         }
 
@@ -1351,7 +1352,7 @@ namespace CompetitiveRounds
             internal FeedState State { get { return fault == FeedFault.NullIsEmpty ? FeedState.Ready : feed.State; } }
 
             /// <summary>The page's line over a list of these items, with no ladder content.</summary>
-            internal PageLine Line(List<Item> items) { return LineOf(State, Build(In(items)), 0); }
+            internal PageLine Line(List<Item> items) { return LineOf(State, Build(In(items)), 0, null); }
         }
 
         private static List<Item> NoItems() { return new List<Item>(); }
@@ -1442,15 +1443,15 @@ namespace CompetitiveRounds
             return late == FeedState.Loading && ended == FeedState.Unavailable && dropped == FeedState.Unavailable;
         }
 
-        private delegate PageLine LineFn(FeedState feed, Plan plan, int ladderRows);
+        private delegate PageLine LineFn(FeedState feed, Plan plan, int ladderRows, string refused);
 
         /// <summary>A page without a card is no empty page while ladder content stands.</summary>
         private static bool ClaimLadders(LineFn line, out string why)
         {
-            var entries = line(FeedState.Ready, Build(In(NoItems())), 3);
-            var note = line(FeedState.Ready, Build(In(NoItems())), 1);
-            var searched = line(FeedState.Ready, Build(In(NoItems(), search: "zzz")), 3);
-            var elsewhere = line(FeedState.Ready, Build(In(NoItems(), CatTrails)), 3);
+            var entries = line(FeedState.Ready, Build(In(NoItems())), 3, null);
+            var note = line(FeedState.Ready, Build(In(NoItems())), 1, null);
+            var searched = line(FeedState.Ready, Build(In(NoItems(), search: "zzz")), 3, null);
+            var elsewhere = line(FeedState.Ready, Build(In(NoItems(), CatTrails)), 3, null);
             why = "entries " + entries + " note " + note + " a search " + searched + " another category " + elsewhere;
             return entries == PageLine.None && note == PageLine.None && searched == PageLine.NoMatch && elsewhere == PageLine.NoMatch;
         }
@@ -1462,24 +1463,69 @@ namespace CompetitiveRounds
             var w = new Worn { Trail = "tr_comet", Faces = L("fc_three") };
             var nothing = Build(Wearing(w, In(Fx(), search: "zzz")));
             string cards = J(Skus(nothing[Sec.Faces])) + " " + J(Skus(nothing[Sec.Trails])) + " of " + nothing.Total;
-            var none = line(FeedState.Ready, nothing, 0);
+            var none = line(FeedState.Ready, nothing, 0, null);
             var trail = Build(Wearing(w, In(Fx(), search: "tr_comet")));
             int byTrail = trail.Passed;
-            var found = line(FeedState.Ready, trail, 0);
+            var found = line(FeedState.Ready, trail, 0, null);
             var tick = Build(Wearing(w, In(Fx(), CatCosmetics, artists: L("Ola"))));
             int byFace = tick.Passed;
-            var ticked = line(FeedState.Ready, tick, 0);
+            var ticked = line(FeedState.Ready, tick, 0, null);
             why = "nothing passes " + none + " with " + cards + "; the trail " + found + " " + byTrail + "; the face " + ticked + " " + byFace;
             return none == PageLine.NoMatch && cards == "fc_three tr_comet of 2" && found == PageLine.None && byTrail == 1
                    && ticked == PageLine.None && byFace == 1;
         }
 
-        private static PageLine MutantLineNoLadders(FeedState feed, Plan plan, int ladderRows) { return LineOf(feed, plan, 0); }
+        /// <summary>The words that end the shop's request before it leaves, each with
+        /// its line. The last is a word that nobody uses.</summary>
+        private static readonly string[] RefusedWords =
+            { "no-consent", ReadGateRules.FailSecureRouteWord, ReadGateRules.FailPendingWord, "banned", "a-word-that-nobody-uses" };
+        private static readonly PageLine[] RefusedLines =
+            { PageLine.NoConsent, PageLine.NoSecureRoute, PageLine.NoSession, PageLine.NotSent, PageLine.NotSent };
 
-        private static PageLine MutantLineWornMatches(FeedState feed, Plan plan, int ladderRows)
+        /// <summary>Each word has its own line, and only without a list and with no
+        /// request open. Unavailable, the one line that names Refresh, stands only
+        /// where no word is given.</summary>
+        private static bool ClaimWords(LineFn line, out string why)
+        {
+            var none = Build(In(NoItems()));
+            var rows = Build(In(Fx()));
+            var sent = line(FeedState.Unavailable, none, 0, null);
+            bool ok = sent == PageLine.Unavailable;
+            why = "no word " + sent;
+            for (int i = 0; i < RefusedWords.Length; i++)
+            {
+                string w = RefusedWords[i];
+                var got = line(FeedState.Unavailable, none, 0, w);
+                var open = line(FeedState.Loading, none, 0, w);
+                var empty = line(FeedState.Ready, none, 0, w);
+                var full = line(FeedState.Ready, rows, 0, w);
+                ok &= got == RefusedLines[i] && got != PageLine.Unavailable
+                      && open == PageLine.Loading && empty == PageLine.NoMatch && full == PageLine.None;
+                why += "; " + w + " " + got + " open " + open + " empty " + empty + " rows " + full;
+            }
+            return ok;
+        }
+
+        private static PageLine MutantLineNoLadders(FeedState feed, Plan plan, int ladderRows, string refused) { return LineOf(feed, plan, 0, refused); }
+
+        private static PageLine MutantLineWornMatches(FeedState feed, Plan plan, int ladderRows, string refused)
         {
             plan.Passed = plan.Total;
-            return LineOf(feed, plan, ladderRows);
+            return LineOf(feed, plan, ladderRows, refused);
+        }
+
+        private static PageLine MutantLineAlwaysHints(FeedState feed, Plan plan, int ladderRows, string refused) { return LineOf(feed, plan, ladderRows, null); }
+
+        /// <summary>The refresh hint for this one word; every other word has its line.</summary>
+        private static LineFn MutantLineHintsAt(string word)
+        {
+            return (feed, plan, ladderRows, refused) => LineOf(feed, plan, ladderRows, refused == word ? null : refused);
+        }
+
+        private static PageLine MutantLineUnknownHints(FeedState feed, Plan plan, int ladderRows, string refused)
+        {
+            var line = LineOf(feed, plan, ladderRows, refused);
+            return line == PageLine.NotSent ? PageLine.Unavailable : line;
         }
 
         private static void FeedCases(SelfTestResult r)
@@ -1500,6 +1546,132 @@ namespace CompetitiveRounds
                    ClaimLadders(LineOf, out a), a, ClaimLadders(MutantLineNoLadders, out b), b);
             Mutant(r, "mutant line-worn-is-a-match: worn cards counted as matches red the worn claim",
                    ClaimWornNoMatch(LineOf, out a), a, ClaimWornNoMatch(MutantLineWornMatches, out b), b);
+            Check(r, "lines: each word that ends the request before it leaves has its own line, and none of them names Refresh",
+                  ClaimWords(LineOf, out a), a);
+            Mutant(r, "mutant line-refresh-without-a-request: the refresh hint where the client sends nothing reds the word claim",
+                   ClaimWords(LineOf, out a), a, ClaimWords(MutantLineAlwaysHints, out b), b);
+            Mutant(r, "mutant line-no-consent: the refresh hint without consent reds the word claim",
+                   ClaimWords(LineOf, out a), a, ClaimWords(MutantLineHintsAt("no-consent"), out b), b);
+            Mutant(r, "mutant line-no-secure-route: the refresh hint without the secure connection reds the word claim",
+                   ClaimWords(LineOf, out a), a, ClaimWords(MutantLineHintsAt(ReadGateRules.FailSecureRouteWord), out b), b);
+            Mutant(r, "mutant line-no-session: the refresh hint without a session reds the word claim",
+                   ClaimWords(LineOf, out a), a, ClaimWords(MutantLineHintsAt(ReadGateRules.FailPendingWord), out b), b);
+            Mutant(r, "mutant line-banned: the refresh hint for a banned account reds the word claim",
+                   ClaimWords(LineOf, out a), a, ClaimWords(MutantLineHintsAt("banned"), out b), b);
+            Mutant(r, "mutant line-unknown-word: the refresh hint for a word outside the table reds the word claim",
+                   ClaimWords(LineOf, out a), a, ClaimWords(MutantLineUnknownHints, out b), b);
+        }
+
+        // ── Shop fix 9 (rules 8 and 17): the overflow notice and its box ────
+
+        /// <summary>The notice as NativeUI.ShowShopCapNote asks for it; the source test
+        /// holds the two equal, and the panel's width to the page's numbers.</summary>
+        private const string NoticeKey =
+            "<color=#FFCC66>{0} more items match than the shop can show - narrow the search or pick a category.</color>";
+        private const float NoticeFont = 13f, PanelWidth = 1804f, NoticeChar = 0.62f;
+        /// <summary>At the panel's width every text stands in one line, so a third of
+        /// it stands beside it: there the longer ones need two.</summary>
+        private static readonly float[] NoticeWidths = { PanelWidth, PanelWidth / 3f };
+        private static readonly string[] NoticeLocales = { "en", "es", "ru", "uk", "sv" };
+
+        private delegate int LinesFn(string text, float width, float fontSize);
+
+        /// <summary>The notice with 9999 in it, as the catalogues have it.</summary>
+        private static string NoticeIn(string locale)
+        {
+            I18nCatalogues.Install();
+            string before = I18n.HarnessLocale;
+            try { I18n.HarnessLocale = locale; return I18n.TrF(NoticeKey, 9999); }
+            finally { I18n.HarnessLocale = before; }
+        }
+
+        private static string NoticeShown(string text)
+        {
+            return System.Text.RegularExpressions.Regex.Replace(text, "<[^>]+>", "");
+        }
+
+        /// <summary>The text laid out word by word, each visible character as wide as
+        /// the estimate takes it.</summary>
+        private static List<string> NoticeLaidOut(string text, float width)
+        {
+            var lines = new List<string>();
+            string line = null;
+            foreach (string word in NoticeShown(text).Split(' '))
+            {
+                string longer = line == null ? word : line + " " + word;
+                if (line != null && longer.Length * NoticeChar * NoticeFont > width) { lines.Add(line); line = word; }
+                else line = longer;
+            }
+            lines.Add(line);
+            return lines;
+        }
+
+        /// <summary>The box (the lines times the line height) holds every line of every
+        /// locale's text, and no line is wider than the width it wraps at.</summary>
+        private static bool ClaimNotice(LinesFn lines, out string why)
+        {
+            bool ok = true;
+            why = "";
+            foreach (string locale in NoticeLocales)
+            {
+                bool row = locale == "en" || NoticeIn(locale) != NoticeIn("en");
+                string text = NoticeIn(locale);
+                ok &= row && text.Contains("9999");
+                why += locale + (row ? "" : " (no row)");
+                foreach (float width in NoticeWidths)
+                {
+                    var laid = NoticeLaidOut(text, width);
+                    float high = NoticeFont * 1.25f, box = lines(text, width, NoticeFont) * high, widest = 0f;
+                    foreach (string l in laid) widest = Math.Max(widest, l.Length * NoticeChar * NoticeFont);
+                    ok &= laid.Count * high <= box && widest <= width;
+                    why += " " + laid.Count + " lines, " + (int)widest + " of " + (int)width + ", box " + box.ToString("R");
+                }
+                why += "; ";
+            }
+            return ok;
+        }
+
+        /// <summary>At ten characters a line a tag takes no room, and a bracket that
+        /// opens no tag is a character.</summary>
+        private static bool ClaimTags(LinesFn lines, out string why)
+        {
+            int tagged = lines("<b><color=#FFCC66>ten chars.</color></b>", 65f, 10f);
+            int bare = lines("ten chars.", 65f, 10f);
+            int bracket = lines("1 < 2 > 1 a", 65f, 10f);
+            why = "with tags " + tagged + ", without " + bare + ", brackets " + bracket;
+            return tagged == 1 && bare == 1 && bracket == 2;
+        }
+
+        /// <summary>A text's own breaks count at any width, an empty line too.</summary>
+        private static bool ClaimBreaks(LinesFn lines, out string why)
+        {
+            int two = lines("one\ntwo", 1000f, 10f), gap = lines("one\r\n\r\ntwo", 1000f, 10f), tag = lines("one<br>two", 1000f, 10f);
+            int unknown = lines("one\ntwo", 0f, 10f);
+            why = "two " + two + ", a gap " + gap + ", a break tag " + tag + ", no width " + unknown;
+            return two == 2 && gap == 3 && tag == 2 && unknown == 2;
+        }
+
+        private static int MutantOneLine(string text, float width, float fontSize) { return 1; }
+        private static int MutantLinesCountTags(string text, float width, float fontSize)
+        {
+            return TextFitRules.LinesAt(text.Replace("<color", "[color").Replace("</color", "[/color"), width, fontSize);
+        }
+        private static int MutantLinesNoBreaks(string text, float width, float fontSize)
+        {
+            return TextFitRules.LinesAt(text.Replace("\n", " "), width, fontSize);
+        }
+
+        private static void NoticeCases(SelfTestResult r)
+        {
+            string a, b;
+            Check(r, "notice: each locale's text with 9999 in it fits its box at the panel's width",
+                  ClaimNotice(TextFitRules.LinesAt, out a), a);
+            Mutant(r, "mutant notice-one-line: a box of one line reds the locale claim",
+                   ClaimNotice(TextFitRules.LinesAt, out a), a, ClaimNotice(MutantOneLine, out b), b);
+            Mutant(r, "mutant lines-count-tags: markup counted as characters reds the tag claim",
+                   ClaimTags(TextFitRules.LinesAt, out a), a, ClaimTags(MutantLinesCountTags, out b), b);
+            Mutant(r, "mutant lines-no-breaks: a text with its own line breaks counted as one line reds the break claim",
+                   ClaimBreaks(TextFitRules.LinesAt, out a), a, ClaimBreaks(MutantLinesNoBreaks, out b), b);
         }
 
         // ── The fixture ─────────────────────────────────────────────────────

@@ -3200,6 +3200,7 @@ namespace CompetitiveRounds
             "The server refused this request ({0}).",
             "The server refused: {0}",
             "The server's answer could not be read.",
+            "The shop could not be loaded.",
             "The shop could not be loaded. Press Refresh to try again.",
             "The subject contains characters that are not allowed.",
             "The subject is too long ({0} characters max).",

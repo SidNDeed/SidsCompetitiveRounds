@@ -2511,6 +2511,8 @@ namespace CompetitiveRounds
             catch (Exception ex) { Plugin.Log.LogWarning($"[SCR] chat release failed: {ex.Message}"); }
             try { OutboxRouteRestored(); }
             catch (Exception ex) { Plugin.Log.LogWarning($"[OUTBOX] route-restore pass failed: {ex.Message}"); }
+            // The Shop page may say that the secure connection is missing.
+            NativeUI.MarkDirty();
         }
 
         /// <summary>The answer to a portal press that was waiting on a check.</summary>
@@ -4038,10 +4040,37 @@ namespace CompetitiveRounds
             NativeUI.MarkDirty();
         }
 
-        public static void FetchShopItems(string steamId = null)
+        /// <summary>The shop list's address, built here alone: the request and
+        /// ShopRefusedNow ask about the same one.</summary>
+        private static string ShopItemsUrl(string steamId)
         {
             string url = $"{baseUrl}/api/v1/shop/items";
             if (!string.IsNullOrEmpty(steamId)) url += $"?steam_id={Escape(steamId)}";
+            return url;
+        }
+
+        /// <summary>Shop fix 9 (rule 7): the word that the client would end the shop
+        /// list's request with now instead of sending it, or null when it would send
+        /// it. It asks what GetRequest asks, in its order: the local refusal, then the
+        /// read gate. It only reads: no request, and nothing of the list changes. No
+        /// gate reads the player's id, so the address goes without it.</summary>
+        internal static string ShopRefusedNow()
+        {
+            string url = ShopItemsUrl(null);
+            string word = LocalRefusal(url);
+            if (word != null) return word;
+            switch (ReadGateRules.Current.ShouldHold(url, CredentialedTransportAllowed(url), SteamAuth.HasFreshToken, 0))
+            {
+                case ReadGateRules.Hold.FailSecureRoute: return ReadGateRules.FailSecureRouteWord;
+                case ReadGateRules.Hold.Wait:
+                case ReadGateRules.Hold.FailPending: return ReadGateRules.FailPendingWord;
+                default: return null;
+            }
+        }
+
+        public static void FetchShopItems(string steamId = null)
+        {
+            string url = ShopItemsUrl(steamId);
             int gen = ++_shopSnapshotGen;
             int epoch = _shopCacheEpoch;
             // Anonymous fetch => "" — the identity check at landing treats it

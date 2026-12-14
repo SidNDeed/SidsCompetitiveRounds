@@ -855,17 +855,28 @@ namespace CompetitiveRounds
             internal FeedState State { get { return held ? FeedState.Ready : open.Count > 0 ? FeedState.Loading : FeedState.Unavailable; } }
         }
 
-        /// <summary>The one line the page shows above its sections.</summary>
-        internal enum PageLine { None, Loading, Unavailable, NoMatch }
+        /// <summary>The one line the page shows above its sections. Unavailable is the
+        /// only one that names the Refresh button.</summary>
+        internal enum PageLine { None, Loading, Unavailable, NoMatch, NoConsent, NoSecureRoute, NoSession, NotSent }
 
-        /// <summary>Which line the page shows. Without a list: what its requests say.
-        /// With one: the no-match line when no item passes the search and the filters
+        /// <summary>Which line the page shows. Without a list: what its requests say,
+        /// and when none is open, what stands in the way of the next one: refused is
+        /// the word that the client would end it with instead of sending it, null when
+        /// it would send it (ApiClient.ShopRefusedNow). Refresh helps only then.
+        /// With a list: the no-match line when no item passes the search and the filters
         /// and no ladder content stands (an entry, or the ladders' own note); worn
         /// cards that only their pin keeps are no match. An empty answer is a list.</summary>
-        internal static PageLine LineOf(FeedState feed, Plan plan, int ladderRows)
+        internal static PageLine LineOf(FeedState feed, Plan plan, int ladderRows, string refused)
         {
             if (feed == FeedState.Loading) return PageLine.Loading;
-            if (feed == FeedState.Unavailable) return PageLine.Unavailable;
+            if (feed == FeedState.Unavailable)
+            {
+                if (refused == null) return PageLine.Unavailable;
+                if (refused == "no-consent") return PageLine.NoConsent;
+                if (refused == ReadGateRules.FailSecureRouteWord) return PageLine.NoSecureRoute;
+                if (refused == ReadGateRules.FailPendingWord) return PageLine.NoSession;
+                return PageLine.NotSent;
+            }
             return plan.Passed == 0 && !(plan.LaddersShown && ladderRows > 0) ? PageLine.NoMatch : PageLine.None;
         }
 
