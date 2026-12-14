@@ -136,6 +136,9 @@ namespace CompetitiveRounds
             /// <summary>The one equip line at the top (bar T4): while character cosmetics show.</summary>
             public bool EquipHintShown;
             public int Total;
+            /// <summary>How many items pass the artist filter and the search. A worn one
+            /// counts when it passes them itself, not for being pinned.</summary>
+            public int Passed;
 
             public Plan()
             {
@@ -446,7 +449,9 @@ namespace CompetitiveRounds
                 var pinned = new HashSet<Item>(pins[s]);
                 foreach (var it in InOrder((Sec)s, lists[s]))
                 {
-                    if (pinned.Contains(it) || !Matches(it, q, inp.ShownText)) continue;
+                    if (!Matches(it, q, inp.ShownText)) continue;
+                    plan.Passed++;
+                    if (pinned.Contains(it)) continue;   // it stands among the first cards
                     sec.Cards.Add(new Card { It = it, Key = KeyOf(it), State = StateOf(it, inp) });
                 }
                 sec.Shown = sec.Cards.Count > 0;
@@ -823,6 +828,45 @@ namespace CompetitiveRounds
                 foreach (var key in Choices()) sb.Append(IsTicked(key) ? 'X' : '-').Append(key).Append('\u0002');
                 return sb.ToString();
             }
+        }
+
+        // ── Loading, unavailable, no match (shop fix 9, rules 7 and 15) ─────
+
+        internal enum FeedState { Loading, Unavailable, Ready }
+
+        /// <summary>The shop list's requests, as ApiClient sends and ends them. While
+        /// a list is held the page keeps its rows, whatever a later request does;
+        /// without one it must know whether an answer can still come.</summary>
+        internal sealed class Feed
+        {
+            private readonly HashSet<int> open = new HashSet<int>();   // the requests that can still bring the list
+            private bool held;
+
+            /// <summary>A request left, or was refused before it left (Ended follows).</summary>
+            internal void Sent(int gen) { open.Add(gen); }
+            /// <summary>Its answer became the cached list. A request from before the list
+            /// was dropped can bring none.</summary>
+            internal void Landed(int gen) { if (open.Remove(gen)) held = true; }
+            /// <summary>It failed, or its answer was dropped.</summary>
+            internal void Ended(int gen) { open.Remove(gen); }
+            /// <summary>The cached list was dropped: consent taken back, or another
+            /// account. What was asked for before that is forgotten with it.</summary>
+            internal void Emptied() { open.Clear(); held = false; }
+            internal FeedState State { get { return held ? FeedState.Ready : open.Count > 0 ? FeedState.Loading : FeedState.Unavailable; } }
+        }
+
+        /// <summary>The one line the page shows above its sections.</summary>
+        internal enum PageLine { None, Loading, Unavailable, NoMatch }
+
+        /// <summary>Which line the page shows. Without a list: what its requests say.
+        /// With one: the no-match line when no item passes the search and the filters
+        /// and no ladder content stands (an entry, or the ladders' own note); worn
+        /// cards that only their pin keeps are no match. An empty answer is a list.</summary>
+        internal static PageLine LineOf(FeedState feed, Plan plan, int ladderRows)
+        {
+            if (feed == FeedState.Loading) return PageLine.Loading;
+            if (feed == FeedState.Unavailable) return PageLine.Unavailable;
+            return plan.Passed == 0 && !(plan.LaddersShown && ladderRows > 0) ? PageLine.NoMatch : PageLine.None;
         }
 
         // ── The search's settle clock (bar B2) ──────────────────────────────

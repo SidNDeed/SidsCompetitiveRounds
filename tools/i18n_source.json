@@ -2138,6 +2138,7 @@
   "Note (optional):",
   "Note:",
   "Notes: {0}",
+  "Nothing in the shop matches. Change the search, the artists or the category.",
   "Nothing playing",
   "Nothing sent yet.",
   "Now Playing: {0} - {1}",
@@ -3193,6 +3194,7 @@
   "The server refused this request ({0}).",
   "The server refused: {0}",
   "The server's answer could not be read.",
+  "The shop could not be loaded. Press Refresh to try again.",
   "The subject contains characters that are not allowed.",
   "The subject is too long ({0} characters max).",
   "The subject must be a single line.",
@@ -13504,7 +13506,7 @@
   },
   "Loading...": {
    "surface": "BanAdminUI, BanUI, MailUI +6",
-   "location": "BuildCompareCardLeaders, BuildCompareCardMetric, BuildCompareCardPickers +29",
+   "location": "BuildCompareCardLeaders, BuildCompareCardMetric, BuildCompareCardPickers +30",
    "kind": "CreateButton, CreateText, SetText +1"
   },
   "Lock chat EVERYWHERE?\n\nIn-game sends, Discord relay and stream-chat relay all pause; Twitch chat goes emote-only. Native Twitch/YouTube chats keep scrolling on their own platforms.": {
@@ -14986,6 +14988,11 @@
    "surface": "NativeUI.Admin",
    "location": "ShowAdminRosterEntry",
    "kind": "TrF"
+  },
+  "Nothing in the shop matches. Change the search, the artists or the category.": {
+   "surface": "NativeUI",
+   "location": "ShowShopLine",
+   "kind": "Tr"
   },
   "Nothing playing": {
    "surface": "NativeUI",
@@ -20260,6 +20267,11 @@
   "The server's answer could not be read.": {
    "surface": "BanAdminUI",
    "location": "OpenLinks",
+   "kind": "Tr"
+  },
+  "The shop could not be loaded. Press Refresh to try again.": {
+   "surface": "NativeUI",
+   "location": "ShowShopLine",
    "kind": "Tr"
   },
   "The subject contains characters that are not allowed.": {

@@ -36,6 +36,7 @@ namespace CompetitiveRounds
             ReclaimCases(r);
             PickerCases(r);
             PinCases(r);
+            FeedCases(r);
             return r;
         }
 
@@ -1317,6 +1318,188 @@ namespace CompetitiveRounds
                    ClaimManyWorn(Difference, out a), a, ClaimManyWorn(MutantSlotsHardCap, out b), b);
             Mutant(r, "mutant slots-grown-for-all: ordinary cards in the grown places red the shrink claim",
                    ClaimShrink(Difference, out a), a, ClaimShrink(MutantSlotsGrownForAll, out b), b);
+        }
+
+        // ── Shop fix 9 (rules 7 and 15): loading, unavailable, no match ─────
+
+        /// <summary>What a mutant of the feed gets wrong.</summary>
+        private enum FeedFault { None, NullIsEmpty, NoFailure, RefreshDrops, NewestOnly, LateEnd }
+
+        /// <summary>The shipped feed, or the shipped feed told one thing wrong.</summary>
+        private sealed class TestFeed
+        {
+            private readonly Feed feed = new Feed();
+            private readonly FeedFault fault;
+            private int newest;
+
+            internal TestFeed(FeedFault fault) { this.fault = fault; }
+
+            internal void Sent(int gen)
+            {
+                if (fault == FeedFault.RefreshDrops) feed.Emptied();
+                if (fault == FeedFault.NewestOnly) feed.Ended(newest);
+                newest = gen;
+                feed.Sent(gen);
+            }
+            internal void Landed(int gen) { feed.Landed(gen); }
+            internal void Ended(int gen)
+            {
+                if (fault == FeedFault.NoFailure) return;
+                feed.Ended(fault == FeedFault.LateEnd ? newest : gen);
+            }
+            internal void Emptied() { feed.Emptied(); }
+            internal FeedState State { get { return fault == FeedFault.NullIsEmpty ? FeedState.Ready : feed.State; } }
+
+            /// <summary>The page's line over a list of these items, with no ladder content.</summary>
+            internal PageLine Line(List<Item> items) { return LineOf(State, Build(In(items)), 0); }
+        }
+
+        private static List<Item> NoItems() { return new List<Item>(); }
+
+        /// <summary>Each line in its turn, then a page with rows and no line.</summary>
+        private static bool FeedInTurn(out string why)
+        {
+            var f = new TestFeed(FeedFault.None);
+            f.Sent(1);
+            var first = f.Line(NoItems());
+            f.Ended(1);
+            var failed = f.Line(NoItems());
+            f.Sent(2);
+            var again = f.Line(NoItems());
+            f.Landed(2);
+            var empty = f.Line(NoItems());
+            f.Sent(3);
+            f.Landed(3);
+            var rows = f.Line(Fx());
+            why = first + ", " + failed + ", " + again + ", " + empty + ", " + rows;
+            return why == "Loading, Unavailable, Loading, NoMatch, None";
+        }
+
+        /// <summary>A list that was asked for and has not come is loading, not empty.</summary>
+        private static bool ClaimLoading(FeedFault fault, out string why)
+        {
+            var f = new TestFeed(fault);
+            f.Sent(1);
+            var line = f.Line(NoItems());
+            why = "line " + line;
+            return line == PageLine.Loading;
+        }
+
+        private static bool ClaimUnavailable(FeedFault fault, out string why)
+        {
+            var f = new TestFeed(fault);
+            f.Sent(1);
+            f.Ended(1);
+            var line = f.Line(NoItems());
+            why = "line " + line;
+            return line == PageLine.Unavailable;
+        }
+
+        /// <summary>A refresh keeps the rows while it is open and when it fails.</summary>
+        private static bool ClaimRetained(FeedFault fault, out string why)
+        {
+            var f = new TestFeed(fault);
+            f.Sent(1);
+            f.Landed(1);
+            var held = f.State;
+            f.Sent(2);
+            var open = f.State;
+            f.Ended(2);
+            var failed = f.State;
+            why = "held " + held + " open " + open + " failed " + failed;
+            return held == FeedState.Ready && open == FeedState.Ready && failed == FeedState.Ready;
+        }
+
+        /// <summary>Two requests are open; the newer one fails and the older one lands.</summary>
+        private static bool ClaimTwoRequests(FeedFault fault, out string why)
+        {
+            var f = new TestFeed(fault);
+            f.Sent(1);
+            f.Sent(2);
+            f.Ended(2);
+            var one = f.State;
+            f.Landed(1);
+            var landed = f.State;
+            why = "one open " + one + " landed " + landed;
+            return one == FeedState.Loading && landed == FeedState.Ready;
+        }
+
+        /// <summary>The list is dropped while a request is open: its late end, and its
+        /// late answer, change nothing for the request that follows.</summary>
+        private static bool ClaimDropped(FeedFault fault, out string why)
+        {
+            var f = new TestFeed(fault);
+            f.Sent(1);
+            f.Emptied();
+            f.Sent(2);
+            f.Ended(1);
+            var late = f.State;
+            f.Ended(2);
+            var ended = f.State;
+            f.Landed(1);
+            var dropped = f.State;
+            why = "late end " + late + " own end " + ended + " late answer " + dropped;
+            return late == FeedState.Loading && ended == FeedState.Unavailable && dropped == FeedState.Unavailable;
+        }
+
+        private delegate PageLine LineFn(FeedState feed, Plan plan, int ladderRows);
+
+        /// <summary>A page without a card is no empty page while ladder content stands.</summary>
+        private static bool ClaimLadders(LineFn line, out string why)
+        {
+            var entries = line(FeedState.Ready, Build(In(NoItems())), 3);
+            var note = line(FeedState.Ready, Build(In(NoItems())), 1);
+            var searched = line(FeedState.Ready, Build(In(NoItems(), search: "zzz")), 3);
+            var elsewhere = line(FeedState.Ready, Build(In(NoItems(), CatTrails)), 3);
+            why = "entries " + entries + " note " + note + " a search " + searched + " another category " + elsewhere;
+            return entries == PageLine.None && note == PageLine.None && searched == PageLine.NoMatch && elsewhere == PageLine.NoMatch;
+        }
+
+        /// <summary>Worn cards stand under the no-match line when nothing passes; one
+        /// that passes the search or the tick itself is a match.</summary>
+        private static bool ClaimWornNoMatch(LineFn line, out string why)
+        {
+            var w = new Worn { Trail = "tr_comet", Faces = L("fc_three") };
+            var nothing = Build(Wearing(w, In(Fx(), search: "zzz")));
+            string cards = J(Skus(nothing[Sec.Faces])) + " " + J(Skus(nothing[Sec.Trails])) + " of " + nothing.Total;
+            var none = line(FeedState.Ready, nothing, 0);
+            var trail = Build(Wearing(w, In(Fx(), search: "tr_comet")));
+            int byTrail = trail.Passed;
+            var found = line(FeedState.Ready, trail, 0);
+            var tick = Build(Wearing(w, In(Fx(), CatCosmetics, artists: L("Ola"))));
+            int byFace = tick.Passed;
+            var ticked = line(FeedState.Ready, tick, 0);
+            why = "nothing passes " + none + " with " + cards + "; the trail " + found + " " + byTrail + "; the face " + ticked + " " + byFace;
+            return none == PageLine.NoMatch && cards == "fc_three tr_comet of 2" && found == PageLine.None && byTrail == 1
+                   && ticked == PageLine.None && byFace == 1;
+        }
+
+        private static PageLine MutantLineNoLadders(FeedState feed, Plan plan, int ladderRows) { return LineOf(feed, plan, 0); }
+
+        private static PageLine MutantLineWornMatches(FeedState feed, Plan plan, int ladderRows)
+        {
+            plan.Passed = plan.Total;
+            return LineOf(feed, plan, ladderRows);
+        }
+
+        private static void FeedCases(SelfTestResult r)
+        {
+            string a, b;
+            Check(r, "feed: loading, then empty, then populated", FeedInTurn(out a), a);
+            Mutant(r, "mutant feed-null-is-empty: a missing list read as an empty one reds the loading claim",
+                   ClaimLoading(FeedFault.None, out a), a, ClaimLoading(FeedFault.NullIsEmpty, out b), b);
+            Mutant(r, "mutant feed-no-failure: a failed request that stays open reds the unavailable claim",
+                   ClaimUnavailable(FeedFault.None, out a), a, ClaimUnavailable(FeedFault.NoFailure, out b), b);
+            Mutant(r, "mutant feed-refresh-drops: a refresh that hides the rows reds the retained claim",
+                   ClaimRetained(FeedFault.None, out a), a, ClaimRetained(FeedFault.RefreshDrops, out b), b);
+            Mutant(r, "mutant feed-newest-only: the newest request alone reds the two-requests claim",
+                   ClaimTwoRequests(FeedFault.None, out a), a, ClaimTwoRequests(FeedFault.NewestOnly, out b), b);
+            Mutant(r, "mutant feed-late-end: an end from before the list was dropped reds the dropped claim",
+                   ClaimDropped(FeedFault.None, out a), a, ClaimDropped(FeedFault.LateEnd, out b), b);
+            Mutant(r, "mutant line-ladders-ignored: the no-match line over ladder content reds the ladder claim",
+                   ClaimLadders(LineOf, out a), a, ClaimLadders(MutantLineNoLadders, out b), b);
+            Mutant(r, "mutant line-worn-is-a-match: worn cards counted as matches red the worn claim",
+                   ClaimWornNoMatch(LineOf, out a), a, ClaimWornNoMatch(MutantLineWornMatches, out b), b);
         }
 
         // ── The fixture ─────────────────────────────────────────────────────

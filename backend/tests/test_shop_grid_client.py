@@ -177,6 +177,15 @@ SHOP_CASES = (
     "mutant slots-in-order: places given in section order red the later-section claim",
     "mutant slots-hard-cap: a pool that never passes 400 reds the many-worn claim",
     "mutant slots-grown-for-all: ordinary cards in the grown places red the shrink claim",
+    # shop fix 9 (rules 7 and 15): a page with nothing to list says why
+    "feed: loading, then empty, then populated",
+    "mutant feed-null-is-empty: a missing list read as an empty one reds the loading claim",
+    "mutant feed-no-failure: a failed request that stays open reds the unavailable claim",
+    "mutant feed-refresh-drops: a refresh that hides the rows reds the retained claim",
+    "mutant feed-newest-only: the newest request alone reds the two-requests claim",
+    "mutant feed-late-end: an end from before the list was dropped reds the dropped claim",
+    "mutant line-ladders-ignored: the no-match line over ladder content reds the ladder claim",
+    "mutant line-worn-is-a-match: worn cards counted as matches red the worn claim",
 )
 _CASE_LINE = re.compile(r"^\[shop\] (PASS|FAIL) \| case=([^|]+?) \|", re.M)
 
@@ -216,7 +225,9 @@ def test_every_bar_claim_has_its_mutant():
                   "off-tab claim", "the exit claim",
                   "many-cheaper claim", "filtered-out claim", "pins of another category red the category claim",
                   "not-worn claim", "multi-equip claim", "the face claim", "legacy-name claim", "folded-rung claim",
-                  "later-section claim", "many-worn claim", "shrink claim"):
+                  "later-section claim", "many-worn claim", "shrink claim",
+                  "the loading claim", "the unavailable claim", "the retained claim", "two-requests claim",
+                  "the dropped claim", "the ladder claim", "the worn claim"):
         assert any(claim in m for m in mutants), claim
 
 
@@ -263,6 +274,7 @@ SHOP_MEMBERS = (
     "private static ShopRules.Worn ShopWorn(ApiClient.PlayerStatsData s)",
     "private static HashSet<string> ShopWornFaces()",
     "private static string ShopGeneration(ApiClient.PlayerStatsData s)",
+    "private static bool ShowShopLine(ShopRules.PageLine line)",
     "private static void ReleaseShopCard(ShopRow r)",
     "private static void ShopPoolReset()",
     "private static GameObject CreateShopGrid(Transform parent, string name)",
@@ -986,6 +998,135 @@ def test_fix9_slice4_what_the_player_wears_has_a_card():
     }.items():
         assert text != cosmetics, label
         assert _worn_problems(native, text), "mutant %s passed" % label
+
+
+API = PLUGIN / "ApiClient.cs"
+CATALOGUES = PLUGIN / "I18nCatalogues.cs"
+BUILD_SIG = "private static GameObject BuildShopTab(Transform parent)"
+FETCH_SIG = "public static void FetchShopItems(string steamId = null)"
+IDENTITY_SIG = "internal static void OnLocalIdentityChanged()"
+CONSENT_SIG = "public static void OnConsentChanged()"
+LINE_WORDS = {
+    "Loading": "Loading...",
+    "Unavailable": "The shop could not be loaded. Press Refresh to try again.",
+    "NoMatch": "Nothing in the shop matches. Change the search, the artists or the category.",
+}
+
+
+def _feed_problems(api):
+    """The shop list's requests are told to the feed where they leave, land, fail
+    and are dropped, and where the list itself is dropped."""
+    out = []
+    fetch = _flat(_part(api, FETCH_SIG, "public static void FetchInventory(string steamId)"), FETCH_SIG)
+    for part, what in (
+        ("ShopFeed.Sent(gen); if (CachedShopItems == null) NativeUI.MarkDirty(); Plugin.Instance.StartCoroutine(",
+         "a request is not told before it leaves, or the page without a list is not marked"),
+        ('if (!success) { Plugin.Log.LogWarning("[SHOP] list " + AnswerNote(false, response)); '
+         "ShopFeed.Ended(gen); NativeUI.MarkDirty(); return; }",
+         "a failure does not end its request and mark the page"),
+        ("CachedShopItems = items; ShopFeed.Landed(gen);", "the list is kept without a word to the feed"),
+        ("else { ShopFeed.Ended(gen);", "a dropped answer does not end its request"),
+    ):
+        if part not in fetch:
+            out.append(what)
+    for last, sig in ((FETCH_SIG, IDENTITY_SIG), ("private static IEnumerator GetRequest(string url", CONSENT_SIG)):
+        if "CachedShopItems = null; ShopFeed.Emptied();" not in _flat(_part(api, sig, last), sig):
+            out.append("the list is dropped without a word to the feed in " + sig)
+    if api.count("CachedShopItems = ") != 3 or api.count("ShopFeed.") != 6:
+        out.append("the list is written, or the feed told, at another place")
+    return out
+
+
+def _line_problems(native):
+    """The page asks the rule which line it shows, as the first child of the
+    list, above the sections; the words are those of LINE_WORDS."""
+    out = []
+    page = _part(native, BUILD_SIG, APPLY_SIG)
+    build = _flat(page, BUILD_SIG)
+    made = build.find('txtShopLine = UIFactory.CreateText("SHLine", shopRowsContainer.transform, ')
+    if made < 0 or not made < build.find("shopRowsContainer.transform") < build.find("shopTitlesHeader = "):
+        out.append("the line is not the list's first child")
+    if "UIFactory.SetWordWrap(txtShopLine, true); (txtShopLine as Component)?.gameObject.SetActive(false);" not in build:
+        out.append("the line does not wrap, or does not start hidden")
+    refresh = _flat(page, REFRESH_SIG)
+    asked = refresh.find("bool lineOn = ShowShopLine(ShopRules.LineOf(ApiClient.ShopFeed.State, plan, inp.LadderRows));")
+    if not 0 <= refresh.find("var plan = ShopRules.Build(inp);") < asked:
+        out.append("the page does not ask the rule for its line after the plan")
+    if "int sibling = lineOn ? 1 : 0;" not in refresh:
+        out.append("the sections do not stand below the line")
+    show = _flat(page, "private static bool ShowShopLine(ShopRules.PageLine line)")
+    words = ('string words = line == ShopRules.PageLine.Loading ? I18n.Tr("%(Loading)s") '
+             ': line == ShopRules.PageLine.Unavailable ? I18n.Tr("%(Unavailable)s") : I18n.Tr("%(NoMatch)s");' % LINE_WORDS)
+    if words not in show:
+        out.append("the line does not say the state's own words")
+    if "go.transform.SetSiblingIndex(0);" not in show:
+        out.append("the line does not stand first while it shows")
+    if "bool same = words == shopLineText;" not in show or "if (!same) UIFactory.SetTextRaw(txtShopLine, words);" not in show:
+        out.append("the words are written though they did not change")
+    if ('float high = UIFactory.MeasureTextHeight(txtShopLine, "<b>" + words + "</b>", width); '
+            "UIFactory.SetPrefH(go, high > 0f ? Mathf.Ceil(high) : SHOP_LINE_FONT * 1.25f * 2f);") not in show:
+        out.append("the line's box does not take the measured height")
+    if 'txtShopLine = null; shopLineText = ""; shopLineWidth = 0f;' not in _flat(page, "private static void ShopPoolReset()"):
+        out.append("a rebuilt page keeps the old line")
+    return out
+
+
+def _line_row_problems(catalogues):
+    """Each of the line's words has one row in each catalogue, with the key's tags."""
+    out = []
+    marks = re.compile(r"<[^>]+>|\{\d+\}")
+    starts = [catalogues.index("Dictionary<string, string> %s = " % lang) for lang in ("ES", "RU", "UK", "SV")]
+    for lang, at, end in zip(("ES", "RU", "UK", "SV"), starts, starts[1:] + [len(catalogues)]):
+        for key in LINE_WORDS.values():
+            rows = re.findall(r'^\s*\["%s"\] = "([^"]+)",$' % re.escape(key), catalogues[at:end], re.M)
+            if len(rows) != 1 or rows[0] == key or marks.findall(rows[0]) != marks.findall(key):
+                out.append("%s has no row of its own for: %s" % (lang, key))
+    return out
+
+
+def test_fix9_slice5_a_page_with_nothing_to_list_says_why():
+    """Shop fix 9, rules 7 and 15. The behaviour runs in suite `shop` (the `feed`
+    and `line` cases); this holds the client, the page and the catalogues to it."""
+    api, native = API.read_text(encoding="utf-8"), NATIVE.read_text(encoding="utf-8")
+    catalogues = CATALOGUES.read_text(encoding="utf-8")
+    assert _feed_problems(api) == []
+    assert _line_problems(native) == []
+    assert _line_row_problems(catalogues) == []
+    for label, text in {
+        "untold": api.replace("            ShopFeed.Sent(gen);\n", "", 1),
+        "a failure stays open": api.replace(
+            "                    ShopFeed.Ended(gen);\n                    NativeUI.MarkDirty();\n", "                    NativeUI.MarkDirty();\n", 1),
+        "a failure unseen": api.replace(
+            "                    ShopFeed.Ended(gen);\n                    NativeUI.MarkDirty();\n", "                    ShopFeed.Ended(gen);\n", 1),
+        "landed untold": api.replace("                    ShopFeed.Landed(gen);\n", "", 1),
+        "a dropped answer stays open": api.replace(
+            "                {\n                    ShopFeed.Ended(gen);\n", "                {\n", 1),
+        "another account untold": api.replace("            CachedShopItems = null;\n            ShopFeed.Emptied();\n",
+                                              "            CachedShopItems = null;\n", 1),
+        "consent untold": api.replace("                CachedShopItems = null;\n                ShopFeed.Emptied();\n",
+                                      "                CachedShopItems = null;\n", 1),
+    }.items():
+        assert text != api, label
+        assert _feed_problems(text), "mutant %s passed" % label
+    asks = "ShowShopLine(ShopRules.LineOf(ApiClient.ShopFeed.State, plan, inp.LadderRows))"
+    for label, text in {
+        "a header before it": native.replace(
+            "            txtShopLine = UIFactory.CreateText(",
+            '            CreateSectionHeader(shopRowsContainer.transform, "SHX", "");\n            txtShopLine = UIFactory.CreateText(', 1),
+        "no rule": native.replace(asks, "ShowShopLine(plan.Total == 0 ? ShopRules.PageLine.NoMatch : ShopRules.PageLine.None)", 1),
+        "the ladders unread": native.replace(asks, asks.replace("inp.LadderRows", "0"), 1),
+        "a section first": native.replace("int sibling = lineOn ? 1 : 0;", "int sibling = 0;", 1),
+        "the words of the games' search": native.replace('I18n.Tr("%s")' % LINE_WORDS["NoMatch"], 'I18n.Tr("No matches.")', 1),
+        "written each time": native.replace("if (!same) UIFactory.SetTextRaw(txtShopLine, words);",
+                                            "UIFactory.SetTextRaw(txtShopLine, words);", 1),
+        "one fixed height": native.replace("high > 0f ? Mathf.Ceil(high) : SHOP_LINE_FONT * 1.25f * 2f", "22f", 1),
+    }.items():
+        assert text != native, label
+        assert _line_problems(text), "mutant %s passed" % label
+    for key in (LINE_WORDS["Unavailable"], LINE_WORDS["NoMatch"]):
+        at = catalogues.rindex('            ["%s"] = ' % key)
+        gone = catalogues[:at] + catalogues[catalogues.index("\n", at) + 1:]
+        assert _line_row_problems(gone), "a missing row passed: " + key
 
 
 def _m1_problems(native):

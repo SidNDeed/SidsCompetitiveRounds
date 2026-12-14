@@ -3955,6 +3955,10 @@ namespace CompetitiveRounds
         }
 
         public static List<ShopItemData> CachedShopItems { get; private set; }
+        // Shop fix 9 (rules 7 and 15): the requests behind CachedShopItems, so the
+        // page can tell a list that is on its way from one that could not be had,
+        // and both from an empty one. It is told wherever that cache is written.
+        internal static readonly ShopRules.Feed ShopFeed = new ShopRules.Feed();
         public static List<ShopItemData> CachedInventory { get; private set; }
 
         // Music entitlement snapshot generation — stamped at request DISPATCH,
@@ -4001,6 +4005,7 @@ namespace CompetitiveRounds
         {
             _shopCacheEpoch++;
             CachedShopItems = null;
+            ShopFeed.Emptied();
             CachedInventory = null;
             // Player Cards (c4): the same rule — the epoch first, then the clears.
             _pcCacheEpoch++;
@@ -4042,9 +4047,19 @@ namespace CompetitiveRounds
             // Anonymous fetch => "" — the identity check at landing treats it
             // as current only while the local identity is still unresolved.
             string entitlementSid = string.IsNullOrEmpty(steamId) ? "" : steamId;
+            // Before the coroutine: a request refused before it leaves ends inside
+            // StartCoroutine. With no list held the page shows that one is asked for.
+            ShopFeed.Sent(gen);
+            if (CachedShopItems == null) NativeUI.MarkDirty();
             Plugin.Instance.StartCoroutine(GetRequest(url, (success, response) =>
             {
-                if (!success) { Plugin.Log.LogWarning("[SHOP] list " + AnswerNote(false, response)); return; }
+                if (!success)
+                {
+                    Plugin.Log.LogWarning("[SHOP] list " + AnswerNote(false, response));
+                    ShopFeed.Ended(gen);
+                    NativeUI.MarkDirty();
+                    return;
+                }
                 // I10: parse into a LOCAL first; the raw cache commits only
                 // while consent, identity, epoch and dispatch generation are
                 // ALL still current — a slow pre-revoke / pre-purchase /
@@ -4068,10 +4083,12 @@ namespace CompetitiveRounds
                 {
                     _shopItemsCommittedGen = gen;
                     CachedShopItems = items;
+                    ShopFeed.Landed(gen);
                     Plugin.Log.LogInfo($"[SHOP] loaded {items.Count} items");
                 }
                 else
                 {
+                    ShopFeed.Ended(gen);
                     Plugin.Log.LogInfo("[SHOP] stale shop snapshot dropped (a newer read or identity owns the cache)");
                 }
                 // The music albums were withdrawn after community feedback;
@@ -25842,6 +25859,7 @@ namespace CompetitiveRounds
                 CachedRecentMultimode = null;
                 CachedAchievements = null;
                 CachedShopItems = null;
+                ShopFeed.Emptied();
                 CachedInventory = null;
                 // Music [G11]: revoke outranks every in-flight shop response —
                 // the store advances its generation past the dispatch high

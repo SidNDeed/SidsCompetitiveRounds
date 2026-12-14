@@ -12638,6 +12638,13 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         private static RectTransform shopContentRT;
         private static object txtShopEquipHint;   // T4: the one equip line at the top
         private static object txtShopCap;   // shop fix 8 (HIGH 2): a visible plan over the cap says so here
+        // Shop fix 9 (rules 7 and 15): the list's first line, for a page that is
+        // loading, could not be loaded or has no match; the words it holds, and the
+        // width its height was measured at.
+        private const float SHOP_LINE_FONT = 16f;
+        private static object txtShopLine;
+        private static string shopLineText = "";
+        private static float shopLineWidth;
         // Shop fix 8 (MEDIUM 1): the artist picker's pick, so a refresh and a paint
         // know that the open picker is the shop's.
         private static readonly Action<string> shopArtistPickFn = k => ToggleShopArtist(k);
@@ -12984,6 +12991,12 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             shopRowsContainer = sv.content;
             shopScrollGO = sv.scrollGO;
             shopContentRT = sv.contentRT;
+
+            // Shop fix 9 (rules 7 and 15): the first child, hidden until ShowShopLine needs it.
+            txtShopLine = UIFactory.CreateText("SHLine", shopRowsContainer.transform, "", SHOP_LINE_FONT, C_LABEL,
+                UIFactory.AlignTopLeft, sizeDelta: new Vector2(900, 22));
+            UIFactory.SetWordWrap(txtShopLine, true);
+            (txtShopLine as Component)?.gameObject.SetActive(false);
 
             // Section headers - persistent; re-ordered in RefreshShop via SetSiblingIndex.
             shopTitlesHeader = CreateSectionHeader(shopRowsContainer.transform, "SHHT",
@@ -13481,6 +13494,10 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             // refresh took back is.
             if (artistRowsMoved && pickerGO != null && pickerPickFn == shopArtistPickFn) RebuildPickerList();
 
+            // Shop fix 9 (rules 7 and 15): a page with nothing to list says why, above
+            // its sections.
+            bool lineOn = ShowShopLine(ShopRules.LineOf(ApiClient.ShopFeed.State, plan, inp.LadderRows));
+
             // Shop fix 8 (HIGH 2): the difference over the pool. Every card of the
             // visible plan gets a slot whenever the visible plan fits the cap
             // (hidden sections hand theirs over first, d.Moves); a card with no
@@ -13513,8 +13530,8 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
 
             // The sections in the tab order (v1.32 item 9): each header, then its
             // grid. Titles: the header, the free titles' grid, the ladder entries,
-            // the priced titles' grid.
-            int sibling = 0;
+            // the priced titles' grid. The page's line, while it shows, stands before them.
+            int sibling = lineOn ? 1 : 0;
             for (int sec = 0; sec < ShopRules.SectionCount; sec++)
             {
                 var id = (ShopRules.Sec)sec;
@@ -13675,6 +13692,33 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             if (on) UIFactory.SetTextRaw(txtShopCap, I18n.TrF("<color=#FFCC66>{0} more items match than the shop can show - narrow the search or pick a category.</color>", unslotted));
         }
 
+        /// <summary>Shop fix 9 (rules 7 and 15): shows the page's line as the list's
+        /// first child, or hides it; true while it shows. The words are written only
+        /// when they change (another line, another language). They wrap at the
+        /// content's width, and the box takes the height measured there; a width or
+        /// a font that cannot be measured yet gives it two lines.</summary>
+        private static bool ShowShopLine(ShopRules.PageLine line)
+        {
+            var go = (txtShopLine as Component)?.gameObject;
+            if (go == null) return false;
+            bool on = line != ShopRules.PageLine.None;
+            if (go.activeSelf != on) go.SetActive(on);
+            if (!on) return false;
+            go.transform.SetSiblingIndex(0);
+            string words = line == ShopRules.PageLine.Loading ? I18n.Tr("Loading...")
+                : line == ShopRules.PageLine.Unavailable ? I18n.Tr("The shop could not be loaded. Press Refresh to try again.")
+                : I18n.Tr("Nothing in the shop matches. Change the search, the artists or the category.");
+            float width = shopContentRT != null ? shopContentRT.rect.width : 0f;
+            bool same = words == shopLineText;
+            if (same && Mathf.Abs(width - shopLineWidth) < 0.5f) return true;
+            if (!same) UIFactory.SetTextRaw(txtShopLine, words);
+            shopLineText = words;
+            shopLineWidth = width;
+            float high = UIFactory.MeasureTextHeight(txtShopLine, "<b>" + words + "</b>", width);
+            UIFactory.SetPrefH(go, high > 0f ? Mathf.Ceil(high) : SHOP_LINE_FONT * 1.25f * 2f);
+            return true;
+        }
+
         private static void ReleaseShopCard(ShopRow r)
         {
             if (r == null) return;
@@ -13694,6 +13738,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             shopHeld = null;
             for (int i = 0; i < ShopRules.SectionCount; i++) { shopGrids[i] = null; shopSlots[i].Clear(); }
             shopArtistDropBtn = null; shopArtistDropTxt = null; shopSearchField = null; txtShopEquipHint = null; shopContentRT = null;
+            txtShopLine = null; shopLineText = ""; shopLineWidth = 0f;
         }
 
         // One grid per section (T1, after the community fork's CreateShopGrid). It

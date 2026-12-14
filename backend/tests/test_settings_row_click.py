@@ -3568,34 +3568,34 @@ G19_K_CALL = {
     'RemoveId': ('MailUI.cs:1652', 'removes the id from the list it is given', ()),
     'FetchBlocks': ('MailUI.cs:778', "refetches this client's own block list", ()),
     'Say': ('PlayerCardsUI.cs:288', 'a notice of its text', ()),
-    'ConfirmUnban': ('NativeUI.cs:25184', 'opens the unban confirm for the target id it is given; the confirm unbans that id', ()),
+    'ConfirmUnban': ('NativeUI.cs:25229', 'opens the unban confirm for the target id it is given; the confirm unbans that id', ()),
     'BeginOpenHeld': ('PlayerCardsUI.cs:3047', 'opens the held pack whose id it is given', ()),
     'MailClient.AddBlock': ('MailClient.cs:595', 'blocks the steam id it is given', ()),
     'MailClient.Delete': ('MailClient.cs:535', 'deletes the message id it is given', ()),
-    'ApiClient.ArtistSetName': ('ApiClient.cs:7688', 'posts its arguments', ()),
-    'ApiClient.ArtistSetDesc': ('ApiClient.cs:7700', 'posts its arguments', ()),
-    'ApiClient.ArtistSetPrice': ('ApiClient.cs:7676', 'posts its arguments', ()),
-    'ApiClient.ArtistSetStock': ('ApiClient.cs:7780', 'posts its arguments', ()),
-    'ApiClient.ArtistGift': ('ApiClient.cs:8474', 'posts its arguments', ()),
-    'ApiClient.ArtistBlock': ('ApiClient.cs:8486', 'posts its arguments', ()),
-    'ApiClient.ArtistStartCatalogPlacementRevision': ('ApiClient.cs:8356', 'posts its arguments', ()),
-    'ApiClient.ArtistUpdateCosmeticPlacement': ('ApiClient.cs:8330', 'posts its arguments', ()),
-    'ApiClient.AdminSetItemArtist': ('ApiClient.cs:8613', 'posts its arguments', ()),
-    'ApiClient.AdminSetArtist': ('ApiClient.cs:8602', 'posts its arguments', ()),
-    'ApiClient.AdminSetI18nGrant': ('ApiClient.cs:8578', 'posts its arguments', ()),
-    'ApiClient.AdminCreateAlert': ('ApiClient.cs:15998', 'posts its arguments', ()),
-    'ApiClient.AdminRevokeAlert': ('ApiClient.cs:16012', 'posts its arguments', ()),
-    'ApiClient.FfaCreateLobby': ('ApiClient.cs:20887', 'posts its arguments', ()),
-    'ApiClient.FfaJoinLobby': ('ApiClient.cs:20916', 'posts its arguments; whether a refusal is a recovery is its caller\'s argument (SETTINGS-R7 H4)', ()),
-    'ApiClient.OvtLobbyCreate': ('ApiClient.cs:23558', 'posts its arguments', ()),
-    'ApiClient.TeamLobbyCreate': ('ApiClient.cs:23552', 'posts its arguments', ()),
-    'ApiClient.FetchCosmeticSubmissionPreview': ('ApiClient.cs:8308', 'fetches the submission id it is given', ()),
+    'ApiClient.ArtistSetName': ('ApiClient.cs:7705', 'posts its arguments', ()),
+    'ApiClient.ArtistSetDesc': ('ApiClient.cs:7717', 'posts its arguments', ()),
+    'ApiClient.ArtistSetPrice': ('ApiClient.cs:7693', 'posts its arguments', ()),
+    'ApiClient.ArtistSetStock': ('ApiClient.cs:7797', 'posts its arguments', ()),
+    'ApiClient.ArtistGift': ('ApiClient.cs:8491', 'posts its arguments', ()),
+    'ApiClient.ArtistBlock': ('ApiClient.cs:8503', 'posts its arguments', ()),
+    'ApiClient.ArtistStartCatalogPlacementRevision': ('ApiClient.cs:8373', 'posts its arguments', ()),
+    'ApiClient.ArtistUpdateCosmeticPlacement': ('ApiClient.cs:8347', 'posts its arguments', ()),
+    'ApiClient.AdminSetItemArtist': ('ApiClient.cs:8630', 'posts its arguments', ()),
+    'ApiClient.AdminSetArtist': ('ApiClient.cs:8619', 'posts its arguments', ()),
+    'ApiClient.AdminSetI18nGrant': ('ApiClient.cs:8595', 'posts its arguments', ()),
+    'ApiClient.AdminCreateAlert': ('ApiClient.cs:16015', 'posts its arguments', ()),
+    'ApiClient.AdminRevokeAlert': ('ApiClient.cs:16029', 'posts its arguments', ()),
+    'ApiClient.FfaCreateLobby': ('ApiClient.cs:20904', 'posts its arguments', ()),
+    'ApiClient.FfaJoinLobby': ('ApiClient.cs:20933', 'posts its arguments; whether a refusal is a recovery is its caller\'s argument (SETTINGS-R7 H4)', ()),
+    'ApiClient.OvtLobbyCreate': ('ApiClient.cs:23575', 'posts its arguments', ()),
+    'ApiClient.TeamLobbyCreate': ('ApiClient.cs:23569', 'posts its arguments', ()),
+    'ApiClient.FetchCosmeticSubmissionPreview': ('ApiClient.cs:8325', 'fetches the submission id it is given', ()),
     'ApiClient.FetchActiveTeamSeries': ('ApiClient.cs:3849', 'a fetch', ()),
-    'ApiClient.FetchPlayerStats': ('ApiClient.cs:10807', 'a fetch of the id it is given', ('CachedPlayerStats',)),
+    'ApiClient.FetchPlayerStats': ('ApiClient.cs:10824', 'a fetch of the id it is given', ('CachedPlayerStats',)),
     'ApiClient.FetchActiveSeries': ('ApiClient.cs:3266', 'a fetch of the id it is given', ('CachedActiveSeries',)),
     'ApiClient.FetchMyBets': ('ApiClient.cs:3477', 'a fetch of the id it is given', ('CachedMyBets',)),
-    'ApiClient.FetchRecordsBoard': ('ApiClient.cs:11770', 'a fetch of the board it is given', ()),
-    'ApiClient.FetchPcMe': ('ApiClient.cs:4913', 'a fetch of the id it is given', ('CachedPcMe',)),
+    'ApiClient.FetchRecordsBoard': ('ApiClient.cs:11787', 'a fetch of the board it is given', ()),
+    'ApiClient.FetchPcMe': ('ApiClient.cs:4930', 'a fetch of the id it is given', ('CachedPcMe',)),
 }
 G19_K_SELF = {
     'NametagStyler.PublishToPhoton': ('NametagStyler.cs:407', "republishes the local player's nametag style from the local player's own stats"),
@@ -3620,28 +3620,28 @@ G19_K_PURE.update({
     'CleanSubject': 'MailUI.cs:1584: trims the subject it is given',
     'CleanBody': 'MailUI.cs:1597: trims the body it is given',
     'Fingerprint': 'MailUI.cs:1356: a hash of its arguments',
-    'TrMetric': 'NativeUI.cs:18945: translates the metric key it is given',
-    'ApiClient.PcErrorCode': 'ApiClient.cs:6889: parses the response it is given',
-    'ApiClient.PcStr': 'ApiClient.cs:6244: parses the response it is given',
-    'ApiClient.PcTopLevel': 'ApiClient.cs:6172: parses the response it is given',
+    'TrMetric': 'NativeUI.cs:18990: translates the metric key it is given',
+    'ApiClient.PcErrorCode': 'ApiClient.cs:6906: parses the response it is given',
+    'ApiClient.PcStr': 'ApiClient.cs:6261: parses the response it is given',
+    'ApiClient.PcTopLevel': 'ApiClient.cs:6189: parses the response it is given',
     'MailClient.RetryAfterSeconds': 'MailClient.cs:396: parses the response it is given',
     'MailClient.ErrorDetail': 'MailClient.cs:424: parses the response it is given',
     # client fold 7 fix 1, P-G19: the admin roster flows (ROSTER-OWNER-1's port, 6958fdf2) word their confirm
     # and result text by these two; each body reads only its arguments: AdminDisplay a StringBuilder over its
     # value, then Trunc; AdminRosterOkText the answer's status word (ExtractJsonStringPublic of the answer it
     # is given), AdminDisplay of the id it is given and I18n.TrF. The E2 lint reads both bodies.
-    'AdminDisplay': 'NativeUI.cs:24898: flattens and truncates the value it is given',
+    'AdminDisplay': 'NativeUI.cs:24943: flattens and truncates the value it is given',
     'AdminRosterOkText': "NativeUI.Admin.cs:2063: the result text of the answer and the id it is given",
 })
 G19_K_LOCAL.update({
     'LocalId': "PlayerCardsUI.cs:279: the local player's own steam id",
-    'ApiClient.BestKnownPhotonRegion': "ApiClient.cs:28116: this client's own Photon region",
+    'ApiClient.BestKnownPhotonRegion': "ApiClient.cs:28134: this client's own Photon region",
     'SettingsModel.SubTabHomes': "a static readonly table of the settings sub-tab homes (a field, SettingsModel.cs line 20)",
     'SettingsModel.ResetSet': "SettingsModel.cs:108: the keys of the settings home it is given (this client's own configuration)",
     'SettingsDescriptorWriters.InvokeReset': "SettingsDescriptorWriters.g.cs:16: resets the local setting it is given",
 })
 G19_W_PAINTED = {
-    'TFencedTournament': 'NativeUI.cs:26331: returns the cached snapshot only when it IS the object the tournament panel last painted (ReferenceEquals tPaintedTournament) and of the selected kind, else null with a notice',
+    'TFencedTournament': 'NativeUI.cs:26376: returns the cached snapshot only when it IS the object the tournament panel last painted (ReferenceEquals tPaintedTournament) and of the selected kind, else null with a notice',
     'FfaCfgShown': 'NativeUI.cs:4111: the value the stepper of that field shows (ffa*Painted, written with its text in RefreshFfaTab); -1 before the first paint, when the step refuses',
     'ShownPack': 'PlayerCardsUI.cs:3482: the pack the reveal panel shows (packHistory at historyIndex, both written by the reveal and its arrows)',
 }
@@ -3821,10 +3821,10 @@ G19_OWN_STATICS = {
 # M4's surface ticket is a count of this client's own requests that open a surface, which
 # the completion compares before it opens one; it chooses no target and no argument.
 G19_K_CALL = dict(G19_K_CALL, **{
-    'ApiClient.FollowUp': ('ApiClient.cs:7467', "sends the request it is handed as the identity current now, under its route's flag", ()),
+    'ApiClient.FollowUp': ('ApiClient.cs:7484', "sends the request it is handed as the identity current now, under its route's flag", ()),
     # CLIENT-FOLD-6 FIX 1C C3: the Shop's buy and equip answers write the status line through SetShopStatus, which is
     # the SetTextRaw write those answers made before, with the text's tags lifted against the page.
-    'SetShopStatus': ('NativeUI.cs:12891', "writes its text, its tags lifted against the page, to the Shop's own status line", ()),
+    'SetShopStatus': ('NativeUI.cs:12898', "writes its text, its tags lifted against the page, to the Shop's own status line", ()),
     # CLIENT-FOLD-6 FIX 1 M1: an admin page's toast is ShowNotification's notice, marked so that the page's departure
     # erases it (the record-exclusion answers of BuildCompareRecordsPanel show it).
     'CompetitiveUI.ShowAdminNotification': ('CompetitiveUI.cs:78', "queues a notice of its text, marked as an admin page's toast", ()),
@@ -3847,7 +3847,7 @@ G19_SITE_ACCEPT.update({
 # ModerationShown is a function of its arguments. The statement calls show the answer's result, queue
 # an admin toast, ask the Server page's read again on that page, or post their arguments.
 G19_K_LOCAL.update({
-    'Ticketed': "NativeUI.cs:25574: takes this client's surface ticket at the send and returns the answer's completion",
+    'Ticketed': "NativeUI.cs:25619: takes this client's surface ticket at the send and returns the answer's completion",
     'TicketedArtist': "NativeUI.cs:10996: Ticketed over the artist result notice of the words it is given",
     'SurfaceDue': "NativeUI.cs:2926: compares the ticket it is given with this client's own request count and page",
 })
@@ -3855,11 +3855,11 @@ G19_K_PURE.update({
     'OverlayRules.ModerationShown': "OverlayRules.cs:186: the text its arguments choose",
 })
 G19_K_CALL = dict(G19_K_CALL, **{
-    'ShowModerationResult': ('NativeUI.cs:25555', "shows the answer's result under the page ticket it is given", ()),
-    'ShowModerationLate': ('NativeUI.cs:25566', "queues an admin toast of its text", ()),
+    'ShowModerationResult': ('NativeUI.cs:25600', "shows the answer's result under the page ticket it is given", ()),
+    'ShowModerationLate': ('NativeUI.cs:25611', "queues an admin toast of its text", ()),
     'AdminServerChanged': ('NativeUI.Admin.cs:1865', "asks the Server page's read again while that page is shown", ()),
-    'ApiClient.AdminRosterAdd': ('ApiClient.cs:9887', 'posts its arguments', ()),
-    'ApiClient.AdminRosterRemove': ('ApiClient.cs:9897', 'posts its arguments', ()),
+    'ApiClient.AdminRosterAdd': ('ApiClient.cs:9904', 'posts its arguments', ()),
+    'ApiClient.AdminRosterRemove': ('ApiClient.cs:9914', 'posts its arguments', ()),
 })
 # SHOP-REDESIGN-1: the artist filter became a multi-select picker (T3); its pick ticks or unticks one name in the
 # shop's own filter (shop fix 7: or, for the picker's All, clears it) and marks the page, nothing else. Every press of
@@ -3867,10 +3867,10 @@ G19_K_CALL = dict(G19_K_CALL, **{
 # compares the binding's first field with the sku. Shop fix 9: one object of ShopRules holds that filter: its ticks, what
 # the picker offers and the rows it last painted.
 G19_K_CALL = dict(G19_K_CALL, **{
-    'ToggleShopArtist': ('NativeUI.cs:13792', "ticks or unticks the name it is given in the Shop's own artist filter, or clears that filter for the picker's All, and marks the page", ()),
+    'ToggleShopArtist': ('NativeUI.cs:13837', "ticks or unticks the name it is given in the Shop's own artist filter, or clears that filter for the picker's All, and marks the page", ()),
 })
 G19_K_PURE.update({
-    'ShopRules.PressAllowed': "ShopRules.cs:624: whether the card is shown and its binding names the sku it is given",
+    'ShopRules.PressAllowed': "ShopRules.cs:629: whether the card is shown and its binding names the sku it is given",
 })
 _G19_LAM =re.compile(r"(\(\s*[^()]*\)|\b\w+)\s*=>|\bdelegate\s*(\([^()]*\))?\s*(?=\{)")
 _G19_DECL = re.compile(r"(?:\b(var|[A-Za-z_][\w.]*(?:<[^<>;=()]*(?:<[^<>;=()]*>)?[^<>;=()]*>)?(?:\[\])?\??)\s+(\w+)\s*(?==|;|\bin\b|\)|,))"
@@ -4081,9 +4081,9 @@ G19_NOTICE_ONLY = {
     # these rows K6 no longer saw those notices' arguments (the translator grant's
     # ToUpperInvariant went unused).
     "TicketedArtist": (r"TicketedArtist", True, "NativeUI.cs:10996: its words become the artist result notice (P2-F1)"),
-    "ShowModerationLate": (r"ShowModerationLate", True, "NativeUI.cs:25566: queues an admin toast of its text"),
+    "ShowModerationLate": (r"ShowModerationLate", True, "NativeUI.cs:25611: queues an admin toast of its text"),
     "ShowModerationResult": (r"ShowModerationResult", True,
-                             "NativeUI.cs:25555: the admin answer's toast or refusal popup of its words"),
+                             "NativeUI.cs:25600: the admin answer's toast or refusal popup of its words"),
     "Plugin.Log.Log*": (r"Plugin\s*\.\s*Log\s*\.\s*Log\w+", True, "the plugin logger"),
     "Debug.Log*": (r"Debug\s*\.\s*Log\w*", True, "the engine logger"),
     "DrvNote": (r"DrvNote", True, "the settings drive's log line (the test seam)"),
