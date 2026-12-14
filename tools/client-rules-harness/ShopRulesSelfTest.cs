@@ -32,254 +32,607 @@ namespace CompetitiveRounds
             PoolCases(r);
             PressCases(r);
             MutantCases(r);
-            MomentCases(r);
-            WatchCases(r);
+            DwellCases(r);
             ReclaimCases(r);
             PickerCases(r);
             return r;
         }
 
-        // ── Shop fix 8 (HIGH 1): the press buys what the card showed at the press ─
+        // ── Shop fix 9 (rules 1, 3 and 12): a press counts on a card that stood still ─
 
-        private delegate bool MomentFn(int pressFrame, float pressAt, int boundFrame, float boundAt,
-                                       int bindsAtPress, int bindsNow, float guard);
-
-        /// <summary>The page's frame order on one slot: bound to A at frame 1, then
-        /// in frame 40 (t 2.0 s) a repaint binds B and the press lands; the
-        /// release comes at frame 44.</summary>
-        private static bool ClaimSameFrame(MomentFn fn, out string why)
+        /// <summary>The one part that a mutant takes out of the rule.</summary>
+        private enum Gone
         {
-            // the repaint ran first: the press sees B's bind stamped in its own frame
-            bool repaintFirst = fn(40, 2.0f, 40, 2.0f, 2, 2, ClickGuardSeconds);
-            // the press ran first: the bind count moves before the release
-            bool pressFirst = fn(40, 2.0f, 1, 0.1f, 1, 2, ClickGuardSeconds);
-            // a rebind inside the click guard's time before the press
-            bool justBefore = fn(40, 2.0f, 37, 1.9f, 2, 2, ClickGuardSeconds);
-            why = "repaint first " + repaintFirst + " press first " + pressFirst + " guard " + justBefore;
-            return !repaintFirst && !pressFirst && !justBefore;
+            Nothing, Time, Binding, Showing, Scroll, Layout, Buttons, Hit, Leaving, Picture, Children, Repaint,
+            HeldBinding, HeldShowing, Once, Submit, Fresh, Gate, Exit
         }
 
-        /// <summary>Press on A at frame 40, a repaint binds B at frame 42, the
-        /// release at frame 44 (B's bind is older than the guard by then).</summary>
-        private static bool ClaimBetween(MomentFn fn, out string why)
+        /// <summary>A card's four actions, in the order of its button row.</summary>
+        private enum CardAct { Buy, Preview, Artist, SetActive }
+        private static readonly CardAct[] CardActs = { CardAct.Buy, CardAct.Preview, CardAct.Artist, CardAct.SetActive };
+
+        /// <summary>The shipped rule, or the shipped rule with one part of what goes
+        /// into it taken out.</summary>
+        private sealed class TestDwell
         {
-            bool buys = fn(40, 2.0f, 1, 0.1f, 1, 2, ClickGuardSeconds);
-            why = "buys " + buys;
-            return !buys;
+            private readonly PressDwell d = new PressDwell();
+            private readonly Gone gone;
+            private Sight last;        // what the last look saw
+            private Sight pressed;     // what the last press gave the rule, with its frame and time
+            private int pressFrame;
+            private long pressAt;
+            internal float PointX;     // where the pointer stands, for a dwell per point
+
+            internal TestDwell(Gone gone) { this.gone = gone; }
+            internal object Card { get { return d.Card; } }
+            internal long Stood(long now) { return d.Stood(now); }
+            internal bool RepaintBinds { get { return gone == Gone.Repaint; } }
+
+            /// <summary>The sight as the mutant's eye has it.</summary>
+            private Sight See(Sight s)
+            {
+                if (gone == Gone.Binding) s.Binds = 0;
+                if (gone == Gone.Showing) s.Hidden = 0;
+                if (gone == Gone.Scroll) s.Y = 0f;
+                if (gone == Gone.Layout) { s.X = 0f; s.W = 0f; s.H = 0f; }
+                if (gone == Gone.Buttons) s.Buttons = 0;
+                if (gone == Gone.Children) s.X += PointX;
+                return s;
+            }
+
+            /// <summary>Twice the frame number leaves room for a second look in one
+            /// frame: the clock that starts before the picture is out.</summary>
+            private int FrameOf(int frame) { return gone == Gone.Picture ? 2 * frame : frame; }
+
+            internal void Look(bool shop, Func<Sight> under, int frame, long now)
+            {
+                bool active = shop || gone == Gone.Gate;
+                if (!active && gone == Gone.Exit) return;
+                if (active && gone == Gone.Leaving && under().Card == null) return;
+                Func<Sight> eye = () => last = See(under());
+                d.Look(active, eye, FrameOf(frame), now);
+                if (gone == Gone.Picture) d.Look(active, eye, FrameOf(frame) + 1, now);
+            }
+
+            internal bool Arms(Sight hit, int frame, long now)
+            {
+                pressed = gone == Gone.Hit ? last : See(hit);
+                pressFrame = FrameOf(frame);
+                pressAt = gone == Gone.Time ? now + 1 : now;
+                return d.Arms(pressed, pressFrame, pressAt);
+            }
+
+            /// <summary>A press that took the last look's card knows no other card at
+            /// its release.</summary>
+            internal bool Fires(Sight card)
+            {
+                Sight s = gone == Gone.Hit ? pressed : See(card);
+                if (gone == Gone.HeldBinding) s.Binds = pressed.Binds;
+                if (gone == Gone.HeldShowing) s.Hidden = pressed.Hidden;
+                bool fires = d.Fires(s);
+                if (fires && gone == Gone.Once) d.Arms(pressed, pressFrame, pressAt);
+                return fires;
+            }
+
+            /// <summary>A Submit, as the callbacks decide it: Buy and Set Active ask
+            /// the card's stamp, Preview and Artist ask nothing.</summary>
+            internal bool Submits(BindStamp bind, CardAct act, Sight card, int frame, long now)
+            {
+                if (gone == Gone.Submit && !Arms(card, frame, now)) return false;
+                if (act == CardAct.Preview || act == CardAct.Artist) return true;
+                return gone == Gone.Fresh ? bind.Submits(int.MinValue, now / 1000f, 0f)
+                                          : bind.Submits(frame, now / 1000f, ClickGuardSeconds);
+            }
         }
 
-        /// <summary>A slot bound at frame 1 and untouched since: the press buys.</summary>
-        private static bool ClaimUntouched(MomentFn fn, out string why)
-        {
-            bool buys = fn(40, 2.0f, 1, 0.1f, 1, 1, ClickGuardSeconds);
-            why = "buys " + buys;
-            return buys;
-        }
-
-        private static bool MutantMomentNoFresh(int pressFrame, float pressAt, int boundFrame, float boundAt,
-                                                int bindsAtPress, int bindsNow, float guard)
-        {
-            return bindsNow == bindsAtPress;
-        }
-
-        private static bool MutantMomentNoRelease(int pressFrame, float pressAt, int boundFrame, float boundAt,
-                                                  int bindsAtPress, int bindsNow, float guard)
-        {
-            return boundFrame != pressFrame && pressAt - boundAt >= guard;
-        }
-
-        private static bool MutantMomentRefuseAll(int pressFrame, float pressAt, int boundFrame, float boundAt,
-                                                  int bindsAtPress, int bindsNow, float guard)
-        {
-            return false;
-        }
-
-        private static void MomentCases(SelfTestResult r)
-        {
-            string a, b;
-            Eq(r, "moment: the click guard's time is 0.2 s", ClickGuardSeconds, 0.2f);
-            Mutant(r, "mutant moment-no-fresh: ignoring when the slot was bound reds the same-frame claim",
-                   ClaimSameFrame(SlotPressBuys, out a), a, ClaimSameFrame(MutantMomentNoFresh, out b), b);
-            Mutant(r, "mutant moment-no-release: ignoring a rebind after the press reds the press-rebind-release claim",
-                   ClaimBetween(SlotPressBuys, out a), a, ClaimBetween(MutantMomentNoRelease, out b), b);
-            Mutant(r, "mutant moment-refuse-all: refusing every press reds the untouched-slot claim",
-                   ClaimUntouched(SlotPressBuys, out a), a, ClaimUntouched(MutantMomentRefuseAll, out b), b);
-        }
-
-        // ── Shop fix 9 (rules 3 and 12): a press does shop work on the Shop page only ─
-
-        /// <summary>A card slot as the press sees it, bound in frame 1.</summary>
-        private sealed class WatchCard
+        /// <summary>A card slot: what it shows, its binding, its buttons and its place.
+        /// The button row is the lowest 28 px, the shown buttons 60 px each from the
+        /// left.</summary>
+        private sealed class DwellCard
         {
             internal readonly BindStamp Bind = new BindStamp();
-            internal int Visits;
-            internal WatchCard() { Bind.Rebound(1, 0.05f); }
+            internal string Item;
+            internal bool Shown = true;
+            internal int Hidden = -1, Buttons = 15;   // one bit an action
+            internal float X, W = 300f, H = 320f;
+
+            internal DwellCard(string item, float x) { Item = item; X = x; Bind.Rebound(1, 0.05f); }
+            private bool Has(CardAct act) { return (Buttons & (1 << (int)act)) != 0; }
+
+            internal CardAct? ActAt(float dx, float dy)
+            {
+                if (dx < 0f || dy < 0f || dy >= 28f) return null;
+                int place = (int)(dx / 60f);
+                foreach (var act in CardActs)
+                {
+                    if (!Has(act)) continue;
+                    if (place == 0) return act;
+                    place--;
+                }
+                return null;
+            }
+
+            internal float MiddleOf(CardAct act)
+            {
+                float x = 30f;
+                foreach (var other in CardActs) if (other < act && Has(other)) x += 60f;
+                return x;
+            }
         }
 
-        /// <summary>The rule as shipped, or with one part of it taken out.</summary>
-        private sealed class TestWatch
+        /// <summary>The page's frames as the game runs them, with two cards, a pointer
+        /// and a scroll. A control's Update runs before the page's tick
+        /// (controlsFirst) or after it; a held press's release is decided at the
+        /// tick's start at the latest (ClickHandler.FlushRelease). The tick looks,
+        /// then repaints.</summary>
+        private sealed class DwellPage
         {
-            private readonly PressWatch w = new PressWatch();
-            internal bool Stamps = true, Gated = true, PerVisit = true;
-            internal bool? Held;   // a mutant's answer to "is the button held"; null for the real one
+            private readonly TestDwell rule;
+            private readonly bool controlsFirst;
+            private int frame = 10;
+            private long ms = 1000;
+            private float pointX = -500f, pointY = -500f;
+            private bool pressed;
+            private DwellCard pressedCard;
+            private CardAct pressedAct;
 
-            internal void Look(bool shopActive, bool pressed, bool held, int visit, int frame, float now,
-                               List<WatchCard> cards, Action<WatchCard> keep)
+            internal readonly DwellCard A = new DwellCard("a", 0f), B = new DwellCard("b", 308f);
+            internal readonly List<string> Calls = new List<string>();
+            internal int Visits;        // cards that the looks tested
+            internal bool Shop = true;  // the Shop panel is the active one
+            internal float Scroll;
+            internal Action Arrives;    // runs once, at the next frame's start
+            internal Action Repaints;   // runs once, in the next tick's repaint
+
+            internal DwellPage(Gone gone, bool controlsFirst) { rule = new TestDwell(gone); this.controlsFirst = controlsFirst; }
+
+            internal string Called { get { return Calls.Count == 0 ? "nothing" : string.Join(" ", Calls); } }
+            internal bool DwellEnded { get { return rule.Card == null && rule.Stood(ms) == 0; } }
+
+            internal void PointAt(DwellCard c, CardAct act) { pointX = c.X + c.MiddleOf(act); pointY = Scroll + 14f; }
+            internal void PointAtPicture(DwellCard c) { pointX = c.X + 150f; pointY = Scroll + 200f; }
+            internal void PointAway() { pointX = -500f; pointY = -500f; }
+
+            internal void Paint(DwellCard c, string item)
             {
-                if (Stamps) w.Look(shopActive || !Gated, pressed, Held ?? held, PerVisit ? visit : 0, frame, now, cards, keep);
+                if (c.Item == item && !rule.RepaintBinds) return;
+                c.Item = item;
+                c.Bind.Rebound(frame, ms / 1000f);
             }
+            internal void Hide(DwellCard c) { c.Shown = false; c.Hidden = frame; }
+            internal void Show(DwellCard c) { c.Shown = true; }
 
-            internal int FrameIn(int visit) { return w.FrameIn(PerVisit ? visit : 0); }
-            internal float AtIn(int visit) { return w.AtIn(PerVisit ? visit : 0); }
-            internal bool ReadsStamp(int visit, bool pressed, bool released)
-            {
-                return w.ReadsStamp(PerVisit ? visit : 0, pressed, released);
-            }
-        }
-
-        /// <summary>The page's frames, 20 a second, as NativeUI runs them. Each Open
-        /// is a visit, with the Shop panel active or not.</summary>
-        private sealed class WatchPage
-        {
-            private readonly TestWatch watch;
-            private readonly List<WatchCard> cards;
-            private int visit, frame = 10;
-            private bool shop, down;
-            internal readonly WatchCard A = new WatchCard(), B = new WatchCard();
-
-            internal WatchPage(TestWatch watch)
-            {
-                this.watch = watch;
-                cards = new List<WatchCard> { A, null, B };
-            }
-
-            internal int Visits { get { return A.Visits + B.Visits; } }
-            internal int StampIn(int v) { return watch.FrameIn(v); }
-            internal void Open(bool shopPage) { visit++; shop = shopPage; }
-            internal void Rebind(WatchCard c) { c.Bind.Rebound(frame, frame * 0.05f); }
-            internal void Wait(int frames) { for (int i = 0; i < frames; i++) Frame(); }
-
-            /// <summary>One frame: the card under the pointer decides first, as
-            /// ShopPressFresh does, then comes the look. A press and a release in
-            /// one frame leave the button as it was before. True when the card
-            /// acts.</summary>
-            internal bool Frame(bool pressed = false, bool released = false, WatchCard on = null)
+            internal void Frame(long lasts, bool down = false, bool up = false, CardAct? submit = null)
             {
                 frame++;
-                float now = frame * 0.05f;
-                bool acts = false;
-                if (on != null)
+                ms += lasts;
+                rule.PointX = pointX;
+                Run(ref Arrives);
+                if (controlsFirst) { Submit(submit); if (down) Press(); }
+                if (up) Release();
+                rule.Look(Shop, Under, frame, ms);
+                Run(ref Repaints);
+                if (!controlsFirst) { Submit(submit); if (down) Press(); if (up) Release(); }
+            }
+
+            /// <summary>The pointer rests for more than the dwell's time.</summary>
+            internal void Rest() { Frame(16); Frame(16); Frame(200); }
+
+            /// <summary>A click, pressed in a frame that comes lasts ms after the one
+            /// before: in that one frame, or released two frames later.</summary>
+            internal void Click(long lasts, bool oneFrame)
+            {
+                if (oneFrame) { Frame(lasts, down: true, up: true); return; }
+                Frame(lasts, down: true);
+                Frame(16);
+                Frame(16, up: true);
+            }
+
+            /// <summary>The last press's release reaches the rule a second time.</summary>
+            internal void ReleaseAgain() { if (rule.Fires(SightOf(pressedCard))) Act(pressedCard, pressedAct); }
+
+            private static void Run(ref Action once) { var todo = once; once = null; if (todo != null) todo(); }
+            private void Act(DwellCard c, CardAct act) { Calls.Add(act + ":" + c.Item); }
+            private Sight SightOf(DwellCard c)
+            {
+                return new Sight { Card = c, Binds = c.Bind.Binds, Hidden = c.Hidden, Buttons = c.Buttons, X = c.X, Y = Scroll, W = c.W, H = c.H };
+            }
+            private bool Covers(DwellCard c)
+            {
+                return Shop && c.Shown && pointX >= c.X && pointX <= c.X + c.W && pointY >= Scroll && pointY <= Scroll + c.H;
+            }
+            private CardAct? ActUnder(DwellCard c) { return Covers(c) ? c.ActAt(pointX - c.X, pointY - Scroll) : null; }
+
+            private Sight Under()
+            {
+                foreach (var c in new[] { A, B }) { Visits++; if (Covers(c)) return SightOf(c); }
+                return new Sight();
+            }
+
+            private void Press()
+            {
+                pressed = false;
+                foreach (var c in new[] { A, B })
                 {
-                    bool stamped = watch.ReadsStamp(visit, pressed, released);
-                    acts = on.Bind.Buys(stamped, stamped ? watch.FrameIn(visit) : frame, stamped ? watch.AtIn(visit) : now,
-                                        ClickGuardSeconds);
+                    CardAct? act = ActUnder(c);
+                    if (act == null) continue;
+                    if (!rule.Arms(SightOf(c), frame, ms)) return;
+                    pressed = true;
+                    pressedCard = c;
+                    pressedAct = act.Value;
+                    return;
                 }
-                if (pressed != released) down = pressed;
-                watch.Look(shop, pressed, down, visit, frame, now, cards, c => { c.Visits++; c.Bind.Seen(); });
-                return acts;
+            }
+
+            private void Release()
+            {
+                if (!pressed) return;
+                pressed = false;
+                if (rule.Fires(SightOf(pressedCard)) && ActUnder(pressedCard) == pressedAct) Act(pressedCard, pressedAct);
+            }
+
+            /// <summary>A Submit on A's button, wherever the pointer stands.</summary>
+            private void Submit(CardAct? act)
+            {
+                if (act != null && Shop && A.Shown && rule.Submits(A.Bind, act.Value, SightOf(A), frame, ms)) Act(A, act.Value);
             }
         }
 
-        /// <summary>On the Shop page each press visits each card once. Its release
-        /// acts on a card untouched since and refuses one rebound in between.</summary>
-        private static bool ClaimOnPage(TestWatch watch, out string why)
+        private delegate bool DwellClaim(Gone gone, bool controlsFirst, out string why);
+
+        /// <summary>A claim holds when it holds in both update orders.</summary>
+        private static bool Both(DwellClaim claim, Gone gone, out string why)
         {
-            var p = new WatchPage(watch);
-            p.Open(true);
-            p.Frame(pressed: true);
-            bool untouched = p.Frame(released: true, on: p.A);
-            p.Frame(pressed: true);
-            p.Rebind(p.B);
-            bool rebound = p.Frame(released: true, on: p.B);
-            why = "visits " + p.Visits + " untouched " + untouched + " rebound " + rebound;
-            return p.Visits == 4 && untouched && !rebound;
+            string before, after;
+            bool first = claim(gone, true, out before), second = claim(gone, false, out after);
+            why = "(controls first: " + before + ") (tick first: " + after + ")";
+            return first && second;
+        }
+
+        /// <summary>A page whose pointer has rested on A's Buy.</summary>
+        private static DwellPage Rested(Gone gone, bool controlsFirst)
+        {
+            var p = new DwellPage(gone, controlsFirst);
+            p.PointAt(p.A, CardAct.Buy);
+            p.Rest();
+            return p;
+        }
+
+        /// <summary>After this change a press in the next frame does nothing, and one
+        /// after a new dwell does what the card shows then.</summary>
+        private static bool StartsOver(DwellPage p, Action change, string then, string name, ref string why)
+        {
+            p.Repaints = change;
+            p.Frame(16);
+            p.Click(16, true);
+            string soon = p.Called;
+            p.Rest();
+            p.Click(16, true);
+            why += (why.Length > 0 ? ", " : "") + name + ": at once " + soon + ", after a new dwell " + p.Called;
+            return soon == "nothing" && p.Called == then;
+        }
+
+        /// <summary>Each action, clicked in one frame and over three: nothing at 149 ms,
+        /// and at 150 ms one call, the right action on the right item.</summary>
+        private static bool ClaimStoodStill(Gone gone, bool controlsFirst, out string why)
+        {
+            int early = 0, right = 0;
+            string wrong = "";
+            foreach (var act in CardActs)
+                foreach (bool oneFrame in new[] { true, false })
+                {
+                    var soon = new DwellPage(gone, controlsFirst);
+                    soon.PointAt(soon.A, act);
+                    soon.Frame(16);
+                    soon.Frame(16);   // the clock starts here
+                    soon.Click(149, oneFrame);
+                    early += soon.Calls.Count;
+                    var due = new DwellPage(gone, controlsFirst);
+                    due.PointAt(due.A, act);
+                    due.Frame(16);
+                    due.Frame(16);
+                    due.Click(150, oneFrame);
+                    if (due.Called == act + ":a") right++; else wrong += " " + act + " gave " + due.Called;
+                }
+            why = "at 149 ms " + early + " calls, at 150 ms " + right + " of 8 right" + wrong;
+            return early == 0 && right == 8;
+        }
+
+        private static bool ClaimNewBinding(Gone gone, bool controlsFirst, out string why)
+        {
+            why = "";
+            var p = Rested(gone, controlsFirst);
+            var q = Rested(gone, controlsFirst);
+            bool other = StartsOver(p, () => p.Paint(p.A, "b"), "Buy:b", "A to B", ref why);
+            bool back = StartsOver(q, () => { q.Paint(q.A, "b"); q.Paint(q.A, "a"); }, "Buy:a", "A to B to A", ref why);
+            return other && back;
+        }
+
+        private static bool ClaimShownAgain(Gone gone, bool controlsFirst, out string why)
+        {
+            why = "";
+            var p = Rested(gone, controlsFirst);
+            p.Repaints = () => p.Hide(p.A);
+            p.Frame(16);
+            p.Frame(16);
+            p.Frame(16);
+            bool later = StartsOver(p, () => p.Show(p.A), "Buy:a", "hidden for frames", ref why);
+            var q = Rested(gone, controlsFirst);
+            bool between = StartsOver(q, () => { q.Hide(q.A); q.Show(q.A); }, "Buy:a", "hidden between two looks", ref why);
+            return later && between;
+        }
+
+        private static bool ClaimScrolled(Gone gone, bool controlsFirst, out string why)
+        {
+            why = "";
+            var p = Rested(gone, controlsFirst);
+            return StartsOver(p, () => p.Scroll += 10f, "Buy:a", "scrolled 10 px", ref why);
+        }
+
+        private static bool ClaimMovedByLayout(Gone gone, bool controlsFirst, out string why)
+        {
+            why = "";
+            var p = Rested(gone, controlsFirst);
+            var q = Rested(gone, controlsFirst);
+            bool aside = StartsOver(p, () => p.A.X += 10f, "Buy:a", "10 px aside", ref why);
+            bool wider = StartsOver(q, () => q.A.W += 20f, "Buy:a", "20 px wider", ref why);
+            return aside && wider;
+        }
+
+        /// <summary>After a purchase Set Active stands where Buy stood, on the same
+        /// binding: the second click of a double click does nothing.</summary>
+        private static bool ClaimButtonRow(Gone gone, bool controlsFirst, out string why)
+        {
+            var p = new DwellPage(gone, controlsFirst);
+            p.A.Buttons = 1 << (int)CardAct.Buy;
+            p.PointAt(p.A, CardAct.Buy);
+            p.Rest();
+            p.Click(16, true);
+            bool bought = p.Called == "Buy:a";
+            why = "first click " + p.Called;
+            p.Calls.Clear();
+            return StartsOver(p, () => p.A.Buttons = 1 << (int)CardAct.SetActive, "SetActive:a", "Set Active in its place", ref why) && bought;
+        }
+
+        /// <summary>The pointer jumps from a rested card to B between the tick and the
+        /// press.</summary>
+        private static bool ClaimPointerMoved(Gone gone, bool controlsFirst, out string why)
+        {
+            var p = Rested(gone, controlsFirst);
+            p.PointAt(p.B, CardAct.Buy);
+            p.Click(16, true);
+            var q = Rested(gone, controlsFirst);
+            q.PointAt(q.B, CardAct.Buy);
+            q.Click(16, false);
+            why = "in one frame " + p.Called + ", over three " + q.Called;
+            return p.Calls.Count == 0 && q.Calls.Count == 0;
+        }
+
+        private static bool ClaimLeft(Gone gone, bool controlsFirst, out string why)
+        {
+            var p = Rested(gone, controlsFirst);
+            p.PointAway();
+            p.Frame(16);
+            p.PointAt(p.A, CardAct.Buy);
+            p.Click(16, true);
+            why = "back after one look away " + p.Called;
+            return p.Calls.Count == 0;
+        }
+
+        /// <summary>The frame that first sees the card lasts 300 ms: the player saw the
+        /// card only at its end.</summary>
+        private static bool ClaimSlowFrame(Gone gone, bool controlsFirst, out string why)
+        {
+            var p = new DwellPage(gone, controlsFirst);
+            p.Frame(16);
+            p.PointAt(p.A, CardAct.Buy);
+            p.Frame(16);
+            p.Click(300, true);
+            why = "after one frame of 300 ms " + p.Called;
+            return p.Calls.Count == 0;
+        }
+
+        private static bool ClaimChildren(Gone gone, bool controlsFirst, out string why)
+        {
+            var p = new DwellPage(gone, controlsFirst);
+            p.PointAtPicture(p.A);
+            p.Rest();
+            p.PointAt(p.A, CardAct.Preview);
+            p.Click(16, true);
+            why = "from the picture to the button " + p.Called;
+            return p.Called == "Preview:a";
+        }
+
+        private static bool ClaimSamePaint(Gone gone, bool controlsFirst, out string why)
+        {
+            var p = new DwellPage(gone, controlsFirst);
+            p.PointAt(p.A, CardAct.Buy);
+            for (int i = 0; i < 20; i++) { p.Repaints = () => p.Paint(p.A, "a"); p.Frame(16); }
+            p.Click(16, true);
+            why = "after 20 identical repaints " + p.Called + ", binds " + p.A.Bind.Binds;
+            return p.Called == "Buy:a" && p.A.Bind.Binds == 1;
+        }
+
+        /// <summary>A press held for frames: an untouched card, and one that only
+        /// scrolled under the pointer, fires once; one bound anew fires nothing, also
+        /// when it shows the first item again.</summary>
+        private static bool ClaimHeld(Gone gone, bool controlsFirst, out string why)
+        {
+            string[] names = { "untouched", "scrolled", "bound to B", "bound to B and back" };
+            bool ok = true;
+            why = "";
+            for (int i = 0; i < names.Length; i++)
+            {
+                var p = Rested(gone, controlsFirst);
+                p.Frame(16, down: true);
+                if (i == 1) p.Repaints = () => p.Scroll += 10f;
+                if (i == 2) p.Repaints = () => p.Paint(p.A, "b");
+                if (i == 3) p.Repaints = () => { p.Paint(p.A, "b"); p.Paint(p.A, "a"); };
+                p.Frame(16);
+                p.Frame(300);
+                p.Frame(16, up: true);
+                why += (i > 0 ? ", " : "") + names[i] + " " + p.Called;
+                ok &= p.Called == (i < 2 ? "Buy:a" : "nothing");
+            }
+            return ok;
+        }
+
+        private static bool ClaimHiddenWhileHeld(Gone gone, bool controlsFirst, out string why)
+        {
+            var p = Rested(gone, controlsFirst);
+            p.Frame(16, down: true);
+            p.Repaints = () => { p.Hide(p.A); p.Show(p.A); };
+            p.Frame(16);
+            p.Frame(16, up: true);
+            why = "hidden and shown while held " + p.Called;
+            return p.Calls.Count == 0;
+        }
+
+        private static bool ClaimOnce(Gone gone, bool controlsFirst, out string why)
+        {
+            var p = Rested(gone, controlsFirst);
+            p.Click(16, true);
+            string one = p.Called;
+            p.ReleaseAgain();
+            why = "the release " + one + ", asked again " + p.Called;
+            return one == "Buy:a" && p.Called == "Buy:a";
+        }
+
+        /// <summary>The pointer stands elsewhere: a Submit on each action acts on a
+        /// card that was bound long ago.</summary>
+        private static bool ClaimSubmit(Gone gone, bool controlsFirst, out string why)
+        {
+            var p = new DwellPage(gone, controlsFirst);
+            p.Rest();
+            foreach (var act in CardActs) p.Frame(16, submit: act);
+            why = "submitted " + p.Called;
+            return p.Called == "Buy:a Preview:a Artist:a SetActive:a";
+        }
+
+        /// <summary>Submits in the frame of a rebind, 100 ms after it and 220 ms after
+        /// it: Buy and Set Active act at the last only, Preview and Artist at each.</summary>
+        private static bool ClaimFreshSubmit(Gone gone, bool controlsFirst, out string why)
+        {
+            bool ok = true;
+            why = "calls at 0, 100 and 220 ms:";
+            foreach (var act in CardActs)
+            {
+                var p = new DwellPage(gone, controlsFirst);
+                p.Rest();
+                p.Arrives = () => p.Paint(p.A, "b");
+                p.Frame(16, submit: act);
+                string counts = p.Calls.Count.ToString();
+                p.Frame(100, submit: act);
+                counts += "," + p.Calls.Count;
+                p.Frame(120, submit: act);
+                counts += "," + p.Calls.Count;
+                why += " " + act + " " + counts;
+                ok &= counts == (act == CardAct.Buy || act == CardAct.SetActive ? "0,0,1" : "1,2,3");
+            }
+            return ok;
         }
 
         /// <summary>After a visit to the shop, five presses on another page visit no
-        /// card and change no counter: not a card's, not the stamp.</summary>
-        private static bool ClaimOffTab(TestWatch watch, out string why)
+        /// card, and the dwell is empty.</summary>
+        private static bool ClaimOffTab(Gone gone, bool controlsFirst, out string why)
         {
-            var p = new WatchPage(watch);
-            p.Open(true);
-            p.Frame(pressed: true);
-            p.Frame(released: true);
-            int visits = p.Visits, stamp = p.StampIn(1);
-            p.Open(false);
-            p.Rebind(p.A);   // a visit to the card would take this bind as seen
-            for (int i = 0; i < 5; i++) { p.Frame(pressed: true); p.Frame(released: true); }
-            bool seen = p.A.Bind.Buys(true, 1000, 50f, ClickGuardSeconds);
-            why = "visits " + visits + " then " + p.Visits + ", stamp " + stamp + " then " + p.StampIn(1) + ", seen " + seen;
-            return visits == 2 && p.Visits == 2 && stamp == 11 && p.StampIn(1) == 11 && !seen;
+            var p = Rested(gone, controlsFirst);
+            int visits = p.Visits;
+            p.Shop = false;
+            for (int i = 0; i < 5; i++) { p.Frame(16, down: true); p.Frame(16, up: true); }
+            why = "visits " + visits + " then " + p.Visits + ", dwell ended " + p.DwellEnded + ", called " + p.Called;
+            return visits > 0 && p.Visits == visits && p.DwellEnded && p.Calls.Count == 0;
         }
 
-        /// <summary>A press made before the page was left is no press after the
-        /// return; a press in the new visit is one.</summary>
-        private static bool ClaimExit(TestWatch watch, out string why)
+        /// <summary>The first look off the Shop page ends the dwell, and a press at once
+        /// after the return is refused. The cards keep their last hide here, so the
+        /// exit alone has to end it.</summary>
+        private static bool ClaimExit(Gone gone, bool controlsFirst, out string why)
         {
-            var p = new WatchPage(watch);
-            p.Open(true);
-            p.Frame(pressed: true);
-            p.Open(false);
-            p.Wait(1);
-            p.Open(true);
-            bool old = p.Frame(released: true, on: p.A);
-            p.Frame(pressed: true);
-            bool fresh = p.Frame(released: true, on: p.A);
-            why = "old press " + old + " new press " + fresh;
-            return !old && fresh;
+            var p = Rested(gone, controlsFirst);
+            p.Shop = false;
+            p.Frame(16);
+            bool ended = p.DwellEnded;
+            p.Shop = true;
+            p.Click(16, true);
+            why = "dwell ended " + ended + ", a press at the return " + p.Called;
+            return ended && p.Calls.Count == 0;
         }
 
-        /// <summary>On a slow machine each click begins and ends in one frame, and
-        /// each is its own press: the first of the visit acts, one 0.1 s after the
-        /// card was bound anew is refused, and one 0.35 s after it acts.</summary>
-        private static bool ClaimOneFrame(TestWatch watch, out string why)
+        /// <summary>1.9 px from the start of the dwell is still the same sight; 2 px is
+        /// another one, and so are two moves of 1.9 px.</summary>
+        private static bool SmallMoves(out string why)
         {
-            var p = new WatchPage(watch);
-            p.Open(false);
-            p.Frame(pressed: true, released: true);
-            p.Open(true);
-            p.Wait(1);
-            bool first = p.Frame(pressed: true, released: true, on: p.A);
-            p.Rebind(p.A);
-            p.Wait(1);
-            bool early = p.Frame(pressed: true, released: true, on: p.A);
-            p.Wait(4);
-            bool later = p.Frame(pressed: true, released: true, on: p.A);
-            why = "first " + first + " early " + early + " later " + later;
-            return first && !early && later;
+            var card = new object();
+            Func<float, Sight> at = x => new Sight { Card = card, X = x, W = 300f, H = 320f };
+            Func<PressDwell> stood = () =>
+            {
+                var d = new PressDwell();
+                d.Look(true, () => at(100f), 1, 0);
+                d.Look(true, () => at(100f), 2, 10);
+                return d;
+            };
+            var creeps = stood();
+            bool small = creeps.Arms(at(101.9f), 3, 200), creep = creeps.Arms(at(103.8f), 4, 220);
+            bool whole = stood().Arms(at(102f), 3, 200);
+            why = "1.9 px arms " + small + ", another 1.9 px " + creep + ", 2 px " + whole;
+            return small && !creep && !whole;
         }
 
-        /// <summary>A card is bound anew while a press on it is held. The release
-        /// comes 0.35 s after that bind and in the frame of the next press: it is
-        /// still the held press's, and it refuses.</summary>
-        private static bool ClaimHeld(TestWatch watch, out string why)
+        private static bool NoCard(out string why)
         {
-            var p = new WatchPage(watch);
-            p.Open(true);
-            p.Frame(pressed: true);
-            p.Rebind(p.A);
-            p.Wait(6);
-            bool acts = p.Frame(pressed: true, released: true, on: p.A);
-            why = "acts " + acts;
-            return !acts;
+            var d = new PressDwell();
+            d.Look(true, () => new Sight(), 1, 0);
+            d.Look(true, () => new Sight(), 2, 10);
+            bool arms = d.Arms(new Sight(), 3, 500);
+            bool none = d.Fires(new Sight()), card = d.Fires(new Sight { Card = new object() });
+            why = "arms " + arms + ", fires for no card " + none + ", for a card " + card + ", stood " + d.Stood(500);
+            return !arms && !none && !card && d.Card == null && d.Stood(500) == 0;
         }
 
-        private static void WatchCases(SelfTestResult r)
+        private static void DwellCases(SelfTestResult r)
         {
             string a, b;
-            Eq(r, "watch: no press made, none is read", new PressWatch().FrameIn(0), -1);
-            Eq(r, "watch: a release reads the stamped press", new PressWatch().ReadsStamp(0, false, true), true);
-            Eq(r, "watch: a Submit is its own press", new PressWatch().ReadsStamp(0, false, false), false);
-            Mutant(r, "mutant watch-never: a look that stamps nothing reds the on-page claim",
-                   ClaimOnPage(new TestWatch(), out a), a, ClaimOnPage(new TestWatch { Stamps = false }, out b), b);
+            Eq(r, "dwell: the time is 150 ms", PressDwellMs, 150);
+            Check(r, "dwell: a move under 2 px is a still card", SmallMoves(out a), a);
+            Check(r, "dwell: no card, nothing is armed and nothing fires", NoCard(out a), a);
+            Eq(r, "submit: the click guard's time is 0.2 s", ClickGuardSeconds, 0.2f);
+            Mutant(r, "mutant dwell-short: a dwell of 149 ms that arms reds the dwell claim",
+                   Both(ClaimStoodStill, Gone.Nothing, out a), a, Both(ClaimStoodStill, Gone.Time, out b), b);
+            Mutant(r, "mutant dwell-binding: an eye blind to a new binding reds the binding claim",
+                   Both(ClaimNewBinding, Gone.Nothing, out a), a, Both(ClaimNewBinding, Gone.Binding, out b), b);
+            Mutant(r, "mutant dwell-showing: an eye blind to a hide reds the showing claim",
+                   Both(ClaimShownAgain, Gone.Nothing, out a), a, Both(ClaimShownAgain, Gone.Showing, out b), b);
+            Mutant(r, "mutant dwell-scroll: an eye blind to a scroll reds the scroll claim",
+                   Both(ClaimScrolled, Gone.Nothing, out a), a, Both(ClaimScrolled, Gone.Scroll, out b), b);
+            Mutant(r, "mutant dwell-layout: an eye blind to the layout reds the layout claim",
+                   Both(ClaimMovedByLayout, Gone.Nothing, out a), a, Both(ClaimMovedByLayout, Gone.Layout, out b), b);
+            Mutant(r, "mutant dwell-buttons: an eye blind to the button row reds the button-row claim",
+                   Both(ClaimButtonRow, Gone.Nothing, out a), a, Both(ClaimButtonRow, Gone.Buttons, out b), b);
+            Mutant(r, "mutant dwell-last-tick: a press that takes the last look's card reds the pointer-moved claim",
+                   Both(ClaimPointerMoved, Gone.Nothing, out a), a, Both(ClaimPointerMoved, Gone.Hit, out b), b);
+            Mutant(r, "mutant dwell-keeps: a look at no card that keeps the dwell reds the leaving claim",
+                   Both(ClaimLeft, Gone.Nothing, out a), a, Both(ClaimLeft, Gone.Leaving, out b), b);
+            Mutant(r, "mutant dwell-early: a clock that starts before the picture is out reds the slow-frame claim",
+                   Both(ClaimSlowFrame, Gone.Nothing, out a), a, Both(ClaimSlowFrame, Gone.Picture, out b), b);
+            Mutant(r, "mutant dwell-per-point: a dwell that ends when the pointer moves reds the children claim",
+                   Both(ClaimChildren, Gone.Nothing, out a), a, Both(ClaimChildren, Gone.Children, out b), b);
+            Mutant(r, "mutant dwell-repaint: a repaint that counts as a rebind reds the identical-repaint claim",
+                   Both(ClaimSamePaint, Gone.Nothing, out a), a, Both(ClaimSamePaint, Gone.Repaint, out b), b);
+            Mutant(r, "mutant release-rebound: a release blind to a rebind reds the held claim",
+                   Both(ClaimHeld, Gone.Nothing, out a), a, Both(ClaimHeld, Gone.HeldBinding, out b), b);
+            Mutant(r, "mutant release-hidden: a release blind to a hide reds the hidden-while-held claim",
+                   Both(ClaimHiddenWhileHeld, Gone.Nothing, out a), a, Both(ClaimHiddenWhileHeld, Gone.HeldShowing, out b), b);
+            Mutant(r, "mutant release-twice: a press that fires twice reds the once claim",
+                   Both(ClaimOnce, Gone.Nothing, out a), a, Both(ClaimOnce, Gone.Once, out b), b);
+            Mutant(r, "mutant submit-dwells: a Submit that needs the dwell reds the Submit claim",
+                   Both(ClaimSubmit, Gone.Nothing, out a), a, Both(ClaimSubmit, Gone.Submit, out b), b);
+            Mutant(r, "mutant submit-no-fresh: a Submit blind to a fresh rebind reds the fresh-Submit claim",
+                   Both(ClaimFreshSubmit, Gone.Nothing, out a), a, Both(ClaimFreshSubmit, Gone.Fresh, out b), b);
             Mutant(r, "mutant watch-no-gate: a look that works on every page reds the off-tab claim",
-                   ClaimOffTab(new TestWatch(), out a), a, ClaimOffTab(new TestWatch { Gated = false }, out b), b);
-            Mutant(r, "mutant watch-keeps-stamp: a stamp read in another visit reds the exit claim",
-                   ClaimExit(new TestWatch(), out a), a, ClaimExit(new TestWatch { PerVisit = false }, out b), b);
-            Mutant(r, "mutant watch-always-held: a press thought held after its release reds the one-frame claim",
-                   ClaimOneFrame(new TestWatch(), out a), a, ClaimOneFrame(new TestWatch { Held = true }, out b), b);
-            Mutant(r, "mutant watch-never-held: a press thought released while it is held reds the held claim",
-                   ClaimHeld(new TestWatch(), out a), a, ClaimHeld(new TestWatch { Held = false }, out b), b);
+                   Both(ClaimOffTab, Gone.Nothing, out a), a, Both(ClaimOffTab, Gone.Gate, out b), b);
+            Mutant(r, "mutant dwell-stays: a dwell that outlives its visit reds the exit claim",
+                   Both(ClaimExit, Gone.Nothing, out a), a, Both(ClaimExit, Gone.Exit, out b), b);
         }
 
         // ── Shop fix 8 (HIGH 2): every visible card gets a slot when the plan fits ─

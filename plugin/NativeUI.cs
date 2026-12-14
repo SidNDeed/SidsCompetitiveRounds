@@ -1566,10 +1566,17 @@ namespace CompetitiveRounds
         // press); removed on a clear, a release and OnDestroy; a destroyed or
         // inactive member is skipped and removed by the flush itself.
         private static readonly HashSet<ClickHandler> livePresses = new HashSet<ClickHandler>();
+        // Shop fix 9 (rule 1): what else a pointer's press and its release must
+        // ask. Null for every control but the four buttons of a shop card.
+        internal IPressRule pressRule;
+        // The corners ContainsScreenPoint reads: one buffer, since the shop's look
+        // may ask it up to 200 times in a frame.
+        private static readonly Vector3[] screenCorners = new Vector3[4];
         /// <summary>SETTINGS-R6 (ruling ASK10-R6-A1): why the last decided
         /// release did not act ("identity": SameTarget; "display": SameDisplay;
-        /// null: it acted or was not a click), and the digest's cost - the press
-        /// read plus the release read of each decided gesture - for the drive.</summary>
+        /// "rebound": the control's pressRule; null: it acted or was not a click),
+        /// and the digest's cost - the press read plus the release read of each
+        /// decided gesture - for the drive.</summary>
         internal static string LastRefusal;
         internal static double DigestLastMicros, DigestMaxMicros; internal static int DigestGestures;
         /// <summary>The settings drive's negative control (dneg): while set,
@@ -1712,11 +1719,28 @@ namespace CompetitiveRounds
         }
         internal const string GateDisabled = "greyed", GateBehind = "the top surface takes the click", GateOwnControl = "a control of its own takes the click";
 
-        /// <summary>The press: record it when eligible; never invoke.</summary>
+        /// <summary>Shop fix 9 (rule 1): whether a click at this point is this
+        /// control's: every gate of a press (Eligible).</summary>
+        internal bool Takes(Vector3 mp) { return Eligible(mp); }
+
+        /// <summary>Whether target's rect holds this point, seen through this
+        /// handler's canvas camera. No gate is asked.</summary>
+        internal bool Covers(RectTransform target, Vector3 mp)
+        {
+            if (!cameraResolved) ResolveCamera();
+            return ContainsScreenPoint(target, mp);
+        }
+
+        /// <summary>The frame in which this control was last hidden; -1: never.</summary>
+        internal int HiddenIn { get { return disabledFrame; } }
+
+        /// <summary>The press: record it when eligible (and, with a pressRule, when
+        /// the rule takes it); never invoke.</summary>
         private void GesturePress(Vector3 mp)
         {
             pressed = false; dragged = false;
             if (!Eligible(mp)) return;
+            if (pressRule != null && !pressRule.Arms()) return;
             pressed = true; pressPos = mp;
             pressBinding = GetComponentInParent<PoolBinding>(); pressIdentity = pressBinding != null ? pressBinding.Identity : null;
             pressRoot = RowDigest.RootOf(this); pressDigest = RowDigest.Timed(pressRoot, out pressDigestN, out pressMicros);
@@ -1733,12 +1757,13 @@ namespace CompetitiveRounds
         }
 
         /// <summary>The release: one invoke, only for a recorded, undragged
-        /// press on the same pooled-row identity, whose handler is still
-        /// eligible at the release point.</summary>
+        /// press on the same pooled-row identity, which a pressRule still lets
+        /// fire, whose handler is still eligible at the release point.</summary>
         private void GestureRelease(Vector3 mp)
         {
             LastRefusal = pressed && !dragged ? "identity" : null;   // SameDisplay replaces it once the identity holds
             bool click = pressed && !dragged && SameTarget() && SameDisplay();
+            if (click && pressRule != null && !pressRule.Fires()) { click = false; LastRefusal = "rebound"; }
             pressed = false; dragged = false; pressBinding = null; pressIdentity = null; pressRoot = null;
             livePresses.Remove(this);
             if (click && Eligible(mp)) onClick.Invoke();
@@ -1998,7 +2023,7 @@ namespace CompetitiveRounds
         private bool ContainsScreenPoint(RectTransform target, Vector3 point)
         {
             if (target == null) return false;
-            Vector3[] corners = new Vector3[4];
+            Vector3[] corners = screenCorners;
             target.GetWorldCorners(corners);
             float minX = float.PositiveInfinity, minY = float.PositiveInfinity;
             float maxX = float.NegativeInfinity, maxY = float.NegativeInfinity;
@@ -2063,6 +2088,16 @@ namespace CompetitiveRounds
             if(up)GestureRelease(mp);
             else if(!held)ClearPress();   // the release edge was missed (focus loss): nothing fires
         }
+    }
+
+    /// <summary>Shop fix 9 (rule 1): a control's own question to a pointer's press
+    /// (ClickHandler.pressRule). A Submit asks neither half.</summary>
+    internal interface IPressRule
+    {
+        /// <summary>Asked at a press that passed every gate: false records no press.</summary>
+        bool Arms();
+        /// <summary>Asked at that press's release: false fires nothing.</summary>
+        bool Fires();
     }
 
     // SETTINGS-R2 H2: the semantic identity a POOLED row is bound to - a row
@@ -3109,7 +3144,7 @@ namespace CompetitiveRounds
             dataCheckTimer+=Time.deltaTime;if(dataCheckTimer>=0.3f){dataCheckTimer=0f;int mc=ApiClient.CachedMatchHistory?.Count??0,lc=ApiClient.CachedLeaderboard?.entries?.Length??0,cc=ApiClient.CachedCardStats?.Count??0;if(mc!=lastMatchCount||lc!=lastLBCount||cc!=lastCardCount){lastMatchCount=mc;lastLBCount=lc;lastCardCount=cc;dirty=true;}}
             // SHOP-REDESIGN-1 (B2): the shop search's settle clock, one plan per burst of keys.
             TickShopSearch();
-            StampShopPress();   // shop fix 8 (HIGH 1): the press's moment and each card's bind count; fix 9: on the Shop page only
+            LookAtShopCard();   // shop fix 9 (rules 1, 3 and 12): how long the card under the pointer has stood still; on the Shop page only
             // Bug 263: debounced server-side history search — 0.6s after the
             // last keystroke, fetch the name-filtered slice (the instant
             // client-side filter has been rendering meanwhile).
@@ -12671,7 +12706,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         // original TMP_FontAsset so swapping back to non-typeface rows (or to a different
         // typeface) picks the correct baseline font.
         private static readonly Dictionary<object, object> shopPreviewOriginalFonts = new Dictionary<object, object>();
-        private class ShopRow
+        private class ShopRow : IPressRule
         {
             public GameObject root;
             public object txtName, txtDesc, txtPrice;
@@ -12707,15 +12742,37 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             public object txtNote;
             public bool shown;
             public string binding;
-            // Shop fix 8 (HIGH 1): the slot's bind count, the frame and time of its
-            // last rebind, and its bind count at the last left press on the Shop page.
+            // Shop fix 8 (HIGH 1): the slot's bind count, and the frame and time of
+            // its last rebind.
             public readonly ShopRules.BindStamp bindStamp = new ShopRules.BindStamp();
+            // Shop fix 9 (rule 1): the card's own click handler, whose gates say
+            // whether the pointer is on the card, and which knows its last hide.
+            public ClickHandler face;
+
+            /// <summary>A pointer's press on one of the card's four buttons counts
+            /// only when the card has stood still under the pointer long enough to be
+            /// read. It asks what stands there now, not what the last look saw.</summary>
+            public bool Arms()
+            {
+                if (shopDwell.Arms(ShopSightOf(this), Time.frameCount, ShopNow())) return true;
+                Plugin.Log.LogInfo($"[SHOP] press not taken: {sku} has stood {shopDwell.Stood(ShopNow())} ms of {ShopRules.PressDwellMs}");
+                return false;
+            }
+
+            /// <summary>Its release fires only while the card is still the one that
+            /// was pressed: not bound anew, not hidden since.</summary>
+            public bool Fires()
+            {
+                if (shopDwell.Fires(ShopSightOf(this))) return true;
+                Plugin.Log.LogInfo($"[SHOP] release not taken: {sku} was bound anew or hidden since the press");
+                return false;
+            }
         }
         private static List<ShopRow> shopRows = new List<ShopRow>();
-        // Shop fix 8 (HIGH 1): the frame and time of the last left press on the
-        // Shop page, stamped by StampShopPress with every card's bind count.
-        private static readonly ShopRules.PressWatch shopPress = new ShopRules.PressWatch();
-        private static readonly Action<ShopRow> keepShopPressBinds = r => r.bindStamp.Seen();
+        // Shop fix 9 (rule 1): the card under the pointer and how long it has stood
+        // still. The delegate is made once, so that no frame allocates one.
+        private static readonly ShopRules.PressDwell shopDwell = new ShopRules.PressDwell();
+        private static readonly Func<ShopRules.Sight> shopSightUnderPointer = () => ShopSightOf(ShopCardAt(Input.mousePosition));
 
         /// <summary>Shop fix 9 (rules 3 and 12): true while the Shop panel is the
         /// active one. The shop's press work runs only then.</summary>
@@ -12725,26 +12782,86 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             return shopPanel != null && shopPanel.activeInHierarchy;
         }
 
-        /// <summary>Shop fix 8 (HIGH 1): on a frame with a left press, stamps the
-        /// press's frame and time and each card's bind count at that moment. Shop
-        /// fix 9 (rules 3 and 12): only while the Shop panel is the active one, and
-        /// for this visit of the page; a press on another page visits no card.</summary>
-        private static void StampShopPress()
+        /// <summary>Shop fix 9 (rules 1, 3 and 12): one look a frame at the card
+        /// under the pointer. Off the Shop page it visits no card and ends the
+        /// dwell.</summary>
+        private static void LookAtShopCard()
         {
-            shopPress.Look(ShopPanelActive(), Input.GetMouseButtonDown(0), Input.GetMouseButton(0), PageGeneration, Time.frameCount, Time.unscaledTime, shopRows, keepShopPressBinds);
+            shopDwell.Look(ShopPanelActive(), shopSightUnderPointer, Time.frameCount, ShopNow());
         }
 
-        /// <summary>Shop fix 8 (HIGH 1): a press acts only on the item its card
-        /// showed when the press began. A pointer release reads the press stamp; a
-        /// Submit (a frame with no left release) is its own press. Shop fix 9: so is
-        /// a click that begins and ends in one frame (PressWatch.ReadsStamp).</summary>
-        private static bool ShopPressFresh(ShopRow r)
+        /// <summary>The dwell's clock: unscaled time in ms.</summary>
+        private static long ShopNow() { return (long)(Time.unscaledTime * 1000.0); }
+
+        private static readonly Vector3[] placeCorners = new Vector3[4];   // PagePlace's one buffer
+        /// <summary>Shop fix 9 (rule 1): where a control stands on the page, in pixels
+        /// of the screen; empty without a page. It is measured on the page and not
+        /// projected through the camera: the page's canvas hangs on the game's camera
+        /// and follows it only at the end of a frame, so while the camera shakes a
+        /// projected place would move in every frame and no card would stand still.
+        /// The page fills its canvas and the canvas the screen, so this is the place
+        /// that the player sees.</summary>
+        private static Rect PagePlace(RectTransform rt)
         {
-            if (r == null) return false;
-            bool stamped = shopPress.ReadsStamp(PageGeneration, Input.GetMouseButtonDown(0), Input.GetMouseButtonUp(0));
-            int frame = stamped ? shopPress.FrameIn(PageGeneration) : Time.frameCount;
-            float at = stamped ? shopPress.AtIn(PageGeneration) : Time.unscaledTime;
-            return r.bindStamp.Buys(stamped, frame, at, ShopRules.ClickGuardSeconds);
+            var page = pageGO != null ? pageGO.transform as RectTransform : null;
+            if (rt == null || page == null) return new Rect();
+            rt.GetWorldCorners(placeCorners);
+            Vector3 low = page.InverseTransformPoint(placeCorners[0]), high = page.InverseTransformPoint(placeCorners[2]);
+            Rect whole = page.rect;
+            float sx = whole.width > 0f ? Screen.width / whole.width : 1f;
+            float sy = whole.height > 0f ? Screen.height / whole.height : 1f;
+            return new Rect((low.x - whole.xMin) * sx, (low.y - whole.yMin) * sy, (high.x - low.x) * sx, (high.y - low.y) * sy);
+        }
+
+        /// <summary>Shop fix 9 (rule 1): what the player sees of a card: its binding,
+        /// its last hide, its buttons and its place; the empty sight for none. The
+        /// buttons count because after a purchase Set Active slides to the place
+        /// where Buy stood while the binding stays the same: without them a double
+        /// click would equip at once.</summary>
+        private static ShopRules.Sight ShopSightOf(ShopRow r)
+        {
+            var s = new ShopRules.Sight();
+            if (r == null || r.face == null) return s;
+            Rect at = PagePlace(r.root.transform as RectTransform);
+            s.Card = r;
+            s.Binds = r.bindStamp.Binds;
+            s.Hidden = r.face.HiddenIn;
+            s.Buttons = (r.buyBtn.activeSelf ? 1 : 0) | (r.previewBtn.activeSelf ? 2 : 0) | (r.artistBtn.activeSelf ? 4 : 0) | (r.setActiveBtn.activeSelf ? 8 : 0);
+            s.X = at.x; s.Y = at.y; s.W = at.width; s.H = at.height;
+            return s;
+        }
+
+        /// <summary>Shop fix 9 (rule 1): the card whose own handler takes a click at
+        /// this point, or null. The card of the dwell is asked first, so a resting
+        /// pointer costs one test. Any card's handler can test any rect, since the
+        /// page has one canvas. A card of a page that was torn down is a destroyed
+        /// object, which == reads as null.</summary>
+        private static ShopRow ShopCardAt(Vector3 mp)
+        {
+            var last = shopDwell.Card as ShopRow;
+            if (last != null && last.face != null && last.face.Takes(mp)) return last;
+            var eye = shopRows.Count > 0 ? shopRows[0].face : null;
+            if (eye == null || shopScrollGO == null || !eye.Covers(shopScrollGO.transform as RectTransform, mp)) return null;
+            for (int i = 0; i < shopGrids.Length; i++)
+            {
+                var grid = shopGrids[i];
+                if (grid == null || !grid.activeInHierarchy || !eye.Covers(grid.transform as RectTransform, mp)) continue;
+                foreach (var r in shopSlots[i])
+                {
+                    if (r == null || !r.shown || r.face == null || !eye.Covers(r.face.transform as RectTransform, mp)) continue;
+                    return r.face.Takes(mp) ? r : null;
+                }
+            }
+            return null;
+        }
+
+        /// <summary>Shop fix 9 (rule 1): whether Buy and Set Active may act on the
+        /// card now. In a frame with a left release the caller is the pointer's
+        /// release, which the dwell decided. Anything else (a Submit, the broadcast
+        /// seat's DevPressUnder) is its own press and waits out a fresh rebind.</summary>
+        private static bool ShopSubmitFresh(ShopRow r)
+        {
+            return r != null && (Input.GetMouseButtonUp(0) || r.bindStamp.Submits(Time.frameCount, Time.unscaledTime, ShopRules.ClickGuardSeconds));
         }
 
         /// <summary>Shop fix 8 (HIGH 1): a card's binding changes; its bind count
@@ -13074,8 +13191,8 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                         if (string.IsNullOrEmpty(r.sku)) { Plugin.Log.LogWarning("[SHOP] empty sku - abort"); return; }
                         // SHOP-REDESIGN-1 (B5): the card must be shown and bound to the sku it buys.
                         if (!ShopRules.PressAllowed(r.shown, r.binding, r.sku)) { Plugin.Log.LogWarning("[SHOP] card not bound to its sku - abort"); return; }
-                        // Shop fix 8 (HIGH 1): the card was not rebound in the press's frame, the click guard's time before it, or since.
-                        if (!ShopPressFresh(r)) { Plugin.Log.LogWarning("[SHOP] card rebound at the press - abort"); return; }
+                        // Shop fix 9 (rule 1): a Submit waits out a fresh rebind; a pointer's press was decided by the dwell (ShopRow.Arms).
+                        if (!ShopSubmitFresh(r)) { Plugin.Log.LogWarning("[SHOP] card rebound at the press - abort"); return; }
                         string id = MatchTracker.LocalSteamId;
                         Plugin.Log.LogInfo($"[SHOP] steam id={id}");
                         if (string.IsNullOrEmpty(id) || id == "unknown") { Plugin.Log.LogWarning("[SHOP] no steam id yet - abort"); return; }
@@ -13194,7 +13311,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                     {
                         var r = shopRows[captured];
                         if (r == null || !ShopRules.PressAllowed(r.shown, r.binding, r.sku)) return;   // SHOP-REDESIGN-1 (B5)
-                        if (!ShopPressFresh(r)) return;   // shop fix 8 (HIGH 1): an equip acts on what the press saw
+                        if (!ShopSubmitFresh(r)) return;   // shop fix 9 (rule 1): as Buy asks
                         string id = MatchTracker.LocalSteamId;
                         if (string.IsNullOrEmpty(id) || id == "unknown") return;
                         // SETTINGS-R5 H1: the operation is the row's bound snapshot - its
@@ -13269,6 +13386,16 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             // Shop fix 7: the button holds every label ApplyShopRow gives it, in every language (uk "Приховати
             // золото", sixteen letters at 13pt, wants about 139 of 100).
             UIFactory.HoldLongest(row.setActiveBtn, UIFactory.GetButtonText(row.setActiveBtn), 8f, "Set Active", "Unequip", "Equip", "Remove", "Show Gold", "Hide Gold");
+
+            // Shop fix 9 (rule 1): a pointer's press on any of the four buttons counts
+            // only on a card that stood still. The card's own click (the selection)
+            // has no such rule: it buys and opens nothing.
+            row.face = row.root.GetComponent<ClickHandler>();
+            foreach (var btn in new[] { row.buyBtn, row.previewBtn, row.artistBtn, row.setActiveBtn })
+            {
+                var press = btn.GetComponent<ClickHandler>();
+                if (press != null) press.pressRule = row;
+            }
 
             row.root.SetActive(false);
             shopRows.Add(row);   // idx is its place there; its buttons read it there

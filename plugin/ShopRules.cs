@@ -513,95 +513,135 @@ namespace CompetitiveRounds
             return bound == sku;
         }
 
-        // ── The press's moment (shop fix 8, HIGH 1) ─────────────────────────
+        // ── The press's moment (shop fix 9, rules 1, 3 and 12) ──────────────
 
         /// <summary>The click guard's time (ClickGuard, 0.2 s).</summary>
         internal const float ClickGuardSeconds = 0.2f;
+        /// <summary>How long a card must stand still under the pointer before a
+        /// press on it counts, in ms: time to see what the press would act on.</summary>
+        internal const int PressDwellMs = 150;
+        /// <summary>A place that moved by less than this on the screen stands still:
+        /// the tail of a glide, a float's noise.</summary>
+        internal const float StillPx = 2f;
 
-        /// <summary>A press buys only the item its card showed when the press
-        /// began: it refuses when the slot was rebound in the press's frame, or
-        /// less than guard seconds before the press, or between the press and the
-        /// release (the slot's bind count moved). An untouched slot buys.</summary>
-        internal static bool SlotPressBuys(int pressFrame, float pressAt, int boundFrame, float boundAt,
-                                           int bindsAtPress, int bindsNow, float guard)
-        {
-            if (bindsNow != bindsAtPress) return false;
-            if (boundFrame == pressFrame) return false;
-            return pressAt - boundAt >= guard;
-        }
-
-        /// <summary>When a card last came to show something else, and what a press
-        /// saw of it: one object a card. Every rebind is counted and stamped with
-        /// its frame and time; a press on the Shop page keeps the count that it
-        /// saw.</summary>
+        /// <summary>When a card last came to show something else: one object a card.
+        /// Every rebind is counted and stamped with its frame and time.</summary>
         internal sealed class BindStamp
         {
-            private int binds, seen;
             private int frame = -1;
             private float at = -1000f;
 
+            /// <summary>How often the card was bound anew.</summary>
+            internal int Binds { get; private set; }
+
             /// <summary>The card's binding changed in this frame, at this time.</summary>
-            internal void Rebound(int frameNow, float now) { binds++; frame = frameNow; at = now; }
+            internal void Rebound(int frameNow, float now) { Binds++; frame = frameNow; at = now; }
 
-            /// <summary>A press was stamped: what the card shows now is what it saw.</summary>
-            internal void Seen() { seen = binds; }
-
-            /// <summary>SlotPressBuys for this card. stamped says that the action's
-            /// press is the stamped one, which saw the kept count; an action that is
-            /// its own press saw the card as it is.</summary>
-            internal bool Buys(bool stamped, int pressFrame, float pressAt, float guard)
+            /// <summary>Whether a Submit (keyboard, gamepad) acts on the card: it is
+            /// its own press, refused in the frame of the last rebind and for guard
+            /// seconds after it.</summary>
+            internal bool Submits(int frameNow, float now, float guard)
             {
-                return SlotPressBuys(pressFrame, pressAt, frame, at, stamped ? seen : binds, binds, guard);
+                return frameNow != frame && now - at >= guard;
             }
         }
 
-        // ── The press on the Shop page (shop fix 9, rules 3 and 12) ─────────
-
-        /// <summary>The last left press on the Shop page. The page looks once a
-        /// frame. Only a press while the Shop panel is the active one is stamped
-        /// and visits the cards; a press on any other page does no shop work. A
-        /// stamp belongs to the visit it was made in (the page's generation, which
-        /// moves when a tab is switched and when the page opens or closes): asked
-        /// in another visit it is no press.</summary>
-        internal sealed class PressWatch
+        /// <summary>What stands under the pointer: a card, how often it was bound
+        /// anew, when it was last hidden, which buttons it shows, and its place on
+        /// the screen.</summary>
+        internal struct Sight
         {
-            private int visit = -1;
-            private int frame = -1;
-            private float at = -1000f;
-            private bool held;
+            /// <summary>The card's own object; null: no card.</summary>
+            internal object Card;
+            internal int Binds, Hidden, Buttons;
+            internal float X, Y, W, H;
+        }
 
-            /// <summary>One look a frame: pressed says that the button went down in
-            /// this frame, heldNow that it is down at the frame's end. keep is
-            /// called once for each card, and only for a press while the Shop panel
-            /// is active.</summary>
-            internal void Look<T>(bool shopActive, bool pressed, bool heldNow, int visitNow, int frameNow, float now,
-                                  List<T> cards, Action<T> keep) where T : class
+        /// <summary>A pointer's press on a card counts only when the card has stood
+        /// still under the pointer for PressDwellMs. It asks what the player could
+        /// see, not what changed it: a new binding, a hide, a scroll and a change of
+        /// layout each make another sight, and another sight starts the time over.
+        /// Times are milliseconds of unscaled time.</summary>
+        internal sealed class PressDwell
+        {
+            private Sight seen;       // the sight at the start of the dwell
+            private int firstFrame;   // the frame that first saw it
+            private bool ticking;     // its clock has started
+            private long since;       // and when
+            private Sight armed;      // the sight of the press that counts; no card: none
+
+            /// <summary>The card of the dwell, or null.</summary>
+            internal object Card { get { return seen.Card; } }
+
+            /// <summary>One look a frame. under finds the sight under the pointer and
+            /// is called only while the Shop panel is the active one; on any other
+            /// page nothing is visited and the dwell ends, with a press that was
+            /// armed.</summary>
+            internal void Look(bool shopActive, Func<Sight> under, int frame, long now)
             {
-                if (!shopActive) return;
-                held = heldNow;
-                if (!pressed) return;
-                visit = visitNow;
-                frame = frameNow;
-                at = now;
-                foreach (var c in cards) if (c != null) keep(c);
+                if (!shopActive)
+                {
+                    seen = default(Sight);
+                    armed = default(Sight);
+                    ticking = false;
+                    return;
+                }
+                Step(under(), frame, now);
             }
 
-            /// <summary>The stamped press's frame in this visit; -1 for none.</summary>
-            internal int FrameIn(int visitNow) { return visitNow == visit ? frame : -1; }
-
-            /// <summary>The stamped press's time in this visit; long past for none.</summary>
-            internal float AtIn(int visitNow) { return visitNow == visit ? at : -1000f; }
-
-            /// <summary>Which moment an action on a card takes as its press: true
-            /// for the stamped one, false for this frame. A release takes the
-            /// stamped press; an action with no release (a Submit) is its own. A
-            /// frame with both a press and a release is decided before its look: if
-            /// the stamped press was still held at the last look, the release is
-            /// that press's; if not, the click began and ended in this frame and is
-            /// its own press (a slow machine's click).</summary>
-            internal bool ReadsStamp(int visitNow, bool pressedNow, bool releasedNow)
+            /// <summary>The press: hit is what it hits now, not what the last look
+            /// saw. True when that sight has stood long enough; a false leaves no
+            /// press armed.</summary>
+            internal bool Arms(Sight hit, int frame, long now)
             {
-                return releasedNow && (!pressedNow || (held && visitNow == visit));
+                Step(hit, frame, now);
+                bool counts = seen.Card != null && Stood(now) >= PressDwellMs;
+                armed = counts ? hit : default(Sight);
+                return counts;
+            }
+
+            /// <summary>The release: true once for an armed press, while its card is
+            /// neither bound anew nor hidden since. A scroll or a change of layout
+            /// between the two does not cancel: the click gate asks whether the
+            /// pointer still stands on the button.</summary>
+            internal bool Fires(Sight card)
+            {
+                bool fires = armed.Card != null && ReferenceEquals(armed.Card, card.Card)
+                             && armed.Binds == card.Binds && armed.Hidden == card.Hidden;
+                armed = default(Sight);
+                return fires;
+            }
+
+            /// <summary>How long the sight has stood, in ms; 0 while its clock has
+            /// not started.</summary>
+            internal long Stood(long now) { return ticking ? now - since : 0L; }
+
+            /// <summary>No card, or a sight other than before, starts the dwell over.
+            /// The clock of a new sight waits for a later frame: its picture is out
+            /// only when the frame that first saw it ends, so a slow frame right
+            /// after a change is no time that the player saw the card.</summary>
+            private void Step(Sight hit, int frame, long now)
+            {
+                if (hit.Card == null || !Same(hit, seen))
+                {
+                    seen = hit;
+                    firstFrame = frame;
+                    ticking = false;
+                    return;
+                }
+                if (ticking || frame == firstFrame) return;
+                ticking = true;
+                since = now;
+            }
+
+            /// <summary>The same card, untouched, in its place. The place is compared
+            /// with the one at the start of the dwell, so a slow creep adds up.</summary>
+            private static bool Same(Sight a, Sight b)
+            {
+                return ReferenceEquals(a.Card, b.Card) && a.Binds == b.Binds && a.Hidden == b.Hidden
+                       && a.Buttons == b.Buttons
+                       && Math.Abs(a.X - b.X) < StillPx && Math.Abs(a.Y - b.Y) < StillPx
+                       && Math.Abs(a.W - b.W) < StillPx && Math.Abs(a.H - b.H) < StillPx;
             }
         }
 

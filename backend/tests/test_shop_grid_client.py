@@ -129,11 +129,27 @@ SHOP_CASES = (
     "mutant pool-no-reuse: a new card per bind reds the pool claim",
     "mutant press-no-sku: ignoring the binding's sku reds the press claim",
     "mutant search-name-only: a name-only search reds the fields claim",
-    # shop fix 8 (HIGH 1): a press buys only what its card showed when it began
-    "moment: the click guard's time is 0.2 s",
-    "mutant moment-no-fresh: ignoring when the slot was bound reds the same-frame claim",
-    "mutant moment-no-release: ignoring a rebind after the press reds the press-rebind-release claim",
-    "mutant moment-refuse-all: refusing every press reds the untouched-slot claim",
+    # shop fix 9 (rule 1): a press counts on a card that stood still for 150 ms; a Submit is its own press
+    "dwell: the time is 150 ms",
+    "dwell: a move under 2 px is a still card",
+    "dwell: no card, nothing is armed and nothing fires",
+    "submit: the click guard's time is 0.2 s",
+    "mutant dwell-short: a dwell of 149 ms that arms reds the dwell claim",
+    "mutant dwell-binding: an eye blind to a new binding reds the binding claim",
+    "mutant dwell-showing: an eye blind to a hide reds the showing claim",
+    "mutant dwell-scroll: an eye blind to a scroll reds the scroll claim",
+    "mutant dwell-layout: an eye blind to the layout reds the layout claim",
+    "mutant dwell-buttons: an eye blind to the button row reds the button-row claim",
+    "mutant dwell-last-tick: a press that takes the last look's card reds the pointer-moved claim",
+    "mutant dwell-keeps: a look at no card that keeps the dwell reds the leaving claim",
+    "mutant dwell-early: a clock that starts before the picture is out reds the slow-frame claim",
+    "mutant dwell-per-point: a dwell that ends when the pointer moves reds the children claim",
+    "mutant dwell-repaint: a repaint that counts as a rebind reds the identical-repaint claim",
+    "mutant release-rebound: a release blind to a rebind reds the held claim",
+    "mutant release-hidden: a release blind to a hide reds the hidden-while-held claim",
+    "mutant release-twice: a press that fires twice reds the once claim",
+    "mutant submit-dwells: a Submit that needs the dwell reds the Submit claim",
+    "mutant submit-no-fresh: a Submit blind to a fresh rebind reds the fresh-Submit claim",
     # shop fix 8 (HIGH 2): every visible card gets a slot when the visible plan fits
     "reclaim: a plan that fits leaves nothing unslotted",
     "mutant pool-no-reclaim: hidden sections keeping their slots reds the reclaim claim",
@@ -141,15 +157,9 @@ SHOP_CASES = (
     # shop fix 8 (MEDIUM 1): an open picker follows a refresh
     "mutant picker-no-new: a stamp blind to New reds the new-arrives claim",
     "mutant picker-stale-roster: a stamp blind to the roster and the ticks reds the artist-leaves claim",
-    # shop fix 9 (rules 3 and 12): a press does shop work on the Shop page only
-    "watch: no press made, none is read",
-    "watch: a release reads the stamped press",
-    "watch: a Submit is its own press",
-    "mutant watch-never: a look that stamps nothing reds the on-page claim",
+    # shop fix 9 (rules 3 and 12): the look does shop work on the Shop page only, and leaving it ends the dwell
     "mutant watch-no-gate: a look that works on every page reds the off-tab claim",
-    "mutant watch-keeps-stamp: a stamp read in another visit reds the exit claim",
-    "mutant watch-always-held: a press thought held after its release reds the one-frame claim",
-    "mutant watch-never-held: a press thought released while it is held reds the held claim",
+    "mutant dwell-stays: a dwell that outlives its visit reds the exit claim",
 )
 _CASE_LINE = re.compile(r"^\[shop\] (PASS|FAIL) \| case=([^|]+?) \|", re.M)
 
@@ -180,9 +190,12 @@ def test_every_bar_claim_has_its_mutant():
     mutants = [c for c in SHOP_CASES if c.startswith("mutant ")]
     for claim in ("nothing-changed", "buy claim", "category claim", "narrowed-search claim",
                   "search-key claim", "one-plan claim", "pool claim", "press claim", "fields claim",
-                  "same-frame claim", "press-rebind-release claim", "untouched-slot claim",
                   "reclaim claim", "unslotted claim", "new-arrives claim", "artist-leaves claim",
-                  "on-page claim", "off-tab claim", "exit claim", "one-frame claim", "held claim"):
+                  "the dwell claim", "the binding claim", "the showing claim", "the scroll claim",
+                  "the layout claim", "button-row claim", "pointer-moved claim", "the leaving claim",
+                  "slow-frame claim", "the children claim", "identical-repaint claim", "the held claim",
+                  "hidden-while-held claim", "the once claim", "the Submit claim", "fresh-Submit claim",
+                  "off-tab claim", "the exit claim"):
         assert any(claim in m for m in mutants), claim
 
 
@@ -203,10 +216,12 @@ def test_the_shop_rules_build_without_unity_and_their_cases_never_ship():
 
 
 def test_the_settle_time_and_the_cap_are_the_stated_numbers():
-    """B2 states the settle time (0.25 s); B3 pins the pool's guard."""
+    """B2 states the settle time (0.25 s); B3 pins the pool's guard; shop fix 9
+    (rule 1) states how long a card stands still before a press counts."""
     rules = RULES.read_text(encoding="utf-8")
     assert re.search(r"internal const float SearchSettleSeconds = 0\.25f;", rules)
     assert re.search(r"internal const int CardCap = 400;", rules)
+    assert re.search(r"internal const int PressDwellMs = 150;", rules)
 
 
 # ── step 3: the page reads the plan (readers, each with its mutant) ─────────
@@ -655,78 +670,147 @@ def test_f4_the_notes_stand_under_the_price_and_a_cut_description_ends_in_dots()
 TEXTFIT = PLUGIN / "TextFitRules.cs"
 REFRESH_SIG = "private static void RefreshShop()"
 RELEASE_SIG = "private static void ReleaseShopCard(ShopRow r)"
-STAMP_SIG = "private static void StampShopPress()"
-FRESH_SIG = "private static bool ShopPressFresh(ShopRow r)"
-# The page's one look at a left press, and what it keeps of each card.
-LOOK = ("shopPress.Look(ShopPanelActive(), Input.GetMouseButtonDown(0), Input.GetMouseButton(0), PageGeneration, "
-        "Time.frameCount, Time.unscaledTime, shopRows, keepShopPressBinds);")
-KEEP_BINDS = "private static readonly Action<ShopRow> keepShopPressBinds = r => r.bindStamp.Seen();"
+LOOK_SIG = "private static void LookAtShopCard()"
+FRESH_SIG = "private static bool ShopSubmitFresh(ShopRow r)"
+BIND_SIG = "private static void StampShopBind(ShopRow r, string binding)"
+TICK_SIG = "public static void Tick()"
+# The page's one look a frame, and how it finds the card under the pointer.
+LOOK = "shopDwell.Look(ShopPanelActive(), shopSightUnderPointer, Time.frameCount, ShopNow());"
+UNDER = ("private static readonly Func<ShopRules.Sight> shopSightUnderPointer = "
+         "() => ShopSightOf(ShopCardAt(Input.mousePosition));")
+# What the click handler asks of a control's rule, in the order it must ask.
+PRESS_ASKS = ("if (!Eligible(mp)) return; if (pressRule != null && !pressRule.Arms()) return; "
+              "pressed = true; pressPos = mp;")
+RELEASE_ASKS = ("bool click = pressed && !dragged && SameTarget() && SameDisplay(); "
+                'if (click && pressRule != null && !pressRule.Fires()) { click = false; LastRefusal = "rebound"; }')
+# The four buttons that carry the rule; the card's own click is not among them.
+RULED = ("row.face = row.root.GetComponent<ClickHandler>(); "
+         "foreach (var btn in new[] { row.buyBtn, row.previewBtn, row.artistBtn, row.setActiveBtn }) "
+         "{ var press = btn.GetComponent<ClickHandler>(); if (press != null) press.pressRule = row; }")
+SIGHT = (
+    "Rect at = PagePlace(r.root.transform as RectTransform);",
+    "s.Card = r;",
+    "s.Binds = r.bindStamp.Binds;",
+    "s.Hidden = r.face.HiddenIn;",
+    "s.Buttons = (r.buyBtn.activeSelf ? 1 : 0) | (r.previewBtn.activeSelf ? 2 : 0) "
+    "| (r.artistBtn.activeSelf ? 4 : 0) | (r.setActiveBtn.activeSelf ? 8 : 0);",
+    "s.X = at.x; s.Y = at.y; s.W = at.width; s.H = at.height;",
+)
+# A card's place is read on the page: the page follows a shaking camera only at
+# the end of a frame, so a projected place would move in every frame.
+PLACE = ("rt.GetWorldCorners(placeCorners); Vector3 low = page.InverseTransformPoint(placeCorners[0]), "
+         "high = page.InverseTransformPoint(placeCorners[2]);")
 
 
-def _h1_problems(native):
-    """HIGH 1: a press buys only the item its card showed when the press began.
-    Every rebind of a card is stamped (count, frame, time), every left press
-    stamps its moment and each card's count, and the buy and the equip ask
-    the card's ShopRules.BindStamp (SlotPressBuys) before they post."""
+def _part(native, first, last):
+    """The text from one declaration to a later one. Each _flat walks all the
+    text it is given, and NativeUI.cs has thirty thousand lines: a check with
+    many readings and many mutants reads the parts."""
+    at = native.index(first)
+    return native[at:native.index(last, at)]
+
+
+def _press_problems(native):
+    """Shop fix 9, rule 1: a pointer's press on a shop card acts only on a card
+    that stood still under it. The behaviour runs in suite `shop` (the `dwell`,
+    `release` and `submit` cases); this holds the page to it: the press asks the
+    rule after the gate and before it records, the release asks it before it
+    fires, the four buttons carry it and the card's own click does not, the
+    sight reads everything that can put another thing under the pointer, every
+    rebind is stamped, and Buy and Set Active ask the Submit's check before
+    they post."""
     out = []
-    card = _flat(native, CARD_SIG)
-    buy = card[card.find('"[SHOP] onClick ENTRY'):]
-    fresh_at = buy.find('if (!ShopPressFresh(r)) { Plugin.Log.LogWarning("[SHOP] card rebound at the press - abort"); return; }')
-    if fresh_at < 0 or fresh_at > buy.find("ApiClient.PurchaseItem("):
-        out.append("the buy does not refuse a card rebound at the press before it posts")
-    equip = card[card.find('$"sa{idx}"'):]
-    if "if (!ShopPressFresh(r)) return;" not in equip:
-        out.append("the equip does not refuse a card rebound at the press")
-    if ("return r.bindStamp.Buys(stamped, frame, at, ShopRules.ClickGuardSeconds);"
-            not in _flat(native, "private static bool ShopPressFresh(ShopRow r)")):
-        out.append("the press check is not the rule's")
-    if "r.bindStamp.Rebound(Time.frameCount, Time.unscaledTime);" not in _flat(native, "private static void StampShopBind(ShopRow r, string binding)"):
+    handler = _part(native, "public class ClickHandler : MonoBehaviour", "public class PoolBinding : MonoBehaviour")
+    page = _part(native, "private class ShopRow : IPressRule", APPLY_SIG)
+    paint = _part(native, APPLY_SIG, "private static object txtMusicMode")
+    if PRESS_ASKS not in _flat(handler, "private void GesturePress(Vector3 mp)"):
+        out.append("the press does not ask the rule after the gate and before it records")
+    release = _flat(handler, "private void GestureRelease(Vector3 mp)")
+    if RELEASE_ASKS not in release or release.find(RELEASE_ASKS) > release.find("onClick.Invoke();"):
+        out.append("the release does not ask the rule before it fires")
+    if "if (shopDwell.Arms(ShopSightOf(this), Time.frameCount, ShopNow())) return true;" not in _flat(page, "public bool Arms()"):
+        out.append("a press is not decided on what stands under the pointer now")
+    if "if (shopDwell.Fires(ShopSightOf(this))) return true;" not in _flat(page, "public bool Fires()"):
+        out.append("a release is not decided on the pressed card as it is now")
+    card = _flat(page, CARD_SIG)
+    if RULED not in card or native.count("pressRule = ") != 1:
+        out.append("not exactly the four buttons carry the rule")
+    sight = _flat(page, "private static ShopRules.Sight ShopSightOf(ShopRow r)")
+    for part in SIGHT:
+        if part not in sight:
+            out.append("the sight does not read: " + part)
+    place = _flat(page, "private static Rect PagePlace(RectTransform rt)")
+    if PLACE not in place or "WorldToScreenPoint" in place or "DriveScreenPoint" in place:
+        out.append("a card's place is not measured on the page, or it is projected through the camera")
+    if "r.bindStamp.Rebound(Time.frameCount, Time.unscaledTime);" not in _flat(page, BIND_SIG):
         out.append("a rebind is not stamped")
-    if "StampShopBind(r, it.sku + " not in _flat(native, APPLY_SIG) or "StampShopBind(r, null);" not in _flat(native, RELEASE_SIG):
-        out.append("a paint or a release does not stamp the card")
-    if LOOK not in _flat(native, STAMP_SIG) or KEEP_BINDS not in native:
-        out.append("a left press does not stamp its moment and each card's count")
-    if "StampShopPress();" not in _flat(native, "public static void Tick()"):
-        out.append("the press stamp does not run each frame")
+    if "StampShopBind(r, it.sku + " not in _flat(paint, APPLY_SIG) or "StampShopBind(r, null);" not in _flat(page, RELEASE_SIG):
+        out.append("a paint or a release of a card does not stamp it")
+    buy = card[card.find('"[SHOP] onClick ENTRY'):]
+    fresh_at = buy.find('if (!ShopSubmitFresh(r)) { Plugin.Log.LogWarning("[SHOP] card rebound at the press - abort"); return; }')
+    if fresh_at < 0 or fresh_at > buy.find("ApiClient.PurchaseItem("):
+        out.append("the buy does not ask the Submit's check before it posts")
+    equip = card[card.find('$"sa{idx}"'):]
+    asked_at = equip.find("if (!ShopSubmitFresh(r)) return;")
+    if asked_at < 0 or asked_at > equip.find("ShopApplyOptimisticEquip("):
+        out.append("the equip does not ask the Submit's check before it acts")
+    if ("return r != null && (Input.GetMouseButtonUp(0) || "
+            "r.bindStamp.Submits(Time.frameCount, Time.unscaledTime, ShopRules.ClickGuardSeconds));" not in _flat(page, FRESH_SIG)):
+        out.append("the Submit's check is not the rule's")
+    if "LookAtShopCard();" not in _flat(native, TICK_SIG):
+        out.append("the page does not look each frame")
     return out
 
 
-def test_fix8_high1_a_press_buys_only_what_its_card_showed():
+def test_fix9_slice2_a_press_acts_on_a_card_that_stood_still():
     native = NATIVE.read_text(encoding="utf-8")
-    assert _h1_problems(native) == []
+    assert _press_problems(native) == []
+    asks = "            if (pressRule != null && !pressRule.Arms()) return;\n"
+    records = "            pressed = true; pressPos = mp;\n"
     for label, text in {
-        "buy unchecked": native.replace('if (!ShopPressFresh(r)) { Plugin.Log.LogWarning("[SHOP] card rebound at the press - abort"); return; }', "", 1),
+        "press unasked": native.replace(asks, "", 1),
+        "asked after it records": native.replace(asks + records, records + asks, 1),
+        "release unasked": native.replace(
+            '            if (click && pressRule != null && !pressRule.Fires()) { click = false; LastRefusal = "rebound"; }\n', "", 1),
+        "the last look's card": native.replace("shopDwell.Arms(ShopSightOf(this), ", "shopDwell.Arms(ShopSightOf(shopDwell.Card as ShopRow), ", 1),
+        "Artist unruled": native.replace("row.previewBtn, row.artistBtn, row.setActiveBtn })", "row.previewBtn, row.setActiveBtn })", 1),
+        "the root ruled": native.replace("            row.face = row.root.GetComponent<ClickHandler>();\n",
+                                         "            row.face = row.root.GetComponent<ClickHandler>();\n            row.face.pressRule = row;\n", 1),
+        "blind to a rebind": native.replace("s.Binds = r.bindStamp.Binds;", "s.Binds = 0;", 1),
+        "blind to a hide": native.replace("s.Hidden = r.face.HiddenIn;", "s.Hidden = 0;", 1),
+        "blind to Set Active": native.replace(" | (r.setActiveBtn.activeSelf ? 8 : 0);", ";", 1),
+        "blind to the place": native.replace("s.X = at.x; s.Y = at.y;", "s.X = at.x;", 1),
+        "a projected place": native.replace(
+            "Vector3 low = page.InverseTransformPoint(placeCorners[0]), high = page.InverseTransformPoint(placeCorners[2]);",
+            "Vector3 low = Camera.main.WorldToScreenPoint(placeCorners[0]), high = Camera.main.WorldToScreenPoint(placeCorners[2]);", 1),
         "no bind stamp": native.replace("            r.bindStamp.Rebound(Time.frameCount, Time.unscaledTime);\n", "", 1),
-        "no press stamp": native.replace("            StampShopPress();   //", "            //", 1),
+        "buy unchecked": native.replace('if (!ShopSubmitFresh(r)) { Plugin.Log.LogWarning("[SHOP] card rebound at the press - abort"); return; }', "", 1),
+        "equip unchecked": native.replace("                        if (!ShopSubmitFresh(r)) return;   //", "                        //", 1),
+        "no look": native.replace("            LookAtShopCard();   //", "            //", 1),
     }.items():
         assert text != native, label
-        assert _h1_problems(text), "mutant %s passed" % label
+        assert _press_problems(text), "mutant %s passed" % label
 
 
 # ── shop fix 9, slice 1 (rules 3 and 12): a press does shop work on the Shop page only ─
 
 def _gate_problems(native):
-    """Rules 3 and 12. The behaviour runs in suite `shop` (the `watch` cases);
-    this holds the page to it: the one look at a press asks for the active Shop
-    panel, a stamp is read in the visit it was made in, the rule chooses the
-    press that a click reads, nothing else visits the cards on a press, and the
+    """Rules 3 and 12. The behaviour runs in suite `shop` (the off-tab and exit
+    claims); this holds the page to it: the one look a frame asks for the active
+    Shop panel, nothing else looks for the card under the pointer, and the
     search's settle tick stands outside the gate."""
     out = []
     if ("var shopPanel = tabPanels != null ? tabPanels[4] : null; return shopPanel != null && shopPanel.activeInHierarchy;"
             not in _flat(native, "private static bool ShopPanelActive()")):
         out.append("the gate is not the active Shop panel")
-    look = _flat(native, STAMP_SIG)
-    if LOOK not in look or look.count(";") != 1:
-        out.append("the stamp does more than the one gated look")
-    fresh = _flat(native, FRESH_SIG)
-    if "shopPress.FrameIn(PageGeneration)" not in fresh or "shopPress.AtIn(PageGeneration)" not in fresh:
-        out.append("a stamp is read outside the visit it was made in")
-    if "bool stamped = shopPress.ReadsStamp(PageGeneration, Input.GetMouseButtonDown(0), Input.GetMouseButtonUp(0));" not in fresh:
-        out.append("the press a click reads is not the rule's")
-    if native.count(".bindStamp.Seen()") != 1 or native.count("shopPress.Look(") != 1:
-        out.append("a second place does a press's shop work")
-    if "TickShopSearch(); StampShopPress();" not in _flat(native, "public static void Tick()"):
-        out.append("the search's settle tick does not stand beside the look")
+    if _flat(native, LOOK_SIG) != "{ " + LOOK + " }":
+        out.append("the page does more than the one gated look")
+    # the walk over the cards has one caller, the look's own delegate
+    if native.count("shopDwell.Look(") != 1 or UNDER not in native or native.count("ShopCardAt(") != 2:
+        out.append("a second place does the look's shop work")
+    # the brace before it ends another statement, so no condition stands before the settle tick
+    if "} TickShopSearch(); LookAtShopCard();" not in _flat(native, TICK_SIG):
+        out.append("the search's settle tick does not stand beside the look, outside its gate")
     return out
 
 
@@ -734,14 +818,15 @@ def test_fix9_slice1_a_press_does_shop_work_on_the_shop_page_only():
     native = NATIVE.read_text(encoding="utf-8")
     assert _gate_problems(native) == []
     for label, text in {
-        "any page": native.replace("shopPress.Look(ShopPanelActive(), ", "shopPress.Look(true, ", 1),
+        "any page": native.replace("shopDwell.Look(ShopPanelActive(), ", "shopDwell.Look(true, ", 1),
         "a panel that is built, shown or not": native.replace(
             "return shopPanel != null && shopPanel.activeInHierarchy;", "return shopPanel != null;", 1),
-        "a stamp of any visit": native.replace("shopPress.AtIn(PageGeneration)", "shopPress.AtIn(0)", 1),
-        "a stamp read at every release": native.replace(
-            "shopPress.ReadsStamp(PageGeneration, Input.GetMouseButtonDown(0), Input.GetMouseButtonUp(0))", "Input.GetMouseButtonUp(0)", 1),
+        "a walk beside the look": native.replace(
+            "            shopDwell.Look(ShopPanelActive(), ", "            ShopCardAt(Input.mousePosition);\n            shopDwell.Look(ShopPanelActive(), ", 1),
         "a second walk": native.replace(
-            "            TickShopSearch();\n", "            foreach (var r in shopRows) r.bindStamp.Seen();\n            TickShopSearch();\n", 1),
+            "            TickShopSearch();\n", "            ShopCardAt(Input.mousePosition);\n            TickShopSearch();\n", 1),
+        "the settle tick behind the gate": native.replace(
+            "            TickShopSearch();\n", "            if (ShopPanelActive()) TickShopSearch();\n", 1),
     }.items():
         assert text != native, label
         assert _gate_problems(text), "mutant %s passed" % label
