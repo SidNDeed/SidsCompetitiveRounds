@@ -31,6 +31,7 @@ import ast
 import asyncio
 import gzip
 import inspect
+import io
 import json
 import os
 import pathlib
@@ -38,6 +39,7 @@ import re
 import sys
 import textwrap
 import time
+import tokenize
 import unittest.mock as mock
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
@@ -94,6 +96,10 @@ BUNDLE = ("=== LogOutput.log (" + WINPATH + ") ===\n"
 # The retention sweep's read of the due rows. Distinct from COUNT_KEY, which
 # is the upload path's own per-steam bucket over the same table.
 DUE_KEY = "SELECT id::text AS id, log_filename"
+# The age both retention statements carry, character for character: 24-hour
+# intervals, never calendar days (AUTOLOG-BIN-1 round 2, HIGH 1).
+_AGE_24H = ("AND created_at < NOW() - CAST(:days AS integer) "
+            "* INTERVAL '24 hours'")
 R1 = UUID("11111111-1111-4111-8111-111111111111")
 R2 = UUID("22222222-2222-4222-8222-222222222222")
 COUNT_KEY = "SELECT COUNT(*) AS n, MIN(created_at) AS oldest FROM bug_reports"
@@ -135,14 +141,71 @@ def _run(coro):
     return asyncio.run(coro)
 
 
+def _sql_code(sql):
+    """SQL as code: each `--` comment dropped to the end of its line, with
+    the blanks before it; a `--` inside a single-quoted literal is text and
+    stays. A substring check of SQL reads this, so a comment that quotes a
+    predicate cannot stand in for the predicate (AUTOLOG-BIN-1 round 2,
+    point 6)."""
+    kept = []
+    for line in sql.split("\n"):
+        quoted = False
+        for at, ch in enumerate(line):
+            if ch == "'":
+                quoted = not quoted
+            elif ch == "-" and not quoted and line.startswith("--", at):
+                line = line[:at].rstrip()
+                break
+        kept.append(line)
+    return "\n".join(kept)
+
+
+# The tokens that carry no code: comments, and the layout tokenize reports.
+_NOT_CODE = {tokenize.COMMENT, tokenize.NL, tokenize.NEWLINE,
+             tokenize.INDENT, tokenize.DEDENT, tokenize.ENDMARKER}
+# The literal tokens whose text can hold SQL: a whole string and, from
+# Python 3.12, each literal part of an f-string.
+_LITERALS = {tokenize.STRING} | (
+    {tokenize.FSTRING_MIDDLE} if hasattr(tokenize, "FSTRING_MIDDLE") else set())
+
+
+def _literal_code(tok):
+    """One literal token's text with the SQL comments inside it dropped; a
+    whole string keeps its prefix and its quotes."""
+    if tok.type != tokenize.STRING:
+        return _sql_code(tok.string)
+    body = tok.string.lstrip("rRbBuUfFtT")
+    quote = body[:3] if body[:3] in ('"""', "'''") else body[:1]
+    return (tok.string[:len(tok.string) - len(body)] + quote
+            + _sql_code(body[len(quote):len(body) - len(quote)]) + quote)
+
+
+def _py_code(source):
+    """Python source as code, whitespace normalised to single spaces: every
+    `#` comment dropped (a trailing one too, not only a comment-only line)
+    and every SQL `--` comment inside a string literal (`_literal_code`).
+    The tokens are re-joined with one space wherever the source had any, so
+    this reads as the normalised source does, less its comments. A
+    substring check of code reads this rather than raw source: prose about a
+    statement must not be able to satisfy a check of the statement
+    (AUTOLOG-BIN-1 round 2, point 6)."""
+    out, end = [], None
+    for tok in tokenize.generate_tokens(
+            io.StringIO(textwrap.dedent(source)).readline):
+        if tok.type in _NOT_CODE:
+            continue
+        if end is not None and tok.start != end:
+            out.append(" ")
+        out.append(_literal_code(tok) if tok.type in _LITERALS else tok.string)
+        end = tok.end
+    return " ".join("".join(out).split())
+
+
 def _code_of(fn):
-    """A function's source with comment-only lines removed and whitespace
-    normalised. Counting a SQL predicate in raw source counts the comment
-    that explains it too, which turns "both arms are gated" into a number
-    that moves when the prose does."""
-    lines = [ln for ln in inspect.getsource(fn).splitlines()
-             if not ln.strip().startswith("#")]
-    return " ".join(" ".join(lines).split())
+    """A function's source as code (`_py_code`). Counting a SQL predicate in
+    raw source counts the comment that explains it too, which turns "both
+    arms are gated" into a number that moves when the prose does."""
+    return _py_code(inspect.getsource(fn))
 
 
 # ── fakes ────────────────────────────────────────────────────────────────────
@@ -245,7 +308,10 @@ class Scripted:
         return False
 
     async def execute(self, statement, params=None):
-        sql = " ".join(str(statement).split())
+        # Recorded as CODE: the statement's `--` comments are dropped before
+        # its whitespace is normalised, so no check of what ran can be met by
+        # a comment inside it (AUTOLOG-BIN-1 round 2, point 6).
+        sql = " ".join(_sql_code(str(statement)).split())
         self.log.append((sql, params))
         self.events.append(sql)
         if self.fail_on and self.fail_on in sql:
@@ -833,19 +899,30 @@ def test_the_prune_unlinks_only_auto_blobs_and_then_deletes_their_rows(logdir):
     del_sql = db.sql_for("DELETE FROM bug_reports")[0]
     assert "kind = 'auto'" in due_sql, due_sql
     assert "kind = 'auto'" in del_sql, del_sql
-    # New interval arithmetic uses make_interval from a typed CAST: #448's
-    # ruling, over the parameter-typing trap #275 documents. On BOTH
-    # statements: the DELETE re-checks the age predicate the SELECT chose on
-    # (#208), so the typing question is asked twice and has to be answered
-    # twice.
+    # THE AGE IS 24-HOUR INTERVALS FROM A TYPED CAST, NEVER CALENDAR DAYS
+    # (round 2, HIGH 1). Across the spring clock change fourteen calendar days
+    # are 335 hours, so a calendar-day cutoff admits a row up to an hour short
+    # of the period. `:days` is typed by its own CAST: #448's ruling, over the
+    # parameter-typing trap #275 documents. On BOTH statements: the DELETE
+    # re-checks the age predicate the SELECT chose on (#208), so the question
+    # is asked twice and has to be answered twice. Every age statement in the
+    # module is held to the same form by
+    # `test_every_age_statement_counts_24_hour_intervals`.
     for sql in (due_sql, del_sql):
-        assert "make_interval(days => CAST(:days AS integer))" in sql, sql
+        assert _AGE_24H in sql, sql
+        assert "make_interval" not in sql, sql
     # The id list is typed too, and carries real UUIDs rather than strings:
     # `= ANY(CAST(:ids AS uuid[]))` with a list of str is the #275 shape.
     assert "ANY(CAST(:ids AS uuid[]))" in del_sql, del_sql
     ids = db.params_for("DELETE FROM bug_reports")[0]["ids"]
     assert ids == [R1] and all(isinstance(i, UUID) for i in ids), ids
-    assert db.params_for(DUE_KEY)[0]["days"] == 14
+    # THE DAYS BOTH STATEMENTS BIND, read off the constant (round 2, LOW 5):
+    # the DELETE's own `days` is read beside the SELECT's. The number itself
+    # is pinned as a literal in one place only,
+    # `test_the_published_limits_are_what_this_release_promises`.
+    period = auto_logs.AUTO_LOG_RETENTION_DAYS
+    assert db.params_for(DUE_KEY)[0]["days"] == period
+    assert db.params_for("DELETE FROM bug_reports")[0]["days"] == period
     assert out == {"rows": 1, "blobs": 1, "retained": 0, "undurable": 0,
                    "due": 1, "held": 0}
     assert keep.exists() and not drop.exists()
@@ -927,7 +1004,7 @@ def test_a_head_of_unremovable_blobs_does_not_block_newer_rows(logdir):
     """THE STUCK HEAD. The sweep reads the OLDEST rows first and keeps the
     ones whose blob it could not remove, so without a hold those same rows are
     the whole of every future selection: the pass deletes nothing, never
-    reaches a younger row, and the fourteen-day rule quietly stops being
+    reaches a younger row, and the 14-day rule quietly stops being
     enforced for the entire corpus while each pass still prints a line that
     reads like a working sweep.
 
@@ -1112,11 +1189,190 @@ def test_the_prune_endpoint_needs_the_internal_key(logdir, monkeypatch):
 
 def test_the_prune_endpoint_runs_with_the_internal_key(logdir, monkeypatch):
     monkeypatch.setenv("API_SECRET_KEY", "shh")
-    db = Scripted({DUE_KEY: [[]]})
-    assert _run(auto_logs.run_auto_log_prune(x_internal_key="shh", days=30, db=db)) == {
-        "rows": 0, "blobs": 0, "retained": 0, "undurable": 0, "due": 0,
+    # One due row that names no blob, so the pass reaches its DELETE and the
+    # `days` BOTH statements bind can be read (round 2, point 6).
+    db = Scripted({DUE_KEY: [[{"id": str(R1), "log_filename": None}]],
+                   "DELETE FROM bug_reports": [[{"id": str(R1)}]]})
+    # 120, ABOVE the period: a days the floor leaves alone, so this still
+    # reads the value through. A days below the period is the floor's case
+    # (`test_no_caller_prunes_below_the_retention_period`).
+    assert _run(auto_logs.run_auto_log_prune(x_internal_key="shh", days=120, db=db)) == {
+        "rows": 1, "blobs": 0, "retained": 0, "undurable": 0, "due": 1,
         "held": 0}
-    assert db.params_for(DUE_KEY)[0]["days"] == 30
+    assert db.params_for(DUE_KEY)[0]["days"] == 120
+    assert db.params_for("DELETE FROM bug_reports")[0]["days"] == 120
+
+
+# ── the floor: no caller prunes below the period (AUTOLOG-BIN-1 round 1) ─────
+#
+# The route accepted days=1, so one call removed logs two days old. The floor
+# lives in the SHARED pruner, so the hourly sweep, the upload's opportunistic
+# pass, the internal route and any test all meet it. Each case reads the
+# `days` the due SELECT bound; the mutation test lowers the floor at its one
+# site and must redden the rule.
+
+_FLOOR_SITE = "days = max(int(days), AUTO_LOG_RETENTION_DAYS)\n"
+_FLOOR_TWIN = "days = max(AUTO_LOG_RETENTION_DAYS, int(days))\n"
+# The DELETE's own bind of `days` (round 2, point 6). The statement re-checks
+# the age with a value of its own, so a floor kept on the SELECT alone is not
+# the floor.
+_DELETE_DAYS_SITE = ('            {"days": int(days), "ids": '
+                     '[uuid.UUID(i) for i in collectable]},\n')
+
+
+def _floor_failures(prune, monkeypatch):
+    """One line per (caller, days asked, statement) that binds anything but
+    the floor's answer; empty when every caller holds. `prune` is put where
+    the internal route looks it up, so the route is driven through the same
+    pruner. Each call meets one due row that names no blob, so the pass
+    reaches its DELETE, and the DELETE's `days` is read beside the SELECT's
+    (round 2, point 6): exactly one bind each, both the floor's answer."""
+    period = auto_logs.AUTO_LOG_RETENTION_DAYS
+    monkeypatch.setenv("API_SECRET_KEY", "shh")
+    monkeypatch.setattr(auto_logs, "prune_auto_logs", prune)
+    failures = []
+    for asked, expected in ((1, period), (period - 1, period),
+                            (period, period), (period + 30, period + 30)):
+        callers = (
+            ("the pruner", lambda db: prune(db, days=asked)),
+            ("the internal route", lambda db: auto_logs.run_auto_log_prune(
+                x_internal_key="shh", days=asked, db=db)),
+        )
+        for caller, call in callers:
+            auto_logs._PRUNE_HELD.clear()
+            db = Scripted({DUE_KEY: [[{"id": str(R1), "log_filename": None}]],
+                           "DELETE FROM bug_reports": [[{"id": str(R1)}]]})
+            _run(call(db))
+            for statement, key in (("SELECT", DUE_KEY),
+                                   ("DELETE", "DELETE FROM bug_reports")):
+                got = [p["days"] for p in db.params_for(key)]
+                if got != [expected]:
+                    failures.append("%s asked for days=%d: its %s bound %r, "
+                                    "expected [%d]"
+                                    % (caller, asked, statement, got, expected))
+    return failures
+
+
+def test_no_caller_prunes_below_the_retention_period(logdir, monkeypatch):
+    """HIGH 1 of AUTOLOG-BIN-1 round 1. A days below the period is raised to
+    it by the pruner itself; one above it is honoured."""
+    failures = _floor_failures(auto_logs.prune_auto_logs, monkeypatch)
+    assert not failures, failures
+
+
+@pytest.mark.parametrize("site, lowered, inert", [
+    (_FLOOR_SITE, "days = max(int(days), 1)\n", _FLOOR_TWIN),
+    (_FLOOR_SITE, "days = max(int(days), AUTO_LOG_RETENTION_DAYS - 1)\n",
+     _FLOOR_TWIN),
+    (_FLOOR_SITE, "days = int(days)\n", _FLOOR_TWIN),
+    # Round 2, point 6: the SELECT keeps the floor and the DELETE is handed a
+    # days of its own. A rule that read the SELECT's bind alone stayed green.
+    (_DELETE_DAYS_SITE, _DELETE_DAYS_SITE.replace("int(days)", "1"),
+     _DELETE_DAYS_SITE.replace("int(days)", "(int(days))")),
+])
+def test_a_lowered_floor_reddens_the_floor_rule(logdir, monkeypatch, site,
+                                                lowered, inert):
+    """MUTATION: the floor lowered at its one site, or the DELETE's own bind
+    lowered, must fail the rule above. TWIN: the same site spelled another
+    way must pass it, so the red is about the floor and not about the site
+    being edited.
+
+    BOTH COPIES ARE BUILT FROM `live`, the module's own function saved before
+    anything is installed (round 2, MEDIUM 5). `_floor_failures` installs the
+    copy it is given where the route looks the pruner up, so a twin built
+    from that attribute afterwards read the source of a compiled mutant, and
+    `inspect.getsource` raised OSError instead of testing anything."""
+    live = auto_logs.prune_auto_logs
+    mutant = _exec_mutant(live, site, lowered)
+    twin = _exec_mutant(live, site, inert)
+    assert _floor_failures(mutant, monkeypatch), (
+        "the floor rule still passes with %r, so it proves nothing about the "
+        "pruner's floor" % lowered)
+    assert not _floor_failures(twin, monkeypatch), (
+        "the inert twin reds, so the mutant is reacting to the edit itself")
+
+
+# ── every age statement counts 24-hour intervals (round 2, HIGH 1) ───────────
+#
+# BY CLASS, over every statement the module hands to `text(...)`, and not
+# only the two the report named. PostgreSQL adds and subtracts calendar days
+# on a timestamptz in the session's time zone, and the spring clock change
+# makes one of them 23 hours, so a calendar-day cutoff taken across it admits
+# a row up to an hour short of the period. Twenty-four hours is the same
+# length on every date. Read from the module's syntax tree, so a docstring or
+# a comment that quotes a form can neither satisfy the rule nor fail it.
+
+_CALENDAR_DAYS = re.compile(
+    r"make_interval|interval\s*'[^']*\bdays?\b|'\s*days?\s*'|::date\b"
+    r"|\bdate_trunc\b|\bcurrent_date\b|\bage\s*\(", re.I)
+
+
+def _module_statements(source):
+    """Every string `source` hands to `text(...)` -- the statements it can
+    issue -- as SQL code (`_sql_code`), whitespace normalised. An f-string
+    contributes its literal parts."""
+    found = []
+    for node in ast.walk(ast.parse(source)):
+        func = getattr(node, "func", None)
+        if not (isinstance(node, ast.Call) and node.args and getattr(
+                func, "id", getattr(func, "attr", None)) == "text"):
+            continue
+        arg = node.args[0]
+        parts = arg.values if isinstance(arg, ast.JoinedStr) else [arg]
+        found.append(" ".join(_sql_code("".join(
+            p.value for p in parts if isinstance(p, ast.Constant)
+            and isinstance(p.value, str))).split()))
+    return found
+
+
+def _age_findings(source):
+    """What is wrong with the age arithmetic of `source`'s statements, as a
+    list: every `NOW() -` must open the 24-hour age, and no statement may
+    count calendar days."""
+    bad = []
+    for sql in _module_statements(source):
+        if sql.count("NOW() -") != sql.count(_AGE_24H):
+            bad.append("an age that is not the 24-hour form: %s" % sql)
+        if _CALENDAR_DAYS.search(sql):
+            bad.append("calendar-day arithmetic: %s" % sql)
+    return bad
+
+
+def test_every_age_statement_counts_24_hour_intervals():
+    """HIGH 1 of AUTOLOG-BIN-1 round 2, BY CLASS. Every age statement in
+    auto_logs.py takes `:days` times a fixed 24-hour interval off NOW(), and
+    none counts calendar days. The selection and the delete are the two that
+    exist today; each is also pinned on its emitted text above.
+
+    MUTATION: each of the two lines put back on calendar days -- the
+    `make_interval` form this replaced, and a one-day interval -- must red
+    the rule. TWIN: the same line with its spacing changed must not."""
+    source = inspect.getsource(auto_logs)
+    statements = _module_statements(source)
+    assert sum(sql.count(_AGE_24H) for sql in statements) == 2, (
+        "the module does not carry the 24-hour age on exactly two statements, "
+        "the selection and the delete: %r"
+        % [sql for sql in statements if "NOW()" in sql])
+    assert _age_findings(source) == [], _age_findings(source)
+
+    sites = [ln for ln in source.splitlines() if _AGE_24H in ln]
+    assert len(sites) == 2, (
+        "the 24-hour age is not on exactly two lines of the module, so the "
+        "mutations below cannot name their site: %r" % (sites,))
+    age = _AGE_24H.split("NOW() - ", 1)[1]
+    for site in sites:
+        anchor = "\n" + site + "\n"
+        assert source.count(anchor) == 1, (source.count(anchor), site)
+        for calendar in ("make_interval(days => CAST(:days AS integer))",
+                         "CAST(:days AS integer) * INTERVAL '1 day'"):
+            mutant = source.replace(
+                anchor, "\n" + site.replace(age, calendar) + "\n")
+            assert mutant != source and _age_findings(mutant), (
+                "the age rule stays green with %r on %r" % (calendar, site))
+        twin = source.replace(anchor, "\n" + site.replace(" * ", "  *  ") + "\n")
+        assert twin != source and _age_findings(twin) == [], (
+            "the inert twin reds on %r, so the rule reacts to the edit itself"
+            % (site,))
 
 
 def test_an_empty_secret_never_authorises_the_prune(logdir, monkeypatch):
@@ -1200,7 +1456,7 @@ def test_the_published_limits_are_what_this_release_promises():
     assert auto_logs.AUTO_LOG_PER_STEAM_PER_DAY == 12, (
         "the per-account bucket is no longer 12 uploads per rolling 24 hours")
     assert auto_logs.AUTO_LOG_RETENTION_DAYS == 14, (
-        "retention is no longer 14 days -- Sid's answer (a) in the plan")
+        "retention is no longer 14 days -- order AUTOLOG-BIN-1")
     assert auto_logs.AUTO_LOG_MAX_BODY_BYTES == 14 * 1024 * 1024, (
         "the request-body ceiling is no longer 14 MiB")
     assert schemas.BUG_REPORT_LOG_MAX_CHARS == 12_000_000, (
@@ -1467,8 +1723,11 @@ def test_the_operator_prune_sits_under_the_prefix_gated_in_middleware():
 
 
 def test_migration_336_is_the_one_that_adds_the_column_this_module_writes():
-    sql = open(os.path.join(HERE, "..", "sql", "336_bug_reports_kind.sql"),
-               encoding="utf-8").read()
+    # Read as CODE, comments dropped (round 2, point 6): 336's prose names its
+    # CHECK twice besides the statement, so the raw file would meet that
+    # needle with the statement gone.
+    sql = _sql_code(open(os.path.join(HERE, "..", "sql", "336_bug_reports_kind.sql"),
+                         encoding="utf-8").read())
     assert "ADD COLUMN kind VARCHAR(16) NOT NULL DEFAULT 'report'" in sql
     assert "ADD COLUMN IF NOT EXISTS kind" not in sql, (
         "336 is back to the IF NOT EXISTS spelling, which takes ACCESS "
@@ -1711,7 +1970,7 @@ def test_an_indeterminate_commit_keeps_the_blob(logdir, verified, capsys):
 
 
 
-def test_the_prune_route_is_callable_in_process_without_a_days_argument(monkeypatch):
+def test_the_prune_route_is_callable_in_process_without_a_days_argument(logdir, monkeypatch):
     """The in-process caller the `days` clamp was written for.
 
     Every other test of this route passes days= explicitly, which is exactly
@@ -1721,13 +1980,17 @@ def test_the_prune_route_is_callable_in_process_without_a_days_argument(monkeypa
     failed on its first run.
     """
     monkeypatch.setenv("API_SECRET_KEY", "shh")
-    db = Scripted({DUE_KEY: [[]]})
+    # One due row that names no blob, so the DELETE runs and its own `days`
+    # is read beside the SELECT's (round 2, point 6).
+    db = Scripted({DUE_KEY: [[{"id": str(R1), "log_filename": None}]],
+                   "DELETE FROM bug_reports": [[{"id": str(R1)}]]})
     out = _run(auto_logs.run_auto_log_prune(x_internal_key="shh", db=db))
-    assert out == {"rows": 0, "blobs": 0, "retained": 0, "undurable": 0,
-                   "due": 0, "held": 0}
-    assert db.params_for(DUE_KEY)[0]["days"] == auto_logs.AUTO_LOG_RETENTION_DAYS, (
-        "an omitted days must resolve to the retention default, not to a "
-        "Query descriptor")
+    assert out == {"rows": 1, "blobs": 0, "retained": 0, "undurable": 0,
+                   "due": 1, "held": 0}
+    for key in (DUE_KEY, "DELETE FROM bug_reports"):
+        assert db.params_for(key)[0]["days"] == auto_logs.AUTO_LOG_RETENTION_DAYS, (
+            "an omitted days must resolve to the retention default, not to a "
+            "Query descriptor: %r" % (db.params_for(key),))
 
 
 def test_the_kind_column_makes_migration_336_a_hard_precondition():
@@ -2016,14 +2279,13 @@ def _summary_row(**over):
 
 
 def test_the_admin_list_says_which_rows_are_an_automatic_upload(admin):
-    """Both kinds are listed -- an admin should SEE automatic uploads -- but
-    the list has to say which is which, because the triage affordances beside
-    a row (status, comment) reach a waiting player for one and nobody for the
-    other."""
+    """With kind=all both kinds are listed, and the list has to say which is
+    which, because the triage affordances beside a row (status, comment)
+    reach a waiting player for one and nobody for the other."""
     db = Scripted({LIST_KEY: [[_summary_row(kind="auto", bug_number=41),
                                _summary_row(kind="report", bug_number=42)]]})
     out = _run(main.list_bug_reports(admin_steam_id=STEAM, hmac_signature="s", status=None,
-                                  severity=None, kind=None, limit=50, offset=0, db=db))
+                                  severity=None, kind="all", limit=50, offset=0, db=db))
     got = {r["bug_number"]: r["kind"] for r in out["reports"]}
     assert got == {41: "auto", 42: "report"}, got
 
@@ -2194,11 +2456,13 @@ _KIND_SITES = {
     "submit_bug_report": ("kind = 'report' AND ", 1),
     "recent_bug_reports": ("kind = 'report' AND ", 2),
     "recent_bug_report_events": ("br.kind = 'report' AND ", 2),
+    # The admin list's default, taken when no kind is given (AUTOLOG-BIN-1).
+    "list_bug_reports": ("kind = 'report'", 1),
 }
 
-# The two readers that CARRY the column out rather than filtering on it. The
-# predicate is a selected column, so the mutation is its removal from the
-# select list.
+# The two readers that CARRY the column out (the list also filters on it by
+# default, in the table above). The predicate here is a selected column, so
+# the mutation is its removal from the select list.
 _KIND_CARRIERS = {
     "list_bug_reports": ("log_filename, log_bytes, kind", "log_filename, log_bytes"),
     "get_bug_report": ("created_at, updated_at, kind", "created_at, updated_at"),
@@ -2274,8 +2538,9 @@ def _fn_source(name):
 
 
 def _normalise(text):
-    lines = [ln for ln in text.splitlines() if not ln.strip().startswith("#")]
-    return " ".join(" ".join(lines).split())
+    """Python source as code: `_py_code`, so a trailing comment and a SQL
+    `--` comment go as well as a comment-only line (round 2, point 6)."""
+    return _py_code(text)
 
 
 @pytest.mark.parametrize("name", sorted(_KIND_SITES))
@@ -2720,7 +2985,9 @@ def test_migration_373_gives_automatic_rows_their_own_descending_numbers():
     every writer, including one nobody has written yet.
     """
     path = os.path.join(HERE, "..", "sql", "373_bug_reports_auto_number.sql")
-    sql = open(path, encoding="utf-8").read()
+    # Read as CODE, comments dropped (round 2, point 6): 373's prose repeats
+    # `MAXVALUE -1`, which the raw file would meet with the statement gone.
+    sql = _sql_code(open(path, encoding="utf-8").read())
     flat = " ".join(sql.split())
 
     assert "CREATE SEQUENCE IF NOT EXISTS bug_reports_auto_number_seq" in flat
@@ -2759,19 +3026,233 @@ def test_the_admin_list_can_be_filtered_to_player_filed_reports(admin):
                                severity=None, kind="report", limit=50, offset=0, db=db))
     sql = db.sql_for(LIST_KEY)[0]
     params = db.params_for(LIST_KEY)[0]
-    assert "kind = :kind" in sql, (
+    assert "kind = CAST(:kind AS text)" in sql, (
         "?kind is accepted and then ignored, which is the shape of a filter "
         "that silently returns everything: %s" % sql)
     assert params.get("kind") == "report", params
 
-    # THE CONTROL: omitted, the list is unchanged and shows both kinds. A
-    # predicate that appeared unconditionally would hide automatic uploads
-    # from an admin who did not ask, which is the opposite mistake.
+    # THE CONTROL: omitted, the list holds player-filed reports only, by a
+    # fixed predicate and not the bound one -- nothing is bound for a kind the
+    # caller did not send. `kind=all` is how a caller asks for both kinds.
     plain = Scripted({LIST_KEY: [[_summary_row()]]})
     _run(main.list_bug_reports(admin_steam_id=STEAM, hmac_signature="s", status=None,
                                severity=None, kind=None, limit=50, offset=0, db=plain))
-    assert "kind = :kind" not in plain.sql_for(LIST_KEY)[0], (
-        "the list now filters by kind even when no kind was asked for")
+    plain_sql = plain.sql_for(LIST_KEY)[0]
+    assert ":kind" not in plain_sql and "WHERE kind = 'report'" in plain_sql, (
+        "with no kind given the list must hold player-filed reports only: %s"
+        % plain_sql)
+    assert "kind" not in plain.params_for(LIST_KEY)[0], plain.params_for(LIST_KEY)[0]
+
+
+# ── what each kind value selects (order AUTOLOG-BIN-1, B1-B4) ────────────────
+#
+# The in-game admin list sends no kind, so the default is what it shows:
+# player-filed reports only. `kind=all` and `kind=ALL` -- those two
+# spellings and no other (round 2, MEDIUM 7) -- list both kinds in the same
+# order; any other value, a mixed spelling of all included, is lowercased and
+# bound as text (`CAST(:kind AS text)`, the owner's form for a bound value),
+# so `auto` and `report` select one kind and an unknown value selects
+# nothing. Status, severity and the page are typed the same way (round 2,
+# LOW 5), so every WHERE text and the tail below carry their casts. Each
+# rule is read off the WHERE text
+# and the bound values the handler builds against the canned database, and
+# each has a mutation of the handler's own source that must redden it
+# (`_main_mutant`: a copy, compiled without the route decorator).
+
+_LIST_TAIL = (" ORDER BY created_at DESC"
+              " LIMIT CAST(:limit AS integer) OFFSET CAST(:offset AS integer)")
+
+
+def _list_where(fn, kind, status=None):
+    """What `fn` sends for one call: the SQL after `FROM bug_reports` (the
+    WHERE clause and the order) and the bound values."""
+    db = Scripted({LIST_KEY: [[_summary_row()]]})
+    _run(fn(admin_steam_id=STEAM, hmac_signature="s", status=status,
+            severity=None, kind=kind, limit=50, offset=0, db=db))
+    sql = db.sql_for(LIST_KEY)
+    assert len(sql) == 1, sql
+    return sql[0].split("FROM bug_reports", 1)[1], db.params_for(LIST_KEY)[0]
+
+
+def _list_rule_failures(fn, cases):
+    """`cases` is [(kind, status, the WHERE text, the bound values)]; returns
+    one line per case `fn` does not answer exactly, empty when all hold."""
+    failures = []
+    for kind, status, where, bound in cases:
+        got_where, got_bound = _list_where(fn, kind, status)
+        if (got_where, got_bound) != (where + _LIST_TAIL, bound):
+            failures.append("kind=%r status=%r: sent %r with %r, expected %r with %r"
+                            % (kind, status, got_where, got_bound,
+                               where + _LIST_TAIL, bound))
+    return failures
+
+
+_PAGE = {"limit": 50, "offset": 0}
+
+
+def _rule_no_kind_is_player_filed_only(fn):
+    return _list_rule_failures(fn, [
+        (None, None, " WHERE kind = 'report'", dict(_PAGE)),
+        ("", None, " WHERE kind = 'report'", dict(_PAGE)),
+        (None, "OPEN", " WHERE status = CAST(:status AS text) AND kind = 'report'",
+         dict(_PAGE, status="open")),
+    ])
+
+
+def _rule_kind_all_has_no_kind_filter(fn):
+    return _list_rule_failures(fn, [
+        ("all", None, "", dict(_PAGE)),
+        ("ALL", None, "", dict(_PAGE)),
+        ("ALL", "OPEN", " WHERE status = CAST(:status AS text)",
+         dict(_PAGE, status="open")),
+    ])
+
+
+# The six other spellings of `all` (round 2, MEDIUM 7). Only `all` and `ALL`
+# are the both-kinds spellings B3 and D3 name. Each of these is lowercased and
+# bound as a kind, which is what the release before this one did with every
+# kind, so it selects no row, as it did before.
+_MIXED_ALL = ("All", "aLl", "alL", "ALl", "AlL", "aLL")
+
+
+def _rule_a_mixed_spelling_of_all_is_bound_as_before(fn):
+    return _list_rule_failures(fn, [
+        ("All", "OPEN",
+         " WHERE status = CAST(:status AS text) AND kind = CAST(:kind AS text)",
+         dict(_PAGE, status="open", kind="all")),
+    ] + [(spelling, None, " WHERE kind = CAST(:kind AS text)",
+          dict(_PAGE, kind="all")) for spelling in _MIXED_ALL])
+
+
+def _rule_auto_and_report_are_bound(fn):
+    return _list_rule_failures(fn, [
+        ("auto", None, " WHERE kind = CAST(:kind AS text)", dict(_PAGE, kind="auto")),
+        ("AUTO", None, " WHERE kind = CAST(:kind AS text)", dict(_PAGE, kind="auto")),
+        ("report", None, " WHERE kind = CAST(:kind AS text)", dict(_PAGE, kind="report")),
+        ("auto", "OPEN",
+         " WHERE status = CAST(:status AS text) AND kind = CAST(:kind AS text)",
+         dict(_PAGE, status="open", kind="auto")),
+    ])
+
+
+def _rule_an_unknown_kind_stays_bound(fn):
+    return _list_rule_failures(fn, [
+        ("bogus", None, " WHERE kind = CAST(:kind AS text)", dict(_PAGE, kind="bogus")),
+        ("Reports", None, " WHERE kind = CAST(:kind AS text)", dict(_PAGE, kind="reports")),
+    ])
+
+
+def test_the_admin_list_with_no_kind_holds_player_filed_reports_only(admin):
+    """B1. The in-game admin list sends no kind; an automatic upload there
+    read as a low, open player report. No kind (or an empty one) is a fixed
+    `kind = 'report'` predicate, beside any other filter, with nothing bound
+    for it."""
+    failures = _rule_no_kind_is_player_filed_only(main.list_bug_reports)
+    assert not failures, failures
+
+
+def test_the_admin_list_with_kind_all_holds_both_kinds_in_the_same_order(admin):
+    """B3. `kind=all` and `kind=ALL` -- those two spellings only, since round
+    2 -- are the list the default used to give: no kind predicate, `kind`
+    not bound, created_at DESC."""
+    failures = _rule_kind_all_has_no_kind_filter(main.list_bug_reports)
+    assert not failures, failures
+
+
+def test_the_admin_list_binds_kind_auto_and_kind_report(admin):
+    """B2. `kind=auto` and `kind=report` are served as before: the bound
+    `kind = CAST(:kind AS text)`, lowercased, and no fixed predicate beside
+    it."""
+    failures = _rule_auto_and_report_are_bound(main.list_bug_reports)
+    assert not failures, failures
+
+
+def test_the_admin_list_binds_an_unknown_kind_as_given(admin):
+    """B4. Any other value is bound as before, so it selects no row; it does
+    not fall back to the default or to both kinds."""
+    failures = _rule_an_unknown_kind_stays_bound(main.list_bug_reports)
+    assert not failures, failures
+
+
+def test_the_admin_list_binds_a_mixed_spelling_of_all_as_before(admin):
+    """MEDIUM 7 of AUTOLOG-BIN-1 round 2. Only `all` and `ALL` list both
+    kinds. `All`, `aLl` and the four other mixed spellings are lowercased and
+    bound as a kind, as the release before this one bound every kind, so
+    each selects no row, as it did before; none falls back to both kinds."""
+    failures = _rule_a_mixed_spelling_of_all_is_bound_as_before(
+        main.list_bug_reports)
+    assert not failures, failures
+
+
+def test_the_admin_list_types_every_value_it_binds(admin):
+    """LOW 5 of AUTOLOG-BIN-1 round 2. Status, severity, kind and the page are
+    each typed in the statement -- `CAST(... AS text)` and
+    `CAST(... AS integer)` -- so no bound value's type is left to the
+    expression around it (#275/#448). Read off the emitted statement and its
+    binds, every filter at once."""
+    db = Scripted({LIST_KEY: [[_summary_row()]]})
+    _run(main.list_bug_reports(admin_steam_id=STEAM, hmac_signature="s",
+                               status="OPEN", severity="LOW", kind="auto",
+                               limit=7, offset=3, db=db))
+    sql = db.sql_for(LIST_KEY)
+    assert len(sql) == 1, sql
+    assert sql[0].split("FROM bug_reports", 1)[1] == (
+        " WHERE status = CAST(:status AS text)"
+        " AND severity = CAST(:severity AS text)"
+        " AND kind = CAST(:kind AS text)" + _LIST_TAIL), sql[0]
+    assert db.params_for(LIST_KEY)[0] == {
+        "limit": 7, "offset": 3, "status": "open", "severity": "low",
+        "kind": "auto"}, db.params_for(LIST_KEY)[0]
+
+
+def test_an_empty_kind_and_a_capital_all_are_intended(admin):
+    """MEDIUM 2 of AUTOLOG-BIN-1 round 1, kept as intended and listed in the
+    order note. An explicit empty `kind=` used to list both kinds and now lists
+    player-filed reports only. `kind=ALL` used to be bound as 'all' and list
+    nothing, and now lists both kinds. Each is pinned on its own here, so a
+    later change to either is a decision and not a side effect."""
+    where, bound = _list_where(main.list_bug_reports, "")
+    assert (where, bound) == (" WHERE kind = 'report'" + _LIST_TAIL,
+                              dict(_PAGE)), (where, bound)
+    where, bound = _list_where(main.list_bug_reports, "ALL")
+    assert (where, bound) == (_LIST_TAIL, dict(_PAGE)), (where, bound)
+
+
+_LIST_KIND_RULES = {
+    # name -> (the rule, the change to list_bug_reports that must redden it)
+    "no_kind_is_player_filed_only": (
+        _rule_no_kind_is_player_filed_only,
+        [('filters.append("kind = \'report\'")', "pass")]),
+    "kind_all_has_no_kind_filter": (
+        _rule_kind_all_has_no_kind_filter,
+        [('elif kind not in ("all", "ALL"):', "elif True:")]),
+    "auto_and_report_are_bound": (
+        _rule_auto_and_report_are_bound,
+        [('filters.append("kind = CAST(:kind AS text)")',
+          'filters.append("kind = \'report\'")')]),
+    "an_unknown_kind_stays_bound": (
+        _rule_an_unknown_kind_stays_bound,
+        [('elif kind not in ("all", "ALL"):',
+          'elif kind.lower() in ("auto", "report"):')]),
+    # Round 2, MEDIUM 7: the round-1 line, which took every spelling of all
+    # as both kinds, is the mutation.
+    "a_mixed_spelling_of_all_is_bound_as_before": (
+        _rule_a_mixed_spelling_of_all_is_bound_as_before,
+        [('elif kind not in ("all", "ALL"):', 'elif kind.lower() != "all":')]),
+}
+
+
+@pytest.mark.parametrize("name", sorted(_LIST_KIND_RULES))
+def test_each_list_kind_rule_has_a_mutation_that_reddens_it(admin, name):
+    """CONTROL: the live handler passes the rule. MUTATION: the same rule run
+    against a copy of the handler with one line changed must fail."""
+    rule, pairs = _LIST_KIND_RULES[name]
+    assert not rule(main.list_bug_reports), (
+        "%s: the live handler fails its own rule" % name)
+    mutant = _main_mutant("list_bug_reports", pairs)
+    assert rule(mutant), (
+        "%s: the rule still passes with %r applied, so it proves nothing "
+        "about the handler" % (name, pairs))
 
 
 def test_an_upload_stops_before_it_eats_the_reserve_the_bug_form_needs(logdir, verified,
@@ -3088,7 +3569,9 @@ class KindRows:
         return list(self.rows)
 
     async def execute(self, statement, params=None):
-        sql = " ".join(str(statement).split())
+        # Comments dropped first, as `Scripted` does (round 2, point 6): a
+        # `kind` named only in a comment must not scope the answer.
+        sql = " ".join(_sql_code(str(statement)).split())
         self.log.append((sql, params))
         rows = self._scoped(sql)
         if "COUNT(*) AS n FROM bug_reports" in sql:
@@ -4085,7 +4568,9 @@ def test_373_preconditions_on_the_objects_336_creates_not_on_its_bytes():
     # the guard stopped asking for the object -- the first cut of this test did
     # exactly that and a mutation proved it (#342). What is searched is the
     # EXECUTABLE text.
-    executable = "\n".join(ln for ln in sql.splitlines()
+    # A trailing `--` comment comes off as well as a comment line (round 2,
+    # point 6).
+    executable = "\n".join(_sql_code(ln) for ln in sql.splitlines()
                            if not ln.lstrip().startswith("--"))
     assert "RAISE EXCEPTION" in executable, (
         "the comment stripper removed the statements too; this check is "
@@ -4482,7 +4967,9 @@ def test_373_preconditions_on_the_exact_336_default_not_a_substring():
     the equality names the value.
     """
     sql = _sql_373()
-    executable = "\n".join(ln for ln in sql.splitlines()
+    # A trailing `--` comment comes off as well as a comment line (round 2,
+    # point 6).
+    executable = "\n".join(_sql_code(ln) for ln in sql.splitlines()
                            if not ln.lstrip().startswith("--"))
     assert "RAISE EXCEPTION" in executable, (
         "the comment stripper removed the statements too; this check is "
@@ -4648,7 +5135,9 @@ def _stage_span_prerequisites(monkeypatch, logdir, *, write, flush_in_span=False
         # order changes, this staging no longer models it.
         # The docstring names the barriers too, so the search starts at the
         # code's open and each step is looked for after the previous one.
-        body = inspect.getsource(auto_logs._write_blob)
+        # Comments are dropped first, so no comment can stand in for a step
+        # (round 2, point 6).
+        body = _py_code(inspect.getsource(auto_logs._write_blob))
         order = ["fd = os.open(str(path),", "_write_all(fd, data)", "os.fsync(fd)",
                  "os.close(fd)", "_fsync_dir(pathlib.Path(path).parent)"]
         at, pos = [], 0
@@ -7618,7 +8107,10 @@ def test_one_site_performs_the_blob_before_marker_deletion():
     both callers go through it.
     """
     src = inspect.getsource(auto_logs)
-    helper = inspect.getsource(auto_logs._delete_blob_then_marker)
+    # Each substring check below reads code, comments dropped (round 2,
+    # point 6). `src` stays raw: it is read line by line for statements
+    # that START with the call, which no comment line does.
+    helper = _py_code(inspect.getsource(auto_logs._delete_blob_then_marker))
 
     # WHO ASKS THE THREE-WAY QUESTION, BY NAME. Counting the calls is the
     # weaker check: it says how many there are and not which. Two callers
@@ -7628,7 +8120,7 @@ def test_one_site_performs_the_blob_before_marker_deletion():
     askers = sorted(name for name, obj in vars(auto_logs).items()
                     if inspect.isfunction(obj)
                     and name != "_unlink_existing"
-                    and "_unlink_existing(" in inspect.getsource(obj))
+                    and "_unlink_existing(" in _py_code(inspect.getsource(obj)))
     assert askers == ["_delete_blob_then_marker", "_unlink_due_blobs"], (
         "the three-way unlink is asked by %r; the two that own it are the "
         "deletion pair and retention's own pass" % (askers,))
@@ -7638,15 +8130,15 @@ def test_one_site_performs_the_blob_before_marker_deletion():
 
     callers = [name for name in ("_release_marked_blob",
                                  "_resolve_marker_candidates")
-               if "_delete_blob_then_marker(" in inspect.getsource(
-                   getattr(auto_logs, name))]
+               if "_delete_blob_then_marker(" in _py_code(inspect.getsource(
+                   getattr(auto_logs, name)))]
     assert callers == ["_release_marked_blob", "_resolve_marker_candidates"], (
         "a deletion path does not go through the barriered helper: %r"
         % (callers,))
 
     # AND THE SWEEP REACHES IT THROUGH THAT RESOLVER AND NOWHERE ELSE, so the
     # move off the event loop did not leave a second unlink pair behind on it.
-    sweep = inspect.getsource(auto_logs.prune_orphan_blobs)
+    sweep = _py_code(inspect.getsource(auto_logs.prune_orphan_blobs))
     assert "_delete_blob_then_marker(" not in sweep, (
         "prune_orphan_blobs performs a deletion of its own again; the one "
         "site is _resolve_marker_candidates, on the worker thread")
@@ -7747,7 +8239,7 @@ def test_the_durability_barrier_is_charged_to_the_marked_span(logdir, verified,
             "span" % hop)
     assert section.count("_span_budget(span_deadline)") == len(hops), (
         "the section's hops do not each spend the span's own deadline")
-    assert "_fsync_dir(" in inspect.getsource(auto_logs._write_blob), (
+    assert "_fsync_dir(" in _py_code(inspect.getsource(auto_logs._write_blob)), (
         "the blob's directory barrier is no longer inside the function the "
         "section's write hop calls")
 
@@ -8398,8 +8890,10 @@ def test_the_worker_wait_prose_states_its_facts_and_the_code_agrees():
     # the work; the caller's `then` is chained to the cleanup's own end; and
     # the stall ceiling is not read here, because it decides whether LATER
     # arrivals queue, which is the section's question.
-    body = inspect.getsource(auto_logs._release_marked_blob_off_loop
-                             ).split('"""')[-1]
+    # Code, comments dropped (round 2, point 6); the split keeps what follows
+    # the docstring.
+    body = _py_code(inspect.getsource(auto_logs._release_marked_blob_off_loop)
+                    ).split('"""')[-1]
     assert "_start(_VOLUME_POOL, _release_marked_blob, own)" in body, (
         "the function no longer performs the cleanup on a thread of the "
         "volume pool, so the prose is about a mechanism that is gone: %s"
@@ -8416,7 +8910,7 @@ def test_the_worker_wait_prose_states_its_facts_and_the_code_agrees():
         "queue, which is the section's question and not this wait's: %s"
         % body)
     # THE SAFETY PROPERTY THE PROSE RESTS ON, at the function that holds it.
-    inner = inspect.getsource(auto_logs._release_marked_blob)
+    inner = _py_code(inspect.getsource(auto_logs._release_marked_blob))
     assert "with own.lock:" in inner and "own.discarded = True" in inner, (
         "the lock and the discarded flag are what make the wait's length a "
         "cost rather than a state, and the cleanup no longer takes them")
@@ -8999,16 +9493,23 @@ def test_373_asserts_the_whole_shape_of_an_adopted_sequence():
     check = body[1].split("END $m373s$;", 1)[0]
     assert "DO $m373s$" in body[1][:len(body[1]) - len(check)] + check, (
         "the shape block is not a DO block of its own")
+    # FOUND by its header comment, READ as code: from here every check reads
+    # the block and the file with comments dropped (round 2, point 6). The
+    # block's header prose names "outside its own range" before the refusal
+    # that says it, so the raw block met the order check below whatever
+    # order the refusals ran in.
+    check = _sql_code(check)
+    code = _sql_code(sql)
 
     # BEFORE THE OWNED BY, and before the CHECK constraint. Both re-validate
     # or write against a sequence this file has not yet agreed to adopt.
-    owned_by = sql.index(
+    owned_by = code.index(
         "ALTER SEQUENCE bug_reports_auto_number_seq OWNED BY")
-    shape_end = sql.index("END $m373s$;")
+    shape_end = code.index("END $m373s$;")
     assert shape_end < owned_by, (
         "the shape block runs after the OWNED BY, which re-validates the "
         "sequence itself -- the seqstart refusal below can never fire")
-    assert shape_end < sql.index("ADD CONSTRAINT bug_reports_auto_number_negative"), (
+    assert shape_end < code.index("ADD CONSTRAINT bug_reports_auto_number_negative"), (
         "the shape block runs after the CHECK is added, so this file writes "
         "against a sequence it is about to refuse")
 
@@ -9062,7 +9563,7 @@ def test_373_asserts_the_whole_shape_of_an_adopted_sequence():
         "included), the START by IDENTITY as well as by range, the "
         "persistence, the column declaration, plus the missing-sequence arm"
         % check.count("RAISE EXCEPTION"))
-    assert "    CACHE 1\n" in sql, (
+    assert "    CACHE 1\n" in code, (
         "the CREATE SEQUENCE does not state the cache the shape block "
         "asserts")
 
@@ -9081,17 +9582,17 @@ def test_373_asserts_the_whole_shape_of_an_adopted_sequence():
     # AND THE CONFIGURED VALUES ARE THE ONES THE DDL INSTALLS. A check written
     # against a different literal is a check that refuses this file's own
     # sequence.
-    assert "MINVALUE -9223372036854775807" in sql, (
+    assert "MINVALUE -9223372036854775807" in code, (
         "the DDL's floor moved; the shape block's constant has to move with it")
-    assert "c_auto_min       CONSTANT bigint := -9223372036854775807;" in sql, (
+    assert "c_auto_min       CONSTANT bigint := -9223372036854775807;" in code, (
         "the shape block's floor constant is not the value the DDL configures")
     # THE BIGINT FLOOR MAY BE NAMED, BUT ONLY IN PROSE. The comment that says
     # what the configured floor is NOT is the correction #302 is about; a
     # value one below the DDL's in an EXECUTABLE line would be a check that
-    # refuses this file's own sequence.
-    executable = [ln for ln in sql.splitlines()
-                  if "-9223372036854775808" in ln
-                  and not ln.strip().startswith("--")]
+    # refuses this file's own sequence. Read off the code, so a trailing
+    # comment counts as the prose it is (round 2, point 6).
+    executable = [ln for ln in code.splitlines()
+                  if "-9223372036854775808" in ln]
     assert executable == [], (
         "an executable line names the bigint floor, which is one below the "
         "value this file configures: %r" % (executable,))
@@ -9109,10 +9610,12 @@ def test_373_scopes_every_guard_to_the_relation_it_alters():
     carrying two such schemas; this case holds the file to the shape that
     makes that possible.
     """
-    sql = _sql_373()
+    # Read as CODE, comments dropped (round 2, point 6), so neither a
+    # trailing comment nor the 400 characters read after a lookup can carry
+    # its predicate in prose.
+    sql = _sql_code(_sql_373())
     lookups = [ln for ln in sql.splitlines()
-               if "information_schema.columns" in ln
-               and not ln.strip().startswith("--")]
+               if "information_schema.columns" in ln]
     assert len(lookups) == 2, (
         "373 reads information_schema.columns at %d executable site(s); each "
         "one has to carry its own schema predicate: %r"
@@ -9614,7 +10117,9 @@ def test_373_reads_where_the_sequence_is_under_the_lock_it_adopts_it_under():
     text, because every needle below also appears in the prose (#342).
     """
     sql = _sql_373()
-    executable = "\n".join(ln for ln in sql.splitlines()
+    # A trailing `--` comment comes off as well as a comment line (round 2,
+    # point 6).
+    executable = "\n".join(_sql_code(ln) for ln in sql.splitlines()
                            if not ln.lstrip().startswith("--"))
     assert executable.count("DO $m373n$") == 1, (
         "373 carries %d position block(s), not one"
@@ -9716,7 +10221,9 @@ def test_373_leaves_the_position_it_accounted_for_and_states_its_policy_once():
         a second policy for the train to disagree with.
     """
     sql = _sql_373()
-    executable = "\n".join(ln for ln in sql.splitlines()
+    # A trailing `--` comment comes off as well as a comment line (round 2,
+    # point 6).
+    executable = "\n".join(_sql_code(ln) for ln in sql.splitlines()
                            if not ln.lstrip().startswith("--"))
     floor_lines = [ln for ln in executable.splitlines()
                    if re.match(r"^\s*c_floor CONSTANT bigint := (-?[0-9]+);\s*$", ln)]

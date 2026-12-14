@@ -439,7 +439,7 @@
           ],
           "main",
           "list_bug_reports",
-          "427f519d425a1afca60cfad8d8802815438fe202"
+          "f09873cce67ebd0afbc183369274fb3d569e0f56"
         ],
         [
           "/api/v1/bug-reports",
@@ -1948,7 +1948,7 @@
           ],
           "main",
           "health_check",
-          "c97d5457cebaca1049d4f6340b7e27d9b34a4f33"
+          "0937c4d088570566516923d3de78c4ba5b4e6cf9"
         ],
         [
           "/api/v1/i18n/approved",
@@ -3758,7 +3758,7 @@
           ],
           "auto_logs",
           "upload_auto_log",
-          "7e0a7196c92d20889bee5d820dc0a4caeedcadfd"
+          "175798c7106c7ff021562481c59e6d0177dbd069"
         ],
         [
           "/api/v1/internal/logs/auto/prune",
@@ -3767,7 +3767,7 @@
           ],
           "auto_logs",
           "run_auto_log_prune",
-          "233395f17bbce9fc505ced7f77748db1718bc0f4"
+          "0124d4f1507d14de5d95ba3d9f3b3123a6512250"
         ]
       ]
     },
@@ -4268,7 +4268,7 @@
       [
         "main",
         "lifespan",
-        "2a5b60636e74c59b3761f5215a957073b1e4abc7"
+        "19d38a9a31bba3fdd8c7edf456507e7682f82c3c"
       ]
     ]
   },

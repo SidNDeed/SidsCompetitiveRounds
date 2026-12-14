@@ -272,12 +272,12 @@ from schemas import BUG_REPORT_LOG_MAX_CHARS
 router = APIRouter(prefix="/api/v1/logs", tags=["Auto Logs"])
 
 # The revision /health reports as `auto_log` while this module's upload route
-# is mounted (main._auto_log_health_word). Release-train verification
-# plumbing: the train accepts a deploy of this route on the word the route's
-# own presence produces, on both boxes and through the edge. 1 = the revival
-# build (merged with main e9a3f1e1, migration 373). Bumped by the change that
-# alters what a deploy of this route must prove; read by nothing else (#306).
-AUTO_LOG_REVISION = 1
+# is mounted (main._auto_log_health_word). Release-train plumbing, read by
+# nothing else (#306): the word the route's own presence produces, on both
+# boxes and through the edge. Bumped by a change whose deploy the train must
+# tell from the build before. 1 = the revival build (migration 373); 2 =
+# AUTOLOG-BIN-1: the bug list without automatic logs, a 14-day prune floor.
+AUTO_LOG_REVISION = 2
 
 # Its own 24 h bucket, counted over kind='auto' rows only, so an auto upload
 # can never spend a player's 10-reports-a-day budget and a player at their
@@ -286,8 +286,19 @@ AUTO_LOG_REVISION = 1
 # are one change and neither works alone.
 AUTO_LOG_PER_STEAM_PER_DAY = 12
 
-# Sid's answer (a) in the plan: 14 days. Bug reports keep their no-retention
-# posture; this applies to kind='auto' rows and nothing else.
+# 14 days until AUTOLOG-BIN-2 (order AUTOLOG-BIN-1). Bug reports keep their
+# no-retention posture; this applies to kind='auto' rows and nothing else.
+#
+# IT IS A FLOOR AND NOT AN EXACT AGE (AUTOLOG-BIN-1 round 1). No row is
+# removed younger than this: `prune_auto_logs` raises any smaller `days` to it,
+# so no caller, route or test prunes below the period. The period is counted
+# in 24-hour intervals, never in calendar days (round 2): fourteen of them are
+# 336 hours on every date, the spring clock change included.
+#
+# NO MAXIMUM AND NO DEADLINE IS PROMISED (round 2). Each available pass
+# selects the 200 oldest eligible, unheld rows across the backlog. The loop
+# sleeps an hour after work. Contention, retries and downtime leave
+# collection without a guaranteed deadline.
 AUTO_LOG_RETENTION_DAYS = 14
 
 # Read ceiling for the raw request body, ahead of any parsing. It is tighter
@@ -703,7 +714,7 @@ _PRUNE_BATCH = 200
 # comes back read-only after a host incident, or the container loses write
 # permission on a subtree, and from then on every pass reads that same batch,
 # keeps all of it, deletes nothing, and never reaches a row newer than them.
-# The fourteen-day rule would then be unenforced for the whole corpus while
+# The retention period would then be unenforced for the whole corpus while
 # each pass still printed a line that reads like a working sweep.
 #
 # So a failed unlink parks the row's id until a deadline and the next pass
@@ -1927,7 +1938,8 @@ async def _reserve_stamp_and_write(own: "_MarkedBlob", data: bytes,
         #
         # This corpus and the bug form's attachments share one directory, and
         # this is the half that grows by itself: up to twelve blobs per
-        # opted-in account per day, held fourteen days. When the volume fills,
+        # opted-in account per day, held at least `AUTO_LOG_RETENTION_DAYS`
+        # days. When the volume fills,
         # THIS route handles it correctly -- it unlinks, answers 503, and the
         # client tries after the next match. `submit_bug_report` does not: its
         # write failure is caught, logged and fallen through, so the report
@@ -2882,7 +2894,8 @@ def _unlink_due_blobs(base, plan) -> tuple[list, str | None]:
 
 @_one_retention_pass_at_a_time
 async def prune_auto_logs(db: AsyncSession, *, days: int = AUTO_LOG_RETENTION_DAYS) -> dict:
-    """Unlink the blobs of kind='auto' rows older than `days`, then delete the
+    """Unlink the blobs of kind='auto' rows older than `days` -- never fewer
+    than `AUTO_LOG_RETENTION_DAYS`, the floor applied below -- then delete the
     rows whose blob is gone.
 
     ONLY kind='auto'. The predicate is the whole safety property here: bug
@@ -2970,19 +2983,31 @@ async def prune_auto_logs(db: AsyncSession, *, days: int = AUTO_LOG_RETENTION_DA
     rather than in one thread holding a volume worker over an unbounded loop
     of filesystem calls and one DELETE naming an unbounded id list.
 
-    `make_interval(days => CAST(:days AS integer))` rather than composing an
-    interval from a string. The precise history, because the two learnings
-    say different things: #275 is the trap itself — under asyncpg the
-    surrounding expression types the bound parameter, and an array
-    concatenation typed one as uuid[] and broke the FFA leave path in 100% of
-    its invocations. It also records that `(:w || ' minutes')::interval`
-    happens to be safe, because the text literal types the param. #448 is the
-    RULING that followed: the one statement still using that form passed
-    :mins to a string concatenation and to a numeric comparison in the same
-    statement, and all new interval arithmetic uses the make_interval form
-    regardless. This is new interval arithmetic, so it uses make_interval.
+    THE AGE IS COUNTED IN 24-HOUR INTERVALS, NEVER IN CALENDAR DAYS
+    (AUTOLOG-BIN-1 round 2). Both statements below take `:days` times a fixed
+    24-hour interval off NOW(). The server adds and subtracts calendar days on
+    a timestamptz in the session's time zone, and the spring clock change makes
+    one calendar day 23 hours long, so a calendar-day cutoff taken across it
+    admits a row up to an hour short of the period -- and unlinks its blob.
+    Twenty-four hours is the same length on every date, so fourteen days are
+    336 hours whatever the clock did. This module's other time windows are
+    already Python's `timedelta(hours=24)`.
+
+    `:days` is typed by its own CAST and never by the expression around it.
+    #275 is the trap: under asyncpg the surrounding expression types the bound
+    parameter, and an array concatenation typed one as uuid[] and broke the FFA
+    leave path in 100% of its invocations. #448 is the ruling that followed:
+    new interval arithmetic does not lean on that inference, so the type is
+    written out here.
     """
     from main import BUG_REPORT_LOG_DIR
+
+    # THE FLOOR LIVES HERE, in the one pruner the hourly sweep, the upload's
+    # opportunistic pass and the internal route all share (AUTOLOG-BIN-1 round
+    # 1). A smaller `days` -- the route accepts 1 -- is raised to the period,
+    # so no caller can remove a log younger than `AUTO_LOG_RETENTION_DAYS`.
+    # A larger one is honoured. Both statements below bind this value.
+    days = max(int(days), AUTO_LOG_RETENTION_DAYS)
 
     # Expire the holds first, so the ids handed to the query are only the ones
     # still cooling down and a fault that has been repaired is retried.
@@ -3003,7 +3028,7 @@ async def prune_auto_logs(db: AsyncSession, *, days: int = AUTO_LOG_RETENTION_DA
         text("""SELECT id::text AS id, log_filename
                   FROM bug_reports
                  WHERE kind = 'auto'
-                   AND created_at < NOW() - make_interval(days => CAST(:days AS integer))
+                   AND created_at < NOW() - CAST(:days AS integer) * INTERVAL '24 hours'
                    AND NOT (id = ANY(CAST(:held AS uuid[])))
                  ORDER BY created_at
                  LIMIT :lim"""),
@@ -3142,7 +3167,7 @@ async def prune_auto_logs(db: AsyncSession, *, days: int = AUTO_LOG_RETENTION_DA
         deleted = (await db.execute(
             text("""DELETE FROM bug_reports
                      WHERE kind = 'auto'
-                       AND created_at < NOW() - make_interval(days => CAST(:days AS integer))
+                       AND created_at < NOW() - CAST(:days AS integer) * INTERVAL '24 hours'
                        AND id = ANY(CAST(:ids AS uuid[]))"""),
             {"days": int(days), "ids": [uuid.UUID(i) for i in collectable]},
         )).rowcount or 0
@@ -3826,7 +3851,8 @@ async def _opportunistic_prune() -> None:
 
 
 async def auto_log_retention_loop() -> None:
-    """THE thing that enforces the fourteen-day rule. Started from main's
+    """THE thing that enforces the retention period (a floor, and no maximum
+    or deadline is promised: see `AUTO_LOG_RETENTION_DAYS`). Started from main's
     ``lifespan`` on the PRIMARY only, because every pass DELETEs and a delete
     raises in recovery on the standby.
 
@@ -3875,6 +3901,12 @@ async def auto_log_retention_loop() -> None:
                     # running: retention IS running, so this is not a failure
                     # and is not counted as one. The gate or the lock printed
                     # its own line; the orphan sweep still runs this tick.
+                    #
+                    # THIS PASS COLLECTS NOTHING, and no maximum is promised
+                    # (round 2). Each available pass selects the 200 oldest
+                    # eligible, unheld rows across the backlog. The loop
+                    # sleeps an hour after work. Contention, retries and
+                    # downtime leave collection without a guaranteed deadline.
                     result = {"due": 1, "held": 0}
                 # The row-walking sweep above cannot see a file no row names,
                 # and the upload's indeterminate-commit arm deliberately leaves
@@ -3902,6 +3934,12 @@ async def auto_log_retention_loop() -> None:
             failures += 1
             print(f"[AUTO-LOG] retention sweep FAILED ({failures} consecutive): "
                   f"{type(ex).__name__}: {ex}")
+        # THE SLEEP STARTS WHEN THE WORK ENDS (round 2), so a row that comes
+        # due just after a pass selected waits out the rest of that work and
+        # then this hour. Each available pass selects the 200 oldest
+        # eligible, unheld rows across the backlog. The loop sleeps an hour
+        # after work. Contention, retries and downtime leave collection
+        # without a guaranteed deadline.
         await asyncio.sleep(AUTO_LOG_SWEEP_EVERY_S)
 
 
@@ -3945,6 +3983,10 @@ async def run_auto_log_prune(
     # None as the Python default, so both entry points land on the same number.
     # (A first attempt at this fix used `Query(None, ...)`, which is still a
     # Query instance and changed nothing; the test below caught it.)
+    #
+    # This clamp is NOT the floor: a days below the retention period is raised
+    # to it inside `prune_auto_logs`, the pruner every caller shares, so a
+    # call with days=1 prunes at the period like the hourly sweep does.
     requested = AUTO_LOG_RETENTION_DAYS if days is None else days
     try:
         return await prune_auto_logs(db, days=max(1, min(int(requested), 365)))
