@@ -2372,18 +2372,18 @@ namespace CompetitiveRounds
         // Shop fix 8 (MEDIUM 3, and the search's bold text): the shop field's own styles.
         private static GUIStyle shopSearchStyle, shopSearchHintStyle;
 
-        /// <summary>Shop fix 8 (MEDIUM 3): the shop's search field is exactly the
-        /// anchor's rect, never widened past it onto the Clear button beside it.</summary>
+        /// <summary>Shop fix 8 (MEDIUM 3): the shop's search field in its anchor, as
+        /// ShopRules.FieldRect places it.</summary>
         internal static Rect ShopSearchFieldRect(Rect anchor)
         {
-            return new Rect(anchor.x, anchor.y, anchor.width, anchor.height);
+            var f = ShopRules.FieldRect(new ShopRules.Box { X = anchor.x, Y = anchor.y, W = anchor.width, H = anchor.height });
+            return new Rect(f.X, f.Y, f.W, f.H);
         }
 
-        /// <summary>Shop fix 8 (MEDIUM 3): the field's text size for its height:
-        /// full at 22 px and over, smaller in a smaller anchor, never under 9.</summary>
+        /// <summary>The field's text size for its height (ShopRules.FieldFont).</summary>
         internal static int ShopSearchFontSize(float height, int full)
         {
-            return Mathf.Clamp(Mathf.FloorToInt(full * Mathf.Min(1f, height / 22f)), 9, full);
+            return ShopRules.FieldFont(height, full);
         }
 
         private static void DrawShopSearch()

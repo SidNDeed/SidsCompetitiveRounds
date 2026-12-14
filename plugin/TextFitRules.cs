@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Text;
 
 namespace CompetitiveRounds
 {
@@ -14,25 +16,8 @@ namespace CompetitiveRounds
         /// with the dots, never half a surrogate pair; cut says which.</summary>
         internal static string CutAtEnd(string text, float max, Func<string, float> width, out bool cut)
         {
-            return CutAtEnd(text, max, width, int.MaxValue, out cut);
-        }
-
-        /// <summary>Shop fix 8 (MEDIUM 2): as above, but a measure that is not
-        /// available (0) falls back to the character budget: a text longer than
-        /// budget keeps its first budget - 3 characters (never half a surrogate
-        /// pair) and ends in the dots.</summary>
-        internal static string CutAtEnd(string text, float max, Func<string, float> width, int budget, out bool cut)
-        {
             cut = false;
-            if (string.IsNullOrEmpty(text) || !(max > 0f)) return text ?? "";
-            float whole = width(text);
-            if (!(whole > 0f))
-            {
-                if (budget <= 0 || text.Length <= budget) return text;
-                cut = true;
-                return Beginning(text, Math.Max(0, budget - Dots.Length)) + Dots;
-            }
-            if (!(whole > max)) return text;
+            if (string.IsNullOrEmpty(text) || !(max > 0f) || !(width(text) > max)) return text ?? "";
             cut = true;
             int lo = 0, hi = text.Length - 1;
             while (lo < hi)
@@ -103,6 +88,148 @@ namespace CompetitiveRounds
         {
             if (n > 0 && char.IsHighSurrogate(text[n - 1])) n--;
             return text.Substring(0, n).TrimEnd();
+        }
+
+        // ── Shop fix 9 (rules 5 and 16): a text in a box of several lines ───
+
+        /// <summary>A box of the page: its size, the text's font size and the height of
+        /// one line. Budget and After serve only a text that cannot be measured: the
+        /// most visible characters it may have, and what stands behind it in the same
+        /// box, whose lines count too.</summary>
+        internal struct TextBox
+        {
+            internal float Width, Height, FontSize, LineHeight;
+            internal int Budget;
+            internal string After;
+        }
+
+        /// <summary>How many characters of a text are seen: no tag counts, a surrogate
+        /// pair counts once, a line break (a break tag too) counts as itself.</summary>
+        internal static int Visible(string text)
+        {
+            int count = 0;
+            for (int at = 0; at < (text ?? "").Length; )
+            {
+                bool seen;
+                at = Piece(text, at, out seen);
+                if (seen) count++;
+            }
+            return count;
+        }
+
+        /// <summary>The first n visible characters with the tags between them; the tags
+        /// that are still open there are closed again. Never half a tag and never half
+        /// a pair; no blank stands at its end.</summary>
+        internal static string Keep(string text, int n)
+        {
+            int end = 0, count = 0;
+            for (int at = 0; at < (text ?? "").Length && count < n; )
+            {
+                bool seen;
+                int next = Piece(text, at, out seen);
+                if (seen)
+                {
+                    count++;
+                    if (!char.IsWhiteSpace(text[at]) && !IsBreakTag(text, at)) end = next;
+                }
+                at = next;
+            }
+            if (end == 0) return "";
+            var open = new List<string>();
+            for (int at = 0; at < end; at++)
+            {
+                int close = text[at] == '<' ? TagEnd(text, at) : -1;
+                if (close < 0) continue;
+                NoteTag(text, at, close, open);
+                at = close;
+            }
+            var kept = new StringBuilder(text.Substring(0, end));
+            for (int i = open.Count - 1; i >= 0; i--) kept.Append("</").Append(open[i]).Append('>');
+            return kept.ToString();
+        }
+
+        /// <summary>The text itself when it fits its box, else its longest beginning
+        /// that fits together with the three dots; cut says which. height measures a
+        /// beginning as the label draws it, with all that stands around it. It answers
+        /// 0 when nothing can be measured: then a text fits when its visible characters
+        /// are within the budget and its lines (LinesAt) are within the box, and
+        /// estimated tells the caller to ask again when a label can be measured.</summary>
+        internal static string FitBox(string text, TextBox box, Func<string, float> height, out bool cut, out bool estimated)
+        {
+            cut = estimated = false;
+            if (string.IsNullOrEmpty(text)) return "";
+            if (Fits(text, box, height, ref estimated)) return text;
+            cut = true;
+            int lo = 0, hi = Math.Max(0, Visible(text) - 1);
+            while (lo < hi)
+            {
+                int mid = (lo + hi + 1) / 2;
+                if (Fits(Keep(text, mid) + Dots, box, height, ref estimated)) lo = mid; else hi = mid - 1;
+            }
+            return Keep(text, lo) + Dots;
+        }
+
+        private static bool Fits(string text, TextBox box, Func<string, float> height, ref bool estimated)
+        {
+            float high = estimated ? 0f : height(text);   // a label that could not be measured is not asked again in this fit
+            if (high > 0f) return high <= box.Height;
+            estimated = true;
+            return Visible(text) <= box.Budget && LinesAt(text + box.After, box.Width, box.FontSize) * box.LineHeight <= box.Height;
+        }
+
+        /// <summary>The size of a price: the largest of 15, 14 and 13 at which the whole
+        /// amount fits its column. A width that cannot be measured (0) is estimated at
+        /// 0.62 of the size a character. The amount is never cut, because the player
+        /// must see all of it before Buy.</summary>
+        internal static float PriceSize(string amount, float column, Func<float, float> widthAt)
+        {
+            for (float size = 15f; size > 13f; size -= 1f)
+            {
+                float wide = widthAt(size);
+                if (!(wide > 0f)) wide = Visible(amount) * 0.62f * size;
+                if (wide <= column) return size;
+            }
+            return 13f;
+        }
+
+        /// <summary>Where the piece of the text that starts here ends: a whole tag, a
+        /// surrogate pair or one character; seen says whether it counts.</summary>
+        private static int Piece(string text, int at, out bool seen)
+        {
+            int close = text[at] == '<' ? TagEnd(text, at) : -1;
+            if (close > 0) { seen = IsBreakTag(text, at); return close + 1; }
+            seen = text[at] != '\r';   // the first half of a line break is no character of its own
+            return at + (char.IsSurrogatePair(text, at) ? 2 : 1);
+        }
+
+        private static bool IsBreakTag(string text, int at)
+        {
+            return string.Compare(text, at, "<br>", 0, 4, StringComparison.OrdinalIgnoreCase) == 0;
+        }
+
+        /// <summary>The label's tags that hold until they are closed. A name that it
+        /// does not know is drawn as text, so no closing tag is made up for one.</summary>
+        private static readonly string[] Paired =
+        {
+            "b", "i", "u", "s", "color", "size", "mark", "sub", "sup", "font", "font-weight", "gradient", "style", "link",
+            "smallcaps", "allcaps", "uppercase", "lowercase", "voffset", "cspace", "mspace", "nobr", "noparse", "align",
+            "indent", "line-height", "line-indent", "margin", "width", "rotate",
+        };
+
+        /// <summary>A tag opens or closes: the list holds the open ones in order. A
+        /// colour written as its code alone is closed as a colour.</summary>
+        private static void NoteTag(string text, int at, int close, List<string> open)
+        {
+            bool closes = text[at + 1] == '/';
+            int from = closes ? at + 2 : at + 1, to = from;
+            while (to < close && (char.IsLetterOrDigit(text[to]) || text[to] == '-')) to++;
+            string name = text[from] == '#' ? "color" : text.Substring(from, to - from).ToLowerInvariant();
+            if (closes)
+            {
+                int last = open.LastIndexOf(name);
+                if (last >= 0) open.RemoveAt(last);
+            }
+            else if (Array.IndexOf(Paired, name) >= 0) open.Add(name);
         }
     }
 }

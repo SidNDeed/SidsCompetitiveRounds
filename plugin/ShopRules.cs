@@ -897,5 +897,70 @@ namespace CompetitiveRounds
                 return true;
             }
         }
+
+        // ── Fields, the price's column, the second fit (shop fix 9, rules 5 and 16) ─
+
+        /// <summary>A rectangle on the screen.</summary>
+        internal struct Box { internal float X, Y, W, H; }
+
+        /// <summary>The search field's rectangle: exactly its anchor's at every scale,
+        /// never widened past it onto the Clear button beside it.</summary>
+        internal static Box FieldRect(Box anchor)
+        {
+            return new Box { X = anchor.X, Y = anchor.Y, W = anchor.W, H = anchor.H };
+        }
+
+        /// <summary>The field's text size for its height: full at 22 px and over,
+        /// smaller in a smaller anchor, never under 9.</summary>
+        internal static int FieldFont(float height, int full)
+        {
+            return Math.Max(9, (int)Math.Floor(full * Math.Min(1f, height / 22f)));
+        }
+
+        /// <summary>A card's inner width, its picture, its three swatches and the gap
+        /// behind either, in units of the page.</summary>
+        internal const float CardInnerW = 284f, PictureW = 112f, SwatchesW = 168f, PictureGap = 6f;
+
+        /// <summary>The width of the price's column: what the picture or the swatches
+        /// beside it leave of the card.</summary>
+        internal static float PriceColumn(bool picture, bool swatches)
+        {
+            return CardInnerW - (picture ? PictureW + PictureGap : 0f) - (swatches ? SwatchesW + PictureGap : 0f);
+        }
+
+        /// <summary>The cards whose texts were fitted by an estimate, because nothing
+        /// could be measured. Each is painted once more when its page can measure, and
+        /// only once: what that second paint still estimates stays.</summary>
+        internal sealed class SecondFits
+        {
+            private readonly List<object> cards = new List<object>();
+            private bool painting;
+
+            /// <summary>A card was painted: by an estimate or by measure. A card that was
+            /// released is noted as measured, since it has nothing to paint.</summary>
+            internal void Note(object card, bool estimated)
+            {
+                cards.Remove(card);
+                if (estimated && !painting) cards.Add(card);
+            }
+
+            /// <summary>The page was built again: its cards are gone.</summary>
+            internal void Clear() { cards.Clear(); }
+
+            /// <summary>One look: when the first card that stands on the page can be
+            /// measured, every card that stands there is painted. A card that does not
+            /// stand there waits, since its labels may have nothing to measure with.</summary>
+            internal int Repaint(Predicate<object> stands, Predicate<object> measures, Action<object> paint)
+            {
+                int first = cards.FindIndex(stands);
+                if (first < 0 || !measures(cards[first])) return 0;
+                var due = cards.FindAll(stands);
+                cards.RemoveAll(stands);
+                painting = true;
+                try { foreach (var card in due) paint(card); }
+                finally { painting = false; }
+                return due.Count;
+            }
+        }
     }
 }

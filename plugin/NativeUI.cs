@@ -1119,6 +1119,7 @@ namespace CompetitiveRounds
         internal static void SetTextNoHook(object t,string s){if(t==null)return;try{UnicodeFallback.EnsureCharacters(s);}catch{}pTmpText?.SetValue(t,_BoldWrap(s??""));}
         internal static string GetTmpText(object t){if(t==null)return null;try{return pTmpText?.GetValue(t) as string;}catch{return null;}}
         public static void SetColor(object t,Color c){if(t!=null)pTmpColor?.SetValue(t,c);}
+        public static void SetFontSize(object t,float size){if(t!=null)pTmpFontSize?.SetValue(t,size);}
         public static void SetBold(object t,bool b){if(t==null)return;try{var tp=pTmpFontStyle?.PropertyType;if(tp!=null)pTmpFontStyle.SetValue(t,Enum.ToObject(tp,b?1:0));}catch{}}
         public static void SetWordWrap(object t,bool on){if(t==null||tTMP==null)return;try{var p=tTMP.GetProperty("enableWordWrapping",BindingFlags.Public|BindingFlags.Instance);p?.SetValue(t,on);}catch{}}
         // Release a text element's fixed preferred height so its OWN TMP-reported
@@ -3172,6 +3173,7 @@ namespace CompetitiveRounds
                 if(ApiClient.PruneExpiredAlerts())dirty=true;
             }
             if(dirty){dirty=false;RefreshCurrentTab();}
+            RefitShopCards();   // shop fix 9 (rules 5 and 16): after the refresh, so a card that it has just shown is fitted by measure in the same tick
             MaybeRefreshTournament();
             MaybeRefreshTeamTab();
             MaybeRefreshLeaderboardTab();
@@ -12723,6 +12725,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             public GameObject buyBtn, setActiveBtn, previewBtn;
             public object buyBtnTxt, previewBtnTxt;
             public long itemId;
+            public ApiClient.ShopItemData item;   // shop fix 9 (rule 5): the item it was painted from, for a second fit
             public string sku;
             public string previewColor;
             public int previewPrice;
@@ -13103,9 +13106,9 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             row.txtName = UIFactory.CreateText($"sn{idx}", row.root.transform, "", 15f, C_WHITE,
                 UIFactory.AlignMidLeft, sizeDelta: new Vector2(SHOP_DESC_W, SHOP_NAME_H));
             UIFactory.SetBold(row.txtName, true);
-            /* item 7c sweep: shop item names are translatable (#298d); the name is cut
-             * to the card's budget (SHOP_NAME_BUDGET) before it is set, then wraps in
-             * its two-line box (Truncate, CreateText's default, past the second). */
+            /* item 7c sweep: shop item names are translatable (#298d); the name is
+             * fitted to this block (FitShopName) before it is set, then wraps in its
+             * two-line box (Truncate, CreateText's default, past the second). */
             UIFactory.SetWordWrap(row.txtName, true); UIFactory.SetRightMargin(row.txtName, 2f);
 
             // The picture box, a fixed 116px whatever the kind: a face's art or a
@@ -13165,6 +13168,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             row.txtPrice = UIFactory.CreateText($"sp{idx}", priceCol.transform, "", 15f, C_GOLD,
                 UIFactory.AlignMidRight, sizeDelta: new Vector2(70, 22));
             UIFactory.SetBold(row.txtPrice, true);
+            UIFactory.FitOneLine(row.txtPrice);   // shop fix 9 (rule 5): an amount is never broken or cut; ApplyShopRow sets its size
             row.txtNote = UIFactory.CreateText($"sno{idx}", priceCol.transform, "", 13f, C_DIM,
                 UIFactory.AlignTopRight, sizeDelta: new Vector2(70, 18));
             UIFactory.SetWordWrap(row.txtNote, true); UIFactory.SetRightMargin(row.txtNote, 2f);
@@ -13768,6 +13772,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             StampShopBind(r, null);   // shop fix 8 (HIGH 1): a release is a rebind
             r.binding = null;
             r.sku = null;
+            r.item = null; shopSecondFits.Note(r, false);   // nothing to paint again
             PoolBinding.Bind(r.root, "");
             if (r.artImg != null) TrackAnimatedThumb(r.artImg, null, 0f);
             if (r.root != null && r.root.activeSelf) r.root.SetActive(false);
@@ -13782,6 +13787,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             shopArtistDropBtn = null; shopArtistDropTxt = null; shopSearchField = null; txtShopEquipHint = null; shopContentRT = null;
             txtShopLine = null; shopLineText = ""; shopLineWidth = 0f;
             txtShopCap = null; shopCapText = ""; shopCapWidth = 0f;
+            shopSecondFits.Clear();
         }
 
         // One grid per section (T1, after the community fork's CreateShopGrid). It
@@ -13913,8 +13919,10 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         // "  (" + ")" (so the name's own pool is 48 less the rarity, never less
         // than the old line gave it); the name block is the card's 284px at 15pt
         // over two lines, about 568px, and 52 characters at Gravity's
-        // ~0.62x-point-size average are about 484px. The author line is 280px at
-        // 13pt, about 34 (SHOP-REDESIGN-1). Both cut, never overflow the card.
+        // ~0.62x-point-size average are about 484px. Shop fix 9: the name's budget
+        // counts only while the label cannot be measured (FitShopName). The author
+        // line is 280px at 13pt, about 34 (SHOP-REDESIGN-1). Both cut, never
+        // overflow the card.
         private const int SHOP_NAME_BUDGET = 52;
         private const int SHOP_ARTIST_BUDGET = 34;
 
@@ -14113,40 +14121,73 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             }
         }
 
-        /// <summary>Shop fix 7: the description cut by measure to the card's box
-        /// (SHOP_DESC_W wide, SHOP_DESC_H high, as the label draws it, in bold),
-        /// ending in TextFitRules' three dots when it is cut. Not TMP's Ellipsis
-        /// mode (1): it inserts U+2026, which the Gravity atlas lacks (#47). A cut
-        /// that would end inside a tag stops before the tag. The text itself when
-        /// it fits or when the measure is not available (0).</summary>
-        private static string FitShopDesc(object label, string desc, string rowModel)
+        /// <summary>Shop fix 7: the description cut to the card's box (SHOP_DESC_W
+        /// wide, SHOP_DESC_H high), measured as the label draws it, in bold and in its
+        /// typeface, ending in TextFitRules' three dots when it is cut. Not TMP's
+        /// Ellipsis mode (1): it inserts U+2026, which the Gravity atlas lacks (#47).
+        /// Shop fix 9 (rules 5 and 16): estimated becomes true when the label could
+        /// not be measured and the fit is TextFitRules' estimate.</summary>
+        private static string FitShopDesc(object label, string desc, string rowModel, ref bool estimated)
         {
-            bool cut;
-            // Shop fix 8 (MEDIUM 2): a height measurement of 0 falls back to the
-            // character budget, so the text is still cut and ends in the dots.
-            string fit = TextFitRules.CutAtEnd(desc ?? "", SHOP_DESC_H,
-                t => UIFactory.MeasureTextHeight(label, "<b>" + ReadableColorRules.Spans(t, rowModel) + "</b>", SHOP_DESC_W), SHOP_DESC_BUDGET, out cut);
-            if (!cut) return fit;
-            string body = fit.Substring(0, fit.Length - TextFitRules.Dots.Length);
-            int lt = body.LastIndexOf('<');
-            if (lt >= 0 && lt > body.LastIndexOf('>')) body = body.Substring(0, lt).TrimEnd();
-            return body + TextFitRules.Dots;
+            bool cut, blind;
+            var box = new TextFitRules.TextBox
+            {
+                Width = SHOP_DESC_W, Height = SHOP_DESC_H, FontSize = 13f, LineHeight = 13f * 1.25f, Budget = SHOP_DESC_BUDGET,
+            };
+            string fit = TextFitRules.FitBox(desc, box,
+                t => UIFactory.MeasureTextHeight(label, "<b>" + ReadableColorRules.Spans(t, rowModel) + "</b>", SHOP_DESC_W), out cut, out blind);
+            estimated |= blind;
+            return fit;
         }
 
         /// <summary>Shop fix 8 (MEDIUM 2): the description's character budget, used
         /// only when the label cannot be measured (about four 13pt lines).</summary>
         private const int SHOP_DESC_BUDGET = 140;
 
-        /// <summary>Shop fix 8 (MEDIUM 2): the name block holds two lines. A name
-        /// whose line with its rarity would wrap to a third is cut by measure, so
-        /// the rarity stays on screen and the cut name ends in the dots; a
-        /// measurement of 0 keeps the name the character budget already cut.</summary>
-        private static string FitShopName(object label, string name, string col, string rarityDisp, string rowModel)
+        /// <summary>Shop fix 9 (rules 5 and 16): the name block holds two lines. What
+        /// is measured is the name with its rarity behind it, so a name that is too
+        /// long is cut until both stand there. Without a measure the rarity and its
+        /// four signs are taken off the budget, and its words count in the lines. The
+        /// label keeps 2px free at its right edge, so the text wraps that much
+        /// earlier. estimated becomes true as in FitShopDesc.</summary>
+        private static string FitShopName(object label, string name, string col, string rarityDisp, string rowModel, ref bool estimated)
         {
-            bool cut;
-            return TextFitRules.CutAtEnd(name ?? "", SHOP_NAME_H + 1f,
-                t => UIFactory.MeasureTextHeight(label, "<b>" + ReadableColorRules.Spans($"<color={col}>{t}</color>  <color=#888>({rarityDisp})</color>", rowModel) + "</b>", SHOP_DESC_W),
-                SHOP_NAME_BUDGET, out cut);
+            bool cut, blind;
+            float width = SHOP_DESC_W - 2f;
+            string behind = $"  ({rarityDisp})";
+            var box = new TextFitRules.TextBox
+            {
+                Width = width, Height = SHOP_NAME_H + 1f, FontSize = 15f, LineHeight = SHOP_NAME_H / 2f,
+                Budget = SHOP_NAME_BUDGET - TextFitRules.Visible(behind), After = behind,
+            };
+            string fit = TextFitRules.FitBox(name, box,
+                t => UIFactory.MeasureTextHeight(label, "<b>" + ReadableColorRules.Spans($"<color={col}>{t}</color>  <color=#888>({rarityDisp})</color>", rowModel) + "</b>", width), out cut, out blind);
+            estimated |= blind;
+            return fit;
+        }
+
+        // Shop fix 9 (rules 5 and 16): the cards whose texts were fitted by an
+        // estimate. The delegates are made once, so that no frame allocates one.
+        private static readonly ShopRules.SecondFits shopSecondFits = new ShopRules.SecondFits();
+        private static readonly Predicate<object> shopCardStands = c =>
+        {
+            var r = (ShopRow)c;
+            return r.shown && r.item != null && r.root != null && r.root.activeInHierarchy;
+        };
+        private static readonly Predicate<object> shopCardMeasures = c => UIFactory.MeasureTextHeight(((ShopRow)c).txtName, "<b>0</b>", SHOP_DESC_W) > 0f;
+        private static readonly Action<object> shopCardRepaint = c =>
+        {
+            var r = (ShopRow)c;
+            var s = ApiClient.CachedPlayerStats;
+            ApplyShopRow(r, r.item, s != null ? s.gold_earned - s.gold_spent : 0, s);
+        };
+
+        /// <summary>Shop fix 9 (rules 5 and 16): the first tick of the Shop page at
+        /// which a label can be measured paints the cards whose fit was an estimate
+        /// once more. The item is the same, so the binding and the dwell stay.</summary>
+        private static void RefitShopCards()
+        {
+            if (ShopPanelActive()) shopSecondFits.Repaint(shopCardStands, shopCardMeasures, shopCardRepaint);
         }
 
         private static void ApplyShopRow(ShopRow r, ApiClient.ShopItemData it, int balance, ApiClient.PlayerStatsData s)
@@ -14154,6 +14195,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             r.itemId = it.id;
             r.sku = it.sku;   // the row is bound once, below, when its painted state is known
             r.kind = it.kind;
+            r.item = it;
             r.displayName = I18n.Tr(it.name);   // Aug 7 item 10 (Tr'd Aug 15 item 1 — modal title)
             r.itemName = it.name; r.itemColor = it.preview_color;   // SETTINGS-R5 H1: as the stats carry them
             // Click-to-highlight: tint the whole row while selected. Rows are
@@ -14193,13 +14235,14 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
              * variable either way, so nothing changes for the extractor (shop
              * display strings come from the tools/shop_strings.json snapshot). */
             // SHOP-REDESIGN-1 (T1): the card's name block carries the name and the
-            // rarity, cut to the old shop's budget (shop fix 7) and wrapped to two
-            // lines; the author has its own line, cut to its own ("by " is the
-            // structural part).
-            string nameDisp, artistDisp, unusedB;
-            FitTwoParts(nameRaw, "", SHOP_NAME_BUDGET, 4 + rarityDisp.Length, 0, out nameDisp, out unusedB);
+            // rarity on at most two lines. Shop fix 9 (rules 5 and 16): the name is
+            // fitted once, as it came; a name that was cut before it is fitted could
+            // end in two cut marks and be shorter than its box holds. The author has
+            // its own line, cut to its own budget ("by " is the structural part).
+            string artistDisp, unusedB;
+            bool estimated = false;   // whether any text of this card was fitted without a measure
             FitTwoParts(artistRaw, "", SHOP_ARTIST_BUDGET, 3, 0, out artistDisp, out unusedB);
-            nameDisp = FitShopName(r.txtName, nameDisp, col, rarityDisp, rowModel);   // shop fix 8 (MEDIUM 2): never a cut third line
+            string nameDisp = FitShopName(r.txtName, nameRaw, col, rarityDisp, rowModel, ref estimated);
             UIFactory.SetTextRaw(r.txtName, ReadableColorRules.Spans($"<color={col}>{nameDisp}</color>  <color=#888>({rarityDisp})</color>", rowModel));
             UIFactory.SetTextRaw(r.txtArtist, artistDisp.Length > 0
                 ? ReadableColorRules.Spans(I18n.TrF("<color=#7FE8C3>by {0}</color>", artistDisp), rowModel) : "");
@@ -14324,7 +14367,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 // measured in the typeface it draws in, so a long one ends in the dots.
                 string typefaceSku = sub == "typeface" ? it.sku : "";
                 NametagFontRenderer.ApplyFontToLabel(r.txtDesc, typefaceSku, shopPreviewOriginalFonts);
-                string previewLine = FitShopDesc(r.txtDesc, I18n.TrF("Preview: {0}  <color=#888>({1})</color>", previewWrap, hint), rowModel);
+                string previewLine = FitShopDesc(r.txtDesc, I18n.TrF("Preview: {0}  <color=#888>({1})</color>", previewWrap, hint), rowModel, ref estimated);
                 UIFactory.SetTextRaw(r.txtDesc, ReadableColorRules.Spans(previewLine, rowModel));
                 // ORDER IS LOAD-BEARING: typeface first, glow second. Setting TMP_Text.font
                 // resets fontMaterial to the new font asset's default - if we applied glow
@@ -14373,13 +14416,26 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 NametagFontRenderer.ApplyFontToLabel(r.txtDesc, "", shopPreviewOriginalFonts);
                 NametagGlowRenderer.ApplyGlowToLabel(r.txtDesc, "", shopPreviewOriginalMats, shopPreviewGlowMatCache);
                 // Shop fix 7: a description longer than the card's box ends in three dots.
-                desc = FitShopDesc(r.txtDesc, desc, rowModel);
+                desc = FitShopDesc(r.txtDesc, desc, rowModel, ref estimated);
                 // SetTextRaw stays deliberate: the description (Tr'd in
                 // KbShopItemDesc, then cut) is set as composed (#298c).
                 UIFactory.SetTextRaw(r.txtDesc, ReadableColorRules.Spans(desc, rowModel));
             }
             if (r.txtNote != null) UIFactory.SetTextRaw(r.txtNote, note.Length > 0 ? ReadableColorRules.Spans(note, rowModel) : "");
+            // Shop fix 9 (rules 5 and 16): the whole amount stands on the card, so the
+            // player sees it before Buy; its size is the largest that fits the column
+            // beside what this card shows. A pooled card takes it on every fill.
+            string amount = $"{it.price}g";
+            float amountSize = TextFitRules.PriceSize(amount, ShopRules.PriceColumn(showArt, showSwatches), size =>
+            {
+                UIFactory.SetFontSize(r.txtPrice, size);
+                float wide = UIFactory.MeasureTextWidth(r.txtPrice, "<b>" + amount + "</b>");
+                if (!(wide > 0f)) estimated = true;
+                return wide;
+            });
+            UIFactory.SetFontSize(r.txtPrice, amountSize);
             UIFactory.SetText(r.txtPrice, $"{it.price}g");
+            shopSecondFits.Note(r, estimated);   // a text fitted by an estimate is fitted again when a label can be measured
 
             bool ownsThis = it.owned;
             bool canAfford = balance >= it.price;

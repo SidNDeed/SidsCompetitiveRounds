@@ -198,6 +198,10 @@ SHOP_CASES = (
     "mutant notice-one-line: a box of one line reds the locale claim",
     "mutant lines-count-tags: markup counted as characters reds the tag claim",
     "mutant lines-no-breaks: a text with its own line breaks counted as one line reds the break claim",
+    # shop fix 9 (rules 5 and 16): texts that fit their boxes (the fit itself runs in suite `textfit`)
+    "mutant fit-never-again: an estimated card that is never painted again, or at every tick, reds the second-fit claim",
+    "mutant price-fixed: 15 pt at every width reds the price claim",
+    "mutant field-widened: a field wider than its anchor reds the field claim",
 )
 _CASE_LINE = re.compile(r"^\[shop\] (PASS|FAIL) \| case=([^|]+?) \|", re.M)
 
@@ -240,7 +244,8 @@ def test_every_bar_claim_has_its_mutant():
                   "later-section claim", "many-worn claim", "shrink claim",
                   "the loading claim", "the unavailable claim", "the retained claim", "two-requests claim",
                   "the dropped claim", "the ladder claim", "the worn claim", "the word claim",
-                  "the locale claim", "the tag claim", "the break claim"):
+                  "the locale claim", "the tag claim", "the break claim",
+                  "second-fit claim", "the price claim", "the field claim"):
         assert any(claim in m for m in mutants), claim
 
 
@@ -297,7 +302,9 @@ SHOP_MEMBERS = (
     "private static void TickShopSearch()",
     "private static void OpenShopArtistPicker()",
     "private static void ToggleShopArtist(string name)",
-    "private static string FitShopDesc(object label, string desc, string rowModel)",
+    "private static string FitShopDesc(object label, string desc, string rowModel, ref bool estimated)",
+    "private static string FitShopName(object label, string name, string col, string rarityDisp, string rowModel, ref bool estimated)",
+    "private static void RefitShopCards()",
 )
 # B1: the shop's request sites before this change (fe8d04e8) and after: the same
 # eleven, each once (the buy, the equips, the toggles, the admin's artist set and
@@ -460,7 +467,10 @@ def test_b6_the_house_rules_hold():
 
 APPLY_SIG = "private static void ApplyShopRow(ShopRow r, ApiClient.ShopItemData it, int balance, ApiClient.PlayerStatsData s)"
 CARD_SIG = "private static ShopRow CreateShopRow(Transform parent, int idx)"
-FIT_SIG = "private static string FitShopDesc(object label, string desc, string rowModel)"
+FIT_SIG = "private static string FitShopDesc(object label, string desc, string rowModel, ref bool estimated)"
+NAME_FIT_SIG = ("private static string FitShopName(object label, string name, string col, string rarityDisp, "
+                "string rowModel, ref bool estimated)")
+NAME_FITTED = "string nameDisp = FitShopName(r.txtName, nameRaw, col, rarityDisp, rowModel, ref estimated);"
 
 
 def _flat(native, sig):
@@ -560,8 +570,14 @@ def _j2_problems(native):
     if "private const int SHOP_NAME_BUDGET = 52;" not in code:
         out.append("the name budget is not the old 52")
     apply = _flat(native, APPLY_SIG)
-    if apply.count('FitTwoParts(nameRaw, "", SHOP_NAME_BUDGET, 4 + rarityDisp.Length, 0, out nameDisp, out unusedB);') != 1:
+    # shop fix 9: one fit of the name as it came; its budget serves a label that cannot be measured.
+    # _flat folds the literal's "  " separator to one space
+    name = _flat(native, NAME_FIT_SIG)
+    if ('string behind = $" ({rarityDisp})";' not in name
+            or "Budget = SHOP_NAME_BUDGET - TextFitRules.Visible(behind), After = behind," not in name):
         out.append("the name's pool is not the budget less the rarity's structure alone")
+    if apply.count(NAME_FITTED) != 1 or "FitTwoParts(nameRaw" in apply:
+        out.append("the name is not fitted once, as it came")
     card = _flat(native, CARD_SIG)
     for line in CARD_ROWS:
         if line not in card:
@@ -591,7 +607,10 @@ def test_f2_the_name_keeps_the_old_budget_on_two_lines_and_nothing_else_shrinks(
         "one line": native.replace("UIFactory.SetWordWrap(row.txtName, true);", "UIFactory.FitOneLine(row.txtName);", 1),
         "not grown": native.replace("SHOP_CELL_H = 320f", "SHOP_CELL_H = 300f", 1),
         "picture paid": native.replace("SHOP_ART_H = 116f", "SHOP_ART_H = 96f", 1),
-        "artist charged": native.replace('SHOP_NAME_BUDGET, 4 + rarityDisp.Length, 0,', 'SHOP_NAME_BUDGET, 9 + rarityDisp.Length, 0,', 1),
+        "artist charged": native.replace("SHOP_NAME_BUDGET - TextFitRules.Visible(behind)", "SHOP_NAME_BUDGET - 5 - TextFitRules.Visible(behind)", 1),
+        "cut twice": native.replace("            " + NAME_FITTED,
+                                    '            FitTwoParts(nameRaw, "", SHOP_NAME_BUDGET, 4 + rarityDisp.Length, 0, out nameRaw, out unusedB);\n'
+                                    "            " + NAME_FITTED, 1),
         "budget in a comment only": native.replace(
             "private const int SHOP_NAME_BUDGET = 52;",
             "// private const int SHOP_NAME_BUDGET = 52;\n        private const int SHOP_NAME_BUDGET = 22;", 1),
@@ -687,7 +706,7 @@ def _j4_problems(native):
     """F4: the stock-left, SOLD OUT, out-of-stock and dance-length notes are
     written to their own text under the price (never cut: wrapped, Overflow),
     never appended to the description; a description longer than the card's
-    box is cut by measure and ends in TextFitRules' three dots (TMP's
+    box is cut by TextFitRules.FitBox, which ends it in three dots (TMP's
     Ellipsis mode stays unused, #47)."""
     out = []
     apply, card, fit = _flat(native, APPLY_SIG), _flat(native, CARD_SIG), _flat(native, FIT_SIG)
@@ -699,7 +718,7 @@ def _j4_problems(native):
     if apply.count("UIFactory.SetTextRaw(r.txtNote, note.Length > 0 ? ReadableColorRules.Spans(note, rowModel) : \"\");") != 1:
         out.append("the note is not painted on every fill")
     seq = ('NametagFontRenderer.ApplyFontToLabel(r.txtDesc, "", shopPreviewOriginalFonts);',
-           "desc = FitShopDesc(r.txtDesc, desc, rowModel);",
+           "desc = FitShopDesc(r.txtDesc, desc, rowModel, ref estimated);",
            "UIFactory.SetTextRaw(r.txtDesc, ReadableColorRules.Spans(desc, rowModel));")
     at = [apply.find(p) for p in seq]
     if min(at) < 0 or at != sorted(at):
@@ -707,8 +726,8 @@ def _j4_problems(native):
     for line in NOTE_CELL:
         if line not in card:
             out.append("the note's cell is not as stated: " + line)
-    for need in ('TextFitRules.CutAtEnd(desc ?? "", SHOP_DESC_H,', "SHOP_DESC_W), SHOP_DESC_BUDGET, out cut);",
-                 "if (!cut) return fit;", "return body + TextFitRules.Dots;"):
+    for need in ("Width = SHOP_DESC_W, Height = SHOP_DESC_H, FontSize = 13f, LineHeight = 13f * 1.25f, Budget = SHOP_DESC_BUDGET,",
+                 "string fit = TextFitRules.FitBox(desc, box,", "return fit;"):
         if need not in fit:
             out.append("the cut is not as stated: " + need)
     if re.search(r"SetOverflowMode\([^;]*,\s*1\)", card + apply + fit):
@@ -722,11 +741,12 @@ def test_f4_the_notes_stand_under_the_price_and_a_cut_description_ends_in_dots()
     for label, text in {
         "length on desc": native.replace('note += (note.Length > 0 ? "  " : "") + I18n.TrF("<color=#E0C8D8>',
                                          'desc += "  " + I18n.TrF("<color=#E0C8D8>', 1),
-        "uncut": native.replace("                desc = FitShopDesc(r.txtDesc, desc, rowModel);\n", "", 1),
+        "uncut": native.replace("                desc = FitShopDesc(r.txtDesc, desc, rowModel, ref estimated);\n", "", 1),
         "ellipsis": native.replace("UIFactory.SetWordWrap(row.txtDesc, true);",
                                    "UIFactory.SetWordWrap(row.txtDesc, true); UIFactory.SetOverflowMode(row.txtDesc, 1);", 1),
         "note truncated": native.replace("UIFactory.SetOverflowMode(row.txtNote, 0);", "UIFactory.SetOverflowMode(row.txtNote, 3);", 1),
-        "no dots": native.replace("return body + TextFitRules.Dots;", "return body;", 1),
+        "no dots": native.replace("string fit = TextFitRules.FitBox(desc, box,", "string fit = desc; TextFitRules.FitBox(desc, box,", 1),
+        "a box without its height": native.replace("Width = SHOP_DESC_W, Height = SHOP_DESC_H,", "Width = SHOP_DESC_W, Height = 900f,", 1),
     }.items():
         assert text != native, label
         assert _j4_problems(text), "mutant %s passed" % label
@@ -1452,30 +1472,36 @@ def test_fix8_medium1_an_open_picker_follows_a_refresh():
 def _m2_problems(native, textfit):
     """MEDIUM 2: every cut card text ends in the dots on each path: the name and
     its rarity never wrap to a cut third line, the styled nametag preview is cut
-    like a description, and a measurement of 0 falls back to the character
-    budget (TextFitRules.CutAtEnd with a budget)."""
+    like a description, and a measurement of 0 falls back to an estimate
+    (TextFitRules.FitBox: the visible characters and the lines)."""
     out = []
     apply = _flat(native, APPLY_SIG)
-    order = ('FitTwoParts(artistRaw, "", SHOP_ARTIST_BUDGET, 3, 0, out artistDisp, out unusedB);',
-             "nameDisp = FitShopName(r.txtName, nameDisp, col, rarityDisp, rowModel);",
-             "UIFactory.SetTextRaw(r.txtName,")
+    order = (NAME_FITTED, "UIFactory.SetTextRaw(r.txtName,")
     at = [apply.find(p) for p in order]
     if min(at) < 0 or at != sorted(at):
         out.append("the name is not fitted to its two lines before it is set")
-    name = _flat(native, "private static string FitShopName(object label, string name, string col, string rarityDisp, string rowModel)")
-    if 'TextFitRules.CutAtEnd(name ?? "", SHOP_NAME_H + 1f,' not in name or "SHOP_NAME_BUDGET, out cut);" not in name:
-        out.append("the name is not cut by its block's height with the budget behind it")
-    # _flat folds the literal's "  " separator to one space
-    if ('string previewLine = FitShopDesc(r.txtDesc, I18n.TrF("Preview: {0} <color=#888>({1})</color>", previewWrap, hint), rowModel);' not in apply
+    # what is measured is the whole line, the rarity too; _flat folds the literal's "  " separator to one space
+    name = _flat(native, NAME_FIT_SIG)
+    for need in ("float width = SHOP_DESC_W - 2f;",
+                 "Width = width, Height = SHOP_NAME_H + 1f, FontSize = 15f, LineHeight = SHOP_NAME_H / 2f,",
+                 'string fit = TextFitRules.FitBox(name, box, t => UIFactory.MeasureTextHeight(label, "<b>" + '
+                 'ReadableColorRules.Spans($"<color={col}>{t}</color> <color=#888>({rarityDisp})</color>", rowModel) + "</b>", width), '
+                 "out cut, out blind); estimated |= blind; return fit;"):
+        if need not in name:
+            out.append("the name is not fitted with its rarity to its block: " + need)
+    if ('string previewLine = FitShopDesc(r.txtDesc, I18n.TrF("Preview: {0} <color=#888>({1})</color>", previewWrap, hint), rowModel, ref estimated);' not in apply
             or "UIFactory.SetTextRaw(r.txtDesc, ReadableColorRules.Spans(previewLine, rowModel));" not in apply):
         out.append("the styled nametag preview skips the cut")
-    if "SHOP_DESC_W), SHOP_DESC_BUDGET, out cut);" not in _flat(native, FIT_SIG) or "private const int SHOP_DESC_BUDGET = 140;" not in code_of(native):
-        out.append("the description has no character budget behind a blind measure")
+    desc = _flat(native, FIT_SIG)
+    if ('t => UIFactory.MeasureTextHeight(label, "<b>" + ReadableColorRules.Spans(t, rowModel) + "</b>", SHOP_DESC_W), '
+            "out cut, out blind); estimated |= blind;" not in desc or "Budget = SHOP_DESC_BUDGET," not in desc
+            or "private const int SHOP_DESC_BUDGET = 140;" not in code_of(native)):
+        out.append("the description is not measured as it is drawn, or has no character budget behind a blind measure")
     fit = " ".join(code_of(textfit).split())
-    for need in ("if (budget <= 0 || text.Length <= budget) return text;",
-                 "return Beginning(text, Math.Max(0, budget - Dots.Length)) + Dots;"):
+    for need in ("if (high > 0f) return high <= box.Height; estimated = true;",
+                 "return Visible(text) <= box.Budget && LinesAt(text + box.After, box.Width, box.FontSize) * box.LineHeight <= box.Height;"):
         if need not in fit:
-            out.append("a blind measure does not fall back to the budget: " + need)
+            out.append("a blind measure does not fall back to the estimate: " + need)
     return out
 
 
@@ -1483,24 +1509,64 @@ def test_fix8_medium2_every_cut_card_text_ends_in_the_dots():
     native, textfit = NATIVE.read_text(encoding="utf-8"), TEXTFIT.read_text(encoding="utf-8")
     assert _m2_problems(native, textfit) == []
     for label, (n, t) in {
-        "name uncut": (native.replace("            nameDisp = FitShopName(r.txtName, nameDisp, col, rarityDisp, rowModel);", "           ", 1), textfit),
+        "name uncut": (native.replace(NAME_FITTED, "string nameDisp = nameRaw;", 1), textfit),
+        "rarity unmeasured": (native.replace('Spans($"<color={col}>{t}</color>  <color=#888>({rarityDisp})</color>", rowModel) + "</b>", width)',
+                                             'Spans($"<color={col}>{t}</color>", rowModel) + "</b>", width)', 1), textfit),
         "preview raw": (native.replace("ReadableColorRules.Spans(previewLine, rowModel)",
                                        'ReadableColorRules.Spans(I18n.TrF("Preview: {0}  <color=#888>({1})</color>", previewWrap, hint), rowModel)', 1), textfit),
-        "desc no budget": (native.replace("SHOP_DESC_W), SHOP_DESC_BUDGET, out cut);", "SHOP_DESC_W), out cut);", 1), textfit),
-        "blind uncut": (native, textfit.replace("return Beginning(text, Math.Max(0, budget - Dots.Length)) + Dots;", "return text;", 1)),
+        "desc no budget": (native.replace("Budget = SHOP_DESC_BUDGET,", "Budget = int.MaxValue,", 1), textfit),
+        "blind uncut": (native, textfit.replace("return Visible(text) <= box.Budget && LinesAt(", "return true || LinesAt(", 1)),
     }.items():
         assert (n, t) != (native, textfit), label
         assert _m2_problems(n, t), "mutant %s passed" % label
 
 
-SEARCH_ANCHOR = re.compile(r'shopSearchField = UIFactory\.CreateText\("SHSearch", filterRow\.transform, "", 13f, C_WHITE,\s*'
-                           r'UIFactory\.AlignMidLeft, sizeDelta: new Vector2\((\d+), 22\)\);')
+FIELD_MADE = ('            shopSearchField = UIFactory.CreateText("SHSearch", filterRow.transform, "", 13f, C_WHITE,\n'
+              "                UIFactory.AlignMidLeft, sizeDelta: new Vector2(260, 22));\n")
+CLEAR_MADE = ('            UIFactory.CreateButton("SHSClr", filterRow.transform, "Clear", 12f, C_LABEL,\n'
+              '                new Color(0.25f, 0.3f, 0.4f, 0.9f), () => { ShopSearch = ""; }, sizeDelta: new Vector2(60, 22));\n')
+# One child of the row: its name, its parent and its width, from the statement that makes it.
+ROW_CHILD = re.compile(r'UIFactory\.Create(?:Text|Button)\("(SH\w+)", ([^,]+?)\.transform, .*?sizeDelta: new Vector2\((\d+), \d+\)\)', re.S)
+FIELD_RULE = re.compile(r"return new Box \{ X = anchor\.X, Y = anchor\.Y, W = anchor\.W(?: ([*+]) ([\d.]+)f)?, H = anchor\.H \};")
 
 
-def _m3_problems(native, compui):
-    """MEDIUM 3: the shop's search field is its anchor's rect at every scale, so
-    it never lies over Clear (at 1280x720 the 260-unit anchor is about 173 px,
-    and Clear starts one 6-unit gap after it); its text is bold."""
+def _search_row(native, rules, lines):
+    """The search field's and Clear's left and right edge, in pixels of a screen of
+    so many lines. The filter row lays its children out in the order in which
+    they are made, each as wide as its own statement says, with the row's spacing
+    between them. The field is drawn on its anchor, whose width is the last one
+    written to it, and as wide as ShopRules.FieldRect makes it. A child of another
+    parent starts where that parent does. None for what is not stated."""
+    build = code_of(_part(native, BUILD_SIG, CARD_SIG))
+    row = build[build.index('new GameObject("SHFilter")'):build.index('UIFactory.CreateScrollView("SHSV"')]
+    spacing = re.search(r"UIFactory\.AddHLG\(filterRow, spacing: (-?\d+), forceExpandH: true\);", row)
+    rule = FIELD_RULE.search(" ".join(code_of(rules, "internal static Box FieldRect(Box anchor)").split()))
+    if not spacing or not rule:
+        return None
+    left, places = 0, {}
+    for name, parent, width in ROW_CHILD.findall(row):
+        if parent == "filterRow":
+            places[name] = (left, left + int(width))
+            left += int(width) + int(spacing.group(1))
+        else:
+            at = places.get("SHSearch", (0, 0))[0]
+            places[name] = (at, at + int(width))
+    if "SHSearch" not in places or "SHSClr" not in places:
+        return None
+    start, end = places["SHSearch"]
+    written = re.findall(r"shopSearchField[^;]*\.sizeDelta = new Vector2\((\d+), \d+\);", row)
+    wide = float(written[-1]) if written else float(end - start)
+    if rule.group(1):
+        wide = wide * float(rule.group(2)) if rule.group(1) == "*" else wide + float(rule.group(2))
+    scale = lines / 1080
+    return (start * scale, (start + wide) * scale), tuple(edge * scale for edge in places["SHSClr"])
+
+
+def _m3_problems(native, compui, rules):
+    """MEDIUM 3, shop fix 9 (rules 5 and 16): the shop's search field is its
+    anchor's rect at every scale and never lies over Clear, which stands behind
+    it in the row; its text is bold. The rect and the text's size are
+    ShopRules', which suite `shop` runs (the field claim)."""
     out = []
     draw = " ".join(code_of(compui, "private static void DrawShopSearch()").split())
     if "var fieldRect = ShopSearchFieldRect(r);" not in draw or "GUI.TextField(fieldRect, cur, shopSearchStyle);" not in draw:
@@ -1510,28 +1576,121 @@ def _m3_problems(native, compui):
     if draw.count("fontStyle = FontStyle.Bold") != 2:
         out.append("the search text and its hint are not bold")
     rect = " ".join(code_of(compui, "internal static Rect ShopSearchFieldRect(Rect anchor)").split())
-    if rect != "{ return new Rect(anchor.x, anchor.y, anchor.width, anchor.height); }":
-        out.append("the field's rect is not exactly the anchor's")
-    m = SEARCH_ANCHOR.search(code_of(native))
-    if not m or "UIFactory.AddHLG(filterRow, spacing: 6, forceExpandH: true);" not in code_of(native):
-        out.append("the anchor and its row are not as stated")
-    else:
-        for scale in (720 / 1080, 1.0, 2160 / 1080):
-            anchor_w = int(m.group(1)) * scale
-            clear_left = (int(m.group(1)) + 6) * scale
-            if not anchor_w < clear_left:
-                out.append("the field covers Clear at scale %.2f" % scale)
+    if rect != ("{ var f = ShopRules.FieldRect(new ShopRules.Box { X = anchor.x, Y = anchor.y, W = anchor.width, H = anchor.height }); "
+                "return new Rect(f.X, f.Y, f.W, f.H); }"):
+        out.append("the field's rect is not the rule's")
+    size = " ".join(code_of(compui, "internal static int ShopSearchFontSize(float height, int full)").split())
+    if size != "{ return ShopRules.FieldFont(height, full); }":
+        out.append("the field's text size is not the rule's")
+    for lines in (720, 1080, 2160):
+        edges = _search_row(native, rules, lines)
+        if edges is None:
+            out.append("the field, Clear and their row are not as stated")
+            break
+        field, clear = edges
+        if not field[1] <= clear[0]:
+            out.append("at %d lines the field ends at %.1f and Clear stands from %.1f to %.1f" % (lines, field[1], clear[0], clear[1]))
     return out
 
 
 def test_fix8_medium3_the_search_field_fits_its_anchor_and_covers_nothing():
-    native, compui = NATIVE.read_text(encoding="utf-8"), COMPUI.read_text(encoding="utf-8")
-    assert _m3_problems(native, compui) == []
-    for label, (n, c) in {
-        "widened": (native, compui.replace("return new Rect(anchor.x, anchor.y, anchor.width, anchor.height);",
-                                           "return new Rect(anchor.x, anchor.y, Mathf.Max(anchor.width, 200f), anchor.height);", 1)),
+    native, compui, rules = (p.read_text(encoding="utf-8") for p in (NATIVE, COMPUI, RULES))
+    assert _m3_problems(native, compui, rules) == []
+    assert _search_row(native, rules, 1080) == ((0, 260), (266, 326))
+    for label, (n, c, u) in {
+        "widened": (native, compui.replace("return new Rect(f.X, f.Y, f.W, f.H);",
+                                           "return new Rect(f.X, f.Y, Mathf.Max(f.W, 200f), f.H);", 1), rules),
         "old rect": (native, compui.replace("var fieldRect = ShopSearchFieldRect(r);",
-                                            "var fieldRect = new Rect(r.x, r.y, Mathf.Max(r.width, 200f), r.height);", 1)),
+                                            "var fieldRect = new Rect(r.x, r.y, Mathf.Max(r.width, 200f), r.height);", 1), rules),
+        "a size of its own": (native, compui.replace("return ShopRules.FieldFont(height, full);", "return full;", 1), rules),
     }.items():
-        assert (n, c) != (native, compui), label
-        assert _m3_problems(n, c), "mutant %s passed" % label
+        assert (n, c, u) != (native, compui, rules), label
+        assert _m3_problems(n, c, u), "mutant %s passed" % label
+    # the rectangles alone find these: each changes one statement of the layout
+    for label, (n, u) in {
+        "Clear made before the field": (native.replace(FIELD_MADE + CLEAR_MADE, CLEAR_MADE + FIELD_MADE, 1), rules),
+        "Clear a child of the field": (native.replace(CLEAR_MADE, CLEAR_MADE.replace(
+            "filterRow.transform", "(shopSearchField as Component).transform"), 1), rules),
+        "a negative spacing": (native.replace("UIFactory.AddHLG(filterRow, spacing: 6,", "UIFactory.AddHLG(filterRow, spacing: -6,", 1), rules),
+        "an anchor wider than its place": (native.replace(
+            FIELD_MADE, FIELD_MADE + "            (shopSearchField as Component).GetComponent<RectTransform>().sizeDelta = new Vector2(300, 22);\n", 1), rules),
+        "a field wider than its anchor": (native, rules.replace("W = anchor.W, H = anchor.H };", "W = anchor.W * 1.25f, H = anchor.H };", 1)),
+    }.items():
+        assert (n, u) != (native, rules), label
+        assert any("Clear stands from" in p for p in _m3_problems(n, compui, u)), "mutant %s passed" % label
+
+
+# ── shop fix 9, slice 7 (rules 5 and 16): texts that fit their boxes ─────────
+
+PRICE = ('string amount = $"{it.price}g"; '
+         "float amountSize = TextFitRules.PriceSize(amount, ShopRules.PriceColumn(showArt, showSwatches), size => "
+         "{ UIFactory.SetFontSize(r.txtPrice, size); "
+         'float wide = UIFactory.MeasureTextWidth(r.txtPrice, "<b>" + amount + "</b>"); '
+         "if (!(wide > 0f)) estimated = true; return wide; }); "
+         "UIFactory.SetFontSize(r.txtPrice, amountSize); "
+         'UIFactory.SetText(r.txtPrice, $"{it.price}g"); '
+         "shopSecondFits.Note(r, estimated);")
+PRICE_PLACE = (
+    "UIFactory.AddHLG(artBox, spacing: 6, forceExpandH: false);",
+    "UIFactory.AddLE(row.artImgGO, prefW: 112, minW: 112,",
+    "UIFactory.AddLE(row.swatchGO, prefW: 168, minW: 168,",
+    "UIFactory.FitOneLine(row.txtPrice);",
+)
+COLUMN_PARTS = "internal const float CardInnerW = 284f, PictureW = 112f, SwatchesW = 168f, PictureGap = 6f;"
+SECOND_FIT = (
+    "return r.shown && r.item != null && r.root != null && r.root.activeInHierarchy;",
+    'shopCardMeasures = c => UIFactory.MeasureTextHeight(((ShopRow)c).txtName, "<b>0</b>", SHOP_DESC_W) > 0f;',
+    "ApplyShopRow(r, r.item, s != null ? s.gold_earned - s.gold_spent : 0, s);",
+    "if (ShopPanelActive()) shopSecondFits.Repaint(shopCardStands, shopCardMeasures, shopCardRepaint);",
+)
+REFIT_TICK = "            if(dirty){dirty=false;RefreshCurrentTab();}\n            RefitShopCards();"
+
+
+def _fit_problems(native, rules):
+    """Rules 5 and 16 on the page: the price takes its size and its column from the
+    rules on every fill, the numbers of the rule are the card's own, and a card
+    fitted by an estimate is painted once more by the Shop page's tick. The
+    rules run in suites `textfit` and `shop`."""
+    out = []
+    paint = _part(native, "private static string FitShopDesc(", "private static object txtMusicMode")
+    apply, page = _flat(paint, APPLY_SIG), " ".join(code_of(paint).split())
+    card = _flat(_part(native, CARD_SIG, REFRESH_SIG), CARD_SIG)
+    if apply.count(PRICE) != 1 or apply.find(PRICE) < apply.find("r.swatchGO.SetActive(showSwatches);"):
+        out.append("the price is not fitted to its column on every fill")
+    for line in PRICE_PLACE:
+        if line not in card:
+            out.append("the price's place is not as stated: " + line)
+    if COLUMN_PARTS not in code_of(rules):
+        out.append("the price's column is not counted in the card's own widths")
+    if "r.item = it;" not in apply:
+        out.append("a card does not keep the item it was painted from")
+    for line in SECOND_FIT:
+        if line not in page:
+            out.append("the second fit is not as stated: " + line)
+    if native.count("shopSecondFits.Repaint(") != 1 or native.count(REFIT_TICK) != 1:
+        out.append("the second fit does not run once a tick, after the refresh")
+    pool = _part(native, RELEASE_SIG, "private static GameObject CreateShopGrid(")
+    if "r.item = null; shopSecondFits.Note(r, false);" not in _flat(pool, RELEASE_SIG):
+        out.append("a released card waits for a second fit")
+    if "shopSecondFits.Clear();" not in _flat(pool, "private static void ShopPoolReset()"):
+        out.append("a page that is built again keeps the old cards")
+    return out
+
+
+def test_fix9_slice7_the_price_and_the_second_fit_follow_the_rules():
+    native, rules = NATIVE.read_text(encoding="utf-8"), RULES.read_text(encoding="utf-8")
+    assert _fit_problems(native, rules) == []
+    for label, (n, u) in {
+        "15 pt": (native.replace("UIFactory.SetFontSize(r.txtPrice, amountSize);", "", 1), rules),
+        "the whole card's column": (native.replace("ShopRules.PriceColumn(showArt, showSwatches)", "ShopRules.PriceColumn(false, false)", 1), rules),
+        "a price that wraps": (native.replace("            UIFactory.FitOneLine(row.txtPrice);", "            ", 1), rules),
+        "a wider picture": (native.replace("UIFactory.AddLE(row.artImgGO, prefW: 112, minW: 112,", "UIFactory.AddLE(row.artImgGO, prefW: 140, minW: 140,", 1), rules),
+        "a column of other numbers": (native, rules.replace("SwatchesW = 168f", "SwatchesW = 120f", 1)),
+        "estimates forgotten": (native.replace("shopSecondFits.Note(r, estimated);", "", 1), rules),
+        "every page": (native.replace("if (ShopPanelActive()) shopSecondFits.Repaint(", "shopSecondFits.Repaint(", 1), rules),
+        "no tick": (native.replace(REFIT_TICK, "            if(dirty){dirty=false;RefreshCurrentTab();}\n", 1), rules),
+        "a released card": (native.replace("r.item = null; shopSecondFits.Note(r, false);", "r.item = null;", 1), rules),
+        "a built page": (native.replace("            shopSecondFits.Clear();\n", "", 1), rules),
+    }.items():
+        assert (n, u) != (native, rules), label
+        assert _fit_problems(n, u), "mutant %s passed" % label

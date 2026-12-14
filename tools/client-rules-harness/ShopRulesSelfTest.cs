@@ -38,6 +38,7 @@ namespace CompetitiveRounds
             PinCases(r);
             FeedCases(r);
             NoticeCases(r);
+            FieldCases(r);
             return r;
         }
 
@@ -1672,6 +1673,125 @@ namespace CompetitiveRounds
                    ClaimTags(TextFitRules.LinesAt, out a), a, ClaimTags(MutantLinesCountTags, out b), b);
             Mutant(r, "mutant lines-no-breaks: a text with its own line breaks counted as one line reds the break claim",
                    ClaimBreaks(TextFitRules.LinesAt, out a), a, ClaimBreaks(MutantLinesNoBreaks, out b), b);
+        }
+
+        // ── Shop fix 9 (rules 5 and 16): the field, the price, the second fit ─
+
+        private delegate float PriceFn(string amount, float column, Func<float, float> widthAt);
+        private delegate int AgainFn(SecondFits fits, Predicate<object> stands, Predicate<object> measures, Action<object> paint);
+
+        /// <summary>At 720, 1080 and 2160 lines of screen the field stands exactly on
+        /// its anchor, and its text is never larger than the anchor.</summary>
+        private static bool ClaimField(Func<Box, Box> field, out string why)
+        {
+            bool ok = true;
+            why = "";
+            foreach (int lines in new[] { 720, 1080, 2160 })
+            {
+                float scale = lines / 1080f;
+                var anchor = new Box { X = 40f * scale, Y = 100f * scale, W = 260f * scale, H = 22f * scale };
+                var f = field(anchor);
+                int font = FieldFont(f.H, 13);
+                ok &= f.X == anchor.X && f.Y == anchor.Y && f.W == anchor.W && f.H == anchor.H
+                      && font == (lines == 720 ? 9 : 13) && font < f.H;
+                why += lines + ": " + f.W.ToString("R") + " of " + anchor.W.ToString("R") + " at " + font + "; ";
+            }
+            return ok;
+        }
+
+        private static Box MutantFieldWidened(Box anchor)
+        {
+            var f = FieldRect(anchor);
+            f.W *= 1.25f;
+            return f;
+        }
+
+        /// <summary>The largest amount an int holds, in each of the three columns: with
+        /// wide glyphs (0.7 of the size) it is smaller beside the swatches alone; with
+        /// glyphs that no size can fit it stays at 13; without a measure it is
+        /// estimated.</summary>
+        private static bool ClaimPrice(PriceFn size, out string why)
+        {
+            string most = int.MaxValue + "g";
+            var columns = new[] { PriceColumn(true, false), PriceColumn(false, true), PriceColumn(false, false) };
+            var wide = new float[3];
+            var wider = new float[3];
+            var blind = new float[3];
+            for (int i = 0; i < 3; i++)
+            {
+                wide[i] = size(most, columns[i], s => most.Length * 0.7f * s);
+                wider[i] = size(most, columns[i], s => most.Length * 1.2f * s);
+                blind[i] = size(most, columns[i], s => 0f);
+            }
+            why = "columns " + string.Join(" ", columns) + ", wide " + string.Join(" ", wide) + ", wider " + string.Join(" ", wider)
+                  + ", blind " + string.Join(" ", blind);
+            return columns[0] == 166f && columns[1] == 110f && columns[2] == 284f
+                   && wide[0] == 15f && wide[1] == 14f && wide[2] == 15f
+                   && wider[0] == 13f && wider[1] == 13f && wider[2] == 15f
+                   && blind[0] == 15f && blind[1] == 15f && blind[2] == 15f;
+        }
+
+        private static float MutantPriceFixed(string amount, float column, Func<float, float> widthAt) { return 15f; }
+
+        /// <summary>Four cards are fitted by an estimate: c stands in a hidden section
+        /// and d is released. While nothing can be measured none is painted; then a
+        /// and b are, once, although b's second paint still estimates; c follows when
+        /// it stands on the page; a page that was built again paints none.</summary>
+        private static bool ClaimSecondFit(AgainFn again, out string why)
+        {
+            var fits = new SecondFits();
+            var painted = new List<object>();
+            bool known = false;
+            string away = "c";
+            Predicate<object> stands = card => !Equals(card, away);
+            Predicate<object> measures = card => known;
+            Action<object> paint = card => { painted.Add(card); fits.Note(card, Equals(card, "b")); };
+            foreach (string name in new[] { "a", "b", "c", "d" }) fits.Note(name, true);
+            fits.Note("d", false);
+            again(fits, stands, measures, paint);
+            string before = string.Join("", painted);
+            known = true;
+            again(fits, stands, measures, paint);
+            string first = string.Join("", painted);
+            again(fits, stands, measures, paint);
+            string later = string.Join("", painted);
+            away = null;
+            again(fits, stands, measures, paint);
+            string shown = string.Join("", painted);
+            fits.Note("a", true);
+            fits.Clear();
+            again(fits, stands, measures, paint);
+            string built = string.Join("", painted);
+            why = "blind [" + before + "], measured [" + first + "], the next tick [" + later + "], the section shown [" + shown + "], built again [" + built + "]";
+            return before == "" && first == "ab" && later == "ab" && shown == "abc" && built == "abc";
+        }
+
+        private static int RealAgain(SecondFits fits, Predicate<object> stands, Predicate<object> measures, Action<object> paint)
+        {
+            return fits.Repaint(stands, measures, paint);
+        }
+
+        private static int MutantNeverAgain(SecondFits fits, Predicate<object> stands, Predicate<object> measures, Action<object> paint) { return 0; }
+
+        /// <summary>Each painted card is noted again, so every tick paints it.</summary>
+        private static int MutantEachTick(SecondFits fits, Predicate<object> stands, Predicate<object> measures, Action<object> paint)
+        {
+            var due = new List<object>();
+            int n = fits.Repaint(stands, measures, card => { due.Add(card); paint(card); });
+            foreach (var card in due) fits.Note(card, true);
+            return n;
+        }
+
+        private static void FieldCases(SelfTestResult r)
+        {
+            string a, b, c;
+            bool never = ClaimSecondFit(MutantNeverAgain, out b), each = ClaimSecondFit(MutantEachTick, out c);
+            Mutant(r, "mutant fit-never-again: an estimated card that is never painted again, or at every tick, reds the second-fit claim",
+                   ClaimSecondFit(RealAgain, out a), a, never || each, b + "; at every tick: " + c);
+            Mutant(r, "mutant price-fixed: 15 pt at every width reds the price claim",
+                   ClaimPrice(TextFitRules.PriceSize, out a), a, ClaimPrice(MutantPriceFixed, out b), b);
+            Mutant(r, "mutant field-widened: a field wider than its anchor reds the field claim",
+                   ClaimField(FieldRect, out a), a, ClaimField(MutantFieldWidened, out b), b);
         }
 
         // ── The fixture ─────────────────────────────────────────────────────

@@ -1690,10 +1690,15 @@ _FIT_CASES = [
     "cut: never half a surrogate pair",
     "cut: a measure that is not available cuts nothing",
     "cut: no room leaves the dots alone, no text stays empty",
-    # shop fix 8 (MEDIUM 2): a blind measure falls back to the character budget
-    "cut: a measure that is not available cuts at the character budget and ends in the dots",
-    "cut: a measure that is not available keeps a text within the budget whole",
-    "mutant cut-no-budget: ignoring the budget on a blind measure reds the budget claim",
+    # shop fix 9 (rules 5 and 16): a text in a box of several lines, fitted once
+    "mutant fit-counts-tags: markup counted as characters reds the gradient claim",
+    "mutant fit-no-lines: a blind fit that counts no lines reds the short-lines claim",
+    "mutant fit-half-tag: a cut through a tag, or a tag left open, reds the whole-markup claim",
+    "mutant fit-half-pair: a cut through a surrogate pair reds the pair claim",
+    "mutant fit-dots-over: dots added after the fit red the within-the-box claim",
+    "mutant fit-twice: a name cut to its budget before it is measured reds the one-fit claim",
+    "fit: a label that cannot be measured is asked once for a text",
+    "fit: 52 and 140 visible characters are whole, 53 and 141 are cut, measured or not, and a larger line cuts earlier",
 ]
 
 
