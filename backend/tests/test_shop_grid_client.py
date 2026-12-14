@@ -154,9 +154,13 @@ SHOP_CASES = (
     "reclaim: a plan that fits leaves nothing unslotted",
     "mutant pool-no-reclaim: hidden sections keeping their slots reds the reclaim claim",
     "mutant pool-holds-unslotted: holding a card with no slot as painted reds the unslotted claim",
-    # shop fix 8 (MEDIUM 1): an open picker follows a refresh
-    "mutant picker-no-new: a stamp blind to New reds the new-arrives claim",
-    "mutant picker-stale-roster: a stamp blind to the roster and the ticks reds the artist-leaves claim",
+    # shop fix 8 (MEDIUM 1), shop fix 9 (rules 4, 9 and 13): an open picker follows a refresh
+    "picker: a refresh that changes nothing paints nothing",
+    "picker: names ticked in another order are the same rows",
+    "mutant picker-no-new: rows blind to New red the new-arrives claim",
+    "mutant picker-stale-roster: rows blind to the roster and the ticks red the artist-leaves claim",
+    "mutant picker-click-unseen: a click's paint that is not recorded reds the one-paint claim",
+    "mutant picker-tick-stays: a click's paint that is not recorded reds the rejected-pick claim",
     # shop fix 9 (rules 3 and 12): the look does shop work on the Shop page only, and leaving it ends the dwell
     "mutant watch-no-gate: a look that works on every page reds the off-tab claim",
     "mutant dwell-stays: a dwell that outlives its visit reds the exit claim",
@@ -191,6 +195,7 @@ def test_every_bar_claim_has_its_mutant():
     for claim in ("nothing-changed", "buy claim", "category claim", "narrowed-search claim",
                   "search-key claim", "one-plan claim", "pool claim", "press claim", "fields claim",
                   "reclaim claim", "unslotted claim", "new-arrives claim", "artist-leaves claim",
+                  "one-paint claim", "rejected-pick claim",
                   "the dwell claim", "the binding claim", "the showing claim", "the scroll claim",
                   "the layout claim", "button-row claim", "pointer-moved claim", "the leaving claim",
                   "slow-frame claim", "the children claim", "identical-repaint claim", "the held claim",
@@ -414,51 +419,65 @@ def _flat(native, sig):
     return " ".join(code_of(native, sig).split())
 
 
-def _j1_problems(native):
+def _j1_problems(native, rules):
     """F1: the old button row's first button, "All" (fe8d04e8: names[0] = "",
     painted SetText(.., "All"), a click set the filter to null), is the
     picker's first entry: the same "All" key, ticked while no artist is, and
-    a pick of it clears the filter. "New" and the roster follow it."""
+    a pick of it clears the filter. "New" and the roster follow it. Shop fix 9:
+    the choices, the ticks and the pick are ShopRules.ArtistFilter's, and the
+    page asks it for each."""
     out = []
     # shop fix 8: read from code with comments stripped, so a value standing only in a comment fails
-    if r'private const string SHOP_ALL_FILTER = "\u0001all";' not in code_of(native):
+    if r'internal const string AllFilter = "\u0001all";' not in code_of(rules):
         out.append("the All entry is not a control-char sentinel no artist name can take")
-    picker = _flat(native, "private static void OpenShopArtistPicker()")
-    order = ("var list = new List<string> { SHOP_ALL_FILTER };",
-             "if (shopArtistNewOffered) list.Add(SHOP_NEW_FILTER);",
-             "list.AddRange(shopArtistRoster);")
-    at = [picker.find(p) for p in order]
+    choices = _flat(rules, "internal List<string> Choices()")
+    order = ("var keys = new List<string> { AllFilter };",
+             "if (offersNew) keys.Add(NewFilter);",
+             "keys.AddRange(roster);")
+    at = [choices.find(p) for p in order]
     if min(at) < 0 or at != sorted(at):
         out.append("the picker does not list All, then New, then the roster")
-    if 'k => k == SHOP_ALL_FILTER ? I18n.Tr("All") : k == SHOP_NEW_FILTER ? I18n.Tr("New") : k,' not in picker:
-        out.append("All is not labelled with the old row's \"All\" key")
-    if "k => k == SHOP_ALL_FILTER ? shopArtistFilters.Count == 0 : shopArtistFilters.Contains(k)," not in picker:
+    if "return key == AllFilter ? Ticked.Count == 0 : Ticked.Contains(key);" not in _flat(rules, "internal bool IsTicked(string key)"):
         out.append("All does not read as ticked while no artist is")
+    pick = _flat(rules, "internal void Pick(string key)")
+    if "if (key == AllFilter) { Ticked.Clear(); return; }" not in pick:
+        out.append("a pick of All does not clear the filter")
+    elif pick.find("AllFilter") > pick.find("Ticked.Remove(key)"):
+        out.append("All is ticked like a name before it clears")
+    picker = _flat(native, "private static void OpenShopArtistPicker()")
+    if "() => shopArtists.Choices()," not in picker or "k => shopArtists.IsTicked(k)," not in picker:
+        out.append("the picker does not show the filter's own choices and ticks")
+    if 'k => k == ShopRules.AllFilter ? I18n.Tr("All") : k == SHOP_NEW_FILTER ? I18n.Tr("New") : k,' not in picker:
+        out.append("All is not labelled with the old row's \"All\" key")
     if "k => ToggleShopArtist(k), multiSelect: true);" not in picker:
         out.append("the pick is not the one toggle, or the picker is no longer multi-select")
-    toggle = _flat(native, "private static void ToggleShopArtist(string name)")
-    if "if (name == SHOP_ALL_FILTER) { shopArtistFilters.Clear(); dirty = true; return; }" not in toggle:
-        out.append("a pick of All does not clear the filter")
-    elif toggle.find("SHOP_ALL_FILTER") > toggle.find("shopArtistFilters.Remove(name)"):
-        out.append("All is ticked like a name before it clears")
+    if "shopArtists.Pick(name); dirty = true;" not in _flat(native, "private static void ToggleShopArtist(string name)"):
+        out.append("a pick does not reach the filter and mark the page")
     return out
 
 
 def test_f1_the_artist_picker_leads_with_all_which_clears_the_filter():
     native = NATIVE.read_text(encoding="utf-8")
-    assert _j1_problems(native) == []
+    rules = RULES.read_text(encoding="utf-8")
+    assert _j1_problems(native, rules) == []
     for label, text in {
-        "no All": native.replace("var list = new List<string> { SHOP_ALL_FILTER };", "var list = new List<string>();", 1),
-        "All clears nothing": native.replace("{ shopArtistFilters.Clear(); dirty = true; return; }", "{ dirty = true; return; }", 1),
-        "All never ticked": native.replace("k => k == SHOP_ALL_FILTER ? shopArtistFilters.Count == 0 : shopArtistFilters.Contains(k),",
-                                           "k => shopArtistFilters.Contains(k),", 1),
-        "All raw": native.replace('k => k == SHOP_ALL_FILTER ? I18n.Tr("All") :', 'k => k == SHOP_ALL_FILTER ? "All" :', 1),
-        "sentinel in a comment only": native.replace(
-            r'private const string SHOP_ALL_FILTER = "\u0001all";',
-            '// private const string SHOP_ALL_FILTER = "\\u0001all";\n        private const string SHOP_ALL_FILTER = "all";', 1),
+        "no All": rules.replace("var keys = new List<string> { AllFilter };", "var keys = new List<string>();", 1),
+        "All clears nothing": rules.replace("{ Ticked.Clear(); return; }", "{ return; }", 1),
+        "All never ticked": rules.replace("return key == AllFilter ? Ticked.Count == 0 : Ticked.Contains(key);",
+                                          "return Ticked.Contains(key);", 1),
+        "sentinel in a comment only": rules.replace(
+            r'internal const string AllFilter = "\u0001all";',
+            '// internal const string AllFilter = "\\u0001all";\n        internal const string AllFilter = "all";', 1),
+    }.items():
+        assert text != rules, label
+        assert _j1_problems(native, text), "mutant %s passed" % label
+    for label, text in {
+        "All raw": native.replace('k => k == ShopRules.AllFilter ? I18n.Tr("All") :', 'k => k == ShopRules.AllFilter ? "All" :', 1),
+        "ticks of its own": native.replace("k => shopArtists.IsTicked(k),", "k => false,", 1),
+        "a pick that stays unseen": native.replace("shopArtists.Pick(name);\n            dirty = true;", "shopArtists.Pick(name);", 1),
     }.items():
         assert text != native, label
-        assert _j1_problems(text), "mutant %s passed" % label
+        assert _j1_problems(text, rules), "mutant %s passed" % label
 
 
 _CELL = re.compile(r"private const float SHOP_CELL_W = (\d+)f, SHOP_CELL_H = (\d+)f, SHOP_CELL_SP = 8f;")
@@ -874,32 +893,49 @@ def test_fix8_high2_every_visible_card_gets_a_slot_and_an_over_cap_plan_says_so(
 
 
 def _m1_problems(native):
-    """MEDIUM 1: an open artist picker follows a refresh, as the old chips did:
-    after the roster, New and the kept names are set, a change to what the
-    shop's open picker shows rebuilds it."""
+    """MEDIUM 1, and shop fix 9 (rules 4, 9 and 13): an open artist picker
+    follows a refresh, as the old chips did. The behaviour runs in suite `shop`
+    (the `picker` cases); this holds the page to it: each refresh settles the
+    filter right after the plan, whether a picker is open or not, and rebuilds
+    the rows only when they differ from the painted ones and the open picker is
+    the shop's; every paint of that picker is recorded where its items are
+    pulled, also one that matches nothing, and the opener records the first."""
     out = []
     flat = _flat(native, REFRESH_SIG)
-    stamp = "string pickerNow = ShopRules.PickerStamp(shopArtistNewOffered, shopArtistRoster, shopArtistFilters);"
-    rebuild = ("if (pickerGO != null && pickerPickFn != null && pickerPickFn == shopArtistPickFn && pickerNow != shopArtistPickerStamp) "
-               "{ shopArtistPickerStamp = pickerNow; RebuildPickerList(); }")
-    kept = flat.find("shopArtistFilters.AddRange(plan.ArtistsKept);")
-    if stamp not in flat or rebuild not in flat:
-        out.append("a refresh does not rebuild the open picker when what it shows changed")
-    elif kept < 0 or flat.find(stamp) < kept:
-        out.append("the picker is compared before New and the kept names are set")
+    settle = ("var plan = ShopRules.Build(inp); bool artistRowsMoved = "
+              "shopArtists.Settle(newestFaces.Count > 0, plan.ArtistRoster, plan.ArtistsKept);")
+    rebuild = "if (artistRowsMoved && pickerGO != null && pickerPickFn == shopArtistPickFn) RebuildPickerList();"
+    if settle not in flat:
+        out.append("a refresh does not settle the filter right after its plan")
+    if rebuild not in flat or flat.count("RebuildPickerList(") != 1:
+        out.append("a refresh does not rebuild exactly the shop's open picker when its rows differ")
+    rows = _flat(native, "private static void RebuildPickerList()")
+    paint = ("if (fresh != null) pickerItems.AddRange(fresh); } "
+             "if (pickerPickFn == shopArtistPickFn) shopArtists.Painted();")
+    if paint not in rows or rows.find(paint) > rows.find("if (shown.Count == 0)"):
+        out.append("a paint of the shop's picker, and of no other, is not recorded")
     opener = _flat(native, "private static void OpenShopArtistPicker()")
-    if "pickerPickFn = shopArtistPickFn;" not in opener or "shopArtistPickerStamp = ShopRules.PickerStamp(" not in opener:
-        out.append("the open picker is not marked as the shop's with what it showed")
+    if "multiSelect: true); pickerPickFn = shopArtistPickFn; shopArtists.Painted();" not in opener:
+        out.append("the open picker is not marked as the shop's with its first paint recorded")
     return out
 
 
 def test_fix8_medium1_an_open_picker_follows_a_refresh():
     native = NATIVE.read_text(encoding="utf-8")
     assert _m1_problems(native) == []
+    rebuilt = "if (artistRowsMoved && pickerGO != null && pickerPickFn == shopArtistPickFn) RebuildPickerList();"
+    recorded = "                if (pickerPickFn == shopArtistPickFn) shopArtists.Painted();\n"
     for label, text in {
-        "never rebuilt": native.replace("shopArtistPickerStamp = pickerNow;\n                RebuildPickerList();",
-                                        "shopArtistPickerStamp = pickerNow;", 1),
+        "never rebuilt": native.replace("            " + rebuilt + "\n", "", 1),
+        "rebuilt at every refresh": native.replace(rebuilt, rebuilt.replace("artistRowsMoved && ", ""), 1),
+        "another page's picker rebuilt": native.replace(rebuilt, rebuilt.replace(" && pickerPickFn == shopArtistPickFn", ""), 1),
+        "settled while open only": native.replace("bool artistRowsMoved = shopArtists.Settle(",
+                                                  "bool artistRowsMoved = pickerGO != null && shopArtists.Settle(", 1),
+        "a click's paint unseen": native.replace(recorded, "", 1),
+        "any picker's paint taken": native.replace(recorded, "                shopArtists.Painted();\n", 1),
         "not marked": native.replace("            pickerPickFn = shopArtistPickFn;\n", "", 1),
+        "the first paint unseen": native.replace("            pickerPickFn = shopArtistPickFn;\n            shopArtists.Painted();\n",
+                                                 "            pickerPickFn = shopArtistPickFn;\n", 1),
     }.items():
         assert text != native, label
         assert _m1_problems(text), "mutant %s passed" % label

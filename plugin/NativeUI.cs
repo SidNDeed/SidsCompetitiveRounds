@@ -12611,18 +12611,15 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         // in place of bug batch item 9's pooled button row. Empty = show all;
         // otherwise the ticked display names ("House" = unattributed) and the
         // "New" sentinel (Aug 7 item 10: a control char, so no artist name can
-        // take it). ShopRules keeps the names the roster still offers.
-        private static readonly List<string> shopArtistFilters = new List<string>();
-        private static readonly List<string> shopArtistRoster = new List<string>();
-        private static bool shopArtistNewOffered;
+        // take it). ShopRules keeps the names the roster still offers. The one
+        // object holds the ticks, what the picker offers (shop fix 7: "All" leads,
+        // the one-click way back to every artist) and, shop fix 9 (rules 4, 9 and
+        // 13), the rows its open picker last painted.
+        private static readonly ShopRules.ArtistFilter shopArtists = new ShopRules.ArtistFilter();
         private static GameObject shopArtistDropBtn;
         private static object shopArtistDropTxt;
         private const string SHOP_HOUSE_ARTIST = ShopRules.HouseArtist;
         private const string SHOP_NEW_FILTER = ShopRules.NewFilter;
-        // Shop fix 7: the picker's "All", the one-click way back to every artist
-        // the old button row had. A control char like "New", so no artist name can
-        // take it; never kept in shopArtistFilters (a pick of it clears them).
-        private const string SHOP_ALL_FILTER = "\u0001all";
         // SHOP-REDESIGN-1 (T1): the card grid. One grid per section, cards made
         // when a plan first needs them (B3); RefreshShop applies ShopRules'
         // difference between the plan the page holds and the next one (B2).
@@ -12641,10 +12638,9 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         private static RectTransform shopContentRT;
         private static object txtShopEquipHint;   // T4: the one equip line at the top
         private static object txtShopCap;   // shop fix 8 (HIGH 2): a visible plan over the cap says so here
-        // Shop fix 8 (MEDIUM 1): the artist picker's pick, so a refresh knows the
-        // open picker is the shop's, and what it showed when last built.
+        // Shop fix 8 (MEDIUM 1): the artist picker's pick, so a refresh and a paint
+        // know that the open picker is the shop's.
         private static readonly Action<string> shopArtistPickFn = k => ToggleShopArtist(k);
-        private static string shopArtistPickerStamp = "";
         private static readonly GameObject[] shopGrids = new GameObject[ShopRules.SectionCount];
         private static readonly List<ShopRow>[] shopSlots = NewShopSlots();   // per section, its cards in grid order
         private static ShopRules.Plan shopHeld;   // what the page holds (Diff.Applied)
@@ -13447,7 +13443,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             {
                 Items = MapShopItems(ApiClient.CachedShopItems),
                 Category = shopCategoryFilter,
-                Artists = shopArtistFilters,
+                Artists = shopArtists.Ticked,
                 NewestFaceSkus = newestFaces,
                 Search = shopSearchApplied,
                 LadderFolded = ladderFolded,
@@ -13463,18 +13459,14 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             var plan = ShopRules.Build(inp);
             // T3: the picker offers the roster the plan read, and keeps only the
             // ticked names that still show something.
-            shopArtistRoster.Clear();
-            shopArtistRoster.AddRange(plan.ArtistRoster);
-            shopArtistNewOffered = newestFaces.Count > 0;
-            shopArtistFilters.Clear();
-            shopArtistFilters.AddRange(plan.ArtistsKept);
+            bool artistRowsMoved = shopArtists.Settle(newestFaces.Count > 0, plan.ArtistRoster, plan.ArtistsKept);
             if (shopArtistDropBtn != null)
             {
                 if (shopArtistDropBtn.activeSelf != plan.ArtistPickerShown) shopArtistDropBtn.SetActive(plan.ArtistPickerShown);
                 if (plan.ArtistPickerShown && shopArtistDropTxt != null)
                 {
-                    if (shopArtistFilters.Count == 0) UIFactory.SetText(shopArtistDropTxt, "Artists");
-                    else UIFactory.SetTextRaw(shopArtistDropTxt, I18n.Tr("Artists") + " (" + shopArtistFilters.Count.ToString(_INV) + ")");
+                    if (shopArtists.Ticked.Count == 0) UIFactory.SetText(shopArtistDropTxt, "Artists");
+                    else UIFactory.SetTextRaw(shopArtistDropTxt, I18n.Tr("Artists") + " (" + shopArtists.Ticked.Count.ToString(_INV) + ")");
                 }
             }
             // T4: the one equip line, while character cosmetics show.
@@ -13482,13 +13474,11 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             if (hintGo != null && hintGo.activeSelf != plan.EquipHintShown) hintGo.SetActive(plan.EquipHintShown);
 
             // Shop fix 8 (MEDIUM 1): an open artist picker follows the refresh (New
-            // arriving, a ticked name leaving), as the old chips repainted.
-            string pickerNow = ShopRules.PickerStamp(shopArtistNewOffered, shopArtistRoster, shopArtistFilters);
-            if (pickerGO != null && pickerPickFn != null && pickerPickFn == shopArtistPickFn && pickerNow != shopArtistPickerStamp)
-            {
-                shopArtistPickerStamp = pickerNow;
-                RebuildPickerList();
-            }
+            // arriving, a ticked name leaving), as the old chips repainted. Shop fix 9
+            // (rules 4, 9 and 13): only when its rows differ from the painted ones, so
+            // a tick that the click painted is not painted again, and one that the
+            // refresh took back is.
+            if (artistRowsMoved && pickerGO != null && pickerPickFn == shopArtistPickFn) RebuildPickerList();
 
             // Shop fix 8 (HIGH 2): the difference over the pool. Every card of the
             // visible plan gets a slot whenever the visible plan fits the cap
@@ -13780,22 +13770,17 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         private static void OpenShopArtistPicker()
         {
             ShowPicker(I18n.Tr("Artists"),
-                () =>
-                {
-                    var list = new List<string> { SHOP_ALL_FILTER };
-                    if (shopArtistNewOffered) list.Add(SHOP_NEW_FILTER);
-                    list.AddRange(shopArtistRoster);
-                    return list;
-                },
-                k => k == SHOP_ALL_FILTER ? I18n.Tr("All") : k == SHOP_NEW_FILTER ? I18n.Tr("New") : k,
+                () => shopArtists.Choices(),
+                k => k == ShopRules.AllFilter ? I18n.Tr("All") : k == SHOP_NEW_FILTER ? I18n.Tr("New") : k,
                 k => C_WHITE,
-                k => k == SHOP_ALL_FILTER ? shopArtistFilters.Count == 0 : shopArtistFilters.Contains(k),
+                k => shopArtists.IsTicked(k),
                 k => ToggleShopArtist(k),
                 multiSelect: true);
             // Shop fix 8 (MEDIUM 1): the open picker is the shop's; a refresh that
-            // changes what it shows rebuilds it (RefreshShop).
+            // changes what it shows rebuilds it (RefreshShop). ShowPicker painted it
+            // before this mark, so that first paint is recorded here.
             pickerPickFn = shopArtistPickFn;
-            shopArtistPickerStamp = ShopRules.PickerStamp(shopArtistNewOffered, shopArtistRoster, shopArtistFilters);
+            shopArtists.Painted();
         }
 
         /// <summary>Ticks or unticks one artist name in the shop's own filter, or
@@ -13804,8 +13789,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         private static void ToggleShopArtist(string name)
         {
             if (string.IsNullOrEmpty(name)) return;
-            if (name == SHOP_ALL_FILTER) { shopArtistFilters.Clear(); dirty = true; return; }
-            if (!shopArtistFilters.Remove(name)) shopArtistFilters.Add(name);
+            shopArtists.Pick(name);
             dirty = true;
         }
 
@@ -19390,6 +19374,9 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
                     var fresh = pickerItemsFn();
                     if (fresh != null) pickerItems.AddRange(fresh);
                 }
+                // Shop fix 9 (rules 4, 9 and 13): the shop's filter keeps what its open
+                // picker paints, whatever asked for the paint (a click, a key, a refresh).
+                if (pickerPickFn == shopArtistPickFn) shopArtists.Painted();
 
                 for (int c = pickerListContent.transform.childCount - 1; c >= 0; c--)
                     UnityEngine.Object.Destroy(pickerListContent.transform.GetChild(c).gameObject);

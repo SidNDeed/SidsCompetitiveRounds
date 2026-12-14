@@ -34,6 +34,10 @@ namespace CompetitiveRounds
         /// <summary>The artist picker's "New" choice: a control character, so an
         /// artist who calls himself New cannot take it (Aug 7 item 10).</summary>
         internal const string NewFilter = "\u0001new";
+        /// <summary>The artist picker's "All", the one-click way back to every
+        /// artist: a control character like New, and never kept among the ticks (a
+        /// pick of it clears them).</summary>
+        internal const string AllFilter = "\u0001all";
         /// <summary>The artist name of a cosmetic with no credited artist.</summary>
         internal const string HouseArtist = "House";
         /// <summary>The search waits this long after the last key before it
@@ -645,19 +649,68 @@ namespace CompetitiveRounds
             }
         }
 
-        // ── The open picker (shop fix 8, MEDIUM 1) ──────────────────────────
+        // ── The open picker (shop fix 8, MEDIUM 1; shop fix 9, rules 4, 9 and 13) ─
 
-        /// <summary>What an open artist picker shows: the New choice, the roster
-        /// and the ticked names. A refresh that changes it rebuilds the open
-        /// picker, as the old chips repainted on every refresh.</summary>
-        internal static string PickerStamp(bool newOffered, IList<string> roster, IList<string> kept)
+        /// <summary>The shop's artist filter: the ticked names, what its picker
+        /// offers, and the rows that the open picker last painted. A click paints
+        /// the picker at once and a refresh follows it; the refresh compares with
+        /// what stands painted, so a tick that it keeps is not painted twice, and
+        /// one that it takes back leaves the screen.</summary>
+        internal sealed class ArtistFilter
         {
-            var sb = new StringBuilder(newOffered ? "N" : "-");
-            sb.Append('\u0002');
-            if (roster != null) foreach (var n in roster) sb.Append(n).Append('\u0001');
-            sb.Append('\u0002');
-            if (kept != null) foreach (var n in kept) sb.Append(n).Append('\u0001');
-            return sb.ToString();
+            /// <summary>The ticked names, NewFilter included; empty: every artist
+            /// shows (All).</summary>
+            internal readonly List<string> Ticked = new List<string>();
+            private readonly List<string> roster = new List<string>();
+            private bool offersNew;
+            private string painted = "";
+
+            /// <summary>The picker's keys in order: All, New when it is offered, the
+            /// roster.</summary>
+            internal List<string> Choices()
+            {
+                var keys = new List<string> { AllFilter };
+                if (offersNew) keys.Add(NewFilter);
+                keys.AddRange(roster);
+                return keys;
+            }
+
+            /// <summary>Whether a row reads as ticked: All while no name is.</summary>
+            internal bool IsTicked(string key) { return key == AllFilter ? Ticked.Count == 0 : Ticked.Contains(key); }
+
+            /// <summary>A click on a row: All clears the ticks, any other key is ticked
+            /// or unticked; no key does nothing.</summary>
+            internal void Pick(string key)
+            {
+                if (string.IsNullOrEmpty(key)) return;
+                if (key == AllFilter) { Ticked.Clear(); return; }
+                if (!Ticked.Remove(key)) Ticked.Add(key);
+            }
+
+            /// <summary>The open picker painted its rows as they stand now. Every
+            /// paint of it says so, whatever asked for it.</summary>
+            internal void Painted() { painted = Rows(); }
+
+            /// <summary>A refresh: what the picker offers now, and the ticks that the
+            /// plan kept. True when the rows differ from the painted ones.</summary>
+            internal bool Settle(bool newOffered, IList<string> rosterNow, IList<string> kept)
+            {
+                offersNew = newOffered;
+                roster.Clear();
+                if (rosterNow != null) roster.AddRange(rosterNow);
+                Ticked.Clear();
+                if (kept != null) Ticked.AddRange(kept);
+                return Rows() != painted;
+            }
+
+            /// <summary>Each row with its tick, in order. The order in which names were
+            /// ticked is no row, so it makes no difference.</summary>
+            private string Rows()
+            {
+                var sb = new StringBuilder();
+                foreach (var key in Choices()) sb.Append(IsTicked(key) ? 'X' : '-').Append(key).Append('\u0002');
+                return sb.ToString();
+            }
         }
 
         // ── The search's settle clock (bar B2) ──────────────────────────────

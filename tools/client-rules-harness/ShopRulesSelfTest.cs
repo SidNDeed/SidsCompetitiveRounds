@@ -727,48 +727,160 @@ namespace CompetitiveRounds
                    ClaimUnslotted(Difference, out a), a, ClaimUnslotted(MutantPoolHoldsUnslotted, out b), b);
         }
 
-        // ── Shop fix 8 (MEDIUM 1): an open picker follows a refresh ─────────
+        // ── Shop fix 8 (MEDIUM 1), shop fix 9 (rules 4, 9 and 13): an open picker follows a refresh ─
 
-        private delegate string StampFn(bool newOffered, IList<string> roster, IList<string> kept);
+        /// <summary>What a mutant of the picker does not see.</summary>
+        private enum Unseen { Nothing, New, RosterAndTicks, ClickPaint }
 
-        /// <summary>New arrives after the picker opened: what it shows changes.</summary>
-        private static bool ClaimNewArrives(StampFn fn, out string why)
+        /// <summary>The page's half of the artist picker: a click picks and paints, a
+        /// refresh plans from the ticks, settles, and paints only when told. The rows
+        /// on the screen come from the real filter; on a mutant another filter, which
+        /// misses a part, says whether to paint.</summary>
+        private sealed class PickerPage
+        {
+            private readonly ArtistFilter filter = new ArtistFilter();
+            private readonly ArtistFilter judge;
+            private readonly Unseen unseen;
+            private bool open;
+
+            internal readonly List<Item> Items = Fx();
+            internal List<string> Newest = new List<string>();
+            internal string Rows = "";   // what the open picker shows
+            internal int Paints;         // since it opened
+
+            internal PickerPage(Unseen unseen)
+            {
+                this.unseen = unseen;
+                judge = unseen == Unseen.New || unseen == Unseen.RosterAndTicks ? new ArtistFilter() : filter;
+            }
+
+            internal void Open()
+            {
+                Refresh();
+                open = true;
+                Paint(true);
+                Paints = 0;
+            }
+
+            internal void Click(string key)
+            {
+                filter.Pick(key);
+                if (judge != filter && unseen != Unseen.RosterAndTicks) judge.Pick(key);
+                Paint(unseen != Unseen.ClickPaint);
+            }
+
+            internal void Refresh()
+            {
+                var plan = Build(In(Items, artists: filter.Ticked, newest: Newest));
+                bool told = filter.Settle(Newest.Count > 0, plan.ArtistRoster, plan.ArtistsKept);
+                if (unseen == Unseen.New) told = judge.Settle(false, plan.ArtistRoster, plan.ArtistsKept);
+                if (unseen == Unseen.RosterAndTicks) told = judge.Settle(Newest.Count > 0, null, null);
+                if (told && open) Paint(true);
+            }
+
+            private void Paint(bool recorded)
+            {
+                Paints++;
+                var rows = new List<string>();
+                foreach (var key in filter.Choices())
+                    rows.Add((filter.IsTicked(key) ? "[X] " : "[ ] ") + (key == AllFilter ? "All" : key == NewFilter ? "New" : key));
+                Rows = string.Join(", ", rows);
+                if (recorded) judge.Painted();
+            }
+        }
+
+        /// <summary>New arrives after the picker opened: one paint shows it.</summary>
+        private static bool ClaimNewArrives(Unseen unseen, out string why)
+        {
+            var p = new PickerPage(unseen);
+            p.Open();
+            p.Newest = new List<string> { "fc_four" };
+            p.Refresh();
+            why = "paints " + p.Paints + ", rows " + p.Rows;
+            return p.Paints == 1 && p.Rows == "[X] All, [ ] New, [ ] Nix, [ ] Ola, [ ] House";
+        }
+
+        /// <summary>The ticked artist leaves the list and the filter clears: one paint
+        /// shows the shorter roster with All ticked again.</summary>
+        private static bool ClaimArtistLeaves(Unseen unseen, out string why)
+        {
+            var p = new PickerPage(unseen);
+            p.Open();
+            p.Click("Nix");
+            p.Refresh();
+            string before = p.Rows;
+            int paints = p.Paints;
+            p.Items.RemoveAll(it => it.ArtistName == "Nix");
+            p.Refresh();
+            why = "rows " + before + " then " + p.Rows + ", paints " + paints + " then " + p.Paints;
+            return before == "[ ] All, [X] Nix, [ ] Ola, [ ] House" && p.Rows == "[X] All, [ ] Ola, [ ] House" && p.Paints == paints + 1;
+        }
+
+        /// <summary>An ordinary tick paints once over the click and its refresh.</summary>
+        private static bool ClaimOnePaint(Unseen unseen, out string why)
+        {
+            var p = new PickerPage(unseen);
+            p.Open();
+            p.Click("Nix");
+            p.Refresh();
+            why = "paints " + p.Paints + ", rows " + p.Rows;
+            return p.Paints == 1 && p.Rows == "[ ] All, [X] Nix, [ ] Ola, [ ] House";
+        }
+
+        /// <summary>New is picked while none of the newest faces stands in the list: the
+        /// refresh takes the pick back, and a second paint shows All ticked.</summary>
+        private static bool ClaimRejectedPick(Unseen unseen, out string why)
+        {
+            var p = new PickerPage(unseen) { Newest = new List<string> { "fc_not_here" } };
+            p.Open();
+            p.Click(NewFilter);
+            string clicked = p.Rows;
+            p.Refresh();
+            why = "after the click " + clicked + ", after the refresh " + p.Rows + ", paints " + p.Paints;
+            return clicked == "[ ] All, [X] New, [ ] Nix, [ ] Ola, [ ] House"
+                   && p.Rows == "[X] All, [ ] New, [ ] Nix, [ ] Ola, [ ] House" && p.Paints == 2;
+        }
+
+        /// <summary>Two refreshes of a page with a ticked name, and nothing new.</summary>
+        private static bool NothingChanged(out string why)
+        {
+            var p = new PickerPage(Unseen.Nothing);
+            p.Open();
+            p.Click("Ola");
+            p.Refresh();
+            int paints = p.Paints;
+            p.Refresh();
+            p.Refresh();
+            why = "paints " + paints + " then " + p.Paints + ", rows " + p.Rows;
+            return p.Paints == paints;
+        }
+
+        /// <summary>The same ticks in another order say nothing new; a tick less does.</summary>
+        private static bool TickOrder(out string why)
         {
             var roster = new List<string> { "Nix", "Ola", HouseArtist };
-            bool moved = fn(false, roster, new List<string>()) != fn(true, roster, new List<string>());
-            why = "changed " + moved;
-            return moved;
-        }
-
-        /// <summary>The ticked artist leaves the roster and the filter clears: what
-        /// the picker shows changes (All is ticked again).</summary>
-        private static bool ClaimArtistLeaves(StampFn fn, out string why)
-        {
-            bool moved = fn(false, new List<string> { "Nix", HouseArtist }, new List<string> { "Nix" })
-                         != fn(false, new List<string> { HouseArtist }, new List<string>());
-            bool still = fn(false, new List<string> { "Nix" }, new List<string> { "Nix" })
-                         == fn(false, new List<string> { "Nix" }, new List<string> { "Nix" });
-            why = "changed " + moved + " same when nothing changed " + still;
-            return moved && still;
-        }
-
-        private static string MutantStampNoNew(bool newOffered, IList<string> roster, IList<string> kept)
-        {
-            return PickerStamp(false, roster, kept);
+            var f = new ArtistFilter();
+            f.Settle(false, roster, new List<string> { "Nix", "Ola" });
+            f.Painted();
+            bool order = f.Settle(false, roster, new List<string> { "Ola", "Nix" });
+            bool less = f.Settle(false, roster, new List<string> { "Ola" });
+            why = "another order differs " + order + ", a tick less differs " + less;
+            return !order && less;
         }
 
         private static void PickerCases(SelfTestResult r)
         {
             string a, b;
-            Mutant(r, "mutant picker-no-new: a stamp blind to New reds the new-arrives claim",
-                   ClaimNewArrives(PickerStamp, out a), a, ClaimNewArrives(MutantStampNoNew, out b), b);
-            Mutant(r, "mutant picker-stale-roster: a stamp blind to the roster and the ticks reds the artist-leaves claim",
-                   ClaimArtistLeaves(PickerStamp, out a), a, ClaimArtistLeaves(MutantStampStale, out b), b);
-        }
-
-        private static string MutantStampStale(bool newOffered, IList<string> roster, IList<string> kept)
-        {
-            return PickerStamp(newOffered, null, null);
+            Check(r, "picker: a refresh that changes nothing paints nothing", NothingChanged(out a), a);
+            Check(r, "picker: names ticked in another order are the same rows", TickOrder(out a), a);
+            Mutant(r, "mutant picker-no-new: rows blind to New red the new-arrives claim",
+                   ClaimNewArrives(Unseen.Nothing, out a), a, ClaimNewArrives(Unseen.New, out b), b);
+            Mutant(r, "mutant picker-stale-roster: rows blind to the roster and the ticks red the artist-leaves claim",
+                   ClaimArtistLeaves(Unseen.Nothing, out a), a, ClaimArtistLeaves(Unseen.RosterAndTicks, out b), b);
+            Mutant(r, "mutant picker-click-unseen: a click's paint that is not recorded reds the one-paint claim",
+                   ClaimOnePaint(Unseen.Nothing, out a), a, ClaimOnePaint(Unseen.ClickPaint, out b), b);
+            Mutant(r, "mutant picker-tick-stays: a click's paint that is not recorded reds the rejected-pick claim",
+                   ClaimRejectedPick(Unseen.Nothing, out a), a, ClaimRejectedPick(Unseen.ClickPaint, out b), b);
         }
 
         // ── The fixture ─────────────────────────────────────────────────────
