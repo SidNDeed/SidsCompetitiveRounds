@@ -64,7 +64,7 @@ namespace CompetitiveRounds
         }
 
         /// <summary>Everything a plan is made from.</summary>
-        internal sealed class Input
+        internal sealed class PlanInput
         {
             public List<Item> Items;
             public int Category;
@@ -281,7 +281,7 @@ namespace CompetitiveRounds
         /// paint the same card. The item's own fields, whether it is owned,
         /// affordable, equipped, selected, previewing, whether its picture is in
         /// hand, and the generation (language, preview name, admin, dance key).</summary>
-        internal static string StateOf(Item it, Input inp)
+        internal static string StateOf(Item it, PlanInput inp)
         {
             bool afford = inp.Balance >= it.Price;
             bool active = Ask(inp.Active, it), prev = Ask(inp.Previewing, it), art = Ask(inp.ArtReady, it);
@@ -298,7 +298,7 @@ namespace CompetitiveRounds
         private static bool Ask(Func<Item, bool> f, Item it) { if (f == null) return false; try { return f(it); } catch { return false; } }
 
         /// <summary>The plan for one input. Nothing here touches the page.</summary>
-        internal static Plan Build(Input inp)
+        internal static Plan Build(PlanInput inp)
         {
             var plan = new Plan();
             var lists = new List<Item>[SectionCount];
@@ -528,6 +528,31 @@ namespace CompetitiveRounds
             if (bindsNow != bindsAtPress) return false;
             if (boundFrame == pressFrame) return false;
             return pressAt - boundAt >= guard;
+        }
+
+        /// <summary>When a card last came to show something else, and what a press
+        /// saw of it: one object a card. Every rebind is counted and stamped with
+        /// its frame and time; a press on the Shop page keeps the count that it
+        /// saw.</summary>
+        internal sealed class BindStamp
+        {
+            private int binds, seen;
+            private int frame = -1;
+            private float at = -1000f;
+
+            /// <summary>The card's binding changed in this frame, at this time.</summary>
+            internal void Rebound(int frameNow, float now) { binds++; frame = frameNow; at = now; }
+
+            /// <summary>A press was stamped: what the card shows now is what it saw.</summary>
+            internal void Seen() { seen = binds; }
+
+            /// <summary>SlotPressBuys for this card. stamped says that the action's
+            /// press is the stamped one, which saw the kept count; an action that is
+            /// its own press saw the card as it is.</summary>
+            internal bool Buys(bool stamped, int pressFrame, float pressAt, float guard)
+            {
+                return SlotPressBuys(pressFrame, pressAt, frame, at, stamped ? seen : binds, binds, guard);
+            }
         }
 
         // ── The press on the Shop page (shop fix 9, rules 3 and 12) ─────────

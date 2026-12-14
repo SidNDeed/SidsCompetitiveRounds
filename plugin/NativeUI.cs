@@ -12707,19 +12707,15 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             public object txtNote;
             public bool shown;
             public string binding;
-            // Shop fix 8 (HIGH 1): the slot's bind count and the frame and time of
-            // its last rebind, and its bind count at the last left press on the
-            // Shop page (ShopRules.SlotPressBuys reads them).
-            public int binds;
-            public int boundFrame = -1;
-            public float boundAt = -1000f;
-            public int pressBinds;
+            // Shop fix 8 (HIGH 1): the slot's bind count, the frame and time of its
+            // last rebind, and its bind count at the last left press on the Shop page.
+            public readonly ShopRules.BindStamp bindStamp = new ShopRules.BindStamp();
         }
         private static List<ShopRow> shopRows = new List<ShopRow>();
         // Shop fix 8 (HIGH 1): the frame and time of the last left press on the
         // Shop page, stamped by StampShopPress with every card's bind count.
         private static readonly ShopRules.PressWatch shopPress = new ShopRules.PressWatch();
-        private static readonly Action<ShopRow> keepShopPressBinds = r => r.pressBinds = r.binds;
+        private static readonly Action<ShopRow> keepShopPressBinds = r => r.bindStamp.Seen();
 
         /// <summary>Shop fix 9 (rules 3 and 12): true while the Shop panel is the
         /// active one. The shop's press work runs only then.</summary>
@@ -12748,8 +12744,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             bool stamped = shopPress.ReadsStamp(PageGeneration, Input.GetMouseButtonDown(0), Input.GetMouseButtonUp(0));
             int frame = stamped ? shopPress.FrameIn(PageGeneration) : Time.frameCount;
             float at = stamped ? shopPress.AtIn(PageGeneration) : Time.unscaledTime;
-            int atPress = stamped ? r.pressBinds : r.binds;
-            return ShopRules.SlotPressBuys(frame, at, r.boundFrame, r.boundAt, atPress, r.binds, ShopRules.ClickGuardSeconds);
+            return r.bindStamp.Buys(stamped, frame, at, ShopRules.ClickGuardSeconds);
         }
 
         /// <summary>Shop fix 8 (HIGH 1): a card's binding changes; its bind count
@@ -12757,9 +12752,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         private static void StampShopBind(ShopRow r, string binding)
         {
             if (r == null || r.binding == binding) return;
-            r.binds++;
-            r.boundFrame = Time.frameCount;
-            r.boundAt = Time.unscaledTime;
+            r.bindStamp.Rebound(Time.frameCount, Time.unscaledTime);
         }
 
         // Sept 10 (Player Cards): the Collection tab. NativeUI owns the panel
@@ -13278,6 +13271,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             UIFactory.HoldLongest(row.setActiveBtn, UIFactory.GetButtonText(row.setActiveBtn), 8f, "Set Active", "Unequip", "Equip", "Remove", "Show Gold", "Hide Gold");
 
             row.root.SetActive(false);
+            shopRows.Add(row);   // idx is its place there; its buttons read it there
             return row;
         }
 
@@ -13322,7 +13316,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             // header (plan.TitlesHeader).
             var ladderFolded = TitleLaddersUI.PlanShopSection();
             var newestFaces = ShopNewestFaceSkus();
-            var inp = new ShopRules.Input
+            var inp = new ShopRules.PlanInput
             {
                 Items = MapShopItems(ApiClient.CachedShopItems),
                 Category = shopCategoryFilter,
@@ -13391,9 +13385,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 // B3: a card is made the first time a plan needs this slot.
                 while (slots.Count <= op.Index && shopRows.Count < ShopRules.CardCap && shopGrids[sec] != null)
                 {
-                    var made = CreateShopRow(shopGrids[sec].transform, shopRows.Count);
-                    shopRows.Add(made);
-                    slots.Add(made);
+                    slots.Add(CreateShopRow(shopGrids[sec].transform, shopRows.Count));
                 }
                 if (op.Index >= slots.Count) continue;   // over the cap: logged above
                 var data = op.Card.It.Source as ApiClient.ShopItemData;

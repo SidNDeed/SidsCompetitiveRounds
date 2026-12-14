@@ -111,8 +111,9 @@ namespace CompetitiveRounds
         /// <summary>A card slot as the press sees it, bound in frame 1.</summary>
         private sealed class WatchCard
         {
-            internal int Binds = 1, PressBinds, BoundFrame = 1, Visits;
-            internal float BoundAt = 0.05f;
+            internal readonly BindStamp Bind = new BindStamp();
+            internal int Visits;
+            internal WatchCard() { Bind.Rebound(1, 0.05f); }
         }
 
         /// <summary>The rule as shipped, or with one part of it taken out.</summary>
@@ -155,7 +156,7 @@ namespace CompetitiveRounds
             internal int Visits { get { return A.Visits + B.Visits; } }
             internal int StampIn(int v) { return watch.FrameIn(v); }
             internal void Open(bool shopPage) { visit++; shop = shopPage; }
-            internal void Rebind(WatchCard c) { c.Binds++; c.BoundFrame = frame; c.BoundAt = frame * 0.05f; }
+            internal void Rebind(WatchCard c) { c.Bind.Rebound(frame, frame * 0.05f); }
             internal void Wait(int frames) { for (int i = 0; i < frames; i++) Frame(); }
 
             /// <summary>One frame: the card under the pointer decides first, as
@@ -170,11 +171,11 @@ namespace CompetitiveRounds
                 if (on != null)
                 {
                     bool stamped = watch.ReadsStamp(visit, pressed, released);
-                    acts = SlotPressBuys(stamped ? watch.FrameIn(visit) : frame, stamped ? watch.AtIn(visit) : now,
-                                         on.BoundFrame, on.BoundAt, stamped ? on.PressBinds : on.Binds, on.Binds, ClickGuardSeconds);
+                    acts = on.Bind.Buys(stamped, stamped ? watch.FrameIn(visit) : frame, stamped ? watch.AtIn(visit) : now,
+                                        ClickGuardSeconds);
                 }
                 if (pressed != released) down = pressed;
-                watch.Look(shop, pressed, down, visit, frame, now, cards, c => { c.Visits++; c.PressBinds = c.Binds; });
+                watch.Look(shop, pressed, down, visit, frame, now, cards, c => { c.Visits++; c.Bind.Seen(); });
                 return acts;
             }
         }
@@ -204,10 +205,11 @@ namespace CompetitiveRounds
             p.Frame(released: true);
             int visits = p.Visits, stamp = p.StampIn(1);
             p.Open(false);
-            p.A.Binds += 3;   // what a visit to the card would copy
+            p.Rebind(p.A);   // a visit to the card would take this bind as seen
             for (int i = 0; i < 5; i++) { p.Frame(pressed: true); p.Frame(released: true); }
-            why = "visits " + visits + " then " + p.Visits + ", stamp " + stamp + " then " + p.StampIn(1) + ", kept " + p.A.PressBinds;
-            return visits == 2 && p.Visits == 2 && stamp == 11 && p.StampIn(1) == 11 && p.A.PressBinds == 1;
+            bool seen = p.A.Bind.Buys(true, 1000, 50f, ClickGuardSeconds);
+            why = "visits " + visits + " then " + p.Visits + ", stamp " + stamp + " then " + p.StampIn(1) + ", seen " + seen;
+            return visits == 2 && p.Visits == 2 && stamp == 11 && p.StampIn(1) == 11 && !seen;
         }
 
         /// <summary>A press made before the page was left is no press after the
@@ -456,12 +458,12 @@ namespace CompetitiveRounds
             };
         }
 
-        private static Input In(List<Item> items, int cat = CatAll, string search = "", ICollection<string> artists = null,
+        private static PlanInput In(List<Item> items, int cat = CatAll, string search = "", ICollection<string> artists = null,
                                 ICollection<string> newest = null, int balance = 300, string selected = null,
                                 string gen = "en|Pat|0|E", Func<Item, bool> active = null, Func<Item, bool> prev = null,
                                 Func<Item, bool> art = null, Func<Item, string> shown = null)
         {
-            return new Input
+            return new PlanInput
             {
                 Items = items, Category = cat, Search = search, Artists = artists ?? new List<string>(),
                 NewestFaceSkus = newest ?? new List<string>(), LadderFolded = new List<string> { "tt_rung" }, LadderRows = 1,
@@ -774,7 +776,7 @@ namespace CompetitiveRounds
             var slots = new int[SectionCount];
             Plan held = null;
             int made = 0;
-            var steps = new List<Input> { In(fx) };
+            var steps = new List<PlanInput> { In(fx) };
             for (int cat = 1; cat <= 10; cat++) steps.Add(In(fx, cat));
             steps.Add(In(fx));
             foreach (var q in new[] { "nix", "", "tr_", "", "o", "" }) steps.Add(In(fx, search: q));

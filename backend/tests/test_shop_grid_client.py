@@ -660,14 +660,14 @@ FRESH_SIG = "private static bool ShopPressFresh(ShopRow r)"
 # The page's one look at a left press, and what it keeps of each card.
 LOOK = ("shopPress.Look(ShopPanelActive(), Input.GetMouseButtonDown(0), Input.GetMouseButton(0), PageGeneration, "
         "Time.frameCount, Time.unscaledTime, shopRows, keepShopPressBinds);")
-KEEP_BINDS = "private static readonly Action<ShopRow> keepShopPressBinds = r => r.pressBinds = r.binds;"
+KEEP_BINDS = "private static readonly Action<ShopRow> keepShopPressBinds = r => r.bindStamp.Seen();"
 
 
 def _h1_problems(native):
     """HIGH 1: a press buys only the item its card showed when the press began.
     Every rebind of a card is stamped (count, frame, time), every left press
     stamps its moment and each card's count, and the buy and the equip ask
-    ShopRules.SlotPressBuys before they post."""
+    the card's ShopRules.BindStamp (SlotPressBuys) before they post."""
     out = []
     card = _flat(native, CARD_SIG)
     buy = card[card.find('"[SHOP] onClick ENTRY'):]
@@ -677,10 +677,10 @@ def _h1_problems(native):
     equip = card[card.find('$"sa{idx}"'):]
     if "if (!ShopPressFresh(r)) return;" not in equip:
         out.append("the equip does not refuse a card rebound at the press")
-    if ("return ShopRules.SlotPressBuys(frame, at, r.boundFrame, r.boundAt, atPress, r.binds, ShopRules.ClickGuardSeconds);"
+    if ("return r.bindStamp.Buys(stamped, frame, at, ShopRules.ClickGuardSeconds);"
             not in _flat(native, "private static bool ShopPressFresh(ShopRow r)")):
         out.append("the press check is not the rule's")
-    if "r.binds++; r.boundFrame = Time.frameCount; r.boundAt = Time.unscaledTime;" not in _flat(native, "private static void StampShopBind(ShopRow r, string binding)"):
+    if "r.bindStamp.Rebound(Time.frameCount, Time.unscaledTime);" not in _flat(native, "private static void StampShopBind(ShopRow r, string binding)"):
         out.append("a rebind is not stamped")
     if "StampShopBind(r, it.sku + " not in _flat(native, APPLY_SIG) or "StampShopBind(r, null);" not in _flat(native, RELEASE_SIG):
         out.append("a paint or a release does not stamp the card")
@@ -696,7 +696,7 @@ def test_fix8_high1_a_press_buys_only_what_its_card_showed():
     assert _h1_problems(native) == []
     for label, text in {
         "buy unchecked": native.replace('if (!ShopPressFresh(r)) { Plugin.Log.LogWarning("[SHOP] card rebound at the press - abort"); return; }', "", 1),
-        "no bind stamp": native.replace("            r.binds++;\n", "", 1),
+        "no bind stamp": native.replace("            r.bindStamp.Rebound(Time.frameCount, Time.unscaledTime);\n", "", 1),
         "no press stamp": native.replace("            StampShopPress();   //", "            //", 1),
     }.items():
         assert text != native, label
@@ -723,7 +723,7 @@ def _gate_problems(native):
         out.append("a stamp is read outside the visit it was made in")
     if "bool stamped = shopPress.ReadsStamp(PageGeneration, Input.GetMouseButtonDown(0), Input.GetMouseButtonUp(0));" not in fresh:
         out.append("the press a click reads is not the rule's")
-    if native.count(".pressBinds = ") != 1 or native.count("shopPress.Look(") != 1:
+    if native.count(".bindStamp.Seen()") != 1 or native.count("shopPress.Look(") != 1:
         out.append("a second place does a press's shop work")
     if "TickShopSearch(); StampShopPress();" not in _flat(native, "public static void Tick()"):
         out.append("the search's settle tick does not stand beside the look")
@@ -741,7 +741,7 @@ def test_fix9_slice1_a_press_does_shop_work_on_the_shop_page_only():
         "a stamp read at every release": native.replace(
             "shopPress.ReadsStamp(PageGeneration, Input.GetMouseButtonDown(0), Input.GetMouseButtonUp(0))", "Input.GetMouseButtonUp(0)", 1),
         "a second walk": native.replace(
-            "            TickShopSearch();\n", "            foreach (var r in shopRows) r.pressBinds = r.binds;\n            TickShopSearch();\n", 1),
+            "            TickShopSearch();\n", "            foreach (var r in shopRows) r.bindStamp.Seen();\n            TickShopSearch();\n", 1),
     }.items():
         assert text != native, label
         assert _gate_problems(text), "mutant %s passed" % label
