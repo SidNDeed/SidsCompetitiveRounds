@@ -45,7 +45,8 @@ namespace CompetitiveRounds
         internal const float SearchSettleSeconds = 0.25f;
         /// <summary>The most cards the page makes. A plan that wants more logs
         /// the "pool exhausted" warning (#98: no silent cap); cards are made
-        /// when first needed, so the cap is a guard, not a pre-build.</summary>
+        /// when first needed, so the cap is a guard, not a pre-build. Only items
+        /// that the player wears may take the page past it (Diff.Room).</summary>
         internal const int CardCap = 400;
         /// <summary>The longest search text kept.</summary>
         internal const int SearchMax = 40;
@@ -96,6 +97,8 @@ namespace CompetitiveRounds
             /// <summary>The words a player sees for the item, searched beside the raw
             /// name, description, artist and sku (the translated name and text).</summary>
             public Func<Item, string> ShownText;
+            /// <summary>What the player wears now; null: nothing.</summary>
+            public Worn Worn;
         }
 
         /// <summary>One card of a plan: the item, its key (kind and sku) and its
@@ -105,12 +108,17 @@ namespace CompetitiveRounds
             public Item It;
             public string Key;
             public string State;
+            /// <summary>The player wears the item: the card stands first in its
+            /// section and always has a place.</summary>
+            public bool Pinned;
         }
 
         internal sealed class Section
         {
             public Sec Id;
             public bool Shown;
+            /// <summary>How many of the first cards are pinned.</summary>
+            public int Pins;
             public readonly List<Card> Cards = new List<Card>();
         }
 
@@ -163,8 +171,12 @@ namespace CompetitiveRounds
             /// without a pool.</summary>
             public int[] Slots;
             /// <summary>The shown cards that got no slot: only a visible plan over
-            /// the cap has any, and the page says so on the screen and in the log.</summary>
+            /// the cap has any, and the page says so on the screen and in the log.
+            /// No pinned card is ever among them.</summary>
             public int Unslotted;
+            /// <summary>How many cards may exist on the page: the cap, or the pinned
+            /// cards of the shown sections when they are more. 0 without a pool.</summary>
+            public int Room;
         }
 
         /// <summary>Shop fix 8 (HIGH 2): Count cards leave the end of From's slot
@@ -301,6 +313,69 @@ namespace CompetitiveRounds
         }
         private static bool Ask(Func<Item, bool> f, Item it) { if (f == null) return false; try { return f(it); } catch { return false; } }
 
+        // ── What the player wears (shop fix 9, rules 2, 10 and 11) ──────────
+
+        /// <summary>What the player wears, as the page knows it now. Owning an
+        /// item, its preview, the selected card and Hide Gold say nothing here.</summary>
+        internal sealed class Worn
+        {
+            internal string TitleSku, TitleName;   // the name serves only an answer that carries no sku
+            internal string Trail, PlayerColor, CursorColor, PlayerEffect;
+            internal ICollection<string> MapColors, Nametags;   // several at once
+            internal ICollection<string> Faces;   // the skus of the selected face parts (WornFaces)
+        }
+
+        /// <summary>One part of a face: its slot (Eyes, Mouth, Detail as the page
+        /// numbers them) and its id there. Sku only for a part of the catalogue.</summary>
+        internal struct FacePart
+        {
+            internal string Sku;
+            internal int Slot, Id;
+        }
+
+        /// <summary>Whether the player wears the item now. A title by its sku; by its
+        /// name only when there is no sku and exactly one title of the catalogue
+        /// carries that name. Dances and utilities are never worn.</summary>
+        internal static bool IsWorn(Item it, Worn w, IEnumerable<Item> catalogue)
+        {
+            if (it == null || w == null || string.IsNullOrEmpty(it.Sku)) return false;
+            switch (it.Kind ?? "")
+            {
+                case "title":
+                    if (!string.IsNullOrEmpty(w.TitleSku)) return w.TitleSku == it.Sku;
+                    return !string.IsNullOrEmpty(w.TitleName) && w.TitleName == it.Name && TitlesNamed(w.TitleName, catalogue) == 1;
+                case "trail": return w.Trail == it.Sku;
+                case "color": return w.MapColors != null && w.MapColors.Contains(it.Sku);
+                case "nametag": return w.Nametags != null && w.Nametags.Contains(it.Sku);
+                case "player_color": return w.PlayerColor == it.Sku;
+                case "cursor_color": return w.CursorColor == it.Sku;
+                case "player_effect": return w.PlayerEffect == it.Sku;
+                case "face": return w.Faces != null && w.Faces.Contains(it.Sku);
+                default: return false;
+            }
+        }
+
+        private static int TitlesNamed(string name, IEnumerable<Item> catalogue)
+        {
+            int n = 0;
+            if (catalogue != null)
+                foreach (var t in catalogue)
+                    if (t != null && t.Kind == "title" && t.Name == name) n++;
+            return n;
+        }
+
+        /// <summary>The skus of the selected face parts: a part of the catalogue is
+        /// selected when both its slot and its id are.</summary>
+        internal static HashSet<string> WornFaces(IEnumerable<FacePart> selected, IEnumerable<FacePart> parts)
+        {
+            var skus = new HashSet<string>();
+            if (selected == null || parts == null) return skus;
+            foreach (var p in parts)
+                foreach (var s in selected)
+                    if (p.Slot == s.Slot && p.Id == s.Id && !string.IsNullOrEmpty(p.Sku)) skus.Add(p.Sku);
+            return skus;
+        }
+
         /// <summary>The plan for one input. Nothing here touches the page.</summary>
         internal static Plan Build(PlanInput inp)
         {
@@ -327,6 +402,12 @@ namespace CompetitiveRounds
                 foreach (int s in new[] { (int)Sec.TitlesFree, (int)Sec.TitlesPaid })
                     lists[s].RemoveAll(t => t.Sku != null && inp.LadderFolded.Contains(t.Sku));
 
+            // Shop fix 9 (rules 2 and 11): the worn items of the category. They are
+            // taken before the artist filter and the search, so neither hides them,
+            // and after the ladders, so a rung that its ladder shows is no card too.
+            var pins = new List<Item>[SectionCount];
+            for (int i = 0; i < SectionCount; i++) pins[i] = lists[i].FindAll(it => IsWorn(it, inp.Worn, inp.Items));
+
             // The artist picker: its roster comes from the category's faces before
             // the search, so typing never changes the list it offers.
             var faces = lists[(int)Sec.Faces];
@@ -349,7 +430,8 @@ namespace CompetitiveRounds
             {
                 var kept = faces.FindAll(f => plan.ArtistsKept.Contains(ArtistOf(f))
                     || (plan.ArtistsKept.Contains(NewFilter) && inp.NewestFaceSkus.Contains(f.Sku)));
-                // A choice that shows nothing goes back to all (RefreshShop's old rule).
+                // A choice that shows nothing goes back to all (RefreshShop's old rule);
+                // a pinned card that the choice itself leaves out is nothing shown for it.
                 if (kept.Count == 0) plan.ArtistsKept.Clear();
                 else lists[(int)Sec.Faces] = kept;
             }
@@ -358,17 +440,13 @@ namespace CompetitiveRounds
             for (int s = 0; s < SectionCount; s++)
             {
                 var sec = plan.Sections[s];
-                var sorted = StableSort((Sec)s, lists[s]);
-                // The free titles: owned first, each part in the price order.
-                if (s == (int)Sec.TitlesFree)
+                foreach (var it in InOrder((Sec)s, pins[s]))
+                    sec.Cards.Add(new Card { It = it, Key = KeyOf(it), State = StateOf(it, inp), Pinned = true });
+                sec.Pins = sec.Cards.Count;
+                var pinned = new HashSet<Item>(pins[s]);
+                foreach (var it in InOrder((Sec)s, lists[s]))
                 {
-                    var own = sorted.FindAll(t => t.Owned);
-                    own.AddRange(sorted.FindAll(t => !t.Owned));
-                    sorted = own;
-                }
-                foreach (var it in sorted)
-                {
-                    if (!Matches(it, q, inp.ShownText)) continue;
+                    if (pinned.Contains(it) || !Matches(it, q, inp.ShownText)) continue;
                     sec.Cards.Add(new Card { It = it, Key = KeyOf(it), State = StateOf(it, inp) });
                 }
                 sec.Shown = sec.Cards.Count > 0;
@@ -379,6 +457,17 @@ namespace CompetitiveRounds
                                 || (plan.LaddersShown && inp.LadderRows > 0);
             plan.EquipHintShown = plan[Sec.Faces].Shown;
             return plan;
+        }
+
+        /// <summary>A section's items in its order. The free titles: owned first,
+        /// each part in the price order.</summary>
+        private static List<Item> InOrder(Sec s, List<Item> items)
+        {
+            var sorted = StableSort(s, items);
+            if (s != Sec.TitlesFree) return sorted;
+            var own = sorted.FindAll(t => t.Owned);
+            own.AddRange(sorted.FindAll(t => !t.Owned));
+            return own;
         }
 
         // ── The difference ──────────────────────────────────────────────────
@@ -428,39 +517,54 @@ namespace CompetitiveRounds
 
         /// <summary>Shop fix 8 (HIGH 2): the difference over a pool of at most cap
         /// cards, slots holding each section's slot count now. Every card of the
-        /// visible plan gets a slot whenever the visible plan fits the cap: a
-        /// section short of slots takes new cards while the pool has room, then
-        /// the slots of hidden sections, then the released slots past a shown
-        /// section's count (Moves). A section never holds more cards than slots,
-        /// so a card that got no slot is never recorded as painted, and a hidden
-        /// section that gave slots away paints those cards again when it shows.
-        /// Unslotted counts the shown cards left over.</summary>
+        /// visible plan gets a slot whenever the visible plan fits the cap. Shop
+        /// fix 9 (rule 10): when it does not, the pinned cards of all shown
+        /// sections get their places first, past the cap if they need it (Room),
+        /// and what they leave of the cap goes to the other cards in section order;
+        /// so a pool that once grew never shows more of those. A section short of
+        /// slots takes new cards while the pool has room, then the slots of hidden
+        /// sections, then those past a shown section's share (Moves). A section
+        /// never holds more cards than its share, so a card that got no slot is
+        /// never recorded as painted, and a hidden section that gave slots away
+        /// paints those cards again when it shows. Unslotted counts the shown cards
+        /// left over.</summary>
         internal static Diff Difference(Plan held, Plan next, int[] slots, int cap)
         {
             var d = Difference(held, next);
             if (slots == null || slots.Length != SectionCount) return d;
             var have = (int[])slots.Clone();
-            var need = new int[SectionCount];
-            int total = 0;
+            int total = 0, pins = 0;
             for (int s = 0; s < SectionCount; s++)
             {
-                need[s] = next.Sections[s].Shown ? next.Sections[s].Cards.Count : 0;
                 total += have[s];
+                if (next.Sections[s].Shown) pins += next.Sections[s].Pins;
+            }
+            d.Room = Math.Max(cap, pins);
+            // each shown section's share: its pins, then its part of what all pins leave of the cap
+            var share = new int[SectionCount];
+            int left = Math.Max(0, cap - pins);
+            for (int s = 0; s < SectionCount; s++)
+            {
+                var nx = next.Sections[s];
+                if (!nx.Shown) continue;
+                int others = Math.Min(nx.Cards.Count - nx.Pins, left);
+                share[s] = nx.Pins + others;
+                left -= others;
             }
             for (int s = 0; s < SectionCount; s++)
             {
-                int want = need[s] - have[s];
+                int want = share[s] - have[s];
                 if (want <= 0) continue;
-                int fresh = Math.Min(want, Math.Max(0, cap - total));
+                int fresh = Math.Min(want, Math.Max(0, d.Room - total));
                 have[s] += fresh; total += fresh; want -= fresh;
                 // pass 0: hidden sections give their slots; pass 1: shown sections
-                // give the released slots past their count
+                // give the slots past their share
                 for (int pass = 0; pass < 2 && want > 0; pass++)
                     for (int t = SectionCount - 1; t >= 0 && want > 0; t--)
                     {
                         if (t == s) continue;
                         bool hidden = !next.Sections[t].Shown;
-                        int spare = pass == 0 ? (hidden ? have[t] : 0) : (hidden ? 0 : have[t] - need[t]);
+                        int spare = pass == 0 ? (hidden ? have[t] : 0) : (hidden ? 0 : have[t] - share[t]);
                         int take = Math.Min(spare, want);
                         if (take <= 0) continue;
                         d.Moves.Add(new Move { From = (Sec)t, To = (Sec)s, Count = take });
@@ -468,14 +572,22 @@ namespace CompetitiveRounds
                     }
             }
             int unslotted = 0;
+            // a card is bound inside its section's share only; a slot that is still there can be released past it
+            d.Ops.RemoveAll(o => o.Index >= (o.Card != null ? share : have)[(int)o.Section]);
             for (int s = 0; s < SectionCount; s++)
             {
-                var keep = d.Applied.Sections[s].Cards;
-                if (keep.Count <= have[s]) continue;
-                if (next.Sections[s].Shown) unslotted += keep.Count - have[s];
-                keep.RemoveRange(have[s], keep.Count - have[s]);
+                var keep = d.Applied.Sections[s];
+                bool shown = next.Sections[s].Shown;
+                int wanted = keep.Cards.Count, most = shown ? share[s] : have[s];
+                if (wanted <= most) continue;
+                keep.Cards.RemoveRange(most, wanted - most);
+                if (!shown) continue;
+                unslotted += wanted - most;
+                // the slots past the share that the section keeps: what they showed goes
+                int painted = held != null ? held.Sections[s].Cards.Count : 0;
+                for (int i = most; i < Math.Min(Math.Min(painted, wanted), have[s]); i++)
+                    d.Ops.Add(new Op { Section = (Sec)s, Index = i, Card = null });
             }
-            d.Ops.RemoveAll(o => o.Index >= have[(int)o.Section]);
             d.Slots = have;
             d.Unslotted = unslotted;
             return d;
@@ -689,7 +801,7 @@ namespace CompetitiveRounds
 
             /// <summary>The open picker painted its rows as they stand now. Every
             /// paint of it says so, whatever asked for it.</summary>
-            internal void Painted() { painted = Rows(); }
+            internal void NotePaint() { painted = Rows(); }
 
             /// <summary>A refresh: what the picker offers now, and the ticks that the
             /// plan kept. True when the rows differ from the painted ones.</summary>

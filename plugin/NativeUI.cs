@@ -13455,6 +13455,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 Previewing = ShopItemPreviewing,
                 ArtReady = it => it.Kind != "face" || CustomCosmetics.GetShopSprite(it.Sku) != null,
                 ShownText = it => I18n.Tr(it.Name ?? "") + " " + I18n.Tr(it.Description ?? ""),
+                Worn = ShopWorn(s),
             };
             var plan = ShopRules.Build(inp);
             // T3: the picker offers the roster the plan read, and keeps only the
@@ -13499,8 +13500,9 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                     if (op.Index < slots.Count) ReleaseShopCard(slots[op.Index]);
                     continue;
                 }
-                // B3: a card is made the first time a plan needs this slot.
-                while (slots.Count <= op.Index && shopRows.Count < ShopRules.CardCap && shopGrids[sec] != null)
+                // B3: a card is made the first time a plan needs this slot. Shop fix 9
+                // (rule 10): up to d.Room, which only worn items take past the cap.
+                while (slots.Count <= op.Index && shopRows.Count < d.Room && shopGrids[sec] != null)
                 {
                     slots.Add(CreateShopRow(shopGrids[sec].transform, shopRows.Count));
                 }
@@ -13535,7 +13537,8 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                     if (shown)
                     {
                         grid.transform.SetSiblingIndex(sibling++);
-                        SizeShopGrid(grid, Math.Min(plan.Sections[sec].Cards.Count, shopSlots[sec].Count));
+                        // the cards that stand in it: a section may keep more slots than it has places now
+                        SizeShopGrid(grid, Math.Min(d.Applied.Sections[sec].Cards.Count, shopSlots[sec].Count));
                     }
                 }
                 if (id == ShopRules.Sec.TitlesFree)
@@ -13780,7 +13783,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             // changes what it shows rebuilds it (RefreshShop). ShowPicker painted it
             // before this mark, so that first paint is recorded here.
             pickerPickFn = shopArtistPickFn;
-            shopArtists.Painted();
+            shopArtists.NotePaint();
         }
 
         /// <summary>Ticks or unticks one artist name in the shop's own filter, or
@@ -13885,6 +13888,41 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             // Utility (hide-gold) is a stateful toggle, not an equip - "active" means the mask is ON.
             if (kind == "utility") return sku == "util_hide_gold" && s.hide_gold;
             return false;
+        }
+
+        /// <summary>Shop fix 9 (rules 2, 10 and 11): what the player wears now, for
+        /// the plan's pinned cards: the skus that ShopItemActive reads, and the
+        /// parts of the player's own face.</summary>
+        private static ShopRules.Worn ShopWorn(ApiClient.PlayerStatsData s)
+        {
+            var w = new ShopRules.Worn { Faces = ShopWornFaces() };
+            if (s == null) return w;
+            w.TitleSku = s.active_title_sku;
+            w.TitleName = s.active_title;
+            w.Trail = s.active_trail_sku;
+            w.MapColors = s.active_color_skus;
+            w.Nametags = s.active_nametag_skus;
+            w.PlayerColor = s.active_player_color_sku;
+            w.CursorColor = s.active_cursor_color_sku;
+            w.PlayerEffect = s.active_player_effect_sku;
+            return w;
+        }
+
+        /// <summary>The skus of the parts on the player's selected face. The two
+        /// details share one slot kind. No face yet: no part is worn.</summary>
+        private static HashSet<string> ShopWornFaces()
+        {
+            var cch = CharacterCreatorHandler.instance;
+            bool listed = cch != null && cch.selectedPlayerFaces != null && cch.selectedPlayerFaces.Length > 0;
+            var face = listed ? cch.selectedPlayerFaces[0] : null;
+            if (face == null) return new HashSet<string>();
+            return ShopRules.WornFaces(new[]
+            {
+                new ShopRules.FacePart { Slot = (int)CharacterItemType.Eyes, Id = face.eyeID },
+                new ShopRules.FacePart { Slot = (int)CharacterItemType.Mouth, Id = face.mouthID },
+                new ShopRules.FacePart { Slot = (int)CharacterItemType.Detail, Id = face.detailID },
+                new ShopRules.FacePart { Slot = (int)CharacterItemType.Detail, Id = face.detail2ID },
+            }, CustomCosmetics.FaceParts());
         }
 
         /// <summary>The Set Active click's optimistic update: flip the cached
@@ -19376,7 +19414,7 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
                 }
                 // Shop fix 9 (rules 4, 9 and 13): the shop's filter keeps what its open
                 // picker paints, whatever asked for the paint (a click, a key, a refresh).
-                if (pickerPickFn == shopArtistPickFn) shopArtists.Painted();
+                if (pickerPickFn == shopArtistPickFn) shopArtists.NotePaint();
 
                 for (int c = pickerListContent.transform.childCount - 1; c >= 0; c--)
                     UnityEngine.Object.Destroy(pickerListContent.transform.GetChild(c).gameObject);

@@ -35,6 +35,7 @@ namespace CompetitiveRounds
             DwellCases(r);
             ReclaimCases(r);
             PickerCases(r);
+            PinCases(r);
             return r;
         }
 
@@ -785,7 +786,7 @@ namespace CompetitiveRounds
                 foreach (var key in filter.Choices())
                     rows.Add((filter.IsTicked(key) ? "[X] " : "[ ] ") + (key == AllFilter ? "All" : key == NewFilter ? "New" : key));
                 Rows = string.Join(", ", rows);
-                if (recorded) judge.Painted();
+                if (recorded) judge.NotePaint();
             }
         }
 
@@ -861,7 +862,7 @@ namespace CompetitiveRounds
             var roster = new List<string> { "Nix", "Ola", HouseArtist };
             var f = new ArtistFilter();
             f.Settle(false, roster, new List<string> { "Nix", "Ola" });
-            f.Painted();
+            f.NotePaint();
             bool order = f.Settle(false, roster, new List<string> { "Ola", "Nix" });
             bool less = f.Settle(false, roster, new List<string> { "Ola" });
             why = "another order differs " + order + ", a tick less differs " + less;
@@ -881,6 +882,441 @@ namespace CompetitiveRounds
                    ClaimOnePaint(Unseen.Nothing, out a), a, ClaimOnePaint(Unseen.ClickPaint, out b), b);
             Mutant(r, "mutant picker-tick-stays: a click's paint that is not recorded reds the rejected-pick claim",
                    ClaimRejectedPick(Unseen.Nothing, out a), a, ClaimRejectedPick(Unseen.ClickPaint, out b), b);
+        }
+
+        // ── Shop fix 9 (rules 2, 10 and 11): what the player wears stands first and has a place ─
+
+        private delegate Plan PlanFn(PlanInput inp);
+        private delegate HashSet<string> FaceFn(IEnumerable<FacePart> selected, IEnumerable<FacePart> parts);
+
+        /// <summary>The pool before the plan that a claim looks at.</summary>
+        private enum Before { Empty, FullUnderAll, FullInAnother }
+        private static readonly Before[] Histories = { Before.Empty, Before.FullUnderAll, Before.FullInAnother };
+
+        private static PlanInput Wearing(Worn w, PlanInput inp) { inp.Worn = w; return inp; }
+        private static List<string> L(params string[] skus) { return new List<string>(skus); }
+
+        /// <summary>The page's half (RefreshShop), slot by slot: the moves, then the
+        /// ops, a card made while the pool has room. It keeps what every slot shows.</summary>
+        private sealed class PoolPage
+        {
+            private readonly PoolDiffFn diff;
+            private readonly List<string>[] slots = new List<string>[SectionCount];   // the sku that each slot shows; null: released
+            private Plan held;
+            private bool[] shown = new bool[SectionCount];
+            internal int Unslotted;
+
+            internal PoolPage(PoolDiffFn diff)
+            {
+                this.diff = diff;
+                for (int s = 0; s < SectionCount; s++) slots[s] = new List<string>();
+            }
+
+            /// <summary>The cards that exist.</summary>
+            internal int Made { get { int n = 0; foreach (var l in slots) n += l.Count; return n; } }
+
+            internal void Refresh(Plan next)
+            {
+                var counts = new int[SectionCount];
+                for (int s = 0; s < SectionCount; s++) counts[s] = slots[s].Count;
+                var d = diff(held, next, counts, CardCap);
+                foreach (var m in d.Moves)
+                    for (int i = 0; i < m.Count && slots[(int)m.From].Count > 0; i++)
+                    {
+                        slots[(int)m.From].RemoveAt(slots[(int)m.From].Count - 1);
+                        slots[(int)m.To].Add(null);
+                    }
+                foreach (var o in d.Ops)
+                {
+                    var at = slots[(int)o.Section];
+                    if (o.Card == null) { if (o.Index < at.Count) at[o.Index] = null; continue; }
+                    while (at.Count <= o.Index && Made < d.Room) at.Add(null);
+                    if (o.Index < at.Count) at[o.Index] = o.Card.It.Sku;
+                }
+                held = d.Applied;
+                shown = d.Shown;
+                Unslotted = d.Unslotted;
+            }
+
+            /// <summary>The cards that a shown section has on the screen, in order.</summary>
+            internal List<string> On(Sec s) { return shown[(int)s] ? slots[(int)s].FindAll(x => x != null) : new List<string>(); }
+
+            internal int OnScreen { get { int n = 0; for (int s = 0; s < SectionCount; s++) n += On((Sec)s).Count; return n; } }
+
+            /// <summary>The plan that is held as painted is what the slots show, so the
+            /// next difference starts from the truth.</summary>
+            internal bool Honest()
+            {
+                for (int s = 0; s < SectionCount; s++)
+                {
+                    var cards = held.Sections[s].Cards;
+                    if (cards.Count > slots[s].Count) return false;
+                    for (int i = 0; i < slots[s].Count; i++)
+                        if (slots[s][i] != (i < cards.Count ? cards[i].It.Sku : null)) return false;
+                }
+                return true;
+            }
+        }
+
+        /// <summary>A page with one of the three histories, nothing worn yet.</summary>
+        private static PoolPage After(Before history, PoolDiffFn diff, List<Item> items, int another)
+        {
+            var page = new PoolPage(diff);
+            if (history == Before.FullUnderAll) page.Refresh(Build(In(items)));
+            if (history == Before.FullInAnother) page.Refresh(Build(In(items, another)));
+            return page;
+        }
+
+        /// <summary>420 faces, and n map colours that share one name, description and
+        /// price; the first `dear` of them cost more than the rest.</summary>
+        private static List<Item> ManyMaps(int n, int dear)
+        {
+            var l = new List<Item>();
+            for (int i = 0; i < 420; i++) l.Add(I("face", "fc_p" + i.ToString("000"), 100));
+            for (int i = 0; i < n; i++)
+                l.Add(I("color", "mc_p" + i.ToString("000"), i < dear ? 900 : 100, name: "Same", desc: "The same text"));
+            return l;
+        }
+        private static List<string> MapSkus(int n)
+        {
+            var l = new List<string>();
+            for (int i = 0; i < n; i++) l.Add("mc_p" + i.ToString("000"));
+            return l;
+        }
+
+        /// <summary>One map colour is worn and 450 cheaper ones read the same: it
+        /// leads its section and is painted.</summary>
+        private static bool ClaimManyCheaper(PlanFn build, out string why)
+        {
+            bool ok = true;
+            why = "";
+            foreach (var history in Histories)
+                foreach (int cat in new[] { CatMaps, CatAll })
+                {
+                    var items = ManyMaps(451, 1);
+                    var page = After(history, Difference, items, CatCosmetics);
+                    bool full = history == Before.Empty || page.Made == CardCap;
+                    page.Refresh(build(Wearing(new Worn { MapColors = L("mc_p000") }, In(items, cat))));
+                    var maps = page.On(Sec.Colors);
+                    string first = maps.Count > 0 ? maps[0] : "none";
+                    why += history + "/" + cat + " first " + first + " on screen " + page.OnScreen + "; ";
+                    ok &= full && first == "mc_p000" && page.OnScreen == CardCap && page.Honest();
+                }
+            return ok;
+        }
+
+        /// <summary>Worn items that a search, an artist tick or both leave out lead
+        /// their section all the same; the tick's own rule does not count them.</summary>
+        private static bool ClaimFilteredOut(PlanFn build, out string why)
+        {
+            Func<string, string, string> faces = (search, artist) => J(Skus(build(Wearing(new Worn { Faces = L("fc_four") },
+                In(Fx(), search: search, artists: artist == null ? L() : L(artist), newest: L("nt_bold"))))[Sec.Faces]));
+            string searched = faces("fc_three", null), ticked = faces("", "Ola"), both = faces("fc_three", "Ola"), none = faces("zzz", null);
+            string back = faces("", NewFilter);   // the newest answer has no face of the list: all of them show
+            why = "search " + searched + " tick " + ticked + " both " + both + " no match " + none + " empty tick " + back;
+            return searched == "fc_four,fc_three" && ticked == "fc_four,fc_three" && both == "fc_four,fc_three" && none == "fc_four"
+                   && back == "fc_four,fc_two,fc_three,fc_one";
+        }
+
+        /// <summary>A category shows the worn items of its own sections only.</summary>
+        private static bool ClaimOwnCategory(PlanFn build, out string why)
+        {
+            var w = new Worn { Trail = "tr_comet", Faces = L("fc_four") };
+            var maps = build(Wearing(w, In(Fx(), CatMaps)));
+            var trails = build(Wearing(w, In(Fx(), CatTrails)));
+            why = "";
+            foreach (var s in maps.Sections) if (s.Shown) why += s.Id + " pins " + s.Pins + "; ";
+            bool mapsOnly = why == "Colors pins 0; ";
+            why += "trails " + J(Skus(trails[Sec.Trails]));
+            return mapsOnly && !trails[Sec.Faces].Shown && J(Skus(trails[Sec.Trails])) == "tr_comet,tr_mist,tr_dust";
+        }
+
+        /// <summary>Owned items, a running preview, the selected card and Hide Gold are
+        /// not worn; a dance and a utility never are.</summary>
+        private static bool ClaimNotWorn(PlanFn build, out string why)
+        {
+            var fx = Fx();
+            foreach (var it in fx) if (it.Sku == "mc_custom") it.Owned = true;
+            var w = new Worn { Trail = "dn_spin", PlayerEffect = "util_hide_gold", MapColors = L("dn_spin", "util_hide_gold") };
+            var p = build(Wearing(w, In(fx, selected: "nt_glow", active: x => x.Sku == "util_hide_gold", prev: x => x.Sku == "tr_comet")));
+            int pins = 0;
+            foreach (var s in p.Sections) pins += s.Pins;
+            why = "pins " + pins + " colours " + J(Skus(p[Sec.Colors])) + "; ";
+            return pins == 0 && J(Skus(p[Sec.Colors])) == "mc_gold,mc_sky,mc_custom";
+        }
+
+        /// <summary>Several worn at once: each leads, in the section's order.</summary>
+        private static bool ClaimMultiEquip(PlanFn build, out string why)
+        {
+            var p = build(Wearing(new Worn { MapColors = L("mc_custom", "mc_sky"), Nametags = L("nt_glow", "nt_red") }, In(Fx())));
+            string maps = J(Skus(p[Sec.Colors])), styles = J(Skus(p[Sec.Nametags]));
+            why = "colours " + maps + " styles " + styles;
+            return maps == "mc_sky,mc_custom,mc_gold" && styles == "nt_red,nt_glow,nt_bold,nt_neon"
+                   && p[Sec.Colors].Pins == 2 && p[Sec.Nametags].Pins == 2;
+        }
+
+        /// <summary>A face part is worn when its slot and its id are the selected ones;
+        /// both details count.</summary>
+        private static bool ClaimFace(FaceFn map, out string why)
+        {
+            var parts = new List<FacePart>
+            {
+                new FacePart { Sku = "fc_one", Slot = 0, Id = 1000 }, new FacePart { Sku = "fc_two", Slot = 1, Id = 1001 },
+                new FacePart { Sku = "fc_three", Slot = 2, Id = 1002 }, new FacePart { Sku = "fc_four", Slot = 2, Id = 1003 },
+            };
+            // the mouth's id is a detail's: no mouth of the catalogue is selected
+            var crossed = new List<FacePart> { new FacePart { Slot = 0, Id = 1000 }, new FacePart { Slot = 1, Id = 1002 }, new FacePart { Slot = 2, Id = 0 }, new FacePart { Slot = 2, Id = 1003 } };
+            var details = new List<FacePart> { new FacePart { Slot = 0, Id = 3 }, new FacePart { Slot = 1, Id = 4 }, new FacePart { Slot = 2, Id = 1002 }, new FacePart { Slot = 2, Id = 1003 } };
+            string one = J(Skus(Build(Wearing(new Worn { Faces = map(crossed, parts) }, In(Fx())))[Sec.Faces]));
+            string two = J(Skus(Build(Wearing(new Worn { Faces = map(details, parts) }, In(Fx())))[Sec.Faces]));
+            why = "crossed " + one + " details " + two;
+            return one == "fc_one,fc_four,fc_two,fc_three" && two == "fc_three,fc_four,fc_two,fc_one";
+        }
+
+        /// <summary>An answer without a title sku: its name pins the one title that
+        /// carries it, and none when two do. With a sku the name says nothing.</summary>
+        private static bool ClaimLegacyName(PlanFn build, out string why)
+        {
+            var items = new List<Item>
+            {
+                I("title", "tt_a", 100, name: "Champion"), I("title", "tt_b", 200, name: "Champion"), I("title", "tt_c", 300, name: "Solo"),
+                I("trail", "tr_a", 50, name: "Solo"),
+            };
+            Func<string, string, string> pinned = (sku, name) =>
+            {
+                var l = new List<string>();
+                foreach (var s in build(Wearing(new Worn { TitleSku = sku, TitleName = name }, In(items))).Sections)
+                    for (int i = 0; i < s.Pins; i++) l.Add(s.Cards[i].It.Sku);
+                return J(l);
+            };
+            string one = pinned(null, "Solo"), two = pinned(null, "Champion"), bySku = pinned("tt_b", "Champion"), gone = pinned("tt_gone", "Solo");
+            why = "one '" + one + "' two '" + two + "' sku '" + bySku + "' unknown sku '" + gone + "'";
+            return one == "tt_c" && two == "" && bySku == "tt_b" && gone == "";
+        }
+
+        /// <summary>A worn rung stands in its ladder's entry alone while the ladders
+        /// show; with a search they go, and it is a pinned card.</summary>
+        private static bool ClaimFoldedRung(PlanFn build, out string why)
+        {
+            var w = new Worn { TitleSku = "tt_rung" };
+            var all = build(Wearing(w, In(Fx())));
+            var searched = build(Wearing(w, In(Fx(), search: "zzz")));
+            string cards = J(Skus(all[Sec.TitlesPaid])), found = J(Skus(searched[Sec.TitlesPaid]));
+            why = "with the ladders " + cards + " with a search " + found;
+            return all.LaddersShown && cards == "tt_paid_two,bd_odd,tt_paid" && all[Sec.TitlesPaid].Pins == 0
+                   && !searched.LaddersShown && found == "tt_rung" && searched[Sec.TitlesPaid].Pins == 1;
+        }
+
+        /// <summary>The first sections fill the pool; the worn trail and the worn cursor
+        /// colour of later ones are painted all the same.</summary>
+        private static bool ClaimLaterSection(PoolDiffFn diff, out string why)
+        {
+            var items = FullPools();
+            items.Add(I("cursor_color", "cu_last", 50));
+            for (int i = 0; i < 420; i++) items.Add(I("color", "mc_p" + i.ToString("000"), 100));
+            bool ok = true;
+            why = "";
+            foreach (var history in Histories)
+            {
+                var page = After(history, diff, items, CatMaps);
+                bool full = history == Before.Empty || page.Made == CardCap;
+                page.Refresh(Build(Wearing(new Worn { Trail = "tr_last", CursorColor = "cu_last" }, In(items))));
+                string trail = J(page.On(Sec.Trails)), cursor = J(page.On(Sec.Cursors));
+                why += history + " trail '" + trail + "' cursor '" + cursor + "' on screen " + page.OnScreen + " without a place " + page.Unslotted + "; ";
+                ok &= full && trail == "tr_last" && cursor == "cu_last" && page.OnScreen == CardCap && page.Made == CardCap
+                      && page.On(Sec.Faces).Count == 200 && page.On(Sec.Nametags).Count == 198 && page.Unslotted == 422 && page.Honest();
+            }
+            return ok;
+        }
+
+        /// <summary>450 worn map colours: each is painted, and no other card is.</summary>
+        private static bool ClaimManyWorn(PoolDiffFn diff, out string why)
+        {
+            bool ok = true;
+            why = "";
+            foreach (var history in Histories)
+                foreach (int cat in new[] { CatMaps, CatAll })
+                {
+                    var items = ManyMaps(470, 450);
+                    var page = After(history, diff, items, CatCosmetics);
+                    bool full = history == Before.Empty || page.Made == CardCap;
+                    page.Refresh(Build(Wearing(new Worn { MapColors = MapSkus(450) }, In(items, cat))));
+                    bool each = J(page.On(Sec.Colors)) == J(MapSkus(450));
+                    why += history + "/" + cat + " worn painted " + page.On(Sec.Colors).Count + " on screen " + page.OnScreen + "; ";
+                    ok &= full && each && page.OnScreen == 450 && page.Made == 450 && page.Honest();
+                }
+            return ok;
+        }
+
+        /// <summary>The pool once grew to 450; the next plan has two pins, so the other
+        /// cards get no more than the cap leaves.</summary>
+        private static bool ClaimShrink(PoolDiffFn diff, out string why)
+        {
+            bool ok = true;
+            why = "";
+            foreach (var history in Histories)
+                foreach (int cat in new[] { CatMaps, CatAll })
+                {
+                    var items = ManyMaps(470, 450);
+                    var page = After(history, diff, items, CatCosmetics);
+                    page.Refresh(Build(Wearing(new Worn { MapColors = MapSkus(450) }, In(items, cat))));
+                    int grown = page.Made;
+                    page.Refresh(Build(Wearing(new Worn { MapColors = L("mc_p007", "mc_p003") }, In(items, cat))));
+                    var maps = page.On(Sec.Colors);
+                    bool led = maps.Count >= 2 && maps[0] == "mc_p003" && maps[1] == "mc_p007";
+                    why += history + "/" + cat + " made " + grown + " on screen " + page.OnScreen + " led " + led + "; ";
+                    ok &= grown == 450 && led && page.OnScreen == CardCap && page.Honest();
+                }
+            return ok;
+        }
+
+        /// <summary>The order of the rest, and which cards carry the mark.</summary>
+        private static bool PinOrder(out string why)
+        {
+            var p = Build(Wearing(new Worn { Trail = "tr_comet", TitleSku = "tt_free", PlayerColor = "pc_ember", CursorColor = "cu_ice",
+                                             PlayerEffect = "pe_halo", Nametags = L("nt_neon") }, In(Fx())));
+            string trails = J(Skus(p[Sec.Trails])), free = J(Skus(p[Sec.TitlesFree])), styles = J(Skus(p[Sec.Nametags]));
+            var marked = new List<string>();
+            bool first = true;
+            foreach (var s in p.Sections)
+                for (int i = 0; i < s.Cards.Count; i++)
+                {
+                    if (s.Cards[i].Pinned) marked.Add(s.Cards[i].It.Sku);
+                    first &= s.Cards[i].Pinned == (i < s.Pins);
+                }
+            bool same = p.Total == Build(In(Fx())).Total;
+            why = "trails " + trails + " free " + free + " styles " + styles + " marked " + J(marked) + " the first ones " + first + " none twice " + same;
+            return trails == "tr_comet,tr_mist,tr_dust" && free == "tt_free,tt_free_owned" && styles == "nt_neon,nt_bold,nt_red,nt_glow"
+                   && J(marked) == "nt_neon,tt_free,tr_comet,pc_ember,cu_ice,pe_halo" && first && same;
+        }
+
+        // The mutants: the shipped rule with one part of it undone.
+
+        private static Plan MutantPinNone(PlanInput inp) { return Build(Wearing(null, inp)); }
+
+        private static Plan MutantPinAfterFilters(PlanInput inp)
+        {
+            var p = Build(inp);
+            var plain = Build(Wearing(null, inp));
+            for (int s = 0; s < SectionCount; s++)
+            {
+                var sec = p.Sections[s];
+                var passed = Skus(plain.Sections[s]);
+                sec.Pins -= sec.Cards.RemoveAll(c => c.Pinned && !passed.Contains(c.It.Sku));
+                sec.Shown = sec.Cards.Count > 0;
+            }
+            return p;
+        }
+
+        /// <summary>Every worn item of the catalogue as a card, whatever took it out.</summary>
+        private static Plan MutantPinWhatLeft(PlanInput inp)
+        {
+            var p = Build(inp);
+            foreach (var it in inp.Items)
+            {
+                int s = SectionOfKind(it.Kind);
+                if (s < 0 || !IsWorn(it, inp.Worn, inp.Items)) continue;
+                if (s == (int)Sec.TitlesFree && it.Price > 0) s = (int)Sec.TitlesPaid;
+                var sec = p.Sections[s];
+                if (Skus(sec).Contains(it.Sku)) continue;
+                sec.Cards.Insert(0, new Card { It = it, Key = KeyOf(it), State = StateOf(it, inp), Pinned = true });
+                sec.Pins++;
+                sec.Shown = true;
+            }
+            return p;
+        }
+
+        /// <summary>The plan with more cards pinned than the rule pins.</summary>
+        private static Plan PinMore(PlanInput inp, Func<Item, bool> also)
+        {
+            var p = Build(inp);
+            foreach (var sec in p.Sections)
+                for (int i = sec.Pins; i < sec.Cards.Count; i++)
+                {
+                    var c = sec.Cards[i];
+                    if (!also(c.It)) continue;
+                    c.Pinned = true;
+                    sec.Cards.RemoveAt(i);
+                    sec.Cards.Insert(sec.Pins++, c);
+                }
+            return p;
+        }
+
+        private static Plan MutantPinFirstOnly(PlanInput inp)
+        {
+            var w = new Worn { MapColors = new List<string>(), Nametags = new List<string>() };
+            foreach (var sku in inp.Worn.MapColors) { w.MapColors.Add(sku); break; }
+            foreach (var sku in inp.Worn.Nametags) { w.Nametags.Add(sku); break; }
+            return Build(Wearing(w, inp));
+        }
+
+        private static Plan MutantPinNameTwice(PlanInput inp)
+        {
+            return PinMore(inp, it => it.Kind == "title" && string.IsNullOrEmpty(inp.Worn.TitleSku) && it.Name == inp.Worn.TitleName);
+        }
+
+        private static HashSet<string> MutantPinAnySlot(IEnumerable<FacePart> selected, IEnumerable<FacePart> parts)
+        {
+            var skus = new HashSet<string>();
+            foreach (var p in parts) foreach (var s in selected) if (p.Id == s.Id) skus.Add(p.Sku);
+            return skus;
+        }
+
+        private static Diff MutantSlotsInOrder(Plan held, Plan next, int[] slots, int cap)
+        {
+            foreach (var s in next.Sections) s.Pins = 0;
+            return Difference(held, next, slots, cap);
+        }
+
+        private static Diff MutantSlotsHardCap(Plan held, Plan next, int[] slots, int cap)
+        {
+            var d = Difference(held, next, slots, cap);
+            d.Room = cap;
+            return d;
+        }
+
+        private static Diff MutantSlotsGrownForAll(Plan held, Plan next, int[] slots, int cap)
+        {
+            int made = 0;
+            foreach (int n in slots) made += n;
+            return Difference(held, next, slots, Math.Max(cap, made));
+        }
+
+        private static void PinCases(SelfTestResult r)
+        {
+            string a, b;
+            Check(r, "pins: a worn item leads its section and the rest keep their order", PinOrder(out a), a);
+            Mutant(r, "mutant pin-none: a plan that only sorts reds the many-cheaper claim",
+                   ClaimManyCheaper(Build, out a), a, ClaimManyCheaper(MutantPinNone, out b), b);
+            Mutant(r, "mutant pin-after-filters: pins taken after the filters red the filtered-out claim",
+                   ClaimFilteredOut(Build, out a), a, ClaimFilteredOut(MutantPinAfterFilters, out b), b);
+            Mutant(r, "mutant pin-every-category: pins of another category red the category claim",
+                   ClaimOwnCategory(Build, out a), a, ClaimOwnCategory(MutantPinWhatLeft, out b), b);
+            // each of the four is a mutant of its own: one that stays green fails the case
+            bool green = false;
+            string all = "";
+            foreach (var also in new Func<Item, bool>[]
+                     { x => x.Owned, x => x.Sku == "tr_comet", x => x.Sku == "nt_glow", x => x.Sku == "util_hide_gold" })
+            {
+                green |= ClaimNotWorn(inp => PinMore(inp, also), out b);
+                all += b;
+            }
+            Mutant(r, "mutant pin-not-worn: ownership, preview, selection or Hide Gold as a pin reds the not-worn claim",
+                   ClaimNotWorn(Build, out a), a, green, all);
+            Mutant(r, "mutant pin-first-only: one pin of several reds the multi-equip claim",
+                   ClaimMultiEquip(Build, out a), a, ClaimMultiEquip(MutantPinFirstOnly, out b), b);
+            Mutant(r, "mutant pin-any-slot: a face part matched by its id alone reds the face claim",
+                   ClaimFace(WornFaces, out a), a, ClaimFace(MutantPinAnySlot, out b), b);
+            Mutant(r, "mutant pin-name-twice: a legacy name that two titles carry reds the legacy-name claim",
+                   ClaimLegacyName(Build, out a), a, ClaimLegacyName(MutantPinNameTwice, out b), b);
+            Mutant(r, "mutant pin-rung-twice: a worn rung as a card beside its ladder entry reds the folded-rung claim",
+                   ClaimFoldedRung(Build, out a), a, ClaimFoldedRung(MutantPinWhatLeft, out b), b);
+            Mutant(r, "mutant slots-in-order: places given in section order red the later-section claim",
+                   ClaimLaterSection(Difference, out a), a, ClaimLaterSection(MutantSlotsInOrder, out b), b);
+            Mutant(r, "mutant slots-hard-cap: a pool that never passes 400 reds the many-worn claim",
+                   ClaimManyWorn(Difference, out a), a, ClaimManyWorn(MutantSlotsHardCap, out b), b);
+            Mutant(r, "mutant slots-grown-for-all: ordinary cards in the grown places red the shrink claim",
+                   ClaimShrink(Difference, out a), a, ClaimShrink(MutantSlotsGrownForAll, out b), b);
         }
 
         // ── The fixture ─────────────────────────────────────────────────────

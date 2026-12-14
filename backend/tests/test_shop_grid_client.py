@@ -164,6 +164,19 @@ SHOP_CASES = (
     # shop fix 9 (rules 3 and 12): the look does shop work on the Shop page only, and leaving it ends the dwell
     "mutant watch-no-gate: a look that works on every page reds the off-tab claim",
     "mutant dwell-stays: a dwell that outlives its visit reds the exit claim",
+    # shop fix 9 (rules 2, 10 and 11): what the player wears stands first and always has a place
+    "pins: a worn item leads its section and the rest keep their order",
+    "mutant pin-none: a plan that only sorts reds the many-cheaper claim",
+    "mutant pin-after-filters: pins taken after the filters red the filtered-out claim",
+    "mutant pin-every-category: pins of another category red the category claim",
+    "mutant pin-not-worn: ownership, preview, selection or Hide Gold as a pin reds the not-worn claim",
+    "mutant pin-first-only: one pin of several reds the multi-equip claim",
+    "mutant pin-any-slot: a face part matched by its id alone reds the face claim",
+    "mutant pin-name-twice: a legacy name that two titles carry reds the legacy-name claim",
+    "mutant pin-rung-twice: a worn rung as a card beside its ladder entry reds the folded-rung claim",
+    "mutant slots-in-order: places given in section order red the later-section claim",
+    "mutant slots-hard-cap: a pool that never passes 400 reds the many-worn claim",
+    "mutant slots-grown-for-all: ordinary cards in the grown places red the shrink claim",
 )
 _CASE_LINE = re.compile(r"^\[shop\] (PASS|FAIL) \| case=([^|]+?) \|", re.M)
 
@@ -200,7 +213,10 @@ def test_every_bar_claim_has_its_mutant():
                   "the layout claim", "button-row claim", "pointer-moved claim", "the leaving claim",
                   "slow-frame claim", "the children claim", "identical-repaint claim", "the held claim",
                   "hidden-while-held claim", "the once claim", "the Submit claim", "fresh-Submit claim",
-                  "off-tab claim", "the exit claim"):
+                  "off-tab claim", "the exit claim",
+                  "many-cheaper claim", "filtered-out claim", "pins of another category red the category claim",
+                  "not-worn claim", "multi-equip claim", "the face claim", "legacy-name claim", "folded-rung claim",
+                  "later-section claim", "many-worn claim", "shrink claim"):
         assert any(claim in m for m in mutants), claim
 
 
@@ -244,6 +260,8 @@ SHOP_MEMBERS = (
     "private static void ApplyShopRow(ShopRow r, ApiClient.ShopItemData it, int balance, ApiClient.PlayerStatsData s)",
     "private static List<ShopRules.Item> MapShopItems(List<ApiClient.ShopItemData> src)",
     "private static HashSet<string> ShopNewestFaceSkus()",
+    "private static ShopRules.Worn ShopWorn(ApiClient.PlayerStatsData s)",
+    "private static HashSet<string> ShopWornFaces()",
     "private static string ShopGeneration(ApiClient.PlayerStatsData s)",
     "private static void ReleaseShopCard(ShopRow r)",
     "private static void ShopPoolReset()",
@@ -892,6 +910,84 @@ def test_fix8_high2_every_visible_card_gets_a_slot_and_an_over_cap_plan_says_so(
         assert _h2_problems(text), "mutant %s passed" % label
 
 
+COSMETICS = PLUGIN / "CustomCosmetics.cs"
+# What the page tells the plan the player wears: the skus that the Set Active
+# button reads, and the face's four parts with the slot of each.
+WORN_STATS = (
+    "w.TitleSku = s.active_title_sku;", "w.TitleName = s.active_title;", "w.Trail = s.active_trail_sku;",
+    "w.MapColors = s.active_color_skus;", "w.Nametags = s.active_nametag_skus;",
+    "w.PlayerColor = s.active_player_color_sku;", "w.CursorColor = s.active_cursor_color_sku;",
+    "w.PlayerEffect = s.active_player_effect_sku;",
+)
+WORN_FACE = " ".join(
+    "new ShopRules.FacePart { Slot = (int)CharacterItemType.%s, Id = face.%s }," % part
+    for part in (("Eyes", "eyeID"), ("Mouth", "mouthID"), ("Detail", "detailID"), ("Detail", "detail2ID")))
+
+
+def _worn_problems(native, cosmetics):
+    """Shop fix 9, rules 2, 10 and 11: the cards of what the player wears. The
+    behaviour runs in suite `shop` (the `pin` and `slots` cases); this holds the
+    page to it: the plan is told what is worn, the face is read by slot and id
+    and may be missing, cards are made up to the difference's room, a grid is as
+    high as the cards that stand in it, and the cards without a place are still
+    told on the screen and in the log."""
+    out = []
+    flat = _flat(native, REFRESH_SIG)
+    if not 0 <= flat.find("Worn = ShopWorn(s),") < flat.find("var plan = ShopRules.Build(inp);"):
+        out.append("the plan is not told what the player wears")
+    worn = _flat(native, "private static ShopRules.Worn ShopWorn(ApiClient.PlayerStatsData s)")
+    for part in ("new ShopRules.Worn { Faces = ShopWornFaces() }; if (s == null) return w;",) + WORN_STATS:
+        if part not in worn:
+            out.append("the reader of what is worn lacks: " + part)
+    face = _flat(native, "private static HashSet<string> ShopWornFaces()")
+    if ("bool listed = cch != null && cch.selectedPlayerFaces != null && cch.selectedPlayerFaces.Length > 0; "
+            "var face = listed ? cch.selectedPlayerFaces[0] : null; if (face == null) return new HashSet<string>();") not in face:
+        out.append("a missing face is not read as no face")
+    if "return ShopRules.WornFaces(new[] { " + WORN_FACE + " }, CustomCosmetics.FaceParts());" not in face:
+        out.append("the face's parts are not matched by slot and id")
+    parts = _flat(cosmetics, "internal static List<ShopRules.FacePart> FaceParts()")
+    if ("for (int i = 0; i < Catalog.Length; i++) parts.Add(new ShopRules.FacePart "
+            "{ Sku = Catalog[i].Sku, Slot = (int)Catalog[i].Slot, Id = CUSTOM_ID_BASE + i });") not in parts:
+        out.append("the catalog's parts are not listed with their sku, slot and id")
+    if "def.Id = CUSTOM_ID_BASE + i;" not in _flat(cosmetics, "private static int BuildFromDisk()"):
+        out.append("the listed id is not the one that a part gets")
+    if ("while (slots.Count <= op.Index && shopRows.Count < d.Room && shopGrids[sec] != null)" not in flat
+            or "shopRows.Count < ShopRules.CardCap" in flat):
+        out.append("the cards are not made up to the difference's room")
+    if "SizeShopGrid(grid, Math.Min(d.Applied.Sections[sec].Cards.Count, shopSlots[sec].Count));" not in flat:
+        out.append("a grid is not as high as the cards that stand in it")
+    if ("{d.Unslotted} shown items have no card of {ShopRules.CardCap}" not in flat
+            or flat.count("ShowShopCapNote(d.Unslotted);") != 1):
+        out.append("the cards without a place are not told")
+    return out
+
+
+def test_fix9_slice4_what_the_player_wears_has_a_card():
+    native, cosmetics = NATIVE.read_text(encoding="utf-8"), COSMETICS.read_text(encoding="utf-8")
+    assert _worn_problems(native, cosmetics) == []
+    for label, text in {
+        "untold": native.replace("                Worn = ShopWorn(s),\n", "", 1),
+        "no name styles": native.replace("            w.Nametags = s.active_nametag_skus;\n", "", 1),
+        "one detail only": native.replace(
+            "                new ShopRules.FacePart { Slot = (int)CharacterItemType.Detail, Id = face.detail2ID },\n", "", 1),
+        "a detail as a mouth": native.replace("CharacterItemType.Detail, Id = face.detailID", "CharacterItemType.Mouth, Id = face.detailID", 1),
+        "a face that must be there": native.replace("            if (face == null) return new HashSet<string>();\n", "", 1),
+        "a hard cap": native.replace("shopRows.Count < d.Room", "shopRows.Count < ShopRules.CardCap", 1),
+        "room for cards that are not there": native.replace(
+            "Math.Min(d.Applied.Sections[sec].Cards.Count, shopSlots[sec].Count)",
+            "Math.Min(plan.Sections[sec].Cards.Count, shopSlots[sec].Count)", 1),
+        "untold on the screen": native.replace("            ShowShopCapNote(d.Unslotted);\n", "", 1),
+    }.items():
+        assert text != native, label
+        assert _worn_problems(text, cosmetics), "mutant %s passed" % label
+    for label, text in {
+        "no slot": cosmetics.replace("Slot = (int)Catalog[i].Slot, Id = CUSTOM_ID_BASE + i", "Id = CUSTOM_ID_BASE + i", 1),
+        "an id of its own": cosmetics.replace("(int)Catalog[i].Slot, Id = CUSTOM_ID_BASE + i", "(int)Catalog[i].Slot, Id = i", 1),
+    }.items():
+        assert text != cosmetics, label
+        assert _worn_problems(native, text), "mutant %s passed" % label
+
+
 def _m1_problems(native):
     """MEDIUM 1, and shop fix 9 (rules 4, 9 and 13): an open artist picker
     follows a refresh, as the old chips did. The behaviour runs in suite `shop`
@@ -911,11 +1007,11 @@ def _m1_problems(native):
         out.append("a refresh does not rebuild exactly the shop's open picker when its rows differ")
     rows = _flat(native, "private static void RebuildPickerList()")
     paint = ("if (fresh != null) pickerItems.AddRange(fresh); } "
-             "if (pickerPickFn == shopArtistPickFn) shopArtists.Painted();")
+             "if (pickerPickFn == shopArtistPickFn) shopArtists.NotePaint();")
     if paint not in rows or rows.find(paint) > rows.find("if (shown.Count == 0)"):
         out.append("a paint of the shop's picker, and of no other, is not recorded")
     opener = _flat(native, "private static void OpenShopArtistPicker()")
-    if "multiSelect: true); pickerPickFn = shopArtistPickFn; shopArtists.Painted();" not in opener:
+    if "multiSelect: true); pickerPickFn = shopArtistPickFn; shopArtists.NotePaint();" not in opener:
         out.append("the open picker is not marked as the shop's with its first paint recorded")
     return out
 
@@ -924,7 +1020,7 @@ def test_fix8_medium1_an_open_picker_follows_a_refresh():
     native = NATIVE.read_text(encoding="utf-8")
     assert _m1_problems(native) == []
     rebuilt = "if (artistRowsMoved && pickerGO != null && pickerPickFn == shopArtistPickFn) RebuildPickerList();"
-    recorded = "                if (pickerPickFn == shopArtistPickFn) shopArtists.Painted();\n"
+    recorded = "                if (pickerPickFn == shopArtistPickFn) shopArtists.NotePaint();\n"
     for label, text in {
         "never rebuilt": native.replace("            " + rebuilt + "\n", "", 1),
         "rebuilt at every refresh": native.replace(rebuilt, rebuilt.replace("artistRowsMoved && ", ""), 1),
@@ -932,9 +1028,9 @@ def test_fix8_medium1_an_open_picker_follows_a_refresh():
         "settled while open only": native.replace("bool artistRowsMoved = shopArtists.Settle(",
                                                   "bool artistRowsMoved = pickerGO != null && shopArtists.Settle(", 1),
         "a click's paint unseen": native.replace(recorded, "", 1),
-        "any picker's paint taken": native.replace(recorded, "                shopArtists.Painted();\n", 1),
+        "any picker's paint taken": native.replace(recorded, "                shopArtists.NotePaint();\n", 1),
         "not marked": native.replace("            pickerPickFn = shopArtistPickFn;\n", "", 1),
-        "the first paint unseen": native.replace("            pickerPickFn = shopArtistPickFn;\n            shopArtists.Painted();\n",
+        "the first paint unseen": native.replace("            pickerPickFn = shopArtistPickFn;\n            shopArtists.NotePaint();\n",
                                                  "            pickerPickFn = shopArtistPickFn;\n", 1),
     }.items():
         assert text != native, label
