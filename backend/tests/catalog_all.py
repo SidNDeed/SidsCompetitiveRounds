@@ -197,9 +197,24 @@ UNREADABLE = (
 # read through. A masked column is reported by routes() as unmeasured.
 SUBSTITUTE = {"pg_authid": ("pg_roles", ("rolpassword",))}
 
+
+def options_sql(column):
+    """SQL for a column's options (column: the list, a text[]) without the
+    server's own version of the column. PostgreSQL 16.16 keeps that version in
+    attoptions under the reserved key pg_attver (a log position, so each table
+    gets another one). The condition is pg_dump's own (REL_16_16,
+    src/bin/pg_dump/pg_dump.c :8636-:8640): that one key goes, and every
+    other option stays, in its order. A list that held the key alone reads as
+    NULL, like a column with no options."""
+    return ("(SELECT pg_catalog.array_agg(o.v ORDER BY o.n) FROM pg_catalog.unnest(%s) WITH ORDINALITY o(v, n) "
+            "WHERE pg_catalog.substr(o.v, 1, 10) <> 'pg_attver=')" % column)
+
+
 # Column renderings other than the value: the password hash is compared by
-# its md5, never printed into a diff.
-RENDER = {("pg_authid", "rolpassword"): "pg_catalog.md5(t.rolpassword)"}
+# its md5, never printed into a diff; a column's options are compared without
+# the server's own key (options_sql).
+RENDER = {("pg_authid", "rolpassword"): "pg_catalog.md5(t.rolpassword)",
+          ("pg_attribute", "attoptions"): options_sql("t.attoptions")}
 
 # The columns that name a CATALOG in a polymorphic reference (classid with
 # objid): they are not references to a relation.

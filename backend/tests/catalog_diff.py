@@ -273,7 +273,7 @@ SELECT 'attribute', r.name,
             'identity=' || a.attidentity::text, 'generated=' || a.attgenerated::text,
             'collation=' || coalesce(co.collname, ''), 'stattarget=' || a.attstattarget,
             'storage=' || a.attstorage::text, 'compression=' || a.attcompression::text,
-            'options=' || coalesce(a.attoptions::text, ''),
+            'options=' || coalesce(@OPTIONS@::text, ''),
             'fdwoptions=' || coalesce(a.attfdwoptions::text, '')) END,
        a.attrelid::text || '.' || a.attnum,
        -- an index column that is a plain table column (indkey[n] <> 0)
@@ -644,7 +644,8 @@ SELECT 'comment', coalesce(r.name, ''), pg_describe_object(d.classoid, d.objoid,
             AND d.objoid IN (SELECT p.oid FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
                               WHERE n.nspname = 'd2_probe'))
 """
-CATALOG_SQL = _expand(CATALOG_SQL)
+# the options of a column: one definition with the raw rows (catalog_all.RENDER)
+CATALOG_SQL = _expand(CATALOG_SQL).replace("@OPTIONS@", catalog_all.options_sql("a.attoptions"))
 
 # The row kinds compared between two tables of the same shape in different
 # schemas (shape()). 'default' is compared by expression (the caller

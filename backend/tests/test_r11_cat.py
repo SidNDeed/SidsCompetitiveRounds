@@ -452,3 +452,49 @@ def test_r11_cat_complement_rows_carry_no_measured_names(r11_db):
             assert theirs(after) == theirs(before), (sql, theirs(before), theirs(after))
     finally:
         asyncio.run(r7._drop_db(name))
+
+
+# --- the options of a column, without the server's own key ------------------
+
+
+@pytest.mark.parametrize("given, want", [
+    (None, None),
+    (["pg_attver=556870007504"], None),
+    (["n_distinct=5", "pg_attver=556870007504"], ["n_distinct=5"]),
+    (["pg_attvers=1"], ["pg_attvers=1"]),
+    (["pg_other=1"], ["pg_other=1"]),
+    (["n_distinct_inherited=7", "pg_attver=556870007504", "n_distinct=5"], ["n_distinct_inherited=7", "n_distinct=5"]),
+], ids=["no_list", "the_key_alone", "beside_n_distinct", "differs_after_the_ninth_character", "another_pg_key",
+        "keeps_the_order"])
+def test_column_options_lose_the_servers_version_key_alone(given, want):
+    """catalog_all.options_sql over literal lists, so on any server, with or
+    without the key of its own (PostgreSQL 16.16: pg_attver). The object
+    measurement and the raw rows both read pg_attribute.attoptions through
+    this one definition."""
+    assert ca.RENDER[("pg_attribute", "attoptions")] == ca.options_sql("t.attoptions")
+    assert cd.CATALOG_SQL.count(ca.options_sql("a.attoptions")) == 1 and "@OPTIONS@" not in cd.CATALOG_SQL
+    r7._require()
+    got = asyncio.run(r7._fetchval("SELECT " + ca.options_sql("$1::pg_catalog.text[]"), given))
+    assert got == want, (given, got)
+
+
+def test_type_change_before_a_dropped_column_moves_no_row_of_it(r11_db):
+    """On PostgreSQL 16.16 a type change gives every later column of the table
+    a new version, a dropped one too (heap.c, SetAttributeVersions). The
+    object measurement lists a dropped column without a text of its own, so no
+    object change could explain its raw row: that row must not move."""
+    asyncio.run(_exec(r11_db, "CREATE TABLE public.rf11_gap (id int PRIMARY KEY, keep int, gone int);"
+                              "ALTER TABLE public.rf11_gap DROP COLUMN gone"))
+    try:
+        relid = asyncio.run(_val(r11_db, "SELECT 'public.rf11_gap'::pg_catalog.regclass::pg_catalog.oid::text"))
+        out = _measure(r11_db, "ALTER TABLE public.rf11_gap ALTER COLUMN keep TYPE bigint")
+        row = _whole(out["after"], "pg_attribute", "%s.3" % relid)
+        at = ca.BODY_COLUMNS["pg_attribute"].index("attisdropped")
+        assert len(row) == 1 and ca.fields(row[0][3])[at] == "t", row
+        both = out["diff"]["added"] + out["diff"]["removed"]
+        assert len(_whole(both, "pg_attribute", "%s.2" % relid)) == 2, "the type change is not in the diff"
+        moved = _whole(both, "pg_attribute", "%s.3" % relid)
+        assert moved == [], moved
+        assert ca.unexplained(out["diff"]) == [], ca.unexplained(out["diff"])
+    finally:
+        asyncio.run(_exec(r11_db, "DROP TABLE public.rf11_gap"))
