@@ -273,6 +273,8 @@ def _run(name, rule, plants, capsys, frozen=()):
         print("REGISTRY APPLY " + json.dumps(dict(tally, registry=name, problems=len(problems),
                                                   seconds=round(time.monotonic() - t0, 1)),
                                              sort_keys=True), flush=True)
+        for p in problems:      # pytest shortens a long list in its message; here each stands whole
+            print("REGISTRY PROBLEM " + json.dumps(p), flush=True)
     assert tally["plants"] > 0 and tally["edits"] > 0, ("registry yields no plant", name, tally)
     assert not problems, problems
 
