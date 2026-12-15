@@ -307,11 +307,13 @@ def test_z8_negative_control_without_its_check_the_id_is_bound():
 def _serve_once(http, raw):
     """One raw request to a uvicorn server on a free local port, the app a recorder. Answers the status line
     and the app's calls. The api runs uvicorn[standard] 0.30.6 (requirements.txt), whose automatic choice of
-    HTTP implementation is httptools; h11 is its other one."""
+    HTTP implementation is httptools; h11 is its other one. The case skips where uvicorn or that implementation
+    is not installed: the api image installs both, an environment built without the api's requirements may not."""
     import socket
     import threading
     import time
-    import uvicorn
+    uvicorn = pytest.importorskip("uvicorn")
+    pytest.importorskip(http)
 
     calls = []
 
