@@ -1,8 +1,10 @@
 """ZERO-BYTE-1: a caller-sent value no text bind can carry is refused before any statement binds it.
 
 A NUL character (PostgreSQL text holds none) or a lone surrogate (no UTF-8 encoding) sent as one of these values
-reached a statement that bound it as text, and the route answered 500. Now main._query_text_or_422 (the test of
-main._pg_text_ok, as the admin-actions action filter uses) refuses it with 422 "<field> is not storable text":
+could reach a statement that bound it as text, and that bind fails. Now main._query_text_or_422 (the test of
+main._pg_text_ok, as the admin-actions action filter uses) refuses it with 422 "<field> is not storable text". Where
+one of these routes slices the value, the check reads it as sent, before the slice, so a NUL just past the slice point
+is refused as well:
   * the admin bug list (status, severity, kind), the four evidence views (stable_game_key) and the quarantine
     triage cursor (after_mode). Each check stands AFTER the route's admin gate, so every non-admin or unsigned
     caller keeps today's 403, and BEFORE the first statement that binds the value. The triage cursor is the
@@ -12,13 +14,16 @@ main._pg_text_ok, as the admin-actions action filter uses) refuses it with 422 "
     as before the lane (a grant may name a photon_1 account);
   * Z9, the five chat moderation POSTs (delete, and mute, unmute, mute-by-message and bridge-unmute through
     _chat_mod_authn): such a caller id is refused before the ban lock binds it;
-  * Z10, the bot's actor id (case-act, the Discord mute, the lockdown) and the report id of its channel-posted ack;
-  * Z11, the language given to the portal's role read: refused before any read, an admin's too.
+  * Z10, the bot's actor id (case-act, the Discord mute, the lockdown), as sent and before its 32-character slice,
+    and the report id of its channel-posted ack;
+  * Z11, the portal's language: as sent and before its 8-character slice on six routes (lang on the four reads,
+    language_code on propose and revert), and as given at the role read. Refused before any read, an admin's too.
 
 The routes are called directly with the database scripted (every statement recorded) and the gates stubbed, the
 pattern of test_chat_mute_target.py. Each check has a negative control: a copy of its function with the check
 removed, built from main.py's source, under which the same value reaches a statement (or the view, the writer, or
-the route's next read) instead. The live half (A1_TEST_PG_DSN) proves the premise on PostgreSQL itself: a text bind
+the route's next read) instead. Each slice case has a control: a storable value longer than the slice goes on as
+its slice and gets the answer it got before the lane. The live half (A1_TEST_PG_DSN) proves the premise on PostgreSQL itself: a text bind
 of each such value fails."""
 import asyncio
 import datetime
@@ -366,8 +371,9 @@ def test_z9_each_post_refuses_a_caller_id_no_text_bind_can_carry_before_the_ban_
         req = types.SimpleNamespace(**dict(fields, steam_id=sid))
         assert _refused(getattr(main, name)(req, None, db)) == (422, _detail("steam_id")), (name, repr(sid))
         assert db.log == [], (name, repr(sid), db.log)
-    db = _Db()      # control: a storable caller id reaches the ban lock first, as before
-    _run_on(getattr(main, name)(types.SimpleNamespace(**dict(fields, steam_id=MOD)), None, db))
+    db = _Db()      # control: a storable caller id reaches the ban lock first, as before, and the route answers on
+    assert _refused(getattr(main, name)(types.SimpleNamespace(**dict(fields, steam_id=MOD)), None, db)) == (
+        403, "Not a chat moderator"), name                 # the scope's own refusal: no grant in the scripted database
     assert db.log and _first_lock(db) == (True, MOD), (name, db.log)
 
 
@@ -384,6 +390,10 @@ def test_z9_negative_control_without_its_check_the_ban_lock_binds_the_id_first(m
 
 
 # ---------------------------------------------------------------- Z10: the bot's actor id and its report id
+
+PAST_ACTOR, LONG_ACTOR = "1" * 32 + "\x00", "1" * 40   # a NUL just past the 32-character slice; a storable id longer
+Z10_CUT = '_query_text_or_422(actor_raw, "actor_discord_id"); '
+
 
 def _bot_key(monkeypatch):
     monkeypatch.setenv("API_SECRET_KEY", "k")
@@ -405,11 +415,12 @@ def test_z10_case_act_refuses_an_actor_id_no_text_bind_can_carry_before_the_acco
 
 def test_z10_case_act_negative_control_without_its_check_the_account_read_binds_it(monkeypatch):
     _bot_key(monkeypatch)
-    route = _without(main.internal_moderation_case_act, '; _query_text_or_422(actor_discord_id, "actor_discord_id")')
-    db = _Db()
-    assert _refused(route(case_id="c1", payload={"actor_discord_id": "12\x00"}, x_internal_key="k", _slot=None,
-                          db=db)) == (403, "not_linked")
-    assert "12\x00" in db.binds(), db.log
+    route = _without(main.internal_moderation_case_act, Z10_CUT)
+    for sent, bound in (("12\x00", "12\x00"), (PAST_ACTOR, "1" * 32)):
+        db = _Db()
+        assert _refused(route(case_id="c1", payload={"actor_discord_id": sent}, x_internal_key="k", _slot=None,
+                              db=db)) == (403, "not_linked"), repr(sent)
+        assert bound in db.binds(), (repr(sent), db.log)
 
 
 def test_z10_the_discord_mute_refuses_an_actor_id_no_text_bind_can_carry_before_any_statement(monkeypatch):
@@ -428,11 +439,12 @@ def test_z10_the_discord_mute_refuses_an_actor_id_no_text_bind_can_carry_before_
 
 def test_z10_the_discord_mute_negative_control_without_its_check_it_reads_on(monkeypatch):
     _bot_key(monkeypatch)
-    route = _without(main.internal_chat_discord_mute, '; _query_text_or_422(actor_id, "actor_discord_id")')
-    db = _Db()
-    assert asyncio.run(route(payload={"message_id": "m1", "actor_discord_id": "12\x00"}, x_internal_key="k",
-                             db=db)) == {"status": "unknown_message"}
-    assert [p for _s, p in db.log] == [{"m": "m1"}], db.log
+    route = _without(main.internal_chat_discord_mute, Z10_CUT)
+    for sent in ("12\x00", PAST_ACTOR):
+        db = _Db()
+        assert asyncio.run(route(payload={"message_id": "m1", "actor_discord_id": sent}, x_internal_key="k",
+                                 db=db)) == {"status": "unknown_message"}, repr(sent)
+        assert [p for _s, p in db.log] == [{"m": "m1"}], (repr(sent), db.log)
 
 
 def _lockdown_stubs(monkeypatch):
@@ -468,9 +480,49 @@ def test_z10_the_lockdown_refuses_an_actor_id_no_text_bind_can_carry_before_its_
 def test_z10_the_lockdown_negative_control_without_its_check_the_writer_gets_the_id(monkeypatch):
     _bot_key(monkeypatch)
     seen = _lockdown_stubs(monkeypatch)
-    route = _without(main.internal_chat_lockdown, '; _query_text_or_422(actor, "actor_discord_id")')
-    asyncio.run(route(payload={"locked": True, "actor_discord_id": "12\x00"}, x_internal_key="k", db=_Db()))
-    assert seen == [(True, "discord:12\x00")], seen
+    route = _without(main.internal_chat_lockdown, Z10_CUT)
+    for sent in ("12\x00", PAST_ACTOR):
+        asyncio.run(route(payload={"locked": True, "actor_discord_id": sent}, x_internal_key="k", db=_Db()))
+    assert seen == [(True, "discord:12\x00"), (True, "discord:" + "1" * 32)], seen
+
+
+def _case_act(db, actor):
+    return main.internal_moderation_case_act(case_id="c1", payload={"actor_discord_id": actor}, x_internal_key="k",
+                                             _slot=None, db=db)
+
+
+def _discord_mute(db, actor):
+    return main.internal_chat_discord_mute(payload={"message_id": "m1", "actor_discord_id": actor},
+                                           x_internal_key="k", db=db)
+
+
+def _lockdown(db, actor):
+    return main.internal_chat_lockdown(payload={"locked": True, "actor_discord_id": actor}, x_internal_key="k", db=db)
+
+
+BOT_ROUTES = {"case_act": _case_act, "discord_mute": _discord_mute, "lockdown": _lockdown}
+
+
+@pytest.mark.parametrize("route", BOT_ROUTES)
+def test_z10_slice_each_bot_route_refuses_a_nul_just_past_the_32_character_slice(monkeypatch, route):
+    _bot_key(monkeypatch)
+    seen = _lockdown_stubs(monkeypatch)
+    db = _Db()
+    assert _refused(BOT_ROUTES[route](db, PAST_ACTOR)) == (422, _detail("actor_discord_id")), route
+    assert db.log == [] and seen == [], (route, db.log, seen)
+
+
+def test_z10_slice_control_a_storable_actor_longer_than_the_slice_goes_on_as_its_slice(monkeypatch):
+    _bot_key(monkeypatch)
+    seen = _lockdown_stubs(monkeypatch)
+    db = _Db()      # case-act reads the account by the slice, as on main
+    assert _refused(_case_act(db, LONG_ACTOR)) == (403, "not_linked")
+    assert "1" * 32 in db.binds() and LONG_ACTOR not in db.binds(), db.log
+    db = _Db()      # the Discord mute reads the message, as on main
+    assert asyncio.run(_discord_mute(db, LONG_ACTOR)) == {"status": "unknown_message"}
+    assert [p for _s, p in db.log] == [{"m": "m1"}], db.log
+    assert asyncio.run(_lockdown(_Db(), LONG_ACTOR)) == {"status": "ok", "locked": True}
+    assert seen == [(True, "discord:" + "1" * 32)], seen     # the lockdown's writer gets the slice, as on main
 
 
 def test_z10_the_report_ack_refuses_a_report_id_no_text_bind_can_carry_before_its_update(monkeypatch):
@@ -534,6 +586,86 @@ def test_z11_negative_control_without_its_check_the_grant_read_binds_the_languag
     db = _Db({"FROM language_grants": [1]})
     assert asyncio.run(role(db, MOD, "r\x00", "translate")) == "moderator"
     assert "r\x00" in db.binds(), db.log
+
+
+PAST_LANG, LONG_LANG = "abcdefgh\x00", "abcdefghij"   # a NUL just past the 8-character slice; a storable language longer
+LANG_ROUTES = {   # the four portal reads that slice their lang query to 8 characters, each with its other arguments
+    "i18n_keys": dict(namespace=None),
+    "i18n_key_history": dict(key_id="k1"),
+    "i18n_approved_list": dict(namespace=None, q=None, offset=0, limit=50),
+    "i18n_proposal_queue": dict(status="pending", namespace=None, q=None, offset=0, limit=50),
+}
+NO_GRANT = (403, "no translate grant for this language")
+
+
+def _portal_caller(monkeypatch, steam_id):
+    async def _portal_auth(request, db):
+        return steam_id
+    monkeypatch.setattr(main, "_portal_auth", _portal_auth)
+
+
+def _lang_call(fn, name, lang, db):
+    if name in LANG_ROUTES:
+        return fn(request=None, lang=lang, db=db, **LANG_ROUTES[name])
+    return fn(payload={"key_id": "k1", "language_code": lang}, request=None, db=db)
+
+
+@pytest.mark.parametrize("name", LANG_ROUTES)
+def test_z11_slice_each_portal_read_refuses_a_nul_just_past_the_8_character_slice(monkeypatch, name):
+    calls = _admin_calls(monkeypatch, True)
+    _portal_caller(monkeypatch, ADMIN)
+    db = _Db()
+    assert _refused(_lang_call(getattr(main, name), name, PAST_LANG, db)) == (422, _detail("lang")), name
+    assert db.log == [] and calls == [], (name, db.log, calls)
+
+
+@pytest.mark.parametrize("name", ["i18n_propose", "i18n_revert"])
+def test_z11_slice_propose_and_revert_refuse_a_nul_just_past_the_8_character_slice(monkeypatch, name):
+    calls = _admin_calls(monkeypatch, True)
+    _portal_caller(monkeypatch, ADMIN)
+    db = _Db()
+    assert _refused(_lang_call(getattr(main, name), name, PAST_LANG, db)) == (422, _detail("language_code")), name
+    assert db.log == [] and calls == [], (name, db.log, calls)
+
+
+@pytest.mark.parametrize("name", LANG_ROUTES)
+def test_z11_slice_control_a_storable_language_longer_than_the_slice_is_read_as_its_slice(monkeypatch, name):
+    calls = _admin_calls(monkeypatch, False)
+    _portal_caller(monkeypatch, MOD)
+    db = _Db()      # no grant scripted: the role read binds the slice, finds none, and the route refuses, as on main
+    assert _refused(_lang_call(getattr(main, name), name, LONG_LANG, db)) == NO_GRANT, name
+    assert calls == [MOD] and "abcdefgh" in db.binds() and LONG_LANG not in db.binds(), (name, calls, db.log)
+
+
+def test_z11_slice_control_a_storable_language_code_longer_than_the_slice_keeps_its_answer(monkeypatch):
+    calls = _admin_calls(monkeypatch, False)
+    _portal_caller(monkeypatch, MOD)
+    db = _Db()      # propose: the slice is no shipped language, refused 400 before any read, as on main
+    status, detail = _refused(_lang_call(main.i18n_propose, "i18n_propose", LONG_LANG, db))
+    assert status == 400 and detail.startswith("unsupported language"), (status, detail)
+    assert db.log == [] and calls == [], (db.log, calls)
+    db = _Db()      # revert: the role read binds the slice and finds no grant, as on main
+    assert _refused(_lang_call(main.i18n_revert, "i18n_revert", LONG_LANG, db)) == NO_GRANT
+    assert calls == [MOD] and "abcdefgh" in db.binds() and LONG_LANG not in db.binds(), (calls, db.log)
+
+
+@pytest.mark.parametrize("name", list(LANG_ROUTES) + ["i18n_revert"])
+def test_z11_slice_negative_control_without_the_routes_check_the_role_read_binds_the_slice(monkeypatch, name):
+    calls = _admin_calls(monkeypatch, False)
+    _portal_caller(monkeypatch, MOD)
+    route = _without(getattr(main, name), '_query_text_or_422(lang, "%s"); ' % (
+        "lang" if name in LANG_ROUTES else "language_code"))
+    db = _Db()
+    assert _refused(_lang_call(route, name, PAST_LANG, db)) == NO_GRANT, name
+    assert calls == [MOD] and "abcdefgh" in db.binds(), (name, calls, db.log)
+
+
+def test_z11_slice_negative_control_without_its_check_propose_refuses_the_slice_as_unsupported(monkeypatch):
+    _admin_calls(monkeypatch, True)
+    _portal_caller(monkeypatch, ADMIN)
+    route = _without(main.i18n_propose, '_query_text_or_422(lang, "language_code"); ')
+    status, detail = _refused(_lang_call(route, "i18n_propose", PAST_LANG, _Db()))
+    assert status == 400 and detail.startswith("unsupported language"), (status, detail)
 
 
 # ---------------------------------------------------------------- headers: the parser refuses a NUL

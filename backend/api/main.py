@@ -26209,9 +26209,9 @@ async def _chat_moderator_scope(db: AsyncSession, steam_id: str):
 
     The moderator set is built from LIVE grants only (revoked_at IS NULL), so
     a revoked grant loses authority on the very next call with no cache to
-    invalidate. An empty, unknown or grantless steam_id gets (None, None), and each
-    caller decides what that answers: most answer 403, and a target check reads it
-    as no moderator. A steam_id no text bind can carry is refused 422 before any read."""
+    invalidate. An empty or unknown steam_id, or a grantless one that is not an
+    admin, gets (None, None), and each caller decides what that answers: most
+    answer 403, a target check no moderator. A steam_id no text bind can carry is refused 422 before any read."""
     if not steam_id or not _query_text_or_422(steam_id, "steam_id"):   # ZERO-BYTE-1: what no text bind can carry is refused 422, never bound
         return (None, None)
     if await _is_admin(db, steam_id):
@@ -27650,7 +27650,7 @@ async def internal_chat_discord_mute(
         raise HTTPException(422, "message_id required")
     if not _pg_text_ok(message_id):   # discord mute: the id of the message whose row names the target, before its read (r15)
         raise HTTPException(422, "message_id is not storable text")
-    actor_id = str(payload.get("actor_discord_id", "") or "")[:32]; _query_text_or_422(actor_id, "actor_discord_id")  # noqa: E702 ZERO-BYTE-1: before the mute binds it as muted_by
+    actor_raw = str(payload.get("actor_discord_id", "") or ""); _query_text_or_422(actor_raw, "actor_discord_id"); actor_id = actor_raw[:32]  # noqa: E702 ZERO-BYTE-1: the value as sent, before its slice and before the mute binds it as muted_by
     actor = f"discord:{actor_id or 'unknown'}"
     actor_lang = str(payload.get("actor_channel_lang", "") or "").lower()[:16]
     mins = 0
@@ -27710,7 +27710,7 @@ async def internal_chat_lockdown(
     Messages in the GLOBAL relay channel — D1 F17's unified rule)."""
     _require_internal_key(x_internal_key)
     locked = bool(payload.get("locked"))
-    actor = f"discord:{str(payload.get('actor_discord_id', '') or 'unknown')[:32]}"; _query_text_or_422(actor, "actor_discord_id")  # noqa: E702 ZERO-BYTE-1: before the lockdown's modlog binds it
+    actor_raw = str(payload.get('actor_discord_id', '') or 'unknown'); _query_text_or_422(actor_raw, "actor_discord_id"); actor = f"discord:{actor_raw[:32]}"  # noqa: E702 ZERO-BYTE-1: the value as sent, before its slice and before the lockdown's modlog binds it
     await _set_chat_lockdown(db, locked, actor)
     await db.commit()
     _chat_lockdown_cache_set(locked)
@@ -28614,7 +28614,7 @@ def _i18n_validate(source: str, target: str, language: str) -> list:
 
 
 async def _i18n_role(db: AsyncSession, steam_id: str, language: str, scope: str):
-    """'admin' | 'moderator' | None. Admins pass every language (D3); the audit records the role distinctly."""
+    """'admin' | 'moderator' | None. Admins pass every storable language (D3); the audit records the role distinctly."""
     _query_text_or_422(language, "lang")   # ZERO-BYTE-1: before any read; an admin returns below, and the route binds lang after
     if await _is_admin(db, steam_id):
         return "admin"
@@ -29161,7 +29161,7 @@ async def i18n_keys(request: Request, lang: str = Query(...),
     # whole portal. Already learned once on the 4-player lock (see the
     # matching comment at the team-queue block delete).
     steam_id = await _portal_auth(request, db)
-    lang = lang.lower()[:8]
+    _query_text_or_422(lang, "lang"); lang = lang.lower()[:8]  # noqa: E702 ZERO-BYTE-1: the value as sent, before its slice and the role read
     if await _i18n_role(db, steam_id, lang, "translate") is None:
         raise HTTPException(403, "no translate grant for this language")
     if namespace is not None and namespace not in ("client", "game"):
@@ -29201,7 +29201,7 @@ async def i18n_key_history(request: Request, key_id: str = Query(...),
     status and timestamps. Names are resolved for display; steam ids are
     included because a display name is not an identity."""
     steam_id = await _portal_auth(request, db)
-    lang = lang.lower()[:8]
+    _query_text_or_422(lang, "lang"); lang = lang.lower()[:8]  # noqa: E702 ZERO-BYTE-1: the value as sent, before its slice and the role read
     if await _i18n_role(db, steam_id, lang, "translate") is None:
         raise HTTPException(403, "no translate grant for this language")
     key_id = str(key_id)[:16]
@@ -29366,7 +29366,7 @@ async def i18n_approved_list(request: Request, lang: str = Query(...),
     it carries is destructive.
     """
     steam_id = await _portal_auth(request, db)
-    lang = lang.lower()[:8]
+    _query_text_or_422(lang, "lang"); lang = lang.lower()[:8]  # noqa: E702 ZERO-BYTE-1: the value as sent, before its slice and the role read
     if await _i18n_role(db, steam_id, lang, "translate") is None:
         raise HTTPException(403, "no translate grant for this language")
     ns = _i18n_namespace_param(namespace)
@@ -29458,7 +29458,7 @@ async def i18n_propose(payload: dict, request: Request,
                        db: AsyncSession = Depends(get_db)):
     steam_id = await _portal_auth(request, db)
     key_id = str(payload.get("key_id", ""))[:16]
-    lang = str(payload.get("language_code", "")).lower()[:8]
+    lang = str(payload.get("language_code", "")); _query_text_or_422(lang, "language_code"); lang = lang.lower()[:8]  # noqa: E702 ZERO-BYTE-1: the value as sent, before its slice and the role read
     # SHIPPED LANGUAGES ONLY (Aug-11 find 7). _i18n_role grants admins every
     # language implicitly, so without this an admin could propose+self-approve
     # a key under invented codes — each (key, language) is a distinct unit of
@@ -29538,7 +29538,7 @@ async def i18n_proposal_queue(request: Request, lang: str = Query(...),
     the count and the page.
     """
     steam_id = await _portal_auth(request, db)
-    lang = lang.lower()[:8]
+    _query_text_or_422(lang, "lang"); lang = lang.lower()[:8]  # noqa: E702 ZERO-BYTE-1: the value as sent, before its slice and the role read
     if await _i18n_role(db, steam_id, lang, "translate") is None:
         raise HTTPException(403, "no translate grant for this language")
     status = status if status in ("pending", "approved", "rejected", "superseded") else "pending"
@@ -29810,7 +29810,7 @@ async def i18n_revert(payload: dict, request: Request,
     non-admins, but that is cosmetic — THIS check is the boundary."""
     steam_id = await _portal_auth(request, db)
     key_id = str(payload.get("key_id", ""))[:16]
-    lang = str(payload.get("language_code", "")).lower()[:8]
+    lang = str(payload.get("language_code", "")); _query_text_or_422(lang, "language_code"); lang = lang.lower()[:8]  # noqa: E702 ZERO-BYTE-1: the value as sent, before its slice and the role read
     role = await _i18n_role(db, steam_id, lang, "translate")
     if role is None:
         raise HTTPException(403, "no translate grant for this language")
@@ -88448,7 +88448,7 @@ async def internal_moderation_case_act(
     the core re-checks that account's grant — the bot holds no authority and
     the link is checked at act time, not at post time."""
     _require_internal_key(x_internal_key)
-    actor_discord_id = str(payload.get("actor_discord_id", "") or "")[:32]; _query_text_or_422(actor_discord_id, "actor_discord_id")  # noqa: E702 ZERO-BYTE-1: before the account read binds it
+    actor_raw = str(payload.get("actor_discord_id", "") or ""); _query_text_or_422(actor_raw, "actor_discord_id"); actor_discord_id = actor_raw[:32]  # noqa: E702 ZERO-BYTE-1: the value as sent, before its slice and before the account read binds it
     if not actor_discord_id:
         raise HTTPException(status_code=422, detail="actor_discord_id required")
     linked = (await db.execute(text(
@@ -93819,7 +93819,7 @@ def _query_text_or_422(value, field: str):
     (_pg_text_ok); None and every other string go on as sent. A query string
     can carry a NUL character but never a lone surrogate (Starlette decodes
     percent escapes as UTF-8 with replacement); a JSON body can carry either.
-    Before it, such a value failed its bind and the route answered 500. It
+    A caller that slices the value calls this first, on it as sent. It
     stands near the end of the file, before LEAVE-FREE-1's room-form block, so
     no line above it moves (main.py's line keys stay put); callers run later."""
     if value is not None and not _pg_text_ok(value):
@@ -93832,7 +93832,7 @@ def _query_text_or_422(value, field: str):
 # before any statement binds them, when no text bind can carry them: the admin
 # bug list's filters, the four evidence views' game key, the quarantine triage
 # cursor, a steam id at the chat moderator scope, the caller's steam id in the
-# five chat moderation POSTs, the language given to the portal's role read,
+# five chat moderation POSTs, the portal's language as sent and at its role read,
 # the bot's actor id (case-act, the Discord mute, the lockdown) and the report
 # id of its channel-posted ack. Build identity only: the batch adds no route,
 # and no phase of the release train sees what it changes (learnings 780, 794).
