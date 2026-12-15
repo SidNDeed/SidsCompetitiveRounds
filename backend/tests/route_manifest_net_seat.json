@@ -448,7 +448,7 @@
           ],
           "main",
           "submit_bug_report",
-          "22a0edc1d68375d9951a11c9b464c2a3df71ae1d"
+          "c0bebb20ebba77d766077070d46fe217d526a607"
         ],
         [
           "/api/v1/bug-reports/events/recent",
@@ -2101,7 +2101,7 @@
           ],
           "main",
           "bridge_stream_chat",
-          "8e6e8a6cbb3973de1ff3adb952f4fbecb87ed029"
+          "ba0d145f6e60f72e9cfdb4d7666afefe1b4018f5"
         ],
         [
           "/api/v1/internal/chat/bridge-moderation",
@@ -2954,7 +2954,7 @@
           [],
           "main",
           "ws_chat",
-          "41739ad4cc79ec272e1a90f23fb80673be04633c"
+          "bbde3e75bf21140d065aefad15d4390b77e33345"
         ],
         [
           "/api/v1/rating-preview/2v2",
@@ -3758,7 +3758,7 @@
           ],
           "auto_logs",
           "upload_auto_log",
-          "89713879ef961bf6aafc9eeb6052a0bbc3cc6053"
+          "e487b3f57b66d0efeafaaabe2eed18998f915de1"
         ],
         [
           "/api/v1/internal/logs/auto/prune",
@@ -3809,7 +3809,7 @@
           ],
           "main",
           "submit_seat_evidence",
-          "7d765f645d2790e42a469f57d4e7b069224f8800"
+          "8f03b81cc52657e553e5864cb3e624e6fa1d84e0"
         ]
       ]
     },
@@ -4010,7 +4010,7 @@
           ],
           "main",
           "submit_identity_clock_evidence",
-          "eda5d50dac7e8f37b520bceb49a64321a87650cf"
+          "9e6f0f010045a4a49ec714204c1500bfd05b82b5"
         ]
       ]
     },
@@ -4034,7 +4034,7 @@
           ],
           "main",
           "admin_register_card_census",
-          "8100868e20fd17098e6dbddf0cfeb043d99b48b5"
+          "01f23e8ae158c7bc495b8337e443488be40b718b"
         ],
         [
           "/api/v1/matches/card-evidence",
@@ -4043,7 +4043,7 @@
           ],
           "main",
           "submit_card_evidence",
-          "bae780dd0be5474b5a6243430cb5578b7c83d74b"
+          "7a3a8406f051c71d39599cc1ef445e8a35524d7f"
         ]
       ]
     },
@@ -4067,7 +4067,7 @@
           ],
           "main",
           "submit_combat_evidence",
-          "cfe420f41704d131c1cae01149af648d20b35236"
+          "1ecf625e8b6ba3c9d33f8713ff52aa549ef93f89"
         ]
       ]
     },
@@ -4239,7 +4239,7 @@
       [
         "main",
         "rate_limit_gate",
-        "e71f090d8d096d3ad17d37de9a2675b22685d660"
+        "c80853ccc9bd808aa7c52ff8347c8b59fd3b6c87"
       ],
       [
         "main",
@@ -4266,7 +4266,7 @@
       [
         "main",
         "_storable_text_refusal_handler",
-        "98537f26274452aab428a8edcdbc8596c332f1e6"
+        "9e512738c122219907c1468f423f05131fd293f5"
       ]
     ],
     "background_entry_points": [

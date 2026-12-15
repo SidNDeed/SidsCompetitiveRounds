@@ -1790,7 +1790,9 @@ class BugReportRequest(BaseModel):
     # characters, and after the log's tail cut, its value without its label.
     # Either way the rule no longer recognises what survives, and what survives
     # is part of the credential. So the rule runs over the text as sent, then
-    # the cut.
+    # the cut. NUL characters and lone surrogates come out before the rule
+    # (ZERO-BYTE-2): one of them inside a label or a value would hide the ticket
+    # from it, and reading past them joins the two halves again.
     # It runs on the event loop, where FastAPI has just decoded the body: over a
     # 12 MB log, 6.6 ms with no ticket and 15.9 ms with one, against 38.6 ms for
     # the JSON decode of the same body (measured on a development seat, 2026-09-25).
@@ -1800,7 +1802,9 @@ class BugReportRequest(BaseModel):
     def _clamp_text(cls, v):
         # Keep the HEAD of free-text fields (the user's own words come first).
         if isinstance(v, str):
-            v = _schema_stx.stx_clean(v)    # NUL characters and lone surrogates out first (ZERO-BYTE-2)
+            sent, v = v, _schema_stx.stx_clean(v)       # NUL characters and lone surrogates out first (ZERO-BYTE-2)
+            if sent and not v:
+                v = "(the text held no readable character)"     # an empty description would be refused, log and all
             v = _schema_logred.redact_credentials(v)    # the rule, over the text as sent
             if len(v) > 8000:
                 v = v[:8000]                            # then the head is kept
@@ -1814,6 +1818,7 @@ class BugReportRequest(BaseModel):
         # and not as a 422-triggering hard cap -- AFTER the credential rule, so
         # a ticket straddling the cut is never stored in part.
         if isinstance(v, str):
+            v = _schema_stx.stx_clean(v)                # NUL characters and lone surrogates out first (ZERO-BYTE-2)
             v = _schema_logred.redact_credentials(v)    # the rule, over the log as sent
             if len(v) > BUG_REPORT_LOG_MAX_CHARS:
                 v = v[-BUG_REPORT_LOG_MAX_CHARS:]       # then the tail is kept

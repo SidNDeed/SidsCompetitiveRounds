@@ -388,8 +388,8 @@ ROWS = [
     V("19b", "test_the_middleware_refuses_before_the_handler_is_entered",
       [E(M, "rate_limit_gate",
          '            return JSONResponse(status_code=403, content={"error": "forbidden"})\n'
-         "        return await _storable_text.stx_gate(request, call_next, _RL_MAX_BODY)   # authorized bot",
-         "            pass\n        return await _storable_text.stx_gate(request, call_next, _RL_MAX_BODY)   # authorized bot")]),
+         "        return await _storable_text.stx_gate(request, call_next)   # authorized bot",
+         "            pass\n        return await _storable_text.stx_gate(request, call_next)   # authorized bot")]),
     V("20", "test_renderer_unavailable_503s_before_ownership_is_read",
       [E(M, "internal_pc_pack_strip", _KEY_CHECK + "    _pc_require_renderer()\n", _KEY_CHECK),
        E(M, "internal_pc_pack_strip", "    actor = await _pc_player_by_discord(db, discord_id)\n",

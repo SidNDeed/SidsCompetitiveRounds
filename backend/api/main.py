@@ -7235,13 +7235,13 @@ async def rate_limit_gate(request: Request, call_next):
         expected = os.getenv("API_SECRET_KEY", "")
         if not expected or request.headers.get("X-Internal-Key") != expected:
             return JSONResponse(status_code=403, content={"error": "forbidden"})
-        return await _storable_text.stx_gate(request, call_next, _RL_MAX_BODY)   # authorized bot — exempt from RL
+        return await _storable_text.stx_gate(request, call_next)   # authorized bot — exempt from RL
     if (not path.startswith("/api/v1/")) or path in _RATE_LIMIT_BYPASS:
-        return await _storable_text.stx_gate(request, call_next, _storable_text.STX_NAME_MAX)   # nothing is counted here: a larger body is not read
+        return await _storable_text.stx_gate(request, call_next)   # nothing is counted here
     refusal = _rl_charge(request)
     if refusal is not None:
         return refusal
-    return await _storable_text.stx_gate(request, call_next, _RL_MAX_BODY)  # ZERO-BYTE-2: the edge check runs after the key and rate gates (storable_text.py)
+    return await _storable_text.stx_gate(request, call_next)  # ZERO-BYTE-2: the edge check runs after the key and rate gates (storable_text.py)
 
 
 def _rl_charge(request, force: bool = False):
@@ -10485,7 +10485,7 @@ async def admin_register_card_census(
     if not isinstance(doc, dict) or doc.get("digest") != digest:
         return JSONResponse(status_code=422, content={"detail": "digest"})
     try:
-        return await _cev.register_census(db, doc)
+        _storable_body_or_422(doc); return await _cev.register_census(db, doc)  # noqa: E702 ZERO-BYTE-2: the dump is stored as jsonb (one line: main.py's line keys stay put)
     except _sev.EvidenceRefused as r:
         return _sev_refusal(r)
 
@@ -93875,29 +93875,37 @@ _PRICE_ATTEST_BUILD = 1
 # ZERO-BYTE-2: text no PostgreSQL text bind can carry (a NUL character, a lone
 # surrogate) is refused at the edge with 422 "<field> is not storable text":
 # rate_limit_gate calls storable_text.stx_gate in place of call_next, so the key
-# gate and the rate gate answer first. This block stands at the end of the file
-# so that no line above it moves (main.py's line keys stay put); the gate, the
-# chat socket and the chat bridge reach these names only when they run.
+# gate and the rate gate answer first. The report of a finished game is never
+# refused for it: each such character goes on to the route as U+FFFD. This
+# block stands at the end of the file so that no line above it moves (main.py's
+# line keys stay put); the gate, the chat socket, the chat bridge and the card
+# census reach these names only when they run.
 import storable_text as _storable_text  # noqa: E402
 
 
 def _storable_body_or_422(doc) -> None:
     """A body a route parsed itself, before the route keeps anything of it:
     refused 422 naming the first string (a name or a value, at any depth) that
-    no text bind can carry. The chat bridge reads its own body, so the edge
-    does not, and it calls this before its replay entry."""
+    no text bind can carry. Two routes read their own body, so the edge does
+    not, and call this: the chat bridge before its replay entry, and the card
+    census after its admin check."""
     field = _storable_text.stx_first_unstorable(doc)
     if field is not None:
         raise HTTPException(status_code=422, detail=_storable_text.stx_detail(field))
 
 
 async def _storable_text_refusal_handler(request: Request, exc: DBAPIError):
-    """The backstop for such text that reaches a bind in an http request
-    anyway (a body the edge did not read): the driver's refusal of it
+    """The backstop for such text that reaches a statement of an http request
+    anyway: the driver's or the server's refusal of it
     (storable_text.stx_backstop_key) answers 422 "a value is not storable
-    text". Any other database error, and any error outside an http request,
-    is raised again, unchanged."""
-    if request.scope.get("type") != "http" or not _storable_text.stx_backstop_key(exc):
+    text". On a route that takes the report of a finished game
+    (storable_text.STX_MENDED) it is raised again and stays a 500: the game's
+    client deletes a report that is answered with a 4xx and sends one again
+    that is answered with a 5xx. Any other database error, and any error
+    outside an http request, is raised again, unchanged."""
+    if (request.scope.get("type") != "http"
+            or _storable_text.stx_is_mended(request.scope)
+            or not _storable_text.stx_backstop_key(exc)):
         raise exc
     return JSONResponse(status_code=422, content={"detail": _storable_text.STX_BACKSTOP_DETAIL})
 
@@ -93908,8 +93916,9 @@ app.add_exception_handler(DBAPIError, _storable_text_refusal_handler)
 # Release-train verification plumbing, not a design mechanism: the build
 # marker of ZERO-BYTE-2, in which a NUL character or a lone surrogate in the
 # path, a query name or value, or a string of a JSON body is refused 422 at
-# the edge before any route code runs, and the bug report and the automatic
-# log upload take such text out of their texts. Build identity only. A code
+# the edge before any route code runs, the report of a finished game goes on
+# with U+FFFD in its place, and the bug report and the automatic log upload
+# take such text out of their texts. Build identity only. A code
 # constant, equal on both boxes by construction, probed by the release train
 # and read by nothing else (#306). Reported on /health as
 # `storable_text_build`; absent before it. The live signal beside it is

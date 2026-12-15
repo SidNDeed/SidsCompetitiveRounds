@@ -1077,8 +1077,8 @@ class AutoLogRequest(BaseModel):
         # Keep the TAIL: the events nearest the end of the match are the ones
         # worth having. Same ceiling as the bug-report bundle, imported from
         # schemas so the two cannot drift apart.
-        #
-        # THE CREDENTIAL RULE FIRST, over the log as sent, then the cut -- the
+        v = _al_stx.stx_clean(v)  # ZERO-BYTE-2: NUL characters and lone surrogates out before the rule, because one inside a label hides the ticket from it (this line was an empty comment line: no line moves)
+        # THE CREDENTIAL RULE NEXT, over the whole log, then the cut -- the
         # order BugReportRequest uses and for its reason: a Steam session
         # ticket straddling the cut keeps, after it, its value without its
         # label, which the rule no longer recognises. The write-time scrub
@@ -2217,7 +2217,7 @@ async def upload_auto_log(request: Request, db: AsyncSession = Depends(get_db)):
         # A client half with a slightly wrong token lifetime produces zero
         # rows forever, and without this line the api log is indistinguishable
         # from one where no client has ever called the route (#438/#443).
-        print(f"[AUTO-LOG] refused 401: session check failed for {req.steam_id}")
+        print(f"[AUTO-LOG] refused 401: session check failed for {req.steam_id!r}")
         raise HTTPException(status_code=401, detail=_SESSION_REJECT)
     # Bans part 2a (S5, BAN-R3): an actively banned claimed id uploads no log.
     # A ban deletes the account's sessions, so the check above already refuses

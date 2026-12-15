@@ -3,9 +3,10 @@ the moderators' details), what the admin list answers about it, the details
 route, and the account deletion's clearing (ORDER-BAN-RECORD-1.md R2 to R5,
 its bar V2 to V6; CONTRACT-BAN-1124.md points 1 and 2 with its ADD1).
 
-Through main.app (its middlewares included, the database dependency bound to
-the case schema of inv_pg), with real admin signatures (ADMIN_HMAC_SECRET set
-for the case), unless a test names a handler and a session of its own.
+Through main.app (its middlewares included but for the edge check of _client,
+the database dependency bound to the case schema of inv_pg), with real admin
+signatures (ADMIN_HMAC_SECRET set for the case), unless a test names a handler
+and a session of its own.
 
 R2  A new ban keeps the live players row's name after the display-name rule;
     a repeat and a length change write none of the three columns; an id with
@@ -99,12 +100,19 @@ Z = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$")
 
 # -- the world --------------------------------------------------------------------------------------
 
+async def _past_the_edge(request, call_next):
+    return await call_next(request)
+
+
 @contextlib.asynccontextmanager
 async def _client(env):
-    """A client of main.app whose database sessions are the case's."""
+    """A client of main.app whose database sessions are the case's. Its requests pass by the edge check
+    (storable_text.stx_gate), which answers text that no bind can carry before every route:
+    test_storable_text_gate.py holds that, and this file holds what the routes themselves answer to it."""
     async def override():
         async with env.sm() as db:
             yield db
+    env.mp.setattr(main._storable_text, "stx_gate", _past_the_edge)
     main.app.dependency_overrides[main.get_db] = override
     try:
         async with httpx.AsyncClient(

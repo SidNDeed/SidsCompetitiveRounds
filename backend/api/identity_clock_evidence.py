@@ -290,6 +290,7 @@ def ice_parse_envelope(payload) -> dict:
 
 
 def ice_parse_record(env: dict) -> dict:
+    se.record_storable(env["record_text"])
     try:
         rec = json.loads(env["record_text"], parse_float=se._refuse_float,
                          parse_constant=se._refuse_float)

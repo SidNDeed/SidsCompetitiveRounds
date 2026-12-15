@@ -28,7 +28,9 @@ it; while that task runs no second one starts.
       derivation table, a route refusal once, a refusal whose session
       cleanup then fails (500 with the route's field) once, an unhandled
       error, an accepted record, 405 and 404, the replica's 503. The request
-      path touches no table and prints no census line.
+      path touches no table and prints no census line. Text that no bind can
+      carry (ZERO-BYTE-2) in a query, an envelope and a record of each kind:
+      counted as the place that refuses it, the sign-in check first.
   P3  the cap: at EVC_TALLY_MAX_KEYS keys a new key is dropped and counted,
       an existing key still counts; the dropped number is in the flush's
       line and is reset. The fill's size is this file's constant CAP, never
@@ -93,7 +95,10 @@ import httpx
 import pytest
 from fastapi import HTTPException
 
+import card_revision_kit as ckit  # noqa: E402
+import combat_evidence_fixtures as cfx  # noqa: E402
 import database  # noqa: E402
+import identity_clock_fixtures as ifx  # noqa: E402
 import main  # noqa: E402
 import seat_evidence as se  # noqa: E402
 import seat_evidence_fixtures as fx  # noqa: E402
@@ -767,11 +772,14 @@ MIDDLEWARE = [
     ("evidence_census_gate", "the one counting place itself"),
     ("version_gate", "426 outdated: test_p2_version_gate_426"),
     ("maintenance_gate", "503 maintenance: test_p2_maintenance_gate_503"),
-    ("rate_limit_gate", "413 payload_too_large, 429 rate_limited: test_p2_rate_limit_gate_*"),
+    ("rate_limit_gate", "413 payload_too_large, 429 rate_limited, 422 for a path or a query that holds text no "
+                        "bind can carry: test_p2_rate_limit_gate_*"),
     ("read_gate_cache_control", "never answers (adds a header to GET reads)"),
     ("CORSMiddleware", "answers only an OPTIONS preflight: not a POST"),
 ]
 EXCEPTION_HANDLERS = [
+    ("DBAPIError", "422 for the database's refusal of text that no bind can carry, every other error raised "
+                   "again: test_p2_control_without_the_record_check_the_backstop_answers"),
     ("FfaReportRefusal", "raised only by the FFA report route: none here"),
     ("HTTPException", "a raised HTTPException's own status: test_p2_a_raised_http_exception"),
     ("RequestValidationError", "the four routes take no validated parameter: none here"),
@@ -939,6 +947,82 @@ def test_p2_a_failing_note_leaves_the_answer_unchanged(live, monkeypatch):
     assert planted == ["evc_probe_note_fails"], planted               # it did raise, once
     assert out["status"] == 403 and out["body"] == {"detail": "signature"}, out
     assert out["delta"] == {} and out["lines"] == [], out
+
+
+# Text that no bind can carry (ZERO-BYTE-2): a NUL, or a lone surrogate.
+
+def test_p2_rate_limit_gate_422_for_such_text_in_the_query(live, monkeypatch):
+    out = live.run(_through_app(live, monkeypatch, path=main._EVC_KINDS["seat"][1] + "?x=%00"))
+    assert (out["status"], out["body"]) == (422, {"detail": "x is not storable text"}), out
+    _once(out, ("seat", 422, "gate_other", "1.41.0"))
+
+
+def _signed(kind, stable, value=None):
+    """A signed envelope of a real record of this kind for CA. With `value` (a JSON text) the record's first
+    member stands once more in front, holding it: the parse keeps the later one, a jsonb cast reads both."""
+    make, rec = {"seat": (fx.envelope, fx.base_record()), "card": (ckit.envelope, ckit.fixture_record("full_game")),
+                 "combat": (cfx.envelope, cfx.a24_pair()[0]), "clock": (ifx.envelope, ifx.base_record())}[kind]
+    who = {"seat": CA, "other": CB, "stable": stable, "key": fx.KEY}
+    if value is None:
+        return make(rec, **who)
+    text = make(rec, **who)["record"]
+    text = "{%s:%s,%s" % (json.dumps(next(iter(json.loads(text)))), value, text[1:])
+    return make(text, **who) if kind == "card" else make(rec, text=text, **who)
+
+
+@pytest.mark.parametrize("kind", sorted(ROUTES))
+def test_p2_a_record_holding_such_text_is_refused_before_the_store(live, monkeypatch, signing, kind):
+    mod, names, stored = getattr(main, ROUTES[kind][1]), ROUTES[kind][2], []
+
+    async def on(*_a, **_k):
+        return "1"
+
+    async def store(_db, env, *_a, **_k):
+        stored.append(env["record_text"])
+        return {"status": "recorded"}
+    monkeypatch.setattr(mod, names["setting"], on)
+    monkeypatch.setattr(mod, names["store"], store)
+    monkeypatch.setattr(main._conn_ranges, "classify_address", lambda addr: ("unknown", "u"))
+    for value in ('"\\u0000"', '{"a":["\\ud800"]}'):
+        out = live.run(_through_app(live, monkeypatch, kind=kind, patch=False,
+                                    body=_signed(kind, "ranked_storable_01", value)))
+        assert (out["status"], out["body"], stored) == (422, {"detail": "record_json"}, []), (value, out)
+        _once(out, (kind, 422, "record_json", "1.41.0"))
+    body = _signed(kind, "ranked_storable_01", '"x"')                 # control: the same shape, ordinary text
+    out = live.run(_through_app(live, monkeypatch, kind=kind, patch=False, body=body))
+    assert (out["status"], out["delta"], stored) == (200, {}, [body["record"]]), out
+
+
+def test_p2_control_without_the_record_check_the_backstop_answers(live, monkeypatch, signing):
+    """The check of the test above taken out, against the real store: the jsonb cast of the record refuses the
+    escaped NUL, the app's handler answers that refusal, and nothing is stored."""
+    def kept(stable):
+        rows = live.run(sl._rows(live.sm, "SELECT count(*) AS n FROM seat_evidence WHERE stable_game_key = :k",
+                                 k=stable))
+        return rows[0]["n"]
+    monkeypatch.setattr(main._sev, "record_storable", lambda record_text: None)
+    out = live.run(_through_app(live, monkeypatch, patch=False, body=_signed("seat", "ranked_storable_02", '"\\u0000"')))
+    assert (out["status"], out["body"]) == (422, {"detail": "a value is not storable text"}), out
+    _once(out, ("seat", 422, "internal", "1.41.0"))
+    assert kept("ranked_storable_02") == 0
+    out = live.run(_through_app(live, monkeypatch, patch=False, body=_signed("seat", "ranked_storable_03", '"x"')))
+    assert (out["status"], kept("ranked_storable_03")) == (200, 1), out
+
+
+@pytest.mark.parametrize("kind", sorted(ROUTES))
+def test_p2_such_text_in_an_envelope_is_the_envelopes_own_refusal_after_the_sign_in(live, monkeypatch, kind):
+    mod, names = getattr(main, ROUTES[kind][1]), ROUTES[kind][2]
+
+    async def on(*_a, **_k):
+        return "1"
+    monkeypatch.setattr(mod, names["setting"], on)
+    body = dict(_signed(kind, "ranked_storable_04"), other_steam_id=CB[:-1] + "\x00")
+    out = live.run(_through_app(live, monkeypatch, kind=kind, patch=False, body=body, token=False))
+    assert (out["status"], out["body"]) == (401, {"detail": "seat_session"}), out
+    _once(out, (kind, 401, "seat_session", "other"))
+    out = live.run(_through_app(live, monkeypatch, kind=kind, patch=False, body=body))
+    assert (out["status"], out["body"]) == (400, {"detail": "steam_ids"}), out
+    _once(out, (kind, 400, "steam_ids", "1.41.0"))
 
 
 # -- B: the key's bounds -------------------------------------------------------------

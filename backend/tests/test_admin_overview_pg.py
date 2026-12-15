@@ -20,7 +20,8 @@ line, with the unchanged check green before and after it.
 
 The sweep of the three routes' declared text inputs sends each place a NUL, a
 lone surrogate and, for the signature, a letter outside ASCII, through the
-whole app, and holds each answer to its row (WANTED, SHARED).
+whole app past its edge check for such text, and holds each answer to its row
+(WANTED, SHARED).
 """
 import asyncio
 import collections
@@ -1700,7 +1701,13 @@ def _sweep(case, monkeypatch, mutants=None):
     """Every row of _sweep_rows() through the whole app (a mutant handler in
     place of a route's own where `mutants` names one): [(row, answer)], the
     answer {status, word, carried (the statements whose binds hold the value
-    that arrived at the row's place), reached, inside, arrived}."""
+    that arrived at the row's place), reached, inside, arrived}. The edge check
+    (storable_text.stx_gate) is passed by: it answers such text before every
+    route, which test_storable_text_gate.py holds, and these rows hold what the
+    routes themselves answer to it."""
+    async def past_the_edge(request, call_next):
+        return await call_next(request)
+    monkeypatch.setattr(main._storable_text, "stx_gate", past_the_edge)
     monkeypatch.setattr(main, "ADMIN_HMAC_SECRET", "test-secret")
     monkeypatch.setattr(main, "_in_maintenance", False)
     monkeypatch.setattr(main, "_RL_BUCKETS", collections.defaultdict(collections.deque))

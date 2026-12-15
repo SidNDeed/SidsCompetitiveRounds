@@ -1,4 +1,4 @@
-"""ZERO-BYTE-2: text that no text bind of the database can carry, refused at the server's edge.
+"""ZERO-BYTE-2: text that no text bind of the database can carry, stopped at the server's edge.
 
 Such text is a NUL character (the database's text holds none) or a lone surrogate (it has no UTF-8 form, and the
 driver sends a str bind as UTF-8). main.rate_limit_gate calls stx_gate in place of call_next, so the key gate
@@ -8,21 +8,31 @@ and the rate gate answer first, and a request they refuse is never read. stx_gat
     name; "query" when the name itself is such text);
   * every string of a JSON body, names and values at any depth (field: the dotted way to the leaf with indexes
     in brackets, keys[3].msgctxt; a name that is such text is reported by its parent's way, "body" at the
-    root), when the body is one FastAPI parses as JSON (no Content-Type, application/json, application/*+json),
-    declares a Content-Length no larger than the ceiling main passes (_RL_MAX_BODY, or STX_NAME_MAX where the
-    rate gate counts nothing), and a route takes the request that is no GET or HEAD route (none of those reads
-    a body) and is not in STX_OWN_BODY.
+    root), where FastAPI reads that body next: the request goes to a route with a body model, and FastAPI
+    parses its Content-Type as JSON. A request that no route takes, and one whose route has no body model,
+    goes on with its body unread.
 It answers 422 {"detail": "<field> is not storable text"}, the field cut to STX_FIELD_MAX characters; the
-answer holds no part of the value. Every other request goes on untouched: the body is read whole by
-request.body(), which Starlette's http middleware hands on to the route unchanged. stx_body_holds decides, and
-walks no member. Only a body that holds such text is parsed, to name the field, and only up to STX_NAME_MAX
-bytes: a larger one is refused as "body", an exempt field's text (STX_EXEMPT) in it too.
+answer holds no part of the value. The path and the query are looked at before the route's own sign-in check,
+as the bounds that FastAPI holds a declared parameter to are. Every other request goes on untouched: the body
+is read whole by request.body(), which Starlette's http middleware hands on to the route unchanged.
+
+Three tables set a route's body apart:
+  * STX_MENDED, the reports of a finished game: never refused for their body. Each such character goes on to
+    the route as U+FFFD, the rest of the text as it was sent (stx_mended).
+  * STX_OWN_BODY: the route checks the body itself, where its own order of checks wants it.
+  * STX_EXEMPT: single fields that their route cleans on purpose.
+
+stx_body_holds decides, by C loops over the bytes, and makes no member. Only a body that holds such text is
+parsed, to name the field, and only up to STX_NAME_MAX bytes: a larger one is refused as "body", an exempt
+field's text in it too. A string that is itself a JSON text (an evidence record) is one string here: its route
+looks into it (seat_evidence.record_storable).
 
 Every top-level name here carries the module's prefix (stx/_stx/STX): the route manifest gate folds a bare
 name into the routes of every api module that spells it. The module imports the standard library only at
 import time (schemas.py imports it)."""
 import json as _stx_json
 import re as _stx_re
+from email.message import Message as _stx_Message
 
 STX_FIELD_MAX = 120
 STX_BACKSTOP_DETAIL = "a value is not storable text"
@@ -33,8 +43,30 @@ STX_BODY_ERROR_DETAIL = "There was an error parsing the body"
 # the one event loop that serves everyone: about a tenth of a second for a megabyte of small members.
 STX_NAME_MAX = 64 * 1024
 
-_STX_UNSTORABLE = _stx_re.compile(r"[\x00\ud800-\udfff]")
+_STX_UNSTORABLE = _stx_re.compile(r"[\x00\ud800-\udfff]+")
 _STX_LONE = _stx_re.compile(r"[\ud800-\udfff]")
+
+# What stands for such a character in a JSON text as UTF-8 whose escaped backslashes are out of the way
+# (_stx_flat): an escaped NUL; an escaped high half with no escaped low half behind it; an escaped low half with
+# no escaped high half before it; either half as the three raw bytes of its UTF-8 form (two of those never pair).
+# The escapes share one head and no digit is counted: a text of nothing but escapes is tried at each of them.
+_STX_HELD = _stx_re.compile(
+    rb"\\u(?:0000"
+    rb"|[dD](?:[89abAB][0-9a-fA-F][0-9a-fA-F](?!\\u[dD][c-fC-F])"
+    rb"|[c-fC-F](?<!\\u[dD][89abAB][0-9a-fA-F][0-9a-fA-F]\\u[dD][c-fC-F])[0-9a-fA-F][0-9a-fA-F]))"
+    rb"|\xed[\xa0-\xbf][\x80-\xbf]")
+
+# The routes that take the report of a finished game and have a body model. The game's client keeps a report it
+# could not deliver and sends it again, but deletes one that is answered with a 4xx (ApiClient.cs, the outbox):
+# a refusal here would lose a game's result over one character of a name. main's handler for the driver's own
+# refusal raises it again on these routes for the same reason (a 5xx keeps the report).
+STX_MENDED = frozenset({
+    ("POST", "/api/v1/matches"),
+    ("POST", "/api/v1/team/matches"),
+    ("POST", "/api/v1/ovt/matches"),
+    ("POST", "/api/v1/ffa/matches"),
+    ("POST", "/api/v1/matches/macro-evidence"),
+})
 
 # Routes whose body the edge leaves alone, each with the place of its own check (lines at 7a33da08). The
 # edge still checks their path and query.
@@ -42,13 +74,27 @@ STX_OWN_BODY = {
     ("POST", "/api/v1/internal/chat/bridge"):
         "main.py:25917 _storable_body_or_422(payload), before the replay entry (25933) and every bind",
     ("POST", "/api/v1/logs/auto"):
-        "auto_logs.py:1069 AutoLogRequest._clamp_short cleans the short texts (stx_clean); steam_id is "
+        "auto_logs.py:1069 AutoLogRequest._clamp_short and _clamp_log clean (stx_clean); steam_id is "
         "compared with the session row's id (auto_logs.py:2212, main.py:18074) before any bind",
     ("POST", "/api/v1/bug-reports"):
-        "schemas.py BugReportRequest._clamp_short and _clamp_text clean (stx_clean); steam_id is refused at "
-        "main.py:51112 before the first bind; log_text goes to the file with errors=\"replace\" (51213)",
+        "schemas.py BugReportRequest._clamp_short, _clamp_text and _clamp_log clean (stx_clean); steam_id "
+        "is refused at main.py:51112 before the first bind",
     ("POST", "/api/v1/pc/prints/discard-batch"):
         "main.py:34360 the key by its pattern, 34369 each print id as a UUID, both before any bind",
+    ("POST", "/api/v1/admin/card-pool-census"):
+        "main.py:10488 _storable_body_or_422(doc), after the admin check and before the insert",
+    ("POST", "/api/v1/client/compat-outcome"):
+        "main.py:10358 the session check compares the seat with the session row's id, then "
+        "seat_evidence.check_compat holds each text to its pattern, before any bind",
+    ("POST", "/api/v1/matches/seat-evidence"):
+        "main.py:10321 the session check as above, then seat_evidence.parse_envelope holds each text to its "
+        "pattern and parse_record the record (record_storable), before any bind",
+    ("POST", "/api/v1/matches/card-evidence"):
+        "main.py:10414 as seat-evidence, by card_evidence.parse_envelope and parse_record",
+    ("POST", "/api/v1/matches/combat-evidence"):
+        "main.py:10508 as seat-evidence, by combat_evidence.parse_envelope and parse_record",
+    ("POST", "/api/v1/matches/identity-clock-evidence"):
+        "main.py:10604 as seat-evidence, by identity_clock_evidence.ice_parse_envelope and ice_parse_record",
 }
 
 # The fields that clean such text on purpose, by (method, route template, field); each is a name of the root
@@ -84,7 +130,9 @@ def stx_text_ok(value) -> bool:
 
 def stx_clean(value):
     """value without its NUL characters and lone surrogates when it is a str; anything else as it is."""
-    return _STX_UNSTORABLE.sub("", value) if isinstance(value, str) else value
+    if not isinstance(value, str) or stx_text_ok(value):
+        return value                    # nothing to take out: over a long log this look is quicker than the pattern
+    return _STX_UNSTORABLE.sub("", value)
 
 
 def stx_held(value):
@@ -153,58 +201,88 @@ def stx_first_unstorable(doc, exempt=frozenset()):
     return None
 
 
-def stx_body_holds(body) -> bool:
-    """Whether a string of this JSON text (bytes, or a str) holds a NUL or a lone surrogate, by C loops alone:
-    with every quote made a slash (an escaped quote is then the escape \\/) the text is ONE string, which json's
-    own scanner decodes. For a text json.loads accepts the answer is that of the parse and the walk, but for
-    one thing: a value that a repeated name overwrites counts too."""
-    if isinstance(body, str):
-        text = body
-    elif b"\\u" in body or b"\xed" in body or b"\x00" in body:     # an escape, a UTF-8-form surrogate, UTF-16 or UTF-32
-        try:
-            text = body.decode(_stx_json.detect_encoding(body), "surrogatepass")      # as json.loads decodes it
-        except UnicodeDecodeError:
-            return False                 # json.loads refuses it too
-    else:
-        return False
-    if "\x00" in text:
-        return False                     # a raw NUL: json.loads refuses the text
-    if not stx_text_ok(text):
-        return True                      # a raw lone surrogate
-    if not ("\\u0000" in text or "\\ud" in text or "\\uD" in text):
+def _stx_raw_half(body: bytes) -> bool:
+    """True when body may hold the raw bytes of a lone half: it has an ED byte and the decoder refuses it. The
+    letters of Korean start with ED too, and over such a text the decoder is quicker than the pattern."""
+    if b"\xed" not in body:
         return False
     try:
-        return not stx_text_ok(_stx_json.loads('"' + text.replace('"', "/") + '"', strict=False))
-    except ValueError:
-        return False                     # no such escape: json.loads refuses the text
+        body.decode("utf-8")
+    except UnicodeDecodeError:
+        return True
+    return False
+
+
+def _stx_flat(body):
+    """The JSON text body (bytes, or a str) as UTF-8 bytes in which each escaped backslash is two NUL bytes, so
+    that every backslash left begins an escape. None when there is nothing to look for: the text holds neither
+    an escaped NUL nor the start of a half's escape nor a raw half, or it holds a raw NUL or bytes that are no
+    text, which json.loads refuses."""
+    if isinstance(body, str):
+        body = body.encode("utf-8", "surrogatepass")
+    else:
+        encoding = _stx_json.detect_encoding(body)                   # as json.loads decodes it
+        if not encoding.startswith("utf-8"):
+            try:
+                body = body.decode(encoding, "surrogatepass").encode("utf-8", "surrogatepass")
+            except UnicodeDecodeError:
+                return None
+    if b"\x00" in body:
+        return None
+    if not (b"\\u0000" in body or b"\\ud" in body or b"\\uD" in body or _stx_raw_half(body)):
+        return None
+    return body.replace(b"\\\\", b"\x00\x00")
+
+
+def stx_body_holds(body) -> bool:
+    """Whether a string of this JSON text (bytes, or a str), a name or a value at any depth, holds a NUL or a
+    lone surrogate. For a text json.loads accepts the answer is that of the parse and a walk, but for one
+    thing: a value that a repeated name overwrites counts too."""
+    flat = _stx_flat(body)
+    return flat is not None and _STX_HELD.search(flat) is not None
+
+
+def stx_mended(body: bytes) -> bytes:
+    """body with U+FFFD in place of each NUL and each lone surrogate that json.loads would make of it,
+    everything else byte for byte as it was (a UTF-16 or UTF-32 text comes back as UTF-8); body itself when it
+    holds neither. So the parse of the two differs in those characters alone. U+FFFD is written as its three
+    bytes and not as an escape: an escape behind a stray backslash would make JSON of a text that is none."""
+    flat = _stx_flat(body)
+    if flat is None:
+        return body
+    text, count = _STX_HELD.subn(b"\xef\xbf\xbd", flat)
+    return text.replace(b"\x00\x00", b"\\\\") if count else body
 
 
 def _stx_json_type(content_type) -> bool:
-    """True when FastAPI 0.115 parses a body with this Content-Type as JSON: none or empty, application/json,
-    or application/<anything>+json."""
+    """True when FastAPI 0.115 parses a body with this Content-Type as JSON: none, or what the same calls as
+    its get_request_handler makes of it are "application" and "json" or "<anything>+json"."""
     if not content_type:
         return True
-    main_type = content_type.split(";", 1)[0].strip().lower()
-    if "/" not in main_type:
-        return False
-    major, minor = main_type.split("/", 1)
-    return major == "application" and (minor == "json" or minor.endswith("+json"))
+    message = _stx_Message()
+    message["content-type"] = content_type
+    minor = message.get_content_subtype()
+    return message.get_content_maintype() == "application" and (minor == "json" or minor.endswith("+json"))
 
 
-def _stx_template(scope):
-    """The template of the route this request is routed to (method included), or None."""
+def _stx_route(scope):
+    """The route this request goes to, as the router finds it (the first whose path and method match), or
+    None."""
     from starlette.routing import Match as _stx_Match
     for route in getattr(getattr(scope.get("app"), "router", None), "routes", ()):
+        methods = getattr(route, "methods", None)
+        if methods and scope.get("method") not in methods:
+            continue                    # Route.matches' own condition for a partial match, without its pattern
         try:
             match, _child = route.matches(scope)
         except Exception:
             continue
         if match == _stx_Match.FULL:
-            return getattr(route, "path", None)
+            return route
     return None
 
 
-async def stx_refusal(request, ceiling: int):
+async def stx_refusal(request):
     """The edge's answer for this request, or None when it goes on (see the module's docstring). A client
     that goes away while its body is read gets FastAPI's own 400 for that."""
     from starlette.requests import ClientDisconnect as _stx_ClientDisconnect
@@ -218,53 +296,57 @@ async def stx_refusal(request, ceiling: int):
                 return _stx_answer(422, stx_detail("query"))
             if not stx_text_ok(value):
                 return _stx_answer(422, stx_detail(name))
-    if request.method in ("GET", "HEAD") or (request.method, path) in STX_OWN_BODY:
-        return None
-    if not _stx_json_type(request.headers.get("content-type")):
-        return None
-    try:
-        declared = int(request.headers.get("content-length") or "")
-    except ValueError:
-        return None
-    if declared <= 0 or declared > ceiling:
+    if request.method in ("GET", "HEAD") or not _stx_json_type(request.headers.get("content-type")):
+        return None                     # no GET or HEAD route has a body model (test_storable_text_gate.py)
+    route = _stx_route(request.scope)
+    if getattr(route, "body_field", None) is None:
+        return None                     # no route takes it (a 404 or a 405), or FastAPI does not read its body
+    key = (request.method, route.path)
+    if key in STX_OWN_BODY:
         return None
     try:
         body = await request.body()
     except _stx_ClientDisconnect:
         return _stx_answer(400, STX_BODY_ERROR_DETAIL)
+    if key in STX_MENDED:
+        request._body = stx_mended(body)        # what Starlette's http middleware hands on to the route
+        return None
     if not stx_body_holds(body):
         return None
-    template = _stx_template(request.scope)
-    if template is None:
-        return None                     # no route takes it: its answer is a 404 or a 405, as before
     if len(body) > STX_NAME_MAX:
         return _stx_answer(422, stx_detail("body"))
     try:
         doc = _stx_json.loads(body)
     except (ValueError, RecursionError):
         return None                     # the route answers a body it cannot parse as it does today
-    field = stx_first_unstorable(doc, _STX_EXEMPT_INDEX.get((request.method, template), frozenset()))
+    field = stx_first_unstorable(doc, _STX_EXEMPT_INDEX.get(key, frozenset()))
     return None if field is None else _stx_answer(422, stx_detail(field))
 
 
-async def stx_gate(request, call_next, ceiling: int):
+async def stx_gate(request, call_next):
     """call_next(request), unless stx_refusal answers first."""
-    refusal = await stx_refusal(request, ceiling)
+    refusal = await stx_refusal(request)
     if refusal is not None:
         return refusal
     return await call_next(request)
 
 
+def stx_is_mended(scope) -> bool:
+    """True when the router sent the request of this scope to a route in STX_MENDED."""
+    return (scope.get("method"), getattr(scope.get("route"), "path", None)) in STX_MENDED
+
+
 def stx_backstop_key(exc) -> bool:
     """True when exc (a sqlalchemy DBAPIError) carries, through its .orig and __cause__ links (at most 8), an
-    asyncpg error that is SQLSTATE 22021 (the server's refusal of a NUL) or whose own cause is a
-    UnicodeEncodeError (the bind encoder's refusal of a lone surrogate). Every other error: False."""
+    asyncpg error that is SQLSTATE 22021 (the server's refusal of a NUL), SQLSTATE 22P05 (its refusal of a NUL
+    that a jsonb cast finds escaped in the text) or whose own cause is a UnicodeEncodeError (the bind encoder's
+    refusal of a lone surrogate). Every other error: False."""
     todo, seen = [exc], 0
     while todo and seen < 8:
         link = todo.pop()
         seen += 1
         if type(link).__module__.split(".")[0] == "asyncpg":
-            if getattr(link, "sqlstate", None) == "22021":
+            if getattr(link, "sqlstate", None) in ("22021", "22P05"):
                 return True
             if isinstance(link.__cause__, UnicodeEncodeError):
                 return True

@@ -2,23 +2,30 @@
 
 A NUL character or a lone surrogate in the decoded path, in a query name or value, or in a string of a JSON
 body is refused 422 "<field> is not storable text" by storable_text.stx_gate, which main.rate_limit_gate calls
-in place of call_next. What this file shows, in order:
-  1. the pure parts: the text rule, the cleaning, the field names, and the look at a body's bytes (it answers as
-     json.loads and a walk do);
+in place of call_next; the report of a finished game goes on to its route with U+FFFD in its place. What this
+file shows, in order:
+  1. the pure parts: the text rule, the cleaning, the field names, the look at a body's bytes (it answers as
+     json.loads and a walk do) and the mending of a body (its parse is the body's own, with each such character
+     replaced);
   2. the edge on a small app of its own, against the same app without it (ordinary text of every language,
-     emoji included, answers exactly as without the edge; the body reaches the route unchanged), and the
-     library facts the design rests on, each marked (lib);
+     emoji included, answers exactly as without the edge, headers too; the body reaches the route unchanged; a
+     request whose body nothing reads is answered while its upload is outstanding), and the library facts the
+     design rests on, each marked (lib);
   3. the edge on the real app's route list, with a probe as the innermost layer so no route code runs: every
-     route refuses such a path, query and body before the probe, and passes ordinary text to it; the key gate
-     and the rate gate answer first; the release probe;
+     route refuses such a path and query before the probe, every route with a body model such a body, and
+     ordinary text passes to it; the mended routes are the reports the client keeps and sends again; the key
+     gate and the rate gate answer first; the release probe;
   4. each exemption held against its cleaning line, and each STX_OWN_BODY entry against its own check;
   5. the routes' own checks and their order: the bug report and the automatic log clean (clean, then the
-     credential rule, then the cut) and refuse steam_id alone; the chat bridge refuses before its replay
-     entry; the chat socket drops such a frame and goes on;
-  6. the backstop handler (narrow key, http only) and the build mark;
-  7. each check taken out alone: the test that a comment names as its catcher fails, and the same copy of the
-     module without the change passes it; each of the gate's three ways on carries the check;
+     credential rule, then the cut) and refuse steam_id alone; the evidence routes refuse such text in an
+     envelope and inside its record; the card census asks for the admin first; the chat bridge refuses before
+     its replay entry; the chat socket drops such a frame and goes on;
+  6. the backstop handler (narrow key, http only, not on a mended route) and the build mark;
+  7. each check taken out alone: the test that a comment names as its catcher fails by an assertion, and the
+     same copy of the module without the change passes it; each of the gate's three ways on carries the check;
   8. live halves (A1_TEST_PG_DSN; the stored report on the ban-sweep case schema, LADDER_TEST_PG_DSN).
+Through the whole app, on a database: the evidence routes in test_evidence_refusal_census_pg.py, the card
+census in test_card_census_register_pg.py, a match report in test_match_duplicate_report_pg.py.
 Negative controls rebuild a function from main.py's source without its check (_without), the form of
 test_zero_byte_query_text.py."""
 import ast
@@ -44,15 +51,23 @@ for _p in (API_DIR, HERE):
 from fastapi import Depends, FastAPI, HTTPException, Request  # noqa: E402
 from fastapi.routing import APIRoute  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
-from pydantic import BaseModel, Field, ValidationError  # noqa: E402
+from pydantic import BaseModel, Field  # noqa: E402
 from sqlalchemy.exc import DBAPIError  # noqa: E402
 from starlette.middleware import Middleware  # noqa: E402
-from starlette.requests import ClientDisconnect  # noqa: E402
+from starlette.routing import Match  # noqa: E402
 from starlette.websockets import WebSocketDisconnect  # noqa: E402
 
 import auto_logs  # noqa: E402
+import card_evidence  # noqa: E402
+import card_revision_kit  # noqa: E402
+import combat_evidence  # noqa: E402
+import combat_evidence_fixtures  # noqa: E402
+import identity_clock_evidence  # noqa: E402
+import identity_clock_fixtures  # noqa: E402
 import main  # noqa: E402
 import schemas  # noqa: E402
+import seat_evidence  # noqa: E402
+import seat_evidence_fixtures  # noqa: E402
 import storable_text as stx  # noqa: E402
 import tournaments  # noqa: E402
 
@@ -68,6 +83,23 @@ JSON = {"Content-Type": "application/json"}
 
 def _detail(field):
     return {"detail": f"{field} is not storable text"}
+
+
+def _said(r):
+    """(status, the JSON answer, or its text when it is none)."""
+    try:
+        return r.status_code, r.json()
+    except ValueError:
+        return r.status_code, r.text
+
+
+def _total(fn, *args, **kw):
+    """fn's answer. An exception is a failed assertion of the test that asks: section 7 counts a check as caught
+    by an AssertionError alone."""
+    try:
+        return fn(*args, **kw)
+    except Exception as ex:
+        raise AssertionError("%s raised %r" % (getattr(fn, "__name__", fn), ex)) from ex
 
 
 def _source(fn):
@@ -212,8 +244,26 @@ def _plain_holds(node):
 def test_the_look_at_the_bytes_finds_such_text_in_every_form():
     for body in _bodies_that_hold_such_text():
         assert _plain_holds(json.loads(body)) is True, body
-        assert stx.stx_body_holds(body) is True, body
-    assert stx.stx_body_holds("[\"\\u0000\"]") is True          # a str, as the chat socket has it
+        assert _total(stx.stx_body_holds, body) is True, body
+    assert _total(stx.stx_body_holds, "[\"\\u0000\"]") is True          # a str, as the chat socket has it
+    # A value that a repeated name overwrites is in the text and not in the parse: it counts (a jsonb cast of the
+    # text meets it).
+    for body in (b'{"k":"\\u0000","k":"x"}', b'{"k":{"a":["\\ud800"]},"k":1}'):
+        assert _plain_holds(json.loads(body)) is False and _total(stx.stx_body_holds, body) is True, body
+
+
+# Pieces a string of a JSON text can be put together from, and pieces no JSON text holds where they stand here.
+_PIECES = (b"\\ud83d", b"\\uD83D", b"\\ude00", b"\\uDE00", b"\\ud83d\\ude00", b"\\\\", b'\\"', b"\\n", b"\\/",
+           b"\\u0000", b"\\u0001", b"\\u005c", b"\\ud7ff", b"\\ue000", b"u0000", b"ud83d", b"d800", b"a", b" ",
+           "é".encode(), "한".encode(), "😀".encode(), b"\xed\xa0\xbd", b"\xed\xb8\x80")
+_BROKEN = (b"\x00", b"\x00\x00", b"\\", b"\\x", b"\\u00", b"\\ud8", b"\xff", b"\xed", b"\xed\xa0", b'"', b"\n")
+
+
+def _random_texts(seed, pieces):
+    """20,000 texts ["...",1] with one to seven pieces in the string."""
+    rng = random.Random(seed)
+    for _ in range(20_000):
+        yield b'["' + b"".join(rng.choice(pieces) for _ in range(rng.randint(1, 7))) + b'",1]'
 
 
 def test_the_look_at_the_bytes_answers_as_the_parse_and_the_walk_do():
@@ -222,9 +272,9 @@ def test_the_look_at_the_bytes_answers_as_the_parse_and_the_walk_do():
     and 20,000 texts put together at random from such pieces."""
     for good in ORDINARY:
         raw = json.dumps({"k": good, good or "n": 1}, ensure_ascii=False).encode("utf-8")
-        assert stx.stx_body_holds(raw) is False, repr(good)      # Korean holds ED 80..9F: no surrogate form
-        assert stx.stx_body_holds(json.dumps({"k": good, good or "n": 1})) is False, repr(good)   # an emoji as a pair
-        assert stx.stx_body_holds(json.dumps({"k": good}).encode("utf-16")) is False, repr(good)
+        assert _total(stx.stx_body_holds, raw) is False, repr(good)      # Korean holds ED 80..9F: no surrogate form
+        assert _total(stx.stx_body_holds, json.dumps({"k": good, good or "n": 1})) is False, repr(good)   # an emoji as a pair
+        assert _total(stx.stx_body_holds, json.dumps({"k": good}).encode("utf-16")) is False, repr(good)
     for text, want in ((b'["\\\\u0000"]', False), (b'["\\\\\\u0000"]', True),              # \\u0000 and \\ \u0000
                        (b'["\\\\ud83d"]', False), (b'["\\\\ud83d\\ude00"]', True),
                        (b'["\\ud83d\\\\\\ude00"]', True),                                  # a backslash between the halves
@@ -234,27 +284,88 @@ def test_the_look_at_the_bytes_answers_as_the_parse_and_the_walk_do():
                        (b'["\\"\\u0000"]', True), (b'["\\\\","\\u0000"]', True), (b'["\\\\\\"\\\\u0000"]', False),
                        (b'["\\ud83d","\\ude00"]', True)):                                  # halves in two strings
         assert _plain_holds(json.loads(text)) is want, text
-        assert stx.stx_body_holds(text) is want, text
-    pieces = (b"\\ud83d", b"\\uD83D", b"\\ude00", b"\\uDE00", b"\\ud83d\\ude00", b"\\\\", b'\\"', b"\\n", b"\\/",
-              b"\\u0000", b"\\u0001", b"\\u005c", b"\\ud7ff", b"\\ue000", b"u0000", b"ud83d", b"d800", b"a", b" ",
-              "é".encode(), "한".encode(), "😀".encode(), b"\xed\xa0\xbd", b"\xed\xb8\x80")
-    rng, count = random.Random(1215), {True: 0, False: 0}
-    for _ in range(20_000):
-        text = b'["' + b"".join(rng.choice(pieces) for _ in range(rng.randint(1, 7))) + b'",1]'
+        assert _total(stx.stx_body_holds, text) is want, text
+    count = {True: 0, False: 0}
+    for text in _random_texts(1215, _PIECES):
         want = _plain_holds(json.loads(text))
-        assert stx.stx_body_holds(text) is want, text
+        assert _total(stx.stx_body_holds, text) is want, text
         count[want] += 1
     assert min(count.values()) > 2_000, count
 
 
-def test_the_look_at_the_bytes_leaves_a_text_that_is_no_json_to_the_route():
-    """A text json.loads cannot read (a raw NUL, an escape that is none, bytes that are no text) holds nothing for
-    the edge: the route answers it as today."""
-    for text in (b'["\x00"]', b'{"k":"a"}\x00', '["\x00"]'.encode("utf-16"), b'["\\ud83"]', b'["\\u0000\\x"]',
-                 '["x"]'.encode("utf-16-le") + b"\x00", b'["\\u0000\xff"]'):
-        with pytest.raises(ValueError):
+def _plain_mended(node):
+    """A parsed JSON value with each such character made U+FFFD, by a plain recursive walk."""
+    if isinstance(node, str):
+        return re.sub("[\x00\ud800-\udfff]", "\ufffd", node)
+    if isinstance(node, dict):
+        return {_plain_mended(k): _plain_mended(v) for k, v in node.items()}
+    return [_plain_mended(v) for v in node] if isinstance(node, list) else node
+
+
+def test_a_mended_body_parses_to_the_same_value_with_each_such_character_replaced():
+    count = {True: 0, False: 0}
+    for body in (*_bodies_that_hold_such_text(), b'{"k":"\\u0000","k":"x"}', *_random_texts(1216, _PIECES)):
+        doc, out = json.loads(body), _total(stx.stx_mended, body)
+        assert _total(json.loads, out) == _plain_mended(doc), (body, out)
+        holds = _plain_holds(doc)
+        assert holds or b'"k":"x"' in body or out is body, (body, out)      # nothing held: the same bytes object
+        count[holds] += 1
+    assert min(count.values()) > 2_000, count
+    for body, want in ((b'{ "a\\\\u0000" : "\\u0000" ,"b":"\\/ \\u00e9 \\\\"}\n',
+                        b'{ "a\\\\u0000" : "\xef\xbf\xbd" ,"b":"\\/ \\u00e9 \\\\"}\n'),   # the rest byte for byte
+                       (b'["\xed\xa0\x80\xed\x9f\xbf"]', b'["\xef\xbf\xbd\xed\x9f\xbf"]')):
+        assert _total(stx.stx_mended, body) == want, body
+
+
+def test_a_text_that_is_no_json_raises_nothing_and_is_not_mended_into_one():
+    """For a text json.loads refuses (a raw NUL, an escape that is none, bytes that are no text) the look promises
+    no answer: it raises nothing, and what stx_mended makes of the text is refused too. So the route answers such
+    a body as it does today."""
+    def refused(text):
+        try:
             json.loads(text)
-        assert stx.stx_body_holds(text) is False, text
+        except ValueError:
+            return True
+        return False
+    texts = [b'["\x00"]', b'{"k":"a"}\x00', '["\x00"]'.encode("utf-16"), b'["\\ud83"]', b'["\\u0000\\x"]', b"",
+             '["x"]'.encode("utf-16-le") + b"\x00", b'["\\u0000\xff"]', b'["\x00\x00\\u0000"]', b"[\\u0000]",
+             b"[\xed\xa0\x80]", b'["\xed\xa0"]',
+             b'["\\\xed\xb8\x80"]', b'["\\u0000\\\xed\xa0\x80"]']       # a backslash, then a raw half: no escape
+    assert all(refused(text) for text in texts)
+    n = 0
+    for text in (*texts, *_random_texts(1217, _PIECES + _BROKEN)):
+        if refused(text):
+            n += 1
+            assert _total(stx.stx_body_holds, text) in (True, False), text
+            assert refused(_total(stx.stx_mended, text)), text
+    assert n > 5_000, n
+
+
+def test_the_look_and_the_mending_need_memory_for_copies_of_the_text_and_for_no_member():
+    """The look copies a body at most once, and not at all when the body holds none of the four marks it looks
+    for. A raw ED byte, as in Korean, has the text decoded once: such a text takes three copies for a moment
+    there. The look never needs more than the parse of the same body. The mending holds at most four copies at
+    a time. Neither makes a member of the document."""
+    import tracemalloc
+
+    def peak(fn, body):
+        tracemalloc.start()
+        try:
+            return fn(body), tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+    plain = b'{"k":[' + b'"\\u00e9\\\\",' * 100_000 + b"0]}"
+    pairs = b'{"k":[' + b'"\\ud83d\\ude00\\\\",' * 100_000 + b"0]}"
+    held = b'{"k":["\\u0000",' + pairs[6:]
+    korean = ('{"k":[' + '"한글",' * 100_000 + "0]}").encode()
+    for body, want, copies in ((plain, False, 0), (korean, False, 3), (pairs, False, 1), (held, True, 1)):
+        got, top = peak(stx.stx_body_holds, body)
+        assert got is want and top < copies * len(body) + 20_000, (body[:30], got, top, len(body))
+        assert top < peak(json.loads, body)[1], (body[:30], top)
+    out, top = peak(stx.stx_mended, held)
+    assert out == held.replace(b"\\u0000", b"\xef\xbf\xbd") and top < 4 * len(held) + 20_000, (top, len(held))
+    assert peak(json.loads, plain)[1] > 2 * len(plain)               # control: a parse makes every member
+    # mutant: the look by json.loads and a walk -> the first bound fails
 
 
 # ================================================================ 2. the edge on a small app
@@ -264,23 +375,33 @@ class _M(BaseModel):
     data: dict = {}
 
 
-def _small(ceiling=1 << 20, gated=True):
+def _small(gated=True):
+    """A small app of its own, with the edge in front of it or without. `seen` holds what each route was given: a
+    route that reads a body appends its bytes as the route gets them."""
     app = FastAPI()
     seen = []
     if gated:
         @app.middleware("http")
         async def edge(request, call_next):
-            return await stx.stx_gate(request, call_next, ceiling)
+            return await stx.stx_gate(request, call_next)
 
-    @app.post("/raw")
+    @app.post("/raw")                                    # no body model: the route reads its body by hand
     async def raw(request: Request):
         body = await request.body()
         seen.append(body)
         return {"sha": hashlib.sha256(body).hexdigest(), "n": len(body)}
 
+    @app.post("/free")                                   # no body model, and nothing reads the body
+    async def free():
+        return {"ok": True}
+
+    @app.get("/model")                                   # the path of the next route with another method, before it
+    async def page():
+        return {"page": True}
+
     @app.post("/model")
-    async def model(m: _M):
-        seen.append(m)
+    async def model(m: _M, request: Request):
+        seen.append(await request.body())
         return {"name": m.name, "data": m.data}
 
     @app.get("/p/{x}")
@@ -288,23 +409,31 @@ def _small(ceiling=1 << 20, gated=True):
         seen.append((x, q))
         return {"x": x, "q": q}
 
-    @app.post("/api/v1/admin/ban")
+    @app.post("/api/v1/matches")                         # in STX_MENDED
+    async def match(m: _M, request: Request):
+        seen.append(await request.body())
+        return {"name": m.name, "data": m.data}
+
+    @app.post("/api/v1/admin/ban")                       # in STX_EXEMPT
     async def ban(body: dict):
         seen.append(body)
         return {"ok": True}
 
-    @app.post("/api/v1/bug-reports")
-    async def bug(request: Request):
-        body = await request.body()
+    @app.post("/api/v1/bug-reports")                     # in STX_OWN_BODY
+    async def bug(body: dict):
         seen.append(body)
-        return {"n": len(body)}
+        return {"ok": True}
     return TestClient(app, raise_server_exceptions=False), seen
+
+
+def _whole(r):
+    """Everything an answer says: its status, its headers and its bytes."""
+    return r.status_code, sorted(r.headers.items()), r.content
 
 
 def test_small_the_path_is_refused_and_the_transport_carries_the_nul():
     c, seen = _small()
-    r = c.get("/p/a%00b")
-    assert (r.status_code, r.json(), seen) == (422, _detail("path"), [])
+    assert (_said(c.get("/p/a%00b")), seen) == ((422, _detail("path")), [])
     c, seen = _small(gated=False)                       # control (lib): %00 reaches the route as a NUL
     assert c.get("/p/a%00b").json()["x"] == "a\x00b"
     # mutant: drop the path check in stx_refusal -> 200 here
@@ -312,9 +441,9 @@ def test_small_the_path_is_refused_and_the_transport_carries_the_nul():
 
 def test_small_the_query_is_refused_by_name_and_cannot_hold_a_surrogate():
     c, seen = _small()
-    assert c.get("/p/a?q=x%00").json() == _detail("q")
-    assert c.get("/p/a?x%00=1").json() == _detail("query")
-    assert c.get("/p/a?" + "k" * 300 + "=%00").json() == _detail("k" * stx.STX_FIELD_MAX)    # a name is cut
+    assert _said(c.get("/p/a?q=x%00")) == (422, _detail("q"))
+    assert _said(c.get("/p/a?x%00=1")) == (422, _detail("query"))
+    assert _said(c.get("/p/a?" + "k" * 300 + "=%00")) == (422, _detail("k" * stx.STX_FIELD_MAX))    # a name is cut
     assert seen == []
     # (lib) Starlette decodes percent escapes as UTF-8 with replacement: a surrogate's UTF-8 form comes out
     # as replacement characters, so no lone surrogate can come out of a query (the reason the edge reads a
@@ -332,9 +461,13 @@ def test_small_a_json_body_is_refused_naming_the_leaf_before_the_route():
                         (b'{"data":{"keys":[1,2,3,{"msgctxt":"\\ud800"}]}}', "data.keys[3].msgctxt"),
                         (b'{"name":"\xed\xa0\x80"}', "name"),
                         ('{"name":"\\u0000"}'.encode("utf-16"), "name")):
-        r = c.post("/model", content=body, headers=JSON)
-        assert (r.status_code, r.json()) == (422, _detail(field)), body
+        assert _said(c.post("/model", content=body, headers=JSON)) == (422, _detail(field)), body
+    # a body that declares no length (chunked) is read like any other
+    r = c.post("/model", content=iter([b'{"name":', b'"\\u0000"}']), headers=JSON)
+    assert _said(r) == (422, _detail("name"))
     assert seen == []
+    # mutants: the route found by its path alone (/model takes GET too, and that route has no body model), or a
+    # body read only where a length is declared -> 200 here
 
 
 def test_small_lib_a_bounded_field_with_a_surrogate_is_a_500_without_the_edge():
@@ -343,19 +476,30 @@ def test_small_lib_a_bounded_field_with_a_surrogate_is_a_500_without_the_edge():
     c, _ = _small(gated=False)
     assert c.post("/model", content=b'{"name":"\\ud800"}', headers=JSON).status_code == 500
     c, _ = _small()
-    assert c.post("/model", content=b'{"name":"\\ud800"}', headers=JSON).json() == _detail("name")
+    assert _said(c.post("/model", content=b'{"name":"\\ud800"}', headers=JSON)) == (422, _detail("name"))
+
+
+CONTENT_TYPES = (None, "", "application/json", "APPLICATION/JSON", "application/json; charset=utf-8",
+                 "application/vnd.x+json", "application/problem+json;a=b",
+                 "application/x/y+json", "application/jsonx", "application/", "application/json, text/plain",
+                 "text/json", "text/plain", "application/xml", "json", ";")
 
 
 def test_small_lib_what_fastapi_parses_as_json_is_what_the_edge_reads():
-    """(lib) FastAPI 0.115 parses a body with no Content-Type, and application/*+json, as JSON."""
-    c, _ = _small(gated=False)
-    assert c.post("/model", content=b'{"name":"x"}').json()["name"] == "x"
-    c, seen = _small()
-    assert c.post("/model", content=b'{"name":"\\u0000"}').json() == _detail("name")
-    r = c.post("/model", content=b'{"name":"\\u0000"}', headers={"Content-Type": "application/vnd.x+json"})
-    assert r.json() == _detail("name")
-    r = c.post("/raw", content=b'"\\u0000"', headers={"Content-Type": "text/plain"})   # not JSON: untouched
-    assert r.status_code == 200 and seen == [b'"\\u0000"']
+    """(lib) For each Content-Type the route itself shows whether FastAPI 0.115 parsed the body (200) or gave the
+    model its bytes (422). The edge refuses such text exactly where FastAPI parses it."""
+    plain, _ = _small(gated=False)
+    gated, _ = _small()
+    parsed = []
+    for kind in CONTENT_TYPES:
+        headers = {} if kind is None else {"Content-Type": kind}
+        as_json = plain.post("/model", content=b'{"name":"x"}', headers=headers).status_code == 200
+        if as_json:
+            parsed.append(kind)
+        assert _total(stx._stx_json_type, kind) is as_json, kind
+        r = gated.post("/model", content=b'{"name":"\\u0000"}', headers=headers)
+        assert (_said(r) == (422, _detail("name"))) is as_json, (kind, r.text)
+    assert tuple(parsed) == CONTENT_TYPES[:7], parsed
 
 
 def test_small_ordinary_text_answers_as_without_the_edge_and_the_body_is_unchanged():
@@ -365,15 +509,16 @@ def test_small_ordinary_text_answers_as_without_the_edge_and_the_body_is_unchang
               for g in ORDINARY]
     bodies.append(b'{"name":"\\ud83d\\ude00","data":{"k":"\\u00e9"}}')      # escapes: an emoji as a pair
     for body in bodies:
-        for path in ("/raw", "/model"):
+        for path in ("/raw", "/model", "/api/v1/matches"):
             a = gated.post(path, content=body, headers=JSON)
             b = plain.post(path, content=body, headers=JSON)
-            assert (a.status_code, a.content) == (b.status_code, b.content), (path, body)
+            assert _whole(a) == _whole(b) and a.status_code == 200, (path, body, _whole(a), _whole(b))
     for g in ORDINARY:
         a, b = gated.get("/p/x", params={"q": g}), plain.get("/p/x", params={"q": g})
-        assert (a.status_code, a.content) == (b.status_code, b.content), repr(g)
+        assert _whole(a) == _whole(b) and a.status_code == 200, repr(g)
     raws_g = [s for s in seen_g if isinstance(s, bytes)]
-    assert raws_g == [s for s in seen_p if isinstance(s, bytes)] and raws_g   # (lib) body() is handed on
+    assert raws_g == [s for s in seen_p if isinstance(s, bytes)]             # (lib) body() is handed on
+    assert raws_g == [body for body in bodies for _ in range(3)]
     # mutant: stx_refusal reading request.stream() instead of request.body() -> the route reads b"" here
 
 
@@ -389,19 +534,12 @@ def test_small_a_body_that_json_refuses_keeps_todays_answer():
         broken.append(deep)
     for body in broken:
         assert len(body) < stx.STX_NAME_MAX
-        a, b = (c.post("/model", content=body, headers=JSON) for c in (gated, plain))
-        assert (a.status_code, a.content) == (b.status_code, b.content) and a.status_code in (400, 422), body[:40]
+        for path in ("/model", "/api/v1/matches"):
+            a, b = (c.post(path, content=body, headers=JSON) for c in (gated, plain))
+            assert a.status_code == b.status_code and a.status_code in (400, 422), (path, body[:40], a.text)
+            assert path != "/model" or _whole(a) == _whole(b), (path, body[:40])     # a mended body: its own offsets
     assert seen_g == [] and seen_p == []
     # mutant: the naming parse without its except -> a 500 for a text that is no JSON
-
-
-def test_small_a_body_past_the_ceiling_or_without_a_length_is_not_read():
-    c, seen = _small(ceiling=32)
-    body = b'{"name":"\\u0000","pad":"' + b"x" * 64 + b'"}'
-    assert c.post("/raw", content=body, headers=JSON).json()["n"] == len(body)
-    c, seen = _small()
-    r = c.post("/raw", content=iter([b'{"name":"\\u0000"}']), headers=JSON)   # chunked: no Content-Length
-    assert r.status_code == 200 and seen == [b'{"name":"\\u0000"}']
 
 
 def test_small_a_large_body_is_refused_as_a_whole_and_nothing_walks_it():
@@ -409,19 +547,15 @@ def test_small_a_large_body_is_refused_as_a_whole_and_nothing_walks_it():
     one event loop that serves everyone. Nothing does for a body that holds no such text, whatever its size."""
     c, seen = _small()
     named = b'{"pad":"' + b"x" * 1000 + b'","name":"\\u0000"}'
-    assert c.post("/model", content=named, headers=JSON).json() == _detail("name")
+    assert _said(c.post("/model", content=named, headers=JSON)) == (422, _detail("name"))
     pad = b'"' + b"x" * stx.STX_NAME_MAX + b'"'
 
-    def one_string(text, strict=True):
-        if strict:
-            raise AssertionError("parsed")
-        got = json.loads(text, strict=False)
-        assert isinstance(got, str)                      # the look: the whole text as one string, no member made
-        return got
-    whole, stx._stx_json = stx._stx_json, types.SimpleNamespace(loads=one_string, detect_encoding=json.detect_encoding)
+    def parsed(text):
+        raise AssertionError("parsed")
+    whole, stx._stx_json = stx._stx_json, types.SimpleNamespace(loads=parsed, detect_encoding=json.detect_encoding)
     try:
         r = c.post("/model", content=b'{"pad":' + pad + b',"name":"\\u0000"}', headers=JSON)
-        assert r.status_code == 422 and r.json() == _detail("body") and seen == [], r.text
+        assert (_said(r), seen) == ((422, _detail("body")), [])
         for body in (b'{"name":"\\ud83d\\ude00"}', b'{"data":{"pad":' + pad + b'},"name":"\\ud83d\\ude00"}'):
             r = c.post("/model", content=body, headers=JSON)
             assert r.status_code == 200 and r.json()["name"] == "😀", r.text
@@ -432,23 +566,26 @@ def test_small_a_large_body_is_refused_as_a_whole_and_nothing_walks_it():
 
 def test_small_a_body_that_no_route_takes_keeps_todays_answer():
     """With no route for the path, or another method, the answer is the 404 or the 405 of today, and a GET
-    answers as it does today: no GET route takes a body, so the edge reads none."""
+    answers as it does today: no GET route has a body model."""
     c, seen = _small()
     body = b'{"a":"\\u0000"}'
     assert c.post("/none", content=body, headers=JSON).status_code == 404
     assert c.post("/p/x", content=body, headers=JSON).status_code == 405       # /p/{x} takes GET alone
-    assert c.post("/none?x=%00", content=body, headers=JSON).json() == _detail("x")    # path and query: always
+    assert _said(c.post("/none?x=%00", content=body, headers=JSON)) == (422, _detail("x"))    # path and query: always
     assert seen == []
-    r = c.request("GET", "/p/x", content=body, headers=JSON)
+    found, stx._stx_route = stx._stx_route, None         # a GET's route is not looked for: the router does that
+    try:
+        r = c.request("GET", "/p/x", content=body, headers=JSON)
+    finally:
+        stx._stx_route = found
     assert (r.status_code, seen) == (200, [("x", "")])
-    # mutants: drop the `template is None` return -> the 404 and the 405 are 422; drop the method test -> the
-    # GET is 422
+    # mutants: drop the body_field test -> the 404 and the 405 are 422; drop the method test -> the GET is a 500
 
 
 def test_small_an_own_body_route_is_not_read_but_its_query_is():
     c, seen = _small()
     assert c.post("/api/v1/bug-reports", content=b'{"steam_id":"\\u0000"}', headers=JSON).status_code == 200
-    assert c.post("/api/v1/bug-reports?x=%00", content=b"{}", headers=JSON).json() == _detail("x")
+    assert _said(c.post("/api/v1/bug-reports?x=%00", content=b"{}", headers=JSON)) == (422, _detail("x"))
     # mutant: drop the STX_OWN_BODY test -> the first request is refused
 
 
@@ -456,26 +593,57 @@ def test_small_an_exempt_field_passes_and_its_siblings_do_not():
     c, seen = _small()
     assert c.post("/api/v1/admin/ban", content=b'{"reason":"\\u0000"}', headers=JSON).status_code == 200
     r = c.post("/api/v1/admin/ban", content=b'{"reason":"\\u0000","target_steam_id":"\\ud800"}', headers=JSON)
-    assert r.json() == _detail("target_steam_id")
+    assert _said(r) == (422, _detail("target_steam_id"))
     r = c.post("/model", content=b'{"reason":"\\u0000"}', headers=JSON)        # another route: no exemption
-    assert r.json() == _detail("reason")
+    assert _said(r) == (422, _detail("reason"))
+    large = b'{"reason":"\\u0000","pad":"' + b"x" * stx.STX_NAME_MAX + b'"}'   # nothing parses it: no exemption
+    assert _said(c.post("/api/v1/admin/ban", content=large, headers=JSON)) == (422, _detail("body"))
 
 
-def _asgi(app, parts):
-    """Drive app with a body that stops after `parts` and then a disconnect: (status, body)."""
+def test_small_the_report_of_a_finished_game_goes_on_with_such_text_replaced():
+    """A route in STX_MENDED is never refused for its body, whatever its size and whether or not it declares its
+    length: FastAPI and the route read U+FFFD where such a character stood, and the rest as it was sent."""
+    c, seen = _small()
+    body = (b'{"name":"Jo\\u0000e\\ud800","data":{"\\udfff":["\xed\xa0\x80 \\\\u0000"],"t":"\\ud83d\\ude00"},'
+            b'"x":"\\u0000"}')
+    want = {"name": "Jo�e�", "data": {"�": ["� \\u0000"], "t": "😀"}}
+    assert _said(c.post("/api/v1/matches", content=body, headers=JSON)) == (200, want)
+    assert seen == [body.replace(b"\\u0000", b"\xef\xbf\xbd", 1).replace(b"\\ud800", b"\xef\xbf\xbd")
+                    .replace(b"\\udfff", b"\xef\xbf\xbd").replace(b"\xed\xa0\x80", b"\xef\xbf\xbd")
+                    .replace(b'"x":"\\u0000"', b'"x":"\xef\xbf\xbd"')]
+    parts = [b'{"pad":"' + b"x" * stx.STX_NAME_MAX, b'","name":"\\u0000"}']
+    for content in (b"".join(parts), iter(parts)):
+        assert _said(c.post("/api/v1/matches", content=content, headers=JSON)) == (200, {"name": "�", "data": {}})
+    assert _said(c.post("/api/v1/matches?x=%00", content=b"{}", headers=JSON)) == (422, _detail("x"))
+    assert _said(c.post("/model", content=body, headers=JSON)) == (422, _detail("name"))     # control: another route
+    # mutants: the route not looked up in STX_MENDED -> the first request is a 422; the mended body not handed on
+    # -> the route reads the NUL
+
+
+def _asgi(app, parts, path="/model", method="POST", then="leaves", limit=5):
+    """Drive app with a request that announces 100 bytes and brings `parts`; the client then "leaves" or "waits"
+    (it neither sends more nor goes). (status, body), or the reason there is none: an exception's name, or
+    "no answer" after `limit` seconds."""
     msgs = [{"type": "http.request", "body": p, "more_body": True} for p in parts]
     sent = []
-    scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "POST",
-             "path": "/model", "raw_path": b"/model", "root_path": "", "query_string": b"", "scheme": "http",
+    scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": method,
+             "path": path, "raw_path": path.encode(), "root_path": "", "query_string": b"", "scheme": "http",
              "server": ("testserver", 80), "client": ("testclient", 1),
              "headers": [(b"content-type", b"application/json"), (b"content-length", b"100")]}
 
     async def receive():
+        if not msgs and then == "waits":
+            await asyncio.Event().wait()
         return msgs.pop(0) if msgs else {"type": "http.disconnect"}
 
     async def send(m):
         sent.append(m)
-    asyncio.run(app(scope, receive, send))
+    try:
+        asyncio.run(asyncio.wait_for(app(scope, receive, send), limit))
+    except asyncio.TimeoutError:
+        return "no answer", b""
+    except Exception as ex:
+        return type(ex).__name__, b""
     start = [m for m in sent if m["type"] == "http.response.start"]
     body = b"".join(m.get("body", b"") for m in sent if m["type"] == "http.response.body")
     return (start[0]["status"] if start else None), body
@@ -484,10 +652,26 @@ def _asgi(app, parts):
 def test_small_a_client_that_goes_away_mid_body_gets_fastapis_own_400():
     gated, _ = _small()
     plain, _ = _small(gated=False)
-    want = _asgi(plain.app, [b'{"name":'])
-    assert want == (400, b'{"detail":"There was an error parsing the body"}'), want    # (lib) today's answer
-    assert _asgi(gated.app, [b'{"name":']) == want
+    for path in ("/model", "/api/v1/matches"):
+        want = _asgi(plain.app, [b'{"name":'], path)
+        assert want == (400, b'{"detail":"There was an error parsing the body"}'), want    # (lib) today's answer
+        assert _asgi(gated.app, [b'{"name":'], path) == want, path
     # mutant: drop the ClientDisconnect arm in stx_refusal -> the gated app raises (a 500 and a traceback)
+
+
+def test_small_a_request_whose_body_nothing_reads_is_answered_while_its_upload_is_outstanding():
+    """No route for the path (404), another method (405), a GET, and a route that has no body model: the answer
+    waits for nothing the request only announced, as without the edge. A route with a body model waits for its
+    body, with the edge and without it."""
+    gated, _ = _small()
+    plain, _ = _small(gated=False)
+    for path, method, status in (("/none", "POST", 404), ("/p/x", "POST", 405), ("/p/x", "GET", 200),
+                                 ("/free", "POST", 200)):
+        want = _asgi(plain.app, [], path, method, then="waits")
+        assert want[0] == status and _asgi(gated.app, [], path, method, then="waits") == want, (path, method, want)
+    for c in (gated, plain):
+        assert _asgi(c.app, [b'{"name":'], then="waits", limit=0.5) == ("no answer", b"")
+    # mutant: the edge reads the body before it knows the route -> "no answer" for the first one
 
 
 # ================================================================ 3. the edge on the real app
@@ -533,6 +717,14 @@ def _routes():
 
 ROUTES = _routes()
 BODY_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+WITH_MODEL = {(m, r.path) for r in main.app.routes if isinstance(r, APIRoute) and r.body_field is not None
+              for m in r.methods}
+
+
+def _taken_by(method, path):
+    """The (method, template) that Starlette's router sends this request to."""
+    scope = {"type": "http", "method": method, "path": path, "root_path": "", "headers": []}
+    return next((method, r.path) for r in main.app.router.routes if r.matches(scope)[0] is Match.FULL)
 
 
 def _send(client, method, path, body=None, key=True):
@@ -544,25 +736,29 @@ def _send(client, method, path, body=None, key=True):
 
 
 def test_real_every_route_refuses_such_text_before_any_route_code(real):
-    """For every route of the real app: such text in the path, the query, and a JSON body's name and value
-    is refused 422 naming the field, and nothing reaches the probe; ordinary text in the same places
-    reaches the probe with the body unchanged. STX_OWN_BODY routes pass the body on; exempt fields pass."""
+    """For every route of the real app: such text in the path and the query, and for a route with a body model
+    in a JSON body's name and value, is refused 422 naming the field, and nothing reaches the probe; ordinary
+    text in the same places reaches the probe with the body unchanged. Such a body reaches a mended route with
+    U+FFFD in it, and every other route (one without a body model, one in STX_OWN_BODY) as it was sent."""
     client, seen = real
-    assert len(ROUTES) > 300, len(ROUTES)
-    wrong = []
+    assert len(ROUTES) > 300 and len(WITH_MODEL) > 50, (len(ROUTES), len(WITH_MODEL))
+    wrong, passed = [], set()
     for method, template in ROUTES:
         concrete = re.sub(r"\{[^}]*\}", "1", template)
+        key = _taken_by(method, concrete)
+        mended = key in stx.STX_MENDED
+        refused = key in WITH_MODEL and not mended and key not in stx.STX_OWN_BODY
         cases = [(concrete + "?zz=a%00", None, _detail("zz"))]
         if "{" in template:
             cases.append((re.sub(r"\{[^}]*\}", "a%00b", template), None, _detail("path")))
-        if method in BODY_METHODS and (method, template) not in stx.STX_OWN_BODY:
+        if refused:
             cases.append((concrete, b'{"ok":"\\u00fc","zz":"\\u0000"}', _detail("zz")))
             cases.append((concrete, b'{"zz":["x",{"y":"\\ud800"}]}', _detail("zz[1].y")))
             cases.append((concrete, b'{"\\udfff":1}', _detail("body")))
         for path, body, want in cases:
             before = len(seen)
             r = _send(client, method, path, body)
-            if r.status_code != 422 or r.json() != want or len(seen) != before:
+            if _said(r) != (422, want) or len(seen) != before:
                 wrong.append((method, template, path, body, r.status_code, r.text[:120]))
         ordinary = json.dumps({"zz": "日本語 😀 ü", "n": 1}, ensure_ascii=False).encode()
         before = len(seen)
@@ -571,12 +767,15 @@ def test_real_every_route_refuses_such_text_before_any_route_code(real):
         if r.status_code != 299 or len(seen) != before + 1 or (
                 method in BODY_METHODS and seen[-1][2] != ordinary):
             wrong.append((method, template, "ordinary", r.status_code, r.text[:120]))
-        if method in BODY_METHODS and (method, template) in stx.STX_OWN_BODY:
-            before = len(seen)
-            r = _send(client, method, concrete, b'{"zz":"\\u0000"}')
-            if r.status_code != 299 or len(seen) != before + 1:
-                wrong.append((method, template, "own body", r.status_code))
+        if method in BODY_METHODS and not refused:
+            before, body = len(seen), b'{"ok":"\\u00fc","zz":"\\u0000\\ud83d\\ude00"}'
+            r = _send(client, method, concrete, body)
+            want = body.replace(b"\\u0000", b"\xef\xbf\xbd") if mended else body
+            if r.status_code != 299 or len(seen) != before + 1 or seen[-1][2] != want:
+                wrong.append((method, template, "goes on", r.status_code, r.text[:120]))
+            passed.add(key)
     assert wrong == [], wrong[:20]
+    assert passed >= stx.STX_MENDED | set(stx.STX_OWN_BODY), passed
     # mutant: rate_limit_gate's first or second call_next left as it was -> internal or bypass routes reach
     # the probe with such text, and this test names them
 
@@ -589,18 +788,19 @@ def test_real_every_exempt_field_passes_and_its_siblings_are_refused(real):
         r = _send(client, method, concrete, json.dumps({field: "a\x00\ud800"}).encode())
         assert r.status_code == 299 and len(seen) == before + 1, (template, field, r.status_code, r.text)
         r = _send(client, method, concrete, json.dumps({field: "\x00", "zz": "\x00"}).encode())
-        assert r.json() == _detail("zz"), (template, field)
+        assert _said(r) == (422, _detail("zz")), (template, field)
     # mutant: stx_refusal's walk without the route's exempt names -> the first assertion fails for every entry
 
 
-# Every function of the api that reads a request's body by hand, with what checks its text. A route that has a
-# body model is read by FastAPI; the edge reads both kinds, unless the route is in STX_OWN_BODY.
+# Every function of the api that reads a request's body by hand. The edge reads a body only for a route that has
+# a body model, so each of these stands in front of its own check: its routes are in STX_OWN_BODY, unless the
+# body is no JSON.
 HAND_READERS = {
-    ("auto_logs.py", "_read_capped_body"): "STX_OWN_BODY (POST /api/v1/logs/auto)",
-    ("main.py", "_pc_batch_body"): "STX_OWN_BODY (POST /api/v1/pc/prints/discard-batch)",
-    ("main.py", "bridge_stream_chat"): "STX_OWN_BODY (POST /api/v1/internal/chat/bridge)",
-    ("main.py", "_sev_claimed_seat"): "the edge: a JSON body",
-    ("main.py", "admin_register_card_census"): "the edge: a JSON body",
+    ("auto_logs.py", "_read_capped_body"): "STX_OWN_BODY",
+    ("main.py", "_pc_batch_body"): "STX_OWN_BODY",
+    ("main.py", "bridge_stream_chat"): "STX_OWN_BODY",
+    ("main.py", "_sev_claimed_seat"): "STX_OWN_BODY",
+    ("main.py", "admin_register_card_census"): "STX_OWN_BODY",
     ("main.py", "pc_motion_upload"): "no JSON: its own type alone, a body of bytes",
     ("main.py", "pc_portrait_upload"): "no JSON: image/png alone, a body of bytes",
 }
@@ -608,7 +808,8 @@ HAND_READERS = {
 
 def test_real_no_get_route_takes_a_body_and_the_hand_readers_are_known():
     """The edge reads no body of a GET or a HEAD, so no such route may take one: none has a body model, and
-    none spells a function that reads a body by hand. A new hand reader fails here until it is named above."""
+    none spells a function that reads a body by hand. A new hand reader fails here until it is named above, and
+    a route that reads a JSON body by hand until it is in STX_OWN_BODY."""
     readers = set()
     for name in sorted(os.listdir(API_DIR)):
         if name.endswith(".py") and name != "storable_text.py":
@@ -622,13 +823,35 @@ def test_real_no_get_route_takes_a_body_and_the_hand_readers_are_known():
     assert [r.path for r in gets if r.body_field is not None] == []
     hand = re.compile(r"\b(?:%s)\b" % "|".join(sorted(fn for _, fn in HAND_READERS)))
     assert [r.path for r in gets if hand.search(inspect.getsource(r.endpoint))] == []
+    by_hand = {(m, r.path): r for r in main.app.routes if isinstance(r, APIRoute)
+               and hand.search(inspect.getsource(r.endpoint)) for m in r.methods}
+    no_json = {fn for (_, fn), how in HAND_READERS.items() if how != "STX_OWN_BODY"}
+    assert [key for key, r in by_hand.items() if r.body_field is not None] == []
+    assert {key for key, r in by_hand.items() if r.endpoint.__name__ not in no_json} == set(stx.STX_OWN_BODY) - {
+        ("POST", "/api/v1/bug-reports")}                 # the one own body that a model reads: it cleans
     # mutant: a GET route with a body model, or one more `await request.body()` -> named here
+
+
+def test_real_the_mended_routes_are_the_reports_the_client_keeps_and_sends_again():
+    """STX_MENDED against the game client's outbox (plugin/ApiClient.cs): every call of EnqueueFailedReport, by
+    the route its address names. The client deletes such a report when it is answered with a 4xx. The mended
+    routes are those of them that have a body model; the one other takes its arguments in the query."""
+    with open(os.path.join(HERE, "..", "..", "plugin", "ApiClient.cs"), encoding="utf-8-sig") as fh:
+        src = fh.read()
+    calls = list(re.finditer(r'(?<!void )\bEnqueueFailedReport\((?:\$"\{baseUrl\}([^"?{]+)"|url),', src))
+    assert len(calls) == len(re.findall(r"\bEnqueueFailedReport\(", src)) - 1 == 7, len(calls)     # less its declaration
+    kept = set()
+    for call in calls:                                   # a local `url`: its last value before the call
+        kept.add(call.group(1) or re.findall(r'string url = \$"\{baseUrl\}([^"?{]+)', src[:call.start()])[-1])
+    assert {("POST", path) for path in kept} == stx.STX_MENDED | {("POST", "/api/v1/report-disconnect")}, kept
+    assert ("POST", "/api/v1/report-disconnect") not in WITH_MODEL and stx.STX_MENDED <= WITH_MODEL
+    # mutant: a new durable report whose route is not in STX_MENDED -> named here
 
 
 def test_real_the_key_gate_and_the_rate_gate_answer_first(real, monkeypatch):
     client, seen = real
     r = _send(client, "POST", "/api/v1/internal/chat/post-zz?x=%00", b'{"a":"\\u0000"}', key=False)
-    assert (r.status_code, r.json(), seen) == (403, {"error": "forbidden"}, [])
+    assert (_said(r), seen) == ((403, {"error": "forbidden"}), [])
     monkeypatch.setattr(main, "_RL_BUCKETS", main._rl_defaultdict(main._rl_deque))
     now = main._rl_time.monotonic()
     main._RL_BUCKETS["testclient|g"].extend([now] * main._RL_GLOBAL[0])
@@ -638,21 +861,23 @@ def test_real_the_key_gate_and_the_rate_gate_answer_first(real, monkeypatch):
     # mutant: stx_gate called before the key check or before _rl_charge -> 422 here
 
 
-def test_real_a_path_that_nothing_counts_has_only_a_small_body_read(real):
-    """rate_limit_gate counts no request on its bypass list or beside /api/v1/. There the edge reads a body of at
-    most STX_NAME_MAX bytes, and one POST route stands there; on a counted path it reads up to _RL_MAX_BODY."""
+def test_real_a_body_of_any_size_is_looked_at_declared_or_not(real):
+    """The chat relay stands on rate_limit_gate's bypass list, the other route on a counted path. On both a body
+    past STX_NAME_MAX bytes is looked at, and one that declares no length: the look costs less than the parse
+    FastAPI makes of the body right after it."""
     client, seen = real
-    assert [(m, p) for m, p in ROUTES if m in BODY_METHODS
-            and (p in main._RATE_LIMIT_BYPASS or not p.startswith("/api/v1/"))] == [("POST", "/api/v1/chat/post")]
+    assert "/api/v1/chat/post" in main._RATE_LIMIT_BYPASS
+    set_apart = stx.STX_MENDED | set(stx.STX_OWN_BODY)
+    counted = min(p for m, p in WITH_MODEL - set_apart if m == "POST" and p.startswith("/api/v1/") and "{" not in p
+                  and "/internal/" not in p and p not in main._RATE_LIMIT_BYPASS)
     large = b'{"pad":"' + b"x" * stx.STX_NAME_MAX + b'","zz":"\\u0000"}'
-    r = _send(client, "POST", "/api/v1/chat/post", b'{"zz":"\\u0000"}')
-    assert r.status_code == 422 and r.json() == _detail("zz") and seen == [], r.text
-    r = _send(client, "POST", "/api/v1/chat/post", large)
-    assert r.status_code == 299 and seen[0][2] == large, r.text
-    r = _send(client, "POST", "/api/v1/shop/purchase", large)
-    assert r.status_code == 422 and r.json() == _detail("body") and len(seen) == 1, r.text
-    # mutants: _RL_MAX_BODY at the way on that nothing counts -> the second request is a 422; STX_NAME_MAX at
-    # the counted one -> the third reaches the probe
+    for path in ("/api/v1/chat/post", counted):
+        for body, field in ((b'{"zz":"\\u0000"}', "zz"), (large, "body")):
+            for content in (body, iter([body[:9], body[9:]])):
+                assert (_said(_send(client, "POST", path, content)), seen) == ((422, _detail(field)), []), path
+        ordinary = large.replace(b"\\u0000", b"\\u00fc")
+        assert _send(client, "POST", path, ordinary).status_code == 299 and seen.pop()[2] == ordinary, path
+    # mutant: a body read only where its declared length is small -> the large one reaches the probe
 
 
 def test_real_the_release_probe(real):
@@ -680,6 +905,10 @@ def test_every_table_entry_is_a_route_and_names_its_line():
     for (method, template), why in stx.STX_OWN_BODY.items():
         _route(method, template)
         assert re.search(r"\.py:\d+", why), why
+    for method, template in stx.STX_MENDED:
+        _route(method, template)
+        assert (method, template) not in stx.STX_OWN_BODY, template
+        assert (method, template) not in {(m, t) for m, t, _field, _why in stx.STX_EXEMPT}, template
 
 
 def test_exempt_ban_reason_is_cleaned_where_the_entry_says():
@@ -712,39 +941,194 @@ def test_own_body_discard_batch_checks_its_key_and_ids_before_any_bind():
             uuid.UUID("0b7d2f8e-3c4a-4c2a-9b1e-2f3a4b5c6d7" + bad[-1])
 
 
+def _refusal(fn, body):
+    """None, or the (status, field) of the EvidenceRefused that fn raises for body."""
+    try:
+        fn(body)
+    except Exception as ex:
+        if type(ex).__name__ == "EvidenceRefused":       # by name: section 7 runs copies of the modules
+            return ex.status, ex.field
+        raise AssertionError(repr(ex)) from ex
+    return None
+
+
+def _evidence_kinds():
+    """(kind, its check of a whole body: the envelope, then the record; a signed body that check accepts)."""
+    def whole(mod, envelope, record):
+        return lambda body: getattr(mod, record)(getattr(mod, envelope)(body))
+    sfx, ckit, cfx, ifx = (seat_evidence_fixtures, card_revision_kit, combat_evidence_fixtures,
+                           identity_clock_fixtures)
+    return (("seat", whole(seat_evidence, "parse_envelope", "parse_record"), sfx.envelope(sfx.base_record())),
+            ("card", whole(card_evidence, "parse_envelope", "parse_record"),
+             ckit.envelope(ckit.fixture_record("full_game"))),
+            ("combat", whole(combat_evidence, "parse_envelope", "parse_record"), cfx.envelope(cfx.a24_pair()[0])),
+            ("clock", whole(identity_clock_evidence, "ice_parse_envelope", "ice_parse_record"),
+             ifx.envelope(ifx.base_record())))
+
+
+def _written_twice(record, value):
+    """The record text with its first member written once more before it, holding the JSON text `value`: the parse
+    keeps the later one, and a jsonb cast reads both."""
+    name = next(iter(json.loads(record)))
+    return "{%s:%s,%s" % (json.dumps(name), value, record[1:])
+
+
+def test_own_body_evidence_refuses_such_text_in_the_envelope_and_inside_the_record():
+    """A record travels as a string that is a JSON text itself, so a walk over the envelope sees one string of
+    plain letters. Each of the four records is checked for such text in its own escapes, a member that a repeated
+    name overwrites included; each text of each envelope is held to a pattern that takes no such character."""
+    for kind, check, body in _evidence_kinds():
+        assert _refusal(check, body) is None, kind                         # control: the body as it is
+        for value, want in (('"x"', None), ('"\\u0000"', (422, "record_json")), ('"\\ud800"', (422, "record_json")),
+                            ('{"a":["\\udfff"]}', (422, "record_json")), ('{"\\u0000":1}', (422, "record_json")),
+                            ('"\\\\u0000 \\ud83d\\ude00"', None)):
+            got = _refusal(check, dict(body, record=_written_twice(body["record"], value)))
+            assert got == want, (kind, value, got)
+        for name in [k for k, v in body.items() if isinstance(v, str)]:
+            for bad in ("\x00", "\ud800"):
+                got = _refusal(check, {**body, name: body[name][:-1] + bad})
+                assert got is not None and got[0] in (400, 422), (kind, name, bad, got)
+    # mutants: record_storable's look, or the call of it in any of the four -> the second value is accepted
+
+
+def test_own_body_compat_holds_each_text_to_its_pattern():
+    body = {"seat_steam_id": SID, "outcome": "finding", "plugins": ["a.b.c"], "sig": "0" * 64}
+    assert _refusal(seat_evidence.check_compat, body) is None
+    for bad in ("\x00", "\ud800"):
+        for name, value in (("seat_steam_id", SID[:-1] + bad), ("outcome", "finding" + bad),
+                            ("plugins", ["a.b.c" + bad]), ("sig", "0" * 63 + bad)):
+            got = _refusal(seat_evidence.check_compat, {**body, name: value})
+            assert got is not None and got[0] in (400, 422), (name, bad, got)
+
+
+def _census(monkeypatch, cut=None):
+    """The card census route (without `cut`, when given) with stand-ins for its admin check and its store:
+    call(signature), and what the store was given."""
+    stored = []
+
+    async def admin(db, admin_steam_id, action, target, signature):
+        if signature != "good":
+            raise HTTPException(status_code=403, detail="Bad admin signature")
+
+    async def register(db, doc):
+        stored.append(doc)
+        return {"status": "registered"}
+
+    class Req:
+        async def body(self):
+            return b'{"digest":"d","census":{"cards":[["Card","a\\u0000"]]}}'
+    monkeypatch.setattr(main, "_require_admin", admin)
+    monkeypatch.setattr(main._cev, "register_census", register)
+    route = main.admin_register_card_census
+    route = _without(route, cut) if cut else route
+
+    def call(signature):
+        try:
+            return asyncio.run(route(request=Req(), admin_steam_id=SID, hmac_signature=signature, digest="d", db=None))
+        except HTTPException as ex:
+            return ex.status_code, ex.detail
+    return call, stored
+
+
+def test_own_body_the_card_census_asks_for_the_admin_first_and_stores_no_such_text(monkeypatch):
+    call, stored = _census(monkeypatch)
+    assert call("other") == (403, "Bad admin signature")
+    assert call("good") == (422, "census.cards[0][1] is not storable text") and stored == []
+    call, stored = _census(monkeypatch, "_storable_body_or_422(doc); ")
+    assert call("good") == {"status": "registered"} and len(stored) == 1      # control: without its check
+
+
 # ================================================================ 5. the routes' own checks and their order
 
+NO_WORDS = "(the text held no readable character)"
+
+
 def test_bug_report_cleans_every_text_but_steam_id():
-    r = schemas.BugReportRequest(steam_id=SID, display_name="Si\x00d\ud800", mod_version="1.\x00",
-                                 game_version="g\ud800", severity="high\x00", category="ui\ud800",
-                                 description="d\x00e\ud800", repro_steps="r\x00", log_text="l\x00")
+    r = _total(schemas.BugReportRequest, steam_id=SID, display_name="Si\x00d\ud800", mod_version="1.\x00",
+               game_version="g\ud800", severity="high\x00", category="ui\ud800",
+               description="d\x00e\ud800", repro_steps="r\x00", log_text="l\x00o\ud800g")
     assert (r.display_name, r.mod_version, r.game_version, r.severity, r.category, r.description,
-            r.repro_steps) == ("Sid", "1.", "g", "high", "ui", "de", "r")
-    assert r.log_text == "l\x00"                    # the log: errors="replace" to the file, no bind
-    assert schemas.BugReportRequest(steam_id="7656\x00", description="d").steam_id == "7656\x00"
-    assert schemas.BugReportRequest(steam_id="7656\ud800", description="d").steam_id == "7656\x00"   # stx_held
+            r.repro_steps, r.log_text) == ("Sid", "1.", "g", "high", "ui", "de", "r", "log")
+    assert _total(schemas.BugReportRequest, steam_id="7656\x00", description="d").steam_id == "7656\x00"
+    assert _total(schemas.BugReportRequest, steam_id="7656\ud800", description="d").steam_id == "7656\x00"   # stx_held
     # mutant: stx_clean on steam_id too -> the NUL case reads "7656"
+
+
+def test_bug_report_whose_words_are_all_such_text_is_still_taken():
+    """description has a lower bound of one character: cleaned to nothing it would be refused, and the attached
+    log with it. A field that was sent empty stays empty, so that bound answers it as before."""
+    r = _total(schemas.BugReportRequest, steam_id=SID, description="\x00\ud800", repro_steps="\x00", log_text="log")
+    assert (r.description, r.repro_steps, r.log_text) == (NO_WORDS, NO_WORDS, "log")
+    assert _total(schemas.BugReportRequest, steam_id=SID, description="d", repro_steps="").repro_steps == ""
+    with pytest.raises(ValueError):
+        schemas.BugReportRequest(steam_id=SID, description="")
 
 
 def test_bug_report_cleans_first_then_the_rule_then_the_cut():
     ticket = "Session Ticket: " + "a" * 20 + "\x00" + "b" * 20      # a credential split by a NUL
-    r = schemas.BugReportRequest(steam_id=SID, description=ticket, repro_steps=ticket)
-    for text in (r.description, r.repro_steps):
+    r = _total(schemas.BugReportRequest, steam_id=SID, description=ticket, repro_steps=ticket, log_text=ticket)
+    for text in (r.description, r.repro_steps, r.log_text):
         assert "a" * 20 + "b" * 20 not in text and "[redacted len=40" in text, text
-    r = schemas.BugReportRequest(steam_id=SID, description="\x00" * 8001 + "words", display_name="\x00" * 70 + "Sid")
-    assert (r.description, r.display_name) == ("words", "Sid")
+    full, schemas.BUG_REPORT_LOG_MAX_CHARS = schemas.BUG_REPORT_LOG_MAX_CHARS, 60
+    try:
+        r = _total(schemas.BugReportRequest, steam_id=SID, description="\x00" * 8001 + "words",
+                   display_name="\x00" * 70 + "Sid", log_text="words" + "\x00" * 60)
+    finally:
+        schemas.BUG_REPORT_LOG_MAX_CHARS = full
+    assert (r.description, r.display_name, r.log_text) == ("words", "Sid", "words")
     # mutants: the rule before the clean -> the joined 40 hex digits stand unredacted; the cut before the
-    # clean -> "" in place of "words" and "Sid"
+    # clean -> nothing in place of "words" and "Sid"
 
 
-def test_auto_log_cleans_first_then_the_cut_and_leaves_steam_id():
-    r = auto_logs.AutoLogRequest(steam_id="7656\x00", display_name="a\x00", mod_version="\x00" * 40 + "abc",
-                                 game_version="g\ud800", mode="m\ud800", room_name="r\x00",
-                                 opponent_steam_id="o\x00", series_id="s\ud800", log_text="l\x00")
+def test_auto_log_cleans_first_then_the_rule_then_the_cut_and_leaves_steam_id():
+    r = _total(auto_logs.AutoLogRequest, steam_id="7656\x00", display_name="a\x00", mod_version="\x00" * 40 + "abc",
+               game_version="g\ud800", mode="m\ud800", room_name="r\x00",
+               opponent_steam_id="o\x00", series_id="s\ud800", log_text="l\x00o\ud800g")
     assert (r.display_name, r.mod_version, r.game_version, r.mode, r.room_name, r.opponent_steam_id,
-            r.series_id) == ("a", "abc", "g", "m", "r", "o", "s")
-    assert r.steam_id == "7656\x00" and r.log_text == "l\x00"
-    # mutant: the join at auto_logs.py:1069 removed -> every field keeps its character
+            r.series_id, r.log_text) == ("a", "abc", "g", "m", "r", "o", "s", "log")
+    assert r.steam_id == "7656\x00"
+    ticket = "Session Ticket: " + "a" * 20 + "\x00" + "b" * 20
+    text = _total(auto_logs.AutoLogRequest, steam_id=SID, log_text=ticket).log_text
+    assert "a" * 20 + "b" * 20 not in text and "[redacted len=40" in text, text
+    full, auto_logs.BUG_REPORT_LOG_MAX_CHARS = auto_logs.BUG_REPORT_LOG_MAX_CHARS, 60
+    try:
+        text = _total(auto_logs.AutoLogRequest, steam_id=SID, log_text="words" + "\x00" * 60).log_text
+    finally:
+        auto_logs.BUG_REPORT_LOG_MAX_CHARS = full
+    assert text == "words"
+    # mutants: the join at auto_logs.py:1069 removed -> every field keeps its character; the clean of the log
+    # removed, or after the rule, or after the cut -> one of the log's three assertions fails
+
+
+def test_auto_log_refuses_a_claimed_id_that_holds_such_text_before_any_bind(monkeypatch, capsys):
+    """The claimed steam_id is compared with the session row's id and never cleaned: a NUL in it fails that
+    comparison, and the refusal prints it as its repr. A lone surrogate already fails the model's length bound
+    (pydantic refuses such a str), so the route answers its own 422 for the model."""
+    class Db:                                            # it answers the token look-up and takes nothing else
+        calls = 0
+
+        async def execute(self, stmt, params=None):
+            self.calls += 1
+            bound = types.SimpleNamespace(first=lambda: {"steam_id": SID})
+            return types.SimpleNamespace(mappings=lambda: bound)
+
+    async def session_ok(request, steam_id, db):
+        return steam_id == SID
+
+    async def nothing(*a, **k):
+        return None
+    monkeypatch.setattr(main, "_strict_steam_session_ok", session_ok)
+    monkeypatch.setattr(auto_logs, "_end_transaction", nothing)
+    for claimed, status, line in (("7656\x00", 401, "session check failed for '7656\\x00'"),
+                                  ("7656\ud800", 422, "refused 422: 1 invalid field(s)")):
+        async def body(request, cap, raw=json.dumps({"steam_id": claimed, "log_text": "l"}).encode()):
+            return raw
+        monkeypatch.setattr(auto_logs, "_read_capped_body", body)
+        request, db = types.SimpleNamespace(headers={"X-Session-Token": "t"}), Db()
+        with pytest.raises(HTTPException) as ex:
+            asyncio.run(auto_logs.upload_auto_log(request=request, db=db))
+        assert (ex.value.status_code, db.calls) == (status, 1), repr(claimed)
+        assert line in capsys.readouterr().out, repr(claimed)
 
 
 class _Db:
@@ -923,10 +1307,12 @@ def test_backstop_key_is_narrow():
     nul = _fake("CharacterNotInRepertoireError", "asyncpg.exceptions", sqlstate="22021")("x")
     enc = _fake("DataError", "asyncpg.exceptions", sqlstate="22000")("invalid input for query argument $1")
     enc.__cause__ = UnicodeEncodeError("utf-8", "\ud800", 0, 1, "surrogates not allowed")
-    assert stx.stx_backstop_key(_wrapped(nul)) and stx.stx_backstop_key(_wrapped(enc))
+    cast = _fake("UntranslatableCharacterError", "asyncpg.exceptions", sqlstate="22P05")("x")     # a jsonb cast's NUL
+    for such in (nul, enc, cast):
+        assert stx.stx_backstop_key(_wrapped(such)), repr(such)
     plain = _fake("DataError", "asyncpg.exceptions", sqlstate="22000")("no cause")
     for other in (plain, _fake("DivisionByZeroError", "asyncpg.exceptions", sqlstate="22012")("x"),
-                  _fake("UntranslatableCharacterError", "asyncpg.exceptions", sqlstate="22P05")("x"),
+                  _fake("InvalidTextRepresentationError", "asyncpg.exceptions", sqlstate="22P02")("x"),
                   _fake("UniqueViolationError", "asyncpg.exceptions", sqlstate="23505")("x"),
                   _fake("Other", "elsewhere", sqlstate="22021")("x")):
         assert not stx.stx_backstop_key(_wrapped(other)), type(other).__name__
@@ -953,17 +1339,30 @@ def _handler_app(with_handler=True, flags=None):
     @app.get("/zero")
     async def r_zero():
         raise _wrapped(_fake("DivisionByZeroError", "asyncpg.exceptions", sqlstate="22012")("x"))
+
+    @app.post("/api/v1/matches")                                # in STX_MENDED
+    async def r_match():
+        raise _wrapped(nul)
     return TestClient(app, raise_server_exceptions=False)
 
 
 def test_backstop_answers_422_and_every_other_database_error_as_today():
     c, plain = _handler_app(), _handler_app(with_handler=False)
-    r = c.get("/nul")
-    assert (r.status_code, r.json()) == (422, {"detail": "a value is not storable text"})
+    assert _said(c.get("/nul")) == (422, {"detail": "a value is not storable text"})
     a, b = c.get("/zero"), plain.get("/zero")
-    assert (a.status_code, a.content) == (b.status_code, b.content) == (500, b"Internal Server Error")
+    assert _whole(a) == _whole(b) and _said(a) == (500, "Internal Server Error")
     assert plain.get("/nul").status_code == 500                 # mutant: no handler -> 500
     # mutant: the handler without its key -> /zero answers 422
+
+
+def test_backstop_leaves_the_report_of_a_finished_game_a_500():
+    """The game's client deletes a report that is answered with a 4xx and sends one again that is answered with a
+    5xx: on a mended route the driver's refusal stays what it is today."""
+    c, plain = _handler_app(), _handler_app(with_handler=False)
+    a, b = c.post("/api/v1/matches"), plain.post("/api/v1/matches")
+    assert _whole(a) == _whole(b) and _said(a) == (500, "Internal Server Error")
+    assert _said(c.get("/nul"))[0] == 422                       # control: the same error on another route
+    # mutant: the handler without its STX_MENDED condition -> the report answers 422
 
 
 def test_backstop_lib_the_yield_dependency_has_exited_before_the_handler(monkeypatch):
@@ -984,8 +1383,11 @@ def test_backstop_raises_again_outside_an_http_request():
     nul = _fake("CharacterNotInRepertoireError", "asyncpg.exceptions", sqlstate="22021")("x")
     exc = _wrapped(nul)
     ws = types.SimpleNamespace(scope={"type": "websocket"})
-    with pytest.raises(DBAPIError):
-        asyncio.run(main._storable_text_refusal_handler(ws, exc))
+    try:
+        answer = asyncio.run(main._storable_text_refusal_handler(ws, exc))
+    except DBAPIError as raised:
+        answer = raised
+    assert answer is exc, answer
     # mutant: drop the scope test -> a 422 the websocket drops
 
 
@@ -1051,7 +1453,7 @@ def test_no_other_api_module_spells_a_top_level_name_of_the_module():
     """The route manifest gate folds a bare name into every route of a module that spells it."""
     with open(os.path.join(API_DIR, "storable_text.py"), encoding="utf-8") as fh:
         own = _module_level_names(fh.read())
-    assert {"stx_gate", "_stx_json", "STX_EXEMPT"} <= own, own          # control: the walk sees the module
+    assert {"stx_gate", "_stx_json", "STX_EXEMPT", "stx_mended"} <= own, own          # control: the walk sees the module
     clash = {}
     for name in sorted(os.listdir(API_DIR)):
         if name.endswith(".py") and name != "storable_text.py":
@@ -1065,15 +1467,15 @@ def test_no_other_api_module_spells_a_top_level_name_of_the_module():
 
 # ================================================================ 7. each check taken out alone
 
-def _copy_of(monkeypatch, name, cut=None, put=None):
-    """The api module `name`, run from its source as a module of its own; with `cut`, the one occurrence of it
-    is replaced by `put`."""
+def _copy_of(monkeypatch, name, cut=(), put=()):
+    """The api module `name`, run from its source as a module of its own; the one occurrence of each text of
+    `cut` is replaced by the text of `put` in the same place."""
     path = os.path.join(API_DIR, name + ".py")
     with open(path, encoding="utf-8") as fh:
         src = fh.read()
-    if cut is not None:
-        assert src.count(cut) == 1, (name, cut, src.count(cut))
-        src = src.replace(cut, put)
+    for old, new in zip(cut, put, strict=True):
+        assert src.count(old) == 1, (name, old, src.count(old))
+        src = src.replace(old, new)
     mod = types.ModuleType(name + "_copy")
     mod.__file__ = path
     monkeypatch.setitem(sys.modules, mod.__name__, mod)      # pydantic reads a model's module by its name
@@ -1081,13 +1483,26 @@ def _copy_of(monkeypatch, name, cut=None, put=None):
     return mod
 
 
-_FIRST_CLEAN = "            v = _schema_stx.stx_clean(v)    # NUL characters and lone surrogates out first (ZERO-BYTE-2)\n"
-_THE_RULE = "            v = _schema_logred.redact_credentials(v)    # the rule, over the text as sent\n"
+_TEXT_CLEAN = "            sent, v = v, _schema_stx.stx_clean(v)       # NUL characters and lone surrogates out first (ZERO-BYTE-2)\n"
+_TEXT_EMPTY = ("            if sent and not v:\n"
+               '                v = "(the text held no readable character)"     # an empty description would be refused, log and all\n')
+_TEXT_RULE = "            v = _schema_logred.redact_credentials(v)    # the rule, over the text as sent\n"
+_LOG_CLEAN = "            v = _schema_stx.stx_clean(v)                # NUL characters and lone surrogates out first (ZERO-BYTE-2)\n"
+_LOG_RULE = "            v = _schema_logred.redact_credentials(v)    # the rule, over the log as sent\n"
+_LOG_CUT = ("            if len(v) > BUG_REPORT_LOG_MAX_CHARS:\n"
+            "                v = v[-BUG_REPORT_LOG_MAX_CHARS:]       # then the tail is kept\n")
+_AUTO_CLEAN = "        v = _al_stx.stx_clean(v)  # ZERO-BYTE-2"
+_AUTO_RULE = "            v = log_redaction.redact_credentials(v)     # the rule, over the log as sent\n"
+_HELD_NUL = '0000"\n    rb"|'
+_HELD_AHEAD = r"(?!\\u[dD][c-fC-F])"
+_HELD_HIGH = "[89abAB][0-9a-fA-F][0-9a-fA-F]" + _HELD_AHEAD + '"\n    rb"|'
+_HELD_BEHIND = r"(?<!\\u[dD][89abAB][0-9a-fA-F][0-9a-fA-F]\\u[dD][c-fC-F])"
+_HELD_LOW = '    rb"|[c-fC-F]' + _HELD_BEHIND + "[0-9a-fA-F][0-9a-fA-F]))"
 
-# (the module, the text taken out, the text in its place, the test that fails then)
+# (the module, the text taken out, the text in its place, the test that fails then); two texts as two pairs
 CHECKS = (
     ("storable_text", r' or "\x00" in value', "", test_the_text_rule_is_mains),
-    ("storable_text", r'r"[\x00\ud800-\udfff]"', r'r"[\ud800-\udfff]"',
+    ("storable_text", r'r"[\x00\ud800-\udfff]+"', r'r"[\ud800-\udfff]+"',
      test_clean_takes_out_exactly_the_two_and_held_makes_surrogates_nul),
     ("storable_text", r'_STX_LONE.sub("\x00", value)', '_STX_LONE.sub("", value)',
      test_clean_takes_out_exactly_the_two_and_held_makes_surrogates_nul),
@@ -1103,31 +1518,46 @@ CHECKS = (
     ("storable_text", 'return way[:STX_FIELD_MAX] or "body"', 'return way or "body"',
      test_the_walk_needs_memory_for_the_depth_and_not_for_the_size),
     # the look at the bytes
-    ("storable_text", "    if isinstance(body, str):\n        text = body\n    elif ", "    if ",
+    ("storable_text", "    if isinstance(body, str):\n        body = body.encode", "    if isinstance(body, str):\n        return None\n        body = body.encode",
      test_the_look_at_the_bytes_finds_such_text_in_every_form),
-    ("storable_text", r'b"\\u" in body or ', "", test_the_look_at_the_bytes_finds_such_text_in_every_form),
-    ("storable_text", r'b"\xed" in body or ', "", test_the_look_at_the_bytes_finds_such_text_in_every_form),
-    ("storable_text", r' or b"\x00" in body:', ":", test_the_look_at_the_bytes_finds_such_text_in_every_form),
-    ("storable_text", "    if not stx_text_ok(text):\n", "    if False:\n",
+    ("storable_text", '        if not encoding.startswith("utf-8"):\n', "        if False:\n",
      test_the_look_at_the_bytes_finds_such_text_in_every_form),
-    ("storable_text", r'"\\u0000" in text or ', "", test_the_look_at_the_bytes_finds_such_text_in_every_form),
-    ("storable_text", r'"\\ud" in text or ', "", test_the_look_at_the_bytes_finds_such_text_in_every_form),
-    ("storable_text", r' or "\\uD" in text', "", test_the_look_at_the_bytes_finds_such_text_in_every_form),
-    ("storable_text", """text.replace('"', "/")""", "text", test_the_look_at_the_bytes_finds_such_text_in_every_form),
-    ("storable_text", ", strict=False", "", test_the_look_at_the_bytes_finds_such_text_in_every_form),
-    ("storable_text", """text.replace('"', "/")""", """text.replace('"', " ")""",
+    ("storable_text", r'b"\\u0000" in body or ', "", test_the_look_at_the_bytes_finds_such_text_in_every_form),
+    ("storable_text", r'b"\\ud" in body or ', "", test_the_look_at_the_bytes_finds_such_text_in_every_form),
+    ("storable_text", r'b"\\uD" in body or ', "", test_the_look_at_the_bytes_finds_such_text_in_every_form),
+    ("storable_text", " or _stx_raw_half(body))", ")", test_the_look_at_the_bytes_finds_such_text_in_every_form),
+    ("storable_text", "    except UnicodeDecodeError:\n        return True\n", "    except UnicodeDecodeError:\n        return False\n",
+     test_the_look_at_the_bytes_finds_such_text_in_every_form),
+    ("storable_text", _HELD_NUL, "", test_the_look_at_the_bytes_finds_such_text_in_every_form),
+    ("storable_text", _HELD_HIGH, "", test_the_look_at_the_bytes_finds_such_text_in_every_form),
+    ("storable_text", _HELD_LOW, '    rb"))', test_the_look_at_the_bytes_finds_such_text_in_every_form),
+    ("storable_text", r'    rb"|\xed[\xa0-\xbf][\x80-\xbf]")', '    rb"")',
+     test_the_look_at_the_bytes_finds_such_text_in_every_form),
+    ("storable_text", _HELD_AHEAD, "", test_the_look_at_the_bytes_answers_as_the_parse_and_the_walk_do),
+    ("storable_text", _HELD_BEHIND, "", test_the_look_at_the_bytes_answers_as_the_parse_and_the_walk_do),
+    ("storable_text", r'return body.replace(b"\\\\", b"\x00\x00")', "return body",
      test_the_look_at_the_bytes_answers_as_the_parse_and_the_walk_do),
-    ("storable_text", "return False                 # json.loads refuses it too", "return True",
-     test_the_look_at_the_bytes_leaves_a_text_that_is_no_json_to_the_route),
-    ("storable_text", r'    if "\x00" in text:' + "\n", "    if False:\n",
-     test_the_look_at_the_bytes_leaves_a_text_that_is_no_json_to_the_route),
-    ("storable_text", "return False                     # no such escape: json.loads refuses the text", "return True",
-     test_the_look_at_the_bytes_leaves_a_text_that_is_no_json_to_the_route),
+    ("storable_text", "    flat = _stx_flat(body)\n    return flat is not None and _STX_HELD.search(flat) is not None\n",
+     "    return stx_first_unstorable(_stx_json.loads(body)) is not None\n",
+     test_the_look_and_the_mending_need_memory_for_copies_of_the_text_and_for_no_member),
+    # the mending
+    ("storable_text", r'subn(b"\xef\xbf\xbd", flat)', r'subn(b"", flat)',
+     test_a_mended_body_parses_to_the_same_value_with_each_such_character_replaced),
+    ("storable_text", r'subn(b"\xef\xbf\xbd", flat)', r'subn(rb"\\ufffd", flat)',
+     test_a_text_that_is_no_json_raises_nothing_and_is_not_mended_into_one),
+    ("storable_text", r'text.replace(b"\x00\x00", b"\\\\") if count else body', "text if count else body",
+     test_a_mended_body_parses_to_the_same_value_with_each_such_character_replaced),
+    ("storable_text", r'b"\\\\") if count else body', r'b"\\\\")',
+     test_a_mended_body_parses_to_the_same_value_with_each_such_character_replaced),
+    ("storable_text", "            except UnicodeDecodeError:\n", "            except ZeroDivisionError:\n",
+     test_a_text_that_is_no_json_raises_nothing_and_is_not_mended_into_one),
+    ("storable_text", r'    if b"\x00" in body:' + "\n", "    if False:\n",
+     test_a_text_that_is_no_json_raises_nothing_and_is_not_mended_into_one),
+    # the edge
     ("storable_text", "    if len(body) > STX_NAME_MAX:\n", "    if False:\n",
      test_small_a_large_body_is_refused_as_a_whole_and_nothing_walks_it),
     ("storable_text", "    if not stx_body_holds(body):\n        return None\n", "",
      test_small_a_large_body_is_refused_as_a_whole_and_nothing_walks_it),
-    # the edge
     ("storable_text", '    if not stx_text_ok(path):\n        return _stx_answer(422, stx_detail("path"))\n', "",
      test_small_the_path_is_refused_and_the_transport_carries_the_nul),
     ("storable_text", r'if b"%00" in raw_query or b"\x00" in raw_query:', r'if b"\x00" in raw_query:',
@@ -1137,17 +1567,30 @@ CHECKS = (
     ("storable_text", "{field[:STX_FIELD_MAX]}", "{field}",
      test_small_the_query_is_refused_by_name_and_cannot_hold_a_surrogate),
     ("storable_text", 'request.method in ("GET", "HEAD") or ', "", test_small_a_body_that_no_route_takes_keeps_todays_answer),
-    ("storable_text", "    if template is None:\n", "    if False:\n", test_small_a_body_that_no_route_takes_keeps_todays_answer),
-    ("storable_text", "if match == _stx_Match.FULL:", "if match != _stx_Match.NONE:",
-     test_small_a_body_that_no_route_takes_keeps_todays_answer),
-    ("storable_text", " or (request.method, path) in STX_OWN_BODY", "",
+    ("storable_text", "    route = _stx_route(request.scope)\n", "    await request.body()\n    route = _stx_route(request.scope)\n",
+     test_small_a_request_whose_body_nothing_reads_is_answered_while_its_upload_is_outstanding),
+    ("storable_text", 'if getattr(route, "body_field", None) is None:', "if route is None:",
+     test_small_a_request_whose_body_nothing_reads_is_answered_while_its_upload_is_outstanding),
+    ("storable_text", ('if methods and scope.get("method") not in methods:', "if match == _stx_Match.FULL:"),
+     ("if False:", "if match != _stx_Match.NONE:"),
+     test_small_a_json_body_is_refused_naming_the_leaf_before_the_route),
+    ("storable_text", 'if methods and scope.get("method") not in methods:', 'if methods and scope.get("method") in methods:',
+     test_small_a_json_body_is_refused_naming_the_leaf_before_the_route),
+    ("storable_text", "    if key in STX_OWN_BODY:\n", "    if False:\n",
      test_small_an_own_body_route_is_not_read_but_its_query_is),
-    ("storable_text", ", _STX_EXEMPT_INDEX.get((request.method, template), frozenset())", "",
+    ("storable_text", "    if key in STX_MENDED:\n", "    if False:\n",
+     test_small_the_report_of_a_finished_game_goes_on_with_such_text_replaced),
+    ("storable_text", "        request._body = stx_mended(body)", "        stx_mended(body)",
+     test_small_the_report_of_a_finished_game_goes_on_with_such_text_replaced),
+    ("storable_text", ", _STX_EXEMPT_INDEX.get(key, frozenset())", "",
      test_small_an_exempt_field_passes_and_its_siblings_do_not),
     ("storable_text", "    if not content_type:\n        return True\n", "    if not content_type:\n        return False\n",
      test_small_lib_what_fastapi_parses_as_json_is_what_the_edge_reads),
     ("storable_text", ' or minor.endswith("+json")', "", test_small_lib_what_fastapi_parses_as_json_is_what_the_edge_reads),
-    ("storable_text", " or declared > ceiling", "", test_small_a_body_past_the_ceiling_or_without_a_length_is_not_read),
+    ("storable_text", 'message.get_content_maintype() == "application" and ', "",
+     test_small_lib_what_fastapi_parses_as_json_is_what_the_edge_reads),
+    ("storable_text", "    message = _stx_Message()\n", '    if content_type.lower().endswith("+json"):\n        return True\n    message = _stx_Message()\n',
+     test_small_lib_what_fastapi_parses_as_json_is_what_the_edge_reads),
     ("storable_text", "body = await request.body()", 'body = b"".join([c async for c in request.stream()])',
      test_small_ordinary_text_answers_as_without_the_edge_and_the_body_is_unchanged),
     ("storable_text", "    except (ValueError, RecursionError):\n", "    except ZeroDivisionError:\n",
@@ -1155,54 +1598,82 @@ CHECKS = (
     ("storable_text", "    except _stx_ClientDisconnect:\n", "    except ZeroDivisionError:\n",
      test_small_a_client_that_goes_away_mid_body_gets_fastapis_own_400),
     # the backstop's key
-    ("storable_text", 'getattr(link, "sqlstate", None) == "22021"', 'getattr(link, "sqlstate", None) is not None',
+    ("storable_text", 'getattr(link, "sqlstate", None) in ("22021", "22P05")', 'getattr(link, "sqlstate", None) is not None',
      test_backstop_key_is_narrow),
+    ("storable_text", '("22021", "22P05")', '("22021",)', test_backstop_key_is_narrow),
     ("storable_text", 'if type(link).__module__.split(".")[0] == "asyncpg":', "if True:", test_backstop_key_is_narrow),
     ("storable_text", "            if isinstance(link.__cause__, UnicodeEncodeError):\n                return True\n", "",
      test_backstop_key_is_narrow),
     # the two models that clean
-    ("schemas", _FIRST_CLEAN, "", test_bug_report_cleans_every_text_but_steam_id),
-    ("schemas", _FIRST_CLEAN + _THE_RULE, _THE_RULE + _FIRST_CLEAN,
+    ("schemas", _TEXT_CLEAN, "            sent = v\n", test_bug_report_cleans_every_text_but_steam_id),
+    ("schemas", _TEXT_CLEAN + _TEXT_EMPTY + _TEXT_RULE, _TEXT_RULE + _TEXT_CLEAN + _TEXT_EMPTY,
+     test_bug_report_cleans_first_then_the_rule_then_the_cut),
+    ("schemas", _TEXT_EMPTY, "", test_bug_report_whose_words_are_all_such_text_is_still_taken),
+    ("schemas", "            if sent and not v:\n", "            if not v:\n",
+     test_bug_report_whose_words_are_all_such_text_is_still_taken),
+    ("schemas", _LOG_CLEAN, "", test_bug_report_cleans_every_text_but_steam_id),
+    ("schemas", _LOG_CLEAN + _LOG_RULE, _LOG_RULE + _LOG_CLEAN, test_bug_report_cleans_first_then_the_rule_then_the_cut),
+    ("schemas", _LOG_CLEAN + _LOG_RULE + _LOG_CUT, _LOG_CUT + _LOG_CLEAN + _LOG_RULE,
      test_bug_report_cleans_first_then_the_rule_then_the_cut),
     ("schemas", '_schema_stx.stx_held(v) if info.field_name == "steam_id" else _schema_stx.stx_clean(v)',
      "_schema_stx.stx_clean(v)", test_bug_report_cleans_every_text_but_steam_id),
     ("auto_logs", 'v = v if info.field_name == "steam_id" else _al_stx.stx_clean(v); ', "",
-     test_auto_log_cleans_first_then_the_cut_and_leaves_steam_id),
+     test_auto_log_cleans_first_then_the_rule_then_the_cut_and_leaves_steam_id),
+    ("auto_logs", _AUTO_CLEAN, "        # ZERO-BYTE-2",
+     test_auto_log_cleans_first_then_the_rule_then_the_cut_and_leaves_steam_id),
+    ("auto_logs", (_AUTO_CLEAN, _AUTO_RULE), ("        # ZERO-BYTE-2", _AUTO_RULE + "            v = _al_stx.stx_clean(v)\n"),
+     test_auto_log_cleans_first_then_the_rule_then_the_cut_and_leaves_steam_id),
+    ("auto_logs", _AUTO_CLEAN, "        v = _al_stx.stx_clean(v[-BUG_REPORT_LOG_MAX_CHARS:])  # ZERO-BYTE-2",
+     test_auto_log_cleans_first_then_the_rule_then_the_cut_and_leaves_steam_id),
+    # the record inside an evidence envelope
+    ("seat_evidence", "    if _sev_stx.stx_body_holds(record_text):\n", "    if False:\n",
+     test_own_body_evidence_refuses_such_text_in_the_envelope_and_inside_the_record),
+    ("seat_evidence", '    record_storable(env["record_text"])\n', "",
+     test_own_body_evidence_refuses_such_text_in_the_envelope_and_inside_the_record),
+    ("card_evidence", '    se.record_storable(env["record_text"])\n', "",
+     test_own_body_evidence_refuses_such_text_in_the_envelope_and_inside_the_record),
+    ("combat_evidence", '    _sev.record_storable(env["record_text"])\n', "",
+     test_own_body_evidence_refuses_such_text_in_the_envelope_and_inside_the_record),
+    ("identity_clock_evidence", '    se.record_storable(env["record_text"])\n', "",
+     test_own_body_evidence_refuses_such_text_in_the_envelope_and_inside_the_record),
 )
 
 
 @pytest.mark.parametrize("name, cut, put, caught_by", CHECKS,
                          ids=["%02d-%s" % (i, c[3].__name__[5:45]) for i, c in enumerate(CHECKS)])
 def test_each_check_taken_out_alone_is_caught(monkeypatch, name, cut, put, caught_by):
-    """The test beside a check passes on a copy of its module and fails on the copy without that check."""
+    """The test beside a check passes on a copy of its module and fails on the copy without that check, by an
+    assertion of its own: any other exception is an error here too."""
     here, handle = sys.modules[__name__], {"storable_text": "stx"}.get(name, name)
+    cut, put = ((cut,), (put,)) if isinstance(cut, str) else (cut, put)
     monkeypatch.setattr(here, handle, _copy_of(monkeypatch, name))
     caught_by()
     monkeypatch.setattr(here, handle, _copy_of(monkeypatch, name, cut, put))
-    with pytest.raises((AssertionError, KeyError, TypeError, ValidationError, ClientDisconnect)):
+    with pytest.raises(AssertionError):
         caught_by()
 
 
-def test_the_backstop_handler_without_either_of_its_conditions_is_caught(monkeypatch):
+def test_the_backstop_handler_without_one_of_its_conditions_is_caught(monkeypatch):
     real_handler = main._storable_text_refusal_handler
-    for cut, caught_by in ((" or not _storable_text.stx_backstop_key(exc)",
+    for cut, caught_by in (("\n            or not _storable_text.stx_backstop_key(exc)",
                             test_backstop_answers_422_and_every_other_database_error_as_today),
-                           ('request.scope.get("type") != "http" or ',
+                           ("\n            or _storable_text.stx_is_mended(request.scope)",
+                            test_backstop_leaves_the_report_of_a_finished_game_a_500),
+                           ('request.scope.get("type") != "http"\n            or ',
                             test_backstop_raises_again_outside_an_http_request)):
         monkeypatch.setattr(main, "_storable_text_refusal_handler", _without(real_handler, cut))
-        with pytest.raises((AssertionError, pytest.fail.Exception)):
+        with pytest.raises(AssertionError):
             caught_by()
 
 
-_EDGE = "return await _storable_text.stx_gate(request, call_next, _RL_MAX_BODY)"
-_EDGE_SMALL = "return await _storable_text.stx_gate(request, call_next, _storable_text.STX_NAME_MAX)"
+_EDGE = "return await _storable_text.stx_gate(request, call_next)"
 _PLAIN = "return await call_next(request)"
 _NOT_COUNTED = '    if (not path.startswith("/api/v1/")) or path in _RATE_LIMIT_BYPASS:\n        '
 
 
 @pytest.mark.parametrize("line, before, path", (
     (_EDGE + "   # authorized bot", _PLAIN + "   # authorized bot", "/api/v1/internal/zz"),
-    (_NOT_COUNTED + _EDGE_SMALL, _NOT_COUNTED + _PLAIN, "/api/v1/mod-version"),
+    (_NOT_COUNTED + _EDGE, _NOT_COUNTED + _PLAIN, "/api/v1/mod-version"),
     ("    " + _EDGE + "  # ZERO-BYTE-2", "    " + _PLAIN + "  # ZERO-BYTE-2", "/api/v1/leaderboard"),
 ), ids=["internal", "not-counted", "counted"])
 def test_each_way_on_from_the_gate_carries_the_check(real, monkeypatch, line, before, path):
@@ -1250,12 +1721,19 @@ def test_live_the_driver_refusals_are_keyed_and_class_22_faults_are_not():
                         assert any(getattr(x, "sqlstate", None) == "22021" and type(x).__module__.startswith("asyncpg") for x in links)
                     else:                   # (lib) asyncpg's DataError caused by the encoder
                         assert any(isinstance(x, UnicodeEncodeError) for x in links)
-            for sql, params in (("SELECT 1/0", {}), ("SELECT CAST(:v AS int)", {"v": "x"}),
-                                ("SELECT CAST(:v AS jsonb)", {"v": '"\\u0000"'})):
+            # (lib) a jsonb cast refuses an escaped NUL as 22P05, which is keyed; an escaped lone surrogate as
+            # 22P02, the state of every malformed JSON text, which is not
+            for sql, value, state, keyed in (
+                    ("SELECT 1/0", None, "22012", False), ("SELECT CAST(:v AS int)", "x", None, False),
+                    ("SELECT CAST(:v AS jsonb)", '"\\u0000"', "22P05", True),
+                    ("SELECT CAST(:v AS jsonb)", '"\\ud800"', "22P02", False),
+                    ("SELECT CAST(:v AS jsonb)", '{"a":"\\u0000","a":1}', "22P05", True)):     # an overwritten value too
                 async with eng.connect() as c:
                     with pytest.raises(DBAPIError) as ex:
-                        await c.execute(text(sql), params)
-                    assert not stx.stx_backstop_key(ex.value), sql
+                        await c.execute(text(sql), {} if value is None else {"v": value})
+                    assert stx.stx_backstop_key(ex.value) is keyed, (sql, value, repr(ex.value))
+                    if state:
+                        assert getattr(ex.value.orig, "sqlstate", None) == state, (sql, value, repr(ex.value))
         finally:
             await eng.dispose()
     asyncio.run(run())

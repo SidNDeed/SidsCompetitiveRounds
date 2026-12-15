@@ -2200,14 +2200,14 @@ def test_the_helper_closure_stays_affordable():
     # the health route. The bound moves to 766, the measured value, for that
     # reason and no other.
     # ZERO-BYTE-2 (claude/zero-byte-2 over main 3a3d04ca, 2026-12-15),
-    # measured as in the paragraph above, on the lane's tree: 767 of 6720
+    # measured as in the paragraph above, on the lane's tree: 767 of 6729
     # indexed bindings at GET /api/v1/health against main's 766, the same
     # route. The difference at the route is one, the lane's build marker
     # main._STORABLE_TEXT_BUILD, which the health route reads in both arms;
     # health_check's only change against main is that keyword in its two
     # HealthResponse calls. The index's other new bindings (those of the
-    # module storable_text, main's helper and its exception handler) are not
-    # reached from the health route. The bound moves to 767, the measured
+    # module storable_text and those that its callers added to use it) are
+    # not reached from the health route. The bound moves to 767, the measured
     # value, for that reason and no other.
     assert code_worst <= 767, f"worst code closure {code_worst} of {total}"
 
@@ -2823,7 +2823,7 @@ def test_the_helper_closure_stays_affordable():
     # above; each marker is a literal and reaches no import. The bound moves
     # to 1074, the measured value, for that reason and no other.
     # ZERO-BYTE-2 (claude/zero-byte-2 over main 3a3d04ca, 2026-12-15),
-    # measured as for the code bound above: the lane reads 1075 of 6720
+    # measured as for the code bound above: the lane reads 1075 of 6729
     # indexed bindings at GET /api/v1/health against main's 1074. The
     # difference at the route is one, the lane's build marker
     # main._STORABLE_TEXT_BUILD, the code binding counted in the code tier
