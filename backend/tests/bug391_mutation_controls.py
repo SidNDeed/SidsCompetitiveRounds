@@ -689,17 +689,17 @@ MUTATIONS = [
         "arm reads is bound inside a branch the settled path skips, so the "
         "arm raises NameError AFTER the match row is inserted and the game is "
         "recorded but never paid — finding 1's outcome, reintroduced",
-        [("    _ovt_pod = set(await _ovt_podium_ids(db))",
+        [("    _ovt_pod = set(await _ovt_podium_ids_for_award(db))",
           "    if series[\"status\"] == \"active\":\n"
-          "        _ovt_pod = set(await _ovt_podium_ids(db))")],
+          "        _ovt_pod = set(await _ovt_podium_ids_for_award(db))")],
         ["test_the_settled_arm_pays_with_names_that_are_bound_before_it"],
     ),
     (
         "M37-TWIN-award-input-expression-rewritten",
         "inert twin at the M37 site: the same binding on the same path, the "
         "set built by a comprehension instead of a call",
-        [("    _ovt_pod = set(await _ovt_podium_ids(db))",
-          "    _ovt_pod = {_p for _p in await _ovt_podium_ids(db)}")],
+        [("    _ovt_pod = set(await _ovt_podium_ids_for_award(db))",
+          "    _ovt_pod = {_p for _p in await _ovt_podium_ids_for_award(db)}")],
         [ALL_GREEN],
     ),
     (

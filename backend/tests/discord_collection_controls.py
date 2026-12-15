@@ -320,11 +320,9 @@ ROWS = [
     V("14f", "test_pack_is_dropped_when_actor_ref_moved", [_NO_REREAD]),
     V("15", "test_leases_are_released_on_every_exit_path",
       [E(B, "_pc_reveal_run",
-         '                                                filename=f"{kind}.png"), **kwargs), timeout=budget)\n'
-         '                return "posted"',
-         '                                                filename=f"{kind}.png"), **kwargs), timeout=budget)\n'
+         '                return "posted"\n',
          "                await _pc_lease_release_all([lease_id for lease_id, _deadline in leases.values()])\n"
-         '                return "posted"'),
+         '                return "posted"\n'),
        E(B, "_pc_reveal_run",
          "    finally:\n        await _pc_lease_release_all([lease_id for lease_id, _deadline in leases.values()])",
          "    finally:\n        pass")],
