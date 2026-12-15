@@ -1194,7 +1194,7 @@ CENSUS_FILES = (
     "api/pc_steam.py", "api/pc_strip.py", "api/player_cards.py", "api/read_gate.py",
     "api/region_pick.py", "api/review_boot.py", "api/review_measures.py",
     "api/review_rules.py", "api/schemas.py", "api/seat_evidence.py",
-    "api/steamid64.py", "api/title_ladders.py", "api/tournament_bracket.py",
+    "api/steamid64.py", "api/storable_text.py", "api/title_ladders.py", "api/tournament_bracket.py",
     "api/tournaments.py",
     "tests/cf_pg.py", "tests/cf_pool.py", "tests/closed_walk.py",
     "tests/ladder_pg_harness.py", "tests/migration_table_ddl.py",
@@ -1256,6 +1256,24 @@ def test_dsn_census_reads_the_region_reader():
     got = dict(ro_census_frozen.FROZEN)
     got.update(ro_census.file_forms("api/geo_region.py", planted))
     plus = [d for d in ro_census.diff(got, ro_census_frozen.FROZEN) if d[0].startswith("api/geo_region.py")]
+    assert plus and all(d[1] == "+" for d in plus), plus
+    assert any(d[2] == "opener" for d in plus), plus
+
+
+def test_dsn_census_reads_the_storable_text_module():
+    """ZERO-BYTE-2: the edge's text check is in the fixed file set, its forms
+    are the two empty entries frozen by hand, and a connection opener planted
+    in its text is refused by the census."""
+    assert "api/storable_text.py" in CENSUS_FILES
+    path = os.path.join(BACKEND, "api", "storable_text.py")
+    with open(path, encoding="utf-8") as fh:
+        src = fh.read()
+    assert ro_census.file_forms("api/storable_text.py", src) == {
+        "api/storable_text.py": [], "api/storable_text.py" + ro_census.COMPLETE: []}
+    planted = src + "\n\nasync def _planted(dsn):\n    import asyncpg\n    return await asyncpg.connect(dsn)\n"
+    got = dict(ro_census_frozen.FROZEN)
+    got.update(ro_census.file_forms("api/storable_text.py", planted))
+    plus = [d for d in ro_census.diff(got, ro_census_frozen.FROZEN) if d[0].startswith("api/storable_text.py")]
     assert plus and all(d[1] == "+" for d in plus), plus
     assert any(d[2] == "opener" for d in plus), plus
 

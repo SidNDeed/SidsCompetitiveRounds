@@ -4182,3 +4182,17 @@ MOTION_SIZE_COUNT = 1
 for _k, _v in MOTION_SIZE_FROZEN.items():
     FROZEN[_k] = list(FROZEN.get(_k, [])) + list(_v)
 FROZEN_COUNT = FROZEN_COUNT + MOTION_SIZE_COUNT
+# ZERO-BYTE-2 (15 Dec 2026): api/storable_text.py joins CENSUS_FILES (main.py,
+# schemas.py and auto_logs.py import it). Its forms, reviewed by hand: none in
+# either layer (it imports json and re under private names, and inside its
+# functions names of fastapi and starlette; it opens no file and no connection,
+# and every getattr of it names its attribute). The derivation: 908 + 0 = 908.
+# Frozen by hand as two empty entries, so a form that appears in it later is a
+# '+' row of the diff.
+STORABLE_TEXT_FROZEN = {'api/storable_text.py': [], 'api/storable_text.py#complete': []}
+STORABLE_TEXT_COUNT = 0
+for _k, _v in STORABLE_TEXT_FROZEN.items():
+    FROZEN[_k] = list(FROZEN.get(_k, [])) + list(_v)
+FROZEN_COUNT = FROZEN_COUNT + STORABLE_TEXT_COUNT
+COMPLETE_FROZEN.setdefault('api/storable_text.py#complete', [])
+R10_FROZEN.setdefault('api/storable_text.py#complete', [])

@@ -265,7 +265,7 @@ from pydantic import BaseModel, Field, ValidationError, field_validator
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-import log_redaction             # the credential rule, standard library only
+import log_redaction; import storable_text as _al_stx  # noqa: E702 -- the credential rule, and ZERO-BYTE-2's cleaning: standard library only (one line: no line moves)
 from database import get_db
 from schemas import BUG_REPORT_LOG_MAX_CHARS
 
@@ -1066,7 +1066,7 @@ class AutoLogRequest(BaseModel):
         # Truncate rather than 422, for the same reason BugReportRequest does:
         # a hard max_length makes FastAPI reject the whole upload before the
         # handler runs, and an automatic upload has no user to retry it.
-        width = _FIELD_WIDTHS.get(info.field_name, 32)
+        v = v if info.field_name == "steam_id" else _al_stx.stx_clean(v); width = _FIELD_WIDTHS.get(info.field_name, 32)  # noqa: E702 ZERO-BYTE-2: NUL characters and lone surrogates out, then the cut; steam_id is compared with the session row's id, never cleaned (one line: no line moves)
         if isinstance(v, str) and len(v) > width:
             return v[:width]
         return v

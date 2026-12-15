@@ -448,7 +448,7 @@
           ],
           "main",
           "submit_bug_report",
-          "68b7b3cd010ccfb4199ecc6db144ec6393e75ba9"
+          "22a0edc1d68375d9951a11c9b464c2a3df71ae1d"
         ],
         [
           "/api/v1/bug-reports/events/recent",
@@ -1948,7 +1948,7 @@
           ],
           "main",
           "health_check",
-          "1aa4e109b1093de6ba73fb3305e399b30ed54611"
+          "375efdb3b9a8b5f6c1019acf8b5f1739f2475584"
         ],
         [
           "/api/v1/i18n/approved",
@@ -2101,7 +2101,7 @@
           ],
           "main",
           "bridge_stream_chat",
-          "5c4d58cab029e4945c70a2dc73becdd18c1487ef"
+          "8e6e8a6cbb3973de1ff3adb952f4fbecb87ed029"
         ],
         [
           "/api/v1/internal/chat/bridge-moderation",
@@ -2954,7 +2954,7 @@
           [],
           "main",
           "ws_chat",
-          "110003fd88badce4e31f47f49ed1f5b93da215f8"
+          "41739ad4cc79ec272e1a90f23fb80673be04633c"
         ],
         [
           "/api/v1/rating-preview/2v2",
@@ -3758,7 +3758,7 @@
           ],
           "auto_logs",
           "upload_auto_log",
-          "175798c7106c7ff021562481c59e6d0177dbd069"
+          "89713879ef961bf6aafc9eeb6052a0bbc3cc6053"
         ],
         [
           "/api/v1/internal/logs/auto/prune",
@@ -4239,7 +4239,7 @@
       [
         "main",
         "rate_limit_gate",
-        "bfe96fd8a3db1aa6999ee49c2a9965f8ed46a06d"
+        "e71f090d8d096d3ad17d37de9a2675b22685d660"
       ],
       [
         "main",
@@ -4262,6 +4262,11 @@
         "main",
         "_ffa_report_refusal_handler",
         "e5e6a0bde22212ee1f9e14c652d277e84bfea9f7"
+      ],
+      [
+        "main",
+        "_storable_text_refusal_handler",
+        "98537f26274452aab428a8edcdbc8596c332f1e6"
       ]
     ],
     "background_entry_points": [

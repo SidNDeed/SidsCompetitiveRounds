@@ -7235,13 +7235,13 @@ async def rate_limit_gate(request: Request, call_next):
         expected = os.getenv("API_SECRET_KEY", "")
         if not expected or request.headers.get("X-Internal-Key") != expected:
             return JSONResponse(status_code=403, content={"error": "forbidden"})
-        return await call_next(request)   # authorized bot — exempt from RL
+        return await _storable_text.stx_gate(request, call_next, _RL_MAX_BODY)   # authorized bot — exempt from RL
     if (not path.startswith("/api/v1/")) or path in _RATE_LIMIT_BYPASS:
-        return await call_next(request)
+        return await _storable_text.stx_gate(request, call_next, _storable_text.STX_NAME_MAX)   # nothing is counted here: a larger body is not read
     refusal = _rl_charge(request)
     if refusal is not None:
         return refusal
-    return await call_next(request)
+    return await _storable_text.stx_gate(request, call_next, _RL_MAX_BODY)  # ZERO-BYTE-2: the edge check runs after the key and rate gates (storable_text.py)
 
 
 def _rl_charge(request, force: bool = False):
@@ -8425,7 +8425,7 @@ async def health_check(db: AsyncSession = Depends(get_db)):
                               modlog_build=_MODLOG_BUILD, admin_overview_build=_ADMIN_OVERVIEW_BUILD, roster_owner_build=_ROSTER_OWNER_BUILD,
                               review_calibrate_build=_REVIEW_CALIBRATE_BUILD, qapply_build=_QAPPLY_BUILD, lfp_casual_build=_LFP_CASUAL_BUILD,
                               ban_sweep_build=_BAN_SWEEP_BUILD, ban_answers_build=_BAN_ANSWERS_BUILD, ban_record_build=_BAN_RECORD_BUILD,
-                              bot_text_build=_BOT_TEXT_BUILD, leave_free_build=_LEAVE_FREE_BUILD, query_text_build=_QUERY_TEXT_BUILD,
+                              bot_text_build=_BOT_TEXT_BUILD, leave_free_build=_LEAVE_FREE_BUILD, query_text_build=_QUERY_TEXT_BUILD, storable_text_build=_STORABLE_TEXT_BUILD,
                               account_deletion_lock_build=_ACCOUNT_DELETION_LOCK_BUILD,
                               build_manifest=_build_manifest.health_word(),
                               review_eval=_review_rules.review_eval(),
@@ -8511,7 +8511,7 @@ async def health_check(db: AsyncSession = Depends(get_db)):
                               modlog_build=_MODLOG_BUILD, admin_overview_build=_ADMIN_OVERVIEW_BUILD, roster_owner_build=_ROSTER_OWNER_BUILD,
                               review_calibrate_build=_REVIEW_CALIBRATE_BUILD, qapply_build=_QAPPLY_BUILD, lfp_casual_build=_LFP_CASUAL_BUILD,
                               ban_sweep_build=_BAN_SWEEP_BUILD, ban_answers_build=_BAN_ANSWERS_BUILD, ban_record_build=_BAN_RECORD_BUILD,
-                              bot_text_build=_BOT_TEXT_BUILD, leave_free_build=_LEAVE_FREE_BUILD, query_text_build=_QUERY_TEXT_BUILD,
+                              bot_text_build=_BOT_TEXT_BUILD, leave_free_build=_LEAVE_FREE_BUILD, query_text_build=_QUERY_TEXT_BUILD, storable_text_build=_STORABLE_TEXT_BUILD,
                               account_deletion_lock_build=_ACCOUNT_DELETION_LOCK_BUILD,
                               build_manifest=_build_manifest.health_word(),
                               review_eval=_review_rules.review_eval(),
@@ -25616,7 +25616,7 @@ async def ws_chat(ws: WebSocket):
                 data = _json.loads(raw)
             except Exception:
                 continue
-            if not isinstance(data, dict):
+            if not isinstance(data, dict) or _storable_text.stx_body_holds(raw):  # ZERO-BYTE-2: a frame holding text no bind can carry is dropped as one that is no object
                 continue
             # App-level keepalive — silently ignore, don't broadcast.
             if data.get("type") == "ping":
@@ -25914,7 +25914,7 @@ async def bridge_stream_chat(
         raise HTTPException(status_code=422, detail="invalid JSON")
     if not isinstance(payload, dict):
         raise HTTPException(status_code=422, detail="invalid JSON")
-    source = str(payload.get("source", "")).lower()
+    _storable_body_or_422(payload); source = str(payload.get("source", "")).lower()  # noqa: E702 ZERO-BYTE-2: before the replay entry and every bind (one line: main.py's line keys stay put)
     if source not in _BRIDGE_SOURCES:
         raise HTTPException(status_code=422, detail="unknown bridge source")
     message = str(payload.get("message", ""))[:500].strip()
@@ -51109,7 +51109,7 @@ async def submit_bug_report(req: BugReportRequest, request: Request, db: AsyncSe
         category = "other"
     # Bans part 2a (S5, BAN-R3): the route requires no session, so the claimed
     # id's ban is read here; an actively banned claimed id files no report.
-    await _ban_lock_and_gate(db, [req.steam_id], request)
+    _query_text_or_422(req.steam_id, "steam_id"); await _ban_lock_and_gate(db, [req.steam_id], request)  # noqa: E702 ZERO-BYTE-2: the one text refused, before its first bind (one line: main.py's line keys stay put)
 
     # Rate limit: 10 reports per 24h per Steam ID. Returns 429 so the client
     # can show a "slow down" toast. Admins are exempt (July 28, Sid hit the
@@ -93870,3 +93870,48 @@ def _lf_room_admitted(room) -> bool:
 # stay put). Reported on /health as `price_attest_build`; absent on any build
 # before it.
 _PRICE_ATTEST_BUILD = 1
+
+
+# ZERO-BYTE-2: text no PostgreSQL text bind can carry (a NUL character, a lone
+# surrogate) is refused at the edge with 422 "<field> is not storable text":
+# rate_limit_gate calls storable_text.stx_gate in place of call_next, so the key
+# gate and the rate gate answer first. This block stands at the end of the file
+# so that no line above it moves (main.py's line keys stay put); the gate, the
+# chat socket and the chat bridge reach these names only when they run.
+import storable_text as _storable_text  # noqa: E402
+
+
+def _storable_body_or_422(doc) -> None:
+    """A body a route parsed itself, before the route keeps anything of it:
+    refused 422 naming the first string (a name or a value, at any depth) that
+    no text bind can carry. The chat bridge reads its own body, so the edge
+    does not, and it calls this before its replay entry."""
+    field = _storable_text.stx_first_unstorable(doc)
+    if field is not None:
+        raise HTTPException(status_code=422, detail=_storable_text.stx_detail(field))
+
+
+async def _storable_text_refusal_handler(request: Request, exc: DBAPIError):
+    """The backstop for such text that reaches a bind in an http request
+    anyway (a body the edge did not read): the driver's refusal of it
+    (storable_text.stx_backstop_key) answers 422 "a value is not storable
+    text". Any other database error, and any error outside an http request,
+    is raised again, unchanged."""
+    if request.scope.get("type") != "http" or not _storable_text.stx_backstop_key(exc):
+        raise exc
+    return JSONResponse(status_code=422, content={"detail": _storable_text.STX_BACKSTOP_DETAIL})
+
+
+app.add_exception_handler(DBAPIError, _storable_text_refusal_handler)
+
+
+# Release-train verification plumbing, not a design mechanism: the build
+# marker of ZERO-BYTE-2, in which a NUL character or a lone surrogate in the
+# path, a query name or value, or a string of a JSON body is refused 422 at
+# the edge before any route code runs, and the bug report and the automatic
+# log upload take such text out of their texts. Build identity only. A code
+# constant, equal on both boxes by construction, probed by the release train
+# and read by nothing else (#306). Reported on /health as
+# `storable_text_build`; absent before it. The live signal beside it is
+# GET /api/v1/mod-version?x=%00: 422 on this build, 200 before it.
+_STORABLE_TEXT_BUILD = 1

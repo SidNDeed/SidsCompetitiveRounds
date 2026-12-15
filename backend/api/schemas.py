@@ -10,6 +10,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field, field_validator, model_serializer
 
 import log_redaction as _schema_logred   # the credential rule (standard library only); BugReportRequest applies it before its clamps
+import storable_text as _schema_stx   # ZERO-BYTE-2's cleaning (standard library only at import); BugReportRequest applies it first
 
 
 # ── Match Submission ───────────────────────────────────────────
@@ -1592,6 +1593,12 @@ class HealthResponse(BaseModel):
     # main's marker comment names). Build identity only. A code constant, equal
     # on both roles by construction; probed by the release train alone (#306). No default.
     query_text_build: int
+    # storable_text_build: release-train verification plumbing, not a design
+    # mechanism (main._STORABLE_TEXT_BUILD; 1 = this build refuses a NUL or a
+    # lone surrogate in the path, the query or a JSON body's strings at the
+    # edge). Build identity only. A code constant, equal on both roles by
+    # construction; probed by the release train alone (#306). No default.
+    storable_text_build: int
     # ban_region_file: geo_region.file_word(): "absent" (no file staged),
     # "refused" (the staged one failed a check), the build month (YYYY-MM, UTC)
     # or "pending" (main._ban_region_word: not read within 0.5 s). Nothing of
@@ -1762,11 +1769,16 @@ class BugReportRequest(BaseModel):
     @field_validator("steam_id", "display_name", "mod_version", "game_version",
                      "severity", "category", mode="before")
     @classmethod
-    def _clamp_short(cls, v):
+    def _clamp_short(cls, v, info):
         # Clamp short string fields to a safe length instead of letting an
         # over-length value trip max_length → 422. Generous ceilings (the Field
         # max_length above is the real DB-safe bound; this just prevents a hard
         # reject if a client somehow sends more).
+        # ZERO-BYTE-2: NUL characters and lone surrogates out first, then the
+        # cut. steam_id is never cleaned: the route refuses it (422) before its
+        # first bind, and a lone surrogate becomes a NUL here so the bound above
+        # can measure it (stx_held).
+        v = _schema_stx.stx_held(v) if info.field_name == "steam_id" else _schema_stx.stx_clean(v)
         if isinstance(v, str) and len(v) > 64:
             return v[:64]
         return v
@@ -1788,6 +1800,7 @@ class BugReportRequest(BaseModel):
     def _clamp_text(cls, v):
         # Keep the HEAD of free-text fields (the user's own words come first).
         if isinstance(v, str):
+            v = _schema_stx.stx_clean(v)    # NUL characters and lone surrogates out first (ZERO-BYTE-2)
             v = _schema_logred.redact_credentials(v)    # the rule, over the text as sent
             if len(v) > 8000:
                 v = v[:8000]                            # then the head is kept

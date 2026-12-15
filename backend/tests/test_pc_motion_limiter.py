@@ -9,9 +9,9 @@ the test's own passing case is the control (#391).
 import asyncio
 import os
 import sys
-import types
 
 import pytest
+from starlette.requests import Request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "api"))
@@ -36,11 +36,17 @@ class _Clock:
         return self.t
 
 
-class _Req:
-    def __init__(self, path, host, headers):
-        self.url = types.SimpleNamespace(path=path)
-        self.client = types.SimpleNamespace(host=host)
-        self.headers = headers
+def _Req(path, host, headers):
+    """A real Starlette Request, the form test_pc_rate_bucket.py builds: the
+    limiter's gate also runs ZERO-BYTE-2's edge check, which reads the
+    request's scope (its path, query string and headers). No body: no
+    Content-Length is sent, so the edge never reads one."""
+    return Request({
+        "type": "http", "method": "GET", "path": path, "raw_path": path.encode(),
+        "root_path": "", "query_string": b"", "scheme": "http",
+        "server": ("testserver", 8443), "client": (host, 50000),
+        "headers": [(k.lower().encode(), v.encode()) for k, v in headers.items()],
+    })
 
 
 @pytest.fixture

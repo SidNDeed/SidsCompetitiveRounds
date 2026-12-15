@@ -518,6 +518,11 @@ def _exception_handler_entry_points():
     refusal is serialised by it, so its body shape is reviewed here and
     fingerprinted like a route.
 
+    ZERO-BYTE-2 registered the second, `main._storable_text_refusal_handler`
+    for SQLAlchemy's `DBAPIError`. It answers 422 for the driver's refusal of
+    text no bind can carry, in an http request, and raises every other error
+    again (test_storable_text_gate.py, test_backstop_*).
+
     The assertion this replaces was "the section is empty". That was correct
     while it was true and is now the wrong shape, because it would have to be
     re-written for every handler ever added. What is asserted instead is the
@@ -2194,7 +2199,17 @@ def test_the_helper_closure_stays_affordable():
     # new binding, the helper main._query_text_or_422, is not reached from
     # the health route. The bound moves to 766, the measured value, for that
     # reason and no other.
-    assert code_worst <= 766, f"worst code closure {code_worst} of {total}"
+    # ZERO-BYTE-2 (claude/zero-byte-2 over main 3a3d04ca, 2026-12-15),
+    # measured as in the paragraph above, on the lane's tree: 767 of 6720
+    # indexed bindings at GET /api/v1/health against main's 766, the same
+    # route. The difference at the route is one, the lane's build marker
+    # main._STORABLE_TEXT_BUILD, which the health route reads in both arms;
+    # health_check's only change against main is that keyword in its two
+    # HealthResponse calls. The index's other new bindings (those of the
+    # module storable_text, main's helper and its exception handler) are not
+    # reached from the health route. The bound moves to 767, the measured
+    # value, for that reason and no other.
+    assert code_worst <= 767, f"worst code closure {code_worst} of {total}"
 
     # Imports are counted separately rather than folded in or waved through.
     # They roughly triple the closure -- measured 69 / 119 / 308 -- and that is
@@ -2807,7 +2822,14 @@ def test_the_helper_closure_stays_affordable():
     # main._QUERY_TEXT_BUILD, the code bindings counted in the code tier
     # above; each marker is a literal and reaches no import. The bound moves
     # to 1074, the measured value, for that reason and no other.
-    assert all_worst <= 1074, f"worst closure {all_worst} of {total}"
+    # ZERO-BYTE-2 (claude/zero-byte-2 over main 3a3d04ca, 2026-12-15),
+    # measured as for the code bound above: the lane reads 1075 of 6720
+    # indexed bindings at GET /api/v1/health against main's 1074. The
+    # difference at the route is one, the lane's build marker
+    # main._STORABLE_TEXT_BUILD, the code binding counted in the code tier
+    # above; the marker is a literal and reaches no import. The bound moves
+    # to 1075, the measured value, for that reason and no other.
+    assert all_worst <= 1075, f"worst closure {all_worst} of {total}"
 
 
 def _route_covering(module, name):
@@ -2981,10 +3003,12 @@ def test_the_manifest_covers_every_non_route_entry_point():
     raw_handlers = getattr(main.app, "exception_handlers", None) or {}
     assert raw_handlers, "the exception-handler recovery sees nothing at all"
     # ...and the first-party set is what the manifest says it is. The generic
-    # loop below asserts that for every section; this names the one handler
-    # this app registers, so DELETING it from both the app and the manifest --
-    # which the loop would call agreement -- still reddens here.
-    assert live["exception_handlers"] == [("main", "_ffa_report_refusal_handler")], (
+    # loop below asserts that for every section; this names the two handlers
+    # this app registers (the second since ZERO-BYTE-2), so DELETING one from
+    # both the app and the manifest -- which the loop would call agreement --
+    # still reddens here.
+    assert live["exception_handlers"] == [("main", "_ffa_report_refusal_handler"),
+                                          ("main", "_storable_text_refusal_handler")], (
         "the first-party exception-handler set changed. A handler is a "
         "request-path surface: adding, removing or renaming one is a review "
         "item, not a re-pin (repin_route_manifest.py refuses to do it)."
