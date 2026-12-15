@@ -26209,10 +26209,10 @@ async def _chat_moderator_scope(db: AsyncSession, steam_id: str):
 
     The moderator set is built from LIVE grants only (revoked_at IS NULL), so
     a revoked grant loses authority on the very next call with no cache to
-    invalidate. Zero-data callers (an unknown steam_id or one outside the domain,
-    never bound, or no grants) get (None, None) — every caller answers 403.
-    """
-    if not steam_id or not _mod_target_ok(steam_id):   # ZERO-BYTE-1: outside the one domain no authority, and never bound (as _is_admin_roster)
+    invalidate. An empty, unknown or grantless steam_id gets (None, None), and each
+    caller decides what that answers: most answer 403, and a target check reads it
+    as no moderator. A steam_id no text bind can carry is refused 422 before any read."""
+    if not steam_id or not _query_text_or_422(steam_id, "steam_id"):   # ZERO-BYTE-1: what no text bind can carry is refused 422, never bound
         return (None, None)
     if await _is_admin(db, steam_id):
         return ("admin", None)
@@ -26625,7 +26625,7 @@ async def chat_moderate_delete(req: _ChatModDeleteReq, request: Request,
     over `admin:{admin}:chat_delete:{message_id}`; moderators prove identity
     with their Steam session (they have no admin secret)."""
     # Bans part 2a: an actively banned moderator is refused on both branches.
-    await _ban_lock_and_gate(db, [req.steam_id], request)
+    _query_text_or_422(req.steam_id, "steam_id"); await _ban_lock_and_gate(db, [req.steam_id], request)  # noqa: E702 ZERO-BYTE-1: before the lock binds it
     role, langs = await _chat_moderator_scope(db, req.steam_id)
     if role is None:
         raise HTTPException(403, "Not a chat moderator")
@@ -26726,7 +26726,7 @@ async def _chat_mod_authn(db: AsyncSession, request: Request, req, action: str, 
     """Shared identity proof for the mute/unmute pair: admin HMAC for admins,
     Steam session for scoped moderators. An actively banned moderator is
     refused first, on both branches (bans part 2a)."""
-    await _ban_lock_and_gate(db, [req.steam_id], request)
+    _query_text_or_422(req.steam_id, "steam_id"); await _ban_lock_and_gate(db, [req.steam_id], request)  # noqa: E702 ZERO-BYTE-1: before the lock binds it
     role, langs = await _chat_moderator_scope(db, req.steam_id)
     if role is None:
         raise HTTPException(403, "Not a chat moderator")
@@ -27650,7 +27650,7 @@ async def internal_chat_discord_mute(
         raise HTTPException(422, "message_id required")
     if not _pg_text_ok(message_id):   # discord mute: the id of the message whose row names the target, before its read (r15)
         raise HTTPException(422, "message_id is not storable text")
-    actor_id = str(payload.get("actor_discord_id", "") or "")[:32]
+    actor_id = str(payload.get("actor_discord_id", "") or "")[:32]; _query_text_or_422(actor_id, "actor_discord_id")  # noqa: E702 ZERO-BYTE-1: before the mute binds it as muted_by
     actor = f"discord:{actor_id or 'unknown'}"
     actor_lang = str(payload.get("actor_channel_lang", "") or "").lower()[:16]
     mins = 0
@@ -27710,7 +27710,7 @@ async def internal_chat_lockdown(
     Messages in the GLOBAL relay channel — D1 F17's unified rule)."""
     _require_internal_key(x_internal_key)
     locked = bool(payload.get("locked"))
-    actor = f"discord:{str(payload.get('actor_discord_id', '') or 'unknown')[:32]}"
+    actor = f"discord:{str(payload.get('actor_discord_id', '') or 'unknown')[:32]}"; _query_text_or_422(actor, "actor_discord_id")  # noqa: E702 ZERO-BYTE-1: before the lockdown's modlog binds it
     await _set_chat_lockdown(db, locked, actor)
     await db.commit()
     _chat_lockdown_cache_set(locked)
@@ -28614,8 +28614,8 @@ def _i18n_validate(source: str, target: str, language: str) -> list:
 
 
 async def _i18n_role(db: AsyncSession, steam_id: str, language: str, scope: str):
-    """'admin' | 'moderator' | None. Admins pass every language (D3), and the
-    audit records the role distinctly."""
+    """'admin' | 'moderator' | None. Admins pass every language (D3); the audit records the role distinctly."""
+    _query_text_or_422(language, "lang")   # ZERO-BYTE-1: before any read; an admin returns below, and the route binds lang after
     if await _is_admin(db, steam_id):
         return "admin"
     row = (await db.execute(text(
@@ -51886,7 +51886,7 @@ async def ack_bug_report_posted(
     expected = os.getenv("API_SECRET_KEY", "")
     if not expected or x_internal_key != expected:
         raise HTTPException(status_code=403, detail="Invalid internal key")
-    res = await db.execute(text(
+    _query_text_or_422(report_id, "report_id"); res = await db.execute(text(  # noqa: E702 ZERO-BYTE-1: after the key check, before the UPDATE binds it
         "UPDATE bug_reports SET channel_posted_at = NOW() "
         "WHERE id::text = :rid AND channel_posted_at IS NULL"
     ), {"rid": report_id})
@@ -88448,7 +88448,7 @@ async def internal_moderation_case_act(
     the core re-checks that account's grant — the bot holds no authority and
     the link is checked at act time, not at post time."""
     _require_internal_key(x_internal_key)
-    actor_discord_id = str(payload.get("actor_discord_id", "") or "")[:32]
+    actor_discord_id = str(payload.get("actor_discord_id", "") or "")[:32]; _query_text_or_422(actor_discord_id, "actor_discord_id")  # noqa: E702 ZERO-BYTE-1: before the account read binds it
     if not actor_discord_id:
         raise HTTPException(status_code=422, detail="actor_discord_id required")
     linked = (await db.execute(text(
@@ -93814,30 +93814,30 @@ async def _lf_ovt_room_exit(db: AsyncSession, steam_id: str, cause, series_id) -
 
 
 def _query_text_or_422(value, field: str):
-    """A caller-sent query value, before any statement binds it (ZERO-BYTE-1):
+    """A caller-sent value, before any statement binds it (ZERO-BYTE-1):
     refused 422 naming the field when a text bind cannot carry it
-    (_pg_text_ok: a NUL character, a lone surrogate); None and every other
-    string go on as sent. Before it, such a value reached PostgreSQL and the
-    route answered 500. It stands near the end of the file, before the
-    room-form block of LEAVE-FREE-1, so that no line above it moves (main.py's
-    line keys stay put; no test keys a line below it). Its callers run only
-    after the module has loaded."""
+    (_pg_text_ok); None and every other string go on as sent. A query string
+    can carry a NUL character but never a lone surrogate (Starlette decodes
+    percent escapes as UTF-8 with replacement); a JSON body can carry either.
+    Before it, such a value failed its bind and the route answered 500. It
+    stands near the end of the file, before LEAVE-FREE-1's room-form block, so
+    no line above it moves (main.py's line keys stay put); callers run later."""
     if value is not None and not _pg_text_ok(value):
         raise HTTPException(status_code=422, detail=f"{field} is not storable text")
     return value
 
 
 # Release-train verification plumbing, not a design mechanism: the build
-# marker of ZERO-BYTE-1, in which the admin bug list, the four evidence views
-# and the quarantine triage cursor refuse a query value no text bind can carry
-# (422) before any statement binds it, and the chat moderator scope gives an
-# id outside the moderation target's domain no authority without binding it.
-# It names build identity only: the batch adds no route, and what it changes
-# is seen by no phase of the release train (learnings 780, 794). A code
-# constant, equal on both boxes by construction, probed by the release train
-# and read by nothing else (#306). It stands beside the helper, so that no
-# line above it moves. Reported on /health as `query_text_build`; absent on
-# any build before it.
+# marker of ZERO-BYTE-1, in which these caller-sent values are refused 422,
+# before any statement binds them, when no text bind can carry them: the admin
+# bug list's filters, the four evidence views' game key, the quarantine triage
+# cursor, a steam id at the chat moderator scope, the caller's steam id in the
+# five chat moderation POSTs, the language given to the portal's role read,
+# the bot's actor id (case-act, the Discord mute, the lockdown) and the report
+# id of its channel-posted ack. Build identity only: the batch adds no route,
+# and no phase of the release train sees what it changes (learnings 780, 794).
+# A code constant equal on both boxes, probed by the release train and read by
+# nothing else (#306). Reported on /health as `query_text_build`; absent before it.
 _QUERY_TEXT_BUILD = 1
 
 
