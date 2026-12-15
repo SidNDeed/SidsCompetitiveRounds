@@ -30,8 +30,10 @@ import hmac
 import inspect
 import os
 import pathlib
+import re
 import sys
 import types
+import uuid
 
 import pytest
 
@@ -132,10 +134,18 @@ def _request(version):
                                  state=types.SimpleNamespace(mod_version=version))
 
 
-async def _routes(schema, body):
+async def _routes(name, body):
+    """Runs body(db) in a schema of its own. Each call draws a fresh suffix of
+    ten hex digits for the name it is given, as other database tests here
+    do (the ae_* schemas), so runs that share one DSN work in different schemas
+    and do not drop each other's. A schema name cannot be a bind parameter, so
+    the drawn name must match a plain shape before it is written into SQL."""
     import asyncpg
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+    schema = "%s_%s" % (name, uuid.uuid4().hex[:10])
+    if not re.fullmatch(r"[a-z0-9_]{1,63}", schema):
+        raise ValueError("schema name %r is not of the form [a-z0-9_]{1,63}" % schema)
     conn = await asyncpg.connect(_pg_dsn())
     try:
         await conn.execute('DROP SCHEMA IF EXISTS "%s" CASCADE' % schema)
@@ -231,7 +241,7 @@ async def _look(db):
     owned = [tuple(r) for r in (await db.execute(text(
         "SELECT s.sku, pi.purchase_price FROM player_items pi"
         " JOIN shop_items s ON s.id = pi.item_id JOIN players p ON p.id = pi.player_id"
-        " WHERE p.steam_id = :b ORDER BY s.sku"), {"b": BUYER})).all()]
+        " WHERE p.steam_id = CAST(:b AS VARCHAR) ORDER BY s.sku"), {"b": BUYER})).all()]
     ledger = [tuple(r) for r in (await db.execute(text(
         "SELECT reason, amount, reference_id FROM gold_transactions ORDER BY id"))).all()]
     return {"bal": bal, "owned": owned, "ledger": ledger}
