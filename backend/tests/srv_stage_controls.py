@@ -99,13 +99,33 @@ ROWS = [
                  '            and (true_roster - held) <= att)\n',
                  '    return (steam_id in true_roster and att <= true_roster)\n', 1)]},
     # NX3: H is taken from what the caller left out, not the server's rows.
+    # The attest route resolves its roster twice under the room lock and
+    # applies the same check to each resolution; either site alone is masked
+    # by the other (REGISTRY-MASK-1: a first-site-only mutant stayed GREEN),
+    # so the mutant plants the change at both, as rdm_controls M4.3 does. The
+    # twin is the site comment at both places.
     {"row": "M3.14", "node": DT + "test_t3_6_attest_without_a_server_hold_is_refused",
      "tag": "T3.6 no server hold",
      "mutant": [(MAIN,
                  '            _rdm_ok = _rdm_attest_ok(roster, true_roster, _s2_held, req.steam_id)\n',
                  '            _rdm_ok = _rdm_attest_ok(roster, true_roster,\n'
                  '                                     true_roster - set(roster), req.steam_id)\n',
-                 1)]},
+                 1),
+                (MAIN,
+                 '            _final_ok = _rdm_attest_ok(roster, final_roster, _final_held, req.steam_id)\n',
+                 '            _final_ok = _rdm_attest_ok(roster, final_roster,\n'
+                 '                                       final_roster - set(roster), req.steam_id)\n',
+                 1)],
+     "twin": [(MAIN,
+               '            _rdm_ok = _rdm_attest_ok(roster, true_roster, _s2_held, req.steam_id)\n',
+               '            # rdm control twin: inert\n'
+               '            _rdm_ok = _rdm_attest_ok(roster, true_roster, _s2_held, req.steam_id)\n',
+               1),
+              (MAIN,
+               '            _final_ok = _rdm_attest_ok(roster, final_roster, _final_held, req.steam_id)\n',
+               '            # rdm control twin: inert\n'
+               '            _final_ok = _rdm_attest_ok(roster, final_roster, _final_held, req.steam_id)\n',
+               1)]},
     # NX3: the headroom counts only the live fighters.
     {"row": "M3.15", "node": DT + "test_t3_6_attest_over_the_server_held_set",
      "tag": "T3.6 headroom",
