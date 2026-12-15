@@ -410,10 +410,12 @@ def test_the_exempt_account_reads_its_entry_rungs_owned_without_a_row():
 
 # -- Round 2, finding 6: what a client older than 1.41.0 is shown -------------
 #
-# No released client calls this route. Every release before v1.41.0 is read
-# here by its commit (release_commits.py), and none of its plugin sources names
-# the route's path segment or its parser, so no X-Mod-Version shaping can change
-# what such a client is shown: a 1.40.3 player sees the ladders only through
+# The v1.41.0 client calls this route (plugin/ApiClient.cs at that release's
+# commit); no release before it does. Every tagged release before v1.41.0 is
+# read here by its commit (release_commits.py; v1.35.3 has no tag), and none of
+# its plugin sources names the route's path segment or its parser, so no
+# X-Mod-Version shaping can change what such a client is shown: a 1.40.3
+# player sees the ladders only through
 # /api/v1/shop/items -- the 32 tier-1 rungs as ordinary titles for sale, an
 # earned rung only to its owner (the 'achievement' pool rule), and the two
 # retired titles gone.

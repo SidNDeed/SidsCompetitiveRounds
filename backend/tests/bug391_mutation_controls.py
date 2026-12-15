@@ -687,8 +687,9 @@ MUTATIONS = [
         "M37-an-award-input-is-bound-only-on-the-live-path",
         "added row B16 (sibling sweep of finding 9, #432): a name the paying "
         "arm reads is bound inside a branch the settled path skips, so the "
-        "arm raises NameError AFTER the match row is inserted and the game is "
-        "recorded but never paid — finding 1's outcome, reintroduced",
+        "arm raises NameError after the match row is inserted and before the "
+        "transaction commits: the insert rolls back, and a report on a "
+        "settled series records nothing and pays nothing",
         [("    _ovt_pod = set(await _ovt_podium_ids_for_award(db))",
           "    if series[\"status\"] == \"active\":\n"
           "        _ovt_pod = set(await _ovt_podium_ids_for_award(db))")],
@@ -1125,6 +1126,8 @@ def main() -> int:
         if why or base["failed"]:
             print(f"baseline is not a green verdict: "
                   f"{why or sorted(base['failed'])}")
+            for backup in backups.values():     # nothing was planted
+                backup.unlink(missing_ok=True)
             return 2
         expected_total = base["ran"]
         print(f"[baseline] every run below must account for "
