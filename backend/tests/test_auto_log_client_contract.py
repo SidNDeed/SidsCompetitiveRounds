@@ -126,10 +126,20 @@ def test_each_conditional_field_is_accepted_absent(field):
 
 
 def test_the_log_text_is_accepted_with_every_escape_the_client_writes():
-    log = "tab\there\r\nquote\"back\\slash\x00nul\x1besc\x7fdel end"
+    log = "tab\there\r\nquote\"back\\slash\x1besc\x7fdel end"
     got = _accept(_client_body(log_text=log))
     # the credential rule leaves a log with no ticket as sent
     assert got.log_text == log
+
+
+def test_the_log_text_loses_only_the_zero_character_the_client_escapes():
+    """The client escapes a zero character too, and no text column can hold
+    one: the model takes it out before the credential rule reads the log
+    (ZERO-BYTE-2). Every other character stays as sent."""
+    log = "tab\there\r\nquote\"back\\slash\x00nul\x1besc\x7fdel end"
+    body = _client_body(log_text=log)
+    assert b"\\u0000" in body
+    assert _accept(body).log_text == log.replace("\x00", "")
 
 
 def test_the_largest_log_the_client_sends_is_accepted_whole():

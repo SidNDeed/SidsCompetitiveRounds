@@ -14,7 +14,7 @@ file shows, in order:
   3. the edge on the real app's route list, with a probe as the innermost layer so no route code runs: every
      route refuses such a path and query before the probe, every route with a body model such a body, and
      ordinary text passes to it; the mended routes are the reports the client keeps and sends again; the key
-     gate and the rate gate answer first; the release probe;
+     gate, the rate gate and the read gate answer first; the release probe;
   4. each exemption held against its cleaning line, and each STX_OWN_BODY entry against its own check;
   5. the routes' own checks and their order: the bug report and the automatic log clean (clean, then the
      credential rule, then the cut) and refuse steam_id alone; the evidence routes refuse such text in an
@@ -317,10 +317,20 @@ def test_a_mended_body_parses_to_the_same_value_with_each_such_character_replace
         assert _total(stx.stx_mended, body) == want, body
 
 
+def _characters(text):
+    """The characters of text as json.loads decodes it, or None when its bytes are no text."""
+    try:
+        return text.decode(json.detect_encoding(text), "surrogatepass")
+    except UnicodeDecodeError:
+        return None
+
+
 def test_a_text_that_is_no_json_raises_nothing_and_is_not_mended_into_one():
-    """For a text json.loads refuses (a raw NUL, an escape that is none, bytes that are no text) the look promises
-    no answer: it raises nothing, and what stx_mended makes of the text is refused too. So the route answers such
-    a body as it does today."""
+    """For a text json.loads refuses (an escape that is none, bytes that are no text, a second byte order mark)
+    the look promises no answer but for one with a raw NUL, which is False: it raises nothing, and what stx_mended
+    makes of the text is refused too. So the route answers such a body as it does today. A raw NUL in a string is
+    the one exception, because the game's client writes one so: a text that is JSON but for its raw NULs is JSON
+    after the mending, U+FFFD in the place of each."""
     def refused(text):
         try:
             json.loads(text)
@@ -330,22 +340,31 @@ def test_a_text_that_is_no_json_raises_nothing_and_is_not_mended_into_one():
     texts = [b'["\x00"]', b'{"k":"a"}\x00', '["\x00"]'.encode("utf-16"), b'["\\ud83"]', b'["\\u0000\\x"]', b"",
              '["x"]'.encode("utf-16-le") + b"\x00", b'["\\u0000\xff"]', b'["\x00\x00\\u0000"]', b"[\\u0000]",
              b"[\xed\xa0\x80]", b'["\xed\xa0"]',
-             b'["\\\xed\xb8\x80"]', b'["\\u0000\\\xed\xa0\x80"]']       # a backslash, then a raw half: no escape
+             b'["\\\xed\xb8\x80"]', b'["\\u0000\\\xed\xa0\x80"]',       # a backslash, then a raw half: no escape
+             b'["\\u0000\xff\xff"]',                                   # two FF bytes stand for one escaped backslash
+             b'["\\\x00"]', b'["a",\x00"\\u0000"]']                    # a backslash, then a raw NUL; one outside a string
+    texts += [(chr(0xFEFF) + '["\\u0000"]').encode(enc) for enc in ("utf-8-sig", "utf-16", "utf-32")]    # two marks
     assert all(refused(text) for text in texts)
-    n = 0
+    count = {True: 0, False: 0}
     for text in (*texts, *_random_texts(1217, _PIECES + _BROKEN)):
         if refused(text):
-            n += 1
-            assert _total(stx.stx_body_holds, text) in (True, False), text
-            assert refused(_total(stx.stx_mended, text)), text
-    assert n > 5_000, n
+            chars, holds, out = _characters(text), _total(stx.stx_body_holds, text), _total(stx.stx_mended, text)
+            assert holds in ((False,) if "\x00" in (chars or "") else (True, False)), text
+            read = None if chars is None else chars.replace("\x00", chr(0xFFFD))
+            readable = read is not None and not refused(read)
+            count[readable] += 1
+            assert refused(out) == (not readable), (text, out)
+            assert not readable or json.loads(out) == _plain_mended(json.loads(read)), (text, out)
+    assert count[False] > 5_000 and count[True] > 500, count
 
 
 def test_the_look_and_the_mending_need_memory_for_copies_of_the_text_and_for_no_member():
-    """The look copies a body at most once, and not at all when the body holds none of the four marks it looks
-    for. A raw ED byte, as in Korean, has the text decoded once: such a text takes three copies for a moment
-    there. The look never needs more than the parse of the same body. The mending holds at most four copies at
-    a time. Neither makes a member of the document."""
+    """The look copies a body in UTF-8 at most once, and not at all when the body holds none of the five marks it
+    looks for. A raw ED byte, as in Korean, has the text decoded once, as the parse decodes it: the Korean text
+    here takes three copies for a moment. The look never needs more than the parse of the same body. The mending of
+    a body with one such character holds at most three copies at a time. The mending of one that is full of them
+    keeps a piece for each, at worst the two bytes of one letter between two raw halves, and needs less than the
+    parse of a body of that size can. Neither makes a member of the document."""
     import tracemalloc
 
     def peak(fn, body):
@@ -363,9 +382,14 @@ def test_the_look_and_the_mending_need_memory_for_copies_of_the_text_and_for_no_
         assert got is want and top < copies * len(body) + 20_000, (body[:30], got, top, len(body))
         assert top < peak(json.loads, body)[1], (body[:30], top)
     out, top = peak(stx.stx_mended, held)
-    assert out == held.replace(b"\\u0000", b"\xef\xbf\xbd") and top < 4 * len(held) + 20_000, (top, len(held))
+    assert out == held.replace(b"\\u0000", b"\xef\xbf\xbd") and top < 3 * len(held) + 20_000, (top, len(held))
     assert peak(json.loads, plain)[1] > 2 * len(plain)               # control: a parse makes every member
-    # mutant: the look by json.loads and a walk -> the first bound fails
+    for unit in (b"\x00", b"ab\\u0000", b"ab\xed\xa0\x80", b"\xc3\xa9\xed\xa0\x80"):
+        full = b'{"k":["' + unit * (600_000 // len(unit)) + b'"]}'
+        members = b"[" + b"[]," * (len(full) // 3) + b"0]"
+        need, parse = peak(stx.stx_mended, full)[1], peak(json.loads, members)[1]
+        assert need < parse, (unit, need / len(full), parse / len(full))
+    # mutants: the look by json.loads and a walk -> the first bound fails; the mending over the bytes -> the last
 
 
 # ================================================================ 2. the edge on a small app
@@ -455,6 +479,45 @@ def test_small_the_query_is_refused_by_name_and_cannot_hold_a_surrogate():
     # mutant: drop the raw-query test's b"%00" literal -> the first two assertions answer 200
 
 
+def test_small_the_read_gate_of_a_get_route_answers_first():
+    """A GET route made as the real app makes them, with the read gate as its first dependency: what the gate
+    refuses gets the answer of the same app without the edge; what it passes gets the 422, which carries the
+    no-store header where the gate marks the read. The route is one that the gate knows by its template."""
+    rg = main.read_gate
+    template = min(t for t in rg.PLAYER if "{" in t and ":" not in t)
+    path, bad = (re.sub(r"\{[^}]*\}", put, template) for put in ("1", "a%00b"))
+
+    async def page():
+        return {"page": True}
+
+    def app(gated):
+        a = FastAPI()
+        if gated:
+            @a.middleware("http")
+            async def edge(request, call_next):
+                return await stx.stx_gate(request, call_next)
+        a.router.add_api_route(template, page, methods=["GET"], route_class_override=rg.ReadGateRoute)
+        a.add_api_route("/page", page, methods=["GET"])                  # no read gate
+        return TestClient(a, raise_server_exceptions=False)
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("API_SECRET_KEY", KEY)
+        _stage(mp, "enforce")
+        gated, plain = app(True), app(False)
+        for p, field in ((path + "?x=%00", "x"), (bad, "path")):
+            a, b = gated.get(p), plain.get(p)
+            assert _said(b) == (401, {"detail": "player_session_required"}), (p, b.text)
+            assert _whole(a) == _whole(b), (p, a.status_code, a.text)
+            r = gated.get(p, headers={"X-Internal-Key": KEY})
+            assert (_said(r), r.headers.get("cache-control")) == ((422, _detail(field)), rg.NO_STORE), p
+        r = gated.get("/page?x=%00")
+        assert (_said(r), r.headers.get("cache-control")) == ((422, _detail("x")), None)
+        _stage(mp, "off")
+        r = gated.get(path + "?x=%00")
+        assert (_said(r), r.headers.get("cache-control")) == ((422, _detail("x")), None)
+    # mutants: the gate not asked -> the 422 in place of its 401; the route not put in the scope -> the gate takes
+    # it for a public read; the mark not looked at -> no header
+
+
 def test_small_a_json_body_is_refused_naming_the_leaf_before_the_route():
     c, seen = _small()
     for body, field in ((b'{"name":"a\\u0000"}', "name"),
@@ -523,39 +586,47 @@ def test_small_ordinary_text_answers_as_without_the_edge_and_the_body_is_unchang
 
 
 def test_small_a_body_that_json_refuses_keeps_todays_answer():
-    """The parse that would name the field fails on it, so the route answers it: the 422 or the 400 of today."""
+    """The parse that would name the field fails on it, so the route answers it: the 422 or the 400 of today,
+    whatever the body's size. A raw NUL in a string is such a body to every route but a mended one."""
     gated, seen_g = _small()
     plain, seen_p = _small(gated=False)
-    broken = [b'{"name":"\\u0000"', b'["\\ud83d" 1]', b'{"name":"\x00"}', b'{"name":"\\u0000\xff"}']
+    broken = [b'{"name":"\\u0000"', b'["\\ud83d" 1]', b'{"name":"\\u0000\xff"}',
+              b'{"pad":"' + b"x" * stx.STX_NAME_MAX + b'","name":"\\u0000"']
     deep = b'{"data":{"k":' + b"[" * 30_000 + b'"\\u0000"' + b"]" * 30_000 + b"}}"
     try:
         json.loads(deep)
     except RecursionError:
         broken.append(deep)
-    for body in broken:
-        assert len(body) < stx.STX_NAME_MAX
-        for path in ("/model", "/api/v1/matches"):
+    assert max(len(body) for body in broken) > stx.STX_NAME_MAX > min(len(body) for body in broken)
+    for path, bodies in (("/model", broken + [b'{"name":"\x00"}']), ("/api/v1/matches", broken)):
+        for body in bodies:
             a, b = (c.post(path, content=body, headers=JSON) for c in (gated, plain))
             assert a.status_code == b.status_code and a.status_code in (400, 422), (path, body[:40], a.text)
             assert path != "/model" or _whole(a) == _whole(b), (path, body[:40])     # a mended body: its own offsets
     assert seen_g == [] and seen_p == []
-    # mutant: the naming parse without its except -> a 500 for a text that is no JSON
+    # mutants: the naming parse without its except -> a 500 for a text that is no JSON; the size looked at before
+    # the parse -> the large one is refused as "body"
 
 
 def test_small_a_large_body_is_refused_as_a_whole_and_nothing_walks_it():
-    """Past STX_NAME_MAX bytes the refusal names the body alone: nothing makes its members or walks them, on the
-    one event loop that serves everyone. Nothing does for a body that holds no such text, whatever its size."""
+    """Past STX_NAME_MAX bytes the refusal names the body alone: nothing walks its members, on the one event loop
+    that serves everyone. A body that holds no such text is not even parsed here, whatever its size."""
     c, seen = _small()
     named = b'{"pad":"' + b"x" * 1000 + b'","name":"\\u0000"}'
     assert _said(c.post("/model", content=named, headers=JSON)) == (422, _detail("name"))
     pad = b'"' + b"x" * stx.STX_NAME_MAX + b'"'
 
-    def parsed(text):
-        raise AssertionError("parsed")
-    whole, stx._stx_json = stx._stx_json, types.SimpleNamespace(loads=parsed, detect_encoding=json.detect_encoding)
+    def used(*_a):
+        raise AssertionError("used")
+    walk, stx.stx_first_unstorable = stx.stx_first_unstorable, used
     try:
         r = c.post("/model", content=b'{"pad":' + pad + b',"name":"\\u0000"}', headers=JSON)
         assert (_said(r), seen) == ((422, _detail("body")), [])
+        assert c.post("/model", content=named, headers=JSON).status_code == 500     # control: this one is walked
+    finally:
+        stx.stx_first_unstorable = walk
+    whole, stx._stx_json = stx._stx_json, types.SimpleNamespace(loads=used, detect_encoding=json.detect_encoding)
+    try:
         for body in (b'{"name":"\\ud83d\\ude00"}', b'{"data":{"pad":' + pad + b'},"name":"\\ud83d\\ude00"}'):
             r = c.post("/model", content=body, headers=JSON)
             assert r.status_code == 200 and r.json()["name"] == "😀", r.text
@@ -618,6 +689,25 @@ def test_small_the_report_of_a_finished_game_goes_on_with_such_text_replaced():
     assert _said(c.post("/model", content=body, headers=JSON)) == (422, _detail("name"))     # control: another route
     # mutants: the route not looked up in STX_MENDED -> the first request is a 422; the mended body not handed on
     # -> the route reads the NUL
+
+
+def test_small_a_report_as_the_games_client_writes_it_goes_on_with_its_raw_nul_replaced():
+    """The client writes the names of a report with ApiClient.cs, Escape: it escapes a backslash, a quote and the
+    two line ends and nothing else, so a NUL stands raw in the body. json.loads refuses that, and the client
+    deletes a report that is answered with a 4xx."""
+    name = 'Jo\x00e "\\\n'
+    written = name.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").replace("\r", "\\r")
+    report = ('{"name":"%s","data":{"n":"\\\\\x00"}}' % written).encode()
+    c, seen = _small()
+    want = name.replace("\x00", chr(0xFFFD))
+    assert _said(c.post("/api/v1/matches", content=report, headers=JSON)) == (
+        200, {"name": want, "data": {"n": "\\" + chr(0xFFFD)}})
+    assert seen == [report.replace(b"\x00", b"\xef\xbf\xbd")]
+    plain, _ = _small(gated=False)                       # controls: without the edge, and on another route
+    assert plain.post("/api/v1/matches", content=report, headers=JSON).status_code == 422
+    assert c.post("/model", content=report, headers=JSON).status_code == 422 and len(seen) == 1
+    # mutants: the raw NUL not replaced, or not among the marks that are looked for first, or replaced and the
+    # text not handed on when nothing else was -> a 422
 
 
 def _asgi(app, parts, path="/model", method="POST", then="leaves", limit=5):
@@ -696,11 +786,19 @@ class _Probe:
         await send({"type": "http.response.body", "body": b""})
 
 
+def _stage(monkeypatch, word):
+    """The read gate's stage, which it reads from the database."""
+    async def current_mode(db=None):
+        return word
+    monkeypatch.setattr(main.read_gate, "current_mode", current_mode)
+
+
 @pytest.fixture
 def real(monkeypatch):
     monkeypatch.setenv("API_SECRET_KEY", KEY)
     monkeypatch.setattr(main, "IS_REPLICA", False)
     monkeypatch.setattr(main, "_in_maintenance", False)
+    _stage(monkeypatch, "off")
     seen = []
     monkeypatch.setattr(main.app, "user_middleware", list(main.app.user_middleware) + [Middleware(_Probe, seen=seen)])
     monkeypatch.setattr(main.app, "middleware_stack", None)
@@ -861,6 +959,41 @@ def test_real_the_key_gate_and_the_rate_gate_answer_first(real, monkeypatch):
     # mutant: stx_gate called before the key check or before _rl_charge -> 422 here
 
 
+def test_real_the_read_gate_of_a_get_route_answers_first(real, monkeypatch):
+    """The read gate is the first dependency of every GET route, and FastAPI holds a declared parameter to its
+    bounds behind it. So, with the gate in force and no credential, such text in the path or the query of every
+    route that the gate holds gets the gate's own refusal, the one that the app gives without the edge; with the
+    internal key it gets the 422 that names the field, with the header of a gated read."""
+    client, seen = real
+    rg, key = main.read_gate, {"X-Internal-Key": KEY}
+    _stage(monkeypatch, "enforce")
+    monkeypatch.setattr(main, "_rl_charge", lambda request, force=False: None)       # more requests than it admits
+    held = {}
+    for method, template in ROUTES:
+        path = re.sub(r"\{[^}]*\}", "1", template)
+        if method == "GET" and rg.route_class(_taken_by("GET", path)[1]) not in rg.UNGATED_CLASSES:
+            held[path + "?zz=a%00"] = "zz"
+            if template.endswith("}") and ":" not in template:           # a convertor would take no such text
+                held[path[:-1] + "a%00b"] = "path"
+
+    async def no_edge(request, call_next):
+        return await call_next(request)
+    version = {"X-Mod-Version": "99.0.0"}
+    with monkeypatch.context() as mp:
+        mp.setattr(main.app, "user_middleware", [m for m in main.app.user_middleware if m.cls is not _Probe])
+        mp.setattr(main.app, "middleware_stack", None)
+        mp.setattr(stx, "stx_gate", no_edge)
+        today = {path: _whole(client.get(path, headers=version)) for path in held}
+    assert len(held) > 100 and {"zz", "path"} == set(held.values()), len(held)
+    assert {answer[0] for answer in today.values()} == {401, 403}, {answer[0] for answer in today.values()}
+    assert [path for path in held if _whole(client.get(path, headers=version)) != today[path]] == []
+    for path, field in held.items():
+        r = client.get(path, headers=key)
+        assert (_said(r), r.headers.get("cache-control")) == ((422, _detail(field)), rg.NO_STORE), path
+    assert seen == []
+    # mutants: the gate not asked here -> a 422 in place of its refusal; its mark not looked at -> no header
+
+
 def test_real_a_body_of_any_size_is_looked_at_declared_or_not(real):
     """The chat relay stands on rate_limit_gate's bypass list, the other route on a counted path. On both a body
     past STX_NAME_MAX bytes is looked at, and one that declares no length: the look costs less than the parse
@@ -880,12 +1013,14 @@ def test_real_a_body_of_any_size_is_looked_at_declared_or_not(real):
     # mutant: a body read only where its declared length is small -> the large one reaches the probe
 
 
-def test_real_the_release_probe(real):
+def test_real_the_release_probe(real, monkeypatch):
     """The live signal beside storable_text_build: unsigned GET /api/v1/mod-version?x=%00 is 422 on this
-    build (on the build before, the route answers 200)."""
+    build (on the build before, the route answers 200), in every stage of the read gate: the route is open."""
     client, seen = real
-    r = client.get("/api/v1/mod-version?x=%00")
-    assert (r.status_code, r.json(), seen) == (422, _detail("x"), [])
+    for word in ("off", "log", "enforce", main.read_gate.UNKNOWN):
+        _stage(monkeypatch, word)
+        r = client.get("/api/v1/mod-version?x=%00")
+        assert (r.status_code, r.json(), seen) == (422, _detail("x"), []), word
     assert client.get("/api/v1/mod-version").status_code == 299 and len(seen) == 1
 
 
@@ -1535,34 +1670,56 @@ CHECKS = (
      test_the_look_at_the_bytes_finds_such_text_in_every_form),
     ("storable_text", _HELD_AHEAD, "", test_the_look_at_the_bytes_answers_as_the_parse_and_the_walk_do),
     ("storable_text", _HELD_BEHIND, "", test_the_look_at_the_bytes_answers_as_the_parse_and_the_walk_do),
-    ("storable_text", r'return body.replace(b"\\\\", b"\x00\x00")', "return body",
+    ("storable_text", r'return body.replace(b"\\\\", b"\xff\xff")', "return body",
      test_the_look_at_the_bytes_answers_as_the_parse_and_the_walk_do),
-    ("storable_text", "    flat = _stx_flat(body)\n    return flat is not None and _STX_HELD.search(flat) is not None\n",
+    ("storable_text", r'b"\x00" not in flat and ', "",
+     test_a_text_that_is_no_json_raises_nothing_and_is_not_mended_into_one),
+    ("storable_text", '    flat = _stx_flat(body)\n    return flat is not None and b"\\x00" not in flat and _STX_HELD.search(flat) is not None\n',
      "    return stx_first_unstorable(_stx_json.loads(body)) is not None\n",
      test_the_look_and_the_mending_need_memory_for_copies_of_the_text_and_for_no_member),
     # the mending
-    ("storable_text", r'subn(b"\xef\xbf\xbd", flat)', r'subn(b"", flat)',
+    ("storable_text", r'subn("\xef\xbf\xbd", text)', 'subn("", text)',
      test_a_mended_body_parses_to_the_same_value_with_each_such_character_replaced),
-    ("storable_text", r'subn(b"\xef\xbf\xbd", flat)', r'subn(rb"\\ufffd", flat)',
+    ("storable_text", r'subn("\xef\xbf\xbd", text)', r'subn(r"\\ufffd", text)',
      test_a_text_that_is_no_json_raises_nothing_and_is_not_mended_into_one),
-    ("storable_text", r'text.replace(b"\x00\x00", b"\\\\") if count else body', "text if count else body",
+    ("storable_text", r'    text, count = _STX_HELD_STR.subn("\xef\xbf\xbd", text)',
+     r'    text, count = _STX_HELD.subn(b"\xef\xbf\xbd", text.encode("latin-1"))' + '\n    text = text.decode("latin-1")',
+     test_the_look_and_the_mending_need_memory_for_copies_of_the_text_and_for_no_member),
+    ("storable_text", r'.encode("latin-1").replace(b"\xff\xff", b"\\\\")', '.encode("latin-1")',
      test_a_mended_body_parses_to_the_same_value_with_each_such_character_replaced),
-    ("storable_text", r'b"\\\\") if count else body', r'b"\\\\")',
+    ("storable_text", r'b"\\\\") if count or nul else body', r'b"\\\\")',
      test_a_mended_body_parses_to_the_same_value_with_each_such_character_replaced),
+    ("storable_text", r'text.replace(b"\x00", b"\xef\xbf\xbd")', "text",
+     test_small_a_report_as_the_games_client_writes_it_goes_on_with_its_raw_nul_replaced),
+    ("storable_text", " or nul else body", " else body",
+     test_small_a_report_as_the_games_client_writes_it_goes_on_with_its_raw_nul_replaced),
     ("storable_text", "            except UnicodeDecodeError:\n", "            except ZeroDivisionError:\n",
      test_a_text_that_is_no_json_raises_nothing_and_is_not_mended_into_one),
-    ("storable_text", r'    if b"\x00" in body:' + "\n", "    if False:\n",
+    ("storable_text", r'    if b"\xff" in body:' + "\n", "    if False:\n",
      test_a_text_that_is_no_json_raises_nothing_and_is_not_mended_into_one),
+    ("storable_text", "            if text.startswith(chr(0xFEFF)):\n", "            if False:\n",
+     test_a_text_that_is_no_json_raises_nothing_and_is_not_mended_into_one),
+    ("storable_text", r'b"\x00" in body or ', "",
+     test_small_a_report_as_the_games_client_writes_it_goes_on_with_its_raw_nul_replaced),
     # the edge
+    ("storable_text", "    if any(getattr(d,", "    if not any(getattr(d,",
+     test_small_the_read_gate_of_a_get_route_answers_first),
+    ("storable_text", '        request.scope["route"] = route ', "        pass ",
+     test_small_the_read_gate_of_a_get_route_answers_first),
+    ("storable_text", '        if getattr(request.state, "read_gate_no_store", False):\n', "        if False:\n",
+     test_small_the_read_gate_of_a_get_route_answers_first),
+    ("storable_text", "    try:\n        doc = _stx_json.loads(body)\n",
+     '    if len(body) > 64 * 1024:\n        return _stx_answer(422, stx_detail("body"))\n    try:\n        doc = _stx_json.loads(body)\n',
+     test_small_a_body_that_json_refuses_keeps_todays_answer),
     ("storable_text", "    if len(body) > STX_NAME_MAX:\n", "    if False:\n",
      test_small_a_large_body_is_refused_as_a_whole_and_nothing_walks_it),
     ("storable_text", "    if not stx_body_holds(body):\n        return None\n", "",
      test_small_a_large_body_is_refused_as_a_whole_and_nothing_walks_it),
-    ("storable_text", '    if not stx_text_ok(path):\n        return _stx_answer(422, stx_detail("path"))\n', "",
+    ("storable_text", '    if not stx_text_ok(request.scope.get("path", "")):\n        return "path"\n', "",
      test_small_the_path_is_refused_and_the_transport_carries_the_nul),
     ("storable_text", r'if b"%00" in raw_query or b"\x00" in raw_query:', r'if b"\x00" in raw_query:',
      test_small_the_query_is_refused_by_name_and_cannot_hold_a_surrogate),
-    ("storable_text", '            if not stx_text_ok(name):\n                return _stx_answer(422, stx_detail("query"))\n',
+    ("storable_text", '            if not stx_text_ok(name):\n                return "query"\n',
      "", test_small_the_query_is_refused_by_name_and_cannot_hold_a_surrogate),
     ("storable_text", "{field[:STX_FIELD_MAX]}", "{field}",
      test_small_the_query_is_refused_by_name_and_cannot_hold_a_surrogate),
