@@ -120,7 +120,8 @@ def test_the_titles_tab_and_its_deep_link_left_every_file():
 # ── L2: every ladder once, in the Titles section ─────────────────────────
 
 REFRESH_SHOP = "private static void RefreshShop()"
-SHOP_BUILD = "internal static Plan Build(Input inp)"
+SHOP_BUILD = "internal static Plan Build(PlanInput inp)"
+SHOP_ORDER = "private static List<Item> InOrder(Sec s, List<Item> items)"
 
 
 def _section_order_ok(body):
@@ -146,7 +147,8 @@ def test_the_ladders_are_planned_before_the_header_and_painted_between_the_title
     ordinary card). Five-tier build (board row 29): the titles that cost
     nothing come first, then the ladder entries, then the priced single
     titles -- each painted once. Since SHOP-REDESIGN-1 the fold, the split and
-    the header rule are ShopRules.Build's (suite `shop` executes them)."""
+    the header rule are ShopRules.Build's (suite `shop` executes them); since
+    shop fix 9 Build asks InOrder for the split."""
     body = code_of(_plugin("NativeUI.cs"), REFRESH_SHOP)
     assert _section_order_ok(body), body[:2000]
     assert body.count("TitleLaddersUI.PlanShopSection()") == 1
@@ -182,16 +184,49 @@ def test_the_section_order_gate_can_fail():
     assert not _section_order_ok(late), "a plan made before the ladder plan passed"
 
 
-def test_the_free_titles_split_on_price_and_put_owned_first_stably():
-    rules = _plugin("ShopRules.cs")
-    build = " ".join(code_of(rules, SHOP_BUILD).split())
+def _title_order_problems(rules):
+    """InOrder puts the owned free titles first, and Build takes both of a
+    section's lists, the worn cards and the others, in that order."""
+    problems = []
+    order = _flat(code_of(rules, SHOP_ORDER))
+    if "var sorted = StableSort(s, items); if (s != Sec.TitlesFree) return sorted;" not in order:
+        problems.append("a section does not start from its price order, or more than the free titles are split")
     # a partition, not List.Sort (unstable): each part keeps its order
-    assert "var own = sorted.FindAll(t => t.Owned); own.AddRange(sorted.FindAll(t => !t.Owned));" in build
+    if "var own = sorted.FindAll(t => t.Owned); own.AddRange(sorted.FindAll(t => !t.Owned)); return own;" not in order:
+        problems.append("the free titles are not the owned ones and then the others")
+    build = _flat(code_of(rules, SHOP_BUILD))
+    for cards in ("pins[s]", "lists[s]"):
+        if build.count("foreach (var it in InOrder((Sec)s, %s))" % cards) != 1:
+            problems.append("Build does not take %s in order" % cards)
+    return problems
+
+
+def test_the_free_titles_split_on_price_and_put_owned_first_stably():
+    problems = _title_order_problems(_plugin("ShopRules.cs"))
+    assert not problems, problems
     selftest = io.open(os.path.join(REPO, "tools", "client-rules-harness", "ShopRulesSelfTest.cs"), encoding="utf-8").read()
     for case in ("plan: free titles owned first", "plan: titles for gold cheapest first",
                  "plan: ladder rungs leave the list while the ladders show",
                  "plan: the Titles header stands for ladders alone"):
         assert '"' + case + '"' in selftest, case
+
+
+TITLE_ORDER_MUTATIONS = [
+    ("every section is split", "            if (s != Sec.TitlesFree) return sorted;\n", ""),
+    ("no price order first", "var sorted = StableSort(s, items);", "var sorted = new List<Item>(items);"),
+    ("the others first", "var own = sorted.FindAll(t => t.Owned);", "var own = sorted.FindAll(t => !t.Owned);"),
+    ("the others left out", "            own.AddRange(sorted.FindAll(t => !t.Owned));\n", ""),
+    ("the split is not given back", "            return own;\n", "            return sorted;\n"),
+    ("the worn cards in no order", "foreach (var it in InOrder((Sec)s, pins[s]))", "foreach (var it in pins[s])"),
+    ("the other cards in no order", "foreach (var it in InOrder((Sec)s, lists[s]))", "foreach (var it in lists[s])"),
+]
+
+
+@pytest.mark.parametrize("name,old,new", TITLE_ORDER_MUTATIONS, ids=[m[0] for m in TITLE_ORDER_MUTATIONS])
+def test_the_title_order_gate_can_fail(name, old, new):
+    rules = _plugin("ShopRules.cs")
+    assert rules.count(old) == 1, (name, old)
+    assert _title_order_problems(rules.replace(old, new, 1)), name
 
 
 def test_the_entries_are_built_into_the_shop_rows_container_once():

@@ -4080,6 +4080,8 @@ namespace CompetitiveRounds
             // The /mod/check requests this host was running end here without
             // an answer; their waiters are never called (BAN-R19).
             try { ApiClient.ModCheckRequests.HostEnded(this); } catch { }
+            // So do the shop list's requests: the page waits for none of them.
+            try { ApiClient.ShopFeed.HostEnded(); NativeUI.MarkDirty(); } catch { }
             // The same fact by a second route: Unity cancels Application.exitCancellationToken
             // in Internal_ApplicationQuit before it invokes the quitting subscribers, and only
             // after wantsToQuit let the quit through, so a quitting subscriber of another mod

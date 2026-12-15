@@ -36,6 +36,7 @@ namespace CompetitiveRounds
             ReclaimCases(r);
             PickerCases(r);
             PinCases(r);
+            HoldCases(r);
             FeedCases(r);
             NoticeCases(r);
             FieldCases(r);
@@ -919,6 +920,9 @@ namespace CompetitiveRounds
             /// <summary>The cards that exist.</summary>
             internal int Made { get { int n = 0; foreach (var l in slots) n += l.Count; return n; } }
 
+            /// <summary>The plan that the page holds as painted.</summary>
+            internal Plan Held { get { return held; } }
+
             internal void Refresh(Plan next)
             {
                 var counts = new int[SectionCount];
@@ -1174,6 +1178,45 @@ namespace CompetitiveRounds
             return ok;
         }
 
+        /// <summary>Plans in a chance order (a fixed seed), in one category or in all, with
+        /// more worn cards than the cap or fewer. After each one the worn cards of the
+        /// shown sections stand first, the others fill what those leave of the cap and
+        /// take no place more, and what is held as painted is what the slots show.</summary>
+        private static bool ClaimAnyOrder(PoolDiffFn diff, out string why)
+        {
+            var items = ManyMaps(470, 450);
+            for (int i = 0; i < 90; i++) items.Add(I("trail", "tr_p" + i.ToString("000"), 100));
+            var chance = new Random(14);
+            var page = new PoolPage(diff);
+            int[] cats = { CatAll, CatMaps, CatCosmetics, CatTrails }, worn = { 0, 2, 150, 399, 400, 401, 450 };
+            int grown = 0;
+            for (int step = 0; step < 60; step++)
+            {
+                int cat = cats[chance.Next(cats.Length)], n = worn[chance.Next(worn.Length)];
+                var plan = Build(Wearing(new Worn { MapColors = MapSkus(n), Trail = "tr_p007" },
+                                         In(items, cat, search: chance.Next(4) == 0 ? "Same" : "")));
+                page.Refresh(plan);
+                int pins = 0, cards = 0;
+                bool led = true;
+                foreach (var s in plan.Sections)
+                {
+                    if (!s.Shown) continue;
+                    pins += s.Pins;
+                    cards += s.Cards.Count;
+                    var on = page.On(s.Id);
+                    for (int i = 0; i < s.Pins; i++) led &= i < on.Count && on[i] == s.Cards[i].It.Sku;
+                }
+                int want = Math.Min(cards, Math.Max(CardCap, pins));
+                grown = Math.Max(grown, page.Made);
+                if (led && page.OnScreen == want && page.Honest()) continue;
+                why = "plan " + step + " (category " + cat + ", " + n + " worn colours): on screen " + page.OnScreen + " of " + want
+                      + ", led " + led + ", honest " + page.Honest();
+                return false;
+            }
+            why = "60 plans, the pool grew to " + grown;
+            return grown > CardCap;
+        }
+
         /// <summary>The order of the rest, and which cards carry the mark.</summary>
         private static bool PinOrder(out string why)
         {
@@ -1321,12 +1364,287 @@ namespace CompetitiveRounds
                    ClaimManyWorn(Difference, out a), a, ClaimManyWorn(MutantSlotsHardCap, out b), b);
             Mutant(r, "mutant slots-grown-for-all: ordinary cards in the grown places red the shrink claim",
                    ClaimShrink(Difference, out a), a, ClaimShrink(MutantSlotsGrownForAll, out b), b);
+            Mutant(r, "mutant slots-any-order: ordinary cards in the grown places red the any-order claim",
+                   ClaimAnyOrder(Difference, out a), a, ClaimAnyOrder(MutantSlotsGrownForAll, out b), b);
+        }
+
+        // ── Shop fix 9 (rules 1 and 2): a press on the page moves no card ───
+
+        /// <summary>What a mutant of the hold gets wrong.</summary>
+        private enum HoldFault { None, NoHold, EachPress, KeepsOn, LiveLists, ForgetsJoined, HiddenToo }
+
+        /// <summary>The page with the shipped hold, or with it told one thing wrong, and
+        /// what the player wears. An equip changes that set in place, as the page's does;
+        /// one from elsewhere changes it without a press.</summary>
+        private sealed class WearingPage
+        {
+            private readonly PinHold hold = new PinHold();
+            private readonly PoolPage pool = new PoolPage(Difference);
+            private readonly HoldFault fault;
+            private readonly PlanFn build;
+            private List<Item> items;
+            private HashSet<string> kept;   // EachPress, ForgetsJoined: the keys of what was worn at a press
+            private Worn atPress;           // LiveLists: what was worn at a press, in the lists that the equip changes
+            internal readonly Worn On = new Worn { MapColors = L(), Nametags = L(), Faces = L() };
+
+            internal WearingPage(HoldFault fault, PlanFn build) { this.fault = fault; this.build = build; }
+
+            /// <summary>A refresh while the page shows this view.</summary>
+            internal void Show(string view, PlanInput inp)
+            {
+                items = inp.Items;
+                inp.Worn = On;
+                inp.First = hold.First(fault == HoldFault.KeepsOn ? "one" : view, pool.Held);
+                if (inp.First == null) { kept = null; atPress = null; }
+                else if (kept != null) inp.First = kept;
+                else if (fault == HoldFault.LiveLists) inp.First = WornKeys(atPress);
+                else if (fault == HoldFault.HiddenToo)
+                    foreach (var sec in pool.Held.Sections)
+                        foreach (var c in sec.Cards)
+                            if (c.Pinned) inp.First.Add(c.Key);
+                pool.Refresh(build(inp));
+            }
+
+            /// <summary>A press on a card: the page tells the hold, then equips.</summary>
+            internal void Press(Action<Worn> equip)
+            {
+                if (fault == HoldFault.EachPress || (fault == HoldFault.ForgetsJoined && kept == null)) kept = WornKeys(On);
+                if (atPress == null) atPress = new Worn { Trail = On.Trail, MapColors = On.MapColors, Nametags = On.Nametags, Faces = On.Faces };
+                if (fault != HoldFault.NoHold) hold.Pressed();
+                equip(On);
+            }
+
+            private HashSet<string> WornKeys(Worn w)
+            {
+                var keys = new HashSet<string>();
+                foreach (var it in items)
+                    if (IsWorn(it, w, items)) keys.Add(KeyOf(it));
+                return keys;
+            }
+
+            /// <summary>The skus of a section's cards on the screen, in order.</summary>
+            internal List<string> Cards(Sec s) { return pool.On(s); }
+            internal string Row(Sec s) { return J(pool.On(s)); }
+            internal bool Honest { get { return pool.Honest(); } }
+        }
+
+        /// <summary>A plan that keeps the order and leaves a worn item without a card.</summary>
+        private static Plan MutantWornWithoutCard(PlanInput inp)
+        {
+            if (inp.First != null) inp.Worn = null;
+            return Build(inp);
+        }
+
+        /// <summary>The page's equip: a trail is worn alone, map colours are several at
+        /// once, in one list.</summary>
+        private static void Toggle(Worn w, string sku)
+        {
+            if (sku.StartsWith("tr_", StringComparison.Ordinal)) w.Trail = w.Trail == sku ? null : sku;
+            else if (!w.MapColors.Remove(sku)) w.MapColors.Add(sku);
+        }
+
+        /// <summary>Presses on one view move no card, whatever they put on or take off;
+        /// the next view puts first what is worn then.</summary>
+        private static bool ClaimPressedCard(HoldFault fault, out string why)
+        {
+            var page = new WearingPage(fault, Build);
+            page.On.Trail = "tr_comet";
+            page.Show("one", In(Fx()));
+            string painted = page.Row(Sec.Trails);
+            page.Press(w => w.Trail = "tr_dust");
+            page.Show("one", In(Fx()));
+            string one = page.Row(Sec.Trails);
+            page.Press(w => w.Trail = null);
+            page.Show("one", In(Fx()));
+            string two = page.Row(Sec.Trails);
+            page.Press(w => w.Trail = "tr_mist");
+            page.Show("two", In(Fx()));
+            string next = page.Row(Sec.Trails);
+            why = "painted " + painted + " pressed " + one + " pressed again " + two + " next view " + next;
+            return painted == "tr_comet,tr_mist,tr_dust" && one == painted && two == painted && next == "tr_mist,tr_dust,tr_comet";
+        }
+
+        /// <summary>Map colours and name styles are worn several at once, in lists that the
+        /// equip changes in place: a press on one moves no card either.</summary>
+        private static bool ClaimEquipInPlace(HoldFault fault, out string why)
+        {
+            var page = new WearingPage(fault, Build);
+            page.Show("one", In(Fx()));
+            string maps = page.Row(Sec.Colors), styles = page.Row(Sec.Nametags);
+            page.Press(w => w.MapColors.Add("mc_custom"));
+            page.Show("one", In(Fx()));
+            page.Press(w => w.Nametags.Add("nt_glow"));
+            page.Show("one", In(Fx()));
+            string mapsNow = page.Row(Sec.Colors), stylesNow = page.Row(Sec.Nametags);
+            why = "map colours " + maps + " then " + mapsNow + "; name styles " + styles + " then " + stylesNow;
+            return maps == "mc_gold,mc_sky,mc_custom" && mapsNow == maps
+                   && styles == "nt_bold,nt_red,nt_neon,nt_glow" && stylesNow == styles;
+        }
+
+        /// <summary>While a press keeps the order, an item that becomes worn elsewhere and
+        /// that the search or the artist choice hides stands first at once.</summary>
+        private static bool ClaimHiddenWorn(PlanFn build, out string why)
+        {
+            var searched = new WearingPage(HoldFault.None, build);
+            searched.Show("one", In(Fx(), search: "sky"));
+            searched.Press(w => w.MapColors.Add("mc_sky"));
+            searched.On.MapColors.Add("mc_custom");
+            searched.On.Trail = "tr_comet";
+            searched.Show("one", In(Fx(), search: "sky"));
+            string maps = searched.Row(Sec.Colors), trails = searched.Row(Sec.Trails);
+            var ticked = new WearingPage(HoldFault.None, build);
+            ticked.Show("one", In(Fx(), artists: L("Ola")));
+            ticked.Press(w => w.MapColors.Add("mc_sky"));
+            ticked.On.Faces.Add("fc_four");
+            ticked.Show("one", In(Fx(), artists: L("Ola")));
+            string faces = ticked.Row(Sec.Faces);
+            why = "search: map colours " + maps + " trails " + trails + "; artist: faces " + faces;
+            return maps == "mc_custom,mc_sky" && trails == "tr_comet" && faces == "fc_four,fc_three";
+        }
+
+        /// <summary>Over the cap: the pressed card stays where it is, and an item that
+        /// becomes worn elsewhere stands first when its place has no card. The card at the
+        /// last place loses it to that one, so it stands first too.</summary>
+        private static bool ClaimWornPastTheCap(PlanFn build, out string why)
+        {
+            var items = ManyMaps(451, 1);   // mc_p000 costs more than the rest, so it stands last
+            var page = new WearingPage(HoldFault.None, build);
+            page.Show("one", In(items, CatMaps));
+            int at = page.Cards(Sec.Colors).IndexOf("mc_p300");
+            page.Press(w => w.MapColors.Add("mc_p300"));
+            page.Show("one", In(items, CatMaps));
+            int now = page.Cards(Sec.Colors).IndexOf("mc_p300");
+            page.On.MapColors.Add("mc_p400");
+            page.On.MapColors.Add("mc_p000");
+            page.Show("one", In(items, CatMaps));
+            var maps = page.Cards(Sec.Colors);
+            why = "pressed at " + at + " then " + now + "; first " + maps[0] + " and " + maps[1] + ", " + maps.Count + " cards";
+            return at == 299 && now == at && maps[0] == "mc_p400" && maps[1] == "mc_p000" && maps.Contains("mc_p300")
+                   && maps.Count == CardCap && page.Honest;
+        }
+
+        /// <summary>A card that stood first only because it had no other place keeps that
+        /// place when a press takes the item off.</summary>
+        private static bool ClaimJoinedCard(HoldFault fault, out string why)
+        {
+            var page = new WearingPage(fault, Build);
+            page.Show("one", In(Fx(), search: "sky"));
+            page.Press(w => w.MapColors.Add("mc_sky"));
+            page.On.MapColors.Add("mc_custom");
+            page.Show("one", In(Fx(), search: "sky"));
+            string joined = page.Row(Sec.Colors);
+            page.Press(w => w.MapColors.Remove("mc_custom"));
+            page.Show("one", In(Fx(), search: "sky"));
+            string after = page.Row(Sec.Colors);
+            why = "joined " + joined + " taken off " + after;
+            return joined == "mc_custom,mc_sky" && after == joined;
+        }
+
+        /// <summary>A section that the view hides keeps the cards of an earlier view. None of
+        /// them comes back when a press keeps this view's order.</summary>
+        private static bool ClaimHiddenSection(HoldFault fault, out string why)
+        {
+            var page = new WearingPage(fault, Build);
+            page.On.Trail = "tr_comet";
+            page.Show("one", In(Fx()));
+            page.Press(w => w.Trail = null);
+            page.Show("two", In(Fx(), search: "sky"));
+            page.Press(w => w.MapColors.Add("mc_sky"));
+            page.Show("two", In(Fx(), search: "sky"));
+            why = "trails '" + page.Row(Sec.Trails) + "'";
+            return page.Row(Sec.Trails) == "";
+        }
+
+        /// <summary>Presses, equips from elsewhere and new views in a chance order (a fixed
+        /// seed), under the cap and over it. A press moves no card. After every refresh each
+        /// worn item of the category has a card, the worn ones lead a new view, and what is
+        /// held as painted is what the slots show.</summary>
+        private static bool ClaimAnyPress(HoldFault fault, PlanFn build, out string why)
+        {
+            var items = ManyMaps(430, 3);
+            for (int i = 0; i < 60; i++) items.Add(I("trail", "tr_p" + i.ToString("000"), 100 + i % 7));
+            int[] cats = { CatAll, CatMaps, CatTrails };
+            string[] words = { "", "", "Same", "p00", "p01" };
+            var chance = new Random(14);
+            var page = new WearingPage(fault, build);
+            int cat = CatAll, views = 0, presses = 0, others = 0;
+            string search = "";
+            page.Show("0", In(items, cat));
+            for (int step = 1; step <= 300; step++)
+            {
+                int what = chance.Next(10);
+                string before = page.Row(Sec.Faces) + "|" + page.Row(Sec.Colors) + "|" + page.Row(Sec.Trails);
+                if (what < 5)
+                {
+                    var on = page.Cards(Sec.Colors);
+                    on.AddRange(page.Cards(Sec.Trails));
+                    if (on.Count == 0) continue;
+                    string pressed = on[chance.Next(on.Count)];
+                    page.Press(w => Toggle(w, pressed));
+                    presses++;
+                }
+                else if (what < 8)
+                {
+                    int i = chance.Next(490);
+                    Toggle(page.On, i < 430 ? "mc_p" + i.ToString("000") : "tr_p" + (i - 430).ToString("000"));
+                    others++;
+                }
+                else
+                {
+                    cat = cats[chance.Next(cats.Length)];
+                    search = words[chance.Next(words.Length)];
+                    views++;
+                }
+                page.Show(views.ToString(), In(items, cat, search: search));
+                var maps = page.Cards(Sec.Colors);
+                string wrong = page.Honest ? "" : "what is held is not what the slots show";
+                if (what < 5 && page.Row(Sec.Faces) + "|" + page.Row(Sec.Colors) + "|" + page.Row(Sec.Trails) != before) wrong = "a press moved a card";
+                if (cat != CatTrails)
+                    foreach (var sku in page.On.MapColors)
+                        if (!maps.Contains(sku)) wrong = "worn " + sku + " has no card";
+                if (cat != CatMaps && page.On.Trail != null && !page.Cards(Sec.Trails).Contains(page.On.Trail)) wrong = "worn " + page.On.Trail + " has no card";
+                if (what >= 8 && cat != CatTrails)
+                    for (int i = 0; i < page.On.MapColors.Count; i++)
+                        if (i >= maps.Count || !page.On.MapColors.Contains(maps[i])) wrong = "the worn ones do not lead a new view";
+                if (wrong == "") continue;
+                why = "step " + step + " (category " + cat + ", '" + search + "'): " + wrong;
+                return false;
+            }
+            why = presses + " presses, " + others + " equips from elsewhere, " + views + " views";
+            return presses > 50 && others > 50 && views > 30;
+        }
+
+        private static void HoldCases(SelfTestResult r)
+        {
+            string a, b;
+            Mutant(r, "mutant press-moves: first places taken anew at a press red the pressed-card claim",
+                   ClaimPressedCard(HoldFault.None, out a), a, ClaimPressedCard(HoldFault.NoHold, out b), b);
+            Mutant(r, "mutant press-each: first places taken anew at a second press red the second-press claim",
+                   ClaimPressedCard(HoldFault.None, out a), a, ClaimPressedCard(HoldFault.EachPress, out b), b);
+            Mutant(r, "mutant press-keeps-on: an order that outlives its view reds the next-view claim",
+                   ClaimPressedCard(HoldFault.None, out a), a, ClaimPressedCard(HoldFault.KeepsOn, out b), b);
+            Mutant(r, "mutant press-live-lists: an order read from the lists that the equip changes reds the in-place claim",
+                   ClaimEquipInPlace(HoldFault.None, out a), a, ClaimEquipInPlace(HoldFault.LiveLists, out b), b);
+            Mutant(r, "mutant worn-hidden: a worn item that the search or the artists hide reds the hidden-worn claim",
+                   ClaimHiddenWorn(Build, out a), a, ClaimHiddenWorn(MutantWornWithoutCard, out b), b);
+            Mutant(r, "mutant worn-past-the-cap: a worn item without a place in the pool reds the past-the-cap claim",
+                   ClaimWornPastTheCap(Build, out a), a, ClaimWornPastTheCap(MutantWornWithoutCard, out b), b);
+            Mutant(r, "mutant press-forgets-joined: a card that joined and goes when it is taken off reds the joined-card claim",
+                   ClaimJoinedCard(HoldFault.None, out a), a, ClaimJoinedCard(HoldFault.ForgetsJoined, out b), b);
+            Mutant(r, "mutant press-hidden-section: first cards of a hidden section that come back red the hidden-section claim",
+                   ClaimHiddenSection(HoldFault.None, out a), a, ClaimHiddenSection(HoldFault.HiddenToo, out b), b);
+            // both are mutants of their own: one that stays green fails the case
+            bool green = ClaimAnyPress(HoldFault.NoHold, Build, out b);
+            string c;
+            green |= ClaimAnyPress(HoldFault.None, MutantWornWithoutCard, out c);
+            Mutant(r, "mutant press-any: either fault among chance presses, equips and views reds the any-press claim",
+                   ClaimAnyPress(HoldFault.None, Build, out a), a, green, b + "; " + c);
         }
 
         // ── Shop fix 9 (rules 7 and 15): loading, unavailable, no match ─────
 
         /// <summary>What a mutant of the feed gets wrong.</summary>
-        private enum FeedFault { None, NullIsEmpty, NoFailure, RefreshDrops, NewestOnly, LateEnd }
+        private enum FeedFault { None, NullIsEmpty, NoFailure, RefreshDrops, NewestOnly, LateEnd, HostKeeps, HostDrops }
 
         /// <summary>The shipped feed, or the shipped feed told one thing wrong.</summary>
         private sealed class TestFeed
@@ -1351,6 +1669,11 @@ namespace CompetitiveRounds
                 feed.Ended(fault == FeedFault.LateEnd ? newest : gen);
             }
             internal void Emptied() { feed.Emptied(); }
+            internal void HostEnded()
+            {
+                if (fault == FeedFault.HostKeeps) return;
+                if (fault == FeedFault.HostDrops) feed.Emptied(); else feed.HostEnded();
+            }
             internal FeedState State { get { return fault == FeedFault.NullIsEmpty ? FeedState.Ready : feed.State; } }
 
             /// <summary>The page's line over a list of these items, with no ladder content.</summary>
@@ -1443,6 +1766,27 @@ namespace CompetitiveRounds
             var dropped = f.State;
             why = "late end " + late + " own end " + ended + " late answer " + dropped;
             return late == FeedState.Loading && ended == FeedState.Unavailable && dropped == FeedState.Unavailable;
+        }
+
+        /// <summary>The object that runs the requests goes while one is open: the page
+        /// waits for it no longer, the next request alone decides, and a held list stays.</summary>
+        private static bool ClaimHostEnded(FeedFault fault, out string why)
+        {
+            var f = new TestFeed(fault);
+            f.Sent(1);
+            f.HostEnded();
+            var gone = f.State;
+            f.Sent(2);
+            var again = f.State;
+            f.Ended(2);
+            var failed = f.State;
+            f.Sent(3);
+            f.Landed(3);
+            f.Sent(4);
+            f.HostEnded();
+            var held = f.State;
+            why = "gone " + gone + " asked again " + again + " failed " + failed + " with a list " + held;
+            return gone == FeedState.Unavailable && again == FeedState.Loading && failed == FeedState.Unavailable && held == FeedState.Ready;
         }
 
         private delegate PageLine LineFn(FeedState feed, Plan plan, int ladderRows, string refused);
@@ -1544,6 +1888,10 @@ namespace CompetitiveRounds
                    ClaimTwoRequests(FeedFault.None, out a), a, ClaimTwoRequests(FeedFault.NewestOnly, out b), b);
             Mutant(r, "mutant feed-late-end: an end from before the list was dropped reds the dropped claim",
                    ClaimDropped(FeedFault.None, out a), a, ClaimDropped(FeedFault.LateEnd, out b), b);
+            Mutant(r, "mutant feed-host-ended: requests that outlive the object that ran them red the host claim",
+                   ClaimHostEnded(FeedFault.None, out a), a, ClaimHostEnded(FeedFault.HostKeeps, out b), b);
+            Mutant(r, "mutant feed-host-drops: a held list that goes with that object reds the host claim",
+                   ClaimHostEnded(FeedFault.None, out a), a, ClaimHostEnded(FeedFault.HostDrops, out b), b);
             Mutant(r, "mutant line-ladders-ignored: the no-match line over ladder content reds the ladder claim",
                    ClaimLadders(LineOf, out a), a, ClaimLadders(MutantLineNoLadders, out b), b);
             Mutant(r, "mutant line-worn-is-a-match: worn cards counted as matches red the worn claim",

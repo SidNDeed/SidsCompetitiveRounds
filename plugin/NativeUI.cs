@@ -3174,6 +3174,7 @@ namespace CompetitiveRounds
             }
             if(dirty){dirty=false;RefreshCurrentTab();}
             RefitShopCards();   // shop fix 9 (rules 5 and 16): after the refresh, so a card that it has just shown is fitted by measure in the same tick
+            RefitShopLines();   // shop fix 9 (rules 8 and 15): a line whose page got its width, or another one, since it was measured
             MaybeRefreshTournament();
             MaybeRefreshTeamTab();
             MaybeRefreshLeaderboardTab();
@@ -12641,18 +12642,20 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         private static object txtShopEquipHint;   // T4: the one equip line at the top
         private static object txtShopCap;   // shop fix 8 (HIGH 2): a visible plan over the cap says so here
         // Shop fix 9 (rules 8 and 17): that notice's font, its width until the panel
-        // has one, and the panel's padding at each side; then the words it holds and
-        // the width its height was taken at.
+        // has one, and the panel's padding at each side; then the words it holds, the
+        // width its height was taken at and the number it shows (0: hidden).
         private const float SHOP_CAP_FONT = 13f, SHOP_CAP_W = 900f, SHOP_PANEL_PAD = 20f;
         private static string shopCapText = "";
         private static float shopCapWidth;
+        private static int shopCapCount;
         // Shop fix 9 (rules 7 and 15): the list's first line, for a page that is
-        // loading, could not be loaded or has no match; the words it holds, and the
-        // width its height was measured at.
+        // loading, could not be loaded or has no match; the words it holds, the
+        // width its height was measured at and the line that shows.
         private const float SHOP_LINE_FONT = 16f;
         private static object txtShopLine;
         private static string shopLineText = "";
         private static float shopLineWidth;
+        private static ShopRules.PageLine shopLineShown;
         // Shop fix 8 (MEDIUM 1): the artist picker's pick, so a refresh and a paint
         // know that the open picker is the shop's.
         private static readonly Action<string> shopArtistPickFn = k => ToggleShopArtist(k);
@@ -12807,12 +12810,10 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
 
         private static readonly Vector3[] placeCorners = new Vector3[4];   // PagePlace's one buffer
         /// <summary>Shop fix 9 (rule 1): where a control stands on the page, in pixels
-        /// of the screen; empty without a page. It is measured on the page and not
-        /// projected through the camera: the page's canvas hangs on the game's camera
-        /// and follows it only at the end of a frame, so while the camera shakes a
-        /// projected place would move in every frame and no card would stand still.
-        /// The page fills its canvas and the canvas the screen, so this is the place
-        /// that the player sees.</summary>
+        /// of the screen; empty without a page. It is measured on the page itself: the
+        /// page fills its canvas, the mod's own overlay, and the canvas the screen, so
+        /// this is the place that the player sees. No camera is asked, so nothing that
+        /// moves the game's camera moves a card's place.</summary>
         private static Rect PagePlace(RectTransform rt)
         {
             var page = pageGO != null ? pageGO.transform as RectTransform : null;
@@ -12852,8 +12853,10 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
         {
             var last = shopDwell.Card as ShopRow;
             if (last != null && last.face != null && last.face.Takes(mp)) return last;
+            // while another surface owns the input (a popup, the artist picker), no card takes a click and none is visited
+            if (shopScrollGO == null || !ClickHandler.SurfaceOwns(shopScrollGO.transform)) return null;
             var eye = shopRows.Count > 0 ? shopRows[0].face : null;
-            if (eye == null || shopScrollGO == null || !eye.Covers(shopScrollGO.transform as RectTransform, mp)) return null;
+            if (eye == null || !eye.Covers(shopScrollGO.transform as RectTransform, mp)) return null;
             for (int i = 0; i < shopGrids.Length; i++)
             {
                 var grid = shopGrids[i];
@@ -13132,6 +13135,9 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 try { UIFactory.tImage.GetProperty("raycastTarget", BindingFlags.Public | BindingFlags.Instance)?.SetValue(row.artImg, false); } catch { }
             }
             row.artImgGO.SetActive(false);
+            // Shop fix 9: the picture moves by itself (TickAnimatedThumbnails), so a click's press and its release can see
+            // two frames of it. The comparison of the two leaves it out; the card's binding names the item.
+            RowDigest.Volatile(row.artImgGO);
 
             // Item 1: color-scheme swatches (map skins) — primary / secondary /
             // background squares so the scheme is visible before buying.
@@ -13481,6 +13487,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 ShownText = it => I18n.Tr(it.Name ?? "") + " " + I18n.Tr(it.Description ?? ""),
                 Worn = ShopWorn(s),
             };
+            inp.First = shopPins.First(ShopView(), shopHeld);   // shop fix 9 (rules 1 and 2): a press moves no card
             var plan = ShopRules.Build(inp);
             // T3: the picker offers the roster the plan read, and keeps only the
             // ticked names that still show something.
@@ -13522,6 +13529,11 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
                 Plugin.Log.LogWarning($"[SHOP] row pool exhausted: {d.Unslotted} shown items have no card of {ShopRules.CardCap} - narrow the search or the category (raise ShopRules.CardCap)");
             ShowShopCapNote(d.Unslotted);
             foreach (var mv in d.Moves) MoveShopSlots(mv);
+            // Shop fix 9 (rules 5 and 16): a section is shown before a card is made in it. A label
+            // that was never shown measures a tenth of its size, so every text would count as
+            // fitting its box, and every button as wide enough for its words.
+            for (int sec = 0; sec < ShopRules.SectionCount; sec++)
+                if (d.Shown[sec] && shopGrids[sec] != null && !shopGrids[sec].activeSelf) shopGrids[sec].SetActive(true);
             foreach (var op in d.Ops)
             {
                 int sec = (int)op.Section;
@@ -13705,12 +13717,11 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             var go = (txtShopCap as Component)?.gameObject;
             if (go == null) return;
             bool on = unslotted > 0;
+            shopCapCount = unslotted;
             if (go.activeSelf != on) go.SetActive(on);
             if (!on) return;
             string words = I18n.TrF("<color=#FFCC66>{0} more items match than the shop can show - narrow the search or pick a category.</color>", unslotted);
-            var panel = go.transform.parent as RectTransform;
-            float width = panel != null ? panel.rect.width - 2f * SHOP_PANEL_PAD : 0f;
-            if (!(width > 0f)) width = SHOP_CAP_W;
+            float width = ShopCapWidthNow();
             bool same = words == shopCapText;
             if (same && Mathf.Abs(width - shopCapWidth) < 0.5f) return;
             if (!same) UIFactory.SetTextRaw(txtShopCap, words);
@@ -13723,6 +13734,28 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             UIFactory.SetMinH(go, Mathf.Ceil(high));
         }
 
+        /// <summary>The width at which the over-the-cap line wraps now.</summary>
+        private static float ShopCapWidthNow()
+        {
+            var panel = (txtShopCap as Component)?.transform.parent as RectTransform;
+            float width = panel != null ? panel.rect.width - 2f * SHOP_PANEL_PAD : 0f;
+            return width > 0f ? width : SHOP_CAP_W;
+        }
+
+        /// <summary>The width at which the page's line wraps now; 0 without a page.</summary>
+        private static float ShopLineWidthNow() { return shopContentRT != null ? shopContentRT.rect.width : 0f; }
+
+        /// <summary>Shop fix 9 (rules 7, 8, 15 and 17): the two lines keep the height that
+        /// was measured at the page's width. At its first paint no layout has touched the
+        /// page, and its rectangles have a placeholder's width; a window can change its
+        /// size later. A line that shows and wraps at another width now is measured again.</summary>
+        private static void RefitShopLines()
+        {
+            if (!ShopPanelActive()) return;
+            if (shopLineShown != ShopRules.PageLine.None && Mathf.Abs(ShopLineWidthNow() - shopLineWidth) >= 0.5f) ShowShopLine(shopLineShown);
+            if (shopCapCount > 0 && Mathf.Abs(ShopCapWidthNow() - shopCapWidth) >= 0.5f) ShowShopCapNote(shopCapCount);
+        }
+
         /// <summary>Shop fix 9 (rules 7 and 15): shows the page's line as the list's
         /// first child, or hides it; true while it shows. The words are written only
         /// when they change (another line, another language). They wrap at the
@@ -13733,11 +13766,12 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             var go = (txtShopLine as Component)?.gameObject;
             if (go == null) return false;
             bool on = line != ShopRules.PageLine.None;
+            shopLineShown = line;
             if (go.activeSelf != on) go.SetActive(on);
             if (!on) return false;
             go.transform.SetSiblingIndex(0);
             string words = ShopLineWords(line);
-            float width = shopContentRT != null ? shopContentRT.rect.width : 0f;
+            float width = ShopLineWidthNow();
             bool same = words == shopLineText;
             if (same && Mathf.Abs(width - shopLineWidth) < 0.5f) return true;
             if (!same) UIFactory.SetTextRaw(txtShopLine, words);
@@ -13785,13 +13819,14 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             shopHeld = null;
             for (int i = 0; i < ShopRules.SectionCount; i++) { shopGrids[i] = null; shopSlots[i].Clear(); }
             shopArtistDropBtn = null; shopArtistDropTxt = null; shopSearchField = null; txtShopEquipHint = null; shopContentRT = null;
-            txtShopLine = null; shopLineText = ""; shopLineWidth = 0f;
-            txtShopCap = null; shopCapText = ""; shopCapWidth = 0f;
+            txtShopLine = null; shopLineText = ""; shopLineWidth = 0f; shopLineShown = ShopRules.PageLine.None;
+            txtShopCap = null; shopCapText = ""; shopCapWidth = 0f; shopCapCount = 0;
             shopSecondFits.Clear();
         }
 
         // One grid per section (T1, after the community fork's CreateShopGrid). It
-        // starts hidden; RefreshShop shows it and keeps its height (SizeShopGrid).
+        // starts hidden; RefreshShop shows it before it makes a card in it, and keeps its
+        // height (SizeShopGrid).
         private static GameObject CreateShopGrid(Transform parent, string name)
         {
             var go = new GameObject(name);
@@ -14021,6 +14056,17 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             }, CustomCosmetics.FaceParts());
         }
 
+        // Shop fix 9 (rules 1 and 2): which cards stand first while the player presses.
+        private static readonly ShopRules.PinHold shopPins = new ShopRules.PinHold();
+
+        /// <summary>The view that the Shop page shows: the visit, the category, the
+        /// search, whose page it is, and the artists.</summary>
+        private static string ShopView()
+        {
+            return PageGeneration + "\n" + shopCategoryFilter + "\n" + shopSearchApplied + "\n" + MatchTracker.LocalSteamId + "\n"
+                   + string.Join("\n", shopArtists.Ticked.ToArray());
+        }
+
         /// <summary>The Set Active click's optimistic update: flip the cached
         /// stats IMMEDIATELY so Refresh reflects the equip without waiting for
         /// the server round-trip + FetchPlayerStats. Display state only; what
@@ -14031,6 +14077,7 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             bool clickedActiveTitle = kind == "title" && painted, clickedActiveTrail = kind == "trail" && painted;
             if (cached != null)
             {
+                shopPins.Pressed();   // shop fix 9 (rules 1 and 2): the cards keep their places until the next view
                 if (kind == "title")
                 {
                     if (clickedActiveTitle)
@@ -14166,8 +14213,9 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             return fit;
         }
 
-        // Shop fix 9 (rules 5 and 16): the cards whose texts were fitted by an
-        // estimate. The delegates are made once, so that no frame allocates one.
+        // Shop fix 9 (rules 5 and 16): the cards whose texts were fitted by an estimate. No frame makes a delegate: two are
+        // fields, and the compiler keeps the third, which captures nothing. The paint is a method of its own, so that
+        // tools/keybind_surfaces.py follows it to the card's text.
         private static readonly ShopRules.SecondFits shopSecondFits = new ShopRules.SecondFits();
         private static readonly Predicate<object> shopCardStands = c =>
         {
@@ -14175,19 +14223,19 @@ lbBlockRow=new GameObject("BlockRow");lbBlockRow.transform.SetParent(right.trans
             return r.shown && r.item != null && r.root != null && r.root.activeInHierarchy;
         };
         private static readonly Predicate<object> shopCardMeasures = c => UIFactory.MeasureTextHeight(((ShopRow)c).txtName, "<b>0</b>", SHOP_DESC_W) > 0f;
-        private static readonly Action<object> shopCardRepaint = c =>
+        private static void RepaintShopCard(object c)
         {
             var r = (ShopRow)c;
             var s = ApiClient.CachedPlayerStats;
             ApplyShopRow(r, r.item, s != null ? s.gold_earned - s.gold_spent : 0, s);
-        };
+        }
 
         /// <summary>Shop fix 9 (rules 5 and 16): the first tick of the Shop page at
         /// which a label can be measured paints the cards whose fit was an estimate
         /// once more. The item is the same, so the binding and the dwell stay.</summary>
         private static void RefitShopCards()
         {
-            if (ShopPanelActive()) shopSecondFits.Repaint(shopCardStands, shopCardMeasures, shopCardRepaint);
+            if (ShopPanelActive()) shopSecondFits.Repaint(shopCardStands, shopCardMeasures, c => RepaintShopCard(c));
         }
 
         private static void ApplyShopRow(ShopRow r, ApiClient.ShopItemData it, int balance, ApiClient.PlayerStatsData s)

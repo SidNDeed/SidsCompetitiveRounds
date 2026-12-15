@@ -99,6 +99,9 @@ namespace CompetitiveRounds
             public Func<Item, string> ShownText;
             /// <summary>What the player wears now; null: nothing.</summary>
             public Worn Worn;
+            /// <summary>The keys of the cards that stand first while a press keeps the
+            /// order (PinHold); null: those of the worn items.</summary>
+            public HashSet<string> First;
         }
 
         /// <summary>One card of a plan: the item, its key (kind and sku) and its
@@ -108,8 +111,8 @@ namespace CompetitiveRounds
             public Item It;
             public string Key;
             public string State;
-            /// <summary>The player wears the item: the card stands first in its
-            /// section and always has a place.</summary>
+            /// <summary>The card stands first in its section and always has a place: the
+            /// player wears the item, or a press keeps the order (PinHold).</summary>
             public bool Pinned;
         }
 
@@ -328,6 +331,39 @@ namespace CompetitiveRounds
             internal ICollection<string> Faces;   // the skus of the selected face parts (WornFaces)
         }
 
+        /// <summary>Shop fix 9 (rules 1 and 2): a press on the page moves no card. What
+        /// the player wears stands first in its section, so an equip would take the
+        /// pressed card to the front and put another one under the pointer, and a second
+        /// press there could buy that one. From a press on, the cards that stand first on
+        /// the page keep those places while it shows the same view. The next view (a
+        /// visit, a category, a search, an artist choice, another player) puts first what
+        /// is worn then. A worn item has a card in every view (Build).</summary>
+        internal sealed class PinHold
+        {
+            private string view;
+            private bool pressed;
+
+            /// <summary>The keys of the cards that stand first in the next plan
+            /// (PlanInput.First): those that stand first in the plan that the page holds as
+            /// painted. Null without a press: the worn items'. A hidden section keeps the
+            /// cards of an earlier view, so it gives none.</summary>
+            internal HashSet<string> First(string now, Plan held)
+            {
+                if (view != now) pressed = false;
+                view = now;
+                if (!pressed || held == null) return null;
+                var keys = new HashSet<string>();
+                foreach (var sec in held.Sections)
+                    if (sec.Shown)
+                        foreach (var c in sec.Cards)
+                            if (c.Pinned) keys.Add(c.Key);
+                return keys;
+            }
+
+            /// <summary>A press on a card is about to change what is worn.</summary>
+            internal void Pressed() { pressed = true; }
+        }
+
         /// <summary>One part of a face: its slot (Eyes, Mouth, Detail as the page
         /// numbers them) and its id there. Sku only for a part of the catalogue.</summary>
         internal struct FacePart
@@ -408,8 +444,14 @@ namespace CompetitiveRounds
             // Shop fix 9 (rules 2 and 11): the worn items of the category. They are
             // taken before the artist filter and the search, so neither hides them,
             // and after the ladders, so a rung that its ladder shows is no card too.
+            // They stand first; while a press keeps the order, the cards of First do.
+            var worn = new List<Item>[SectionCount];
             var pins = new List<Item>[SectionCount];
-            for (int i = 0; i < SectionCount; i++) pins[i] = lists[i].FindAll(it => IsWorn(it, inp.Worn, inp.Items));
+            for (int i = 0; i < SectionCount; i++)
+            {
+                worn[i] = lists[i].FindAll(it => IsWorn(it, inp.Worn, inp.Items));
+                pins[i] = inp.First == null ? worn[i] : lists[i].FindAll(it => inp.First.Contains(KeyOf(it)));
+            }
 
             // The artist picker: its roster comes from the category's faces before
             // the search, so typing never changes the list it offers.
@@ -457,11 +499,41 @@ namespace CompetitiveRounds
                 sec.Shown = sec.Cards.Count > 0;
                 total += sec.Cards.Count;
             }
+            if (inp.First != null)
+            {
+                // Shop fix 9 (rules 1 and 2): a worn item may stand among the other cards
+                // here, or nowhere. One that has no card, whatever leaves it out (the search,
+                // the artist choice, the pool's cap), stands first too. It takes a place from
+                // the others, so the plan is made and asked again.
+                var without = WornWithoutCard(plan, worn);
+                if (without.Count > 0)
+                {
+                    without.AddRange(inp.First);
+                    inp.First = new HashSet<string>(without);
+                    return Build(inp);
+                }
+            }
             plan.Total = total;
             plan.TitlesHeader = plan[Sec.TitlesFree].Shown || plan[Sec.TitlesPaid].Shown
                                 || (plan.LaddersShown && inp.LadderRows > 0);
             plan.EquipHintShown = plan[Sec.Faces].Shown;
             return plan;
+        }
+
+        /// <summary>The keys of the worn items that have no card in this plan: they are not
+        /// among its cards, or stand past the places that their section has in the pool.</summary>
+        private static List<string> WornWithoutCard(Plan plan, List<Item>[] worn)
+        {
+            int pins;
+            var share = Shares(plan, CardCap, out pins);
+            var keys = new List<string>();
+            for (int s = 0; s < SectionCount; s++)
+                foreach (var it in worn[s])
+                {
+                    int at = plan.Sections[s].Cards.FindIndex(c => c.It == it);
+                    if (at < 0 || at >= share[s]) keys.Add(KeyOf(it));
+                }
+            return keys;
         }
 
         /// <summary>A section's items in its order. The free titles: owned first,
@@ -520,6 +592,27 @@ namespace CompetitiveRounds
             return d;
         }
 
+        /// <summary>How many cards of each shown section have a place in a pool of cap
+        /// cards: its pinned ones, then its part of what all pinned ones leave, in section
+        /// order. pins: how many cards are pinned in the shown sections.</summary>
+        private static int[] Shares(Plan plan, int cap, out int pins)
+        {
+            pins = 0;
+            foreach (var sec in plan.Sections)
+                if (sec.Shown) pins += sec.Pins;
+            var share = new int[SectionCount];
+            int left = Math.Max(0, cap - pins);
+            for (int s = 0; s < SectionCount; s++)
+            {
+                var nx = plan.Sections[s];
+                if (!nx.Shown) continue;
+                int others = Math.Min(nx.Cards.Count - nx.Pins, left);
+                share[s] = nx.Pins + others;
+                left -= others;
+            }
+            return share;
+        }
+
         /// <summary>Shop fix 8 (HIGH 2): the difference over a pool of at most cap
         /// cards, slots holding each section's slot count now. Every card of the
         /// visible plan gets a slot whenever the visible plan fits the cap. Shop
@@ -538,24 +631,10 @@ namespace CompetitiveRounds
             var d = Difference(held, next);
             if (slots == null || slots.Length != SectionCount) return d;
             var have = (int[])slots.Clone();
-            int total = 0, pins = 0;
-            for (int s = 0; s < SectionCount; s++)
-            {
-                total += have[s];
-                if (next.Sections[s].Shown) pins += next.Sections[s].Pins;
-            }
+            int total = 0, pins;
+            foreach (int n in have) total += n;
+            var share = Shares(next, cap, out pins);
             d.Room = Math.Max(cap, pins);
-            // each shown section's share: its pins, then its part of what all pins leave of the cap
-            var share = new int[SectionCount];
-            int left = Math.Max(0, cap - pins);
-            for (int s = 0; s < SectionCount; s++)
-            {
-                var nx = next.Sections[s];
-                if (!nx.Shown) continue;
-                int others = Math.Min(nx.Cards.Count - nx.Pins, left);
-                share[s] = nx.Pins + others;
-                left -= others;
-            }
             for (int s = 0; s < SectionCount; s++)
             {
                 int want = share[s] - have[s];
@@ -852,6 +931,10 @@ namespace CompetitiveRounds
             /// <summary>The cached list was dropped: consent taken back, or another
             /// account. What was asked for before that is forgotten with it.</summary>
             internal void Emptied() { open.Clear(); held = false; }
+            /// <summary>The object that runs the requests is gone, and they ended with it
+            /// without a word. One such object stands at a time: its end makes the next one
+            /// (Plugin.OnDestroy). A held list stays.</summary>
+            internal void HostEnded() { open.Clear(); }
             internal FeedState State { get { return held ? FeedState.Ready : open.Count > 0 ? FeedState.Loading : FeedState.Unavailable; } }
         }
 
