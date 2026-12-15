@@ -39,6 +39,7 @@ namespace CompetitiveRounds
             FeedCases(r);
             NoticeCases(r);
             FieldCases(r);
+            TrailCases(r);
             return r;
         }
 
@@ -1792,6 +1793,136 @@ namespace CompetitiveRounds
                    ClaimPrice(TextFitRules.PriceSize, out a), a, ClaimPrice(MutantPriceFixed, out b), b);
             Mutant(r, "mutant field-widened: a field wider than its anchor reds the field claim",
                    ClaimField(FieldRect, out a), a, ClaimField(MutantFieldWidened, out b), b);
+        }
+
+        // ── Shop fix 9 (rules 6 and 14): the trail and what covers the page ──
+
+        private delegate TrailPlace TrailFn(bool pageHidden, bool shopVisible, bool shopPickerOpen, bool otherCover);
+        private enum Picker { None, Shops, Other }
+
+        /// <summary>The screen as the order in which things are painted, the last one on
+        /// top, and a preview that counts its starts.</summary>
+        private sealed class TrailScreen
+        {
+            private readonly TrailFn rule;
+            private readonly Action<List<string>, TrailPlace> put;
+            internal readonly List<string> Order = new List<string>();
+            internal int Starts;
+            internal bool Running;
+
+            internal TrailScreen(TrailFn rule, Action<List<string>, TrailPlace> put) { this.rule = rule; this.put = put; }
+
+            internal void Start() { Starts++; Running = true; }
+
+            /// <summary>One frame: what covers the page stands over it, and the rule's
+            /// answer ends a running trail or puts it in the order.</summary>
+            internal string Frame(bool shop, Picker picker, bool popup)
+            {
+                Order.Clear();
+                Order.Add("page");
+                if (picker != Picker.None) Order.Add("picker");
+                if (popup) Order.Add("popup");
+                if (Running)
+                {
+                    var place = rule(picker != Picker.None || popup, shop, picker == Picker.Shops, popup);
+                    if (place == TrailPlace.Stop) Running = false; else put(Order, place);
+                }
+                return string.Join(" ", Order);
+            }
+        }
+
+        /// <summary>As TrailPreview.Under places it: right below the picker, or on top.</summary>
+        private static void PutTrail(List<string> order, TrailPlace place)
+        {
+            if (place == TrailPlace.Behind) order.Insert(order.IndexOf("picker"), "trail"); else order.Add("trail");
+        }
+
+        /// <summary>A canvas of a lower order than the page's is below all of it.</summary>
+        private static void MutantPutUnderThePage(List<string> order, TrailPlace place)
+        {
+            if (place == TrailPlace.Behind) order.Insert(0, "trail"); else order.Add("trail");
+        }
+
+        /// <summary>The shop's picker opens and closes: a player who then finds no trail
+        /// starts one again, so one start means that the same trail went on.</summary>
+        private static bool ClaimTrailKept(TrailFn rule, out string why)
+        {
+            var screen = new TrailScreen(rule, PutTrail);
+            screen.Start();
+            screen.Frame(true, Picker.None, false);
+            screen.Frame(true, Picker.Shops, false);
+            bool during = screen.Running;
+            screen.Frame(true, Picker.None, false);
+            if (!screen.Running) screen.Start();
+            why = "while it is open " + (during ? "running" : "stopped") + ", starts " + screen.Starts;
+            return during && screen.Starts == 1;
+        }
+
+        private static bool ClaimTrailPlace(TrailFn rule, Action<List<string>, TrailPlace> put, out string why)
+        {
+            var screen = new TrailScreen(rule, put);
+            screen.Start();
+            string before = screen.Frame(true, Picker.None, false);
+            string during = screen.Frame(true, Picker.Shops, false);
+            string after = screen.Frame(true, Picker.None, false);
+            why = "before [" + before + "], open [" + during + "], closed [" + after + "]";
+            return before == "page trail" && during == "page trail picker" && after == "page trail";
+        }
+
+        /// <summary>Another picker, a popup, and a popup over the shop's own picker each
+        /// end the trail.</summary>
+        private static bool ClaimOtherCover(TrailFn rule, out string why)
+        {
+            bool other = TrailRunsUnder(rule, true, Picker.Other, false);
+            bool popup = TrailRunsUnder(rule, true, Picker.None, true);
+            bool over = TrailRunsUnder(rule, true, Picker.Shops, true);
+            why = "runs under another picker " + other + ", a popup " + popup + ", a popup over the shop's picker " + over;
+            return !other && !popup && !over;
+        }
+
+        private static bool ClaimTrailPage(TrailFn rule, out string why)
+        {
+            bool off = TrailRunsUnder(rule, false, Picker.Shops, false), on = TrailRunsUnder(rule, true, Picker.Shops, false);
+            why = "runs on another page " + off + ", on the Shop " + on;
+            return !off && on;
+        }
+
+        private static bool TrailRunsUnder(TrailFn rule, bool shop, Picker picker, bool popup)
+        {
+            var screen = new TrailScreen(rule, PutTrail);
+            screen.Start();
+            screen.Frame(shop, picker, popup);
+            return screen.Running;
+        }
+
+        private static TrailPlace MutantTrailStops(bool hidden, bool shop, bool own, bool other) { return hidden ? TrailPlace.Stop : TrailPlace.Above; }
+        private static TrailPlace MutantTrailAnyPicker(bool hidden, bool shop, bool own, bool other) { return TrailUnder(hidden, shop, true, other); }
+        private static TrailPlace MutantTrailPopupOver(bool hidden, bool shop, bool own, bool other) { return TrailUnder(hidden, shop, own, false); }
+        private static TrailPlace MutantTrailOffPage(bool hidden, bool shop, bool own, bool other) { return TrailUnder(hidden, true, own, other); }
+        private static TrailPlace MutantTrailAbove(bool hidden, bool shop, bool own, bool other)
+        {
+            var place = TrailUnder(hidden, shop, own, other);
+            return place == TrailPlace.Behind ? TrailPlace.Above : place;
+        }
+
+        private static void TrailCases(SelfTestResult r)
+        {
+            string a, b;
+            bool kept = ClaimTrailKept(TrailUnder, out a), placed = ClaimTrailPlace(TrailUnder, PutTrail, out b);
+            Check(r, "trail: the shop's own picker keeps the same trail, between the page and the picker, and above again when it closes",
+                  kept && placed, a + "; " + b);
+            Mutant(r, "mutant trail-stops: any open picker stopping the trail reds the kept claim",
+                   ClaimTrailKept(TrailUnder, out a), a, ClaimTrailKept(MutantTrailStops, out b), b);
+            Mutant(r, "mutant trail-any-picker: another picker that keeps the trail reds the other-cover claim",
+                   ClaimOtherCover(TrailUnder, out a), a, ClaimOtherCover(MutantTrailAnyPicker, out b), b);
+            Mutant(r, "mutant trail-popup-over: a popup over the shop's picker that keeps the trail reds the same claim",
+                   ClaimOtherCover(TrailUnder, out a), a, ClaimOtherCover(MutantTrailPopupOver, out b), b);
+            Mutant(r, "mutant trail-above: a trail that stays above the picker reds the place claim",
+                   ClaimTrailPlace(TrailUnder, PutTrail, out a), a, ClaimTrailPlace(MutantTrailAbove, PutTrail, out b), b);
+            Mutant(r, "mutant trail-under-the-page: a trail drawn below the page reds the place claim",
+                   ClaimTrailPlace(TrailUnder, PutTrail, out a), a, ClaimTrailPlace(TrailUnder, MutantPutUnderThePage, out b), b);
+            Mutant(r, "mutant trail-off-page: a trail that goes on when the page is not the Shop reds the page claim",
+                   ClaimTrailPage(TrailUnder, out a), a, ClaimTrailPage(MutantTrailOffPage, out b), b);
         }
 
         // ── The fixture ─────────────────────────────────────────────────────

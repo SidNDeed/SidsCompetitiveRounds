@@ -19344,6 +19344,9 @@ int cW=s.casual_wins,cL=s.casual_losses,sweepG=s.sweeps_given,sweepT=s.sweeps_ta
         private static string pickerTitle = "";
 
         public static bool PickerOpen => pickerGO != null;
+        /// <summary>Shop fix 9 (rules 6 and 14): the open picker while it is the shop's
+        /// own artist picker, else null. A trail preview goes on behind that one.</summary>
+        internal static Transform ShopPickerCover => pickerGO != null && pickerPickFn == shopArtistPickFn ? pickerGO.transform : null;
         /// <summary>Filter text for the picker's IMGUI search box. CompetitiveUI
         /// owns the actual text field (all text entry in this codebase is IMGUI)
         /// and writes through this property; the setter rebuilds the visible list

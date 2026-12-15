@@ -593,7 +593,10 @@ namespace CompetitiveRounds
     /// (the previous world-space TrailRenderer rendered behind the menu's opaque BG panel).
     ///
     /// Lives on a screen-space-overlay Canvas at sortingOrder 30001 (one above the main F5
-    /// overlay's 30000) so it always appears on top. The trail is approximated as a circular
+    /// overlay's 30000), above everything, except while the shop's own artist picker is open:
+    /// then it stands inside the F5 overlay's canvas, right below the picker (Under). The page
+    /// and the picker are children of that one canvas, so no sortingOrder lies between them.
+    /// The trail is approximated as a circular
     /// buffer of small Image dots, each fading from start→end color over a short lifetime.
     /// Per-SKU colors picked to match the in-game trail's gradient feel — single-color trails
     /// get one tint, two-color get start/end pairs, multi-stop get a 3-stop sample.
@@ -626,6 +629,11 @@ namespace CompetitiveRounds
                 previewGO = new GameObject($"CR_TrailPreviewUI_{sku}");
                 previewGO.transform.SetParent(canvasGO.transform, false);
                 previewGO.AddComponent<RectTransform>();
+                // A nested canvas of its own, with nothing set on it: it is drawn in its place
+                // among its siblings. A dot that moves then marks this small canvas alone; without
+                // it each frame of a moving cursor would build the whole page's canvas again while
+                // the trail stands in it (Under). No raycaster: the dots must never block clicks.
+                if (UIFactory.tCanvas != null) previewGO.AddComponent(UIFactory.tCanvas);
 
                 Color baseColor = Color.white;
                 if (!string.IsNullOrEmpty(hexColor))
@@ -661,6 +669,21 @@ namespace CompetitiveRounds
                 previewGO = null;
             }
             activeSku = "";
+        }
+
+        /// <summary>Shop fix 9 (rules 6 and 14): where the running preview stands. Without a
+        /// cover: on its own canvas, above everything. With one: right below it among its
+        /// siblings, so the cover is drawn over the trail and the page under it. The world
+        /// scale is kept, because the F5 overlay's canvas has a scale of its own and the dots
+        /// must keep their size and their place on the screen. It writes only when the parent
+        /// changes; the preview, its sku and its dots are not made again.</summary>
+        public static void Under(Transform cover)
+        {
+            if (previewGO == null || canvasGO == null) return;
+            var home = cover != null ? cover.parent : canvasGO.transform;
+            if (home == null || previewGO.transform.parent == home) return;
+            previewGO.transform.SetParent(home, true);
+            if (cover != null) previewGO.transform.SetSiblingIndex(cover.GetSiblingIndex());
         }
 
         // Ensure a screen-space-overlay canvas exists at sortingOrder 30001 (above the F5 overlay's

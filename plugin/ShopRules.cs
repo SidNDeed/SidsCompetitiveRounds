@@ -962,5 +962,20 @@ namespace CompetitiveRounds
                 return due.Count;
             }
         }
+
+        // ── The trail preview and what covers the page (shop fix 9, rules 6 and 14) ─
+
+        internal enum TrailPlace { Above, Behind, Stop }
+
+        /// <summary>Where a running trail preview stands now. Nothing covers the page:
+        /// above it. The shop's own artist picker alone covers the Shop: the same trail
+        /// goes on behind the picker. Any other cover ends it: a popup (also one over
+        /// that picker), a report or a ban window, another picker, or a picker over a
+        /// page that is not the Shop.</summary>
+        internal static TrailPlace TrailUnder(bool pageHidden, bool shopVisible, bool shopPickerOpen, bool otherCover)
+        {
+            if (!pageHidden) return TrailPlace.Above;
+            return shopVisible && shopPickerOpen && !otherCover ? TrailPlace.Behind : TrailPlace.Stop;
+        }
     }
 }

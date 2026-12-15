@@ -202,6 +202,14 @@ SHOP_CASES = (
     "mutant fit-never-again: an estimated card that is never painted again, or at every tick, reds the second-fit claim",
     "mutant price-fixed: 15 pt at every width reds the price claim",
     "mutant field-widened: a field wider than its anchor reds the field claim",
+    # shop fix 9 (rules 6 and 14): the trail preview goes on behind the shop's own artist picker
+    "trail: the shop's own picker keeps the same trail, between the page and the picker, and above again when it closes",
+    "mutant trail-stops: any open picker stopping the trail reds the kept claim",
+    "mutant trail-any-picker: another picker that keeps the trail reds the other-cover claim",
+    "mutant trail-popup-over: a popup over the shop's picker that keeps the trail reds the same claim",
+    "mutant trail-above: a trail that stays above the picker reds the place claim",
+    "mutant trail-under-the-page: a trail drawn below the page reds the place claim",
+    "mutant trail-off-page: a trail that goes on when the page is not the Shop reds the page claim",
 )
 _CASE_LINE = re.compile(r"^\[shop\] (PASS|FAIL) \| case=([^|]+?) \|", re.M)
 
@@ -245,7 +253,8 @@ def test_every_bar_claim_has_its_mutant():
                   "the loading claim", "the unavailable claim", "the retained claim", "two-requests claim",
                   "the dropped claim", "the ladder claim", "the worn claim", "the word claim",
                   "the locale claim", "the tag claim", "the break claim",
-                  "second-fit claim", "the price claim", "the field claim"):
+                  "second-fit claim", "the price claim", "the field claim",
+                  "the kept claim", "other-cover claim", "the place claim", "the page claim"):
         assert any(claim in m for m in mutants), claim
 
 
@@ -1694,3 +1703,84 @@ def test_fix9_slice7_the_price_and_the_second_fit_follow_the_rules():
     }.items():
         assert (n, u) != (native, rules), label
         assert _fit_problems(n, u), "mutant %s passed" % label
+
+
+# ── shop fix 9, slice 8 (rules 6 and 14): the trail goes on behind the shop's picker ─
+
+TRAIL = PLUGIN / "TrailRenderer.cs"
+TRAIL_ASKS = (
+    "if (TrailPreview.IsActive) { var shopPicker = NativeUI.ShopPickerCover; "
+    "var place = ShopRules.TrailUnder(PageImguiHidden, NativeUI.IsOpen && NativeUI.CurrentTab == 4, shopPicker != null, "
+    "PopupCoversPage || BanAdminUI.AnyOpen || PlayerReportUI.AnyOpen); "
+    "if (place == ShopRules.TrailPlace.Stop) TrailPreview.Stop(); "
+    "else TrailPreview.Under(place == ShopRules.TrailPlace.Behind ? shopPicker : null); }"
+)
+PICKER_COVER = ("\n        internal static Transform ShopPickerCover => pickerGO != null && pickerPickFn == shopArtistPickFn "
+                "? pickerGO.transform : null;\n")
+TRAIL_CLOSER = '\n            .Add("trail preview", TrailPreview.Stop)\n'
+UNDER_SIG = "public static void Under(Transform cover)"
+UNDER_BODY = (
+    "{ if (previewGO == null || canvasGO == null) return; "
+    "var home = cover != null ? cover.parent : canvasGO.transform; "
+    "if (home == null || previewGO.transform.parent == home) return; "
+    "previewGO.transform.SetParent(home, true); "
+    "if (cover != null) previewGO.transform.SetSiblingIndex(cover.GetSiblingIndex()); }"
+)
+START_SIG = "public static void Start(string sku, string hexColor, int price)"
+NESTED = "if (UIFactory.tCanvas != null) previewGO.AddComponent(UIFactory.tCanvas);"
+
+
+def _trail_problems(native, compui, trail):
+    """Rules 6 and 14. Where the trail stands is ShopRules.TrailUnder's answer and
+    runs in suite `shop` (the kept, other-cover, place and page claims). This
+    holds the client to it: the one statement of DrawUI asks the rule with the
+    page's own facts, the trail is put right below the picker among its siblings
+    at the size it has, no canvas order is used for that, and leaving the page
+    still ends it."""
+    out = []
+    draw = _flat(_part(compui, "public static void DrawUI()", "private static void DrawShopSearch()"), "public static void DrawUI()")
+    if draw.count(TRAIL_ASKS) != 1 or draw.count("TrailPreview.") != 3:
+        out.append("DrawUI does not ask the rule where the trail stands, or it touches the trail elsewhere")
+    if native.count(PICKER_COVER) != 1:
+        out.append("the cover is not the shop's own picker alone")
+    preview = _part(trail, "internal static class TrailPreview", "internal class CursorTrailUI : MonoBehaviour")
+    if _flat(preview, UNDER_SIG) != UNDER_BODY:
+        out.append("the trail is not put right below its cover, as large as it is")
+    if code_of(preview).count('"sortingOrder"') != 1 or "overrideSorting" in code_of(preview):
+        out.append("the trail's place is a canvas order")
+    start = _flat(preview, START_SIG)
+    made, nested, dots = (start.find(p) for p in ("previewGO.AddComponent<RectTransform>();", NESTED, "previewGO.AddComponent<CursorTrailUI>();"))
+    if not 0 <= made < nested < dots:
+        out.append("the preview has no canvas of its own for its dots")
+    if native.count(TRAIL_CLOSER) != 1:
+        out.append("leaving the page does not end the trail")
+    return out
+
+
+def test_fix9_slice8_the_trail_goes_on_behind_the_shops_own_picker_only():
+    native, compui, trail = (p.read_text(encoding="utf-8") for p in (NATIVE, COMPUI, TRAIL))
+    assert _trail_problems(native, compui, trail) == []
+    for label, (n, c, t) in {
+        "stopped by every cover": (native, compui.replace(
+            "                if (place == ShopRules.TrailPlace.Stop) TrailPreview.Stop();",
+            "                if (PageImguiHidden) TrailPreview.Stop();", 1), trail),
+        "any page": (native, compui.replace("ShopRules.TrailUnder(PageImguiHidden, NativeUI.IsOpen && NativeUI.CurrentTab == 4,",
+                                            "ShopRules.TrailUnder(PageImguiHidden, NativeUI.IsOpen,", 1), trail),
+        "any picker": (native.replace(PICKER_COVER, PICKER_COVER.replace(" && pickerPickFn == shopArtistPickFn", ""), 1), compui, trail),
+        "a report window is no cover": (native, compui.replace(
+            "                    PopupCoversPage || BanAdminUI.AnyOpen || PlayerReportUI.AnyOpen);",
+            "                    PopupCoversPage || BanAdminUI.AnyOpen);", 1), trail),
+        "always above": (native, compui.replace("TrailPreview.Under(place == ShopRules.TrailPlace.Behind ? shopPicker : null);",
+                                                "TrailPreview.Under(null);", 1), trail),
+        "a canvas order below the page": (native, compui, trail.replace(
+            "            previewGO.transform.SetParent(home, true);\n",
+            '            UIFactory.tCanvas.GetProperty("sortingOrder")?.SetValue(canvasGO.GetComponent(UIFactory.tCanvas), cover != null ? 29999 : 30001);\n', 1)),
+        "the overlay's scale taken over": (native, compui, trail.replace(
+            "previewGO.transform.SetParent(home, true);", "previewGO.transform.SetParent(home, false);", 1)),
+        "above the picker in its canvas": (native, compui, trail.replace(
+            "            if (cover != null) previewGO.transform.SetSiblingIndex(cover.GetSiblingIndex());\n", "", 1)),
+        "no canvas of its own": (native, compui, trail.replace(NESTED, "", 1)),
+        "left running off the page": (native.replace(TRAIL_CLOSER, "\n", 1), compui, trail),
+    }.items():
+        assert (n, c, t) != (native, compui, trail), label
+        assert _trail_problems(n, c, t), "mutant %s passed" % label

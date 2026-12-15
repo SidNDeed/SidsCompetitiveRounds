@@ -3554,10 +3554,10 @@ G19_W_STATIC.update({
 
 G19_K_CALL = {
     'CompetitiveUI.ShowNotification': ('CompetitiveUI.cs:49', 'queues a notice of its text', ()),
-    'CompetitiveUI.OpenConfirm': ('CompetitiveUI.cs:5058', 'opens a confirm over its text and its callback', ()),
-    'CompetitiveUI.OpenArtistInput': ('CompetitiveUI.cs:5226', 'opens a text input over its arguments', ()),
-    'CompetitiveUI.OpenArtistPicker': ('CompetitiveUI.cs:5264', 'opens a picker over the labels and ids it is given', ()),
-    'CompetitiveUI.OpenCosmeticTestPreview': ('CompetitiveUI.cs:5495', 'opens a preview of the bytes it is given', ()),
+    'CompetitiveUI.OpenConfirm': ('CompetitiveUI.cs:5070', 'opens a confirm over its text and its callback', ()),
+    'CompetitiveUI.OpenArtistInput': ('CompetitiveUI.cs:5238', 'opens a text input over its arguments', ()),
+    'CompetitiveUI.OpenArtistPicker': ('CompetitiveUI.cs:5276', 'opens a picker over the labels and ids it is given', ()),
+    'CompetitiveUI.OpenCosmeticTestPreview': ('CompetitiveUI.cs:5507', 'opens a preview of the bytes it is given', ()),
     'ShowArtistResult': ('NativeUI.cs:10983', 'a notice of its two arguments', ()),
     'UIFactory.SetTextRaw': ('NativeUI.cs:1108', 'writes its text to the label it is given', ()),
     'NativeUI.MarkDirty': ('NativeUI.cs:2833', 'sets the repaint flag', ()),
@@ -3568,7 +3568,7 @@ G19_K_CALL = {
     'RemoveId': ('MailUI.cs:1652', 'removes the id from the list it is given', ()),
     'FetchBlocks': ('MailUI.cs:778', "refetches this client's own block list", ()),
     'Say': ('PlayerCardsUI.cs:288', 'a notice of its text', ()),
-    'ConfirmUnban': ('NativeUI.cs:25328', 'opens the unban confirm for the target id it is given; the confirm unbans that id', ()),
+    'ConfirmUnban': ('NativeUI.cs:25331', 'opens the unban confirm for the target id it is given; the confirm unbans that id', ()),
     'BeginOpenHeld': ('PlayerCardsUI.cs:3047', 'opens the held pack whose id it is given', ()),
     'MailClient.AddBlock': ('MailClient.cs:595', 'blocks the steam id it is given', ()),
     'MailClient.Delete': ('MailClient.cs:535', 'deletes the message id it is given', ()),
@@ -3630,7 +3630,7 @@ G19_K_PURE.update({
     # and result text by these two; each body reads only its arguments: AdminDisplay a StringBuilder over its
     # value, then Trunc; AdminRosterOkText the answer's status word (ExtractJsonStringPublic of the answer it
     # is given), AdminDisplay of the id it is given and I18n.TrF. The E2 lint reads both bodies.
-    'AdminDisplay': 'NativeUI.cs:25042: flattens and truncates the value it is given',
+    'AdminDisplay': 'NativeUI.cs:25045: flattens and truncates the value it is given',
     'AdminRosterOkText': "NativeUI.Admin.cs:2063: the result text of the answer and the id it is given",
 })
 G19_K_LOCAL.update({
@@ -3641,7 +3641,7 @@ G19_K_LOCAL.update({
     'SettingsDescriptorWriters.InvokeReset': "SettingsDescriptorWriters.g.cs:16: resets the local setting it is given",
 })
 G19_W_PAINTED = {
-    'TFencedTournament': 'NativeUI.cs:26475: returns the cached snapshot only when it IS the object the tournament panel last painted (ReferenceEquals tPaintedTournament) and of the selected kind, else null with a notice',
+    'TFencedTournament': 'NativeUI.cs:26478: returns the cached snapshot only when it IS the object the tournament panel last painted (ReferenceEquals tPaintedTournament) and of the selected kind, else null with a notice',
     'FfaCfgShown': 'NativeUI.cs:4113: the value the stepper of that field shows (ffa*Painted, written with its text in RefreshFfaTab); -1 before the first paint, when the step refuses',
     'ShownPack': 'PlayerCardsUI.cs:3482: the pack the reveal panel shows (packHistory at historyIndex, both written by the reveal and its arrows)',
 }
@@ -3847,7 +3847,7 @@ G19_SITE_ACCEPT.update({
 # ModerationShown is a function of its arguments. The statement calls show the answer's result, queue
 # an admin toast, ask the Server page's read again on that page, or post their arguments.
 G19_K_LOCAL.update({
-    'Ticketed': "NativeUI.cs:25718: takes this client's surface ticket at the send and returns the answer's completion",
+    'Ticketed': "NativeUI.cs:25721: takes this client's surface ticket at the send and returns the answer's completion",
     'TicketedArtist': "NativeUI.cs:10998: Ticketed over the artist result notice of the words it is given",
     'SurfaceDue': "NativeUI.cs:2927: compares the ticket it is given with this client's own request count and page",
 })
@@ -3855,8 +3855,8 @@ G19_K_PURE.update({
     'OverlayRules.ModerationShown': "OverlayRules.cs:186: the text its arguments choose",
 })
 G19_K_CALL = dict(G19_K_CALL, **{
-    'ShowModerationResult': ('NativeUI.cs:25699', "shows the answer's result under the page ticket it is given", ()),
-    'ShowModerationLate': ('NativeUI.cs:25710', "queues an admin toast of its text", ()),
+    'ShowModerationResult': ('NativeUI.cs:25702', "shows the answer's result under the page ticket it is given", ()),
+    'ShowModerationLate': ('NativeUI.cs:25713', "queues an admin toast of its text", ()),
     'AdminServerChanged': ('NativeUI.Admin.cs:1865', "asks the Server page's read again while that page is shown", ()),
     'ApiClient.AdminRosterAdd': ('ApiClient.cs:9933', 'posts its arguments', ()),
     'ApiClient.AdminRosterRemove': ('ApiClient.cs:9943', 'posts its arguments', ()),
@@ -4081,9 +4081,9 @@ G19_NOTICE_ONLY = {
     # these rows K6 no longer saw those notices' arguments (the translator grant's
     # ToUpperInvariant went unused).
     "TicketedArtist": (r"TicketedArtist", True, "NativeUI.cs:10998: its words become the artist result notice (P2-F1)"),
-    "ShowModerationLate": (r"ShowModerationLate", True, "NativeUI.cs:25710: queues an admin toast of its text"),
+    "ShowModerationLate": (r"ShowModerationLate", True, "NativeUI.cs:25713: queues an admin toast of its text"),
     "ShowModerationResult": (r"ShowModerationResult", True,
-                             "NativeUI.cs:25699: the admin answer's toast or refusal popup of its words"),
+                             "NativeUI.cs:25702: the admin answer's toast or refusal popup of its words"),
     "Plugin.Log.Log*": (r"Plugin\s*\.\s*Log\s*\.\s*Log\w+", True, "the plugin logger"),
     "Debug.Log*": (r"Debug\s*\.\s*Log\w*", True, "the engine logger"),
     "DrvNote": (r"DrvNote", True, "the settings drive's log line (the test seam)"),

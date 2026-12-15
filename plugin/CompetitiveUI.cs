@@ -575,10 +575,22 @@ namespace CompetitiveRounds
             // M4: a report screen over the picker hides its field as well.
             if (NativeUI.PickerOpen && !PopupCoversPage && !PlayerReportUI.AnyOpen)
                 DrawPickerSearch();   // Aug 6 item 2 — searchable metric/card dropdown
-            // The shop's trail preview lives on a uGUI canvas ABOVE the popups'
-            // (30001 vs 30000) and follows the cursor: end it the frame a popup
-            // covers the page instead of painting through the popup.
-            if (PageImguiHidden && TrailPreview.IsActive) TrailPreview.Stop();
+            // The shop's trail preview stands on a uGUI canvas ABOVE the popups'
+            // (30001 vs 30000) and follows the cursor, so it would paint through
+            // whatever covers the page. Shop fix 9 (rules 6 and 14): while the shop's
+            // own artist picker alone covers the Shop, the same trail goes on behind
+            // the picker, and above again when it closes. Every other cover ends it in
+            // the frame it opens: a popup (also one over that picker), the report
+            // windows, the Bans page's windows, any other picker, and a picker over a
+            // page that is not the Shop.
+            if (TrailPreview.IsActive)
+            {
+                var shopPicker = NativeUI.ShopPickerCover;
+                var place = ShopRules.TrailUnder(PageImguiHidden, NativeUI.IsOpen && NativeUI.CurrentTab == 4, shopPicker != null,
+                    PopupCoversPage || BanAdminUI.AnyOpen || PlayerReportUI.AnyOpen);
+                if (place == ShopRules.TrailPlace.Stop) TrailPreview.Stop();
+                else TrailPreview.Under(place == ShopRules.TrailPlace.Behind ? shopPicker : null);
+            }
             DrawMapColorToast();
             DrawCustomBetPrompt();
             DrawLfpPrompt();
