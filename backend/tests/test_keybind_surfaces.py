@@ -102,6 +102,8 @@ the merged tree. On the desktop line's merged tree (claude/desktop-1212 at
 cc126663, 12 Dec 2026) the attach tool prints unresolved=39: the four T8
 Harmony ends and 35 more, the rows FIX5_ENDS holds, each kept as it stood
 in the list before.
+On main's own tree: 1157 with bug 459's PrintWireRules.cs using-directive end, which hangs on a member that
+this tree's traversal does not reach.
 """
 from __future__ import annotations
 

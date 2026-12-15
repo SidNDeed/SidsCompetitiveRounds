@@ -1162,12 +1162,12 @@ class HealthResponse(BaseModel):
     # auto_logs.AUTO_LOG_REVISION when POST /api/v1/logs/auto is MOUNTED on the
     # app that answers -- read from the routing table on every request, never
     # written down (#342) -- and 0 when the module is present but its route is
-    # not. 1 = the revival build (the hotfix merged with main e9a3f1e1,
-    # migration 373). Code-only and role-blind, so both boxes answer it alike
-    # and the release train can read it through the edge; read by nothing else
-    # (#306). Declared without a default, so building the answer without it
-    # raises instead of silently leaving the key out. Absent on any build
-    # before it, which is how the train reads the old build.
+    # not. 1 = the revival build (migration 373); 2 = AUTOLOG-BIN-1 (the bug
+    # list without automatic logs, a 14-day prune floor), so 1 is how the
+    # train reads the build before it. Code-only and role-blind, so both boxes
+    # answer it alike, through the edge too; read by nothing else (#306).
+    # Declared without a default, so building the answer without it raises
+    # instead of silently leaving the key out. Absent before the revival.
     auto_log: int
     # seat_evidence: whether this build serves the seat-evidence lane
     # (main._seat_evidence_health_word; 1 = the four seat-evidence routes are

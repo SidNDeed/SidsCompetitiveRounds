@@ -225,7 +225,8 @@ def test_b2_the_search_narrows_by_face_before_the_sort_and_the_pages():
         rb = _body(src[PC], REFRESH_BINDER)
         _order(rb, "binderPage = BinderViewRules.PageAfterQuery(binderQueryApplied, binderSearch, binderPage);",
                "var keep = BinderViewRules.Narrow(narrowKeys, narrowNames, binderSearch);",
-               "sorted.Sort(CompareForBinder);", "int total = sorted.Count;",
+               "var refreshed = BinderSortRules.Refresh(binderSort, pendingBinderSort, CurrentStandings(), keyed);",
+               "sorted.AddRange(refreshed.Order);", "int total = sorted.Count;",
                "int pages = BinderViewRules.Pages(total, perPage);", "int start = binderPage * perPage;")
         # the face lists hold the face key and the whole name the face draws, nothing else
         _in(rb, 'narrowKeys.Add(p != null ? FaceKey(p) : ""); narrowNames.Add(p != null ? SearchName(p) : "");')
@@ -233,22 +234,28 @@ def test_b2_the_search_narrows_by_face_before_the_sort_and_the_pages():
         sn = _body(src[PC], "private static string SearchName(ApiClient.PcPrint p)")
         _in(sn, "return n.Length == 0 ? SafeName(p) : n;")
         assert "Substring" not in sn and sn.count("SafeName(") == 1
+        # a card that the search hides gets no key, so no order can bring it back
+        _in(_flat(rb), "if(keep[i]&&col.prints[i]!=null)keyed.Add(")
         # the copy counts read the whole collection, not the narrowed list
-        _order(rb, "sorted.Sort(CompareForBinder);", "foreach (var p in col.prints)", "faceCounts[k] = n + 1;")
+        _order(rb, "sorted.AddRange(refreshed.Order);", "foreach (var p in col.prints)", "faceCounts[k] = n + 1;")
         _in(rb, 'hdr = I18n.Tr("No card matches the search");')
     _check(claim,
            lambda s: _replace(s, PC, "var keep = BinderViewRules.Narrow(narrowKeys, narrowNames, binderSearch);",
                               "var keep = BinderViewRules.Narrow(narrowKeys, narrowNames, \"\");"),
-           _comment_in(PC, "                sorted.Sort(CompareForBinder);\n                foreach (var p in col.prints)"))
+           _comment_in(PC, "                sorted.AddRange(refreshed.Order);\n                foreach (var p in col.prints)"))
+    # the merge with the keyed sort: every card gets a key, whatever the search kept
+    _check(claim,
+           lambda s: _replace(s, PC, "                    if (keep[i] && col.prints[i] != null)\n", "                    if (col.prints[i] != null)\n"),
+           _comment_in(PC, "                sorted.AddRange(refreshed.Order);\n                foreach (var p in col.prints)"))
     # L1: the search reads the tile's cut name again
     _check(claim,
            lambda s: _replace(s, PC, 'narrowNames.Add(p != null ? SearchName(p) : "");', 'narrowNames.Add(p != null ? SafeName(p) : "");'),
-           _comment_in(PC, "                sorted.Sort(CompareForBinder);\n                foreach (var p in col.prints)"))
+           _comment_in(PC, "                sorted.AddRange(refreshed.Order);\n                foreach (var p in col.prints)"))
     # L1: the search name is cut at 24 as the tile's is
     _check(claim,
            lambda s: _replace(s, PC, "            return n.Length == 0 ? SafeName(p) : n;",
                               "            return n.Length == 0 ? SafeName(p) : (n.Length > 24 ? n.Substring(0, 24) : n);"),
-           _comment_in(PC, "                sorted.Sort(CompareForBinder);\n                foreach (var p in col.prints)"))
+           _comment_in(PC, "                sorted.AddRange(refreshed.Order);\n                foreach (var p in col.prints)"))
 
 
 def test_b2_the_field_is_the_mods_imgui_field_and_owns_the_keys_while_focused():

@@ -92,6 +92,11 @@ namespace CompetitiveRounds
             internal string MintedAt;
             internal string Name;
             internal int RarityOrder;      // 0 legendary .. 4 common
+            // Bug 459: true when the answer carried no band, or one that is
+            // none of the five. RarityOrder then holds Common for display; the
+            // Rarity sort places the print after every known one instead.
+            // The default (false) is a known band.
+            internal bool BandUnknown;
             internal bool Foil;
             internal bool Signed;
             internal int EditionNo;        // int.MaxValue when the edition id is not a number
@@ -205,6 +210,62 @@ namespace CompetitiveRounds
             return s.MintBoardRank > 0 ? s.MintBoardRank : int.MaxValue;
         }
 
+        /// <summary>The pack odds, in percent, as the server rolls them:
+        /// backend/api/player_cards.py PC_ECONOMY tier_pct (indexed here by
+        /// RarityOrder, legendary first), foil_pct and signed_pct. The band,
+        /// the foil roll and the signed roll are independent, so a print's
+        /// chance is their product. test_binder_rarity_odds_client.py holds
+        /// these equal to the server's numbers.</summary>
+        internal static readonly double[] TierPct = { 0.5, 3.5, 11.0, 25.0, 60.0 };
+        internal const double FoilPct = 0.5;
+        internal const double SignedPct = 0.05;
+
+        /// <summary>The chance, in percent, that one pack slot yields a print
+        /// of this band with these two flags. With today's odds every foil
+        /// or signed print is rarer than a plain Legendary, and within the
+        /// same flags a higher band is rarer. Compare asks this only of a
+        /// print whose band is known (BandKnown); an unknown band has no
+        /// chance here and sorts after every known print. The clamp below
+        /// only keeps an out-of-table index from throwing.</summary>
+        internal static double PrintChance(Subject s)
+        {
+            int i = s.RarityOrder >= 0 && s.RarityOrder < TierPct.Length ? s.RarityOrder : TierPct.Length - 1;
+            double f = FoilPct / 100.0, g = SignedPct / 100.0;
+            return TierPct[i] * (s.Foil ? f : 1.0 - f) * (s.Signed ? g : 1.0 - g);
+        }
+
+        /// <summary>Whether the Rarity sort may read this print's chance: the
+        /// caller saw one of the five bands, and the index is in the table.
+        /// </summary>
+        internal static bool BandKnown(Subject s)
+        {
+            return !s.BandUnknown && s.RarityOrder >= 0 && s.RarityOrder < TierPct.Length;
+        }
+
+        /// <summary>The band's index into TierPct, legendary first. Anything
+        /// that is none of the five maps to Common, as it always has; the
+        /// Rarity sort tells that case apart through BandUnknown (BandKey).
+        /// Moved verbatim from PlayerCardsUI, which delegates here.</summary>
+        internal static int RarityOrder(string r)
+        {
+            switch (r) { case "legendary": return 0; case "epic": return 1; case "rare": return 2; case "uncommon": return 3; default: return 4; }
+        }
+
+        /// <summary>The band part of PlayerCardsUI.SortKey, from the print
+        /// row's `rarity` and `rarity_absent` (PrintWireRules.ReadRarity).
+        /// Bug 459: a rarity the answer did not carry, or one that is none of
+        /// the five names, is marked unknown for the Rarity sort, which places
+        /// it after every known print; RarityOrder still maps it to Common.
+        /// </summary>
+        internal static void BandKey(string rarity, bool rarityAbsent, out int rarityOrder, out bool bandUnknown)
+        {
+            bool bandKnown = !rarityAbsent
+                && (rarity == "legendary" || rarity == "epic" || rarity == "rare"
+                    || rarity == "uncommon" || rarity == "common");
+            rarityOrder = RarityOrder(rarity);
+            bandUnknown = !bandKnown;
+        }
+
         /// <summary>The binder order: the chosen key first, then the shared
         /// tail (name, card, rarity, foil, signed, mint date, print id) under
         /// every mode, which is what makes the order total.</summary>
@@ -214,9 +275,20 @@ namespace CompetitiveRounds
             switch (mode)
             {
                 case Mode.Rarity:
-                    c = a.RarityOrder.CompareTo(b.RarityOrder); if (c != 0) return c;
-                    c = (b.Foil ? 1 : 0).CompareTo(a.Foil ? 1 : 0); if (c != 0) return c;
-                    c = (b.Signed ? 1 : 0).CompareTo(a.Signed ? 1 : 0); if (c != 0) return c;
+                    // Bug 459: the chance of pulling this kind of print,
+                    // rarest first, so a foil or signed card is placed by
+                    // what it really costs to find, not under its band.
+                    // Known bands first; two unknown bands have no chance to
+                    // compare and go straight to the shared tail.
+                    bool ka = BandKnown(a), kb = BandKnown(b);
+                    c = (ka ? 0 : 1).CompareTo(kb ? 0 : 1); if (c != 0) return c;
+                    if (ka)
+                    {
+                        c = PrintChance(a).CompareTo(PrintChance(b)); if (c != 0) return c;
+                        c = a.RarityOrder.CompareTo(b.RarityOrder); if (c != 0) return c;
+                        c = (b.Foil ? 1 : 0).CompareTo(a.Foil ? 1 : 0); if (c != 0) return c;
+                        c = (b.Signed ? 1 : 0).CompareTo(a.Signed ? 1 : 0); if (c != 0) return c;
+                    }
                     break;
                 case Mode.Edition:
                     c = a.EditionNo.CompareTo(b.EditionNo); if (c != 0) return c;
@@ -267,6 +339,68 @@ namespace CompetitiveRounds
             return c != 0 ? c : string.CompareOrdinal(a.PrintId ?? "", b.PrintId ?? "");
         }
 
+        // ── one refresh: the restore, then the order ────────────────────────
+
+        /// <summary>What one binder refresh leaves: the restore's outcome,
+        /// the mode and the pending restore after it, and the prints in order.
+        /// The caller copies Mode and Pending back as they are (under Keep
+        /// they are what it passed in) and returns the page to 0 on Apply.
+        /// </summary>
+        internal sealed class Refreshed<T>
+        {
+            /// <summary>Resolve's answer; null when nothing was pending, so
+            /// Resolve did not run.</summary>
+            internal Restore? Outcome;
+            /// <summary>The mode after the restore step. Order is sorted under
+            /// this mode and no other.</summary>
+            internal Mode Mode;
+            internal Mode? Pending;
+            /// <summary>The keyed values in order; empty when there is no
+            /// collection.</summary>
+            internal List<T> Order;
+        }
+
+        /// <summary>What PlayerCardsUI.RefreshBinder does from the deferred
+        /// restore to the sorted order (item 20, bug 459 fix pass). The restore
+        /// is resolved ONCE per refresh and applied whether or not there is a
+        /// collection (`keyed` null): Apply makes the pending mode the mode and
+        /// clears it, DropForSession clears it, Keep changes nothing. The
+        /// prints are then sorted under the mode that step leaves, so the
+        /// first refresh after a restore paints in the restored order.
+        /// `keyed` is sorted in place.</summary>
+        internal static Refreshed<T> Refresh<T>(Mode current, Mode? pending, Standings standings,
+                                                List<KeyValuePair<Subject, T>> keyed)
+        {
+            var r = new Refreshed<T> { Mode = current, Pending = pending };
+            if (pending.HasValue)
+            {
+                Restore outcome = Resolve(pending.Value, standings);
+                r.Outcome = outcome;
+                switch (outcome)
+                {
+                    case Restore.Apply:
+                        r.Mode = pending.Value;
+                        r.Pending = null;
+                        break;
+                    case Restore.DropForSession:
+                        r.Pending = null;
+                        break;
+                    // Keep: the fetch has not answered yet; try again next paint.
+                }
+            }
+            r.Order = SortKeyed(keyed, r.Mode);
+            return r;
+        }
+
+        private static List<T> SortKeyed<T>(List<KeyValuePair<Subject, T>> keyed, Mode mode)
+        {
+            var order = new List<T>(keyed == null ? 0 : keyed.Count);
+            if (keyed == null) return order;
+            keyed.Sort((x, y) => Compare(x.Key, y.Key, mode));
+            foreach (var kv in keyed) order.Add(kv.Value);
+            return order;
+        }
+
         // ── self-test (EXECUTED by tools/client-rules-harness) ──────────────
 
         internal sealed class SelfTestResult
@@ -304,6 +438,34 @@ namespace CompetitiveRounds
 
         private static int Sign(int n) { return n < 0 ? -1 : (n > 0 ? 1 : 0); }
 
+        /// <summary>A print with a band and two flags; everything else the
+        /// order reads comes from P.</summary>
+        private static Subject K(string name, int rarityOrder, bool foil, bool signed)
+        {
+            var s = P("print-" + name, name, 1, false, true, 1000f);
+            s.RarityOrder = rarityOrder;
+            s.Foil = foil;
+            s.Signed = signed;
+            return s;
+        }
+
+        /// <summary>True when Rarity puts the first print before the second
+        /// in both argument orders.</summary>
+        private static bool RarerFirst(Subject rarer, Subject commoner)
+        {
+            return Compare(rarer, commoner, Mode.Rarity) < 0 && Compare(commoner, rarer, Mode.Rarity) > 0;
+        }
+
+        /// <summary>The Rarity key as it was before bug 459, kept only as the
+        /// negative control of the 459 cases. Never called by anything that
+        /// paints.</summary>
+        private static int BandFirstBefore459(Subject a, Subject b)
+        {
+            int c = a.RarityOrder.CompareTo(b.RarityOrder); if (c != 0) return c;
+            c = (b.Foil ? 1 : 0).CompareTo(a.Foil ? 1 : 0); if (c != 0) return c;
+            return (b.Signed ? 1 : 0).CompareTo(a.Signed ? 1 : 0);
+        }
+
         /// <summary>The cycler as it was before item 20: a hardcoded modulus
         /// over the first five members. Kept as the NEGATIVE CONTROL for the
         /// cycle cases — the measurement that shows the enum-derived length is
@@ -312,6 +474,110 @@ namespace CompetitiveRounds
         private static Mode NextWithHardcodedFive(Mode current)
         {
             return (Mode)(((int)current + 1) % 5);
+        }
+
+        // ── the wire-to-order cases (bug 459 fix order 3) ───────────────────
+        // Each case below runs the production path: PrintWireRules.ReadRarity
+        // → BandKey → BandKnown → Compare, and Refresh. Each MUTANT is that
+        // path with one named defect, kept only so a case can show it reds on
+        // it. Never called by anything that paints.
+
+        private delegate string RarityReader(string obj, out bool absent);
+        private delegate void BandReader(string rarity, bool rarityAbsent, out int rarityOrder, out bool bandUnknown);
+        private delegate Refreshed<string> RefreshFn(Mode current, Mode? pending, Standings standings,
+                                                     List<KeyValuePair<Subject, string>> keyed);
+
+        /// <summary>MUTANT 1: Rare and Uncommon swapped in RarityOrder.</summary>
+        private static int RarityOrderRareUncommonSwapped(string r)
+        {
+            switch (r) { case "legendary": return 0; case "epic": return 1; case "rare": return 3; case "uncommon": return 2; default: return 4; }
+        }
+
+        /// <summary>MUTANT 2: `&amp;&amp; s.Rated` added to BandKnown.</summary>
+        private static bool BandKnownRequiresRated(Subject s)
+        {
+            return !s.BandUnknown && s.Rated && s.RarityOrder >= 0 && s.RarityOrder < TierPct.Length;
+        }
+
+        /// <summary>MUTANT 3: the mode taken before the restore is resolved,
+        /// so the old mode sorts the first refresh after a restore.</summary>
+        private static Refreshed<T> RefreshModeBeforeResolve<T>(Mode current, Mode? pending, Standings standings,
+                                                                List<KeyValuePair<Subject, T>> keyed)
+        {
+            var mode = current;                                   // the mutation
+            var r = Refresh<T>(current, pending, standings, null);   // the restore step alone
+            r.Order = SortKeyed(keyed, mode);
+            return r;
+        }
+
+        /// <summary>The wire-to-order case's measurement: each wire object
+        /// goes through `read` and `band` into a Subject (Rated is PcHas on
+        /// subject_rating, as ParsePcPrint reads it), its key is printed as
+        /// rarity|absent|order|unknown|known|rated, and the nine are sorted
+        /// under Rarity. True when the keys (in input order) and the print
+        /// ids (in sorted order) equal the hand-written expectations.</summary>
+        private static bool WireCaseHolds(string[] wire, string[] wantKeys, string[] wantOrder,
+                                          RarityReader read, BandReader band, Func<Subject, bool> known,
+                                          out string got)
+        {
+            var subjects = new List<Subject>();
+            var keys = new string[wire.Length];
+            for (int i = 0; i < wire.Length; i++)
+            {
+                bool absent;
+                string rarity = read(wire[i], out absent);
+                int order; bool unknown;
+                band(rarity, absent, out order, out unknown);
+                string id = PrintWireRules.PcStr(PrintWireRules.PcTopLevel(wire[i], "print_id")) ?? "";
+                bool rated = PrintWireRules.PcHas(wire[i], "subject_rating");
+                string name = id.StartsWith("w-", StringComparison.Ordinal) ? id.Substring(2) : id;
+                var s = P(id, name, 0, false, rated, rated ? 1500f : 0f);
+                s.RarityOrder = order;
+                s.BandUnknown = unknown;
+                keys[i] = id + "=" + rarity + "|" + (absent ? 1 : 0) + "|" + order + "|" + (unknown ? 1 : 0)
+                          + "|" + (known(s) ? 1 : 0) + "|" + (rated ? 1 : 0);
+                subjects.Add(s);
+            }
+            subjects.Sort((x, y) => Compare(x, y, Mode.Rarity));
+            var ids = new string[subjects.Count];
+            for (int i = 0; i < subjects.Count; i++) ids[i] = subjects[i].PrintId;
+            bool keysOk = keys.Length == wantKeys.Length;
+            for (int i = 0; keysOk && i < keys.Length; i++) keysOk = keys[i] == wantKeys[i];
+            bool orderOk = ids.Length == wantOrder.Length;
+            for (int i = 0; orderOk && i < ids.Length; i++) orderOk = ids[i] == wantOrder[i];
+            got = "keys-ok=" + keysOk + " order-ok=" + orderOk
+                  + " keys=" + string.Join(",", keys) + " order=" + string.Join(",", ids);
+            return keysOk && orderOk;
+        }
+
+        /// <summary>Three prints whose order under Name (aaa, bbb, ccc) and
+        /// under RatingPosition (bbb at #1, aaa at #3, ccc off the board)
+        /// differ, built fresh for each run because Refresh sorts in place.
+        /// The input order is neither.</summary>
+        private static List<KeyValuePair<Subject, string>> RefreshFixture()
+        {
+            var list = new List<KeyValuePair<Subject, string>>();
+            foreach (var s in new[] {
+                         P("p-ccc", "ccc", 0, false, true, 2000f),
+                         P("p-aaa", "aaa", 3, false, true, 1500f),
+                         P("p-bbb", "bbb", 1, false, true, 1400f) })
+                list.Add(new KeyValuePair<Subject, string>(s, s.PrintId));
+            return list;
+        }
+
+        /// <summary>One refresh through `fn` from current Name; true when the
+        /// outcome, the mode and pending after it, and the emitted ids are
+        /// the ones given.</summary>
+        private static bool RefreshCaseHolds(RefreshFn fn, Mode? pending, Standings standings, bool withCollection,
+                                             Restore? wantOutcome, Mode wantMode, Mode? wantPending, string wantIds,
+                                             out string got)
+        {
+            var r = fn(Mode.Name, pending, standings, withCollection ? RefreshFixture() : null);
+            string ids = string.Join(",", r.Order);
+            got = "outcome=" + (r.Outcome.HasValue ? r.Outcome.Value.ToString() : "none")
+                  + " mode=" + r.Mode + " pending=" + (r.Pending.HasValue ? r.Pending.Value.ToString() : "none")
+                  + " ids=" + (ids.Length > 0 ? ids : "(none)");
+            return r.Outcome == wantOutcome && r.Mode == wantMode && r.Pending == wantPending && ids == wantIds;
         }
 
         internal static SelfTestResult SelfTest()
@@ -546,6 +812,285 @@ namespace CompetitiveRounds
                       Sign(Compare(upper, lower, Mode.RatingPosition))
                       == Sign(string.CompareOrdinal("AAA", "bbb")),
                       "cmp=" + Compare(upper, lower, Mode.RatingPosition));
+            }
+
+            // ── bug 459: Rarity sorts by the true odds, rarest first ───────
+            // Each pair is named so the alphabetical tail would put the
+            // SECOND first: a pass means the odds decided, not the tail. Each
+            // prints both comparisons as its measurement.
+            {
+                var x1 = K("zzz", 1, true, false); var y1 = K("aaa", 0, false, false);
+                Check(r, "a foil Epic precedes a plain Legendary", RarerFirst(x1, y1),
+                      "ab=" + Compare(x1, y1, Mode.Rarity) + " ba=" + Compare(y1, x1, Mode.Rarity));
+                var x2 = K("zzz", 4, false, true); var y2 = K("aaa", 0, false, false);
+                Check(r, "a signed Common precedes a plain Legendary", RarerFirst(x2, y2),
+                      "ab=" + Compare(x2, y2, Mode.Rarity) + " ba=" + Compare(y2, x2, Mode.Rarity));
+                var x3 = K("zzz", 2, true, false); var y3 = K("aaa", 4, true, false);
+                Check(r, "a foil Rare precedes a foil Common", RarerFirst(x3, y3),
+                      "ab=" + Compare(x3, y3, Mode.Rarity) + " ba=" + Compare(y3, x3, Mode.Rarity));
+                var x4 = K("zzz", 0, false, false); var y4 = K("aaa", 1, false, false);
+                Check(r, "a plain Legendary still precedes a plain Epic", RarerFirst(x4, y4),
+                      "ab=" + Compare(x4, y4, Mode.Rarity) + " ba=" + Compare(y4, x4, Mode.Rarity));
+                var x5 = K("zzz", 1, false, true); var y5 = K("aaa", 0, true, false);
+                Check(r, "a signed Epic precedes a foil Legendary (1.75e-3 vs 2.5e-3 pct)", RarerFirst(x5, y5),
+                      "ab=" + Compare(x5, y5, Mode.Rarity) + " ba=" + Compare(y5, x5, Mode.Rarity));
+                var x6 = K("zzz", 4, true, true); var y6 = K("aaa", 0, false, true);
+                Check(r, "a foil and signed Common precedes a signed Legendary", RarerFirst(x6, y6),
+                      "ab=" + Compare(x6, y6, Mode.Rarity) + " ba=" + Compare(y6, x6, Mode.Rarity));
+
+                // An unknown band sorts after every known print, whatever its
+                // flags, and two unknown bands are ordered by the shared tail
+                // alone. The foil-and-signed unknown is named so the tail puts
+                // it SECOND to the plain unknown, which the chance would not.
+                var unkFs = K("bbb", 4, true, true); unkFs.BandUnknown = true;
+                var unkPlain = K("aaa", 4, false, false); unkPlain.BandUnknown = true;
+                var outOfTable = K("ccc", 9, true, false);   // flag clear, index outside the table
+                var plainCommon = K("zzz", 4, false, false);  // the commonest known kind
+                // the control: the same foil-and-signed print with its band known
+                // reads as a Common and leads the plain Common
+                var knownFs = unkFs; knownFs.BandUnknown = false;
+                int unkVsCommon = Compare(unkFs, plainCommon, Mode.Rarity);
+                int commonVsUnk = Compare(plainCommon, unkFs, Mode.Rarity);
+                int ootVsCommon = Compare(outOfTable, plainCommon, Mode.Rarity);
+                int twoUnknown = Compare(unkPlain, unkFs, Mode.Rarity);
+                int knownVsCommon = Compare(knownFs, plainCommon, Mode.Rarity);
+                Check(r, "an unknown band sorts after every known print, and two unknown bands skip the chance",
+                      unkVsCommon > 0 && commonVsUnk < 0 && ootVsCommon > 0 && twoUnknown < 0 && knownVsCommon < 0,
+                      "unk-vs-common=" + unkVsCommon + " common-vs-unk=" + commonVsUnk
+                      + " out-of-table-vs-common=" + ootVsCommon + " plain-unk-vs-fs-unk=" + twoUnknown
+                      + " control-known=" + knownVsCommon);
+
+                // The twenty kinds of print have twenty different chances, so
+                // the odds alone order every pair of kinds.
+                var seen = new HashSet<double>();
+                for (int band = 0; band < TierPct.Length; band++)
+                    for (int fl = 0; fl < 4; fl++)
+                        seen.Add(PrintChance(K("k", band, (fl & 1) != 0, (fl & 2) != 0)));
+                Check(r, "the twenty kinds of print have distinct chances",
+                      seen.Count == TierPct.Length * 4, "distinct=" + seen.Count);
+
+                // NEGATIVE CONTROL (#391): the order before 459 (band, then
+                // foil, then signed) puts the plain Legendary first, so the
+                // first case measures the change.
+                var foilEpic = K("zzz", 1, true, false);
+                var plainLeg = K("aaa", 0, false, false);
+                Check(r, "control: the band-first order puts the Legendary first",
+                      BandFirstBefore459(plainLeg, foilEpic) < 0 && Compare(foilEpic, plainLeg, Mode.Rarity) < 0,
+                      "old=" + BandFirstBefore459(plainLeg, foilEpic));
+            }
+
+            // ── bug 459 (a): the twenty kinds against an order written by hand ─
+            // The expected order is a literal, worked out from today's odds and
+            // NOT computed by PrintChance, so a wrong lookup in PrintChance
+            // cannot move it. test_binder_rarity_odds_client.py parses this
+            // literal and requires it to equal the order the server's own
+            // numbers give. L E R U C = the five bands, f = foil, s = signed.
+            {
+                string[] rarestFirst = {
+                    "L fs", "E fs", "R fs", "U fs", "C fs", "L s", "E s", "L f", "R s", "U s",
+                    "E f", "C s", "R f", "U f", "C f", "L", "E", "R", "U", "C" };
+                const string bandLetters = "LERUC";
+                var kinds = new List<Subject>();
+                for (int band = 0; band < bandLetters.Length; band++)
+                    for (int fl = 0; fl < 4; fl++)
+                    {
+                        bool foil = (fl & 1) != 0, signed = (fl & 2) != 0;
+                        string flags = (foil ? "f" : "") + (signed ? "s" : "");
+                        kinds.Add(K(bandLetters[band] + (flags.Length > 0 ? " " + flags : ""), band, foil, signed));
+                    }
+                kinds.Sort((x, y) => Compare(x, y, Mode.Rarity));
+                var got = new string[kinds.Count];
+                for (int i = 0; i < kinds.Count; i++) got[i] = kinds[i].Name;
+                int firstDiff = got.Length == rarestFirst.Length ? -1 : 0;
+                for (int i = 0; firstDiff < 0 && i < got.Length; i++)
+                    if (got[i] != rarestFirst[i]) firstDiff = i;
+                Check(r, "the twenty kinds sort in the order written out by hand",
+                      got.Length == 20 && firstDiff < 0,
+                      "first-diff=" + firstDiff + " order=" + string.Join(",", got));
+            }
+
+            // ── bug 459 (b): a seeded binder the size of a real snapshot ───
+            // 240 prints: every band and every flag mix ten times, plus unknown
+            // bands (some flagged unknown, some with an index outside the
+            // table), names that collide so the tail runs deep, and a fixed
+            // shuffle. A plain LCG, not System.Random, so the set is the same
+            // on every runtime.
+            {
+                uint seed = 459u;
+                var set = new List<Subject>();
+                var mixes = new bool[6, 4];
+                for (int i = 0; i < 240; i++)
+                {
+                    seed = seed * 1664525u + 1013904223u;
+                    int band = i % 6;                   // 5 = an unknown band
+                    int fl = (i / 6) % 4;
+                    var s = K("n" + ((seed >> 16) % 9u), band == 5 ? 4 : band, (fl & 1) != 0, (fl & 2) != 0);
+                    s.PrintId = "p" + i.ToString("D3");
+                    s.MintedAt = "2026-09-" + (1u + (seed >> 8) % 28u).ToString("D2") + "T00:00:00";
+                    if (band == 5)
+                    {
+                        if (((seed >> 4) & 1u) == 0u) s.BandUnknown = true;
+                        else s.RarityOrder = 9;
+                    }
+                    mixes[band, fl] = true;
+                    set.Add(s);
+                }
+                for (int i = set.Count - 1; i > 0; i--)
+                {
+                    seed = seed * 1664525u + 1013904223u;
+                    int j = (int)((seed >> 8) % (uint)(i + 1));
+                    var t = set[i]; set[i] = set[j]; set[j] = t;
+                }
+                set.Sort((x, y) => Compare(x, y, Mode.Rarity));
+
+                int mixCount = 0;
+                foreach (bool m in mixes) if (m) mixCount++;
+                int known = 0, unknown = 0, drops = 0, unknownBeforeKnown = 0, nonStrict = 0;
+                bool seenUnknown = false;
+                for (int i = 0; i < set.Count; i++)
+                {
+                    bool k = BandKnown(set[i]);
+                    if (k) { known++; if (seenUnknown) unknownBeforeKnown++; }
+                    else { unknown++; seenUnknown = true; }
+                    if (i > 0 && k && BandKnown(set[i - 1]) && PrintChance(set[i - 1]) > PrintChance(set[i])) drops++;
+                }
+                for (int i = 0; i < set.Count; i++)
+                    for (int j = i + 1; j < set.Count; j++)
+                        if (!(Compare(set[i], set[j], Mode.Rarity) < 0 && Compare(set[j], set[i], Mode.Rarity) > 0))
+                            nonStrict++;
+                Check(r, "a seeded binder of 240 prints: the chance never falls among known prints, unknown bands come last, and the order is total",
+                      set.Count >= 200 && mixCount == 24 && known > 0 && unknown > 0
+                      && drops == 0 && unknownBeforeKnown == 0 && nonStrict == 0,
+                      "n=" + set.Count + " mixes=" + mixCount + " known=" + known + " unknown=" + unknown
+                      + " drops=" + drops + " unknown-before-known=" + unknownBeforeKnown
+                      + " non-strict-pairs=" + nonStrict);
+            }
+
+            // ── bug 459 (c): a genuine tie on the chance ───────────────────
+            {
+                var tieZ = K("zzz", 2, true, false);
+                var tieA = K("aaa", 2, true, false);
+                bool equalChance = PrintChance(tieZ) == PrintChance(tieA);
+                int az = Compare(tieA, tieZ, Mode.Rarity), za = Compare(tieZ, tieA, Mode.Rarity);
+                // the mutation: swap the two names, and the tail flips the pair
+                var swapZ = tieZ; swapZ.Name = "aaa";
+                var swapA = tieA; swapA.Name = "zzz";
+                int swapped = Compare(swapA, swapZ, Mode.Rarity);
+                Check(r, "two prints of one kind tie on the chance and are ordered by the tail",
+                      equalChance && az < 0 && za > 0 && swapped > 0,
+                      "equal-chance=" + equalChance + " az=" + az + " za=" + za + " swapped=" + swapped);
+            }
+
+            // ── bug 459 fix order 3 (M1, C5): wire value → key → order ──────
+            // Nine print rows as the server writes them go through the
+            // production parse (PrintWireRules.ReadRarity), the band key
+            // (BandKey), BandKnown and Compare. The keys and the order are
+            // written out by hand from the rule as it stands, NOT computed:
+            // rarity|absent|order|unknown|known|rated. Names run against the
+            // order (zz first), so a sort that fell to the tail would put
+            // ss-mythic first. The unrated Rare sorts beside the rated Rare:
+            // the Rarity sort never reads Rated.
+            {
+                string[] wire = {
+                    "{\"print_id\":\"w-ss-mythic\",\"rarity\":\"mythic\",\"subject_rating\":1500}",
+                    "{\"print_id\":\"w-vv-common\",\"rarity\":\"common\",\"subject_rating\":1500}",
+                    "{\"print_id\":\"w-tt-null\",\"rarity\":null,\"subject_rating\":1500}",
+                    "{\"print_id\":\"w-xx-rare-unrated\",\"rarity\":\"rare\"}",
+                    "{\"print_id\":\"w-zz-legendary\",\"rarity\":\"legendary\",\"subject_rating\":1500}",
+                    "{\"print_id\":\"w-uu-missing\",\"subject_rating\":1500}",
+                    "{\"print_id\":\"w-ww-uncommon\",\"rarity\":\"uncommon\",\"subject_rating\":1500}",
+                    "{\"print_id\":\"w-yy-epic\",\"rarity\":\"epic\",\"subject_rating\":1500}",
+                    "{\"print_id\":\"w-xx-rare\",\"rarity\":\"rare\",\"subject_rating\":1500}" };
+                string[] wantKeys = {
+                    "w-ss-mythic=mythic|0|4|1|0|1",
+                    "w-vv-common=common|0|4|0|1|1",
+                    "w-tt-null=common|1|4|1|0|1",
+                    "w-xx-rare-unrated=rare|0|2|0|1|0",
+                    "w-zz-legendary=legendary|0|0|0|1|1",
+                    "w-uu-missing=common|1|4|1|0|1",
+                    "w-ww-uncommon=uncommon|0|3|0|1|1",
+                    "w-yy-epic=epic|0|1|0|1|1",
+                    "w-xx-rare=rare|0|2|0|1|1" };
+                string[] wantOrder = {
+                    "w-zz-legendary", "w-yy-epic", "w-xx-rare", "w-xx-rare-unrated", "w-ww-uncommon",
+                    "w-vv-common", "w-ss-mythic", "w-tt-null", "w-uu-missing" };
+
+                RarityReader prodRead = PrintWireRules.ReadRarity;
+                BandReader prodBand = BandKey;
+                Func<Subject, bool> prodKnown = BandKnown;
+                string gotProd;
+                bool prodOk = WireCaseHolds(wire, wantKeys, wantOrder, prodRead, prodBand, prodKnown, out gotProd);
+                Check(r, "wire to order: the five bands, a missing key, JSON null, an unfamiliar band and an unrated Rare parse, key and sort as written by hand",
+                      prodOk, gotProd);
+
+                // MUTANT 1: Rare and Uncommon swapped in RarityOrder
+                BandReader swappedBand = (string rw, bool ab, out int ord, out bool unk) =>
+                {
+                    BandKey(rw, ab, out ord, out unk);
+                    ord = RarityOrderRareUncommonSwapped(rw);
+                };
+                string got1;
+                bool mut1 = WireCaseHolds(wire, wantKeys, wantOrder, prodRead, swappedBand, prodKnown, out got1);
+                Check(r, "mutant 1, Rare and Uncommon swapped in RarityOrder, reds the wire-to-order case",
+                      prodOk && !mut1, "claim=" + (prodOk ? "green" : "red") + " mutant=" + (mut1 ? "green" : "red") + " " + got1);
+
+                // MUTANT 2: `&& s.Rated` added to BandKnown
+                string got2;
+                bool mut2 = WireCaseHolds(wire, wantKeys, wantOrder, prodRead, prodBand, BandKnownRequiresRated, out got2);
+                Check(r, "mutant 2, && s.Rated added to BandKnown, reds the wire-to-order case",
+                      prodOk && !mut2, "claim=" + (prodOk ? "green" : "red") + " mutant=" + (mut2 ? "green" : "red") + " " + got2);
+
+                // MUTANT 5: the parse's `absent` always false
+                RarityReader neverAbsent = (string obj, out bool ab) =>
+                {
+                    string rw = PrintWireRules.ReadRarity(obj, out ab);
+                    ab = false;
+                    return rw;
+                };
+                string got5;
+                bool mut5 = WireCaseHolds(wire, wantKeys, wantOrder, neverAbsent, prodBand, prodKnown, out got5);
+                Check(r, "mutant 5, absent always false in ReadRarity, reds the wire-to-order case",
+                      prodOk && !mut5, "claim=" + (prodOk ? "green" : "red") + " mutant=" + (mut5 ? "green" : "red") + " " + got5);
+            }
+
+            // ── bug 459 fix order 3 (M2): the refresh after a mode restore ──
+            // Refresh from current Name with RatingPosition pending, under the
+            // three standings that give the three outcomes, and once with no
+            // collection. Name orders p-aaa,p-bbb,p-ccc; RatingPosition orders
+            // p-bbb,p-aaa,p-ccc. Expectations written by hand.
+            {
+                RefreshFn prodRefresh = Refresh<string>;
+                string gotA;
+                bool applyOk = RefreshCaseHolds(prodRefresh, Mode.RatingPosition, Standings.Present, true,
+                                                Restore.Apply, Mode.RatingPosition, null, "p-bbb,p-aaa,p-ccc", out gotA);
+                Check(r, "refresh, Apply: the first refresh after a restore sorts under the restored mode and emits its ids",
+                      applyOk, gotA);
+
+                string gotK;
+                bool keepOk = RefreshCaseHolds(prodRefresh, Mode.RatingPosition, Standings.Unknown, true,
+                                               Restore.Keep, Mode.Name, Mode.RatingPosition, "p-aaa,p-bbb,p-ccc", out gotK);
+                Check(r, "refresh, Keep: the restore stays pending and the current mode sorts",
+                      keepOk, gotK);
+
+                string gotD;
+                bool dropOk = RefreshCaseHolds(prodRefresh, Mode.RatingPosition, Standings.Absent, true,
+                                               Restore.DropForSession, Mode.Name, null, "p-aaa,p-bbb,p-ccc", out gotD);
+                Check(r, "refresh, DropForSession: the restore is cleared and the current mode sorts",
+                      dropOk, gotD);
+
+                string gotN;
+                bool noColOk = RefreshCaseHolds(prodRefresh, Mode.RatingPosition, Standings.Present, false,
+                                                Restore.Apply, Mode.RatingPosition, null, "", out gotN);
+                Check(r, "refresh with no collection yet: the restore still applies, and no ids are emitted",
+                      noColOk, gotN);
+
+                // MUTANT 3: the mode taken before Resolve
+                RefreshFn modeFirst = RefreshModeBeforeResolve<string>;
+                string got3;
+                bool mut3 = RefreshCaseHolds(modeFirst, Mode.RatingPosition, Standings.Present, true,
+                                             Restore.Apply, Mode.RatingPosition, null, "p-bbb,p-aaa,p-ccc", out got3);
+                Check(r, "mutant 3, the mode taken before Resolve, reds the Apply refresh case",
+                      applyOk && !mut3, "claim=" + (applyOk ? "green" : "red") + " mutant=" + (mut3 ? "green" : "red") + " " + got3);
             }
 
             return r;

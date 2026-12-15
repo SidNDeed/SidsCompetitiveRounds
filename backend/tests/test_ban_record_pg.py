@@ -1547,7 +1547,7 @@ ban hmac_signature nonascii | 500 Internal Server Error | 403 Bad admin signatur
 ban hmac_signature long | 403 Bad admin signature | 403 Bad admin signature | the constant-time compare
 ban reason nul | 500 Internal Server Error | 200 banned | the reason helper takes NUL out
 ban reason lone | 200 banned | 200 banned | the reason helper takes it out (Q5 point 2)
-ban reason long | 200 banned | 200 banned | the writer keeps 256 characters (M:53697)
+ban reason long | 200 banned | 200 banned | the writer keeps 256 characters (M:53704)
 ban target_steam_id nul | 422 target_steam_id must be a numeric steam id | 422 target_steam_id must be a numeric steam id | _mod_target_or_422
 ban target_steam_id lone | 422 target_steam_id must be a numeric steam id | 422 target_steam_id must be a numeric steam id | _mod_target_or_422
 ban target_steam_id long | 422 target_steam_id must be a numeric steam id | 422 target_steam_id must be a numeric steam id | _mod_target_or_422

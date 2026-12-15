@@ -4255,7 +4255,7 @@ async def lifespan(app: FastAPI):
                 tasks.append(asyncio.create_task(_pc_steam_sweep_loop()))
             # Automatic post-match log retention (v1.41.0 Item 3). PRIMARY
             # ONLY: every pass DELETEs, and a delete raises in recovery. This
-            # is the ONLY thing that enforces the fourteen-day rule -- the
+            # is the ONLY thing that enforces the retention period -- the
             # opportunistic prune inside the upload route collects nothing once
             # uploads stop, which is precisely when a corpus needs collecting.
             #
@@ -5117,7 +5117,7 @@ async def _ovt_horizon_candidates(db, days: int, limit: int):
     Idleness is measured from SERVER-CLOCK columns only: `ovt_series.created_at`
     (NOW() at insert) and, per game, `GREATEST(ovt_matches.ended_at,
     ovt_matches.created_at)` — the report sink writes `ended_at` as NOW()
-    (PIN main.py:61150 ":started, NOW(),") and `created_at` defaults to NOW()
+    (PIN main.py:61157 ":started, NOW(),") and `created_at` defaults to NOW()
     by schema. `ovt_matches.started_at`
     is the one client-supplied stamp on that row and is deliberately NOT read
     here: a client-attested value may only move the server toward the
@@ -5183,7 +5183,7 @@ async def _ovt_settle_horizon_row(db, series_id, days: int) -> bool:
     report advances the tally and can complete the series. The bound the code
     actually holds is the ordering one — this settlement and that report
     serialise on the same series row lock: the report sink's lock waits
-    (PIN main.py:60948 "SELECT * FROM ovt_series WHERE id = :sid FOR NO KEY UPDATE"),
+    (PIN main.py:60955 "SELECT * FROM ovt_series WHERE id = :sid FOR NO KEY UPDATE"),
     this one declines. Whichever commits second observes the first, and a
     report arriving after the void is recorded and paid on the settled-without
     -play arm of `submit_ovt_match` rather than lost.
@@ -5253,7 +5253,7 @@ async def _ovt_settle_horizon_row(db, series_id, days: int) -> bool:
         return False
     # 'canceled', one L. Every other ovt path uses that spelling and the
     # continuation's prior-series lookup filters on it
-    # (PIN main.py:60153 "WHERE status IN ('completed', 'canceled', 'cancelled')"); the
+    # (PIN main.py:60160 "WHERE status IN ('completed', 'canceled', 'cancelled')"); the
     # janitor's original 'cancelled' made its own rows invisible to that lookup
     # and backend/sql/145_ovt_status_spelling.sql had to normalise them. A third
     # spelling would reopen that hole, so the VOID is carried by
@@ -51704,8 +51704,9 @@ async def list_bug_reports(
     # admin SEE which row is which once the page has been fetched, and that
     # field's default in schemas.py exists precisely so an OLDER admin client
     # ignores the key. This parameter is what makes the two separable by
-    # QUERY. Omitted, the list is unchanged and shows both -- an admin should
-    # be able to see automatic uploads, just not have to wade through them.
+    # QUERY. Omitted, the list holds player-filed reports only (kind='report');
+    # `kind=all` or `kind=ALL` lists both kinds, and `kind=auto` the automatic
+    # uploads alone.
     kind: str | None = Query(None, max_length=16),
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
@@ -51720,36 +51721,42 @@ async def list_bug_reports(
     filters = []
     params: dict = {"limit": limit, "offset": offset}
     if status:
-        filters.append("status = :status")
+        filters.append("status = CAST(:status AS text)")
         params["status"] = status.lower()
     if severity:
-        filters.append("severity = :severity")
+        filters.append("severity = CAST(:severity AS text)")
         params["severity"] = severity.lower()
-    if kind:
-        filters.append("kind = :kind")
+    if not kind:
+        filters.append("kind = 'report'")
+    elif kind not in ("all", "ALL"):
+        filters.append("kind = CAST(:kind AS text)")
         params["kind"] = kind.lower()
     where = " WHERE " + " AND ".join(filters) if filters else ""
     # `kind` is SELECTed and carried out: an automatic post-match upload
     # (migration 336) and a player-filed ticket are otherwise the same row in
-    # this list, and the triage actions beside them -- status, comment -- mean
-    # completely different things for the two. The list is deliberately not
-    # filtered to kind='report' BY DEFAULT -- an admin should be able to see
-    # automatic uploads, just not mistake one for a ticket somebody is waiting
-    # on, and not have to page past them to find one. `?kind=report` is the
-    # filter that does the second half; the default answers as it always did.
+    # this list. No kind, or an empty `kind=`, lists player-filed reports only:
+    # the in-game admin list sends none, and an automatic log there read as an
+    # open, low ticket. Exactly two spellings, `kind=all` and `kind=ALL`, list
+    # both kinds in the same order (round 2). Any other value -- a mixed
+    # spelling such as `All` included -- is lowercased and bound as text, as
+    # the release before this one bound every kind, so `auto` or `report`
+    # selects one kind and an unknown value, `All` among them, selects nothing.
     #
-    # AN OLD API BOX IGNORES AN UNKNOWN QUERY PARAMETER AND ANSWERS 200 (#266).
-    # A new admin client asking for `kind=report` against a box that has not
-    # been deployed yet gets the UNFILTERED list back, looking filtered. That
-    # is the standby-drift signature exactly, and it is why this endpoint has
-    # to be live on both boxes before the filter is trusted.
+    # EVERY BOUND VALUE IS TYPED IN THE STATEMENT (round 2): status, severity
+    # and kind by `CAST(... AS text)`, the page by `CAST(... AS integer)`, so
+    # no parameter's type is left to the expression around it (#275/#448).
+    #
+    # AN OLD API BOX ANSWERS BY THE OLD RULE (#266): no kind lists both kinds
+    # there, and `kind=all` is bound as a kind and lists nothing. A tool asking
+    # for `kind=all` must see this endpoint live on both boxes before it trusts
+    # an empty page.
     rows = await db.execute(
         text(f"""SELECT id, bug_number, created_at, steam_id, display_name, mod_version,
                         severity, category, status, description,
                         log_filename, log_bytes, kind
                    FROM bug_reports{where}
                   ORDER BY created_at DESC
-                  LIMIT :limit OFFSET :offset"""),
+                  LIMIT CAST(:limit AS integer) OFFSET CAST(:offset AS integer)"""),
         params,
     )
     return {

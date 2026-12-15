@@ -197,9 +197,29 @@ UNREADABLE = (
 # read through. A masked column is reported by routes() as unmeasured.
 SUBSTITUTE = {"pg_authid": ("pg_roles", ("rolpassword",))}
 
+
+def options_sql(column):
+    """SQL for a column's options (column: the list, a text[]) without the
+    server's own version of the column. PostgreSQL 16.16 keeps that version in
+    attoptions under the reserved key pg_attver (a log position, so each table
+    gets another one); pg_dump tells the key by the same condition (REL_16_16,
+    src/bin/pg_dump/pg_dump.c :8636-:8647). A list without the key reads
+    exactly as the column holds it: an empty list, a first index other than 1
+    and a NULL element stay. A list with the key reads without it: every other
+    entry stays, in its order, a NULL element too, and the key alone reads as
+    NULL, like a column with no options. One limit: a list with the key is
+    built again, so it reads from index 1 whatever its first index was."""
+    return ("(CASE WHEN EXISTS (SELECT 1 FROM pg_catalog.unnest({0}) o(v) "
+            "WHERE pg_catalog.substr(o.v, 1, 10) = 'pg_attver=') "
+            "THEN (SELECT pg_catalog.array_agg(o.v ORDER BY o.n) FROM pg_catalog.unnest({0}) WITH ORDINALITY o(v, n) "
+            "WHERE pg_catalog.substr(o.v, 1, 10) IS DISTINCT FROM 'pg_attver=') ELSE {0} END)").format(column)
+
+
 # Column renderings other than the value: the password hash is compared by
-# its md5, never printed into a diff.
-RENDER = {("pg_authid", "rolpassword"): "pg_catalog.md5(t.rolpassword)"}
+# its md5, never printed into a diff; a column's options are compared without
+# the server's own key (options_sql).
+RENDER = {("pg_authid", "rolpassword"): "pg_catalog.md5(t.rolpassword)",
+          ("pg_attribute", "attoptions"): options_sql("t.attoptions")}
 
 # The columns that name a CATALOG in a polymorphic reference (classid with
 # objid): they are not references to a relation.
