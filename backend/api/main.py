@@ -8425,7 +8425,7 @@ async def health_check(db: AsyncSession = Depends(get_db)):
                               modlog_build=_MODLOG_BUILD, admin_overview_build=_ADMIN_OVERVIEW_BUILD, roster_owner_build=_ROSTER_OWNER_BUILD,
                               review_calibrate_build=_REVIEW_CALIBRATE_BUILD, qapply_build=_QAPPLY_BUILD, lfp_casual_build=_LFP_CASUAL_BUILD,
                               ban_sweep_build=_BAN_SWEEP_BUILD, ban_answers_build=_BAN_ANSWERS_BUILD, ban_record_build=_BAN_RECORD_BUILD,
-                              bot_text_build=_BOT_TEXT_BUILD, leave_free_build=_LEAVE_FREE_BUILD,
+                              bot_text_build=_BOT_TEXT_BUILD, leave_free_build=_LEAVE_FREE_BUILD, query_text_build=_QUERY_TEXT_BUILD,
                               account_deletion_lock_build=_ACCOUNT_DELETION_LOCK_BUILD,
                               build_manifest=_build_manifest.health_word(),
                               review_eval=_review_rules.review_eval(),
@@ -8511,7 +8511,7 @@ async def health_check(db: AsyncSession = Depends(get_db)):
                               modlog_build=_MODLOG_BUILD, admin_overview_build=_ADMIN_OVERVIEW_BUILD, roster_owner_build=_ROSTER_OWNER_BUILD,
                               review_calibrate_build=_REVIEW_CALIBRATE_BUILD, qapply_build=_QAPPLY_BUILD, lfp_casual_build=_LFP_CASUAL_BUILD,
                               ban_sweep_build=_BAN_SWEEP_BUILD, ban_answers_build=_BAN_ANSWERS_BUILD, ban_record_build=_BAN_RECORD_BUILD,
-                              bot_text_build=_BOT_TEXT_BUILD, leave_free_build=_LEAVE_FREE_BUILD,
+                              bot_text_build=_BOT_TEXT_BUILD, leave_free_build=_LEAVE_FREE_BUILD, query_text_build=_QUERY_TEXT_BUILD,
                               account_deletion_lock_build=_ACCOUNT_DELETION_LOCK_BUILD,
                               build_manifest=_build_manifest.health_word(),
                               review_eval=_review_rules.review_eval(),
@@ -10391,7 +10391,7 @@ async def admin_seat_evidence(
     await _require_admin(db, admin_steam_id, "seat_evidence", target, hmac_signature)
     if (match_id is None) == (stable_game_key is None):
         raise HTTPException(400, "Give exactly one of match_id or stable_game_key")
-    return await _sev.admin_view(db, match_id=str(match_id) if match_id else None,
+    _query_text_or_422(stable_game_key, "stable_game_key"); return await _sev.admin_view(db, match_id=str(match_id) if match_id else None,  # noqa: E702 ZERO-BYTE-1: the view binds the key as text (one line: main.py's line keys stay put)
                                  stable_game_key=stable_game_key,
                                  rs=_review_rules.current_rules().ruleset)
 
@@ -10460,7 +10460,7 @@ async def admin_card_evidence(
     await _require_admin(db, admin_steam_id, "card_evidence", target, hmac_signature)
     if (match_id is None) == (stable_game_key is None):
         raise HTTPException(400, "Give exactly one of match_id or stable_game_key")
-    return await _cev.admin_view(db, match_id=str(match_id) if match_id else None,
+    _query_text_or_422(stable_game_key, "stable_game_key"); return await _cev.admin_view(db, match_id=str(match_id) if match_id else None,  # noqa: E702 ZERO-BYTE-1: the view binds the key as text (one line: main.py's line keys stay put)
                                  stable_game_key=stable_game_key,
                                  rs=_review_rules.current_rules().ruleset)
 
@@ -10555,7 +10555,7 @@ async def admin_combat_evidence(
     await _require_admin(db, admin_steam_id, "combat_evidence", target, hmac_signature)
     if (match_id is None) == (stable_game_key is None):
         raise HTTPException(400, "Give exactly one of match_id or stable_game_key")
-    return await _cbev.admin_view(db, match_id=str(match_id) if match_id else None,
+    _query_text_or_422(stable_game_key, "stable_game_key"); return await _cbev.admin_view(db, match_id=str(match_id) if match_id else None,  # noqa: E702 ZERO-BYTE-1: the view binds the key as text (one line: main.py's line keys stay put)
                                  stable_game_key=stable_game_key,
                                  rs=_review_rules.current_rules().ruleset)
 
@@ -10653,7 +10653,7 @@ async def admin_identity_clock_evidence(
     await _require_admin(db, admin_steam_id, "identity_clock_evidence", target, hmac_signature)
     if (match_id is None) == (stable_game_key is None):
         raise HTTPException(400, "Give exactly one of match_id or stable_game_key")
-    return await _ice.ice_admin_view(db, match_id=str(match_id) if match_id else None,
+    _query_text_or_422(stable_game_key, "stable_game_key"); return await _ice.ice_admin_view(db, match_id=str(match_id) if match_id else None,  # noqa: E702 ZERO-BYTE-1: the view binds the key as text (one line: main.py's line keys stay put)
                                      stable_game_key=stable_game_key)
 
 
@@ -26209,10 +26209,10 @@ async def _chat_moderator_scope(db: AsyncSession, steam_id: str):
 
     The moderator set is built from LIVE grants only (revoked_at IS NULL), so
     a revoked grant loses authority on the very next call with no cache to
-    invalidate. Zero-data callers (unknown steam_id, no grants) get
-    (None, None) rather than raising — every caller turns that into a 403.
+    invalidate. Zero-data callers (an unknown steam_id or one outside the domain,
+    never bound, or no grants) get (None, None) — every caller answers 403.
     """
-    if not steam_id:
+    if not steam_id or not _mod_target_ok(steam_id):   # ZERO-BYTE-1: outside the one domain no authority, and never bound (as _is_admin_roster)
         return (None, None)
     if await _is_admin(db, steam_id):
         return ("admin", None)
@@ -51694,7 +51694,7 @@ async def list_bug_reports(
         raise HTTPException(403, "Not an admin")
     if not _verify_admin_hmac(admin_steam_id, "bug_reports", "list", hmac_signature):
         raise HTTPException(403, "Invalid admin signature")
-
+    _query_text_or_422(status, "status"); _query_text_or_422(severity, "severity"); _query_text_or_422(kind, "kind")  # noqa: E702 ZERO-BYTE-1: each filter is bound as text below (one line: main.py's line keys stay put)
     filters = []
     params: dict = {"limit": limit, "offset": offset}
     if status:
@@ -80534,7 +80534,7 @@ def _triage_v1_cursor(after_oldest, after_mode, after_group):
         raise HTTPException(422, "a cursor needs after_oldest, after_mode and after_group together")
     if after_oldest.tzinfo is None:
         raise HTTPException(422, "after_oldest must carry a UTC offset")
-    return after_oldest, after_mode, after_group
+    _query_text_or_422(after_mode, "after_mode"); return after_oldest, after_mode, after_group  # noqa: E702 ZERO-BYTE-1: the keyset binds after_mode as varchar (one line: main.py's line keys stay put)
 
 
 # ── V1: the summary ────────────────────────────────────────────────────────
@@ -93811,6 +93811,34 @@ async def _lf_ovt_room_exit(db: AsyncSession, steam_id: str, cause, series_id) -
             pass
         print(f"[LF-OVT-EXIT] room exit block failed for {steam_id}; the leave goes on at "
               f"its group lock, and the ping rule or the lease's expiry frees the seat: {ex!r}")
+
+
+def _query_text_or_422(value, field: str):
+    """A caller-sent query value, before any statement binds it (ZERO-BYTE-1):
+    refused 422 naming the field when a text bind cannot carry it
+    (_pg_text_ok: a NUL character, a lone surrogate); None and every other
+    string go on as sent. Before it, such a value reached PostgreSQL and the
+    route answered 500. It stands near the end of the file, before the
+    room-form block of LEAVE-FREE-1, so that no line above it moves (main.py's
+    line keys stay put; no test keys a line below it). Its callers run only
+    after the module has loaded."""
+    if value is not None and not _pg_text_ok(value):
+        raise HTTPException(status_code=422, detail=f"{field} is not storable text")
+    return value
+
+
+# Release-train verification plumbing, not a design mechanism: the build
+# marker of ZERO-BYTE-1, in which the admin bug list, the four evidence views
+# and the quarantine triage cursor refuse a query value no text bind can carry
+# (422) before any statement binds it, and the chat moderator scope gives an
+# id outside the moderation target's domain no authority without binding it.
+# It names build identity only: the batch adds no route, and what it changes
+# is seen by no phase of the release train (learnings 780, 794). A code
+# constant, equal on both boxes by construction, probed by the release train
+# and read by nothing else (#306). It stands beside the helper, so that no
+# line above it moves. Reported on /health as `query_text_build`; absent on
+# any build before it.
+_QUERY_TEXT_BUILD = 1
 
 
 # LEAVE-FREE-1, H1 (the integrator's ruling of 2026-12-01T17:05:45Z, point 2):

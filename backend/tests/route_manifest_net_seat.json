@@ -142,7 +142,7 @@
           ],
           "main",
           "admin_check_status",
-          "7a8fb5d2f2a555475169b2797d97a1f9dcaa8ae7"
+          "816fd92cb09bb2722c266b093b5ec7bc50c821e2"
         ],
         [
           "/api/v1/admin/cosmetic-frames",
@@ -286,7 +286,7 @@
           ],
           "main",
           "admin_quarantine_triage",
-          "dc950e2ad868b68dce60e9b9c91ca12986b0dd25"
+          "1e0cae2d0acd60ed1938c5e71163798bd29efc9c"
         ],
         [
           "/api/v1/admin/quarantine/triage/{mode}/{group_id}",
@@ -439,7 +439,7 @@
           ],
           "main",
           "list_bug_reports",
-          "f09873cce67ebd0afbc183369274fb3d569e0f56"
+          "98ad063499360bc3fc3c29e41a35f4447b60dce5"
         ],
         [
           "/api/v1/bug-reports",
@@ -1615,7 +1615,7 @@
           ],
           "main",
           "chat_moderate_bridge_unmute",
-          "fc7cd51c6f34dd8d56be189b007e3bf19ff0bac0"
+          "852349d781f34937588ab3da7c4c1f9a3b910a7e"
         ],
         [
           "/api/v1/chat/moderate/delete",
@@ -1624,7 +1624,7 @@
           ],
           "main",
           "chat_moderate_delete",
-          "e29448faba40e889f7ff0fdb32111bd671e6f0f3"
+          "80726bf0c3ca2568ef6caf8f3e64ed1038bdd0e9"
         ],
         [
           "/api/v1/chat/moderate/lockdown",
@@ -1642,7 +1642,7 @@
           ],
           "main",
           "chat_moderate_mute",
-          "04c2047c7c5e6f89c2df748a82024c55dfca0e33"
+          "4ddd2e5c19189af21b566e97d90b7b792602fa50"
         ],
         [
           "/api/v1/chat/moderate/mute-by-message",
@@ -1651,7 +1651,7 @@
           ],
           "main",
           "chat_moderate_mute_by_message",
-          "a59813f4465aebcee8e8f21d3ed8eb36bd42f8e7"
+          "2a315105bf71965009ab41e4c4c35b1448fa581e"
         ],
         [
           "/api/v1/chat/moderate/mutes",
@@ -1660,7 +1660,7 @@
           ],
           "main",
           "chat_moderate_list_mutes",
-          "0fd846a64a2c73c51e7ba06ece1bfd80be971910"
+          "0193f7ad2a972e0cb80f1c1a9feba81ae74c4e42"
         ],
         [
           "/api/v1/chat/moderate/spam-patterns",
@@ -1696,7 +1696,7 @@
           ],
           "main",
           "chat_moderate_unmute",
-          "62e50c275b654e5e5f3bf5c3cf8e96a3d788e31d"
+          "f993aebf260c4b7ed3f59db2b7839a98d6ab2733"
         ],
         [
           "/api/v1/chat/post",
@@ -1948,7 +1948,7 @@
           ],
           "main",
           "health_check",
-          "0937c4d088570566516923d3de78c4ba5b4e6cf9"
+          "76f950e2b713c304ce331c3373eb0722cc127d0a"
         ],
         [
           "/api/v1/i18n/approved",
@@ -2128,7 +2128,7 @@
           ],
           "main",
           "internal_chat_discord_mute",
-          "e30a05c282fd8c40f431b50bef1f83fdadbb7b10"
+          "a7add32c1ae6a4085d291b08ad0829381237e8d1"
         ],
         [
           "/api/v1/internal/chat/lockdown",
@@ -3017,7 +3017,7 @@
           ],
           "main",
           "admin_moderation_case_act",
-          "d9355e57bc9c69776249714080e023ecb16b12da"
+          "8fa46ce2e4a1af245c5e754270c1e9c8b784b3c5"
         ],
         [
           "/api/v1/admin/moderation-cases/{case_id}/notified",
@@ -3080,7 +3080,7 @@
           ],
           "main",
           "internal_moderation_case_act",
-          "8cb48f638efc4943861d10456c33f21fe4511c05"
+          "d1004450238c0dbc074c01b4c82706dd5336ba20"
         ],
         [
           "/api/v1/internal/moderation-cases/{case_id}/notified",
@@ -3791,7 +3791,7 @@
           ],
           "main",
           "admin_seat_evidence",
-          "4bf65d0fa3d8e4c2b308583967390a5bf41a3041"
+          "a725edaa391f1ae2513cbe16ced3950997001c41"
         ],
         [
           "/api/v1/client/compat-outcome",
@@ -4001,7 +4001,7 @@
           ],
           "main",
           "admin_identity_clock_evidence",
-          "4504c47514110834ae20dd1310d2a8058ff4501f"
+          "48bd387eb9976760147b90686d024d74c7fb075c"
         ],
         [
           "/api/v1/matches/identity-clock-evidence",
@@ -4025,7 +4025,7 @@
           ],
           "main",
           "admin_card_evidence",
-          "8eea6703355962073b8ad4b1a3f296874b54be6f"
+          "fedadeb2e85530564cab698e6d7403463d537f68"
         ],
         [
           "/api/v1/admin/card-pool-census",
@@ -4058,7 +4058,7 @@
           ],
           "main",
           "admin_combat_evidence",
-          "7b03015d6e5b7976208a744a6f56c615ff85fc00"
+          "fdd4627e68c2aab480533d00ad20be1355a1538a"
         ],
         [
           "/api/v1/matches/combat-evidence",
