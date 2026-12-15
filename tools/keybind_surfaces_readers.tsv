@@ -1,8 +1,8 @@
 # tools/keybind_surfaces.py readers (fix pass 2 H1): file	member	root reads	digest	role	via (consumers, self, - for none)	note
-CompetitiveUI.cs	DrawChatInput	2	82dad71a3d84a0f1	input	-	matches the ChatOpen and ChatOverlayMode key events; decides behaviour, names nothing
-CompetitiveUI.cs	DrawDanceWheel	3	4770265756bcb399	input	-	the DanceWheel key event and held state open and keep the wheel; the hint it shows is the KeybindRowFace site of this member
+CompetitiveUI.cs	DrawChatInput	2	05af05568552304d	input	-	matches the ChatOpen and ChatOverlayMode key events; decides behaviour, names nothing
+CompetitiveUI.cs	DrawDanceWheel	3	6fe99bd74907d165	input	-	the DanceWheel key event and held state open and keep the wheel; the hint it shows is the KeybindRowFace site of this member
 CompetitiveUI.cs	DrawInputOverlay	7	86fd3e02f1ba9af3	display	self	lights each overlay cap while its bound source is held; the cap labels are this member's KeybindOverlayCap site
-CompetitiveUI.cs	DrawQuickChat	3	741b441d0ed88a3c	input	-	the QuickChat key event and held state open and keep the wheel; the hint it shows is the KeybindRowFace site of this member
+CompetitiveUI.cs	DrawQuickChat	3	3eb5b944bf20f936	input	-	the QuickChat key event and held state open and keep the wheel; the hint it shows is the KeybindRowFace site of this member
 CompetitiveUI.cs	Tick	1	ffd70830cb5e9fb6	input	-	a ChatChannel tap cycles the chat send channel (the ban page tick it also calls reads no binding)
 GameStateWatcher.cs	TickInputSampling	7	bdfd66699fcf5abb	input	-	achievement input sampling: counts bound-row edges, renders nothing
 GameStateWatcher.cs	UnionActed	1	5a329bea5d0ea936	input	-	achievement input: whether a union of bound rows acted, renders nothing

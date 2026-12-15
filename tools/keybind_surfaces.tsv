@@ -256,6 +256,7 @@ d264b77b8a1c62b1	N	rule:N1	<color=#777>{0} dmg / {1} blocks</color>
 3c8ec61681d4250b	N	rule:N1	<color=#7788AA>-> {0} bet {1}g on {2} - pending</color>
 e86e5680239707b5	N	rule:N1	<color=#7788AA><i>search cards...</i></color>
 87f809301f9f7b48	N	rule:N1	<color=#7788AA><i>search players...</i></color>
+b0afb161d17f99d7	N	rule:N1	<color=#7788AA><i>search the shop...</i></color>
 b86f3dee9b32aff1	N	rule:N1	<color=#7788AA><i>search...</i></color>
 a83c8ce6d2d11546	N	rule:N1	<color=#7788AA><i>subject</i></color>
 be046cfb0183635a	N	rule:N1	<color=#7788AA><i>write your message... (plain text, no formatting)</i></color>
@@ -452,6 +453,7 @@ f6e767f55c58a0e7	N	rule:N1	<color=#FFB347>Series held — waiting on the final r
 a3fd02a92f217c87	N	rule:N1	<color=#FFCC44>Searching…</color> {0} in lobby <color=#888>(locks at 3)</color>
 8f254dc7f4f1db04	N	rule:N1	<color=#FFCC44>UNRATED</color> — stats, gold and XP count. Ratings never change.
 5c1fa7d0cda455f7	N	rule:N1	<color=#FFCC44>You are the host.</color> Waiting for players - {0}/{1} needed to start.
+8253372134d84d62	N	rule:N1	<color=#FFCC66>{0} more items match than the shop can show - narrow the search or pick a category.</color>
 1a7f980a682a95d6	N	rev:e6bdf35ff4a4857c the match-found stuck overlay's own text (DrawMatchFoundStuckOverlay is binding-dependent: it names the Jump key through KeybindRowFace); names no key	<color=#FFD080>Match-found screen might be stuck</color>
 d3682704bbf56ff0	N	rev:5f7347da95a6e1f9 the match-found stuck overlay's own text (DrawMatchFoundStuckOverlay is binding-dependent: it names the Jump key through KeybindRowFace); names no key	<color=#FFD080>The other player has not joined the game yet</color>
 5b830264085b78b4	N	rule:N1	<color=#FFD850>1st</color>
@@ -1046,7 +1048,7 @@ c725f01d52c785df	N	rule:N1	Clavar la Bala
 7889f8417d64298a	N	rule:N1	Clean House
 a3b330fc7dec25ff	N	rule:N1	Clean Trail
 b9a010b399b7896b	N	rule:N1	Clean white body color.
-719ea396ad92e01b	K	rev:6c048c3d9557194e shared: the Clear buttons of the search boxes and the Compare tab; KeybindKeyName also returns it for the Clear key	Clear
+719ea396ad92e01b	K	rev:14c1f781fbd2eaf8 shared: the Clear buttons of the search boxes, the Shop's among them (NativeUI.BuildShopTab), and the Compare tab; KeybindKeyName also returns it for the Clear key	Clear
 87e328dc94be6ee1	N	rule:N1	Clear Search
 412226715c56d3a8	N	rule:N1	Clear filters
 99767352d7331ce5	N	rev:cc2c97575b030f24 a click or press on one of the mod's own buttons, rows, tiles or links; names no key	Click <b>Search Random</b> to start finding a 2v2.
@@ -1965,7 +1967,7 @@ cbda8c4ca3faccb0	N	rule:N1	Loading your card...
 13c6b6b00c3614b6	N	rule:N1	Loading your dances...
 06763d5bb728c2a4	N	rule:N1	Loading your packs...
 3396dcded4f0bc8f	N	rule:N1	Loading {0}'s binder...
-b04ba49f848624bb	N	rev:bd18e9a026ca3859 a Home-tab label (NativeUI.BuildHomeTab is binding-dependent: it names a key through KeybindRowFace) and the ban page's message-thread status (BanUI), and, since ask 14, the loading line of the player report form and of the admins' report viewer (PlayerReportRules.ListText; PlayerReportUI.DrawAdmin and DrawLog), and, since 24 Nov, the Bans page's Links window while its answer loads (BanAdminUI.OpenLinks); names no key	Loading...
+b04ba49f848624bb	N	rev:45c89259eb3cce87 a Home-tab label (NativeUI.BuildHomeTab is binding-dependent: it names a key through KeybindRowFace) and the ban page's message-thread status (BanUI), and, since ask 14, the loading line of the player report form and of the admins' report viewer (PlayerReportRules.ListText; PlayerReportUI.DrawAdmin and DrawLog), and, since 24 Nov, the Bans page's Links window while its answer loads (BanAdminUI.OpenLinks), and, since the shop's card grid, the Shop page's line while its list is on the way (NativeUI.ShopLineWords); names no key	Loading...
 1bffbca557714841	N	rule:N1	Lock chat EVERYWHERE?\n\nIn-game sends, Discord relay and stream-chat relay all pause; Twitch chat g
 8ba04349b45eb22d	N	rule:N1	Lockdown
 a798882f1c31099b	N	rule:N1	Locked
@@ -2274,6 +2276,7 @@ db2c45d557936743	N	rule:N1	Not started
 271c81df5d7eb3ea	N	rule:N1	Note (optional):
 83423c198b6099ed	N	rule:N1	Note:
 a99bc13c4b8816be	N	rule:N1	Notes: {0}
+234444b7dec9cf99	N	rule:N1	Nothing in the shop matches. Change the search, the artists or the category.
 13ae374e9d0eb2c2	N	rule:N1	Nothing playing
 6fa60471c5d8a896	N	rule:N1	Nothing sent yet.
 182fb22139d51c8a	N	rule:N1	Now Playing: {0} - {1}
@@ -3380,6 +3383,8 @@ fa0fcaf674f50ff0	N	rule:N1	The server kept asking us to pause - we waited as lon
 8bb5dbbad00cb39d	N	rule:N1	The server refused this request ({0}).
 2af95de28d6c3098	N	rule:N1	The server refused: {0}
 1e8b2bc6a40ae6b6	N	rule:N1	The server's answer could not be read.
+38bbda5bb505aec8	N	rule:N1	The shop could not be loaded.
+84e18bc6067ecabb	N	rev:51dd2fdd02b52f72 a click or press on one of the mod's own buttons, rows, tiles or links; names no key	The shop could not be loaded. Press Refresh to try again.
 eb0ca29fad7ce89c	N	rule:N1	The subject contains characters that are not allowed.
 9b3afe4da74b7727	N	rule:N1	The subject is too long ({0} characters max).
 0967c16f2f49c7ed	N	rule:N1	The subject must be a single line.
