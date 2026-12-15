@@ -1948,7 +1948,7 @@
           ],
           "main",
           "health_check",
-          "0937c4d088570566516923d3de78c4ba5b4e6cf9"
+          "fd0809f121d38c5ced854eae2804c7b957a16863"
         ],
         [
           "/api/v1/i18n/approved",
@@ -2695,7 +2695,7 @@
           ],
           "main",
           "purchase_item",
-          "42f8277385342ada611ff538200570261b3ba454"
+          "acc9c3ddba09980b1fbdf08e5a2e31b3dc662ddc"
         ],
         [
           "/api/v1/shop/sales-board",

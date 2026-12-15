@@ -8421,7 +8421,7 @@ async def health_check(db: AsyncSession = Depends(get_db)):
                               aer_popgate_build=_AER_POPGATE_BUILD,
                               voided_streak_build=_VOIDED_STREAK_BUILD,
                               admin_evidence_population=_admin_evidence.population_health_word(),
-                              mail_spam_case_lock_build=_MAIL_SPAM_CASE_LOCK_BUILD,
+                              mail_spam_case_lock_build=_MAIL_SPAM_CASE_LOCK_BUILD, price_attest_build=_PRICE_ATTEST_BUILD,
                               modlog_build=_MODLOG_BUILD, admin_overview_build=_ADMIN_OVERVIEW_BUILD, roster_owner_build=_ROSTER_OWNER_BUILD,
                               review_calibrate_build=_REVIEW_CALIBRATE_BUILD, qapply_build=_QAPPLY_BUILD, lfp_casual_build=_LFP_CASUAL_BUILD,
                               ban_sweep_build=_BAN_SWEEP_BUILD, ban_answers_build=_BAN_ANSWERS_BUILD, ban_record_build=_BAN_RECORD_BUILD,
@@ -8507,7 +8507,7 @@ async def health_check(db: AsyncSession = Depends(get_db)):
                               aer_popgate_build=_AER_POPGATE_BUILD,
                               voided_streak_build=_VOIDED_STREAK_BUILD,
                               admin_evidence_population=_admin_evidence.population_health_word(),
-                              mail_spam_case_lock_build=_MAIL_SPAM_CASE_LOCK_BUILD,
+                              mail_spam_case_lock_build=_MAIL_SPAM_CASE_LOCK_BUILD, price_attest_build=_PRICE_ATTEST_BUILD,
                               modlog_build=_MODLOG_BUILD, admin_overview_build=_ADMIN_OVERVIEW_BUILD, roster_owner_build=_ROSTER_OWNER_BUILD,
                               review_calibrate_build=_REVIEW_CALIBRATE_BUILD, qapply_build=_QAPPLY_BUILD, lfp_casual_build=_LFP_CASUAL_BUILD,
                               ban_sweep_build=_BAN_SWEEP_BUILD, ban_answers_build=_BAN_ANSWERS_BUILD, ban_record_build=_BAN_RECORD_BUILD,
@@ -40708,7 +40708,7 @@ async def purchase_item(
     sku: str = Query(...),
     sig: str = Query(...),
     expected_price: int | None = Query(None, ge=0,
-                                       description="Music only: the price the buyer's painted row showed"),
+                                       description="The price the buyer's painted row showed. When sent, for any kind, it must equal the live price (409 price_changed)"),
     db: AsyncSession = Depends(get_db),
 ):
     """Buy an item. HMAC signs 'buy:{steam_id}:{sku}'. Server rejects if:
@@ -40727,8 +40727,8 @@ async def purchase_item(
         lock inside this transaction (M5/M6/M7 — an artist edit racing the
         buyer 409s with machine-readable 'price_changed' instead of debiting
         a price the buyer never saw). expected_price is an honest-UI
-        attestation, not price authority (R10): a modified client sending the
-        live price simply performs a normal purchase."""
+        attestation, not price authority (R10). Sent for ANY kind, it is compared
+        too (PRICE-ATTEST-1); sending the live price is a normal purchase."""
     await _check_steam_session(request, steam_id, db)
     if not MATCH_HMAC_SECRET:
         raise HTTPException(status_code=503, detail="HMAC not configured")
@@ -40867,18 +40867,18 @@ async def purchase_item(
     # attribution decision; the ORM `item.price` is never consulted for
     # money, so the compared and debited amounts are the same number).
     price = live_price
-    if is_music:
-        # N2: compare whenever the caller attested a price (attributed rows
-        # are REQUIRED to above; an unattributed row's optional attestation
-        # is still honored — its price only moves by migration, so a
-        # mismatch there means the client painted a stale catalog).
-        if expected_price is not None and price != expected_price:
-            # Machine-readable (M7): the client refetches + repaints and
-            # requires a NEW click — never an automatic retry at the new
-            # price. Carrying the live price lets the repaint be immediate.
-            raise HTTPException(status_code=409, detail={
-                "error": "price_changed", "price": price,
-            })
+    # Compared whenever the caller attested a price, for EVERY kind
+    # (PRICE-ATTEST-1; music only before it). Attributed music rows must
+    # attest (above); any other caller may omit it and is then charged the
+    # live price, as before. An artist's set-price moves any kind's price,
+    # so a card painted before such an edit can show a stale number.
+    if expected_price is not None and price != expected_price:
+        # Machine-readable (M7): the client refetches + repaints and
+        # requires a NEW click — never an automatic retry at the new
+        # price. Carrying the live price lets the repaint be immediate.
+        raise HTTPException(status_code=409, detail={
+            "error": "price_changed", "price": price,
+        })
 
     balance = (player.gold_earned or 0) - (player.gold_spent or 0)
     if balance < price:
@@ -93829,3 +93829,16 @@ def _lf_room_admitted(room) -> bool:
     goes on as today."""
     room = room or ""
     return len(room) <= 64 and room.strip() == room
+
+
+# Release-train verification plumbing, not a design mechanism: the build
+# marker of PRICE-ATTEST-1, in which /shop/purchase compares an attested
+# price (expected_price, when sent) with the locked live price for every kind
+# of item, not for music alone. It names build identity only: the batch adds
+# no route, and what it changes is seen by no phase of the release train
+# (learnings 780, 794). A code constant, equal on both boxes by construction,
+# probed by the release train and read by nothing else (#306). It stands at
+# the end of the file so that no line above it moves (main.py's line keys
+# stay put). Reported on /health as `price_attest_build`; absent on any build
+# before it.
+_PRICE_ATTEST_BUILD = 1
