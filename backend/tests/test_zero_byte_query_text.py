@@ -1,20 +1,25 @@
-"""ZERO-BYTE-1: admin read routes refuse a caller-sent value no text bind can carry before any statement binds it.
+"""ZERO-BYTE-1: a caller-sent value no text bind can carry is refused before any statement binds it.
 
 A NUL character (PostgreSQL text holds none) or a lone surrogate (no UTF-8 encoding) sent as one of these values
-reached a statement that bound it as text, and the route answered 500. Now:
+reached a statement that bound it as text, and the route answered 500. Now main._query_text_or_422 (the test of
+main._pg_text_ok, as the admin-actions action filter uses) refuses it with 422 "<field> is not storable text":
   * the admin bug list (status, severity, kind), the four evidence views (stable_game_key) and the quarantine
-    triage cursor (after_mode) refuse such a value with 422 "<field> is not storable text", by
-    main._query_text_or_422 (the test of main._pg_text_ok, as the admin-actions action filter uses);
-  * each check stands AFTER the route's admin gate, so every non-admin or unsigned caller keeps today's 403, and
-    BEFORE the first statement that binds the value. The triage cursor is the exception by its own form: its other
-    422s already come before the gate, and the new check joins them there;
-  * the chat moderator scope gives no authority to a caller id outside the moderation target's domain
-    (main._mod_target_ok) and binds none: (None, None) before any read, which every caller turns into 403.
+    triage cursor (after_mode). Each check stands AFTER the route's admin gate, so every non-admin or unsigned
+    caller keeps today's 403, and BEFORE the first statement that binds the value. The triage cursor is the
+    exception by its own form: its other 422s already come before the gate, and the new check joins them there;
+  * Z8, the chat moderator scope: such a steam id is refused before any read, so the mutes list and
+    /admin/check-status answer 422 where they answered 500. Every other id, numeric or not, is read for its grants
+    as before the lane (a grant may name a photon_1 account);
+  * Z9, the five chat moderation POSTs (delete, and mute, unmute, mute-by-message and bridge-unmute through
+    _chat_mod_authn): such a caller id is refused before the ban lock binds it;
+  * Z10, the bot's actor id (case-act, the Discord mute, the lockdown) and the report id of its channel-posted ack;
+  * Z11, the language given to the portal's role read: refused before any read, an admin's too.
 
-The routes are called directly with the database scripted (every statement recorded) and the admin gate stubbed,
-the pattern of test_chat_mute_target.py. Each check has a negative control: a copy of its function with the check's
-line removed, built from main.py's source, under which the same value reaches a statement (or the view) instead.
-The live half (A1_TEST_PG_DSN) proves the premise on PostgreSQL itself: a text bind of each such value fails."""
+The routes are called directly with the database scripted (every statement recorded) and the gates stubbed, the
+pattern of test_chat_mute_target.py. Each check has a negative control: a copy of its function with the check
+removed, built from main.py's source, under which the same value reaches a statement (or the view, the writer, or
+the route's next read) instead. The live half (A1_TEST_PG_DSN) proves the premise on PostgreSQL itself: a text bind
+of each such value fails."""
 import asyncio
 import datetime
 import inspect
@@ -41,6 +46,8 @@ def _detail(field):
 
 
 class _Res:
+    rowcount = 0
+
     def __init__(self, rows=()):
         self._rows = list(rows)
 
@@ -273,33 +280,260 @@ def test_z7_negative_control_without_its_check_the_cursor_carries_the_mode(monke
 
 # ---------------------------------------------------------------- Z8: the chat moderator scope
 
-OUTSIDE = ("7656\x00", "\x00", "76561198000000008\udfff", "photon_1", "7" * 21, "76561198000000008\n")
+# a text bind carries each of these, numeric or not: a grant may name a photon_1 account (the grant column allows it)
+STORABLE_IDS = ("photon_1", "7" * 21, "76561198000000008\n", MOD)
+UNBINDABLE_IDS = ("7656\x00", "\x00", "76561198000000008\udfff")
+Z8_CUT = ' or not _query_text_or_422(steam_id, "steam_id")'
 
 
-def test_z8_an_id_outside_the_domain_has_no_authority_and_is_never_bound():
-    for sid in OUTSIDE:
+def test_z8_an_id_no_text_bind_can_carry_is_refused_422_before_any_read():
+    for sid in UNBINDABLE_IDS:
         db = _Db({"FROM language_grants": ["ru"]})   # a grant row would answer, were the id bound
-        assert asyncio.run(main._chat_moderator_scope(db, sid)) == (None, None), repr(sid)
+        assert _refused(main._chat_moderator_scope(db, sid)) == (422, _detail("steam_id")), repr(sid)
         assert db.log == [], (repr(sid), db.log)
-    db = _Db({"FROM language_grants": ["ru"]})       # control: a moderator inside the domain still has its channel
-    assert asyncio.run(main._chat_moderator_scope(db, MOD)) == ("moderator", {"ru"})
-    assert MOD in db.binds() and any("FROM language_grants" in s for s, _p in db.log), db.log
 
 
-def test_z8_the_mutes_list_answers_403_with_no_statement():
-    for sid in OUTSIDE:
+def test_z8_a_storable_id_keeps_its_grants_whatever_its_form():
+    for sid in STORABLE_IDS:
+        db = _Db({"FROM language_grants": ["ru"]})
+        assert asyncio.run(main._chat_moderator_scope(db, sid)) == ("moderator", {"ru"}), repr(sid)
+        assert sid in db.binds() and any("FROM language_grants" in s for s, _p in db.log), (repr(sid), db.log)
+    db = _Db({"FROM language_grants": ["ru"]})       # an empty id has no authority and binds nothing
+    assert asyncio.run(main._chat_moderator_scope(db, "")) == (None, None) and db.log == []
+
+
+def test_z8_the_mutes_list_answers_422_with_no_statement():
+    for sid in UNBINDABLE_IDS:
         db = _Db({"FROM language_grants": ["ru"]})
         assert _refused(main.chat_moderate_list_mutes(steam_id=sid, hmac_signature=None, request=None,
-                                                      db=db)) == (403, "Not a chat moderator"), repr(sid)
+                                                      db=db)) == (422, _detail("steam_id")), repr(sid)
         assert db.log == [], (repr(sid), db.log)
 
 
-def test_z8_negative_control_without_its_check_the_id_is_bound():
-    scope = _without(main._chat_moderator_scope, " or not _mod_target_ok(steam_id)")
+def test_z8_check_status_answers_422_where_it_answered_500():
+    for sid in UNBINDABLE_IDS:
+        db = _Db({"FROM language_grants": ["ru"]})
+        assert _refused(main.admin_check_status(steam_id=sid, db=db)) == (422, _detail("steam_id")), repr(sid)
+        assert db.log == [], (repr(sid), db.log)
+    db = _Db({"FROM language_grants": ["ru"]})       # control: a storable id is answered as before
+    assert asyncio.run(main.admin_check_status(steam_id="photon_1", db=db)) == {"is_admin": False,
+                                                                               "chat_moderator": True}
+
+
+def test_z8_negative_control_without_its_check_the_id_is_bound(monkeypatch):
+    scope = _without(main._chat_moderator_scope, Z8_CUT)
     db = _Db({"FROM language_grants": ["ru"]})
-    # _is_admin_roster already refuses the id without a statement, so the grants read is the one that binds it
     assert asyncio.run(scope(db, "7656\x00")) == ("moderator", {"ru"})
-    assert "7656\x00" in db.binds() and all("admin_users" not in s for s, _p in db.log), db.log
+    assert "7656\x00" in db.binds(), db.log
+    monkeypatch.setattr(main, "_chat_moderator_scope", scope)   # and check-status, through it, answers as for any id
+    db = _Db({"FROM language_grants": ["ru"]})
+    assert asyncio.run(main.admin_check_status(steam_id="7656\x00", db=db))["chat_moderator"] is True
+    assert "7656\x00" in db.binds(), db.log
+
+
+# ---------------------------------------------------------------- Z9: the five chat moderation POSTs
+
+BAD_CALLER = "7656\x00"
+_CALLER = dict(steam_id=BAD_CALLER, hmac_signature=None)
+POSTS = [  # each route, with the request fields it reads before the caller's id is checked
+    ("chat_moderate_delete", dict(_CALLER, message_id=1)),
+    ("chat_moderate_mute", dict(_CALLER, target_steam_id=MOD, channel=None, duration_minutes=None, reason="")),
+    ("chat_moderate_unmute", dict(_CALLER, target_steam_id=MOD, channel=None, duration_minutes=None, reason="")),
+    ("chat_moderate_mute_by_message", dict(_CALLER, message_id=1, duration_minutes=None, reason="", purge=True)),
+    ("chat_moderate_bridge_unmute", dict(_CALLER, mute_id=1)),
+]
+POST_IDS = [p[0] for p in POSTS]
+Z9_CUT = '_query_text_or_422(req.steam_id, "steam_id"); '
+
+
+def _run_on(coro):
+    """Runs a route that goes on past the point a test reads; what it meets after that point is not the claim."""
+    try:
+        asyncio.run(coro)
+    except Exception:
+        pass
+
+
+def _first_lock(db):
+    sql, params = db.log[0]
+    return "pg_advisory_xact_lock" in sql, params.get("sid")
+
+
+@pytest.mark.parametrize("name,fields", POSTS, ids=POST_IDS)
+def test_z9_each_post_refuses_a_caller_id_no_text_bind_can_carry_before_the_ban_lock(name, fields):
+    for sid in UNBINDABLE_IDS:
+        db = _Db()
+        req = types.SimpleNamespace(**dict(fields, steam_id=sid))
+        assert _refused(getattr(main, name)(req, None, db)) == (422, _detail("steam_id")), (name, repr(sid))
+        assert db.log == [], (name, repr(sid), db.log)
+    db = _Db()      # control: a storable caller id reaches the ban lock first, as before
+    _run_on(getattr(main, name)(types.SimpleNamespace(**dict(fields, steam_id=MOD)), None, db))
+    assert db.log and _first_lock(db) == (True, MOD), (name, db.log)
+
+
+@pytest.mark.parametrize("name,fields", POSTS, ids=POST_IDS)
+def test_z9_negative_control_without_its_check_the_ban_lock_binds_the_id_first(monkeypatch, name, fields):
+    if name == "chat_moderate_delete":
+        route = _without(main.chat_moderate_delete, Z9_CUT)
+    else:
+        monkeypatch.setattr(main, "_chat_mod_authn", _without(main._chat_mod_authn, Z9_CUT))
+        route = getattr(main, name)
+    db = _Db()
+    _run_on(route(types.SimpleNamespace(**fields), None, db))
+    assert db.log and _first_lock(db) == (True, BAD_CALLER), (name, db.log)
+
+
+# ---------------------------------------------------------------- Z10: the bot's actor id and its report id
+
+def _bot_key(monkeypatch):
+    monkeypatch.setenv("API_SECRET_KEY", "k")
+
+
+def test_z10_case_act_refuses_an_actor_id_no_text_bind_can_carry_before_the_account_read(monkeypatch):
+    _bot_key(monkeypatch)
+    for bad in UNBINDABLE:
+        db = _Db()
+        assert _refused(main.internal_moderation_case_act(case_id="c1", payload={"actor_discord_id": bad},
+                                                          x_internal_key="k", _slot=None, db=db)) == (
+            422, _detail("actor_discord_id")), repr(bad)
+        assert db.log == [], (repr(bad), db.log)
+    db = _Db()      # control: a storable id is read for its account, as before
+    assert _refused(main.internal_moderation_case_act(case_id="c1", payload={"actor_discord_id": "12"},
+                                                      x_internal_key="k", _slot=None, db=db)) == (403, "not_linked")
+    assert "12" in db.binds(), db.log
+
+
+def test_z10_case_act_negative_control_without_its_check_the_account_read_binds_it(monkeypatch):
+    _bot_key(monkeypatch)
+    route = _without(main.internal_moderation_case_act, '; _query_text_or_422(actor_discord_id, "actor_discord_id")')
+    db = _Db()
+    assert _refused(route(case_id="c1", payload={"actor_discord_id": "12\x00"}, x_internal_key="k", _slot=None,
+                          db=db)) == (403, "not_linked")
+    assert "12\x00" in db.binds(), db.log
+
+
+def test_z10_the_discord_mute_refuses_an_actor_id_no_text_bind_can_carry_before_any_statement(monkeypatch):
+    _bot_key(monkeypatch)
+    for bad in UNBINDABLE:
+        db = _Db()
+        assert _refused(main.internal_chat_discord_mute(payload={"message_id": "m1", "actor_discord_id": bad},
+                                                        x_internal_key="k", db=db)) == (
+            422, _detail("actor_discord_id")), repr(bad)
+        assert db.log == [], (repr(bad), db.log)
+    db = _Db()      # control: a storable id goes on to the message's read
+    assert asyncio.run(main.internal_chat_discord_mute(payload={"message_id": "m1", "actor_discord_id": "12"},
+                                                       x_internal_key="k", db=db)) == {"status": "unknown_message"}
+    assert [p for _s, p in db.log] == [{"m": "m1"}], db.log
+
+
+def test_z10_the_discord_mute_negative_control_without_its_check_it_reads_on(monkeypatch):
+    _bot_key(monkeypatch)
+    route = _without(main.internal_chat_discord_mute, '; _query_text_or_422(actor_id, "actor_discord_id")')
+    db = _Db()
+    assert asyncio.run(route(payload={"message_id": "m1", "actor_discord_id": "12\x00"}, x_internal_key="k",
+                             db=db)) == {"status": "unknown_message"}
+    assert [p for _s, p in db.log] == [{"m": "m1"}], db.log
+
+
+def _lockdown_stubs(monkeypatch):
+    """The lockdown's writer, its process-wide flag and its broadcast stand in, so no test changes chat state."""
+    seen = []
+
+    async def _set(db, locked, actor):
+        seen.append((locked, actor))
+
+    async def _broadcast(*a, **k):
+        pass
+    monkeypatch.setattr(main, "_set_chat_lockdown", _set)
+    monkeypatch.setattr(main, "_chat_lockdown_cache_set", lambda locked: None)
+    monkeypatch.setattr(main.chat_manager, "broadcast", _broadcast)
+    return seen
+
+
+def test_z10_the_lockdown_refuses_an_actor_id_no_text_bind_can_carry_before_its_writer(monkeypatch):
+    _bot_key(monkeypatch)
+    seen = _lockdown_stubs(monkeypatch)
+    for bad in UNBINDABLE:
+        db = _Db()
+        assert _refused(main.internal_chat_lockdown(payload={"locked": True, "actor_discord_id": bad},
+                                                    x_internal_key="k", db=db)) == (
+            422, _detail("actor_discord_id")), repr(bad)
+        assert db.log == [] and seen == [], (repr(bad), db.log, seen)
+    db = _Db()      # control: a storable id reaches the writer, which binds it in the moderation log
+    assert asyncio.run(main.internal_chat_lockdown(payload={"locked": True, "actor_discord_id": "12"},
+                                                   x_internal_key="k", db=db)) == {"status": "ok", "locked": True}
+    assert seen == [(True, "discord:12")], seen
+
+
+def test_z10_the_lockdown_negative_control_without_its_check_the_writer_gets_the_id(monkeypatch):
+    _bot_key(monkeypatch)
+    seen = _lockdown_stubs(monkeypatch)
+    route = _without(main.internal_chat_lockdown, '; _query_text_or_422(actor, "actor_discord_id")')
+    asyncio.run(route(payload={"locked": True, "actor_discord_id": "12\x00"}, x_internal_key="k", db=_Db()))
+    assert seen == [(True, "discord:12\x00")], seen
+
+
+def test_z10_the_report_ack_refuses_a_report_id_no_text_bind_can_carry_before_its_update(monkeypatch):
+    _bot_key(monkeypatch)
+    for bad in UNBINDABLE:
+        db = _Db()
+        assert _refused(main.ack_bug_report_posted(report_id=bad, x_internal_key="k", db=db)) == (
+            422, _detail("report_id")), repr(bad)
+        assert db.log == [], (repr(bad), db.log)
+    db = _Db()      # control: a storable id is bound by the UPDATE, as before
+    assert asyncio.run(main.ack_bug_report_posted(report_id="r1", x_internal_key="k", db=db)) == {"acked": 0}
+    assert "r1" in db.binds(), db.log
+
+
+def test_z10_the_report_ack_negative_control_without_its_check_the_update_binds_it(monkeypatch):
+    _bot_key(monkeypatch)
+    route = _without(main.ack_bug_report_posted, '_query_text_or_422(report_id, "report_id"); ')
+    db = _Db()
+    asyncio.run(route(report_id="r\x00", x_internal_key="k", db=db))
+    assert "r\x00" in db.binds(), db.log
+
+
+# ---------------------------------------------------------------- Z11: the portal's language
+
+def _admin_calls(monkeypatch, admin):
+    calls = []
+
+    async def _is_admin(db, steam_id):
+        calls.append(steam_id)
+        return admin
+    monkeypatch.setattr(main, "_is_admin", _is_admin)
+    return calls
+
+
+@pytest.mark.parametrize("admin", [False, True], ids=["moderator", "admin"])
+def test_z11_the_role_read_refuses_a_language_no_text_bind_can_carry_before_any_read(monkeypatch, admin):
+    calls = _admin_calls(monkeypatch, admin)
+    for bad in UNBINDABLE:
+        db = _Db({"FROM language_grants": [1]})
+        assert _refused(main._i18n_role(db, MOD, bad, "translate")) == (422, _detail("lang")), repr(bad)
+        assert db.log == [] and calls == [], (repr(bad), db.log, calls)
+    db = _Db({"FROM language_grants": [1]})       # control: a storable language is read as before
+    assert asyncio.run(main._i18n_role(db, MOD, "ru", "translate")) == ("admin" if admin else "moderator")
+    assert calls == [MOD] and (admin or "ru" in db.binds()), (calls, db.log)
+
+
+def test_z11_an_admins_portal_read_is_refused_before_the_route_binds_the_language(monkeypatch):
+    calls = _admin_calls(monkeypatch, True)
+
+    async def _portal_auth(request, db):
+        return ADMIN
+    monkeypatch.setattr(main, "_portal_auth", _portal_auth)
+    db = _Db()
+    assert _refused(main.i18n_keys(request=None, lang="RU\x00", namespace=None, db=db)) == (422, _detail("lang"))
+    assert db.log == [] and calls == [], (db.log, calls)
+
+
+def test_z11_negative_control_without_its_check_the_grant_read_binds_the_language(monkeypatch):
+    _admin_calls(monkeypatch, False)
+    role = _without(main._i18n_role, '_query_text_or_422(language, "lang")')
+    db = _Db({"FROM language_grants": [1]})
+    assert asyncio.run(role(db, MOD, "r\x00", "translate")) == "moderator"
+    assert "r\x00" in db.binds(), db.log
 
 
 # ---------------------------------------------------------------- headers: the parser refuses a NUL

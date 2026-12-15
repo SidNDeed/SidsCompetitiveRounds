@@ -1,12 +1,12 @@
 """ZERO-BYTE-1's build discriminator: /health carries `query_text_build`, the
 module constant main._QUERY_TEXT_BUILD (1), on both health_check arms,
 required by the schema. It names build identity only. The batch adds no
-route, and what it changes (admin read routes refuse a query value no text
-bind can carry before any statement binds it) is seen by no phase of the
-release train, so the train can tell a refreshed box from a stale one only by
-this key (learnings 780, 794). A constant equal on both roles, so the train
-can read it through the edge. The form is the ban sweep's
-(test_ban_sweep_build_health_word.py)."""
+route, and what it changes (the routes main's marker comment names refuse a
+caller-sent value no text bind can carry before any statement binds it) is
+seen by no phase of the release train, so the train can tell a refreshed box
+from a stale one only by this key (learnings 780, 794). A constant equal on
+both roles, so the train can read it through the edge. The form is the ban
+sweep's (test_ban_sweep_build_health_word.py)."""
 import ast
 import asyncio
 
