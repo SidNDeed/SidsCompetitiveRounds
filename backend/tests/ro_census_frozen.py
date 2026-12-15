@@ -2306,7 +2306,8 @@ R10_FROZEN = {'api/admin_evidence.py#complete': [],
                            '                data = _json.loads(raw)\n'
                            '            except Exception:\n'
                            '                continue\n'
-                           '            if not isinstance(data, dict):\n'
+                           '            if not isinstance(data, dict) or '
+                           '_storable_text.stx_body_holds(raw):\n'
                            '                continue\n'
                            "            if data.get('type') == 'ping':\n"
                            '                continue\n'
@@ -4188,7 +4189,9 @@ FROZEN_COUNT = FROZEN_COUNT + MOTION_SIZE_COUNT
 # functions names of fastapi and starlette; it opens no file and no connection,
 # and every getattr of it names its attribute). The derivation: 908 + 0 = 908.
 # Frozen by hand as two empty entries, so a form that appears in it later is a
-# '+' row of the diff.
+# '+' row of the diff. One form of api/main.py changed its text: the wrapper
+# main.ws_chat in R10_FROZEN holds the chat socket's check of a frame, its one
+# changed condition edited by hand there (one form for one: the count stays).
 STORABLE_TEXT_FROZEN = {'api/storable_text.py': [], 'api/storable_text.py#complete': []}
 STORABLE_TEXT_COUNT = 0
 for _k, _v in STORABLE_TEXT_FROZEN.items():
