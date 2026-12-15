@@ -941,12 +941,23 @@ MUTATIONS = [
 ]
 
 
+def _with_line_ends_of(src: str, written: str) -> str:
+    """written, an edit's text as this file holds it (LF), with the line ends
+    of src: CRLF when src holds one."""
+    return written.replace("\n", "\r\n") if "\r\n" in src else written
+
+
 def apply_all(originals: dict, edits) -> dict:
-    """Apply every edit to a COPY of the source it names; returns {key: text}."""
+    """Apply every edit to a COPY of the source it names; returns {key: text}.
+
+    main() reads each source with the line ends that the checkout gave it, so
+    each edit goes in with those of its source.
+    """
     out = dict(originals)
     for edit in edits:
         key, old, new = edit if len(edit) == 3 else ("main", edit[0], edit[1])
         src = out[key]
+        old, new = _with_line_ends_of(src, old), _with_line_ends_of(src, new)
         if src.count(old) == 0:
             raise SystemExit(f"anchor not found in {key}:\n{old[:200]}")
         out[key] = src.replace(old, new)

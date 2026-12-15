@@ -101,6 +101,8 @@ import types
 import warnings
 from pathlib import Path
 
+import pytest
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 if str(HERE) not in sys.path:
@@ -883,6 +885,27 @@ _RUNNERS = {
     "janitor_selftest_controls": (_by_janitor_run, False),
     "mutation_runner": (_by_run_plant, False),
 }
+
+
+def test_bug391_plants_go_in_with_the_line_ends_of_the_checkout():
+    """bug391_mutation_controls holds its texts in LF and main() keeps the line
+    ends that the checkout gave each file. On a made-up text in LF and on the
+    same text in CRLF, apply_all plants each edit set of one that stands, one
+    line or several, with that text's own line ends and changes no other line.
+    Without the runner's _with_line_ends_of an edit of a whole line or more is
+    refused on the CRLF text."""
+    apply_all = bug391_mutation_controls.apply_all
+    for set_name in ("stands once", "across lines", "the first makes the second's place"):
+        edits = _EDIT_SETS[set_name]
+        want = _LF
+        for old, new in edits:
+            assert want.count(old) == 1, (set_name, old)
+            want = want.replace(old, new)
+        assert apply_all({"main": _TEXTS["LF"]}, edits) == {"main": want}, set_name
+        assert apply_all({"main": _TEXTS["CRLF"]}, edits) == {"main": want.replace("\n", "\r\n")}, set_name
+    for text in _TEXTS.values():
+        with pytest.raises(SystemExit, match="anchor not found in main"):
+            apply_all({"main": text}, _EDIT_SETS["stands nowhere"])
 
 
 def test_each_copied_rule_does_what_its_runner_does(tmp_path, monkeypatch):
