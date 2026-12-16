@@ -326,7 +326,9 @@ ROWS = [
        E(B, "_pc_reveal_run",
          "    finally:\n        await _pc_lease_release_all([lease_id for lease_id, _deadline in leases.values()])",
          "    finally:\n        pass")],
-      note="the finally is removed and the release kept on the image-sent path, which the control reads"),
+      expect=[r"assert \[\] == \['[0-9a-f]{8}-"],
+      note="the finally is removed and the release kept on the image-sent path, which the control reads; the red is"
+           " _released_all's second assertion on the first exit: leases were taken and none was released"),
     # -- 16-20: the pool, the cap, pacing, the key, the renderer gate ---------------------------
     V("16", "test_composite_does_not_nest_on_the_render_pool",
       [E(M, "_pc_composite_cold",
@@ -756,7 +758,23 @@ def restore(out, files):
     return problems
 
 
+# How pytest's junit file words the red of an assertion: the AssertionError's own message, or the bare assert.
+_ASSERTED = re.compile(r"AssertionError\b|assert ")
+
+
+def said(result):
+    """What a red says itself: its message, the error lines ("E   ...") of its text, and what the test printed. The
+    other lines of the text quote the test's source up to the line that failed, so they hold the words of assertions
+    that passed."""
+    return "\n".join([result["message"]] + [ln for ln in result["text"].split("\n") if ln.startswith("E ")]
+                     + [result["stdout"]])
+
+
 def judge(v, results, code):
+    """(verdict, notes). MET wants all of this: the named test ran and went red by an assertion, in every word that
+    the row's `expect` states, and each control passed. A fixture's error, a lost connection or a refusal of the
+    database gate turns a test red too and says nothing of the mutation: NOT-ASSERTED. A row whose mutation shows as
+    another exception needs an assertion of its own in its test before it can be MET."""
     named = results.get(v["named"])
     verdict, notes = "MET", []
     if code == "timeout":
@@ -765,7 +783,10 @@ def judge(v, results, code):
         return "NO-RESULT", notes + ["the named test has no junit result"]
     if named["outcome"] not in ("failed", "error"):
         return "NOT-RED", notes + [f"the named test {named['outcome']} under the mutation"]
-    blob = named["message"] + "\n" + named["text"] + "\n" + named["stdout"]
+    if named["outcome"] == "error" or not _ASSERTED.match(named["message"]):
+        first = named["message"].split("\n")[0][:300]
+        return "NOT-ASSERTED", notes + [f"the named test's red is no assertion of its own ({named['outcome']}): {first}"]
+    blob = said(named)
     for pattern in v["expect"]:
         if not re.search(pattern, blob):
             verdict = "EXPECT-MISS"

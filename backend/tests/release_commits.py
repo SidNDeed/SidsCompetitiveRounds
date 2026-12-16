@@ -5,17 +5,19 @@ the name: a test machine's lane has main's whole history and no tags. Each
 release stands on main, so its commit is there wherever main's history is. A
 test that reads a release's files asks git for the commit, from this list.
 
-The list is closed: 1.41.0 and every release before it that has a tag. v1.35.3
-was published on Thunderstore alone, with no GitHub release and no tag
-(docs/CHANGELOG.md, the version note of 1.35.4), so the list, and the ladder
-check that reads it, cover the tagged releases. test_release_commits.py holds
-the list against HEAD's history and against each tree's own version constant in
+The list is closed: 1.41.0 and every release before it that has a tag (the tag
+of 1.18.5 alone is spelled another way, v.1.18.5). v1.35.3 was published on
+Thunderstore alone, with no GitHub release and no tag (docs/CHANGELOG.md, the
+version note of 1.35.4), so the list, and the ladder check that reads it, cover
+the tagged releases. test_release_commits.py holds the list against its own
+digest, against HEAD's history and against each tree's own version constant in
 every clone, and against the tags in a clone that has them.
 """
 from __future__ import annotations
 
 COMMITS = {
     "v1.18.4": "2869273587b12043739d9cc1fadcf385fdb4b7c1",
+    "v1.18.5": "fa41c6db90315a897417d7047734d7157a48436a",
     "v1.18.6": "da43d57fa97e8deab4c88b7b114b5fba4a20bc60",
     "v1.18.7": "da43d57fa97e8deab4c88b7b114b5fba4a20bc60",
     "v1.20.0": "5fd1c4f78182017f7c36539196cdba929523979f",

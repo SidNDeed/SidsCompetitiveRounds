@@ -11,8 +11,8 @@ rdm_controls, cf_controls_rows (run by cf_controls), cf_controls_client,
 rj_triage_controls, ticket_redaction_controls, janitor_selftest_controls,
 discord_collection_controls, bug391_mutation_controls and mutation_runner.
 Two plants of mutation_runner stay out: they edit notes that are not part of
-this tree. A plant whose edits leave a file as it was is refused too: it
-plants nothing, whatever its old text says.
+this tree. A plant that holds no edit, and one whose edits leave a file as it
+was, is refused too: it plants nothing, whatever its old text says.
 
 A tenth registry stays out by name: tools/train_pin/train_controls.py. Its
 rows are exact text replacements too, but its runner train_mutations.py
@@ -33,40 +33,49 @@ in memory, and each runner's rule decides, two ways:
   has (rj's and ticket's render, the janitor's _eol_of, mutation_runner's
   eol_of), and a cross test holds the copy against the runner's own function
   on small made-up files under pytest's tmp_path: LF, CRLF and mixed line
-  ends, an old text that stands 0, 1 and 2 times, two edits where the first
-  makes or removes the second's place, and a rename before the site. The
-  runners' git and pytest steps are replaced there, so no process starts.
+  ends and a byte order mark, an old text that stands 0, 1 and 2 times, a row
+  that wants 2, two edits where the first makes or removes the second's
+  place, a rename before the site, and edits on two files. Both have to place
+  the same texts, or refuse for the same reason. The runners' git and pytest
+  steps are replaced there, so no process starts.
   The copies: rdm_controls.apply_edits, cf_controls.apply_edits,
   rj_triage_controls.plan, ticket_redaction_controls.plan,
   janitor_selftest_controls.run (it refuses a file with mixed line ends; so
   does this), mutation_runner.run_plant, and discord_collection_controls
   .read_text and .span_of over the base (see below).
 
-Discord spans: the first edit of a plant on a file finds its span in the
-base's parse, read once (a copy of span_of's walk, with its words); every
-later edit of the same plant on the same file goes through apply_edit on the
-edited text, which parses that text again, as the runner does. On main.py
-that parse takes seconds, and the census prints the count of such edits as
+Discord spans: every edit is placed by the runner's apply_edit, with span_of
+answered from names and lines that the census read by a copy of its walk, in
+its words. For the first edit of a plant on a file they come from the base's
+one parse; for every later one from a parse of the edited text, as the runner
+makes it, and for a file that begins with a byte order mark too, which that
+parse refuses. On main.py such a parse takes seconds. The names of the last
+edited text are kept, because rows that share their first edit leave the same
+text to the second. The census prints the count of these parses as
 "reparsed".
 
 The parse of the changed parts. Each edited .py file must still parse. main.py
 is about 94,000 lines and one ast.parse of it takes seconds; with several
 hundred plants on it, a whole parse per plant would take far longer than the
-test may. So the base file is parsed once, for its bounds: a line start is a
-bound only when a top-level statement (with its decorators) starts on that
-line AND every earlier top-level statement ends on an earlier line. Per plant
+test may. So the base file is parsed once, for its bounds. A line start is a
+bound when the first token of a top-level statement stands there, at column 0
+(the "@" of its first decorator, when it has one), every earlier top-level
+statement ends on an earlier line, and the line before does not end in a
+backslash. A file with a lone carriage return, which ends a line for the
+parser and not here, has its two ends and no bound between them. Per plant
 only the changed parts are parsed: each runs from the last bound before a
 character that differs to the next line start where a later bound statement
 of the base stands again. What lies between two parts is base text from bound
-to bound, which parses. A part that parses alone and whose last line does not
-end in a backslash leaves no bracket, string or continuation open, so at
-every bound the parser starts a new statement at column 0 and the file's
+to bound, which parses. A part that parses alone leaves no bracket, string or
+continuation open (the parser refuses a text that ends in a continued line),
+so at every bound the parser starts a new statement at column 0 and the file's
 statements are the parts' statements one after the other: the edited file
-parses when every part does. When a part does not parse, or its last line ends
-in a backslash, the whole edited file is parsed, and that decides. Neither
-way covers what ast.parse accepts and only compile() refuses, such as
-"return" or "await" outside a function, "break" outside a loop, "nonlocal"
-at module level, or a late "from __future__" import.
+parses when every part does. When a part does not parse, the whole edited file
+is parsed, and that decides. One test holds this rule against the whole text's
+parse, for every edit of a few characters in small texts. Neither way covers
+what ast.parse accepts and only compile() refuses, such as "return" or "await"
+outside a function, "break" outside a loop, "nonlocal" at module level, or a
+late "from __future__" import.
 
 Files that are not Python (the client's .cs files, notes, SQL) are applied
 and checked for a change, and not parsed; the tally counts each such edited
@@ -86,14 +95,22 @@ plant on it is a MISSING problem with git's words; there is no skip. The
 tally counts these edits as "frozen", and they are in "edits" too.
 
 A failure names the registry, the row, the kind, the file and both counts.
+
+The last part holds two rules that the runners keep by themselves, on made-up
+files and results: what bug391_mutation_controls.main writes, restores and
+leaves standing, and which red discord_collection_controls.judge takes for
+the row's own.
 """
 
 import ast
 import bisect
+import contextlib
 import functools
 import io
 import json
 import os
+import random
+import re
 import subprocess
 import sys
 import time
@@ -123,6 +140,7 @@ _TEXT = {}      # repository-relative path (or a cf_controls.SRC name) -> the fi
 _UNREAD = {}    # a cf_controls.SRC name -> the error git gave, so that git is asked once
 _BOUNDS = {}    # repository-relative path -> sorted bound offsets (see the head)
 _SPANS = {}     # repository-relative path -> the base's defs and assignments, as span_of walks them
+_LAST = {}      # "text": the last edited text that _names_of parsed, "names": its defs and assignments
 
 TRAIN_REGISTRY = "tools/train_pin/train_controls.py"
 TRAIN_RUNNER = "tools/train_pin/train_mutations.py"
@@ -328,10 +346,11 @@ def _apply_bug391(plant, tally):
             return [], [("MISSING", row, kind, _BUG391_RELS[key], repr(error))]
     try:
         out = bug391_mutation_controls.apply_all(originals, edits)
-    except SystemExit as refused:       # "anchor not found in <key>:\n<old>"
+    except SystemExit as refused:       # "anchor not found in <key>:\n<old>" or "mixed line ends in <key>: ..."
         words = str(refused)
         key = words.partition(":")[0].rpartition(" ")[2]
-        return [], [("STALE", row, kind, _BUG391_RELS.get(key, key), words)]
+        what = "MIXED" if words.startswith("mixed line ends in ") else "STALE"
+        return [], [(what, row, kind, _BUG391_RELS.get(key, key), words)]
     return [(_BUG391_RELS[key], out[key]) for key in keys], []
 
 
@@ -350,12 +369,21 @@ def _named(body):
     return out
 
 
-def _base_span(rel, name):
-    """span_of(base, name, rel) read from the base's one parse: the same walk
+def _names_of(text):
+    """_named of a text as it stands, parsed as span_of parses it: what
+    ast.parse refuses, a byte order mark too, raises here as it does there.
+    The names of the last text are kept, the tree is not."""
+    if _LAST.get("text") != text:
+        _LAST.clear()
+        _LAST.update(names=_named(ast.parse(text).body), text=text)
+    return _LAST["names"]
+
+
+def _span(rel, names, name):
+    """span_of(text, name, rel) read from the names of the text: the same walk
     (a def or class matches by name at every step, an assignment only at the
     last), the same lines and the same words when the name is not one."""
-    _bounds(rel)
-    parts, scope, node = name.split("."), _SPANS[rel], None
+    parts, scope, node = name.split("."), names, None
     for i, part in enumerate(parts):
         hits = [n for n in scope if part in n[1] and (n[0] or i == len(parts) - 1)]
         if len(hits) != 1:
@@ -365,13 +393,13 @@ def _base_span(rel, name):
     return node[2], node[3]
 
 
-def _apply_at_base_span(rel, text, edit):
-    """discord_collection_controls.apply_edit itself, on a text that is still
-    the base, with its span_of answered from the base's parse: the runner's
-    own placing, without a second parse of the same text."""
+def _apply_at_span(rel, text, edit, names):
+    """discord_collection_controls.apply_edit itself, with its span_of answered
+    from the names of the text: the runner's own placing, without a second
+    parse of the same text."""
     runner = discord_collection_controls
     real = runner.span_of
-    runner.span_of = lambda _text, name, _path: _base_span(rel, name)
+    runner.span_of = lambda _text, name, _path: _span(rel, names, name)
     try:
         return runner.apply_edit(text, edit)
     finally:
@@ -383,8 +411,10 @@ def _apply_in_span(plant, tally):
     discord_collection_controls.mutated_files makes it: per file, in the order
     the files first appear, its read_text (a file with mixed line ends is
     refused; CRLF read as LF and written back), then each edit of the file in
-    order through apply_edit. The first edit's span comes from the base's
-    parse; every later one's from apply_edit's own parse of the edited text."""
+    order through apply_edit. The first edit's names come from the base's
+    parse, every later one's from a parse of the edited text. The base's parse
+    leaves out a byte order mark, which the runner's own parse refuses, so
+    the names of a text that begins with one come from _names_of too."""
     row, kind, edits = plant
     out = []
     for rel in dict.fromkeys(e[0] for e in edits):
@@ -401,11 +431,13 @@ def _apply_in_span(plant, tally):
             edit = discord_collection_controls.E(rel, span, old, new)
             tally["edits"] += 1
             try:
-                if k == 0:
-                    text, _ = _apply_at_base_span(rel, text, edit)
+                if k == 0 and not text.startswith(chr(0xFEFF)):
+                    _bounds(rel)
+                    names = _SPANS[rel]
                 else:
-                    tally["reparsed"] += 1
-                    text, _ = discord_collection_controls.apply_edit(text, edit)
+                    tally["reparsed"] += _LAST.get("text") != text
+                    names = _names_of(text)
+                text, _ = _apply_at_span(rel, text, edit, names)
             except (ValueError, SyntaxError) as error:
                 what = "SYNTAX" if isinstance(error, SyntaxError) else "STALE"
                 return [], [(what, row, kind, rel, "%s: %s" % (type(error).__name__, error), old[:80])]
@@ -438,30 +470,43 @@ def _line_starts(text):
 
 
 def _first_line(node):
+    """The first line of a definition as discord_collection_controls.span_of
+    takes it: a decorator counts by its expression, which can stand below its
+    "@"."""
     return min([node.lineno] + [d.lineno for d in getattr(node, "decorator_list", ())])
 
 
+def _ends_in_backslash(text, end):
+    """Whether the last line of text[:end] ends in a backslash."""
+    return text.endswith(("\\\n", "\\\r\n"), 0, end)
+
+
 def _bounds(rel):
-    """The bounds of the base text, with 0 and the text's length: the start of
-    each line on which a top-level statement (with its decorators) starts and
-    every earlier top-level statement has already ended. "x = (\\n 1); y = 2\\n"
-    has none inside: y starts on the line where x ends. The same parse fills
-    _SPANS[rel] for _base_span."""
+    """The bounds of the base text, as the head states them, with 0 and the
+    text's length. "x = (\\n 1); y = 2\\n" has none inside: y starts on the
+    line where x ends. The same parse fills _SPANS[rel] for _apply_in_span."""
     if rel not in _BOUNDS:
         base = _source(rel)
         skip = 1 if base.startswith(chr(0xFEFF)) else 0      # a byte order mark: ast.parse takes none in a str
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             tree = ast.parse(base[skip:], filename=rel)
-        starts = _line_starts(base)
-        lines, ended = set(), 0
-        for node in tree.body:
-            if _first_line(node) > ended:
-                lines.add(_first_line(node))
+        starts, inner, ended = _line_starts(base), set(), 0
+        # A lone carriage return ends a line in the parser's count and not in starts: no bound inside.
+        for node in tree.body if base.count("\r") == base.count("\r\n") else ():
+            line, first = _first_line(node), node.col_offset == 0
+            if getattr(node, "decorator_list", ()):
+                # Between the "@" and its expression stand brackets, comments and line ends alone, so the
+                # first line above that begins with "@" is the statement's own.
+                while line > ended and not base.startswith("@", starts[line - 1]):
+                    line -= 1
+                first = line > ended
+            if line > ended and first and not _ends_in_backslash(base, starts[line - 1]):
+                inner.add(starts[line - 1])
             ended = max(ended, node.end_lineno)
         _SPANS[rel] = _named(tree.body)
         del tree
-        _BOUNDS[rel] = sorted({0, len(base)} | {starts[line - 1] for line in lines})
+        _BOUNDS[rel] = sorted({0, len(base)} | inner)
     return _BOUNDS[rel]
 
 
@@ -525,19 +570,13 @@ def _syntax_error(rel, text):
     return None
 
 
-def _ends_in_backslash(part):
-    return part.endswith(("\\\n", "\\\r\n"))
-
-
 def _parse_problem(rel, edited):
     """The edited text's syntax error, or None. A part can fail alone where
-    the whole text parses (its end fell inside a string, or after a
-    decorator), and a part whose last line ends in a backslash goes on into
-    the next line, which it does not hold; either sends the whole text to the
-    parser, and the whole text decides."""
+    the whole text parses (its end fell inside a string, after a decorator, or
+    after a backslash that goes on into the next line, which the part does not
+    hold); then the whole text goes to the parser and decides."""
     for start, end in _changed_parts(rel, edited):
-        part = edited[start:end]
-        if _ends_in_backslash(part) or _syntax_error(rel, part) is not None:
+        if _syntax_error(rel, edited[start:end]) is not None:
             return _syntax_error(rel, edited)
     return None
 
@@ -551,10 +590,13 @@ def _tally():
 def _outcome(name, plant, tally):
     """(edited texts by path, problems) of one plant: its edits applied by its
     registry's rule, then each edited file held to a change and, for a .py
-    file, to the parse."""
+    file, to the parse. A plant that holds no edit leaves no file to hold to
+    anything, so it is a problem by itself."""
     row, kind, _ = plant
     edited, found = APPLIERS[name](plant, tally)
     problems = [(name,) + p for p in found]
+    if not problems and not edited:
+        problems = [(name, "NO EDIT", row, kind, "", "the plant holds no edit")]
     if problems:
         return edited, problems
     for rel, text in edited:
@@ -635,13 +677,25 @@ def test_mutation_runner_every_plant_on_this_tree_applies(capsys):
     _run("mutation_runner", plants, capsys)
 
 
+@contextlib.contextmanager
+def _sources(files):
+    """Made-up texts by path as the census's sources, for the block alone."""
+    _TEXT.update(files)
+    try:
+        yield
+    finally:
+        for kept in (_TEXT, _BOUNDS, _SPANS):
+            for rel in files:
+                kept.pop(rel, None)
+
+
 def test_the_parse_reads_every_changed_part_and_the_whole_text_decides():
     """The parse's own controls, on a made-up file of nine functions, then the
     review's example: two statements that share a line."""
     rel = "made up for this test.py"
     one = "def f%d():\n    return %d\n\n\n"
-    base = _TEXT[rel] = "".join(one % (n, n) for n in range(9))
-    try:
+    base = "".join(one % (n, n) for n in range(9))
+    with _sources({rel: base}):
         def parts(text):
             return [text[a:b] for a, b in _changed_parts(rel, text)]
 
@@ -660,60 +714,104 @@ def test_the_parse_reads_every_changed_part_and_the_whole_text_decides():
         # The text of f6 inside a string before f5: the part ends in the string, and the whole text parses.
         quoted = base.replace(one % (5, 5), 'note = """\n%s"""\n' % (one % (6, 6)) + one % (5, 5))
         assert any(_syntax_error(rel, part) for part in parts(quoted)) and _parse_problem(rel, quoted) is None
-        # A part whose last line ends in a backslash: it goes on into "def f3():", which it does not
-        # hold, so the whole text decides, and the whole text does not parse.
-        slashed = base.replace("    return 2\n\n\n", "    return 22\n\n\nz = 1 + \\\n")
-        assert parts(slashed) == ["def f2():\n    return 22\n\n\nz = 1 + \\\n"], parts(slashed)
-        assert _ends_in_backslash(parts(slashed)[0])
-        assert _syntax_error(rel, slashed) is not None
+        # A part whose last line ends in a backslash goes on into "def f3():", which it does not hold. The
+        # parser refuses such a part by itself, so the whole text decides, and that does not parse.
+        slashed = base.replace("    return 2\n\n\n", "    return 22\n\n\nz = 1 \\\n")
+        assert parts(slashed) == ["def f2():\n    return 22\n\n\nz = 1 \\\n"], parts(slashed)
+        assert _syntax_error(rel, parts(slashed)[0]) is not None and _syntax_error(rel, slashed) is not None
         assert _parse_problem(rel, slashed) == _syntax_error(rel, slashed)
-    finally:
-        for kept in (_TEXT, _BOUNDS, _SPANS):
-            kept.pop(rel, None)
     # The review's example: y starts on the line where x ends, so that line start is no bound,
     # and the edit of "x = (" to "x = 0" is parsed with the line after it, and refused.
-    rel = "made up, two statements on one line.py"
-    base = _TEXT[rel] = "x = (\n 1); y = 2\n"
-    try:
+    base = "x = (\n 1); y = 2\n"
+    with _sources({rel: base}):
         assert _bounds(rel) == [0, len(base)]
         edited = base.replace("x = (", "x = 0")
         assert [edited[a:b] for a, b in _changed_parts(rel, edited)] == [edited]
         assert _parse_problem(rel, edited).startswith("does not parse at line "), _parse_problem(rel, edited)
-    finally:
-        for kept in (_TEXT, _BOUNDS, _SPANS):
-            kept.pop(rel, None)
+
+
+# Small texts, each with the lines after its first at which it has a bound. In each a statement begins, or a line
+# ends, in a way that the line numbers of the parse alone do not show.
+_SMALL = {
+    "a decorator's expression below its @": ("a = 1\n@(\n  d\n)\ndef f(): pass\nb = 2\n", [2, 6]),
+    "an @ with a backslash after it": ("a = 1\n@\\\nd\nclass C:\n  def m(s): pass\nb = 2\n", [2, 6]),
+    "two decorators, and a second def": ("@d\n@(\ne)\ndef f(): pass\n@d\ndef g(): pass\n", [5]),
+    "a statement on the line where one ends": ("a = (\n 1); b = 2\nc = 3\n", [3]),
+    "a backslash after a semicolon, then a tab": ("a = 1; \\\n\tb = 2\nc = 3\n", [3]),
+    "a backslash after a semicolon, then a form feed": ("a = 1; \\\n\x0c\tb = 2\nc = 3\n", [3]),
+    "a backslash after a semicolon, then no space": ("a = 1; \\\nb = 2\nc = 3\n", [3]),
+    "a string that holds a statement": ('a = """\nb = 2\n"""\nb = 2\nc = 3\n', [4, 5]),
+    "an if and its else": ("if a:\n  b = 1\nelse:\n  b = 2\nc = 3\n", [5]),
+    "a comment and a line that end in a backslash": ("a = 1\n# c \\\nb = 2\n\\\nc = 3\nd = 4\n", [6]),
+    "a form feed before a statement": ("a = 1\n\x0cb = 2\nc = 3\n", [3]),
+    "comments, a semicolon, no last line end": ("a = 1  # c\n\n# c\nb = 2;\nc = 3", [4, 5]),
+    "a class and what follows it": ("class C:\n  def m(s):\n    return 1\n\n  x = 1\nb = 2\n", [6]),
+    "CRLF": ("a = 1\r\n@(\r\n d)\r\ndef f(): pass\r\nb = 2\r\n", [2, 5]),
+    "a lone carriage return": ("a = 1\rb = (\n 2)\nc = 3\n", []),
+    "a byte order mark": (chr(0xFEFF) + "a = 1\nb = 2\nc = 3\n", [2, 3]),
+}
+_PIECES = ("", "#", "\\", "\\\n", "(", ")", '"', "\n", "\n ", ";", ":", " ", "\t", "\x0c", "\r", "@", chr(0xFEFF))
+
+
+def test_the_parts_and_the_whole_text_always_give_one_answer():
+    """The rule of the head against ast.parse of the whole text. In each small
+    text none to three characters are replaced at every place by each of a few
+    short pieces, then, at places drawn with a fixed seed, at two places at
+    once: _parse_problem must refuse exactly what the whole text's parse
+    refuses, in its words. Then the review's two examples: the "@(" above a
+    decorator's expression turned into a comment, and the semicolon and the
+    backslash taken out before an indented statement. The last one is a
+    statement after such a backslash, at column 0, turned into an "if", which
+    parses alone and not after a semicolon."""
+    rel, draw, parses, refused = "made up for this test.py", random.Random(1216), 0, 0
+    for name, (base, lines) in _SMALL.items():
+        with _sources({rel: base}):
+            assert _syntax_error(rel, base) is None, name
+            starts = _line_starts(base)
+            assert _bounds(rel) == [0] + [starts[line - 1] for line in lines] + [len(base)], (name, _bounds(rel))
+            texts = {base[:at] + piece + base[at + size:]
+                     for at in range(len(base) + 1) for size in range(4) for piece in _PIECES}
+            for _ in range(300):
+                at, then = sorted(draw.randrange(len(base) + 1) for _ in range(2))
+                texts.add(base[:at] + draw.choice(_PIECES) + base[min(at + draw.randrange(4), then):then]
+                          + draw.choice(_PIECES) + base[then + draw.randrange(4):])
+            for text in texts:
+                want = _syntax_error(rel, text)
+                assert _parse_problem(rel, text) == want, (name, text, want)
+                parses, refused = parses + (want is None), refused + (want is not None)
+    assert parses > 5000 and refused > 5000, (parses, refused)
+    for base, old, new in (("@(\n    deco\n)\ndef f(): pass\n", "@(", "#"),
+                           ("a = 1; \\\n\tb = 2\n", "; \\", ""), ("a = 1; \\\n\x0c\tb = 2\n", "; \\", ""),
+                           ("a = 1; \\\ni = 2\n", "i = 2", "if i: 2")):
+        with _sources({rel: base}):
+            got = _parse_problem(rel, base.replace(old, new))
+            assert got is not None and got.startswith("does not parse at line "), (base, got)
 
 
 def test_the_span_rule_counts_inside_its_definition_alone():
-    """The negative controls of the span rule, in memory, on a real row. Its
-    old text under the name of another definition, and under a name that is
-    defined nowhere, is refused as STALE in the runner's own words; a second
-    edit in the same span that looks for what the first one wrote is placed
-    (by apply_edit, on its own parse of the edited file); and the row as it
-    stands passes."""
-    name = "discord_collection_controls"
-    v = next(v for v in discord_collection_controls.ROWS if len(v["edits"]) == 1)
-    (e,) = v["edits"]
-    rel, old, new, span = e["path"], e["old"], e["new"], e["span"]
-    _bounds(rel)
-    lines = _source(rel).replace("\r\n", "\n").split("\n")
-    # A def or class whose name nothing else at the top level takes, and whose lines do not hold old.
-    other = next(n[1][0] for n in _SPANS[rel]
-                 if n[0] and n[1][0] != span and sum(n[1][0] in m[1] for m in _SPANS[rel]) == 1
-                 and old not in "\n".join(lines[n[2] - 1:n[3]]))
-    for wrong, words in ((other, "anchor occurs 0 times"), ("_no_such_definition",
-                                                            "0 definitions of _no_such_definition")):
-        _, problems = _census(name, [("row", "wrong", [(rel, old, new, wrong)])])
-        assert [p[:5] for p in problems] == [(name, "STALE", "row", "wrong", rel)], problems
-        assert words in problems[0][5], (words, problems)
-    mark = "# placed by the first edit\n"
-    twice = [(rel, old, mark + old, span), (rel, mark, "\n" + mark, span)]
-    tally = _tally()
-    edited, problems = _apply_in_span(("row", "twice", twice), tally)
-    assert problems == [] and [r for r, _ in edited] == [rel] and tally["reparsed"] == 1, (problems, tally)
-    assert len(edited[0][1].replace("\r\n", "\n")) == len(_source(rel).replace("\r\n", "\n")) + len(mark) + 1
-    tally, problems = _census(name, [("row", "as it stands", [(rel, old, new, span)])])
-    assert problems == [] and tally["edits"] == 1 and tally["reparsed"] == 0, (problems, tally)
+    """The negative controls of the span rule, on a small made-up file. An old
+    text that stands in f is refused as STALE, in the runner's own words,
+    under the name of another definition and under one that is defined
+    nowhere, and placed under f. A second edit that looks for what the first
+    one wrote is placed, on one parse of the edited file; a plant that begins
+    with the same edit, as two rows of the registry do, makes no second parse
+    of the same text."""
+    name, rel, old = "discord_collection_controls", _MADE_UP, "    a = 1\n"
+    with _sources({rel: _LF}):
+        for span, words in (("k", "anchor occurs 0 times"), ("h", "0 definitions of h")):
+            _, problems = _census(name, [("row", "wrong", [(rel, old, "    a = 2\n", span)])])
+            assert [p[:5] for p in problems] == [(name, "STALE", "row", "wrong", rel)], problems
+            assert words in problems[0][5], (words, problems)
+        tally, problems = _census(name, [("row", "as it stands", [(rel, old, "    a = 2\n", "f")])])
+        assert problems == [] and tally["edits"] == 1 and tally["reparsed"] == 0, (problems, tally)
+        mark = "    # placed by the first edit\n"
+        first, once = (rel, old, mark + old, "f"), _LF.replace(old, mark + old)
+        _LAST.clear()
+        for second, want, parses in (((rel, mark, "\n" + mark, "f"), once.replace(mark, "\n" + mark), 1),
+                                     ((rel, "def k():\n", "def k(b):\n", "k"), once.replace("k()", "k(b)"), 0)):
+            tally = _tally()
+            got = _apply_in_span(("row", "two edits", [first, second]), tally)
+            assert got == ([(rel, want)], []) and tally["reparsed"] == parses, (got, tally)
 
 
 def test_the_census_refuses_a_stale_row_and_an_edit_that_does_not_parse():
@@ -723,7 +821,9 @@ def test_the_census_refuses_a_stale_row_and_an_edit_that_does_not_parse():
     first old text is refused as SYNTAX by the changed-part parse, and with a
     new text equal to the old one as NO CHANGE. bug391's apply_all takes an old
     text that stands one time or more and refuses one that stands nowhere, in
-    its own words. The row's own twin, the control of the control, passes."""
+    its own words. The row's own twin, the control of the control, passes, and
+    a plant that holds no edit is refused as NO EDIT beside it and by every
+    registry's rule."""
     row = next(r for r in rdm_controls.ROWS if r["mutant"][0][0] == rdm_controls.MAIN)
     rel, old, new, want = row["mutant"][0]
 
@@ -753,21 +853,49 @@ def test_the_census_refuses_a_stale_row_and_an_edit_that_does_not_parse():
     tally, problems = _census("rdm_controls", [twin])
     assert problems == [] and tally["parsed"] == 1 and tally["edits"] == len(row["twin"]), (problems, tally)
 
+    empty = (row["row"], "mutant", [])
+    tally, problems = _census("rdm_controls", [empty, twin])
+    assert problems == [("rdm_controls", "NO EDIT", row["row"], "mutant", "", "the plant holds no edit")], problems
+    assert tally["plants"] == 2 and tally["edits"] == len(row["twin"]), tally
+    assert [p[1] for name in APPLIERS for p in _census(name, [empty])[1]] == ["NO EDIT"] * len(APPLIERS)
+
 
 # -- the copies held against their runners, on made-up files -----------------------
 
 _MADE_UP = "made_up_for_the_cross_test.py"
+_BESIDE = "made_up_beside_it.py"
 _LF = "def f():\n    a = 1\n    return a\n\n\ndef k():\n    return a\n"
-_TEXTS = {"LF": _LF, "CRLF": _LF.replace("\n", "\r\n"), "mixed": _LF.replace("\n", "\r\n", 1)}
+_LF_BESIDE = "x = 1\ny = 1\n"
+# The ways in which a checkout or an editor can have written a file.
+_FORMS = {
+    "LF": lambda text: text,
+    "CRLF": lambda text: text.replace("\n", "\r\n"),
+    "mixed, one CRLF": lambda text: text.replace("\n", "\r\n", 1),
+    "mixed, one LF": lambda text: text.replace("\n", "\r\n").replace("\r\n", "\n", 1),
+    "one lone carriage return": lambda text: text.replace("\n", "\r", 1),
+    "a byte order mark": lambda text: chr(0xFEFF) + text,
+}
+# Edits as the census holds them: (file, old text, new text, how often the old text has to stand).
 _EDIT_SETS = {
-    "stands once": [("    a = 1\n", "    a = 2\n")],
-    "stands nowhere": [("    a = 3\n", "    a = 4\n")],
-    "stands twice": [("    return a\n", "    return -a\n")],
-    "across lines": [("    return a\n\n\ndef k():\n", "    return a\n\n\ndef k2():\n")],
-    "written in CRLF": [("    a = 1\r\n", "    a = 7\r\n")],
-    "the first makes the second's place": [("    a = 1\n", "    a = 1\n    b = 2\n"), ("    b = 2\n", "    b = 3\n")],
-    "the first removes the second's place": [("    a = 1\n", "    a = 0\n"), ("    a = 1\n", "    a = 5\n")],
-    "a rename before the site": [("def f():\n", "def g():\n"), ("    a = 1\n", "    a = 6\n")],
+    "stands once": [(_MADE_UP, "    a = 1\n", "    a = 2\n", 1)],
+    "stands nowhere": [(_MADE_UP, "    a = 3\n", "    a = 4\n", 1)],
+    "stands twice": [(_MADE_UP, "    return a\n", "    return -a\n", 1)],
+    "stands twice and is wanted twice": [(_MADE_UP, "    return a\n", "    return -a\n", 2)],
+    "stands once and is wanted twice": [(_MADE_UP, "    a = 1\n", "    a = 2\n", 2)],
+    "a part of a line": [(_MADE_UP, "a = 1", "a = 8", 1)],
+    "across lines": [(_MADE_UP, "    return a\n\n\ndef k():\n", "    return a\n\n\ndef k2():\n", 1)],
+    "written in CRLF": [(_MADE_UP, "    a = 1\r\n", "    a = 7\r\n", 1)],
+    "the first makes the second's place": [(_MADE_UP, "    a = 1\n", "    a = 1\n    b = 2\n", 1),
+                                           (_MADE_UP, "    b = 2\n", "    b = 3\n", 1)],
+    "the first removes the second's place": [(_MADE_UP, "    a = 1\n", "    a = 0\n", 1),
+                                             (_MADE_UP, "    a = 1\n", "    a = 5\n", 1)],
+    "a rename before the site": [(_MADE_UP, "def f():\n", "def g():\n", 1),
+                                 (_MADE_UP, "    a = 1\n", "    a = 6\n", 1)],
+    "two files": [(_MADE_UP, "    a = 1\n", "    a = 2\n", 1), (_BESIDE, "y = 1\n", "y = 2\n", 1)],
+    "two files, then the first again": [(_MADE_UP, "    a = 1\n", "    a = 2\n", 1), (_BESIDE, "y = 1\n", "y = 2\n", 1),
+                                        (_MADE_UP, "def k():\n", "def k2():\n", 1)],
+    "two files, the second's text stands nowhere": [(_MADE_UP, "    a = 1\n", "    a = 2\n", 1),
+                                                    (_BESIDE, "y = 3\n", "y = 4\n", 1)],
 }
 
 
@@ -775,210 +903,438 @@ class _Planted(Exception):
     """Raised in place of a runner's diff: after the runner wrote the plant, before its pytest."""
 
 
-def _forget_made_up():
-    for kept in (_TEXT, _BOUNDS, _SPANS):
-        kept.pop(_MADE_UP, None)
+def _reason(problem):
+    """What a problem of the census says, as the functions below read it from a
+    runner's refusal. A syntax error is told by its line: the runner's names
+    no file, and the census words it in two ways."""
+    what, _, _, rel, words = problem[:5]
+    if what == "SYNTAX":
+        return what, re.search(r"line \d+", words).group(0)
+    return (what, rel) if what == "NO CHANGE" else (what, rel, words)
 
 
-def _census_side(name, text, plant_edits, judged=False):
-    """("placed", [(path, text)]) or ("refused", problems): the census on one
-    made-up file, by the registry's rule alone, or with the change and the
+def _census_side(name, files, plant_edits, judged=False):
+    """("placed", [(path, text)]) or ("refused", reasons): the census on
+    made-up files, by the registry's rule alone, or with the change and the
     parse checks too (judged)."""
-    _TEXT[_MADE_UP] = text
-    try:
-        plant = ("made up", "made up", plant_edits)
-        edited, problems = (_outcome(name, plant, _tally()) if judged else APPLIERS[name](plant, _tally()))
-    finally:
-        _forget_made_up()
-    return ("refused", problems) if problems else ("placed", edited)
+    plant = ("made up", "made up", plant_edits)
+    with _sources(files):
+        if judged:
+            edited, problems = _outcome(name, plant, _tally())
+            problems = [p[1:] for p in problems]
+        else:
+            edited, problems = APPLIERS[name](plant, _tally())
+    return ("refused", [_reason(p) for p in problems]) if problems else ("placed", edited)
 
 
-def _write_made_up(tmp, text):
-    (tmp / _MADE_UP).write_bytes(text.encode("utf-8"))
+def _write_made_up(tmp, files):
+    for rel, text in files.items():
+        (tmp / rel).write_bytes(text.encode("utf-8"))
+
+
+def _read_made_up(tmp, rel):
+    return (tmp / rel).read_bytes().decode("utf-8")
 
 
 def _by_apply_edits(runner):
     """rdm_controls.apply_edits or cf_controls.apply_edits, on a made-up tree."""
-    def run(tmp, monkeypatch, text, edits):
-        _write_made_up(tmp, text)
+    def run(tmp, monkeypatch, files, edits):
+        _write_made_up(tmp, files)
         try:
-            runner.apply_edits(str(tmp), [(_MADE_UP, old, new, 1) for old, new in edits])
+            runner.apply_edits(str(tmp), edits)
         except runner.Stale as refused:
-            return "refused", str(refused)
-        return "placed", [(_MADE_UP, (tmp / _MADE_UP).read_bytes().decode("utf-8"))]
+            rel, found, want = re.fullmatch(r"(.+?): (\d+) occurrence\(s\) of .+, want (\d+)", str(refused)).groups()
+            return "refused", [("STALE", rel, "found %s, want %s" % (found, want))]
+        return "placed", [(rel, _read_made_up(tmp, rel)) for rel in dict.fromkeys(e[0] for e in edits)]
     return run
 
 
 def _by_plan(runner, plant_of, after_of):
     """rj_triage_controls.plan or ticket_redaction_controls.plan, with WT the
     made-up tree (plan reads the file and writes nothing)."""
-    def run(tmp, monkeypatch, text, edits):
-        _write_made_up(tmp, text)
+    def run(tmp, monkeypatch, files, edits):
+        _write_made_up(tmp, files)
         monkeypatch.setattr(runner, "WT", tmp)
         try:
-            planned = runner.plan(plant_of([(_MADE_UP, old, new) for old, new in edits]))
+            planned = runner.plan(plant_of([e[:3] for e in edits]))
         except runner.Refused as refused:
-            return "refused", str(refused)
+            found, rel = re.match(r"made up: old text occurs (\d+) times in (.+), not exactly once",
+                                  str(refused)).groups()
+            return "refused", [("STALE", rel, "found %s, want 1" % found)]
         return "placed", [after_of(p) for p in planned]
     return run
 
 
-def _by_janitor_run(tmp, monkeypatch, text, edits):
+def _by_janitor_run(tmp, monkeypatch, files, edits):
     """janitor_selftest_controls.run itself, with its git answered (a clean
-    tree) and its diff stopping the run after the plant is written."""
-    ((old, new),) = edits
-    _write_made_up(tmp, text)
+    tree) and its diff stopping the run after the plant is written. The text
+    is read from the file there, before the run puts the original back."""
+    ((rel, old, new, _),) = edits
+    _write_made_up(tmp, files)
     seen = {}
 
-    def diff_then_stop(before, after, *args, **kwargs):
-        seen["text"] = "".join(after)
+    def diff_then_stop(*args, **kwargs):
+        seen["text"] = _read_made_up(tmp, rel)
         raise _Planted()
     monkeypatch.setattr(janitor_selftest_controls, "ROOT", str(tmp))
     monkeypatch.setattr(janitor_selftest_controls, "_git", lambda *args: "" if args[0] == "status" else "made up\n")
     monkeypatch.setattr(janitor_selftest_controls, "difflib", types.SimpleNamespace(unified_diff=diff_then_stop))
-    plant = {"name": "made up", "why": "made up", "file": _MADE_UP, "old": old, "new": new, "red": [], "green": []}
+    plant = {"name": "made up", "why": "made up", "file": rel, "old": old, "new": new, "red": [], "green": []}
     try:
         verdict = janitor_selftest_controls.run(plant, io.StringIO(), None)
     except _Planted:
-        return "placed", [(_MADE_UP, seen["text"])]
-    assert verdict.startswith("FAILED ("), verdict
-    return "refused", verdict
+        return "placed", [(rel, seen["text"])]
+    mixed = re.fullmatch(r"FAILED \((.+ mixes line endings: no needle can be placed)\)", verdict)
+    if mixed:
+        return "refused", [("MIXED", rel, mixed.group(1))]
+    found = re.fullmatch(r"FAILED \(old text occurs (\d+) times\)", verdict).group(1)
+    return "refused", [("STALE", rel, "found %s, want 1" % found)]
 
 
-def _by_run_plant(tmp, monkeypatch, text, edits):
+def _by_run_plant(tmp, monkeypatch, files, edits):
     """mutation_runner.run_plant itself, with its git answered (a clean tree
     at the pinned head) and its diff stopping the run after the plant is
-    written."""
-    ((old, new),) = edits
-    _write_made_up(tmp, text)
+    written. The text is read from the file there, before the run puts the
+    original back."""
+    ((rel, old, new, _),) = edits
+    _write_made_up(tmp, files)
     seen = {}
 
-    def diff_then_stop(log, rel, before, after):
-        seen["text"] = after
+    def diff_then_stop(*args, **kwargs):
+        seen["text"] = _read_made_up(tmp, rel)
         raise _Planted()
     monkeypatch.setattr(mutation_runner, "WT", tmp)
     monkeypatch.setattr(mutation_runner, "clean_tree", lambda log, where: True)
     monkeypatch.setattr(mutation_runner, "git", lambda log, args, echo=True: (0, "made up"))
     monkeypatch.setattr(mutation_runner, "diff", diff_then_stop)
     log = mutation_runner.Log(tmp / "made_up.log", [], quiet=True)
-    plant = mutation_runner.Plant(name="made up", kind="control", target="wt:" + _MADE_UP, old=old, new=new)
+    plant = mutation_runner.Plant(name="made up", kind="control", target="wt:" + rel, old=old, new=new)
     try:
         ok = mutation_runner.run_plant(log, 1, plant, {}, {}, "made up")
     except _Planted:
-        return "placed", [(_MADE_UP, seen["text"])]
+        return "placed", [(rel, seen["text"])]
     assert ok is False, log.buf.getvalue()
-    return "refused", log.buf.getvalue()
+    found = re.search(r"-- occurrences of the plant's old text in (.+): (\d+) \(wants exactly 1\)", log.buf.getvalue())
+    return "refused", [("STALE", found.group(1), "found %s, want 1" % found.group(2))]
 
 
-# name -> (the runner's own function, made to run on a made-up tree; does a plant carry several edits?)
+def _any_edits(edits):
+    return True
+
+
+def _each_text_once(edits):
+    return all(e[3] == 1 for e in edits)
+
+
+def _one_edit(edits):
+    return len(edits) == 1 and _each_text_once(edits)
+
+
+# name -> (the runner's own function, made to run on a made-up tree; which edits a plant of it can hold)
 _RUNNERS = {
-    "rdm_controls": (_by_apply_edits(rdm_controls), True),
-    "cf_controls_rows": (_by_apply_edits(cf_controls), True),
+    "rdm_controls": (_by_apply_edits(rdm_controls), _any_edits),
+    "cf_controls_rows": (_by_apply_edits(cf_controls), _any_edits),
     "rj_triage_controls": (_by_plan(rj_triage_controls,
                                     lambda edits: rj_triage_controls.Plant("made up", "made up", "mutant", "",
                                                                            edits, []),
-                                    lambda p: (p[0], p[3].decode("utf-8"))), True),
+                                    lambda p: (p[0], p[3].decode("utf-8"))), _each_text_once),
     "ticket_redaction_controls": (_by_plan(ticket_redaction_controls,
                                            lambda edits: ticket_redaction_controls.Plant(
                                                "made up", "made up", "mutant", "", edits, []),
-                                           lambda p: (p[1], p[3].decode("utf-8"))), True),
-    "janitor_selftest_controls": (_by_janitor_run, False),
-    "mutation_runner": (_by_run_plant, False),
+                                           lambda p: (p[1], p[3].decode("utf-8"))), _each_text_once),
+    "janitor_selftest_controls": (_by_janitor_run, _one_edit),
+    "mutation_runner": (_by_run_plant, _one_edit),
 }
 
 
-def test_bug391_plants_go_in_with_the_line_ends_of_the_checkout():
+def _seen(side):
+    return {"placed"} if side[0] == "placed" else {reason[0] for reason in side[1]}
+
+
+def test_each_copied_rule_does_what_its_runner_does(tmp_path, monkeypatch):
+    """Each copy against its runner's own function, on every form of the
+    made-up files and every edit set that a plant of it can hold: both place
+    the same texts, or both refuse for the same reason. Each registry must
+    both place and refuse, so that the comparison is seen to compare."""
+    differ, seen = [], {}
+    for name, (runner, holds) in _RUNNERS.items():
+        for form_name, form in _FORMS.items():
+            files = {_MADE_UP: form(_LF), _BESIDE: form(_LF_BESIDE)}
+            for set_name, edits in _EDIT_SETS.items():
+                if not holds(edits):
+                    continue
+                ours = _census_side(name, files, edits)
+                theirs = runner(tmp_path, monkeypatch, files, edits)
+                seen.setdefault(name, set()).update(_seen(theirs))
+                if ours != theirs:
+                    differ.append((name, form_name, set_name, ours, theirs))
+    assert differ == [], differ
+    assert seen == dict({name: {"placed", "STALE"} for name in _RUNNERS},
+                        janitor_selftest_controls={"placed", "STALE", "MIXED"}), seen
+
+
+_SPAN_LF = ("LIMIT = 3\nother = 4\n\n\n"
+            "def f():\n    a = 1\n    return a\n\n\n"
+            "def k():\n    return a\n\n\n"
+            "class C:\n    size = 1\n\n    def m(self):\n        return 1\n\n\n"
+            "def twice():\n    return 1\n\n\n"
+            "def twice():\n    return 2\n\n\n"
+            "@(\n    staticmethod\n)\ndef d():\n    return 4\n")
+
+
+def _in(span, old, new, rel=_MADE_UP):
+    """An edit as _discord_plants yields it: its fourth place names the definition."""
+    return rel, old, new, span
+
+
+# Each set has one reason at most to be refused for.
+_SPAN_SETS = {
+    "stands once": [_in("f", "    a = 1\n", "    a = 2\n")],
+    "stands nowhere in its span": [_in("k", "    a = 1\n", "    a = 2\n")],
+    "stands twice in its span": [_in("f", "a", "b")],
+    "the span's last line end": [_in("f", "    return a\n", "    return b\n")],
+    "a name defined nowhere": [_in("h", "    a = 1\n", "    a = 2\n")],
+    "a name defined twice": [_in("twice", "return 1", "return 3")],
+    "an assignment of the module": [_in("LIMIT", "3", "5")],
+    "a name below an assignment": [_in("LIMIT.x", "3", "5")],
+    "a class": [_in("C", "size = 1", "size = 2")],
+    "an assignment of a class": [_in("C.size", "1", "2")],
+    "a method": [_in("C.m", "return 1", "return 2")],
+    "a method that its class does not hold": [_in("C.n", "return 1", "return 2")],
+    "a decorator's expression below its @": [_in("d", "    staticmethod\n", "    classmethod\n")],
+    "an @ above its expression": [_in("d", "@(", "@(  # c")],
+    "an edit that changes nothing": [_in("f", "    a = 1\n", "    a = 1\n")],
+    "an edit that breaks the parse": [_in("f", "    a = 1\n", "    a = (\n")],
+    "the first makes the second's place": [_in("f", "    a = 1\n", "    a = 1\n    b = 2\n"),
+                                           _in("f", "    b = 2\n", "    b = 3\n")],
+    "the first removes the second's place": [_in("f", "    a = 1\n", "    a = 0\n"),
+                                             _in("f", "    a = 1\n", "    a = 5\n")],
+    "a rename before the span": [_in("f", "def f():\n", "def g():\n"), _in("f", "    a = 1\n", "    a = 6\n")],
+    "a rename, then the renamed span": [_in("f", "def f():\n", "def g():\n"), _in("g", "    a = 1\n", "    a = 6\n")],
+    "an edit that moves the next span": [_in("f", "    a = 1\n", "    a = 1\n    c = 0\n"),
+                                         _in("k", "return a", "return 0")],
+    "an edit that breaks the parse, then another": [_in("f", "    a = 1\n", "    a = (\n"),
+                                                    _in("k", "return a", "return 0")],
+    "two files": [_in("f", "    a = 1\n", "    a = 2\n"), _in("y", "1", "2", _BESIDE)],
+    "two files, then the first again": [_in("f", "    a = 1\n", "    a = 2\n"), _in("y", "1", "2", _BESIDE),
+                                        _in("k", "return a", "return 0")],
+    "two files, a name defined nowhere in the second": [_in("f", "    a = 1\n", "    a = 2\n"),
+                                                        _in("z", "1", "2", _BESIDE)],
+}
+
+
+def _by_mutated_files(tmp, monkeypatch, files, edits):
+    """discord_collection_controls.mutated_files itself, with ROOT the made-up
+    tree (it reads the files, parses the results and writes nothing)."""
+    _write_made_up(tmp, files)
+    monkeypatch.setattr(discord_collection_controls, "ROOT", tmp)
+    variant = {"edits": [discord_collection_controls.E(rel, span, old, new) for rel, old, new, span in edits]}
+    try:
+        planted = discord_collection_controls.mutated_files(variant)
+    except SyntaxError as refused:
+        return "refused", [("SYNTAX", "line %d" % refused.lineno)]
+    except (ValueError, SystemExit) as refused:
+        words, rel = str(refused), str(refused).partition(":")[0]
+        if words == rel + ": the mutation changed nothing":
+            return "refused", [("NO CHANGE", rel)]
+        return "refused", [("MIXED", rel, words) if isinstance(refused, SystemExit)
+                           else ("STALE", rel, "ValueError: " + words)]
+    return "placed", [(rel, after.decode("utf-8")) for rel, (_, after, _) in planted.items()]
+
+
+def test_the_span_rule_does_what_its_runner_does(tmp_path, monkeypatch):
+    """The census's discord rule (each span from names that the census read,
+    apply_edit for every placing, its own read_text) against the runner's
+    mutated_files, on every form of the made-up files and every span set:
+    both place the same texts, or both refuse for the same reason. Then the
+    review's example in the runner's own words: an edit that renames def f to
+    def g, and one that looks inside f."""
+    name = "discord_collection_controls"
+    differ, seen = [], set()
+    for form_name, form in _FORMS.items():
+        files = {_MADE_UP: form(_SPAN_LF), _BESIDE: form(_LF_BESIDE)}
+        for set_name, edits in _SPAN_SETS.items():
+            ours = _census_side(name, files, edits, judged=True)
+            theirs = _by_mutated_files(tmp_path, monkeypatch, files, edits)
+            seen |= _seen(theirs)
+            if ours != theirs:
+                differ.append((form_name, set_name, ours, theirs))
+    assert differ == [], differ
+    assert seen == {"placed", "STALE", "MIXED", "SYNTAX", "NO CHANGE"}, seen
+    ours = _census_side(name, {_MADE_UP: _LF}, _SPAN_SETS["a rename before the span"], judged=True)
+    assert ours == ("refused", [("STALE", _MADE_UP, "ValueError: %s: 0 definitions of f" % _MADE_UP)]), ours
+
+
+# -- what two runners keep by themselves -------------------------------------------
+
+def test_bug391_plants_go_in_with_the_line_ends_of_the_checkout(monkeypatch):
     """bug391_mutation_controls holds its texts in LF and main() keeps the line
     ends that the checkout gave each file. On a made-up text in LF and on the
     same text in CRLF, apply_all plants each edit set of one that stands, one
     line or several, with that text's own line ends and changes no other line.
-    Without the runner's _with_line_ends_of an edit of a whole line or more is
-    refused on the CRLF text."""
+    A text that mixes line ends is refused whole, with its counts, also where
+    the old text stands: an edit goes in with one line end, so of three places
+    it could plant one. The census gives that refusal as MIXED."""
     apply_all = bug391_mutation_controls.apply_all
     for set_name in ("stands once", "across lines", "the first makes the second's place"):
-        edits = _EDIT_SETS[set_name]
+        edits = [(old, new) for _, old, new, _ in _EDIT_SETS[set_name]]
         want = _LF
         for old, new in edits:
             assert want.count(old) == 1, (set_name, old)
             want = want.replace(old, new)
-        assert apply_all({"main": _TEXTS["LF"]}, edits) == {"main": want}, set_name
-        assert apply_all({"main": _TEXTS["CRLF"]}, edits) == {"main": want.replace("\n", "\r\n")}, set_name
-    for text in _TEXTS.values():
-        with pytest.raises(SystemExit, match="anchor not found in main"):
-            apply_all({"main": text}, _EDIT_SETS["stands nowhere"])
+        for form in ("LF", "CRLF"):
+            assert apply_all({"main": _FORMS[form](_LF)}, edits) == {"main": _FORMS[form](want)}, (set_name, form)
+    for form in ("LF", "CRLF"):
+        with pytest.raises(SystemExit, match="^anchor not found in main:\n"):
+            apply_all({"main": _FORMS[form](_LF)}, [("    a = 3\n", "    a = 4\n")])
+    rel = _BUG391_RELS["main"]
+    for form, counts in (("mixed, one CRLF", "1 CRLF, 6 LF, 0 CR"), ("mixed, one LF", "6 CRLF, 1 LF, 0 CR"),
+                         ("one lone carriage return", "0 CRLF, 6 LF, 1 CR")):
+        words = "mixed line ends in main: %s; nothing is planted" % counts
+        with pytest.raises(SystemExit) as refused:
+            apply_all({"main": _FORMS[form](_LF)}, [("a = 1", "a = 2")])
+        assert str(refused.value) == words, (form, str(refused.value))
+        monkeypatch.setitem(_TEXT, rel, _FORMS[form](_LF))
+        got = _apply_bug391(("row", "red", [("a = 1", "a = 2")]), _tally())
+        assert got == ([], [("MIXED", "row", "red", rel, words)]), got
 
 
-def test_each_copied_rule_does_what_its_runner_does(tmp_path, monkeypatch):
-    """Each copy against its runner's own function, on every made-up text and
-    edit set (the one-edit registries take the one-edit sets): both refuse, or
-    both place the same text. Each registry must both place and refuse, so
-    that the comparison is seen to compare."""
-    differ, kinds = [], {}
-    for name, (runner, several) in _RUNNERS.items():
-        for text_name, text in _TEXTS.items():
-            for set_name, edits in _EDIT_SETS.items():
-                if len(edits) > 1 and not several:
-                    continue
-                ours = _census_side(name, text, [(_MADE_UP, old, new, 1) for old, new in edits])
-                theirs = runner(tmp_path, monkeypatch, text, edits)
-                kinds.setdefault(name, set()).add(theirs[0])
-                if ours[0] != theirs[0] or (ours[0] == "placed" and ours[1] != theirs[1]):
-                    differ.append((name, text_name, set_name, ours, theirs))
-    assert differ == [], differ
-    assert kinds == {name: {"placed", "refused"} for name in _RUNNERS}, kinds
+_BACKUP = ".bug391-mutation-backup"
+_OF_391 = {"main.py": "a = 1\r\nb = 1\r\n", "suite.py": "def test_a():\n    assert True\n"}
 
 
-_SPAN_SETS = {
-    "stands once": [("f", "    a = 1\n", "    a = 2\n")],
-    "stands nowhere in its span": [("k", "    a = 1\n", "    a = 2\n")],
-    "stands twice in its span": [("f", "a", "b")],
-    "the span's last line end": [("f", "    return a\n", "    return b\n")],
-    "a name defined nowhere": [("h", "    a = 1\n", "    a = 2\n")],
-    "the first makes the second's place": [("f", "    a = 1\n", "    a = 1\n    b = 2\n"),
-                                           ("f", "    b = 2\n", "    b = 3\n")],
-    "the first removes the second's place": [("f", "    a = 1\n", "    a = 0\n"), ("f", "    a = 1\n", "    a = 5\n")],
-    "a rename before the span": [("f", "def f():\n", "def g():\n"), ("f", "    a = 1\n", "    a = 6\n")],
-    "a rename, then the renamed span": [("f", "def f():\n", "def g():\n"), ("g", "    a = 1\n", "    a = 6\n")],
-    "an edit that moves the next span": [("f", "    a = 1\n", "    a = 1\n    c = 0\n"), ("k", "return a", "return 0")],
-    "an edit that breaks the parse, then another": [("f", "    a = 1\n", "    a = (\n"), ("k", "return a", "return 0")],
-}
+def _bug391_main(tmp, monkeypatch, capsys, suite, fails=lambda name, nth: False):
+    """bug391_mutation_controls.main on the files main.py and suite.py of tmp,
+    with one plant ("a = 1" to "a = 2", killed by test_a) and one inert twin:
+    (what it returned, or the OSError it raised; what it printed; the name of
+    each file it wrote to, in order). It connects to nothing; suite(tmp) gives
+    the names of the tests that fail, in the place of the suite's run. A write
+    for which fails(file name, how many so far) holds cuts its file short and
+    raises, as a write to a full disk does."""
+    runner, written, write = bug391_mutation_controls, [], Path.write_text
+
+    def write_text(path, text, *args, **kwargs):
+        written.append(path.name)
+        if fails(path.name, len(written)):
+            path.write_bytes(b"")
+            raise OSError("made up: the disk is full")
+        return write(path, text, *args, **kwargs)
+
+    def ran():
+        return {"failed": suite(tmp), "errored": set(), "collect_errors": [], "counts": {"passed": 2}, "ran": 2,
+                "tail": "2 made-up tests", "rc": 0}
+    with monkeypatch.context() as patch:
+        patch.setenv("BUG391_TEST_PG_DSN", "made up: nothing connects")
+        patch.setattr(Path, "write_text", write_text)
+        patch.setattr(runner, "FILES", {"main": tmp / "main.py", "suite": tmp / "suite.py"})
+        patch.setattr(runner, "MUTATIONS", [("M", "made up", [("a = 1\n", "a = 2\n")], ["test_a"]),
+                                            ("TWIN", "made up", [("a = 1\n", "a = 1  # c\n")], [runner.ALL_GREEN])])
+        patch.setattr(runner, "clean_slate", lambda: "")
+        patch.setattr(runner, "run_suite", ran)
+        try:
+            out = runner.main()
+        except OSError as error:
+            out = error
+    return out, capsys.readouterr().out, written
 
 
-def _by_mutated_files(tmp, monkeypatch, text, edits):
-    """discord_collection_controls.mutated_files itself, with ROOT the made-up
-    tree (it reads the file, parses the result and writes nothing)."""
-    _write_made_up(tmp, text)
-    monkeypatch.setattr(discord_collection_controls, "ROOT", tmp)
-    variant = {"edits": [discord_collection_controls.E(_MADE_UP, span, old, new) for span, old, new in edits]}
-    try:
-        files = discord_collection_controls.mutated_files(variant)
-    except (ValueError, SyntaxError, SystemExit) as refused:
-        return "refused", "%s: %s" % (type(refused).__name__, refused)
-    return "placed", [(path, after.decode("utf-8")) for path, (_, after, _) in files.items()]
+def _read_all(tmp):
+    return {path.name: path.read_bytes().decode("utf-8") for path in tmp.iterdir()}
 
 
-def test_the_span_rule_does_what_its_runner_does(tmp_path, monkeypatch):
-    """The census's discord rule (the base's span for a first edit, apply_edit
-    for every placing, its own read_text) against the runner's mutated_files,
-    on every made-up text and span set: both refuse, or both place the same
-    text. Then the review's example: an edit that renames def f to def g and
-    one that looks inside f are refused, with the runner's own words."""
-    name = "discord_collection_controls"
-    differ, kinds = [], set()
-    for text_name, text in _TEXTS.items():
-        for set_name, edits in _SPAN_SETS.items():
-            ours = _census_side(name, text, [(_MADE_UP, old, new, span) for span, old, new in edits], judged=True)
-            theirs = _by_mutated_files(tmp_path, monkeypatch, text, edits)
-            kinds.add(theirs[0])
-            if ours[0] != theirs[0] or (ours[0] == "placed" and ours[1] != theirs[1]):
-                differ.append((text_name, set_name, ours, theirs))
-    assert differ == [], differ
-    assert kinds == {"placed", "refused"}, kinds
-    edits = _SPAN_SETS["a rename before the span"]
-    ours = _census_side(name, _LF, [(_MADE_UP, old, new, span) for span, old, new in edits], judged=True)
-    theirs = _by_mutated_files(tmp_path, monkeypatch, _LF, edits)
-    assert theirs == ("refused", "ValueError: %s: 0 definitions of f" % _MADE_UP), theirs
-    assert ours == ("refused", [(name, "STALE", "made up", "made up", _MADE_UP, theirs[1], "    a = 1\n")]), ours
+def _fails_when_planted(tmp):
+    return {"test_a"} if "a = 2" in _read_made_up(tmp, "main.py") else set()
+
+
+def test_bug391_main_writes_the_planted_file_alone_and_puts_it_back(tmp_path, monkeypatch, capsys):
+    """Both rows behave; main.py is written for each plant and put back, with
+    its own line ends; the file that no plant is in is never written; and the
+    backups go when every file is proven the original."""
+    _write_made_up(tmp_path, _OF_391)
+    out, printed, written = _bug391_main(tmp_path, monkeypatch, capsys, _fails_when_planted)
+    assert out == 0 and "2/2 controls behaved as required" in printed, (out, printed)
+    assert written == ["main.py" + _BACKUP, "suite.py" + _BACKUP] + ["main.py"] * 4, written
+    assert _read_all(tmp_path) == _OF_391
+
+
+def test_bug391_main_writes_no_source_on_a_red_baseline(tmp_path, monkeypatch, capsys):
+    """Nothing was planted, so there is nothing to put back: a source that is
+    not written cannot be cut short."""
+    _write_made_up(tmp_path, _OF_391)
+    out, printed, written = _bug391_main(tmp_path, monkeypatch, capsys, lambda tmp: {"test_a"})
+    assert out == 2 and "baseline is not a green verdict: ['test_a']" in printed, (out, printed)
+    assert written == ["main.py" + _BACKUP, "suite.py" + _BACKUP], written
+    assert _read_all(tmp_path) == _OF_391
+
+
+def test_bug391_main_puts_back_a_file_that_a_failed_write_cut_short(tmp_path, monkeypatch, capsys):
+    """The plant's own write fails with the file cut short: the file is put
+    back, proven, and only then its backup goes."""
+    _write_made_up(tmp_path, _OF_391)
+    out, _, written = _bug391_main(tmp_path, monkeypatch, capsys, _fails_when_planted, lambda name, nth: nth == 3)
+    assert isinstance(out, OSError) and written[2:] == ["main.py"] * 2, (out, written)
+    assert _read_all(tmp_path) == _OF_391
+
+
+def test_bug391_main_keeps_the_backups_when_a_file_cannot_be_put_back(tmp_path, monkeypatch, capsys):
+    """Every write to main.py fails: the file is left cut short and the
+    backups stand. The next start finds them and refuses, so that no new
+    backup takes the place of the only good copy."""
+    _write_made_up(tmp_path, _OF_391)
+    out, _, _ = _bug391_main(tmp_path, monkeypatch, capsys, _fails_when_planted, lambda name, nth: name == "main.py")
+    left = dict(_OF_391, **{"main.py": ""}, **{name + _BACKUP: text for name, text in _OF_391.items()})
+    assert isinstance(out, OSError) and _read_all(tmp_path) == left, (out, _read_all(tmp_path))
+    out, printed, written = _bug391_main(tmp_path, monkeypatch, capsys, _fails_when_planted)
+    assert out == 2 and written == [] and "a backup of an earlier run stands: [" in printed, (out, written, printed)
+    assert _read_all(tmp_path) == left
+
+
+def test_bug391_main_names_a_file_that_moved_and_keeps_its_backup(tmp_path, monkeypatch, capsys):
+    """The suite's file changes under the run: exit 3, its name and its
+    backup's, which stands; the other file's backup goes."""
+    def changes_its_own_file(tmp):
+        (tmp / "suite.py").write_bytes(b"changed\n")
+        return _fails_when_planted(tmp)
+    _write_made_up(tmp_path, _OF_391)
+    out, printed, _ = _bug391_main(tmp_path, monkeypatch, capsys, changes_its_own_file)
+    assert out == 3 and "['suite'] DID NOT come back byte-identical" in printed, (out, printed)
+    assert _read_all(tmp_path) == {"main.py": _OF_391["main.py"], "suite.py": "changed\n",
+                                   "suite.py" + _BACKUP: _OF_391["suite.py"]}
+
+
+def test_bug391_main_refuses_a_source_that_mixes_line_ends(tmp_path, monkeypatch, capsys):
+    """Before the baseline and before a backup is written."""
+    files = dict(_OF_391, **{"main.py": "a = 1\r\nb = 1\n"})
+    _write_made_up(tmp_path, files)
+    out, printed, written = _bug391_main(tmp_path, monkeypatch, capsys, _fails_when_planted)
+    assert out == 2 and "mixed line ends in main: 1 CRLF, 1 LF, 0 CR; nothing is planted" in printed, (out, printed)
+    assert written == [] and _read_all(tmp_path) == files, written
+
+
+def test_the_discord_judge_takes_the_rows_own_assertion_alone():
+    """Row 15 of discord_collection_controls, judged on made-up results. It is
+    MET by the assertion that it states, with its control green. A test that
+    goes red by anything else (a lost connection, a fixture's error, a
+    pytest.fail) is NOT-ASSERTED, and an assertion that says something else is
+    an EXPECT-MISS, also when the quoted source holds the stated words."""
+    row = dict(next(v for v in discord_collection_controls.ROWS if v["row"] == "15"), controls=["a control"])
+    lease = "0f3a2b4c-1111-4222-8333-444455556666"
+    own = "AssertionError: (['%s'], [])\nassert [] == ['%s']" % (lease, lease)
+
+    def judged(outcome, message, text="", control="passed"):
+        named = {"outcome": outcome, "message": message, "text": text, "stdout": ""}
+        results = {row["named"]: named, "a control": dict(named, outcome=control)}
+        return discord_collection_controls.judge(row, results, 1)[0]
+    assert judged("failed", own) == "MET"
+    assert judged("failed", own, control="failed") == "CONTROL-RED"
+    assert judged("failed", "ConnectionRefusedError: [Errno 111] Connect call failed") == "NOT-ASSERTED"
+    assert judged("error", "failed on setup with \"%s\"" % own) == "NOT-ASSERTED"
+    assert judged("error", own) == "NOT-ASSERTED"
+    assert judged("failed", "Failed: the database gate refuses this name") == "NOT-ASSERTED"
+    quoted = "    assert [] == ['%s']\nE   AssertionError: no lease was taken\nE   assert []" % lease
+    assert judged("failed", "AssertionError: no lease was taken\nassert []", quoted) == "EXPECT-MISS"
+    assert judged("passed", "") == "NOT-RED"
+    assert discord_collection_controls.judge(row, {}, 1)[0] == "NO-RESULT"
 
 
 def test_the_train_registry_edits_a_file_this_tree_does_not_hold():
