@@ -355,6 +355,20 @@ def test_a_malformed_row_in_the_admin_list_shows_no_numbers():
         "The stored report cannot be read (players), so this game needs a decision by hand. [lobby_completed]")
 
 
+def _function_text(src, name):
+    """The function's own text in `src`: from its def to its end, as the
+    parser gives it (ast.get_source_segment, over the parser's own line
+    breaks, so a form feed or another break str.splitlines knows does not
+    move the window). No count of characters: a line added inside the
+    function keeps its text inside, and a text after the function is outside.
+    EXACTLY ONE def of that name, in any scope: Python binds the last def of
+    a name, so with two the text read here might not be the one that runs."""
+    defs = [n for n in ast.walk(ast.parse(src))
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == name]
+    assert len(defs) == 1, "%s is defined %d times in main.py, not exactly once" % (name, len(defs))
+    return ast.get_source_segment(src, defs[0])
+
+
 def test_the_admin_strings_keep_plain_names():
     """The Admin list's strings carry names as PLAIN text (the client draws
     them as text): nothing is escaped there; the bot escapes at render."""
@@ -364,8 +378,9 @@ def test_the_admin_strings_keep_plain_names():
     v = fx.judge(main, r, f)
     assert main._qdig_score(r, v, f).startswith("*D_n* 5r 11p")
     src = open(MAIN_SRC, encoding="utf-8").read()
-    i = src.index("async def admin_list_quarantine(")
-    assert "Names stay PLAIN TEXT here, unescaped" in src[i:i + 6000]
+    own = _function_text(src, "admin_list_quarantine")
+    assert own.startswith("async def admin_list_quarantine(")
+    assert "Names stay PLAIN TEXT here, unescaped" in own
 
 
 # ── one reader: the census of raw-body uses ────────────────────────────────

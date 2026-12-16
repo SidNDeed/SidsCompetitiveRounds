@@ -325,10 +325,7 @@ namespace CompetitiveRounds
             return n.Length == 0 ? SafeName(p) : n;
         }
 
-        private static int RarityOrder(string r)
-        {
-            switch (r) { case "legendary": return 0; case "epic": return 1; case "rare": return 2; case "uncommon": return 3; default: return 4; }
-        }
+        private static int RarityOrder(string r) { return BinderSortRules.RarityOrder(r); }
         private static string RarityLabel(string r)
         {
             switch (r)
@@ -2726,6 +2723,15 @@ namespace CompetitiveRounds
         /// free of both and can be run under a plain compiler.</summary>
         private static BinderSortRules.Subject SortKey(ApiClient.PcPrint p)
         {
+            // Bug 459: the band is the one the print carries now, the one the
+            // binder shows; a print whose band a migration changed sorts by its
+            // new band. A rarity the answer did not carry, or one that is none
+            // of the five names, is marked unknown for the Rarity sort, which
+            // places it after every known print. RarityOrder still maps it to
+            // Common for every other reader, as it always has. The rule is
+            // BinderSortRules.BandKey, which the harness runs.
+            int rarityOrder; bool bandUnknown;
+            BinderSortRules.BandKey(p.rarity, p.rarity_absent, out rarityOrder, out bandUnknown);
             return new BinderSortRules.Subject
             {
                 PrintId = p.print_id,
@@ -2733,7 +2739,8 @@ namespace CompetitiveRounds
                 EditionId = p.edition_id,
                 MintedAt = p.minted_at,
                 Name = SafeName(p),
-                RarityOrder = RarityOrder(p.rarity),
+                RarityOrder = rarityOrder,
+                BandUnknown = bandUnknown,
                 Foil = p.foil,
                 Signed = p.signed,
                 EditionNo = EditionNo(p),
@@ -2747,15 +2754,6 @@ namespace CompetitiveRounds
             };
         }
 
-        /// <summary>The binder order. The rule itself is BinderSortRules.Compare,
-        /// which the harness runs: the chosen key first, then the name order as
-        /// the tiebreaker under every mode (and the whole order under Name),
-        /// down to the print id so the order is total.</summary>
-        private static int CompareForBinder(ApiClient.PcPrint a, ApiClient.PcPrint b)
-        {
-            return BinderSortRules.Compare(SortKey(a), SortKey(b), binderSort);
-        }
-
         private static void RefreshBinder(ApiClient.PcMe me)
         {
             // B3: the same view shows another player's binder when one is
@@ -2764,31 +2762,19 @@ namespace CompetitiveRounds
             // of the page and of each card stands for it.
             bool theirs = ViewingTheirs;
             var col = theirs ? viewTheirs : ApiClient.CachedPcCollection;
-            // The deferred restore (item 20), BEFORE the sort, off the same
-            // `col` this paint reads. Unknown keeps it waiting; only an answer
-            // that was actually read decides, and neither outcome touches the
-            // stored value.
-            if (pendingBinderSort.HasValue)
-            {
-                switch (BinderSortRules.Resolve(pendingBinderSort.Value, CurrentStandings()))
-                {
-                    case BinderSortRules.Restore.Apply:
-                        binderSort = pendingBinderSort.Value;
-                        pendingBinderSort = null;
-                        binderPage = 0;
-                        break;
-                    case BinderSortRules.Restore.DropForSession:
-                        pendingBinderSort = null;
-                        break;
-                    // Keep: the fetch has not answered yet; try again next paint.
-                }
-            }
             sorted.Clear(); faceCounts.Clear(); faceIds.Clear();
             // BINDER-UI-1 B2: a changed search starts again at page 1.
             binderPage = BinderViewRules.PageAfterQuery(binderQueryApplied, binderSearch, binderPage);
             binderQueryApplied = binderSearch ?? "";
             string query = BinderViewRules.NormalizeQuery(binderSearch);
             int heldAll = 0;
+            // Each shown print's key is built ONCE per refresh, not on every
+            // comparison: SortKey resolves the display name, and an empty name
+            // looks up a translation. Compare reads only the keys, and its
+            // order is total, so the result is the order sorting the prints
+            // directly gave. No collection yet: no keys, and the restore
+            // below still runs.
+            List<KeyValuePair<BinderSortRules.Subject, ApiClient.PcPrint>> keyed = null;
             if (col != null)
             {
                 // B2: the search narrows BEFORE the sort and the pages, by the
@@ -2799,8 +2785,27 @@ namespace CompetitiveRounds
                 narrowKeys.Clear(); narrowNames.Clear();
                 foreach (var p in col.prints) { narrowKeys.Add(p != null ? FaceKey(p) : ""); narrowNames.Add(p != null ? SearchName(p) : ""); }
                 var keep = BinderViewRules.Narrow(narrowKeys, narrowNames, binderSearch);
-                for (int i = 0; i < col.prints.Count; i++) if (keep[i] && col.prints[i] != null) sorted.Add(col.prints[i]);
-                sorted.Sort(CompareForBinder);
+                keyed = new List<KeyValuePair<BinderSortRules.Subject, ApiClient.PcPrint>>(col.prints.Count);
+                for (int i = 0; i < col.prints.Count; i++)
+                    if (keep[i] && col.prints[i] != null)
+                        keyed.Add(new KeyValuePair<BinderSortRules.Subject, ApiClient.PcPrint>(SortKey(col.prints[i]), col.prints[i]));
+            }
+            // The deferred restore (item 20) and the binder order, in that
+            // order, by BinderSortRules.Refresh, which the harness runs: the
+            // restore is resolved ONCE, off this player's own collection,
+            // whether or not there is one to paint, and the prints are sorted
+            // under the mode that step leaves. Unknown keeps it waiting; only
+            // an answer that was actually read decides, and no outcome touches
+            // the stored value. Apply: the pending mode becomes the mode and
+            // the page goes back to 0; DropForSession: pending is cleared;
+            // Keep: nothing changes.
+            var refreshed = BinderSortRules.Refresh(binderSort, pendingBinderSort, CurrentStandings(), keyed);
+            binderSort = refreshed.Mode;
+            pendingBinderSort = refreshed.Pending;
+            if (refreshed.Outcome == BinderSortRules.Restore.Apply) binderPage = 0;
+            if (col != null)
+            {
+                sorted.AddRange(refreshed.Order);
                 foreach (var p in col.prints)
                 {
                     if (p == null) continue;

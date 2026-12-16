@@ -132,7 +132,7 @@ namespace CompetitiveRounds
         // ignored by the length checks below, and unknown kinds are dropped.
         //
         // cr_pois3 (convergence v3, bugs 406/407) is ADDITIVE: it is staged in
-        // the same pre-join write as cr_pois2, needs no MIN_MOD_VERSION raise,
+        // the same pre-join write as CapabilityProp (cr_pois4), needs no MIN_MOD_VERSION raise,
         // and is read per decision. v3 adds a room-common life epoch on the
         // stream (TYPE 6 LIFE), an end-of-stream catch-up (TYPE 3),
         // the drill-window start claim (TYPE 2) and the activation handshake
@@ -148,8 +148,23 @@ namespace CompetitiveRounds
         // to named, acknowledged (or, for the handshake, cr_pois3-carrying)
         // actors, so an actor not yet seen to join never receives one; a
         // header without its LIFE message is handled by today's path.
-        internal const string CapabilityProp = "cr_pois2";
+        internal const string CapabilityProp = "cr_pois4";   // bug 472 r3: was cr_pois2, the key older builds read
         internal const string CapabilityPropV3 = "cr_pois3";
+        /// <summary>Bug 472 r1: "my machine forces the v1.35.4 ghost bypass on
+        /// my own body when it is an incapable victim". 1 only while
+        /// PoisonGhostPatch attached and the mod is enabled; revoked with
+        /// CapabilityProp. The fallback acts for a victim only when its owner
+        /// carries it AND the room's published verdict is 1, so every machine
+        /// that simulates that victim forces the same bypass.</summary>
+        internal const string GhostCapabilityProp = "cr_pghost1";
+        /// <summary>Set by PoisonGhostPatch's cleanup, only when it attached (#83).</summary>
+        internal static bool GhostLive;
+        /// <summary>Bug 472: set by PoisonWholeRoomStartPatch's cleanup, only
+        /// when it attached. A machine that cannot reset the verdict at game
+        /// start would carry the last game's verdict into the next game's first
+        /// point, so it does not advertise CapabilityProp (cr_pois4) at all:
+        /// staging requires VerdictPatchesLive, which includes this flag.</summary>
+        internal static bool StartLive;
         private const int CapabilityValue = 1;
         private const byte EventCode = 47;          // Photon custom codes are 0-199
         private const byte Protocol = 2;
@@ -181,7 +196,7 @@ namespace CompetitiveRounds
         //     on view == null;
         //   * dies -> RPCA_Die is an All-RPC and calls dot.StopAllCoroutines() on
         //     every client, killing the shadow too;
-        //   * its patch failed to attach -> it never staged cr_pois2, so
+        //   * its patch failed to attach -> it never staged CapabilityProp, so
         //     CapableVictim is false and no shadow ever starts;
         //   * it hitches -> the verdicts are LATE, not absent, and they arrive.
         //
@@ -307,10 +322,11 @@ namespace CompetitiveRounds
             try
             {
                 if (_staged || _stageFailedPermanently) return;
-                if (!PatchesLive)
+                if (!PatchesLive || !VerdictPatchesLive)
                 {
                     _stageFailedPermanently = true;
-                    Plugin.Log.LogError("[POISON-CAP] scheduler patch did NOT attach — "
+                    Plugin.Log.LogError("[POISON-CAP] scheduler or a verdict patch did NOT attach (missing: "
+                        + VerdictPatchesMissing() + ") — "
                         + "authoritative poison disabled for this session (falling back to v1.35.5 behaviour)");
                     return;
                 }
@@ -391,7 +407,8 @@ namespace CompetitiveRounds
                 local.SetCustomProperties(new ExitGames.Client.Photon.Hashtable
                 {
                     { CapabilityProp, CapabilityValue },
-                    { CapabilityPropV3, v3 }
+                    { CapabilityPropV3, v3 },
+                    { GhostCapabilityProp, GhostLive ? CapabilityValue : 0 }
                 });
                 _staged = true;
                 Plugin.Log.LogInfo("[POISON-CAP] staged " + CapabilityProp + "=" + CapabilityValue
@@ -424,7 +441,8 @@ namespace CompetitiveRounds
                 local.SetCustomProperties(new ExitGames.Client.Photon.Hashtable
                 {
                     { CapabilityProp, 0 },
-                    { CapabilityPropV3, 0 }
+                    { CapabilityPropV3, 0 },
+                    { GhostCapabilityProp, 0 }
                 });
                 Plugin.Log.LogWarning("[POISON-CAP] revoked " + CapabilityProp + " and " + CapabilityPropV3
                     + " — mod disabled, falling back to vanilla poison entirely");
@@ -472,6 +490,12 @@ namespace CompetitiveRounds
                 if (view == null) return false;
                 var owner = view.Owner;
                 if (owner == null) return false;
+                // Bug 472: the protocol replaces vanilla's damage over time only
+                // under the room's PUBLISHED verdict (every fighter runs it),
+                // which every machine applies at the same boundary. An unmodded
+                // peer keeps its own vanilla simulation and can start a death
+                // from it, so a mixed room stays on vanilla for every victim.
+                if (!RoomVerdictOn()) return false;
 
                 string room = PhotonNetwork.CurrentRoom != null ? (PhotonNetwork.CurrentRoom.Name ?? "") : "";
                 if (room != _capRoom) { _capRoom = room; _capCache.Clear(); }
@@ -489,6 +513,373 @@ namespace CompetitiveRounds
                 return ok;
             }
             catch { return false; }
+        }
+
+        // ── Whole-room gate (bug 472): THE VERDICT RIDES THE BOUNDARY ──
+        //
+        // CapableVictim used to read only the victim OWNER's capability, so in
+        // a room with an unmodded peer the protocol still replaced vanilla's
+        // damage over time for every modded victim, while the unmodded peer
+        // went on simulating vanilla's and could start the death from its own
+        // copy (472). Review r1 refuted a verdict each machine latched for
+        // itself; review r2 refuted a published room property applied at the
+        // next boundary, because a property and the boundary call are not
+        // ordered at a receiver.
+        //
+        // THE VERDICT. Whoever sends the point boundary (RPCA_NextRound: the
+        // vanilla master, or FFA's sender, FfaMode.cs) and carries
+        // CapabilityProp judges the room just before it sends: every
+        // non-spectator in the replicated list carries CapabilityProp, and an
+        // unreadable list or a fault judges 0. It sends that value as a
+        // reliable event (VerdictEventCode) to the others, then the boundary
+        // call itself, both from the same machine on the same channel, so a
+        // receiver holds the verdict before it executes the boundary. THE
+        // ORDERING IS INFERRED from Photon's per-channel reliable sequencing
+        // from one sender, not read in server code: the event goes out with
+        // SendOptions.SendReliable (reliable, channel 0); the boundary goes
+        // through PhotonNetwork.RPC, whose SendOptions set Reliability = true
+        // and leave Channel at its default 0 (PUN PhotonNetwork.cs:2742-2746),
+        // raised as event 200 to the others before the local execution
+        // (:2762-2764). Every RPCA_NextRound sender in this mod and the game
+        // uses PhotonView.RPC with RpcTarget.All (GM_ArmsRace.cs:510,
+        // FfaMode.cs:2106, TeamHoldWriter.cs:385), so every path is that
+        // reliable channel-0 send. A path that sent it on another channel or
+        // unreliably would break this claim. The sender
+        // records its own value at once, because PUN executes an All RPC on the
+        // sender inside the send.
+        //
+        // WHEN IT TAKES EFFECT. Each machine, at its own execution of the
+        // boundary, applies the verdict it received from THAT boundary's
+        // sender since the previous boundary, and with none it applies 0. So
+        // an older or incapable sender, a lost send or a changed sender all
+        // close to vanilla, and no machine changes mode between boundaries.
+        // The game start sets 0 on every machine. The first point has no
+        // RPCA_NextRound before it, so its boundary is the master's first
+        // RPCA_CallInNewMapAndMovePlayers after the start, by the same rule
+        // (IsFirstPointCallIn, PoisonFirstPointPatch); without it the first
+        // point of every game would be vanilla.
+        //
+        // ENTRANTS. The boundary's sender writes the value it applied to the
+        // room property InForceProp right after the call (and 0 at a game
+        // start); a capable machine that applied 0 for want of a verdict also
+        // writes 0 where the property reads 1, so a stale 1 does not outlive
+        // an incapable sender. A machine adopts InForceProp when it joins and
+        // keeps adopting its updates until a boundary has carried it a
+        // verdict, so an entrant that joined between the event and the call
+        // takes the value that follows them.
+        internal const byte VerdictEventCode = 48;      // 47 the protocol, 49 the dance emotes
+        internal const string InForceProp = "cr_pois_f";
+
+        private static int _inForce;                    // 0 vanilla, 1 protocol
+        private static int _nextValue = -1;             // -1: none received since the last boundary
+        private static int _nextFrom = -1;              // the actor that sent it
+        private static bool _awaitingEntry;             // joined: adopt InForceProp until a boundary carries a verdict
+        private static bool _firstPointPending;         // a game started here: its first call-in carries the verdict
+        private static string _verdictRoom = "";
+        private static string _verdictLast = "";
+
+        /// <summary>Set by the cleanups of the patches the verdict rides on,
+        /// only when each attached (#83).</summary>
+        internal static bool VerdictSendLive;
+        internal static bool FirstPointLive;
+        internal static bool VerdictPatchesLive
+        {
+            get { return StartLive && PointBoundaryLive && RpcStampLive && VerdictSendLive && FirstPointLive; }
+        }
+
+        private static string VerdictPatchesMissing()
+        {
+            var m = new List<string>();
+            if (!StartLive) m.Add("PoisonWholeRoomStart");
+            if (!PointBoundaryLive) m.Add("PoisonPointBoundary");
+            if (!RpcStampLive) m.Add("PoisonRpcStamp");
+            if (!VerdictSendLive) m.Add("PoisonVerdictSend");
+            if (!FirstPointLive) m.Add("PoisonFirstPoint");
+            return m.Count == 0 ? "none" : string.Join(",", m.ToArray());
+        }
+
+        /// <summary>The victim's OWNER forces the ghost bypass on its own body
+        /// (GhostCapabilityProp, replicated with the owner's Player).</summary>
+        internal static bool OwnerHasGhost(PhotonView view)
+        {
+            try
+            {
+                var owner = view != null ? view.Owner : null;
+                object v;
+                return owner != null && owner.CustomProperties != null
+                    && owner.CustomProperties.TryGetValue(GhostCapabilityProp, out v)
+                    && v is int && (int)v == CapabilityValue;
+            }
+            catch { return false; }
+        }
+
+        internal static bool RoomVerdictOn()
+        {
+            try
+            {
+                if (!PatchesLive || Plugin.modDisabled) return false;
+                if (!PhotonNetwork.InRoom || PhotonNetwork.OfflineMode) return false;
+                EnsureVerdictRoom();
+                return _inForce == 1;
+            }
+            catch { return false; }
+        }
+
+        private static void EnsureVerdictRoom()
+        {
+            string room = PhotonNetwork.CurrentRoom != null ? (PhotonNetwork.CurrentRoom.Name ?? "") : "";
+            if (room == _verdictRoom) return;
+            ResetVerdict();
+            _verdictRoom = room;
+            AdoptOnJoin();
+        }
+
+        private static int ReadInForce(object raw)
+        {
+            if (!(raw is int)) return -1;
+            int v = (int)raw;
+            return v == 0 || v == 1 ? v : -1;
+        }
+
+        private static object RoomInForceRaw()
+        {
+            var room = PhotonNetwork.CurrentRoom;
+            if (room == null || room.CustomProperties == null) return null;
+            object raw;
+            return room.CustomProperties.TryGetValue(InForceProp, out raw) ? raw : null;
+        }
+
+        /// <summary>Joining a room: the value in force there is adopted at
+        /// once (room properties arrive with the join), and its updates are
+        /// adopted until a boundary carries this machine a verdict.</summary>
+        private static void AdoptOnJoin()
+        {
+            _awaitingEntry = true;
+            int v = ReadInForce(RoomInForceRaw());
+            SetInForce(v == 1 ? 1 : 0, "join (room value " + (v < 0 ? "absent" : v.ToString(System.Globalization.CultureInfo.InvariantCulture)) + ")");
+        }
+
+        /// <summary>Plugin.OnRoomPropertiesUpdate. Only an entrant still
+        /// waiting for its first verdict adopts the value.</summary>
+        internal static void OnRoomProps(ExitGames.Client.Photon.Hashtable changed)
+        {
+            try
+            {
+                if (changed == null || !changed.ContainsKey(InForceProp)) return;
+                EnsureVerdictRoom();
+                if (!_awaitingEntry) return;
+                int v = ReadInForce(changed[InForceProp]);
+                SetInForce(v == 1 ? 1 : 0, "entry update");
+            }
+            catch { }
+        }
+
+        private static void SetInForce(int value, string why)
+        {
+            if (value != _inForce || _verdictLast == "")
+            {
+                Plugin.Log.LogInfo("[POISON-CAP] verdict " + value + " (was " + _inForce + ") at " + why);
+                _verdictLast = why;
+            }
+            _inForce = value;
+        }
+
+        private static bool HasCap(Photon.Realtime.Player p)
+        {
+            object v;
+            return p != null && p.CustomProperties != null
+                && p.CustomProperties.TryGetValue(CapabilityProp, out v) && v is int && (int)v == CapabilityValue;
+        }
+
+        private static bool LocalCapable()
+        {
+            return PatchesLive && !Plugin.modDisabled && HasCap(PhotonNetwork.LocalPlayer);
+        }
+
+        /// <summary>PoisonVerdictSendPatch: this machine is about to send a
+        /// point boundary. Judge the room, send the verdict ahead of the call,
+        /// and hold it as this machine's own next value. A send that fails
+        /// holds 0, so this machine applies what the others will (none = 0).</summary>
+        internal static void SendVerdictBeforeBoundary()
+        {
+            try
+            {
+                if (!PhotonNetwork.InRoom || PhotonNetwork.OfflineMode) return;
+                EnsureVerdictRoom();
+                var local = PhotonNetwork.LocalPlayer;
+                if (local == null || !LocalCapable()) return;
+                string detail;
+                int v = JudgeAllCapable(out detail) ? 1 : 0;
+                bool sent = false;
+                try
+                {
+                    sent = PhotonNetwork.RaiseEvent(VerdictEventCode, new object[] { v },
+                        new RaiseEventOptions { Receivers = ReceiverGroup.Others }, SendOptions.SendReliable);
+                }
+                catch { sent = false; }
+                _nextValue = sent ? v : 0;
+                _nextFrom = local.ActorNumber;
+                Plugin.Log.LogInfo("[POISON-CAP] sent verdict " + v + " ahead of the boundary"
+                    + (sent ? "" : " (send FAILED: holding 0)") + " (caps=" + detail + ")");
+            }
+            catch (Exception ex) { VanillaFixSupport.LogError("PoisonVerdictSend", ex); }
+        }
+
+        /// <summary>The verdict event's own receiver (Hook registers it beside OnEvent).</summary>
+        private static void OnVerdictEventData(EventData e)
+        {
+            if (e.Code != VerdictEventCode) return;
+            try { OnVerdictEvent(e.Sender, e.CustomData); } catch { }
+        }
+
+        /// <summary>The verdict event from another machine.</summary>
+        private static void OnVerdictEvent(int sender, object data)
+        {
+            try
+            {
+                EnsureVerdictRoom();
+                var a = data as object[];
+                if (a == null || a.Length != 1 || !(a[0] is int)) return;
+                int v = (int)a[0];
+                if (v != 0 && v != 1) return;
+                _nextValue = v;
+                _nextFrom = sender;
+            }
+            catch { }
+        }
+
+        /// <summary>Every machine at its own execution of a point boundary
+        /// sent by boundarySender: apply that sender's verdict, or 0 without
+        /// one (an entrant still waiting keeps the room value, which the
+        /// sender's property write follows). Then the entrant property.</summary>
+        internal static void ApplyAtBoundary(int boundarySender)
+        {
+            try
+            {
+                if (!PhotonNetwork.InRoom || PhotonNetwork.OfflineMode) return;
+                EnsureVerdictRoom();
+                bool had = _nextValue >= 0 && boundarySender >= 0 && _nextFrom == boundarySender;
+                int v = had ? _nextValue : 0;
+                _nextValue = -1;
+                _nextFrom = -1;
+                _firstPointPending = false;   // every boundary ends the first-point window
+                if (had) _awaitingEntry = false;
+                else if (_awaitingEntry)
+                {
+                    Plugin.Log.LogInfo("[POISON-CAP] boundary from " + boundarySender
+                        + " with no verdict received since joining: the room value " + _inForce + " stays until the sender's update");
+                    return;
+                }
+                SetInForce(v, "point boundary from " + boundarySender + (had ? "" : " (no verdict from it: 0)"));
+                PublishInForce(boundarySender, had);
+            }
+            catch (Exception ex) { VanillaFixSupport.LogError("PoisonVerdict", ex); }
+        }
+
+        /// <summary>The first point of a game has no RPCA_NextRound before it:
+        /// each machine runs DoStartGame from its own PlayerJoined. Its carrier
+        /// is the master's RPCA_CallInNewMapAndMovePlayers, sent to All at the
+        /// end of DoStartGame (MapManager.CallInNewMapAndMovePlayers sends only
+        /// from the master). A machine moves its players only after executing
+        /// it (WaitForMapToBeLoaded, then MovePlayers), so it precedes that
+        /// machine's first combat. WHILE THE START PICK PHASE RUNS (vanilla's
+        /// pickPhase, true by default and never cleared by the mod; FFA's
+        /// opening draw), the master sends it only after the start picks,
+        /// which every fighter makes inside its own DoStartGame, after its
+        /// ResetAtGameStart. Without a pick phase nothing orders a fighter's
+        /// reset before the call-in: a machine whose reset comes after it
+        /// runs the first point on 0, and agrees again from the first
+        /// boundary, which ends the window (ApplyAtBoundary). Only the first
+        /// call-in after a game start carries a verdict; later points keep
+        /// RPCA_NextRound.</summary>
+        internal static bool IsFirstPointCallIn(string method)
+        {
+            return _firstPointPending && method == "RPCA_CallInNewMapAndMovePlayers";
+        }
+
+        /// <summary>PoisonFirstPointPatch: this machine executed a call-in. A
+        /// call with no PUN sender (FfaLateEntry's local re-run for an entrant)
+        /// carries nothing and leaves the first point pending.</summary>
+        internal static void NoteFirstCallIn(MapManager mm)
+        {
+            try
+            {
+                if (!_firstPointPending) return;
+                var view = mm != null ? mm.GetComponent<PhotonView>() : null;
+                int sender;
+                if (view == null || !PoisonRpcStampPatch.TrySenderFor(view.ViewID, out sender)) return;
+                _firstPointPending = false;
+                ApplyAtBoundary(sender);
+            }
+            catch (Exception ex) { VanillaFixSupport.LogError("PoisonFirstPoint", ex); }
+        }
+
+        /// <summary>Every machine at game start: 0, and the entrant property.</summary>
+        internal static void ResetAtGameStart()
+        {
+            try
+            {
+                if (!PhotonNetwork.InRoom || PhotonNetwork.OfflineMode) return;
+                EnsureVerdictRoom();
+                _nextValue = -1;
+                _nextFrom = -1;
+                _awaitingEntry = false;
+                _firstPointPending = true;
+                SetInForce(0, "game-start");
+                if (!LocalCapable()) return;
+                if (PhotonNetwork.IsMasterClient || ReadInForce(RoomInForceRaw()) == 1) WriteInForce(0);
+            }
+            catch (Exception ex) { VanillaFixSupport.LogError("PoisonVerdictStart", ex); }
+        }
+
+        private static void PublishInForce(int boundarySender, bool had)
+        {
+            if (!LocalCapable()) return;
+            var local = PhotonNetwork.LocalPlayer;
+            if (local != null && local.ActorNumber == boundarySender) { WriteInForce(_inForce); return; }
+            if (!had && _inForce == 0 && ReadInForce(RoomInForceRaw()) == 1) WriteInForce(0);
+        }
+
+        private static void WriteInForce(int v)
+        {
+            var room = PhotonNetwork.CurrentRoom;
+            if (room == null) return;
+            room.SetCustomProperties(new ExitGames.Client.Photon.Hashtable { { InForceProp, v } });
+        }
+
+        private static bool JudgeAllCapable(out string detail)
+        {
+            detail = "";
+            try
+            {
+                var list = RawNonSpectators();
+                if (list == null) { detail = "unreadable"; return false; }
+                if (list.Count == 0) { detail = "no fighters"; return false; }
+                bool all = true;
+                var parts = new List<string>(list.Count);
+                foreach (var p in list)
+                {
+                    bool ok = HasCap(p);
+                    if (!ok) all = false;
+                    parts.Add(p.ActorNumber + ":" + (ok ? "y" : "n"));
+                }
+                detail = string.Join(",", parts.ToArray());
+                return all;
+            }
+            catch (Exception ex) { detail = "error:" + ex.GetType().Name; return false; }
+        }
+
+        /// <summary>Every room edge (OnLeftRoom, OnDisconnected, OnJoinedRoom)
+        /// and the polled room exit.</summary>
+        internal static void ResetVerdict()
+        {
+            _inForce = 0;
+            _nextValue = -1;
+            _nextFrom = -1;
+            _awaitingEntry = false;
+            _firstPointPending = false;
+            _verdictRoom = "";
+            _verdictLast = "";
         }
 
         // ── Roster awareness (victim-private, feeds HonorBlock only) ───────
@@ -617,17 +1008,22 @@ namespace CompetitiveRounds
             catch { return 0; }
         }
 
+        /// <summary>Bug 472 r1: null (unreadable, fail closed) when the list
+        /// is missing, holds a null entry, or throws; never a partial list.</summary>
         private static List<Photon.Realtime.Player> RawNonSpectators()
         {
             var keep = new List<Photon.Realtime.Player>(4);
             try
             {
                 var list = PhotonNetwork.PlayerList;
-                if (list == null) return keep;
+                if (list == null) return null;
                 for (int i = 0; i < list.Length; i++)
-                    if (list[i] != null && !RoomActors.IsSpectatorReplicated(list[i])) keep.Add(list[i]);
+                {
+                    if (list[i] == null) return null;
+                    if (!RoomActors.IsSpectatorReplicated(list[i])) keep.Add(list[i]);
+                }
             }
-            catch { }
+            catch { return null; }
             return keep;
         }
 
@@ -958,6 +1354,7 @@ namespace CompetitiveRounds
             {
                 _capCache.Clear();
                 _capRoom = "";
+                ResetVerdict();   // bug 472: the next room's verdict is read afresh
                 _lastSeq.Clear();
                 _streams.Clear();
                 _lastHeardServerTs.Clear();
@@ -1129,6 +1526,7 @@ namespace CompetitiveRounds
             {
                 if (!V3PatchesLive) { why = "patches"; return false; }
                 if (Plugin.modDisabled) { why = "mod-disabled"; return false; }
+                if (!RoomVerdictOn()) { why = "room-verdict"; return false; }   // bug 472
                 if (_epochBroken) { why = "epoch-broken"; return false; }
                 if (!PhotonNetwork.InRoom || PhotonNetwork.OfflineMode || PhotonNetwork.CurrentRoom == null)
                 { why = "no-room"; return false; }
@@ -1204,7 +1602,7 @@ namespace CompetitiveRounds
                 }
                 catch { }
 
-                if (!PhotonNetwork.IsMasterClient || _epochBroken || !V3PatchesLive) return;
+                if (!PhotonNetwork.IsMasterClient || _epochBroken || !V3PatchesLive || !RoomVerdictOn()) return;   // bug 472
                 if (_act.Live && !_v3RetakeDue) return;
                 bool settled = Time.unscaledTime - _v3LastRoomEvent >= RosterQuarantineSeconds
                     && Time.unscaledTime - _lastRosterChange >= RosterQuarantineSeconds;
@@ -1277,7 +1675,7 @@ namespace CompetitiveRounds
                     }
                 }
                 catch { }
-                bool ack = !_epochBroken && V3PatchesLive && _act.ShouldAck(Fighters(), HasCap3, _ledger.PointEpoch);
+                bool ack = !_epochBroken && V3PatchesLive && RoomVerdictOn() && _act.ShouldAck(Fighters(), HasCap3, _ledger.PointEpoch);
                 bool sent = ack && RaiseTo(V3Wire.Ack(aid, sender), V3Targets.Capable(PresentActors(), HasCap3));
                 if (sent) _act.NoteSelfAck();
                 V3Line("activation received a=" + aid + " from=" + sender + " fighters=" + fighters.Length
@@ -1641,6 +2039,11 @@ namespace CompetitiveRounds
             bool inRoom = true;   // a fault reading the room state still records (or breaks): fail closed
             try { inRoom = PhotonNetwork.InRoom && !PhotonNetwork.OfflineMode; } catch { }
             if (!inRoom) return;
+            // bug 472: the verdict this boundary's sender sent ahead of it (-1 when unknown, which applies 0)
+            int boundarySender = -1;
+            try { if (gm != null && gm.view != null) PoisonRpcStampPatch.TrySenderFor(gm.view.ViewID, out boundarySender); }
+            catch { boundarySender = -1; }
+            ApplyAtBoundary(boundarySender);
             int ts = 0;
             bool stamped = false;
             bool recorded = false;
@@ -2190,6 +2593,7 @@ namespace CompetitiveRounds
             try
             {
                 PhotonNetwork.NetworkingClient.EventReceived += OnEvent;
+                PhotonNetwork.NetworkingClient.EventReceived += OnVerdictEventData;   // bug 472
                 _hooked = true;
             }
             catch (Exception ex) { Plugin.Log.LogWarning("[POISON-SYNC] hook failed: " + ex.Message); }
@@ -3384,6 +3788,83 @@ namespace CompetitiveRounds
         }
     }
 
+    /// <summary>Bug 472: every machine sets verdict 0 at game start, so the
+    /// first point is vanilla; the first point boundary carries the next
+    /// verdict. If this class does not attach, the machine never stages the
+    /// capability (VerdictPatchesLive), so every room it is in stays on 0.</summary>
+    [HarmonyPatch(typeof(GM_ArmsRace), "DoStartGame")]
+    internal static class PoisonWholeRoomStartPatch
+    {
+        [HarmonyPrefix]
+        private static void Before()
+        {
+            HookGuard.Run(() => PoisonSync.ResetAtGameStart());
+        }
+
+        [HarmonyCleanup]
+        private static Exception Cleanup(System.Reflection.MethodBase original, Exception exception)
+        {
+            if (original != null) return exception;
+            if (exception == null) PoisonSync.StartLive = true;
+            return VanillaFixSupport.Cleanup("PoisonWholeRoomStart", exception);
+        }
+    }
+
+    /// <summary>Bug 472: the verdict rides the point boundary. On PUN's one
+    /// RPC send funnel (every PhotonView.RPC overload reaches it), a machine
+    /// about to send RPCA_NextRound first sends its verdict, so every
+    /// receiver holds it before the boundary call. Never refuses the call.
+    /// If this class does not attach, the machine never stages the
+    /// capability (VerdictPatchesLive).</summary>
+    [HarmonyPatch]
+    internal static class PoisonVerdictSendPatch
+    {
+        private static MethodBase TargetMethod()
+        {
+            var m = AccessTools.Method(typeof(PhotonNetwork), "RPC", new[] {
+                typeof(PhotonView), typeof(string), typeof(RpcTarget), typeof(Photon.Realtime.Player),
+                typeof(bool), typeof(object[]) });
+            if (m == null) throw new Exception("PhotonNetwork.RPC funnel not found - the poison verdict cannot ride the boundary");
+            return m;
+        }
+
+        [HarmonyPrefix]
+        private static void Prefix(string __1)
+        {
+            HookGuard.Run(() => { if (__1 == "RPCA_NextRound" || PoisonSync.IsFirstPointCallIn(__1)) PoisonSync.SendVerdictBeforeBoundary(); });
+        }
+
+        [HarmonyCleanup]
+        private static Exception Cleanup(MethodBase original, Exception exception)
+        {
+            if (original != null) return exception;
+            if (exception == null) PoisonSync.VerdictSendLive = true;
+            return VanillaFixSupport.Cleanup("PoisonVerdictSend", exception);
+        }
+    }
+
+    /// <summary>Bug 472: the first point's carrier (PoisonSync.IsFirstPointCallIn).
+    /// A postfix, so FfaLate_CallInHold_Patch's refusing prefix cannot skip
+    /// it; the RPC's own body moves no player before it returns into this
+    /// postfix (the move is a coroutine that holds them unsimulated).</summary>
+    [HarmonyPatch(typeof(MapManager), "RPCA_CallInNewMapAndMovePlayers")]
+    internal static class PoisonFirstPointPatch
+    {
+        [HarmonyPostfix]
+        private static void After(MapManager __instance)
+        {
+            HookGuard.Run(() => PoisonSync.NoteFirstCallIn(__instance));
+        }
+
+        [HarmonyCleanup]
+        private static Exception Cleanup(MethodBase original, Exception exception)
+        {
+            if (original != null) return exception;
+            if (exception == null) PoisonSync.FirstPointLive = true;
+            return VanillaFixSupport.Cleanup("PoisonFirstPoint", exception);
+        }
+    }
+
     /// <summary>Convergence v3: the room-common point boundary, on the same
     /// point-decided broadcast. A class of its own, apart from
     /// PointEndEvidencePatch: an evidence hook's code is held to the seat
@@ -3432,7 +3913,7 @@ namespace CompetitiveRounds
     [HarmonyPatch]
     internal static class PoisonRpcStampPatch
     {
-        private struct Frame { internal bool Has; internal int View; internal int Ts; }
+        private struct Frame { internal bool Has; internal int View; internal int Ts; internal int Sender; }
         private static Frame _cur;
 
         /// <summary>The executing RPC's send stamp, only when that RPC targets
@@ -3444,6 +3925,14 @@ namespace CompetitiveRounds
             return _cur.Has && _cur.View == viewId;
         }
 
+        /// <summary>Bug 472: the actor that sent the executing RPC, only when
+        /// that RPC targets this view; -1 otherwise.</summary>
+        internal static bool TrySenderFor(int viewId, out int sender)
+        {
+            sender = _cur.Has && _cur.View == viewId ? _cur.Sender : -1;
+            return sender >= 0;
+        }
+
         private static MethodBase TargetMethod()
         {
             var m = AccessTools.Method(typeof(PhotonNetwork), "ExecuteRpc",
@@ -3453,7 +3942,7 @@ namespace CompetitiveRounds
         }
 
         [HarmonyPrefix]
-        private static void Prefix(ExitGames.Client.Photon.Hashtable __0, out Frame __state)
+        private static void Prefix(ExitGames.Client.Photon.Hashtable __0, Photon.Realtime.Player __1, out Frame __state)
         {
             __state = _cur;
             var f = new Frame();
@@ -3462,7 +3951,7 @@ namespace CompetitiveRounds
                 object v, t;
                 if (__0 != null && __0.TryGetValue((byte)0, out v) && v is int
                     && __0.TryGetValue((byte)2, out t) && t is int)
-                { f.Has = true; f.View = (int)v; f.Ts = (int)t; }
+                { f.Has = true; f.View = (int)v; f.Ts = (int)t; f.Sender = __1 != null ? __1.ActorNumber : -1; }
             }
             catch { }
             _cur = f;

@@ -1358,11 +1358,11 @@ def test_h1_health_carries_qapply_build_in_both_forms():
     degraded = [ast.unparse(k.value) for h in tried.handlers for k in ast.walk(h)
                 if isinstance(k, ast.keyword) and k.arg == "qapply_build"]
     assert (connected, degraded) == (["_QAPPLY_BUILD"], ["_QAPPLY_BUILD"])
-    assert main._QAPPLY_BUILD == 1
+    assert main._QAPPLY_BUILD == 2
     field = schemas.HealthResponse.model_fields.get("qapply_build")
     assert field is not None and field.annotation is int and field.is_required(), field
     answer = asyncio.run(main.health_check(db=_DownSession())).model_dump()
-    assert answer["status"] == "degraded" and answer["qapply_build"] == 1, answer
+    assert answer["status"] == "degraded" and answer["qapply_build"] == 2, answer
 
 
 # ── F1: one game is applied or paid once, whatever rows describe it ───────

@@ -40,9 +40,11 @@ def run(coro):
 def feed_row(r, f, gate=(40, 6)):
     # QAPPLY-1: D1's gate is the list's verdict (_qapply_verdict's dict);
     # the pinned texts were written for the verdict of (later games, players).
+    # HELD-REPORTS-2: the verdict's fourth field, blocked_key ("later" for that block, "" when Accept is allowed).
     if isinstance(gate, tuple):
         ok, why = main._quarantine_accept_verdict(*gate)
-        gate = {"can_accept": ok, "accept_blocked_reason": why, "can_credit": not ok}
+        gate = {"can_accept": ok, "accept_blocked_reason": why, "can_credit": not ok,
+                "blocked_key": "" if ok else "later"}
     v = fx.judge(main, r, f)
     out = {"id": str(r["id"]), "mode": r["mode"], "group": str(r["group_id"]) if r.get("group_id") else None,
            "family": main._triage_family(r["mode"], r["reason"], v["match"] is not None),
@@ -170,6 +172,10 @@ C3_UNIX = int(fx.GAMES["C3"]["at"].timestamp())
 GOLDEN = (
     "Held game reports: results a player's game sent that the server did not record as sent. "
     "2 games need a decision.\n"
+    "What each button does (Admin tab, Rejected Reports):\n"
+    "- Accept: Records the game now, as it was reported: ratings, wins, XP and gold.\n"
+    "- Credit: Pays the game's XP and gold to the players its award rules pay. Ratings and wins do not change.\n"
+    "- Discard: Closes the report. Nothing is recorded or paid. It cannot be undone.\n"
     "\n"
     f"**FFA, 6 players, ranked** - game 2 of its lobby - played <t:{C2_UNIX}:f>\n"
     "Why held: The lobby had already been closed when this report arrived, so the game was never recorded.\n"
@@ -181,8 +187,8 @@ GOLDEN = (
     "- Cedar: 0, 2, 13\n"
     "- Fern: 0, 0, 10\n"
     "Reported by Ash. 1 report.\n"
-    "What you can do: in the Admin tab, Rejected Reports. Accept records the game with its ratings, wins, "
-    "XP and gold. Discard marks it as dismissed. Accept is blocked: "
+    "Server recommends: Credit. The game can no longer be recorded with ratings, but Credit can still pay its "
+    "XP and gold. Accept is blocked: "
     "6 players have played rated games since; adding this game now would need a full replay.\n"
     "[c2c2c2c2]\n"
     "\n"
@@ -196,8 +202,8 @@ GOLDEN = (
     "- Birch: 0, 3, 20\n"
     "- Fern: 0, 0, 3\n"
     "Reported by Ash. 1 report.\n"
-    "What you can do: in the Admin tab, Rejected Reports. Accept records the game with its ratings, wins, "
-    "XP and gold. Discard marks it as dismissed. Accept is blocked: "
+    "Server recommends: Credit. The game can no longer be recorded with ratings, but Credit can still pay its "
+    "XP and gold. Accept is blocked: "
     "6 players have played rated games since; adding this game now would need a full replay.\n"
     "[c3c3c3c3]")
 
@@ -597,14 +603,215 @@ def test_r9_the_digest_says_what_accept_does_now():
     """STACK-SEAM-1 R9: since QAPPLY-1 Accept records the held game (its
     ratings, wins, XP and gold); the digest says so, and no text of the bot
     or the api says that Accept records nothing or waits for a later replay.
-    Credit is not named while no control of the bot or the client offers it."""
+    HELD-REPORTS-2 turned the Credit line: the Admin tab now offers Credit, so
+    the block names it with what it pays (XP and gold, no rating)."""
     import re
     ns, _channel, _ = new_bot(FakeFeed(live_feed()))
-    line = ns["QDIG_WHAT_YOU_CAN_DO"]
-    assert "Accept records the game with its ratings, wins, XP and gold." in line, line
-    assert "Credit" not in line, line
+    line = ns["QDIG_BUTTONS"]
+    assert "- Accept: Records the game now, as it was reported: ratings, wins, XP and gold." in line, line
+    assert ("- Credit: Pays the game's XP and gold to the players its award rules pay. "
+            "Ratings and wins do not change.") in line, line
+    assert "- Discard: Closes the report. Nothing is recorded or paid. It cannot be undone." in line, line
+    assert "QDIG_WHAT_YOU_CAN_DO" not in ns
     old = re.compile(r"records nothing now|later ordered replay|approved for a later", re.I)
     for rel in ("discord_bot.py", os.path.join("api", "main.py")):
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", rel), encoding="utf-8") as f:
             hits = [n for n, s in enumerate(f, 1) if old.search(s)]
         assert hits == [], ("R9 the old Accept wording is back", rel, hits)
+
+
+# ── HELD-REPORTS-2: the block's bound and the advice's reason ──────────────
+
+BOT_SRC = os.path.join(HERE, "..", "discord_bot.py")
+
+
+def mutant_bot(feed, old, new):
+    """new_bot over discord_bot.py with ONE planted change (the text `old`, found exactly once, made `new`)."""
+    with open(BOT_SRC, encoding="utf-8") as fh:
+        src = fh.read()
+    assert src.count(old) == 1, ("the planted text is not found exactly once", old)
+    clock = qb.Clock(1000.0)
+    channel = qb.FakeChannel(clock)
+    ns = _namespace(clock, feed, channel, ast.parse(src.replace(old, new)),
+                    lambda n: n.startswith(("_qdigest", "_qdig", "QDIGEST_", "QDIG_"))
+                    or n in ("poll_quarantine_digest", "_escape_md"))
+    return ns, channel, clock
+
+
+def _fits(ns, entry_max):
+    """The longest first-message head (a four-digit game count), the block, the separator and one entry at
+    entry_max, against Discord's limit, from the bot's own constants."""
+    head = ns["QDIG_HEADER"] + " 9999 games need a decision."
+    assert len(head) > len(ns["QDIG_HEADER_MORE"])
+    return len(head) + 1 + len(ns["QDIG_BUTTONS"]) + 2 + entry_max <= ns["QDIGEST_MESSAGE_LIMIT"]
+
+
+def test_hr2_the_block_and_an_entry_at_its_bound_fit_one_message():
+    """RULING-H0-HR Q4: the button block once per message, and QDIG_ENTRY_MAX a LITERAL, so that a line that
+    grows turns this red instead of shrinking the entries without a sign. MUTANT: the bound back at 1700."""
+    ns, _channel, _ = new_bot(FakeFeed([]))
+    node = next(n for n in qb.TREE.body if isinstance(n, ast.Assign)
+                and any(isinstance(t, ast.Name) and t.id == "QDIG_ENTRY_MAX" for t in n.targets))
+    assert isinstance(node.value, ast.Constant) and node.value.value == 1550, ast.unparse(node.value)
+    assert _fits(ns, ns["QDIG_ENTRY_MAX"]), "the longest header, the block and an entry at its bound pass 2000"
+    assert not _fits(ns, 1700), "MUTANT not red: the old bound 1700 still fits beside the block"
+    m, _c, _ = mutant_bot(FakeFeed([]), "QDIG_ENTRY_MAX = 1550 ", "QDIG_ENTRY_MAX = 1700 ")
+    assert not _fits(m, m["QDIG_ENTRY_MAX"]), "MUTANT not red: QDIG_ENTRY_MAX = 1700"
+    # Every message carries the block once, under its header line.
+    f = fx.facts("C2")
+    rows = []
+    for n in range(12):
+        r = fx.row("C2", qid=f"{n:08x}-0000-4000-8000-0000000000c2")
+        r["photon_room_id"] = f"QDIGBLOCK_{n:06d}_r2"
+        r["payload"] = dict(r["payload"], photon_room_id=r["photon_room_id"])
+        rows.append(feed_row(r, f))
+    ns, channel, _ = new_bot(FakeFeed(rows))
+    run(ns["poll_quarantine_digest"]())
+    msgs = texts(channel)
+    assert len(msgs) > 1 and all(len(m) <= 2000 for m in msgs)
+    assert all(m.split("\n\n")[0].split("\n", 1)[1] == ns["QDIG_BUTTONS"] for m in msgs), msgs[0][:400]
+    assert all(m.count("What each button does") == 1 for m in msgs)
+
+
+def _advice_failures(ns, rows):
+    """Entries that show "Server recommends" for a row with a blocked_key but lack that row's blocked reason."""
+    bad = []
+    for row in rows:
+        if not row.get("blocked_key"):
+            continue
+        text = ns["_qdig_entry"]([row])
+        reason = ns["_qdig_md"](row["accept_blocked_reason"], ns["QDIG_BLOCKED_MAX"])
+        if "Server recommends: " in text and ("Accept is blocked: " + reason) not in text:
+            bad.append((row["blocked_key"], text[-300:]))
+    return bad
+
+
+def test_hr2_the_advice_never_stands_without_its_blocked_reason():
+    """RULING-H0-HR Q1's condition: wherever recommend_why is shown and blocked_key is not empty, the blocked
+    reason with its figures is in the same entry. Rows: a later-game block (credit) and D1's unchecked row
+    (can_accept None, wait). MUTANT: the unchecked row's blocked part dropped (the old `is False` test alone)."""
+    f = fx.facts("C2")
+    rows = [feed_row(fx.row("C2"), f), feed_row(fx.row("C2"), f, gate=None)]
+    assert [(r["blocked_key"], r["recommend"]) for r in rows] == [("later", "credit"), ("unchecked", "wait")], rows
+    ns, _channel, _ = new_bot(FakeFeed(rows))
+    assert _advice_failures(ns, rows) == []
+    for r in rows:
+        text = ns["_qdig_entry"]([r])
+        assert "Server recommends: " + ns["QDIG_RECOMMEND_WORDS"][r["recommend"]] + ". " in text, text
+    m, _c, _ = mutant_bot(FakeFeed(rows), 'r.get("can_accept") is False or r.get("blocked_key")',
+                          'r.get("can_accept") is False')
+    assert [k for k, _t in _advice_failures(m, rows)] == ["unchecked"], "MUTANT not red: the blocked part dropped"
+    # An older api's row (no recommendation keys) draws no advice, and its blocked reason as before.
+    old = {k: v for k, v in rows[0].items() if k not in ("can_credit", "blocked_key", "recommend", "recommend_why")}
+    text = ns["_qdig_entry"]([old])
+    assert "Server recommends" not in text and "Accept is blocked: " in text, text
+
+
+def _one_period(s):
+    """The digest's rule for a sentence's end, written here apart from the bot's _qdig_period: exactly one."""
+    return s if s.endswith(".") else s + "."
+
+
+def _group_advice(ns, pick):
+    """The advice part of an entry as ONE row gives it: its word, its sentence and its blocked reason."""
+    def md(s):
+        return ns["_qdig_md"](s, ns["QDIG_BLOCKED_MAX"])
+    return ("Server recommends: " + ns["QDIG_RECOMMEND_WORDS"][pick["recommend"]] + ". " + md(pick["recommend_why"])
+            + " Accept is blocked: " + _one_period(md(pick["accept_blocked_reason"])))
+
+
+def _group_failures(ns, groups):
+    return [n for n, (rows, pick) in enumerate(groups) if _group_advice(ns, pick) not in ns["_qdig_entry"](rows)]
+
+
+def test_hr2_a_mixed_game_takes_its_advice_and_reason_from_one_row():
+    """A game whose reports have different verdicts: the advice and the blocked reason are both the first
+    blocked row's. Games: (0) an allowed report, then a later-game block; (1) D1's unchecked row, then a
+    later-game block; (2) the same two the other way round. D1's unchecked row shows the list's
+    QDIG_ELIGIBILITY_FAILED, never the read-budget words. MUTANTS: the advice taken from the first row; the
+    reason taken from the first row; the advice taken from the last blocked row."""
+    f = fx.facts("C2")
+    allowed = feed_row(fx.row("C2"), f, gate=(0, 0))
+    later = feed_row(fx.row("C2"), f)
+    unchecked = feed_row(fx.row("C2"), f, gate=None)
+    assert [(r["blocked_key"], r["recommend"]) for r in (allowed, later, unchecked)] == [
+        ("", "accept"), ("later", "credit"), ("unchecked", "wait")]
+    assert unchecked["accept_blocked_reason"] == main.QDIG_ELIGIBILITY_FAILED
+    assert "read budget" not in unchecked["accept_blocked_reason"]
+    groups = [([allowed, later], later), ([unchecked, later], unchecked), ([later, unchecked], later)]
+    ns, _channel, _ = new_bot(FakeFeed([]))
+    assert _group_failures(ns, groups) == []
+    for old, new, red in (("pick = blocked[0] if blocked else r0", "pick = r0", [0]),
+                          ("blocked[0].get('accept_blocked_reason')", "r0.get('accept_blocked_reason')", [0]),
+                          ("pick = blocked[0] if blocked else r0", "pick = blocked[-1] if blocked else r0", [1, 2])):
+        m, _c, _ = mutant_bot(FakeFeed([]), old, new)
+        assert _group_failures(m, groups) == red, ("MUTANT not red as named", new)
+
+
+MAIN_SRC = os.path.join(HERE, "..", "api", "main.py")
+UNCHECKED_LINE = ("Server recommends: Wait. The server could not check just now. Look again later. "
+                  "Accept is blocked: The server could not check whether these players have played since; "
+                  "try again later.")
+
+
+def _feed_keys_with(old, new):
+    """main._qdig_feed_keys compiled from main.py's text with ONE planted change (`old`, found exactly once in
+    the function, made `new`), run in a copy of main's own globals."""
+    with open(MAIN_SRC, encoding="utf-8") as fh:
+        src = fh.read()
+    start = src.index("\ndef _qdig_feed_keys(") + 1
+    end = re.compile(r"\n(?=\S)").search(src, src.index("\n", start)).start() + 1
+    fn = src[start:end]
+    assert fn.count(old) == 1, ("the planted text is not found exactly once", old)
+    ns = dict(vars(main))
+    exec(compile(fn.replace(old, new), MAIN_SRC, "exec"), ns)
+    return ns["_qdig_feed_keys"]
+
+
+def test_hr2_d1_unchecked_row_renders_the_lists_text():
+    """D1's row whose verdict was not computed within the read budget shows the list's QDIG_ELIGIBILITY_FAILED,
+    and this RENDERED line is pinned. Green base: the real _qdig_feed_keys gives UNCHECKED_LINE. MUTANT: the
+    old literal put back in the feed's gate=None branch; the pinned line is gone and the read-budget words show."""
+    f = fx.facts("C2")
+    ns, _channel, _ = new_bot(FakeFeed([]))
+    row = feed_row(fx.row("C2"), f, gate=None)
+    lines = ns["_qdig_entry"]([row]).split("\n")
+    assert UNCHECKED_LINE in lines, lines[-3:]
+    keys = _feed_keys_with("None, QDIG_ELIGIBILITY_FAILED", 'None, "not computed within the read budget"')
+    r = fx.row("C2")
+    old = dict(row, **keys(r, fx.judge(main, r, f), f, None))
+    text = ns["_qdig_entry"]([old])
+    assert UNCHECKED_LINE not in text.split("\n") and "read budget" in text, "MUTANT not red: the old literal back"
+
+
+def _period_failures(ns):
+    """The four cases of a sentence's end in an entry, each by its name when its line is not as expected."""
+    f = fx.facts("C2")
+    base = feed_row(fx.row("C2"), f)
+    cases = (("reason with a period", dict(base, accept_blocked_reason="The lobby is still open."),
+              "Accept is blocked: The lobby is still open."),
+             ("reason without one", dict(base, accept_blocked_reason="The lobby is still open"),
+              "Accept is blocked: The lobby is still open."),
+             ("empty reason", dict(base, accept_blocked_reason=""),
+              "Accept is blocked: the server gave no reason."),
+             ("reporter ending in a period", dict(base, reporter_name="J.R."), "Reported by J.R. 1 report."))
+    bad = []
+    for name, row, want in cases:
+        lines = ns["_qdig_entry"]([row]).split("\n")
+        tail = want.split(": ", 1)[0] if want.startswith("Accept") else "Reported by"
+        hit = [x for x in lines if tail in x]
+        if len(hit) != 1 or not hit[0].endswith(want) or ".." in hit[0].replace("...", ""):
+            bad.append(name)
+    return bad
+
+
+def test_hr2_a_sentence_ends_with_one_period():
+    """_qdig_period, applied outside _qdig_md where a server text ends a sentence (the blocked reason, the
+    reporter names): a text that ends in a period gets none added, any other gets one, the empty reason reads
+    as today. Green base: the real helper, all four cases as written. MUTANT: the helper's test removed (a
+    period always added), so the two texts that end in one show a doubled period."""
+    ns, _channel, _ = new_bot(FakeFeed([]))
+    assert _period_failures(ns) == []
+    m, _c, _ = mutant_bot(FakeFeed([]), 'return text if text.endswith(".") else text + "."', 'return text + "."')
+    assert _period_failures(m) == ["reason with a period", "reporter ending in a period"], \
+        "MUTANT not red as named: the helper's test removed"

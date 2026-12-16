@@ -93,6 +93,17 @@ ParseGame[pstats] and Parse[pstats_v]. At the trial join of the two
 stats ends are case labels of the same wire parser whose base ends the
 fold's traversal no longer reaches; the attach tool on the joined tree
 confirms the table or names the ends it must gain.
+On the 422 lane's tree (main's traversal, before F2):
+1152 with the session report's play stats: the wire parser's case labels
+of ParsePlayStats, ParseGame[pstats] and Parse[pstats_v]; 1156 with
+ROSTER-OWNER-1: the roster answer's status words in AdminRosterOkText; 1159 with FIX-475: harmony:PickCallInFence.cs:PickCallInFence_CallInPatch.Postfix#1(MapManager.RPCA_CallInNewMapAndMovePlayers), harmony:PickCallInFence.cs:PickCallInFence_DealPatch.Postfix#3(CardChoice.ReplaceCards), harmony:PickCallInFence.cs:PickCallInFence_StartPickPatch.Prefix#3(CardChoice.StartPick); 1173 with FOLD-1211: harmony:AbyssalRoundReset.cs:AbyssalRoundResetPatch.Cleanup(GM_ArmsRace.RPCA_NextRound), harmony:AbyssalRoundReset.cs:AbyssalRoundResetPatch.Postfix#1(GM_ArmsRace.RPCA_NextRound), harmony:PhoenixLifeGuard.cs:PhoenixDiagFinalDeathPatch.Prefix#3(HealthHandler.RPCA_Die), harmony:PhoenixLifeGuard.cs:PhoenixLifeSerialPatch.Cleanup#2(HealthHandler.RPCA_Die_Phoenix), harmony:PhoenixLifeGuard.cs:PhoenixLifeSerialPatch.Prefix#2(HealthHandler.RPCA_Die_Phoenix), harmony:PhoenixLifeGuard.cs:PhoenixOwnerSendPatch.Prefix#1(?), harmony:PoisonSync.cs:PoisonArmPatch.Prefix#5(RayHitPoison.DoHitEffect), harmony:PoisonSync.cs:PoisonDeathFlushPatch.After#6(HealthHandler.RPCA_Die), harmony:PoisonSync.cs:PoisonFirstPointPatch.After#3(MapManager.RPCA_CallInNewMapAndMovePlayers), harmony:PoisonSync.cs:PoisonFirstPointPatch.Cleanup#5(MapManager.RPCA_CallInNewMapAndMovePlayers), harmony:PoisonSync.cs:PoisonHitBracketPatch.Prefix#4(ProjectileHit.Hit), harmony:PoisonSync.cs:PoisonPhoenixBoundaryPatch.After#5(HealthHandler.RPCA_Die_Phoenix), harmony:PoisonSync.cs:PoisonPointBoundaryPatch.After#4(?), harmony:PoisonSync.cs:PoisonVerdictSendPatch.Prefix#2(?), harmony:PoisonSync.cs:PoisonWholeRoomStartPatch.Before#2(GM_ArmsRace.DoStartGame), harmony:PoisonSync.cs:PoisonWholeRoomStartPatch.Cleanup#3(GM_ArmsRace.DoStartGame), harmony:PoisonSync.cs:SawPointEvidencePatch.Before#1(Saw.Update), harmony:RadianceTargetFix.cs:RadianceTargetPatch.Cleanup(LineRangeEffect.Update), harmony:RadianceTargetFix.cs:RadianceTargetPatch.Postfix(LineRangeEffect.Update), harmony:RadianceTargetFix.cs:RadianceTargetPatch.Prefix(LineRangeEffect.Update). The merge of the client fold into the 422
+tip held both sides' rows until the attach tool re-derived the table on
+the merged tree. On the desktop line's merged tree (claude/desktop-1212 at
+cc126663, 12 Dec 2026) the attach tool prints unresolved=39: the four T8
+Harmony ends and 35 more, the rows FIX5_ENDS holds, each kept as it stood
+in the list before.
+On main's own tree: 1157 with bug 459's PrintWireRules.cs using-directive end, which hangs on a member that
+this tree's traversal does not reach.
 """
 from __future__ import annotations
 
@@ -856,6 +867,8 @@ def test_h1_fix5_the_end_table_is_every_unresolved_end_beyond_the_four(attach4):
     # ends beyond that hop left the graph
     # the trial join (claude/b11-trial-1201): the fold's 35 kept; the stack's 1152 counted main's traversal
     # before F2; the attach tool on the joined tree confirms the count (see the module docstring)
+    # the merge of the client fold into the 422 tip held both sides' rows until the attach tool re-derived them;
+    # the desktop line's merged tree (cc126663, 12 Dec 2026): attach prints unresolved=39, the four T8 ends and these 35
     assert len(names) == len(set(names)) == len({i for i, n, m in FIX5_ENDS}) == 35
     extra = set(att["unresolved"]) - set(names)
     assert len(extra) == 4 and RESET_MENU in extra, sorted(extra)

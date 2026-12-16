@@ -4255,7 +4255,7 @@ async def lifespan(app: FastAPI):
                 tasks.append(asyncio.create_task(_pc_steam_sweep_loop()))
             # Automatic post-match log retention (v1.41.0 Item 3). PRIMARY
             # ONLY: every pass DELETEs, and a delete raises in recovery. This
-            # is the ONLY thing that enforces the fourteen-day rule -- the
+            # is the ONLY thing that enforces the retention period -- the
             # opportunistic prune inside the upload route collects nothing once
             # uploads stop, which is precisely when a corpus needs collecting.
             #
@@ -5117,7 +5117,7 @@ async def _ovt_horizon_candidates(db, days: int, limit: int):
     Idleness is measured from SERVER-CLOCK columns only: `ovt_series.created_at`
     (NOW() at insert) and, per game, `GREATEST(ovt_matches.ended_at,
     ovt_matches.created_at)` — the report sink writes `ended_at` as NOW()
-    (PIN main.py:61150 ":started, NOW(),") and `created_at` defaults to NOW()
+    (PIN main.py:61157 ":started, NOW(),") and `created_at` defaults to NOW()
     by schema. `ovt_matches.started_at`
     is the one client-supplied stamp on that row and is deliberately NOT read
     here: a client-attested value may only move the server toward the
@@ -5183,7 +5183,7 @@ async def _ovt_settle_horizon_row(db, series_id, days: int) -> bool:
     report advances the tally and can complete the series. The bound the code
     actually holds is the ordering one — this settlement and that report
     serialise on the same series row lock: the report sink's lock waits
-    (PIN main.py:60948 "SELECT * FROM ovt_series WHERE id = :sid FOR NO KEY UPDATE"),
+    (PIN main.py:60955 "SELECT * FROM ovt_series WHERE id = :sid FOR NO KEY UPDATE"),
     this one declines. Whichever commits second observes the first, and a
     report arriving after the void is recorded and paid on the settled-without
     -play arm of `submit_ovt_match` rather than lost.
@@ -5253,7 +5253,7 @@ async def _ovt_settle_horizon_row(db, series_id, days: int) -> bool:
         return False
     # 'canceled', one L. Every other ovt path uses that spelling and the
     # continuation's prior-series lookup filters on it
-    # (PIN main.py:60153 "WHERE status IN ('completed', 'canceled', 'cancelled')"); the
+    # (PIN main.py:60160 "WHERE status IN ('completed', 'canceled', 'cancelled')"); the
     # janitor's original 'cancelled' made its own rows invisible to that lookup
     # and backend/sql/145_ovt_status_spelling.sql had to normalise them. A third
     # spelling would reopen that hole, so the VOID is carried by
@@ -8321,15 +8321,15 @@ _VOIDED_STREAK_BUILD = 1
 # (#306). Absent on any build before it.
 _BAN_SWEEP_BUILD = 1
 
-# QAPPLY-1: 1 = this build's Accept of a held FFA report applies the game
-# through the report route's body (_qapply_run) and its Credit route pays XP
-# and gold without ratings, reported on /health as `qapply_build`. It names
-# build identity only: a stale box answers the same keys on every GET the
-# train reads, so without it the train could not tell a refreshed box from a
-# stale one (learnings 780, 794, 1186). A code constant, equal on both boxes
-# by construction, probed by the release train and read by nothing else
-# (#306). Absent on any build before it.
-_QAPPLY_BUILD = 1
+# QAPPLY-1: 1 = Accept of a held FFA report applies the game through the
+# report route's body (_qapply_run) and Credit pays XP and gold without
+# ratings; 2 = HELD-REPORTS-2: also, the held-report list and the digest feed
+# carry the server's recommendation. Reported on /health as `qapply_build`;
+# build identity only: without it the train could not tell a refreshed box
+# from a stale one (learnings 780, 794, 1186). A code constant, the same on
+# every box that runs this build, probed by the release train and read by
+# nothing else (#306). Absent before QAPPLY-1; 1 before HELD-REPORTS-2.
+_QAPPLY_BUILD = 2
 # Release-train verification plumbing, not a design mechanism: the build
 # marker of the batch in which typed text in the api's Discord channel posts,
 # stream posts and DMs, and in the bot's own messages, passes one helper once
@@ -8436,11 +8436,11 @@ async def health_check(db: AsyncSession = Depends(get_db)):
                               aer_popgate_build=_AER_POPGATE_BUILD,
                               voided_streak_build=_VOIDED_STREAK_BUILD,
                               admin_evidence_population=_admin_evidence.population_health_word(),
-                              mail_spam_case_lock_build=_MAIL_SPAM_CASE_LOCK_BUILD,
+                              mail_spam_case_lock_build=_MAIL_SPAM_CASE_LOCK_BUILD, price_attest_build=_PRICE_ATTEST_BUILD,
                               modlog_build=_MODLOG_BUILD, admin_overview_build=_ADMIN_OVERVIEW_BUILD, roster_owner_build=_ROSTER_OWNER_BUILD,
                               review_calibrate_build=_REVIEW_CALIBRATE_BUILD, qapply_build=_QAPPLY_BUILD, lfp_casual_build=_LFP_CASUAL_BUILD,
                               ban_sweep_build=_BAN_SWEEP_BUILD, ban_answers_build=_BAN_ANSWERS_BUILD, ban_record_build=_BAN_RECORD_BUILD,
-                              bot_text_build=_BOT_TEXT_BUILD, leave_free_build=_LEAVE_FREE_BUILD,
+                              bot_text_build=_BOT_TEXT_BUILD, leave_free_build=_LEAVE_FREE_BUILD, query_text_build=_QUERY_TEXT_BUILD,
                               account_deletion_lock_build=_ACCOUNT_DELETION_LOCK_BUILD,
                               build_manifest=_build_manifest.health_word(),
                               review_eval=_review_rules.review_eval(),
@@ -8522,11 +8522,11 @@ async def health_check(db: AsyncSession = Depends(get_db)):
                               aer_popgate_build=_AER_POPGATE_BUILD,
                               voided_streak_build=_VOIDED_STREAK_BUILD,
                               admin_evidence_population=_admin_evidence.population_health_word(),
-                              mail_spam_case_lock_build=_MAIL_SPAM_CASE_LOCK_BUILD,
+                              mail_spam_case_lock_build=_MAIL_SPAM_CASE_LOCK_BUILD, price_attest_build=_PRICE_ATTEST_BUILD,
                               modlog_build=_MODLOG_BUILD, admin_overview_build=_ADMIN_OVERVIEW_BUILD, roster_owner_build=_ROSTER_OWNER_BUILD,
                               review_calibrate_build=_REVIEW_CALIBRATE_BUILD, qapply_build=_QAPPLY_BUILD, lfp_casual_build=_LFP_CASUAL_BUILD,
                               ban_sweep_build=_BAN_SWEEP_BUILD, ban_answers_build=_BAN_ANSWERS_BUILD, ban_record_build=_BAN_RECORD_BUILD,
-                              bot_text_build=_BOT_TEXT_BUILD, leave_free_build=_LEAVE_FREE_BUILD,
+                              bot_text_build=_BOT_TEXT_BUILD, leave_free_build=_LEAVE_FREE_BUILD, query_text_build=_QUERY_TEXT_BUILD,
                               account_deletion_lock_build=_ACCOUNT_DELETION_LOCK_BUILD,
                               build_manifest=_build_manifest.health_word(),
                               review_eval=_review_rules.review_eval(),
@@ -10406,7 +10406,7 @@ async def admin_seat_evidence(
     await _require_admin(db, admin_steam_id, "seat_evidence", target, hmac_signature)
     if (match_id is None) == (stable_game_key is None):
         raise HTTPException(400, "Give exactly one of match_id or stable_game_key")
-    return await _sev.admin_view(db, match_id=str(match_id) if match_id else None,
+    _query_text_or_422(stable_game_key, "stable_game_key"); return await _sev.admin_view(db, match_id=str(match_id) if match_id else None,  # noqa: E702 ZERO-BYTE-1: the view binds the key as text (one line: main.py's line keys stay put)
                                  stable_game_key=stable_game_key,
                                  rs=_review_rules.current_rules().ruleset)
 
@@ -10475,7 +10475,7 @@ async def admin_card_evidence(
     await _require_admin(db, admin_steam_id, "card_evidence", target, hmac_signature)
     if (match_id is None) == (stable_game_key is None):
         raise HTTPException(400, "Give exactly one of match_id or stable_game_key")
-    return await _cev.admin_view(db, match_id=str(match_id) if match_id else None,
+    _query_text_or_422(stable_game_key, "stable_game_key"); return await _cev.admin_view(db, match_id=str(match_id) if match_id else None,  # noqa: E702 ZERO-BYTE-1: the view binds the key as text (one line: main.py's line keys stay put)
                                  stable_game_key=stable_game_key,
                                  rs=_review_rules.current_rules().ruleset)
 
@@ -10570,7 +10570,7 @@ async def admin_combat_evidence(
     await _require_admin(db, admin_steam_id, "combat_evidence", target, hmac_signature)
     if (match_id is None) == (stable_game_key is None):
         raise HTTPException(400, "Give exactly one of match_id or stable_game_key")
-    return await _cbev.admin_view(db, match_id=str(match_id) if match_id else None,
+    _query_text_or_422(stable_game_key, "stable_game_key"); return await _cbev.admin_view(db, match_id=str(match_id) if match_id else None,  # noqa: E702 ZERO-BYTE-1: the view binds the key as text (one line: main.py's line keys stay put)
                                  stable_game_key=stable_game_key,
                                  rs=_review_rules.current_rules().ruleset)
 
@@ -10668,7 +10668,7 @@ async def admin_identity_clock_evidence(
     await _require_admin(db, admin_steam_id, "identity_clock_evidence", target, hmac_signature)
     if (match_id is None) == (stable_game_key is None):
         raise HTTPException(400, "Give exactly one of match_id or stable_game_key")
-    return await _ice.ice_admin_view(db, match_id=str(match_id) if match_id else None,
+    _query_text_or_422(stable_game_key, "stable_game_key"); return await _ice.ice_admin_view(db, match_id=str(match_id) if match_id else None,  # noqa: E702 ZERO-BYTE-1: the view binds the key as text (one line: main.py's line keys stay put)
                                      stable_game_key=stable_game_key)
 
 
@@ -26224,10 +26224,10 @@ async def _chat_moderator_scope(db: AsyncSession, steam_id: str):
 
     The moderator set is built from LIVE grants only (revoked_at IS NULL), so
     a revoked grant loses authority on the very next call with no cache to
-    invalidate. Zero-data callers (unknown steam_id, no grants) get
-    (None, None) rather than raising — every caller turns that into a 403.
-    """
-    if not steam_id:
+    invalidate. An empty or unknown steam_id, or a grantless one that is not an
+    admin, gets (None, None), and each caller decides what that answers: most
+    answer 403, a target check no moderator. A steam_id no text bind can carry is refused 422 before any read."""
+    if not steam_id or not _query_text_or_422(steam_id, "steam_id"):   # ZERO-BYTE-1: what no text bind can carry is refused 422, never bound
         return (None, None)
     if await _is_admin(db, steam_id):
         return ("admin", None)
@@ -26640,7 +26640,7 @@ async def chat_moderate_delete(req: _ChatModDeleteReq, request: Request,
     over `admin:{admin}:chat_delete:{message_id}`; moderators prove identity
     with their Steam session (they have no admin secret)."""
     # Bans part 2a: an actively banned moderator is refused on both branches.
-    await _ban_lock_and_gate(db, [req.steam_id], request)
+    _query_text_or_422(req.steam_id, "steam_id"); await _ban_lock_and_gate(db, [req.steam_id], request)  # noqa: E702 ZERO-BYTE-1: before the lock binds it
     role, langs = await _chat_moderator_scope(db, req.steam_id)
     if role is None:
         raise HTTPException(403, "Not a chat moderator")
@@ -26741,7 +26741,7 @@ async def _chat_mod_authn(db: AsyncSession, request: Request, req, action: str, 
     """Shared identity proof for the mute/unmute pair: admin HMAC for admins,
     Steam session for scoped moderators. An actively banned moderator is
     refused first, on both branches (bans part 2a)."""
-    await _ban_lock_and_gate(db, [req.steam_id], request)
+    _query_text_or_422(req.steam_id, "steam_id"); await _ban_lock_and_gate(db, [req.steam_id], request)  # noqa: E702 ZERO-BYTE-1: before the lock binds it
     role, langs = await _chat_moderator_scope(db, req.steam_id)
     if role is None:
         raise HTTPException(403, "Not a chat moderator")
@@ -27665,7 +27665,7 @@ async def internal_chat_discord_mute(
         raise HTTPException(422, "message_id required")
     if not _pg_text_ok(message_id):   # discord mute: the id of the message whose row names the target, before its read (r15)
         raise HTTPException(422, "message_id is not storable text")
-    actor_id = str(payload.get("actor_discord_id", "") or "")[:32]
+    actor_raw = str(payload.get("actor_discord_id", "") or ""); _query_text_or_422(actor_raw, "actor_discord_id"); actor_id = actor_raw[:32]  # noqa: E702 ZERO-BYTE-1: the value as sent, before its slice and before the mute binds it as muted_by
     actor = f"discord:{actor_id or 'unknown'}"
     actor_lang = str(payload.get("actor_channel_lang", "") or "").lower()[:16]
     mins = 0
@@ -27725,7 +27725,7 @@ async def internal_chat_lockdown(
     Messages in the GLOBAL relay channel — D1 F17's unified rule)."""
     _require_internal_key(x_internal_key)
     locked = bool(payload.get("locked"))
-    actor = f"discord:{str(payload.get('actor_discord_id', '') or 'unknown')[:32]}"
+    actor_raw = str(payload.get('actor_discord_id', '') or 'unknown'); _query_text_or_422(actor_raw, "actor_discord_id"); actor = f"discord:{actor_raw[:32]}"  # noqa: E702 ZERO-BYTE-1: the value as sent, before its slice and before the lockdown's modlog binds it
     await _set_chat_lockdown(db, locked, actor)
     await db.commit()
     _chat_lockdown_cache_set(locked)
@@ -28629,8 +28629,8 @@ def _i18n_validate(source: str, target: str, language: str) -> list:
 
 
 async def _i18n_role(db: AsyncSession, steam_id: str, language: str, scope: str):
-    """'admin' | 'moderator' | None. Admins pass every language (D3), and the
-    audit records the role distinctly."""
+    """'admin' | 'moderator' | None. Admins pass every storable language (D3); the audit records the role distinctly."""
+    _query_text_or_422(language, "lang")   # ZERO-BYTE-1: before any read; an admin returns below, and the route binds lang after
     if await _is_admin(db, steam_id):
         return "admin"
     row = (await db.execute(text(
@@ -29176,7 +29176,7 @@ async def i18n_keys(request: Request, lang: str = Query(...),
     # whole portal. Already learned once on the 4-player lock (see the
     # matching comment at the team-queue block delete).
     steam_id = await _portal_auth(request, db)
-    lang = lang.lower()[:8]
+    _query_text_or_422(lang, "lang"); lang = lang.lower()[:8]  # noqa: E702 ZERO-BYTE-1: the value as sent, before its slice and the role read
     if await _i18n_role(db, steam_id, lang, "translate") is None:
         raise HTTPException(403, "no translate grant for this language")
     if namespace is not None and namespace not in ("client", "game"):
@@ -29216,7 +29216,7 @@ async def i18n_key_history(request: Request, key_id: str = Query(...),
     status and timestamps. Names are resolved for display; steam ids are
     included because a display name is not an identity."""
     steam_id = await _portal_auth(request, db)
-    lang = lang.lower()[:8]
+    _query_text_or_422(lang, "lang"); lang = lang.lower()[:8]  # noqa: E702 ZERO-BYTE-1: the value as sent, before its slice and the role read
     if await _i18n_role(db, steam_id, lang, "translate") is None:
         raise HTTPException(403, "no translate grant for this language")
     key_id = str(key_id)[:16]
@@ -29381,7 +29381,7 @@ async def i18n_approved_list(request: Request, lang: str = Query(...),
     it carries is destructive.
     """
     steam_id = await _portal_auth(request, db)
-    lang = lang.lower()[:8]
+    _query_text_or_422(lang, "lang"); lang = lang.lower()[:8]  # noqa: E702 ZERO-BYTE-1: the value as sent, before its slice and the role read
     if await _i18n_role(db, steam_id, lang, "translate") is None:
         raise HTTPException(403, "no translate grant for this language")
     ns = _i18n_namespace_param(namespace)
@@ -29473,7 +29473,7 @@ async def i18n_propose(payload: dict, request: Request,
                        db: AsyncSession = Depends(get_db)):
     steam_id = await _portal_auth(request, db)
     key_id = str(payload.get("key_id", ""))[:16]
-    lang = str(payload.get("language_code", "")).lower()[:8]
+    lang = str(payload.get("language_code", "")); _query_text_or_422(lang, "language_code"); lang = lang.lower()[:8]  # noqa: E702 ZERO-BYTE-1: the value as sent, before its slice and the role read
     # SHIPPED LANGUAGES ONLY (Aug-11 find 7). _i18n_role grants admins every
     # language implicitly, so without this an admin could propose+self-approve
     # a key under invented codes — each (key, language) is a distinct unit of
@@ -29553,7 +29553,7 @@ async def i18n_proposal_queue(request: Request, lang: str = Query(...),
     the count and the page.
     """
     steam_id = await _portal_auth(request, db)
-    lang = lang.lower()[:8]
+    _query_text_or_422(lang, "lang"); lang = lang.lower()[:8]  # noqa: E702 ZERO-BYTE-1: the value as sent, before its slice and the role read
     if await _i18n_role(db, steam_id, lang, "translate") is None:
         raise HTTPException(403, "no translate grant for this language")
     status = status if status in ("pending", "approved", "rejected", "superseded") else "pending"
@@ -29825,7 +29825,7 @@ async def i18n_revert(payload: dict, request: Request,
     non-admins, but that is cosmetic — THIS check is the boundary."""
     steam_id = await _portal_auth(request, db)
     key_id = str(payload.get("key_id", ""))[:16]
-    lang = str(payload.get("language_code", "")).lower()[:8]
+    lang = str(payload.get("language_code", "")); _query_text_or_422(lang, "language_code"); lang = lang.lower()[:8]  # noqa: E702 ZERO-BYTE-1: the value as sent, before its slice and the role read
     role = await _i18n_role(db, steam_id, lang, "translate")
     if role is None:
         raise HTTPException(403, "no translate grant for this language")
@@ -40723,7 +40723,7 @@ async def purchase_item(
     sku: str = Query(...),
     sig: str = Query(...),
     expected_price: int | None = Query(None, ge=0,
-                                       description="Music only: the price the buyer's painted row showed"),
+                                       description="The price the buyer's painted row showed. When sent, for any kind, it must equal the live price (409 price_changed)"),
     db: AsyncSession = Depends(get_db),
 ):
     """Buy an item. HMAC signs 'buy:{steam_id}:{sku}'. Server rejects if:
@@ -40742,8 +40742,8 @@ async def purchase_item(
         lock inside this transaction (M5/M6/M7 — an artist edit racing the
         buyer 409s with machine-readable 'price_changed' instead of debiting
         a price the buyer never saw). expected_price is an honest-UI
-        attestation, not price authority (R10): a modified client sending the
-        live price simply performs a normal purchase."""
+        attestation, not price authority (R10). Sent for ANY kind, it is compared
+        too (PRICE-ATTEST-1); sending the live price is a normal purchase."""
     await _check_steam_session(request, steam_id, db)
     if not MATCH_HMAC_SECRET:
         raise HTTPException(status_code=503, detail="HMAC not configured")
@@ -40882,18 +40882,18 @@ async def purchase_item(
     # attribution decision; the ORM `item.price` is never consulted for
     # money, so the compared and debited amounts are the same number).
     price = live_price
-    if is_music:
-        # N2: compare whenever the caller attested a price (attributed rows
-        # are REQUIRED to above; an unattributed row's optional attestation
-        # is still honored — its price only moves by migration, so a
-        # mismatch there means the client painted a stale catalog).
-        if expected_price is not None and price != expected_price:
-            # Machine-readable (M7): the client refetches + repaints and
-            # requires a NEW click — never an automatic retry at the new
-            # price. Carrying the live price lets the repaint be immediate.
-            raise HTTPException(status_code=409, detail={
-                "error": "price_changed", "price": price,
-            })
+    # Compared whenever the caller attested a price, for EVERY kind
+    # (PRICE-ATTEST-1; music only before it). Attributed music rows must
+    # attest (above); any other caller may omit it and is then charged the
+    # live price, as before. An artist's set-price moves any kind's price,
+    # so a card painted before such an edit can show a stale number.
+    if expected_price is not None and price != expected_price:
+        # Machine-readable (M7): the client refetches + repaints and
+        # requires a NEW click — never an automatic retry at the new
+        # price. Carrying the live price lets the repaint be immediate.
+        raise HTTPException(status_code=409, detail={
+            "error": "price_changed", "price": price,
+        })
 
     balance = (player.gold_earned or 0) - (player.gold_spent or 0)
     if balance < price:
@@ -51704,8 +51704,9 @@ async def list_bug_reports(
     # admin SEE which row is which once the page has been fetched, and that
     # field's default in schemas.py exists precisely so an OLDER admin client
     # ignores the key. This parameter is what makes the two separable by
-    # QUERY. Omitted, the list is unchanged and shows both -- an admin should
-    # be able to see automatic uploads, just not have to wade through them.
+    # QUERY. Omitted, the list holds player-filed reports only (kind='report');
+    # `kind=all` or `kind=ALL` lists both kinds, and `kind=auto` the automatic
+    # uploads alone.
     kind: str | None = Query(None, max_length=16),
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
@@ -51716,40 +51717,46 @@ async def list_bug_reports(
         raise HTTPException(403, "Not an admin")
     if not _verify_admin_hmac(admin_steam_id, "bug_reports", "list", hmac_signature):
         raise HTTPException(403, "Invalid admin signature")
-
+    _query_text_or_422(status, "status"); _query_text_or_422(severity, "severity"); _query_text_or_422(kind, "kind")  # noqa: E702 ZERO-BYTE-1: each filter is bound as text below (one line: main.py's line keys stay put)
     filters = []
     params: dict = {"limit": limit, "offset": offset}
     if status:
-        filters.append("status = :status")
+        filters.append("status = CAST(:status AS text)")
         params["status"] = status.lower()
     if severity:
-        filters.append("severity = :severity")
+        filters.append("severity = CAST(:severity AS text)")
         params["severity"] = severity.lower()
-    if kind:
-        filters.append("kind = :kind")
+    if not kind:
+        filters.append("kind = 'report'")
+    elif kind not in ("all", "ALL"):
+        filters.append("kind = CAST(:kind AS text)")
         params["kind"] = kind.lower()
     where = " WHERE " + " AND ".join(filters) if filters else ""
     # `kind` is SELECTed and carried out: an automatic post-match upload
     # (migration 336) and a player-filed ticket are otherwise the same row in
-    # this list, and the triage actions beside them -- status, comment -- mean
-    # completely different things for the two. The list is deliberately not
-    # filtered to kind='report' BY DEFAULT -- an admin should be able to see
-    # automatic uploads, just not mistake one for a ticket somebody is waiting
-    # on, and not have to page past them to find one. `?kind=report` is the
-    # filter that does the second half; the default answers as it always did.
+    # this list. No kind, or an empty `kind=`, lists player-filed reports only:
+    # the in-game admin list sends none, and an automatic log there read as an
+    # open, low ticket. Exactly two spellings, `kind=all` and `kind=ALL`, list
+    # both kinds in the same order (round 2). Any other value -- a mixed
+    # spelling such as `All` included -- is lowercased and bound as text, as
+    # the release before this one bound every kind, so `auto` or `report`
+    # selects one kind and an unknown value, `All` among them, selects nothing.
     #
-    # AN OLD API BOX IGNORES AN UNKNOWN QUERY PARAMETER AND ANSWERS 200 (#266).
-    # A new admin client asking for `kind=report` against a box that has not
-    # been deployed yet gets the UNFILTERED list back, looking filtered. That
-    # is the standby-drift signature exactly, and it is why this endpoint has
-    # to be live on both boxes before the filter is trusted.
+    # EVERY BOUND VALUE IS TYPED IN THE STATEMENT (round 2): status, severity
+    # and kind by `CAST(... AS text)`, the page by `CAST(... AS integer)`, so
+    # no parameter's type is left to the expression around it (#275/#448).
+    #
+    # AN OLD API BOX ANSWERS BY THE OLD RULE (#266): no kind lists both kinds
+    # there, and `kind=all` is bound as a kind and lists nothing. A tool asking
+    # for `kind=all` must see this endpoint live on both boxes before it trusts
+    # an empty page.
     rows = await db.execute(
         text(f"""SELECT id, bug_number, created_at, steam_id, display_name, mod_version,
                         severity, category, status, description,
                         log_filename, log_bytes, kind
                    FROM bug_reports{where}
                   ORDER BY created_at DESC
-                  LIMIT :limit OFFSET :offset"""),
+                  LIMIT CAST(:limit AS integer) OFFSET CAST(:offset AS integer)"""),
         params,
     )
     return {
@@ -51902,7 +51909,7 @@ async def ack_bug_report_posted(
     expected = os.getenv("API_SECRET_KEY", "")
     if not expected or x_internal_key != expected:
         raise HTTPException(status_code=403, detail="Invalid internal key")
-    res = await db.execute(text(
+    _query_text_or_422(report_id, "report_id"); res = await db.execute(text(  # noqa: E702 ZERO-BYTE-1: after the key check, before the UPDATE binds it
         "UPDATE bug_reports SET channel_posted_at = NOW() "
         "WHERE id::text = :rid AND channel_posted_at IS NULL"
     ), {"rid": report_id})
@@ -79101,6 +79108,15 @@ def _qapply_number_text(tail, expected: int) -> str:
     return _QAPPLY_TEXTS["behind"].format(tail=int(tail))
 
 
+def _qapply_number_key(tail, expected: int) -> str:
+    """The _QAPPLY_TEXTS key of _qapply_number_text's sentence, in its order (HELD-REPORTS-2: the list's blocked_key)."""
+    if tail is None:
+        return "no_number"
+    if int(tail) > int(expected):
+        return "ahead"
+    return "behind"
+
+
 def _qapply_refusal_text(reason: str, report, progress) -> str:
     """The admin's sentence for a refusal of the body's capture helper under
     the replay (the word it would have stored)."""
@@ -79434,6 +79450,15 @@ def _qapply_gate_text(g: dict) -> str:
     return _QAPPLY_TEXTS["rating"].format(n=max(1, int(g["drift"])))
 
 
+def _qapply_gate_key(g: dict) -> str:
+    """The _QAPPLY_TEXTS key of _qapply_gate_text's sentence, in its order (HELD-REPORTS-2: the list's blocked_key)."""
+    if not g["clock_ok"]:
+        return "clock"
+    if g["later"]:
+        return "later"
+    return "rating"
+
+
 def _qapply_held_check(row, body):
     """The refusals both actions share before they touch the lobby: the mode,
     the word, and the stored body. Returns a _QAPPLY_TEXTS key, or None."""
@@ -79450,10 +79475,12 @@ async def _qapply_verdict(db, row, body) -> dict:
     """The list's and the digest's verdict for one held row: the READ form of the actions' checks (the
     receipt and the 168 bound as _qapply_held, the bans, the signature, the service accounts, _ffa_report_verify,
     the record, the game's claim, a lobby a ban ended, Credit's lobby test, the gate and the seat rules), with no row lock or key;
-    advisory: Accept and Credit decide again under their locks. {"can_accept", "accept_blocked_reason", "can_credit"}."""
+    advisory: Accept and Credit decide again under their locks. {"can_accept", "accept_blocked_reason", "can_credit",
+    "blocked_key"}: blocked_key is the _QAPPLY_TEXTS key of accept_blocked_reason, "" when Accept is allowed
+    (HELD-REPORTS-2; _qapply_recommend reads the three fields can_accept, can_credit and blocked_key)."""
     def no(key, credit=False, **kw):
         return {"can_accept": False, "accept_blocked_reason": _QAPPLY_TEXTS[key].format(**kw),
-                "can_credit": credit}
+                "can_credit": credit, "blocked_key": key}
     if (await db.execute(text(_QAPPLY_SQL_RECEIPT), {"qid": str(row["id"])})).scalar():  # R10: _qapply_held's checks, its order
         return no("credited_before")
     # Item 43: a deleted participant is answered before every refusal that reads the body (_qscrub_action_gate).
@@ -79514,18 +79541,77 @@ async def _qapply_verdict(db, row, body) -> dict:
     credited = (await db.execute(text(_QAPPLY_SQL_CLAIMS_CREDITED), {"lid": str(row["group_id"])})).scalars().all()
     seat = await _qapply_reporter_refused(db, lobby, row["group_id"], expected if named is None else named, report)
 
-    def blocked(reason: str) -> dict:
+    def blocked(key: str, reason: str) -> dict:
         can_credit = named is not None and _qapply_same_lobby(report, row) and not seat  # R10, F2b: Credit's tests
         if not can_credit:
-            reason = _QAPPLY_TEXTS["no_number" if named is None else "reporter" if _qapply_same_lobby(report, row) else "incomplete"]
+            key = "no_number" if named is None else "reporter" if _qapply_same_lobby(report, row) else "incomplete"
+            reason = _QAPPLY_TEXTS[key]
         elif credited:
+            key = "sibling_credited"
             reason = _QAPPLY_TEXTS["sibling_credited"].format(g=int(credited[-1]))
-        return {"can_accept": False, "accept_blocked_reason": reason, "can_credit": can_credit}
+        return {"can_accept": False, "accept_blocked_reason": reason, "can_credit": can_credit, "blocked_key": key}
     if not gate["ok"]:
-        return blocked(_qapply_gate_text(gate))
+        return blocked(_qapply_gate_key(gate), _qapply_gate_text(gate))
     if _ffa_game_number_refusal(tail, expected):
-        return blocked(_qapply_number_text(tail, expected))
-    return no("reporter") if seat else {"can_accept": True, "accept_blocked_reason": "", "can_credit": False}
+        return blocked(_qapply_number_key(tail, expected), _qapply_number_text(tail, expected))
+    return no("reporter") if seat else {"can_accept": True, "accept_blocked_reason": "", "can_credit": False, "blocked_key": ""}
+
+
+# HELD-REPORTS-2 (the held-report advice table, as ruled 2026-12-07): the server's recommendation for
+# one held row, a pure function of the verdict's can_accept, can_credit and blocked_key. Each row:
+# (row, can_accept values, can_credit values, blocked_key values, recommend, why), where why is one sentence or a
+# sentence per key. The rows are disjoint and matched exactly; a combination no row holds is _QAPPLY_RECOMMEND_OTHER.
+# A why is a fixed sentence with no number (the blocked reason shown beside it carries the figures), at most 140
+# characters, with no brace, bracket or double quote (the clients read the answer by hand). "unchecked" is the
+# blocked_key of a verdict that failed or did not start (the list's or D1's): both show QDIG_ELIGIBILITY_FAILED.
+_QAPPLY_RECOMMEND = (
+    ("1", (True,), (False,), ("",), "accept",
+     "The server can record this game now, as it was reported, with ratings."),
+    ("2", (False,), (True,), ("later", "rating", "behind"), "credit",
+     "The game can no longer be recorded with ratings, but Credit can still pay its XP and gold."),
+    ("3", (False,), (True,), ("ahead",), "wait",
+     "An earlier game of this lobby must be recorded first. Accept that report if it is held; "
+     "if it never comes, Credit pays this one."),
+    ("4", (False,), (True,), ("sibling_credited",), "decide",
+     "Another report of this lobby was already credited. Credit this one only if it is a different game; "
+     "otherwise discard it."),
+    ("5", (False,), (False,), ("lobby_open", "readmit", "clock", "retry", "unchecked"), "wait", {
+        "lobby_open": "The lobby is still open. Look again after it has closed.",
+        "readmit": ("This lobby let players rejoin in the middle of a game, and such reports cannot be applied yet. "
+                    "Leave it for now."),
+        "clock": "Leave it for now; the server checks it again each time the list is read.",
+        "retry": "The server could not check just now. Look again later.",
+        "unchecked": "The server could not check just now. Look again later."}),
+    ("6", (False,), (False,), ("credited_before",), "discard",
+     "This report's XP and gold were already credited. Discard it."),
+    ("7", (False,), (False,), ("settled_by_hand", "recorded", "game_credited", "no_number", "word"), "discard",
+     "Nothing is left to record or pay from this report. Discard it."),
+    ("8", (False,), (False,), ("body", "unsigned", "no_lobby", "service", "account", "roster", "shape", "incomplete",
+                               "leave_figure", "limit", "downgrade", "reporter", "lobby_state"), "discard",
+     "This report cannot be applied. Discard it; if a player says a real game is missing, tell Sid."),
+    ("9", (False,), (False,), ("team",), "decide",
+     "Team reports cannot be applied or credited yet. Leave it, or discard it if the players do not miss the game."),
+    ("P1", (False,), (False,), ("ledger",), "wait",
+     "The server could not check just now. Look again later."),
+    ("P2", (False,), (False,), ("ban_ended",), "discard",
+     "A ban ended this lobby, so its games are not recorded. Discard it."),
+    ("P3", (False,), (False,), ("banned",), "decide",
+     "A player of this game is banned, and nothing is recorded while the ban lasts. "
+     "Leave it until the ban ends, or discard it."),
+)
+_QAPPLY_RECOMMEND_OTHER = ("10", "decide",
+                           "The server cannot tell which action fits; read the reason and decide, or leave it.")
+
+
+def _qapply_recommend(can_accept, can_credit, blocked_key) -> tuple:
+    """(recommend, recommend_why) for the verdict's three fields, from _QAPPLY_RECOMMEND: exactly one row, or
+    row 10. Advice only: Accept and Credit decide again under their locks, and nothing here moves a check."""
+    hits = [r for r in _QAPPLY_RECOMMEND
+            if bool(can_accept) in r[1] and bool(can_credit) in r[2] and (blocked_key or "") in r[3]]
+    if len(hits) != 1:
+        return _QAPPLY_RECOMMEND_OTHER[1], _QAPPLY_RECOMMEND_OTHER[2]
+    why = hits[0][5]
+    return hits[0][4], (why if isinstance(why, str) else why[blocked_key])
 
 
 async def _qapply_finish(db, ctx: dict, *, lobby_uuid, match_id, game: int, player_ids) -> None:
@@ -79766,7 +79852,9 @@ async def admin_list_quarantine(
     `can_credit` are computed SERVER-side from the read form of the held-report gate (_qapply_verdict: no row
     lock, so the verdict is advisory; Accept and Credit decide again under their locks). The client only renders
     them; the released client ignores `can_credit`. A verdict that failed, or that the read deadline did not let
-    start, reads QDIG_ELIGIBILITY_FAILED."""
+    start, reads QDIG_ELIGIBILITY_FAILED (blocked_key "unchecked"). HELD-REPORTS-2: `blocked_key`, `recommend` and
+    `recommend_why` are _qapply_recommend's, from the same three fields; the released client reads a row by key
+    name and ignores them."""
     async def read(h):
         try:
             await h.run(_require_admin, admin_steam_id, "quarantine", "list", hmac_signature)
@@ -79826,7 +79914,11 @@ async def admin_list_quarantine(
         for r, body in got["pairs"]:
             facts = _qscrub_row_facts(got["facts"], r)
             verdict = got["verdicts"].get(str(r["id"])) or {
-                "can_accept": False, "accept_blocked_reason": QDIG_ELIGIBILITY_FAILED, "can_credit": False}
+                "can_accept": False, "accept_blocked_reason": QDIG_ELIGIBILITY_FAILED, "can_credit": False,
+                "blocked_key": "unchecked"}
+            # HELD-REPORTS-2: the server's recommendation, from the verdict's three fields alone (no query).
+            recommend, recommend_why = _qapply_recommend(verdict["can_accept"], verdict["can_credit"],
+                                                         verdict["blocked_key"])
             # The human-readable result and reason, derived from the stored body
             # (the verbatim report, never trusted as authority): the score with
             # numbers, winner first, within the 64 characters the shipped client
@@ -79847,6 +79939,7 @@ async def admin_list_quarantine(
                 "can_accept": bool(verdict["can_accept"]),
                 "accept_blocked_reason": verdict["accept_blocked_reason"] or "",
                 "can_credit": bool(verdict["can_credit"]),
+                "blocked_key": verdict["blocked_key"] or "", "recommend": recommend, "recommend_why": recommend_why,
             })
         return {"reports": out}
 
@@ -80615,7 +80708,7 @@ def _triage_v1_cursor(after_oldest, after_mode, after_group):
         raise HTTPException(422, "a cursor needs after_oldest, after_mode and after_group together")
     if after_oldest.tzinfo is None:
         raise HTTPException(422, "after_oldest must carry a UTC offset")
-    return after_oldest, after_mode, after_group
+    _query_text_or_422(after_mode, "after_mode"); return after_oldest, after_mode, after_group  # noqa: E702 ZERO-BYTE-1: the keyset binds after_mode as varchar (one line: main.py's line keys stay put)
 
 
 # ── V1: the summary ────────────────────────────────────────────────────────
@@ -81974,9 +82067,15 @@ def _qdig_feed_keys(row, v, facts, gate) -> dict:
     rep = body["reporter"]
     rep_name = _qdig_name(facts, rep, None) if rep else None
     if gate is None:
-        can_accept, blocked = None, "not computed within the read budget"
+        can_accept, blocked = None, QDIG_ELIGIBILITY_FAILED  # the list's text for the same unchecked state
+        can_credit = False
+        blocked_key = "unchecked"
     else:
         can_accept, blocked = gate["can_accept"], gate["accept_blocked_reason"]
+        can_credit = bool(gate["can_credit"])
+        blocked_key = gate["blocked_key"]
+    # HELD-REPORTS-2: the list's recommendation, the same pure function of the same three fields.
+    recommend, recommend_why = _qapply_recommend(can_accept, can_credit, blocked_key)
     report_names = {p["steam_id"]: p["name"] for p in body["players"]}
     played = _qdig_played_at(row, body)
     return {
@@ -82000,6 +82099,7 @@ def _qdig_feed_keys(row, v, facts, gate) -> dict:
                                       if d["field"] == "winner" else d["recorded"])}
                         for d in v["differences"]],
         "can_accept": can_accept, "accept_blocked_reason": blocked,
+        "can_credit": can_credit, "blocked_key": blocked_key, "recommend": recommend, "recommend_why": recommend_why,
         "posted": row.get("digest_posted_at") is not None,
     }
 
@@ -88640,7 +88740,7 @@ async def internal_moderation_case_act(
     the core re-checks that account's grant — the bot holds no authority and
     the link is checked at act time, not at post time."""
     _require_internal_key(x_internal_key)
-    actor_discord_id = str(payload.get("actor_discord_id", "") or "")[:32]
+    actor_raw = str(payload.get("actor_discord_id", "") or ""); _query_text_or_422(actor_raw, "actor_discord_id"); actor_discord_id = actor_raw[:32]  # noqa: E702 ZERO-BYTE-1: the value as sent, before its slice and before the account read binds it
     if not actor_discord_id:
         raise HTTPException(status_code=422, detail="actor_discord_id required")
     linked = (await db.execute(text(
@@ -94005,6 +94105,34 @@ async def _lf_ovt_room_exit(db: AsyncSession, steam_id: str, cause, series_id) -
               f"its group lock, and the ping rule or the lease's expiry frees the seat: {ex!r}")
 
 
+def _query_text_or_422(value, field: str):
+    """A caller-sent value, before any statement binds it (ZERO-BYTE-1):
+    refused 422 naming the field when a text bind cannot carry it
+    (_pg_text_ok); None and every other string go on as sent. A query string
+    can carry a NUL character but never a lone surrogate (Starlette decodes
+    percent escapes as UTF-8 with replacement); a JSON body can carry either.
+    A caller that slices the value calls this first, on it as sent. It
+    stands near the end of the file, before LEAVE-FREE-1's room-form block, so
+    no line above it moves (main.py's line keys stay put); callers run later."""
+    if value is not None and not _pg_text_ok(value):
+        raise HTTPException(status_code=422, detail=f"{field} is not storable text")
+    return value
+
+
+# Release-train verification plumbing, not a design mechanism: the build
+# marker of ZERO-BYTE-1, in which these caller-sent values are refused 422,
+# before any statement binds them, when no text bind can carry them: the admin
+# bug list's filters, the four evidence views' game key, the quarantine triage
+# cursor, a steam id at the chat moderator scope, the caller's steam id in the
+# five chat moderation POSTs, the portal's language as sent and at its role read,
+# the bot's actor id (case-act, the Discord mute, the lockdown) and the report
+# id of its channel-posted ack. Build identity only: the batch adds no route,
+# and no phase of the release train sees what it changes (learnings 780, 794).
+# A code constant equal on both boxes, probed by the release train and read by
+# nothing else (#306). Reported on /health as `query_text_build`; absent before it.
+_QUERY_TEXT_BUILD = 1
+
+
 # LEAVE-FREE-1, H1 (the integrator's ruling of 2026-12-01T17:05:45Z, point 2):
 # the room name a continuation may name. Both continuations refuse a name
 # outside NORMAL FORM right after their signature check, before their first
@@ -94021,3 +94149,16 @@ def _lf_room_admitted(room) -> bool:
     goes on as today."""
     room = room or ""
     return len(room) <= 64 and room.strip() == room
+
+
+# Release-train verification plumbing, not a design mechanism: the build
+# marker of PRICE-ATTEST-1, in which /shop/purchase compares an attested
+# price (expected_price, when sent) with the locked live price for every kind
+# of item, not for music alone. It names build identity only: the batch adds
+# no route, and what it changes is seen by no phase of the release train
+# (learnings 780, 794). A code constant, equal on both boxes by construction,
+# probed by the release train and read by nothing else (#306). It stands at
+# the end of the file so that no line above it moves (main.py's line keys
+# stay put). Reported on /health as `price_attest_build`; absent on any build
+# before it.
+_PRICE_ATTEST_BUILD = 1

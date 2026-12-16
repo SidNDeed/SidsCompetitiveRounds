@@ -2098,7 +2098,7 @@ KEY_CLASSES = {
         picks player_count player_rounds_won pool_rank price
         primary_only prize_gold prize_players prize_xp queue_size rank rank_name ranked_dc_count
         ranked_series_losses ranked_series_wins rarity rating rating_after rating_before rating_change
-        rating_deviation reason_head relay_code
+        rating_deviation reason_head recommend recommend_why relay_code
         resolution result round rounds_won runner_up_signup_id scheduled_start_ts schema
         score_summary score_target seed series_id series_losses series_status series_wins
         server_error settings severity side slots solo_rounds_won status steam_id subject_steam_id

@@ -3753,6 +3753,12 @@ namespace CompetitiveRounds
             // one-shot, compat-gated, idle-states-only staging the two above
             // use, on the same always-on tick for the same reason.
             try { WeaponCooldownReset.StageCapability("tick"); } catch { }
+            // Bug 466: the round-end Abyssal reset capability, same staging rules.
+            try { AbyssalRoundReset.StageCapability("tick"); } catch { }
+            // Bug 465: the Radiance target capability, same staging rules.
+            try { RadianceTargetFix.StageCapability("tick"); } catch { }
+            // Bug 429: the one-life Phoenix capability, same staging rules.
+            try { PhoenixLifeGuard.StageCapability("tick"); } catch { }
             // Same one-shot pre-join stage for the saw-targeting capability
             // (bug #380's gated half). Self-guarded, so this is free once staged.
             try { SawTargetSync.StageCapability("tick"); } catch { }
@@ -3877,6 +3883,9 @@ namespace CompetitiveRounds
                         // disable produces.
                         try { ProximityVictimGate.RepublishCapability(); } catch { }
                         try { WeaponCooldownReset.RevokeCapability(); } catch { }
+                        try { AbyssalRoundReset.RevokeCapability(); } catch { }
+                        try { RadianceTargetFix.RevokeCapability(); } catch { }
+                        try { PhoenixLifeGuard.RevokeCapability(); } catch { }
                         try { SawTargetSync.RevokeCapability(); } catch { }
                         // Same for the DC-election capability: a disabled mod runs no
                         // election at all, and a peer counting us as a census seat
@@ -5625,6 +5634,7 @@ namespace CompetitiveRounds
         }
         public void OnRoomPropertiesUpdate(ExitGames.Client.Photon.Hashtable propertiesThatChanged)
         {
+            try { PoisonSync.OnRoomProps(propertiesThatChanged); } catch { }   // bug 472: remember the pending verdict
             // Item 19 edge E12: cr_ff (read by IsModIssuedRoom) is a ROOM
             // property that can land after the join. It triggers a fresh
             // evaluation and is logged; it never decides the face (fix pass 1,
@@ -5633,6 +5643,8 @@ namespace CompetitiveRounds
             // RJ Stage 2 (S4 step 5): an absent seat's grant (cr_tap) is
             // applied through the one seat-log writer on every client.
             try { TeamHoldPick.OnRoomProps(propertiesThatChanged); } catch { }
+            // Bug 466: the master's one verdict for this transition.
+            try { AbyssalRoundReset.OnRoomProps(propertiesThatChanged); } catch { }
         }
         public void OnMasterClientSwitched(Photon.Realtime.Player newMasterClient)
         {
@@ -5775,6 +5787,12 @@ namespace CompetitiveRounds
             // statement, before any early return below. Idempotent: with no
             // room active it only re-bases per-room state.
             try { NetworkReplicaDiagnostics.OnRoomLeft(); } catch { }
+            // Bug 475 (review r2 LOW): the pick fence's state dies with the room
+            // on this path too, since a socket loss may never reach OnLeftRoom;
+            // before the early return below, and idempotent.
+            try { PickCallInFence.ResetForRoomChange(); } catch { }
+            try { PhoenixLifeGuard.ResetForRoomChange(); } catch { }   // bug 429 r2: every room edge
+            try { PoisonSync.ResetVerdict(); } catch { }   // bug 472: every room edge
             // Broadcast r2 find 1: a full disconnect terminally resolves any
             // in-flight spectate JoinRoom op (the socket is gone; nothing can
             // deliver it). Must run before the diag early-return below.
@@ -5803,6 +5821,12 @@ namespace CompetitiveRounds
         }
         public void OnJoinedRoom()
         {
+            // Bug 475 (review r2 LOW): every join starts the pick fence afresh,
+            // whatever exit path (or none) the previous room took. First, before
+            // anything this join starts can reach a call-in.
+            try { PickCallInFence.ResetForRoomChange(); } catch { }
+            try { PhoenixLifeGuard.ResetForRoomChange(); } catch { }   // bug 429 r2: every room edge
+            try { PoisonSync.ResetVerdict(); } catch { }   // bug 472: every room edge; the room's verdict is adopted on the next read
             // The ban sweep: every join, a rejoin of the same room included,
             // begins a new stay; nothing of the last one carries over (A2).
             try { GameStateWatcher.BeginBanStay(true); } catch { }
@@ -6517,6 +6541,7 @@ namespace CompetitiveRounds
             // state is cleared. Do not use the InRoom poll here: it turns false
             // during Leaving, before queued receive work and this callback.
             try { NetworkReplicaDiagnostics.OnRoomLeft(); } catch { }
+            try { PoisonSync.ResetVerdict(); } catch { }   // bug 472: every room edge
             // Esc-menu leave confirm: callback-bound disarm ATTEMPTS to
             // restore the vanilla wiring on the ACTUAL room exit (it catches
             // restore failure; the next successful Arm repairs that button).
@@ -6556,6 +6581,17 @@ namespace CompetitiveRounds
             try { VanillaFixSupport.ResetDiag(WeaponCooldownReset.DiagKey); } catch { }
             try { VanillaFixSupport.ResetDiag(WeaponCooldownReset.PhoenixDiagKey); } catch { }
             try { WeaponCooldownReset.ResetForRoomChange(); } catch { }
+            // Bug 475: the pick fence's transition and pick-sequence state dies
+            // with the room, so a rejoin starts with no call-in awaited.
+            try { PickCallInFence.ResetForRoomChange(); } catch { }
+            try { VanillaFixSupport.ResetDiag(AbyssalRoundReset.DiagKey); } catch { }
+            try { AbyssalRoundReset.ResetForRoomChange(); } catch { }
+            try { VanillaFixSupport.ResetDiag(RadianceTargetFix.DiagKey); } catch { }
+            try { VanillaFixSupport.ResetDiag(RadianceTargetFix.MissKey); } catch { }
+            try { RadianceTargetFix.ResetForRoomChange(); } catch { }
+            try { VanillaFixSupport.ResetDiag(PhoenixLifeGuard.DiagKey); } catch { }
+            try { VanillaFixSupport.ResetDiag(PhoenixLifeGuard.Diag401Key); } catch { }
+            try { PhoenixLifeGuard.ResetForRoomChange(); } catch { }
             // A ghost loop at the MENU is the most audible variant of the
             // sound leak — sweep once on the reliable exit edge (Aug 22).
             try { RoundSoundSweep.Schedule("room-leave"); } catch { }

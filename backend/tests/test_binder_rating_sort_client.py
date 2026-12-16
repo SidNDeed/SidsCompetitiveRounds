@@ -4,15 +4,19 @@ WHAT THIS FILE COVERS AND WHAT IT DOES NOT.
 
 The ordering rule itself is not asserted about here: it is EXECUTED, by
 `plugin/BinderSortRules.SelfTest` under `tools/client-rules-harness`, and gated
-by `test_client_rules_harness.py` (41 cases, two of them negative controls).
+by `test_client_rules_harness.py` (41 cases, two of them negative controls,
+when item 20 landed; bug 459 added nine true-odds Rarity cases and a third
+control, and its fix pass three more).
 Writing a second, paraphrased copy of the rule in Python would be a gate that
 agrees with itself.
 
 What is left is the wiring the harness cannot reach, because it runs a
 Unity-free file and the wiring lives in files that need Unity: how the four new
 fields are parsed, what their ABSENCE means, where the config key is bound, who
-is allowed to write it, and that the deferred restore happens before the sort
-rather than after it. Those are read as source -- and a source gate is only
+is allowed to write it, and that the paint's restore, order, band key and
+rarity parse are the BinderSortRules / PrintWireRules code the harness runs
+(the restore-before-the-sort ordering itself is executed there since bug 459
+fix order 3). Those are read as source -- and a source gate is only
 worth its line count if it can fail, so every one of them is paired here with
 the MUTATION that must red it, applied to an in-memory COPY of the file. The
 tree is never modified (#391, #290).
@@ -177,32 +181,92 @@ def gate_only_the_click_writes_the_config(ui_src):
         "the restore writes the stored sort back")
 
 
-def gate_the_restore_runs_before_the_sort(ui_src):
-    """The deferred restore is resolved BEFORE the list is ordered.
+REFRESH_SIG = "private static void RefreshBinder(ApiClient.PcMe me)"
+REFRESH_CALL = ("BinderSortRules.Refresh(binderSort, pendingBinderSort, "
+                "CurrentStandings(), keyed)")
+# The paint's one sort that orders no print: the ids of a card's other copies,
+# in the order of their text, so that the key of its Dupes button (DupesKey)
+# does not change when an answer brings the same copies in another order.
+COPY_IDS = ("var o = new List<string>(ids); o.Remove(p.print_id); "
+            "o.Sort(StringComparer.Ordinal);")
 
-    After the sort it would paint one frame under the wrong order on the very
-    paint that made the sort available -- the first paint that has an answer.
+
+def gate_the_refresh_runs_through_the_rules(ui_src):
+    """RefreshBinder's restore and order are BinderSortRules.Refresh.
+
+    That the restore resolves BEFORE the order, that the first refresh after a
+    restore sorts under the restored mode, and what each of Apply, Keep and
+    DropForSession leaves, is EXECUTED by the harness (bug 459 fix order 3:
+    the four refresh cases and mutant 3). What the harness cannot see is held
+    here: the paint calls it once, at the method's own level so it runs
+    whether or not there is a collection, copies back what it gives, resolves
+    nothing itself and sorts nothing but the ids of one card's copies.
     """
-    block = code_of(ui_src, "private static void RefreshBinder(ApiClient.PcMe me)")
-    at_resolve = block.index("BinderSortRules.Resolve(")
-    at_sort = block.index("sorted.Sort(CompareForBinder)")
-    assert at_resolve < at_sort, (
-        "the restore is resolved after the list has already been ordered")
-    assert "pendingBinderSort.HasValue" in block[:at_sort]
-    for outcome in ("Restore.Apply", "Restore.DropForSession"):
-        assert outcome in block, "%s is never acted on" % outcome
+    block = code_of(ui_src, REFRESH_SIG)
+    raw = cs_block(ui_src, REFRESH_SIG)
+    assert block.count("BinderSortRules.Refresh(") == 1 and REFRESH_CALL in block, (
+        "RefreshBinder does not call BinderSortRules.Refresh once with the live state")
+    assert "\n            var refreshed = " + REFRESH_CALL + ";" in raw, (
+        "the refresh is not called at the method's own level, so a paint "
+        "with no collection would skip the restore")
+    for copy_back in ("binderSort = refreshed.Mode;",
+                      "pendingBinderSort = refreshed.Pending;",
+                      "if (refreshed.Outcome == BinderSortRules.Restore.Apply) binderPage = 0;",
+                      "sorted.AddRange(refreshed.Order);"):
+        assert copy_back in block, "RefreshBinder does not apply %r" % copy_back
+    assert block.index(REFRESH_CALL) < block.index("sorted.AddRange(refreshed.Order);")
+    assert "BinderSortRules.Resolve(" not in block, "RefreshBinder resolves the restore itself"
+    assert ".Sort(" not in block.replace(COPY_IDS, ""), "RefreshBinder sorts on its own"
 
 
 def gate_the_comparator_has_one_definition(ui_src):
-    """CompareForBinder delegates; the order is not written twice.
+    """The binder order is written once, in BinderSortRules (Compare, reached
+    through Refresh), and PlayerCardsUI orders the prints no other way.
 
     Two copies of a comparator is two things to keep in step, and only one of
     them would be the one the harness runs.
     """
-    block = code_of(ui_src, "private static int CompareForBinder(ApiClient.PcPrint a, ApiClient.PcPrint b)")
-    assert "BinderSortRules.Compare(SortKey(a), SortKey(b), binderSort)" in block, block
-    assert "switch" not in block, (
-        "CompareForBinder still carries per-mode branches of its own")
+    code = code_of(ui_src)
+    assert "BinderSortRules.Compare(" not in code, (
+        "PlayerCardsUI calls the comparator itself, beside Refresh")
+    assert "CompareForBinder" not in ui_src, (
+        "a second comparator over the prints is back in PlayerCardsUI.cs")
+    block = code_of(ui_src, REFRESH_SIG)
+    assert "sorted.Sort(" not in block and "keyed.Sort(" not in block, (
+        "the prints are sorted a second time")
+
+
+def gate_the_band_key_is_the_rules(ui_src):
+    """PlayerCardsUI.RarityOrder and SortKey's band part delegate to
+    BinderSortRules.RarityOrder and BandKey, so the key the harness's
+    wire-to-order case executes is the key that paints."""
+    rarity = code_of(ui_src, "private static int RarityOrder(string r)")
+    assert "return BinderSortRules.RarityOrder(r);" in rarity and "switch" not in rarity, (
+        "PlayerCardsUI.RarityOrder carries its own mapping: " + rarity)
+    key = code_of(ui_src, "private static BinderSortRules.Subject SortKey(ApiClient.PcPrint p)")
+    assert "BinderSortRules.BandKey(p.rarity, p.rarity_absent, out rarityOrder, out bandUnknown);" in key, key
+    assert "RarityOrder = rarityOrder," in key and "BandUnknown = bandUnknown," in key, key
+    for band in ("legendary", "epic", "rare", "uncommon", "common"):
+        assert '"%s"' % band not in key, "SortKey names the band %r itself" % band
+
+
+def gate_the_parse_is_the_rules(api_src):
+    """ParsePcPrint's rarity comes from PrintWireRules.ReadRarity, and
+    ApiClient's PcTopLevel, PcStr and PcHas delegate to PrintWireRules, so the
+    parse the harness executes is the parse that runs."""
+    block = code_of(api_src, "internal static PcPrint ParsePcPrint(string obj)")
+    assert "string band = PrintWireRules.ReadRarity(obj, out bandAbsent);" in block, block
+    assert "rarity = band," in block and "rarity_absent = bandAbsent," in block, block
+    assert '"rarity"' not in block, "ParsePcPrint reads the rarity key itself"
+    for sig, call in (
+            ("internal static string PcTopLevel(string json, string key)",
+             "return PrintWireRules.PcTopLevel(json, key);"),
+            ("internal static string PcStr(string raw)", "return PrintWireRules.PcStr(raw);"),
+            ("internal static bool PcHas(string json, string key)",
+             "return PrintWireRules.PcHas(json, key);")):
+        assert call in code_of(api_src, sig), "%s does not delegate" % sig
+    assert "PcRawValue" not in code_of(api_src), (
+        "a second copy of the reader stayed in ApiClient")
 
 
 def gate_the_key_is_bound_under_the_existing_section(plugin_src):
@@ -283,12 +347,17 @@ def test_the_stored_sort_has_exactly_one_writer_and_it_is_the_button():
     gate_only_the_click_writes_the_config(_src(UI))
 
 
-def test_the_deferred_restore_resolves_before_the_list_is_ordered():
-    gate_the_restore_runs_before_the_sort(_src(UI))
+def test_the_deferred_restore_and_the_order_run_through_the_rules():
+    gate_the_refresh_runs_through_the_rules(_src(UI))
 
 
 def test_the_order_has_one_definition():
     gate_the_comparator_has_one_definition(_src(UI))
+
+
+def test_the_band_key_and_the_parse_are_the_code_the_harness_runs():
+    gate_the_band_key_is_the_rules(_src(UI))
+    gate_the_parse_is_the_rules(_src(API))
 
 
 def test_the_config_key_lands_in_the_existing_player_cards_section():
@@ -347,16 +416,54 @@ MUTATIONS = [
       "binderSort = (Sort)(((int)binderSort + 1) % 6);")),
     ("the restore persists its own fallback",
      gate_only_the_click_writes_the_config, UI,
-     ("                    case BinderSortRules.Restore.DropForSession:\n"
-      "                        pendingBinderSort = null;",
-      "                    case BinderSortRules.Restore.DropForSession:\n"
-      "                        Plugin.BinderSort.Value = \"Name\";\n"
-      "                        pendingBinderSort = null;")),
-    ("the comparator grows a second copy of the order",
+     ("            pendingBinderSort = refreshed.Pending;",
+      "            pendingBinderSort = refreshed.Pending;\n"
+      "            if (refreshed.Outcome == BinderSortRules.Restore.DropForSession) "
+      "Plugin.BinderSort.Value = \"Name\";")),
+    ("the paint sorts the order a second time",
      gate_the_comparator_has_one_definition, UI,
-     ("            return BinderSortRules.Compare(SortKey(a), SortKey(b), binderSort);",
-      "            switch (binderSort) { default: break; }\n"
-      "            return BinderSortRules.Compare(SortKey(a), SortKey(b), binderSort);")),
+     ("                sorted.AddRange(refreshed.Order);",
+      "                sorted.AddRange(refreshed.Order);\n"
+      "                sorted.Sort((a, b) => string.CompareOrdinal(a.print_id, b.print_id));")),
+    ("the paint sorts the prints again beside the copies' ids",
+     gate_the_refresh_runs_through_the_rules, UI,
+     ("                sorted.AddRange(refreshed.Order);",
+      "                sorted.AddRange(refreshed.Order);\n"
+      "                sorted.Sort((a, b) => string.CompareOrdinal(a.print_id, b.print_id));")),
+    ("the paint runs the restore only when there is a collection",
+     gate_the_refresh_runs_through_the_rules, UI,
+     ("            var refreshed = " + REFRESH_CALL + ";",
+      "            BinderSortRules.Refreshed<ApiClient.PcPrint> refreshed = null;\n"
+      "            if (col != null)\n"
+      "                refreshed = " + REFRESH_CALL + ";")),
+    ("the paint drops the page reset on Apply",
+     gate_the_refresh_runs_through_the_rules, UI,
+     ("            if (refreshed.Outcome == BinderSortRules.Restore.Apply) binderPage = 0;", "")),
+    ("SortKey decides the band itself",
+     gate_the_band_key_is_the_rules, UI,
+     ("                BandUnknown = bandUnknown,",
+      "                BandUnknown = p.rarity_absent || p.rarity == \"mythic\",")),
+    ("PlayerCardsUI keeps its own RarityOrder",
+     gate_the_band_key_is_the_rules, UI,
+     ("        private static int RarityOrder(string r) { return BinderSortRules.RarityOrder(r); }",
+      "        private static int RarityOrder(string r) { switch (r) { case \"legendary\": return 0; default: return 4; } }")),
+    ("ParsePcPrint reads the rarity's absence itself",
+     gate_the_parse_is_the_rules, API,
+     ("                rarity_absent = bandAbsent,",
+      "                rarity_absent = !PcHas(obj, \"rarity\"),")),
+    ("ApiClient keeps its own PcTopLevel",
+     gate_the_parse_is_the_rules, API,
+     ("        internal static string PcTopLevel(string json, string key) { return PrintWireRules.PcTopLevel(json, key); }",
+      "        internal static string PcTopLevel(string json, string key) { return PcRawValue(json, 0); }")),
+    ("a per-print comparator comes back beside the keyed sort",
+     gate_the_comparator_has_one_definition, UI,
+     ("        private static void RefreshBinder(ApiClient.PcMe me)",
+      "        private static int CompareForBinder(ApiClient.PcPrint a, ApiClient.PcPrint b)\n"
+      "        {\n"
+      "            return BinderSortRules.Compare(SortKey(a), SortKey(b), binderSort);\n"
+      "        }\n"
+      "\n"
+      "        private static void RefreshBinder(ApiClient.PcMe me)")),
     ("the key bound under a second section heading",
      gate_the_key_is_bound_under_the_existing_section, PLUGIN,
      ('"Player Cards", "BinderSort", "Name",', '"PlayerCards", "BinderSort", "Name",')),
@@ -387,20 +494,10 @@ def test_each_gate_reds_on_its_own_mutation(name, gate, path, repl):
         gate(src.replace(old, new, 1))         # red on a COPY carrying the defect
 
 
-def test_the_restore_gate_reds_when_the_resolve_moves_after_the_sort():
-    """The ordering gate's mutation, which is a MOVE rather than a swap and so
-    does not fit the table above."""
-    src = _src(UI)
-    gate_the_restore_runs_before_the_sort(src)
-    block = cs_block(src, "private static void RefreshBinder(ApiClient.PcMe me)")
-    at = block.index("            if (pendingBinderSort.HasValue)")
-    end = block.index("            sorted.Clear();")
-    restore_stmt = block[at:end]
-    moved = block[:at] + block[end:].replace(
-        "            int total = sorted.Count;",
-        restore_stmt + "            int total = sorted.Count;", 1)
-    with pytest.raises(AssertionError):
-        gate_the_restore_runs_before_the_sort(src.replace(block, moved, 1))
+# The restore-before-the-sort ordering this file once held as a source MOVE is
+# now EXECUTED: BinderSortRules.SelfTest's refresh cases run Refresh under all
+# three outcomes, and its mutant 3 (the mode taken before Resolve) must red the
+# Apply case (test_client_rules_harness.py requires each by name).
 
 
 # ── the wiki block and its four translations ─────────────────────────────────

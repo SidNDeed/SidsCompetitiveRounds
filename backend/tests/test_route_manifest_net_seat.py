@@ -2228,7 +2228,26 @@ def test_the_helper_closure_stays_affordable():
     # base's 760. The difference is one, the lane's build marker
     # main._LEAVE_FREE_BUILD, which the health route reads in both arms. The
     # bound moves to 761, the measured value, for that reason and no other.
-    assert code_worst <= 768, f"worst code closure {code_worst} of {total}"
+    # PRICE-ATTEST-1 (a) and ZERO-BYTE-1 together (claude/server-fix-1215,
+    # both lanes merged over main 0cac9300, 2026-12-15), measured by this
+    # test's own expressions over the gate's own functions (_binding_index,
+    # _route_seeds and _reached) on the merged tree, and on main 0cac9300 as
+    # the control: the merged tree reads 766 of 6689 indexed bindings at
+    # GET /api/v1/health against main's 764 of 6686, the same route. The
+    # difference at the route is two, the lanes' build markers
+    # main._PRICE_ATTEST_BUILD and main._QUERY_TEXT_BUILD, which the health
+    # route reads in both arms; health_check's only change against main is
+    # those two keywords in its two HealthResponse calls. The index's third
+    # new binding, the helper main._query_text_or_422, is not reached from
+    # the health route. The bound moves to 766, the measured value, for that
+    # reason and no other.
+    # Main with these two lanes, merged into the desktop lane (15 Dec 2026),
+    # measured in the same way on the merged tree, and on the lane's tip
+    # b94f0759 as the control: the merged tree reads 770 of 6837 indexed
+    # bindings at GET /api/v1/health against the lane's 768 of 6834, the same
+    # route. The difference is main's two build markers, named above. The bound
+    # moves to 770, the measured value, for that reason and no other.
+    assert code_worst <= 770, f"worst code closure {code_worst} of {total}"
 
     # Imports are counted separately rather than folded in or waved through.
     # They roughly triple the closure -- measured 69 / 119 / 308 -- and that is
@@ -2839,7 +2858,20 @@ def test_the_helper_closure_stays_affordable():
     # reads in both arms, the code binding counted in the code tier above.
     # The bound moves to 1069, the measured value, for that reason and no
     # other.
-    assert all_worst <= 1077, f"worst closure {all_worst} of {total}"
+    # PRICE-ATTEST-1 (a) and ZERO-BYTE-1 together (claude/server-fix-1215,
+    # both lanes merged over main 0cac9300, 2026-12-15), measured as for the
+    # code bound above: the merged tree reads 1074 of 6689 indexed bindings
+    # at GET /api/v1/health against main's 1072 of 6686. The difference at
+    # the route is two, the lanes' build markers main._PRICE_ATTEST_BUILD and
+    # main._QUERY_TEXT_BUILD, the code bindings counted in the code tier
+    # above; each marker is a literal and reaches no import. The bound moves
+    # to 1074, the measured value, for that reason and no other.
+    # Main with these two lanes, merged into the desktop lane (15 Dec 2026),
+    # measured as for the code bound above: the merged tree reads 1079 of 6837
+    # indexed bindings at GET /api/v1/health against the lane's 1077 of 6834.
+    # The difference is main's two build markers, named above. The bound moves
+    # to 1079, the measured value, for that reason and no other.
+    assert all_worst <= 1079, f"worst closure {all_worst} of {total}"
 
 
 def _route_covering(module, name):

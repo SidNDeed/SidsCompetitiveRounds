@@ -1162,12 +1162,12 @@ class HealthResponse(BaseModel):
     # auto_logs.AUTO_LOG_REVISION when POST /api/v1/logs/auto is MOUNTED on the
     # app that answers -- read from the routing table on every request, never
     # written down (#342) -- and 0 when the module is present but its route is
-    # not. 1 = the revival build (the hotfix merged with main e9a3f1e1,
-    # migration 373). Code-only and role-blind, so both boxes answer it alike
-    # and the release train can read it through the edge; read by nothing else
-    # (#306). Declared without a default, so building the answer without it
-    # raises instead of silently leaving the key out. Absent on any build
-    # before it, which is how the train reads the old build.
+    # not. 1 = the revival build (migration 373); 2 = AUTOLOG-BIN-1 (the bug
+    # list without automatic logs, a 14-day prune floor), so 1 is how the
+    # train reads the build before it. Code-only and role-blind, so both boxes
+    # answer it alike, through the edge too; read by nothing else (#306).
+    # Declared without a default, so building the answer without it raises
+    # instead of silently leaving the key out. Absent before the revival.
     auto_log: int
     # seat_evidence: whether this build serves the seat-evidence lane
     # (main._seat_evidence_health_word; 1 = the four seat-evidence routes are
@@ -1443,11 +1443,11 @@ class HealthResponse(BaseModel):
     # Read by the train. No default, as above. Absent on any build before it.
     leave_free_build: int
     # qapply_build: release-train verification plumbing, not a design
-    # mechanism (main._QAPPLY_BUILD; 1 = this build's Accept applies a held
-    # FFA report and its Credit route pays XP and gold without ratings). It
-    # names build identity only. A code constant, equal on both roles by
-    # construction. Probed by the release train and read by nothing else
-    # (#306). No default, as above. Absent on any build before it.
+    # mechanism (main._QAPPLY_BUILD; 1 = Accept applies a held FFA report and
+    # Credit pays XP and gold without ratings; 2 = HELD-REPORTS-2: also, the
+    # held-report list and digest feed carry the server's recommendation). It
+    # names build identity only, equal on both roles by construction. Probed
+    # by the release train, read by nothing else (#306). No default, as above.
     qapply_build: int
     # ban_sweep_build: release-train verification plumbing, not a design
     # mechanism (main._BAN_SWEEP_BUILD; 1 = this build refuses an actively
@@ -1576,12 +1576,24 @@ class HealthResponse(BaseModel):
     # code constant, equal on both roles by construction. Probed by the release
     # train and read by nothing else (#306). No default. Absent before it.
     alt_ban_build: int
+    # price_attest_build: release-train verification plumbing, not a design
+    # mechanism (main._PRICE_ATTEST_BUILD; 1 = this build compares an attested
+    # price on /shop/purchase for every kind of item). Build identity only. A
+    # code constant, equal on both roles by construction. Probed by the release
+    # train and read by nothing else (#306). No default. Absent before it.
+    price_attest_build: int
     # ban_mail_build: release-train verification plumbing, not a design
     # mechanism (main._BAN_MAIL_BUILD; 1 = this build carries BAN-MAIL-1: the
     # ban session's mint, its three routes and the appeal). Build identity
     # only. A code constant, equal on both roles by construction. Probed by the
     # release train and read by nothing else (#306). No default.
     ban_mail_build: int
+    # query_text_build: release-train verification plumbing, not a design
+    # mechanism (main._QUERY_TEXT_BUILD; 1 = this build refuses a caller-sent
+    # value no text bind can carry before any statement binds it, on the routes
+    # main's marker comment names). Build identity only. A code constant, equal
+    # on both roles by construction; probed by the release train alone (#306). No default.
+    query_text_build: int
     # ban_region_file: geo_region.file_word(): "absent" (no file staged),
     # "refused" (the staged one failed a check), the build month (YYYY-MM, UTC)
     # or "pending" (main._ban_region_word: not read within 0.5 s). Nothing of

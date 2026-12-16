@@ -665,7 +665,6 @@ def composed_labels(extra=None):
 
 COMPOSED = {
     # SQL concatenations (|| 'words')
-    ('auto_logs.py', 'sql', 'minutes'): 'a SQL interval or setting unit, not a label',
     ('main.py', 'sql', 'minutes'): 'a SQL interval or setting unit, not a label',
     ('main.py', 'sql', 'seconds'): 'a SQL interval or setting unit, not a label',
     ('main.py', 'sql', 'ms'): 'a SQL interval or setting unit, not a label',
