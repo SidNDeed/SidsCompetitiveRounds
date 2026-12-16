@@ -1576,12 +1576,24 @@ class HealthResponse(BaseModel):
     # code constant, equal on both roles by construction. Probed by the release
     # train and read by nothing else (#306). No default. Absent before it.
     alt_ban_build: int
+    # price_attest_build: release-train verification plumbing, not a design
+    # mechanism (main._PRICE_ATTEST_BUILD; 1 = this build compares an attested
+    # price on /shop/purchase for every kind of item). Build identity only. A
+    # code constant, equal on both roles by construction. Probed by the release
+    # train and read by nothing else (#306). No default. Absent before it.
+    price_attest_build: int
     # ban_mail_build: release-train verification plumbing, not a design
     # mechanism (main._BAN_MAIL_BUILD; 1 = this build carries BAN-MAIL-1: the
     # ban session's mint, its three routes and the appeal). Build identity
     # only. A code constant, equal on both roles by construction. Probed by the
     # release train and read by nothing else (#306). No default.
     ban_mail_build: int
+    # query_text_build: release-train verification plumbing, not a design
+    # mechanism (main._QUERY_TEXT_BUILD; 1 = this build refuses a caller-sent
+    # value no text bind can carry before any statement binds it, on the routes
+    # main's marker comment names). Build identity only. A code constant, equal
+    # on both roles by construction; probed by the release train alone (#306). No default.
+    query_text_build: int
     # ban_region_file: geo_region.file_word(): "absent" (no file staged),
     # "refused" (the staged one failed a check), the build month (YYYY-MM, UTC)
     # or "pending" (main._ban_region_word: not read within 0.5 s). Nothing of
