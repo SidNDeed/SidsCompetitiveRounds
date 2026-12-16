@@ -448,7 +448,7 @@
           ],
           "main",
           "submit_bug_report",
-          "fa3dce8f0a570ef019eb23a01f2b9127d38c4682"
+          "8c1c4dccb734d4f43034eccab9424306b70c605c"
         ],
         [
           "/api/v1/bug-reports/events/recent",
@@ -1948,7 +1948,7 @@
           ],
           "main",
           "health_check",
-          "375efdb3b9a8b5f6c1019acf8b5f1739f2475584"
+          "0a698bbf8cd652d40e967427eead76f7c94e0ecb"
         ],
         [
           "/api/v1/i18n/approved",
@@ -2954,7 +2954,7 @@
           [],
           "main",
           "ws_chat",
-          "ee6346a1d044f76f4d959bf99df4322219e9de72"
+          "4bc708b89bba23e8435e232b2ddcf458e9bec1b2"
         ],
         [
           "/api/v1/rating-preview/2v2",
@@ -3758,7 +3758,7 @@
           ],
           "auto_logs",
           "upload_auto_log",
-          "b84a81e9585e133106d0b221e3e810ead336a1f4"
+          "84548c4b9f6fc025c541ab1b4d8cd02d26df8341"
         ],
         [
           "/api/v1/internal/logs/auto/prune",
@@ -3809,7 +3809,7 @@
           ],
           "main",
           "submit_seat_evidence",
-          "7b557b4daea9dd48eaa061006786470cf866dea0"
+          "3319ac9eef36aaab8f295e3533519f9975ab6e02"
         ]
       ]
     },
@@ -4043,7 +4043,7 @@
           ],
           "main",
           "submit_card_evidence",
-          "692efb5389e9ffc2d0604b7da3dd347354f90bad"
+          "834555b6ed81e76acafcd3486176cab1a5d8285a"
         ]
       ]
     },
@@ -4067,7 +4067,7 @@
           ],
           "main",
           "submit_combat_evidence",
-          "bab2d0ffd7d5e6f24c7034a1a6bcfc220cf13cd3"
+          "6cf43ce50dbefc9c3e76aae0bb5d0d65f06b1d32"
         ]
       ]
     },
@@ -4238,7 +4238,7 @@
           ],
           "player_reports",
           "admin_close_player_report",
-          "4f0e4d668d5ee485abf3dae202825df6f436eb2d"
+          "67a1a1ed40cb0383db3dead0516e0e9c8f602141"
         ],
         [
           "/api/v1/admin/player-reports/{report_id}/log",
@@ -4256,7 +4256,7 @@
           ],
           "player_reports",
           "submit_player_report",
-          "0be685a90de74c15b49d1829824dea9b355982ab"
+          "960c57b7f62477d9506fa155d459ed1ca6a7750d"
         ],
         [
           "/api/v1/player-reports/games",
@@ -4290,7 +4290,7 @@
       [
         "main",
         "rate_limit_gate",
-        "48610d343b0c6ead43da0dbcd4636b44c2b4611c"
+        "e46a710edb596357953a3ea4117bc50fb2790a57"
       ],
       [
         "main",
