@@ -93900,7 +93900,7 @@ async def _storable_text_refusal_handler(request: Request, exc: DBAPIError):
     (storable_text.stx_backstop_key) answers 422 "a value is not storable
     text". On a route that takes the report of a finished game
     (storable_text.STX_MENDED) it is raised again and stays a 500: the game's
-    client deletes a report that is answered with a 4xx and sends one again
+    client deletes a report that is answered with a 422 and sends one again
     that is answered with a 5xx. Any other database error, and any error
     outside an http request, is raised again, unchanged."""
     if (request.scope.get("type") != "http"
@@ -93914,13 +93914,13 @@ app.add_exception_handler(DBAPIError, _storable_text_refusal_handler)
 
 
 # Release-train verification plumbing, not a design mechanism: the build
-# marker of ZERO-BYTE-2, in which a NUL character or a lone surrogate in the
-# path, a query name or value, or a string of a JSON body is refused 422 at
-# the edge before any route code runs, the report of a finished game goes on
-# with U+FFFD in its place, and the bug report and the automatic log upload
-# take such text out of their texts. Build identity only. A code
-# constant, equal on both boxes by construction, probed by the release train
-# and read by nothing else (#306). Reported on /health as
-# `storable_text_build`; absent before it. The live signal beside it is
-# GET /api/v1/mod-version?x=%00: 422 on this build, 200 before it.
+# marker of ZERO-BYTE-2, in which a NUL character or a lone surrogate in a
+# path or query value that the route declares, or in a string of a JSON body,
+# is refused 422 at the edge before any route code runs, the report of a
+# finished game goes on with U+FFFD in its place, and the bug report and the
+# automatic log upload take such text out of their texts. Build identity only.
+# A code constant, equal on both boxes by construction, probed by the release
+# train and read by nothing else (#306). Reported on /health as
+# `storable_text_build`; absent before it. The live signal beside it is GET
+# /api/v1/admin/modlog?admin_steam_id=%00: 422 on this build, 400 before it.
 _STORABLE_TEXT_BUILD = 1

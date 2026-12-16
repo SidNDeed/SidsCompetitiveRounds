@@ -448,7 +448,7 @@
           ],
           "main",
           "submit_bug_report",
-          "c0bebb20ebba77d766077070d46fe217d526a607"
+          "fa3dce8f0a570ef019eb23a01f2b9127d38c4682"
         ],
         [
           "/api/v1/bug-reports/events/recent",
@@ -2954,7 +2954,7 @@
           [],
           "main",
           "ws_chat",
-          "2e09cad822fd976ac955c89891e0075df5c4697a"
+          "ee6346a1d044f76f4d959bf99df4322219e9de72"
         ],
         [
           "/api/v1/rating-preview/2v2",
@@ -3758,7 +3758,7 @@
           ],
           "auto_logs",
           "upload_auto_log",
-          "e487b3f57b66d0efeafaaabe2eed18998f915de1"
+          "b84a81e9585e133106d0b221e3e810ead336a1f4"
         ],
         [
           "/api/v1/internal/logs/auto/prune",
@@ -3809,7 +3809,7 @@
           ],
           "main",
           "submit_seat_evidence",
-          "0d1e2c31940ebd94a78d15222addbe3452bbd5be"
+          "7b557b4daea9dd48eaa061006786470cf866dea0"
         ]
       ]
     },
@@ -4010,7 +4010,7 @@
           ],
           "main",
           "submit_identity_clock_evidence",
-          "427f517732cba2fdc2e032e42a81742cb9a1b039"
+          "8113bb2ee9083fb47250e45859a3ca0349cebe10"
         ]
       ]
     },
@@ -4043,7 +4043,7 @@
           ],
           "main",
           "submit_card_evidence",
-          "2ba4d83e2a8e455b630d82519d77ee2be7f8c6ea"
+          "692efb5389e9ffc2d0604b7da3dd347354f90bad"
         ]
       ]
     },
@@ -4067,7 +4067,7 @@
           ],
           "main",
           "submit_combat_evidence",
-          "dc5b6b060149aeab2f2210268d0776f7df13fcdb"
+          "bab2d0ffd7d5e6f24c7034a1a6bcfc220cf13cd3"
         ]
       ]
     },
@@ -4239,7 +4239,7 @@
       [
         "main",
         "rate_limit_gate",
-        "c0a9e9f0dcd875478bdd3330d341044dcd2bb743"
+        "48610d343b0c6ead43da0dbcd4636b44c2b4611c"
       ],
       [
         "main",
@@ -4266,7 +4266,7 @@
       [
         "main",
         "_storable_text_refusal_handler",
-        "9e512738c122219907c1468f423f05131fd293f5"
+        "a0223985c24db8f45651fe1ac52d7c85d25b7a5b"
       ]
     ],
     "background_entry_points": [

@@ -29,8 +29,9 @@ it; while that task runs no second one starts.
       cleanup then fails (500 with the route's field) once, an unhandled
       error, an accepted record, 405 and 404, the replica's 503. The request
       path touches no table and prints no census line. Text that no bind can
-      carry (ZERO-BYTE-2) in a query, an envelope and a record of each kind:
-      counted as the place that refuses it, the sign-in check first.
+      carry (ZERO-BYTE-2) in an envelope and a record of each kind: counted
+      as the place that refuses it, the sign-in check first; in a query, of
+      which these routes declare nothing, it changes nothing.
   P3  the cap: at EVC_TALLY_MAX_KEYS keys a new key is dropped and counted,
       an existing key still counts; the dropped number is in the flush's
       line and is reset. The fill's size is this file's constant CAP, never
@@ -772,8 +773,8 @@ MIDDLEWARE = [
     ("evidence_census_gate", "the one counting place itself"),
     ("version_gate", "426 outdated: test_p2_version_gate_426"),
     ("maintenance_gate", "503 maintenance: test_p2_maintenance_gate_503"),
-    ("rate_limit_gate", "413 payload_too_large, 429 rate_limited, 422 for a path or a query that holds text no "
-                        "bind can carry: test_p2_rate_limit_gate_*"),
+    ("rate_limit_gate", "413 payload_too_large, 429 rate_limited: test_p2_rate_limit_gate_*; its 422 for text that no "
+                        "bind can carry needs a declared parameter or a body model: these four routes have neither"),
     ("read_gate_cache_control", "never answers (adds a header to GET reads)"),
     ("CORSMiddleware", "answers only an OPTIONS preflight: not a POST"),
 ]
@@ -951,10 +952,14 @@ def test_p2_a_failing_note_leaves_the_answer_unchanged(live, monkeypatch):
 
 # Text that no bind can carry (ZERO-BYTE-2): a NUL, or a lone surrogate.
 
-def test_p2_rate_limit_gate_422_for_such_text_in_the_query(live, monkeypatch):
-    out = live.run(_through_app(live, monkeypatch, path=main._EVC_KINDS["seat"][1] + "?x=%00"))
-    assert (out["status"], out["body"]) == (422, {"detail": "x is not storable text"}), out
-    _once(out, ("seat", 422, "gate_other", "1.41.0"))
+def test_p2_such_text_in_a_query_value_that_no_route_declares_changes_nothing(live, monkeypatch):
+    """No parameter takes the value, so the edge goes on and the route's own refusals stand in their order: with no
+    session the sign-in check answers, with one the refusal that the request earns."""
+    path = main._EVC_KINDS["seat"][1] + "?x=%00"
+    for token, key in ((False, _b1_expected("seat", "401")), (True, ("seat", 403, "signature", "1.41.0"))):
+        out = live.run(_through_app(live, monkeypatch, path=path, token=token))
+        assert out["status"] == key[1], out
+        _once(out, key)
 
 
 def _signed(kind, stable, value=None):

@@ -25,7 +25,7 @@ the id of the EXISTING match -- and keep nothing of the repeated request.
   A9  a report that holds text no bind can carry (a NUL or a lone surrogate, in
       a name, in the game version, in a member the model ignores) is recorded
       with U+FFFD in its place, and its repeat is the duplicate: the client
-      deletes a report that is answered with a 4xx (storable_text.STX_MENDED).
+      deletes a report that is answered with a 422 (storable_text.STX_MENDED).
 
 Each scenario returns its outcome; the tests assert the lane's outcome and
 every control at the bottom runs one mutant and asserts the mutant's OWN

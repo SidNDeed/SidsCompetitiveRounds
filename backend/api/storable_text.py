@@ -3,14 +3,15 @@
 Such text is a NUL character (the database's text holds none) or a lone surrogate (it has no UTF-8 form, and the
 driver sends a str bind as UTF-8). main.rate_limit_gate calls stx_gate in place of call_next, so the key gate
 and the rate gate answer first, and a request they refuse is never read. stx_gate looks at:
-  * the decoded path (field "path");
-  * the query's names and values, when the raw query string holds %00 or a NUL byte (field: the parameter's
-    name; "query" when the name itself is such text);
+  * the values of the path and of the query that the request's route declares as parameters, its dependencies'
+    parameters too (field "path", or the query parameter's name). A value that no parameter takes goes on, as
+    today: nothing reads it but a route's own code, which checks what it reads (test_storable_text_gate.py holds
+    the closed list of those places);
   * every string of a JSON body, names and values at any depth (field: the dotted way to the leaf with indexes
     in brackets, keys[3].msgctxt; a name that is such text is reported by its parent's way, "body" at the
     root), where FastAPI reads that body next: the request goes to a route with a body model, and FastAPI
-    parses its Content-Type as JSON. A request that no route takes, and one whose route has no body model,
-    goes on with its body unread.
+    parses its Content-Type as JSON. A request that no route takes goes on, and one whose route has no body
+    model goes on with its body unread.
 It answers 422 {"detail": "<field> is not storable text"}, the field cut to STX_FIELD_MAX characters; the
 answer holds no part of the value. For the path and the query that answer stands where FastAPI's own bounds on
 a declared parameter stand: behind the read gate of a GET route, whose refusal is today's
@@ -20,7 +21,8 @@ unchanged.
 
 Three tables set a route's body apart:
   * STX_MENDED, the reports of a finished game: never refused for their body. Each such character, a NUL that
-    is no escape too, goes on to the route as U+FFFD, the rest of the text as it was sent (stx_mended).
+    is no escape too, goes on to the route as U+FFFD, the rest of the text as it was sent (stx_mended); a body
+    that is no JSON after that either goes on as it was sent (_stx_report).
   * STX_OWN_BODY: the route checks the body itself, where its own order of checks wants it.
   * STX_EXEMPT: single fields that their route cleans on purpose.
 
@@ -36,9 +38,12 @@ import time (schemas.py imports it)."""
 import json as _stx_json
 import re as _stx_re
 from email.message import Message as _stx_Message
+from io import BytesIO as _stx_BytesIO
 
 STX_FIELD_MAX = 120
 STX_BACKSTOP_DETAIL = "a value is not storable text"
+# What stands for a text of which the cleaning leaves nothing (stx_clean_kept).
+STX_NOTHING_LEFT = "(the text held no readable character)"
 # FastAPI 0.115's own answer when the body cannot be read (fastapi/routing.py, get_request_handler).
 STX_BODY_ERROR_DETAIL = "There was an error parsing the body"
 
@@ -48,6 +53,8 @@ STX_NAME_MAX = 64 * 1024
 
 _STX_UNSTORABLE = _stx_re.compile(r"[\x00\ud800-\udfff]+")
 _STX_LONE = _stx_re.compile(r"[\ud800-\udfff]")
+# The three bytes that a lone surrogate's UTF-8 form would have; no letter of a UTF-8 text holds them.
+_STX_RAW_HALF = _stx_re.compile(rb"\xed[\xa0-\xbf][\x80-\xbf]")
 
 # What stands for such a character in a JSON text as UTF-8 whose escaped backslashes are out of the way, so that
 # every backslash left begins an escape: an escaped NUL; an escaped high half with no escaped low half behind it; an
@@ -65,16 +72,18 @@ _STX_CUT = _stx_re.compile(
     rb"(?![\x80-\xbf])(?:(?<=[^\\]{6})"
     rb"|\\(?!u[dD][c-fC-F])"
     rb"|(?<!\\u[dD][89abAB][0-9a-fA-F][0-9a-fA-F])\\)")
-# The look and the mending read a text in slices of about this many bytes: what they need beside whole copies of the
-# text, a slice in its decoded form or a piece for each character replaced in it, does not grow with the body.
+# The look and the mending read a text in slices of about this many bytes and replace what they replace in each of
+# them: what they need beside the text in UTF-8, its one copy without escaped backslashes and the mended text does not
+# grow with the body.
 _STX_SLICE = 64 * 1024
 # json's own decoder for one string of a JSON text, with the line ends between its members allowed in it.
 _STX_STRING = _stx_json.JSONDecoder(strict=False)
 
 # The routes that take the report of a finished game and have a body model. The game's client keeps a report it
-# could not deliver and sends it again, but deletes one that is answered with a 4xx (ApiClient.cs, the outbox):
-# a refusal here would lose a game's result over one character of a name. main's handler for the driver's own
-# refusal raises it again on these routes for the same reason (a 5xx keeps the report).
+# could not deliver and sends it again, but deletes one that is answered with a 422 (ApiClient.cs, the outbox): a
+# refusal here would lose a game's result over one character of a name. main's handler for the driver's own
+# refusal raises it again on these routes for the same reason: the client sends a report that is answered with a
+# 5xx again, up to its own limit of tries.
 STX_MENDED = frozenset({
     ("POST", "/api/v1/matches"),
     ("POST", "/api/v1/team/matches"),
@@ -83,17 +92,17 @@ STX_MENDED = frozenset({
     ("POST", "/api/v1/matches/macro-evidence"),
 })
 
-# Routes whose body the edge leaves alone, each with the place of its own check (lines at 7a33da08). The
-# edge still checks their path and query.
+# Routes whose body the edge leaves alone, each with the place of its own check (lines at 7a33da08). What they
+# declare of their path and query is checked as everywhere.
 STX_OWN_BODY = {
     ("POST", "/api/v1/internal/chat/bridge"):
         "main.py:25917 _storable_body_or_422(payload), before the replay entry (25933) and every bind",
     ("POST", "/api/v1/logs/auto"):
-        "auto_logs.py:1069 AutoLogRequest._clamp_short and _clamp_log clean (stx_clean); steam_id is "
-        "compared with the session row's id (auto_logs.py:2212, main.py:18074) before any bind",
+        "auto_logs.py:1069 AutoLogRequest._clamp_short and _clamp_log clean (stx_clean, stx_clean_kept); "
+        "steam_id is compared with the session row's id (auto_logs.py:2212, main.py:18074) before any bind",
     ("POST", "/api/v1/bug-reports"):
-        "schemas.py BugReportRequest._clamp_short, _clamp_text and _clamp_log clean (stx_clean); steam_id "
-        "is refused at main.py:51112 before the first bind",
+        "schemas.py BugReportRequest._clamp_short, _clamp_text and _clamp_log clean (stx_clean, "
+        "stx_clean_kept); steam_id is refused at main.py:51112 before the first bind",
     ("POST", "/api/v1/pc/prints/discard-batch"):
         "main.py:34360 the key by its pattern, 34369 each print id as a UUID, both before any bind",
     ("POST", "/api/v1/admin/card-pool-census"):
@@ -148,6 +157,20 @@ def stx_clean(value):
     if not isinstance(value, str) or stx_text_ok(value):
         return value                    # nothing to take out: over a long log this look is quicker than the pattern
     return _STX_UNSTORABLE.sub("", value)
+
+
+def stx_clean_kept(value):
+    """stx_clean(value), but STX_NOTHING_LEFT when that takes something out and leaves no more than white space. For
+    the two texts without which more is lost than the text: an empty description refuses the whole bug report, and
+    an empty log is no log."""
+    clean = stx_clean(value)
+    return STX_NOTHING_LEFT if clean is not value and (not clean or clean.isspace()) else clean
+
+
+def stx_decoded(raw: bytes) -> str:
+    """raw.decode("utf-8", "replace"), but each raw half (_STX_RAW_HALF) as one lone surrogate and not as three
+    U+FFFD, so that what cleans or refuses such text finds it."""
+    return "\ud800".join([part.decode("utf-8", errors="replace") for part in _STX_RAW_HALF.split(raw)])
 
 
 def stx_held(value):
@@ -262,12 +285,14 @@ def _stx_escape_holds(text: bytes) -> bool:
     """Whether an escape in this JSON text in UTF-8 makes a NUL or a half that stands alone. json's own scanner
     decodes the escapes and joins the pairs, in a C loop: it gets each slice as one string, with spaces for the
     text's quotes and for its escaped quotes and backslashes. So no member is made. Spaces, and not nothing: what
-    stood between two halves still parts them."""
+    stood between two halves still parts them. The escaped backslashes go before the cut, which counts on that, and
+    the quotes in each slice."""
     if not (b"\\u0000" in text or b"\\ud" in text or b"\\uD" in text):
         return False
-    text = text.replace(b"\\\\", b"  ").replace(b'\\"', b"  ").replace(b'"', b" ")
+    text = text.replace(b"\\\\", b"  ")
     try:
         for part in _stx_slices(text):
+            part = part.replace(b'\\"', b"  ").replace(b'"', b" ")
             if not stx_text_ok(_STX_STRING.decode('"%s"' % part.decode("latin-1"))):
                 return True
     except ValueError:
@@ -287,16 +312,33 @@ def stx_body_holds(body) -> bool:
 def stx_mended(body: bytes) -> bytes:
     """body with U+FFFD in place of each NUL and each lone surrogate that json.loads would make of it,
     everything else byte for byte as it was (a UTF-16 or UTF-32 text comes back as UTF-8); body itself when it
-    holds neither. So the parse of the two differs in those characters alone. A raw NUL is replaced too: the
-    game's client writes one so (ApiClient.cs, Escape leaves it as it is), and json.loads refuses it in a
-    string. Any other text that json.loads refuses is refused after this as well: U+FFFD is written as its three
-    bytes and not as an escape, which behind a stray backslash would make JSON of a text that is none."""
+    holds neither. So the parse of the two differs in those characters alone; two names that such a character
+    alone told apart are one name after it, and the later value counts, as for every name that stands twice. A raw
+    NUL is replaced too: the game's client writes one so (ApiClient.cs, Escape leaves it as it is), and json.loads
+    refuses it in a string. Any other text that json.loads refuses is refused after this as well: U+FFFD is
+    written as its three bytes and not as an escape, which behind a stray backslash would make JSON of a text that
+    is none."""
     text = _stx_utf8(body)
     if text is None or not (b"\x00" in text or _stx_raw_half(text) or _stx_escape_holds(text)):
         return body
-    text = text.replace(b"\\\\", b"\xff\xff")
-    text = b"".join([_STX_HELD.sub(b"\xef\xbf\xbd", part) for part in _stx_slices(text)])
-    return text.replace(b"\x00", b"\xef\xbf\xbd").replace(b"\xff\xff", b"\\\\")
+    text, out = text.replace(b"\\\\", b"\xff\xff"), _stx_BytesIO()
+    for part in _stx_slices(text):
+        part = _STX_HELD.sub(b"\xef\xbf\xbd", part).replace(b"\x00", b"\xef\xbf\xbd")
+        out.write(part.replace(b"\xff", b"\\"))         # byte by byte: a cut may stand between the two
+    return out.getvalue()
+
+
+def _stx_report(body: bytes) -> bytes:
+    """What the route of a finished game's report reads in place of body: stx_mended(body), or body itself when
+    json.loads refuses that too. So the answer to a report that is no JSON names the place of its fault in the
+    text that was sent."""
+    mended = stx_mended(body)
+    if mended is not body:
+        try:
+            _stx_json.loads(mended)
+        except (ValueError, RecursionError):
+            return body
+    return mended
 
 
 def _stx_json_type(content_type) -> bool:
@@ -327,29 +369,41 @@ def _stx_route(scope):
     return None
 
 
-def _stx_address_field(request):
-    """The field of this request's path or query that holds such text ("path"; the parameter's name; "query" when
-    the name itself is such text), or None."""
-    if not stx_text_ok(request.scope.get("path", "")):
-        return "path"
-    raw_query = request.scope.get("query_string", b"")
-    if b"%00" in raw_query or b"\x00" in raw_query:
-        for name, value in request.query_params.multi_items():
-            if not stx_text_ok(name):
-                return "query"
-            if not stx_text_ok(value):
-                return name
+def _stx_address_holds(scope) -> bool:
+    """Whether the decoded path or the query of this request holds such text. No lone surrogate can come out of a
+    query, which Starlette decodes with replacement, so its raw bytes answer."""
+    raw_query = scope.get("query_string", b"")
+    return b"%00" in raw_query or b"\x00" in raw_query or not stx_text_ok(scope.get("path", ""))
+
+
+def _stx_address_field(request, route):
+    """The first parameter of this route, its dependencies' included, for which the request's path or query sends
+    such text: "path", or the query parameter's name. None when there is none: what no parameter takes is read by
+    the route's own code or by nothing."""
+    from fastapi.dependencies.utils import get_flat_dependant as _stx_get_flat_dependant
+    if getattr(route, "dependant", None) is None:
+        return None                     # no route takes the request, or one that is not FastAPI's
+    declared = _stx_get_flat_dependant(route.dependant)
+    _match, child = route.matches(request.scope)
+    for parameter in declared.path_params:
+        value = child["path_params"].get(parameter.alias)
+        if isinstance(value, str) and not stx_text_ok(value):
+            return "path"
+    names = {parameter.alias for parameter in declared.query_params}
+    for name, value in request.query_params.multi_items():
+        if name in names and not stx_text_ok(value):
+            return name
     return None
 
 
-async def _stx_behind_read_gate(request, field):
-    """The 422 that names this field of the path or the query, unless the read gate of the route that the router
-    picks refuses the request: then that refusal, as today. The gate (read_gate.read_gate) is the first
-    dependency of every GET route, and FastAPI holds a declared parameter to its bounds only after a route's
-    dependencies have run. The answer to a read that the gate marks no-store says so too."""
+async def _stx_behind_read_gate(request, route, field):
+    """The 422 that names this field of the path or the query, unless the read gate of the route refuses the
+    request: then that refusal, as today. The gate (read_gate.read_gate) is the first dependency of every GET
+    route, and FastAPI holds a declared parameter to its bounds only after a route's dependencies have run. The
+    answer to a read that the gate marks no-store says so too."""
     import read_gate as _stx_read_gate
     from fastapi import HTTPException as _stx_HTTPException
-    route, headers = _stx_route(request.scope), None
+    headers = None
     gate = _stx_read_gate.read_gate
     if any(getattr(d, "dependency", None) is gate for d in getattr(route, "dependencies", None) or ()):
         request.scope["route"] = route          # where the router puts it, and where the gate looks for it
@@ -366,13 +420,16 @@ async def stx_refusal(request):
     """The edge's answer for this request, or None when it goes on (see the module's docstring). A client
     that goes away while its body is read gets FastAPI's own 400 for that."""
     from starlette.requests import ClientDisconnect as _stx_ClientDisconnect
-    field = _stx_address_field(request)
-    if field is not None:
-        return await _stx_behind_read_gate(request, field)
-    if request.method in ("GET", "HEAD") or not _stx_json_type(request.headers.get("content-type")):
-        return None                     # no GET or HEAD route has a body model (test_storable_text_gate.py)
+    # No GET or HEAD route has a body model (test_storable_text_gate.py).
+    by_json = request.method not in ("GET", "HEAD") and _stx_json_type(request.headers.get("content-type"))
+    held = _stx_address_holds(request.scope)
+    if not (by_json or held):
+        return None
     route = _stx_route(request.scope)
-    if getattr(route, "body_field", None) is None:
+    field = _stx_address_field(request, route) if held else None
+    if field is not None:
+        return await _stx_behind_read_gate(request, route, field)
+    if not by_json or getattr(route, "body_field", None) is None:
         return None                     # no route takes it (a 404 or a 405), or FastAPI does not read its body
     key = (request.method, route.path)
     if key in STX_OWN_BODY:
@@ -382,7 +439,7 @@ async def stx_refusal(request):
     except _stx_ClientDisconnect:
         return _stx_answer(400, STX_BODY_ERROR_DETAIL)
     if key in STX_MENDED:
-        request._body = stx_mended(body)        # what Starlette's http middleware hands on to the route
+        request._body = _stx_report(body)       # what Starlette's http middleware hands on to the route
         return None
     if not stx_body_holds(body):
         return None

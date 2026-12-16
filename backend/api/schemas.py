@@ -1775,10 +1775,10 @@ class BugReportRequest(BaseModel):
         # max_length above is the real DB-safe bound; this just prevents a hard
         # reject if a client somehow sends more).
         # ZERO-BYTE-2: NUL characters and lone surrogates out first, then the
-        # cut. steam_id is never cleaned: the route refuses it (422) before its
-        # first bind, and a lone surrogate becomes a NUL here so the bound above
-        # can measure it (stx_held).
-        v = _schema_stx.stx_held(v) if info.field_name == "steam_id" else _schema_stx.stx_clean(v)
+        # credential rule (below), then the cut. steam_id is never cleaned: the
+        # route refuses it (422) before its first bind, and a lone surrogate is a
+        # NUL here so the bound above can measure it (stx_held).
+        v = _schema_stx.stx_held(v) if info.field_name == "steam_id" or not isinstance(v, str) else _schema_logred.redact_credentials(_schema_stx.stx_clean(v))
         if isinstance(v, str) and len(v) > 64:
             return v[:64]
         return v
@@ -1799,12 +1799,12 @@ class BugReportRequest(BaseModel):
 
     @field_validator("description", "repro_steps", mode="before")
     @classmethod
-    def _clamp_text(cls, v):
+    def _clamp_text(cls, v, info):
         # Keep the HEAD of free-text fields (the user's own words come first).
         if isinstance(v, str):
-            sent, v = v, _schema_stx.stx_clean(v)       # NUL characters and lone surrogates out first (ZERO-BYTE-2)
-            if sent and not v:
-                v = "(the text held no readable character)"     # an empty description would be refused, log and all
+            # NUL characters and lone surrogates out first (ZERO-BYTE-2). An empty description would be refused, the log
+            # with it, so one that held nothing else says so; steps that held nothing else are no steps.
+            v = _schema_stx.stx_clean_kept(v) if info.field_name == "description" else _schema_stx.stx_clean(v)
             v = _schema_logred.redact_credentials(v)    # the rule, over the text as sent
             if len(v) > 8000:
                 v = v[:8000]                            # then the head is kept
@@ -1818,7 +1818,7 @@ class BugReportRequest(BaseModel):
         # and not as a 422-triggering hard cap -- AFTER the credential rule, so
         # a ticket straddling the cut is never stored in part.
         if isinstance(v, str):
-            v = _schema_stx.stx_clean(v)                # NUL characters and lone surrogates out first (ZERO-BYTE-2)
+            v = _schema_stx.stx_clean_kept(v)           # NUL characters and lone surrogates out first (ZERO-BYTE-2)
             v = _schema_logred.redact_credentials(v)    # the rule, over the log as sent
             if len(v) > BUG_REPORT_LOG_MAX_CHARS:
                 v = v[-BUG_REPORT_LOG_MAX_CHARS:]       # then the tail is kept
