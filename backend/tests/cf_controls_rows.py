@@ -1853,12 +1853,13 @@ _FMP_INSERT = (
     '                blocks_activated, blocks_successful, keys_pressed, active_seconds,\n'
     '                fps_timeline, ping_timeline, hit_timeline, block_timeline,\n'
     '                damage_dealt, damage_dealt_timeline, kill_timeline, absent, exclusion_reasons, end_stats,\n'
-    '                game_points_at_leave, left_early_involuntary)\n'
+    '                game_points_at_leave, left_early_involuntary, deaths, death_times)\n'
     '            VALUES (:m, :p, :slot, :rw, :pt, :k, :pl, :le, :rb, :ra, :rc, :xp, :g, :fps, :ping,\n'
     '                    :bf, :bh, :ba, :bs, :kp, :asec, :ft, :pt2, :ht, :bt,\n'
-    '                    :dmg, :dmgtl, :killtl, :absent, CAST(:er AS text[]), :estats, :gpal, :lei)\n'
+    '                    :dmg, :dmgtl, :killtl, :absent, CAST(:er AS text[]), :estats, :gpal, :lei,\n'
+    '                    :deaths, :dtl)\n'
     '        """), {"m": match_id,')
-_FMP_VALUES = "                    :dmg, :dmgtl, :killtl, :absent, CAST(:er AS text[]), :estats, :gpal, :lei)\n"
+_FMP_VALUES = "                    :dmg, :dmgtl, :killtl, :absent, CAST(:er AS text[]), :estats, :gpal, :lei,\n"
 _FMP_ER = '               "er": sorted(_exclusion_reasons[p.steam_id]),\n'
 _SUBMIT_DOC = '    """Record one FFA game and apply pairwise Glicko + XP/gold inline (an FFA\n'
 _FMP_INSERT_SQL = _FMP_INSERT[len('        await db.execute(text("""\n'):-len('        """), {"m": match_id,')]
@@ -1875,7 +1876,7 @@ row("FIX2-S2", "test_fix2_s2_snapshot_sources_are_complete", [
     M("dead_cast_in_a_case", "S2 insert cast",
       E(MAIN, _FMP_VALUES,
         "                    :dmg, :dmgtl, :killtl, :absent,"
-        " CASE WHEN FALSE THEN CAST(:er AS text[]) ELSE ARRAY[]::text[] END, :estats, :gpal, :lei)\n"),
+        " CASE WHEN FALSE THEN CAST(:er AS text[]) ELSE ARRAY[]::text[] END, :estats, :gpal, :lei,\n"),
       note="A7-R3 finding 2: a cast in the INSERT that never supplies the column's value"),
     M("reasons_bound_empty", "S2 insert bound",
       E(MAIN, _FMP_ER, '               "er": [],\n'),
