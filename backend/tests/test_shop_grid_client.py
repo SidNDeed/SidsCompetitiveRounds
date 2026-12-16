@@ -1437,7 +1437,7 @@ def _feed_problems(api):
         ("ShopFeed.Sent(gen); if (CachedShopItems == null) NativeUI.MarkDirty(); IEnumerator list = GetRequest(url, (success, response) => {",
          "a request is not told before it leaves, or the page without a list is not marked"),
         ("=> { if (!success) { ShopListFailed(gen, AnswerNote(false, response)); return; }", "a failure is not told as one"),
-        ('Coroutine run = null; try { run = Plugin.Instance.StartCoroutine(ShopRules.ToItsEnd(list, ex => ShopListFailed(gen, "broke off: " + ex))); } '
+        ('Coroutine run = null; try { run = Plugin.Instance.StartCoroutine(ShopRules.ToItsEnd(list, ex => ShopListFailed(gen, "broke off: " + ex.GetType().Name))); } '
          "finally { if (run == null) ShopFeed.Ended(gen); }", "a request that breaks off, or that nothing runs, stays open"),
         ("CachedShopItems = items; ShopFeed.Landed(gen);", "the list is kept without a word to the feed"),
         ("else { ShopFeed.Ended(gen);", "a dropped answer does not end its request"),
@@ -1628,7 +1628,7 @@ def test_fix9_slice5_a_page_with_nothing_to_list_says_why():
             "            ShopFeed.Ended(gen);\n            NativeUI.ShopListFailed();\n", "            NativeUI.ShopListFailed();\n", 1),
         "a failure unseen": api.replace(
             "            ShopFeed.Ended(gen);\n            NativeUI.ShopListFailed();\n", "            ShopFeed.Ended(gen);\n", 1),
-        "an exception stays open": api.replace('ShopRules.ToItsEnd(list, ex => ShopListFailed(gen, "broke off: " + ex))', "list", 1),
+        "an exception stays open": api.replace('ShopRules.ToItsEnd(list, ex => ShopListFailed(gen, "broke off: " + ex.GetType().Name))', "list", 1),
         "a request that nothing runs stays open": api.replace("            finally { if (run == null) ShopFeed.Ended(gen); }\n", "            finally { }\n", 1),
         "landed untold": api.replace("                    ShopFeed.Landed(gen);\n", "", 1),
         "a dropped answer stays open": api.replace(

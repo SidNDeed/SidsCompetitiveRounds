@@ -4129,7 +4129,7 @@ namespace CompetitiveRounds
             // way. An exception while the request is built, sent or read fails it, and a
             // request that no object runs ends here (one that ended at once has ended).
             Coroutine run = null;
-            try { run = Plugin.Instance.StartCoroutine(ShopRules.ToItsEnd(list, ex => ShopListFailed(gen, "broke off: " + ex))); }
+            try { run = Plugin.Instance.StartCoroutine(ShopRules.ToItsEnd(list, ex => ShopListFailed(gen, "broke off: " + ex.GetType().Name))); }
             finally { if (run == null) ShopFeed.Ended(gen); }
         }
 

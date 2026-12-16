@@ -992,9 +992,9 @@ NT = "NametagStyler.cs"
 
 def _s30(src):
     lines = src[NT].split("\n")
-    assert lines[432].strip() == "string styled = Wrap(_baseName, skus);", "line 433: %r" % lines[432]
-    assert lines[433].strip() == "", "line 434: %r" % lines[433]
-    assert lines[436].strip() == "PhotonNetwork.LocalPlayer.NickName = styled;", "line 437: %r" % lines[436]
+    assert lines[403].strip() == "string styled = Wrap(_baseName, skus);", "line 404: %r" % lines[403]
+    assert lines[404].strip() == "", "line 405: %r" % lines[404]
+    assert lines[407].strip() == "PhotonNetwork.LocalPlayer.NickName = styled;", "line 408: %r" % lines[407]
 
 
 def test_s30_the_broadcast_assignment_is_at_the_cited_line():
