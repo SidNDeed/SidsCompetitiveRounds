@@ -23,6 +23,7 @@ import read_gate_pg_harness as PG
 import read_gate_testkit as K
 import main
 import read_gate
+from release_commits import COMMITS
 
 ME = "76561190000004371"     # synthetic
 WORKTREE = PG.HERE + "/../.."
@@ -98,7 +99,7 @@ def _pair(client, monkeypatch, url):
 
 def test_replay_list_is_the_tags_own():
     for _, fragment, source in REPLAY:
-        text = subprocess.run(["git", "-C", WORKTREE, "show", "v1.40.3:plugin/" + source],
+        text = subprocess.run(["git", "-C", WORKTREE, "show", COMMITS["v1.40.3"] + ":plugin/" + source],
                               capture_output=True, text=True, encoding="utf-8", check=True).stdout
         assert fragment in text, (fragment, source)
 

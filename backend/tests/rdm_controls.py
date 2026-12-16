@@ -356,16 +356,29 @@ ROWS = [
                   '                     {"sid": steam_id})\n'
                   '    await _check_steam_session(request, steam_id, db)\n',
                   '', 1)]},
-    {"row": "F1.H5.REPORT",
+    # Row F1.H5.REPORT (the second participant lookup, below the lobby lock,
+    # removed alone) is retired: its old text no longer stood, and the
+    # mutant could not fail this test. The ban gate (_ban_lock_and_gate)
+    # holds every listed player's identity key shared to the end of the
+    # report's transaction, and delete_player_data takes that key exclusive
+    # before it rewrites players.steam_id. So a deletion either commits
+    # before the gate, and the first lookup (by steam_id) already answers
+    # the same 404, or it waits for the report. The window has its own
+    # control: test_h5_window_mutant_a_gate_without_the_identity_lock_leaves_it_open.
+    # (The second lookup alone still refuses a tombstone made for a purged
+    # id, which keeps its raw steam_id; this test makes none.)
+    # The row below removes both account checks of the report. Either one
+    # alone is masked by the other here; with both gone, the deleted
+    # member's closed lobby answers the roster check's 403, not the 404.
+    {"row": "F1.H5.REPORT.ACCOUNTS",
      "node": RP + "test_h5_report_repeats_participant_lookup_below_the_lobby_lock",
      "tag": "H5 report identity",
      "mutant": [(MAIN,
-                  '    prows = (await db.execute(\n'
-                  '        select(Player.id, Player.steam_id).where(\n'
-                  '            Player.steam_id.in_(steams), Player.deleted_at.is_(None))\n'
-                  '    )).all()\n'
-                  '    id_by_steam = {r.steam_id: r.id for r in prows}\n'
                   '    if len(id_by_steam) != len(steams):\n'
+                  '        raise HTTPException(404, "One or more players not registered")\n',
+                  '', 1),
+                 (MAIN,
+                  '    if _ffa_check_accounts(report, id_by_steam):\n'
                   '        raise HTTPException(404, "One or more players not registered")\n',
                   '', 1)]},
     {"row": "F1.M1", "node": RP + "test_m1_started_readmit_uses_cadence_and_per_hold_caps",
@@ -451,8 +464,13 @@ ROWS = [
                  '        await _ffa_settle_due_windows(db)\n', 1)]},
     {"row": "B7", "node": RJ + "test_t3_8_a_bound_refusal_is_not_a_supersede",
      "tag": "T3.8 bound line",
+     # The walk's line alone also stands in _attach_error_sqlstate and
+     # _attach_error_is_database; with the line before it, only in
+     # _rdm_bound_stage.
      "mutant": [(MAIN,
+                 '                return _ASM_SQLSTATE_STAGE[v]\n'
                  '        todo.extend((getattr(e, "orig", None), e.__cause__, e.__context__))\n',
+                 '                return _ASM_SQLSTATE_STAGE[v]\n'
                  '        todo.extend((getattr(e, "orig", None), e.__cause__))\n', 1)]},
     {"row": "B8", "node": RJ + "test_t3_8_a_bound_refusal_is_not_a_supersede",
      "tag": "T3.8 bound line",
