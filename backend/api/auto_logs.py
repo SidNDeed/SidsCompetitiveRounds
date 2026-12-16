@@ -265,7 +265,7 @@ from pydantic import BaseModel, Field, ValidationError, field_validator
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-import log_redaction             # the credential rule, standard library only
+import log_redaction; import storable_text as _al_stx  # noqa: E702 -- the credential rule, and ZERO-BYTE-2's cleaning: standard library only (one line: no line moves)
 from database import get_db
 from schemas import BUG_REPORT_LOG_MAX_CHARS
 
@@ -1066,7 +1066,7 @@ class AutoLogRequest(BaseModel):
         # Truncate rather than 422, for the same reason BugReportRequest does:
         # a hard max_length makes FastAPI reject the whole upload before the
         # handler runs, and an automatic upload has no user to retry it.
-        width = _FIELD_WIDTHS.get(info.field_name, 32)
+        v = v if info.field_name == "steam_id" or not isinstance(v, str) else log_redaction.redact_credentials(_al_stx.stx_clean(v)); width = _FIELD_WIDTHS.get(info.field_name, 32)  # noqa: E702 ZERO-BYTE-2: NUL characters and lone surrogates out, then the credential rule, because reading past them can join a label and its value, then the cut; steam_id is compared with the session row's id, never cleaned (one line: no line moves)
         if isinstance(v, str) and len(v) > width:
             return v[:width]
         return v
@@ -1077,8 +1077,8 @@ class AutoLogRequest(BaseModel):
         # Keep the TAIL: the events nearest the end of the match are the ones
         # worth having. Same ceiling as the bug-report bundle, imported from
         # schemas so the two cannot drift apart.
-        #
-        # THE CREDENTIAL RULE FIRST, over the log as sent, then the cut -- the
+        v = _al_stx.stx_clean_kept(v)  # ZERO-BYTE-2: NUL characters and lone surrogates out before the rule, because one inside a label hides the ticket from it; a log that held nothing else says so and is taken (this line was an empty comment line: no line moves)
+        # THE CREDENTIAL RULE NEXT, over the whole log, then the cut -- the
         # order BugReportRequest uses and for its reason: a Steam session
         # ticket straddling the cut keeps, after it, its value without its
         # label, which the rule no longer recognises. The write-time scrub
@@ -2181,7 +2181,7 @@ async def upload_auto_log(request: Request, db: AsyncSession = Depends(get_db)):
 
     raw = await _read_capped_body(request, AUTO_LOG_MAX_BODY_BYTES)
     try:
-        payload = json.loads(raw.decode("utf-8", errors="replace"))
+        payload = json.loads(_al_stx.stx_decoded(raw))  # ZERO-BYTE-2: raw.decode("utf-8", errors="replace"), but the three raw bytes of a lone surrogate are that character, so the model's cleaning takes it out before the credential rule
     except ValueError as ex:
         # LOUD, because this is the refusal the client half is most likely to
         # hit first. Python's decoder is strict about raw control characters
@@ -2217,7 +2217,7 @@ async def upload_auto_log(request: Request, db: AsyncSession = Depends(get_db)):
         # A client half with a slightly wrong token lifetime produces zero
         # rows forever, and without this line the api log is indistinguishable
         # from one where no client has ever called the route (#438/#443).
-        print(f"[AUTO-LOG] refused 401: session check failed for {req.steam_id}")
+        print(f"[AUTO-LOG] refused 401: session check failed for {req.steam_id!r}")
         raise HTTPException(status_code=401, detail=_SESSION_REJECT)
     # Bans part 2a (S5, BAN-R3): an actively banned claimed id uploads no log.
     # A ban deletes the account's sessions, so the check above already refuses

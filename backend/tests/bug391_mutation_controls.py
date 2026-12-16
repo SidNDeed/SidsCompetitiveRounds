@@ -687,19 +687,20 @@ MUTATIONS = [
         "M37-an-award-input-is-bound-only-on-the-live-path",
         "added row B16 (sibling sweep of finding 9, #432): a name the paying "
         "arm reads is bound inside a branch the settled path skips, so the "
-        "arm raises NameError AFTER the match row is inserted and the game is "
-        "recorded but never paid — finding 1's outcome, reintroduced",
-        [("    _ovt_pod = set(await _ovt_podium_ids(db))",
+        "arm raises NameError after the match row is inserted and before the "
+        "transaction commits: the insert rolls back, and a report on a "
+        "settled series records nothing and pays nothing",
+        [("    _ovt_pod = set(await _ovt_podium_ids_for_award(db))",
           "    if series[\"status\"] == \"active\":\n"
-          "        _ovt_pod = set(await _ovt_podium_ids(db))")],
+          "        _ovt_pod = set(await _ovt_podium_ids_for_award(db))")],
         ["test_the_settled_arm_pays_with_names_that_are_bound_before_it"],
     ),
     (
         "M37-TWIN-award-input-expression-rewritten",
         "inert twin at the M37 site: the same binding on the same path, the "
         "set built by a comprehension instead of a call",
-        [("    _ovt_pod = set(await _ovt_podium_ids(db))",
-          "    _ovt_pod = {_p for _p in await _ovt_podium_ids(db)}")],
+        [("    _ovt_pod = set(await _ovt_podium_ids_for_award(db))",
+          "    _ovt_pod = {_p for _p in await _ovt_podium_ids_for_award(db)}")],
         [ALL_GREEN],
     ),
     (
@@ -940,12 +941,31 @@ MUTATIONS = [
 ]
 
 
+def _line_end_of(key: str, src: str) -> str:
+    """The one line end of the source `key`. A source that mixes them is
+    refused: an edit goes in with one line end, so it would miss each place
+    that is written with another and plant only a part of itself."""
+    crlf = src.count("\r\n")
+    lf, cr = src.count("\n") - crlf, src.count("\r") - crlf
+    held = [end for end, n in (("\r\n", crlf), ("\n", lf), ("\r", cr)) if n]
+    if len(held) > 1:
+        raise SystemExit(f"mixed line ends in {key}: {crlf} CRLF, {lf} LF, "
+                         f"{cr} CR; nothing is planted")
+    return held[0] if held else "\n"
+
+
 def apply_all(originals: dict, edits) -> dict:
-    """Apply every edit to a COPY of the source it names; returns {key: text}."""
+    """Apply every edit to a COPY of the source it names; returns {key: text}.
+
+    main() reads each source with the line ends that the checkout gave it, so
+    each edit, whose texts stand here in LF, goes in with those of its source.
+    """
     out = dict(originals)
     for edit in edits:
         key, old, new = edit if len(edit) == 3 else ("main", edit[0], edit[1])
         src = out[key]
+        end = _line_end_of(key, src)
+        old, new = old.replace("\n", end), new.replace("\n", end)
         if src.count(old) == 0:
             raise SystemExit(f"anchor not found in {key}:\n{old[:200]}")
         out[key] = src.replace(old, new)
@@ -1103,18 +1123,59 @@ def main() -> int:
                  for k, p in FILES.items()}
     digests = {k: hashlib.sha256(v.encode("utf-8")).hexdigest()
                for k, v in originals.items()}
-    backups = {}
+    backups = {k: p.with_suffix(p.suffix + ".bug391-mutation-backup")
+               for k, p in FILES.items()}
+    standing = [str(b) for b in backups.values() if b.exists()]
+    if standing:
+        # A run that was killed leaves them, and then a source may still hold
+        # its plant: a new backup would overwrite the only good copy.
+        print(f"a backup of an earlier run stands: {standing}. Compare each "
+              f"with its source, keep the right text in the source, remove "
+              f"the backup, then run again.")
+        return 2
+    try:
+        for key, src in originals.items():
+            _line_end_of(key, src)
+    except SystemExit as refused:
+        print(refused)
+        return 2
     for key, path in FILES.items():
-        backups[key] = path.with_suffix(path.suffix + ".bug391-mutation-backup")
         backups[key].write_text(originals[key], encoding="utf-8", newline="")
         print(f"{key:12s} {path.name} sha256 {digests[key]}")
         print(f"{'':12s} backup {backups[key]}")
 
-    def restore():
-        for k, p in FILES.items():
-            p.write_text(originals[k], encoding="utf-8", newline="")
+    planted = set()         # the keys whose file may hold a plant now
 
-    rows = []
+    def restore():
+        """Write back each source that a plant was written to, and no other:
+        a write can fail after it has cut the file short."""
+        for k in sorted(planted):
+            FILES[k].write_text(originals[k], encoding="utf-8", newline="")
+        planted.clear()
+
+    def settle():
+        """Restore, then hold every file the run USED against its digest, not
+        just the one it mutated most often: an assertion that changed between
+        the run and the commit would leave the reported main.py MATCH true and
+        the result meaningless (r2 finding 6). The backup of a file goes only
+        when that file is proven to be its original. Returns the keys of the
+        files that are not."""
+        restore()
+        moved = []
+        for key in FILES:
+            after = hashlib.sha256(
+                io.open(FILES[key], encoding="utf-8",
+                        newline="").read().encode("utf-8")).hexdigest()
+            ok = after == digests[key]
+            print(f"restored {key:12s} sha256 {after} "
+                  f"({'MATCH' if ok else 'MISMATCH'})")
+            if ok:
+                backups[key].unlink(missing_ok=True)
+            else:
+                moved.append(key)
+        return moved
+
+    rows, moved = [], []
     try:
         slate = clean_slate()
         if slate:
@@ -1134,6 +1195,7 @@ def main() -> int:
             mutated = apply_all(originals, edits)
             for _k, _txt in mutated.items():
                 if _txt != originals[_k]:
+                    planted.add(_k)             # before the write, not after it
                     FILES[_k].write_text(_txt, encoding="utf-8", newline="")
             res, why = None, ""
             for attempt in (1, 2):
@@ -1172,22 +1234,7 @@ def main() -> int:
             print(f"           models: {defect}")
             print(f"           {res['tail']}  [pytest exit={res['rc']}]")
     finally:
-        restore()
-
-    # Every file the run USED, not just the one it mutated most often: an
-    # assertion that changed between the run and the commit would leave the
-    # reported main.py MATCH true and the result meaningless (r2 finding 6).
-    moved = []
-    for key in FILES:
-        after = hashlib.sha256(
-            io.open(FILES[key], encoding="utf-8",
-                    newline="").read().encode("utf-8")).hexdigest()
-        ok = after == digests[key]
-        print(f"restored {key:12s} sha256 {after} "
-              f"({'MATCH' if ok else 'MISMATCH'})")
-        if not ok:
-            moved.append(key)
-        backups[key].unlink(missing_ok=True)
+        moved = settle()
 
     good = [r for r in rows if r[1] is True]
     nover = [r for r in rows if r[1] is None]
@@ -1204,7 +1251,8 @@ def main() -> int:
         print(f"{len(nover)} control(s) produced NO VERDICT after a retry on a "
               f"clean slate: {[r[0] for r in nover]}")
     if moved:
-        print(f"{moved} DID NOT come back byte-identical — restore by hand")
+        print(f"{moved} DID NOT come back byte-identical — restore by hand; "
+              f"its backup stands: {[str(backups[k]) for k in moved]}")
         return 3
     if nover:
         return 4

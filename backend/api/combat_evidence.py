@@ -117,6 +117,7 @@ _ATTACH_MAX = 64
 
 def parse_record(env: dict) -> dict:
     """Parse and check the record of an envelope parse_envelope accepted."""
+    _sev.record_storable(env["record_text"])
     try:
         rec = json.loads(env["record_text"], parse_float=_sev._refuse_float,
                          parse_constant=_sev._refuse_float)

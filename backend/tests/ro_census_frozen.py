@@ -2306,7 +2306,8 @@ R10_FROZEN = {'api/admin_evidence.py#complete': [],
                            '                data = _json.loads(raw)\n'
                            '            except Exception:\n'
                            '                continue\n'
-                           '            if not isinstance(data, dict):\n'
+                           '            if not isinstance(data, dict) or '
+                           '_storable_text.stx_body_holds(raw):\n'
                            '                continue\n'
                            "            if data.get('type') == 'ping':\n"
                            '                continue\n'
@@ -4233,7 +4234,7 @@ FROZEN_COUNT = FROZEN_COUNT + REPORT_OBS_COUNT
 # statement. Frozen by hand, not by a re-derivation; FROZEN_COUNT is 915 after this block (911 before it).
 OBS_NOT_RECORDED_FROZEN = {
     'api/schemas.py#complete': [
-        # schemas.py:2131, the not-recorded name walk: getattr(model, name, None) reads a declared field of the
+        # schemas.py:2149, the not-recorded name walk: getattr(model, name, None) reads a declared field of the
         #  validated report model; the name comes from the model's own model_fields, never from the request body
         ('dynamic', 'getattr(model, name, None)'),
     ],
@@ -4293,3 +4294,22 @@ OBS_NOT_RECORDED_COUNT = 4
 for _k, _v in OBS_NOT_RECORDED_FROZEN.items():
     FROZEN[_k] = list(FROZEN.get(_k, [])) + list(_v)
 FROZEN_COUNT = FROZEN_COUNT + OBS_NOT_RECORDED_COUNT
+
+# ZERO-BYTE-2 (15 Dec 2026): api/storable_text.py joins CENSUS_FILES (main.py,
+# schemas.py and auto_logs.py import it). Its forms, reviewed by hand: none in
+# either layer (it imports json and re under private names, and inside its
+# functions names of fastapi and starlette; it opens no file and no connection,
+# and every getattr of it names its attribute). The derivation: 908 + 0 = 908.
+# Frozen by hand as two empty entries, so a form that appears in it later is a
+# '+' row of the diff. One form of api/main.py changed its text: the wrapper
+# main.ws_chat in R10_FROZEN holds the chat socket's check of a frame, its one
+# changed condition edited by hand there (one form for one: the count stays).
+# On the joined client the count stands at 915 before and after this block: its
+# two blocks above add seven to main's 908, and this one adds none.
+STORABLE_TEXT_FROZEN = {'api/storable_text.py': [], 'api/storable_text.py#complete': []}
+STORABLE_TEXT_COUNT = 0
+for _k, _v in STORABLE_TEXT_FROZEN.items():
+    FROZEN[_k] = list(FROZEN.get(_k, [])) + list(_v)
+FROZEN_COUNT = FROZEN_COUNT + STORABLE_TEXT_COUNT
+COMPLETE_FROZEN.setdefault('api/storable_text.py#complete', [])
+R10_FROZEN.setdefault('api/storable_text.py#complete', [])

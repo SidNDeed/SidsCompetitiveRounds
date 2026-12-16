@@ -22,6 +22,10 @@ the id of the EXISTING match -- and keep nothing of the repeated request.
       success, 500, nothing kept.
   A8  a repeat whose rounds differ is answered with the STORED match: its
       winner and its series score, not the repeat's.
+  A9  a report that holds text no bind can carry (a NUL or a lone surrogate, in
+      a name, in the game version, in a member the model ignores) is recorded
+      with U+FFFD in its place, and its repeat is the duplicate: the client
+      deletes a report that is answered with a 422 (storable_text.STX_MENDED).
 
 Each scenario returns its outcome; the tests assert the lane's outcome and
 every control at the bottom runs one mutant and asserts the mutant's OWN
@@ -34,6 +38,7 @@ rule when it is unset).
 """
 import asyncio
 import contextlib
+import json
 import uuid
 
 from sqlalchemy.exc import IntegrityError
@@ -265,6 +270,28 @@ def test_pg_a8_a_repeat_with_other_rounds_gets_the_stored_winner_and_score(opene
     assert again["series_score"] == first["series_score"] == "1-0", out
 
 
+async def _a9(room):
+    """The report twice: both answers, the match count and the stored game version."""
+    report = _body(live._report_1v1(room, ranked=False))
+    report["player1"]["display_name"] = "Jo\x00e\ud800"
+    sent = json.dumps(dict(report, game_version="v1\x00", zz_ignored="\x00")).encode()
+    async with live._case() as (schema, sm):
+        await live._seed(sm, wear={}, plain=(P1, P2))
+        async with live._app(schema) as client:
+            first, again = [_ans(await client.post("/api/v1/matches", content=sent,
+                                                   headers={"Content-Type": "application/json"})) for _ in range(2)]
+        return (first, again, await _count(schema, "SELECT count(*) FROM matches"),
+                await _count(schema, "SELECT max(game_version) FROM matches"))
+
+
+def test_pg_a9_a_report_with_text_no_bind_can_carry_is_recorded_with_it_replaced(opened):
+    live._require_live_pg()
+    first, again, matches, version = live._run(_a9("qp_dupL_000001"))
+    assert first[0] == 200 and first[1]["series_status"] == "none", first
+    assert again[0] == 200 and again[1]["series_status"] == "duplicate", again
+    assert (matches, version) == (1, "v1�"), (matches, version)
+
+
 # -- controls: one mutant each, judged by its own outcome ----------------------
 
 @contextlib.contextmanager
@@ -334,6 +361,16 @@ def test_pg_control_with_a_wrong_existing_row_the_answer_names_another_id(opened
     assert out["again"][0] == 200 and out["again"][1]["series_status"] == "duplicate", out
     assert out["again"][1]["match_id"] != out["first"][1]["match_id"], out
     assert out["matches"] == 1, out
+
+
+def test_pg_control_without_the_mended_routes_the_report_is_refused_and_lost(opened, monkeypatch):
+    """Mutant: the edge mends no route. A9's report then answers 422, which the
+    client's outbox takes as final, and no match is recorded."""
+    live._require_live_pg()
+    monkeypatch.setattr(main._storable_text, "STX_MENDED", frozenset())
+    first, again, matches, _version = live._run(_a9("qp_dupM_000001"))
+    assert first == again == (422, {"detail": "player1.display_name is not storable text"}), (first, again)
+    assert matches == 0
 
 
 def test_pg_control_with_the_repeats_winner_echoed_a8_sees_it(opened):

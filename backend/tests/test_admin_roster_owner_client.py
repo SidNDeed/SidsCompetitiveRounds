@@ -33,11 +33,12 @@ from pathlib import Path
 import pytest
 
 from _cs_structure import mask_code
+from release_commits import COMMITS
 
 REPO = Path(__file__).resolve().parents[2]
 PLUGIN = REPO / "plugin"
 BASE = "ff3766cdc711c3c90cc8b333cbe502b3634f7137"
-TAG = "v1.41.0"
+TAG = COMMITS["v1.41.0"]
 RULES = "AdminRosterRules"
 
 # (name, the signature in ApiClient.cs at BASE). In AdminRosterRules.cs the

@@ -98,6 +98,7 @@ def parse_envelope(payload) -> dict:
 
 
 def parse_record(env: dict) -> dict:
+    se.record_storable(env["record_text"])
     try:
         return cm.parse_record_text(env["record_text"])
     except cm.Refusal as r:
