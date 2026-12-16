@@ -1,6 +1,6 @@
 """Ask 14 (the player report form): every decision of the five player-report
-routes, as pure functions over facts. Standard library and log_redaction only;
-player_reports.py gathers the facts, calls these and writes.
+routes, as pure functions over facts. Standard library, log_redaction and
+storable_text only; player_reports.py gathers the facts, calls these and writes.
 
 WHAT A REPORT IS. One account (the reporter) names one of its own recent games,
 one other player of that game, a reason from a closed list, optional text and
@@ -44,6 +44,7 @@ import uuid as _plr_uuid
 import zlib as _zlib
 
 import log_redaction as _plr_redact
+import storable_text as _plr_stx
 
 GAME_KINDS = ("1v1", "2v2", "1v2", "ffa")
 REASONS = ("cheating", "harassment", "griefing", "leaving", "name", "other")
@@ -180,12 +181,14 @@ class ReportSubmit:
 
 
 def clean_text(value: str, keep: int) -> str:
-    """Free text as stored: the credential rule over the text as sent, then NUL
-    removed (a TEXT column cannot hold it) and outer whitespace trimmed, then
-    the head kept. The rule runs first, so a credential that straddles the cut
-    is never stored in part."""
-    text = _plr_redact.redact_credentials(value)
-    return text.replace("\x00", "").strip()[:keep]
+    """Free text as stored: NUL characters and lone surrogates out (a TEXT
+    column can hold neither), then the credential rule, then outer whitespace
+    trimmed and the head kept. The cleaning runs before the rule: such a
+    character inside a label or a value hides the credential from it, and taking
+    it out afterwards would join the two parts again. The rule runs before the
+    cut, so a credential that straddles it is never stored in part."""
+    text = _plr_redact.redact_credentials(_plr_stx.stx_clean(value))
+    return text.strip()[:keep]
 
 
 def parse_submit(obj):
@@ -344,12 +347,13 @@ def games_payload(games, reported_keys, recent) -> dict:
 # -- the attached log ------------------------------------------------------------
 
 def prepare_log(log_text: str):
-    """The log as stored: the credential rule over the text as sent, then the
-    TAIL kept (a log's recent lines are the ones a report is about), then
-    gzip. Returns (gz, raw_chars); gz is None when the result is over
-    LOG_GZ_MAX, and the report is then stored without a log. Blocking: the
-    route drives it on the auto-log CPU pool with a ceiling."""
-    text = _plr_redact.redact_credentials(log_text)
+    """The log as stored: NUL characters and lone surrogates out, then the
+    credential rule (clean_text has the reason), then the TAIL kept (a log's
+    recent lines are the ones a report is about), then gzip. Returns (gz,
+    raw_chars); gz is None when the result is over LOG_GZ_MAX, and the report is
+    then stored without a log. Blocking: the route drives it on the auto-log CPU
+    pool with a ceiling."""
+    text = _plr_redact.redact_credentials(_plr_stx.stx_clean_kept(log_text))
     if len(text) > LOG_MAX_CHARS:
         text = text[-LOG_MAX_CHARS:]
     data = _plr_gzip.compress(text.encode("utf-8", errors="replace"), compresslevel=6)

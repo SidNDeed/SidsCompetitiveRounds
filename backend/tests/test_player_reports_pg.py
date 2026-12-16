@@ -442,6 +442,30 @@ def test_r4_the_reporter_is_the_sessions_account_whatever_the_body_says(monkeypa
     run_env(monkeypatch, body, prefix="plrwho")
 
 
+def test_r4_a_report_whose_texts_hold_a_nul_or_half_a_pair_is_stored_without_them(monkeypatch):
+    """The route alone, to which the server's edge leaves this body: the driver can bind neither character. The two
+    free texts lose them, the log's own column too, and the report is stored; in the reported player's id such a
+    character names nobody."""
+    async def body(env):
+        me, ann = await env.players(2)
+        token = await env.session(me.steam)
+        g = await seed_game(env.conn, "1v1", [me.pid, ann.pid])
+
+        async def send(steam, text=""):
+            sent = env.body("1v1", g, steam, details=text, log_text=text)
+            return await env.call("POST", SUBMIT, token, raw=json.dumps(sent).encode("ascii"))
+        for bad in (chr(0), chr(0xD800)):
+            assert code(await send(ann.steam + bad)) == (422, "player_not_in_game"), ascii(bad)
+        assert await env.count() == 0
+        r = await send(ann.steam, chr(0) + "a" + chr(0xD800) + "b" + chr(0xDFFF))
+        assert r.status_code == 200 and r.json() == {"ok": True, "log_stored": True}, r.text
+        rid = await env.report_of(me, ann)
+        assert await env.conn.fetchval("SELECT details FROM player_reports WHERE id = $1", rid) == "ab"
+        gz = await env.conn.fetchval("SELECT gz FROM player_report_logs WHERE report_id = $1", rid)
+        assert gzip.decompress(gz) == b"ab"
+    run_env(monkeypatch, body, prefix="plrhalf")
+
+
 # -- rules 5 to 7: the caller's own listed games --------------------------------------
 
 def test_r6_r7_every_kind_lists_the_callers_game_from_every_seat_and_takes_a_report_on_its_players(monkeypatch):

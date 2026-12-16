@@ -240,10 +240,6 @@ def test_r123_the_session_is_decided_before_the_switch_and_the_switch_before_the
 
 # -- rule 4: the body's shape -----------------------------------------------------
 
-BS = chr(92)        # one backslash, to quote the rules file's NUL escape as its source spells it
-NUL_ESC = BS + "x00"
-
-
 def _r4_lists(src):
     R = _rules(src)
     sub, refusal = R.parse_submit(dict(OK_BODY))
@@ -295,17 +291,17 @@ def _r4_clean(src):
     sub, refusal = R.parse_submit(dict(OK_BODY, details="d" * 960 + TICKET + " tail"))
     assert refusal is None and len(sub.details) <= R.DETAILS_MAX == 1000
     assert "AB12" not in sub.details, "part of a credential was stored: %r" % sub.details[-60:]
-    sub, _ = R.parse_submit(dict(OK_BODY, details="a" + chr(0) + "b"))
-    assert sub.details == "ab"
+    for bad in (chr(0), chr(0xD800), chr(0xDFFF)):            # a TEXT column holds none of them
+        sub, _ = R.parse_submit(dict(OK_BODY, details="a" + bad + "b"))
+        assert sub.details == "ab", ascii(sub.details)
 
 
 def test_r4_free_text_passes_the_credential_rule_before_it_is_cut():
     _check(_r4_clean,
            lambda s: _replace(s, "RULES",
-                              "    text = _plr_redact.redact_credentials(value)\n"
-                              '    return text.replace("' + NUL_ESC + '", "").strip()[:keep]',
-                              '    return _plr_redact.redact_credentials(value.replace("' + NUL_ESC
-                              + '", "").strip()[:keep])'),
+                              "    text = _plr_redact.redact_credentials(_plr_stx.stx_clean(value))\n"
+                              "    return text.strip()[:keep]",
+                              "    return _plr_redact.redact_credentials(_plr_stx.stx_clean(value).strip()[:keep])"),
            _control("RULES", "def clean_text("))
 
 
@@ -482,9 +478,9 @@ def _log_form(src):
 def test_a_log_passes_the_credential_rule_then_keeps_its_tail():
     _check(_log_form,
            lambda s: _replace(s, "RULES",
-                              "    text = _plr_redact.redact_credentials(log_text)\n"
+                              "    text = _plr_redact.redact_credentials(_plr_stx.stx_clean_kept(log_text))\n"
                               "    if len(text) > LOG_MAX_CHARS:\n        text = text[-LOG_MAX_CHARS:]\n",
-                              "    text = log_text\n"
+                              "    text = _plr_stx.stx_clean_kept(log_text)\n"
                               "    if len(text) > LOG_MAX_CHARS:\n        text = text[-LOG_MAX_CHARS:]\n"
                               "    text = _plr_redact.redact_credentials(text)\n"),
            _control("RULES", "def prepare_log("))

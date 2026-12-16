@@ -119,6 +119,12 @@ STX_OWN_BODY = {
         "main.py:10508 as seat-evidence, by combat_evidence.parse_envelope and parse_record",
     ("POST", "/api/v1/matches/identity-clock-evidence"):
         "main.py:10604 as seat-evidence, by identity_clock_evidence.ice_parse_envelope and ice_parse_record",
+    # the line of the body's one reader. The route's own file is not named here: its name is the table's, and
+    # test_player_report_rules.py lists every module that spells that one
+    ("POST", "/api/v1/player-reports"):
+        "player_report_rules.py:194 parse_submit: each name from a closed list, as a UUID, or compared with the "
+        "reporter's own listed games; the two free texts cleaned there and by prepare_log (stx_clean, stx_clean_kept); "
+        "each before its first bind",
 }
 
 # The fields that clean such text on purpose, by (method, route template, field); each is a name of the root
