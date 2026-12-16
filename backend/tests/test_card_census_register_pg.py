@@ -22,7 +22,10 @@ verbatim from migration 370):
   Q5  its post-check raises, and nothing commits, when run alone against an
       empty registry and when the digest is held for another game build;
   Q6  a roster admin under an active ban is refused 403 "Not an admin" and
-      nothing is inserted; with the ban lifted the same admin registers.
+      nothing is inserted; with the ban lifted the same admin registers;
+  Q7  a dump holding text that no bind can carry is refused 422 naming the
+      string, after the admin check, and nothing is inserted (the server's edge
+      leaves this route's body to the route: storable_text.STX_OWN_BODY).
 
 The DSN and opt-out are test_release_digests_pg.py's (RELEASE_DIGESTS_TEST_PG_DSN,
 a database whose name carries `release_digests`; RELEASE_DIGESTS_TEST_PG_OPTOUT=1).
@@ -333,6 +336,19 @@ def test_q6_a_banned_roster_admin_is_refused_and_registers_once_the_ban_is_lifte
     assert "DONE     1 row: 1 inserted." in out
     _body, row = rrd.census_plan(path)
     assert _normal(rig.registry()) == [_row(row)]
+
+
+def test_q7_a_dump_holding_text_no_bind_can_carry_is_refused_after_the_admin_check(rig):
+    admin = _steam_id()
+    rig.run(rig.add_admin(admin))
+    for changed, field in (({"game_dll": [cf.GAME_SHA, "ok\x00"]}, "game_dll[1]"),
+                           ({"game_dll": ["\ud800", "ok"]}, "game_dll[0]"), ({"note\x00": 1}, "body")):
+        data = cf.client_bytes(cf.dump(**changed))
+        status, text = rig.post_raw(_steam_id(), data, _signed_digest(data))
+        assert status == 403 and "Not an admin" in text, (changed, status, text)
+        status, text = rig.post_raw(admin, data, _signed_digest(data))
+        assert (status, json.loads(text)) == (422, {"detail": field + " is not storable text"}), (changed, text)
+    assert rig.registry() == []
 
 
 @pytest.mark.parametrize("name", sorted(cf.VALID))

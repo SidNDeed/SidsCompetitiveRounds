@@ -45,6 +45,7 @@ from sqlalchemy import text
 import review_boot  # noqa: F401 -- first: the review closure executes from source only
 import review_measures as rm
 import review_rules as rr
+import storable_text as _sev_stx
 
 CONTRACT = 2
 RECORD_MAX_BYTES = 12288
@@ -325,6 +326,7 @@ def parse_envelope(payload) -> dict:
 
 def parse_record(env: dict) -> dict:
     """Parse and check the record of an envelope parse_envelope accepted."""
+    record_storable(env["record_text"])
     try:
         rec = json.loads(env["record_text"], parse_float=_refuse_float,
                          parse_constant=_refuse_float)
@@ -334,6 +336,17 @@ def parse_record(env: dict) -> dict:
         raise EvidenceRefused(422, "record_json")
     check_record(rec)
     return rec
+
+
+def record_storable(record_text: str) -> None:
+    """Refuse a record whose text holds an escaped NUL or an escaped lone
+    surrogate, in a name or a value at any depth (ZERO-BYTE-2). The record is
+    stored as jsonb, which takes neither, and a member that a repeated name
+    overwrites is in the text but not in the parse. Raises
+    EvidenceRefused(422, "record_json"). The card, combat and identity clock
+    records call it too."""
+    if _sev_stx.stx_body_holds(record_text):
+        raise EvidenceRefused(422, "record_json")
 
 
 def _refuse_float(_text):
