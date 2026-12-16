@@ -24,10 +24,10 @@ Three tables set a route's body apart:
   * STX_OWN_BODY: the route checks the body itself, where its own order of checks wants it.
   * STX_EXEMPT: single fields that their route cleans on purpose.
 
-stx_body_holds decides, by C loops over the bytes, and makes no member. Only a body that holds such text is
-parsed here. One that is no JSON goes on to the route, which answers it as it does today; of the others, one of
-up to STX_NAME_MAX bytes is walked to name the field, and a larger one is refused as "body", an exempt field's
-text in it too. A string that is itself a JSON text (an evidence record) is one string here: its route looks
+stx_body_holds decides, by C loops over the text, and makes no member of it. Only a body that holds such text
+is parsed into its members here. One that is no JSON goes on to the route, which answers it as it does today; of
+the others, one of up to STX_NAME_MAX bytes is walked to name the field, and a larger one is refused as "body",
+an exempt field's text in it too. A string that is itself a JSON text (an evidence record) is one string here: its route looks
 into it (seat_evidence.record_storable).
 
 Every top-level name here carries the module's prefix (stx/_stx/STX): the route manifest gate folds a bare
@@ -49,19 +49,27 @@ STX_NAME_MAX = 64 * 1024
 _STX_UNSTORABLE = _stx_re.compile(r"[\x00\ud800-\udfff]+")
 _STX_LONE = _stx_re.compile(r"[\ud800-\udfff]")
 
-# What stands for such a character in a JSON text as UTF-8 whose escaped backslashes are out of the way
-# (_stx_flat): an escaped NUL; an escaped high half with no escaped low half behind it; an escaped low half with
-# no escaped high half before it; either half as the three raw bytes of its UTF-8 form (two of those never pair).
-# The escapes share one head and no digit is counted: a text of nothing but escapes is tried at each of them.
-# A raw NUL stands apart: a text with one is no JSON, and stx_mended takes it out in one step.
+# What stands for such a character in a JSON text as UTF-8 whose escaped backslashes are out of the way, so that
+# every backslash left begins an escape: an escaped NUL; an escaped high half with no escaped low half behind it; an
+# escaped low half with no escaped high half before it; either half as the three raw bytes of its UTF-8 form (two of
+# those never pair). stx_mended replaces these; a raw NUL stands apart, it takes that out in one step.
 _STX_HELD = _stx_re.compile(
     rb"\\u(?:0000"
     rb"|[dD](?:[89abAB][0-9a-fA-F][0-9a-fA-F](?!\\u[dD][c-fC-F])"
     rb"|[c-fC-F](?<!\\u[dD][89abAB][0-9a-fA-F][0-9a-fA-F]\\u[dD][c-fC-F])[0-9a-fA-F][0-9a-fA-F]))"
     rb"|\xed[\xa0-\xbf][\x80-\xbf]")
-# The same pattern for stx_mended, which holds the text as a str of one character for each byte (latin-1) while it
-# substitutes: the join of the pieces keeps 80 bytes for each piece of a bytes text and none for one of a str.
-_STX_HELD_STR = _stx_re.compile(_STX_HELD.pattern.decode("ascii"))
+# Where _stx_slices may cut such a text: at the first byte of a letter, with no backslash among the six bytes before
+# it (no escape goes on there, and none ends there whose other half could follow), or at a backslash that does not
+# begin the second half of a pair. One of the two is never more than 15 bytes away.
+_STX_CUT = _stx_re.compile(
+    rb"(?![\x80-\xbf])(?:(?<=[^\\]{6})"
+    rb"|\\(?!u[dD][c-fC-F])"
+    rb"|(?<!\\u[dD][89abAB][0-9a-fA-F][0-9a-fA-F])\\)")
+# The look and the mending read a text in slices of about this many bytes: what they need beside whole copies of the
+# text, a slice in its decoded form or a piece for each character replaced in it, does not grow with the body.
+_STX_SLICE = 64 * 1024
+# json's own decoder for one string of a JSON text, with the line ends between its members allowed in it.
+_STX_STRING = _stx_json.JSONDecoder(strict=False)
 
 # The routes that take the report of a finished game and have a body model. The game's client keeps a report it
 # could not deliver and sends it again, but deletes one that is answered with a 4xx (ApiClient.cs, the outbox):
@@ -208,40 +216,63 @@ def stx_first_unstorable(doc, exempt=frozenset()):
     return None
 
 
-def _stx_raw_half(body: bytes) -> bool:
-    """True when body may hold the raw bytes of a lone half: it has an ED byte and the decoder refuses it. The
-    letters of Korean start with ED too, and over such a text the decoder is quicker than the pattern."""
-    if b"\xed" not in body:
+def _stx_utf8(body):
+    """The JSON text body (bytes, or a str) as UTF-8 bytes; None for one that json.loads refuses whatever its
+    strings hold: bytes that are no UTF-16 or UTF-32 text, an FF byte (UTF-8 has none, and stx_mended counts on
+    that), a second byte order mark."""
+    if isinstance(body, str):
+        return body.encode("utf-8", "surrogatepass")
+    encoding = _stx_json.detect_encoding(body)                       # as json.loads decodes it
+    if not encoding.startswith("utf-8"):
+        try:
+            text = body.decode(encoding, "surrogatepass")
+        except UnicodeDecodeError:
+            return None
+        if text.startswith(chr(0xFEFF)):
+            return None                 # the decoder took the first mark; in UTF-8 this one would pass for it
+        body = text.encode("utf-8", "surrogatepass")
+    return None if b"\xff" in body else body
+
+
+def _stx_slices(text: bytes):
+    """text in slices of about _STX_SLICE bytes (_STX_CUT). No letter of a UTF-8 text stands across two of them; and
+    when no escaped backslash is in the text, no escape does, and no pair of escaped halves."""
+    start = 0
+    while start < len(text):
+        cut = _STX_CUT.search(text, start + _STX_SLICE)
+        end = cut.start() if cut else len(text)
+        yield text[start:end]
+        start = end
+
+
+def _stx_raw_half(text: bytes) -> bool:
+    """Whether this JSON text in UTF-8 holds the raw bytes of a half: it has an ED byte, as many letters of Korean
+    do too, and the strict decoder refuses it. In a text that json.loads accepts it refuses nothing else."""
+    if b"\xed" not in text:
         return False
     try:
-        body.decode("utf-8")
+        for part in _stx_slices(text):
+            part.decode("utf-8")
     except UnicodeDecodeError:
         return True
     return False
 
 
-def _stx_flat(body):
-    """The JSON text body (bytes, or a str) as UTF-8 bytes in which each escaped backslash is two FF bytes, so
-    that every backslash left begins an escape. None when there is nothing to look for: the text holds neither a
-    NUL, raw or escaped, nor the start of a half's escape nor a raw half; or json.loads refuses it whatever its
-    strings hold, for bytes that are no text (UTF-8 has no FF) or for a second byte order mark."""
-    if isinstance(body, str):
-        body = body.encode("utf-8", "surrogatepass")
-    else:
-        encoding = _stx_json.detect_encoding(body)                   # as json.loads decodes it
-        if not encoding.startswith("utf-8"):
-            try:
-                text = body.decode(encoding, "surrogatepass")
-            except UnicodeDecodeError:
-                return None
-            if text.startswith(chr(0xFEFF)):
-                return None             # the decoder took the first mark; in UTF-8 this one would pass for it
-            body = text.encode("utf-8", "surrogatepass")
-    if b"\xff" in body:
-        return None
-    if not (b"\x00" in body or b"\\u0000" in body or b"\\ud" in body or b"\\uD" in body or _stx_raw_half(body)):
-        return None
-    return body.replace(b"\\\\", b"\xff\xff")
+def _stx_escape_holds(text: bytes) -> bool:
+    """Whether an escape in this JSON text in UTF-8 makes a NUL or a half that stands alone. json's own scanner
+    decodes the escapes and joins the pairs, in a C loop: it gets each slice as one string, with spaces for the
+    text's quotes and for its escaped quotes and backslashes. So no member is made. Spaces, and not nothing: what
+    stood between two halves still parts them."""
+    if not (b"\\u0000" in text or b"\\ud" in text or b"\\uD" in text):
+        return False
+    text = text.replace(b"\\\\", b"  ").replace(b'\\"', b"  ").replace(b'"', b" ")
+    try:
+        for part in _stx_slices(text):
+            if not stx_text_ok(_STX_STRING.decode('"%s"' % part.decode("latin-1"))):
+                return True
+    except ValueError:
+        return False                    # an escape that is none: json.loads refuses the text itself too
+    return False
 
 
 def stx_body_holds(body) -> bool:
@@ -249,8 +280,8 @@ def stx_body_holds(body) -> bool:
     lone surrogate. For a text json.loads accepts the answer is that of the parse and a walk, but for one
     thing: a value that a repeated name overwrites counts too. A text with a raw NUL is no JSON: False, so it
     keeps the answer of whoever parses it."""
-    flat = _stx_flat(body)
-    return flat is not None and b"\x00" not in flat and _STX_HELD.search(flat) is not None
+    text = _stx_utf8(body)
+    return text is not None and b"\x00" not in text and (_stx_raw_half(text) or _stx_escape_holds(text))
 
 
 def stx_mended(body: bytes) -> bytes:
@@ -260,13 +291,12 @@ def stx_mended(body: bytes) -> bytes:
     game's client writes one so (ApiClient.cs, Escape leaves it as it is), and json.loads refuses it in a
     string. Any other text that json.loads refuses is refused after this as well: U+FFFD is written as its three
     bytes and not as an escape, which behind a stray backslash would make JSON of a text that is none."""
-    text = _stx_flat(body)
-    if text is None:
+    text = _stx_utf8(body)
+    if text is None or not (b"\x00" in text or _stx_raw_half(text) or _stx_escape_holds(text)):
         return body
-    nul = b"\x00" in text
-    text = text.replace(b"\x00", b"\xef\xbf\xbd").decode("latin-1")         # one character for each byte
-    text, count = _STX_HELD_STR.subn("\xef\xbf\xbd", text)
-    return text.encode("latin-1").replace(b"\xff\xff", b"\\\\") if count or nul else body
+    text = text.replace(b"\\\\", b"\xff\xff")
+    text = b"".join([_STX_HELD.sub(b"\xef\xbf\xbd", part) for part in _stx_slices(text)])
+    return text.replace(b"\x00", b"\xef\xbf\xbd").replace(b"\xff\xff", b"\\\\")
 
 
 def _stx_json_type(content_type) -> bool:

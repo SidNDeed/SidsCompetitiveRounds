@@ -30,6 +30,7 @@ Negative controls rebuild a function from main.py's source without its check (_w
 test_zero_byte_query_text.py."""
 import ast
 import asyncio
+import contextlib
 import hashlib
 import inspect
 import json
@@ -100,6 +101,26 @@ def _total(fn, *args, **kw):
         return fn(*args, **kw)
     except Exception as ex:
         raise AssertionError("%s raised %r" % (getattr(fn, "__name__", fn), ex)) from ex
+
+
+@contextlib.contextmanager
+def _sliced(size):
+    """The module reads a text in slices of about `size` bytes."""
+    mod = stx
+    whole, mod._STX_SLICE = mod._STX_SLICE, size
+    try:
+        yield
+    finally:
+        mod._STX_SLICE = whole
+
+
+def _both(fn, text):
+    """fn's answer for text, which has to be the same when the module reads the text in slices of a few bytes."""
+    got = _total(fn, text)
+    with _sliced(1 + len(text) % 24):
+        cut = _total(fn, text)
+    assert cut == got, (fn.__name__, text, got, cut)
+    return got
 
 
 def _source(fn):
@@ -266,29 +287,52 @@ def _random_texts(seed, pieces):
         yield b'["' + b"".join(rng.choice(pieces) for _ in range(rng.randint(1, 7))) + b'",1]'
 
 
+# One letter, one escape or one pair of escaped halves of a JSON text that holds no escaped backslash.
+_TOKEN = re.compile(rb"\\u[dD][89abAB]..\\u[dD][c-fC-F]..|\\u....|\\[^u]|[\xc2-\xf4][\x80-\xbf]+|[^\\]", re.S)
+
+
+def test_a_slice_ends_where_a_letter_or_an_escape_begins_and_never_inside_a_pair():
+    """The look and the mending read a text slice by slice, so a cut may part nothing that belongs together. Held
+    against a plain split into letters, escapes and pairs, for slices of 1 to 24 bytes: each cut falls between two
+    of them, the slices together are the text, and none is more than 15 bytes longer than it was asked to be. The
+    texts hold one unit thirty times, or are put together at random."""
+    units = (b"\\ud800", b"\\udc00", b"\\ud83d\\ude00", b"\\u0000", b"\\n", b"x", b"d8", "é".encode(), "한".encode(),
+             "😀".encode(), b"\xed\xa0\x80")
+    dense = [b'["' + unit * 30 + b'"]' for unit in units for _ in range(24)]
+    for i, text in enumerate((*dense, *_random_texts(1218, _PIECES))):
+        text, size, at = text.replace(b"\\\\", b"  "), 1 + i % 24, 0
+        starts = {m.start() for m in _TOKEN.finditer(text)} | {len(text)}
+        with _sliced(size):
+            parts = _total(lambda t: list(stx._stx_slices(t)), text)
+        assert b"".join(parts) == text, (size, text)
+        for part in parts:
+            at += len(part)
+            assert at in starts and len(part) <= size + 15, (size, text, at, part)
+
+
 def test_the_look_at_the_bytes_answers_as_the_parse_and_the_walk_do():
     """Nothing stands behind the look, so it has to be right both ways. Held against json.loads and a plain walk:
     ordinary text raw and escaped, the cases where an escaped backslash, an escaped quote or a neighbour decides,
-    and 20,000 texts put together at random from such pieces."""
+    and 20,000 texts put together at random from such pieces; each read whole and in slices of a few bytes."""
     for good in ORDINARY:
         raw = json.dumps({"k": good, good or "n": 1}, ensure_ascii=False).encode("utf-8")
-        assert _total(stx.stx_body_holds, raw) is False, repr(good)      # Korean holds ED 80..9F: no surrogate form
-        assert _total(stx.stx_body_holds, json.dumps({"k": good, good or "n": 1})) is False, repr(good)   # an emoji as a pair
-        assert _total(stx.stx_body_holds, json.dumps({"k": good}).encode("utf-16")) is False, repr(good)
+        assert _both(stx.stx_body_holds, raw) is False, repr(good)      # Korean holds ED 80..9F: no surrogate form
+        assert _both(stx.stx_body_holds, json.dumps({"k": good, good or "n": 1})) is False, repr(good)   # an emoji as a pair
+        assert _both(stx.stx_body_holds, json.dumps({"k": good}).encode("utf-16")) is False, repr(good)
     for text, want in ((b'["\\\\u0000"]', False), (b'["\\\\\\u0000"]', True),              # \\u0000 and \\ \u0000
                        (b'["\\\\ud83d"]', False), (b'["\\\\ud83d\\ude00"]', True),
-                       (b'["\\ud83d\\\\\\ude00"]', True),                                  # a backslash between the halves
+                       (b'["\\ud83d\\\\\\ude00"]', True), (b'["\\ud83d\\"\\ude00"]', True),  # a backslash, a quote between
                        (b'["\\ud83d\\ud83d\\ude00"]', True), (b'["\\ud83d\\ude00\\ude00"]', True),
                        (b'["\\ud83d\\ude00\\uD83D\\uDE00"]', False), (b'["\\ude00\\ud83d"]', True),
                        (b'["\\ud7ff\\ue000"]', False), (b'["\\u000000"]', True),
                        (b'["\\"\\u0000"]', True), (b'["\\\\","\\u0000"]', True), (b'["\\\\\\"\\\\u0000"]', False),
                        (b'["\\ud83d","\\ude00"]', True)):                                  # halves in two strings
         assert _plain_holds(json.loads(text)) is want, text
-        assert _total(stx.stx_body_holds, text) is want, text
+        assert _both(stx.stx_body_holds, text) is want, text
     count = {True: 0, False: 0}
     for text in _random_texts(1215, _PIECES):
         want = _plain_holds(json.loads(text))
-        assert _total(stx.stx_body_holds, text) is want, text
+        assert _both(stx.stx_body_holds, text) is want, text
         count[want] += 1
     assert min(count.values()) > 2_000, count
 
@@ -305,7 +349,7 @@ def _plain_mended(node):
 def test_a_mended_body_parses_to_the_same_value_with_each_such_character_replaced():
     count = {True: 0, False: 0}
     for body in (*_bodies_that_hold_such_text(), b'{"k":"\\u0000","k":"x"}', *_random_texts(1216, _PIECES)):
-        doc, out = json.loads(body), _total(stx.stx_mended, body)
+        doc, out = json.loads(body), _both(stx.stx_mended, body)
         assert _total(json.loads, out) == _plain_mended(doc), (body, out)
         holds = _plain_holds(doc)
         assert holds or b'"k":"x"' in body or out is body, (body, out)      # nothing held: the same bytes object
@@ -314,7 +358,7 @@ def test_a_mended_body_parses_to_the_same_value_with_each_such_character_replace
     for body, want in ((b'{ "a\\\\u0000" : "\\u0000" ,"b":"\\/ \\u00e9 \\\\"}\n',
                         b'{ "a\\\\u0000" : "\xef\xbf\xbd" ,"b":"\\/ \\u00e9 \\\\"}\n'),   # the rest byte for byte
                        (b'["\xed\xa0\x80\xed\x9f\xbf"]', b'["\xef\xbf\xbd\xed\x9f\xbf"]')):
-        assert _total(stx.stx_mended, body) == want, body
+        assert _both(stx.stx_mended, body) == want, body
 
 
 def _characters(text):
@@ -348,48 +392,65 @@ def test_a_text_that_is_no_json_raises_nothing_and_is_not_mended_into_one():
     count = {True: 0, False: 0}
     for text in (*texts, *_random_texts(1217, _PIECES + _BROKEN)):
         if refused(text):
-            chars, holds, out = _characters(text), _total(stx.stx_body_holds, text), _total(stx.stx_mended, text)
-            assert holds in ((False,) if "\x00" in (chars or "") else (True, False)), text
+            chars = _characters(text)
             read = None if chars is None else chars.replace("\x00", chr(0xFFFD))
             readable = read is not None and not refused(read)
             count[readable] += 1
-            assert refused(out) == (not readable), (text, out)
-            assert not readable or json.loads(out) == _plain_mended(json.loads(read)), (text, out)
+            for size in (stx._STX_SLICE, 1 + len(text) % 24):
+                with _sliced(size):
+                    holds, out = _total(stx.stx_body_holds, text), _total(stx.stx_mended, text)
+                assert holds in ((False,) if "\x00" in (chars or "") else (True, False)), text
+                assert refused(out) == (not readable), (text, out)
+                assert not readable or json.loads(out) == _plain_mended(json.loads(read)), (text, out)
     assert count[False] > 5_000 and count[True] > 500, count
 
 
 def test_the_look_and_the_mending_need_memory_for_copies_of_the_text_and_for_no_member():
-    """The look copies a body in UTF-8 at most once, and not at all when the body holds none of the five marks it
-    looks for. A raw ED byte, as in Korean, has the text decoded once, as the parse decodes it: the Korean text
-    here takes three copies for a moment. The look never needs more than the parse of the same body. The mending of
-    a body with one such character holds at most three copies at a time. The mending of one that is full of them
-    keeps a piece for each, at worst the two bytes of one letter between two raw halves, and needs less than the
-    parse of a body of that size can. Neither makes a member of the document."""
+    """The look copies nothing of a body in UTF-8 unless an escape in it may be such a character: then it holds two
+    copies of the text at most at a time. The mending holds three (the text, its mended slices, the two joined), or
+    four of a body of nothing but raw NULs, each of which becomes three bytes. A body in UTF-16 is turned into UTF-8
+    first, where a letter of two bytes can have three. What the decoder and the pattern need beside the copies is
+    bounded by the slice, however wide one emoji makes the decoded text and however many characters are replaced.
+    The look keeps nothing of it and never needs more than the parse of the same body; the mending needs less than
+    the parse of a body of that size can. Neither makes a member of the document."""
     import tracemalloc
 
     def peak(fn, body):
+        fn(body)                                    # what a first call alone imports is not counted
         tracemalloc.start()
         try:
-            return fn(body), tracemalloc.get_traced_memory()[1]
+            out = fn(body)
+            kept, top = tracemalloc.get_traced_memory()
+            return out, top, kept
         finally:
             tracemalloc.stop()
     plain = b'{"k":[' + b'"\\u00e9\\\\",' * 100_000 + b"0]}"
     pairs = b'{"k":[' + b'"\\ud83d\\ude00\\\\",' * 100_000 + b"0]}"
     held = b'{"k":["\\u0000",' + pairs[6:]
     korean = ('{"k":[' + '"한글",' * 100_000 + "0]}").encode()
-    for body, want, copies in ((plain, False, 0), (korean, False, 3), (pairs, False, 1), (held, True, 1)):
-        got, top = peak(stx.stx_body_holds, body)
-        assert got is want and top < copies * len(body) + 20_000, (body[:30], got, top, len(body))
-        assert top < peak(json.loads, body)[1], (body[:30], top)
-    out, top = peak(stx.stx_mended, held)
-    assert out == held.replace(b"\\u0000", b"\xef\xbf\xbd") and top < 3 * len(held) + 20_000, (top, len(held))
-    assert peak(json.loads, plain)[1] > 2 * len(plain)               # control: a parse makes every member
-    for unit in (b"\x00", b"ab\\u0000", b"ab\xed\xa0\x80", b"\xc3\xa9\xed\xa0\x80"):
-        full = b'{"k":["' + unit * (600_000 // len(unit)) + b'"]}'
-        members = b"[" + b"[]," * (len(full) // 3) + b"0]"
-        need, parse = peak(stx.stx_mended, full)[1], peak(json.loads, members)[1]
-        assert need < parse, (unit, need / len(full), parse / len(full))
-    # mutants: the look by json.loads and a walk -> the first bound fails; the mending over the bytes -> the last
+    wide = b'{"k":"' + b"x" * 1_000_000 + b'\\ud83d\\ude00"}'
+    utf16 = ('{"k":[' + '"한글\\\\\\\\",' * 100_000 + '"\\ud83d\\ude00"]}').encode("utf-16")
+    slice_ = 4096
+    with _sliced(slice_):
+        for body, want, copies in ((plain, False, 0), (korean, False, 0), (wide, False, 1), (pairs, False, 2),
+                                   (held, True, 2), (utf16, False, 4.5)):
+            got, top, kept = peak(stx.stx_body_holds, body)
+            assert got is want and top < copies * len(body) + 20 * slice_, (body[:30], got, top, len(body))
+            assert top < peak(json.loads, body)[1] and kept < slice_, (body[:30], top, kept)
+        out, top, _ = peak(stx.stx_mended, held)
+        assert out == held.replace(b"\\u0000", b"\xef\xbf\xbd") and top < 3 * len(held) + 20 * slice_, (top, len(held))
+        assert peak(json.loads, plain)[1] > 2 * len(plain)               # control: a parse makes every member
+        half = b"\xed\xa0\x80"
+        for unit, copies in ((b"\x00", 4), (b"ab\\u0000", 3), (b"ab" + half, 3), (b"\xc3\xa9" + half, 3),
+                             (b"\\\\" + half, 3), ("한\ud800".encode("utf-16-le", "surrogatepass"), 4.5)):
+            ends = ('{"k":["', '"]}') if copies == 4.5 else (b'{"k":["', b'"]}')
+            first, last = (e.encode("utf-16-le") if isinstance(e, str) else e for e in ends)
+            full = first + unit * (600_000 // len(unit)) + last
+            need = peak(stx.stx_mended, full)[1]
+            assert need < copies * len(full) + 64 * slice_, (unit, need / len(full))
+            assert need < peak(json.loads, b"[" + b"[]," * (len(full) // 3) + b"0]")[1], (unit, need / len(full))
+    # mutants: the look by json.loads and a walk -> the first bound fails; a text read whole and not in slices ->
+    # the bounds for korean and wide, and the last but one
 
 
 # ================================================================ 2. the edge on a small app
@@ -1633,6 +1694,8 @@ _HELD_AHEAD = r"(?!\\u[dD][c-fC-F])"
 _HELD_HIGH = "[89abAB][0-9a-fA-F][0-9a-fA-F]" + _HELD_AHEAD + '"\n    rb"|'
 _HELD_BEHIND = r"(?<!\\u[dD][89abAB][0-9a-fA-F][0-9a-fA-F]\\u[dD][c-fC-F])"
 _HELD_LOW = '    rb"|[c-fC-F]' + _HELD_BEHIND + "[0-9a-fA-F][0-9a-fA-F]))"
+_CUT_BEHIND = r"(?<!\\u[dD][89abAB][0-9a-fA-F][0-9a-fA-F])"
+_LOOK_PART = """            if not stx_text_ok(_STX_STRING.decode('"%s"' % part.decode("latin-1"))):\n                return True\n"""
 
 # (the module, the text taken out, the text in its place, the test that fails then); two texts as two pairs
 CHECKS = (
@@ -1652,54 +1715,85 @@ CHECKS = (
      test_the_walk_needs_memory_for_the_depth_and_not_for_the_size),
     ("storable_text", 'return way[:STX_FIELD_MAX] or "body"', 'return way or "body"',
      test_the_walk_needs_memory_for_the_depth_and_not_for_the_size),
-    # the look at the bytes
-    ("storable_text", "    if isinstance(body, str):\n        body = body.encode", "    if isinstance(body, str):\n        return None\n        body = body.encode",
+    # the text as UTF-8
+    ("storable_text", "    if isinstance(body, str):\n        return body.encode", "    if isinstance(body, str):\n        return None\n        return body.encode",
      test_the_look_at_the_bytes_finds_such_text_in_every_form),
-    ("storable_text", '        if not encoding.startswith("utf-8"):\n', "        if False:\n",
+    ("storable_text", '    if not encoding.startswith("utf-8"):\n', "    if False:\n",
      test_the_look_at_the_bytes_finds_such_text_in_every_form),
-    ("storable_text", r'b"\\u0000" in body or ', "", test_the_look_at_the_bytes_finds_such_text_in_every_form),
-    ("storable_text", r'b"\\ud" in body or ', "", test_the_look_at_the_bytes_finds_such_text_in_every_form),
-    ("storable_text", r'b"\\uD" in body or ', "", test_the_look_at_the_bytes_finds_such_text_in_every_form),
-    ("storable_text", " or _stx_raw_half(body))", ")", test_the_look_at_the_bytes_finds_such_text_in_every_form),
+    ("storable_text", "        except UnicodeDecodeError:\n", "        except ZeroDivisionError:\n",
+     test_a_text_that_is_no_json_raises_nothing_and_is_not_mended_into_one),
+    ("storable_text", "        if text.startswith(chr(0xFEFF)):\n", "        if False:\n",
+     test_a_text_that_is_no_json_raises_nothing_and_is_not_mended_into_one),
+    ("storable_text", r'    return None if b"\xff" in body else body', "    return body",
+     test_a_text_that_is_no_json_raises_nothing_and_is_not_mended_into_one),
+    # where a slice of it ends
+    ("storable_text", r"(?![\x80-\xbf])(?:", "(?:", test_a_slice_ends_where_a_letter_or_an_escape_begins_and_never_inside_a_pair),
+    ("storable_text", r"(?<=[^\\]{6})", r"(?<=[^\\]{5})",
+     test_a_slice_ends_where_a_letter_or_an_escape_begins_and_never_inside_a_pair),
+    ("storable_text", r'(?<=[^\\]{6})"' + '\n    rb"|', '"\n    rb"',
+     test_a_slice_ends_where_a_letter_or_an_escape_begins_and_never_inside_a_pair),
+    ("storable_text", r"|\\(?!u[dD][c-fC-F])", "", test_a_slice_ends_where_a_letter_or_an_escape_begins_and_never_inside_a_pair),
+    ("storable_text", "(?!u[dD][c-fC-F])", "", test_a_slice_ends_where_a_letter_or_an_escape_begins_and_never_inside_a_pair),
+    ("storable_text", "|" + _CUT_BEHIND + r"\\", "", test_a_slice_ends_where_a_letter_or_an_escape_begins_and_never_inside_a_pair),
+    ("storable_text", _CUT_BEHIND, "", test_a_slice_ends_where_a_letter_or_an_escape_begins_and_never_inside_a_pair),
+    # the look
+    ("storable_text", r'b"\\u0000" in text or ', "", test_the_look_at_the_bytes_finds_such_text_in_every_form),
+    ("storable_text", r'b"\\ud" in text or ', "", test_the_look_at_the_bytes_finds_such_text_in_every_form),
+    ("storable_text", r' or b"\\uD" in text)', ")", test_the_look_at_the_bytes_finds_such_text_in_every_form),
+    ("storable_text", "(_stx_raw_half(text) or _stx_escape_holds(text))", "_stx_escape_holds(text)",
+     test_the_look_at_the_bytes_finds_such_text_in_every_form),
     ("storable_text", "    except UnicodeDecodeError:\n        return True\n", "    except UnicodeDecodeError:\n        return False\n",
      test_the_look_at_the_bytes_finds_such_text_in_every_form),
-    ("storable_text", _HELD_NUL, "", test_the_look_at_the_bytes_finds_such_text_in_every_form),
-    ("storable_text", _HELD_HIGH, "", test_the_look_at_the_bytes_finds_such_text_in_every_form),
-    ("storable_text", _HELD_LOW, '    rb"))', test_the_look_at_the_bytes_finds_such_text_in_every_form),
-    ("storable_text", r'    rb"|\xed[\xa0-\xbf][\x80-\xbf]")', '    rb"")',
-     test_the_look_at_the_bytes_finds_such_text_in_every_form),
-    ("storable_text", _HELD_AHEAD, "", test_the_look_at_the_bytes_answers_as_the_parse_and_the_walk_do),
-    ("storable_text", _HELD_BEHIND, "", test_the_look_at_the_bytes_answers_as_the_parse_and_the_walk_do),
-    ("storable_text", r'return body.replace(b"\\\\", b"\xff\xff")', "return body",
+    ("storable_text", r'.replace(b"\\\\", b"  ")', "", test_the_look_at_the_bytes_answers_as_the_parse_and_the_walk_do),
+    ("storable_text", r'.replace(b"\\\\", b"  ")', r'.replace(b"\\\\", b"")',
      test_the_look_at_the_bytes_answers_as_the_parse_and_the_walk_do),
-    ("storable_text", r'b"\x00" not in flat and ', "",
+    ("storable_text", r""".replace(b'\\"', b"  ")""", "", test_the_look_at_the_bytes_answers_as_the_parse_and_the_walk_do),
+    ("storable_text", r""".replace(b'\\"', b"  ")""", r""".replace(b'\\"', b"")""",
+     test_the_look_at_the_bytes_answers_as_the_parse_and_the_walk_do),
+    ("storable_text", """.replace(b'"', b" ")""", "", test_the_look_at_the_bytes_finds_such_text_in_every_form),
+    ("storable_text", "_stx_json.JSONDecoder(strict=False)", "_stx_json.JSONDecoder()",
+     test_the_look_at_the_bytes_finds_such_text_in_every_form),
+    ("storable_text", _LOOK_PART, _LOOK_PART.replace("if not", "return not").replace(":\n                return True\n", "\n"),
+     test_the_look_at_the_bytes_answers_as_the_parse_and_the_walk_do),
+    ("storable_text", "    except ValueError:\n", "    except ZeroDivisionError:\n",
      test_a_text_that_is_no_json_raises_nothing_and_is_not_mended_into_one),
-    ("storable_text", '    flat = _stx_flat(body)\n    return flat is not None and b"\\x00" not in flat and _STX_HELD.search(flat) is not None\n',
+    ("storable_text", r'b"\x00" not in text and ', "",
+     test_a_text_that_is_no_json_raises_nothing_and_is_not_mended_into_one),
+    ("storable_text", '    text = _stx_utf8(body)\n    return text is not None and b"\\x00" not in text and (_stx_raw_half(text) or _stx_escape_holds(text))\n',
      "    return stx_first_unstorable(_stx_json.loads(body)) is not None\n",
      test_the_look_and_the_mending_need_memory_for_copies_of_the_text_and_for_no_member),
-    # the mending
-    ("storable_text", r'subn("\xef\xbf\xbd", text)', 'subn("", text)',
-     test_a_mended_body_parses_to_the_same_value_with_each_such_character_replaced),
-    ("storable_text", r'subn("\xef\xbf\xbd", text)', r'subn(r"\\ufffd", text)',
-     test_a_text_that_is_no_json_raises_nothing_and_is_not_mended_into_one),
-    ("storable_text", r'    text, count = _STX_HELD_STR.subn("\xef\xbf\xbd", text)',
-     r'    text, count = _STX_HELD.subn(b"\xef\xbf\xbd", text.encode("latin-1"))' + '\n    text = text.decode("latin-1")',
+    ("storable_text", '        for part in _stx_slices(text):\n            part.decode("utf-8")\n',
+     '        for part in (text,):\n            part.decode("utf-8")\n',
      test_the_look_and_the_mending_need_memory_for_copies_of_the_text_and_for_no_member),
-    ("storable_text", r'.encode("latin-1").replace(b"\xff\xff", b"\\\\")', '.encode("latin-1")',
+    ("storable_text", "        for part in _stx_slices(text):\n" + _LOOK_PART, "        for part in (text,):\n" + _LOOK_PART,
+     test_the_look_and_the_mending_need_memory_for_copies_of_the_text_and_for_no_member),
+    # the mending
+    ("storable_text", _HELD_NUL, "", test_a_mended_body_parses_to_the_same_value_with_each_such_character_replaced),
+    ("storable_text", _HELD_HIGH, "", test_a_mended_body_parses_to_the_same_value_with_each_such_character_replaced),
+    ("storable_text", _HELD_LOW, '    rb"))', test_a_mended_body_parses_to_the_same_value_with_each_such_character_replaced),
+    ("storable_text", r'    rb"|\xed[\xa0-\xbf][\x80-\xbf]")', '    rb"")',
      test_a_mended_body_parses_to_the_same_value_with_each_such_character_replaced),
-    ("storable_text", r'b"\\\\") if count or nul else body', r'b"\\\\")',
+    ("storable_text", _HELD_AHEAD, "", test_a_mended_body_parses_to_the_same_value_with_each_such_character_replaced),
+    ("storable_text", _HELD_BEHIND, "", test_a_mended_body_parses_to_the_same_value_with_each_such_character_replaced),
+    ("storable_text", r'text.replace(b"\\\\", b"\xff\xff")', "text",
      test_a_mended_body_parses_to_the_same_value_with_each_such_character_replaced),
-    ("storable_text", r'text.replace(b"\x00", b"\xef\xbf\xbd")', "text",
+    ("storable_text", r'_STX_HELD.sub(b"\xef\xbf\xbd", ', '_STX_HELD.sub(b"", ',
+     test_a_mended_body_parses_to_the_same_value_with_each_such_character_replaced),
+    ("storable_text", r'_STX_HELD.sub(b"\xef\xbf\xbd", ', r'_STX_HELD.sub(rb"\\ufffd", ',
+     test_a_text_that_is_no_json_raises_nothing_and_is_not_mended_into_one),
+    ("storable_text", "part) for part in _stx_slices(text)])", "part) for part in (text,)])",
+     test_the_look_and_the_mending_need_memory_for_copies_of_the_text_and_for_no_member),
+    ("storable_text", r'.replace(b"\xff\xff", b"\\\\")', "",
+     test_a_mended_body_parses_to_the_same_value_with_each_such_character_replaced),
+    ("storable_text", r' or not (b"\x00" in text or _stx_raw_half(text) or _stx_escape_holds(text)):', ":",
+     test_a_mended_body_parses_to_the_same_value_with_each_such_character_replaced),
+    ("storable_text", r'(b"\x00" in text or _stx_raw_half(text) or ', r'(b"\x00" in text or ',
+     test_a_mended_body_parses_to_the_same_value_with_each_such_character_replaced),
+    ("storable_text", r'(b"\x00" in text or _stx_raw_half(text) or _stx_escape_holds(text))', r'(b"\x00" in text or _stx_raw_half(text))',
+     test_a_mended_body_parses_to_the_same_value_with_each_such_character_replaced),
+    ("storable_text", r'(b"\x00" in text or ', "(",
      test_small_a_report_as_the_games_client_writes_it_goes_on_with_its_raw_nul_replaced),
-    ("storable_text", " or nul else body", " else body",
-     test_small_a_report_as_the_games_client_writes_it_goes_on_with_its_raw_nul_replaced),
-    ("storable_text", "            except UnicodeDecodeError:\n", "            except ZeroDivisionError:\n",
-     test_a_text_that_is_no_json_raises_nothing_and_is_not_mended_into_one),
-    ("storable_text", r'    if b"\xff" in body:' + "\n", "    if False:\n",
-     test_a_text_that_is_no_json_raises_nothing_and_is_not_mended_into_one),
-    ("storable_text", "            if text.startswith(chr(0xFEFF)):\n", "            if False:\n",
-     test_a_text_that_is_no_json_raises_nothing_and_is_not_mended_into_one),
-    ("storable_text", r'b"\x00" in body or ', "",
+    ("storable_text", r'.replace(b"\x00", b"\xef\xbf\xbd")', "",
      test_small_a_report_as_the_games_client_writes_it_goes_on_with_its_raw_nul_replaced),
     # the edge
     ("storable_text", "    if any(getattr(d,", "    if not any(getattr(d,",
