@@ -520,7 +520,7 @@ def test_1b_faint_each_group_reads_on_the_background_it_is_shown_on():
 # -- 1B: the look's CUT after the header, stem by stem (the hold, how many times) -----------------------------------
 
 HOLD_SIG = "public static float HoldLongest(GameObject box,object label,float pad,params string[] english)"
-KEY_WITH_PAD = r'string key=string.Join("\u0001",english)+"|"+Mathf.Round(probe*100f)+"|"+Mathf.Round(pad*100f)+(bold?"|b":"");'
+KEY_WITH_PAD = r'string key=look+"|"+string.Join("\u0001",english)+"|"+Mathf.Round(pad*100f)+(bold?"|b":"");'
 CUT_HOLDS = (
     ('UIFactory.HoldLongest(row.watchBtn,UIFactory.GetButtonText(row.watchBtn),8f,"WATCH")', 1),
     ('UIFactory.HoldLongest((row.txtHit as Component)?.gameObject,row.txtHit,Mathf.Max(0f,UIFactory.MeasureTextWidth(row.txtHit,"100")'
@@ -1014,9 +1014,15 @@ SURFACE_CALLS = (
       "UIFactory.SetImageColor(r.root, rowSel ? C_ROWSEL : C_PANEL);",
       "string col = ReadableNameColor(it.preview_color, rowSurface);",
       "NametagStyler.WrapForSku(previewName, it.sku), rowModel);",
-      "UIFactory.SetTextRaw(r.txtDesc, ReadableColorRules.Spans(desc, rowModel));",
+      "r.rowModel = rowModel;",
       "UIFactory.SetColor(r.txtPrice, OnSurface(C_DIM, rowModel));",
       "UIFactory.SetColor(r.txtDesc, OnSurface(C_DIM, rowModel));")),
+    # shop fix 9: the name and the description are painted by methods of their own, against the surface the card keeps
+    (NU, "private static void PaintShopName(ShopRow r)",
+     ("rowModel = r.rowModel;",
+      'UIFactory.SetTextRaw(r.txtName, ReadableColorRules.Spans($"<color={col}>{nameDisp}</color>  <color=#888>({rarityDisp})</color>", rowModel));')),
+    (NU, "private static void PaintShopWords(ShopRow r)",
+     ("UIFactory.SetTextRaw(r.txtDesc, ReadableColorRules.Spans(words, r.rowModel));",)),
     (NU, "private static void RefreshAchievements()",
      ('ReadableColorRules.Hex(en.title_color,"#CCCCCC",ReadableSurfaces.Model(ReadableSurfaces.AchievementEarners))',
       "UIFactory.SetText(achEarnersBody,ReadableColorRules.Spans(sb.ToString(),ReadableSurfaces.Model(ReadableSurfaces.AchievementEarners)));")),

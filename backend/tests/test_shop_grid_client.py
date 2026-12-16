@@ -129,7 +129,8 @@ SHOP_CASES = (
     "mutant pool-no-reuse: a new card per bind reds the pool claim",
     "mutant press-no-sku: ignoring the binding's sku reds the press claim",
     "mutant search-name-only: a name-only search reds the fields claim",
-    # shop fix 9 (rule 1): a press counts on a card that stood still for 150 ms; a Submit is its own press
+    # shop fix 9 (rule 1): a press counts on a card that stood still for 150 ms after the first frame that saw it. A Submit stands for a
+    # call that no pointer made, its own press; a keyboard's or gamepad's does not reach the shop's buttons (OVERLAY-NAV-1)
     "dwell: the time is 150 ms",
     "dwell: a move under 2 px is a still card",
     "dwell: no card, nothing is armed and nothing fires",
@@ -161,9 +162,14 @@ SHOP_CASES = (
     "mutant picker-stale-roster: rows blind to the roster and the ticks red the artist-leaves claim",
     "mutant picker-click-unseen: a click's paint that is not recorded reds the one-paint claim",
     "mutant picker-tick-stays: a click's paint that is not recorded reds the rejected-pick claim",
+    "mutant picker-whole-roster: a paint for a name that the search hides reds the hidden-name claim",
+    "mutant picker-old-count: rows blind to the number of names red the hidden-count claim",
     # shop fix 9 (rules 3 and 12): the look does shop work on the Shop page only, and leaving it ends the dwell
     "mutant watch-no-gate: a look that works on every page reds the off-tab claim",
     "mutant dwell-stays: a dwell that outlives its visit reds the exit claim",
+    "mutant dwell-teardown: a dwell that the overlay's teardown leaves reds the teardown claim",
+    "mutant face-keeps: a card's own click that does not give way to its buttons reds the own-click claim",
+    "mutant dwell-yields: a look that gives way to the buttons too reds the own-click claim",
     # shop fix 9 (rules 2, 10 and 11): what the player wears stands first and always has a place
     "pins: a worn item leads its section and the rest keep their order",
     "mutant pin-none: a plan that only sorts reds the many-cheaper claim",
@@ -187,7 +193,17 @@ SHOP_CASES = (
     "mutant worn-past-the-cap: a worn item without a place in the pool reds the past-the-cap claim",
     "mutant press-forgets-joined: a card that joined and goes when it is taken off reds the joined-card claim",
     "mutant press-hidden-section: first cards of a hidden section that come back red the hidden-section claim",
+    "mutant slots-for-kept: a place past the cap for a card that is no longer worn reds the taken-off claim",
+    "mutant press-untold: a rung or an equip before the stats that the hold does not hear of reds the other-presses claim",
+    "mutant press-owned-first: free titles sorted by what is owned after a press red the other-presses claim",
+    "mutant press-old-ticks: an order asked with the ticks of before reds the settled-choice claim",
     "mutant press-any: either fault among chance presses, equips and views reds the any-press claim",
+    # shop fix 9 (rule 2): an equip that fails does not stay on the page
+    "mutant equip-never-back: a failed equip that stays on the page reds the failed-equip claim",
+    "mutant equip-whole-back: a failed equip that undoes another kind too reds the two-kinds claim",
+    "mutant equip-always-back: a failed equip that undoes a newer press reds the newer-press claim",
+    "mutant equip-no-doubt: an item that nobody confirmed and that comes back reds the unconfirmed claim",
+    "mutant equip-into-the-new: an old item that comes back into new stats reds the new-stats claim",
     # shop fix 9 (rules 7 and 15): a page with nothing to list says why
     "feed: loading, then empty, then populated",
     "mutant feed-null-is-empty: a missing list read as an empty one reds the loading claim",
@@ -197,8 +213,10 @@ SHOP_CASES = (
     "mutant feed-late-end: an end from before the list was dropped reds the dropped claim",
     "mutant feed-host-ended: requests that outlive the object that ran them red the host claim",
     "mutant feed-host-drops: a held list that goes with that object reds the host claim",
+    "mutant request-breaks-off: a request whose exception nobody hears reds the ends claim",
+    "mutant request-nested-wait: a nested wait whose exception nobody hears reds the ends claim",
     "mutant line-ladders-ignored: the no-match line over ladder content reds the ladder claim",
-    "mutant line-worn-is-a-match: worn cards counted as matches red the worn claim",
+    "mutant line-worn-unseen: the no-match line over worn cards reds the worn claim",
     "lines: each word that ends the request before it leaves has its own line, and none of them names Refresh",
     "mutant line-refresh-without-a-request: the refresh hint where the client sends nothing reds the word claim",
     "mutant line-no-consent: the refresh hint without consent reds the word claim",
@@ -212,14 +230,19 @@ SHOP_CASES = (
     "mutant lines-count-tags: markup counted as characters reds the tag claim",
     "mutant lines-no-breaks: a text with its own line breaks counted as one line reds the break claim",
     # shop fix 9 (rules 5 and 16): texts that fit their boxes (the fit itself runs in suite `textfit`)
-    "mutant fit-never-again: an estimated card that is never painted again, or at every tick, reds the second-fit claim",
+    "mutant fit-once-more: an estimate that its second fit forgets, or a text fitted at every look, reds the second-fit claim",
+    "mutant fit-first-alone: a look that ends at a label it cannot measure reds the held-up claim",
+    "mutant fit-asks-all: a look that asks the whole line reds the bounded-look claim",
+    "mutant line-guess-stays: an estimated height kept as a measured one reds the estimated-line claim",
     "mutant price-fixed: 15 pt at every width reds the price claim",
+    "mutant price-unmeasured: an amount at 13 that nobody measured reds the own-line claim",
     "mutant field-widened: a field wider than its anchor reds the field claim",
     # shop fix 9 (rules 6 and 14): the trail preview goes on behind the shop's own artist picker
     "trail: the shop's own picker keeps the same trail, between the page and the picker, and above again when it closes",
     "mutant trail-stops: any open picker stopping the trail reds the kept claim",
     "mutant trail-any-picker: another picker that keeps the trail reds the other-cover claim",
     "mutant trail-popup-over: a popup over the shop's picker that keeps the trail reds the same claim",
+    "mutant trail-second-picker: an artist picker of the admins that the rule is not told reds the second-picker claim",
     "mutant trail-above: a trail that stays above the picker reds the place claim",
     "mutant trail-under-the-page: a trail drawn below the page reds the place claim",
     "mutant trail-off-page: a trail that goes on when the page is not the Shop reds the page claim",
@@ -254,22 +277,25 @@ def test_every_bar_claim_has_its_mutant():
     for claim in ("nothing-changed", "buy claim", "category claim", "narrowed-search claim",
                   "search-key claim", "one-plan claim", "pool claim", "press claim", "fields claim",
                   "reclaim claim", "unslotted claim", "new-arrives claim", "artist-leaves claim",
-                  "one-paint claim", "rejected-pick claim",
+                  "one-paint claim", "rejected-pick claim", "hidden-name claim", "hidden-count claim",
                   "the dwell claim", "the binding claim", "the showing claim", "the scroll claim",
                   "the layout claim", "button-row claim", "pointer-moved claim", "the leaving claim",
                   "slow-frame claim", "the children claim", "identical-repaint claim", "the held claim",
                   "hidden-while-held claim", "the once claim", "the Submit claim", "fresh-Submit claim",
-                  "off-tab claim", "the exit claim",
+                  "off-tab claim", "the exit claim", "the teardown claim", "own-click claim",
                   "many-cheaper claim", "filtered-out claim", "pins of another category red the category claim",
                   "not-worn claim", "multi-equip claim", "the face claim", "legacy-name claim", "folded-rung claim",
                   "later-section claim", "many-worn claim", "shrink claim", "any-order claim",
                   "pressed-card claim", "second-press claim", "next-view claim", "in-place claim", "hidden-worn claim",
                   "past-the-cap claim", "joined-card claim", "hidden-section claim", "any-press claim",
+                  "taken-off claim", "other-presses claim", "settled-choice claim",
+                  "failed-equip claim", "two-kinds claim", "newer-press claim", "unconfirmed claim", "new-stats claim",
                   "the loading claim", "the unavailable claim", "the retained claim", "two-requests claim",
-                  "the dropped claim", "the host claim", "the ladder claim", "the worn claim", "the word claim",
+                  "the dropped claim", "the host claim", "the ends claim", "the ladder claim", "the worn claim", "the word claim",
                   "the locale claim", "the tag claim", "the break claim",
-                  "second-fit claim", "the price claim", "the field claim",
-                  "the kept claim", "other-cover claim", "the place claim", "the page claim"):
+                  "second-fit claim", "held-up claim", "bounded-look claim", "estimated-line claim",
+                  "the price claim", "own-line claim", "the field claim",
+                  "the kept claim", "other-cover claim", "second-picker claim", "the place claim", "the page claim"):
         assert any(claim in m for m in mutants), claim
 
 
@@ -317,6 +343,8 @@ SHOP_MEMBERS = (
     "private static HashSet<string> ShopWornFaces()",
     "private static string ShopGeneration(ApiClient.PlayerStatsData s)",
     "private static void ShowShopCapNote(int unslotted)",
+    "private static bool PaintShopLine(ShopRules.Plan plan, int ladderRows)",
+    "internal static void ShopListFailed()",
     "private static bool ShowShopLine(ShopRules.PageLine line)",
     "private static string ShopLineWords(ShopRules.PageLine line)",
     "private static void ReleaseShopCard(ShopRow r)",
@@ -326,18 +354,24 @@ SHOP_MEMBERS = (
     "private static void TickShopSearch()",
     "private static void OpenShopArtistPicker()",
     "private static void ToggleShopArtist(string name)",
-    "private static string FitShopDesc(object label, string desc, string rowModel, ref bool estimated)",
+    "private static string FitShopDesc(object label, string desc, string rowModel, float room, ref bool estimated)",
     "private static string FitShopName(object label, string name, string col, string rarityDisp, string rowModel, ref bool estimated)",
-    "private static void RepaintShopCard(object c)", "private static void RefitShopCards()",
+    "private static void PaintShopName(ShopRow r)", "private static void PaintShopPrice(ShopRow r)",
+    "private static void PaintShopWords(ShopRow r)",
+    "private static void RefitShopText(ShopRow r, ShopRules.CardText text)", "private static void RefitShopCards()",
+    "private static int ShopEquipPressed(string kind)", "private static void ShopEquipAnswered(int press, bool ok)",
+    "private static Action ShopEquipUndo(string kind, ApiClient.PlayerStatsData s)",
     "private static float ShopCapWidthNow()",
     "private static float ShopLineWidthNow()",
     "private static void RefitShopLines()",
 )
 # B1: the shop's request sites before this change (fe8d04e8) and after: the same
 # eleven, each once (the buy, the equips, the toggles, the admin's artist set and
-# its roster read). The grid, the search and the picker add none.
+# its roster read). The grid, the search and the picker add none. Shop fix 9 adds
+# a twelfth: the player's stats, read again when an equip failed and the page
+# cannot know what is worn (ShopRules.Equips.Answered).
 SHOP_REQUESTS = Counter({
-    "AdminSetItemArtist": 1, "FetchArtistsList": 1, "PurchaseItem": 1, "SetActiveCursorColor": 1,
+    "AdminSetItemArtist": 1, "FetchArtistsList": 1, "FetchPlayerStats": 1, "PurchaseItem": 1, "SetActiveCursorColor": 1,
     "SetActivePlayerColor": 1, "SetActivePlayerEffect": 1, "SetActiveTitle": 1, "SetActiveTrail": 1,
     "SetHideGold": 1, "ToggleMapColor": 1, "ToggleNametagStyle": 1,
 })
@@ -494,7 +528,11 @@ def test_b6_the_house_rules_hold():
 
 APPLY_SIG = "private static void ApplyShopRow(ShopRow r, ApiClient.ShopItemData it, int balance, ApiClient.PlayerStatsData s)"
 CARD_SIG = "private static ShopRow CreateShopRow(Transform parent, int idx)"
-FIT_SIG = "private static string FitShopDesc(object label, string desc, string rowModel, ref bool estimated)"
+FIT_SIG = "private static string FitShopDesc(object label, string desc, string rowModel, float room, ref bool estimated)"
+# shop fix 9 (rules 5 and 16): each fitted text of a card is painted by a method of its own
+PAINT_NAME_SIG = "private static void PaintShopName(ShopRow r)"
+PAINT_PRICE_SIG = "private static void PaintShopPrice(ShopRow r)"
+PAINT_WORDS_SIG = "private static void PaintShopWords(ShopRow r)"
 NAME_FIT_SIG = ("private static string FitShopName(object label, string name, string col, string rarityDisp, "
                 "string rowModel, ref bool estimated)")
 NAME_FITTED = "string nameDisp = FitShopName(r.txtName, nameRaw, col, rarityDisp, rowModel, ref estimated);"
@@ -603,7 +641,9 @@ def _j2_problems(native):
     if ('string behind = $" ({rarityDisp})";' not in name
             or "Budget = SHOP_NAME_BUDGET - TextFitRules.Visible(behind), After = behind," not in name):
         out.append("the name's pool is not the budget less the rarity's structure alone")
-    if apply.count(NAME_FITTED) != 1 or "FitTwoParts(nameRaw" in apply:
+    paint = _flat(native, PAINT_NAME_SIG)
+    if (paint.count(NAME_FITTED) != 1 or "nameRaw = r.displayName," not in paint or "FitTwoParts(" in paint
+            or apply.count("PaintShopName(r);") != 1 or "r.displayName = I18n.Tr(it.name);" not in apply):
         out.append("the name is not fitted once, as it came")
     card = _flat(native, CARD_SIG)
     for line in CARD_ROWS:
@@ -699,6 +739,84 @@ def _j3_problems(native):
     return out
 
 
+LABEL_LOOK_SIG = "private static string LabelLook(object label)"
+LABEL_LOOK = (
+    "{ try { var font=pTmpFont.GetValue(label) as UnityEngine.Object; "
+    'return (font!=null?font.GetInstanceID():0)+"|"+pTmpFontSize.GetValue(label)+"|"+Convert.ToInt32(pTmpFontStyle.GetValue(label)) '
+    '+"|"+pTmpCharSpacing.GetValue(label)+"|"+pTmpOrthographic.GetValue(label); } catch{return null;} }')
+# The hold's way to a width, step by step.
+KEPT_ONCE = (
+    "if(holdGeneration!=I18n.CatalogueGeneration){holdLongest.Clear();holdGeneration=I18n.CatalogueGeneration;}",
+    "string look=LabelLook(label); string key=look+",
+    "if(look==null||!holdLongest.TryGetValue(key,out w)) { w=0f; " + HOLD_WORK[0]
+    + " if(w<=0f)return 0f; w=Mathf.Ceil(w)+2f+pad; if(look!=null)holdLongest[key]=w; }",
+)
+
+
+def _widths_once_problems(native):
+    """Shop fix 9, the first opening: the captions of a card's four buttons are
+    measured once for a look of the label and a state of the catalogues, not once
+    a card. Nothing is measured before the table was asked, the table's key names
+    all that a measured width depends on, and no width is kept that was not
+    measured, whose look cannot be told, or that an older catalogue gave."""
+    out = []
+    part = _part(native, HOLD_SIG, "public static float MeasureTextHeight(")
+    hold = _flat(part, HOLD_SIG)
+    at = [hold.find(step) for step in KEPT_ONCE]
+    if min(at) < 0 or at != sorted(at):
+        out.append("a width is not looked up, measured and kept as stated")
+    if hold.count("MeasureTextWidth(") != 1:
+        out.append("a hold measures besides the one time that fills its table")
+    if _flat(part, LABEL_LOOK_SIG).strip() != LABEL_LOOK:
+        out.append("the key does not name all that a measured width depends on")
+    if 'pTmpOrthographic=tTMP.GetProperty("isOrthographic",bf);' not in code_of(
+            _part(native, "pTmpRichText=tTMP.GetProperty(", "pImgColor=tImage.GetProperty(")):
+        out.append("a label that was never shown is not told from one that was")
+    return out
+
+
+def test_fix9_a_button_caption_is_measured_once_and_not_once_a_card():
+    native = NATIVE.read_text(encoding="utf-8")
+    assert _widths_once_problems(native) == []
+    for label, text in {
+        "a probe at each call": native.replace("            string look=LabelLook(label);\n",
+                                               "            if(MeasureTextWidth(label,english[0])<=0f)return 0f;\n            string look=LabelLook(label);\n", 1),
+        "one width for every look": native.replace('string key=look+"|"+', 'string key="|"+', 1),
+        "every font": native.replace('(font!=null?font.GetInstanceID():0)+"|"+', "", 1),
+        "every size": native.replace('pTmpFontSize.GetValue(label)+"|"+Convert', "Convert", 1),
+        "every style": native.replace('+"|"+Convert.ToInt32(pTmpFontStyle.GetValue(label))', "", 1),
+        "every spacing": native.replace('+"|"+pTmpCharSpacing.GetValue(label)', "", 1),
+        "shown or never shown": native.replace('+"|"+pTmpOrthographic.GetValue(label)', "", 1),
+        "a width of an older catalogue": native.replace("holdLongest.Clear();holdGeneration=", "holdGeneration=", 1),
+        "a width that was not measured": native.replace("                if(w<=0f)return 0f;\n", "", 1),
+        "a look that cannot be told": native.replace("if(look==null||!holdLongest.TryGetValue(", "if(!holdLongest.TryGetValue(", 1),
+    }.items():
+        assert text != native, label
+        assert _widths_once_problems(text), "mutant %s passed" % label
+
+
+SURFACES = PLUGIN / "InputSurface.cs"
+NONE_OPEN = "{ int count = open.Count; if (count == 0) return none; var under = new bool[count]; "
+
+
+def test_fix9_a_frame_without_an_open_surface_makes_no_array():
+    """Finding 15: the look at the card under the pointer asks in every frame which
+    surfaces are open (ClickHandler.OwnerAllows), and mostly none is."""
+    surfaces = SURFACES.read_text(encoding="utf-8")
+
+    def makes_one(text):
+        under = _flat(text, "internal static bool[] Under(Transform handler)")
+        return not under.startswith(NONE_OPEN) or under.count("new ") != 1
+
+    assert not makes_one(surfaces)
+    for label, text in {
+        "an array of none": surfaces.replace("            if (count == 0) return none;\n", "", 1),
+        "a new one of none": surfaces.replace("if (count == 0) return none;", "if (count == 0) return new bool[0];", 1),
+    }.items():
+        assert text != surfaces, label
+        assert makes_one(text), "mutant %s passed" % label
+
+
 def test_f3_every_card_button_holds_its_longest_translated_label():
     native = NATIVE.read_text(encoding="utf-8")
     assert _j3_problems(native) == []
@@ -729,6 +847,11 @@ NOTE_CELL = (
 )
 
 
+WORDS_FITTED = "string words = FitShopDesc(r.txtDesc, r.words, r.rowModel, ShopPriceAlone(r) ? SHOP_DESC_LOW_H : SHOP_DESC_H, ref estimated);"
+WORDS_PAINTED = ("{ bool estimated = false; " + WORDS_FITTED + " UIFactory.SetTextRaw(r.txtDesc, ReadableColorRules.Spans(words, r.rowModel)); "
+                 "shopSecondFits.Note(r, ShopRules.CardText.Words, estimated); }")
+
+
 def _j4_problems(native):
     """F4: the stock-left, SOLD OUT, out-of-stock and dance-length notes are
     written to their own text under the price (never cut: wrapped, Overflow),
@@ -745,15 +868,16 @@ def _j4_problems(native):
     if apply.count("UIFactory.SetTextRaw(r.txtNote, note.Length > 0 ? ReadableColorRules.Spans(note, rowModel) : \"\");") != 1:
         out.append("the note is not painted on every fill")
     seq = ('NametagFontRenderer.ApplyFontToLabel(r.txtDesc, "", shopPreviewOriginalFonts);',
-           "desc = FitShopDesc(r.txtDesc, desc, rowModel, ref estimated);",
-           "UIFactory.SetTextRaw(r.txtDesc, ReadableColorRules.Spans(desc, rowModel));")
+           "r.words = desc; PaintShopWords(r);")
     at = [apply.find(p) for p in seq]
-    if min(at) < 0 or at != sorted(at):
-        out.append("the description is not cut, in its plain font, before it is set")
+    if min(at) < 0 or at != sorted(at) or _flat(native, PAINT_WORDS_SIG).strip() != WORDS_PAINTED:
+        out.append("the description is not cut, in its plain font and to the room it has, before it is set")
+    if "private const float SHOP_PRICE_H = 22f, SHOP_DESC_LOW_H = SHOP_DESC_H - SHOP_PRICE_H - 3f;" not in code_of(native):
+        out.append("a price on a line of its own does not take that line and its gap from the description")
     for line in NOTE_CELL:
         if line not in card:
             out.append("the note's cell is not as stated: " + line)
-    for need in ("Width = SHOP_DESC_W, Height = SHOP_DESC_H, FontSize = 13f, LineHeight = 13f * 1.25f, Budget = SHOP_DESC_BUDGET,",
+    for need in ("Width = SHOP_DESC_W, Height = room, FontSize = 13f, LineHeight = 13f * 1.25f, Budget = SHOP_DESC_BUDGET,",
                  "string fit = TextFitRules.FitBox(desc, box,", "return fit;"):
         if need not in fit:
             out.append("the cut is not as stated: " + need)
@@ -768,12 +892,16 @@ def test_f4_the_notes_stand_under_the_price_and_a_cut_description_ends_in_dots()
     for label, text in {
         "length on desc": native.replace('note += (note.Length > 0 ? "  " : "") + I18n.TrF("<color=#E0C8D8>',
                                          'desc += "  " + I18n.TrF("<color=#E0C8D8>', 1),
-        "uncut": native.replace("                desc = FitShopDesc(r.txtDesc, desc, rowModel, ref estimated);\n", "", 1),
+        "uncut": native.replace(WORDS_FITTED, "string words = r.words;", 1),
+        "in the last card's font": native.replace("                r.words = desc;\n                PaintShopWords(r);\n", "", 1).replace(
+            "                string desc = KbShopItemDesc(it.description);", "                string desc = KbShopItemDesc(it.description); r.words = desc; PaintShopWords(r);", 1),
+        "as if the price stood beside the picture": native.replace("ShopPriceAlone(r) ? SHOP_DESC_LOW_H : SHOP_DESC_H", "SHOP_DESC_H", 1),
+        "a gap forgotten": native.replace("SHOP_DESC_LOW_H = SHOP_DESC_H - SHOP_PRICE_H - 3f;", "SHOP_DESC_LOW_H = SHOP_DESC_H - SHOP_PRICE_H;", 1),
         "ellipsis": native.replace("UIFactory.SetWordWrap(row.txtDesc, true);",
                                    "UIFactory.SetWordWrap(row.txtDesc, true); UIFactory.SetOverflowMode(row.txtDesc, 1);", 1),
         "note truncated": native.replace("UIFactory.SetOverflowMode(row.txtNote, 0);", "UIFactory.SetOverflowMode(row.txtNote, 3);", 1),
         "no dots": native.replace("string fit = TextFitRules.FitBox(desc, box,", "string fit = desc; TextFitRules.FitBox(desc, box,", 1),
-        "a box without its height": native.replace("Width = SHOP_DESC_W, Height = SHOP_DESC_H,", "Width = SHOP_DESC_W, Height = 900f,", 1),
+        "a box without its height": native.replace("Width = SHOP_DESC_W, Height = room,", "Width = SHOP_DESC_W, Height = 900f,", 1),
     }.items():
         assert text != native, label
         assert _j4_problems(text), "mutant %s passed" % label
@@ -801,6 +929,14 @@ RELEASE_ASKS = ("bool click = pressed && !dragged && SameTarget() && SameDisplay
 RULED = ("row.face = row.root.GetComponent<ClickHandler>(); "
          "foreach (var btn in new[] { row.buyBtn, row.previewBtn, row.artistBtn, row.setActiveBtn }) "
          "{ var press = btn.GetComponent<ClickHandler>(); if (press != null) press.pressRule = row; }")
+# The card's own click gives way to its buttons. The look's hit test does not: it
+# asks every other gate of a press, and a pointer on a button is on the card.
+OWN_CLICK = ("UIFactory.AddClick(row.root, () => { try { var rr = shopRows[rowIdxCaptured]; "
+             "if (rr == null || string.IsNullOrEmpty(rr.sku)) return; "
+             "shopSelectedSku = (shopSelectedSku == rr.sku) ? null : rr.sku; dirty = true; } catch { } }, "
+             "yieldToChildControls: true);")
+TAKES = ("{ bool yields = yieldToChildControls; yieldToChildControls = false; "
+         "try { return Eligible(mp); } finally { yieldToChildControls = yields; } }")
 SIGHT = (
     "Rect at = PagePlace(r.root.transform as RectTransform);",
     "s.Card = r;",
@@ -830,6 +966,17 @@ WALK = ("{ var last = shopDwell.Card as ShopRow; if (last != null && last.face !
         "return r.face.Takes(mp) ? r : null; } } return null; }")
 
 
+# The walk's hit test asks the rectangle it is given, not the handler's own.
+COVERS = "{ if (!cameraResolved) ResolveCamera(); return ContainsScreenPoint(target, mp); }"
+POINT_IN = "{ if (target == null) return false; Vector3[] corners = screenCorners; target.GetWorldCorners(corners); "
+
+
+def _said(text, statement):
+    """Whether a line of the text is this statement, and not a comment that
+    repeats it."""
+    return any(line.split("//")[0].strip() == statement for line in text.splitlines())
+
+
 def _part(native, first, last):
     """The text from one declaration to a later one. Each _flat walks all the
     text it is given, and NativeUI.cs has thirty thousand lines: a check with
@@ -843,10 +990,11 @@ def _press_problems(native):
     that stood still under it. The behaviour runs in suite `shop` (the `dwell`,
     `release` and `submit` cases); this holds the page to it: the press asks the
     rule after the gate and before it records, the release asks it before it
-    fires, the four buttons carry it and the card's own click does not, the
-    sight reads everything that can put another thing under the pointer, every
-    rebind is stamped, and Buy and Set Active ask the Submit's check before
-    they post."""
+    fires, the four buttons carry it and the card's own click does not, that
+    click gives way to the buttons and the look does not, the sight reads
+    everything that can put another thing under the pointer, every rebind is
+    stamped, and Buy and Set Active ask the check for a call that no pointer
+    made before they post."""
     out = []
     handler = _part(native, "public class ClickHandler : MonoBehaviour", "public class PoolBinding : MonoBehaviour")
     page = _part(native, "private class ShopRow : IPressRule", APPLY_SIG)
@@ -863,6 +1011,10 @@ def _press_problems(native):
     card = _flat(page, CARD_SIG)
     if RULED not in card or native.count("pressRule = ") != 1:
         out.append("not exactly the four buttons carry the rule")
+    if OWN_CLICK not in card:
+        out.append("the card's own click does not give way to its buttons")
+    if _flat(handler, "internal bool Takes(Vector3 mp)") != TAKES:
+        out.append("the look does not ask the gates of a press, or it gives way to the card's buttons")
     sight = _flat(page, "private static ShopRules.Sight ShopSightOf(ShopRow r)")
     for part in SIGHT:
         if part not in sight:
@@ -870,8 +1022,11 @@ def _press_problems(native):
     place = _flat(page, "private static Rect PagePlace(RectTransform rt)")
     if PLACE not in place or "WorldToScreenPoint" in place or "DriveScreenPoint" in place:
         out.append("a card's place is not measured on the page, or it is projected through the camera")
-    if CLOCK not in page or HIDE_FRAME not in handler:
+    if not _said(page, CLOCK) or not _said(handler, HIDE_FRAME):
         out.append("the dwell's clock is not unscaled time, or a control does not tell the frame of its last hide")
+    if _flat(handler, "internal bool Covers(RectTransform target, Vector3 mp)") != COVERS or not _flat(
+            handler, "private bool ContainsScreenPoint(RectTransform target, Vector3 point)").startswith(POINT_IN):
+        out.append("the walk's hit test does not ask the rectangle it is given")
     if _flat(page, WALK_SIG) != WALK:
         out.append("the walk does not ask every shown section for the card whose own handler takes the point")
     if "r.bindStamp.Rebound(Time.frameCount, Time.unscaledTime);" not in _flat(page, BIND_SIG):
@@ -908,6 +1063,8 @@ def test_fix9_slice2_a_press_acts_on_a_card_that_stood_still():
         "Artist unruled": native.replace("row.previewBtn, row.artistBtn, row.setActiveBtn })", "row.previewBtn, row.setActiveBtn })", 1),
         "the root ruled": native.replace("            row.face = row.root.GetComponent<ClickHandler>();\n",
                                          "            row.face = row.root.GetComponent<ClickHandler>();\n            row.face.pressRule = row;\n", 1),
+        "a card's click over its buttons": native.replace("            }, yieldToChildControls: true);\n", "            });\n", 1),
+        "a look that gives way": native.replace("            yieldToChildControls = false;\n", "", 1),
         "blind to a rebind": native.replace("s.Binds = r.bindStamp.Binds;", "s.Binds = 0;", 1),
         "blind to a hide": native.replace("s.Hidden = r.face.HiddenIn;", "s.Hidden = 0;", 1),
         "blind to Set Active": native.replace(" | (r.setActiveBtn.activeSelf ? 8 : 0);", ";", 1),
@@ -916,7 +1073,12 @@ def test_fix9_slice2_a_press_acts_on_a_card_that_stood_still():
             "Vector3 low = page.InverseTransformPoint(placeCorners[0]), high = page.InverseTransformPoint(placeCorners[2]);",
             "Vector3 low = Camera.main.WorldToScreenPoint(placeCorners[0]), high = Camera.main.WorldToScreenPoint(placeCorners[2]);", 1),
         "the game's time": native.replace("return (long)(Time.unscaledTime * 1000.0);", "return (long)(Time.time * 1000.0);", 1),
+        "the game's time, with the old clock in a comment": native.replace(CLOCK, CLOCK.replace("unscaledTime", "time") + "   // " + CLOCK, 1),
         "never hidden": native.replace(HIDE_FRAME, "internal int HiddenIn { get { return -1; } }", 1),
+        "never hidden, with the old line in a comment": native.replace(
+            HIDE_FRAME, "internal int HiddenIn { get { return -1; } }   // " + HIDE_FRAME, 1),
+        "a hit test of the first card alone": native.replace("return ContainsScreenPoint(target, mp);", "return ContainsScreenPoint(rt, mp);", 1),
+        "a hit test of the first card alone, one step deeper": native.replace("target.GetWorldCorners(corners);", "rt.GetWorldCorners(corners);", 1),
         "a section left out": native.replace("for (int i = 0; i < shopGrids.Length; i++)", "for (int i = 1; i < shopGrids.Length; i++)", 1),
         "a card behind a popup": native.replace("|| !ClickHandler.SurfaceOwns(shopScrollGO.transform)) return null;", ") return null;", 1),
         "a card that does not take the point": native.replace("return r.face.Takes(mp) ? r : null;", "return r;", 1),
@@ -931,11 +1093,15 @@ def test_fix9_slice2_a_press_acts_on_a_card_that_stood_still():
 
 # ── shop fix 9, slice 1 (rules 3 and 12): a press does shop work on the Shop page only ─
 
+TEARDOWN_SIG = "private static void TeardownOverlaySurfaces()"
+
+
 def _gate_problems(native):
     """Rules 3 and 12. The behaviour runs in suite `shop` (the off-tab and exit
     claims); this holds the page to it: the one look a frame asks for the active
     Shop panel, nothing else looks for the card under the pointer, and the
-    search's settle tick stands outside the gate."""
+    search's settle tick stands outside the gate. No look runs while the overlay
+    is closed, so its teardown ends the dwell."""
     out = []
     if ("var shopPanel = tabPanels != null ? tabPanels[4] : null; return shopPanel != null && shopPanel.activeInHierarchy;"
             not in _flat(native, "private static bool ShopPanelActive()")):
@@ -943,11 +1109,13 @@ def _gate_problems(native):
     if _flat(native, LOOK_SIG) != "{ " + LOOK + " }":
         out.append("the page does more than the one gated look")
     # the walk over the cards has one caller, the look's own delegate
-    if native.count("shopDwell.Look(") != 1 or UNDER not in native or native.count("ShopCardAt(") != 2:
+    if native.count("shopDwell.Look(") != 1 or not _said(native, UNDER) or native.count("ShopCardAt(") != 2:
         out.append("a second place does the look's shop work")
     # the brace before it ends another statement, so no condition stands before the settle tick
     if "} TickShopSearch(); LookAtShopCard();" not in _flat(native, TICK_SIG):
         out.append("the search's settle tick does not stand beside the look, outside its gate")
+    if "shopDwell.End();" not in _flat(_part(native, TEARDOWN_SIG, "public static void Close()"), TEARDOWN_SIG):
+        out.append("the overlay's teardown leaves the dwell")
     return out
 
 
@@ -964,6 +1132,9 @@ def test_fix9_slice1_a_press_does_shop_work_on_the_shop_page_only():
             "            TickShopSearch();\n", "            ShopCardAt(Input.mousePosition);\n            TickShopSearch();\n", 1),
         "the settle tick behind the gate": native.replace(
             "            TickShopSearch();\n", "            if (ShopPanelActive()) TickShopSearch();\n", 1),
+        "a dwell over the teardown": native.replace("shopDwell.End();", "", 1),
+        "a look at the last card, with the old one in a comment": native.replace(
+            UNDER, UNDER.replace("ShopCardAt(Input.mousePosition)", "shopDwell.Card as ShopRow") + "   // " + UNDER, 1),
     }.items():
         assert text != native, label
         assert _gate_problems(text), "mutant %s passed" % label
@@ -1064,46 +1235,146 @@ def _worn_problems(native, cosmetics):
 
 EQUIP_SIG = ("private static void ShopApplyOptimisticEquip(string kind, string itemSku, string itemName, "
              "string itemColor, bool painted)")
+VIEW_SIG = "private static string ShopView(ICollection<string> artists)"
 VIEW = ('{ return PageGeneration + "\\n" + shopCategoryFilter + "\\n" + shopSearchApplied + "\\n" '
-        '+ MatchTracker.LocalSteamId + "\\n" + string.Join("\\n", shopArtists.Ticked.ToArray()); }')
-TOLD = "inp.First = shopPins.First(ShopView(), shopHeld);"
+        '+ MatchTracker.LocalSteamId + "\\n" + string.Join("\\n", artists); }')
+TOLD = "inp.Painted = kept => shopPins.Order(ShopView(kept), shopHeld);"
+LADDERS = PLUGIN / "TitleLaddersUI.cs"
 
 
 def _refresh_body(native):
     return _flat(_part(native, REFRESH_SIG, "private static List<ShopRules.Item> MapShopItems("), REFRESH_SIG)
 
 
-def _hold_problems(native):
+def _hold_problems(native, ladders):
     """Shop fix 9, rules 1 and 2: a press on the page moves no card. The
     behaviour runs in suite `shop` (the `press` and `worn` cases); this holds
-    the page to it: each plan is told which cards stand first, by the view that
-    the page shows and the plan that it holds as painted, and the equip tells
-    the hold."""
+    the page to it: each plan is told the painted order, by the view that its own
+    artist choice gives and the plan that the page holds as painted; and each
+    accepted press tells the hold: the equip, whether the player's stats are
+    there or not, the purchase, and the ladder's equip and purchase."""
     out = []
     worn = _part(native, "private static ShopRules.Worn ShopWorn(", FIT_SIG)
     if TOLD + " var plan = ShopRules.Build(inp);" not in _refresh_body(native):
-        out.append("the plan is not told which cards stand first")
-    if _flat(worn, "private static string ShopView()") != VIEW:
-        out.append("the view is not the visit, the category, the search, the player and the artists")
-    if "if (cached != null) { shopPins.Pressed(); " not in _flat(worn, EQUIP_SIG):
-        out.append("the equip does not tell the hold")
-    if native.count("shopPins.") != 2:
-        out.append("a second place moves the first cards")
+        out.append("the plan is not told the painted order")
+    if _flat(worn, VIEW_SIG) != VIEW:
+        out.append("the view is not the visit, the category, the search, the player and the artists that the plan keeps")
+    if _flat(worn, "internal static void KeepShopOrder()") != "{ shopPins.Pressed(); }" or native.count("shopPins.") != 2:
+        out.append("the hold hears of a press at another place, or of none")
+    if not _flat(worn, EQUIP_SIG).startswith("{ KeepShopOrder(); var cached = ApiClient.CachedPlayerStats;"):
+        out.append("the equip does not tell the hold, or only with the player's stats")
+    if "KeepShopOrder(); ApiClient.PurchaseItem(id, r.sku, pcb);" not in _flat(_part(native, CARD_SIG, REFRESH_SIG), CARD_SIG):
+        out.append("the purchase does not tell the hold")
+    if ("NativeUI.KeepShopOrder(); ApiClient.SetActiveTitle(id, r.item_id, (ok, resp) =>"
+            not in _flat(ladders, "private static void OnWearClicked(TierRow row)")):
+        out.append("the ladder's equip does not tell the hold")
+    if ("NativeUI.KeepShopOrder(); ApiClient.PurchaseItem(id, r.sku, pcb);"
+            not in _flat(ladders, "private static void OnActionClicked(string lineId, string boundSku, int boundPrice)")):
+        out.append("the ladder's purchase does not tell the hold")
+    if native.count("KeepShopOrder();") != 2 or ladders.count("KeepShopOrder();") != 2:
+        out.append("another place tells the hold")
     return out
 
 
 def test_fix9_slice4_a_press_on_the_page_moves_no_card():
-    native = NATIVE.read_text(encoding="utf-8")
-    assert _hold_problems(native) == []
+    native, ladders = NATIVE.read_text(encoding="utf-8"), LADDERS.read_text(encoding="utf-8")
+    assert _hold_problems(native, ladders) == []
+    keep = "            KeepShopOrder();\n"
+    equip = keep + "            var cached = ApiClient.CachedPlayerStats;\n"
     for label, text in {
         "a plan that is not told": native.replace("            " + TOLD, "            ", 1),
-        "no painted plan": native.replace("shopPins.First(ShopView(), shopHeld)", "shopPins.First(ShopView(), null)", 1),
+        "no painted plan": native.replace("shopPins.Order(ShopView(kept), shopHeld)", "shopPins.Order(ShopView(kept), null)", 1),
+        "the ticks of before": native.replace("ShopView(kept)", "ShopView(shopArtists.Ticked)", 1),
         "a visit unseen": native.replace('return PageGeneration + "\\n" + shopCategoryFilter', "return shopCategoryFilter", 1),
         "a search unseen": native.replace('shopSearchApplied + "\\n" + MatchTracker.LocalSteamId', "MatchTracker.LocalSteamId", 1),
-        "an equip that does not tell": native.replace("                shopPins.Pressed();", "                ", 1),
+        "an equip that does not tell": native.replace(equip, equip.replace(keep, ""), 1),
+        "an equip that tells with the stats alone": native.replace(
+            equip, equip.replace(keep, "") + "            if (cached != null) KeepShopOrder();\n", 1),
+        "a purchase that does not tell": native.replace("            " + keep + "                        ApiClient.PurchaseItem(",
+                                                        "                        ApiClient.PurchaseItem(", 1),
     }.items():
         assert text != native, label
-        assert _hold_problems(text), "mutant %s passed" % label
+        assert _hold_problems(text, ladders), "mutant %s passed" % label
+    keep = "            NativeUI.KeepShopOrder();"
+    for which, at in (("purchase", ladders.index(keep)), ("equip", ladders.rindex(keep))):
+        silent = ladders[:at] + ladders[at + len(keep):]
+        assert "the ladder's %s does not tell the hold" % which in _hold_problems(native, silent), "a silent %s passed" % which
+
+
+UNDO_SIG = "private static Action ShopEquipUndo(string kind, ApiClient.PlayerStatsData s)"
+# The equip's way: what its kind shows is kept before the press writes there, and the
+# answer goes to the rule under the press's number.
+EQUIP_WAY = ("int press = ShopEquipPressed(kind); ShopApplyOptimisticEquip(kind, itemSku, itemName, itemColor, painted); "
+             "Action<bool, string> cb = (ok, resp) => { ShopEquipAnswered(press, ok); ")
+EQUIP_STEPS = (
+    ("private static int ShopEquipPressed(string kind)",
+     "{ return shopEquips.Pressed(kind, ApiClient.CachedPlayerStats, ShopEquipUndo(kind, ApiClient.CachedPlayerStats)); }"),
+    ("private static void ShopEquipAnswered(int press, bool ok)",
+     "{ if (shopEquips.Answered(press, ok)) ApiClient.FetchPlayerStats(MatchTracker.LocalSteamId, force: true); }"),
+)
+
+
+def _by_kind(text, head, writes):
+    """The stats fields that each kind's part of a method writes."""
+    heads = list(re.finditer(head, text))
+    ends = [h.start() for h in heads[1:]] + [len(text)]
+    return {h.group(1): set(re.findall(writes, text[h.end():end])) for h, end in zip(heads, ends)}
+
+
+def _undo_problems(native):
+    """Shop fix 9, rule 2: an equip that fails does not stay on the page. The rule
+    runs in suite `shop` (the `equip` cases); this holds the page to it: the order
+    of the steps, and for each kind the undo brings back exactly the fields that
+    the equip writes, in the stats that it wrote into, the lists as copies."""
+    out = []
+    worn = _part(native, "private static ShopRules.Worn ShopWorn(", FIT_SIG)
+    if EQUIP_WAY not in _flat(_part(native, CARD_SIG, REFRESH_SIG), CARD_SIG):
+        out.append("the equip is not noted before it writes, or its answer is not heard")
+    if any(_flat(worn, sig) != body for sig, body in EQUIP_STEPS) or native.count("shopEquips.") != 2:
+        out.append("the page does not ask the rule what follows an equip")
+    equip, undo = _flat(worn, EQUIP_SIG), _flat(worn, UNDO_SIG)
+    wrote = _by_kind(equip, r'if \(kind == "(\w+)"\)', r"cached\.(\w+)(?:\.(?:Add|Remove|RemoveAll)\(| = )")
+    back = _by_kind(undo, r'case "(\w+)":', r"(?<!\w)s\.(\w+) = ")
+    if len(wrote) != 8 or not all(wrote.values()) or back != wrote:
+        out.append("the undo does not bring back what the equip writes: %s, %s" % (wrote, back))
+    for several in ("active_color_skus", "active_nametag_skus"):
+        if "several = s.%s == null ? null : new List<string>(s.%s);" % (several, several) not in undo:
+            out.append("the undo keeps the list that the equip changes in place")
+    if "CachedPlayerStats" in undo:
+        out.append("the undo writes into other stats than the equip did")
+    return out
+
+
+def test_fix9_an_equip_that_fails_does_not_stay_on_the_page():
+    native = NATIVE.read_text(encoding="utf-8")
+    assert _undo_problems(native) == []
+    noted = "                        int press = ShopEquipPressed(kind);"
+    writes = "                        ShopApplyOptimisticEquip(kind, itemSku, itemName, itemColor, painted);\n"
+    for label, text in {
+        "a failure that nobody hears": native.replace("                            ShopEquipAnswered(press, ok);\n", "", 1),
+        "noted after the write": native.replace(writes, "", 1).replace(noted, writes + noted, 1),
+        "a read that another one stops": native.replace(
+            "if (shopEquips.Answered(press, ok)) ApiClient.FetchPlayerStats(MatchTracker.LocalSteamId, force: true);",
+            "if (shopEquips.Answered(press, ok)) ApiClient.FetchPlayerStats(MatchTracker.LocalSteamId);", 1),
+        "a field forgotten": native.replace(" s.active_trail_color = color; };", " };", 1),
+        "another kind's field": native.replace("return () => { s.hide_gold = hidden; };", "return () => { s.hide_gold = hidden; s.active_title = null; };", 1),
+        "the list itself": native.replace("several = s.active_nametag_skus == null ? null : new List<string>(s.active_nametag_skus);",
+                                          "several = s.active_nametag_skus;", 1),
+        "a kind without an undo": native.replace('                    case "player_effect":\n                        sku = s.active_player_effect_sku;\n'
+                                                 "                        return () => { s.active_player_effect_sku = sku; };\n", "", 1),
+    }.items():
+        assert text != native, label
+        assert _undo_problems(text), "mutant %s passed" % label
+
+
+def test_fix9_the_plan_is_made_once_and_asks_once_for_the_worn_title():
+    """The places are given before the cards take them, so no plan is made a second
+    time; and the worn title's sku is looked up once a plan, not at each title."""
+    rules = RULES.read_text(encoding="utf-8")
+    build = _flat(rules, "internal static Plan Build(PlanInput inp)")
+    asks = "string title = TitleWorn(inp.Worn, inp.Items);"
+    assert "Build(inp" not in build, "the plan is made again"
+    assert build.count("TitleWorn(") == 1 and 0 <= build.find(asks) < build.index("foreach (var sec in plan.Sections)")
 
 
 def test_fix9_slice4_what_the_player_wears_has_a_card():
@@ -1136,6 +1407,7 @@ API = PLUGIN / "ApiClient.cs"
 CATALOGUES = PLUGIN / "I18nCatalogues.cs"
 BUILD_SIG = "private static GameObject BuildShopTab(Transform parent)"
 FETCH_SIG = "public static void FetchShopItems(string steamId = null)"
+FAILED_SIG = "private static void ShopListFailed(int gen, string why)"
 IDENTITY_SIG = "internal static void OnLocalIdentityChanged()"
 CONSENT_SIG = "public static void OnConsentChanged()"
 LINE_WORDS = {
@@ -1150,29 +1422,34 @@ LINE_WORDS = {
 # The lines of a page whose next request the client would not send.
 NOT_SENT_LINES = ("NoConsent", "NoSecureRoute", "NoSession", "NotSent")
 ASKS = ("string refused = feed == ShopRules.FeedState.Unavailable ? ApiClient.ShopRefusedNow() : null;",
-        "ShowShopLine(ShopRules.LineOf(feed, plan, inp.LadderRows, refused))")
+        "ShowShopLine(ShopRules.LineOf(feed, plan, ladderRows, refused))")
+FAILED_PAINTS = "if (ShopPanelActive() && ApiClient.ShopFeed.State != ShopRules.FeedState.Ready) PaintShopLine(null, 0);"
 
 
 def _feed_problems(api):
     """The shop list's requests are told to the feed where they leave, land, fail
-    and are dropped, and where the list itself is dropped."""
+    and are dropped, and where the list itself is dropped. What was told ends: an
+    exception on the way is a failure, and so is a request that nothing runs."""
     out = []
-    fetch = _flat(_part(api, FETCH_SIG, "public static void FetchInventory(string steamId)"), FETCH_SIG)
+    part_of = _part(api, FETCH_SIG, "public static void FetchInventory(string steamId)")
+    fetch = _flat(part_of, FETCH_SIG)
     for part, what in (
-        ("ShopFeed.Sent(gen); if (CachedShopItems == null) NativeUI.MarkDirty(); Plugin.Instance.StartCoroutine(",
+        ("ShopFeed.Sent(gen); if (CachedShopItems == null) NativeUI.MarkDirty(); IEnumerator list = GetRequest(url, (success, response) => {",
          "a request is not told before it leaves, or the page without a list is not marked"),
-        ('if (!success) { Plugin.Log.LogWarning("[SHOP] list " + AnswerNote(false, response)); '
-         "ShopFeed.Ended(gen); NativeUI.MarkDirty(); return; }",
-         "a failure does not end its request and mark the page"),
+        ("=> { if (!success) { ShopListFailed(gen, AnswerNote(false, response)); return; }", "a failure is not told as one"),
+        ('Coroutine run = null; try { run = Plugin.Instance.StartCoroutine(ShopRules.ToItsEnd(list, ex => ShopListFailed(gen, "broke off: " + ex))); } '
+         "finally { if (run == null) ShopFeed.Ended(gen); }", "a request that breaks off, or that nothing runs, stays open"),
         ("CachedShopItems = items; ShopFeed.Landed(gen);", "the list is kept without a word to the feed"),
         ("else { ShopFeed.Ended(gen);", "a dropped answer does not end its request"),
     ):
         if part not in fetch:
             out.append(what)
+    if _flat(part_of, FAILED_SIG).strip() != ('{ Plugin.Log.LogWarning("[SHOP] list " + why); ShopFeed.Ended(gen); NativeUI.ShopListFailed(); }'):
+        out.append("a failure does not end its request and tell the page")
     for last, sig in ((FETCH_SIG, IDENTITY_SIG), ("private static IEnumerator GetRequest(string url", CONSENT_SIG)):
         if "CachedShopItems = null; ShopFeed.Emptied();" not in _flat(_part(api, sig, last), sig):
             out.append("the list is dropped without a word to the feed in " + sig)
-    if api.count("CachedShopItems = ") != 3 or api.count("ShopFeed.") != 6:
+    if api.count("CachedShopItems = ") != 3 or api.count("ShopFeed.") != 7:
         out.append("the list is written, or the feed told, at another place")
     return out
 
@@ -1189,10 +1466,13 @@ def _line_problems(native):
     if "UIFactory.SetWordWrap(txtShopLine, true); (txtShopLine as Component)?.gameObject.SetActive(false);" not in build:
         out.append("the line does not wrap, or does not start hidden")
     refresh = _flat(page, REFRESH_SIG)
-    asked = refresh.find("var feed = ApiClient.ShopFeed.State; %s bool lineOn = %s;" % ASKS)
-    if not 0 <= refresh.find("var plan = ShopRules.Build(inp);") < asked:
-        out.append("the page does not ask the rule for its line after the plan, with the word that only a list that could not be had asks for")
-    if refresh.count("ShopRefusedNow") != 1:
+    if not 0 <= refresh.find("var plan = ShopRules.Build(inp);") < refresh.find("bool lineOn = PaintShopLine(plan, inp.LadderRows);"):
+        out.append("the page does not paint its line after the plan")
+    if _flat(page, "private static bool PaintShopLine(ShopRules.Plan plan, int ladderRows)").strip() != "{ var feed = ApiClient.ShopFeed.State; %s return %s; }" % ASKS:
+        out.append("the page does not ask the rule for its line, with the word that only a list that could not be had asks for")
+    if _flat(page, "internal static void ShopListFailed()").strip() != "{ %s }" % FAILED_PAINTS:
+        out.append("a failed request paints more than the line, or anything while a list is held")
+    if native.count("ApiClient.ShopRefusedNow()") != 1 or native.count("PaintShopLine(") != 3:
         out.append("the page asks whether a request would be sent at another place too")
     if "int sibling = lineOn ? 1 : 0;" not in refresh:
         out.append("the sections do not stand below the line")
@@ -1206,12 +1486,13 @@ def _line_problems(native):
             out.append("the line does not say its own words for " + state)
     if "go.transform.SetSiblingIndex(0);" not in show:
         out.append("the line does not stand first while it shows")
-    if "bool same = words == shopLineText;" not in show or "if (!same) UIFactory.SetTextRaw(txtShopLine, words);" not in show:
+    if "bool same = shopLineFit.Says(words);" not in show or "if (!same) UIFactory.SetTextRaw(txtShopLine, words);" not in show:
         out.append("the words are written though they did not change")
     if ('float high = UIFactory.MeasureTextHeight(txtShopLine, "<b>" + words + "</b>", width); '
+            "shopLineFit.Note(words, width, !(high > 0f)); "
             "UIFactory.SetPrefH(go, high > 0f ? Mathf.Ceil(high) : SHOP_LINE_FONT * 1.25f * 2f);") not in show:
         out.append("the line's box does not take the measured height")
-    if ('txtShopLine = null; shopLineText = ""; shopLineWidth = 0f; shopLineShown = ShopRules.PageLine.None;'
+    if ('txtShopLine = null; shopLineFit.Clear(); shopLineShown = ShopRules.PageLine.None;'
             not in _flat(page, "private static void ShopPoolReset()")):
         out.append("a rebuilt page keeps the old line")
     return out
@@ -1219,23 +1500,25 @@ def _line_problems(native):
 
 REFIT_LINES = (
     "{ if (!ShopPanelActive()) return; "
-    "if (shopLineShown != ShopRules.PageLine.None && Mathf.Abs(ShopLineWidthNow() - shopLineWidth) >= 0.5f) ShowShopLine(shopLineShown); "
-    "if (shopCapCount > 0 && Mathf.Abs(ShopCapWidthNow() - shopCapWidth) >= 0.5f) ShowShopCapNote(shopCapCount); }")
+    "if (shopLineShown != ShopRules.PageLine.None && shopLineFit.Due(ShopLineWidthNow())) ShowShopLine(shopLineShown); "
+    "if (shopCapCount > 0 && shopCapFit.Due(ShopCapWidthNow())) ShowShopCapNote(shopCapCount); }")
 
 
 def _refit_lines_problems(native):
     """The page's line and the overflow notice are measured again when they show and
-    the page has another width than at their measure, once a tick after the refresh."""
+    the page has another width than at their measure, or their height is an estimate
+    (ShopRules.LineFit), once a tick after the refresh."""
     out = []
     page = _part(native, BUILD_SIG, APPLY_SIG)
     if _flat(page, "private static void RefitShopLines()").strip() != REFIT_LINES:
-        out.append("the two lines are not measured again at another width alone")
+        out.append("the two lines are not measured again when their fit is due, and only then")
     if "{ return shopContentRT != null ? shopContentRT.rect.width : 0f; }" not in _flat(page, "private static float ShopLineWidthNow()"):
         out.append("the line's width is not the content's")
     line = _flat(page, "private static bool ShowShopLine(ShopRules.PageLine line)")
     if ("bool on = line != ShopRules.PageLine.None; shopLineShown = line;" not in line
-            or "float width = ShopLineWidthNow(); bool same = words == shopLineText;" not in line or "shopLineWidth = width;" not in line):
-        out.append("the line does not keep what it shows and the width it was measured at")
+            or "float width = ShopLineWidthNow(); bool same = shopLineFit.Says(words); if (same && !shopLineFit.Due(width)) return true;" not in line
+            or "shopLineFit.Note(words, width, !(high > 0f));" not in line):
+        out.append("the line does not keep what it shows, the width it was measured at and whether it was measured")
     if "bool on = unslotted > 0; shopCapCount = unslotted;" not in _flat(page, "private static void ShowShopCapNote(int unslotted)"):
         out.append("the notice does not keep the number it shows")
     tick = native.find("            RefitShopCards();   //")
@@ -1250,10 +1533,12 @@ def test_fix9_a_line_is_measured_again_when_the_page_gets_its_width():
     assert _refit_lines_problems(native) == []
     for label, text in {
         "measured once": native.replace("            RefitShopLines();   //", "            //", 1),
-        "every tick": native.replace(" && Mathf.Abs(ShopLineWidthNow() - shopLineWidth) >= 0.5f) ShowShopLine(shopLineShown);",
+        "every tick": native.replace(" && shopLineFit.Due(ShopLineWidthNow())) ShowShopLine(shopLineShown);",
                                      ") ShowShopLine(shopLineShown);", 1),
         "the notice alone": native.replace(
-            "            if (shopLineShown != ShopRules.PageLine.None && Mathf.Abs(ShopLineWidthNow() - shopLineWidth) >= 0.5f) ShowShopLine(shopLineShown);\n", "", 1),
+            "            if (shopLineShown != ShopRules.PageLine.None && shopLineFit.Due(ShopLineWidthNow())) ShowShopLine(shopLineShown);\n", "", 1),
+        "an estimate kept as a measure": native.replace("shopLineFit.Note(words, width, !(high > 0f));", "shopLineFit.Note(words, width, false);", 1),
+        "an estimate not fitted again": native.replace("if (same && !shopLineFit.Due(width)) return true;", "if (same) return true;", 1),
         "every page": native.replace("            if (!ShopPanelActive()) return;\n            if (shopLineShown", "            if (shopLineShown", 1),
         "the line forgotten": native.replace("            shopLineShown = line;\n", "", 1),
         "the number forgotten": native.replace("            shopCapCount = unslotted;\n", "", 1),
@@ -1340,9 +1625,11 @@ def test_fix9_slice5_a_page_with_nothing_to_list_says_why():
     for label, text in {
         "untold": api.replace("            ShopFeed.Sent(gen);\n", "", 1),
         "a failure stays open": api.replace(
-            "                    ShopFeed.Ended(gen);\n                    NativeUI.MarkDirty();\n", "                    NativeUI.MarkDirty();\n", 1),
+            "            ShopFeed.Ended(gen);\n            NativeUI.ShopListFailed();\n", "            NativeUI.ShopListFailed();\n", 1),
         "a failure unseen": api.replace(
-            "                    ShopFeed.Ended(gen);\n                    NativeUI.MarkDirty();\n", "                    ShopFeed.Ended(gen);\n", 1),
+            "            ShopFeed.Ended(gen);\n            NativeUI.ShopListFailed();\n", "            ShopFeed.Ended(gen);\n", 1),
+        "an exception stays open": api.replace('ShopRules.ToItsEnd(list, ex => ShopListFailed(gen, "broke off: " + ex))', "list", 1),
+        "a request that nothing runs stays open": api.replace("            finally { if (run == null) ShopFeed.Ended(gen); }\n", "            finally { }\n", 1),
         "landed untold": api.replace("                    ShopFeed.Landed(gen);\n", "", 1),
         "a dropped answer stays open": api.replace(
             "                {\n                    ShopFeed.Ended(gen);\n", "                {\n", 1),
@@ -1359,7 +1646,10 @@ def test_fix9_slice5_a_page_with_nothing_to_list_says_why():
             "            txtShopLine = UIFactory.CreateText(",
             '            CreateSectionHeader(shopRowsContainer.transform, "SHX", "");\n            txtShopLine = UIFactory.CreateText(', 1),
         "no rule": native.replace(asks, "ShowShopLine(plan.Total == 0 ? ShopRules.PageLine.NoMatch : ShopRules.PageLine.None)", 1),
-        "the ladders unread": native.replace(asks, asks.replace("inp.LadderRows", "0"), 1),
+        "the ladders unread": native.replace(asks, asks.replace("ladderRows", "0"), 1),
+        "the plan's ladders untold": native.replace("PaintShopLine(plan, inp.LadderRows)", "PaintShopLine(plan, 0)", 1),
+        "a whole refresh for a failure": native.replace(FAILED_PAINTS, "MarkDirty();", 1),
+        "a line over a held list": native.replace(FAILED_PAINTS, FAILED_PAINTS.replace(" && ApiClient.ShopFeed.State != ShopRules.FeedState.Ready", ""), 1),
         "a section first": native.replace("int sibling = lineOn ? 1 : 0;", "int sibling = 0;", 1),
         "the words of the games' search": native.replace('I18n.Tr("%s")' % LINE_WORDS["NoMatch"], 'I18n.Tr("No matches.")', 1),
         "written each time": native.replace("if (!same) UIFactory.SetTextRaw(txtShopLine, words);",
@@ -1528,10 +1818,11 @@ def _notice_problems(native, selftest):
     note = _flat(page, NOTICE_SIG)
     for part, what in (
         ('string words = I18n.TrF("%s", unslotted);' % NOTICE, "the notice does not say its words"),
-        ("float width = ShopCapWidthNow(); bool same = words == shopCapText; if (same && Mathf.Abs(width - shopCapWidth) < 0.5f) return; "
-         "if (!same) UIFactory.SetTextRaw(txtShopCap, words); shopCapText = words; shopCapWidth = width;",
+        ("float width = ShopCapWidthNow(); bool same = shopCapFit.Says(words); if (same && !shopCapFit.Due(width)) return; "
+         "if (!same) UIFactory.SetTextRaw(txtShopCap, words);",
          "the notice is written though its words did not change"),
         ('float high = UIFactory.MeasureTextHeight(txtShopCap, "<b>" + words + "</b>", width); '
+         "shopCapFit.Note(words, width, !(high > 0f)); "
          "if (!(high > 0f)) high = TextFitRules.LinesAt(words, width, SHOP_CAP_FONT) * SHOP_CAP_FONT * 1.25f;",
          "the height is not the measured one, or the estimate where nothing is measured"),
         ("UIFactory.SetPrefH(go, Mathf.Ceil(high)); UIFactory.SetMinH(go, Mathf.Ceil(high));",
@@ -1541,7 +1832,7 @@ def _notice_problems(native, selftest):
             out.append(what)
     if CAP_WIDTH not in _flat(page, "private static float ShopCapWidthNow()"):
         out.append("the notice is not measured at the panel's inner width")
-    if 'txtShopCap = null; shopCapText = ""; shopCapWidth = 0f; shopCapCount = 0;' not in _flat(page, "private static void ShopPoolReset()"):
+    if 'txtShopCap = null; shopCapFit.Clear(); shopCapCount = 0;' not in _flat(page, "private static void ShopPoolReset()"):
         out.append("a rebuilt page keeps the old notice")
     # the page is 1920 wide, 30 + 8 in from each side, and the panel 20 more
     for part in ("new Vector2(1920,1080)",
@@ -1571,7 +1862,8 @@ def test_fix9_slice6_the_overflow_notice_stands_whole_in_its_box():
         "no estimate": native.replace("TextFitRules.LinesAt(words, width, SHOP_CAP_FONT) * SHOP_CAP_FONT * 1.25f", "18f", 1),
         "one fixed height": native.replace("            UIFactory.SetPrefH(go, Mathf.Ceil(high));\n", "", 1),
         "a box that gives way": native.replace("            UIFactory.SetMinH(go, Mathf.Ceil(high));\n", "", 1),
-        "kept over a rebuild": native.replace('            txtShopCap = null; shopCapText = ""; shopCapWidth = 0f; shopCapCount = 0;\n', "", 1),
+        "an estimate kept as a measure": native.replace("shopCapFit.Note(words, width, !(high > 0f));", "shopCapFit.Note(words, width, false);", 1),
+        "kept over a rebuild": native.replace("            txtShopCap = null; shopCapFit.Clear(); shopCapCount = 0;\n", "", 1),
     }.items():
         assert text != native, label
         assert _notice_problems(text, selftest), "mutant %s passed" % label
@@ -1592,14 +1884,15 @@ def _m1_problems(native):
     follows a refresh, as the old chips did. The behaviour runs in suite `shop`
     (the `picker` cases); this holds the page to it: each refresh settles the
     filter right after the plan, whether a picker is open or not, and rebuilds
-    the rows only when they differ from the painted ones and the open picker is
-    the shop's; every paint of that picker is recorded where its items are
-    pulled, also one that matches nothing, and the opener records the first."""
+    the rows only when the open picker is the shop's and would show something
+    else; every paint of that picker is recorded where its items are pulled,
+    also one that matches nothing, and the opener records the first. What a
+    paint shows and what a refresh compares go through one search."""
     out = []
     flat = _flat(native, REFRESH_SIG)
-    settle = ("var plan = ShopRules.Build(inp); bool artistRowsMoved = "
+    settle = ("var plan = ShopRules.Build(inp); "
               "shopArtists.Settle(newestFaces.Count > 0, plan.ArtistRoster, plan.ArtistsKept);")
-    rebuild = "if (artistRowsMoved && pickerGO != null && pickerPickFn == shopArtistPickFn) RebuildPickerList();"
+    rebuild = "if (pickerGO != null && pickerPickFn == shopArtistPickFn && shopArtists.Moved()) RebuildPickerList();"
     if settle not in flat:
         out.append("a refresh does not settle the filter right after its plan")
     if rebuild not in flat or flat.count("RebuildPickerList(") != 1:
@@ -1609,6 +1902,9 @@ def _m1_problems(native):
              "if (pickerPickFn == shopArtistPickFn) shopArtists.NotePaint();")
     if paint not in rows or rows.find(paint) > rows.find("if (shown.Count == 0)"):
         out.append("a paint of the shop's picker, and of no other, is not recorded")
+    if ("var shown = pickerItems.FindAll(PickerKeeps);" not in rows or not _said(native, "private static readonly ShopRules.ArtistFilter shopArtists = new ShopRules.ArtistFilter(PickerKeeps);")
+            or 'string q = (pickerSearch ?? "").Trim();' not in _flat(native, "private static bool PickerKeeps(string key)")):
+        out.append("a paint and a refresh do not go through the picker's one search")
     opener = _flat(native, "private static void OpenShopArtistPicker()")
     if "multiSelect: true); pickerPickFn = shopArtistPickFn; shopArtists.NotePaint();" not in opener:
         out.append("the open picker is not marked as the shop's with its first paint recorded")
@@ -1618,14 +1914,15 @@ def _m1_problems(native):
 def test_fix8_medium1_an_open_picker_follows_a_refresh():
     native = NATIVE.read_text(encoding="utf-8")
     assert _m1_problems(native) == []
-    rebuilt = "if (artistRowsMoved && pickerGO != null && pickerPickFn == shopArtistPickFn) RebuildPickerList();"
+    rebuilt = "if (pickerGO != null && pickerPickFn == shopArtistPickFn && shopArtists.Moved()) RebuildPickerList();"
     recorded = "                if (pickerPickFn == shopArtistPickFn) shopArtists.NotePaint();\n"
     for label, text in {
         "never rebuilt": native.replace("            " + rebuilt + "\n", "", 1),
-        "rebuilt at every refresh": native.replace(rebuilt, rebuilt.replace("artistRowsMoved && ", ""), 1),
+        "rebuilt at every refresh": native.replace(rebuilt, rebuilt.replace(" && shopArtists.Moved()", ""), 1),
         "another page's picker rebuilt": native.replace(rebuilt, rebuilt.replace(" && pickerPickFn == shopArtistPickFn", ""), 1),
-        "settled while open only": native.replace("bool artistRowsMoved = shopArtists.Settle(",
-                                                  "bool artistRowsMoved = pickerGO != null && shopArtists.Settle(", 1),
+        "settled while open only": native.replace("            shopArtists.Settle(", "            if (pickerGO != null) shopArtists.Settle(", 1),
+        "the whole roster compared": native.replace("new ShopRules.ArtistFilter(PickerKeeps)", "new ShopRules.ArtistFilter(k => true)", 1),
+        "rows that another search keeps": native.replace("pickerItems.FindAll(PickerKeeps)", "pickerItems.FindAll(k => k.Contains(pickerSearch))", 1),
         "a click's paint unseen": native.replace(recorded, "", 1),
         "any picker's paint taken": native.replace(recorded, "                shopArtists.NotePaint();\n", 1),
         "not marked": native.replace("            pickerPickFn = shopArtistPickFn;\n", "", 1),
@@ -1642,10 +1939,9 @@ def _m2_problems(native, textfit):
     like a description, and a measurement of 0 falls back to an estimate
     (TextFitRules.FitBox: the visible characters and the lines)."""
     out = []
-    apply = _flat(native, APPLY_SIG)
-    order = (NAME_FITTED, "UIFactory.SetTextRaw(r.txtName,")
-    at = [apply.find(p) for p in order]
-    if min(at) < 0 or at != sorted(at):
+    apply, paint = _flat(native, APPLY_SIG), _flat(native, PAINT_NAME_SIG)
+    if (NAME_FITTED + ' UIFactory.SetTextRaw(r.txtName, ReadableColorRules.Spans($"<color={col}>{nameDisp}</color> <color=#888>({rarityDisp})</color>", rowModel)); '
+            "shopSecondFits.Note(r, ShopRules.CardText.Name, estimated);" not in paint or "UIFactory.SetTextRaw(r.txtName," in apply):
         out.append("the name is not fitted to its two lines before it is set")
     # what is measured is the whole line, the rarity too; _flat folds the literal's "  " separator to one space
     name = _flat(native, NAME_FIT_SIG)
@@ -1656,8 +1952,8 @@ def _m2_problems(native, textfit):
                  "out cut, out blind); estimated |= blind; return fit;"):
         if need not in name:
             out.append("the name is not fitted with its rarity to its block: " + need)
-    if ('string previewLine = FitShopDesc(r.txtDesc, I18n.TrF("Preview: {0} <color=#888>({1})</color>", previewWrap, hint), rowModel, ref estimated);' not in apply
-            or "UIFactory.SetTextRaw(r.txtDesc, ReadableColorRules.Spans(previewLine, rowModel));" not in apply):
+    if ('r.words = I18n.TrF("Preview: {0} <color=#888>({1})</color>", previewWrap, hint); PaintShopWords(r);' not in apply
+            or apply.count("PaintShopWords(r);") != 2 or "UIFactory.SetTextRaw(r.txtDesc," in apply):
         out.append("the styled nametag preview skips the cut")
     desc = _flat(native, FIT_SIG)
     if ('t => UIFactory.MeasureTextHeight(label, "<b>" + ReadableColorRules.Spans(t, rowModel) + "</b>", SHOP_DESC_W), '
@@ -1666,7 +1962,8 @@ def _m2_problems(native, textfit):
         out.append("the description is not measured as it is drawn, or has no character budget behind a blind measure")
     fit = " ".join(code_of(textfit).split())
     for need in ("if (high > 0f) return high <= box.Height; estimated = true;",
-                 "return Visible(text) <= box.Budget && LinesAt(text + box.After, box.Width, box.FontSize) * box.LineHeight <= box.Height;"):
+                 "float scale = LargestSize(text); return Visible(text) <= box.Budget "
+                 "&& LinesAt(text + box.After, box.Width, box.FontSize * scale) * box.LineHeight * scale <= box.Height;"):
         if need not in fit:
             out.append("a blind measure does not fall back to the estimate: " + need)
     return out
@@ -1679,10 +1976,11 @@ def test_fix8_medium2_every_cut_card_text_ends_in_the_dots():
         "name uncut": (native.replace(NAME_FITTED, "string nameDisp = nameRaw;", 1), textfit),
         "rarity unmeasured": (native.replace('Spans($"<color={col}>{t}</color>  <color=#888>({rarityDisp})</color>", rowModel) + "</b>", width)',
                                              'Spans($"<color={col}>{t}</color>", rowModel) + "</b>", width)', 1), textfit),
-        "preview raw": (native.replace("ReadableColorRules.Spans(previewLine, rowModel)",
-                                       'ReadableColorRules.Spans(I18n.TrF("Preview: {0}  <color=#888>({1})</color>", previewWrap, hint), rowModel)', 1), textfit),
+        "preview raw": (native.replace('                r.words = I18n.TrF("Preview: {0}  <color=#888>({1})</color>", previewWrap, hint);\n                PaintShopWords(r);\n',
+                                       '                UIFactory.SetTextRaw(r.txtDesc, ReadableColorRules.Spans('
+                                       'I18n.TrF("Preview: {0}  <color=#888>({1})</color>", previewWrap, hint), rowModel));\n', 1), textfit),
         "desc no budget": (native.replace("Budget = SHOP_DESC_BUDGET,", "Budget = int.MaxValue,", 1), textfit),
-        "blind uncut": (native, textfit.replace("return Visible(text) <= box.Budget && LinesAt(", "return true || LinesAt(", 1)),
+        "blind uncut": (native, textfit.replace("return Visible(text) <= box.Budget\n", "return true\n", 1)),
     }.items():
         assert (n, t) != (native, textfit), label
         assert _m2_problems(n, t), "mutant %s passed" % label
@@ -1729,6 +2027,16 @@ def _search_row(native, rules, lines):
     return (start * scale, (start + wide) * scale), tuple(edge * scale for edge in places["SHSClr"])
 
 
+ANCHOR_SIG = "public static Rect GetShopSearchScreenRect()"
+ANCHOR = (
+    "{ try { var go = (shopSearchField as Component)?.gameObject; if (go == null || !go.activeInHierarchy) return new Rect(0, 0, 0, 0); "
+    "var rt = go.GetComponent<RectTransform>(); if (rt == null) return new Rect(0, 0, 0, 0); "
+    "var c = new Vector3[4]; rt.GetWorldCorners(c); "
+    "float x = c[0].x, w = c[2].x - c[0].x, h = c[1].y - c[0].y; float guiY = Screen.height - c[1].y; "
+    "if (w < 1f || h < 1f) return new Rect(0, 0, 0, 0); return new Rect(x, guiY, w, h); } "
+    "catch { return new Rect(0, 0, 0, 0); } }")
+
+
 def _m3_problems(native, compui, rules):
     """MEDIUM 3, shop fix 9 (rules 5 and 16): the shop's search field is its
     anchor's rect at every scale and never lies over Clear, which stands behind
@@ -1746,6 +2054,8 @@ def _m3_problems(native, compui, rules):
     if rect != ("{ var f = ShopRules.FieldRect(new ShopRules.Box { X = anchor.x, Y = anchor.y, W = anchor.width, H = anchor.height }); "
                 "return new Rect(f.X, f.Y, f.W, f.H); }"):
         out.append("the field's rect is not the rule's")
+    if _flat(_part(native, ANCHOR_SIG, "private static void TickShopSearch()"), ANCHOR_SIG) != ANCHOR:
+        out.append("the anchor's place on the screen is not its own four corners, unmoved")
     size = " ".join(code_of(compui, "internal static int ShopSearchFontSize(float height, int full)").split())
     if size != "{ return ShopRules.FieldFont(height, full); }":
         out.append("the field's text size is not the rule's")
@@ -1773,6 +2083,18 @@ def test_fix8_medium3_the_search_field_fits_its_anchor_and_covers_nothing():
     }.items():
         assert (n, c, u) != (native, compui, rules), label
         assert _m3_problems(n, c, u), "mutant %s passed" % label
+    # the rectangles below are the sizes at creation, so a place that the anchor's own method moves shows here alone;
+    # other anchors of the page hold the same two lines, so each change is made in this one's method
+    anchor = _part(native, ANCHOR_SIG, "private static void TickShopSearch()")
+    assert native.count(anchor) == 1
+    for label, old, new in (
+        ("one field width to the right", "return new Rect(x, guiY, w, h);", "return new Rect(x + w, guiY, w, h);"),
+        ("from the right edge", "float x = c[0].x, w = c[2].x - c[0].x,", "float x = c[2].x, w = c[2].x - c[0].x,"),
+    ):
+        assert anchor.count(old) == 1, label
+        text = native.replace(anchor, anchor.replace(old, new), 1)
+        assert _m3_problems(text, compui, rules) == [
+            "the anchor's place on the screen is not its own four corners, unmoved"], "mutant %s passed" % label
     # the rectangles alone find these: each changes one statement of the layout
     for label, (n, u) in {
         "Clear made before the field": (native.replace(FIELD_MADE + CLEAR_MADE, CLEAR_MADE + FIELD_MADE, 1), rules),
@@ -1789,14 +2111,19 @@ def test_fix8_medium3_the_search_field_fits_its_anchor_and_covers_nothing():
 
 # ── shop fix 9, slice 7 (rules 5 and 16): texts that fit their boxes ─────────
 
-PRICE = ('string amount = $"{it.price}g"; '
-         "float amountSize = TextFitRules.PriceSize(amount, ShopRules.PriceColumn(showArt, showSwatches), size => "
-         "{ UIFactory.SetFontSize(r.txtPrice, size); "
-         'float wide = UIFactory.MeasureTextWidth(r.txtPrice, "<b>" + amount + "</b>"); '
-         "if (!(wide > 0f)) estimated = true; return wide; }); "
-         "UIFactory.SetFontSize(r.txtPrice, amountSize); "
-         'UIFactory.SetText(r.txtPrice, $"{it.price}g"); '
-         "shopSecondFits.Note(r, estimated);")
+PRICE_PAINTED = (
+    '{ bool estimated = false; string amount = $"{r.item.price}g"; '
+    "var fit = ShopRules.FitPrice(amount, r.artImgGO.activeSelf, r.swatchGO.activeSelf, size => "
+    "{ UIFactory.SetFontSize(r.txtPrice, size); "
+    'float wide = UIFactory.MeasureTextWidth(r.txtPrice, "<b>" + amount + "</b>"); '
+    "if (!(wide > 0f)) estimated = true; return wide; }); "
+    "UIFactory.SetFontSize(r.txtPrice, fit.Size); UIFactory.SetTextRaw(r.txtPrice, amount); "
+    "shopSecondFits.Note(r, ShopRules.CardText.Price, estimated); "
+    "if (fit.OwnLine == ShopPriceAlone(r)) return; "
+    "var price = (r.txtPrice as Component)?.transform; var column = (r.txtNote as Component)?.transform.parent; "
+    "if (price == null || column == null) return; "
+    "price.SetParent(fit.OwnLine ? r.root.transform : column, false); "
+    "price.SetSiblingIndex(fit.OwnLine ? column.parent.GetSiblingIndex() + 1 : 0); }")
 PRICE_PLACE = (
     "UIFactory.AddHLG(artBox, spacing: 6, forceExpandH: false);",
     "UIFactory.AddLE(row.artImgGO, prefW: 112, minW: 112,",
@@ -1805,10 +2132,14 @@ PRICE_PLACE = (
 )
 COLUMN_PARTS = "internal const float CardInnerW = 284f, PictureW = 112f, SwatchesW = 168f, PictureGap = 6f;"
 SECOND_FIT = (
+    "private static bool ShopPriceAlone(ShopRow r) { return (r.txtPrice as Component)?.transform.parent == r.root.transform; }",
     "return r.shown && r.item != null && r.root != null && r.root.activeInHierarchy;",
-    'shopCardMeasures = c => UIFactory.MeasureTextHeight(((ShopRow)c).txtName, "<b>0</b>", SHOP_DESC_W) > 0f;',
-    "ApplyShopRow(r, r.item, s != null ? s.gold_earned - s.gold_spent : 0, s);",
-    "if (ShopPanelActive()) shopSecondFits.Repaint(shopCardStands, shopCardMeasures, c => RepaintShopCard(c));",
+    'if (text == ShopRules.CardText.Price) return UIFactory.MeasureTextWidth(r.txtPrice, "<b>0</b>") > 0f; '
+    'return UIFactory.MeasureTextHeight(text == ShopRules.CardText.Name ? r.txtName : r.txtDesc, "<b>0</b>", SHOP_DESC_W) > 0f;',
+    "private static void RefitShopText(ShopRow r, ShopRules.CardText text) { if (text == ShopRules.CardText.Name) { PaintShopName(r); return; } "
+    "bool alone = ShopPriceAlone(r); if (text == ShopRules.CardText.Price) PaintShopPrice(r); "
+    "if (text == ShopRules.CardText.Words || ShopPriceAlone(r) != alone) PaintShopWords(r); }",
+    "if (ShopPanelActive()) shopSecondFits.Look(shopCardStands, shopTextMeasures, (c, text) => RefitShopText((ShopRow)c, text));",
 )
 REFIT_TICK = "            if(dirty){dirty=false;RefreshCurrentTab();}\n            RefitShopCards();"
 # A label measures right only after it was shown once, so a section is shown before a card is made in it.
@@ -1817,16 +2148,20 @@ SECTION_FIRST = ("            for (int sec = 0; sec < ShopRules.SectionCount; se
 
 
 def _fit_problems(native, rules):
-    """Rules 5 and 16 on the page: the price takes its size and its column from the
-    rules on every fill, the numbers of the rule are the card's own, and a card
-    fitted by an estimate is painted once more by the Shop page's tick. The
-    rules run in suites `textfit` and `shop`."""
+    """Rules 5 and 16 on the page: the price takes its size and its place from the
+    rules on every fill, before the description whose room it can take; the numbers
+    of the rule are the card's own; and the Shop page's tick fits a text again, and
+    that text alone, as long as its fit was an estimate. The rules run in suites
+    `textfit` and `shop`."""
     out = []
     paint = _part(native, "private static string FitShopDesc(", "private static object txtMusicMode")
     apply, page = _flat(paint, APPLY_SIG), " ".join(code_of(paint).split())
     card = _flat(_part(native, CARD_SIG, REFRESH_SIG), CARD_SIG)
-    if apply.count(PRICE) != 1 or apply.find(PRICE) < apply.find("r.swatchGO.SetActive(showSwatches);"):
-        out.append("the price is not fitted to its column on every fill")
+    if _flat(paint, PAINT_PRICE_SIG).strip() != PRICE_PAINTED:
+        out.append("the price does not take its size and its place from the rule")
+    at = [apply.find(p) for p in ("r.artImgGO.SetActive(showArt);", "r.swatchGO.SetActive(showSwatches);", "PaintShopPrice(r);", "PaintShopWords(r);")]
+    if min(at) < 0 or at != sorted(at) or apply.count("PaintShopPrice(r);") != 1:
+        out.append("the price is not fitted on every fill, after the picture and before the description")
     for line in PRICE_PLACE:
         if line not in card:
             out.append("the price's place is not as stated: " + line)
@@ -1837,12 +2172,12 @@ def _fit_problems(native, rules):
     for line in SECOND_FIT:
         if line not in page:
             out.append("the second fit is not as stated: " + line)
-    if native.count("shopSecondFits.Repaint(") != 1 or native.count(REFIT_TICK) != 1:
+    if native.count("shopSecondFits.Look(") != 1 or native.count(REFIT_TICK) != 1:
         out.append("the second fit does not run once a tick, after the refresh")
     if " ".join(SECTION_FIRST.split()) + " foreach (var op in d.Ops)" not in _refresh_body(native):
         out.append("a card is made in a section that was not shown")
     pool = _part(native, RELEASE_SIG, "private static GameObject CreateShopGrid(")
-    if "r.item = null; shopSecondFits.Note(r, false);" not in _flat(pool, RELEASE_SIG):
+    if "r.item = null; shopSecondFits.Forget(r);" not in _flat(pool, RELEASE_SIG):
         out.append("a released card waits for a second fit")
     if "shopSecondFits.Clear();" not in _flat(pool, "private static void ShopPoolReset()"):
         out.append("a page that is built again keeps the old cards")
@@ -1853,20 +2188,67 @@ def test_fix9_slice7_the_price_and_the_second_fit_follow_the_rules():
     native, rules = NATIVE.read_text(encoding="utf-8"), RULES.read_text(encoding="utf-8")
     assert _fit_problems(native, rules) == []
     for label, (n, u) in {
-        "15 pt": (native.replace("UIFactory.SetFontSize(r.txtPrice, amountSize);", "", 1), rules),
-        "the whole card's column": (native.replace("ShopRules.PriceColumn(showArt, showSwatches)", "ShopRules.PriceColumn(false, false)", 1), rules),
+        "15 pt": (native.replace("UIFactory.SetFontSize(r.txtPrice, fit.Size);", "", 1), rules),
+        "the whole card's column": (native.replace("FitPrice(amount, r.artImgGO.activeSelf, r.swatchGO.activeSelf,", "FitPrice(amount, false, false,", 1), rules),
+        "another string than the measured one": (native.replace("UIFactory.SetTextRaw(r.txtPrice, amount);", 'UIFactory.SetText(r.txtPrice, $"{r.item.price:N0}g");', 1), rules),
+        "a price that stays beside the picture": (native.replace("            if (fit.OwnLine == ShopPriceAlone(r)) return;\n", "            return;\n", 1), rules),
+        "a price that stays on its own line": (native.replace("price.SetParent(fit.OwnLine ? r.root.transform : column, false);",
+                                                              "if (fit.OwnLine) price.SetParent(r.root.transform, false);", 1), rules),
+        "the description before the price": (native.replace("            PaintShopPrice(r);   // before", "            // before", 1).replace(
+            "            bool ownsThis = it.owned;", "            PaintShopPrice(r);\n            bool ownsThis = it.owned;", 1), rules),
+        "the description in the box it had": (native.replace("if (text == ShopRules.CardText.Words || ShopPriceAlone(r) != alone) PaintShopWords(r);",
+                                                             "if (text == ShopRules.CardText.Words) PaintShopWords(r);", 1), rules),
+        "a price that asks the description's label": (native.replace(
+            '            if (text == ShopRules.CardText.Price) return UIFactory.MeasureTextWidth(r.txtPrice, "<b>0</b>") > 0f;\n', "", 1), rules),
+        "the whole card again": (native.replace("(c, text) => RefitShopText((ShopRow)c, text)",
+                                                "(c, text) => { PaintShopName((ShopRow)c); PaintShopPrice((ShopRow)c); PaintShopWords((ShopRow)c); }", 1), rules),
         "a price that wraps": (native.replace("            UIFactory.FitOneLine(row.txtPrice);", "            ", 1), rules),
         "a wider picture": (native.replace("UIFactory.AddLE(row.artImgGO, prefW: 112, minW: 112,", "UIFactory.AddLE(row.artImgGO, prefW: 140, minW: 140,", 1), rules),
         "a column of other numbers": (native, rules.replace("SwatchesW = 168f", "SwatchesW = 120f", 1)),
-        "estimates forgotten": (native.replace("shopSecondFits.Note(r, estimated);", "", 1), rules),
-        "every page": (native.replace("if (ShopPanelActive()) shopSecondFits.Repaint(", "shopSecondFits.Repaint(", 1), rules),
+        "an estimated price forgotten": (native.replace("            shopSecondFits.Note(r, ShopRules.CardText.Price, estimated);\n", "", 1), rules),
+        "every page": (native.replace("if (ShopPanelActive()) shopSecondFits.Look(", "shopSecondFits.Look(", 1), rules),
         "no tick": (native.replace(REFIT_TICK, "            if(dirty){dirty=false;RefreshCurrentTab();}\n", 1), rules),
         "a card made before its section shows": (native.replace(SECTION_FIRST, "", 1), rules),
-        "a released card": (native.replace("r.item = null; shopSecondFits.Note(r, false);", "r.item = null;", 1), rules),
+        "a released card": (native.replace("r.item = null; shopSecondFits.Forget(r);", "r.item = null;", 1), rules),
         "a built page": (native.replace("            shopSecondFits.Clear();\n", "", 1), rules),
     }.items():
         assert (n, u) != (native, rules), label
         assert _fit_problems(n, u), "mutant %s passed" % label
+
+
+NAMETAG = PLUGIN / "NametagStyler.cs"
+STYLE_RUNS = {
+    "private static string _BuildRainbow(string clean)":
+        "return TextFitRules.ColorRuns(clean, (n, of) => _RAINBOW_COLORS[n % _RAINBOW_COLORS.Length]); }",
+    "private static string _BuildGradientLerp(string clean, Color start, Color end)":
+        'return TextFitRules.ColorRuns(clean, (n, of) => "#" + ColorUtility.ToHtmlStringRGB('
+        "Color.Lerp(start, end, of > 1 ? (float)n / (of - 1) : 0f))); }",
+}
+
+
+def _style_problems(nametag):
+    """Rule 5 on the name styles: the two that colour each character of a name take
+    their runs from TextFitRules.ColorRuns, which never parts a surrogate pair (suite
+    `textfit`), and nothing else there goes through a name unit by unit."""
+    out = []
+    for sig, runs in STYLE_RUNS.items():
+        if not _flat(nametag, sig).strip().endswith(runs):
+            out.append("a style builds its own runs: " + sig)
+    if re.search(r"foreach \((?:char|var) \w+ in (?:clean|name)\)", code_of(nametag)):
+        out.append("a name is read unit by unit")
+    return out
+
+
+def test_fix9_a_name_style_colours_whole_characters():
+    nametag = NAMETAG.read_text(encoding="utf-8")
+    assert _style_problems(nametag) == []
+    for sig, runs in STYLE_RUNS.items():
+        line = "            return TextFitRules.ColorRuns("
+        at = nametag.index(line, nametag.index(sig))
+        text = nametag[:at] + ('            var sb = new System.Text.StringBuilder();\n'
+                               '            foreach (char ch in clean) sb.Append("<color=#FFFFFF>").Append(ch).Append("</color>");\n'
+                               "            return sb.ToString();\n            //") + nametag[at + len(line):]
+        assert _style_problems(text), "mutant %s passed" % sig
 
 
 # ── shop fix 9, slice 8 (rules 6 and 14): the trail goes on behind the shop's picker ─
@@ -1875,7 +2257,7 @@ TRAIL = PLUGIN / "TrailRenderer.cs"
 TRAIL_ASKS = (
     "if (TrailPreview.IsActive) { var shopPicker = NativeUI.ShopPickerCover; "
     "var place = ShopRules.TrailUnder(PageImguiHidden, NativeUI.IsOpen && NativeUI.CurrentTab == 4, shopPicker != null, "
-    "PopupCoversPage || BanAdminUI.AnyOpen || PlayerReportUI.AnyOpen); "
+    "PopupCoversPage || BackdroplessModalOpen); "
     "if (place == ShopRules.TrailPlace.Stop) TrailPreview.Stop(); "
     "else TrailPreview.Under(place == ShopRules.TrailPlace.Behind ? shopPicker : null); }"
 )
@@ -1898,13 +2280,17 @@ def _trail_problems(native, compui, trail):
     """Rules 6 and 14. Where the trail stands is ShopRules.TrailUnder's answer and
     runs in suite `shop` (the kept, other-cover, place and page claims). This
     holds the client to it: the one statement of DrawUI asks the rule with the
-    page's own facts, the trail is put right below the picker among its siblings
+    page's own facts (the admins' picker of an artist is in its list of
+    windows), the trail is put right below the picker among its siblings
     at the size it has, no canvas order is used for that, and leaving the page
     still ends it."""
     out = []
     draw = _flat(_part(compui, "public static void DrawUI()", "private static void DrawShopSearch()"), "public static void DrawUI()")
     if draw.count(TRAIL_ASKS) != 1 or draw.count("TrailPreview.") != 3:
         out.append("DrawUI does not ask the rule where the trail stands, or it touches the trail elsewhere")
+    windows = " ".join(code_of(_part(compui, "private static bool BackdroplessModalOpen =>", "internal static bool OtherModalOwnsInput =>")).split())
+    if " || ArtistPromptOpen " not in windows or "public static bool ArtistPromptOpen => artistPromptOpen || artistPickerOpen ||" not in compui:
+        out.append("the admins' picker of an artist is not in the list of windows")
     if native.count(PICKER_COVER) != 1:
         out.append("the cover is not the shop's own picker alone")
     preview = _part(trail, "internal static class TrailPreview", "internal class CursorTrailUI : MonoBehaviour")
@@ -1931,9 +2317,12 @@ def test_fix9_slice8_the_trail_goes_on_behind_the_shops_own_picker_only():
         "any page": (native, compui.replace("ShopRules.TrailUnder(PageImguiHidden, NativeUI.IsOpen && NativeUI.CurrentTab == 4,",
                                             "ShopRules.TrailUnder(PageImguiHidden, NativeUI.IsOpen,", 1), trail),
         "any picker": (native.replace(PICKER_COVER, PICKER_COVER.replace(" && pickerPickFn == shopArtistPickFn", ""), 1), compui, trail),
-        "a report window is no cover": (native, compui.replace(
-            "                    PopupCoversPage || BanAdminUI.AnyOpen || PlayerReportUI.AnyOpen);",
-            "                    PopupCoversPage || BanAdminUI.AnyOpen);", 1), trail),
+        "a window is no cover": (native, compui.replace(
+            "                    PopupCoversPage || BackdroplessModalOpen);", "                    PopupCoversPage);", 1), trail),
+        "the admins' picker is no cover": (native, compui.replace(
+            "                    PopupCoversPage || BackdroplessModalOpen);",
+            "                    PopupCoversPage || BanAdminUI.AnyOpen || PlayerReportUI.AnyOpen);", 1), trail),
+        "the admins' picker is no window": (native, compui.replace("            || ArtistPromptOpen\n", "", 1), trail),
         "always above": (native, compui.replace("TrailPreview.Under(place == ShopRules.TrailPlace.Behind ? shopPicker : null);",
                                                 "TrailPreview.Under(null);", 1), trail),
         "a canvas order below the page": (native, compui, trail.replace(

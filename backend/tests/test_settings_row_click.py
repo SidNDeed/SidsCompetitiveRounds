@@ -3557,51 +3557,51 @@ G19_W_STATIC.update({
 
 G19_K_CALL = {
     'CompetitiveUI.ShowNotification': ('CompetitiveUI.cs:49', 'queues a notice of its text', ()),
-    'CompetitiveUI.OpenConfirm': ('CompetitiveUI.cs:5070', 'opens a confirm over its text and its callback', ()),
-    'CompetitiveUI.OpenArtistInput': ('CompetitiveUI.cs:5238', 'opens a text input over its arguments', ()),
-    'CompetitiveUI.OpenArtistPicker': ('CompetitiveUI.cs:5276', 'opens a picker over the labels and ids it is given', ()),
-    'CompetitiveUI.OpenCosmeticTestPreview': ('CompetitiveUI.cs:5507', 'opens a preview of the bytes it is given', ()),
-    'ShowArtistResult': ('NativeUI.cs:10984', 'a notice of its two arguments', ()),
+    'CompetitiveUI.OpenConfirm': ('CompetitiveUI.cs:5071', 'opens a confirm over its text and its callback', ()),
+    'CompetitiveUI.OpenArtistInput': ('CompetitiveUI.cs:5239', 'opens a text input over its arguments', ()),
+    'CompetitiveUI.OpenArtistPicker': ('CompetitiveUI.cs:5277', 'opens a picker over the labels and ids it is given', ()),
+    'CompetitiveUI.OpenCosmeticTestPreview': ('CompetitiveUI.cs:5508', 'opens a preview of the bytes it is given', ()),
+    'ShowArtistResult': ('NativeUI.cs:11007', 'a notice of its two arguments', ()),
     'UIFactory.SetTextRaw': ('NativeUI.cs:1108', 'writes its text to the label it is given', ()),
-    'NativeUI.MarkDirty': ('NativeUI.cs:2833', 'sets the repaint flag', ()),
-    'MarkDirty': ('NativeUI.cs:2833', 'sets the repaint flag', ()),
+    'NativeUI.MarkDirty': ('NativeUI.cs:2856', 'sets the repaint flag', ()),
+    'MarkDirty': ('NativeUI.cs:2856', 'sets the repaint flag', ()),
     'ShowView': ('MailUI.cs:1010', "switches the mail popup's own view", ()),
     'ResetComposer': ('MailUI.cs:1248', "clears the mail composer's own fields", ()),
     'SetComposeStatus': ('MailUI.cs:1398', "writes the composer's status line", ()),
     'RemoveId': ('MailUI.cs:1652', 'removes the id from the list it is given', ()),
     'FetchBlocks': ('MailUI.cs:778', "refetches this client's own block list", ()),
     'Say': ('PlayerCardsUI.cs:288', 'a notice of its text', ()),
-    'ConfirmUnban': ('NativeUI.cs:25379', 'opens the unban confirm for the target id it is given; the confirm unbans that id', ()),
+    'ConfirmUnban': ('NativeUI.cs:25526', 'opens the unban confirm for the target id it is given; the confirm unbans that id', ()),
     'BeginOpenHeld': ('PlayerCardsUI.cs:3047', 'opens the held pack whose id it is given', ()),
     'MailClient.AddBlock': ('MailClient.cs:595', 'blocks the steam id it is given', ()),
     'MailClient.Delete': ('MailClient.cs:535', 'deletes the message id it is given', ()),
-    'ApiClient.ArtistSetName': ('ApiClient.cs:7734', 'posts its arguments', ()),
-    'ApiClient.ArtistSetDesc': ('ApiClient.cs:7746', 'posts its arguments', ()),
-    'ApiClient.ArtistSetPrice': ('ApiClient.cs:7722', 'posts its arguments', ()),
-    'ApiClient.ArtistSetStock': ('ApiClient.cs:7826', 'posts its arguments', ()),
-    'ApiClient.ArtistGift': ('ApiClient.cs:8520', 'posts its arguments', ()),
-    'ApiClient.ArtistBlock': ('ApiClient.cs:8532', 'posts its arguments', ()),
-    'ApiClient.ArtistStartCatalogPlacementRevision': ('ApiClient.cs:8402', 'posts its arguments', ()),
-    'ApiClient.ArtistUpdateCosmeticPlacement': ('ApiClient.cs:8376', 'posts its arguments', ()),
-    'ApiClient.AdminSetItemArtist': ('ApiClient.cs:8659', 'posts its arguments', ()),
-    'ApiClient.AdminSetArtist': ('ApiClient.cs:8648', 'posts its arguments', ()),
-    'ApiClient.AdminSetI18nGrant': ('ApiClient.cs:8624', 'posts its arguments', ()),
-    'ApiClient.AdminCreateAlert': ('ApiClient.cs:16044', 'posts its arguments', ()),
-    'ApiClient.AdminRevokeAlert': ('ApiClient.cs:16058', 'posts its arguments', ()),
-    'ApiClient.FfaCreateLobby': ('ApiClient.cs:20933', 'posts its arguments', ()),
-    'ApiClient.FfaJoinLobby': ('ApiClient.cs:20962', 'posts its arguments; whether a refusal is a recovery is its caller\'s argument (SETTINGS-R7 H4)', ()),
-    'ApiClient.OvtLobbyCreate': ('ApiClient.cs:23604', 'posts its arguments', ()),
-    'ApiClient.TeamLobbyCreate': ('ApiClient.cs:23598', 'posts its arguments', ()),
-    'ApiClient.FetchCosmeticSubmissionPreview': ('ApiClient.cs:8354', 'fetches the submission id it is given', ()),
+    'ApiClient.ArtistSetName': ('ApiClient.cs:7747', 'posts its arguments', ()),
+    'ApiClient.ArtistSetDesc': ('ApiClient.cs:7759', 'posts its arguments', ()),
+    'ApiClient.ArtistSetPrice': ('ApiClient.cs:7735', 'posts its arguments', ()),
+    'ApiClient.ArtistSetStock': ('ApiClient.cs:7839', 'posts its arguments', ()),
+    'ApiClient.ArtistGift': ('ApiClient.cs:8533', 'posts its arguments', ()),
+    'ApiClient.ArtistBlock': ('ApiClient.cs:8545', 'posts its arguments', ()),
+    'ApiClient.ArtistStartCatalogPlacementRevision': ('ApiClient.cs:8415', 'posts its arguments', ()),
+    'ApiClient.ArtistUpdateCosmeticPlacement': ('ApiClient.cs:8389', 'posts its arguments', ()),
+    'ApiClient.AdminSetItemArtist': ('ApiClient.cs:8672', 'posts its arguments', ()),
+    'ApiClient.AdminSetArtist': ('ApiClient.cs:8661', 'posts its arguments', ()),
+    'ApiClient.AdminSetI18nGrant': ('ApiClient.cs:8637', 'posts its arguments', ()),
+    'ApiClient.AdminCreateAlert': ('ApiClient.cs:16057', 'posts its arguments', ()),
+    'ApiClient.AdminRevokeAlert': ('ApiClient.cs:16071', 'posts its arguments', ()),
+    'ApiClient.FfaCreateLobby': ('ApiClient.cs:20946', 'posts its arguments', ()),
+    'ApiClient.FfaJoinLobby': ('ApiClient.cs:20975', 'posts its arguments; whether a refusal is a recovery is its caller\'s argument (SETTINGS-R7 H4)', ()),
+    'ApiClient.OvtLobbyCreate': ('ApiClient.cs:23617', 'posts its arguments', ()),
+    'ApiClient.TeamLobbyCreate': ('ApiClient.cs:23611', 'posts its arguments', ()),
+    'ApiClient.FetchCosmeticSubmissionPreview': ('ApiClient.cs:8367', 'fetches the submission id it is given', ()),
     'ApiClient.FetchActiveTeamSeries': ('ApiClient.cs:3851', 'a fetch', ()),
-    'ApiClient.FetchPlayerStats': ('ApiClient.cs:10853', 'a fetch of the id it is given', ('CachedPlayerStats',)),
+    'ApiClient.FetchPlayerStats': ('ApiClient.cs:10866', 'a fetch of the id it is given', ('CachedPlayerStats',)),
     'ApiClient.FetchActiveSeries': ('ApiClient.cs:3268', 'a fetch of the id it is given', ('CachedActiveSeries',)),
     'ApiClient.FetchMyBets': ('ApiClient.cs:3479', 'a fetch of the id it is given', ('CachedMyBets',)),
-    'ApiClient.FetchRecordsBoard': ('ApiClient.cs:11816', 'a fetch of the board it is given', ()),
-    'ApiClient.FetchPcMe': ('ApiClient.cs:4959', 'a fetch of the id it is given', ('CachedPcMe',)),
+    'ApiClient.FetchRecordsBoard': ('ApiClient.cs:11829', 'a fetch of the board it is given', ()),
+    'ApiClient.FetchPcMe': ('ApiClient.cs:4972', 'a fetch of the id it is given', ('CachedPcMe',)),
 }
 G19_K_SELF = {
-    'NametagStyler.PublishToPhoton': ('NametagStyler.cs:407', "republishes the local player's nametag style from the local player's own stats"),
+    'NametagStyler.PublishToPhoton': ('NametagStyler.cs:378', "republishes the local player's nametag style from the local player's own stats"),
     'PlayerColorCosmetic.PublishLocalProps': ('PlayerColorCosmetic.cs:161', "republishes the local player's colour prop from the local player's own stats"),
     'PlayerColorCosmetic.OnMatchStart': ('PlayerColorCosmetic.cs:188', 're-applies the local colour'),
     'PlayerColorCosmetic.OnMatchEnd': ('PlayerColorCosmetic.cs:209', 'clears the local colour'),
@@ -3612,7 +3612,7 @@ G19_K_SELF = {
 }
 G19_K_PURE.update({
     'NewNonce': 'PlayerCardsUI.cs:285: a fresh random nonce',
-    'IsFrameFileName': 'NativeUI.cs:10626: a test of the file name it is given',
+    'IsFrameFileName': 'NativeUI.cs:10649: a test of the file name it is given',
     'DupesShardSet': 'PlayerCardsUI.cs:3619: a key of its arguments',
     'SelShardSet': 'PlayerCardsUI.cs:3514: a key of its argument',
     'PcTradeRules.TermsKey': 'PcTradeRules.cs:245: a key of its arguments',
@@ -3623,29 +3623,29 @@ G19_K_PURE.update({
     'CleanSubject': 'MailUI.cs:1584: trims the subject it is given',
     'CleanBody': 'MailUI.cs:1597: trims the body it is given',
     'Fingerprint': 'MailUI.cs:1356: a hash of its arguments',
-    'TrMetric': 'NativeUI.cs:19137: translates the metric key it is given',
-    'ApiClient.PcErrorCode': 'ApiClient.cs:6935: parses the response it is given',
-    'ApiClient.PcStr': 'ApiClient.cs:6290: parses the response it is given',
-    'ApiClient.PcTopLevel': 'ApiClient.cs:6218: parses the response it is given',
+    'TrMetric': 'NativeUI.cs:19282: translates the metric key it is given',
+    'ApiClient.PcErrorCode': 'ApiClient.cs:6948: parses the response it is given',
+    'ApiClient.PcStr': 'ApiClient.cs:6303: parses the response it is given',
+    'ApiClient.PcTopLevel': 'ApiClient.cs:6231: parses the response it is given',
     'MailClient.RetryAfterSeconds': 'MailClient.cs:396: parses the response it is given',
     'MailClient.ErrorDetail': 'MailClient.cs:424: parses the response it is given',
     # client fold 7 fix 1, P-G19: the admin roster flows (ROSTER-OWNER-1's port, 6958fdf2) word their confirm
     # and result text by these two; each body reads only its arguments: AdminDisplay a StringBuilder over its
     # value, then Trunc; AdminRosterOkText the answer's status word (ExtractJsonStringPublic of the answer it
     # is given), AdminDisplay of the id it is given and I18n.TrF. The E2 lint reads both bodies.
-    'AdminDisplay': 'NativeUI.cs:25093: flattens and truncates the value it is given',
+    'AdminDisplay': 'NativeUI.cs:25240: flattens and truncates the value it is given',
     'AdminRosterOkText': "NativeUI.Admin.cs:2063: the result text of the answer and the id it is given",
 })
 G19_K_LOCAL.update({
     'LocalId': "PlayerCardsUI.cs:279: the local player's own steam id",
-    'ApiClient.BestKnownPhotonRegion': "ApiClient.cs:28163: this client's own Photon region",
+    'ApiClient.BestKnownPhotonRegion': "ApiClient.cs:28176: this client's own Photon region",
     'SettingsModel.SubTabHomes': "a static readonly table of the settings sub-tab homes (a field, SettingsModel.cs line 20)",
     'SettingsModel.ResetSet': "SettingsModel.cs:108: the keys of the settings home it is given (this client's own configuration)",
     'SettingsDescriptorWriters.InvokeReset': "SettingsDescriptorWriters.g.cs:16: resets the local setting it is given",
 })
 G19_W_PAINTED = {
-    'TFencedTournament': 'NativeUI.cs:26526: returns the cached snapshot only when it IS the object the tournament panel last painted (ReferenceEquals tPaintedTournament) and of the selected kind, else null with a notice',
-    'FfaCfgShown': 'NativeUI.cs:4114: the value the stepper of that field shows (ffa*Painted, written with its text in RefreshFfaTab); -1 before the first paint, when the step refuses',
+    'TFencedTournament': 'NativeUI.cs:26673: returns the cached snapshot only when it IS the object the tournament panel last painted (ReferenceEquals tPaintedTournament) and of the selected kind, else null with a notice',
+    'FfaCfgShown': 'NativeUI.cs:4137: the value the stepper of that field shows (ffa*Painted, written with its text in RefreshFfaTab); -1 before the first paint, when the step refuses',
     'ShownPack': 'PlayerCardsUI.cs:3482: the pack the reveal panel shows (packHistory at historyIndex, both written by the reveal and its arrows)',
 }
 G19_SITE_ACCEPT = {
@@ -3824,10 +3824,10 @@ G19_OWN_STATICS = {
 # M4's surface ticket is a count of this client's own requests that open a surface, which
 # the completion compares before it opens one; it chooses no target and no argument.
 G19_K_CALL = dict(G19_K_CALL, **{
-    'ApiClient.FollowUp': ('ApiClient.cs:7513', "sends the request it is handed as the identity current now, under its route's flag", ()),
+    'ApiClient.FollowUp': ('ApiClient.cs:7526', "sends the request it is handed as the identity current now, under its route's flag", ()),
     # CLIENT-FOLD-6 FIX 1C C3: the Shop's buy and equip answers write the status line through SetShopStatus, which is
     # the SetTextRaw write those answers made before, with the text's tags lifted against the page.
-    'SetShopStatus': ('NativeUI.cs:12910', "writes its text, its tags lifted against the page, to the Shop's own status line", ()),
+    'SetShopStatus': ('NativeUI.cs:12939', "writes its text, its tags lifted against the page, to the Shop's own status line", ()),
     # CLIENT-FOLD-6 FIX 1 M1: an admin page's toast is ShowNotification's notice, marked so that the page's departure
     # erases it (the record-exclusion answers of BuildCompareRecordsPanel show it).
     'CompetitiveUI.ShowAdminNotification': ('CompetitiveUI.cs:78', "queues a notice of its text, marked as an admin page's toast", ()),
@@ -3850,19 +3850,19 @@ G19_SITE_ACCEPT.update({
 # ModerationShown is a function of its arguments. The statement calls show the answer's result, queue
 # an admin toast, ask the Server page's read again on that page, or post their arguments.
 G19_K_LOCAL.update({
-    'Ticketed': "NativeUI.cs:25769: takes this client's surface ticket at the send and returns the answer's completion",
-    'TicketedArtist': "NativeUI.cs:10999: Ticketed over the artist result notice of the words it is given",
-    'SurfaceDue': "NativeUI.cs:2927: compares the ticket it is given with this client's own request count and page",
+    'Ticketed': "NativeUI.cs:25916: takes this client's surface ticket at the send and returns the answer's completion",
+    'TicketedArtist': "NativeUI.cs:11022: Ticketed over the artist result notice of the words it is given",
+    'SurfaceDue': "NativeUI.cs:2950: compares the ticket it is given with this client's own request count and page",
 })
 G19_K_PURE.update({
     'OverlayRules.ModerationShown': "OverlayRules.cs:186: the text its arguments choose",
 })
 G19_K_CALL = dict(G19_K_CALL, **{
-    'ShowModerationResult': ('NativeUI.cs:25750', "shows the answer's result under the page ticket it is given", ()),
-    'ShowModerationLate': ('NativeUI.cs:25761', "queues an admin toast of its text", ()),
+    'ShowModerationResult': ('NativeUI.cs:25897', "shows the answer's result under the page ticket it is given", ()),
+    'ShowModerationLate': ('NativeUI.cs:25908', "queues an admin toast of its text", ()),
     'AdminServerChanged': ('NativeUI.Admin.cs:1865', "asks the Server page's read again while that page is shown", ()),
-    'ApiClient.AdminRosterAdd': ('ApiClient.cs:9933', 'posts its arguments', ()),
-    'ApiClient.AdminRosterRemove': ('ApiClient.cs:9943', 'posts its arguments', ()),
+    'ApiClient.AdminRosterAdd': ('ApiClient.cs:9946', 'posts its arguments', ()),
+    'ApiClient.AdminRosterRemove': ('ApiClient.cs:9956', 'posts its arguments', ()),
 })
 # SHOP-REDESIGN-1: the artist filter became a multi-select picker (T3); its pick ticks or unticks one name in the
 # shop's own filter (shop fix 7: or, for the picker's All, clears it) and marks the page, nothing else. Every press of
@@ -3870,10 +3870,19 @@ G19_K_CALL = dict(G19_K_CALL, **{
 # compares the binding's first field with the sku. Shop fix 9: one object of ShopRules holds that filter: its ticks, what
 # the picker offers and the rows it last painted.
 G19_K_CALL = dict(G19_K_CALL, **{
-    'ToggleShopArtist': ('NativeUI.cs:13921', "ticks or unticks the name it is given in the Shop's own artist filter, or clears that filter for the picker's All, and marks the page", ()),
+    'ToggleShopArtist': ('NativeUI.cs:13966', "ticks or unticks the name it is given in the Shop's own artist filter, or clears that filter for the picker's All, and marks the page", ()),
 })
+# Shop fix 9 (rule 2): an equip that fails does not stay on the page. The release notes its own press and keeps the
+# number for the answer; the answer goes to ShopRules.Equips, which puts back the fields that this press wrote into this
+# client's copy of the player's own stats, or says that they are to be read again. What is equipped is still the item of
+# the pressed card.
+G19_K_CALL = dict(G19_K_CALL, **{
+    'ShopEquipAnswered': ('NativeUI.cs:14232', "puts back what this client wrote into its own stats for an equip that failed, or reads them again", ()),
+})
+G19_SITE_ACCEPT[('NativeUI.cs', 'CreateShopRow', 'ShopEquipPressed')] = \
+    "the number of this client's own press, kept for its answer; it chooses no operation"
 G19_K_PURE.update({
-    'ShopRules.PressAllowed': "ShopRules.cs:708: whether the card is shown and its binding names the sku it is given",
+    'ShopRules.PressAllowed': "ShopRules.cs:733: whether the card is shown and its binding names the sku it is given",
 })
 _G19_LAM =re.compile(r"(\(\s*[^()]*\)|\b\w+)\s*=>|\bdelegate\s*(\([^()]*\))?\s*(?=\{)")
 _G19_DECL = re.compile(r"(?:\b(var|[A-Za-z_][\w.]*(?:<[^<>;=()]*(?:<[^<>;=()]*>)?[^<>;=()]*>)?(?:\[\])?\??)\s+(\w+)\s*(?==|;|\bin\b|\)|,))"
@@ -4083,10 +4092,10 @@ G19_NOTICE_ONLY = {
     # ShowModerationLate and ShowModerationResult; each only shows its words, so without
     # these rows K6 no longer saw those notices' arguments (the translator grant's
     # ToUpperInvariant went unused).
-    "TicketedArtist": (r"TicketedArtist", True, "NativeUI.cs:10999: its words become the artist result notice (P2-F1)"),
-    "ShowModerationLate": (r"ShowModerationLate", True, "NativeUI.cs:25761: queues an admin toast of its text"),
+    "TicketedArtist": (r"TicketedArtist", True, "NativeUI.cs:11022: its words become the artist result notice (P2-F1)"),
+    "ShowModerationLate": (r"ShowModerationLate", True, "NativeUI.cs:25908: queues an admin toast of its text"),
     "ShowModerationResult": (r"ShowModerationResult", True,
-                             "NativeUI.cs:25750: the admin answer's toast or refusal popup of its words"),
+                             "NativeUI.cs:25897: the admin answer's toast or refusal popup of its words"),
     "Plugin.Log.Log*": (r"Plugin\s*\.\s*Log\s*\.\s*Log\w+", True, "the plugin logger"),
     "Debug.Log*": (r"Debug\s*\.\s*Log\w*", True, "the engine logger"),
     "DrvNote": (r"DrvNote", True, "the settings drive's log line (the test seam)"),
@@ -4786,6 +4795,7 @@ G19_REACH_REVIEWED = {
     ("ApiClient.FollowUp", "MatchTracker.LocalSteamId"):
         "the local player's own id at the sending, the follow-up's actor (H2, CLIENT-FOLD-4-FIX2); never its target",
     ("ConfirmUnban", "MatchTracker.LocalSteamId"): "the local player's own id, the request's actor",
+    ("ShopEquipAnswered", "MatchTracker.LocalSteamId"): "the local player's own id: whose stats are read again (shop fix 9)",
     ("ApiClient.FetchPcMe", "ApiClient._pcCacheEpoch"):
         "the identity epoch captured at the call for the answer's staleness check; it names no target",
     ("ApiClient.FetchPcMe", "ApiClient.pcMeAttemptAt"): "the fetch's own throttle stamp: it can only skip the fetch",
@@ -5663,9 +5673,8 @@ R4_MUTANTS = (
      lambda t: _sub(t, N, "PoolBinding.Bind(r.root, it.sku + \"|\" + it.id + \"|\" + it.kind + \"|\" + it.name + \"|\" + it.preview_color + \"|\" + it.price + \"|\" + r.paintedActive);",
                     "PoolBinding.Bind(r.root, it.sku + \"|\" + it.id + \"|\" + it.kind + \"|\" + it.name + \"|\" + it.preview_color + \"|\" + r.paintedActive);"),
      ["G18-target"]),
-    # shop fix 9, slice 7: the card's paint has two callers, the refresh and the second fit (RepaintShopCard), which
-    # binds nothing itself. So the paint's own Bind is what covers both paths, and G13-bind names the paint without it:
-    # alone (the derived mutant of ApplyShopRow), and here with the refresh's releases gone too
+    # the control beside _BIND_TARGET_ONLY: when the refresh releases no card either, nothing binds the row on the
+    # paint's path, and G13-bind names the paint
     ("M57b-shop-paint-unbound-and-no-release",
      lambda t: _subs(t, [
          (N, "PoolBinding.Bind(r.root, it.sku + \"|\" + it.id + \"|\" + it.kind + \"|\" + it.name + \"|\" + it.preview_color + \"|\" + it.price + \"|\" + r.paintedActive);", ";"),
@@ -5783,12 +5792,18 @@ def _bind_mutants():
         # R4 H1: a writer that also binds a refused static control (the
         # tournament Forfeit, checked by _g18_direct) loses that binding too
         exp = ["G13-bind", "G18-target"] if (wn, t[1]) in _BIND_ALSO_TARGET else ["G13-bind"]
+        exp = ["G18-target"] if (wn, t[1]) in _BIND_TARGET_ONLY else exp
         exp = sorted(exp + [_BIND_ALSO_LINT[(wn, t[1])]]) if (wn, t[1]) in _BIND_ALSO_LINT else exp
         out.append(("B%02d-unbound-writer-%s-%s" % (len(out) + 1, wn, t[1]), mut, exp))
     return tuple(out)
 
 
 _BIND_ALSO_TARGET = {("NativeUI.cs", "RefreshTournaments")}   # binds tForfeitBtn by tForfeitPaintedKey
+# SHOP-REDESIGN-1: the card's paint has one caller, the refresh, and that refresh also releases cards
+# (ReleaseShopCard binds the row it releases), so the path counts as bound and G13-bind stays silent. With the
+# paint's own Bind gone, G18-target refuses its writes. Shop fix 9: the second fit paints one text of a card
+# again and writes no field of it, so it is no second way to the paint.
+_BIND_TARGET_ONLY = {("NativeUI.cs", "ApplyShopRow")}
 # SETTINGS-R6 item 3: a writer whose Bind is part of a pinned known shape
 _BIND_ALSO_LINT = {("PlayerCardsUI.cs", "FillTile"): "G18-lint",          # the Dupes binding carries the ids
                    ("NativeUI.cs", "RefreshCardStats"): "G16-lint"}       # the card row's bind ends its re-show pin

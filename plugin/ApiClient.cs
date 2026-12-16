@@ -4080,13 +4080,11 @@ namespace CompetitiveRounds
             // StartCoroutine. With no list held the page shows that one is asked for.
             ShopFeed.Sent(gen);
             if (CachedShopItems == null) NativeUI.MarkDirty();
-            Plugin.Instance.StartCoroutine(GetRequest(url, (success, response) =>
+            IEnumerator list = GetRequest(url, (success, response) =>
             {
                 if (!success)
                 {
-                    Plugin.Log.LogWarning("[SHOP] list " + AnswerNote(false, response));
-                    ShopFeed.Ended(gen);
-                    NativeUI.MarkDirty();
+                    ShopListFailed(gen, AnswerNote(false, response));
                     return;
                 }
                 // I10: parse into a LOCAL first; the raw cache commits only
@@ -4126,7 +4124,22 @@ namespace CompetitiveRounds
                 // owned, whatever a server lists, so none can be selected,
                 // played or fetched.
                 NativeUI.MarkDirty();
-            }));
+            });
+            // Shop fix 9 (rule 7): what was told to the feed ends, whatever happens on the
+            // way. An exception while the request is built, sent or read fails it, and a
+            // request that no object runs ends here (one that ended at once has ended).
+            Coroutine run = null;
+            try { run = Plugin.Instance.StartCoroutine(ShopRules.ToItsEnd(list, ex => ShopListFailed(gen, "broke off: " + ex))); }
+            finally { if (run == null) ShopFeed.Ended(gen); }
+        }
+
+        /// <summary>A request for the shop's list failed: it ends, and the page hears of
+        /// it. A held list stays.</summary>
+        private static void ShopListFailed(int gen, string why)
+        {
+            Plugin.Log.LogWarning("[SHOP] list " + why);
+            ShopFeed.Ended(gen);
+            NativeUI.ShopListFailed();
         }
 
         public static void FetchInventory(string steamId)

@@ -174,22 +174,59 @@ namespace CompetitiveRounds
             float high = estimated ? 0f : height(text);   // a label that could not be measured is not asked again in this fit
             if (high > 0f) return high <= box.Height;
             estimated = true;
-            return Visible(text) <= box.Budget && LinesAt(text + box.After, box.Width, box.FontSize) * box.LineHeight <= box.Height;
+            float scale = LargestSize(text);
+            return Visible(text) <= box.Budget
+                   && LinesAt(text + box.After, box.Width, box.FontSize * scale) * box.LineHeight * scale <= box.Height;
+        }
+
+        /// <summary>The largest size that a tag of the text sets, as a part of the label's
+        /// own (1.6 for 160 %), and at least 1. An estimate counts every character at it:
+        /// a name style of 160 % makes its line that much higher.</summary>
+        private static float LargestSize(string text)
+        {
+            float most = 1f;
+            for (int at = 0; (at = text.IndexOf("<size=", at, StringComparison.OrdinalIgnoreCase)) >= 0; at += 6)
+            {
+                int end = text.IndexOf("%>", at, StringComparison.Ordinal), percent;
+                if (end > 0 && int.TryParse(text.Substring(at + 6, end - at - 6), out percent)) most = Math.Max(most, percent / 100f);
+            }
+            return most;
         }
 
         /// <summary>The size of a price: the largest of 15, 14 and 13 at which the whole
-        /// amount fits its column. A width that cannot be measured (0) is estimated at
-        /// 0.62 of the size a character. The amount is never cut, because the player
-        /// must see all of it before Buy.</summary>
-        internal static float PriceSize(string amount, float column, Func<float, float> widthAt)
+        /// amount fits its column; fits says whether it does at 13 at all. A width that
+        /// cannot be measured (0) is estimated at 0.62 of the size a character. The
+        /// amount is never cut, because the player must see all of it before Buy.</summary>
+        internal static float PriceSize(string amount, float column, Func<float, float> widthAt, out bool fits)
         {
-            for (float size = 15f; size > 13f; size -= 1f)
+            fits = true;
+            for (float size = 15f; size >= 13f; size -= 1f)
             {
                 float wide = widthAt(size);
                 if (!(wide > 0f)) wide = Visible(amount) * 0.62f * size;
                 if (wide <= column) return size;
             }
+            fits = false;
             return 13f;
+        }
+
+        /// <summary>Every character of a name in a colour run of its own. A character is
+        /// whole: the two halves of a surrogate pair stand in one run. A blank takes no
+        /// colour and is not counted. colour gets a character's number and how many
+        /// there are.</summary>
+        internal static string ColorRuns(string name, Func<int, int, string> colour)
+        {
+            int of = 0, n = 0;
+            for (int at = 0; at < name.Length; at += char.IsSurrogatePair(name, at) ? 2 : 1)
+                if (!char.IsWhiteSpace(name, at)) of++;
+            var runs = new StringBuilder(name.Length * 24);
+            for (int at = 0, wide; at < name.Length; at += wide)
+            {
+                wide = char.IsSurrogatePair(name, at) ? 2 : 1;
+                if (char.IsWhiteSpace(name, at)) { runs.Append(name, at, wide); continue; }
+                runs.Append("<color=").Append(colour(n++, of)).Append('>').Append(name, at, wide).Append("</color>");
+            }
+            return runs.ToString();
         }
 
         /// <summary>Where the piece of the text that starts here ends: a whole tag, a

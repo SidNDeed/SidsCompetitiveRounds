@@ -244,6 +244,56 @@ namespace CompetitiveRounds
             return ok;
         }
 
+        /// <summary>A name style of 160 % has lines that much higher, and wraps that much
+        /// earlier: without a measure, five of its lines are cut to the three that the
+        /// description's box holds, and a line of 30 letters counts as two.</summary>
+        private static bool ClaimLargeStyle(BoxFit fit, out string why)
+        {
+            const string large = "<size=160%>", end = "</size>";
+            bool cut, longCut, plainCut, estimated;
+            string five = Shown(fit(large + "line 1\nline 2\nline 3\nline 4\nline 5" + end, DescBox(), Blind, out cut, out estimated));
+            string two = Shown(fit(large + Letters(30) + "\n" + Letters(30) + end, DescBox(), Blind, out longCut, out estimated));
+            string plain = fit(Letters(30) + "\n" + Letters(30), DescBox(), Blind, out plainCut, out estimated);
+            why = five.Split('\n').Length + " of five lines, cut=" + cut + "; two lines of 30 letters, cut=" + longCut + ", in the label's own size cut=" + plainCut;
+            return cut && five.Split('\n').Length == 3 && five.EndsWith(TextFitRules.Dots) && longCut && two.EndsWith(TextFitRules.Dots)
+                   && !plainCut && plain.Length == 61;
+        }
+
+        private static string MutantFitOneSize(string text, TextFitRules.TextBox box, Func<string, float> height, out bool cut, out bool estimated)
+        {
+            return TextFitRules.FitBox(Regex.Replace(text, "</?size[^>]*>", ""), box, height, out cut, out estimated);
+        }
+
+        private delegate string Runs(string name, Func<int, int, string> colour);
+
+        /// <summary>A name style colours each character of a name by its number. A pair at
+        /// the start, in the middle or at the end is one character, whole in its run; a
+        /// blank takes no colour.</summary>
+        private static bool ClaimWholeRuns(Runs runs, out string why)
+        {
+            bool ok = true;
+            why = "";
+            foreach (var name in new[] { new[] { "😀", "a", " ", "b", "c" }, new[] { "a", "b", " ", "😀", "c" }, new[] { "a", "b", " ", "c", "😀" } })
+            {
+                int n = 0;
+                string want = "";
+                foreach (string one in name) want += one == " " ? one : "<color=" + n++ + "/4>" + one + "</color>";
+                string got = runs(string.Concat(name), (at, of) => at + "/" + of);
+                ok &= got == want;
+                why += Regex.Matches(got, "<color=").Count + " runs for 4 characters; ";
+            }
+            return ok;
+        }
+
+        private static string MutantRunsOfUnits(string name, Func<int, int, string> colour)
+        {
+            int of = 0, n = 0;
+            foreach (char c in name) if (c != ' ') of++;
+            var runs = new StringBuilder();
+            foreach (char c in name) runs.Append(c == ' ' ? " " : "<color=" + colour(n++, of) + ">" + c + "</color>");
+            return runs.ToString();
+        }
+
         private static string MutantFitCountsTags(string text, TextFitRules.TextBox box, Func<string, float> height, out bool cut, out bool estimated)
         {
             return TextFitRules.FitBox(text.Replace('<', '['), box, height, out cut, out estimated);
@@ -294,6 +344,10 @@ namespace CompetitiveRounds
                    ClaimWithin(TextFitRules.FitBox, out a), a, ClaimWithin(MutantFitDotsOver, out b), b);
             Mutant(r, "mutant fit-twice: a name cut to its budget before it is measured reds the one-fit claim",
                    ClaimOneFit(TextFitRules.FitBox, out a), a, ClaimOneFit(MutantFitTwice, out b), b);
+            Mutant(r, "mutant fit-one-size: an estimate at the label's own size reds the large-style claim",
+                   ClaimLargeStyle(TextFitRules.FitBox, out a), a, ClaimLargeStyle(MutantFitOneSize, out b), b);
+            Mutant(r, "mutant runs-of-units: a colour run for each half of a pair reds the whole-runs claim",
+                   ClaimWholeRuns(TextFitRules.ColorRuns, out a), a, ClaimWholeRuns(MutantRunsOfUnits, out b), b);
             int asked = 0;
             bool gone, guess;
             string once = TextFitRules.FitBox(Letters(90), NameBox(), t => { asked++; return 0f; }, out gone, out guess);

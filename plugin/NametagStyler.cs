@@ -109,20 +109,12 @@ namespace CompetitiveRounds
             // previous transform — applying per-char colors over <color> spans
             // would produce nested-tag chaos.
             if (clean.IndexOf('<') >= 0) return clean;
-            var sb = new System.Text.StringBuilder(clean.Length * 18);
-            int colorIdx = 0;
-            foreach (char ch in clean)
-            {
-                if (char.IsWhiteSpace(ch)) { sb.Append(ch); continue; }
-                sb.Append("<color=").Append(_RAINBOW_COLORS[colorIdx % _RAINBOW_COLORS.Length])
-                  .Append('>').Append(ch).Append("</color>");
-                colorIdx++;
-            }
-            return sb.ToString();
+            return TextFitRules.ColorRuns(clean, (n, of) => _RAINBOW_COLORS[n % _RAINBOW_COLORS.Length]);
         }
 
         // Per-character interpolated gradient between two endpoint colors.
-        // Each non-whitespace char gets its own <color=#RRGGBB> wrapper with a
+        // Each non-whitespace character (a surrogate pair is one) gets its own
+        // <color=#RRGGBB> wrapper (TextFitRules.ColorRuns) with a
         // linearly-lerped color along the [start, end] range. Whitespace passes
         // through untagged so the gradient still reads cleanly on names with
         // spaces. Earlier implementation did a 2-char midpoint split which
@@ -133,30 +125,9 @@ namespace CompetitiveRounds
         {
             if (string.IsNullOrEmpty(clean)) return clean;
             if (clean.IndexOf('<') >= 0) return clean;
-            // Count the colorable (non-whitespace) chars so the lerp's t maps
-            // correctly even when the name contains spaces.
-            int colorable = 0;
-            foreach (char ch in clean) if (!char.IsWhiteSpace(ch)) colorable++;
-            if (colorable == 0) return clean;
-            // 1-char name → just emit the start color, no point lerping.
-            if (colorable == 1)
-            {
-                Color only = start;
-                return $"<color=#{ColorUtility.ToHtmlStringRGB(only)}>{clean}</color>";
-            }
-            var sb = new System.Text.StringBuilder(clean.Length * 18);
-            int idx = 0;
-            foreach (char ch in clean)
-            {
-                if (char.IsWhiteSpace(ch)) { sb.Append(ch); continue; }
-                float t = (float)idx / (float)(colorable - 1);
-                Color c = Color.Lerp(start, end, t);
-                sb.Append("<color=#")
-                  .Append(ColorUtility.ToHtmlStringRGB(c))
-                  .Append('>').Append(ch).Append("</color>");
-                idx++;
-            }
-            return sb.ToString();
+            // A name of one character takes the start color.
+            return TextFitRules.ColorRuns(clean, (n, of) =>
+                "#" + ColorUtility.ToHtmlStringRGB(Color.Lerp(start, end, of > 1 ? (float)n / (of - 1) : 0f)));
         }
 
         // Gradient palette table — each SKU is a pair of endpoint colors that

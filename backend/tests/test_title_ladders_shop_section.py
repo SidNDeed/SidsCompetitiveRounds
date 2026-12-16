@@ -185,8 +185,9 @@ def test_the_section_order_gate_can_fail():
 
 
 def _title_order_problems(rules):
-    """InOrder puts the owned free titles first, and Build takes both of a
-    section's lists, the worn cards and the others, in that order."""
+    """InOrder puts the owned free titles first, and Build takes a section's
+    items in that order, once, the worn ones with the others (what is worn
+    leads, and a card that had a place keeps it: suite `shop` runs both)."""
     problems = []
     order = _flat(code_of(rules, SHOP_ORDER))
     if "var sorted = StableSort(s, items); if (s != Sec.TitlesFree) return sorted;" not in order:
@@ -195,9 +196,8 @@ def _title_order_problems(rules):
     if "var own = sorted.FindAll(t => t.Owned); own.AddRange(sorted.FindAll(t => !t.Owned)); return own;" not in order:
         problems.append("the free titles are not the owned ones and then the others")
     build = _flat(code_of(rules, SHOP_BUILD))
-    for cards in ("pins[s]", "lists[s]"):
-        if build.count("foreach (var it in InOrder((Sec)s, %s))" % cards) != 1:
-            problems.append("Build does not take %s in order" % cards)
+    if build.count("foreach (var it in InOrder(sec.Id, lists[(int)sec.Id]))") != 1:
+        problems.append("Build does not take a section's items in order, once")
     return problems
 
 
@@ -217,8 +217,7 @@ TITLE_ORDER_MUTATIONS = [
     ("the others first", "var own = sorted.FindAll(t => t.Owned);", "var own = sorted.FindAll(t => !t.Owned);"),
     ("the others left out", "            own.AddRange(sorted.FindAll(t => !t.Owned));\n", ""),
     ("the split is not given back", "            return own;\n", "            return sorted;\n"),
-    ("the worn cards in no order", "foreach (var it in InOrder((Sec)s, pins[s]))", "foreach (var it in pins[s])"),
-    ("the other cards in no order", "foreach (var it in InOrder((Sec)s, lists[s]))", "foreach (var it in lists[s])"),
+    ("the items in no order", "foreach (var it in InOrder(sec.Id, lists[(int)sec.Id]))", "foreach (var it in lists[(int)sec.Id])"),
 ]
 
 

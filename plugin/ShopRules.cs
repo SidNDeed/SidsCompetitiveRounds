@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Text;
 
@@ -99,9 +100,10 @@ namespace CompetitiveRounds
             public Func<Item, string> ShownText;
             /// <summary>What the player wears now; null: nothing.</summary>
             public Worn Worn;
-            /// <summary>The keys of the cards that stand first while a press keeps the
-            /// order (PinHold); null: those of the worn items.</summary>
-            public HashSet<string> First;
+            /// <summary>Asked once, with the artist names that the plan keeps: the plan whose
+            /// order this one keeps, because a press was made in this view (PinHold); null:
+            /// what is worn leads.</summary>
+            public Func<ICollection<string>, Plan> Painted;
         }
 
         /// <summary>One card of a plan: the item, its key (kind and sku) and its
@@ -111,17 +113,20 @@ namespace CompetitiveRounds
             public Item It;
             public string Key;
             public string State;
-            /// <summary>The card stands first in its section and always has a place: the
-            /// player wears the item, or a press keeps the order (PinHold).</summary>
+            /// <summary>The player wears the item: the card always has a place, past the cap
+            /// if it needs one.</summary>
+            public bool Worn;
+            /// <summary>The card stands whatever the filters say: the item is worn, or it was
+            /// in a plan since a press took the order, the painted one included (PinHold).</summary>
             public bool Pinned;
+            /// <summary>The card has a place in the pool (Places).</summary>
+            public bool Placed;
         }
 
         internal sealed class Section
         {
             public Sec Id;
             public bool Shown;
-            /// <summary>How many of the first cards are pinned.</summary>
-            public int Pins;
             public readonly List<Card> Cards = new List<Card>();
         }
 
@@ -139,9 +144,6 @@ namespace CompetitiveRounds
             /// <summary>The one equip line at the top (bar T4): while character cosmetics show.</summary>
             public bool EquipHintShown;
             public int Total;
-            /// <summary>How many items pass the artist filter and the search. A worn one
-            /// counts when it passes them itself, not for being pinned.</summary>
-            public int Passed;
 
             public Plan()
             {
@@ -178,9 +180,9 @@ namespace CompetitiveRounds
             public int[] Slots;
             /// <summary>The shown cards that got no slot: only a visible plan over
             /// the cap has any, and the page says so on the screen and in the log.
-            /// No pinned card is ever among them.</summary>
+            /// No worn card is ever among them.</summary>
             public int Unslotted;
-            /// <summary>How many cards may exist on the page: the cap, or the pinned
+            /// <summary>How many cards may exist on the page: the cap, or the worn
             /// cards of the shown sections when they are more. 0 without a pool.</summary>
             public int Room;
         }
@@ -331,37 +333,73 @@ namespace CompetitiveRounds
             internal ICollection<string> Faces;   // the skus of the selected face parts (WornFaces)
         }
 
-        /// <summary>Shop fix 9 (rules 1 and 2): a press on the page moves no card. What
-        /// the player wears stands first in its section, so an equip would take the
-        /// pressed card to the front and put another one under the pointer, and a second
-        /// press there could buy that one. From a press on, the cards that stand first on
-        /// the page keep those places while it shows the same view. The next view (a
-        /// visit, a category, a search, an artist choice, another player) puts first what
-        /// is worn then. A worn item has a card in every view (Build).</summary>
+        /// <summary>Shop fix 9 (rules 1 and 2): a press on the page moves no card. What the
+        /// player wears leads its section, and the free titles that they own lead the others,
+        /// so an equip or a purchase would take the pressed card away and put another one
+        /// under the pointer, and a second press there could buy that one. From a press on,
+        /// every card keeps the place where it stands painted while the page shows the same
+        /// view. The next view (a visit, a category, a search, an artist choice, another
+        /// player) is ordered anew. A worn item has a card in every view (Build).</summary>
         internal sealed class PinHold
         {
             private string view;
             private bool pressed;
 
-            /// <summary>The keys of the cards that stand first in the next plan
-            /// (PlanInput.First): those that stand first in the plan that the page holds as
-            /// painted. Null without a press: the worn items'. A hidden section keeps the
-            /// cards of an earlier view, so it gives none.</summary>
-            internal HashSet<string> First(string now, Plan held)
+            /// <summary>The plan whose order the next one keeps (PlanInput.Painted): the one
+            /// that the page holds as painted, after a press in this view; null without one.</summary>
+            internal Plan Order(string now, Plan held)
             {
                 if (view != now) pressed = false;
                 view = now;
-                if (!pressed || held == null) return null;
-                var keys = new HashSet<string>();
-                foreach (var sec in held.Sections)
-                    if (sec.Shown)
-                        foreach (var c in sec.Cards)
-                            if (c.Pinned) keys.Add(c.Key);
-                return keys;
+                return pressed ? held : null;
             }
 
-            /// <summary>A press on a card is about to change what is worn.</summary>
+            /// <summary>An accepted press is about to change what is worn or owned.</summary>
             internal void Pressed() { pressed = true; }
+        }
+
+        /// <summary>Shop fix 9 (rule 2): an equip shows at once. It writes into the stats that
+        /// the page holds, each kind of item into fields of its own, before its answer comes.
+        /// When it fails, its kind gets back what was confirmed before, if no newer press of
+        /// that kind has followed; otherwise the stats are read again. A press of another kind
+        /// is never undone.</summary>
+        internal sealed class Equips
+        {
+            private sealed class Press
+            {
+                internal string Kind;
+                internal object Stats;   // that it wrote into; null: none had come
+                internal Action Undo;    // gives its kind's fields there back
+                internal bool Clean;     // what they held before it was confirmed
+                internal bool Sure;      // what they hold after its answer is confirmed
+            }
+
+            private readonly Dictionary<int, Press> open = new Dictionary<int, Press>();   // by number, until the answer
+            private readonly Dictionary<string, Press> newest = new Dictionary<string, Press>();   // of each kind
+            private int last;
+
+            /// <summary>An accepted press that is about to write into these stats. Stats that
+            /// came since the kind's last press are confirmed. Returns its number.</summary>
+            internal int Pressed(string kind, object stats, Action undo)
+            {
+                Press p;
+                bool clean = !newest.TryGetValue(kind, out p) || p.Sure || !ReferenceEquals(p.Stats, stats);
+                open[++last] = newest[kind] = new Press { Kind = kind, Stats = stats, Undo = undo, Clean = clean };
+                return last;
+            }
+
+            /// <summary>Its answer. True: the page cannot know what is worn, so the stats are to
+            /// be read again.</summary>
+            internal bool Answered(int press, bool ok)
+            {
+                Press p;
+                if (!open.TryGetValue(press, out p)) return false;
+                open.Remove(press);
+                bool back = !ok && p.Clean && newest[p.Kind] == p;
+                if (back) p.Undo();
+                p.Sure = p.Clean && (ok || back);
+                return !ok && !back;
+            }
         }
 
         /// <summary>One part of a face: its slot (Eyes, Mouth, Detail as the page
@@ -372,17 +410,14 @@ namespace CompetitiveRounds
             internal int Slot, Id;
         }
 
-        /// <summary>Whether the player wears the item now. A title by its sku; by its
-        /// name only when there is no sku and exactly one title of the catalogue
-        /// carries that name. Dances and utilities are never worn.</summary>
-        internal static bool IsWorn(Item it, Worn w, IEnumerable<Item> catalogue)
+        /// <summary>Whether the player wears the item now; title: the sku of the worn one
+        /// (TitleWorn). Dances and utilities are never worn.</summary>
+        internal static bool IsWorn(Item it, Worn w, string title)
         {
             if (it == null || w == null || string.IsNullOrEmpty(it.Sku)) return false;
             switch (it.Kind ?? "")
             {
-                case "title":
-                    if (!string.IsNullOrEmpty(w.TitleSku)) return w.TitleSku == it.Sku;
-                    return !string.IsNullOrEmpty(w.TitleName) && w.TitleName == it.Name && TitlesNamed(w.TitleName, catalogue) == 1;
+                case "title": return title == it.Sku;
                 case "trail": return w.Trail == it.Sku;
                 case "color": return w.MapColors != null && w.MapColors.Contains(it.Sku);
                 case "nametag": return w.Nametags != null && w.Nametags.Contains(it.Sku);
@@ -394,13 +429,17 @@ namespace CompetitiveRounds
             }
         }
 
-        private static int TitlesNamed(string name, IEnumerable<Item> catalogue)
+        /// <summary>The sku of the worn title. An answer without one has only its name: then
+        /// the one title of the catalogue that carries the name, and none when two do.</summary>
+        internal static string TitleWorn(Worn w, IEnumerable<Item> catalogue)
         {
-            int n = 0;
-            if (catalogue != null)
-                foreach (var t in catalogue)
-                    if (t != null && t.Kind == "title" && t.Name == name) n++;
-            return n;
+            if (w == null || !string.IsNullOrEmpty(w.TitleSku)) return w == null ? null : w.TitleSku;
+            if (string.IsNullOrEmpty(w.TitleName) || catalogue == null) return null;
+            string sku = null;
+            int named = 0;
+            foreach (var t in catalogue)
+                if (t != null && t.Kind == "title" && t.Name == w.TitleName) { named++; sku = t.Sku; }
+            return named == 1 ? sku : null;
         }
 
         /// <summary>The skus of the selected face parts: a part of the catalogue is
@@ -415,7 +454,12 @@ namespace CompetitiveRounds
             return skus;
         }
 
-        /// <summary>The plan for one input. Nothing here touches the page.</summary>
+        /// <summary>The plan for one input. Nothing here touches the page. A card stands for
+        /// each item that passes the artist choice and the search, and for each one that the
+        /// player wears, whatever those say (shop fix 9, rules 2 and 11). What is worn leads
+        /// its section. After a press the order is the painted one (PinHold): a card stays at
+        /// its place there, whatever is worn or owned now; a worn item that had none leads,
+        /// and any other that had none stands last.</summary>
         internal static Plan Build(PlanInput inp)
         {
             var plan = new Plan();
@@ -441,18 +485,6 @@ namespace CompetitiveRounds
                 foreach (int s in new[] { (int)Sec.TitlesFree, (int)Sec.TitlesPaid })
                     lists[s].RemoveAll(t => t.Sku != null && inp.LadderFolded.Contains(t.Sku));
 
-            // Shop fix 9 (rules 2 and 11): the worn items of the category. They are
-            // taken before the artist filter and the search, so neither hides them,
-            // and after the ladders, so a rung that its ladder shows is no card too.
-            // They stand first; while a press keeps the order, the cards of First do.
-            var worn = new List<Item>[SectionCount];
-            var pins = new List<Item>[SectionCount];
-            for (int i = 0; i < SectionCount; i++)
-            {
-                worn[i] = lists[i].FindAll(it => IsWorn(it, inp.Worn, inp.Items));
-                pins[i] = inp.First == null ? worn[i] : lists[i].FindAll(it => inp.First.Contains(KeyOf(it)));
-            }
-
             // The artist picker: its roster comes from the category's faces before
             // the search, so typing never changes the list it offers.
             var faces = lists[(int)Sec.Faces];
@@ -471,69 +503,61 @@ namespace CompetitiveRounds
                 foreach (var a in inp.Artists)
                     if ((a == NewFilter && newOffered) || (a != NewFilter && plan.ArtistRoster.Contains(a)))
                         if (!plan.ArtistsKept.Contains(a)) plan.ArtistsKept.Add(a);
+            HashSet<Item> chosen = null;   // the faces that the artist choice keeps; null: every one
             if (plan.ArtistsKept.Count > 0)
             {
-                var kept = faces.FindAll(f => plan.ArtistsKept.Contains(ArtistOf(f))
-                    || (plan.ArtistsKept.Contains(NewFilter) && inp.NewestFaceSkus.Contains(f.Sku)));
+                chosen = new HashSet<Item>(faces.FindAll(f => plan.ArtistsKept.Contains(ArtistOf(f))
+                    || (plan.ArtistsKept.Contains(NewFilter) && inp.NewestFaceSkus.Contains(f.Sku))));
                 // A choice that shows nothing goes back to all (RefreshShop's old rule);
-                // a pinned card that the choice itself leaves out is nothing shown for it.
-                if (kept.Count == 0) plan.ArtistsKept.Clear();
-                else lists[(int)Sec.Faces] = kept;
+                // a worn face that the choice itself leaves out is nothing shown for it.
+                if (chosen.Count == 0) { chosen = null; plan.ArtistsKept.Clear(); }
+            }
+            Func<Sec, Item, bool> passes = (s, it) =>
+                (s != Sec.Faces || chosen == null || chosen.Contains(it)) && Matches(it, q, inp.ShownText);
+
+            // The cards in their order. The ladders took their rungs from the lists above, so
+            // a worn rung that its entry shows is no card too. The painted order is asked for
+            // the view that the settled choice gives.
+            var painted = inp.Painted == null ? null : inp.Painted(plan.ArtistsKept);
+            string title = TitleWorn(inp.Worn, inp.Items);
+            foreach (var sec in plan.Sections)
+            {
+                // a section that the painted view hides keeps the cards of an earlier one
+                var old = painted != null && painted[sec.Id].Shown ? painted[sec.Id].Cards : new List<Card>();
+                var placeOf = new Dictionary<string, int>();
+                for (int i = 0; i < old.Count; i++) placeOf[old[i].Key] = i;
+                var stood = new Card[old.Count];
+                var last = new List<Card>();
+                foreach (var it in InOrder(sec.Id, lists[(int)sec.Id]))
+                {
+                    string key = KeyOf(it);
+                    int at = placeOf.ContainsKey(key) ? placeOf[key] : -1;
+                    bool worn = IsWorn(it, inp.Worn, title), pinned = worn || (at >= 0 && old[at].Pinned);
+                    if (!pinned && !passes(sec.Id, it)) continue;
+                    var card = new Card { It = it, Key = key, State = StateOf(it, inp), Worn = worn, Pinned = pinned };
+                    if (at >= 0 && stood[at] == null) stood[at] = card;
+                    else if (worn) sec.Cards.Add(card);
+                    else last.Add(card);
+                }
+                foreach (var c in stood) if (c != null) sec.Cards.Add(c);
+                sec.Cards.AddRange(last);
             }
 
-            int total = 0;
-            for (int s = 0; s < SectionCount; s++)
+            // Over the cap: the cards without a place stand at the end of their section, where
+            // the notice counts them. One that matches nothing and is no longer worn goes.
+            Places(plan, CardCap);
+            foreach (var sec in plan.Sections)
             {
-                var sec = plan.Sections[s];
-                foreach (var it in InOrder((Sec)s, pins[s]))
-                    sec.Cards.Add(new Card { It = it, Key = KeyOf(it), State = StateOf(it, inp), Pinned = true });
-                sec.Pins = sec.Cards.Count;
-                var pinned = new HashSet<Item>(pins[s]);
-                foreach (var it in InOrder((Sec)s, lists[s]))
-                {
-                    if (!Matches(it, q, inp.ShownText)) continue;
-                    plan.Passed++;
-                    if (pinned.Contains(it)) continue;   // it stands among the first cards
-                    sec.Cards.Add(new Card { It = it, Key = KeyOf(it), State = StateOf(it, inp) });
-                }
+                var without = sec.Cards.FindAll(c => !c.Placed && (!c.Pinned || passes(sec.Id, c.It)));
+                sec.Cards.RemoveAll(c => !c.Placed);
+                sec.Cards.AddRange(without);
                 sec.Shown = sec.Cards.Count > 0;
-                total += sec.Cards.Count;
+                plan.Total += sec.Cards.Count;
             }
-            if (inp.First != null)
-            {
-                // Shop fix 9 (rules 1 and 2): a worn item may stand among the other cards
-                // here, or nowhere. One that has no card, whatever leaves it out (the search,
-                // the artist choice, the pool's cap), stands first too. It takes a place from
-                // the others, so the plan is made and asked again.
-                var without = WornWithoutCard(plan, worn);
-                if (without.Count > 0)
-                {
-                    without.AddRange(inp.First);
-                    inp.First = new HashSet<string>(without);
-                    return Build(inp);
-                }
-            }
-            plan.Total = total;
             plan.TitlesHeader = plan[Sec.TitlesFree].Shown || plan[Sec.TitlesPaid].Shown
                                 || (plan.LaddersShown && inp.LadderRows > 0);
             plan.EquipHintShown = plan[Sec.Faces].Shown;
             return plan;
-        }
-
-        /// <summary>The keys of the worn items that have no card in this plan: they are not
-        /// among its cards, or stand past the places that their section has in the pool.</summary>
-        private static List<string> WornWithoutCard(Plan plan, List<Item>[] worn)
-        {
-            int pins;
-            var share = Shares(plan, CardCap, out pins);
-            var keys = new List<string>();
-            for (int s = 0; s < SectionCount; s++)
-                foreach (var it in worn[s])
-                {
-                    int at = plan.Sections[s].Cards.FindIndex(c => c.It == it);
-                    if (at < 0 || at >= share[s]) keys.Add(KeyOf(it));
-                }
-            return keys;
         }
 
         /// <summary>A section's items in its order. The free titles: owned first,
@@ -592,33 +616,33 @@ namespace CompetitiveRounds
             return d;
         }
 
-        /// <summary>How many cards of each shown section have a place in a pool of cap
-        /// cards: its pinned ones, then its part of what all pinned ones leave, in section
-        /// order. pins: how many cards are pinned in the shown sections.</summary>
-        private static int[] Shares(Plan plan, int cap, out int pins)
+        /// <summary>Which cards of a plan have a place in a pool of cap cards (Card.Placed):
+        /// every worn one, past the cap if they need it; then, inside it, those that only a
+        /// press keeps; then the rest; each of the three in section order. Returns how many
+        /// each section has.</summary>
+        private static int[] Places(Plan plan, int cap)
         {
-            pins = 0;
-            foreach (var sec in plan.Sections)
-                if (sec.Shown) pins += sec.Pins;
             var share = new int[SectionCount];
-            int left = Math.Max(0, cap - pins);
-            for (int s = 0; s < SectionCount; s++)
-            {
-                var nx = plan.Sections[s];
-                if (!nx.Shown) continue;
-                int others = Math.Min(nx.Cards.Count - nx.Pins, left);
-                share[s] = nx.Pins + others;
-                left -= others;
-            }
+            int given = 0;
+            for (int turn = 0; turn < 3; turn++)
+                foreach (var sec in plan.Sections)
+                    foreach (var c in sec.Cards)
+                    {
+                        if ((c.Worn ? 0 : c.Pinned ? 1 : 2) != turn) continue;
+                        c.Placed = turn == 0 || given < cap;
+                        if (!c.Placed) continue;
+                        given++;
+                        share[(int)sec.Id]++;
+                    }
             return share;
         }
 
         /// <summary>Shop fix 8 (HIGH 2): the difference over a pool of at most cap
         /// cards, slots holding each section's slot count now. Every card of the
         /// visible plan gets a slot whenever the visible plan fits the cap. Shop
-        /// fix 9 (rule 10): when it does not, the pinned cards of all shown
+        /// fix 9 (rule 10): when it does not, the worn cards of all shown
         /// sections get their places first, past the cap if they need it (Room),
-        /// and what they leave of the cap goes to the other cards in section order;
+        /// and what they leave of the cap goes to the other cards (Places);
         /// so a pool that once grew never shows more of those. A section short of
         /// slots takes new cards while the pool has room, then the slots of hidden
         /// sections, then those past a shown section's share (Moves). A section
@@ -631,10 +655,11 @@ namespace CompetitiveRounds
             var d = Difference(held, next);
             if (slots == null || slots.Length != SectionCount) return d;
             var have = (int[])slots.Clone();
-            int total = 0, pins;
+            int total = 0, placed = 0;
             foreach (int n in have) total += n;
-            var share = Shares(next, cap, out pins);
-            d.Room = Math.Max(cap, pins);
+            var share = Places(next, cap);
+            foreach (int n in share) placed += n;
+            d.Room = Math.Max(cap, placed);   // more than the cap: worn cards alone
             for (int s = 0; s < SectionCount; s++)
             {
                 int want = share[s] - have[s];
@@ -718,7 +743,8 @@ namespace CompetitiveRounds
         /// <summary>The click guard's time (ClickGuard, 0.2 s).</summary>
         internal const float ClickGuardSeconds = 0.2f;
         /// <summary>How long a card must stand still under the pointer before a
-        /// press on it counts, in ms: time to see what the press would act on.</summary>
+        /// press on it counts: 150 ms after the first frame that saw it there, time to
+        /// see what the press would act on.</summary>
         internal const int PressDwellMs = 150;
         /// <summary>A place that moved by less than this on the screen stands still:
         /// the tail of a glide, a float's noise.</summary>
@@ -737,9 +763,11 @@ namespace CompetitiveRounds
             /// <summary>The card's binding changed in this frame, at this time.</summary>
             internal void Rebound(int frameNow, float now) { Binds++; frame = frameNow; at = now; }
 
-            /// <summary>Whether a Submit (keyboard, gamepad) acts on the card: it is
-            /// its own press, refused in the frame of the last rebind and for guard
-            /// seconds after it.</summary>
+            /// <summary>Whether a call of a button that no release of the pointer made
+            /// acts on the card: it is its own press, refused in the frame of the last
+            /// rebind and for guard seconds after it. Today that is the broadcast seat's
+            /// call alone: the overlay lets no keyboard's or gamepad's Submit through to
+            /// the shop's buttons (OVERLAY-NAV-1).</summary>
             internal bool Submits(int frameNow, float now, float guard)
             {
                 return frameNow != frame && now - at >= guard;
@@ -758,10 +786,10 @@ namespace CompetitiveRounds
         }
 
         /// <summary>A pointer's press on a card counts only when the card has stood
-        /// still under the pointer for PressDwellMs. It asks what the player could
-        /// see, not what changed it: a new binding, a hide, a scroll and a change of
-        /// layout each make another sight, and another sight starts the time over.
-        /// Times are milliseconds of unscaled time.</summary>
+        /// still under the pointer for PressDwellMs after the first frame that saw it.
+        /// It asks what the player could see, not what changed it: a new binding, a
+        /// hide, a scroll and a change of layout each make another sight, and another
+        /// sight starts the time over. Times are milliseconds of unscaled time.</summary>
         internal sealed class PressDwell
         {
             private Sight seen;       // the sight at the start of the dwell
@@ -779,14 +807,17 @@ namespace CompetitiveRounds
             /// armed.</summary>
             internal void Look(bool shopActive, Func<Sight> under, int frame, long now)
             {
-                if (!shopActive)
-                {
-                    seen = default(Sight);
-                    armed = default(Sight);
-                    ticking = false;
-                    return;
-                }
+                if (!shopActive) { End(); return; }
                 Step(under(), frame, now);
+            }
+
+            /// <summary>The dwell ends, and a press that was armed with it. The overlay's
+            /// teardown says so too: no look runs while the overlay is closed.</summary>
+            internal void End()
+            {
+                seen = default(Sight);
+                armed = default(Sight);
+                ticking = false;
             }
 
             /// <summary>The press: hit is what it hits now, not what the last look
@@ -848,18 +879,24 @@ namespace CompetitiveRounds
         // ── The open picker (shop fix 8, MEDIUM 1; shop fix 9, rules 4, 9 and 13) ─
 
         /// <summary>The shop's artist filter: the ticked names, what its picker
-        /// offers, and the rows that the open picker last painted. A click paints
-        /// the picker at once and a refresh follows it; the refresh compares with
-        /// what stands painted, so a tick that it keeps is not painted twice, and
-        /// one that it takes back leaves the screen.</summary>
+        /// offers, and what the open picker last painted. A click paints the picker
+        /// at once and a refresh follows it; the refresh compares with what stands
+        /// painted, so a tick that it keeps is not painted twice, and one that it
+        /// takes back leaves the screen. A paint makes every row anew, also the one
+        /// under the player's press, so a name that the picker's own search hides
+        /// is no reason for one.</summary>
         internal sealed class ArtistFilter
         {
             /// <summary>The ticked names, NewFilter included; empty: every artist
             /// shows (All).</summary>
             internal readonly List<string> Ticked = new List<string>();
             private readonly List<string> roster = new List<string>();
+            private readonly Func<string, bool> keeps;
             private bool offersNew;
             private string painted = "";
+
+            /// <summary>keeps: whether the open picker's own search shows a name.</summary>
+            internal ArtistFilter(Func<string, bool> keeps) { this.keeps = keeps; }
 
             /// <summary>The picker's keys in order: All, New when it is offered, the
             /// roster.</summary>
@@ -883,29 +920,33 @@ namespace CompetitiveRounds
                 if (!Ticked.Remove(key)) Ticked.Add(key);
             }
 
-            /// <summary>The open picker painted its rows as they stand now. Every
-            /// paint of it says so, whatever asked for it.</summary>
-            internal void NotePaint() { painted = Rows(); }
+            /// <summary>The open picker painted what it shows now. Every paint of it
+            /// says so, whatever asked for it.</summary>
+            internal void NotePaint() { painted = Shown(); }
+
+            /// <summary>Whether the open picker would paint something else now.</summary>
+            internal bool Moved() { return Shown() != painted; }
 
             /// <summary>A refresh: what the picker offers now, and the ticks that the
-            /// plan kept. True when the rows differ from the painted ones.</summary>
-            internal bool Settle(bool newOffered, IList<string> rosterNow, IList<string> kept)
+            /// plan kept.</summary>
+            internal void Settle(bool newOffered, IList<string> rosterNow, IList<string> kept)
             {
                 offersNew = newOffered;
                 roster.Clear();
                 if (rosterNow != null) roster.AddRange(rosterNow);
                 Ticked.Clear();
                 if (kept != null) Ticked.AddRange(kept);
-                return Rows() != painted;
             }
 
-            /// <summary>Each row with its tick, in order. The order in which names were
+            /// <summary>Each row that the search keeps, with its tick, in order, and the
+            /// number of all, which stands above them. The order in which names were
             /// ticked is no row, so it makes no difference.</summary>
-            private string Rows()
+            private string Shown()
             {
                 var sb = new StringBuilder();
-                foreach (var key in Choices()) sb.Append(IsTicked(key) ? 'X' : '-').Append(key).Append('\u0002');
-                return sb.ToString();
+                var keys = Choices();
+                foreach (var key in keys) if (keeps(key)) sb.Append(IsTicked(key) ? 'X' : '-').Append(key).Append('\u0002');
+                return sb.Append(keys.Count).ToString();
             }
         }
 
@@ -938,6 +979,29 @@ namespace CompetitiveRounds
             internal FeedState State { get { return held ? FeedState.Ready : open.Count > 0 ? FeedState.Loading : FeedState.Unavailable; } }
         }
 
+        /// <summary>Runs a request's coroutine to its end, and the waits inside it with it.
+        /// An exception that one of its steps lets out goes to broke: the engine would only
+        /// log it, and a request that stops halfway tells nobody that it ended. A step that
+        /// is no coroutine of its own (a send) goes to the engine as it is.</summary>
+        internal static IEnumerator ToItsEnd(IEnumerator request, Action<Exception> broke)
+        {
+            var running = new Stack<IEnumerator>();
+            running.Push(request);
+            while (running.Count > 0)
+            {
+                object step;
+                try
+                {
+                    if (!running.Peek().MoveNext()) { running.Pop(); continue; }
+                    step = running.Peek().Current;
+                }
+                catch (Exception ex) { broke(ex); yield break; }
+                var inner = step as IEnumerator;
+                if (inner != null) running.Push(inner);
+                else yield return step;
+            }
+        }
+
         /// <summary>The one line the page shows above its sections. Unavailable is the
         /// only one that names the Refresh button.</summary>
         internal enum PageLine { None, Loading, Unavailable, NoMatch, NoConsent, NoSecureRoute, NoSession, NotSent }
@@ -946,9 +1010,9 @@ namespace CompetitiveRounds
         /// and when none is open, what stands in the way of the next one: refused is
         /// the word that the client would end it with instead of sending it, null when
         /// it would send it (ApiClient.ShopRefusedNow). Refresh helps only then.
-        /// With a list: the no-match line when no item passes the search and the filters
-        /// and no ladder content stands (an entry, or the ladders' own note); worn
-        /// cards that only their pin keeps are no match. An empty answer is a list.</summary>
+        /// With a list: the no-match line when no card stands, a worn one included, and no
+        /// ladder content does (an entry, or the ladders' own note). An empty answer is a
+        /// list.</summary>
         internal static PageLine LineOf(FeedState feed, Plan plan, int ladderRows, string refused)
         {
             if (feed == FeedState.Loading) return PageLine.Loading;
@@ -960,7 +1024,7 @@ namespace CompetitiveRounds
                 if (refused == ReadGateRules.FailPendingWord) return PageLine.NoSession;
                 return PageLine.NotSent;
             }
-            return plan.Passed == 0 && !(plan.LaddersShown && ladderRows > 0) ? PageLine.NoMatch : PageLine.None;
+            return plan.Total == 0 && !(plan.LaddersShown && ladderRows > 0) ? PageLine.NoMatch : PageLine.None;
         }
 
         // ── The search's settle clock (bar B2) ──────────────────────────────
@@ -1011,39 +1075,94 @@ namespace CompetitiveRounds
             return CardInnerW - (picture ? PictureW + PictureGap : 0f) - (swatches ? SwatchesW + PictureGap : 0f);
         }
 
-        /// <summary>The cards whose texts were fitted by an estimate, because nothing
-        /// could be measured. Each is painted once more when its page can measure, and
-        /// only once: what that second paint still estimates stays.</summary>
+        /// <summary>A price's size, and whether it stands on a line of its own.</summary>
+        internal struct PriceFit { internal float Size; internal bool OwnLine; }
+
+        /// <summary>The whole amount stands beside the picture or the swatches when it
+        /// fits there, at 13 at the least; else it takes a line of its own, as wide as
+        /// the card. A card that shows neither has no wider place.</summary>
+        internal static PriceFit FitPrice(string amount, bool picture, bool swatches, Func<float, float> widthAt)
+        {
+            bool fits;
+            float size = TextFitRules.PriceSize(amount, PriceColumn(picture, swatches), widthAt, out fits);
+            if (fits || !(picture || swatches)) return new PriceFit { Size = size };
+            return new PriceFit { Size = TextFitRules.PriceSize(amount, CardInnerW, widthAt, out fits), OwnLine = true };
+        }
+
+        /// <summary>The three texts of a card that are fitted to a box: its name, its
+        /// price, and its description or a name style's preview.</summary>
+        internal enum CardText { Name, Price, Words }
+
+        /// <summary>The texts that were fitted by an estimate, because their label could
+        /// not be measured. Each waits until its own label can be, however many looks
+        /// that takes, and is then fitted again alone.</summary>
         internal sealed class SecondFits
         {
-            private readonly List<object> cards = new List<object>();
-            private bool painting;
+            /// <summary>The most texts that one look asks, whether they answer or not: a
+            /// page of 400 cards costs a look no more than a page of 40.</summary>
+            internal const int TextsALook = 12;
 
-            /// <summary>A card was painted: by an estimate or by measure. A card that was
-            /// released is noted as measured, since it has nothing to paint.</summary>
-            internal void Note(object card, bool estimated)
+            private readonly LinkedList<(object card, CardText text)> order = new LinkedList<(object card, CardText text)>();
+            private readonly Dictionary<(object card, CardText text), LinkedListNode<(object card, CardText text)>> waiting =
+                new Dictionary<(object card, CardText text), LinkedListNode<(object card, CardText text)>>();
+
+            /// <summary>A text was fitted, by an estimate or by measure. One that waits
+            /// already keeps its place in the line.</summary>
+            internal void Note(object card, CardText text, bool estimated)
             {
-                cards.Remove(card);
-                if (estimated && !painting) cards.Add(card);
+                LinkedListNode<(object card, CardText text)> node;
+                if (waiting.TryGetValue((card, text), out node) == estimated) return;
+                if (estimated) { waiting[(card, text)] = order.AddLast((card, text)); return; }
+                order.Remove(node);
+                waiting.Remove((card, text));
+            }
+
+            /// <summary>A card was released: none of its texts is to be fitted again.</summary>
+            internal void Forget(object card)
+            {
+                Note(card, CardText.Name, false);
+                Note(card, CardText.Price, false);
+                Note(card, CardText.Words, false);
             }
 
             /// <summary>The page was built again: its cards are gone.</summary>
-            internal void Clear() { cards.Clear(); }
+            internal void Clear() { order.Clear(); waiting.Clear(); }
 
-            /// <summary>One look: when the first card that stands on the page can be
-            /// measured, every card that stands there is painted. A card that does not
-            /// stand there waits, since its labels may have nothing to measure with.</summary>
-            internal int Repaint(Predicate<object> stands, Predicate<object> measures, Action<object> paint)
+            /// <summary>One look at the front of the line. A text goes behind the others
+            /// before it is asked, so one whose label cannot be measured, or whose card
+            /// does not stand on the page, holds up none. fit paints that text alone and
+            /// notes it, which takes a measured one out of the line. Returns how many
+            /// were fitted.</summary>
+            internal int Look(Predicate<object> stands, Func<object, CardText, bool> measures, Action<object, CardText> fit)
             {
-                int first = cards.FindIndex(stands);
-                if (first < 0 || !measures(cards[first])) return 0;
-                var due = cards.FindAll(stands);
-                cards.RemoveAll(stands);
-                painting = true;
-                try { foreach (var card in due) paint(card); }
-                finally { painting = false; }
-                return due.Count;
+                int fitted = 0;
+                for (int left = Math.Min(TextsALook, order.Count); left > 0 && order.Count > 0; left--)
+                {
+                    var node = order.First;
+                    order.RemoveFirst();
+                    order.AddLast(node);
+                    if (!stands(node.Value.card) || !measures(node.Value.card, node.Value.text)) continue;
+                    fit(node.Value.card, node.Value.text);
+                    fitted++;
+                }
+                return fitted;
             }
+        }
+
+        /// <summary>What the box of one of the page's two lines was fitted for: the
+        /// words, the width at which they wrap, and whether its height is an estimate,
+        /// because nothing could be measured. An estimate is due again at the same
+        /// width.</summary>
+        internal sealed class LineFit
+        {
+            private string words = "";
+            private float width;
+            private bool estimated;
+
+            internal bool Says(string text) { return text == words; }
+            internal bool Due(float at) { return estimated || Math.Abs(at - width) >= 0.5f; }
+            internal void Note(string text, float at, bool guessed) { words = text; width = at; estimated = guessed; }
+            internal void Clear() { Note("", 0f, false); }
         }
 
         // ── The trail preview and what covers the page (shop fix 9, rules 6 and 14) ─
@@ -1053,8 +1172,8 @@ namespace CompetitiveRounds
         /// <summary>Where a running trail preview stands now. Nothing covers the page:
         /// above it. The shop's own artist picker alone covers the Shop: the same trail
         /// goes on behind the picker. Any other cover ends it: a popup (also one over
-        /// that picker), a report or a ban window, another picker, or a picker over a
-        /// page that is not the Shop.</summary>
+        /// that picker), a report or a ban window, another picker (also the admins' picker
+        /// of an artist over that one), or a picker over a page that is not the Shop.</summary>
         internal static TrailPlace TrailUnder(bool pageHidden, bool shopVisible, bool shopPickerOpen, bool otherCover)
         {
             if (!pageHidden) return TrailPlace.Above;

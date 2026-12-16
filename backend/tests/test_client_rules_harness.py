@@ -1697,6 +1697,8 @@ _FIT_CASES = [
     "mutant fit-half-pair: a cut through a surrogate pair reds the pair claim",
     "mutant fit-dots-over: dots added after the fit red the within-the-box claim",
     "mutant fit-twice: a name cut to its budget before it is measured reds the one-fit claim",
+    "mutant fit-one-size: an estimate at the label's own size reds the large-style claim",
+    "mutant runs-of-units: a colour run for each half of a pair reds the whole-runs claim",
     "fit: a label that cannot be measured is asked once for a text",
     "fit: 52 and 140 visible characters are whole, 53 and 141 are cut, measured or not, and a larger line cuts earlier",
 ]

@@ -913,7 +913,7 @@ def test_win_rate_unit_is_per_endpoint(ns):
         "exactly one handler may pre-scale win_rate, and it must be the 1v2 "
         "one. Found it in %r. If a NEW endpoint started pre-scaling, its "
         "renderer must drop its own 100* too; if ovt_leaderboard STOPPED, "
-        "_lb_line_ovt must start scaling and NativeUI.cs:7367 must change "
+        "_lb_line_ovt must start scaling and NativeUI.cs:7429 must change "
         "with it." % (scaled,))
 
     for label, fn, needle in (
@@ -983,7 +983,7 @@ def test_the_sql_boards_win_rate_value_is_a_fraction():
     """1v1 and 2v2 produce win_rate in SQL, so PostgreSQL evaluates the
     handler's own expression here and the test reads the number back.
 
-    The renderers on both sides multiply by 100 (NativeUI.cs:5992, NativeUI.cs:29441).
+    The renderers on both sides multiply by 100 (NativeUI.cs:6054, NativeUI.cs:30075).
     Wrapping either expression as `100 * ROUND(...)` therefore ships a rate
     100x too large, and it is that VALUE this rejects -- the substring
     assertions above stay green through exactly that edit.
@@ -1021,11 +1021,11 @@ def test_the_python_boards_win_rate_value_has_its_own_endpoints_unit():
     ovt = _py_win_rate_value("ovt_leaderboard")
     assert 0.0 < ffa <= 1.0, (
         "ffa_leaderboard returns win_rate=%r for %d wins in %d games; the FFA "
-        "table multiplies by 100 (NativeUI.cs:5992), so this is %r times too "
+        "table multiplies by 100 (NativeUI.cs:6054), so this is %r times too "
         "large" % (ffa, WR_WINS, WR_GAMES, round(ffa * 100)))
     assert ovt > 1.0, (
         "ovt_leaderboard returns win_rate=%r; the 1v2 row does NOT scale "
-        "(NativeUI.cs:7367, _lb_line_ovt), so a fraction here prints as 1%%" % ovt)
+        "(NativeUI.cs:7429, _lb_line_ovt), so a fraction here prints as 1%%" % ovt)
     assert abs(ovt - 100.0 * ffa) < 0.2, (
         "the two are meant to be the same rate in different units: %r vs %r"
         % (ovt, ffa))

@@ -11,15 +11,20 @@ namespace CompetitiveRounds
     internal sealed class InputSurface : MonoBehaviour
     {
         private static readonly List<InputSurface> open = new List<InputSurface>();
+        private static readonly bool[] none = new bool[0];
 
         private void OnEnable() { InputSurfaceRules.Shown(open, this); }
         private void OnDisable() { InputSurfaceRules.Gone(open, this); }
 
-        /// <summary>Per open surface, in their order: does the handler stand under its root.</summary>
+        /// <summary>Per open surface, in their order: does the handler stand under its root.
+        /// With none open, as in most frames, no array is made: the shop's look asks this in
+        /// every frame.</summary>
         internal static bool[] Under(Transform handler)
         {
-            var under = new bool[open.Count];
-            for (int i = 0; i < under.Length; i++) under[i] = handler.IsChildOf(open[i].transform);
+            int count = open.Count;
+            if (count == 0) return none;
+            var under = new bool[count];
+            for (int i = 0; i < count; i++) under[i] = handler.IsChildOf(open[i].transform);
             return under;
         }
 

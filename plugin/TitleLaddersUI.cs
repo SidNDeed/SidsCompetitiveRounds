@@ -536,7 +536,9 @@ namespace CompetitiveRounds
                 }
             };
             // The purchase statement is the ordinary Shop row's, byte for byte
-            // (NativeUI.CreateShopRow's buy button): one wire contract.
+            // (NativeUI.CreateShopRow's buy button): one wire contract. Like the
+            // row's, it keeps the order of the page (shop fix 9, rules 1 and 2).
+            NativeUI.KeepShopOrder();
             ApiClient.PurchaseItem(id, r.sku, pcb);
         }
 
@@ -571,6 +573,7 @@ namespace CompetitiveRounds
             // sends `item_id` and its authentication fields and no name at
             // all, so this string never leaves the client.
             string wanted = r.name;
+            NativeUI.KeepShopOrder();   // shop fix 9 (rules 1 and 2): the title worn until now may stand among the cards
             ApiClient.SetActiveTitle(id, r.item_id, (ok, resp) =>
             {
                 equipInFlight = false;

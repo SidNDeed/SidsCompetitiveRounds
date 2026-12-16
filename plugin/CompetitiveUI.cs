@@ -582,12 +582,13 @@ namespace CompetitiveRounds
             // the picker, and above again when it closes. Every other cover ends it in
             // the frame it opens: a popup (also one over that picker), the report
             // windows, the Bans page's windows, any other picker, and a picker over a
-            // page that is not the Shop.
+            // page that is not the Shop. A window that hides no page (the admins' picker
+            // of an artist) ends it over the shop's picker, and leaves it alone otherwise.
             if (TrailPreview.IsActive)
             {
                 var shopPicker = NativeUI.ShopPickerCover;
                 var place = ShopRules.TrailUnder(PageImguiHidden, NativeUI.IsOpen && NativeUI.CurrentTab == 4, shopPicker != null,
-                    PopupCoversPage || BanAdminUI.AnyOpen || PlayerReportUI.AnyOpen);
+                    PopupCoversPage || BackdroplessModalOpen);
                 if (place == ShopRules.TrailPlace.Stop) TrailPreview.Stop();
                 else TrailPreview.Under(place == ShopRules.TrailPlace.Behind ? shopPicker : null);
             }

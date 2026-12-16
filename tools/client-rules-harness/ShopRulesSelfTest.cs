@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Text;
 
@@ -37,6 +38,7 @@ namespace CompetitiveRounds
             PickerCases(r);
             PinCases(r);
             HoldCases(r);
+            EquipCases(r);
             FeedCases(r);
             NoticeCases(r);
             FieldCases(r);
@@ -50,7 +52,7 @@ namespace CompetitiveRounds
         private enum Gone
         {
             Nothing, Time, Binding, Showing, Scroll, Layout, Buttons, Hit, Leaving, Picture, Children, Repaint,
-            HeldBinding, HeldShowing, Once, Submit, Fresh, Gate, Exit
+            HeldBinding, HeldShowing, Once, Submit, Fresh, Gate, Exit, Teardown, FaceYields, EyeCounts
         }
 
         /// <summary>A card's four actions, in the order of its button row.</summary>
@@ -100,6 +102,8 @@ namespace CompetitiveRounds
                 if (gone == Gone.Picture) d.Look(active, eye, FrameOf(frame) + 1, now);
             }
 
+            internal void End() { if (gone != Gone.Teardown) d.End(); }
+
             internal bool Arms(Sight hit, int frame, long now)
             {
                 pressed = gone == Gone.Hit ? last : See(hit);
@@ -120,8 +124,11 @@ namespace CompetitiveRounds
                 return fires;
             }
 
-            /// <summary>A Submit, as the callbacks decide it: Buy and Set Active ask
-            /// the card's stamp, Preview and Artist ask nothing.</summary>
+            /// <summary>A Submit, which stands here for every call of a button that no
+            /// release of the pointer made, as the callbacks decide it: Buy and Set Active
+            /// ask the card's stamp, Preview and Artist ask nothing. In the game the
+            /// broadcast seat makes such calls; a keyboard's or gamepad's Submit does not
+            /// reach the shop's buttons (OVERLAY-NAV-1).</summary>
             internal bool Submits(BindStamp bind, CardAct act, Sight card, int frame, long now)
             {
                 if (gone == Gone.Submit && !Arms(card, frame, now)) return false;
@@ -167,13 +174,15 @@ namespace CompetitiveRounds
         }
 
         /// <summary>The page's frames as the game runs them, with two cards, a pointer
-        /// and a scroll. A control's Update runs before the page's tick
+        /// and a scroll. A card has a click of its own, which marks it and gives way to its
+        /// buttons; the look does not give way. A control's Update runs before the page's tick
         /// (controlsFirst) or after it; a held press's release is decided at the
         /// tick's start at the latest (ClickHandler.FlushRelease). The tick looks,
         /// then repaints.</summary>
         private sealed class DwellPage
         {
             private readonly TestDwell rule;
+            private readonly Gone gone;
             private readonly bool controlsFirst;
             private int frame = 10;
             private long ms = 1000;
@@ -181,7 +190,9 @@ namespace CompetitiveRounds
             private bool pressed;
             private DwellCard pressedCard;
             private CardAct pressedAct;
+            private DwellCard face;   // the card whose own click holds the press
 
+            internal string Marked = "";   // the item that a card's own click marked; empty: none
             internal readonly DwellCard A = new DwellCard("a", 0f), B = new DwellCard("b", 308f);
             internal readonly List<string> Calls = new List<string>();
             internal int Visits;        // cards that the looks tested
@@ -190,7 +201,7 @@ namespace CompetitiveRounds
             internal Action Arrives;    // runs once, at the next frame's start
             internal Action Repaints;   // runs once, in the next tick's repaint
 
-            internal DwellPage(Gone gone, bool controlsFirst) { rule = new TestDwell(gone); this.controlsFirst = controlsFirst; }
+            internal DwellPage(Gone gone, bool controlsFirst) { rule = new TestDwell(gone); this.gone = gone; this.controlsFirst = controlsFirst; }
 
             internal string Called { get { return Calls.Count == 0 ? "nothing" : string.Join(" ", Calls); } }
             internal bool DwellEnded { get { return rule.Card == null && rule.Stood(ms) == 0; } }
@@ -234,6 +245,10 @@ namespace CompetitiveRounds
                 Frame(16, up: true);
             }
 
+            /// <summary>The overlay closes: its teardown runs, and no look until it opens
+            /// again.</summary>
+            internal void Close() { rule.End(); }
+
             /// <summary>The last press's release reaches the rule a second time.</summary>
             internal void ReleaseAgain() { if (rule.Fires(SightOf(pressedCard))) Act(pressedCard, pressedAct); }
 
@@ -249,14 +264,26 @@ namespace CompetitiveRounds
             }
             private CardAct? ActUnder(DwellCard c) { return Covers(c) ? c.ActAt(pointX - c.X, pointY - Scroll) : null; }
 
+            /// <summary>The card whose own click takes a click here.</summary>
+            private DwellCard FaceUnder()
+            {
+                foreach (var c in new[] { A, B }) if (Covers(c) && (gone == Gone.FaceYields || ActUnder(c) == null)) return c;
+                return null;
+            }
+
             private Sight Under()
             {
-                foreach (var c in new[] { A, B }) { Visits++; if (Covers(c)) return SightOf(c); }
+                foreach (var c in new[] { A, B })
+                {
+                    Visits++;
+                    if (Covers(c)) return gone == Gone.EyeCounts && ActUnder(c) != null ? new Sight() : SightOf(c);
+                }
                 return new Sight();
             }
 
             private void Press()
             {
+                face = FaceUnder();
                 pressed = false;
                 foreach (var c in new[] { A, B })
                 {
@@ -272,12 +299,15 @@ namespace CompetitiveRounds
 
             private void Release()
             {
+                if (face != null && FaceUnder() == face) Marked = Marked == face.Item ? "" : face.Item;
+                face = null;
                 if (!pressed) return;
                 pressed = false;
                 if (rule.Fires(SightOf(pressedCard)) && ActUnder(pressedCard) == pressedAct) Act(pressedCard, pressedAct);
             }
 
-            /// <summary>A Submit on A's button, wherever the pointer stands.</summary>
+            /// <summary>A call of A's button that no pointer made (TestDwell.Submits),
+            /// wherever the pointer stands.</summary>
             private void Submit(CardAct? act)
             {
                 if (act != null && Shop && A.Shown && rule.Submits(A.Bind, act.Value, SightOf(A), frame, ms)) Act(A, act.Value);
@@ -425,8 +455,10 @@ namespace CompetitiveRounds
             return p.Calls.Count == 0;
         }
 
-        /// <summary>The frame that first sees the card lasts 300 ms: the player saw the
-        /// card only at its end.</summary>
+        /// <summary>The time counts after the first frame that saw the card. When that
+        /// frame lasts 300 ms, the player saw the card only at its end. When it lasts
+        /// 50 ms, a press 150 ms after the first look is refused and one 200 ms after it
+        /// counts.</summary>
         private static bool ClaimSlowFrame(Gone gone, bool controlsFirst, out string why)
         {
             var p = new DwellPage(gone, controlsFirst);
@@ -434,8 +466,17 @@ namespace CompetitiveRounds
             p.PointAt(p.A, CardAct.Buy);
             p.Frame(16);
             p.Click(300, true);
-            why = "after one frame of 300 ms " + p.Called;
-            return p.Calls.Count == 0;
+            DwellPage soon = new DwellPage(gone, controlsFirst), due = new DwellPage(gone, controlsFirst);
+            foreach (var page in new[] { soon, due })
+            {
+                page.PointAt(page.A, CardAct.Buy);
+                page.Frame(16);
+                page.Frame(50);
+            }
+            soon.Click(100, true);
+            due.Click(150, true);
+            why = "after one frame of 300 ms " + p.Called + "; after one of 50 ms, 150 ms from the first look " + soon.Called + ", 200 ms from it " + due.Called;
+            return p.Calls.Count == 0 && soon.Calls.Count == 0 && due.Called == "Buy:a";
         }
 
         private static bool ClaimChildren(Gone gone, bool controlsFirst, out string why)
@@ -447,6 +488,28 @@ namespace CompetitiveRounds
             p.Click(16, true);
             why = "from the picture to the button " + p.Called;
             return p.Called == "Preview:a";
+        }
+
+        /// <summary>A press on Preview does not mark the card, and neither does one on Buy that
+        /// the rule refuses. A click on the picture marks it, and another takes the mark off.</summary>
+        private static bool ClaimOwnClick(Gone gone, bool controlsFirst, out string why)
+        {
+            var p = new DwellPage(gone, controlsFirst);
+            p.PointAt(p.A, CardAct.Preview);
+            p.Rest();
+            p.Click(16, true);
+            var q = new DwellPage(gone, controlsFirst);
+            q.PointAt(q.A, CardAct.Buy);
+            q.Frame(16);
+            q.Click(16, false);
+            var s = new DwellPage(gone, controlsFirst);
+            s.PointAtPicture(s.A);
+            s.Click(16, true);
+            string once = s.Marked;
+            s.Click(16, false);
+            why = "Preview: called " + p.Called + ", marked '" + p.Marked + "'; Buy at once: called " + q.Called + ", marked '" + q.Marked
+                  + "'; the picture: marked '" + once + "', then '" + s.Marked + "'";
+            return p.Called == "Preview:a" && p.Marked == "" && q.Calls.Count == 0 && q.Marked == "" && once == "a" && s.Marked == "";
         }
 
         private static bool ClaimSamePaint(Gone gone, bool controlsFirst, out string why)
@@ -504,7 +567,7 @@ namespace CompetitiveRounds
             return one == "Buy:a" && p.Called == "Buy:a";
         }
 
-        /// <summary>The pointer stands elsewhere: a Submit on each action acts on a
+        /// <summary>The pointer stands elsewhere: such a call of each action acts on a
         /// card that was bound long ago.</summary>
         private static bool ClaimSubmit(Gone gone, bool controlsFirst, out string why)
         {
@@ -562,6 +625,22 @@ namespace CompetitiveRounds
             p.Shop = true;
             p.Click(16, true);
             why = "dwell ended " + ended + ", a press at the return " + p.Called;
+            return ended && p.Calls.Count == 0;
+        }
+
+        /// <summary>The overlay closes over a held press and opens again: the release does
+        /// nothing, and neither does a press at once after the return. The cards keep
+        /// their last hide here, so the teardown alone has to end the dwell.</summary>
+        private static bool ClaimTeardown(Gone gone, bool controlsFirst, out string why)
+        {
+            var p = Rested(gone, controlsFirst);
+            p.Frame(16, down: true);
+            p.Close();
+            bool ended = p.DwellEnded;
+            p.Frame(16, up: true);
+            string held = p.Called;
+            p.Click(16, true);
+            why = "dwell ended " + ended + ", the held press " + held + ", a press at the return " + p.Called;
             return ended && p.Calls.Count == 0;
         }
 
@@ -639,6 +718,12 @@ namespace CompetitiveRounds
                    Both(ClaimOffTab, Gone.Nothing, out a), a, Both(ClaimOffTab, Gone.Gate, out b), b);
             Mutant(r, "mutant dwell-stays: a dwell that outlives its visit reds the exit claim",
                    Both(ClaimExit, Gone.Nothing, out a), a, Both(ClaimExit, Gone.Exit, out b), b);
+            Mutant(r, "mutant dwell-teardown: a dwell that the overlay's teardown leaves reds the teardown claim",
+                   Both(ClaimTeardown, Gone.Nothing, out a), a, Both(ClaimTeardown, Gone.Teardown, out b), b);
+            Mutant(r, "mutant face-keeps: a card's own click that does not give way to its buttons reds the own-click claim",
+                   Both(ClaimOwnClick, Gone.Nothing, out a), a, Both(ClaimOwnClick, Gone.FaceYields, out b), b);
+            Mutant(r, "mutant dwell-yields: a look that gives way to the buttons too reds the own-click claim",
+                   Both(ClaimOwnClick, Gone.Nothing, out a), a, Both(ClaimOwnClick, Gone.EyeCounts, out b), b);
         }
 
         // ── Shop fix 8 (HIGH 2): every visible card gets a slot when the plan fits ─
@@ -736,29 +821,33 @@ namespace CompetitiveRounds
         // ── Shop fix 8 (MEDIUM 1), shop fix 9 (rules 4, 9 and 13): an open picker follows a refresh ─
 
         /// <summary>What a mutant of the picker does not see.</summary>
-        private enum Unseen { Nothing, New, RosterAndTicks, ClickPaint }
+        private enum Unseen { Nothing, New, RosterAndTicks, ClickPaint, Search, Count }
 
         /// <summary>The page's half of the artist picker: a click picks and paints, a
-        /// refresh plans from the ticks, settles, and paints only when told. The rows
-        /// on the screen come from the real filter; on a mutant another filter, which
-        /// misses a part, says whether to paint.</summary>
+        /// refresh plans from the ticks, settles, and paints only when what the picker
+        /// shows has moved. The rows on the screen come from the real filter; on a mutant
+        /// another filter, which misses a part, says whether to paint.</summary>
         private sealed class PickerPage
         {
-            private readonly ArtistFilter filter = new ArtistFilter();
-            private readonly ArtistFilter judge;
+            private readonly ArtistFilter filter, judge;
             private readonly Unseen unseen;
             private bool open;
 
             internal readonly List<Item> Items = Fx();
             internal List<string> Newest = new List<string>();
+            internal string Search = "";   // typed into the picker
             internal string Rows = "";   // what the open picker shows
+            internal string Count = "";
             internal int Paints;         // since it opened
 
             internal PickerPage(Unseen unseen)
             {
                 this.unseen = unseen;
-                judge = unseen == Unseen.New || unseen == Unseen.RosterAndTicks ? new ArtistFilter() : filter;
+                filter = new ArtistFilter(k => unseen == Unseen.Search || Keeps(k));
+                judge = unseen == Unseen.New || unseen == Unseen.RosterAndTicks || unseen == Unseen.Count ? new ArtistFilter(Keeps) : filter;
             }
+
+            private bool Keeps(string key) { return key.IndexOf(Search, StringComparison.OrdinalIgnoreCase) >= 0; }
 
             internal void Open()
             {
@@ -778,19 +867,22 @@ namespace CompetitiveRounds
             internal void Refresh()
             {
                 var plan = Build(In(Items, artists: filter.Ticked, newest: Newest));
-                bool told = filter.Settle(Newest.Count > 0, plan.ArtistRoster, plan.ArtistsKept);
-                if (unseen == Unseen.New) told = judge.Settle(false, plan.ArtistRoster, plan.ArtistsKept);
-                if (unseen == Unseen.RosterAndTicks) told = judge.Settle(Newest.Count > 0, null, null);
-                if (told && open) Paint(true);
+                filter.Settle(Newest.Count > 0, plan.ArtistRoster, plan.ArtistsKept);
+                if (unseen == Unseen.New) judge.Settle(false, plan.ArtistRoster, plan.ArtistsKept);
+                if (unseen == Unseen.RosterAndTicks) judge.Settle(Newest.Count > 0, null, null);
+                if (unseen == Unseen.Count) judge.Settle(Newest.Count > 0, plan.ArtistRoster.FindAll(Keeps), plan.ArtistsKept);
+                if (open && judge.Moved()) Paint(true);
             }
 
             private void Paint(bool recorded)
             {
                 Paints++;
                 var rows = new List<string>();
-                foreach (var key in filter.Choices())
+                var all = filter.Choices();
+                foreach (var key in all.FindAll(Keeps))
                     rows.Add((filter.IsTicked(key) ? "[X] " : "[ ] ") + (key == AllFilter ? "All" : key == NewFilter ? "New" : key));
                 Rows = string.Join(", ", rows);
+                Count = rows.Count + " of " + all.Count;
                 if (recorded) judge.NotePaint();
             }
         }
@@ -847,6 +939,32 @@ namespace CompetitiveRounds
                    && p.Rows == "[X] All, [ ] New, [ ] Nix, [ ] Ola, [ ] House" && p.Paints == 2;
         }
 
+        /// <summary>The picker's search keeps one name, and the player presses its row. A
+        /// refresh that brings a new name for one that the search hides paints nothing.</summary>
+        private static bool ClaimHiddenName(Unseen unseen, out string why)
+        {
+            var p = new PickerPage(unseen) { Search = "nix" };
+            p.Open();
+            p.Items.RemoveAll(it => it.ArtistName == "Ola");
+            p.Items.Add(I("face", "fc_late", 200, artist: "Pia"));
+            p.Refresh();
+            why = "paints " + p.Paints + ", rows " + p.Rows + ", " + p.Count;
+            return p.Paints == 0 && p.Rows == "[ ] Nix" && p.Count == "1 of 4";
+        }
+
+        /// <summary>A name that the search hides leaves the list: one paint shows the new
+        /// count above the same row.</summary>
+        private static bool ClaimHiddenCount(Unseen unseen, out string why)
+        {
+            var p = new PickerPage(unseen) { Search = "nix" };
+            p.Open();
+            string before = p.Count;
+            p.Items.RemoveAll(it => it.ArtistName == "Ola");
+            p.Refresh();
+            why = "paints " + p.Paints + ", rows " + p.Rows + ", " + before + " then " + p.Count;
+            return p.Paints == 1 && p.Rows == "[ ] Nix" && before == "1 of 4" && p.Count == "1 of 3";
+        }
+
         /// <summary>Two refreshes of a page with a ticked name, and nothing new.</summary>
         private static bool NothingChanged(out string why)
         {
@@ -865,11 +983,13 @@ namespace CompetitiveRounds
         private static bool TickOrder(out string why)
         {
             var roster = new List<string> { "Nix", "Ola", HouseArtist };
-            var f = new ArtistFilter();
+            var f = new ArtistFilter(k => true);
             f.Settle(false, roster, new List<string> { "Nix", "Ola" });
             f.NotePaint();
-            bool order = f.Settle(false, roster, new List<string> { "Ola", "Nix" });
-            bool less = f.Settle(false, roster, new List<string> { "Ola" });
+            f.Settle(false, roster, new List<string> { "Ola", "Nix" });
+            bool order = f.Moved();
+            f.Settle(false, roster, new List<string> { "Ola" });
+            bool less = f.Moved();
             why = "another order differs " + order + ", a tick less differs " + less;
             return !order && less;
         }
@@ -887,6 +1007,10 @@ namespace CompetitiveRounds
                    ClaimOnePaint(Unseen.Nothing, out a), a, ClaimOnePaint(Unseen.ClickPaint, out b), b);
             Mutant(r, "mutant picker-tick-stays: a click's paint that is not recorded reds the rejected-pick claim",
                    ClaimRejectedPick(Unseen.Nothing, out a), a, ClaimRejectedPick(Unseen.ClickPaint, out b), b);
+            Mutant(r, "mutant picker-whole-roster: a paint for a name that the search hides reds the hidden-name claim",
+                   ClaimHiddenName(Unseen.Nothing, out a), a, ClaimHiddenName(Unseen.Search, out b), b);
+            Mutant(r, "mutant picker-old-count: rows blind to the number of names red the hidden-count claim",
+                   ClaimHiddenCount(Unseen.Nothing, out a), a, ClaimHiddenCount(Unseen.Count, out b), b);
         }
 
         // ── Shop fix 9 (rules 2, 10 and 11): what the player wears stands first and has a place ─
@@ -900,6 +1024,8 @@ namespace CompetitiveRounds
 
         private static PlanInput Wearing(Worn w, PlanInput inp) { inp.Worn = w; return inp; }
         private static List<string> L(params string[] skus) { return new List<string>(skus); }
+        /// <summary>How many cards of a section the player wears. Without a press they lead it.</summary>
+        private static int Pins(Section s) { return s.Cards.FindAll(c => c.Worn).Count; }
 
         /// <summary>The page's half (RefreshShop), slot by slot: the moves, then the
         /// ops, a card made while the pool has room. It keeps what every slot shows.</summary>
@@ -1033,7 +1159,7 @@ namespace CompetitiveRounds
             var maps = build(Wearing(w, In(Fx(), CatMaps)));
             var trails = build(Wearing(w, In(Fx(), CatTrails)));
             why = "";
-            foreach (var s in maps.Sections) if (s.Shown) why += s.Id + " pins " + s.Pins + "; ";
+            foreach (var s in maps.Sections) if (s.Shown) why += s.Id + " pins " + Pins(s) + "; ";
             bool mapsOnly = why == "Colors pins 0; ";
             why += "trails " + J(Skus(trails[Sec.Trails]));
             return mapsOnly && !trails[Sec.Faces].Shown && J(Skus(trails[Sec.Trails])) == "tr_comet,tr_mist,tr_dust";
@@ -1048,7 +1174,7 @@ namespace CompetitiveRounds
             var w = new Worn { Trail = "dn_spin", PlayerEffect = "util_hide_gold", MapColors = L("dn_spin", "util_hide_gold") };
             var p = build(Wearing(w, In(fx, selected: "nt_glow", active: x => x.Sku == "util_hide_gold", prev: x => x.Sku == "tr_comet")));
             int pins = 0;
-            foreach (var s in p.Sections) pins += s.Pins;
+            foreach (var s in p.Sections) pins += Pins(s);
             why = "pins " + pins + " colours " + J(Skus(p[Sec.Colors])) + "; ";
             return pins == 0 && J(Skus(p[Sec.Colors])) == "mc_gold,mc_sky,mc_custom";
         }
@@ -1060,7 +1186,7 @@ namespace CompetitiveRounds
             string maps = J(Skus(p[Sec.Colors])), styles = J(Skus(p[Sec.Nametags]));
             why = "colours " + maps + " styles " + styles;
             return maps == "mc_sky,mc_custom,mc_gold" && styles == "nt_red,nt_glow,nt_bold,nt_neon"
-                   && p[Sec.Colors].Pins == 2 && p[Sec.Nametags].Pins == 2;
+                   && Pins(p[Sec.Colors]) == 2 && Pins(p[Sec.Nametags]) == 2;
         }
 
         /// <summary>A face part is worn when its slot and its id are the selected ones;
@@ -1094,7 +1220,7 @@ namespace CompetitiveRounds
             {
                 var l = new List<string>();
                 foreach (var s in build(Wearing(new Worn { TitleSku = sku, TitleName = name }, In(items))).Sections)
-                    for (int i = 0; i < s.Pins; i++) l.Add(s.Cards[i].It.Sku);
+                    for (int i = 0; i < Pins(s); i++) l.Add(s.Cards[i].It.Sku);
                 return J(l);
             };
             string one = pinned(null, "Solo"), two = pinned(null, "Champion"), bySku = pinned("tt_b", "Champion"), gone = pinned("tt_gone", "Solo");
@@ -1111,8 +1237,8 @@ namespace CompetitiveRounds
             var searched = build(Wearing(w, In(Fx(), search: "zzz")));
             string cards = J(Skus(all[Sec.TitlesPaid])), found = J(Skus(searched[Sec.TitlesPaid]));
             why = "with the ladders " + cards + " with a search " + found;
-            return all.LaddersShown && cards == "tt_paid_two,bd_odd,tt_paid" && all[Sec.TitlesPaid].Pins == 0
-                   && !searched.LaddersShown && found == "tt_rung" && searched[Sec.TitlesPaid].Pins == 1;
+            return all.LaddersShown && cards == "tt_paid_two,bd_odd,tt_paid" && Pins(all[Sec.TitlesPaid]) == 0
+                   && !searched.LaddersShown && found == "tt_rung" && Pins(searched[Sec.TitlesPaid]) == 1;
         }
 
         /// <summary>The first sections fill the pool; the worn trail and the worn cursor
@@ -1201,10 +1327,11 @@ namespace CompetitiveRounds
                 foreach (var s in plan.Sections)
                 {
                     if (!s.Shown) continue;
-                    pins += s.Pins;
+                    int first = Pins(s);
+                    pins += first;
                     cards += s.Cards.Count;
                     var on = page.On(s.Id);
-                    for (int i = 0; i < s.Pins; i++) led &= i < on.Count && on[i] == s.Cards[i].It.Sku;
+                    for (int i = 0; i < first; i++) led &= i < on.Count && on[i] == s.Cards[i].It.Sku;
                 }
                 int want = Math.Min(cards, Math.Max(CardCap, pins));
                 grown = Math.Max(grown, page.Made);
@@ -1229,7 +1356,7 @@ namespace CompetitiveRounds
                 for (int i = 0; i < s.Cards.Count; i++)
                 {
                     if (s.Cards[i].Pinned) marked.Add(s.Cards[i].It.Sku);
-                    first &= s.Cards[i].Pinned == (i < s.Pins);
+                    first &= s.Cards[i].Worn == (i < Pins(s));
                 }
             bool same = p.Total == Build(In(Fx())).Total;
             why = "trails " + trails + " free " + free + " styles " + styles + " marked " + J(marked) + " the first ones " + first + " none twice " + same;
@@ -1249,7 +1376,7 @@ namespace CompetitiveRounds
             {
                 var sec = p.Sections[s];
                 var passed = Skus(plain.Sections[s]);
-                sec.Pins -= sec.Cards.RemoveAll(c => c.Pinned && !passed.Contains(c.It.Sku));
+                sec.Cards.RemoveAll(c => c.Worn && !passed.Contains(c.It.Sku));
                 sec.Shown = sec.Cards.Count > 0;
             }
             return p;
@@ -1262,12 +1389,11 @@ namespace CompetitiveRounds
             foreach (var it in inp.Items)
             {
                 int s = SectionOfKind(it.Kind);
-                if (s < 0 || !IsWorn(it, inp.Worn, inp.Items)) continue;
+                if (s < 0 || !IsWorn(it, inp.Worn, TitleWorn(inp.Worn, inp.Items))) continue;
                 if (s == (int)Sec.TitlesFree && it.Price > 0) s = (int)Sec.TitlesPaid;
                 var sec = p.Sections[s];
                 if (Skus(sec).Contains(it.Sku)) continue;
-                sec.Cards.Insert(0, new Card { It = it, Key = KeyOf(it), State = StateOf(it, inp), Pinned = true });
-                sec.Pins++;
+                sec.Cards.Insert(0, new Card { It = it, Key = KeyOf(it), State = StateOf(it, inp), Worn = true, Pinned = true });
                 sec.Shown = true;
             }
             return p;
@@ -1278,13 +1404,13 @@ namespace CompetitiveRounds
         {
             var p = Build(inp);
             foreach (var sec in p.Sections)
-                for (int i = sec.Pins; i < sec.Cards.Count; i++)
+                for (int i = Pins(sec), first = i; i < sec.Cards.Count; i++)
                 {
                     var c = sec.Cards[i];
                     if (!also(c.It)) continue;
-                    c.Pinned = true;
+                    c.Worn = c.Pinned = true;
                     sec.Cards.RemoveAt(i);
-                    sec.Cards.Insert(sec.Pins++, c);
+                    sec.Cards.Insert(first++, c);
                 }
             return p;
         }
@@ -1311,7 +1437,7 @@ namespace CompetitiveRounds
 
         private static Diff MutantSlotsInOrder(Plan held, Plan next, int[] slots, int cap)
         {
-            foreach (var s in next.Sections) s.Pins = 0;
+            foreach (var s in next.Sections) foreach (var c in s.Cards) c.Worn = c.Pinned = false;
             return Difference(held, next, slots, cap);
         }
 
@@ -1371,7 +1497,7 @@ namespace CompetitiveRounds
         // ── Shop fix 9 (rules 1 and 2): a press on the page moves no card ───
 
         /// <summary>What a mutant of the hold gets wrong.</summary>
-        private enum HoldFault { None, NoHold, EachPress, KeepsOn, LiveLists, ForgetsJoined, HiddenToo }
+        private enum HoldFault { None, NoHold, EachPress, KeepsOn, LiveLists, ForgetsJoined, HiddenToo, TicksOfBefore }
 
         /// <summary>The page with the shipped hold, or with it told one thing wrong, and
         /// what the player wears. An equip changes that set in place, as the page's does;
@@ -1379,60 +1505,106 @@ namespace CompetitiveRounds
         private sealed class WearingPage
         {
             private readonly PinHold hold = new PinHold();
-            private readonly PoolPage pool = new PoolPage(Difference);
+            private readonly PoolPage pool;
             private readonly HoldFault fault;
             private readonly PlanFn build;
-            private List<Item> items;
-            private HashSet<string> kept;   // EachPress, ForgetsJoined: the keys of what was worn at a press
-            private Worn atPress;           // LiveLists: what was worn at a press, in the lists that the equip changes
+            private Worn atPress;   // EachPress: what was worn at the last press; LiveLists: at the first, in the lists that the equip changes
+            private Plan first;     // ForgetsJoined: the plan that was painted at the first press
             internal readonly Worn On = new Worn { MapColors = L(), Nametags = L(), Faces = L() };
+            /// <summary>The artist ticks that the last plan left, as the page takes them over.</summary>
+            internal List<string> Ticked;
 
-            internal WearingPage(HoldFault fault, PlanFn build) { this.fault = fault; this.build = build; }
+            internal WearingPage(HoldFault fault, PlanFn build) : this(fault, build, Difference) { }
+            internal WearingPage(HoldFault fault, PlanFn build, PoolDiffFn diff) { this.fault = fault; this.build = build; pool = new PoolPage(diff); }
 
-            /// <summary>A refresh while the page shows this view.</summary>
+            /// <summary>A refresh while the page shows this view. The artists that the plan
+            /// keeps belong to the view.</summary>
             internal void Show(string view, PlanInput inp)
             {
-                items = inp.Items;
                 inp.Worn = On;
-                inp.First = hold.First(fault == HoldFault.KeepsOn ? "one" : view, pool.Held);
-                if (inp.First == null) { kept = null; atPress = null; }
-                else if (kept != null) inp.First = kept;
-                else if (fault == HoldFault.LiveLists) inp.First = WornKeys(atPress);
-                else if (fault == HoldFault.HiddenToo)
-                    foreach (var sec in pool.Held.Sections)
-                        foreach (var c in sec.Cards)
-                            if (c.Pinned) inp.First.Add(c.Key);
-                pool.Refresh(build(inp));
+                inp.Painted = kept =>
+                {
+                    var artists = new List<string>(fault == HoldFault.TicksOfBefore ? inp.Artists : kept);
+                    var painted = hold.Order(fault == HoldFault.KeepsOn ? "one" : view + " " + J(artists), pool.Held);
+                    if (painted == null) { atPress = null; first = null; return null; }
+                    if (fault == HoldFault.EachPress || fault == HoldFault.LiveLists) return Anew(inp);
+                    if (fault == HoldFault.ForgetsJoined) return first;
+                    return fault == HoldFault.HiddenToo ? WithHidden(painted) : painted;
+                };
+                var plan = build(inp);
+                Ticked = new List<string>(plan.ArtistsKept);
+                pool.Refresh(plan);
             }
 
             /// <summary>A press on a card: the page tells the hold, then equips.</summary>
             internal void Press(Action<Worn> equip)
             {
-                if (fault == HoldFault.EachPress || (fault == HoldFault.ForgetsJoined && kept == null)) kept = WornKeys(On);
-                if (atPress == null) atPress = new Worn { Trail = On.Trail, MapColors = On.MapColors, Nametags = On.Nametags, Faces = On.Faces };
+                if (fault == HoldFault.EachPress)
+                    atPress = new Worn { Trail = On.Trail, MapColors = new List<string>(On.MapColors), Nametags = new List<string>(On.Nametags), Faces = new List<string>(On.Faces) };
+                else if (atPress == null) atPress = new Worn { Trail = On.Trail, MapColors = On.MapColors, Nametags = On.Nametags, Faces = On.Faces };
+                if (first == null) first = pool.Held;
                 if (fault != HoldFault.NoHold) hold.Pressed();
                 equip(On);
             }
 
-            private HashSet<string> WornKeys(Worn w)
+            /// <summary>The order that a new view would have with what was worn at a press. The
+            /// plan under way asks for its order before it reads what is worn.</summary>
+            private Plan Anew(PlanInput inp)
             {
-                var keys = new HashSet<string>();
-                foreach (var it in items)
-                    if (IsWorn(it, w, items)) keys.Add(KeyOf(it));
-                return keys;
+                inp.Worn = atPress;
+                inp.Painted = null;
+                var plan = Build(inp);
+                inp.Worn = On;
+                return plan;
+            }
+
+            private static Plan WithHidden(Plan painted)
+            {
+                var all = new Plan();
+                for (int s = 0; s < SectionCount; s++)
+                {
+                    all.Sections[s].Shown = true;
+                    all.Sections[s].Cards.AddRange(painted.Sections[s].Cards);
+                }
+                return all;
             }
 
             /// <summary>The skus of a section's cards on the screen, in order.</summary>
             internal List<string> Cards(Sec s) { return pool.On(s); }
             internal string Row(Sec s) { return J(pool.On(s)); }
             internal bool Honest { get { return pool.Honest(); } }
+            internal int Unslotted { get { return pool.Unslotted; } }
         }
 
         /// <summary>A plan that keeps the order and leaves a worn item without a card.</summary>
         private static Plan MutantWornWithoutCard(PlanInput inp)
         {
-            if (inp.First != null) inp.Worn = null;
+            var painted = inp.Painted;
+            inp.Painted = kept =>
+            {
+                var order = painted(kept);
+                if (order != null) inp.Worn = null;
+                return order;
+            };
             return Build(inp);
+        }
+
+        /// <summary>After a press the free titles are sorted by what is owned all the same.</summary>
+        private static Plan MutantOwnedFirst(PlanInput inp)
+        {
+            var p = Build(inp);
+            var free = p[Sec.TitlesFree].Cards;
+            var own = free.FindAll(c => c.It.Owned);
+            free.RemoveAll(c => c.It.Owned);
+            free.InsertRange(0, own);
+            return p;
+        }
+
+        /// <summary>The cards that only a press keeps have places past the cap, as worn ones do.</summary>
+        private static Diff MutantSlotsForKept(Plan held, Plan next, int[] slots, int cap)
+        {
+            foreach (var s in next.Sections) foreach (var c in s.Cards) c.Worn |= c.Pinned;
+            return Difference(held, next, slots, cap);
         }
 
         /// <summary>The page's equip: a trail is worn alone, map colours are several at
@@ -1502,9 +1674,9 @@ namespace CompetitiveRounds
             return maps == "mc_custom,mc_sky" && trails == "tr_comet" && faces == "fc_four,fc_three";
         }
 
-        /// <summary>Over the cap: the pressed card stays where it is, and an item that
-        /// becomes worn elsewhere stands first when its place has no card. The card at the
-        /// last place loses it to that one, so it stands first too.</summary>
+        /// <summary>Over the cap: the pressed card stays where it is. An item without a place
+        /// that becomes worn elsewhere gets one and leads. The card at the last place becomes
+        /// worn too: it keeps that place, and the one before it goes.</summary>
         private static bool ClaimWornPastTheCap(PlanFn build, out string why)
         {
             var items = ManyMaps(451, 1);   // mc_p000 costs more than the rest, so it stands last
@@ -1518,9 +1690,94 @@ namespace CompetitiveRounds
             page.On.MapColors.Add("mc_p000");
             page.Show("one", In(items, CatMaps));
             var maps = page.Cards(Sec.Colors);
-            why = "pressed at " + at + " then " + now + "; first " + maps[0] + " and " + maps[1] + ", " + maps.Count + " cards";
-            return at == 299 && now == at && maps[0] == "mc_p400" && maps[1] == "mc_p000" && maps.Contains("mc_p300")
-                   && maps.Count == CardCap && page.Honest;
+            why = "pressed at " + at + " then " + now + "; first " + maps[0] + ", last " + maps[maps.Count - 1] + ", " + maps.Count + " cards";
+            return at == 299 && now == at && maps[0] == "mc_p000" && maps.IndexOf("mc_p300") == 300 && maps[maps.Count - 1] == "mc_p400"
+                   && !maps.Contains("mc_p399") && maps.Count == CardCap && page.Honest;
+        }
+
+        /// <summary>401 worn map colours, and one of them taken off: it keeps no place past the
+        /// cap. 400 cards stand, the others in their order. The notice counts the one that went
+        /// among what matches, and not when the search leaves it out.</summary>
+        private static bool ClaimTakenOff(PoolDiffFn diff, out string why)
+        {
+            bool ok = true;
+            why = "";
+            foreach (string search in new[] { "", "zzz" })
+            {
+                var items = ManyMaps(430, 0);
+                var page = new WearingPage(HoldFault.None, Build, diff);
+                foreach (var sku in MapSkus(401)) page.On.MapColors.Add(sku);
+                page.Show("one", In(items, CatMaps, search: search));
+                var before = page.Cards(Sec.Colors);
+                int worn = before.Count;
+                page.Press(w => w.MapColors.Remove("mc_p200"));
+                page.Show("one", In(items, CatMaps, search: search));
+                var after = page.Cards(Sec.Colors);
+                before.Remove("mc_p200");
+                bool order = J(after) == J(before);
+                why += "search '" + search + "' worn " + worn + ", one taken off " + after.Count + ", the others in order " + order
+                       + ", without a card " + page.Unslotted + "; ";
+                ok &= worn == 401 && after.Count == CardCap && order && page.Unslotted == (search == "" ? 30 : 0) && page.Honest;
+            }
+            return ok;
+        }
+
+        /// <summary>The other presses that can change the order: a rung put on in the ladder's
+        /// dropdown, which has no card here; an equip before the player's stats came, which
+        /// then name what else is worn; the purchase of a free title that stands behind
+        /// another. None moves a card before the next view.</summary>
+        private static bool ClaimOtherPresses(HoldFault fault, PlanFn build, out string why)
+        {
+            var rung = new WearingPage(fault, build);
+            rung.On.TitleSku = "tt_paid";
+            rung.Show("one", In(Fx()));
+            string titles = rung.Row(Sec.TitlesPaid);
+            rung.Press(w => w.TitleSku = "tt_rung");
+            rung.Show("one", In(Fx()));
+            string titlesNow = rung.Row(Sec.TitlesPaid);
+            var early = new WearingPage(fault, build);
+            early.Show("one", In(Fx()));
+            string cards = early.Row(Sec.Colors) + " " + early.Row(Sec.Trails);
+            early.Press(w => { });
+            early.On.Trail = "tr_comet";
+            early.On.MapColors.Add("mc_custom");
+            early.Show("one", In(Fx()));
+            string cardsNow = early.Row(Sec.Colors) + " " + early.Row(Sec.Trails);
+            var items = Fx();
+            var two = I("title", "tt_free_two", 0);
+            items.Add(two);
+            var buy = new WearingPage(fault, build);
+            buy.Show("one", In(items));
+            string free = buy.Row(Sec.TitlesFree);
+            buy.Press(w => { });
+            two.Owned = true;
+            buy.Show("one", In(items));
+            string freeNow = buy.Row(Sec.TitlesFree);
+            buy.Show("two", In(items));
+            string freeNext = buy.Row(Sec.TitlesFree);
+            why = "a rung: " + titles + " then " + titlesNow + "; before the stats: " + cards + " then " + cardsNow
+                  + "; a purchase: " + free + " then " + freeNow + ", next view " + freeNext;
+            return titles == "tt_paid,tt_paid_two,bd_odd" && titlesNow == titles
+                   && cards == "mc_gold,mc_sky,mc_custom tr_mist,tr_dust,tr_comet" && cardsNow == cards
+                   && free == "tt_free_owned,tt_free,tt_free_two" && freeNow == free && freeNext == "tt_free_owned,tt_free_two,tt_free";
+        }
+
+        /// <summary>The only face of the ticked artist leaves the list while a press keeps the
+        /// order. The choice goes back to all, and that is another view: it is ordered anew at
+        /// once, and the next refresh, with the ticks that the page took over, moves nothing.</summary>
+        private static bool ClaimSettledChoice(HoldFault fault, out string why)
+        {
+            var page = new WearingPage(fault, Build);
+            page.Show("one", In(Fx(), artists: L("Ola")));
+            page.Press(w => w.MapColors.Add("mc_custom"));
+            var without = Fx();
+            without.RemoveAll(x => x.Sku == "fc_three");
+            page.Show("one", In(without, artists: L("Ola")));
+            string faces = page.Row(Sec.Faces), maps = page.Row(Sec.Colors);
+            page.Show("one", In(without, artists: page.Ticked));
+            string mapsNext = page.Row(Sec.Colors);
+            why = "faces " + faces + "; map colours " + maps + ", at the next refresh " + mapsNext;
+            return faces == "fc_two,fc_one,fc_four" && maps == "mc_custom,mc_gold,mc_sky" && mapsNext == maps;
         }
 
         /// <summary>A card that stood first only because it had no other place keeps that
@@ -1633,12 +1890,161 @@ namespace CompetitiveRounds
                    ClaimJoinedCard(HoldFault.None, out a), a, ClaimJoinedCard(HoldFault.ForgetsJoined, out b), b);
             Mutant(r, "mutant press-hidden-section: first cards of a hidden section that come back red the hidden-section claim",
                    ClaimHiddenSection(HoldFault.None, out a), a, ClaimHiddenSection(HoldFault.HiddenToo, out b), b);
+            Mutant(r, "mutant slots-for-kept: a place past the cap for a card that is no longer worn reds the taken-off claim",
+                   ClaimTakenOff(Difference, out a), a, ClaimTakenOff(MutantSlotsForKept, out b), b);
+            Mutant(r, "mutant press-untold: a rung or an equip before the stats that the hold does not hear of reds the other-presses claim",
+                   ClaimOtherPresses(HoldFault.None, Build, out a), a, ClaimOtherPresses(HoldFault.NoHold, Build, out b), b);
+            Mutant(r, "mutant press-owned-first: free titles sorted by what is owned after a press red the other-presses claim",
+                   ClaimOtherPresses(HoldFault.None, Build, out a), a, ClaimOtherPresses(HoldFault.None, MutantOwnedFirst, out b), b);
+            Mutant(r, "mutant press-old-ticks: an order asked with the ticks of before reds the settled-choice claim",
+                   ClaimSettledChoice(HoldFault.None, out a), a, ClaimSettledChoice(HoldFault.TicksOfBefore, out b), b);
             // both are mutants of their own: one that stays green fails the case
             bool green = ClaimAnyPress(HoldFault.NoHold, Build, out b);
             string c;
             green |= ClaimAnyPress(HoldFault.None, MutantWornWithoutCard, out c);
             Mutant(r, "mutant press-any: either fault among chance presses, equips and views reds the any-press claim",
                    ClaimAnyPress(HoldFault.None, Build, out a), a, green, b + "; " + c);
+        }
+
+        // ── Shop fix 9 (rule 2): an equip that fails ────────────────────────
+
+        /// <summary>What a mutant of the page does wrong.</summary>
+        private enum EquipFault { None, NeverBack, WholeBack, AlwaysBack, NoDoubt, IntoTheNew }
+
+        /// <summary>The page's half: the stats that it holds, one value a kind. A press keeps
+        /// what its kind shows and writes there at once. The server holds its own, and an
+        /// answer of its stats brings them in another object.</summary>
+        private sealed class EquipPage
+        {
+            private readonly Equips book = new Equips();
+            private readonly EquipFault fault;
+            private Dictionary<string, string> stats;
+            internal readonly Dictionary<string, string> Server = new Dictionary<string, string> { { "color", "sky" }, { "title", "paid" } };
+            internal int Reads;   // of the stats, asked for by an answer
+
+            internal EquipPage(EquipFault fault) { this.fault = fault; StatsLand(); }
+            internal string Shown { get { return stats["color"] + "," + stats["title"]; } }
+            internal void StatsLand() { stats = new Dictionary<string, string>(Server); }
+
+            /// <summary>An accepted press; what it returns is its answer.</summary>
+            internal Action<bool> Press(string kind, string item)
+            {
+                var into = stats;
+                var before = new Dictionary<string, string>(stats);
+                Action undo = () =>
+                {
+                    var to = fault == EquipFault.IntoTheNew ? stats : into;
+                    foreach (var k in before.Keys) if (k == kind || fault == EquipFault.WholeBack) to[k] = before[k];
+                };
+                int press = book.Pressed(kind, fault == EquipFault.NoDoubt ? new object() : stats,
+                                         fault == EquipFault.NeverBack ? () => { } : undo);
+                stats[kind] = item;
+                return ok =>
+                {
+                    if (ok) Server[kind] = item;
+                    if (book.Answered(press, ok)) Reads++;
+                    if (!ok && fault == EquipFault.AlwaysBack) undo();
+                };
+            }
+        }
+
+        /// <summary>One that fails alone: what was worn comes back at once, and nothing is
+        /// read. After one that the server took, that one comes back.</summary>
+        private static bool ClaimFailedEquip(EquipFault fault, out string why)
+        {
+            var p = new EquipPage(fault);
+            p.Press("color", "gold")(false);
+            string alone = p.Shown;
+            p.Press("color", "mint")(true);
+            p.Press("color", "gold")(false);
+            why = "alone " + alone + ", after one that was taken " + p.Shown + ", reads " + p.Reads;
+            return alone == "sky,paid" && p.Shown == "mint,paid" && p.Reads == 0;
+        }
+
+        /// <summary>A map colour fails after a title was put on: the title stays.</summary>
+        private static bool ClaimTwoKinds(EquipFault fault, out string why)
+        {
+            var p = new EquipPage(fault);
+            var color = p.Press("color", "gold");
+            var title = p.Press("title", "free");
+            color(false);
+            string shown = p.Shown;
+            title(true);
+            p.StatsLand();
+            why = "the colour failed: " + shown + ", with the next stats " + p.Shown + ", reads " + p.Reads;
+            return shown == "sky,free" && p.Shown == shown && p.Reads == 0;
+        }
+
+        /// <summary>The older of two presses of a kind fails: the newer one stays, and the
+        /// stats are read.</summary>
+        private static bool ClaimNewerPress(EquipFault fault, out string why)
+        {
+            var p = new EquipPage(fault);
+            var older = p.Press("color", "gold");
+            var newer = p.Press("color", "mint");
+            older(false);
+            string shown = p.Shown;
+            int reads = p.Reads;
+            newer(true);
+            p.StatsLand();
+            why = "the older failed: " + shown + ", reads " + reads + ", with the next stats " + p.Shown;
+            return shown == "mint,paid" && reads == 1 && p.Shown == shown;
+        }
+
+        /// <summary>Two presses of a kind both fail, their answers in either order: the first
+        /// one's item, which nobody confirmed, does not come back, and the stats are read.</summary>
+        private static bool ClaimUnconfirmed(EquipFault fault, out string why)
+        {
+            bool ok = true;
+            why = "";
+            foreach (bool inOrder in new[] { true, false })
+            {
+                var p = new EquipPage(fault);
+                var one = p.Press("color", "gold");
+                var two = p.Press("color", "mint");
+                (inOrder ? one : two)(false);
+                (inOrder ? two : one)(false);
+                string shown = p.Shown;
+                int reads = p.Reads;
+                p.StatsLand();
+                why += (inOrder ? "the first answer first: " : "; the second first: ") + shown + ", reads " + reads + ", then " + p.Shown;
+                ok &= shown == "mint,paid" && reads == 2 && p.Shown == "sky,paid";
+            }
+            return ok;
+        }
+
+        /// <summary>New stats came before the answer, with a colour put on elsewhere: nothing
+        /// comes back over them. They are confirmed ones for the next press, also when the
+        /// last one never got its answer.</summary>
+        private static bool ClaimNewStats(EquipFault fault, out string why)
+        {
+            var p = new EquipPage(fault);
+            var late = p.Press("color", "gold");
+            p.Server["color"] = "mint";
+            p.StatsLand();
+            late(false);
+            string shown = p.Shown;
+            var q = new EquipPage(fault);
+            q.Press("color", "gold");
+            q.StatsLand();
+            q.Press("color", "ash")(false);
+            why = "a late failure: " + shown + ", reads " + p.Reads + "; after one without an answer: " + q.Shown + ", reads " + q.Reads;
+            return shown == "mint,paid" && p.Reads == 0 && q.Shown == "sky,paid" && q.Reads == 0;
+        }
+
+        private static void EquipCases(SelfTestResult r)
+        {
+            string a, b;
+            Mutant(r, "mutant equip-never-back: a failed equip that stays on the page reds the failed-equip claim",
+                   ClaimFailedEquip(EquipFault.None, out a), a, ClaimFailedEquip(EquipFault.NeverBack, out b), b);
+            Mutant(r, "mutant equip-whole-back: a failed equip that undoes another kind too reds the two-kinds claim",
+                   ClaimTwoKinds(EquipFault.None, out a), a, ClaimTwoKinds(EquipFault.WholeBack, out b), b);
+            Mutant(r, "mutant equip-always-back: a failed equip that undoes a newer press reds the newer-press claim",
+                   ClaimNewerPress(EquipFault.None, out a), a, ClaimNewerPress(EquipFault.AlwaysBack, out b), b);
+            Mutant(r, "mutant equip-no-doubt: an item that nobody confirmed and that comes back reds the unconfirmed claim",
+                   ClaimUnconfirmed(EquipFault.None, out a), a, ClaimUnconfirmed(EquipFault.NoDoubt, out b), b);
+            Mutant(r, "mutant equip-into-the-new: an old item that comes back into new stats reds the new-stats claim",
+                   ClaimNewStats(EquipFault.None, out a), a, ClaimNewStats(EquipFault.IntoTheNew, out b), b);
         }
 
         // ── Shop fix 9 (rules 7 and 15): loading, unavailable, no match ─────
@@ -1802,23 +2208,16 @@ namespace CompetitiveRounds
             return entries == PageLine.None && note == PageLine.None && searched == PageLine.NoMatch && elsewhere == PageLine.NoMatch;
         }
 
-        /// <summary>Worn cards stand under the no-match line when nothing passes; one
-        /// that passes the search or the tick itself is a match.</summary>
+        /// <summary>Worn cards stand though nothing passes the search: that is something to
+        /// see, so no line stands over them. Without one the line says that nothing matches.</summary>
         private static bool ClaimWornNoMatch(LineFn line, out string why)
         {
-            var w = new Worn { Trail = "tr_comet", Faces = L("fc_three") };
-            var nothing = Build(Wearing(w, In(Fx(), search: "zzz")));
-            string cards = J(Skus(nothing[Sec.Faces])) + " " + J(Skus(nothing[Sec.Trails])) + " of " + nothing.Total;
-            var none = line(FeedState.Ready, nothing, 0, null);
-            var trail = Build(Wearing(w, In(Fx(), search: "tr_comet")));
-            int byTrail = trail.Passed;
-            var found = line(FeedState.Ready, trail, 0, null);
-            var tick = Build(Wearing(w, In(Fx(), CatCosmetics, artists: L("Ola"))));
-            int byFace = tick.Passed;
-            var ticked = line(FeedState.Ready, tick, 0, null);
-            why = "nothing passes " + none + " with " + cards + "; the trail " + found + " " + byTrail + "; the face " + ticked + " " + byFace;
-            return none == PageLine.NoMatch && cards == "fc_three tr_comet of 2" && found == PageLine.None && byTrail == 1
-                   && ticked == PageLine.None && byFace == 1;
+            var worn = Build(Wearing(new Worn { Trail = "tr_comet", Faces = L("fc_three") }, In(Fx(), search: "zzz")));
+            string cards = J(Skus(worn[Sec.Faces])) + " " + J(Skus(worn[Sec.Trails])) + " of " + worn.Total;
+            var over = line(FeedState.Ready, worn, 0, null);
+            var none = line(FeedState.Ready, Build(In(Fx(), search: "zzz")), 0, null);
+            why = "over " + cards + " " + over + "; without a card " + none;
+            return cards == "fc_three tr_comet of 2" && over == PageLine.None && none == PageLine.NoMatch;
         }
 
         /// <summary>The words that end the shop's request before it leaves, each with
@@ -1852,11 +2251,88 @@ namespace CompetitiveRounds
             return ok;
         }
 
+        private delegate IEnumerator RunFn(IEnumerator request, Action<Exception> broke);
+
+        /// <summary>Where a request breaks off.</summary>
+        private enum BreakAt { Nowhere, TheFirstStep, TheNestedWait, AfterAWait, TheAnswer }
+
+        private static void BreakOff(BreakAt here, BreakAt at) { if (here == at) throw new InvalidOperationException(here.ToString()); }
+
+        private static IEnumerator NestedWait(BreakAt at)
+        {
+            yield return "the hold";
+            BreakOff(BreakAt.TheNestedWait, at);
+        }
+
+        /// <summary>A request as ApiClient.GetRequest goes: a hold of its own, the send,
+        /// and the answer, which is read inside its last step.</summary>
+        private static IEnumerator RequestThatBreaks(BreakAt at, Action answer)
+        {
+            BreakOff(BreakAt.TheFirstStep, at);
+            yield return NestedWait(at);
+            yield return "the send";
+            BreakOff(BreakAt.AfterAWait, at);
+            answer();
+        }
+
+        /// <summary>The engine's side. It steps a coroutine, and one that it yields before
+        /// it. A step that lets an exception out ends that coroutine, and what waits for it
+        /// is never stepped again.</summary>
+        private static bool EngineRuns(IEnumerator coroutine, List<string> waits)
+        {
+            try
+            {
+                while (coroutine.MoveNext())
+                {
+                    var inner = coroutine.Current as IEnumerator;
+                    if (inner == null) waits.Add((string)coroutine.Current);
+                    else if (!EngineRuns(inner, waits)) return false;
+                }
+                return true;
+            }
+            catch (InvalidOperationException) { return false; }
+        }
+
+        /// <summary>A request that was told to the feed ends, wherever it breaks off, and
+        /// its failure is told once. A whole one brings its list and waits as it would alone.</summary>
+        private static bool ClaimEnds(RunFn run, out string why)
+        {
+            bool ok = true;
+            why = "";
+            foreach (BreakAt at in Enum.GetValues(typeof(BreakAt)))
+            {
+                var feed = new Feed();
+                var waits = new List<string>();
+                int told = 0;
+                feed.Sent(1);
+                EngineRuns(run(RequestThatBreaks(at, () => { BreakOff(BreakAt.TheAnswer, at); feed.Landed(1); }),
+                               ex => { told++; feed.Ended(1); }), waits);
+                bool whole = at == BreakAt.Nowhere;
+                ok &= feed.State == (whole ? FeedState.Ready : FeedState.Unavailable) && told == (whole ? 0 : 1);
+                if (whole) ok &= string.Join(", ", waits.ToArray()) == "the hold, the send";
+                why += at + ": " + feed.State + ", told " + told + ", waits " + waits.Count + "; ";
+            }
+            return ok;
+        }
+
+        private static IEnumerator MutantRunBare(IEnumerator request, Action<Exception> broke) { return request; }
+
+        /// <summary>Its own steps are watched, and a nested wait is the engine's.</summary>
+        private static IEnumerator MutantRunNestedBare(IEnumerator request, Action<Exception> broke)
+        {
+            while (true)
+            {
+                try { if (!request.MoveNext()) yield break; }
+                catch (Exception ex) { broke(ex); yield break; }
+                yield return request.Current;
+            }
+        }
+
         private static PageLine MutantLineNoLadders(FeedState feed, Plan plan, int ladderRows, string refused) { return LineOf(feed, plan, 0, refused); }
 
-        private static PageLine MutantLineWornMatches(FeedState feed, Plan plan, int ladderRows, string refused)
+        private static PageLine MutantLineWornUnseen(FeedState feed, Plan plan, int ladderRows, string refused)
         {
-            plan.Passed = plan.Total;
+            foreach (var s in plan.Sections) plan.Total -= Pins(s);
             return LineOf(feed, plan, ladderRows, refused);
         }
 
@@ -1892,10 +2368,14 @@ namespace CompetitiveRounds
                    ClaimHostEnded(FeedFault.None, out a), a, ClaimHostEnded(FeedFault.HostKeeps, out b), b);
             Mutant(r, "mutant feed-host-drops: a held list that goes with that object reds the host claim",
                    ClaimHostEnded(FeedFault.None, out a), a, ClaimHostEnded(FeedFault.HostDrops, out b), b);
+            Mutant(r, "mutant request-breaks-off: a request whose exception nobody hears reds the ends claim",
+                   ClaimEnds(ToItsEnd, out a), a, ClaimEnds(MutantRunBare, out b), b);
+            Mutant(r, "mutant request-nested-wait: a nested wait whose exception nobody hears reds the ends claim",
+                   ClaimEnds(ToItsEnd, out a), a, ClaimEnds(MutantRunNestedBare, out b), b);
             Mutant(r, "mutant line-ladders-ignored: the no-match line over ladder content reds the ladder claim",
                    ClaimLadders(LineOf, out a), a, ClaimLadders(MutantLineNoLadders, out b), b);
-            Mutant(r, "mutant line-worn-is-a-match: worn cards counted as matches red the worn claim",
-                   ClaimWornNoMatch(LineOf, out a), a, ClaimWornNoMatch(MutantLineWornMatches, out b), b);
+            Mutant(r, "mutant line-worn-unseen: the no-match line over worn cards reds the worn claim",
+                   ClaimWornNoMatch(LineOf, out a), a, ClaimWornNoMatch(MutantLineWornUnseen, out b), b);
             Check(r, "lines: each word that ends the request before it leaves has its own line, and none of them names Refresh",
                   ClaimWords(LineOf, out a), a);
             Mutant(r, "mutant line-refresh-without-a-request: the refresh hint where the client sends nothing reds the word claim",
@@ -2026,8 +2506,8 @@ namespace CompetitiveRounds
 
         // ── Shop fix 9 (rules 5 and 16): the field, the price, the second fit ─
 
-        private delegate float PriceFn(string amount, float column, Func<float, float> widthAt);
-        private delegate int AgainFn(SecondFits fits, Predicate<object> stands, Predicate<object> measures, Action<object> paint);
+        private delegate PriceFit PriceFn(string amount, bool picture, bool swatches, Func<float, float> widthAt);
+        private delegate int LookFn(SecondFits fits, Predicate<object> stands, Func<object, CardText, bool> measures, Action<object, CardText> fit);
 
         /// <summary>At 720, 1080 and 2160 lines of screen the field stands exactly on
         /// its anchor, and its text is never larger than the anchor.</summary>
@@ -2055,90 +2535,192 @@ namespace CompetitiveRounds
             return f;
         }
 
-        /// <summary>The largest amount an int holds, in each of the three columns: with
-        /// wide glyphs (0.7 of the size) it is smaller beside the swatches alone; with
-        /// glyphs that no size can fit it stays at 13; without a measure it is
+        /// <summary>The sizes of an amount beside the picture, beside the swatches and on a
+        /// card with neither, in glyphs that are this part of the size wide; a plus stands
+        /// behind a size on a line of its own.</summary>
+        private static string Prices(PriceFn fit, string amount, float glyph)
+        {
+            var got = new List<string>();
+            foreach (var (picture, swatches) in new[] { (true, false), (false, true), (false, false) })
+            {
+                var f = fit(amount, picture, swatches, size => amount.Length * glyph * size);
+                got.Add(f.Size + (f.OwnLine ? "+" : ""));
+            }
+            return string.Join(" ", got);
+        }
+
+        /// <summary>The largest amount an int holds stands beside the picture and beside
+        /// the swatches: with wide glyphs (0.7 of the size) it is smaller beside the
+        /// swatches alone, with wider ones it is at 13 there; without a measure it is
         /// estimated.</summary>
-        private static bool ClaimPrice(PriceFn size, out string why)
+        private static bool ClaimPrice(PriceFn fit, out string why)
         {
             string most = int.MaxValue + "g";
+            string wide = Prices(fit, most, 0.7f), wider = Prices(fit, most, 0.75f), blind = Prices(fit, most, 0f);
             var columns = new[] { PriceColumn(true, false), PriceColumn(false, true), PriceColumn(false, false) };
-            var wide = new float[3];
-            var wider = new float[3];
-            var blind = new float[3];
-            for (int i = 0; i < 3; i++)
-            {
-                wide[i] = size(most, columns[i], s => most.Length * 0.7f * s);
-                wider[i] = size(most, columns[i], s => most.Length * 1.2f * s);
-                blind[i] = size(most, columns[i], s => 0f);
-            }
-            why = "columns " + string.Join(" ", columns) + ", wide " + string.Join(" ", wide) + ", wider " + string.Join(" ", wider)
-                  + ", blind " + string.Join(" ", blind);
+            why = "columns " + string.Join(" ", columns) + ", wide " + wide + ", wider " + wider + ", blind " + blind;
             return columns[0] == 166f && columns[1] == 110f && columns[2] == 284f
-                   && wide[0] == 15f && wide[1] == 14f && wide[2] == 15f
-                   && wider[0] == 13f && wider[1] == 13f && wider[2] == 15f
-                   && blind[0] == 15f && blind[1] == 15f && blind[2] == 15f;
+                   && wide == "15 14 15" && wider == "15 13 15" && blind == "15 15 15";
         }
 
-        private static float MutantPriceFixed(string amount, float column, Func<float, float> widthAt) { return 15f; }
+        /// <summary>An amount that does not fit beside them at 13 either has a line of its
+        /// own, at the size that fits the card; with neither on the card there is no wider
+        /// place.</summary>
+        private static bool ClaimOwnLine(PriceFn fit, out string why)
+        {
+            string most = int.MaxValue + "g";
+            string wide = Prices(fit, most, 1.2f), wider = Prices(fit, most, 1.85f);
+            why = "glyphs of 1.2 " + wide + ", of 1.85 " + wider;
+            return wide == "15+ 15+ 15" && wider == "13+ 13+ 13";
+        }
 
-        /// <summary>Four cards are fitted by an estimate: c stands in a hidden section
-        /// and d is released. While nothing can be measured none is painted; then a
-        /// and b are, once, although b's second paint still estimates; c follows when
-        /// it stands on the page; a page that was built again paints none.</summary>
-        private static bool ClaimSecondFit(AgainFn again, out string why)
+        private static PriceFit MutantPriceFixed(string amount, bool picture, bool swatches, Func<float, float> widthAt) { return new PriceFit { Size = 15f }; }
+
+        /// <summary>15 and 14 are measured, and 13 is taken as it comes.</summary>
+        private static PriceFit MutantPriceUnmeasured(string amount, bool picture, bool swatches, Func<float, float> widthAt)
+        {
+            var fit = new PriceFit { Size = 15f };
+            while (fit.Size > 13f && widthAt(fit.Size) > PriceColumn(picture, swatches)) fit.Size -= 1f;
+            return fit;
+        }
+
+        /// <summary>Card b's name is an estimate again at its first two fits. A text is
+        /// fitted at the first look at which labels can be measured, and that name until it
+        /// is measured too; no text after that, and none that was measured at once. A text
+        /// of a hidden card waits until the card stands on the page. A released card and a
+        /// page that was built again have nothing to fit.</summary>
+        private static bool ClaimSecondFit(LookFn look, out string why)
         {
             var fits = new SecondFits();
-            var painted = new List<object>();
+            var fitted = new List<string>();
             bool known = false;
             string away = "c";
+            int guesses = 2;
             Predicate<object> stands = card => !Equals(card, away);
-            Predicate<object> measures = card => known;
-            Action<object> paint = card => { painted.Add(card); fits.Note(card, Equals(card, "b")); };
-            foreach (string name in new[] { "a", "b", "c", "d" }) fits.Note(name, true);
-            fits.Note("d", false);
-            again(fits, stands, measures, paint);
-            string before = string.Join("", painted);
+            Func<object, CardText, bool> measures = (card, text) => known;
+            Action<object, CardText> fit = (card, text) =>
+            {
+                fitted.Add(card + "." + text);
+                fits.Note(card, text, Equals(card, "b") && guesses-- > 0);
+            };
+            Func<string> next = () => { fitted.Clear(); look(fits, stands, measures, fit); return string.Join(" ", fitted); };
+            fits.Note("a", CardText.Price, true);
+            fits.Note("a", CardText.Words, false);
+            fits.Note("b", CardText.Name, true);
+            fits.Note("c", CardText.Words, true);
+            fits.Note("d", CardText.Name, true);
+            fits.Forget("d");
+            string blind = next();
             known = true;
-            again(fits, stands, measures, paint);
-            string first = string.Join("", painted);
-            again(fits, stands, measures, paint);
-            string later = string.Join("", painted);
+            string looks = next() + ", " + next() + ", " + next() + ", " + next();
             away = null;
-            again(fits, stands, measures, paint);
-            string shown = string.Join("", painted);
-            fits.Note("a", true);
+            string shown = next() + ", " + next();
+            fits.Note("a", CardText.Name, true);
             fits.Clear();
-            again(fits, stands, measures, paint);
-            string built = string.Join("", painted);
-            why = "blind [" + before + "], measured [" + first + "], the next tick [" + later + "], the section shown [" + shown + "], built again [" + built + "]";
-            return before == "" && first == "ab" && later == "ab" && shown == "abc" && built == "abc";
+            string built = next();
+            why = "blind [" + blind + "], four looks [" + looks + "], the card shown [" + shown + "], built again [" + built + "]";
+            return blind == "" && looks == "a.Price b.Name, b.Name, b.Name, " && shown == "c.Words, " && built == "";
         }
 
-        private static int RealAgain(SecondFits fits, Predicate<object> stands, Predicate<object> measures, Action<object> paint)
+        /// <summary>The label at the front of the line can never be measured, and thirty
+        /// texts wait behind it: they are all fitted after as many looks as 31 texts
+        /// take.</summary>
+        private static bool ClaimHeldUp(LookFn look, out string why)
         {
-            return fits.Repaint(stands, measures, paint);
+            var fits = new SecondFits();
+            int fitted = 0, looks = (31 + SecondFits.TextsALook - 1) / SecondFits.TextsALook;
+            for (int card = 0; card <= 30; card++) fits.Note(card, CardText.Name, true);
+            for (int i = 0; i < looks; i++)
+                look(fits, card => true, (card, text) => !Equals(card, 0), (card, text) => { fits.Note(card, text, false); fitted++; });
+            why = fitted + " of 30 after " + looks + " looks";
+            return fitted == 30;
         }
 
-        private static int MutantNeverAgain(SecondFits fits, Predicate<object> stands, Predicate<object> measures, Action<object> paint) { return 0; }
-
-        /// <summary>Each painted card is noted again, so every tick paints it.</summary>
-        private static int MutantEachTick(SecondFits fits, Predicate<object> stands, Predicate<object> measures, Action<object> paint)
+        /// <summary>The texts that one look asks, on a page whose labels cannot be measured
+        /// and whose every second card is hidden.</summary>
+        private static int Asked(LookFn look, int cards)
         {
-            var due = new List<object>();
-            int n = fits.Repaint(stands, measures, card => { due.Add(card); paint(card); });
-            foreach (var card in due) fits.Note(card, true);
+            var fits = new SecondFits();
+            int asked = 0;
+            for (int card = 0; card < cards; card++)
+                foreach (CardText text in new[] { CardText.Name, CardText.Price, CardText.Words }) fits.Note(card, text, true);
+            look(fits, card => { asked++; return (int)card % 2 == 0; }, (card, text) => false, (card, text) => { });
+            return asked;
+        }
+
+        private static bool ClaimBoundedLook(LookFn look, out string why)
+        {
+            int small = Asked(look, 40), large = Asked(look, 400);
+            why = "a look asks " + small + " texts of 40 cards and " + large + " of 400";
+            return small == SecondFits.TextsALook && large == small;
+        }
+
+        private static int RealLook(SecondFits fits, Predicate<object> stands, Func<object, CardText, bool> measures, Action<object, CardText> fit)
+        {
+            return fits.Look(stands, measures, fit);
+        }
+
+        /// <summary>A text is taken out of the line by its second fit, an estimate too.</summary>
+        private static int MutantOnceMore(SecondFits fits, Predicate<object> stands, Func<object, CardText, bool> measures, Action<object, CardText> fit)
+        {
+            return fits.Look(stands, measures, (card, text) => { fit(card, text); fits.Note(card, text, false); });
+        }
+
+        /// <summary>Each fitted text waits again, so every look fits it.</summary>
+        private static int MutantEachLook(SecondFits fits, Predicate<object> stands, Func<object, CardText, bool> measures, Action<object, CardText> fit)
+        {
+            return fits.Look(stands, measures, (card, text) => { fit(card, text); fits.Note(card, text, true); });
+        }
+
+        /// <summary>A look ends at the first label that cannot be measured.</summary>
+        private static int MutantFirstAlone(SecondFits fits, Predicate<object> stands, Func<object, CardText, bool> measures, Action<object, CardText> fit)
+        {
+            bool known = true;
+            return fits.Look(stands, (card, text) => known && (known = measures(card, text)), fit);
+        }
+
+        private static int MutantAsksAll(SecondFits fits, Predicate<object> stands, Func<object, CardText, bool> measures, Action<object, CardText> fit)
+        {
+            int n = 0;
+            for (int asked = 0; asked < 1200; asked += SecondFits.TextsALook) n += fits.Look(stands, measures, fit);
             return n;
+        }
+
+        /// <summary>The box of one of the page's two lines is fitted again at another width,
+        /// and at the same one while its height is an estimate.</summary>
+        private static bool ClaimEstimatedLine(Action<LineFit, string, float, bool> note, out string why)
+        {
+            var line = new LineFit();
+            bool empty = line.Says("") && !line.Says("words");
+            note(line, "words", 300f, true);
+            bool guessed = line.Says("words") && line.Due(300f);
+            note(line, "words", 300f, false);
+            bool stays = !line.Due(300.4f), moves = line.Due(301f);
+            note(line, "words", 300f, true);
+            line.Clear();
+            bool cleared = line.Says("") && !line.Due(0f);
+            why = "an estimate is due at its own width: " + guessed + "; a measured height stays: " + stays
+                  + ", and is due at another width: " + moves + "; a page built again has no line: " + (empty && cleared);
+            return guessed && stays && moves && empty && cleared;
         }
 
         private static void FieldCases(SelfTestResult r)
         {
             string a, b, c;
-            bool never = ClaimSecondFit(MutantNeverAgain, out b), each = ClaimSecondFit(MutantEachTick, out c);
-            Mutant(r, "mutant fit-never-again: an estimated card that is never painted again, or at every tick, reds the second-fit claim",
-                   ClaimSecondFit(RealAgain, out a), a, never || each, b + "; at every tick: " + c);
+            bool once = ClaimSecondFit(MutantOnceMore, out b), each = ClaimSecondFit(MutantEachLook, out c);
+            Mutant(r, "mutant fit-once-more: an estimate that its second fit forgets, or a text fitted at every look, reds the second-fit claim",
+                   ClaimSecondFit(RealLook, out a), a, once || each, b + "; at every look: " + c);
+            Mutant(r, "mutant fit-first-alone: a look that ends at a label it cannot measure reds the held-up claim",
+                   ClaimHeldUp(RealLook, out a), a, ClaimHeldUp(MutantFirstAlone, out b), b);
+            Mutant(r, "mutant fit-asks-all: a look that asks the whole line reds the bounded-look claim",
+                   ClaimBoundedLook(RealLook, out a), a, ClaimBoundedLook(MutantAsksAll, out b), b);
+            Mutant(r, "mutant line-guess-stays: an estimated height kept as a measured one reds the estimated-line claim",
+                   ClaimEstimatedLine((line, words, width, guessed) => line.Note(words, width, guessed), out a), a,
+                   ClaimEstimatedLine((line, words, width, guessed) => line.Note(words, width, false), out b), b);
             Mutant(r, "mutant price-fixed: 15 pt at every width reds the price claim",
-                   ClaimPrice(TextFitRules.PriceSize, out a), a, ClaimPrice(MutantPriceFixed, out b), b);
+                   ClaimPrice(FitPrice, out a), a, ClaimPrice(MutantPriceFixed, out b), b);
+            Mutant(r, "mutant price-unmeasured: an amount at 13 that nobody measured reds the own-line claim",
+                   ClaimOwnLine(FitPrice, out a), a, ClaimOwnLine(MutantPriceUnmeasured, out b), b);
             Mutant(r, "mutant field-widened: a field wider than its anchor reds the field claim",
                    ClaimField(FieldRect, out a), a, ClaimField(MutantFieldWidened, out b), b);
         }
@@ -2163,8 +2745,9 @@ namespace CompetitiveRounds
             internal void Start() { Starts++; Running = true; }
 
             /// <summary>One frame: what covers the page stands over it, and the rule's
-            /// answer ends a running trail or puts it in the order.</summary>
-            internal string Frame(bool shop, Picker picker, bool popup)
+            /// answer ends a running trail or puts it in the order. A window of the
+            /// game's own drawing hides no page and is no part of the order.</summary>
+            internal string Frame(bool shop, Picker picker, bool popup, bool window = false)
             {
                 Order.Clear();
                 Order.Add("page");
@@ -2172,7 +2755,7 @@ namespace CompetitiveRounds
                 if (popup) Order.Add("popup");
                 if (Running)
                 {
-                    var place = rule(picker != Picker.None || popup, shop, picker == Picker.Shops, popup);
+                    var place = rule(picker != Picker.None || popup, shop, picker == Picker.Shops, popup || window);
                     if (place == TrailPlace.Stop) Running = false; else put(Order, place);
                 }
                 return string.Join(" ", Order);
@@ -2235,11 +2818,21 @@ namespace CompetitiveRounds
             return !off && on;
         }
 
-        private static bool TrailRunsUnder(TrailFn rule, bool shop, Picker picker, bool popup)
+        /// <summary>The admins' picker of an artist opens over the shop's own picker: the
+        /// trail ends. Over the bare page it leaves the trail as it was.</summary>
+        private static bool ClaimSecondPicker(bool told, out string why)
+        {
+            bool over = TrailRunsUnder(TrailUnder, true, Picker.Shops, false, told);
+            bool bare = TrailRunsUnder(TrailUnder, true, Picker.None, false, told);
+            why = "runs under it over the shop's picker " + over + ", over the bare page " + bare;
+            return !over && bare;
+        }
+
+        private static bool TrailRunsUnder(TrailFn rule, bool shop, Picker picker, bool popup, bool window = false)
         {
             var screen = new TrailScreen(rule, PutTrail);
             screen.Start();
-            screen.Frame(shop, picker, popup);
+            screen.Frame(shop, picker, popup, window);
             return screen.Running;
         }
 
@@ -2265,6 +2858,8 @@ namespace CompetitiveRounds
                    ClaimOtherCover(TrailUnder, out a), a, ClaimOtherCover(MutantTrailAnyPicker, out b), b);
             Mutant(r, "mutant trail-popup-over: a popup over the shop's picker that keeps the trail reds the same claim",
                    ClaimOtherCover(TrailUnder, out a), a, ClaimOtherCover(MutantTrailPopupOver, out b), b);
+            Mutant(r, "mutant trail-second-picker: an artist picker of the admins that the rule is not told reds the second-picker claim",
+                   ClaimSecondPicker(true, out a), a, ClaimSecondPicker(false, out b), b);
             Mutant(r, "mutant trail-above: a trail that stays above the picker reds the place claim",
                    ClaimTrailPlace(TrailUnder, PutTrail, out a), a, ClaimTrailPlace(MutantTrailAbove, PutTrail, out b), b);
             Mutant(r, "mutant trail-under-the-page: a trail drawn below the page reds the place claim",
