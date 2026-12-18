@@ -180,6 +180,17 @@ def _plr_refuse(refusal):
     raise _PlrHttpError(status_code=refusal.status, detail={"error": refusal.code})
 
 
+def _plr_log_id(account_id) -> str:
+    """An account id as a log line of these routes carries it: "..." and its
+    last four characters, "?" for none, never the whole id (FENCE-R1 M1, the
+    log privacy rule). The form of record is the bot's _discord_tail
+    (backend/discord_bot.py); this module cannot import it, because the api
+    image is built from backend/api alone. test_player_report_l2fix.py holds
+    the two to the same answers."""
+    s = str(account_id or "")
+    return ("..." + s[-4:]) if s else "?"
+
+
 async def _plr_session(request, db):
     """(the account the request's session names, whether that session is
     known, unexpired and Steam-verified for it), through main's two readers."""
@@ -457,7 +468,7 @@ async def admin_player_report_log(
         raise _PlrHttpError(503, "Log read unavailable")
     except ValueError as ex:
         raise _PlrHttpError(413, str(ex))
-    print(f"[PLAYER-REPORT] log of {rid} downloaded by {admin_steam_id} ({len(body)} chars; "
+    print(f"[PLAYER-REPORT] log of {rid} downloaded by {_plr_log_id(admin_steam_id)} ({len(body)} chars; "
           f"redacted credential={counts['credential']})")
     disposition = f'attachment; filename="player-report-{rid}.log"'
     return _PlrPlainText(content=body, headers={

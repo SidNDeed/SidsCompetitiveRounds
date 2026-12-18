@@ -10,6 +10,9 @@ CONTROL edit (must stay green).
   R13  the rules module's text names, for each check of the submit, the step
        in which the submit makes it: before the body is read, while it is
        read, after it is read, or in the write transaction.
+  R14  every account id a log line of the routes module writes goes through
+       _plr_log_id, which answers as the bot's _discord_tail (the form of
+       record, fence round 1 M1) on every case of a fixed list.
 
 What the routes DO on a database is test_player_report_l2fix_pg.py's.
 """
@@ -17,7 +20,7 @@ What the routes DO on a database is test_player_report_l2fix_pg.py's.
 import ast
 import re
 
-from test_player_report_rules import _check, _code, _control, _replace
+from test_player_report_rules import FILES, _check, _code, _control, _fn_node, _replace
 
 
 # -- R13: the step in which each check refuses ----------------------------------------
@@ -106,3 +109,70 @@ def test_r13_a_check_the_text_names_and_the_submit_no_longer_makes_is_red():
     _check(_r13_steps,
            lambda s: _replace(s, "ROUTES", "    await main._identity_lock_many(db, [steam_id, sub.reported_steam_id])\n", ""),
            _control("ROUTES", "async def _read_body("))
+
+
+# -- R14: an account id in a log line of the routes ------------------------------------
+
+# The cases, and the answers written out: none, empty, a falsy number, ids
+# shorter than, as long as and longer than four digits, a Steam id (the
+# synthetic block of discord_collection_harness, steam_of(4321)) and a
+# Discord id (test_discord_tavail_log_privacy.py's), as text and as numbers.
+TAIL_CASES = (None, "", 0, "7", "123", "1234", "12345", "76561193400004321", 76561193400004321,
+              "912345678901234567", 912345678901234567, "1234567890123456789")
+TAIL_WANT = ("?", "?", "?", "...7", "...123", "...1234", "...2345", "...4321", "...4321",
+             "...4567", "...4567", "...6789")
+# A formatted value of a log line that names an account.
+_ACCOUNT_WORDS = re.compile(r"steam|reporter|reported|admin|player|pid|closer|actor|subject", re.I)
+_BOT = {}
+
+
+def _api_tail(src):
+    """player_reports._plr_log_id as `src` has it, lifted alone from the module's text."""
+    ns = {}
+    exec(compile(ast.Module(body=[_fn_node(src["ROUTES"], "_plr_log_id")], type_ignores=[]),
+                 FILES["ROUTES"], "exec"), ns)
+    return ns["_plr_log_id"]
+
+
+def _bot_tail():
+    """The bot's _discord_tail (backend/discord_bot.py, fence round 1 M1), the
+    form of record, lifted as test_discord_tavail_log_privacy.py lifts it."""
+    if not _BOT:
+        import discord_collection_harness as H
+        _BOT["tail"] = H.BotRig(None, funcs={"_discord_tail"}, assigns=()).ns["_discord_tail"]
+    return _BOT["tail"]
+
+
+def _logged_values(routes_text):
+    """Every value a print() of the routes module formats into its line, as code."""
+    out = []
+    for call in ast.walk(ast.parse(routes_text)):
+        if isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id == "print":
+            out += [ast.unparse(v.value) for v in ast.walk(call) if isinstance(v, ast.FormattedValue)]
+    return out
+
+
+def _r14_tail(src):
+    """R14: the helper answers as the bot's on every case, and the one log
+    line of the routes that writes an account id (the admin's, on the log
+    download) writes it through the helper."""
+    mine, bot = _api_tail(src), _bot_tail()
+    assert len(TAIL_CASES) == len(TAIL_WANT) == 12
+    assert tuple(bot(v) for v in TAIL_CASES) == TAIL_WANT, "the bot's form of record moved"
+    got = tuple(mine(v) for v in TAIL_CASES)
+    assert got == TAIL_WANT, got
+    named = [v for v in _logged_values(src["ROUTES"]) if _ACCOUNT_WORDS.search(v)]
+    assert named == ["_plr_log_id(admin_steam_id)"], named
+
+
+def test_r14_the_log_download_line_writes_the_admins_id_through_the_helper():
+    _check(_r14_tail,
+           lambda s: _replace(s, "ROUTES", "downloaded by {_plr_log_id(admin_steam_id)}", "downloaded by {admin_steam_id}"),
+           _control("ROUTES", "def _report_id("))
+
+
+def test_r14_a_helper_that_leaves_the_bots_form_is_red():
+    _check(_r14_tail,
+           lambda s: _replace(s, "ROUTES", '    return ("..." + s[-4:]) if s else "?"\n',
+                              '    return ("..." + s[-6:]) if s else "?"\n'),
+           _control("ROUTES", "def _report_id("))
