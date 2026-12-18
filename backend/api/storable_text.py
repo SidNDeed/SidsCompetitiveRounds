@@ -119,6 +119,14 @@ STX_OWN_BODY = {
         "main.py:10508 as seat-evidence, by combat_evidence.parse_envelope and parse_record",
     ("POST", "/api/v1/matches/identity-clock-evidence"):
         "main.py:10604 as seat-evidence, by identity_clock_evidence.ice_parse_envelope and ice_parse_record",
+    # The five team kinds (slice A1): one intake, lines at the slice's commit.
+    ("POST", "/api/v1/matches/team-evidence/seat"):
+        "main.py:93936 _team_evidence_intake: the session check as seat-evidence, then "
+        "team_evidence.parse_envelope (93956) and parse_record (93959), before any bind",
+    ("POST", "/api/v1/matches/team-evidence/card"): "main.py:93936 as team-evidence/seat",
+    ("POST", "/api/v1/matches/team-evidence/combat"): "main.py:93936 as team-evidence/seat",
+    ("POST", "/api/v1/matches/team-evidence/identity-clock"): "main.py:93936 as team-evidence/seat",
+    ("POST", "/api/v1/matches/team-evidence/movement"): "main.py:93936 as team-evidence/seat",
 }
 
 # The fields that clean such text on purpose, by (method, route template, field); each is a name of the root

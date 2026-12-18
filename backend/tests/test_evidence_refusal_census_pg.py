@@ -120,6 +120,14 @@ ROUTES = {
                "rec": "ice_parse_record", "store": "ice_store_record"},
               "identity_clock_evidence_off"),
 }
+# The five team kinds (team_evidence, one shared intake): census word -> route.
+# The scenario tests above patch the four 1v1 modules' own steps; the team
+# routes' answers are held by test_team_evidence_pg.py.
+TEAM_ROUTES = {"teamseat": "submit_team_seat_evidence", "teamcard": "submit_team_card_evidence",
+               "teamcombat": "submit_team_combat_evidence",
+               "teamident": "submit_team_identity_clock_evidence",
+               "teammove": "submit_team_movement_evidence"}
+ALL_ROUTE_NAMES = {**{k: v[0] for k, v in ROUTES.items()}, **TEAM_ROUTES}
 REF = se.EvidenceRefused
 
 # scenario -> (what the patched module does, expected (status, counted field) or None)
@@ -593,7 +601,7 @@ def test_p1_the_routes_only_leave_the_field():
     function but _evc_leave, awaits none, and calls nothing unresolved."""
     nm = _names()
     names = _route_names()
-    assert sorted(names) == sorted(ROUTES) and all(names[k] == ROUTES[k][0] for k in ROUTES)
+    assert names == ALL_ROUTE_NAMES
     for kind, name in names.items():
         assert _census_reach(nm, name) == ({"_evc_leave"}, set(), []), (kind, name)
 
@@ -1173,7 +1181,13 @@ def test_b5_each_kind_names_its_route_by_path():
         hits = [r for r in main.app.routes if getattr(r, "path", None) == path
                 and "POST" in getattr(r, "methods", ())]
         assert len(hits) == 1 and hits[0].endpoint is getattr(main, route), (kind, path)
-    assert sorted(main._EVC_PATH_KINDS.values()) == sorted(ROUTES)
+    assert sorted(main._EVC_PATH_KINDS.values()) == sorted(ALL_ROUTE_NAMES)
+    for kind, route in TEAM_ROUTES.items():
+        mod, path, parsers = main._EVC_KINDS[kind]
+        assert mod is main._tev and parsers, kind
+        hits = [r for r in main.app.routes if getattr(r, "path", None) == path
+                and "POST" in getattr(r, "methods", ())]
+        assert len(hits) == 1 and hits[0].endpoint is getattr(main, route), (kind, path)
 
 
 # -- the day the flush proofs name ------------------------------------------------------
