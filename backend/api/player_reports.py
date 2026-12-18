@@ -34,16 +34,19 @@ row, the retention DELETE) and the close (one UPDATE, its one moderator-log
 record through main._modlog_write, the retention DELETE).
 Both refuse on a read replica.
 
-THE SUBMIT'S TRANSACTIONS. Rules 1 and 2 are read, then the body, then rules 5
-to 9 are decided once without locks. Only if a log is attached, that read
-transaction is ended and the log is compressed on the auto-log CPU pool with a
-ceiling, holding no connection. Then, in one transaction: the identity locks
-of the reporter and the reported player (the locks account deletion takes),
-the session again, rules 5 to 9 again, the INSERTs and the retention DELETE.
-A log that could not be prepared BEFORE that transaction (over its stored cap,
-or the pool did not finish) leaves the report to be written alone and the
-answer says log_stored false. An error INSIDE the transaction fails the
-request: nothing is written and nothing is retried.
+THE SUBMIT'S TRANSACTIONS. Rules 1 and 2, and rule 3 over the declared length,
+are decided before the body is read; rule 3 over the bytes read while it is
+read; then rule 4, and rules 5 to 9 once without locks (the rules module's
+docstring, WHEN EACH CHECK REFUSES, says which step decides each refusal).
+Only if a log is attached, that read transaction is ended and the log is
+compressed on the auto-log CPU pool with a ceiling, holding no connection.
+Then, in one transaction: the identity locks of the reporter and the reported
+player (the locks account deletion takes), the session again, rules 5 to 9
+again, the INSERTs and the retention DELETE. A log that could not be prepared
+BEFORE that transaction (over its stored cap, or the pool did not finish)
+leaves the report to be written alone and the answer says log_stored false.
+An error INSIDE the transaction fails the request: nothing is written and
+nothing is retried.
 """
 
 import json as _plr_json
@@ -188,8 +191,9 @@ async def _plr_session(request, db):
 
 
 async def _player_gate(request, db, declared_length):
-    """Rules 1 to 3 for both player routes; returns the session's account. The
-    switch is read only for a request whose session already passed, so a
+    """Rules 1 and 2, and rule 3 over the declared length (the games route
+    declares none), for both player routes; returns the session's account.
+    The switch is read only for a request whose session already passed, so a
     request without one stops at the session read."""
     steam_id, verified = await _plr_session(request, db)
     switch = None
@@ -262,7 +266,8 @@ async def submit_player_report(request: _PlrRequest, db: _PlrDb = _plr_depends(_
     if main.IS_REPLICA:
         main._replica_skip("player_report_submit")
         raise _PlrHttpError(status_code=503, detail={"error": "read_replica"})
-    # Rules 1 to 3, before a byte of the body is read.
+    # Rules 1 and 2, and rule 3 over the declared length, before a byte of the
+    # body is read; rule 3 over the bytes read is decided while _read_body reads.
     steam_id = await _player_gate(request, db, request.headers.get("content-length"))
     raw = await _read_body(request)
     try:
@@ -273,9 +278,11 @@ async def submit_player_report(request: _PlrRequest, db: _PlrDb = _plr_depends(_
     if refusal is not None:
         _plr_refuse(refusal)
 
-    # Rules 5 to 9 once WITHOUT the locks: a report that will be refused costs
-    # no compression, and no identity lock is taken for an account that is not
-    # a player of one of the caller's own listed games.
+    # Rules 5 to 9 a first time, WITHOUT the locks: a report refused HERE costs
+    # no compression (one refused by the second reading below, or by the
+    # INSERT's constraint, was compressed for nothing), and no identity lock is
+    # taken for an account that is not a player of one of the caller's own
+    # listed games.
     refusal = _plr.decide_submit(*await _facts(db, steam_id, sub))
     if refusal is not None:
         _plr_refuse(refusal)

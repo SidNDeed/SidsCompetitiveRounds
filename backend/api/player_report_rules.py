@@ -22,10 +22,24 @@ answers with:
   8  duplicate  409 already_reported     this reporter, game and player once before
   9  limit      429 report_limit         REPORTS_PER_DAY reports in the last 24 hours
 
-Rules 1 to 3 need no body and are decided before one is read (pre_body_refusal).
-Rules 5 to 9 are decided twice by the same function (decide_submit): once before the
-log is compressed, so a refused report costs no compression, and once under the
-identity locks, where the answer is final.
+WHEN EACH CHECK REFUSES. The submit runs its checks in four steps, and a refusal
+ends the request in the step that decides it:
+
+  before the body is read   on a read replica 503 read_replica; then rules 1 and
+                            2, then rule 3 over the declared Content-Length
+                            (pre_body_refusal). No byte of the body is read.
+  while the body is read    rule 3 over the bytes read so far (size_refusal):
+                            the read stops at the first chunk past BODY_MAX.
+  after the body is read    rule 4 (parse_submit), then rules 5 to 9 a first
+                            time, without locks (decide_submit). A report
+                            refused here costs no compression.
+  in the write transaction  after the attached log, if any, was compressed:
+                            the identity locks (503 when they are not taken in
+                            time), rule 1 again (the session, re-read under the
+                            locks), rules 5 to 9 a second time (decide_submit,
+                            the final answer) and rule 8's constraint at the
+                            INSERT (409 already_reported). A report refused
+                            here was compressed for nothing.
 
 RULES 6 AND 7 READ THE LIST THE FORM WAS GIVEN. GET /api/v1/player-reports/games
 and the submit run the same statement and fold its rows with fold_games, so a
@@ -121,7 +135,7 @@ def _plr_key(value) -> str:
     return str(value).lower()
 
 
-# -- rules 1 to 3: decided before a body is read ------------------------------
+# -- rules 1 to 3: before the body is read, and rule 3 while it is read ---------
 
 def session_refusal(session_steam_id, verified):
     """Rule 1. `session_steam_id` is the account the request's session names
@@ -157,7 +171,8 @@ def size_refusal(read_bytes: int):
 
 
 def pre_body_refusal(session_steam_id, verified, switch_value, declared_length):
-    """Rules 1 to 3 in order, from facts that need no body."""
+    """Rules 1 and 2, then rule 3 over the declared length, in that order: the
+    facts that need no body. Rule 3 over the bytes read is size_refusal's."""
     return (session_refusal(session_steam_id, verified)
             or switch_refusal(switch_value)
             or length_refusal(declared_length))

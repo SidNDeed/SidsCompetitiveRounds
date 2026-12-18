@@ -172,7 +172,7 @@ OK_BODY = {"game_kind": "2v2", "game_id": str(uuid.UUID(int=11)),
 TICKET = "Session Ticket: " + "AB12" * 16          # the credential rule's own shape, 64 hex
 
 
-# -- rules 1 to 3: decided from facts that need no body --------------------------
+# -- rules 1 to 3: before the body is read, and rule 3 again while it is read ----
 
 def _r1(src):
     R = _rules(src)
@@ -745,7 +745,7 @@ def _submit_order(src):
     assert text.count("request.stream()") == 1 and "request.stream()" in _code(text, "_read_body")
 
 
-def test_the_submit_decides_rules_1_to_3_before_it_reads_a_byte_of_the_body():
+def test_the_submit_decides_rules_1_and_2_and_the_declared_length_before_it_reads_a_byte_of_the_body():
     gate = '    steam_id = await _player_gate(request, db, request.headers.get("content-length"))\n'
     read = "    raw = await _read_body(request)\n"
     _check(_submit_order,
