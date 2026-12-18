@@ -78487,12 +78487,40 @@ async def team_series_recent(minutes: int = Query(5, ge=1, le=60), db: AsyncSess
     ]}
 
 
+# Landing 2 fix R1: the five telemetry counters of the paged 2v2 history
+# (ping_avg and the bullet and block counts). A counter not recorded is NULL
+# in its row (schemas.NotRecordedWhenInvalid). Main answers it as the integer
+# 0, and so does this route to every caller that has not said it reads a null
+# as "not recorded". A caller says so by its X-Mod-Version: the fold client
+# reads the five as nullable, and NOT_RECORDED_READER_VERSION is the release
+# that carries it, PROVISIONAL as INVITE_FLOOR_VERSION is: set it when that
+# release is numbered. An absent or unparsable version is below it
+# (_mod_version_at_least), and a caller below it gets main's 0.
+NOT_RECORDED_READER_VERSION = "1.42.0"
+
+
+def _reads_not_recorded(request) -> bool:
+    """Whether the caller said it reads a null counter as "not recorded": its
+    X-Mod-Version is at or above NOT_RECORDED_READER_VERSION."""
+    return _mod_version_at_least(_request_mod_version(request), NOT_RECORDED_READER_VERSION)
+
+
+def _history_counter(value, reads_null: bool):
+    """One of the five counters as the paged 2v2 history answers it: the
+    recorded value; a counter not recorded (None) is null to a caller that
+    reads "not recorded" and main's integer 0 to every other caller."""
+    if value is None and not reads_null:
+        return 0
+    return value
+
+
 @app.get("/api/v1/team/all-series-paged", tags=["Team Matches"])
 async def team_all_series_paged(
     page: int = Query(0, ge=0),
     page_size: int = Query(3, ge=1, le=20),
     participant_steam_id: str = Query(None, max_length=32),
     db: AsyncSession = Depends(get_db),
+    request: Request = None,
 ):
     """Paginated feed of every completed 2v2 series. Drives the F5 'Recent 2v2
     Series' panel. Each series includes per-slot ratings + rating deltas +
@@ -78506,6 +78534,9 @@ async def team_all_series_paged(
     hides a sitting behind newer unrelated series; /team-history is too thin).
     Same public read either way — the unfiltered feed already exposes every
     row this filter can return."""
+    # Landing 2 fix R1: whether this caller reads a null counter as "not
+    # recorded" (the five counters of the telemetry map below).
+    reads_null = _reads_not_recorded(request)
     # Resolve the participant to a player id first (indexed lookup); an
     # unknown steam id is an empty page, not an error — the report engine
     # treats empty-but-200 as genuinely empty.
@@ -78643,22 +78674,22 @@ async def team_all_series_paged(
                 tele_by_match.setdefault(str(t["match_id"]), {})[sid_for] = {
                     "fps_timeline": t["fps_timeline"],
                     "ping_timeline": t["ping_timeline"],
-                    # Client fold fix 1 (R2-M1): a counter not recorded (NULL,
-                    # schemas.NotRecordedWhenInvalid) is served as null, never
-                    # as a measured 0. Both clients' ExtractJsonInt read a JSON
-                    # null as 0 (the released one shows that 0 until the next
-                    # client); the fold client reads these five as nullable.
-                    "ping_avg": t["ping_avg"],
+                    # Client fold fix 1 (R2-M1) and landing 2 fix R1: a counter
+                    # not recorded (NULL, schemas.NotRecordedWhenInvalid) is
+                    # null to a caller that reads "not recorded" (the fold
+                    # client reads these five as nullable) and main's integer
+                    # 0 to every other caller (_history_counter).
+                    "ping_avg": _history_counter(t["ping_avg"], reads_null),
                     "hit_timeline": t["hit_timeline"],
                     "block_timeline": t["block_timeline"],
                     # Aug-7b item 3 — NULL passes straight through (no `or ""`):
                     # a row with no timeline must register no hover graph at all
                     # rather than an empty one.
                     "damage_dealt_timeline": t["damage_dealt_timeline"],
-                    "bullets_fired": t["bullets_fired"],
-                    "bullets_hit": t["bullets_hit"],
-                    "blocks_activated": t["blocks_activated"],
-                    "blocks_successful": t["blocks_successful"],
+                    "bullets_fired": _history_counter(t["bullets_fired"], reads_null),
+                    "bullets_hit": _history_counter(t["bullets_hit"], reads_null),
+                    "blocks_activated": _history_counter(t["blocks_activated"], reads_null),
+                    "blocks_successful": _history_counter(t["blocks_successful"], reads_null),
                 }
         for m in m_rows:
             # Review [5]: key FPS by the MATCH row's own slot ids (mid-series

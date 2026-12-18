@@ -9,20 +9,24 @@ are held here:
 * the bot's game stats line (discord_bot.cmd_game): a ratio only when both
   operands were recorded, "not recorded" beside a recorded one, never "0%";
 * the server's 2v2 history telemetry map (team all-series-paged): the five
-  counters are served as null, not `value or 0` (a census over every dict
-  literal of main.py that serves one of those keys);
+  counters are never `value or 0` (a census over every dict literal of
+  main.py that serves one of those keys). Since landing 2 fix R1 a counter
+  not recorded is null only to a caller that says it reads "not recorded"
+  (its X-Mod-Version at or above main.NOT_RECORDED_READER_VERSION: the fold
+  client) and main's integer 0 to every other caller (main._history_counter);
 * the fold client: the 2v2 and FFA parses read the five counters as nullable
   (RECORD_NONE), and the three rows that print a hit or block ratio print it
   only when both of its operands were recorded.
 
 The released client reads a JSON null for these keys as 0 with its own
-ExtractJsonInt (no exception), so it keeps showing 0 there until the next
-client: display only.
+ExtractJsonInt (no exception); since R1 the 2v2 history sends it main's 0.
 """
 import ast
+import asyncio
 import inspect
 import re
 import textwrap
+import types
 from pathlib import Path
 
 import pytest
@@ -95,7 +99,8 @@ def _or_zero(node):
 
 def _transport_problems(text):
     """Every dict literal of main.py that serves one of the five counters under its own
-    key serves the stored value as it is: never `value or 0`."""
+    key serves the stored value, or main's 0 only by the caller's own statement
+    (main._history_counter, landing 2 fix R1): never an unconditional `value or 0`."""
     out, seen = [], 0
     for node in ast.walk(ast.parse(text)):
         if not isinstance(node, ast.Dict):
@@ -116,10 +121,134 @@ def test_no_transport_serves_a_not_recorded_counter_as_0():
 
 def test_the_2v2_history_map_serving_or_0_reds():
     text = Path(main.__file__).read_text(encoding="utf-8")
-    old = '"bullets_hit": t["bullets_hit"],'
+    old = '"bullets_hit": _history_counter(t["bullets_hit"], reads_null),'
     assert text.count(old) == 1
     probs = _transport_problems(text.replace(old, '"bullets_hit": t["bullets_hit"] or 0,'))
     assert any("bullets_hit" in p for p in probs), probs
+
+
+# ── the 2v2 history's answer by caller (landing 2 fix R1) ─────────────────────
+
+class _Rows:
+    """One statement's result, as the route reads it."""
+
+    def __init__(self, rows=(), scalar=None):
+        self._rows, self._scalar = list(rows), scalar
+
+    def scalar(self):
+        return self._scalar
+
+    def first(self):
+        return self._rows[0] if self._rows else None
+
+    def mappings(self):
+        return self
+
+    def all(self):
+        return list(self._rows)
+
+
+class _Savepoint:
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+
+_SLOTS = ("t1a", "t1b", "t2a", "t2b")
+_SERIES = {"series_id": "series-1", "completed_at": None, "created_at": None, "rules": None,
+           "t1_series_wins": 2, "t2_series_wins": 1, "winner_team": 1}
+_GAME = {"match_id": "game-1", "ended_at": None, "t1_rounds_won": 3, "t2_rounds_won": 1,
+         "t1_points_total": 9, "t2_points_total": 4, "duration_seconds": 300}
+for _p in _SLOTS:
+    _SERIES.update({f"{_p}_id": f"pid-{_p}", f"{_p}_sid": f"sid-{_p}", f"{_p}_name": _p,
+                    f"{_p}_title": None, f"{_p}_title_color": None, f"{_p}_title_sku": None,
+                    f"{_p}_rating": None, f"{_p}_rating_1v1": None, f"{_p}_rating_change": None,
+                    f"{_p}_gold_earned": None, f"{_p}_xp_earned": None})
+    _GAME.update({f"{_p}_id": f"pid-{_p}", f"{_p}_fps_avg": None, f"{_p}_end_stats": None})
+
+
+def _tele(pid, **counters):
+    row = {"match_id": "game-1", "player_id": pid, "fps_timeline": None, "ping_timeline": None,
+           "hit_timeline": None, "block_timeline": None, "damage_dealt_timeline": None}
+    row.update({k: counters.get(k) for k in COUNTERS})
+    return row
+
+
+# t1a recorded none of the five, t1b each of them (two recorded zeros among
+# them), t2a two of them.
+_RECORDED = dict(ping_avg=48, bullets_fired=0, bullets_hit=0, blocks_activated=7, blocks_successful=5)
+_TELE = [_tele("pid-t1a"), _tele("pid-t1b", **_RECORDED), _tele("pid-t2a", ping_avg=61, bullets_fired=30)]
+
+
+class _HistoryDb:
+    """Answers the paged 2v2 history's statements: one completed series of one game."""
+
+    def begin_nested(self):
+        return _Savepoint()
+
+    async def execute(self, stmt, params=None):
+        sql = str(stmt)
+        if "SELECT COUNT(*) FROM team_series" in sql:
+            return _Rows(scalar=1)
+        if "FROM team_match_telemetry" in sql:
+            return _Rows(_TELE)
+        if "FROM team_match_cards" in sql:
+            return _Rows()
+        if "FROM team_matches" in sql:
+            return _Rows([_GAME])
+        if "t1_color_name, t1_color_hex" in sql:
+            return _Rows()
+        if "FROM team_series s" in sql:
+            return _Rows([_SERIES])
+        raise AssertionError("a statement this fake does not answer: " + sql[:60])
+
+
+class _Req:
+    """A request as the version gate leaves it (request.state.mod_version)."""
+
+    def __init__(self, version):
+        self.state = types.SimpleNamespace(mod_version=version)
+
+
+def _history(monkeypatch, request):
+    async def _no_colors(db):
+        return {}
+    monkeypatch.setattr(main, "_rank_colors", _no_colors)
+    out = asyncio.run(main.team_all_series_paged(page=0, page_size=3, participant_steam_id=None,
+                                                 db=_HistoryDb(), request=request))
+    [series] = out["series"]
+    [game] = series["matches"]
+    return {sid: {k: tele[k] for k in COUNTERS} for sid, tele in game["telemetry_by_player"].items()}
+
+
+def test_the_2v2_history_answers_0_to_a_caller_that_has_not_said_it_reads_not_recorded(monkeypatch):
+    """Landing 2 fix R1: a caller with no version, the released client's
+    version or one that does not parse gets main's integer 0 for a counter
+    that was not recorded; a recorded value, a recorded 0 included, is served
+    as it is."""
+    assert not main._mod_version_at_least("1.41.0", main.NOT_RECORDED_READER_VERSION), \
+        "the released client is below the floor"
+    for request in (None, _Req(None), _Req("1.41.0"), _Req("not-a-version")):
+        tele = _history(monkeypatch, request)
+        assert tele["sid-t1a"] == dict.fromkeys(COUNTERS, 0), request
+        assert all(type(v) is int for v in tele["sid-t1a"].values())
+        assert tele["sid-t1b"] == _RECORDED
+        assert tele["sid-t2a"] == dict(ping_avg=61, bullets_fired=30, bullets_hit=0,
+                                       blocks_activated=0, blocks_successful=0)
+
+
+def test_the_2v2_history_answers_null_to_a_caller_that_reads_not_recorded(monkeypatch):
+    """The fold client says it reads a null counter as "not recorded" by its
+    X-Mod-Version at or above main.NOT_RECORDED_READER_VERSION, and gets null
+    where nothing was recorded; a recorded 0 stays 0."""
+    for version in (main.NOT_RECORDED_READER_VERSION, "99.0.0"):
+        tele = _history(monkeypatch, _Req(version))
+        assert tele["sid-t1a"] == dict.fromkeys(COUNTERS), version
+        assert tele["sid-t1b"] == _RECORDED
+        assert tele["sid-t2a"] == dict(ping_avg=61, bullets_fired=30, bullets_hit=None,
+                                       blocks_activated=None, blocks_successful=None)
 
 
 # ── the fold client ───────────────────────────────────────────────────────────
