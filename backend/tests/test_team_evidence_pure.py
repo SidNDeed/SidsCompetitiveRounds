@@ -425,17 +425,52 @@ def test_a_float_or_a_nul_in_the_record_is_refused():
     assert _record_text_refused("movement", "ffa", rec, text) == (422, "team.record", "record_json")
 
 
-@pytest.mark.parametrize("name", ["\\ud800", "Kart\\udfff", "\\udc00x"])
-def test_a_card_name_that_cannot_be_stored_is_refused_before_the_decode(name):
+# The text member of each open kind that the next test writes into: the first
+# string member of the kind's 2v2 fixture, found by a walk in the record's own
+# order. A kind with no string member in its team form says None, and the test
+# asserts that the walk finds none. Combat is not open (its route answers 404).
+FREE_TEXT = {"seat": "the first text member (a build or capability name)",
+             "card": "the first text member (a card name)",
+             "identity_clock": "the first text member (an assembly name)",
+             "movement": None}
+_MARK = "STX-MARK-0"
+
+
+def _first_text(obj, path=()):
+    if isinstance(obj, str):
+        return path
+    items = obj.items() if isinstance(obj, dict) else enumerate(obj) if isinstance(obj, list) else ()
+    for k, v in items:
+        found = _first_text(v, path + (k,))
+        if found is not None:
+            return found
+    return None
+
+
+@pytest.mark.parametrize("escape", ["\\ud800", "\\udfff", "a\\udc00b"])
+@pytest.mark.parametrize("kind", sorted(FREE_TEXT))
+def test_a_text_that_cannot_be_stored_is_refused_before_the_decode_in_every_kind(kind, escape):
     """A lone surrogate written as an escape passes the record's ASCII check;
-    the storable-text check refuses it (422 at `record_json`), never a 500 at
-    the bind. Control: the same record with an escaped letter is taken."""
-    rec = fx.card_record(3)
-    good = fx.dumps(rec).replace(json.dumps(rec["cards"][0][1]), '"Kart\\u00e9"', 1)
-    assert good != fx.dumps(rec)
-    _accept("card", "2v2", rec, text=good)
-    bad = fx.dumps(rec).replace(json.dumps(rec["cards"][0][1]), '"%s"' % name, 1)
-    assert _record_text_refused("card", "2v2", rec, bad) == (422, "team.record", "record_json")
+    the storable-text check that parse_record runs first for every kind
+    (team_evidence.parse_record -> seat_evidence.record_storable) refuses it,
+    422 at `record_json`, never a 500 at the bind. Control: the record as
+    built is taken."""
+    rec = fx.record_for(kind, "2v2", 3)
+    path = _first_text(rec)
+    if FREE_TEXT[kind] is None:
+        assert path is None, (kind, path)
+        return
+    assert path, kind
+    _accept(kind, "2v2", rec)
+    marked = json.loads(fx.dumps(rec))
+    at = marked
+    for k in path[:-1]:
+        at = at[k]
+    at[path[-1]] = _MARK
+    text = fx.dumps(marked)
+    assert text.count('"%s"' % _MARK) == 1
+    text = text.replace('"%s"' % _MARK, '"%s"' % escape, 1)
+    assert _record_text_refused(kind, "2v2", marked, text) == (422, "team.record", "record_json")
 
 
 def test_a_record_nested_past_the_decoders_depth_is_a_422_not_a_500():
@@ -478,8 +513,10 @@ def test_a_member_name_twice_in_the_body_is_refused_before_the_session():
     (b"[" * 50000 + b"]" * 50000, "body_depth"),
     (b'{"seat_steam_id":"1000000000001100"', "body_json"),
     (b'{"seat_steam_id":"\xff"}', "body_json"),
-])
+], ids=["nan", "infinity", "fraction", "depth", "unclosed", "not_utf8"])
 def test_the_body_decode_refuses_each_malformed_text_with_one_answer(raw, at):
+    # named ids: the depth case's own text as its id (100000 characters) is
+    # longer than a Windows environment value may be, and pytest puts the id in one
     r = _read_refused(raw, "seat")
     assert (r.status, r.field, r.at) == (422, "team.record", at)
 
@@ -599,12 +636,32 @@ def test_a_declared_length_over_the_cap_is_refused_before_a_byte_is_read():
     assert taken == [1] and ex.value.field == "team.steam_ids"
 
 
+class _Chunk(bytes):
+    """A chunk that records the stop of every slice taken of it."""
+    stops = []
+
+    def __getitem__(self, k):
+        if isinstance(k, slice):
+            _Chunk.stops.append(k.stop)
+        return bytes.__getitem__(self, k)
+
+
 def test_a_stream_of_one_large_chunk_is_taken_only_up_to_the_cap():
+    """One chunk of 131202 bytes for movement (cap 31202): the reader takes a
+    slice of it ending at cap + 1 = 31203, never the whole chunk, then
+    refuses 413 `team.cap` at `body_bytes`. Control: the same reader over
+    many small chunks refuses the same way."""
     raw = b" " * (31202 + 100000)
     r = _read_refused(raw, "movement")
-    assert (r.status, r.field) == (413, "team.cap")
-    with pytest.raises(te.TeamRefused):
-        _read(raw, "movement", chunk=len(raw))
+    assert (r.status, r.field, r.at) == (413, "team.cap", "body_bytes")
+
+    async def one():
+        yield _Chunk(raw)
+    _Chunk.stops = []
+    with pytest.raises(te.TeamRefused) as ex:
+        asyncio.run(te.read_body(one(), None, "movement"))
+    assert (ex.value.status, ex.value.field, ex.value.at) == (413, "team.cap", "body_bytes")
+    assert _Chunk.stops == [31203], _Chunk.stops
 
 
 # -- M1: one answer for one kind of fault ---------------------------------------------
@@ -673,7 +730,10 @@ def test_the_signature_covers_mode_key_and_kind(field, value):
     assert te.verify_sig(fx.KEY, env)
     env2 = dict(env, **{{"evidence_key": "key"}.get(field, field): value})
     assert not te.verify_sig(fx.KEY, env2)
-    assert not te.verify_sig("", env)
+    # no key is no signature, even for a sig made under the empty key
+    env3 = dict(env, sig=te.sign("", env))
+    assert env3["sig"] != env["sig"]
+    assert not te.verify_sig("", env3)
 
 
 def test_two_records_equal_in_bytes_differ_in_canon_digest_when_one_other_differs():
@@ -742,16 +802,41 @@ def test_a_writer_with_a_space_after_a_comma_builds_bytes_no_vector_holds():
 # hmac over the vector's bytes, nothing of this repository's code): the
 # canonical, its sha256, and the HMAC under the fixtures' key.
 PINNED = {
-    "seat_2v2": ("PENDING-RUN", "PENDING-RUN", "PENDING-RUN"),
-    "card_2v2": ("PENDING-RUN", "PENDING-RUN", "PENDING-RUN"),
-    "combat_2v2": ("PENDING-RUN", "PENDING-RUN", "PENDING-RUN"),
-    "identity_clock_2v2": ("PENDING-RUN", "PENDING-RUN", "PENDING-RUN"),
-    "movement_2v2": ("PENDING-RUN", "PENDING-RUN", "PENDING-RUN"),
+    "seat_2v2": ("team-evidence:v1:seat:1000000000001100:1000000000001101,1000000000001102,1000000000001103:"
+                 "27481754177262baefa84c156f3486e890189fe900480a2e86ea81c206bd96a7:2v2:"
+                 "48fac715f27d61566d1411a8c28630c91133d8688ee7a64a560298bb0c420fa5",
+                 "df10e24aceead96b2893d2bd0121e40b96a8c5c71ed0f41f7b98bbd63c667af1",
+                 "3c6bd2b521b9193a3194cdc241453870ad98863081bf01e78f4dd142003f8e5c"),
+    "card_2v2": ("team-evidence:v1:card:1000000000001100:1000000000001101,1000000000001102,1000000000001103:"
+                 "27481754177262baefa84c156f3486e890189fe900480a2e86ea81c206bd96a7:2v2:"
+                 "8dfa675b6ae66529eff1df1c7325e0712db1d987ca154a50500a6908d66d1adf",
+                 "8885d8cbf55f555b877a118e7bce4371a6a117797a4f51d325ff887d9f7cf1f8",
+                 "6fb124795ce4b310d15a065c4f26a2857f31d97476a8bfbfd067a08ab286687a"),
+    "combat_2v2": ("team-evidence:v1:combat:1000000000001100:1000000000001101,1000000000001102,1000000000001103:"
+                   "27481754177262baefa84c156f3486e890189fe900480a2e86ea81c206bd96a7:2v2:"
+                   "b5fb22d90e2756e1583587f6835f18dd44a5cbc8e9ccd8efad6615fbe94cc92f",
+                   "0d62dc59b504a62048a74d7e52f2304dbd2f32d1e7e9cc2b71c85738f9f92bbd",
+                   "83d0d23e6de358fb5888a4a6e4fb3899e450e9b220b4efefd78ab0447edfe7b3"),
+    "identity_clock_2v2": ("team-evidence:v1:identity_clock:1000000000001100:"
+                           "1000000000001101,1000000000001102,1000000000001103:"
+                           "27481754177262baefa84c156f3486e890189fe900480a2e86ea81c206bd96a7:2v2:"
+                           "2feb9429265651d34fe275860d9fc9999472f2e20502ef3bcc6f010b9d8767c9",
+                           "df8ac7c59ae73b2207143fc77a2b02645e4c54b3c62e1d9f3511e174370f9fd2",
+                           "e9d7239c3a404ebce8cd811fc0ab81797eff086d3225ca9faea79fb543926db1"),
+    "movement_2v2": ("team-evidence:v1:movement:1000000000001100:1000000000001101,1000000000001102,1000000000001103:"
+                     "27481754177262baefa84c156f3486e890189fe900480a2e86ea81c206bd96a7:2v2:"
+                     "980f61f0b52f9230591f2d3d46210320dc851ca1439376629560d8fdd6a63969",
+                     "db4022397926c942952bb6ec6432414025b3805597e7ae64b638749260c87166",
+                     "fa5208220988f2bede310db9bec097f215b45f2d41e1aff134beb0abddc19b0e"),
 }
 
 
 @pytest.mark.parametrize("name", sorted(PINNED))
 def test_one_vector_of_each_kind_is_pinned_by_written_values(name, monkeypatch):
+    """The module's canonical, digest and signature of the vector equal the
+    written values. The combat kind is not open (its route answers 404); its
+    pin is here so that the combat wire amendment's change of these bytes
+    shows in that amendment's diff, and the pin moves with it."""
     monkeypatch.setattr(te, "ACCEPTED_KINDS", te.KINDS)
     canonical, digest, sig = PINNED[name]
     v = {x["name"]: x for x in json.loads(_vectors())["vectors"]}[name]

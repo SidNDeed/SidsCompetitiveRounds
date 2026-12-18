@@ -385,7 +385,10 @@ def test_the_count_and_the_store_are_one_step_for_one_seat(live):
     assert n == 40
 
 
-def test_the_seat_must_be_a_player_and_an_unknown_other_stores_null(live):
+def test_an_unknown_other_stores_null_in_its_slot(live):
+    """store_record alone: an other whose Steam id names no player stores
+    NULL in its slot and is counted. The seat that names no player is the
+    route's case (test_a_seat_that_names_no_player_is_409_not_ready_with_zero_rows)."""
     seat, o1, unknown = _ids(6, 3)
     ids = live.run(_players(live.sm, seat, o1))
     env = _env("identity_clock", "ffa", fx.identity_clock_record(2), seat, [o1, unknown],
@@ -488,10 +491,12 @@ def test_a_bad_signature_is_403_and_a_seat_in_others_is_422(live, signing):
     body = fx.body("movement", "ffa", fx.movement_record(1), seat=seat, others_=others,
                    key="room_tev_l_000101", sign_key="another-key")
     assert live.run(_post(live.sm, "movement", body, token))[0] == 403
-    body = fx.body("movement", "ffa", fx.movement_record(2), seat=seat, others_=[others[0], seat],
+    # the seat among the others in ASCENDING order, so only the seat rule can refuse it
+    assert int(seat) < int(others[0])
+    body = fx.body("movement", "ffa", fx.movement_record(2), seat=seat, others_=[seat, others[0]],
                    key="room_tev_l_000101")
-    status, ans = live.run(_post(live.sm, "movement", body, token))
-    assert (status, ans["detail"]) == (422, "team.others")
+    assert live.run(_post(live.sm, "movement", body, token)) == (
+        422, {"detail": "team.others", "at": "seat_in_others"})
     assert live.run(_scalar(live.sm, _count_key("room_tev_l_000101"))) == 0
 
 
@@ -504,7 +509,28 @@ def test_a_sig_in_uppercase_hex_is_403_team_sig_with_zero_rows(live, signing):
     upper = dict(body, sig=body["sig"].upper())
     assert upper["sig"] != body["sig"]
     assert live.run(_post(live.sm, "movement", upper, token)) == (403, {"detail": "team.sig"})
+    # a sig that is not ASCII: without the form check the comparison itself
+    # raises (a 500); with it, the same 403 as a signature that does not hold
+    nonascii = dict(body, sig=body["sig"][:63] + "\u00e9")
+    assert live.run(_post(live.sm, "movement", nonascii, token)) == (403, {"detail": "team.sig"})
     assert live.run(_scalar(live.sm, _count_key("room_tev_o_000101"))) == 0
+    assert live.run(_post(live.sm, "movement", body, token)) == (200, {"status": "stored"})
+
+
+def test_a_seat_that_names_no_player_is_409_not_ready_with_zero_rows(live, signing):
+    """The route's not_ready branch: a seat with a verified session but no
+    players row is answered 409 `not_ready` (kept by today's client queue)
+    and stores nothing. Control: once the player exists the same body is
+    stored."""
+    seat, *others = _ids(22, 2)
+    token = live.run(_session(live.sm, seat))
+    n = live.run(_scalar(live.sm, "SELECT count(*) FROM players WHERE steam_id = :s", s=seat))
+    assert n == 0
+    body = fx.body("movement", "ffa", fx.movement_record(1), seat=seat, others_=others,
+                   key="room_tev_u_000101")
+    assert live.run(_post(live.sm, "movement", body, token)) == (409, {"status": "not_ready"})
+    assert live.run(_scalar(live.sm, _count_key("room_tev_u_000101"))) == 0
+    live.run(_players(live.sm, seat))
     assert live.run(_post(live.sm, "movement", body, token)) == (200, {"status": "stored"})
 
 
@@ -542,6 +568,35 @@ def test_a_repeated_member_name_is_422_with_zero_rows_in_either_layer(live, sign
         422, {"detail": "team.record", "at": "body_dup"})
     assert live.run(_scalar(live.sm, _count_key("room_tev_q_000101"))) == 0
     assert live.run(_post(live.sm, "movement", good, token)) == (200, {"status": "stored"})
+
+
+@pytest.mark.parametrize("fault", ["sig", "record"])
+def test_a_later_fault_without_a_session_is_401_with_zero_rows(live, signing, fault):
+    """B7: before the session the route gives only the reader's four refusals.
+    A body that decodes, names a well-spelled seat, carries no valid session
+    and has a later fault (a signature that does not hold; a record that
+    breaks a record rule) is answered 401 `seat_session`, never the later
+    fault's answer, and stores nothing. Control: the same body with the
+    seat's session gets the later fault's own answer."""
+    seat, *others = _ids(20 if fault == "sig" else 21, 2)
+    live.run(_players(live.sm, seat, *others))
+    key = "room_tev_t_%06d" % (101 if fault == "sig" else 202)
+    if fault == "sig":
+        body = fx.body("movement", "ffa", fx.movement_record(1), seat=seat, others_=others,
+                       key=key, sign_key="another-key")
+        later = (403, {"detail": "team.sig"})
+    else:
+        rec = fx.movement_record(1)
+        rec["x"]["late"] = 10
+        body = fx.body("movement", "ffa", rec, seat=seat, others_=others, key=key)
+        later = (422, {"detail": "team.record", "at": "x"})
+    assert live.run(_post(live.sm, "movement", body, None)) == (401, {"detail": "seat_session"})
+    assert live.run(_post(live.sm, "movement", body, "tev-no-such-session")) == (
+        401, {"detail": "seat_session"})
+    assert live.run(_scalar(live.sm, _count_key(key))) == 0
+    token = live.run(_session(live.sm, seat))
+    assert live.run(_post(live.sm, "movement", body, token)) == later
+    assert live.run(_scalar(live.sm, _count_key(key))) == 0
 
 
 def test_a_seat_id_with_a_leading_zero_is_400_before_the_session_with_zero_rows(live, signing):
