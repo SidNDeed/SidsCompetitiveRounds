@@ -24,6 +24,19 @@
 --                        the database, not on the log volume, so it replicates
 --                        with its report and the account deletion path reaches
 --                        it through the report.
+--   player_report_filings
+--                        One row per accepted report: the reporter and the
+--                        time, nothing else. It is what the submit route counts
+--                        for its limit of five accepted reports per reporter
+--                        in a rolling 24 hours, and the submit deletes the rows
+--                        older than 24 hours. It names no reported player, no
+--                        game and no report, and no foreign key leads from it
+--                        to player_reports: deleting a report (the account
+--                        deletion deletes every report that names the deleted
+--                        account) leaves the filing, so the count holds;
+--                        ON DELETE CASCADE from player_reports would remove
+--                        it, and NO ACTION or RESTRICT would refuse that
+--                        deletion.
 --   runtime_settings     One row, key player_reports_accept, written '1': the
 --                        two player routes are ON. With '0', or with no row,
 --                        they answer 503 player_reports_off; the admin routes
@@ -39,8 +52,9 @@
 -- player_reports_once. The route reads for an earlier row under the reporter's
 -- identity lock and answers 409 already_reported; the constraint is what holds
 -- if two requests ever pass that read together. Its index (reporter_id first)
--- also serves the route's count of a reporter's reports in the last 24 hours
--- and the reporter side of the account deletion.
+-- also serves the reporter side of the account deletion. The route's count of
+-- a reporter's reports in the last 24 hours reads player_report_filings
+-- through ix_player_report_filings_reporter_time.
 --
 -- WHO READS THESE ROWS: the three admin routes under
 -- /api/v1/admin/player-reports, each requiring an admin account and an admin
@@ -48,8 +62,8 @@
 -- by the bot.
 --
 -- ACCOUNT DELETION: delete_player_data deletes every report in which the
--- account is the reporter or the reported player, and clears closed_by where
--- the account closed a report. The ON DELETE clauses below cover a hard delete
+-- account is the reporter or the reported player and every filing the account
+-- made, and clears closed_by where the account closed a report. The ON DELETE clauses below cover a hard delete
 -- of a players row only; an account is anonymised in place, so they are not
 -- the deletion path.
 --
@@ -65,12 +79,15 @@
 -- LOCKS on existing tables, each held until COMMIT, which follows the last
 -- statement at once (milliseconds on an idle box):
 -- - players: SHARE ROW EXCLUSIVE, taken by the three foreign keys of
---   player_reports' CREATE TABLE (reporter_id, reported_id, closed_by) to add
---   their triggers. Reads of players go on; every write to players (a login,
---   a rating or gold change, a new account) waits until COMMIT.
+--   player_reports' CREATE TABLE (reporter_id, reported_id, closed_by) and by
+--   the one of player_report_filings' (reporter_id) to add their triggers.
+--   Reads of players go on; every write to players (a login, a rating or gold
+--   change, a new account) waits until COMMIT.
 -- - runtime_settings: ROW EXCLUSIVE for the one INSERT, which conflicts with
 --   no other writer of other keys.
--- On a second run the CREATE TABLE IF NOT EXISTS finds the table and adds no
+-- - player_report_filings: ACCESS EXCLUSIVE, which its CREATE TABLE holds on
+--   the table it makes until COMMIT; no other session sees the table before.
+-- On a second run each CREATE TABLE IF NOT EXISTS finds its table and adds no
 -- key, so players is not locked again.
 -- The limits are 403's: lock_timeout bounds the wait to take a lock (a timeout
 -- rolls the whole file back with nothing created); idle_in_transaction_session_
@@ -126,6 +143,17 @@ CREATE TABLE IF NOT EXISTS player_report_logs (
 );
 -- gz is already compressed: keep it out of line with no second compression pass.
 ALTER TABLE player_report_logs ALTER COLUMN gz SET STORAGE EXTERNAL;
+
+-- The submit route's count (five accepted reports per reporter in a rolling 24
+-- hours): one row per accepted report, the reporter and the time only.
+CREATE TABLE IF NOT EXISTS player_report_filings (
+    id           UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+    reporter_id  UUID         NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+    filed_at     TIMESTAMPTZ  NOT NULL DEFAULT now()
+);
+-- The count by reporter and time, and the deletion by reporter.
+CREATE INDEX IF NOT EXISTS ix_player_report_filings_reporter_time
+    ON player_report_filings (reporter_id, filed_at);
 
 -- C1: the switch's row, with its value spelled out. ON.
 INSERT INTO runtime_settings (key, value) VALUES ('player_reports_accept', '1')

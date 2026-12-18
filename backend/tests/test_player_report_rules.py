@@ -1207,7 +1207,9 @@ def _migration_lists(src):
     foreign = re.findall(r"(\w+)\s+UUID\s+(?:NOT NULL|NULL|PRIMARY KEY)\s+REFERENCES (\w+)\(id\) ON DELETE (CASCADE|SET NULL)", up)
     assert sorted(foreign) == sorted([("reporter_id", "players", "CASCADE"), ("reported_id", "players", "CASCADE"),
                                       ("closed_by", "players", "SET NULL"),
-                                      ("report_id", "player_reports", "CASCADE")]), foreign
+                                      ("report_id", "player_reports", "CASCADE"),
+                                      # player_report_filings.reporter_id
+                                      ("reporter_id", "players", "CASCADE")]), foreign
 
 
 def test_the_migrations_closed_lists_and_caps_are_the_rules_own():
