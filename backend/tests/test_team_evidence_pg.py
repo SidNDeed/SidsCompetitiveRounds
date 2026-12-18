@@ -1,17 +1,17 @@
 """Team-game evidence against a real PostgreSQL 16 (slice A1, migration 440):
-the migration whole twice, back and again; the first-record rule, the retry
-decided by canon_digest, the conflict stamp, the hourly cap per seat and
-kind, the slot rows; fill_key's statements on the game row; and the five
-routes' answers through main.
+the migration whole twice, back and again, and a runner stopped before its
+COMMIT; the first-record rule, the retry decided by canon_digest, the
+conflict stamp, the hourly cap per seat and kind and its one step under the
+seat's lock, the slot rows; and the five routes' answers through main.
 
 One case schema per module run, built as seat_evidence_pg builds its own:
 every numbered migration replayed with 440 held out, the ORM, then 440 WHOLE
-as its first apply. The game tables' `evidence_key` columns and indexes are
-the wave-0 slice's migration; until it is in the tree, `_key_columns` runs
-CONTRACT 3.2's six statements here, in the case schema only.
+as its first apply. The stopped-runner case makes a throwaway schema of its
+own (one players table) and drops it at its end, as the house's 391 case does.
 
 CF_TEST_PG_DSN names the lane database; CF_TEST_PG_OPTOUT=1 waives the live
-cases deliberately (cf_pg.require_live_pg: unset and not waived, they FAIL)."""
+cases deliberately (cf_pg.require_live_pg: unset and not waived, they FAIL).
+The tally case at the end reads no database."""
 
 import asyncio
 import contextlib
@@ -19,6 +19,7 @@ import io
 import json
 import os
 import sys
+import time
 import types
 import uuid
 
@@ -36,23 +37,10 @@ import main  # noqa: E402
 import models  # noqa: E402
 import team_evidence as te  # noqa: E402
 import team_evidence_fixtures as fx  # noqa: E402
-import test_title_ladder_hooks_live as lh  # noqa: E402
 
 M440 = os.path.join(cf_pg.SQL_DIR, "440_team_evidence.sql")
 R440 = os.path.join(cf_pg.SQL_DIR, "rollback_440_team_evidence.sql")
 TABLES = ("team_evidence", "team_evidence_others")
-# CONTRACT 3.2's first six statements (the wave-0 slice's migration).
-KEY_DDL = (
-    "ALTER TABLE team_matches ADD COLUMN IF NOT EXISTS evidence_key VARCHAR(60) NULL",
-    "ALTER TABLE ovt_matches ADD COLUMN IF NOT EXISTS evidence_key VARCHAR(60) NULL",
-    "ALTER TABLE ffa_matches ADD COLUMN IF NOT EXISTS evidence_key VARCHAR(60) NULL",
-    "CREATE UNIQUE INDEX IF NOT EXISTS ux_team_matches_evidence_key ON team_matches (evidence_key) "
-    "WHERE evidence_key IS NOT NULL",
-    "CREATE UNIQUE INDEX IF NOT EXISTS ux_ovt_matches_evidence_key ON ovt_matches (evidence_key) "
-    "WHERE evidence_key IS NOT NULL",
-    "CREATE UNIQUE INDEX IF NOT EXISTS ux_ffa_matches_evidence_key ON ffa_matches (evidence_key) "
-    "WHERE evidence_key IS NOT NULL",
-)
 
 
 def _read(path):
@@ -96,19 +84,6 @@ async def _build(c):
         "AND tablename = ANY($1::text[])", list(TABLES))
     await c.conn.execute(_read(M440))
     back = await _fingerprint(c.conn)
-    for s in KEY_DDL:
-        await c.conn.execute(s)
-    # fill_key's cases need bare game rows: every NOT NULL column of the three
-    # game tables without a default, other than id, made nullable in this
-    # case schema only (a NULL passes its foreign keys and checks).
-    for table in ("team_matches", "ovt_matches", "ffa_matches"):
-        cols = await c.conn.fetch(
-            "SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() "
-            "AND table_name = $1 AND is_nullable = 'NO' AND column_default IS NULL "
-            "AND column_name <> 'id'", table)
-        for r in cols:
-            await c.conn.execute('ALTER TABLE %s ALTER COLUMN "%s" DROP NOT NULL'
-                                 % (table, r["column_name"]))
     return types.SimpleNamespace(first=first, again=again, gone=gone, back=back)
 
 
@@ -171,13 +146,21 @@ def _env(kind, mode, rec, seat, others, key):
     return te.parse_envelope(b, kind)
 
 
+async def _store_in(db, env, ids):
+    try:
+        return 200, await te.store_record(db, env, te.parse_record(env), ids[env["seat"]],
+                                          [ids.get(o) for o in env["others"]])
+    except te.TeamRefused as r:
+        return r.status, te.answer_body(r)
+
+
 async def _store(sm, env, ids):
     async with sm() as db:
-        try:
-            return 200, await te.store_record(db, env, ids[env["seat"]],
-                                              [ids.get(o) for o in env["others"]])
-        except te.TeamRefused as r:
-            return r.status, te.answer_body(r)
+        return await _store_in(db, env, ids)
+
+
+def _count_key(key):
+    return "SELECT count(*) FROM team_evidence WHERE evidence_key = '%s'" % key
 
 
 # -- the migration ---------------------------------------------------------------------
@@ -188,6 +171,89 @@ def test_migration_440_applies_twice_rolls_back_and_applies_again_identically(li
     assert s.again == s.first
     assert s.gone == 0
     assert s.back == s.first
+    names = {c[0] for c in s.first["constraints"]}
+    assert {"team_evidence_seat_player_id_fkey", "team_evidence_others_other_player_id_fkey"} <= names
+
+
+async def _440_stopped_before_commit():
+    """Run 440 up to (not including) COMMIT in a throwaway schema with one
+    players row, then leave the runner idle as a stopped runner would. The
+    runner's session defaults are unbounded first, so only the file's own
+    SET LOCAL lines can end it. Returns the settings inside the runner's
+    transaction, whether players was held right after the stop, the seconds
+    until another session's UPDATE of players went through (None when it
+    did not within 30 s), what the runner's next statement met, the
+    team-evidence tables left, and the row's counter."""
+    import asyncpg
+    sql = _read(M440)
+    head = sql[:sql.rindex("\nCOMMIT;")]
+    schema = "m440i_%s" % uuid.uuid4().hex[:10]
+    pid = str(uuid.uuid4())
+    other = await asyncpg.connect(cf_pg.DSN)
+    runner = await asyncpg.connect(cf_pg.DSN)
+    try:
+        await other.execute('CREATE SCHEMA "%s"' % schema)
+        await other.execute('SET search_path TO "%s"' % schema)
+        await runner.execute('SET search_path TO "%s"' % schema)
+        await other.execute("CREATE TABLE players (id uuid PRIMARY KEY, n int NOT NULL DEFAULT 0)")
+        await other.execute("INSERT INTO players (id) VALUES ('%s')" % pid)
+        for name in ("lock_timeout", "statement_timeout", "idle_in_transaction_session_timeout"):
+            await runner.execute("SET %s = 0" % name)
+        await runner.execute("SET synchronous_commit = on")
+        await runner.execute(head)
+        settings = {name: await runner.fetchval("SHOW %s" % name)
+                    for name in ("lock_timeout", "idle_in_transaction_session_timeout",
+                                 "statement_timeout", "synchronous_commit")}
+        stopped = time.monotonic()
+        update = "UPDATE players SET n = n + 1 WHERE id = '%s'" % pid
+        try:
+            await other.execute("BEGIN; SET LOCAL lock_timeout = '1s'; %s; ROLLBACK;" % update)
+            held = False
+        except asyncpg.exceptions.LockNotAvailableError:
+            held = True
+            await other.execute("ROLLBACK")
+        try:
+            await other.execute("BEGIN; SET LOCAL lock_timeout = '30s'; %s; COMMIT;" % update)
+            through = time.monotonic() - stopped
+        except asyncpg.exceptions.LockNotAvailableError:
+            through = None
+            await other.execute("ROLLBACK")
+        try:
+            await runner.fetchval("SELECT 1")
+            runner_next = "answered"
+        except Exception as ex:   # noqa: BLE001 -- its kind is the result
+            runner_next = type(ex).__name__
+        tables = await other.fetchval(
+            "SELECT count(*) FROM pg_tables WHERE schemaname = $1 AND tablename LIKE 'team_evidence%'",
+            schema)
+        n = await other.fetchval("SELECT n FROM players WHERE id = $1", uuid.UUID(pid))
+        return settings, held, through, runner_next, tables, n
+    finally:
+        try:
+            await runner.close()
+        except Exception:   # noqa: BLE001
+            pass
+        try:
+            await other.execute('DROP SCHEMA IF EXISTS "%s" CASCADE' % schema)
+        finally:
+            await other.close()
+
+
+def test_440_stopped_before_commit_lets_a_write_of_players_through_within_30_s(live):
+    """The stated holding bound, statement 25 s + idle 5 s = 30 s: a runner
+    stopped after the DO block (its keys to players added) holds players at
+    first (a 1 s wait for the row fails), and another session's UPDATE of a
+    players row then goes through within 30 s of the stop, because the
+    server ends the idle runner and its transaction rolls back (no table
+    left). Without the idle line the runner keeps players and the UPDATE
+    waits its 30 s out."""
+    settings, held, through, runner_next, tables, n = live.run(_440_stopped_before_commit())
+    assert settings == {"lock_timeout": "5s", "idle_in_transaction_session_timeout": "5s",
+                        "statement_timeout": "25s", "synchronous_commit": "local"}, settings
+    assert held is True, "the stopped runner did not hold players: the case proves nothing"
+    assert through is not None and through <= 30.0, through
+    assert runner_next != "answered", runner_next
+    assert tables == 0 and n == 1, (tables, n)
 
 
 # -- storage ---------------------------------------------------------------------------
@@ -195,13 +261,14 @@ def test_migration_440_applies_twice_rolls_back_and_applies_again_identically(li
 def test_a_record_is_stored_once_with_one_row_per_slot_and_a_retry_is_already_recorded(live):
     seat, *others = _ids(1, 4)
     ids = live.run(_players(live.sm, seat, *others))
-    env = _env("seat", "2v2", fx.seat_record(3), seat, others, "room_tev_a_000101")
+    env = _env("seat", "2v2", fx.record_for("seat", "2v2", 3), seat, others, "room_tev_a_000101")
     assert live.run(_store(live.sm, env, ids)) == (200, {"status": "stored"})
     assert live.run(_store(live.sm, env, ids)) == (200, {"status": "already_recorded"})
-    rows = live.run(_rows(live.sm, "SELECT id, n_others, mode, canon_digest, conflict_at "
+    rows = live.run(_rows(live.sm, "SELECT id, n_others, mode, canon_digest, conflict_at, payload::text AS p "
                                    "FROM team_evidence WHERE evidence_key = 'room_tev_a_000101'"))
     assert len(rows) == 1 and rows[0]["n_others"] == 3 and rows[0]["mode"] == "2v2"
     assert rows[0]["canon_digest"] == te.canon_digest(env) and rows[0]["conflict_at"] is None
+    assert json.loads(rows[0]["p"]) == json.loads(env["record_text"])
     slots = live.run(_rows(live.sm, "SELECT slot, other_player_id FROM team_evidence_others "
                                     "WHERE evidence_id = :e ORDER BY slot", e=rows[0]["id"]))
     assert [(r["slot"], r["other_player_id"]) for r in slots] == [
@@ -253,16 +320,69 @@ def test_two_keys_or_two_kinds_are_two_rows(live):
     assert n == 3
 
 
-def test_the_hourly_cap_is_40_per_seat_and_kind(live):
+def test_exactly_40_fresh_keys_are_stored_and_the_41st_is_429_with_40_rows(live):
+    """The numbers are written here (contract 4.6: 40 per seat per kind and
+    hour), never read from the module."""
     seat, *others = _ids(5, 2)
     ids = live.run(_players(live.sm, seat, *others))
-    for i in range(te.HOURLY_CAP):
+    for i in range(40):
         env = _env("movement", "ffa", fx.movement_record(1), seat, others, "room_tev_e_%06d" % i)
-        assert live.run(_store(live.sm, env, ids))[0] == 200, i
+        assert live.run(_store(live.sm, env, ids)) == (200, {"status": "stored"}), i
     over = _env("movement", "ffa", fx.movement_record(1), seat, others, "room_tev_e_009999")
     assert live.run(_store(live.sm, over, ids)) == (429, {"detail": "team.rate"})
+    n = live.run(_scalar(live.sm, "SELECT count(*) FROM team_evidence WHERE seat_player_id = :s "
+                                  "AND kind = 'movement'", s=ids[seat]))
+    assert n == 40
     other_kind = _env("seat", "ffa", fx.seat_record(1), seat, others, "room_tev_e_009999")
     assert live.run(_store(live.sm, other_kind, ids))[0] == 200
+
+
+def test_the_count_and_the_store_are_one_step_for_one_seat(live):
+    """Two sessions, ordered by the seat's lock itself. Session A holds the
+    seat's advisory lock and has inserted the seat's 40th movement record,
+    not committed. Session B's store of a 41st fresh key must WAIT on that
+    lock (seen in pg_blocking_pids, not timed by a sleep) and, once A
+    commits, count A's row and answer 429, leaving 40 rows. With the lock
+    taken out of store_record, B never waits, counts 39 and stores a 41st."""
+    seat, *others = _ids(11, 2)
+    ids = live.run(_players(live.sm, seat, *others))
+    sid = ids[seat]
+    for i in range(39):
+        env = _env("movement", "ffa", fx.movement_record(1), seat, others, "room_tev_n_%06d" % i)
+        assert live.run(_store(live.sm, env, ids))[0] == 200, i
+    fortyfirst = _env("movement", "ffa", fx.movement_record(1), seat, others, "room_tev_n_000040")
+
+    async def race():
+        async with live.sm() as a, live.sm() as b, live.sm() as watch:
+            await a.execute(text(te.SEAT_LOCK_SQL), {"k": te.seat_lock_key(sid)})
+            await a.execute(text(
+                "INSERT INTO team_evidence (kind, mode, evidence_key, seat_player_id, n_others, "
+                "  payload, digest, canon_digest, n_bytes) "
+                "VALUES ('movement', 'ffa', 'room_tev_n_000039', :s, 1, CAST('{}' AS jsonb), :d, :d, 2)"),
+                {"s": sid, "d": "0" * 64})
+            bpid = (await b.execute(text("SELECT pg_backend_pid()"))).scalar()
+            task = asyncio.ensure_future(_store_in(b, fortyfirst, ids))
+            waited = False
+            for _ in range(200):
+                await asyncio.sleep(0.05)
+                blocked = (await watch.execute(text("SELECT cardinality(pg_blocking_pids(:p))"),
+                                               {"p": bpid})).scalar()
+                await watch.rollback()
+                if blocked:
+                    waited = True
+                    break
+                if task.done():
+                    break
+            done_early = task.done()
+            await a.commit()
+            return waited, done_early, await task
+
+    waited, done_early, answer = live.run(race())
+    assert waited and not done_early, (waited, done_early, answer)
+    assert answer == (429, {"detail": "team.rate"}), answer
+    n = live.run(_scalar(live.sm, "SELECT count(*) FROM team_evidence WHERE seat_player_id = :s "
+                                  "AND kind = 'movement'", s=sid))
+    assert n == 40
 
 
 def test_the_seat_must_be_a_player_and_an_unknown_other_stores_null(live):
@@ -279,56 +399,11 @@ def test_the_seat_must_be_a_player_and_an_unknown_other_stores_null(live):
     assert [(r["slot"], r["other_player_id"]) for r in got] == [(1, ids[o1]), (2, None)]
 
 
-# -- fill_key on the game row ------------------------------------------------------------
-
-async def _game_row(sm, table):
-    """A bare game row: only its id (the case schema's game tables were
-    loosened for this in _build; fill_key reads and writes one column)."""
-    gid = uuid.uuid4()
-    async with sm() as db:
-        await db.execute(text("INSERT INTO %s (id) VALUES (:i)" % table), {"i": gid})
-        await db.commit()
-    return gid
-
-
-async def _fill(sm, word, gid, value):
-    async with sm() as db:
-        out = await te.fill_key(db, word, gid, value)
-        ok = (await db.execute(text("SELECT 1"))).scalar()      # the session is usable after
-    return out, ok
-
-
-def test_fill_key_fills_once_keeps_the_first_and_refuses_a_taken_key(live):
-    a = live.run(_game_row(live.sm, "team_matches"))
-    b = live.run(_game_row(live.sm, "team_matches"))
-    assert live.run(_fill(live.sm, "team", a, None)) == ("absent", 1)
-    assert live.run(_fill(live.sm, "team", a, "room_tev_g_000101")) == ("filled", 1)
-    assert live.run(_fill(live.sm, "team", a, "room_tev_g_000101")) == ("same", 1)
-    assert live.run(_fill(live.sm, "team", a, "room_tev_g_000202")) == ("key_differs", 1)
-    assert live.run(_fill(live.sm, "team", b, "room_tev_g_000101")) == ("key_taken", 1)
-    held = live.run(_rows(live.sm, "SELECT id, evidence_key FROM team_matches WHERE id = ANY(:i)",
-                          i=[a, b]))
-    assert {r["id"]: r["evidence_key"] for r in held} == {a: "room_tev_g_000101", b: None}
-
-
-def test_fill_key_by_a_later_filer_fills_a_row_an_earlier_filer_left_empty(live):
-    g = live.run(_game_row(live.sm, "ffa_matches"))
-    assert live.run(_fill(live.sm, "ffa", g, 17)) == ("key_form", 1)
-    assert live.run(_fill(live.sm, "ffa", g, "room_tev_h_000101")) == ("filled", 1)
-
-
-def test_fill_key_failing_never_raises_and_leaves_the_session_usable(live, monkeypatch):
-    g = live.run(_game_row(live.sm, "ovt_matches"))
-    monkeypatch.setitem(te._FILL_SQL, "ovt", text(
-        "UPDATE ovt_matches SET no_such_column = :v WHERE id = :id RETURNING id"))
-    assert live.run(_fill(live.sm, "ovt", g, "room_tev_i_000101")) == ("fill_failed", 1)
-
-
 # -- the five routes through main ---------------------------------------------------------
 
 class Req:
-    def __init__(self, body, token=None, version="1.41.0"):
-        self._b = json.dumps(body).encode()
+    def __init__(self, body=None, token=None, version="1.41.0", raw=None):
+        self._b = raw if raw is not None else json.dumps(body).encode()
         self.headers = {"X-Mod-Version": version}
         if token:
             self.headers["X-Session-Token"] = token
@@ -338,6 +413,9 @@ class Req:
 
     async def body(self):
         return self._b
+
+    async def stream(self):
+        yield self._b
 
 
 async def _session(sm, steam):
@@ -357,9 +435,9 @@ ROUTE = {"seat": "submit_team_seat_evidence", "card": "submit_team_card_evidence
          "movement": "submit_team_movement_evidence"}
 
 
-async def _post(sm, kind, body, token):
+async def _post(sm, kind, body, token, raw=None):
     async with sm() as db:
-        r = await getattr(main, ROUTE[kind])(Req(body, token), db)
+        r = await getattr(main, ROUTE[kind])(Req(body, token, raw=raw), db)
     if isinstance(r, dict):
         return 200, r
     return r.status_code, json.loads(r.body)
@@ -378,8 +456,8 @@ def test_each_route_stores_its_kind_and_refuses_before_any_work_without_a_sessio
                      key="room_tev_j_000101")
     status, ans = live.run(_post(live.sm, "combat", combat, token))
     assert (status, ans["detail"]) == (404, "team.kind")
-    n = live.run(_scalar(live.sm, "SELECT count(*) FROM team_evidence WHERE evidence_key = 'room_tev_j_000101'"))
-    assert n == len(te.ACCEPTED_KINDS)
+    n = live.run(_scalar(live.sm, _count_key("room_tev_j_000101")))
+    assert n == 4
 
 
 def test_the_switch_off_answers_503_and_stores_nothing(live, signing):
@@ -414,3 +492,107 @@ def test_a_bad_signature_is_403_and_a_seat_in_others_is_422(live, signing):
                    key="room_tev_l_000101")
     status, ans = live.run(_post(live.sm, "movement", body, token))
     assert (status, ans["detail"]) == (422, "team.others")
+    assert live.run(_scalar(live.sm, _count_key("room_tev_l_000101"))) == 0
+
+
+def test_a_sig_in_uppercase_hex_is_403_team_sig_with_zero_rows(live, signing):
+    seat, *others = _ids(12, 2)
+    live.run(_players(live.sm, seat, *others))
+    token = live.run(_session(live.sm, seat))
+    body = fx.body("movement", "ffa", fx.movement_record(1), seat=seat, others_=others,
+                   key="room_tev_o_000101")
+    upper = dict(body, sig=body["sig"].upper())
+    assert upper["sig"] != body["sig"]
+    assert live.run(_post(live.sm, "movement", upper, token)) == (403, {"detail": "team.sig"})
+    assert live.run(_scalar(live.sm, _count_key("room_tev_o_000101"))) == 0
+    assert live.run(_post(live.sm, "movement", body, token)) == (200, {"status": "stored"})
+
+
+def test_a_signed_body_whose_record_breaks_a_record_rule_is_422_with_zero_rows(live, signing):
+    """The route itself runs the record's checks: a signed body with
+    x.late = 10 (the bound is 0..9) is answered 422 `team.record` at `x` and
+    stores nothing; the same body with x.late = 9 is stored."""
+    seat, *others = _ids(13, 2)
+    live.run(_players(live.sm, seat, *others))
+    token = live.run(_session(live.sm, seat))
+    rec = fx.movement_record(2)
+    rec["x"]["late"] = 10
+    body = fx.body("movement", "ffa", rec, seat=seat, others_=others, key="room_tev_p_000101")
+    assert live.run(_post(live.sm, "movement", body, token)) == (
+        422, {"detail": "team.record", "at": "x"})
+    assert live.run(_scalar(live.sm, _count_key("room_tev_p_000101"))) == 0
+    rec["x"]["late"] = 9
+    body = fx.body("movement", "ffa", rec, seat=seat, others_=others, key="room_tev_p_000101")
+    assert live.run(_post(live.sm, "movement", body, token)) == (200, {"status": "stored"})
+
+
+def test_a_repeated_member_name_is_422_with_zero_rows_in_either_layer(live, signing):
+    seat, *others = _ids(14, 2)
+    live.run(_players(live.sm, seat, *others))
+    token = live.run(_session(live.sm, seat))
+    rec = fx.movement_record(2)
+    text_ = fx.dumps(rec).replace('"x":{"late":0}', '"x":{"late":"unchecked","late":0}', 1)
+    body = fx.body("movement", "ffa", rec, seat=seat, others_=others, key="room_tev_q_000101",
+                   text=text_)
+    assert live.run(_post(live.sm, "movement", body, token)) == (
+        422, {"detail": "team.record", "at": "record_dup"})
+    good = fx.body("movement", "ffa", rec, seat=seat, others_=others, key="room_tev_q_000101")
+    raw = fx.body_bytes(good).replace(b'"mode":"ffa"', b'"mode":"ffa","mode":"ffa"', 1)
+    assert live.run(_post(live.sm, "movement", None, token, raw=raw)) == (
+        422, {"detail": "team.record", "at": "body_dup"})
+    assert live.run(_scalar(live.sm, _count_key("room_tev_q_000101"))) == 0
+    assert live.run(_post(live.sm, "movement", good, token)) == (200, {"status": "stored"})
+
+
+def test_a_seat_id_with_a_leading_zero_is_400_before_the_session_with_zero_rows(live, signing):
+    seat, *others = _ids(15, 2)
+    live.run(_players(live.sm, seat, *others))
+    body = fx.body("movement", "ffa", fx.movement_record(2), seat="0" + seat, others_=others,
+                   key="room_tev_r_000101")
+    assert live.run(_post(live.sm, "movement", body, None)) == (400, {"detail": "team.steam_ids"})
+    assert live.run(_scalar(live.sm, _count_key("room_tev_r_000101"))) == 0
+
+
+@pytest.mark.parametrize("kind", te.ACCEPTED_KINDS)
+def test_the_largest_request_of_each_kind_is_stored_and_one_byte_more_is_413(live, signing, kind,
+                                                                             monkeypatch):
+    """BODY_CAPS of the pure test, written here again: at exactly the cap the
+    request is stored through the route; one byte more of padding outside the
+    record is 413 `team.cap`, with zero rows and no decode."""
+    cap = {"seat": 229854, "card": 156126, "identity_clock": 180712, "movement": 31202}[kind]
+    case = {"seat": 16, "card": 17, "identity_clock": 18, "movement": 19}[kind]
+    seat, *others = _ids(case, 10)
+    live.run(_players(live.sm, seat))
+    token = live.run(_session(live.sm, seat))
+    key_ok, key_over = "room_tev_s%d_000101" % case, "room_tev_s%d_000202" % case
+    over = fx.body_bytes(fx.largest_body(kind, seat=seat, others_=others, key=key_over), cap + 1)
+    calls = []
+    real = te.strict_loads
+    monkeypatch.setattr(te, "strict_loads", lambda *a: calls.append(a) or real(*a))
+    assert live.run(_post(live.sm, kind, None, token, raw=over)) == (
+        413, {"detail": "team.cap", "at": "body_bytes"})
+    assert calls == []
+    assert live.run(_scalar(live.sm, _count_key(key_over))) == 0
+    raw = fx.body_bytes(fx.largest_body(kind, seat=seat, others_=others, key=key_ok), cap)
+    assert len(raw) == cap
+    assert live.run(_post(live.sm, kind, None, token, raw=raw)) == (200, {"status": "stored"})
+    assert live.run(_scalar(live.sm, _count_key(key_ok))) == 1
+
+
+# -- the census tally's bound (M3; no database) ------------------------------------------
+
+def test_a_note_under_a_new_key_with_the_tally_full_is_counted_in_memory_only(monkeypatch):
+    """_team_evidence_intake's docstring: with the tally at its 512 keys, a
+    refusal's note under a NEW key adds one to the in-memory dropped count and
+    nothing to the tally (so nothing reaches evidence_refusal_daily); with one
+    key free, the same note takes a key."""
+    full = {("held", i): [1, None] for i in range(512)}
+    monkeypatch.setattr(main, "_EVC_TALLY", full)
+    monkeypatch.setattr(main, "_EVC_DROPPED", [0])
+    main._evc_note("teammove", 422, "team.record", "1.41.0")
+    assert main._EVC_DROPPED == [1] and len(full) == 512
+    assert not any("teammove" in key for key in full)
+    del full[("held", 0)]
+    main._evc_note("teammove", 422, "team.record", "1.41.0")
+    assert main._EVC_DROPPED == [1] and len(full) == 512
+    assert sum(1 for key in full if "teammove" in key) == 1

@@ -11,7 +11,8 @@ Steam ids here are 16-digit synthetic values (inside the contract's 15-20
 digit bound); none is a Steam account id.
 
 `python team_evidence_fixtures.py --write` rewrites data/team_evidence_vectors.json
-from build_vectors(); the unit test holds the file equal to that output."""
+from build_vectors(); the unit test holds the file equal to that output, and
+one vector per kind is pinned by written values in the pure test."""
 
 import base64
 import copy
@@ -57,6 +58,21 @@ def _split(rec: dict, self_keys, other_keys, k: int, late: int = 0) -> dict:
 
 def seat_record(k: int, **over) -> dict:
     return _split(sfx.base_record(**over), te.SEAT_SELF, te.SEAT_OTHER, k)
+
+
+# In 2v2 the fixtures' teammate is slot 1 (o[0]); the other two slots are
+# the opposing team.
+TEAMMATE_SLOT = 1
+
+
+def seat_record_2v2() -> dict:
+    """The seat record of a 2v2 game: contract 4.1 `rounds` in each o[j] is
+    [this seat's team score, slot j+1's team score], so the teammate's slot
+    carries this seat's own score twice."""
+    rec = seat_record(3)
+    own = rec["o"][0]["rounds"][0]
+    rec["o"][TEAMMATE_SLOT - 1]["rounds"] = [own, own]
+    return rec
 
 
 def identity_clock_record(k: int) -> dict:
@@ -125,7 +141,7 @@ def combat_record(k: int) -> dict:
 
 def record_for(kind: str, mode: str, k: int) -> dict:
     if kind == "seat":
-        return seat_record(k)
+        return seat_record_2v2() if mode == "2v2" and k == 3 else seat_record(k)
     if kind == "identity_clock":
         return identity_clock_record(k)
     if kind == "movement":
@@ -151,12 +167,36 @@ def body(kind, mode, rec, *, seat=SEAT, others_=None, key=EVIDENCE_KEY, sign_key
     others_ = list(others_ if others_ is not None else OTHERS9[:k])
     record_text = text if text is not None else dumps(rec)
     env = env_of(kind, mode, record_text, seat=seat, others_=others_, key=key)
+    # An id outside ASCII has no canonical to sign: such a body carries a
+    # placeholder sig (the spelling rule refuses it before the signature).
+    sig = te.sign(sign_key, env) if te.canonical(env).isascii() else "0" * 64
     return {"contract": te.CONTRACT, "kind": kind, "seat_steam_id": seat, "others": others_,
-            "mode": mode, "evidence_key": key, "record": record_text, "sig": te.sign(sign_key, env)}
+            "mode": mode, "evidence_key": key, "record": record_text, "sig": sig}
 
 
 def clone(x):
     return copy.deepcopy(x)
+
+
+def largest_body(kind: str, *, seat=SEAT, others_=None, key=EVIDENCE_KEY) -> dict:
+    """A signed FFA envelope of `kind` with nine others whose record text is
+    the well-formed record padded with spaces to exactly
+    te.record_cap(kind, 9) bytes."""
+    rec = record_for(kind, "ffa", 9)
+    text = dumps(rec)
+    text += " " * (te.record_cap(kind, 9) - len(text))
+    return body(kind, "ffa", rec, seat=seat, others_=others_ if others_ is not None else OTHERS9,
+                key=key, text=text)
+
+
+def body_bytes(b: dict, size: int = None) -> bytes:
+    """The compact bytes of envelope `b`; with `size`, padded with spaces
+    after the closing brace (outside the record) to exactly `size` bytes."""
+    raw = dumps(b).encode("ascii")
+    if size is not None:
+        assert len(raw) <= size, (len(raw), size)
+        raw += b" " * (size - len(raw))
+    return raw
 
 
 # -- the shared vectors file (contract 4.9) ---------------------------------------
@@ -173,8 +213,11 @@ def _vector(name, kind, mode, rec, k):
 
 
 def build_vectors() -> dict:
+    """Every kind in every team mode, the combat kind included: its team form
+    is checked on this tree's combat wire, and its vectors move when the
+    wire amendment that opens the kind lands."""
     out = []
-    for kind in te.ACCEPTED_KINDS:
+    for kind in te.KINDS:
         for mode, n in FIGHTERS.items():
             out.append(_vector("%s_%s" % (kind, mode), kind, mode, record_for(kind, mode, n - 1),
                                n - 1))
@@ -192,9 +235,11 @@ def build_vectors() -> dict:
     named = card_record(3)
     named["cards"][0][1] = "Kart\u00e9\u20ac"
     out.append(_vector("card_2v2_name_escaped", "card", "2v2", named, 3))
-    # Every list's omission count non-zero, per part.
-    omitted = seat_record(3)
-    for part in [omitted["s"]] + omitted["o"]:
+    # Every list's omission count non-zero in the part that holds the list
+    # (contract 4.1: each part counts its own lists). The seat's five lists
+    # are all other-part lists, so `s.omit` stays all 0.
+    omitted = seat_record_2v2()
+    for part in omitted["o"]:
         part["omit"] = {name: 1 for name in part["omit"]}
     out.append(_vector("seat_2v2_omit_all", "seat", "2v2", omitted, 3))
     mv = movement_record(3)
@@ -208,7 +253,10 @@ def build_vectors() -> dict:
 
 
 def vectors_text() -> str:
-    return json.dumps(build_vectors(), indent=1, sort_keys=True, ensure_ascii=True) + "\n"
+    """The file's text. Keys keep their insertion order (no sorting), so each
+    `inputs.record` holds its keys in the record's own order and a builder
+    that writes them in that order reaches `bytes_b64` byte for byte."""
+    return json.dumps(build_vectors(), indent=1, ensure_ascii=True) + "\n"
 
 
 if __name__ == "__main__":

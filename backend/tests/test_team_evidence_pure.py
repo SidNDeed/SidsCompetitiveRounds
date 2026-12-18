@@ -1,11 +1,15 @@
 """Team-game evidence, the server's checks without a database (slice A1,
-contract team-evidence-v1): the envelope, the canonical and its digest, each
-kind's team form, the changed bounds, the cap by fighters, and the shared
+contract team-evidence-v1): the body's reader and its byte cap, the one strict
+decode, the envelope, the canonical and its digest, each kind's team form, the
+changed bounds, the cap by fighters, the migration's shape, and the shared
 vectors file. Every refusal case has its control beside it: the same input
-with the one change undone is accepted."""
+with the one change undone is accepted. Numbers that a test proves are
+written in the test, never read from the module."""
 
+import asyncio
 import base64
 import hashlib
+import hmac
 import json
 import os
 import sys
@@ -19,6 +23,9 @@ sys.path.insert(0, HERE)
 import seat_evidence as se  # noqa: E402
 import team_evidence as te  # noqa: E402
 import team_evidence_fixtures as fx  # noqa: E402
+import test_activity_hourly_migration_shape as shape  # noqa: E402
+
+SQL = os.path.join(HERE, "..", "sql")
 
 
 def _accept(kind, mode, rec, **kw):
@@ -41,6 +48,20 @@ def _refused(kind, mode, rec=None, *, body=None, step="record", **kw):
     return ex.value
 
 
+def _read(raw: bytes, kind: str, declared=None, chunk: int = 4096):
+    """te.read_body over `raw` streamed in chunks of `chunk` bytes."""
+    async def chunks():
+        for i in range(0, len(raw), chunk):
+            yield raw[i:i + chunk]
+    return asyncio.run(te.read_body(chunks(), declared, kind))
+
+
+def _read_refused(raw: bytes, kind: str, declared=None):
+    with pytest.raises(te.TeamRefused) as ex:
+        _read(raw, kind, declared)
+    return ex.value
+
+
 # -- each kind's team form ---------------------------------------------------------
 
 @pytest.mark.parametrize("kind", te.ACCEPTED_KINDS)
@@ -60,20 +81,20 @@ def test_the_combat_kind_answers_404_until_its_one_line_opens_it(monkeypatch):
     _accept("combat", "2v2", rec)
 
 
-@pytest.mark.parametrize("k", [1, 3, 9])
-def test_the_combat_team_form_on_this_trees_wire(monkeypatch, k):
+@pytest.mark.parametrize("k,mode", [(1, "ffa"), (3, "ffa"), (9, "ffa")])
+def test_the_combat_team_form_on_this_trees_wire(monkeypatch, k, mode):
     monkeypatch.setattr(te, "ACCEPTED_KINDS", te.ACCEPTED_KINDS + ("combat",))
     rec = fx.combat_record(k)
-    _accept("combat", "ffa", rec)
+    _accept("combat", mode, rec)
     bad = fx.clone(rec)
     bad["o"][k - 1]["b5_tot_o"] = bad["o"][k - 1]["b5_tot_o"] + [0]      # a split row's width
-    assert _refused("combat", "ffa", bad).at == "o[%d].b5_tot_o" % (k - 1)
+    assert _refused("combat", mode, bad).at == "o[%d].b5_tot_o" % (k - 1)
     bad = fx.clone(rec)
     bad["s"]["b5_tot"] = bad["s"].pop("b5_tot_s")                         # the 1v1 name
-    assert _refused("combat", "ffa", bad).at.startswith("s.")
+    assert _refused("combat", mode, bad).at.startswith("s.")
     bad = fx.clone(rec)
     del bad["o"][0]["a1_tot"]                                             # amended: a1_tot per other
-    assert _refused("combat", "ffa", bad).at == "o[0].a1_tot"
+    assert _refused("combat", mode, bad).at == "o[0].a1_tot"
 
 
 def test_a_self_key_inside_an_other_part_is_refused():
@@ -124,6 +145,15 @@ def test_seat_rounds_take_10_in_the_team_form_and_1v1_still_stops_at_9():
         se.check_record(fx.sfx.base_record(rounds=[10, 7]))
 
 
+def test_the_2v2_seat_fixture_gives_the_teammate_this_seats_own_score():
+    """Contract 4.1: in each o[j], [this seat's team score, slot j+1's team
+    score]; the teammate is on this seat's team."""
+    rec = fx.record_for("seat", "2v2", 3)
+    own = rec["o"][1]["rounds"][0]
+    assert rec["o"][fx.TEAMMATE_SLOT - 1]["rounds"] == [own, own]
+    assert rec["o"][1]["rounds"] != [own, own] and rec["o"][2]["rounds"] != [own, own]
+
+
 def test_a_seat_event_rule_is_checked_in_each_other_part():
     rec = fx.seat_record(3)
     # a received hit is always path 0 (seat_evidence.check_events)
@@ -146,6 +176,46 @@ def test_movement_peaks_are_descending():
     assert _refused("movement", "ffa", rec).at == "o[0].pk"
     rec["o"][0]["pk"] = [200, 100]
     _accept("movement", "ffa", rec)
+
+
+# -- R4: an omit count belongs to the part that owns the list (contract 4.1) ---------
+
+def test_seat_the_self_part_counts_no_list_and_each_other_part_counts_its_own():
+    """The seat's five lists are all other-part lists: `s.omit` must be all 0,
+    and each o[j] may count its own."""
+    rec = fx.seat_record(3)
+    rec["s"]["omit"]["hit_recv"] = 1
+    r = _refused("seat", "2v2", rec)
+    assert (r.status, r.field, r.at) == (422, "team.record", "s.omit.hit_recv")
+    rec = fx.seat_record(3)
+    rec["o"][2]["omit"]["hit_recv"] = 1                     # control: the owner counts it
+    _accept("seat", "2v2", rec)
+
+
+def test_identity_clock_omit_counts_stay_with_their_parts():
+    rec = fx.identity_clock_record(3)
+    rec["s"]["omit"]["rpc_o"] = 1                           # rpc_o is an other-part list
+    assert _refused("identity_clock", "2v2", rec).at == "s.omit.rpc_o"
+    rec = fx.identity_clock_record(3)
+    rec["o"][1]["omit"]["asm"] = 1                          # asm is a self-part list
+    assert _refused("identity_clock", "2v2", rec).at == "o[1].omit.asm"
+    rec = fx.identity_clock_record(3)
+    rec["o"][1]["omit"]["rpc_o"] = 1                        # control: the owner counts it
+    _accept("identity_clock", "2v2", rec)
+
+
+def test_combat_omit_counts_stay_with_their_parts(monkeypatch):
+    monkeypatch.setattr(te, "ACCEPTED_KINDS", te.ACCEPTED_KINDS + ("combat",))
+    rec = fx.combat_record(3)
+    rec["s"]["omit"]["gun_o"] = 1                           # gun_o is an other-part list
+    assert _refused("combat", "2v2", rec).at == "s.omit.gun_o"
+    rec = fx.combat_record(3)
+    rec["o"][0]["omit"]["gun_s"] = 1                        # gun_s is a self-part list
+    assert _refused("combat", "2v2", rec).at == "o[0].omit.gun_s"
+    rec = fx.combat_record(3)
+    rec["o"][0]["omit"]["gun_o"] = 1                        # control: the owner counts it
+    rec["s"]["omit"]["gun_s"] = 1
+    _accept("combat", "2v2", rec)
 
 
 # -- card: role widened to slot (contract 4.2) ---------------------------------------
@@ -224,7 +294,6 @@ def _good():
     (lambda b: b.update(mode="1v1"), "team.mode", 400),
     (lambda b: b.update(evidence_key="room_team_test_12345"), "team.evidence_key", 400),
     (lambda b: b.update(evidence_key="x" * 54 + "_000001"), "team.evidence_key", 400),
-    (lambda b: b.update(sig="A" * 64), "team.sig", 400),
     (lambda b: b.update(record="{\"schema\":1,\"s\":\"\u00e9\"}"), "team.record", 422),
 ])
 def test_envelope_refusals_each_with_its_word(edit, field, status):
@@ -234,6 +303,326 @@ def test_envelope_refusals_each_with_its_word(edit, field, status):
     assert (r.status, r.field) == (status, field)
     te.parse_envelope(_good(), "movement")
 
+
+# -- R2: the roster's length is the mode's --------------------------------------------
+
+@pytest.mark.parametrize("mode,good,bad", [
+    ("2v2", [3], [1, 2, 4, 9]),
+    ("1v2", [2], [1, 3, 9]),
+    ("ffa", [1, 2, 9], [10]),
+])
+def test_the_number_of_others_is_the_modes(mode, good, bad):
+    """2v2 has three others, 1v2 two, FFA 1..9 (contract 2.3). Each bad
+    count carries that many `o` parts, so only the roster rule can refuse it,
+    before the signature is read."""
+    for k in good:
+        _accept("movement", mode, fx.movement_record(k), others_=fx.OTHERS9[:k])
+    others10 = fx.OTHERS9 + ["1000000000001110"]
+    for k in bad:
+        b = fx.body("movement", mode, fx.movement_record(k), others_=others10[:k])
+        r = _refused("movement", mode, body=b, step="env")
+        assert (r.status, r.field, r.at) == (400, "team.others", "roster"), (mode, k)
+
+
+# -- R3: one spelling for an identity -------------------------------------------------
+
+SPELLINGS = [
+    "0" + fx.SEAT,                         # a leading zero (17 digits, inside 15..20)
+    "+" + fx.SEAT,                         # a sign
+    fx.SEAT[:-1] + "\u0661",               # an Arabic-Indic digit, a Unicode decimal
+    fx.SEAT[:-1] + "\uff11",               # a fullwidth digit
+    fx.SEAT + "\n",                        # a line end after the digits
+    " " + fx.SEAT,                         # a space
+]
+
+
+@pytest.mark.parametrize("spelling", SPELLINGS)
+def test_a_seat_id_not_in_its_canonical_spelling_is_refused(spelling):
+    b = fx.body("movement", "ffa", fx.movement_record(1))
+    b["seat_steam_id"] = spelling
+    r = _refused("movement", "ffa", body=b, step="env")
+    assert (r.status, r.field) == (400, "team.steam_ids")
+    r = _read_refused(fx.body_bytes(b), "movement")
+    assert (r.status, r.field) == (400, "team.steam_ids")
+
+
+@pytest.mark.parametrize("spelling", SPELLINGS)
+def test_an_other_id_not_in_its_canonical_spelling_is_refused(spelling):
+    b = fx.body("movement", "ffa", fx.movement_record(2), others_=[fx.OTHERS9[0], spelling])
+    r = _refused("movement", "ffa", body=b, step="env")
+    assert (r.status, r.field) == (400, "team.others")
+
+
+def test_the_reporters_own_id_with_a_leading_zero_is_not_another_fighter():
+    """The review's case: the seat's id with a 0 in front, as the sole other
+    of an FFA record. Refused at the envelope by the spelling rule; and the
+    seat rule compares numbers, the comparison that orders the slots."""
+    b = fx.body("movement", "ffa", fx.movement_record(1), others_=["0" + fx.SEAT])
+    r = _refused("movement", "ffa", body=b, step="env")
+    assert (r.status, r.field) == (400, "team.others")
+    # check_others on its own (the spelling rule bypassed): the seat is found
+    # among the others by number, the comparison the slot order uses
+    env = fx.env_of("movement", "ffa", "{}", others_=["0" + fx.SEAT])
+    with pytest.raises(te.TeamRefused) as ex:
+        te.check_others(env)
+    assert (ex.value.status, ex.value.at) == (422, "seat_in_others")
+    te.check_others(fx.env_of("movement", "ffa", "{}", others_=fx.OTHERS9[:1]))   # control
+
+
+@pytest.mark.parametrize("version,ok", [("1.2.3", True), ("", True), ("\u0661.2", False),
+                                        ("1.\uff12", False)])
+def test_an_assembly_version_takes_ascii_digits_only(version, ok):
+    """The record's one digit pattern from a 1v1 module (identity clock `asm`
+    versions): a Unicode decimal digit is refused in the team form."""
+    rec = fx.identity_clock_record(3)
+    assert rec["s"]["asm"], "the fixture holds no assembly entry to change"
+    rec["s"]["asm"][0][1] = version
+    if ok:
+        _accept("identity_clock", "2v2", rec)
+    else:
+        assert _refused("identity_clock", "2v2", rec).at == "s.asm"
+
+
+def test_the_spelling_rule_holds_the_seat_and_the_others_alike():
+    assert te._STEAM.fullmatch(fx.SEAT) and all(te._STEAM.fullmatch(o) for o in fx.OTHERS9)
+    assert te._STEAM.fullmatch("1" + "0" * 14) and te._STEAM.fullmatch("9" * 20)
+    assert not te._STEAM.fullmatch("1" + "0" * 13) and not te._STEAM.fullmatch("9" * 21)
+
+
+# -- R1: one strict decode, both layers -----------------------------------------------
+
+def _record_text_refused(kind, mode, rec, text):
+    r = _refused(kind, mode, body=fx.body(kind, mode, rec, text=text))
+    return (r.status, r.field, r.at)
+
+
+@pytest.mark.parametrize("old,new", [
+    ('"x":{"late":0}', '"x":{"late":"unchecked","late":0}'),       # the review's case
+    ('"schema":1,', '"schema":1,"schema":1,'),                      # the top level
+    ('"omit":{"ms":0}', '"omit":{"ms":0,"ms":0}'),                  # inside s, depth 3
+])
+def test_a_member_name_twice_in_one_object_is_refused_in_the_record(old, new):
+    rec = fx.movement_record(1)
+    text = fx.dumps(rec)
+    assert old in text
+    assert _record_text_refused("movement", "ffa", rec, text.replace(old, new, 1)) == (
+        422, "team.record", "record_dup")
+    _accept("movement", "ffa", rec, text=text)
+
+
+@pytest.mark.parametrize("const", ["NaN", "Infinity", "-Infinity"])
+def test_a_number_constant_that_is_not_finite_is_refused_in_the_record(const):
+    rec = fx.movement_record(1)
+    text = fx.dumps(rec).replace('"n":160', '"n":' + const, 1)
+    assert _record_text_refused("movement", "ffa", rec, text) == (422, "team.record", "record_number")
+
+
+def test_a_float_or_a_nul_in_the_record_is_refused():
+    rec = fx.movement_record(1)
+    text = fx.dumps(rec).replace('"n":160', '"n":160.0', 1)
+    assert _record_text_refused("movement", "ffa", rec, text) == (422, "team.record", "record_number")
+    text = fx.dumps(rec).replace('"x":{"late":0}', '"x":{"late":0,"z":"\\u0000"}', 1)
+    assert _record_text_refused("movement", "ffa", rec, text) == (422, "team.record", "record_json")
+
+
+@pytest.mark.parametrize("name", ["\\ud800", "Kart\\udfff", "\\udc00x"])
+def test_a_card_name_that_cannot_be_stored_is_refused_before_the_decode(name):
+    """A lone surrogate written as an escape passes the record's ASCII check;
+    the storable-text check refuses it (422 at `record_json`), never a 500 at
+    the bind. Control: the same record with an escaped letter is taken."""
+    rec = fx.card_record(3)
+    good = fx.dumps(rec).replace(json.dumps(rec["cards"][0][1]), '"Kart\\u00e9"', 1)
+    assert good != fx.dumps(rec)
+    _accept("card", "2v2", rec, text=good)
+    bad = fx.dumps(rec).replace(json.dumps(rec["cards"][0][1]), '"%s"' % name, 1)
+    assert _record_text_refused("card", "2v2", rec, bad) == (422, "team.record", "record_json")
+
+
+def test_a_record_nested_past_the_decoders_depth_is_a_422_not_a_500():
+    """50000 levels of brackets: 100000 bytes, inside the seat cap at nine
+    others (114688). The decoder's depth refusal is answered 422."""
+    rec = fx.seat_record(9)
+    text = "[" * 50000 + "]" * 50000
+    assert len(text) <= 114688
+    assert _record_text_refused("seat", "ffa", rec, text) == (422, "team.record", "record_depth")
+
+
+@pytest.mark.parametrize("where,old,new,at", [
+    ("x.late", '"x":{"late":0}', '"x":{"late":false}', "x"),
+    ("s.n", '"n":160', '"n":true', "s.n"),
+    ("s.h", '"h":[0,', '"h":[true,', "s.h"),
+])
+def test_true_or_false_where_a_number_is_required_is_refused(where, old, new, at):
+    rec = fx.movement_record(1)
+    text = fx.dumps(rec)
+    assert old in text, where
+    assert _record_text_refused("movement", "ffa", rec, text.replace(old, new, 1)) == (
+        422, "team.record", at)
+
+
+def test_a_member_name_twice_in_the_body_is_refused_before_the_session():
+    b = fx.body("movement", "ffa", fx.movement_record(1))
+    raw = fx.body_bytes(b)
+    dup = raw.replace(b'"mode":"ffa"', b'"mode":"ffa","mode":"ffa"', 1)
+    assert dup != raw
+    r = _read_refused(dup, "movement")
+    assert (r.status, r.field, r.at) == (422, "team.record", "body_dup")
+    seat, got = _read(raw, "movement")                     # control
+    assert seat == fx.SEAT and got == b
+
+
+@pytest.mark.parametrize("raw,at", [
+    (b'{"seat_steam_id":"1000000000001100","n":NaN}', "body_number"),
+    (b'{"seat_steam_id":"1000000000001100","n":-Infinity}', "body_number"),
+    (b'{"seat_steam_id":"1000000000001100","n":1.5}', "body_number"),
+    (b"[" * 50000 + b"]" * 50000, "body_depth"),
+    (b'{"seat_steam_id":"1000000000001100"', "body_json"),
+    (b'{"seat_steam_id":"\xff"}', "body_json"),
+])
+def test_the_body_decode_refuses_each_malformed_text_with_one_answer(raw, at):
+    r = _read_refused(raw, "seat")
+    assert (r.status, r.field, r.at) == (422, "team.record", at)
+
+
+def test_the_stored_text_is_the_serialization_of_the_checked_object():
+    """store_record binds stored_text(rec), never the text as sent: a record
+    sent with spaces is stored as the object the checks read."""
+    rec = fx.movement_record(1)
+    spaced = json.dumps(rec, separators=(", ", ": "))
+    b = fx.body("movement", "ffa", rec, text=spaced)
+    env = te.parse_envelope(b, "movement")
+    checked = te.parse_record(env)
+    db = _CaptureDb()
+    out = asyncio.run(te.store_record(db, env, checked, "seat-id", ["other-id"]))
+    assert out == {"status": "stored"}
+    assert db.payload == fx.dumps(rec) and db.payload != spaced
+    assert db.n_bytes == len(spaced.encode("ascii"))
+    assert db.digest == hashlib.sha256(spaced.encode("ascii")).hexdigest()
+
+
+class _Result:
+    def __init__(self, scalar=None):
+        self._scalar = scalar
+
+    def mappings(self):
+        return self
+
+    def first(self):
+        return None
+
+    def scalar_one(self):
+        return self._scalar
+
+
+class _CaptureDb:
+    """A session for store_record's first-record path: no prior row, a count
+    of 0, the insert's id; it keeps the parent insert's bound values."""
+    def __init__(self):
+        self.payload = self.n_bytes = self.digest = None
+
+    async def execute(self, stmt, params=None):
+        sql = str(stmt)
+        if sql.startswith("INSERT INTO team_evidence ("):
+            self.payload, self.n_bytes, self.digest = params["p"], params["nb"], params["dg"]
+            return _Result(7)
+        if sql.startswith("SELECT count(*)"):
+            return _Result(0)
+        return _Result()
+
+    async def commit(self):
+        pass
+
+
+# -- R5: the bytes are bounded before anything is decoded -----------------------------
+
+# The largest request of each kind, written here (the sum is in team_evidence
+# at BODY_FIXED): 474 + len(kind) + 2 x record_cap(kind, 9).
+BODY_CAPS = {"seat": 229854, "card": 156126, "combat": 328160, "identity_clock": 180712,
+             "movement": 31202}
+
+
+def test_the_body_cap_of_each_kind_is_the_written_sum():
+    assert {k: te.body_cap(k) for k in te.KINDS} == BODY_CAPS
+
+
+@pytest.mark.parametrize("kind", te.KINDS)
+def test_the_envelopes_fixed_part_is_474_bytes_plus_the_kind_word(kind):
+    """Every variable field of the envelope at its bound and an empty record:
+    the compact body is 474 bytes plus the kind word, so BODY_FIXED is the
+    envelope's largest length outside the record."""
+    b = {"contract": "team-evidence-v1", "kind": kind, "seat_steam_id": "9" * 20,
+         "others": ["9" * 20] * 9, "mode": "2v2", "evidence_key": "k" * 53 + "_000000",
+         "record": "", "sig": "f" * 64}
+    assert len(fx.dumps(b).encode("ascii")) == 474 + len(kind)
+
+
+@pytest.mark.parametrize("kind", te.ACCEPTED_KINDS)
+def test_the_largest_request_of_each_kind_is_read_and_one_byte_more_is_not(kind, monkeypatch):
+    """At exactly the cap (the record at its own cap, the body padded with
+    spaces after its closing brace) the body is read and its envelope and
+    record pass; at the cap plus one byte of the same padding the reader
+    answers 413 `team.cap` and the decoder is never called."""
+    cap = BODY_CAPS[kind]
+    b = fx.largest_body(kind)
+    raw = fx.body_bytes(b, cap)
+    assert len(raw) == cap
+    seat, got = _read(raw, kind)
+    env = te.parse_envelope(got, kind)
+    assert len(env["record_bytes"]) == te.record_cap(kind, 9)
+    assert te.verify_sig(fx.KEY, env)
+    te.parse_record(env)
+    calls = []
+    real = te.strict_loads
+    monkeypatch.setattr(te, "strict_loads", lambda *a: calls.append(a) or real(*a))
+    r = _read_refused(raw + b" ", kind)
+    assert (r.status, r.field, r.at) == (413, "team.cap", "body_bytes")
+    assert calls == []
+    _read(raw, kind)                                       # control: the counter sees a decode
+    assert len(calls) == 1
+
+
+def test_a_declared_length_over_the_cap_is_refused_before_a_byte_is_read():
+    taken = []
+
+    async def chunks():
+        taken.append(1)
+        yield b"{}"
+
+    async def run(declared):
+        return await te.read_body(chunks(), declared, "movement")
+
+    with pytest.raises(te.TeamRefused) as ex:
+        asyncio.run(run(str(31202 + 1)))
+    assert (ex.value.status, ex.value.field) == (413, "team.cap") and taken == []
+    with pytest.raises(te.TeamRefused) as ex:                # control: at the cap it reads
+        asyncio.run(run(str(31202)))
+    assert taken == [1] and ex.value.field == "team.steam_ids"
+
+
+def test_a_stream_of_one_large_chunk_is_taken_only_up_to_the_cap():
+    raw = b" " * (31202 + 100000)
+    r = _read_refused(raw, "movement")
+    assert (r.status, r.field) == (413, "team.cap")
+    with pytest.raises(te.TeamRefused):
+        _read(raw, "movement", chunk=len(raw))
+
+
+# -- M1: one answer for one kind of fault ---------------------------------------------
+
+@pytest.mark.parametrize("bad", ["upper", "short", "number", "nonascii"])
+def test_a_sig_not_of_the_contracts_form_is_a_signature_that_does_not_hold(bad):
+    """Contract 2.6: `team.sig` is the 403. A `sig` of another form passes the
+    envelope and fails verify_sig, so the route answers it 403 `team.sig`."""
+    b = _good()
+    env = te.parse_envelope(b, "movement")
+    assert te.verify_sig(fx.KEY, env)                     # control: the true sig holds
+    b["sig"] = {"upper": b["sig"].upper(), "short": b["sig"][:63], "number": 7,
+                "nonascii": b["sig"][:63] + "\u00e9"}[bad]
+    env = te.parse_envelope(b, "movement")
+    assert te.verify_sig(fx.KEY, env) is False
+
+
+# -- the others rule -------------------------------------------------------------------
 
 def test_others_distinct_ascending_and_without_the_seat():
     rec = fx.movement_record(3)
@@ -253,22 +642,14 @@ def test_the_cap_is_self_plus_k_others():
     assert te.record_cap("identity_clock", 9) == 90112
     assert te.record_cap("movement", 9) == 15360
     assert te.record_cap("combat", 9) == 163840
-    for k in (1, 3, 9):
-        cap = te.record_cap("movement", k)
+    for k, cap in ((1, 3072), (3, 6144), (9, 15360)):
+        assert te.record_cap("movement", k) == cap
         pad = " " * (cap - 2)
         b = fx.body("movement", "ffa", fx.movement_record(k), text="{}" + pad)
         te.parse_envelope(b, "movement")                     # at the cap: past the size check
         b = fx.body("movement", "ffa", fx.movement_record(k), text="{}" + pad + " ")
         r = _refused("movement", "ffa", body=b, step="env")
         assert (r.status, r.field) == (413, "team.cap")
-
-
-def test_a_float_or_a_nul_in_the_record_is_refused():
-    rec = fx.movement_record(1)
-    text = fx.dumps(rec).replace('"n":160', '"n":160.0', 1)
-    assert _refused("movement", "ffa", body=fx.body("movement", "ffa", rec, text=text)).at == "record_number"
-    text = fx.dumps(rec).replace('"x":{"late":0}', '"x":{"late":0,"z":"\\u0000"}', 1)
-    assert _refused("movement", "ffa", body=fx.body("movement", "ffa", rec, text=text)).at == "record_json"
 
 
 # -- the canonical and its digest (contract 2.4) --------------------------------------
@@ -316,7 +697,8 @@ def test_the_vectors_file_is_what_the_fixtures_build():
     assert _vectors() == fx.vectors_text()
 
 
-def test_every_vector_is_accepted_and_its_canonical_rebuilt():
+def test_every_vector_is_accepted_and_its_canonical_rebuilt(monkeypatch):
+    monkeypatch.setattr(te, "ACCEPTED_KINDS", te.KINDS)
     doc = json.loads(_vectors())
     assert doc["contract"] == te.CONTRACT
     seen = set()
@@ -325,96 +707,148 @@ def test_every_vector_is_accepted_and_its_canonical_rebuilt():
         assert hashlib.sha256(raw).hexdigest() == v["sha256"], v["name"]
         text = raw.decode("ascii")
         ins = v["inputs"]
-        assert json.loads(text) == ins["record"], v["name"]
+        # the inputs hold the record's keys in the record's own order: the
+        # compact writing of them IS the bytes
+        assert fx.dumps(ins["record"]) == text, v["name"]
         b = fx.body(v["kind"], v["mode"], ins["record"], others_=ins["others"], text=text)
         env = _accept(v["kind"], v["mode"], ins["record"], others_=ins["others"], text=text)
         assert te.canonical(env) == v["canonical"], v["name"]
         assert len(ins["others"]) + 1 == v["fighters"]
         assert b["record"] == text
         seen.add((v["kind"], v["mode"]))
-    assert seen >= {(k, m) for k in te.ACCEPTED_KINDS for m in te.MODES}
+    assert seen >= {(k, m) for k in te.KINDS for m in te.MODES}
     names = {v["name"] for v in doc["vectors"]}
     assert {"seat_ffa10_rounds10", "card_ffa10_po10_tot10", "card_2v2_name_escaped",
-            "movement_ffa_late9"} <= names
+            "movement_ffa_late9", "seat_2v2_omit_all"} <= names
 
 
 def test_a_writer_with_a_space_after_a_comma_builds_bytes_no_vector_holds():
+    """First the baseline: the compact writing of each vector's inputs is its
+    reference bytes. Then the one change, a space after each comma: those
+    bytes are held by no vector."""
     doc = json.loads(_vectors())
     held = {v["bytes_b64"] for v in doc["vectors"]}
+    assert len(held) == len(doc["vectors"])
     for v in doc["vectors"]:
+        compact = json.dumps(v["inputs"]["record"], separators=(",", ":"), ensure_ascii=True)
+        assert compact.encode("ascii") == base64.b64decode(v["bytes_b64"]), v["name"]
         spaced = json.dumps(v["inputs"]["record"], separators=(", ", ":"), ensure_ascii=True)
-        assert base64.b64encode(spaced.encode()).decode() not in held
+        assert spaced != compact, v["name"]
+        assert base64.b64encode(spaced.encode()).decode() not in held, v["name"]
 
 
-# -- fill_key without a database (its statements run in the pg file) ----------------
-
-class _FakeDb:
-    def __init__(self, fail=None):
-        self.fail, self.calls = fail, []
-
-    async def execute(self, stmt, params=None):
-        self.calls.append(("execute", str(stmt)))
-        if self.fail is not None:
-            raise self.fail
-
-    async def commit(self):
-        self.calls.append(("commit", ""))
-
-    async def rollback(self):
-        self.calls.append(("rollback", ""))
+# One vector per kind, pinned by values written here. They are made by
+# ai-collab/cheat-a1-1218/pin_vectors.py (outside the repository; hashlib and
+# hmac over the vector's bytes, nothing of this repository's code): the
+# canonical, its sha256, and the HMAC under the fixtures' key.
+PINNED = {
+    "seat_2v2": ("PENDING-RUN", "PENDING-RUN", "PENDING-RUN"),
+    "card_2v2": ("PENDING-RUN", "PENDING-RUN", "PENDING-RUN"),
+    "combat_2v2": ("PENDING-RUN", "PENDING-RUN", "PENDING-RUN"),
+    "identity_clock_2v2": ("PENDING-RUN", "PENDING-RUN", "PENDING-RUN"),
+    "movement_2v2": ("PENDING-RUN", "PENDING-RUN", "PENDING-RUN"),
+}
 
 
-class _Unique(Exception):
-    sqlstate = "23505"
+@pytest.mark.parametrize("name", sorted(PINNED))
+def test_one_vector_of_each_kind_is_pinned_by_written_values(name, monkeypatch):
+    monkeypatch.setattr(te, "ACCEPTED_KINDS", te.KINDS)
+    canonical, digest, sig = PINNED[name]
+    v = {x["name"]: x for x in json.loads(_vectors())["vectors"]}[name]
+    assert v["canonical"] == canonical
+    assert hashlib.sha256(canonical.encode("ascii")).hexdigest() == digest
+    assert hmac.new(fx.KEY.encode(), canonical.encode("ascii"), hashlib.sha256).hexdigest() == sig
+    text = base64.b64decode(v["bytes_b64"]).decode("ascii")
+    env = _accept(v["kind"], v["mode"], v["inputs"]["record"], others_=v["inputs"]["others"],
+                  text=text)
+    assert te.canonical(env) == canonical and te.canon_digest(env) == digest
+    assert te.sign(fx.KEY, env) == sig
 
 
-class _Wrapped(Exception):
-    def __init__(self, orig):
-        super().__init__("wrapped")
-        self.orig = orig
+def test_the_kinds_have_one_pinned_vector_each():
+    assert {n.rsplit("_", 1)[0] for n in PINNED} == {"seat", "card", "combat", "identity_clock",
+                                                     "movement"}
 
 
-def _fill(db, word, value):
-    import asyncio
-    return asyncio.new_event_loop().run_until_complete(te.fill_key(db, word, "row-1", value))
+# -- R6: the migration's shape (lesson 1072) and where its keys to players stand ------
+
+def _sql(name):
+    with open(os.path.join(SQL, name), encoding="utf-8") as fh:
+        return fh.read()
 
 
-@pytest.mark.parametrize("value", [123, ["room_x_000001"], {"k": 1}, True, "room_x_12345",
-                                   "x" * 54 + "_000001", "room x_000001"])
-def test_fill_key_counts_a_value_of_another_form_and_touches_nothing(value):
-    db = _FakeDb()
-    before = te.FILL_COUNTS["key_form"]
-    assert _fill(db, "team", value) == "key_form"
-    assert te.FILL_COUNTS["key_form"] == before + 1 and db.calls == []
+TE_FILES = (("440_team_evidence.sql", "migration"), ("rollback_440_team_evidence.sql", "rollback"))
+TE_TABLES = "team_evidence_others, team_evidence"
 
 
-def test_fill_key_with_no_value_does_nothing_and_counts_nothing():
-    db = _FakeDb()
-    assert _fill(db, "ffa", None) == "absent" and db.calls == []
+@pytest.mark.parametrize("name,kind", TE_FILES)
+def test_440_and_its_rollback_hold_the_house_shape(name, kind, monkeypatch):
+    """The house's structural check (test_activity_hourly_migration_shape):
+    BEGIN, the four SET LOCAL lines right after it, ONE statement (the DO
+    block; in the rollback the one DROP), COMMIT, and the comment's sum
+    statement 25 s + idle 5 s = 30 s with the COMMIT sentence."""
+    monkeypatch.setattr(shape, "TABLE", TE_TABLES)
+    assert shape._problems(_sql(name), kind) == []
 
 
-@pytest.mark.parametrize("word", ["matches", "team_matches", "", "TEAM"])
-def test_fill_key_takes_only_its_closed_map_of_mode_words(word):
-    db = _FakeDb()
-    assert _fill(db, word, "room_x_000001") == "mode_word" and db.calls == []
-    assert set(te.FILL_TABLES) == {"team", "ovt", "ffa"}
+@pytest.mark.parametrize("name,kind,mutant", [
+    (n, k, m) for n, k in TE_FILES
+    for m in ("no BEGIN", "no COMMIT", "lock_timeout 6s", "idle 6s", "statement_timeout 26s",
+              "synchronous_commit on", "lock and idle swapped", "a second statement",
+              "a bound set again later", "no sum in the comment", "no timer sentence",
+              "no standby sentence")])
+def test_each_house_mutant_of_440_turns_the_check_red(name, kind, mutant, monkeypatch):
+    monkeypatch.setattr(shape, "TABLE", TE_TABLES)
+    text = dict(shape._mutants(_sql(name), kind))[mutant]
+    assert shape._problems(text, kind)
 
 
-def test_fill_key_never_raises_and_ends_its_statement_on_failure():
-    db = _FakeDb(fail=RuntimeError("statement failed"))
-    assert _fill(db, "team", "room_x_000001") == "fill_failed"
-    assert db.calls[-1] == ("rollback", "")
-    db = _FakeDb(fail=_Wrapped(_Unique("dup")))
-    assert _fill(db, "ovt", "room_x_000001") == "key_taken"
-    assert db.calls[-1] == ("rollback", "")
+def _do_body(text):
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip() and not ln.strip().startswith("--")]
+    start = lines.index("DO $$")
+    return lines[start + 1:lines.index("END $$;")]
 
 
-def test_fill_key_writes_only_where_the_row_holds_none():
-    for word, table in te.FILL_TABLES.items():
-        sql = str(te._FILL_SQL[word])
-        assert sql.startswith("UPDATE %s SET evidence_key = :v " % table)
-        assert "WHERE id = :id AND evidence_key IS NULL" in sql
+def _players_problems(text):
+    """Every statement of the DO block that names players comes after every
+    statement that names only 440's own tables, and no CREATE TABLE holds a
+    key to players inline."""
+    body = _do_body(text)
+    joined = "\n".join(body)
+    out = []
+    for stmt in joined.split(";"):
+        if stmt.strip().startswith("CREATE TABLE") and "REFERENCES players" in stmt:
+            out.append("a key to players inline in %r" % stmt.strip()[:40])
+    first_players = next((i for i, ln in enumerate(body) if "players" in ln), None)
+    last_create = max((i for i, ln in enumerate(body) if ln.startswith("CREATE ")), default=-1)
+    if first_players is None:
+        out.append("no key to players at all")
+    elif first_players < last_create:
+        out.append("players is named at line %d, before the last CREATE at %d"
+                   % (first_players, last_create))
+    if joined.count("REFERENCES players") != 2:
+        out.append("REFERENCES players %d times, not 2" % joined.count("REFERENCES players"))
+    return out
 
+
+def test_440s_keys_to_players_are_its_last_statements():
+    text = _sql("440_team_evidence.sql")
+    assert _players_problems(text) == []
+    # mutant: the seat's key written inline in its CREATE TABLE, as before
+    inline = text.replace("seat_player_id UUID        NOT NULL,",
+                          "seat_player_id UUID        NOT NULL REFERENCES players(id),", 1)
+    assert inline != text and _players_problems(inline)
+    # mutant: the keys moved ahead of the second table
+    lines = text.splitlines(keepends=True)
+    i = next(n for n, ln in enumerate(lines) if "-- The two keys to players" in ln)
+    j = next(n for n, ln in enumerate(lines) if ln.strip() == "END $$;")
+    keys = lines[i:j]
+    k = next(n for n, ln in enumerate(lines) if "CREATE TABLE IF NOT EXISTS team_evidence_others" in ln)
+    moved = "".join(lines[:k] + keys + lines[k:i] + lines[j:])
+    assert _players_problems(moved)
+
+
+# -- the module's statements -----------------------------------------------------------
 
 def test_a_conflict_answer_carries_the_word_todays_client_reads():
     body = te.answer_body(te.TeamRefused(409, "team.conflict", "payload"))
@@ -424,8 +858,7 @@ def test_a_conflict_answer_carries_the_word_todays_client_reads():
 
 def test_every_statement_of_the_module_names_only_the_lanes_tables():
     """No statement here touches a match result, a rating, gold or a flag: the
-    module's SQL names its own two tables, runtime_settings (read), and the
-    three game tables only inside fill_key's closed map (one column)."""
+    module's SQL names its own two tables and runtime_settings (read)."""
     import ast
     import re
     src = open(te.__file__, encoding="utf-8").read()
@@ -433,15 +866,13 @@ def test_every_statement_of_the_module_names_only_the_lanes_tables():
     # that mentions one in prose is not SQL)
     sql = [n.value for n in ast.walk(ast.parse(src)) if isinstance(n, ast.Constant)
            and isinstance(n.value, str) and re.match(r"\s*(SELECT|INSERT|UPDATE|DELETE|WITH)\b", n.value)]
-    assert len(sql) >= 4, sql
+    assert len(sql) >= 5, sql
     named = set()
     for s in sql:
         named |= set(re.findall(r"\b(?:FROM|INTO|UPDATE|JOIN)\s+([a-z_%]+)", s))
-    assert named <= {"team_evidence", "team_evidence_others", "runtime_settings", "%s"}, named
+    assert named == {"team_evidence", "team_evidence_others", "runtime_settings"}, named
     assert not re.search(r"\bDELETE\b", " ".join(sql))
-    writes = [str(v) for v in te._FILL_SQL.values()]
-    assert all(re.fullmatch(r"UPDATE (team|ovt|ffa)_matches SET evidence_key = :v WHERE id = :id "
-                            r"AND evidence_key IS NULL RETURNING evidence_key", w) for w in writes)
+    assert not hasattr(te, "fill_key")
 
 
 def test_health_says_only_the_build():

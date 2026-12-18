@@ -8,20 +8,21 @@ What this module holds:
     one part per other fighter `o[j]` (slot j+1, named by the envelope's
     `others[j]`), and `x.late`; card keeps its one top-level shape with the
     role index widened to the slot index,
+  * the body's reader for the five routes (read_body): at most body_cap(kind)
+    bytes are taken from the request, and one strict decode (strict_loads) is
+    used for the body and for the record alike,
   * storage: one row per (kind, evidence key, seat) in `team_evidence`, one row
     per slot in `team_evidence_others`, the retry rule (the stored
     `canon_digest` decides), the conflict stamp and the hourly cap.
 
-What it never does: it reads and writes only `team_evidence`,
-`team_evidence_others`, `players` (read) and `runtime_settings` (read). It does
-not touch a match, a series, a rating, gold or a flag. A record is a statement
-by the seat that sent it; nothing here judges one.
-
-It also holds `fill_key`, the statement that writes a report body's key onto
-its game row (the call sites and the column are the wave-0 slice's).
+What it never does: its statements read and write only `team_evidence` and
+`team_evidence_others`, and read `runtime_settings`. It does not touch a
+match, a series, a rating, gold or a flag. A record is a statement by the seat
+that sent it; nothing here judges one.
 
 Not here yet (later parts of the slice): the attach of records to their game
-row, the retention passes and the readers. The combat kind's team form is
+row, the key's fill on the game row (with the wave-0 slice's column), the
+retention passes and the readers. The combat kind's team form is
 checked here on this tree's combat wire, but its death rows take four more
 values from a wire amendment that is not in this tree yet, so the kind is not
 open: its route answers 404 `team.kind` (see ACCEPTED_KINDS).
@@ -53,6 +54,10 @@ KINDS = ("seat", "card", "combat", "identity_clock", "movement")
 # answered 404 `team.kind`.
 ACCEPTED_KINDS = ("seat", "card", "identity_clock", "movement")
 MODES = ("2v2", "1v2", "ffa")
+# The number of others each mode's roster has (contract 2.3: 1..9 others;
+# 2v2 is four fighters, 1v2 three, FFA up to ten). A roster of another
+# length is refused 400 `team.others`.
+ROSTER = {"2v2": (3, 3), "1v2": (2, 2), "ffa": (1, 9)}
 OTHERS_MAX = 9
 LATE_MAX = 9
 HOURLY_CAP = 40
@@ -75,9 +80,29 @@ ENVELOPE_KEYS = ("contract", "kind", "seat_steam_id", "others", "mode", "evidenc
                  "record", "sig")
 TEAM_KEYS = ("schema", "s", "o", "x")
 
-_STEAM = re.compile(r"\d{15,20}")
+# A player id in its one canonical spelling: ASCII decimal digits only, 15 to
+# 20 of them (the 1v1 bound, seat_evidence._STEAM), no sign and no leading
+# zero. `[0-9]` is ASCII by construction; `\d` would also take every Unicode
+# decimal digit.
+_STEAM = re.compile(r"[1-9][0-9]{14,19}")
 _EVIDENCE_KEY = re.compile(r"[!#-\[\]-~]{1,53}_[0-9]{6}")
 _HEX64 = re.compile(r"[0-9a-f]{64}")
+_DECIMAL = re.compile(r"[0-9]{1,20}")
+
+# The body cap of each route: the largest request of its kind that the
+# contract allows, in bytes, with every variable field at its bound:
+#   121  the envelope's fixed characters: braces, the eight member names with
+#        their quotes, colons and commas, the quotes of the six string values,
+#        the brackets of `others`, and the contract word `team-evidence-v1`
+#   + 20  `seat_steam_id`, at most 20 digits
+#   + 206 `others`, 9 ids of at most 20 digits, each quoted, 8 commas
+#   + 3   `mode`
+#   + 60  `evidence_key`, at most 60 characters, none escaped (contract 2.5)
+#   + 64  `sig`
+#   = 474, plus the kind word, plus the record as a JSON string: the record's
+#   characters are ' '..'~' only (contract 1.1), of which `"` and `\` take two
+#   bytes inside the string, so at most 2 x record_cap(kind, 9).
+BODY_FIXED = 474
 
 # Counts kept by this process, for the lane's own log line (never /health).
 COUNTS = {"others_unknown": 0}
@@ -120,12 +145,99 @@ def health() -> dict:
     return {"team_evidence": {"build": BUILD}}
 
 
+# -- the one strict decode (both layers: the body and the record) -------------
+
+class _Malformed(Exception):
+    def __init__(self, word: str):
+        super().__init__(word)
+        self.word = word
+
+
+def _members(pairs) -> dict:
+    """An object's members in their order; a name that appears twice in one
+    object is refused."""
+    out = {}
+    for name, value in pairs:
+        if name in out:
+            raise _Malformed("dup")
+        out[name] = value
+    return out
+
+
+def _no_number(_text):
+    raise _Malformed("number")
+
+
+def strict_loads(text: str, at: str):
+    """The JSON value of `text`, decoded once and strictly: a member name that
+    appears twice in one object at any depth, a number with a fraction or an
+    exponent, the constants NaN, Infinity and -Infinity, a nesting deeper
+    than the decoder takes, and any text that is not one JSON value are each
+    refused 422 `team.record` (place `<at>_dup`, `<at>_number`, `<at>_depth`,
+    `<at>_json`). The body of a route and the record inside it are decoded
+    here and nowhere else."""
+    try:
+        return json.loads(text, object_pairs_hook=_members, parse_float=_no_number,
+                          parse_constant=_no_number)
+    except _Malformed as ex:
+        raise TeamRefused(422, "team.record", at + "_" + ex.word)
+    except RecursionError:
+        raise TeamRefused(422, "team.record", at + "_depth")
+    except ValueError:
+        raise TeamRefused(422, "team.record", at + "_json")
+
+
+def stored_text(rec) -> str:
+    """The text bound to `team_evidence.payload`: the serialization of the
+    object the checks read, so the stored value is that object."""
+    return json.dumps(rec, separators=(",", ":"), ensure_ascii=True)
+
+
+# -- the body's reader (the five routes) --------------------------------------
+
+def body_cap(kind: str) -> int:
+    """The largest request of `kind`, in bytes (the sum at BODY_FIXED)."""
+    return BODY_FIXED + len(kind) + 2 * record_cap(kind, OTHERS_MAX)
+
+
+async def read_body(chunks, declared, kind: str):
+    """The body of a team route and the seat it names. `chunks` is the
+    request's byte stream, `declared` its Content-Length header (or None).
+
+    At most body_cap(kind) bytes are taken: a declared length over the cap is
+    refused before a byte is read, and a stream at the first chunk that takes
+    it over the cap; both 413 `team.cap`, before any decode. Then one strict
+    decode (strict_loads, 422 `team.record`), then the body must be an object
+    (400 `team.contract`) whose `seat_steam_id` has the canonical spelling
+    (400 `team.steam_ids`). Nothing here reads the database. Raises
+    TeamRefused."""
+    cap = body_cap(kind)
+    if isinstance(declared, str) and _DECIMAL.fullmatch(declared) and int(declared) > cap:
+        raise TeamRefused(413, "team.cap", "body_bytes")
+    raw = bytearray()
+    async for chunk in chunks:
+        raw += chunk[:cap + 1 - len(raw)]
+        if len(raw) > cap:
+            raise TeamRefused(413, "team.cap", "body_bytes")
+    try:
+        text_ = bytes(raw).decode("utf-8")
+    except UnicodeDecodeError:
+        raise TeamRefused(422, "team.record", "body_json")
+    body = strict_loads(text_, "body")
+    if not isinstance(body, dict):
+        raise TeamRefused(400, "team.contract", "body")
+    seat = body.get("seat_steam_id")
+    if not isinstance(seat, str) or not _STEAM.fullmatch(seat):
+        raise TeamRefused(400, "team.steam_ids")
+    return seat, body
+
+
 # -- the envelope (contract 2.3) ---------------------------------------------
 
 def parse_envelope(payload, route_kind: str) -> dict:
     """The envelope after its own checks. Raises TeamRefused(400/413/422).
-    The signature is checked after this (verify_sig); the record after the
-    signature (parse_record)."""
+    The signature is checked after this (verify_sig, which also holds its
+    form); the record after the signature (parse_record)."""
     if not isinstance(payload, dict):
         raise TeamRefused(400, "team.contract", "body")
     if set(payload.keys()) != set(ENVELOPE_KEYS):
@@ -143,18 +255,21 @@ def parse_envelope(payload, route_kind: str) -> dict:
     if not isinstance(seat, str) or not _STEAM.fullmatch(seat):
         raise TeamRefused(400, "team.steam_ids")
     others = payload["others"]
-    if (not isinstance(others, list) or not 1 <= len(others) <= OTHERS_MAX
+    if (not isinstance(others, list)
             or not all(isinstance(o, str) and _STEAM.fullmatch(o) for o in others)):
         raise TeamRefused(400, "team.others")
     mode = payload["mode"]
     if not isinstance(mode, str) or mode not in MODES:
         raise TeamRefused(400, "team.mode")
+    least, most = ROSTER[mode]
+    if not least <= len(others) <= most:
+        raise TeamRefused(400, "team.others", "roster")
     key = payload["evidence_key"]
     if not isinstance(key, str) or not _EVIDENCE_KEY.fullmatch(key):
         raise TeamRefused(400, "team.evidence_key")
+    # The signature's form is verify_sig's: a `sig` that is not 64 lowercase
+    # hex digits is answered as a signature that does not hold (403).
     sig = payload["sig"]
-    if not isinstance(sig, str) or not _HEX64.fullmatch(sig):
-        raise TeamRefused(400, "team.sig")
     record_text = payload["record"]
     if not isinstance(record_text, str) or not record_text:
         raise TeamRefused(422, "team.record", "record")
@@ -174,11 +289,12 @@ def record_cap(kind: str, k: int) -> int:
 
 def check_others(env: dict) -> None:
     """DESIGN A1.1 step 6: `others` distinct, in ascending numeric order, and
-    none equal to the seat. Raises TeamRefused(422, "team.others")."""
-    others = env["others"]
-    if env["seat"] in others:
+    none equal to the seat. Every id here passed parse_envelope's canonical
+    spelling (_STEAM), and the seat is compared with the others by the same
+    numbers that order the slots. Raises TeamRefused(422, "team.others")."""
+    nums = [int(o) for o in env["others"]]
+    if int(env["seat"]) in nums:
         raise TeamRefused(422, "team.others", "seat_in_others")
-    nums = [int(o) for o in others]
     if any(b <= a for a, b in zip(nums, nums[1:])):
         raise TeamRefused(422, "team.others", "order")
 
@@ -204,9 +320,13 @@ def sign(key: str, env: dict) -> str:
 
 
 def verify_sig(key: str, env: dict) -> bool:
-    if not key:
+    """True when `sig` is 64 lowercase hex digits (contract 2.3) and equals
+    the HMAC of the canonical under `key`; any other `sig` is False, so the
+    route answers it 403 `team.sig` as a signature that does not hold."""
+    sig = env["sig"]
+    if not key or not isinstance(sig, str) or not _HEX64.fullmatch(sig):
         return False
-    return hmac.compare_digest(env["sig"], sign(key, env))
+    return hmac.compare_digest(sig, sign(key, env))
 
 
 # -- the record's team form (contract 4) -------------------------------------
@@ -294,6 +414,20 @@ def _check_split_form(rec, k: int, spec_s, spec_o, optional_s=()) -> None:
     _check_x(rec["x"])
 
 
+def _check_omit_owner(rec, self_keys, other_keys) -> None:
+    """Contract 4.1 `omit`, per part: `s` and each `o[j]` count their own
+    lists. A part's counter for a list that the part does not hold (a list
+    of the other place) must be 0; anything else is refused 422
+    `team.record` at `<part>.omit.<list>`. Run after the form check, so every
+    counter is already an int of its bound."""
+    parts = [("s", rec["s"], self_keys)]
+    parts += [("o[%d]" % j, part, other_keys) for j, part in enumerate(rec["o"])]
+    for at, part, owned in parts:
+        for name, count in part["omit"].items():
+            if name not in owned and count != 0:
+                raise TeamRefused(422, "team.record", at + ".omit." + name)
+
+
 def _relabel(at: str, fn, *args) -> None:
     """Run a 1v1 invariant check; its refusal becomes team.record at `at`."""
     try:
@@ -304,6 +438,7 @@ def _relabel(at: str, fn, *args) -> None:
 
 def _check_seat(rec, k: int, mode: str) -> None:
     _check_split_form(rec, k, SEAT_SPEC_S, SEAT_SPEC_O, se.OPTIONAL_KEYS)
+    _check_omit_owner(rec, SEAT_SELF, SEAT_OTHER)
     for name in ("dll", "game_dll"):
         sha, state = rec["s"][name]
         if (state == "ok") != bool(sha):
@@ -312,8 +447,17 @@ def _check_seat(rec, k: int, mode: str) -> None:
         _relabel("o[%d]" % j, se.check_events, part)
 
 
+# An assembly version in ASCII digits only: the 1v1 entry check
+# (identity_clock_evidence._VERSION) spells its digits `\d`, which also takes
+# Unicode decimal digits; the team form holds them to `[0-9]`.
+_IC_VERSION = re.compile(r"(?:[0-9]{1,5}(?:\.[0-9]{1,5}){0,3})?")
+
+
 def _check_identity_clock(rec, k: int, mode: str) -> None:
     _check_split_form(rec, k, IC_SPEC_S, IC_SPEC_O)
+    _check_omit_owner(rec, IC_SELF, IC_OTHER)
+    if not all(_IC_VERSION.fullmatch(e[1]) for e in rec["s"]["asm"]):
+        raise TeamRefused(422, "team.record", "s.asm")
     # The 1v1 invariants over this seat's self part with each other part in
     # turn: the self rules read `s` (its `omit` too), the per-other rules
     # read that other's lists.
@@ -419,6 +563,7 @@ def _check_combat(rec, k: int, mode: str) -> None:
     for j, part in enumerate(rec["o"]):
         _check_combat_part(part, keys_o, amend, k, "o[%d]" % j)
     _check_x(rec["x"])
+    _check_omit_owner(rec, COMBAT_SELF, COMBAT_OTHER)
     caps = rec["s"]["caps"]
     for section, needs in (cbm.A1_REQUIRES if amend else ()):
         if caps & cbm.W["caps"][section] and not caps & cbm.W["caps"][needs]:
@@ -553,102 +698,18 @@ _CHECK = {"seat": _check_seat, "card": _check_card, "combat": _check_combat,
           "identity_clock": _check_identity_clock, "movement": _check_movement}
 
 
-def _refuse_number(_text):
-    raise TeamRefused(422, "team.record", "record_number")
-
-
 def parse_record(env: dict) -> dict:
-    """The record of an accepted envelope, parsed and checked against its
-    kind's team form. Raises TeamRefused(422, "team.record", <place>)."""
+    """The record of an accepted envelope, decoded once by strict_loads and
+    checked against its kind's team form. The object returned is the one
+    the checks read; store_record binds its serialization (stored_text).
+    Raises TeamRefused(422, "team.record", <place>)."""
     try:
         se.record_storable(env["record_text"])
     except se.EvidenceRefused:
         raise TeamRefused(422, "team.record", "record_json")
-    try:
-        rec = json.loads(env["record_text"], parse_float=_refuse_number,
-                         parse_constant=_refuse_number)
-    except TeamRefused:
-        raise
-    except ValueError:
-        raise TeamRefused(422, "team.record", "record_json")
+    rec = strict_loads(env["record_text"], "record")
     _CHECK[env["kind"]](rec, len(env["others"]), env["mode"])
     return rec
-
-
-# -- the key's fill on the game row (PLAN 1.1 (b), DESIGN A1.4a) --------------
-
-# The closed map from a report route's literal mode word to its game table.
-# Nothing from a request body reaches a table name: a word outside the map
-# writes nothing.
-FILL_TABLES = {"team": "team_matches", "ovt": "ovt_matches", "ffa": "ffa_matches"}
-FILL_OUTCOMES = ("filled", "same", "key_form", "key_differs", "key_taken", "fill_failed",
-                 "mode_word")
-FILL_ABSENT = "absent"   # the body sent no key: nothing to do, nothing counted
-FILL_COUNTS = {w: 0 for w in FILL_OUTCOMES}
-_FILL_SQL = {mode: text(
-    "UPDATE %s SET evidence_key = :v WHERE id = :id AND evidence_key IS NULL "
-    "RETURNING evidence_key" % table) for mode, table in FILL_TABLES.items()}
-_HELD_SQL = {mode: text("SELECT evidence_key FROM %s WHERE id = :id" % table)
-             for mode, table in FILL_TABLES.items()}
-
-
-def key_form_ok(value) -> bool:
-    """Contract 3.1: a text of 2.5's form, at most 60 bytes; anything else is
-    no key."""
-    return (isinstance(value, str) and len(value.encode("utf-8")) <= 60
-            and _EVIDENCE_KEY.fullmatch(value) is not None)
-
-
-def _fill_note(outcome: str) -> str:
-    FILL_COUNTS[outcome] += 1
-    return outcome
-
-
-async def fill_key(db, mode_word: str, row_id, value) -> str:
-    """Write the body's key onto its game row, only where the row holds none.
-    Runs after the report's own commit, as its own statement: commit on
-    success, rollback on any failure, and it never raises into the route
-    (cancellation aside). A stored key is never replaced: an equal key is
-    `same`, another key is counted `key_differs`, a key another row already
-    holds (the partial unique index refuses it) is counted `key_taken`.
-    Returns the outcome word; the report's answer and rows do not depend on
-    it."""
-    if mode_word not in FILL_TABLES:
-        return _fill_note("mode_word")
-    if value is None:
-        return FILL_ABSENT
-    if not key_form_ok(value):
-        return _fill_note("key_form")
-    try:
-        got = (await db.execute(_FILL_SQL[mode_word], {"v": value, "id": row_id})).first()
-        if got is not None:
-            await db.commit()
-            return _fill_note("filled")
-        held = (await db.execute(_HELD_SQL[mode_word], {"id": row_id})).first()
-        await db.commit()
-        if held is not None and held[0] == value:
-            return _fill_note("same")
-        return _fill_note("key_differs")
-    except Exception as ex:   # noqa: BLE001 -- the report stands whatever this meets
-        try:
-            await db.rollback()
-        except Exception:      # noqa: BLE001
-            pass
-        if _unique_violation(ex):
-            return _fill_note("key_taken")
-        return _fill_note("fill_failed")
-
-
-def _unique_violation(ex) -> bool:
-    """SQLSTATE 23505 on the driver error under SQLAlchemy's wrapper. The one
-    UPDATE above writes one column of one row, so the only unique rule it can
-    meet is that column's partial unique index."""
-    orig = getattr(ex, "orig", None)
-    for obj in (orig, getattr(orig, "__cause__", None), ex):
-        code = getattr(obj, "sqlstate", None) or getattr(obj, "pgcode", None)
-        if code == "23505":
-            return True
-    return False
 
 
 # -- storage -----------------------------------------------------------------
@@ -660,14 +721,23 @@ async def setting(db) -> str:
     return "1" if row is None else str(row[0])
 
 
-async def store_record(db, env: dict, seat_id, other_ids: list) -> dict:
+SEAT_LOCK_SQL = "SELECT pg_advisory_xact_lock(hashtext(:k))"
+
+
+def seat_lock_key(seat_id) -> str:
+    return "team_evidence:" + str(seat_id)
+
+
+async def store_record(db, env: dict, rec, seat_id, other_ids: list) -> dict:
     """Insert the first record for (kind, evidence key, seat), or answer the
-    repeat. `other_ids[j]` is slot j+1's player id, or None when its Steam id
-    names no player. Serialized per seat by a transaction advisory lock, so
-    the hourly cap and the first-record rule hold under concurrent
-    deliveries. Returns the answer body; raises TeamRefused(409/429)."""
-    await db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"),
-                     {"k": "team_evidence:" + str(seat_id)})
+    repeat. `rec` is parse_record's object: its serialization (stored_text)
+    is what `payload` stores, while `digest` and `canon_digest` are over the
+    bytes as sent. `other_ids[j]` is slot j+1's player id, or None when its
+    Steam id names no player. The seat's transaction advisory lock is taken
+    first, so the hourly count and the insert of one seat's records run one
+    transaction at a time. Returns the answer body; raises
+    TeamRefused(409/429)."""
+    await db.execute(text(SEAT_LOCK_SQL), {"k": seat_lock_key(seat_id)})
     digest = _sha(env["record_bytes"])
     cdig = canon_digest(env)
     prior = (await db.execute(text(
@@ -698,7 +768,7 @@ async def store_record(db, env: dict, seat_id, other_ids: list) -> dict:
         "  payload, digest, canon_digest, n_bytes) "
         "VALUES (:kind, :mode, :key, :s, :n, CAST(:p AS jsonb), :dg, :cd, :nb) RETURNING id"),
         {"kind": env["kind"], "mode": env["mode"], "key": env["key"], "s": seat_id,
-         "n": len(env["others"]), "p": env["record_text"], "dg": digest, "cd": cdig,
+         "n": len(env["others"]), "p": stored_text(rec), "dg": digest, "cd": cdig,
          "nb": len(env["record_bytes"])})).scalar_one()
     for slot, other_id in enumerate(other_ids, start=1):
         await db.execute(text(

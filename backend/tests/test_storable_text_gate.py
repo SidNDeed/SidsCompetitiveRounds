@@ -1118,6 +1118,7 @@ HAND_READERS = {
     ("main.py", "_pc_batch_body"): "STX_OWN_BODY",
     ("main.py", "bridge_stream_chat"): "STX_OWN_BODY",
     ("main.py", "_sev_claimed_seat"): "STX_OWN_BODY",
+    ("main.py", "_tev_claimed_seat"): "STX_OWN_BODY",
     ("main.py", "admin_register_card_census"): "STX_OWN_BODY",
     ("main.py", "pc_motion_upload"): "no JSON: its own type alone, a body of bytes",
     ("main.py", "pc_portrait_upload"): "no JSON: image/png alone, a body of bytes",

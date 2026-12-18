@@ -29,10 +29,30 @@
 -- DEPLOY ORDER: THIS FILE FIRST, then the api. An api deployed first answers
 -- 500 on the team-evidence routes until this file lands; no other route
 -- reads these tables.
--- Re-runnable: IF NOT EXISTS throughout; a second run changes nothing.
--- Locks: two CREATE TABLE statements on new names, plus the SHARE ROW
--- EXCLUSIVE lock each foreign key takes on players for the moment of its
--- creation; lock_timeout bounds that wait.
+-- Re-runnable: IF NOT EXISTS throughout, and each key to players is added
+-- only when pg_constraint does not hold it yet; a second run changes nothing
+-- and takes no lock on players.
+--
+-- FORM (lesson 1072): BEGIN, the four SET LOCAL lines, ONE DO block, COMMIT.
+--
+-- LOCKS. Inside the DO block every statement that touches only this file's
+-- own two tables comes first; the two keys to players (ALTER TABLE ... ADD
+-- CONSTRAINT ... REFERENCES players) are its last two statements. Adding a
+-- key takes SHARE ROW EXCLUSIVE on players, which waits behind writes of
+-- players already running and holds up new writes of players from then on.
+-- - The wait for that lock is bounded by lock_timeout, 5 s; new writes of
+--   players queue behind the waiting statement for that long at most.
+-- - The HOLD on players runs from the first key statement to the end of
+--   COMMIT. Before COMMIT it is bounded by the two separate budgets: the DO
+--   block is one statement under statement_timeout, and a runner that stops
+--   before COMMIT is ended by idle_in_transaction_session_timeout, so the
+--   holding bound is statement 25 s + idle 5 s = 30 s (PostgreSQL 16 has no
+--   transaction_timeout).
+-- - PostgreSQL disables the statement timer before it commits, so the
+--   COMMIT is outside both budgets; synchronous_commit = local keeps it to
+--   the primary's own WAL flush, and it never waits for a
+--   standby's confirmation. Bound: 30 s plus that local flush, which no
+--   setting bounds.
 
 BEGIN;
 
@@ -41,42 +61,59 @@ SET LOCAL idle_in_transaction_session_timeout = '5s';
 SET LOCAL statement_timeout = '25s';
 SET LOCAL synchronous_commit = local;
 
-CREATE TABLE IF NOT EXISTS team_evidence (
-    id             BIGSERIAL   PRIMARY KEY,
-    kind           VARCHAR(16) NOT NULL
-                   CHECK (kind IN ('seat', 'card', 'combat', 'identity_clock', 'movement')),
-    mode           VARCHAR(4)  NOT NULL CHECK (mode IN ('2v2', '1v2', 'ffa')),
-    evidence_key   VARCHAR(60) NOT NULL,
-    seat_player_id UUID        NOT NULL REFERENCES players(id) ON DELETE CASCADE,
-    n_others       SMALLINT    NOT NULL CHECK (n_others BETWEEN 1 AND 9),
-    payload        JSONB       NOT NULL,
-    digest         CHAR(64)    NOT NULL,
-    canon_digest   CHAR(64)    NOT NULL,
-    n_bytes        INT         NOT NULL,
-    received_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
-    match_table    VARCHAR(16) NULL
-                   CHECK (match_table IN ('team_matches', 'ovt_matches', 'ffa_matches')),
-    match_id       UUID        NULL,
-    attached_at    TIMESTAMPTZ NULL,
-    conflict_at    TIMESTAMPTZ NULL,
-    conflict_kind  VARCHAR(8)  NULL CHECK (conflict_kind IN ('others', 'payload')),
-    CONSTRAINT uq_team_evidence_kind_key_seat UNIQUE (kind, evidence_key, seat_player_id)
-);
+DO $$
+BEGIN
+    CREATE TABLE IF NOT EXISTS team_evidence (
+        id             BIGSERIAL   PRIMARY KEY,
+        kind           VARCHAR(16) NOT NULL
+                       CHECK (kind IN ('seat', 'card', 'combat', 'identity_clock', 'movement')),
+        mode           VARCHAR(4)  NOT NULL CHECK (mode IN ('2v2', '1v2', 'ffa')),
+        evidence_key   VARCHAR(60) NOT NULL,
+        seat_player_id UUID        NOT NULL,
+        n_others       SMALLINT    NOT NULL CHECK (n_others BETWEEN 1 AND 9),
+        payload        JSONB       NOT NULL,
+        digest         CHAR(64)    NOT NULL,
+        canon_digest   CHAR(64)    NOT NULL,
+        n_bytes        INT         NOT NULL,
+        received_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+        match_table    VARCHAR(16) NULL
+                       CHECK (match_table IN ('team_matches', 'ovt_matches', 'ffa_matches')),
+        match_id       UUID        NULL,
+        attached_at    TIMESTAMPTZ NULL,
+        conflict_at    TIMESTAMPTZ NULL,
+        conflict_kind  VARCHAR(8)  NULL CHECK (conflict_kind IN ('others', 'payload')),
+        CONSTRAINT uq_team_evidence_kind_key_seat UNIQUE (kind, evidence_key, seat_player_id)
+    );
 
--- The hourly cap's count reads (seat, kind, received_at).
-CREATE INDEX IF NOT EXISTS ix_team_evidence_seat_kind_received
-    ON team_evidence (seat_player_id, kind, received_at);
+    -- The hourly cap's count reads (seat, kind, received_at).
+    CREATE INDEX IF NOT EXISTS ix_team_evidence_seat_kind_received
+        ON team_evidence (seat_player_id, kind, received_at);
 
-CREATE TABLE IF NOT EXISTS team_evidence_others (
-    evidence_id     BIGINT   NOT NULL REFERENCES team_evidence(id) ON DELETE CASCADE,
-    slot            SMALLINT NOT NULL CHECK (slot BETWEEN 1 AND 9),
-    other_player_id UUID     NULL REFERENCES players(id) ON DELETE SET NULL,
-    attached        BOOLEAN  NULL,
-    PRIMARY KEY (evidence_id, slot)
-);
+    CREATE TABLE IF NOT EXISTS team_evidence_others (
+        evidence_id     BIGINT   NOT NULL REFERENCES team_evidence(id) ON DELETE CASCADE,
+        slot            SMALLINT NOT NULL CHECK (slot BETWEEN 1 AND 9),
+        other_player_id UUID     NULL,
+        attached        BOOLEAN  NULL,
+        PRIMARY KEY (evidence_id, slot)
+    );
 
--- An account's other-part rows, for its deletion's SET NULL.
-CREATE INDEX IF NOT EXISTS ix_team_evidence_others_player
-    ON team_evidence_others (other_player_id);
+    -- An account's other-part rows, for its deletion's SET NULL.
+    CREATE INDEX IF NOT EXISTS ix_team_evidence_others_player
+        ON team_evidence_others (other_player_id);
+
+    -- The two keys to players, last (see LOCKS above).
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint
+                   WHERE conname = 'team_evidence_seat_player_id_fkey'
+                     AND conrelid = 'team_evidence'::regclass) THEN
+        ALTER TABLE team_evidence ADD CONSTRAINT team_evidence_seat_player_id_fkey
+            FOREIGN KEY (seat_player_id) REFERENCES players(id) ON DELETE CASCADE;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint
+                   WHERE conname = 'team_evidence_others_other_player_id_fkey'
+                     AND conrelid = 'team_evidence_others'::regclass) THEN
+        ALTER TABLE team_evidence_others ADD CONSTRAINT team_evidence_others_other_player_id_fkey
+            FOREIGN KEY (other_player_id) REFERENCES players(id) ON DELETE SET NULL;
+    END IF;
+END $$;
 
 COMMIT;

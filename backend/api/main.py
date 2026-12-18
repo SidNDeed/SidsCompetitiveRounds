@@ -93929,25 +93929,50 @@ _STORABLE_TEXT_BUILD = 1
 # -- team-game evidence (slice A1; team_evidence.py, migration 440) ----------------------
 #
 # Five POST routes, one per record kind, each the twin of its 1v1 route. Each
-# is the same intake, _team_evidence_intake, with its route's kind word. The
-# combat kind's route answers 404 `team.kind` until team_evidence opens it.
+# reads its body with _tev_claimed_seat and hands it to the same intake,
+# _team_evidence_intake, with its route's kind word. The combat kind's route
+# answers 404 `team.kind` until team_evidence opens it.
 
 
-async def _team_evidence_intake(request, db, kind: str, seat: str, body):
+async def _tev_claimed_seat(request, kind: str):
+    """The body of a team route and the seat it names, read by
+    team_evidence.read_body: at most team_evidence.body_cap(kind) bytes are
+    taken from the request's stream (413 `team.cap` past it, before any
+    decode), then one strict decode (422 `team.record`), an object (400
+    `team.contract`) and the seat's canonical spelling (400
+    `team.steam_ids`). Returns (seat, body, None), or ("", None, refusal).
+    The 1v1 routes keep _sev_claimed_seat."""
+    try:
+        seat, body = await _tev.read_body(request.stream(), request.headers.get("content-length"), kind)
+    except _tev.TeamRefused as r:
+        return "", None, r
+    return seat, body, None
+
+
+async def _team_evidence_intake(request, db, kind: str, seat: str, body, refused=None):
     """One seat's record of one kind for one game of 2v2, 1v2 or FFA
-    (contract team-evidence-v1). The FIRST decision is the session: 401 unless
-    the request carries a verified session for the seat the body names
-    (_strict_steam_session_ok), before any other work; that check only reads.
-    The route reads its body itself (_sev_claimed_seat: storable_text's
-    STX_OWN_BODY names it), and hands over the seat and the body.
-    Then, in order: the accept switch (503), the envelope, the signature
-    under the match signing key (403), the record's team form, and the others
-    rule. A stored record is written to team_evidence and its slot rows to
-    team_evidence_others; nothing else is written. It never creates a player
-    row and never touches a match, a series, a rating, gold or
+    (contract team-evidence-v1). Before anything else the route's reader
+    (_tev_claimed_seat: storable_text's STX_OWN_BODY names it) bounds the
+    body's bytes, decodes it once, and holds the seat's spelling; its refusal
+    (413, 422, 400) is answered here without a read of the database. The
+    FIRST decision after it is the session: 401 unless the request carries a
+    verified session for the seat the body names (_strict_steam_session_ok);
+    that check only reads. Then, in order: the accept switch (503), the
+    envelope, the signature under the match signing key (403, also for a
+    `sig` not of the contract's form), the record's team form, and the
+    others rule. A stored record is written to team_evidence and its slot
+    rows to team_evidence_others; nothing else is written. It never creates
+    a player row and never touches a match, a series, a rating, gold or
     flagged_matches. An answer that does not store a record (any refusal,
-    the 401 included) raises one counter in evidence_refusal_daily through
-    evidence_census_gate, which holds no record content."""
+    the 401 included) is noted by evidence_census_gate in the census's
+    in-memory tally (_evc_note), which holds no record content; the next
+    flush adds the tally's counts to evidence_refusal_daily. While the tally
+    holds EVC_TALLY_MAX_KEYS keys, a note under a NEW key is counted only in
+    the in-memory _EVC_DROPPED and never reaches the table."""
+    if refused is not None:
+        return _evc_leave(request, JSONResponse(status_code=refused.status,
+                                                content=_tev.answer_body(refused)),
+                          field=refused.field)
     if not seat or not await _strict_steam_session_ok(request, seat, db):
         return _evc_leave(request, JSONResponse(status_code=401, content={"detail": "seat_session"}))
     try:
@@ -93956,7 +93981,7 @@ async def _team_evidence_intake(request, db, kind: str, seat: str, body):
         env = _tev.parse_envelope(body, kind)
         if not _tev.verify_sig(MATCH_HMAC_SECRET, env):
             return _evc_leave(request, JSONResponse(status_code=403, content={"detail": "team.sig"}))
-        _tev.parse_record(env)
+        rec = _tev.parse_record(env)
         _tev.check_others(env)
         rows = (await db.execute(
             select(Player.id, Player.steam_id).where(Player.steam_id.in_([env["seat"]] + env["others"]))
@@ -93964,7 +93989,7 @@ async def _team_evidence_intake(request, db, kind: str, seat: str, body):
         by_steam = {r.steam_id: r.id for r in rows}
         if env["seat"] not in by_steam:
             return _evc_leave(request, JSONResponse(status_code=409, content={"status": "not_ready"}))
-        return await _tev.store_record(db, env, by_steam[env["seat"]],
+        return await _tev.store_record(db, env, rec, by_steam[env["seat"]],
                                        [by_steam.get(o) for o in env["others"]])
     except _sev.EvidenceRefused as r:
         headers = {"Retry-After": "600"} if r.status == 429 else None
@@ -93982,34 +94007,34 @@ async def _team_evidence_intake(request, db, kind: str, seat: str, body):
 @app.post("/api/v1/matches/team-evidence/seat", tags=["Matches"])
 async def submit_team_seat_evidence(request: Request, db: AsyncSession = Depends(get_db)):
     """A seat record of a team game (_team_evidence_intake)."""
-    seat, body = await _sev_claimed_seat(request)
-    return await _team_evidence_intake(request, db, "seat", seat, body)
+    seat, body, refused = await _tev_claimed_seat(request, "seat")
+    return await _team_evidence_intake(request, db, "seat", seat, body, refused)
 
 
 @app.post("/api/v1/matches/team-evidence/card", tags=["Matches"])
 async def submit_team_card_evidence(request: Request, db: AsyncSession = Depends(get_db)):
     """A card record of a team game (_team_evidence_intake)."""
-    seat, body = await _sev_claimed_seat(request)
-    return await _team_evidence_intake(request, db, "card", seat, body)
+    seat, body, refused = await _tev_claimed_seat(request, "card")
+    return await _team_evidence_intake(request, db, "card", seat, body, refused)
 
 
 @app.post("/api/v1/matches/team-evidence/combat", tags=["Matches"])
 async def submit_team_combat_evidence(request: Request, db: AsyncSession = Depends(get_db)):
     """A combat record of a team game (_team_evidence_intake): 404 `team.kind`
     until the combat kind is open (team_evidence.ACCEPTED_KINDS)."""
-    seat, body = await _sev_claimed_seat(request)
-    return await _team_evidence_intake(request, db, "combat", seat, body)
+    seat, body, refused = await _tev_claimed_seat(request, "combat")
+    return await _team_evidence_intake(request, db, "combat", seat, body, refused)
 
 
 @app.post("/api/v1/matches/team-evidence/identity-clock", tags=["Matches"])
 async def submit_team_identity_clock_evidence(request: Request, db: AsyncSession = Depends(get_db)):
     """An identity and clock record of a team game (_team_evidence_intake)."""
-    seat, body = await _sev_claimed_seat(request)
-    return await _team_evidence_intake(request, db, "identity_clock", seat, body)
+    seat, body, refused = await _tev_claimed_seat(request, "identity_clock")
+    return await _team_evidence_intake(request, db, "identity_clock", seat, body, refused)
 
 
 @app.post("/api/v1/matches/team-evidence/movement", tags=["Matches"])
 async def submit_team_movement_evidence(request: Request, db: AsyncSession = Depends(get_db)):
     """A movement record of a team game (_team_evidence_intake)."""
-    seat, body = await _sev_claimed_seat(request)
-    return await _team_evidence_intake(request, db, "movement", seat, body)
+    seat, body, refused = await _tev_claimed_seat(request, "movement")
+    return await _team_evidence_intake(request, db, "movement", seat, body, refused)
