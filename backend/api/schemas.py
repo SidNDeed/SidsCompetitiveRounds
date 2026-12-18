@@ -10,6 +10,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field, field_validator, model_serializer
 
 import log_redaction as _schema_logred   # the credential rule (standard library only); BugReportRequest applies it before its clamps
+import storable_text as _schema_stx   # ZERO-BYTE-2's cleaning (standard library only at import); BugReportRequest applies it first
 
 
 # ── Match Submission ───────────────────────────────────────────
@@ -1592,6 +1593,12 @@ class HealthResponse(BaseModel):
     # main's marker comment names). Build identity only. A code constant, equal
     # on both roles by construction; probed by the release train alone (#306). No default.
     query_text_build: int
+    # storable_text_build: release-train verification plumbing, not a design
+    # mechanism (main._STORABLE_TEXT_BUILD; 1 = this build refuses a NUL or a
+    # lone surrogate in the path, the query or a JSON body's strings at the
+    # edge). Build identity only. A code constant, equal on both roles by
+    # construction; probed by the release train alone (#306). No default.
+    storable_text_build: int
     # ban_region_file: geo_region.file_word(): "absent" (no file staged),
     # "refused" (the staged one failed a check), the build month (YYYY-MM, UTC)
     # or "pending" (main._ban_region_word: not read within 0.5 s). Nothing of
@@ -1762,11 +1769,16 @@ class BugReportRequest(BaseModel):
     @field_validator("steam_id", "display_name", "mod_version", "game_version",
                      "severity", "category", mode="before")
     @classmethod
-    def _clamp_short(cls, v):
+    def _clamp_short(cls, v, info):
         # Clamp short string fields to a safe length instead of letting an
         # over-length value trip max_length → 422. Generous ceilings (the Field
         # max_length above is the real DB-safe bound; this just prevents a hard
         # reject if a client somehow sends more).
+        # ZERO-BYTE-2: NUL characters and lone surrogates out first, then the
+        # credential rule (below), then the cut. steam_id is never cleaned: the
+        # route refuses it (422) before its first bind, and a lone surrogate is a
+        # NUL here so the bound above can measure it (stx_held).
+        v = _schema_stx.stx_held(v) if info.field_name == "steam_id" or not isinstance(v, str) else _schema_logred.redact_credentials(_schema_stx.stx_clean(v))
         if isinstance(v, str) and len(v) > 64:
             return v[:64]
         return v
@@ -1778,16 +1790,21 @@ class BugReportRequest(BaseModel):
     # characters, and after the log's tail cut, its value without its label.
     # Either way the rule no longer recognises what survives, and what survives
     # is part of the credential. So the rule runs over the text as sent, then
-    # the cut.
+    # the cut. NUL characters and lone surrogates come out before the rule
+    # (ZERO-BYTE-2): one of them inside a label or a value would hide the ticket
+    # from it, and reading past them joins the two halves again.
     # It runs on the event loop, where FastAPI has just decoded the body: over a
     # 12 MB log, 6.6 ms with no ticket and 15.9 ms with one, against 38.6 ms for
     # the JSON decode of the same body (measured on a development seat, 2026-09-25).
 
     @field_validator("description", "repro_steps", mode="before")
     @classmethod
-    def _clamp_text(cls, v):
+    def _clamp_text(cls, v, info):
         # Keep the HEAD of free-text fields (the user's own words come first).
         if isinstance(v, str):
+            # NUL characters and lone surrogates out first (ZERO-BYTE-2). An empty description would be refused, the log
+            # with it, so one that held nothing else says so; steps that held nothing else are no steps.
+            v = _schema_stx.stx_clean_kept(v) if info.field_name == "description" else _schema_stx.stx_clean(v)
             v = _schema_logred.redact_credentials(v)    # the rule, over the text as sent
             if len(v) > 8000:
                 v = v[:8000]                            # then the head is kept
@@ -1801,6 +1818,7 @@ class BugReportRequest(BaseModel):
         # and not as a 422-triggering hard cap -- AFTER the credential rule, so
         # a ticket straddling the cut is never stored in part.
         if isinstance(v, str):
+            v = _schema_stx.stx_clean_kept(v)           # NUL characters and lone surrogates out first (ZERO-BYTE-2)
             v = _schema_logred.redact_credentials(v)    # the rule, over the log as sent
             if len(v) > BUG_REPORT_LOG_MAX_CHARS:
                 v = v[-BUG_REPORT_LOG_MAX_CHARS:]       # then the tail is kept

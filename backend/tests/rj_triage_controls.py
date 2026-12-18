@@ -689,9 +689,15 @@ twin("K16b-twin-operands-swapped", "K16b", "the comparison written with its oper
 # ── K17: the digest loop starts ──────────────────────────────────────────────
 
 START = "    if not poll_quarantine_digest.is_running(): poll_quarantine_digest.start()\n"
+# The line stands in both of the bot's senders. K17 runs _qdigest_send, where it follows "post failed" directly.
+FIRST_LINE = '        print("[QDIGEST] first post accepted")\n'
+FIRST_POST = ('        print(f"[QDIGEST] post failed: {type(ex).__name__}: {ex}")\n'
+              "        return False\n"
+              '    if not _qdigest["first_post_logged"]:\n'
+              '        _qdigest["first_post_logged"] = True\n' + FIRST_LINE)
 mutant("K17-start-line-deleted", "K17", "the start line deleted from on_ready", [(BOT, START, "")], [K17W])
 mutant("K17-first-post-log-deleted", "K17", "the first-post log line deleted",
-       [(BOT, '        print("[QDIGEST] first post accepted")\n', "        pass\n")], [K17])
+       [(BOT, FIRST_POST, FIRST_POST.replace(FIRST_LINE, "        pass\n"))], [K17])
 twin("K17-twin-start-line-moved", "K17", "the start line moved to another position in on_ready's start list",
      [(BOT, START + "    if not poll_new_bans.is_running(): poll_new_bans.start()\n",
        "    if not poll_new_bans.is_running(): poll_new_bans.start()\n" + START)],
@@ -796,8 +802,8 @@ twin("K16-twin-statement-through-str", "K16",
      [(MAIN, PT1_TAIL, '        "statement": str(_TRIAGE_PT1_STATEMENT),\n    }\n')], [K16])
 twin("K17-twin-first-post-concatenated", "K17",
      "(added; K17-first-post-log-deleted's site) the first-post line written as two concatenated literals",
-     [(BOT, '        print("[QDIGEST] first post accepted")\n',
-       '        print("[QDIGEST] first post " + "accepted")\n')], [K17])
+     [(BOT, FIRST_POST, FIRST_POST.replace(FIRST_LINE, '        print("[QDIGEST] first post " + "accepted")\n'))],
+     [K17])
 twin("K19-twin-test-inverted", "K19",
      "(added; K19-pt2-from-ffa-lobbies's site) the mode test inverted and its branches swapped",
      [(MAIN, V2_GROUP_READ, '        grp = await h.read(_TRIAGE_SQL_V2_SERIES if mode != "ffa" else _TRIAGE_SQL_V2_LOBBY,'
@@ -805,7 +811,7 @@ twin("K19-twin-test-inverted", "K19",
 
 
 # ── round 2: K20, PT3's lobby-wide label gate ────────────────────────────────
-# Appended after round 1's 141 plants, which keep their order and bytes. The
+# Appended after round 1's 141 plants, which keep their order and names. The
 # mutant deletes the gate's whole branch, which leaves the label block exactly
 # as it was at 6702efd.
 
@@ -854,7 +860,7 @@ twin("K21-twin-alter-run-subtracted", "K21",
      [K21(r) for r in ROUTES3])
 
 # ── round 2: K22, K23 and the C1 controls ────────────────────────────────────
-# Appended after the 145 plants above, which keep their order and bytes.
+# Appended after the 145 plants above, which keep their order and names.
 # K22's mutant restores the classifier's body as it was before C2 (the first
 # link carrying any SQLSTATE decided, reached through .orig or __cause__
 # only); each K23 mutant reverts one branch of the classifier; the C1 mutants
@@ -1043,7 +1049,7 @@ twin("C1-twin-timer-through-a-lambda", "C1", "the timer calls release through a 
      [C1_TIMER])
 
 # ── round 2, LAND: M1, the build marker on /health ───────────────────────────
-# Appended after the 181 plants above, which keep their order and bytes. The
+# Appended after the 181 plants above, which keep their order and names. The
 # mutants remove the marker's key line from each arm of the health route (the
 # key then reads null) and change the marker's value to 1; each twin adds a
 # comment at the same site -- inside health_check for the two arms, on the

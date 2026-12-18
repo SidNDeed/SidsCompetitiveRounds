@@ -744,16 +744,17 @@ _CLOSERS = [
      L(39, "invalidation_reason = 'janitor_dead_lock',\"\"\"")
      + L(29, '+ _FFA_CLOSE_RECORD_SET + """')),
     ("dispersed_close", "S28 dispersed",
-     L(24, "+ _FFA_CLOSE_RECORD_SET +")
-     + L(24, "\" WHERE id = :lid AND status = 'active'\"),")
-     + L(24, '{"lid": r[0], "rec_path": "dispersed_close", "rec_trigger": "janitor"})')),
+     L(20, "_qc_disp = (await db.execute(text(")
+     + L(24, "\"UPDATE ffa_lobbies SET status='completed', completed_at=NOW(),\"")
+     + L(24, "+ _FFA_CLOSE_RECORD_SET +")),
     ("quiet_close", "S28 quiet",
-     L(24, "+ _FFA_CLOSE_RECORD_SET +")
-     + L(24, "\" WHERE id=:lid AND status='active'\"),")
-     + L(24, '{"lid": qrow["id"], "rec_path": "quiet_close", "rec_trigger": "janitor"})')),
+     L(20, "_qc_quiet = (await db.execute(text(")
+     + L(24, "\"UPDATE ffa_lobbies SET status='completed', completed_at=NOW(),\"")
+     + L(24, "+ _FFA_CLOSE_RECORD_SET +")),
     ("member_deleted", "S28 member_deleted",
      L(22, 'invalidated_at=NOW(),""" + _FFA_CLOSE_RECORD_SET + """')
-     + L(16, "WHERE id=:lid AND status='active' AND games_played = 0")),
+     + L(16, "WHERE id=:lid AND status='active' AND games_played = 0")
+     + L(18, 'AND start_granted_at IS NULL"""),')),
     ("member_deleted_played", "S28 member_deleted_played",
      L(12, '+ _FFA_CLOSE_RECORD_SET + """')
      + L(16, "WHERE id=:lid AND status='active'")
@@ -995,38 +996,32 @@ _CANCEL_ZERO = ("\"UPDATE ffa_lobbies SET status='completed', completed_at=NOW()
                 "\"UPDATE ffa_lobbies SET status=CASE WHEN games_played = 0 THEN 'canceled'"
                 " ELSE 'completed' END, completed_at=NOW(),\"")
 _DISP_WHERE = L(24, "WHERE l.status = 'active'") + L(26, "AND COALESCE(")
-_DISP_UPD = (L(20, "await db.execute(text(")
-             + L(24, "\"UPDATE ffa_lobbies SET status='completed', completed_at=NOW(),\"")
-             + L(24, "+ _FFA_CLOSE_RECORD_SET +")
-             + L(24, "\" WHERE id = :lid AND status = 'active'\"),")
-             + L(24, '{"lid": r[0], "rec_path": "dispersed_close", "rec_trigger": "janitor"})')
-             + L(20, 'await _reconcile_ffa_lobby_bets(db, r[0], "dispersed close")'))
+_DISP_UPD = (L(20, "_qc_disp = (await db.execute(text(")
+             + L(24, "\"UPDATE ffa_lobbies SET status='completed', completed_at=NOW(),\""))
 row("S36b", _S36, [
     M("candidate_excludes_started", "S36 b",
       E(MAIN, _DISP_WHERE, L(24, "WHERE l.status = 'active'")
         + L(26, "AND l.start_granted_at IS NULL") + L(26, "AND COALESCE("))),
     M("zero_games_cancels", "S36 b", E(MAIN, _DISP_UPD, _DISP_UPD.replace(*_CANCEL_ZERO))),
 ], T("named_local",
-     E(MAIN, _DISP_UPD, L(20, "_disp_lid = r[0]") + _DISP_UPD.replace(
-         '{"lid": r[0],', '{"lid": _disp_lid,').replace(
-         "_reconcile_ffa_lobby_bets(db, r[0],", "_reconcile_ffa_lobby_bets(db, _disp_lid,"))))
+     E(MAIN, _DISP_UPD, L(20, "_disp_lid = r[0]") + _DISP_UPD),
+     E(MAIN, '{"lid": r[0], "rec_path": "dispersed_close"', '{"lid": _disp_lid, "rec_path": "dispersed_close"'),
+     E(MAIN, '_reconcile_ffa_lobby_bets(db, r[0], "dispersed close")',
+       '_reconcile_ffa_lobby_bets(db, _disp_lid, "dispersed close")')))
 
 _QUIET_WHERE = (L(21, "WHERE l.status = 'active'")
                 + L(23, "AND l.created_at < NOW() - INTERVAL '6 minutes'"))
-_QUIET_UPD = (L(20, "await db.execute(text(")
-              + L(24, "\"UPDATE ffa_lobbies SET status='completed', completed_at=NOW(),\"")
-              + L(24, "+ _FFA_CLOSE_RECORD_SET +")
-              + L(24, "\" WHERE id=:lid AND status='active'\"),")
-              + L(24, '{"lid": qrow["id"], "rec_path": "quiet_close", "rec_trigger": "janitor"})')
-              + L(20, 'await _reconcile_ffa_lobby_bets(db, qrow["id"], "nobody online close")'))
+_QUIET_UPD = (L(20, "_qc_quiet = (await db.execute(text(")
+              + L(24, "\"UPDATE ffa_lobbies SET status='completed', completed_at=NOW(),\""))
 row("S36c", _S36, [
     M("candidate_excludes_started", "S36 c",
       E(MAIN, _QUIET_WHERE, _QUIET_WHERE + L(23, "AND l.start_granted_at IS NULL"))),
     M("zero_games_cancels", "S36 c", E(MAIN, _QUIET_UPD, _QUIET_UPD.replace(*_CANCEL_ZERO))),
 ], T("named_local",
-     E(MAIN, _QUIET_UPD, L(20, '_quiet_lid = qrow["id"]') + _QUIET_UPD.replace(
-         '{"lid": qrow["id"],', '{"lid": _quiet_lid,').replace(
-         '_reconcile_ffa_lobby_bets(db, qrow["id"],', "_reconcile_ffa_lobby_bets(db, _quiet_lid,"))))
+     E(MAIN, _QUIET_UPD, L(20, '_quiet_lid = qrow["id"]') + _QUIET_UPD),
+     E(MAIN, '{"lid": qrow["id"], "rec_path": "quiet_close"', '{"lid": _quiet_lid, "rec_path": "quiet_close"'),
+     E(MAIN, '_reconcile_ffa_lobby_bets(db, qrow["id"], "nobody online close")',
+       '_reconcile_ffa_lobby_bets(db, _quiet_lid, "nobody online close")')))
 
 _MD0 = (L(16, "WHERE id=:lid AND status='active' AND games_played = 0")
         + L(18, 'AND start_granted_at IS NULL"""),'))
@@ -1844,7 +1839,12 @@ row("S58", "test_s58_the_g3_fence", [
 # (A7-R2): the two vector reads executed, the INSERT recorded as a real report
 # sends it. The two mutants are the A7-R2 finding's reproductions.
 _PRIOR_PROJ = "           fmp.left_early, fmp.absent, fmp.exclusion_reasons\n"
-_TRIAGE_PROJ = "           fmp.kills, fmp.left_early, fmp.absent, fmp.exclusion_reasons\n"
+# The triage projection line also stands in _QDIG_SQL_VECTORS; the
+# statement's head holds the edits to _TRIAGE_SQL_V2_VECTORS, the read the
+# test executes.
+_TRIAGE_HEAD = ('_TRIAGE_SQL_V2_VECTORS = """\n'
+                '    SELECT fmp.match_id, fmp.player_id, p.steam_id, fmp.rounds_won, fmp.points_total,\n')
+_TRIAGE_PROJ = _TRIAGE_HEAD + "           fmp.kills, fmp.left_early, fmp.absent, fmp.exclusion_reasons\n"
 _FMP_INSERT = (
     '        await db.execute(text("""\n'
     '            INSERT INTO ffa_match_players (match_id, player_id, slot, rounds_won, points_total,\n'
@@ -1866,7 +1866,7 @@ row("FIX2-S2", "test_fix2_s2_snapshot_sources_are_complete", [
     M("projections_in_sql_comments", "S2 prior projection",
       E(MAIN, _PRIOR_PROJ, "           fmp.left_early, fmp.absent -- , fmp.exclusion_reasons\n"),
       E(MAIN, _TRIAGE_PROJ,
-        "           fmp.kills, fmp.left_early, fmp.absent -- , fmp.exclusion_reasons\n"),
+        _TRIAGE_HEAD + "           fmp.kills, fmp.left_early, fmp.absent -- , fmp.exclusion_reasons\n"),
       note="A7-R2: both exclusion_reasons projections only in -- comments"),
     M("insert_as_select_one_original_in_docstring", "S2 insert",
       E(MAIN, _FMP_INSERT, '        await db.execute(text("SELECT 1"), {"m": match_id,'),
@@ -1886,12 +1886,12 @@ row("FIX2-S2", "test_fix2_s2_snapshot_sources_are_complete", [
       note="A7-R3 finding 2: the prior reader returns a non-null placeholder, not the stored set"),
     M("triage_reader_placeholder", "S2 triage projection rows",
       E(MAIN, _TRIAGE_PROJ,
-        "           fmp.kills, fmp.left_early, fmp.absent, ARRAY['x']::text[] AS exclusion_reasons\n"),
+        _TRIAGE_HEAD + "           fmp.kills, fmp.left_early, fmp.absent, ARRAY['x']::text[] AS exclusion_reasons\n"),
       note="the triage reader returns a non-null placeholder, not the stored set"),
 ], T("comments_beside_the_real_statements",
      E(MAIN, _PRIOR_PROJ, "           fmp.left_early, fmp.absent, /* the stored set */ fmp.exclusion_reasons\n"),
      E(MAIN, _TRIAGE_PROJ,
-       "           fmp.kills, fmp.left_early, fmp.absent, fmp.exclusion_reasons -- the stored set\n"),
+       _TRIAGE_HEAD + "           fmp.kills, fmp.left_early, fmp.absent, fmp.exclusion_reasons -- the stored set\n"),
      note="the positive control: comments beside the real projections leave every check green"))
 
 # -- WP11-X: the missing-game guard, executed (A7-R3 finding 3) ---------------
@@ -3012,8 +3012,12 @@ row("M2", "test_m2_the_attest_runs_the_expiry_after_a", [
      E(MAIN, _M2_MEMBER, '    if pid is None or pid not in set(lob["member_ids"] or []):\n')))
 
 # -- Round 3, M2: a 409 roster_mismatch after A carries the committed expiry ----
+# The attest compares the roster twice under the room lock (the source is
+# resolved again before the answer), so the expiry moves past BOTH
+# comparisons: placed between them, the second comparison already reads the
+# expired membership and answers the same 409 (REGISTRY-MASK-1).
 _M2B_ROSTER = ('            raise HTTPException(status_code=409, detail="roster_mismatch")\n'
-               '    await _assert_no_service_subject(db, affected_steam_ids=roster)\n')
+               '    if final_ref[:64] != derived_ref[:64]:\n')
 _M2B_COMMIT = ('    expired = await _ffa_expire_admissions(db, lob["id"], lock_rows=True)\n'
                '    await db.commit()\n')
 _M2B_SHORT = '    if lob is None or lob["short_started_at"] is None:\n'
@@ -3023,8 +3027,8 @@ row("M2b", "test_m2b_a_refused_attest_after_a_keeps_the_expiry", [
       E(MAIN, _M2B_ROSTER, '            raise HTTPException(status_code=409, detail="roster_mismatch")\n'
                            '    if req.mode == "ffa":\n'
                            '        await _asm_attest_expiry(db, req.room_name, req.steam_id)\n'
-                           '    await _assert_no_service_subject(db, affected_steam_ids=roster)\n'),
-      note="the negative control, the order the brief forbids: the roster comparison runs "
+                           '    if final_ref[:64] != derived_ref[:64]:\n'),
+      note="the negative control, the order the brief forbids: both roster comparisons run "
            "before the expiry, so the roster as it stood before the expiry (seat 4 still a "
            "member) passes, and the attest is answered 200"),
     M("expiry_inside_the_refusal", "M2b committed",

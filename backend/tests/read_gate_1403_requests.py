@@ -33,7 +33,9 @@ from __future__ import annotations
 import re
 import subprocess
 
-TAG = "v1.40.3"
+from release_commits import COMMITS
+
+COMMIT = COMMITS["v1.40.3"]
 VERSION = "1.40.3"
 
 # Transport functions and wrappers: (name, method, index of the URL argument)
@@ -95,12 +97,12 @@ DIRECT_HEADERS = {
 
 
 def tag_sources(repo: str) -> dict[str, list[str]]:
-    names = subprocess.run(["git", "-C", repo, "ls-tree", "-r", "--name-only", TAG, "plugin"],
+    names = subprocess.run(["git", "-C", repo, "ls-tree", "-r", "--name-only", COMMIT, "plugin"],
                            capture_output=True, text=True, check=True).stdout.split()
     out = {}
     for f in names:
         if f.endswith(".cs"):
-            out[f] = subprocess.run(["git", "-C", repo, "show", TAG + ":" + f], capture_output=True,
+            out[f] = subprocess.run(["git", "-C", repo, "show", COMMIT + ":" + f], capture_output=True,
                                     text=True, encoding="utf-8", check=True).stdout.splitlines()
     return out
 
