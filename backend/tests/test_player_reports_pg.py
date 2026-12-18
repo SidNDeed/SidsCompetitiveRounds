@@ -1632,9 +1632,7 @@ def _words(mode):
 
 def test_m1_each_run_of_the_migration_and_its_rollback_holds_the_limits_and_the_locks_its_header_states():
     up, down = _migration_files()
-    # player_report_filings is left out like the other two only while 407's
-    # CREATE INDEX IF NOT EXISTS on it locks the table on a second run.
-    both = {"player_reports", "player_report_logs", "player_report_filings"}
+    both = {"player_reports", "player_report_logs"}
     stated_up, stated_down = _stated_locks(up), _stated_locks(down)
 
     def existing(locks):
@@ -1652,7 +1650,7 @@ def test_m1_each_run_of_the_migration_and_its_rollback_holds_the_limits_and_the_
             seen[name] = existing(locks)
             await conn.execute(script)               # the real run, so the next one is a second run
         # The first forward run locks exactly the existing tables its header names, at the mode it names.
-        assert set(seen["up first"]) == set(stated_up) - both, (seen["up first"], stated_up)
+        assert set(seen["up first"]) == set(stated_up), (seen["up first"], stated_up)
         for table, modes in seen["up first"].items():
             assert _words(strongest(modes)) == stated_up[table], (table, modes, stated_up[table])
         # The first rollback: every existing table it locks is named at its strongest mode.

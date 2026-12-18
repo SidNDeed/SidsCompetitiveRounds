@@ -1493,7 +1493,8 @@ _FOLD_LIMITS = (
 )
 _FOLD_FILES = ("403_report_mode_parity.sql", "rollback_403_report_mode_parity.sql",
                "406_purgatory_map_skin.sql", "rollback_406_purgatory_map_skin.sql",
-               "407_player_reports.sql", "rollback_407_player_reports.sql")
+               "407_player_reports.sql", "rollback_407_player_reports.sql",
+               "rollback_403_407_pair.sql")
 
 
 @pytest.mark.parametrize("filename", _FOLD_FILES)
