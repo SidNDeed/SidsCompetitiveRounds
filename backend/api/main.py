@@ -49612,6 +49612,11 @@ async def delete_player_data(steam_id: str, request: Request, sig: str = Query(.
     # deleted, so no foreign key action fires for it (#437).
     await db.execute(text("DELETE FROM player_reports WHERE reporter_id = :pid OR reported_id = :pid"), {"pid": pid})
     await db.execute(text("UPDATE player_reports SET closed_by = NULL WHERE closed_by = :pid"), {"pid": pid})
+    # This account's own filings (rule 9's count, landing 2 R9) go by their
+    # own statement: the players row is anonymised, so their foreign key's
+    # cascade never fires. Only its own: the filing of another reporter whose
+    # report named this account stays, and still counts for that reporter.
+    await db.execute(text("DELETE FROM player_report_filings WHERE reporter_id = :pid"), {"pid": pid})
     # In-game mail (Sept 6 item b, B-8; migration 297). The player row is
     # ANONYMISED, so mail_blocks' ON DELETE CASCADE never fires (#437) — every
     # mail table is handled by name. The inbox and addressee envelopes go

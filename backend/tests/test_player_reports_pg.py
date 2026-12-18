@@ -316,9 +316,10 @@ async def seed_game(conn, kind, pids, ago=HOUR, invalid=False, room=None, absent
 
 async def seed_report(conn, reporter, reported, kind="1v1", game_id=None, filed=timedelta(0), closed=None,
                       verdict="dismissed", closed_by=None, now=None):
-    """A report row written directly: filed `filed` before `now` (the
-    database's clock when not given) and, when `closed` is given, closed that
-    long before it. Returns its id."""
+    """A report row written directly, with the filing an accepted report
+    writes (rule 9 counts filings, landing 2 R9): filed `filed` before `now`
+    (the database's clock when not given) and, when `closed` is given, closed
+    that long before it. Returns its id."""
     if now is None:
         now = await conn.fetchval("SELECT now()")
     rid = uuid.uuid4()
@@ -327,6 +328,8 @@ async def seed_report(conn, reporter, reported, kind="1v1", game_id=None, filed=
         " reason, status, closed_at, closed_by) VALUES ($1, $2, $3, $4, $5, $6, $2, 'cheating', $7, $8, $9)",
         rid, now - filed, reporter, reported, kind, game_id or uuid.uuid4(),
         "open" if closed is None else verdict, None if closed is None else now - closed, closed_by)
+    await conn.execute("INSERT INTO player_report_filings (reporter_id, filed_at) VALUES ($1, $2)",
+                       reporter, now - filed)
     return rid
 
 
@@ -844,11 +847,13 @@ def test_c3_the_retention_delete_runs_in_the_two_post_transactions_and_no_get_wr
         g = await seed_game(env.conn, "1v2", [me.pid, ann.pid, bo.pid])
         retention = fold(routes.RETENTION_SQL)
         assert head(retention) == "DELETE FROM player_report_logs"
-        # The submit: the report, its log, the retention DELETE, in that order and once each.
+        # The submit: the report, its filing, the clean-up of the reporter's old
+        # filings (landing 2 R9), its log, the retention DELETE, in that order and once each.
         r = await env.submit(token, "1v2", g, ann.steam, log_text=LOG)
         assert r.status_code == 200 and r.json()["log_stored"] is True, r.text
         done = writes(env.last)
-        assert [head(s) for s in done] == ["INSERT INTO player_reports", "INSERT INTO player_report_logs",
+        assert [head(s) for s in done] == ["INSERT INTO player_reports", "INSERT INTO player_report_filings",
+                                           "DELETE FROM player_report_filings", "INSERT INTO player_report_logs",
                                            "DELETE FROM player_report_logs"], done
         assert done[-1] == retention and env.last.count(retention) == 1
         rid = await env.report_of(me, ann)
@@ -856,7 +861,8 @@ def test_c3_the_retention_delete_runs_in_the_two_post_transactions_and_no_get_wr
         r = await env.submit(token, "1v2", g, bo.steam)
         assert r.status_code == 200, r.text
         done = writes(env.last)
-        assert [head(s) for s in done] == ["INSERT INTO player_reports", "DELETE FROM player_report_logs"], done
+        assert [head(s) for s in done] == ["INSERT INTO player_reports", "INSERT INTO player_report_filings",
+                                           "DELETE FROM player_report_filings", "DELETE FROM player_report_logs"], done
         # The close: the closer's and the reported player's identity locks (JOIN-1:
         # main._mail_lock_identities re-reads each player's row FOR NO KEY UPDATE, the
         # two in sorted Steam id order; the statement is the same for both), then the

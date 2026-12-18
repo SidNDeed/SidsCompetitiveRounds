@@ -7,6 +7,11 @@ it uses): against the tree (must pass), against an in-memory MUTATION of the
 tree (must turn red on the claim's own assertion) and against an in-memory
 CONTROL edit (must stay green).
 
+  R9   rule 9's count, the filing's write and its clean-up read the filings
+       table by reporter, against the database's clock and a fixed interval;
+       the submit makes both writes after the reporter's identity lock and
+       its second count, before its commit; account deletion deletes the
+       deleted account's own filings by its own statement, under its lock.
   R13  the rules module's text names, for each check of the submit, the step
        in which the submit makes it: before the body is read, while it is
        read, after it is read, or in the write transaction.
@@ -20,7 +25,8 @@ What the routes DO on a database is test_player_report_l2fix_pg.py's.
 import ast
 import re
 
-from test_player_report_rules import FILES, _check, _code, _control, _fn_node, _replace
+from test_player_report_rules import (FILES, _check, _code, _control, _fn_node, _main_fn, _order, _replace,
+                                      _statements)
 
 
 # -- R13: the step in which each check refuses ----------------------------------------
@@ -176,3 +182,45 @@ def test_r14_a_helper_that_leaves_the_bots_form_is_red():
            lambda s: _replace(s, "ROUTES", '    return ("..." + s[-4:]) if s else "?"\n',
                               '    return ("..." + s[-6:]) if s else "?"\n'),
            _control("ROUTES", "def _report_id("))
+
+
+# -- R9: the day's count is kept by reporter and time -----------------------------------
+
+R9_STATEMENTS = {
+    "RECENT_SQL": "SELECT COUNT(*) FROM player_report_filings WHERE reporter_id = :rp"
+                  " AND filed_at > now() - INTERVAL '24 hours'",
+    "INSERT_FILING_SQL": "INSERT INTO player_report_filings (reporter_id, filed_at) VALUES (:rp, now())",
+    "PRUNE_FILINGS_SQL": "DELETE FROM player_report_filings WHERE reporter_id = :rp"
+                         " AND filed_at < now() - INTERVAL '48 hours'",
+}
+DELETE_FILINGS = 'await db.execute(text("DELETE FROM player_report_filings WHERE reporter_id = :pid"), {"pid": pid})'
+
+
+def _r9_count(src):
+    stmts = _statements(src)
+    for name, want in sorted(R9_STATEMENTS.items()):
+        assert " ".join(stmts[name].split()) == want, (name, stmts[name])
+    _order(_code(src["ROUTES"], "submit_player_report"),
+           "main._identity_lock_many(", "_facts(", "_plr.decide_submit(", "_plr_sql(INSERT_SQL)",
+           "_plr_sql(INSERT_FILING_SQL)", "_plr_sql(PRUNE_FILINGS_SQL)", "db.commit()")
+    _order(_main_fn(src["MAIN"], "delete_player_data"), "pg_advisory_xact_lock(hashtext(:sid))", DELETE_FILINGS)
+
+
+def test_r9_the_count_and_the_clean_up_read_the_database_clock_against_a_fixed_interval():
+    _check(_r9_count,
+           lambda s: _replace(s, "ROUTES", "now() - INTERVAL '48 hours'", "now() - CAST(:span AS interval)"),
+           _control("ROUTES", "def _report_id("))
+
+
+def test_r9_a_filing_written_before_the_reporters_lock_is_red():
+    filing = '    await db.execute(_plr_sql(INSERT_FILING_SQL), {"rp": reporter_id})\n'
+    lock = "    await main._identity_lock_many(db, [steam_id, sub.reported_steam_id])\n"
+    _check(_r9_count,
+           lambda s: _replace(_replace(s, "ROUTES", filing, ""), "ROUTES", lock, filing + lock),
+           _control("ROUTES", "def _report_id("))
+
+
+def test_r9_an_account_deletion_without_its_filings_statement_is_red():
+    _check(_r9_count,
+           lambda s: _replace(s, "MAIN", "    " + DELETE_FILINGS + "\n", ""),
+           _control("MAIN", "import match_hold as _match_hold"))
