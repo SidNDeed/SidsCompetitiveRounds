@@ -653,9 +653,11 @@ _SEAT_401 = ('        return _evc_leave(request, JSONResponse(status_code=401, '
 
 def _in_the_seat_route(src, line):
     """`line` put before submit_seat_evidence's 401 answer (the first of the
-    four routes' identical 401 lines)."""
-    assert src.count(_SEAT_401) == 4
+    five identical 401 lines: the four 1v1 routes' and the team intake's,
+    _team_evidence_intake, which answers a missing session the same way)."""
+    assert src.count(_SEAT_401) == 5
     i = src.index(_SEAT_401)
+    assert re.findall(r"^(?:async )?def (\w+)", src[:i], re.M)[-1] == "submit_seat_evidence"
     return src[:i] + line + src[i:]
 
 

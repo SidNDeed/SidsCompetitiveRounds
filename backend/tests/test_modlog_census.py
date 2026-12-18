@@ -879,7 +879,7 @@ CLOSED = {
         ),
     ),
 }
-CLOSED_LENGTHS = {'automatic': 1, 'config': 25, 'gameplay': 93, 'own': 65, 'read_upkeep': 60, 'service': 27}
+CLOSED_LENGTHS = {'automatic': 1, 'config': 25, 'gameplay': 98, 'own': 65, 'read_upkeep': 60, 'service': 27}
 
 
 def closed_failures(census=None):

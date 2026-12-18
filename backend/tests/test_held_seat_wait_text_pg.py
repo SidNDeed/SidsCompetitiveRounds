@@ -1261,6 +1261,7 @@ STATUS_409 = {
     'main.py:_roster_row_kept_or_409': 1,
     'main.py:_rules_admit': 1,
     'main.py:_sev_refusal': 1,
+    'main.py:_team_evidence_intake': 1,
     'main.py:acknowledge_recent_flag': 1,
     'main.py:admin_accept_quarantine': 1,
     'main.py:admin_discard_quarantine': 1,
@@ -1319,6 +1320,7 @@ STATUS_409 = {
     'main.py:update_live_points': 2,
     'main.py:update_team_live_points': 1,
     'seat_evidence.py:store_record': 1,
+    'team_evidence.py:store_team_record': 1,
     'tournaments.py:force_vote': 1,
     'tournaments.py:forfeit_match': 4,
     'tournaments.py:signup': 1,
@@ -1748,8 +1750,9 @@ TRIPWIRE_409 = {
     'card_evidence.py': 1,
     'combat_evidence.py': 1,
     'identity_clock_evidence.py': 1,
-    'main.py': 276,
+    'main.py': 277,
     'seat_evidence.py': 1,
+    'team_evidence.py': 2,
     'tournaments.py': 8,
 }
 
