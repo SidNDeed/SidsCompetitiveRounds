@@ -93976,12 +93976,12 @@ async def _team_evidence_intake(request, db, kind: str, seat: str, body, refused
     if not seat or not await _strict_steam_session_ok(request, seat, db):
         return _evc_leave(request, JSONResponse(status_code=401, content={"detail": "seat_session"}))
     try:
-        if await _tev.setting(db) != "1":
+        if await _tev.team_setting(db) != "1":
             return _evc_leave(request, JSONResponse(status_code=503, content={"error": _tev.OFF_WORD}))
-        env = _tev.parse_envelope(body, kind)
-        if not _tev.verify_sig(MATCH_HMAC_SECRET, env):
+        env = _tev.parse_team_envelope(body, kind)
+        if not _tev.verify_team_sig(MATCH_HMAC_SECRET, env):
             return _evc_leave(request, JSONResponse(status_code=403, content={"detail": "team.sig"}))
-        rec = _tev.parse_record(env)
+        rec = _tev.parse_team_record(env)
         _tev.check_others(env)
         rows = (await db.execute(
             select(Player.id, Player.steam_id).where(Player.steam_id.in_([env["seat"]] + env["others"]))
@@ -93989,7 +93989,7 @@ async def _team_evidence_intake(request, db, kind: str, seat: str, body, refused
         by_steam = {r.steam_id: r.id for r in rows}
         if env["seat"] not in by_steam:
             return _evc_leave(request, JSONResponse(status_code=409, content={"status": "not_ready"}))
-        return await _tev.store_record(db, env, rec, by_steam[env["seat"]],
+        return await _tev.store_team_record(db, env, rec, by_steam[env["seat"]],
                                        [by_steam.get(o) for o in env["others"]])
     except _sev.EvidenceRefused as r:
         headers = {"Retry-After": "600"} if r.status == 429 else None

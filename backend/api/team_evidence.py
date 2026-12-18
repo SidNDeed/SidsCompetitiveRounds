@@ -30,30 +30,30 @@ open: its route answers 404 `team.kind` (see ACCEPTED_KINDS).
 
 from __future__ import annotations
 
-import hashlib
-import hmac
-import json
-import re
-import sys
+import hashlib as _te_hashlib
+import hmac as _te_hmac
+import json as _te_json
+import re as _te_re
+import sys as _te_sys
 
-from sqlalchemy import text
+from sqlalchemy import text as _te_text
 
-import card_measures as cm
-import combat_measures as cbm
-import identity_clock_evidence as ice
-import seat_evidence as se
+import card_measures as _tcm
+import combat_measures as _tcbm
+import identity_clock_evidence as _tice
+import seat_evidence as _tse
 
-CONTRACT = "team-evidence-v1"
+TEAM_CONTRACT = "team-evidence-v1"
 SCHEMA = 1
-BUILD = 1
-SIGN_PREFIX = "team-evidence:v1:"
-KINDS = ("seat", "card", "combat", "identity_clock", "movement")
+TEAM_BUILD = 1
+TEAM_SIGN_PREFIX = "team-evidence:v1:"
+TEAM_KINDS = ("seat", "card", "combat", "identity_clock", "movement")
 # THE ONE LINE THAT OPENS THE COMBAT KIND: add "combat" here once the second
 # combat wire amendment (the four death-row values) is in this tree and the
 # combat team form below carries them. Until then a combat envelope is
 # answered 404 `team.kind`.
 ACCEPTED_KINDS = ("seat", "card", "identity_clock", "movement")
-MODES = ("2v2", "1v2", "ffa")
+TEAM_MODES = ("2v2", "1v2", "ffa")
 # The number of others each mode's roster has (contract 2.3: 1..9 others;
 # 2v2 is four fighters, 1v2 three, FFA up to ten). A roster of another
 # length is refused 400 `team.others`.
@@ -66,7 +66,7 @@ OFF_WORD = "team_evidence_off"     # the 503 answer's word while the switch is o
 # Bytes per record: the self part's cap plus k times the other part's cap
 # (contract 4.6). Card has no s/o split; its cap is the same sum over the
 # whole record.
-CAPS = {"seat": (4096, 12288), "card": (4096, 8192), "combat": (16384, 16384),
+TEAM_CAPS = {"seat": (4096, 12288), "card": (4096, 8192), "combat": (16384, 16384),
         "identity_clock": (16384, 8192), "movement": (1536, 1536)}
 # The census word of each kind (evidence_refusal_daily.kind, contract 2.6).
 CENSUS_KIND = {"seat": "teamseat", "card": "teamcard", "combat": "teamcombat",
@@ -76,7 +76,7 @@ ROUTE_PATH = {"seat": "/api/v1/matches/team-evidence/seat",
               "combat": "/api/v1/matches/team-evidence/combat",
               "identity_clock": "/api/v1/matches/team-evidence/identity-clock",
               "movement": "/api/v1/matches/team-evidence/movement"}
-ENVELOPE_KEYS = ("contract", "kind", "seat_steam_id", "others", "mode", "evidence_key",
+TEAM_ENVELOPE_KEYS = ("contract", "kind", "seat_steam_id", "others", "mode", "evidence_key",
                  "record", "sig")
 TEAM_KEYS = ("schema", "s", "o", "x")
 
@@ -84,10 +84,10 @@ TEAM_KEYS = ("schema", "s", "o", "x")
 # 20 of them (the 1v1 bound, seat_evidence._STEAM), no sign and no leading
 # zero. `[0-9]` is ASCII by construction; `\d` would also take every Unicode
 # decimal digit.
-_STEAM = re.compile(r"[1-9][0-9]{14,19}")
-_EVIDENCE_KEY = re.compile(r"[!#-\[\]-~]{1,53}_[0-9]{6}")
-_HEX64 = re.compile(r"[0-9a-f]{64}")
-_DECIMAL = re.compile(r"[0-9]{1,20}")
+_TEAM_STEAM = _te_re.compile(r"[1-9][0-9]{14,19}")
+_EVIDENCE_KEY = _te_re.compile(r"[!#-\[\]-~]{1,53}_[0-9]{6}")
+_TEAM_HEX64 = _te_re.compile(r"[0-9a-f]{64}")
+_DECIMAL = _te_re.compile(r"[0-9]{1,20}")
 
 # The body cap of each route: the largest request of its kind that the
 # contract allows, in bytes, with every variable field at its bound:
@@ -108,7 +108,7 @@ BODY_FIXED = 474
 COUNTS = {"others_unknown": 0}
 
 
-class TeamRefused(se.EvidenceRefused):
+class TeamRefused(_tse.EvidenceRefused):
     """A refusal of a team route: `field` is one of contract 2.6's words (the
     census counts it); `at` names the place inside the record, for the
     client's log only."""
@@ -118,7 +118,7 @@ class TeamRefused(se.EvidenceRefused):
         self.at = at
 
 
-def answer_body(r: se.EvidenceRefused) -> dict:
+def answer_body(r: _tse.EvidenceRefused) -> dict:
     """The answer body of a refusal: the census word, and the place when one
     was named."""
     body = {"detail": r.field}
@@ -135,14 +135,14 @@ def evc_kinds() -> dict:
     """The five team kinds for main's evidence refusal census (_EVC_KINDS):
     the census word, this module, the route's path, and the modules whose
     literals are its refusal fields."""
-    me = sys.modules[__name__]
-    return {CENSUS_KIND[k]: (me, ROUTE_PATH[k], (se, cm, cbm, ice)) for k in KINDS}
+    me = _te_sys.modules[__name__]
+    return {CENSUS_KIND[k]: (me, ROUTE_PATH[k], (_tse, _tcm, _tcbm, _tice)) for k in TEAM_KINDS}
 
 
 def health() -> dict:
     """What says the lane works, and nothing that moves with a player's
     records (contract 2.7)."""
-    return {"team_evidence": {"build": BUILD}}
+    return {"team_evidence": {"build": TEAM_BUILD}}
 
 
 # -- the one strict decode (both layers: the body and the record) -------------
@@ -153,7 +153,7 @@ class _Malformed(Exception):
         self.word = word
 
 
-def _members(pairs) -> dict:
+def _team_members(pairs) -> dict:
     """An object's members in their order; a name that appears twice in one
     object is refused."""
     out = {}
@@ -168,8 +168,8 @@ def _no_number(_text):
     raise _Malformed("number")
 
 
-def strict_loads(text: str, at: str):
-    """The JSON value of `text`, decoded once and strictly: a member name that
+def strict_loads(raw: str, at: str):
+    """The JSON value of `raw`, decoded once and strictly: a member name that
     appears twice in one object at any depth, a number with a fraction or an
     exponent, the constants NaN, Infinity and -Infinity, a nesting deeper
     than the decoder takes, and any text that is not one JSON value are each
@@ -177,7 +177,7 @@ def strict_loads(text: str, at: str):
     `<at>_json`). The body of a route and the record inside it are decoded
     here and nowhere else."""
     try:
-        return json.loads(text, object_pairs_hook=_members, parse_float=_no_number,
+        return _te_json.loads(raw, object_pairs_hook=_team_members, parse_float=_no_number,
                           parse_constant=_no_number)
     except _Malformed as ex:
         raise TeamRefused(422, "team.record", at + "_" + ex.word)
@@ -190,7 +190,7 @@ def strict_loads(text: str, at: str):
 def stored_text(rec) -> str:
     """The text bound to `team_evidence.payload`: the serialization of the
     object the checks read, so the stored value is that object."""
-    return json.dumps(rec, separators=(",", ":"), ensure_ascii=True)
+    return _te_json.dumps(rec, separators=(",", ":"), ensure_ascii=True)
 
 
 # -- the body's reader (the five routes) --------------------------------------
@@ -227,39 +227,39 @@ async def read_body(chunks, declared, kind: str):
     if not isinstance(body, dict):
         raise TeamRefused(400, "team.contract", "body")
     seat = body.get("seat_steam_id")
-    if not isinstance(seat, str) or not _STEAM.fullmatch(seat):
+    if not isinstance(seat, str) or not _TEAM_STEAM.fullmatch(seat):
         raise TeamRefused(400, "team.steam_ids")
     return seat, body
 
 
 # -- the envelope (contract 2.3) ---------------------------------------------
 
-def parse_envelope(payload, route_kind: str) -> dict:
+def parse_team_envelope(payload, route_kind: str) -> dict:
     """The envelope after its own checks. Raises TeamRefused(400/413/422).
-    The signature is checked after this (verify_sig, which also holds its
-    form); the record after the signature (parse_record)."""
+    The signature is checked after this (verify_team_sig, which also holds its
+    form); the record after the signature (parse_team_record)."""
     if not isinstance(payload, dict):
         raise TeamRefused(400, "team.contract", "body")
-    if set(payload.keys()) != set(ENVELOPE_KEYS):
+    if set(payload.keys()) != set(TEAM_ENVELOPE_KEYS):
         raise TeamRefused(400, "team.contract", "envelope_keys")
-    if payload["contract"] != CONTRACT:
+    if payload["contract"] != TEAM_CONTRACT:
         raise TeamRefused(400, "team.contract")
     kind = payload["kind"]
-    if not isinstance(kind, str) or kind != route_kind or kind not in KINDS:
+    if not isinstance(kind, str) or kind != route_kind or kind not in TEAM_KINDS:
         raise TeamRefused(400, "team.kind")
     if kind not in ACCEPTED_KINDS:
         # A kind whose form is not open yet: 404, which today's client queue
         # keeps for its next launch until the record's expiry.
         raise TeamRefused(404, "team.kind", "not_open")
     seat = payload["seat_steam_id"]
-    if not isinstance(seat, str) or not _STEAM.fullmatch(seat):
+    if not isinstance(seat, str) or not _TEAM_STEAM.fullmatch(seat):
         raise TeamRefused(400, "team.steam_ids")
     others = payload["others"]
     if (not isinstance(others, list)
-            or not all(isinstance(o, str) and _STEAM.fullmatch(o) for o in others)):
+            or not all(isinstance(o, str) and _TEAM_STEAM.fullmatch(o) for o in others)):
         raise TeamRefused(400, "team.others")
     mode = payload["mode"]
-    if not isinstance(mode, str) or mode not in MODES:
+    if not isinstance(mode, str) or mode not in TEAM_MODES:
         raise TeamRefused(400, "team.mode")
     least, most = ROSTER[mode]
     if not least <= len(others) <= most:
@@ -267,7 +267,7 @@ def parse_envelope(payload, route_kind: str) -> dict:
     key = payload["evidence_key"]
     if not isinstance(key, str) or not _EVIDENCE_KEY.fullmatch(key):
         raise TeamRefused(400, "team.evidence_key")
-    # The signature's form is verify_sig's: a `sig` that is not 64 lowercase
+    # The signature's form is verify_team_sig's: a `sig` that is not 64 lowercase
     # hex digits is answered as a signature that does not hold (403).
     sig = payload["sig"]
     record_text = payload["record"]
@@ -283,14 +283,14 @@ def parse_envelope(payload, route_kind: str) -> dict:
 
 
 def record_cap(kind: str, k: int) -> int:
-    self_cap, other_cap = CAPS[kind]
+    self_cap, other_cap = TEAM_CAPS[kind]
     return self_cap + k * other_cap
 
 
 def check_others(env: dict) -> None:
     """DESIGN A1.1 step 6: `others` distinct, in ascending numeric order, and
-    none equal to the seat. Every id here passed parse_envelope's canonical
-    spelling (_STEAM), and the seat is compared with the others by the same
+    none equal to the seat. Every id here passed parse_team_envelope's canonical
+    spelling (_TEAM_STEAM), and the seat is compared with the others by the same
     numbers that order the slots. Raises TeamRefused(422, "team.others")."""
     nums = [int(o) for o in env["others"]]
     if int(env["seat"]) in nums:
@@ -301,38 +301,38 @@ def check_others(env: dict) -> None:
 
 # -- the canonical (contract 2.4) --------------------------------------------
 
-def _sha(b: bytes) -> str:
-    return hashlib.sha256(b).hexdigest()
+def _team_sha(b: bytes) -> str:
+    return _te_hashlib.sha256(b).hexdigest()
 
 
-def canonical(env: dict) -> str:
-    return (SIGN_PREFIX + env["kind"] + ":" + env["seat"] + ":" + ",".join(env["others"]) + ":"
-            + _sha(env["key"].encode("ascii")) + ":" + env["mode"] + ":"
-            + _sha(env["record_bytes"]))
+def team_canonical(env: dict) -> str:
+    return (TEAM_SIGN_PREFIX + env["kind"] + ":" + env["seat"] + ":" + ",".join(env["others"]) + ":"
+            + _team_sha(env["key"].encode("ascii")) + ":" + env["mode"] + ":"
+            + _team_sha(env["record_bytes"]))
 
 
 def canon_digest(env: dict) -> str:
-    return _sha(canonical(env).encode("ascii"))
+    return _team_sha(team_canonical(env).encode("ascii"))
 
 
-def sign(key: str, env: dict) -> str:
-    return hmac.new(key.encode(), canonical(env).encode("ascii"), hashlib.sha256).hexdigest()
+def team_sign(key: str, env: dict) -> str:
+    return _te_hmac.new(key.encode(), team_canonical(env).encode("ascii"), _te_hashlib.sha256).hexdigest()
 
 
-def verify_sig(key: str, env: dict) -> bool:
+def verify_team_sig(key: str, env: dict) -> bool:
     """True when `sig` is 64 lowercase hex digits (contract 2.3) and equals
     the HMAC of the canonical under `key`; any other `sig` is False, so the
     route answers it 403 `team.sig` as a signature that does not hold."""
     sig = env["sig"]
-    if not key or not isinstance(sig, str) or not _HEX64.fullmatch(sig):
+    if not key or not isinstance(sig, str) or not _TEAM_HEX64.fullmatch(sig):
         return False
-    return hmac.compare_digest(sig, sign(key, env))
+    return _te_hmac.compare_digest(sig, team_sign(key, env))
 
 
 # -- the record's team form (contract 4) -------------------------------------
 
-_I, _A, _L, _O = se._I, se._A, se._L, se._O
-CNT = _I(0, se.BIG)
+_TI, _TA, _TL, _TO = _tse._I, _tse._A, _tse._L, _tse._O
+TEAM_CNT = _TI(0, _tse.BIG)
 
 
 def _split(spec, self_keys, other_keys, override=None):
@@ -358,26 +358,26 @@ SEAT_OTHER = ("rounds", "age", "age_b", "drift", "cad", "obs", "other_build", "o
               "other_pub", "shots", "fire_floor", "imp", "dec", "push", "blk_sent", "hit_recv",
               "blk_recv", "hit_sent", "unpair")
 # Contract 4.1, the one changed bound: each team score 0..10 (a game to 10).
-TEAM_ROUNDS = _A(_I(0, 10), _I(0, 10))
-SEAT_SPEC_S, SEAT_SPEC_O = _split(se.RECORD_SPEC, SEAT_SELF, SEAT_OTHER, {"rounds": TEAM_ROUNDS})
+TEAM_ROUNDS = _TA(_TI(0, 10), _TI(0, 10))
+SEAT_SPEC_S, SEAT_SPEC_O = _split(_tse.RECORD_SPEC, SEAT_SELF, SEAT_OTHER, {"rounds": TEAM_ROUNDS})
 
 IC_SELF = ("schema", "consts", "t0", "t0_src", "cost", "proc", "chk", "plug", "asm_n", "asm",
            "gdig", "aload", "ldir", "hp_all", "hp", "send_cfg", "pt_s", "unpair")
 IC_OTHER = ("rpc_o", "gclk", "tdg", "cad_b", "pt_o")
-IC_SPEC_S, IC_SPEC_O = _split(ice.RECORD_SPEC, IC_SELF, IC_OTHER)
+IC_SPEC_S, IC_SPEC_O = _split(_tice.RECORD_SPEC, IC_SELF, IC_OTHER)
 
 # Movement (contract 4.5), one part form for self and every other.
 MOVE_BUCKETS = 32
 MOVE_PEAKS = 8
 MOVE_ROUNDS = 91
 MOVE_PART = (
-    ("h", _A(*([CNT] * MOVE_BUCKETS))),
-    ("pk", _L(CNT, MOVE_PEAKS)),
-    ("pv", _L(CNT, MOVE_PEAKS)),
-    ("ms", _L(_I(0, 99999), MOVE_ROUNDS)),
-    ("n", CNT),
-    ("g", CNT),
-    ("omit", _O((("ms", CNT),))),
+    ("h", _TA(*([TEAM_CNT] * MOVE_BUCKETS))),
+    ("pk", _TL(TEAM_CNT, MOVE_PEAKS)),
+    ("pv", _TL(TEAM_CNT, MOVE_PEAKS)),
+    ("ms", _TL(_TI(0, 99999), MOVE_ROUNDS)),
+    ("n", TEAM_CNT),
+    ("g", TEAM_CNT),
+    ("omit", _TO((("ms", TEAM_CNT),))),
 )
 
 
@@ -397,14 +397,14 @@ def _check_part(part, spec, optional, at: str) -> None:
 
 def _check_x(x) -> None:
     if (not isinstance(x, dict) or list(x.keys()) != ["late"]
-            or not se._is_int(x["late"]) or not 0 <= x["late"] <= LATE_MAX):
+            or not _tse._is_int(x["late"]) or not 0 <= x["late"] <= LATE_MAX):
         raise TeamRefused(422, "team.record", "x")
 
 
 def _check_split_form(rec, k: int, spec_s, spec_o, optional_s=()) -> None:
     if not isinstance(rec, dict) or list(rec.keys()) != list(TEAM_KEYS):
         raise TeamRefused(422, "team.record", "keys")
-    if not se._is_int(rec["schema"]) or rec["schema"] != SCHEMA:
+    if not _tse._is_int(rec["schema"]) or rec["schema"] != SCHEMA:
         raise TeamRefused(422, "team.record", "schema")
     _check_part(rec["s"], spec_s, optional_s, "s")
     if not isinstance(rec["o"], list) or len(rec["o"]) != k:
@@ -432,25 +432,25 @@ def _relabel(at: str, fn, *args) -> None:
     """Run a 1v1 invariant check; its refusal becomes team.record at `at`."""
     try:
         fn(*args)
-    except se.EvidenceRefused as r:
+    except _tse.EvidenceRefused as r:
         raise TeamRefused(422, "team.record", at + "." + r.field)
 
 
 def _check_seat(rec, k: int, mode: str) -> None:
-    _check_split_form(rec, k, SEAT_SPEC_S, SEAT_SPEC_O, se.OPTIONAL_KEYS)
+    _check_split_form(rec, k, SEAT_SPEC_S, SEAT_SPEC_O, _tse.OPTIONAL_KEYS)
     _check_omit_owner(rec, SEAT_SELF, SEAT_OTHER)
     for name in ("dll", "game_dll"):
         sha, state = rec["s"][name]
         if (state == "ok") != bool(sha):
             raise TeamRefused(422, "team.record", "s." + name)
     for j, part in enumerate(rec["o"]):
-        _relabel("o[%d]" % j, se.check_events, part)
+        _relabel("o[%d]" % j, _tse.check_events, part)
 
 
 # An assembly version in ASCII digits only: the 1v1 entry check
 # (identity_clock_evidence._VERSION) spells its digits `\d`, which also takes
 # Unicode decimal digits; the team form holds them to `[0-9]`.
-_IC_VERSION = re.compile(r"(?:[0-9]{1,5}(?:\.[0-9]{1,5}){0,3})?")
+_IC_VERSION = _te_re.compile(r"(?:[0-9]{1,5}(?:\.[0-9]{1,5}){0,3})?")
 
 
 def _check_identity_clock(rec, k: int, mode: str) -> None:
@@ -464,7 +464,7 @@ def _check_identity_clock(rec, k: int, mode: str) -> None:
     for j, part in enumerate(rec["o"]):
         view = dict(rec["s"])
         view.update({key: part[key] for key in IC_OTHER})
-        _relabel("o[%d]" % j, ice.ice_check_invariants, view)
+        _relabel("o[%d]" % j, _tice.ice_check_invariants, view)
 
 
 def _check_movement(rec, k: int, mode: str) -> None:
@@ -499,7 +499,7 @@ COMBAT_A1_OTHER = ("a1_tot",)
 def _combat_order(part: str) -> list:
     """The part's keys in the 1v1 order, a split row in its 1v1 place."""
     keys = []
-    for key in cbm.KEYS:
+    for key in _tcbm.KEYS:
         if key in COMBAT_SPLIT:
             keys.append(COMBAT_SPLIT[key][0 if part == "s" else 1][0])
         elif key == "omit" or key in (COMBAT_SELF if part == "s" else COMBAT_OTHER):
@@ -509,7 +509,7 @@ def _combat_order(part: str) -> list:
 
 def _combat_fields(key: str, amend: bool, k: int):
     fields = []
-    for f in cbm.fields_of(key, amend):
+    for f in _tcbm.fields_of(key, amend):
         name, lo, hi = f[0], f[1], f[2]
         if key == "bsel" and name == "target":
             hi = k + 1
@@ -523,18 +523,18 @@ def _combat_key_ok(key: str, v, amend: bool, k: int) -> bool:
     for one, parts in COMBAT_SPLIT.items():
         for name, positions in parts:
             if key == name:
-                fields = [cbm.SPEC[one][1][i] for i in positions]
-                return cbm._row_ok(v, fields)
+                fields = [_tcbm.SPEC[one][1][i] for i in positions]
+                return _tcbm._row_ok(v, fields)
     if key in ("bsel", "bd_s", "bd_o"):
-        spec = cbm.SPEC[key]
+        spec = _tcbm.SPEC[key]
         fields = _combat_fields(key, amend, k)
         if not (isinstance(v, list) and len(v) <= spec[1]
-                and all(cbm._row_ok(x, fields) for x in v)):
+                and all(_tcbm._row_ok(x, fields) for x in v)):
             return False
-        return not (amend and key in cbm.DEATH_LISTS) or all(cbm._forces_ok(x, key) for x in v)
-    if key in cbm.A1_KEYS:
-        return cbm.check_amended_field(key, v)
-    return cbm.check_field(key, v, amend)
+        return not (amend and key in _tcbm.DEATH_LISTS) or all(_tcbm._forces_ok(x, key) for x in v)
+    if key in _tcbm.A1_KEYS:
+        return _tcbm.check_amended_field(key, v)
+    return _tcbm.check_field(key, v, amend)
 
 
 def _check_combat_part(part, keys, amend, k, at):
@@ -552,9 +552,9 @@ def _check_combat_part(part, keys, amend, k, at):
 def _check_combat(rec, k: int, mode: str) -> None:
     if not isinstance(rec, dict) or list(rec.keys()) != list(TEAM_KEYS):
         raise TeamRefused(422, "team.record", "keys")
-    if not se._is_int(rec["schema"]) or rec["schema"] != SCHEMA:
+    if not _tse._is_int(rec["schema"]) or rec["schema"] != SCHEMA:
         raise TeamRefused(422, "team.record", "schema")
-    amend = isinstance(rec["s"], dict) and cbm.amended(rec["s"])
+    amend = isinstance(rec["s"], dict) and _tcbm.amended(rec["s"])
     keys_s = _combat_order("s") + (list(COMBAT_A1_SELF) if amend else [])
     keys_o = _combat_order("o") + (list(COMBAT_A1_OTHER) if amend else [])
     _check_combat_part(rec["s"], keys_s, amend, k, "s")
@@ -565,22 +565,22 @@ def _check_combat(rec, k: int, mode: str) -> None:
     _check_x(rec["x"])
     _check_omit_owner(rec, COMBAT_SELF, COMBAT_OTHER)
     caps = rec["s"]["caps"]
-    for section, needs in (cbm.A1_REQUIRES if amend else ()):
-        if caps & cbm.W["caps"][section] and not caps & cbm.W["caps"][needs]:
+    for section, needs in (_tcbm.A1_REQUIRES if amend else ()):
+        if caps & _tcbm.W["caps"][section] and not caps & _tcbm.W["caps"][needs]:
             raise TeamRefused(422, "team.record", "s.caps")
 
 
 # Card (contract 4.2): the 1v1 card record, schema 1 or 2, with every role
 # index widened to the slot index 0..k (-1 unknown), then `x` last.
-CW = cm.CARD_WIRE
+CW = _tcm.CARD_WIRE
 CARD_SCHEMAS = (1, 2)
 CARD_PO_CAP = 10
 CARD_RG = (0, 2, 3)
 CARD_KEYS = tuple(CW["keys"]) + ("x",)
 
 
-def _rng(v, lo, hi) -> bool:
-    return se._is_int(v) and lo <= v <= hi
+def _team_rng(v, lo, hi) -> bool:
+    return _tse._is_int(v) and lo <= v <= hi
 
 
 def _card_checks(k: int, schema: int) -> dict:
@@ -592,14 +592,14 @@ def _card_checks(k: int, schema: int) -> dict:
     i32_hi = CW["int32"][1]
 
     def slot(v):
-        return _rng(v, -1, k)
+        return _team_rng(v, -1, k)
 
     def po(v):
         return isinstance(v, list) and len(v) <= CARD_PO_CAP and all(slot(x) for x in v)
 
     def held0(v):
         return (isinstance(v, list) and len(v) == k + 1
-                and all(x is None or cm._ix_list(x, caps["held"]) for x in v))
+                and all(x is None or _tcm._ix_list(x, caps["held"]) for x in v))
 
     def ph(v):
         w_ph = width["ph"] + (1 if schema == 2 else 0)
@@ -609,10 +609,10 @@ def _card_checks(k: int, schema: int) -> dict:
             if not isinstance(e, list) or len(e) != w_ph:
                 return False
             o, w, picks, rs_, ro, nd, done = e[:7]
-            if not (_rng(o, 0, om) and slot(w) and _rng(picks, plo, phi) and _rng(rs_, 0, rmax)
-                    and _rng(ro, 0, rmax) and _rng(nd, 0, om) and _rng(done, 0, 1)):
+            if not (_team_rng(o, 0, om) and slot(w) and _team_rng(picks, plo, phi) and _team_rng(rs_, 0, rmax)
+                    and _team_rng(ro, 0, rmax) and _team_rng(nd, 0, om) and _team_rng(done, 0, 1)):
                 return False
-            if schema == 2 and not _rng(e[7], 0, 1):
+            if schema == 2 and not _team_rng(e[7], 0, 1):
                 return False
         return True
 
@@ -621,15 +621,15 @@ def _card_checks(k: int, schema: int) -> dict:
         if not isinstance(e, list) or len(e) != w_hd:
             return False
         o, kk, w, wp, an, n, sl, sp_n, sp, pk, pi, ds, src, sq, vid, gl, gen, hn = e[:18]
-        ok = (_rng(o, 0, om) and _rng(kk, 0, om) and slot(w) and slot(wp)
-              and _rng(an, -1, big) and _rng(n, 0, big) and cm._ix_list(sl, caps["sl"])
-              and _rng(sp_n, 0, big) and cm._ix_list(sp, caps["sp"])
-              and _rng(pk, CW["pk_none"], om) and _rng(pi, -1, om) and _rng(ds, -1, 1)
-              and _rng(src, -1, CW["src_max"]) and _rng(sq, -1, i32_hi)
-              and _rng(vid, -1, i32_hi) and _rng(gl, -1, 1)
-              and _rng(gen, CW["gen"]["unknown"], CW["gen"]["later"]) and _rng(hn, -1, big))
+        ok = (_team_rng(o, 0, om) and _team_rng(kk, 0, om) and slot(w) and slot(wp)
+              and _team_rng(an, -1, big) and _team_rng(n, 0, big) and _tcm._ix_list(sl, caps["sl"])
+              and _team_rng(sp_n, 0, big) and _tcm._ix_list(sp, caps["sp"])
+              and _team_rng(pk, CW["pk_none"], om) and _team_rng(pi, -1, om) and _team_rng(ds, -1, 1)
+              and _team_rng(src, -1, CW["src_max"]) and _team_rng(sq, -1, i32_hi)
+              and _team_rng(vid, -1, i32_hi) and _team_rng(gl, -1, 1)
+              and _team_rng(gen, CW["gen"]["unknown"], CW["gen"]["later"]) and _team_rng(hn, -1, big))
         if ok and schema == 2:
-            ok = se._is_int(e[18]) and e[18] in CARD_RG
+            ok = _tse._is_int(e[18]) and e[18] in CARD_RG
         return ok
 
     def hd(v):
@@ -642,27 +642,27 @@ def _card_checks(k: int, schema: int) -> dict:
             if not isinstance(e, list) or len(e) != width["ap"]:
                 return False
             w, ix, kind, vid = e
-            if not (slot(w) and _rng(ix, -1, ixm) and _rng(kind, 0, 1) and _rng(vid, -1, i32_hi)):
+            if not (slot(w) and _team_rng(ix, -1, ixm) and _team_rng(kind, 0, 1) and _team_rng(vid, -1, i32_hi)):
                 return False
         return True
 
     def tot(v):
         return (isinstance(v, list) and len(v) == k + 1
-                and all(cm._ints(x, width["tot"], 0, big) for x in v))
+                and all(_tcm._ints(x, width["tot"], 0, big) for x in v))
 
     def omit(v):
         if not isinstance(v, dict) or list(v.keys()) != list(CW["omit_keys"]):
             return False
         for name, x in v.items():
             if name == CW["omit_pair"]:
-                if not cm._ints(x, k + 1, 0, big):
+                if not _tcm._ints(x, k + 1, 0, big):
                     return False
-            elif not _rng(x, 0, big):
+            elif not _team_rng(x, 0, big):
                 return False
         return True
 
-    checks = dict(cm._FIELD)
-    checks.update({"schema": lambda v: se._is_int(v) and v == schema, "po": po, "held0": held0,
+    checks = dict(_tcm._FIELD)
+    checks.update({"schema": lambda v: _tse._is_int(v) and v == schema, "po": po, "held0": held0,
                    "ph": ph, "hd": hd, "ap": ap, "tot": tot, "omit": omit})
     return checks
 
@@ -671,7 +671,7 @@ def _check_card(rec, k: int, mode: str) -> None:
     if not isinstance(rec, dict):
         raise TeamRefused(422, "team.record", "record")
     schema = rec.get("schema")
-    if not se._is_int(schema) or schema not in CARD_SCHEMAS:
+    if not _tse._is_int(schema) or schema not in CARD_SCHEMAS:
         raise TeamRefused(422, "team.record", "schema")
     keys = list(rec.keys())
     want = [key for key in CARD_KEYS if key not in CW["optional"] or key in rec]
@@ -684,7 +684,7 @@ def _check_card(rec, k: int, mode: str) -> None:
         if not checks[key](rec[key]):
             raise TeamRefused(422, "team.record", key)
     _check_x(rec["x"])
-    if not cm._refs(rec) <= {c[0] for c in rec["cards"]}:
+    if not _tcm._refs(rec) <= {c[0] for c in rec["cards"]}:
         raise TeamRefused(422, "team.record", "cards_named")
     if rec["inc"] & CW["inc"]["first"] and (rec["po"] or any(x is not None for x in rec["held0"])):
         raise TeamRefused(422, "team.record", "inc_first")
@@ -698,14 +698,14 @@ _CHECK = {"seat": _check_seat, "card": _check_card, "combat": _check_combat,
           "identity_clock": _check_identity_clock, "movement": _check_movement}
 
 
-def parse_record(env: dict) -> dict:
+def parse_team_record(env: dict) -> dict:
     """The record of an accepted envelope, decoded once by strict_loads and
     checked against its kind's team form. The object returned is the one
-    the checks read; store_record binds its serialization (stored_text).
+    the checks read; store_team_record binds its serialization (stored_text).
     Raises TeamRefused(422, "team.record", <place>)."""
     try:
-        se.record_storable(env["record_text"])
-    except se.EvidenceRefused:
+        _tse.record_storable(env["record_text"])
+    except _tse.EvidenceRefused:
         raise TeamRefused(422, "team.record", "record_json")
     rec = strict_loads(env["record_text"], "record")
     _CHECK[env["kind"]](rec, len(env["others"]), env["mode"])
@@ -714,9 +714,9 @@ def parse_record(env: dict) -> dict:
 
 # -- storage -----------------------------------------------------------------
 
-async def setting(db) -> str:
+async def team_setting(db) -> str:
     """The accept switch (contract 2.7): on unless set to anything but 1."""
-    row = (await db.execute(text("SELECT value FROM runtime_settings WHERE key = :k"),
+    row = (await db.execute(_te_text("SELECT value FROM runtime_settings WHERE key = :k"),
                             {"k": SWITCH})).first()
     return "1" if row is None else str(row[0])
 
@@ -728,19 +728,19 @@ def seat_lock_key(seat_id) -> str:
     return "team_evidence:" + str(seat_id)
 
 
-async def store_record(db, env: dict, rec, seat_id, other_ids: list) -> dict:
+async def store_team_record(db, env: dict, rec, seat_id, other_ids: list) -> dict:
     """Insert the first record for (kind, evidence key, seat), or answer the
-    repeat. `rec` is parse_record's object: its serialization (stored_text)
+    repeat. `rec` is parse_team_record's object: its serialization (stored_text)
     is what `payload` stores, while `digest` and `canon_digest` are over the
     bytes as sent. `other_ids[j]` is slot j+1's player id, or None when its
     Steam id names no player. The seat's transaction advisory lock is taken
     first, so the hourly count and the insert of one seat's records run one
     transaction at a time. Returns the answer body; raises
     TeamRefused(409/429)."""
-    await db.execute(text(SEAT_LOCK_SQL), {"k": seat_lock_key(seat_id)})
-    digest = _sha(env["record_bytes"])
+    await db.execute(_te_text(SEAT_LOCK_SQL), {"k": seat_lock_key(seat_id)})
+    digest = _team_sha(env["record_bytes"])
     cdig = canon_digest(env)
-    prior = (await db.execute(text(
+    prior = (await db.execute(_te_text(
         "SELECT id, digest, canon_digest FROM team_evidence "
         "WHERE kind = :kind AND evidence_key = :key AND seat_player_id = :s "
         "FOR NO KEY UPDATE"),
@@ -750,20 +750,20 @@ async def store_record(db, env: dict, rec, seat_id, other_ids: list) -> dict:
             await db.commit()
             return {"status": "already_recorded"}
         conflict = "payload" if prior["digest"] != digest else "others"
-        await db.execute(text(
+        await db.execute(_te_text(
             "UPDATE team_evidence SET conflict_at = COALESCE(conflict_at, now()), "
             "  conflict_kind = COALESCE(conflict_kind, :ck) WHERE id = :i"),
             {"ck": conflict, "i": prior["id"]})
         await db.commit()
         raise TeamRefused(409, "team.conflict", conflict)
-    recent = (await db.execute(text(
+    recent = (await db.execute(_te_text(
         "SELECT count(*) FROM team_evidence WHERE seat_player_id = :s AND kind = :kind "
         "AND received_at > now() - make_interval(hours => 1)"),
         {"s": seat_id, "kind": env["kind"]})).scalar_one()
     if recent >= HOURLY_CAP:
         await db.commit()
         raise TeamRefused(429, "team.rate")
-    new_id = (await db.execute(text(
+    new_id = (await db.execute(_te_text(
         "INSERT INTO team_evidence (kind, mode, evidence_key, seat_player_id, n_others, "
         "  payload, digest, canon_digest, n_bytes) "
         "VALUES (:kind, :mode, :key, :s, :n, CAST(:p AS jsonb), :dg, :cd, :nb) RETURNING id"),
@@ -771,7 +771,7 @@ async def store_record(db, env: dict, rec, seat_id, other_ids: list) -> dict:
          "n": len(env["others"]), "p": stored_text(rec), "dg": digest, "cd": cdig,
          "nb": len(env["record_bytes"])})).scalar_one()
     for slot, other_id in enumerate(other_ids, start=1):
-        await db.execute(text(
+        await db.execute(_te_text(
             "INSERT INTO team_evidence_others (evidence_id, slot, other_player_id) "
             "VALUES (:e, :slot, :o)"),
             {"e": new_id, "slot": slot, "o": other_id})

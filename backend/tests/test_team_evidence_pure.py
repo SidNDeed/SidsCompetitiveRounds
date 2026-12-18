@@ -30,9 +30,9 @@ SQL = os.path.join(HERE, "..", "sql")
 
 def _accept(kind, mode, rec, **kw):
     b = fx.body(kind, mode, rec, **kw)
-    env = te.parse_envelope(b, kind)
-    assert te.verify_sig(fx.KEY, env)
-    te.parse_record(env)
+    env = te.parse_team_envelope(b, kind)
+    assert te.verify_team_sig(fx.KEY, env)
+    te.parse_team_record(env)
     te.check_others(env)
     return env
 
@@ -40,9 +40,9 @@ def _accept(kind, mode, rec, **kw):
 def _refused(kind, mode, rec=None, *, body=None, step="record", **kw):
     b = body if body is not None else fx.body(kind, mode, rec, **kw)
     with pytest.raises(se.EvidenceRefused) as ex:
-        env = te.parse_envelope(b, kind)
+        env = te.parse_team_envelope(b, kind)
         if step in ("record", "others"):
-            te.parse_record(env)
+            te.parse_team_record(env)
         if step == "others":
             te.check_others(env)
     return ex.value
@@ -301,7 +301,7 @@ def test_envelope_refusals_each_with_its_word(edit, field, status):
     edit(b)
     r = _refused("movement", "2v2", body=b, step="env")
     assert (r.status, r.field) == (status, field)
-    te.parse_envelope(_good(), "movement")
+    te.parse_team_envelope(_good(), "movement")
 
 
 # -- R2: the roster's length is the mode's --------------------------------------------
@@ -384,9 +384,9 @@ def test_an_assembly_version_takes_ascii_digits_only(version, ok):
 
 
 def test_the_spelling_rule_holds_the_seat_and_the_others_alike():
-    assert te._STEAM.fullmatch(fx.SEAT) and all(te._STEAM.fullmatch(o) for o in fx.OTHERS9)
-    assert te._STEAM.fullmatch("1" + "0" * 14) and te._STEAM.fullmatch("9" * 20)
-    assert not te._STEAM.fullmatch("1" + "0" * 13) and not te._STEAM.fullmatch("9" * 21)
+    assert te._TEAM_STEAM.fullmatch(fx.SEAT) and all(te._TEAM_STEAM.fullmatch(o) for o in fx.OTHERS9)
+    assert te._TEAM_STEAM.fullmatch("1" + "0" * 14) and te._TEAM_STEAM.fullmatch("9" * 20)
+    assert not te._TEAM_STEAM.fullmatch("1" + "0" * 13) and not te._TEAM_STEAM.fullmatch("9" * 21)
 
 
 # -- R1: one strict decode, both layers -----------------------------------------------
@@ -451,8 +451,8 @@ def _first_text(obj, path=()):
 @pytest.mark.parametrize("kind", sorted(FREE_TEXT))
 def test_a_text_that_cannot_be_stored_is_refused_before_the_decode_in_every_kind(kind, escape):
     """A lone surrogate written as an escape passes the record's ASCII check;
-    the storable-text check that parse_record runs first for every kind
-    (team_evidence.parse_record -> seat_evidence.record_storable) refuses it,
+    the storable-text check that parse_team_record runs first for every kind
+    (team_evidence.parse_team_record -> seat_evidence.record_storable) refuses it,
     422 at `record_json`, never a 500 at the bind. Control: the record as
     built is taken."""
     rec = fx.record_for(kind, "2v2", 3)
@@ -522,15 +522,15 @@ def test_the_body_decode_refuses_each_malformed_text_with_one_answer(raw, at):
 
 
 def test_the_stored_text_is_the_serialization_of_the_checked_object():
-    """store_record binds stored_text(rec), never the text as sent: a record
+    """store_team_record binds stored_text(rec), never the text as sent: a record
     sent with spaces is stored as the object the checks read."""
     rec = fx.movement_record(1)
     spaced = json.dumps(rec, separators=(", ", ": "))
     b = fx.body("movement", "ffa", rec, text=spaced)
-    env = te.parse_envelope(b, "movement")
-    checked = te.parse_record(env)
+    env = te.parse_team_envelope(b, "movement")
+    checked = te.parse_team_record(env)
     db = _CaptureDb()
-    out = asyncio.run(te.store_record(db, env, checked, "seat-id", ["other-id"]))
+    out = asyncio.run(te.store_team_record(db, env, checked, "seat-id", ["other-id"]))
     assert out == {"status": "stored"}
     assert db.payload == fx.dumps(rec) and db.payload != spaced
     assert db.n_bytes == len(spaced.encode("ascii"))
@@ -552,7 +552,7 @@ class _Result:
 
 
 class _CaptureDb:
-    """A session for store_record's first-record path: no prior row, a count
+    """A session for store_team_record's first-record path: no prior row, a count
     of 0, the insert's id; it keeps the parent insert's bound values."""
     def __init__(self):
         self.payload = self.n_bytes = self.digest = None
@@ -579,10 +579,10 @@ BODY_CAPS = {"seat": 229854, "card": 156126, "combat": 328160, "identity_clock":
 
 
 def test_the_body_cap_of_each_kind_is_the_written_sum():
-    assert {k: te.body_cap(k) for k in te.KINDS} == BODY_CAPS
+    assert {k: te.body_cap(k) for k in te.TEAM_KINDS} == BODY_CAPS
 
 
-@pytest.mark.parametrize("kind", te.KINDS)
+@pytest.mark.parametrize("kind", te.TEAM_KINDS)
 def test_the_envelopes_fixed_part_is_474_bytes_plus_the_kind_word(kind):
     """Every variable field of the envelope at its bound and an empty record:
     the compact body is 474 bytes plus the kind word, so BODY_FIXED is the
@@ -604,10 +604,10 @@ def test_the_largest_request_of_each_kind_is_read_and_one_byte_more_is_not(kind,
     raw = fx.body_bytes(b, cap)
     assert len(raw) == cap
     seat, got = _read(raw, kind)
-    env = te.parse_envelope(got, kind)
+    env = te.parse_team_envelope(got, kind)
     assert len(env["record_bytes"]) == te.record_cap(kind, 9)
-    assert te.verify_sig(fx.KEY, env)
-    te.parse_record(env)
+    assert te.verify_team_sig(fx.KEY, env)
+    te.parse_team_record(env)
     calls = []
     real = te.strict_loads
     monkeypatch.setattr(te, "strict_loads", lambda *a: calls.append(a) or real(*a))
@@ -669,14 +669,14 @@ def test_a_stream_of_one_large_chunk_is_taken_only_up_to_the_cap():
 @pytest.mark.parametrize("bad", ["upper", "short", "number", "nonascii"])
 def test_a_sig_not_of_the_contracts_form_is_a_signature_that_does_not_hold(bad):
     """Contract 2.6: `team.sig` is the 403. A `sig` of another form passes the
-    envelope and fails verify_sig, so the route answers it 403 `team.sig`."""
+    envelope and fails verify_team_sig, so the route answers it 403 `team.sig`."""
     b = _good()
-    env = te.parse_envelope(b, "movement")
-    assert te.verify_sig(fx.KEY, env)                     # control: the true sig holds
+    env = te.parse_team_envelope(b, "movement")
+    assert te.verify_team_sig(fx.KEY, env)                     # control: the true sig holds
     b["sig"] = {"upper": b["sig"].upper(), "short": b["sig"][:63], "number": 7,
                 "nonascii": b["sig"][:63] + "\u00e9"}[bad]
-    env = te.parse_envelope(b, "movement")
-    assert te.verify_sig(fx.KEY, env) is False
+    env = te.parse_team_envelope(b, "movement")
+    assert te.verify_team_sig(fx.KEY, env) is False
 
 
 # -- the others rule -------------------------------------------------------------------
@@ -703,7 +703,7 @@ def test_the_cap_is_self_plus_k_others():
         assert te.record_cap("movement", k) == cap
         pad = " " * (cap - 2)
         b = fx.body("movement", "ffa", fx.movement_record(k), text="{}" + pad)
-        te.parse_envelope(b, "movement")                     # at the cap: past the size check
+        te.parse_team_envelope(b, "movement")                     # at the cap: past the size check
         b = fx.body("movement", "ffa", fx.movement_record(k), text="{}" + pad + " ")
         r = _refused("movement", "ffa", body=b, step="env")
         assert (r.status, r.field) == (413, "team.cap")
@@ -714,11 +714,11 @@ def test_the_cap_is_self_plus_k_others():
 def test_the_canonical_is_the_contract_string_field_by_field():
     rec = fx.movement_record(2)
     b = fx.body("movement", "1v2", rec)
-    env = te.parse_envelope(b, "movement")
+    env = te.parse_team_envelope(b, "movement")
     h = lambda s: hashlib.sha256(s).hexdigest()  # noqa: E731
     want = ("team-evidence:v1:movement:" + fx.SEAT + ":" + fx.OTHERS9[0] + "," + fx.OTHERS9[1]
             + ":" + h(fx.EVIDENCE_KEY.encode()) + ":1v2:" + h(b["record"].encode()))
-    assert te.canonical(env) == want
+    assert te.team_canonical(env) == want
     assert te.canon_digest(env) == h(want.encode())
 
 
@@ -726,22 +726,22 @@ def test_the_canonical_is_the_contract_string_field_by_field():
                                          ("kind", "seat")])
 def test_the_signature_covers_mode_key_and_kind(field, value):
     b = _good()
-    env = te.parse_envelope(b, "movement")
-    assert te.verify_sig(fx.KEY, env)
+    env = te.parse_team_envelope(b, "movement")
+    assert te.verify_team_sig(fx.KEY, env)
     env2 = dict(env, **{{"evidence_key": "key"}.get(field, field): value})
-    assert not te.verify_sig(fx.KEY, env2)
+    assert not te.verify_team_sig(fx.KEY, env2)
     # no key is no signature, even for a sig made under the empty key
-    env3 = dict(env, sig=te.sign("", env))
+    env3 = dict(env, sig=te.team_sign("", env))
     assert env3["sig"] != env["sig"]
-    assert not te.verify_sig("", env3)
+    assert not te.verify_team_sig("", env3)
 
 
 def test_two_records_equal_in_bytes_differ_in_canon_digest_when_one_other_differs():
     """K25: two unknown Steam ids store NULL alike; the digest still tells them apart."""
     rec = fx.movement_record(3)
-    a = te.parse_envelope(fx.body("movement", "2v2", rec), "movement")
+    a = te.parse_team_envelope(fx.body("movement", "2v2", rec), "movement")
     other = list(fx.OTHERS9[:2]) + ["1000000000001199"]
-    b = te.parse_envelope(fx.body("movement", "2v2", rec, others_=other), "movement")
+    b = te.parse_team_envelope(fx.body("movement", "2v2", rec, others_=other), "movement")
     assert a["record_bytes"] == b["record_bytes"]
     assert te.canon_digest(a) != te.canon_digest(b)
 
@@ -758,9 +758,9 @@ def test_the_vectors_file_is_what_the_fixtures_build():
 
 
 def test_every_vector_is_accepted_and_its_canonical_rebuilt(monkeypatch):
-    monkeypatch.setattr(te, "ACCEPTED_KINDS", te.KINDS)
+    monkeypatch.setattr(te, "ACCEPTED_KINDS", te.TEAM_KINDS)
     doc = json.loads(_vectors())
-    assert doc["contract"] == te.CONTRACT
+    assert doc["contract"] == te.TEAM_CONTRACT
     seen = set()
     for v in doc["vectors"]:
         raw = base64.b64decode(v["bytes_b64"])
@@ -772,11 +772,11 @@ def test_every_vector_is_accepted_and_its_canonical_rebuilt(monkeypatch):
         assert fx.dumps(ins["record"]) == text, v["name"]
         b = fx.body(v["kind"], v["mode"], ins["record"], others_=ins["others"], text=text)
         env = _accept(v["kind"], v["mode"], ins["record"], others_=ins["others"], text=text)
-        assert te.canonical(env) == v["canonical"], v["name"]
+        assert te.team_canonical(env) == v["canonical"], v["name"]
         assert len(ins["others"]) + 1 == v["fighters"]
         assert b["record"] == text
         seen.add((v["kind"], v["mode"]))
-    assert seen >= {(k, m) for k in te.KINDS for m in te.MODES}
+    assert seen >= {(k, m) for k in te.TEAM_KINDS for m in te.TEAM_MODES}
     names = {v["name"] for v in doc["vectors"]}
     assert {"seat_ffa10_rounds10", "card_ffa10_po10_tot10", "card_2v2_name_escaped",
             "movement_ffa_late9", "seat_2v2_omit_all"} <= names
@@ -837,7 +837,7 @@ def test_one_vector_of_each_kind_is_pinned_by_written_values(name, monkeypatch):
     written values. The combat kind is not open (its route answers 404); its
     pin is here so that the combat wire amendment's change of these bytes
     shows in that amendment's diff, and the pin moves with it."""
-    monkeypatch.setattr(te, "ACCEPTED_KINDS", te.KINDS)
+    monkeypatch.setattr(te, "ACCEPTED_KINDS", te.TEAM_KINDS)
     canonical, digest, sig = PINNED[name]
     v = {x["name"]: x for x in json.loads(_vectors())["vectors"]}[name]
     assert v["canonical"] == canonical
@@ -846,8 +846,8 @@ def test_one_vector_of_each_kind_is_pinned_by_written_values(name, monkeypatch):
     text = base64.b64decode(v["bytes_b64"]).decode("ascii")
     env = _accept(v["kind"], v["mode"], v["inputs"]["record"], others_=v["inputs"]["others"],
                   text=text)
-    assert te.canonical(env) == canonical and te.canon_digest(env) == digest
-    assert te.sign(fx.KEY, env) == sig
+    assert te.team_canonical(env) == canonical and te.canon_digest(env) == digest
+    assert te.team_sign(fx.KEY, env) == sig
 
 
 def test_the_kinds_have_one_pinned_vector_each():
@@ -961,4 +961,4 @@ def test_every_statement_of_the_module_names_only_the_lanes_tables():
 
 
 def test_health_says_only_the_build():
-    assert te.health() == {"team_evidence": {"build": te.BUILD}}
+    assert te.health() == {"team_evidence": {"build": te.TEAM_BUILD}}

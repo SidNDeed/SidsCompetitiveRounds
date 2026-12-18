@@ -123,7 +123,7 @@ STX_OWN_BODY = {
     ("POST", "/api/v1/matches/team-evidence/seat"):
         "main.py:93937 _tev_claimed_seat (team_evidence.read_body: the byte cap, one strict decode, the "
         "seat's spelling), then main.py:93952 _team_evidence_intake: the session check (93976), "
-        "team_evidence.parse_envelope (93981) and parse_record (93984), before any bind",
+        "team_evidence.parse_team_envelope (93981) and parse_team_record (93984), before any bind",
     ("POST", "/api/v1/matches/team-evidence/card"): "main.py:93937 as team-evidence/seat",
     ("POST", "/api/v1/matches/team-evidence/combat"): "main.py:93937 as team-evidence/seat",
     ("POST", "/api/v1/matches/team-evidence/identity-clock"): "main.py:93937 as team-evidence/seat",

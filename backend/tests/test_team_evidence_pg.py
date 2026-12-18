@@ -143,12 +143,12 @@ async def _scalar(sm, sql, **p):
 
 def _env(kind, mode, rec, seat, others, key):
     b = fx.body(kind, mode, rec, seat=seat, others_=others, key=key)
-    return te.parse_envelope(b, kind)
+    return te.parse_team_envelope(b, kind)
 
 
 async def _store_in(db, env, ids):
     try:
-        return 200, await te.store_record(db, env, te.parse_record(env), ids[env["seat"]],
+        return 200, await te.store_team_record(db, env, te.parse_team_record(env), ids[env["seat"]],
                                           [ids.get(o) for o in env["others"]])
     except te.TeamRefused as r:
         return r.status, te.answer_body(r)
@@ -288,7 +288,7 @@ def test_a_changed_record_for_the_same_kind_key_and_seat_is_a_payload_conflict(l
     rows = live.run(_rows(live.sm, "SELECT digest, conflict_kind, conflict_at FROM team_evidence "
                                    "WHERE evidence_key = 'room_tev_b_000101'"))
     assert len(rows) == 1 and rows[0]["conflict_kind"] == "payload" and rows[0]["conflict_at"]
-    assert rows[0]["digest"] == te._sha(first["record_bytes"])
+    assert rows[0]["digest"] == te._team_sha(first["record_bytes"])
 
 
 def test_k25_equal_bytes_with_another_unknown_other_is_an_others_conflict_never_a_retry(live):
@@ -343,7 +343,7 @@ def test_the_count_and_the_store_are_one_step_for_one_seat(live):
     not committed. Session B's store of a 41st fresh key must WAIT on that
     lock (seen in pg_blocking_pids, not timed by a sleep) and, once A
     commits, count A's row and answer 429, leaving 40 rows. With the lock
-    taken out of store_record, B never waits, counts 39 and stores a 41st."""
+    taken out of store_team_record, B never waits, counts 39 and stores a 41st."""
     seat, *others = _ids(11, 2)
     ids = live.run(_players(live.sm, seat, *others))
     sid = ids[seat]
@@ -386,7 +386,7 @@ def test_the_count_and_the_store_are_one_step_for_one_seat(live):
 
 
 def test_an_unknown_other_stores_null_in_its_slot(live):
-    """store_record alone: an other whose Steam id names no player stores
+    """store_team_record alone: an other whose Steam id names no player stores
     NULL in its slot and is counted. The seat that names no player is the
     route's case (test_a_seat_that_names_no_player_is_409_not_ready_with_zero_rows)."""
     seat, o1, unknown = _ids(6, 3)

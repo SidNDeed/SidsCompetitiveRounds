@@ -169,8 +169,8 @@ def body(kind, mode, rec, *, seat=SEAT, others_=None, key=EVIDENCE_KEY, sign_key
     env = env_of(kind, mode, record_text, seat=seat, others_=others_, key=key)
     # An id outside ASCII has no canonical to sign: such a body carries a
     # placeholder sig (the spelling rule refuses it before the signature).
-    sig = te.sign(sign_key, env) if te.canonical(env).isascii() else "0" * 64
-    return {"contract": te.CONTRACT, "kind": kind, "seat_steam_id": seat, "others": others_,
+    sig = te.team_sign(sign_key, env) if te.team_canonical(env).isascii() else "0" * 64
+    return {"contract": te.TEAM_CONTRACT, "kind": kind, "seat_steam_id": seat, "others": others_,
             "mode": mode, "evidence_key": key, "record": record_text, "sig": sig}
 
 
@@ -209,7 +209,7 @@ def _vector(name, kind, mode, rec, k):
                        "record": rec},
             "bytes_b64": base64.b64encode(text.encode("ascii")).decode("ascii"),
             "sha256": hashlib.sha256(text.encode("ascii")).hexdigest(),
-            "canonical": te.canonical(env)}
+            "canonical": te.team_canonical(env)}
 
 
 def build_vectors() -> dict:
@@ -217,7 +217,7 @@ def build_vectors() -> dict:
     is checked on this tree's combat wire, and its vectors move when the
     wire amendment that opens the kind lands."""
     out = []
-    for kind in te.KINDS:
+    for kind in te.TEAM_KINDS:
         for mode, n in FIGHTERS.items():
             out.append(_vector("%s_%s" % (kind, mode), kind, mode, record_for(kind, mode, n - 1),
                                n - 1))
@@ -249,7 +249,7 @@ def build_vectors() -> dict:
     late = movement_record(1)
     late["x"]["late"] = 9
     out.append(_vector("movement_ffa_late9", "movement", "ffa", late, 1))
-    return {"contract": te.CONTRACT, "vectors": out}
+    return {"contract": te.TEAM_CONTRACT, "vectors": out}
 
 
 def vectors_text() -> str:
