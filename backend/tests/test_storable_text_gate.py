@@ -1134,7 +1134,9 @@ def test_real_no_get_route_takes_a_body_and_the_hand_readers_are_known():
         if name.endswith(".py") and name != "storable_text.py":
             with open(os.path.join(API_DIR, name), encoding="utf-8") as fh:
                 src = fh.read()
-            for hit in re.finditer(r"await request\.(?:body|json|form)\(|in request\.stream\(", src):
+            # the stream counts wherever it goes: iterated here, or handed to a helper that reads it
+            # (_tev_claimed_seat hands it to team_evidence.read_body, which caps it)
+            for hit in re.finditer(r"await request\.(?:body|json|form)\(|\brequest\.stream\(", src):
                 readers.add((name, re.findall(r"^(?:async )?def (\w+)", src[:hit.start()], re.M)[-1]))
     assert readers == set(HAND_READERS)
     gets = [r for r in main.app.routes if isinstance(r, APIRoute) and r.methods & {"GET", "HEAD"}]
@@ -1149,6 +1151,7 @@ def test_real_no_get_route_takes_a_body_and_the_hand_readers_are_known():
     assert {key for key, r in by_hand.items() if r.endpoint.__name__ not in no_json} == set(stx.STX_OWN_BODY) - {
         ("POST", "/api/v1/bug-reports")}                 # the one own body that a model reads: it cleans
     # mutant: a GET route with a body model, or one more `await request.body()` -> named here
+    # mutant: `in request.stream(` as the only stream form -> ('main.py', '_tev_claimed_seat') is not found
 
 
 def test_real_the_mended_routes_are_the_reports_the_client_keeps_and_sends_again():

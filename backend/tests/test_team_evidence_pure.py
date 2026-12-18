@@ -962,3 +962,77 @@ def test_every_statement_of_the_module_names_only_the_lanes_tables():
 
 def test_health_says_only_the_build():
     assert te.health() == {"team_evidence": {"build": te.TEAM_BUILD}}
+
+
+def _module_names(path):
+    """The names a module binds at its top level, by statement: definitions,
+    assignments, and every import's name (`import json` binds `json`,
+    `import json as _te_json` binds `_te_json`)."""
+    import ast
+    with open(path, encoding="utf-8") as fh:
+        tree = ast.parse(fh.read())
+    names = set()
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            names.add(node.name)
+        elif isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
+            for target in (node.targets if isinstance(node, ast.Assign) else [node.target]):
+                names |= {n.id for n in ast.walk(target) if isinstance(n, ast.Name)}
+        elif isinstance(node, ast.Import):
+            names |= {a.asname or a.name.split(".")[0] for a in node.names}
+        elif isinstance(node, ast.ImportFrom) and node.module != "__future__":
+            names |= {a.asname or a.name for a in node.names}
+    return names
+
+
+def test_main_binds_the_identity_clock_module_as_before_and_this_module_beside_it():
+    """main.py's one import line for both modules: `_ice` is still the
+    identity-clock module and nothing else, `_tev` this one, so a closure that
+    reaches the line (the lifespan, the identity-clock routes) reads the same
+    module under the same name as before the team routes.
+    Mutant: `_ice` bound to this module -> the pair is named here."""
+    import ast
+    with open(os.path.join(HERE, "..", "api", "main.py"), encoding="utf-8") as fh:
+        tree = ast.parse(fh.read())
+    lines = [n for n in tree.body if isinstance(n, ast.Import)
+             and any(a.asname in ("_ice", "_tev") for a in n.names)]
+    assert len(lines) == 1, [n.lineno for n in lines]
+    assert [(a.name, a.asname) for a in lines[0].names] == [
+        ("identity_clock_evidence", "_ice"), ("team_evidence", "_tev")]
+
+
+def _names_read(path):
+    """Every name a module reads, bare or as an attribute, less main's own
+    calls into this module (`_tev.<name>`, the team routes' code)."""
+    import ast
+    with open(path, encoding="utf-8") as fh:
+        tree = ast.parse(fh.read())
+    read = set()
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Name):
+            read.add(n.id)
+        elif isinstance(n, ast.Attribute) and not (isinstance(n.value, ast.Name) and n.value.id == "_tev"):
+            read.add(n.attr)
+    return read
+
+
+def test_no_other_api_module_reads_a_top_level_name_of_the_module():
+    """The route manifest's gate resolves a name a closure reads in every
+    module that binds it (test_route_manifest_net_seat._walk_bindings), so a
+    team name that other code also reads, as `x.setting` or a bare `MODES`,
+    carries this module's code into routes that never call it, and a library
+    import bound under the library's name (`import json`) carries its line
+    into every closure that reads json. Each top-level name here is read
+    elsewhere only through main's `_tev.`.
+    Mutants: one name given back its old spelling (`_team_members` ->
+    `_members`, which match_hold binds and reads); `import json as _te_json`
+    given back as a plain `import json` -> named here."""
+    api = os.path.join(HERE, "..", "api")
+    mine = _module_names(os.path.join(api, "team_evidence.py"))
+    assert len(mine) > 90 and "_team_members" in mine, len(mine)
+    shared = {}
+    for f in sorted(os.listdir(api)):
+        if f.endswith(".py") and f != "team_evidence.py":
+            for name in mine & _names_read(os.path.join(api, f)):
+                shared.setdefault(name, []).append(f)
+    assert shared == {}, shared

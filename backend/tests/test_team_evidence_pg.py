@@ -541,7 +541,7 @@ def test_a_signed_body_whose_record_breaks_a_record_rule_is_422_with_zero_rows(l
     seat, *others = _ids(13, 2)
     live.run(_players(live.sm, seat, *others))
     token = live.run(_session(live.sm, seat))
-    rec = fx.movement_record(2)
+    rec = fx.movement_record(len(others))     # one part per named other, so only x can refuse
     rec["x"]["late"] = 10
     body = fx.body("movement", "ffa", rec, seat=seat, others_=others, key="room_tev_p_000101")
     assert live.run(_post(live.sm, "movement", body, token)) == (
@@ -556,7 +556,7 @@ def test_a_repeated_member_name_is_422_with_zero_rows_in_either_layer(live, sign
     seat, *others = _ids(14, 2)
     live.run(_players(live.sm, seat, *others))
     token = live.run(_session(live.sm, seat))
-    rec = fx.movement_record(2)
+    rec = fx.movement_record(len(others))     # one part per named other: the control is storable
     text_ = fx.dumps(rec).replace('"x":{"late":0}', '"x":{"late":"unchecked","late":0}', 1)
     body = fx.body("movement", "ffa", rec, seat=seat, others_=others, key="room_tev_q_000101",
                    text=text_)
@@ -602,7 +602,7 @@ def test_a_later_fault_without_a_session_is_401_with_zero_rows(live, signing, fa
 def test_a_seat_id_with_a_leading_zero_is_400_before_the_session_with_zero_rows(live, signing):
     seat, *others = _ids(15, 2)
     live.run(_players(live.sm, seat, *others))
-    body = fx.body("movement", "ffa", fx.movement_record(2), seat="0" + seat, others_=others,
+    body = fx.body("movement", "ffa", fx.movement_record(len(others)), seat="0" + seat, others_=others,
                    key="room_tev_r_000101")
     assert live.run(_post(live.sm, "movement", body, None)) == (400, {"detail": "team.steam_ids"})
     assert live.run(_scalar(live.sm, _count_key("room_tev_r_000101"))) == 0
