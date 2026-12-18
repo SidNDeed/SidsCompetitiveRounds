@@ -1593,9 +1593,15 @@ _MODE_ORDER = ("AccessShareLock", "RowShareLock", "RowExclusiveLock", "ShareUpda
 
 async def _held_before_commit(conn, script):
     """Runs the file up to its COMMIT, reads the session's limits and the
-    table locks it holds in the test's own schema, and rolls it back."""
+    table locks it holds in the test's own schema, and rolls it back. A table
+    the file drops keeps its lock but loses its catalog row inside the
+    transaction, so it is named by the name it had before the run."""
     body = script.rstrip()
     assert body.endswith("COMMIT;"), body[-40:]
+    ours = "(SELECT n.oid FROM pg_namespace n WHERE n.nspname = current_schema())"
+    before = {r["oid"]: r["relname"] for r in await conn.fetch(
+        "SELECT c.oid, c.relname::text AS relname FROM pg_class c "
+        "WHERE c.relkind IN ('r', 'p') AND c.relnamespace = " + ours)}
     await conn.execute(body[:-len("COMMIT;")])
     try:
         limits = []
@@ -1603,15 +1609,16 @@ async def _held_before_commit(conn, script):
             limits.append((k, await conn.fetchval("SELECT current_setting($1)", k)))
         limits = tuple(limits)
         rows = await conn.fetch(
-            "SELECT c.relname, l.mode FROM pg_locks l JOIN pg_class c ON c.oid = l.relation "
+            "SELECT l.relation, c.relname::text AS relname, l.mode FROM pg_locks l "
+            "LEFT JOIN pg_class c ON c.oid = l.relation "
             "WHERE l.pid = pg_backend_pid() AND l.locktype = 'relation' AND l.granted "
-            "AND c.relkind IN ('r', 'p') "
-            "AND c.relnamespace = (SELECT n.oid FROM pg_namespace n WHERE n.nspname = current_schema())")
+            "AND ((c.relkind IN ('r', 'p') AND c.relnamespace = " + ours + ") "
+            "OR (c.oid IS NULL AND l.relation = ANY($1::oid[])))", list(before))
     finally:
         await conn.execute("ROLLBACK")
     locks = {}
     for r in rows:
-        locks.setdefault(r["relname"], set()).add(r["mode"])
+        locks.setdefault(r["relname"] or before[r["relation"]], set()).add(r["mode"])
     return limits, locks
 
 

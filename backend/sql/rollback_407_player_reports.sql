@@ -34,7 +34,7 @@
 -- gives back every lock it took (a subtransaction) and starts again 0.2 s
 -- later, at most 25 times (about 5 s); then the file stops with SQLSTATE
 -- 55P03 (lock_not_available) and nothing changed: run the whole file again.
--- So no request queues behind it and it never holds players while it waits.
+-- runtime_settings is locked NOWAIT ahead of players, but that lock does not cover a row of it another session holds: the DELETE of that row can wait up to lock_timeout (5 s) while players is held.
 -- They are taken in 407's order, a report before its log, players last:
 -- - runtime_settings: ROW EXCLUSIVE, on every run, for the DELETE.
 -- - player_reports and player_report_logs: ACCESS EXCLUSIVE, for their drop.
