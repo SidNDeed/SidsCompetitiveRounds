@@ -108,7 +108,7 @@ def test_r9_two_submits_of_one_reporter_at_a_count_of_four_admit_exactly_one(mon
         finally:
             await held.rollback()
             await blocker.close()
-        answers = sorted((code(await t) for t in tasks), key=repr)
+        answers = sorted([code(await t) for t in tasks], key=repr)
         assert answers == [(200, None), (429, "report_limit")], answers
         assert await filings(env, me) == 5 and await env.count() == 5
         assert await remaining(env, token) == 0

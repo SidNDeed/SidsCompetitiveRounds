@@ -741,7 +741,7 @@ def test_c2_a_database_error_inside_the_write_transaction_fails_the_whole_reques
         assert "log_stored" not in r.text
         ran = [head(s) for s in env.last]
         assert [s for s in ran if s.startswith("INSERT INTO player_report")] == [
-            "INSERT INTO player_reports", "INSERT INTO player_report_logs"], ran
+            "INSERT INTO player_reports", "INSERT INTO player_report_filings", "INSERT INTO player_report_logs"], ran
         # No SAVEPOINT stands between the report's INSERT and the failure (the
         # session reads before it use one, so the census does see them).
         at = ran.index("INSERT INTO player_reports")
