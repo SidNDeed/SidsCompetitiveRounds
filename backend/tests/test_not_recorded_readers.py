@@ -30,9 +30,11 @@ import types
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 
 import discord_bot as bot
 import main
+import read_gate_testkit as K
 
 ROOT = Path(main.__file__).resolve().parents[2]
 PLUGIN = ROOT / "plugin"
@@ -216,8 +218,12 @@ def _history(monkeypatch, request):
     async def _no_colors(db):
         return {}
     monkeypatch.setattr(main, "_rank_colors", _no_colors)
-    out = asyncio.run(main.team_all_series_paged(page=0, page_size=3, participant_steam_id=None,
-                                                 db=_HistoryDb(), request=request))
+    return _counters(asyncio.run(main.team_all_series_paged(
+        page=0, page_size=3, participant_steam_id=None, db=_HistoryDb(), request=request)))
+
+
+def _counters(out):
+    """{steam id: its five counters} of the one game the fake history holds."""
     [series] = out["series"]
     [game] = series["matches"]
     return {sid: {k: tele[k] for k in COUNTERS} for sid, tele in game["telemetry_by_player"].items()}
@@ -249,6 +255,56 @@ def test_the_2v2_history_answers_null_to_a_caller_that_reads_not_recorded(monkey
         assert tele["sid-t1b"] == _RECORDED
         assert tele["sid-t2a"] == dict(ping_avg=61, bullets_fired=30, bullets_hit=None,
                                        blocks_activated=None, blocks_successful=None)
+
+
+class _CountedHistoryDb(_HistoryDb):
+    """_HistoryDb that counts the statements the route sends it."""
+
+    def __init__(self):
+        self.sent = 0
+
+    async def execute(self, stmt, params=None):
+        self.sent += 1
+        return await super().execute(stmt, params)
+
+
+def test_a_raw_version_header_decides_the_2v2_historys_answer_through_the_real_gate(monkeypatch):
+    """The same answers over the wire: the app as the server runs it, its
+    version gate and that gate's parser included, given only the header a
+    client sends. No header, an empty one and a text that is no version stop
+    at the gate and no statement of the route runs; the released client's
+    1.41.0 gets main's 0 for a counter that was not recorded; 1.42.0, the
+    release after it, gets null. A caller the gate passes without a version
+    (the internal key) gets main's 0. The versions are written out here: a
+    floor set to another release fails this case, which is then written anew."""
+    async def _no_colors(db):
+        return {}
+    monkeypatch.setattr(main, "_rank_colors", _no_colors)
+
+    def get(headers):
+        db = _CountedHistoryDb()
+
+        async def _history_db():
+            yield db
+        monkeypatch.setitem(main.app.dependency_overrides, main.get_db, _history_db)
+        return client.get("/api/v1/team/all-series-paged", headers=headers), db.sent
+
+    def not_recorded(answer):
+        return {"sid-t1a": dict.fromkeys(COUNTERS, answer), "sid-t1b": _RECORDED,
+                "sid-t2a": dict(ping_avg=61, bullets_fired=30, bullets_hit=answer,
+                                blocks_activated=answer, blocks_successful=answer)}
+    with K.gate_env(monkeypatch):
+        client = TestClient(main.app, raise_server_exceptions=False)
+        for headers, current in (({}, None), ({"X-Mod-Version": ""}, None),
+                                 ({"X-Mod-Version": "not-a-version"}, "not-a-version")):
+            r, sent = get(headers)
+            assert (r.status_code, r.json()["error"], r.json()["current"], sent) == (
+                426, "outdated", current, 0), (headers, r.text)
+        for headers, answer in (({"X-Mod-Version": "1.41.0"}, 0), ({"X-Mod-Version": "1.42.0"}, None),
+                                ({"X-Internal-Key": K.INTERNAL_KEY}, 0)):
+            r, sent = get(headers)
+            assert r.status_code == 200 and sent > 0, (headers, r.text)
+            assert _counters(r.json()) == not_recorded(answer), headers
 
 
 # ── the fold client ───────────────────────────────────────────────────────────

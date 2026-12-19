@@ -42,13 +42,14 @@ docstring, WHEN EACH CHECK REFUSES, says which step decides each refusal).
 Only if a log is attached, that read transaction is ended and the log is
 compressed on the auto-log CPU pool with a ceiling, holding no connection.
 Then, in one transaction: the identity locks of the reporter and the reported
-player (the locks account deletion takes), the session again, rules 5 to 9
-again, the INSERTs (the report, its filing, its log), the clean-up of the
-reporter's old filings and the retention DELETE. A log that could not be
-prepared BEFORE that transaction (over its stored cap, or the pool did not
-finish) leaves the report to be written alone and the answer says log_stored
-false. An error INSIDE the transaction fails the request: nothing is written
-and nothing is retried.
+player (the locks account deletion takes), the database's clock, read once (the
+time of the acceptance), the session again, rules 5 to 9 again, and the writes
+in this order: the report, its filing, the clean-up of the reporter's old
+filings, one log row if a log is attached, and the retention DELETE. A log
+that could not be prepared BEFORE that transaction (over its stored cap, or
+the pool did not finish) leaves the report to be written alone and the answer
+says log_stored false. An error INSIDE the transaction fails the request:
+nothing is written and nothing is retried.
 """
 
 import json as _plr_json
@@ -147,14 +148,18 @@ SWITCH_SQL = "SELECT value FROM runtime_settings WHERE key = :k"
 PLAYER_SQL = "SELECT id FROM players WHERE steam_id = :s AND deleted_at IS NULL"
 DUPLICATE_SQL = ("SELECT 1 FROM player_reports WHERE reporter_id = :rp AND game_kind = :k"
                  " AND game_id = :g AND reported_id = :rd")
+# The database's clock as it stands when the statement runs. now() is the start
+# of the transaction, and a submit's may have stood open for as long as its body
+# took to arrive or its locks to be given.
+CLOCK_SQL = "SELECT clock_timestamp()"
 # Rule 9 counts filings, not reports: one filing for each accepted report,
 # the reporter and the time. Account deletion deletes the reports that name
 # the deleted account and leaves their filings, so it lowers no reporter's
 # count, and deletes the deleted account's own filings by its own statement
-# (main.delete_player_data). The window is the database's clock and a fixed
-# interval.
+# (main.delete_player_data). The window runs a fixed interval back from :at, a
+# reading of that clock.
 RECENT_SQL = ("SELECT COUNT(*) FROM player_report_filings WHERE reporter_id = :rp"
-              " AND filed_at > now() - INTERVAL '24 hours'")
+              " AND filed_at > CAST(:at AS timestamptz) - INTERVAL '24 hours'")
 MY_REPORTS_SQL = ("SELECT game_kind, game_id, reported_id FROM player_reports WHERE reporter_id = :rp"
                   " AND game_ended_at > now() - " + _WINDOW)       # the games statement's own window
 
@@ -168,16 +173,19 @@ ON CONFLICT ON CONSTRAINT player_reports_once DO NOTHING
 RETURNING id
 """
 INSERT_LOG_SQL = "INSERT INTO player_report_logs (report_id, gz, raw_chars) VALUES (:id, :gz, :n)"
-# The filing of an accepted report, at the database's clock.
-INSERT_FILING_SQL = "INSERT INTO player_report_filings (reporter_id, filed_at) VALUES (:rp, now())"
+# The filing of an accepted report, at the time of its acceptance: the reading
+# of the clock made under the reporter's lock.
+INSERT_FILING_SQL = ("INSERT INTO player_report_filings (reporter_id, filed_at)"
+                     " VALUES (:rp, CAST(:at AS timestamptz))")
 # The clean-up: the reporter's own filings past twice the counted window.
 # THE BOUND: a clean-up removes no row that any count can still see, unless
-# that count's transaction is more than 24 hours old. A count's window ends
-# at now() of its own transaction, which may have begun before this one; a
-# filing deleted here is older than 48 hours at this transaction's now(), so
-# only a transaction begun more than 24 hours earlier still counts it.
+# that count's :at is more than 24 hours before the clean-up's. A filing
+# deleted here is older than 48 hours at the clean-up's :at, and a count sees
+# the filings younger than 24 hours at its own. Every :at is a reading of the
+# clock made for the statements that take it, so the age of the transaction
+# they run in does not enter.
 PRUNE_FILINGS_SQL = ("DELETE FROM player_report_filings WHERE reporter_id = :rp"
-                     " AND filed_at < now() - INTERVAL '48 hours'")
+                     " AND filed_at < CAST(:at AS timestamptz) - INTERVAL '48 hours'")
 
 # _plr.log_readable, negated, in SQL: the stored logs no reader serves any
 # more. It runs inside the two POST transactions and nowhere else;
@@ -241,9 +249,15 @@ async def _listed_games(db, reporter_id):
     return _plr.fold_games([tuple(r) for r in rows], reporter_id)
 
 
-async def _facts(db, reporter_steam_id, sub) -> tuple:
+async def _plr_clock(db):
+    """The database's clock now, by a statement of its own."""
+    return (await db.execute(_plr_sql(CLOCK_SQL))).scalar()
+
+
+async def _facts(db, reporter_steam_id, sub, at) -> tuple:
     """The facts rules 5 to 9 decide on, in the order _plr.decide_submit takes them:
-    (reporter_id, game, reported, duplicate, recent)."""
+    (reporter_id, game, reported, duplicate, recent). Rule 9's window runs back
+    from `at`, the caller's reading of the clock."""
     reporter_id = (await db.execute(_plr_sql(PLAYER_SQL), {"s": reporter_steam_id})).scalar()
     if reporter_id is None:
         return None, None, None, False, 0
@@ -254,7 +268,7 @@ async def _facts(db, reporter_steam_id, sub) -> tuple:
         duplicate = (await db.execute(_plr_sql(DUPLICATE_SQL), {
             "rp": reporter_id, "k": sub.game_kind, "g": sub.game_id,
             "rd": reported.player_id})).first() is not None
-    recent = (await db.execute(_plr_sql(RECENT_SQL), {"rp": reporter_id})).scalar() or 0
+    recent = (await db.execute(_plr_sql(RECENT_SQL), {"rp": reporter_id, "at": at})).scalar() or 0
     return reporter_id, game, reported, duplicate, int(recent)
 
 
@@ -312,7 +326,8 @@ async def submit_player_report(request: _PlrRequest, db: _PlrDb = _plr_depends(_
     # INSERT's constraint, was compressed for nothing), and no identity lock is
     # taken for an account that is not a player of one of the caller's own
     # listed games.
-    refusal = _plr.decide_submit(*await _facts(db, steam_id, sub))
+    at = await _plr_clock(db)
+    refusal = _plr.decide_submit(*await _facts(db, steam_id, sub, at))
     if refusal is not None:
         _plr_refuse(refusal)
     gz, raw_chars = None, 0
@@ -327,10 +342,15 @@ async def submit_player_report(request: _PlrRequest, db: _PlrDb = _plr_depends(_
     # of one reporter takes that reporter's lock here and holds it to its
     # commit, so rule 9's count below and the filing's INSERT are one step
     # for that reporter: a second submit counts the first one's filing.
+    # The clock is read once more, first thing under the lock. That reading is
+    # the time of the acceptance: the count, the filing's stamp and the clean-up
+    # all take it, so a filing counts for 24 hours from its acceptance however
+    # long this transaction had stood open (now() would be its start).
     await main._identity_lock_many(db, [steam_id, sub.reported_steam_id])
+    at = await _plr_clock(db)
     if not await main._strict_steam_session_ok(request, steam_id, db):
         raise _PlrHttpError(status_code=_plr.SESSION_REQUIRED.status, detail={"error": _plr.SESSION_REQUIRED.code})
-    reporter_id, game, reported, duplicate, recent = await _facts(db, steam_id, sub)
+    reporter_id, game, reported, duplicate, recent = await _facts(db, steam_id, sub, at)
     refusal = _plr.decide_submit(reporter_id, game, reported, duplicate, recent)
     if refusal is not None:
         _plr_refuse(refusal)
@@ -340,8 +360,8 @@ async def submit_player_report(request: _PlrRequest, db: _PlrDb = _plr_depends(_
         "g": game.game_id, "e": game.ended_at, "r": sub.reason, "d": sub.details})).first()
     if stored is None:
         _plr_refuse(_plr.ALREADY_REPORTED)
-    await db.execute(_plr_sql(INSERT_FILING_SQL), {"rp": reporter_id})
-    await db.execute(_plr_sql(PRUNE_FILINGS_SQL), {"rp": reporter_id})
+    await db.execute(_plr_sql(INSERT_FILING_SQL), {"rp": reporter_id, "at": at})
+    await db.execute(_plr_sql(PRUNE_FILINGS_SQL), {"rp": reporter_id, "at": at})
     if gz is not None:
         await db.execute(_plr_sql(INSERT_LOG_SQL), {"id": report_id, "gz": gz, "n": raw_chars})
     await db.execute(_plr_sql(RETENTION_SQL))
@@ -361,7 +381,7 @@ async def my_reportable_games(request: _PlrRequest, db: _PlrDb = _plr_depends(_p
         return _plr.games_payload([], set(), 0)
     games = await _listed_games(db, reporter_id)
     mine = (await db.execute(_plr_sql(MY_REPORTS_SQL), {"rp": reporter_id})).all()
-    recent = (await db.execute(_plr_sql(RECENT_SQL), {"rp": reporter_id})).scalar() or 0
+    recent = (await db.execute(_plr_sql(RECENT_SQL), {"rp": reporter_id, "at": await _plr_clock(db)})).scalar() or 0
     return _plr.games_payload(games, {_plr.report_key(*tuple(r)) for r in mine}, recent)
 
 

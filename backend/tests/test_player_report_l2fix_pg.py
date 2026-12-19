@@ -11,14 +11,25 @@ case schema, the test app and the seeding are test_player_reports_pg.py's.
        transaction that commits the report. Account deletion removes the
        deleted account's own filings by its own statement, and a submit
        deletes its reporter's filings once they are past twice the window.
+  M2   the window is 24 hours from a filing's acceptance, however long the
+       transaction that wrote it had stood open: the submit reads the
+       database's clock once under the reporter's lock, and the count, the
+       filing's stamp and the clean-up take that one value. The reading
+       without locks and the games route count against the clock as it
+       stands when they run.
   R14  the admin log download's log line carries the admin's account id
        shortened as the bot's _discord_tail shortens an id, never whole.
 
 The claims over the sources are test_player_report_l2fix.py's.
 """
 import asyncio
+import json
 import os
 import sys
+from datetime import timedelta
+
+import pytest
+from sqlalchemy import event
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.normpath(os.path.join(HERE, "..", "api")))
@@ -26,7 +37,7 @@ sys.path.insert(0, HERE)
 
 import main  # noqa: E402
 import player_report_rules as rules  # noqa: E402
-from test_player_reports_pg import (DAY, HOUR, LOG, MINUTE, code, held_identity, lock_waiters,  # noqa: E402
+from test_player_reports_pg import (DAY, HOUR, LOG, MINUTE, SUBMIT, code, held_identity, lock_waiters,  # noqa: E402
                                     run_env, seed_game, writes)
 
 FILINGS = "SELECT count(*) FROM player_report_filings WHERE reporter_id = $1"
@@ -167,6 +178,177 @@ def test_r9_a_submit_deletes_its_reporters_filings_past_twice_the_window_and_no_
         # The 30-hour filing is still not counted.
         assert await remaining(env, token) == 3
     run_env(monkeypatch, body, prefix="plrprune")
+
+
+# -- M2: one reading of the database's clock, made under the reporter's lock ----------------
+
+CLOCK = "SELECT clock_timestamp()"
+# The submit's own backend while it waits for its body: the transaction the
+# gate's statements began, still open. xact_start is what now() answers in it.
+STANDING = ("SELECT xact_start FROM pg_stat_activity WHERE datname = current_database()"
+            " AND state = 'idle in transaction' AND query LIKE 'SELECT value FROM runtime_settings%'")
+
+
+async def submit_with_a_late_body(env, token, game, reported, wait, while_it_waits=None):
+    """A submit without a log whose body arrives `wait` seconds after the
+    route's first statements. Returns (the answer, the start of its
+    transaction, the database's clock when the body had arrived). What
+    `while_it_waits` does is done inside the wait, given the start of that
+    transaction."""
+    raw = json.dumps(env.body("1v1", game, reported)).encode()
+    seen = {}
+
+    async def chunks():
+        yield raw[:1]
+        standing = await env.conn.fetch(STANDING)
+        # The scenario's own ground: the gate's transaction stands open here.
+        assert len(standing) == 1, "no single transaction of the submit stands while its body arrives: %r" % (standing,)
+        seen["began"] = standing[0]["xact_start"]
+        if while_it_waits is not None:
+            await while_it_waits(seen["began"])
+        await asyncio.sleep(wait)
+        seen["arrived"] = await env.conn.fetchval(CLOCK)
+        yield raw[1:]
+    r = await env.call("POST", SUBMIT, token, raw=chunks())
+    assert seen["arrived"] - seen["began"] >= timedelta(seconds=wait), seen
+    return r, seen["began"], seen["arrived"]
+
+
+async def put_filing(env, p, filed_at):
+    return await env.conn.fetchval(
+        "INSERT INTO player_report_filings (reporter_id, filed_at) VALUES ($1, $2) RETURNING id", p.pid, filed_at)
+
+
+async def filed(env, p):
+    """The account's filings, oldest first: [(id, filed_at)]."""
+    return [(x["id"], x["filed_at"]) for x in await env.conn.fetch(
+        "SELECT id, filed_at FROM player_report_filings WHERE reporter_id = $1 ORDER BY filed_at, id", p.pid)]
+
+
+def test_m2_the_window_runs_24_hours_from_a_filings_acceptance_however_long_its_transaction_stood(monkeypatch):
+    """The first filing is accepted four seconds after its transaction began,
+    its subject is deleted, four newer filings follow. Just before 24 hours
+    after its ACCEPTANCE it still counts, so the sixth report is refused.
+    Time moves on by putting the first filing back."""
+    async def body(env):
+        me, *others = await env.players(6)
+        token = await env.session(me.steam)
+        games = [await seed_game(env.conn, "1v1", [me.pid, o.pid], ago=(i + 1) * HOUR)
+                 for i, o in enumerate(others)]
+        r, began, arrived = await submit_with_a_late_body(env, token, games[0], others[0].steam, 4)
+        assert r.status_code == 200 and r.json() == {"ok": True, "log_stored": False}, r.text
+        answered = await env.conn.fetchval(CLOCK)
+        [(first, stamp)] = await filed(env, me)
+        for g, o in zip(games[1:4], others[1:4]):
+            assert (await env.submit(token, "1v1", g, o.steam)).status_code == 200
+        await env.delete_account(others[0])
+        await put_filing(env, me, await env.conn.fetchval(CLOCK))          # the fourth newer one
+        assert await filings(env, me) == 5 and await env.count() == 3
+
+        async def now_is_a_day_and_a_quarter_second_after(moment):
+            now = await env.conn.fetchval(CLOCK)
+            await env.conn.execute("UPDATE player_report_filings SET filed_at = $2 WHERE id = $1", first,
+                                   stamp - (DAY + timedelta(milliseconds=250) - (now - moment)))
+        # A quarter second past 24 hours after that TRANSACTION began, which is
+        # three and three quarter seconds short of 24 hours after its acceptance.
+        await now_is_a_day_and_a_quarter_second_after(began)
+        before = await filed(env, me)
+        r = await env.submit(token, "1v1", games[4], others[4].steam)
+        assert code(r) == (429, "report_limit"), r.text
+        assert await filed(env, me) == before and before[0][0] == first
+        # The control: a quarter second past 24 hours after its acceptance it counts no more.
+        await now_is_a_day_and_a_quarter_second_after(stamp)
+        r = await env.submit(token, "1v1", games[4], others[4].steam)
+        assert r.status_code == 200, r.text
+        # The stamp is the time of the acceptance: after the body, before the answer.
+        assert arrived <= stamp <= answered, (began, arrived, stamp, answered)
+    run_env(monkeypatch, body, prefix="plrlate")
+
+
+def test_m2_a_filing_whose_24_hours_end_while_the_body_arrives_is_not_counted(monkeypatch):
+    """Both readings of rule 9 count against the clock as it stands when they
+    run: at the start of the transaction the reporter had five filings inside
+    the window, at the reading one of them is a second past it."""
+    async def body(env):
+        me, ann = await env.players(2)
+        token = await env.session(me.steam)
+        g = await seed_game(env.conn, "1v1", [me.pid, ann.pid])
+
+        async def five(began):
+            await put_filing(env, me, began - DAY + timedelta(seconds=1))
+            for i in range(4):
+                await put_filing(env, me, began - (i + 1) * HOUR)
+        r, began, arrived = await submit_with_a_late_body(env, token, g, ann.steam, 2, five)
+        assert r.status_code == 200, r.text
+        mine = await filed(env, me)
+        assert len(mine) == 6 and mine[0][1] == began - DAY + timedelta(seconds=1), mine   # kept, not counted
+        assert await remaining(env, token) == 0
+        r = await env.submit(token, "1v1", g, ann.steam)
+        assert code(r) == (409, "already_reported"), r.text
+    run_env(monkeypatch, body, prefix="plrends")
+
+
+def test_m2_the_clean_up_measures_its_48_hours_to_the_acceptance(monkeypatch):
+    """A filing that passes 48 hours while the body arrives is deleted by that
+    submit; one a minute short of them at the acceptance stays."""
+    async def body(env):
+        me, ann = await env.players(2)
+        token = await env.session(me.steam)
+        g = await seed_game(env.conn, "1v1", [me.pid, ann.pid])
+        ids = {}
+
+        async def old(began):
+            ids["gone"] = await put_filing(env, me, began - 2 * DAY + timedelta(seconds=1))
+            ids["kept"] = await put_filing(env, me, began - 2 * DAY + MINUTE)
+        r, began, arrived = await submit_with_a_late_body(env, token, g, ann.steam, 2, old)
+        assert r.status_code == 200, r.text
+        mine = await filed(env, me)
+        assert [i for i, _ in mine[:1]] == [ids["kept"]] and len(mine) == 2, (ids, mine)
+        assert mine[1][1] >= arrived, (arrived, mine)
+    run_env(monkeypatch, body, prefix="plrclean")
+
+
+@pytest.mark.parametrize("log_text", [None, LOG], ids=["without-a-log", "with-a-log"])
+def test_m2_a_submit_that_waited_for_the_reporters_lock_is_stamped_after_it_was_given(monkeypatch, log_text):
+    """The clock is read UNDER the lock: a filing carries no time before the
+    lock was given, with a log (whose write transaction begins at the lock)
+    and without one; and the count, the stamp and the clean-up of a submit
+    are given that one value."""
+    async def body(env):
+        me, ann = await env.players(2)
+        token = await env.session(me.steam)
+        g = await seed_game(env.conn, "1v1", [me.pid, ann.pid])
+        monkeypatch.setattr(main, "FORMATION_LOCK_TIMEOUT_MS", 20000)
+        sent = []
+
+        def seen(conn, cursor, statement, parameters, context, executemany):
+            sent.append((" ".join(statement.split()), tuple(parameters or ())))
+        event.listen(env._engine, "before_cursor_execute", seen)
+        try:
+            blocker, held = await held_identity(env, me.steam)
+            try:
+                task = asyncio.ensure_future(env.submit(token, "1v1", g, ann.steam, log_text=log_text))
+                waiting = await lock_waiters(env, blocker.get_server_pid(), 1)
+                assert len(waiting) == 1 and not task.done(), waiting
+                given = await env.conn.fetchval(CLOCK)
+            finally:
+                await held.rollback()
+                await blocker.close()
+            r = await task
+        finally:
+            event.remove(env._engine, "before_cursor_execute", seen)
+        assert r.status_code == 200 and r.json()["log_stored"] is (log_text is not None), r.text
+        [(_, stamp)] = await filed(env, me)
+        assert stamp >= given, "stamped %s before the lock was given" % (given - stamp)
+        # One value, read once after the last lock, for all three statements.
+        locked = max(i for i, (s, _) in enumerate(sent) if "pg_advisory_xact_lock" in s)
+        under = sent[locked + 1:]
+        assert [s for s, _ in under].count(CLOCK) == 1, [s for s, _ in under]
+        given_the_value = [s for s, p in under if stamp in p]
+        assert [" ".join(s.split()[:3]) for s in given_the_value] == [
+            "SELECT COUNT(*) FROM", "INSERT INTO player_report_filings", "DELETE FROM player_report_filings"], under
+        assert all("now()" not in s for s in given_the_value), given_the_value
+    run_env(monkeypatch, body, prefix="plrgiven")
 
 
 # -- R14: the admin's account id in the log download's line -------------------------------

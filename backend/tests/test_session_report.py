@@ -21,6 +21,7 @@ import asyncio
 import inspect
 import json
 import re
+import sys
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -30,7 +31,7 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 import main
-from schemas import MatchHistoryEntry, MatchReport
+from schemas import MatchHistoryEntry, MatchReport, TeamPlayerTelemetry
 from _cs_structure import method_spans, strip_comments_only
 
 PLUGIN = Path(__file__).resolve().parents[2] / "plugin"
@@ -1316,7 +1317,7 @@ def _worst_1v1_world(n_games=30, card_prefix=None):
 def _worst_team_world():
     """24 2v2 games of one series, four players, every telemetry row 300
     samples (the migration-403 kills series and 300 death marks too), 300
-    point events per game, 400 cards each."""
+    point events per game. No card: the picks are the 1v1 and FFA worlds'."""
     series = str(uuid.uuid4())
     team_row = dict(TEAM_SERIES_ROW, id=series, t1a_id=PID_A, t1b_id=PID_C, t2a_id=PID_B, t2b_id=PID_X)
     matches, tele = [], []
@@ -1378,7 +1379,10 @@ def _picks(resp):
 
 def test_envelope_stays_under_the_documented_bound_for_worst_case_shapes(session_ok):
     """MEDIUM (size): the bound is a literal here on purpose — widening a cap
-    in main.py must fail THIS line, not move it (#391)."""
+    in main.py must fail THIS line, not move it (#391). The shapes are the
+    largest and their counters ordinary: the last game is never dropped, so one
+    game of extreme samples can exceed the bound (measured with the other
+    stated sizes, test_the_stated_worst_sizes_are_the_measured_ones)."""
     assert main._REPORT_MAX_BYTES == 512 * 1024
     assert main._REPORT_MAX_GAMES == 24
     assert main._REPORT_SAMPLE_PAIRS_BUDGET == 13824 and main._REPORT_SAMPLES_MAX == 128 and main._REPORT_SAMPLES_MIN == 16
@@ -1426,7 +1430,8 @@ def test_control_without_the_caps_the_same_world_breaks_the_bound(session_ok, mo
     """Negative control (#391): lift the budgets and the identical fixture
     serialises far past the bound BEFORE the fit step — the caps are what
     size it. With the fit step in place even the uncapped world fits, because
-    the fit is the guarantee and the caps are the sizing (r2)."""
+    the fit holds the bound for more than one game and the caps are the sizing
+    (r2)."""
     monkeypatch.setattr(main, "_REPORT_SAMPLES_MIN", 10 ** 6)
     monkeypatch.setattr(main, "_REPORT_SAMPLES_MAX", 10 ** 6)
     monkeypatch.setattr(main, "_REPORT_CARDS_MIN", 10 ** 6)
@@ -1675,9 +1680,9 @@ def test_the_bound_is_enforced_not_estimated(session_ok, monkeypatch):
     of 40 four-byte code points in both `picks` and `end_build` put the 1v1
     worst case far over _REPORT_MAX_BYTES. The envelope is measured on the way
     out exactly as FastAPI emits it and the OLDEST games are dropped until it
-    fits, counted in `games_omitted`. A single maximal ten-player FFA game fits
-    without dropping - the loop's precondition. Negative control: with the fit
-    step disabled the same 1v1 world is over the bound (#391)."""
+    fits or one game is left, counted in `games_omitted`. A maximal ten-player
+    FFA game of ordinary counters is under the bound by itself. Negative control:
+    with the fit step disabled the same 1v1 world is over the bound (#391)."""
     wide = "\U0001F600" * 60            # cut to _REPORT_CARD_NAME_MAX code points, 4 B each
     world = _worst_1v1_world(card_prefix=wide)          # ONE world: the game ids must match below
     fitted = _call(world, CALLER, session=BIG_SESSION)
@@ -1691,6 +1696,122 @@ def test_the_bound_is_enforced_not_estimated(session_ok, monkeypatch):
     assert fitted["games"] == raw["games"][-kept:], "the newest games survive; the oldest are dropped"
     ffa = _call(_worst_ffa_world(card_prefix=wide), CALLER, match=FFA1)
     assert len(ffa["games"]) == 1 and _wire_bytes(ffa) <= main._REPORT_MAX_BYTES, _wire_bytes(ffa)
+
+
+# ── the stated bounds are the true ones (landing 2, the report's caps) ────────
+
+def _sizing_comment():
+    """The comment over the report's caps, as one line of text."""
+    text = Path(main.__file__).read_text(encoding="utf-8")
+    start = text.index("# ── the byte budget ")
+    lines = text[start:text.index("_REPORT_STREAMS_PER_PLAYER = ", start)].split("\n")
+    return " ".join(" ".join(line.lstrip("#") for line in lines).split())
+
+
+def _extreme_streams():
+    """A seat's stored streams, each of as many tokens of 1e308 as its column
+    takes: 512 characters, or 1,024 for damage, hits and blocks. A token of
+    the hits or the blocks has two sides."""
+    def full(token, width):
+        return ",".join([token] * ((width + 1) // (len(token) + 1)))
+    single, longer, sides = full("1e308", 512), full("1e308", 1024), full("1e308:1e308", 1024)
+    assert single.count("1e308") == 85 and len(single) <= 512 < min(len(longer), len(sides)) <= 1024
+    return dict(fps_timeline=single, ping_timeline=single, kill_timeline=single,
+                damage_dealt_timeline=longer, hit_timeline=sides, block_timeline=sides)
+
+
+def _games_of_extreme_samples(n_games):
+    """2v2 games of one series whose four seats carry such streams. The intake
+    keeps them as they are sent."""
+    sent = _extreme_streams()
+    kept = TeamPlayerTelemetry(**sent).model_dump()
+    assert {k: kept[k] for k in sent} == sent, "the intake bounds a stream's text, not its values"
+    db, series = _worst_team_world()
+    db.team_matches = db.team_matches[-n_games:]
+    for t in db.team_tele:
+        t.update(sent)
+    return db, series
+
+
+def _ffa_game_of_extreme_samples():
+    """One FFA game whose ten seats carry such streams."""
+    db = _worst_ffa_world()
+    for p in db.ffa_players:
+        assert set(_extreme_streams()) <= set(p)
+        p.update(_extreme_streams())
+    return db
+
+
+def test_a_sample_pair_has_no_byte_ceiling_and_the_texts_name_what_holds_the_bytes(session_ok):
+    """A pair carries int(float(token)) whole: 21 digits for 1e20, 309 for the
+    largest finite token. So a budget of pairs is no budget of bytes: one game
+    of such tokens is inside the pair budget and over the byte bound.
+    _report_fit holds the byte bound by dropping games, and never drops the
+    last one. The comment over the caps and _report_fit's docstring say so."""
+    assert main._report_samples("1e20", 3600) == [[3600.0, 10 ** 20]] and len(str(10 ** 20)) == 21
+    [[_t, value]] = main._report_samples("1e308", 3600)
+    assert value == int(1e308) and len(str(value)) == 309 == len(str(int(sys.float_info.max)))
+    for n_games in (1, 3):
+        db, series = _games_of_extreme_samples(n_games)
+        resp = _call(db, CALLER, series=series)
+        assert len(resp["games"]) == 1 and resp["games_omitted"] == n_games - 1, "the last game is never dropped"
+        assert _pairs(resp) <= main._REPORT_SAMPLE_PAIRS_BUDGET and _wire_bytes(resp) > main._REPORT_MAX_BYTES
+    said = _sizing_comment()
+    for words in ('"1e20" gives 21 digits', '"1e308" gives 309', "except that the LAST game is never dropped",
+                  "one game of extreme samples can exceed the bound"):
+        assert words in said, "the comment over the caps does not say: %s" % words
+    assert "The LAST game is kept whatever it weighs" in " ".join(main._report_fit.__doc__.split())
+
+
+def test_the_stated_picks_bound_is_the_caps_own_arithmetic():
+    """The picks of an envelope stay inside _REPORT_CARD_BUDGET up to 128
+    player-games. Past that the floor of 8 binds, and 24 games of ten players
+    keep 1,920. The comment over the caps and _report_card_cap's docstring
+    state both figures."""
+    def picks(games, players):
+        return main._report_card_cap(games, players) * games * players
+
+    shapes = [(g, p) for g in range(1, 25) for p in range(1, 11)]
+    for games, players in shapes:
+        assert (picks(games, players) <= 1024) == (games * players <= 128), (games, players)
+    assert max(picks(g, p) for g, p in shapes) == picks(24, 10) == 1920
+    for said in (_sizing_comment(), " ".join(main._report_card_cap.__doc__.split())):
+        assert "128 player-games" in said and "8 x 24 x 10 = 1,920" in said, said
+
+
+def test_the_stated_worst_sizes_are_the_measured_ones(session_ok, monkeypatch):
+    """Every size the comment over the caps states, measured again on the
+    world it names: each is within two per cent, the games kept by the fit
+    step are the stated number, and the two games it puts over the bound are
+    over it."""
+    wide = "\U0001F600" * 60
+    team, series = _worst_team_world()
+    extreme, extreme_series = _games_of_extreme_samples(1)
+    over = [_call(extreme, CALLER, series=extreme_series),
+            _call(_ffa_game_of_extreme_samples(), CALLER, match=FFA1)]
+    assert min(_wire_bytes(resp) for resp in over) > main._REPORT_MAX_BYTES
+    wide_1v1 = _worst_1v1_world(card_prefix=wide)
+    fitted = _call(wide_1v1, CALLER, session=BIG_SESSION)
+    sizes = [(r"24-game 1v1 ([\d,]+) B", _call(_worst_1v1_world(), CALLER, session=BIG_SESSION)),
+             (r"24-game 2v2 ([\d,]+) B", _call(team, CALLER, series=series)),
+             (r"10-player FFA ([\d,]+) B", _call(_worst_ffa_world(), CALLER, match=FFA1)),
+             (r"an ordinary BO3 ([\d,]+) B", _call(FakeDb(), CALLER, series=SERIES)),
+             (r'Over the bound: one game of "1e308" samples as long as each column takes \(512 characters; 1,024 '
+              r"for hits, blocks, damage\): ([\d,]+) B in 2v2", over[0]),
+             (r"B in 2v2, ([\d,]+) B in an FFA of ten\.", over[1]),
+             (r"keeps \d+ games \(([\d,]+) B\) after it", fitted),
+             (r"one maximal FFA game is ([\d,]+) B", _call(_worst_ffa_world(card_prefix=wide), CALLER, match=FFA1))]
+    monkeypatch.setattr(main, "_report_fit", lambda env: env)
+    sizes.append((r"the same 1v1 world is ([\d,]+) B before the fit step", _call(wide_1v1, CALLER, session=BIG_SESSION)))
+    said, wrong = _sizing_comment(), []
+    for words, resp in sizes:
+        stated = [int(n.replace(",", "")) for n in re.findall(words, said)]
+        assert len(stated) == 1, (words, stated)
+        measured = _wire_bytes(resp)
+        if abs(stated[0] - measured) > 0.02 * measured:
+            wrong.append("%s: stated %d, measured %d" % (words, stated[0], measured))
+    assert not wrong, wrong
+    assert re.findall(r"keeps (\d+) games", said) == [str(len(fitted["games"]))]
 
 
 def test_build_blocks_measure_their_card_text():

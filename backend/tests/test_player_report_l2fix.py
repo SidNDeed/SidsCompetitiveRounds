@@ -8,10 +8,17 @@ tree (must turn red on the claim's own assertion) and against an in-memory
 CONTROL edit (must stay green).
 
   R9   rule 9's count, the filing's write and its clean-up read the filings
-       table by reporter, against the database's clock and a fixed interval;
+       table by reporter, against a time they are given and a fixed interval;
        the submit makes both writes after the reporter's identity lock and
        its second count, before its commit; account deletion deletes the
        deleted account's own filings by its own statement, under its lock.
+  M2   that time is the database's clock, read by a statement of its own: in
+       the submit once for the reading without locks, and once as the first
+       statement under the reporter's identity lock, whose value goes to the
+       count, the filing's stamp and the clean-up; in the games route once
+       for its count.
+  M7   the routes module's text names the writes of the submit and of the
+       close in the order in which the code makes them.
   R13  the rules module's text names, for each check of the submit, the step
        in which the submit makes it: before the body is read, while it is
        read, after it is read, or in the write transaction.
@@ -188,10 +195,11 @@ def test_r14_a_helper_that_leaves_the_bots_form_is_red():
 
 R9_STATEMENTS = {
     "RECENT_SQL": "SELECT COUNT(*) FROM player_report_filings WHERE reporter_id = :rp"
-                  " AND filed_at > now() - INTERVAL '24 hours'",
-    "INSERT_FILING_SQL": "INSERT INTO player_report_filings (reporter_id, filed_at) VALUES (:rp, now())",
+                  " AND filed_at > CAST(:at AS timestamptz) - INTERVAL '24 hours'",
+    "INSERT_FILING_SQL": "INSERT INTO player_report_filings (reporter_id, filed_at)"
+                         " VALUES (:rp, CAST(:at AS timestamptz))",
     "PRUNE_FILINGS_SQL": "DELETE FROM player_report_filings WHERE reporter_id = :rp"
-                         " AND filed_at < now() - INTERVAL '48 hours'",
+                         " AND filed_at < CAST(:at AS timestamptz) - INTERVAL '48 hours'",
 }
 DELETE_FILINGS = 'await db.execute(text("DELETE FROM player_report_filings WHERE reporter_id = :pid"), {"pid": pid})'
 
@@ -206,14 +214,15 @@ def _r9_count(src):
     _order(_main_fn(src["MAIN"], "delete_player_data"), "pg_advisory_xact_lock(hashtext(:sid))", DELETE_FILINGS)
 
 
-def test_r9_the_count_and_the_clean_up_read_the_database_clock_against_a_fixed_interval():
+def test_r9_the_count_and_the_clean_up_read_the_time_they_are_given_against_a_fixed_interval():
     _check(_r9_count,
-           lambda s: _replace(s, "ROUTES", "now() - INTERVAL '48 hours'", "now() - CAST(:span AS interval)"),
+           lambda s: _replace(s, "ROUTES", "filed_at < CAST(:at AS timestamptz) - INTERVAL '48 hours'",
+                              "filed_at < CAST(:at AS timestamptz) - CAST(:span AS interval)"),
            _control("ROUTES", "def _report_id("))
 
 
 def test_r9_a_filing_written_before_the_reporters_lock_is_red():
-    filing = '    await db.execute(_plr_sql(INSERT_FILING_SQL), {"rp": reporter_id})\n'
+    filing = '    await db.execute(_plr_sql(INSERT_FILING_SQL), {"rp": reporter_id, "at": at})\n'
     lock = "    await main._identity_lock_many(db, [steam_id, sub.reported_steam_id])\n"
     _check(_r9_count,
            lambda s: _replace(_replace(s, "ROUTES", filing, ""), "ROUTES", lock, filing + lock),
@@ -224,3 +233,107 @@ def test_r9_an_account_deletion_without_its_filings_statement_is_red():
     _check(_r9_count,
            lambda s: _replace(s, "MAIN", "    " + DELETE_FILINGS + "\n", ""),
            _control("MAIN", "import match_hold as _match_hold"))
+
+
+# -- M2: one reading of the clock for the count, the stamp and the clean-up ---------------
+
+CLOCK_READ = "at = await _plr_clock(db)"
+
+
+def _m2_clock(src):
+    """The submit reads the clock twice, and the reading its filing is judged
+    by is the first statement under the reporter's identity lock: the count,
+    the filing's stamp and the clean-up are given that one value."""
+    stmts = _statements(src)
+    assert stmts.get("CLOCK_SQL") == "SELECT clock_timestamp()", stmts.get("CLOCK_SQL")
+    assert _code(src["ROUTES"], "_plr_clock") == "return (await db.execute(_plr_sql(CLOCK_SQL))).scalar()"
+    # No statement of the filings reads a clock of its own.
+    for name, sql in sorted(stmts.items()):
+        if "player_report_filings" in sql:
+            assert not re.search(r"\b(?:now|\w+_timestamp)\s*\(|\bCURRENT_|\bLOCALTIME", sql, re.I), (name, sql)
+    sub = _code(src["ROUTES"], "submit_player_report").split("\n")
+    [lock] = [i for i, line in enumerate(sub) if line.startswith("await main._identity_lock_many(")]
+    reads = [i for i, line in enumerate(sub) if "_plr_clock(" in line]
+    assert len(reads) == 2 and reads[0] < lock and reads[1] == lock + 1, (reads, lock)
+    assert [sub[i] for i in reads] == [CLOCK_READ] * 2
+    assert not [line for line in sub[lock + 2:] if re.match(r"at\b", line)], "the time is set again after the lock"
+    _order("\n".join(sub[:lock]), CLOCK_READ, "await _facts(db, steam_id, sub, at)")
+    _order("\n".join(sub[lock:]), CLOCK_READ, "await _facts(db, steam_id, sub, at)",
+           "_plr_sql(INSERT_FILING_SQL), {'rp': reporter_id, 'at': at}",
+           "_plr_sql(PRUNE_FILINGS_SQL), {'rp': reporter_id, 'at': at}", "db.commit()")
+    assert "_plr_sql(RECENT_SQL), {'rp': reporter_id, 'at': at}" in _code(src["ROUTES"], "_facts")
+    assert "_plr_sql(RECENT_SQL), {'rp': reporter_id, 'at': await _plr_clock(db)}" in _code(
+        src["ROUTES"], "my_reportable_games")
+
+
+def test_m2_the_count_the_stamp_and_the_clean_up_take_one_reading_made_under_the_lock():
+    read = "    at = await _plr_clock(db)"
+    lock = "    await main._identity_lock_many(db, [steam_id, sub.reported_steam_id])\n"
+
+    def before_the_lock(s):
+        head, tail = s["ROUTES"].split(lock)
+        line = next(x for x in tail.split("\n") if x.startswith(read))
+        return dict(s, ROUTES=head + line + "\n" + lock + tail.replace(line + "\n", "", 1))
+    _check(_m2_clock, before_the_lock, _control("ROUTES", "def _report_id("))
+
+
+def test_m2_a_statement_of_the_filings_with_a_clock_of_its_own_is_red():
+    _check(_m2_clock,
+           lambda s: _replace(s, "ROUTES", "VALUES (:rp, CAST(:at AS timestamptz))", "VALUES (:rp, now())"),
+           _control("ROUTES", "def _report_id("))
+
+
+# -- M7: the order in which the text gives the writes -------------------------------------
+
+# Each write of the two POST routes: the words the routes module's docstring
+# names it by, and the statement or call that makes it.
+SUBMIT_WRITES = (
+    (r"\b(?:the|one) report(?: row)?\b", "_plr_sql(INSERT_SQL)"),
+    (r"\bits filing\b", "_plr_sql(INSERT_FILING_SQL)"),
+    (r"\bthe clean-up\b", "_plr_sql(PRUNE_FILINGS_SQL)"),
+    (r"\b(?:its log|one log row)\b", "_plr_sql(INSERT_LOG_SQL)"),
+    (r"\bthe retention DELETE\b", "_plr_sql(RETENTION_SQL)"),
+)
+CLOSE_WRITES = (
+    (r"\bone UPDATE\b", "_plr_sql(CLOSE_SQL)"),
+    (r"\bone moderator-log record\b", "_plr_modlog_close("),
+    (r"\bthe retention DELETE\b", "_plr_sql(RETENTION_SQL)"),
+)
+# Each passage of that docstring that lists writes: where it starts and ends,
+# the route it is about and that route's writes.
+WRITE_PASSAGES = (
+    ("the submit (", ")", "submit_player_report", SUBMIT_WRITES),
+    ("the close (", ")", "admin_close_player_report", CLOSE_WRITES),
+    ("Then, in one transaction:", ".", "submit_player_report", SUBMIT_WRITES),
+)
+
+
+def _m7_order(src):
+    """Each passage names each write of its route once, in the order of the code."""
+    doc = " ".join(ast.get_docstring(ast.parse(src["ROUTES"]), clean=False).split())
+    for start, end, route, table in WRITE_PASSAGES:
+        assert doc.count(start) == 1, (start, doc.count(start))
+        at = doc.index(start) + len(start)
+        passage, code = doc[at:doc.index(end, at)], _code(src["ROUTES"], route)
+        said, made = {}, {}
+        for words, call in table:
+            found = [m.start() for m in re.finditer(words, passage)]
+            assert len(found) == 1 and code.count(call) == 1, (words, found, call, code.count(call))
+            said[call], made[call] = found[0], code.index(call)
+        assert sorted(said, key=said.get) == sorted(made, key=made.get), "%r: the text gives %s, the code makes %s" % (
+            start, sorted(said, key=said.get), sorted(made, key=made.get))
+
+
+def test_m7_the_text_gives_the_writes_in_the_order_the_code_makes_them():
+    _check(_m7_order,
+           lambda s: _replace(s, "ROUTES", "its filing, the\nclean-up of its reporter's old filings, at most one log row,",
+                              "its filing, at most one\nlog row, the clean-up of its reporter's old filings,"),
+           _control("ROUTES", "def _report_id("))
+
+
+def test_m7_a_write_the_code_moves_away_from_the_text_is_red():
+    prune = '    await db.execute(_plr_sql(PRUNE_FILINGS_SQL), {"rp": reporter_id, "at": at})\n'
+    retention = "    await db.execute(_plr_sql(RETENTION_SQL))\n    await db.commit()\n    return {\"ok\": True, \"log_stored\""
+    _check(_m7_order,
+           lambda s: _replace(_replace(s, "ROUTES", prune, ""), "ROUTES", retention, prune + retention),
+           _control("ROUTES", "def _report_id("))

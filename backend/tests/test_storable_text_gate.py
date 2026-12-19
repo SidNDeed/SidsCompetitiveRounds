@@ -1415,7 +1415,7 @@ def test_own_body_the_player_report_holds_its_names_and_cleans_its_two_texts():
     a listed game, which is all that id is read for before a lock. The two free texts lose it ahead of the credential
     rule, so a credential that it splits is found, and a log that held nothing else says so."""
     src, facts = _source(player_reports.submit_player_report), _source(player_reports._facts)
-    assert src.index("_plr.parse_submit(obj)") < src.index("_facts(db, steam_id, sub)")
+    assert src.index("_plr.parse_submit(obj)") < src.index("_facts(db, steam_id, sub, at)")
     assert facts.count("sub.reported_steam_id") == facts.count("_plr.find_player(game, sub.reported_steam_id)") == 1
     rules, game = player_report_rules, types.SimpleNamespace(others=[types.SimpleNamespace(steam_id=SID)])
     good = {"game_kind": "2v2", "game_id": str(uuid.UUID(int=11)), "reported_steam_id": SID, "reason": "griefing"}

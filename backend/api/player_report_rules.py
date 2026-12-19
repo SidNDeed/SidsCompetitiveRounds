@@ -49,7 +49,10 @@ filings, so it does not lower any reporter's count. A reporter's filings are
 deleted only with that reporter's own account, or by that reporter's own
 submits once they are past twice the window. The second count and the
 filing's write run under the reporter's identity lock in one transaction,
-so for one reporter they are one step.
+so for one reporter they are one step. The submit reads the clock once under
+that lock, and the count, the filing's time and the deletion of old filings
+all take that reading: a filing counts for 24 hours from its acceptance,
+however long the submit had been running.
 
 RULES 6 AND 7 READ THE LIST THE FORM WAS GIVEN. GET /api/v1/player-reports/games
 and the submit run the same statement and fold its rows with fold_games, so a

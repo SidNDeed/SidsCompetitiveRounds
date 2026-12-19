@@ -7170,7 +7170,7 @@ _RL_SENSITIVE_PREFIXES = (
     # the harmless direction here).
     "/api/v1/music/rate",
     # Player reports (ask 14). The submit can carry megabytes of log and the
-    # games read runs one statement over four tables; the admin log download
+    # games read runs one statement over all four modes; the admin log download
     # returns megabytes, as /bug-reports/ does. The first entry has NO
     # trailing slash on purpose: it covers the submit route itself and the
     # games route under it. The second keeps its slash so the admin list
@@ -85007,9 +85007,9 @@ async def set_allow_spectators(req: AllowSpectatorsBody, request: Request,
 #     totals for 2v2 and 1v2 series, the award plus the games' ledger for a
 #     ranked series, the games' ledger and XP records otherwise). `gold`
 #     keeps its old meaning for older clients;
-#   - the envelope is BOUNDED (_REPORT_MAX_BYTES, asserted by
-#     test_session_report.py against worst-case fixtures): sample pairs,
-#     picks, deaths and names are budgeted per report, see the constants.
+#   - the envelope is BOUNDED by _report_fit (_REPORT_MAX_BYTES), except that
+#     its last game is never dropped; its sample pairs, picks, deaths and names
+#     are budgeted per report or per game, see the constants.
 # Read-only: no writes, no session-state mutation. Primary-only until the
 # edge's replica read list names it (deploy note, not code).
 # ══════════════════════════════════════════════════════════════════════════
@@ -85023,47 +85023,47 @@ _REPORT_MAX_GAMES = 24
 _REPORT_NOT_FOUND = "not_found"
 
 # ── the byte budget ───────────────────────────────────────────────────────
-# Bound: one envelope serialises to AT MOST _REPORT_MAX_BYTES (compact JSON,
-# the shape FastAPI emits). The caps below SIZE the envelope for the worst
-# shapes the test suite builds; the bound itself is ENFORCED on the way out by
-# _report_fit, which measures the assembled envelope exactly as it will be
-# emitted and drops the OLDEST games until it fits. (Review r2: the caps count
-# code points, not bytes, so 40 four-byte code points per card name put the
-# 1v1 worst case far past 512 KB - cap arithmetic can only estimate; the fit
-# step is what makes the number true.) A typical BO3 is ~40 KB; the sizing:
-#   sample pairs  <= _REPORT_SAMPLE_PAIRS_BUDGET (13,824 x <= 17 B = ~235 KB)
+# Bound: the answer stays within _REPORT_MAX_BYTES (512 KB of compact JSON, the
+# shape FastAPI emits), except that the LAST game is never dropped. _report_fit
+# measures the assembled envelope exactly as it will be emitted and drops the
+# OLDEST games until it fits or ONE game is left, so one game of extreme samples
+# can exceed the bound (measured below). The caps below only SIZE the envelope:
+# they count pairs, entries and code points, not bytes (review r2: 40 four-byte
+# code points per card name put the 1v1 worst case past 512 KB; landing 2 fix
+# M3: a sample pair has no byte ceiling at all). The sizing:
+#   sample pairs  <= _REPORT_SAMPLE_PAIRS_BUDGET (13,824; ~235 KB at 17 B a pair)
 #       for every report of at most 96 player-games (one player in one game;
 #       24 games of 2v2 are 96). Per stream per game the cap is
 #       clamp(budget // (games x players x 9), _REPORT_SAMPLES_MIN, _REPORT_SAMPLES_MAX):
 #       1 game 1v1 -> 128 samples; 24 games 1v1 -> 32; 24 games 2v2 -> 16
-#       (16 x 24 x 4 x 9 streams = 13,824 pairs, the budget: since migration
-#       403 a 2v2/1v2 seat carries kills and score beside the seven, ask 9 /
-#       Codex ASK9-R1); one FFA game of <= 10
-#       players x 9 streams x 128 = 11,520 pairs. Only an FFA lobby (lobby=,
-#       _report_load_ffa_lobby: up to 24 games of up to ten players) has more
-#       player-games; there the floor of 16 can bind and the pairs can pass
-#       the budget, up to 16 x 24 x 10 x 9 = 34,560 (~588 KB at 17 B; landing
-#       2 fix R12). Its bound is the byte bound, which _report_fit holds by
-#       dropping the oldest games. A stream longer than its
+#       (16 x 24 x 4 x 9 streams = 13,824 pairs, the budget); one FFA game of
+#       <= 10 players x 9 streams x 128 = 11,520 pairs. Only an FFA lobby
+#       (lobby=, _report_load_ffa_lobby: up to 24 games of up to ten players)
+#       has more player-games; there the floor of 16 binds and the pairs can
+#       pass the budget, up to 16 x 24 x 10 x 9 = 34,560 (~588 KB at 17 B).
+#       17 B is an ordinary pair: a time under 10,000 s, a value of <= 7 digits.
+#       A value is int(float(token)), never cut: "1e20" gives 21 digits, "1e308"
+#       gives 309 (a pair of 318 B). So a number of pairs bounds no bytes: the
+#       byte bound is _report_fit's (above). A stream longer than its
 #       cap is DECIMATED (evenly spaced indices, first and last kept — #318),
 #       never head- or tail-truncated.
 #   picks         <= _REPORT_CARD_BUDGET entries (~100 B each = ~100 KB) plus
-#       their end_build names (~44 KB): per player per game the newest
+#       their end_build names (~44 KB) up to 128 player-games: the newest
 #       clamp(budget // (games x players), _REPORT_CARDS_MIN, _REPORT_CARDS_MAX)
-#       picks are kept and the game says `picks_capped`; names are cut at
-#       _REPORT_CARD_NAME_MAX.
-#   deaths        <= _REPORT_DEATHS_MAX per game (24 x 48 x ~36 B = ~41 KB).
+#       per player per game are kept (`picks_capped`). Past 128 the floor of 8
+#       binds, up to 8 x 24 x 10 = 1,920. Names are cut at _REPORT_CARD_NAME_MAX.
+#   deaths        <= _REPORT_DEATHS_MAX per game (24 x 48 x ~38 B = ~44 KB).
 #   end_stats     <= 300 chars each (_END_STATS_MAX_LEN), totals ~170 B each,
 #       display names cut at _REPORT_NAME_MAX.
-# Worst cases measured from the test worlds (compact JSON, 2026-09-06):
-# 24-game 1v1 387,940 B (~379 KB), 24-game 2v2 221,508 B (~216 KB), 10-player
-# FFA 215,425 B (~210 KB), an ordinary BO3 5,621 B — all under the 512 KB bound
-# with headroom. With maximal four-byte card names the same 1v1 world is
-# 611,716 B before the fit step and keeps 20 games (509,817 B) after it, while
-# one maximal FFA game is 268,705 B and still fits (the loop's precondition):
-# both are measured by test_the_bound_is_enforced_not_estimated (2026-09-06).
-# Change a constant here and the
-# test's literal bound is what tells you the truth.
+# Worst cases measured from the test worlds, whose counters are ordinary ones
+# (compact JSON, 2026-12-19): 24-game 1v1 389,194 B, 24-game 2v2 308,466 B,
+# 10-player FFA 215,947 B, an ordinary BO3 5,869 B. With maximal four-byte card
+# names the same 1v1 world is 612,970 B before the fit step and keeps 20 games
+# (510,867 B) after it, and one maximal FFA game is 269,227 B. Over the bound:
+# one game of "1e308" samples as long as each column takes (512 characters; 1,024
+# for hits, blocks, damage): 933,347 B in 2v2, 2,366,347 B in an FFA of ten.
+# test_the_stated_worst_sizes_are_the_measured_ones measures each, within two per
+# cent. Change a constant here and the test's literal bound tells you the truth.
 _REPORT_MAX_BYTES = 512 * 1024
 _REPORT_SAMPLE_PAIRS_BUDGET = 13824
 _REPORT_SAMPLES_MAX = 128
@@ -85501,17 +85501,17 @@ def _report_iso(dt):
 
 def _report_sample_cap(games, players):
     """Samples allowed per stream per game. The envelope's sample pairs stay
-    inside _REPORT_SAMPLE_PAIRS_BUDGET up to 96 player-games; past that the
-    _REPORT_SAMPLES_MIN floor can bind and the pairs can pass it (an FFA
-    lobby), and the byte bound is _report_fit's (the sizing comment above,
-    landing 2 fix R12)."""
+    inside _REPORT_SAMPLE_PAIRS_BUDGET up to 96 player-games; past that (an
+    FFA lobby) the _REPORT_SAMPLES_MIN floor binds and the pairs can pass it.
+    This counts pairs, and a pair has no byte ceiling: the byte bound is
+    _report_fit's, down to one game (the sizing comment above)."""
     denom = max(1, int(games)) * max(1, int(players)) * _REPORT_STREAMS_PER_PLAYER
     return max(_REPORT_SAMPLES_MIN, min(_REPORT_SAMPLES_MAX, _REPORT_SAMPLE_PAIRS_BUDGET // denom))
 
 
 def _report_card_cap(games, players):
-    """Picks kept per player per game (the NEWEST ones) so `picks` stays inside
-    _REPORT_CARD_BUDGET entries per envelope."""
+    """Picks kept per player per game (the NEWEST ones): at most _REPORT_CARD_BUDGET an
+    envelope up to 128 player-games; past that the floor binds, up to 8 x 24 x 10 = 1,920."""
     denom = max(1, int(games)) * max(1, int(players))
     return max(_REPORT_CARDS_MIN, min(_REPORT_CARDS_MAX, _REPORT_CARD_BUDGET // denom))
 
@@ -85558,9 +85558,9 @@ def _report_samples(csv, duration_s, part=None, cap=_REPORT_SAMPLES_MAX):
             f = float(piece)
         except (TypeError, ValueError):
             continue
-        # Landing 2 fix R11: a token that parses to a non-finite float (inf,
-        # -inf, nan, 1e999) is skipped like a malformed one, before int(),
-        # which raises OverflowError on an infinity; its index is kept.
+        # Landing 2 fix R11: a token that parses to a non-finite float (inf, -inf, nan, 1e999) is
+        # skipped like a malformed one, before int(), which raises OverflowError on an infinity; its
+        # index is kept. A finite one is kept whole: "1e20" gives 21 digits, "1e308" gives 309.
         if not math.isfinite(f):
             continue
         out.append([round((i + 1) * dur / n, 1), int(f)])
@@ -85745,7 +85745,7 @@ def _report_game_json(game, sid_of, cards_by_match, sample_cap=_REPORT_SAMPLES_M
     """One game of the envelope, every field keyed by steam id string. Only
     the listed keys are ever copied out of `game` — nothing is passed through.
     `sample_cap` / `card_cap` are the per-report budgets (_report_sample_cap,
-    _report_card_cap) that make the envelope's size bound true."""
+    _report_card_cap) that size the envelope; _report_fit bounds it, down to one game."""
     duration_s = int(game.get("duration_s") or 0)
     slots = game["slots"]
     scores, points, timelines, end_build, end_stats, totals = {}, {}, {}, {}, {}, {}
@@ -85900,13 +85900,13 @@ def _report_wire_bytes(payload):
 
 
 def _report_fit(envelope):
-    """ENFORCES _REPORT_MAX_BYTES on the assembled envelope: while it is over
-    the bound and more than one game remains, the OLDEST game (games are
-    oldest-first) is dropped and counted in `games_omitted`. Bounded: at most
+    """Holds _REPORT_MAX_BYTES for an envelope of MORE THAN ONE game: while it
+    is over the bound and more than one game remains, the OLDEST game (games
+    are oldest-first) is dropped and counted in `games_omitted`: at most
     _REPORT_MAX_GAMES - 1 passes, each one dumps of a shrinking payload. The
-    per-game caps keep any single game under the bound (the test measures a
-    maximal ten-player FFA game), so the loop always ends under it - the cap
-    arithmetic in the constants above is sizing; this is the guarantee."""
+    LAST game is kept whatever it weighs: a maximal ten-player FFA game of
+    ordinary counters is under the bound (the test measures it), one game of
+    samples with large exponents can be over it (the sizing comment above)."""
     games = envelope["games"]
     omitted = int(envelope["games_omitted"])
     while len(games) > 1 and _report_wire_bytes(envelope) > _REPORT_MAX_BYTES:
@@ -86079,9 +86079,9 @@ async def _report_load_ffa_lobby(db, key, cpid):
     playing rosters: the newest game's players in placement order, then each
     older game's newcomers. A player is absent from the games they did not
     play - their keys are missing there, never zero. Up to _REPORT_MAX_GAMES
-    games of up to ten players: past 96 player-games the per-stream floor can
-    bind and the samples can pass the pair budget; _report_fit holds the byte
-    bound (the sizing comment over the caps, landing 2 fix R12)."""
+    games of up to ten players: past 96 player-games the samples, and past 128
+    the picks, can pass their budgets at the floors; _report_fit holds the byte
+    bound down to one game (the sizing comment over the caps)."""
     rows = await _report_rows(db, _REPORT_FFA_LOBBY_SQL,
                               {"key": key, "cpid": cpid, "lim": _REPORT_MAX_GAMES + 1})
     rows, total = _report_take(rows)
