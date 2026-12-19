@@ -89,6 +89,10 @@ def match_row(mid, p1, p2, *, minute, series_id=None, session_uuid=None, ranked=
         "p2_bullets_fired": 36, "p2_bullets_hit": 10, "p2_blocks_activated": 3,
         "p2_blocks_successful": 1, "p2_keys_pressed": 400, "p2_active_seconds": 90.0,
         "p2_damage_dealt": 120, "p2_deaths": 2,
+        # migration 191's death causes, recorded as none (landing 2 fix R2:
+        # 1v1 kills are derived only where both were recorded)
+        "p1_deaths_boundary": 0, "p1_deaths_own_bullet": 0,
+        "p2_deaths_boundary": 0, "p2_deaths_own_bullet": 0,
     }
     if not telemetry:
         tele = {k: None for k in tele}
@@ -1448,6 +1452,20 @@ def test_samples_are_index_stamped_over_the_duration():
     assert main._report_samples("1,2,3", 0) is None, "no duration -> no timeline, never a fake grid"
 
 
+def test_a_non_finite_sample_is_skipped_and_the_report_renders(session_ok):
+    """Landing 2 fix R11: a stored timeline token that parses to a non-finite
+    float (inf, -inf, nan, 1e999) is skipped like a malformed one, before the
+    integer conversion; its index is kept, and the report renders."""
+    assert main._report_samples("5,inf,7", 30) == [[10.0, 5], [30.0, 7]]
+    assert main._report_samples("5,-inf,nan,1e999,7", 50) == [[10.0, 5], [50.0, 7]]
+    assert main._report_samples("10:inf,20:9", 90, 1) == [[90.0, 9]]
+    assert main._report_samples("inf,-inf", 30) is None
+    rows = [dict(MATCHES[0], p1_fps_timeline="60,inf,61", p1_damage_timeline="0,-inf,250")]
+    g = _call(FakeDb(matches=rows), CALLER, match=M1)["games"][0]
+    assert g["timelines"][CALLER]["fps"] == [[40.0, 60], [120.0, 61]]
+    assert g["timelines"][CALLER]["damage"] == [[40.0, 0], [120.0, 250]]
+
+
 def test_decimation_keeps_first_and_last_and_the_true_positions():
     pairs = [[float(i + 1), i * 10] for i in range(300)]
     out = main._report_decimate(pairs, 32)
@@ -1461,6 +1479,28 @@ def test_decimation_keeps_first_and_last_and_the_true_positions():
     assert main._report_sample_cap(24, 4) == 16 and main._report_sample_cap(1, 10) == 128
     assert main._report_card_cap(1, 2) == 32 and main._report_card_cap(24, 2) == 21
     assert main._report_card_cap(24, 4) == 10 and main._report_card_cap(1, 10) == 32
+
+
+def test_the_sample_budget_comment_is_true_for_a_full_ffa_lobby():
+    """Landing 2 fix R12: the sizing comment over the report's caps states the
+    sample pairs of every report, an FFA lobby of _REPORT_MAX_GAMES games
+    included, and each figure it states is the code's own arithmetic: inside
+    the budget up to 96 player-games, past it only in an FFA lobby, at most
+    34,560 pairs there."""
+    text = Path(main.__file__).read_text(encoding="utf-8")
+    start = text.index("#   sample pairs  <= _REPORT_SAMPLE_PAIRS_BUDGET")
+    block = text[start:text.index("_REPORT_STREAMS_PER_PLAYER = ", start)]
+    budget, streams = main._REPORT_SAMPLE_PAIRS_BUDGET, main._REPORT_STREAMS_PER_PLAYER
+
+    def pairs(games, players):
+        return main._report_sample_cap(games, players) * games * players * streams
+
+    for games in range(1, main._REPORT_MAX_GAMES + 1):
+        for players in range(1, 11):
+            assert (pairs(games, players) <= budget) == (games * players <= 96), (games, players)
+    assert pairs(main._REPORT_MAX_GAMES, 10) == 34560
+    assert "16 x 24 x 10 x 9 = 34,560" in block and "at most 96 player-games" in block
+    assert "_report_fit" in block and "always ONE game" not in block
 
 
 def test_points_become_scores_and_deaths():
@@ -3094,14 +3134,33 @@ def test_a_1v2_seat_without_telemetry_keeps_the_match_rows_damage(session_ok):
 def test_1v1_kills_are_the_opponents_deaths_minus_the_boundary_and_own_bullet(session_ok):
     """Ask 9: the server derives 1v1 kills so `kills` reads the same in every
     mode; a death the boundary or the fighter's own bullet caused is nobody's
-    kill, and no recorded deaths means no kills claim."""
+    kill, and no recorded deaths means no kills claim; nor do causes that were
+    not recorded (landing 2 fix R2)."""
     rows = [dict(MATCHES[0], p2_deaths=5, p2_deaths_boundary=2, p2_deaths_own_bullet=1, p1_deaths=None)]
     g = _call(FakeDb(matches=rows), CALLER, match=M1)["games"][0]
     assert g["totals"][CALLER]["kills"] == 2
     assert "kills" not in g["totals"][OPP], "unknown while this fighter's deaths were not recorded"
     assert main._report_1v1_kills(1, 3, 0) == 0, "never negative"
     assert main._report_1v1_kills(None, 0, 0) is None
-    assert main._report_1v1_kills(4, None, None) == 4, "pre-191 counters count as zero"
+    assert main._report_1v1_kills(4, 0, 0) == 4, "causes recorded as none"
+    assert main._report_1v1_kills(4, None, None) is None, "causes not recorded (before 191): no kills value"
+    assert main._report_1v1_kills(4, 0, None) is None and main._report_1v1_kills(4, None, 0) is None
+
+
+def test_1v1_kills_need_both_cause_counters_recorded(session_ok):
+    """Landing 2 fix R2: a kills value is derived only for a game whose death
+    causes were recorded. Before migration 191 both cause counters are NULL:
+    not recorded, never zero, so the game carries no kills value, which is
+    what main's report gives; one NULL counter is the same. Causes recorded
+    as zero derive the kills (the control)."""
+    for boundary, own in ((None, None), (0, None), (None, 0)):
+        rows = [dict(MATCHES[0], p2_deaths=3, p2_deaths_boundary=boundary, p2_deaths_own_bullet=own)]
+        g = _call(FakeDb(matches=rows), CALLER, match=M1)["games"][0]
+        assert "kills" not in g["totals"][CALLER], (boundary, own)
+        assert g["totals"][CALLER]["deaths"] == 1, "the recorded counters stand"
+    rows = [dict(MATCHES[0], p2_deaths=3, p2_deaths_boundary=0, p2_deaths_own_bullet=0)]
+    g = _call(FakeDb(matches=rows), CALLER, match=M1)["games"][0]
+    assert g["totals"][CALLER]["kills"] == 3
 
 
 def test_recorded_death_marks_are_time_ordered_and_capped():

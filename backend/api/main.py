@@ -78487,12 +78487,40 @@ async def team_series_recent(minutes: int = Query(5, ge=1, le=60), db: AsyncSess
     ]}
 
 
+# Landing 2 fix R1: the five telemetry counters of the paged 2v2 history
+# (ping_avg and the bullet and block counts). A counter not recorded is NULL
+# in its row (schemas.NotRecordedWhenInvalid). Main answers it as the integer
+# 0, and so does this route to every caller that has not said it reads a null
+# as "not recorded". A caller says so by its X-Mod-Version: the fold client
+# reads the five as nullable, and NOT_RECORDED_READER_VERSION is the release
+# that carries it, PROVISIONAL as INVITE_FLOOR_VERSION is: set it when that
+# release is numbered. An absent or unparsable version is below it
+# (_mod_version_at_least), and a caller below it gets main's 0.
+NOT_RECORDED_READER_VERSION = "1.42.0"
+
+
+def _reads_not_recorded(request) -> bool:
+    """Whether the caller said it reads a null counter as "not recorded": its
+    X-Mod-Version is at or above NOT_RECORDED_READER_VERSION."""
+    return _mod_version_at_least(_request_mod_version(request), NOT_RECORDED_READER_VERSION)
+
+
+def _history_counter(value, reads_null: bool):
+    """One of the five counters as the paged 2v2 history answers it: the
+    recorded value; a counter not recorded (None) is null to a caller that
+    reads "not recorded" and main's integer 0 to every other caller."""
+    if value is None and not reads_null:
+        return 0
+    return value
+
+
 @app.get("/api/v1/team/all-series-paged", tags=["Team Matches"])
 async def team_all_series_paged(
     page: int = Query(0, ge=0),
     page_size: int = Query(3, ge=1, le=20),
     participant_steam_id: str = Query(None, max_length=32),
     db: AsyncSession = Depends(get_db),
+    request: Request = None,
 ):
     """Paginated feed of every completed 2v2 series. Drives the F5 'Recent 2v2
     Series' panel. Each series includes per-slot ratings + rating deltas +
@@ -78506,6 +78534,9 @@ async def team_all_series_paged(
     hides a sitting behind newer unrelated series; /team-history is too thin).
     Same public read either way — the unfiltered feed already exposes every
     row this filter can return."""
+    # Landing 2 fix R1: whether this caller reads a null counter as "not
+    # recorded" (the five counters of the telemetry map below).
+    reads_null = _reads_not_recorded(request)
     # Resolve the participant to a player id first (indexed lookup); an
     # unknown steam id is an empty page, not an error — the report engine
     # treats empty-but-200 as genuinely empty.
@@ -78643,22 +78674,22 @@ async def team_all_series_paged(
                 tele_by_match.setdefault(str(t["match_id"]), {})[sid_for] = {
                     "fps_timeline": t["fps_timeline"],
                     "ping_timeline": t["ping_timeline"],
-                    # Client fold fix 1 (R2-M1): a counter not recorded (NULL,
-                    # schemas.NotRecordedWhenInvalid) is served as null, never
-                    # as a measured 0. Both clients' ExtractJsonInt read a JSON
-                    # null as 0 (the released one shows that 0 until the next
-                    # client); the fold client reads these five as nullable.
-                    "ping_avg": t["ping_avg"],
+                    # Client fold fix 1 (R2-M1) and landing 2 fix R1: a counter
+                    # not recorded (NULL, schemas.NotRecordedWhenInvalid) is
+                    # null to a caller that reads "not recorded" (the fold
+                    # client reads these five as nullable) and main's integer
+                    # 0 to every other caller (_history_counter).
+                    "ping_avg": _history_counter(t["ping_avg"], reads_null),
                     "hit_timeline": t["hit_timeline"],
                     "block_timeline": t["block_timeline"],
                     # Aug-7b item 3 — NULL passes straight through (no `or ""`):
                     # a row with no timeline must register no hover graph at all
                     # rather than an empty one.
                     "damage_dealt_timeline": t["damage_dealt_timeline"],
-                    "bullets_fired": t["bullets_fired"],
-                    "bullets_hit": t["bullets_hit"],
-                    "blocks_activated": t["blocks_activated"],
-                    "blocks_successful": t["blocks_successful"],
+                    "bullets_fired": _history_counter(t["bullets_fired"], reads_null),
+                    "bullets_hit": _history_counter(t["bullets_hit"], reads_null),
+                    "blocks_activated": _history_counter(t["blocks_activated"], reads_null),
+                    "blocks_successful": _history_counter(t["blocks_successful"], reads_null),
                 }
         for m in m_rows:
             # Review [5]: key FPS by the MATCH row's own slot ids (mid-series
@@ -84995,14 +85026,20 @@ _REPORT_NOT_FOUND = "not_found"
 # code points, not bytes, so 40 four-byte code points per card name put the
 # 1v1 worst case far past 512 KB - cap arithmetic can only estimate; the fit
 # step is what makes the number true.) A typical BO3 is ~40 KB; the sizing:
-#   sample pairs  <= _REPORT_SAMPLE_PAIRS_BUDGET (13,824 x <= 17 B = ~235 KB).
-#       Per stream per game the cap is
+#   sample pairs  <= _REPORT_SAMPLE_PAIRS_BUDGET (13,824 x <= 17 B = ~235 KB)
+#       for every report of at most 96 player-games (one player in one game;
+#       24 games of 2v2 are 96). Per stream per game the cap is
 #       clamp(budget // (games x players x 9), _REPORT_SAMPLES_MIN, _REPORT_SAMPLES_MAX):
 #       1 game 1v1 -> 128 samples; 24 games 1v1 -> 32; 24 games 2v2 -> 16
 #       (16 x 24 x 4 x 9 streams = 13,824 pairs, the budget: since migration
 #       403 a 2v2/1v2 seat carries kills and score beside the seven, ask 9 /
-#       Codex ASK9-R1); FFA is one game of <= 10
-#       players x 9 streams x 128 = 11,520 pairs. A stream longer than its
+#       Codex ASK9-R1); one FFA game of <= 10
+#       players x 9 streams x 128 = 11,520 pairs. Only an FFA lobby (lobby=,
+#       _report_load_ffa_lobby: up to 24 games of up to ten players) has more
+#       player-games; there the floor of 16 can bind and the pairs can pass
+#       the budget, up to 16 x 24 x 10 x 9 = 34,560 (~588 KB at 17 B; landing
+#       2 fix R12). Its bound is the byte bound, which _report_fit holds by
+#       dropping the oldest games. A stream longer than its
 #       cap is DECIMATED (evenly spaced indices, first and last kept — #318),
 #       never head- or tail-truncated.
 #   picks         <= _REPORT_CARD_BUDGET entries (~100 B each = ~100 KB) plus
@@ -85032,10 +85069,11 @@ _REPORT_CARDS_MIN = 8
 _REPORT_CARD_NAME_MAX = 40
 _REPORT_DEATHS_MAX = 48
 _REPORT_NAME_MAX = 32
-# The divisor in the sample cap: the largest stream count a 2-to-4 player
-# mode carries (2v2/1v2 since migration 403: 9 incl. score and kills; 1v1: 8).
-# FFA carries 9 but is always ONE game, which the budget arithmetic above
-# absorbs (11,520 < 13,824).
+# The divisor in the sample cap: the largest stream count a seat carries
+# (2v2/1v2 since migration 403: 9 incl. score and kills; FFA: 9; 1v1: 8).
+# One FFA game fits the budget (11,520 < 13,824); an FFA lobby of many games
+# can pass it at the floor, as the sizing comment above states (landing 2
+# fix R12).
 _REPORT_STREAMS_PER_PLAYER = 9
 
 # (stream name, slot column, pair index) — the pair index selects one side of
@@ -85457,8 +85495,11 @@ def _report_iso(dt):
 
 
 def _report_sample_cap(games, players):
-    """Samples allowed per stream per game so the whole envelope stays inside
-    _REPORT_SAMPLE_PAIRS_BUDGET (see the budget comment above)."""
+    """Samples allowed per stream per game. The envelope's sample pairs stay
+    inside _REPORT_SAMPLE_PAIRS_BUDGET up to 96 player-games; past that the
+    _REPORT_SAMPLES_MIN floor can bind and the pairs can pass it (an FFA
+    lobby), and the byte bound is _report_fit's (the sizing comment above,
+    landing 2 fix R12)."""
     denom = max(1, int(games)) * max(1, int(players)) * _REPORT_STREAMS_PER_PLAYER
     return max(_REPORT_SAMPLES_MIN, min(_REPORT_SAMPLES_MAX, _REPORT_SAMPLE_PAIRS_BUDGET // denom))
 
@@ -85488,8 +85529,8 @@ def _report_samples(csv, duration_s, part=None, cap=_REPORT_SAMPLES_MAX):
     Sample i of n is stamped (i + 1) * duration_s / n (#318: after decimation
     only the SPAN is known, not the stride) BEFORE the envelope's own
     decimation to `cap` samples, so every kept sample keeps its true position.
-    `part` picks one side of a "left:right" pair series; malformed tokens are
-    skipped, not zero-filled."""
+    `part` picks one side of a "left:right" pair series; malformed and
+    non-finite tokens are skipped, not zero-filled."""
     if not csv or not isinstance(csv, str):
         return None
     toks = [t for t in csv.split(",") if t != ""]
@@ -85509,10 +85550,15 @@ def _report_samples(csv, duration_s, part=None, cap=_REPORT_SAMPLES_MAX):
                 continue
             piece = bits[part]
         try:
-            v = int(float(piece))
+            f = float(piece)
         except (TypeError, ValueError):
             continue
-        out.append([round((i + 1) * dur / n, 1), v])
+        # Landing 2 fix R11: a token that parses to a non-finite float (inf,
+        # -inf, nan, 1e999) is skipped like a malformed one, before int(),
+        # which raises OverflowError on an infinity; its index is kept.
+        if not math.isfinite(f):
+            continue
+        out.append([round((i + 1) * dur / n, 1), int(f)])
     return _report_decimate(out, cap) or None
 
 
@@ -85676,13 +85722,15 @@ def _report_death_events(slots, sid_of, cap=_REPORT_DEATHS_MAX):
 def _report_1v1_kills(opp_deaths, opp_boundary, opp_own_bullet):
     """1v1 kills derived from the OTHER fighter's deaths (migration 191): a
     death that was neither the boundary nor the fighter's own bullet was this
-    player's kill, the only other damage source in a 1v1. None when the
-    opponent's deaths were not recorded; the boundary and own-bullet counters
-    are NULL on games before 191 and then count as zero."""
-    if opp_deaths is None:
+    player's kill, the only other damage source in a 1v1. Derived only when
+    all three counters were recorded (landing 2 fix R2): NULL is "not
+    recorded", never zero. A game before 191 has both cause counters NULL, so
+    it carries no kills value, which is main's answer; one NULL cause counter
+    is the same, and so are the opponent's deaths not recorded."""
+    if opp_deaths is None or opp_boundary is None or opp_own_bullet is None:
         return None
     try:
-        return max(0, int(opp_deaths) - int(opp_boundary or 0) - int(opp_own_bullet or 0))
+        return max(0, int(opp_deaths) - int(opp_boundary) - int(opp_own_bullet))
     except (TypeError, ValueError):
         return None
 
@@ -86025,7 +86073,10 @@ async def _report_load_ffa_lobby(db, key, cpid):
     between the games of a lobby, so the roster is the UNION of the games'
     playing rosters: the newest game's players in placement order, then each
     older game's newcomers. A player is absent from the games they did not
-    play - their keys are missing there, never zero."""
+    play - their keys are missing there, never zero. Up to _REPORT_MAX_GAMES
+    games of up to ten players: past 96 player-games the per-stream floor can
+    bind and the samples can pass the pair budget; _report_fit holds the byte
+    bound (the sizing comment over the caps, landing 2 fix R12)."""
     rows = await _report_rows(db, _REPORT_FFA_LOBBY_SQL,
                               {"key": key, "cpid": cpid, "lim": _REPORT_MAX_GAMES + 1})
     rows, total = _report_take(rows)
