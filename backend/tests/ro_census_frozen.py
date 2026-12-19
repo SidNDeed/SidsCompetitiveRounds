@@ -4191,7 +4191,7 @@ FROZEN_COUNT = FROZEN_COUNT + MOTION_SIZE_COUNT
 # FROZEN_COUNT is 911 after this block (908 before it).
 REPORT_OBS_FROZEN = {
     'api/main.py': [
-        # main.py:60828, the docstring of _report_obs_after_answer (def at 60287): prose on when the REPORT-OBS
+        # main.py:60833, the docstring of _report_obs_after_answer (def at 60287): prose on when the REPORT-OBS
         #  line is written; it holds no DSN
         ('dsntext', ('The decorator each report route that takes an observation blob carries,\n'
                      '    directly under its @app.post. The REPORT-OBS line is written after the\n'
@@ -4205,7 +4205,7 @@ REPORT_OBS_FROZEN = {
                      '    registers is this wrapper; _keep_route_body, above @app.post, leaves the\n'
                      '    module name bound to the route function itself. The line is written by\n'
                      '    the total helper inside its own guard, so it never changes the answer.')),
-        # main.py:60861, the docstring of _keep_route_body (def at 60320): prose on which function the module
+        # main.py:60866, the docstring of _keep_route_body (def at 60320): prose on which function the module
         #  name stays bound to; it holds no DSN
         ('dsntext', ('Stands ABOVE @app.post on each route that carries\n'
                      '    _report_obs_after_answer: FastAPI has registered the wrapper, and the\n'
@@ -4216,7 +4216,7 @@ REPORT_OBS_FROZEN = {
                      '    writes no REPORT-OBS line, as before the wrapper.')),
     ],
     'api/main.py#complete': [
-        # main.py:60868, _keep_route_body's getattr(endpoint, "__wrapped__", endpoint): the attribute
+        # main.py:60873, _keep_route_body's getattr(endpoint, "__wrapped__", endpoint): the attribute
         #  functools.wraps sets on the wrapper, read to reach the route function itself
         ('alias', 'str __wrapped__'),
     ],

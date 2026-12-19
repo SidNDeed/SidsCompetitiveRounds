@@ -1081,7 +1081,7 @@ def test_a_new_line_reaching_the_module_by_its_alias_is_listed():
 
 
 def test_the_table_scan_reads_whole_identifiers():
-    """The control of the whole-identifier reading: main.py's own name wait_player_reports (main.py:93587 at
+    """The control of the whole-identifier reading: main.py's own name wait_player_reports (main.py:93643 at
     the join) holds the table's name inside a longer identifier and is not listed; each listed form is."""
     lines = [l for l in _tree()["MAIN"].split("\n") if "wait_player_reports" in l]
     assert lines and not any(TABLE_WORD.search(l.split("#", 1)[0]) for l in lines), lines
