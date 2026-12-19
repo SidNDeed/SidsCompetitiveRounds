@@ -67,7 +67,9 @@ TABLES = {"1v1": "matches", "2v2": "team_matches", "1v2": "ovt_matches", "ffa": 
 SEATS = {"1v1": 2, "2v2": 4, "1v2": 3, "ffa": 5}
 OMIT = object()
 WORD = re.compile("[A-Z_]+")
-WRITE_WORDS = frozenset(("INSERT", "UPDATE", "DELETE", "MERGE", "TRUNCATE", "COPY", "DROP", "ALTER", "CREATE"))
+WRITE_WORDS = frozenset(("INSERT", "UPDATE", "DELETE", "MERGE", "TRUNCATE", "COPY", "DROP", "ALTER", "CREATE", "SHARE"))
+# How a statement that changes nothing begins: a query, a savepoint, a setting of its own transaction.
+READ_HEADS = re.compile(r"(?:SELECT|WITH|SAVEPOINT|RELEASE SAVEPOINT|ROLLBACK TO SAVEPOINT|SET LOCAL)\b")
 
 
 def fold(sql):
@@ -75,8 +77,9 @@ def fold(sql):
 
 
 def writes(ran):
-    """The statements of a request that change something, in the order they ran."""
-    return [s for s in ran if WRITE_WORDS & set(WORD.findall(s.upper()))]
+    """The statements of a request that change something, in the order they ran. Default deny: one is left out
+    only when it begins as a known read and names no writing or row-locking word."""
+    return [s for s in ran if not READ_HEADS.match(s.upper()) or WRITE_WORDS & set(WORD.findall(s.upper()))]
 
 
 def head(statement, words=3):
@@ -836,6 +839,16 @@ def test_c3_a_log_past_its_day_that_is_still_stored_is_refused_and_listed_as_no_
         r = await env.log(adm, fresh)
         assert r.status_code == 200 and r.text == "a log in time", r.text
     run_env(monkeypatch, body, prefix="plrstale")
+
+
+def test_c3_a_statement_of_an_unknown_form_counts_as_a_write():
+    """The census's own reading: what it does not know is a write, so a GET that sent one reads red below."""
+    unknown = ["LOCK TABLE players IN EXCLUSIVE MODE", "CALL a_procedure()", "DO $$ BEGIN END $$", "NOTIFY x",
+               "SELECT id FROM players WHERE id = $1 FOR KEY SHARE", "with a as (delete from x) select 1"]
+    known = ["SELECT value FROM runtime_settings WHERE key = $1", "WITH a AS (SELECT 1) SELECT * FROM a",
+             "SAVEPOINT sa_savepoint_1", "RELEASE SAVEPOINT sa_savepoint_1", "ROLLBACK TO SAVEPOINT sa_savepoint_1",
+             "SET LOCAL lock_timeout = '5000ms'"]
+    assert writes(unknown) == unknown and writes(known) == []
 
 
 def test_c3_the_retention_delete_runs_in_the_two_post_transactions_and_no_get_writes(monkeypatch):
@@ -1670,9 +1683,11 @@ def test_m1_each_run_of_the_migration_and_its_rollback_holds_the_limits_and_the_
         assert set(seen["down first"]) == set(stated_down) - both, (seen["down first"], stated_down)
         for table, modes in seen["down first"].items():
             assert _words(strongest(modes)) == stated_down[table], (table, modes, stated_down[table])
-        # A second run of either locks no players row or table: only the settings row's table.
-        assert seen["up again"] == {"runtime_settings": {"RowExclusiveLock"}}, seen["up again"]
-        assert seen["down again"] == {"runtime_settings": {"RowExclusiveLock"}}, seen["down again"]
+        # A second run of either locks no players row or table: only the settings rows' table. On every run
+        # the migration reads its rows back before its COMMIT (ACCESS SHARE), and the rollback asks for its
+        # two rows FOR UPDATE NOWAIT (ROW SHARE).
+        assert seen["up again"] == {"runtime_settings": {"AccessShareLock", "RowExclusiveLock"}}, seen["up again"]
+        assert seen["down again"] == {"runtime_settings": {"RowShareLock", "RowExclusiveLock"}}, seen["down again"]
         await conn.execute(up)
     _private_case(body, "plrlock")
 

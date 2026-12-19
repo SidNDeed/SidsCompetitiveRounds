@@ -1495,6 +1495,8 @@ _FOLD_FILES = ("403_report_mode_parity.sql", "rollback_403_report_mode_parity.sq
                "406_purgatory_map_skin.sql", "rollback_406_purgatory_map_skin.sql",
                "407_player_reports.sql", "rollback_407_player_reports.sql",
                "rollback_403_407_pair.sql")
+# What else these files hold outside a DO block.
+_FOLD_DDL = re.compile(r"(?:DO|ALTER TABLE|CREATE TABLE|CREATE INDEX) ")
 
 
 @pytest.mark.parametrize("filename", _FOLD_FILES)
@@ -1503,14 +1505,34 @@ def test_each_fold_migration_sets_403s_four_limits_first_in_its_one_transaction(
     BEGIN, then exactly 403's four SET LOCAL limits, before any other
     statement; one BEGIN and one COMMIT, the COMMIT last. A file that sets a
     limit twice, sets another value, or sets it after the first statement
-    that can take a lock fails here."""
-    lines = [ln.strip() for ln in (SQL_DIR / filename).read_text(encoding="utf-8").splitlines()]
+    that can take a lock fails here. Between the limits and the COMMIT stand
+    only the forms of _FOLD_DDL: a statement of any other form is named,
+    wherever on its line it stands."""
+    text = (SQL_DIR / filename).read_text(encoding="utf-8")
+    lines = [ln.strip() for ln in text.splitlines()]
     code = [ln for ln in lines if ln and not ln.startswith("--")]
     assert code.count("BEGIN;") == 1 and code.count("COMMIT;") == 1, (filename, code[:3], code[-3:])
     assert code[-1] == "COMMIT;", (filename, code[-1])
     start = code.index("BEGIN;")
     assert tuple(code[start + 1:start + 5]) == _FOLD_LIMITS, (filename, code[start + 1:start + 5])
     assert sum(1 for ln in code if ln.startswith("SET LOCAL")) == 4, filename
+    stated = [" ".join(s.split()) for s in _top_level_statements(text)]
+    assert tuple(s + ";" for s in stated[:5]) == ("BEGIN;",) + _FOLD_LIMITS and stated[-1] == "COMMIT", (filename, stated[:5])
+    unknown = [s[:80] for s in stated[5:-1] if not _FOLD_DDL.match(s)]
+    assert not unknown, (filename, "a statement of a form this reading does not know", unknown)
+
+
+@pytest.mark.parametrize("planted", ["COMMIT; BEGIN;", "ROLLBACK;", "SET lock_timeout = '1h';", "set local lock_timeout = '1h';",
+                                     "RESET lock_timeout;", "SELECT set_config('lock_timeout', '1h', true);"])
+def test_a_second_transaction_or_a_limit_set_again_in_any_form_is_refused(planted, tmp_path, monkeypatch):
+    name = "403_report_mode_parity.sql"
+    text = (SQL_DIR / name).read_text(encoding="utf-8")
+    at = text.rindex("\nCOMMIT;")
+    (tmp_path / name).write_text(text[:at] + "\n" + planted + text[at:], encoding="utf-8")
+    monkeypatch.setitem(globals(), "SQL_DIR", tmp_path)
+    with pytest.raises(AssertionError) as refused:
+        test_each_fold_migration_sets_403s_four_limits_first_in_its_one_transaction(name)
+    assert planted.split(";")[0] in str(refused.value)
 
 
 @pytest.mark.parametrize("filename", _FOLD_FILES)

@@ -22,6 +22,7 @@ What the statements DO on a database is test_player_reports_pg.py's.
 
 import ast
 import io
+import json
 import os
 import re
 import sys
@@ -651,10 +652,10 @@ GETS = {"my_reportable_games", "admin_list_player_reports", "admin_player_report
 WRITERS = {"INSERT_SQL", "INSERT_LOG_SQL", "INSERT_FILING_SQL", "PRUNE_FILINGS_SQL", "RETENTION_SQL", "CLOSE_SQL"}
 ADMIN_ROUTES = (("admin_list_player_reports", "ACTION_LIST"), ("admin_player_report_log", "ACTION_LOG"),
                 ("admin_close_player_report", "ACTION_CLOSE"))
-BINDS = {"CLOSE_SQL": "adm id n v", "COUNTS_SQL": "", "DUPLICATE_SQL": "g k rd rp", "GAMES_SQL": "lim pid",
-         "INSERT_FILING_SQL": "rp", "INSERT_LOG_SQL": "gz id n", "INSERT_SQL": "d e g id k r rd rp",
+BINDS = {"CLOCK_SQL": "", "CLOSE_SQL": "adm id n v", "COUNTS_SQL": "", "DUPLICATE_SQL": "g k rd rp", "GAMES_SQL": "lim pid",
+         "INSERT_FILING_SQL": "at rp", "INSERT_LOG_SQL": "gz id n", "INSERT_SQL": "d e g id k r rd rp",
          "LIST_BY_STATUS_SQL": "lim off st", "LIST_SQL": "lim off", "LOG_GZ_SQL": "id", "LOG_META_SQL": "id",
-         "MY_REPORTS_SQL": "rp", "PLAYER_SQL": "s", "PRUNE_FILINGS_SQL": "rp", "RECENT_SQL": "rp",
+         "MY_REPORTS_SQL": "rp", "PLAYER_SQL": "s", "PRUNE_FILINGS_SQL": "at rp", "RECENT_SQL": "at rp",
          "RETENTION_SQL": "", "STATUS_SQL": "id", "SUBJECT_SQL": "id", "SWITCH_SQL": "k"}
 
 _ROUTE_MODS = {}
@@ -720,13 +721,19 @@ def _reach(text):
     return fns, {name: closure(name, set()) for name in fns}
 
 
+# What a reading statement puts before a parenthesis: the functions it calls, then SQL's own words.
+_READ_CALLS = frozenset("ANY ARRAY_AGG CAST CLOCK_TIMESTAMP COUNT LEFT NOW "
+                        "AND AS BY FILTER FROM OR WHERE".split())
+
+
 def _is_read(sql):
     """Default deny: a statement reads only if it is a SELECT (or WITH) that
-    names no writing or locking word."""
+    names no writing or locking word and calls no function but those known to read."""
     up = " ".join(sql.upper().split())
     if not (up.startswith("SELECT ") or up.startswith("WITH ")):
         return False
-    return not re.search(r"\b(INSERT|UPDATE|DELETE|MERGE|TRUNCATE|LOCK|NEXTVAL|SETVAL|SHARE|PG_ADVISORY\w*)\b", up)
+    return not re.search(r"\b(INSERT|UPDATE|DELETE|MERGE|TRUNCATE|LOCK|NEXTVAL|SETVAL|SHARE|PG_ADVISORY\w*)\b", up) \
+        and set(re.findall(r"([\w.\"]+) ?\(", up)) <= _READ_CALLS
 
 
 def _submit_order(src):
@@ -761,7 +768,7 @@ def _reporter(src):
     assert len(assigned) == 1 and "_player_gate(" in ast.unparse(assigned[0].value)
     calls = [ast.unparse(c) for c in ast.walk(node)
              if isinstance(c, ast.Call) and isinstance(c.func, ast.Name) and c.func.id == "_facts"]
-    assert calls == ["_facts(db, steam_id, sub)"] * 2, calls
+    assert calls == ["_facts(db, steam_id, sub, at)"] * 2, calls
     assert "_plr_sql(PLAYER_SQL), {'s': reporter_steam_id}" in _code(text, "_facts")
     assert "'rp': reporter_id" in ast.unparse(node), "the stored reporter is not the session's"
     assert "return steam_id" in _code(text, "_player_gate") and "main._session_seat(request, db)" in _code(text, "_plr_session")
@@ -775,7 +782,7 @@ def _reporter(src):
 
 
 def test_the_reporter_is_the_account_the_session_names_and_nothing_else():
-    line = "    reporter_id, game, reported, duplicate, recent = await _facts(db, %s, sub)\n"
+    line = "    reporter_id, game, reported, duplicate, recent = await _facts(db, %s, sub, at)\n"
     _check(_reporter,
            lambda s: _replace(s, "ROUTES", line % "steam_id", line % "sub.reported_steam_id"),
            _control("ROUTES", "async def _facts("))
@@ -866,8 +873,14 @@ def _c3_census(src):
     stmts = _statements(src)
     writers = {n for n, sql in stmts.items() if not _is_read(sql)}
     assert writers == WRITERS, sorted(writers ^ WRITERS)
-    # Every statement the module runs is one of its named constants.
-    for call in ast.walk(ast.parse(text)):
+    # Every statement the module runs is one of its named constants, and its session is used in no other way.
+    tree = ast.parse(text)
+    used = {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute) and ast.unparse(n.value) == "db"}
+    assert used == {"execute", "commit"}, "the module uses its session another way: %s" % sorted(used)
+    for call in ast.walk(tree):
+        if isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute) and call.func.attr == "execute":
+            assert call.args and isinstance(call.args[0], ast.Call) and ast.unparse(call.args[0].func) == "_plr_sql", \
+                "a statement that is none of the named ones: %s" % ast.unparse(call)[:70]
         if isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id == "_plr_sql":
             assert len(call.args) == 1 and isinstance(call.args[0], ast.Name) and call.args[0].id in stmts, \
                 "a statement outside the named ones: %s" % ast.unparse(call)[:70]
@@ -891,6 +904,21 @@ def test_c3_no_get_route_reaches_a_statement_that_writes():
     _check(_c3_census,
            lambda s: _replace(s, "ROUTES", meta, "    await db.execute(_plr_sql(RETENTION_SQL))\n" + meta),
            _control("ROUTES", "async def _listed_games("))
+
+
+def test_c3_a_select_that_calls_an_unknown_function_is_no_read():
+    """A SELECT can change rows through a function it calls, so a read calls only the known ones."""
+    _check(_c3_census,
+           lambda s: _replace(s, "ROUTES", 'SWITCH_SQL = "SELECT value FROM', 'SWITCH_SQL = "SELECT a_function(value) FROM'),
+           _control("ROUTES", "SWITCH_SQL = "))
+
+
+def test_c3_a_statement_sent_another_way_than_by_its_named_constant_is_refused():
+    meta = '    meta = (await db.execute(_plr_sql(LOG_META_SQL), {"id": rid})).mappings().first()\n'
+    for line in ('    await db.run_sync(lambda s: s.delete(rid))\n', '    await db.execute(main.text("TRUNCATE x"))\n'):
+        _check(_c3_census,
+               lambda s: _replace(s, "ROUTES", meta, line + meta),
+               _control("ROUTES", "async def _listed_games("))
 
 
 def _gate_list(gate_text, name):
@@ -1063,7 +1091,10 @@ def _table_census(src):
     # The rules module names no table: it holds the action word, and no statement.
     rules_text = src["RULES"]
     assert not re.search(r"\b(SELECT|INSERT INTO|UPDATE|DELETE FROM)\b", rules_text), "the rules module carries SQL"
-    assert "import main" not in rules_text and "sqlalchemy" not in rules_text
+    # No list of SQL words is whole, so what it imports is pinned: nothing through which a statement could run.
+    imported = {a.name for n in ast.walk(ast.parse(rules_text)) if isinstance(n, ast.Import) for a in n.names} \
+        | {n.module for n in ast.walk(ast.parse(rules_text)) if isinstance(n, ast.ImportFrom)}
+    assert imported == {"datetime", "gzip", "log_redaction", "storable_text", "uuid", "zlib"}, sorted(imported)
 
 
 def test_only_the_route_module_and_account_deletion_name_the_tables():
@@ -1080,6 +1111,13 @@ def test_a_new_line_reaching_the_module_by_its_alias_is_listed():
            _control("MAIN", "import match_hold as _match_hold"))
 
 
+def test_the_rules_module_imports_nothing_that_reaches_a_database():
+    _check(_table_census,
+           lambda s: _replace(s, "RULES", "\nimport gzip as _plr_gzip\n",
+                              "\nimport gzip as _plr_gzip\nimport database as _plr_store\n"),
+           _control("RULES", "import gzip as _plr_gzip"))
+
+
 def test_the_table_scan_reads_whole_identifiers():
     """The control of the whole-identifier reading: main.py's own name wait_player_reports (main.py:93643 at
     the join) holds the table's name inside a longer identifier and is not listed; each listed form is."""
@@ -1091,6 +1129,84 @@ def test_the_table_scan_reads_whole_identifiers():
     for longer in ("wait_player_reports", "player_reports_accept", "my_player_report_logs", "player_reports2",
                    "__player_reports", "player_report_filings_old"):
         assert not TABLE_WORD.search(longer), longer
+
+
+# -- the route manifest's reason: what each of the five routes reads and writes -----
+
+MANIFEST = os.path.join(HERE, "route_manifest_net_seat.json")
+# The sentences of the reason that speak of a route, by their first words.
+REASON_PARTS = {"submit_player_report": ("The submit ",),
+                "my_reportable_games": ("The submit and the games read ", "The games read, "),
+                "admin_list_player_reports": ("The three admin routes ", "The list, "),
+                "admin_player_report_log": ("The three admin routes ", "The log view, "),
+                "admin_close_player_report": ("The three admin routes ", "The close ")}
+_PART_START = re.compile(r"(?<=\. )(?=(?:The (?:submit|games read,|three admin routes|list,|log view,|close)"
+                         r"|Account deletion|No handler) )")
+# What the route module takes from main.py, with the tables it reads or writes there.
+MAIN_TABLES = {"_session_seat": "steam_sessions", "_strict_steam_session_ok": "steam_sessions",
+               "_is_admin": "admin_users player_bans", "_scrub_bug_log": "deleted_steam_ids",
+               "_mail_lock_identities": "players deleted_steam_ids", "_modlog_write": "admin_actions",
+               "IS_REPLICA": "", "_replica_skip": "", "_auto_logs": "", "_identity_lock_many": "",
+               "_verify_admin_hmac": "", "_BUG_LOG_SCRUB_VERSION": "", "_mail_actor_live_or_raise": "",
+               "_mail_identity_to_write": ""}
+
+
+def _reason():
+    """The one reason the route manifest gives for the routes of this module."""
+    found = [g["reason"] for g in json.loads(_read(MANIFEST))["groups"]
+             if any(r[2] == "player_reports" for r in g["routes"])]
+    assert len(found) == 1, len(found)
+    return found[0]
+
+
+def _tables(sql):
+    """The tables a statement names; a name its own WITH makes is none. Behind each of the five words stands one plain
+    name, with an alias or without, or a query in brackets; a place of any other form is refused."""
+    flat, found = " ".join(sql.split()), set()
+    for place in re.split(r"(?i)\b(?:FROM|JOIN|INTO|UPDATE|USING)\b", flat)[1:]:
+        m = re.match(r" \(| ([a-z_]\w*)(?: [a-z]\w*)?(?= [A-Z(]|\)|$)", place.rstrip())
+        assert m, "a table's place of a form this reading does not know: %s" % place[:40]
+        found.add(m.group(1))
+    return found - {None} - set(re.findall(r"(\w+) AS \(", flat))
+
+
+def _reason_claims(src):
+    """For each route the reason names every statement that the route reaches and that names a table, no other
+    statement, each with its own table; and the tables of every helper of main.py that the route reaches."""
+    parts = _PART_START.split(src.get("REASON") or _reason())
+    stmts, (fns, reach) = _statements(src), _reach(src["ROUTES"])
+    assert set(REASON_PARTS) == POSTS | GETS
+    wrong = []
+    for route, starts in sorted(REASON_PARTS.items()):
+        said = "".join(p for p in parts if p.startswith(starts))
+        names = reach[route][0]
+        reached = {n: _tables(stmts[n]) for n in names & set(stmts) if _tables(stmts[n])}
+        named = set(re.findall(r"\b[A-Z][A-Z_]*_SQL\b", said))
+        wrong += ["%s: %s is %s" % (route, n, "left out" if n in reached else "not a statement it reaches")
+                  for n in sorted(named ^ set(reached))]
+        wrong += ["%s: %s is given to %s" % (route, n, table) for table, inside in re.findall(r"\b(\w+) \(([^()]*)\)", said)
+                  for n in re.findall(r"\b[A-Z][A-Z_]*_SQL\b", inside) if n in reached and table not in reached[n]]
+        used = {n.attr for f in {route} | names & set(fns) for n in ast.walk(fns[f])
+                if isinstance(n, ast.Attribute) and ast.unparse(n.value) == "main"} | names & {"_modlog_write"}
+        wrong += ["%s: main.%s is not known here" % (route, n) for n in sorted(used - set(MAIN_TABLES))]
+        tables = set().union(*reached.values()) | {t for n in used & set(MAIN_TABLES) for t in MAIN_TABLES[n].split()}
+        wrong += ["%s: the table %s is left out" % (route, t) for t in sorted(tables) if not _find_word(said, t) >= 0]
+    assert not wrong, "the route manifest's reason is not what the routes do: " + "; ".join(wrong)
+
+
+def _reason_edit(src, old, new):
+    return _replace(dict(src, REASON=src.get("REASON") or _reason()), "REASON", old, new)
+
+
+def test_the_route_manifests_reason_names_what_each_of_the_five_routes_reads_and_writes():
+    """Red for a statement under another one's table, for a statement or a helper of main.py that a route reaches and the
+    reason does not name, and for a second table behind a comma, which a reading of the first name would pass over."""
+    mine, status = "    mine = (await db.execute(_plr_sql(MY_REPORTS_SQL)", "SELECT status FROM player_reports"
+    for edit in (lambda s: _reason_edit(s, "player_reports (DUPLICATE_SQL", "player_report_filings (DUPLICATE_SQL"),
+                 lambda s: _replace(s, "ROUTES", mine, "    await db.execute(_plr_sql(COUNTS_SQL))\n" + mine),
+                 lambda s: _replace(s, "ROUTES", mine, "    await main._purged_steam_ids(db, [steam_id])\n" + mine),
+                 lambda s: _replace(s, "ROUTES", status + " WHERE", status + ", players WHERE")):
+        _check(_reason_claims, edit, lambda s: _reason_edit(s, "seventeen named fields", "17 named fields"))
 
 
 # -- the statements ---------------------------------------------------------------
@@ -1183,7 +1299,8 @@ def _control_sql(key, anchor):
 
 
 def _sql_code(sql):
-    return "\n".join(line.split("--", 1)[0] for line in sql.split("\n"))
+    """The text without its comments. A "--" inside a quoted text is text: what follows it on its line stays."""
+    return re.sub(r"('(?:[^']|'')*')|--[^\n]*", lambda m: m.group(1) or "", sql)
 
 
 def _in_list(sql, constraint):
@@ -1212,6 +1329,10 @@ def _migration_lists(src):
                                       ("report_id", "player_reports", "CASCADE"),
                                       # player_report_filings.reporter_id
                                       ("reporter_id", "players", "CASCADE")]), foreign
+    # ... and no foreign key of the file's statements is of another form, which the pattern above would not see.
+    stmts, inner = _statement_list(src["UP"])
+    stated = re.sub(r"'(?:[^']|'')*'", "''", " ".join(stmts + inner)).count("REFERENCES")
+    assert stated == len(foreign), "%d foreign keys stand in the migration, %d were read" % (stated, len(foreign))
 
 
 def test_the_migrations_closed_lists_and_caps_are_the_rules_own():
@@ -1220,33 +1341,237 @@ def test_the_migrations_closed_lists_and_caps_are_the_rules_own():
            _control_sql("UP", "CREATE TABLE IF NOT EXISTS player_reports ("))
 
 
-GUARDED = re.compile(r"(CREATE TABLE IF NOT EXISTS |CREATE INDEX IF NOT EXISTS |DROP TABLE IF EXISTS "
-                     r"|INSERT INTO runtime_settings .* ON CONFLICT \(key\) DO NOTHING$"
-                     r"|DELETE FROM runtime_settings WHERE key = '"
-                     r"|ALTER TABLE player_report_logs ALTER COLUMN gz SET STORAGE EXTERNAL$"
+def test_a_foreign_key_written_as_a_table_constraint_is_read_too():
+    check = "    CONSTRAINT player_reports_two_players CHECK"
+    _check(_migration_lists,
+           lambda s: _replace(s, "UP", check, "    CONSTRAINT player_reports_game FOREIGN KEY (game_id) REFERENCES matches(id),\n"
+                              + check),
+           _control_sql("UP", "CREATE TABLE IF NOT EXISTS player_reports ("))
+
+
+# A name and a quoted text as the files write them; in a built statement %I stands for a name, %L for a text.
+_NAME = r"[a-z_]\w*"
+_QUOTED = r"'(?:[^']|'')*'"
+_ROW = r"FROM runtime_settings WHERE key = '[^']*'"
+# The statements that can run twice, each form read to the statement's last word.
+GUARDED = re.compile(r"CREATE TABLE IF NOT EXISTS " + _NAME + r" \(.*\)"
+                     r"|CREATE INDEX IF NOT EXISTS " + _NAME + r" ON " + _NAME + r" \(.*\)"
+                     r"|DROP TABLE IF EXISTS " + _NAME + r"|DROP INDEX IF EXISTS %I"
+                     r"|ALTER TABLE " + _NAME + r" ADD COLUMN IF NOT EXISTS " + _NAME + r" [A-Z]+(?:\(\d+\))?"
+                     r"|INSERT INTO runtime_settings \(key, value\) VALUES \('[^']*', '[^']*'\)"
+                     r" ON CONFLICT \(key\) DO NOTHING"
+                     r"|DELETE " + _ROW +
+                     r"|ALTER TABLE player_report_logs ALTER COLUMN gz SET STORAGE EXTERNAL"
                      # SET LOCAL <name> = <value> sets a parameter for its own transaction only, so it runs twice;
-                     # exactly that form (a quoted literal or one word), never SET in general
-                     r"|SET LOCAL [a-z_]+ = (?:'[^']*'|[a-z0-9_]+)$"
-                     # an index goes only as DROP INDEX IF EXISTS; a DO block stands in the statement list as the
-                     # words "DO block", and every write inside it is held to these forms by _do_blocks
-                     r"|DROP INDEX IF EXISTS |DO block$)")
-# A DO block: its dollar tag, its body, the same tag closing it.
-_DO_BLOCK = re.compile(r"\bDO (\$[a-z0-9]*\$)(.*?)\1;", re.S)
-# Inside a block a statement that writes starts its own line; a statement the block builds is read by its
-# format string, and an EXECUTE with no format string is a write the rule cannot read.
-_DO_WRITES = re.compile(r"^[ \t]*((?:CREATE|DROP|ALTER|INSERT|UPDATE|DELETE|TRUNCATE)\b[^;]*)", re.M)
-_DO_BUILT = re.compile(r"\bEXECUTE\s+format\('([^']*)'|\bEXECUTE\b")
+                     # exactly that form (a quoted literal or one word) and these four names, never SET in general
+                     r"|SET LOCAL (?:lock_timeout|idle_in_transaction_session_timeout|statement_timeout"
+                     r"|synchronous_commit) = (?:'[^']*'|[a-z0-9_]+)"
+                     # a DO block stands in the statement list as the words "DO block"; _Block reads what is inside
+                     r"|DO block")
+# What the rollbacks drop only where the migration's whole mark was read: these forms find nothing to drop twice.
+_MARKED = re.compile(r"DROP TABLE (?:ovt_match_telemetry|player_report_filings|player_report_logs|player_reports)"
+                     r"|DROP INDEX idx_omt_match|ALTER TABLE %I DROP COLUMN %I")
+# SQL one word at a time. A quoted text and a dollar-quoted body are one word each, so nothing is cut inside
+# one. What no branch takes (a block comment, a quoted name, E'...') fails the reading.
+_SQL_WORD = re.compile(r"(?P<gap>(?:\s|--[^\n]*)+)"
+                       r"|(?P<text>'(?:[^']|'')*')"
+                       r"|(?P<body>\$(?P<tag>\w*)\$.*?\$(?P=tag)\$)"
+                       r"|(?P<name>[A-Za-z_]\w*(?![\w']))"
+                       r"|(?P<number>\d+(?:\.\d+)?)"
+                       r"|(?P<sign>:=|::|\|\||<>|<=|>=|/(?!\*)|[-+*%=<>(),.;\[\]])", re.S)
+# The functions an expression of a block may call: each answers from its arguments or from the catalog and
+# changes nothing.
+_READERS = frozenset("array_agg array_to_string cardinality coalesce col_description count current_schema "
+                     "current_setting format format_type min nullif obj_description pg_describe_object "
+                     "pg_get_constraintdef pg_get_expr pg_get_indexdef quote_ident regexp_replace split_part "
+                     "string_agg string_to_array to_regclass unnest".split())
+# The words SQL puts before a parenthesis that calls nothing.
+_NO_CALL = frozenset("ALL AND ANY EXISTS FROM IN NOT OR".split())
+# A query changes or locks rows only through one of these words (a data-changing WITH, a locking clause).
+_ROW_WORDS = frozenset("INSERT UPDATE DELETE MERGE SHARE".split())
+# The plain statements that change no row and no definition: a lock on a table or on rows of runtime_settings,
+# neither of which waits, a comment, a pause.
+_HARMLESS = re.compile(r"EXIT|GET DIAGNOSTICS " + _NAME + r" = ROW_COUNT|PERFORM pg_sleep\([0-9.]+\)"
+                       r"|LOCK TABLE " + _NAME + r" IN [A-Z ]+ MODE NOWAIT"
+                       r"|PERFORM 1 " + _ROW + r"(?: AND value = '[^']*')? FOR UPDATE NOWAIT"
+                       r"|COMMENT ON (?:TABLE|INDEX) " + _NAME + r" IS " + _QUOTED + r"(?: " + _QUOTED + r")*"
+                       r"|COMMENT ON COLUMN %I\.%I IS %L")
+# The settings a block may set for its transaction: the search path, the wait for a lock, and the files' notes to
+# their own later blocks.
+_SETTING = re.compile(r"'(?:search_path|lock_timeout|m403\.(?:schema|absent|attempts)"
+                      r"|m407\.(?:schema|attempts|switch))'")
 
 
-def _do_blocks(sql):
-    """The text with each DO block as "DO block;", and the writes inside the
-    blocks (a built statement by its format string), whitespace folded."""
-    inner = []
-    for block in _DO_BLOCK.finditer(sql):
-        inner += [" ".join(s.split()) for s in _DO_WRITES.findall(block.group(2))]
-        inner += [m.group(1) if m.group(1) is not None else "EXECUTE without a format string"
-                  for m in _DO_BUILT.finditer(block.group(2))]
-    return _DO_BLOCK.sub("DO block;", sql), inner
+def _words(sql):
+    """The SQL as [(kind, text, the white space and comments before it)]."""
+    out, at, gap = [], 0, ""
+    while at < len(sql):
+        m = _SQL_WORD.match(sql, at)
+        assert m, "SQL that this reading does not know: %r" % sql[at:at + 50]
+        if m.lastgroup == "gap":
+            gap = m.group()
+        else:
+            out.append((m.lastgroup, m.group(), gap))
+            gap = ""
+        at = m.end()
+    return out
+
+
+def _said(words):
+    """The words as text again, comments left out and white space folded."""
+    return "".join((" " if gap and i else "") + text for i, (_, text, gap) in enumerate(words))
+
+
+def _closes(words, at):
+    """Where the parenthesis at `at` is closed, or -1."""
+    depth = 0
+    for i in range(at, len(words)):
+        depth += (words[i][1] == "(") - (words[i][1] == ")")
+        if depth == 0:
+            return i
+    return -1
+
+
+class _Block:
+    """One DO block, read as PL/pgSQL reads it: word by word, wherever its lines break, so a statement behind
+    THEN, ELSE, LOOP or BEGIN is read like any other. The reading is closed. A statement is control (a nested
+    block, IF, LOOP, FOR over a query, FOREACH), an assignment, a SELECT, a RAISE, a set_config of a known
+    setting that ends with the transaction, or a form of _HARMLESS; EVERY OTHER statement is handed back in
+    `writes` as it stands, for the caller to hold to its known forms, which names the one it does not know. An
+    expression calls a function of _READERS or the reading fails."""
+
+    def __init__(self, body):
+        tag = body[:body.index("$", 1) + 1]
+        self.words, self.at, self.writes = _words(body[len(tag):-len(tag)]), 0, []
+        self.block()
+        assert self.at == len(self.words), "a DO block goes on after its END: %s" % _said(self.words[self.at:])[:60]
+
+    def next(self):
+        return self.words[self.at][1].upper() if self.at < len(self.words) else ""
+
+    def take(self, *wanted):
+        for word in wanted:
+            assert self.next() == word, "a DO block has %r where %s belongs" % (self.next(), word)
+            self.at += 1
+
+    def upto(self, stop):
+        """The words before the next `stop` outside parentheses; `stop` is passed. A semicolon ends the search."""
+        start, depth = self.at, 0
+        while depth or self.next() != stop:
+            word = self.next()
+            assert word not in ("", ";"), \
+                "a statement of a DO block has no %s: %s" % (stop, _said(self.words[start:self.at])[:60])
+            depth += (word in ("(", "[")) - (word in (")", "]"))
+            self.at += 1
+        self.at += 1
+        return self.words[start:self.at - 1]
+
+    def block(self):
+        if self.next() == "DECLARE":
+            self.take("DECLARE")
+            while self.next() != "BEGIN":
+                self.declaration(self.upto(";"))
+        self.take("BEGIN")
+        self.statements("EXCEPTION", "END")
+        if self.next() == "EXCEPTION":
+            self.take("EXCEPTION")
+            while self.next() != "END":
+                self.take("WHEN")
+                self.reads(self.upto("THEN"))
+                self.statements("WHEN", "END")
+        self.take("END")
+
+    def declaration(self, words):
+        at = next((i for i, w in enumerate(words) if w[1] == ":="), len(words))
+        assert re.fullmatch(r"[a-z_]\w* (?:CONSTANT )?[a-z_]\w*(?:\[\])?", _said(words[:at])), \
+            "a DO block has a declaration that this reading does not know: %s" % _said(words)[:60]
+        self.reads(words[at + 1:])
+
+    def statements(self, *ends):
+        while self.next() not in ends:
+            self.statement()
+
+    def statement(self):
+        head = self.next()
+        if [w[1] for w in self.words[self.at + 1:self.at + 2]] == [":="]:
+            self.reads(self.upto(";")[2:])
+        elif head == "BEGIN":
+            self.block()
+            self.take(";")
+        elif head == "IF":
+            self.take("IF")
+            self.reads(self.upto("THEN"))
+            self.statements("ELSIF", "ELSE", "END")
+            while self.next() == "ELSIF":
+                self.take("ELSIF")
+                self.reads(self.upto("THEN"))
+                self.statements("ELSIF", "ELSE", "END")
+            if self.next() == "ELSE":
+                self.take("ELSE")
+                self.statements("END")
+            self.take("END", "IF", ";")
+        elif head in ("LOOP", "FOR", "FOREACH"):
+            over = self.upto("LOOP")
+            assert head == "LOOP" or [w[1].upper() for w in over[2:4]] == ["IN", "SELECT" if head == "FOR" else "ARRAY"], \
+                "a DO block loops over what this reading does not know: %s" % _said(over)[:60]
+            self.reads(over)
+            self.statements("END")
+            self.take("END", "LOOP", ";")
+        else:
+            self.plain(self.upto(";"))
+
+    def plain(self, words):
+        """A statement that is no control, or the one a block builds."""
+        said, first = _said(words), [w[1].upper() for w in words[:3]]
+        if first[:1] in (["SELECT"], ["RAISE"]):
+            self.reads(words[1:])
+        elif first == ["PERFORM", "SET_CONFIG", "("] and _closes(words, 2) == len(words) - 1 \
+                and [w[1].upper() for w in words[-3:]] == [",", "TRUE", ")"] and _SETTING.fullmatch(words[3][1]):
+            self.reads(words[3:])
+        elif first[:1] == ["EXECUTE"]:
+            self.built(words)
+        elif not _HARMLESS.fullmatch(said):
+            self.writes.append(said)
+
+    def built(self, words):
+        """EXECUTE format('<statement>', ...): the statement is read like any other. An EXECUTE of anything else,
+        a format that holds more than one statement, or one that puts in bare text (%s) is handed back as it is."""
+        statement = words[3][1][1:-1].replace("''", "'") if [w[0] for w in words[3:4]] == ["text"] else ""
+        if [w[1].upper() for w in words[1:3]] == ["FORMAT", "("] and statement and ";" not in statement \
+                and words[4][1] == "," and _closes(words, 2) == len(words) - 1 \
+                and set(re.findall(r"%.?", statement)) <= {"%I", "%L"}:
+            self.reads(words[4:])
+            self.plain(_words(statement))
+        else:
+            self.writes.append(_said(words))
+
+    def reads(self, words):
+        """An expression or a query: it changes no row, locks none, and calls only what _READERS names."""
+        for i, (kind, text, _gap) in enumerate(words):
+            assert kind != "body", "a DO block holds a dollar-quoted text: %s" % text[:60]
+            if kind != "name":
+                continue
+            assert text.upper() not in _ROW_WORDS, "a DO block writes inside an expression: %s" % _said(words[i:])[:60]
+            if [w[1] for w in words[i + 1:i + 2]] == ["("] and text.upper() not in _NO_CALL \
+                    and not (i and words[i - 1][1].upper() == "AS"):       # AS name (...): an alias, no call
+                assert text.lower() in _READERS and not (i and words[i - 1][1] == "."), \
+                    "a DO block calls a function that this reading does not know: %s" % _said(words[i:])[:60]
+
+
+def _statement_list(sql):
+    """(the file's statements, a DO block as the words "DO block"; the statements its blocks hand back)."""
+    stmts, inner, held = [], [], []
+    for word in _words(sql):
+        if word[1] != ";":
+            held.append(word)
+            continue
+        if [w[0] for w in held] == ["name", "body"] and held[0][1].upper() == "DO":
+            inner += _Block(held[1][1]).writes
+            held = [("name", "DO block", "")]
+        stmts.append(_said(held))
+        held = []
+    assert not held, "the file ends inside a statement: %s" % _said(held)[:60]
+    return stmts, inner
 
 
 def _migration_form(src):
@@ -1258,14 +1583,16 @@ def _migration_form(src):
     assert row and row.groups() == (R.SWITCH_KEY, R.SWITCH_ON) == ("player_reports_accept", "1"), row and row.groups()
     assert "DELETE FROM runtime_settings WHERE key = '%s';" % R.SWITCH_KEY in down
     assert "DROP TABLE IF EXISTS player_report_logs;" in down and "DROP TABLE IF EXISTS player_reports;" in down
-    for name, sql in (("the migration", up), ("the rollback", down)):
-        sql, inner = _do_blocks(sql)
-        stmts = [" ".join(s.split()) for s in sql.split(";") if s.strip()]
+    # 407 is released with 403 and rolled back with it or alone, so the rule reads the five files of the two.
+    others = tuple((n, src.get(n) or _read(os.path.join(SQL, n))) for n in OTHERS)
+    for name, sql in (("the migration", src["UP"]), ("the rollback", src["DOWN"])) + others:
+        stmts, inner = _statement_list(sql)
         assert stmts[0] == "BEGIN" and stmts[1].startswith("SET LOCAL lock_timeout = ") and stmts[-1] == "COMMIT", \
             "%s is not one explicit transaction (#340)" % name
         assert [s for s in stmts if s in ("BEGIN", "COMMIT")] == ["BEGIN", "COMMIT"], name
-        for s in stmts[2:-1] + inner:
-            assert GUARDED.match(s), "%s has a statement that cannot run twice: %s" % (name, s[:60])
+        for s in stmts[1:-1] + inner:
+            assert GUARDED.fullmatch(s) or name.startswith("rollback_") and _MARKED.fullmatch(s), \
+                "%s has a statement that cannot run twice: %s" % (name, s[:60])
     for key in ("UP", "DOWN"):                      # #697: a colon and a name is a bind, in a comment too
         for i, line in enumerate(src[key].split("\n"), 1):
             assert not re.search(r"(?<!:):[A-Za-z_]", line), "%s line %d: %s" % (key, i, line.strip()[:60])
@@ -1291,8 +1618,142 @@ def test_c1_a_statement_a_do_block_builds_is_held_to_the_same_forms():
     the format string is read as the statement, so DROP INDEX without IF
     EXISTS fails the rule."""
     _check(_migration_form,
-           lambda s: _replace(s, "DOWN", "DROP INDEX IF EXISTS %I", "DROP INDEX %I"),
+           lambda s: _replace(s, "DOWN", "EXECUTE format('DROP INDEX IF EXISTS ", "EXECUTE format('DROP INDEX "),
            _control_sql("DOWN", "BEGIN;"))
+
+
+# Each case below puts a DO block of its own before a file's COMMIT, the migration's unless it names another. The
+# rule must fail and name the statement the block holds, wherever on its line that statement stands.
+OTHERS = ("403_report_mode_parity.sql", "rollback_403_report_mode_parity.sql", "rollback_403_407_pair.sql")
+_PLANT = "\nDO $plant$\nDECLARE\n  n int := 0;\n  stmt text;\nBEGIN\n  %s\nEND $plant$;\n\nCOMMIT;"
+_OVERWRITE = "UPDATE runtime_settings SET value = '1' WHERE key = 'player_reports_accept';"
+
+
+def _with_block(statement, key="UP", plant=_PLANT):
+    src = _tree()
+    if key in OTHERS:
+        src[key] = _read(os.path.join(SQL, key))
+    return _replace(src, key, "\nCOMMIT;", plant % statement)
+
+
+def _refused(statement, named, *where):
+    """The run-twice rule fails on a file whose block holds `statement`, and says `named`."""
+    src = _with_block(statement, *where)
+    try:
+        _migration_form(src)
+    except AssertionError as e:
+        assert named in str(e), "refused, but not for the planted statement: %s" % e
+    else:
+        raise AssertionError("the rule lets it pass: %s" % statement)
+
+
+def test_c1_the_reading_takes_a_block_of_the_forms_it_knows():
+    """The control of the cases below: the same block with control, reads and harmless statements is green."""
+    _migration_form(_with_block(
+        "IF n = 0 THEN RAISE NOTICE 'none; of %', n; ELSIF n = 1 THEN n := 2; ELSE SELECT count(*) INTO n\n"
+        "    FROM pg_class c WHERE c.oid = to_regclass('players'); END IF;\n"
+        "  LOOP BEGIN LOCK TABLE runtime_settings IN ROW EXCLUSIVE MODE NOWAIT; EXIT; EXCEPTION WHEN\n"
+        "    lock_not_available THEN n := n + 1; PERFORM pg_sleep(0.2); END; END LOOP;\n"
+        "  PERFORM set_config('search_path', 'public, pg_temp', true); GET DIAGNOSTICS n = ROW_COUNT;\n"
+        "  PERFORM set_config('m407.switch', CASE WHEN n = 1 THEN 'written' ELSE 'met' END, true);\n"
+        "  COMMENT ON TABLE player_reports IS 'it''s known';\n"
+        "  PERFORM 1 FROM runtime_settings WHERE key = 'x' FOR UPDATE NOWAIT;\n"
+        "  FOREACH stmt IN ARRAY string_to_array('a,b', ',') LOOP EXECUTE format('DROP INDEX IF EXISTS %I', stmt);\n"
+        "  END LOOP;"))
+
+
+def test_c1_the_rule_reads_the_other_migration_and_its_two_rollbacks():
+    for name in OTHERS:
+        _refused(_OVERWRITE, name + " has a statement that cannot run twice: UPDATE runtime_settings SET value", name)
+
+
+def test_c1_a_write_on_the_line_of_its_then_is_read():
+    _refused("IF n = 0 THEN " + _OVERWRITE + " END IF;", "UPDATE runtime_settings SET value")
+
+
+def test_c1_a_write_on_the_line_of_its_elsif_is_read():
+    _refused("IF n = 1 THEN n := 2; ELSIF n = 0 THEN " + _OVERWRITE + " END IF;", "UPDATE runtime_settings SET value")
+
+
+def test_c1_a_write_on_the_line_of_its_else_is_read():
+    _refused("IF n = 1 THEN n := 2; ELSE " + _OVERWRITE + " END IF;", "UPDATE runtime_settings SET value")
+
+
+def test_c1_a_write_on_the_line_of_its_loop_is_read():
+    _refused("LOOP " + _OVERWRITE + " EXIT; END LOOP;", "UPDATE runtime_settings SET value")
+
+
+def test_c1_a_write_inside_a_nested_block_is_read():
+    _refused("BEGIN " + _OVERWRITE + " END;", "UPDATE runtime_settings SET value")
+
+
+def test_c1_a_write_of_an_exception_handler_is_read():
+    _refused("n := 1; EXCEPTION WHEN unique_violation THEN " + _OVERWRITE, "UPDATE runtime_settings SET value")
+
+
+def test_c1_a_write_behind_another_statement_on_its_line_is_read():
+    _refused("n := 1; " + _OVERWRITE, "UPDATE runtime_settings SET value")
+
+
+def test_c1_an_execute_of_a_variable_is_refused():
+    _refused("EXECUTE stmt;", "EXECUTE")
+
+
+def test_c1_a_built_text_is_one_statement_of_names_and_literals():
+    """A built statement is read by its format string: one statement, with nothing joined to it."""
+    _refused("EXECUTE format('DROP INDEX IF EXISTS %I; DELETE FROM players', 'x');", "DELETE FROM players")
+    _refused("EXECUTE format('DROP INDEX IF EXISTS %I', 'x') || stmt;", "|| stmt")
+
+
+def test_c1_a_built_text_takes_no_bare_text():
+    """%I and %L put in one name and one literal. %s puts in text as it stands, which can hold any statement, so it is
+    refused wherever it stands and whatever fills it."""
+    _refused("EXECUTE format('DROP INDEX IF EXISTS %s', stmt);", "DROP INDEX IF EXISTS %s")
+    _refused("EXECUTE format('DROP TABLE IF EXISTS %s.player_reports', stmt);", "DROP TABLE IF EXISTS %s.player_reports")
+    _refused("EXECUTE format('COMMENT ON TABLE player_reports IS ''%s''', stmt);", "player_reports IS ''%s''")
+    _refused("EXECUTE format('SELECT %s', 'a_function()');", "SELECT %s")
+
+
+def test_c1_a_file_sets_only_the_settings_it_is_known_to_set():
+    """A setting can change what a later statement does, so its name is of a closed list, in a block and outside."""
+    _refused("PERFORM set_config('session_replication_role', 'replica', true);", "PERFORM set_config('session_")
+    _refused("PERFORM set_config('plpgsql.variable_conflict', 'use_column', true);", "PERFORM set_config('plpgsql.")
+    _refused("session_replication_role = replica", "SET LOCAL session_replication_role", "UP",
+             "\nSET LOCAL %s;\nCOMMIT;")
+    _refused("lock_timeout = DEFAULT", "SET LOCAL lock_timeout = DEFAULT", "UP", "\nSET LOCAL %s;\nCOMMIT;")
+
+
+def test_c1_a_statement_of_an_unknown_form_is_refused_by_name():
+    """No list of writing words decides: what is none of the known forms is named, whatever its verb or its case."""
+    for statement, named in ((_OVERWRITE.lower(), "update runtime_settings set value"),
+                             ("MERGE INTO runtime_settings r USING players p ON true WHEN MATCHED THEN DELETE;", "MERGE INTO"),
+                             ("CALL a_procedure();", "CALL a_procedure"),
+                             ("COPY runtime_settings FROM '/tmp/x';", "COPY runtime_settings"),
+                             ("LOCK TABLE players IN SHARE MODE;", "LOCK TABLE players IN SHARE MODE"),
+                             ("WITH gone AS (DELETE FROM runtime_settings RETURNING 1) SELECT count(*) INTO n FROM gone;",
+                              "WITH gone AS (DELETE")):
+        _refused(statement, named)
+
+
+def test_c1_an_expression_calls_only_what_is_known_to_change_nothing():
+    for statement, named in (("PERFORM a_function();", "PERFORM a_function"),
+                             ("n := nextval('a_sequence');", "nextval("),
+                             ("IF a_function() THEN n := 1; END IF;", "a_function("),
+                             ("PERFORM set_config('search_path', 'public', false);", "set_config("),
+                             ("SELECT count(*) INTO n FROM players FOR UPDATE;", "UPDATE")):
+        _refused(statement, named)
+
+
+def test_c1_a_comment_sign_inside_a_quoted_text_hides_nothing():
+    _refused("RAISE NOTICE '--'; " + _OVERWRITE, "UPDATE runtime_settings SET value")
+
+
+def test_c1_a_form_that_runs_twice_is_read_to_its_last_word():
+    """A known beginning does not excuse what follows it."""
+    _refused("DELETE FROM runtime_settings WHERE key = 'x' OR true;", "WHERE key = 'x' OR")
+    _refused("DROP TABLE IF EXISTS player_reports CASCADE;", "CASCADE")
+    _refused("INSERT INTO runtime_settings (key, value) VALUES ('x', '1'), ('y', '1') ON CONFLICT (key) DO NOTHING;",
+             "VALUES ('x'")
 
 
 def test_c1_a_setting_that_outlives_its_transaction_is_still_named():
