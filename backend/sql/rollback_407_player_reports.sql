@@ -1,16 +1,18 @@
 -- rollback_407_player_reports.sql
 --
 -- Removes what 407_player_reports.sql made, and only that. 407 comments each
--- table and index it makes 'Made by migration 407.', and names the settings
--- row in player_reports' mark when its INSERT wrote that row; an object or a
--- row it met keeps its own state. This file drops each of the tables
--- player_report_filings, player_report_logs and player_reports that carries
--- 407's mark, with every filing, attached log and report stored in it, drops
--- an index 407 made on a table it met, and deletes the runtime_settings row
--- player_reports_accept when the mark says 407 wrote it; on a player_reports
--- 407 met, it then clears the mark 407 left there. A table, index or row that
--- stood before 407 stays as it stood. No other object references the three
--- tables. Re-runnable: a second run finds no mark and drops nothing.
+-- table and index it makes 'Made by migration 407.', and when its INSERT
+-- wrote the settings row player_reports_accept it writes a second row of
+-- runtime_settings beside it, key player_reports_accept.made_by, value
+-- 'migration 407'; an object or a row it met keeps its own state. This file
+-- compares each WHOLE comment, and that row's key and value, with what 407
+-- writes. It drops each of the tables player_report_filings,
+-- player_report_logs and player_reports that carries 407's mark, with every
+-- filing, attached log and report stored in it, drops an index 407 made on a
+-- table it met, and deletes the player_reports_accept row and the made_by row
+-- only when the made_by row is there. A table, index or row that stood before
+-- 407 stays as it stood. Re-runnable: a second run finds no mark and drops
+-- nothing.
 --
 -- THE SETTINGS ROW 407 WROTE IS DELETED WHATEVER ITS VALUE. The key has no
 -- reader without this lane, so an operator's '0' is not kept across a
@@ -26,7 +28,13 @@
 -- SEARCH PATH. As in 407: players and runtime_settings are resolved once on
 -- the session's search_path (permanent tables of one schema, or the file
 -- stops), and search_path is set, for this transaction only, to that schema
--- followed by pg_temp, so the marks are read and the drops made there.
+-- with the temporary schema last (set_config('search_path', s || ', pg_temp',
+-- true)), so a bare name reaches a temporary table of the session only when
+-- the schema has none. Every mark is read by the full name; the locks and the
+-- drops use bare names, each only on a table or index whose whole mark was
+-- read in the schema in the same attempt. What is dropped is of a table
+-- locked since then. The two settings rows are read and deleted after
+-- runtime_settings was found in the schema and locked.
 --
 -- LOCKS, each held until COMMIT, which follows the last statement at once
 -- (milliseconds on an idle box). The first block takes all of them before
@@ -34,12 +42,16 @@
 -- gives back every lock it took (a subtransaction) and starts again 0.2 s
 -- later, at most 25 times (about 5 s); then the file stops with SQLSTATE
 -- 55P03 (lock_not_available) and nothing changed: run the whole file again.
--- runtime_settings is locked NOWAIT ahead of players, but that lock does not cover a row of it another session holds: the DELETE of that row can wait up to lock_timeout (5 s) while players is held.
+-- players is last, so it is never held while the file waits.
 -- They are taken in 407's order, a report before its log, players last:
--- - runtime_settings: ROW EXCLUSIVE, on every run, for the DELETE.
+-- - runtime_settings: ROW EXCLUSIVE, on every run, for the DELETE (with ROW
+--   SHARE, for the two row locks). The made_by row and the
+--   player_reports_accept row come right after this lock, ahead of every other
+--   table: each is locked FOR UPDATE NOWAIT (the lock its DELETE takes) and
+--   deleted there, so a row another session has written and not yet committed
+--   ends the attempt like a table that is not free, and nothing touches
+--   runtime_settings once players is locked.
 -- - player_reports and player_report_logs: ACCESS EXCLUSIVE, for their drop.
---   (player_reports SHARE UPDATE EXCLUSIVE instead when the file only clears
---   407's mark on a player_reports 407 met.)
 -- - player_report_filings: ACCESS EXCLUSIVE, for its drop.
 -- - players: ACCESS EXCLUSIVE, last, to remove from players the triggers of
 --   the foreign keys of player_reports (reporter_id, reported_id, closed_by)
@@ -49,7 +61,7 @@
 -- On a second run the three tables are absent, nothing is dropped and
 -- players is not locked.
 -- The limits are 403's: lock_timeout bounds the wait of any lock a later
--- statement would still need (none, by the list above);
+-- statement would still need (none on the tables and rows named above);
 -- idle_in_transaction_session_timeout ends a session left open inside the
 -- transaction; statement_timeout bounds each statement; synchronous_commit =
 -- local keeps the COMMIT from waiting on the standby (391 and 401 explain
@@ -64,14 +76,11 @@ SET LOCAL synchronous_commit = local;
 DO $r407$
 DECLARE
   needed  CONSTANT text[] := ARRAY['runtime_settings', 'players'];
-  made    CONSTANT text := 'Made by migration 407.';
-  with_row CONSTANT text := 'Made by migration 407, with the player_reports_accept row.';
-  met_row CONSTANT text := 'Met by migration 407, which made the player_reports_accept row.';
+  mark7   CONSTANT text := 'Made by migration 407.';
   s       text;
   n       int;
   ns      int;
   tries   int := 0;
-  mark    text;
   reports boolean;
   logs    boolean;
   filings boolean;
@@ -88,27 +97,33 @@ BEGIN
     RAISE EXCEPTION '407 rollback % must be permanent tables of one schema on search_path % (found % of %, in % schema(s))',
       needed, current_setting('search_path'), n, cardinality(needed), ns;
   END IF;
+  -- The temporary schema last: a bare name below reaches it only when the schema has none (SEARCH PATH).
   PERFORM set_config('search_path', s || ', pg_temp', true);
   LOOP
     BEGIN
-      mark := obj_description(to_regclass('player_reports'), 'pg_class');
-      reports := coalesce(mark IN (made, with_row), false);
-      setting := coalesce(mark IN (with_row, met_row), false);
-      logs := coalesce(obj_description(to_regclass('player_report_logs'), 'pg_class') = made, false);
-      filings := coalesce(obj_description(to_regclass('player_report_filings'), 'pg_class') = made, false);
+      reports := coalesce(obj_description(to_regclass(s || '.player_reports'), 'pg_class') = mark7, false);
+      logs := coalesce(obj_description(to_regclass(s || '.player_report_logs'), 'pg_class') = mark7, false);
+      filings := coalesce(obj_description(to_regclass(s || '.player_report_filings'), 'pg_class') = mark7, false);
       SELECT coalesce(array_agg(u.i), '{}') INTO idx
         FROM unnest(ARRAY['ix_player_reports_status_time', 'ix_player_reports_reported_time',
                           'ix_player_report_filings_reporter_time'],
                     ARRAY['player_reports', 'player_reports', 'player_report_filings']) AS u(i, t)
-       WHERE obj_description(to_regclass(u.i), 'pg_class') = made
+       WHERE obj_description(to_regclass(s || '.' || u.i), 'pg_class') = mark7
          AND NOT (u.t = 'player_reports' AND reports)
          AND NOT (u.t = 'player_report_filings' AND filings);
       LOCK TABLE runtime_settings IN ROW EXCLUSIVE MODE NOWAIT;
+      -- 407's record of the switch row, and the row, before any other table.
+      PERFORM 1 FROM runtime_settings
+        WHERE key = 'player_reports_accept.made_by' AND value = 'migration 407' FOR UPDATE NOWAIT;
+      setting := FOUND;
+      IF setting THEN
+        PERFORM 1 FROM runtime_settings WHERE key = 'player_reports_accept' FOR UPDATE NOWAIT;
+DELETE FROM runtime_settings WHERE key = 'player_reports_accept';
+DELETE FROM runtime_settings WHERE key = 'player_reports_accept.made_by';
+      END IF;
       IF reports OR logs OR 'ix_player_reports_status_time' = ANY (idx)
          OR 'ix_player_reports_reported_time' = ANY (idx) THEN
         LOCK TABLE player_reports IN ACCESS EXCLUSIVE MODE NOWAIT;
-      ELSIF mark = met_row THEN
-        LOCK TABLE player_reports IN SHARE UPDATE EXCLUSIVE MODE NOWAIT;
       END IF;
       IF logs THEN
         LOCK TABLE player_report_logs IN ACCESS EXCLUSIVE MODE NOWAIT;
@@ -124,7 +139,7 @@ BEGIN
       tries := tries + 1;
       IF tries >= 25 THEN
         RAISE EXCEPTION USING ERRCODE = 'lock_not_available',
-          MESSAGE = format('407 rollback, a table this file locks was not free in %s attempts 0.2 s apart; '
+          MESSAGE = format('407 rollback, a lock this file needs was not free in %s attempts 0.2 s apart; '
                            'nothing changed, run the whole file again', tries);
       END IF;
       PERFORM pg_sleep(0.2);
@@ -141,12 +156,6 @@ DROP TABLE IF EXISTS player_report_logs;
   END IF;
   IF reports THEN
 DROP TABLE IF EXISTS player_reports;
-  END IF;
-  IF setting THEN
-DELETE FROM runtime_settings WHERE key = 'player_reports_accept';
-  END IF;
-  IF mark = met_row THEN
-    COMMENT ON TABLE player_reports IS NULL;
   END IF;
   RAISE NOTICE '407 rollback, dropped % table(s) and % index(es) 407 made, % the settings row; kept what 407 met; locks taken at attempt %',
     (filings::int + logs::int + reports::int), cardinality(idx),

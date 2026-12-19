@@ -76,10 +76,25 @@
 -- SEARCH PATH. The first block resolves the five tables it names once, on
 -- the session's search_path: each must be a permanent table and all five
 -- must stand in one schema, or the file stops. It then sets search_path, for
--- this transaction only (set_config, local), to that schema followed by
--- pg_temp, so every later name of the file (the DDL, the marks, the
--- post-check) resolves in that one schema and ovt_match_telemetry is created
--- beside the tables it extends. The rollback files resolve the same way.
+-- this transaction only, to that schema with the temporary schema last:
+-- set_config('search_path', s || ', pg_temp', true) in the first block.
+-- PostgreSQL searches pg_temp first only when the path does not name it. So a
+-- bare name reaches a temporary table of the session only when the schema has
+-- none of that name. Every existence check and the whole post-check name the
+-- schema in full; the locks, the DDL and the marks use bare names, each after
+-- such a check:
+-- - the four standing tables and players: found permanent in the schema by the
+--   resolution, before they are locked; the lock keeps each there until
+--   COMMIT, so the 11 ALTER TABLE lines and their marks meet the same tables.
+-- - ovt_match_telemetry: the first block asks for the schema's own table by
+--   its full name. When it stands it is locked; when not, players is locked
+--   and CREATE TABLE makes it in the first schema of the path, where alone it
+--   looks for a standing one.
+-- - idx_omt_match: asked for by its full name; CREATE INDEX makes it beside
+--   its table, which stands in the schema by then.
+-- - the marks: only on what the first block found absent by its full name and
+--   the statements above then made in the schema.
+-- The rollback files resolve the same way.
 --
 -- SHAPE. Every ADD COLUMN and the CREATE TABLE are LITERAL top-level
 -- statements with IF NOT EXISTS, the shape of the earlier column additions on
@@ -94,18 +109,28 @@
 --
 -- MARKS. The first block records what is absent before any statement of the
 -- file runs (each of the 11 columns, ovt_match_telemetry, idx_omt_match). The
--- marks block then comments each of those that now stands with the sentence
--- 'Made by migration 403.' (ovt_match_telemetry's comment ends with it). An
--- object that stood before keeps its own comment: the file met it.
--- rollback_403 removes only what carries the mark.
+-- marks block then comments each of those that now stands: a column and the
+-- index with 'Made by migration 403.', ovt_match_telemetry with a longer
+-- text that ends with that sentence. An object that stood before keeps its own
+-- comment: the file met it. rollback_403 and the pair rollback remove an
+-- object only when its whole comment equals the text written here (they hold
+-- the same texts), never by a part of it.
 --
 -- POST-CHECK. Before the COMMIT one block compares every object the file
 -- needs with this file's form, whether the file made it or met it: the 11
 -- columns and the 19 columns of ovt_match_telemetry (type, NOT NULL, no
 -- default), its primary key (match_id, player_id), its two foreign keys, and
--- idx_omt_match as the btree index on ovt_match_telemetry (match_id). Any
--- difference aborts the file and names every difference found. A met table
--- with more columns than these passes; one without them does not.
+-- idx_omt_match as the btree index on ovt_match_telemetry (match_id). It also
+-- refuses what could fail or change a write of the api, or keep a row from
+-- the standby: an ovt_match_telemetry that is not an ordinary permanent table
+-- (an unlogged one is empty on the standby), or that carries a further column
+-- the api's INSERT cannot leave out (NOT NULL without a default, generated,
+-- or of a domain), a further constraint or index, a foreign key leading to
+-- it, a trigger, a rule or row security; and one of the 11 columns that a
+-- constraint, an index, a trigger, a policy or a default already uses. A
+-- further column that may be NULL, or has a default, passes. Any difference
+-- aborts the file, names every difference found and leaves everything as it
+-- was.
 --
 -- Rollback: rollback_403_report_mode_parity.sql (drops what this file made;
 -- discards what it recorded). With 407: rollback_403_407_pair.sql.
@@ -125,7 +150,7 @@ DECLARE
   n      int;
   ns     int;
   tries  int := 0;
-  fresh  boolean;
+  fresh  boolean;   -- the schema has no ovt_match_telemetry
 BEGIN
   SELECT count(c.oid), count(DISTINCT c.relnamespace), min(c.relnamespace::regnamespace::text)
     INTO n, ns, s
@@ -136,13 +161,15 @@ BEGIN
     RAISE EXCEPTION '403: % must be permanent tables of one schema on search_path % (found % of %, in % schema(s))',
       needed, current_setting('search_path'), n, cardinality(needed), ns;
   END IF;
+  -- The temporary schema last: a bare name below reaches it only when the schema has none (SEARCH PATH).
   PERFORM set_config('search_path', s || ', pg_temp', true);
+  PERFORM set_config('m403.schema', s, true);   -- already quoted where it needs to be
   LOOP
     BEGIN
       LOCK TABLE team_matches IN ACCESS EXCLUSIVE MODE NOWAIT;
       LOCK TABLE team_match_telemetry IN ACCESS EXCLUSIVE MODE NOWAIT;
       LOCK TABLE ovt_matches IN ACCESS EXCLUSIVE MODE NOWAIT;
-      fresh := to_regclass('ovt_match_telemetry') IS NULL;
+      fresh := to_regclass(s || '.ovt_match_telemetry') IS NULL;
       IF NOT fresh THEN
         LOCK TABLE ovt_match_telemetry IN SHARE ROW EXCLUSIVE MODE NOWAIT;
       END IF;
@@ -173,12 +200,12 @@ BEGIN
                                 'kill_timeline', 'death_times', 'point_timeline', 'point_times',
                                 'deaths', 'death_times']) AS u(t, c)
              WHERE NOT EXISTS (SELECT 1 FROM pg_attribute a
-                                WHERE a.attrelid = to_regclass(u.t) AND a.attname = u.c
+                                WHERE a.attrelid = to_regclass(s || '.' || u.t) AND a.attname = u.c
                                   AND a.attnum > 0 AND NOT a.attisdropped)
             UNION ALL
             SELECT 'ovt_match_telemetry' WHERE fresh
             UNION ALL
-            SELECT 'idx_omt_match' WHERE to_regclass('idx_omt_match') IS NULL) x), ''), true);
+            SELECT 'idx_omt_match' WHERE to_regclass(s || '.idx_omt_match') IS NULL) x), ''), true);
 END $l403$;
 
 -- The 2v2 game's point events (team 1 is the left side).
@@ -250,13 +277,32 @@ END $k403$;
 -- POST-CHECK: every object the file needs, made or met, in this file's form.
 DO $p403$
 DECLARE
-  bad text[] := '{}';
-  r   record;
+  s    CONSTANT text := current_setting('m403.schema');
+  tele CONSTANT regclass := to_regclass(current_setting('m403.schema') || '.ovt_match_telemetry');
+  keys CONSTANT text[] := ARRAY['PRIMARY KEY (match_id, player_id)',
+                                'FOREIGN KEY (match_id) REFERENCES ovt_matches(id) ON DELETE CASCADE',
+                                'FOREIGN KEY (player_id) REFERENCES players(id)'];
+  -- ovt_match_telemetry's columns, all of which the api's INSERT names
+  cols CONSTANT text[] := ARRAY['match_id', 'player_id', 'fps_timeline', 'ping_timeline', 'ping_avg',
+                                'hit_timeline', 'block_timeline', 'damage_dealt_timeline', 'bullets_fired',
+                                'bullets_hit', 'blocks_activated', 'blocks_successful', 'keys_pressed',
+                                'active_seconds', 'damage_dealt', 'kills', 'deaths', 'kill_timeline',
+                                'death_times'];
+  bad  text[] := '{}';
+  r    record;
 BEGIN
   FOR r IN
     SELECT u.t, u.c, u.want, u.nn,
            format_type(a.atttypid, a.atttypmod) AS got, a.attnotnull AS got_nn,
-           pg_get_expr(d.adbin, d.adrelid) AS got_def
+           pg_get_expr(d.adbin, d.adrelid) AS got_def,
+           a.attidentity <> '' OR a.attgenerated <> ''
+             OR a.attcollation <> (SELECT ty.typcollation FROM pg_type ty WHERE ty.oid = a.atttypid) AS odd,
+           (SELECT string_agg(DISTINCT pg_describe_object(p.classid, p.objid, p.objsubid), ', ')
+              FROM pg_depend p
+             WHERE u.t <> 'ovt_match_telemetry' AND p.refclassid = 'pg_class'::regclass
+               AND p.refobjid = a.attrelid AND p.refobjsubid = a.attnum
+               AND p.classid IN ('pg_class'::regclass, 'pg_constraint'::regclass, 'pg_trigger'::regclass,
+                                 'pg_policy'::regclass, 'pg_attrdef'::regclass)) AS used
       FROM unnest(
              ARRAY['team_matches', 'team_matches', 'team_match_telemetry', 'team_match_telemetry',
                    'team_match_telemetry', 'team_match_telemetry', 'team_match_telemetry',
@@ -270,12 +316,7 @@ BEGIN
                    'ovt_match_telemetry'],
              ARRAY['point_timeline', 'point_times', 'damage_dealt', 'kills', 'deaths',
                    'kill_timeline', 'death_times', 'point_timeline', 'point_times',
-                   'deaths', 'death_times',
-                   'match_id', 'player_id', 'fps_timeline', 'ping_timeline', 'ping_avg',
-                   'hit_timeline', 'block_timeline', 'damage_dealt_timeline', 'bullets_fired',
-                   'bullets_hit', 'blocks_activated', 'blocks_successful', 'keys_pressed',
-                   'active_seconds', 'damage_dealt', 'kills', 'deaths', 'kill_timeline',
-                   'death_times'],
+                   'deaths', 'death_times'] || cols,
              ARRAY['character varying(512)', 'character varying(512)', 'integer', 'smallint',
                    'smallint', 'character varying(512)', 'character varying(512)',
                    'character varying(512)', 'character varying(512)', 'smallint',
@@ -288,37 +329,74 @@ BEGIN
              ARRAY[false, false, false, false, false, false, false, false, false, false, false,
                    true, true, false, false, false, false, false, false, false, false, false,
                    false, false, false, false, false, false, false, false]) AS u(t, c, want, nn)
-      LEFT JOIN pg_attribute a ON a.attrelid = to_regclass(u.t) AND a.attname = u.c
+      LEFT JOIN pg_attribute a ON a.attrelid = to_regclass(s || '.' || u.t) AND a.attname = u.c
                               AND a.attnum > 0 AND NOT a.attisdropped
       LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
   LOOP
-    IF r.got IS DISTINCT FROM r.want OR r.got_nn IS DISTINCT FROM r.nn OR r.got_def IS NOT NULL THEN
+    IF r.got IS DISTINCT FROM r.want OR r.got_nn IS DISTINCT FROM r.nn OR r.got_def IS NOT NULL
+       OR r.odd OR r.used IS NOT NULL THEN
       bad := bad || format('%s.%s is %s, not %s%s', r.t, r.c,
                            CASE WHEN r.got IS NULL THEN 'missing'
                                 ELSE r.got || CASE WHEN r.got_nn THEN ' NOT NULL' ELSE '' END
-                                     || coalesce(' DEFAULT ' || r.got_def, '') END,
+                                     || coalesce(' DEFAULT ' || r.got_def, '')
+                                     || CASE WHEN r.odd THEN ' with an identity, a generated value or another collation' ELSE '' END
+                                     || coalesce(' used by ' || r.used, '') END,
                            r.want, CASE WHEN r.nn THEN ' NOT NULL' ELSE '' END);
     END IF;
   END LOOP;
   FOR r IN
     SELECT u.kind, u.want
-      FROM unnest(ARRAY['p', 'f', 'f'],
-                  ARRAY['PRIMARY KEY (match_id, player_id)',
-                        'FOREIGN KEY (match_id) REFERENCES ovt_matches(id) ON DELETE CASCADE',
-                        'FOREIGN KEY (player_id) REFERENCES players(id)']) AS u(kind, want)
+      FROM unnest(ARRAY['p', 'f', 'f'], keys) AS u(kind, want)
      WHERE NOT EXISTS (SELECT 1 FROM pg_constraint pc
-                        WHERE pc.conrelid = to_regclass('ovt_match_telemetry')
+                        WHERE pc.conrelid = tele
                           AND pc.contype::text = u.kind AND pg_get_constraintdef(pc.oid) = u.want)
   LOOP
     bad := bad || format('ovt_match_telemetry has no %s', r.want);
   END LOOP;
   IF NOT EXISTS (SELECT 1 FROM pg_index x
-                  WHERE x.indexrelid = to_regclass('idx_omt_match')
-                    AND x.indrelid = to_regclass('ovt_match_telemetry')
+                  WHERE x.indexrelid = to_regclass(s || '.idx_omt_match')
+                    AND x.indrelid = tele
                     AND NOT x.indisunique AND x.indisvalid AND x.indpred IS NULL
                     AND regexp_replace(pg_get_indexdef(x.indexrelid), '^.* USING ', '') = 'btree (match_id)') THEN
     bad := bad || 'idx_omt_match is not the btree index on ovt_match_telemetry (match_id)'::text;
   END IF;
+  -- What a table this file met may not carry (POST-CHECK); each line is one difference.
+  FOR r IN
+    SELECT 'is not an ordinary permanent table' AS what
+      FROM pg_class c
+     WHERE c.oid = tele
+       AND (c.relkind <> 'r' OR c.relpersistence <> 'p' OR c.relispartition OR c.reloftype <> 0
+            OR EXISTS (SELECT 1 FROM pg_inherits i WHERE c.oid IN (i.inhrelid, i.inhparent)))
+    UNION ALL
+    SELECT 'has row security' FROM pg_class c
+     WHERE c.oid = tele AND (c.relrowsecurity OR c.relforcerowsecurity)
+    UNION ALL
+    SELECT format('has the further column %s %s%s, which the INSERT of the api cannot leave out', a.attname,
+                  format_type(a.atttypid, a.atttypmod), CASE WHEN a.attnotnull THEN ' NOT NULL' ELSE '' END)
+      FROM pg_attribute a JOIN pg_type ty ON ty.oid = a.atttypid
+     WHERE a.attrelid = tele AND a.attnum > 0 AND NOT a.attisdropped AND a.attname <> ALL (cols)
+       AND (a.attgenerated <> '' OR ty.typtype = 'd'
+            OR (a.attnotnull AND NOT a.atthasdef AND a.attidentity = ''))
+    UNION ALL
+    SELECT format('has the further constraint %s, %s', pc.conname, pg_get_constraintdef(pc.oid))
+      FROM pg_constraint pc
+     WHERE pc.conrelid = tele AND pc.contype <> 'n' AND pg_get_constraintdef(pc.oid) <> ALL (keys)
+    UNION ALL
+    SELECT format('is referenced by %s of %s', pc.conname, pc.conrelid::regclass)
+      FROM pg_constraint pc WHERE pc.confrelid = tele
+    UNION ALL
+    SELECT format('has the further index %s', x.indexrelid::regclass)
+      FROM pg_index x
+     WHERE x.indrelid = tele AND x.indexrelid IS DISTINCT FROM to_regclass(s || '.idx_omt_match')
+       AND NOT EXISTS (SELECT 1 FROM pg_constraint pc WHERE pc.conrelid = tele AND pc.conindid = x.indexrelid)
+    UNION ALL
+    SELECT format('has the trigger %s%s', g.tgname, CASE WHEN g.tgisinternal THEN ' switched off' ELSE '' END)
+      FROM pg_trigger g WHERE g.tgrelid = tele AND (NOT g.tgisinternal OR g.tgenabled <> 'O')
+    UNION ALL
+    SELECT format('has the rule %s', w.rulename) FROM pg_rewrite w WHERE w.ev_class = tele
+  LOOP
+    bad := bad || format('ovt_match_telemetry %s', r.what);
+  END LOOP;
   IF cardinality(bad) > 0 THEN
     RAISE EXCEPTION '403: % object(s) not in this file''s form: %', cardinality(bad), array_to_string(bad, '; ');
   END IF;

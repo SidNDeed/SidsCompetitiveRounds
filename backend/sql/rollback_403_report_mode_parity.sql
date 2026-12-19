@@ -7,13 +7,14 @@
 -- file. An api from the lane fails every 2v2, 1v2 and FFA report and submit
 -- once the columns are gone.
 --
--- ONLY WHAT 403 MADE. 403 comments each object it makes 'Made by migration
--- 403.' (ovt_match_telemetry's comment ends with that sentence) and leaves
--- an object it met with its own comment. This file drops ovt_match_telemetry
+-- ONLY WHAT 403 MADE. 403 comments each column and the index it makes 'Made
+-- by migration 403.' and ovt_match_telemetry with the longer text of
+-- mark_table below, and leaves an object it met with its own comment. This
+-- file compares the WHOLE comment with the text 403 writes, never a part of
+-- it: a table that stood before 403 stays, with its rows, even when its
+-- comment holds or ends with the same sentence. It drops ovt_match_telemetry
 -- only when it carries the mark (else idx_omt_match alone, when that index
--- carries it), and each of the 11 columns only when that column carries the
--- mark. A column or a table that stood before 403 ran stays, with what it
--- holds.
+-- carries it), and each of the 11 columns only when that column carries it.
 --
 -- DATA. Dropping the marked table and columns DISCARDS, with no copy: every
 -- point event, damage total, kill, death and death time recorded since the
@@ -25,8 +26,13 @@
 --
 -- SEARCH PATH. As in 403: the five tables are resolved once on the
 -- session's search_path (permanent tables of one schema, or the file stops),
--- and search_path is set, for this transaction only, to that schema followed
--- by pg_temp, so the marks are read and the drops made in that one schema.
+-- and search_path is set, for this transaction only, to that schema with the
+-- temporary schema last (set_config('search_path', s || ', pg_temp', true)),
+-- so a bare name reaches a temporary table of the session only when the
+-- schema has none. Every mark is read by the full name; the locks and the
+-- drops use bare names, each only on a table, column or index whose whole
+-- mark was read in the schema in the same attempt. What is dropped is of a
+-- table locked since then.
 --
 -- LOCKS, each ACCESS EXCLUSIVE and held until COMMIT, which follows at once
 -- (milliseconds on an idle box), and each only when this run drops something
@@ -55,6 +61,12 @@ DECLARE
   needed CONSTANT text[] := ARRAY['team_matches', 'team_match_telemetry', 'ovt_matches',
                                   'ffa_match_players', 'players'];
   mark   CONSTANT text := 'Made by migration 403.';
+  -- 403's own text, whole; the pair rollback holds the same.
+  mark_table CONSTANT text :=
+    'Per-seat 1v2 telemetry (migration 403), the team_match_telemetry shape plus '
+    'damage_dealt, kills, deaths, kill_timeline and death_times. Rows exist only '
+    'for seats whose blob reached the reporter; NULL = not recorded (#257). '
+    'Made by migration 403.';
   s      text;
   n      int;
   ns     int;
@@ -74,12 +86,13 @@ BEGIN
     RAISE EXCEPTION '403 rollback: % must be permanent tables of one schema on search_path % (found % of %, in % schema(s))',
       needed, current_setting('search_path'), n, cardinality(needed), ns;
   END IF;
+  -- The temporary schema last: a bare name below reaches it only when the schema has none (SEARCH PATH).
   PERFORM set_config('search_path', s || ', pg_temp', true);
   LOOP
     BEGIN
-      drop_table := coalesce(obj_description(to_regclass('ovt_match_telemetry'), 'pg_class') LIKE '%' || mark, false);
+      drop_table := coalesce(obj_description(to_regclass(s || '.ovt_match_telemetry'), 'pg_class') = mark_table, false);
       drop_index := NOT drop_table
-                    AND coalesce(obj_description(to_regclass('idx_omt_match'), 'pg_class') = mark, false);
+                    AND coalesce(obj_description(to_regclass(s || '.idx_omt_match'), 'pg_class') = mark, false);
       SELECT coalesce(array_agg(u.t || '.' || u.c ORDER BY u.o), '{}'),
              coalesce(array_agg(DISTINCT u.t), '{}')
         INTO cols, tabs
@@ -90,7 +103,7 @@ BEGIN
                     ARRAY['point_timeline', 'point_times', 'damage_dealt', 'kills', 'deaths',
                           'kill_timeline', 'death_times', 'point_timeline', 'point_times',
                           'deaths', 'death_times']) WITH ORDINALITY AS u(t, c, o)
-        JOIN pg_attribute a ON a.attrelid = to_regclass(u.t) AND a.attname = u.c
+        JOIN pg_attribute a ON a.attrelid = to_regclass(s || '.' || u.t) AND a.attname = u.c
                            AND a.attnum > 0 AND NOT a.attisdropped
        WHERE col_description(a.attrelid, a.attnum) = mark;
       IF 'team_matches' = ANY (tabs) THEN
