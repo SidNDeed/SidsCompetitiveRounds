@@ -283,8 +283,15 @@ ENV_ALLOWED = {"PGCLIENTENCODING": "UTF8"}
 # 1157 -> 1221, record 439 -> 455, run 390 -> 406, test_zz 30 -> 46; every
 # other count is unchanged. Computed from the cost rule on the merged tree,
 # not measured on a seat.
+# On the SQL fix of landing 2 (claude/l2fix-sql-1218, 18 Dec 2026) one file
+# joins: rollback_403_407_pair.sql, the one rollback of the entry that carries
+# 403 and 407. It is a rollback file with no numbered file and no resume file
+# of its own and no d2_seed prerequisite, at rollback_401's cost (one test_zz
+# start, two _connect opens). So _connect 1221 -> 1223, test_zz 46 -> 47;
+# every other count is unchanged. Computed from the cost rule, not measured on
+# a seat.
 OPEN_COUNTS = {
-    "_admin": 315, "_clone_with_oid": 2, "_connect": 1221, "_fetchval": 6, "_orm": 1,
+    "_admin": 315, "_clone_with_oid": 2, "_connect": 1223, "_fetchval": 6, "_orm": 1,
     "_probe_problems": 2, "_r10_authid_reading": 1, "_r10_inplace_bound": 1,
     "_r10_outside_across_drop": 2, "_r10_routes": 1, "_r10_settings": 2, "_r9_databases": 1,
     "_template_problem": 3, "_whoami": 3}
@@ -292,7 +299,7 @@ START_COUNTS = {
     "_apply_tail": 2, "_blobs": 1, "_build": 1, "_build.<locals>.record": 455,
     "_build.<locals>.run": 406, "_git": 2, "_route_run": 56,
     "test_migrations_are_applied_from_the_object_store": 2,
-    "test_zz_rollback_and_resume_files_do_not_change_mail_inbox_rev": 46}
+    "test_zz_rollback_and_resume_files_do_not_change_mail_inbox_rev": 47}
 
 REUSE_REFUSAL = ("D2_REUSE_DB is set: the chain was not built in this run, so the run is not "
                  "one the packet cites (ruling FOUR-R11-A17 (g))")

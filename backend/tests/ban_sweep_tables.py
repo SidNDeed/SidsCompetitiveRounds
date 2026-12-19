@@ -160,6 +160,8 @@ TABLE_CLASSES = {
     "player_card_tiers": (LEFT, "card tier choices; preferences"),
     "player_items": (LEFT, "owned items; inventory"),
     "player_region_pings": (LEFT, "ping measurements; history"),
+    "player_report_filings": (LEFT, "one row per accepted player report, its reporter and time only: the submit "
+                                    "route's 24-hour count; a ledger"),
     "player_report_logs": (LEFT, "the client log a player report carries; evidence, and it goes with its report"),
     "player_reports": (LEFT, "player reports and their triage; records"),
     "player_tournament_penalty": (LEFT, "a tournament penalty cache"),

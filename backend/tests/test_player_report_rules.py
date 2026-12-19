@@ -1207,7 +1207,9 @@ def _migration_lists(src):
     foreign = re.findall(r"(\w+)\s+UUID\s+(?:NOT NULL|NULL|PRIMARY KEY)\s+REFERENCES (\w+)\(id\) ON DELETE (CASCADE|SET NULL)", up)
     assert sorted(foreign) == sorted([("reporter_id", "players", "CASCADE"), ("reported_id", "players", "CASCADE"),
                                       ("closed_by", "players", "SET NULL"),
-                                      ("report_id", "player_reports", "CASCADE")]), foreign
+                                      ("report_id", "player_reports", "CASCADE"),
+                                      # player_report_filings.reporter_id
+                                      ("reporter_id", "players", "CASCADE")]), foreign
 
 
 def test_the_migrations_closed_lists_and_caps_are_the_rules_own():
@@ -1222,7 +1224,27 @@ GUARDED = re.compile(r"(CREATE TABLE IF NOT EXISTS |CREATE INDEX IF NOT EXISTS |
                      r"|ALTER TABLE player_report_logs ALTER COLUMN gz SET STORAGE EXTERNAL$"
                      # SET LOCAL <name> = <value> sets a parameter for its own transaction only, so it runs twice;
                      # exactly that form (a quoted literal or one word), never SET in general
-                     r"|SET LOCAL [a-z_]+ = (?:'[^']*'|[a-z0-9_]+)$)")
+                     r"|SET LOCAL [a-z_]+ = (?:'[^']*'|[a-z0-9_]+)$"
+                     # an index goes only as DROP INDEX IF EXISTS; a DO block stands in the statement list as the
+                     # words "DO block", and every write inside it is held to these forms by _do_blocks
+                     r"|DROP INDEX IF EXISTS |DO block$)")
+# A DO block: its dollar tag, its body, the same tag closing it.
+_DO_BLOCK = re.compile(r"\bDO (\$[a-z0-9]*\$)(.*?)\1;", re.S)
+# Inside a block a statement that writes starts its own line; a statement the block builds is read by its
+# format string, and an EXECUTE with no format string is a write the rule cannot read.
+_DO_WRITES = re.compile(r"^[ \t]*((?:CREATE|DROP|ALTER|INSERT|UPDATE|DELETE|TRUNCATE)\b[^;]*)", re.M)
+_DO_BUILT = re.compile(r"\bEXECUTE\s+format\('([^']*)'|\bEXECUTE\b")
+
+
+def _do_blocks(sql):
+    """The text with each DO block as "DO block;", and the writes inside the
+    blocks (a built statement by its format string), whitespace folded."""
+    inner = []
+    for block in _DO_BLOCK.finditer(sql):
+        inner += [" ".join(s.split()) for s in _DO_WRITES.findall(block.group(2))]
+        inner += [m.group(1) if m.group(1) is not None else "EXECUTE without a format string"
+                  for m in _DO_BUILT.finditer(block.group(2))]
+    return _DO_BLOCK.sub("DO block;", sql), inner
 
 
 def _migration_form(src):
@@ -1235,11 +1257,12 @@ def _migration_form(src):
     assert "DELETE FROM runtime_settings WHERE key = '%s';" % R.SWITCH_KEY in down
     assert "DROP TABLE IF EXISTS player_report_logs;" in down and "DROP TABLE IF EXISTS player_reports;" in down
     for name, sql in (("the migration", up), ("the rollback", down)):
+        sql, inner = _do_blocks(sql)
         stmts = [" ".join(s.split()) for s in sql.split(";") if s.strip()]
         assert stmts[0] == "BEGIN" and stmts[1].startswith("SET LOCAL lock_timeout = ") and stmts[-1] == "COMMIT", \
             "%s is not one explicit transaction (#340)" % name
         assert [s for s in stmts if s in ("BEGIN", "COMMIT")] == ["BEGIN", "COMMIT"], name
-        for s in stmts[2:-1]:
+        for s in stmts[2:-1] + inner:
             assert GUARDED.match(s), "%s has a statement that cannot run twice: %s" % (name, s[:60])
     for key in ("UP", "DOWN"):                      # #697: a colon and a name is a bind, in a comment too
         for i, line in enumerate(src[key].split("\n"), 1):
@@ -1250,6 +1273,24 @@ def test_c1_the_migration_writes_the_switch_on_and_both_files_can_run_twice():
     _check(_migration_form,
            lambda s: _replace(s, "UP", "VALUES ('player_reports_accept', '1')", "VALUES ('player_reports_accept', '0')"),
            _control_sql("UP", "BEGIN;"))
+
+
+def test_c1_a_write_inside_a_do_block_is_held_to_the_run_twice_forms():
+    """407 writes from DO blocks: a CREATE INDEX there without IF NOT EXISTS
+    fails the rule as it would at the top level."""
+    _check(_migration_form,
+           lambda s: _replace(s, "UP", "CREATE INDEX IF NOT EXISTS ix_player_reports_status_time",
+                              "CREATE INDEX ix_player_reports_status_time"),
+           _control_sql("UP", "BEGIN;"))
+
+
+def test_c1_a_statement_a_do_block_builds_is_held_to_the_same_forms():
+    """The rollback drops the indexes 407 made through EXECUTE format(...):
+    the format string is read as the statement, so DROP INDEX without IF
+    EXISTS fails the rule."""
+    _check(_migration_form,
+           lambda s: _replace(s, "DOWN", "DROP INDEX IF EXISTS %I", "DROP INDEX %I"),
+           _control_sql("DOWN", "BEGIN;"))
 
 
 def test_c1_a_setting_that_outlives_its_transaction_is_still_named():
