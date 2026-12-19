@@ -241,14 +241,21 @@ ENV_ALLOWED = {"PGCLIENTENCODING": "UTF8"}
 # start, two _connect opens). So _connect 1197 -> 1209, record 449 -> 452,
 # run 400 -> 403, test_zz 40 -> 43; every other count is unchanged. Computed
 # from the cost rule at the closing, not measured on a seat.
+# Then 444_async_lb_concede_repair.sql (TOUR-CONCEDE-1219), with no rollback
+# file, no d2_seed prerequisite (SEEDS names no 444 file) and no resume file:
+# the numbered file at 401's cost (one run start, one record start, two
+# _connect opens) and no rollback file's. So _connect 1209 -> 1211, record
+# 452 -> 453, run 403 -> 404, test_zz stays 43; every other count is
+# unchanged. Computed from the cost rule and measured on a seat at teardown,
+# 19 Dec.
 OPEN_COUNTS = {
-    "_admin": 315, "_clone_with_oid": 2, "_connect": 1209, "_fetchval": 6, "_orm": 1,
+    "_admin": 315, "_clone_with_oid": 2, "_connect": 1211, "_fetchval": 6, "_orm": 1,
     "_probe_problems": 2, "_r10_authid_reading": 1, "_r10_inplace_bound": 1,
     "_r10_outside_across_drop": 2, "_r10_routes": 1, "_r10_settings": 2, "_r9_databases": 1,
     "_template_problem": 3, "_whoami": 3}
 START_COUNTS = {
-    "_apply_tail": 2, "_blobs": 1, "_build": 1, "_build.<locals>.record": 452,
-    "_build.<locals>.run": 403, "_git": 2, "_route_run": 56,
+    "_apply_tail": 2, "_blobs": 1, "_build": 1, "_build.<locals>.record": 453,
+    "_build.<locals>.run": 404, "_git": 2, "_route_run": 56,
     "test_migrations_are_applied_from_the_object_store": 2,
     "test_zz_rollback_and_resume_files_do_not_change_mail_inbox_rev": 43}
 
