@@ -997,7 +997,7 @@
           ],
           "main",
           "delete_player_data",
-          "da503c9ee1553674794d138ef9be0e5f07d55273"
+          "4a7d4ae6405ff1b2c8e16c01bed36492615865b9"
         ],
         [
           "/api/v1/players/{steam_id}/ffa-history",
@@ -1213,7 +1213,7 @@
           ],
           "main",
           "team_all_series_paged",
-          "d1d80d33a656a40ab85292d2a1ba2efc48e480d4"
+          "5c7343c8502795b1a422feee08914708e4b70a9b"
         ],
         [
           "/api/v1/team/leaderboard",
@@ -1948,7 +1948,7 @@
           ],
           "main",
           "health_check",
-          "0a698bbf8cd652d40e967427eead76f7c94e0ecb"
+          "266a0673f385370c05a58fa03b4a312df8c90e96"
         ],
         [
           "/api/v1/i18n/approved",
@@ -3287,7 +3287,7 @@
           ],
           "main",
           "get_set_report",
-          "fcbddae417b38a6e22bbd963e95553147f627c55"
+          "8c862017309bca8928d5381adcf7f9c007970709"
         ],
         [
           "/api/v1/admin/pc/portrait/clear",
@@ -4247,7 +4247,7 @@
           ],
           "player_reports",
           "admin_player_report_log",
-          "d1b5fbb5f637b99b8240929f773651df12e88c45"
+          "4ec00666b4af4e2d0829e8457c16cfcdd74eddea"
         ],
         [
           "/api/v1/player-reports",
@@ -4256,7 +4256,7 @@
           ],
           "player_reports",
           "submit_player_report",
-          "960c57b7f62477d9506fa155d459ed1ca6a7750d"
+          "e9a22f29a4acddce7c30fbfcc9d4471037a274cb"
         ],
         [
           "/api/v1/player-reports/games",
@@ -4265,7 +4265,7 @@
           ],
           "player_reports",
           "my_reportable_games",
-          "121cd7853da00b9c6981b5df9563c9434da195ac"
+          "aaca63f069de0b303fd02bb8f2fd0c19538b0fd1"
         ]
       ]
     }
