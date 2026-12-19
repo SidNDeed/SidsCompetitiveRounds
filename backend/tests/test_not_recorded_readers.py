@@ -100,8 +100,8 @@ def _or_zero(node):
 
 
 def _transport_problems(text):
-    """Every dict literal of main.py that serves one of the five counters under its own
-    key serves the stored value, or main's 0 only by the caller's own statement
+    """Every dict literal of main.py that carries one of the five counters under its own
+    key carries the stored value, or main's 0 only by the caller's own statement
     (main._history_counter, landing 2 fix R1): never an unconditional `value or 0`."""
     out, seen = [], 0
     for node in ast.walk(ast.parse(text)):
