@@ -4,7 +4,7 @@
   "generator": "backend/tests/session_report_base_gen.py",
   "plant_seed": 16016,
   "planted_input": "backend/tests/test_session_report.py's world with uuid4 drawn from plant_seed and its players named Planted 1..6; the strict session passing for its identities; the forms",
-  "input_sha256": "4000387bb80deede4a0705b93abaad1571679acd6858e2bba08d6d3cd1764e28",
+  "input_sha256": "3ebba363b8a743f67311b61f6695508b54747d04b3ce3188a598f42d6f52cb9d",
   "forms": [
    "CALLER series=SERIES",
    "CALLER match=M1",
