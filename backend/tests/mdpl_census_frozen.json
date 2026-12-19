@@ -5282,6 +5282,7 @@
    "pending_dms / UPDATE",
    "player_bans / NO KEY UPDATE",
    "player_blocks / UPDATE",
+   "player_report_filings / UPDATE",
    "player_reports / NO KEY UPDATE",
    "player_reports / UPDATE",
    "players / KEY SHARE",

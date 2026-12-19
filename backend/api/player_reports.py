@@ -29,21 +29,26 @@ report's state to a player; the reported player is sent nothing; the submit's
 answer carries no id; the bot has no reader here.
 
 THE TWO GET ROUTES FOR PLAYERS AND ADMINS NEVER WRITE. The only statements that
-write are in the two POST routes: the submit (one report row, at most one log
-row, the retention DELETE) and the close (one UPDATE, its one moderator-log
-record through main._modlog_write, the retention DELETE).
+write are in the two POST routes: the submit (one report row, its filing, the
+clean-up of its reporter's old filings, at most one log row, the retention
+DELETE) and the close (one UPDATE, its one moderator-log record through
+main._modlog_write, the retention DELETE).
 Both refuse on a read replica.
 
-THE SUBMIT'S TRANSACTIONS. Rules 1 and 2 are read, then the body, then rules 5
-to 9 are decided once without locks. Only if a log is attached, that read
-transaction is ended and the log is compressed on the auto-log CPU pool with a
-ceiling, holding no connection. Then, in one transaction: the identity locks
-of the reporter and the reported player (the locks account deletion takes),
-the session again, rules 5 to 9 again, the INSERTs and the retention DELETE.
-A log that could not be prepared BEFORE that transaction (over its stored cap,
-or the pool did not finish) leaves the report to be written alone and the
-answer says log_stored false. An error INSIDE the transaction fails the
-request: nothing is written and nothing is retried.
+THE SUBMIT'S TRANSACTIONS. Rules 1 and 2, and rule 3 over the declared length,
+are decided before the body is read; rule 3 over the bytes read while it is
+read; then rule 4, and rules 5 to 9 once without locks (the rules module's
+docstring, WHEN EACH CHECK REFUSES, says which step decides each refusal).
+Only if a log is attached, that read transaction is ended and the log is
+compressed on the auto-log CPU pool with a ceiling, holding no connection.
+Then, in one transaction: the identity locks of the reporter and the reported
+player (the locks account deletion takes), the session again, rules 5 to 9
+again, the INSERTs (the report, its filing, its log), the clean-up of the
+reporter's old filings and the retention DELETE. A log that could not be
+prepared BEFORE that transaction (over its stored cap, or the pool did not
+finish) leaves the report to be written alone and the answer says log_stored
+false. An error INSIDE the transaction fails the request: nothing is written
+and nothing is retried.
 """
 
 import json as _plr_json
@@ -142,8 +147,14 @@ SWITCH_SQL = "SELECT value FROM runtime_settings WHERE key = :k"
 PLAYER_SQL = "SELECT id FROM players WHERE steam_id = :s AND deleted_at IS NULL"
 DUPLICATE_SQL = ("SELECT 1 FROM player_reports WHERE reporter_id = :rp AND game_kind = :k"
                  " AND game_id = :g AND reported_id = :rd")
-RECENT_SQL = ("SELECT COUNT(*) FROM player_reports WHERE reporter_id = :rp"
-              " AND created_at > now() - INTERVAL '24 hours'")
+# Rule 9 counts filings, not reports: one filing for each accepted report,
+# the reporter and the time. Account deletion deletes the reports that name
+# the deleted account and leaves their filings, so it lowers no reporter's
+# count, and deletes the deleted account's own filings by its own statement
+# (main.delete_player_data). The window is the database's clock and a fixed
+# interval.
+RECENT_SQL = ("SELECT COUNT(*) FROM player_report_filings WHERE reporter_id = :rp"
+              " AND filed_at > now() - INTERVAL '24 hours'")
 MY_REPORTS_SQL = ("SELECT game_kind, game_id, reported_id FROM player_reports WHERE reporter_id = :rp"
                   " AND game_ended_at > now() - " + _WINDOW)       # the games statement's own window
 
@@ -157,6 +168,16 @@ ON CONFLICT ON CONSTRAINT player_reports_once DO NOTHING
 RETURNING id
 """
 INSERT_LOG_SQL = "INSERT INTO player_report_logs (report_id, gz, raw_chars) VALUES (:id, :gz, :n)"
+# The filing of an accepted report, at the database's clock.
+INSERT_FILING_SQL = "INSERT INTO player_report_filings (reporter_id, filed_at) VALUES (:rp, now())"
+# The clean-up: the reporter's own filings past twice the counted window.
+# THE BOUND: a clean-up removes no row that any count can still see, unless
+# that count's transaction is more than 24 hours old. A count's window ends
+# at now() of its own transaction, which may have begun before this one; a
+# filing deleted here is older than 48 hours at this transaction's now(), so
+# only a transaction begun more than 24 hours earlier still counts it.
+PRUNE_FILINGS_SQL = ("DELETE FROM player_report_filings WHERE reporter_id = :rp"
+                     " AND filed_at < now() - INTERVAL '48 hours'")
 
 # _plr.log_readable, negated, in SQL: the stored logs no reader serves any
 # more. It runs inside the two POST transactions and nowhere else;
@@ -177,6 +198,17 @@ def _plr_refuse(refusal):
     raise _PlrHttpError(status_code=refusal.status, detail={"error": refusal.code})
 
 
+def _plr_log_id(account_id) -> str:
+    """An account id as a log line of these routes carries it: "..." and its
+    last four characters, "?" for none, never the whole id (FENCE-R1 M1, the
+    log privacy rule). The form of record is the bot's _discord_tail
+    (backend/discord_bot.py); this module cannot import it, because the api
+    image is built from backend/api alone. test_player_report_l2fix.py holds
+    the two to the same answers."""
+    s = str(account_id or "")
+    return ("..." + s[-4:]) if s else "?"
+
+
 async def _plr_session(request, db):
     """(the account the request's session names, whether that session is
     known, unexpired and Steam-verified for it), through main's two readers."""
@@ -188,8 +220,9 @@ async def _plr_session(request, db):
 
 
 async def _player_gate(request, db, declared_length):
-    """Rules 1 to 3 for both player routes; returns the session's account. The
-    switch is read only for a request whose session already passed, so a
+    """Rules 1 and 2, and rule 3 over the declared length (the games route
+    declares none), for both player routes; returns the session's account.
+    The switch is read only for a request whose session already passed, so a
     request without one stops at the session read."""
     steam_id, verified = await _plr_session(request, db)
     switch = None
@@ -262,7 +295,8 @@ async def submit_player_report(request: _PlrRequest, db: _PlrDb = _plr_depends(_
     if main.IS_REPLICA:
         main._replica_skip("player_report_submit")
         raise _PlrHttpError(status_code=503, detail={"error": "read_replica"})
-    # Rules 1 to 3, before a byte of the body is read.
+    # Rules 1 and 2, and rule 3 over the declared length, before a byte of the
+    # body is read; rule 3 over the bytes read is decided while _read_body reads.
     steam_id = await _player_gate(request, db, request.headers.get("content-length"))
     raw = await _read_body(request)
     try:
@@ -273,9 +307,11 @@ async def submit_player_report(request: _PlrRequest, db: _PlrDb = _plr_depends(_
     if refusal is not None:
         _plr_refuse(refusal)
 
-    # Rules 5 to 9 once WITHOUT the locks: a report that will be refused costs
-    # no compression, and no identity lock is taken for an account that is not
-    # a player of one of the caller's own listed games.
+    # Rules 5 to 9 a first time, WITHOUT the locks: a report refused HERE costs
+    # no compression (one refused by the second reading below, or by the
+    # INSERT's constraint, was compressed for nothing), and no identity lock is
+    # taken for an account that is not a player of one of the caller's own
+    # listed games.
     refusal = _plr.decide_submit(*await _facts(db, steam_id, sub))
     if refusal is not None:
         _plr_refuse(refusal)
@@ -287,7 +323,10 @@ async def submit_player_report(request: _PlrRequest, db: _PlrDb = _plr_depends(_
     # The write transaction. The identity locks are the ones account deletion
     # takes: a deletion of either account that got there first is seen below
     # (the session is gone, or the player is no longer listed), and one that
-    # comes second waits and then deletes the row written here.
+    # comes second waits and then deletes the row written here. Every submit
+    # of one reporter takes that reporter's lock here and holds it to its
+    # commit, so rule 9's count below and the filing's INSERT are one step
+    # for that reporter: a second submit counts the first one's filing.
     await main._identity_lock_many(db, [steam_id, sub.reported_steam_id])
     if not await main._strict_steam_session_ok(request, steam_id, db):
         raise _PlrHttpError(status_code=_plr.SESSION_REQUIRED.status, detail={"error": _plr.SESSION_REQUIRED.code})
@@ -301,6 +340,8 @@ async def submit_player_report(request: _PlrRequest, db: _PlrDb = _plr_depends(_
         "g": game.game_id, "e": game.ended_at, "r": sub.reason, "d": sub.details})).first()
     if stored is None:
         _plr_refuse(_plr.ALREADY_REPORTED)
+    await db.execute(_plr_sql(INSERT_FILING_SQL), {"rp": reporter_id})
+    await db.execute(_plr_sql(PRUNE_FILINGS_SQL), {"rp": reporter_id})
     if gz is not None:
         await db.execute(_plr_sql(INSERT_LOG_SQL), {"id": report_id, "gz": gz, "n": raw_chars})
     await db.execute(_plr_sql(RETENTION_SQL))
@@ -450,7 +491,7 @@ async def admin_player_report_log(
         raise _PlrHttpError(503, "Log read unavailable")
     except ValueError as ex:
         raise _PlrHttpError(413, str(ex))
-    print(f"[PLAYER-REPORT] log of {rid} downloaded by {admin_steam_id} ({len(body)} chars; "
+    print(f"[PLAYER-REPORT] log of {rid} downloaded by {_plr_log_id(admin_steam_id)} ({len(body)} chars; "
           f"redacted credential={counts['credential']})")
     disposition = f'attachment; filename="player-report-{rid}.log"'
     return _PlrPlainText(content=body, headers={

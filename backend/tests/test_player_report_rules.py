@@ -172,7 +172,7 @@ OK_BODY = {"game_kind": "2v2", "game_id": str(uuid.UUID(int=11)),
 TICKET = "Session Ticket: " + "AB12" * 16          # the credential rule's own shape, 64 hex
 
 
-# -- rules 1 to 3: decided from facts that need no body --------------------------
+# -- rules 1 to 3: before the body is read, and rule 3 again while it is read ----
 
 def _r1(src):
     R = _rules(src)
@@ -648,14 +648,14 @@ ROUTE_TABLE = (("POST", PATHS[0], "submit_player_report"), ("GET", PATHS[1], "my
                ("POST", PATHS[4], "admin_close_player_report"))
 POSTS = {"submit_player_report", "admin_close_player_report"}
 GETS = {"my_reportable_games", "admin_list_player_reports", "admin_player_report_log"}
-WRITERS = {"INSERT_SQL", "INSERT_LOG_SQL", "RETENTION_SQL", "CLOSE_SQL"}
+WRITERS = {"INSERT_SQL", "INSERT_LOG_SQL", "INSERT_FILING_SQL", "PRUNE_FILINGS_SQL", "RETENTION_SQL", "CLOSE_SQL"}
 ADMIN_ROUTES = (("admin_list_player_reports", "ACTION_LIST"), ("admin_player_report_log", "ACTION_LOG"),
                 ("admin_close_player_report", "ACTION_CLOSE"))
 BINDS = {"CLOSE_SQL": "adm id n v", "COUNTS_SQL": "", "DUPLICATE_SQL": "g k rd rp", "GAMES_SQL": "lim pid",
-         "INSERT_LOG_SQL": "gz id n", "INSERT_SQL": "d e g id k r rd rp", "LIST_BY_STATUS_SQL": "lim off st",
-         "LIST_SQL": "lim off", "LOG_GZ_SQL": "id", "LOG_META_SQL": "id", "MY_REPORTS_SQL": "rp",
-         "PLAYER_SQL": "s", "RECENT_SQL": "rp", "RETENTION_SQL": "", "STATUS_SQL": "id", "SUBJECT_SQL": "id",
-         "SWITCH_SQL": "k"}
+         "INSERT_FILING_SQL": "rp", "INSERT_LOG_SQL": "gz id n", "INSERT_SQL": "d e g id k r rd rp",
+         "LIST_BY_STATUS_SQL": "lim off st", "LIST_SQL": "lim off", "LOG_GZ_SQL": "id", "LOG_META_SQL": "id",
+         "MY_REPORTS_SQL": "rp", "PLAYER_SQL": "s", "PRUNE_FILINGS_SQL": "rp", "RECENT_SQL": "rp",
+         "RETENTION_SQL": "", "STATUS_SQL": "id", "SUBJECT_SQL": "id", "SWITCH_SQL": "k"}
 
 _ROUTE_MODS = {}
 
@@ -745,7 +745,7 @@ def _submit_order(src):
     assert text.count("request.stream()") == 1 and "request.stream()" in _code(text, "_read_body")
 
 
-def test_the_submit_decides_rules_1_to_3_before_it_reads_a_byte_of_the_body():
+def test_the_submit_decides_rules_1_and_2_and_the_declared_length_before_it_reads_a_byte_of_the_body():
     gate = '    steam_id = await _player_gate(request, db, request.headers.get("content-length"))\n'
     read = "    raw = await _read_body(request)\n"
     _check(_submit_order,
@@ -999,10 +999,11 @@ def test_every_rules_answer_is_acted_on_and_a_log_leaves_only_through_the_scrub(
 
 DELETE_REPORTS = 'await db.execute(text("DELETE FROM player_reports WHERE reporter_id = :pid OR reported_id = :pid"), {"pid": pid})'
 CLEAR_CLOSER = 'await db.execute(text("UPDATE player_reports SET closed_by = NULL WHERE closed_by = :pid"), {"pid": pid})'
+DELETE_FILINGS = 'await db.execute(text("DELETE FROM player_report_filings WHERE reporter_id = :pid"), {"pid": pid})'
 MOUNT = ("import player_reports as _player_reports", "app.include_router(_player_reports.plr_router)")
 # A table's name, or the route module's alias in main.py (_player_reports, the one door into the module that holds
 # the tables), read as a WHOLE identifier: a longer name that contains it (wait_player_reports) is not it.
-TABLE_WORD = re.compile(r"(?<![A-Za-z0-9_])_?player_report(?:s|_logs)(?![A-Za-z0-9_])")
+TABLE_WORD = re.compile(r"(?<![A-Za-z0-9_])_?player_report(?:s|_logs|_filings)(?![A-Za-z0-9_])")
 
 
 def _main_claims(src):
@@ -1023,7 +1024,8 @@ def _main_claims(src):
     assert got == (True, True, False, True, True), got
     fn = _main_fn(main_text, "delete_player_data")
     _order(fn, "pg_advisory_xact_lock(hashtext(:sid))",
-           "DELETE FROM player_blocks WHERE blocker_id = :pid OR blocked_id = :pid", DELETE_REPORTS, CLEAR_CLOSER)
+           "DELETE FROM player_blocks WHERE blocker_id = :pid OR blocked_id = :pid", DELETE_REPORTS, CLEAR_CLOSER,
+           DELETE_FILINGS)
 
 
 def test_main_mounts_the_routes_limits_them_and_account_deletion_removes_both_sides():
@@ -1053,9 +1055,9 @@ def _files_naming_the_tables():
 
 def _table_census(src):
     """Who can read a report: the code that names its tables. The route module
-    and the two statements of account deletion; no other module, and not the bot."""
+    and the three statements of account deletion; no other module, and not the bot."""
     lines = [l.strip() for l in src["MAIN"].split("\n") if TABLE_WORD.search(l.split("#", 1)[0])]
-    assert sorted(lines) == sorted(MOUNT + (DELETE_REPORTS, CLEAR_CLOSER)), lines
+    assert sorted(lines) == sorted(MOUNT + (DELETE_REPORTS, CLEAR_CLOSER, DELETE_FILINGS)), lines
     assert _files_naming_the_tables() == {"api/player_reports.py", "api/player_report_rules.py"}, \
         sorted(_files_naming_the_tables())
     # The rules module names no table: it holds the action word, and no statement.
@@ -1084,10 +1086,10 @@ def test_the_table_scan_reads_whole_identifiers():
     lines = [l for l in _tree()["MAIN"].split("\n") if "wait_player_reports" in l]
     assert lines and not any(TABLE_WORD.search(l.split("#", 1)[0]) for l in lines), lines
     for named in ("FROM player_reports WHERE", "player_report_logs;", "(_player_reports.plr_router)",
-                  "import player_reports as"):
+                  "import player_reports as", "FROM player_report_filings WHERE"):
         assert TABLE_WORD.search(named), named
     for longer in ("wait_player_reports", "player_reports_accept", "my_player_report_logs", "player_reports2",
-                   "__player_reports"):
+                   "__player_reports", "player_report_filings_old"):
         assert not TABLE_WORD.search(longer), longer
 
 

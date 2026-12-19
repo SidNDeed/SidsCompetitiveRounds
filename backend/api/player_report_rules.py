@@ -20,12 +20,36 @@ answers with:
   6  game       404 game_not_found       not one of the reporter's own listed games
   7  reported   422 player_not_in_game   not another player of that game
   8  duplicate  409 already_reported     this reporter, game and player once before
-  9  limit      429 report_limit         REPORTS_PER_DAY reports in the last 24 hours
+  9  limit      429 report_limit         REPORTS_PER_DAY filings in the last 24 hours
 
-Rules 1 to 3 need no body and are decided before one is read (pre_body_refusal).
-Rules 5 to 9 are decided twice by the same function (decide_submit): once before the
-log is compressed, so a refused report costs no compression, and once under the
-identity locks, where the answer is final.
+WHEN EACH CHECK REFUSES. The submit runs its checks in four steps, and a refusal
+ends the request in the step that decides it:
+
+  before the body is read   on a read replica 503 read_replica; then rules 1 and
+                            2, then rule 3 over the declared Content-Length
+                            (pre_body_refusal). No byte of the body is read.
+  while the body is read    rule 3 over the bytes read so far (size_refusal):
+                            the read stops at the first chunk past BODY_MAX.
+  after the body is read    rule 4 (parse_submit), then rules 5 to 9 a first
+                            time, without locks (decide_submit). A report
+                            refused here costs no compression.
+  in the write transaction  after the attached log, if any, was compressed:
+                            the identity locks (503 when they are not taken in
+                            time), rule 1 again (the session, re-read under the
+                            locks), rules 5 to 9 a second time (decide_submit,
+                            the final answer) and rule 8's constraint at the
+                            INSERT (409 already_reported). A report refused
+                            here was compressed for nothing.
+
+RULE 9 COUNTS FILINGS, NOT REPORTS. Each accepted report writes one filing:
+the reporter and the time, nothing of the report. Rule 9 counts the
+reporter's filings of the last 24 hours by the database's clock. The
+deletion of an account deletes the reports that name it and leaves their
+filings, so it does not lower any reporter's count. A reporter's filings are
+deleted only with that reporter's own account, or by that reporter's own
+submits once they are past twice the window. The second count and the
+filing's write run under the reporter's identity lock in one transaction,
+so for one reporter they are one step.
 
 RULES 6 AND 7 READ THE LIST THE FORM WAS GIVEN. GET /api/v1/player-reports/games
 and the submit run the same statement and fold its rows with fold_games, so a
@@ -121,7 +145,7 @@ def _plr_key(value) -> str:
     return str(value).lower()
 
 
-# -- rules 1 to 3: decided before a body is read ------------------------------
+# -- rules 1 to 3: before the body is read, and rule 3 while it is read ---------
 
 def session_refusal(session_steam_id, verified):
     """Rule 1. `session_steam_id` is the account the request's session names
@@ -157,7 +181,8 @@ def size_refusal(read_bytes: int):
 
 
 def pre_body_refusal(session_steam_id, verified, switch_value, declared_length):
-    """Rules 1 to 3 in order, from facts that need no body."""
+    """Rules 1 and 2, then rule 3 over the declared length, in that order: the
+    facts that need no body. Rule 3 over the bytes read is size_refusal's."""
     return (session_refusal(session_steam_id, verified)
             or switch_refusal(switch_value)
             or length_refusal(declared_length))
@@ -299,8 +324,9 @@ def decide_submit(reporter_id, game, reported, duplicate, recent):
     that does not hold. `reporter_id` is the players row of the session's
     account (None when there is none); `game` and `reported` are find_game's
     and find_player's answers; `duplicate` is whether this reporter already
-    reported this player for this game; `recent` counts the reporter's reports
-    of the last 24 hours."""
+    reported this player for this game; `recent` counts the reporter's filings
+    of the last 24 hours (one for each accepted report, kept when the report
+    is deleted with the account it names)."""
     if reporter_id is None:
         return NO_PLAYER
     if game is None:
