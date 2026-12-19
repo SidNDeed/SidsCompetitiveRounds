@@ -95,6 +95,13 @@ def _tree(module):
     return _TREES[module]
 
 
+def _private_tree(module):
+    """A fresh parse of the module for a mutant to edit. The tree `_tree` caches is shared by every test of
+    this file, so a mutant made on it would stay in place for every test that reads it later."""
+    with open(MODULE_FILES[module], encoding="utf-8") as fh:
+        return ast.parse(fh.read())
+
+
 def _functions(tree):
     """name -> FunctionDef for every module-level (async) function."""
     return {n.name: n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
@@ -960,7 +967,8 @@ def test_a6_mutants_are_red():
 
     read_key = ("GET", "/api/v1/admin/modlog")
     assert C.CENSUS[read_key][1] == "read"
-    tree = _tree("main")
+    mtree = _private_tree("main")   # every mutant below edits this parse, never the shared cache
+    tree = mtree
     fn = _endpoint_fn(read_key, tree)
     fn.body.append(ast.parse("await db.commit()").body[0])
     assert any(read_key[1] in b for b in read_failures(tree_by_module={"main": tree})), \
@@ -975,7 +983,7 @@ def test_a6_mutants_are_red():
     del census[_first("gameplay")]
     assert unclassed(census), "mutant: a route with no class"
 
-    tree = _tree("main")
+    tree = mtree
     fn = _functions(tree)["admin_rebuild_team_glicko"]
     for node in ast.walk(fn):
         for field in ("body", "orelse", "finalbody"):
@@ -986,7 +994,7 @@ def test_a6_mutants_are_red():
     assert any("rebuild-glicko" in b for b in commit_failures(tree_by_module={"main": tree})), \
         "mutant: the rebuild without its start record"
 
-    tree = _tree("main")
+    tree = mtree
     fn = _functions(tree)["chat_moderate_unmute"]
     for n in _writer_calls(fn):
         n.keywords = [kw for kw in n.keywords if kw.arg != "reason"]
@@ -994,7 +1002,7 @@ def test_a6_mutants_are_red():
         "mutant: unmute without its reason"
 
     sites = []
-    tree = _tree("main")
+    tree = mtree
     for fn in _functions(tree).values():
         for n in _writer_calls(fn):
             kws = {k.arg: k.value for k in n.keywords}
@@ -1003,7 +1011,7 @@ def test_a6_mutants_are_red():
                 sites.append((fn.name, sorted(words)))
     assert len(sites) >= 10, sites
     for fname, words in sites:
-        t = _tree("main")
+        t = mtree
         f = _functions(t)[fname]
         drop = {k for w in words for k in LENGTH_KEYS[w]}
         for node in ast.walk(f):
