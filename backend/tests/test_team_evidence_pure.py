@@ -888,10 +888,52 @@ def test_each_house_mutant_of_440_turns_the_check_red(name, kind, mutant, monkey
     assert shape._problems(text, kind)
 
 
+def _sql_literals(text):
+    """Every single-quoted string literal and double-quoted name of an SQL
+    text, read by a scan that skips `--` comments (an apostrophe in a comment
+    opens nothing) and reads `''` inside a literal as one quote. `$$` is
+    stepped over as code: 440's DO body is read as the statements it holds.
+    The scan knows no other dollar quote and no E'' string; the test asserts
+    440 holds neither."""
+    out = []
+    i, n = 0, len(text)
+    while i < n:
+        if text.startswith("--", i):
+            j = text.find("\n", i)
+            i = n if j < 0 else j + 1
+        elif text[i] in "'\"":
+            q, j, lit = text[i], i + 1, []
+            while True:
+                if j >= n:
+                    raise AssertionError("an unclosed quote at %d" % i)
+                if text[j] == q and text.startswith(q * 2, j):
+                    lit.append(q)
+                    j += 2
+                elif text[j] == q:
+                    break
+                else:
+                    lit.append(text[j])
+                    j += 1
+            out.append("".join(lit))
+            i = j + 1
+        else:
+            i += 1
+    return out
+
+
+def test_the_literal_scan_skips_comments_and_reads_doubled_quotes():
+    """Control of _sql_literals: a `--` inside a literal is kept, an
+    apostrophe in a comment opens nothing, `''` is one quote."""
+    got = _sql_literals("SELECT 'a--b', \"x\" -- it's a comment\nFROM t WHERE c = 'it''s';\n")
+    assert got == ["a--b", "x", "it's"], got
+
+
 def _do_body(text):
     """The DO block's lines with every comment cut off, a whole-line one and a
-    trailing one, so a statement kept only in a comment is not counted (440
-    has no `--` inside a string literal)."""
+    trailing one, so a statement kept only in a comment is not counted. The
+    cut at the first `--` is right only while no string literal holds `--`:
+    test_440s_keys_to_players_are_its_last_statements asserts that of 440 by
+    its own reading (_sql_literals)."""
     lines = [ln.split("--", 1)[0].strip() for ln in text.splitlines()]
     lines = [ln for ln in lines if ln]
     start = lines.index("DO $$")
@@ -921,7 +963,14 @@ def _players_problems(text):
 
 
 def test_440s_keys_to_players_are_its_last_statements():
+    import re
     text = _sql("440_team_evidence.sql")
+    # _do_body's comment cut holds only while no literal of 440 carries `--`; the scan's own terms hold too
+    assert re.findall(r"\$\w*\$", text) == ["$$", "$$"]
+    assert not re.search(r"(?<![\w'])[eE]'", text)
+    literals = _sql_literals(text)
+    assert len(literals) == 20, literals
+    assert [s for s in literals if "--" in s] == [], literals
     assert _players_problems(text) == []
     # mutant: the seat's key written inline in its CREATE TABLE, as before
     inline = text.replace("seat_player_id UUID        NOT NULL,",
@@ -1027,6 +1076,54 @@ def _module_bindings(tree):
     return out
 
 
+def _bindings_anywhere(tree, names):
+    """(name, line) for every place in the WHOLE tree, at any depth, inside a
+    function or class too, where one of `names` is bound, deleted or declared:
+    a Name stored or deleted (every assignment, augmented or annotated target,
+    for and with target, comprehension target, `:=`, `del`), a def or class,
+    a parameter (a lambda's too), an import's bound name, an except clause's
+    name, a match capture, and a `global` or `nonlocal` statement."""
+    import ast
+    out = []
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Name) and isinstance(n.ctx, (ast.Store, ast.Del)):
+            got = [n.id]
+        elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            got = [n.name]
+        elif isinstance(n, ast.arg):
+            got = [n.arg]
+        elif isinstance(n, ast.Import):
+            got = [a.asname or a.name.split(".")[0] for a in n.names]
+        elif isinstance(n, ast.ImportFrom):
+            got = [a.asname or a.name for a in n.names]
+        elif isinstance(n, ast.ExceptHandler):
+            got = [n.name] if n.name else []
+        elif isinstance(n, (ast.MatchAs, ast.MatchStar)):
+            got = [n.name] if n.name else []
+        elif isinstance(n, ast.MatchMapping):
+            got = [n.rest] if n.rest else []
+        elif isinstance(n, (ast.Global, ast.Nonlocal)):
+            got = list(n.names)
+        else:
+            continue
+        out.extend((name, n.lineno) for name in got if name in names)
+    return sorted(out)
+
+
+def test_the_whole_file_walk_sees_global_del_and_walrus():
+    """Control of _bindings_anywhere: a function that declares the name
+    global and assigns it, a `del`, and a `:=` inside a function are each
+    named; a read of the name is not."""
+    import ast
+    tree = ast.parse("import x as _ice\n"
+                     "def f():\n    global _ice\n    _ice = 1\n"
+                     "def g():\n    if (_ice := 2):\n        pass\n"
+                     "def h():\n    print(_ice)\n"
+                     "del _ice\n")
+    got = _bindings_anywhere(tree, ("_ice", "_tev"))
+    assert got == [("_ice", 1), ("_ice", 3), ("_ice", 4), ("_ice", 6), ("_ice", 10)], got
+
+
 def _module_names(path):
     """The names a module binds at module scope (see _module_bindings)."""
     import ast
@@ -1050,11 +1147,11 @@ def test_main_binds_the_identity_clock_module_as_before_and_this_module_beside_i
     """main.py's one import line for both modules: `_ice` is still the
     identity-clock module and nothing else, `_tev` this one, so a closure that
     reaches the line (the lifespan, the identity-clock routes) reads the same
-    module under the same name as before the team routes. No other binding of
-    either name stands anywhere at module scope (an assignment, a def, a loop
-    or with target, another import).
-    Mutants: `_ice` bound to this module on the line; `_ice = _tev` appended
-    -> named here."""
+    module under the same name as before the team routes. In the whole file,
+    at any depth, the one import line is the only place where either name is
+    bound, deleted or declared global or nonlocal (_bindings_anywhere).
+    Mutants: `_ice` bound to this module on the line; `_ice = _tev` appended;
+    a function that declares `global _ice` and assigns it -> named here."""
     import ast
     with open(os.path.join(HERE, "..", "api", "main.py"), encoding="utf-8") as fh:
         tree = ast.parse(fh.read())
@@ -1063,7 +1160,7 @@ def test_main_binds_the_identity_clock_module_as_before_and_this_module_beside_i
     assert len(lines) == 1, [n.lineno for n in lines]
     assert [(a.name, a.asname) for a in lines[0].names] == [
         ("identity_clock_evidence", "_ice"), ("team_evidence", "_tev")]
-    both = [(name, line) for name, line in _module_bindings(tree) if name in ("_ice", "_tev")]
+    both = _bindings_anywhere(tree, ("_ice", "_tev"))
     assert both == [("_ice", lines[0].lineno), ("_tev", lines[0].lineno)], both
 
 

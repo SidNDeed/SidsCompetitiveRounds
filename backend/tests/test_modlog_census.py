@@ -489,6 +489,12 @@ def test_every_no_change_commit_is_still_where_the_list_says():
 _REASONISH = re.compile(r"reason|note|why", re.I)
 
 
+def _ends_payload_or_body(node):
+    """A Name whose id, or an Attribute whose attr, ends in payload or body."""
+    name = node.id if isinstance(node, ast.Name) else node.attr if isinstance(node, ast.Attribute) else ""
+    return name.endswith(("payload", "body"))
+
+
 def _request_reason_fields(endpoint):
     import inspect
     from pydantic import BaseModel
@@ -501,10 +507,11 @@ def _request_reason_fields(endpoint):
             found.append(pname)
     import textwrap
     # `payload.get("...reason...")` / `body.get(...)`, read in the syntax tree (a comment that spells one is
-    # not counted; any spacing is)
+    # not counted; any spacing is). The object read is a name or an attribute whose name ENDS in payload or
+    # body (`payload`, `request_body`, `req.payload`), as wide as the text match this replaced.
     for n in ast.walk(ast.parse(textwrap.dedent(inspect.getsource(endpoint)))):
         if (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "get"
-                and isinstance(n.func.value, ast.Name) and n.func.value.id in ("payload", "body") and n.args
+                and _ends_payload_or_body(n.func.value) and n.args
                 and isinstance(n.args[0], ast.Constant) and isinstance(n.args[0].value, str)):
             m = re.match(r"[a-z_]*(?:reason|note)[a-z_]*", n.args[0].value)
             if m:
@@ -532,6 +539,27 @@ def reason_failures(tree_by_module=None):
 def test_every_supplied_reason_reaches_its_record():
     bad = reason_failures()
     assert not bad, "\n".join(bad)
+
+
+def test_the_reason_field_scan_sees_names_and_attributes_that_end_in_payload_or_body():
+    """Control of the scan's width: a bare name, a name that ends in body and an attribute that ends in
+    payload are each read; a `.get` on another object is not."""
+    def bare(payload: dict):
+        return payload.get("reason")
+
+    def name_ending(request_body: dict):
+        return request_body.get("ban_reason")
+
+    def attr_ending(req):
+        return req.payload.get("mod_note")
+
+    def other(params: dict):
+        return params.get("reason")
+
+    assert _request_reason_fields(bare) == ["reason"]
+    assert _request_reason_fields(name_ending) == ["ban_reason"]
+    assert _request_reason_fields(attr_ending) == ["mod_note"]
+    assert _request_reason_fields(other) == []
 
 
 # A LENGTH (fix A8): every writer of an action with a length or an end
