@@ -889,7 +889,11 @@ def test_each_house_mutant_of_440_turns_the_check_red(name, kind, mutant, monkey
 
 
 def _do_body(text):
-    lines = [ln.strip() for ln in text.splitlines() if ln.strip() and not ln.strip().startswith("--")]
+    """The DO block's lines with every comment cut off, a whole-line one and a
+    trailing one, so a statement kept only in a comment is not counted (440
+    has no `--` inside a string literal)."""
+    lines = [ln.split("--", 1)[0].strip() for ln in text.splitlines()]
+    lines = [ln for ln in lines if ln]
     start = lines.index("DO $$")
     return lines[start + 1:lines.index("END $$;")]
 
@@ -956,6 +960,15 @@ def test_every_statement_of_the_module_names_only_the_lanes_tables():
     for s in sql:
         named |= set(re.findall(r"\b(?:FROM|INTO|UPDATE|JOIN)\s+([a-z_%]+)", s))
     assert named == {"team_evidence", "team_evidence_others", "runtime_settings"}, named
+    # runtime_settings is read only: the tables written are the lane's two
+    written = set()
+    for s in sql:
+        written |= set(re.findall(r"\b(?:INTO|UPDATE)\s+([a-z_%]+)", s))
+    assert written == {"team_evidence", "team_evidence_others"}, written
+    # and no statement is built as an f-string, which the scan above would not read
+    assert not [n.lineno for n in ast.walk(ast.parse(src)) if isinstance(n, ast.JoinedStr) and n.values
+                and isinstance(n.values[0], ast.Constant)
+                and re.match(r"\s*(SELECT|INSERT|UPDATE|DELETE|WITH)\b", str(n.values[0].value))]
     assert not re.search(r"\bDELETE\b", " ".join(sql))
     assert not hasattr(te, "fill_key")
 
@@ -964,33 +977,84 @@ def test_health_says_only_the_build():
     assert te.health() == {"team_evidence": {"build": te.TEAM_BUILD}}
 
 
+def _module_bindings(tree):
+    """(name, line) for these bindings at module scope, at any depth outside a
+    function or class body (inside if, try, with, for and while too): def and
+    class names, the targets of every assignment, of a for loop and of a with
+    item, an except clause's name, and every import's name (`import json`
+    binds `json`, `import json as _te_json` binds `_te_json`). Every name
+    inside a target counts (a subscript's or an attribute's base too), which
+    can only add names. Not read: a `match` statement's captures and a `:=`
+    at module scope; neither module this reads holds either. One exception:
+    `from __future__ import annotations` binds a compiler flag, not a value,
+    and is left out."""
+    import ast
+    out = []
+
+    def targets(node):
+        return [(n.id, n.lineno) for n in ast.walk(node) if isinstance(n, ast.Name)]
+
+    def visit(stmts):
+        for node in stmts:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                out.append((node.name, node.lineno))
+                continue
+            if isinstance(node, ast.Assign):
+                for t in node.targets:
+                    out.extend(targets(t))
+            elif isinstance(node, (ast.AnnAssign, ast.AugAssign)):
+                out.extend(targets(node.target))
+            elif isinstance(node, (ast.For, ast.AsyncFor)):
+                out.extend(targets(node.target))
+            elif isinstance(node, (ast.With, ast.AsyncWith)):
+                for item in node.items:
+                    if item.optional_vars is not None:
+                        out.extend(targets(item.optional_vars))
+            elif isinstance(node, ast.Import):
+                out.extend((a.asname or a.name.split(".")[0], node.lineno) for a in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.module != "__future__":
+                out.extend((a.asname or a.name, node.lineno) for a in node.names)
+            elif isinstance(node, ast.Try) or type(node).__name__ == "TryStar":
+                for h in node.handlers:
+                    if h.name:
+                        out.append((h.name, h.lineno))
+                    visit(h.body)
+            for field in ("body", "orelse", "finalbody"):
+                if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    visit(getattr(node, field, None) or [])
+
+    visit(tree.body)
+    return out
+
+
 def _module_names(path):
-    """The names a module binds at its top level, by statement: definitions,
-    assignments, and every import's name (`import json` binds `json`,
-    `import json as _te_json` binds `_te_json`)."""
+    """The names a module binds at module scope (see _module_bindings)."""
     import ast
     with open(path, encoding="utf-8") as fh:
         tree = ast.parse(fh.read())
-    names = set()
-    for node in tree.body:
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            names.add(node.name)
-        elif isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
-            for target in (node.targets if isinstance(node, ast.Assign) else [node.target]):
-                names |= {n.id for n in ast.walk(target) if isinstance(n, ast.Name)}
-        elif isinstance(node, ast.Import):
-            names |= {a.asname or a.name.split(".")[0] for a in node.names}
-        elif isinstance(node, ast.ImportFrom) and node.module != "__future__":
-            names |= {a.asname or a.name for a in node.names}
-    return names
+    return {name for name, _ in _module_bindings(tree)}
+
+
+def test_the_binding_scan_sees_a_nested_import_and_a_rebinding():
+    """Control of the scan itself: an import under a module-scope `if`, a
+    name bound in a `with` and a rebinding after the import are all bindings;
+    a name bound inside a function is not."""
+    import ast
+    tree = ast.parse("import os as _a\nif True:\n    import json\n    with open('f') as _w:\n        pass\n"
+                     "try:\n    pass\nexcept Exception as _e:\n    _b = 1\n_a = _b\ndef f():\n    _inner = 1\n")
+    got = sorted(_module_bindings(tree))
+    assert got == [("_a", 1), ("_a", 10), ("_b", 9), ("_e", 8), ("_w", 4), ("f", 11), ("json", 3)], got
 
 
 def test_main_binds_the_identity_clock_module_as_before_and_this_module_beside_it():
     """main.py's one import line for both modules: `_ice` is still the
     identity-clock module and nothing else, `_tev` this one, so a closure that
     reaches the line (the lifespan, the identity-clock routes) reads the same
-    module under the same name as before the team routes.
-    Mutant: `_ice` bound to this module -> the pair is named here."""
+    module under the same name as before the team routes. No other binding of
+    either name stands anywhere at module scope (an assignment, a def, a loop
+    or with target, another import).
+    Mutants: `_ice` bound to this module on the line; `_ice = _tev` appended
+    -> named here."""
     import ast
     with open(os.path.join(HERE, "..", "api", "main.py"), encoding="utf-8") as fh:
         tree = ast.parse(fh.read())
@@ -999,19 +1063,25 @@ def test_main_binds_the_identity_clock_module_as_before_and_this_module_beside_i
     assert len(lines) == 1, [n.lineno for n in lines]
     assert [(a.name, a.asname) for a in lines[0].names] == [
         ("identity_clock_evidence", "_ice"), ("team_evidence", "_tev")]
+    both = [(name, line) for name, line in _module_bindings(tree) if name in ("_ice", "_tev")]
+    assert both == [("_ice", lines[0].lineno), ("_tev", lines[0].lineno)], both
 
 
 def _names_read(path):
-    """Every name a module reads, bare or as an attribute, less main's own
-    calls into this module (`_tev.<name>`, the team routes' code)."""
+    """Every name a module reads, bare or as an attribute. In main.py alone,
+    its own calls into this module (`_tev.<name>`, the team routes' code) are
+    left out; `_tev` there is this module and nothing else (the test above).
+    In any other module a `_tev.<name>` read counts like every other."""
     import ast
     with open(path, encoding="utf-8") as fh:
         tree = ast.parse(fh.read())
+    in_main = os.path.basename(path) == "main.py"
     read = set()
     for n in ast.walk(tree):
         if isinstance(n, ast.Name):
             read.add(n.id)
-        elif isinstance(n, ast.Attribute) and not (isinstance(n.value, ast.Name) and n.value.id == "_tev"):
+        elif isinstance(n, ast.Attribute) and not (
+                in_main and isinstance(n.value, ast.Name) and n.value.id == "_tev"):
             read.add(n.attr)
     return read
 

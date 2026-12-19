@@ -315,9 +315,11 @@ def test_two_keys_or_two_kinds_are_two_rows(live):
                            ("room_tev_d_010101", "movement", fx.movement_record(1)),
                            ("room_tev_d_000101", "seat", fx.seat_record(1))):
         assert live.run(_store(live.sm, _env(kind, "ffa", rec, seat, others, key), ids))[0] == 200
-    n = live.run(_scalar(live.sm, "SELECT count(*) FROM team_evidence e JOIN players p "
-                                  "ON p.id = e.seat_player_id WHERE p.steam_id = :s", s=seat))
-    assert n == 3
+    rows = live.run(_rows(live.sm, "SELECT e.evidence_key, e.kind FROM team_evidence e JOIN players p "
+                                   "ON p.id = e.seat_player_id WHERE p.steam_id = :s", s=seat))
+    # three rows, and the three different (key, kind) pairs stored above
+    assert sorted((r["evidence_key"], r["kind"]) for r in rows) == [
+        ("room_tev_d_000101", "movement"), ("room_tev_d_000101", "seat"), ("room_tev_d_010101", "movement")]
 
 
 def test_exactly_40_fresh_keys_are_stored_and_the_41st_is_429_with_40_rows(live):
@@ -459,8 +461,9 @@ def test_each_route_stores_its_kind_and_refuses_before_any_work_without_a_sessio
                      key="room_tev_j_000101")
     status, ans = live.run(_post(live.sm, "combat", combat, token))
     assert (status, ans["detail"]) == (404, "team.kind")
-    n = live.run(_scalar(live.sm, _count_key("room_tev_j_000101")))
-    assert n == 4
+    rows = live.run(_rows(live.sm, "SELECT kind FROM team_evidence WHERE evidence_key = 'room_tev_j_000101'"))
+    # one row per accepted kind, each kind once (combat is refused above and stores none)
+    assert sorted(r["kind"] for r in rows) == sorted(te.ACCEPTED_KINDS) and len(te.ACCEPTED_KINDS) == 4
 
 
 def test_the_switch_off_answers_503_and_stores_nothing(live, signing):

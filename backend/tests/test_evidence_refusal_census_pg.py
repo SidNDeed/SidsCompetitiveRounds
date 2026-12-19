@@ -651,14 +651,46 @@ _SEAT_401 = ('        return _evc_leave(request, JSONResponse(status_code=401, '
              'content={"detail": "seat_session"}))')
 
 
+_SEAT_401_OWNERS = ("submit_seat_evidence", "submit_card_evidence", "submit_combat_evidence",
+                    "submit_identity_clock_evidence", "_team_evidence_intake")
+
+
+def _seat_401_returns(src):
+    """{owner: [line, ...]} of every return statement, in the syntax tree, whose value is the 401 answer of
+    _SEAT_401, by the top-level function that holds it. A comment or a string that spells the line is no
+    statement and is not counted."""
+    want = ast.dump(ast.parse(_SEAT_401.strip()[len("return "):], mode="eval").body)
+    found = {}
+    for top in ast.parse(src).body:
+        if isinstance(top, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for n in ast.walk(top):
+                if isinstance(n, ast.Return) and n.value is not None and ast.dump(n.value) == want:
+                    found.setdefault(top.name, []).append(n.lineno)
+    return found
+
+
 def _in_the_seat_route(src, line):
-    """`line` put before submit_seat_evidence's 401 answer (the first of the
-    five identical 401 lines: the four 1v1 routes' and the team intake's,
-    _team_evidence_intake, which answers a missing session the same way)."""
-    assert src.count(_SEAT_401) == 5
-    i = src.index(_SEAT_401)
-    assert re.findall(r"^(?:async )?def (\w+)", src[:i], re.M)[-1] == "submit_seat_evidence"
-    return src[:i] + line + src[i:]
+    """`line` put before submit_seat_evidence's 401 answer. The 401 answer is
+    one return statement in each of five owners: the four 1v1 routes and the
+    team intake, _team_evidence_intake, which answers a missing session the
+    same way."""
+    found = _seat_401_returns(src)
+    assert {k: len(v) for k, v in found.items()} == {k: 1 for k in _SEAT_401_OWNERS}, found
+    lineno = found["submit_seat_evidence"][0]
+    lines = src.splitlines(keepends=True)
+    assert lines[lineno - 1] == _SEAT_401 + "\n", lines[lineno - 1]
+    return "".join(lines[:lineno - 1]) + line + "".join(lines[lineno - 1:])
+
+
+def test_the_401_census_counts_statements_not_text():
+    """Control of the census: a 401 return kept only as a comment, beside a
+    rewritten return, is not counted, and a second 401 return in one owner is
+    counted twice."""
+    body = _SEAT_401.strip()
+    src = ("async def submit_seat_evidence(request):\n    if x:\n" + "    " + _SEAT_401 + "\n"
+           "async def _team_evidence_intake(request):\n    if x:\n        # " + body + "\n"
+           "        return None\n    if y:\n" + "    " + _SEAT_401 + "\n    if z:\n" + "    " + _SEAT_401 + "\n")
+    assert _seat_401_returns(src) == {"submit_seat_evidence": [3], "_team_evidence_intake": [9, 11]}
 
 
 def _seat_and_card(src):
@@ -1167,9 +1199,19 @@ def test_b5_the_four_routes_write_only_through_their_store():
     for kind, (route, _attr, _n, _o) in ROUTES.items():
         src = sources[route]
         assert "INSERT" not in src and "UPDATE" not in src and "db.add" not in src, route
-        assert src.count("return _evc_leave(request, ") == 5, route
-        assert src.count('_evc_leave(request, field="internal")') == 1, route
-        assert src.count("except HTTPException:") == 1, route
+        # counted as statements in the syntax tree (a comment that spells one is not counted)
+        tree = ast.parse(src)
+        leaves = [n for n in ast.walk(tree) if isinstance(n, ast.Return) and isinstance(n.value, ast.Call)
+                  and getattr(n.value.func, "id", None) == "_evc_leave" and n.value.args
+                  and getattr(n.value.args[0], "id", None) == "request"]
+        assert len(leaves) == 5, (route, [n.lineno for n in leaves])
+        internal = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and getattr(n.func, "id", None) == "_evc_leave"
+                    and [ast.unparse(a) for a in n.args] == ["request"]
+                    and [ast.unparse(k) for k in n.keywords] == ["field='internal'"]]
+        assert len(internal) == 1, route
+        handlers = [h for h in ast.walk(tree) if isinstance(h, ast.ExceptHandler)
+                    and isinstance(h.type, ast.Name) and h.type.id == "HTTPException"]
+        assert len(handlers) == 1, route
     assert main._EVC_FLUSH_SQL.count("INSERT INTO evidence_refusal_daily ") == 1
 
 

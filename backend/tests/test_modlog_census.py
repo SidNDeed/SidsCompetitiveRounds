@@ -224,14 +224,20 @@ def test_main_has_no_other_writer_of_admin_actions():
     ctor = [n.lineno for n in ast.walk(tree) if isinstance(n, ast.Call)
             and isinstance(n.func, ast.Name) and n.func.id == "AdminAction"]
     assert ctor == [], ctor
-    assert src.count("INSERT INTO admin_actions") == 1
+    # counted in the module's string constants, where a statement lives (a comment that spells it is not)
+    assert _in_strings(tree, "INSERT INTO admin_actions") == 1
     assert "INSERT INTO admin_actions" in ast.get_source_segment(src, funcs[WRITER])
     for module in MODULE_FILES:
         if module in ("main", "admin_evidence"):
             continue
         assert "INSERT INTO admin_actions" not in open(MODULE_FILES[module], encoding="utf-8").read()
     ev = open(MODULE_FILES["admin_evidence"], encoding="utf-8").read()
-    assert ev.count("INSERT INTO admin_actions") == 1   # _audit, the evidence report's read audit
+    assert _in_strings(ast.parse(ev), "INSERT INTO admin_actions") == 1   # _audit, the evidence report's read audit
+
+
+def _in_strings(tree, text):
+    """How many times `text` stands in the string constants of `tree` (the parts of an f-string too)."""
+    return sum(n.value.count(text) for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str))
 
 
 def test_words_that_name_no_player_are_called_without_players_and_420_agrees():
@@ -486,8 +492,16 @@ def _request_reason_fields(endpoint):
             found += [f for f in ann.model_fields if _REASONISH.search(f)]
         elif _REASONISH.search(pname):
             found.append(pname)
-    src = inspect.getsource(endpoint)
-    found += re.findall(r"""(?:payload|body)\.get\(\s*["']([a-z_]*(?:reason|note)[a-z_]*)""", src)
+    import textwrap
+    # `payload.get("...reason...")` / `body.get(...)`, read in the syntax tree (a comment that spells one is
+    # not counted; any spacing is)
+    for n in ast.walk(ast.parse(textwrap.dedent(inspect.getsource(endpoint)))):
+        if (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "get"
+                and isinstance(n.func.value, ast.Name) and n.func.value.id in ("payload", "body") and n.args
+                and isinstance(n.args[0], ast.Constant) and isinstance(n.args[0].value, str)):
+            m = re.match(r"[a-z_]*(?:reason|note)[a-z_]*", n.args[0].value)
+            if m:
+                found.append(m.group(0))
     return found
 
 
@@ -882,16 +896,20 @@ CLOSED = {
 CLOSED_LENGTHS = {'automatic': 1, 'config': 25, 'gameplay': 98, 'own': 65, 'read_upkeep': 60, 'service': 27}
 
 
-def closed_failures(census=None):
+def closed_failures(census=None, closed=None):
     bad = []
-    for word, (_sentence, routes) in CLOSED.items():
+    for word, (_sentence, routes) in (closed or CLOSED).items():
         if len(routes) != CLOSED_LENGTHS[word]:
             bad.append(f"{word}: {len(routes)} routes listed, {CLOSED_LENGTHS[word]} pinned")
+        # the pinned length counts different routes: a route listed twice is named, so a swap of one entry
+        # for a second copy of another cannot keep the length
+        for key in sorted({k for k in routes if routes.count(k) > 1}):
+            bad.append(f"{key}: listed {routes.count(key)} times under {word}")
         for key in routes:
             row = (census or C.CENSUS).get(key)
             if row is None or row[0] != C.NOT or row[1] != word:
                 bad.append(f"{key}: listed under {word}, classed {row and row[:2]}")
-    listed = {k for _, (_, routes) in CLOSED.items() for k in routes}
+    listed = {k for _, (_, routes) in (closed or CLOSED).items() for k in routes}
     for key, row in (census or C.CENSUS).items():
         if row[0] == C.NOT and row[1] != "read" and key not in listed:
             bad.append(f"{key}: classed {row[1]} but in no closed list")
@@ -903,6 +921,18 @@ def test_every_word_that_cannot_be_checked_is_a_closed_list():
     assert all(isinstance(s, str) and s for s, _ in CLOSED.values())
     bad = closed_failures()
     assert not bad, "\n".join(bad)
+
+
+def test_the_closed_check_names_a_route_listed_twice():
+    """Control of the identity check: the gameplay list with one entry replaced by a second copy of another
+    keeps its pinned length and is still named."""
+    sentence, routes = CLOSED["gameplay"]
+    seat = ("POST", "/api/v1/matches/team-evidence/seat")
+    move = ("POST", "/api/v1/matches/team-evidence/movement")
+    swapped = tuple(seat if k == move else k for k in routes)
+    assert len(swapped) == len(routes) == CLOSED_LENGTHS["gameplay"] and swapped != routes
+    bad = closed_failures(closed=dict(CLOSED, gameplay=(sentence, swapped)))
+    assert f"{seat}: listed 2 times under gameplay" in bad, bad
 
 
 def unclassed(census=None):
