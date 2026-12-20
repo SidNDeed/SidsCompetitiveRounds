@@ -337,3 +337,15 @@ def test_xs_c24_a_malformed_sitting_key_is_never_read_as_the_day():
     # control: a key in the pass's form gives its day, also when it names nobody (a cut list)
     cut = _item(rule, dict(det, truncated=True), scope="sitting", dk=SIT_DK)
     assert cut["about_state"] == "unknown" and " on 2026-12-18;" in cut["sentence"]
+
+
+# -- C25: the page and the identity view read one stored value alike ------------------------------
+
+def test_xs_c25_the_page_and_the_identity_view_read_a_stored_details_value_alike():
+    import seat_evidence as se              # identity_clock_evidence.ice_admin_view decodes with se._jsonv (:808)
+    obj = {"items": [{"seat": 0, "n": 1}]}
+    # what the driver hands over: a jsonb object as a dict; a jsonb STRING scalar as a str holding its text
+    for raw in (obj, json.dumps(obj), json.dumps(obj).encode(), "[1, 2]", '"text"'):
+        page_ok = cp.read_details(raw) is not None
+        view_obj = isinstance(se._jsonv(raw), dict)
+        assert page_ok is view_obj, (raw, page_ok, view_obj)
