@@ -111,3 +111,42 @@ def test_d4_live_a_lock_on_admin_users_is_one_plain_refusal_of_the_operator_comm
     assert out.out == "" and out.err.splitlines() == [
         "refused: the account check was cut by the time limits (a lock held on its table, or a slow statement); "
         "no token is given"], out.err
+
+
+# -- D6 -----------------------------------------------------------------------------------------------------
+
+def test_d6_live_a_role_granted_only_the_read_columns_runs_the_anchored_text(live):
+    import review_calibrate as rc
+    from datetime import datetime, timezone
+    role = "r2dx_counter_" + uuid.uuid4().hex[:8]
+    probe = ("SELECT count(*) AS n FROM matches m WHERE m.photon_room_id = :room "
+             "AND m.ended_at <= now()")
+    sent = rc.anchored_sitting_sql(probe)
+    assert sent is not None
+
+    async def go():
+        async with live.sm() as db:
+            schema = (await db.execute(text("SELECT current_schema()"))).scalar()
+            await db.execute(text("CREATE ROLE %s NOLOGIN" % role))
+            await db.execute(text('GRANT USAGE ON SCHEMA "%s" TO %s' % (schema, role)))
+            await db.execute(text("GRANT SELECT (created_at, ended_at, photon_room_id) ON matches TO %s" % role))
+            await db.commit()
+        try:
+            async with live.sm() as db:
+                await db.execute(text("SET LOCAL ROLE %s" % role))
+                try:
+                    n = (await db.execute(text(sent), {"room": "r2dx-none",
+                                                       "calib_anchor": datetime.now(timezone.utc)})).scalar()
+                    got = ("ok", n)
+                except Exception as e:                  # noqa: BLE001 -- a refusal is the red case
+                    got = ("failed", type(getattr(e, "orig", e)).__name__)
+                await db.rollback()
+            return schema, got
+        finally:
+            async with live.sm() as db:
+                await db.execute(text("REVOKE ALL ON matches FROM %s" % role))
+                await db.execute(text('REVOKE ALL ON SCHEMA "%s" FROM %s' % (schema, role)))
+                await db.execute(text("DROP ROLE %s" % role))
+                await db.commit()
+    schema, got = live.run(go())
+    assert got == ("ok", 0), (schema, got, sent)

@@ -357,3 +357,46 @@ def test_d3_the_page_shells_answers_carry_the_private_headers(proto, status):
     r = asyncio.run(go())
     assert r.status_code == status
     fb._private(r)
+
+
+# -- D6: the bounded subquery names only the columns the statement reads -------------------------------------
+
+_SUB = re.compile(r"\(SELECT (.*?) FROM matches WHERE created_at <= CAST\(:calib_anchor AS timestamptz\)\) m\b")
+_M_COL = re.compile(r"\bm\.([a-z_][a-z0-9_]*)")
+
+
+@pytest.fixture(scope="module")
+def sitting_rs(tmp_path_factory):
+    import test_review_calibrate_sitting as sit
+    return sit.sitting_rs(tmp_path_factory.mktemp("r2dx_sitting"))
+
+
+def test_d6_each_bounded_subquery_names_exactly_the_match_columns_its_statement_reads(sitting_rs):
+    assert sitting_rs.sitting_rules
+    for rule in sitting_rs.sitting_rules:
+        raw, _binds = sitting_rs.sitting_statement(rule, "days_back")
+        sent = rc.anchored_sitting_sql(raw)
+        assert sent is not None, rule.id
+        subs = _SUB.findall(" ".join(sent.split()))
+        assert subs, (rule.id, sent[:300])
+        want = sorted(set(_M_COL.findall(raw)))
+        assert want, rule.id
+        for cols in subs:
+            assert "*" not in cols, (rule.id, cols)
+            assert [c.strip() for c in cols.split(",")] == want, (rule.id, cols, want)
+
+
+@pytest.mark.parametrize("planted", [
+    "SELECT m.* FROM matches m WHERE m.ended_at <= now()",
+    'SELECT m."ended_at" FROM matches m WHERE m.ended_at <= now()',
+], ids=["star", "quoted"])
+def test_d6_a_statement_whose_columns_cannot_be_named_is_not_sent(planted):
+    assert rc.anchored_sitting_sql(planted) is None
+
+
+def test_d6_a_planted_statement_names_its_two_columns_control():
+    sent = rc.anchored_sitting_sql("SELECT count(*) FROM matches m WHERE m.photon_room_id = :r "
+                                   "AND m.ended_at <= now()")
+    assert sent == ("SELECT count(*) FROM (SELECT ended_at, photon_room_id FROM matches WHERE created_at <= "
+                    "CAST(:calib_anchor AS timestamptz)) m WHERE m.photon_room_id = :r "
+                    "AND m.ended_at <= CAST(:calib_anchor AS timestamptz)")

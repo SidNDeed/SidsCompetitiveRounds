@@ -93,12 +93,14 @@ def statements(rs):
 
 
 # Round 2, finding 40: every read of matches in the sent text is the matches created by the anchor,
-# the four game selectors' population (written here from the text, not taken from the module).
-BY_ANCHOR = "FROM (SELECT * FROM matches WHERE created_at <= CAST(:calib_anchor AS timestamptz)) m"
+# the four game selectors' population (written here from the text, not taken from the module). Lane DX,
+# D6: the subquery names only the match columns the text reads (its m.<column>s, sorted).
+BY_ANCHOR = "FROM (SELECT %s FROM matches WHERE created_at <= CAST(:calib_anchor AS timestamptz)) m"
 
 
 def _bounded(s):
-    return re.sub(r"\bFROM matches m\b", lambda _m: BY_ANCHOR, s)
+    cols = ", ".join(sorted(set(re.findall(r"\bm\.([a-z_][a-z0-9_]*)", s))))
+    return re.sub(r"\bFROM matches m\b", lambda _m: BY_ANCHOR % cols, s)
 
 
 def sent_statements(rs):

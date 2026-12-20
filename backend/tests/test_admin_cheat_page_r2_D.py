@@ -363,7 +363,9 @@ def test_42_the_failure_answer_says_failed_not_slow():
 import review_calibrate as rc  # noqa: E402
 
 _MATCHES_M = re.compile(r"\b(?:FROM|JOIN)\s+matches\s+m\b", re.I)
-BOUNDED = "(SELECT * FROM matches WHERE created_at <= CAST(:calib_anchor AS timestamptz)) m"
+# lane DX, D6: the subquery names the statement's own match columns (test_admin_cheat_page_r2_DX checks the list)
+BOUNDED_RE = re.compile(r"\(SELECT [a-z0-9_, ]+ FROM matches WHERE created_at <= "
+                        r"CAST\(:calib_anchor AS timestamptz\)\) m\b")
 
 
 @pytest.fixture(scope="module")
@@ -381,8 +383,8 @@ def test_40_every_match_read_of_each_anchored_sitting_statement_is_bounded_by_cr
         sent = rc.anchored_sitting_sql(raw)
         assert sent is not None, rule.id
         flat = " ".join(sent.split())
-        assert flat.count(BOUNDED) == n, (rule.id, flat[:300])
-        assert len(_MATCHES_M.findall(flat.replace(BOUNDED, "M_BOUNDED"))) == 0, rule.id
+        assert len(BOUNDED_RE.findall(flat)) == n, (rule.id, flat[:300])
+        assert len(_MATCHES_M.findall(BOUNDED_RE.sub("M_BOUNDED", flat))) == 0, rule.id
 
 
 @pytest.mark.parametrize("planted", [

@@ -31,10 +31,14 @@ statement returned) and `errors`, and says how the read ended (`read=ok`,
 `read=timeout` when the statement timeout ended it, `read=failed`). A
 sitting statement reads the run's anchor T0, not its own transaction's time:
 the tool sends the revision's text with every `now()` replaced by the bind
-:calib_anchor (T0, cast to a time stamp with zone) and no other change
-(anchored_sitting_sql). A text that already names that bind, or that still
-names a clock function after the change (current_date, current_timestamp,
-clock_timestamp and the others of _CLOCK_WORDS), cannot be pinned: it is not
+:calib_anchor (T0, cast to a time stamp with zone) and every read of
+matches (`FROM matches m`, `JOIN matches m`) bounded to the matches created
+by T0, through a subquery that names only the match columns the text reads
+(its `m.<column>`s); nothing else changes (anchored_sitting_sql). A text
+that already names that bind, that still names a clock function after the
+change (current_date, current_timestamp, clock_timestamp and the others of
+_CLOCK_WORDS), that names matches any other way, or whose match columns
+cannot be listed (`m.*`, a quoted column), cannot be pinned: it is not
 sent, and its line says `read=unpinned` with one error.
 
 It prints one line per rule, one line per evidence domain (games walked,
@@ -854,24 +858,39 @@ _ANCHOR_NAMED = re.compile(r"(?<![:\w]):" + _ANCHOR_BIND + r"\b")
 # The same population as the four game selectors (_CALIB_CAND): every read of
 # matches in the sitting text (the operators' `FROM matches m` / `JOIN matches
 # m`) becomes the matches created by the anchor. A text that names matches in
-# any other way cannot be bounded so and is not sent.
+# any other way cannot be bounded so and is not sent. The bounded subquery
+# names ONLY the match columns the text reads (every `m.<column>` of it: the
+# sitting measures read match columns only, each as m.<column>), so a role
+# granted those columns and created_at, as the four selectors need, can run
+# it; a text that reads `m.*` or a quoted column cannot be listed so and is
+# not sent.
 _MATCHES_READ = re.compile(r"\b(FROM|JOIN)(\s+)matches\s+m\b", re.IGNORECASE)
 _MATCHES_WORD = re.compile(r"\bmatches\b", re.IGNORECASE)
-_MATCHES_BY_ANCHOR = "(SELECT * FROM matches WHERE created_at <= CAST(:%s AS timestamptz)) m" % _ANCHOR_BIND
+_M_COLUMN = re.compile(r"\bm\.([A-Za-z_][A-Za-z0-9_]*)")
+_M_UNLISTED = re.compile(r"\bm\.\s*(?:\*|\")")
+_MATCHES_BY_ANCHOR = "(SELECT %s FROM matches WHERE created_at <= CAST(:" + _ANCHOR_BIND + " AS timestamptz)) m"
 
 
 def anchored_sitting_sql(sql: str):
     """`sql` with every now() replaced by the anchor's bind and every read of
-    matches bounded to the matches created by the anchor, or None when it
+    matches bounded to the matches created by the anchor, through a subquery
+    that names only the match columns the text reads, or None when it
     cannot be pinned to the anchor (module text)."""
     if _ANCHOR_NAMED.search(sql):
         return None
-    if len(_MATCHES_WORD.findall(sql)) != len(_MATCHES_READ.findall(sql)):
+    reads = len(_MATCHES_READ.findall(sql))
+    if len(_MATCHES_WORD.findall(sql)) != reads:
         return None
     out = _NOW_CALL.sub("CAST(:%s AS timestamptz)" % _ANCHOR_BIND, sql)
     if _CALIB_CLOCK.search(out):
         return None
-    return _MATCHES_READ.sub(lambda mo: mo.group(1) + mo.group(2) + _MATCHES_BY_ANCHOR, out)
+    if not reads:
+        return out
+    cols = sorted({c.lower() for c in _M_COLUMN.findall(sql)})
+    if _M_UNLISTED.search(sql) or not cols:
+        return None
+    bounded = _MATCHES_BY_ANCHOR % ", ".join(cols)
+    return _MATCHES_READ.sub(lambda mo: mo.group(1) + mo.group(2) + bounded, out)
 
 
 class _CalibSnapshots:
