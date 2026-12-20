@@ -285,8 +285,10 @@ def _sitting(kind, **args):
 def test_binomial_sitting_marks_the_opponent_and_names_the_subject_the_witness():
     rule = _sitting("sitting.binomial_vs_own", successes="side.blocks_successful",
                     trials="side.blocks_activated")
-    marked, witness = cp.marked_of(rule, "lo|hi|2026-12-01", {"items": [{"subject_is_lo": True}]}, ("lo", "hi"))
-    assert marked == {"hi"} and witness == {"lo"}
+    # the key's lower id first, as the sitting pass writes it (R2 finding 4)
+    marked, witness = cp.marked_of(rule, "a-lo|b-hi|2026-12-01", {"items": [{"subject_is_lo": True}]},
+                                   ("a-lo", "b-hi"))
+    assert marked == {"b-hi"} and witness == {"a-lo"}
     line = cp.sitting_sentence(rule, {"subject_is_lo": True, "s": 12, "t": 230, "p": 0.14},
                                ("PlayerA", "PlayerB"), "2026-12-01")
     assert "PlayerA's blocks worked far less often than usual against PlayerB" in line
@@ -296,8 +298,9 @@ def test_binomial_sitting_marks_the_opponent_and_names_the_subject_the_witness()
 
 def test_rate_sitting_marks_the_subject_control():
     rule = _sitting("sitting.rate_vs_own", num="side.shots_hit", den="side.shots_fired")
-    marked, witness = cp.marked_of(rule, "lo|hi|2026-12-01", {"items": [{"subject_is_lo": False}]}, ("lo", "hi"))
-    assert marked == {"hi"} and witness == set()
+    marked, witness = cp.marked_of(rule, "a-lo|b-hi|2026-12-01", {"items": [{"subject_is_lo": False}]},
+                                   ("a-lo", "b-hi"))
+    assert marked == {"b-hi"} and witness == set()
     line = cp.sitting_sentence(rule, {"subject_is_lo": False, "r": 0.54, "o": 0.31},
                                ("PlayerA", "PlayerB"), "2026-12-01")
     assert line == ("PlayerA hit 54.0 percent of their shots against PlayerB on 2026-12-01; "

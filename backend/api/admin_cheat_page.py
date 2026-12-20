@@ -1653,11 +1653,17 @@ def sitting_subjects(dedup_key, details):
     """[(subject, opponent)] of a sitting finding's items, one per item, or []
     unless the key is `lo|hi|day` with two different ids and EVERY stored item
     is an object that says by a bool `subject_is_lo` whether its subject is
-    the lower id. Card window findings (`card win ...`) name no player: []."""
+    the lower id. Card window findings (`card win ...`) name no player: [].
+    The two ids must be in the order and letter form the sitting pass writes
+    them (review_rules.sitting_items: `"%s|%s|%s" % (lo, hi, day)` with
+    norm_pair's `str(a) < str(b)`, ids as str(uuid), lower case); a key in
+    any other order or form names nobody."""
     parts = dedup_key.split("|") if isinstance(dedup_key, str) else []
     if len(parts) != 3 or " " in parts[0] or not parts[0] or not parts[1] or parts[0] == parts[1]:
         return []
     lo, hi = parts[0], parts[1]
+    if not lo < hi or lo != lo.lower() or hi != hi.lower():
+        return []
     items = details.get("items") if isinstance(details, dict) else None
     if not isinstance(items, list) or not items:
         return []
