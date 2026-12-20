@@ -2019,13 +2019,29 @@ def checked_order(lane, dedup_key, room, match_id, recs, games):
     has ONE lane in the whole answer: the lookup refuses when the lane the
     answer shows for the stored row (finding_lane over its domain and key)
     is not `lane`, the loaded rule's lane."""
+    return _checked(lane, dedup_key, room, match_id, record_index(recs), games)
+
+
+def _checked(lane, dedup_key, room, match_id, rec_index, games):
+    """checked_order over a batch's record_index and this finding's own game
+    rows (seat_orders indexes the batch once)."""
     g = game_key_of(lane, dedup_key)
-    if g is None:
+    if g is None or not room:
         return []
     rows = [r for r in games if (r.get("k"), str(r.get("lo")), str(r.get("hi"))) == g]
     if any(finding_lane({"domain": r.get("fdom"), "dedup_key": dedup_key}) != lane for r in rows):
         return []
-    return proved_order(match_id, rows, record_order(lane, dedup_key, room, recs))
+    return proved_order(match_id, rows, list(rec_index.get((g[0], room, frozenset((g[1], g[2]))), ())))
+
+
+def record_index(recs):
+    """{(stable key, attach key, frozenset of the two seat ids): the seat
+    player ids of those records in id order} for a batch of ORDER_SQL rows:
+    one sort and one pass for the whole batch."""
+    out = {}
+    for r in sorted(recs, key=lambda x: x["id"]):
+        out.setdefault((r["k"], r["room"], frozenset((str(r["seat"]), str(r["other"])))), []).append(str(r["seat"]))
+    return out
 
 
 def proved_order(match_id, rows, order):
@@ -2074,12 +2090,7 @@ def record_order(lane, dedup_key, room, recs):
     g = game_key_of(lane, dedup_key)
     if g is None or not room:
         return []
-    key, lo, hi = g
-    out = []
-    for r in sorted(recs, key=lambda x: x["id"]):
-        if r["k"] == key and r["room"] == room and {str(r["seat"]), str(r["other"])} == {lo, hi}:
-            out.append(str(r["seat"]))
-    return out
+    return list(record_index(recs).get((g[0], room, frozenset((g[1], g[2]))), ()))
 
 
 def _shown_pair(row):
@@ -2100,7 +2111,9 @@ async def seat_orders(db, rows, rules_by_id):
     the key parses to (key, lo, hi) and {lo, hi} is exactly the match's two
     players. Two statements per lane, each filtering by key and pair (and
     room; the game rows also by finding id) in SQL with no row limit (I4);
-    the order is checked_order's."""
+    the order is checked_order's. The batch is indexed once (record_index;
+    game rows by finding id), so the work grows with the batch, not with
+    its square."""
     want = {}
     for r in rows:
         rule = rules_by_id.get(r.get("rule_id"))
@@ -2123,10 +2136,13 @@ async def seat_orders(db, rows, rules_by_id):
                                                        "keys": [w[1] for w in games_w],
                                                        "los": [w[2] for w in games_w],
                                                        "his": [w[3] for w in games_w]})
+        rec_index = record_index(recs)
+        by_fid = {}
+        for x in games:
+            by_fid.setdefault(x.get("fid"), []).append(x)
         for r, _g, room in found:
             fid = int(r["id"])
-            out[fid] = checked_order(lane, r["dedup_key"], room, r.get("match_id"), recs,
-                                     [x for x in games if x.get("fid") == fid])
+            out[fid] = _checked(lane, r["dedup_key"], room, r.get("match_id"), rec_index, by_fid.get(fid, []))
     return out
 
 
