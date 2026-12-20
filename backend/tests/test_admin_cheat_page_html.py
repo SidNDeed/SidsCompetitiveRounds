@@ -751,7 +751,8 @@ def check_words_k5(html):
     assert "in the rule set" not in js and "held_words" not in js and "held_checks" not in js
     assert "const hl=heldLine(ov&&ov.checks);" in _function(js, "renderStrip")
     vp = _function(js, "viewPlayers")
-    assert "if(bk.length)bk.forEach(" in vp and "else if(bc&&typeof bc===\"object\"" in vp
+    # round 2 finding 10: the column's one heading (byCheck) decides every row's chips
+    assert "if(byCheck)bk.forEach(" in vp and "else if(bc&&typeof bc===\"object\"" in vp
     assert 'String(x.label||x.rule_id||"unknown check")+": "+plural(x.games,"game","games")' in vp
     assert "Array.isArray(p.by_check)?p.by_check.filter(" in vp and ".slice(0,4)" in vp
 
