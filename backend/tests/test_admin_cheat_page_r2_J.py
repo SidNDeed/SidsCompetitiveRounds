@@ -291,3 +291,47 @@ def check_31_other_shows_findings_of_a_check_the_rule_set_does_not_contain(html)
 
 def test_r2_31_other_shows_findings_of_a_check_the_rule_set_does_not_contain():
     check_31_other_shows_findings_of_a_check_the_rule_set_does_not_contain(page.CHEAT_PAGE_HTML)
+
+
+# ── 32: a game counts once in a player's grouped summary ────────────────────
+def _source_finding(fid, rule, match, source="pone"):
+    f = th._finding(fid, rule=rule, match=match, state="source")
+    for p in f["players"]:
+        p["marked"], p["role"] = None, ("source" if p["steam_id"] == source else None)
+    return f
+
+
+def _players_line(v, rule):
+    """The players line of the group of one check (the line after its "N findings in M games" line)."""
+    block = v[v.index("Label " + rule):]
+    i = block.index("Players: ")
+    return block[i:block.index("\n", i) if "\n" in block[i:] else len(block)]
+
+
+def check_32_a_game_counts_once_per_player(html):
+    items = [
+        # one game: a finding naming Player One and one naming nobody -> about them, once
+        th._finding(1, rule="r1", match="m1", marked="pone"), th._finding(2, rule="r1", match="m1", state="unknown"),
+        # one game: Player One saw it (names Player Two), and one naming nobody -> nobody named, once
+        th._finding(3, rule="r2", match="m2", marked="ptwo", witness="pone"),
+        th._finding(4, rule="r2", match="m2", state="unknown"),
+        # one game: raised from Player One's record, and one naming nobody -> from their record, once
+        _source_finding(5, "r3", "m3"), th._finding(6, rule="r3", match="m3", state="unknown"),
+        # control: two games, one of each class -> both counts stand
+        th._finding(7, rule="r4", match="m4", marked="pone"), th._finding(8, rule="r4", match="m5", state="unknown"),
+    ]
+    out = _run(html, "#t=tok&tab=findings", [("/overview", 200, th._overview()), ("/cheats", 200, th._cheats([])),
+                                             ("/findings", 200, th._findings_answer(items))])
+    v = out["view"]
+    want = {"r1": ("Player One: about them in 1 game", "Player Two: nobody named in 1 game"),
+            "r2": ("Player Two: about them in 1 game", "Player One: nobody named in 1 game"),
+            "r3": ("Player One: from their record in 1 game", "Player Two: nobody named in 1 game"),
+            "r4": ("Player One: about them in 1 game, nobody named in 1 game", "Player Two: nobody named in 1 game")}
+    for rule, (a, b) in want.items():
+        line = _players_line(v, rule)
+        assert line == "Players: " + a + b, (rule, line)
+
+
+def test_r2_32_a_game_counts_once_per_player():
+    check_32_a_game_counts_once_per_player(page.CHEAT_PAGE_HTML)
+

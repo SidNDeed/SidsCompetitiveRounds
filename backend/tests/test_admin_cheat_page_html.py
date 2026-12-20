@@ -743,7 +743,7 @@ def check_words_k5(html):
     gp = _function(js, "groupPlayers")
     assert 'if(x.open)w.push("nobody named in "+plural(x.open,"game","games"));' in gp
     assert 'if(x.source)w.push("from their record in "+plural(x.source,"game","games"));' in gp
-    assert "if(gk)t[id][cls][gk]=1;else t[id].nogame++;" in gp
+    assert "if(gk){const gs=t[id].games;(gs[gk]=gs[gk]||{})[cls]=1;}else t[id].nogame++;" in gp
     assert "whom not recorded" not in gp and "raised from their record" not in gp
     hl = _function(js, "heldLine")
     assert "const h=(c&&typeof c===\"object\")?num(c.held):null;" in hl

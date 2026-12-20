@@ -1721,17 +1721,21 @@ function findingGroup(list,closed){
 }
 // The players of one group with their counts, in the words the server's answer allows.
 // Each count is of distinct GAMES (a finding is never counted as a game); a finding with no game is counted apart.
+// A game counts ONCE for a player, under its strongest class: the /players answer's own order (about them, from
+// their record, nobody named), then "saw it", which that answer does not count at all.
+const GAME_CLASS_ORDER=["marked","source","open","witness"];
 function groupPlayers(list){
   const t={},ids=[];
   list.forEach(function(f){const st=aboutState(f);const gk=(f.game&&f.game.match_id)?String(f.game.match_id):null;
     (Array.isArray(f.players)?f.players:[]).forEach(function(p){
     const id=String((p&&(p.steam_id||p.name))||"");if(!id)return;
-    if(!t[id]){t[id]={p:p,marked:{},witness:{},source:{},open:{},nogame:0};ids.push(id);}
+    if(!t[id]){t[id]={p:p,games:{},nogame:0};ids.push(id);}
     const r=roleOf(p,f);const cls=r?r:(st!=="named"?"open":null);
     if(!cls)return;
-    if(gk)t[id][cls][gk]=1;else t[id].nogame++;});});
-  function n(o){return Object.keys(o).length;}
-  const c={};ids.forEach(function(id){const x=t[id];c[id]={marked:n(x.marked),witness:n(x.witness),source:n(x.source),open:n(x.open),nogame:x.nogame};});
+    if(gk){const gs=t[id].games;(gs[gk]=gs[gk]||{})[cls]=1;}else t[id].nogame++;});});
+  const c={};ids.forEach(function(id){const x=t[id],k={marked:0,witness:0,source:0,open:0,nogame:x.nogame};
+    Object.keys(x.games).forEach(function(gk){for(const cl of GAME_CLASS_ORDER)if(x.games[gk][cl]){k[cl]++;break;}});
+    c[id]=k;});
   const shown=ids.filter(function(id){const x=c[id];return x.marked||x.source||x.witness||x.open||x.nogame;});
   shown.sort(function(a,b){const x=c[a],y=c[b];return (y.marked-x.marked)||(y.source-x.source)||(y.witness-x.witness)||(y.open-x.open)||(a<b?-1:1);});
   const parts=shown.slice(0,8).map(function(id){const x=c[id];const w=[];
