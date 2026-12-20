@@ -3,12 +3,10 @@ statement the module holds is executed by the server through asyncpg.
 
 The schema is the combat evidence lane's build (combat_evidence_pg.case: the
 seat-evidence build with every evidence lane's tables, as the calibration
-tool's live cases use it). Every request goes through the api's own app
-(`main.app`, its whole middleware chain) with the session dependency pointed
-at the case engine; a statement recorder on that engine sees every text the
-server is sent. The page token comes from the module's own `mint_token`
-under a test key (and once from the login route itself), and every request
-carries `X-Forwarded-Proto: https`.
+tool's live cases use it). Each read is called as the tab's door calls it,
+for an admin it has already verified (cheat_page_direct), in a session of the
+case engine; a statement recorder on that engine sees every text the server
+is sent.
 
   * empty tables: each of the six reads answers 200 with its empty shape (and
     with no rule set loaded); a game or a player that does not exist is 404
@@ -62,12 +60,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "api"))
 sys.path.insert(0, HERE)
 
-import admin_cheat_page as cp  # noqa: E402
+import admin_cheat_page as cp
+import cheat_page_direct  # noqa: E402
 import review_measures as rm  # noqa: E402
 import seat_evidence_pg as sp  # noqa: E402
 
-KEY = "made-up-test-key-" + uuid.uuid4().hex
-ROOT = cp.API_ROOT
 S_ADMIN, S_A, S_B = "1000000000009301", "1000000000009311", "1000000000009312"
 D_ADMIN = "900000000000009301"
 REV, OLD_REV = "r0cdb0001", "r0cdb0000"
@@ -149,8 +146,6 @@ def _sha(s):
 def live():
     sp.require_live_pg()
     import combat_evidence_pg as cpg
-    import database
-    import main
     loop = asyncio.new_event_loop()
     cmgr = cpg.case("cheatdb")
     c, sm, _snaps = loop.run_until_complete(cmgr.__aenter__())
@@ -164,18 +159,11 @@ def live():
 
     event.listen(engine.sync_engine, "before_cursor_execute", record)
     state = {"rules": ("loaded", _RS(), None)}
-
-    async def _db():
-        async with sm() as s:
-            yield s
     try:
-        mp.setenv("API_SECRET_KEY", KEY)
-        mp.setitem(main.app.dependency_overrides, database.get_db, _db)
         mp.setattr(cp, "loaded_rules", lambda: state["rules"])
         admin = loop.run_until_complete(_make_admin(sm))
-        token, _exp = cp.mint_token(admin, S_ADMIN, D_ADMIN, 2)
         yield types.SimpleNamespace(run=loop.run_until_complete, case=c, sm=sm, stmts=stmts,
-                                    token=token, admin=admin, state=state, mp=mp)
+                                    admin=admin, state=state, mp=mp)
     finally:
         mp.undo()
         event.remove(engine.sync_engine, "before_cursor_execute", record)
@@ -214,25 +202,9 @@ async def _make_admin(sm):
         return str(p.id)
 
 
-async def _call(path, token, method="GET", headers=None, **params):
-    import httpx
-    import main
-    h = {"X-Forwarded-Proto": "https"}
-    if token is not None:
-        h[cp.TOKEN_HEADER] = token
-    h.update(headers or {})
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app),
-                                 base_url="http://t") as client:
-        r = await client.request(method, path, params=params, headers=h)
-    try:
-        body = r.json()
-    except ValueError:
-        body = r.text
-    return r.status_code, body
-
-
 def _get(live, read, **params):
-    return live.run(_call(ROOT + "/" + read, live.token, **params))
+    """(status, body) of `read` for the admin S_ADMIN (cheat_page_direct.call)."""
+    return live.run(cheat_page_direct.call(live.sm, read, S_ADMIN, **params))
 
 
 # -- (a) empty tables -------------------------------------------------------------------------
@@ -282,37 +254,6 @@ def test_empty_tables_with_no_rule_set_loaded(live):
         live.state["rules"] = saved
     assert ov["judging"]["rules"]["state"] == "absent" and ov["judging"]["on"] is False
     assert ch["rules_state"] == "absent" and all(c["checks"] == [] for c in ch["cheats"])
-
-
-# -- the login route --------------------------------------------------------------------------
-
-async def _mint_rows(sm, via, key="via"):
-    # the login's row says what the server verified and what was only stated (lane b, finding 18):
-    # `verified` internal_key, `stated_via` discord; the operator command's row keeps `via` operator
-    assert key in ("via", "stated_via")
-    async with sm() as db:
-        return (await db.execute(text(
-            "SELECT count(*) FROM admin_actions WHERE action = 'cheat_page_mint' AND details->>'%s' = :v "
-            "AND (CAST(:k AS text) = 'via' OR details->>'verified' = 'internal_key') "
-            "AND (CAST(:k AS text) = 'via' OR details->>'via' IS NULL)" % key),
-            {"v": via, "k": key})).scalar()
-
-
-def test_login_route_mints_a_token_the_reads_accept(live):
-    n0 = live.run(_mint_rows(live.sm, "discord", key="stated_via"))
-    st, body = live.run(_call(cp.SESSION_PATH, None, method="POST",
-                              headers={"X-Internal-Key": KEY, "X-Actor-Discord-Id": D_ADMIN}))
-    assert st == 200, body
-    assert body["hours"] == cp.TOKEN_HOURS and body["url"].endswith("#t=" + body["token"])
-    assert live.run(_mint_rows(live.sm, "discord", key="stated_via")) == n0 + 1
-    st, ov = live.run(_call(ROOT + "/overview", body["token"]))
-    assert st == 200, ov
-    # control: a wrong key is refused (by the internal paths' own key gate, which
-    # stands in front of the route) and mints nothing
-    st, _refused = live.run(_call(cp.SESSION_PATH, None, method="POST",
-                                  headers={"X-Internal-Key": KEY + "x", "X-Actor-Discord-Id": D_ADMIN}))
-    assert st == 403
-    assert live.run(_mint_rows(live.sm, "discord", key="stated_via")) == n0 + 1
 
 
 # -- (b) a small made-up data set ----------------------------------------------------------------
@@ -607,7 +548,7 @@ async def _audits(sm, shape):
     async with sm() as db:
         return [dict(r) for r in (await db.execute(text(
             "SELECT admin_steam_id, action, target_steam_id, CAST(target_match_id AS text) mid, details "
-            "FROM admin_actions WHERE action = 'cheat_page_read' AND details->>'shape' = :s "
+            "FROM admin_actions WHERE action = 'cheat_tab_read' AND details->>'shape' = :s "
             "ORDER BY created_at, id"), {"s": shape})).mappings().all()]
 
 
@@ -623,18 +564,6 @@ def test_one_audit_row_per_game_read_and_per_player_read(live, data):
     assert len(players) == p0 + 1
     assert (players[-1]["admin_steam_id"], players[-1]["target_steam_id"]) == (S_ADMIN, data.sa)
     assert len(live.run(_audits(live.sm, "game"))) == g0 + 1
-
-
-def test_the_operator_mint_command_reads_the_account_and_writes_its_row(live, data, capsys):
-    import database
-    live.mp.setattr(database, "async_session", live.sm)
-    n0 = live.run(_mint_rows(live.sm, "operator"))
-    assert live.run(cp._mint_cli(S_ADMIN, 2)) == 0
-    assert "#t=cp1." in capsys.readouterr().out
-    assert live.run(_mint_rows(live.sm, "operator")) == n0 + 1
-    # control: a steam id off the roster is refused and writes no row
-    assert live.run(cp._mint_cli("1000000000009398", 2)) == 1
-    assert live.run(_mint_rows(live.sm, "operator")) == n0 + 1
 
 
 # -- (c) the second data set: one game's records, and who a finding is about ----------------------
@@ -845,7 +774,9 @@ SQL_BUILDERS = {"_days_sql", "_coverage_sql", "_judged_sql", "_records_sql", "_j
 # now 24 *_SQL strings, ORDER_SQL and GAME_ROW_SQL, 8 lane statements, 3 inline.
 # Lane G2 (every statement of a read through _cp_rows) named the player lookup PLAYER_ID_SQL:
 # 25 *_SQL strings, ORDER_SQL and GAME_ROW_SQL, 8 lane statements, 2 inline.
-MODULE_STATEMENTS = 37
+# The browser page's removal took out CP_ACCOUNT_SQL, CP_CLI_ACCOUNT_SQL and the login's inline account
+# statement: 23 *_SQL strings, ORDER_SQL and GAME_ROW_SQL, 8 lane statements, 1 inline.
+MODULE_STATEMENTS = 34
 
 
 def _norm_src(sql):
@@ -893,10 +824,7 @@ def borrowed_statements():
     import admin_evidence as ae
     # lane C: the game read's flags come from the module's own GAME_FLAGS_SQL (limited and counted), so
     # admin_evidence's FLAGS_SQL is no longer borrowed and left this list
-    out = {"_ae.R1_ID_SQL": ae.R1_ID_SQL, "_ae.R1_CODE_SQL": ae.R1_CODE_SQL}
-    for line, s in _inline_texts(ae.__file__, "text", {"admin_roster_has", "linked_live_steam"}):
-        out["_ae.inline@%d" % line] = s
-    return out
+    return {"_ae.R1_ID_SQL": ae.R1_ID_SQL, "_ae.R1_CODE_SQL": ae.R1_CODE_SQL}
 
 
 def test_the_census_holds_every_statement_of_the_module():
@@ -905,20 +833,14 @@ def test_the_census_holds_every_statement_of_the_module():
     assert builders == SQL_BUILDERS, builders
     stmts = module_statements()
     assert len(stmts) == MODULE_STATEMENTS, sorted(stmts)
-    assert len(borrowed_statements()) == 4
+    assert len(borrowed_statements()) == 2
 
 
-def test_every_statement_of_the_module_was_executed(live, data, capsys):
+def test_every_statement_of_the_module_was_executed(live, data):
     # one more pass of every read, so that the test stands on its own
     _get(live, "overview"), _get(live, "cheats"), _get(live, "findings", player=data.sa)
     _get(live, "players"), _get(live, "player", id=data.sa)
     _get(live, "game", match_id=data.g1.replace("-", "")[:12])
-    live.run(_call(cp.SESSION_PATH, None, method="POST",
-                   headers={"X-Internal-Key": KEY, "X-Actor-Discord-Id": D_ADMIN}))
-    import database
-    live.mp.setattr(database, "async_session", live.sm)
-    live.run(cp._mint_cli(S_ADMIN, 1))
-    capsys.readouterr()
     ran = {_norm_run(s) for s in live.stmts}
     mine = module_statements()
     never = sorted(n for n, s in mine.items() if _norm_src(s) not in ran)

@@ -1,220 +1,15 @@
-"""The cheat page (admin_cheat_page.py): the page token's checks, the read
-seam, the public measure table and the sitting checks' sense.
+"""The cheat page's reads (admin_cheat_page.py): the public measure table and
+the sitting checks' sense.
 
-No database: the seam's two lookups are replaced by stand-ins, and the read
-behind the seam is a recorder, so each refusal test also shows the read was
-never reached. Rules here are MADE UP (made-up ids, made-up levels); no level
+No database. Rules here are MADE UP (made-up ids, made-up levels); no level
 of the real private rule store appears in this file."""
-import asyncio
-import base64
-import hashlib
-import hmac
-import json
-import time
-import types
 
 import pytest
-from fastapi import HTTPException
 
 import admin_cheat_page as cp
-import read_gate
 import review_measures as rm
 
-SECRET = "made-up-internal-key-for-tests"
-ACCOUNT = "00000000-0000-4000-8000-0000000000aa"
 STEAM = "76561198040410653"          # Sid's own test account
-
-
-@pytest.fixture(autouse=True)
-def _secret(monkeypatch):
-    monkeypatch.setenv("API_SECRET_KEY", SECRET)
-
-
-def _b64(raw):
-    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
-
-
-def _forge(payload, key):
-    """A token in the page's form over `payload`, signed with `key`."""
-    body = _b64(json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8"))
-    sig = hmac.new(key, ("cp1." + body).encode("ascii"), hashlib.sha256).digest()
-    return "cp1.%s.%s" % (body, _b64(sig))
-
-
-def _derived():
-    return hmac.new(SECRET.encode("utf-8"), b"scr-cheat-page-token-v1", hashlib.sha256).digest()
-
-
-def _payload(**over):
-    now = int(time.time())
-    p = {"v": 1, "a": ACCOUNT, "s": STEAM, "d": "123456789", "iat": now, "exp": now + 3600,
-         "n": "00112233aabbccdd"}
-    p.update(over)
-    return p
-
-
-# -- the token ----------------------------------------------------------------------
-
-def test_token_round_trip_control():
-    tok, exp = cp.mint_token(ACCOUNT, STEAM, "123456789", 12)
-    p = cp.verify_token(tok)
-    assert p["s"] == STEAM and p["a"] == ACCOUNT and p["exp"] == exp
-    assert p["exp"] - p["iat"] == 12 * 3600
-    assert set(tok) <= set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-")
-    assert len(tok) < 400
-
-
-def test_token_hand_forged_with_the_derived_key_is_accepted_control():
-    """The forge helper writes the page's exact form: the negative tests below
-    differ from this one by one field each."""
-    assert cp.verify_token(_forge(_payload(), _derived()))["s"] == STEAM
-
-
-def test_missing_token_refused():
-    for t in (None, ""):
-        with pytest.raises(cp.TokenRefused) as e:
-            cp.verify_token(t)
-        assert e.value.cls == "missing"
-
-
-def test_malformed_token_refused():
-    good = _forge(_payload(), _derived())
-    for t in ("cp1.abc", "cp2." + good[4:], good + ".x", "cp1.!!.??", good.replace("cp1.", "cp1..", 1)):
-        with pytest.raises(cp.TokenRefused) as e:
-            cp.verify_token(t)
-        assert e.value.cls == "malformed", t
-
-
-def test_bad_signature_refused():
-    good = _forge(_payload(), _derived())
-    head, body, sig = good.split(".")
-    flipped = ("A" if sig[0] != "A" else "B") + sig[1:]
-    with pytest.raises(cp.TokenRefused) as e:
-        cp.verify_token("%s.%s.%s" % (head, body, flipped))
-    assert e.value.cls == "signature"
-    # a payload changed under the old signature (another steam id)
-    other = _forge(_payload(s="76561198720512419"), _derived()).split(".")[1]
-    with pytest.raises(cp.TokenRefused) as e:
-        cp.verify_token("%s.%s.%s" % (head, other, sig))
-    assert e.value.cls == "signature"
-
-
-def test_token_signed_with_the_raw_secret_is_refused():
-    """The raw API_SECRET_KEY never signs a token: only the derived key does."""
-    with pytest.raises(cp.TokenRefused) as e:
-        cp.verify_token(_forge(_payload(), SECRET.encode("utf-8")))
-    assert e.value.cls == "signature"
-
-
-def test_expired_token_refused():
-    tok = _forge(_payload(), _derived())
-    exp = cp.verify_token(tok)["exp"]
-    assert cp.verify_token(tok, now=exp - 1)["exp"] == exp           # control: one second before
-    with pytest.raises(cp.TokenRefused) as e:
-        cp.verify_token(tok, now=exp)
-    assert e.value.cls == "expired"
-
-
-def test_unknown_version_refused():
-    for v in (2, 0, True, "1"):
-        with pytest.raises(cp.TokenRefused) as e:
-            cp.verify_token(_forge(_payload(v=v), _derived()))
-        assert e.value.cls == "version", v
-
-
-def test_no_secret_refuses_every_token(monkeypatch):
-    tok = _forge(_payload(), _derived())
-    monkeypatch.setenv("API_SECRET_KEY", "")
-    with pytest.raises(cp.TokenRefused) as e:
-        cp.verify_token(tok)
-    assert e.value.cls == "no_secret"
-    with pytest.raises(ValueError):
-        cp.mint_token(ACCOUNT, STEAM, "1")
-
-
-# -- the read seam: the token, then the account live and on the roster -------------------
-
-class _Req:
-    """A read request as the edge's TLS entry passes it: X-Forwarded-Proto "https" on every request here (the
-    https check itself is tested in test_admin_cheat_page_https.py); the scheme of the hop to the api is plain."""
-    def __init__(self, token):
-        self.headers = {"X-Forwarded-Proto": "https"}
-        if token is not None:
-            self.headers[cp.TOKEN_HEADER] = token
-        self.query_params = {}
-        self.url = types.SimpleNamespace(scheme="http")
-
-
-def _seam(monkeypatch, live=True, admin=True):
-    reached = []
-
-    async def account_facts(db, a, s, d=None):
-        # round 2, finding 13: the link and the roster are one statement (live, on the roster)
-        return live, admin
-
-    async def snapshot(db):
-        pass
-
-    async def build_overview(db, now=None):
-        reached.append("read")
-        return {"ok": True}
-    monkeypatch.setattr(cp, "_account_facts", account_facts)
-    monkeypatch.setattr(cp, "begin_snapshot", snapshot)
-    monkeypatch.setattr(cp, "build_overview", build_overview)
-    return reached
-
-
-def _call(token):
-    return asyncio.run(cp.cheat_page_overview(_Req(token), db=None))
-
-
-def test_read_seam_control_valid_token_on_roster_reads(monkeypatch):
-    reached = _seam(monkeypatch)
-    assert _call(_forge(_payload(), _derived())) == {"ok": True}
-    assert reached == ["read"]
-
-
-@pytest.mark.parametrize("case", ["missing", "malformed", "signature", "expired", "version"])
-def test_read_seam_refuses_a_bad_token_before_any_read(monkeypatch, case):
-    reached = _seam(monkeypatch)
-    tok = {"missing": None,
-           "malformed": "cp1.x",
-           "signature": _forge(_payload(), b"another-key"),
-           "expired": _forge(_payload(iat=int(time.time()) - 7200, exp=int(time.time()) - 1), _derived()),
-           "version": _forge(_payload(v=9), _derived())}[case]
-    with pytest.raises(HTTPException) as e:
-        _call(tok)
-    assert e.value.status_code == 401 and e.value.detail == "cheat_page_token"
-    assert reached == []
-
-
-def test_read_seam_refuses_an_account_no_longer_on_the_roster(monkeypatch):
-    reached = _seam(monkeypatch, admin=False)
-    with pytest.raises(HTTPException) as e:
-        _call(_forge(_payload(), _derived()))
-    assert e.value.status_code == 401 and e.value.detail == "cheat_page_token"
-    assert reached == []
-
-
-def test_read_seam_refuses_an_account_no_longer_live(monkeypatch):
-    reached = _seam(monkeypatch, live=False)
-    with pytest.raises(HTTPException) as e:
-        _call(_forge(_payload(), _derived()))
-    assert e.value.status_code == 401 and e.value.detail == "cheat_page_token"
-    assert reached == []
-
-
-# -- routing: the version gate's exact paths and the read gate's class -------------------
-
-def test_the_six_reads_pass_the_version_gate_and_are_their_own_read_gate_class():
-    six = {"/api/v1/admin/cheat-page/" + r for r in
-           ("overview", "cheats", "findings", "game", "player", "players")}
-    assert cp.VERSION_GATE_PATHS == six
-    assert set(read_gate.CHEAT_PAGE) == six
-    for p in six:
-        assert read_gate.route_class(p) == read_gate.C_CHEAT_PAGE, p
-    assert read_gate.C_CHEAT_PAGE in read_gate.UNGATED_CLASSES
-    assert read_gate.route_class("/admin/cheats") == read_gate.C_OPEN
 
 
 # -- the public measure table ----------------------------------------------------------
@@ -624,11 +419,10 @@ def test_a_name_the_check_allows_is_never_found():
 
 
 def test_no_environment_key_is_read_for_the_held_count():
-    # held is 0 and comes from no environment key: the module reads only the
-    # token secret and the page link's base
+    # held is 0 and comes from no environment key: the module reads none
     import inspect
     import re
     src = inspect.getsource(cp)
-    assert sorted(re.findall(r"getenv\(([^,)]+)", src)) == ['"API_SECRET_KEY"', "BASE_URL_ENV"]
+    assert re.findall(r"getenv\(([^,)]+)", src) == []
     assert "environ" not in src
     assert not hasattr(cp, "held_checks") and not hasattr(cp, "HELD_ENV")

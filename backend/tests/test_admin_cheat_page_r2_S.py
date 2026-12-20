@@ -13,6 +13,8 @@ import asyncio
 import datetime as dt
 import json
 
+from fastapi.responses import JSONResponse
+
 import admin_cheat_page as cp
 import review_measures as rm
 
@@ -312,7 +314,7 @@ def test_r2_38_a_stored_number_that_decodes_as_infinity_is_shown_as_no_number():
     rule = _ix_rule("seat")
     it = _item(rule, {"items": [{"seat": 0, "n": json.loads("1e400")}]}, orders={501: [PA, PB]})
     assert [n["value"] for n in it["numbers"][0] if n["name"] == "n"] == [None]
-    assert cp._CpJSONResponse(content=it).status_code == 200
+    assert JSONResponse(content=it).status_code == 200
     ok = _item(rule, {"items": [{"seat": 0, "n": 2.5}]}, orders={501: [PA, PB]})           # control
     assert [n["value"] for n in ok["numbers"][0] if n["name"] == "n"] == [2.5]
 
@@ -361,7 +363,7 @@ def test_r2_38_the_findings_read_answers_with_a_number_too_large_for_a_float(mon
     row = _row(rule.id, {"items": [{"subject_is_lo": True, "s": 3, "t": 40, "p": HUGE}]}, scope="sitting",
                dk=SIT_DK)
     body = asyncio.new_event_loop().run_until_complete(cp.build_findings(_SitDB([row]), _Req()))
-    resp = cp._CpJSONResponse(content=body)
+    resp = JSONResponse(content=body)
     assert resp.status_code == 200
     got = json.loads(resp.body)["items"][0]
     assert [n["value"] for n in got["numbers"][0] if n["name"] == "p"] == [None]

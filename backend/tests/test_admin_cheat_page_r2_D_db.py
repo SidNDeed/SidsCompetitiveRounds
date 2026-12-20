@@ -1,11 +1,8 @@
-"""Lane D of ORDER-R2 against a real PostgreSQL 16 (the cheat page's door and
-the counting tool's anchored sitting statement); the unit cases are in
-test_admin_cheat_page_r2_D.py.
+"""Lane D of ORDER-R2 against a real PostgreSQL 16 (a cheat read's audit row
+and the counting tool's anchored sitting statement); the unit cases are in
+test_admin_cheat_page_r2_D.py. The reads are called as the tab's door calls
+them, for an admin it has already verified (cheat_page_direct).
 
-  * 13: a change committed by a second session between the door's reads
-    (the account loses its Discord link and joins the roster in ONE
-    transaction) never admits the account: the link and the roster are read
-    in one statement, one snapshot;
   * 17: while a second session holds a lock on admin_actions, a read of one
     game answers 503 `cheat_page_slow` within the reads' limits and runs no
     data statement; without the lock the same read writes its row (control);
@@ -36,11 +33,10 @@ sys.path.insert(0, os.path.join(HERE, "..", "api"))
 sys.path.insert(0, HERE)
 
 import admin_cheat_page as cp  # noqa: E402
+import cheat_page_direct  # noqa: E402
 import seat_evidence_pg as sp  # noqa: E402
 import test_admin_cheat_page_db as cdb  # noqa: E402
 
-ROOT = cp.API_ROOT
-S_LATE, D_LATE = "1000000000009401", "900000000000009401"     # made up
 S_P1, S_P2 = "1000000000009411", "1000000000009412"
 
 
@@ -48,8 +44,6 @@ S_P1, S_P2 = "1000000000009411", "1000000000009412"
 def live():
     sp.require_live_pg()
     import combat_evidence_pg as cpg
-    import database
-    import main
     loop = asyncio.new_event_loop()
     cmgr = cpg.case("cheatr2d")
     c, sm, _snaps = loop.run_until_complete(cmgr.__aenter__())
@@ -61,87 +55,15 @@ def live():
         stmts.append(" ".join(statement.split()))
 
     event.listen(engine.sync_engine, "before_cursor_execute", record)
-
-    async def _db():
-        async with sm() as s:
-            yield s
     try:
-        mp.setenv("API_SECRET_KEY", cdb.KEY)
-        mp.setitem(main.app.dependency_overrides, database.get_db, _db)
         mp.setattr(cp, "loaded_rules", lambda: ("loaded", cdb._RS(), None))
         admin = loop.run_until_complete(cdb._make_admin(sm))
-        token, _exp = cp.mint_token(admin, cdb.S_ADMIN, cdb.D_ADMIN, 2)
-        yield types.SimpleNamespace(run=loop.run_until_complete, sm=sm, stmts=stmts, token=token, admin=admin)
+        yield types.SimpleNamespace(run=loop.run_until_complete, sm=sm, stmts=stmts, admin=admin)
     finally:
         mp.undo()
         event.remove(engine.sync_engine, "before_cursor_execute", record)
         loop.run_until_complete(cmgr.__aexit__(None, None, None))
         loop.close()
-
-
-# -- 13 ---------------------------------------------------------------------------------------------
-
-class _Between:
-    """A session whose FIRST statement that names `players` is followed,
-    before its next statement, by `change` committed on a second session."""
-
-    def __init__(self, db, change):
-        self.db, self.change, self.done = db, change, False
-
-    async def execute(self, stmt, params=None):
-        res = await self.db.execute(stmt, params)
-        if not self.done and "players" in str(stmt):
-            self.done = True
-            await self.change()
-        return res
-
-
-async def _linked_account(sm, steam, discord_id):
-    import main
-    async with sm() as db:
-        p = await main.get_or_create_player(db, steam, "Made-up linked " + steam[-4:])
-        await db.commit()
-        await db.execute(text("UPDATE players SET discord_id = :d WHERE id = :i"), {"d": discord_id, "i": p.id})
-        await db.commit()
-        return str(p.id)
-
-
-def test_13_live_a_commit_between_the_link_and_the_roster_reads_never_admits(live):
-    async def go():
-        account = await _linked_account(live.sm, S_LATE, D_LATE)
-
-        async def unlink_and_grant():
-            async with live.sm() as other:
-                await other.execute(text("UPDATE players SET discord_id = NULL WHERE id = CAST(:i AS uuid)"),
-                                    {"i": account})
-                await other.execute(text("INSERT INTO admin_users (steam_id) VALUES (:s)"), {"s": S_LATE})
-                await other.commit()
-        async with live.sm() as db:
-            w = _Between(db, unlink_and_grant)
-            got = await cp.account_admits(w, account, S_LATE, D_LATE)
-            await db.rollback()
-        async with live.sm() as db:
-            now = (await db.execute(text(
-                "SELECT (SELECT discord_id FROM players WHERE id = CAST(:i AS uuid)) d, "
-                "EXISTS (SELECT 1 FROM admin_users WHERE steam_id = :s) a"), {"i": account, "s": S_LATE})).first()
-        return w.done, got, tuple(now)
-    done, got, now = live.run(go())
-    assert done and now == (None, True)                       # the change did commit between the reads
-    # before the change: linked, off the roster; after it: unlinked, on the roster. Never both at once.
-    assert got is not None, "admitted an account that was never linked and on the roster at once"
-    assert got == "not_admin"
-
-
-def test_13_live_a_linked_admin_is_admitted_control(live):
-    async def go():
-        async def nothing():
-            pass
-        async with live.sm() as db:
-            w = _Between(db, nothing)
-            got = await cp.account_admits(w, live.admin, cdb.S_ADMIN, cdb.D_ADMIN)
-            await db.rollback()
-        return w.done, got
-    assert live.run(go()) == (True, None)
 
 
 # -- 17 ---------------------------------------------------------------------------------------------
@@ -155,7 +77,7 @@ def test_17_live_a_lock_on_admin_actions_is_503_slow_and_no_data_statement_runs(
             n0 = len(live.stmts)
             t = time.monotonic()
             try:
-                got = await asyncio.wait_for(cdb._call(ROOT + "/game", live.token, match_id=code), 20)
+                got = await asyncio.wait_for(cheat_page_direct.call(live.sm, "game", cdb.S_ADMIN, match_id=code), 20)
             except asyncio.TimeoutError:
                 got = "no answer within 20 s"
             took = time.monotonic() - t
@@ -173,7 +95,7 @@ def test_17_live_a_lock_on_admin_actions_is_503_slow_and_no_data_statement_runs(
 
 def test_17_live_without_the_lock_the_read_writes_its_row_and_reads_control(live):
     code = "abcdef" + uuid.uuid4().hex[:6]
-    got = live.run(cdb._call(ROOT + "/game", live.token, match_id=code))
+    got = live.run(cheat_page_direct.call(live.sm, "game", cdb.S_ADMIN, match_id=code))
     assert got == (404, {"detail": "not_found"}), got
 
     async def rows():

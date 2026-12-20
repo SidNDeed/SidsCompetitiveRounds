@@ -3,9 +3,9 @@ cursor (admin_cheat_page.py).
 
 The set-up is lane C's (test_admin_cheat_page_fix_c.py), imported whole: the
 combat lane's case schema, SEAT_EVIDENCE_TEST_PG_DSN with its opt-out (live
-cases FAIL rather than skip unless SEAT_EVIDENCE_TEST_PG_OPTOUT=1), requests
-through `main.app` with a page token, `loaded_rules` patched to a made-up rule
-set. Each test empties the tables it seeds first (Seed). Rules, ids and levels
+cases FAIL rather than skip unless SEAT_EVIDENCE_TEST_PG_OPTOUT=1), each read
+called as the tab's door calls it (cheat_page_direct), `loaded_rules` patched
+to a made-up rule set. Each test empties the tables it seeds first (Seed). Rules, ids and levels
 are MADE UP; steam ids are synthetic 16-digit ids.
 
 Each test named test_r2_<n>_... is the proof of the finding on line <n> of

@@ -4,8 +4,9 @@ included (finding 29 of codex-r2/r2.out, the part lane W left open).
 
 The set-up is lane C's (test_admin_cheat_page_fix_c.py), imported whole, as
 lane W's file does: SEAT_EVIDENCE_TEST_PG_DSN with its opt-out (live cases
-FAIL rather than skip unless SEAT_EVIDENCE_TEST_PG_OPTOUT=1), requests through
-`main.app` with a page token, `loaded_rules` patched to a made-up rule set.
+FAIL rather than skip unless SEAT_EVIDENCE_TEST_PG_OPTOUT=1), each read called
+as the tab's door calls it (cheat_page_direct), `loaded_rules` patched to a
+made-up rule set.
 Rules and ids are MADE UP.
 """
 

@@ -320,8 +320,6 @@ def _direct_senders():
 def test_r2_22_g2_no_read_sends_a_statement_except_by_the_deadlines_routes():
     # The written-out list: the two deadline routes, the snapshot's own SET
     # statements (before the deadline starts), and the steps outside a read's
-    # snapshot (the account check's one statement, the reads' limits that it and
-    # the audit row run under, the audit row, the session's account, the shell's mint).
+    # snapshot (the reads' limits that the audit row runs under, the audit row).
     assert _direct_senders() == {"_cp_rows", "_CpDeadlineDb.execute", "begin_snapshot",
-                                 "_account_facts", "cp_limits", "audit_write", "_linked_account",
-                                 "_mint_cli"}
+                                 "cp_limits", "audit_write"}

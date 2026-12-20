@@ -15,6 +15,8 @@ import asyncio
 import datetime as dt
 import json
 
+from fastapi.responses import JSONResponse
+
 import admin_cheat_page as cp
 import review_measures as rm
 
@@ -240,7 +242,7 @@ def test_xs_c7_a_stored_array_holding_a_number_that_decodes_as_infinity_still_an
     it = _item(rule, det, orders=ORD)
     vals = {n["name"]: n["value"] for n in it["numbers"][0]}
     assert vals["n"] == [None, 2, None, None] and vals["m"] == {"deep": [None, 1.5]}, vals
-    assert cp._CpJSONResponse(content=it).status_code == 200
+    assert JSONResponse(content=it).status_code == 200
     json.dumps(it, allow_nan=False)
     # a sentence never carries a stored number that cannot be shown
     sit = _item(_sitting("sitting.binomial_vs_own"), {"items": [dict(SIT_ITEM, s=BIG)]}, scope="sitting", dk=SIT_DK)
@@ -250,7 +252,7 @@ def test_xs_c7_a_stored_array_holding_a_number_that_decodes_as_infinity_still_an
         {"rules_rev": "rev1", "details": {"items": [{"x": [BIG, 3]}]}}], "fits": [{"fit": {"a": BIG}}]}]}}, "rev1")
     g = views["identity_clock"]["games"][0]
     assert g["findings"][0]["details"]["items"][0]["x"] == [None, 3] and g["fits"][0]["fit"] == {"a": None}
-    assert cp._CpJSONResponse(content=views).status_code == 200
+    assert JSONResponse(content=views).status_code == 200
     # control: finite numbers, lists and objects pass whole
     ok = _item(rule, {"items": [{"seat": 0, "n": [1, 2.5], "m": {"deep": [3]}}]}, orders=ORD)
     assert {n["name"]: n["value"] for n in ok["numbers"][0]} == {"n": [1, 2.5], "m": {"deep": [3]}}

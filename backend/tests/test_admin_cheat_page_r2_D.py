@@ -1,20 +1,15 @@
-"""Lane D of ORDER-R2: who may read the cheat page, the audit row of a read,
-the door's time limits, the private headers of a failure, and two points of
-the counting tool (review_calibrate.py).
+"""Lane D of ORDER-R2: the audit row of a cheat read, its time limits, and two
+points of the counting tool (review_calibrate.py). The reads are called as the
+tab's door calls them, for an admin it has already verified.
 
-  * Z (builder Z4's stop): the door `page_actor` authorizes only; the audit
-    write is reached only from the three reads that write a row (game,
-    player, findings), proven with the read gate inventory's own walk;
-  * 13: the Discord link and the roster membership are read by ONE
-    statement, so a change committed between two reads cannot admit an
-    account that was never linked and on the roster at once;
+  * Z (builder Z4's stop): the audit write is reached only from the entry of
+    the three reads that write a row (game, player, findings:
+    page_read_audited), proven with the read gate inventory's own walk;
   * 16: the audit row records the arguments the read used first, then other
     query names up to the bound;
-  * 17: the account statement and the audit write run under the reads'
-    statement_timeout and lock_timeout; an audit row that cannot be written
-    in time is 503 `cheat_page_slow` and nothing is read;
-  * 42: an ordinary failure during authorization is answered with the
-    private headers;
+  * 17: the audit write runs under the reads' statement_timeout and
+    lock_timeout; an audit row that cannot be written in time is 503
+    `cheat_page_slow` and nothing is read;
   * 40: the counting tool's anchored sitting statement reads only matches
     created by the anchor, as its four game selectors do;
   * 41: a cohort run or check whose digest or classification ends past the
@@ -45,12 +40,6 @@ ROOT = fb.ROOT
 STEAM, STEAM2, MATCH = fb.STEAM, fb.STEAM2, fb.MATCH
 
 
-@pytest.fixture(autouse=True)
-def _env(monkeypatch):
-    monkeypatch.setenv("API_SECRET_KEY", fb.SECRET)
-    monkeypatch.setenv("CHEAT_PAGE_BASE_URL", "https://page.example.invalid")
-
-
 class _Sqlstate(Exception):
     def __init__(self, state, msg="made up"):
         super().__init__(msg)
@@ -61,35 +50,23 @@ def _db_error(state):
     return DBAPIError("made-up statement", {}, _Sqlstate(state))
 
 
-# -- Z: the door authorizes only ---------------------------------------------------------------
+# -- Z: the audit write is reached only from the entry of a read of one target ----------------------
 
-def _route(read):
-    import main
-    path = cp.API_ROOT + "/" + read
-    return next(r for r in main.app.routes
-                if getattr(r, "path", None) == path and "GET" in (getattr(r, "methods", None) or ()))
-
-
-def _writers(read):
+def _writers(*keys):
     import test_read_gate_inventory as inv
-    return inv.writers_reached([inv.M._binding_key(_route(read).endpoint)])
+    return inv.writers_reached([("admin_cheat_page", k) for k in keys])
 
 
 @pytest.mark.parametrize("read", ["overview", "cheats", "players"])
 def test_z_a_read_that_names_no_target_reaches_no_audit_write(read):
-    w = _writers(read)
+    w = _writers("page_read", "build_" + read)
     assert "audit_write" not in w and "CP_AUDIT_SQL" not in w, (read, sorted(w))
 
 
 @pytest.mark.parametrize("read", ["game", "player", "findings"])
 def test_z_a_read_of_one_target_still_reaches_the_audit_write_control(read):
-    w = _writers(read)
+    w = _writers("page_read_audited", "build_" + read)
     assert "audit_write" in w and "CP_AUDIT_SQL" in w, (read, sorted(w))
-
-
-def test_z_the_door_itself_reaches_no_writer():
-    import test_read_gate_inventory as inv
-    assert inv.writers_reached([("admin_cheat_page", "page_actor")]) == {}
 
 
 @pytest.mark.parametrize("name,query", [("game", "match_id=" + MATCH), ("player", "id=" + STEAM2),
@@ -97,7 +74,7 @@ def test_z_the_door_itself_reaches_no_writer():
 def test_z_a_read_of_one_target_commits_its_row_before_the_snapshot_and_the_read(monkeypatch, name, query):
     fb._stub_builders(monkeypatch)
     db = fb._admin_db()
-    assert fb._handle(name, fb._req(ROOT + name, query=query.encode(), token=fb._token()), db) == {"read": name}
+    assert fb._handle(name, fb._req(ROOT + name, query=query.encode()), db) == {"read": name}
     ins = db.index(fb._is_sql("INSERT INTO admin_actions"))
     com = db.index(lambda e: e[0] == "commit")
     snap = db.index(fb._is_sql("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"))
@@ -111,7 +88,7 @@ def test_z_a_read_that_names_no_target_writes_no_row_whatever_it_is_sent(monkeyp
     fb._stub_builders(monkeypatch)
     db = fb._admin_db()
     q = ("match_id=%s&id=%s&player=%s" % (MATCH, STEAM2, STEAM2)).encode()
-    assert fb._handle(name, fb._req(ROOT + name, query=q, token=fb._token()), db) == {"read": name}
+    assert fb._handle(name, fb._req(ROOT + name, query=q), db) == {"read": name}
     assert db.audit_rows == [] and db.index(fb._is_sql("INSERT INTO admin_actions")) is None
     assert db.index(fb._is_sql("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")) is not None
 
@@ -119,70 +96,10 @@ def test_z_a_read_that_names_no_target_writes_no_row_whatever_it_is_sent(monkeyp
 def test_z_each_entry_takes_only_its_own_reads():
     for read in ("game", "player", "findings"):
         with pytest.raises(ValueError):
-            asyncio.run(cp.page_read(fb._req(ROOT + read, token=fb._token()), fb._admin_db(), read))
+            asyncio.run(cp.page_read(fb._req(ROOT + read), fb._admin_db(), read, STEAM))
     for read in ("overview", "cheats", "players"):
         with pytest.raises(ValueError):
-            asyncio.run(cp.page_read_audited(fb._req(ROOT + read, token=fb._token()), fb._admin_db(), read))
-
-
-# -- 13: the link and the roster in one statement ----------------------------------------------
-
-class _FlipDB(fb.FakeDB):
-    """After the first statement that reads `players`, one change is
-    committed: the account loses its Discord link and joins the roster (the
-    administrative transaction of finding 13)."""
-
-    def __init__(self, **kw):
-        super().__init__(**kw)
-        self.flipped = False
-
-    async def execute(self, stmt, params=None):
-        res = await super().execute(stmt, params)
-        if "FROM players" in " ".join(str(stmt).split()) and not self.flipped:
-            self.flipped = True
-            for p in self.players:
-                p["discord_id"] = None
-            self.admins.add(STEAM)
-        return res
-
-
-def _account_statements(db):
-    return [e for e in db.log if e[0] == "sql" and not e[1].startswith("SET ")]
-
-
-def test_13_a_change_committed_between_two_reads_never_admits():
-    db = _FlipDB(players=[{"id": fb.ACCOUNT, "steam_id": STEAM, "discord_id": fb.DISCORD}], admins=set())
-    got = asyncio.run(cp.account_admits(db, fb.ACCOUNT, STEAM, fb.DISCORD))
-    # linked and off the roster before the change, unlinked and on it after: never both at once
-    assert got is not None, ("admitted", db.log)
-    assert got == "not_admin"
-
-
-def test_13_the_account_check_is_one_statement_reading_the_link_and_the_roster():
-    db = fb._admin_db()
-    assert asyncio.run(cp.account_admits(db, fb.ACCOUNT, STEAM, fb.DISCORD)) is None
-    stmts = _account_statements(db)
-    assert len(stmts) == 1, stmts
-    assert "FROM players" in stmts[0][1] and "FROM admin_users" in stmts[0][1]
-
-
-@pytest.mark.parametrize("players,admins,want", [
-    ([{"id": fb.ACCOUNT, "steam_id": STEAM, "discord_id": fb.DISCORD}], {STEAM}, None),
-    ([{"id": fb.ACCOUNT, "steam_id": STEAM, "discord_id": fb.DISCORD}], set(), "not_admin"),
-    ([{"id": fb.ACCOUNT, "steam_id": STEAM, "discord_id": fb.OTHER_DISCORD}], {STEAM}, "not_live_or_unlinked"),
-    ([{"id": fb.ACCOUNT, "steam_id": STEAM, "discord_id": fb.DISCORD, "deleted": True}], {STEAM},
-     "not_live_or_unlinked"),
-    ([], {STEAM}, "not_live_or_unlinked"),
-], ids=["admitted", "off-roster", "other-link", "deleted", "no-account"])
-def test_13_each_failed_part_keeps_its_word_control(players, admins, want):
-    db = fb.FakeDB(players=players, admins=admins)
-    assert asyncio.run(cp.account_admits(db, fb.ACCOUNT, STEAM, fb.DISCORD)) == want
-
-
-def test_13_with_no_change_between_reads_a_linked_admin_is_admitted_control():
-    db = _FlipDB(players=[{"id": fb.ACCOUNT, "steam_id": STEAM, "discord_id": fb.DISCORD}], admins={STEAM})
-    db.flipped = True                    # nothing changes
-    assert asyncio.run(cp.account_admits(db, fb.ACCOUNT, STEAM, fb.DISCORD)) is None
+            asyncio.run(cp.page_read_audited(fb._req(ROOT + read), fb._admin_db(), read, STEAM))
 
 
 # -- 16: the row records what the read used ------------------------------------------------------
@@ -203,7 +120,7 @@ def test_16_the_used_arguments_are_in_the_row_past_sixteen_other_names(monkeypat
     fb._stub_builders(monkeypatch)
     db = fb._admin_db()
     q = JUNK + "&" + "&".join("%s=%s" % kv for kv in sent.items())
-    fb._handle(name, fb._req(ROOT + name, query=q.encode(), token=fb._token()), db)
+    fb._handle(name, fb._req(ROOT + name, query=q.encode()), db)
     assert len(db.audit_rows) == 1
     row = db.audit_rows[0]
     asked = json.loads(row["details"])["asked"]
@@ -217,8 +134,7 @@ def test_16_a_game_id_with_dashes_anywhere_is_the_rows_match_as_the_read_parses_
     fb._stub_builders(monkeypatch)
     db = fb._admin_db()
     raw = " " + MATCH.replace("-", "")[:20].upper() + "-" + MATCH.replace("-", "")[20:] + " "
-    fb._handle("game", fb._req(ROOT + "game", query=("match_id=" + raw.replace(" ", "%20")).encode(),
-                               token=fb._token()), db)
+    fb._handle("game", fb._req(ROOT + "game", query=("match_id=" + raw.replace(" ", "%20")).encode()), db)
     row = db.audit_rows[0]
     assert row["t_match"] == MATCH
     assert json.loads(row["details"])["asked"]["match_id"] == MATCH.replace("-", "")
@@ -227,14 +143,13 @@ def test_16_a_game_id_with_dashes_anywhere_is_the_rows_match_as_the_read_parses_
 def test_16_without_other_names_the_row_holds_exactly_what_was_sent_control(monkeypatch):
     fb._stub_builders(monkeypatch)
     db = fb._admin_db()
-    fb._handle("findings", fb._req(ROOT + "findings", query=("days=30&player=" + STEAM2).encode(),
-                                   token=fb._token()), db)
+    fb._handle("findings", fb._req(ROOT + "findings", query=("days=30&player=" + STEAM2).encode()), db)
     assert json.loads(db.audit_rows[0]["details"])["asked"] == {
         "days": 30, "limit": 50, "before": None, "flags_only": 0, "cheat": None, "rule": None,
         "player": STEAM2}
 
 
-# -- 17: the door's statements under the reads' limits ---------------------------------------------
+# -- 17: the audit write under the reads' limits -------------------------------------------------
 
 LIMITS = ["SET LOCAL statement_timeout = 5000", "SET LOCAL lock_timeout = 5000"]
 
@@ -253,14 +168,13 @@ def _limits_before(db, pred):
     return i
 
 
-@pytest.mark.parametrize("name,query", [("game", "match_id=" + MATCH), ("overview", "")])
-def test_17_the_account_statement_and_the_audit_write_run_under_both_limits(monkeypatch, name, query):
+@pytest.mark.parametrize("name,query", [("game", "match_id=" + MATCH), ("player", "id=" + STEAM2),
+                                        ("findings", "player=" + STEAM2)])
+def test_17_the_audit_write_runs_under_both_limits(monkeypatch, name, query):
     fb._stub_builders(monkeypatch)
     db = fb._admin_db()
-    fb._handle(name, fb._req(ROOT + name, query=query.encode(), token=fb._token()), db)
-    _limits_before(db, lambda e: e[0] == "sql" and "FROM players" in e[1])
-    if name == "game":
-        _limits_before(db, fb._is_sql("INSERT INTO admin_actions"))
+    fb._handle(name, fb._req(ROOT + name, query=query.encode()), db)
+    _limits_before(db, fb._is_sql("INSERT INTO admin_actions"))
 
 
 @pytest.mark.parametrize("state", ["55P03", "57014"], ids=["lock_timeout", "statement_timeout"])
@@ -274,9 +188,9 @@ def test_17_an_audit_row_not_written_in_time_is_503_slow_and_nothing_is_read(mon
                 raise _db_error(state)
             return await super().execute(stmt, params)
     fb._stub_builders(monkeypatch)
-    db = SlowInsert(players=[{"id": fb.ACCOUNT, "steam_id": STEAM, "discord_id": fb.DISCORD}], admins={STEAM})
+    db = SlowInsert(players=[{"id": fb.ACCOUNT, "steam_id": STEAM}], admins={STEAM})
     with pytest.raises(HTTPException) as e:
-        fb._handle(name, fb._req(ROOT + name, query=query.encode(), token=fb._token()), db)
+        fb._handle(name, fb._req(ROOT + name, query=query.encode()), db)
     assert (e.value.status_code, e.value.detail) == (503, "cheat_page_slow")
     assert db.index(lambda e: e[0] == "read") is None
     assert db.index(fb._is_sql("SET TRANSACTION")) is None
@@ -287,75 +201,8 @@ def test_17_another_audit_failure_is_still_audit_unavailable_control(monkeypatch
     fb._stub_builders(monkeypatch)
     db = fb._admin_db(fail_insert=True)
     with pytest.raises(HTTPException) as e:
-        fb._handle("game", fb._req(ROOT + "game", query=("match_id=" + MATCH).encode(), token=fb._token()), db)
+        fb._handle("game", fb._req(ROOT + "game", query=("match_id=" + MATCH).encode()), db)
     assert (e.value.status_code, e.value.detail) == (503, "audit_unavailable")
-
-
-class _FailDB(fb.FakeDB):
-    """The account statement (or the login's link statement) fails."""
-
-    def __init__(self, exc, **kw):
-        super().__init__(players=[{"id": fb.ACCOUNT, "steam_id": STEAM, "discord_id": fb.DISCORD}],
-                         admins={STEAM}, **kw)
-        self.exc = exc
-
-    async def execute(self, stmt, params=None):
-        sql = " ".join(str(stmt).split())
-        if "FROM players" in sql or "FROM admin_users" in sql:
-            self.log.append(("sql", sql, dict(params or {})))
-            raise self.exc
-        return await super().execute(stmt, params)
-
-
-def _app_get(db, path, method="GET", query=None, token=None, headers=None):
-    import httpx
-    app = fb._app(db)
-    h = {"X-Forwarded-Proto": "https"}
-    if token is not None:
-        h[cp.TOKEN_HEADER] = token
-    h.update(headers or {})
-
-    async def go():
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),
-                                     base_url="http://t") as c:
-            return await c.request(method, path, params=query or {}, headers=h)
-    return asyncio.run(go())
-
-
-def test_17_an_account_statement_cut_by_the_lock_limit_is_503_slow_with_the_private_headers(monkeypatch):
-    fb._stub_builders(monkeypatch)
-    db = _FailDB(_db_error("55P03"))
-    r = _app_get(db, ROOT + "game", query={"match_id": MATCH}, token=fb._token())
-    assert (r.status_code, r.json()) == (503, {"detail": "cheat_page_slow"}), r.text
-    fb._private(r)
-    assert db.index(lambda e: e[0] == "read") is None and db.audit_rows == []
-
-
-# -- 42: a failure during authorization keeps the private headers --------------------------------
-
-@pytest.mark.parametrize("name", sorted(fb.HANDLERS))
-def test_42_an_ordinary_failure_during_authorization_is_answered_with_the_private_headers(monkeypatch, name):
-    fb._stub_builders(monkeypatch)
-    db = _FailDB(RuntimeError("made-up connection failure"))
-    query = {"findings": {"player": STEAM2}, "game": {"match_id": MATCH}, "player": {"id": STEAM2}}.get(name)
-    r = _app_get(db, ROOT + name, query=query, token=fb._token())
-    assert r.status_code == 500, (r.status_code, r.text)
-    fb._private(r)
-    assert db.index(lambda e: e[0] == "read") is None
-
-
-def test_42_an_ordinary_failure_in_the_login_is_answered_with_the_private_headers():
-    db = _FailDB(RuntimeError("made-up connection failure"))
-    r = _app_get(db, cp.SESSION_PATH, method="POST",
-                 headers={"X-Internal-Key": fb.SECRET, "X-Actor-Discord-Id": fb.DISCORD})
-    assert r.status_code == 500, (r.status_code, r.text)
-    fb._private(r)
-
-
-def test_42_the_failure_answer_says_failed_not_slow():
-    db = _FailDB(RuntimeError("made-up connection failure"))
-    r = _app_get(db, ROOT + "overview", token=fb._token())
-    assert r.json() == {"detail": "cheat_page_failed"}, r.text
 
 
 # -- 40: the anchored sitting statement reads matches created by the anchor ------------------------

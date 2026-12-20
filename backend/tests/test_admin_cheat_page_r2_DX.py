@@ -1,6 +1,6 @@
 """Lane DX (codex round `rd` on lane D, items of RD-JUDGED.md): the cheat page's
-audit row, its time limits, the operator command's refusals, the page shell's
-failures, and two points of the counting tool (review_calibrate.py).
+audit row and two points of the counting tool (review_calibrate.py). The reads
+are called as the tab's door calls them, for an admin it has already verified.
 
   * D1, D2, D7 (finding 16's class): the audit row holds every argument the
     read USES, as the handler parsed it (defaults included), before any other
@@ -9,11 +9,6 @@ failures, and two points of the counting tool (review_calibrate.py).
     the arguments the handler hands its (real, unstubbed) builder;
   * D12: a NUL in the row's text is stored in a form jsonb can hold, so the
     audited 400 stands;
-  * D13: the login's and the operator command's first statement run under the
-    reads' limits;
-  * D4, D5: the operator command refuses with a stated cause, never a
-    traceback;
-  * D3: the page shell is answered through the same wrapper as the reads;
   * D6: the counting tool's bounded matches subquery names only the columns
     the statement reads;
   * D9, D10, D11: past the deadline every cohort cut says `complete no`, and
@@ -23,7 +18,6 @@ No database here: the session is test_admin_cheat_page_fix_b's recorder
 (FakeDB). PostgreSQL cases: test_admin_cheat_page_r2_DX_db.py. Ids are made up
 apart from Sid's own test accounts (imported from fix_b).
 """
-import asyncio
 import json
 import os
 import re
@@ -50,19 +44,17 @@ BEFORE_DEFAULT = None                    # the findings read's cursor default: n
 
 @pytest.fixture(autouse=True)
 def _env(monkeypatch):
-    monkeypatch.setenv("API_SECRET_KEY", fb.SECRET)
-    monkeypatch.setenv("CHEAT_PAGE_BASE_URL", "https://page.example.invalid")
     monkeypatch.setattr(cp, "loaded_rules", lambda: ("absent", None, None))
 
 
 class _WorldDB(fb.FakeDB):
-    """fb.FakeDB that answers only the door's statements and the player
+    """fb.FakeDB that answers only the audit write, the snapshot and the player
     lookup of the reads (one made-up player, STEAM2); every data statement
     is empty. With jsonb=True an INSERT whose details hold the escape of a
     NUL is refused as PostgreSQL refuses it (22P05)."""
 
     def __init__(self, jsonb=False, **kw):
-        kw.setdefault("players", [{"id": fb.ACCOUNT, "steam_id": STEAM, "discord_id": fb.DISCORD}])
+        kw.setdefault("players", [{"id": fb.ACCOUNT, "steam_id": STEAM}])
         kw.setdefault("admins", {STEAM})
         super().__init__(**kw)
         self.jsonb = jsonb
@@ -76,9 +68,7 @@ class _WorldDB(fb.FakeDB):
         if self.jsonb and sql.startswith("INSERT INTO admin_actions") and "\\u0000" in (params or {}).get("details", ""):
             self.log.append(("sql", sql, dict(params or {})))
             raise rd._db_error("22P05")
-        if sql.startswith("INSERT INTO admin_actions") or "FROM admin_users" in sql \
-                or sql.startswith(("SET ", "SELECT steam_id FROM players", "SELECT id FROM players",
-                                   "SELECT id, discord_id FROM players")):
+        if sql.startswith(("INSERT INTO admin_actions", "SET ")):
             return await super().execute(stmt, params)
         self.log.append(("sql", sql, dict(params or {})))
         return fb._Res([], sql)
@@ -91,7 +81,7 @@ def _row(db):
 
 
 def _call(name, query, db):
-    return fb._handle(name, fb._req(ROOT + name, query=query.encode(), token=fb._token()), db)
+    return fb._handle(name, fb._req(ROOT + name, query=query.encode()), db)
 
 
 # -- D1: the row holds the values the read used, defaults included ------------------------------------
@@ -236,107 +226,6 @@ def test_d12_a_row_without_a_nul_is_unmarked_control():
         _call("game", "match_id=" + MATCH, db)
     _r, d = _row(db)
     assert "nul_replaced" not in d
-
-
-# -- D13: the first statement of the login and of the operator command under the limits ----------------
-
-def _first_statement_limited(db):
-    i = next((n for n, e in enumerate(db.log) if e[0] == "sql" and not e[1].startswith("SET ")), None)
-    assert i is not None, db.log
-    seen = [e[1] for e in db.log[:i] if e[0] == "sql"]
-    assert not any(e[0] in ("commit", "rollback") for e in db.log[:i]), db.log[:i + 1]
-    assert sorted(seen) == sorted(rd.LIMITS), db.log[:i + 1]
-    assert "FROM players" in db.log[i][1]
-
-
-def test_d13_the_logins_first_statement_runs_under_both_limits():
-    db = _WorldDB()
-    r = asyncio.run(cp.cheat_page_session(fb._req(cp.SESSION_PATH, headers=(
-        ("X-Internal-Key", fb.SECRET), ("X-Actor-Discord-Id", fb.DISCORD))), db=db))
-    assert isinstance(r, dict) and "token" in r, r
-    _first_statement_limited(db)
-
-
-def test_d13_the_operator_commands_first_statement_runs_under_both_limits(monkeypatch, capsys):
-    import database
-    db = _WorldDB()
-    monkeypatch.setattr(database, "async_session", fb._fake_session_factory(db))
-    assert asyncio.run(cp._mint_cli(STEAM, 12)) == 0
-    capsys.readouterr()
-    _first_statement_limited(db)
-
-
-# -- D4, D5: the operator command's refusals state their cause ---------------------------------------------
-
-def _mint(monkeypatch, db):
-    import database
-    monkeypatch.setattr(database, "async_session", fb._fake_session_factory(db))
-    try:
-        return asyncio.run(cp._mint_cli(STEAM, 12))
-    except BaseException as e:                            # noqa: BLE001 -- an escape is the red case
-        return ("raised", type(e).__name__)
-
-
-@pytest.mark.parametrize("on", ["players", "admin_users"])
-def test_d4_an_account_check_cut_by_the_limits_is_one_plain_refusal(monkeypatch, capsys, on):
-    class Locked(_WorldDB):
-        async def execute(self, stmt, params=None):
-            sql = " ".join(str(stmt).split())
-            if not sql.startswith("SET ") and ("FROM " + on) in sql:
-                self.log.append(("sql", sql, dict(params or {})))
-                raise rd._db_error("55P03")
-            return await super().execute(stmt, params)
-    db = Locked()
-    code = _mint(monkeypatch, db)
-    out = capsys.readouterr()
-    assert code == 1, code
-    assert out.out == "" and "Traceback" not in out.err
-    assert out.err.splitlines() == ["refused: the account check was cut by the time limits "
-                                    "(a lock held on its table, or a slow statement); no token is given"], out.err
-    assert db.audit_rows == []
-
-
-def test_d4_another_account_check_failure_is_one_plain_refusal_with_its_class(monkeypatch, capsys):
-    db = rd._FailDB(RuntimeError("made-up connection failure"))
-    code = _mint(monkeypatch, db)
-    out = capsys.readouterr()
-    assert code == 1, code
-    assert out.out == "" and out.err.splitlines() == [
-        "refused: the account check failed (RuntimeError); no token is given"], out.err
-
-
-def test_d4_a_token_mint_token_refuses_is_one_plain_refusal(monkeypatch, capsys):
-    # the class of D4 (an escaped exception of the operator command): no signing key at mint time
-    db = _WorldDB()
-    import database
-    monkeypatch.setattr(database, "async_session", fb._fake_session_factory(db))
-    monkeypatch.setattr(cp, "_derived_key", lambda: None)
-    try:
-        code = asyncio.run(cp._mint_cli(STEAM, 12))
-    except BaseException as e:                            # noqa: BLE001 -- an escape is the red case
-        code = ("raised", type(e).__name__)
-    out = capsys.readouterr()
-    assert code == 1, code
-    assert out.out == "" and out.err.splitlines() == [
-        "refused: a token could not be made (mint_token refused: no signing key, or the hours)"], out.err
-    assert db.audit_rows == []
-
-
-@pytest.mark.parametrize("state", ["55P03", "57014"], ids=["lock_timeout", "statement_timeout"])
-def test_d5_an_audit_row_cut_by_the_limits_states_that_cause(monkeypatch, capsys, state):
-    class SlowInsert(_WorldDB):
-        async def execute(self, stmt, params=None):
-            if " ".join(str(stmt).split()).startswith("INSERT INTO admin_actions"):
-                raise rd._db_error(state)
-            return await super().execute(stmt, params)
-    code = _mint(monkeypatch, SlowInsert())
-    out = capsys.readouterr()
-    assert code == 1 and out.out == ""
-    assert out.err.splitlines() == ["refused: the audit row could not be written, so no token is given "
-                                    "(cut by the time limits: a lock held on its table, or a slow statement)"], out.err
-
-
-# -- D3: the page shell through the wrapper ------------------------------------------------------------------
 
 
 # -- D6: the bounded subquery names only the columns the statement reads -------------------------------------

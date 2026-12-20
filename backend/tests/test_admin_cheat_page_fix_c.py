@@ -3,10 +3,9 @@ C1-C8 and law 4 in SQL), against a real PostgreSQL 16.
 
 The set-up is builder P's (test_admin_cheat_page_db.py): the combat lane's
 case schema (every migration replayed), SEAT_EVIDENCE_TEST_PG_DSN with its
-opt-out, requests through `main.app` with the session pointed at the case
-engine, a page token from the module's own `mint_token` under a test key,
-`X-Forwarded-Proto: https` on every request, `loaded_rules` patched to a
-made-up rule set. Each test empties the tables it seeds first, so every
+opt-out, each read called as the tab's door calls it, for an admin it has
+already verified (cheat_page_direct), in a session of the case engine,
+`loaded_rules` patched to a made-up rule set. Each test empties the tables it seeds first, so every
 figure it reads is of its own rows. Rules, ids and levels are MADE UP; steam
 ids are synthetic 16-digit ids. Live cases FAIL rather than skip unless
 SEAT_EVIDENCE_TEST_PG_OPTOUT=1.
@@ -32,12 +31,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "api"))
 sys.path.insert(0, HERE)
 
-import admin_cheat_page as cp  # noqa: E402
+import admin_cheat_page as cp
+import cheat_page_direct  # noqa: E402
 import review_measures as rm  # noqa: E402
 import seat_evidence_pg as sp  # noqa: E402
 
-KEY = "made-up-test-key-" + uuid.uuid4().hex
-ROOT = cp.API_ROOT
 S_ADMIN, S_A, S_B, S_C = "1000000000009401", "1000000000009411", "1000000000009412", "1000000000009413"
 D_ADMIN = "900000000000009401"
 REV, OLD_REV = "r0cfc0001", "r0cfc0000"
@@ -99,8 +97,6 @@ def _sha(s):
 def live():
     sp.require_live_pg()
     import combat_evidence_pg as cpg
-    import database
-    import main
     loop = asyncio.new_event_loop()
     cmgr = cpg.case("cheatfixc")
     c, sm, _snaps = loop.run_until_complete(cmgr.__aenter__())
@@ -113,17 +109,10 @@ def live():
 
     event.listen(engine.sync_engine, "before_cursor_execute", record)
     state = {"rules": ("loaded", _RS(), None)}
-
-    async def _db():
-        async with sm() as s:
-            yield s
     try:
-        mp.setenv("API_SECRET_KEY", KEY)
-        mp.setitem(main.app.dependency_overrides, database.get_db, _db)
         mp.setattr(cp, "loaded_rules", lambda: state["rules"])
         ids = loop.run_until_complete(_make_people(sm))
-        token, _exp = cp.mint_token(ids["admin"], S_ADMIN, D_ADMIN, 2)
-        yield types.SimpleNamespace(run=loop.run_until_complete, sm=sm, stmts=stmts, token=token,
+        yield types.SimpleNamespace(run=loop.run_until_complete, sm=sm, stmts=stmts,
                                     state=state, ids=ids)
     finally:
         mp.undo()
@@ -149,20 +138,8 @@ async def _make_people(sm):
     return {"admin": str(admin.id), "lo": lo, "hi": hi, "slo": slo, "shi": shi, "c": by_steam[S_C]}
 
 
-async def _call(path, token, **params):
-    import httpx
-    import main
-    h = {"X-Forwarded-Proto": "https", cp.TOKEN_HEADER: token}
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://t") as client:
-        r = await client.get(path, params=params, headers=h)
-    try:
-        return r.status_code, r.json()
-    except ValueError:
-        return r.status_code, r.text
-
-
 def _get(live, read, **params):
-    st, body = live.run(_call(ROOT + "/" + read, live.token, **params))
+    st, body = live.run(cheat_page_direct.call(live.sm, read, S_ADMIN, **params))
     assert st == 200, (read, params, body)
     return body
 
