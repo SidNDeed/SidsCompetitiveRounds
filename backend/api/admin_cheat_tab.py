@@ -39,7 +39,9 @@ from urllib.parse import urlencode as _ct_urlencode
 from fastapi import APIRouter as _CtAPIRouter, Depends as _CtDepends
 from fastapi import HTTPException as _CtHTTPException, Query as _CtQuery, Request as _CtRequest
 from fastapi.exception_handlers import request_validation_exception_handler as _ct_default_422
+from fastapi.encoders import jsonable_encoder as _ct_jsonable
 from fastapi.exceptions import RequestValidationError as _CtValidationError
+from fastapi.responses import JSONResponse as _CtJSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession as _CtAsyncSession
 
 import admin_cheat_page as _ct_cp
@@ -73,7 +75,13 @@ class _CtRoute(_CtReadGateRoute):
     the page's reads answer it. The 422 of a request that lacks a required
     parameter is the app's own answer for it (its handler of
     RequestValidationError), with the header added. Every other failure is
-    left as the read gate's route answers it."""
+    left as the read gate's route answers it. ru U37: `stx_refusal_headers`
+    is the header storable_text's 422 for one of these routes carries, as
+    every other answer of the route does, whatever the shared gate's mode."""
+
+    @property
+    def stx_refusal_headers(self):
+        return dict(CT_NO_STORE) if self.path in CT_PATHS else None
 
     def get_route_handler(self):
         inner = super().get_route_handler()
@@ -102,6 +110,17 @@ class _CtRoute(_CtReadGateRoute):
 
 
 cheat_tab_router = _CtAPIRouter(route_class=_CtRoute)
+
+
+def _ct_answer(db, body):
+    """ru U33: the read's answer, encoded HERE, as the framework encodes a
+    returned body (jsonable_encoder, then its JSON response), and then held
+    to the read's deadline once more (admin_cheat_page.cp_deadline_check):
+    an answer whose encoding ends past it is the 503 cheat_page_slow every
+    late read answers, never a 200."""
+    response = _CtJSONResponse(content=_ct_jsonable(body))
+    _ct_cp.cp_deadline_check(db)
+    return response
 
 
 def _ct_page_view(request: _CtRequest, read: str) -> _CtRequest:
@@ -147,7 +166,7 @@ async def cheat_tab_overview(request: _CtRequest, admin_steam_id: str = _CtQuery
     # held to the page's bounds all the same, so a bad one is 400
     _ct_cp._days(_ct_page_view(request, "overview"), 7)
     await _ct_cp.page_read(request, db, "overview", actor)
-    return await _ct_cp.build_overview(db)
+    return _ct_answer(db, await _ct_cp.build_overview(db))
 
 
 @cheat_tab_router.get(CT_ROOT + "/cheats", tags=["Admin"])
@@ -155,7 +174,7 @@ async def cheat_tab_cheats(request: _CtRequest, admin_steam_id: str = _CtQuery(.
                            hmac_signature: str = _CtQuery(None), db: _CtAsyncSession = _CtDepends(_ct_get_db)):
     actor = await _ct_door(request, db, "cheats", admin_steam_id, hmac_signature)
     await _ct_cp.page_read(request, db, "cheats", actor)
-    return await _ct_cp.build_cheats(db, _ct_cp._days(_ct_page_view(request, "cheats"), 30))
+    return _ct_answer(db, await _ct_cp.build_cheats(db, _ct_cp._days(_ct_page_view(request, "cheats"), 30)))
 
 
 @cheat_tab_router.get(CT_ROOT + "/findings", tags=["Admin"])
@@ -164,7 +183,7 @@ async def cheat_tab_findings(request: _CtRequest, admin_steam_id: str = _CtQuery
     actor = await _ct_door(request, db, "findings", admin_steam_id, hmac_signature)
     view = _ct_page_view(request, "findings")
     args = await _ct_audited(view, db, "findings", actor)
-    return await _ct_cp.build_findings(db, view, args=args)
+    return _ct_answer(db, await _ct_cp.build_findings(db, view, args=args))
 
 
 @cheat_tab_router.get(CT_ROOT + "/players", tags=["Admin"])
@@ -172,7 +191,7 @@ async def cheat_tab_players(request: _CtRequest, admin_steam_id: str = _CtQuery(
                             hmac_signature: str = _CtQuery(None), db: _CtAsyncSession = _CtDepends(_ct_get_db)):
     actor = await _ct_door(request, db, "players", admin_steam_id, hmac_signature)
     await _ct_cp.page_read(request, db, "players", actor)
-    return await _ct_cp.build_players(db, _ct_page_view(request, "players"))
+    return _ct_answer(db, await _ct_cp.build_players(db, _ct_page_view(request, "players")))
 
 
 @cheat_tab_router.get(CT_ROOT + "/player", tags=["Admin"])
@@ -181,7 +200,7 @@ async def cheat_tab_player(request: _CtRequest, admin_steam_id: str = _CtQuery(.
     actor = await _ct_door(request, db, "player", admin_steam_id, hmac_signature)
     view = _ct_page_view(request, "player")
     args = await _ct_audited(view, db, "player", actor)
-    return await _ct_cp.build_player(db, view, actor, args=args)
+    return _ct_answer(db, await _ct_cp.build_player(db, view, actor, args=args))
 
 
 @cheat_tab_router.get(CT_ROOT + "/game", tags=["Admin"])
@@ -190,4 +209,4 @@ async def cheat_tab_game(request: _CtRequest, admin_steam_id: str = _CtQuery(...
     actor = await _ct_door(request, db, "game", admin_steam_id, hmac_signature)
     view = _ct_page_view(request, "game")
     args = await _ct_audited(view, db, "game", actor)
-    return await _ct_cp.build_game(db, view, actor, args=args)
+    return _ct_answer(db, await _ct_cp.build_game(db, view, actor, args=args))
