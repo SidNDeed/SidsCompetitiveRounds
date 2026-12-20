@@ -2272,7 +2272,10 @@ def _allowed_walk(node, out):
         a, s = named.get("a"), named.get("set")
         if (isinstance(a, tuple) and a and a[0] == "m" and getattr(a[1], "name", None) in NAME_MEASURES
                 and isinstance(s, tuple) and s and s[0] == "v" and isinstance(s[1], list)):
-            out.setdefault(a[1].name, set()).update(x for x in s[1] if isinstance(x, str))
+            names = {x for x in s[1] if isinstance(x, str)}
+            m = a[1].name
+            # rm R14: two tests of one measure allow a name only when BOTH list it
+            out[m] = names if m not in out else (out[m] & names)
 
 
 def rule_allowed_by_measure(rule):
@@ -2282,7 +2285,9 @@ def rule_allowed_by_measure(rule):
     measure is never said to be found in that measure's list; it says
     nothing about another measure's list (a patch owner the check allows is
     still found when it stands in the plugin list the check tests against
-    another set)."""
+    another set). When several tests of the check read the same measure, a
+    name is allowed for it only when EVERY one of those tests lists it (the
+    intersection): a name one test allows can still be what fires another."""
     out = {}
     if rule is not None and not getattr(rule, "sitting", None):
         _allowed_walk(getattr(rule, "when", None), out)
