@@ -84,3 +84,38 @@ def test_rt_9_a_game_taken_in_at_its_lag_is_in_the_base_control(live):
         assert _sit(live)[0] == n, at
         s._do("DELETE FROM review_seen", {})
 
+
+# -- T11: the stored integers at every conversion limit ------------------------------------------------------
+
+@pytest.mark.parametrize("limit", [0, 640, 4300, 65535])
+def test_rt_11_every_read_answers_at_every_conversion_limit(live, limit):
+    s = Seed(live)
+    mid = s.match()
+    s.progress("combat_games", mid, REV)
+    s._do("INSERT INTO seat_evidence_findings (scope, domain, dedup_key, rule_id, rules_rev, match_id, details, "
+          " computed_at, changed_at) VALUES ('game', 'combat', :dk, :r, :rev, :m, CAST(:d AS jsonb), :t, :t)",
+          {"dk": "combat rtbig|%s|%s" % (s.lo, s.hi), "r": R_COMBAT, "rev": REV, "m": mid,
+           "d": '{"items":[{"ms":%s}]}' % ("9" * 5000), "t": s.now})
+    small = s.finding(R_COMBAT, mid, [{"ms": 7}])
+    old = sys.get_int_max_str_digits()
+    sys.set_int_max_str_digits(limit)
+    try:
+        for read, params in (("overview", {}), ("cheats", {}), ("findings", {}), ("players", {}),
+                             ("player", {"id": live.ids["slo"]}), ("game", {"match_id": mid})):
+            st, body = live.run(cheat_page_direct.call(live.sm, read, S_ADMIN, **params))
+            assert st == 200, (read, limit, st, str(body)[:200])
+            if read == "findings":
+                assert [it["unreadable"] for it in body["items"]] == [False, False]
+                assert body["items"][0]["id"] == small
+        # the reads' statements are built when the module is loaded: the columns as a process started with this
+        # limit builds them
+        for digits in (3, 700, 5000):
+            async def one(d='{"items":[{"ms":%s}]}' % ("9" * digits)):
+                async with live.sm() as db:
+                    return dict((await db.execute(text("SELECT %s FROM (SELECT CAST(:d AS jsonb) d) x"
+                                                       % cp.details_cols("x.d")), {"d": d})).mappings().one())
+            ms = cp.row_details(live.run(one()))["items"][0]["ms"]
+            assert ms == (int("9" * digits) if limit == 0 or digits <= limit else float("inf")), (limit, digits)
+    finally:
+        sys.set_int_max_str_digits(old)
+

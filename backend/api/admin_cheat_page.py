@@ -39,7 +39,6 @@ import datetime as _dt
 import json as _cp_json
 import logging as _cp_logging
 import re as _cp_re
-import sys as _cp_sys
 import time as _cp_time
 import uuid as _cp_uuid
 
@@ -1781,29 +1780,14 @@ async def build_cheats(db, days, now=None):
 
 # -- findings: one shared item builder ------------------------------------------------
 
-def _cp_big_digits():
-    """rm R18: the shortest run of digits the process cannot convert to an
-    int (Python's int_max_str_digits plus one), or None when it has no
-    limit."""
-    n = _cp_sys.get_int_max_str_digits() if hasattr(_cp_sys, "get_int_max_str_digits") else 0
-    return n + 1 if n else None
-
-
 def details_cols(col="f.details"):
-    """The stored details as two columns (rm R18). The driver decodes a jsonb
-    column itself, and a stored integer longer than the process can convert
-    makes that decoding fail before any page code runs; such a value (any
-    run of that many digits in its text, the test erring toward the text)
-    is handed over as its text instead: `details` null and `details_text`
-    the text, which row_details decodes. Every other row: `details` as the
-    driver decodes it, `details_text` null."""
-    n = _cp_big_digits()
-    if n is None:
-        return "%s details, CAST(NULL AS text) details_text" % col
-    q, r = divmod(n, 255)                    # PostgreSQL takes a bound of at most 255 per repeat
-    big = "CAST(%s AS text) ~ '([0-9]{255}){%d}[0-9]{%d}'" % (col, q, r)
-    return ("CASE WHEN %s THEN NULL ELSE %s END details, CASE WHEN %s THEN CAST(%s AS text) END details_text"
-            % (big, col, big, col))
+    """The stored details as two columns (rm R18, rt T11): `details` null,
+    `details_text` the value's own JSON text, which row_details decodes. The
+    driver decodes a jsonb column before any page code runs, and fails on an
+    integer longer than the process converts; a text it only hands over. No
+    test of the value's digits is made, so the statement is the same
+    whatever the process's conversion limit."""
+    return "CAST(NULL AS jsonb) details, CAST(%s AS text) details_text" % col
 
 
 def _cp_int_or_inf(s):
@@ -1813,19 +1797,30 @@ def _cp_int_or_inf(s):
         return float("-inf") if s.startswith("-") else float("inf")
 
 
+def _cp_decoded(text):
+    """The ONE decoding of a stored JSON value's own text: (value, True), an
+    integer too long to convert becoming a number that is not finite (which
+    _cp_finite and _cp_view_finite turn into None: a number that cannot be
+    shown); (None, False) for a text that cannot be decoded."""
+    try:
+        return _cp_json.loads(text), True
+    except RecursionError:
+        return None, False
+    except ValueError:
+        pass
+    try:
+        return _cp_json.loads(text, parse_int=_cp_int_or_inf), True
+    except (ValueError, RecursionError):
+        return None, False
+
+
 def row_details(row):
-    """A row's stored details as the driver hands a jsonb column over (one
-    decoding: an object a dict, a string a str), from details_cols: the text
-    of a value holding an integer too long to convert is decoded here once,
-    that integer becoming a number that is not finite, which _cp_finite
-    turns into None (shown as a number that cannot be shown); a text that
-    cannot be decoded is None (unreadable)."""
+    """A row's stored details decoded once (an object a dict, a string a
+    str), from details_cols' text (_cp_decoded); a text that cannot be
+    decoded is None (unreadable). A row without the text: its `details`."""
     text = row.get("details_text")
     if isinstance(text, str):
-        try:
-            return _cp_json.loads(text, parse_int=_cp_int_or_inf)
-        except ValueError:
-            return None
+        return _cp_decoded(text)[0]
     return row.get("details")
 
 
@@ -2337,9 +2332,9 @@ async def seat_orders(db, rows, rules_by_id):
 def read_details(raw):
     """A finding's stored details as a dict whose `items` is a list of
     objects (an ABSENT `items` key: []), or None when the stored shape cannot
-    be read. The driver hands the jsonb column over decoded once already
-    (SQLAlchemy's asyncpg codec: a stored object as a dict, a stored string
-    as a str), and nothing here decodes it again: the value must be an
+    be read. row_details has decoded the stored text once already (a stored
+    object as a dict, a stored string as a str), and nothing here decodes it
+    again: the value must be an
     object, so a string (even one holding object text), a number, a list or
     null cannot be read; nor can an `items` that is present and not a list
     (null included), or an item that is not an object. Every other value is
@@ -2867,60 +2862,57 @@ def full_follow(rows):
             int(rows[0]["keys_total"]) if rows else 0)
 
 
-# rm R28: the jsonb columns the four admin views decode themselves, each with
-# json.loads on a str (seat_evidence._jsonv, combat_evidence._jsonv).
-_CP_VIEW_JSONB = frozenset(("details", "payload", "measures", "sums", "record_faults"))
+# rm R28, rt T10, T13, T14: the jsonb columns the four admin views select and
+# decode themselves (json.loads on a str: seat_evidence._jsonv,
+# combat_evidence._jsonv). The page asks for each as its own JSON text
+# (_cp_view_sql) and decodes it once (_cp_decoded), so the driver decodes none.
+# `census` (card_pool_registry) is not evidence: card_evidence.register_census
+# is its one writer and stores only a dump card_measures.census_from_dump took.
+_CP_VIEW_JSONB = ("details", "measures", "payload", "record_faults", "sums")
+_CP_VIEW_TEXT = "cp_text_"               # the prefix of such a column's name while it is text
+_CP_VIEW_COL = _cp_re.compile(r"(?<![\w.:'])((?:[a-z]\w*\.)?(%s))(?=\s*,|\s+FROM\b)" % "|".join(_CP_VIEW_JSONB))
+_CP_VIEW_ASIDE = "cheat page, set aside: "   # + a record's id: its attach key while a view is built without it
+CP_ASIDE_ONE = 4                         # up to this many records of one game, each is left out alone first
+_CP_SHAPE_ERRORS = (TypeError, LookupError, AttributeError, ValueError, ArithmeticError)
 
 
-def _cp_view_value(v):
-    """One _CP_VIEW_JSONB value as a lane view is handed it (rm R28). The
-    driver hands a jsonb STRING over as a Python str, and the view decodes a
-    str once more: a str that is not JSON text would raise there and end the
-    whole lane. Such a str is handed over as its own JSON text, so the
-    view's decode gives back the stored string; any other value unchanged."""
-    if isinstance(v, str):
-        try:
-            _cp_json.loads(v)
-        except (ValueError, RecursionError):
-            return _cp_json.dumps(v)
-    return v
-
-
-def _cp_view_row(row):
-    """A row read by column name, its _CP_VIEW_JSONB values through
-    _cp_view_value (the row itself when none changes)."""
-    fixed = {k: _cp_view_value(row[k]) for k in _CP_VIEW_JSONB if k in row}
-    if all(fixed[k] is row[k] for k in fixed):
-        return row
-    return dict(row, **fixed)
+def _cp_view_sql(sql):
+    """A view's SELECT with every _CP_VIEW_JSONB column of its select list
+    asked for as text, under the name _CP_VIEW_TEXT + column; any other
+    statement as it is."""
+    if not sql.lstrip().startswith("SELECT "):
+        return sql
+    head, sep, tail = sql.partition(" FROM ")
+    return _CP_VIEW_COL.sub(r"CAST(\1 AS text) %s\2" % _CP_VIEW_TEXT, head + sep) + tail
 
 
 class _CpViewMappings:
     """A result's rows by column name as a lane view reads them: each row
-    through _cp_view_row."""
+    through the session's view_row, a row it leaves out not there."""
 
-    def __init__(self, m):
+    def __init__(self, m, vdb):
         self._cp_m = m
+        self._cp_vdb = vdb
 
     def all(self):
-        return [_cp_view_row(r) for r in self._cp_m.all()]
+        return [r for r in map(self._cp_vdb.view_row, self._cp_m.all()) if r is not None]
 
     def fetchall(self):
         return self.all()
 
     def first(self):
         r = self._cp_m.first()
-        return None if r is None else _cp_view_row(r)
+        return None if r is None else self._cp_vdb.view_row(r)
 
     def one(self):
-        return _cp_view_row(self._cp_m.one())
+        return self._cp_vdb.view_row(self._cp_m.one())
 
     def one_or_none(self):
         r = self._cp_m.one_or_none()
-        return None if r is None else _cp_view_row(r)
+        return None if r is None else self._cp_vdb.view_row(r)
 
     def __iter__(self):
-        return (_cp_view_row(r) for r in self._cp_m)
+        return iter([r for r in map(self._cp_vdb.view_row, self._cp_m) if r is not None])
 
     def __getattr__(self, name):
         return getattr(self._cp_m, name)
@@ -2930,33 +2922,172 @@ class _CpViewResult:
     """A statement's result as a lane view sees it: rows by column name
     (`mappings()`) through _CpViewMappings; anything else the result's own."""
 
-    def __init__(self, res):
+    def __init__(self, res, vdb):
         self._cp_res = res
+        self._cp_vdb = vdb
 
     def mappings(self):
-        return _CpViewMappings(self._cp_res.mappings())
+        return _CpViewMappings(self._cp_res.mappings(), self._cp_vdb)
 
     def __getattr__(self, name):
         return getattr(self._cp_res, name)
 
 
 class _CpDeadlineDb:
-    """The read's session as the lane views see it: every statement a view
+    """The read's session as the lane views see it. Every statement a view
     sends is first held to the request deadline (cp_deadline_check), so a
-    view cannot run on past it, and its result comes back as a
-    _CpViewResult (rm R28); anything else is the session's own."""
+    view cannot run on past it, and asks for its stored JSON as text
+    (_cp_view_sql); its rows come back through view_row. `pair`: the two
+    player ids of the game. Anything else is the session's own."""
 
-    def __init__(self, db):
+    def __init__(self, db, pair=()):
         self._cp_db = db
+        self._cp_pair = {str(p) for p in pair}
+        self.start(())
 
-    async def execute(self, *args, **kwargs):
+    def start(self, aside):
+        """Before one view is built: the ids of the records to build it
+        without."""
+        self.aside = frozenset(aside)
+        self.held = []                       # ids of this game's pair's records the view was handed
+        self.held_other = []                 # ids of another pair's
+        self.out = {}                        # marked attach key -> the row of a record set aside
+
+    async def execute(self, clause, *args, **kwargs):
         cp_deadline_check(self._cp_db)
-        out = await self._cp_db.execute(*args, **kwargs)
+        sql = getattr(clause, "text", None)
+        if isinstance(sql, str):
+            asked = _cp_view_sql(sql)
+            clause = clause if asked == sql else _cp_text(asked)
+        out = await self._cp_db.execute(clause, *args, **kwargs)
         cp_deadline_check(self._cp_db)          # rm R15: a statement that ends past it is not used
-        return _CpViewResult(out)
+        return _CpViewResult(out, self)
+
+    def view_row(self, row):
+        """One row as a view is handed it. Its stored JSON is decoded once
+        here; a stored STRING goes on as its own JSON text, because the view
+        decodes a str once more, and comes out of that as the stored string
+        (the text null stays the text null). A record (a row of an evidence
+        table: payload, id, attach key and both seats) whose payload is not
+        an object, or whose id is in `aside`, is SET ASIDE: the view gets it
+        under an attach key of no room, so it lists the record and compares
+        the others without it (every view compares only the records whose
+        attach key is the match's room), and _cp_asides puts it back; one of
+        another pair, which the page never shows, is left out (None). A
+        payload that is not an object, in a row that is no record, is null."""
+        done = None
+        for name in _CP_VIEW_JSONB:
+            if _CP_VIEW_TEXT + name in row:
+                value = row[_CP_VIEW_TEXT + name]
+                value = _cp_decoded(value)[0] if isinstance(value, str) else value
+            elif name in row:
+                value = row[name]
+            else:
+                continue
+            done = dict(row) if done is None else done
+            done.pop(_CP_VIEW_TEXT + name, None)
+            done[name] = value
+        if done is None:
+            return row
+        if "payload" in done:
+            mine = not self._cp_pair or self._cp_pair == {str(done.get("seat_player_id")),
+                                                          str(done.get("other_player_id"))}
+            if not all(k in done for k in ("id", "attach_key", "seat_player_id", "other_player_id")):
+                done["payload"] = done["payload"] if isinstance(done["payload"], dict) else None
+            elif isinstance(done["payload"], dict) and done["id"] not in self.aside:
+                (self.held if mine else self.held_other).append(done["id"])
+            else:
+                if not mine:
+                    return None
+                mark = _CP_VIEW_ASIDE + str(done["id"])
+                self.out[mark] = dict(done)
+                done["attach_key"] = mark
+        for name in _CP_VIEW_JSONB:
+            if isinstance(done.get(name), str):
+                done[name] = _cp_json.dumps(done[name])
+        return done
 
     def __getattr__(self, name):
         return getattr(self._cp_db, name)
+
+
+def _cp_asides(view, out, room):
+    """The view with every record set aside (`out`, _CpDeadlineDb.out) back
+    under its own attach key, its `record` the stored value as it is and
+    `record_unreadable` true: the comparison was made without it. Combat
+    lists it under `other_attachment`; it goes back to `records` when its
+    own key is the game's."""
+    if not out or not isinstance(view, dict):
+        return view
+
+    def own(x, row):
+        x = dict(x, attach_key=row["attach_key"], record=row["payload"], record_unreadable=True)
+        if x.get("names_the_match") is not None:
+            x["names_the_match"] = row["attach_key"] == room
+        return x
+
+    games = []
+    for g in view.get("games") or []:
+        g = dict(g)
+        for name in ("records", "other_attachment"):
+            if isinstance(g.get(name), list):
+                g[name] = [own(x, out[x["attach_key"]]) if isinstance(x, dict) and x.get("attach_key") in out else x
+                           for x in g[name]]
+        for x in list(g.get("other_attachment") or []):
+            if isinstance(x, dict) and x.get("record_unreadable") and x["attach_key"] == g.get("attach_key"):
+                row = next(r for r in out.values() if r["attach_key"] == x["attach_key"]
+                           and r.get("seat_steam") == x.get("seat_steam_id"))
+                g["other_attachment"] = [y for y in g["other_attachment"] if y is not x]
+                g["records"] = list(g.get("records") or []) + [
+                    dict({k: v for k, v in x.items() if k != "not_run"}, conflict_kind=row.get("conflict_kind"),
+                         payload_bytes=row.get("payload_bytes"),
+                         lists_purged=row.get("lists_purged_at") is not None)]
+        games.append(g)
+    return dict(view, games=games)
+
+
+async def _cp_view_call(vdb, call, room, **kw):
+    """One view over one key, or one match. rt T13: a stored value of the
+    wrong JSON type costs its own record, never the lane. A payload that is
+    not an object is set aside as it is read (view_row). When the view still
+    fails on a value's shape (_CP_SHAPE_ERRORS: a wrong type INSIDE a
+    payload), it is built again without the other pairs' records (the page
+    shows none of them), then without each of the game's own in turn (up to
+    CP_ASIDE_ONE of them): when exactly one of those builds stands, the
+    record it left out is the wrong one. When each record can be read alone
+    but not the two together, nothing says which is wrong, and the view is
+    built without either. A failure no record explains, a cut statement and
+    any database error are raised."""
+    async def build(aside):
+        vdb.start(aside)
+        try:
+            return _cp_asides(await call(**kw), vdb.out, room), None
+        except _CP_SHAPE_ERRORS as exc:
+            if cp_query_cancelled(exc):
+                raise
+            return None, exc
+
+    view, first = await build(())
+    if first is None:
+        return view
+    others, mine = tuple(dict.fromkeys(vdb.held_other)), tuple(dict.fromkeys(vdb.held))
+    if others:
+        view, exc = await build(others)
+        if exc is None:
+            return view
+    stood = []
+    if len(mine) <= CP_ASIDE_ONE:
+        for i in mine:
+            view, exc = await build(others + (i,))
+            if exc is None:
+                stood.append(view)
+        if len(stood) == 1:
+            return stood[0]
+    if len(mine) > 1:
+        view, exc = await build(others + mine)
+        if exc is None:
+            return view
+    raise first
 
 
 async def lane_views(db, match_id, rs, room, steams, follow, pair, finding_keys, unreadable_ids=frozenset(),
@@ -2977,12 +3108,14 @@ async def lane_views(db, match_id, rs, room, steams, follow, pair, finding_keys,
     a savepoint, so a failed statement is undone to the savepoint and the
     read's own transaction and snapshot stay as they were. A statement cut
     by the statement time limit, and the deadline's 503, are never one
-    view's error (R2 18): they end the read with 503 cheat_page_slow."""
+    view's error (R2 18): they end the read with 503 cheat_page_slow.
+    `records_unreadable` counts the game's records whose stored value could
+    not be used (_cp_view_call): each is listed with `record_unreadable`."""
     import card_evidence as _cev
     import combat_evidence as _cbev
     import identity_clock_evidence as _ice
     import seat_evidence as _sev
-    vdb = _CpDeadlineDb(db)
+    vdb = _CpDeadlineDb(db, pair)
     calls = {"seat": lambda **kw: _sev.admin_view(vdb, rs=rs, **kw),
              "card": lambda **kw: _cev.admin_view(vdb, rs=rs, **kw),
              "combat": lambda **kw: _cbev.admin_view(vdb, rs=rs, **kw),
@@ -2995,22 +3128,26 @@ async def lane_views(db, match_id, rs, room, steams, follow, pair, finding_keys,
         try:
             async with db.begin_nested():
                 if total == 0:
-                    view = await call(match_id=match_id)
+                    view = await _cp_view_call(vdb, call, room, match_id=match_id)
                 elif not keys:
                     # rm R26: every key over the pair cap: the view's own fields (review_rules, labels,
                     # card's unregistered_by_day) from one stable-key read naming no key; each view then
                     # follows no key (its read by key matches no row), so no game entry comes back
-                    view = await call(stable_game_key=None)
+                    view = await _cp_view_call(vdb, call, room, stable_game_key=None)
                 else:
                     view = {"games": []}
                     for i, k in enumerate(keys):
-                        part = await call(stable_game_key=k)
+                        part = await _cp_view_call(vdb, call, room, stable_game_key=k)
                         games = part.get("games") if isinstance(part, dict) else None
                         view = (dict(part, games=list(games or [])) if i == 0
                                 else dict(view, games=view["games"] + list(games or [])))
             view = game_only_view(view, match_id, room, steams, lane=lane, pair=pair, finding_keys=finding_keys,
                                   unreadable_ids=unreadable_ids, ids_by_key=ids_by_key)
-            out[lane] = dict(view, keys_total=total, keys_cut=len(keys) < total) if isinstance(view, dict) else view
+            if isinstance(view, dict):
+                view = dict(view, keys_total=total, keys_cut=len(keys) < total, records_unreadable=sum(
+                    1 for g in view.get("games") or [] if isinstance(g, dict)
+                    for x in g.get("records") or [] if isinstance(x, dict) and x.get("record_unreadable")))
+            out[lane] = view
         except _CpHTTPException:
             raise
         except Exception as exc:              # noqa: BLE001 -- one view cannot stop the others

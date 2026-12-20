@@ -186,3 +186,88 @@ def test_rt_6_the_row_still_keeps_a_bounded_number_of_parameters():
     own = [k for k, _parse in cp.CP_ARGS["game"]]
     assert len(asked[stem]) == cp.CP_ASKED_MAX - len(own), asked
 
+
+# -- T10, T11, T13, T14: the one decoding of a stored value ----------------------------------------------------
+
+@pytest.mark.parametrize("limit", [0, 640, 4300, 65535])
+def test_rt_11_the_details_columns_are_one_statement_at_every_conversion_limit(limit):
+    old = sys.get_int_max_str_digits()
+    want = cp.details_cols()
+    try:
+        sys.set_int_max_str_digits(limit)
+        assert cp.details_cols() == want and "{" not in want, want
+        n = 700
+        got = cp.row_details({"details": None, "details_text": '{"items":[{"ms":%s}]}' % ("9" * n)})
+        value = got["items"][0]["ms"]
+        assert value == (float("inf") if limit == 640 else int("9" * n))
+    finally:
+        sys.set_int_max_str_digits(old)
+
+
+VIEW_SQL = {
+    "SELECT rule_id, rules_rev, details, flag_id FROM t WHERE details IS NULL":
+        "SELECT rule_id, rules_rev, CAST(details AS text) cp_text_details, flag_id FROM t WHERE details IS NULL",
+    "SELECT e.id, e.payload, e.payload_bytes   FROM t e": "SELECT e.id, CAST(e.payload AS text) cp_text_payload, "
+                                                          "e.payload_bytes   FROM t e",
+    "SELECT evaluated_rev, record_faults FROM combat_games WHERE x = :k":
+        "SELECT evaluated_rev, CAST(record_faults AS text) cp_text_record_faults FROM combat_games WHERE x = :k",
+    "SELECT deal, measures FROM card_hand_outside": "SELECT deal, CAST(measures AS text) cp_text_measures "
+                                                    "FROM card_hand_outside",
+    "SELECT id, photon_room_id FROM matches": "SELECT id, photon_room_id FROM matches",
+}
+
+
+def test_rt_10_a_view_asks_for_its_stored_json_as_text():
+    for sql, want in VIEW_SQL.items():
+        assert cp._cp_view_sql(sql) == want
+
+
+def test_rt_14_every_stored_column_is_decoded_once_and_a_string_stays_that_string():
+    import seat_evidence as se
+    vdb = cp._CpDeadlineDb(object())
+    for name in sorted(set(cp._CP_VIEW_JSONB) - {"payload"}):
+        for text, want in (('"null"', "null"), ('"{\\"a\\": 1}"', '{"a": 1}'), ('"words"', "words"),
+                           ("null", None), ('{"a": 1}', {"a": 1}), ("[1]", [1]), ("7", 7)):
+            row = vdb.view_row({"x": 1, "cp_text_" + name: text})
+            assert se._jsonv(row[name]) == want and "cp_text_" + name not in row, (name, text, row)
+
+
+def test_rt_13_a_view_is_tried_again_only_for_a_values_shape_and_never_without_end():
+    tries = []
+
+    def call_of(exc, n, others=0):
+        async def call(**kw):
+            vdb.held.extend(range(n))
+            vdb.held_other.extend(range(90, 90 + others))
+            tries.append(sorted(vdb.aside))
+            raise exc
+        return call
+    vdb = cp._CpDeadlineDb(object())
+    for exc, n, want in ((KeyError("a"), 2, [[], [0], [1], [0, 1]]), (TypeError("a"), 0, [[]]),
+                         (ValueError("a"), 1, [[], [0]]), (KeyError("a"), 9, [[], list(range(9))]),
+                         (RuntimeError("a"), 2, [[]]), (HTTPException(503, "cheat_page_slow"), 2, [[]])):
+        del tries[:]
+        with pytest.raises(type(exc)) as e:
+            fa._run(cp._cp_view_call(vdb, call_of(exc, n), "room"))
+        assert e.value is exc and tries == want, (exc, n, tries)
+    del tries[:]
+    with pytest.raises(KeyError):
+        fa._run(cp._cp_view_call(vdb, call_of(KeyError("a"), 2, 2), "room"))
+    assert tries == [[], [90, 91], [0, 90, 91], [1, 90, 91], [0, 1, 90, 91]], tries
+
+
+def test_rt_13_one_wrong_record_is_the_one_whose_absence_lets_the_view_stand():
+    vdb = cp._CpDeadlineDb(object())
+
+    def call_of(stands):
+        async def call(**kw):
+            vdb.held.extend((1, 2))
+            if not stands(vdb.aside):
+                raise TypeError("made up")
+            return {"built_without": sorted(vdb.aside)}
+        return call
+    for stands, want in ((lambda a: 2 in a, [2]), (lambda a: 1 in a, [1]),
+                         (lambda a: bool(a), [1, 2]),            # each alone, not together: neither is used
+                         (lambda a: a == {1, 2}, [1, 2]), (lambda a: True, [])):
+        assert fa._run(cp._cp_view_call(vdb, call_of(stands), "room")) == {"built_without": want}
+
