@@ -662,7 +662,7 @@ async def admin_view(db, *, match_id=None, stable_game_key=None, rs=None) -> dic
             else:
                 not_run = "lists_purged"
             findings = (await db.execute(text(
-                "SELECT rule_id, rules_rev, details, flag_id FROM seat_evidence_findings "
+                "SELECT rule_id, rules_rev, CAST(details AS text) details_text, flag_id FROM seat_evidence_findings "
                 "WHERE domain = 'combat' AND scope = 'game' AND dedup_key = :k ORDER BY rule_id"),
                 {"k": dedup_key(key, lo, hi)})).mappings().all()
             out["games"].append({
@@ -690,7 +690,7 @@ async def admin_view(db, *, match_id=None, stable_game_key=None, rs=None) -> dic
                 "view_not_run": not_run,
                 "display": q1_display(view, not_run),
                 "findings": [{"rule_id": f["rule_id"], "rules_rev": f["rules_rev"],
-                              "details": _jsonv(f["details"]),
+                              **_sev._shown_details(f),        # rv: decoded once (seat_evidence.stored_json)
                               "posted_flag_id": str(f["flag_id"]) if f["flag_id"] else None}
                              for f in findings],
             })

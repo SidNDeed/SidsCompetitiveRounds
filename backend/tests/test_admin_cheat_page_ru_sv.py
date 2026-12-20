@@ -34,7 +34,8 @@ def _row_details(query):
 def test_ru_9_names_equal_once_cut_and_mended_keep_each_value_flat_in_order():
     d = _row_details("&%s%%00a=1&%s%%EF%%BF%%BDb=2&%s%%00c=3" % (STEM, STEM, STEM))
     want = STEM + "\ufffd"
-    assert d["asked"].get("others") == [[want, "1"], [want, "2"], [want, "3"]], d
+    # rv V5: the first keeps its own key; the two that would share it are pairs of "others", in order
+    assert d["asked"][want] == "1" and d["asked"].get("others") == [[want, "2"], [want, "3"]], d
     assert d["nul_replaced"] is True
     # every value is a string of its own: none is a list
     assert all(isinstance(v, str) for _n, v in d["asked"]["others"])
@@ -42,7 +43,7 @@ def test_ru_9_names_equal_once_cut_and_mended_keep_each_value_flat_in_order():
 
 def test_ru_9_a_name_sent_twice_keeps_both_values_control():
     d = _row_details("&x=1&y=2&x=3")
-    assert d["asked"].get("others") == [["x", "1"], ["y", "2"], ["x", "3"]], d
+    assert (d["asked"]["x"], d["asked"]["y"], d["asked"].get("others")) == ("1", "2", [["x", "3"]]), d
     assert "nul_replaced" not in d
 
 
@@ -79,7 +80,8 @@ def test_ru_11_a_numeric_point_list_is_unreadable_not_empty():
 def test_ru_3_a_record_that_is_no_object_is_faulty_in_every_lane(lane):
     for v in (7, "words", None, [1]):
         assert cp.cp_record_fault(lane, v) == "record", (lane, v)
-    assert cp.cp_record_fault(lane, {}) is None
+    # rv U3: a seat record is read for its drift in the two-record comparison, so an object without it is faulty
+    assert cp.cp_record_fault(lane, {"drift": [1, 0, 0]} if lane == "seat" else {}) is None
 
 
 def test_ru_3_card_and_combat_omit_objects_are_read_as_sets():

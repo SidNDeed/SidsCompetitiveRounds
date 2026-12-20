@@ -403,7 +403,14 @@ def budget_record(rec: dict, limit: int = RECORD_MAX_BYTES) -> str:
 
 
 def bounded_details(details: dict) -> dict:
-    """A finding's details, at most DETAILS_MAX_BYTES serialized."""
+    """A finding's details, at most DETAILS_MAX_BYTES serialized. rv (the
+    stored JSON ruling): every writer of seat_evidence_findings.details (this
+    module's upsert_finding, card_evidence.upsert_card_finding,
+    combat_evidence._upsert_combat_finding) stores what this returns, so a
+    value that is not an object is refused here (TypeError) and never
+    stored."""
+    if not isinstance(details, dict):
+        raise TypeError("finding details must be an object")
     body = _dumps(details)
     if len(body) <= DETAILS_MAX_BYTES:
         return details
@@ -480,8 +487,12 @@ async def post_finding(db, finding_id: int, rs) -> str:
         return "no_match"
     if rule.post_since is not None and m["ended_at"] < rule.post_since:
         return "shadow"
-    stored = stored_json(f, "details")              # decoded once: a stored JSON string is no object
-    det = _dumps(review_flag_payload(rs, rule, f["id"], dict(stored) if isinstance(stored, dict) else {}))
+    # rv (stored JSON ruling): the details decoded once; a stored value that cannot be decoded, or is no object, is
+    # unreadable: nothing is posted, and a flag already posted keeps the evidence it carries
+    stored, bad = shown_json(f, "details")
+    if bad or not isinstance(stored, dict):
+        return "unreadable"
+    det = _dumps(review_flag_payload(rs, rule, f["id"], dict(stored)))
     if f["flag_id"] is not None:
         await db.execute(text(
             "UPDATE flagged_matches SET flag_details = CAST(:d AS jsonb) "
@@ -595,10 +606,14 @@ async def evaluate_one(db, key: str, lo, hi, registry, rs) -> tuple:
             "WHERE stable_game_key = :k AND pair_lo = :lo AND pair_hi = :hi"),
             {"k": key, "lo": lo, "hi": hi})
         return "unchanged", 0, 0, False
-    # ru: each record decoded once; one that cannot be, or is no object, is this game's error (games_pass)
-    records = [{"seat": r["seat_player_id"], "other": r["other_player_id"],
-                "rec": stored_record(r), "header_version": r["header_mod_version"],
-                "conflict": r["conflict_at"] is not None} for r in named] if match is not None else []
+    # rv (stored JSON ruling): each record decoded once; one that cannot be, or is no object, makes this game
+    # unreadable (mark_unreadable): nothing is evaluated and no finding of the game is touched
+    try:
+        records = [{"seat": r["seat_player_id"], "other": r["other_player_id"],
+                    "rec": stored_record(r), "header_version": r["header_mod_version"],
+                    "conflict": r["conflict_at"] is not None} for r in named] if match is not None else []
+    except StoredJsonUnreadable:
+        return await mark_unreadable(db, "seat_evidence_games", key, lo, hi, match)
     purged = any(not _has_lists(r["rec"]) for r in records)     # lists purged: nothing left to compare
     final = purged or (match is not None and ((len(named) >= SEATS and not other_key) or expired))
     fired = errors = 0
@@ -631,6 +646,30 @@ async def evaluate_one(db, key: str, lo, hi, registry, rs) -> tuple:
     return state, fired, errors, evaluated is not None
 
 
+_UNREADABLE_MARK = {
+    "seat_evidence_games": text(
+        "UPDATE seat_evidence_games SET match_id = :m, processed_at = now() "
+        "WHERE stable_game_key = :k AND pair_lo = :lo AND pair_hi = :hi"),
+    "identity_clock_games": text(
+        "UPDATE identity_clock_games SET match_id = :m, processed_at = now() "
+        "WHERE stable_game_key = :k AND pair_lo = :lo AND pair_hi = :hi"),
+}
+
+
+async def mark_unreadable(db, table: str, key: str, lo, hi, match) -> tuple:
+    """rv (the stored JSON ruling): a game a record of which cannot be read
+    (StoredJsonUnreadable) is marked in the caller's transaction, which then
+    commits: its match is attached and processed_at is set, so the candidate
+    order (least recently processed first) puts it behind every waiting game
+    and it never holds back the rest. Nothing is evaluated: the game's
+    findings, posted or not, are left as they are, and it is neither
+    evaluated under the revision nor final, so a later pass reads it again.
+    Returns games_pass's tuple with the state `unreadable`."""
+    await db.execute(_UNREADABLE_MARK[table],
+                     {"m": match["id"] if match else None, "k": key, "lo": lo, "hi": hi})
+    return "unreadable", 0, 0, False
+
+
 def _jsonv(v):
     """A jsonb value as Python, whichever form the driver returned it in."""
     return json.loads(v) if isinstance(v, (str, bytes)) else v
@@ -643,7 +682,7 @@ class StoredJsonUnreadable(Exception):
 
 
 def stored_json(row, name):
-    """ru (U35 class): the stored JSON column `name` of a row, decoded
+    """ru (the one-decode class): the stored JSON column `name` of a row, decoded
     exactly once. A statement of this module or identity_clock_evidence reads
     such a column as text, named `<name>_text`: that text is decoded here
     (SQL NULL stays None). A row without it carries the value its reader
@@ -742,6 +781,9 @@ async def _mark_dirty(db, rs, limit: int) -> int:
         {"n": CURSOR})).scalar()
     if cur != rs.rev:
         await db.execute(text("DELETE FROM review_seen"))
+        # rv: receipts are per revision; another revision's are never read again
+        await db.execute(text("DELETE FROM review_judged WHERE rules_rev <> CAST(:rev AS varchar)"),
+                         {"rev": rs.rev})
         await db.execute(text(
             "UPDATE review_cursor SET rules_rev = :rev, updated_at = now() WHERE name = :n"),
             {"rev": rs.rev, "n": CURSOR})
@@ -749,6 +791,10 @@ async def _mark_dirty(db, rs, limit: int) -> int:
     await db.execute(text(
         "DELETE FROM review_seen WHERE created_at <= now() - make_interval(days => CAST(:h AS int))"),
         {"h": horizon})
+    # rv: a receipt leaves once its game ended before the revision's widest window (no rule reads it)
+    await db.execute(text(
+        "DELETE FROM review_judged j USING matches m WHERE m.id = j.match_id "
+        "   AND m.ended_at <= now() - make_interval(days => CAST(:h AS int))"), {"h": horizon})
     rows = (await db.execute(text(
         "SELECT m.id, m.created_at, LEAST(m.player1_id, m.player2_id) lo, "
         "       GREATEST(m.player1_id, m.player2_id) hi, (m.ended_at AT TIME ZONE 'UTC')::date d "
@@ -775,80 +821,168 @@ async def _mark_dirty(db, rs, limit: int) -> int:
     return len(rows)
 
 
+# rv (the judged base): which games a sitting rule's own population admits, before any firing threshold.
+# Each operator's admission is written from the same pieces its bound statement is built from
+# (review_measures._pop over the rule's bound registry entries, the operator's own per-game test); the
+# bound statement text itself is never changed, so the revision's code fingerprint holds. A test pins
+# each admission test as a part of its operator's bound statement text.
+def _admit_rate(a, R):
+    return ""
+
+
+def _admit_binomial(a, R):
+    t1, t2 = R(a["trials"], "side").data
+    s1, s2 = R(a["successes"], "side").data
+    one = "(({t}) > 0 AND ({s}) IS NOT NULL AND ({s}) >= 0 AND ({s}) <= ({t}))"
+    return " AND (%s OR %s)" % (one.format(t=t1, s=s1), one.format(t=t2, s=s2))
+
+
+def _admit_step(a, R):
+    (num,) = R(a["num"], "reporter").data
+    (den,) = R(a["den"], "row").data
+    return " AND {d} >= CAST(:min_den AS int) AND ({n})::float / NULLIF({d}, 0) IS NOT NULL".format(n=num, d=den)
+
+
+SITTING_ADMITS = {"sitting.rate_vs_own": _admit_rate, "sitting.binomial_vs_own": _admit_binomial,
+                  "sitting.step_ratio": _admit_step}
+# the games of the pass's own keys, final in the pass's snapshot: no series, or a series whose completion
+# that snapshot sees (never a comparison with now())
+_TARGET_KEYS = ("(LEAST(m.player1_id, m.player2_id), GREATEST(m.player1_id, m.player2_id), "
+                "(m.ended_at AT TIME ZONE 'UTC')::date) IN (SELECT * FROM unnest(CAST(:klo AS uuid[]), "
+                "CAST(:khi AS uuid[]), CAST(:kday AS date[]))) "
+                "AND (m.series_id IS NULL OR EXISTS (SELECT 1 FROM ranked_series fin "
+                "WHERE fin.id = m.series_id AND fin.completed_at IS NOT NULL))")
+
+
+def sitting_targets(rule):
+    """(sql, binds) selecting the ids of the games `rule`'s own population admits among the pass's keys
+    (binds klo, khi, kday added by the caller). An operator with no admission written raises KeyError, so
+    that rule writes no receipt and its keys stay dirty."""
+    entry, args, refs = rule.sitting
+    R = rr._bound_lookup(refs)
+    join, pop = rm._pop(args["filters"], R)
+    sql = "SELECT DISTINCT m.id FROM matches m %s WHERE %s%s AND %s" % (
+        join, pop, SITTING_ADMITS[entry.name](args, R), _TARGET_KEYS)
+    binds = rm.sitting_binds(entry, args)
+    named = set(rr._BIND.findall(sql))
+    return sql, {k: v for k, v in binds.items() if k in named}
+
+
+def _retryable(exc) -> bool:
+    """A serialization failure or a deadlock (asyncpg's own classes for those two states), anywhere in the
+    batch, the driver's error found on the exception or the errors it was raised from: the whole batch is
+    retried."""
+    import asyncpg.exceptions as _pgx
+    from sqlalchemy.exc import DBAPIError
+    todo, seen = [exc], []
+    while todo:
+        e = todo.pop()
+        if e is None or any(e is s for s in seen):
+            continue
+        if isinstance(e, (_pgx.SerializationError, _pgx.DeadlockDetectedError)):
+            return True
+        seen.append(e)
+        todo.extend([e.__cause__, e.__context__] + ([e.orig] if isinstance(e, DBAPIError) else []))
+    return False
+
+
+SITTING_TRIES = 3
+
+
 async def sitting_pass(session_factory, state=None, *, limit: int = SITTINGS_PER_PASS,
                        mark_limit: int = MARK_ROWS_PER_PASS) -> dict:
-    """The revision's sitting rules over the oldest dirty sittings (at most
-    `limit` per pass; the rest wait for the next), each rule in its own
-    transaction, written in shadow and posted per rule. The dirty rows are
-    cleared only when every rule succeeded, so a failed rule is retried."""
+    """The revision's sitting rules over the oldest dirty sittings, in ONE transaction at REPEATABLE READ:
+    the marking (its cursor row locked and its revision verified through the commit), the choice of at most
+    `limit` whole keys in a fixed order, every rule (each in its own savepoint: its findings and one receipt
+    per game its own population admitted, final in the shared snapshot) and the clearing of those same
+    keys. A rule that fails costs only its own savepoint; its counts are kept only when it succeeded, and
+    the keys stay dirty unless every rule succeeded. A key with a game not yet final (end lag, an open
+    series) is marked again instead of cleared, so that game is judged once it is final. A serialization
+    failure or a deadlock anywhere, the commit included, rolls the whole batch back and retries it from
+    the revision check, at most SITTING_TRIES times."""
     rs = state.ruleset if state is not None else None
     if rs is None or not rs.sitting_rules:
         return {"evaluated": 0, "fired": 0, "rule_errors": 0}
+    last = None
+    for _try in range(SITTING_TRIES):
+        try:
+            return await _sitting_batch(session_factory, rs, limit, mark_limit)
+        except Exception as exc:              # noqa: BLE001 -- retried only when retryable
+            if not _retryable(exc):
+                raise
+            last = exc
+    return {"retry_exhausted": type(last).__name__, "evaluated": 0, "fired": 0, "rule_errors": 0}
+
+
+async def _sitting_batch(session_factory, rs, limit, mark_limit) -> dict:
     async with session_factory() as db:
+        await db.connection(execution_options={"isolation_level": "REPEATABLE READ"})
         if await setting(db, "seat_evidence_worker") != "1":
+            await db.rollback()
             return {"off": 1}
         marked = await _mark_dirty(db, rs, mark_limit)
-        await db.commit()
-        snap = (await db.execute(text(
-            "SELECT marked_at FROM review_sitting_dirty ORDER BY marked_at "
-            "OFFSET (CAST(:lim AS int) - 1) LIMIT 1"), {"lim": limit})).scalar()
-        if snap is None:
-            snap = (await db.execute(text("SELECT max(marked_at) FROM review_sitting_dirty"))).scalar()
-        n = 0 if snap is None else (await db.execute(text(
-            "SELECT count(*) FROM review_sitting_dirty WHERE marked_at <= :s"), {"s": snap})).scalar()
-        # ru U1 U2: the pass's stamp. `t0` is this transaction's start, earlier than the start of every
-        # rule's own transaction below, so each rule's statement reads every game that had ended a lag
-        # before t0 (review_measures.POP_BASE). `final` is the games of the sittings this pass takes
-        # that were in their final state when this statement read them: ended at least the lag before
-        # t0, and in no series or in one whose completion was committed (rules that read only completed
-        # series see it too, their statements being later). Only those are stamped, and only once every
-        # rule has run over their sittings (below).
-        t0, final = None, []
-        if snap is not None:
-            t0 = (await db.execute(text("SELECT now()"))).scalar()
-            final = [str(r[0]) for r in (await db.execute(text(
-                "SELECT s.match_id FROM review_seen s JOIN matches m ON m.id = s.match_id "
-                "  LEFT JOIN ranked_series rs ON rs.id = m.series_id "
-                " WHERE (LEAST(m.player1_id, m.player2_id), GREATEST(m.player1_id, m.player2_id), "
-                "        (m.ended_at AT TIME ZONE 'UTC')::date) IN "
-                "       (SELECT pair_lo, pair_hi, day FROM review_sitting_dirty WHERE marked_at <= :s) "
-                "   AND m.ended_at <= now() - make_interval(secs => CAST(:lag AS int)) "
-                "   AND (m.series_id IS NULL OR (rs.completed_at IS NOT NULL AND rs.completed_at <= now()))"),
-                {"s": snap, "lag": READY_LAG_S})).all()]
-    stats = {"marked_rows": marked, "evaluated": int(n or 0), "fired": 0, "rule_errors": 0}
-    if snap is None:
-        return stats
-    for rule in rs.sitting_rules:
-        async with session_factory() as db:
-            try:
-                sql, binds = rs.sitting_statement(rule)
-                binds["snap"] = snap
-                rows = (await db.execute(text(sql), binds)).mappings().all()
-                for dedup, mid, items in rs.sitting_items(rule, rows):
-                    fid = await upsert_finding(db, "sitting", dedup, rule.id, rs.rev, mid,
-                                               {"items": items})
-                    await post_finding(db, fid, rs)
-                    stats["fired"] += 1
-                await db.commit()
-            except Exception:                 # noqa: BLE001 -- counted, next rule
-                await db.rollback()
-                stats["rule_errors"] += 1
-    if not stats["rule_errors"]:
-        async with session_factory() as db:
-            if final:
-                # the games every rule examined in their final state: seen_at is the pass's t0 (a
-                # sitting re-marked since `snap` is not cleared here and its games are not stamped)
-                await db.execute(text(
-                    "UPDATE review_seen s SET seen_at = CAST(:t0 AS timestamptz) FROM matches m "
-                    " WHERE m.id = s.match_id AND s.match_id = ANY(CAST(:ids AS uuid[])) "
-                    "   AND s.seen_at < CAST(:t0 AS timestamptz) "
-                    "   AND (LEAST(m.player1_id, m.player2_id), GREATEST(m.player1_id, m.player2_id), "
-                    "        (m.ended_at AT TIME ZONE 'UTC')::date) IN "
-                    "       (SELECT pair_lo, pair_hi, day FROM review_sitting_dirty WHERE marked_at <= :s)"),
-                    {"s": snap, "t0": t0, "ids": final})
-            await db.execute(text("DELETE FROM review_sitting_dirty WHERE marked_at <= :s"),
-                             {"s": snap})
+        keys = (await db.execute(text(
+            "SELECT pair_lo, pair_hi, day, marked_at FROM review_sitting_dirty "
+            " ORDER BY marked_at, pair_lo, pair_hi, day LIMIT CAST(:lim AS int)"), {"lim": limit})).all()
+        stats = {"marked_rows": marked, "evaluated": len(keys), "fired": 0, "rule_errors": 0}
+        if not keys:
             await db.commit()
+            return stats
+        # the bound statements read review_sitting_dirty up to `snap` (every chosen key, and any key marked at
+        # that same instant beyond them); only the chosen keys' findings and receipts are written
+        snap = max(k[3] for k in keys)
+        chosen = {"%s|%s|%s" % (k[0], k[1], k[2]) for k in keys}
+        kb = {"klo": [str(k[0]) for k in keys], "khi": [str(k[1]) for k in keys], "kday": [k[2] for k in keys]}
+        for rule in rs.sitting_rules:
+            fired = 0
+            try:
+                async with db.begin_nested():
+                    sql, binds = rs.sitting_statement(rule)
+                    binds["snap"] = snap
+                    rows = (await db.execute(text(sql), binds)).mappings().all()
+                    for dedup, mid, items in rs.sitting_items(rule, rows):
+                        if dedup not in chosen:
+                            continue
+                        fid = await upsert_finding(db, "sitting", dedup, rule.id, rs.rev, mid, {"items": items})
+                        await post_finding(db, fid, rs)
+                        fired += 1
+                    tsql, tbinds = sitting_targets(rule)
+                    await db.execute(text(
+                        "INSERT INTO review_judged (rules_rev, rule_id, match_id) "
+                        "SELECT CAST(:rev AS varchar), CAST(:rid AS varchar), t.id FROM (" + tsql + ") t "
+                        "ON CONFLICT (rules_rev, rule_id, match_id) DO UPDATE SET judged_at = now()"),
+                        dict(tbinds, rev=rs.rev, rid=rule.id, **kb))
+            except Exception as exc:          # noqa: BLE001 -- counted, next rule; retryable: whole batch
+                if _retryable(exc):
+                    raise
+                stats["rule_errors"] += 1
+                continue
+            stats["fired"] += fired
+        if not stats["rule_errors"]:
+            waiting = {(str(r[0]), str(r[1]), r[2]) for r in (await db.execute(text(
+                "SELECT DISTINCT LEAST(m.player1_id, m.player2_id), GREATEST(m.player1_id, m.player2_id), "
+                "       (m.ended_at AT TIME ZONE 'UTC')::date FROM matches m "
+                " WHERE m.is_ranked IS TRUE AND m.invalidated_at IS NULL AND m.player1_id <> m.player2_id "
+                "   AND m.ended_at > now() - make_interval(days => CAST(:h AS int)) "
+                "   AND (LEAST(m.player1_id, m.player2_id), GREATEST(m.player1_id, m.player2_id), "
+                "        (m.ended_at AT TIME ZONE 'UTC')::date) IN (SELECT * FROM unnest(CAST(:klo AS uuid[]), "
+                "        CAST(:khi AS uuid[]), CAST(:kday AS date[]))) "
+                "   AND (m.ended_at > now() - make_interval(secs => CAST(:lag AS int)) "
+                "        OR NOT (m.series_id IS NULL OR EXISTS (SELECT 1 FROM ranked_series fin "
+                "                WHERE fin.id = m.series_id AND fin.completed_at IS NOT NULL)))"),
+                dict(kb, h=rs.horizon_days(), lag=READY_LAG_S))).all()}
+            done = [k for k in keys if (str(k[0]), str(k[1]), k[2]) not in waiting]
+            again = [k for k in keys if (str(k[0]), str(k[1]), k[2]) in waiting]
+            for group, stmt in ((done, "DELETE FROM review_sitting_dirty WHERE (pair_lo, pair_hi, day) IN "),
+                                (again, "UPDATE review_sitting_dirty SET marked_at = now() "
+                                        "WHERE (pair_lo, pair_hi, day) IN ")):
+                if group:
+                    await db.execute(text(
+                        stmt + "(SELECT * FROM unnest(CAST(:klo AS uuid[]), CAST(:khi AS uuid[]), "
+                        "CAST(:kday AS date[])))"),
+                        {"klo": [str(k[0]) for k in group], "khi": [str(k[1]) for k in group],
+                         "kday": [k[2] for k in group]})
+        await db.commit()
     return stats
 
 
@@ -1068,8 +1202,10 @@ async def admin_view(db, *, match_id=None, stable_game_key=None, rs=None) -> dic
             view_rows = named if match is not None else rs_rows
             # ru: each record decoded once (shown_json); the comparison reads the records that are objects,
             # and one that cannot be decoded is listed, marked, and costs no other record
-            shown = {r["id"]: shown_json(r, "payload") for r in rs_rows}
-            compared = [r for r in view_rows if isinstance(shown[r["id"]][0], dict)]
+            # rv: a record lacking a key the pair comparison reads is unreadable too (view_readable)
+            shown = {r["id"]: (lambda v: (v[0], v[1] or not view_readable(v[0])))(shown_json(r, "payload"))
+                     for r in rs_rows}
+            compared = [r for r in view_rows if not shown[r["id"]][1]]
             records = [{"seat": r["seat_player_id"], "other": r["other_player_id"],
                         "rec": shown[r["id"]][0], "header_version": r["header_mod_version"],
                         "conflict": r["conflict_at"] is not None} for r in compared]
@@ -1085,7 +1221,9 @@ async def admin_view(db, *, match_id=None, stable_game_key=None, rs=None) -> dic
                 "       c.received_at FROM client_compat_events c JOIN players p ON p.id = c.player_id "
                 "WHERE c.player_id IN (:a, :b) ORDER BY c.received_at DESC, c.id DESC LIMIT CAST(:lim AS int)"),
                 {"a": lo, "b": hi, "lim": COMPAT_ROWS_SHOWN})).mappings().all()
-            out["games"].append({
+            at = {r["id"]: i for i, r in enumerate(rs_rows)}
+            own = [at[r["id"]] for r in compared]
+            out["games"].append(seat_record_positions({
                 "stable_game_key": key,
                 "match_id": str(match["id"]) if match else None,
                 "attached": match is not None,
@@ -1099,7 +1237,7 @@ async def admin_view(db, *, match_id=None, stable_game_key=None, rs=None) -> dic
                              "record": shown[r["id"]][0],
                              **({"record_unreadable": True} if shown[r["id"]][1] else {})} for r in rs_rows],
                 "comparison": view,
-                **({"compared_record_ids": [r["id"] for r in compared]} if len(compared) != len(view_rows) else {}),
+                **({"compared_records": own} if len(compared) != len(view_rows) else {}),
                 "findings": [{"rule_id": f["rule_id"], "rules_rev": f["rules_rev"],
                               **_shown_details(f),
                               "posted_flag_id": str(f["flag_id"]) if f["flag_id"] else None}
@@ -1108,5 +1246,65 @@ async def admin_view(db, *, match_id=None, stable_game_key=None, rs=None) -> dic
                             "other_plugin_count": c["other_plugin_count"],
                             "other_plugins": c["other_plugins"], "mod_version": c["mod_version"],
                             "received_at": c["received_at"].isoformat()} for c in compat],
-            })
+            }, own))
     return out
+
+
+# rv: the keys the seat comparison reads from BOTH records of a pair and no retention removes
+# (review_measures.game_view: `drift` of the first and the second record when there are two). A record
+# lacking one is unreadable in a view: its partner alone could never show it, and the pair
+# comparison would fail for both.
+PAIR_READ_KEYS = ("drift",)
+
+
+def view_readable(rec) -> bool:
+    """A decoded seat record a view compares: an object holding every PAIR_READ_KEYS key."""
+    return isinstance(rec, dict) and all(k in rec for k in PAIR_READ_KEYS)
+
+
+# rv (record indexes): a view entry with every per-record position its view computed over the records it
+# compared moved to the index of the record it came from in entry["records"]. `own[j]` is the index in
+# entry["records"] of the j-th record compared; a position naming no compared record becomes null. One
+# shared mover, one function per view: seat_evidence.admin_view, identity_clock_evidence.ice_admin_view and
+# the cheat page's full view (card rows; seat and identity entries arrive already moved).
+
+def _moved_positions(rows, key, own):
+    """`rows` with each row's `key` moved from a compared position to its listed record's index."""
+    pos = dict(enumerate(own))
+    if not isinstance(rows, list):
+        return rows
+    return [dict(r, **{key: pos.get(r[key])}) if isinstance(r, dict) and key in r else r for r in rows]
+
+
+def seat_record_positions(entry: dict, own: list) -> dict:
+    """Seat: the comparison's aggregates (one slot per listed record, null for one not compared) and its
+    case rows' `victim_index`."""
+    comp = entry.get("comparison")
+    if not isinstance(comp, dict):
+        return entry
+    comp = dict(comp)
+    if isinstance(comp.get("aggregates"), list):
+        slots = [None for _listed in entry.get("records") or []]
+        for j, a in enumerate(comp["aggregates"]):
+            at = own[j] if j < len(own) else None
+            if at is not None and at < len(slots):
+                slots[at] = a
+        comp["aggregates"] = slots
+    comp["case_table"] = _moved_positions(comp.get("case_table"), "victim_index", own)
+    entry["comparison"] = comp
+    return entry
+
+
+def identity_record_positions(entry: dict, own: list) -> dict:
+    """Identity clock: the clock fits' `seat_index` and the points' `seat`."""
+    entry["fits"] = _moved_positions(entry.get("fits"), "seat_index", own)
+    entry["points"] = _moved_positions(entry.get("points"), "seat", own)
+    return entry
+
+
+def card_record_positions(entry: dict, own: list) -> dict:
+    """Card: each record row's `b4.rec.index` (measures.records)."""
+    if isinstance(entry.get("measures"), dict):
+        entry["measures"] = dict(entry["measures"],
+                                 records=_moved_positions(entry["measures"].get("records"), "b4.rec.index", own))
+    return entry

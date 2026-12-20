@@ -238,6 +238,9 @@ PINNED = {
     ("seat_evidence", "GAMES_PER_PASS"): 500,
     ("seat_evidence", "SITTINGS_PER_PASS"): 500,
     ("seat_evidence", "MARK_ROWS_PER_PASS"): 5000,
+    # rv: how many times a sitting batch is retried after a serialization failure or a deadlock; a
+    # scheduling bound like the three above (no rule reads it, and no finding depends on it)
+    ("seat_evidence", "SITTING_TRIES"): 3,
     ("seat_evidence", "DETAILS_MAX_BYTES"): 2048,
     ("seat_evidence", "COMPAT_ROWS_SHOWN"): 10,
     ("main", "REVIEW_PASS_S"): 600,

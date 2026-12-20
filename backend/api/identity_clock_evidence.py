@@ -530,11 +530,31 @@ async def ice_fit_for(db, seat_id, proc) -> tuple:
     return icm.icm_fit_all(samples), len(samples)
 
 
-async def ice_views(db, key, rows) -> list:
+def ice_relayed_build(oth):
+    """The build the OTHER seat's seat record `oth` relayed. rv (the relayed
+    build): a record that is no object, or cannot be decoded, raises
+    StoredJsonUnreadable, so a pass or count that evaluates the views marks
+    the game unreadable rather than evaluating it as if no build had been
+    relayed."""
+    return se.stored_record(oth).get("other_build") or None
+
+
+def ice_relayed_build_shown(oth):
+    """The admin view's reading of the relayed build: a seat record that
+    cannot be read relays none (the view marks that record in its own row)."""
+    try:
+        return ice_relayed_build(oth)
+    except se.StoredJsonUnreadable:
+        return None
+
+
+async def ice_views(db, key, rows, relay=ice_relayed_build) -> list:
     """The evaluation input of each identity record: the record, the server's
     observations of its first post, the seat record's stated build tuple for
-    the same seat and attach key, the build the OTHER seat relayed for it,
-    and the process clock fit."""
+    the same seat and attach key, the build the OTHER seat relayed for it
+    (read by `relay`: ice_relayed_build for the pass and the calibration
+    count, ice_relayed_build_shown for the admin view), and the process
+    clock fit. A record that cannot be read raises StoredJsonUnreadable."""
     seat_rows = (await db.execute(text(
         "SELECT seat_player_id, attach_key, build_version, build_variant, build_commit, "
         "       dll_sha256, CAST(payload AS text) payload_text FROM seat_evidence WHERE stable_game_key = :k"),
@@ -548,12 +568,7 @@ async def ice_views(db, key, rows) -> list:
         if own is not None and own["build_version"] is not None:
             build = (own["build_version"], own["build_variant"] or "", own["build_commit"] or "",
                      own["dll_sha256"] or "")
-        relayed = None
-        if oth is not None:
-            # ru: the seat record decoded once; one that is no object, or cannot be decoded, relays no build
-            # and costs this identity record nothing
-            seat_rec, _bad = se.shown_json(oth, "payload")
-            relayed = (seat_rec.get("other_build") or None) if isinstance(seat_rec, dict) else None
+        relayed = relay(oth) if oth is not None else None
         fit, fit_rows = await ice_fit_for(db, r["seat_player_id"], r["post_proc"])
         views.append({"seat": r["seat_player_id"], "other": r["other_player_id"],
                       "rec": se.stored_record(r), "header_version": r["header_mod_version"],
@@ -599,7 +614,12 @@ async def ice_evaluate_one(db, key: str, lo, hi, regs, rs) -> tuple:
         {"keys": keys, "lo": lo, "hi": hi, "lag": ICE_READY_LAG_S, "one": 1})).mappings().first()
     named, other_key = se.attached_records(rows, match)
     shown = named if match is not None else list(rows)
-    views = await ice_views(db, key, shown)
+    try:
+        views = await ice_views(db, key, shown)
+    except se.StoredJsonUnreadable:
+        # rv (stored JSON ruling): a record of the game, or the seat record relaying a build for it, cannot be read:
+        # the game is marked unreadable; nothing is evaluated and no finding of it is touched
+        return await se.mark_unreadable(db, "identity_clock_games", key, lo, hi, match)
     paired = icm.icm_pair_view(views, regs)["paired"]
     named_ids = {r["id"] for r in named}
     seat_ids = (await db.execute(text(
@@ -784,16 +804,21 @@ async def ice_admin_view(db, *, match_id=None, stable_game_key=None) -> dict:
             named, _other = se.attached_records(prs, match)
             shown = named if match is not None else list(prs)
             # ru: each record decoded once; the views read the records that are objects, and one that cannot
-            # be decoded is listed, marked, and costs no other record (compared_record_ids: what fits index)
-            stored = {r["id"]: se.shown_json(r, "payload") for r in prs}
-            compared = [r for r in shown if isinstance(stored[r["id"]][0], dict)]
-            views = await ice_views(db, key, compared)
+            # be decoded is listed, marked, and costs no other record; fits and points name the index of
+            # their own record in `records` (rv, se.identity_record_positions)
+            # rv: a stored value that is no object is unreadable as well, and marked so
+            stored = {r["id"]: (lambda v: (v[0], v[1] or not isinstance(v[0], dict)))(se.shown_json(r, "payload"))
+                      for r in prs}
+            compared = [r for r in shown if not stored[r["id"]][1]]
+            views = await ice_views(db, key, compared, relay=ice_relayed_build_shown)
             pair = icm.icm_pair_view(views, regs)
             findings = (await db.execute(text(
                 "SELECT rule_id, rules_rev, CAST(details AS text) details_text, flag_id FROM seat_evidence_findings "
                 "WHERE scope = 'game' AND dedup_key = :k ORDER BY rule_id"),
                 {"k": ice_dedup_key(key, lo, hi)})).mappings().all()
-            out["games"].append({
+            at = {r["id"]: i for i, r in enumerate(prs)}
+            own = [at[r["id"]] for r in compared]
+            out["games"].append(se.identity_record_positions({
                 "stable_game_key": key,
                 "match_id": str(match["id"]) if match else None,
                 "attached": match is not None,
@@ -809,7 +834,7 @@ async def ice_admin_view(db, *, match_id=None, stable_game_key=None) -> dict:
                              "record": stored[r["id"]][0],
                              **({"record_unreadable": True} if stored[r["id"]][1] else {})} for r in prs],
                 "fits": [{"seat_index": i, "fit": _fit_out(v["fit"])} for i, v in enumerate(views)],
-                **({"compared_record_ids": [r["id"] for r in compared]} if len(compared) != len(shown) else {}),
+                **({"compared_records": own} if len(compared) != len(shown) else {}),
                 "points": pair["points"],
                 "paired_points": pair["paired"],
                 "unavailable": ICE_UNAVAILABLE_ONE_SIDED if len(views) < ICE_SEATS else [],
@@ -817,5 +842,5 @@ async def ice_admin_view(db, *, match_id=None, stable_game_key=None) -> dict:
                               **se._shown_details(f),
                               "posted_flag_id": str(f["flag_id"]) if f["flag_id"] else None}
                              for f in findings],
-            })
+            }, own))
     return out

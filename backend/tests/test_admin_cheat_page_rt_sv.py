@@ -175,17 +175,18 @@ def test_rt_6_two_names_equal_once_cut_keep_both_values():
     # ru U9: each value beside its own (cut) name, in the query's order, flat
     stem = "n" * 64
     asked = _asked("&%sone=v1&%stwo=v2&%sthree=v3" % (stem, stem, stem))
-    assert asked["others"] == [[stem, "v1"], [stem, "v2"], [stem, "v3"]], asked
-    # control: names that differ inside the 64 characters stay apart
+    # rv V5: the first keeps its own (cut) key; the ones that would share it are pairs, in order
+    assert asked[stem] == "v1" and asked["others"] == [[stem, "v2"], [stem, "v3"]], asked
+    # control: names that differ inside the 64 characters stay apart, each at its own key
     asked = _asked("&aone=v1&atwo=v2")
-    assert asked["others"] == [["aone", "v1"], ["atwo", "v2"]]
+    assert (asked["aone"], asked["atwo"], "others" in asked) == ("v1", "v2", False), asked
 
 
 def test_rt_6_the_row_still_keeps_a_bounded_number_of_parameters():
     stem = "n" * 64
     asked = _asked("".join("&%s%02d=v%d" % (stem, i, i) for i in range(60)))
     own = [k for k, _parse in cp.CP_ARGS["game"]]
-    assert len(asked["others"]) == 16 - len(own), asked
+    assert asked[stem] == "v0" and len(asked["others"]) == 16 - len(own) - 1, asked
 
 
 # -- T10, T11, T13, T14: the one decoding of a stored value ----------------------------------------------------

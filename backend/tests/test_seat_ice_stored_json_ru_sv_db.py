@@ -50,7 +50,8 @@ def test_ru_35s_a_stored_json_string_record_is_shown_as_that_string(live, lane):
     (g,) = _db(live, lambda db: view(db, stable_game_key=key))["games"]
     recs = _by_seat(live, g)
     assert recs[live.ids["shi"]]["record"] == '{"drift": [1, 0, 0], "other_build": "made-up"}', recs
-    assert "record_unreadable" not in recs[live.ids["shi"]]
+    # rv (stored JSON ruling): a stored value that is no object is unreadable, and marked so
+    assert recs[live.ids["shi"]]["record_unreadable"] is True
 
 
 @pytest.mark.parametrize("lane", ["seat", "identity_clock"])
@@ -61,7 +62,7 @@ def test_ru_35s_an_undecodable_record_is_marked_and_its_partner_shown(live, lane
     recs = _by_seat(live, g)
     assert recs[live.ids["shi"]]["record"] is None and recs[live.ids["shi"]]["record_unreadable"] is True
     assert recs[live.ids["slo"]]["record"] == __import__("json").loads(FINE[lane])
-    assert "record_unreadable" not in recs[live.ids["slo"]] and len(g["compared_record_ids"]) == 1
+    assert "record_unreadable" not in recs[live.ids["slo"]] and len(g["compared_records"]) == 1
 
 
 @pytest.mark.parametrize("lane", ["seat", "identity_clock"])
@@ -79,7 +80,7 @@ def test_ru_35s_finding_details_stored_as_a_string_stay_that_string(live, lane):
 def test_ru_35s_an_object_record_is_shown_as_stored_control(live):
     _s, _mid, key = _game(live, "seat")
     (g,) = _db(live, lambda db: se.admin_view(db, stable_game_key=key))["games"]
-    assert all(r["record"] == {"drift": [3, 0, 0]} for r in g["records"]) and "compared_record_ids" not in g
+    assert all(r["record"] == {"drift": [3, 0, 0]} for r in g["records"]) and "compared_records" not in g
 
 
 # -- ice_views: the seat record's relayed build is read from an object only --------------------------------------
@@ -100,8 +101,15 @@ def test_ru_35s_the_relayed_build_comes_from_a_seat_record_object_only(live, sto
     _rec(s, "seat", key, room, s.lo, s.hi, stored)          # lo's seat record relays the build of hi
     rows = _ident_rows(s)
     rows[0]["attach_key"] = room
-    (v,) = _db(live, lambda db: ice.ice_views(db, key, rows))
+    # rv: the admin view's reading (an unreadable seat record relays none); the pass's reading raises, below
+    (v,) = _db(live, lambda db: ice.ice_views(db, key, rows, relay=ice.ice_relayed_build_shown))
     assert v["relayed_build"] == want, v["relayed_build"]
+    if want is None:
+        with pytest.raises(se.StoredJsonUnreadable):
+            _db(live, lambda db: ice.ice_views(db, key, rows))
+    else:
+        (v,) = _db(live, lambda db: ice.ice_views(db, key, rows))
+        assert v["relayed_build"] == want
 
 
 # -- the passes: a record that is no object, or cannot be decoded, is that game's error --------------------------
@@ -115,11 +123,11 @@ def test_ru_35s_the_seat_pass_reads_no_string_as_a_record(live, stored):
 
     async def go(db):
         return await se.evaluate_one(db, key, s.lo, s.hi, set(), rs)
-    with pytest.raises(se.StoredJsonUnreadable):
-        _db(live, go)
+    # rv (stored JSON ruling): the game is marked unreadable, nothing is evaluated (rs has no evaluate_game)
+    assert _db(live, go) == ("unreadable", 0, 0, False)
 
 
-def test_ru_35s_a_posted_findings_details_string_carries_no_items(live):
+def test_ru_35s_a_posted_findings_details_string_posts_nothing(live):
     s, mid, key = _game(live, "seat")
     fid = int(s._do(
         "INSERT INTO seat_evidence_findings (scope, domain, dedup_key, rule_id, rules_rev, match_id, details, "
@@ -133,9 +141,9 @@ def test_ru_35s_a_posted_findings_details_string_carries_no_items(live):
         got = await se.post_finding(db, fid, rs)
         await db.commit()
         return got
-    assert _db(live, go) == "posted"
-    det = s._do("SELECT CAST(flag_details AS text) FROM flagged_matches", {})
-    assert __import__("json").loads(det)["items"] == [], det
+    # rv (stored JSON ruling): a details value that is no object is unreadable and is never posted
+    assert _db(live, go) == "unreadable"
+    assert s._do("SELECT count(*) FROM flagged_matches", {}) == 0
 
 
 def test_ru_35s_stored_json_decodes_text_once_and_never_a_decoded_value():

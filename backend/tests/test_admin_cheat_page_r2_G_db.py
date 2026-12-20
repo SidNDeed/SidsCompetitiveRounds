@@ -145,7 +145,7 @@ def _get(live, read, **params):
 
 _TABLES = ("seat_evidence_findings", "flagged_matches", "seat_evidence_games", "card_games", "combat_games",
            "identity_clock_games", "seat_evidence", "card_evidence", "combat_evidence",
-           "identity_clock_evidence", "review_seen", "review_cursor", "review_sitting_dirty", "matches")
+           "identity_clock_evidence", "review_seen", "review_judged", "review_cursor", "review_sitting_dirty", "matches")
 EVIDENCE = {"seat": "seat_evidence", "card": "card_evidence", "combat": "combat_evidence",
             "identity_clock": "identity_clock_evidence"}
 GAMES = {"seat": "seat_evidence_games", "card": "card_games", "combat": "combat_games",

@@ -182,8 +182,9 @@ def test_rm_27_two_names_that_meet_after_the_nul_replacement_keep_both_values():
         dx._call("game", "match_id=" + dx.MATCH + "&x%00y=v1&x%EF%BF%BDy=v2", db)
     assert e.value.status_code == 404                     # the read ran: the game is unknown
     _r, d = dx._row(db)
-    # ru U9: each value beside its own name, in the query's order, flat
-    assert d["asked"]["others"] == [["x\ufffdy", "v1"], ["x\ufffdy", "v2"]] and d["nul_replaced"] is True, d
+    # rv V5: the first at its own key, the one that would share it a pair of "others"
+    assert d["asked"]["x\ufffdy"] == "v1" and d["asked"]["others"] == [["x\ufffdy", "v2"]], d
+    assert d["nul_replaced"] is True, d
 
 
 def test_rm_27_distinct_names_stay_apart_control():
@@ -191,7 +192,7 @@ def test_rm_27_distinct_names_stay_apart_control():
     with pytest.raises(HTTPException):
         dx._call("game", "match_id=" + dx.MATCH + "&x%00y=v1&xzy=v2", db)
     _r, d = dx._row(db)
-    assert d["asked"]["others"] == [["x\ufffdy", "v1"], ["xzy", "v2"]], d
+    assert (d["asked"]["x\ufffdy"], d["asked"]["xzy"], "others" in d["asked"]) == ("v1", "v2", False), d
 
 
 # -- R36: a SIGTERM during the digest or the classification makes the cut report ---------------------------
