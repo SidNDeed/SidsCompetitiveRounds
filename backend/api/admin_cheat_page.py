@@ -2463,16 +2463,18 @@ def plugin_block(rule, items, order=None):
     if not is_plugin_rule(rule):
         return None
     names = item_names(rule, items) or []
-    by = {}
+    by, had = {}, {}
     if order:
         keys = index_keys(rule)
         for it in items:
             got = item_index(it, keys, len(order))
             if got is None:
                 return None          # cannot happen after proof I; never guess
-            own = by.setdefault(str(order[got[1]]), [])
+            pid = str(order[got[1]])
+            own, seen = by.setdefault(pid, []), had.setdefault(pid, set())
             for n in item_names(rule, [it]) or []:
-                if n not in own:
+                if n not in seen:    # rm R35: a set per player, never a scan of the list
+                    seen.add(n)
                     own.append(n)
     return {"names": names, "shown": names_shown(names), "source": "finding" if names else None,
             "by_player": by}
