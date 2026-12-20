@@ -59,7 +59,7 @@ def test_wd_words_are_plain_and_differ_from_measure_to_measure():
     ("game.age_sum_excess", "game_speed", "network delay"),
     ("game.age_sum_median", "game_speed", "network delay"),
     # the other player's game did not honour the block: not the blocking player's cheat
-    ("seat.blocks_case_a_late", "other", "too late"),
+    ("seat.blocks_case_a_late", "other", "late, after it decided the hit"),
     ("seat.blocks_case_b", "other", "did not start"),
     ("seat.blocks_case_c", "other", "the other player's game let a hit through"),
     ("seat.shooter_block_faults", "other", "the other player's game received and did not start"),
@@ -169,9 +169,9 @@ def test_wd_a_step_check_says_what_changed():
     step = _sitting("sitting.step_ratio", num="reporter.observed_batches", den="row.duration_s")
     assert cp.rule_cheat(step) == "game_speed"
     assert cp.rule_sentence(step) == (
-        "Looks at a sudden change on one day in network updates received from the other player compared with the "
-        "game's length: the average over a game and the games after it against the average over the games before "
-        "it.")
+        "Looks at network updates received from the other player compared with the game's length on one day: at a "
+        "game, the average over that game and the games after it divided by the average over the games before it, "
+        "tested against the check's range.")
 
 
 def test_wd_every_sitting_sentence_is_filled():
@@ -210,17 +210,18 @@ WORDS = (
     ("seat.decided_hits", "other", "hits on the other player that this player's game decided", "count"),
     ("seat.other_received_hits", "other", "hits from this player that the other player's game recorded", "count"),
     ("seat.blocks_case_a_late", "other",
-     "this player's blocks followed by a hit that went through, which reached the other player's game too late",
-     "count"),
+     "this player's blocks followed by a hit that went through, which reached the other game late, after it decided "
+     "the hit", "count"),
     ("seat.blocks_case_b", "other",
-     "this player's blocks followed by a hit that went through, which the other player's game received but did not "
-     "start", "count"),
+     "this player's blocks followed by a hit that went through, which the other game had by the hit decision and "
+     "did not start", "count"),
     ("seat.blocks_case_c", "other",
      "this player's blocks during which the other player's game let a hit through", "count"),
     ("seat.shooter_block_faults", "other",
      "this player's right-click blocks the other player's game received and did not start", "count"),
     ("seat.blocks_unrecorded_by_other", "other",
-     "this player's blocks missing from the other player's record", "count"),
+     "this player's window-opening blocks the other record lacks, leaving out the game's last moments; 0 if it omits "
+     "some", "count"),
     ("game.age_sum_buckets", "other", "time slots in which the network delay could be compared", "count"),
     ("game.age_sum_min_median", "game_speed",
      "the middle, over the time slots, of each slot's lowest network delay, both ways added", "ms"),
@@ -336,7 +337,8 @@ WORDS = (
     ("b2.cycle.gap_third", "instant_reload",
      "the time from the magazine's last shot to the third volley after it", "ms"),
     ("b2.cycle.rexp", "other", "the gun's stated reload time", "ms"),
-    ("b2.cycle.why", "extra_shots", "why the magazine was marked (a code)", None),
+    ("b2.cycle.why", "other",
+     "why the magazine was marked: a code adding 1 for too many shots and 2, 4, 8 or 16 for reload reasons", None),
     ("b2.cycle.end", "other", "how the magazine ended", None),
     ("b2.cycle.excess", "extra_shots", "ammunition used beyond the magazine and its regeneration", "count"),
     ("b2.cycle.regen", "other", "ammunition regained during the magazine", "count"),
@@ -351,7 +353,9 @@ WORDS = (
     ("b2.cycle.pid0", "other", "the first bullet of the magazine", None),
     ("b2.cycle.partner_absent", "other", "which record lacks the magazine", None),
     ("b2.shot.absent", "extra_shots", "which of the two records lacks a shot", None),
-    ("b2.shot.owner_gate_flags", "extra_shots", "how the shot was fired (a code)", None),
+    ("b2.shot.owner_gate_flags", "other",
+     "how the shot was fired: a code adding 1 forced, 2 ammunition used, 4 reloading, 8 no ammunition, 16 other gun",
+     None),
     ("b2.shot.owner_since", "extra_shots", "the time since the shooter's previous attack", "ms"),
     ("b2.stat.d_mag", "extra_shots", "the magazine size, the shooter's record minus the other's", "count"),
     ("b2.stat.d_rexp", "instant_reload", "the stated reload time, the shooter's record minus the other's", "ms"),
@@ -418,7 +422,9 @@ WORDS = (
     ("b5.push.d_vay", "other",
      "the upward speed after a push, one record minus the other", "hundredths of a map unit per second"),
     ("b5.push.mass", "other", "the mass of the pushed player", "hundredths"),
-    ("b3.vchange.cause", "aimbot", "what changed a bullet's flight in the shooter's game (a code)", None),
+    ("b3.vchange.cause", "other",
+     "what changed a bullet's flight in the shooter's game: a code adding causes, most of them the game's physics",
+     None),
     ("b3.vchange.turn_mrad", "aimbot", "how far a bullet turned at a change in the shooter's game", "milliradians"),
     ("b3.bounce.target", "aimbot", "whom a bouncing bullet chose as its target", None),
     ("b3.bounce.nearer", "other", "which player was nearer to the bounce", None),
@@ -556,8 +562,8 @@ WORDS = (
     ("rec.p3n.seen", "other", "the other player's bullets seen", "count"),
     ("rec.p3n.steer", "other", "the other player's bullets with a card that steers them", "count"),
     ("rec.p3n.hits_checked", "other", "the other player's hits whose bullet was compared", "count"),
-    ("rec.p3n.edge", "other", "the other player's bullets that bounced at the map's edge", "count"),
-    ("rec.p3n.target", "other", "the other player's bullets that bounced toward a target", "count"),
+    ("rec.p3n.edge", "other", "bounces of the other player's bullets at the map's edge, each bounce counted", "count"),
+    ("rec.p3n.target", "other", "bounces of the other player's bullets toward a target, each bounce counted", "count"),
     ("rec.p3n.sync", "other", "updates received for the other player's bullets", "count"),
     ("rec.p3n.evicted", "other", "the other player's bullets followed no longer, to make room", "count"),
     ("rec.p3self.own", "other", "this player's own bullets", "count"),
@@ -718,8 +724,8 @@ WORDS = (
     ("rec.cost_a1.faults", "other", "errors inside the recording code", "count"),
     ("rec.listed", "other", "the entries in each list of the combat record", "count"),
     ("rec.a1sum", "aimbot",
-     "aim error summaries (count, average, spread) of this player's aim and of the other player's aim at them",
-     "milliradians"),
+     "aim error summaries of this player's aim and the other player's aim at them (samples, average, spread, "
+     "unsighted)", None),
     ("rec.faults", "other", "faults found in the combat record", None),
     ("b3.tb.min_gap", "aimbot", "the shortest time from a bounce to the bullet's new direction", "ms"),
     ("b3.hm.max_ratio_pm", "aimbot",
@@ -760,7 +766,8 @@ WORDS = (
     ("ic.seat.asm_omitted", "other", "code files left out of the record's list", "count"),
     ("ic.seat.gdig_listed", "other", "game and loader files in the record", "count"),
     ("ic.seat.gdig_ok", "other", "game and loader files the mod could read", "count"),
-    ("ic.seat.gdig_not_ok", "modified_client", "game and loader files the mod could not read", "count"),
+    ("ic.seat.gdig_not_ok", "modified_client",
+     "game and loader files the mod has no reading of: missing, failed to read, or not read yet", "count"),
     ("ic.seat.gdig_unregistered", "modified_client", "game and loader files that are not a known version", "count"),
     ("ic.seat.aload_disk_state", "modified_client", "whether the game's loaded main file could be found on disk", None),
     ("ic.seat.aload_mvid_differs", "modified_client",
@@ -770,8 +777,10 @@ WORDS = (
     ("ic.seat.ldir_patchers_state", "modified_client", "whether the patcher folder could be read", None),
     ("ic.seat.ldir_patchers_files", "modified_client", "files in the patcher folder", "count"),
     ("ic.seat.ldir_truncated", "other", "whether a folder's file list was cut short", None),
-    ("ic.seat.hp_foreign_methods", "modified_client", "game functions changed by code other than the mod", "count"),
-    ("ic.seat.hp_owner_names", "modified_client", "the names of other code that changed game functions", None),
+    ("ic.seat.hp_foreign_methods", "modified_client",
+     "game functions the mod depends on that code other than the mod changed", "count"),
+    ("ic.seat.hp_owner_names", "modified_client",
+     "the names of other code that changed game functions the mod depends on", None),
     ("ic.seat.hp_all_patched", "modified_client", "game functions changed by any code, the mod included", "count"),
     ("ic.seat.hp_all_owner_names", "modified_client", "the names of all code that changed game functions", None),
     ("ic.seat.rpc_names", "modified_client", "the kinds of network calls received from the other player", None),
@@ -830,12 +839,15 @@ WORDS = (
     ("ic.point.seen_move_first", "game_speed",
      "the first movement after a point's start, as the other game saw it", "ms"),
     ("ic.point.seen_td_max", "other",
-     "the longest time step the player's updates stated in a point, before they were in position", "ms"),
+     "the longest time step the player's updates stated in a point, through the update that put them in position",
+     "ms"),
     ("ic.point.seen_td_sat", "other",
-     "updates of a point whose stated time step is at its limit, before the player was in position", "count"),
+     "updates of a point whose stated time step is at its limit, through the update that put the player in position",
+     "count"),
     ("ic.point.seen_gap_max", "other",
-     "the longest time between the player's updates in a point, up to their first input", "ms"),
-    ("ic.point.seen_n_pk", "other", "the player's updates received in a point, up to their first input", "count"),
+     "the longest time between the player's updates in a point, through the one with their first input", "ms"),
+    ("ic.point.seen_n_pk", "other", "the player's updates received in a point, through the one with their first input",
+     "count"),
     ("ic.point.seen_dist_start", "other",
      "the player's distance from their start position at a point's start", "hundredths of a map unit"),
     ("ic.point.seen_pub_fps", "other", "the frame rate the player's game published", "frames per second"),

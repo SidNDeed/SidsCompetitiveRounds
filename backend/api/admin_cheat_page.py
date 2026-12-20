@@ -259,19 +259,24 @@ MEASURES = (
     ("seat.cadence_interval_median", "other", "the middle time between the other player's network updates", "ms"),
     ("seat.rounds_recorded", "other", "the rounds the record holds", "count"),
     ("seat.rounds_match", "other", "the rounds of the game's result, from this player's side", "count"),
-    # blocks_case_*: only blocks followed by a hit that went through (review_measures.classify_blocks)
+    # blocks_case_*: only blocks followed by a hit that went through (review_measures.classify_blocks); a and b
+    # need the hit in the other player's sent list and the block in its received list (_shooter_case): a = the
+    # block arrived after that game decided the hit, b = it arrived no later and did not start
     ("seat.blocks_case_a_late", "other",
-     "this player's blocks followed by a hit that went through, which reached the other player's game too late",
-     "count"),
+     "this player's blocks followed by a hit that went through, which reached the other game late, after it decided "
+     "the hit", "count"),
     ("seat.blocks_case_b", "other",
-     "this player's blocks followed by a hit that went through, which the other player's game received but did not "
-     "start", "count"),
+     "this player's blocks followed by a hit that went through, which the other game had by the hit decision and "
+     "did not start", "count"),
     ("seat.blocks_case_c", "other",
      "this player's blocks during which the other player's game let a hit through", "count"),
     ("seat.shooter_block_faults", "other",
      "this player's right-click blocks the other player's game received and did not start", "count"),
-    ("seat.blocks_unrecorded_by_other", "other", "this player's blocks missing from the other player's record",
-     "count"),
+    # review_measures.blocks_missing: window-opening blocks only; a block inside the in-flight span before the
+    # record's last stamp is left out, and a received list with omissions gives 0
+    ("seat.blocks_unrecorded_by_other", "other",
+     "this player's window-opening blocks the other record lacks, leaving out the game's last moments; 0 if it omits "
+     "some", "count"),
     ("game.age_sum_buckets", "other", "time slots in which the network delay could be compared", "count"),
     # age_sum: per time slot the two directions added; the value is the MIDDLE over the slots (review_measures.age_sum)
     ("game.age_sum_min_median", "game_speed",
@@ -378,9 +383,10 @@ MEASURES = (
     ("b1.hist.compatible", "other", "whether the two records' aim counts can be compared", None),
     ("b1.hist.meas_volleys", "other", "volleys with an aim reading in the other player's record", "count"),
     ("b1.hist.self_volleys", "other", "volleys with an aim reading in the shooter's own record", "count"),
+    # combat_measures SPEC a1sum: per set n (samples), mean and sd (milliradians), no_sight (samples): mixed units
     ("rec.a1sum", "aimbot",
-     "aim error summaries (count, average, spread) of this player's aim and of the other player's aim at them",
-     "milliradians"),
+     "aim error summaries of this player's aim and the other player's aim at them (samples, average, spread, "
+     "unsighted)", None),
     ("b2.cycle.account", "other", "whose record the magazine comes from", None),
     ("b2.cycle.pid0", "other", "the first bullet of the magazine", None),
     ("b2.cycle.partner_absent", "other", "which record lacks the magazine", None),
@@ -391,7 +397,10 @@ MEASURES = (
     ("b2.cycle.regen", "other", "ammunition regained during the magazine", "count"),
     ("b2.cycle.regen_stated", "other", "ammunition regained as the record states it", "count"),
     ("b2.cycle.tail", "other", "ammunition the empty gun still allows, such as the rest of a burst", "count"),
-    ("b2.cycle.why", "extra_shots", "why the magazine was marked (a code)", None),
+    # combat_measures W["why"]: bits of unrelated reasons (1 over the magazine; 2, 4, 8, 16 reload reasons),
+    # so the code alone shows no one cheat
+    ("b2.cycle.why", "other",
+     "why the magazine was marked: a code adding 1 for too many shots and 2, 4, 8 or 16 for reload reasons", None),
     ("b2.cycle.in_rl", "instant_reload", "ammunition used after the magazine ran out, while the gun was reloading",
      "count"),
     ("b2.cycle.gap_first", "instant_reload", "the time from the magazine's last shot to the next volley", "ms"),
@@ -409,7 +418,10 @@ MEASURES = (
     ("b2.shot.d_first", "other", "the first-bullet-of-its-volley mark (1 yes, 0 no), the shooter's record minus the"
      " other's", None),
     ("b2.shot.absent", "extra_shots", "which of the two records lacks a shot", None),
-    ("b2.shot.owner_gate_flags", "extra_shots", "how the shot was fired (a code)", None),
+    # combat_measures W["fl"]: bits of unrelated facts, one of them a reload state: no one cheat
+    ("b2.shot.owner_gate_flags", "other",
+     "how the shot was fired: a code adding 1 forced, 2 ammunition used, 4 reloading, 8 no ammunition, 16 other gun",
+     None),
     ("b2.shot.owner_since", "extra_shots", "the time since the shooter's previous attack", "ms"),
 ) + tuple(
     ("b2.stat.%s.%s" % (part, f), "other", words + whose, unit)
@@ -464,7 +476,10 @@ MEASURES = (
     ("b3.top.mask", "other", "the cards that can steer the bullet (a code)", None),
     ("b3.top.speed", "other", "the bullet's speed", "hundredths of a map unit per second"),
     ("b3.top.dt", "other", "the time the bullet's flight was followed for", "ms"),
-    ("b3.vchange.cause", "aimbot", "what changed a bullet's flight in the shooter's game (a code)", None),
+    # combat_measures W["cause"]: bits of unrelated causes, most of them the game's own physics: no one cheat
+    ("b3.vchange.cause", "other",
+     "what changed a bullet's flight in the shooter's game: a code adding causes, most of them the game's physics",
+     None),
     ("b3.vchange.turn_mrad", "aimbot", "how far a bullet turned at a change in the shooter's game", "milliradians"),
     ("b3.bounce.target", "aimbot", "whom a bouncing bullet chose as its target", None),
     ("b3.bounce.nearer", "other", "which player was nearer to the bounce", None),
@@ -571,8 +586,9 @@ MEASURES = (
     ("rec.p3n.seen", "other", "the other player's bullets seen", "count"),
     ("rec.p3n.steer", "other", "the other player's bullets with a card that steers them", "count"),
     ("rec.p3n.hits_checked", "other", "the other player's hits whose bullet was compared", "count"),
-    ("rec.p3n.edge", "other", "the other player's bullets that bounced at the map's edge", "count"),
-    ("rec.p3n.target", "other", "the other player's bullets that bounced toward a target", "count"),
+    # CombatEvidence.cs P3n[3] and P3n[4] count each bounce (EdgeBounceBody, TargetBounceBody), not each bullet
+    ("rec.p3n.edge", "other", "bounces of the other player's bullets at the map's edge, each bounce counted", "count"),
+    ("rec.p3n.target", "other", "bounces of the other player's bullets toward a target, each bounce counted", "count"),
     ("rec.p3n.sync", "other", "updates received for the other player's bullets", "count"),
     ("rec.p3n.evicted", "other", "the other player's bullets followed no longer, to make room", "count"),
     ("rec.p3self.own", "other", "this player's own bullets", "count"),
@@ -649,7 +665,9 @@ MEASURES = (
     ("ic.seat.asm_omitted", "other", "code files left out of the record's list", "count"),
     ("ic.seat.gdig_listed", "other", "game and loader files in the record", "count"),
     ("ic.seat.gdig_ok", "other", "game and loader files the mod could read", "count"),
-    ("ic.seat.gdig_not_ok", "modified_client", "game and loader files the mod could not read", "count"),
+    # icm_gdig_not_ok: every state but ok (no file, read failed, not yet read)
+    ("ic.seat.gdig_not_ok", "modified_client",
+     "game and loader files the mod has no reading of: missing, failed to read, or not read yet", "count"),
     ("ic.seat.gdig_unregistered", "modified_client", "game and loader files that are not a known version", "count"),
     ("ic.seat.aload_disk_state", "modified_client", "whether the game's loaded main file could be found on disk",
      None),
@@ -660,8 +678,11 @@ MEASURES = (
     ("ic.seat.ldir_patchers_state", "modified_client", "whether the patcher folder could be read", None),
     ("ic.seat.ldir_patchers_files", "modified_client", "files in the patcher folder", "count"),
     ("ic.seat.ldir_truncated", "other", "whether a folder's file list was cut short", None),
-    ("ic.seat.hp_foreign_methods", "modified_client", "game functions changed by code other than the mod", "count"),
-    ("ic.seat.hp_owner_names", "modified_client", "the names of other code that changed game functions", None),
+    # rec hp: one entry per method of the mod's dependency list (IdentityClockCore.Patches); hp_all covers all
+    ("ic.seat.hp_foreign_methods", "modified_client",
+     "game functions the mod depends on that code other than the mod changed", "count"),
+    ("ic.seat.hp_owner_names", "modified_client",
+     "the names of other code that changed game functions the mod depends on", None),
     ("ic.seat.hp_all_patched", "modified_client", "game functions changed by any code, the mod included", "count"),
     ("ic.seat.hp_all_owner_names", "modified_client", "the names of all code that changed game functions", None),
     ("ic.seat.rpc_names", "modified_client", "the kinds of network calls received from the other player", None),
@@ -716,14 +737,18 @@ MEASURES = (
     ("ic.point.seen_in_first", "game_speed", "the first input after a point's start, as the other game saw it", "ms"),
     ("ic.point.seen_move_first", "game_speed", "the first movement after a point's start, as the other game saw it",
      "ms"),
-    # td_*: until the player is in position; gap_max and n_pk: up to their first input (IdentityClockCore.PointPkg)
+    # IdentityClockCore.PointPkg reads in-position and first input BEFORE the update that sets them: td_* include
+    # the update that put the player in position, gap_max and n_pk the update with their first input
     ("ic.point.seen_td_max", "other",
-     "the longest time step the player's updates stated in a point, before they were in position", "ms"),
+     "the longest time step the player's updates stated in a point, through the update that put them in position",
+     "ms"),
     ("ic.point.seen_td_sat", "other",
-     "updates of a point whose stated time step is at its limit, before the player was in position", "count"),
+     "updates of a point whose stated time step is at its limit, through the update that put the player in position",
+     "count"),
     ("ic.point.seen_gap_max", "other",
-     "the longest time between the player's updates in a point, up to their first input", "ms"),
-    ("ic.point.seen_n_pk", "other", "the player's updates received in a point, up to their first input", "count"),
+     "the longest time between the player's updates in a point, through the one with their first input", "ms"),
+    ("ic.point.seen_n_pk", "other", "the player's updates received in a point, through the one with their first input",
+     "count"),
     ("ic.point.seen_dist_start", "other", "the player's distance from their start position at a point's start",
      "hundredths of a map unit"),
     ("ic.point.seen_pub_fps", "other", "the frame rate the player's game published", "frames per second"),
@@ -770,12 +795,13 @@ SITTING_KINDS = {
         "words": ("a player's {num} out of their {den} against one opponent on one day, against their own usual "
                   "rate (a z-score at or below the check's level); a low rate points at the opponent's game, not "
                   "at this player")},
-    # step_ratio compares, at one game, the average of {num}/{den} over that game and the games after it with the
-    # average over the games before it (review_measures sit_step_ratio), not one game with the next
+    # step_ratio keeps a game where the average of {num}/{den} over that game and the games after it, divided by
+    # the average over the games before it, is outside the check's [low, high] (review_measures sit_step_ratio);
+    # the accepted bounds may leave a ratio of 1 outside, so the words say what the bound tests, not "a change"
     "sitting.step_ratio": {
         "about": "opponent",
-        "words": ("a sudden change on one day in {num} compared with {den}: the average over a game and the games "
-                  "after it against the average over the games before it")},
+        "words": ("{num} compared with {den} on one day: at a game, the average over that game and the games "
+                  "after it divided by the average over the games before it, tested against the check's range")},
 }
 # (kind, the side measure counted) -> cheat of the player the check is about.
 # Only the counted measure (num, successes) files a sitting check; what it is
@@ -999,14 +1025,16 @@ def measure_side(name):
 
 def named_side(rule):
     """Whom a game finding of the rule names, from the record that raised it:
-    "recorder" (index key `seat`, or any plugin check, whose finding names the
-    players whose own plugin lists it read: about_of), "other" (key
-    `witness`), "either" (both keys: an item may name either player) or None
-    (the finding names nobody)."""
+    "recorder" (index key `seat`, or a check whose CONDITION reads a plugin
+    list, plugin_condition: its finding names the players whose own plugin
+    lists it read, about_of), "other" (key `witness`), "either" (both keys:
+    an item may name either player) or None (the finding names nobody). A
+    plugin list tested only as a guard (no foreign name) leaves the key to
+    decide."""
     keys = index_keys(rule)
     if not keys:
         return None
-    if is_plugin_rule(rule) or keys == (SEAT_KEY,):
+    if plugin_condition(rule) or keys == (SEAT_KEY,):
         return "recorder"
     return "other" if keys == (WITNESS_KEY,) else "either"
 
@@ -1015,13 +1043,17 @@ _REL_NOT = {"gt": "le", "ge": "lt", "lt": "ge", "le": "gt", "eq": "ne", "ne": "e
 _REL_SWAP = {"gt": "lt", "ge": "le", "lt": "gt", "le": "ge", "eq": "eq", "ne": "ne"}
 
 
-def _number(node):
-    """The number of a constant node, or None."""
+_NO_CONST = object()       # a node that is no constant
+# A name no rule lists and no clean client carries: the probe of "a foreign name is loaded".
+_FOREIGN_PROBE = "\u0000a name no check lists"
+
+
+def _const(node):
+    """The literal of a constant node (a number, a list, a string, true or
+    false, null), or _NO_CONST."""
     if isinstance(node, tuple) and len(node) == 2 and node[0] == "v":
-        v = node[1]
-        if isinstance(v, (int, float)) and not isinstance(v, bool):
-            return v
-    return None
+        return node[1]
+    return _NO_CONST
 
 
 def _bare_measure(node):
@@ -1034,67 +1066,221 @@ def _bare_measure(node):
     return None
 
 
-def _admits_only_none(name, absolute, rel, v):
-    """True when `measure rel v` holds only where the measure shows NONE of
-    what it counts: a count or a yes/no measure at 0 or below (a signed
-    difference, "minus" in its words, only at exactly 0)."""
+def _absence_kind(name, absolute):
+    """How "none of what the measure shows" reads for one measure, or None
+    when it has no such reading (a time, a code, a state, a position):
+    "names" a name list (none = no name a clean client does not carry,
+    foreign_names); "signed" a difference of two records ("minus" in its
+    words; none = exactly 0, either sign is something); "yesno" a yes/no
+    measure (none = 0); "count" a count, or the absolute value of a
+    difference (none = 0; counts are whole numbers, never below 0)."""
+    if name in NAME_MEASURES:
+        return "names"
     _c, words, unit = measure_info(name)
     if not words or not (unit == "count" or "(1 yes, 0 no)" in words):
-        return False
-    if " minus " in words and not absolute:
-        return rel == "eq" and v == 0
-    return (rel in ("eq", "le") and v <= 0) or (rel == "lt" and v <= 1)
+        return None
+    if " minus " in words:
+        return "count" if absolute else "signed"
+    return "yesno" if "(1 yes, 0 no)" in words else "count"
 
 
-def _requires_absence(node, negated):
-    """True for a comparison that requires the absence of what its measure
-    counts (`b2.cycle.excess == 0`, `not (x > 0)`, `x < 1`, `not x is true`):
-    such a comparison only guards the rule and never files it."""
+def _cmp_holds(x, rel, c):
+    """op.cmp's own truth of `x rel c` for a probe value; an ordering that
+    op.cmp refuses (a non-number on either side) never holds."""
+    if rel == "eq":
+        return x == c
+    if rel == "ne":
+        return x != c
+    for v in (x, c):
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            return False
+    return {"gt": x > c, "ge": x >= c, "lt": x < c, "le": x <= c}.get(rel, False)
+
+
+def _leaf_test(node, negated):
+    """(name, absolute, test, constants) of a comparison of ONE measure with
+    constants (op.cmp either way round, op.in_set, op.truth), `test(value)`
+    its truth with the negation above it applied; None for any other
+    comparison (two measures, arithmetic, another operator)."""
     entry, args = node[1], node[2]
     named = {name: a for (name, _kind), a in zip(entry.args, args)}
     if entry.name == "op.cmp" and set(named) == {"a", "rel", "b"}:
         rel = named["rel"][1] if isinstance(named["rel"], tuple) and len(named["rel"]) == 2 else None
-        m, v = _bare_measure(named["a"]), _number(named["b"])
-        if m is None or v is None:
-            m, v = _bare_measure(named["b"]), _number(named["a"])
+        m, c = _bare_measure(named["a"]), _const(named["b"])
+        if m is None or c is _NO_CONST:
+            m, c = _bare_measure(named["b"]), _const(named["a"])
             rel = _REL_SWAP.get(rel)
-        if m is None or v is None or rel not in _REL_NOT or not m[0]:
-            return False
-        if negated:
-            rel = _REL_NOT[rel]
-        return _admits_only_none(m[0], m[1], rel, v)
-    if entry.name == "op.truth" and "a" in named and negated:
-        m = _bare_measure(named["a"])
-        return bool(m and m[0]) and _admits_only_none(m[0], m[1], "le", 0)
-    return False
+        if m is None or c is _NO_CONST or rel not in _REL_NOT:
+            return None
+
+        def test(x, rel=rel, c=c):
+            return _cmp_holds(x, rel, c)
+        consts = [c]
+    elif entry.name == "op.in_set" and set(named) == {"a", "set"}:
+        m, c = _bare_measure(named["a"]), _const(named["set"])
+        if m is None or not isinstance(c, list):
+            return None
+
+        def test(x, c=c):
+            return x in c
+        consts = list(c)
+    elif entry.name == "op.truth" and "a" in named:
+        m, consts = _bare_measure(named["a"]), []
+        if m is None:
+            return None
+
+        def test(x):
+            return x is True or (not isinstance(x, list) and x == 1)
+    else:
+        return None
+    if not m[0]:
+        return None
+    if negated:
+        return m[0], m[1], (lambda x, t=test: not t(x)), consts
+    return m[0], m[1], test, consts
 
 
-def _filing_walk(node, negated, out):
+def _probes(kind, consts):
+    """[(value, shows_something)]: values of a measure of `kind` that cover
+    every answer a comparison with `consts` can give (each constant, the
+    whole numbers beside it, past both ends), and whether each value shows
+    something (a foreign name, a count above 0, a difference other than 0)."""
+    if kind == "names":
+        lists = [[], [MOD_PLUGIN_ID], [_FOREIGN_PROBE]] + [c for c in consts if isinstance(c, list)]
+        lists += [sorted(c + [_FOREIGN_PROBE]) for c in consts if isinstance(c, list) and
+                  all(isinstance(x, str) for x in c)]
+        return [(x, bool(foreign_names(x))) for x in lists]
+    if kind == "yesno":
+        return [(0, False), (1, True)]
+    nums = [0]
+    for c in consts:
+        if isinstance(c, bool):
+            c = int(c)
+        if isinstance(c, (int, float)) and c == c and c not in (float("inf"), float("-inf")):
+            for f in (int(c // 1), int(-c // 1)):          # -c too: a bound on |x| bounds x on both sides
+                nums += [f - 1, f, f + 1, f + 2]
+    top, low = max(nums), min(nums)
+    nums += [1, top + 1, -1, low - 1]
+    if kind == "count":
+        nums = [n for n in nums if n >= 0]
+    return [(n, n != 0) for n in sorted(set(nums))]
+
+
+def _decides_nothing(name, leaves):
+    """True when the comparisons `leaves` ((test, constants, absolute), all of
+    one measure, some of its absolute value, all required together) require
+    NONE of what the measure shows: every value they admit shows none of it
+    (a guard: `x == 0`, `x in [0]`, `0 <= x <= 0`, `|d| <= 0`, `not x`, a
+    name list with no foreign name)."""
+    kind = _absence_kind(name, all(a for _t, _c, a in leaves))
+    if kind is None or (kind == "names" and any(a for _t, _c, a in leaves)):
+        return False
+    consts = [c for _t, cs, _a in leaves for c in cs]
+
+    def holds(x):
+        return all(t(abs(x) if a else x) for t, _c, a in leaves)
+    return not any(some for x, some in _probes(kind, consts) if holds(x))
+
+
+def _strip_not(node, negated):
+    while isinstance(node, tuple) and node and node[0] == "not":
+        node, negated = node[1], not negated
+    return node, negated
+
+
+def _conjunction_leaves(node, negated, leaves, silent):
+    """The comparisons a conjunction requires together (an `all`, or an `any`
+    under a `not`), through nested conjunctions; any other part is read on
+    its own (_silent_walk)."""
+    for x in node[1]:
+        x, neg = _strip_not(x, negated)
+        if not isinstance(x, tuple) or not x:
+            continue
+        if x[0] == "op":
+            leaves.append((x, neg))
+        elif x[0] in ("all", "any") and (x[0] == "all") != neg:
+            _conjunction_leaves(x, neg, leaves, silent)
+        else:
+            _silent_walk(x, neg, silent)
+
+
+def _silent_walk(node, negated, silent):
+    """Adds to `silent` the (id, negated) of every comparison that never files
+    its rule (_decides_nothing): the comparisons of one measure inside one
+    conjunction are judged together; one inside a disjunction alone."""
+    node, negated = _strip_not(node, negated)
+    if not isinstance(node, tuple) or not node:
+        return
+    if node[0] in ("all", "any"):
+        if (node[0] == "all") != negated:
+            leaves = []
+            _conjunction_leaves(node, negated, leaves, silent)
+            groups = {}
+            for leaf, neg in leaves:
+                got = _leaf_test(leaf, neg)
+                if got is not None:
+                    groups.setdefault(got[0], []).append(((id(leaf), neg), (got[2], got[3], got[1])))
+            for name, items in groups.items():
+                if _decides_nothing(name, [t for _k, t in items]):
+                    silent.update(k for k, _t in items)
+        else:
+            for x in node[1]:
+                _silent_walk(x, negated, silent)
+    elif node[0] == "op":
+        got = _leaf_test(node, negated)
+        if got is not None and _decides_nothing(got[0], [(got[2], got[3], got[1])]):
+            silent.add((id(node), negated))
+
+
+def _filing_walk(node, negated, out, silent):
     if not isinstance(node, tuple) or not node:
         return
     k = node[0]
     if k in ("all", "any"):
         for x in node[1]:
-            _filing_walk(x, negated, out)
+            _filing_walk(x, negated, out, silent)
     elif k == "not":
-        _filing_walk(node[1], not negated, out)
+        _filing_walk(node[1], not negated, out, silent)
     elif k == "op":
-        if _requires_absence(node, negated):
+        if (id(node), negated) in silent:
             return
         for x in node[2]:
             _walk_expr(x, out)
 
 
+def condition_measures(rule):
+    """The measures of a game, card or combat rule's test that can fire it,
+    in order, without repeats: every measure it reads, less the comparisons
+    that require none of what their measure shows (_decides_nothing: a
+    guard)."""
+    when = getattr(rule, "when", None)
+    silent, out = set(), []
+    _silent_walk(when, False, silent)
+    _filing_walk(when, False, out, silent)
+    keep = []
+    for n in out:
+        if n not in keep:
+            keep.append(n)
+    return keep
+
+
+def plugin_condition(rule):
+    """A plugin check by its condition: a name-list measure is among the
+    measures that can fire it (condition_measures). A check that only shows
+    names, or tests a name list only as a guard (no foreign name), is not."""
+    if rule is None or getattr(rule, "sitting", None):
+        return False
+    return any(m in NAME_MEASURES for m in condition_measures(rule))
+
+
 def filing_measures(rule):
     """The measures that file a game, card or combat rule under a cheat, in
-    order, without repeats: every measure its test reads, less (1) a
-    comparison that requires the absence of what its measure counts (a guard:
-    `_requires_absence`), and (2) an identity seat measure about the other
-    player than the one its finding names (named_side, measure_side). A rule
-    whose findings may name either player is filed by neither side's
-    measures."""
-    out = []
-    _filing_walk(getattr(rule, "when", None), False, out)
+    order, without repeats: the measures that can fire it
+    (condition_measures: a guard, `x == 0`, `x in [0]`, `0 <= x <= 0`, never
+    files), less an identity seat measure about the other player than the
+    one its finding names (named_side, measure_side). A rule whose findings
+    may name either player is filed by neither side's measures."""
+    out = condition_measures(rule)
     side = named_side(rule)
     keep = []
     for n in out:
@@ -1113,10 +1299,11 @@ def rule_cheat(rule):
     among those its filing measures map to (filing_measures); `other` when
     none.
 
-    Apart from a comparison that requires the absence of what it counts, the
-    rule form does not say which comparison is the condition and which only
-    guards it, so such a guard whose own measure shows a cheat counts here as
-    the condition does. The stated key settles that for one rule; no loaded
+    Apart from a comparison that requires none of what its measure shows
+    (condition_measures), the rule form does not say which comparison is the
+    condition and which only guards it, so any other guard whose own measure
+    shows a cheat counts here as the condition does. The stated key settles
+    that for one rule; no loaded
     rule can hold it until the rule compiler admits the key
     (review_rules.RULE_KEYS)."""
     raw = getattr(rule, "raw", None)
@@ -1167,8 +1354,10 @@ def rule_label(rule):
         _e, args, _r = rule.sitting
         side = SIDE_WORDS.get(args.get("successes") or args.get("num") or "", "")
         base = {"sitting.rate_vs_own": "Day rate against own rate",
-                "sitting.binomial_vs_own": "Day result below own usual",
-                "sitting.step_ratio": "Step between game averages in one day"}.get(kind, kind)
+                # binomial_vs_own fires at a z at or below the rule set's level, which may be 0 or above: the
+                # label claims no direction (the item's own sentence says below only when it is)
+                "sitting.binomial_vs_own": "Day result against own usual",
+                "sitting.step_ratio": "Ratio of game averages in one day"}.get(kind, kind)
         return base + (" (" + side + ")" if side else "")
     # The words of the first FILING measure whose cheat is the rule's own
     # cheat (when that is not `other`), then of any measure of that cheat (a
@@ -1193,8 +1382,12 @@ def note_words(rule):
     if rule.effect == "flag":
         return None
     if sitting_kind(rule):
-        return ("A sitting note is stored as a finding of its own, but this page counts flags only, so how "
-                "often it fires is not counted here.")
+        # RULE_STATS_SQL's cheat row counts every stored finding of the loaded rule set (fm), the note's
+        # included, among those outside the base (in_base_test: a note has no base); its rule row is
+        # shown only for a flag (build_cheats: counted)
+        return ("A sitting note is stored as a finding of its own: it is counted in its cheat's total of "
+                "findings, among the findings outside the base, but this check's own times fired, games "
+                "and rate are not counted here.")
     return "A note is stored only as text inside a flag's finding, so how often it fires on its own is not recorded."
 
 
@@ -2664,6 +2857,44 @@ def _cp_finite(v):
     return v
 
 
+_TOO_LARGE = object()      # a stored number no float can hold (a 400-digit integer), or one that is not finite
+TOO_LARGE_WORDS = "a stored number of this item could not be read"
+
+
+def _sit_number(x):
+    """A stored sitting value as a number: the value when it is a number a
+    float can hold, _TOO_LARGE for a number it cannot (or one not finite),
+    None for anything that is no number (true and false included)."""
+    if isinstance(x, bool) or not isinstance(x, (int, float)):
+        return None
+    try:
+        f = float(x)
+    except (OverflowError, ValueError):
+        return _TOO_LARGE
+    return _TOO_LARGE if _cp_not_finite(f) else x
+
+
+def binomial_direction(s, t, p, z):
+    """-1, 0 or 1: whether a binomial sitting's successes `s` of `t` trials
+    are below, at or above its usual rate `p`, by the same difference the
+    check's z-score is built on (s - t*p), computed EXACTLY on the stored
+    numbers; when the stored p's own precision (half a unit in its last
+    place) cannot tell the two apart, None. Without usable counts, the sign
+    of the stored z; else None (the item cannot tell the direction)."""
+    from fractions import Fraction
+    import math
+    if s is not None and t is not None and p is not None and t > 0:
+        d = Fraction(s) / Fraction(t) - Fraction(p)
+        if d == 0:
+            return 0
+        if abs(d) <= Fraction(math.ulp(float(p))) / 2:
+            return None
+        return 1 if d > 0 else -1
+    if z is not None:
+        return (z > 0) - (z < 0)
+    return None
+
+
 def sitting_sentence(rule, item, names, day, points=True):
     """The plain sentence of one sitting item, read in the sense of its kind
     (`about`): rate_vs_own is about the subject; binomial_vs_own and
@@ -2694,40 +2925,46 @@ def sitting_sentence(rule, item, names, day, points=True):
     if kind == "sitting.binomial_vs_own":
         succ = args.get("successes")
         what = "right-click blocks" if succ == "side.blocks_successful" else SIDE_WORDS.get(succ, succ)
-        s, t, p = v("successes"), v("trials"), _cp_pct(v("p"))
+        s, t, p_raw, z = (_sit_number(v(c)) for c in ("successes", "trials", "p", "z"))
+        too_large = _TOO_LARGE in (s, t, p_raw, z)
+        s, t, p_raw, z = (None if x is _TOO_LARGE else x for x in (s, t, p_raw, z))
+        p = _cp_pct(p_raw)
         counts = []
         if s is not None and t is not None:
             counts.append("%s of %s" % (s, t))
         if p is not None:
             counts.append("usually about %s percent" % p)
-        # the direction is read from the item itself: its z-score, else its counts against the usual
-        # rate. The check keeps a z at or below the rule set's level, which may be 0 or above: only a
-        # sitting below usual is said to be below, and only such a one points at the other player.
-        z = v("z")
-        z = z if isinstance(z, (int, float)) and not isinstance(z, bool) and not _cp_not_finite(z) else None
-        sign = None
-        if z is not None:
-            sign = (z > 0) - (z < 0)
-        elif (isinstance(s, (int, float)) and isinstance(t, (int, float)) and not isinstance(s, bool)
-              and not isinstance(t, bool) and t > 0 and p is not None):
-            r = round(100.0 * s / t, 1)
-            sign = (r > p) - (r < p)
+        # the direction is read from the item itself (binomial_direction): its counts against its usual
+        # rate, exactly, else its z-score. The check keeps a z at or below the rule set's level, which may
+        # be 0 or above: only a sitting below usual by that reading is said to be below, and only such a
+        # one points at the other player. An item that cannot tell the direction claims none.
+        sign = None if too_large else binomial_direction(s, t, p_raw, z)
         how = {-1: "worked less often than usual", 0: "worked as often as usual",
                1: "worked more often than usual"}.get(sign, "were counted against their usual rate")
         if z is not None:
             counts.append("z-score %s" % round(z, 2))
+        if too_large:
+            counts.append(TOO_LARGE_WORDS)
         par = (" (" + "; ".join(counts) + ")") if counts else ""
         shots = "%s's shots" % b if succ == "side.blocks_successful" else b
         head = "%s's %s %s against %s on %s%s." % (a, what, how, b, day, par)
-        return head + (" This points at %s, not at %s." % (shots, a) if points and sign != 0 and sign != 1 else "")
+        return head + (" This points at %s, not at %s." % (shots, a) if points and sign == -1 else "")
     if kind == "sitting.step_ratio":
         steps = v("steps")
-        return ("%s's record of %s on %s shows %s sudden step%s in %s per %s: at %s, the average over that game "
-                "and the games after it differs from the average over the games before it." % (
-                    a, b, day, "a" if steps in (None, 1) else steps, "" if steps in (None, 1) else "s",
+        # sit_step_ratio keeps a game where post/pre is outside [low, high]; the accepted bounds may hold 1
+        # (low above 1, or high below 1), so equal averages can fire: the words say what the bound tests
+        n = _sit_number(steps)
+        if n is None or n is _TOO_LARGE:
+            games = "at least one game"            # a finding holds one such game or more
+        else:
+            games = "one game" if n == 1 else "%s games" % n
+        return ("%s's record of %s on %s shows %s at which, in %s per %s, the average over that game and the "
+                "games after it, divided by the average over the games before it, was outside the check's "
+                "range%s." % (
+                    a, b, day, games,
                     SIDE_WORDS.get(args.get("num"), args.get("num")),
                     SIDE_WORDS.get(args.get("den"), args.get("den")),
-                    "one game" if steps in (None, 1) else "each such game"))
+                    " (" + TOO_LARGE_WORDS + ")" if n is _TOO_LARGE else ""))
     return None
 
 
@@ -3122,6 +3359,10 @@ def about_of(rule, row, details, *, orders=None):
                 marked, witness, recorders = got
     items = details.get("items") if isinstance(details, dict) else []
     plugin = plugin_block(rule, items, order if (marked and recorders) else None)
+    if plugin is not None and not plugin_condition(rule):
+        # a name list the check tests only as a guard (no foreign name) is not what fired it: no plugin
+        # statement, and the index key alone names the player (named_side)
+        plugin = None
     if plugin is not None and marked and recorders and not plugin["names"]:
         # a plugin check reads the plugin list of the record that raised it, which is its own client's
         # (identity_clock_measures.icm_plug_names), so the finding names the players whose records raised
