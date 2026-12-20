@@ -2980,9 +2980,13 @@ async def build_game(db, request, actor, now=None, args=None):
     if a["full"]:
         # R2 12: a view shows only the game's own listed findings (each stored with this match id)
         finding_keys = frozenset((r.get("dedup_key"), r.get("rule_id")) for r in rows)
+        # C25: the page's own read decides whether a view shows a stored details value as readable
+        ids_by_key = {(r.get("dedup_key"), r.get("rule_id")): int(r["id"]) for r in rows}
+        unreadable_ids = frozenset(it["id"] for it in items if it["unreadable"])
         pair = tuple(sorted(pids))            # (lo, hi): canonical uuid text orders as PostgreSQL does
         body["views"] = _loaded_views(await lane_views(db, str(match_id), rs, g["photon_room_id"],
-                                                       {g["s1"], g["s2"]}, follow, pair, finding_keys), rev)
+                                                       {g["s1"], g["s2"]}, follow, pair, finding_keys,
+                                                       unreadable_ids=unreadable_ids, ids_by_key=ids_by_key), rev)
     return body
 
 
@@ -3003,19 +3007,36 @@ def view_finding_key(lane, key, lo, hi):
     return "%s|%s|%s" % (key, lo, hi)
 
 
-def _only_findings(node, fkey, finding_keys):
+def _view_finding(x, fkey, unreadable_ids, ids_by_key):
+    """One finding object of a lane view as the page shows it (C25): when the
+    page's own finding for it (the game's listed finding with this (fkey,
+    rule id), by its id) is unreadable, the view's entry is shown in the
+    page's unreadable form, `details` None and `unreadable` true, whatever
+    the view decoded from the stored value; any other entry as the view gave
+    it."""
+    if ids_by_key.get((fkey, x.get("rule_id"))) in unreadable_ids:
+        return dict(x, details=None, unreadable=True)
+    return x
+
+
+def _only_findings(node, fkey, finding_keys, unreadable_ids=frozenset(), ids_by_key=None):
     """`node` with every `findings` list in it kept to the finding objects
-    whose (fkey, rule id) is one of `finding_keys`."""
+    whose (fkey, rule id) is one of `finding_keys`, each through
+    _view_finding."""
+    ids_by_key = ids_by_key or {}
     if isinstance(node, dict):
-        return {k: ([x for x in v if isinstance(x, dict) and (fkey, x.get("rule_id")) in finding_keys]
-                    if k == "findings" and isinstance(v, list) else _only_findings(v, fkey, finding_keys))
+        return {k: ([_view_finding(x, fkey, unreadable_ids, ids_by_key) for x in v
+                     if isinstance(x, dict) and (fkey, x.get("rule_id")) in finding_keys]
+                    if k == "findings" and isinstance(v, list)
+                    else _only_findings(v, fkey, finding_keys, unreadable_ids, ids_by_key))
                 for k, v in node.items()}
     if isinstance(node, list):
-        return [_only_findings(x, fkey, finding_keys) for x in node]
+        return [_only_findings(x, fkey, finding_keys, unreadable_ids, ids_by_key) for x in node]
     return node
 
 
-def game_only_view(view, match_id, room, steams, *, lane, pair, finding_keys):
+def game_only_view(view, match_id, room, steams, *, lane, pair, finding_keys, unreadable_ids=frozenset(),
+                   ids_by_key=None):
     """One admin view cut to THIS game: its `games` entries attached to this
     match, and in each every list of records (`records`, combat's
     `other_attachment`) cut to the records of this pair (`steams`, the two
@@ -3029,7 +3050,11 @@ def game_only_view(view, match_id, room, steams, *, lane, pair, finding_keys):
     key in `lane` for its stable key and `pair` (lo, hi), rule id) in
     `finding_keys`, the keys of the game's own listed findings, each stored
     with this game's match id. A finding the view lists by its key alone
-    whose stored match is another game is never shown."""
+    whose stored match is another game is never shown. C25: each view
+    decodes the stored details itself, so a kept finding whose page finding
+    (`ids_by_key`: (finding key, rule id) -> the listed finding's id) is in
+    `unreadable_ids` (the ids finding_item read as unreadable) is shown
+    unreadable (_view_finding), in every lane."""
     if not isinstance(view, dict) or not isinstance(view.get("games"), list):
         return view
 
@@ -3050,7 +3075,8 @@ def game_only_view(view, match_id, room, steams, *, lane, pair, finding_keys):
         g = dict(g)
         for k in record_lists(g):
             g[k] = [x for x in g[k] if mine(x)]
-        kept.append(_only_findings(g, view_finding_key(lane, g.get("stable_game_key"), pair[0], pair[1]), keys))
+        kept.append(_only_findings(g, view_finding_key(lane, g.get("stable_game_key"), pair[0], pair[1]), keys,
+                                   frozenset(unreadable_ids or ()), ids_by_key))
     return dict(view, games=kept)
 
 
@@ -3079,12 +3105,13 @@ class _CpDeadlineDb:
         return getattr(self._cp_db, name)
 
 
-async def lane_views(db, match_id, rs, room, steams, follow, pair, finding_keys):
+async def lane_views(db, match_id, rs, room, steams, follow, pair, finding_keys, unreadable_ids=frozenset(),
+                     ids_by_key=None):
     """`full=1`: the four existing admin evidence views of this game
     (seat_evidence.admin_view, card_evidence.admin_view,
     combat_evidence.admin_view, identity_clock_evidence.ice_admin_view), each
-    cut to this game by game_only_view (`pair` and `finding_keys` as it takes
-    them). Bounded (R2 22): `follow[lane]` is (keys, keys_total) of
+    cut to this game by game_only_view (`pair`, `finding_keys`,
+    `unreadable_ids` and `ids_by_key` as it takes them). Bounded (R2 22): `follow[lane]` is (keys, keys_total) of
     full_follow; a lane whose game rows name the match is read key by key
     (the view's stable-key read) for those keys only, at most CP_FULL_KEYS
     keys of at most CP_FULL_PAIRS pairs each, and a lane with no such row by
@@ -3121,7 +3148,8 @@ async def lane_views(db, match_id, rs, room, steams, follow, pair, finding_keys)
                         games = part.get("games") if isinstance(part, dict) else None
                         view = (dict(part, games=list(games or [])) if i == 0
                                 else dict(view, games=view["games"] + list(games or [])))
-            view = game_only_view(view, match_id, room, steams, lane=lane, pair=pair, finding_keys=finding_keys)
+            view = game_only_view(view, match_id, room, steams, lane=lane, pair=pair, finding_keys=finding_keys,
+                                  unreadable_ids=unreadable_ids, ids_by_key=ids_by_key)
             out[lane] = dict(view, keys_total=total, keys_cut=len(keys) < total) if isinstance(view, dict) else view
         except _CpHTTPException:
             raise

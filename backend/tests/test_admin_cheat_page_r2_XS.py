@@ -341,14 +341,89 @@ def test_xs_c24_a_malformed_sitting_key_is_never_read_as_the_day():
 
 # -- C25: the page and the identity view read one stored value alike ------------------------------
 
-def test_xs_c25_the_page_and_the_identity_view_read_a_stored_details_value_alike():
-    import seat_evidence as se              # identity_clock_evidence.ice_admin_view decodes with se._jsonv (:808)
-    obj = {"items": [{"seat": 0, "n": 1}]}
-    # what the driver hands over: a jsonb object as a dict; a jsonb STRING scalar as a str holding its text
-    for raw in (obj, json.dumps(obj), json.dumps(obj).encode(), "[1, 2]", '"text"'):
-        page_ok = cp.read_details(raw) is not None
-        view_obj = isinstance(se._jsonv(raw), dict)
-        assert page_ok is view_obj, (raw, page_ok, view_obj)
+C25_OBJ = {"items": [{"seat": 0, "n": 1}]}
+# what the driver hands over: a jsonb object as a dict; a jsonb STRING scalar as a str (or bytes) holding its text
+C25_RAWS = [C25_OBJ, json.dumps(C25_OBJ), json.dumps(C25_OBJ).encode(), "[1, 2]", '"text"']
+
+
+def _c25_full_game(monkeypatch, lanes_rows):
+    """build_game(full=1) over one game whose listed findings are `lanes_rows`
+    ({lane: [(row id, rule id, stored details)]}, each row keyed in its lane's
+    namespace). Each lane's view answers its own rows' findings, decoding the
+    stored value the way that lane's own admin view does (seat_evidence :1013
+    and card_evidence :1038 with se._jsonv, combat_evidence :693 with its
+    _jsonv, identity_clock_evidence :808 with se._jsonv)."""
+    import card_evidence
+    import combat_evidence
+    import identity_clock_evidence
+    import seat_evidence as se
+    import test_admin_cheat_page_fix_a as fa
+    decode = {"seat": se._jsonv, "card": se._jsonv, "combat": combat_evidence._jsonv,
+              "identity_clock": se._jsonv}
+    mods = {"seat": (se, "admin_view"), "card": (card_evidence, "admin_view"),
+            "combat": (combat_evidence, "admin_view"), "identity_clock": (identity_clock_evidence, "ice_admin_view")}
+    rules, rows = [], []
+    for lane, made in lanes_rows.items():
+        dk = cp.view_finding_key(lane, "key1", PA, PB)
+        for fid, rid, raw in made:
+            rules.append(_Rule(id=rid, when=_cmp("ic.seat.gdig_not_ok"), show=[("n", _m("ic.seat.gdig_not_ok"))]))
+            rows.append(_row(rid, raw, dk=dk, id=fid))
+
+    def view_of(lane):
+        async def view(db, **kw):
+            mine = [r for r in rows if r["dedup_key"] == cp.view_finding_key(lane, "key1", PA, PB)]
+            return {"games": [{"stable_game_key": "key1", "match_id": MID, "records": [],
+                               "findings": [{"rule_id": r["rule_id"], "rules_rev": r["rules_rev"],
+                                             "details": decode[lane](r["details"]), "posted_flag_id": None}
+                                            for r in mine]}]}
+        return view
+    for lane, (mod, name) in mods.items():
+        monkeypatch.setattr(mod, name, view_of(lane))
+    rs = _RS(rules)
+    monkeypatch.setattr(cp, "loaded_rules", lambda: ("loaded", rs, None))
+
+    async def _no_audit(*a, **k):
+        return None
+    monkeypatch.setattr(cp, "audit", _no_audit)
+    body = _run(cp.build_game(fa._DB(fa._World(findings=rows)), _Req(match_id=MID, full="1"), {"account_id": "x"}))
+    items = {it["id"]: it for it in body["both"] + [x for c in body["columns"] for x in c["findings"]]}
+    shown = {lane: {f["rule_id"]: f for g in body["views"][lane]["games"] for f in g["findings"]}
+             for lane in lanes_rows}
+    return items, shown
+
+
+def test_xs_c25_the_page_and_the_identity_view_read_a_stored_details_value_alike(monkeypatch):
+    # RULING (RL-JUDGED C25): identity_clock_evidence.ice_admin_view decodes a stored details value itself
+    # (se._jsonv, :808) and is not changed in this batch; the page's full game view shows that view's entry
+    # in the page's unreadable form whenever the page's own read makes the same finding unreadable.
+    # The first form of this test compared read_details with se._jsonv directly: two functions no page fix
+    # can bring together, so it now states the ruling's form through build_game(full=1).
+    import seat_evidence as se
+    assert isinstance(se._jsonv(C25_RAWS[1]), dict)      # baseline: the view alone shows object text as an object
+    made = [(600 + i, "r0c25000%d" % i, raw) for i, raw in enumerate(C25_RAWS)]
+    items, shown = _c25_full_game(monkeypatch, {"identity_clock": made})
+    view = shown["identity_clock"]
+    assert sorted(view) == sorted(rid for _f, rid, _r in made)
+    assert [items[fid]["unreadable"] for fid, _r, _x in made] == [False, True, True, True, True]
+    for fid, rid, raw in made:
+        if items[fid]["unreadable"]:
+            assert view[rid]["details"] is None and view[rid]["unreadable"] is True, (raw, view[rid])
+        else:                                            # control: a readable finding is shown as the view gave it
+            assert view[rid]["details"] == C25_OBJ and "unreadable" not in view[rid], (raw, view[rid])
+
+
+def test_xc_c25_sweep_every_other_lane_view_shows_a_finding_the_page_reads_unreadable_alike(monkeypatch):
+    # sweep: the seat, card and combat admin views decode the stored details on their own too (seat_evidence
+    # :1013, card_evidence :1038, combat_evidence :693), so the full game view applies the same rule to them
+    lanes = {"seat": 700, "card": 710, "combat": 720}
+    made = {lane: [(base, "r0c25%s0" % lane[:2], C25_OBJ), (base + 1, "r0c25%s1" % lane[:2], json.dumps(C25_OBJ))]
+            for lane, base in lanes.items()}
+    items, shown = _c25_full_game(monkeypatch, made)
+    for lane, rows in made.items():
+        (ok_id, ok_rid, _o), (bad_id, bad_rid, _b) = rows
+        assert (items[ok_id]["unreadable"], items[bad_id]["unreadable"]) == (False, True), lane
+        assert shown[lane][bad_rid]["details"] is None and shown[lane][bad_rid]["unreadable"] is True, lane
+        assert shown[lane][ok_rid]["details"] == C25_OBJ and "unreadable" not in shown[lane][ok_rid], lane
 
 
 # -- C26: plugin names are gathered in linear work ------------------------------------------------
