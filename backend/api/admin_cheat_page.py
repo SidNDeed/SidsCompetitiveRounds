@@ -1877,8 +1877,9 @@ SELECT f.id, f.scope, f.domain, f.dedup_key, f.rule_id, f.rules_rev, f.match_id,
 
 # Every windowed finding statement takes the finding by its game (WINDOW_GAME
 # on the joined match row, so a finding with no game row is in no window).
+# R2 44: no `before` (null) puts no upper bound on the id, so every BIGSERIAL id is reachable.
 FINDINGS_SQL = FINDINGS_SELECT + """
- WHERE f.id < CAST(:before AS bigint)
+ WHERE (CAST(:before AS bigint) IS NULL OR f.id < CAST(:before AS bigint))
    AND f.rules_rev = CAST(:rev AS varchar)
    AND """ + WINDOW_GAME + """
    AND (CAST(:rules AS varchar[]) IS NULL OR f.rule_id = ANY(CAST(:rules AS varchar[])))
@@ -2560,7 +2561,8 @@ async def build_findings(db, request, now=None):
     now = now or _cp_now()
     days = _days(request, 30)
     limit = _int_arg(request, "limit", BOUNDS["LIMIT_DEFAULT"], 1, BOUNDS["LIMIT_MAX"])
-    before = _int_arg(request, "before", 2 ** 62, 1, 2 ** 62)
+    # R2 44: no `before`, no bound; the largest accepted `before` is the largest bigint
+    before = _int_arg(request, "before", None, 1, 2 ** 63 - 1)
     flags_only = _int_arg(request, "flags_only", 0, 0, 1)
     cheat = _cheat_arg(request)
     rule = _rule_arg(request)

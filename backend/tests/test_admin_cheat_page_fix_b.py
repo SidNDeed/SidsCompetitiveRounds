@@ -604,7 +604,8 @@ def test_r1_57_the_documented_findings_address_with_empty_filters_answers_the_fi
     sel = [e for e in db.log if e[0] == "sql" and "seat_evidence_findings" in e[1]]
     assert sel, db.log
     p = sel[0][2]
-    assert p["before"] == 4611686018427387904 and p["lim"] == 51 and p["pid"] is None
+    # R2 44 (lane W): an absent `before` sends no bound (it was 2**62, which hid larger ids)
+    assert p["before"] is None and p["lim"] == 51 and p["pid"] is None
     assert p["rules"] is None and p["flags_only"] is False
 
 

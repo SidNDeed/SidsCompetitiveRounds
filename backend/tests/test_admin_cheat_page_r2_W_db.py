@@ -88,3 +88,22 @@ def test_r2_37_a_game_with_one_player_on_both_sides_counts_its_finding_once(live
     s.finding(R_COMBAT, same, [{"ms": 1}])
     row = {p["steam_id"]: p for p in _get(live, "players")["players"]}[live.ids["slo"]]
     assert (row["games_with_finding"], row["findings"]) == (1, 2)
+
+
+# -- R2 44: the findings cursor reaches every BIGSERIAL id ----------------------------------------------
+
+def test_r2_44_a_finding_with_an_id_past_two_to_the_62_is_reached_by_findings(live):
+    s = Seed(live)
+    g = s.match()
+    low = s.finding(R_COMBAT, g, [{"ms": 0}])
+    big = 4611686018427387904
+    s._do("INSERT INTO seat_evidence_findings (id, scope, domain, dedup_key, rule_id, rules_rev, match_id, "
+          " details, computed_at, changed_at) VALUES (:i, 'game', 'combat', :dk, :r, :rev, :m, "
+          " CAST('{\"items\": [{\"ms\": 0}]}' AS jsonb), :t, :t)",
+          {"i": big, "dk": "combat r2wbig|%s|%s" % (s.lo, s.hi), "r": R_COMBAT, "rev": REV, "m": g, "t": s.now})
+    assert [it["id"] for it in _get(live, "findings")["items"]] == [big, low]
+    assert [it["id"] for it in _get(live, "findings", before="9223372036854775807")["items"]] == [big, low]
+    # control: a before still cuts the list below it
+    assert [it["id"] for it in _get(live, "findings", before=str(big))["items"]] == [low]
+    page = _get(live, "findings", limit="1")
+    assert ([it["id"] for it in page["items"]], page["next_before"]) == ([big], big)
