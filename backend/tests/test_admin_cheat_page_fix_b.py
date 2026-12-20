@@ -525,19 +525,6 @@ def test_r1_2_every_answer_of_the_login_is_no_store_and_varies_on_the_token(case
     _private(r)
 
 
-def test_r1_2_the_page_shell_keeps_its_own_headers_control():
-    import admin_cheat_page_html as html
-    r = _get(_app(FakeDB()), cp.PAGE_PATH)
-    assert r.status_code == 200
-    # lane DX, D3: the shell is answered through the same wrapper as the reads, so it carries the private
-    # headers too; its own headers stand beside them
-    _private(r)
-    assert r.headers.get("cache-control") == dict(html.CHEAT_PAGE_HEADERS).get("Cache-Control")
-    for k, v in html.CHEAT_PAGE_HEADERS.items():
-        if k.lower() not in ("cache-control", "vary"):
-            assert r.headers.get(k) == v, k
-
-
 # -- line 18: the login's audit row ------------------------------------------------------------------
 
 def test_r1_18_the_login_records_the_verified_key_and_the_stated_discord_id():

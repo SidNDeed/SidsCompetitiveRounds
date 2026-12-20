@@ -338,26 +338,6 @@ def test_d5_an_audit_row_cut_by_the_limits_states_that_cause(monkeypatch, capsys
 
 # -- D3: the page shell through the wrapper ------------------------------------------------------------------
 
-def test_d3_a_failure_of_the_page_shell_is_500_failed_with_the_private_headers(monkeypatch):
-    monkeypatch.setitem(sys.modules, "admin_cheat_page_html", None)      # the shell's import fails
-    r = rd._app_get(fb.FakeDB(), cp.PAGE_PATH)
-    assert (r.status_code, r.headers.get("content-type", "")[:16]) == (500, "application/json"), r.text
-    assert r.json() == {"detail": "cheat_page_failed"}
-    fb._private(r)
-
-
-@pytest.mark.parametrize("proto,status", [("https", 200), ("http", 307)])
-def test_d3_the_page_shells_answers_carry_the_private_headers(proto, status):
-    import httpx
-    app = fb._app(fb.FakeDB())
-
-    async def go():
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
-            return await c.get(cp.PAGE_PATH, headers={"X-Forwarded-Proto": proto})
-    r = asyncio.run(go())
-    assert r.status_code == status
-    fb._private(r)
-
 
 # -- D6: the bounded subquery names only the columns the statement reads -------------------------------------
 

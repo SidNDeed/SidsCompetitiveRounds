@@ -1332,9 +1332,6 @@ FRAMEWORK_STATUS_POS = {
     'fastapi.responses.HTMLResponse': 1,
     'fastapi.responses.JSONResponse': 1,
     'fastapi.responses.PlainTextResponse': 1,
-    # The cheat page (admin_cheat_page.cheat_page_html, 2026-12-20): its 307 to the configured https address,
-    # status_code at position 1 of the pinned framework's signature, as measured by framework_status_positions.
-    'fastapi.responses.RedirectResponse': 1,
     'fastapi.responses.Response': 1,
 }
 

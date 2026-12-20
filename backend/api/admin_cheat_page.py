@@ -27,9 +27,6 @@ What this module holds, in one place:
     statement cut by the limit is 503 `cheat_page_slow`). Every answer of the
     reads and of the login, refusals and failures included, carries
     `Cache-Control: no-store` and `Vary: X-Cheat-Page-Token` (`_CpRoute`).
-  * the PAGE route GET /admin/cheats, which serves the page string of
-    admin_cheat_page_html (no data, only the shell), or a 307 to the
-    configured https address when X-Forwarded-Proto says plain http.
   * the PUBLIC table from measure name to cheat and plain words. Measures are
     public code (review_measures, card_measures, combat_measures,
     identity_clock_measures). Rule levels are NOT here: they come from the
@@ -66,8 +63,7 @@ import uuid as _cp_uuid
 
 from fastapi import APIRouter as _CpAPIRouter, Depends as _CpDepends
 from fastapi import HTTPException as _CpHTTPException, Request as _CpRequest
-from fastapi.responses import HTMLResponse as _CpHTMLResponse, JSONResponse as _CpJSONResponse
-from fastapi.responses import RedirectResponse as _CpRedirectResponse
+from fastapi.responses import JSONResponse as _CpJSONResponse
 from sqlalchemy import text as _cp_text
 from sqlalchemy.ext.asyncio import AsyncSession as _CpAsyncSession
 
@@ -1317,7 +1313,7 @@ async def _cp_rows(db, sql, params=None):
 # -- Router ------------------------------------------------------------------------
 
 # Every route of the router: the login, the six reads and the page shell.
-CP_PRIVATE_PATHS = frozenset({SESSION_PATH, PAGE_PATH}) | VERSION_GATE_PATHS
+CP_PRIVATE_PATHS = frozenset({SESSION_PATH}) | VERSION_GATE_PATHS
 
 
 def cp_query_cancelled(exc):
@@ -1429,25 +1425,6 @@ def cp_page_base():
 
 def page_url(token):
     return cp_page_base() + PAGE_PATH + "#t=" + token
-
-
-@cheat_page_router.get(PAGE_PATH, include_in_schema=False)
-async def cheat_page_html(request: _CpRequest):
-    """The page shell. It carries no data; every data call it makes requires
-    https and the page token. When the header X-Forwarded-Proto is present
-    and is not "https" (the edge's plain port) and the configured base begins
-    with "https://", the answer is a 307 to that base plus the page path (the
-    browser keeps the fragment, so the token is next sent over https); the
-    address is the configured base only, never one made from the request. In
-    every other case the page itself, 200. This path never answers a 4xx."""
-    proto = request.headers.get("X-Forwarded-Proto")
-    if proto is not None and proto.lower() != "https":
-        base = cp_page_base()
-        if base.startswith("https://"):
-            return _CpRedirectResponse(base + PAGE_PATH, status_code=307,
-                                       headers={"Cache-Control": "no-store"})
-    from admin_cheat_page_html import CHEAT_PAGE_HTML, CHEAT_PAGE_HEADERS
-    return _CpHTMLResponse(CHEAT_PAGE_HTML, headers=dict(CHEAT_PAGE_HEADERS))
 
 
 # -- the window: which games every figure counts (ORDER-5 law 3, C1 and C8) ---------
