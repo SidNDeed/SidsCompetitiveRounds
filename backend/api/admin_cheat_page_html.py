@@ -1902,12 +1902,17 @@ async function playerFindings(box,sid,name,days,r,stale){
   clear(box);
   add(box,rulesChangedLine(res.changed));
   const mine=[],other=[],nobody=[];
+  // Each list holds every finding that marks its player: a finding that marks both players stands in both.
   res.items.forEach(function(f){
     const st=aboutState(f);
-    const me=(Array.isArray(f.players)?f.players:[]).filter(function(q){return q&&q.steam_id===sid;})[0];
-    if(st!=="named")nobody.push(f);
-    else if(roleOf(me,f)==="marked")mine.push(f);
-    else other.push(f);});
+    if(st!=="named"){nobody.push(f);return;}
+    // A "named" finding marks at least one player (aboutState), so it lands in one list or both, never none.
+    const ps=Array.isArray(f.players)?f.players:[];
+    const marks=function(q){return !!q&&roleOf(q,f)==="marked";};
+    const mk=ps.some(function(q){return marks(q)&&q.steam_id===sid;});
+    const ot=ps.some(function(q){return marks(q)&&q.steam_id!==sid;});
+    if(mk)mine.push(f);
+    if(ot)other.push(f);});
   const total=num(r&&r.findings_total);
   // A list cut by the page limit or by the server's total clears nobody: each empty list says what was read.
   const n=res.items.length, cut=res.next!==null||(total!==null&&total>n);
