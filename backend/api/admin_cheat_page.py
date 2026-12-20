@@ -1680,8 +1680,11 @@ def marked_of(rule, dedup_key, details, pair=None):
     S, else (None, None): the rule is loaded and is a sitting rule whose kind
     has an `about` in SITTING_KINDS; the stored key names two different ids
     and every item says its subject (sitting_subjects); the list is not cut;
-    and every player it marks or calls witness is one of `pair`, the players
-    the answer shows for the finding. No pair, no proof."""
+    and the key's two ids ARE `pair`, the two different players the answer
+    shows for the finding: the set {lo, hi} equals the set of `pair`, both
+    as strings, in the same letter form. A key naming anyone who is not one
+    of the two shown players is not this game's evidence, whatever the kind.
+    No pair, no proof."""
     about = SITTING_KINDS.get(sitting_kind(rule), {}).get("about") if rule is not None else None
     if about not in ("subject", "opponent") or pair is None:
         return None, None
@@ -1695,7 +1698,8 @@ def marked_of(rule, dedup_key, details, pair=None):
     else:
         marked, witness = {s for s, _o in pairs}, set()
     shown = {str(p) for p in pair if p is not None}
-    if len(shown) != 2 or not (marked | witness) <= shown:
+    key_ids = {x for so in pairs for x in so}          # the key's lo and hi (each pair is (lo, hi) or (hi, lo))
+    if len(shown) != 2 or key_ids != shown:
         return None, None
     return marked, witness - marked
 

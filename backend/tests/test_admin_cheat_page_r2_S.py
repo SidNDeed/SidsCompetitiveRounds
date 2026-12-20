@@ -127,17 +127,17 @@ def test_r2_2_a_cut_sitting_finding_names_nobody_in_its_sentence_and_says_not_wh
 
 
 def test_r2_2_a_sitting_finding_whose_key_names_another_player_names_nobody_in_its_sentence():
-    # PC is not a player of this game: for the kinds about the opponent proof S refuses (the opponent it would
-    # mark is no player here), so no line may name PlayerA either
+    # PC is not a player of this game: proof S refuses for EVERY kind (S2: the key's two ids are the shown pair),
+    # so no line may name PlayerA either
     dk = "%s|%s|2026-12-18" % (PA, PC)
-    for kind in ("sitting.binomial_vs_own", "sitting.step_ratio"):
+    for kind in KINDS:
         it = _item(_sitting(kind), {"items": [dict(SIT_ITEM)]}, scope="sitting", dk=dk)
         assert it["about_state"] == "unknown" and _marks(it) == UNKNOWN, kind
         assert _no_player_named(it["sentence"]) and "points at" not in it["sentence"], (kind, it["sentence"])
-    # control: rate_vs_own is about the subject, PA, whom proof S marks; its line names PA and only PA
-    it = _item(_sitting("sitting.rate_vs_own"), {"items": [dict(SIT_ITEM)]}, scope="sitting", dk=dk)
+    # control: the same rate_vs_own finding under the game's own key names PA through the same lines
+    it = _item(_sitting("sitting.rate_vs_own"), {"items": [dict(SIT_ITEM)]}, scope="sitting", dk=SIT_DK)
     assert it["about_state"] == "named" and _marks(it) == [("p1", True, "marked"), ("p2", False, None)]
-    assert it["sentence"].startswith("PlayerA hit 50.0 percent of their shots against the other player")
+    assert it["sentence"].startswith("PlayerA hit 50.0 percent of their shots against PlayerB")
 
 
 # -- 3: `truncated` is whole only when absent or exactly the bool false ----------------------
@@ -190,6 +190,40 @@ def test_r2_4_a_sitting_key_in_another_letter_form_reads_no_subject():
     assert cp.sitting_subjects("%s|%s|2026-12-18" % (PB, PA), det) == []
     assert cp.sitting_subjects("%s|%s|2026-12-18" % (PA.upper(), PB.upper()), det) == []   # same order, capitals
     assert cp.sitting_subjects("%s|%s|2026-12-18" % (PA, PB.upper()), det) == []
+
+
+# -- S2: the key's two ids are exactly the two shown players --------------------------------
+
+def test_r2_s2_a_subject_finding_whose_key_names_a_non_player_marks_nobody():
+    rule = _sitting("sitting.rate_vs_own")                  # about the subject
+    det = {"items": [dict(SIT_ITEM)]}                         # subject_is_lo true
+    # PA|PC: the subject PA is player 1, the other id is no player here; PB|PC: the subject PB is player 2
+    for dk in ("%s|%s|2026-12-18" % (PA, PC), "%s|%s|2026-12-18" % (PB, PC)):
+        off = _item(rule, det, scope="sitting", dk=dk)
+        assert off["about_state"] == "unknown" and _marks(off) == UNKNOWN, dk
+        s = off["sentence"]
+        assert _no_player_named(s) and "points at" not in s, (dk, s)
+        assert s.startswith("One player hit 50.0 percent of their shots against the other player"), (dk, s)
+        assert cp.games_split(STEAM_A, [off])["games_named"] == 0, dk
+        assert cp.games_split(STEAM_B, [off])["games_named"] == 0, dk
+        assert cp.marked_of(rule, dk, det, (PA, PB)) == (None, None), dk
+
+
+def test_r2_s2_controls_the_shown_pair_still_marks_and_a_bad_pair_is_no_proof():
+    det = {"items": [dict(SIT_ITEM)]}
+    rate, opp = _sitting("sitting.rate_vs_own"), _sitting("sitting.binomial_vs_own")
+    # the right pair, either order: the subject kind marks the subject, the opponent kind the opponent
+    assert cp.marked_of(rate, SIT_DK, det, (PA, PB)) == ({PA}, set())
+    assert cp.marked_of(rate, SIT_DK, det, (PB, PA)) == ({PA}, set())
+    assert cp.marked_of(opp, SIT_DK, det, (PA, PB)) == ({PB}, {PA})
+    ok = _item(rate, det, scope="sitting", dk=SIT_DK)
+    assert ok["about_state"] == "named" and _marks(ok) == [("p1", True, "marked"), ("p2", False, None)]
+    op = _item(opp, det, scope="sitting", dk=SIT_DK)
+    assert op["about_state"] == "named" and _marks(op) == [("p1", False, "witness"), ("p2", True, "marked")]
+    # a pair that holds one id twice, one id, three ids, or an id in another letter form: no proof
+    for bad in ((PA, PA), (PA,), (PA, None), (PA, PB, PC), (PA.upper(), PB)):
+        for kind, rule in (("rate_vs_own", rate), ("binomial_vs_own", opp)):
+            assert cp.marked_of(rule, SIT_DK, det, bad) == (None, None), (kind, bad)
 
 
 # -- 8: a plugin finding's sentence, mark and history from by_player ------------------------
