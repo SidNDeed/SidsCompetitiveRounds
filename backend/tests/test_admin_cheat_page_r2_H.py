@@ -162,3 +162,227 @@ def test_r2_10_mutants_go_red():
     _check_mutants(MUTANTS_10)
 
 # ==== end of finding 10 ====
+
+# ==== findings 33, 34, 35: a total or an empty list drawn from a cut answer says what was read ====
+
+_PLUG = {"names": ["PlugX"], "shown": ["PlugX"], "sentence": "Made-up sentence.", "games": 2,
+         "first_day": "2026-12-01", "last_day": "2026-12-10", "finding_ids": [1]}
+_BY_PART = [{"key": "aimbot", "name": "Aimbot", "findings": 3, "games": 3,
+             "games_named": 0, "games_source": 0, "games_unnamed": 2}]
+
+
+def check_player_partial_totals_say_at_least(html):
+    kw = dict(games_named=0, games_source=0, games_unnamed=3, by_cheat=_BY_PART, plugins=[_PLUG])
+    out = _player_view(html, totals_partial=True, **kw)
+    tiles, rows, v = out["tiles"], out["rows"], out["view"]
+    assert ["at least 0", "games with a finding about this player"] in tiles, tiles
+    assert ["at least 3", "games with a finding that names nobody"] in tiles, tiles
+    assert "A count that says \"at least\" may be short: only the newest 5,000 findings were read." in v, v
+    assert ["Aimbot", "at least 0"] in rows and ["Aimbot", "at least 0", "at least 2"] in rows, rows
+    assert "in at least 2 games" in v, v
+    assert ("These counts say \"at least\": only the newest 5,000 findings were read, so a first day seen "
+            "may be earlier.") in v, v
+    # control: a complete read says no "at least" anywhere
+    out = _player_view(html, totals_partial=False, **kw)
+    assert ["0", "games with a finding about this player"] in out["tiles"], out["tiles"]
+    assert ["Aimbot", "0", "2"] in out["rows"], out["rows"]
+    assert "in 2 games" in out["view"] and "at least" not in out["view"], out["view"]
+
+
+def check_overview_capped_plugins_say_at_least(html):
+    pl = dict(_PLUG, steam_id="pone", name="Player One", games=7)
+    out = _run(html, "#t=tok", th._base_routes()[1:] + [("/overview", 200, th._overview(plugins=[pl],
+                                                                                         plugins_capped=True))])
+    assert "in at least 7 games" in out["view"], out["view"]
+    assert "only the newest 5,000 plugin findings were read" in out["view"], out["view"]
+    out = _run(html, "#t=tok", th._base_routes()[1:] + [("/overview", 200, th._overview(plugins=[pl],
+                                                                                         plugins_capped=False))])
+    assert "in 7 games" in out["view"] and "in at least" not in out["view"], out["view"]
+    assert "plugin findings were read" not in out["view"], out["view"]
+
+
+def test_r2_33_a_partial_read_says_at_least_on_every_total_drawn_from_it():
+    check_player_partial_totals_say_at_least(page.CHEAT_PAGE_HTML)
+    check_overview_capped_plugins_say_at_least(page.CHEAT_PAGE_HTML)
+
+
+def _flag(i, about=None):
+    return {"id": "fl%d" % i, "match_id": "m%d" % i, "reason": "review",
+            "created_at": "2026-12-19T20:00:00+00:00", "reviewed_at": None, "about_this_player": about}
+
+
+def check_player_flags_total(html):
+    out = _player_view(html, flags=[_flag(i) for i in range(100)], flags_total=101)
+    assert ["101", "flags posted on games this player took part in"] in out["tiles"], out["tiles"]
+    assert "Showing 100 of 101 flags posted on games this player took part in." in out["view"], out["view"]
+    # the server says which player some flags are about: the count about this player is a lower bound
+    fl = [_flag(1, True), _flag(2, True), _flag(3, False)]
+    out = _player_view(html, flags=fl, flags_total=5)
+    assert ["at least 2", "flags about this player posted to admins"] in out["tiles"], out["tiles"]
+    assert "Showing 3 of 5 flags posted on games this player took part in." in out["view"], out["view"]
+    # control: every flag shown
+    out = _player_view(html, flags=[_flag(i) for i in range(3)], flags_total=3)
+    assert ["3", "flags posted on games this player took part in"] in out["tiles"], out["tiles"]
+    assert "Showing" not in out["view"], out["view"]
+
+
+def check_game_flags_total(html):
+    fl = [{"id": "g%d" % i, "reason": "review", "created_at": "2026-12-19T20:00:00+00:00", "reviewed_at": None}
+          for i in range(50)]
+    out = _game_view(html, _game([], [], flags=fl, flags_total=51))
+    assert "Showing 50 of 51 flags posted to admins for this game." in out["view"], out["view"]
+    out = _game_view(html, _game([], [], flags=fl[:2], flags_total=2))
+    assert "Showing" not in out["view"], out["view"]
+
+
+def test_r2_34_a_flags_count_shows_flags_total_and_showing_n_of_m():
+    check_player_flags_total(page.CHEAT_PAGE_HTML)
+    check_game_flags_total(page.CHEAT_PAGE_HTML)
+
+
+def _pages(n_pages):
+    """/findings answered in pages of one finding each (every one names Player Two); the last page still
+    names an older page, so the page's loader stops at its limit of pages with findings left unread."""
+    routes = []
+    for i in range(1, n_pages):
+        routes.append(("/findings?before=k%d" % i, 200,
+                       th._findings_answer([th._finding(500 - i, rule="ro%d" % i, marked="ptwo", match="m%d" % i)],
+                                           next_before="k%d" % (i + 1))))
+    routes.append(("/findings", 200, th._findings_answer([th._finding(500, rule="ro0", marked="ptwo", match="m0")],
+                                                         next_before="k1")))
+    return routes
+
+
+def check_player_lists_cut_by_the_page_limit(html):
+    out = _player_view(html, _pages(10), findings_total=25)
+    v = out["view"]
+    assert ("None among the newest 10 findings of Player One's games says it is about Player One; "
+            "15 more were not read.") in v, v
+    assert "None among the newest 10 findings of Player One's games names nobody; 15 more were not read." in v, v
+    assert "says it is about Player One." not in v, v
+    # the whole count unknown: the page still says that older ones were not read
+    out = _player_view(html, _pages(10), findings_total=None)
+    v = out["view"]
+    assert ("None among the newest 10 findings of Player One's games says it is about Player One; "
+            "older ones were not read.") in v, v
+
+
+def check_player_lists_cut_by_the_total(html):
+    other = th._finding(9, rule="rother", marked="ptwo")
+    out = _player_view(html, [("/findings", 200, th._findings_answer([th._finding(8, rule="rme")]))],
+                       findings_total=300)
+    v = out["view"]
+    assert ("None among the newest 1 finding of Player One's games names the other player; "
+            "299 more were not read.") in v, v
+    out = _player_view(html, [("/findings", 200, th._findings_answer([other]))], findings_total=300)
+    v = out["view"]
+    assert ("None among the newest 1 finding of Player One's games says it is about Player One; "
+            "299 more were not read.") in v, v
+    # nothing loaded at all, yet the server counts findings
+    out = _player_view(html, [("/findings", 200, th._findings_answer([]))], findings_total=3)
+    assert "No finding of Player One's games was loaded; 3 were not read." in out["view"], out["view"]
+    assert "Nothing fired on this player in this window." not in out["view"], out["view"]
+    # control: a complete list keeps the clearing sentences
+    out = _player_view(html, [("/findings", 200, th._findings_answer([other]))], findings_total=1)
+    v = out["view"]
+    assert "No finding on games that ended in the last 90 days says it is about Player One." in v, v
+    assert "None in this window." in v and "were not read" not in v, v
+    out = _player_view(html, [("/findings", 200, th._findings_answer([]))], findings_total=0)
+    assert "Nothing fired on this player in this window." in out["view"], out["view"]
+
+
+def check_game_column_cut(html):
+    one = th._finding(8, rule="rn", marked="pone")
+    out = _game_view(html, _game([one], [], total=5))
+    v, heads = out["view"], out["heads"]
+    assert "None among the newest 1 finding of this game names this player; 4 more were not read." in v, v
+    assert "No check fired on this player in this game." not in v, v
+    assert "at least 1 finding about Player One; at least 0 findings about Player Two." in v, v
+    assert any("none among the newest 1" in h for h in heads) and not any("no findings" in h for h in heads), heads
+    out = _game_view(html, _game([one], [], total=1))
+    v = out["view"]
+    assert "No check fired on this player in this game." in v and "at least" not in v, v
+    assert any("no findings" in h for h in out["heads"]), out["heads"]
+
+
+def check_player_flags_none_when_cut(html):
+    out = _player_view(html, flags=[_flag(1, False)], flags_total=4)
+    v = out["view"]
+    assert th._between(v, "None among the newest 1 flag; 3 more were not read.", "Posted to admins about this player",
+                       "Posted to admins about the other player"), v
+    out = _player_view(html, flags=[_flag(1, False)], flags_total=1)
+    assert th._between(out["view"], "None in this window.", "Posted to admins about this player",
+                       "Posted to admins about the other player"), out["view"]
+
+
+def check_ranking_empty_when_capped(html):
+    ans = {"generated_at": "x", "days": 30, "limit": 100, "players": [], "rules_state": "loaded", "rules_rev": "revA"}
+    out = _run(html, "#t=tok&tab=players", th._base_routes() + [("/players", 200, dict(ans, scan_capped=True))])
+    assert ("No player is named among the newest 5,000 findings that were read; older ones were not read."
+            in out["view"]), out["view"]
+    assert "No player has a finding" not in out["view"], out["view"]
+    out = _run(html, "#t=tok&tab=players", th._base_routes() + [("/players", 200, dict(ans, scan_capped=False))])
+    assert "No player has a finding on games that ended in the last 30 days." in out["view"], out["view"]
+
+
+def test_r2_35_an_empty_list_cut_by_the_page_limit_clears_nobody():
+    check_player_lists_cut_by_the_page_limit(page.CHEAT_PAGE_HTML)
+
+
+def test_r2_35_an_empty_list_cut_by_the_servers_total_clears_nobody():
+    check_player_lists_cut_by_the_total(page.CHEAT_PAGE_HTML)
+
+
+def test_r2_35_a_game_column_of_a_cut_game_clears_nobody():
+    check_game_column_cut(page.CHEAT_PAGE_HTML)
+
+
+def test_r2_35_no_flag_sentence_clears_a_player_when_flags_are_cut():
+    check_player_flags_none_when_cut(page.CHEAT_PAGE_HTML)
+
+
+def test_r2_35_an_empty_ranking_of_a_capped_scan_clears_nobody():
+    check_ranking_empty_when_capped(page.CHEAT_PAGE_HTML)
+
+
+MUTANTS_CUT = [
+    # 33
+    (check_player_partial_totals_say_at_least, "v3?tile(atLeast(r.games_named,part),",
+     "v3?tile(atLeast(r.games_named,false),"),
+    (check_player_partial_totals_say_at_least, "text:atLeast(v,part)});", "text:atLeast(v,false)});"),
+    (check_player_partial_totals_say_at_least, '(partial?"at least ":"")+plural(games,"game","games")',
+     'plural(games,"game","games")'),
+    (check_player_partial_totals_say_at_least,
+     'if(part)add(viewEl,el("p",{class:"small warnline",', 'if(false)add(viewEl,el("p",{class:"small warnline",'),
+    (check_player_partial_totals_say_at_least, 'if(partial)add(box,el("div",', 'if(false)add(box,el("div",'),
+    (check_overview_capped_plugins_say_at_least, "ov.plugins_capped===true?", "false?"),
+    # 34
+    (check_player_flags_total, "tile(fmtInt(fcut?ftot:flags.length),", "tile(fmtInt(flags.length),"),
+    (check_player_flags_total, 'said?tile((fcut?"at least ":"")+fmtInt(fa.length),', "said?tile(fmtInt(fa.length),"),
+    (check_player_flags_total, "const fline=fcut?", "const fline=false?"),
+    (check_game_flags_total, "if(gft!==null&&gft>flags.length)add(viewEl,", "if(false)add(viewEl,"),
+    # 35
+    (check_player_lists_cut_by_the_page_limit, "if(!mine.length)box.appendChild(cut?",
+     "if(!mine.length)box.appendChild(false?"),
+    (check_player_lists_cut_by_the_total, "if(!other.length)box.appendChild(cut?",
+     "if(!other.length)box.appendChild(false?"),
+    (check_player_lists_cut_by_the_page_limit, "if(!nobody.length)box.appendChild(cut?",
+     "if(!nobody.length)box.appendChild(false?"),
+    (check_player_lists_cut_by_the_page_limit, "cut=res.next!==null||(total", "cut=(total"),
+    (check_player_lists_cut_by_the_total, "||(total!==null&&total>n);", ";"),
+    (check_player_lists_cut_by_the_total, '(cut?emptyBox(readNote("No finding of "',
+     '(false?emptyBox(readNote("No finding of "'),
+    (check_game_column_cut, 'text:gcut?readNote("None among the newest "', 'text:false?readNote("None among the newest "'),
+    (check_game_column_cut, 'least=gcut?"at least ":""', 'least=""'),
+    (check_game_column_cut, 'text:gcut?"none among the newest "+fmtInt(shown):"no findings"', 'text:"no findings"'),
+    (check_player_flags_none_when_cut, 'text:fcut?readNote("None among the newest "+plural(flags.length',
+     'text:false?readNote("None among the newest "+plural(flags.length'),
+    (check_ranking_empty_when_capped, 'r.scan_capped===true?emptyBox("No player is named',
+     'false?emptyBox("No player is named'),
+]
+
+
+def test_r2_33_34_35_mutants_go_red():
+    _check_mutants(MUTANTS_CUT)
+
+# ==== end of findings 33, 34, 35 ====

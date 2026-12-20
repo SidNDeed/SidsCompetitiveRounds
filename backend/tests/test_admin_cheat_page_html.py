@@ -576,7 +576,8 @@ def check_overview_v3(html):
     """CONTRACT v3 item 4 and v2: the plugins block first, the checks line, the history line."""
     js = _script(html)
     ov = _function(js, "viewOverview")
-    assert ov.index("pluginBlock(ov.plugins)") < ov.index('el("h2"')
+    # round 2 finding 33: the call also passes plugins_capped's words
+    assert ov.index("pluginBlock(ov.plugins,") < ov.index('el("h2"')
     assert "checksLine(ov.checks,r)" in ov and "ov.history" in ov
     pv = _function(js, "viewPlayer")
     assert pv.index("pluginBlock(") < pv.index('el("div",{class:"tiles"}')

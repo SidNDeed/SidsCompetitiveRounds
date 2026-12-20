@@ -1152,7 +1152,7 @@ async function viewOverview(stale){
   const judged=jv.every(function(v){return v!==null;})?sum(jv):null;
   const found=sum(days.map(function(d){return d.findings;}));
   const flags=sum(days.map(function(d){return d.flags_posted;}));
-  const plug=pluginBlock(ov.plugins);
+  const plug=pluginBlock(ov.plugins,false,ov.plugins_capped===true?"only the newest 5,000 plugin findings were read":"");
   if(plug)add(viewEl,plug);
   add(viewEl,el("h2",{text:"Games that ended in the last "+(days.length||30)+" days"}));
   add(viewEl,el("p",{class:"lead muted",text:"A worker looks at every finished ranked 1v1 game a few minutes after it ends. Each check either stays silent or stores a finding. Most findings are never posted anywhere: this page is where you see them."}));
@@ -1230,7 +1230,8 @@ function namesText(a){return (Array.isArray(a)?a:[]).map(String).join(", ");}
 function dayText(s){const d=parseTs(String(s||"").length===10?String(s)+"T12:00:00Z":s);
   return d?d.toLocaleDateString("en-GB",{day:"numeric",month:"short"}):"an unknown day";}
 // Players whose own client reports a plugin outside the allowed list: shown first wherever it is not empty.
-function pluginBlock(list,one){
+// partial: words saying what was read when the server's scan was cut; each total then says "at least".
+function pluginBlock(list,one,partial){
   list=Array.isArray(list)?list.filter(function(x){return x&&typeof x==="object";}):[];
   if(!list.length)return null;
   const box=el("section",{class:"alert",role:"region","aria-label":"Plugins outside the allowed list"});
@@ -1245,10 +1246,11 @@ function pluginBlock(list,one){
     add(ul,el("li",{style:"margin:4px 0"},[
       one?null:el("strong",{},[playerButton({steam_id:x.steam_id,name:x.name})]),one?null:": ",
       el("span",{class:"rendered",text:shown}),
-      " - in "+(games===null?"some games":plural(games,"game","games"))+", first seen "+dayText(first)+", last seen "+dayText(last)+".",
+      " - in "+(games===null?"some games":(partial?"at least ":"")+plural(games,"game","games"))+", first seen "+dayText(first)+", last seen "+dayText(last)+".",
       one&&x.sentence?el("div",{class:"small muted",text:String(x.sentence)}):null]));
   });
   add(box,ul);
+  if(partial)add(box,el("div",{class:"small warnline",text:"These counts say \"at least\": "+partial+", so a first day seen may be earlier."}));
   add(box,el("div",{class:"small muted",text:"The player's own client sent this list with its record of each game. A plugin is not proof of cheating by itself: "+
     (one?"the findings below show the games.":"open the player to see the games and anything else that was found.")}));
   return box;
@@ -1700,6 +1702,13 @@ function groupPlayers(list){
   return parts.length?el("div",{class:"small"},[el("span",{class:"muted",text:"Players: "})].concat(parts)):null;
 }
 
+// A total drawn from a cut read: "at least N".
+function atLeast(v,partial){return (partial?"at least ":"")+fmtInt(v);}
+// An empty list that was cut says what was read: lead + "; M more were not read." (or "older ones were not read"
+// when the whole count is unknown).
+function readNote(lead,shown,total){const m=(total!==null&&total>shown)?total-shown:null;
+  return lead+"; "+(m===null?"older ones were not read.":fmtInt(m)+(shown>0?" more":"")+(m===1?" was":" were")+" not read.");}
+
 // ── Players tab.
 async function viewPlayers(stale){
   const days=S.playersDays;
@@ -1711,7 +1720,8 @@ async function viewPlayers(stale){
   try{r=await api("/players",{days:days,limit:100});}catch(e){fail(stale,box,"the player ranking",e);return;}
   if(stale())return;clear(box);
   const list=Array.isArray(r.players)?r.players:[];
-  if(!list.length){box.appendChild(rulesBox(r)||emptyBox("No player has a finding on games that ended in the last "+days+" days.","Either nothing fired, or no game was judged in this window."));return;}
+  if(!list.length){box.appendChild(rulesBox(r)||(r.scan_capped===true?emptyBox("No player is named among the newest 5,000 findings that were read; older ones were not read."):
+    emptyBox("No player has a finding on games that ended in the last "+days+" days.","Either nothing fired, or no game was judged in this window.")));return;}
   const tb=el("tbody");
   // One heading for the whole column: with the checks heading (games about them), every row shows only its
   // checks that name the player; a row without one shows none, never its by-cheat counts of every kind.
@@ -1774,15 +1784,22 @@ async function viewPlayer(id,stale){
   add(viewEl,[backButton(),el("h2",{},[p.name||"Unknown player","  ",el("span",{class:"mono muted",text:p.steam_id||id})]),
     el("p",{class:"muted",text:"Games that ended in the last "+days+" days."})]);
   add(viewEl,rulesBox(r));
-  const plug=pluginBlock(Array.isArray(r.plugins)?r.plugins.map(function(x){return Object.assign({},x,{steam_id:p.steam_id,name:p.name});}):[],true);
+  // totals_partial: the server read only the newest SITTING_SCAN (5,000) findings of the player's games, so every
+  // total drawn from them (tiles, per-cheat, plugins) is a lower bound and says "at least".
+  const part=r.totals_partial===true;
+  const plug=pluginBlock(Array.isArray(r.plugins)?r.plugins.map(function(x){return Object.assign({},x,{steam_id:p.steam_id,name:p.name});}):[],true,
+    part?"only the newest 5,000 findings were read":"");
   if(plug)add(viewEl,plug);
   const v3=num(r.games_named)!==null;
+  // flags_total is the whole count; the rows are the newest of them.
+  const ftot=num(r.flags_total), fcut=ftot!==null&&ftot>flags.length;
   add(viewEl,el("div",{class:"tiles"},[tile(fmtInt(r.games_played),"ranked 1v1 games played"),
     tile(fmtInt(num(r.games_judged_any)),"games judged"+(gj&&typeof gj==="object"?" (by kind of evidence: "+laneKeys(gj).map(function(k){return laneName(k).replace(" evidence","")+" "+fmtInt(gj[k]);}).join(", ")+")":"")),
-    v3?tile(fmtInt(r.games_named),"games with a finding about this player"):null,
-    v3?tile(fmtInt(r.games_source),"games with a finding raised from their record; which player it is about is not recorded"):null,
-    v3?tile(fmtInt(r.games_unnamed),"games with a finding that names nobody"):null,
-    said?tile(fmtInt(fa.length),"flags about this player posted to admins"):tile(fmtInt(flags.length),"flags posted on games this player took part in")]));
+    v3?tile(atLeast(r.games_named,part),"games with a finding about this player"):null,
+    v3?tile(atLeast(r.games_source,part),"games with a finding raised from their record; which player it is about is not recorded"):null,
+    v3?tile(atLeast(r.games_unnamed,part),"games with a finding that names nobody"):null,
+    said?tile((fcut?"at least ":"")+fmtInt(fa.length),"flags about this player posted to admins"):tile(fmtInt(fcut?ftot:flags.length),"flags posted on games this player took part in")]));
+  if(part)add(viewEl,el("p",{class:"small warnline",text:"A count that says \"at least\" may be short: only the newest 5,000 findings were read."}));
   add(viewEl,el("div",{},[button("Show these findings in the Findings tab",function(){go({tab:"findings",view:null,f:Object.assign({},FDEF,{days:90,player:p.steam_id||id})});},"btn")]));
   const by=Array.isArray(r.by_cheat)?r.by_cheat.filter(function(b){return b&&typeof b==="object";}):[];
   // A table headed as about this player holds only the games whose finding names this player (games_named);
@@ -1791,7 +1808,7 @@ async function viewPlayer(id,stale){
   const bv3=by.length>0&&by.every(function(b){return num(b.games_named)!==null;});
   function byTable(heads,cells){const tb=el("tbody");by.forEach(function(b){const vs=cells(b);
       add(tb,el("tr",{class:vs.some(function(v){return num(v);})?"":"muted"},[el("td",{"data-label":"Cheat",text:b.name||cheatName(b.key)})]
-        .concat(vs.map(function(v,i){return el("td",{class:"num","data-label":heads[i],text:fmtInt(v)});}))));});
+        .concat(vs.map(function(v,i){return el("td",{class:"num","data-label":heads[i],text:atLeast(v,part)});}))));});
     // Short columns fit a phone, so these stay tables at every width.
     return el("table",{class:"narrow"},[el("thead",{},el("tr",{},[el("th",{text:"Cheat"})].concat(heads.map(function(h){return el("th",{class:"num",text:h});})))),tb]);}
   if(!by.length){add(viewEl,el("h3",{style:"margin-top:16px",text:"By cheat, in your order"}));add(viewEl,emptyBox("The server sent no per-cheat totals."));}
@@ -1806,17 +1823,21 @@ async function viewPlayer(id,stale){
     add(viewEl,el("p",{class:"small muted",text:"The server sent one mixed count per cheat, not the three counts; it is not shown as about this player."}));
     add(viewEl,byTable(["Findings","Games"],function(b){return [b.findings,b.games];}));
   }
+  const fline=fcut?el("p",{class:"small warnline",text:"Showing "+fmtInt(flags.length)+" of "+fmtInt(ftot)+" flags posted on games this player took part in."}):null;
+  const fnone=function(){return el("p",{class:"muted",text:fcut?readNote("None among the newest "+plural(flags.length,"flag","flags"),flags.length,ftot):"None in this window."});};
   if(said){
     add(viewEl,el("h3",{style:"margin-top:16px",text:"Posted to admins about this player"}));
-    add(viewEl,fa.length?flagItems(fa):el("p",{class:"muted",text:"None in this window."}));
+    if(fline)add(viewEl,fline);
+    add(viewEl,fa.length?flagItems(fa):fnone());
     if(fo.length){add(viewEl,el("h3",{style:"margin-top:16px",text:"Posted to admins about the other player"}));
       add(viewEl,el("p",{class:"small muted",text:"Posted for games this player took part in; the server says each one is about the other player."}));
       add(viewEl,flagItems(fo));}
   }
   if(fu.length||!said){
     add(viewEl,el("h3",{style:"margin-top:16px",text:"Flags on games this player took part in"}));
+    if(fline&&!said)add(viewEl,fline);
     if(fu.length){add(viewEl,el("p",{class:"small muted",text:"The server does not say which player each of these is about."}));add(viewEl,flagItems(fu));}
-    else add(viewEl,el("p",{class:"muted",text:"None in this window."}));
+    else add(viewEl,fnone());
   }
   const box=el("div");add(viewEl,box);box.appendChild(loadingBox("this player's findings"));
   await playerFindings(box,p.steam_id||id,p.name||p.steam_id||id,days,r,stale);
@@ -1838,22 +1859,26 @@ async function playerFindings(box,sid,name,days,r,stale){
     else if(roleOf(me,f)==="marked")mine.push(f);
     else other.push(f);});
   const total=num(r&&r.findings_total);
+  // A list cut by the page limit or by the server's total clears nobody: each empty list says what was read.
+  const n=res.items.length, cut=res.next!==null||(total!==null&&total>n);
+  const noneOf=function(tail){return emptyBox(readNote("None among the newest "+plural(n,"finding","findings")+" of "+name+"'s games"+tail,n,total));};
   const more=res.next!==null?" These are the newest "+fmtInt(res.items.length)+" findings of their games; older ones were not loaded.":"";
   add(box,el("h3",{style:"margin-top:16px",text:"Findings about "+name}));
   if(total!==null&&total>res.items.length)add(box,el("p",{class:"warnline",text:"Showing "+fmtInt(res.items.length)+" of "+fmtInt(total)+" findings of this player's games."}));
   add(box,el("p",{class:"small muted",text:"Findings the server says are about this player, one group per check: plugin findings first, then the rarest check first."+more}));
   if(!res.items.length){
     const gja=num(r&&r.games_judged_any), anyJudged=gja!==null?gja>0:!!maxOf(r&&r.games_judged);
-    box.appendChild(rulesBox(r)||rulesBox(res.first)||emptyBox(anyJudged?"Nothing fired on this player in this window.":"No game of this player was judged in this window."));return;}
-  if(!mine.length)box.appendChild(emptyBox("No finding on games that ended in the last "+days+" days says it is about "+name+"."));
+    box.appendChild(rulesBox(r)||rulesBox(res.first)||(cut?emptyBox(readNote("No finding of "+name+"'s games was loaded",0,total))
+      :emptyBox(anyJudged?"Nothing fired on this player in this window.":"No game of this player was judged in this window.")));return;}
+  if(!mine.length)box.appendChild(cut?noneOf(" says it is about "+name):emptyBox("No finding on games that ended in the last "+days+" days says it is about "+name+"."));
   else groupByCheck(mine,true).forEach(function(list){add(box,findingGroup(list));});
   add(box,el("h3",{style:"margin-top:16px",text:"Findings about the other player in "+name+"'s games"}));
   add(box,el("p",{class:"lead",text:"These name the other player. In some of them "+name+"'s record saw it happen."}));
-  if(!other.length)box.appendChild(emptyBox("None in this window."));
+  if(!other.length)box.appendChild(cut?noneOf(" names the other player"):emptyBox("None in this window."));
   else groupByCheck(other,false).forEach(function(list){add(box,findingGroup(list,true));});
   add(box,el("h3",{style:"margin-top:16px",text:"In this player's games, nobody named"}));
   add(box,el("p",{class:"lead",text:"These do not say which player they are about, so they are not about "+name+" until you look."}));
-  if(!nobody.length)box.appendChild(emptyBox("None in this window."));
+  if(!nobody.length)box.appendChild(cut?noneOf(" names nobody"):emptyBox("None in this window."));
   else groupByCheck(nobody,false).forEach(function(list){add(box,findingGroup(list,true));});
 }
 // ── One game, both players side by side.
@@ -1910,9 +1935,11 @@ async function viewGame(id,stale){
       if(roleOf(me,f)==="witness")wit[i].push(f);else place(f);
       const k=key(f);if(k)seen[k]=1;});});
   const shown=Object.keys(seen).length;
-  const counts=cols.map(function(c,i){return plural(about[i].length,"finding","findings")+" about "+names[i];});
-  if(shared.length)counts.push(plural(shared.length,"finding","findings")+" that do"+(shared.length===1?"es":"")+" not say which player");
   const total=num(r.findings_total);
+  // The answer holds only the newest findings of the game: a cut list clears nobody (each count is "at least").
+  const gcut=total!==null&&total>shown, least=gcut?"at least ":"";
+  const counts=cols.map(function(c,i){return least+plural(about[i].length,"finding","findings")+" about "+names[i];});
+  if(shared.length)counts.push(least+plural(shared.length,"finding","findings")+" that do"+(shared.length===1?"es":"")+" not say which player");
   add(viewEl,[backButton(),el("h2",{},[names.length===2?names[0]+" against "+names[1]:"Game","  ",el("span",{class:"mono muted",text:g.code||g.match_id||id})]),
     el("p",{},[modeText(g.mode)+(rounds&&rounds.length===2?", rounds "+rounds[0]+" to "+rounds[1]:"")+", ended ",timeEl(g.ended_at,{ago:true,none:"at an unknown time"}),"."]),
     el("p",{class:"rendered",text:counts.join("; ")+"."}),
@@ -1920,6 +1947,8 @@ async function viewGame(id,stale){
     g.match_id?el("div",{class:"mono muted small",text:"match "+g.match_id}):null]);
   add(viewEl,rulesBox(r));
   const flags=Array.isArray(r.flags)?r.flags:[];
+  const gft=num(r.flags_total);
+  if(gft!==null&&gft>flags.length)add(viewEl,el("p",{class:"warnline",text:"Showing "+fmtInt(flags.length)+" of "+fmtInt(gft)+" flags posted to admins for this game."}));
   flags.forEach(function(fl){add(viewEl,el("p",{},[el("span",{class:"chip posted",text:"Posted to admins"}),"Posted ",timeEl(fl.created_at,{ago:true}),
     fl.reviewed_at?el("span",{},[", reviewed ",timeEl(fl.reviewed_at)]):", not reviewed yet","."]));});
   const jd=r.judged||{};
@@ -1936,10 +1965,11 @@ async function viewGame(id,stale){
     const fs=about[i];
     const box=el("section",{class:"col"+(fs.length?" marked":""),"aria-label":p.name||p.steam_id||"player"},[
       el("h3",{},[playerButton(p),
-        fs.length?el("span",{class:"chip marked",style:"margin-left:8px",text:plural(fs.length,"finding","findings")}):el("span",{class:"chip",style:"margin-left:8px",text:"no findings"})]),
+        fs.length?el("span",{class:"chip marked",style:"margin-left:8px",text:least+plural(fs.length,"finding","findings")}):el("span",{class:"chip",style:"margin-left:8px",text:gcut?"none among the newest "+fmtInt(shown):"no findings"})]),
       el("div",{class:"mono muted",text:(p.side?p.side+"  ":"")+(p.steam_id||"")})]);
     add(box,el("h3",{style:"margin-top:12px",text:"Findings about this player"}));
-    if(!fs.length)add(box,el("p",{class:"muted",text:"No check fired on this player in this game."}));
+    if(!fs.length)add(box,el("p",{class:"muted",text:gcut?readNote("None among the newest "+plural(shown,"finding","findings")+" of this game names this player",shown,total)
+      :"No check fired on this player in this game."}));
     fs.forEach(function(f){add(box,findingCard(f,false,p.steam_id));});
     if(wit[i].length){add(box,el("h3",{style:"margin-top:12px",text:"Seen by this player's record, about the other player"}));
       wit[i].forEach(function(f){add(box,findingCard(f));});}
