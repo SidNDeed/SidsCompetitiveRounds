@@ -400,3 +400,69 @@ def test_d6_a_planted_statement_names_its_two_columns_control():
     assert sent == ("SELECT count(*) FROM (SELECT ended_at, photon_room_id FROM matches WHERE created_at <= "
                     "CAST(:calib_anchor AS timestamptz)) m WHERE m.photon_room_id = :r "
                     "AND m.ended_at <= CAST(:calib_anchor AS timestamptz)")
+
+
+# -- D9, D10, D11: past the deadline, every cut says complete no; one classification -------------------------
+
+def _run(monkeypatch, mode, bump=None, digest=None, cohort=True):
+    """_calibrate_main over a planted cohort (rd._members41; its read faked)
+    with the clock planted: 0 until `bump` has run, then far past the
+    deadline. Returns (code, lines, calls of calibrate_classify)."""
+    tick, calls = [0.0], [0]
+    members = rd._members41()
+    good = rc.cohort_digest(members)
+
+    async def fake(days, deadline_at=None, at=None, rev=None):
+        return (rd.AT41, members, {d: 0 for d in rc.COHORT_DOMAINS}) if cohort else None
+    monkeypatch.setattr(rc, "_run_cohort", fake)
+    monkeypatch.setattr(rc, "_calib_timer", lambda: tick[0])
+    real_classify = rc.calibrate_classify
+
+    def counted(*a, **k):
+        calls[0] += 1
+        return real_classify(*a, **k)
+    monkeypatch.setattr(rc, "calibrate_classify", counted)
+    if bump is not None:
+        real = getattr(rc, bump)
+
+        def bumped(*a, **k):
+            out = real(*a, **k)
+            tick[0] = 1e9
+            return out
+        monkeypatch.setattr(rc, bump, bumped)
+    argv = (["--cohort-check", "--rev", rd.REV41, "--at", rd.AT41, "--digest", digest or good] if mode == "check"
+            else ["--cohort"]) + ["--days", "5", "--deadline-s", "100"]
+    code, lines = rc._calibrate_main(argv, 0.0)
+    return code, lines, calls[0]
+
+
+def test_d9_a_differing_digest_that_ends_past_the_deadline_says_complete_no(monkeypatch):
+    code, lines, _n = _run(monkeypatch, "check", "cohort_digest", digest="f" * 64)
+    assert (code, lines) == (rc.EXIT_REFUSED, ["refused (cohort differs); complete no"])
+
+
+def test_d9_a_differing_digest_in_time_is_the_plain_refusal_control(monkeypatch):
+    code, lines, _n = _run(monkeypatch, "check", None, digest="f" * 64)
+    assert (code, lines) == (rc.EXIT_REFUSED, ["refused (cohort differs)"])
+
+
+def test_d10_a_cohort_run_whose_digest_ends_past_the_deadline_says_complete_no(monkeypatch):
+    code, lines, _n = _run(monkeypatch, "cohort", "cohort_digest")
+    assert (code, lines) == (rc.EXIT_REFUSED, ["cohort cut (deadline): nothing counted; complete no"])
+
+
+@pytest.mark.parametrize("mode", ["cohort", "check"])
+def test_d10_a_cohort_read_cut_says_complete_no(monkeypatch, mode):
+    code, lines, _n = _run(monkeypatch, mode, None, cohort=False)
+    assert (code, lines) == (rc.EXIT_REFUSED, ["cohort cut (deadline): nothing counted; complete no"])
+
+
+def test_d11_a_check_past_the_deadline_classifies_each_member_once(monkeypatch):
+    code, lines, n = _run(monkeypatch, "check", "calibrate_classify")
+    assert n == 1, n                                         # one member, classified once
+    assert code == rc.EXIT_REFUSED and lines[0].endswith("; complete no") and lines[-1] == "report end"
+
+
+def test_d11_a_check_in_time_classifies_once_and_is_whole_control(monkeypatch):
+    code, lines, n = _run(monkeypatch, "check", None)
+    assert n == 1 and code == 0 and lines[0].endswith("; complete yes"), (n, code, lines)

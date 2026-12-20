@@ -188,8 +188,11 @@ statement and once more after the walk's last step (Tally.finish, after the
 last window or the last sitting rule's rows): a walk that processed a result
 past its deadline is reported cut, never whole, though it counted every
 game. A cohort run checks it after its read has returned, and once more
-after its digest and its classification: past it, a cohort run is cut and a
-check says `complete no`, and either exits EXIT_REFUSED. Work that does not
+after its digest and its classification (each done once): past it, a
+cohort run is cut (`cohort cut (deadline): nothing counted; complete no`, the
+same line as a read the deadline cut), a check whose digest differs says
+`refused (cohort differs); complete no`, a check whose digest matches
+reports its counts with `complete no`, and each exits EXIT_REFUSED. Work that does not
 await (loading the revision, which precedes the walk; evaluating one game;
 the window rebuild between its checks; rendering) is not cut by the timer.
 Rendering is bounded: each measure's numbers are kept while the walk runs as
@@ -1808,14 +1811,23 @@ def render_cohort(at, days, members, ambiguous) -> list:
             "report end"]
 
 
-def render_check(rev, at, members, ambiguous, cut=False) -> list:
-    """The check's report; `cut`: the run's last work ended past the
-    deadline, so the report says `complete no` whatever the counts."""
+def check_tally(rev, members) -> dict:
+    """Per domain, the count of each state and of the marked members: THE
+    one classification of a check (calibrate_classify once per member)."""
     per = {d: dict.fromkeys(_STATES + ("marked",), 0) for d in COHORT_DOMAINS}
     for d in COHORT_DOMAINS:
         for row in members[d]:
             per[d][calibrate_classify(row, rev)] += 1
             per[d]["marked"] += 1 if row[6] else 0
+    return per
+
+
+def render_check(rev, at, members, ambiguous, cut=False, per=None) -> list:
+    """The check's report from `per` (check_tally; classified here when
+    None); `cut`: the run's last work ended past the deadline, so the report
+    says `complete no` whatever the counts."""
+    if per is None:
+        per = check_tally(rev, members)
     tot = {s: sum(per[d][s] for d in COHORT_DOMAINS) for s in _STATES}
     n = sum(len(members[d]) for d in COHORT_DOMAINS)
     done = tot["evaluated"] + tot["purged"] + tot["failed"] == n and not cut
@@ -1985,22 +1997,35 @@ def _calibrate_main(argv, start) -> tuple:
         signal.signal(signal.SIGTERM, before)
         _STOP["task"] = None
     if got is None:
-        return EXIT_REFUSED, ["cohort cut (%s): nothing counted" % (_STOP["word"] or "deadline")]
+        return EXIT_REFUSED, [cohort_cut_line(_STOP["word"] or "deadline")]
     at, members, ambiguous = got
+    per = None
     if opts["mode"] == "cohort":
         lines = render_cohort(at, opts["days"], members, ambiguous)
-    elif cohort_digest(members) != opts["digest"]:
-        return EXIT_REFUSED, ["refused (cohort differs)"]
-    else:
-        lines = render_check(opts["rev"], at, members, ambiguous)
+    elif cohort_digest(members) == opts["digest"]:
+        per = check_tally(opts["rev"], members)            # the one classification of the run
     # The digest and the classification do not await: the deadline is tested once more after them,
-    # so a run whose last work ended past it is never reported whole (module text, TIME).
+    # on every path, so a run whose last work ended past it is never reported whole and every such
+    # report says `complete no` (module text, TIME).
     word = _calibrate_ended(deadline_at, _calib_timer)
-    if word and opts["mode"] == "cohort":
-        return EXIT_REFUSED, ["cohort cut (%s): nothing counted" % word]
+    if opts["mode"] == "cohort":
+        if word:
+            return EXIT_REFUSED, [cohort_cut_line(word)]
+        return 0, lines
+    if per is None:
+        if word:
+            return EXIT_REFUSED, ["refused (cohort differs); complete no"]
+        return EXIT_REFUSED, ["refused (cohort differs)"]
     if word:
-        return EXIT_REFUSED, render_check(opts["rev"], at, members, ambiguous, cut=True)
-    return 0, lines
+        return EXIT_REFUSED, render_check(opts["rev"], at, members, ambiguous, cut=True, per=per)
+    return 0, render_check(opts["rev"], at, members, ambiguous, per=per)
+
+
+def cohort_cut_line(word) -> str:
+    """The one line of a cohort run or check cut (deadline: the run's own
+    deadline; stopped: SIGTERM) before its report: nothing is counted and
+    the run is not complete."""
+    return "cohort cut (%s): nothing counted; complete no" % word
 
 
 def calibrate_cli(argv=None) -> int:

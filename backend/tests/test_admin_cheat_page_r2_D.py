@@ -455,7 +455,7 @@ def test_41_a_check_within_the_deadline_says_complete_yes_control(monkeypatch):
 
 def test_41_a_cohort_whose_digest_ends_past_the_deadline_is_cut(monkeypatch):
     code, lines = _run41(monkeypatch, "cohort", "cohort_digest")
-    assert (code, lines) == (rc.EXIT_REFUSED, ["cohort cut (deadline): nothing counted"])
+    assert (code, lines) == (rc.EXIT_REFUSED, ["cohort cut (deadline): nothing counted; complete no"])  # lane DX, D10
 
 
 def test_41_a_cohort_within_the_deadline_is_reported_control(monkeypatch):

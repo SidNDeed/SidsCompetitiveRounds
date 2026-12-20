@@ -1977,7 +1977,7 @@ def _cohort_cut(mode):
         ctx.mp.setattr(rc, "_run_cohort", fake)
         argv = _check_argv(digest=HEX_TOKEN) if mode == "check" else ["--cohort", "--days", "5"]
         return {"argv": argv, "tokens": [HEX_TOKEN], "code": rc.EXIT_REFUSED,
-                "out": ["cohort cut (deadline): nothing counted"]}
+                "out": ["cohort cut (deadline): nothing counted; complete no"]}
     return build
 
 
@@ -2006,7 +2006,7 @@ def _cohort_past_deadline(mode):
         ctx.mp.setattr(rc, bump.__name__, bumped)
         if mode == "cohort":
             return {"argv": ["--cohort", "--days", "5"], "tokens": [TOKEN], "code": rc.EXIT_REFUSED,
-                    "out": ["cohort cut (deadline): nothing counted"]}
+                    "out": ["cohort cut (deadline): nothing counted; complete no"]}
         return {"argv": _check_argv(digest=digest), "tokens": [TOKEN], "code": rc.EXIT_REFUSED,
                 "out": ["cohort check rev %s at %s: members 1; evaluated 1; waiting 0; purged 0; failed 0 "
                         "(card only); ambiguous 0; complete no" % (GOOD_REV, GOOD_AT),
@@ -2018,8 +2018,30 @@ def _cohort_past_deadline(mode):
     return build
 
 
+def _cohort_differs_past_deadline(ctx):
+    """Lane DX, D9: the check's digest differs AND was computed past the
+    deadline (the planted clock jumps when the digest has run): the refusal
+    says `complete no` too."""
+    tick = [0.0]
+    real = rc.cohort_digest
+
+    async def fake(days, deadline_at=None, at=None, rev=None):
+        return GOOD_AT, _cohort_members(), {d: 0 for d in rc.COHORT_DOMAINS}
+
+    def bumped(*a, **k):
+        out = real(*a, **k)
+        tick[0] = 1e18
+        return out
+    ctx.mp.setattr(rc, "_run_cohort", fake)
+    ctx.mp.setattr(rc, "_calib_timer", lambda: tick[0])
+    ctx.mp.setattr(rc, "cohort_digest", bumped)
+    return {"argv": _check_argv(digest=HEX_TOKEN), "tokens": [TOKEN, HEX_TOKEN, "c0h0"],
+            "code": rc.EXIT_REFUSED, "out": ["refused (cohort differs); complete no"]}
+
+
 COHORT_CENSUS = [
     ("cohort-differs", "cohort differs", _cohort_differs),
+    ("cohort-differs-past-deadline", "cohort differs", _cohort_differs_past_deadline),
     ("cohort-cut-cohort", "cohort cut", _cohort_cut("cohort")),
     ("cohort-past-deadline-cohort", "cohort cut", _cohort_past_deadline("cohort")),
     ("cohort-past-deadline-check", "cohort cut", _cohort_past_deadline("check")),
