@@ -612,12 +612,13 @@ def index_keys(rule):
 
 def item_index(item, keys, n_records):
     """(key, index) of an item's index (proof I, I2), or None: the item holds
-    exactly one of ALL the index keys (INDEX_KEYS) with a value that is not
-    null; that key is one of `keys` (the keys the check shows); the value is
-    an int, not a bool, inside the record list."""
+    exactly one of ALL the index keys (INDEX_KEYS) AS A KEY, whatever the
+    values (`{"seat": 0, "witness": null}` holds two and names nobody); that
+    key is one of `keys` (the keys the check shows); its value is an int,
+    not a bool, inside the record list."""
     if not isinstance(item, dict):
         return None
-    have = [k for k in INDEX_KEYS if item.get(k) is not None]
+    have = [k for k in INDEX_KEYS if k in item]
     if len(have) != 1 or have[0] not in keys:
         return None
     v = item[have[0]]
