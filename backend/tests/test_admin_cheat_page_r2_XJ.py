@@ -178,3 +178,43 @@ def check_c4_findings_of_an_unknown_check_are_shown(html):
 
 def test_xj_c4_findings_of_an_unknown_check_are_shown():
     check_c4_findings_of_an_unknown_check_are_shown(page.CHEAT_PAGE_HTML)
+
+
+# ── C10: a game judged by a sitting check is a judged game ──────────────────
+_NO_DATA = "No data yet: no game that ended in the last 30 days was judged under the loaded rule set."
+_SIT_LINE = ("Games whose sitting was judged under the loaded rule set (the base of the sitting checks), of the "
+             "games that ended in the last 30 days: ")
+
+
+def _sit_check(rule, fired, base):
+    return th._check(rule, fired, base, scope="sitting", lane=None)
+
+
+def _judged(checks, rev_combat, sit, gf=0, nf=0):
+    c = th._cheats(checks)
+    c["cheats"][0].update(games_fired=gf, findings=nf)
+    c.update(games_judged={"combat": 1}, games_judged_this_rule_set={"combat": rev_combat})
+    if sit is not None:
+        c["games_judged_sitting"] = sit
+    return c
+
+
+def check_c10_a_sitting_judged_game_is_a_judged_game(html):
+    # The one game was judged by a current sitting check; its evidence-lane progress is of a retired rule set.
+    v = _cheat_list(html, _judged([th._check("rx1", 0, 0), _sit_check("rs", 1, 1)], 0, 1, gf=1, nf=1))
+    assert _NO_DATA not in v, v
+    assert "Seen in 1 of 1 judged games" in v, v
+    assert (_SIT_LINE + "1.") in v, v
+    # An answer without the sitting count: the sitting check's own base still says a game was judged.
+    v = _cheat_list(html, _judged([th._check("rx1", 0, 0), _sit_check("rs", 1, 1)], 0, None, gf=1, nf=1))
+    assert _NO_DATA not in v and _SIT_LINE not in v, v
+    # The sitting count alone (no sitting check listed) says a game was judged.
+    v = _cheat_list(html, _judged([th._check("rx1", 0, 0)], 0, 1))
+    assert _NO_DATA not in v and (_SIT_LINE + "1.") in v, v
+    # Control: every base zero: the box stands.
+    v = _cheat_list(html, _judged([th._check("rx1", 0, 0), _sit_check("rs", 0, 0)], 0, 0))
+    assert _NO_DATA in v and (_SIT_LINE + "0.") in v, v
+
+
+def test_xj_c10_a_sitting_judged_game_is_a_judged_game():
+    check_c10_a_sitting_judged_game_is_a_judged_game(page.CHEAT_PAGE_HTML)

@@ -1356,8 +1356,18 @@ async function viewCheats(stale){
   function laneCounts(o){return laneKeys(o).map(function(k){return laneName(k)+" "+fmtInt(o[k]);}).join(", ");}
   if(hasRev)add(viewEl,el("p",{text:"Games judged under the loaded rule set, of the games that ended in the last "+days+" days: "+laneCounts(gj)+"."}));
   if(hasAll&&(!hasRev||laneCounts(ga)!==laneCounts(gj)))add(viewEl,el("p",{class:"muted",text:"Games judged under any rule set, retired ones included, of the games that ended in the last "+days+" days: "+laneCounts(ga)+"."}));
+  // The sitting checks' base (the games whose sitting was judged under the loaded rule set) is a count of its
+  // own: a game can be judged there and in no evidence lane.
+  const sit=num(c.games_judged_sitting);
+  if(sit!==null)add(viewEl,el("p",{text:"Games whose sitting was judged under the loaded rule set (the base of the sitting checks), of the games that ended in the last "+days+" days: "+fmtInt(sit)+"."}));
+  // "No game was judged" clears the whole list: said only when every base the answer holds is zero (the lanes,
+  // the sittings and every counted check's own base).
+  const bases=[hasRev?maxOf(gj):(hasAll?maxOf(ga):null),sit];
+  cheatGroups(c).forEach(function(g){(Array.isArray(g.checks)?g.checks:[]).forEach(function(k){if(k.counted!==false)bases.push(baseOf(k));});});
+  const known=bases.filter(function(b){return b!==null;});
+  const noneJudged=known.length>0&&Math.max.apply(null,known)===0;
   if(c.rules_state&&c.rules_state!=="loaded")add(viewEl,emptyBox(c.rules_state==="absent"?"No rule set is loaded, so no check runs.":"The rule set failed to load, so no check runs.","The checks below are what the server knows of; none of them judged a game."));
-  else if((hasRev&&maxOf(gj)===0)||(hasAll&&maxOf(ga)===0))add(viewEl,emptyBox("No data yet: no game that ended in the last "+days+" days was judged under the loaded rule set.",(OVERVIEW&&OVERVIEW.judging&&OVERVIEW.judging.on===false)?"Judging is off.":"Rates appear once games have been judged."));
+  else if(noneJudged)add(viewEl,emptyBox("No data yet: no game that ended in the last "+days+" days was judged under the loaded rule set.",(OVERVIEW&&OVERVIEW.judging&&OVERVIEW.judging.on===false)?"Judging is off.":"Rates appear once games have been judged."));
   const groups=cheatGroups(c);
   if(!groups.length){add(viewEl,emptyBox("The server sent no cheat list."));return;}
   groups.forEach(function(g,i){
