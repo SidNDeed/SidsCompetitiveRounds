@@ -10,7 +10,7 @@ No database: the lane views are made-up views that read their rows through
 the session the page hands them and decode stored values the way the four
 real admin views do (json.loads on a str: seat_evidence._jsonv,
 combat_evidence._jsonv). The page asks for a view's stored JSON as its own
-text (admin_cheat_page._cp_view_sql), and the stand-in answers it so. Rules, players and keys are MADE UP; the
+text (admin_cheat_page._cp_view_as_text), and the stand-in answers it so. Rules, players and keys are MADE UP; the
 Steam ids are Sid's own test accounts."""
 import json
 
@@ -55,12 +55,12 @@ class _World(fa._World):
         self.payloads = list(payloads)
 
     def answer(self, sql, p):
-        if sql in (cp._cp_view_sql(V_FIND), cp._cp_view_sql(V_REC)):
+        if sql in (cp._cp_view_as_text(V_FIND), cp._cp_view_as_text(V_REC)):
             assert "AS text)" in sql, sql
-        if sql == cp._cp_view_sql(V_FIND):
+        if sql == cp._cp_view_as_text(V_FIND):
             return [dict({k: v for k, v in r.items() if k != "details"}, cp_text_details=json.dumps(r["details"]))
                     for r in self.store if r["scope"] == "game" and r["dedup_key"] == p["k"]]
-        if sql == cp._cp_view_sql(V_REC):
+        if sql == cp._cp_view_as_text(V_REC):
             return [{"id": 10 + i, "attach_key": ROOM, "seat_player_id": PA, "other_player_id": PB,
                      "cp_text_payload": json.dumps(x)} for i, x in enumerate(self.payloads)]
         return super().answer(sql, p)

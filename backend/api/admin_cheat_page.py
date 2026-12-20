@@ -2921,7 +2921,7 @@ def full_follow(rows):
 # rm R28, rt T10, T13, T14: the jsonb columns the four admin views select and
 # decode themselves (json.loads on a str: seat_evidence._jsonv,
 # combat_evidence._jsonv). The page asks for each as its own JSON text
-# (_cp_view_sql) and decodes it once (_cp_decoded), so the driver decodes none.
+# (_cp_view_as_text) and decodes it once (_cp_decoded), so the driver decodes none.
 # `census` (card_pool_registry) is not evidence: card_evidence.register_census
 # is its one writer and stores only a dump card_measures.census_from_dump took.
 _CP_VIEW_JSONB = ("details", "measures", "payload", "record_faults", "sums")
@@ -2932,7 +2932,7 @@ CP_ASIDE_ONE = 4                         # up to this many records of one game, 
 _CP_SHAPE_ERRORS = (TypeError, LookupError, AttributeError, ValueError, ArithmeticError)
 
 
-def _cp_view_sql(sql):
+def _cp_view_as_text(sql):
     """A view's SELECT with every _CP_VIEW_JSONB column of its select list
     asked for as text, under the name _CP_VIEW_TEXT + column; any other
     statement as it is."""
@@ -2993,7 +2993,7 @@ class _CpDeadlineDb:
     """The read's session as the lane views see it. Every statement a view
     sends is first held to the request deadline (cp_deadline_check), so a
     view cannot run on past it, and asks for its stored JSON as text
-    (_cp_view_sql); its rows come back through view_row. `pair`: the two
+    (_cp_view_as_text); its rows come back through view_row. `pair`: the two
     player ids of the game. Anything else is the session's own."""
 
     def __init__(self, db, pair=()):
@@ -3013,7 +3013,7 @@ class _CpDeadlineDb:
         cp_deadline_check(self._cp_db)
         sql = getattr(clause, "text", None)
         if isinstance(sql, str):
-            asked = _cp_view_sql(sql)
+            asked = _cp_view_as_text(sql)
             clause = clause if asked == sql else _cp_text(asked)
         out = await self._cp_db.execute(clause, *args, **kwargs)
         cp_deadline_check(self._cp_db)          # rm R15: a statement that ends past it is not used

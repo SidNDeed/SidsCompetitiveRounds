@@ -18,7 +18,7 @@ Live cases FAIL rather than skip unless SEAT_EVIDENCE_TEST_PG_OPTOUT=1.
 import asyncio
 import hashlib
 import hmac
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -27,7 +27,6 @@ import cheat_page_direct
 from test_admin_cheat_page_db import S_ADMIN, S_A, _audits, data, live  # noqa: F401 (fixtures)
 
 SECRET = "made-up-tab-secret"
-NOW = datetime(2026, 12, 20, 12, 0, 0, tzinfo=timezone.utc)
 TAB = "/api/v1/admin/cheat-tab/"
 ACTION = {"overview": "cheat_tab_overview", "cheats": "cheat_tab_cheats", "findings": "cheat_tab_findings",
           "players": "cheat_tab_players", "player": "cheat_tab_player", "game": "cheat_tab_game"}
@@ -49,9 +48,17 @@ async def _tab(read, steam=S_ADMIN, action=None, **params):
 
 @pytest.fixture
 def held(live, monkeypatch):
+    import database
     import main
+
+    async def _case_db():                       # the door's own session is one of the case's database
+        async with live.sm() as db:
+            yield db
+    monkeypatch.setitem(main.app.dependency_overrides, database.get_db, _case_db)
     monkeypatch.setattr(main, "ADMIN_HMAC_SECRET", SECRET)
-    monkeypatch.setattr(cp, "_cp_now", lambda: NOW)
+    # one instant for the whole test, past the end of every game the data set holds (it is made at the run's own time)
+    now = datetime.now(timezone.utc).replace(microsecond=0) + timedelta(minutes=5)
+    monkeypatch.setattr(cp, "_cp_now", lambda: now)
     return live
 
 
