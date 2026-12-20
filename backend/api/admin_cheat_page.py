@@ -183,8 +183,9 @@ _SHOT_TOTALS = (
     ("why_gate_reloading", "instant_reload",
      "magazines of {who} in which a shot passed the firing check while the gun was reloading", "count"),
     ("sum_excess", "extra_shots", "shots of {who} beyond the magazine and its regeneration, over the game", "count"),
+    # CombatEvidenceCore CloseCycle: the first gap after the magazine emptied, at any magazine end
     ("gap_minus_rexp_min", "instant_reload",
-     "the shortest reload of {who}, minus the stated reload time", "ms"),
+     "the shortest time from {who}'s emptied magazine to the next volley, minus the stated reload time", "ms"),
     ("cx_n", "other", "magazines of {who} marked for any reason", "count"),
     ("cx_volleys", "other", "volleys of {who} in the marked magazines", "count"),
     ("cx_units", "other", "ammunition used by {who} in the marked magazines", "count"),
@@ -238,7 +239,9 @@ MEASURES = (
     # record's opponent, "this player" the one whose game sent the record
     ("seat.index", "other", "which of the two records this is", None),
     ("seat.record_conflict", "other", "two different records sent for one player", None),
-    ("seat.build_registered", "modified_client", "whether the stated mod build is a released build", None),
+    # the registry tuple holds the dll file's digest (empty unless the file was read) and has release and beta rows
+    ("seat.build_registered", "modified_client",
+     "whether the stated mod build and its file digest are registered (release or beta)", None),
     ("seat.build_version", "modified_client", "the mod version the record states", None),
     ("seat.build_variant", "modified_client", "the kind of mod build the record states", None),
     ("seat.build_commit", "modified_client", "the source revision the mod build states", None),
@@ -252,13 +255,18 @@ MEASURES = (
     ("seat.dll_state", "modified_client", "whether the mod could read its own file", None),
     ("seat.compat", "modified_client", "the mod's own check for other plugins", None),
     ("seat.published_hits", "other", "hits the other player's game published", "count"),
-    ("seat.observed_hits", "other", "bullets this player's game saw hit this player", "count"),
-    ("seat.decided_hits", "other", "hits on the other player that this player's game decided", "count"),
-    ("seat.other_received_hits", "other", "hits from this player that the other player's game recorded", "count"),
+    # SeatEvidence.cs HitEnter: imp[2] counts distinct bullets of unblocked hits; dec[0] and imp[0] count every hit
+    ("seat.observed_hits", "other", "distinct bullets this player's game saw hit this player unblocked", "count"),
+    ("seat.decided_hits", "other", "hits on the other player that this player's game decided, blocked ones included",
+     "count"),
+    ("seat.other_received_hits", "other",
+     "hits from this player that the other player's game recorded, blocked ones included", "count"),
     ("seat.published_fps", "other", "the frame rate the other player's game published", "frames per second"),
     ("seat.cadence_interval_median", "other", "the middle time between the other player's network updates", "ms"),
-    ("seat.rounds_recorded", "other", "the rounds the record holds", "count"),
-    ("seat.rounds_match", "other", "the rounds of the game's result, from this player's side", "count"),
+    # both are [this player's rounds won, the other player's rounds won]
+    ("seat.rounds_recorded", "other", "the rounds won as the record holds them: this player's, then the other's",
+     "count"),
+    ("seat.rounds_match", "other", "the rounds won in the game's result: this player's, then the other's", "count"),
     # blocks_case_*: only blocks followed by a hit that went through (review_measures.classify_blocks); a and b
     # need the hit in the other player's sent list and the block in its received list (_shooter_case): a = the
     # block arrived after that game decided the hit, b = it arrived no later and did not start
@@ -296,12 +304,15 @@ MEASURES = (
     # card evidence (card_measures.py)
 ) + tuple(
     ("b4.rar.%s.%s" % (part, rar), "card_draw", words % rar, "count" if part != "dev" else "standard deviations")
-    for part, words in (("obs", "%s cards offered"), ("exp", "%s cards the game's draw should offer"),
-                        ("var", "the normal spread (variance) of %s cards offered"),
-                        ("dev", "%s cards offered against what the game's draw should offer"))
+    # card_measures: the rarity sums run over counted hands only (a hand left out adds nothing)
+    for part, words in (("obs", "%s cards offered in counted hands"),
+                        ("exp", "%s cards the game's draw should offer in counted hands"),
+                        ("var", "the normal spread (variance) of %s cards offered in counted hands"),
+                        ("dev", "%s cards offered in counted hands against what the game's draw should offer"))
     for rar in ("common", "uncommon", "rare")
 ) + (
-    ("b4.rar.games", "other", "games counted for the card rarities", "count"),
+    ("b4.rar.games", "other", "games counted for the card rarities, games whose hands were all left out included",
+     "count"),
     ("b4.rar.hands", "other", "offered hands counted for the card rarities", "count"),
     ("b4.rar.slots", "other", "offered cards counted for the card rarities", "count"),
     ("b4.rar.notrun", "other", "offered hands left out of the card rarities", "count"),
@@ -319,11 +330,13 @@ MEASURES = (
     ("b4.hand.unres", "card_draw", "offered cards that are not in the recorded card list", "count"),
     ("b4.hand.notpool", "card_draw", "offered cards whose place, name or rarity does not match the game's card pool",
      "count"),
-    ("b4.hand.dup", "extra_cards", "cards offered more than once in one hand", "count"),
+    ("b4.hand.dup", "extra_cards", "copies of a card offered again in one hand, after its first", "count"),
     ("b4.hand.heldrej", "extra_cards", "offered cards the held-card rule should have refused", "count"),
     ("b4.hand.w0", "card_draw", "offered cards of a rarity the draw never gives", "count"),
-    ("b4.hand.spx", "extra_cards", "cards created for the hand beyond the cards in it", "count"),
-    ("b4.hand.spo", "extra_cards", "whether the cards created differ from the cards in the hand (1 yes, 0 no)", None),
+    # card_measures: spx = created minus shown (either sign, other players' cards left out); spo also on order
+    ("b4.hand.spx", "extra_cards", "cards created for the hand minus the cards in it", "count"),
+    ("b4.hand.spo", "extra_cards",
+     "whether the cards created differ from the cards in the hand, in number or order (1 yes, 0 no)", None),
     ("b4.hand.ds0", "other", "whether someone other than the picker created a card or sent the pick (1 yes, 0 no)",
      None),
     ("b4.hand.picked", "other", "whether a card was picked from the hand (1 yes, 0 no)", None),
@@ -398,7 +411,7 @@ MEASURES = (
     ("b2.cycle.regen_stated", "other", "ammunition regained as the record states it", "count"),
     ("b2.cycle.tail", "other", "ammunition the empty gun still allows, such as the rest of a burst", "count"),
     # combat_measures W["why"]: bits of unrelated reasons (1 over the magazine; 2, 4, 8, 16 reload reasons),
-    # so the code alone shows no one cheat
+    # so the code alone shows no one cheat; a check's test of it files by the bits it admits (CODE_BITS)
     ("b2.cycle.why", "other",
      "why the magazine was marked: a code adding 1 for too many shots and 2, 4, 8 or 16 for reload reasons", None),
     ("b2.cycle.in_rl", "instant_reload", "ammunition used after the magazine ran out, while the gun was reloading",
@@ -413,8 +426,9 @@ MEASURES = (
      "count"),
     ("b2.shot.d_reloading", "instant_reload", "whether the gun was reloading at a shot, the shooter's record minus the"
      " other's", None),
-    ("b2.shot.d_counter", "instant_reload", "the reload time left at a shot, the shooter's record minus the other's",
-     "ms"),
+    # the counter is -1 on a gun that is not reloading, and the difference takes that -1 in
+    ("b2.shot.d_counter", "instant_reload",
+     "the reload time left at a shot (-1 when not reloading), the shooter's record minus the other's", "ms"),
     ("b2.shot.d_first", "other", "the first-bullet-of-its-volley mark (1 yes, 0 no), the shooter's record minus the"
      " other's", None),
     ("b2.shot.absent", "extra_shots", "which of the two records lacks a shot", None),
@@ -447,20 +461,26 @@ MEASURES = (
     ("b2.refill.meas_rl_s", "instant_reload",
      "the reload time in the other player's record, on the shared server clock", "ms"),
     ("b2.refill.meas_rl_r", "instant_reload", "the reload time in the other player's record, in real time", "ms"),
+    # combat_measures refill pair: each d_ is the shooter's value minus the other record's
     ("b2.refill.d_rl_g", "instant_reload",
-     "the reload time on the game clock, the shooter's record against the other's", "ms"),
+     "the reload time on the game clock, the shooter's record minus the other's", "ms"),
     ("b2.refill.d_rl_s", "instant_reload",
-     "the reload time on the shared server clock, the shooter's record against the other's", "ms"),
-    ("b2.refill.d_rl_r", "instant_reload", "the reload time in real time, the shooter's record against the other's",
+     "the reload time on the shared server clock, the shooter's record minus the other's", "ms"),
+    ("b2.refill.d_rl_r", "instant_reload", "the reload time in real time, the shooter's record minus the other's",
      "ms"),
-    ("b2.refill.d_st_end", "instant_reload", "the moment a reload ended, the shooter's record against the other's",
+    ("b2.refill.d_st_end", "instant_reload", "the moment a reload ended, the shooter's record minus the other's",
      "ms"),
     ("b2.refill.owner_only_units", "instant_reload", "ammunition refilled only in the shooter's own record", "count"),
     ("b2.refill.meas_only_units", "instant_reload", "ammunition refilled only in the other player's record", "count"),
     ("b2.regen.amt", "instant_reload", "ammunition regained at once", "count"),
-    ("b2.regen.gap_g", "instant_reload", "the time between regained ammunition, on the game clock", "ms"),
-    ("b2.regen.gap_s", "instant_reload", "the time between regained ammunition, on the shared server clock", "ms"),
-    ("b2.regen.gap_r", "instant_reload", "the time between regained ammunition, in real time", "ms"),
+    # the gun's mark moves on a shot, a refill, a regain or a redraw (CombatEvidence Mark), not on regains only
+    ("b2.regen.gap_g", "instant_reload",
+     "the time from the gun's previous shot, refill, regain or redraw to regained ammunition, on the game clock", "ms"),
+    ("b2.regen.gap_s", "instant_reload",
+     "the time from the gun's previous shot, refill, regain or redraw to regained ammunition, on the server clock",
+     "ms"),
+    ("b2.regen.gap_r", "instant_reload",
+     "the time from the gun's previous shot, refill, regain or redraw to regained ammunition, in real time", "ms"),
     ("b2.regen.stream_whole", "other", "whether every regain of ammunition was recorded", None),
     ("b2.atk.d_count", "extra_shots", "attacks the shooter sent, minus attacks the other player's game received",
      "count"),
@@ -475,7 +495,7 @@ MEASURES = (
     ("b3.top.ang", "aimbot", "the angle between a bullet's flight and the one the game gives it", "milliradians"),
     ("b3.top.mask", "other", "the cards that can steer the bullet (a code)", None),
     ("b3.top.speed", "other", "the bullet's speed", "hundredths of a map unit per second"),
-    ("b3.top.dt", "other", "the time the bullet's flight was followed for", "ms"),
+    ("b3.top.dt", "other", "the time between the two states of the bullet that were compared", "ms"),
     # combat_measures W["cause"]: bits of unrelated causes, most of them the game's own physics: no one cheat
     ("b3.vchange.cause", "other",
      "what changed a bullet's flight in the shooter's game: a code adding causes, most of them the game's physics",
@@ -488,14 +508,15 @@ MEASURES = (
     ("b3.tb.gap", "aimbot", "the time from a bounce to the bullet's new direction", "ms"),
     ("b3.tb.min_gap", "aimbot", "the shortest time from a bounce to the bullet's new direction", "ms"),
     ("b3.tb.has_retarget", "aimbot", "whether the bullet took a new direction after the bounce (1 yes, 0 no)", None),
-    ("b3.tb.ang_to_me", "aimbot", "the angle between a bounced bullet's new direction and the player it flew at",
-     "milliradians"),
-    ("b3.hm.ratio_pm", "aimbot", "how much a homing bullet turned, against the turn its cards allow", "per mille"),
+    # combat_measures bounce replay: `me` is the measuring record's own player, whatever the bounce's target
+    ("b3.tb.ang_to_me", "aimbot",
+     "the angle between a bounced bullet's new direction and the player whose record this is", "milliradians"),
+    ("b3.hm.ratio_pm", "aimbot", "one homing bullet's largest turn, against the turn its cards allow", "per mille"),
     ("b3.hm.max_ratio_pm", "aimbot", "the largest turn of a homing bullet, against the turn its cards allow",
      "per mille"),
-    ("b3.hm.hist", "aimbot", "homing bullets counted by how much they turned", "count"),
+    ("b3.hm.hist", "aimbot", "updates of homing bullets counted by how much the bullet turned", "count"),
     ("b3.hm.packages", "other", "updates received for the homing bullet", "count"),
-    ("b3.counts", "other", "bullets seen and checked in the game", "count"),
+    ("b3.counts", "other", "the counts of bullets seen and checked in the game, by kind", None),
     ("b5.contact.since_c", "auto_block", "the time from a block to the shot that reached the blocking player", "ms"),
     ("b5.contact.since_ms", "auto_block",
      "the time from a block to the hit decision, as the shooter's game saw the block", "ms"),
@@ -509,9 +530,12 @@ MEASURES = (
     ("b5.pair.d_len", "other", "the length of a block, the shooter's record minus the blocking player's", "ms"),
     ("b5.pair.d_len_g", "other",
      "the length of a block on the game clock, the shooter's record minus the blocking player's", "ms"),
-    ("b5.pair.d_pred_lo", "other", "the start of a block against the expected start, lowest value", "ms"),
-    ("b5.pair.d_pred_hi", "other", "the start of a block against the expected start, highest value", "ms"),
-    ("b5.pair.frame_bound", "other", "the frame lengths of the two games during a block, added", None),
+    # combat_measures blocks: fb is the sum of the two games' frame COUNTS (fr), and d_pred -/+ fb
+    ("b5.pair.d_pred_lo", "other",
+     "the start of a block minus the expected start, less the frame counts of the two games", "ms"),
+    ("b5.pair.d_pred_hi", "other",
+     "the start of a block minus the expected start, plus the frame counts of the two games", "ms"),
+    ("b5.pair.frame_bound", "other", "the frame counts of the two games during a block, added", "count"),
     ("b5.refused.since_prev", "other", "the time since the last block at a press the game refused", "ms"),
     ("b5.refused.cd", "other", "the block's cooldown at a press the game refused", "ms"),
     ("b5.ctl.cd", "other", "the block's cooldown", "ms"),
@@ -635,7 +659,8 @@ MEASURES = (
     ("ic.seat.record_conflict", "other", "two different identity records sent for one player", None),
     ("ic.seat.conn_class", "vpn_shared", "the kind of address range the connection came from", None),
     ("ic.seat.conn_ranges", "other", "the address range list the connection was read with", None),
-    ("ic.seat.build_registered", "modified_client", "whether the stated mod build is a released build", None),
+    ("ic.seat.build_registered", "modified_client",
+     "whether the stated mod build and its file digest are registered (release or beta)", None),
     ("ic.seat.build_source", "modified_client", "the list (release or beta) the stated mod build is registered in",
      None),
     ("ic.seat.build_header_match", "modified_client",
@@ -687,14 +712,18 @@ MEASURES = (
     ("ic.seat.hp_all_owner_names", "modified_client", "the names of all code that changed game functions", None),
     ("ic.seat.rpc_names", "modified_client", "the kinds of network calls received from the other player", None),
     ("ic.seat.rpc_total", "modified_client", "network calls received from the other player", "count"),
-    ("ic.seat.send_cfg_changes", "modified_client", "changes of the network send rate during the game", "count"),
+    # IdentityClockEvidence: SerChanges counts the update (serialization) rate leaving its start value
+    ("ic.seat.send_cfg_changes", "modified_client",
+     "changes of the network update rate away from its start value during the game", "count"),
     ("ic.seat.ser_rate_start", "game_speed", "the network update rate at the start of the game", "per second"),
     ("ic.seat.ser_rate_end", "game_speed", "the network update rate at the end of the game", "per second"),
     ("ic.seat.gclk_rate_ppm", "game_speed", "the other player's game clock against this player's real clock", "ppm"),
     ("ic.seat.gclk_pairs", "other", "readings of the other player's game clock", "count"),
     ("ic.seat.gclk_span_ms", "other", "how long the other player's game clock was read", "ms"),
-    ("ic.seat.tdg_n", "other", "the other player's updates with a time reading", "count"),
-    ("ic.seat.tdg_sat", "other", "the other player's updates whose stated time step is at its limit", "count"),
+    # IdentityClockCore.Package: tdg counts only updates while the other player moved, with a positive stamp gap
+    ("ic.seat.tdg_n", "other", "the other player's updates with a time reading, while they moved", "count"),
+    ("ic.seat.tdg_sat", "other",
+     "the other player's updates while they moved whose stated time step is at its limit", "count"),
     ("ic.seat.tdg_unexplained_share", "game_speed",
      "the part of the other player's updates with a gap their stated time step does not explain (1 is all)", None),
     ("ic.seat.cad_step_ratio", "game_speed",
@@ -721,8 +750,9 @@ MEASURES = (
     ("ic.point.seat", "other", "which player the point's times are about", None),
     ("ic.point.index", "other", "the number of the point", None),
     ("ic.point.paired", "other", "whether both players recorded the point", None),
+    # icm_pt_release_pair: in position as the other record saw it, minus release as the player's own record states
     ("ic.point.release_seen_minus_stated", "game_speed",
-     "when the player was in position, the other record minus their own", "ms"),
+     "when the other record saw the player in position, minus when their own record says they could move", "ms"),
     ("ic.point.input_seen_minus_stated", "game_speed",
      "the player's first input of a point, the other record minus their own", "ms"),
     ("ic.point.shot_seen_minus_stated", "game_speed",
@@ -731,12 +761,13 @@ MEASURES = (
     ("ic.point.inpos_late", "game_speed", "how late the player was in position at a point's start", "ms"),
     ("ic.point.input_after_inpos", "game_speed", "the time from being in position to the first input", "ms"),
     ("ic.point.move_after_inpos", "game_speed", "the time from being in position to the first movement", "ms"),
-    ("ic.point.seen_aim_first", "game_speed", "the first aim movement after a point's start, as the other game saw it",
-     "ms"),
+    # IdentityClockCore.PointPkg: first aim change and first movement are read only once the player is in position
+    ("ic.point.seen_aim_first", "game_speed",
+     "the first aim movement once in position, from a point's start, as the other game saw it", "ms"),
     ("ic.point.seen_shot_first", "game_speed", "the first shot after a point's start, as the other game saw it", "ms"),
     ("ic.point.seen_in_first", "game_speed", "the first input after a point's start, as the other game saw it", "ms"),
-    ("ic.point.seen_move_first", "game_speed", "the first movement after a point's start, as the other game saw it",
-     "ms"),
+    ("ic.point.seen_move_first", "game_speed",
+     "the first movement once in position, from a point's start, as the other game saw it", "ms"),
     # IdentityClockCore.PointPkg reads in-position and first input BEFORE the update that sets them: td_* include
     # the update that put the player in position, gap_max and n_pk the update with their first input
     ("ic.point.seen_td_max", "other",
@@ -1292,12 +1323,90 @@ def filing_measures(rule):
     return keep
 
 
+# A reason code that adds bits, each bit the reason one cheat names: its
+# largest value and the cheat of each bit. b2.cycle.why is written by
+# CombatEvidenceCore.CloseCycle and combat_measures.rebuild_cycle: 1 more
+# shots than the magazine and its regeneration hold (extra shots); 2 shots
+# after the magazine ran out while the gun reloaded, 4 a volley sooner than
+# the stated reload time after a timed reload, 8 a shot that found the gun
+# reloading, 16 (own gun only) a shot that passed the firing check while the
+# gun reloaded (each a reload reason, as the rec.tot_* totals file them).
+# owner_gate_flags and vchange.cause stay with no cheat: their bits describe
+# the gun's or the bullet's state, not a reason any one cheat names.
+CODE_BITS = {
+    "b2.cycle.why": (31, {1: "extra_shots", 2: "instant_reload", 4: "instant_reload", 8: "instant_reload",
+                          16: "instant_reload"}),
+}
+
+
+def _code_conjunction(node, negated, leaves, rest):
+    """The comparisons one conjunction requires together (as
+    _conjunction_leaves), and its other parts in `rest`."""
+    for x in node[1]:
+        x, neg = _strip_not(x, negated)
+        if not isinstance(x, tuple) or not x:
+            continue
+        if x[0] == "op":
+            leaves.append((x, neg))
+        elif x[0] in ("all", "any") and (x[0] == "all") != neg:
+            _code_conjunction(x, neg, leaves, rest)
+        else:
+            rest.append((x, neg))
+
+
+def _code_walk(node, negated, out):
+    """Adds to `out` (name, [leaf tests]) for the comparisons of each code
+    measure (CODE_BITS) that one conjunction requires together; one inside a
+    disjunction alone."""
+    node, negated = _strip_not(node, negated)
+    if not isinstance(node, tuple) or not node:
+        return
+    if node[0] in ("all", "any"):
+        if (node[0] == "all") != negated:
+            leaves, rest = [], []
+            _code_conjunction(node, negated, leaves, rest)
+            groups = {}
+            for leaf, neg in leaves:
+                got = _leaf_test(leaf, neg)
+                if got is not None and got[0] in CODE_BITS:
+                    groups.setdefault(got[0], []).append(got)
+            out.extend(groups.items())
+            for x, neg in rest:
+                _code_walk(x, neg, out)
+        else:
+            for x in node[1]:
+                _code_walk(x, negated, out)
+    elif node[0] == "op":
+        got = _leaf_test(node, negated)
+        if got is not None and got[0] in CODE_BITS:
+            out.append((got[0], [got]))
+
+
+def code_cheats(rule):
+    """The cheats a rule's tests of a reason code show (CODE_BITS): a cheat
+    counts when every value other than 0 that the comparisons of one
+    conjunction admit carries a bit of that cheat (`why == 1` extra shots,
+    `why >= 2` instant reload, `why != 0` none of them, `why == 3` both)."""
+    out = []
+    _code_walk(getattr(rule, "when", None), False, out)
+    cheats = set()
+    for name, items in out:
+        top, bits = CODE_BITS[name]
+        admitted = [v for v in range(1, top + 1) if all(t(abs(v) if a else v) for _n, a, t, _c in items)]
+        if not admitted:
+            continue
+        for cheat in set(bits.values()):
+            if all(any(v & b and c == cheat for b, c in bits.items()) for v in admitted):
+                cheats.add(cheat)
+    return cheats
+
+
 def rule_cheat(rule):
     """The cheat of a rule: the key `cheat` the rule set states, when it holds
     one of CHEAT_KEYS; else a sitting kind by its table, read at the counted
     measure only (SITTING_FILED_BY); else the first cheat (in Sid's order)
-    among those its filing measures map to (filing_measures); `other` when
-    none.
+    among those its filing measures map to (filing_measures) and its tests of
+    a reason code show (code_cheats); `other` when none.
 
     Apart from a comparison that requires none of what its measure shows
     (condition_measures), the rule form does not say which comparison is the
@@ -1317,7 +1426,7 @@ def rule_cheat(rule):
             if c:
                 return c
         return "other"
-    cheats = {measure_info(n)[0] for n in filing_measures(rule)}
+    cheats = {measure_info(n)[0] for n in filing_measures(rule)} | code_cheats(rule)
     for key in CHEAT_KEYS:
         if key != "other" and key in cheats:
             return key
