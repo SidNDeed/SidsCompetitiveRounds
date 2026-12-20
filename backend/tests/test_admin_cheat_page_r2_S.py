@@ -134,10 +134,11 @@ def test_r2_2_a_sitting_finding_whose_key_names_another_player_names_nobody_in_i
         it = _item(_sitting(kind), {"items": [dict(SIT_ITEM)]}, scope="sitting", dk=dk)
         assert it["about_state"] == "unknown" and _marks(it) == UNKNOWN, kind
         assert _no_player_named(it["sentence"]) and "points at" not in it["sentence"], (kind, it["sentence"])
-    # control: the same rate_vs_own finding under the game's own key names PA through the same lines
+    # control: the same rate_vs_own finding under the game's own key names PA through the same lines (and
+    # only PA: lane XS C12, the opponent has no attributed role)
     it = _item(_sitting("sitting.rate_vs_own"), {"items": [dict(SIT_ITEM)]}, scope="sitting", dk=SIT_DK)
     assert it["about_state"] == "named" and _marks(it) == [("p1", True, "marked"), ("p2", False, None)]
-    assert it["sentence"].startswith("PlayerA hit 50.0 percent of their shots against PlayerB")
+    assert it["sentence"].startswith("PlayerA hit 50.0 percent of their shots against the other player")
 
 
 # -- 3: `truncated` is whole only when absent or exactly the bool false ----------------------
@@ -301,7 +302,7 @@ def test_r2_38_a_sitting_fraction_too_large_for_a_float_is_shown_as_no_number():
         json.dumps(it, allow_nan=False)
     rate = _item(_sitting("sitting.rate_vs_own"), {"items": [{"subject_is_lo": True, "r": HUGE, "o": HUGE}]},
                  scope="sitting", dk=SIT_DK)
-    assert rate["sentence"] == "PlayerA hit ? percent of their shots against PlayerB on 2026-12-18."
+    assert rate["sentence"] == "PlayerA hit ? percent of their shots against the other player on 2026-12-18."
     assert cp._cp_pct(0.54) == 54.0 and cp._cp_pct(3) == 300.0                     # control
 
 

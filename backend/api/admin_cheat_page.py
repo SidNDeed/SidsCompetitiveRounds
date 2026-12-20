@@ -2419,12 +2419,14 @@ def finding_item(row, rules_by_id, rs, *, orders=None):
         lines = []
         # ONE source: a line names a player only when proof S named the finding (`marked`, from the same
         # sitting_subjects); a finding that names nobody gets neutral words and no "points at" sentence.
+        # Within a named finding a line names only a player the attribution names (role marked or
+        # witness): a rate finding marks its subject alone, so its opponent is "the other player".
         named = marked is not None
         subjects = sitting_subjects(row["dedup_key"], details) if named else [(None, None)] * len(items)
         for it, (subj, opp) in zip(items, subjects):
             nm = {p: (pl["name"] or pl["steam_id"]) for p, pl in
                   ((k, next((x for x in players if x["steam_id"] == pid.get(k)), None)) for k in (subj, opp))
-                  if pl is not None and p is not None}
+                  if pl is not None and p is not None and pl["role"] in ("marked", "witness")}
             first = "one player" if named else "One player"
             line = sitting_sentence(rule, it, (nm.get(subj, first), nm.get(opp, "the other player")), day,
                                     points=named)

@@ -252,3 +252,22 @@ def test_xs_c7_a_stored_array_holding_a_number_that_decodes_as_infinity_still_an
     # control: finite numbers, lists and objects pass whole
     ok = _item(rule, {"items": [{"seat": 0, "n": [1, 2.5], "m": {"deep": [3]}}]}, orders=ORD)
     assert {n["name"]: n["value"] for n in ok["numbers"][0]} == {"n": [1, 2.5], "m": {"deep": [3]}}
+
+
+# -- C12: a sentence names only an attributed player ----------------------------------------------
+
+def test_xs_c12_a_rate_finding_that_marks_one_player_names_only_that_player():
+    rule = _sitting("sitting.rate_vs_own")
+    it = _item(rule, {"items": [dict(SIT_ITEM)]}, scope="sitting", dk=SIT_DK)
+    assert _marks(it) == [("p1", True, "marked"), ("p2", False, None)]
+    assert it["sentence"] == ("PlayerA hit 50.0 percent of their shots against the other player on 2026-12-18; "
+                              "their own rate elsewhere is 30.0 percent."), it["sentence"]
+    itb = _item(rule, {"items": [dict(SIT_ITEM, subject_is_lo=False)]}, scope="sitting", dk=SIT_DK)
+    assert _marks(itb) == [("p1", False, None), ("p2", True, "marked")]
+    assert itb["sentence"].startswith("PlayerB hit 50.0 percent of their shots against the other player")
+    assert "PlayerA" not in itb["sentence"] and STEAM_A not in itb["sentence"]
+    # control: the opponent kinds mark the opponent and hold the subject as witness: both attributed, both named
+    for kind in ("sitting.binomial_vs_own", "sitting.step_ratio"):
+        op = _item(_sitting(kind), {"items": [dict(SIT_ITEM)]}, scope="sitting", dk=SIT_DK)
+        assert _marks(op) == [("p1", False, "witness"), ("p2", True, "marked")], kind
+        assert op["sentence"].startswith("PlayerA's") and "PlayerB" in op["sentence"], (kind, op["sentence"])
