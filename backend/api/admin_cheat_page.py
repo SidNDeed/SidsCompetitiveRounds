@@ -2013,11 +2013,12 @@ def rule_allowed_names(rule):
 
 def foreign_names(values, allowed=()):
     """The names in `values` that a clean client does not carry and the
-    check does not allow, in order, each once."""
+    check does not allow, in order, each once. An empty name (nothing but
+    white space) is no name: it is never found."""
     out = []
     for v in values or ():
-        if (not isinstance(v, str) or v in (MOD_PLUGIN_ID, INTEROP_ID) or v.startswith(HARMONY_AUTO_PREFIX)
-                or v in allowed):
+        if (not isinstance(v, str) or not v.strip() or v in (MOD_PLUGIN_ID, INTEROP_ID)
+                or v.startswith(HARMONY_AUTO_PREFIX) or v in allowed):
             continue
         if v not in out:
             out.append(v)

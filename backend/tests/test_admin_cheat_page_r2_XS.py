@@ -206,3 +206,21 @@ def test_xs_c2_a_name_allowed_as_a_patch_owner_is_still_found_in_the_plugin_list
     # control: ALLOWED in the plugin list stays allowed
     ok = _item(rule, {"items": [{"witness": 0, "plugins": [ALLOWED], "owners": []}]}, orders=ORD)
     assert ok["plugin"] is None
+
+
+# -- C3: an empty plugin name is no name ---------------------------------------------------------
+
+def test_xs_c3_an_empty_plugin_name_accuses_nobody_and_makes_no_history_row():
+    rule = _plug_rule()
+    for empty in ([""], ["", "   "], ["", cp.MOD_PLUGIN_ID]):
+        det = {"items": [{"seat": 0, "plugins": empty}]}
+        it = _item(rule, det, orders=ORD)
+        assert it["plugin"] is None, (empty, it["plugin"])
+        assert it["sentence"] == cp.rule_sentence(rule) and "client had a plugin" not in it["sentence"], empty
+        assert cp.player_plugins(STEAM_A, [it]) == [] and cp.player_plugins(STEAM_B, [it]) == [], empty
+        assert cp.plugin_rows([_row(rule.id, det)], {rule.id: rule}, ORD) == [], empty
+        assert cp.foreign_names(empty) == [], empty
+    # control: a real name beside an empty one is found, on the player whose record holds it
+    it = _item(rule, {"items": [{"seat": 0, "plugins": ["", X]}]}, orders=ORD)
+    assert it["plugin"]["names"] == [X]
+    assert {b["steam_id"]: b["names"] for b in it["plugin"]["by_player"]} == {STEAM_A: [X]}
