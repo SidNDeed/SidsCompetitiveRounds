@@ -695,7 +695,9 @@ def cp_target(request, read, parsed=None):
     is absent or empty; an argument the read's parsing refused is held as
     the text sent, never as a parsed value. Then other query names, as
     text, up to CP_ASKED_MAX parameters, each name and text value cut to
-    CP_ASKED_CHARS. `refused` is the detail of the 400 the read answers (its
+    CP_ASKED_CHARS; names that are equal only once they are cut keep every
+    value: that name then holds the list of their values, in the query's
+    order. `refused` is the detail of the 400 the read answers (its
     first refused argument, in the read's order), or None. t_steam / t_match
     hold only a value that passed the read's own parsing (a steam id of the
     read's form; a full game id), never looked up: a refused value is never
@@ -714,10 +716,21 @@ def cp_target(request, read, parsed=None):
         else:
             raw = _cp_arg(request, k)
             asked[k] = None if raw is None else _cp_clip(raw)
+    used, kept, met = frozenset(asked), len(asked), set()
     for k, v in request.query_params.items():
-        if len(asked) >= CP_ASKED_MAX:
+        if k in used:
+            continue
+        if kept >= CP_ASKED_MAX:                # parameters are counted, not names: a list grows the row too
             break
-        asked.setdefault(_cp_clip(k), _cp_clip(v))
+        kept += 1
+        name, value = _cp_clip(k), _cp_clip(v)
+        if name not in asked:
+            asked[name] = value
+        elif name in met:
+            asked[name].append(value)
+        else:
+            asked[name] = [asked[name], value]
+            met.add(name)
     t_steam = t_match = None
     for p in named:
         v = values.get(p)

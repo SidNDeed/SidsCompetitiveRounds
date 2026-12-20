@@ -163,3 +163,26 @@ def test_rt_5_the_release_of_the_last_views_savepoint_is_held_to_the_deadline(mo
             assert (e.value.status_code, e.value.detail) == (503, "cheat_page_slow")
         assert len(released) == 4
 
+
+# -- T6: two long names that share their first 64 characters keep both values -------------------------------
+
+def _asked(query):
+    got = cp.cp_target(dx.fb._req(dx.ROOT + "game", query=("match_id=" + dx.MATCH + query).encode()), "game")
+    return got[2]
+
+
+def test_rt_6_two_names_equal_once_cut_keep_both_values():
+    stem = "n" * 64
+    asked = _asked("&%sone=v1&%stwo=v2&%sthree=v3" % (stem, stem, stem))
+    assert asked[stem] == ["v1", "v2", "v3"], asked
+    # control: names that differ inside the 64 characters stay apart
+    asked = _asked("&aone=v1&atwo=v2")
+    assert (asked["aone"], asked["atwo"]) == ("v1", "v2")
+
+
+def test_rt_6_the_row_still_keeps_a_bounded_number_of_parameters():
+    stem = "n" * 64
+    asked = _asked("".join("&%s%02d=v%d" % (stem, i, i) for i in range(60)))
+    own = [k for k, _parse in cp.CP_ARGS["game"]]
+    assert len(asked[stem]) == cp.CP_ASKED_MAX - len(own), asked
+
