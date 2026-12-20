@@ -394,12 +394,49 @@ def test_r1_31_cheat_totals_come_from_the_rows_of_the_check_figures(live, monkey
 def test_r1_40_cheats_returns_no_row_per_rule_and_game(live, monkeypatch):
     s = Seed(live)
     for _ in range(12):
-        s.finding(R_COMBAT, s.match(), [{"ms": 0}])
+        mid = s.match()
+        s.progress("combat_games", mid, REV)         # each game is in the check's base (item C)
+        s.finding(R_COMBAT, mid, [{"ms": 0}])
     seen = _recorder(monkeypatch)
     d = _docs(_get(live, "cheats"))[R_COMBAT]
     assert d["games_fired"] == 12
     big = [(sql[:60], len(rows)) for sql, rows in seen if len(rows) >= 12]
     assert big == []
+
+
+def test_z3_c_games_fired_counts_only_games_of_the_checks_own_base(live):
+    # ORDER-5Z item C: a rate never passes 100. A finding of the loaded rule set on a game that its
+    # check's base does not hold (the lane's progress row carries another revision, no revision, or
+    # there is no row) is out of games_fired and rate_pct, and still in times_fired and the findings read.
+    s = Seed(live)
+    judged = s.match()
+    s.progress("combat_games", judged, REV)
+    s.finding(R_COMBAT, judged, [{"ms": 0}])
+    other_rev = s.match()
+    s.progress("combat_games", other_rev, OLD_REV)
+    s.finding(R_COMBAT, other_rev, [{"ms": 0}])
+    no_rev = s.match()
+    s.progress("combat_games", no_rev, None)
+    s.finding(R_COMBAT, no_rev, [{"ms": 0}])
+    s.finding(R_COMBAT, s.match(), [{"ms": 0}])     # no progress row at all
+    # the sitting check's base is the sitting pass's: one game taken in under the loaded revision
+    s._do("INSERT INTO review_cursor (name, rules_rev) VALUES ('sittings', :r)", {"r": REV})
+    seen = s.match()
+    s._do("INSERT INTO review_seen (match_id, created_at) VALUES (:m, :t)", {"m": seen, "t": s.now})
+    s.sitting(seen, True, "2026-11-05")
+    s.sitting(judged, True, "2026-11-06")            # judged in the combat lane, not by the sitting pass
+    docs = _docs(_get(live, "cheats"))
+    d = docs[R_COMBAT]
+    assert (d["games_judged_this_rule_set"], d["times_fired"], d["games_fired"], d["rate_pct"]) == (1, 4, 1, 100.0)
+    d = docs[R_SIT]
+    assert (d["games_judged_this_rule_set"], d["times_fired"], d["games_fired"], d["rate_pct"]) == (1, 2, 1, 100.0)
+    assert len(_get(live, "findings")["items"]) == 6
+    # control: once the other three games are judged under the loaded revision, they count
+    s._do("UPDATE combat_games SET evaluated_rev = :r", {"r": REV})
+    s.progress("combat_games", next(it["game"]["match_id"] for it in _get(live, "findings", rule=R_COMBAT)["items"]
+                                    if it["game"]["match_id"] not in (judged, other_rev, no_rev)), REV)
+    d = _docs(_get(live, "cheats"))[R_COMBAT]
+    assert (d["games_judged_this_rule_set"], d["times_fired"], d["games_fired"], d["rate_pct"]) == (4, 4, 4, 100.0)
 
 
 # -- C5 (28, 29, 32) -----------------------------------------------------------------------------------

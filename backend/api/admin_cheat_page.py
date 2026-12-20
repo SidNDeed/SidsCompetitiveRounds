@@ -1500,18 +1500,30 @@ JUDGED_SQL = _judged_sql()
 # loaded rule id (`kind` 'rule') and a row per cheat (`kind` 'cheat'), both from
 # the same rows `fm`; a rule id outside the loaded set is `other` in games AND
 # in findings. No row per (rule, game) pair leaves the database.
+# A rule's `games` counts only the games of its own base (`in_base`): the games
+# judged for it under the loaded revision, its lane's j_<lane> or, for a
+# sitting check, s_j (`:bases` names each loaded rule id's base, rule_base). So
+# games fired over games judged never passes 100. `n` (times fired), `players`
+# and the cheat rows count every finding of the window.
 RULE_STATS_SQL = """
-WITH """ + window_cte("m.id, m.player1_id, m.player2_id") + """,
-map AS (SELECT x.rule_id, x.cheat
-          FROM unnest(CAST(:rids AS varchar[]), CAST(:cheats AS varchar[])) AS x(rule_id, cheat)),
+WITH """ + window_cte("m.id, m.player1_id, m.player2_id, m.ended_at") + """,
+""" + judged_ctes() + """,
+""" + SITTING_JUDGED + """,
+base AS (""" + " UNION ALL ".join("SELECT CAST('%s' AS text) b, id FROM j_%s" % (l, l) for l in LANES) + """
+         UNION ALL SELECT CAST('sitting' AS text), id FROM s_j),
+map AS (SELECT x.rule_id, x.cheat, x.base
+          FROM unnest(CAST(:rids AS varchar[]), CAST(:cheats AS varchar[]), CAST(:bases AS text[]))
+               AS x(rule_id, cheat, base)),
 fm AS (SELECT f.rule_id, COALESCE(map.cheat, 'other') cheat, f.match_id, f.computed_at,
-              m.player1_id, m.player2_id
+              m.player1_id, m.player2_id,
+              EXISTS (SELECT 1 FROM base WHERE base.b = map.base AND base.id = f.match_id) in_base
          FROM seat_evidence_findings f JOIN m ON m.id = f.match_id
          LEFT JOIN map ON map.rule_id = f.rule_id
         WHERE f.rules_rev = CAST(:rev AS varchar)),
 pp AS (SELECT rule_id, player1_id p FROM fm UNION ALL SELECT rule_id, player2_id FROM fm),
 pc AS (SELECT rule_id, count(DISTINCT p) players FROM pp GROUP BY rule_id)
-SELECT CAST('rule' AS text) kind, fm.rule_id k, count(*) n, count(DISTINCT fm.match_id) games,
+SELECT CAST('rule' AS text) kind, fm.rule_id k, count(*) n,
+       count(DISTINCT fm.match_id) FILTER (WHERE fm.in_base) games,
        max(fm.computed_at) last_at, max(pc.players) players
   FROM fm LEFT JOIN pc ON pc.rule_id = fm.rule_id
  GROUP BY fm.rule_id
@@ -1525,6 +1537,12 @@ SELECT f.rule_id, (m.ended_at AT TIME ZONE 'UTC')::date AS day, count(*) n
  WHERE """ + WINDOW_GAME + """
    AND f.rules_rev = CAST(:rev AS varchar)
  GROUP BY f.rule_id, (m.ended_at AT TIME ZONE 'UTC')::date"""
+
+
+def rule_base(rule):
+    """The base of a check's rate, as JUDGED_SQL's rows name it: 'sitting'
+    for a sitting check (C2), else the check's lane."""
+    return "sitting" if rule.scope == "sitting" else rule_lane(rule)
 
 
 def sitting_subjects(dedup_key, details):
@@ -1603,7 +1621,9 @@ async def build_cheats(db, days, now=None):
     rids = sorted(rules_by_id)
     stats, by_cheat = {}, {}
     for r in await _cp_rows(db, RULE_STATS_SQL, {"since": since, "rev": rev, "rids": rids,
-                                                 "cheats": [rule_cheat(rules_by_id[x]) for x in rids]}):
+                                                 "cheats": [rule_cheat(rules_by_id[x]) for x in rids],
+                                                 "bases": [rule_base(rules_by_id[x]) for x in rids],
+                                                 "cursor": SITTING_CURSOR}):
         (stats if r["kind"] == "rule" else by_cheat)[r["k"]] = r
     daily_since = _since(BOUNDS["DAILY_DAYS"], now)
     daily = {}
@@ -1614,9 +1634,9 @@ async def build_cheats(db, days, now=None):
     groups = {k: [] for k in CHEAT_KEYS}
     for rule in (rs.rules if rs is not None else ()):
         doc = rule_doc(rule)
-        lane = doc["lane"]
-        # C2: a sitting check's base is the sitting pass's own progress
-        j = (judged.get("sitting") if rule.scope == "sitting" else judged.get(lane)) or {}
+        # C2: a sitting check's base is the sitting pass's own progress; RULE_STATS_SQL
+        # counts games_fired inside the same base (rule_base)
+        j = judged.get(rule_base(rule)) or {}
         n_judged, n_rev = int(j.get("n") or 0), int(j.get("n_rev") or 0)
         s = stats.get(rule.id)
         counted = rule.effect == "flag"
