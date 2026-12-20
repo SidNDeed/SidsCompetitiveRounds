@@ -18,8 +18,9 @@ sys.path.insert(0, os.path.join(HERE, "..", "api"))
 sys.path.insert(0, HERE)
 
 import admin_cheat_page as cp  # noqa: E402
+import cheat_page_direct  # noqa: E402
 from test_admin_cheat_page_fix_c import (  # noqa: E402,F401  (live: the module fixture)
-    R_COMBAT, R_SIT, REV, Seed, _call, _docs, _get, ROOT, live)
+    R_COMBAT, R_SIT, REV, S_ADMIN, Seed, _docs, _get, live)
 
 
 # -- R16: a flag on a game that is not ranked is in no window ----------------------------------------------
@@ -93,7 +94,7 @@ def test_rm_18_an_overlong_stored_integer_is_shown_as_unknown_on_every_read(live
     assert "7" in json.dumps(items[small]["numbers"])                     # control: an ordinary number shows
     for read, params in (("overview", {}), ("cheats", {}), ("players", {}), ("player", {"id": live.ids["slo"]}),
                          ("game", {"match_id": mid})):
-        st, body = live.run(_call(ROOT + "/" + read, live.token, **params))
+        st, body = live.run(cheat_page_direct.call(live.sm, read, S_ADMIN, **params))
         assert st == 200, (read, st, body)
 
 
