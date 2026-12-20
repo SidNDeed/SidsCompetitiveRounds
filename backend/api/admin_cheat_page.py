@@ -1064,14 +1064,27 @@ CP_NUL_STAND_IN = "\ufffd"     # what a NUL of the row's text is stored as (json
 
 def _cp_jsonb_text(value, hit):
     """`value` with every NUL of every string in it (keys of a dict too)
-    replaced by CP_NUL_STAND_IN; hit[0] becomes True when one was."""
+    replaced by CP_NUL_STAND_IN; hit[0] becomes True when one was. rm R27:
+    two keys of one dict that are equal only once a NUL is replaced keep
+    every value: that key then holds the list of their values, in the
+    dict's order (a NUL was replaced, so the row says `nul_replaced`)."""
     if isinstance(value, str):
         if "\x00" in value:
             hit[0] = True
             return value.replace("\x00", CP_NUL_STAND_IN)
         return value
     if isinstance(value, dict):
-        return {_cp_jsonb_text(k, hit): _cp_jsonb_text(v, hit) for k, v in value.items()}
+        out, merged = {}, set()
+        for k, v in value.items():
+            sk, sv = _cp_jsonb_text(k, hit), _cp_jsonb_text(v, hit)
+            if sk not in out:
+                out[sk] = sv
+            elif sk in merged:
+                out[sk].append(sv)
+            else:
+                out[sk] = [out[sk], sv]
+                merged.add(sk)
+        return out
     if isinstance(value, (list, tuple)):
         return [_cp_jsonb_text(v, hit) for v in value]
     return value
