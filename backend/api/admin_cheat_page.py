@@ -1504,7 +1504,10 @@ JUDGED_SQL = _judged_sql()
 # judged for it under the loaded revision, its lane's j_<lane> or, for a
 # sitting check, s_j (`:bases` names each loaded rule id's base, rule_base). So
 # games fired over games judged never passes 100. `n` (times fired), `players`
-# and the cheat rows count every finding of the window.
+# and a cheat row's `n` count every finding of the window. A cheat row's `games`
+# counts a game only when it is in the base of a check of that cheat with a finding
+# on it (`in_base`): a rule id outside the loaded set, and a check that is not
+# counted (build_cheats binds no base for it), count no game.
 RULE_STATS_SQL = """
 WITH """ + window_cte("m.id, m.player1_id, m.player2_id, m.ended_at") + """,
 """ + judged_ctes() + """,
@@ -1528,7 +1531,8 @@ SELECT CAST('rule' AS text) kind, fm.rule_id k, count(*) n,
   FROM fm LEFT JOIN pc ON pc.rule_id = fm.rule_id
  GROUP BY fm.rule_id
 UNION ALL
-SELECT CAST('cheat' AS text), fm.cheat, count(*), count(DISTINCT fm.match_id), max(fm.computed_at),
+SELECT CAST('cheat' AS text), fm.cheat, count(*), count(DISTINCT fm.match_id) FILTER (WHERE fm.in_base),
+       max(fm.computed_at),
        CAST(NULL AS bigint)
   FROM fm GROUP BY fm.cheat"""
 RULE_DAILY_SQL = """
@@ -1622,7 +1626,11 @@ async def build_cheats(db, days, now=None):
     stats, by_cheat = {}, {}
     for r in await _cp_rows(db, RULE_STATS_SQL, {"since": since, "rev": rev, "rids": rids,
                                                  "cheats": [rule_cheat(rules_by_id[x]) for x in rids],
-                                                 "bases": [rule_base(rules_by_id[x]) for x in rids],
+                                                 # a check that is not counted has no base: its
+                                                 # games_fired is null, so it counts no game
+                                                 "bases": [rule_base(rules_by_id[x])
+                                                           if rules_by_id[x].effect == "flag" else None
+                                                           for x in rids],
                                                  "cursor": SITTING_CURSOR}):
         (stats if r["kind"] == "rule" else by_cheat)[r["k"]] = r
     daily_since = _since(BOUNDS["DAILY_DAYS"], now)

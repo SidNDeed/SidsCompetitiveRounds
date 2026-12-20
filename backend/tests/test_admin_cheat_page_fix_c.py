@@ -361,10 +361,13 @@ def test_r1_26_every_judged_count_names_the_loaded_revision(live):
 # -- C1 (30, 31) and law 4 (40) -----------------------------------------------------------------------
 
 def test_r1_30_a_rule_outside_the_loaded_set_counts_alike_in_games_and_findings(live):
+    # the finding of a rule id outside the loaded set stands in Other's findings; since builder Z5 it
+    # counts no game there, because a cheat's games_fired counts only games in a check's own base and
+    # that rule id is no check of Other (test_z5_a)
     s = Seed(live)
     s.finding(R_GONE, s.match(), [{"ms": 0}])
     other = next(c for c in _get(live, "cheats")["cheats"] if c["key"] == "other")
-    assert (other["games_fired"], other["findings"]) == (1, 1)
+    assert (other["games_fired"], other["findings"]) == (0, 1)
 
 
 def _recorder(monkeypatch):
@@ -437,6 +440,40 @@ def test_z3_c_games_fired_counts_only_games_of_the_checks_own_base(live):
                                     if it["game"]["match_id"] not in (judged, other_rev, no_rev)), REV)
     d = _docs(_get(live, "cheats"))[R_COMBAT]
     assert (d["games_judged_this_rule_set"], d["times_fired"], d["games_fired"], d["rate_pct"]) == (4, 4, 4, 100.0)
+
+
+def test_z5_a_cheats_games_fired_stays_inside_its_checks_bases(live):
+    # Builder Z5: a game counts in a cheat's games_fired exactly when it counts in the games_fired of at
+    # least one of the cheat's checks, each in its own base. A loaded-revision finding on a game whose
+    # progress row carries another revision, or on a game with no progress row, is out of the cheat's
+    # games_fired and still in its findings. A note check's games_fired is null: it counts no game.
+    s = Seed(live)
+    judged = s.match()
+    s.progress("combat_games", judged, REV)
+    s.finding(R_COMBAT, judged, [{"ms": 0}])
+    other_rev = s.match()
+    s.progress("combat_games", other_rev, OLD_REV)
+    s.finding(R_COMBAT, other_rev, [{"ms": 0}])
+    no_row = s.match()
+    s.finding(R_COMBAT, no_row, [{"ms": 0}])
+    noted = s.match()
+    s.progress("combat_games", noted, REV)
+    s.finding(R_NOTE, noted, [{"ms": 0}])
+    ch = _get(live, "cheats")
+    d = _docs(ch)[R_COMBAT]
+    assert (d["times_fired"], d["games_fired"]) == (3, 1)
+    c = _cheat_of(ch, R_COMBAT)
+    assert c["key"] == "instant_reload" and [k["rule_id"] for k in c["checks"]] == [R_COMBAT]
+    assert (c["games_fired"], c["findings"]) == (1, 3)
+    n = _cheat_of(ch, R_NOTE)
+    assert n["key"] == "auto_block" and [k["rule_id"] for k in n["checks"]] == [R_NOTE]
+    assert _docs(ch)[R_NOTE]["games_fired"] is None
+    assert (n["games_fired"], n["findings"]) == (0, 1)
+    # control: once the two games are judged under the loaded revision, the cheat counts all three
+    s._do("UPDATE combat_games SET evaluated_rev = :r", {"r": REV})
+    s.progress("combat_games", no_row, REV)
+    c = _cheat_of(_get(live, "cheats"), R_COMBAT)
+    assert (c["games_fired"], c["findings"]) == (3, 3)
 
 
 # -- C5 (28, 29, 32) -----------------------------------------------------------------------------------

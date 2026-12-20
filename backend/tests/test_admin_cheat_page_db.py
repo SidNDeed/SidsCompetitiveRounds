@@ -476,6 +476,28 @@ def test_each_read_answers_200_over_the_data_set(live, data):
         assert st == 200, (read, body)
 
 
+def test_z5_b_each_cheats_games_fired_lies_between_its_checks_max_and_sum(live, data):
+    # Builder Z5, the class: a game counts in a cheat's games_fired exactly when it counts in the
+    # games_fired of at least one of the cheat's counted checks, so for every cheat of the answer
+    # max(checks' games_fired) <= cheat's games_fired <= sum(checks' games_fired) (0 with no counted check).
+    st, ch = _get(live, "cheats")
+    assert st == 200, ch
+    rows = {}
+    for c in ch["cheats"]:
+        gs = [k["games_fired"] for k in c["checks"] if k["counted"]]
+        assert all(isinstance(g, int) for g in gs), (c["key"], gs)
+        assert max(gs, default=0) <= c["games_fired"] <= sum(gs), (c["key"], c["games_fired"], gs)
+        rows[c["key"]] = (c["games_fired"], max(gs, default=0), sum(gs))
+    assert len(rows) == 10
+    # not vacuous: modified_client's checks fire on G1 and G2 (R_SEAT on both, R_WIT and R_PLUG on G1):
+    # max 2 and sum 4, and the cheat counts the two distinct games
+    assert rows["modified_client"] == (2, 2, 4)
+    # the sitting finding on G3 (the sitting pass took no game in) is a finding of its cheat and no game
+    sit = next(c for c in ch["cheats"] if any(k["rule_id"] == R_SIT for k in c["checks"]))
+    doc = next(k for k in sit["checks"] if k["rule_id"] == R_SIT)
+    assert (doc["times_fired"], doc["games_fired"]) == (1, 0) and sit["findings"] >= 1
+
+
 def test_findings_pages_follow_the_cursor_without_repeat_or_gap(live, data):
     seen, before, pages = [], None, 0
     while True:
