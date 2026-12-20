@@ -537,7 +537,7 @@ async def ice_views(db, key, rows) -> list:
     and the process clock fit."""
     seat_rows = (await db.execute(text(
         "SELECT seat_player_id, attach_key, build_version, build_variant, build_commit, "
-        "       dll_sha256, payload FROM seat_evidence WHERE stable_game_key = :k"),
+        "       dll_sha256, CAST(payload AS text) payload_text FROM seat_evidence WHERE stable_game_key = :k"),
         {"k": key})).mappings().all()
     by = {(r["seat_player_id"], r["attach_key"]): r for r in seat_rows}
     views = []
@@ -550,10 +550,13 @@ async def ice_views(db, key, rows) -> list:
                      own["dll_sha256"] or "")
         relayed = None
         if oth is not None:
-            relayed = (se._jsonv(oth["payload"]) or {}).get("other_build") or None
+            # ru: the seat record decoded once; one that is no object, or cannot be decoded, relays no build
+            # and costs this identity record nothing
+            seat_rec, _bad = se.shown_json(oth, "payload")
+            relayed = (seat_rec.get("other_build") or None) if isinstance(seat_rec, dict) else None
         fit, fit_rows = await ice_fit_for(db, r["seat_player_id"], r["post_proc"])
         views.append({"seat": r["seat_player_id"], "other": r["other_player_id"],
-                      "rec": se._jsonv(r["payload"]), "header_version": r["header_mod_version"],
+                      "rec": se.stored_record(r), "header_version": r["header_mod_version"],
                       "conflict": r["conflict_at"] is not None, "conn_class": r["conn_class"],
                       "conn_ranges": r["conn_ranges"], "post_clock": r["post_clock"],
                       "seat_build": build, "relayed_build": relayed,
@@ -578,8 +581,8 @@ async def ice_evaluate_one(db, key: str, lo, hi, regs, rs) -> tuple:
     if g["finalized_at"] is not None and (rev is None or g["evaluated_rev"] == rev):
         return "final", 0, 0, False
     rows = (await db.execute(text(
-        "SELECT id, seat_player_id, other_player_id, attach_key, payload, header_mod_version, "
-        "       conflict_at, conn_class, conn_ranges, post_clock, post_proc, lists_purged_at "
+        "SELECT id, seat_player_id, other_player_id, attach_key, CAST(payload AS text) payload_text, "
+        "       header_mod_version, conflict_at, conn_class, conn_ranges, post_clock, post_proc, lists_purged_at "
         "  FROM identity_clock_evidence "
         " WHERE stable_game_key = :k AND LEAST(seat_player_id, other_player_id) = :lo "
         "   AND GREATEST(seat_player_id, other_player_id) = :hi ORDER BY id"),
@@ -761,7 +764,7 @@ async def ice_admin_view(db, *, match_id=None, stable_game_key=None) -> dict:
     for key in keys:
         rows = (await db.execute(text(
             "SELECT e.id, e.seat_player_id, e.other_player_id, ps.steam_id seat_steam, "
-            "       po.steam_id other_steam, e.attach_key, e.payload, e.header_mod_version, "
+            "       po.steam_id other_steam, e.attach_key, CAST(e.payload AS text) payload_text, e.header_mod_version, "
             "       e.conflict_at, e.conflict_kind, e.conn_class, e.conn_ranges, e.post_clock, "
             "       e.post_proc, e.received_at, e.lists_purged_at, e.payload_bytes "
             "  FROM identity_clock_evidence e JOIN players ps ON ps.id = e.seat_player_id "
@@ -780,10 +783,14 @@ async def ice_admin_view(db, *, match_id=None, stable_game_key=None) -> dict:
                     {"m": g["match_id"]})).mappings().first()
             named, _other = se.attached_records(prs, match)
             shown = named if match is not None else list(prs)
-            views = await ice_views(db, key, shown)
+            # ru: each record decoded once; the views read the records that are objects, and one that cannot
+            # be decoded is listed, marked, and costs no other record (compared_record_ids: what fits index)
+            stored = {r["id"]: se.shown_json(r, "payload") for r in prs}
+            compared = [r for r in shown if isinstance(stored[r["id"]][0], dict)]
+            views = await ice_views(db, key, compared)
             pair = icm.icm_pair_view(views, regs)
             findings = (await db.execute(text(
-                "SELECT rule_id, rules_rev, details, flag_id FROM seat_evidence_findings "
+                "SELECT rule_id, rules_rev, CAST(details AS text) details_text, flag_id FROM seat_evidence_findings "
                 "WHERE scope = 'game' AND dedup_key = :k ORDER BY rule_id"),
                 {"k": ice_dedup_key(key, lo, hi)})).mappings().all()
             out["games"].append({
@@ -799,13 +806,15 @@ async def ice_admin_view(db, *, match_id=None, stable_game_key=None) -> dict:
                              "conn_ranges": r["conn_ranges"], "post_clock": r["post_clock"],
                              "payload_bytes": r["payload_bytes"],
                              "lists_purged": r["lists_purged_at"] is not None,
-                             "record": se._jsonv(r["payload"])} for r in prs],
+                             "record": stored[r["id"]][0],
+                             **({"record_unreadable": True} if stored[r["id"]][1] else {})} for r in prs],
                 "fits": [{"seat_index": i, "fit": _fit_out(v["fit"])} for i, v in enumerate(views)],
+                **({"compared_record_ids": [r["id"] for r in compared]} if len(compared) != len(shown) else {}),
                 "points": pair["points"],
                 "paired_points": pair["paired"],
                 "unavailable": ICE_UNAVAILABLE_ONE_SIDED if len(views) < ICE_SEATS else [],
                 "findings": [{"rule_id": f["rule_id"], "rules_rev": f["rules_rev"],
-                              "details": se._jsonv(f["details"]),
+                              **se._shown_details(f),
                               "posted_flag_id": str(f["flag_id"]) if f["flag_id"] else None}
                              for f in findings],
             })

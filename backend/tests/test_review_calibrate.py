@@ -1358,7 +1358,9 @@ def test_a_disposal_that_swallows_its_cancellation_is_abandoned_after_the_close_
     assert eng.cancelled == 1, eng.cancelled
 
 
-_RAISES_OUTSIDE_THE_CENSUS = ("utc_cutoff", "bounded")
+# ru U34 U35: _calib_rows raises _CalibUnreadable for one game; _calib_read_one, its only caller's wrapper, turns it
+# into that game's `unreadable` skip, so it never leaves the walk and names no failure word
+_RAISES_OUTSIDE_THE_CENSUS = ("utc_cutoff", "bounded", "_calib_rows")
 
 
 def _raise_places(tree):

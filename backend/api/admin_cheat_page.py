@@ -74,6 +74,7 @@ CP_LOCK_SQLSTATE = "55P03"               # PostgreSQL lock_not_available (lock_t
 CP_TARGETS = {"game": ("match_id",), "player": ("id",), "findings": ("player",)}
 CP_ASKED_MAX = 16                        # parameters kept in an audit row's "asked"
 CP_ASKED_CHARS = 64                      # characters kept of each name and value
+CP_ASKED_OTHERS = "others"               # "asked"'s list of the other query names: [[name, value], ...]
 
 BOUNDS = {
     "DAYS": (1, 7, 30),              # the windows a read takes; any other `days` is 400
@@ -1191,11 +1192,11 @@ def cp_target(request, read, parsed=None):
     None). `asked` holds first EVERY argument the read uses (CP_ARGS[read]),
     as the read uses it: the parsed value, or its default when the argument
     is absent or empty; an argument the read's parsing refused is held as
-    the text sent, never as a parsed value. Then other query names, as
-    text, up to CP_ASKED_MAX parameters, each name and text value cut to
-    CP_ASKED_CHARS; names that are equal only once they are cut keep every
-    value: that name then holds the list of their values, in the query's
-    order. `refused` is the detail of the 400 the read answers (its
+    the text sent, never as a parsed value. Then every other query
+    parameter, as text, up to CP_ASKED_MAX parameters, each name and text
+    value cut to CP_ASKED_CHARS, as one [name, value] pair of the list
+    under CP_ASKED_OTHERS, in the query's order (ru U9: each value beside
+    its own name, flat). `refused` is the detail of the 400 the read answers (its
     first refused argument, in the read's order), or None. t_steam / t_match
     hold only a value that passed the read's own parsing (a steam id of the
     read's form; a full game id), never looked up: a refused value is never
@@ -1214,21 +1215,21 @@ def cp_target(request, read, parsed=None):
         else:
             raw = _cp_arg(request, k)
             asked[k] = None if raw is None else _cp_clip(raw)
-    used, kept, met = frozenset(asked), len(asked), set()
-    for k, v in request.query_params.items():
+    # ru U9: the other query names are kept as a list of [name, value] pairs
+    # under CP_ASKED_OTHERS, one per parameter, in the query's order: names
+    # that are equal only once they are cut, or once a NUL is replaced
+    # (cp_audit_details), are never keys of one object, so no value is merged
+    # into another's and none is nested. A name is never a key of the row.
+    used, kept, others = frozenset(asked), len(asked), []
+    for k, v in request.query_params.multi_items():
         if k in used:
             continue
-        if kept >= CP_ASKED_MAX:                # parameters are counted, not names: a list grows the row too
+        if kept >= CP_ASKED_MAX:                # parameters are counted, not names
             break
         kept += 1
-        name, value = _cp_clip(k), _cp_clip(v)
-        if name not in asked:
-            asked[name] = value
-        elif name in met:
-            asked[name].append(value)
-        else:
-            asked[name] = [asked[name], value]
-            met.add(name)
+        others.append([_cp_clip(k), _cp_clip(v)])
+    if others:
+        asked[CP_ASKED_OTHERS] = others
     t_steam = t_match = None
     for p in named:
         v = values.get(p)
@@ -1647,25 +1648,24 @@ JUDGED_JOINS = " ".join("LEFT JOIN j_%s ON j_%s.id = m.id" % (l, l) for l in LAN
 # review_sitting_dirty until every sitting rule has run over it. A game is
 # judged by the sitting checks under the loaded revision when the cursor names
 # that revision, the game is in review_seen, and its sitting is not waiting.
-# rm R17, rt T9: the pass takes a game in by its creation time, but every
-# sitting rule's statement reads only games that ended at least the worker's
-# own end lag (`:lag_s`, sitting_lag_s) before it runs
-# (review_measures.POP_BASE). So the pass that took a game in examined it only
-# when it took it in (review_seen.seen_at, the marking transaction's time; the
-# rules run after it, over every marked sitting) at least that lag after the
-# game's end. A game taken in earlier than that is examined by a LATER pass
-# over its sitting, which runs only when a later game of the same pair and UTC
-# day is taken in: that game's seen_at is then the proof. Time passing proves
-# nothing: without such a row the game is in no sitting base.
+# rm R17, rt T9, ru U1 U2: every sitting rule's statement reads only games
+# that ended at least the worker's own end lag (`:lag_s`, sitting_lag_s)
+# before it runs (review_measures.POP_BASE), and a rule over completed series
+# only games whose series is complete. The game's OWN review_seen.seen_at is
+# the proof that a pass examined it in that state: the marking transaction's
+# time when the pass took it in (its rules run after it), and, each time a
+# pass has run every rule over its sitting, the time before those rules ran,
+# written only for a game that was final then (seat_evidence.sitting_pass:
+# its stamp statement). So a game is in the base only when
+# its seen_at is at least the lag after its end and, when it belongs to a
+# series, at or after that series' completion. Time passing proves nothing,
+# and no other game's row proves anything for this one.
 SITTING_CURSOR = "sittings"      # seat_evidence.CURSOR (pinned by a test)
 SITTING_JUDGED = (
     "s_j AS (SELECT m.id FROM m JOIN review_seen s ON s.match_id = m.id "
-    " WHERE (s.seen_at >= m.ended_at + make_interval(secs => CAST(:lag_s AS int)) "
-    "        OR EXISTS (SELECT 1 FROM matches m2 JOIN review_seen s2 ON s2.match_id = m2.id "
-    "             WHERE ((m2.player1_id = m.player1_id AND m2.player2_id = m.player2_id) "
-    "                 OR (m2.player1_id = m.player2_id AND m2.player2_id = m.player1_id)) "
-    "               AND (m2.ended_at AT TIME ZONE 'UTC')::date = (m.ended_at AT TIME ZONE 'UTC')::date "
-    "               AND s2.seen_at >= m.ended_at + make_interval(secs => CAST(:lag_s AS int)))) "
+    "  JOIN matches ms ON ms.id = m.id LEFT JOIN ranked_series rss ON rss.id = ms.series_id "
+    " WHERE s.seen_at >= m.ended_at + make_interval(secs => CAST(:lag_s AS int)) "
+    "   AND (ms.series_id IS NULL OR (rss.completed_at IS NOT NULL AND rss.completed_at <= s.seen_at)) "
     "   AND EXISTS (SELECT 1 FROM review_cursor c WHERE c.name = CAST(:cursor AS varchar) "
     "                 AND c.rules_rev = CAST(:rev AS varchar)) "
     "   AND NOT EXISTS (SELECT 1 FROM review_sitting_dirty d "
@@ -1998,10 +1998,10 @@ def _popf_cte():
 BASE_CTES = (judged_ctes() + ",\n" + SITTING_JUDGED + ",\n"
              "base AS (" + " UNION ALL ".join("SELECT CAST('%s' AS text) b, id FROM j_%s" % (l, l) for l in LANES)
              + "\n         UNION ALL SELECT CAST('sitting' AS text), id FROM s_j),\n"
-             "map AS (SELECT x.rule_id, x.cheat, x.base, x.wdays\n"
+             "map AS (SELECT x.rule_id, x.cheat, x.base, x.wdays, x.jbase\n"
              "          FROM unnest(CAST(:rids AS varchar[]), CAST(:cheats AS varchar[]), CAST(:bases AS text[]),\n"
-             "                      CAST(:wdays AS int[]))\n"
-             "               AS x(rule_id, cheat, base, wdays)),\n"
+             "                      CAST(:wdays AS int[]), CAST(:jbases AS text[]))\n"
+             "               AS x(rule_id, cheat, base, wdays, jbase)),\n"
              + _popf_cte() + ",\n"
              "rf AS (SELECT y.rule_id, y.f FROM unnest(CAST(:frids AS varchar[]), CAST(:fnames AS text[]))\n"
              "              AS y(rule_id, f))")
@@ -2029,7 +2029,12 @@ def in_base_test(rule_col, match_col, ended_col):
 # rt, lane SV: the games judged by a sitting check of the loaded rule set (in
 # its own window and filters), beside BASE_CTES; with the four lanes'
 # progress, the games judged by anything (JUDGED_ALL): `games_judged_all`.
-SITTING_ANY = ("s_any AS (SELECT DISTINCT s_j.id FROM map JOIN s_j ON map.base = 'sitting' JOIN m ON m.id = s_j.id "
+# ru U8: a check judges a game whether it flags or only notes, so `jbase`
+# (every loaded rule's base, its effect aside; base_binds) decides here, not
+# `base` (bound only for a counted check). JUDGED_ALL over SITTING_ANY is the
+# one computation of games_judged_all: the overview (DAYS_SQL), the cheats
+# read (RULE_STATS_SQL's 'all' row) and the player read (PLAYER_GAMES_SQL).
+SITTING_ANY = ("s_any AS (SELECT DISTINCT s_j.id FROM map JOIN s_j ON map.jbase = 'sitting' JOIN m ON m.id = s_j.id "
                "WHERE (map.wdays IS NULL OR m.ended_at > CAST(:now AS timestamptz) - make_interval(days => map.wdays)) "
                "  AND " + pop_filter_test("map.rule_id", "s_j.id") + ")")
 JUDGED_ALL = "(" + JUDGED_ANY + " OR s_any.id IS NOT NULL)"
@@ -2138,13 +2143,15 @@ def rule_filters(rule):
 def base_binds(rules_by_id):
     """The binds of BASE_CTES' `map`: per loaded rule id its cheat, its base
     (rule_base; none for a check that is not counted, so it counts no game)
-    and its own window (rule_window); and of `rf`, one (rule id, filter name)
-    pair per population filter of each loaded rule (rule_filters)."""
+    and its own window (rule_window); `jbases` its base whatever its effect
+    (ru U8: what it judged, SITTING_ANY); and of `rf`, one (rule id, filter
+    name) pair per population filter of each loaded rule (rule_filters)."""
     rids = sorted(rules_by_id)
     pairs = [(x, f) for x in rids for f in rule_filters(rules_by_id[x])]
     return {"rids": rids, "cheats": [rule_cheat(rules_by_id[x]) for x in rids],
             "bases": [rule_base(rules_by_id[x]) if rules_by_id[x].effect == "flag" else None for x in rids],
             "wdays": [rule_window(rules_by_id[x]) for x in rids], "cursor": SITTING_CURSOR,
+            "jbases": [rule_base(rules_by_id[x]) for x in rids],
             "lag_s": sitting_lag_s(),
             "frids": [x for x, _f in pairs], "fnames": [f for _x, f in pairs]}
 
@@ -3431,6 +3438,86 @@ CP_ASIDE_ONE = 4                         # up to this many records of one game, 
 _CP_SHAPE_ERRORS = (TypeError, LookupError, AttributeError, ValueError, ArithmeticError)
 
 
+# ru U3 U10 U11: each record of the full view is read ONE BY ONE, against its
+# own lane's field checks (the ones its intake applied), before any view is
+# built: a record with a field outside them is set aside alone, whatever the
+# other record holds. Three differences from intake, each because the stored
+# value is not the text sent: object keys are compared as a set (jsonb keeps
+# its own key order), a key the record lacks is not checked (the retention
+# purge removes the event lists), and the key set and its order are not
+# checked. A number where a list belongs (pt_s = 0) is outside its check:
+# unreadable, never an empty list.
+def _cp_spec_ok(check, v):
+    """seat_evidence's record check `check` (one of its combinators _I _N _S
+    _ENUM _A _L _O, which identity_clock_evidence's spec uses too) over `v`,
+    an object's keys compared as a set."""
+    kind = getattr(check, "__qualname__", "").split(".")[0]
+    names = getattr(getattr(check, "__code__", None), "co_freevars", ())
+    cells = dict(zip(names, (c.cell_contents for c in (getattr(check, "__closure__", None) or ()))))
+    if kind == "_O" and "spec" in cells:
+        spec = cells["spec"]
+        return (isinstance(v, dict) and set(v) == {k for k, _c in spec}
+                and all(_cp_spec_ok(c, v[k]) for k, c in spec))
+    if kind == "_A" and "parts" in cells:
+        parts = cells["parts"]
+        return isinstance(v, list) and len(v) == len(parts) and all(_cp_spec_ok(p, x) for p, x in zip(parts, v))
+    if kind == "_L" and "entry" in cells:
+        return isinstance(v, list) and len(v) <= cells["cap"] and all(_cp_spec_ok(cells["entry"], x) for x in v)
+    if kind == "_N" and "inner" in cells:
+        return v is None or _cp_spec_ok(cells["inner"], v)
+    return bool(check(v))
+
+
+def _cp_in_order(v, order):
+    """`v` with its keys in `order` when it is an object of exactly those keys,
+    else `v` (a check that compares key order then reads it as stored)."""
+    order = list(order)
+    return {k: v[k] for k in order} if isinstance(v, dict) and set(v) == set(order) else v
+
+
+def cp_record_fault(lane, rec):
+    """The first key of the stored record `rec` of `lane` outside its lane's
+    own field check (see above), "record" when it is not an object, or None.
+    Any error a check raises is a fault of that key."""
+    if not isinstance(rec, dict):
+        return "record"
+    import seat_evidence as _se
+    if lane in ("seat", "identity_clock"):
+        if lane == "seat":
+            spec = _se.RECORD_SPEC
+        else:
+            import identity_clock_evidence as _ice
+            spec = _ice.RECORD_SPEC
+        checks = [(k, (lambda c: lambda v: _cp_spec_ok(c, v))(c)) for k, c in spec]
+    elif lane == "card":
+        import card_measures as _cm
+        omit = _cm.W["omit_keys"]
+        checks = [(k, (lambda f, k: lambda v: f(_cp_in_order(v, omit) if k == "omit" else v))(f, k))
+                  for k, f in _cm._FIELD.items()]
+    elif lane == "combat":
+        import combat_measures as _cbm
+        try:
+            amend = bool(_cbm.amended(rec))
+        except Exception:                     # noqa: BLE001 -- the key the amendment reads
+            return "caps"
+        omits = {k for k in _cbm.KEYS if _cbm.SPEC.get(k, ("",))[0] == "omit"}
+        checks = [(k, (lambda k: lambda v: _cbm.check_field(
+            k, _cp_in_order(v, _cbm.OMIT_KEYS) if k in omits else v, amend))(k)) for k in _cbm.KEYS]
+        checks += [(k, (lambda k: lambda v: _cbm.check_amended_field(k, v))(k))
+                   for k in (_cbm.A1_KEYS if amend else ())]
+    else:
+        return None
+    for key, ok in checks:
+        if key not in rec:
+            continue
+        try:
+            if not ok(rec[key]):
+                return key
+        except Exception:                     # noqa: BLE001 -- a check that cannot read the value
+            return key
+    return None
+
+
 def _cp_view_as_text(sql):
     """A view's SELECT with every _CP_VIEW_JSONB column of its select list
     asked for as text, under the name _CP_VIEW_TEXT + column; any other
@@ -3498,6 +3585,7 @@ class _CpDeadlineDb:
     def __init__(self, db, pair=()):
         self._cp_db = db
         self._cp_pair = {str(p) for p in pair}
+        self.lane = None                     # the lane whose view runs (lane_views): its records' field checks
         self.start(())
 
     def start(self, aside):
@@ -3507,6 +3595,7 @@ class _CpDeadlineDb:
         self.held = []                       # ids of this game's pair's records the view was handed
         self.held_other = []                 # ids of another pair's
         self.out = {}                        # marked attach key -> the row of a record set aside
+        self.order = []                      # (id, stored attach key) of this pair's records, as read
 
     async def execute(self, clause, *args, **kwargs):
         cp_deadline_check(self._cp_db)
@@ -3524,7 +3613,8 @@ class _CpDeadlineDb:
         decodes a str once more, and comes out of that as the stored string
         (the text null stays the text null). A record (a row of an evidence
         table: payload, id, attach key and both seats) whose payload is not
-        an object, or whose id is in `aside`, is SET ASIDE: the view gets it
+        an object or has a field outside its lane's own check
+        (cp_record_fault, ru U3), or whose id is in `aside`, is SET ASIDE: the view gets it
         under an attach key of no room, so it lists the record and compares
         the others without it (every view compares only the records whose
         attach key is the match's room), and _cp_asides puts it back; one of
@@ -3532,9 +3622,16 @@ class _CpDeadlineDb:
         payload that is not an object, in a row that is no record, is null."""
         done = None
         for name in _CP_VIEW_JSONB:
+            own_text = name + "_text"                # a view that reads the column as text itself (seat_evidence.stored_json)
             if _CP_VIEW_TEXT + name in row:
                 value = row[_CP_VIEW_TEXT + name]
                 value = _cp_decoded(value)[0] if isinstance(value, str) else value
+            elif own_text in row:
+                raw = row[own_text]
+                value = _cp_decoded(raw)[0] if isinstance(raw, str) else raw
+                done = dict(row) if done is None else done
+                # the view decodes this text once: it gets the page's own decoding, re-encoded
+                done[own_text] = None if raw is None else _cp_json.dumps(value)
             elif name in row:
                 value = row[name]
             else:
@@ -3549,11 +3646,14 @@ class _CpDeadlineDb:
                                                           str(done.get("other_player_id"))}
             if not all(k in done for k in ("id", "attach_key", "seat_player_id", "other_player_id")):
                 done["payload"] = done["payload"] if isinstance(done["payload"], dict) else None
-            elif isinstance(done["payload"], dict) and done["id"] not in self.aside:
+            elif done["id"] not in self.aside and cp_record_fault(self.lane, done["payload"]) is None:
                 (self.held if mine else self.held_other).append(done["id"])
+                if mine:
+                    self.order.append((done["id"], done["attach_key"]))
             else:
                 if not mine:
                     return None
+                self.order.append((done["id"], done["attach_key"]))
                 mark = _CP_VIEW_ASIDE + str(done["id"])
                 self.out[mark] = dict(done)
                 done["attach_key"] = mark
@@ -3566,14 +3666,51 @@ class _CpDeadlineDb:
         return getattr(self._cp_db, name)
 
 
-def _cp_asides(view, out, room):
+def _cp_seat_positions(g, lane, pos, n):
+    """ru U10: the entry `g` with every per-record position the view computed
+    over the records it compared (those set aside left out) moved to the
+    record's own index in the game's `records` (`pos`: compared position ->
+    own index; `n` records): identity's clock fits (`seat_index`) and points
+    (`seat`); seat's per-record aggregates (one slot per record, null for a
+    record set aside) and block case rows (`victim_index`). Card's rows name
+    their record by player id (`recorder`), combat's by `seats`."""
+    def moved(rows, key):
+        if not isinstance(rows, list):
+            return rows
+        return [dict(r, **{key: pos[r[key]]}) if isinstance(r, dict) and r.get(key) in pos else r for r in rows]
+    if lane == "identity_clock":
+        g["fits"] = moved(g.get("fits"), "seat_index")
+        g["points"] = moved(g.get("points"), "seat")
+    elif lane == "seat" and isinstance(g.get("comparison"), dict):
+        comp = dict(g["comparison"])
+        if isinstance(comp.get("aggregates"), list):
+            slots = [None] * n
+            for j, a in enumerate(comp["aggregates"]):
+                if j in pos:
+                    slots[pos[j]] = a
+            comp["aggregates"] = slots
+        comp["case_table"] = moved(comp.get("case_table"), "victim_index")
+        g["comparison"] = comp
+    return g
+
+
+def _cp_asides(view, out, room, lane=None, order=()):
     """The view with every record set aside (`out`, _CpDeadlineDb.out) back
     under its own attach key, its `record` the stored value as it is and
-    `record_unreadable` true: the comparison was made without it. Combat
-    lists it under `other_attachment`; it goes back to `records` when its
-    own key is the game's."""
+    `record_unreadable` true: the comparison was made without it. Every
+    record keeps its own index (ru U10): `order` holds this pair's records as
+    the view read them, (id, stored attach key), so this game's records are
+    those whose stored key is `room`, in that order. Combat lists a record
+    set aside under `other_attachment`; it goes back to `records` at its own
+    index when its own key is the game's. The positions the view computed
+    over the records it compared are moved to those indexes
+    (_cp_seat_positions)."""
     if not out or not isinstance(view, dict):
         return view
+    mark_of = {r["id"]: m for m, r in out.items()}
+    ids_room = list(dict.fromkeys(i for i, ak in order if ak == room))
+    compared = [i for i in ids_room if i not in mark_of]
+    pos = {j: ids_room.index(i) for j, i in enumerate(compared)}
 
     def own(x, row):
         x = dict(x, attach_key=row["attach_key"], record=row["payload"], record_unreadable=True)
@@ -3584,19 +3721,28 @@ def _cp_asides(view, out, room):
     games = []
     for g in view.get("games") or []:
         g = dict(g)
+        back = []                                # combat: (own index, entry) of each record that goes back
+        for x in list(g.get("other_attachment") or []):
+            mark = x.get("attach_key") if isinstance(x, dict) else None
+            if mark in out and out[mark]["attach_key"] == g.get("attach_key"):
+                row = out[mark]
+                g["other_attachment"] = [y for y in g["other_attachment"] if y is not x]
+                at = ids_room.index(row["id"]) if row["id"] in ids_room else len(ids_room)
+                back.append((at, dict({k: v for k, v in own(x, row).items() if k != "not_run"},
+                                      conflict_kind=row.get("conflict_kind"), payload_bytes=row.get("payload_bytes"),
+                                      lists_purged=row.get("lists_purged_at") is not None)))
         for name in ("records", "other_attachment"):
             if isinstance(g.get(name), list):
                 g[name] = [own(x, out[x["attach_key"]]) if isinstance(x, dict) and x.get("attach_key") in out else x
                            for x in g[name]]
-        for x in list(g.get("other_attachment") or []):
-            if isinstance(x, dict) and x.get("record_unreadable") and x["attach_key"] == g.get("attach_key"):
-                row = next(r for r in out.values() if r["attach_key"] == x["attach_key"]
-                           and r.get("seat_steam") == x.get("seat_steam_id"))
-                g["other_attachment"] = [y for y in g["other_attachment"] if y is not x]
-                g["records"] = list(g.get("records") or []) + [
-                    dict({k: v for k, v in x.items() if k != "not_run"}, conflict_kind=row.get("conflict_kind"),
-                         payload_bytes=row.get("payload_bytes"),
-                         lists_purged=row.get("lists_purged_at") is not None)]
+        if back:
+            recs = list(g.get("records") or [])
+            for at, entry in sorted(back, key=lambda t: t[0]):
+                recs.insert(at, entry)
+            g["records"] = recs
+        in_room = [x for x in g.get("records") or [] if isinstance(x, dict) and x.get("attach_key") == room]
+        if any(x.get("record_unreadable") for x in in_room) and len(in_room) == len(ids_room):
+            g = _cp_seat_positions(g, lane, pos, len(ids_room))
         games.append(g)
     return dict(view, games=games)
 
@@ -3609,14 +3755,16 @@ async def _cp_view_call(vdb, call, room, **kw):
     payload), it is built again without the other pairs' records (the page
     shows none of them), then without each of the game's own in turn (up to
     CP_ASIDE_ONE of them): when exactly one of those builds stands, the
-    record it left out is the wrong one. When each record can be read alone
-    but not the two together, nothing says which is wrong, and the view is
-    built without either. A failure no record explains, a cut statement and
-    any database error are raised."""
+    record it left out is the wrong one. ru U3: every record was first read
+    alone against its own lane's field checks (view_row, cp_record_fault), so
+    one outside them is already set aside by itself; when each record can be
+    read alone but the view fails with all of them, nothing says which is
+    wrong and no record is marked for it: a failure no record explains, a cut
+    statement and any database error are raised."""
     async def build(aside):
         vdb.start(aside)
         try:
-            return _cp_asides(await call(**kw), vdb.out, room), None
+            return _cp_asides(await call(**kw), vdb.out, room, vdb.lane, vdb.order), None
         except _CP_SHAPE_ERRORS as exc:
             if cp_query_cancelled(exc):
                 raise
@@ -3638,10 +3786,6 @@ async def _cp_view_call(vdb, call, room, **kw):
                 stood.append(view)
         if len(stood) == 1:
             return stood[0]
-    if len(mine) > 1:
-        view, exc = await build(others + mine)
-        if exc is None:
-            return view
     raise first
 
 
@@ -3679,6 +3823,7 @@ async def lane_views(db, match_id, rs, room, steams, follow, pair, finding_keys,
     for lane in LANES:
         keys, total = follow[lane]
         call = calls[lane]
+        vdb.lane = lane                       # ru U3: whose field checks read this view's records
         cp_deadline_check(db)
         try:
             async with db.begin_nested():

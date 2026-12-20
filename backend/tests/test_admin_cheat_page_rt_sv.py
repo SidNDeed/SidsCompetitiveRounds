@@ -172,19 +172,20 @@ def _asked(query):
 
 
 def test_rt_6_two_names_equal_once_cut_keep_both_values():
+    # ru U9: each value beside its own (cut) name, in the query's order, flat
     stem = "n" * 64
     asked = _asked("&%sone=v1&%stwo=v2&%sthree=v3" % (stem, stem, stem))
-    assert asked[stem] == ["v1", "v2", "v3"], asked
+    assert asked["others"] == [[stem, "v1"], [stem, "v2"], [stem, "v3"]], asked
     # control: names that differ inside the 64 characters stay apart
     asked = _asked("&aone=v1&atwo=v2")
-    assert (asked["aone"], asked["atwo"]) == ("v1", "v2")
+    assert asked["others"] == [["aone", "v1"], ["atwo", "v2"]]
 
 
 def test_rt_6_the_row_still_keeps_a_bounded_number_of_parameters():
     stem = "n" * 64
     asked = _asked("".join("&%s%02d=v%d" % (stem, i, i) for i in range(60)))
     own = [k for k, _parse in cp.CP_ARGS["game"]]
-    assert len(asked[stem]) == cp.CP_ASKED_MAX - len(own), asked
+    assert len(asked["others"]) == 16 - len(own), asked
 
 
 # -- T10, T11, T13, T14: the one decoding of a stored value ----------------------------------------------------
@@ -243,8 +244,9 @@ def test_rt_13_a_view_is_tried_again_only_for_a_values_shape_and_never_without_e
             raise exc
         return call
     vdb = cp._CpDeadlineDb(object())
-    for exc, n, want in ((KeyError("a"), 2, [[], [0], [1], [0, 1]]), (TypeError("a"), 0, [[]]),
-                         (ValueError("a"), 1, [[], [0]]), (KeyError("a"), 9, [[], list(range(9))]),
+    # ru U3: no build without every record of the game: a failure no single record explains is raised
+    for exc, n, want in ((KeyError("a"), 2, [[], [0], [1]]), (TypeError("a"), 0, [[]]),
+                         (ValueError("a"), 1, [[], [0]]), (KeyError("a"), 9, [[]]),
                          (RuntimeError("a"), 2, [[]]), (HTTPException(503, "cheat_page_slow"), 2, [[]])):
         del tries[:]
         with pytest.raises(type(exc)) as e:
@@ -253,7 +255,7 @@ def test_rt_13_a_view_is_tried_again_only_for_a_values_shape_and_never_without_e
     del tries[:]
     with pytest.raises(KeyError):
         fa._run(cp._cp_view_call(vdb, call_of(KeyError("a"), 2, 2), "room"))
-    assert tries == [[], [90, 91], [0, 90, 91], [1, 90, 91], [0, 1, 90, 91]], tries
+    assert tries == [[], [90, 91], [0, 90, 91], [1, 90, 91]], tries
 
 
 def test_rt_13_one_wrong_record_is_the_one_whose_absence_lets_the_view_stand():
@@ -266,10 +268,12 @@ def test_rt_13_one_wrong_record_is_the_one_whose_absence_lets_the_view_stand():
                 raise TypeError("made up")
             return {"built_without": sorted(vdb.aside)}
         return call
-    for stands, want in ((lambda a: 2 in a, [2]), (lambda a: 1 in a, [1]),
-                         (lambda a: bool(a), [1, 2]),            # each alone, not together: neither is used
-                         (lambda a: a == {1, 2}, [1, 2]), (lambda a: True, [])):
+    for stands, want in ((lambda a: 2 in a, [2]), (lambda a: 1 in a, [1]), (lambda a: True, [])):
         assert fa._run(cp._cp_view_call(vdb, call_of(stands), "room")) == {"built_without": want}
+    # ru U3: each alone, or only both together: nothing says which record is wrong, none is marked for it
+    for stands in (lambda a: bool(a), lambda a: a == {1, 2}):
+        with pytest.raises(TypeError):
+            fa._run(cp._cp_view_call(vdb, call_of(stands), "room"))
 
 
 # -- T15: the notes of a finding are gathered in linear work -------------------------------------------------

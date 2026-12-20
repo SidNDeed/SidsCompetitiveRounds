@@ -64,11 +64,12 @@ def test_rt_9_the_end_lag_passing_puts_no_game_in_the_sitting_base(live):
     early = s.match(p1=s.hi, p2=s.lo, ended=noon + timedelta(seconds=30))
     _taken_in(s, early, noon + timedelta(seconds=90))
     assert _sit(live) == (2, 0)
-    # control: one taken in past g's lag proves a pass that held g (and `early`, and itself)
+    # ru U1: a later game of the sitting taken in past its own lag proves its own stamp only; g and `early` are
+    # in the base only once a pass stamps them (seat_evidence.sitting_pass, its stamp statement)
     late = s.match(p1=s.hi, p2=s.lo, ended=noon + timedelta(minutes=10))
     _taken_in(s, late, noon + timedelta(minutes=13))
-    assert _sit(live) == (5, 1)
-    # control: while that sitting waits again, none of its three games is in the base
+    assert _sit(live) == (3, 0)
+    # control: while that sitting waits again, its game is not in the base
     s._do("INSERT INTO review_sitting_dirty (pair_lo, pair_hi, day) VALUES (:lo, :hi, :d)",
           {"lo": s.lo, "hi": s.hi, "d": noon.date()})
     assert _sit(live) == (2, 0)

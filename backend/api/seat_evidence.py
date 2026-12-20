@@ -465,7 +465,7 @@ async def post_finding(db, finding_id: int, rs) -> str:
     only for a game that ended at or after the rule's `post_since`. Under the
     finding's row lock, so two passes cannot both insert. Returns what it did."""
     f = (await db.execute(text(
-        "SELECT id, rule_id, match_id, details, flag_id FROM seat_evidence_findings "
+        "SELECT id, rule_id, match_id, CAST(details AS text) details_text, flag_id FROM seat_evidence_findings "
         "WHERE id = :i FOR UPDATE"), {"i": finding_id})).mappings().first()
     if f is None or f["match_id"] is None:
         return "no_match"
@@ -480,7 +480,8 @@ async def post_finding(db, finding_id: int, rs) -> str:
         return "no_match"
     if rule.post_since is not None and m["ended_at"] < rule.post_since:
         return "shadow"
-    det = _dumps(review_flag_payload(rs, rule, f["id"], dict(_jsonv(f["details"]) or {})))
+    stored = stored_json(f, "details")              # decoded once: a stored JSON string is no object
+    det = _dumps(review_flag_payload(rs, rule, f["id"], dict(stored) if isinstance(stored, dict) else {}))
     if f["flag_id"] is not None:
         await db.execute(text(
             "UPDATE flagged_matches SET flag_details = CAST(:d AS jsonb) "
@@ -559,8 +560,8 @@ async def evaluate_one(db, key: str, lo, hi, registry, rs) -> tuple:
     if g["finalized_at"] is not None and (rev is None or g["evaluated_rev"] == rev):
         return "final", 0, 0, False
     rows = (await db.execute(text(
-        "SELECT id, seat_player_id, other_player_id, attach_key, payload, header_mod_version, "
-        "       conflict_at, received_at FROM seat_evidence "
+        "SELECT id, seat_player_id, other_player_id, attach_key, CAST(payload AS text) payload_text, "
+        "       header_mod_version, conflict_at, received_at FROM seat_evidence "
         "WHERE stable_game_key = :k AND LEAST(seat_player_id, other_player_id) = :lo "
         "  AND GREATEST(seat_player_id, other_player_id) = :hi ORDER BY id"),
         {"k": key, "lo": lo, "hi": hi})).mappings().all()
@@ -594,8 +595,9 @@ async def evaluate_one(db, key: str, lo, hi, registry, rs) -> tuple:
             "WHERE stable_game_key = :k AND pair_lo = :lo AND pair_hi = :hi"),
             {"k": key, "lo": lo, "hi": hi})
         return "unchanged", 0, 0, False
+    # ru: each record decoded once; one that cannot be, or is no object, is this game's error (games_pass)
     records = [{"seat": r["seat_player_id"], "other": r["other_player_id"],
-                "rec": _jsonv(r["payload"]), "header_version": r["header_mod_version"],
+                "rec": stored_record(r), "header_version": r["header_mod_version"],
                 "conflict": r["conflict_at"] is not None} for r in named] if match is not None else []
     purged = any(not _has_lists(r["rec"]) for r in records)     # lists purged: nothing left to compare
     final = purged or (match is not None and ((len(named) >= SEATS and not other_key) or expired))
@@ -632,6 +634,59 @@ async def evaluate_one(db, key: str, lo, hi, registry, rs) -> tuple:
 def _jsonv(v):
     """A jsonb value as Python, whichever form the driver returned it in."""
     return json.loads(v) if isinstance(v, (str, bytes)) else v
+
+
+class StoredJsonUnreadable(Exception):
+    """A stored JSON value that cannot be decoded in this process (an integer
+    longer than it converts, too deep a nesting), or a stored record that is
+    not an object where one is read as a record."""
+
+
+def stored_json(row, name):
+    """ru (U35 class): the stored JSON column `name` of a row, decoded
+    exactly once. A statement of this module or identity_clock_evidence reads
+    such a column as text, named `<name>_text`: that text is decoded here
+    (SQL NULL stays None). A row without it carries the value its reader
+    already decoded (a caller's rows), which is never decoded again, so a
+    stored JSON string stays that string. A text that cannot be decoded
+    raises StoredJsonUnreadable."""
+    t = name + "_text"
+    if t not in row:
+        return row[name]
+    v = row[t]
+    if not isinstance(v, (str, bytes)):
+        return v
+    try:
+        return json.loads(v)
+    except (ValueError, RecursionError):
+        raise StoredJsonUnreadable(name) from None
+
+
+def stored_record(row):
+    """The stored record (payload) of an evidence row as an object, decoded
+    once (stored_json). One that cannot be decoded, or is not an object,
+    raises StoredJsonUnreadable: the caller marks that record, or that game
+    (a pass counts it as that game's error), never another."""
+    rec = stored_json(row, "payload")
+    if not isinstance(rec, dict):
+        raise StoredJsonUnreadable("payload")
+    return rec
+
+
+def shown_json(row, name):
+    """(the stored value decoded once, False), or (None, True) when it cannot
+    be decoded: an admin view shows the value and marks only that one."""
+    try:
+        return stored_json(row, name), False
+    except StoredJsonUnreadable:
+        return None, True
+
+
+def _shown_details(f) -> dict:
+    """A finding's details as an admin view lists them: decoded once; one that cannot be is null and
+    marked `details_unreadable`."""
+    value, bad = shown_json(f, "details")
+    return {"details": value, **({"details_unreadable": True} if bad else {})}
 
 
 def _has_lists(rec) -> bool:
@@ -741,6 +796,25 @@ async def sitting_pass(session_factory, state=None, *, limit: int = SITTINGS_PER
             snap = (await db.execute(text("SELECT max(marked_at) FROM review_sitting_dirty"))).scalar()
         n = 0 if snap is None else (await db.execute(text(
             "SELECT count(*) FROM review_sitting_dirty WHERE marked_at <= :s"), {"s": snap})).scalar()
+        # ru U1 U2: the pass's stamp. `t0` is this transaction's start, earlier than the start of every
+        # rule's own transaction below, so each rule's statement reads every game that had ended a lag
+        # before t0 (review_measures.POP_BASE). `final` is the games of the sittings this pass takes
+        # that were in their final state when this statement read them: ended at least the lag before
+        # t0, and in no series or in one whose completion was committed (rules that read only completed
+        # series see it too, their statements being later). Only those are stamped, and only once every
+        # rule has run over their sittings (below).
+        t0, final = None, []
+        if snap is not None:
+            t0 = (await db.execute(text("SELECT now()"))).scalar()
+            final = [str(r[0]) for r in (await db.execute(text(
+                "SELECT s.match_id FROM review_seen s JOIN matches m ON m.id = s.match_id "
+                "  LEFT JOIN ranked_series rs ON rs.id = m.series_id "
+                " WHERE (LEAST(m.player1_id, m.player2_id), GREATEST(m.player1_id, m.player2_id), "
+                "        (m.ended_at AT TIME ZONE 'UTC')::date) IN "
+                "       (SELECT pair_lo, pair_hi, day FROM review_sitting_dirty WHERE marked_at <= :s) "
+                "   AND m.ended_at <= now() - make_interval(secs => CAST(:lag AS int)) "
+                "   AND (m.series_id IS NULL OR (rs.completed_at IS NOT NULL AND rs.completed_at <= now()))"),
+                {"s": snap, "lag": READY_LAG_S})).all()]
     stats = {"marked_rows": marked, "evaluated": int(n or 0), "fired": 0, "rule_errors": 0}
     if snap is None:
         return stats
@@ -761,6 +835,17 @@ async def sitting_pass(session_factory, state=None, *, limit: int = SITTINGS_PER
                 stats["rule_errors"] += 1
     if not stats["rule_errors"]:
         async with session_factory() as db:
+            if final:
+                # the games every rule examined in their final state: seen_at is the pass's t0 (a
+                # sitting re-marked since `snap` is not cleared here and its games are not stamped)
+                await db.execute(text(
+                    "UPDATE review_seen s SET seen_at = CAST(:t0 AS timestamptz) FROM matches m "
+                    " WHERE m.id = s.match_id AND s.match_id = ANY(CAST(:ids AS uuid[])) "
+                    "   AND s.seen_at < CAST(:t0 AS timestamptz) "
+                    "   AND (LEAST(m.player1_id, m.player2_id), GREATEST(m.player1_id, m.player2_id), "
+                    "        (m.ended_at AT TIME ZONE 'UTC')::date) IN "
+                    "       (SELECT pair_lo, pair_hi, day FROM review_sitting_dirty WHERE marked_at <= :s)"),
+                    {"s": snap, "t0": t0, "ids": final})
             await db.execute(text("DELETE FROM review_sitting_dirty WHERE marked_at <= :s"),
                              {"s": snap})
             await db.commit()
@@ -958,7 +1043,7 @@ async def admin_view(db, *, match_id=None, stable_game_key=None, rs=None) -> dic
     for key in keys:
         rows = (await db.execute(text(
             "SELECT e.id, e.attach_key, e.seat_player_id, e.other_player_id, ps.steam_id seat_steam, "
-            "       po.steam_id other_steam, e.payload, e.header_mod_version, e.conflict_at, "
+            "       po.steam_id other_steam, CAST(e.payload AS text) payload_text, e.header_mod_version, e.conflict_at, "
             "       e.conflict_kind, e.received_at, e.lists_purged_at, e.payload_bytes "
             "  FROM seat_evidence e JOIN players ps ON ps.id = e.seat_player_id "
             "  JOIN players po ON po.id = e.other_player_id "
@@ -981,20 +1066,24 @@ async def admin_view(db, *, match_id=None, stable_game_key=None, rs=None) -> dic
             # metadata stay, and only the list-derived parts read unavailable.
             named, _other = attached_records(rs_rows, match)
             view_rows = named if match is not None else rs_rows
+            # ru: each record decoded once (shown_json); the comparison reads the records that are objects,
+            # and one that cannot be decoded is listed, marked, and costs no other record
+            shown = {r["id"]: shown_json(r, "payload") for r in rs_rows}
+            compared = [r for r in view_rows if isinstance(shown[r["id"]][0], dict)]
             records = [{"seat": r["seat_player_id"], "other": r["other_player_id"],
-                        "rec": _jsonv(r["payload"]), "header_version": r["header_mod_version"],
-                        "conflict": r["conflict_at"] is not None} for r in view_rows]
+                        "rec": shown[r["id"]][0], "header_version": r["header_mod_version"],
+                        "conflict": r["conflict_at"] is not None} for r in compared]
             view = rm.game_view(records, dict(match) if match else None, registry,
                                 rs.params if rs is not None else None)
             named_ids = {r["id"] for r in named}
             dedup = "%s|%s|%s" % (key, lo, hi)
             findings = (await db.execute(text(
-                "SELECT rule_id, rules_rev, details, flag_id FROM seat_evidence_findings "
+                "SELECT rule_id, rules_rev, CAST(details AS text) details_text, flag_id FROM seat_evidence_findings "
                 "WHERE scope = 'game' AND dedup_key = :k ORDER BY rule_id"), {"k": dedup})).mappings().all()
             compat = (await db.execute(text(
                 "SELECT p.steam_id, c.outcome, c.other_plugin_count, c.other_plugins, c.mod_version, "
                 "       c.received_at FROM client_compat_events c JOIN players p ON p.id = c.player_id "
-                "WHERE c.player_id IN (:a, :b) ORDER BY c.received_at DESC LIMIT CAST(:lim AS int)"),
+                "WHERE c.player_id IN (:a, :b) ORDER BY c.received_at DESC, c.id DESC LIMIT CAST(:lim AS int)"),
                 {"a": lo, "b": hi, "lim": COMPAT_ROWS_SHOWN})).mappings().all()
             out["games"].append({
                 "stable_game_key": key,
@@ -1007,10 +1096,12 @@ async def admin_view(db, *, match_id=None, stable_game_key=None, rs=None) -> dic
                              "conflict_kind": r["conflict_kind"], "payload_bytes": r["payload_bytes"],
                              "lists_purged": r["lists_purged_at"] is not None,
                              "names_the_match": (r["id"] in named_ids) if match else None,
-                             "record": _jsonv(r["payload"])} for r in rs_rows],
+                             "record": shown[r["id"]][0],
+                             **({"record_unreadable": True} if shown[r["id"]][1] else {})} for r in rs_rows],
                 "comparison": view,
+                **({"compared_record_ids": [r["id"] for r in compared]} if len(compared) != len(view_rows) else {}),
                 "findings": [{"rule_id": f["rule_id"], "rules_rev": f["rules_rev"],
-                              "details": _jsonv(f["details"]),
+                              **_shown_details(f),
                               "posted_flag_id": str(f["flag_id"]) if f["flag_id"] else None}
                              for f in findings],
                 "compat": [{"steam_id": c["steam_id"], "outcome": c["outcome"],

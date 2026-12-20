@@ -404,16 +404,20 @@ async def _stx_behind_read_gate(request, route, field):
     import read_gate as _stx_read_gate
     from fastapi import HTTPException as _stx_HTTPException
     headers = None
+    # ru U37: a route that states the headers of its own refusals (the cheat tab's: no-store on every answer)
+    # has them on each answer made here for it, the gate's refusal and the 422, whatever the gate's mode
+    own = getattr(route, "stx_refusal_headers", None)
+    own = dict(own) if isinstance(own, dict) else {}
     gate = _stx_read_gate.read_gate
     if any(getattr(d, "dependency", None) is gate for d in getattr(route, "dependencies", None) or ()):
         request.scope["route"] = route          # where the router puts it, and where the gate looks for it
         try:
             await gate(request)
         except _stx_HTTPException as refused:
-            return _stx_answer(refused.status_code, refused.detail, refused.headers)
+            return _stx_answer(refused.status_code, refused.detail, dict(refused.headers or {}, **own) or None)
         if getattr(request.state, "read_gate_no_store", False):
             headers = {"Cache-Control": _stx_read_gate.NO_STORE}
-    return _stx_answer(422, stx_detail(field), headers)
+    return _stx_answer(422, stx_detail(field), dict(headers or {}, **own) or None)
 
 
 async def stx_refusal(request):
