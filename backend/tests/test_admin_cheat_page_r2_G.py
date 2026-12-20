@@ -139,6 +139,17 @@ def test_r2_22_the_snapshot_starts_the_deadline_and_a_statement_past_it_is_503(c
     assert db.sent[-1] == "SELECT 1"                     # the statement past the deadline was never sent
 
 
+def test_r2_22_the_player_lookup_sent_outside_cp_rows_is_held_to_the_deadline(clock):
+    db = _DB(clock)
+    _run(cp.begin_snapshot(db))
+    n = len(db.sent)
+    clock[0] += 15.0
+    with pytest.raises(HTTPException) as e:
+        _run(cp._cp_player_id(db, STEAM_A))
+    assert (e.value.status_code, e.value.detail) == (503, "cheat_page_slow")
+    assert len(db.sent) == n                             # the lookup was never sent
+
+
 def test_r2_22_a_session_with_no_snapshot_has_no_deadline_control(clock):
     db = _DB(clock)
     clock[0] += 10 ** 6

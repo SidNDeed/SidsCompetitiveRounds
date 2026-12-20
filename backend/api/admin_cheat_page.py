@@ -105,6 +105,10 @@ _PAYLOAD_KEYS = frozenset({"v", "a", "s", "d", "iat", "exp", "n"})
 # The one statement time limit of a read's snapshot transaction (page_actor
 # step 5), in milliseconds; a statement cut by it answers 503 cheat_page_slow.
 CP_STATEMENT_TIMEOUT_MS = 5000
+# The one deadline of a whole read (R2 22), in milliseconds from the start of
+# its snapshot (begin_snapshot): a statement due past it is not sent, and the
+# read answers 503 cheat_page_slow (cp_deadline_check).
+CP_REQUEST_MS = 15000
 CP_CANCELLED_SQLSTATE = "57014"          # PostgreSQL query_canceled (statement_timeout)
 CP_LOCK_SQLSTATE = "55P03"               # PostgreSQL lock_not_available (lock_timeout)
 CP_FAILED = "cheat_page_failed"          # 500: any other failure of a read or of the login
@@ -943,6 +947,30 @@ async def begin_snapshot(db):
     await db.rollback()
     await db.execute(_cp_text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
     await db.execute(_cp_text("SET LOCAL statement_timeout = %d" % int(CP_STATEMENT_TIMEOUT_MS)))
+    cp_deadline_start(db)                       # R2 22: the read's one deadline starts here
+
+
+_CP_DEADLINE = "cheat_page_deadline"         # the session's `info` key: the clock second the read ends
+_cp_clock = _cp_time.monotonic
+
+
+def cp_deadline_start(db):
+    """R2 22: the read's deadline, CP_REQUEST_MS from now, kept on the session
+    (SQLAlchemy's per-session `info` dict; one session per request)."""
+    info = getattr(db, "info", None)
+    if isinstance(info, dict):
+        info[_CP_DEADLINE] = _cp_clock() + CP_REQUEST_MS / 1000.0
+
+
+def cp_deadline_check(db):
+    """Before a statement of a read: past the read's deadline, 503
+    cheat_page_slow and the statement is not sent. A session whose snapshot
+    was never begun has no deadline."""
+    info = getattr(db, "info", None)
+    at = info.get(_CP_DEADLINE) if isinstance(info, dict) else None
+    if at is not None and _cp_clock() >= at:
+        _cp_log.warning("cheat_page read past its request deadline")
+        raise _CpHTTPException(status_code=503, detail=CP_SLOW)
 
 
 async def page_actor(request: _CpRequest, db, read):
@@ -1152,6 +1180,7 @@ def _cp_jsonv(v):
 
 
 async def _cp_rows(db, sql, params=None):
+    cp_deadline_check(db)                       # R2 22: before each statement
     return [dict(r) for r in (await db.execute(_cp_text(sql), params or {})).mappings().all()]
 
 
@@ -2506,6 +2535,7 @@ def _rules_of_cheat(rs, cheat):
 
 
 async def _cp_player_id(db, steam):
+    cp_deadline_check(db)                       # R2 22: this statement is not sent through _cp_rows
     row = (await db.execute(_cp_text(
         "SELECT id, steam_id, display_name FROM players WHERE steam_id = :s AND deleted_at IS NULL"),
         {"s": steam})).mappings().first()
@@ -2592,12 +2622,29 @@ def _records_sql(lane):
             % (EVIDENCE_TABLE[lane], PROGRESS_TABLE[lane]))
 
 
+# `full=1` follows at most CP_FULL_KEYS stable keys per lane, each of at most
+# CP_FULL_PAIRS seat pairs in its evidence (R2 22): the full view's statement
+# count is then bounded whatever the rows (CONTRACT-ADD-r2-G.txt).
+CP_FULL_KEYS = 4
+CP_FULL_PAIRS = 2
+
+
 def _judged_game_sql(lane):
-    # C3: a progress row with no evaluated revision is "not judged" here too
-    return ("SELECT g.evaluated_rev, g.finalized_at, g.processed_at FROM %s g "
-            "WHERE g.match_id = CAST(:id AS uuid) AND g.evaluated_rev IS NOT NULL "
-            "ORDER BY g.processed_at DESC NULLS LAST LIMIT 1"
-            % PROGRESS_TABLE[lane])
+    """The lane's game rows that name the match, newest judged first. The
+    first row is the game's `judged` entry when it carries an evaluated
+    revision (C3: a row with none is "not judged"). Over every row before the
+    limit, `keys_total`: the rows (one per stable key: the match fixes the
+    pair). Each row's `pairs` counts the seat pairs of its stable key's
+    evidence, for full_follow (R2 22); the limit is CP_FULL_KEYS."""
+    return ("SELECT g.stable_game_key k, g.evaluated_rev, g.finalized_at, g.processed_at, "
+            "       count(*) OVER () keys_total, "
+            "       (SELECT count(*) FROM (SELECT DISTINCT LEAST(e.seat_player_id, e.other_player_id) lo, "
+            "                                  GREATEST(e.seat_player_id, e.other_player_id) hi "
+            "                             FROM %s e WHERE e.stable_game_key = g.stable_game_key) p) pairs "
+            "  FROM %s g WHERE g.match_id = CAST(:id AS uuid) "
+            " ORDER BY (g.evaluated_rev IS NULL), g.processed_at DESC NULLS LAST, g.stable_game_key "
+            " LIMIT CAST(:lim AS int)"
+            % (EVIDENCE_TABLE[lane], PROGRESS_TABLE[lane]))
 
 
 # The game's flags (law 4): the newest GAME_FLAGS of them, and their whole
@@ -2665,11 +2712,13 @@ async def build_game(db, request, actor, now=None):
                                                      "mod_version": x["header_mod_version"],
                                                      "conflict": x["conflict_at"] is not None} for x in mine],
                                         "records_not_shown": total - len(mine)}
-    judged = {}
+    judged, follow = {}, {}
     for lane in LANES:
-        j = await _cp_rows(db, _judged_game_sql(lane), {"id": str(match_id)})
-        judged[lane] = ({"rev": j[0]["evaluated_rev"], "finalized_at": _ae._iso(j[0]["finalized_at"]),
-                         "processed_at": _ae._iso(j[0]["processed_at"])} if j else None)
+        j = await _cp_rows(db, _judged_game_sql(lane), {"id": str(match_id), "lim": CP_FULL_KEYS})
+        top = j[0] if j and j[0]["evaluated_rev"] is not None else None
+        judged[lane] = ({"rev": top["evaluated_rev"], "finalized_at": _ae._iso(top["finalized_at"]),
+                         "processed_at": _ae._iso(top["processed_at"])} if top else None)
+        follow[lane] = full_follow(j)
     columns, both = [], []
     sides = (("p1", g["s1"], g["n1"]), ("p2", g["s2"], g["n2"]))
     for side, s, n in sides:
@@ -2702,7 +2751,7 @@ async def build_game(db, request, actor, now=None):
         finding_keys = frozenset((r.get("dedup_key"), r.get("rule_id")) for r in rows)
         pair = tuple(sorted(pids))            # (lo, hi): canonical uuid text orders as PostgreSQL does
         body["views"] = _loaded_views(await lane_views(db, str(match_id), rs, g["photon_room_id"],
-                                                       {g["s1"], g["s2"]}, pair, finding_keys), rev)
+                                                       {g["s1"], g["s2"]}, follow, pair, finding_keys), rev)
     return body
 
 
@@ -2774,31 +2823,80 @@ def game_only_view(view, match_id, room, steams, *, lane, pair, finding_keys):
     return dict(view, games=kept)
 
 
-async def lane_views(db, match_id, rs, room, steams, pair, finding_keys):
+def full_follow(rows):
+    """(keys, keys_total) of one lane under `full=1` (R2 22), from that lane's
+    _judged_game_sql rows (at most CP_FULL_KEYS, the statement's limit): the
+    stable keys whose evidence holds at most CP_FULL_PAIRS seat pairs, and
+    the count of every key whose game row names the match."""
+    return ([r["k"] for r in rows if int(r["pairs"]) <= CP_FULL_PAIRS],
+            int(rows[0]["keys_total"]) if rows else 0)
+
+
+class _CpDeadlineDb:
+    """The read's session as the lane views see it: every statement a view
+    sends is first held to the request deadline (cp_deadline_check), so a
+    view cannot run on past it; anything else is the session's own."""
+
+    def __init__(self, db):
+        self._cp_db = db
+
+    async def execute(self, *args, **kwargs):
+        cp_deadline_check(self._cp_db)
+        return await self._cp_db.execute(*args, **kwargs)
+
+    def __getattr__(self, name):
+        return getattr(self._cp_db, name)
+
+
+async def lane_views(db, match_id, rs, room, steams, follow, pair, finding_keys):
     """`full=1`: the four existing admin evidence views of this game
     (seat_evidence.admin_view, card_evidence.admin_view,
     combat_evidence.admin_view, identity_clock_evidence.ice_admin_view), each
     cut to this game by game_only_view (`pair` and `finding_keys` as it takes
-    them). A view that fails is
-    `{"error": <class>}` and the others still run: each runs inside a
-    savepoint, so a failed statement is undone to the savepoint and the
-    read's own transaction and snapshot stay as they were."""
+    them). Bounded (R2 22): `follow[lane]` is (keys, keys_total) of
+    full_follow; a lane whose game rows name the match is read key by key
+    (the view's stable-key read) for those keys only, at most CP_FULL_KEYS
+    keys of at most CP_FULL_PAIRS pairs each, and a lane with no such row by
+    the view's match read, which then finds no key. Each lane view says
+    `keys_total` and `keys_cut` (a key was not followed). Every statement a
+    view sends is held to the request deadline (_CpDeadlineDb). A view that
+    fails is `{"error": <class>}` and the others still run: each runs inside
+    a savepoint, so a failed statement is undone to the savepoint and the
+    read's own transaction and snapshot stay as they were. A statement cut
+    by the statement time limit, and the deadline's 503, are never one
+    view's error (R2 18): they end the read with 503 cheat_page_slow."""
     import card_evidence as _cev
     import combat_evidence as _cbev
     import identity_clock_evidence as _ice
     import seat_evidence as _sev
-    calls = (("seat", lambda: _sev.admin_view(db, match_id=match_id, rs=rs)),
-             ("card", lambda: _cev.admin_view(db, match_id=match_id, rs=rs)),
-             ("combat", lambda: _cbev.admin_view(db, match_id=match_id, rs=rs)),
-             ("identity_clock", lambda: _ice.ice_admin_view(db, match_id=match_id)))
+    vdb = _CpDeadlineDb(db)
+    calls = {"seat": lambda **kw: _sev.admin_view(vdb, rs=rs, **kw),
+             "card": lambda **kw: _cev.admin_view(vdb, rs=rs, **kw),
+             "combat": lambda **kw: _cbev.admin_view(vdb, rs=rs, **kw),
+             "identity_clock": lambda **kw: _ice.ice_admin_view(vdb, **kw)}
     out = {}
-    for lane, call in calls:
+    for lane in LANES:
+        keys, total = follow[lane]
+        call = calls[lane]
+        cp_deadline_check(db)
         try:
             async with db.begin_nested():
-                view = await call()
-            out[lane] = game_only_view(view, match_id, room, steams, lane=lane, pair=pair,
-                                       finding_keys=finding_keys)
+                if total == 0:
+                    view = await call(match_id=match_id)
+                else:
+                    view = {"games": []}
+                    for i, k in enumerate(keys):
+                        part = await call(stable_game_key=k)
+                        games = part.get("games") if isinstance(part, dict) else None
+                        view = (dict(part, games=list(games or [])) if i == 0
+                                else dict(view, games=view["games"] + list(games or [])))
+            view = game_only_view(view, match_id, room, steams, lane=lane, pair=pair, finding_keys=finding_keys)
+            out[lane] = dict(view, keys_total=total, keys_cut=len(keys) < total) if isinstance(view, dict) else view
+        except _CpHTTPException:
+            raise
         except Exception as exc:              # noqa: BLE001 -- one view cannot stop the others
+            if cp_query_cancelled(exc):
+                raise
             out[lane] = {"error": type(exc).__name__}
     return out
 
