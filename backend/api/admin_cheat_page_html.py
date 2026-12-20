@@ -15,7 +15,8 @@ Session token: the bot's /cheatpage link carries it in the URL fragment
 (``#t=<token>``). The script copies it into sessionStorage (per tab, never sent
 by the browser on its own), removes the fragment from the address bar, and
 puts it on every API call as X-Cheat-Page-Token. With no token, or on any 401,
-the page shows LOGIN_TEXT and makes no further call. Before its first request the script tests
+the page shows LOGIN_TEXT and makes no further call; a 401 on any request
+clears the view to that sentence. Before its first request the script tests
 location.protocol: at an address that is not https it keeps no token, sends
 no request and shows one sentence (HTTPS_TEXT in the script). On a 400 whose
 detail is cheat_page_https it shows the same sentence in place of everything
@@ -845,7 +846,9 @@ async function api(path,params){
     r=await fetch(API+path+(qs?"?"+qs:""),{method:"GET",headers:{[TOKEN_HEADER]:TOKEN},
       credentials:"omit",cache:"no-store",referrerPolicy:"no-referrer"});
   }catch(e){throw new ApiError(0,"");}
-  if(r.status===401){forgetToken();LOGGED_OUT=true;OUT_WHY="ended";throw new ApiError(401,"");}
+  // An ended session on ANY request (a view's read, a later page, "load older") clears the evidence: render()
+  // shows the session-ended view alone, whatever the caller's catch does after (its stale() is true from here).
+  if(r.status===401){forgetToken();LOGGED_OUT=true;OUT_WHY="ended";render();throw new ApiError(401,"");}
   if(!r.ok){
     let d="";
     try{const j=await r.json();if(j&&typeof j.detail==="string")d=j.detail.slice(0,300);}catch(e){}

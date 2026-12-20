@@ -107,3 +107,40 @@ def test_r2_14_no_request_and_no_token_off_https():
 
 def test_r2_14_the_demo_copy_still_renders_from_a_file():
     check_14_the_demo_copy_still_renders_from_a_file(page.demo_page_html())
+
+
+# ── 39: an ended session during any request clears the evidence ─────────────
+def _older_routes(second):
+    first = th._findings_answer([th._finding(9, rule="rx1")], next_before=5, limit=50)
+    whole = th._findings_answer([th._finding(9, rule="rx1")])  # the grouped view (pages of 200) before the toggle
+    return [("/overview", 200, th._overview()), ("/cheats", 200, th._cheats([th._check("rx1", 1, 100)])),
+            ("/findings?limit=200", 200, whole), ("/findings?before=5", second[0], second[1]),
+            ("/findings", 200, first)]
+
+
+def check_39_an_ended_session_clears_the_evidence(html):
+    # "Load older findings" answered 401: the rows go, the session-ended view stands alone.
+    out = _run(html, "#t=tok&tab=findings", _older_routes((401, {"detail": "x"})),
+               clicks=["toggle:Group by check", "Load older findings"])
+    assert "Label rx1" in out["steps"][0], out["steps"][0]  # the first page stood before the click
+    v = out["view"]
+    assert "Your page session has ended." in v, v
+    assert "Label rx1" not in v and "Load older findings" not in v and "Window" not in v, v
+    assert "NO SESSION" in out["strip"], out["strip"]
+    # The player view: its tiles and flags are on screen when its findings read answers 401.
+    routes = [("/overview", 200, th._overview()), ("/cheats", 200, th._cheats([])),
+              ("/player", 200, th._player_answer()), ("/findings", 401, {"detail": "x"})]
+    out = _run(html, "#t=tok&player=pone", routes)
+    v = out["view"]
+    assert "Your page session has ended." in v, v
+    assert out["tiles"] == [] and "ranked 1v1 games played" not in v and "Player One" not in v, v
+    # Control: any other failure of "Load older findings" keeps the rows and says what failed, with a retry.
+    out = _run(html, "#t=tok&tab=findings", _older_routes((500, {"detail": "x"})),
+               clicks=["toggle:Group by check", "Load older findings"])
+    v = out["view"]
+    assert "Label rx1" in v and "Could not load older findings" in v, v
+    assert "Your page session has ended." not in v, v
+
+
+def test_r2_39_an_ended_session_clears_the_evidence():
+    check_39_an_ended_session_clears_the_evidence(page.CHEAT_PAGE_HTML)

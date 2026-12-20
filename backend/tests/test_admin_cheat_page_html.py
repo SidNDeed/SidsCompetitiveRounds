@@ -252,7 +252,7 @@ def check_login_texts(html):
     assert 'const LOGIN_TEXT="Open this page from Discord with /cheatpage.";' in js
     assert 'const NO_LINK_TEXT="Get your link with /cheatpage in Discord.";' in js
     # A 401 drops the stored token and switches the page to the logged-out view.
-    assert 'if(r.status===401){forgetToken();LOGGED_OUT=true;OUT_WHY="ended";throw new ApiError(401,"");}' in js
+    assert 'if(r.status===401){forgetToken();LOGGED_OUT=true;OUT_WHY="ended";render();throw new ApiError(401,"");}' in js
     assert 'TOKEN="";try{sessionStorage.removeItem(SS_KEY);}catch(e){}' in _function(js, "forgetToken")
     # With no token at all, no request is made.
     assert 'if(!TOKEN){LOGGED_OUT=true;OUT_WHY=OUT_WHY||"none";throw new ApiError(401,"");}' in js
