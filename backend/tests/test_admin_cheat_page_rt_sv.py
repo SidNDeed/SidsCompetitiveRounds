@@ -367,3 +367,65 @@ def test_rt_16_without_a_stop_the_report_is_whole_control(monkeypatch, mode):
     code, lines = _term_run(monkeypatch, mode, CUT[mode][0], stop=False)
     assert code == 0 and WHOLE[mode](lines), (code, lines[:3])
 
+
+# -- the added counts: the wire ------------------------------------------------------------------------------
+
+class _InWorld(zw._WireWorld):
+    def _answer(self, sql, p):
+        out = super()._answer(sql, p)
+        if sql == cp.DAYS_SQL:
+            return [dict(r, j_all=5, n_in=2) for r in out]
+        if sql == cp.RULE_STATS_SQL:
+            key = cp.rule_cheat(zw.IX)
+            return [dict(r, n_in=r["n"] - 1) for r in out] + [
+                {"kind": "cheat_judged", "k": key, "n": 21, "games": None, "players": None, "last_at": None},
+                {"kind": "all", "k": "all", "n": 35, "games": None, "players": None, "last_at": None}]
+        if sql == cp.PLAYER_GAMES_SQL:
+            return out + [{"lane": "all", "n": 9}]
+        if sql == cp.PLAYER_FINDINGS_TOTAL_SQL:
+            return [dict(r, n_in=4) for r in out]
+        return out
+
+
+def _in_out(d, name="findings"):
+    return d[name + "_in_base"], d[name + "_outside_base"]
+
+
+def test_rt_keys_the_added_counts_are_on_the_wire():
+    def run(read):
+        return fa._run(BUILDS_J[read](fa._DB(_InWorld(**_world_rows()))))
+    ov, ch, pl, ps = run("overview"), run("cheats"), run("player"), run("players")
+    day = ov["days"][0]
+    assert (day["games_judged_all"], day["judged_any"], day["findings"], _in_out(day)) == (5, 4, 3, (2, 1))
+    assert (ch["games_judged_all"], ch["games_judged_any"]) == (35, 33)
+    for c in ch["cheats"]:
+        assert sum(_in_out(c)) == c["findings"]
+        assert c["games_judged_by_checks"] == (21 if c["key"] == cp.rule_cheat(zw.IX) else 0)
+        for d in c["checks"]:
+            assert sum(_in_out(d, "times_fired")) == d["times_fired"]
+    assert pl["games_judged_all"] == 9 and _in_out(pl) == (4, pl["findings_total"] - 4)
+    assert all(sum(_in_out(c)) == c["findings"] for c in pl["by_cheat"])
+    assert ps["players"] and all(sum(_in_out(p)) == p["findings"] for p in ps["players"])
+
+
+def test_rt_keys_a_note_has_no_fired_counts():
+    note = fa._Rule(id="r0a0a0a0a", effect="note", when=fa._cmp("ic.seat.gdig_not_ok"))
+    mp = pytest.MonkeyPatch()
+    try:
+        mp.setattr(cp, "loaded_rules", lambda: ("loaded", fa._RS([note]), None))
+        ch = fa._run(cp.build_cheats(fa._DB(fa._World()), 30, now=NOW))
+    finally:
+        mp.undo()
+    (d,) = [x for c in ch["cheats"] for x in c["checks"]]
+    assert (d["times_fired"], _in_out(d, "times_fired")) == (None, (None, None))
+
+
+BUILDS_J = {"overview": lambda db: cp.build_overview(db, now=NOW),
+            "cheats": lambda db: cp.build_cheats(db, 30, now=NOW),
+            "player": lambda db: cp.build_player(db, fa._Req(id=fa.STEAM_A), fa.STEAM_A, now=NOW),
+            "players": lambda db: cp.build_players(db, fa._Req(), now=NOW)}
+
+
+def _world_rows():
+    w = zw._world()
+    return {"findings": w.findings, "records": w.records, "games": w.games}

@@ -1222,22 +1222,6 @@ async def _finding_items(db, rows, rules_by_id, rs):
 
 # -- /overview -------------------------------------------------------------------
 
-def _days_sql():
-    counts = ", ".join("count(j_%s.id) j_%s" % (l, l) for l in LANES)
-    return ("WITH " + window_cte("m.id, (m.ended_at AT TIME ZONE 'UTC')::date AS day") + ", "
-            + judged_ctes() + ", "
-            "fd AS (SELECT f.match_id id, count(*) n, count(*) FILTER (WHERE f.flag_id IS NOT NULL) nf "
-            "        FROM seat_evidence_findings f WHERE f.match_id IN (SELECT id FROM m) "
-            "         AND f.rules_rev = CAST(:rev AS varchar) GROUP BY f.match_id) "
-            "SELECT m.day, count(*) games, " + counts + ", "
-            "count(*) FILTER (WHERE " + JUDGED_ANY + ") j_any, "
-            "COALESCE(sum(fd.n), 0) findings, COALESCE(sum(fd.nf), 0) flags "
-            "FROM m " + JUDGED_JOINS + " LEFT JOIN fd ON fd.id = m.id GROUP BY m.day")
-
-
-DAYS_SQL = _days_sql()
-
-
 def _coverage_sql():
     ctes, cols = [], []
     for lane in LANES:
@@ -1351,6 +1335,13 @@ async def overview_plugins(db, rs, since, now=None):
     return plugin_rows(rows, rules_by_id, orders), len(rows) >= BOUNDS["SITTING_SCAN"]
 
 
+def _in_and_out(n, n_in, name="findings"):
+    """{"<name>_in_base", "<name>_outside_base"}: of `n` findings, those whose
+    game is in their own check's base (in_base_test) and the rest."""
+    n, n_in = int(n or 0), int(n_in or 0)
+    return {name + "_in_base": n_in, name + "_outside_base": n - n_in}
+
+
 async def build_overview(db, now=None):
     now = now or _cp_now()
     word, rs, reason = loaded_rules()
@@ -1386,8 +1377,9 @@ async def build_overview(db, now=None):
     else:
         summary = "Judging is OFF: the rule set failed to load (%s), so nothing is judged." % (reason or "refused")
     days = BOUNDS["OVERVIEW_DAYS"]
-    by_day = {r["day"]: r for r in await _cp_rows(db, DAYS_SQL, {"since": _since(days, now), "now": now,
-                                                                 "rev": rev})}
+    by_day = {r["day"]: r for r in await _cp_rows(
+        db, DAYS_SQL, dict(base_binds({r.id: r for r in rs.rules} if loaded else {}), since=_since(days, now),
+                           now=now, rev=rev))}
     hist = (await _cp_rows(db, HISTORY_SQL, {"rev": rev}))
     hist = hist[0] if hist else {}
     history = {"findings": int(hist.get("n") or 0), "rule_sets": int(hist.get("revs") or 0),
@@ -1400,7 +1392,8 @@ async def build_overview(db, now=None):
         day_rows.append({"day": d.isoformat(), "games_ended": int(r.get("games") or 0),
                          "judged": {l: int(r.get("j_" + l) or 0) for l in LANES},
                          "judged_any": int(r.get("j_any") or 0),
-                         "findings": int(r.get("findings") or 0),
+                         "games_judged_all": int(r.get("j_all") or 0),
+                         "findings": int(r.get("findings") or 0), **_in_and_out(r.get("findings"), r.get("n_in")),
                          "flags_posted": int(r.get("flags") or 0)})
     cov = (await _cp_rows(db, COVERAGE_SQL, {"since": _since(30, now), "since_recent": _since(7, now),
                                              "now": now, "rev": rev}))
@@ -1534,6 +1527,39 @@ def in_base_test(rule_col, match_col, ended_col):
             % (rule_col, match_col, ended_col, pop_filter_test("map.rule_id", "base.id")))
 
 
+# rt, lane SV: the games judged by a sitting check of the loaded rule set (in
+# its own window and filters), beside BASE_CTES; with the four lanes'
+# progress, the games judged by anything (JUDGED_ALL): `games_judged_all`.
+SITTING_ANY = ("s_any AS (SELECT DISTINCT s_j.id FROM map JOIN s_j ON map.base = 'sitting' JOIN m ON m.id = s_j.id "
+               "WHERE (map.wdays IS NULL OR m.ended_at > CAST(:now AS timestamptz) - make_interval(days => map.wdays)) "
+               "  AND " + pop_filter_test("map.rule_id", "s_j.id") + ")")
+JUDGED_ALL = "(" + JUDGED_ANY + " OR s_any.id IS NOT NULL)"
+JUDGED_ALL_JOINS = JUDGED_JOINS + " LEFT JOIN s_any ON s_any.id = m.id"
+
+
+def _days_sql():
+    """The overview's rows, one per UTC day. `n_in`: the day's findings whose
+    game is in their own check's base (in_base_test)."""
+    counts = ", ".join("count(j_%s.id) j_%s" % (l, l) for l in LANES)
+    return ("WITH " + window_cte("m.id, m.player1_id, m.player2_id, m.ended_at, "
+                                 "(m.ended_at AT TIME ZONE 'UTC')::date AS day") + ", "
+            + BASE_CTES + ", " + SITTING_ANY + ", "
+            "fd AS (SELECT f.match_id id, count(*) n, count(*) FILTER (WHERE f.flag_id IS NOT NULL) nf, "
+            "              count(*) FILTER (WHERE " + in_base_test("f.rule_id", "f.match_id", "m.ended_at") + ") n_in "
+            "        FROM seat_evidence_findings f JOIN m ON m.id = f.match_id "
+            "       WHERE f.rules_rev = CAST(:rev AS varchar) GROUP BY f.match_id) "
+            "SELECT m.day, count(*) games, " + counts + ", "
+            "count(*) FILTER (WHERE " + JUDGED_ANY + ") j_any, "
+            "count(*) FILTER (WHERE " + JUDGED_ALL + ") j_all, "
+            "COALESCE(sum(fd.n), 0) findings, COALESCE(sum(fd.nf), 0) flags, COALESCE(sum(fd.n_in), 0) n_in "
+            "FROM m " + JUDGED_ALL_JOINS + " LEFT JOIN fd ON fd.id = m.id GROUP BY m.day")
+
+
+DAYS_SQL = _days_sql()
+# `n_in`: of `n`, the findings whose game is in their own check's base. The
+# 'cheat_judged' rows: per cheat, the distinct games in the base of at least
+# one of its counted checks (`games` of a cheat row is a part of them); the
+# 'all' row: the games judged by anything (JUDGED_ALL).
 RULE_STATS_SQL = """
 WITH """ + window_cte("m.id, m.player1_id, m.player2_id, m.ended_at") + """,
 """ + BASE_CTES + """,
@@ -1543,25 +1569,39 @@ fm AS (SELECT f.rule_id, COALESCE(map.cheat, 'other') cheat, f.match_id, f.compu
          FROM seat_evidence_findings f JOIN m ON m.id = f.match_id
          LEFT JOIN map ON map.rule_id = f.rule_id
         WHERE f.rules_rev = CAST(:rev AS varchar)),
+""" + SITTING_ANY + """,
 pp AS (SELECT rule_id, player1_id p FROM fm UNION ALL SELECT rule_id, player2_id FROM fm),
 pc AS (SELECT rule_id, count(DISTINCT p) players FROM pp GROUP BY rule_id)
 SELECT CAST('rule' AS text) kind, fm.rule_id k, count(*) n,
        count(DISTINCT fm.match_id) FILTER (WHERE fm.in_base) games,
-       max(fm.computed_at) last_at, max(pc.players) players
+       max(fm.computed_at) last_at, max(pc.players) players,
+       count(*) FILTER (WHERE fm.in_base) n_in
   FROM fm LEFT JOIN pc ON pc.rule_id = fm.rule_id
  GROUP BY fm.rule_id
 UNION ALL
 SELECT CAST('cheat' AS text), fm.cheat, count(*), count(DISTINCT fm.match_id) FILTER (WHERE fm.in_base),
        max(fm.computed_at),
-       CAST(NULL AS bigint)
+       CAST(NULL AS bigint), count(*) FILTER (WHERE fm.in_base)
   FROM fm GROUP BY fm.cheat
 UNION ALL
 SELECT CAST('judged' AS text), map.rule_id, count(*), CAST(NULL AS bigint), CAST(NULL AS timestamptz),
-       CAST(NULL AS bigint)
+       CAST(NULL AS bigint), CAST(NULL AS bigint)
   FROM map JOIN s_j ON map.wdays IS NOT NULL JOIN m ON m.id = s_j.id
  WHERE m.ended_at > CAST(:now AS timestamptz) - make_interval(days => map.wdays)
    AND """ + pop_filter_test("map.rule_id", "s_j.id") + """
- GROUP BY map.rule_id"""
+ GROUP BY map.rule_id
+UNION ALL
+SELECT CAST('cheat_judged' AS text), map.cheat, count(DISTINCT base.id), CAST(NULL AS bigint),
+       CAST(NULL AS timestamptz), CAST(NULL AS bigint), CAST(NULL AS bigint)
+  FROM map JOIN base ON base.b = map.base JOIN m ON m.id = base.id
+ WHERE (map.wdays IS NULL OR m.ended_at > CAST(:now AS timestamptz) - make_interval(days => map.wdays))
+   AND """ + pop_filter_test("map.rule_id", "base.id") + """
+ GROUP BY map.cheat
+UNION ALL
+SELECT CAST('all' AS text), CAST('all' AS text), count(*), CAST(NULL AS bigint), CAST(NULL AS timestamptz),
+       CAST(NULL AS bigint), CAST(NULL AS bigint)
+  FROM m """ + JUDGED_ALL_JOINS + """
+ WHERE """ + JUDGED_ALL
 RULE_DAILY_SQL = """
 SELECT f.rule_id, (m.ended_at AT TIME ZONE 'UTC')::date AS day, count(*) n
   FROM seat_evidence_findings f JOIN matches m ON m.id = f.match_id
@@ -1716,10 +1756,11 @@ async def build_cheats(db, days, now=None):
                                                                     "cursor": SITTING_CURSOR,
                                                                     "lag_s": sitting_lag_s()})}
     games_total = int((judged.get("games") or {}).get("n") or 0)
-    stats, by_cheat, sit_judged = {}, {}, {}
+    stats, by_cheat, sit_judged, cheat_judged, judged_all = {}, {}, {}, {}, {}
     # a check that is not counted has no base (base_binds): its games_fired is null, so it counts no game
     for r in await _cp_rows(db, RULE_STATS_SQL, dict(base_binds(rules_by_id), since=since, now=now, rev=rev)):
-        {"rule": stats, "cheat": by_cheat, "judged": sit_judged}[r["kind"]][r["k"]] = r
+        {"rule": stats, "cheat": by_cheat, "judged": sit_judged, "cheat_judged": cheat_judged,
+         "all": judged_all}[r["kind"]][r["k"]] = r
     daily_since = _since(BOUNDS["DAILY_DAYS"], now)
     daily = {}
     for r in await _cp_rows(db, RULE_DAILY_SQL, {"since": daily_since, "now": now, "rev": rev}):
@@ -1745,6 +1786,8 @@ async def build_cheats(db, days, now=None):
             "games_judged": n_judged,
             "games_judged_this_rule_set": n_rev,
             "times_fired": fired, "games_fired": g,
+            **(_in_and_out(fired, (s or {}).get("n_in"), "times_fired") if counted
+               else {"times_fired_in_base": None, "times_fired_outside_base": None}),
             # C1: games fired over the games judged under the LOADED revision
             "rate_pct": (round(100.0 * g / n_rev, 2) if (counted and n_rev) else None),
             "players_in_games": (int(s["players"] or 0) if (s and counted) else (0 if counted else None)),
@@ -1768,12 +1811,15 @@ async def build_cheats(db, days, now=None):
         c = by_cheat.get(key) or {}
         cheats.append({"key": key, "name": name, "order": i + 1, "words": words,
                        "games_fired": int(c.get("games") or 0), "findings": int(c.get("n") or 0),
+                       **_in_and_out(c.get("n"), c.get("n_in")),
+                       "games_judged_by_checks": int((cheat_judged.get(key) or {}).get("n") or 0),
                        "checks": groups[key]})
     body = {"generated_at": _ae._iso(now), "days": days, "rules_rev": rev, "rules_state": state,
             "games_judged": {l: int((judged.get(l) or {}).get("n") or 0) for l in LANES},
             "games_judged_this_rule_set": {l: int((judged.get(l) or {}).get("n_rev") or 0) for l in LANES},
             "games_judged_any": int((judged.get("any") or {}).get("n") or 0),
             "games_judged_sitting": int((judged.get("sitting") or {}).get("n") or 0),
+            "games_judged_all": int((judged_all.get("all") or {}).get("n") or 0),
             "games_ended": games_total, "cheats": cheats, "retired": retired}
     return cp_whole(db, body)
 
@@ -1892,8 +1938,12 @@ PLAYER_FINDINGS_SQL = ("WITH " + _PLAYER_WINDOW + ",\nm AS (SELECT m.id, m.playe
  ORDER BY f.id DESC
  LIMIT CAST(:lim AS int)) x
  ORDER BY x.id DESC""")
-PLAYER_FINDINGS_TOTAL_SQL = ("WITH " + _PLAYER_WINDOW + " SELECT count(*) n FROM seat_evidence_findings f "
-                             "WHERE f.match_id IN (SELECT id FROM pm) AND f.rules_rev = CAST(:rev AS varchar)")
+PLAYER_FINDINGS_TOTAL_SQL = ("WITH " + _PLAYER_WINDOW + ",\nm AS (SELECT m.id, m.player1_id, m.player2_id, "
+                             "m.ended_at FROM matches m WHERE m.id IN (SELECT id FROM pm)),\n" + BASE_CTES + "\n"
+                             "SELECT count(*) n, count(*) FILTER (WHERE "
+                             + in_base_test("f.rule_id", "f.match_id", "m.ended_at") + ") n_in "
+                             "FROM seat_evidence_findings f JOIN m ON m.id = f.match_id "
+                             "WHERE f.rules_rev = CAST(:rev AS varchar)")
 
 
 def finding_lane(row):
@@ -3162,12 +3212,16 @@ async def lane_views(db, match_id, rs, room, steams, follow, pair, finding_keys,
 # -- /player -----------------------------------------------------------------------
 
 # The player's window games, games judged per lane under the loaded revision,
-# and games judged in any lane (C4: games_judged_any).
-PLAYER_GAMES_SQL = ("WITH " + _PLAYER_WINDOW + ", m AS (SELECT id FROM pm), " + judged_ctes() + " "
+# games judged in any lane (C4: games_judged_any), and games judged by anything,
+# the sitting checks included (JUDGED_ALL: games_judged_all).
+PLAYER_GAMES_SQL = ("WITH " + _PLAYER_WINDOW + ",\nm AS (SELECT m.id, m.player1_id, m.player2_id, m.ended_at "
+                    "FROM matches m WHERE m.id IN (SELECT id FROM pm)),\n" + BASE_CTES + ",\n" + SITTING_ANY + "\n"
                     "SELECT CAST('games' AS text) lane, count(*) n FROM m"
                     + "".join(" UNION ALL SELECT CAST('%s' AS text), count(*) FROM j_%s" % (l, l) for l in LANES)
                     + " UNION ALL SELECT CAST('any' AS text), count(*) FROM m " + JUDGED_JOINS
-                    + " WHERE " + JUDGED_ANY)
+                    + " WHERE " + JUDGED_ANY
+                    + " UNION ALL SELECT CAST('all' AS text), count(*) FROM m " + JUDGED_ALL_JOINS
+                    + " WHERE " + JUDGED_ALL)
 # Containment (`@>`), which the GIN index on player_steam_ids serves (law 4);
 # `total` is the whole count before the limit. :steams (a one-element list) is
 # left uncast on purpose: the server gives it the column's own array type,
@@ -3271,13 +3325,14 @@ def _counts_for(player_id, steam, items, base_ids):
     counts for a cheat only through a finding whose id is in `base_ids`, the
     findings whose game is in their check's own base (Z5-i: the cheats
     read's rule, in_base_test); every such finding still counts as a finding."""
-    out = {k: {"findings": 0, "games": set(), "classes": {}} for k in CHEAT_KEYS}
+    out = {k: {"findings": 0, "in_base": 0, "games": set(), "classes": {}} for k in CHEAT_KEYS}
     for it in items:
         cls = _class_of(it, steam)
         if cls is None:
             continue
         c = out[it["check"]["cheat"]]
         c["findings"] += 1
+        c["in_base"] += 1 if it["id"] in base_ids else 0
         if it["game"] and it["id"] in base_ids:
             c["games"].add(it["game"]["match_id"])
             c["classes"].setdefault(it["game"]["match_id"], set()).add(cls)
@@ -3329,20 +3384,17 @@ async def build_player(db, request, actor, now=None, args=None):
     since = _since(days, now)
     _w, rs, _r = loaded_rules()
     state, rev = rules_words(_w, rs)
-    counts = {r["lane"]: int(r["n"] or 0) for r in await _cp_rows(db, PLAYER_GAMES_SQL,
-                                                                  {"pid": str(p["id"]), "since": since,
-                                                                   "now": now, "rev": rev})}
     rules_by_id = {r.id: r for r in rs.rules} if rs is not None else {}
+    binds = dict(base_binds(rules_by_id), pid=str(p["id"]), since=since, now=now, rev=rev)
+    counts = {r["lane"]: int(r["n"] or 0) for r in await _cp_rows(db, PLAYER_GAMES_SQL, binds)}
     # C5: the totals, the named games and the plugin history read EVERY finding
     # of the player's window games (up to SITTING_SCAN, said by totals_partial);
     # only the list below is cut at PLAYER_FINDINGS.
     scan = BOUNDS["SITTING_SCAN"]
-    rows = await _cp_rows(db, PLAYER_FINDINGS_SQL, dict(base_binds(rules_by_id), pid=str(p["id"]), since=since,
-                                                        now=now, rev=rev, lim=scan + 1))
+    rows = await _cp_rows(db, PLAYER_FINDINGS_SQL, dict(binds, lim=scan + 1))
     totals_partial = len(rows) > scan
     rows = rows[:scan]
-    total = await _cp_rows(db, PLAYER_FINDINGS_TOTAL_SQL, {"pid": str(p["id"]), "since": since, "now": now,
-                                                          "rev": rev})
+    total = await _cp_rows(db, PLAYER_FINDINGS_TOTAL_SQL, binds)
     findings_total = int(total[0]["n"]) if total else 0
     every = await _finding_items(db, rows, rules_by_id, rs)
     by = _counts_for(p["id"], steam, every, {r["id"] for r in rows if r.get("in_base") is True})
@@ -3364,14 +3416,17 @@ async def build_player(db, request, actor, now=None, args=None):
             "games_played": counts.get("games", 0),
             "games_judged": {l: counts.get(l, 0) for l in LANES},
             "games_judged_any": counts.get("any", 0),
+            "games_judged_all": counts.get("all", 0),
             "games_named": split["games_named"], "games_source": split["games_source"],
             "games_unnamed": split["games_unnamed"],
             "by_cheat": [dict({"key": k, "name": CHEAT_NAME[k], "findings": by[k]["findings"],
-                               "games": len(by[k]["games"])}, **split_games(by[k]["classes"]))
+                               "games": len(by[k]["games"])}, **split_games(by[k]["classes"]),
+                              **_in_and_out(by[k]["findings"], by[k]["in_base"]))
                          for k in CHEAT_KEYS],
             "plugins": plugins,
             "findings": items,
             "findings_total": findings_total,
+            **_in_and_out(findings_total, total[0].get("n_in") if total else 0),
             "findings_capped": findings_total > len(items),
             "totals_partial": totals_partial,
             "flags": flags, "flags_total": int(frows[0]["total"]) if frows else 0,
@@ -3448,9 +3503,12 @@ async def build_players(db, request, now=None):
                 continue
             a = acc.setdefault(str(pid), {"steam_id": s, "name": _cp_name(n),
                                           "games_played": int(games or 0), "games": set(),
-                                          "findings": set(), "flags": set(), "by_cheat": {}, "classes": {}})
+                                          "findings": set(), "in_base": set(), "flags": set(), "by_cheat": {},
+                                          "classes": {}})
             # R2 37: a finding counts once for a player, whatever the game's two columns hold
             a["findings"].add(r["id"])
+            if r.get("in_base") is True:
+                a["in_base"].add(r["id"])
             a["games"].add(str(r["match_id"]))
             a["classes"].setdefault(str(r["match_id"]), set()).add(cls)
             # Z5-i: a game counts for a check or a cheat only inside that check's own base
@@ -3469,6 +3527,7 @@ async def build_players(db, request, now=None):
                          "games_with_finding": len(a["games"]),
                          "pct": round(100.0 * len(a["games"]) / gp, 2) if gp else None,
                          "findings": len(a["findings"]), "flags": len(a["flags"]),
+                         **_in_and_out(len(a["findings"]), len(a["in_base"])),
                          "by_cheat": {k: len(v) for k, v in sorted(a["by_cheat"].items(),
                                                                    key=lambda kv: CHEAT_KEYS.index(kv[0]))},
                          "by_check": by_check_rows(a.get("by_check") or {}, check_games, rules_by_id)},

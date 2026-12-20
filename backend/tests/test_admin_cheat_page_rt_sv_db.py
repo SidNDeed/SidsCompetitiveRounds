@@ -129,3 +129,71 @@ def test_rt_17_flags_posted_at_one_time_are_ordered_by_id(live):
     got = [f["id"] for f in _get(live, "player", id=live.ids["slo"], days="7")["flags"]]
     assert got == sorted(ids), got
 
+
+# -- the added counts ------------------------------------------------------------------------------------------
+
+def _io(d, name="findings"):
+    return d[name], d[name + "_in_base"], d[name + "_outside_base"]
+
+
+def test_rt_keys_findings_in_and_outside_the_base_and_games_judged_by_anything(live):
+    s = Seed(live)
+    g1, g2, g3, g4, _g5 = (s.match() for _ in range(5))
+    s.progress("combat_games", g1, REV)
+    s.progress("combat_games", g4, REV)
+    s.finding(R_COMBAT, g1, [{"ms": 0}])                   # judged by its check's lane
+    s.finding(R_COMBAT, g2, [{"ms": 0}])                   # on a game its lane did not judge
+    _cursor(s)
+    _taken_in(s, g3, s.now)
+    s.sitting(g3, True, s.ended.date())                    # judged by the sitting check alone
+    ov = _get(live, "overview")
+    assert [sum(d[k] for d in ov["days"]) for k in ("games_ended", "judged_any", "games_judged_all")] == [5, 2, 3]
+    assert [sum(d[k] for d in ov["days"]) for k in ("findings", "findings_in_base", "findings_outside_base")] \
+        == [3, 2, 1]
+    ch = _get(live, "cheats")
+    assert (ch["games_judged_any"], ch["games_judged_all"]) == (2, 3)
+    docs = _docs(ch)
+    assert _io(docs[R_COMBAT], "times_fired") == (2, 1, 1) and _io(docs[R_SIT], "times_fired") == (1, 1, 0)
+    assert _io(docs[R_NOTE], "times_fired") == (None, None, None)
+    for c in ch["cheats"]:
+        mine = {d["rule_id"] for d in c["checks"]}
+        assert c["games_judged_by_checks"] == 2 * (R_COMBAT in mine) + (R_SIT in mine), c["key"]
+        assert _io(c) == (2 * (R_COMBAT in mine) + (R_SIT in mine),
+                          (R_COMBAT in mine) + (R_SIT in mine), int(R_COMBAT in mine)), c["key"]
+        assert c["games_fired"] <= c["games_judged_by_checks"]
+    assert _cheat_of(ch, R_COMBAT)["games_judged_by_checks"] >= 2
+    pl = _get(live, "player", id=live.ids["slo"])
+    assert (pl["games_judged_any"], pl["games_judged_all"]) == (2, 3)
+    assert (pl["findings_total"], pl["findings_in_base"], pl["findings_outside_base"]) == (3, 2, 1)
+    by = [sum(c[k] for c in pl["by_cheat"]) for k in ("findings", "findings_in_base", "findings_outside_base")]
+    assert by == [3, 2, 1], by
+    row = {p["steam_id"]: p for p in _get(live, "players")["players"]}[live.ids["slo"]]
+    assert _io(row) == (3, 2, 1), row
+
+
+def test_rt_keys_a_sitting_checks_own_window_bounds_the_games_judged_by_anything(live):
+    rate = fc._Rule(id=R_SIT, scope="sitting", show=[("r", "rate"), ("o", "own_rate")],
+                    sitting=(fc.rm.Entry("sitting", "sitting.rate_vs_own", args=(("num", "side"), ("den", "side"))),
+                             {"num": "side.shots_hit", "den": "side.shots_fired", "window_days": 7}, {}))
+
+    class _Short(fc._RS):
+        rules = [rate]
+    s = Seed(live)
+    inside, outside = s.match(), s.match(ended=s.now - timedelta(days=20))
+    _cursor(s)
+    for g in (inside, outside):
+        _taken_in(s, g, s.now)
+    saved = live.state["rules"]
+    try:
+        live.state["rules"] = ("loaded", _Short(), None)
+        ch = _get(live, "cheats", days="30")
+        assert (ch["games_judged_sitting"], ch["games_judged_all"]) == (2, 1)
+        assert _cheat_of(ch, R_SIT)["games_judged_by_checks"] == 1
+        assert sum(d["games_judged_all"] for d in _get(live, "overview")["days"]) == 1
+        assert _get(live, "player", id=live.ids["slo"], days="30")["games_judged_all"] == 1
+        live.state["rules"] = ("absent", None, "no rule set")                   # no rule set: nothing is judged
+        assert _get(live, "cheats", days="30")["games_judged_all"] == 0
+        assert _get(live, "player", id=live.ids["slo"], days="30")["games_judged_all"] == 0
+    finally:
+        live.state["rules"] = saved
+
