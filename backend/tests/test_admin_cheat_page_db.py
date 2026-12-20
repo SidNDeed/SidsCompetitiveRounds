@@ -102,8 +102,10 @@ R_OLD = "r0d0c0099"
 R_SEAT_B, R_SEAT_C = "r0d0c0008", "r0d0c0009"
 
 RULES = [
-    _Rule(id=R_CARD, scope="card", post=True, when=_cmp("b4.hand.size", "gt", 9),
-          show=[("n", _m("b4.hand.size"))]),
+    # MR2: b4.hand.n, the count of cards in the offered hand (the finding stores n = 11): b4.hand.size is a
+    # yes/no measure that no value passes `gt 9` for, which the filing reads as requiring none (WD4)
+    _Rule(id=R_CARD, scope="card", post=True, when=_cmp("b4.hand.n", "gt", 9),
+          show=[("n", _m("b4.hand.n"))]),
     _Rule(id=R_COMBAT, scope="combat", when=_cmp("b2.refill.made_up", "lt", 1),
           show=[("ms", _m("b2.refill.made_up"))]),
     _Rule(id=R_SEAT, scope="identity", when=_cmp("ic.seat.gdig_not_ok", "gt", 0),

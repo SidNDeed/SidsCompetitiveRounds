@@ -198,12 +198,16 @@ def test_rm_y3_r28_a_stored_string_of_ordinary_text_leaves_the_lanes_other_findi
 
 def test_rm_y3_r28_a_record_payload_of_ordinary_text_is_shown_as_the_stored_string(monkeypatch):
     ok = xs._row(R_TWO, OBJ, scope="game", dk=_dk("seat"), id=961)
-    body, _items = _full_game(monkeypatch, [ok], [ok], payloads=["plain made-up words", json.dumps({"a": 1}), {"a": 1}])
+    good = {"drift": [3, 0, 0]}
+    body, _items = _full_game(monkeypatch, [ok], [ok],
+                              payloads=["plain made-up words", json.dumps({"a": 1}), {"a": 1}, good])
     assert "error" not in body["views"]["seat"], body["views"]["seat"]
     recs = [(r["record"], r.get("record_unreadable")) for g in body["views"]["seat"]["games"] for r in g["records"]]
-    # rt T14: a stored string is that string, whatever its text; control: a stored object is the object
-    assert recs == [("plain made-up words", True), ('{"a": 1}', True), ({"a": 1}, None)], recs
-    assert body["views"]["seat"]["records_unreadable"] == 2
+    # rt T14: a stored string is that string, whatever its text, and is unreadable (RV-JUDGED item 2: not an
+    # object); an object without the key the pair comparison reads is unreadable too (item 3, cp_record_fault);
+    # control: an object holding it is the object, unmarked
+    assert recs == [("plain made-up words", True), ('{"a": 1}', True), ({"a": 1}, True), (good, None)], recs
+    assert body["views"]["seat"]["records_unreadable"] == 3
 
 
 # -- R29: only a game entry's own findings list is cut ---------------------------------------------
