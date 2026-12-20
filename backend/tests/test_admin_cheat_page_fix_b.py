@@ -529,8 +529,13 @@ def test_r1_2_the_page_shell_keeps_its_own_headers_control():
     import admin_cheat_page_html as html
     r = _get(_app(FakeDB()), cp.PAGE_PATH)
     assert r.status_code == 200
-    assert r.headers.get("vary") is None
+    # lane DX, D3: the shell is answered through the same wrapper as the reads, so it carries the private
+    # headers too; its own headers stand beside them
+    _private(r)
     assert r.headers.get("cache-control") == dict(html.CHEAT_PAGE_HEADERS).get("Cache-Control")
+    for k, v in html.CHEAT_PAGE_HEADERS.items():
+        if k.lower() not in ("cache-control", "vary"):
+            assert r.headers.get(k) == v, k
 
 
 # -- line 18: the login's audit row ------------------------------------------------------------------

@@ -1299,7 +1299,8 @@ async def _cp_rows(db, sql, params=None):
 
 # -- Router ------------------------------------------------------------------------
 
-CP_PRIVATE_PATHS = frozenset({SESSION_PATH}) | VERSION_GATE_PATHS
+# Every route of the router: the login, the six reads and the page shell.
+CP_PRIVATE_PATHS = frozenset({SESSION_PATH, PAGE_PATH}) | VERSION_GATE_PATHS
 
 
 def cp_query_cancelled(exc):
@@ -1321,15 +1322,15 @@ def cp_query_cancelled(exc):
 
 
 class _CpRoute(_CpReadGateRoute):
-    """The page's routes. For the six reads and the login it is the one place
-    that (a) puts CP_PRIVATE_HEADERS on every answer, success, refusal or
+    """The page's routes. For every route of CP_PRIVATE_PATHS (the six reads,
+    the login and the page shell) it is the one place that (a) puts
+    CP_PRIVATE_HEADERS on every answer, success, redirect, refusal or
     failure (an HTTPException raised anywhere in the handler or its
     dependencies gets them too), (b) answers 503 cheat_page_slow for a
     statement cut by the time limits, and (c) answers any other failure,
     one before or during authorization included, as 500 cheat_page_failed
-    with those headers, never as the framework's bare 500. Every other
-    route of the router (the page shell) is left as the read gate's route
-    builds it."""
+    with those headers, never as the framework's bare 500. A route not in
+    CP_PRIVATE_PATHS is left as the read gate's route builds it."""
 
     def get_route_handler(self):
         inner = super().get_route_handler()
