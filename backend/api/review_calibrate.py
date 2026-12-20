@@ -1987,14 +1987,24 @@ def _calibrate_main(argv, start) -> tuple:
                 raise CalibrateRefused("refused (%s)" % e.cls, EXIT_REFUSED) from None
             raise CalibrateRefused("refused (revision)", EXIT_REFUSED) from None
         head = ["revision %s days %d deadline_s %d" % (rs.rev, opts["days"], opts["deadline_s"])]
+    # rm R36: the stop handler is held until the report is made, the digest and the
+    # classification included, so a SIGTERM there makes the cut report, never a bare end.
     before = signal.signal(signal.SIGTERM, _on_term)
+    try:
+        return _calibrate_report(opts, rs if opts["mode"] == "count" else None, head, deadline_at)
+    finally:
+        signal.signal(signal.SIGTERM, before)
+        _STOP["task"] = None
+
+
+def _calibrate_report(opts, rs, head, deadline_at) -> tuple:
+    """_calibrate_main's walk and report, run while the stop handler is held."""
     try:
         if opts["mode"] == "count":
             tally = _run_loop(_calibrate_run(rs, opts["days"], deadline_at))
             return 0, head + calibrate_render(tally)
         got = _run_loop(_run_cohort(opts["days"], deadline_at, opts.get("at"), opts.get("rev")))
     finally:
-        signal.signal(signal.SIGTERM, before)
         _STOP["task"] = None
     if got is None:
         return EXIT_REFUSED, [cohort_cut_line(_STOP["word"] or "deadline")]
