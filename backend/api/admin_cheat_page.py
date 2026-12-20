@@ -1360,7 +1360,9 @@ cheat_page_router = _CpAPIRouter(route_class=_CpRoute)
 
 async def _linked_account(db, discord_id):
     """(account id, steam id) of the live account linked to this Discord id,
-    or (None, None)."""
+    or (None, None). The login's first statement: it runs under the reads'
+    limits (cp_limits), as every later statement of the login does."""
+    await cp_limits(db)
     steam = await _ae.linked_live_steam(db, discord_id)
     if not steam:
         return None, None
@@ -3473,6 +3475,7 @@ async def _mint_cli(steam, hours):
     the login and every read do. The token carries that Discord id."""
     from database import async_session
     async with async_session() as db:
+        await cp_limits(db)                      # its first statement too runs under the reads' limits
         row = (await db.execute(_cp_text(CP_CLI_ACCOUNT_SQL), {"s": steam})).mappings().first()
         if row is None:
             print("refused: no live account for that steam id", file=_cp_sys.stderr)

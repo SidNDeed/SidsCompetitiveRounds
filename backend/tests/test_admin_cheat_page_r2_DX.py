@@ -236,3 +236,31 @@ def test_d12_a_row_without_a_nul_is_unmarked_control():
         _call("game", "match_id=" + MATCH, db)
     _r, d = _row(db)
     assert "nul_replaced" not in d
+
+
+# -- D13: the first statement of the login and of the operator command under the limits ----------------
+
+def _first_statement_limited(db):
+    i = next((n for n, e in enumerate(db.log) if e[0] == "sql" and not e[1].startswith("SET ")), None)
+    assert i is not None, db.log
+    seen = [e[1] for e in db.log[:i] if e[0] == "sql"]
+    assert not any(e[0] in ("commit", "rollback") for e in db.log[:i]), db.log[:i + 1]
+    assert sorted(seen) == sorted(rd.LIMITS), db.log[:i + 1]
+    assert "FROM players" in db.log[i][1]
+
+
+def test_d13_the_logins_first_statement_runs_under_both_limits():
+    db = _WorldDB()
+    r = asyncio.run(cp.cheat_page_session(fb._req(cp.SESSION_PATH, headers=(
+        ("X-Internal-Key", fb.SECRET), ("X-Actor-Discord-Id", fb.DISCORD))), db=db))
+    assert isinstance(r, dict) and "token" in r, r
+    _first_statement_limited(db)
+
+
+def test_d13_the_operator_commands_first_statement_runs_under_both_limits(monkeypatch, capsys):
+    import database
+    db = _WorldDB()
+    monkeypatch.setattr(database, "async_session", fb._fake_session_factory(db))
+    assert asyncio.run(cp._mint_cli(STEAM, 12)) == 0
+    capsys.readouterr()
+    _first_statement_limited(db)
