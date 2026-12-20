@@ -5,6 +5,8 @@ V32, V38 to V44).
 Each test names the review finding it proves. No database. Rules here are
 MADE UP; no level of the real private rule store appears in this file."""
 
+import pytest
+
 import admin_cheat_page as cp
 import card_measures  # noqa: F401  (registers its measures)
 import combat_measures  # noqa: F401
@@ -263,6 +265,8 @@ def test_rv_v14_case_b_is_a_block_received_by_the_hit_decision():
 def test_rv_v38_a_code_of_several_reasons_files_no_one_cheat():
     for name in ("b2.cycle.why", "b2.shot.owner_gate_flags", "b3.vchange.cause"):
         assert _info(name)[0] == "other", name
+    # WD5: a test of b2.cycle.why files by the bits the values it admits carry (test_wd5_why_*)
+    for name in ("b2.shot.owner_gate_flags", "b3.vchange.cause"):
         assert cp.rule_cheat(_Rule(when=_cmp(name, "eq", 2))) == "other", name
     assert "2, 4, 8 or 16 for reload reasons" in _info("b2.cycle.why")[1]
     # control: a reload condition beside the code files under instant reload
@@ -308,6 +312,148 @@ def test_rv_every_changed_row_keeps_the_page_word_rules():
                  "ic.seat.gdig_not_ok", "ic.seat.hp_foreign_methods", "ic.seat.hp_owner_names",
                  "ic.point.seen_td_max", "ic.point.seen_td_sat", "ic.point.seen_gap_max", "ic.point.seen_n_pk",
                  "rec.a1sum", "seat.blocks_unrecorded_by_other", "seat.blocks_case_a_late", "seat.blocks_case_b"):
+        w = _info(name)[1]
+        assert w == w.strip() and len(w) <= 120 and not w.endswith("."), (name, len(w))
+        assert not any(c in w for c in "_{}|<>"), name
+
+
+# -- WD5: the sweep of the rows checked by class only, each against the code that writes it ---------
+#
+# b2.cycle.why is written by CombatEvidenceCore.CloseCycle (and rebuilt by combat_measures.rebuild_cycle):
+# 1 more shots than the magazine and its regeneration hold; 2, 4, 8 and 16 reload reasons.
+
+WHY = "b2.cycle.why"
+
+
+def _why(rel, level):
+    return cp.rule_cheat(_Rule(when=_cmp(WHY, rel, level)))
+
+
+def test_wd5_why_files_by_the_bits_the_admitted_values_carry():
+    assert _why("eq", 1) == "extra_shots"                        # the over-the-magazine reason alone
+    assert _why("eq", 2) == "instant_reload"
+    assert _why("ge", 2) == "instant_reload"                     # every value from 2 carries a reload bit
+    assert _why("eq", 16) == "instant_reload"
+    assert cp.rule_cheat(_Rule(when=_in_set(WHY, [1, 3, 5]))) == "extra_shots"
+    # 3 carries both reasons: the first in Sid's order
+    assert cp.code_cheats(_Rule(when=_cmp(WHY, "eq", 3))) == {"extra_shots", "instant_reload"}
+    assert _why("eq", 3) == "extra_shots"
+    # inside a disjunction each comparison is read alone
+    assert cp.code_cheats(_Rule(when=_any(_cmp(WHY, "eq", 1), _cmp(WHY, "eq", 8)))) == {"extra_shots",
+                                                                                      "instant_reload"}
+
+
+def test_wd5_why_controls_that_show_no_one_reason():
+    assert _why("ne", 0) == "other"                              # 1 has no reload bit, 2 no over-the-magazine bit
+    assert _why("gt", 0) == "other"
+    assert _why("eq", 0) == "other"                              # unmarked: shows nothing
+    assert cp.code_cheats(_Rule(when=_cmp(WHY, "eq", 0))) == set()
+    assert cp.rule_cheat(_Rule(when=_all(_cmp(WHY, "ge", 1), _cmp(WHY, "le", 1)))) == "extra_shots"
+    # the codes of the gun's and the bullet's state stay with no cheat
+    assert cp.rule_cheat(_Rule(when=_cmp("b2.shot.owner_gate_flags", "eq", 4))) == "other"
+    assert cp.rule_cheat(_Rule(when=_cmp("b3.vchange.cause", "eq", 1))) == "other"
+    # a condition of another cheat beside the code still comes first in Sid's order
+    assert cp.rule_cheat(_Rule(when=_all(_cmp("b4.hand.dup", "gt", 0), _cmp(WHY, "eq", 1)))) == "extra_cards"
+
+
+def test_wd5_the_created_cards_count_is_a_signed_difference():
+    spx = "b4.hand.spx"
+    # control: exactly 0 requires none of it and stays a guard
+    assert cp.rule_cheat(_Rule(when=_all(GAP, _cmp(spx, "eq", 0)))) == "instant_reload"
+    # fewer cards created than shown is something too, so a test that admits it files
+    assert cp.rule_cheat(_Rule(when=_cmp(spx, "lt", 0))) == "extra_cards"
+    assert cp.rule_cheat(_Rule(when=_all(GAP, _cmp(spx, "le", 0)))) == "extra_cards"
+    assert " minus " in _info(spx)[1]
+
+
+@pytest.mark.parametrize("name, part", [
+    # SeatEvidence.cs HitEnter: imp[2] distinct bullets of unblocked hits; dec[0] and imp[0] every hit
+    ("seat.observed_hits", "distinct bullets"),
+    ("seat.observed_hits", "unblocked"),
+    ("seat.decided_hits", "blocked ones included"),
+    ("seat.other_received_hits", "blocked ones included"),
+    # [this player's rounds won, the other player's]
+    ("seat.rounds_recorded", "this player's, then the other's"),
+    ("seat.rounds_match", "this player's, then the other's"),
+    # the registry tuple holds the file digest, and its rows are release and beta
+    ("seat.build_registered", "file digest"),
+    ("seat.build_registered", "(release or beta)"),
+    ("ic.seat.build_registered", "file digest"),
+    ("ic.seat.build_registered", "(release or beta)"),
+    # card rarity sums run over counted hands; the game count also holds games with none
+    ("b4.rar.obs.common", "in counted hands"),
+    ("b4.rar.exp.rare", "in counted hands"),
+    ("b4.rar.var.uncommon", "in counted hands"),
+    ("b4.rar.dev.rare", "in counted hands"),
+    ("b4.rar.games", "all left out included"),
+    ("b4.hand.dup", "after its first"),
+    ("b4.hand.spo", "in number or order"),
+    # the shot counter is -1 on a gun that is not reloading
+    ("b2.shot.d_counter", "-1 when not reloading"),
+    # each refill d_ is a signed difference
+    ("b2.refill.d_rl_g", "record minus the other's"),
+    ("b2.refill.d_rl_s", "record minus the other's"),
+    ("b2.refill.d_rl_r", "record minus the other's"),
+    ("b2.refill.d_st_end", "record minus the other's"),
+    # the regain gap runs from the gun's previous event
+    ("b2.regen.gap_g", "previous shot, refill, regain or redraw"),
+    ("b2.regen.gap_s", "previous shot, refill, regain or redraw"),
+    ("b2.regen.gap_r", "previous shot, refill, regain or redraw"),
+    # the shortest gap after an emptied magazine, at any magazine end
+    ("rec.tot_s.gap_minus_rexp_min", "emptied magazine to the next volley"),
+    ("rec.tot_o.gap_minus_rexp_min", "emptied magazine to the next volley"),
+    # bullet paths
+    ("b3.top.dt", "two states of the bullet"),
+    ("b3.tb.ang_to_me", "the player whose record this is"),
+    ("b3.hm.ratio_pm", "largest turn"),
+    ("b3.hm.hist", "updates of homing bullets"),
+    ("b3.counts", "by kind"),
+    # blocks: the bound is a sum of frame counts
+    ("b5.pair.frame_bound", "frame counts"),
+    ("b5.pair.d_pred_lo", "less the frame counts"),
+    ("b5.pair.d_pred_hi", "plus the frame counts"),
+    # identity and clock
+    ("ic.seat.send_cfg_changes", "update rate away from its start value"),
+    ("ic.seat.tdg_n", "while they moved"),
+    ("ic.seat.tdg_sat", "while they moved"),
+    ("ic.point.release_seen_minus_stated", "says they could move"),
+    ("ic.point.seen_aim_first", "once in position"),
+    ("ic.point.seen_move_first", "once in position"),
+])
+def test_wd5_each_changed_row_says_what_its_code_measures(name, part):
+    assert part in _info(name)[1], name
+
+
+@pytest.mark.parametrize("name, gone", [
+    ("seat.build_registered", "a released build"),
+    ("ic.seat.build_registered", "a released build"),
+    ("b2.refill.d_rl_g", "against"),
+    ("b2.regen.gap_g", "between regained"),
+    ("rec.tot_s.gap_minus_rexp_min", "shortest reload"),
+    ("b3.top.dt", "followed"),
+    ("b3.tb.ang_to_me", "flew at"),
+    ("b5.pair.frame_bound", "frame lengths"),
+    ("ic.seat.send_cfg_changes", "send rate"),
+])
+def test_wd5_the_old_words_are_gone(name, gone):
+    assert gone not in _info(name)[1], name
+
+
+def test_wd5_units_follow_the_code():
+    assert _info("b5.pair.frame_bound")[2] == "count"            # a sum of frame counts
+    assert _info("b3.counts")[2] is None                         # a set of counts, no one unit
+    assert _info("b5.pair.d_pred_lo")[2] == "ms"                 # control: the row stays in ms
+
+
+def test_wd5_every_changed_row_keeps_the_page_word_rules():
+    for name in ("seat.observed_hits", "seat.decided_hits", "seat.other_received_hits", "seat.rounds_recorded",
+                 "seat.rounds_match", "seat.build_registered", "ic.seat.build_registered", "b4.rar.games",
+                 "b4.rar.var.uncommon", "b4.rar.dev.uncommon", "b4.hand.dup", "b4.hand.spx", "b4.hand.spo",
+                 "b2.shot.d_counter", "b2.refill.d_rl_s", "b2.regen.gap_g", "b2.regen.gap_s", "b2.regen.gap_r",
+                 "rec.tot_s.gap_minus_rexp_min", "rec.tot_o.gap_minus_rexp_min", "b3.top.dt", "b3.tb.ang_to_me",
+                 "b3.hm.ratio_pm", "b3.hm.hist", "b3.counts", "b5.pair.frame_bound", "b5.pair.d_pred_lo",
+                 "b5.pair.d_pred_hi", "ic.seat.send_cfg_changes", "ic.seat.tdg_n", "ic.seat.tdg_sat",
+                 "ic.point.release_seen_minus_stated", "ic.point.seen_aim_first", "ic.point.seen_move_first"):
         w = _info(name)[1]
         assert w == w.strip() and len(w) <= 120 and not w.endswith("."), (name, len(w))
         assert not any(c in w for c in "_{}|<>"), name
