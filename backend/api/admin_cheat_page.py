@@ -1449,10 +1449,11 @@ def plugin_rows(rows, rules_by_id, orders):
         for pid, s, n in ((r["player1_id"], r["s1"], r["n1"]), (r["player2_id"], r["s2"], r["n2"])):
             if str(pid) not in marked:
                 continue
-            a = acc.setdefault(str(pid), {"steam_id": s, "name": _cp_name(n), "names": [], "games": set(),
-                                          "first": None, "last": None})
+            a = acc.setdefault(str(pid), {"steam_id": s, "name": _cp_name(n), "names": [], "seen": set(),
+                                          "games": set(), "first": None, "last": None})
             for nm in plugin["by_player"].get(str(pid), []):
-                if nm not in a["names"]:
+                if nm not in a["seen"]:          # a set: the batch's names are gathered in linear work
+                    a["seen"].add(nm)
                     a["names"].append(nm)
             a["games"].add(str(r["match_id"]))
             t = r.get("ended_at")
@@ -1461,11 +1462,8 @@ def plugin_rows(rows, rules_by_id, orders):
                 a["last"] = t if a["last"] is None or t > a["last"] else a["last"]
     out = []
     for a in acc.values():
-        shown = []
-        for nm in a["names"]:
-            if name_words(nm) not in shown:
-                shown.append(name_words(nm))
-        out.append({"steam_id": a["steam_id"], "name": a["name"], "names": a["names"], "shown": shown,
+        out.append({"steam_id": a["steam_id"], "name": a["name"], "names": a["names"],
+                    "shown": names_shown(a["names"]),
                     "games": len(a["games"]), "first_at": _ae._iso(a["first"]),
                     "last_at": _ae._iso(a["last"])})
     out.sort(key=lambda x: (-x["games"], x["steam_id"] or ""))
@@ -2045,12 +2043,13 @@ def foreign_names(values, allowed=()):
     """The names in `values` that a clean client does not carry and the
     check does not allow, in order, each once. An empty name (nothing but
     white space) is no name: it is never found."""
-    out = []
+    out, seen = [], set()
     for v in values or ():
         if (not isinstance(v, str) or not v.strip() or v in (MOD_PLUGIN_ID, INTEROP_ID)
                 or v.startswith(HARMONY_AUTO_PREFIX) or v in allowed):
             continue
-        if v not in out:
+        if v not in seen:
+            seen.add(v)
             out.append(v)
     return out
 
@@ -2070,23 +2069,26 @@ def item_names(rule, items):
     if not labels:
         return None
     allowed = rule_allowed_by_measure(rule)
-    out = []
+    out, seen = [], set()
     for it in items:
         if not isinstance(it, dict):
             continue
         for lab, measure in labels:
             if isinstance(it.get(lab), list):
                 for n in foreign_names(it[lab], allowed.get(measure, ())):
-                    if n not in out:
+                    if n not in seen:
+                        seen.add(n)
                         out.append(n)
     return out
 
 
 def names_shown(names):
-    out = []
+    out, seen = [], set()
     for n in names:
-        if name_words(n) not in out:
-            out.append(name_words(n))
+        w = name_words(n)
+        if w not in seen:
+            seen.add(w)
+            out.append(w)
     return out
 
 

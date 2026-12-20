@@ -349,3 +349,36 @@ def test_xs_c25_the_page_and_the_identity_view_read_a_stored_details_value_alike
         page_ok = cp.read_details(raw) is not None
         view_obj = isinstance(se._jsonv(raw), dict)
         assert page_ok is view_obj, (raw, page_ok, view_obj)
+
+
+# -- C26: plugin names are gathered in linear work ------------------------------------------------
+
+class _Name(str):
+    """A plugin name that counts the comparisons made with it."""
+    eq = 0
+
+    def __eq__(self, other):
+        _Name.eq += 1
+        return str.__eq__(self, other)
+
+    def __ne__(self, other):
+        return not self.__eq__(other)
+
+    __hash__ = str.__hash__
+
+
+def _plugin_rows_comparisons(n):
+    rule = _plug_rule()
+    rows = [_row(rule.id, {"items": [{"seat": 0, "plugins": [_Name("com.example.madeup.p%05d" % i)]}]}, id=1000 + i)
+            for i in range(n)]
+    orders = {1000 + i: [PA, PB] for i in range(n)}
+    _Name.eq = 0
+    got = cp.plugin_rows(rows, {rule.id: rule}, orders)
+    assert len(got) == 1 and len(got[0]["names"]) == n and len(got[0]["shown"]) == n
+    return _Name.eq
+
+
+def test_xs_c26_one_players_distinct_plugin_names_cost_linear_comparisons():
+    small, big = _plugin_rows_comparisons(100), _plugin_rows_comparisons(400)
+    assert small > 0                         # the counter sees the comparisons (control)
+    assert big <= 6 * small, (small, big)    # four times the findings: about four times the work, never sixteen
