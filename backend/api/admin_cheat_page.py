@@ -1462,15 +1462,29 @@ JUDGED_JOINS = " ".join("LEFT JOIN j_%s ON j_%s.id = m.id" % (l, l) for l in LAN
 # review_sitting_dirty until every sitting rule has run over it. A game is
 # judged by the sitting checks under the loaded revision when the cursor names
 # that revision, the game is in review_seen, and its sitting is not waiting.
+# rm R17: the pass takes a game in by its creation time, but every sitting
+# rule's statement reads only games that ended at least the worker's own end
+# lag ago (review_measures.POP_BASE, `:lag_s`); a game that ended later than
+# that is examined by no sitting rule yet, so it is in no sitting base.
+# `:lag_s` is bound from the worker's constant (sitting_lag_s).
 SITTING_CURSOR = "sittings"      # seat_evidence.CURSOR (pinned by a test)
 SITTING_JUDGED = (
     "s_j AS (SELECT m.id FROM m JOIN review_seen s ON s.match_id = m.id "
-    " WHERE EXISTS (SELECT 1 FROM review_cursor c WHERE c.name = CAST(:cursor AS varchar) "
+    " WHERE m.ended_at <= CAST(:now AS timestamptz) - make_interval(secs => CAST(:lag_s AS int)) "
+    "   AND EXISTS (SELECT 1 FROM review_cursor c WHERE c.name = CAST(:cursor AS varchar) "
     "                 AND c.rules_rev = CAST(:rev AS varchar)) "
     "   AND NOT EXISTS (SELECT 1 FROM review_sitting_dirty d "
     "        WHERE d.pair_lo = LEAST(m.player1_id, m.player2_id) "
     "          AND d.pair_hi = GREATEST(m.player1_id, m.player2_id) "
     "          AND d.day = (m.ended_at AT TIME ZONE 'UTC')::date))")
+
+
+def sitting_lag_s():
+    """The sitting worker's own end lag in seconds (seat_evidence.READY_LAG_S,
+    the value its sitting statements bind as `:lag_s`), read from the
+    worker's module, never copied."""
+    import seat_evidence as _se
+    return int(_se.READY_LAG_S)
 
 
 def window_cte(cols="m.id"):
@@ -1901,6 +1915,7 @@ def base_binds(rules_by_id):
     return {"rids": rids, "cheats": [rule_cheat(rules_by_id[x]) for x in rids],
             "bases": [rule_base(rules_by_id[x]) if rules_by_id[x].effect == "flag" else None for x in rids],
             "wdays": [rule_window(rules_by_id[x]) for x in rids], "cursor": SITTING_CURSOR,
+            "lag_s": sitting_lag_s(),
             "frids": [x for x, _f in pairs], "fnames": [f for _x, f in pairs]}
 
 
@@ -2001,7 +2016,8 @@ async def build_cheats(db, days, now=None):
     since = _since(days, now)
     rules_by_id = {r.id: r for r in rs.rules} if rs is not None else {}
     judged = {r["lane"]: r for r in await _cp_rows(db, JUDGED_SQL, {"since": since, "now": now, "rev": rev,
-                                                                    "cursor": SITTING_CURSOR})}
+                                                                    "cursor": SITTING_CURSOR,
+                                                                    "lag_s": sitting_lag_s()})}
     games_total = int((judged.get("games") or {}).get("n") or 0)
     stats, by_cheat, sit_judged = {}, {}, {}
     # a check that is not counted has no base (base_binds): its games_fired is null, so it counts no game
