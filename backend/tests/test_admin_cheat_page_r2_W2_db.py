@@ -58,13 +58,16 @@ def _rules(live, rs):
         live.state["rules"] = saved
 
 
-def _series(s, status, invalid=False):
+def _series(s, status, invalid=False, completed_at=None):
     import test_title_ladder_hooks_live as lh
 
     async def go():
         async with s.live.sm() as db:
             sid = uuid.uuid4()
             row = {"id": sid, "player1_id": s.lo, "player2_id": s.hi, "status": status, "created_at": s.now}
+            if completed_at is not None:
+                # a completed series records when it completed (ru U2 reads it)
+                row["completed_at"] = completed_at
             if invalid:
                 # only when meant: _insert writes NOW() for a value given as None
                 row["invalidated_at"] = s.now
@@ -90,18 +93,23 @@ def test_r2_29_w2_a_sitting_checks_base_and_games_fired_stay_inside_its_populati
         binds = {"m": mid, "r": s.lo if rep_player else live.ids["c"]}
         if status:
             sets.append("series_id = :sid")
-            binds["sid"] = _series(s, status, inv)
+            binds["sid"] = _series(s, status, inv, completed_at=s.now if status == "completed" else None)
         s._do("UPDATE matches SET %s WHERE id = :m" % ", ".join(sets), binds)
         games[name] = (mid, ended.date().isoformat())
     s._do("INSERT INTO review_cursor (name, rules_rev) VALUES ('sittings', :r)", {"r": REV})
     for mid, day in games.values():
-        s._do("INSERT INTO review_seen (match_id, created_at) VALUES (:m, :t)", {"m": mid, "t": s.now})
+        # ru U1 U2: seen_at is the pass's stamp, written at s.now: every game ended at least the lag
+        # before it, and every completed series completed at or before it
+        s._do("INSERT INTO review_seen (match_id, created_at, seen_at) VALUES (:m, :t, :t)",
+              {"m": mid, "t": s.now})
         for rid in RULES:
             s.finding(rid, mid, [{"subject_is_lo": True, "r": 0.6, "o": 0.3}], scope="sitting", domain="seat",
                       dedup="%s|%s|%s" % (s.lo, s.hi, day))
-    # games of each check's population (written out, not computed): the control
-    # rule has no filter, so every game the sitting pass took in is its base
-    want = {R_CTRL: 5, R_CS: 2, R_RP: 4}
+    # games of each check's population (written out, not computed). ru U2: the
+    # "active" game's series had not completed when the pass stamped it, so it
+    # is in no sitting check's base (not final); the control rule has no filter,
+    # so every other game is its base. Each check still fires on all 5 games.
+    want = {R_CTRL: 4, R_CS: 2, R_RP: 3}
     for rid in (R_CTRL, R_CS, R_RP):
         with _rules(live, _rs(rid)):
             ch = _get(live, "cheats", days="30")
@@ -109,7 +117,7 @@ def test_r2_29_w2_a_sitting_checks_base_and_games_fired_stay_inside_its_populati
             row = {p["steam_id"]: p for p in _get(live, "players", days="30")["players"]}[live.ids["slo"]]
         d = _docs(ch)[rid]
         n = want[rid]
-        assert ch["games_judged_sitting"] == 5, rid                 # the pass took every game in
+        assert ch["games_judged_sitting"] == 4, rid                 # every final game the pass stamped
         assert (rid, d["games_judged"], d["games_judged_this_rule_set"], d["times_fired"], d["games_fired"]) == \
             (rid, n, n, 5, n)
         assert (rid, d["rate_pct"]) == (rid, 100.0)

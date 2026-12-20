@@ -405,10 +405,12 @@ def test_each_read_answers_200_over_the_data_set(live, data):
     assert st == 200 and _rules_of(flags["items"]) == [R_CARD]
     st, page = _get(live, "findings", limit="1")
     assert st == 200 and len(page["items"]) == 1 and page["next_before"] == page["items"][0]["id"]
+    # ru U17: R_WIT tests the recording player's own ic.seat.gdig_not_ok and names the OTHER player
+    # (key `witness`), so that measure never files it against the player it names: it is `other`
     st, mc = _get(live, "findings", cheat="modified_client")
-    assert st == 200 and _rules_of(mc["items"]) == sorted([R_SEAT, R_WIT, R_PLUG, R_SEAT])
+    assert st == 200 and _rules_of(mc["items"]) == sorted([R_SEAT, R_PLUG, R_SEAT])
     st, other = _get(live, "findings", cheat="other")
-    assert st == 200 and other["items"] == []
+    assert st == 200 and _rules_of(other["items"]) == [R_WIT]
     st, one = _get(live, "findings", rule=R_SIT, player=data.sb)
     assert st == 200 and _rules_of(one["items"]) == [R_SIT]
 
@@ -430,9 +432,11 @@ def test_z5_b_each_cheats_games_fired_lies_between_its_checks_max_and_sum(live, 
         assert max(gs, default=0) <= c["games_fired"] <= sum(gs), (c["key"], c["games_fired"], gs)
         rows[c["key"]] = (c["games_fired"], max(gs, default=0), sum(gs))
     assert len(rows) == 10
-    # not vacuous: modified_client's checks fire on G1 and G2 (R_SEAT on both, R_WIT and R_PLUG on G1):
-    # max 2 and sum 4, and the cheat counts the two distinct games
-    assert rows["modified_client"] == (2, 2, 4)
+    # not vacuous: modified_client's checks fire on G1 and G2 (R_SEAT on both, R_PLUG on G1): max 2 and
+    # sum 3, and the cheat counts the two distinct games. R_WIT (G1) is filed `other` under ru U17 (the
+    # recorder's own measure never files a check against the other player its finding names): one game
+    assert rows["modified_client"] == (2, 2, 3)
+    assert rows["other"] == (1, 1, 1)
     # the sitting finding on G3 (the sitting pass took no game in) is a finding of its cheat and no game
     sit = next(c for c in ch["cheats"] if any(k["rule_id"] == R_SIT for k in c["checks"]))
     doc = next(k for k in sit["checks"] if k["rule_id"] == R_SIT)
