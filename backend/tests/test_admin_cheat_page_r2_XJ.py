@@ -70,3 +70,27 @@ def check_c20_a_refused_replacestate_leaves_no_token(html):
 
 def test_xj_c20_a_refused_replacestate_leaves_no_token():
     check_c20_a_refused_replacestate_leaves_no_token(page.CHEAT_PAGE_HTML)
+
+
+# ── C22: after an ended session no late answer draws the strip ──────────────
+def check_c22_no_late_answer_draws_after_the_session_ended(html):
+    ended = "Your page session has ended."
+    # The strip's overview answers late with 200; the Cheat list's read answered 401 first.
+    routes = [("/overview", 200, th._overview(), "slow", 200), ("/cheats", 401, {"detail": "x"})]
+    out = _run(html, "#t=tok&tab=cheats", routes)
+    assert "NO SESSION" in out["strip"] and "JUDGING" not in out["strip"], out["strip"]
+    assert ended in out["view"], out["view"]
+    # The same with a late failure (500): the strip does not turn into "JUDGING UNKNOWN" with an error.
+    routes = [("/overview", 500, {"detail": "x"}, "slow", 200), ("/cheats", 401, {"detail": "x"})]
+    out = _run(html, "#t=tok&tab=cheats", routes)
+    assert "NO SESSION" in out["strip"] and "JUDGING" not in out["strip"], out["strip"]
+    assert ended in out["view"], out["view"]
+    # Control: a live session's late overview draws the strip.
+    routes = [("/overview", 200, th._overview(), "slow", 200), ("/cheats", 200, th._cheats([]))]
+    out = _run(html, "#t=tok&tab=cheats", routes)
+    assert "JUDGING ON" in out["strip"], out["strip"]
+    assert ended not in out["view"], out["view"]
+
+
+def test_xj_c22_no_late_answer_draws_after_the_session_ended():
+    check_c22_no_late_answer_draws_after_the_session_ended(page.CHEAT_PAGE_HTML)

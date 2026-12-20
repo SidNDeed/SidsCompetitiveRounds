@@ -1136,10 +1136,12 @@ function renderStrip(ov){
   if(hl)add(st,el("span",{class:"warnline",text:hl}));
   if(j.on_since_words)add(st,el("span",{class:"muted small",text:String(j.on_since_words)}));
 }
+// After an ended session (or the https refusal) no late answer of this request draws: the strip keeps the
+// session-ended or https state that render() drew.
 async function loadStrip(){
-  try{OVERVIEW_P=api("/overview",{});OVERVIEW=await OVERVIEW_P;renderStrip(OVERVIEW);}
+  try{OVERVIEW_P=api("/overview",{});OVERVIEW=await OVERVIEW_P;if(LOGGED_OUT||HTTPS_ONLY)return;renderStrip(OVERVIEW);}
   catch(e){
-    if(HTTPS_ONLY||(e&&e.status===401)){render();return;}
+    if(HTTPS_ONLY||LOGGED_OUT||(e&&e.status===401)){render();return;}
     const st=document.getElementById("strip");clear(st);
     add(st,[el("span",{class:"pill unk",text:"JUDGING UNKNOWN"}),el("span",{class:"warnline",text:errorText("the judging status",e)})]);
   }

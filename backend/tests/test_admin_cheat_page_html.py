@@ -822,7 +822,7 @@ def check_https_sentence(html):
     assert "const stale=function(){return my!==SEQ||LOGGED_OUT||HTTPS_ONLY;};" in render
     assert "clear(tabsEl);" in _function(js, "showHttpsOnly")
     assert 'clear(document.getElementById("strip"));' in _function(js, "showHttpsOnly")
-    assert "if(HTTPS_ONLY||(e&&e.status===401)){render();return;}" in _function(js, "loadStrip")
+    assert "if(HTTPS_ONLY||LOGGED_OUT||(e&&e.status===401)){render();return;}" in _function(js, "loadStrip")
     assert 'if(!LOGGED_OUT&&!HTTPS_ONLY&&document.visibilityState==="visible")loadStrip();' in js
 
 
