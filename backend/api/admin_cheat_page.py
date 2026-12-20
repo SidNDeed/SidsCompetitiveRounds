@@ -3204,8 +3204,9 @@ async def build_players(db, request, now=None):
                 continue
             a = acc.setdefault(str(pid), {"steam_id": s, "name": _cp_name(n),
                                           "games_played": int(games or 0), "games": set(),
-                                          "findings": 0, "flags": set(), "by_cheat": {}, "classes": {}})
-            a["findings"] += 1
+                                          "findings": set(), "flags": set(), "by_cheat": {}, "classes": {}})
+            # R2 37: a finding counts once for a player, whatever the game's two columns hold
+            a["findings"].add(r["id"])
             a["games"].add(str(r["match_id"]))
             a["classes"].setdefault(str(r["match_id"]), set()).add(cls)
             if cls == "named":
@@ -3220,7 +3221,7 @@ async def build_players(db, request, now=None):
         out.append(dict({"steam_id": a["steam_id"], "name": a["name"], "games_played": gp,
                          "games_with_finding": len(a["games"]),
                          "pct": round(100.0 * len(a["games"]) / gp, 2) if gp else None,
-                         "findings": a["findings"], "flags": len(a["flags"]),
+                         "findings": len(a["findings"]), "flags": len(a["flags"]),
                          "by_cheat": {k: len(v) for k, v in sorted(a["by_cheat"].items(),
                                                                    key=lambda kv: CHEAT_KEYS.index(kv[0]))},
                          "by_check": by_check_rows(a.get("by_check") or {}, check_games, rules_by_id)},

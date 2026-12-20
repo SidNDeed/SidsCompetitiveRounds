@@ -71,3 +71,20 @@ def test_r2_27_a_flag_counts_by_its_games_end_time_and_says_when_the_game_is_inv
     s._do("UPDATE matches SET ended_at = :e WHERE id = :m", {"e": s.now - timedelta(days=20), "m": old})
     pl = _get(live, "player", id=live.ids["slo"], days="30")
     assert (pl["flags_total"], pl["flags_on_invalid_games"]) == (3, 1)
+
+
+# -- R2 37: a finding counts once for a player in /players ---------------------------------------------
+
+def test_r2_37_a_game_with_one_player_on_both_sides_counts_its_finding_once(live):
+    s = Seed(live)
+    lo = live.ids["lo"]
+    same = s.match(p1=lo, p2=lo)
+    fid = s.finding(R_COMBAT, same, [{"ms": 0}])
+    row = {p["steam_id"]: p for p in _get(live, "players")["players"]}[live.ids["slo"]]
+    pl = _get(live, "player", id=live.ids["slo"])
+    assert (row["games_played"], row["games_with_finding"], row["findings"]) == (1, 1, 1)
+    assert (pl["findings_total"], [it["id"] for it in pl["findings"]]) == (1, [fid])
+    # control: a second finding on that game counts as a second finding
+    s.finding(R_COMBAT, same, [{"ms": 1}])
+    row = {p["steam_id"]: p for p in _get(live, "players")["players"]}[live.ids["slo"]]
+    assert (row["games_with_finding"], row["findings"]) == (1, 2)
