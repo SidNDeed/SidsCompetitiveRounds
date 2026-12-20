@@ -1649,21 +1649,37 @@ def rule_base(rule):
     return "sitting" if rule.scope == "sitting" else rule_lane(rule)
 
 
+def sitting_key(dedup_key):
+    """(lo, hi, day) of a sitting finding's key, or None unless the key has
+    the form the sitting pass writes (review_rules.sitting_items:
+    `"%s|%s|%s" % (lo, hi, d)`): two different ids in norm_pair's order
+    (`str(a) < str(b)`), lower case as str(uuid) writes them, and a day that
+    is a date written as str(date) does (seat_evidence.py selects `d` as a
+    PostgreSQL date: YYYY-MM-DD). A key that fails its own form is no key."""
+    parts = dedup_key.split("|") if isinstance(dedup_key, str) else []
+    if len(parts) != 3:
+        return None
+    lo, hi, day = parts
+    if " " in lo or not lo or not hi or lo == hi or not lo < hi or lo != lo.lower() or hi != hi.lower():
+        return None
+    try:
+        if _dt.date.fromisoformat(day).isoformat() != day:
+            return None
+    except ValueError:
+        return None
+    return lo, hi, day
+
+
 def sitting_subjects(dedup_key, details):
     """[(subject, opponent)] of a sitting finding's items, one per item, or []
-    unless the key is `lo|hi|day` with two different ids and EVERY stored item
-    is an object that says by a bool `subject_is_lo` whether its subject is
-    the lower id. Card window findings (`card win ...`) name no player: [].
-    The two ids must be in the order and letter form the sitting pass writes
-    them (review_rules.sitting_items: `"%s|%s|%s" % (lo, hi, day)` with
-    norm_pair's `str(a) < str(b)`, ids as str(uuid), lower case); a key in
-    any other order or form names nobody."""
-    parts = dedup_key.split("|") if isinstance(dedup_key, str) else []
-    if len(parts) != 3 or " " in parts[0] or not parts[0] or not parts[1] or parts[0] == parts[1]:
+    unless the key passes sitting_key (its own form: ids in the pass's order
+    and letter form, a real day) and EVERY stored item is an object that says
+    by a bool `subject_is_lo` whether its subject is the lower id. Card
+    window findings (`card win ...`) name no player: []."""
+    key = sitting_key(dedup_key)
+    if key is None:
         return []
-    lo, hi = parts[0], parts[1]
-    if not lo < hi or lo != lo.lower() or hi != hi.lower():
-        return []
+    lo, hi, _day = key
     items = details.get("items") if isinstance(details, dict) else None
     if not isinstance(items, list) or not items:
         return []

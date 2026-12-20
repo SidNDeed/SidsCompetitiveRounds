@@ -271,3 +271,24 @@ def test_xs_c12_a_rate_finding_that_marks_one_player_names_only_that_player():
         op = _item(_sitting(kind), {"items": [dict(SIT_ITEM)]}, scope="sitting", dk=SIT_DK)
         assert _marks(op) == [("p1", False, "witness"), ("p2", True, "marked")], kind
         assert op["sentence"].startswith("PlayerA's") and "PlayerB" in op["sentence"], (kind, op["sentence"])
+
+
+# -- C13: a sitting key whose day fails its form marks nobody -------------------------------------
+
+BAD_DAYS = ("", "PlayerB", "2026-13-01", "2026-02-30", "2026-12-18x", " 2026-12-18", "20261218")
+
+
+def test_xs_c13_a_sitting_key_whose_day_fails_its_form_marks_nobody():
+    rule = _sitting("sitting.rate_vs_own")
+    det = {"items": [dict(SIT_ITEM)]}
+    for day in BAD_DAYS:
+        dk = "%s|%s|%s" % (PA, PB, day)
+        assert cp.sitting_subjects(dk, det) == [], repr(day)
+        assert cp.marked_of(rule, dk, det, (PA, PB)) == (None, None), repr(day)
+        it = _item(rule, det, scope="sitting", dk=dk)
+        assert it["about_state"] == "unknown" and _marks(it) == UNKNOWN, repr(day)
+        assert cp.games_split(STEAM_A, [it])["games_named"] == 0, repr(day)
+    # control: the pass's own form (str of a date) marks the subject
+    assert cp.sitting_subjects(SIT_DK, det) == [(PA, PB)]
+    ok = _item(rule, det, scope="sitting", dk=SIT_DK)
+    assert ok["about_state"] == "named" and cp.games_split(STEAM_A, [ok])["games_named"] == 1
