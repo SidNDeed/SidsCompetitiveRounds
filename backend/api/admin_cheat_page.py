@@ -23,8 +23,8 @@ What this module holds, in one place:
 
 Judging covers ranked 1v1 games only; /overview says so in its data.
 
-Every query is bounded (a limit with a ceiling, days with a ceiling) and binds
-typed parameters. No LATERAL join (asyncpg): CTEs only. A read of one game, of
+Every query is bounded (a limit with a ceiling, `days` one of BOUNDS["DAYS"])
+and binds typed parameters. No LATERAL join (asyncpg): CTEs only. A read of one game, of
 one player, or of the findings filtered to one player writes one admin_actions
 row (page_audit).
 """
@@ -39,7 +39,6 @@ import datetime as _dt
 import json as _cp_json
 import logging as _cp_logging
 import re as _cp_re
-import sys as _cp_sys
 import time as _cp_time
 import uuid as _cp_uuid
 
@@ -62,7 +61,8 @@ CP_AUDIT_REFUSED = "audit_unavailable"
 CP_STATEMENT_TIMEOUT_MS = 5000
 # The one deadline of a whole read (R2 22), in milliseconds from the start of
 # its snapshot (begin_snapshot): a statement due past it is not sent, and the
-# read answers 503 cheat_page_slow (cp_deadline_check).
+# read answers 503 cheat_page_slow (cp_deadline_check); so does a read whose
+# last work ends past it (cp_whole).
 CP_REQUEST_MS = 15000
 CP_CANCELLED_SQLSTATE = "57014"          # PostgreSQL query_canceled (statement_timeout)
 CP_LOCK_SQLSTATE = "55P03"               # PostgreSQL lock_not_available (lock_timeout)
@@ -76,10 +76,10 @@ CP_ASKED_MAX = 16                        # parameters kept in an audit row's "as
 CP_ASKED_CHARS = 64                      # characters kept of each name and value
 
 BOUNDS = {
-    "DAYS_MAX": 365,
+    "DAYS": (1, 7, 30),              # the windows a read takes; any other `days` is 400
     "OVERVIEW_DAYS": 30,
     "DAILY_DAYS": 30,
-    "LIMIT_MAX": 200,
+    "LIMIT_MAX": 100,
     "LIMIT_DEFAULT": 50,
     "PLAYER_FINDINGS": 100,
     "PLAYERS_DEFAULT": 50,
@@ -1193,7 +1193,9 @@ def cp_target(request, read, parsed=None):
     is absent or empty; an argument the read's parsing refused is held as
     the text sent, never as a parsed value. Then other query names, as
     text, up to CP_ASKED_MAX parameters, each name and text value cut to
-    CP_ASKED_CHARS. `refused` is the detail of the 400 the read answers (its
+    CP_ASKED_CHARS; names that are equal only once they are cut keep every
+    value: that name then holds the list of their values, in the query's
+    order. `refused` is the detail of the 400 the read answers (its
     first refused argument, in the read's order), or None. t_steam / t_match
     hold only a value that passed the read's own parsing (a steam id of the
     read's form; a full game id), never looked up: a refused value is never
@@ -1212,10 +1214,21 @@ def cp_target(request, read, parsed=None):
         else:
             raw = _cp_arg(request, k)
             asked[k] = None if raw is None else _cp_clip(raw)
+    used, kept, met = frozenset(asked), len(asked), set()
     for k, v in request.query_params.items():
-        if len(asked) >= CP_ASKED_MAX:
+        if k in used:
+            continue
+        if kept >= CP_ASKED_MAX:                # parameters are counted, not names: a list grows the row too
             break
-        asked.setdefault(_cp_clip(k), _cp_clip(v))
+        kept += 1
+        name, value = _cp_clip(k), _cp_clip(v)
+        if name not in asked:
+            asked[name] = value
+        elif name in met:
+            asked[name].append(value)
+        else:
+            asked[name] = [asked[name], value]
+            met.add(name)
     t_steam = t_match = None
     for p in named:
         v = values.get(p)
@@ -1261,6 +1274,15 @@ def cp_deadline_check(db):
     if at is not None and _cp_clock() >= at:
         _cp_log.warning("cheat_page read past its request deadline")
         raise _CpHTTPException(status_code=503, detail=CP_SLOW)
+
+
+def cp_whole(db, body):
+    """The last step of every build function: the read's deadline once more,
+    then the body. What ends after the last statement's own test (the
+    release of a lane view's savepoint, the work that renders the rows) is
+    held to the deadline here, so a read that ends past it is never 200."""
+    cp_deadline_check(db)
+    return body
 
 
 async def page_audit(request: _CpRequest, db, read, actor, parsed=None):
@@ -1446,7 +1468,12 @@ def _cp_name(value):
 
 
 def _days(request, default):
-    return _int_arg(request, "days", default, 1, BOUNDS["DAYS_MAX"])
+    """The ONE reader of `days`: one of BOUNDS["DAYS"], else 400; `default`
+    when absent or empty."""
+    days = _int_arg(request, "days", default, min(BOUNDS["DAYS"]), max(BOUNDS["DAYS"]))
+    if days not in BOUNDS["DAYS"]:
+        raise _CpHTTPException(400, "bad_argument (days)")
+    return days
 
 
 def _since(days, now=None):
@@ -1514,7 +1541,7 @@ CP_ARGS = {
     "game": (("match_id", _game_arg),
              ("full", lambda r: _int_arg(r, "full", 0, 0, 1))),
     "player": (("id", _player_id_arg),
-               ("days", lambda r: _days(r, 90))),
+               ("days", lambda r: _days(r, 30))),
     "findings": (("days", lambda r: _days(r, 30)),
                  ("limit", lambda r: _int_arg(r, "limit", BOUNDS["LIMIT_DEFAULT"], 1, BOUNDS["LIMIT_MAX"])),
                  # R2 44: no `before`, no bound; the largest accepted `before` is the largest bigint
@@ -1620,15 +1647,25 @@ JUDGED_JOINS = " ".join("LEFT JOIN j_%s ON j_%s.id = m.id" % (l, l) for l in LAN
 # review_sitting_dirty until every sitting rule has run over it. A game is
 # judged by the sitting checks under the loaded revision when the cursor names
 # that revision, the game is in review_seen, and its sitting is not waiting.
-# rm R17: the pass takes a game in by its creation time, but every sitting
-# rule's statement reads only games that ended at least the worker's own end
-# lag ago (review_measures.POP_BASE, `:lag_s`); a game that ended later than
-# that is examined by no sitting rule yet, so it is in no sitting base.
-# `:lag_s` is bound from the worker's constant (sitting_lag_s).
+# rm R17, rt T9: the pass takes a game in by its creation time, but every
+# sitting rule's statement reads only games that ended at least the worker's
+# own end lag (`:lag_s`, sitting_lag_s) before it runs
+# (review_measures.POP_BASE). So the pass that took a game in examined it only
+# when it took it in (review_seen.seen_at, the marking transaction's time; the
+# rules run after it, over every marked sitting) at least that lag after the
+# game's end. A game taken in earlier than that is examined by a LATER pass
+# over its sitting, which runs only when a later game of the same pair and UTC
+# day is taken in: that game's seen_at is then the proof. Time passing proves
+# nothing: without such a row the game is in no sitting base.
 SITTING_CURSOR = "sittings"      # seat_evidence.CURSOR (pinned by a test)
 SITTING_JUDGED = (
     "s_j AS (SELECT m.id FROM m JOIN review_seen s ON s.match_id = m.id "
-    " WHERE m.ended_at <= CAST(:now AS timestamptz) - make_interval(secs => CAST(:lag_s AS int)) "
+    " WHERE (s.seen_at >= m.ended_at + make_interval(secs => CAST(:lag_s AS int)) "
+    "        OR EXISTS (SELECT 1 FROM matches m2 JOIN review_seen s2 ON s2.match_id = m2.id "
+    "             WHERE ((m2.player1_id = m.player1_id AND m2.player2_id = m.player2_id) "
+    "                 OR (m2.player1_id = m.player2_id AND m2.player2_id = m.player1_id)) "
+    "               AND (m2.ended_at AT TIME ZONE 'UTC')::date = (m.ended_at AT TIME ZONE 'UTC')::date "
+    "               AND s2.seen_at >= m.ended_at + make_interval(secs => CAST(:lag_s AS int)))) "
     "   AND EXISTS (SELECT 1 FROM review_cursor c WHERE c.name = CAST(:cursor AS varchar) "
     "                 AND c.rules_rev = CAST(:rev AS varchar)) "
     "   AND NOT EXISTS (SELECT 1 FROM review_sitting_dirty d "
@@ -1683,22 +1720,6 @@ async def _finding_items(db, rows, rules_by_id, rs):
 
 
 # -- /overview -------------------------------------------------------------------
-
-def _days_sql():
-    counts = ", ".join("count(j_%s.id) j_%s" % (l, l) for l in LANES)
-    return ("WITH " + window_cte("m.id, (m.ended_at AT TIME ZONE 'UTC')::date AS day") + ", "
-            + judged_ctes() + ", "
-            "fd AS (SELECT f.match_id id, count(*) n, count(*) FILTER (WHERE f.flag_id IS NOT NULL) nf "
-            "        FROM seat_evidence_findings f WHERE f.match_id IN (SELECT id FROM m) "
-            "         AND f.rules_rev = CAST(:rev AS varchar) GROUP BY f.match_id) "
-            "SELECT m.day, count(*) games, " + counts + ", "
-            "count(*) FILTER (WHERE " + JUDGED_ANY + ") j_any, "
-            "COALESCE(sum(fd.n), 0) findings, COALESCE(sum(fd.nf), 0) flags "
-            "FROM m " + JUDGED_JOINS + " LEFT JOIN fd ON fd.id = m.id GROUP BY m.day")
-
-
-DAYS_SQL = _days_sql()
-
 
 def _coverage_sql():
     ctes, cols = [], []
@@ -1813,6 +1834,13 @@ async def overview_plugins(db, rs, since, now=None):
     return plugin_rows(rows, rules_by_id, orders), len(rows) >= BOUNDS["SITTING_SCAN"]
 
 
+def _in_and_out(n, n_in, name="findings"):
+    """{"<name>_in_base", "<name>_outside_base"}: of `n` findings, those whose
+    game is in their own check's base (in_base_test) and the rest."""
+    n, n_in = int(n or 0), int(n_in or 0)
+    return {name + "_in_base": n_in, name + "_outside_base": n - n_in}
+
+
 async def build_overview(db, now=None):
     now = now or _cp_now()
     word, rs, reason = loaded_rules()
@@ -1848,8 +1876,9 @@ async def build_overview(db, now=None):
     else:
         summary = "Judging is OFF: the rule set failed to load (%s), so nothing is judged." % (reason or "refused")
     days = BOUNDS["OVERVIEW_DAYS"]
-    by_day = {r["day"]: r for r in await _cp_rows(db, DAYS_SQL, {"since": _since(days, now), "now": now,
-                                                                 "rev": rev})}
+    by_day = {r["day"]: r for r in await _cp_rows(
+        db, DAYS_SQL, dict(base_binds({r.id: r for r in rs.rules} if loaded else {}), since=_since(days, now),
+                           now=now, rev=rev))}
     hist = (await _cp_rows(db, HISTORY_SQL, {"rev": rev}))
     hist = hist[0] if hist else {}
     history = {"findings": int(hist.get("n") or 0), "rule_sets": int(hist.get("revs") or 0),
@@ -1862,7 +1891,8 @@ async def build_overview(db, now=None):
         day_rows.append({"day": d.isoformat(), "games_ended": int(r.get("games") or 0),
                          "judged": {l: int(r.get("j_" + l) or 0) for l in LANES},
                          "judged_any": int(r.get("j_any") or 0),
-                         "findings": int(r.get("findings") or 0),
+                         "games_judged_all": int(r.get("j_all") or 0),
+                         "findings": int(r.get("findings") or 0), **_in_and_out(r.get("findings"), r.get("n_in")),
                          "flags_posted": int(r.get("flags") or 0)})
     cov = (await _cp_rows(db, COVERAGE_SQL, {"since": _since(30, now), "since_recent": _since(7, now),
                                              "now": now, "rev": rev}))
@@ -1879,7 +1909,7 @@ async def build_overview(db, now=None):
     checks = rule_grades(rs, 0)
     plugins, plugins_capped = await overview_plugins(db, rs, _since(days, now), now)
     state, _rev = rules_words(word, rs)
-    return {"generated_at": _ae._iso(now), "rules_state": state, "rules_rev": rev,
+    body = {"generated_at": _ae._iso(now), "rules_state": state, "rules_rev": rev,
             "findings_all_time": findings_all_time,
             "findings_in_window": sum(d["findings"] for d in day_rows),
             "checks": checks, "plugins": plugins,
@@ -1894,6 +1924,7 @@ async def build_overview(db, now=None):
                         "held_checks": 0, "held_words": None},
             "modes": [dict(m) for m in CHEAT_PAGE_MODES],
             "days": day_rows, "coverage": coverage, "history": history}
+    return cp_whole(db, body)
 
 
 # -- /cheats -----------------------------------------------------------------------
@@ -1995,6 +2026,39 @@ def in_base_test(rule_col, match_col, ended_col):
             % (rule_col, match_col, ended_col, pop_filter_test("map.rule_id", "base.id")))
 
 
+# rt, lane SV: the games judged by a sitting check of the loaded rule set (in
+# its own window and filters), beside BASE_CTES; with the four lanes'
+# progress, the games judged by anything (JUDGED_ALL): `games_judged_all`.
+SITTING_ANY = ("s_any AS (SELECT DISTINCT s_j.id FROM map JOIN s_j ON map.base = 'sitting' JOIN m ON m.id = s_j.id "
+               "WHERE (map.wdays IS NULL OR m.ended_at > CAST(:now AS timestamptz) - make_interval(days => map.wdays)) "
+               "  AND " + pop_filter_test("map.rule_id", "s_j.id") + ")")
+JUDGED_ALL = "(" + JUDGED_ANY + " OR s_any.id IS NOT NULL)"
+JUDGED_ALL_JOINS = JUDGED_JOINS + " LEFT JOIN s_any ON s_any.id = m.id"
+
+
+def _days_sql():
+    """The overview's rows, one per UTC day. `n_in`: the day's findings whose
+    game is in their own check's base (in_base_test)."""
+    counts = ", ".join("count(j_%s.id) j_%s" % (l, l) for l in LANES)
+    return ("WITH " + window_cte("m.id, m.player1_id, m.player2_id, m.ended_at, "
+                                 "(m.ended_at AT TIME ZONE 'UTC')::date AS day") + ", "
+            + BASE_CTES + ", " + SITTING_ANY + ", "
+            "fd AS (SELECT f.match_id id, count(*) n, count(*) FILTER (WHERE f.flag_id IS NOT NULL) nf, "
+            "              count(*) FILTER (WHERE " + in_base_test("f.rule_id", "f.match_id", "m.ended_at") + ") n_in "
+            "        FROM seat_evidence_findings f JOIN m ON m.id = f.match_id "
+            "       WHERE f.rules_rev = CAST(:rev AS varchar) GROUP BY f.match_id) "
+            "SELECT m.day, count(*) games, " + counts + ", "
+            "count(*) FILTER (WHERE " + JUDGED_ANY + ") j_any, "
+            "count(*) FILTER (WHERE " + JUDGED_ALL + ") j_all, "
+            "COALESCE(sum(fd.n), 0) findings, COALESCE(sum(fd.nf), 0) flags, COALESCE(sum(fd.n_in), 0) n_in "
+            "FROM m " + JUDGED_ALL_JOINS + " LEFT JOIN fd ON fd.id = m.id GROUP BY m.day")
+
+
+DAYS_SQL = _days_sql()
+# `n_in`: of `n`, the findings whose game is in their own check's base. The
+# 'cheat_judged' rows: per cheat, the distinct games in the base of at least
+# one of its counted checks (`games` of a cheat row is a part of them); the
+# 'all' row: the games judged by anything (JUDGED_ALL).
 RULE_STATS_SQL = """
 WITH """ + window_cte("m.id, m.player1_id, m.player2_id, m.ended_at") + """,
 """ + BASE_CTES + """,
@@ -2004,25 +2068,39 @@ fm AS (SELECT f.rule_id, COALESCE(map.cheat, 'other') cheat, f.match_id, f.compu
          FROM seat_evidence_findings f JOIN m ON m.id = f.match_id
          LEFT JOIN map ON map.rule_id = f.rule_id
         WHERE f.rules_rev = CAST(:rev AS varchar)),
+""" + SITTING_ANY + """,
 pp AS (SELECT rule_id, player1_id p FROM fm UNION ALL SELECT rule_id, player2_id FROM fm),
 pc AS (SELECT rule_id, count(DISTINCT p) players FROM pp GROUP BY rule_id)
 SELECT CAST('rule' AS text) kind, fm.rule_id k, count(*) n,
        count(DISTINCT fm.match_id) FILTER (WHERE fm.in_base) games,
-       max(fm.computed_at) last_at, max(pc.players) players
+       max(fm.computed_at) last_at, max(pc.players) players,
+       count(*) FILTER (WHERE fm.in_base) n_in
   FROM fm LEFT JOIN pc ON pc.rule_id = fm.rule_id
  GROUP BY fm.rule_id
 UNION ALL
 SELECT CAST('cheat' AS text), fm.cheat, count(*), count(DISTINCT fm.match_id) FILTER (WHERE fm.in_base),
        max(fm.computed_at),
-       CAST(NULL AS bigint)
+       CAST(NULL AS bigint), count(*) FILTER (WHERE fm.in_base)
   FROM fm GROUP BY fm.cheat
 UNION ALL
 SELECT CAST('judged' AS text), map.rule_id, count(*), CAST(NULL AS bigint), CAST(NULL AS timestamptz),
-       CAST(NULL AS bigint)
+       CAST(NULL AS bigint), CAST(NULL AS bigint)
   FROM map JOIN s_j ON map.wdays IS NOT NULL JOIN m ON m.id = s_j.id
  WHERE m.ended_at > CAST(:now AS timestamptz) - make_interval(days => map.wdays)
    AND """ + pop_filter_test("map.rule_id", "s_j.id") + """
- GROUP BY map.rule_id"""
+ GROUP BY map.rule_id
+UNION ALL
+SELECT CAST('cheat_judged' AS text), map.cheat, count(DISTINCT base.id), CAST(NULL AS bigint),
+       CAST(NULL AS timestamptz), CAST(NULL AS bigint), CAST(NULL AS bigint)
+  FROM map JOIN base ON base.b = map.base JOIN m ON m.id = base.id
+ WHERE (map.wdays IS NULL OR m.ended_at > CAST(:now AS timestamptz) - make_interval(days => map.wdays))
+   AND """ + pop_filter_test("map.rule_id", "base.id") + """
+ GROUP BY map.cheat
+UNION ALL
+SELECT CAST('all' AS text), CAST('all' AS text), count(*), CAST(NULL AS bigint), CAST(NULL AS timestamptz),
+       CAST(NULL AS bigint), CAST(NULL AS bigint)
+  FROM m """ + JUDGED_ALL_JOINS + """
+ WHERE """ + JUDGED_ALL
 RULE_DAILY_SQL = """
 SELECT f.rule_id, (m.ended_at AT TIME ZONE 'UTC')::date AS day, count(*) n
   FROM seat_evidence_findings f JOIN matches m ON m.id = f.match_id
@@ -2177,10 +2255,11 @@ async def build_cheats(db, days, now=None):
                                                                     "cursor": SITTING_CURSOR,
                                                                     "lag_s": sitting_lag_s()})}
     games_total = int((judged.get("games") or {}).get("n") or 0)
-    stats, by_cheat, sit_judged = {}, {}, {}
+    stats, by_cheat, sit_judged, cheat_judged, judged_all = {}, {}, {}, {}, {}
     # a check that is not counted has no base (base_binds): its games_fired is null, so it counts no game
     for r in await _cp_rows(db, RULE_STATS_SQL, dict(base_binds(rules_by_id), since=since, now=now, rev=rev)):
-        {"rule": stats, "cheat": by_cheat, "judged": sit_judged}[r["kind"]][r["k"]] = r
+        {"rule": stats, "cheat": by_cheat, "judged": sit_judged, "cheat_judged": cheat_judged,
+         "all": judged_all}[r["kind"]][r["k"]] = r
     daily_since = _since(BOUNDS["DAILY_DAYS"], now)
     daily = {}
     for r in await _cp_rows(db, RULE_DAILY_SQL, {"since": daily_since, "now": now, "rev": rev}):
@@ -2206,6 +2285,8 @@ async def build_cheats(db, days, now=None):
             "games_judged": n_judged,
             "games_judged_this_rule_set": n_rev,
             "times_fired": fired, "games_fired": g,
+            **(_in_and_out(fired, (s or {}).get("n_in"), "times_fired") if counted
+               else {"times_fired_in_base": None, "times_fired_outside_base": None}),
             # C1: games fired over the games judged under the LOADED revision
             "rate_pct": (round(100.0 * g / n_rev, 2) if (counted and n_rev) else None),
             "players_in_games": (int(s["players"] or 0) if (s and counted) else (0 if counted else None)),
@@ -2229,40 +2310,29 @@ async def build_cheats(db, days, now=None):
         c = by_cheat.get(key) or {}
         cheats.append({"key": key, "name": name, "order": i + 1, "words": words,
                        "games_fired": int(c.get("games") or 0), "findings": int(c.get("n") or 0),
+                       **_in_and_out(c.get("n"), c.get("n_in")),
+                       "games_judged_by_checks": int((cheat_judged.get(key) or {}).get("n") or 0),
                        "checks": groups[key]})
-    return {"generated_at": _ae._iso(now), "days": days, "rules_rev": rev, "rules_state": state,
+    body = {"generated_at": _ae._iso(now), "days": days, "rules_rev": rev, "rules_state": state,
             "games_judged": {l: int((judged.get(l) or {}).get("n") or 0) for l in LANES},
             "games_judged_this_rule_set": {l: int((judged.get(l) or {}).get("n_rev") or 0) for l in LANES},
             "games_judged_any": int((judged.get("any") or {}).get("n") or 0),
             "games_judged_sitting": int((judged.get("sitting") or {}).get("n") or 0),
+            "games_judged_all": int((judged_all.get("all") or {}).get("n") or 0),
             "games_ended": games_total, "cheats": cheats, "retired": retired}
+    return cp_whole(db, body)
 
 
 # -- findings: one shared item builder ------------------------------------------------
 
-def _cp_big_digits():
-    """rm R18: the shortest run of digits the process cannot convert to an
-    int (Python's int_max_str_digits plus one), or None when it has no
-    limit."""
-    n = _cp_sys.get_int_max_str_digits() if hasattr(_cp_sys, "get_int_max_str_digits") else 0
-    return n + 1 if n else None
-
-
 def details_cols(col="f.details"):
-    """The stored details as two columns (rm R18). The driver decodes a jsonb
-    column itself, and a stored integer longer than the process can convert
-    makes that decoding fail before any page code runs; such a value (any
-    run of that many digits in its text, the test erring toward the text)
-    is handed over as its text instead: `details` null and `details_text`
-    the text, which row_details decodes. Every other row: `details` as the
-    driver decodes it, `details_text` null."""
-    n = _cp_big_digits()
-    if n is None:
-        return "%s details, CAST(NULL AS text) details_text" % col
-    q, r = divmod(n, 255)                    # PostgreSQL takes a bound of at most 255 per repeat
-    big = "CAST(%s AS text) ~ '([0-9]{255}){%d}[0-9]{%d}'" % (col, q, r)
-    return ("CASE WHEN %s THEN NULL ELSE %s END details, CASE WHEN %s THEN CAST(%s AS text) END details_text"
-            % (big, col, big, col))
+    """The stored details as two columns (rm R18, rt T11): `details` null,
+    `details_text` the value's own JSON text, which row_details decodes. The
+    driver decodes a jsonb column before any page code runs, and fails on an
+    integer longer than the process converts; a text it only hands over. No
+    test of the value's digits is made, so the statement is the same
+    whatever the process's conversion limit."""
+    return "CAST(NULL AS jsonb) details, CAST(%s AS text) details_text" % col
 
 
 def _cp_int_or_inf(s):
@@ -2272,19 +2342,30 @@ def _cp_int_or_inf(s):
         return float("-inf") if s.startswith("-") else float("inf")
 
 
+def _cp_decoded(text):
+    """The ONE decoding of a stored JSON value's own text: (value, True), an
+    integer too long to convert becoming a number that is not finite (which
+    _cp_finite and _cp_view_finite turn into None: a number that cannot be
+    shown); (None, False) for a text that cannot be decoded."""
+    try:
+        return _cp_json.loads(text), True
+    except RecursionError:
+        return None, False
+    except ValueError:
+        pass
+    try:
+        return _cp_json.loads(text, parse_int=_cp_int_or_inf), True
+    except (ValueError, RecursionError):
+        return None, False
+
+
 def row_details(row):
-    """A row's stored details as the driver hands a jsonb column over (one
-    decoding: an object a dict, a string a str), from details_cols: the text
-    of a value holding an integer too long to convert is decoded here once,
-    that integer becoming a number that is not finite, which _cp_finite
-    turns into None (shown as a number that cannot be shown); a text that
-    cannot be decoded is None (unreadable)."""
+    """A row's stored details decoded once (an object a dict, a string a
+    str), from details_cols' text (_cp_decoded); a text that cannot be
+    decoded is None (unreadable). A row without the text: its `details`."""
     text = row.get("details_text")
     if isinstance(text, str):
-        try:
-            return _cp_json.loads(text, parse_int=_cp_int_or_inf)
-        except ValueError:
-            return None
+        return _cp_decoded(text)[0]
     return row.get("details")
 
 
@@ -2356,8 +2437,12 @@ PLAYER_FINDINGS_SQL = ("WITH " + _PLAYER_WINDOW + ",\nm AS (SELECT m.id, m.playe
  ORDER BY f.id DESC
  LIMIT CAST(:lim AS int)) x
  ORDER BY x.id DESC""")
-PLAYER_FINDINGS_TOTAL_SQL = ("WITH " + _PLAYER_WINDOW + " SELECT count(*) n FROM seat_evidence_findings f "
-                             "WHERE f.match_id IN (SELECT id FROM pm) AND f.rules_rev = CAST(:rev AS varchar)")
+PLAYER_FINDINGS_TOTAL_SQL = ("WITH " + _PLAYER_WINDOW + ",\nm AS (SELECT m.id, m.player1_id, m.player2_id, "
+                             "m.ended_at FROM matches m WHERE m.id IN (SELECT id FROM pm)),\n" + BASE_CTES + "\n"
+                             "SELECT count(*) n, count(*) FILTER (WHERE "
+                             + in_base_test("f.rule_id", "f.match_id", "m.ended_at") + ") n_in "
+                             "FROM seat_evidence_findings f JOIN m ON m.id = f.match_id "
+                             "WHERE f.rules_rev = CAST(:rev AS varchar)")
 
 
 def finding_lane(row):
@@ -2796,9 +2881,9 @@ async def seat_orders(db, rows, rules_by_id):
 def read_details(raw):
     """A finding's stored details as a dict whose `items` is a list of
     objects (an ABSENT `items` key: []), or None when the stored shape cannot
-    be read. The driver hands the jsonb column over decoded once already
-    (SQLAlchemy's asyncpg codec: a stored object as a dict, a stored string
-    as a str), and nothing here decodes it again: the value must be an
+    be read. row_details has decoded the stored text once already (a stored
+    object as a dict, a stored string as a str), and nothing here decodes it
+    again: the value must be an
     object, so a string (even one holding object text), a number, a list or
     null cannot be read; nor can an `items` that is present and not a list
     (null included), or an item that is not an object. Every other value is
@@ -2892,9 +2977,11 @@ def finding_item(row, rules_by_id, rs, *, orders=None):
         except Exception:
             rendered = None
     notes = [] if unreadable else _str_notes(details.get("notes"))
+    had = set(notes)                         # rt T15: a set, never a scan of the list
     for it in items:
         for n in _str_notes(it.get("notes")):
-            if n not in notes:
+            if n not in had:
+                had.add(n)
                 notes.append(n)
     if unreadable:
         state, marked, witness, recorders, plugin = "unknown", None, None, None, None
@@ -3016,14 +3103,18 @@ async def build_findings(db, request, now=None, args=None):
     rules_by_id = {r.id: r for r in rs.rules} if rs is not None else {}
     orders = await seat_orders(db, rows[:limit], rules_by_id)
     items = [finding_item(r, rules_by_id, rs, orders=orders) for r in rows[:limit]]
-    return {"generated_at": _ae._iso(now), "rules_state": state, "rules_rev": rev, "limit": limit,
+    body = {"generated_at": _ae._iso(now), "rules_state": state, "rules_rev": rev, "limit": limit,
             "next_before": items[-1]["id"] if len(rows) > limit else None, "items": items}
+    return cp_whole(db, body)
 
 
 # -- /game -------------------------------------------------------------------------
 
+# `game_valid`: the match row was not made invalid (as PLAYER_FLAGS_SQL says it
+# per flag). A game that was is still read.
 GAME_SQL = """
 SELECT m.id, m.ended_at, m.is_ranked, m.series_id, m.player1_id, m.player2_id, m.photon_room_id,
+       (m.invalidated_at IS NULL) game_valid,
        m.p1_rounds_won, m.p2_rounds_won,
        p1.steam_id s1, p1.display_name n1, p2.steam_id s2, p2.display_name n2
   FROM matches m
@@ -3207,7 +3298,8 @@ async def build_game(db, request, actor, now=None, args=None):
             "game": {"match_id": str(match_id), "code": _ae._code(match_id), "ended_at": _ae._iso(g["ended_at"]),
                      "mode": "ranked_1v1" if g["is_ranked"] else "casual_1v1",
                      "series_id": str(g["series_id"]) if g["series_id"] else None,
-                     "rounds": [g["p1_rounds_won"], g["p2_rounds_won"]]},
+                     "rounds": [g["p1_rounds_won"], g["p2_rounds_won"]],
+                     "game_valid": g.get("game_valid") is True},
             "columns": columns, "both": both, "judged": judged, "judged_lanes": judged_lanes,
             "findings_total": findings_total,
             "flags": flags, "flags_total": int(frows[0]["total"]) if frows else 0}
@@ -3226,7 +3318,7 @@ async def build_game(db, request, actor, now=None, args=None):
         body["views"] = _loaded_views(await lane_views(db, str(match_id), rs, g["photon_room_id"],
                                                        {g["s1"], g["s2"]}, follow, pair, finding_keys,
                                                        unreadable_ids=unreadable_ids, ids_by_key=ids_by_key), rev)
-    return body
+    return cp_whole(db, body)
 
 
 def view_finding_key(lane, key, lo, hi):
@@ -3325,60 +3417,57 @@ def full_follow(rows):
             int(rows[0]["keys_total"]) if rows else 0)
 
 
-# rm R28: the jsonb columns the four admin views decode themselves, each with
-# json.loads on a str (seat_evidence._jsonv, combat_evidence._jsonv).
-_CP_VIEW_JSONB = frozenset(("details", "payload", "measures", "sums", "record_faults"))
+# rm R28, rt T10, T13, T14: the jsonb columns the four admin views select and
+# decode themselves (json.loads on a str: seat_evidence._jsonv,
+# combat_evidence._jsonv). The page asks for each as its own JSON text
+# (_cp_view_sql) and decodes it once (_cp_decoded), so the driver decodes none.
+# `census` (card_pool_registry) is not evidence: card_evidence.register_census
+# is its one writer and stores only a dump card_measures.census_from_dump took.
+_CP_VIEW_JSONB = ("details", "measures", "payload", "record_faults", "sums")
+_CP_VIEW_TEXT = "cp_text_"               # the prefix of such a column's name while it is text
+_CP_VIEW_COL = _cp_re.compile(r"(?<![\w.:'])((?:[a-z]\w*\.)?(%s))(?=\s*,|\s+FROM\b)" % "|".join(_CP_VIEW_JSONB))
+_CP_VIEW_ASIDE = "cheat page, set aside: "   # + a record's id: its attach key while a view is built without it
+CP_ASIDE_ONE = 4                         # up to this many records of one game, each is left out alone first
+_CP_SHAPE_ERRORS = (TypeError, LookupError, AttributeError, ValueError, ArithmeticError)
 
 
-def _cp_view_value(v):
-    """One _CP_VIEW_JSONB value as a lane view is handed it (rm R28). The
-    driver hands a jsonb STRING over as a Python str, and the view decodes a
-    str once more: a str that is not JSON text would raise there and end the
-    whole lane. Such a str is handed over as its own JSON text, so the
-    view's decode gives back the stored string; any other value unchanged."""
-    if isinstance(v, str):
-        try:
-            _cp_json.loads(v)
-        except (ValueError, RecursionError):
-            return _cp_json.dumps(v)
-    return v
-
-
-def _cp_view_row(row):
-    """A row read by column name, its _CP_VIEW_JSONB values through
-    _cp_view_value (the row itself when none changes)."""
-    fixed = {k: _cp_view_value(row[k]) for k in _CP_VIEW_JSONB if k in row}
-    if all(fixed[k] is row[k] for k in fixed):
-        return row
-    return dict(row, **fixed)
+def _cp_view_sql(sql):
+    """A view's SELECT with every _CP_VIEW_JSONB column of its select list
+    asked for as text, under the name _CP_VIEW_TEXT + column; any other
+    statement as it is."""
+    if not sql.lstrip().startswith("SELECT "):
+        return sql
+    head, sep, tail = sql.partition(" FROM ")
+    return _CP_VIEW_COL.sub(r"CAST(\1 AS text) %s\2" % _CP_VIEW_TEXT, head + sep) + tail
 
 
 class _CpViewMappings:
     """A result's rows by column name as a lane view reads them: each row
-    through _cp_view_row."""
+    through the session's view_row, a row it leaves out not there."""
 
-    def __init__(self, m):
+    def __init__(self, m, vdb):
         self._cp_m = m
+        self._cp_vdb = vdb
 
     def all(self):
-        return [_cp_view_row(r) for r in self._cp_m.all()]
+        return [r for r in map(self._cp_vdb.view_row, self._cp_m.all()) if r is not None]
 
     def fetchall(self):
         return self.all()
 
     def first(self):
         r = self._cp_m.first()
-        return None if r is None else _cp_view_row(r)
+        return None if r is None else self._cp_vdb.view_row(r)
 
     def one(self):
-        return _cp_view_row(self._cp_m.one())
+        return self._cp_vdb.view_row(self._cp_m.one())
 
     def one_or_none(self):
         r = self._cp_m.one_or_none()
-        return None if r is None else _cp_view_row(r)
+        return None if r is None else self._cp_vdb.view_row(r)
 
     def __iter__(self):
-        return (_cp_view_row(r) for r in self._cp_m)
+        return iter([r for r in map(self._cp_vdb.view_row, self._cp_m) if r is not None])
 
     def __getattr__(self, name):
         return getattr(self._cp_m, name)
@@ -3388,33 +3477,172 @@ class _CpViewResult:
     """A statement's result as a lane view sees it: rows by column name
     (`mappings()`) through _CpViewMappings; anything else the result's own."""
 
-    def __init__(self, res):
+    def __init__(self, res, vdb):
         self._cp_res = res
+        self._cp_vdb = vdb
 
     def mappings(self):
-        return _CpViewMappings(self._cp_res.mappings())
+        return _CpViewMappings(self._cp_res.mappings(), self._cp_vdb)
 
     def __getattr__(self, name):
         return getattr(self._cp_res, name)
 
 
 class _CpDeadlineDb:
-    """The read's session as the lane views see it: every statement a view
+    """The read's session as the lane views see it. Every statement a view
     sends is first held to the request deadline (cp_deadline_check), so a
-    view cannot run on past it, and its result comes back as a
-    _CpViewResult (rm R28); anything else is the session's own."""
+    view cannot run on past it, and asks for its stored JSON as text
+    (_cp_view_sql); its rows come back through view_row. `pair`: the two
+    player ids of the game. Anything else is the session's own."""
 
-    def __init__(self, db):
+    def __init__(self, db, pair=()):
         self._cp_db = db
+        self._cp_pair = {str(p) for p in pair}
+        self.start(())
 
-    async def execute(self, *args, **kwargs):
+    def start(self, aside):
+        """Before one view is built: the ids of the records to build it
+        without."""
+        self.aside = frozenset(aside)
+        self.held = []                       # ids of this game's pair's records the view was handed
+        self.held_other = []                 # ids of another pair's
+        self.out = {}                        # marked attach key -> the row of a record set aside
+
+    async def execute(self, clause, *args, **kwargs):
         cp_deadline_check(self._cp_db)
-        out = await self._cp_db.execute(*args, **kwargs)
+        sql = getattr(clause, "text", None)
+        if isinstance(sql, str):
+            asked = _cp_view_sql(sql)
+            clause = clause if asked == sql else _cp_text(asked)
+        out = await self._cp_db.execute(clause, *args, **kwargs)
         cp_deadline_check(self._cp_db)          # rm R15: a statement that ends past it is not used
-        return _CpViewResult(out)
+        return _CpViewResult(out, self)
+
+    def view_row(self, row):
+        """One row as a view is handed it. Its stored JSON is decoded once
+        here; a stored STRING goes on as its own JSON text, because the view
+        decodes a str once more, and comes out of that as the stored string
+        (the text null stays the text null). A record (a row of an evidence
+        table: payload, id, attach key and both seats) whose payload is not
+        an object, or whose id is in `aside`, is SET ASIDE: the view gets it
+        under an attach key of no room, so it lists the record and compares
+        the others without it (every view compares only the records whose
+        attach key is the match's room), and _cp_asides puts it back; one of
+        another pair, which the page never shows, is left out (None). A
+        payload that is not an object, in a row that is no record, is null."""
+        done = None
+        for name in _CP_VIEW_JSONB:
+            if _CP_VIEW_TEXT + name in row:
+                value = row[_CP_VIEW_TEXT + name]
+                value = _cp_decoded(value)[0] if isinstance(value, str) else value
+            elif name in row:
+                value = row[name]
+            else:
+                continue
+            done = dict(row) if done is None else done
+            done.pop(_CP_VIEW_TEXT + name, None)
+            done[name] = value
+        if done is None:
+            return row
+        if "payload" in done:
+            mine = not self._cp_pair or self._cp_pair == {str(done.get("seat_player_id")),
+                                                          str(done.get("other_player_id"))}
+            if not all(k in done for k in ("id", "attach_key", "seat_player_id", "other_player_id")):
+                done["payload"] = done["payload"] if isinstance(done["payload"], dict) else None
+            elif isinstance(done["payload"], dict) and done["id"] not in self.aside:
+                (self.held if mine else self.held_other).append(done["id"])
+            else:
+                if not mine:
+                    return None
+                mark = _CP_VIEW_ASIDE + str(done["id"])
+                self.out[mark] = dict(done)
+                done["attach_key"] = mark
+        for name in _CP_VIEW_JSONB:
+            if isinstance(done.get(name), str):
+                done[name] = _cp_json.dumps(done[name])
+        return done
 
     def __getattr__(self, name):
         return getattr(self._cp_db, name)
+
+
+def _cp_asides(view, out, room):
+    """The view with every record set aside (`out`, _CpDeadlineDb.out) back
+    under its own attach key, its `record` the stored value as it is and
+    `record_unreadable` true: the comparison was made without it. Combat
+    lists it under `other_attachment`; it goes back to `records` when its
+    own key is the game's."""
+    if not out or not isinstance(view, dict):
+        return view
+
+    def own(x, row):
+        x = dict(x, attach_key=row["attach_key"], record=row["payload"], record_unreadable=True)
+        if x.get("names_the_match") is not None:
+            x["names_the_match"] = row["attach_key"] == room
+        return x
+
+    games = []
+    for g in view.get("games") or []:
+        g = dict(g)
+        for name in ("records", "other_attachment"):
+            if isinstance(g.get(name), list):
+                g[name] = [own(x, out[x["attach_key"]]) if isinstance(x, dict) and x.get("attach_key") in out else x
+                           for x in g[name]]
+        for x in list(g.get("other_attachment") or []):
+            if isinstance(x, dict) and x.get("record_unreadable") and x["attach_key"] == g.get("attach_key"):
+                row = next(r for r in out.values() if r["attach_key"] == x["attach_key"]
+                           and r.get("seat_steam") == x.get("seat_steam_id"))
+                g["other_attachment"] = [y for y in g["other_attachment"] if y is not x]
+                g["records"] = list(g.get("records") or []) + [
+                    dict({k: v for k, v in x.items() if k != "not_run"}, conflict_kind=row.get("conflict_kind"),
+                         payload_bytes=row.get("payload_bytes"),
+                         lists_purged=row.get("lists_purged_at") is not None)]
+        games.append(g)
+    return dict(view, games=games)
+
+
+async def _cp_view_call(vdb, call, room, **kw):
+    """One view over one key, or one match. rt T13: a stored value of the
+    wrong JSON type costs its own record, never the lane. A payload that is
+    not an object is set aside as it is read (view_row). When the view still
+    fails on a value's shape (_CP_SHAPE_ERRORS: a wrong type INSIDE a
+    payload), it is built again without the other pairs' records (the page
+    shows none of them), then without each of the game's own in turn (up to
+    CP_ASIDE_ONE of them): when exactly one of those builds stands, the
+    record it left out is the wrong one. When each record can be read alone
+    but not the two together, nothing says which is wrong, and the view is
+    built without either. A failure no record explains, a cut statement and
+    any database error are raised."""
+    async def build(aside):
+        vdb.start(aside)
+        try:
+            return _cp_asides(await call(**kw), vdb.out, room), None
+        except _CP_SHAPE_ERRORS as exc:
+            if cp_query_cancelled(exc):
+                raise
+            return None, exc
+
+    view, first = await build(())
+    if first is None:
+        return view
+    others, mine = tuple(dict.fromkeys(vdb.held_other)), tuple(dict.fromkeys(vdb.held))
+    if others:
+        view, exc = await build(others)
+        if exc is None:
+            return view
+    stood = []
+    if len(mine) <= CP_ASIDE_ONE:
+        for i in mine:
+            view, exc = await build(others + (i,))
+            if exc is None:
+                stood.append(view)
+        if len(stood) == 1:
+            return stood[0]
+    if len(mine) > 1:
+        view, exc = await build(others + mine)
+        if exc is None:
+            return view
+    raise first
 
 
 async def lane_views(db, match_id, rs, room, steams, follow, pair, finding_keys, unreadable_ids=frozenset(),
@@ -3435,12 +3663,14 @@ async def lane_views(db, match_id, rs, room, steams, follow, pair, finding_keys,
     a savepoint, so a failed statement is undone to the savepoint and the
     read's own transaction and snapshot stay as they were. A statement cut
     by the statement time limit, and the deadline's 503, are never one
-    view's error (R2 18): they end the read with 503 cheat_page_slow."""
+    view's error (R2 18): they end the read with 503 cheat_page_slow.
+    `records_unreadable` counts the game's records whose stored value could
+    not be used (_cp_view_call): each is listed with `record_unreadable`."""
     import card_evidence as _cev
     import combat_evidence as _cbev
     import identity_clock_evidence as _ice
     import seat_evidence as _sev
-    vdb = _CpDeadlineDb(db)
+    vdb = _CpDeadlineDb(db, pair)
     calls = {"seat": lambda **kw: _sev.admin_view(vdb, rs=rs, **kw),
              "card": lambda **kw: _cev.admin_view(vdb, rs=rs, **kw),
              "combat": lambda **kw: _cbev.admin_view(vdb, rs=rs, **kw),
@@ -3453,22 +3683,26 @@ async def lane_views(db, match_id, rs, room, steams, follow, pair, finding_keys,
         try:
             async with db.begin_nested():
                 if total == 0:
-                    view = await call(match_id=match_id)
+                    view = await _cp_view_call(vdb, call, room, match_id=match_id)
                 elif not keys:
                     # rm R26: every key over the pair cap: the view's own fields (review_rules, labels,
                     # card's unregistered_by_day) from one stable-key read naming no key; each view then
                     # follows no key (its read by key matches no row), so no game entry comes back
-                    view = await call(stable_game_key=None)
+                    view = await _cp_view_call(vdb, call, room, stable_game_key=None)
                 else:
                     view = {"games": []}
                     for i, k in enumerate(keys):
-                        part = await call(stable_game_key=k)
+                        part = await _cp_view_call(vdb, call, room, stable_game_key=k)
                         games = part.get("games") if isinstance(part, dict) else None
                         view = (dict(part, games=list(games or [])) if i == 0
                                 else dict(view, games=view["games"] + list(games or [])))
             view = game_only_view(view, match_id, room, steams, lane=lane, pair=pair, finding_keys=finding_keys,
                                   unreadable_ids=unreadable_ids, ids_by_key=ids_by_key)
-            out[lane] = dict(view, keys_total=total, keys_cut=len(keys) < total) if isinstance(view, dict) else view
+            if isinstance(view, dict):
+                view = dict(view, keys_total=total, keys_cut=len(keys) < total, records_unreadable=sum(
+                    1 for g in view.get("games") or [] if isinstance(g, dict)
+                    for x in g.get("records") or [] if isinstance(x, dict) and x.get("record_unreadable")))
+            out[lane] = view
         except _CpHTTPException:
             raise
         except Exception as exc:              # noqa: BLE001 -- one view cannot stop the others
@@ -3481,12 +3715,16 @@ async def lane_views(db, match_id, rs, room, steams, follow, pair, finding_keys,
 # -- /player -----------------------------------------------------------------------
 
 # The player's window games, games judged per lane under the loaded revision,
-# and games judged in any lane (C4: games_judged_any).
-PLAYER_GAMES_SQL = ("WITH " + _PLAYER_WINDOW + ", m AS (SELECT id FROM pm), " + judged_ctes() + " "
+# games judged in any lane (C4: games_judged_any), and games judged by anything,
+# the sitting checks included (JUDGED_ALL: games_judged_all).
+PLAYER_GAMES_SQL = ("WITH " + _PLAYER_WINDOW + ",\nm AS (SELECT m.id, m.player1_id, m.player2_id, m.ended_at "
+                    "FROM matches m WHERE m.id IN (SELECT id FROM pm)),\n" + BASE_CTES + ",\n" + SITTING_ANY + "\n"
                     "SELECT CAST('games' AS text) lane, count(*) n FROM m"
                     + "".join(" UNION ALL SELECT CAST('%s' AS text), count(*) FROM j_%s" % (l, l) for l in LANES)
                     + " UNION ALL SELECT CAST('any' AS text), count(*) FROM m " + JUDGED_JOINS
-                    + " WHERE " + JUDGED_ANY)
+                    + " WHERE " + JUDGED_ANY
+                    + " UNION ALL SELECT CAST('all' AS text), count(*) FROM m " + JUDGED_ALL_JOINS
+                    + " WHERE " + JUDGED_ALL)
 # Containment (`@>`), which the GIN index on player_steam_ids serves (law 4);
 # `total` is the whole count before the limit. :steams (a one-element list) is
 # left uncast on purpose: the server gives it the column's own array type,
@@ -3515,7 +3753,7 @@ SELECT pf.id, pf.match_id, pf.flag_reason, pf.created_at, pf.reviewed_at, count(
  WHERE m.is_ranked IS TRUE
    AND m.ended_at >= CAST(:since AS timestamptz)
    AND m.ended_at <= CAST(:now AS timestamptz)
- ORDER BY pf.created_at DESC LIMIT CAST(:lim AS int)"""
+ ORDER BY pf.created_at DESC, pf.id LIMIT CAST(:lim AS int)"""
 
 
 SPLIT = ("named", "source", "unnamed")          # strongest first
@@ -3590,13 +3828,14 @@ def _counts_for(player_id, steam, items, base_ids):
     counts for a cheat only through a finding whose id is in `base_ids`, the
     findings whose game is in their check's own base (Z5-i: the cheats
     read's rule, in_base_test); every such finding still counts as a finding."""
-    out = {k: {"findings": 0, "games": set(), "classes": {}} for k in CHEAT_KEYS}
+    out = {k: {"findings": 0, "in_base": 0, "games": set(), "classes": {}} for k in CHEAT_KEYS}
     for it in items:
         cls = _class_of(it, steam)
         if cls is None:
             continue
         c = out[it["check"]["cheat"]]
         c["findings"] += 1
+        c["in_base"] += 1 if it["id"] in base_ids else 0
         if it["game"] and it["id"] in base_ids:
             c["games"].add(it["game"]["match_id"])
             c["classes"].setdefault(it["game"]["match_id"], set()).add(cls)
@@ -3648,20 +3887,17 @@ async def build_player(db, request, actor, now=None, args=None):
     since = _since(days, now)
     _w, rs, _r = loaded_rules()
     state, rev = rules_words(_w, rs)
-    counts = {r["lane"]: int(r["n"] or 0) for r in await _cp_rows(db, PLAYER_GAMES_SQL,
-                                                                  {"pid": str(p["id"]), "since": since,
-                                                                   "now": now, "rev": rev})}
     rules_by_id = {r.id: r for r in rs.rules} if rs is not None else {}
+    binds = dict(base_binds(rules_by_id), pid=str(p["id"]), since=since, now=now, rev=rev)
+    counts = {r["lane"]: int(r["n"] or 0) for r in await _cp_rows(db, PLAYER_GAMES_SQL, binds)}
     # C5: the totals, the named games and the plugin history read EVERY finding
     # of the player's window games (up to SITTING_SCAN, said by totals_partial);
     # only the list below is cut at PLAYER_FINDINGS.
     scan = BOUNDS["SITTING_SCAN"]
-    rows = await _cp_rows(db, PLAYER_FINDINGS_SQL, dict(base_binds(rules_by_id), pid=str(p["id"]), since=since,
-                                                        now=now, rev=rev, lim=scan + 1))
+    rows = await _cp_rows(db, PLAYER_FINDINGS_SQL, dict(binds, lim=scan + 1))
     totals_partial = len(rows) > scan
     rows = rows[:scan]
-    total = await _cp_rows(db, PLAYER_FINDINGS_TOTAL_SQL, {"pid": str(p["id"]), "since": since, "now": now,
-                                                          "rev": rev})
+    total = await _cp_rows(db, PLAYER_FINDINGS_TOTAL_SQL, binds)
     findings_total = int(total[0]["n"]) if total else 0
     every = await _finding_items(db, rows, rules_by_id, rs)
     by = _counts_for(p["id"], steam, every, {r["id"] for r in rows if r.get("in_base") is True})
@@ -3683,19 +3919,22 @@ async def build_player(db, request, actor, now=None, args=None):
             "games_played": counts.get("games", 0),
             "games_judged": {l: counts.get(l, 0) for l in LANES},
             "games_judged_any": counts.get("any", 0),
+            "games_judged_all": counts.get("all", 0),
             "games_named": split["games_named"], "games_source": split["games_source"],
             "games_unnamed": split["games_unnamed"],
             "by_cheat": [dict({"key": k, "name": CHEAT_NAME[k], "findings": by[k]["findings"],
-                               "games": len(by[k]["games"])}, **split_games(by[k]["classes"]))
+                               "games": len(by[k]["games"])}, **split_games(by[k]["classes"]),
+                              **_in_and_out(by[k]["findings"], by[k]["in_base"]))
                          for k in CHEAT_KEYS],
             "plugins": plugins,
             "findings": items,
             "findings_total": findings_total,
+            **_in_and_out(findings_total, total[0].get("n_in") if total else 0),
             "findings_capped": findings_total > len(items),
             "totals_partial": totals_partial,
             "flags": flags, "flags_total": int(frows[0]["total"]) if frows else 0,
             "flags_on_invalid_games": int(frows[0].get("invalid_total") or 0) if frows else 0}
-    return body
+    return cp_whole(db, body)
 
 
 # -- /players ----------------------------------------------------------------------
@@ -3744,7 +3983,7 @@ async def build_players(db, request, now=None):
     rows = await _cp_rows(db, PLAYERS_SQL, dict(base_binds(rules_by_id), since=_since(days, now), now=now,
                                                 scan=scan + 1, rev=rev))
     # rm R19: one row beyond the scan says whether the scan was cut (an older
-    # finding of a player not in the list may then exist)
+    # finding of a player the scan did not find may then exist)
     scan_capped = len(rows) > scan
     rows = rows[:scan]
     orders = await seat_orders(db, rows, rules_by_id)
@@ -3767,9 +4006,12 @@ async def build_players(db, request, now=None):
                 continue
             a = acc.setdefault(str(pid), {"steam_id": s, "name": _cp_name(n),
                                           "games_played": int(games or 0), "games": set(),
-                                          "findings": set(), "flags": set(), "by_cheat": {}, "classes": {}})
+                                          "findings": set(), "in_base": set(), "flags": set(), "by_cheat": {},
+                                          "classes": {}})
             # R2 37: a finding counts once for a player, whatever the game's two columns hold
             a["findings"].add(r["id"])
+            if r.get("in_base") is True:
+                a["in_base"].add(r["id"])
             a["games"].add(str(r["match_id"]))
             a["classes"].setdefault(str(r["match_id"]), set()).add(cls)
             # Z5-i: a game counts for a check or a cheat only inside that check's own base
@@ -3788,13 +4030,16 @@ async def build_players(db, request, now=None):
                          "games_with_finding": len(a["games"]),
                          "pct": round(100.0 * len(a["games"]) / gp, 2) if gp else None,
                          "findings": len(a["findings"]), "flags": len(a["flags"]),
+                         **_in_and_out(len(a["findings"]), len(a["in_base"])),
                          "by_cheat": {k: len(v) for k, v in sorted(a["by_cheat"].items(),
                                                                    key=lambda kv: CHEAT_KEYS.index(kv[0]))},
                          "by_check": by_check_rows(a.get("by_check") or {}, check_games, rules_by_id)},
                         **split_games(a["classes"])))
     out.sort(key=players_order)
-    return {"generated_at": _ae._iso(now), "rules_state": state, "rules_rev": rev, "days": days,
+    body = {"generated_at": _ae._iso(now), "rules_state": state, "rules_rev": rev, "days": days,
             "limit": limit, "scan_capped": scan_capped, "players": out[:limit],
-            # R2 45: the ranking reads one player beyond the limit, so a cut list says so;
-            # rm R19: a cut scan may have left a player out, so it says so too
-            "more": len(out) > limit or scan_capped}
+            # rt T12, T26: two facts, apart. `players_total` is every eligible player the scan
+            # found, and `more` says the list leaves out one of THEM; `scan_capped` says the scan
+            # was cut, so there may be others it did not find
+            "players_total": len(out), "more": len(out) > limit}
+    return cp_whole(db, body)

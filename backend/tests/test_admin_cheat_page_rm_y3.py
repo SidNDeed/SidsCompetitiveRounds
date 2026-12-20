@@ -8,8 +8,9 @@ receipt time keep the id order).
 
 No database: the lane views are made-up views that read their rows through
 the session the page hands them and decode stored values the way the four
-real admin views do (json.loads on a str: seat_evidence._jsonv :632-634,
-combat_evidence._jsonv :212-213). Rules, players and keys are MADE UP; the
+real admin views do (json.loads on a str: seat_evidence._jsonv,
+combat_evidence._jsonv). The page asks for a view's stored JSON as its own
+text (admin_cheat_page._cp_view_sql), and the stand-in answers it so. Rules, players and keys are MADE UP; the
 Steam ids are Sid's own test accounts."""
 import json
 
@@ -30,7 +31,8 @@ R_ONE, R_TWO = "r0y3a0001", "r0y3a0002"
 # the made-up views' own statements (answered by _World below)
 V_FIND = ("SELECT rule_id, rules_rev, details, flag_id FROM seat_evidence_findings "
           "WHERE scope = 'game' AND dedup_key = :k ORDER BY rule_id")
-V_REC = "SELECT payload FROM made_up_lane_records WHERE stable_game_key = :k"
+V_REC = ("SELECT id, attach_key, seat_player_id, other_player_id, payload FROM made_up_lane_records "
+         "WHERE stable_game_key = :k")
 
 
 def _rule(rid):
@@ -53,10 +55,14 @@ class _World(fa._World):
         self.payloads = list(payloads)
 
     def answer(self, sql, p):
-        if sql == V_FIND:
-            return [r for r in self.store if r["scope"] == "game" and r["dedup_key"] == p["k"]]
-        if sql == V_REC:
-            return [{"payload": x} for x in self.payloads]
+        if sql in (cp._cp_view_sql(V_FIND), cp._cp_view_sql(V_REC)):
+            assert "AS text)" in sql, sql
+        if sql == cp._cp_view_sql(V_FIND):
+            return [dict({k: v for k, v in r.items() if k != "details"}, cp_text_details=json.dumps(r["details"]))
+                    for r in self.store if r["scope"] == "game" and r["dedup_key"] == p["k"]]
+        if sql == cp._cp_view_sql(V_REC):
+            return [{"id": 10 + i, "attach_key": ROOM, "seat_player_id": PA, "other_player_id": PB,
+                     "cp_text_payload": json.dumps(x)} for i, x in enumerate(self.payloads)]
         return super().answer(sql, p)
 
 
@@ -81,7 +87,8 @@ def _views(monkeypatch):
             fs = (await db.execute(text(V_FIND), {"k": _dk(lane)})).mappings().all()
             recs = (await db.execute(text(V_REC), {"k": "key1"})).mappings().all()
             game = {"stable_game_key": "key1", "match_id": MID, "comparison": {"findings": [4, 5]},
-                    "records": [{"seat_steam_id": STEAM_A, "other_steam_id": STEAM_B, "attach_key": ROOM,
+                    "records": [{"seat_steam_id": STEAM_A, "other_steam_id": STEAM_B,
+                                 "attach_key": r["attach_key"],
                                  "record": se._jsonv(r["payload"])} for r in recs],
                     "findings": [{"rule_id": f["rule_id"], "rules_rev": f["rules_rev"],
                                   "details": se._jsonv(f["details"]), "posted_flag_id": None} for f in fs]}
@@ -191,10 +198,12 @@ def test_rm_y3_r28_a_stored_string_of_ordinary_text_leaves_the_lanes_other_findi
 
 def test_rm_y3_r28_a_record_payload_of_ordinary_text_is_shown_as_the_stored_string(monkeypatch):
     ok = xs._row(R_TWO, OBJ, scope="game", dk=_dk("seat"), id=961)
-    body, _items = _full_game(monkeypatch, [ok], [ok], payloads=["plain made-up words", json.dumps({"a": 1})])
+    body, _items = _full_game(monkeypatch, [ok], [ok], payloads=["plain made-up words", json.dumps({"a": 1}), {"a": 1}])
     assert "error" not in body["views"]["seat"], body["views"]["seat"]
-    recs = [r["record"] for g in body["views"]["seat"]["games"] for r in g["records"]]
-    assert recs == ["plain made-up words", {"a": 1}], recs   # control: JSON text decodes as before
+    recs = [(r["record"], r.get("record_unreadable")) for g in body["views"]["seat"]["games"] for r in g["records"]]
+    # rt T14: a stored string is that string, whatever its text; control: a stored object is the object
+    assert recs == [("plain made-up words", True), ('{"a": 1}', True), ({"a": 1}, None)], recs
+    assert body["views"]["seat"]["records_unreadable"] == 2
 
 
 # -- R29: only a game entry's own findings list is cut ---------------------------------------------
@@ -203,7 +212,7 @@ def test_rm_y3_r29_a_value_named_findings_inside_details_or_a_record_is_shown_wh
     det = {"items": [{"seat": 0, "n": 1, "findings": [1, 2]}]}
     for lane in LANES:
         row = xs._row(R_ONE, det, scope="game", dk=_dk(lane), id=970)
-        body, items = _full_game(monkeypatch, [row], [row], payloads=[json.dumps({"findings": [3]})])
+        body, items = _full_game(monkeypatch, [row], [row], payloads=[{"findings": [3]}])
         assert items[970]["unreadable"] is False, lane
         view = body["views"][lane]
         shown = _shown(body, lane)

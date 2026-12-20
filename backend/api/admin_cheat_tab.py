@@ -4,7 +4,10 @@ the body the matching build function of admin_cheat_page.py builds, unchanged.
 
 What each read requires, in this order:
   1. admin_cheat_page's statement and lock time limits for the open
-     transaction (admin_cheat_page.cp_limits);
+     transaction (admin_cheat_page.cp_limits). They cover this module's own
+     session from here on, and nothing before it: the shared read gate of
+     every GET route (read_gate.ReadGateRoute) reads its settings in a short
+     session of its own before any handler runs, under its own rules;
   2. main._require_admin, the gate of GET /api/v1/admin/flagged-matches:
      `admin_steam_id` on the admin roster and under no active ban (403
      "Not an admin"), then `hmac_signature` equal to the admin HMAC over
@@ -30,10 +33,13 @@ from __future__ import annotations
 # admin_cheat_page.py: the route gate folds each import line that binds a name
 # a route reaches into that route's fingerprint, so a shared name here would
 # move every route's fingerprint.
+from inspect import isawaitable as _ct_isawaitable
 from urllib.parse import urlencode as _ct_urlencode
 
 from fastapi import APIRouter as _CtAPIRouter, Depends as _CtDepends
 from fastapi import HTTPException as _CtHTTPException, Query as _CtQuery, Request as _CtRequest
+from fastapi.exception_handlers import request_validation_exception_handler as _ct_default_422
+from fastapi.exceptions import RequestValidationError as _CtValidationError
 from sqlalchemy.ext.asyncio import AsyncSession as _CtAsyncSession
 
 import admin_cheat_page as _ct_cp
@@ -61,10 +67,13 @@ CT_NO_STORE = {"Cache-Control": "no-store"}
 
 
 class _CtRoute(_CtReadGateRoute):
-    """The tab's routes: Cache-Control no-store on every answer, and a
-    statement cut by the time limits (admin_cheat_page.cp_query_cancelled)
-    answered 503 cheat_page_slow, as the page's reads answer it. Every other
-    failure is left as the read gate's route answers it."""
+    """The tab's routes: Cache-Control no-store on every answer the route
+    makes, and a statement cut by the time limits
+    (admin_cheat_page.cp_query_cancelled) answered 503 cheat_page_slow, as
+    the page's reads answer it. The 422 of a request that lacks a required
+    parameter is the app's own answer for it (its handler of
+    RequestValidationError), with the header added. Every other failure is
+    left as the read gate's route answers it."""
 
     def get_route_handler(self):
         inner = super().get_route_handler()
@@ -74,6 +83,11 @@ class _CtRoute(_CtReadGateRoute):
         async def handler(request):
             try:
                 response = await inner(request)
+            except _CtValidationError as exc:
+                own = request.app.exception_handlers.get(_CtValidationError, _ct_default_422)
+                response = own(request, exc)
+                if _ct_isawaitable(response):
+                    response = await response
             except _CtHTTPException as exc:
                 exc.headers = dict(exc.headers or {}, **CT_NO_STORE)
                 raise

@@ -1987,43 +1987,68 @@ def _calibrate_main(argv, start) -> tuple:
                 raise CalibrateRefused("refused (%s)" % e.cls, EXIT_REFUSED) from None
             raise CalibrateRefused("refused (revision)", EXIT_REFUSED) from None
         head = ["revision %s days %d deadline_s %d" % (rs.rev, opts["days"], opts["deadline_s"])]
-    # rm R36: the stop handler is held until the report is made, the digest and the
-    # classification included, so a SIGTERM there makes the cut report, never a bare end.
+    # rm R36, rt T16: the stop handler is held until the report's lines are rendered, the digest
+    # and the classification included, and the stop is looked at once more after it is given back
+    # (_calib_report), so a SIGTERM in any of it makes the cut report, never a whole one.
     before = signal.signal(signal.SIGTERM, _on_term)
     try:
         try:
             if opts["mode"] == "count":
                 tally = _run_loop(_calibrate_run(rs, opts["days"], deadline_at))
-                return 0, head + calibrate_render(tally)
-            got = _run_loop(_run_cohort(opts["days"], deadline_at, opts.get("at"), opts.get("rev")))
+                lines, cut = head + calibrate_render(tally), lambda: head + calibrate_render(_calib_stopped(tally))
+                got = None
+            else:
+                got = _run_loop(_run_cohort(opts["days"], deadline_at, opts.get("at"), opts.get("rev")))
         finally:
             _STOP["task"] = None
-        if got is None:
-            return EXIT_REFUSED, [cohort_cut_line(_STOP["word"] or "deadline")]
-        at, members, ambiguous = got
-        per = None
-        if opts["mode"] == "cohort":
-            lines = render_cohort(at, opts["days"], members, ambiguous)
-        elif cohort_digest(members) == opts["digest"]:
-            per = check_tally(opts["rev"], members)            # the one classification of the run
-        # The digest and the classification do not await: the deadline is tested once more after them,
-        # on every path, so a run whose last work ended past it is never reported whole and every such
-        # report says `complete no` (module text, TIME).
-        word = _calibrate_ended(deadline_at, _calib_timer)
-        if opts["mode"] == "cohort":
-            if word:
-                return EXIT_REFUSED, [cohort_cut_line(word)]
-            return 0, lines
-        if per is None:
-            if word:
-                return EXIT_REFUSED, ["refused (cohort differs); complete no"]
-            return EXIT_REFUSED, ["refused (cohort differs)"]
-        if word:
-            return EXIT_REFUSED, render_check(opts["rev"], at, members, ambiguous, cut=True, per=per)
-        return 0, render_check(opts["rev"], at, members, ambiguous, per=per)
+        if opts["mode"] != "count":
+            if got is None:
+                return EXIT_REFUSED, [cohort_cut_line(_STOP["word"] or "deadline")]
+            at, members, ambiguous = got
+            per = None
+            if opts["mode"] == "cohort":
+                lines, cut = (render_cohort(at, opts["days"], members, ambiguous),
+                              lambda: [cohort_cut_line(_STOP["word"])])
+            elif cohort_digest(members) == opts["digest"]:
+                per = check_tally(opts["rev"], members)            # the one classification of the run
+            # The digest and the classification do not await: the deadline is tested once more after them,
+            # on every path, so a run whose last work ended past it is never reported whole and every such
+            # report says `complete no` (module text, TIME).
+            word = _calibrate_ended(deadline_at, _calib_timer)
+            if opts["mode"] == "cohort":
+                if word:
+                    return EXIT_REFUSED, [cohort_cut_line(word)]
+            elif per is None:
+                if word:
+                    return EXIT_REFUSED, ["refused (cohort differs); complete no"]
+                return EXIT_REFUSED, ["refused (cohort differs)"]
+            elif word:
+                return EXIT_REFUSED, render_check(opts["rev"], at, members, ambiguous, cut=True, per=per)
+            else:
+                lines, cut = (render_check(opts["rev"], at, members, ambiguous, per=per),
+                              lambda: render_check(opts["rev"], at, members, ambiguous, cut=True, per=per))
     finally:
         signal.signal(signal.SIGTERM, before)
         _STOP["task"] = None
+    return _calib_report(lines, cut)
+
+
+def _calib_stopped(tally):
+    """The tally of a count run a SIGTERM reached before its report was out:
+    cut, by the word the walk already gave or by the stop's."""
+    tally.cut = tally.cut or _STOP["word"]
+    return tally
+
+
+def _calib_report(lines, cut) -> tuple:
+    """(0, the report), or (EXIT_REFUSED, `cut()`, the cut report) when a
+    SIGTERM reached the run at any point before its handler was given back,
+    the last rendering included (rt T16). Called after the handler is given
+    back: a SIGTERM from then on ends the process by the default action, so
+    none is ever held and passed over."""
+    if _STOP["word"]:
+        return EXIT_REFUSED, cut()
+    return 0, lines
 
 
 def cohort_cut_line(word) -> str:

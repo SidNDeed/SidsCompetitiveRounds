@@ -555,7 +555,7 @@ def test_r1_20_no_stored_shape_makes_any_read_answer_500(rules):
         rows.append(_row(sit.id, d, scope="sitting", dk=dk_s, id=1001 + 2 * i))
     world = _World(findings=rows, records=_recs_ab(), games=[GAME_AB])
     db = _DB(world)
-    got = _run(cp.build_findings(db, _Req(limit="200")))["items"]
+    got = _run(cp.build_findings(db, _Req(limit="100")))["items"]
     assert len(got) == len(rows)
     _run(cp.build_game(db, _Req(match_id=MID), {"account_id": "x"}))
     _run(cp.build_player(db, _Req(id=STEAM_A), {"account_id": "x"}))
