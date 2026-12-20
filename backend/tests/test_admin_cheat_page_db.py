@@ -890,7 +890,7 @@ def test_p_the_statement_time_limit_is_a_module_constant():
 LIVE_COLUMNS_VAR = "CHEAT_PAGE_LIVE_COLUMNS"
 # the tables the module's own and borrowed statements name (FROM, JOIN, INTO), written out so that a
 # statement that starts reading another table moves this list on purpose
-TABLES_READ = ("admin_actions", "admin_users", "card_evidence", "card_games", "combat_evidence", "combat_games",
+TABLES_READ = ("admin_actions", "card_evidence", "card_games", "combat_evidence", "combat_games",
                "flagged_matches", "identity_clock_evidence", "identity_clock_games", "matches", "players",
                # R2 29 (W2): the population filter pop.completed_series joins ranked_series (popf)
                "ranked_series", "review_cursor", "review_seen", "review_sitting_dirty", "runtime_settings", "seat_evidence",
