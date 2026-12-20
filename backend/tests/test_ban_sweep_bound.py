@@ -257,7 +257,7 @@ JUDGED = {
                                           "written by %d"},
     # J13 to J15 (the counting program, review_calibrate.py): each pin holds every text the place can run; the
     # texts, each field filled by each of its values, are scanned as J12's are (j13_scan_failures below).
-    "review_calibrate.items:926": {
+    "review_calibrate.items:1012": {
         "reading": "VALUE", "requested": True,
         "values": {"review_calibrate|_CALIB_PAGE_SQL": "de5f7c23345d171e",
                    "review_calibrate|_CALIB_AFTER": "bf7fa4e453f80889",
@@ -267,24 +267,24 @@ JUDGED = {
         "reason": "the place runs calib_page_sql(domain, after): _CALIB_PAGE_SQL with {t} filled from _TABLES and "
                   "{after} empty or _CALIB_AFTER; every page is bounded by LIMIT CAST(:n AS int), n at most "
                   "CALIB_PAGE_MAX"},
-    "review_calibrate.total:878": {
+    "review_calibrate.total:958": {
         "reading": "VALUE", "requested": True,
         "values": {"review_calibrate|_CALIB_COUNT_SQL": "6e06db7ac32c963c",
                    "review_calibrate|_TABLES.values": "ff28b612632b9972"},
         "tables": ["card_evidence", "combat_evidence", "identity_clock_evidence", "matches", "seat_evidence"],
         "reason": "the place runs calib_count_sql(domain): _CALIB_COUNT_SQL with its one field filled from "
                   "_TABLES, a table name of the module per domain"},
-    "review_calibrate._card:962": {
+    "review_calibrate._card:1048": {
         "reading": "VALUE", "requested": True,
         "values": {"review_calibrate|_CARD_MATCH.text": "9d77b9fc8657e57f"},
         "tables": ["matches", "ranked_series"],
         "reason": "the place runs _CARD_MATCH, built at import from card_evidence's _MATCH text before its first "
                   "WHERE, with one bound id"},
-    "review_calibrate.sittings:894": {
+    "review_calibrate.sittings:980": {
         "reading": "TEMPLATES", "reason": "the place runs a revision's sitting statement in its days_back mode, "
                                           "review_rules.sitting_statement over the bound sitting operators: the "
                                           "templates J11 judges for seat_evidence.sitting_pass"},
-    "review_calibrate.read_cohort:1669": {
+    "review_calibrate.read_cohort:1792": {
         "reading": "VALUE", "requested": True,
         "values": {"review_calibrate|_COHORT_SQL": "b8a30fba0c88a71b",
                    "review_calibrate|_TABLES.values": "ff28b612632b9972",
@@ -1096,18 +1096,18 @@ def test_the_judged_pins_refuse_an_empty_value_an_empty_word_table_and_no_table(
     assert judged_table_failures(ns["rows"], json.loads(json.dumps(vals))) == []
     for key, edit, place in (
             ("review_calibrate|_CALIB_PAGE_SQL", lambda t: t.replace("LIMIT CAST(:n AS int)", "", 1),
-             "review_calibrate.items:926"),
-            ("review_calibrate|_CALIB_AFTER", lambda t: t.replace(" > ", " >= ", 1), "review_calibrate.items:926"),
-            ("review_calibrate|CALIB_PAGE_MAX", lambda t: t + "0", "review_calibrate.items:926"),
-            ("review_calibrate|_TABLES.values", lambda t: [t[0] + "x"] + t[1:], "review_calibrate.items:926"),
+             "review_calibrate.items:1012"),
+            ("review_calibrate|_CALIB_AFTER", lambda t: t.replace(" > ", " >= ", 1), "review_calibrate.items:1012"),
+            ("review_calibrate|CALIB_PAGE_MAX", lambda t: t + "0", "review_calibrate.items:1012"),
+            ("review_calibrate|_TABLES.values", lambda t: [t[0] + "x"] + t[1:], "review_calibrate.items:1012"),
             ("review_calibrate|_CALIB_COUNT_SQL", lambda t: t.replace("DISTINCT", "DISTINCt", 1),
-             "review_calibrate.total:878"),
+             "review_calibrate.total:958"),
             ("review_calibrate|_CARD_MATCH.text", lambda t: t.replace("m.id = :mid", "m.id = :mie", 1),
-             "review_calibrate._card:962"),
+             "review_calibrate._card:1048"),
             ("review_calibrate|_COHORT_SQL", lambda t: t.replace("DISTINCT", "DISTINCt", 1),
-             "review_calibrate.read_cohort:1669"),
+             "review_calibrate.read_cohort:1792"),
             ("review_calibrate|_GAMES_TABLES.values", lambda t: t[:-1] + [t[-1] + "x"],
-             "review_calibrate.read_cohort:1669")):
+             "review_calibrate.read_cohort:1792")):
         v2 = json.loads(json.dumps(vals))
         v2[key]["value"] = edit(v2[key]["value"])
         bad = judged_table_failures(ns["rows"], v2)
@@ -1217,11 +1217,11 @@ def j13_texts(vals):
             "_COHORT_SQL", "_GAMES_TABLES.values", "_FAILED.values", "_MARKED.values")):
         return None
     return {
-        "review_calibrate.items:926": [v[rc + "_CALIB_PAGE_SQL"].format(t=t, after=a)
+        "review_calibrate.items:1012": [v[rc + "_CALIB_PAGE_SQL"].format(t=t, after=a)
                                        for t in v[rc + "_TABLES.values"] for a in ("", v[rc + "_CALIB_AFTER"])],
-        "review_calibrate.total:878": [v[rc + "_CALIB_COUNT_SQL"].format(t=t) for t in v[rc + "_TABLES.values"]],
-        "review_calibrate._card:962": [v[rc + "_CARD_MATCH.text"]],
-        "review_calibrate.read_cohort:1669": [
+        "review_calibrate.total:958": [v[rc + "_CALIB_COUNT_SQL"].format(t=t) for t in v[rc + "_TABLES.values"]],
+        "review_calibrate._card:1048": [v[rc + "_CARD_MATCH.text"]],
+        "review_calibrate.read_cohort:1792": [
             v[rc + "_COHORT_SQL"].format(t=t, g=g, failed=f, marked=m) for t, g, f, m in zip(
                 v[rc + "_TABLES.values"], v[rc + "_GAMES_TABLES.values"], v[rc + "_FAILED.values"],
                 v[rc + "_MARKED.values"])],
@@ -1251,10 +1251,10 @@ def test_j13_the_counting_program_texts_hold_no_lock_word_and_name_their_tables(
     assert j13_scan_failures(ns["verdicts"], vals) == []
     # one planted defect per place: a row lock appended to its text names that place; a further table in a
     # mapping names the places that read it
-    for key, place in (("review_calibrate|_CALIB_PAGE_SQL", "review_calibrate.items:926"),
-                       ("review_calibrate|_CALIB_COUNT_SQL", "review_calibrate.total:878"),
-                       ("review_calibrate|_CARD_MATCH.text", "review_calibrate._card:962"),
-                       ("review_calibrate|_COHORT_SQL", "review_calibrate.read_cohort:1669")):
+    for key, place in (("review_calibrate|_CALIB_PAGE_SQL", "review_calibrate.items:1012"),
+                       ("review_calibrate|_CALIB_COUNT_SQL", "review_calibrate.total:958"),
+                       ("review_calibrate|_CARD_MATCH.text", "review_calibrate._card:1048"),
+                       ("review_calibrate|_COHORT_SQL", "review_calibrate.read_cohort:1792")):
         v2 = json.loads(json.dumps(vals))
         v2[key]["value"] += " FOR UPDATE"
         bad = j13_scan_failures(ns["verdicts"], v2)
@@ -1262,8 +1262,8 @@ def test_j13_the_counting_program_texts_hold_no_lock_word_and_name_their_tables(
     v2 = json.loads(json.dumps(vals))
     v2["review_calibrate|_TABLES.values"]["value"][-1] = "players"
     bad = j13_scan_failures(ns["verdicts"], v2)
-    assert any(b.startswith("review_calibrate.items:926: the tables") for b in bad), bad
-    assert any(b.startswith("review_calibrate.total:878: the tables") for b in bad), bad
+    assert any(b.startswith("review_calibrate.items:1012: the tables") for b in bad), bad
+    assert any(b.startswith("review_calibrate.total:958: the tables") for b in bad), bad
 
 
 # ---- RULING-CENSUS-9 section 3 (d): the registry strings J6 and J7 write are read by J12's scan ----------

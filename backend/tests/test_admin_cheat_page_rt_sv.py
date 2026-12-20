@@ -305,3 +305,65 @@ def test_rt_17_a_players_flags_have_one_order():
             for part in re.findall(r"ORDER BY ([^)]*?created_at[^)]*?) LIMIT", sql):
                 assert re.search(r", \w+\.id( DESC)?$", part), (name, part)
 
+
+# -- T16: a stop during the last rendering makes the cut report ------------------------------------------------
+
+def _term_run(monkeypatch, mode, where, stop=True):
+    """_calibrate_main over a planted cohort or a planted empty count, with a
+    real SIGTERM raised inside `where`, the mode's last rendering."""
+    members = rd._members41()
+    rs = types.SimpleNamespace(rev="abcdefabcdef", rules=[])
+
+    async def cohort(days, deadline_at=None, at=None, rev=None):
+        return (rd.AT41, members, {d: 0 for d in rc.COHORT_DOMAINS})
+
+    async def count(rs_, days, deadline_at=None):
+        return rc.Tally(rs)
+    monkeypatch.setattr(rc, "_run_cohort", cohort)
+    monkeypatch.setattr(rc, "_calibrate_run", count)
+    monkeypatch.setattr(rc, "revision_path", lambda p: p)
+    monkeypatch.setattr(rc.rr, "load_dir", lambda p: rs)
+    monkeypatch.setattr(rc, "_calib_timer", lambda: 0.0)
+    real, calls = getattr(rc, where), []
+
+    def termed(*a, **k):
+        calls.append(1)
+        if stop and len(calls) == 1:
+            signal.raise_signal(signal.SIGTERM)
+        return real(*a, **k)
+    monkeypatch.setattr(rc, where, termed)
+    outside = []
+    old = signal.signal(signal.SIGTERM, lambda *_a: outside.append(1))
+    try:
+        argv = {"check": ["--cohort-check", "--rev", rd.REV41, "--at", rd.AT41, "--digest",
+                          rc.cohort_digest(members)],
+                "cohort": ["--cohort"], "count": ["--revision", "made-up"]}[mode]
+        code, lines = rc._calibrate_main(argv + ["--days", "5", "--deadline-s", "100"], 0.0)
+        assert signal.getsignal(signal.SIGTERM) is not rc._on_term       # given back
+    finally:
+        signal.signal(signal.SIGTERM, old)
+        rc._STOP["word"] = None
+    assert outside == []
+    return code, lines
+
+
+CUT = {"check": ("render_check", lambda ls: ls[0].endswith("; complete no")),
+       "cohort": ("render_cohort", lambda ls: ls == [rc.cohort_cut_line("stopped")]),
+       "count": ("calibrate_render", lambda ls: ls[1].startswith("run cut (stopped): ") and
+                 ls[-1] == "report end" and all("whole" not in x for x in ls))}
+WHOLE = {"check": lambda ls: ls[0].endswith("; complete yes"), "cohort": lambda ls: "complete no" not in ls[0],
+         "count": lambda ls: ls[1].startswith("run whole: ")}
+
+
+@pytest.mark.parametrize("mode", list(CUT))
+def test_rt_16_a_stop_during_the_last_rendering_is_the_cut_report_and_no_zero(monkeypatch, mode):
+    where, is_cut = CUT[mode]
+    code, lines = _term_run(monkeypatch, mode, where)
+    assert code == rc.EXIT_REFUSED != 0 and is_cut(lines), (code, lines[:3])
+
+
+@pytest.mark.parametrize("mode", list(CUT))
+def test_rt_16_without_a_stop_the_report_is_whole_control(monkeypatch, mode):
+    code, lines = _term_run(monkeypatch, mode, CUT[mode][0], stop=False)
+    assert code == 0 and WHOLE[mode](lines), (code, lines[:3])
+
