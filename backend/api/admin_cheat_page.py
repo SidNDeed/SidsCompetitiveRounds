@@ -1932,6 +1932,12 @@ def sitting_key(dedup_key):
     lo, hi, day = parts
     if " " in lo or not lo or not hi or lo == hi or not lo < hi or lo != lo.lower() or hi != hi.lower():
         return None
+    for x in (lo, hi):                     # rm R24: each id a player id as str(uuid) writes it
+        try:
+            if str(_cp_uuid.UUID(x)) != x:
+                return None
+        except ValueError:
+            return None
     try:
         if _dt.date.fromisoformat(day).isoformat() != day:
             return None
