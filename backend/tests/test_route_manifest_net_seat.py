@@ -2216,7 +2216,16 @@ def test_the_helper_closure_stays_affordable():
     # module storable_text and those that its callers added to use it) are
     # not reached from the health route. The bound moves to 767, the measured
     # value, for that reason and no other.
-    assert code_worst <= 767, f"worst code closure {code_worst} of {total}"
+    # The cheat page (CHEAT-ADMIN-PAGE, 2026-12-20, on main), measured as in
+    # the paragraphs above on the page's main-based tree: 770 of 7072 indexed
+    # bindings at GET /api/v1/health, against 767, the same route. The
+    # difference at the route is three, each a binding the page added and the
+    # health route reaches: main._CHEAT_PAGE_BUILD (its build marker, read by
+    # health_check's two HealthResponse calls) and read_gate.C_CHEAT_PAGE and
+    # read_gate.CHEAT_PAGE (the page's route class and its table, which the
+    # gate's route_class reads). The bound moves to 770, the measured value,
+    # for that reason and no other.
+    assert code_worst <= 770, f"worst code closure {code_worst} of {total}"
 
     # Imports are counted separately rather than folded in or waved through.
     # They roughly triple the closure -- measured 69 / 119 / 308 -- and that is
@@ -2603,7 +2612,16 @@ def test_the_helper_closure_stays_affordable():
     # grows 428 -> 467 (35). So the rank moves from POST
     # /api/v1/pc/trades/cancel (423) to the next route. The bound
     # moves to 435, the measured value, for that reason and no other.
-    assert all_p90 <= 465, f"p90 closure {all_p90} of {total}"
+    # The cheat page (CHEAT-ADMIN-PAGE, 2026-12-20, on main): 468 at GET
+    # /api/v1/admin/quarantine/triage/{mode}/{group_id}, 460 routes, 7072
+    # indexed bindings. The page's seven /api/v1 routes measure 773 (game),
+    # 455 (player), 454 (cheats), 441 (findings), 409 (overview), 397
+    # (players) and 159 (the token mint); with them left out of the sample
+    # the same walk gives 459 at GET /api/v1/ovt/queue/poll/{steam_id}, 453
+    # routes, inside 465: the rise is the page's own routes and nothing else
+    # grew. The bound moves to 468, the measured value, for that reason and
+    # no other.
+    assert all_p90 <= 468, f"p90 closure {all_p90} of {total}"
     # Steam pictures (2026-09-12): a pack open now primes the subjects'
     # Steam pictures, and that chain (claim, feed, download, the bound write
     # and its blob locks) is ~20 real bindings on top of the face path the
@@ -2836,7 +2854,13 @@ def test_the_helper_closure_stays_affordable():
     # main._STORABLE_TEXT_BUILD, the code binding counted in the code tier
     # above; the marker is a literal and reaches no import. The bound moves
     # to 1075, the measured value, for that reason and no other.
-    assert all_worst <= 1075, f"worst closure {all_worst} of {total}"
+    # The cheat page (CHEAT-ADMIN-PAGE, 2026-12-20, on main): 1078 of 7072
+    # indexed bindings at GET /api/v1/health against 1075, the same route.
+    # The difference is the three code bindings counted in the code tier
+    # above (main._CHEAT_PAGE_BUILD, read_gate.C_CHEAT_PAGE and
+    # read_gate.CHEAT_PAGE). The bound moves to 1078, the measured value, for
+    # that reason and no other.
+    assert all_worst <= 1078, f"worst closure {all_worst} of {total}"
 
 
 def _route_covering(module, name):
