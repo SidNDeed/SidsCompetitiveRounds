@@ -127,3 +127,54 @@ def check_c18_any_json_shape_is_drawn(html):
 
 def test_xj_c18_any_json_shape_is_drawn():
     check_c18_any_json_shape_is_drawn(page.CHEAT_PAGE_HTML)
+
+
+# ── C4 (and C27): a group's findings of a check the rule set does not contain ─
+def _group(key, name, order, gf, nf, checks):
+    return {"key": key, "name": name, "order": order, "words": None, "games_fired": gf, "findings": nf,
+            "checks": checks}
+
+
+def _cheats_with(*groups):
+    c = th._cheats([th._check("rx1", 1, 100)])  # Aimbot: one check, fired on 1 game, 1 finding
+    c["cheats"].extend(groups)
+    return c
+
+
+def _section(v, name, end=None):
+    a = v.index(name)
+    return v[a:v.index(end, a)] if end else v[a:]
+
+
+def _cheat_list(html, c):
+    return _run(html, "#t=tok&tab=cheats", [("/overview", 200, th._overview()), ("/cheats", 200, c)])["view"]
+
+
+def check_c4_findings_of_an_unknown_check_are_shown(html):
+    # Other lists one quiet loaded check, and holds one finding of a check the rule set does not contain. The
+    # server gives that finding no game (it is in no check's base): games_fired 0, findings 1.
+    other = _section(_cheat_list(html, _cheats_with(_group("other", "Other checks", 99, 0, 1,
+                                                           [th._check("rq", 0, 100)]))), "Other checks")
+    assert "nothing fired" not in other, other
+    assert "1 check, 1 finding (no counted game)" in other, other
+    assert "1 finding of a check this rule set does not contain." in other, other
+    assert "Also checked; nothing found" in other, other
+    # Other with no check at all, in the same server shape (no game, two findings).
+    other = _section(_cheat_list(html, _cheats_with(_group("other", "Other checks", 99, 0, 2, []))), "Other checks")
+    assert "2 findings (no counted game)" in other, other
+    assert "2 findings of a check this rule set does not contain." in other, other
+    assert "no check yet" not in other and "nothing about it can show up" not in other, other
+    # Controls: a quiet group with no finding says nothing fired; a group whose findings are its own checks' has
+    # no such line; a group with no check and nothing fired keeps its words.
+    v = _cheat_list(html, _cheats_with(_group("card_draw", "Card draw RNG", 2, 0, 0, [th._check("rq", 0, 100)]),
+                                       _group("other", "Other checks", 99, 0, 0, [])))
+    card = _section(v, "Card draw RNG", "Aimbot")
+    assert "1 check, nothing fired" in card and "does not contain" not in card, card
+    aim = _section(v, "Aimbot", "Other checks")
+    assert "1 check, fired on 1 game (1 finding)" in aim and "does not contain" not in aim, aim
+    other = _section(v, "Other checks")
+    assert "no check yet" in other and "does not contain" not in other, other
+
+
+def test_xj_c4_findings_of_an_unknown_check_are_shown():
+    check_c4_findings_of_an_unknown_check_are_shown(page.CHEAT_PAGE_HTML)
