@@ -1988,17 +1988,27 @@ def _allowed_walk(node, out):
         a, s = named.get("a"), named.get("set")
         if (isinstance(a, tuple) and a and a[0] == "m" and getattr(a[1], "name", None) in NAME_MEASURES
                 and isinstance(s, tuple) and s and s[0] == "v" and isinstance(s[1], list)):
-            out.update(x for x in s[1] if isinstance(x, str))
+            out.setdefault(a[1].name, set()).update(x for x in s[1] if isinstance(x, str))
 
 
-def rule_allowed_names(rule):
-    """The names a plugin check's own test lists as allowed (a set it tests a
-    name measure against), read from the loaded rule at run time and never
-    stored. A name the check allows is never said to be found."""
-    out = set()
+def rule_allowed_by_measure(rule):
+    """{name measure: the names a plugin check's own test lists as allowed for
+    THAT measure (a set it tests the measure against)}, read from the loaded
+    rule at run time and never stored. A name the check allows for one
+    measure is never said to be found in that measure's list; it says
+    nothing about another measure's list (a patch owner the check allows is
+    still found when it stands in the plugin list the check tests against
+    another set)."""
+    out = {}
     if rule is not None and not getattr(rule, "sitting", None):
         _allowed_walk(getattr(rule, "when", None), out)
     return out
+
+
+def rule_allowed_names(rule):
+    """Every name the check allows, over all its name measures (the union of
+    rule_allowed_by_measure)."""
+    return set().union(*rule_allowed_by_measure(rule).values())
 
 
 def foreign_names(values, allowed=()):
@@ -2024,18 +2034,18 @@ def item_names(rule, items):
     """The foreign names a finding's stored items carry, or None when the
     check's shown values include none of the name measures (the details then
     do not carry the names: review_rules stores only the shown values)."""
-    labels = [lab for lab, m in (getattr(rule, "show", None) or ())
+    labels = [(lab, m.name) for lab, m in (getattr(rule, "show", None) or ())
               if getattr(m, "name", None) in NAME_MEASURES]
     if not labels:
         return None
-    allowed = rule_allowed_names(rule)
+    allowed = rule_allowed_by_measure(rule)
     out = []
     for it in items:
         if not isinstance(it, dict):
             continue
-        for lab in labels:
+        for lab, measure in labels:
             if isinstance(it.get(lab), list):
-                for n in foreign_names(it[lab], allowed):
+                for n in foreign_names(it[lab], allowed.get(measure, ())):
                     if n not in out:
                         out.append(n)
     return out

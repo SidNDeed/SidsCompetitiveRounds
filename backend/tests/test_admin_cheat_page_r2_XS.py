@@ -177,3 +177,32 @@ def test_xs_c1_a_rate_finding_keyed_to_a_non_player_marks_nobody_in_any_count(mo
         # /cheats: players_marked
         marked, read = _run(cp._cheats_marked(_DB([row]), _RS([rule]), {rule.id: rule}, ENDED))
         assert marked.get(rule.id, set()) == ({STEAM_A} if want else set()) and read == {rule.id: 1}, dk
+
+
+# -- C2: a name allowed for one name measure is still found in another ---------------------------
+
+def _owner_rule():
+    """Allows X as a patch owner; tests the plugin list against ALLOWED only."""
+    return _Rule(id="r0a0a0a0a",
+                 when=("any", [_outside("ic.seat.plug_names", [ALLOWED]), _outside("ic.seat.hp_owner_names", [X])]),
+                 show=[("witness", _m("ic.seat.index")), ("plugins", _m("ic.seat.plug_names")),
+                       ("owners", _m("ic.seat.hp_owner_names"))])
+
+
+def test_xs_c2_a_name_allowed_as_a_patch_owner_is_still_found_in_the_plugin_list():
+    rule = _owner_rule()
+    it = _item(rule, {"items": [{"witness": 0, "plugins": [X], "owners": []}]}, orders=ORD)
+    assert it["plugin"] is not None and it["plugin"]["names"] == [X], it["plugin"]
+    assert {b["steam_id"]: b["names"] for b in it["plugin"]["by_player"]} == {STEAM_A: [X]}
+    assert _marks(it) == [("p1", True, "marked"), ("p2", False, None)]
+    assert it["sentence"] == "PlayerA's client had a plugin loaded that is not part of the mod: %s." % X
+    assert [g["names"] for g in cp.player_plugins(STEAM_A, [it])] == [[X]]
+    assert cp.player_plugins(STEAM_B, [it]) == []
+    rows = [_row(rule.id, {"items": [{"witness": 0, "plugins": [X], "owners": []}]})]
+    assert [(g["steam_id"], g["names"]) for g in cp.plugin_rows(rows, {rule.id: rule}, ORD)] == [(STEAM_A, [X])]
+    # control: X as a patch owner is what the check's own owner test allows: never said to be found
+    own = _item(rule, {"items": [{"witness": 0, "plugins": [], "owners": [X]}]}, orders=ORD)
+    assert own["plugin"] is None and "client had a plugin" not in own["sentence"]
+    # control: ALLOWED in the plugin list stays allowed
+    ok = _item(rule, {"items": [{"witness": 0, "plugins": [ALLOWED], "owners": []}]}, orders=ORD)
+    assert ok["plugin"] is None
