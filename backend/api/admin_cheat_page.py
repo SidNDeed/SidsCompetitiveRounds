@@ -3291,7 +3291,9 @@ PLAYER_GAMES_SQL = ("WITH " + _PLAYER_WINDOW + ", m AS (SELECT id FROM pm), " + 
 # R2 27: the player view has one clock. A flag counts in the window when ITS
 # GAME ended in the window (the two bounds of WINDOW_GAME), never by the time
 # the flag was posted: a flag whose game row is gone or has no end time is in
-# no window. A flag on a game that was later made invalid stays (an admin
+# no window, and (rm R16) neither is a flag on a game that is not ranked, the
+# first test of WINDOW_GAME, which games_played takes too. A flag on a game
+# that was later made invalid stays (an admin
 # acted on that game) and says so: `game_valid` per row, `invalid_total` the
 # count of such flags before the limit.
 # The player's flags are taken first by containment alone (MATERIALIZED), so
@@ -3306,7 +3308,8 @@ SELECT pf.id, pf.match_id, pf.flag_reason, pf.created_at, pf.reviewed_at, count(
        count(*) FILTER (WHERE m.invalidated_at IS NOT NULL) OVER () invalid_total
   FROM pf
   JOIN matches m ON m.id = pf.match_id
- WHERE m.ended_at >= CAST(:since AS timestamptz)
+ WHERE m.is_ranked IS TRUE
+   AND m.ended_at >= CAST(:since AS timestamptz)
    AND m.ended_at <= CAST(:now AS timestamptz)
  ORDER BY pf.created_at DESC LIMIT CAST(:lim AS int)"""
 
