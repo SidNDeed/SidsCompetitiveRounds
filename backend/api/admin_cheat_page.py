@@ -1292,9 +1292,13 @@ async def _cp_rows(db, sql, params=None):
     begin_snapshot's two SET statements (they come before the deadline
     starts) and the steps outside a read's snapshot (_account_facts,
     cp_limits, audit_write, _linked_account, _mint_cli);
-    test_admin_cheat_page_r2_G.py pins that list."""
+    test_admin_cheat_page_r2_G.py pins that list. rm R15: the deadline is
+    tested again once the rows are read, so a statement that ends past it
+    is never used."""
     cp_deadline_check(db)                       # R2 22: before each statement
-    return [dict(r) for r in (await db.execute(_cp_text(sql), params or {})).mappings().all()]
+    rows = [dict(r) for r in (await db.execute(_cp_text(sql), params or {})).mappings().all()]
+    cp_deadline_check(db)                       # rm R15: and after it
+    return rows
 
 
 # -- Router ------------------------------------------------------------------------
@@ -3194,7 +3198,9 @@ class _CpDeadlineDb:
 
     async def execute(self, *args, **kwargs):
         cp_deadline_check(self._cp_db)
-        return _CpViewResult(await self._cp_db.execute(*args, **kwargs))
+        out = await self._cp_db.execute(*args, **kwargs)
+        cp_deadline_check(self._cp_db)          # rm R15: a statement that ends past it is not used
+        return _CpViewResult(out)
 
     def __getattr__(self, name):
         return getattr(self._cp_db, name)
