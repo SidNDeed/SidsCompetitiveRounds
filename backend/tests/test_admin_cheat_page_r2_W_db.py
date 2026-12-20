@@ -118,3 +118,108 @@ def test_r2_45_the_ranking_says_more_when_eligible_players_pass_the_limit(live):
     assert (len(one["players"]), one["more"], one["scan_capped"]) == (1, True, False)
     two = _get(live, "players", limit="2")
     assert (len(two["players"]), two["more"]) == (2, False)
+
+
+# -- R2 29 and Z5-i: a check's base is the games that check examines ---------------------------------
+
+import contextlib  # noqa: E402
+
+import review_measures as rm  # noqa: E402
+import test_admin_cheat_page_fix_c as fc  # noqa: E402
+
+_RATE = rm.Entry("sitting", "sitting.rate_vs_own", args=(("num", "side"), ("den", "side")))
+R_SIT1, R_SIT30 = "r0cfc0601", "r0cfc0630"
+
+
+def _sit_rule(rid, days):
+    # a loaded sitting rule always carries window_days (review_rules refuses one without it)
+    return fc._Rule(id=rid, scope="sitting", show=[("r", "rate"), ("o", "own_rate")],
+                    sitting=(_RATE, {"num": "side.shots_hit", "den": "side.shots_fired", "window_days": days}, {}))
+
+
+class _WindowRS(fc._RS):
+    rules = fc.RULES + [_sit_rule(R_SIT1, 1), _sit_rule(R_SIT30, 30)]
+
+
+@contextlib.contextmanager
+def _rules(live, rs):
+    saved = live.state["rules"]
+    live.state["rules"] = ("loaded", rs, None)
+    try:
+        yield
+    finally:
+        live.state["rules"] = saved
+
+
+def _sitting_pass_took(s, *mids):
+    s._do("INSERT INTO review_cursor (name, rules_rev) VALUES ('sittings', :r)", {"r": REV})
+    for mid in mids:
+        s._do("INSERT INTO review_seen (match_id, created_at) VALUES (:m, :t)", {"m": mid, "t": s.now})
+
+
+def _sit_finding(s, rule, mid, day):
+    return s.finding(rule, mid, [{"subject_is_lo": True, "r": 0.6, "o": 0.3}], scope="sitting", domain="seat",
+                     dedup="%s|%s|%s" % (s.lo, s.hi, day))
+
+
+def test_r2_29_a_sitting_checks_base_and_games_fired_stay_inside_its_own_window(live):
+    s = Seed(live)
+    recent, old = s.match(), s.match(ended=s.now - timedelta(days=20))
+    _sitting_pass_took(s, recent, old)
+    old_day = (s.now - timedelta(days=20)).date().isoformat()
+    _sit_finding(s, R_SIT1, old, old_day)       # in the pass's base, outside the one-day rule's window
+    _sit_finding(s, R_SIT30, old, old_day)
+    with _rules(live, _WindowRS()):
+        ch = _get(live, "cheats", days="30")
+        pl = _get(live, "player", id=live.ids["slo"], days="30")
+        row = {p["steam_id"]: p for p in _get(live, "players", days="30")["players"]}[live.ids["slo"]]
+    d = _docs(ch)
+    one, thirty = d[R_SIT1], d[R_SIT30]
+    assert ch["games_judged_sitting"] == 2                   # the pass took both games in
+    assert (one["games_judged"], one["games_judged_this_rule_set"], one["times_fired"], one["games_fired"]) == \
+        (1, 1, 1, 0)
+    assert (thirty["games_judged"], thirty["games_judged_this_rule_set"], thirty["times_fired"],
+            thirty["games_fired"]) == (2, 2, 1, 1)
+    assert (one["rate_pct"], thirty["rate_pct"]) == (0.0, 50.0)
+    # the player tabs read the same base: the one-day rule's finding counts no game
+    checks = {c["rule_id"]: c["games"] for c in row["by_check"]}
+    assert checks == {R_SIT1: 0, R_SIT30: 1}
+    cheat = fc._cheat_of(ch, R_SIT30)["key"]
+    by = {c["key"]: c for c in pl["by_cheat"]}
+    assert (by[cheat]["findings"], by[cheat]["games"], row["by_cheat"][cheat]) == (2, 1, 1)
+
+
+def test_z5_i_player_and_players_count_a_cheats_games_only_inside_its_checks_bases(live):
+    s = Seed(live)
+    g_in, g_out = s.match(), s.match()
+    s.progress("combat_games", g_in, REV)                     # g_out: no combat pass judged it
+    for mid in (g_in, g_out):
+        s.finding(R_COMBAT, mid, [{"ms": 0}])
+    sit_in = s.match()
+    sit_out = s.match(ended=s.now - timedelta(days=1, hours=2))
+    _sitting_pass_took(s, sit_in)                              # sit_out: the sitting pass never took it in
+    s.sitting(sit_in, True, s.ended.date().isoformat())       # names lo (proof S)
+    s.sitting(sit_out, True, (s.now - timedelta(days=1, hours=2)).date().isoformat())
+    ch = _get(live, "cheats")
+    pl = _get(live, "player", id=live.ids["slo"])
+    row = {p["steam_id"]: p for p in _get(live, "players")["players"]}[live.ids["slo"]]
+    d = _docs(ch)
+    assert (d[R_COMBAT]["games_fired"], d[fc.R_SIT]["games_fired"]) == (1, 1)
+    want = {}
+    for rid in (R_COMBAT, fc.R_SIT):
+        k = fc._cheat_of(ch, rid)["key"]
+        want[k] = want.get(k, 0) + 1
+    by = {c["key"]: c for c in pl["by_cheat"]}
+    for c in ch["cheats"]:
+        k = c["key"]
+        # one data set, three tabs: the player's games of a cheat are the cheat's games here
+        assert by[k]["games"] == row["by_cheat"].get(k, 0) == c["games_fired"] == want.get(k, 0), k
+        assert by[k]["games_named"] + by[k]["games_source"] + by[k]["games_unnamed"] == by[k]["games"], k
+    assert sum(by[k]["findings"] for k in want) == 4             # every finding still counts as a finding
+    assert {c["rule_id"]: c["games"] for c in row["by_check"]} == {fc.R_SIT: 1}
+    # control: once the combat pass judges g_out, it counts on all three tabs
+    s.progress("combat_games", g_out, REV)
+    k = fc._cheat_of(ch, R_COMBAT)["key"]
+    pl = _get(live, "player", id=live.ids["slo"])
+    row = {p["steam_id"]: p for p in _get(live, "players")["players"]}[live.ids["slo"]]
+    assert {c["key"]: c["games"] for c in pl["by_cheat"]}[k] == row["by_cheat"][k] == want[k] + 1

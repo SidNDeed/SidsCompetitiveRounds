@@ -1650,18 +1650,38 @@ JUDGED_SQL = _judged_sql()
 # counts a game only when it is in the base of a check of that cheat with a finding
 # on it (`in_base`): a rule id outside the loaded set, and a check that is not
 # counted (build_cheats binds no base for it), count no game.
+# R2 29: the sitting pass takes every game of the revision's WIDEST window in
+# (seat_evidence._mark_dirty, horizon_days), but each sitting rule's statement
+# reads only its own population, ended inside the rule's own window_days
+# (review_measures.POP_BASE). So a sitting check's base is s_j inside its own
+# window, `:wdays` (rule_window; null: the pass-wide base), and its games_judged
+# are counted there too (the 'judged' rows). /player and /players take a
+# finding's game as fired by the same test (in_base_test, Z5-i).
+BASE_CTES = (judged_ctes() + ",\n" + SITTING_JUDGED + ",\n"
+             "base AS (" + " UNION ALL ".join("SELECT CAST('%s' AS text) b, id FROM j_%s" % (l, l) for l in LANES)
+             + "\n         UNION ALL SELECT CAST('sitting' AS text), id FROM s_j),\n"
+             "map AS (SELECT x.rule_id, x.cheat, x.base, x.wdays\n"
+             "          FROM unnest(CAST(:rids AS varchar[]), CAST(:cheats AS varchar[]), CAST(:bases AS text[]),\n"
+             "                      CAST(:wdays AS int[]))\n"
+             "               AS x(rule_id, cheat, base, wdays))")
+
+
+def in_base_test(rule_col, match_col, ended_col):
+    """True when the finding (its rule id, game id and game end time) has its
+    game in its check's own base: the check's lane's j_<lane>, or s_j inside
+    a sitting check's own window. No base bound (a check that is not counted,
+    a rule id outside the loaded set): no game."""
+    return ("EXISTS (SELECT 1 FROM map JOIN base ON base.b = map.base "
+            "WHERE map.rule_id = %s AND base.id = %s AND (map.wdays IS NULL OR %s > "
+            "CAST(:now AS timestamptz) - make_interval(days => map.wdays)))" % (rule_col, match_col, ended_col))
+
+
 RULE_STATS_SQL = """
 WITH """ + window_cte("m.id, m.player1_id, m.player2_id, m.ended_at") + """,
-""" + judged_ctes() + """,
-""" + SITTING_JUDGED + """,
-base AS (""" + " UNION ALL ".join("SELECT CAST('%s' AS text) b, id FROM j_%s" % (l, l) for l in LANES) + """
-         UNION ALL SELECT CAST('sitting' AS text), id FROM s_j),
-map AS (SELECT x.rule_id, x.cheat, x.base
-          FROM unnest(CAST(:rids AS varchar[]), CAST(:cheats AS varchar[]), CAST(:bases AS text[]))
-               AS x(rule_id, cheat, base)),
+""" + BASE_CTES + """,
 fm AS (SELECT f.rule_id, COALESCE(map.cheat, 'other') cheat, f.match_id, f.computed_at,
               m.player1_id, m.player2_id,
-              EXISTS (SELECT 1 FROM base WHERE base.b = map.base AND base.id = f.match_id) in_base
+              """ + in_base_test("f.rule_id", "f.match_id", "m.ended_at") + """ in_base
          FROM seat_evidence_findings f JOIN m ON m.id = f.match_id
          LEFT JOIN map ON map.rule_id = f.rule_id
         WHERE f.rules_rev = CAST(:rev AS varchar)),
@@ -1676,7 +1696,13 @@ UNION ALL
 SELECT CAST('cheat' AS text), fm.cheat, count(*), count(DISTINCT fm.match_id) FILTER (WHERE fm.in_base),
        max(fm.computed_at),
        CAST(NULL AS bigint)
-  FROM fm GROUP BY fm.cheat"""
+  FROM fm GROUP BY fm.cheat
+UNION ALL
+SELECT CAST('judged' AS text), map.rule_id, count(*), CAST(NULL AS bigint), CAST(NULL AS timestamptz),
+       CAST(NULL AS bigint)
+  FROM map JOIN s_j ON map.wdays IS NOT NULL JOIN m ON m.id = s_j.id
+ WHERE m.ended_at > CAST(:now AS timestamptz) - make_interval(days => map.wdays)
+ GROUP BY map.rule_id"""
 RULE_DAILY_SQL = """
 SELECT f.rule_id, (m.ended_at AT TIME ZONE 'UTC')::date AS day, count(*) n
   FROM seat_evidence_findings f JOIN matches m ON m.id = f.match_id
@@ -1689,6 +1715,26 @@ def rule_base(rule):
     """The base of a check's rate, as JUDGED_SQL's rows name it: 'sitting'
     for a sitting check (C2), else the check's lane."""
     return "sitting" if rule.scope == "sitting" else rule_lane(rule)
+
+
+def rule_window(rule):
+    """A sitting rule's own window in days: `window_days` of the loaded rule
+    (review_rules refuses a sitting rule without a positive one), else None
+    (not a sitting rule, or no window given: the pass-wide base)."""
+    sit = getattr(rule, "sitting", None) if rule.scope == "sitting" else None
+    args = sit[1] if isinstance(sit, (tuple, list)) and len(sit) > 1 else None
+    w = args.get("window_days") if isinstance(args, dict) else None
+    return w if isinstance(w, int) and not isinstance(w, bool) and w > 0 else None
+
+
+def base_binds(rules_by_id):
+    """The binds of BASE_CTES' `map`: per loaded rule id its cheat, its base
+    (rule_base; none for a check that is not counted, so it counts no game)
+    and its own window (rule_window)."""
+    rids = sorted(rules_by_id)
+    return {"rids": rids, "cheats": [rule_cheat(rules_by_id[x]) for x in rids],
+            "bases": [rule_base(rules_by_id[x]) if rules_by_id[x].effect == "flag" else None for x in rids],
+            "wdays": [rule_window(rules_by_id[x]) for x in rids], "cursor": SITTING_CURSOR}
 
 
 def sitting_key(dedup_key):
@@ -1790,17 +1836,10 @@ async def build_cheats(db, days, now=None):
     judged = {r["lane"]: r for r in await _cp_rows(db, JUDGED_SQL, {"since": since, "now": now, "rev": rev,
                                                                     "cursor": SITTING_CURSOR})}
     games_total = int((judged.get("games") or {}).get("n") or 0)
-    rids = sorted(rules_by_id)
-    stats, by_cheat = {}, {}
-    for r in await _cp_rows(db, RULE_STATS_SQL, {"since": since, "now": now, "rev": rev, "rids": rids,
-                                                 "cheats": [rule_cheat(rules_by_id[x]) for x in rids],
-                                                 # a check that is not counted has no base: its
-                                                 # games_fired is null, so it counts no game
-                                                 "bases": [rule_base(rules_by_id[x])
-                                                           if rules_by_id[x].effect == "flag" else None
-                                                           for x in rids],
-                                                 "cursor": SITTING_CURSOR}):
-        (stats if r["kind"] == "rule" else by_cheat)[r["k"]] = r
+    stats, by_cheat, sit_judged = {}, {}, {}
+    # a check that is not counted has no base (base_binds): its games_fired is null, so it counts no game
+    for r in await _cp_rows(db, RULE_STATS_SQL, dict(base_binds(rules_by_id), since=since, now=now, rev=rev)):
+        {"rule": stats, "cheat": by_cheat, "judged": sit_judged}[r["kind"]][r["k"]] = r
     daily_since = _since(BOUNDS["DAILY_DAYS"], now)
     daily = {}
     for r in await _cp_rows(db, RULE_DAILY_SQL, {"since": daily_since, "now": now, "rev": rev}):
@@ -1814,6 +1853,9 @@ async def build_cheats(db, days, now=None):
         # counts games_fired inside the same base (rule_base)
         j = judged.get(rule_base(rule)) or {}
         n_judged, n_rev = int(j.get("n") or 0), int(j.get("n_rev") or 0)
+        if rule_window(rule) is not None:
+            # R2 29: a sitting check with its own window is judged on the pass's games inside it
+            n_judged = n_rev = int((sit_judged.get(rule.id) or {}).get("n") or 0)
         s = stats.get(rule.id)
         counted = rule.effect == "flag"
         fired = int(s["n"]) if (s and counted) else (0 if counted else None)
@@ -1920,11 +1962,17 @@ _PLAYER_WINDOW = ("pm AS ((SELECT m.id FROM matches m WHERE m.player1_id = CAST(
                   "CAST(:pid AS uuid) AND " + WINDOW_GAME + "))")
 # C5: every finding of the player's window games (bounded by SITTING_SCAN, the
 # cut said by `totals_partial`), and their whole count.
-PLAYER_FINDINGS_SQL = "WITH " + _PLAYER_WINDOW + FINDINGS_SELECT + """
+# Each row says by `in_base` whether its game is in its check's own base (Z5-i:
+# /player counts a cheat's games as /cheats does).
+PLAYER_FINDINGS_SQL = ("WITH " + _PLAYER_WINDOW + ",\nm AS (SELECT m.id, m.player1_id, m.player2_id, m.ended_at "
+                       "FROM matches m WHERE m.id IN (SELECT id FROM pm)),\n" + BASE_CTES + "\n"
+                       "SELECT x.*, " + in_base_test("x.rule_id", "x.match_id", "x.ended_at") + " in_base FROM ("
+                       + FINDINGS_SELECT + """
  WHERE f.match_id IN (SELECT id FROM pm)
    AND f.rules_rev = CAST(:rev AS varchar)
  ORDER BY f.id DESC
- LIMIT CAST(:lim AS int)"""
+ LIMIT CAST(:lim AS int)) x
+ ORDER BY x.id DESC""")
 PLAYER_FINDINGS_TOTAL_SQL = ("WITH " + _PLAYER_WINDOW + " SELECT count(*) n FROM seat_evidence_findings f "
                              "WHERE f.match_id IN (SELECT id FROM pm) AND f.rules_rev = CAST(:rev AS varchar)")
 
@@ -3026,9 +3074,12 @@ def games_split(steam, items):
     return split_games(classes)
 
 
-def _counts_for(player_id, steam, items):
+def _counts_for(player_id, steam, items, base_ids):
     """by cheat: findings and distinct games that count for this player (a
-    finding that names the other player does not), split three ways."""
+    finding that names the other player does not), split three ways. A game
+    counts for a cheat only through a finding whose id is in `base_ids`, the
+    findings whose game is in their check's own base (Z5-i: the cheats
+    read's rule, in_base_test); every such finding still counts as a finding."""
     out = {k: {"findings": 0, "games": set(), "classes": {}} for k in CHEAT_KEYS}
     for it in items:
         cls = _class_of(it, steam)
@@ -3036,7 +3087,7 @@ def _counts_for(player_id, steam, items):
             continue
         c = out[it["check"]["cheat"]]
         c["findings"] += 1
-        if it["game"]:
+        if it["game"] and it["id"] in base_ids:
             c["games"].add(it["game"]["match_id"])
             c["classes"].setdefault(it["game"]["match_id"], set()).add(cls)
     return out
@@ -3096,15 +3147,15 @@ async def build_player(db, request, actor, now=None):
     # of the player's window games (up to SITTING_SCAN, said by totals_partial);
     # only the list below is cut at PLAYER_FINDINGS.
     scan = BOUNDS["SITTING_SCAN"]
-    rows = await _cp_rows(db, PLAYER_FINDINGS_SQL, {"pid": str(p["id"]), "since": since, "now": now, "rev": rev,
-                                                    "lim": scan + 1})
+    rows = await _cp_rows(db, PLAYER_FINDINGS_SQL, dict(base_binds(rules_by_id), pid=str(p["id"]), since=since,
+                                                        now=now, rev=rev, lim=scan + 1))
     totals_partial = len(rows) > scan
     rows = rows[:scan]
     total = await _cp_rows(db, PLAYER_FINDINGS_TOTAL_SQL, {"pid": str(p["id"]), "since": since, "now": now,
                                                           "rev": rev})
     findings_total = int(total[0]["n"]) if total else 0
     every = await _finding_items(db, rows, rules_by_id, rs)
-    by = _counts_for(p["id"], steam, every)
+    by = _counts_for(p["id"], steam, every, {r["id"] for r in rows if r.get("in_base") is True})
     split = games_split(steam, every)
     plugins = player_plugins(steam, every)
     # a plugin finding that marks this player stands first, then newest first
@@ -3150,9 +3201,11 @@ async def cheat_page_player(request: _CpRequest, db: _CpAsyncSession = _CpDepend
 # window); the second arm leaves out a game with one player on both sides,
 # which the first arm already counted.
 PLAYERS_SQL = """
-WITH """ + window_cte("m.id, m.player1_id, m.player2_id, m.photon_room_id") + """,
+WITH """ + window_cte("m.id, m.player1_id, m.player2_id, m.photon_room_id, m.ended_at") + """,
+""" + BASE_CTES + """,
 f AS (SELECT f.id, f.rule_id, f.scope, f.domain, f.dedup_key, f.details, f.flag_id, f.match_id,
-             m.player1_id, m.player2_id, m.photon_room_id room
+             m.player1_id, m.player2_id, m.photon_room_id room,
+             """ + in_base_test("f.rule_id", "f.match_id", "m.ended_at") + """ in_base
         FROM seat_evidence_findings f JOIN m ON m.id = f.match_id
        WHERE f.rules_rev = CAST(:rev AS varchar)),
 fp AS (SELECT player1_id p FROM f UNION SELECT player2_id FROM f),
@@ -3165,7 +3218,7 @@ gp AS (SELECT x.p, count(*) games FROM (
             AND """ + WINDOW_GAME + """) x
         GROUP BY x.p)
 SELECT f.id, f.rule_id, f.scope, f.domain, f.dedup_key, f.details, f.flag_id, f.match_id,
-       f.player1_id, f.player2_id, f.room,
+       f.player1_id, f.player2_id, f.room, f.in_base,
        p1.steam_id s1, p1.display_name n1, p2.steam_id s2, p2.display_name n2,
        g1.games g1, g2.games g2
   FROM f
@@ -3184,8 +3237,8 @@ async def build_players(db, request, now=None):
     _w, rs, _r = loaded_rules()
     state, rev = rules_words(_w, rs)
     rules_by_id = {r.id: r for r in rs.rules} if rs is not None else {}
-    rows = await _cp_rows(db, PLAYERS_SQL, {"since": _since(days, now), "now": now, "scan": BOUNDS["SITTING_SCAN"],
-                                         "rev": rev})
+    rows = await _cp_rows(db, PLAYERS_SQL, dict(base_binds(rules_by_id), since=_since(days, now), now=now,
+                                                scan=BOUNDS["SITTING_SCAN"], rev=rev))
     orders = await seat_orders(db, rows, rules_by_id)
     acc = {}
     check_games = {}          # rule id -> games where a finding of it names a player
@@ -3211,10 +3264,13 @@ async def build_players(db, request, now=None):
             a["findings"].add(r["id"])
             a["games"].add(str(r["match_id"]))
             a["classes"].setdefault(str(r["match_id"]), set()).add(cls)
+            # Z5-i: a game counts for a check or a cheat only inside that check's own base
+            # (in_base, the cheats read's rule); the check or cheat is still listed with its count
+            fired = {str(r["match_id"])} if r.get("in_base") is True else set()
             if cls == "named":
-                a.setdefault("by_check", {}).setdefault(r["rule_id"], set()).add(str(r["match_id"]))
-                check_games.setdefault(r["rule_id"], set()).add(str(r["match_id"]))
-            a["by_cheat"].setdefault(cheat, set()).add(str(r["match_id"]))
+                a.setdefault("by_check", {}).setdefault(r["rule_id"], set()).update(fired)
+                check_games.setdefault(r["rule_id"], set()).update(fired)
+            a["by_cheat"].setdefault(cheat, set()).update(fired)
             if r["flag_id"] is not None:
                 a["flags"].add(str(r["flag_id"]))
     out = []
