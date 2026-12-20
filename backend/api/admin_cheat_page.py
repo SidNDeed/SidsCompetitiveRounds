@@ -1610,7 +1610,7 @@ def plugin_rows(rows, rules_by_id, orders):
         rule = rules_by_id.get(r["rule_id"])
         if not is_plugin_rule(rule):
             continue
-        details = read_details(r["details"])
+        details = read_details(row_details(r))
         if details is None:
             continue
         state, marked, _w, _rec, plugin = about_of(rule, r, details, orders=orders)
@@ -2088,8 +2088,56 @@ async def cheat_page_cheats(request: _CpRequest, db: _CpAsyncSession = _CpDepend
 
 # -- findings: one shared item builder ------------------------------------------------
 
+def _cp_big_digits():
+    """rm R18: the shortest run of digits the process cannot convert to an
+    int (Python's int_max_str_digits plus one), or None when it has no
+    limit."""
+    n = _cp_sys.get_int_max_str_digits() if hasattr(_cp_sys, "get_int_max_str_digits") else 0
+    return n + 1 if n else None
+
+
+def details_cols(col="f.details"):
+    """The stored details as two columns (rm R18). The driver decodes a jsonb
+    column itself, and a stored integer longer than the process can convert
+    makes that decoding fail before any page code runs; such a value (any
+    run of that many digits in its text, the test erring toward the text)
+    is handed over as its text instead: `details` null and `details_text`
+    the text, which row_details decodes. Every other row: `details` as the
+    driver decodes it, `details_text` null."""
+    n = _cp_big_digits()
+    if n is None:
+        return "%s details, CAST(NULL AS text) details_text" % col
+    q, r = divmod(n, 255)                    # PostgreSQL takes a bound of at most 255 per repeat
+    big = "CAST(%s AS text) ~ '([0-9]{255}){%d}[0-9]{%d}'" % (col, q, r)
+    return ("CASE WHEN %s THEN NULL ELSE %s END details, CASE WHEN %s THEN CAST(%s AS text) END details_text"
+            % (big, col, big, col))
+
+
+def _cp_int_or_inf(s):
+    try:
+        return int(s)
+    except ValueError:                       # longer than the process converts
+        return float("-inf") if s.startswith("-") else float("inf")
+
+
+def row_details(row):
+    """A row's stored details as the driver hands a jsonb column over (one
+    decoding: an object a dict, a string a str), from details_cols: the text
+    of a value holding an integer too long to convert is decoded here once,
+    that integer becoming a number that is not finite, which _cp_finite
+    turns into None (shown as a number that cannot be shown); a text that
+    cannot be decoded is None (unreadable)."""
+    text = row.get("details_text")
+    if isinstance(text, str):
+        try:
+            return _cp_json.loads(text, parse_int=_cp_int_or_inf)
+        except ValueError:
+            return None
+    return row.get("details")
+
+
 FINDINGS_SELECT = """
-SELECT f.id, f.scope, f.domain, f.dedup_key, f.rule_id, f.rules_rev, f.match_id, f.details,
+SELECT f.id, f.scope, f.domain, f.dedup_key, f.rule_id, f.rules_rev, f.match_id, """ + details_cols() + """,
        f.computed_at, f.changed_at, f.flag_id,
        m.ended_at, m.is_ranked, m.series_id, m.player1_id, m.player2_id, m.photon_room_id room,
        p1.steam_id s1, p1.display_name n1, p2.steam_id s2, p2.display_name n2,
@@ -2666,7 +2714,7 @@ def finding_item(row, rules_by_id, rs, *, orders=None):
     index. A finding whose stored details cannot be read is still listed:
     `unreadable` true, no numbers, nobody named."""
     rule = rules_by_id.get(row["rule_id"])
-    details = _cp_finite(read_details(row.get("details")))      # every decoded number finite, arrays included
+    details = _cp_finite(read_details(row_details(row)))        # every decoded number finite, arrays included
     unreadable = details is None
     items = [] if unreadable else details["items"]
     units = rule_show_units(rule) if rule is not None else {}
@@ -3525,7 +3573,7 @@ async def cheat_page_player(request: _CpRequest, db: _CpAsyncSession = _CpDepend
 PLAYERS_SQL = """
 WITH """ + window_cte("m.id, m.player1_id, m.player2_id, m.photon_room_id, m.ended_at") + """,
 """ + BASE_CTES + """,
-f AS (SELECT f.id, f.rule_id, f.scope, f.domain, f.dedup_key, f.details, f.flag_id, f.match_id,
+f AS (SELECT f.id, f.rule_id, f.scope, f.domain, f.dedup_key, """ + details_cols() + """, f.flag_id, f.match_id,
              m.player1_id, m.player2_id, m.photon_room_id room,
              """ + in_base_test("f.rule_id", "f.match_id", "m.ended_at") + """ in_base
         FROM seat_evidence_findings f JOIN m ON m.id = f.match_id
@@ -3539,7 +3587,7 @@ gp AS (SELECT x.p, count(*) games FROM (
           WHERE m.player2_id IN (SELECT p FROM fp) AND m.player2_id IS DISTINCT FROM m.player1_id
             AND """ + WINDOW_GAME + """) x
         GROUP BY x.p)
-SELECT f.id, f.rule_id, f.scope, f.domain, f.dedup_key, f.details, f.flag_id, f.match_id,
+SELECT f.id, f.rule_id, f.scope, f.domain, f.dedup_key, f.details, f.details_text, f.flag_id, f.match_id,
        f.player1_id, f.player2_id, f.room, f.in_base,
        p1.steam_id s1, p1.display_name n1, p2.steam_id s2, p2.display_name n2,
        g1.games g1, g2.games g2
@@ -3567,7 +3615,7 @@ async def build_players(db, request, now=None):
     for r in rows:
         rule = rules_by_id.get(r["rule_id"])
         cheat = rule_cheat(rule) if rule is not None else "other"
-        details = read_details(r["details"])
+        details = read_details(row_details(r))
         # the finding's about state; `state` stays the rule set's word (rules_words)
         about, marked, witness = "unknown", None, None
         if details is not None:
