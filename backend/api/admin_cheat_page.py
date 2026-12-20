@@ -3130,8 +3130,9 @@ async def lane_views(db, match_id, rs, room, steams, follow, pair, finding_keys,
     `unreadable_ids` and `ids_by_key` as it takes them). Bounded (R2 22): `follow[lane]` is (keys, keys_total) of
     full_follow; a lane whose game rows name the match is read key by key
     (the view's stable-key read) for those keys only, at most CP_FULL_KEYS
-    keys of at most CP_FULL_PAIRS pairs each, and a lane with no such row by
-    the view's match read, which then finds no key. Each lane view says
+    keys of at most CP_FULL_PAIRS pairs each (none of them followable: one
+    read naming no key, for the view's own fields), and a lane with no such
+    row by the view's match read, which then finds no key. Each lane view says
     `keys_total` and `keys_cut` (a key was not followed). Every statement a
     view sends is held to the request deadline (_CpDeadlineDb). A view that
     fails is `{"error": <class>}` and the others still run: each runs inside
@@ -3157,6 +3158,11 @@ async def lane_views(db, match_id, rs, room, steams, follow, pair, finding_keys,
             async with db.begin_nested():
                 if total == 0:
                     view = await call(match_id=match_id)
+                elif not keys:
+                    # rm R26: every key over the pair cap: the view's own fields (review_rules, labels,
+                    # card's unregistered_by_day) from one stable-key read naming no key; each view then
+                    # follows no key (its read by key matches no row), so no game entry comes back
+                    view = await call(stable_game_key=None)
                 else:
                     view = {"games": []}
                     for i, k in enumerate(keys):

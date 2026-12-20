@@ -68,6 +68,31 @@ def test_rm_y3_r13_db_an_older_readable_sitting_row_lends_no_id_to_an_unreadable
     assert shown[R_ONE]["details"] is None and shown[R_ONE]["unreadable"] is True, shown
 
 
+# -- R26 ------------------------------------------------------------
+
+def test_rm_y3_r26_db_every_key_over_the_pair_cap_keeps_review_rules(live):
+    s = Seed(live)
+    room = s.room()
+    mid = s.match(room=room)
+    key = "rmy3r26shared"
+    s.rec("seat", key, room, s.lo, s.hi)
+    c, d, e = live.ids["c"], live.ids["d"], live.ids["e"]
+    for seat, other in ((c, d), (d, e), (e, c)):              # three more pairs under the same key
+        s.rec("seat", key, "rmy3_elsewhere", seat, other)
+    s.game("seat", key, mid)
+    seat_view = _get(live, "game", match_id=mid, full="1")["views"]["seat"]
+    assert (seat_view.get("keys_total"), seat_view.get("keys_cut"), seat_view.get("games")) == (1, True, []), \
+        seat_view
+    assert seat_view.get("review_rules") == REV, seat_view
+    # control: a followed key carries it as before
+    room2 = s.room()
+    mid2 = s.match(room=room2)
+    s.rec("seat", "rmy3r26alone", room2, s.lo, s.hi)
+    s.game("seat", "rmy3r26alone", mid2)
+    seat2 = _get(live, "game", match_id=mid2, full="1")["views"]["seat"]
+    assert seat2.get("review_rules") == REV and seat2.get("keys_cut") is False, seat2
+
+
 # -- R37 ------------------------------------------------------------
 
 def test_rm_y3_r37_db_records_with_one_receipt_time_show_the_newest_by_id(live):

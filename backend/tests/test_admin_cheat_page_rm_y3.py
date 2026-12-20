@@ -154,6 +154,25 @@ def test_rm_y3_r13_an_older_unreadable_sitting_row_lends_no_id_to_a_readable_gam
     assert shown[0][1]["details"] == OBJ and "unreadable" not in shown[0][1], shown
 
 
+# -- R26: no key followed, the view's own fields stay ----------------------------------------------
+
+def test_rm_y3_r26_a_lane_with_every_key_over_the_pair_cap_keeps_its_views_own_fields(monkeypatch):
+    calls = _views(monkeypatch)
+    follow = {"seat": ([], 1), "card": (["key1"], 1), "combat": ([], 0), "identity_clock": ([], 3)}
+    db = fa._DB(_World([], []))
+    out = xs._run(cp.lane_views(db, MID, None, ROOM, {STEAM_A, STEAM_B}, follow, (PA, PB), frozenset()))
+    for lane in ("seat", "identity_clock"):              # every key cut
+        assert out[lane]["review_rules"] == "rev1" and out[lane]["shell_of"] == lane, (lane, out[lane])
+        assert out[lane]["labels"] == {"findings": [6]}, out[lane]
+        assert out[lane]["games"] == [] and out[lane]["keys_cut"] is True, out[lane]
+    # the shell read names no key: no key over the cap was read
+    assert [c for c in calls if c[0] in ("seat", "identity_clock")] == [("seat", None, None),
+                                                                     ("identity_clock", None, None)], calls
+    # controls: a followed key and a match read carry the view's own fields as before
+    assert out["card"]["review_rules"] == "rev1" and out["card"]["keys_cut"] is False
+    assert out["combat"]["review_rules"] == "rev1" and out["combat"]["keys_total"] == 0
+
+
 # -- R29: only a game entry's own findings list is cut ---------------------------------------------
 
 def test_rm_y3_r29_a_value_named_findings_inside_details_or_a_record_is_shown_whole(monkeypatch):
