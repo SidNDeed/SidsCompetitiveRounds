@@ -22,7 +22,8 @@ def test_measure_table_examples():
     assert cp.measure_info("ic.seat.asm_added")[0] == "modified_client"
     assert cp.measure_info("b4.rar.obs.rare")[0] == "card_draw"
     assert cp.measure_info("b4.hand.size")[0] == "extra_cards"
-    assert cp.measure_info("seat.blocks_case_b")[0] == "auto_block"
+    assert cp.measure_info("seat.blocks_case_b")[0] == "other"         # the other player's game did not start it
+    assert cp.measure_info("b5.contact.since_c")[0] == "auto_block"
     assert cp.measure_info("b1.react.first")[0] == "aimbot"
     assert cp.measure_info("no.such.measure") == ("other", None, None)
 
@@ -86,7 +87,7 @@ def test_binomial_sitting_marks_the_opponent_and_names_the_subject_the_witness()
     assert marked == {PB} and witness == {PA}
     line = cp.sitting_sentence(rule, {"subject_is_lo": True, "s": 12, "t": 230, "p": 0.14},
                                ("PlayerA", "PlayerB"), "2026-12-01")
-    assert "PlayerA's blocks worked far less often than usual against PlayerB" in line
+    assert "PlayerA's right-click blocks worked far less often than usual against PlayerB" in line
     assert "12 of 230" in line and "14.0 percent" in line
     assert line.endswith("This points at PlayerB's shots, not at PlayerA.")
 
@@ -310,10 +311,10 @@ def test_a_long_plain_sentence_is_cut_at_a_word_and_ends_with_the_ellipsis():
 
 
 def test_the_label_is_the_first_measure_of_the_rules_own_cheat():
-    rule = _Rule(scope="card", when=("all", [_cmp("b4.hand.meas", "eq", 0), _cmp("b4.hand.deal", "gt", 1)]))
-    assert cp.rule_measures(rule) == ["b4.hand.meas", "b4.hand.deal"]
+    rule = _Rule(scope="card", when=("all", [_cmp("b4.hand.meas", "eq", 0), _cmp("b4.hand.w0", "gt", 1)]))
+    assert cp.rule_measures(rule) == ["b4.hand.meas", "b4.hand.w0"]
     assert cp.rule_cheat(rule) == "card_draw"
-    assert cp.rule_label(rule) == "The deal of the offered hand"
+    assert cp.rule_label(rule) == "Offered cards of a rarity the draw never gives"
 
 
 def test_a_rule_whose_measures_are_all_other_is_labelled_by_the_first_worded_control():
