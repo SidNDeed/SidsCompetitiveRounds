@@ -208,3 +208,31 @@ def test_d7_a_refused_game_selector_is_no_target_control():
     assert (e.value.status_code, e.value.detail) == (400, "bad_argument (match_id)")
     r, d = _row(db)
     assert r["t_match"] is None and d["asked"]["match_id"] == "zz"
+
+
+# -- D12: text jsonb can hold ------------------------------------------------------------------------------
+
+def test_d12_a_nul_in_a_refused_selector_keeps_the_audited_400():
+    db = _WorldDB(jsonb=True)
+    with pytest.raises(HTTPException) as e:
+        _call("game", JUNK + "&match_id=ab%00cd", db)
+    assert (e.value.status_code, e.value.detail) == (400, "bad_argument (match_id)")
+    _r, d = _row(db)
+    assert d["asked"]["match_id"] == "ab\ufffdcd" and d.get("nul_replaced") is True, d
+
+
+def test_d12_a_nul_in_another_name_keeps_the_read():
+    db = _WorldDB(jsonb=True)
+    with pytest.raises(HTTPException) as e:
+        _call("game", "match_id=" + MATCH + "&x%00y=v%00w", db)
+    assert e.value.status_code == 404                     # the read ran: the game is unknown
+    _r, d = _row(db)
+    assert d["asked"].get("x\ufffdy") == "v\ufffdw" and d["nul_replaced"] is True, d
+
+
+def test_d12_a_row_without_a_nul_is_unmarked_control():
+    db = _WorldDB(jsonb=True)
+    with pytest.raises(HTTPException):
+        _call("game", "match_id=" + MATCH, db)
+    _r, d = _row(db)
+    assert "nul_replaced" not in d

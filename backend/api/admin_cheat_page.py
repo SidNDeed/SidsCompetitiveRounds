@@ -1059,9 +1059,39 @@ VALUES (CAST(:id AS uuid), :admin, CAST(:action AS text), :t_steam, CAST(:t_matc
         NULL, CAST(:details AS jsonb), now())"""
 
 
+CP_NUL_STAND_IN = "\ufffd"     # what a NUL of the row's text is stored as (jsonb holds no NUL)
+
+
+def _cp_jsonb_text(value, hit):
+    """`value` with every NUL of every string in it (keys of a dict too)
+    replaced by CP_NUL_STAND_IN; hit[0] becomes True when one was."""
+    if isinstance(value, str):
+        if "\x00" in value:
+            hit[0] = True
+            return value.replace("\x00", CP_NUL_STAND_IN)
+        return value
+    if isinstance(value, dict):
+        return {_cp_jsonb_text(k, hit): _cp_jsonb_text(v, hit) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_cp_jsonb_text(v, hit) for v in value]
+    return value
+
+
+def cp_audit_details(details):
+    """The row's details as jsonb can hold them: every NUL replaced
+    (_cp_jsonb_text) and, when one was, `nul_replaced: true` added, so the
+    stored text says it is not the text sent."""
+    hit = [False]
+    out = _cp_jsonb_text(details, hit)
+    if hit[0]:
+        out = dict(out, nul_replaced=True)
+    return out
+
+
 async def audit_write(db, actor, action, details, t_steam=None, t_match=None):
     """One admin_actions row in its own short transaction, under the reads'
-    limits (cp_limits). A failed write is rolled back and its exception
+    limits (cp_limits), its details stored as jsonb can hold them
+    (cp_audit_details). A failed write is rolled back and its exception
     raised again, unlogged: each caller says the refusal its own way (audit
     for the page, _mint_cli for the shell)."""
     try:
@@ -1069,7 +1099,8 @@ async def audit_write(db, actor, action, details, t_steam=None, t_match=None):
         await cp_limits(db)
         await db.execute(_cp_text(CP_AUDIT_SQL), {
             "id": str(_cp_uuid.uuid4()), "admin": actor, "action": action, "t_steam": t_steam,
-            "t_match": t_match, "details": _cp_json.dumps(details, separators=(",", ":"), sort_keys=True)})
+            "t_match": t_match,
+            "details": _cp_json.dumps(cp_audit_details(details), separators=(",", ":"), sort_keys=True)})
         await db.commit()
     except Exception:
         try:
