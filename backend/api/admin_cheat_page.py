@@ -2428,9 +2428,11 @@ def finding_item(row, rules_by_id, rs, *, orders=None):
         except Exception:
             rendered = None
     notes = [] if unreadable else _str_notes(details.get("notes"))
+    had = set(notes)                         # rt T15: a set, never a scan of the list
     for it in items:
         for n in _str_notes(it.get("notes")):
-            if n not in notes:
+            if n not in had:
+                had.add(n)
                 notes.append(n)
     if unreadable:
         state, marked, witness, recorders, plugin = "unknown", None, None, None, None
@@ -3194,7 +3196,7 @@ SELECT pf.id, pf.match_id, pf.flag_reason, pf.created_at, pf.reviewed_at, count(
  WHERE m.is_ranked IS TRUE
    AND m.ended_at >= CAST(:since AS timestamptz)
    AND m.ended_at <= CAST(:now AS timestamptz)
- ORDER BY pf.created_at DESC LIMIT CAST(:lim AS int)"""
+ ORDER BY pf.created_at DESC, pf.id LIMIT CAST(:lim AS int)"""
 
 
 SPLIT = ("named", "source", "unnamed")          # strongest first

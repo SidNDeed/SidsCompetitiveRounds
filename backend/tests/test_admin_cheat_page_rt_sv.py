@@ -271,3 +271,37 @@ def test_rt_13_one_wrong_record_is_the_one_whose_absence_lets_the_view_stand():
                          (lambda a: a == {1, 2}, [1, 2]), (lambda a: True, [])):
         assert fa._run(cp._cp_view_call(vdb, call_of(stands), "room")) == {"built_without": want}
 
+
+# -- T15: the notes of a finding are gathered in linear work -------------------------------------------------
+
+class _Counted(str):
+    eq = [0]
+
+    def __eq__(self, other):
+        _Counted.eq[0] += 1
+        return str.__eq__(self, other)
+
+    __hash__ = str.__hash__
+
+
+def test_rt_15_distinct_notes_cost_comparisons_in_proportion_to_their_number(monkeypatch):
+    n = 400
+    notes = [_Counted("made-up note %04d" % i) for i in range(n)]
+    monkeypatch.setattr(cp, "_str_notes", lambda v: list(v) if isinstance(v, list) else [])
+    items = [{"seat": 0, "n": 2, "notes": [x]} for x in notes] + [{"seat": 0, "n": 2, "notes": notes[:3]}]
+    _Counted.eq[0] = 0
+    it = fa._item(zw.IX, {"items": items})
+    assert it["notes"] == notes, it["notes"][:5]                        # each once, in order
+    assert _Counted.eq[0] <= 20 * n, _Counted.eq[0]                    # a scan of the list makes n(n-1)/2 = 79800
+
+
+def test_rt_17_a_players_flags_have_one_order():
+    assert " ORDER BY pf.created_at DESC, pf.id LIMIT " in cp.PLAYER_FLAGS_SQL
+    import re
+    for name in dir(cp):
+        sql = getattr(cp, name)
+        if name.endswith("_SQL") and isinstance(sql, str) and "flagged_matches" in sql and "ORDER BY" in sql \
+                and "LIMIT" in sql:
+            for part in re.findall(r"ORDER BY ([^)]*?created_at[^)]*?) LIMIT", sql):
+                assert re.search(r", \w+\.id( DESC)?$", part), (name, part)
+

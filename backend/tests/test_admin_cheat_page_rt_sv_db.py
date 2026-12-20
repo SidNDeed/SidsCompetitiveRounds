@@ -119,3 +119,13 @@ def test_rt_11_every_read_answers_at_every_conversion_limit(live, limit):
     finally:
         sys.set_int_max_str_digits(old)
 
+
+# -- T17: a player's flags of one time are in one order --------------------------------------------------------
+
+def test_rt_17_flags_posted_at_one_time_are_ordered_by_id(live):
+    s = Seed(live)
+    steams = [live.ids["slo"], live.ids["shi"]]
+    ids = [s.flag(s.match(), steams) for _ in range(8)]
+    got = [f["id"] for f in _get(live, "player", id=live.ids["slo"], days="7")["flags"]]
+    assert got == sorted(ids), got
+
