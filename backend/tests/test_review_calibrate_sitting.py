@@ -12,6 +12,7 @@ second sitting rule; every value is synthetic.
 import asyncio
 import copy
 import os
+import re
 import sys
 
 import pytest
@@ -91,10 +92,20 @@ def statements(rs):
     return {r.id: " ".join(rs.sitting_statement(r, "days_back")[0].split()) for r in rs.sitting_rules}
 
 
+# Round 2, finding 40: every read of matches in the sent text is the matches created by the anchor,
+# the four game selectors' population (written here from the text, not taken from the module).
+BY_ANCHOR = "FROM (SELECT * FROM matches WHERE created_at <= CAST(:calib_anchor AS timestamptz)) m"
+
+
+def _bounded(s):
+    return re.sub(r"\bFROM matches m\b", lambda _m: BY_ANCHOR, s)
+
+
 def sent_statements(rs):
     """The texts the tool sends: the revision's, every now() bound to the anchor
-    (written here from the text, not taken from the module)."""
-    return {rid: s.replace("now()", "CAST(:calib_anchor AS timestamptz)")
+    and every read of matches bounded to the matches created by it (written
+    here from the text, not taken from the module)."""
+    return {rid: _bounded(s.replace("now()", "CAST(:calib_anchor AS timestamptz)"))
             for rid, s in statements(rs).items()}
 
 
@@ -226,7 +237,7 @@ def test_r1_47_each_sitting_statement_reads_the_runs_anchor_not_its_own_time(rs)
     world = pages.World()
     raw = statements(rs)
     assert all("now()" in s for s in raw.values())          # the revision's text reads the clock
-    anchored = {rid: s.replace("now()", ANCHOR_CAST) for rid, s in raw.items()}
+    anchored = {rid: _bounded(s.replace("now()", ANCHOR_CAST)) for rid, s in raw.items()}
     sent = []
 
     class S(pages.PageSession):

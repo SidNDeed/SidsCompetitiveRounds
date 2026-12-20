@@ -183,7 +183,9 @@ rebuild (per class and end day), before every window, before every sitting
 statement and once more after the walk's last step (Tally.finish, after the
 last window or the last sitting rule's rows): a walk that processed a result
 past its deadline is reported cut, never whole, though it counted every
-game. A cohort run checks it after its read has returned. Work that does not
+game. A cohort run checks it after its read has returned, and once more
+after its digest and its classification: past it, a cohort run is cut and a
+check says `complete no`, and either exits EXIT_REFUSED. Work that does not
 await (loading the revision, which precedes the walk; evaluating one game;
 the window rebuild between its checks; rendering) is not cut by the timer.
 Rendering is bounded: each measure's numbers are kept while the walk runs as
@@ -849,17 +851,27 @@ _CLOCK_WORDS = ("now", "current_date", "current_time", "current_timestamp", "loc
                 "transaction_timestamp", "timeofday")
 _CALIB_CLOCK = re.compile(r"\b(?:" + "|".join(_CLOCK_WORDS) + r")\b", re.IGNORECASE)
 _ANCHOR_NAMED = re.compile(r"(?<![:\w]):" + _ANCHOR_BIND + r"\b")
+# The same population as the four game selectors (_CALIB_CAND): every read of
+# matches in the sitting text (the operators' `FROM matches m` / `JOIN matches
+# m`) becomes the matches created by the anchor. A text that names matches in
+# any other way cannot be bounded so and is not sent.
+_MATCHES_READ = re.compile(r"\b(FROM|JOIN)(\s+)matches\s+m\b", re.IGNORECASE)
+_MATCHES_WORD = re.compile(r"\bmatches\b", re.IGNORECASE)
+_MATCHES_BY_ANCHOR = "(SELECT * FROM matches WHERE created_at <= CAST(:%s AS timestamptz)) m" % _ANCHOR_BIND
 
 
 def anchored_sitting_sql(sql: str):
-    """`sql` with every now() replaced by the anchor's bind, or None when it
+    """`sql` with every now() replaced by the anchor's bind and every read of
+    matches bounded to the matches created by the anchor, or None when it
     cannot be pinned to the anchor (module text)."""
     if _ANCHOR_NAMED.search(sql):
+        return None
+    if len(_MATCHES_WORD.findall(sql)) != len(_MATCHES_READ.findall(sql)):
         return None
     out = _NOW_CALL.sub("CAST(:%s AS timestamptz)" % _ANCHOR_BIND, sql)
     if _CALIB_CLOCK.search(out):
         return None
-    return out
+    return _MATCHES_READ.sub(lambda mo: mo.group(1) + mo.group(2) + _MATCHES_BY_ANCHOR, out)
 
 
 class _CalibSnapshots:
@@ -1777,7 +1789,9 @@ def render_cohort(at, days, members, ambiguous) -> list:
             "report end"]
 
 
-def render_check(rev, at, members, ambiguous) -> list:
+def render_check(rev, at, members, ambiguous, cut=False) -> list:
+    """The check's report; `cut`: the run's last work ended past the
+    deadline, so the report says `complete no` whatever the counts."""
     per = {d: dict.fromkeys(_STATES + ("marked",), 0) for d in COHORT_DOMAINS}
     for d in COHORT_DOMAINS:
         for row in members[d]:
@@ -1785,7 +1799,7 @@ def render_check(rev, at, members, ambiguous) -> list:
             per[d]["marked"] += 1 if row[6] else 0
     tot = {s: sum(per[d][s] for d in COHORT_DOMAINS) for s in _STATES}
     n = sum(len(members[d]) for d in COHORT_DOMAINS)
-    done = tot["evaluated"] + tot["purged"] + tot["failed"] == n
+    done = tot["evaluated"] + tot["purged"] + tot["failed"] == n and not cut
     lines = ["cohort check rev %s at %s: members %d; evaluated %d; waiting %d; purged %d; "
              "failed %d (%s only); ambiguous %d; complete %s"
              % (rev, at, n, tot["evaluated"], tot["waiting"], tot["purged"], tot["failed"],
@@ -1955,10 +1969,19 @@ def _calibrate_main(argv, start) -> tuple:
         return EXIT_REFUSED, ["cohort cut (%s): nothing counted" % (_STOP["word"] or "deadline")]
     at, members, ambiguous = got
     if opts["mode"] == "cohort":
-        return 0, render_cohort(at, opts["days"], members, ambiguous)
-    if cohort_digest(members) != opts["digest"]:
+        lines = render_cohort(at, opts["days"], members, ambiguous)
+    elif cohort_digest(members) != opts["digest"]:
         return EXIT_REFUSED, ["refused (cohort differs)"]
-    return 0, render_check(opts["rev"], at, members, ambiguous)
+    else:
+        lines = render_check(opts["rev"], at, members, ambiguous)
+    # The digest and the classification do not await: the deadline is tested once more after them,
+    # so a run whose last work ended past it is never reported whole (module text, TIME).
+    word = _calibrate_ended(deadline_at, _calib_timer)
+    if word and opts["mode"] == "cohort":
+        return EXIT_REFUSED, ["cohort cut (%s): nothing counted" % word]
+    if word:
+        return EXIT_REFUSED, render_check(opts["rev"], at, members, ambiguous, cut=True)
+    return 0, lines
 
 
 def calibrate_cli(argv=None) -> int:
