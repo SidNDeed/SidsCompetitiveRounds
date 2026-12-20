@@ -2006,9 +2006,10 @@ def _say(lines, cut=None) -> int:
         return used
     # rv V17: the whole report, while a stop can still come. While the write waits for standard
     # output to take it, a SIGTERM ends the write (_put). Nothing taken by then: the cut report is
-    # made (it names the stop) and written instead. A prefix taken: nothing more is written (a
-    # report without its last line `report end` is incomplete, module text) and the run still ends
-    # non-zero. Everything taken: the report stands, whatever came after.
+    # made (it names the stop) and written instead. A prefix taken, or a stream's flush ended after
+    # its one write call (-1): nothing more is written (a report without its last line `report end`
+    # is incomplete, module text) and the run still ends non-zero. Everything taken: the report
+    # stands, whatever came after.
     taken = _put(text)
     if taken == len(text):
         return 0
@@ -2027,13 +2028,16 @@ class _WriteStopped(BaseException):
 
 def _put(text) -> int:
     """Write `text` to standard output; the number of its characters taken
-    when a stop ended the write, else len(text). The report's characters are
+    when a stop ended the write, else len(text); -1 when a stream took the
+    whole text in its one write call and a stop ended the flush after it
+    (how much of it is out is not known). The report's characters are
     ASCII, one byte each. On a POSIX descriptor: non-blocking writes, each
     after a wait of at most _PUT_LOOK_S for the descriptor to take bytes,
     with the stop looked at before every wait and write (os.write says how
-    much each took, and nothing interrupts it). Otherwise line by line
-    through the stream, a line counted once its flush returned, while
-    _on_term raises _WriteStopped out of a write it interrupts."""
+    much each took, and nothing interrupts it). Otherwise ONE write call to
+    the stream ([14]), then its flush, while _on_term raises _WriteStopped
+    out of the call it interrupts. A stream says nothing of how much of an
+    interrupted write it took: that write counts as nothing taken (0)."""
     out = sys.stdout
     try:
         fd = out.fileno() if os.name == "posix" else None
@@ -2041,16 +2045,17 @@ def _put(text) -> int:
         fd = None
     taken = 0
     if fd is None:
+        if _STOP["word"]:
+            return 0
+        wrote = False
         _OUT["writing"] = True
         try:
-            for line in text.splitlines(keepends=True):
-                if _STOP["word"]:
-                    break
-                out.write(line)
-                out.flush()
-                taken += len(line)
+            out.write(text)
+            wrote = True
+            out.flush()
+            taken = len(text)
         except _WriteStopped:
-            pass
+            taken = -1 if wrote else 0
         finally:
             _OUT["writing"] = False
         return taken

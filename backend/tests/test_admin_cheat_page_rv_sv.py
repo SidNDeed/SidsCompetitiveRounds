@@ -159,11 +159,34 @@ def test_rv_17_a_stop_before_the_first_line_is_taken_writes_the_cut_report(monke
     assert outside == [] and (code, lines) == (rc.EXIT_REFUSED, [rc.cohort_cut_line("stopped")]), (code, lines[:3])
 
 
-def test_rv_17_a_stop_after_a_prefix_was_taken_ends_non_zero_without_the_last_line(monkeypatch):
-    # the neighbouring input: the stop comes while the SECOND line waits
-    code, lines, outside = _cli(monkeypatch, _Out(stop_at=2))
-    assert outside == [] and code == rc.EXIT_REFUSED and len(lines) == 1, (code, lines[:3])
-    assert lines != [rc.cohort_cut_line("stopped")]
+class _FlushStopOut(_Out):
+    """Takes the one write; its first flush raises a real SIGTERM while it waits."""
+
+    def __init__(self):
+        super().__init__()
+        self.flushes = 0
+
+    def flush(self):
+        self.flushes += 1
+        if self.flushes == 1:
+            signal.raise_signal(signal.SIGTERM)
+
+
+def test_rv_17_a_stop_while_the_taken_report_is_flushed_ends_non_zero_and_writes_nothing_more(monkeypatch):
+    # MR2: the stream gets the report in ONE write call ([14]); the neighbouring input to a stop before it is
+    # taken is a stop after the call returned, while the stream flushes: the stream holds the report, so no cut
+    # report follows it, and the run still ends non-zero
+    out = _FlushStopOut()
+    code, lines, outside = _cli(monkeypatch, out)
+    assert outside == [] and code == rc.EXIT_REFUSED and out.calls == 1, (code, out.calls, lines[:3])
+    assert len(lines) > 1 and rc.cohort_cut_line("stopped") not in lines, lines[-3:]
+
+
+def test_rv_17_a_stop_before_the_report_is_taken_makes_one_report_write_then_the_cut_report(monkeypatch):
+    # MR2: the interrupted call is the report's only write; the next call is the cut report's
+    out = _Out(stop_at=1)
+    code, lines, _outside = _cli(monkeypatch, out)
+    assert out.calls == 2 and code == rc.EXIT_REFUSED and lines == [rc.cohort_cut_line("stopped")], (out.calls, lines[:3])
 
 
 def test_rv_17_no_stop_writes_the_whole_report_control(monkeypatch):
