@@ -2304,6 +2304,12 @@ def about_of(rule, row, details, *, orders=None):
         # a plugin statement only from stored evidence: a stored name the check does not allow. A check
         # that merely reads a name measure makes none; the finding is an ordinary one.
         plugin = None
+    if plugin is not None and marked:
+        # ONE map: a plugin finding marks the players whose OWN records hold a found name (by_player; a seat
+        # record's plugin list is its own client's, identity_clock_measures.icm_plug_names), whatever the
+        # index key says; a player with no stored name of their own is neither marked nor given an entry.
+        plugin["by_player"] = {p: ns for p, ns in plugin["by_player"].items() if ns}
+        marked, witness = set(plugin["by_player"]), set()
     if not marked:
         return "unknown", None, None, None, plugin
     return "named", marked, witness or set(), recorders, plugin

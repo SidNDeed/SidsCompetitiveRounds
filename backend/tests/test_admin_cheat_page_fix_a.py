@@ -419,10 +419,12 @@ def test_r1_13_a_names_finding_is_marked_by_the_index_alone_and_keeps_recorded_b
 def test_r1_13_a_witness_index_never_gives_the_marked_player_the_recorders_names():
     rule = _plug_rule(key="witness")
     it = _item(rule, {"items": [{"witness": 0, "plugins": [X]}]}, orders={501: [PA, PB]})
-    assert _marks(it) == [("p1", False, "witness"), ("p2", True, "marked")]
-    assert it["sentence"].startswith("PlayerB's client") and X not in it["sentence"]
+    # R2 finding 8: the mark, the sentence and the history all follow by_player: A's own record holds X,
+    # so A is marked with X and B (whose record holds no name) is neither marked nor given an entry
+    assert _marks(it) == [("p1", True, "marked"), ("p2", False, None)]
+    assert it["sentence"].startswith("PlayerA's client") and "PlayerB" not in it["sentence"]
     assert {b["steam_id"]: b["names"] for b in it["plugin"]["by_player"]} == {STEAM_A: [X]}
-    assert cp.player_plugins(STEAM_B, [it])[0]["names"] == []
+    assert cp.player_plugins(STEAM_B, [it]) == []
 
 
 def test_r1_14_a_null_mark_is_never_a_plugin_yes():
