@@ -93,6 +93,27 @@ def test_rm_y3_r26_db_every_key_over_the_pair_cap_keeps_review_rules(live):
     assert seat2.get("review_rules") == REV and seat2.get("keys_cut") is False, seat2
 
 
+# -- R28 ------------------------------------------------------------
+
+def test_rm_y3_r28_db_a_stored_string_of_ordinary_text_leaves_the_lane_shown(live):
+    s = Seed(live)
+    room = s.room()
+    b = s.match(room=room)
+    key = "rmy3r28key"
+    s.rec("seat", key, room, s.lo, s.hi)
+    s.game("seat", key, b)
+    dedup = "%s|%s|%s" % (key, s.lo, s.hi)
+    bad = _stored(s, "game", R_ONE, b, dedup, json.dumps("plain made-up words"))
+    ok = _stored(s, "game", R_TWO, b, dedup, json.dumps(OBJ))
+    body = _get(live, "game", match_id=b, full="1")
+    assert "error" not in body["views"]["seat"], body["views"]["seat"]
+    listed = {it["id"]: it for it in body["both"] + [x for c in body["columns"] for x in c["findings"]]}
+    assert (listed[bad]["unreadable"], listed[ok]["unreadable"]) == (True, False)
+    shown = _seat_findings(body)
+    assert shown[R_TWO]["details"] == OBJ and "unreadable" not in shown[R_TWO], shown
+    assert shown[R_ONE]["details"] is None and shown[R_ONE]["unreadable"] is True, shown
+
+
 # -- R37 ------------------------------------------------------------
 
 def test_rm_y3_r37_db_records_with_one_receipt_time_show_the_newest_by_id(live):

@@ -173,6 +173,30 @@ def test_rm_y3_r26_a_lane_with_every_key_over_the_pair_cap_keeps_its_views_own_f
     assert out["combat"]["review_rules"] == "rev1" and out["combat"]["keys_total"] == 0
 
 
+# -- R28: a stored jsonb string of ordinary text ---------------------------------------------------
+
+def test_rm_y3_r28_a_stored_string_of_ordinary_text_leaves_the_lanes_other_findings_shown(monkeypatch):
+    # the driver hands a jsonb STRING scalar over as a Python str; ordinary text is no JSON text, and each
+    # real view decodes it again with json.loads. The lane must stay, the healthy finding shown as read.
+    for lane in LANES:
+        bad = xs._row(R_ONE, "plain made-up words", scope="game", dk=_dk(lane), id=960)
+        ok = xs._row(R_TWO, OBJ, scope="game", dk=_dk(lane), id=961)
+        body, items = _full_game(monkeypatch, [ok, bad], [ok, bad])
+        assert "error" not in body["views"][lane], (lane, body["views"][lane])
+        shown = dict(_shown(body, lane))
+        assert items[960]["unreadable"] is True and items[961]["unreadable"] is False, lane
+        assert shown[R_TWO]["details"] == OBJ and "unreadable" not in shown[R_TWO], (lane, shown)
+        assert shown[R_ONE]["details"] is None and shown[R_ONE]["unreadable"] is True, (lane, shown)
+
+
+def test_rm_y3_r28_a_record_payload_of_ordinary_text_is_shown_as_the_stored_string(monkeypatch):
+    ok = xs._row(R_TWO, OBJ, scope="game", dk=_dk("seat"), id=961)
+    body, _items = _full_game(monkeypatch, [ok], [ok], payloads=["plain made-up words", json.dumps({"a": 1})])
+    assert "error" not in body["views"]["seat"], body["views"]["seat"]
+    recs = [r["record"] for g in body["views"]["seat"]["games"] for r in g["records"]]
+    assert recs == ["plain made-up words", {"a": 1}], recs   # control: JSON text decodes as before
+
+
 # -- R29: only a game entry's own findings list is cut ---------------------------------------------
 
 def test_rm_y3_r29_a_value_named_findings_inside_details_or_a_record_is_shown_whole(monkeypatch):

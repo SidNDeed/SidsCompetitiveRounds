@@ -3105,17 +3105,91 @@ def full_follow(rows):
             int(rows[0]["keys_total"]) if rows else 0)
 
 
+# rm R28: the jsonb columns the four admin views decode themselves, each with
+# json.loads on a str (seat_evidence._jsonv, combat_evidence._jsonv).
+_CP_VIEW_JSONB = frozenset(("details", "payload", "measures", "sums", "record_faults"))
+
+
+def _cp_view_value(v):
+    """One _CP_VIEW_JSONB value as a lane view is handed it (rm R28). The
+    driver hands a jsonb STRING over as a Python str, and the view decodes a
+    str once more: a str that is not JSON text would raise there and end the
+    whole lane. Such a str is handed over as its own JSON text, so the
+    view's decode gives back the stored string; any other value unchanged."""
+    if isinstance(v, str):
+        try:
+            _cp_json.loads(v)
+        except (ValueError, RecursionError):
+            return _cp_json.dumps(v)
+    return v
+
+
+def _cp_view_row(row):
+    """A row read by column name, its _CP_VIEW_JSONB values through
+    _cp_view_value (the row itself when none changes)."""
+    fixed = {k: _cp_view_value(row[k]) for k in _CP_VIEW_JSONB if k in row}
+    if all(fixed[k] is row[k] for k in fixed):
+        return row
+    return dict(row, **fixed)
+
+
+class _CpViewMappings:
+    """A result's rows by column name as a lane view reads them: each row
+    through _cp_view_row."""
+
+    def __init__(self, m):
+        self._cp_m = m
+
+    def all(self):
+        return [_cp_view_row(r) for r in self._cp_m.all()]
+
+    def fetchall(self):
+        return self.all()
+
+    def first(self):
+        r = self._cp_m.first()
+        return None if r is None else _cp_view_row(r)
+
+    def one(self):
+        return _cp_view_row(self._cp_m.one())
+
+    def one_or_none(self):
+        r = self._cp_m.one_or_none()
+        return None if r is None else _cp_view_row(r)
+
+    def __iter__(self):
+        return (_cp_view_row(r) for r in self._cp_m)
+
+    def __getattr__(self, name):
+        return getattr(self._cp_m, name)
+
+
+class _CpViewResult:
+    """A statement's result as a lane view sees it: rows by column name
+    (`mappings()`) through _CpViewMappings; anything else the result's own."""
+
+    def __init__(self, res):
+        self._cp_res = res
+
+    def mappings(self):
+        return _CpViewMappings(self._cp_res.mappings())
+
+    def __getattr__(self, name):
+        return getattr(self._cp_res, name)
+
+
 class _CpDeadlineDb:
     """The read's session as the lane views see it: every statement a view
     sends is first held to the request deadline (cp_deadline_check), so a
-    view cannot run on past it; anything else is the session's own."""
+    view cannot run on past it, and its result comes back as a
+    _CpViewResult (rm R28); anything else is the session's own."""
 
     def __init__(self, db):
         self._cp_db = db
 
     async def execute(self, *args, **kwargs):
         cp_deadline_check(self._cp_db)
-        return await self._cp_db.execute(*args, **kwargs)
+        return _CpViewResult(await self._cp_db.execute(*args, **kwargs))
 
     def __getattr__(self, name):
         return getattr(self._cp_db, name)
