@@ -1248,9 +1248,10 @@ function pluginBlock(list,one,partial){
   list=Array.isArray(list)?list.filter(function(x){return x&&typeof x==="object";}):[];
   if(!list.length)return null;
   const box=el("section",{class:"alert",role:"region","aria-label":"Plugins outside the allowed list"});
+  // A cut scan may have missed a player, so the count of players says "at least" too.
   add(box,el("h2",{text:one?"This player's game runs a plugin that is not on the allowed list":
-    (list.length===1?"One player's game runs a plugin that is not on the allowed list":
-      plural(list.length,"player's game runs","players' games run")+" a plugin that is not on the allowed list")}));
+    (list.length===1?(partial?"At least one player's game runs":"One player's game runs"):
+      (partial?"At least ":"")+plural(list.length,"player's game runs","players' games run"))+" a plugin that is not on the allowed list"}));
   const ul=el("ul",{});
   list.forEach(function(x){
     const shown=namesText(x.shown&&x.shown.length?x.shown:x.names)||"a plugin";

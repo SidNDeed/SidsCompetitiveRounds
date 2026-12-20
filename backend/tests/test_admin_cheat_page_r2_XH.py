@@ -260,9 +260,54 @@ def test_c9_mutants_go_red():
 # ==== end of C9 ====
 
 
+# ==== C16: the overview's plugin heading counts players "at least" when the plugin scan was capped ====
+
+def _plug(sid, name):
+    return {"steam_id": sid, "name": name, "names": ["PlugX"], "shown": ["PlugX"], "sentence": "Made-up.",
+            "games": 2, "first_day": "2026-12-01", "last_day": "2026-12-10", "finding_ids": [1]}
+
+
+def _overview_heads(html, plugins, capped):
+    out = _run(html, "#t=tok", th._base_routes()[1:] + [("/overview", 200, th._overview(plugins=plugins,
+                                                                                       plugins_capped=capped))])
+    return [h for h in out["heads"] if "plugin that is not on the allowed list" in h]
+
+
+def check_c16_capped_plugin_heading_says_at_least(html):
+    two = [_plug("pone", "Player One"), _plug("ptwo", "Player Two")]
+    assert _overview_heads(html, two, True) == [
+        "At least 2 players' games run a plugin that is not on the allowed list"], _overview_heads(html, two, True)
+    assert _overview_heads(html, two[:1], True) == [
+        "At least one player's game runs a plugin that is not on the allowed list"], _overview_heads(html, two[:1], True)
+    # control: a complete scan counts exactly
+    assert _overview_heads(html, two, False) == [
+        "2 players' games run a plugin that is not on the allowed list"], _overview_heads(html, two, False)
+    assert _overview_heads(html, two[:1], False) == [
+        "One player's game runs a plugin that is not on the allowed list"], _overview_heads(html, two[:1], False)
+
+
+def test_c16_a_capped_plugin_heading_counts_players_at_least():
+    check_c16_capped_plugin_heading_says_at_least(page.CHEAT_PAGE_HTML)
+
+
+MUTANTS_C16 = [
+    (check_c16_capped_plugin_heading_says_at_least,
+     '(partial?"At least ":"")+plural(list.length,', 'plural(list.length,'),
+    (check_c16_capped_plugin_heading_says_at_least,
+     '(partial?"At least one player\'s game runs":"One player\'s game runs")', '"One player\'s game runs"'),
+]
+
+
+def test_c16_mutants_go_red():
+    _check_mutants(MUTANTS_C16)
+
+# ==== end of C16 ====
+
+
 # The lane's step tool (red on the base, green on the tree, every mutant red) reads this table.
 STEPS = {
     "C5": ("html", [check_c5_both_marked_in_both_lists], MUTANTS_C5),
     "C8": ("html", [check_c8_cut_rests_on_the_lists_own_rule_set], MUTANTS_C8),
     "C9": ("html", [check_c9_class_counts_say_what_was_read], MUTANTS_C9),
+    "C16": ("html", [check_c16_capped_plugin_heading_says_at_least], MUTANTS_C16),
 }
