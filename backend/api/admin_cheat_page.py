@@ -2708,14 +2708,15 @@ async def build_players(db, request, now=None):
         rule = rules_by_id.get(r["rule_id"])
         cheat = rule_cheat(rule) if rule is not None else "other"
         details = read_details(r["details"])
-        state, marked, witness = "unknown", None, None
+        # the finding's about state; `state` stays the rule set's word (rules_words)
+        about, marked, witness = "unknown", None, None
         if details is not None:
-            state, marked, witness, _rec, _plugin = about_of(rule, r, details, orders=orders)
+            about, marked, witness, _rec, _plugin = about_of(rule, r, details, orders=orders)
         for pid, s, n, games in ((r["player1_id"], r["s1"], r["n1"], r["g1"]),
                                  (r["player2_id"], r["s2"], r["n2"], r["g2"])):
             role = ("marked" if marked and str(pid) in marked else
                     "witness" if witness and str(pid) in witness else None)
-            cls = player_class(state, role)
+            cls = player_class(about, role)
             if cls is None:
                 continue
             a = acc.setdefault(str(pid), {"steam_id": s, "name": _cp_name(n),
