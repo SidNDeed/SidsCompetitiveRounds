@@ -320,7 +320,9 @@ def test_r1_3_the_read_gate_lists_the_findings_read_as_a_writing_read():
     w = read_gate.WRITE_REVIEWED
     f = "/api/v1/admin/cheat-page/findings"
     assert f in w
-    assert w[f][0] == frozenset({"CP_AUDIT_SQL", "audit"})
+    # audit_write holds the INSERT's execute and the commit (audit only calls it
+    # and turns a failure into 503), so the inventory's walker names it.
+    assert w[f][0] == frozenset({"CP_AUDIT_SQL", "audit_write"})
     assert w[f] == w["/api/v1/admin/cheat-page/game"] == w["/api/v1/admin/cheat-page/player"]
     assert read_gate.route_class(f) == read_gate.C_CHEAT_PAGE          # its class is unchanged
 

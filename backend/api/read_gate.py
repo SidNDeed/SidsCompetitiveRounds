@@ -323,7 +323,7 @@ _R_CHEAT_PAGE = ("one admin_actions audit row per read of one game or one player
                  "the gate refuses nothing)")
 for _p in ("/api/v1/admin/cheat-page/game", "/api/v1/admin/cheat-page/player",
            "/api/v1/admin/cheat-page/findings"):
-    WRITE_REVIEWED[_p] = (frozenset({"CP_AUDIT_SQL", "audit"}), _R_CHEAT_PAGE)
+    WRITE_REVIEWED[_p] = (frozenset({"CP_AUDIT_SQL", "audit_write"}), _R_CHEAT_PAGE)
 _R_PORTAL = ("the portal token's first-use address binding (_portal_auth), written only for "
              "a presented portal token; PORTAL: the gate refuses nothing")
 for _p in ("/api/v1/i18n/approved", "/api/v1/i18n/contributors", "/api/v1/i18n/grants/mine",
