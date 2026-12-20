@@ -94,3 +94,36 @@ def check_c22_no_late_answer_draws_after_the_session_ended(html):
 
 def test_xj_c22_no_late_answer_draws_after_the_session_ended():
     check_c22_no_late_answer_draws_after_the_session_ended(page.CHEAT_PAGE_HTML)
+
+
+# ── C18: a shown value of any JSON shape is drawn without throwing ──────────
+_ODD = {"toString": None}
+
+
+def check_c18_any_json_shape_is_drawn(html):
+    def run_with(f):
+        return _run(html, "#t=tok&tab=findings", [("/overview", 200, th._overview()), ("/cheats", 200, th._cheats([])),
+                                                  ("/findings", 200, th._findings_answer([f]))])
+    # The value: an object whose toString is null (the server serializes it as it is stored).
+    out = run_with(th._finding(1, rule="ra", numbers=[{"name": "v", "label": "Odd value", "value": _ODD,
+                                                         "unit": None}]))
+    assert "Label ra" in out["view"] and 'Odd value {"toString":null}' in out["view"], out["view"]
+    # The unit of a number in the same shape.
+    out = run_with(th._finding(2, rule="rb", numbers=[{"name": "w", "label": "Odd unit", "value": 3, "unit": _ODD}]))
+    assert "Label rb" in out["view"] and 'Odd unit 3 {"toString":null}' in out["view"], out["view"]
+    # The label and the name, and a compared pair whose name is in that shape.
+    out = run_with(th._finding(3, rule="rc", numbers=[{"name": "x", "label": "Mine", "value": 5, "unit": None,
+                                                        "compare_to": _ODD},
+                                                       {"name": _ODD, "label": _ODD, "value": 4, "unit": None}]))
+    assert "Label rc" in out["view"] and 'Mine 5 against {"toString":null} 4' in out["view"], out["view"]
+    # A context note whose text is in that shape.
+    out = run_with(th._finding(4, rule="rd", notes=[{"text": _ODD}]))
+    assert "Label rd" in out["view"] and '{"toString":null}' in out["view"], out["view"]
+    # Control: plain values keep their words.
+    out = run_with(th._finding(5, rule="re", numbers=[{"name": "y", "label": "Hit rate", "value": 54, "unit": "percent"},
+                                                       {"name": "z", "label": "Blocked", "value": True, "unit": None}]))
+    assert "Hit rate 54 percent, Blocked yes" in out["view"], out["view"]
+
+
+def test_xj_c18_any_json_shape_is_drawn():
+    check_c18_any_json_shape_is_drawn(page.CHEAT_PAGE_HTML)

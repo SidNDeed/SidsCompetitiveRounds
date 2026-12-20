@@ -937,34 +937,45 @@ function gradeBadge(g){
 }
 
 // ── Numbers with their meaning: "hit rate 54 percent, his own rate elsewhere 31 percent".
+// Any JSON shape as text, never a throw: String() throws on an object whose toString is not a function.
+function anyText(v){
+  if(v===null||v===undefined)return "";
+  if(typeof v==="string")return v;
+  if(typeof v==="number"||typeof v==="boolean")return String(v);
+  try{const s=JSON.stringify(v);return typeof s==="string"?s:"";}catch(e){return "";}
+}
 function valueText(v,unit){
   if(v===null||v===undefined)return "no value";
   if(typeof v==="boolean")return v?"yes":"no";
-  if(typeof v!=="number")return String(v);
-  switch(unit){
+  if(typeof v!=="number")return anyText(v)||"a value that cannot be shown";
+  if(!isFinite(v))return "a value that cannot be shown";
+  const u=anyText(unit);
+  switch(u){
     case "percent":return trimNum(v)+" percent";
     case "ratio":return trimNum(v*100)+" percent";
     case "ms":return trimNum(v)+" ms";
     case "seconds":return trimNum(v)+" seconds";
     case "ppm":return trimNum(v)+" per million";
     case "count":return Math.round(v).toLocaleString("en-US");
-    default:return trimNum(v)+(unit?" "+unit:"");
+    default:return trimNum(v)+(u?" "+u:"");
   }
 }
-function pairLabel(p){return String(p.label||String(p.name||"value").replace(/_/g," "));}
+function pairLabel(p){return anyText(p.label)||(anyText(p.name)||"value").replace(/_/g," ");}
 // "seat" and "witness" say which seat's record raised the item; the page shows that as words beside the
 // players and in the "Recorded by" line, never among the numbers.
 const HIDDEN_ITEM_KEYS=["seat","witness"];
 function pairsLine(pairs){
-  const list=Array.isArray(pairs)?pairs.filter(function(p){return p&&typeof p==="object"&&HIDDEN_ITEM_KEYS.indexOf(String(p.name))<0;}):[];
-  const byName={};list.forEach(function(p){if(p.name)byName[p.name]=p;});
+  // Names are read through anyText: a key made from a stored value never calls its toString.
+  const list=Array.isArray(pairs)?pairs.filter(function(p){return p&&typeof p==="object"&&HIDDEN_ITEM_KEYS.indexOf(anyText(p.name))<0;}):[];
+  const nm=function(p){return anyText(p.name);};
+  const byName={};list.forEach(function(p){if(nm(p))byName["n:"+nm(p)]=p;});
   const used={};const parts=[];
   list.forEach(function(p){
-    if(p.name&&used[p.name])return;
+    if(nm(p)&&used["n:"+nm(p)])return;
     let s=pairLabel(p)+" "+valueText(p.value,p.unit);
-    const o=p.compare_to?byName[p.compare_to]:null;
-    if(o&&!used[o.name]){s+=" against "+pairLabel(o)+" "+valueText(o.value,o.unit);used[o.name]=1;}
-    if(p.name)used[p.name]=1;parts.push(s);
+    const o=anyText(p.compare_to)?byName["n:"+anyText(p.compare_to)]:null;
+    if(o&&!used["n:"+nm(o)]){s+=" against "+pairLabel(o)+" "+valueText(o.value,o.unit);used["n:"+nm(o)]=1;}
+    if(nm(p))used["n:"+nm(p)]=1;parts.push(s);
   });
   return parts.join(", ");
 }
@@ -981,8 +992,8 @@ function notesList(notes){
   const list=Array.isArray(notes)?notes:[];
   if(!list.length)return null;
   return el("ul",{class:"nums"},list.map(function(n){
-    const t=(typeof n==="string")?n:(n&&typeof n==="object"?(n.text||n.label||n.rule_id||""):String(n));
-    return el("li",{},[gradeBadge("context"),String(t)]);}));
+    const t=(n&&typeof n==="object")?(n.text||n.label||n.rule_id||""):n;
+    return el("li",{},[gradeBadge("context"),anyText(t)]);}));
 }
 
 // ── Bar strips (no library). Oldest on the left.

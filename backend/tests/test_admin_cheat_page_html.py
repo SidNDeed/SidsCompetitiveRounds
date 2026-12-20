@@ -545,7 +545,7 @@ def check_about_states(html):
     assert "roleChip(p,f)" in fr and "aboutNote(f)" in fr and "marked===true" not in fr
     # The item keys "seat" and "witness" are never shown among the numbers (ORDER-3 K4).
     assert 'const HIDDEN_ITEM_KEYS=["seat","witness"];' in js
-    assert "HIDDEN_ITEM_KEYS.indexOf(String(p.name))<0" in _function(js, "pairsLine")
+    assert "HIDDEN_ITEM_KEYS.indexOf(anyText(p.name))<0" in _function(js, "pairsLine")
 
 
 def check_recorded_by(html):
