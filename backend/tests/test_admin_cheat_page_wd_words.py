@@ -60,8 +60,8 @@ def test_wd_words_are_plain_and_differ_from_measure_to_measure():
     ("game.age_sum_median", "game_speed", "network delay"),
     # the other player's game did not honour the block: not the blocking player's cheat
     ("seat.blocks_case_a_late", "other", "too late"),
-    ("seat.blocks_case_b", "other", "did not start there"),
-    ("seat.blocks_case_c", "other", "the other player's game let through"),
+    ("seat.blocks_case_b", "other", "did not start"),
+    ("seat.blocks_case_c", "other", "the other player's game let a hit through"),
     ("seat.shooter_block_faults", "other", "the other player's game received and did not start"),
     ("rec.b5_tot.contacts", "other", "blocked or not"),
     ("rec.b5_tot.contacts_in_own_window", "auto_block", "just after the player's own block"),
@@ -158,8 +158,8 @@ def test_wd_blocks_that_stop_working_against_one_opponent_are_filed_by_the_oppon
     assert cp.rule_about(low) == "opponent" and cp.rule_cheat(low) == "modified_client"
     assert cp.rule_sentence(low) == (
         "Looks at a player's right-click blocks that stopped a shot out of their right-click blocks against one "
-        "opponent on one day, when far below their own usual rate; a low rate points at the opponent's game, not "
-        "at this player.")
+        "opponent on one day, against their own usual rate (a z-score at or below the check's level); a low rate "
+        "points at the opponent's game, not at this player.")
     # a low hit rate shows no aimbot of either player
     miss = _sitting("sitting.binomial_vs_own", successes="side.shots_hit", trials="side.shots_fired")
     assert cp.rule_cheat(miss) == "other"
@@ -169,8 +169,9 @@ def test_wd_a_step_check_says_what_changed():
     step = _sitting("sitting.step_ratio", num="reporter.observed_batches", den="row.duration_s")
     assert cp.rule_cheat(step) == "game_speed"
     assert cp.rule_sentence(step) == (
-        "Looks at a sudden change, from one game to the next on one day, in network updates received from the other "
-        "player compared with the game's length.")
+        "Looks at a sudden change on one day in network updates received from the other player compared with the "
+        "game's length: the average over a game and the games after it against the average over the games before "
+        "it.")
 
 
 def test_wd_every_sitting_sentence_is_filled():
@@ -196,7 +197,8 @@ WORDS = (
     ("seat.build_header_match", "modified_client",
      "whether the record and the request it came with state the same mod version", None),
     ("seat.build_relayed_match", "modified_client",
-     "whether the mod version the other player's game saw is the one the record states", None),
+     "whether the mod build (version, kind and source revision) the other player's game saw is the one the record "
+     "states", None),
     ("seat.build_differs", "modified_client",
      "in what the stated mod build differs from what the server and the other player saw", None),
     ("seat.published_hits", "other", "hits the other player's game published", "count"),
@@ -208,19 +210,22 @@ WORDS = (
     ("seat.decided_hits", "other", "hits on the other player that this player's game decided", "count"),
     ("seat.other_received_hits", "other", "hits from this player that the other player's game recorded", "count"),
     ("seat.blocks_case_a_late", "other",
-     "this player's blocks that reached the other player's game too late to count there", "count"),
+     "this player's blocks followed by a hit that went through, which reached the other player's game too late",
+     "count"),
     ("seat.blocks_case_b", "other",
-     "this player's blocks that reached the other player's game but did not start there", "count"),
+     "this player's blocks followed by a hit that went through, which the other player's game received but did not "
+     "start", "count"),
     ("seat.blocks_case_c", "other",
-     "hits the other player's game let through while this player's block was up", "count"),
+     "this player's blocks during which the other player's game let a hit through", "count"),
     ("seat.shooter_block_faults", "other",
-     "this player's blocks the other player's game received and did not start", "count"),
+     "this player's right-click blocks the other player's game received and did not start", "count"),
     ("seat.blocks_unrecorded_by_other", "other",
      "this player's blocks missing from the other player's record", "count"),
     ("game.age_sum_buckets", "other", "time slots in which the network delay could be compared", "count"),
     ("game.age_sum_min_median", "game_speed",
-     "the network delay between the two players, both ways added, at its lowest", "ms"),
-    ("game.age_sum_median", "game_speed", "the network delay between the two players, both ways added", "ms"),
+     "the middle, over the time slots, of each slot's lowest network delay, both ways added", "ms"),
+    ("game.age_sum_median", "game_speed",
+     "the middle, over the time slots, of each slot's middle network delay, both ways added", "ms"),
     ("game.age_sum_budget", "other", "the network delay the two players' pings allow", "ms"),
     ("game.age_sum_excess", "game_speed",
      "the network delay between the two players beyond what their pings allow", "ms"),
@@ -241,7 +246,8 @@ WORDS = (
     ("b4.hand.size", "extra_cards",
      "whether the offered hand has another size than the game states (1 yes, 0 no)", None),
     ("b4.hand.unres", "card_draw", "offered cards that are not in the recorded card list", "count"),
-    ("b4.hand.notpool", "card_draw", "offered cards that are not in the game's card pool", "count"),
+    ("b4.hand.notpool", "card_draw", "offered cards whose place, name or rarity does not match the game's card pool",
+     "count"),
     ("b4.hand.dup", "extra_cards", "cards offered more than once in one hand", "count"),
     ("b4.hand.heldrej", "extra_cards", "offered cards the held-card rule should have refused", "count"),
     ("b4.hand.w0", "card_draw", "offered cards of a rarity the draw never gives", "count"),
@@ -284,8 +290,9 @@ WORDS = (
      "the other player's cards in the game report with no recorded pick", "count"),
     ("b4.game.records", "other", "card records of the game", "count"),
     ("b4.game.paired", "other", "whether both players sent a card record (1 yes, 0 no)", None),
-    ("b4.pair.n", "other", "hands both players recorded", "count"),
-    ("b4.pair.unpair", "other", "hands only one player recorded", "count"),
+    ("b4.pair.n", "other", "hands both players recorded under the same view id", "count"),
+    ("b4.pair.unpair", "other", "hands that could not be paired: recorded by one player only, or without the same "
+     "view id", "count"),
     ("b4.sc.norule", "other", "cards marked as shared in a series without Same Cards", "count"),
     ("b4.sc.open", "other", "Same Cards opening cards that differ between the two players", "count"),
     ("b4.sc.k", "other", "later Same Cards cards that differ between the two players without a reason", "count"),
@@ -339,7 +346,8 @@ WORDS = (
      "whether the gun was reloading at a shot, the shooter's record minus the other's", None),
     ("b2.shot.d_counter", "instant_reload",
      "the reload time left at a shot, the shooter's record minus the other's", "ms"),
-    ("b2.shot.d_first", "other", "whether the two records agree which bullet of a volley came first", None),
+    ("b2.shot.d_first", "other", "the first-bullet-of-its-volley mark (1 yes, 0 no), the shooter's record minus the"
+     " other's", None),
     ("b2.cycle.pid0", "other", "the first bullet of the magazine", None),
     ("b2.cycle.partner_absent", "other", "which record lacks the magazine", None),
     ("b2.shot.absent", "extra_shots", "which of the two records lacks a shot", None),
@@ -354,7 +362,7 @@ WORDS = (
      "the ammunition regeneration value, the shooter's record minus the other's", "per mille"),
     ("b2.stat.d_auto", "instant_reload",
      "whether the gun reloads by itself (1 yes, 0 no), the shooter's record minus the other's", None),
-    ("b2.stat.fields_differing", "other", "gun values on which the two records differ", "count"),
+    ("b2.stat.fields_differing", "other", "the names of the gun values on which the two records differ", None),
     ("b2.refill.self_rl_g", "instant_reload", "the reload time in the shooter's record, on the game clock", "ms"),
     ("b2.refill.self_rl_s", "instant_reload",
      "the reload time in the shooter's record, on the shared server clock", "ms"),
@@ -491,7 +499,8 @@ WORDS = (
     ("rec.tot_s.separate", "other", "bullets of this player from a separate gun, such as a card's", "count"),
     ("rec.tot_s.gate", "other", "shots of this player that passed the game's own firing check", "count"),
     ("rec.tot_s.emit", "other", "attacks this player sent to the other game", "count"),
-    ("rec.tot_s.atk_msg", "other", "attack messages received from this player", "count"),
+    ("rec.tot_s.atk_msg", "other", "attack messages received from this player, always 0 here (the other player's "
+     "record counts them)", "count"),
     ("rec.tot_s.atk_noinit", "other", "attacks of this player that started no bullet", "count"),
     ("rec.tot_s.inits_rl", "instant_reload",
      "bullets of this player started while the empty gun was reloading", "count"),
@@ -518,8 +527,10 @@ WORDS = (
     ("rec.tot_o.units", "other", "ammunition used by the other player", "count"),
     ("rec.tot_o.noammo", "other", "bullets of the other player that use no ammunition", "count"),
     ("rec.tot_o.separate", "other", "bullets of the other player from a separate gun, such as a card's", "count"),
-    ("rec.tot_o.gate", "other", "shots of the other player that passed the game's own firing check", "count"),
-    ("rec.tot_o.emit", "other", "attacks the other player sent to the other game", "count"),
+    ("rec.tot_o.gate", "other", "shots of the other player that passed the firing check, always 0 here (only their "
+     "own record counts them)", "count"),
+    ("rec.tot_o.emit", "other", "attacks the other player sent, always 0 here (only their own record counts them)",
+     "count"),
     ("rec.tot_o.atk_msg", "other", "attack messages received from the other player", "count"),
     ("rec.tot_o.atk_noinit", "other", "attacks of the other player that started no bullet", "count"),
     ("rec.tot_o.inits_rl", "instant_reload",
@@ -706,7 +717,9 @@ WORDS = (
     ("rec.cost_a1.max_us", "other", "the longest runs of the recording code, added up", "microseconds"),
     ("rec.cost_a1.faults", "other", "errors inside the recording code", "count"),
     ("rec.listed", "other", "the entries in each list of the combat record", "count"),
-    ("rec.a1sum", "aimbot", "the average aim error at the shots, and its spread", "milliradians"),
+    ("rec.a1sum", "aimbot",
+     "aim error summaries (count, average, spread) of this player's aim and of the other player's aim at them",
+     "milliradians"),
     ("rec.faults", "other", "faults found in the combat record", None),
     ("b3.tb.min_gap", "aimbot", "the shortest time from a bounce to the bullet's new direction", "ms"),
     ("b3.hm.max_ratio_pm", "aimbot",
@@ -719,11 +732,13 @@ WORDS = (
     ("ic.seat.index", "other", "which of the two records this is", None),
     ("ic.seat.record_conflict", "other", "two different identity records sent for one player", None),
     ("ic.seat.build_registered", "modified_client", "whether the stated mod build is a released build", None),
-    ("ic.seat.build_source", "modified_client", "where the mod build was read from", None),
+    ("ic.seat.build_source", "modified_client", "the list (release or beta) the stated mod build is registered in",
+     None),
     ("ic.seat.build_header_match", "modified_client",
      "whether the record and the request it came with state the same mod version", None),
     ("ic.seat.build_relayed_match", "modified_client",
-     "whether the mod version the other player's game saw is the one the record states", None),
+     "whether the mod build (version, kind and source revision) the other player's game saw is the one the record "
+     "states", None),
     ("ic.seat.chk_runs", "other", "times the mod checked for other plugins", "count"),
     ("ic.seat.chk_findings", "modified_client", "checks that found another plugin", "count"),
     ("ic.seat.chk_not_run", "other", "plugin checks that could not run", "count"),
@@ -788,7 +803,7 @@ WORDS = (
     ("ic.seat.fit_photon_span_ms", "other", "how long this player's shared network clock was read at the server", "ms"),
     ("ic.seat.chain_other_game_ppm", "game_speed",
      "the other player's game clock against the server's clock, through this player's real clock", "ppm"),
-    ("ic.seat.post_clock", "other", "whether the record came with a readable clock stamp", None),
+    ("ic.seat.post_clock", "other", "the state of the clock stamp the record first came with", None),
     ("ic.seat.conn_class", "vpn_shared", "the kind of address range the connection came from", None),
     ("ic.seat.conn_ranges", "other", "the address range list the connection was read with", None),
     ("ic.seat.points_unpaired", "other", "points that began without a shared start time", "count"),
@@ -814,10 +829,13 @@ WORDS = (
     ("ic.point.seen_in_first", "game_speed", "the first input after a point's start, as the other game saw it", "ms"),
     ("ic.point.seen_move_first", "game_speed",
      "the first movement after a point's start, as the other game saw it", "ms"),
-    ("ic.point.seen_td_max", "other", "the longest time step the player's updates stated in a point", "ms"),
-    ("ic.point.seen_td_sat", "other", "updates of a point whose stated time step is at its limit", "count"),
-    ("ic.point.seen_gap_max", "other", "the longest time between the player's updates in a point", "ms"),
-    ("ic.point.seen_n_pk", "other", "the player's updates received in a point", "count"),
+    ("ic.point.seen_td_max", "other",
+     "the longest time step the player's updates stated in a point, before they were in position", "ms"),
+    ("ic.point.seen_td_sat", "other",
+     "updates of a point whose stated time step is at its limit, before the player was in position", "count"),
+    ("ic.point.seen_gap_max", "other",
+     "the longest time between the player's updates in a point, up to their first input", "ms"),
+    ("ic.point.seen_n_pk", "other", "the player's updates received in a point, up to their first input", "count"),
     ("ic.point.seen_dist_start", "other",
      "the player's distance from their start position at a point's start", "hundredths of a map unit"),
     ("ic.point.seen_pub_fps", "other", "the frame rate the player's game published", "frames per second"),

@@ -87,7 +87,7 @@ def test_binomial_sitting_marks_the_opponent_and_names_the_subject_the_witness()
     assert marked == {PB} and witness == {PA}
     line = cp.sitting_sentence(rule, {"subject_is_lo": True, "s": 12, "t": 230, "p": 0.14},
                                ("PlayerA", "PlayerB"), "2026-12-01")
-    assert "PlayerA's right-click blocks worked far less often than usual against PlayerB" in line
+    assert "PlayerA's right-click blocks worked less often than usual against PlayerB" in line
     assert "12 of 230" in line and "14.0 percent" in line
     assert line.endswith("This points at PlayerB's shots, not at PlayerA.")
 
