@@ -251,7 +251,7 @@ JUDGED = {
         "causes": ["attribute: v.column"], "tables": ["matches"],
         "reason": "the place runs SEAT_BASELINE_SQL or PAIR_BASELINE_SQL, each a literal formatted at import "
                   "with _SELECT_LIST"},
-    "seat_evidence.sitting_pass:771": {
+    "seat_evidence.sitting_pass:826": {
         "reading": "TEMPLATES", "reason": "a rule's argument reaches a sitting statement's text only as a registry "
                                           "name given to R, through _pop, or as the length of a list argument "
                                           "written by %d"},

@@ -3622,9 +3622,16 @@ class _CpDeadlineDb:
         payload that is not an object, in a row that is no record, is null."""
         done = None
         for name in _CP_VIEW_JSONB:
+            own_text = name + "_text"                # a view that reads the column as text itself (seat_evidence.stored_json)
             if _CP_VIEW_TEXT + name in row:
                 value = row[_CP_VIEW_TEXT + name]
                 value = _cp_decoded(value)[0] if isinstance(value, str) else value
+            elif own_text in row:
+                raw = row[own_text]
+                value = _cp_decoded(raw)[0] if isinstance(raw, str) else raw
+                done = dict(row) if done is None else done
+                # the view decodes this text once: it gets the page's own decoding, re-encoded
+                done[own_text] = None if raw is None else _cp_json.dumps(value)
             elif name in row:
                 value = row[name]
             else:
