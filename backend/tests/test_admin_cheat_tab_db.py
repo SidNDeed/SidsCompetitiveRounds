@@ -56,10 +56,29 @@ def held(live, monkeypatch):
             yield db
     monkeypatch.setitem(main.app.dependency_overrides, database.get_db, _case_db)
     monkeypatch.setattr(main, "ADMIN_HMAC_SECRET", SECRET)
+    # rv: the per-address rate limiter's buckets are process state; each test starts with empty ones
+    # of its own, so requests an earlier test file sent from the same test address never refuse these
+    monkeypatch.setattr(main, "_RL_BUCKETS", __import__("collections").defaultdict(__import__("collections").deque))
+    monkeypatch.setattr(main, "_RL_MOTION_LATCH", {})
     # one instant for the whole test, past the end of every game the data set holds (it is made at the run's own time)
     now = datetime.now(timezone.utc).replace(microsecond=0) + timedelta(minutes=5)
     monkeypatch.setattr(cp, "_cp_now", lambda: now)
     return live
+
+
+@pytest.fixture
+def full_buckets(monkeypatch):
+    """What an earlier test file leaves behind in the same process: every rate bucket of every address already
+    at its limit (stamps in the future, so none ages out). Set up BEFORE `held`."""
+    import collections
+    import time
+    import main
+    monkeypatch.setattr(main, "_RL_BUCKETS", collections.defaultdict(
+        lambda: collections.deque([time.monotonic() + 3600.0] * 1000)))
+
+
+def test_rv_each_tab_test_starts_with_rate_buckets_of_its_own(full_buckets, held, data):
+    assert held.run(_tab("game", match_id=data.g1))[0] == 200
 
 
 def _cases(data):

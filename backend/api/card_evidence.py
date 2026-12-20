@@ -1006,7 +1006,7 @@ async def admin_view(db, *, match_id=None, stable_game_key=None, rs=None) -> dic
                 "       utc_day, " + ", ".join(_DAILY_COLS) + " FROM card_contrib WHERE " + _WHERE_GAME
                 + " ORDER BY rules_rev, subject_player_id, source"), b)).mappings().all()
             findings = (await db.execute(text(
-                "SELECT rule_id, rules_rev, details, flag_id FROM seat_evidence_findings "
+                "SELECT rule_id, rules_rev, CAST(details AS text) details_text, flag_id FROM seat_evidence_findings "
                 "WHERE domain = 'card' AND scope = 'game' AND dedup_key = :d ORDER BY rule_id"),
                 {"d": game_key(key, lo, hi)})).mappings().all()
             out["games"].append({
@@ -1035,7 +1035,7 @@ async def admin_view(db, *, match_id=None, stable_game_key=None, rs=None) -> dic
                                        subject_player_id=str(c["subject_player_id"]),
                                        utc_day=c["utc_day"].isoformat()) for c in contrib],
                 "findings": [{"rule_id": f["rule_id"], "rules_rev": f["rules_rev"],
-                              "details": se._jsonv(f["details"]),
+                              **se._shown_details(f),          # rv: decoded once (seat_evidence.stored_json)
                               "posted_flag_id": str(f["flag_id"]) if f["flag_id"] else None}
                              for f in findings],
             })

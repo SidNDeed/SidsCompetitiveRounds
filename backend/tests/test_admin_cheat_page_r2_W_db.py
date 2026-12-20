@@ -152,9 +152,18 @@ def _rules(live, rs):
 
 
 def _sitting_pass_took(s, *mids):
+    """rv (the judged base): what a sitting pass leaves for these games: a receipt per sitting rule whose own
+    window admits the game (seat_evidence.sitting_targets reads POP_BASE's window the same way)."""
     s._do("INSERT INTO review_cursor (name, rules_rev) VALUES ('sittings', :r)", {"r": REV})
     for mid in mids:
-        s._do("INSERT INTO review_seen (match_id, created_at) VALUES (:m, :t)", {"m": mid, "t": s.now})
+        for rule in _WindowRS.rules:
+            if rule.scope != "sitting":
+                continue
+            days = cp.rule_window(rule)
+            s._do("INSERT INTO review_judged (rules_rev, rule_id, match_id) "
+                  "SELECT :r, :i, id FROM matches WHERE id = CAST(:m AS uuid) "
+                  "   AND (CAST(:d AS int) IS NULL OR ended_at > now() - make_interval(days => CAST(:d AS int)))",
+                  {"r": REV, "i": rule.id, "m": mid, "d": days})
 
 
 def _sit_finding(s, rule, mid, day):
@@ -175,7 +184,9 @@ def test_r2_29_a_sitting_checks_base_and_games_fired_stay_inside_its_own_window(
         row = {p["steam_id"]: p for p in _get(live, "players", days="30")["players"]}[live.ids["slo"]]
     d = _docs(ch)
     one, thirty = d[R_SIT1], d[R_SIT30]
-    assert ch["games_judged_sitting"] == 2                   # the pass took both games in
+    # rv (the judged base): games judged by EVERY sitting rule (the intersection of their receipts): only
+    # `recent`, the one-day rule's window admitting no game twenty days old
+    assert ch["games_judged_sitting"] == 1
     assert (one["games_judged"], one["games_judged_this_rule_set"], one["times_fired"], one["games_fired"]) == \
         (1, 1, 1, 0)
     assert (thirty["games_judged"], thirty["games_judged_this_rule_set"], thirty["times_fired"],

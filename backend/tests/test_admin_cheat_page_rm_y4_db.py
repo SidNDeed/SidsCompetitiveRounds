@@ -48,17 +48,20 @@ def test_rm_17_a_game_that_ended_a_second_ago_is_not_yet_in_the_sitting_base(liv
     fresh = s.match(ended=s.now - timedelta(seconds=1))
     old = s.match()
     s._do("INSERT INTO review_cursor (name, rules_rev) VALUES ('sittings', :r)", {"r": REV})
-    for mid in (fresh, old):
-        s._do("INSERT INTO review_seen (match_id, created_at) VALUES (:m, :t)",
-              {"m": mid, "t": s.now - timedelta(hours=3)})          # created long ago: the pass took both in
+    # rv (the judged base): a pass writes no receipt for a game inside its end lag (the rule's population,
+    # review_measures.POP_BASE, admits none), so only `old` has one
+    receipt = ("INSERT INTO review_judged (rules_rev, rule_id, match_id) VALUES (:r, :i, CAST(:m AS uuid))")
+    s._do(receipt, {"r": REV, "i": R_SIT, "m": old})
     s.sitting(fresh, True, (s.now - timedelta(seconds=1)).date())
     ch = _get(live, "cheats")
     d = _docs(ch)[R_SIT]
     assert ch["games_judged_sitting"] == 1, ch["games_judged_sitting"]
     assert (d["games_judged_this_rule_set"], d["games_fired"]) == (1, 0), d
-    # control: the same game ended past the lag is in the base, and its finding fires there
+    # control: the same game ended past the lag, and a later pass wrote its receipt: it is in the base, and
+    # its finding fires there
     s._do("UPDATE matches SET ended_at = :e WHERE id = :m",
           {"e": s.now - timedelta(seconds=cp.sitting_lag_s() + 60), "m": fresh})
+    s._do(receipt, {"r": REV, "i": R_SIT, "m": fresh})
     ch = _get(live, "cheats")
     d = _docs(ch)[R_SIT]
     assert ch["games_judged_sitting"] == 2 and (d["games_judged_this_rule_set"], d["games_fired"]) == (2, 1), d

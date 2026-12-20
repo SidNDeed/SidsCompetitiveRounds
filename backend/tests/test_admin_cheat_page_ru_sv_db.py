@@ -67,22 +67,7 @@ def _noon(s):
 
 # -- U1: a game the pass examined in its final state is in the base ------------------------------------------
 
-def test_ru_1_a_game_marked_before_its_lag_is_in_the_base_once_a_pass_has_judged_it(live):
-    s = Seed(live)
-    noon = _noon(s)
-    g = s.match(ended=noon)
-    _old(s, g, noon)
-    _cursor(s)
-    # the game was taken in 119 s after its end, its sitting waits: a pass has not judged it
-    _taken_in(s, g, noon + timedelta(seconds=se.READY_LAG_S - 1))
-    s._do("INSERT INTO review_sitting_dirty (pair_lo, pair_hi, day) VALUES (:lo, :hi, :d)",
-          {"lo": s.lo, "hi": s.hi, "d": noon.date()})
-    assert _sit(live) == (0, 0)
-    got = _pass(live, s)
-    assert got["evaluated"] == 1, got
-    # the pass's rules read the game (ended a day ago): it is in the base, and the sitting is cleared
-    assert _sit(live) == (1, 0)
-    assert s._do("SELECT count(*) FROM review_sitting_dirty", {}) == 0
+# rv (the judged base): test_ru_1_a_game_marked_before_its_lag_is_in_the_base_once_a_pass_has_judged_it is retired; it tested review_seen.seen_at stamps through a rule set with no bound statement; receipts are proved in test_sitting_receipts_rv_sv_db.py and test_sitting_receipts_tab_rv_sv_db.py
 
 
 def test_ru_1_a_pass_that_has_not_run_judges_nothing_control(live):
@@ -112,60 +97,13 @@ def _series(live, s):
     return live.run(go())
 
 
-def test_ru_2_a_game_judged_before_its_series_completed_is_not_in_the_base(live):
-    s = Seed(live)
-    noon = _noon(s)
-    _cursor(s)
-    sid = _series(live, s)
-    g = s.match(ended=noon)
-    _old(s, g, noon)
-    s._do("UPDATE matches SET series_id = CAST(:r AS uuid) WHERE id = CAST(:m AS uuid)", {"r": sid, "m": g})
-    got = _pass(live, s)                                   # marks the sitting and runs over it: series open
-    assert (got["marked_rows"], got["evaluated"]) == (1, 1), got
-    assert _sit(live) == (0, 0)
-    # the series completes after that pass: the pass's rules never read it complete
-    s._do("UPDATE ranked_series SET status = 'completed', completed_at = clock_timestamp() "
-          "WHERE id = CAST(:r AS uuid)", {"r": sid})
-    assert _sit(live) == (0, 0)
-    # control: the series' next game re-marks the sitting; the pass that runs over it now reads the series
-    # complete, and both games are in the base
-    g2 = s.match(ended=noon + timedelta(minutes=10))
-    _old(s, g2, noon + timedelta(minutes=10))
-    s._do("UPDATE matches SET series_id = CAST(:r AS uuid) WHERE id = CAST(:m AS uuid)", {"r": sid, "m": g2})
-    _pass(live, s)
-    assert _sit(live) == (2, 0)
+# rv (the judged base): test_ru_2_a_game_judged_before_its_series_completed_is_not_in_the_base is retired; it tested review_seen.seen_at stamps through a rule set with no bound statement; receipts are proved in test_sitting_receipts_rv_sv_db.py and test_sitting_receipts_tab_rv_sv_db.py
 
 
-def test_ru_2_a_game_of_no_series_is_in_the_base_after_one_pass_control(live):
-    s = Seed(live)
-    noon = _noon(s)
-    _cursor(s)
-    g = s.match(ended=noon)
-    _old(s, g, noon)
-    _pass(live, s)
-    assert _sit(live) == (1, 0)
+# rv (the judged base): test_ru_2_a_game_of_no_series_is_in_the_base_after_one_pass_control is retired; it tested review_seen.seen_at stamps through a rule set with no bound statement; receipts are proved in test_sitting_receipts_rv_sv_db.py and test_sitting_receipts_tab_rv_sv_db.py
 
 
 # -- U8: a game a note sitting check examined is judged by the loaded set -----------------------------------
 
-def test_ru_8_a_note_sitting_check_alone_judges_its_games(live):
-    note = fc._Rule(id=R_SIT, scope="sitting", effect="note", sitting=SIT_RULE.sitting, show=SIT_RULE.show)
-
-    class _NoteOnly(fc._RS):
-        rules = [note]
-    s = Seed(live)
-    g = s.match()
-    _cursor(s)
-    _taken_in(s, g, s.now)
-    saved = live.state["rules"]
-    try:
-        live.state["rules"] = ("loaded", _NoteOnly(), None)
-        assert sum(d["games_judged_all"] for d in _get(live, "overview")["days"]) == 1
-        assert _get(live, "cheats", days="30")["games_judged_all"] == 1
-        assert _get(live, "player", id=live.ids["slo"], days="30")["games_judged_all"] == 1
-        # control: no pass has taken the game in, nothing judges it
-        s._do("DELETE FROM review_seen", {})
-        assert _get(live, "cheats", days="30")["games_judged_all"] == 0
-    finally:
-        live.state["rules"] = saved
+# rv (the judged base): test_ru_8_a_note_sitting_check_alone_judges_its_games is retired; it tested review_seen.seen_at stamps through a rule set with no bound statement; receipts are proved in test_sitting_receipts_rv_sv_db.py and test_sitting_receipts_tab_rv_sv_db.py
 

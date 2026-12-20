@@ -417,6 +417,9 @@ def _on_term(signum, frame):
     if held is not None:
         loop, task = held
         loop.call_soon_threadsafe(task.cancel)
+    if _OUT.get("writing"):
+        _OUT["writing"] = False               # once: the cut report's own write is never ended
+        raise _WriteStopped()
 
 
 def _calibrate_ended(deadline_at, clock):
@@ -827,6 +830,20 @@ def _skip(word):
     return ("skip", word)
 
 
+def _calib_float(v):
+    """rv V16: a measure's value as a finite float sample, or None. A stored
+    integer too large for a float (math.isfinite and float() raise
+    OverflowError on one) is present but no sample: that value alone is left
+    out, and no exception reaches the count."""
+    if not isinstance(v, (int, float)) or isinstance(v, bool):
+        return None
+    try:
+        x = float(v)
+    except OverflowError:
+        return None
+    return x if math.isfinite(x) else None
+
+
 AMBIGUOUS = ("ambiguous", None)
 
 
@@ -1053,7 +1070,7 @@ class DbFetch:
             return _skip("unnamed")
         digests = {r["pool_digest"] for r in rows if r["pool_digest"]}
         registry = await ce._registry(db, digests, {})
-        records = ce._records(named)
+        records = ce._records(_calib_readable(named))
         if any(not ce._has_lists(r["rec"]) for r in records):
             return _skip("purged")
         report = await ce._report(db, match["id"])
@@ -1084,7 +1101,7 @@ class DbFetch:
             return _skip("unnamed")
         if any(r["lists_purged_at"] is not None for r in named):
             return _skip("purged")
-        views = await ice.ice_views(db, key, named)
+        views = await ice.ice_views(db, key, _calib_readable(named))
         return ("read", ("identity", (views, regs)))
 
     @staticmethod
@@ -1106,7 +1123,8 @@ class DbFetch:
             return _skip("nomatch")
         attach = match["photon_room_id"]
         records = [{"seat": r["seat_player_id"], "other": r["other_player_id"],
-                    "rec": cev._jsonv(r["payload"])} for r in rows if r["attach_key"] == attach]
+                    "rec": cev._jsonv(r["payload"])}
+                   for r in _calib_readable([r for r in rows if r["attach_key"] == attach])]
         if not records:
             return _skip("unnamed")
         if any(not cev._has_lists(r["rec"]) for r in records):
@@ -1129,7 +1147,7 @@ class DbFetch:
             return _skip("unnamed")
         records = [{"seat": r["seat_player_id"], "other": r["other_player_id"],
                     "rec": se._jsonv(r["payload"]), "header_version": r["header_mod_version"],
-                    "conflict": r["conflict_at"] is not None} for r in named]
+                    "conflict": r["conflict_at"] is not None} for r in _calib_readable(named)]
         if any(not se._has_lists(r["rec"]) for r in records):
             return _skip("purged")
         return ("read", ("seat", (records, dict(match), registry)))
@@ -1424,8 +1442,9 @@ class Tally:
                     if v is not None:
                         sp = self.spread[name]
                         sp["present"] += 1
-                        if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v):
-                            _sample(sp, float(v))
+                        x = _calib_float(v)
+                        if x is not None:
+                            _sample(sp, x)
                 for r in mine:
                     if all(present[m.name] for m in self.reads[r.id]):
                         self.counts[r.id]["inputs"] += 1
@@ -1925,8 +1944,11 @@ def _calib_rows(rows):
     than the process converts reaches no decoder before this one). A
     payload that cannot be decoded (an over-long integer, too deep a
     nesting) or that is not an object (a stored JSON string is that string,
-    never decoded a second time) raises _CalibUnreadable: the game is
-    counted as `unreadable` (_calib_read_one) and the walk goes on."""
+    never decoded a second time) is marked on its own row (payload None,
+    _CALIB_BAD set) and raises nothing here. rv V29: only a reader that
+    evaluates that row (_calib_readable over the records the live pass
+    evaluates: the ones the match's room names) makes the game `unreadable`;
+    a row of another room under the same key and pair costs it nothing."""
     import json                               # here: the module's imports sit under its guard, line-pinned
     out = []
     for r in rows:
@@ -1936,21 +1958,34 @@ def _calib_rows(rows):
             # hands over) is taken as it is, never decoded again
             rec = json.loads(r["payload"]) if isinstance(r["payload"], str) else r["payload"]
         except (ValueError, RecursionError):
-            raise _CalibUnreadable() from None
-        if not isinstance(rec, dict):
-            raise _CalibUnreadable()
-        r["payload"] = rec
+            rec = None
+        if isinstance(rec, dict):
+            r["payload"] = rec
+        else:
+            r["payload"], r[_CALIB_BAD] = None, True
         out.append(r)
     return out
 
 
+_CALIB_BAD = "_calib_unreadable"
+
+
+def _calib_readable(rows):
+    """The rows a reader evaluates, when every one of them is readable;
+    otherwise _CalibUnreadable (the game is counted `unreadable`)."""
+    if any(r.get(_CALIB_BAD) for r in rows):
+        raise _CalibUnreadable()
+    return rows
+
+
 async def _calib_read_one(read, db, key, lo, hi, mid, regs):
     """One game's read (DbFetch's per-domain reader), or `unreadable` when a
-    payload of it is (_calib_rows): that game alone is marked, and the count
-    goes on."""
+    record it evaluates cannot be read (_calib_readable; for identity also
+    the seat record relaying a build, ice_views strict): that game alone is
+    marked, and the count goes on."""
     try:
         return await read(db, key, lo, hi, mid, regs)
-    except _CalibUnreadable:
+    except (_CalibUnreadable, se.StoredJsonUnreadable):
         return _skip("unreadable")
 
 
@@ -1965,9 +2000,76 @@ def _say(lines, cut=None) -> int:
     text, used = "".join(line + "\n" for line in lines), 0
     if cut is not None and _STOP["word"]:
         text, used = "".join(line + "\n" for line in cut()), 1
-    sys.stdout.write(text)
-    sys.stdout.flush()
-    return used
+    if cut is None or used:
+        sys.stdout.write(text)
+        sys.stdout.flush()
+        return used
+    # rv V17: the whole report, while a stop can still come. While the write waits for standard
+    # output to take it, a SIGTERM ends the write (_put). Nothing taken by then: the cut report is
+    # made (it names the stop) and written instead. A prefix taken: nothing more is written (a
+    # report without its last line `report end` is incomplete, module text) and the run still ends
+    # non-zero. Everything taken: the report stands, whatever came after.
+    taken = _put(text)
+    if taken == len(text):
+        return 0
+    if taken == 0:
+        sys.stdout.write("".join(line + "\n" for line in cut()))
+        sys.stdout.flush()
+    return 1
+
+
+_PUT_LOOK_S = 0.1           # how long one wait for standard output to take bytes lasts before the stop is looked at
+
+
+class _WriteStopped(BaseException):
+    """Raised by _on_term out of a stream write of the report (_put, no descriptor)."""
+
+
+def _put(text) -> int:
+    """Write `text` to standard output; the number of its characters taken
+    when a stop ended the write, else len(text). The report's characters are
+    ASCII, one byte each. On a POSIX descriptor: non-blocking writes, each
+    after a wait of at most _PUT_LOOK_S for the descriptor to take bytes,
+    with the stop looked at before every wait and write (os.write says how
+    much each took, and nothing interrupts it). Otherwise line by line
+    through the stream, a line counted once its flush returned, while
+    _on_term raises _WriteStopped out of a write it interrupts."""
+    out = sys.stdout
+    try:
+        fd = out.fileno() if os.name == "posix" else None
+    except (AttributeError, OSError, ValueError):
+        fd = None
+    taken = 0
+    if fd is None:
+        _OUT["writing"] = True
+        try:
+            for line in text.splitlines(keepends=True):
+                if _STOP["word"]:
+                    break
+                out.write(line)
+                out.flush()
+                taken += len(line)
+        except _WriteStopped:
+            pass
+        finally:
+            _OUT["writing"] = False
+        return taken
+    import select                             # here: the module's imports sit under its guard, line-pinned
+    out.flush()
+    data = text.encode("ascii", "replace")
+    was = os.get_blocking(fd)
+    os.set_blocking(fd, False)
+    try:
+        while taken < len(data) and not _STOP["word"]:
+            if not select.select([], [fd], [], _PUT_LOOK_S)[1]:
+                continue
+            try:
+                taken += os.write(fd, data[taken:])
+            except BlockingIOError:
+                continue
+    finally:
+        os.set_blocking(fd, was)
+    return taken
 
 
 def failure_word(exc) -> str:

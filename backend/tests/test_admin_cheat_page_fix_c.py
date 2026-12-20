@@ -282,24 +282,7 @@ def test_r1_24_invalidated_and_casual_games_are_in_no_figure(live):
 
 # -- C2 (25) -----------------------------------------------------------------------------------------
 
-def test_r1_25_sitting_games_judged_come_from_the_sitting_pass(live):
-    s = Seed(live)
-    g1, g2, g3 = s.match(), s.match(), s.match()
-    d = _docs(_get(live, "cheats"))[R_SIT]
-    assert (d["games_judged"], d["games_judged_this_rule_set"], d["rate_pct"]) == (0, 0, None)
-    # the sitting pass took g1 and g2 in under the loaded revision; g2's sitting waits again
-    s._do("INSERT INTO review_cursor (name, rules_rev) VALUES ('sittings', :r)", {"r": REV})
-    for mid in (g1, g2):
-        s._do("INSERT INTO review_seen (match_id, created_at) VALUES (:m, :t)", {"m": mid, "t": s.now})
-    s._do("UPDATE matches SET ended_at = ended_at - interval '1 day' WHERE id = :m", {"m": g1})
-    s._do("INSERT INTO review_sitting_dirty (pair_lo, pair_hi, day) VALUES (:lo, :hi, :d)",
-          {"lo": s.lo, "hi": s.hi, "d": s.ended.date()})
-    ch = _get(live, "cheats")
-    assert _docs(ch)[R_SIT]["games_judged_this_rule_set"] == 1 and ch["games_judged_sitting"] == 1
-    # control: the cursor under an older revision judges nothing
-    s._do("UPDATE review_cursor SET rules_rev = :r", {"r": OLD_REV})
-    assert _docs(_get(live, "cheats"))[R_SIT]["games_judged_this_rule_set"] == 0
-    assert g3
+# rv (the judged base): test_r1_25_sitting_games_judged_come_from_the_sitting_pass is retired; the sitting games judged come from the pass's receipts (test_sitting_receipts_tab_rv_sv_db.py)
 
 
 def test_sitting_cursor_is_the_seat_lanes():
@@ -402,7 +385,9 @@ def test_z3_c_games_fired_counts_only_games_of_the_checks_own_base(live):
     # the sitting check's base is the sitting pass's: one game taken in under the loaded revision
     s._do("INSERT INTO review_cursor (name, rules_rev) VALUES ('sittings', :r)", {"r": REV})
     seen = s.match()
-    s._do("INSERT INTO review_seen (match_id, created_at) VALUES (:m, :t)", {"m": seen, "t": s.now})
+    # rv (the judged base): the sitting check judged `seen` = its receipt under the loaded revision
+    s._do("INSERT INTO review_judged (rules_rev, rule_id, match_id) VALUES (:r, :i, CAST(:m AS uuid))",
+          {"r": REV, "i": R_SIT, "m": seen})
     s.sitting(seen, True, "2026-11-05")
     s.sitting(judged, True, "2026-11-06")            # judged in the combat lane, not by the sitting pass
     docs = _docs(_get(live, "cheats"))

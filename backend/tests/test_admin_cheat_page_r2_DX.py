@@ -120,7 +120,7 @@ def test_d1_values_sent_are_recorded_as_the_read_parsed_them():
 
 def _kept(asked):
     """The parameters a row keeps: the read's own arguments, then each other
-    parameter, one [name, value] pair of "others" (ru U9)."""
+    parameter, at its own key or as one [name, value] pair of "others" (rv V5)."""
     return len([k for k in asked if k != "others"]) + len(asked.get("others", []))
 
 
@@ -223,7 +223,7 @@ def test_d12_a_nul_in_another_name_keeps_the_read():
         _call("game", "match_id=" + MATCH + "&x%00y=v%00w", db)
     assert e.value.status_code == 404                     # the read ran: the game is unknown
     _r, d = _row(db)
-    assert d["asked"]["others"] == [["x\ufffdy", "v\ufffdw"]] and d["nul_replaced"] is True, d
+    assert d["asked"]["x\ufffdy"] == "v\ufffdw" and "others" not in d["asked"] and d["nul_replaced"] is True, d
 
 
 def test_d12_a_row_without_a_nul_is_unmarked_control():

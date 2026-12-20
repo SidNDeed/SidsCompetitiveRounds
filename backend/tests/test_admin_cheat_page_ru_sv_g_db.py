@@ -52,35 +52,27 @@ def _identity_view(room, mark):
 
 
 def test_ru_10_the_survivors_fit_and_points_name_its_own_index():
+    # rv: the identity view moves its positions to the listed records itself (seat_evidence.own_record_positions);
+    # restoring the record set aside moves them no further
     room, mark = "ru_room", "ru_mark_1"
+    view = _identity_view(room, mark)
+    view["games"][0].update(fits=[{"seat_index": 1, "slope": 1}], points=[{"seat": 1, "t": 5}])
     out = {mark: {"id": 11, "attach_key": room, "payload": {"pt_s": 0}}}
-    got = cp._cp_asides(_identity_view(room, mark), out, room, "identity_clock", [(11, room), (12, room)])
+    got = cp._cp_asides(view, out, room, "identity_clock", [(11, room, "a"), (12, room, "b")])
     (g,) = got["games"]
     assert [r["seat_steam_id"] for r in g["records"]] == ["A", "B"]
     assert g["records"][0]["record_unreadable"] is True and "record_unreadable" not in g["records"][1]
     assert g["fits"] == [{"seat_index": 1, "slope": 1}] and g["points"] == [{"seat": 1, "t": 5}], g
 
 
-def test_ru_10_the_second_record_set_aside_moves_nothing_control():
-    room, mark = "ru_room", "ru_mark_2"
-    view = _identity_view(room, mark)
-    view["games"][0]["records"].reverse()
-    out = {mark: {"id": 12, "attach_key": room, "payload": {"pt_s": 0}}}
-    got = cp._cp_asides(view, out, room, "identity_clock", [(11, room), (12, room)])
-    (g,) = got["games"]
-    assert g["fits"] == [{"seat_index": 0, "slope": 1}] and g["points"] == [{"seat": 0, "t": 5}], g
-
-
-def test_ru_10_seat_aggregates_keep_one_slot_per_record():
-    room, mark = "ru_room", "ru_mark_3"
-    view = {"games": [{"attach_key": room,
-                       "records": [{"attach_key": mark}, {"attach_key": room}],
-                       "comparison": {"records": 1, "aggregates": [{"n": 4}],
-                                      "case_table": [{"victim_index": 0, "k": 1}]}}]}
-    out = {mark: {"id": 21, "attach_key": room, "payload": {"drift": 7}}}
-    got = cp._cp_asides(view, out, room, "seat", [(21, room), (22, room)])
-    comp = got["games"][0]["comparison"]
-    assert comp["aggregates"] == [None, {"n": 4}] and comp["case_table"] == [{"victim_index": 1, "k": 1}], comp
+def test_ru_10_seat_aggregates_keep_one_slot_per_record(live):
+    # rv: end to end through the full view: the record set aside keeps its slot, null
+    _s, mid, _key = _game(live, "seat", lo_payload='{"drift": 7}')
+    _view_, g, _recs = _view(live, mid, "seat")
+    comp = g["comparison"]
+    lo_at = 0 if g["records"][0].get("record_unreadable") else 1
+    assert comp["aggregates"][lo_at] is None and comp["aggregates"][1 - lo_at] == {"drift": [3, 0, 0]}, comp
+    assert [c["victim_index"] for c in comp["case_table"]] == [1 - lo_at], comp
 
 
 assert FINE["seat"] == '{"drift": [3, 0, 0]}'          # the partner record these tests keep fits its check
