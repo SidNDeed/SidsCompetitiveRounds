@@ -2829,9 +2829,11 @@ def _records_sql(lane):
     (seat_evidence.attached_records :527-537; combat :333, :357-359). A
     record no game row attaches yet is in no game. Per participant (R2 25):
     each seat player's newest CP_GAME_RECORDS rows, with that player's whole
-    count `n` computed before the limit."""
-    return ("SELECT x.seat_player_id, x.received_at, x.header_mod_version, x.conflict_at, x.n FROM ("
-            "SELECT e.seat_player_id, e.received_at, e.header_mod_version, e.conflict_at, "
+    count `n` computed before the limit. Newest first by receipt time, then
+    by id (rm R37): the final order is the window's own, so records with one
+    receipt time keep the newest by id first."""
+    return ("SELECT x.seat_player_id, x.received_at, x.header_mod_version, x.conflict_at, x.n, x.id FROM ("
+            "SELECT e.seat_player_id, e.received_at, e.header_mod_version, e.conflict_at, e.id, "
             "       row_number() OVER (PARTITION BY e.seat_player_id ORDER BY e.received_at DESC, e.id DESC) rn, "
             "       count(*) OVER (PARTITION BY e.seat_player_id) n "
             "  FROM %s e JOIN %s g ON g.stable_game_key = e.stable_game_key "
@@ -2840,7 +2842,7 @@ def _records_sql(lane):
             " WHERE g.match_id = CAST(:id AS uuid) AND e.attach_key = CAST(:room AS varchar) "
             "   AND ((e.seat_player_id = CAST(:p1 AS uuid) AND e.other_player_id = CAST(:p2 AS uuid)) "
             "     OR (e.seat_player_id = CAST(:p2 AS uuid) AND e.other_player_id = CAST(:p1 AS uuid)))"
-            ") x WHERE x.rn <= CAST(:lim AS int) ORDER BY x.seat_player_id, x.received_at DESC"
+            ") x WHERE x.rn <= CAST(:lim AS int) ORDER BY x.seat_player_id, x.received_at DESC, x.id DESC"
             % (EVIDENCE_TABLE[lane], PROGRESS_TABLE[lane]))
 
 
