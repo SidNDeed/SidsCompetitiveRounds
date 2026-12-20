@@ -172,8 +172,10 @@ def test_r2_22_every_statement_a_full_view_sends_is_held_to_the_deadline(clock, 
         _lane_views(db)
     assert (e.value.status_code, e.value.detail) == (503, "cheat_page_slow")
     # the snapshot's two statements took 8 s (the deadline is set after them, at 8 s: 23 s);
-    # the view's statements reach 12, 16, 20, 24 s: the fourth is sent, the fifth is not
-    assert sent_by_view == [0, 1, 2, 3], sent_by_view
+    # the view's statements reach 12, 16, 20, 24 s: the fourth is sent but ends past the deadline, so the
+    # view never gets its rows (rm R15); the fifth is not sent
+    assert sent_by_view == [0, 1, 2], sent_by_view
+    assert [s for s in db.sent if s in ("SELECT 3", "SELECT 4")] == ["SELECT 3"], db.sent
 
 
 # -- 18: a time-out inside a full view ----------------------------------------------------------
