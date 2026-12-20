@@ -154,6 +154,7 @@ def live():
     loop = asyncio.new_event_loop()
     cmgr = cpg.case("cheatdb")
     c, sm, _snaps = loop.run_until_complete(cmgr.__aenter__())
+    loop.run_until_complete(_follow_live(sm))
     mp = pytest.MonkeyPatch()
     stmts = []
     engine = sm.kw["bind"]
@@ -180,6 +181,25 @@ def live():
         event.remove(engine.sync_engine, "before_cursor_execute", record)
         loop.run_until_complete(cmgr.__aexit__(None, None, None))
         loop.close()
+
+
+# The case schema follows the live database where the ORM-made table differs from it (ORDER-5Z
+# item D; test_d_the_case_schema_matches_the_live_columns measures every table the module reads):
+# flagged_matches.player_steam_ids is text[] live (migration 027) and varchar[] by the ORM, and its
+# flag_reason, review_action and reviewed_by_steam_id are text live and varchar by the ORM (measured
+# against the live columns read on 20 Dec 2026).
+FOLLOW_LIVE = (("flagged_matches", "player_steam_ids", "text[]"),
+               ("flagged_matches", "flag_reason", "text"),
+               ("flagged_matches", "review_action", "text"),
+               ("flagged_matches", "reviewed_by_steam_id", "text"))
+
+
+async def _follow_live(sm):
+    async with sm() as db:
+        for table, column, typ in FOLLOW_LIVE:
+            await db.execute(text("ALTER TABLE %s ALTER COLUMN %s TYPE %s USING %s::%s"
+                                  % (table, column, typ, column, typ)))
+        await db.commit()
 
 
 async def _make_admin(sm):
@@ -888,3 +908,154 @@ def test_every_statement_of_the_module_was_executed(live, data, capsys):
     borrowed = borrowed_statements()
     never_b = sorted(n for n, s in borrowed.items() if _norm_src(s) not in ran)
     assert never_b == [], never_b
+
+
+# -- the statement time limit (ORDER-5Z item P) ---------------------------------------------------
+
+def test_p_the_statement_time_limit_is_a_module_constant():
+    # begin_snapshot's SET LOCAL statement_timeout is built with %, so the census above does not count
+    # it. What it formats is int() of the module constant CP_STATEMENT_TIMEOUT_MS, an int literal
+    # assigned once, and nothing of the request; inside a read the server answers it as "5s"
+    # (test_admin_cheat_page_fix_b.py::test_r1_9_live_inside_a_read_the_transaction_is_repeatable_read_
+    # read_only_with_the_limit, run on PostgreSQL with this file).
+    tree = ast.parse(io.open(cp.__file__, encoding="utf-8").read())
+    assigns = [n for n in tree.body if isinstance(n, ast.Assign)
+               and any(isinstance(t, ast.Name) and t.id == "CP_STATEMENT_TIMEOUT_MS" for t in n.targets)]
+    assert len(assigns) == 1 and isinstance(assigns[0].value, ast.Constant)
+    assert assigns[0].value.value == 5000 and cp.CP_STATEMENT_TIMEOUT_MS == 5000
+    fn = next(n for n in tree.body if isinstance(n, ast.AsyncFunctionDef) and n.name == "begin_snapshot")
+    mods = [n for n in ast.walk(fn) if isinstance(n, ast.BinOp) and isinstance(n.op, ast.Mod)]
+    assert len(mods) == 1
+    left, right = mods[0].left, mods[0].right
+    assert isinstance(left, ast.Constant) and left.value == "SET LOCAL statement_timeout = %d"
+    assert (isinstance(right, ast.Call) and isinstance(right.func, ast.Name) and right.func.id == "int"
+            and len(right.args) == 1 and isinstance(right.args[0], ast.Name)
+            and right.args[0].id == "CP_STATEMENT_TIMEOUT_MS")
+    assert [a.arg for a in fn.args.args] == ["db"]                    # no request reaches it
+    # the module's census of literal statements does not hold it (the comment above MODULE_STATEMENTS)
+    assert not any("statement_timeout" in s for s in module_statements().values())
+
+
+# -- the live column types (ORDER-5Z item D) --------------------------------------------------------
+
+LIVE_COLUMNS_VAR = "CHEAT_PAGE_LIVE_COLUMNS"
+# the tables the module's own and borrowed statements name (FROM, JOIN, INTO), written out so that a
+# statement that starts reading another table moves this list on purpose
+TABLES_READ = ("admin_actions", "admin_users", "card_evidence", "card_games", "combat_evidence", "combat_games",
+               "flagged_matches", "identity_clock_evidence", "identity_clock_games", "matches", "players",
+               "review_cursor", "review_seen", "review_sitting_dirty", "runtime_settings", "seat_evidence",
+               "seat_evidence_findings", "seat_evidence_games")
+_TABLE_REF = re.compile(r"\b(?:FROM|JOIN|INTO)\s+([a-z_][a-z0-9_]*)\b(?!\()", re.I)
+
+
+def _live_columns():
+    """{table: {column: udt name}} from the file of the live database's columns (one line a
+    table: `name | col:type col:type ...`), or a skip when the file is absent."""
+    path = os.environ.get(LIVE_COLUMNS_VAR) or os.path.join(
+        HERE, "..", "..", "ai-collab", "cheat-page-1219", "LIVE-COLUMNS-1220.txt")
+    if not os.path.isfile(path):
+        pytest.skip("the live column file is absent (set %s to its path): the live types are NOT compared"
+                    % LIVE_COLUMNS_VAR)
+    out = {}
+    for line in io.open(path, encoding="utf-8"):
+        m = re.match(r"^\s*([a-z_][a-z0-9_]*)\s*\|\s*(\S.*?)\s*$", line)
+        if not m or m.group(1) == "table_name":
+            continue
+        pairs = m.group(2).split()
+        assert all(p.count(":") == 1 for p in pairs), line[:80]
+        out[m.group(1)] = dict(p.split(":") for p in pairs)
+    return out
+
+
+def column_differences(tables, case, live_cols):
+    """Each table of `tables`: a column of the case schema that the live table lacks, or whose type
+    differs. Every statement of the module ran on the case schema (the census), so every column a
+    statement names is a case column: case columns within live, with live's types, holds for them."""
+    out = []
+    for t in tables:
+        if t not in live_cols:
+            out.append("%s: no such table live" % t)
+            continue
+        for col, typ in sorted(case.get(t, {}).items()):
+            if col not in live_cols[t]:
+                out.append("%s.%s: absent live (case %s)" % (t, col, typ))
+            elif live_cols[t][col] != typ:
+                out.append("%s.%s: case %s, live %s" % (t, col, typ, live_cols[t][col]))
+    return out
+
+
+async def _case_columns(sm):
+    async with sm() as db:
+        rows = (await db.execute(text(
+            "SELECT table_name, column_name, udt_name FROM information_schema.columns "
+            "WHERE table_schema = current_schema()"))).all()
+    out = {}
+    for t, c, u in rows:
+        out.setdefault(t, {})[c] = u
+    return out
+
+
+def test_d_the_case_schema_matches_the_live_columns(live):
+    live_cols = _live_columns()
+    case = live.run(_case_columns(live.sm))
+    texts = list(module_statements().values()) + list(borrowed_statements().values())
+    named = {t for s in texts for t in _TABLE_REF.findall(s)} & set(case)
+    diffs = column_differences(sorted(named | set(TABLES_READ)), case, live_cols)
+    extra = sorted("%s.%s" % (t, c) for t in TABLES_READ for c in live_cols.get(t, {}) if c not in case.get(t, {}))
+    print("LIVE-COLUMNS: tables named %s; differences: %s; live columns the case lacks: %s"
+          % (sorted(named), diffs, extra))
+    assert sorted(named) == sorted(TABLES_READ), sorted(named)
+    assert diffs == []
+    assert case["flagged_matches"]["player_steam_ids"] == "_text"
+    # control: the comparison reports a type that differs and a column live lacks
+    bent = {t: dict(c) for t, c in live_cols.items()}
+    bent["flagged_matches"]["player_steam_ids"] = "_varchar"
+    del bent["matches"]["photon_room_id"]
+    assert column_differences(("flagged_matches", "matches"), case, bent) == [
+        "flagged_matches.player_steam_ids: case _text, live _varchar",
+        "matches.photon_room_id: absent live (case %s)" % case["matches"]["photon_room_id"]]
+
+
+async def _udt(db, table, column):
+    return (await db.execute(text(
+        "SELECT udt_name FROM information_schema.columns WHERE table_schema = current_schema() "
+        "AND table_name = :t AND column_name = :c"), {"t": table, "c": column})).scalar()
+
+
+def test_d_the_flag_statements_return_the_planted_rows_on_text_and_on_varchar_arrays(live, data):
+    since = datetime.now(timezone.utc) - timedelta(days=30)
+
+    async def go():
+        out = {}
+        async with live.sm() as db:
+            out["type"] = await _udt(db, "flagged_matches", "player_steam_ids")
+            out["player"] = [str(r["id"]) for r in await cp._cp_rows(
+                db, cp.PLAYER_FLAGS_SQL, {"steams": [data.sa], "since": since, "lim": 100})]
+            out["nobody"] = await cp._cp_rows(
+                db, cp.PLAYER_FLAGS_SQL, {"steams": [S_ADMIN], "since": since, "lim": 100})
+            out["game"] = [str(r["id"]) for r in await cp._cp_rows(
+                db, cp.GAME_FLAGS_SQL, {"mid": data.g1, "lim": 50})]
+        # the ORM's type, inside one transaction of its own only: the same uncast bind. A connection of
+        # its own (the case engine pools none), because a connection that has already prepared the
+        # statement keeps the parameter type it was prepared with, text[], across the change.
+        async with live.sm() as db:
+            await db.execute(text("ALTER TABLE flagged_matches ALTER COLUMN player_steam_ids "
+                                  "TYPE varchar[] USING player_steam_ids::varchar[]"))
+            out["type_v"] = await _udt(db, "flagged_matches", "player_steam_ids")
+            out["player_v"] = [str(r["id"]) for r in await cp._cp_rows(
+                db, cp.PLAYER_FLAGS_SQL, {"steams": [data.sb], "since": since, "lim": 100})]
+            out["nobody_v"] = await cp._cp_rows(
+                db, cp.PLAYER_FLAGS_SQL, {"steams": [S_ADMIN], "since": since, "lim": 100})
+            await db.rollback()
+        async with live.sm() as db:
+            out["type_after"] = await _udt(db, "flagged_matches", "player_steam_ids")
+        return out
+    got = live.run(go())
+    assert (got["type"], got["type_v"], got["type_after"]) == ("_text", "_varchar", "_text")
+    assert got["player"] == [data.flag] and got["game"] == [data.flag] and got["player_v"] == [data.flag]
+    assert got["nobody"] == [] and got["nobody_v"] == []
+    # the reads themselves, on the text[] column
+    st, pa = _get(live, "player", id=data.sa)
+    assert st == 200 and [f["id"] for f in pa["flags"]] == [data.flag]
+    st, g = _get(live, "game", match_id=data.g1)
+    assert st == 200 and [f["id"] for f in g["flags"]] == [data.flag]
