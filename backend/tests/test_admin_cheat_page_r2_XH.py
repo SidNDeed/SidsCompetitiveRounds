@@ -304,10 +304,58 @@ def test_c16_mutants_go_red():
 # ==== end of C16 ====
 
 
+# ==== C17: a finding that does not say whom it is about keeps a game column from clearing its player ====
+
+_FIRED_NONE = "No check fired on this player in this game."
+
+
+def check_c17_unsaid_finding_clears_nobody(html):
+    unread = th._finding(901, rule="runread", unreadable=True)
+    out = _game_view(html, _game([], [], both=[unread], total=1))
+    v, heads = out["view"], out["heads"]
+    assert _FIRED_NONE not in v, v
+    assert v.count("No finding of this game says it is about this player; 1 finding does not say which player it "
+                   "is about (shown above).") == 2, v
+    assert not any(h.endswith("no findings") for h in heads), heads
+    assert sum(1 for h in heads if h.endswith("none names them")) == 2, heads
+    # two findings that name nobody (one raised from Player One's record, one unknown): the plural words
+    src = th._finding(902, rule="rsrc", state="source")
+    src["players"][0]["role"] = "source"
+    unk = th._finding(903, rule="runk", state="unknown")
+    out = _game_view(html, _game([], [], both=[src, unk], total=2))
+    v = out["view"]
+    assert _FIRED_NONE not in v, v
+    assert v.count("No finding of this game says it is about this player; 2 findings do not say which player they "
+                   "are about (shown above).") == 2, v
+    # control: a complete game with no such finding still clears the player it does not name
+    one = th._finding(904, rule="rone", marked="pone")
+    out = _game_view(html, _game([one], [], total=1))
+    assert out["view"].count(_FIRED_NONE) == 1, out["view"]
+    assert any(h.endswith("no findings") for h in out["heads"]), out["heads"]
+
+
+def test_c17_a_finding_that_names_nobody_keeps_a_column_from_clearing():
+    check_c17_unsaid_finding_clears_nobody(page.CHEAT_PAGE_HTML)
+
+
+MUTANTS_C17 = [
+    (check_c17_unsaid_finding_clears_nobody, ':shared.length?"No finding of this game says it is about this player; "',
+     ':false?"No finding of this game says it is about this player; "'),
+    (check_c17_unsaid_finding_clears_nobody, '(shared.length?"none names them":"no findings")', '"no findings"'),
+]
+
+
+def test_c17_mutants_go_red():
+    _check_mutants(MUTANTS_C17)
+
+# ==== end of C17 ====
+
+
 # The lane's step tool (red on the base, green on the tree, every mutant red) reads this table.
 STEPS = {
     "C5": ("html", [check_c5_both_marked_in_both_lists], MUTANTS_C5),
     "C8": ("html", [check_c8_cut_rests_on_the_lists_own_rule_set], MUTANTS_C8),
     "C9": ("html", [check_c9_class_counts_say_what_was_read], MUTANTS_C9),
     "C16": ("html", [check_c16_capped_plugin_heading_says_at_least], MUTANTS_C16),
+    "C17": ("html", [check_c17_unsaid_finding_clears_nobody], MUTANTS_C17),
 }

@@ -2033,10 +2033,14 @@ async function viewGame(id,stale){
     const fs=about[i];
     const box=el("section",{class:"col"+(fs.length?" marked":""),"aria-label":p.name||p.steam_id||"player"},[
       el("h3",{},[playerButton(p),
-        fs.length?el("span",{class:"chip marked",style:"margin-left:8px",text:least+plural(fs.length,"finding","findings")}):el("span",{class:"chip",style:"margin-left:8px",text:gcut?"none among the newest "+fmtInt(shown):"no findings"})]),
+        fs.length?el("span",{class:"chip marked",style:"margin-left:8px",text:least+plural(fs.length,"finding","findings")}):el("span",{class:"chip",style:"margin-left:8px",text:gcut?"none among the newest "+fmtInt(shown):(shared.length?"none names them":"no findings")})]),
       el("div",{class:"mono muted",text:(p.side?p.side+"  ":"")+(p.steam_id||"")})]);
     add(box,el("h3",{style:"margin-top:12px",text:"Findings about this player"}));
+    // A finding that does not say whom it is about (unreadable, raised from a record, or naming nobody) may be
+    // about this player: with one in the game, the column clears nobody; it says what the list holds.
     if(!fs.length)add(box,el("p",{class:"muted",text:gcut?readNote("None among the newest "+plural(shown,"finding","findings")+" of this game names this player",shown,total)
+      :shared.length?"No finding of this game says it is about this player; "+(shared.length===1?"1 finding does not say which player it is about (shown above).":
+        fmtInt(shared.length)+" findings do not say which player they are about (shown above).")
       :"No check fired on this player in this game."}));
     fs.forEach(function(f){add(box,findingCard(f,false,p.steam_id));});
     if(wit[i].length){add(box,el("h3",{style:"margin-top:12px",text:"Seen by this player's record, about the other player"}));
