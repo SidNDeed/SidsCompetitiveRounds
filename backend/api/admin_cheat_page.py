@@ -1149,15 +1149,25 @@ JUDGED_JOINS = " ".join("LEFT JOIN j_%s ON j_%s.id = m.id" % (l, l) for l in LAN
 # review_sitting_dirty until every sitting rule has run over it. A game is
 # judged by the sitting checks under the loaded revision when the cursor names
 # that revision, the game is in review_seen, and its sitting is not waiting.
-# rm R17: the pass takes a game in by its creation time, but every sitting
-# rule's statement reads only games that ended at least the worker's own end
-# lag ago (review_measures.POP_BASE, `:lag_s`); a game that ended later than
-# that is examined by no sitting rule yet, so it is in no sitting base.
-# `:lag_s` is bound from the worker's constant (sitting_lag_s).
+# rm R17, rt T9: the pass takes a game in by its creation time, but every
+# sitting rule's statement reads only games that ended at least the worker's
+# own end lag (`:lag_s`, sitting_lag_s) before it runs
+# (review_measures.POP_BASE). So the pass that took a game in examined it only
+# when it took it in (review_seen.seen_at, the marking transaction's time; the
+# rules run after it, over every marked sitting) at least that lag after the
+# game's end. A game taken in earlier than that is examined by a LATER pass
+# over its sitting, which runs only when a later game of the same pair and UTC
+# day is taken in: that game's seen_at is then the proof. Time passing proves
+# nothing: without such a row the game is in no sitting base.
 SITTING_CURSOR = "sittings"      # seat_evidence.CURSOR (pinned by a test)
 SITTING_JUDGED = (
     "s_j AS (SELECT m.id FROM m JOIN review_seen s ON s.match_id = m.id "
-    " WHERE m.ended_at <= CAST(:now AS timestamptz) - make_interval(secs => CAST(:lag_s AS int)) "
+    " WHERE (s.seen_at >= m.ended_at + make_interval(secs => CAST(:lag_s AS int)) "
+    "        OR EXISTS (SELECT 1 FROM matches m2 JOIN review_seen s2 ON s2.match_id = m2.id "
+    "             WHERE ((m2.player1_id = m.player1_id AND m2.player2_id = m.player2_id) "
+    "                 OR (m2.player1_id = m.player2_id AND m2.player2_id = m.player1_id)) "
+    "               AND (m2.ended_at AT TIME ZONE 'UTC')::date = (m.ended_at AT TIME ZONE 'UTC')::date "
+    "               AND s2.seen_at >= m.ended_at + make_interval(secs => CAST(:lag_s AS int)))) "
     "   AND EXISTS (SELECT 1 FROM review_cursor c WHERE c.name = CAST(:cursor AS varchar) "
     "                 AND c.rules_rev = CAST(:rev AS varchar)) "
     "   AND NOT EXISTS (SELECT 1 FROM review_sitting_dirty d "
