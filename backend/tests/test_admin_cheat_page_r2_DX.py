@@ -1,0 +1,210 @@
+"""Lane DX (codex round `rd` on lane D, items of RD-JUDGED.md): the cheat page's
+audit row, its time limits, the operator command's refusals, the page shell's
+failures, and two points of the counting tool (review_calibrate.py).
+
+  * D1, D2, D7 (finding 16's class): the audit row holds every argument the
+    read USES, as the handler parsed it (defaults included), before any other
+    query name; a value the handler refused is held as its text and is never
+    a target column. The row is compared with the read's own answer and with
+    the arguments the handler hands its (real, unstubbed) builder;
+  * D12: a NUL in the row's text is stored in a form jsonb can hold, so the
+    audited 400 stands;
+  * D13: the login's and the operator command's first statement run under the
+    reads' limits;
+  * D4, D5: the operator command refuses with a stated cause, never a
+    traceback;
+  * D3: the page shell is answered through the same wrapper as the reads;
+  * D6: the counting tool's bounded matches subquery names only the columns
+    the statement reads;
+  * D9, D10, D11: past the deadline every cohort cut says `complete no`, and
+    a check classifies its members once.
+
+No database here: the session is test_admin_cheat_page_fix_b's recorder
+(FakeDB). PostgreSQL cases: test_admin_cheat_page_r2_DX_db.py. Ids are made up
+apart from Sid's own test accounts (imported from fix_b).
+"""
+import asyncio
+import json
+import os
+import re
+import sys
+
+import pytest
+from fastapi import HTTPException
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "api"))
+sys.path.insert(0, HERE)
+
+import admin_cheat_page as cp  # noqa: E402
+import review_calibrate as rc  # noqa: E402
+import test_admin_cheat_page_fix_b as fb  # noqa: E402
+import test_admin_cheat_page_r2_D as rd  # noqa: E402
+
+ROOT = fb.ROOT
+STEAM, STEAM2, MATCH = fb.STEAM, fb.STEAM2, fb.MATCH
+PID2 = "00000000-0000-4000-8000-0000000000c2"          # made up
+JUNK = "&".join("x%02d=1" % i for i in range(20))
+BEFORE_DEFAULT = 4611686018427387904                    # 2 ** 62, the findings read's cursor default
+
+
+@pytest.fixture(autouse=True)
+def _env(monkeypatch):
+    monkeypatch.setenv("API_SECRET_KEY", fb.SECRET)
+    monkeypatch.setenv("CHEAT_PAGE_BASE_URL", "https://page.example.invalid")
+    monkeypatch.setattr(cp, "loaded_rules", lambda: ("absent", None, None))
+
+
+class _WorldDB(fb.FakeDB):
+    """fb.FakeDB that answers only the door's statements and the player
+    lookup of the reads (one made-up player, STEAM2); every data statement
+    is empty. With jsonb=True an INSERT whose details hold the escape of a
+    NUL is refused as PostgreSQL refuses it (22P05)."""
+
+    def __init__(self, jsonb=False, **kw):
+        kw.setdefault("players", [{"id": fb.ACCOUNT, "steam_id": STEAM, "discord_id": fb.DISCORD}])
+        kw.setdefault("admins", {STEAM})
+        super().__init__(**kw)
+        self.jsonb = jsonb
+
+    async def execute(self, stmt, params=None):
+        sql = " ".join(str(stmt).split())
+        if sql.startswith("SELECT id, steam_id, display_name FROM players"):
+            self.log.append(("sql", sql, dict(params or {})))
+            rows = [{"id": PID2, "steam_id": STEAM2, "display_name": "Made-up two"}]
+            return fb._Res([r for r in rows if r["steam_id"] == (params or {}).get("s")], sql)
+        if self.jsonb and sql.startswith("INSERT INTO admin_actions") and "\\u0000" in (params or {}).get("details", ""):
+            self.log.append(("sql", sql, dict(params or {})))
+            raise rd._db_error("22P05")
+        if sql.startswith("INSERT INTO admin_actions") or "FROM admin_users" in sql \
+                or sql.startswith(("SET ", "SELECT steam_id FROM players", "SELECT id FROM players",
+                                   "SELECT id, discord_id FROM players")):
+            return await super().execute(stmt, params)
+        self.log.append(("sql", sql, dict(params or {})))
+        return fb._Res([], sql)
+
+
+def _row(db):
+    assert len(db.audit_rows) == 1, db.audit_rows
+    r = db.audit_rows[0]
+    return r, json.loads(r["details"])
+
+
+def _call(name, query, db):
+    return fb._handle(name, fb._req(ROOT + name, query=query.encode(), token=fb._token()), db)
+
+
+# -- D1: the row holds the values the read used, defaults included ------------------------------------
+
+@pytest.mark.parametrize("query", ["id=" + STEAM2, "days=&id=" + STEAM2], ids=["absent", "empty"])
+def test_d1_a_player_read_records_the_days_it_read(query):
+    db = _WorldDB()
+    body = _call("player", query, db)
+    r, d = _row(db)
+    assert body["days"] == 90
+    assert d["asked"].get("days") == body["days"], d["asked"]
+    assert d["asked"].get("id") == STEAM2 and r["t_steam"] == STEAM2
+
+
+def test_d1_a_player_filtered_findings_read_records_its_default_limit_and_cursor():
+    db = _WorldDB()
+    body = _call("findings", "player=" + STEAM2, db)
+    r, d = _row(db)
+    assert body["limit"] == 50
+    want = {"days": 30, "limit": 50, "before": BEFORE_DEFAULT, "flags_only": 0, "cheat": None,
+            "rule": None, "player": STEAM2}
+    assert {k: d["asked"].get(k, "missing") for k in want} == want, d["asked"]
+    assert d["asked"]["limit"] == body["limit"]
+    assert r["t_steam"] == STEAM2
+
+
+def test_d1_values_sent_are_recorded_as_the_read_parsed_them():
+    db = _WorldDB()
+    body = _call("findings", "limit=7&days=3&before=99&player=" + STEAM2, db)
+    _r, d = _row(db)
+    assert body["limit"] == 7
+    assert (d["asked"]["limit"], d["asked"]["days"], d["asked"]["before"]) == (7, 3, 99), d["asked"]
+
+
+# -- D2: every argument the read uses comes first, before other names ----------------------------------
+
+def test_d2_full_after_many_other_names_is_in_the_row():
+    db = _WorldDB()
+    with pytest.raises(HTTPException) as e:
+        _call("game", JUNK + "&match_id=" + MATCH + "&full=1", db)
+    assert e.value.status_code == 404                     # the read ran: the game is unknown
+    _r, d = _row(db)
+    assert d["asked"].get("full") == 1, d["asked"]
+    assert d["asked"].get("match_id") == MATCH.replace("-", "")
+    assert len(d["asked"]) == 16                          # the bound (CP_ASKED_MAX) is kept
+
+
+def test_d2_flags_only_after_many_other_names_is_in_the_row_as_used():
+    db = _WorldDB()
+    _call("findings", JUNK + "&player=" + STEAM2 + "&flags_only=1", db)
+    _r, d = _row(db)
+    assert d["asked"].get("flags_only") == 1, d["asked"]
+    assert len(d["asked"]) == 16
+
+
+@pytest.mark.parametrize("name,query", [
+    ("game", JUNK + "&match_id=" + MATCH + "&full=1"),
+    ("player", JUNK + "&id=" + STEAM2),
+    ("findings", JUNK + "&before=99&player=" + STEAM2),
+], ids=["game", "player", "findings"])
+def test_d1_d2_the_row_holds_exactly_the_arguments_the_handler_hands_its_builder(monkeypatch, name, query):
+    """The REAL builder runs (wrapped only to see its arguments): what it is
+    handed is what the committed row holds."""
+    real = getattr(cp, fb.BUILDERS[name])
+    seen = []
+
+    async def spy(*a, **kw):
+        seen.append(kw.get("args"))
+        return await real(*a, **kw)
+    monkeypatch.setattr(cp, fb.BUILDERS[name], spy)
+    db = _WorldDB()
+    try:
+        _call(name, query, db)
+    except HTTPException as e:
+        assert (name, e.status_code) == ("game", 404), e.detail
+    _r, d = _row(db)
+    assert len(seen) == 1 and isinstance(seen[0], dict), seen
+    assert {k: d["asked"].get(k, "missing") for k in seen[0]} == seen[0], (seen[0], d["asked"])
+    assert len(d["asked"]) == 16                          # every used argument held, though 20 others came first
+
+
+# -- D7: a refused value is text, never a target ---------------------------------------------------------
+
+@pytest.mark.parametrize("name,query,arg,detail", [
+    ("player", "id=1", "id", "bad_argument (id)"),
+    ("player", "id=12345678901234567890123", "id", "bad_argument (id)"),
+    ("findings", "player=12", "player", "bad_argument (player)"),
+], ids=["player-short", "player-long", "findings-short"])
+def test_d7_a_steam_id_the_read_refuses_is_held_as_text_and_is_no_target(name, query, arg, detail):
+    db = _WorldDB()
+    with pytest.raises(HTTPException) as e:
+        _call(name, query, db)
+    assert (e.value.status_code, e.value.detail) == (400, detail)
+    r, d = _row(db)
+    assert r["t_steam"] is None, r
+    assert d["asked"][arg] == query.split("=", 1)[1]
+    assert d.get("refused") == detail, d
+    assert db.index(lambda x: x[0] == "sql" and x[1].startswith("SELECT id, steam_id, display_name")) is None
+
+
+def test_d7_another_refused_argument_leaves_the_parsed_target():
+    db = _WorldDB()
+    with pytest.raises(HTTPException) as e:
+        _call("player", "days=0&id=" + STEAM2, db)
+    assert (e.value.status_code, e.value.detail) == (400, "bad_argument (days)")
+    r, d = _row(db)
+    assert r["t_steam"] == STEAM2 and d["asked"]["days"] == "0" and d["refused"] == "bad_argument (days)"
+
+
+def test_d7_a_refused_game_selector_is_no_target_control():
+    db = _WorldDB()
+    with pytest.raises(HTTPException) as e:
+        _call("game", "match_id=zz", db)
+    assert (e.value.status_code, e.value.detail) == (400, "bad_argument (match_id)")
+    r, d = _row(db)
+    assert r["t_match"] is None and d["asked"]["match_id"] == "zz"

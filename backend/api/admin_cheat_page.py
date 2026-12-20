@@ -889,12 +889,6 @@ def _cp_clip(value):
     return str(value)[:CP_ASKED_CHARS]
 
 
-# page_audit: the query names each read of one target USES (its handler's own
-# arguments), recorded first in the row's "asked", before any other name.
-CP_USED = {"game": ("match_id",), "player": ("id", "days"),
-           "findings": ("player", "days", "limit", "before", "flags_only", "cheat", "rule")}
-
-
 def _cp_game_text(raw):
     """A game argument as the game read parses it (_game_id): stripped,
     lower case, dashes removed; None when that is not 12 or 32 hex."""
@@ -902,40 +896,48 @@ def _cp_game_text(raw):
     return s if s and set(s) <= _CP_HEX and len(s) in (12, 32) else None
 
 
-def cp_target(request, read):
-    """page_audit's target: (t_steam, t_match, asked) when this request names
-    one game or one player, else None. Decided from the query text alone: no
-    row is read. `asked` holds first every argument of CP_USED[read] the
-    request sends, as the read parses it (a game argument by _cp_game_text,
-    the rest as text), then other query names, as text, up to CP_ASKED_MAX
-    parameters, each name and value cut to CP_ASKED_CHARS; so the row of a
-    read that used a target always holds it, and an unknown or ill-formed
-    target still leaves its row. t_steam / t_match are set only when the
-    value has the column's form (digits of a steam id; a full game id as the
-    read parses it), never looked up."""
+def cp_target(request, read, parsed=None):
+    """page_audit's target: (t_steam, t_match, asked, refused) when this
+    request names one game or one player, else None. No row is read.
+    `parsed` is the handler's own cp_args(request, read) (parsed here when
+    None). `asked` holds first EVERY argument the read uses (CP_ARGS[read]),
+    as the read uses it: the parsed value, or its default when the argument
+    is absent or empty; an argument the read's parsing refused is held as
+    the text sent, never as a parsed value. Then other query names, as
+    text, up to CP_ASKED_MAX parameters, each name and text value cut to
+    CP_ASKED_CHARS. `refused` is the detail of the 400 the read answers (its
+    first refused argument, in the read's order), or None. t_steam / t_match
+    hold only a value that passed the read's own parsing (a steam id of the
+    read's form; a full game id), never looked up: a refused value is never
+    a target."""
     if read not in READS:
         raise ValueError("page_audit: unknown read %r" % (read,))
     named = [p for p in CP_TARGETS.get(read, ()) if _cp_arg(request, p) is not None]
     if not named:
         return None
+    values, refusal, _bad = cp_args(request, read) if parsed is None else parsed
     asked = {}
-    for k in CP_USED.get(read, ()):
-        raw = _cp_arg(request, k)
-        if raw is not None:
-            asked[_cp_clip(k)] = _cp_clip((k == "match_id" and _cp_game_text(raw)) or raw)
+    for k, _parse in CP_ARGS[read]:
+        if k in values:
+            v = values[k]
+            asked[k] = _cp_clip(v) if isinstance(v, str) else v
+        else:
+            raw = _cp_arg(request, k)
+            asked[k] = None if raw is None else _cp_clip(raw)
     for k, v in request.query_params.items():
         if len(asked) >= CP_ASKED_MAX:
             break
         asked.setdefault(_cp_clip(k), _cp_clip(v))
     t_steam = t_match = None
     for p in named:
-        raw = _cp_arg(request, p)
+        v = values.get(p)
+        if v is None:
+            continue
         if p == "match_id":
-            s = _cp_game_text(raw)
-            t_match = str(_cp_uuid.UUID(s)) if s is not None and len(s) == 32 else None
-        elif raw.isascii() and raw.isdigit() and len(raw) <= 20:
-            t_steam = raw
-    return t_steam, t_match, asked
+            t_match = str(_cp_uuid.UUID(v)) if len(v) == 32 else None
+        else:
+            t_steam = v
+    return t_steam, t_match, asked, (None if refusal is None else refusal.detail)
 
 
 async def begin_snapshot(db):
@@ -1001,18 +1003,22 @@ async def page_actor(request: _CpRequest, db, read):
     return payload["s"]
 
 
-async def page_audit(request: _CpRequest, db, read, actor):
+async def page_audit(request: _CpRequest, db, read, actor, parsed=None):
     """Step 4 of a read of one game or one player: when the request names its
-    target (cp_target), the admin_actions row of the read, written and
-    COMMITTED before any row of the target is read; a row that cannot be
-    written is 503 (audit: audit_unavailable, or cheat_page_slow past the
-    reads' limits) and nothing is read."""
-    target = cp_target(request, read)
+    target (cp_target, from the handler's own parsed arguments `parsed`),
+    the admin_actions row of the read, written and COMMITTED before any row
+    of the target is read; a request the read refuses (400) leaves its row
+    too, with `refused`. A row that cannot be written is 503 (audit:
+    audit_unavailable, or cheat_page_slow past the reads' limits) and
+    nothing is read."""
+    target = cp_target(request, read, parsed)
     if target is None:
         return
-    t_steam, t_match, asked = target
-    await audit(db, actor, "cheat_page_read", {"via": "cheat_page", "shape": read, "asked": asked},
-                t_steam=t_steam, t_match=t_match)
+    t_steam, t_match, asked, refused = target
+    details = {"via": "cheat_page", "shape": read, "asked": asked}
+    if refused is not None:
+        details["refused"] = refused
+    await audit(db, actor, "cheat_page_read", details, t_steam=t_steam, t_match=t_match)
 
 
 async def page_read(request: _CpRequest, db, read):
@@ -1026,14 +1032,20 @@ async def page_read(request: _CpRequest, db, read):
     return actor
 
 
-async def page_read_audited(request: _CpRequest, db, read):
+async def page_read_audited(request: _CpRequest, db, read, parsed=None):
     """The reads of one game, one player or the findings of one player
-    (CP_TARGETS): the door (page_actor), the audit row (page_audit), then
-    begin_snapshot, in that order. Returns the admin's steam id."""
+    (CP_TARGETS): the door (page_actor), the audit row (page_audit, from
+    `parsed`, the handler's own cp_args(request, read)), the read's 400
+    when its parsing refused an argument, then begin_snapshot, in that
+    order. The handler hands the SAME parsed values to its builder, so the
+    row records what the read uses. Returns the admin's steam id."""
     if read not in CP_TARGETS:
         raise ValueError("page_read_audited: the read %r names no target; it enters by page_read" % (read,))
+    parsed = cp_args(request, read) if parsed is None else parsed
     actor = await page_actor(request, db, read)
-    await page_audit(request, db, read, actor)
+    await page_audit(request, db, read, actor, parsed)
+    if parsed[1] is not None:
+        raise parsed[1]
     await begin_snapshot(db)
     return actor
 
@@ -1169,6 +1181,69 @@ def _rule_arg(request):
                                  and all(c in "0123456789abcdef" for c in rule[1:])):
         raise _CpHTTPException(400, "bad_argument (rule)")
     return rule
+
+
+def _game_arg(request):
+    """The game read's `match_id` as it parses it (_cp_game_text): 12 or 32
+    lower-case hex; anything else is 400."""
+    s = _cp_game_text(_cp_arg(request, "match_id"))
+    if s is None:
+        raise _CpHTTPException(400, "bad_argument (match_id)")
+    return s
+
+
+def _player_id_arg(request):
+    """The player read's `id`: a steam id of the read's form; required."""
+    steam = _steam_arg(request, "id")
+    if steam is None:
+        raise _CpHTTPException(400, "bad_argument (id)")
+    return steam
+
+
+# Every argument a read of one target USES, in the order the read parses it
+# (its first refusal is the 400 it answers): its name and its parser, which
+# returns the value the read uses (its default when absent or empty) or
+# raises the 400. The handler parses ONCE (cp_args) and hands the same values
+# to the audit row (page_read_audited) and to its builder.
+CP_ARGS = {
+    "game": (("match_id", _game_arg),
+             ("full", lambda r: _int_arg(r, "full", 0, 0, 1))),
+    "player": (("id", _player_id_arg),
+               ("days", lambda r: _days(r, 90))),
+    "findings": (("days", lambda r: _days(r, 30)),
+                 ("limit", lambda r: _int_arg(r, "limit", BOUNDS["LIMIT_DEFAULT"], 1, BOUNDS["LIMIT_MAX"])),
+                 # R2 44: no `before`, no bound; the largest accepted `before` is the largest bigint
+                 ("before", lambda r: _int_arg(r, "before", None, 1, 2 ** 63 - 1)),
+                 ("flags_only", lambda r: _int_arg(r, "flags_only", 0, 0, 1)),
+                 ("cheat", _cheat_arg),
+                 ("rule", _rule_arg),
+                 ("player", lambda r: _steam_arg(r, "player"))),
+}
+
+
+def cp_args(request, read):
+    """(values, refusal, refused names) of a read of one target: `values`
+    holds every argument of CP_ARGS[read] that its parser accepted (the
+    value the read uses); `refusal` is the first parser's 400 in the read's
+    order, or None. Never raises an HTTPException; reads no row."""
+    values, refusal, bad = {}, None, []
+    for name, parse in CP_ARGS[read]:
+        try:
+            values[name] = parse(request)
+        except _CpHTTPException as exc:
+            bad.append(name)
+            if refusal is None:
+                refusal = exc
+    return values, refusal, tuple(bad)
+
+
+def cp_read_args(request, read):
+    """The values of cp_args, or its refusal raised: a builder called
+    without its handler's values parses them so."""
+    values, refusal, _bad = cp_args(request, read)
+    if refusal is not None:
+        raise refusal
+    return values
 
 
 def _cp_now():
@@ -2659,16 +2734,12 @@ async def _cp_player_id(db, steam):
     return rows[0]
 
 
-async def build_findings(db, request, now=None):
+async def build_findings(db, request, now=None, args=None):
+    """`args`: the handler's own cp_args values (parsed here when None)."""
     now = now or _cp_now()
-    days = _days(request, 30)
-    limit = _int_arg(request, "limit", BOUNDS["LIMIT_DEFAULT"], 1, BOUNDS["LIMIT_MAX"])
-    # R2 44: no `before`, no bound; the largest accepted `before` is the largest bigint
-    before = _int_arg(request, "before", None, 1, 2 ** 63 - 1)
-    flags_only = _int_arg(request, "flags_only", 0, 0, 1)
-    cheat = _cheat_arg(request)
-    rule = _rule_arg(request)
-    steam = _steam_arg(request, "player")
+    a = cp_read_args(request, "findings") if args is None else args
+    days, limit, before, flags_only = a["days"], a["limit"], a["before"], a["flags_only"]
+    cheat, rule, steam = a["cheat"], a["rule"], a["player"]
     _w, rs, _r = loaded_rules()
     state, rev = rules_words(_w, rs)
     rules, not_rules = (None, None)
@@ -2690,8 +2761,9 @@ async def build_findings(db, request, now=None):
 
 @cheat_page_router.get(API_ROOT + "/findings", tags=["Admin"])
 async def cheat_page_findings(request: _CpRequest, db: _CpAsyncSession = _CpDepends(_cp_get_db)):
-    await page_read_audited(request, db, "findings")
-    return await build_findings(db, request)
+    parsed = cp_args(request, "findings")
+    await page_read_audited(request, db, "findings", parsed)
+    return await build_findings(db, request, args=parsed[0])
 
 
 # -- /game -------------------------------------------------------------------------
@@ -2795,9 +2867,11 @@ def _loaded_views(node, rev):
     return None if _cp_not_finite(node) else node
 
 
-async def build_game(db, request, actor, now=None):
+async def build_game(db, request, actor, now=None, args=None):
+    """`args`: the handler's own cp_args values (parsed here when None)."""
     now = now or _cp_now()
-    match_id = await _game_id(db, request.query_params.get("match_id"))
+    a = cp_read_args(request, "game") if args is None else args
+    match_id = await _game_id(db, a["match_id"])
     g = (await _cp_rows(db, GAME_SQL, {"id": str(match_id)}))
     if not g:
         raise _CpHTTPException(404, "not_found")
@@ -2869,7 +2943,7 @@ async def build_game(db, request, actor, now=None):
             "columns": columns, "both": both, "judged": judged, "judged_lanes": judged_lanes,
             "findings_total": findings_total,
             "flags": flags, "flags_total": int(frows[0]["total"]) if frows else 0}
-    if _int_arg(request, "full", 0, 0, 1):
+    if a["full"]:
         # R2 12: a view shows only the game's own listed findings (each stored with this match id)
         finding_keys = frozenset((r.get("dedup_key"), r.get("rule_id")) for r in rows)
         pair = tuple(sorted(pids))            # (lo, hi): canonical uuid text orders as PostgreSQL does
@@ -3026,8 +3100,9 @@ async def lane_views(db, match_id, rs, room, steams, follow, pair, finding_keys)
 
 @cheat_page_router.get(API_ROOT + "/game", tags=["Admin"])
 async def cheat_page_game(request: _CpRequest, db: _CpAsyncSession = _CpDepends(_cp_get_db)):
-    actor = await page_read_audited(request, db, "game")
-    return await build_game(db, request, actor)
+    parsed = cp_args(request, "game")
+    actor = await page_read_audited(request, db, "game", parsed)
+    return await build_game(db, request, actor, args=parsed[0])
 
 
 # -- /player -----------------------------------------------------------------------
@@ -3188,12 +3263,11 @@ def player_plugins(steam, items):
     return out
 
 
-async def build_player(db, request, actor, now=None):
+async def build_player(db, request, actor, now=None, args=None):
+    """`args`: the handler's own cp_args values (parsed here when None)."""
     now = now or _cp_now()
-    steam = _steam_arg(request, "id")
-    if steam is None:
-        raise _CpHTTPException(400, "bad_argument (id)")
-    days = _days(request, 90)
+    a = cp_read_args(request, "player") if args is None else args
+    steam, days = a["id"], a["days"]
     p = await _cp_player_id(db, steam)
     since = _since(days, now)
     _w, rs, _r = loaded_rules()
@@ -3250,8 +3324,9 @@ async def build_player(db, request, actor, now=None):
 
 @cheat_page_router.get(API_ROOT + "/player", tags=["Admin"])
 async def cheat_page_player(request: _CpRequest, db: _CpAsyncSession = _CpDepends(_cp_get_db)):
-    actor = await page_read_audited(request, db, "player")
-    return await build_player(db, request, actor)
+    parsed = cp_args(request, "player")
+    actor = await page_read_audited(request, db, "player", parsed)
+    return await build_player(db, request, actor, args=parsed[0])
 
 
 # -- /players ----------------------------------------------------------------------

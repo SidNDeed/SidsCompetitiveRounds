@@ -190,16 +190,19 @@ def test_13_with_no_change_between_reads_a_linked_admin_is_admitted_control():
 JUNK = "&".join("x%02d=1" % i for i in range(20))
 
 
-@pytest.mark.parametrize("name,used,t_steam,t_match", [
-    ("game", {"match_id": "abcdefabcdef"}, None, None),
-    ("game", {"match_id": MATCH.replace("-", "")}, None, MATCH),
-    ("player", {"id": STEAM2, "days": "7"}, STEAM2, None),
-    ("findings", {"player": STEAM2, "days": "7", "limit": "5", "before": "99"}, STEAM2, None),
+@pytest.mark.parametrize("name,sent,used,t_steam,t_match", [
+    ("game", {"match_id": "abcdefabcdef"}, {"match_id": "abcdefabcdef", "full": 0}, None, None),
+    ("game", {"match_id": MATCH.replace("-", "")}, {"match_id": MATCH.replace("-", ""), "full": 0}, None, MATCH),
+    ("player", {"id": STEAM2, "days": "7"}, {"id": STEAM2, "days": 7}, STEAM2, None),
+    ("findings", {"player": STEAM2, "days": "7", "limit": "5", "before": "99"},
+     {"player": STEAM2, "days": 7, "limit": 5, "before": 99}, STEAM2, None),
 ], ids=["game-code", "game-id", "player", "findings"])
-def test_16_the_used_arguments_are_in_the_row_past_sixteen_other_names(monkeypatch, name, used, t_steam, t_match):
+def test_16_the_used_arguments_are_in_the_row_past_sixteen_other_names(monkeypatch, name, sent, used, t_steam,
+                                                                       t_match):
+    # lane DX, D1: the row holds the values as the read parsed them (numbers as numbers)
     fb._stub_builders(monkeypatch)
     db = fb._admin_db()
-    q = JUNK + "&" + "&".join("%s=%s" % kv for kv in used.items())
+    q = JUNK + "&" + "&".join("%s=%s" % kv for kv in sent.items())
     fb._handle(name, fb._req(ROOT + name, query=q.encode(), token=fb._token()), db)
     assert len(db.audit_rows) == 1
     row = db.audit_rows[0]
@@ -226,7 +229,9 @@ def test_16_without_other_names_the_row_holds_exactly_what_was_sent_control(monk
     db = fb._admin_db()
     fb._handle("findings", fb._req(ROOT + "findings", query=("days=30&player=" + STEAM2).encode(),
                                    token=fb._token()), db)
-    assert json.loads(db.audit_rows[0]["details"])["asked"] == {"days": "30", "player": STEAM2}
+    assert json.loads(db.audit_rows[0]["details"])["asked"] == {
+        "days": 30, "limit": 50, "before": 4611686018427387904, "flags_only": 0, "cheat": None, "rule": None,
+        "player": STEAM2}
 
 
 # -- 17: the door's statements under the reads' limits ---------------------------------------------

@@ -308,7 +308,10 @@ def test_r1_3_findings_filtered_to_one_player_writes_its_row_before_the_read(mon
     row = db.audit_rows[0]
     assert row["action"] == "cheat_page_read" and row["t_steam"] == STEAM2 and row["admin"] == STEAM
     details = json.loads(row["details"])
-    assert details["shape"] == "findings" and details["asked"] == {"days": "30", "player": STEAM2}
+    # lane DX, D1: the row holds every argument the read used, as parsed, defaults included
+    assert details["shape"] == "findings" and details["asked"] == {
+        "days": 30, "limit": 50, "before": 4611686018427387904, "flags_only": 0, "cheat": None, "rule": None,
+        "player": STEAM2}
     ins, com = _audit_then_read(db, "findings")
     read = db.index(lambda e: e == ("read", "findings"))
     assert ins is not None and com is not None and read is not None and ins < com < read
@@ -341,7 +344,8 @@ def test_r1_19_an_unknown_game_still_leaves_its_row_written_before_any_game_row_
     assert len(db.audit_rows) == 1
     row = db.audit_rows[0]
     # round 2, finding 16: the row holds the game argument as the read parses it (dashes removed)
-    assert row["t_match"] == MATCH and json.loads(row["details"])["asked"] == {"match_id": MATCH.replace("-", "")}
+    assert row["t_match"] == MATCH and json.loads(row["details"])["asked"] == {"match_id": MATCH.replace("-", ""),
+                                                                              "full": 0}
     com = db.index(lambda e: e[0] == "commit")
     first_match_read = db.index(_is_sql("FROM matches"))
     assert com is not None and first_match_read is not None and com < first_match_read
@@ -353,7 +357,7 @@ def test_r1_19_an_unknown_game_code_leaves_its_row_as_text():
         _handle("game", _req(ROOT + "game", query=b"match_id=abcdefabcdef", token=_token()), db)
     assert len(db.audit_rows) == 1
     assert db.audit_rows[0]["t_match"] is None
-    assert json.loads(db.audit_rows[0]["details"])["asked"] == {"match_id": "abcdefabcdef"}
+    assert json.loads(db.audit_rows[0]["details"])["asked"] == {"match_id": "abcdefabcdef", "full": 0}
 
 
 def test_r1_19_an_unknown_player_still_leaves_its_row_written_before_any_player_row_is_read():
@@ -373,7 +377,7 @@ def test_r1_19_a_row_that_cannot_be_written_is_503_and_nothing_is_read(monkeypat
     db = _admin_db(fail_insert=True)
     reached = []
 
-    async def build_findings(db, request, now=None):
+    async def build_findings(db, request, now=None, args=None):
         reached.append("findings")
     monkeypatch.setattr(cp, "build_findings", build_findings)
     with pytest.raises(HTTPException) as e:
@@ -448,7 +452,10 @@ def test_r1_37_a_statement_cut_by_the_time_limit_is_503_cheat_page_slow(monkeypa
     async def slow(n, db, args):
         raise DBAPIError("SELECT pg_sleep(9)", {}, _PgCancel("canceling statement due to statement timeout"))
     _stub_builders(monkeypatch, slow)
-    r = _get(_app(_admin_db()), ROOT + name, token=_token())
+    # lane DX, D1: a read of one game or one player parses its arguments before its builder (a missing
+    # target is its 400 there), so those two reads are sent their target
+    query = {"game": {"match_id": MATCH}, "player": {"id": STEAM2}}.get(name)
+    r = _get(_app(_admin_db()), ROOT + name, query=query, token=_token())
     assert r.status_code == 503 and r.json() == {"detail": "cheat_page_slow"}
 
 
