@@ -30,8 +30,6 @@ X, Y = "com.example.madeup.x", "com.example.madeup.y"
 
 @pytest.fixture(autouse=True)
 def _env(monkeypatch):
-    monkeypatch.setenv("API_SECRET_KEY", dx.fb.SECRET)
-    monkeypatch.setenv("CHEAT_PAGE_BASE_URL", "https://page.example.invalid")
     monkeypatch.setattr(cp, "loaded_rules", lambda: ("absent", None, None))
 
 

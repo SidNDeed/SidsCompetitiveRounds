@@ -97,6 +97,7 @@ def door(monkeypatch):
 
     def recorder(read):
         async def build(*a, **k):
+            await db.execute("BUILD " + read)           # the builder's first statement
             built.append((read, a, k, len(db.inserts())))
             return {"made_up": read, "nested": {"n": [1, 2, 3]}}
         return build
@@ -262,19 +263,29 @@ def test_a_steam_id_off_the_roster_is_403_with_its_own_valid_signature(door, rea
     assert _refused(db, built, st, body, "Not an admin") == []
 
 
-@pytest.mark.parametrize("read", ["player", "game"])
+@pytest.mark.parametrize("read", ["player", "game", "findings"])
 def test_a_target_read_writes_one_audit_row_by_the_admin_before_the_build(door, read):
     db, built = door
-    st, body, _r = _call(read)
+    st, body, _r = _call(read, **({"player": STEAM_T} if read == "findings" else {}))
     assert st == 200, body
     (row,) = db.inserts()
     assert row["admin"] == ADMIN and row["action"] == "cheat_tab_read"
     details = json.loads(row["details"])
     assert details["shape"] == read
     assert "hmac_signature" not in details["asked"] and "admin_steam_id" not in details["asked"]
-    assert (row["t_steam"], row["t_match"]) == ((STEAM_T, None) if read == "player" else
+    assert (row["t_steam"], row["t_match"]) == ((STEAM_T, None) if read != "game" else
                                                 (None, "01234567-89ab-cdef-0123-456789abcdef"))
-    assert built[0][3] == 1                     # the row was written before the builder ran
+    # rt T8: the row is COMMITTED before the builder's first statement, and before the snapshot it reads in
+    log = [s for s, _p in db.seen]
+    at = [next(i for i, s in enumerate(log) if want in s) for want in (
+        "INSERT INTO admin_actions", "COMMIT", "SET TRANSACTION ISOLATION LEVEL", "BUILD " + read)]
+    assert at == sorted(at) and log.count("COMMIT") == 1, (at, log)
+    assert built[0][3] == 1
+
+
+def test_findings_without_a_player_filter_name_no_target_and_write_no_row_control(door):
+    db, built = door
+    assert _call("findings")[0] == 200 and db.inserts() == [] and len(built) == 1
 
 
 @pytest.mark.parametrize("read", ["overview", "cheats", "players"])
