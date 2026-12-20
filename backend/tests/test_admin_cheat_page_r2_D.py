@@ -126,7 +126,13 @@ def test_16_the_used_arguments_are_in_the_row_past_sixteen_other_names(monkeypat
     asked = json.loads(row["details"])["asked"]
     for k, v in used.items():
         assert asked.get(k) == v, (k, asked)
-    assert len(asked) == 16                                   # the bound (CP_ASKED_MAX) is kept
+    # ru U9: the other names are [name, value] pairs under "others", in the
+    # query's order; the bound (CP_ASKED_MAX) counts parameters, own and other
+    own = [k for k in asked if k != "others"]
+    assert len(own) == {"game": 2, "player": 2, "findings": 7}[name] and set(used) <= set(own), own
+    others = asked["others"]
+    assert others == [["x%02d" % i, "1"] for i in range(16 - len(own))], others
+    assert len(own) + len(others) == 16
     assert row["t_steam"] == t_steam and row["t_match"] == t_match
 
 
