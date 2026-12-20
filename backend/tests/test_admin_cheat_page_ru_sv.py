@@ -69,32 +69,45 @@ def test_ru_3_a_seat_record_whose_drift_is_a_number_is_faulty_alone_and_its_part
     assert cp.cp_record_fault("seat", purged) is None
 
 
+# rw (lane SV5): the record type's ONE stored shape check reads the whole record, so these three read a
+# full fixture record with the field under test replaced (a partial object is now a fault: it lacks a key).
+
+def _full(lane):
+    import card_revision_kit as ck
+    import combat_evidence_fixtures as cbf
+    import identity_clock_fixtures as icf
+    import seat_evidence_fixtures as sfx
+    return {"seat": sfx.base_record, "identity_clock": icf.base_record, "combat": cbf.empty_record,
+            "card": lambda: ck.fixture_record("full_game")}[lane]()
+
+
 def test_ru_11_a_numeric_point_list_is_unreadable_not_empty():
-    assert cp.cp_record_fault("identity_clock", {"pt_s": 0}) == "pt_s"
-    assert cp.cp_record_fault("identity_clock", {"pt_o": 0}) == "pt_o"
-    assert cp.cp_record_fault("identity_clock", {"pt_s": []}) is None           # control: an empty list is a list
-    assert cp.cp_record_fault("identity_clock", {"pt_s": 0, "made_up": 1}) == "pt_s"
+    full = _full("identity_clock")
+    assert cp.cp_record_fault("identity_clock", dict(full, pt_s=0)) == "pt_s"
+    assert cp.cp_record_fault("identity_clock", dict(full, pt_o=0)) == "pt_o"
+    assert cp.cp_record_fault("identity_clock", full) is None                    # control: the lists as lists
+    assert cp.cp_record_fault("identity_clock", {"pt_s": 0}) is not None         # a partial object is a fault
 
 
 @pytest.mark.parametrize("lane", ["seat", "card", "combat", "identity_clock"])
 def test_ru_3_a_record_that_is_no_object_is_faulty_in_every_lane(lane):
     for v in (7, "words", None, [1]):
         assert cp.cp_record_fault(lane, v) == "record", (lane, v)
-    # rv U3: a seat record is read for its drift in the two-record comparison, so an object without it is faulty
-    assert cp.cp_record_fault(lane, {"drift": [1, 0, 0]} if lane == "seat" else {}) is None
+    assert cp.cp_record_fault(lane, _full(lane)) is None                         # control: a whole record
+    assert cp.cp_record_fault(lane, {}) is not None                              # rw V3: an empty object is not
 
 
 def test_ru_3_card_and_combat_omit_objects_are_read_as_sets():
-    import card_measures as cm
     import combat_measures as cbm
-    card_omit = {k: 0 for k in reversed(list(cm.W["omit_keys"]))}
-    card_omit[cm.W["omit_pair"]] = [0] * cm.WIDTH["held0"]
-    assert cp.cp_record_fault("card", {"omit": card_omit}) is None
-    assert cp.cp_record_fault("card", {"omit": 5}) == "omit"
+    card = _full("card")
+    card_omit = {k: card["omit"][k] for k in reversed(list(card["omit"]))}
+    assert cp.cp_record_fault("card", dict(card, omit=card_omit)) is None
+    assert cp.cp_record_fault("card", dict(card, omit=5)) == "omit"
+    combat = _full("combat")
     omit_key = next(k for k in cbm.KEYS if cbm.SPEC.get(k, ("",))[0] == "omit")
-    lo = cbm.SPEC[omit_key][1]
-    assert cp.cp_record_fault("combat", {omit_key: {k: lo for k in reversed(list(cbm.OMIT_KEYS))}}) is None
-    assert cp.cp_record_fault("combat", {omit_key: "x"}) == omit_key
+    flipped = {k: combat[omit_key][k] for k in reversed(list(combat[omit_key]))}
+    assert cp.cp_record_fault("combat", dict(combat, **{omit_key: flipped})) is None
+    assert cp.cp_record_fault("combat", dict(combat, **{omit_key: "x"})) == omit_key
 
 
 # -- U33: the answer's encoding is inside the read's deadline ----------------------------------------------------

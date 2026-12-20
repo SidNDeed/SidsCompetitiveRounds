@@ -3916,6 +3916,11 @@ def _only_findings(g, fkey, finding_keys, unreadable_ids=frozenset(), ids_by_key
                              if isinstance(x, dict) and (fkey, x.get("rule_id")) in finding_keys])
 
 
+def _se_keep_records(g, lane, keep):
+    import seat_evidence as _se
+    return _se.keep_records(g, lane, keep)
+
+
 def game_only_view(view, match_id, room, steams, *, lane, pair, finding_keys, unreadable_ids=frozenset(),
                    ids_by_key=None):
     """One admin view cut to THIS game: its `games` entries attached to this
@@ -3955,7 +3960,11 @@ def game_only_view(view, match_id, room, steams, *, lane, pair, finding_keys, un
             continue
         g = dict(g)
         for k in record_lists(g):
-            g[k] = [x for x in g[k] if mine(x)]
+            if k == "records":
+                # rw V6: the records cut with every position the view names (seat_evidence.keep_records)
+                g = _se_keep_records(g, lane, [i for i, x in enumerate(g[k]) if mine(x)])
+            else:
+                g[k] = [x for x in g[k] if mine(x)]
         kept.append(_only_findings(g, view_finding_key(lane, g.get("stable_game_key"), pair[0], pair[1]), keys,
                                    frozenset(unreadable_ids or ()), ids_by_key))
     return dict(view, games=kept)
@@ -3984,93 +3993,25 @@ CP_ASIDE_ONE = 4                         # up to this many records of one game, 
 _CP_SHAPE_ERRORS = (TypeError, LookupError, AttributeError, ValueError, ArithmeticError)
 
 
-# ru U3 U10 U11: each record of the full view is read ONE BY ONE, against its
-# own lane's field checks (the ones its intake applied), before any view is
-# built: a record with a field outside them is set aside alone, whatever the
-# other record holds. Three differences from intake, each because the stored
-# value is not the text sent: object keys are compared as a set (jsonb keeps
-# its own key order), a key the record lacks is not checked (the retention
-# purge removes the event lists), and the key set and its order are not
-# checked. A number where a list belongs (pt_s = 0) is outside its check:
+# ru U3 U10 U11, rw (the pairing class: V3 W24-W28): each record of the full
+# view is read ONE BY ONE, against its own lane's ONE shape check for a stored
+# record, before any view is built: a record with a fault is set aside alone,
+# whatever the other record holds. The pass and the lane's own admin view ask
+# the same function (seat_evidence.record_fault and its siblings, see there):
+# every key of the layout present (the retention purge's lists all or none),
+# no other key, every value inside its own field check, and the lane's
+# cross-field rules. A number where a list belongs (pt_s = 0) is a fault:
 # unreadable, never an empty list.
-def _cp_spec_ok(check, v):
-    """seat_evidence's record check `check` (one of its combinators _I _N _S
-    _ENUM _A _L _O, which identity_clock_evidence's spec uses too) over `v`,
-    an object's keys compared as a set."""
-    kind = getattr(check, "__qualname__", "").split(".")[0]
-    names = getattr(getattr(check, "__code__", None), "co_freevars", ())
-    cells = dict(zip(names, (c.cell_contents for c in (getattr(check, "__closure__", None) or ()))))
-    if kind == "_O" and "spec" in cells:
-        spec = cells["spec"]
-        return (isinstance(v, dict) and set(v) == {k for k, _c in spec}
-                and all(_cp_spec_ok(c, v[k]) for k, c in spec))
-    if kind == "_A" and "parts" in cells:
-        parts = cells["parts"]
-        return isinstance(v, list) and len(v) == len(parts) and all(_cp_spec_ok(p, x) for p, x in zip(parts, v))
-    if kind == "_L" and "entry" in cells:
-        return isinstance(v, list) and len(v) <= cells["cap"] and all(_cp_spec_ok(cells["entry"], x) for x in v)
-    if kind == "_N" and "inner" in cells:
-        return v is None or _cp_spec_ok(cells["inner"], v)
-    return bool(check(v))
-
-
-def _cp_in_order(v, order):
-    """`v` with its keys in `order` when it is an object of exactly those keys,
-    else `v` (a check that compares key order then reads it as stored)."""
-    order = list(order)
-    return {k: v[k] for k in order} if isinstance(v, dict) and set(v) == set(order) else v
-
-
 def cp_record_fault(lane, rec):
-    """The first key of the stored record `rec` of `lane` outside its lane's
-    own field check (see above), "record" when it is not an object, or None.
-    Any error a check raises is a fault of that key."""
-    if not isinstance(rec, dict):
-        return "record"
+    """The first fault of the stored record `rec` of `lane` (its lane's one
+    shape check), or None; a lane with no record check answers None."""
+    import card_evidence as _cev
+    import combat_evidence as _cbev
+    import identity_clock_evidence as _ice
     import seat_evidence as _se
-    if lane in ("seat", "identity_clock"):
-        if lane == "seat":
-            spec = _se.RECORD_SPEC
-        else:
-            import identity_clock_evidence as _ice
-            spec = _ice.RECORD_SPEC
-        checks = [(k, (lambda c: lambda v: _cp_spec_ok(c, v))(c)) for k, c in spec]
-    elif lane == "card":
-        import card_measures as _cm
-        omit = _cm.W["omit_keys"]
-        checks = [(k, (lambda f, k: lambda v: f(_cp_in_order(v, omit) if k == "omit" else v))(f, k))
-                  for k, f in _cm._FIELD.items()]
-    elif lane == "combat":
-        import combat_measures as _cbm
-        try:
-            amend = bool(_cbm.amended(rec))
-        except Exception:                     # noqa: BLE001 -- the key the amendment reads
-            return "caps"
-        omits = {k for k in _cbm.KEYS if _cbm.SPEC.get(k, ("",))[0] == "omit"}
-        # one binding of `checks`, no augmented assignment: the ban sweep reads a name changed in place
-        # (`+=`) anywhere as changed everywhere (ban_sweep_bound._dict_changed_names), which stopped the
-        # service audit's `checks` display in main from expanding
-        checks = ([(k, (lambda k: lambda v: _cbm.check_field(
-            k, _cp_in_order(v, _cbm.OMIT_KEYS) if k in omits else v, amend))(k)) for k in _cbm.KEYS]
-            + [(k, (lambda k: lambda v: _cbm.check_amended_field(k, v))(k))
-               for k in (_cbm.A1_KEYS if amend else ())])
-    else:
-        return None
-    if lane == "seat":
-        # rv U3: a key the pair comparison reads from both records (seat_evidence.PAIR_READ_KEYS) is
-        # required: a record lacking it is set aside alone, so its partner's comparison still stands
-        for key in _se.PAIR_READ_KEYS:
-            if key not in rec:
-                return key
-    for key, ok in checks:
-        if key not in rec:
-            continue
-        try:
-            if not ok(rec[key]):
-                return key
-        except Exception:                     # noqa: BLE001 -- a check that cannot read the value
-            return key
-    return None
+    check = {"seat": _se.record_fault, "identity_clock": _ice.ice_record_fault,
+             "card": _cev.card_record_fault, "combat": _cbev.combat_record_fault}.get(lane)
+    return None if check is None else check(rec)
 
 
 def _cp_view_as_text(sql):
@@ -4221,31 +4162,6 @@ class _CpDeadlineDb:
         return getattr(self._cp_db, name)
 
 
-def _cp_card_positions(g, room, order):
-    """rv U10: the card entry `g` with each record row's `b4.rec.index` (the
-    record's position among the records the card view compared) moved to the
-    index of the record it came from in g["records"] (seat_evidence.
-    own_record_positions). The card view's record rows and its
-    `not_run_because` rows are built over the same compared records in the
-    same order, and the latter name each record's seat (`recorder`); the
-    record is this pair's record of that seat under the game's own key
-    (`room`), and g["records"] lists this pair's records in the order the
-    view read them (`order`: (id, stored attach key, seat)). Seat and
-    identity entries come from their views with their positions already
-    moved; combat's rows name their record by `seats`."""
-    m = g.get("measures")
-    if not isinstance(m, dict) or not isinstance(m.get("records"), list):
-        return g
-    who = [x.get("recorder") if isinstance(x, dict) else None for x in m.get("not_run_because") or []]
-    if len(who) != len(m["records"]):
-        return g
-    listed = list({i: (ak, seat) for i, ak, seat in order}.items())
-    at = {str(seat): n for n, (_i, (ak, seat)) in enumerate(listed) if ak == room}
-    own = [at.get(str(s)) for s in who]
-    import seat_evidence as _se
-    return _se.card_record_positions(g, own)
-
-
 def _cp_asides(view, out, room, lane=None, order=()):
     """The view with every record set aside (`out`, _CpDeadlineDb.out) back
     under its own attach key, its `record` the stored value as it is and
@@ -4254,17 +4170,14 @@ def _cp_asides(view, out, room, lane=None, order=()):
     the view read them, (id, stored attach key), so this game's records are
     those whose stored key is `room`, in that order. Combat lists a record
     set aside under `other_attachment`; it goes back to `records` at its own
-    index when its own key is the game's. rv U10 V27 V28: the seat and
-    identity views move the positions they computed over the records they
-    compared to each record's index in their own `records` themselves
-    (seat_evidence.own_record_positions), where a record set aside already
-    stands in its place; the card rows' positions are moved here, whether or
-    not a record was set aside (_cp_card_positions)."""
+    index when its own key is the game's. rv U10 V27 V28, rw W25: the seat,
+    identity and card views move the positions they computed over the records
+    they compared to each record's index in their own `records` themselves
+    (seat_evidence.seat_record_positions and its siblings), where a record set
+    aside already stands in its place; combat's rows name their record by
+    `seats`."""
     if not isinstance(view, dict):
         return view
-    if lane == "card":
-        view = dict(view, games=[_cp_card_positions(dict(g), room, order) if isinstance(g, dict) else g
-                                 for g in view.get("games") or []])
     if not out:
         return view
     ids_room = list(dict.fromkeys(i for i, ak, _seat in order if ak == room))

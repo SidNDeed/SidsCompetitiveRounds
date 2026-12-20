@@ -274,7 +274,10 @@ PROTECTED = ("matches", "ranked_series", "players", "rating_history", "glicko_ra
              "player_achievements", "team_series", "ffa_lobbies", "ffa_matches")
 LANE_WRITES = {"seat_evidence", "seat_evidence_games", "seat_evidence_findings",
                "client_compat_events", "mod_release_digests", "flagged_matches",
-               "review_sitting_dirty", "review_cursor", "review_seen"}
+               "review_sitting_dirty", "review_cursor", "review_seen", "review_judged", "review_rev_order",
+               # rw SV5: the unreadable mark of an identity-clock game (seat_evidence _UNREADABLE_MARK), already
+               # written at c1ce0953, where both table tests were red on it
+               "identity_clock_games"}
 _WRITE = re.compile(r"\b(?:INSERT\s+INTO|(?<!DO\s)(?<!FOR\s)UPDATE|DELETE\s+FROM"
                     r"|TRUNCATE(?:\s+TABLE)?|ALTER\s+TABLE)"
                     r"\s+(?:ONLY\s+)?([A-Za-z_][A-Za-z0-9_]*)")
@@ -352,7 +355,13 @@ def test_the_models_declare_every_column_the_lane_assigns():
     import models
     got = assigned_columns(_read(API, "seat_evidence.py"))
     assert set(got) == LANE_WRITES, sorted(got)
+    # rw SV5: three tables are declared by their migrations alone and have no ORM class (review_judged and
+    # review_rev_order: 446; identity_clock_games: the identity lane's own); every other table is checked
+    no_orm = {"review_judged", "review_rev_order", "identity_clock_games"}
+    assert not (no_orm & set(models.Base.metadata.tables)), "a table gained an ORM class: check it here"
     for table, cols in got.items():
+        if table in no_orm:
+            continue
         declared = set(models.Base.metadata.tables[table].columns.keys())
         assert cols <= declared, (table, sorted(cols - declared))
     assert {"rule_id", "rules_rev"} <= got["seat_evidence_findings"]

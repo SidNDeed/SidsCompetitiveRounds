@@ -281,18 +281,7 @@ def test_rv_item3_identity_and_card_positions_name_the_listed_record():
     assert se.card_record_positions(card, [1])["measures"]["records"] == [{"b4.rec.index": 1}]
 
 
-def test_rv_item3_the_card_rows_follow_their_recorder_whatever_the_order():
-    room = "rv_room"
-    g = {"records": [{"attach_key": "aside"}, {"attach_key": room}, {"attach_key": "other room"}],
-         "measures": {"records": [{"b4.rec.index": 0}],
-                      "not_run_because": [{"recorder": "seat-b", "not_whole": []}]}}
-    order = [(31, room, "seat-a"), (32, room, "seat-b"), (33, "other room", "seat-a"), (32, room, "seat-b")]
-    got = cp._cp_card_positions(dict(g), room, order)
-    assert got["measures"]["records"] == [{"b4.rec.index": 1}], got["measures"]
-
-
-def test_rv_item3_a_seat_record_lacking_drift_is_a_record_fault():
-    assert cp.cp_record_fault("seat", {"made_up": 1}) == "drift"
-    assert cp.cp_record_fault("seat", {"drift": [3, 0, 0]}) is None
-    assert not se.view_readable({"made_up": 1}) and se.view_readable({"drift": [1, 0, 0]})
-    assert not se.view_readable("drift") and not se.view_readable(None)
+# rw (lane SV5): two item-3 tests retired here. The cheat page no longer moves the card rows' positions
+# (_cp_card_positions is gone: card_evidence.admin_view moves every card position itself, W25 W26), and a
+# seat record holding only `drift` is no longer readable (the one stored shape check, V3 W27). Their
+# replacements: test_pairing_rw_sv.py (the card view's positions; the shape check per record type).
