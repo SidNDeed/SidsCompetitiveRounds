@@ -3230,7 +3230,9 @@ async def build_players(db, request, now=None):
                         **split_games(a["classes"])))
     out.sort(key=players_order)
     return {"generated_at": _ae._iso(now), "rules_state": state, "rules_rev": rev, "days": days,
-            "limit": limit, "scan_capped": len(rows) >= BOUNDS["SITTING_SCAN"], "players": out[:limit]}
+            "limit": limit, "scan_capped": len(rows) >= BOUNDS["SITTING_SCAN"], "players": out[:limit],
+            # R2 45: the ranking reads one player beyond the limit, so a cut list says so
+            "more": len(out) > limit}
 
 
 @cheat_page_router.get(API_ROOT + "/players", tags=["Admin"])

@@ -107,3 +107,14 @@ def test_r2_44_a_finding_with_an_id_past_two_to_the_62_is_reached_by_findings(li
     assert [it["id"] for it in _get(live, "findings", before=str(big))["items"]] == [low]
     page = _get(live, "findings", limit="1")
     assert ([it["id"] for it in page["items"]], page["next_before"]) == ([big], big)
+
+
+# -- R2 45: the ranking says when it was cut at its limit --------------------------------------------
+
+def test_r2_45_the_ranking_says_more_when_eligible_players_pass_the_limit(live):
+    s = Seed(live)
+    s.finding(R_COMBAT, s.match(), [{"ms": 0}])            # names nobody: both players are eligible
+    one = _get(live, "players", limit="1")
+    assert (len(one["players"]), one["more"], one["scan_capped"]) == (1, True, False)
+    two = _get(live, "players", limit="2")
+    assert (len(two["players"]), two["more"]) == (2, False)
