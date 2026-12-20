@@ -219,7 +219,7 @@ VIEW_SQL = {
 
 def test_rt_10_a_view_asks_for_its_stored_json_as_text():
     for sql, want in VIEW_SQL.items():
-        assert cp._cp_view_sql(sql) == want
+        assert cp._cp_view_as_text(sql) == want
 
 
 def test_rt_14_every_stored_column_is_decoded_once_and_a_string_stays_that_string():
