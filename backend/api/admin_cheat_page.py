@@ -2090,19 +2090,19 @@ async def seat_orders(db, rows, rules_by_id):
 
 def read_details(raw):
     """A finding's stored details as a dict whose `items` is a list of
-    objects (absent or null items: []), or None when the stored shape cannot
-    be read: not JSON, not an object, items not a list, or an item that is
-    not an object. Every other value is tested for its type where it is used."""
-    if isinstance(raw, (str, bytes)):
-        try:
-            raw = _cp_json.loads(raw)
-        except ValueError:
-            return None
+    objects (an ABSENT `items` key: []), or None when the stored shape cannot
+    be read. The driver hands the jsonb column over decoded once already
+    (SQLAlchemy's asyncpg codec: a stored object as a dict, a stored string
+    as a str), and nothing here decodes it again: the value must be an
+    object, so a string (even one holding object text), a number, a list or
+    null cannot be read; nor can an `items` that is present and not a list
+    (null included), or an item that is not an object. Every other value is
+    tested for its type where it is used."""
     if not isinstance(raw, dict):
         return None
-    items = raw.get("items")
-    if items is None:
-        items = []
+    if "items" not in raw:
+        return dict(raw, items=[])
+    items = raw["items"]
     if not isinstance(items, list) or not all(isinstance(it, dict) for it in items):
         return None
     return dict(raw, items=items)
