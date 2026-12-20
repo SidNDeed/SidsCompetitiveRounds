@@ -2629,7 +2629,10 @@ def test_the_helper_closure_stays_affordable():
     # The mod's Cheats tab (CHEAT-TAB, 2026-12-20), measured on the lane's tree: 471 of 7156 indexed bindings
     # (median 260, worst 1078, both inside their bounds), the population grown by the tab's six reads as at the
     # code p90 above. The bound moves to 471, the measured value, for that reason and no other.
-    assert all_p90 <= 471, f"p90 closure {all_p90} of {total}"
+    # The merge of the tab onto the cheat page's round-2 fixes (claude/cheat-main-1220, 20 Dec 2026): 472 of 7167
+    # indexed bindings, the tab's measure plus the bindings the page's later fix lanes added to admin_cheat_page.py.
+    # The bound moves to 472, the measured value, for that reason and no other.
+    assert all_p90 <= 472, f"p90 closure {all_p90} of {total}"
     # Steam pictures (2026-09-12): a pack open now primes the subjects'
     # Steam pictures, and that chain (claim, feed, download, the bound write
     # and its blob locks) is ~20 real bindings on top of the face path the
