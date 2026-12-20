@@ -118,6 +118,12 @@ def test_d1_values_sent_are_recorded_as_the_read_parsed_them():
 
 # -- D2: every argument the read uses comes first, before other names ----------------------------------
 
+def _kept(asked):
+    """The parameters a row keeps: the read's own arguments, then each other
+    parameter, one [name, value] pair of "others" (ru U9)."""
+    return len([k for k in asked if k != "others"]) + len(asked.get("others", []))
+
+
 def test_d2_full_after_many_other_names_is_in_the_row():
     db = _WorldDB()
     with pytest.raises(HTTPException) as e:
@@ -126,7 +132,7 @@ def test_d2_full_after_many_other_names_is_in_the_row():
     _r, d = _row(db)
     assert d["asked"].get("full") == 1, d["asked"]
     assert d["asked"].get("match_id") == MATCH.replace("-", "")
-    assert len(d["asked"]) == 16                          # the bound (CP_ASKED_MAX) is kept
+    assert _kept(d["asked"]) == 16                        # the bound (CP_ASKED_MAX) is kept
 
 
 def test_d2_flags_only_after_many_other_names_is_in_the_row_as_used():
@@ -134,7 +140,7 @@ def test_d2_flags_only_after_many_other_names_is_in_the_row_as_used():
     _call("findings", JUNK + "&player=" + STEAM2 + "&flags_only=1", db)
     _r, d = _row(db)
     assert d["asked"].get("flags_only") == 1, d["asked"]
-    assert len(d["asked"]) == 16
+    assert _kept(d["asked"]) == 16
 
 
 @pytest.mark.parametrize("name,query", [
@@ -160,7 +166,7 @@ def test_d1_d2_the_row_holds_exactly_the_arguments_the_handler_hands_its_builder
     _r, d = _row(db)
     assert len(seen) == 1 and isinstance(seen[0], dict), seen
     assert {k: d["asked"].get(k, "missing") for k in seen[0]} == seen[0], (seen[0], d["asked"])
-    assert len(d["asked"]) == 16                          # every used argument held, though 20 others came first
+    assert _kept(d["asked"]) == 16                        # every used argument held, though 20 others came first
 
 
 # -- D7: a refused value is text, never a target ---------------------------------------------------------
@@ -217,7 +223,7 @@ def test_d12_a_nul_in_another_name_keeps_the_read():
         _call("game", "match_id=" + MATCH + "&x%00y=v%00w", db)
     assert e.value.status_code == 404                     # the read ran: the game is unknown
     _r, d = _row(db)
-    assert d["asked"].get("x\ufffdy") == "v\ufffdw" and d["nul_replaced"] is True, d
+    assert d["asked"]["others"] == [["x\ufffdy", "v\ufffdw"]] and d["nul_replaced"] is True, d
 
 
 def test_d12_a_row_without_a_nul_is_unmarked_control():

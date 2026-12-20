@@ -23,7 +23,7 @@ from test_admin_cheat_page_r2_G_db import (  # noqa: E402,F401  (live: the modul
     EVIDENCE, EXTRA, LANES, R_ONE, R_TWO, REV, Seed, _get, live)
 
 BIG = "9" * 5000
-FINE = {"seat": '{"drift": [3]}', "card": '{"made_up": 1}', "combat": '{"made_up": 1}',
+FINE = {"seat": '{"drift": [3, 0, 0]}', "card": '{"made_up": 1}', "combat": '{"made_up": 1}',
         "identity_clock": '{"made_up": 1}'}
 
 
@@ -142,12 +142,15 @@ def test_rt_13_a_wrong_type_inside_a_record_costs_that_record_alone(live, lane, 
     assert "record_unreadable" not in recs[live.ids["slo"]] and view["records_unreadable"] == 1
 
 
-def test_rt_13_two_records_readable_alone_and_not_together_are_both_left_out_of_the_comparison(live):
-    # the seat view reads `drift` only of two records together: nothing there says which of them is wrong
+def test_rt_13_ru_3_the_record_outside_its_field_check_alone_is_left_out_of_the_comparison(live):
+    # ru U3: each record is read alone against its lane's field checks (cp_record_fault): the one whose
+    # `drift` is a number is unreadable, its partner's healthy record stays in the comparison
     _s, mid, _key = _game(live, "seat", hi_payload='{"drift": 7}')
     view, g, recs = _view(live, mid, "seat")
-    assert [recs[live.ids[x]]["record"] for x in ("slo", "shi")] == [{"drift": [3]}, {"drift": 7}]
-    assert view["records_unreadable"] == 2 and g["comparison"]["records"] == 0
+    assert [recs[live.ids[x]]["record"] for x in ("slo", "shi")] == [{"drift": [3, 0, 0]}, {"drift": 7}]
+    assert recs[live.ids["shi"]]["record_unreadable"] is True and "record_unreadable" not in recs[live.ids["slo"]]
+    assert view["records_unreadable"] == 1 and g["comparison"]["records"] == 1, (view["records_unreadable"],
+                                                                                 g["comparison"])
 
 
 def test_rt_13_a_wrong_record_of_another_pair_under_the_key_costs_this_game_nothing(live):
