@@ -970,8 +970,14 @@ LIVE_COLUMNS_VAR = "CHEAT_PAGE_LIVE_COLUMNS"
 # statement that starts reading another table moves this list on purpose
 TABLES_READ = ("admin_actions", "admin_users", "card_evidence", "card_games", "combat_evidence", "combat_games",
                "flagged_matches", "identity_clock_evidence", "identity_clock_games", "matches", "players",
-               "review_cursor", "review_seen", "review_sitting_dirty", "runtime_settings", "seat_evidence",
+               # R2 29 (W2): the population filter pop.completed_series joins ranked_series (popf)
+               "ranked_series", "review_cursor", "review_seen", "review_sitting_dirty", "runtime_settings", "seat_evidence",
                "seat_evidence_findings", "seat_evidence_games")
+# R2 29 (W2): ranked_series is read only for pop.completed_series (id, status, invalidated_at); live
+# holds invalidation_reason as text where the migrations give varchar. Exempt because the page never
+# reads that column, and varchar and text are one text family on PostgreSQL; only while no statement
+# names the column (the test asserts it). The drift itself is filed for a later batch.
+KNOWN_DRIFT = {"ranked_series.invalidation_reason: case varchar, live text": "invalidation_reason"}
 _TABLE_REF = re.compile(r"\b(?:FROM|JOIN|INTO)\s+([a-z_][a-z0-9_]*)\b(?!\()", re.I)
 
 
@@ -1028,6 +1034,10 @@ def test_d_the_case_schema_matches_the_live_columns(live):
     texts = list(module_statements().values()) + list(borrowed_statements().values())
     named = {t for s in texts for t in _TABLE_REF.findall(s)} & set(case)
     diffs = column_differences(sorted(named | set(TABLES_READ)), case, live_cols)
+    # a drift is let through only in a column that no statement of the module names
+    for d, col in KNOWN_DRIFT.items():
+        assert not any(col in s for s in texts), d
+    diffs = [d for d in diffs if d not in KNOWN_DRIFT]
     extra = sorted("%s.%s" % (t, c) for t in TABLES_READ for c in live_cols.get(t, {}) if c not in case.get(t, {}))
     print("LIVE-COLUMNS: tables named %s; differences: %s; live columns the case lacks: %s"
           % (sorted(named), diffs, extra))

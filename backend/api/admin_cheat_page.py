@@ -1657,23 +1657,63 @@ JUDGED_SQL = _judged_sql()
 # window, `:wdays` (rule_window; null: the pass-wide base), and its games_judged
 # are counted there too (the 'judged' rows). /player and /players take a
 # finding's game as fired by the same test (in_base_test, Z5-i).
+# R2 29 (W2): a sitting rule's population also carries its FILTERS
+# (`filters` of the loaded rule, each a review_measures population entry: a
+# join and a where over the match row `m`, review_measures._pop). `popf` holds
+# each sitting-base game that passes each filter, by the registry's own join
+# and where; `rf` holds each loaded rule id's filter names (:frids, :fnames,
+# rule_filters). A game is in a check's base only when it passes every filter
+# of that check (pop_filter_test).
+def _population_filters():
+    """[(name, join, where)] of every population filter the measures define
+    (review_measures.REGISTRY, kind 'population'), sorted by name."""
+    import review_measures as _rm
+    out = []
+    for name in sorted(n for n, e in _rm.REGISTRY.items() if e.kind == "population"):
+        join, where = _rm.REGISTRY[name].data
+        if "'" in name:
+            raise ValueError("population filter name with a quote: " + name)
+        out.append((name, join, where))
+    return out
+
+
+def _popf_cte():
+    arms = ["SELECT CAST('%s' AS text) f, m.id FROM matches m %s WHERE m.id IN (SELECT id FROM s_j) AND (%s)"
+            % (name, join, where) for name, join, where in _population_filters()]
+    if not arms:
+        arms = ["SELECT CAST(NULL AS text) f, CAST(NULL AS uuid) id WHERE false"]
+    return "popf AS (" + "\n          UNION ALL ".join(arms) + ")"
+
+
 BASE_CTES = (judged_ctes() + ",\n" + SITTING_JUDGED + ",\n"
              "base AS (" + " UNION ALL ".join("SELECT CAST('%s' AS text) b, id FROM j_%s" % (l, l) for l in LANES)
              + "\n         UNION ALL SELECT CAST('sitting' AS text), id FROM s_j),\n"
              "map AS (SELECT x.rule_id, x.cheat, x.base, x.wdays\n"
              "          FROM unnest(CAST(:rids AS varchar[]), CAST(:cheats AS varchar[]), CAST(:bases AS text[]),\n"
              "                      CAST(:wdays AS int[]))\n"
-             "               AS x(rule_id, cheat, base, wdays))")
+             "               AS x(rule_id, cheat, base, wdays)),\n"
+             + _popf_cte() + ",\n"
+             "rf AS (SELECT y.rule_id, y.f FROM unnest(CAST(:frids AS varchar[]), CAST(:fnames AS text[]))\n"
+             "              AS y(rule_id, f))")
+
+
+def pop_filter_test(rule_col, match_col):
+    """True when the game passes every population filter of the rule (rf),
+    by the filter's own test (popf). A rule with no filter: true."""
+    return ("NOT EXISTS (SELECT 1 FROM rf WHERE rf.rule_id = %s AND NOT EXISTS "
+            "(SELECT 1 FROM popf WHERE popf.f = rf.f AND popf.id = %s))" % (rule_col, match_col))
 
 
 def in_base_test(rule_col, match_col, ended_col):
     """True when the finding (its rule id, game id and game end time) has its
     game in its check's own base: the check's lane's j_<lane>, or s_j inside
-    a sitting check's own window. No base bound (a check that is not counted,
-    a rule id outside the loaded set): no game."""
+    a sitting check's own window and its own population filters. No base
+    bound (a check that is not counted, a rule id outside the loaded set): no
+    game."""
     return ("EXISTS (SELECT 1 FROM map JOIN base ON base.b = map.base "
             "WHERE map.rule_id = %s AND base.id = %s AND (map.wdays IS NULL OR %s > "
-            "CAST(:now AS timestamptz) - make_interval(days => map.wdays)))" % (rule_col, match_col, ended_col))
+            "CAST(:now AS timestamptz) - make_interval(days => map.wdays)) AND %s)"
+            % (rule_col, match_col, ended_col, pop_filter_test("map.rule_id", "base.id")))
 
 
 RULE_STATS_SQL = """
@@ -1702,6 +1742,7 @@ SELECT CAST('judged' AS text), map.rule_id, count(*), CAST(NULL AS bigint), CAST
        CAST(NULL AS bigint)
   FROM map JOIN s_j ON map.wdays IS NOT NULL JOIN m ON m.id = s_j.id
  WHERE m.ended_at > CAST(:now AS timestamptz) - make_interval(days => map.wdays)
+   AND """ + pop_filter_test("map.rule_id", "s_j.id") + """
  GROUP BY map.rule_id"""
 RULE_DAILY_SQL = """
 SELECT f.rule_id, (m.ended_at AT TIME ZONE 'UTC')::date AS day, count(*) n
@@ -1727,14 +1768,27 @@ def rule_window(rule):
     return w if isinstance(w, int) and not isinstance(w, bool) and w > 0 else None
 
 
+def rule_filters(rule):
+    """A sitting rule's population filter names: `filters` of the loaded
+    rule, as given (a name no population entry defines passes no game in
+    popf), else []."""
+    sit = getattr(rule, "sitting", None) if rule.scope == "sitting" else None
+    args = sit[1] if isinstance(sit, (tuple, list)) and len(sit) > 1 else None
+    f = args.get("filters") if isinstance(args, dict) else None
+    return [str(x) for x in f] if isinstance(f, (list, tuple)) else []
+
+
 def base_binds(rules_by_id):
     """The binds of BASE_CTES' `map`: per loaded rule id its cheat, its base
     (rule_base; none for a check that is not counted, so it counts no game)
-    and its own window (rule_window)."""
+    and its own window (rule_window); and of `rf`, one (rule id, filter name)
+    pair per population filter of each loaded rule (rule_filters)."""
     rids = sorted(rules_by_id)
+    pairs = [(x, f) for x in rids for f in rule_filters(rules_by_id[x])]
     return {"rids": rids, "cheats": [rule_cheat(rules_by_id[x]) for x in rids],
             "bases": [rule_base(rules_by_id[x]) if rules_by_id[x].effect == "flag" else None for x in rids],
-            "wdays": [rule_window(rules_by_id[x]) for x in rids], "cursor": SITTING_CURSOR}
+            "wdays": [rule_window(rules_by_id[x]) for x in rids], "cursor": SITTING_CURSOR,
+            "frids": [x for x, _f in pairs], "fnames": [f for _x, f in pairs]}
 
 
 def sitting_key(dedup_key):
