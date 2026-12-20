@@ -1327,12 +1327,16 @@ async def cheat_page_html(request: _CpRequest):
 # -- the window: which games every figure counts (ORDER-5 law 3, C1 and C8) ---------
 #
 # ONE text says which games are "in the window": a ranked 1v1 game that ended
-# at or after :since and was not invalidated. Every windowed statement of the
-# reads takes its games through WINDOW_GAME, and takes a finding by the end time
-# of ITS GAME (never by the finding's own computed_at): a finding with no game
-# row is in no window.
+# at or after :since and at or before :now (the answer's own `now`; R2 28: the
+# window is closed at both ends, so a game with a later end time is in no
+# window) and was not invalidated. Every windowed statement of the reads takes
+# its games through WINDOW_GAME, and takes a finding by the end time of ITS
+# GAME (never by the finding's own computed_at): a finding with no game row is
+# in no window. The player view's flags take the same two bounds on their
+# game's end time (PLAYER_FLAGS_SQL).
 WINDOW_GAME = ("m.is_ranked IS TRUE AND m.invalidated_at IS NULL "
-               "AND m.ended_at >= CAST(:since AS timestamptz)")
+               "AND m.ended_at >= CAST(:since AS timestamptz) "
+               "AND m.ended_at <= CAST(:now AS timestamptz)")
 # A game is judged in a lane only when the lane's progress row carries the
 # LOADED revision: a row with no evaluated revision is not judged (C3), and with
 # no rule set loaded :rev is null and no game is judged.
@@ -1509,9 +1513,9 @@ def plugin_rows(rows, rules_by_id, orders):
     return out
 
 
-async def overview_plugins(db, rs, since):
-    """(plugin_rows over the loaded rule set's plugin findings since `since`,
-    whether the bounded scan was full)."""
+async def overview_plugins(db, rs, since, now=None):
+    """(plugin_rows over the loaded rule set's plugin findings of the window
+    `since`..`now`, whether the bounded scan was full)."""
     if rs is None:
         return [], False
     rules_by_id = {r.id: r for r in rs.rules}
@@ -1519,7 +1523,7 @@ async def overview_plugins(db, rs, since):
     if not ids:
         return [], False
     rows = await _cp_rows(db, PLUGIN_FINDINGS_SQL, {"rev": rs.rev, "rules": ids, "since": since,
-                                                 "lim": BOUNDS["SITTING_SCAN"]})
+                                                 "now": now or _cp_now(), "lim": BOUNDS["SITTING_SCAN"]})
     orders = await seat_orders(db, rows, rules_by_id)
     return plugin_rows(rows, rules_by_id, orders), len(rows) >= BOUNDS["SITTING_SCAN"]
 
@@ -1559,7 +1563,8 @@ async def build_overview(db, now=None):
     else:
         summary = "Judging is OFF: the rule set failed to load (%s), so nothing is judged." % (reason or "refused")
     days = BOUNDS["OVERVIEW_DAYS"]
-    by_day = {r["day"]: r for r in await _cp_rows(db, DAYS_SQL, {"since": _since(days, now), "rev": rev})}
+    by_day = {r["day"]: r for r in await _cp_rows(db, DAYS_SQL, {"since": _since(days, now), "now": now,
+                                                                 "rev": rev})}
     hist = (await _cp_rows(db, HISTORY_SQL, {"rev": rev}))
     hist = hist[0] if hist else {}
     history = {"findings": int(hist.get("n") or 0), "rule_sets": int(hist.get("revs") or 0),
@@ -1575,7 +1580,7 @@ async def build_overview(db, now=None):
                          "findings": int(r.get("findings") or 0),
                          "flags_posted": int(r.get("flags") or 0)})
     cov = (await _cp_rows(db, COVERAGE_SQL, {"since": _since(30, now), "since_recent": _since(7, now),
-                                             "rev": rev}))
+                                             "now": now, "rev": rev}))
     c = cov[0] if cov else {}
     coverage = {}
     for label, win in (("7", "recent"), ("30", "all")):
@@ -1587,7 +1592,7 @@ async def build_overview(db, now=None):
     # held: 0. A held check is left out of a rule set when it is built, so
     # the server holds no count of them.
     checks = rule_grades(rs, 0)
-    plugins, plugins_capped = await overview_plugins(db, rs, _since(days, now))
+    plugins, plugins_capped = await overview_plugins(db, rs, _since(days, now), now)
     state, _rev = rules_words(word, rs)
     return {"generated_at": _ae._iso(now), "rules_state": state, "rules_rev": rev,
             "findings_all_time": findings_all_time,
@@ -1757,7 +1762,7 @@ def marked_of(rule, dedup_key, details, pair=None):
     return marked, witness - marked
 
 
-async def _cheats_marked(db, rs, rules_by_id, since):
+async def _cheats_marked(db, rs, rules_by_id, since, now=None):
     """({rule id: steam ids a finding of it names}, {rule id: findings
     read}) over the window's findings of the counted checks that can name a
     player, at most SITTING_SCAN of them (newest first)."""
@@ -1765,7 +1770,7 @@ async def _cheats_marked(db, rs, rules_by_id, since):
     if not ids:
         return {}, {}
     rows = await _cp_rows(db, CHEATS_NAMED_SQL, {"rev": rs.rev, "rules": ids, "since": since,
-                                               "lim": BOUNDS["SITTING_SCAN"]})
+                                               "now": now or _cp_now(), "lim": BOUNDS["SITTING_SCAN"]})
     marked, read = {}, {}
     for it in await _finding_items(db, rows, rules_by_id, rs):
         rid = it["check"]["rule_id"]
@@ -1782,12 +1787,12 @@ async def build_cheats(db, days, now=None):
     state, rev = rules_words(word, rs)
     since = _since(days, now)
     rules_by_id = {r.id: r for r in rs.rules} if rs is not None else {}
-    judged = {r["lane"]: r for r in await _cp_rows(db, JUDGED_SQL, {"since": since, "rev": rev,
+    judged = {r["lane"]: r for r in await _cp_rows(db, JUDGED_SQL, {"since": since, "now": now, "rev": rev,
                                                                     "cursor": SITTING_CURSOR})}
     games_total = int((judged.get("games") or {}).get("n") or 0)
     rids = sorted(rules_by_id)
     stats, by_cheat = {}, {}
-    for r in await _cp_rows(db, RULE_STATS_SQL, {"since": since, "rev": rev, "rids": rids,
+    for r in await _cp_rows(db, RULE_STATS_SQL, {"since": since, "now": now, "rev": rev, "rids": rids,
                                                  "cheats": [rule_cheat(rules_by_id[x]) for x in rids],
                                                  # a check that is not counted has no base: its
                                                  # games_fired is null, so it counts no game
@@ -1798,10 +1803,10 @@ async def build_cheats(db, days, now=None):
         (stats if r["kind"] == "rule" else by_cheat)[r["k"]] = r
     daily_since = _since(BOUNDS["DAILY_DAYS"], now)
     daily = {}
-    for r in await _cp_rows(db, RULE_DAILY_SQL, {"since": daily_since, "rev": rev}):
+    for r in await _cp_rows(db, RULE_DAILY_SQL, {"since": daily_since, "now": now, "rev": rev}):
         daily.setdefault(r["rule_id"], {})[r["day"]] = int(r["n"])
     days_old_first = list(reversed(_day_list(BOUNDS["DAILY_DAYS"], now)))
-    marked, read = await _cheats_marked(db, rs, rules_by_id, since) if rs is not None else ({}, {})
+    marked, read = await _cheats_marked(db, rs, rules_by_id, since, now) if rs is not None else ({}, {})
     groups = {k: [] for k in CHEAT_KEYS}
     for rule in (rs.rules if rs is not None else ()):
         doc = rule_doc(rule)
@@ -2569,7 +2574,7 @@ async def build_findings(db, request, now=None):
         rules = [rule] if rules is None else [x for x in rules if x == rule] or [""]
     pid = str((await _cp_player_id(db, steam))["id"]) if steam else None
     rows = await _cp_rows(db, FINDINGS_SQL, {
-        "before": before, "since": _since(days, now), "rules": rules, "not_rules": not_rules,
+        "before": before, "since": _since(days, now), "now": now, "rules": rules, "not_rules": not_rules,
         "pid": pid, "flags_only": bool(flags_only), "lim": limit + 1,
         "rev": rs.rev if rs is not None else None})
     rules_by_id = {r.id: r for r in rs.rules} if rs is not None else {}
@@ -2935,11 +2940,21 @@ PLAYER_GAMES_SQL = ("WITH " + _PLAYER_WINDOW + ", m AS (SELECT id FROM pm), " + 
 # left uncast on purpose: the server gives it the column's own array type,
 # which is text[] where migration 027 made the table and varchar[] where the
 # ORM did, and `@>` has no form across the two.
+# R2 27: the player view has one clock. A flag counts in the window when ITS
+# GAME ended in the window (the two bounds of WINDOW_GAME), never by the time
+# the flag was posted: a flag whose game row is gone or has no end time is in
+# no window. A flag on a game that was later made invalid stays (an admin
+# acted on that game) and says so: `game_valid` per row, `invalid_total` the
+# count of such flags before the limit.
 PLAYER_FLAGS_SQL = """
-SELECT f.id, f.match_id, f.flag_reason, f.created_at, f.reviewed_at, count(*) OVER () total
+SELECT f.id, f.match_id, f.flag_reason, f.created_at, f.reviewed_at, count(*) OVER () total,
+       (m.invalidated_at IS NULL) game_valid,
+       count(*) FILTER (WHERE m.invalidated_at IS NOT NULL) OVER () invalid_total
   FROM flagged_matches f
+  JOIN matches m ON m.id = f.match_id
  WHERE f.player_steam_ids @> :steams
-   AND f.created_at >= CAST(:since AS timestamptz)
+   AND m.ended_at >= CAST(:since AS timestamptz)
+   AND m.ended_at <= CAST(:now AS timestamptz)
  ORDER BY f.created_at DESC LIMIT CAST(:lim AS int)"""
 
 
@@ -3073,17 +3088,18 @@ async def build_player(db, request, actor, now=None):
     state, rev = rules_words(_w, rs)
     counts = {r["lane"]: int(r["n"] or 0) for r in await _cp_rows(db, PLAYER_GAMES_SQL,
                                                                   {"pid": str(p["id"]), "since": since,
-                                                                   "rev": rev})}
+                                                                   "now": now, "rev": rev})}
     rules_by_id = {r.id: r for r in rs.rules} if rs is not None else {}
     # C5: the totals, the named games and the plugin history read EVERY finding
     # of the player's window games (up to SITTING_SCAN, said by totals_partial);
     # only the list below is cut at PLAYER_FINDINGS.
     scan = BOUNDS["SITTING_SCAN"]
-    rows = await _cp_rows(db, PLAYER_FINDINGS_SQL, {"pid": str(p["id"]), "since": since, "rev": rev,
+    rows = await _cp_rows(db, PLAYER_FINDINGS_SQL, {"pid": str(p["id"]), "since": since, "now": now, "rev": rev,
                                                     "lim": scan + 1})
     totals_partial = len(rows) > scan
     rows = rows[:scan]
-    total = await _cp_rows(db, PLAYER_FINDINGS_TOTAL_SQL, {"pid": str(p["id"]), "since": since, "rev": rev})
+    total = await _cp_rows(db, PLAYER_FINDINGS_TOTAL_SQL, {"pid": str(p["id"]), "since": since, "now": now,
+                                                          "rev": rev})
     findings_total = int(total[0]["n"]) if total else 0
     every = await _finding_items(db, rows, rules_by_id, rs)
     by = _counts_for(p["id"], steam, every)
@@ -3091,13 +3107,14 @@ async def build_player(db, request, actor, now=None):
     plugins = player_plugins(steam, every)
     # a plugin finding that marks this player stands first, then newest first
     items = sorted(every, key=lambda it: 0 if _marks_with_plugin(it, steam) else 1)[:BOUNDS["PLAYER_FINDINGS"]]
-    frows = await _cp_rows(db, PLAYER_FLAGS_SQL, {"steams": [steam], "since": since,
+    frows = await _cp_rows(db, PLAYER_FLAGS_SQL, {"steams": [steam], "since": since, "now": now,
                                                  "lim": BOUNDS["PLAYER_FINDINGS"]})
     # C7: flagged_matches has no subject column (a row lists the game's
     # participants), so no flag is said to be about this player.
     flags = [{"id": str(f["id"]), "match_id": str(f["match_id"]) if f["match_id"] else None,
               "reason": f["flag_reason"], "created_at": _ae._iso(f["created_at"]),
-              "reviewed_at": _ae._iso(f["reviewed_at"]), "about_this_player": None}
+              "reviewed_at": _ae._iso(f["reviewed_at"]), "about_this_player": None,
+              "game_valid": f.get("game_valid") is True}
              for f in frows]
     body = {"generated_at": _ae._iso(now), "rules_state": state, "rules_rev": rev, "days": days,
             "player": {"steam_id": steam, "name": _cp_name(p["display_name"])},
@@ -3114,7 +3131,8 @@ async def build_player(db, request, actor, now=None):
             "findings_total": findings_total,
             "findings_capped": findings_total > len(items),
             "totals_partial": totals_partial,
-            "flags": flags, "flags_total": int(frows[0]["total"]) if frows else 0}
+            "flags": flags, "flags_total": int(frows[0]["total"]) if frows else 0,
+            "flags_on_invalid_games": int(frows[0].get("invalid_total") or 0) if frows else 0}
     return body
 
 
@@ -3164,7 +3182,7 @@ async def build_players(db, request, now=None):
     _w, rs, _r = loaded_rules()
     state, rev = rules_words(_w, rs)
     rules_by_id = {r.id: r for r in rs.rules} if rs is not None else {}
-    rows = await _cp_rows(db, PLAYERS_SQL, {"since": _since(days, now), "scan": BOUNDS["SITTING_SCAN"],
+    rows = await _cp_rows(db, PLAYERS_SQL, {"since": _since(days, now), "now": now, "scan": BOUNDS["SITTING_SCAN"],
                                          "rev": rev})
     orders = await seat_orders(db, rows, rules_by_id)
     acc = {}

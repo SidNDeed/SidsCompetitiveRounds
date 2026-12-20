@@ -623,7 +623,7 @@ def _explain(live, sql, binds):
 
 def test_r1_41_player_flags_statement_is_served_by_the_array_index(live):
     binds = {"steams": "'{%s}'" % S_A, "steam": "'%s'" % S_A, "since": "'2026-01-01T00:00:00+00:00'",
-             "lim": "100"}
+             "now": "'2099-01-01T00:00:00+00:00'", "lim": "100"}
     plan = _explain(live, cp.PLAYER_FLAGS_SQL, binds)
     assert "idx_flagged_matches_steam_ids" in plan, plan
     # control: the scalar `= ANY(array)` form is not served by it

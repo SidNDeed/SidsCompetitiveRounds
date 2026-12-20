@@ -1050,16 +1050,17 @@ async def _udt(db, table, column):
 
 
 def test_d_the_flag_statements_return_the_planted_rows_on_text_and_on_varchar_arrays(live, data):
-    since = datetime.now(timezone.utc) - timedelta(days=30)
+    now = datetime.now(timezone.utc)
+    since = now - timedelta(days=30)
 
     async def go():
         out = {}
         async with live.sm() as db:
             out["type"] = await _udt(db, "flagged_matches", "player_steam_ids")
             out["player"] = [str(r["id"]) for r in await cp._cp_rows(
-                db, cp.PLAYER_FLAGS_SQL, {"steams": [data.sa], "since": since, "lim": 100})]
+                db, cp.PLAYER_FLAGS_SQL, {"steams": [data.sa], "since": since, "now": now, "lim": 100})]
             out["nobody"] = await cp._cp_rows(
-                db, cp.PLAYER_FLAGS_SQL, {"steams": [S_ADMIN], "since": since, "lim": 100})
+                db, cp.PLAYER_FLAGS_SQL, {"steams": [S_ADMIN], "since": since, "now": now, "lim": 100})
             out["game"] = [str(r["id"]) for r in await cp._cp_rows(
                 db, cp.GAME_FLAGS_SQL, {"mid": data.g1, "lim": 50})]
         # the ORM's type, inside one transaction of its own only: the same uncast bind. A connection of
@@ -1070,9 +1071,9 @@ def test_d_the_flag_statements_return_the_planted_rows_on_text_and_on_varchar_ar
                                   "TYPE varchar[] USING player_steam_ids::varchar[]"))
             out["type_v"] = await _udt(db, "flagged_matches", "player_steam_ids")
             out["player_v"] = [str(r["id"]) for r in await cp._cp_rows(
-                db, cp.PLAYER_FLAGS_SQL, {"steams": [data.sb], "since": since, "lim": 100})]
+                db, cp.PLAYER_FLAGS_SQL, {"steams": [data.sb], "since": since, "now": now, "lim": 100})]
             out["nobody_v"] = await cp._cp_rows(
-                db, cp.PLAYER_FLAGS_SQL, {"steams": [S_ADMIN], "since": since, "lim": 100})
+                db, cp.PLAYER_FLAGS_SQL, {"steams": [S_ADMIN], "since": since, "now": now, "lim": 100})
             await db.rollback()
         async with live.sm() as db:
             out["type_after"] = await _udt(db, "flagged_matches", "player_steam_ids")
