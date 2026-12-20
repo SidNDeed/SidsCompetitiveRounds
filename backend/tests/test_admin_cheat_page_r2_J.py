@@ -269,3 +269,25 @@ def check_30_the_summary_counts_games_judged_under_the_loaded_rule_set(html):
 def test_r2_30_the_summary_counts_games_judged_under_the_loaded_rule_set():
     check_30_the_summary_counts_games_judged_under_the_loaded_rule_set(page.CHEAT_PAGE_HTML)
 
+
+
+# ── 31: the group Other shows what the answer holds ─────────────────────────
+def check_31_other_shows_findings_of_a_check_the_rule_set_does_not_contain(html):
+    c = th._cheats([th._check("rx1", 0, 100)])
+    c["cheats"].append({"key": "other", "name": "Other checks", "order": 99, "words": None, "games_fired": 1,
+                        "findings": 1, "checks": []})
+    c["cheats"].append({"key": "card_draw", "name": "Card draw RNG", "order": 2, "words": None, "games_fired": 0,
+                        "findings": 0, "checks": []})
+    out = _run(html, "#t=tok&tab=cheats", [("/overview", 200, th._overview()), ("/cheats", 200, c)])
+    v = out["view"]
+    other = v[v.index("Other checks"):]
+    assert "1 finding of a check this rule set does not contain" in other, other
+    assert "fired on 1 game" in other, other
+    assert "no check yet" not in other and "nothing about it can show up" not in other, other
+    # Control: a cheat with no check and nothing fired still says so.
+    card = v[v.index("Card draw RNG"):v.index("Aimbot")]
+    assert "no check yet" in card and "No check looks for this yet" in card, card
+
+
+def test_r2_31_other_shows_findings_of_a_check_the_rule_set_does_not_contain():
+    check_31_other_shows_findings_of_a_check_the_rule_set_does_not_contain(page.CHEAT_PAGE_HTML)

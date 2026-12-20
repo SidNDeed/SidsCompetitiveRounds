@@ -1338,13 +1338,18 @@ async function viewCheats(stale){
   if(!groups.length){add(viewEl,emptyBox("The server sent no cheat list."));return;}
   groups.forEach(function(g,i){
     const checks=Array.isArray(g.checks)?g.checks:[];
-    const gf=num(g.games_fired);
+    const gf=num(g.games_fired), nf=num(g.findings)||0;
+    // A group with no check of the loaded rule set can still hold findings (a check id this rule set does not
+    // contain, under Other): it shows what the answer holds.
+    const foreign=!checks.length&&(nf>0||(gf||0)>0);
     const head=el("div",{class:"hd"},[el("div",{class:"row"},[el("span",{class:"no",text:g.key==="other"?"":String(num(g.order)||i+1)+"."}),
       el("h3",{style:"margin:0",text:g.name||cheatName(g.key)}),
-      el("span",{class:"muted",text:checks.length?(plural(checks.length,"check","checks")+(gf?", fired on "+plural(gf,"game","games")+" ("+plural(num(g.findings)||0,"finding","findings")+")":", nothing fired")):"no check yet"})]),
+      el("span",{class:"muted",text:checks.length?(plural(checks.length,"check","checks")+(gf?", fired on "+plural(gf,"game","games")+" ("+plural(nf,"finding","findings")+")":", nothing fired")):
+        (foreign?"fired on "+plural(gf||0,"game","games")+" ("+plural(nf,"finding","findings")+")":"no check yet")})]),
       g.words?el("div",{class:"muted",text:g.words}):null]);
     const box=el("section",{class:"cheat","aria-label":g.name||cheatName(g.key)},[head]);
-    if(!checks.length)add(box,el("div",{class:"check"},[el("div",{class:"muted",text:"No check looks for this yet, so nothing about it can show up on this page."})]));
+    if(foreign)add(box,el("div",{class:"check"},[el("div",{text:plural(nf,"finding","findings")+" of a check this rule set does not contain."})]));
+    else if(!checks.length)add(box,el("div",{class:"check"},[el("div",{class:"muted",text:"No check looks for this yet, so nothing about it can show up on this page."})]));
     // Checks that fired get a full block; the quiet ones and the context notes stand in one short list each.
     const fired=checks.filter(function(k){return k.counted!==false&&num(k.games_fired);});
     const quiet=checks.filter(function(k){return k.counted!==false&&!num(k.games_fired);});
