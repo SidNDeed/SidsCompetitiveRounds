@@ -1866,18 +1866,18 @@ async function viewGame(id,stale){
   const cols=Array.isArray(r.columns)?r.columns:[];
   const rounds=Array.isArray(g.rounds)?g.rounds:null;
   const names=cols.map(function(c){return (c.player&&(c.player.name||c.player.steam_id))||"unknown player";});
-  // Every finding the answer holds, once. A finding stands in a player's column only when it names that player
-  // (marked true in a "named" finding); every other one stands in the shared panel, whichever list it came in.
+  // Every finding the answer holds, once. A finding stands in the column of EVERY player it names (marked true
+  // in a "named" finding); one that names nobody stands in the shared panel, whichever list it came in.
   const seen={},shared=[],about=cols.map(function(){return [];}),wit=cols.map(function(){return [];});
   function key(f){return (f&&f.id!==undefined&&f.id!==null)?"i"+f.id:null;}
   function place(f){
     if(!f||typeof f!=="object")return;
     const k=key(f);if(k&&seen[k])return;if(k)seen[k]=1;
     const ps=Array.isArray(f.players)?f.players:[];
-    let at=-1;
+    const at=[];
     cols.forEach(function(col,i){const sid=col.player&&col.player.steam_id;
-      const me=ps.filter(function(q){return q&&q.steam_id===sid;})[0];if(at<0&&roleOf(me,f)==="marked")at=i;});
-    if(at>=0)about[at].push(f);else shared.push(f);
+      const me=ps.filter(function(q){return q&&q.steam_id===sid;})[0];if(roleOf(me,f)==="marked")at.push(i);});
+    if(at.length)at.forEach(function(i){about[i].push(f);});else shared.push(f);
   }
   cols.forEach(function(col){(Array.isArray(col.findings)?col.findings:[]).forEach(place);});
   (Array.isArray(r.both)?r.both:[]).forEach(place);
