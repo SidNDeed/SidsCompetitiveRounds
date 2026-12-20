@@ -2698,22 +2698,58 @@ async def build_game(db, request, actor, now=None):
             "findings_total": findings_total,
             "flags": flags, "flags_total": int(frows[0]["total"]) if frows else 0}
     if _int_arg(request, "full", 0, 0, 1):
+        # R2 12: a view shows only the game's own listed findings (each stored with this match id)
+        finding_keys = frozenset((r.get("dedup_key"), r.get("rule_id")) for r in rows)
+        pair = tuple(sorted(pids))            # (lo, hi): canonical uuid text orders as PostgreSQL does
         body["views"] = _loaded_views(await lane_views(db, str(match_id), rs, g["photon_room_id"],
-                                                       {g["s1"], g["s2"]}), rev)
+                                                       {g["s1"], g["s2"]}, pair, finding_keys), rev)
     return body
 
 
-def game_only_view(view, match_id, room, steams):
+def view_finding_key(lane, key, lo, hi):
+    """The finding key (dedup_key) under which `lane` stores the findings of
+    the game (stable key, pair lo-hi): seat_evidence.evaluate_one :609,
+    card_evidence.game_key, combat_evidence.dedup_key,
+    identity_clock_evidence.ice_dedup_key."""
+    import card_evidence as _cev
+    import combat_evidence as _cbev
+    import identity_clock_evidence as _ice
+    if lane == "card":
+        return _cev.game_key(key, lo, hi)
+    if lane == "combat":
+        return _cbev.dedup_key(key, lo, hi)
+    if lane == "identity_clock":
+        return _ice.ice_dedup_key(key, lo, hi)
+    return "%s|%s|%s" % (key, lo, hi)
+
+
+def _only_findings(node, fkey, finding_keys):
+    """`node` with every `findings` list in it kept to the finding objects
+    whose (fkey, rule id) is one of `finding_keys`."""
+    if isinstance(node, dict):
+        return {k: ([x for x in v if isinstance(x, dict) and (fkey, x.get("rule_id")) in finding_keys]
+                    if k == "findings" and isinstance(v, list) else _only_findings(v, fkey, finding_keys))
+                for k, v in node.items()}
+    if isinstance(node, list):
+        return [_only_findings(x, fkey, finding_keys) for x in node]
+    return node
+
+
+def game_only_view(view, match_id, room, steams, *, lane, pair, finding_keys):
     """One admin view cut to THIS game: its `games` entries attached to this
     match, and in each every list of records (`records`, combat's
     `other_attachment`) cut to the records of this pair (`steams`, the two
     Steam ids) whose attach key is this game's room. A view follows the
     stable key into every pair under it; the page shows only this game's.
-    An entry with no match (its lane has no game row attaching it) is this
-    game's when it holds records and every one is this pair's in this room,
-    the same rule as the game's record columns; it is kept whole, since
-    nothing it derives can read another game's record. Any other entry with
-    no match, and every entry of another match, is left out."""
+    An entry with no match (its lane has no game row attaching it), and
+    every entry of another match, is left out: a record is shown in exactly
+    the game its lane attaches it to, the rule of the game's record columns
+    (R2 24, _records_sql). In each kept entry every `findings` list keeps
+    only the findings that are this game's (R2 12): (the entry's finding
+    key in `lane` for its stable key and `pair` (lo, hi), rule id) in
+    `finding_keys`, the keys of the game's own listed findings, each stored
+    with this game's match id. A finding the view lists by its key alone
+    whose stored match is another game is never shown."""
     if not isinstance(view, dict) or not isinstance(view.get("games"), list):
         return view
 
@@ -2724,29 +2760,26 @@ def game_only_view(view, match_id, room, steams):
     def record_lists(g):
         return [k for k, v in g.items()
                 if isinstance(v, list) and any(isinstance(x, dict) and "seat_steam_id" in x for x in v)]
+    keys = frozenset(finding_keys or ())
     kept = []
     for g in view["games"]:
-        if not isinstance(g, dict):
-            continue
-        if g.get("match_id") is None:
-            lists = record_lists(g)
-            if lists and all(mine(x) for k in lists for x in g[k]):
-                kept.append(g)
+        if not isinstance(g, dict) or g.get("match_id") is None:
             continue
         if str(g["match_id"]) != str(match_id):
             continue
         g = dict(g)
         for k in record_lists(g):
             g[k] = [x for x in g[k] if mine(x)]
-        kept.append(g)
+        kept.append(_only_findings(g, view_finding_key(lane, g.get("stable_game_key"), pair[0], pair[1]), keys))
     return dict(view, games=kept)
 
 
-async def lane_views(db, match_id, rs, room, steams):
+async def lane_views(db, match_id, rs, room, steams, pair, finding_keys):
     """`full=1`: the four existing admin evidence views of this game
     (seat_evidence.admin_view, card_evidence.admin_view,
     combat_evidence.admin_view, identity_clock_evidence.ice_admin_view), each
-    cut to this game by game_only_view. A view that fails is
+    cut to this game by game_only_view (`pair` and `finding_keys` as it takes
+    them). A view that fails is
     `{"error": <class>}` and the others still run: each runs inside a
     savepoint, so a failed statement is undone to the savepoint and the
     read's own transaction and snapshot stay as they were."""
@@ -2763,7 +2796,8 @@ async def lane_views(db, match_id, rs, room, steams):
         try:
             async with db.begin_nested():
                 view = await call()
-            out[lane] = game_only_view(view, match_id, room, steams)
+            out[lane] = game_only_view(view, match_id, room, steams, lane=lane, pair=pair,
+                                       finding_keys=finding_keys)
         except Exception as exc:              # noqa: BLE001 -- one view cannot stop the others
             out[lane] = {"error": type(exc).__name__}
     return out
