@@ -206,3 +206,25 @@ def check_36_a_later_page_of_another_rule_set_restarts_the_list(html):
 
 def test_r2_36_a_later_page_of_another_rule_set_restarts_the_list():
     check_36_a_later_page_of_another_rule_set_restarts_the_list(page.CHEAT_PAGE_HTML)
+
+
+# ── 46: the Cheat list view writes nothing into the per-window cache ─────────
+def check_46_reopening_reads_fresh_numbers(html):
+    first = th._cheats([th._check("rx1", 5, 100)])
+    second = th._cheats([th._check("rx1", 7, 300)])
+    routes = [("/overview", 200, th._overview()), ("/cheats", None, [[200, first], [200, second]], "seq"),
+              ("/findings", 200, th._findings_answer([th._finding(1, rule="rx1")]))]
+    # The Cheat list, then Findings for the same window: the findings' rate is from a fresh read, not the list's.
+    out = _run(html, "#t=tok&tab=cheats", routes, clicks=["Findings"])
+    assert "Seen in 5 of 100 judged games" in out["firstView"], out["firstView"]
+    assert "Seen in 7 of 300 judged games" in out["view"], out["view"]
+    assert "of 100 judged" not in out["view"], out["view"]
+    assert sum(1 for c in out["calls"] if "/cheats" in c) == 2, out["calls"]
+    # Control: the findings view still keeps its own window's list (back to Cheat list and Findings again: one
+    # more read for the Cheat list, none for Findings).
+    out = _run(html, "#t=tok&tab=cheats", routes, clicks=["Findings", "Cheat list", "Findings"])
+    assert sum(1 for c in out["calls"] if "/cheats" in c) == 3, out["calls"]
+
+
+def test_r2_46_reopening_reads_fresh_numbers():
+    check_46_reopening_reads_fresh_numbers(page.CHEAT_PAGE_HTML)

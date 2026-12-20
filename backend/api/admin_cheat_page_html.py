@@ -998,7 +998,9 @@ const FDEF={days:30,cheat:"",rule:"",player:"",flags_only:false,group:true};
 const S={tab:FRAG.tab||"overview",view:FRAG.game?{kind:"game",id:FRAG.game}:(FRAG.player?{kind:"player",id:FRAG.player}:null),
   f:Object.assign({},FDEF),cheatsDays:30,playersDays:30};
 let OVERVIEW=null, OVERVIEW_P=null, SEQ=0;
-// The cheat list, kept per window: one answer per number of days. CHEATS is the answer for the window of the view
+// The cheat list, kept per window for the findings, player and game views (cheatsFor): one answer per number of
+// days. The Cheat list view reads its own answer every time and writes nothing here, so it always shows fresh
+// numbers and the other views read their own. CHEATS is the answer for the window of the view
 // on screen, or null; render() clears it, so no view borrows a rate from another window. rateOf() also refuses a
 // check whose cheat list is of another rule set than the finding.
 const CHEATS_BY={};
@@ -1319,7 +1321,7 @@ async function viewCheats(stale){
   let c;
   try{c=await api("/cheats",{days:days});}catch(e){fail(stale,viewEl,"the cheat list",e);return;}
   if(stale())return;
-  CHEATS_BY[String(days)]=c;CHEATS=c;clear(viewEl);
+  CHEATS=c;clear(viewEl);
   add(viewEl,el("h2",{text:"Your cheats, in your order, and the checks that look for each"}));
   add(viewEl,el("p",{class:"lead muted",text:"Each check says in one sentence what it looks at, when it fires, and how often it fires. The rate is what one mark is worth: the rarer the check, the more one mark means."}));
   add(viewEl,el("div",{class:"filters"},[el("label",{class:"f"},["Window",daysSelect(days,[7,30,90],function(d){go({cheatsDays:d});},"Window for the cheat list")])]));
