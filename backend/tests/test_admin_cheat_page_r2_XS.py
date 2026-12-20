@@ -162,8 +162,10 @@ def test_xs_c1_a_rate_finding_keyed_to_a_non_player_marks_nobody_in_any_count(mo
         # /player: games_named and each cheat's named split (build_player: games_split, _counts_for)
         assert cp.games_split(STEAM_A, [it])["games_named"] == want, dk
         assert cp.games_split(STEAM_B, [it])["games_named"] == 0, dk
-        assert cp.split_games(cp._counts_for(PA, STEAM_A, [it])["aimbot"]["classes"])["games_named"] == want, dk
-        assert cp.split_games(cp._counts_for(PB, STEAM_B, [it])["aimbot"]["classes"])["games_named"] == 0, dk
+        # (lane W's base_ids: the finding is inside its check's base, so only the marking decides)
+        inb = {it["id"]}
+        assert cp.split_games(cp._counts_for(PA, STEAM_A, [it], inb)["aimbot"]["classes"])["games_named"] == want, dk
+        assert cp.split_games(cp._counts_for(PB, STEAM_B, [it], inb)["aimbot"]["classes"])["games_named"] == 0, dk
         # /players: its own about_of over PLAYERS_SQL's rows
         body = _run(cp.build_players(_DB([row]), _Req()))
         rows = {p["steam_id"]: p for p in body["players"]}

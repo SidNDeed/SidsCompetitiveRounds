@@ -45,7 +45,7 @@ ROOT = fb.ROOT
 STEAM, STEAM2, MATCH = fb.STEAM, fb.STEAM2, fb.MATCH
 PID2 = "00000000-0000-4000-8000-0000000000c2"          # made up
 JUNK = "&".join("x%02d=1" % i for i in range(20))
-BEFORE_DEFAULT = 4611686018427387904                    # 2 ** 62, the findings read's cursor default
+BEFORE_DEFAULT = None                    # the findings read's cursor default: none, no bound (R2 44)
 
 
 @pytest.fixture(autouse=True)

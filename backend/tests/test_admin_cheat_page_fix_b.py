@@ -310,7 +310,7 @@ def test_r1_3_findings_filtered_to_one_player_writes_its_row_before_the_read(mon
     details = json.loads(row["details"])
     # lane DX, D1: the row holds every argument the read used, as parsed, defaults included
     assert details["shape"] == "findings" and details["asked"] == {
-        "days": 30, "limit": 50, "before": 4611686018427387904, "flags_only": 0, "cheat": None, "rule": None,
+        "days": 30, "limit": 50, "before": None, "flags_only": 0, "cheat": None, "rule": None,
         "player": STEAM2}
     ins, com = _audit_then_read(db, "findings")
     read = db.index(lambda e: e == ("read", "findings"))

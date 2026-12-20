@@ -230,7 +230,7 @@ def test_16_without_other_names_the_row_holds_exactly_what_was_sent_control(monk
     fb._handle("findings", fb._req(ROOT + "findings", query=("days=30&player=" + STEAM2).encode(),
                                    token=fb._token()), db)
     assert json.loads(db.audit_rows[0]["details"])["asked"] == {
-        "days": 30, "limit": 50, "before": 4611686018427387904, "flags_only": 0, "cheat": None, "rule": None,
+        "days": 30, "limit": 50, "before": None, "flags_only": 0, "cheat": None, "rule": None,
         "player": STEAM2}
 
 
