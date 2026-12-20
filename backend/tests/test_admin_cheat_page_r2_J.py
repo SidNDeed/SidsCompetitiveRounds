@@ -228,3 +228,44 @@ def check_46_reopening_reads_fresh_numbers(html):
 
 def test_r2_46_reopening_reads_fresh_numbers():
     check_46_reopening_reads_fresh_numbers(page.CHEAT_PAGE_HTML)
+
+
+# ── 30: the cheat list's summary is the loaded rule set's count ──────────────
+def _lines_with(v, text):
+    return [ln for ln in v.split("\n") if text in ln]
+
+
+def check_30_the_summary_counts_games_judged_under_the_loaded_rule_set(html):
+    # The only combat game was judged under a retired rule set: 1 of every rule set, 0 of the loaded one.
+    c = th._cheats([th._check("rx1", 0, 0)])
+    c.update(games_judged={"combat": 1}, games_judged_this_rule_set={"combat": 0})
+    out = _run(html, "#t=tok&tab=cheats", [("/overview", 200, th._overview()), ("/cheats", 200, c)])
+    v = out["view"]
+    loaded = _lines_with(v, "under the loaded rule set, of the games that ended in the last 30 days")
+    assert loaded == ["Games judged under the loaded rule set, of the games that ended in the last 30 days: "
+                      "Combat evidence 0."], v
+    # The count of every rule set stands only in its own words.
+    for ln in _lines_with(v, "Combat evidence 1"):
+        assert "any rule set, retired ones included" in ln, ln
+    assert _lines_with(v, "Combat evidence 1"), v
+    assert "No data yet: no game that ended in the last 30 days was judged under the loaded rule set." in v, v
+    # Control: the two counts equal: one line, no second count, no "no data" box.
+    c2 = th._cheats([th._check("rx1", 1, 100)])
+    c2.update(games_judged={"combat": 100}, games_judged_this_rule_set={"combat": 100})
+    out = _run(html, "#t=tok&tab=cheats", [("/overview", 200, th._overview()), ("/cheats", 200, c2)])
+    v = out["view"]
+    assert _lines_with(v, "Combat evidence 100") == [
+        "Games judged under the loaded rule set, of the games that ended in the last 30 days: Combat evidence 100."], v
+    assert "any rule set" not in v and "No data yet" not in v, v
+    # An answer without the loaded rule set's count: its one count is said as every rule set's.
+    c3 = th._cheats([th._check("rx1", 1, 100)])
+    out = _run(html, "#t=tok&tab=cheats", [("/overview", 200, th._overview()), ("/cheats", 200, c3)])
+    v = out["view"]
+    assert "under the loaded rule set" not in v, v
+    assert _lines_with(v, "Combat evidence 100") and all(
+        "any rule set" in ln for ln in _lines_with(v, "Combat evidence 100")), v
+
+
+def test_r2_30_the_summary_counts_games_judged_under_the_loaded_rule_set():
+    check_30_the_summary_counts_games_judged_under_the_loaded_rule_set(page.CHEAT_PAGE_HTML)
+
