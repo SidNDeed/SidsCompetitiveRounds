@@ -2633,10 +2633,13 @@ def _judged_game_sql(lane):
     """The lane's game rows that name the match, newest judged first. The
     first row is the game's `judged` entry when it carries an evaluated
     revision (C3: a row with none is "not judged"). Over every row before the
-    limit, `keys_total`: the rows (one per stable key: the match fixes the
+    limit: `loaded`, a row carries the loaded revision (R2 26, JUDGED_TEST,
+    the overview's definition; false with no rule set loaded, :rev null),
+    and `keys_total`, the rows (one per stable key: the match fixes the
     pair). Each row's `pairs` counts the seat pairs of its stable key's
     evidence, for full_follow (R2 22); the limit is CP_FULL_KEYS."""
     return ("SELECT g.stable_game_key k, g.evaluated_rev, g.finalized_at, g.processed_at, "
+            "       COALESCE(bool_or(g.evaluated_rev = CAST(:rev AS varchar)) OVER (), false) loaded, "
             "       count(*) OVER () keys_total, "
             "       (SELECT count(*) FROM (SELECT DISTINCT LEAST(e.seat_player_id, e.other_player_id) lo, "
             "                                  GREATEST(e.seat_player_id, e.other_player_id) hi "
@@ -2712,12 +2715,16 @@ async def build_game(db, request, actor, now=None):
                                                      "mod_version": x["header_mod_version"],
                                                      "conflict": x["conflict_at"] is not None} for x in mine],
                                         "records_not_shown": total - len(mine)}
-    judged, follow = {}, {}
+    judged, judged_lanes, follow = {}, {}, {}
     for lane in LANES:
-        j = await _cp_rows(db, _judged_game_sql(lane), {"id": str(match_id), "lim": CP_FULL_KEYS})
+        j = await _cp_rows(db, _judged_game_sql(lane), {"id": str(match_id), "rev": rev, "lim": CP_FULL_KEYS})
         top = j[0] if j and j[0]["evaluated_rev"] is not None else None
         judged[lane] = ({"rev": top["evaluated_rev"], "finalized_at": _ae._iso(top["finalized_at"]),
                          "processed_at": _ae._iso(top["processed_at"])} if top else None)
+        # R2 26: judged under the LOADED rule set (the overview's JUDGED_TEST); none without one
+        this_set = rev is not None and bool(j and j[0]["loaded"])
+        judged_lanes[lane] = {"judged_this_rule_set": this_set,
+                              "judged_rev": rev if this_set else (top["evaluated_rev"] if top else None)}
         follow[lane] = full_follow(j)
     columns, both = [], []
     sides = (("p1", g["s1"], g["n1"]), ("p2", g["s2"], g["n2"]))
@@ -2743,7 +2750,7 @@ async def build_game(db, request, actor, now=None):
                      "mode": "ranked_1v1" if g["is_ranked"] else "casual_1v1",
                      "series_id": str(g["series_id"]) if g["series_id"] else None,
                      "rounds": [g["p1_rounds_won"], g["p2_rounds_won"]]},
-            "columns": columns, "both": both, "judged": judged,
+            "columns": columns, "both": both, "judged": judged, "judged_lanes": judged_lanes,
             "findings_total": findings_total,
             "flags": flags, "flags_total": int(frows[0]["total"]) if frows else 0}
     if _int_arg(request, "full", 0, 0, 1):
