@@ -2347,7 +2347,11 @@ def about_of(rule, row, details, *, orders=None):
     order = None
     if pair is not None and rule is not None and isinstance(details, dict):
         if row.get("scope") == "sitting":
-            marked, witness = marked_of(rule, row.get("dedup_key"), details, pair)
+            # a finding has ONE lane: the lane the answer shows for the stored row (finding_lane, from the
+            # row's own `domain`, which every statement feeding this function selects) must be the loaded
+            # rule's lane; a row that does not carry its domain proves nothing
+            if "domain" in row and finding_lane(row) == rule_lane(rule):
+                marked, witness = marked_of(rule, row.get("dedup_key"), details, pair)
         elif row.get("scope") == "game" and orders is not None and row.get("id") is not None:
             order = orders.get(int(row["id"])) or []
             got = index_about(rule, details.get("items"), order, pair, details.get("truncated", _ABSENT))
@@ -2947,7 +2951,7 @@ async def cheat_page_player(request: _CpRequest, db: _CpAsyncSession = _CpDepend
 # which the first arm already counted.
 PLAYERS_SQL = """
 WITH """ + window_cte("m.id, m.player1_id, m.player2_id, m.photon_room_id") + """,
-f AS (SELECT f.id, f.rule_id, f.scope, f.dedup_key, f.details, f.flag_id, f.match_id,
+f AS (SELECT f.id, f.rule_id, f.scope, f.domain, f.dedup_key, f.details, f.flag_id, f.match_id,
              m.player1_id, m.player2_id, m.photon_room_id room
         FROM seat_evidence_findings f JOIN m ON m.id = f.match_id
        WHERE f.rules_rev = CAST(:rev AS varchar)),
@@ -2960,7 +2964,7 @@ gp AS (SELECT x.p, count(*) games FROM (
           WHERE m.player2_id IN (SELECT p FROM fp) AND m.player2_id IS DISTINCT FROM m.player1_id
             AND """ + WINDOW_GAME + """) x
         GROUP BY x.p)
-SELECT f.id, f.rule_id, f.scope, f.dedup_key, f.details, f.flag_id, f.match_id,
+SELECT f.id, f.rule_id, f.scope, f.domain, f.dedup_key, f.details, f.flag_id, f.match_id,
        f.player1_id, f.player2_id, f.room,
        p1.steam_id s1, p1.display_name n1, p2.steam_id s2, p2.display_name n2,
        g1.games g1, g2.games g2

@@ -292,3 +292,31 @@ def test_xs_c13_a_sitting_key_whose_day_fails_its_form_marks_nobody():
     assert cp.sitting_subjects(SIT_DK, det) == [(PA, PB)]
     ok = _item(rule, det, scope="sitting", dk=SIT_DK)
     assert ok["about_state"] == "named" and cp.games_split(STEAM_A, [ok])["games_named"] == 1
+
+
+# -- C14: the stored lane must be the rule's lane, for sitting findings ---------------------------
+
+def test_xs_c14_a_sitting_finding_stored_in_another_lane_marks_nobody(monkeypatch):
+    rule = _sitting("sitting.rate_vs_own")
+    assert cp.rule_lane(rule) == "seat"
+    monkeypatch.setattr(cp, "loaded_rules", lambda: ("loaded", _RS([rule]), None))
+    det = {"items": [dict(SIT_ITEM)]}
+    for dom in ("combat", "card"):
+        it = _item(rule, det, scope="sitting", dk=SIT_DK, domain=dom)
+        assert it["lane"] == dom
+        assert it["about_state"] == "unknown" and _marks(it) == UNKNOWN, dom
+        assert _no_player_named(it["sentence"]), (dom, it["sentence"])
+        assert cp.games_split(STEAM_A, [it])["games_named"] == 0, dom
+        body = _run(cp.build_players(_DB([_row(rule.id, det, scope="sitting", dk=SIT_DK, domain=dom)]), _Req()))
+        assert {p["steam_id"]: p["games_named"] for p in body["players"]} == {STEAM_A: 0, STEAM_B: 0}, dom
+    # a row that does not say its lane proves nothing (every statement that feeds about_of selects f.domain)
+    bare = _row(rule.id, det, scope="sitting", dk=SIT_DK)
+    del bare["domain"]
+    assert cp.finding_item(bare, {rule.id: rule}, None)["about_state"] == "unknown"
+    assert "f.domain" in cp.PLAYERS_SQL.split("fp AS")[0] and "f.domain" in cp.PLAYERS_SQL.split("SELECT f.id")[-1]
+    # control: the seat lane, stored as 'seat' or as null (seat_evidence.py writes no domain), marks the subject
+    for dom in ("seat", None):
+        ok = _item(rule, det, scope="sitting", dk=SIT_DK, domain=dom)
+        assert ok["about_state"] == "named" and _marks(ok)[0] == ("p1", True, "marked"), dom
+    body = _run(cp.build_players(_DB([_row(rule.id, det, scope="sitting", dk=SIT_DK)]), _Req()))
+    assert {p["steam_id"]: p["games_named"] for p in body["players"]} == {STEAM_A: 1}   # B: no row (named A)
