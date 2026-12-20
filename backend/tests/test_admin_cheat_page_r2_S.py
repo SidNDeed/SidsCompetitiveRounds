@@ -271,6 +271,17 @@ def test_r2_38_a_sitting_fraction_too_large_for_a_float_is_shown_as_no_number():
     assert cp._cp_pct(0.54) == 54.0 and cp._cp_pct(3) == 300.0                     # control
 
 
+def test_r2_38_a_stored_number_that_decodes_as_infinity_is_shown_as_no_number():
+    # PostgreSQL JSONB holds 1e400; json.loads (the driver's decoder) makes it inf, which no JSON answer carries
+    assert json.loads("1e400") == float("inf")
+    rule = _ix_rule("seat")
+    it = _item(rule, {"items": [{"seat": 0, "n": json.loads("1e400")}]}, orders={501: [PA, PB]})
+    assert [n["value"] for n in it["numbers"][0] if n["name"] == "n"] == [None]
+    assert cp._CpJSONResponse(content=it).status_code == 200
+    ok = _item(rule, {"items": [{"seat": 0, "n": 2.5}]}, orders={501: [PA, PB]})           # control
+    assert [n["value"] for n in ok["numbers"][0] if n["name"] == "n"] == [2.5]
+
+
 class _Res:
     def __init__(self, rows):
         self.rows = [dict(r) for r in rows]

@@ -1880,10 +1880,20 @@ SITTING_FRACTIONS = ("rate", "own_rate", "p")      # sitting output columns stor
 
 def _cp_pct(v):
     """The ONE place a stored fraction becomes the percentage the page shows
-    (numbers and sentences alike); None for anything but a number."""
-    if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v or v in (float("inf"), float("-inf")):
+    (numbers and sentences alike); None for anything but a number, and for
+    a stored number that cannot be shown as one (an integer too large for a
+    float, or a result that is not finite): the read still answers."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
         return None
-    return round(100.0 * float(v), 1)
+    try:
+        out = round(100.0 * float(v), 1)
+    except (OverflowError, ValueError, TypeError):
+        return None
+    return None if _cp_not_finite(out) else out
+
+
+def _cp_not_finite(v):
+    return isinstance(v, float) and (v != v or v in (float("inf"), float("-inf")))
 
 
 def sitting_sentence(rule, item, names, day, points=True):
@@ -2337,6 +2347,8 @@ def finding_item(row, rules_by_id, rs, *, orders=None):
             words, unit = units.get(k, (None, None))
             if unit == "percent":            # a sitting fraction, shown as the sentence shows it
                 val = _cp_pct(val)
+            elif _cp_not_finite(val):        # a stored 1e400 decodes as inf: no number JSON can carry
+                val = None
             nums.append({"name": k, "label": words, "value": val, "unit": unit, "compare_to": None})
         numbers.append(nums)
     rendered = None
