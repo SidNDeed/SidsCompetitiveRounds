@@ -1753,6 +1753,11 @@ function groupPlayers(list){
 
 // A total drawn from a cut read: "at least N".
 function atLeast(v,partial){return (partial?"at least ":"")+fmtInt(v);}
+// A count of ONE CLASS of games (from their record, names nobody) drawn from a cut read is not a lower bound:
+// an older finding about the player moves its game into the named count, so the number can also fall. It says
+// what was read instead of "at least".
+function readCount(v,partial){return fmtInt(v)+(partial?" among the findings read":"");}
+const READ_COUNT_NOTE="A count that says \"among the findings read\" counts only the newest 5,000 findings: a game in it may move to another count once older findings are read.";
 // An empty list that was cut says what was read: lead + "; M more were not read." (or "older ones were not read"
 // when the whole count is unknown).
 function readNote(lead,shown,total){const m=(total!==null&&total>shown)?total-shown:null;
@@ -1806,7 +1811,8 @@ async function viewPlayers(stale){
     el("th",{class:"num",text:"Games played"}),el("th",{class:"num",text:"Games with a finding about them"}),
     el("th",{class:"num",text:"Games with a finding from their record, whom not recorded"}),el("th",{class:"num",text:"Games with a finding that names nobody"}),
     el("th",{text:byCheck?"Checks, the rarest first (games about them)":"By cheat (games with a finding, whomever it is about)"}),el("th",{class:"num",text:"Posted to admins"})])),tb]));
-  if(r.scan_capped===true)box.appendChild(el("p",{class:"small warnline",text:"The server stopped counting at its limit, so these counts may be short."}));
+  // A capped scan: the counts about them and the checks can only grow; the two other classes can also fall.
+  if(r.scan_capped===true)box.appendChild(el("p",{class:"small warnline",text:"The server stopped counting at its limit (the newest 5,000 findings), so the counts about them may be short, and a game counted as from their record or as naming nobody may move to another count once older findings are read."}));
 }
 
 /// ── One player over time.
@@ -1845,19 +1851,21 @@ async function viewPlayer(id,stale){
   add(viewEl,el("div",{class:"tiles"},[tile(fmtInt(r.games_played),"ranked 1v1 games played"),
     tile(fmtInt(num(r.games_judged_any)),"games judged"+(gj&&typeof gj==="object"?" (by kind of evidence: "+laneKeys(gj).map(function(k){return laneName(k).replace(" evidence","")+" "+fmtInt(gj[k]);}).join(", ")+")":"")),
     v3?tile(atLeast(r.games_named,part),"games with a finding about this player"):null,
-    v3?tile(atLeast(r.games_source,part),"games with a finding raised from their record; which player it is about is not recorded"):null,
-    v3?tile(atLeast(r.games_unnamed,part),"games with a finding that names nobody"):null,
+    v3?tile(readCount(r.games_source,part),"games with a finding raised from their record; which player it is about is not recorded"):null,
+    v3?tile(readCount(r.games_unnamed,part),"games with a finding that names nobody"):null,
     said?tile((fcut?"at least ":"")+fmtInt(fa.length),"flags about this player posted to admins"):tile(fmtInt(fcut?ftot:flags.length),"flags posted on games this player took part in")]));
   if(part)add(viewEl,el("p",{class:"small warnline",text:"A count that says \"at least\" may be short: only the newest 5,000 findings were read."}));
+  if(part&&v3)add(viewEl,el("p",{class:"small warnline",text:READ_COUNT_NOTE}));
   add(viewEl,el("div",{},[button("Show these findings in the Findings tab",function(){go({tab:"findings",view:null,f:Object.assign({},FDEF,{days:90,player:p.steam_id||id})});},"btn")]));
   const by=Array.isArray(r.by_cheat)?r.by_cheat.filter(function(b){return b&&typeof b==="object";}):[];
   // A table headed as about this player holds only the games whose finding names this player (games_named);
   // the games whose finding names nobody stand apart under their own heading. An older answer without the three
   // counts shows its mixed counts under a heading that says so, never as "about this player".
   const bv3=by.length>0&&by.every(function(b){return num(b.games_named)!==null;});
-  function byTable(heads,cells){const tb=el("tbody");by.forEach(function(b){const vs=cells(b);
+  // moves: the cells count one class of games (they can fall when older findings are read), not a lower bound.
+  function byTable(heads,cells,moves){const tb=el("tbody");by.forEach(function(b){const vs=cells(b);
       add(tb,el("tr",{class:vs.some(function(v){return num(v);})?"":"muted"},[el("td",{"data-label":"Cheat",text:b.name||cheatName(b.key)})]
-        .concat(vs.map(function(v,i){return el("td",{class:"num","data-label":heads[i],text:atLeast(v,part)});}))));});
+        .concat(vs.map(function(v,i){return el("td",{class:"num","data-label":heads[i],text:moves?readCount(v,part):atLeast(v,part)});}))));});
     // Short columns fit a phone, so these stay tables at every width.
     return el("table",{class:"narrow"},[el("thead",{},el("tr",{},[el("th",{text:"Cheat"})].concat(heads.map(function(h){return el("th",{class:"num",text:h});})))),tb]);}
   if(!by.length){add(viewEl,el("h3",{style:"margin-top:16px",text:"By cheat, in your order"}));add(viewEl,emptyBox("The server sent no per-cheat totals."));}
@@ -1866,7 +1874,7 @@ async function viewPlayer(id,stale){
     add(viewEl,byTable(["Games about this player"],function(b){return [b.games_named];}));
     add(viewEl,el("h3",{style:"margin-top:16px",text:"By cheat: this player's games with a finding that names nobody"}));
     add(viewEl,el("p",{class:"small muted",text:"These findings do not say which player they are about, so they are not counted above."}));
-    add(viewEl,byTable(["From their record, whom not recorded","Names nobody"],function(b){return [b.games_source,b.games_unnamed];}));
+    add(viewEl,byTable(["From their record, whom not recorded","Names nobody"],function(b){return [b.games_source,b.games_unnamed];},true));
   }else{
     add(viewEl,el("h3",{style:"margin-top:16px",text:"By cheat, in your order (findings of this player's games, whomever they are about)"}));
     add(viewEl,el("p",{class:"small muted",text:"The server sent one mixed count per cheat, not the three counts; it is not shown as about this player."}));

@@ -192,8 +192,77 @@ def test_c8_mutants_go_red():
 # ==== end of C8 ====
 
 
+# ==== C9: a class count from a cut read says what was read; only a count that can only grow says "at least" ====
+
+_BY_C9 = [{"key": "aimbot", "name": "Aimbot", "findings": 2, "games": 2,
+           "games_named": 0, "games_source": 1, "games_unnamed": 1}]
+_READ_NOTE = ("A count that says \"among the findings read\" counts only the newest 5,000 findings: a game in it "
+              "may move to another count once older findings are read.")
+
+
+def _tile(tiles, cap_start):
+    hits = [t for t in tiles if len(t) == 2 and t[1].startswith(cap_start)]
+    assert len(hits) == 1, (cap_start, tiles)
+    return hits[0][0]
+
+
+def check_c9_class_counts_say_what_was_read(html):
+    kw = dict(games_named=1, games_source=1, games_unnamed=1, by_cheat=_BY_C9)
+    out = _player_view(html, totals_partial=True, **kw)
+    tiles, rows, v = out["tiles"], out["rows"], out["view"]
+    # the named count can only grow: a lower bound
+    assert _tile(tiles, "games with a finding about this player") == "at least 1", tiles
+    # the two other classes can also fall: never "at least"
+    assert _tile(tiles, "games with a finding raised from their record") == "1 among the findings read", tiles
+    assert _tile(tiles, "games with a finding that names nobody") == "1 among the findings read", tiles
+    assert ["Aimbot", "1 among the findings read", "1 among the findings read"] in rows, rows
+    assert ["Aimbot", "at least 0"] in rows, rows
+    assert _READ_NOTE in v, v
+    # control: a complete read shows the bare numbers and neither note
+    out = _player_view(html, totals_partial=False, **kw)
+    assert _tile(out["tiles"], "games with a finding that names nobody") == "1", out["tiles"]
+    assert ["Aimbot", "1", "1"] in out["rows"], out["rows"]
+    assert "among the findings read" not in out["view"] and "at least" not in out["view"], out["view"]
+    # the ranking of a capped scan says that the two other classes may move, not only that counts may be short
+    row = {"steam_id": "pone", "name": "Player One", "games_played": 10, "games_named": 1, "games_source": 1,
+           "games_unnamed": 1, "findings": 3, "flags": 0, "by_cheat": {}, "by_check": []}
+    ans = {"generated_at": "x", "days": 30, "limit": 100, "players": [row], "rules_state": "loaded",
+           "rules_rev": "revA"}
+    out = _run(html, "#t=tok&tab=players", th._base_routes() + [("/players", 200, dict(ans, scan_capped=True))])
+    assert ("a game counted as from their record or as naming nobody may move to another count once older "
+            "findings are read.") in out["view"], out["view"]
+    out = _run(html, "#t=tok&tab=players", th._base_routes() + [("/players", 200, dict(ans, scan_capped=False))])
+    assert "may move to another count" not in out["view"], out["view"]
+
+
+def test_c9_a_class_count_of_a_cut_read_says_what_was_read():
+    check_c9_class_counts_say_what_was_read(page.CHEAT_PAGE_HTML)
+
+
+MUTANTS_C9 = [
+    (check_c9_class_counts_say_what_was_read, "v3?tile(readCount(r.games_source,part),",
+     "v3?tile(atLeast(r.games_source,part),"),
+    (check_c9_class_counts_say_what_was_read, "v3?tile(readCount(r.games_unnamed,part),",
+     "v3?tile(atLeast(r.games_unnamed,part),"),
+    (check_c9_class_counts_say_what_was_read, "text:moves?readCount(v,part):", "text:false?readCount(v,part):"),
+    (check_c9_class_counts_say_what_was_read, "return [b.games_source,b.games_unnamed];},true));",
+     "return [b.games_source,b.games_unnamed];}));"),
+    (check_c9_class_counts_say_what_was_read, "if(part&&v3)add(viewEl,", "if(false)add(viewEl,"),
+    (check_c9_class_counts_say_what_was_read, "(the newest 5,000 findings), so the counts about them may be short, "
+     "and a game counted as from their record or as naming nobody may move to another count once older findings "
+     "are read.", ", so these counts may be short."),
+]
+
+
+def test_c9_mutants_go_red():
+    _check_mutants(MUTANTS_C9)
+
+# ==== end of C9 ====
+
+
 # The lane's step tool (red on the base, green on the tree, every mutant red) reads this table.
 STEPS = {
     "C5": ("html", [check_c5_both_marked_in_both_lists], MUTANTS_C5),
     "C8": ("html", [check_c8_cut_rests_on_the_lists_own_rule_set], MUTANTS_C8),
+    "C9": ("html", [check_c9_class_counts_say_what_was_read], MUTANTS_C9),
 }

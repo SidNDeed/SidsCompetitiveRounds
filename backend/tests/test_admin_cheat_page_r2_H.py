@@ -176,9 +176,11 @@ def check_player_partial_totals_say_at_least(html):
     out = _player_view(html, totals_partial=True, **kw)
     tiles, rows, v = out["tiles"], out["rows"], out["view"]
     assert ["at least 0", "games with a finding about this player"] in tiles, tiles
-    assert ["at least 3", "games with a finding that names nobody"] in tiles, tiles
+    # lane XH (C9): a count of one class of games can also fall, so it says what was read, not "at least"
+    assert ["3 among the findings read", "games with a finding that names nobody"] in tiles, tiles
     assert "A count that says \"at least\" may be short: only the newest 5,000 findings were read." in v, v
-    assert ["Aimbot", "at least 0"] in rows and ["Aimbot", "at least 0", "at least 2"] in rows, rows
+    assert (["Aimbot", "at least 0"] in rows
+            and ["Aimbot", "0 among the findings read", "2 among the findings read"] in rows), rows
     assert "in at least 2 games" in v, v
     assert ("These counts say \"at least\": only the newest 5,000 findings were read, so a first day seen "
             "may be earlier.") in v, v
@@ -349,7 +351,7 @@ MUTANTS_CUT = [
     # 33
     (check_player_partial_totals_say_at_least, "v3?tile(atLeast(r.games_named,part),",
      "v3?tile(atLeast(r.games_named,false),"),
-    (check_player_partial_totals_say_at_least, "text:atLeast(v,part)});", "text:atLeast(v,false)});"),
+    (check_player_partial_totals_say_at_least, ":atLeast(v,part)});", ":atLeast(v,false)});"),
     (check_player_partial_totals_say_at_least, '(partial?"at least ":"")+plural(games,"game","games")',
      'plural(games,"game","games")'),
     (check_player_partial_totals_say_at_least,
