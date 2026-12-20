@@ -9,13 +9,16 @@ mark), sent_here (0 or 1) and kind (0 the game's death, 1 a death with a revive
 left). The server checks them and stores them as sent; nothing it derives moves
 on them.
 
-The records here are SYNTHETIC (the server's own table, bounds and refusals).
-The client-made records, pinned by sha256, come with the client half in a
-second server commit (the integrator, 2026-12-08T16:58:01Z item 3).
+Most records here are SYNTHETIC (the server's own table, bounds and refusals).
+The client-made records (the client lane's 1f0f79bb, seven scenario records
+under A2) are carried in fixtures/combat_evidence_a2, each pinned by sha256,
+and checked in the last section.
 """
 
+import hashlib
 import json
 import os
+import shutil
 import sys
 
 import pytest
@@ -303,3 +306,159 @@ def test_a2_the_byte_proof_moves_by_the_caps_digit_only():
           "%d per record (two lists of %d rows)" % (a1["never_trimmed_max"], a2["never_trimmed_max"],
                                                      added, added * 2 * cm.SPEC["bd_s"][1],
                                                      cm.SPEC["bd_s"][1]))
+
+
+# -- the client-made A2 records (1f0f79bb), pinned by sha256 -------------------------------
+
+# Written here as well as in the fixtures module, so that a change to either is seen.
+A2_PINS = {
+    "seat1.rec.txt": "df98b608cfa2c67aebd4cede9fe6d8eed352024e23c6a5482da1f82e4494e636",
+    "seat2.rec.txt": "36bc44fad37a251995a9a01562db0d445aaa5a5f0bfd7682cf37c28e988cfab2",
+    "norx.seat1.rec.txt": "89779d15e2445eb31ef7eb53ca1edc245174dac270e0c0b46cecc3a7e99095e7",
+    "m6over.seat1.rec.txt": "c692aab0cdd3587c8b011f6ba7c574378a032fc04ad7886774f8d2d1dd63d627",
+    "m9ring.seat1.rec.txt": "a7d8e5d1693a37b118747178c89811bebfad26f867593f693cf9882742c5eb08",
+    "m9gone.seat1.rec.txt": "5e81b356aa0204790dc830ca6ce275ca28dda2061b819b144b6e020739a5339d",
+    "hd.seat1.rec.txt": "a7a0595ba1c5dee01248c2414c1022a81154beef281b20ee2f62c387129d4d01",
+}
+HD_REC = "hd.seat1.rec.txt"
+# The hd record's health fields (hp, hp_max, sent_here, kind: positions 35 to
+# 38 of a 39-field death row), row by row, as the client's scenario wrote
+# them: hp and hp_max at +-2147483600 and at the no-value mark -2147483648,
+# sent_here and kind at 0 and at 1.
+HD_HEALTH = {
+    "bd_s": [(-2147483600, 2147483600, 1, 0), (-2147483648, -2147483648, 0, 1),
+             (10000, 10000, 0, 0), (-38, 0, 0, 1)],
+    "bd_o": [(2147483600, -2147483600, 0, 1), (-2147483648, -2147483648, 0, 0),
+             (-2147483648, 12, 1, 1)],
+}
+# One past each bound: (field, position in the row, value).
+HD_PAST = (("hp", 35, 2147483648), ("hp", 35, -2147483649),
+           ("hp_max", 36, 2147483648), ("hp_max", 36, -2147483649),
+           ("sent_here", 37, 2), ("sent_here", 37, -1),
+           ("kind", 38, 2), ("kind", 38, -1))
+
+
+def _a2_pin_faults(folder, pins):
+    """The faults of a folder of carried records against `pins`: each record
+    whose bytes' sha256 is not its pin, each *.rec.txt the folder holds beyond
+    the pins, and each pinned name the folder lacks."""
+    names = sorted(n for n in os.listdir(folder) if n.endswith(".rec.txt"))
+    faults = []
+    for name in names:
+        if name not in pins:
+            faults.append(("extra", name))
+            continue
+        with open(os.path.join(folder, name), "rb") as f:
+            if hashlib.sha256(f.read()).hexdigest() != pins[name]:
+                faults.append(("sha", name))
+    faults += [("missing", name) for name in sorted(pins) if name not in names]
+    return faults
+
+
+def _a2_fixture(name):
+    """A carried client A2 record: its bytes (sha256 = the pin written above)
+    and its value."""
+    with open(os.path.join(fx.A2_FIXTURE_DIR, name), "rb") as f:
+        raw = f.read()
+    assert hashlib.sha256(raw).hexdigest() == A2_PINS[name], name
+    return raw, json.loads(raw.decode("ascii"))
+
+
+def test_a2_client_records_are_pinned_and_the_folder_holds_exactly_the_pins():
+    assert fx.A2_CLIENT_SHA256 == A2_PINS and len(A2_PINS) == 7
+    assert fx.A2_HD_FIXTURE == HD_REC
+    assert _a2_pin_faults(fx.A2_FIXTURE_DIR, fx.A2_CLIENT_SHA256) == []
+    names = sorted(n for n in os.listdir(fx.A2_FIXTURE_DIR) if n.endswith(".rec.txt"))
+    assert names == sorted(A2_PINS)
+
+
+def test_a2_client_pin_control_one_changed_byte_an_extra_or_a_missing_record_is_seen(tmp_path):
+    for name in A2_PINS:
+        shutil.copyfile(os.path.join(fx.A2_FIXTURE_DIR, name), str(tmp_path / name))
+    assert _a2_pin_faults(str(tmp_path), A2_PINS) == []            # baseline: the copies pass
+    n = 0
+    for name in sorted(A2_PINS):
+        p = tmp_path / name
+        raw = p.read_bytes()
+        p.write_bytes(raw[:-1] + bytes([raw[-1] ^ 1]))              # one byte changed
+        assert _a2_pin_faults(str(tmp_path), A2_PINS) == [("sha", name)], name
+        p.write_bytes(raw)
+        assert _a2_pin_faults(str(tmp_path), A2_PINS) == [], name
+        n += 1
+    assert n == 7
+    (tmp_path / "extra.rec.txt").write_bytes(b"{}")
+    assert _a2_pin_faults(str(tmp_path), A2_PINS) == [("extra", "extra.rec.txt")]
+    (tmp_path / "extra.rec.txt").unlink()
+    (tmp_path / HD_REC).unlink()
+    assert _a2_pin_faults(str(tmp_path), A2_PINS) == [("missing", HD_REC)]
+
+
+def test_a2_the_client_records_pass_the_check_under_the_second_amendment():
+    n = 0
+    for name in sorted(A2_PINS):
+        raw, rec = _a2_fixture(name)
+        assert rec["caps"] & 96 == 96, name                         # both amendment bits
+        assert cm.health_rows(rec), name
+        cm.check_record(rec)
+        for key in ("bd_s", "bd_o"):
+            assert all(len(r) == 39 for r in rec[key]), (name, key)
+        assert raw == cm.dumps(rec).encode("ascii"), name           # under the bound, untrimmed
+        assert cm.budget_record(json.loads(raw)).encode("ascii") == raw, name
+        assert cm.section_faults(rec) == [], name
+        env = ce.parse_envelope(fx.envelope(rec, text=raw.decode("ascii")))
+        assert ce.parse_record(env) == rec, name                    # the route's parse accepts it
+        n += 1
+    assert n == 7
+    print("\nPROOF SIZE a2 client records: %d records (1f0f79bb, sha256-pinned) accepted under A2" % n)
+
+
+def test_a2_the_hd_record_reaches_each_bound_a_float_count_gives():
+    _raw, rec = _a2_fixture(HD_REC)
+    cm.check_record(rec)
+    for key, want in HD_HEALTH.items():
+        assert cm.IX_A2[key]["hp"] == 35, key
+        assert [tuple(r[35:]) for r in rec[key]] == want, key
+    rows = rec["bd_s"] + rec["bd_o"]
+    hp = {v for r in rows for v in r[35:37]}
+    assert {2147483600, -2147483600, -2147483648} <= hp
+    assert {r[37] for r in rows} == {0, 1}
+    assert {r[38] for r in rows} == {0, 1}
+    assert len(rows) == 7
+
+
+def test_a2_one_past_each_bound_in_a_client_row_is_refused_before_the_next_step(monkeypatch):
+    _raw, rec = _a2_fixture(HD_REC)
+    fields_seen, amended_steps = [], []
+    real_field, real_amended = cm.check_field, cm.check_amended_field
+
+    def spy_field(key, v, *a, **k):
+        fields_seen.append(key)
+        return real_field(key, v, *a, **k)
+
+    def spy_amended(key, v):
+        amended_steps.append(key)
+        return real_amended(key, v)
+
+    monkeypatch.setattr(cm, "check_field", spy_field)
+    monkeypatch.setattr(cm, "check_amended_field", spy_amended)
+    cm.check_record(rec)                                            # control: every step reached
+    assert fields_seen[-2:] == ["bd_o", "omit"]
+    assert amended_steps == ["drop", "a1_tot", "cost_a1"]
+    n = 0
+    for key in ("bd_s", "bd_o"):
+        for name, i, value in HD_PAST:
+            at = fx.clone(rec)
+            at[key][0][i] = value - 1 if value > 0 else value + 1    # at the bound: accepted
+            cm.check_record(at)
+            past = fx.clone(rec)
+            past[key][0][i] = value
+            env = ce.parse_envelope(fx.envelope(past, text=cm.dumps(past)))
+            del fields_seen[:], amended_steps[:]
+            with pytest.raises(ce.EvidenceRefused) as e:
+                ce.parse_record(env)
+            assert (e.value.status, e.value.field) == (422, key), (key, name, value)
+            assert fields_seen[-1] == key, (key, name, value)       # refused at its own list
+            assert amended_steps == [], (key, name, value)          # the next steps never ran
+            n += 1
+    assert n == 16
+    print("\nPROOF SIZE a2 client bounds: %d values one past the four bounds refused in client rows" % n)
