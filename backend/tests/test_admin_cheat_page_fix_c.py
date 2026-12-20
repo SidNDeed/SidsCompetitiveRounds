@@ -77,7 +77,7 @@ RULES = [
           sitting=(rm.Entry("sitting", "sitting.rate_vs_own", args=(("num", "side"), ("den", "side"))),
                    {"num": "side.shots_hit", "den": "side.shots_fired"}, {}),
           show=[("r", "rate"), ("o", "own_rate")]),
-    _Rule(id=R_NOTE, scope="combat", effect="note", when=_cmp("b5.made_up", "lt", 1)),
+    _Rule(id=R_NOTE, scope="combat", effect="note", when=_cmp("b5.contact.since_ms", "lt", 1)),
 ]
 
 
