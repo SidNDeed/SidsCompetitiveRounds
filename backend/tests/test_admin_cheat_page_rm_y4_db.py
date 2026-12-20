@@ -106,9 +106,9 @@ def test_rm_18_a_long_integer_the_process_converts_is_unchanged_control(live):
     assert items[fid]["unreadable"] is False
 
 
-# -- R19: a cut scan says that the ranking may have more ---------------------------------------------------
+# -- R19, rt T12 and T26: what the ranking knows (`more`, `players_total`) and that its scan was cut ---------
 
-def test_rm_19_a_cut_scan_with_an_older_eligible_player_says_more(live):
+def test_rm_19_a_cut_scan_says_so_and_more_counts_only_players_the_scan_found(live):
     s = Seed(live)
     mp = __import__("pytest").MonkeyPatch()
     try:
@@ -117,14 +117,17 @@ def test_rm_19_a_cut_scan_with_an_older_eligible_player_says_more(live):
         s.finding(R_COMBAT, older, [{"ms": 0}])                        # the oldest id: past the scan
         for _ in range(2):
             s.finding(R_COMBAT, s.match(), [{"ms": 0}])
-        body = _get(live, "players", limit="2")
-        assert len(body["players"]) == 2 and body["scan_capped"] is True and body["more"] is True, body
-        # control: a scan that reaches every finding ranks the third player and still says more
+        def ask(limit):
+            b = _get(live, "players", limit=limit)
+            return len(b["players"]), b["players_total"], b["more"], b["scan_capped"]
+        # the scan was cut and found two players, both listed: there MAY be another, none is known
+        assert ask("2") == (2, 2, False, True)
+        # both facts at once: the list leaves out one the scan found, and the scan was cut
+        assert ask("1") == (1, 2, True, True)
+        # control: a scan that reaches every finding knows the third player
         mp.setitem(cp.BOUNDS, "SITTING_SCAN", 10)
-        body = _get(live, "players", limit="2")
-        assert (len(body["players"]), body["scan_capped"], body["more"]) == (2, False, True), body
-        body = _get(live, "players", limit="3")
-        assert (len(body["players"]), body["scan_capped"], body["more"]) == (3, False, False), body
+        assert ask("2") == (2, 3, True, False)
+        assert ask("3") == (3, 3, False, False)
         # control: exactly SITTING_SCAN findings is no cut
         mp.setitem(cp.BOUNDS, "SITTING_SCAN", 3)
         assert _get(live, "players", limit="3")["scan_capped"] is False
