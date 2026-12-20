@@ -1,0 +1,109 @@
+"""ORDER-R2 lane J: the page's script, shell, session, cheat list and findings list (admin_cheat_page_html.py).
+
+Each check_<finding> takes the page document, so a mutant can hand it a changed copy; each test_ runs it on the
+served page. The script runs in the node harness of test_admin_cheat_page_html, widened here: the address's
+protocol, a sessionStorage filled before the script runs, answers that change from one call to the next
+(a route whose fourth item is "seq"), clicks on buttons or check boxes after the page settles, the headers of
+every request, and what sessionStorage holds at the end. Made-up players and ids only.
+"""
+import json
+import os
+import subprocess
+import tempfile
+
+import pytest
+
+import admin_cheat_page_html as page
+import test_admin_cheat_page_html as th
+
+
+def _sub(s, old, new):
+    assert s.count(old) == 1, ("harness anchor found %d times" % s.count(old), old[:80])
+    return s.replace(old, new)
+
+
+_HARNESS_J = th._HARNESS_JS
+_HARNESS_J = _sub(_HARNESS_J, "const errors=[],calls=[];", "const errors=[],calls=[],hdrs=[],SEQN={};")
+_HARNESS_J = _sub(_HARNESS_J, "const store={};", "const store=Object.assign({},inp.store||{});")
+_HARNESS_J = _sub(_HARNESS_J, "calls.push(String(url));",
+                  "calls.push(String(url));hdrs.push(Object.assign({},(opts&&opts.headers)||{}));")
+_HARNESS_J = _sub(_HARNESS_J, "const st=r[1],bd=JSON.stringify(r[2]);",
+                  "let st=r[1],b0=r[2];if(r[3]===\"seq\"){const n=SEQN[r[0]]=(SEQN[r[0]]||0)+1;"
+                  "const e=r[2][Math.min(n,r[2].length)-1];st=e[0];b0=e[1];}const bd=JSON.stringify(b0);")
+_HARNESS_J = _sub(_HARNESS_J, "errors:errors,title:", "errors:errors,store:store,hdrs:hdrs,title:")
+_HARNESS_J = _sub(_HARNESS_J, """  for(let i=0;i<40;i++)await new Promise(function(r){setTimeout(r,20);});
+  process.stdout.write(JSON.stringify(report()));""", """  async function settle(){for(let i=0;i<40;i++)await new Promise(function(r){setTimeout(r,20);});}
+  await settle();
+  const first=report(),firstView=first.view,steps=[];
+  for(const want of (inp.clicks||[])){
+    let hit=null;
+    if(want.indexOf("toggle:")===0){const lab=want.slice(7);
+      walk(body,function(n){if(!hit&&n.tagName==="LABEL"&&n.textContent===lab)hit=n.children.filter(function(c){return c.tagName==="INPUT";})[0]||null;});
+      if(hit){hit.checked=!hit.checked;(hit.listeners.change||[]).forEach(function(f){f({preventDefault:function(){}});});}}
+    else{walk(body,function(n){if(!hit&&n.tagName==="BUTTON"&&n.textContent===want)hit=n;});
+      if(hit)(hit.listeners.click||[]).forEach(function(f){f({preventDefault:function(){}});});}
+    if(!hit){errors.push("no control: "+want);break;}
+    await settle();
+    steps.push(report().view);
+  }
+  const out=report();out.firstView=firstView;out.steps=steps;
+  process.stdout.write(JSON.stringify(out));""")
+
+
+def _run(html, frag, routes, protocol="https:", store=None, clicks=None):
+    """Run the document's script in node; routes as th._run_page takes them, plus (path, None, [[status, body],
+    ...], "seq"): each call to that route takes the next answer, the last one repeats."""
+    if not th._NODE:
+        pytest.skip("node is not installed on this machine: the page's script cannot run here")
+    with tempfile.TemporaryDirectory() as d:
+        hj = os.path.join(d, "harness.js")
+        ij = os.path.join(d, "in.json")
+        with open(hj, "w", encoding="utf-8") as fh:
+            fh.write(_HARNESS_J)
+        with open(ij, "w", encoding="utf-8") as fh:
+            json.dump({"frag": frag, "routes": [list(r) for r in routes], "scripts": th._scripts(html),
+                       "protocol": protocol, "store": store or {}, "clicks": clicks or []}, fh)
+        r = subprocess.run([th._NODE, hj, ij], capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert r.returncode == 0, r.stderr[-3000:]
+    out = json.loads(r.stdout)
+    assert out["errors"] == [], out["errors"]
+    return out
+
+
+SS_KEY = "scr_cheat_page_token"
+
+
+# ── 14: the token leaves the browser only over https ─────────────────────────
+def check_14_no_request_and_no_token_off_https(html):
+    for proto in ("http:", "file:"):
+        # A link with the token in its fragment, opened at an address that is not https.
+        out = _run(html, "#t=tok&tab=findings", th._base_routes(), protocol=proto)
+        assert out["calls"] == [], (proto, out["calls"])
+        assert th.HTTPS_SENTENCE in out["view"], (proto, out["view"])
+        assert SS_KEY not in out["store"], (proto, out["store"])
+        # A token kept in this tab from before: removed, and still nothing is sent.
+        out = _run(html, "#player=pone", th._base_routes(), protocol=proto, store={SS_KEY: "tok"})
+        assert out["calls"] == [], (proto, out["calls"])
+        assert th.HTTPS_SENTENCE in out["view"], (proto, out["view"])
+        assert SS_KEY not in out["store"], (proto, out["store"])
+    # Control: over https the same link reads, every request carries the token, the sentence is not shown.
+    out = _run(html, "#t=tok&tab=findings", th._base_routes(), protocol="https:")
+    assert out["calls"], out
+    assert all(h.get(page.TOKEN_HEADER) == "tok" for h in out["hdrs"]), out["hdrs"]
+    assert th.HTTPS_SENTENCE not in out["view"], out["view"]
+    assert out["store"].get(SS_KEY) == "tok", out["store"]
+
+
+def check_14_the_demo_copy_still_renders_from_a_file(html_demo):
+    out = _run(html_demo, "#demo&tab=overview", [], protocol="file:")
+    assert out["calls"] == [], out["calls"]
+    assert "JUDGING ON" in out["strip"], out["strip"]
+    assert th.HTTPS_SENTENCE not in out["view"], out["view"]
+
+
+def test_r2_14_no_request_and_no_token_off_https():
+    check_14_no_request_and_no_token_off_https(page.CHEAT_PAGE_HTML)
+
+
+def test_r2_14_the_demo_copy_still_renders_from_a_file():
+    check_14_the_demo_copy_still_renders_from_a_file(page.demo_page_html())

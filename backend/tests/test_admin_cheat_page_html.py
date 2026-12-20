@@ -1088,7 +1088,7 @@ const body=new N("body");
 const document={createElement:function(t){return new N(t);},createElementNS:function(ns,t){return new N(t);},
   createTextNode:function(s){const n=new N("#text");n._t=String(s);return n;},
   getElementById:function(id){return ids[id]||null;},activeElement:null,visibilityState:"visible",title:"Cheat detection",body:body};
-const location={hash:inp.frag,pathname:"/admin/cheats",search:"",reload:function(){}};
+const location={hash:inp.frag,protocol:inp.protocol||"https:",pathname:"/admin/cheats",search:"",reload:function(){}};
 function setUrl(u){const s=String(u||"");const i=s.indexOf("#");location.hash=i<0?"":s.slice(i);}
 const history={replaceState:function(a,b,u){setUrl(u);},pushState:function(a,b,u){setUrl(u);},back:function(){}};
 const store={};

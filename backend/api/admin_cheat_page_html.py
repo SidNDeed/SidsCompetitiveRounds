@@ -15,9 +15,11 @@ Session token: the bot's /cheatpage link carries it in the URL fragment
 (``#t=<token>``). The script copies it into sessionStorage (per tab, never sent
 by the browser on its own), removes the fragment from the address bar, and
 puts it on every API call as X-Cheat-Page-Token. With no token, or on any 401,
-the page shows LOGIN_TEXT and makes no further call. On a 400 whose detail is
-cheat_page_https the page shows one sentence (HTTPS_TEXT in the script) in
-place of everything else and makes no further call.
+the page shows LOGIN_TEXT and makes no further call. Before its first request the script tests
+location.protocol: at an address that is not https it keeps no token, sends
+no request and shows one sentence (HTTPS_TEXT in the script). On a 400 whose
+detail is cheat_page_https it shows the same sentence in place of everything
+else and makes no further call.
 
 Every value from the server is placed with textContent (or a text node); the
 script never assigns markup built from data and registers handlers only with
@@ -750,15 +752,20 @@ function parseFrag(h){
 }
 const FRAG=parseFrag(location.hash);
 if(FRAG.t){history.replaceState(null,"",location.pathname+location.search);}
+// The token leaves this tab only over https. On any other protocol the page keeps no token (the fragment's is
+// dropped, a stored one is removed), sends no request and shows HTTPS_TEXT alone.
+const IS_HTTPS=String(location.protocol||"").replace(/:$/,"").toLowerCase()==="https";
 let TOKEN="";
-if(FRAG.t){TOKEN=FRAG.t;try{sessionStorage.setItem(SS_KEY,TOKEN);}catch(e){}}
+if(!IS_HTTPS){try{sessionStorage.removeItem(SS_KEY);}catch(e){}}
+else if(FRAG.t){TOKEN=FRAG.t;try{sessionStorage.setItem(SS_KEY,TOKEN);}catch(e){}}
 else{try{TOKEN=cleanToken(sessionStorage.getItem(SS_KEY)||"");}catch(e){TOKEN="";}}
 function forgetToken(){TOKEN="";try{sessionStorage.removeItem(SS_KEY);}catch(e){}}
 let LOGGED_OUT=!TOKEN;
 // "none": no token reached this tab at all. "ended": the server refused the one it had.
 let OUT_WHY=LOGGED_OUT?"none":"";
-// Set once a read answered 400 HTTPS_DETAIL; never cleared in this page load.
-let HTTPS_ONLY=false;
+// Set from the start when the page is not at an https address, or once a read answered 400 HTTPS_DETAIL; never
+// cleared in this page load. api() refuses every request while it is set, before fetch.
+let HTTPS_ONLY=!IS_HTTPS;
 
 // ── DOM helpers. Data only ever becomes a text node or an attribute value.
 function el(tag,props,kids){
@@ -2082,4 +2089,9 @@ def demo_page_html():
     anchor = '"use strict";\n'
     assert CHEAT_PAGE_HTML.count(anchor) == 1
     block = _CP_HTML_DEMO_BLOCK.replace("/*DEMO_DATA*/null", _demo_json(), 1)
-    return CHEAT_PAGE_HTML.replace(anchor, anchor + block, 1)
+    # The demo answers from made-up data and sends no request at all, so its copy (opened from a file by the
+    # picture tools) takes the page's https test out. The served page keeps it whole.
+    https_test = 'const IS_HTTPS=String(location.protocol||"").replace(/:$/,"").toLowerCase()==="https";'
+    assert CHEAT_PAGE_HTML.count(https_test) == 1
+    shell = CHEAT_PAGE_HTML.replace(https_test, "const IS_HTTPS=true;", 1)
+    return shell.replace(anchor, anchor + block, 1)
