@@ -6624,7 +6624,6 @@ import admin_evidence as _admin_evidence
 app.include_router(_admin_evidence.router)
 import admin_cheat_tab as _admin_cheat_tab; app.include_router(_admin_cheat_tab.cheat_tab_router)  # noqa: E702 (the mod's Cheats tab: six admin-signed reads; one line keeps main.py's line keys)
 
-
 # ── Version gate ───────────────────────────────────────────────
 # Clients send X-Mod-Version on every request. If the version is below
 # MIN_MOD_VERSION_EFFECTIVE, the request is rejected with 426 so the mod can
