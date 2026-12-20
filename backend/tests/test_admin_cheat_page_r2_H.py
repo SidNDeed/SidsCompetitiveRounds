@@ -88,3 +88,77 @@ def test_r2_11_mutants_go_red():
     _check_mutants(MUTANTS_11)
 
 # ==== end of finding 11 ====
+
+# ==== finding 10: a table or tile headed as about a player holds only findings that mark that player ====
+
+_BY_UNNAMED = [{"key": "aimbot", "name": "Aimbot", "findings": 1, "games": 1,
+                "games_named": 0, "games_source": 0, "games_unnamed": 1}]
+
+
+def check_player_by_cheat_named_only(html):
+    out = _player_view(html, by_cheat=_BY_UNNAMED, games_named=0, games_source=0, games_unnamed=1)
+    heads, rows = out["heads"], out["rows"]
+    about = "By cheat, in your order: games with a finding about this player"
+    apart = "By cheat: this player's games with a finding that names nobody"
+    assert about in heads and apart in heads, heads
+    assert heads.index(about) < heads.index(apart), heads
+    # the about table: the named count only (0); the unnamed finding's count (1) stands apart
+    assert ["Cheat", "Games about this player"] in rows, rows
+    assert ["Aimbot", "0"] in rows, rows
+    assert ["Cheat", "From their record, whom not recorded", "Names nobody"] in rows, rows
+    assert ["Aimbot", "0", "1"] in rows, rows
+    assert not any(r[:2] == ["Aimbot", "1"] for r in rows), rows
+    # an older answer without the three counts: its mixed counts never stand under an "about" heading
+    old = [{"key": "aimbot", "name": "Aimbot", "findings": 1, "games": 1}]
+    out = _player_view(html, by_cheat=old)
+    bych = [h for h in out["heads"] if h.startswith("By cheat")]
+    assert bych and not any("about this player" in h for h in bych), out["heads"]
+    assert "By cheat, in your order (findings of this player's games, whomever they are about)" in bych, bych
+
+
+def _rank_row(sid, name, named, unnamed, by_check, by_cheat):
+    return {"steam_id": sid, "name": name, "games_played": 10, "games_named": named, "games_source": 0,
+            "games_unnamed": unnamed, "findings": named + unnamed, "flags": 0, "by_cheat": by_cheat,
+            "by_check": by_check}
+
+
+def check_ranking_about_column_named_only(html):
+    rows = [_rank_row("pone", "Player One", 2, 0, [{"rule_id": "rx", "label": "Label rx", "grade": "recorded",
+                                                     "games": 2}], {"aimbot": 2}),
+            _rank_row("ptwo", "Player Two", 0, 3, [], {"aimbot": 3})]
+    ans = {"generated_at": "x", "days": 30, "limit": 100, "scan_capped": False, "players": rows,
+           "rules_state": "loaded", "rules_rev": "revA"}
+    out = _run(html, "#t=tok&tab=players", th._base_routes() + [("/players", 200, ans)])
+    head = out["rows"][0]
+    assert "Checks, the rarest first (games about them)" in head, head
+    cells = [c for r in out["rows"][1:] for c in r]
+    assert any("Label rx: 2 games" in c for c in cells), cells
+    # Player Two's games name nobody: no count of theirs stands under the "games about them" heading
+    assert not any("Aimbot: 3 games" in c for c in cells), cells
+    assert not any("Aimbot" in c for c in cells), cells
+
+
+def test_r2_10_the_player_view_by_cheat_table_holds_only_games_that_name_the_player():
+    check_player_by_cheat_named_only(page.CHEAT_PAGE_HTML)
+
+
+def test_r2_10_the_ranking_about_column_holds_only_named_counts_in_every_row():
+    check_ranking_about_column_named_only(page.CHEAT_PAGE_HTML)
+
+
+MUTANTS_10 = [
+    (check_ranking_about_column_named_only, "if(byCheck)bk.forEach(", "if(bk.length)bk.forEach("),
+    (check_player_by_cheat_named_only, "return [b.games_named];", "return [b.findings];"),
+    (check_player_by_cheat_named_only,
+     'add(viewEl,el("h3",{style:"margin-top:16px",text:"By cheat: this player\'s games with a finding that names nobody"}));',
+     ""),
+    (check_player_by_cheat_named_only,
+     "\"By cheat, in your order (findings of this player's games, whomever they are about)\"",
+     "\"By cheat, in your order (findings about this player)\""),
+]
+
+
+def test_r2_10_mutants_go_red():
+    _check_mutants(MUTANTS_10)
+
+# ==== end of finding 10 ====

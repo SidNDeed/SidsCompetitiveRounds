@@ -447,7 +447,12 @@ def _build_demo():
         for key, name, _w in CHEATS:
             fs = [f for f in named if f["check"]["cheat"] == key]
             gs = len({f["game"]["match_id"] for f in fs})
-            by_rows.append({"key": key, "name": name, "findings": len(fs), "games": gs})
+            # The three counts of the live answer, each game once under its strongest class.
+            gn = {f["game"]["match_id"] for f in fs}
+            gso = {f["game"]["match_id"] for f in source if f["check"]["cheat"] == key} - gn
+            gun = {f["game"]["match_id"] for f in unnamed if f["check"]["cheat"] == key} - gn - gso
+            by_rows.append({"key": key, "name": name, "findings": len(fs), "games": gs, "games_named": len(gn),
+                            "games_source": len(gso), "games_unnamed": len(gun)})
             if gs:
                 by_count[key] = gs
         flags = [{"id": f["flag"]["id"], "match_id": f["game"]["match_id"], "reason": f["flag"]["reason"],
@@ -1708,17 +1713,20 @@ async function viewPlayers(stale){
   const list=Array.isArray(r.players)?r.players:[];
   if(!list.length){box.appendChild(rulesBox(r)||emptyBox("No player has a finding on games that ended in the last "+days+" days.","Either nothing fired, or no game was judged in this window."));return;}
   const tb=el("tbody");
+  // One heading for the whole column: with the checks heading (games about them), every row shows only its
+  // checks that name the player; a row without one shows none, never its by-cheat counts of every kind.
+  const byCheck=list.some(function(p){return Array.isArray(p.by_check)&&p.by_check.length;});
   list.forEach(function(p,i){
     const played=num(p.games_played);
     const v3=num(p.games_named)!==null;
     // Before CONTRACT v3 the server sent one count that mixed the three; it is shown as such, never as "about them".
     const gn=v3?num(p.games_named):null, gs=v3?num(p.games_source):null, gu=v3?num(p.games_unnamed):null;
     const share=(gn!==null&&played)?100*gn/played:null;
-    const by=el("td",{"data-label":Array.isArray(p.by_check)&&p.by_check.length?"Checks":"By cheat"});
+    const by=el("td",{"data-label":byCheck?"Checks":"By cheat"});
     const bc=p.by_cheat;
     // With the optional by_check (the rarest check first, at most 4), the chips name the checks.
     const bk=Array.isArray(p.by_check)?p.by_check.filter(function(x){return x&&typeof x==="object"&&num(x.games);}).slice(0,4):[];
-    if(bk.length)bk.forEach(function(x){add(by,el("span",{class:"chip bychk",title:x.rule_id?String(x.rule_id):null},
+    if(byCheck)bk.forEach(function(x){add(by,el("span",{class:"chip bychk",title:x.rule_id?String(x.rule_id):null},
       [gradeBadge(gradeOf({grade:x.grade,rule_id:x.rule_id})),String(x.label||x.rule_id||"unknown check")+": "+plural(x.games,"game","games")]));});
     else if(bc&&typeof bc==="object"&&!Array.isArray(bc))
       CHEAT_KEYS.concat(Object.keys(bc).filter(function(k){return CHEAT_KEYS.indexOf(k)<0;})).forEach(function(k){
@@ -1738,7 +1746,7 @@ async function viewPlayers(stale){
   box.appendChild(el("table",{class:"resp"},[el("thead",{},el("tr",{},[el("th",{class:"num",text:"#"}),el("th",{text:"Player"}),
     el("th",{class:"num",text:"Games played"}),el("th",{class:"num",text:"Games with a finding about them"}),
     el("th",{class:"num",text:"Games with a finding from their record, whom not recorded"}),el("th",{class:"num",text:"Games with a finding that names nobody"}),
-    el("th",{text:list.some(function(p){return Array.isArray(p.by_check)&&p.by_check.length;})?"Checks, the rarest first (games about them)":"By cheat (games with a finding, whomever it is about)"}),el("th",{class:"num",text:"Posted to admins"})])),tb]));
+    el("th",{text:byCheck?"Checks, the rarest first (games about them)":"By cheat (games with a finding, whomever it is about)"}),el("th",{class:"num",text:"Posted to admins"})])),tb]));
   if(r.scan_capped===true)box.appendChild(el("p",{class:"small warnline",text:"The server stopped counting at its limit, so these counts may be short."}));
 }
 
@@ -1776,14 +1784,28 @@ async function viewPlayer(id,stale){
     v3?tile(fmtInt(r.games_unnamed),"games with a finding that names nobody"):null,
     said?tile(fmtInt(fa.length),"flags about this player posted to admins"):tile(fmtInt(flags.length),"flags posted on games this player took part in")]));
   add(viewEl,el("div",{},[button("Show these findings in the Findings tab",function(){go({tab:"findings",view:null,f:Object.assign({},FDEF,{days:90,player:p.steam_id||id})});},"btn")]));
-  const by=Array.isArray(r.by_cheat)?r.by_cheat:[];
-  add(viewEl,el("h3",{style:"margin-top:16px",text:"By cheat, in your order (findings about this player)"}));
-  if(!by.length)add(viewEl,emptyBox("The server sent no per-cheat totals."));
-  else{const tb=el("tbody");by.forEach(function(b){const n=num(b.findings)||0;
-      add(tb,el("tr",{class:n?"":"muted"},[el("td",{"data-label":"Cheat",text:b.name||cheatName(b.key)}),
-      el("td",{class:"num","data-label":"Findings",text:fmtInt(b.findings)}),el("td",{class:"num","data-label":"Games",text:fmtInt(b.games)})]));});
-    // Three short columns fit a phone, so this one stays a table at every width.
-    add(viewEl,el("table",{class:"narrow"},[el("thead",{},el("tr",{},[el("th",{text:"Cheat"}),el("th",{class:"num",text:"Findings"}),el("th",{class:"num",text:"Games"})])),tb]));}
+  const by=Array.isArray(r.by_cheat)?r.by_cheat.filter(function(b){return b&&typeof b==="object";}):[];
+  // A table headed as about this player holds only the games whose finding names this player (games_named);
+  // the games whose finding names nobody stand apart under their own heading. An older answer without the three
+  // counts shows its mixed counts under a heading that says so, never as "about this player".
+  const bv3=by.length>0&&by.every(function(b){return num(b.games_named)!==null;});
+  function byTable(heads,cells){const tb=el("tbody");by.forEach(function(b){const vs=cells(b);
+      add(tb,el("tr",{class:vs.some(function(v){return num(v);})?"":"muted"},[el("td",{"data-label":"Cheat",text:b.name||cheatName(b.key)})]
+        .concat(vs.map(function(v,i){return el("td",{class:"num","data-label":heads[i],text:fmtInt(v)});}))));});
+    // Short columns fit a phone, so these stay tables at every width.
+    return el("table",{class:"narrow"},[el("thead",{},el("tr",{},[el("th",{text:"Cheat"})].concat(heads.map(function(h){return el("th",{class:"num",text:h});})))),tb]);}
+  if(!by.length){add(viewEl,el("h3",{style:"margin-top:16px",text:"By cheat, in your order"}));add(viewEl,emptyBox("The server sent no per-cheat totals."));}
+  else if(bv3){
+    add(viewEl,el("h3",{style:"margin-top:16px",text:"By cheat, in your order: games with a finding about this player"}));
+    add(viewEl,byTable(["Games about this player"],function(b){return [b.games_named];}));
+    add(viewEl,el("h3",{style:"margin-top:16px",text:"By cheat: this player's games with a finding that names nobody"}));
+    add(viewEl,el("p",{class:"small muted",text:"These findings do not say which player they are about, so they are not counted above."}));
+    add(viewEl,byTable(["From their record, whom not recorded","Names nobody"],function(b){return [b.games_source,b.games_unnamed];}));
+  }else{
+    add(viewEl,el("h3",{style:"margin-top:16px",text:"By cheat, in your order (findings of this player's games, whomever they are about)"}));
+    add(viewEl,el("p",{class:"small muted",text:"The server sent one mixed count per cheat, not the three counts; it is not shown as about this player."}));
+    add(viewEl,byTable(["Findings","Games"],function(b){return [b.findings,b.games];}));
+  }
   if(said){
     add(viewEl,el("h3",{style:"margin-top:16px",text:"Posted to admins about this player"}));
     add(viewEl,fa.length?flagItems(fa):el("p",{class:"muted",text:"None in this window."}));
