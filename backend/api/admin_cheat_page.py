@@ -62,7 +62,8 @@ CP_AUDIT_REFUSED = "audit_unavailable"
 CP_STATEMENT_TIMEOUT_MS = 5000
 # The one deadline of a whole read (R2 22), in milliseconds from the start of
 # its snapshot (begin_snapshot): a statement due past it is not sent, and the
-# read answers 503 cheat_page_slow (cp_deadline_check).
+# read answers 503 cheat_page_slow (cp_deadline_check); so does a read whose
+# last work ends past it (cp_whole).
 CP_REQUEST_MS = 15000
 CP_CANCELLED_SQLSTATE = "57014"          # PostgreSQL query_canceled (statement_timeout)
 CP_LOCK_SQLSTATE = "55P03"               # PostgreSQL lock_not_available (lock_timeout)
@@ -764,6 +765,15 @@ def cp_deadline_check(db):
         raise _CpHTTPException(status_code=503, detail=CP_SLOW)
 
 
+def cp_whole(db, body):
+    """The last step of every build function: the read's deadline once more,
+    then the body. What ends after the last statement's own test (the
+    release of a lane view's savepoint, the work that renders the rows) is
+    held to the deadline here, so a read that ends past it is never 200."""
+    cp_deadline_check(db)
+    return body
+
+
 async def page_audit(request: _CpRequest, db, read, actor, parsed=None):
     """The audit step of a read of one game or one player: when the request names its
     target (cp_target, from the handler's own parsed arguments `parsed`),
@@ -1385,7 +1395,7 @@ async def build_overview(db, now=None):
     checks = rule_grades(rs, 0)
     plugins, plugins_capped = await overview_plugins(db, rs, _since(days, now), now)
     state, _rev = rules_words(word, rs)
-    return {"generated_at": _ae._iso(now), "rules_state": state, "rules_rev": rev,
+    body = {"generated_at": _ae._iso(now), "rules_state": state, "rules_rev": rev,
             "findings_all_time": findings_all_time,
             "findings_in_window": sum(d["findings"] for d in day_rows),
             "checks": checks, "plugins": plugins,
@@ -1400,6 +1410,7 @@ async def build_overview(db, now=None):
                         "held_checks": 0, "held_words": None},
             "modes": [dict(m) for m in CHEAT_PAGE_MODES],
             "days": day_rows, "coverage": coverage, "history": history}
+    return cp_whole(db, body)
 
 
 # -- /cheats -----------------------------------------------------------------------
@@ -1736,12 +1747,13 @@ async def build_cheats(db, days, now=None):
         cheats.append({"key": key, "name": name, "order": i + 1, "words": words,
                        "games_fired": int(c.get("games") or 0), "findings": int(c.get("n") or 0),
                        "checks": groups[key]})
-    return {"generated_at": _ae._iso(now), "days": days, "rules_rev": rev, "rules_state": state,
+    body = {"generated_at": _ae._iso(now), "days": days, "rules_rev": rev, "rules_state": state,
             "games_judged": {l: int((judged.get(l) or {}).get("n") or 0) for l in LANES},
             "games_judged_this_rule_set": {l: int((judged.get(l) or {}).get("n_rev") or 0) for l in LANES},
             "games_judged_any": int((judged.get("any") or {}).get("n") or 0),
             "games_judged_sitting": int((judged.get("sitting") or {}).get("n") or 0),
             "games_ended": games_total, "cheats": cheats, "retired": retired}
+    return cp_whole(db, body)
 
 
 # -- findings: one shared item builder ------------------------------------------------
@@ -2522,8 +2534,9 @@ async def build_findings(db, request, now=None, args=None):
     rules_by_id = {r.id: r for r in rs.rules} if rs is not None else {}
     orders = await seat_orders(db, rows[:limit], rules_by_id)
     items = [finding_item(r, rules_by_id, rs, orders=orders) for r in rows[:limit]]
-    return {"generated_at": _ae._iso(now), "rules_state": state, "rules_rev": rev, "limit": limit,
+    body = {"generated_at": _ae._iso(now), "rules_state": state, "rules_rev": rev, "limit": limit,
             "next_before": items[-1]["id"] if len(rows) > limit else None, "items": items}
+    return cp_whole(db, body)
 
 
 # -- /game -------------------------------------------------------------------------
@@ -2732,7 +2745,7 @@ async def build_game(db, request, actor, now=None, args=None):
         body["views"] = _loaded_views(await lane_views(db, str(match_id), rs, g["photon_room_id"],
                                                        {g["s1"], g["s2"]}, follow, pair, finding_keys,
                                                        unreadable_ids=unreadable_ids, ids_by_key=ids_by_key), rev)
-    return body
+    return cp_whole(db, body)
 
 
 def view_finding_key(lane, key, lo, hi):
@@ -3201,7 +3214,7 @@ async def build_player(db, request, actor, now=None, args=None):
             "totals_partial": totals_partial,
             "flags": flags, "flags_total": int(frows[0]["total"]) if frows else 0,
             "flags_on_invalid_games": int(frows[0].get("invalid_total") or 0) if frows else 0}
-    return body
+    return cp_whole(db, body)
 
 
 # -- /players ----------------------------------------------------------------------
@@ -3299,8 +3312,9 @@ async def build_players(db, request, now=None):
                          "by_check": by_check_rows(a.get("by_check") or {}, check_games, rules_by_id)},
                         **split_games(a["classes"])))
     out.sort(key=players_order)
-    return {"generated_at": _ae._iso(now), "rules_state": state, "rules_rev": rev, "days": days,
+    body = {"generated_at": _ae._iso(now), "rules_state": state, "rules_rev": rev, "days": days,
             "limit": limit, "scan_capped": scan_capped, "players": out[:limit],
             # R2 45: the ranking reads one player beyond the limit, so a cut list says so;
             # rm R19: a cut scan may have left a player out, so it says so too
             "more": len(out) > limit or scan_capped}
+    return cp_whole(db, body)

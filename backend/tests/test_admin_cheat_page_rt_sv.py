@@ -71,3 +71,95 @@ def test_rt_2_a_list_length_is_1_to_100(read):
 def test_rt_1_the_player_reads_own_default_is_a_window_the_door_admits():
     assert cp.cp_read_args(fa._Req(id=fa.STEAM_A), "player")["days"] == 30
 
+
+# -- T5: what ends after the last statement is held to the request deadline --------------------------------
+
+class _TimedDB(fa._DB):
+    """fa._DB with the session's `info`, counting its statements; `late` is
+    the number of statements after which the clock has already run past the
+    deadline once the last statement's own test was made."""
+
+    def __init__(self, world, clock):
+        super().__init__(world)
+        self.info, self.n, self.clock = {}, 0, clock
+
+    async def execute(self, clause, params=None):
+        self.n += 1
+        self.clock["after"] = 0
+        return await super().execute(clause, params)
+
+
+BUILDS = {"overview": lambda db: cp.build_overview(db, now=NOW),
+          "cheats": lambda db: cp.build_cheats(db, 30, now=NOW),
+          "findings": lambda db: cp.build_findings(db, fa._Req(), now=NOW),
+          "game": lambda db: cp.build_game(db, fa._Req(match_id=fa.MID), fa.STEAM_A, now=NOW),
+          "player": lambda db: cp.build_player(db, fa._Req(id=fa.STEAM_A), fa.STEAM_A, now=NOW),
+          "players": lambda db: cp.build_players(db, fa._Req(), now=NOW)}
+
+
+def _timed(monkeypatch, read, total):
+    """One build. The clock stands still until the statement number `total`
+    (None: never) has ended AND its own deadline test was made; every later
+    look at the clock finds 15.1 s gone."""
+    clock = {"after": 0}
+    box = {}
+
+    def now():
+        db = box.get("db")
+        if db is not None and total is not None and db.n == total:
+            clock["after"] += 1
+            if clock["after"] > 1:
+                return 100.0 + 15.1
+        return 100.0
+    monkeypatch.setattr(cp, "_cp_clock", now)
+    db = box["db"] = _TimedDB(zw._world(), clock)
+    cp.cp_deadline_start(db)
+    return db, fa._run(BUILDS[read](db))
+
+
+@pytest.mark.parametrize("read", list(BUILDS))
+def test_rt_5_a_read_whose_last_work_ends_past_the_deadline_is_503(monkeypatch, read):
+    db, body = _timed(monkeypatch, read, None)               # control: in time, the whole body
+    assert isinstance(body, dict) and db.n > 0
+    with pytest.raises(HTTPException) as e:
+        _timed(monkeypatch, read, db.n)
+    assert (e.value.status_code, e.value.detail) == (503, "cheat_page_slow")
+
+
+def test_rt_5_the_release_of_the_last_views_savepoint_is_held_to_the_deadline(monkeypatch):
+    import card_evidence
+    import combat_evidence
+    import identity_clock_evidence
+    import seat_evidence
+
+    async def empty(db, **kw):
+        return {"games": []}
+    for mod, name in ((seat_evidence, "admin_view"), (card_evidence, "admin_view"),
+                      (combat_evidence, "admin_view"), (identity_clock_evidence, "ice_admin_view")):
+        monkeypatch.setattr(mod, name, empty)
+    for cost, want in ((14.9, 200), (15.1, 503)):
+        t = [100.0]
+        monkeypatch.setattr(cp, "_cp_clock", lambda: t[0])
+        released = []
+
+        class _Slow(fa._Nested):
+            async def __aexit__(self, et, ev, tb):
+                released.append(1)
+                if len(released) == len(cp.LANES):           # the last lane's RELEASE SAVEPOINT
+                    t[0] += cost
+                return await super().__aexit__(et, ev, tb)
+
+        class _D(_TimedDB):
+            def begin_nested(self):
+                return _Slow(self.log)
+        db = _D(zw._world(), {"after": 0})
+        cp.cp_deadline_start(db)
+        build = cp.build_game(db, fa._Req(match_id=fa.MID, full="1"), fa.STEAM_A, now=NOW)
+        if want == 200:
+            assert sorted(fa._run(build)["views"]) == sorted(cp.LANES)
+        else:
+            with pytest.raises(HTTPException) as e:
+                fa._run(build)
+            assert (e.value.status_code, e.value.detail) == (503, "cheat_page_slow")
+        assert len(released) == 4
+
