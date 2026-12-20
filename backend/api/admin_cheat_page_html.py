@@ -447,20 +447,27 @@ def _build_demo():
         g_unnamed = len({f["game"]["match_id"] for f in unnamed})
         played = sum(1 for g in games if p in g["players"])
         by_count, by_rows = {}, []
+        # As the live answer counts them (_counts_for, build_players): the findings and games of a cheat are
+        # those of all three classes, never of the named class alone.
+        counted = list({f["id"]: f for f in named + source + unnamed}.values())
         for key, name, _w in CHEATS:
             fs = [f for f in named if f["check"]["cheat"] == key]
-            gs = len({f["game"]["match_id"] for f in fs})
+            fa = [f for f in counted if f["check"]["cheat"] == key]
+            gs = len({f["game"]["match_id"] for f in fa})
             # The three counts of the live answer, each game once under its strongest class.
             gn = {f["game"]["match_id"] for f in fs}
             gso = {f["game"]["match_id"] for f in source if f["check"]["cheat"] == key} - gn
             gun = {f["game"]["match_id"] for f in unnamed if f["check"]["cheat"] == key} - gn - gso
-            by_rows.append({"key": key, "name": name, "findings": len(fs), "games": gs, "games_named": len(gn),
+            by_rows.append({"key": key, "name": name, "findings": len(fa), "games": gs, "games_named": len(gn),
                             "games_source": len(gso), "games_unnamed": len(gun)})
             if gs:
                 by_count[key] = gs
+        # The ranking counts the flags of the findings it counts; the player view lists every flag posted on a
+        # game this player took part in (PLAYER_FLAGS_SQL), whomever it is about.
         flags = [{"id": f["flag"]["id"], "match_id": f["game"]["match_id"], "reason": f["flag"]["reason"],
                   "created_at": f["flag"]["created_at"], "reviewed_at": f["flag"]["reviewed_at"]}
-                 for f in named if f["flag"]]
+                 for f in findings if f["flag"] and _in_game(f, sid)]
+        n_flags = len({f["flag"]["id"] for f in counted if f["flag"]})
         # The optional `by_check`: games with a finding about this player, per check, the rarest check
         # (fewest findings in the window) first, at most four.
         by_rule = {}
@@ -470,8 +477,8 @@ def _build_demo():
                     for rid, (k, gs) in sorted(by_rule.items(), key=lambda kv: (_FIRED[kv[0]], kv[0]))][:4]
         if g_named or g_source or g_unnamed:
             ranked.append({"steam_id": sid, "name": p["name"], "games_played": played, "games_named": g_named,
-                           "games_source": g_source, "games_unnamed": g_unnamed, "findings": len(named),
-                           "flags": len(flags), "by_cheat": by_count, "by_check": by_check})
+                           "games_source": g_source, "games_unnamed": g_unnamed, "findings": len(counted),
+                           "flags": n_flags, "by_cheat": by_count, "by_check": by_check})
         mine = sorted(named + source + unnamed, key=lambda f: (f["plugin"] is None, -f["id"]))
         plugins = []
         pf = [f for f in named if f["plugin"]]

@@ -463,6 +463,77 @@ def test_c21_mutants_go_red():
 # ==== end of C21 ====
 
 
+# ==== C28: the demo's per-cheat and ranking totals count every finding the live answer counts ====
+
+def _module_source():
+    with open(page.__file__, encoding="utf-8") as fh:
+        return fh.read()
+
+
+def _demo_from(src):
+    ns = {"__name__": "xh_demo_copy"}
+    exec(compile(src, "admin_cheat_page_html_copy.py", "exec"), ns)
+    return ns["_build_demo"]()
+
+
+def _counted_for(f, sid):
+    """A finding counts for a player as the live answer counts it: about them, raised from their record, or in
+    their game and naming nobody; a finding that names the other player does not."""
+    role = [q["role"] for q in f["players"] if q["steam_id"] == sid]
+    if not role:
+        return False
+    return role[0] in ("marked", "source") or f["about_state"] != "named"
+
+
+def check_c28_demo_totals_count_every_class(src):
+    d = _demo_from(src)
+    rows = [b for pv in d["player"].values() for b in pv["by_cheat"]]
+    # the reviewer's case is in the demo: a cheat row with games that name nobody and none about the player
+    assert any(b["games_named"] == 0 and b["games_source"] + b["games_unnamed"] > 0 for b in rows), rows
+    for sid, pv in d["player"].items():
+        for b in pv["by_cheat"]:
+            three = b["games_named"] + b["games_source"] + b["games_unnamed"]
+            assert b["games"] == three, (sid, b)
+            assert b["findings"] >= b["games"], (sid, b)
+        # the player view lists every flag posted on a game this player took part in
+        want = sorted(f["flag"]["id"] for f in d["findings"]
+                      if f["flag"] and any(q["steam_id"] == sid for q in f["players"]))
+        assert sorted(fl["id"] for fl in pv["flags"]) == want, sid
+    for p in d["players"]["players"]:
+        sid = p["steam_id"]
+        mine = [f for f in d["findings"] if _counted_for(f, sid)]
+        assert p["findings"] == len(mine), p
+        assert p["flags"] == len({f["flag"]["id"] for f in mine if f["flag"]}), p
+        games = p["games_named"] + p["games_source"] + p["games_unnamed"]
+        assert sum(p["by_cheat"].values()) >= games, p
+
+
+def test_c28_the_demo_totals_count_every_class():
+    check_c28_demo_totals_count_every_class(_module_source())
+
+
+MUTANTS_C28 = [
+    (check_c28_demo_totals_count_every_class, 'gs = len({f["game"]["match_id"] for f in fa})',
+     'gs = len({f["game"]["match_id"] for f in fs})'),
+    (check_c28_demo_totals_count_every_class, '"findings": len(fa), "games": gs,', '"findings": len(fs), "games": gs,'),
+    (check_c28_demo_totals_count_every_class, '"findings": len(counted),', '"findings": len(named),'),
+    (check_c28_demo_totals_count_every_class, 'for f in findings if f["flag"] and _in_game(f, sid)]',
+     'for f in named if f["flag"]]'),
+    # Not a mutant here: n_flags over `named` instead of `counted` is equivalent on the demo's data (no flagged
+    # demo finding is raised from a record or names nobody for a player), so no check can tell them apart.
+]
+
+
+def test_c28_mutants_go_red():
+    src = _module_source()
+    for check, new, old in MUTANTS_C28:
+        assert src.count(new) == 1, ("the fixed code is not in the module once", new)
+        with pytest.raises(AssertionError):
+            check(src.replace(new, old))
+
+# ==== end of C28 ====
+
+
 # The lane's step tool (red on the base, green on the tree, every mutant red) reads this table.
 STEPS = {
     "C5": ("html", [check_c5_both_marked_in_both_lists], MUTANTS_C5),
@@ -472,4 +543,5 @@ STEPS = {
     "C17": ("html", [check_c17_unsaid_finding_clears_nobody], MUTANTS_C17),
     "C19": ("html", [check_c19_class_headings_say_what_is_counted], MUTANTS_C19),
     "C21": ("html", [check_c21_flags_heading_shows_the_total], MUTANTS_C21),
+    "C28": ("source", [check_c28_demo_totals_count_every_class], MUTANTS_C28),
 }
