@@ -834,7 +834,7 @@ def _admit_binomial(a, R):
     t1, t2 = R(a["trials"], "side").data
     s1, s2 = R(a["successes"], "side").data
     one = "(({t}) > 0 AND ({s}) IS NOT NULL AND ({s}) >= 0 AND ({s}) <= ({t}))"
-    return " AND (%s OR %s)" % (one.format(t=t1, s=s1), one.format(t=t2, s=s2))
+    return " AND ({} OR {})".format(one.format(t=t1, s=s1), one.format(t=t2, s=s2))
 
 
 def _admit_step(a, R):
