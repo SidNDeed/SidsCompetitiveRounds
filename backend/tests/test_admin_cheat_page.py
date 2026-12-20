@@ -419,10 +419,13 @@ def test_the_order_is_read_only_while_the_game_row_still_counts_the_same_records
     room, dk = "room-x", "identity key1|%s|%s" % (PA, PB)
     recs = [{"id": 7, "k": "key1", "seat": PA, "other": PB, "room": room},
             {"id": 9, "k": "key1", "seat": PB, "other": PA, "room": room}]
-    game = {"k": "key1", "lo": PA, "hi": PB, "n": 2, "mid": MID}
+    # fin/ev/pat and the finding's frev/fat (ORDER-R2 lane A, proof b): the last evaluation's game row
+    game = {"k": "key1", "lo": PA, "hi": PB, "n": 2, "mid": MID, "fin": 1, "ev": "rev1", "pat": 1, "frev": "rev1",
+            "fat": 1}
     assert cp.checked_order("identity_clock", dk, room, MID, recs, [game]) == [PA, PB]       # control
     assert cp.checked_order("identity_clock", dk, room, MID, recs, [dict(game, n=1)]) == []  # records_n differs
-    assert cp.checked_order("identity_clock", dk, room, MID, recs[:1], [game]) == []         # a record gone
+    # one record of one player: proof (a) of ORDER-R2 lane A reads it whatever the count says
+    assert cp.checked_order("identity_clock", dk, room, MID, recs[:1], [game]) == [PA]
     assert cp.checked_order("identity_clock", dk, room, MID, recs, []) == []                 # game row gone
     assert cp.checked_order("identity_clock", dk, room, MID, recs, [dict(game, mid=None)]) == []
     assert cp.checked_order("identity_clock", dk, room, "00000000-0000-4000-8000-0000000000ff",

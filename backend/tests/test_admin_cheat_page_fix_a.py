@@ -161,6 +161,17 @@ class _World:
                    for r in sorted(self.records, key=lambda r: -r["id"])
                    if r["room"] == m["photon_room_id"] and r["seat"] in (m["player1_id"], m["player2_id"])]
             return out[:p["lim"]]
+        if "identity_clock_games" in sql and "keys" in p and "fids" in p:
+            # ORDER-R2 lane A: each finding's game rows beside the finding's own rules_rev, computed_at, domain
+            by_id = {f["id"]: f for f in self.findings}
+            out = []
+            for fid, k, lo, hi in zip(p["fids"], p["keys"], p["los"], p["his"]):
+                f = by_id.get(fid)
+                if f is None:
+                    continue
+                out += [dict(g, fid=fid, frev=f.get("rules_rev"), fat=f.get("computed_at"), fdom=f.get("domain"))
+                        for g in self.games if g["k"] == k and (g["lo"], g["hi"]) in ((lo, hi), (hi, lo))]
+            return out
         if "identity_clock_games" in sql and "keys" in p:
             out = [g for g in self.games if g["k"] in p["keys"]]
             if "los" in p:
@@ -235,7 +246,8 @@ def _recs_ab(a_payload=None, b_payload=None):
             {"id": 9, "k": KEY, "seat": PB, "other": PA, "room": ROOM, "payload": b_payload}]
 
 
-GAME_AB = {"k": KEY, "lo": PA, "hi": PB, "n": 2, "mid": MID}
+# fin, ev, pat (ORDER-R2 lane A, proof b): the game row of the evaluation that wrote the findings of _row
+GAME_AB = {"k": KEY, "lo": PA, "hi": PB, "n": 2, "mid": MID, "fin": ENDED, "ev": "rev1", "pat": ENDED}
 
 
 # -- proof S --------------------------------------------------------------------------------
@@ -324,9 +336,10 @@ def test_r1_8_the_record_order_counts_every_record_of_the_pair_and_room_with_no_
 
 def test_r1_8_two_game_rows_or_a_count_that_is_a_bool_read_no_order():
     recs = _recs_ab()
-    assert cp.checked_order("identity_clock", DK, ROOM, MID, recs, [GAME_AB]) == [PA, PB]        # control
-    assert cp.checked_order("identity_clock", DK, ROOM, MID, recs, [GAME_AB, dict(GAME_AB)]) == []
-    assert cp.checked_order("identity_clock", DK, ROOM, MID, recs[:1], [dict(GAME_AB, n=True)]) == []
+    game = dict(GAME_AB, frev="rev1", fat=ENDED)         # the finding's own columns beside its game row
+    assert cp.checked_order("identity_clock", DK, ROOM, MID, recs, [game]) == [PA, PB]           # control
+    assert cp.checked_order("identity_clock", DK, ROOM, MID, recs, [game, dict(game)]) == []
+    assert cp.checked_order("identity_clock", DK, ROOM, MID, recs, [dict(game, n=True)]) == []
 
 
 def test_r1_8_a_key_whose_pair_is_not_the_games_players_reads_no_order(rules):

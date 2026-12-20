@@ -1997,34 +1997,67 @@ def game_key_of(lane, dedup_key):
     return parts[0], parts[1], parts[2]
 
 
+# Per finding id (`fid`): the lane's game row of the finding's key and pair, beside the finding's own
+# rules_rev (`frev`), computed_at (`fat`) and domain (`fdom`), read in the read's one snapshot, so that
+# proof (b) of checked_order stands on the stored finding whatever columns the read's own rows carry.
 GAME_ROW_SQL = {"identity_clock": (
-    "SELECT g.stable_game_key k, CAST(g.pair_lo AS text) lo, CAST(g.pair_hi AS text) hi, g.records_n n, "
-    "g.match_id mid FROM unnest(CAST(:keys AS varchar[]), CAST(:los AS uuid[]), CAST(:his AS uuid[])) "
-    "AS w(k, lo, hi) JOIN identity_clock_games g ON g.stable_game_key = w.k "
+    "SELECT w.fid, g.stable_game_key k, CAST(g.pair_lo AS text) lo, CAST(g.pair_hi AS text) hi, "
+    "g.records_n n, g.match_id mid, g.finalized_at fin, g.evaluated_rev ev, g.processed_at pat, "
+    "f.rules_rev frev, f.computed_at fat, f.domain fdom "
+    "FROM unnest(CAST(:fids AS bigint[]), CAST(:keys AS varchar[]), CAST(:los AS uuid[]), "
+    "CAST(:his AS uuid[])) AS w(fid, k, lo, hi) JOIN seat_evidence_findings f ON f.id = w.fid "
+    "JOIN identity_clock_games g ON g.stable_game_key = w.k "
     " AND ((g.pair_lo = w.lo AND g.pair_hi = w.hi) OR (g.pair_lo = w.hi AND g.pair_hi = w.lo))")}
 
 
 def checked_order(lane, dedup_key, room, match_id, recs, games):
     """record_order, but [] (the finding then names nobody) unless (I4) the
-    lane's game row of the finding's (key, lo, hi) is present and unique,
-    belongs to this finding's match, and its records_n (an int:
-    identity_clock_evidence.py:651, len(shown) at the evaluation) equals the
-    count of the game's records now: a list that may have changed since the
-    evaluation is never read."""
+    lane's game row of the finding's (key, lo, hi) is present and unique and
+    belongs to this finding's match, and the list is proved to be the one
+    the finding's own evaluation numbered. `games` are GAME_ROW_SQL's rows
+    of this finding (each with the finding's frev and fat)."""
     g = game_key_of(lane, dedup_key)
     if g is None:
         return []
     rows = [r for r in games if (r.get("k"), str(r.get("lo")), str(r.get("hi"))) == g]
-    if len(rows) != 1:
+    return proved_order(match_id, rows, record_order(lane, dedup_key, room, recs))
+
+
+def proved_order(match_id, rows, order):
+    """`order` when one of two proofs holds, else []. The pass keeps a posted
+    finding it no longer produces (identity_clock_evidence.py:644-647
+    deletes only unposted ones) and writes records_n at every evaluation and
+    with no rule set (:612-618, :649-656), so a count that agrees with the
+    list now does not show the list is the one this finding's evaluation
+    numbered.
+    (a) ONE PLAYER: every record of the list carries the same seat player,
+        so any index inside the list is that player.
+    (b) LAST EVALUATION: the game row is final, its evaluated_rev equals the
+        finding's rules_rev, the finding's computed_at EQUALS the row's
+        processed_at (the pass writes both with now() in one transaction:
+        seat_evidence.py:441, identity_clock_evidence.py:649; no pass
+        touches a final row of the same revision, :578), and records_n (an
+        int) equals the list's length now.
+    `rows` must be exactly one game row, of this match."""
+    if len(rows) != 1 or not order:
         return []
     row = rows[0]
     if row.get("mid") is None or match_id is None or str(row["mid"]) != str(match_id):
         return []
+    if all(p == order[0] for p in order):
+        return order
     n = row.get("n")
-    if isinstance(n, bool) or not isinstance(n, int):
+    if isinstance(n, bool) or not isinstance(n, int) or n != len(order):
         return []
-    order = record_order(lane, dedup_key, room, recs)
-    return order if len(order) == n else []
+    if row.get("fin") is None:
+        return []
+    ev, frev = row.get("ev"), row.get("frev")
+    if ev is None or frev is None or str(ev) != str(frev):
+        return []
+    pat, fat = row.get("pat"), row.get("fat")
+    if pat is None or fat is None or pat != fat:
+        return []
+    return order
 
 
 def record_order(lane, dedup_key, room, recs):
@@ -2061,7 +2094,8 @@ async def seat_orders(db, rows, rules_by_id):
     whose check shows its lane's index measure and whose own key passes I3:
     the key parses to (key, lo, hi) and {lo, hi} is exactly the match's two
     players. Two statements per lane, each filtering by key and pair (and
-    room) in SQL with no row limit (I4); the order is checked_order's."""
+    room; the game rows also by finding id) in SQL with no row limit (I4);
+    the order is checked_order's."""
     want = {}
     for r in rows:
         rule = rules_by_id.get(r.get("rule_id"))
@@ -2077,14 +2111,17 @@ async def seat_orders(db, rows, rules_by_id):
     out = {}
     for lane, found in want.items():
         recs_w = sorted({(g[0], room) + tuple(sorted((g[1], g[2]))) for _r, g, room in found})
-        games_w = sorted({(g[0],) + tuple(sorted((g[1], g[2]))) for _r, g, _room in found})
+        games_w = sorted({(int(r["id"]), g[0]) + tuple(sorted((g[1], g[2]))) for r, g, _room in found})
         recs = await _cp_rows(db, ORDER_SQL[lane], {"keys": [w[0] for w in recs_w], "rooms": [w[1] for w in recs_w],
                                                    "los": [w[2] for w in recs_w], "his": [w[3] for w in recs_w]})
-        games = await _cp_rows(db, GAME_ROW_SQL[lane], {"keys": [w[0] for w in games_w],
-                                                       "los": [w[1] for w in games_w],
-                                                       "his": [w[2] for w in games_w]})
+        games = await _cp_rows(db, GAME_ROW_SQL[lane], {"fids": [w[0] for w in games_w],
+                                                       "keys": [w[1] for w in games_w],
+                                                       "los": [w[2] for w in games_w],
+                                                       "his": [w[3] for w in games_w]})
         for r, _g, room in found:
-            out[int(r["id"])] = checked_order(lane, r["dedup_key"], room, r.get("match_id"), recs, games)
+            fid = int(r["id"])
+            out[fid] = checked_order(lane, r["dedup_key"], room, r.get("match_id"), recs,
+                                     [x for x in games if x.get("fid") == fid])
     return out
 
 
