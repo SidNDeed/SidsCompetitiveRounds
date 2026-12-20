@@ -1758,6 +1758,9 @@ function atLeast(v,partial){return (partial?"at least ":"")+fmtInt(v);}
 // an older finding about the player moves its game into the named count, so the number can also fall. It says
 // what was read instead of "at least".
 function readCount(v,partial){return fmtInt(v)+(partial?" among the findings read":"");}
+// The player answer's three counts of games are exclusive: a game counts once, in the first class that fits.
+const GAMES_SOURCE_WORDS="games with a finding raised from their record (which player it is about is not recorded) and none about this player";
+const GAMES_UNNAMED_WORDS="games with a finding that names nobody and none about this player or raised from their record";
 const READ_COUNT_NOTE="A count that says \"among the findings read\" counts only the newest 5,000 findings: a game in it may move to another count once older findings are read.";
 // An empty list that was cut says what was read: lead + "; M more were not read." (or "older ones were not read"
 // when the whole count is unknown).
@@ -1768,7 +1771,7 @@ function readNote(lead,shown,total){const m=(total!==null&&total>shown)?total-sh
 async function viewPlayers(stale){
   const days=S.playersDays;
   add(viewEl,[el("h2",{text:"Players ranked by games with a finding about them"}),
-    el("p",{class:"lead muted",text:"Three counts of games stand apart: games with a finding the server says is about this player; games with a finding raised from this player's record that does not say which of the two players it is about; and games with a finding that names nobody. Only the first points at the player."}),
+    el("p",{class:"lead muted",text:"Three counts of games stand apart: games with a finding the server says is about this player; games with a finding raised from this player's record that does not say which of the two players it is about; and games with a finding that names nobody. Each game counts once, in the first that fits. Only the first points at the player."}),
     el("div",{class:"filters"},[el("label",{class:"f"},["Window",daysSelect(days,[7,30,90],function(d){go({playersDays:d});},"Games that ended in the window, for the player ranking")])])]);
   const box=el("div");add(viewEl,box);box.appendChild(loadingBox("the player ranking"));
   let r;
@@ -1801,8 +1804,8 @@ async function viewPlayers(stale){
       el("td",{class:"num","data-label":"Games played",text:fmtInt(played)}),
       v3?el("td",{class:"num","data-label":"About them"},[el("strong",{text:fmtInt(gn)}),share!==null?el("div",{class:"small muted",text:pctText(share)+" of their games"}):null])
         :el("td",{class:"num","data-label":"About them",text:"not sent"}),
-      el("td",{class:"num","data-label":"From their record, whom not recorded",text:v3?fmtInt(gs):"not sent"}),
-      el("td",{class:"num","data-label":"Names nobody",text:v3?fmtInt(gu):"not sent"}),
+      el("td",{class:"num","data-label":"From their record, none about them",text:v3?fmtInt(gs):"not sent"}),
+      el("td",{class:"num","data-label":"Names nobody, none about them or from their record",text:v3?fmtInt(gu):"not sent"}),
       by,
       el("td",{class:"num","data-label":"Posted to admins",text:fmtInt(p.flags)})]));
   });
@@ -1810,7 +1813,7 @@ async function viewPlayers(stale){
     "Its count of games with a finding is in the player's own view; it is not shown here as \"about them\"."));
   box.appendChild(el("table",{class:"resp"},[el("thead",{},el("tr",{},[el("th",{class:"num",text:"#"}),el("th",{text:"Player"}),
     el("th",{class:"num",text:"Games played"}),el("th",{class:"num",text:"Games with a finding about them"}),
-    el("th",{class:"num",text:"Games with a finding from their record, whom not recorded"}),el("th",{class:"num",text:"Games with a finding that names nobody"}),
+    el("th",{class:"num",text:"Games with a finding from their record, whom not recorded, and none about them"}),el("th",{class:"num",text:"Games with a finding that names nobody, and none about them or from their record"}),
     el("th",{text:byCheck?"Checks, the rarest first (games about them)":"By cheat (games with a finding, whomever it is about)"}),el("th",{class:"num",text:"Posted to admins"})])),tb]));
   // A capped scan: the counts about them and the checks can only grow; the two other classes can also fall.
   if(r.scan_capped===true)box.appendChild(el("p",{class:"small warnline",text:"The server stopped counting at its limit (the newest 5,000 findings), so the counts about them may be short, and a game counted as from their record or as naming nobody may move to another count once older findings are read."}));
@@ -1852,8 +1855,10 @@ async function viewPlayer(id,stale){
   add(viewEl,el("div",{class:"tiles"},[tile(fmtInt(r.games_played),"ranked 1v1 games played"),
     tile(fmtInt(num(r.games_judged_any)),"games judged"+(gj&&typeof gj==="object"?" (by kind of evidence: "+laneKeys(gj).map(function(k){return laneName(k).replace(" evidence","")+" "+fmtInt(gj[k]);}).join(", ")+")":"")),
     v3?tile(atLeast(r.games_named,part),"games with a finding about this player"):null,
-    v3?tile(readCount(r.games_source,part),"games with a finding raised from their record; which player it is about is not recorded"):null,
-    v3?tile(readCount(r.games_unnamed,part),"games with a finding that names nobody"):null,
+    // The server counts each game once, in the first class that fits (about them, from their record, names
+    // nobody): the captions of the two later classes say that the game holds no finding of an earlier class.
+    v3?tile(readCount(r.games_source,part),GAMES_SOURCE_WORDS):null,
+    v3?tile(readCount(r.games_unnamed,part),GAMES_UNNAMED_WORDS):null,
     said?tile((fcut?"at least ":"")+fmtInt(fa.length),"flags about this player posted to admins"):tile(fmtInt(fcut?ftot:flags.length),"flags posted on games this player took part in")]));
   if(part)add(viewEl,el("p",{class:"small warnline",text:"A count that says \"at least\" may be short: only the newest 5,000 findings were read."}));
   if(part&&v3)add(viewEl,el("p",{class:"small warnline",text:READ_COUNT_NOTE}));
@@ -1873,9 +1878,9 @@ async function viewPlayer(id,stale){
   else if(bv3){
     add(viewEl,el("h3",{style:"margin-top:16px",text:"By cheat, in your order: games with a finding about this player"}));
     add(viewEl,byTable(["Games about this player"],function(b){return [b.games_named];}));
-    add(viewEl,el("h3",{style:"margin-top:16px",text:"By cheat: this player's games with a finding that names nobody"}));
-    add(viewEl,el("p",{class:"small muted",text:"These findings do not say which player they are about, so they are not counted above."}));
-    add(viewEl,byTable(["From their record, whom not recorded","Names nobody"],function(b){return [b.games_source,b.games_unnamed];},true));
+    add(viewEl,el("h3",{style:"margin-top:16px",text:"By cheat: this player's games with a finding that names nobody and none about this player"}));
+    add(viewEl,el("p",{class:"small muted",text:"These findings do not say which player they are about, so they are not counted above. Each game counts once, in the first count that fits: about this player, then raised from their record, then names nobody."}));
+    add(viewEl,byTable(["From their record, none about them","Names nobody, none about them or from their record"],function(b){return [b.games_source,b.games_unnamed];},true));
   }else{
     add(viewEl,el("h3",{style:"margin-top:16px",text:"By cheat, in your order (findings of this player's games, whomever they are about)"}));
     add(viewEl,el("p",{class:"small muted",text:"The server sent one mixed count per cheat, not the three counts; it is not shown as about this player."}));

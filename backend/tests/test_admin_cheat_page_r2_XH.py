@@ -351,6 +351,67 @@ def test_c17_mutants_go_red():
 # ==== end of C17 ====
 
 
+# ==== C19: the headings of the two later classes say that a game counts once, in the first class that fits ====
+
+_SRC_CAP = ("games with a finding raised from their record (which player it is about is not recorded) and none "
+            "about this player")
+_UNN_CAP = "games with a finding that names nobody and none about this player or raised from their record"
+
+
+def check_c19_class_headings_say_what_is_counted(html):
+    # one game holds a finding about Player One and one that names nobody: the server counts it as named only
+    by = [{"key": "aimbot", "name": "Aimbot", "findings": 2, "games": 1,
+           "games_named": 1, "games_source": 0, "games_unnamed": 0}]
+    out = _player_view(html, games_named=1, games_source=0, games_unnamed=0, by_cheat=by)
+    tiles, rows, heads = out["tiles"], out["rows"], out["heads"]
+    assert ["0", _SRC_CAP] in tiles and ["0", _UNN_CAP] in tiles, tiles
+    assert not any(t[1:] == ["games with a finding that names nobody"] for t in tiles), tiles
+    assert ("By cheat: this player's games with a finding that names nobody and none about this player"
+            in heads), heads
+    assert ["Cheat", "From their record, none about them",
+            "Names nobody, none about them or from their record"] in rows, rows
+    assert ("Each game counts once, in the first count that fits: about this player, then raised from their "
+            "record, then names nobody.") in out["view"], out["view"]
+    # the ranking's column headings say the same
+    row = {"steam_id": "pone", "name": "Player One", "games_played": 10, "games_named": 1, "games_source": 0,
+           "games_unnamed": 0, "findings": 2, "flags": 0, "by_cheat": {}, "by_check": []}
+    ans = {"generated_at": "x", "days": 30, "limit": 100, "players": [row], "scan_capped": False,
+           "rules_state": "loaded", "rules_rev": "revA"}
+    out = _run(html, "#t=tok&tab=players", th._base_routes() + [("/players", 200, ans)])
+    head = out["rows"][0]
+    assert "Games with a finding from their record, whom not recorded, and none about them" in head, head
+    assert "Games with a finding that names nobody, and none about them or from their record" in head, head
+    assert "Each game counts once, in the first that fits." in out["view"], out["view"]
+
+
+def test_c19_the_class_headings_say_a_game_counts_once():
+    check_c19_class_headings_say_what_is_counted(page.CHEAT_PAGE_HTML)
+
+
+MUTANTS_C19 = [
+    (check_c19_class_headings_say_what_is_counted, "v3?tile(readCount(r.games_source,part),GAMES_SOURCE_WORDS)",
+     'v3?tile(readCount(r.games_source,part),"games with a finding raised from their record; which player it is '
+     'about is not recorded")'),
+    (check_c19_class_headings_say_what_is_counted, "v3?tile(readCount(r.games_unnamed,part),GAMES_UNNAMED_WORDS)",
+     'v3?tile(readCount(r.games_unnamed,part),"games with a finding that names nobody")'),
+    (check_c19_class_headings_say_what_is_counted,
+     'byTable(["From their record, none about them","Names nobody, none about them or from their record"]',
+     'byTable(["From their record, whom not recorded","Names nobody"]'),
+    (check_c19_class_headings_say_what_is_counted,
+     'text:"Games with a finding that names nobody, and none about them or from their record"',
+     'text:"Games with a finding that names nobody"'),
+    (check_c19_class_headings_say_what_is_counted,
+     'text:"Games with a finding from their record, whom not recorded, and none about them"',
+     'text:"Games with a finding from their record, whom not recorded"'),
+]
+
+
+def test_c19_mutants_go_red():
+    _check_mutants(MUTANTS_C19)
+
+# ==== end of C19 ====
+
+
 # The lane's step tool (red on the base, green on the tree, every mutant red) reads this table.
 STEPS = {
     "C5": ("html", [check_c5_both_marked_in_both_lists], MUTANTS_C5),
@@ -358,4 +419,5 @@ STEPS = {
     "C9": ("html", [check_c9_class_counts_say_what_was_read], MUTANTS_C9),
     "C16": ("html", [check_c16_capped_plugin_heading_says_at_least], MUTANTS_C16),
     "C17": ("html", [check_c17_unsaid_finding_clears_nobody], MUTANTS_C17),
+    "C19": ("html", [check_c19_class_headings_say_what_is_counted], MUTANTS_C19),
 }

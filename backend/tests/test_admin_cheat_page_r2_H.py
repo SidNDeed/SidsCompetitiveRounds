@@ -99,13 +99,15 @@ def check_player_by_cheat_named_only(html):
     out = _player_view(html, by_cheat=_BY_UNNAMED, games_named=0, games_source=0, games_unnamed=1)
     heads, rows = out["heads"], out["rows"]
     about = "By cheat, in your order: games with a finding about this player"
-    apart = "By cheat: this player's games with a finding that names nobody"
+    # lane XH (C19): the headings say that a game counts once, in the first class that fits
+    apart = "By cheat: this player's games with a finding that names nobody and none about this player"
     assert about in heads and apart in heads, heads
     assert heads.index(about) < heads.index(apart), heads
     # the about table: the named count only (0); the unnamed finding's count (1) stands apart
     assert ["Cheat", "Games about this player"] in rows, rows
     assert ["Aimbot", "0"] in rows, rows
-    assert ["Cheat", "From their record, whom not recorded", "Names nobody"] in rows, rows
+    assert ["Cheat", "From their record, none about them",
+            "Names nobody, none about them or from their record"] in rows, rows
     assert ["Aimbot", "0", "1"] in rows, rows
     assert not any(r[:2] == ["Aimbot", "1"] for r in rows), rows
     # an older answer without the three counts: its mixed counts never stand under an "about" heading
@@ -150,7 +152,7 @@ MUTANTS_10 = [
     (check_ranking_about_column_named_only, "if(byCheck)bk.forEach(", "if(bk.length)bk.forEach("),
     (check_player_by_cheat_named_only, "return [b.games_named];", "return [b.findings];"),
     (check_player_by_cheat_named_only,
-     'add(viewEl,el("h3",{style:"margin-top:16px",text:"By cheat: this player\'s games with a finding that names nobody"}));',
+     'add(viewEl,el("h3",{style:"margin-top:16px",text:"By cheat: this player\'s games with a finding that names nobody and none about this player"}));',
      ""),
     (check_player_by_cheat_named_only,
      "\"By cheat, in your order (findings of this player's games, whomever they are about)\"",
@@ -177,7 +179,8 @@ def check_player_partial_totals_say_at_least(html):
     tiles, rows, v = out["tiles"], out["rows"], out["view"]
     assert ["at least 0", "games with a finding about this player"] in tiles, tiles
     # lane XH (C9): a count of one class of games can also fall, so it says what was read, not "at least"
-    assert ["3 among the findings read", "games with a finding that names nobody"] in tiles, tiles
+    assert ["3 among the findings read",
+            "games with a finding that names nobody and none about this player or raised from their record"] in tiles, tiles
     assert "A count that says \"at least\" may be short: only the newest 5,000 findings were read." in v, v
     assert (["Aimbot", "at least 0"] in rows
             and ["Aimbot", "0 among the findings read", "2 among the findings read"] in rows), rows
