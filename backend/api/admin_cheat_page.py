@@ -123,6 +123,8 @@ CHEATS = (
     ("instant_reload", "Instant reload", "Reloads sooner than the gun's stated reload time."),
     ("modified_client", "A modified client or mod", "The game or the mod is not a released build, or code was added."),
     ("vpn_shared", "VPNs or shared connections", "The connection comes through a VPN, a hosting range or a shared line."),
+    # rule_cheat: a check whose measures belong to more than one row here; it lists them (rule_cheats_read)
+    ("several", "Several checks", "Checks that read measures of more than one cheat; each lists the cheats it reads."),
     ("other", "Other checks", "Checks that watch the records themselves, or are not tied to one cheat."),
 )
 CHEAT_KEYS = tuple(c[0] for c in CHEATS)
@@ -176,14 +178,18 @@ _SHOT_TOTALS = (
     ("inits_rl", "instant_reload", "bullets of {who} started while the empty gun was reloading", "count"),
     ("why_over_mag", "extra_shots", "magazines of {who} with more shots than the magazine and its regeneration hold",
      "count"),
-    ("why_in_reload", "instant_reload", "magazines of {who} with shots while the gun was reloading", "count"),
+    # CloseCycle bit 2: shots after the magazine ran out while the gun reloaded (a shot during a reload
+    # before the magazine ran out sets another bit, or none)
+    ("why_in_reload", "instant_reload", "magazines of {who} with shots after the magazine ran out, while the gun was "
+     "reloading", "count"),
     ("why_short_gap", "instant_reload", "reloads of {who} followed by a shot sooner than the stated reload time",
      "count"),
     ("why_found_reloading", "instant_reload", "magazines of {who} in which a shot found the gun reloading", "count"),
     ("why_gate_reloading", "instant_reload",
      "magazines of {who} in which a shot passed the firing check while the gun was reloading", "count"),
     ("sum_excess", "extra_shots", "shots of {who} beyond the magazine and its regeneration, over the game", "count"),
-    # CombatEvidenceCore CloseCycle: the first gap after the magazine emptied, at any magazine end
+    # CombatEvidenceCore CloseCycle: the first gap after the magazine emptied, at any magazine end; with no
+    # emptied magazine the row holds W gap_none (MEASURE_SENTINEL: the tab shows "no data")
     ("gap_minus_rexp_min", "instant_reload",
      "the shortest time from {who}'s emptied magazine to the next volley, minus the stated reload time", "ms"),
     ("cx_n", "other", "magazines of {who} marked for any reason", "count"),
@@ -280,10 +286,11 @@ MEASURES = (
      "this player's blocks during which the other player's game let a hit through", "count"),
     ("seat.shooter_block_faults", "other",
      "this player's right-click blocks the other player's game received and did not start", "count"),
-    # review_measures.blocks_missing: window-opening blocks only; a block inside the in-flight span before the
-    # record's last stamp is left out, and a received list with omissions gives 0
+    # review_measures.blocks_missing: window-opening blocks only; a block within the in-flight span before this
+    # player's latest sent-block or received-hit stamp is left out (that stamp, not the game's end), and a
+    # received list with omissions gives 0
     ("seat.blocks_unrecorded_by_other", "other",
-     "this player's window-opening blocks the other record lacks, leaving out the game's last moments; 0 if it omits "
+     "window-opening blocks the other record lacks, except any in flight at this player's last stamp; 0 if it omits "
      "some", "count"),
     ("game.age_sum_buckets", "other", "time slots in which the network delay could be compared", "count"),
     # age_sum: per time slot the two directions added; the value is the MIDDLE over the slots (review_measures.age_sum)
@@ -333,10 +340,11 @@ MEASURES = (
     ("b4.hand.dup", "extra_cards", "copies of a card offered again in one hand, after its first", "count"),
     ("b4.hand.heldrej", "extra_cards", "offered cards the held-card rule should have refused", "count"),
     ("b4.hand.w0", "card_draw", "offered cards of a rarity the draw never gives", "count"),
-    # card_measures: spx = created minus shown (either sign, other players' cards left out); spo also on order
+    # card_measures: spx = created minus shown (either sign, other players' cards left out); spo =
+    # int(bool(sp)): 1 when the record's created-card list of the hand holds an entry, whatever the hand
     ("b4.hand.spx", "extra_cards", "cards created for the hand minus the cards in it", "count"),
     ("b4.hand.spo", "extra_cards",
-     "whether the cards created differ from the cards in the hand, in number or order (1 yes, 0 no)", None),
+     "whether the hand's created-card list in the record is not empty (1 yes, 0 no)", None),
     ("b4.hand.ds0", "other", "whether someone other than the picker created a card or sent the pick (1 yes, 0 no)",
      None),
     ("b4.hand.picked", "other", "whether a card was picked from the hand (1 yes, 0 no)", None),
@@ -352,7 +360,10 @@ MEASURES = (
     ("b4.ph.last", "other", "whether it is the last recorded pick phase (1 yes, 0 no)", None),
     ("b4.ph.dvp", "extra_cards", "hands dealt in a pick phase, minus the picks it allows", "count"),
     ("b4.ph.picker", "extra_cards", "whether a pick phase opened for the wrong player (1 yes, 0 no)", None),
-    ("b4.ph.notdone", "extra_cards", "whether a pick phase never finished (1 yes, 0 no)", None),
+    # card_measures _phase_rows: not done and not exempt; a record stating a cut game exempts its last phase
+    ("b4.ph.notdone", "extra_cards",
+     "whether a pick phase is recorded unfinished, except the last phase of a record that states a cut game "
+     "(1 yes, 0 no)", None),
     ("b4.rec.index", "other", "which card record this is", None),
     ("b4.rec.inc", "other", "what the card record says it is missing", None),
     ("b4.rec.conflict", "other", "two different card records sent for one player (1 yes, 0 no)", None),
@@ -411,7 +422,7 @@ MEASURES = (
     ("b2.cycle.regen_stated", "other", "ammunition regained as the record states it", "count"),
     ("b2.cycle.tail", "other", "ammunition the empty gun still allows, such as the rest of a burst", "count"),
     # combat_measures W["why"]: bits of unrelated reasons (1 over the magazine; 2, 4, 8, 16 reload reasons),
-    # so the code alone shows no one cheat; a check's test of it files by the bits it admits (CODE_BITS)
+    # so the code alone shows no one cheat: a check reading it reads an `other` measure (rule_cheat)
     ("b2.cycle.why", "other",
      "why the magazine was marked: a code adding 1 for too many shots and 2, 4, 8 or 16 for reload reasons", None),
     ("b2.cycle.in_rl", "instant_reload", "ammunition used after the magazine ran out, while the gun was reloading",
@@ -468,8 +479,8 @@ MEASURES = (
      "the reload time on the shared server clock, the shooter's record minus the other's", "ms"),
     ("b2.refill.d_rl_r", "instant_reload", "the reload time in real time, the shooter's record minus the other's",
      "ms"),
-    ("b2.refill.d_st_end", "instant_reload", "the moment a reload ended, the shooter's record minus the other's",
-     "ms"),
+    ("b2.refill.d_st_end", "instant_reload",
+     "the end stamp of a refill entry, which a point's end can close too, the shooter's record minus the other's", "ms"),
     ("b2.refill.owner_only_units", "instant_reload", "ammunition refilled only in the shooter's own record", "count"),
     ("b2.refill.meas_only_units", "instant_reload", "ammunition refilled only in the other player's record", "count"),
     ("b2.regen.amt", "instant_reload", "ammunition regained at once", "count"),
@@ -503,10 +514,11 @@ MEASURES = (
     ("b3.vchange.turn_mrad", "aimbot", "how far a bullet turned at a change in the shooter's game", "milliradians"),
     ("b3.bounce.target", "aimbot", "whom a bouncing bullet chose as its target", None),
     ("b3.bounce.nearer", "other", "which player was nearer to the bounce", None),
-    ("b3.bounce.meas_gap", "aimbot", "the time from a bounce to the bullet's new direction, in the other player's"
+    ("b3.bounce.meas_gap", "aimbot", "the time from a bounce to the bullet's next recorded flight, in the other player's"
      " record", "ms"),
-    ("b3.tb.gap", "aimbot", "the time from a bounce to the bullet's new direction", "ms"),
-    ("b3.tb.min_gap", "aimbot", "the shortest time from a bounce to the bullet's new direction", "ms"),
+    ("b3.tb.gap", "aimbot", "the time from a bounce to the bullet's next recorded flight, new direction or not", "ms"),
+    ("b3.tb.min_gap", "aimbot", "the shortest time from a bounce to the bullet's next recorded flight, new direction or not",
+     "ms"),
     ("b3.tb.has_retarget", "aimbot", "whether the bullet took a new direction after the bounce (1 yes, 0 no)", None),
     # combat_measures bounce replay: `me` is the measuring record's own player, whatever the bounce's target
     ("b3.tb.ang_to_me", "aimbot",
@@ -516,7 +528,9 @@ MEASURES = (
      "per mille"),
     ("b3.hm.hist", "aimbot", "updates of homing bullets counted by how much the bullet turned", "count"),
     ("b3.hm.packages", "other", "updates received for the homing bullet", "count"),
-    ("b3.counts", "other", "the counts of bullets seen and checked in the game, by kind", None),
+    ("b3.counts", "other",
+     "the record's counters about the other player's bullets: seen, steered, hits checked, bounces, updates, dropped",
+     None),
     ("b5.contact.since_c", "auto_block", "the time from a block to the shot that reached the blocking player", "ms"),
     ("b5.contact.since_ms", "auto_block",
      "the time from a block to the hit decision, as the shooter's game saw the block", "ms"),
@@ -609,7 +623,8 @@ MEASURES = (
     ("rec.tb_tot.points", "other", "the points of the game", "count"),
     ("rec.p3n.seen", "other", "the other player's bullets seen", "count"),
     ("rec.p3n.steer", "other", "the other player's bullets with a card that steers them", "count"),
-    ("rec.p3n.hits_checked", "other", "the other player's hits whose bullet was compared", "count"),
+    ("rec.p3n.hits_checked", "other", "the other player's hits the record counted as compared, the comparison run or not",
+     "count"),
     # CombatEvidence.cs P3n[3] and P3n[4] count each bounce (EdgeBounceBody, TargetBounceBody), not each bullet
     ("rec.p3n.edge", "other", "bounces of the other player's bullets at the map's edge, each bounce counted", "count"),
     ("rec.p3n.target", "other", "bounces of the other player's bullets toward a target, each bounce counted", "count"),
@@ -677,8 +692,9 @@ MEASURES = (
      "count"),
     ("ic.seat.proc_findings_total", "modified_client",
      "checks that found another plugin since the game program started", "count"),
-    ("ic.seat.plug_count", "modified_client", "other plugins loaded beside the mod", "count"),
-    ("ic.seat.plug_names", "modified_client", "the names of other plugins loaded beside the mod", None),
+    # identity_clock_measures: len and names of the record's plug list, as the client listed it
+    ("ic.seat.plug_count", "modified_client", "entries in the record's list of loaded plugins", "count"),
+    ("ic.seat.plug_names", "modified_client", "the names in the record's list of loaded plugins", None),
     ("ic.seat.asm_total", "modified_client", "code files loaded into the game", "count"),
     ("ic.seat.asm_dynamic", "modified_client", "code files made while the game ran", "count"),
     ("ic.seat.asm_added", "modified_client", "code files loaded after the game began", "count"),
@@ -699,9 +715,9 @@ MEASURES = (
     ("ic.seat.aload_mvid_differs", "modified_client", "whether the game's loaded main file differs from the one on"
      " disk", None),
     ("ic.seat.ldir_plugins_state", "modified_client", "whether the plugin folder could be read", None),
-    ("ic.seat.ldir_plugins_files", "modified_client", "files in the plugin folder", "count"),
+    ("ic.seat.ldir_plugins_files", "modified_client", "DLL files the survey counted in the plugin folder", "count"),
     ("ic.seat.ldir_patchers_state", "modified_client", "whether the patcher folder could be read", None),
-    ("ic.seat.ldir_patchers_files", "modified_client", "files in the patcher folder", "count"),
+    ("ic.seat.ldir_patchers_files", "modified_client", "DLL files the survey counted in the patcher folder", "count"),
     ("ic.seat.ldir_truncated", "other", "whether a folder's file list was cut short", None),
     # rec hp: one entry per method of the mod's dependency list (IdentityClockCore.Patches); hp_all covers all
     ("ic.seat.hp_foreign_methods", "modified_client",
@@ -709,9 +725,12 @@ MEASURES = (
     ("ic.seat.hp_owner_names", "modified_client",
      "the names of other code that changed game functions the mod depends on", None),
     ("ic.seat.hp_all_patched", "modified_client", "game functions changed by any code, the mod included", "count"),
-    ("ic.seat.hp_all_owner_names", "modified_client", "the names of all code that changed game functions", None),
-    ("ic.seat.rpc_names", "modified_client", "the kinds of network calls received from the other player", None),
-    ("ic.seat.rpc_total", "modified_client", "network calls received from the other player", "count"),
+    ("ic.seat.hp_all_owner_names", "modified_client", "the names in the record's list of code that changed game functions",
+     None),
+    ("ic.seat.rpc_names", "modified_client", "the names in the record's list of network calls received from the other player",
+     None),
+    ("ic.seat.rpc_total", "modified_client",
+     "network calls received from the other player, summed over the record's list of call names", "count"),
     # IdentityClockEvidence: SerChanges counts the update (serialization) rate leaving its start value
     ("ic.seat.send_cfg_changes", "modified_client",
      "changes of the network update rate away from its start value during the game", "count"),
@@ -725,7 +744,8 @@ MEASURES = (
     ("ic.seat.tdg_sat", "other",
      "the other player's updates while they moved whose stated time step is at its limit", "count"),
     ("ic.seat.tdg_unexplained_share", "game_speed",
-     "the part of the other player's updates with a gap their stated time step does not explain (1 is all)", None),
+     "the share of the other player's moving updates in the record's gap bins from the check's cut bin up (1 is all)",
+     None),
     ("ic.seat.cad_step_ratio", "game_speed",
      "the largest change in the time between the other player's updates (2 is double)", "times"),
     ("ic.seat.cad_step_bucket", "other", "when the time between the other player's updates changed the most", None),
@@ -780,7 +800,8 @@ MEASURES = (
      "the longest time between the player's updates in a point, through the one with their first input", "ms"),
     ("ic.point.seen_n_pk", "other", "the player's updates received in a point, through the one with their first input",
      "count"),
-    ("ic.point.seen_dist_start", "other", "the player's distance from their start position at a point's start",
+    ("ic.point.seen_dist_start", "other",
+     "the player's distance from their start position at the first update of the point the other game received",
      "hundredths of a map unit"),
     ("ic.point.seen_pub_fps", "other", "the frame rate the player's game published", "frames per second"),
     ("ic.point.own_map_wait", "game_speed", "the time the player's game waited for the map", "ms"),
@@ -792,13 +813,14 @@ MEASURES = (
     ("ic.point.seen_ps_age", "other", "how old the point's start message was in the other game", "ms"),
     ("ic.point.own_ps_age", "other", "how old the point's start message was in the player's game", "ms"),
     ("ic.point.input_arrival_lag", "other", "the time the first input took to arrive", "ms"),
-    ("ic.point.wall_minus_game", "game_speed", "the length of a point in real time, minus its length on the game clock",
-     "ms"),
+    ("ic.point.wall_minus_game", "game_speed",
+     "from release to the end of a point, the real time minus the game clock time", "ms"),
 )
 
 # The identity measures that a player's record holds about the OTHER player's
-# game (identity_clock_measures.py marks them OTHER-SEAT-MEASURED). A finding
-# that names the recording player is never filed under what they show.
+# game (identity_clock_measures.py marks them OTHER-SEAT-MEASURED). They come
+# from the recording player's record all the same (measure_records); filing
+# reads only their cheat in MEASURES (rule_cheat).
 OTHER_PLAYER_MEASURES = ("ic.seat.rpc_", "ic.seat.gclk_", "ic.seat.tdg_", "ic.seat.cad_", "ic.seat.chain_")
 
 # Sitting checks (review_measures sitting operators) read match rows by side.
@@ -887,6 +909,119 @@ def measure_info(name):
     if best is None:
         return "other", None, None
     return best[1], best[2], best[3]
+
+
+# -- The two display columns of the measure table (round rw, method M2) ---------
+#
+# What a value's code allows it to mean at its edges is a COLUMN the display
+# applies, never prose of a row. A test reads each measure's code (the six
+# rule files, read only: a reader's source, the wire layouts' list caps and
+# no-data values) and fails on a row that lacks its column.
+#
+# CAP: measure -> (C, form): the value comes from a list the record keeps at
+# most C entries of (the wire layout refuses a longer one). `count` counts
+# entries of it and `names` is the list itself: at C or more the tab shows "at
+# least N (list kept at most C)"; `sum` adds a field over its entries: always
+# "at least N (summed over a list kept at most C)"; `from` is any other value
+# read from it (a share, a ratio, a first change): "from a list kept at most C".
+MEASURE_CAP = {
+    # identity_clock_evidence.RECORD_SPEC: plug 16, chk 32, asm 200, gdig 24, hp 48, hp_all owners 16,
+    # rpc_o 64, cost 16, cad_b 360, tdg bins 32
+    "ic.seat.plug_count": (16, "count"), "ic.seat.plug_names": (16, "names"),
+    "ic.seat.chk_runs": (32, "count"), "ic.seat.chk_findings": (32, "count"), "ic.seat.chk_not_run": (32, "count"),
+    "ic.seat.chk_boots": (32, "count"), "ic.seat.chk_first_change_moment": (32, "from"),
+    "ic.seat.asm_names": (200, "names"), "ic.seat.asm_origin_other": (200, "count"),
+    "ic.seat.asm_origin_none": (200, "count"), "ic.seat.asm_origin_unreadable": (200, "count"),
+    "ic.seat.gdig_listed": (24, "count"), "ic.seat.gdig_ok": (24, "count"), "ic.seat.gdig_not_ok": (24, "count"),
+    "ic.seat.gdig_unregistered": (24, "count"),
+    "ic.seat.hp_foreign_methods": (48, "count"), "ic.seat.hp_owner_names": (48, "from"),
+    "ic.seat.hp_all_owner_names": (16, "names"),
+    "ic.seat.rpc_names": (64, "names"), "ic.seat.rpc_total": (64, "sum"),
+    "ic.seat.cost_faults": (16, "sum"),
+    "ic.seat.cad_step_ratio": (360, "from"), "ic.seat.cad_step_bucket": (360, "from"),
+    "ic.seat.tdg_unexplained_share": (32, "from"),
+    # seat_evidence.RECORD_SPEC: blk_sent, blk_recv, hit_recv at most LIST_CAP (160) each
+    "seat.blocks_unrecorded_by_other": (160, "count"),
+    # card_measures W["caps"]: sl 16 (a hand), ap 64, hd 40, ph 40
+    "b4.hand.dup": (16, "count"), "b4.hand.unres": (16, "count"), "b4.hand.notpool": (16, "count"),
+    "b4.hand.w0": (16, "count"), "b4.app.unpaired": (64, "count"), "b4.app.offline": (64, "count"),
+    "b4.rec.hands": (40, "count"), "b4.rec.notrun_hands": (40, "count"), "b4.ph.last": (40, "from"),
+    # combat_measures W["recent_hits"]: a death keeps its 3 most recent hits
+    "death.boundary.recent_hits": (3, "count"), "death.boundary.push_unlisted": (3, "count"),
+}
+# SENTINEL: measure -> the value its code writes for "no data"; the tab shows
+# "no data" for it. combat_measures W["gap_none"] stands in CombatEvidenceCore's
+# tot_s/tot_o row when no magazine emptied, and the generated reader passes it.
+MEASURE_SENTINEL = {
+    "rec.tot_s.gap_minus_rexp_min": -600001,
+    "rec.tot_o.gap_minus_rexp_min": -600001,
+}
+# Readers whose code reads a no-data value but never returns it (why, per row).
+MEASURE_SENTINEL_READ = {
+    "b3.top.mask": "an unscanned mask (WA mask_unknown) answers no value",
+    "b4.hand.picked": "compares the pick with W pk_none; the value is 1 or 0",
+}
+# Readers whose code counts or sums something that is no kept list (why, per row).
+MEASURE_UNCAPPED = {
+    "b1.hist.meas_volleys": "adds a histogram's bins; no value when its set is marked incomplete",
+    "b1.hist.self_volleys": "adds a histogram's bins; no value when its set is marked incomplete",
+    "b2.refill.owner_only_units": "no value when either record's event list is incomplete",
+    "b2.refill.meas_only_units": "no value when either record's event list is incomplete",
+    "b4.hand.notrun": "counts the hand checks that did not run",
+    "b4.rec.uncovered": "counts the record's coverage facts that are not whole",
+    "ic.point.inpos_late": "the length only tests that the rung is inside the recorded ladder",
+    "ic.point.input_after_inpos": "the length only tests that the rung is inside the recorded ladder",
+    "ic.point.move_after_inpos": "the length only tests that the rung is inside the recorded ladder",
+    "ic.point.release_seen_minus_stated": "the length only tests that the rung is inside the recorded ladder",
+    "ic.seat.omitted": "adds the record's own counts of entries left out",
+    "ic.seat.asm_omitted": "reads the record's own count of entries left out, not the list",
+}
+NO_DATA_WORDS = "no data"
+
+
+def measure_cap(name):
+    """(C, form) of a measure's CAP row, or None."""
+    return MEASURE_CAP.get(name)
+
+
+def measure_sentinel(name):
+    """The no-data value of a measure's SENTINEL row, or None."""
+    return MEASURE_SENTINEL.get(name)
+
+
+def _cap_doc(name):
+    got = measure_cap(name)
+    return None if got is None else {"max": got[0], "form": got[1]}
+
+
+def _whole(v):
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+def number_words(name, value):
+    """{value, value_words, no_data, cap} of one shown value of measure
+    `name`, by its two columns: the SENTINEL value is no number ("no data",
+    value None); at its CAP a count or a name list is "at least N (list kept
+    at most C)", a sum is "at least N (summed over a list kept at most C)" at
+    every value, any other value read from the list says so."""
+    out = {"value": value, "value_words": None, "no_data": False, "cap": None}
+    s = measure_sentinel(name)
+    if s is not None and _whole(value) and value == s:
+        return dict(out, value=None, value_words=NO_DATA_WORDS, no_data=True)
+    got = measure_cap(name)
+    if got is None:
+        return out
+    c, form = got
+    out["cap"] = c
+    if form == "count" and _whole(value) and value >= c:
+        out["value_words"] = "at least %d (list kept at most %d)" % (value, c)
+    elif form == "names" and isinstance(value, list) and len(value) >= c:
+        out["value_words"] = "at least %d names (list kept at most %d)" % (len(value), c)
+    elif form == "sum" and _whole(value):
+        out["value_words"] = "at least %d (summed over a list kept at most %d)" % (value, c)
+    elif form == "from" and value is not None:
+        out["value_words"] = "from a list kept at most %d" % c
+    return out
 
 
 # -- Rules: what the loaded rule set says, read at run time ---------------------
@@ -1042,395 +1177,59 @@ def sitting_kind(rule):
     return s[0].name if s else None
 
 
-def measure_side(name):
-    """Whose client an identity seat measure is about, from the record that
-    holds it: "other" for the other player's game (OTHER_PLAYER_MEASURES),
-    "recorder" for every other `ic.seat.` measure (the recording player's own
-    client, connection and clocks), None for a measure bound to neither."""
-    if name.startswith(OTHER_PLAYER_MEASURES):
-        return "other"
-    if name.startswith("ic.seat."):
-        return "recorder"
-    return None
-
-
-def named_side(rule):
-    """Whom a game finding of the rule names, from the record that raised it:
-    "recorder" (index key `seat`, or a check whose CONDITION reads a plugin
-    list, plugin_condition: its finding names the players whose own plugin
-    lists it read, about_of), "other" (key `witness`), "either" (both keys:
-    an item may name either player) or None (the finding names nobody). A
-    plugin list tested only as a guard (no foreign name) leaves the key to
-    decide."""
-    keys = index_keys(rule)
-    if not keys:
-        return None
-    if plugin_condition(rule) or keys == (SEAT_KEY,):
-        return "recorder"
-    return "other" if keys == (WITNESS_KEY,) else "either"
-
-
-_REL_NOT = {"gt": "le", "ge": "lt", "lt": "ge", "le": "gt", "eq": "ne", "ne": "eq"}
-_REL_SWAP = {"gt": "lt", "ge": "le", "lt": "gt", "le": "ge", "eq": "eq", "ne": "ne"}
-
-
-_NO_CONST = object()       # a node that is no constant
-# A name no rule lists and no clean client carries: the probe of "a foreign name is loaded".
-_FOREIGN_PROBE = "\u0000a name no check lists"
-
-
-def _const(node):
-    """The literal of a constant node (a number, a list, a string, true or
-    false, null), or _NO_CONST."""
-    if isinstance(node, tuple) and len(node) == 2 and node[0] == "v":
-        return node[1]
-    return _NO_CONST
-
-
-def _bare_measure(node):
-    """(name, absolute) of a node that is one measure, or its absolute value."""
-    if isinstance(node, tuple) and node and node[0] == "abs":
-        got = _bare_measure(node[1])
-        return (got[0], True) if got else None
-    if isinstance(node, tuple) and len(node) == 2 and node[0] == "m":
-        return getattr(node[1], "name", None), False
-    return None
-
-
-def _absence_kind(name, absolute):
-    """How "none of what the measure shows" reads for one measure, or None
-    when it has no such reading (a time, a code, a state, a position):
-    "names" a name list (none = no name a clean client does not carry,
-    foreign_names); "signed" a difference of two records ("minus" in its
-    words; none = exactly 0, either sign is something); "yesno" a yes/no
-    measure (none = 0); "count" a count, or the absolute value of a
-    difference (none = 0; counts are whole numbers, never below 0)."""
-    if name in NAME_MEASURES:
-        return "names"
-    _c, words, unit = measure_info(name)
-    if not words or not (unit == "count" or "(1 yes, 0 no)" in words):
-        return None
-    if " minus " in words:
-        return "count" if absolute else "signed"
-    return "yesno" if "(1 yes, 0 no)" in words else "count"
-
-
-def _cmp_holds(x, rel, c):
-    """op.cmp's own truth of `x rel c` for a probe value; an ordering that
-    op.cmp refuses (a non-number on either side) never holds."""
-    if rel == "eq":
-        return x == c
-    if rel == "ne":
-        return x != c
-    for v in (x, c):
-        if isinstance(v, bool) or not isinstance(v, (int, float)):
-            return False
-    return {"gt": x > c, "ge": x >= c, "lt": x < c, "le": x <= c}.get(rel, False)
-
-
-def _leaf_test(node, negated):
-    """(name, absolute, test, constants) of a comparison of ONE measure with
-    constants (op.cmp either way round, op.in_set, op.truth), `test(value)`
-    its truth with the negation above it applied; None for any other
-    comparison (two measures, arithmetic, another operator)."""
-    entry, args = node[1], node[2]
-    named = {name: a for (name, _kind), a in zip(entry.args, args)}
-    if entry.name == "op.cmp" and set(named) == {"a", "rel", "b"}:
-        rel = named["rel"][1] if isinstance(named["rel"], tuple) and len(named["rel"]) == 2 else None
-        m, c = _bare_measure(named["a"]), _const(named["b"])
-        if m is None or c is _NO_CONST:
-            m, c = _bare_measure(named["b"]), _const(named["a"])
-            rel = _REL_SWAP.get(rel)
-        if m is None or c is _NO_CONST or rel not in _REL_NOT:
-            return None
-
-        def test(x, rel=rel, c=c):
-            return _cmp_holds(x, rel, c)
-        consts = [c]
-    elif entry.name == "op.in_set" and set(named) == {"a", "set"}:
-        m, c = _bare_measure(named["a"]), _const(named["set"])
-        if m is None or not isinstance(c, list):
-            return None
-
-        def test(x, c=c):
-            return x in c
-        consts = list(c)
-    elif entry.name == "op.truth" and "a" in named:
-        m, consts = _bare_measure(named["a"]), []
-        if m is None:
-            return None
-
-        def test(x):
-            return x is True or (not isinstance(x, list) and x == 1)
-    else:
-        return None
-    if not m[0]:
-        return None
-    if negated:
-        return m[0], m[1], (lambda x, t=test: not t(x)), consts
-    return m[0], m[1], test, consts
-
-
-def _probes(kind, consts):
-    """[(value, shows_something)]: values of a measure of `kind` that cover
-    every answer a comparison with `consts` can give (each constant, the
-    whole numbers beside it, past both ends), and whether each value shows
-    something (a foreign name, a count above 0, a difference other than 0)."""
-    if kind == "names":
-        lists = [[], [MOD_PLUGIN_ID], [_FOREIGN_PROBE]] + [c for c in consts if isinstance(c, list)]
-        lists += [sorted(c + [_FOREIGN_PROBE]) for c in consts if isinstance(c, list) and
-                  all(isinstance(x, str) for x in c)]
-        return [(x, bool(foreign_names(x))) for x in lists]
-    if kind == "yesno":
-        return [(0, False), (1, True)]
-    nums = [0]
-    for c in consts:
-        if isinstance(c, bool):
-            c = int(c)
-        if isinstance(c, (int, float)) and c == c and c not in (float("inf"), float("-inf")):
-            for f in (int(c // 1), int(-c // 1)):          # -c too: a bound on |x| bounds x on both sides
-                nums += [f - 1, f, f + 1, f + 2]
-    top, low = max(nums), min(nums)
-    nums += [1, top + 1, -1, low - 1]
-    if kind == "count":
-        nums = [n for n in nums if n >= 0]
-    return [(n, n != 0) for n in sorted(set(nums))]
-
-
-def _decides_nothing(name, leaves):
-    """True when the comparisons `leaves` ((test, constants, absolute), all of
-    one measure, some of its absolute value, all required together) require
-    NONE of what the measure shows: every value they admit shows none of it
-    (a guard: `x == 0`, `x in [0]`, `0 <= x <= 0`, `|d| <= 0`, `not x`, a
-    name list with no foreign name)."""
-    kind = _absence_kind(name, all(a for _t, _c, a in leaves))
-    if kind is None or (kind == "names" and any(a for _t, _c, a in leaves)):
-        return False
-    consts = [c for _t, cs, _a in leaves for c in cs]
-
-    def holds(x):
-        return all(t(abs(x) if a else x) for t, _c, a in leaves)
-    return not any(some for x, some in _probes(kind, consts) if holds(x))
-
-
-def _strip_not(node, negated):
-    while isinstance(node, tuple) and node and node[0] == "not":
-        node, negated = node[1], not negated
-    return node, negated
-
-
-def _conjunction_leaves(node, negated, leaves, silent):
-    """The comparisons a conjunction requires together (an `all`, or an `any`
-    under a `not`), through nested conjunctions; any other part is read on
-    its own (_silent_walk)."""
-    for x in node[1]:
-        x, neg = _strip_not(x, negated)
-        if not isinstance(x, tuple) or not x:
-            continue
-        if x[0] == "op":
-            leaves.append((x, neg))
-        elif x[0] in ("all", "any") and (x[0] == "all") != neg:
-            _conjunction_leaves(x, neg, leaves, silent)
-        else:
-            _silent_walk(x, neg, silent)
-
-
-def _silent_walk(node, negated, silent):
-    """Adds to `silent` the (id, negated) of every comparison that never files
-    its rule (_decides_nothing): the comparisons of one measure inside one
-    conjunction are judged together; one inside a disjunction alone."""
-    node, negated = _strip_not(node, negated)
-    if not isinstance(node, tuple) or not node:
-        return
-    if node[0] in ("all", "any"):
-        if (node[0] == "all") != negated:
-            leaves = []
-            _conjunction_leaves(node, negated, leaves, silent)
-            groups = {}
-            for leaf, neg in leaves:
-                got = _leaf_test(leaf, neg)
-                if got is not None:
-                    groups.setdefault(got[0], []).append(((id(leaf), neg), (got[2], got[3], got[1])))
-            for name, items in groups.items():
-                if _decides_nothing(name, [t for _k, t in items]):
-                    silent.update(k for k, _t in items)
-        else:
-            for x in node[1]:
-                _silent_walk(x, negated, silent)
-    elif node[0] == "op":
-        got = _leaf_test(node, negated)
-        if got is not None and _decides_nothing(got[0], [(got[2], got[3], got[1])]):
-            silent.add((id(node), negated))
-
-
-def _filing_walk(node, negated, out, silent):
-    if not isinstance(node, tuple) or not node:
-        return
-    k = node[0]
-    if k in ("all", "any"):
-        for x in node[1]:
-            _filing_walk(x, negated, out, silent)
-    elif k == "not":
-        _filing_walk(node[1], not negated, out, silent)
-    elif k == "op":
-        if (id(node), negated) in silent:
-            return
-        for x in node[2]:
-            _walk_expr(x, out)
-
-
-def condition_measures(rule):
-    """The measures of a game, card or combat rule's test that can fire it,
-    in order, without repeats: every measure it reads, less the comparisons
-    that require none of what their measure shows (_decides_nothing: a
-    guard)."""
-    when = getattr(rule, "when", None)
-    silent, out = set(), []
-    _silent_walk(when, False, silent)
-    _filing_walk(when, False, out, silent)
-    keep = []
-    for n in out:
-        if n not in keep:
-            keep.append(n)
-    return keep
-
-
-def plugin_condition(rule):
-    """A plugin check by its condition: a name-list measure is among the
-    measures that can fire it (condition_measures). A check that only shows
-    names, or tests a name list only as a guard (no foreign name), is not."""
-    if rule is None or getattr(rule, "sitting", None):
-        return False
-    return any(m in NAME_MEASURES for m in condition_measures(rule))
-
-
-def filing_measures(rule):
-    """The measures that file a game, card or combat rule under a cheat, in
-    order, without repeats: the measures that can fire it
-    (condition_measures: a guard, `x == 0`, `x in [0]`, `0 <= x <= 0`, never
-    files), less an identity seat measure about the other player than the
-    one its finding names (named_side, measure_side). A rule whose findings
-    may name either player is filed by neither side's measures."""
-    out = condition_measures(rule)
-    side = named_side(rule)
-    keep = []
-    for n in out:
-        s = measure_side(n)
-        if s is not None and side is not None and (side == "either" or s != side):
-            continue
-        if n not in keep:
-            keep.append(n)
-    return keep
-
-
-# A reason code that adds bits, each bit the reason one cheat names: its
-# largest value and the cheat of each bit. b2.cycle.why is written by
-# CombatEvidenceCore.CloseCycle and combat_measures.rebuild_cycle: 1 more
-# shots than the magazine and its regeneration hold (extra shots); 2 shots
-# after the magazine ran out while the gun reloaded, 4 a volley sooner than
-# the stated reload time after a timed reload, 8 a shot that found the gun
-# reloading, 16 (own gun only) a shot that passed the firing check while the
-# gun reloaded (each a reload reason, as the rec.tot_* totals file them).
-# owner_gate_flags and vchange.cause stay with no cheat: their bits describe
-# the gun's or the bullet's state, not a reason any one cheat names.
-CODE_BITS = {
-    "b2.cycle.why": (31, {1: "extra_shots", 2: "instant_reload", 4: "instant_reload", 8: "instant_reload",
-                          16: "instant_reload"}),
-}
-
-
-def _code_conjunction(node, negated, leaves, rest):
-    """The comparisons one conjunction requires together (as
-    _conjunction_leaves), and its other parts in `rest`."""
-    for x in node[1]:
-        x, neg = _strip_not(x, negated)
-        if not isinstance(x, tuple) or not x:
-            continue
-        if x[0] == "op":
-            leaves.append((x, neg))
-        elif x[0] in ("all", "any") and (x[0] == "all") != neg:
-            _code_conjunction(x, neg, leaves, rest)
-        else:
-            rest.append((x, neg))
-
-
-def _code_walk(node, negated, out):
-    """Adds to `out` (name, [leaf tests]) for the comparisons of each code
-    measure (CODE_BITS) that one conjunction requires together; one inside a
-    disjunction alone."""
-    node, negated = _strip_not(node, negated)
-    if not isinstance(node, tuple) or not node:
-        return
-    if node[0] in ("all", "any"):
-        if (node[0] == "all") != negated:
-            leaves, rest = [], []
-            _code_conjunction(node, negated, leaves, rest)
-            groups = {}
-            for leaf, neg in leaves:
-                got = _leaf_test(leaf, neg)
-                if got is not None and got[0] in CODE_BITS:
-                    groups.setdefault(got[0], []).append(got)
-            out.extend(groups.items())
-            for x, neg in rest:
-                _code_walk(x, neg, out)
-        else:
-            for x in node[1]:
-                _code_walk(x, negated, out)
-    elif node[0] == "op":
-        got = _leaf_test(node, negated)
-        if got is not None and got[0] in CODE_BITS:
-            out.append((got[0], [got]))
-
-
-def code_cheats(rule):
-    """The cheats a rule's tests of a reason code show (CODE_BITS): a cheat
-    counts when every value other than 0 that the comparisons of one
-    conjunction admit carries a bit of that cheat (`why == 1` extra shots,
-    `why >= 2` instant reload, `why != 0` none of them, `why == 3` both)."""
-    out = []
-    _code_walk(getattr(rule, "when", None), False, out)
-    cheats = set()
-    for name, items in out:
-        top, bits = CODE_BITS[name]
-        admitted = [v for v in range(1, top + 1) if all(t(abs(v) if a else v) for _n, a, t, _c in items)]
-        if not admitted:
-            continue
-        for cheat in set(bits.values()):
-            if all(any(v & b and c == cheat for b, c in bits.items()) for v in admitted):
-                cheats.add(cheat)
-    return cheats
-
-
-def rule_cheat(rule):
-    """The cheat of a rule: the key `cheat` the rule set states, when it holds
-    one of CHEAT_KEYS; else a sitting kind by its table, read at the counted
-    measure only (SITTING_FILED_BY); else the first cheat (in Sid's order)
-    among those its filing measures map to (filing_measures) and its tests of
-    a reason code show (code_cheats); `other` when none.
-
-    Apart from a comparison that requires none of what its measure shows
-    (condition_measures), the rule form does not say which comparison is the
-    condition and which only guards it, so any other guard whose own measure
-    shows a cheat counts here as the condition does. The stated key settles
-    that for one rule; no loaded
-    rule can hold it until the rule compiler admits the key
-    (review_rules.RULE_KEYS)."""
+def _stated_cheat(rule):
+    """The key `cheat` the rule set states for a rule, when it holds one of
+    CHEAT_KEYS; else None. No loaded rule can hold it until the rule
+    compiler admits the key (review_rules.RULE_KEYS)."""
     raw = getattr(rule, "raw", None)
     if isinstance(raw, dict) and raw.get("cheat") in CHEAT_KEYS:
         return raw["cheat"]
+    return None
+
+
+def _sitting_cheat(rule):
+    """A sitting rule's cheat by its table, read at the counted measure only
+    (SITTING_FILED_BY); `other` for an unlisted kind or side."""
     kind = sitting_kind(rule)
-    if kind:
-        _e, args, _r = rule.sitting
-        for side in (args.get(a) for a in SITTING_FILED_BY):
-            c = SITTING_CHEAT.get((kind, side))
-            if c:
-                return c
-        return "other"
-    cheats = {measure_info(n)[0] for n in filing_measures(rule)} | code_cheats(rule)
-    for key in CHEAT_KEYS:
-        if key != "other" and key in cheats:
-            return key
+    _e, args, _r = rule.sitting
+    for side in (args.get(a) for a in SITTING_FILED_BY):
+        c = SITTING_CHEAT.get((kind, side))
+        if c:
+            return c
     return "other"
+
+
+def rule_cheats_read(rule):
+    """The cheats whose measures a rule reads, in Sid's order (CHEATS): for
+    a game, card or combat rule the MEASURES cheat of every measure its test
+    reads (rule_measures), whatever the test does with it; for a stated key
+    or a sitting rule its one cheat."""
+    stated = _stated_cheat(rule)
+    if stated is not None:
+        return [stated]
+    if sitting_kind(rule):
+        return [_sitting_cheat(rule)]
+    got = {measure_info(n)[0] for n in rule_measures(rule)}
+    return [k for k in CHEAT_KEYS if k in got]
+
+
+def rule_cheat(rule):
+    """The cheat a rule is filed under, by bound (round rw, method M1): the
+    one cheat when every measure its test reads belongs to that cheat in
+    MEASURES (rule_cheats_read); `several` when its measures belong to more
+    than one (its finding then lists them); `other` when it reads none. The
+    filing never reads what the condition does with a measure: a guard of
+    another cheat's measure makes it `several`, never that cheat. A stated
+    key and a sitting kind's table file as they state."""
+    got = rule_cheats_read(rule)
+    if len(got) == 1:
+        return got[0]
+    return "several" if got else "other"
+
+
+def cheats_read_doc(rule):
+    """[{key, name}] of rule_cheats_read, for an answer."""
+    return [{"key": k, "name": CHEAT_NAME[k]} for k in rule_cheats_read(rule)]
 
 
 def rule_about(rule):
@@ -1468,13 +1267,13 @@ def rule_label(rule):
                 "sitting.binomial_vs_own": "Day result against own usual",
                 "sitting.step_ratio": "Ratio of game averages in one day"}.get(kind, kind)
         return base + (" (" + side + ")" if side else "")
-    # The words of the first FILING measure whose cheat is the rule's own
-    # cheat (when that is not `other`), then of any measure of that cheat (a
-    # cheat the rule set states), else of the first measure that has words.
+    # The words of the first measure whose cheat is the rule's own cheat
+    # (when that is one cheat, not `several` or `other`), else of the first
+    # measure that has words.
     own = rule_cheat(rule)
     worded = [(c, w) for c, w, _u in (measure_info(n) for n in rule_measures(rule)) if w]
-    for c, w in [(c, w) for c, w, _u in (measure_info(n) for n in filing_measures(rule)) if w] + worded:
-        if own != "other" and c == own:
+    for c, w in worded:
+        if own not in ("other", "several") and c == own:
             return w[0].upper() + w[1:]
     if worded:
         w = worded[0][1]
@@ -1513,6 +1312,17 @@ def rule_show_units(rule):
         else:
             _c, words, unit = measure_info(getattr(target, "name", ""))
             out[label] = (words, unit)
+    return out
+
+
+def rule_show_measures(rule):
+    """label -> the measure name a rule shows under it (a sitting output
+    column has none)."""
+    out = {}
+    for label, target in getattr(rule, "show", None) or ():
+        name = getattr(target, "name", None)
+        if isinstance(name, str):
+            out[label] = name
     return out
 
 
@@ -1613,9 +1423,11 @@ def rule_doc(rule):
             "index_keys": list(index_keys(rule)),
             "scope": rule.scope, "effect": rule.effect, "posts": bool(rule.post),
             "post_since": _ae._iso(rule.post_since), "cheat": rule_cheat(rule),
+            "cheats_read": cheats_read_doc(rule),
             "about": rule_about(rule), "sentence": rule_sentence(rule), "line": rule_line(rule),
             "condition": rule_condition(rule),
-            "measures": [{"name": n, "words": measure_info(n)[1], "unit": measure_info(n)[2]}
+            "measures": [{"name": n, "words": measure_info(n)[1], "unit": measure_info(n)[2],
+                          "cap": _cap_doc(n), "sentinel": measure_sentinel(n)}
                          for n in rule_measures(rule)]}
 
 
@@ -2255,9 +2067,11 @@ def rule_grades(rs, held):
 
 
 def plugin_rows(rows, rules_by_id, orders):
-    """One row per player a plugin finding marks (proof I: `marked is True`),
-    with that player's OWN names (by_player, N2), most games first. `orders`
-    is seat_orders(...)'s answer for `rows`."""
+    """One row per player whose OWN record, as proof I orders the records,
+    holds a stored name of a plugin finding (by_player, N2), with those
+    names, most games first. A plugin list never marks a player (round rw,
+    M1): the row says whose record listed the names. `orders` is
+    seat_orders(...)'s answer for `rows`."""
     acc = {}
     for r in rows:
         rule = rules_by_id.get(r["rule_id"])
@@ -2266,11 +2080,11 @@ def plugin_rows(rows, rules_by_id, orders):
         details = read_details(row_details(r))
         if details is None:
             continue
-        state, marked, _w, _rec, plugin = about_of(rule, r, details, orders=orders)
-        if state != "named" or plugin is None:
+        _state, _marked, _w, _rec, plugin = about_of(rule, r, details, orders=orders)
+        if plugin is None:
             continue
         for pid, s, n in ((r["player1_id"], r["s1"], r["n1"]), (r["player2_id"], r["s2"], r["n2"])):
-            if str(pid) not in marked:
+            if not plugin["by_player"].get(str(pid)):
                 continue
             a = acc.setdefault(str(pid), {"steam_id": s, "name": _cp_name(n), "names": [], "seen": set(),
                                           "games": set(), "first": None, "last": None})
@@ -2293,13 +2107,23 @@ def plugin_rows(rows, rules_by_id, orders):
     return out
 
 
+def plugin_scan_rules(rules_by_id):
+    """The rule ids whose findings the overview's plugin scan reads, sorted:
+    checks filed under modified_client by bound (rule_cheat: every measure
+    they read is that cheat's) that show a name list (item_names: only shown
+    values are stored). A check that reads a plugin list beside another
+    cheat's measure files under `several` and takes no place in the scan."""
+    return sorted(rid for rid, r in rules_by_id.items()
+                  if is_plugin_rule(r) and rule_cheat(r) == "modified_client" and item_names(r, []) is not None)
+
+
 async def overview_plugins(db, rs, since, now=None):
     """(plugin_rows over the loaded rule set's plugin findings of the window
-    `since`..`now`, whether the bounded scan was full)."""
+    `since`..`now` (plugin_scan_rules), whether the bounded scan was full)."""
     if rs is None:
         return [], False
     rules_by_id = {r.id: r for r in rs.rules}
-    ids = sorted(rid for rid, r in rules_by_id.items() if is_plugin_rule(r))
+    ids = plugin_scan_rules(rules_by_id)
     if not ids:
         return [], False
     rows = await _cp_rows(db, PLUGIN_FINDINGS_SQL, {"rev": rs.rev, "rules": ids, "since": since,
@@ -2957,6 +2781,18 @@ def _cp_not_finite(v):
     return isinstance(v, float) and (v != v or v in (float("inf"), float("-inf")))
 
 
+def _cp_lost(v):
+    """True when a decoded stored value is, or holds, a number that is not
+    finite (what _cp_finite takes out): the stored number could not be read."""
+    if _cp_not_finite(v):
+        return True
+    if isinstance(v, list):
+        return any(_cp_lost(x) for x in v)
+    if isinstance(v, dict):
+        return any(_cp_lost(x) for x in v.values())
+    return False
+
+
 def _cp_finite(v):
     """A decoded stored value with every number that is not finite (a stored
     1e400 or a 400-digit decimal decodes as inf) replaced by None, inside
@@ -2994,18 +2830,45 @@ def binomial_direction(s, t, p, z):
     check's z-score is built on (s - t*p), computed EXACTLY on the stored
     numbers; when the stored p's own precision (half a unit in its last
     place) cannot tell the two apart, None. Without usable counts, the sign
-    of the stored z; else None (the item cannot tell the direction)."""
+    of the stored z; else None (the item cannot tell the direction).
+    V30: the stored p may be rounded while the rule's z was built on the
+    unrounded rate, so when the item holds a z whose sign the counts'
+    direction disagrees with, None: no direction is said."""
     from fractions import Fraction
     import math
+    zs = None if z is None else (z > 0) - (z < 0)
     if s is not None and t is not None and p is not None and t > 0:
         d = Fraction(s) / Fraction(t) - Fraction(p)
         if d == 0:
-            return 0
-        if abs(d) <= Fraction(math.ulp(float(p))) / 2:
+            c = 0
+        elif abs(d) <= Fraction(math.ulp(float(p))) / 2:
             return None
-        return 1 if d > 0 else -1
-    if z is not None:
-        return (z > 0) - (z < 0)
+        else:
+            c = 1 if d > 0 else -1
+        return c if zs is None or zs == c else None
+    return zs
+
+
+BASELINE_DIGITS_MAX = 12
+
+
+def baseline_words(s, t, p, sign):
+    """The usual rate `p` as a percentage with the fewest digits (one at
+    least) at which the day's s of t stands on the side of it that `sign`
+    says (-1 below, 0 equal, 1 above), so the shown numbers agree with the
+    direction words; None when no such form exists within
+    BASELINE_DIGITS_MAX digits. Without usable counts or a direction, the
+    one-digit form (_cp_pct)."""
+    from fractions import Fraction
+    if sign is None or s is None or t is None or not t > 0:
+        got = _cp_pct(p)
+        return None if got is None else str(got)
+    rate = Fraction(s) / Fraction(t) * 100
+    exact = Fraction(p) * 100
+    for d in range(1, BASELINE_DIGITS_MAX + 1):
+        q = round(exact, d)
+        if (sign == -1 and rate < q) or (sign == 1 and rate > q) or (sign == 0 and rate == q):
+            return "%.*f" % (d, q)
     return None
 
 
@@ -3042,17 +2905,21 @@ def sitting_sentence(rule, item, names, day, points=True):
         s, t, p_raw, z = (_sit_number(v(c)) for c in ("successes", "trials", "p", "z"))
         too_large = _TOO_LARGE in (s, t, p_raw, z)
         s, t, p_raw, z = (None if x is _TOO_LARGE else x for x in (s, t, p_raw, z))
-        p = _cp_pct(p_raw)
+        # the direction is read from the item itself (binomial_direction): its counts against its usual
+        # rate, exactly, else its z-score, and never against the sign of its z. The check keeps a z at or
+        # below the rule set's level, which may be 0 or above: only a sitting below usual by that reading
+        # is said to be below, and only such a one points at the other player. An item that cannot tell
+        # the direction claims none. A stored number that could not be read stops the direction (V32).
+        sign = None if too_large else binomial_direction(s, t, p_raw, z)
+        p = baseline_words(s, t, p_raw, sign) if p_raw is not None else None
+        if p is None and sign is not None and p_raw is not None:
+            # no form of the baseline agrees with the words: the words go, the one-digit baseline stays
+            sign, p = None, baseline_words(None, None, p_raw, None)
         counts = []
         if s is not None and t is not None:
             counts.append("%s of %s" % (s, t))
         if p is not None:
             counts.append("usually about %s percent" % p)
-        # the direction is read from the item itself (binomial_direction): its counts against its usual
-        # rate, exactly, else its z-score. The check keeps a z at or below the rule set's level, which may
-        # be 0 or above: only a sitting below usual by that reading is said to be below, and only such a
-        # one points at the other player. An item that cannot tell the direction claims none.
-        sign = None if too_large else binomial_direction(s, t, p_raw, z)
         how = {-1: "worked less often than usual", 0: "worked as often as usual",
                1: "worked more often than usual"}.get(sign, "were counted against their usual rate")
         if z is not None:
@@ -3455,7 +3322,10 @@ def about_of(rule, row, details, *, orders=None):
     shows its lane's index measure: index_about over seat_orders' checked
     order). Every other finding is "unknown": marked, witness and recorders
     None. "source" stays a word of the contract with no data path.
-    `recorders`: the players whose records an index names (proof I)."""
+    `recorders`: the players whose records an index names (proof I).
+    The players named are ONLY those the finding's own fields name (round rw,
+    M1): a plugin list, stored or read by the check, never marks a player;
+    `plugin` shows each stored name with the record that holds it."""
     pair = _shown_pair(row)
     marked = witness = recorders = None
     order = None
@@ -3472,32 +3342,37 @@ def about_of(rule, row, details, *, orders=None):
             if got is not None:
                 marked, witness, recorders = got
     items = details.get("items") if isinstance(details, dict) else []
-    plugin = plugin_block(rule, items, order if (marked and recorders) else None)
-    if plugin is not None and not plugin_condition(rule):
-        # a name list the check tests only as a guard (no foreign name) is not what fired it: no plugin
-        # statement, and the index key alone names the player (named_side)
-        plugin = None
-    if plugin is not None and marked and recorders and not plugin["names"]:
-        # a plugin check reads the plugin list of the record that raised it, which is its own client's
-        # (identity_clock_measures.icm_plug_names), so the finding names the players whose records raised
-        # it, whatever the index key says: the same player named_side files the check against
-        marked, witness = set(recorders), set()
+    plugin = plugin_block(rule, items, order if recorders else None)
     if plugin is not None and not plugin["names"]:
         # a plugin statement only from stored evidence: a stored name the check does not allow. A check
         # that merely reads a name measure makes none; the finding is an ordinary one.
         plugin = None
-    if plugin is not None and marked:
-        # ONE map: a plugin finding marks the players whose OWN records hold a found name (by_player; a seat
-        # record's plugin list is its own client's, identity_clock_measures.icm_plug_names), whatever the
-        # index key says; a player with no stored name of their own is neither marked nor given an entry.
+    if plugin is not None:
+        # each stored name beside the record that holds it (by_player, proof I's record order); a record
+        # with no stored name of its own gets no entry. Nobody is marked by it.
         plugin["by_player"] = {p: ns for p, ns in plugin["by_player"].items() if ns}
-        marked, witness = set(plugin["by_player"]), set()
     if not marked:
         return "unknown", None, None, None, plugin
     return "named", marked, witness or set(), recorders, plugin
 
 
 UNREADABLE_SENTENCE = "This finding's stored details could not be read."
+RECORD_NOT_NAMED = "record not named"
+
+
+def measure_records(rule, recorded_by):
+    """Per measure the rule reads, which client's record it came from, where
+    the record says so: an identity seat measure (`ic.seat.`) is read from the
+    record at the item's index (identity_clock_measures: ctx.r), so it came
+    from the records proof I named (`recorded_by`, the finding's own index
+    fields). Every other measure, or any measure of a finding no index names,
+    is "record not named"."""
+    out = []
+    for n in (rule_measures(rule) if rule is not None else ()):
+        recs = list(recorded_by) if (recorded_by and n.startswith("ic.seat.")) else []
+        out.append({"name": n, "words": measure_info(n)[1], "records": recs,
+                    "record_words": None if recs else RECORD_NOT_NAMED})
+    return out
 
 
 def finding_item(row, rules_by_id, rs, *, orders=None):
@@ -3506,22 +3381,35 @@ def finding_item(row, rules_by_id, rs, *, orders=None):
     index. A finding whose stored details cannot be read is still listed:
     `unreadable` true, no numbers, nobody named."""
     rule = rules_by_id.get(row["rule_id"])
-    details = _cp_finite(read_details(row_details(row)))        # every decoded number finite, arrays included
+    raw = read_details(row_details(row))
+    details = _cp_finite(raw)        # every decoded number finite, arrays included
     unreadable = details is None
     items = [] if unreadable else details["items"]
+    # V32: a stored number that cannot be read (an integer too long to convert, a 1e400) is no number the
+    # answer can carry; it marks its item, and the item's sentence is made from the stored item itself
+    # (sitting_sentence then reads it as _TOO_LARGE), never from the copy with the number taken out
+    raw_items = [] if unreadable else raw["items"]
     units = rule_show_units(rule) if rule is not None else {}
-    numbers = []
-    for it in items:
+    shown = rule_show_measures(rule) if rule is not None else {}
+    numbers, unreadable_items = [], []
+    for i, (it, rit) in enumerate(zip(items, raw_items)):
         nums = []
         for k, val in it.items():
             if k in ("subject_is_lo", "notes") or k in INDEX_KEYS:   # never a number (CONTRACT v3)
                 continue
             words, unit = units.get(k, (None, None))
+            lost = _cp_lost(rit.get(k))
             if unit == "percent":            # a sitting fraction, shown as the sentence shows it
                 val = _cp_pct(val)
-            elif _cp_not_finite(val):        # a stored 1e400 decodes as inf: no number JSON can carry
+            elif _cp_not_finite(val):
                 val = None
-            nums.append({"name": k, "label": words, "value": val, "unit": unit, "compare_to": None})
+            col = number_words(shown[k], val) if k in shown and not lost else \
+                {"value": val, "value_words": None, "no_data": False, "cap": None}
+            nums.append({"name": k, "label": words, "value": col["value"], "unit": unit, "compare_to": None,
+                         "value_words": col["value_words"], "no_data": col["no_data"], "cap": col["cap"],
+                         "unreadable": lost})
+            if lost and i not in unreadable_items:
+                unreadable_items.append(i)
         numbers.append(nums)
     rendered = None
     if rule is not None and rs is not None and not unreadable:
@@ -3569,7 +3457,7 @@ def finding_item(row, rules_by_id, rs, *, orders=None):
         # witness): a rate finding marks its subject alone, so its opponent is "the other player".
         named = marked is not None
         subjects = sitting_subjects(row["dedup_key"], details) if named else [(None, None)] * len(items)
-        for it, (subj, opp) in zip(items, subjects):
+        for it, (subj, opp) in zip(raw_items, subjects):
             nm = {p: (pl["name"] or pl["steam_id"]) for p, pl in
                   ((k, next((x for x in players if x["steam_id"] == pid.get(k)), None)) for k in (subj, opp))
                   if pl is not None and p is not None and pl["role"] in ("marked", "witness")}
@@ -3581,9 +3469,10 @@ def finding_item(row, rules_by_id, rs, *, orders=None):
         if lines:
             sentence = " ".join(lines)
     if plugin is not None:
+        # the record that holds each name says whose client listed it (by_player); no player is marked by it
         own = {b["steam_id"]: b["names"] for b in plugin["by_player"]}
-        who = [pl for pl in players if pl["marked"] is True]
-        sentence = " ".join(plugin_sentence((pl["name"] or pl["steam_id"]) + "'s", own.get(pl["steam_id"], []))
+        who = [pl for pl in players if own.get(pl["steam_id"])]
+        sentence = " ".join(plugin_sentence((pl["name"] or pl["steam_id"]) + "'s", own[pl["steam_id"]])
                             for pl in who) if who else \
             plugin_sentence("A", plugin["names"]).replace("A client", "A client in this game", 1)
     if unreadable:
@@ -3609,8 +3498,11 @@ def finding_item(row, rules_by_id, rs, *, orders=None):
                       "effect": rule.effect if rule is not None else None,
                       "grade": rule_grade(rule),
                       "cheat": cheat, "cheat_name": CHEAT_NAME[cheat], "known": rule is not None,
+                      "cheats_read": cheats_read_doc(rule) if rule is not None else [],
                       "about": rule_about(rule) if rule is not None else None},
+            "measure_records": measure_records(rule, recorded_by),
             "sentence": sentence, "rendered": rendered, "numbers": numbers, "notes": notes,
+            "unreadable_items": unreadable_items,
             "truncated": (not unreadable) and not _uncut(details),
             "unreadable": unreadable, "game": game, "players": players,
             "plugin": plugin, "flag": flag}
@@ -4542,10 +4434,13 @@ def _counts_for(player_id, steam, items, base_ids):
 
 
 def _marks_with_plugin(it, steam):
-    """A plugin finding that marks this player: `marked is True` (null is
-    never a yes, N5)."""
-    return it.get("plugin") is not None and any(
-        p["steam_id"] == steam and p["marked"] is True for p in it["players"])
+    """A plugin finding whose stored names this player's OWN record listed
+    (by_player, as proof I ordered the records). Round rw (M1): a plugin
+    list is record content and never marks a player, so the finding's
+    `marked` is not read here."""
+    plugin = it.get("plugin")
+    return plugin is not None and any(
+        b.get("steam_id") == steam and b.get("names") for b in plugin.get("by_player") or ())
 
 
 def player_plugins(steam, items):
@@ -4602,7 +4497,7 @@ async def build_player(db, request, actor, now=None, args=None):
     by = _counts_for(p["id"], steam, every, {r["id"] for r in rows if r.get("in_base") is True})
     split = games_split(steam, every)
     plugins = player_plugins(steam, every)
-    # a plugin finding that marks this player stands first, then newest first
+    # a plugin finding whose names this player's own record listed stands first, then newest first
     items = sorted(every, key=lambda it: 0 if _marks_with_plugin(it, steam) else 1)[:BOUNDS["PLAYER_FINDINGS"]]
     frows = await _cp_rows(db, PLAYER_FLAGS_SQL, {"steams": [steam], "since": since, "now": now,
                                                  "lim": BOUNDS["PLAYER_FINDINGS"]})
