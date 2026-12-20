@@ -1547,8 +1547,12 @@ function findingsTable(items,inGroup){
   const tb=el("tbody");items.forEach(function(f){tb.appendChild(findingRow(f,inGroup));});
   return el("table",{class:"resp"},[el("thead",{},el("tr",{},[el("th",{text:"When"}),inGroup?null:el("th",{text:"Check"}),el("th",{text:"What it saw"}),el("th",{text:"Game"}),el("th",{text:"Players"})])),tb]);
 }
+// Set when "load older" met a page of another rule set than the flat list's first page: the view is drawn again
+// from the newest page and says so once.
+let FLAT_RULES_CHANGED=false;
 async function viewFindings(stale){
   const F=S.f;
+  const rulesChanged=FLAT_RULES_CHANGED;FLAT_RULES_CHANGED=false;
   // The cheat list of this view's own window (other failures: the filters fall back to the fixed cheat names).
   let ch=null;
   try{ch=await cheatsFor(F.days);}catch(e){render();return;}
@@ -1595,6 +1599,7 @@ async function viewFindings(stale){
   try{res=await api("/findings",params);}catch(e){fail(stale,listBox,"findings",e);return;}
   if(stale())return;
   clear(listBox);
+  add(listBox,rulesChangedLine(rulesChanged));
   const items=Array.isArray(res.items)?res.items:[];
   if(!items.length){listBox.appendChild(rulesBox(res)||noFindingsBox(F));return;}
   const table=findingsTable(items);listBox.appendChild(table);
@@ -1609,6 +1614,7 @@ async function viewFindings(stale){
       try{r2=await api("/findings",Object.assign({},params,{before:next}));}
       catch(e){if(stale())return;clear(moreBox);moreBox.appendChild(errorBox("older findings",e,moreButton));return;}
       if(stale())return;
+      if(rulesKey(r2)!==rulesKey(res)){FLAT_RULES_CHANGED=true;render();return;}
       const tb=table.querySelector("tbody");(r2.items||[]).forEach(function(f){tb.appendChild(findingRow(f));});
       next=r2.next_before;moreButton();
     },"btn");
@@ -1628,17 +1634,32 @@ function noFindingsBox(F){
 const GROUP_OPEN_MAX=20, GROUP_PAGES=10;
 // Every finding of a window, newest first, in pages of 200 (at most GROUP_PAGES). null when the view went stale;
 // next is not null when older findings were left unloaded.
+// A list holds the findings of ONE rule set: the rules_rev and rules_state of its first page. A later page of
+// another is never appended; the list is emptied and read again from the newest (at most RULES_RESTARTS times;
+// after that it keeps the pages it has of one rule set, and next stays set, so the view says older ones were not
+// loaded). changed: the rule set changed while the list was loading (the view says so in RULES_CHANGED_TEXT).
+const RULES_RESTARTS=2;
+const RULES_CHANGED_TEXT="The rule set changed while this list was loading, so the list was loaded again from the start.";
+function rulesKey(r){const v=function(x){return (x===undefined||x===null)?"":String(x);};
+  return v(r&&r.rules_rev)+"|"+v(r&&r.rules_state);}
+function rulesChangedLine(changed){return changed?el("p",{class:"warnline",text:RULES_CHANGED_TEXT}):null;}
 async function loadAllFindings(params,stale){
-  let items=[],next=null,pages=0,first=null;
-  do{
+  let items=[],next=null,pages=0,first=null,changed=false,restarts=0;
+  for(;;){
     const r=await api("/findings",next===null?params:Object.assign({},params,{before:next}));
     if(stale())return null;
+    if(first!==null&&rulesKey(r)!==rulesKey(first)){
+      changed=true;
+      if(restarts>=RULES_RESTARTS)break;
+      restarts++;items=[];next=null;pages=0;first=null;continue;
+    }
     if(first===null)first=r;
     items=items.concat(Array.isArray(r&&r.items)?r.items:[]);
     next=(r&&r.next_before!==undefined&&r.next_before!==null&&r.next_before!=="")?r.next_before:null;
     pages++;
-  }while(next!==null&&pages<GROUP_PAGES);
-  return {items:items,next:next,first:first};
+    if(next===null||pages>=GROUP_PAGES)break;
+  }
+  return {items:items,next:next,first:first,changed:changed};
 }
 // The distinct games of a list of findings (a finding with no game counts once on its own).
 function gamesIn(list){const s={};list.forEach(function(f){s[(f.game&&f.game.match_id)?"g"+f.game.match_id:"f"+f.id]=1;});return Object.keys(s).length;}
@@ -1661,6 +1682,7 @@ async function groupedFindings(box,F,stale){
   if(!res)return;
   const items=res.items,next=res.next;
   clear(box);
+  add(box,rulesChangedLine(res.changed));
   if(!items.length){box.appendChild(rulesBox(res.first)||noFindingsBox(F));return;}
   const groups=groupByCheck(items,false);
   add(box,el("p",{text:plural(items.length,"finding","findings")+" from "+plural(groups.length,"check","checks")+" on games that ended in the last "+F.days+" days"+
@@ -1861,6 +1883,7 @@ async function playerFindings(box,sid,name,days,r,stale){
   catch(e){fail(stale,box,"this player's findings",e);return;}
   if(!res)return;
   clear(box);
+  add(box,rulesChangedLine(res.changed));
   const mine=[],other=[],nobody=[];
   res.items.forEach(function(f){
     const st=aboutState(f);

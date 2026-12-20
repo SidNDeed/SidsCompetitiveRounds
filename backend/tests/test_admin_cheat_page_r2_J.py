@@ -144,3 +144,65 @@ def check_39_an_ended_session_clears_the_evidence(html):
 
 def test_r2_39_an_ended_session_clears_the_evidence():
     check_39_an_ended_session_clears_the_evidence(page.CHEAT_PAGE_HTML)
+
+
+# ── 36: a list holds findings of ONE rule set ───────────────────────────────
+_RULES_CHANGED = "The rule set changed while this list was loading, so the list was loaded again from the start."
+
+
+def _page_of(items, rev, state="loaded", nxt=None, limit=200):
+    return th._findings_answer(items, rules_rev=rev, rules_state=state, next_before=nxt, limit=limit)
+
+
+def check_36_a_later_page_of_another_rule_set_restarts_the_list(html):
+    fa = th._finding(11, rule="ra", rev="revA")
+    fb = th._finding(7, rule="rb", rev="revB", match="m2")
+    fc = th._finding(12, rule="rc", rev="revB", match="m3")
+    # Grouped (pages of 200): page 1 of revA, page 2 of revB; the new start reads revB from the newest.
+    seq = [[200, _page_of([fa], "revA", nxt=11)], [200, _page_of([fb], "revB")], [200, _page_of([fc, fb], "revB")]]
+    routes = [("/overview", 200, th._overview()), ("/cheats", 200, th._cheats([])), ("/findings", None, seq, "seq")]
+    out = _run(html, "#t=tok&tab=findings", routes)
+    v = out["view"]
+    fcalls = [c for c in out["calls"] if "/findings" in c]
+    assert len(fcalls) == 3 and "before=" not in fcalls[2], fcalls
+    assert "Label ra" not in v, v
+    assert "Label rb" in v and "Label rc" in v and v.count(_RULES_CHANGED) == 1, v
+    assert "2 findings from 2 checks" in v, v
+    # The same rule set id with another state is another rule set too.
+    seq2 = [[200, _page_of([fa], "revA", nxt=11)], [200, _page_of([fb], "revA", state="refused")],
+            [200, _page_of([fc], "revA")]]
+    out = _run(html, "#t=tok&tab=findings", routes[:2] + [("/findings", None, seq2, "seq")])
+    assert "Label ra" not in out["view"] and _RULES_CHANGED in out["view"], out["view"]
+    # A rule set that keeps changing: at most two new starts, then the list keeps one rule set's pages and says
+    # older ones were not loaded.
+    flip = [[200, _page_of([fa], "revA", nxt=11)], [200, _page_of([fb], "revB", nxt=7)]] * 4
+    out = _run(html, "#t=tok&tab=findings", routes[:2] + [("/findings", None, flip, "seq")])
+    v = out["view"]
+    assert len([c for c in out["calls"] if "/findings" in c]) == 6, out["calls"]
+    assert "Label rb" not in v and "Label ra" in v and _RULES_CHANGED in v and "older ones were not loaded" in v, v
+    # The player view's lists come from the same loader.
+    seqp = [[200, _page_of([fa], "revA", nxt=11)], [200, _page_of([fb], "revB")], [200, _page_of([fc], "revB")]]
+    routes_p = [("/overview", 200, th._overview()), ("/cheats", 200, th._cheats([])),
+                ("/player", 200, th._player_answer()), ("/findings", None, seqp, "seq")]
+    out = _run(html, "#t=tok&player=pone", routes_p)
+    assert "Label ra" not in out["view"] and _RULES_CHANGED in out["view"], out["view"]
+    # The flat list: "Load older findings" brings a page of another rule set: the list starts again.
+    seqf = [[200, _page_of([fa], "revA")]] + [[200, _page_of([fa], "revA", nxt=11, limit=50)],
+                                              [200, _page_of([fb], "revB", limit=50)],
+                                              [200, _page_of([fc], "revB", limit=50)]]
+    out = _run(html, "#t=tok&tab=findings", routes[:2] + [("/findings", None, seqf, "seq")],
+               clicks=["toggle:Group by check", "Load older findings"])
+    v = out["view"]
+    assert "Label ra" in out["steps"][0], out["steps"][0]
+    assert "Label ra" not in v and "Label rc" in v and v.count(_RULES_CHANGED) == 1, v
+    # Control: pages of one rule set are appended, and no sentence.
+    seqk = [[200, _page_of([fa], "revA")], [200, _page_of([fa], "revA", nxt=11, limit=50)],
+            [200, _page_of([th._finding(5, rule="rd", rev="revA")], "revA", limit=50)]]
+    out = _run(html, "#t=tok&tab=findings", routes[:2] + [("/findings", None, seqk, "seq")],
+               clicks=["toggle:Group by check", "Load older findings"])
+    v = out["view"]
+    assert "Label ra" in v and "Label rd" in v and _RULES_CHANGED not in v, v
+
+
+def test_r2_36_a_later_page_of_another_rule_set_restarts_the_list():
+    check_36_a_later_page_of_another_rule_set_restarts_the_list(page.CHEAT_PAGE_HTML)
