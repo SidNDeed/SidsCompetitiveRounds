@@ -843,6 +843,8 @@ SQL_BUILDERS = {"_days_sql", "_coverage_sql", "_judged_sql", "_records_sql", "_j
 # Lane C (every number names its own base) removed SITTING_ROWS_SQL and CHEAT_GAMES_SQL and added
 # CHEATS_NAMED_SQL, GAME_FINDINGS_TOTAL_SQL, PLAYER_FINDINGS_SQL, PLAYER_FINDINGS_TOTAL_SQL and GAME_FLAGS_SQL:
 # now 24 *_SQL strings, ORDER_SQL and GAME_ROW_SQL, 8 lane statements, 3 inline.
+# Lane G2 (every statement of a read through _cp_rows) named the player lookup PLAYER_ID_SQL:
+# 25 *_SQL strings, ORDER_SQL and GAME_ROW_SQL, 8 lane statements, 2 inline.
 MODULE_STATEMENTS = 37
 
 

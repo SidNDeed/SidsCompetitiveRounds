@@ -1180,6 +1180,13 @@ def _cp_jsonv(v):
 
 
 async def _cp_rows(db, sql, params=None):
+    """The route of every statement a read sends itself (R2 22): the request
+    deadline is tested before the statement. The lane views' statements go
+    through _CpDeadlineDb. The module's other direct statements are
+    begin_snapshot's two SET statements (they come before the deadline
+    starts) and the steps outside a read's snapshot (_account_facts,
+    cp_limits, audit_write, _linked_account, _mint_cli);
+    test_admin_cheat_page_r2_G.py pins that list."""
     cp_deadline_check(db)                       # R2 22: before each statement
     return [dict(r) for r in (await db.execute(_cp_text(sql), params or {})).mappings().all()]
 
@@ -1539,8 +1546,8 @@ async def build_overview(db, now=None):
         rules["flags"] = sum(1 for r in rs.rules if r.effect == "flag")
         rules["notes"] = sum(1 for r in rs.rules if r.effect == "note")
         rules["posting"] = sum(1 for r in rs.rules if r.effect == "flag" and r.post)
-        rules["first_finding_at"] = _ae._iso((await db.execute(
-            _cp_text(FIRST_FINDING_SQL), {"rev": rev})).scalar())
+        first = await _cp_rows(db, FIRST_FINDING_SQL, {"rev": rev})       # R2 22: held to the deadline
+        rules["first_finding_at"] = _ae._iso(next(iter(first[0].values()), None) if first else None)
     running = [l for l in LANES if workers[l]["worker"]]
     if on:
         summary = ("Judging is ON: rule set %s is loaded; %d of 4 evidence workers run (%s)."
@@ -2534,14 +2541,14 @@ def _rules_of_cheat(rs, cheat):
     return sorted(r.id for r in rules if rule_cheat(r) == cheat) or [""], None
 
 
+PLAYER_ID_SQL = "SELECT id, steam_id, display_name FROM players WHERE steam_id = :s AND deleted_at IS NULL"
+
+
 async def _cp_player_id(db, steam):
-    cp_deadline_check(db)                       # R2 22: this statement is not sent through _cp_rows
-    row = (await db.execute(_cp_text(
-        "SELECT id, steam_id, display_name FROM players WHERE steam_id = :s AND deleted_at IS NULL"),
-        {"s": steam})).mappings().first()
-    if row is None:
+    rows = await _cp_rows(db, PLAYER_ID_SQL, {"s": steam})       # R2 22: held to the deadline
+    if not rows:
         raise _CpHTTPException(404, "not_found")
-    return dict(row)
+    return rows[0]
 
 
 async def build_findings(db, request, now=None):

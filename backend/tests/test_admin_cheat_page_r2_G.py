@@ -245,3 +245,81 @@ def test_r2_12_each_lanes_finding_key_is_the_lanes_own(lane, dedup):
     other = cp.game_only_view(view, MID, ROOM, {STEAM_A, STEAM_B}, lane="combat", pair=(LO, HI),
                               finding_keys={key})
     assert other["games"][0]["findings"] == []
+
+
+# -- 22 (i), lane G2: every statement of a read goes through the deadline -------------------------
+
+LAST_PASS_TEXT = "max(processed_at) at FROM"                       # written out: LAST_PASS_SQL's text
+FIRST_FINDING_TEXT = "SELECT min(computed_at) FROM seat_evidence_findings"   # FIRST_FINDING_SQL's text
+
+
+class _LoadedNoRules:
+    rev = "r0g2made0001"
+    rules = []
+
+
+def _overview_db(clock, monkeypatch, jump):
+    """A session for build_overview under a loaded rule set; `jump` seconds
+    pass on the clock as the overview's LAST_PASS statement is sent (the
+    statement just before FIRST_FINDING_SQL)."""
+    monkeypatch.setattr(cp, "loaded_rules", lambda: ("loaded", _LoadedNoRules(), None))
+    db = _DB(clock)
+    plain = db.execute
+
+    async def execute(clause, params=None):
+        res = await plain(clause, params)
+        if LAST_PASS_TEXT in str(clause):
+            clock[0] += jump
+        return res
+    db.execute = execute
+    _run(cp.begin_snapshot(db))
+    return db
+
+
+def test_r2_22_g2_the_overviews_first_finding_read_is_held_to_the_deadline(clock, monkeypatch):
+    db = _overview_db(clock, monkeypatch, 15.0)
+    with pytest.raises(HTTPException) as e:
+        _run(cp.build_overview(db))
+    assert (e.value.status_code, e.value.detail) == (503, "cheat_page_slow")
+    assert LAST_PASS_TEXT in db.sent[-1], db.sent            # nothing was sent after the deadline passed
+    assert not any(FIRST_FINDING_TEXT in s for s in db.sent), db.sent
+
+
+def test_r2_22_g2_inside_the_deadline_the_overview_reads_its_first_finding_control(clock, monkeypatch):
+    db = _overview_db(clock, monkeypatch, 14.0)
+    body = _run(cp.build_overview(db))
+    assert body["judging"]["rules"]["first_finding_at"] is None
+    assert sum(FIRST_FINDING_TEXT in s for s in db.sent) == 1, db.sent
+    after = db.sent[[i for i, s in enumerate(db.sent) if FIRST_FINDING_TEXT in s][0] + 1:]
+    assert len(after) >= 3, after                             # DAYS, HISTORY and COVERAGE still follow
+
+
+def _direct_senders():
+    """Every function (Class.method for a method) of the module that calls
+    execute/scalar/scalars/stream on anything itself, not by _cp_rows."""
+    tree = ast.parse(io.open(cp.__file__, encoding="utf-8").read())
+    found = set()
+
+    def scan(fn, owner):
+        for n in ast.walk(fn):
+            if (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+                    and n.func.attr in ("execute", "scalar", "scalars", "stream", "exec_driver_sql")):
+                found.add(owner)
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            scan(node, node.name)
+        elif isinstance(node, ast.ClassDef):
+            for m in node.body:
+                if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    scan(m, node.name + "." + m.name)
+    return found
+
+
+def test_r2_22_g2_no_read_sends_a_statement_except_by_the_deadlines_routes():
+    # The written-out list: the two deadline routes, the snapshot's own SET
+    # statements (before the deadline starts), and the steps outside a read's
+    # snapshot (the account check's one statement, the reads' limits that it and
+    # the audit row run under, the audit row, the session's account, the shell's mint).
+    assert _direct_senders() == {"_cp_rows", "_CpDeadlineDb.execute", "begin_snapshot",
+                                 "_account_facts", "cp_limits", "audit_write", "_linked_account",
+                                 "_mint_cli"}

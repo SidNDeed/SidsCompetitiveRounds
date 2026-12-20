@@ -499,3 +499,26 @@ def test_r2_22_a_key_shared_with_more_pairs_than_the_bound_is_cut(live):
     seat2 = _get(live, "game", match_id=mid2, full="1")["views"]["seat"]
     assert (seat2.get("keys_total"), seat2.get("keys_cut")) == (1, False), seat2
     assert [x["match_id"] for x in seat2["games"]] == [mid2]
+
+
+# -- 22 (i), lane G2: the overview's first-finding read is held to the deadline --------------------
+
+def test_r2_22_g2_an_overview_past_the_deadline_before_its_first_finding_read_sends_it_not(live, monkeypatch):
+    last_pass = "max(processed_at) at FROM"                       # written out: LAST_PASS_SQL's text
+    first_finding = "SELECT min(computed_at) FROM seat_evidence_findings"
+    Seed(live)
+    n = len(live.stmts)
+    _get(live, "overview")                                        # control: the statement is sent at all
+    assert sum(first_finding in s for s in live.stmts[n:]) == 1, live.stmts[n:]
+    start = [len(live.stmts)]
+
+    def clock():                                                  # 16 s pass once LAST_PASS has been sent
+        return 1000.0 + (16.0 if any(last_pass in s for s in live.stmts[start[0]:]) else 0.0)
+    monkeypatch.setattr(cp, "_cp_clock", clock)
+    st, body = _ask(live, "overview")
+    sent = live.stmts[start[0]:]
+    assert (st, body) == (503, {"detail": "cheat_page_slow"}), (st, body)
+    at = [i for i, s in enumerate(sent) if last_pass in s]
+    assert len(at) == 1, sent
+    assert not any(first_finding in s for s in sent), sent
+    assert sent[at[0] + 1:] == [], sent[at[0] + 1:]               # no statement after the deadline passed
