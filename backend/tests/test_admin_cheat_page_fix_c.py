@@ -655,11 +655,14 @@ def test_c8_findings_are_windowed_by_their_games_end_time(live):
     s.finding(R_COMBAT, recent, [{"ms": 0}])
     s.finding(R_COMBAT, recent, [{"ms": 0}], rev=OLD_REV)
     assert [it["game"]["match_id"] for it in _get(live, "findings")["items"]] == [recent]
-    wide = _get(live, "findings", days="90")["items"]
-    assert sorted(it["game"]["match_id"] for it in wide) == sorted([old, recent])
     ov = _get(live, "overview")
     assert (ov["findings_all_time"], ov["findings_in_window"]) == (3, 1)
     assert ov["history"]["findings"] == 1
+    # control: the same game ended inside the widest window is listed there, and not in the 7-day one
+    s._do("UPDATE matches SET ended_at = :e WHERE id = :m", {"e": s.now - timedelta(days=20), "m": old})
+    wide = _get(live, "findings", days="30")["items"]
+    assert sorted(it["game"]["match_id"] for it in wide) == sorted([old, recent])
+    assert [it["game"]["match_id"] for it in _get(live, "findings", days="7")["items"]] == [recent]
 
 
 # -- every statement lane C wrote or changed ran on PostgreSQL ------------------------------------------

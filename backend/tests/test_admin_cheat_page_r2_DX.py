@@ -91,7 +91,7 @@ def test_d1_a_player_read_records_the_days_it_read(query):
     db = _WorldDB()
     body = _call("player", query, db)
     r, d = _row(db)
-    assert body["days"] == 90
+    assert body["days"] == 30
     assert d["asked"].get("days") == body["days"], d["asked"]
     assert d["asked"].get("id") == STEAM2 and r["t_steam"] == STEAM2
 
@@ -110,10 +110,10 @@ def test_d1_a_player_filtered_findings_read_records_its_default_limit_and_cursor
 
 def test_d1_values_sent_are_recorded_as_the_read_parsed_them():
     db = _WorldDB()
-    body = _call("findings", "limit=7&days=3&before=99&player=" + STEAM2, db)
+    body = _call("findings", "limit=7&days=7&before=99&player=" + STEAM2, db)
     _r, d = _row(db)
     assert body["limit"] == 7
-    assert (d["asked"]["limit"], d["asked"]["days"], d["asked"]["before"]) == (7, 3, 99), d["asked"]
+    assert (d["asked"]["limit"], d["asked"]["days"], d["asked"]["before"]) == (7, 7, 99), d["asked"]
 
 
 # -- D2: every argument the read uses comes first, before other names ----------------------------------

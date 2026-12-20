@@ -25,7 +25,7 @@ def _run(coro):
 
 
 def _findings(world):
-    return {it["id"]: it for it in _run(cp.build_findings(fa._DB(world), fa._Req(limit="200")))["items"]}
+    return {it["id"]: it for it in _run(cp.build_findings(fa._DB(world), fa._Req(limit="100")))["items"]}
 
 
 # -- finding 5: the index keys are counted as KEYS, whatever their values --------------------------

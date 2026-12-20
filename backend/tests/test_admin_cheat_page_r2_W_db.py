@@ -63,7 +63,7 @@ def test_r2_27_a_flag_counts_by_its_games_end_time_and_says_when_the_game_is_inv
     bad = s.match(invalid=True)                               # ended in the window, made invalid later
     good = s.match()
     f_old, f_later, f_bad, f_good = (s.flag(m, steams) for m in (old, later, bad, good))
-    pl = _get(live, "player", id=live.ids["slo"], days="2")
+    pl = _get(live, "player", id=live.ids["slo"], days="7")
     assert {f["id"]: f["game_valid"] for f in pl["flags"]} == {f_bad: False, f_good: True}
     assert (pl["flags_total"], pl["flags_on_invalid_games"], pl["games_played"]) == (2, 1, 1)
     assert f_old not in {f["id"] for f in pl["flags"]} and f_later not in {f["id"] for f in pl["flags"]}

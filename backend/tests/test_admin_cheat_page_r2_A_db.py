@@ -131,7 +131,7 @@ def _ids(w, n):
 
 
 def _read(live, fid, rule):  # noqa: F811
-    st, body = dbt._get(live, "findings", rule=rule, limit="200")
+    st, body = dbt._get(live, "findings", rule=rule, limit="100")
     assert st == 200, body
     got = [it for it in body["items"] if it["id"] == fid]
     assert len(got) == 1, [it["id"] for it in body["items"]]

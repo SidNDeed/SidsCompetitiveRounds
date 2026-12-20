@@ -31,13 +31,13 @@ def test_rm_16_a_flag_on_a_casual_game_is_not_counted(live):
     casual = s.match(ranked=False)
     good = s.match()
     f_casual, f_good = s.flag(casual, steams), s.flag(good, steams)
-    pl = _get(live, "player", id=live.ids["slo"], days="2")
+    pl = _get(live, "player", id=live.ids["slo"], days="7")
     assert pl["games_played"] == 1
     assert ({f["id"] for f in pl["flags"]}, pl["flags_total"]) == ({f_good}, 1), pl["flags"]
     assert f_casual not in {f["id"] for f in pl["flags"]}
     # control: the same game made ranked counts its flag
     s._do("UPDATE matches SET is_ranked = true WHERE id = :m", {"m": casual})
-    pl = _get(live, "player", id=live.ids["slo"], days="2")
+    pl = _get(live, "player", id=live.ids["slo"], days="7")
     assert (pl["games_played"], pl["flags_total"]) == (2, 2)
 
 

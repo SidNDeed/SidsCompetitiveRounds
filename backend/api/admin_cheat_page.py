@@ -23,8 +23,8 @@ What this module holds, in one place:
 
 Judging covers ranked 1v1 games only; /overview says so in its data.
 
-Every query is bounded (a limit with a ceiling, days with a ceiling) and binds
-typed parameters. No LATERAL join (asyncpg): CTEs only. A read of one game, of
+Every query is bounded (a limit with a ceiling, `days` one of BOUNDS["DAYS"])
+and binds typed parameters. No LATERAL join (asyncpg): CTEs only. A read of one game, of
 one player, or of the findings filtered to one player writes one admin_actions
 row (page_audit).
 """
@@ -76,10 +76,10 @@ CP_ASKED_MAX = 16                        # parameters kept in an audit row's "as
 CP_ASKED_CHARS = 64                      # characters kept of each name and value
 
 BOUNDS = {
-    "DAYS_MAX": 365,
+    "DAYS": (1, 7, 30),              # the windows a read takes; any other `days` is 400
     "OVERVIEW_DAYS": 30,
     "DAILY_DAYS": 30,
-    "LIMIT_MAX": 200,
+    "LIMIT_MAX": 100,
     "LIMIT_DEFAULT": 50,
     "PLAYER_FINDINGS": 100,
     "PLAYERS_DEFAULT": 50,
@@ -947,7 +947,12 @@ def _cp_name(value):
 
 
 def _days(request, default):
-    return _int_arg(request, "days", default, 1, BOUNDS["DAYS_MAX"])
+    """The ONE reader of `days`: one of BOUNDS["DAYS"], else 400; `default`
+    when absent or empty."""
+    days = _int_arg(request, "days", default, min(BOUNDS["DAYS"]), max(BOUNDS["DAYS"]))
+    if days not in BOUNDS["DAYS"]:
+        raise _CpHTTPException(400, "bad_argument (days)")
+    return days
 
 
 def _since(days, now=None):
@@ -1015,7 +1020,7 @@ CP_ARGS = {
     "game": (("match_id", _game_arg),
              ("full", lambda r: _int_arg(r, "full", 0, 0, 1))),
     "player": (("id", _player_id_arg),
-               ("days", lambda r: _days(r, 90))),
+               ("days", lambda r: _days(r, 30))),
     "findings": (("days", lambda r: _days(r, 30)),
                  ("limit", lambda r: _int_arg(r, "limit", BOUNDS["LIMIT_DEFAULT"], 1, BOUNDS["LIMIT_MAX"])),
                  # R2 44: no `before`, no bound; the largest accepted `before` is the largest bigint
