@@ -496,33 +496,33 @@ def test_r1_9_a_failing_full_view_neither_rolls_back_nor_commits_the_read(rules,
     assert db.log[:2] == ["SAVEPOINT", "ROLLBACK TO SAVEPOINT"] and db.log.count("SAVEPOINT") == 4
 
 
-def test_r1_33_coverage_and_columns_take_a_record_by_room_and_pair_with_no_game_row():
-    # a record counts for a game when its attach key is the game's room and its seat and other
-    # player are the game's two players (either way round); no game row is read, so a record
-    # whose game row is not written yet still counts (HANDBACK-5a point d). The proof with rows
-    # is test_admin_cheat_page_db.py's test_a2_* cases; this pins the text of each statement.
+def test_r1_33_r2_24_coverage_and_columns_take_a_record_by_its_lanes_game_row_and_room():
+    # ORDER-R2 finding 24 replaced round 1's rule (room and pair, no game row): a record counts for
+    # the game its lane's game row of (stable key, pair) names, when its own attach key is that
+    # game's room. The proofs with rows are test_admin_cheat_page_r2_G_db.py's test_r2_24_* cases;
+    # this pins the text of each statement.
     cov = cp.COVERAGE_SQL
     assert "GROUP BY e.attach_key" not in cov
     for lane in cp.LANES:
         ev, pg = cp.EVIDENCE_TABLE[lane], cp.PROGRESS_TABLE[lane]
         cte = cov[cov.index("r_%s AS (" % lane):]
         cte = cte[:cte.index("GROUP BY")]
-        assert pg not in cte and "JOIN %s e" % ev in cte, lane
+        assert "JOIN %s g ON g.match_id = m.id" % pg in cte and "JOIN %s e" % ev in cte, lane
         assert "e.attach_key = m.room" in cte, lane
         assert "(e.seat_player_id = m.p1 AND e.other_player_id = m.p2)" in cte, lane
         assert "(e.seat_player_id = m.p2 AND e.other_player_id = m.p1)" in cte, lane
         rec = cp._records_sql(lane)
-        assert pg not in rec and "FROM %s e" % ev in rec, lane
+        assert "JOIN %s g" % pg in rec and "g.match_id = CAST(:id AS uuid)" in rec and "FROM %s e" % ev in rec, lane
         assert "e.attach_key = CAST(:room AS varchar)" in rec, lane
         assert "(e.seat_player_id = CAST(:p1 AS uuid) AND e.other_player_id = CAST(:p2 AS uuid))" in rec, lane
         assert "(e.seat_player_id = CAST(:p2 AS uuid) AND e.other_player_id = CAST(:p1 AS uuid))" in rec, lane
         assert "seat_player_id = ANY" not in rec
 
 
-def test_a2_the_full_view_keeps_an_entry_with_no_match_only_when_every_record_is_this_games():
-    # the same rule in game_only_view: an entry the view could not attach to a match is this game's
-    # when every record in it is this pair's in this room (so nothing it derives reads another
-    # game's record); a mixed entry, an empty one and another match's entry are left out
+def test_a2_r2_24_the_full_view_keeps_only_entries_attached_to_this_match():
+    # the columns' rule in game_only_view (ORDER-R2 finding 24): an entry is this game's only when
+    # its lane attached it to this match; an entry with no match (even one whose records are all
+    # this pair's in this room), a mixed one, an empty one and another match's entry are left out
     mine = {"seat_steam_id": STEAM_A, "other_steam_id": STEAM_B, "attach_key": ROOM}
     theirs = {"seat_steam_id": STEAM_B, "other_steam_id": STEAM_A, "attach_key": ROOM}
     other_room = dict(mine, attach_key="room-other")
@@ -531,10 +531,9 @@ def test_a2_the_full_view_keeps_an_entry_with_no_match_only_when_every_record_is
                       {"match_id": None, "records": [mine, other_room], "tag": "unattached-mixed"},
                       {"match_id": None, "records": [], "tag": "unattached-empty"},
                       {"match_id": MID_AC, "records": [mine], "tag": "another-match"}]}
-    out = cp.game_only_view(view, MID, ROOM, {STEAM_A, STEAM_B})
-    assert [g["tag"] for g in out["games"]] == ["attached", "unattached-mine"]
+    out = cp.game_only_view(view, MID, ROOM, {STEAM_A, STEAM_B}, lane="seat", pair=(PA, PB), finding_keys=())
+    assert [g["tag"] for g in out["games"]] == ["attached"]
     assert out["games"][0]["records"] == [mine]                         # control: the attached cut stands
-    assert out["games"][1]["records"] == [mine, theirs]
 
 
 # -- stored shapes ---------------------------------------------------------------------------

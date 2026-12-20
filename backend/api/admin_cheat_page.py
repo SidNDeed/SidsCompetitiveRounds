@@ -1378,16 +1378,19 @@ DAYS_SQL = _days_sql()
 def _coverage_sql():
     ctes, cols = [], []
     for lane in LANES:
-        # a game's records: those whose attach key is the match's room and whose seat and other
-        # player are the match's two players (either way round). No game row is read: a record
-        # counts before its lane has judged the game, and another pair in the same room counts
-        # for its own game only.
+        # a game's records (R2 24), the rule of the game's columns (_records_sql): the records
+        # whose lane game row of (stable key, pair) names the match and whose own attach key is
+        # the match's room. A record no game row attaches yet counts for no game.
         ctes.append("r_%s AS (SELECT m.id, count(DISTINCT e.seat_player_id) n FROM m "
-                    "JOIN %s e ON e.attach_key = m.room "
+                    "JOIN %s g ON g.match_id = m.id "
+                    "JOIN %s e ON e.stable_game_key = g.stable_game_key "
+                    " AND LEAST(e.seat_player_id, e.other_player_id) = g.pair_lo "
+                    " AND GREATEST(e.seat_player_id, e.other_player_id) = g.pair_hi "
+                    " AND e.attach_key = m.room "
                     " AND ((e.seat_player_id = m.p1 AND e.other_player_id = m.p2) "
                     "   OR (e.seat_player_id = m.p2 AND e.other_player_id = m.p1)) "
                     "GROUP BY m.id)"
-                    % (lane, EVIDENCE_TABLE[lane]))
+                    % (lane, PROGRESS_TABLE[lane], EVIDENCE_TABLE[lane]))
         for win in ("all", "recent"):
             w = "" if win == "all" else " AND m.recent"
             cols.append("count(*) FILTER (WHERE r_%s.n >= 1%s) %s_one_%s" % (lane, w, lane, win))
@@ -2557,17 +2560,36 @@ SELECT m.id, m.ended_at, m.is_ranked, m.series_id, m.player1_id, m.player2_id, m
  WHERE m.id = CAST(:id AS uuid)"""
 
 
+# The records shown per participant and lane in a game's columns (R2 25).
+CP_GAME_RECORDS = 8
+
+
 def _records_sql(lane):
-    """The game's records in one lane: those whose attach key is the match's
-    room and whose seat and other player are the match's two players (either
-    way round). No game row is read, so a record shows before its lane has
-    judged the game; another pair in the same room, or under the same key,
-    brings in no record."""
-    return ("SELECT e.seat_player_id, e.received_at, e.header_mod_version, e.conflict_at "
-            "FROM %s e WHERE e.attach_key = CAST(:room AS varchar) "
-            "AND ((e.seat_player_id = CAST(:p1 AS uuid) AND e.other_player_id = CAST(:p2 AS uuid)) "
-            "  OR (e.seat_player_id = CAST(:p2 AS uuid) AND e.other_player_id = CAST(:p1 AS uuid))) "
-            "ORDER BY e.received_at DESC LIMIT 8" % EVIDENCE_TABLE[lane])
+    """The game's records in one lane, by the lane's own attachment (R2 24):
+    a record is this game's when its lane's game row of (stable key, pair)
+    names this match and the record's OWN attach key is this match's room.
+    Each lane's pass stores in that row the match it attaches the key and
+    pair to (the earliest ranked game of the records' attach keys and pair:
+    seat_evidence.evaluate_one :569-582, card_evidence.evaluate_card_game
+    :642-656, combat_evidence.evaluate_game :318-343,
+    identity_clock_evidence.ice_evaluate_one :589-596 and :613-618), and
+    evaluates against it only the records whose own key is its room
+    (seat_evidence.attached_records :527-537; combat :333, :357-359). A
+    record no game row attaches yet is in no game. Per participant (R2 25):
+    each seat player's newest CP_GAME_RECORDS rows, with that player's whole
+    count `n` computed before the limit."""
+    return ("SELECT x.seat_player_id, x.received_at, x.header_mod_version, x.conflict_at, x.n FROM ("
+            "SELECT e.seat_player_id, e.received_at, e.header_mod_version, e.conflict_at, "
+            "       row_number() OVER (PARTITION BY e.seat_player_id ORDER BY e.received_at DESC, e.id DESC) rn, "
+            "       count(*) OVER (PARTITION BY e.seat_player_id) n "
+            "  FROM %s e JOIN %s g ON g.stable_game_key = e.stable_game_key "
+            "   AND g.pair_lo = LEAST(e.seat_player_id, e.other_player_id) "
+            "   AND g.pair_hi = GREATEST(e.seat_player_id, e.other_player_id) "
+            " WHERE g.match_id = CAST(:id AS uuid) AND e.attach_key = CAST(:room AS varchar) "
+            "   AND ((e.seat_player_id = CAST(:p1 AS uuid) AND e.other_player_id = CAST(:p2 AS uuid)) "
+            "     OR (e.seat_player_id = CAST(:p2 AS uuid) AND e.other_player_id = CAST(:p1 AS uuid)))"
+            ") x WHERE x.rn <= CAST(:lim AS int) ORDER BY x.seat_player_id, x.received_at DESC"
+            % (EVIDENCE_TABLE[lane], PROGRESS_TABLE[lane]))
 
 
 def _judged_game_sql(lane):
@@ -2627,13 +2649,22 @@ async def build_game(db, request, actor, now=None):
     lanes_by_player = {p: {} for p in pids}
     for lane in LANES:
         recs = [] if g["player1_id"] is None or g["player2_id"] is None or not g["photon_room_id"] else \
-            await _cp_rows(db, _records_sql(lane), {"room": g["photon_room_id"], "p1": pids[0], "p2": pids[1]})
+            await _cp_rows(db, _records_sql(lane), {"id": str(match_id), "room": g["photon_room_id"],
+                                                     "p1": pids[0], "p2": pids[1], "lim": CP_GAME_RECORDS})
         for p in pids:
-            r = next((x for x in recs if str(x["seat_player_id"]) == p), None)
-            lanes_by_player[p][lane] = {"record": r is not None,
+            # R2 25: each column its own rows (newest first) and its own whole count
+            mine = [x for x in recs if str(x["seat_player_id"]) == p]
+            r = mine[0] if mine else None
+            total = int(r["n"]) if r else 0
+            lanes_by_player[p][lane] = {"record": total > 0,
                                         "received_at": _ae._iso(r["received_at"]) if r else None,
                                         "mod_version": r["header_mod_version"] if r else None,
-                                        "conflict": bool(r and r["conflict_at"] is not None)}
+                                        "conflict": bool(r and r["conflict_at"] is not None),
+                                        "records_total": total,
+                                        "records": [{"received_at": _ae._iso(x["received_at"]),
+                                                     "mod_version": x["header_mod_version"],
+                                                     "conflict": x["conflict_at"] is not None} for x in mine],
+                                        "records_not_shown": total - len(mine)}
     judged = {}
     for lane in LANES:
         j = await _cp_rows(db, _judged_game_sql(lane), {"id": str(match_id)})

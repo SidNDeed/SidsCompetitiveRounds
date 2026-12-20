@@ -28,8 +28,8 @@ carries `X-Forwarded-Proto: https`.
     that share one stable key (and that room), a game whose records have no
     game row in any lane, a game row that belongs to another match, an item
     with both index keys and a cut finding. A record counts for a game when
-    its attach key is the game's room and its two players are the game's two
-    players; no game row is needed for that;
+    its lane's game row of (stable key, pair) names the game and its own
+    attach key is the game's room (ORDER-R2 finding 24);
   * the census: every statement of the module was executed at least once.
 
 Rules here are MADE UP (made-up ids, made-up levels, a made-up revision); no
@@ -742,20 +742,22 @@ def _marks_by_steam(it):
     return {p["steam_id"]: p["marked"] for p in it["players"]}
 
 
-def test_a2_coverage_counts_a_record_by_room_and_pair_with_no_game_row(live, data2):
-    # JOB 1, test 2 (coverage half): the 30-day window minus the 7-day one is the second set alone
+def test_a2_r2_24_coverage_counts_a_record_only_by_its_lanes_game_row(live, data2):
+    # JOB 1, test 2 (coverage half): the 30-day window minus the 7-day one is the second set alone.
+    # ORDER-R2 finding 24 replaced the room-and-pair rule: a record counts for the game its lane's
+    # game row names, when its own attach key is that game's room.
     st, ov = _get(live, "overview")
     assert st == 200, ov
     a, b = ov["coverage"]["30"], ov["coverage"]["7"]
     assert a["games"] - b["games"] == 4                              # H1, H2, H3, H5
     delta = {lane: {k: a["lanes"][lane][k] - b["lanes"][lane][k] for k in ("one", "both", "judged")}
              for lane in cp.LANES}
-    # identity: H2 (both seats, no game row), H3 (C and D; E's record of another pair is not
-    # H3's), H5 (both seats; its game row names H3); H1 lends nothing from the shared room
-    assert delta["identity_clock"] == {"one": 3, "both": 3, "judged": 1}, delta
-    # H2's one record in each other lane counts with no game row anywhere
+    # identity: H3 only (C and D; E's record of another pair is not H3's). H2 has no game row; H5's
+    # game row names H3, whose room is not the room of H5's records; H1 lends nothing
+    assert delta["identity_clock"] == {"one": 1, "both": 1, "judged": 1}, delta
+    # H2's one record in each other lane has no game row: it counts for no game
     for lane in ("seat", "card", "combat"):
-        assert delta[lane] == {"one": 1, "both": 0, "judged": 0}, (lane, delta)
+        assert delta[lane] == {"one": 0, "both": 0, "judged": 0}, (lane, delta)
 
 
 def test_a2_two_pairs_in_one_room_lend_each_other_no_record(live, data2):
@@ -766,14 +768,15 @@ def test_a2_two_pairs_in_one_room_lend_each_other_no_record(live, data2):
         assert _lane_records(col) == {lane: False for lane in cp.LANES}, col["player"]
 
 
-def test_a2_a_game_with_no_game_row_shows_both_records(live, data2):
-    # JOB 1, test 2 (game read half): H2 has records and no game row in any lane
+def test_a2_r2_24_a_game_with_no_game_row_shows_no_record(live, data2):
+    # JOB 1, test 2 (game read half): H2 has records and no game row in any lane; since ORDER-R2
+    # finding 24 a record no lane attached to H2 is not H2's
     st, g = _get(live, "game", match_id=data2.h2)
     assert st == 200, g
     pd, pe = g["columns"]
     assert (pd["player"]["steam_id"], pe["player"]["steam_id"]) == (S_D, S_E)
-    assert _lane_records(pd) == {"seat": True, "card": False, "combat": True, "identity_clock": True}
-    assert _lane_records(pe) == {"seat": False, "card": True, "combat": False, "identity_clock": True}
+    assert _lane_records(pd) == {lane: False for lane in cp.LANES}
+    assert _lane_records(pe) == {lane: False for lane in cp.LANES}
     # proof I still needs the game row: H2's seat finding names nobody
     assert _rules_of(g["both"]) == [R_SEAT] and g["both"][0]["about_state"] == "unknown"
     assert _marks_by_steam(g["both"][0]) == {S_D: None, S_E: None}
@@ -805,8 +808,8 @@ def test_a2_a_game_row_of_another_match_names_nobody(live, data2):
     assert st == 200, g
     assert all(c["findings"] == [] and c["witnessed"] == [] for c in g["columns"])
     assert _rules_of(g["both"]) == [R_SEAT] and g["both"][0]["about_state"] == "unknown"
-    # its records still count for it: room 5, pair (C, E), no game row of THIS match needed
-    assert all(_lane_records(c)["identity_clock"] for c in g["columns"])
+    # its records do not count for it (ORDER-R2 finding 24): their lane's game row names H3
+    assert not any(_lane_records(c)["identity_clock"] for c in g["columns"])
 
 
 def test_a2_the_findings_and_player_reads_follow_the_proofs(live, data2):
