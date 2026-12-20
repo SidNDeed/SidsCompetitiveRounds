@@ -2996,16 +2996,21 @@ PLAYER_GAMES_SQL = ("WITH " + _PLAYER_WINDOW + ", m AS (SELECT id FROM pm), " + 
 # no window. A flag on a game that was later made invalid stays (an admin
 # acted on that game) and says so: `game_valid` per row, `invalid_total` the
 # count of such flags before the limit.
+# The player's flags are taken first by containment alone (MATERIALIZED), so
+# the array index serves them (law 4) before the game rows are joined.
 PLAYER_FLAGS_SQL = """
-SELECT f.id, f.match_id, f.flag_reason, f.created_at, f.reviewed_at, count(*) OVER () total,
+WITH pf AS MATERIALIZED (
+  SELECT f.id, f.match_id, f.flag_reason, f.created_at, f.reviewed_at
+    FROM flagged_matches f
+   WHERE f.player_steam_ids @> :steams)
+SELECT pf.id, pf.match_id, pf.flag_reason, pf.created_at, pf.reviewed_at, count(*) OVER () total,
        (m.invalidated_at IS NULL) game_valid,
        count(*) FILTER (WHERE m.invalidated_at IS NOT NULL) OVER () invalid_total
-  FROM flagged_matches f
-  JOIN matches m ON m.id = f.match_id
- WHERE f.player_steam_ids @> :steams
-   AND m.ended_at >= CAST(:since AS timestamptz)
+  FROM pf
+  JOIN matches m ON m.id = pf.match_id
+ WHERE m.ended_at >= CAST(:since AS timestamptz)
    AND m.ended_at <= CAST(:now AS timestamptz)
- ORDER BY f.created_at DESC LIMIT CAST(:lim AS int)"""
+ ORDER BY pf.created_at DESC LIMIT CAST(:lim AS int)"""
 
 
 SPLIT = ("named", "source", "unnamed")          # strongest first
