@@ -1886,10 +1886,12 @@ def _cp_pct(v):
     return round(100.0 * float(v), 1)
 
 
-def sitting_sentence(rule, item, names, day):
+def sitting_sentence(rule, item, names, day, points=True):
     """The plain sentence of one sitting item, read in the sense of its kind
     (`about`): rate_vs_own is about the subject; binomial_vs_own and
-    step_ratio are about the opponent, the subject being the witness."""
+    step_ratio are about the opponent, the subject being the witness.
+    `points` False (a finding that names nobody): the sentence does not say
+    whom the item points at."""
     kind = sitting_kind(rule)
     if not kind or not isinstance(item, dict) or not isinstance(item.get("subject_is_lo"), bool):
         return None
@@ -1922,8 +1924,8 @@ def sitting_sentence(rule, item, names, day):
             counts.append("usually about %s percent" % p)
         par = (" (" + "; ".join(counts) + ")") if counts else ""
         shots = "%s's shots" % b if succ == "side.blocks_successful" else b
-        return ("%s's %s worked far less often than usual against %s on %s%s. "
-                "This points at %s, not at %s." % (a, what, b, day, par, shots, a))
+        head = "%s's %s worked far less often than usual against %s on %s%s." % (a, what, b, day, par)
+        return head + (" This points at %s, not at %s." % (shots, a) if points else "")
     if kind == "sitting.step_ratio":
         steps = v("steps")
         return ("%s's record of %s on %s shows %s sudden step%s in %s per %s." % (
@@ -2363,11 +2365,17 @@ def finding_item(row, rules_by_id, rs, *, orders=None):
     if rule is not None and row["scope"] == "sitting" and items:
         day = (row["dedup_key"] or "").split("|")[-1] if isinstance(row["dedup_key"], str) else "?"
         lines = []
-        for it, (subj, opp) in zip(items, sitting_subjects(row["dedup_key"], details)):
+        # ONE source: a line names a player only when proof S named the finding (`marked`, from the same
+        # sitting_subjects); a finding that names nobody gets neutral words and no "points at" sentence.
+        named = marked is not None
+        subjects = sitting_subjects(row["dedup_key"], details) if named else [(None, None)] * len(items)
+        for it, (subj, opp) in zip(items, subjects):
             nm = {p: (pl["name"] or pl["steam_id"]) for p, pl in
                   ((k, next((x for x in players if x["steam_id"] == pid.get(k)), None)) for k in (subj, opp))
-                  if pl is not None}
-            line = sitting_sentence(rule, it, (nm.get(subj, "one player"), nm.get(opp, "the other player")), day)
+                  if pl is not None and p is not None}
+            first = "one player" if named else "One player"
+            line = sitting_sentence(rule, it, (nm.get(subj, first), nm.get(opp, "the other player")), day,
+                                    points=named)
             if line:
                 lines.append(line)
         if lines:
