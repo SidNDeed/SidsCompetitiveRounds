@@ -633,7 +633,21 @@ def item_index(item, keys, n_records):
     return have[0], v
 
 
-def index_about(rule, items, order, pair, truncated=None):
+_ABSENT = object()       # a stored key that is not there
+
+
+def _uncut(details):
+    """True when a stored details object says its list is whole, in the
+    contract's form only: the key `truncated` absent, or its value exactly
+    the bool false. null, 0, "" and every other value mean the list is cut
+    (tested by identity: `0 in (None, False)` is true in Python)."""
+    if not isinstance(details, dict):
+        return False
+    t = details.get("truncated", _ABSENT)
+    return t is _ABSENT or t is False
+
+
+def index_about(rule, items, order, pair, truncated=_ABSENT):
     """(marked, witness, recorders) player-id sets of a finding by proof I, or
     None (the finding names nobody). `items` is the stored `details.items`
     exactly as stored, `truncated` the stored `details.truncated`; `order` is
@@ -646,7 +660,7 @@ def index_about(rule, items, order, pair, truncated=None):
     keys = index_keys(rule)
     if not keys or not order:
         return None
-    if truncated is not None and truncated is not False:
+    if truncated is not _ABSENT and truncated is not False:      # _uncut's form: absent or exactly false
         return None
     if not isinstance(items, list) or not items:      # every element an object: item_index, per item
         return None
@@ -1665,7 +1679,7 @@ def marked_of(rule, dedup_key, details, pair=None):
     about = SITTING_KINDS.get(sitting_kind(rule), {}).get("about") if rule is not None else None
     if about not in ("subject", "opponent") or pair is None:
         return None, None
-    if not isinstance(details, dict) or details.get("truncated") not in (None, False):
+    if not _uncut(details):
         return None, None
     pairs = sitting_subjects(dedup_key, details)
     if not pairs:
@@ -2273,7 +2287,7 @@ def about_of(rule, row, details, *, orders=None):
             marked, witness = marked_of(rule, row.get("dedup_key"), details, pair)
         elif row.get("scope") == "game" and orders is not None and row.get("id") is not None:
             order = orders.get(int(row["id"])) or []
-            got = index_about(rule, details.get("items"), order, pair, details.get("truncated"))
+            got = index_about(rule, details.get("items"), order, pair, details.get("truncated", _ABSENT))
             if got is not None:
                 marked, witness, recorders = got
     items = details.get("items") if isinstance(details, dict) else []
@@ -2383,7 +2397,7 @@ def finding_item(row, rules_by_id, rs, *, orders=None):
                       "cheat": cheat, "cheat_name": CHEAT_NAME[cheat], "known": rule is not None,
                       "about": rule_about(rule) if rule is not None else None},
             "sentence": sentence, "rendered": rendered, "numbers": numbers, "notes": notes,
-            "truncated": (not unreadable) and details.get("truncated") not in (None, False),
+            "truncated": (not unreadable) and not _uncut(details),
             "unreadable": unreadable, "game": game, "players": players,
             "plugin": plugin, "flag": flag}
 
