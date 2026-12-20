@@ -741,6 +741,25 @@ async def sitting_pass(session_factory, state=None, *, limit: int = SITTINGS_PER
             snap = (await db.execute(text("SELECT max(marked_at) FROM review_sitting_dirty"))).scalar()
         n = 0 if snap is None else (await db.execute(text(
             "SELECT count(*) FROM review_sitting_dirty WHERE marked_at <= :s"), {"s": snap})).scalar()
+        # ru U1 U2: the pass's stamp. `t0` is this transaction's start, earlier than the start of every
+        # rule's own transaction below, so each rule's statement reads every game that had ended a lag
+        # before t0 (review_measures.POP_BASE). `final` is the games of the sittings this pass takes
+        # that were in their final state when this statement read them: ended at least the lag before
+        # t0, and in no series or in one whose completion was committed (rules that read only completed
+        # series see it too, their statements being later). Only those are stamped, and only once every
+        # rule has run over their sittings (below).
+        t0, final = None, []
+        if snap is not None:
+            t0 = (await db.execute(text("SELECT now()"))).scalar()
+            final = [str(r[0]) for r in (await db.execute(text(
+                "SELECT s.match_id FROM review_seen s JOIN matches m ON m.id = s.match_id "
+                "  LEFT JOIN ranked_series rs ON rs.id = m.series_id "
+                " WHERE (LEAST(m.player1_id, m.player2_id), GREATEST(m.player1_id, m.player2_id), "
+                "        (m.ended_at AT TIME ZONE 'UTC')::date) IN "
+                "       (SELECT pair_lo, pair_hi, day FROM review_sitting_dirty WHERE marked_at <= :s) "
+                "   AND m.ended_at <= now() - make_interval(secs => CAST(:lag AS int)) "
+                "   AND (m.series_id IS NULL OR (rs.completed_at IS NOT NULL AND rs.completed_at <= now()))"),
+                {"s": snap, "lag": READY_LAG_S})).all()]
     stats = {"marked_rows": marked, "evaluated": int(n or 0), "fired": 0, "rule_errors": 0}
     if snap is None:
         return stats
@@ -761,6 +780,17 @@ async def sitting_pass(session_factory, state=None, *, limit: int = SITTINGS_PER
                 stats["rule_errors"] += 1
     if not stats["rule_errors"]:
         async with session_factory() as db:
+            if final:
+                # the games every rule examined in their final state: seen_at is the pass's t0 (a
+                # sitting re-marked since `snap` is not cleared here and its games are not stamped)
+                await db.execute(text(
+                    "UPDATE review_seen s SET seen_at = CAST(:t0 AS timestamptz) FROM matches m "
+                    " WHERE m.id = s.match_id AND s.match_id = ANY(CAST(:ids AS uuid[])) "
+                    "   AND s.seen_at < CAST(:t0 AS timestamptz) "
+                    "   AND (LEAST(m.player1_id, m.player2_id), GREATEST(m.player1_id, m.player2_id), "
+                    "        (m.ended_at AT TIME ZONE 'UTC')::date) IN "
+                    "       (SELECT pair_lo, pair_hi, day FROM review_sitting_dirty WHERE marked_at <= :s)"),
+                    {"s": snap, "t0": t0, "ids": final})
             await db.execute(text("DELETE FROM review_sitting_dirty WHERE marked_at <= :s"),
                              {"s": snap})
             await db.commit()
@@ -994,7 +1024,7 @@ async def admin_view(db, *, match_id=None, stable_game_key=None, rs=None) -> dic
             compat = (await db.execute(text(
                 "SELECT p.steam_id, c.outcome, c.other_plugin_count, c.other_plugins, c.mod_version, "
                 "       c.received_at FROM client_compat_events c JOIN players p ON p.id = c.player_id "
-                "WHERE c.player_id IN (:a, :b) ORDER BY c.received_at DESC LIMIT CAST(:lim AS int)"),
+                "WHERE c.player_id IN (:a, :b) ORDER BY c.received_at DESC, c.id DESC LIMIT CAST(:lim AS int)"),
                 {"a": lo, "b": hi, "lim": COMPAT_ROWS_SHOWN})).mappings().all()
             out["games"].append({
                 "stable_game_key": key,
