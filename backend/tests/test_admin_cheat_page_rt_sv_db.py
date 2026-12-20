@@ -197,3 +197,15 @@ def test_rt_keys_a_sitting_checks_own_window_bounds_the_games_judged_by_anything
     finally:
         live.state["rules"] = saved
 
+
+# -- the game read says whether its game is valid ---------------------------------------------------------------
+
+def test_rt_34_the_game_read_says_whether_its_game_is_valid(live):
+    s = Seed(live)
+    good, bad = s.match(), s.match(invalid=True)
+    s.finding(R_COMBAT, bad, [{"ms": 0}])
+    assert _get(live, "game", match_id=good)["game"]["game_valid"] is True
+    body = _get(live, "game", match_id=bad)                  # it still opens, with its findings
+    assert body["game"]["game_valid"] is False and body["findings_total"] == 1
+    s._do("UPDATE matches SET invalidated_at = NULL WHERE id = :m", {"m": bad})
+    assert _get(live, "game", match_id=bad)["game"]["game_valid"] is True

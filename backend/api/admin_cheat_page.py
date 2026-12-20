@@ -2611,8 +2611,11 @@ async def build_findings(db, request, now=None, args=None):
 
 # -- /game -------------------------------------------------------------------------
 
+# `game_valid`: the match row was not made invalid (as PLAYER_FLAGS_SQL says it
+# per flag). A game that was is still read.
 GAME_SQL = """
 SELECT m.id, m.ended_at, m.is_ranked, m.series_id, m.player1_id, m.player2_id, m.photon_room_id,
+       (m.invalidated_at IS NULL) game_valid,
        m.p1_rounds_won, m.p2_rounds_won,
        p1.steam_id s1, p1.display_name n1, p2.steam_id s2, p2.display_name n2
   FROM matches m
@@ -2796,7 +2799,8 @@ async def build_game(db, request, actor, now=None, args=None):
             "game": {"match_id": str(match_id), "code": _ae._code(match_id), "ended_at": _ae._iso(g["ended_at"]),
                      "mode": "ranked_1v1" if g["is_ranked"] else "casual_1v1",
                      "series_id": str(g["series_id"]) if g["series_id"] else None,
-                     "rounds": [g["p1_rounds_won"], g["p2_rounds_won"]]},
+                     "rounds": [g["p1_rounds_won"], g["p2_rounds_won"]],
+                     "game_valid": g.get("game_valid") is True},
             "columns": columns, "both": both, "judged": judged, "judged_lanes": judged_lanes,
             "findings_total": findings_total,
             "flags": flags, "flags_total": int(frows[0]["total"]) if frows else 0}
