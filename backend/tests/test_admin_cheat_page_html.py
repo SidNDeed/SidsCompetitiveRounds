@@ -726,7 +726,9 @@ def check_player_lists(html):
     assert "r.findings" not in pv  # the /player read's own list is no longer shown
     pf = _function(js, "playerFindings")
     assert "loadAllFindings({days:days,player:sid,flags_only:\"0\",limit:200},stale)" in pf
-    assert 'if(st!=="named")nobody.push(f);' in pf and 'else if(roleOf(me,f)==="marked")mine.push(f);' in pf
+    # lane XH (C5): a finding that marks both players stands in both lists
+    assert ('if(st!=="named"){nobody.push(f);return;}' in pf and 'if(mk)mine.push(f);' in pf
+            and 'if(ot)other.push(f);' in pf)
     assert '"Findings about "+name' in pf and "\"Findings about the other player in \"+name+\"'s games\"" in pf
     assert '"In this player\'s games, nobody named"' in pf
     assert "groupByCheck(mine,true).forEach(function(list){add(box,findingGroup(list));});" in pf
