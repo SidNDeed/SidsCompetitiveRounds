@@ -167,7 +167,8 @@ def test_z_wire_the_words_of_each_new_field(views):
     assert any("4 judged in any kind of evidence" in h for r in ov["rows"] for h in r), ov["rows"]
     # findings_all_time and findings_in_window
     assert ov["view"].count("9 findings in all; 3 on games that ended in the last 30 days. "
-                            "Choose a longer range to see the rest.") == 1, ov["view"]
+                            "The rest are on older games or on games no longer stored; no time range shows a "
+                            "finding whose game is no longer stored.") == 1, ov["view"]
     # players_marked_partial
     assert "at least 1 different player" in ch["view"], ch["view"]
     # rules_rev: the cheat list and the findings are of one rule set, so the finding shows its check's rate

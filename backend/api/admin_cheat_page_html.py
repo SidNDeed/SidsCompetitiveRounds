@@ -1139,12 +1139,13 @@ async function loadStrip(){
 // ── Overview tab.
 // Games judged in at least one kind of evidence: the server's own distinct count, never the largest lane's.
 function judgedAny(d){return num(d&&d.judged_any);}
-// One line when the stored findings outnumber the ones on games of the overview's 30-day range.
+// One line when the stored findings outnumber the ones on games of the overview's 30-day range. It promises no
+// range: a finding whose game row is gone is counted in all and shows in no range.
 function allTimeLine(ov){
   const all=num(ov&&ov.findings_all_time), win=num(ov&&ov.findings_in_window);
   if(all===null||win===null||all===win)return null;
   return el("p",{class:"warnline",text:plural(all,"finding","findings")+" in all; "+fmtInt(win)+
-    " on games that ended in the last 30 days. Choose a longer range to see the rest."});
+    " on games that ended in the last 30 days. The rest are on older games or on games no longer stored; no time range shows a finding whose game is no longer stored."});
 }
 // When the answer says no rule set is loaded, its empty lists say that, not "nothing fired".
 function rulesMissing(a){const s=a&&a.rules_state;return (s==="absent"||s==="refused")?s:"";}

@@ -335,3 +335,19 @@ def check_32_a_game_counts_once_per_player(html):
 def test_r2_32_a_game_counts_once_per_player():
     check_32_a_game_counts_once_per_player(page.CHEAT_PAGE_HTML)
 
+
+
+# ── 47: the all-time line promises no range ─────────────────────────────────
+_ALL_LINE_47 = ("40 findings in all; 30 on games that ended in the last 30 days. The rest are on older games or on "
+                "games no longer stored; no time range shows a finding whose game is no longer stored.")
+
+
+def check_47_the_all_time_line_promises_no_range(html):
+    ov = th._overview(findings_all_time=40, findings_in_window=30)
+    out = _run(html, "#t=tok", [("/overview", 200, ov)])
+    assert out["view"].count(_ALL_LINE_47) == 1, out["view"]
+    assert "longer range" not in out["view"], out["view"]
+
+
+def test_r2_47_the_all_time_line_promises_no_range():
+    check_47_the_all_time_line_promises_no_range(page.CHEAT_PAGE_HTML)
