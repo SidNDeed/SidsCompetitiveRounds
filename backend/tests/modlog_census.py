@@ -214,6 +214,21 @@ CENSUS = {
     ('GET', '/api/v1/internal/chat/mod-actions'): (NOT, 'read_upkeep', ()),  # main.internal_chat_mod_actions
     ('POST', '/api/v1/internal/chat/mod-actions/ack'): (NOT, 'service', ()),  # main.internal_chat_mod_actions_ack
     ('GET', '/api/v1/internal/chat/since'): (NOT, 'read_upkeep', ()),  # main.internal_chat_since
+    # The cheat page (admin_cheat_page.py), 2026-12-20: its rows go to admin_actions through the page's own
+    # audit_write (CP_AUDIT_SQL), never through _modlog_write, so no row names writers. The bot's mint of a
+    # page token writes its one audit row (service); a read that names one game or one player (game, player,
+    # and findings with a player) writes one read-audit row in the door before it reads (read_upkeep); the
+    # document path and the three reads that name no target (overview, cheats, players) write nothing (read).
+    # KNOWN RED UNTIL LANE D ITEM Z: those three still reach the door's audit call statically
+    # (test_every_route_classed_read_holds_no_commit_and_no_write); lane D moves it out of their closure.
+    ('POST', '/api/v1/internal/cheat-page/session'): (NOT, 'service', ()),  # admin_cheat_page.cheat_page_session
+    ('GET', '/admin/cheats'): (NOT, 'read', ()),  # admin_cheat_page.cheat_page_html
+    ('GET', '/api/v1/admin/cheat-page/overview'): (NOT, 'read', ()),  # admin_cheat_page.cheat_page_overview
+    ('GET', '/api/v1/admin/cheat-page/cheats'): (NOT, 'read', ()),  # admin_cheat_page.cheat_page_cheats
+    ('GET', '/api/v1/admin/cheat-page/players'): (NOT, 'read', ()),  # admin_cheat_page.cheat_page_players
+    ('GET', '/api/v1/admin/cheat-page/game'): (NOT, 'read_upkeep', ()),  # admin_cheat_page.cheat_page_game
+    ('GET', '/api/v1/admin/cheat-page/player'): (NOT, 'read_upkeep', ()),  # admin_cheat_page.cheat_page_player
+    ('GET', '/api/v1/admin/cheat-page/findings'): (NOT, 'read_upkeep', ()),  # admin_cheat_page.cheat_page_findings
     ('GET', '/api/v1/internal/evidence-report/game/{code}'): (NOT, 'read_upkeep', ()),  # admin_evidence.evidence_report_game
     ('GET', '/api/v1/internal/evidence-report/pair'): (NOT, 'read_upkeep', ()),  # admin_evidence.evidence_report_pair
     ('GET', '/api/v1/internal/evidence-report/player/{steam_id}'): (NOT, 'read_upkeep', ()),  # admin_evidence.evidence_report_player
