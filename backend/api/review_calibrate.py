@@ -1991,44 +1991,39 @@ def _calibrate_main(argv, start) -> tuple:
     # classification included, so a SIGTERM there makes the cut report, never a bare end.
     before = signal.signal(signal.SIGTERM, _on_term)
     try:
-        return _calibrate_report(opts, rs if opts["mode"] == "count" else None, head, deadline_at)
+        try:
+            if opts["mode"] == "count":
+                tally = _run_loop(_calibrate_run(rs, opts["days"], deadline_at))
+                return 0, head + calibrate_render(tally)
+            got = _run_loop(_run_cohort(opts["days"], deadline_at, opts.get("at"), opts.get("rev")))
+        finally:
+            _STOP["task"] = None
+        if got is None:
+            return EXIT_REFUSED, [cohort_cut_line(_STOP["word"] or "deadline")]
+        at, members, ambiguous = got
+        per = None
+        if opts["mode"] == "cohort":
+            lines = render_cohort(at, opts["days"], members, ambiguous)
+        elif cohort_digest(members) == opts["digest"]:
+            per = check_tally(opts["rev"], members)            # the one classification of the run
+        # The digest and the classification do not await: the deadline is tested once more after them,
+        # on every path, so a run whose last work ended past it is never reported whole and every such
+        # report says `complete no` (module text, TIME).
+        word = _calibrate_ended(deadline_at, _calib_timer)
+        if opts["mode"] == "cohort":
+            if word:
+                return EXIT_REFUSED, [cohort_cut_line(word)]
+            return 0, lines
+        if per is None:
+            if word:
+                return EXIT_REFUSED, ["refused (cohort differs); complete no"]
+            return EXIT_REFUSED, ["refused (cohort differs)"]
+        if word:
+            return EXIT_REFUSED, render_check(opts["rev"], at, members, ambiguous, cut=True, per=per)
+        return 0, render_check(opts["rev"], at, members, ambiguous, per=per)
     finally:
         signal.signal(signal.SIGTERM, before)
         _STOP["task"] = None
-
-
-def _calibrate_report(opts, rs, head, deadline_at) -> tuple:
-    """_calibrate_main's walk and report, run while the stop handler is held."""
-    try:
-        if opts["mode"] == "count":
-            tally = _run_loop(_calibrate_run(rs, opts["days"], deadline_at))
-            return 0, head + calibrate_render(tally)
-        got = _run_loop(_run_cohort(opts["days"], deadline_at, opts.get("at"), opts.get("rev")))
-    finally:
-        _STOP["task"] = None
-    if got is None:
-        return EXIT_REFUSED, [cohort_cut_line(_STOP["word"] or "deadline")]
-    at, members, ambiguous = got
-    per = None
-    if opts["mode"] == "cohort":
-        lines = render_cohort(at, opts["days"], members, ambiguous)
-    elif cohort_digest(members) == opts["digest"]:
-        per = check_tally(opts["rev"], members)            # the one classification of the run
-    # The digest and the classification do not await: the deadline is tested once more after them,
-    # on every path, so a run whose last work ended past it is never reported whole and every such
-    # report says `complete no` (module text, TIME).
-    word = _calibrate_ended(deadline_at, _calib_timer)
-    if opts["mode"] == "cohort":
-        if word:
-            return EXIT_REFUSED, [cohort_cut_line(word)]
-        return 0, lines
-    if per is None:
-        if word:
-            return EXIT_REFUSED, ["refused (cohort differs); complete no"]
-        return EXIT_REFUSED, ["refused (cohort differs)"]
-    if word:
-        return EXIT_REFUSED, render_check(opts["rev"], at, members, ambiguous, cut=True, per=per)
-    return 0, render_check(opts["rev"], at, members, ambiguous, per=per)
 
 
 def cohort_cut_line(word) -> str:
