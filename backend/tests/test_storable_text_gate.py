@@ -1070,6 +1070,10 @@ PATH_OR_QUERY = {
     ("read_gate.py", "read_gate"): "the path, likewise, where no route is known",
     ("main.py", "_check_steam_session"): "the path, for a line of the log",
     ("main.py", "_require_https"): "the scheme",
+    ("admin_cheat_page.py", "_cp_arg"): "each argument's parser in CP_ARGS: digits, hex or a known word, or its 400",
+    ("admin_cheat_page.py", "cp_target"): "the audit row alone, whose text _cp_jsonb_text makes storable",
+    ("admin_cheat_tab.py", "_ct_door"): "the signed text, compared and never bound",
+    ("admin_cheat_tab.py", "_ct_page_view"): "the two above, which are handed the query without its signing names",
 }
 
 
@@ -1090,6 +1094,15 @@ def test_real_what_reads_a_path_or_a_query_by_hand_is_known_and_holds_it():
         with pytest.raises(HTTPException) as ex:
             refuses()
         assert ex.value.status_code == 400
+    tab = main._admin_cheat_tab._ct_cp
+    assert set(tab.CP_ARGS) == {"game", "player", "findings"}
+    for read, args in tab.CP_ARGS.items():
+        for name, parse in args:
+            with pytest.raises(HTTPException) as ex:
+                parse(types.SimpleNamespace(query_params=QueryParams(f"{name}=1%00")))
+            assert (ex.value.status_code, ex.value.detail) == (400, f"bad_argument ({name})"), (read, name)
+    hit = [False]
+    assert tab._cp_jsonb_text({"a\x00": ["b\x00", 1]}, hit) == {"a\ufffd": ["b\ufffd", 1]} and hit == [True]
     for route in main.app.routes:
         if isinstance(route, APIRoute):
             flat = get_flat_dependant(route.dependant)
