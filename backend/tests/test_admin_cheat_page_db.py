@@ -266,20 +266,25 @@ def test_empty_tables_with_no_rule_set_loaded(live):
 
 # -- the login route --------------------------------------------------------------------------
 
-async def _mint_rows(sm, via):
+async def _mint_rows(sm, via, key="via"):
+    # the login's row says what the server verified and what was only stated (lane b, finding 18):
+    # `verified` internal_key, `stated_via` discord; the operator command's row keeps `via` operator
+    assert key in ("via", "stated_via")
     async with sm() as db:
         return (await db.execute(text(
-            "SELECT count(*) FROM admin_actions WHERE action = 'cheat_page_mint' AND details->>'via' = :v"),
-            {"v": via})).scalar()
+            "SELECT count(*) FROM admin_actions WHERE action = 'cheat_page_mint' AND details->>'%s' = :v "
+            "AND (CAST(:k AS text) = 'via' OR details->>'verified' = 'internal_key') "
+            "AND (CAST(:k AS text) = 'via' OR details->>'via' IS NULL)" % key),
+            {"v": via, "k": key})).scalar()
 
 
 def test_login_route_mints_a_token_the_reads_accept(live):
-    n0 = live.run(_mint_rows(live.sm, "discord"))
+    n0 = live.run(_mint_rows(live.sm, "discord", key="stated_via"))
     st, body = live.run(_call(cp.SESSION_PATH, None, method="POST",
                               headers={"X-Internal-Key": KEY, "X-Actor-Discord-Id": D_ADMIN}))
     assert st == 200, body
     assert body["hours"] == cp.TOKEN_HOURS and body["url"].endswith("#t=" + body["token"])
-    assert live.run(_mint_rows(live.sm, "discord")) == n0 + 1
+    assert live.run(_mint_rows(live.sm, "discord", key="stated_via")) == n0 + 1
     st, ov = live.run(_call(ROOT + "/overview", body["token"]))
     assert st == 200, ov
     # control: a wrong key is refused (by the internal paths' own key gate, which
@@ -287,7 +292,7 @@ def test_login_route_mints_a_token_the_reads_accept(live):
     st, _refused = live.run(_call(cp.SESSION_PATH, None, method="POST",
                                   headers={"X-Internal-Key": KEY + "x", "X-Actor-Discord-Id": D_ADMIN}))
     assert st == 403
-    assert live.run(_mint_rows(live.sm, "discord")) == n0 + 1
+    assert live.run(_mint_rows(live.sm, "discord", key="stated_via")) == n0 + 1
 
 
 # -- (b) a small made-up data set ----------------------------------------------------------------
@@ -426,10 +431,9 @@ def test_each_read_answers_200_over_the_data_set(live, data):
     docs = {d["rule_id"]: d for c in ch["cheats"] for d in c["checks"]}
     assert docs[R_SEAT]["times_fired"] == 2 and docs[R_SEAT]["games_fired"] == 2
     assert docs[R_CARD]["times_fired"] == 1
-    # proof S needs the game's two players; on lane A's branch build_cheats (lane C's) does not
-    # pass them to marked_of yet, so the sitting finding names nobody here (HANDBACK-5a point a).
-    # The merge with lane C must turn this into 1: a 0 after the merge is that defect.
-    assert docs[R_SIT]["players_marked"] == 0
+    # proof S: the sitting finding on G3 says its subject is the lower id (A), and A and B are G3's
+    # two players, so it names A (finding_item over CHEATS_NAMED_SQL's rows, which carry the pair)
+    assert docs[R_SIT]["players_marked"] == 1 and docs[R_SIT]["players_marked_partial"] is False
     assert docs[R_NOTE]["times_fired"] is None and R_OLD not in docs
 
     st, fi = _get(live, "findings")
