@@ -237,7 +237,8 @@ def test_by_check_lists_the_rarest_check_first_and_at_most_four():
     mine = {"r01": {1, 2}, "r02": {1}, "r03": {1}, "r04": {1}, "r05": {0}}
     got = cp.by_check_rows(mine, check_games, rules)
     assert [g["rule_id"] for g in got] == ["r05", "r04", "r03", "r02"]
-    assert got[0] == {"rule_id": "r05", "label": "A refill against the gun's stated reload time",
+    assert got[0] == {"rule_id": "r05",
+                      "label": "The reload time on the game clock, the shooter's record against the other's",
                       "grade": "posts", "games": 1}
     assert cp.by_check_rows({}, check_games, rules) == []
 
