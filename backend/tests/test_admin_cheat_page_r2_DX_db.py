@@ -83,3 +83,31 @@ def test_d12_live_a_nul_in_a_selector_after_sixteen_names_is_the_audited_400(liv
                 "WHERE details->'asked'->>'match_id' LIKE :p"), {"p": mark + "%"})).all()
     got_rows = live.run(rows())
     assert [tuple(r) for r in got_rows] == [(mark + "\ufffdcd", "true")], got_rows
+
+
+# -- D4 -----------------------------------------------------------------------------------------------------
+
+def test_d4_live_a_lock_on_admin_users_is_one_plain_refusal_of_the_operator_command(live, capsys):
+    import database
+    live.mp.setattr(database, "async_session", live.sm)
+
+    async def go():
+        async with live.sm() as locker:
+            await locker.execute(text("LOCK TABLE admin_users IN ACCESS EXCLUSIVE MODE"))
+            t = time.monotonic()
+            try:
+                code = await asyncio.wait_for(cp._mint_cli(cdb.S_ADMIN, 1), 20)
+            except asyncio.TimeoutError:
+                code = "no end within 20 s"
+            except BaseException as e:                  # noqa: BLE001 -- an escape is the red case
+                code = ("raised", type(e).__name__)
+            took = time.monotonic() - t
+            await locker.rollback()
+        return code, took
+    code, took = live.run(go())
+    out = capsys.readouterr()
+    assert code == 1, (code, took, out.err[-400:])
+    assert took < 12, took                               # the 5 s limits, with slack for the run
+    assert out.out == "" and out.err.splitlines() == [
+        "refused: the account check was cut by the time limits (a lock held on its table, or a slow statement); "
+        "no token is given"], out.err

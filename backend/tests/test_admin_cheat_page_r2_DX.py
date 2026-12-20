@@ -264,3 +264,73 @@ def test_d13_the_operator_commands_first_statement_runs_under_both_limits(monkey
     assert asyncio.run(cp._mint_cli(STEAM, 12)) == 0
     capsys.readouterr()
     _first_statement_limited(db)
+
+
+# -- D4, D5: the operator command's refusals state their cause ---------------------------------------------
+
+def _mint(monkeypatch, db):
+    import database
+    monkeypatch.setattr(database, "async_session", fb._fake_session_factory(db))
+    try:
+        return asyncio.run(cp._mint_cli(STEAM, 12))
+    except BaseException as e:                            # noqa: BLE001 -- an escape is the red case
+        return ("raised", type(e).__name__)
+
+
+@pytest.mark.parametrize("on", ["players", "admin_users"])
+def test_d4_an_account_check_cut_by_the_limits_is_one_plain_refusal(monkeypatch, capsys, on):
+    class Locked(_WorldDB):
+        async def execute(self, stmt, params=None):
+            sql = " ".join(str(stmt).split())
+            if not sql.startswith("SET ") and ("FROM " + on) in sql:
+                self.log.append(("sql", sql, dict(params or {})))
+                raise rd._db_error("55P03")
+            return await super().execute(stmt, params)
+    db = Locked()
+    code = _mint(monkeypatch, db)
+    out = capsys.readouterr()
+    assert code == 1, code
+    assert out.out == "" and "Traceback" not in out.err
+    assert out.err.splitlines() == ["refused: the account check was cut by the time limits "
+                                    "(a lock held on its table, or a slow statement); no token is given"], out.err
+    assert db.audit_rows == []
+
+
+def test_d4_another_account_check_failure_is_one_plain_refusal_with_its_class(monkeypatch, capsys):
+    db = rd._FailDB(RuntimeError("made-up connection failure"))
+    code = _mint(monkeypatch, db)
+    out = capsys.readouterr()
+    assert code == 1, code
+    assert out.out == "" and out.err.splitlines() == [
+        "refused: the account check failed (RuntimeError); no token is given"], out.err
+
+
+def test_d4_a_token_mint_token_refuses_is_one_plain_refusal(monkeypatch, capsys):
+    # the class of D4 (an escaped exception of the operator command): no signing key at mint time
+    db = _WorldDB()
+    import database
+    monkeypatch.setattr(database, "async_session", fb._fake_session_factory(db))
+    monkeypatch.setattr(cp, "_derived_key", lambda: None)
+    try:
+        code = asyncio.run(cp._mint_cli(STEAM, 12))
+    except BaseException as e:                            # noqa: BLE001 -- an escape is the red case
+        code = ("raised", type(e).__name__)
+    out = capsys.readouterr()
+    assert code == 1, code
+    assert out.out == "" and out.err.splitlines() == [
+        "refused: a token could not be made (mint_token refused: no signing key, or the hours)"], out.err
+    assert db.audit_rows == []
+
+
+@pytest.mark.parametrize("state", ["55P03", "57014"], ids=["lock_timeout", "statement_timeout"])
+def test_d5_an_audit_row_cut_by_the_limits_states_that_cause(monkeypatch, capsys, state):
+    class SlowInsert(_WorldDB):
+        async def execute(self, stmt, params=None):
+            if " ".join(str(stmt).split()).startswith("INSERT INTO admin_actions"):
+                raise rd._db_error(state)
+            return await super().execute(stmt, params)
+    code = _mint(monkeypatch, SlowInsert())
+    out = capsys.readouterr()
+    assert code == 1 and out.out == ""
+    assert out.err.splitlines() == ["refused: the audit row could not be written, so no token is given "
+                                    "(cut by the time limits: a lock held on its table, or a slow statement)"], out.err

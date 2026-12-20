@@ -3475,28 +3475,48 @@ async def _mint_cli(steam, hours):
     the login and every read do. The token carries that Discord id."""
     from database import async_session
     async with async_session() as db:
-        await cp_limits(db)                      # its first statement too runs under the reads' limits
-        row = (await db.execute(_cp_text(CP_CLI_ACCOUNT_SQL), {"s": steam})).mappings().first()
-        if row is None:
-            print("refused: no live account for that steam id", file=_cp_sys.stderr)
+        try:
+            await cp_limits(db)                  # its first statement too runs under the reads' limits
+            row = (await db.execute(_cp_text(CP_CLI_ACCOUNT_SQL), {"s": steam})).mappings().first()
+            if row is None:
+                print("refused: no live account for that steam id", file=_cp_sys.stderr)
+                return 1
+            account, d = str(row["id"]), row["discord_id"]
+            if not _discord_id_ok(d):
+                print("refused: that account has no linked Discord id", file=_cp_sys.stderr)
+                return 1
+            failed = await account_admits(db, account, steam, d)
+        except Exception as exc:         # noqa: BLE001 -- every failed account statement is one refusal
+            print("refused: the account check %s; no token is given" % _cli_cause(exc), file=_cp_sys.stderr)
             return 1
-        account, d = str(row["id"]), row["discord_id"]
-        if not _discord_id_ok(d):
-            print("refused: that account has no linked Discord id", file=_cp_sys.stderr)
-            return 1
-        failed = await account_admits(db, account, steam, d)
         if failed is not None:
             print("refused: that account is not admitted (%s)" % failed, file=_cp_sys.stderr)
             return 1
-        token, exp = mint_token(account, steam, d, hours)
+        try:
+            token, exp = mint_token(account, steam, d, hours)
+        except ValueError:
+            print("refused: a token could not be made (mint_token refused: no signing key, or the hours)",
+                  file=_cp_sys.stderr)
+            return 1
         try:
             await audit_write(db, steam, "cheat_page_mint", {"via": "operator", "discord_id": d,
                                                              "hours": hours, "exp": exp})
-        except Exception:                # noqa: BLE001 -- any failed write is the one refusal below
-            print("refused: the audit row could not be written, so no token is given", file=_cp_sys.stderr)
+        except Exception as exc:         # noqa: BLE001 -- any failed write is the one refusal below
+            cut = (" (cut by the time limits: a lock held on its table, or a slow statement)"
+                   if cp_query_cancelled(exc) else "")
+            print("refused: the audit row could not be written, so no token is given" + cut, file=_cp_sys.stderr)
             return 1
     print(page_url(token))
     return 0
+
+
+def _cli_cause(exc):
+    """The operator command's stated cause of a failed statement: cut by the
+    reads' limits (cp_query_cancelled), or failed, with its class name only
+    (never the exception's text)."""
+    if cp_query_cancelled(exc):
+        return "was cut by the time limits (a lock held on its table, or a slow statement)"
+    return "failed (%s)" % type(exc).__name__
 
 
 def cli(argv):
