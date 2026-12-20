@@ -9,7 +9,7 @@ What this module holds, in one place:
     `page_read` (the reads of no target) and `page_read_audited` (the reads
     of one game, one player or the findings of one player) take that actor
     as an argument; the second writes the read's audit row (`page_audit`,
-    action cheat_page_read, via "cheat_page"), committed before any row of the
+    action cheat_tab_read, via "cheat_tab"), committed before any row of the
     target is read (else 503 `audit_unavailable`, or 503 `cheat_page_slow`
     when it cannot be written within the time limits). Then one REPEATABLE
     READ, READ ONLY transaction with a statement time limit, in which the
@@ -811,8 +811,8 @@ async def page_read_audited(request: _CpRequest, db, read, actor, parsed=None):
 
 # -- Audit -----------------------------------------------------------------------
 
-CP_AUDIT_ACTION = "cheat_page_read"     # admin_actions.action of a read's audit row
-CP_AUDIT_VIA = "cheat_page"           # its details' "via"
+CP_AUDIT_ACTION = "cheat_tab_read"      # admin_actions.action of a read's audit row
+CP_AUDIT_VIA = "cheat_tab"            # its details' "via"
 
 CP_AUDIT_SQL = """
 INSERT INTO admin_actions (id, admin_steam_id, action, target_steam_id, target_match_id,
