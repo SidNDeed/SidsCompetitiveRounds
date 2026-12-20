@@ -53,7 +53,8 @@ import modlog_census as C  # noqa: E402
 WRITER = "_modlog_write"
 MODULE_FILES = {m: os.path.join(API, m + ".py") for m in
                 ("main", "admin_evidence", "tournaments", "mail_discord", "match_hold",
-                 "auto_logs", "title_ladders", "admin_cheat_page")}   # the cheat page (2026-12-20)
+                 "auto_logs", "title_ladders", "admin_cheat_page",    # the cheat page (2026-12-20)
+                 "admin_cheat_tab")}   # the mod's Cheats tab (2026-12-20)
 
 
 def _pinned_fastapi():
@@ -785,6 +786,9 @@ CLOSED = {
             ('GET', '/api/v1/admin/cheat-page/findings'),
             ('GET', '/api/v1/admin/cheat-page/game'),
             ('GET', '/api/v1/admin/cheat-page/player'),
+            ('GET', '/api/v1/admin/cheat-tab/findings'),
+            ('GET', '/api/v1/admin/cheat-tab/game'),
+            ('GET', '/api/v1/admin/cheat-tab/player'),
             ('GET', '/api/v1/admin/quarantine'),
             ('GET', '/api/v1/admin/quarantine/triage'),
             ('GET', '/api/v1/admin/quarantine/triage/{mode}/{group_id}'),
@@ -882,7 +886,8 @@ CLOSED = {
 }
 # The cheat page (2026-12-20): read_upkeep 60 -> 63 by its game, player and findings reads (each writes one
 # read-audit row when it names a game or a player), service 27 -> 28 by the bot's mint of a page token.
-CLOSED_LENGTHS = {'automatic': 1, 'config': 25, 'gameplay': 93, 'own': 65, 'read_upkeep': 63, 'service': 28}
+# The mod's Cheats tab (2026-12-20): read_upkeep 63 -> 66 by its game, player and findings reads (the same rows).
+CLOSED_LENGTHS = {'automatic': 1, 'config': 25, 'gameplay': 93, 'own': 65, 'read_upkeep': 66, 'service': 28}
 
 
 def closed_failures(census=None):

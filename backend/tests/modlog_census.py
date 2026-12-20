@@ -229,6 +229,15 @@ CENSUS = {
     ('GET', '/api/v1/admin/cheat-page/game'): (NOT, 'read_upkeep', ()),  # admin_cheat_page.cheat_page_game
     ('GET', '/api/v1/admin/cheat-page/player'): (NOT, 'read_upkeep', ()),  # admin_cheat_page.cheat_page_player
     ('GET', '/api/v1/admin/cheat-page/findings'): (NOT, 'read_upkeep', ()),  # admin_cheat_page.cheat_page_findings
+    # The mod's Cheats tab (admin_cheat_tab.py), 2026-12-20: the same six reads behind the admin signature;
+    # its game, player and findings-with-a-player reads write the page's read-audit row through the page's
+    # own page_audit (read_upkeep); overview, cheats and players write nothing (read).
+    ('GET', '/api/v1/admin/cheat-tab/overview'): (NOT, 'read', ()),  # admin_cheat_tab.cheat_tab_overview
+    ('GET', '/api/v1/admin/cheat-tab/cheats'): (NOT, 'read', ()),  # admin_cheat_tab.cheat_tab_cheats
+    ('GET', '/api/v1/admin/cheat-tab/players'): (NOT, 'read', ()),  # admin_cheat_tab.cheat_tab_players
+    ('GET', '/api/v1/admin/cheat-tab/game'): (NOT, 'read_upkeep', ()),  # admin_cheat_tab.cheat_tab_game
+    ('GET', '/api/v1/admin/cheat-tab/player'): (NOT, 'read_upkeep', ()),  # admin_cheat_tab.cheat_tab_player
+    ('GET', '/api/v1/admin/cheat-tab/findings'): (NOT, 'read_upkeep', ()),  # admin_cheat_tab.cheat_tab_findings
     ('GET', '/api/v1/internal/evidence-report/game/{code}'): (NOT, 'read_upkeep', ()),  # admin_evidence.evidence_report_game
     ('GET', '/api/v1/internal/evidence-report/pair'): (NOT, 'read_upkeep', ()),  # admin_evidence.evidence_report_pair
     ('GET', '/api/v1/internal/evidence-report/player/{steam_id}'): (NOT, 'read_upkeep', ()),  # admin_evidence.evidence_report_player
