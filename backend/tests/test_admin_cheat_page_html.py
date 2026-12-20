@@ -1529,8 +1529,9 @@ def test_wire_a_slow_view_says_try_a_shorter_time_range():
 
 # The integrator's addition to lane H (20 Dec): a time range says what it selects, and when the overview's two
 # counts differ, one plain line says how many findings stand outside the 30-day range.
-_ALL_LINE = ("40 findings in all; 30 on games that ended in the last 30 days. The rest are on older games or on "
-             "games no longer stored; no time range shows a finding whose game is no longer stored.")
+_ALL_LINE = ("40 findings in all; 30 on games that ended in the last 30 days. The rest are on games this range "
+             "does not count, such as older games, games made invalid and games no longer stored. A time range "
+             "counts only ranked games that ended in it and are still valid and stored.")
 
 
 def test_add_a_time_range_says_it_selects_games_by_when_they_ended():

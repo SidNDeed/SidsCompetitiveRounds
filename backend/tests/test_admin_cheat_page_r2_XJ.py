@@ -288,3 +288,22 @@ def check_c6_a_rule_set_that_keeps_changing_shows_no_findings(html):
 
 def test_xj_c6_a_rule_set_that_keeps_changing_shows_no_findings():
     check_c6_a_rule_set_that_keeps_changing_shows_no_findings(page.CHEAT_PAGE_HTML)
+
+
+# ── C23: the all-time line is true for a still-stored game made invalid ─────
+def check_c23_the_all_time_line_names_games_made_invalid(html):
+    out = _run(html, "#t=tok", [("/overview", 200, th._overview(findings_all_time=40, findings_in_window=30))])
+    v = out["view"]
+    line = [ln for ln in v.split("\n") if "in all;" in ln]
+    assert line == ["40 findings in all; 30 on games that ended in the last 30 days. The rest are on games this "
+                    "range does not count, such as older games, games made invalid and games no longer stored. A "
+                    "time range counts only ranked games that ended in it and are still valid and stored."], line
+    # The old sentence said every finding outside the range is on an older or a deleted game.
+    assert "The rest are on older games or on games no longer stored" not in v, v
+    # Control: equal counts: no line.
+    out = _run(html, "#t=tok", [("/overview", 200, th._overview(findings_all_time=30, findings_in_window=30))])
+    assert "in all;" not in out["view"], out["view"]
+
+
+def test_xj_c23_the_all_time_line_names_games_made_invalid():
+    check_c23_the_all_time_line_names_games_made_invalid(page.CHEAT_PAGE_HTML)
