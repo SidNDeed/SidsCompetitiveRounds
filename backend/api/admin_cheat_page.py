@@ -590,7 +590,7 @@ MEASURES = (
 ) + (
     # identity, clock and connection (identity_clock_measures.py). "This
     # player" is the one whose game sent the record; rpc_, gclk_, tdg_, cad_
-    # and chain_ measure the OTHER player's game
+    # and chain_ measure the OTHER player's game (OTHER_PLAYER_MEASURES)
     ("ic.seat.index", "other", "which of the two records this is", None),
     ("ic.seat.record_conflict", "other", "two different identity records sent for one player", None),
     ("ic.seat.conn_class", "vpn_shared", "the kind of address range the connection came from", None),
@@ -710,35 +710,46 @@ MEASURES = (
      "ms"),
 )
 
+# The identity measures that a player's record holds about the OTHER player's
+# game (identity_clock_measures.py marks them OTHER-SEAT-MEASURED). A finding
+# that names the recording player is never filed under what they show.
+OTHER_PLAYER_MEASURES = ("ic.seat.rpc_", "ic.seat.gclk_", "ic.seat.tdg_", "ic.seat.cad_", "ic.seat.chain_")
+
 # Sitting checks (review_measures sitting operators) read match rows by side.
 SIDE_WORDS = {
     "side.shots_fired": "shots",
     "side.shots_hit": "shots that hit",
-    "side.blocks_activated": "blocks",
-    "side.blocks_successful": "blocks that stopped a shot",
+    "side.blocks_activated": "right-click blocks",
+    "side.blocks_successful": "right-click blocks that stopped a shot",
     "side.opponent_ping_avg": "the opponent's average ping",
     "row.duration_s": "the game's length",
-    "reporter.observed_batches": "the batches the reporting seat observed",
+    "reporter.observed_batches": "network updates received from the other player",
 }
 # `about`: whose play the check is about. "subject" = the stored subject;
 # "opponent" = the other player (the stored subject is then the witness).
+# {num} and {den}: the SIDE_WORDS of the two things the check counts.
 SITTING_KINDS = {
     "sitting.rate_vs_own": {
         "about": "subject",
-        "words": "a player's rate against one opponent on one day, against their own rate in their other games"},
+        "words": ("a player's {num} out of their {den} against one opponent on one day, compared with their own "
+                  "rate in their other games")},
     "sitting.binomial_vs_own": {
         "about": "opponent",
-        "words": ("how often a player's {what} worked against one opponent on one day, against their own usual "
-                  "rate; a low rate points at the opponent's play, not at this player")},
+        "words": ("a player's {num} out of their {den} against one opponent on one day, when far below their own "
+                  "usual rate; a low rate points at the opponent's game, not at this player")},
     "sitting.step_ratio": {
         "about": "opponent",
-        "words": "a sudden step, within one day, in what one seat recorded about the other"},
+        "words": "a sudden change, from one game to the next on one day, in {num} compared with {den}"},
 }
-# (kind, the side measure counted) -> cheat. Unlisted kinds and sides: other.
+# (kind, the side measure counted) -> cheat of the player the check is about.
+# Unlisted kinds and sides: other. A player's blocks that stop far fewer
+# shots than usual against one opponent: the opponent's game decides whether
+# a shot was blocked. A player's shots that hit far less than usual show no
+# cheat of either player.
 SITTING_CHEAT = {
     ("sitting.rate_vs_own", "side.shots_hit"): "aimbot",
     ("sitting.rate_vs_own", "side.blocks_successful"): "auto_block",
-    ("sitting.binomial_vs_own", "side.shots_hit"): "aimbot",
+    ("sitting.binomial_vs_own", "side.blocks_successful"): "modified_client",
     ("sitting.step_ratio", "reporter.observed_batches"): "game_speed",
 }
 REL_WORDS = {"gt": ">", "ge": ">=", "lt": "<", "le": "<=", "eq": "=", "ne": "!="}
@@ -937,8 +948,21 @@ def sitting_kind(rule):
 
 
 def rule_cheat(rule):
-    """The cheat of a rule: a sitting kind by its table, else the first cheat
-    (in Sid's order) any measure it reads maps to; `other` when none."""
+    """The cheat of a rule: the key `cheat` the rule set states, when it holds
+    one of CHEAT_KEYS; else a sitting kind by its table; else the first cheat
+    (in Sid's order) among those its measures map to; `other` when none.
+
+    The rule form does not say which comparison is the condition and which
+    only guards it, so a guard whose own measure shows a cheat counts here as
+    the condition does. The stated key settles that for one rule; no loaded
+    rule can hold it until the rule compiler admits the key
+    (review_rules.RULE_KEYS).
+
+    A measure of the OTHER player's game (OTHER_PLAYER_MEASURES) gives no
+    cheat to a rule whose findings name only the recording player."""
+    raw = getattr(rule, "raw", None)
+    if isinstance(raw, dict) and raw.get("cheat") in CHEAT_KEYS:
+        return raw["cheat"]
     kind = sitting_kind(rule)
     if kind:
         _e, args, _r = rule.sitting
@@ -947,7 +971,10 @@ def rule_cheat(rule):
             if c:
                 return c
         return "other"
-    cheats = {measure_info(n)[0] for n in rule_measures(rule)}
+    names = rule_measures(rule)
+    if index_keys(rule) == (SEAT_KEY,):
+        names = [n for n in names if not n.startswith(OTHER_PLAYER_MEASURES)]
+    cheats = {measure_info(n)[0] for n in names}
     for key in CHEAT_KEYS:
         if key != "other" and key in cheats:
             return key
@@ -964,8 +991,9 @@ def rule_sentence(rule):
     kind = sitting_kind(rule)
     if kind:
         _e, args, _r = rule.sitting
-        what = SIDE_WORDS.get(args.get("successes") or args.get("num") or "", "plays")
-        words = SITTING_KINDS.get(kind, {}).get("words", kind).replace("{what}", what)
+        num = SIDE_WORDS.get(args.get("successes") or args.get("num") or "", "plays")
+        den = SIDE_WORDS.get(args.get("trials") or args.get("den") or "", "plays")
+        words = SITTING_KINDS.get(kind, {}).get("words", kind).replace("{num}", num).replace("{den}", den)
         return "Looks at " + words + "."
     words = []
     for n in rule_measures(rule):

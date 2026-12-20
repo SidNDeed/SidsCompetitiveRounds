@@ -13,7 +13,7 @@ import card_measures  # noqa: F401  (registers its measures)
 import combat_measures  # noqa: F401
 import identity_clock_measures  # noqa: F401
 import review_measures as rm
-from test_admin_cheat_page import _cmp, _Rule
+from test_admin_cheat_page import _cmp, _Rule, _sitting
 
 
 def _registered():
@@ -103,6 +103,82 @@ def test_wd_a_guard_on_a_sample_or_a_record_state_does_not_file_the_check():
     card = _Rule(scope="card", when=("all", [_cmp("b4.hand.deal", "gt", 1), _cmp("b4.ph.phase", "gt", 1),
                                             _cmp("b4.hand.picked", "eq", 1), _cmp("b4.hand.w0", "gt", 0)]))
     assert cp.rule_cheat(card) == "card_draw"
+
+
+def test_wd_a_stated_cheat_wins_and_a_word_that_is_no_cheat_does_not():
+    rule = _Rule(when=("all", [_cmp("b1.react.first", "lt", 7), _cmp("b2.cycle.excess", "gt", 1)]))
+    assert cp.rule_cheat(rule) == "aimbot"                # the fixed order decides between two
+    rule.raw["cheat"] = "extra_shots"
+    assert cp.rule_cheat(rule) == "extra_shots"
+    rule.raw["cheat"] = "no_such_cheat"
+    assert cp.rule_cheat(rule) == "aimbot"
+    rule.raw["cheat"] = ["extra_shots"]
+    assert cp.rule_cheat(rule) == "aimbot"
+    sit = _sitting("sitting.rate_vs_own", num="side.shots_hit", den="side.shots_fired")
+    sit.raw["cheat"] = "other"
+    assert cp.rule_cheat(sit) == "other"
+
+
+def _identity(measure, *keys):
+    return _Rule(scope="identity", when=_cmp(measure, "gt", 1),
+                 show=[(k, rm.Entry("measure", "ic.seat.index")) for k in keys])
+
+
+@pytest.mark.parametrize("measure, cheat", [
+    ("ic.seat.rpc_total", "modified_client"), ("ic.seat.gclk_rate_ppm", "game_speed"),
+    ("ic.seat.tdg_unexplained_share", "game_speed"), ("ic.seat.cad_step_ratio", "game_speed"),
+    ("ic.seat.chain_other_game_ppm", "game_speed")])
+def test_wd_the_other_players_game_files_no_check_that_names_the_recorder(measure, cheat):
+    assert cp.index_keys(_identity(measure, "seat")) == ("seat",)
+    assert cp.rule_cheat(_identity(measure, "seat")) == "other"
+    # controls: the finding names the other player, or the check names nobody
+    assert cp.rule_cheat(_identity(measure, "witness")) == cheat
+    assert cp.rule_cheat(_identity(measure)) == cheat
+    # and the recorder's own client still files a check that names the recorder
+    assert cp.rule_cheat(_identity("ic.seat.asm_added", "seat")) == "modified_client"
+    assert cp.rule_cheat(_identity("ic.seat.fit_unity_ppm", "seat")) == "game_speed"
+
+
+# -- sitting checks -------------------------------------------------------------------------
+
+def test_wd_a_sitting_check_names_its_rate_and_its_cheat():
+    hit = _sitting("sitting.rate_vs_own", num="side.shots_hit", den="side.shots_fired")
+    blk = _sitting("sitting.rate_vs_own", num="side.blocks_successful", den="side.blocks_activated")
+    assert (cp.rule_cheat(hit), cp.rule_cheat(blk)) == ("aimbot", "auto_block")
+    assert cp.rule_sentence(hit) == (
+        "Looks at a player's shots that hit out of their shots against one opponent on one day, compared with "
+        "their own rate in their other games.")
+    assert cp.rule_sentence(blk) == (
+        "Looks at a player's right-click blocks that stopped a shot out of their right-click blocks against one "
+        "opponent on one day, compared with their own rate in their other games.")
+
+
+def test_wd_blocks_that_stop_working_against_one_opponent_are_filed_by_the_opponents_game():
+    low = _sitting("sitting.binomial_vs_own", successes="side.blocks_successful", trials="side.blocks_activated")
+    assert cp.rule_about(low) == "opponent" and cp.rule_cheat(low) == "modified_client"
+    assert cp.rule_sentence(low) == (
+        "Looks at a player's right-click blocks that stopped a shot out of their right-click blocks against one "
+        "opponent on one day, when far below their own usual rate; a low rate points at the opponent's game, not "
+        "at this player.")
+    # a low hit rate shows no aimbot of either player
+    miss = _sitting("sitting.binomial_vs_own", successes="side.shots_hit", trials="side.shots_fired")
+    assert cp.rule_cheat(miss) == "other"
+
+
+def test_wd_a_step_check_says_what_changed():
+    step = _sitting("sitting.step_ratio", num="reporter.observed_batches", den="row.duration_s")
+    assert cp.rule_cheat(step) == "game_speed"
+    assert cp.rule_sentence(step) == (
+        "Looks at a sudden change, from one game to the next on one day, in network updates received from the other "
+        "player compared with the game's length.")
+
+
+def test_wd_every_sitting_sentence_is_filled():
+    for kind in cp.SITTING_KINDS:
+        rule = _sitting(kind)
+        assert "{" not in cp.rule_sentence(rule) and "  " not in cp.rule_sentence(rule)
+    assert all(w == w.strip() and w for w in cp.SIDE_WORDS.values())
+    assert cp.SIDE_WORDS["side.blocks_activated"] == "right-click blocks"
 
 
 # -- the written list ----------------------------------------------------------------------
