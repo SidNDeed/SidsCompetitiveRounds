@@ -3607,8 +3607,13 @@ async def build_players(db, request, now=None):
     _w, rs, _r = loaded_rules()
     state, rev = rules_words(_w, rs)
     rules_by_id = {r.id: r for r in rs.rules} if rs is not None else {}
+    scan = BOUNDS["SITTING_SCAN"]
     rows = await _cp_rows(db, PLAYERS_SQL, dict(base_binds(rules_by_id), since=_since(days, now), now=now,
-                                                scan=BOUNDS["SITTING_SCAN"], rev=rev))
+                                                scan=scan + 1, rev=rev))
+    # rm R19: one row beyond the scan says whether the scan was cut (an older
+    # finding of a player not in the list may then exist)
+    scan_capped = len(rows) > scan
+    rows = rows[:scan]
     orders = await seat_orders(db, rows, rules_by_id)
     acc = {}
     check_games = {}          # rule id -> games where a finding of it names a player
@@ -3656,9 +3661,10 @@ async def build_players(db, request, now=None):
                         **split_games(a["classes"])))
     out.sort(key=players_order)
     return {"generated_at": _ae._iso(now), "rules_state": state, "rules_rev": rev, "days": days,
-            "limit": limit, "scan_capped": len(rows) >= BOUNDS["SITTING_SCAN"], "players": out[:limit],
-            # R2 45: the ranking reads one player beyond the limit, so a cut list says so
-            "more": len(out) > limit}
+            "limit": limit, "scan_capped": scan_capped, "players": out[:limit],
+            # R2 45: the ranking reads one player beyond the limit, so a cut list says so;
+            # rm R19: a cut scan may have left a player out, so it says so too
+            "more": len(out) > limit or scan_capped}
 
 
 @cheat_page_router.get(API_ROOT + "/players", tags=["Admin"])
