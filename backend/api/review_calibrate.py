@@ -830,18 +830,19 @@ def _skip(word):
     return ("skip", word)
 
 
-def _calib_float(v):
-    """rv V16: a measure's value as a finite float sample, or None. A stored
-    integer too large for a float (math.isfinite and float() raise
-    OverflowError on one) is present but no sample: that value alone is left
-    out, and no exception reaches the count."""
-    if not isinstance(v, (int, float)) or isinstance(v, bool):
+def _calib_value(v):
+    """rv V16, rw V16: a measure's value as a numeric sample, kept EXACT, or
+    None. An integer (bool refused) is kept as it is, whatever its size, so a
+    stored integer too large for a float is counted, ordered and compared as
+    itself (Python compares an int with a float exactly); a float is kept
+    when finite. Nothing is converted, so no exception reaches the count."""
+    if isinstance(v, bool):
         return None
-    try:
-        x = float(v)
-    except OverflowError:
-        return None
-    return x if math.isfinite(x) else None
+    if isinstance(v, int):
+        return v
+    if isinstance(v, float) and math.isfinite(v):
+        return v
+    return None
 
 
 AMBIGUOUS = ("ambiguous", None)
@@ -1442,7 +1443,7 @@ class Tally:
                     if v is not None:
                         sp = self.spread[name]
                         sp["present"] += 1
-                        x = _calib_float(v)
+                        x = _calib_value(v)
                         if x is not None:
                             _sample(sp, x)
                 for r in mine:
@@ -1697,7 +1698,28 @@ def _calib_rank(vals, p):
 
 
 def _calib_num(v) -> str:
-    return "%.6g" % v
+    """A sample number as text: `%.6g`. An integer beyond float range (rw
+    V16), which `%.6g` cannot convert, is written in the same form from the
+    exact integer: six significant digits rounded half to even, then the
+    exponent."""
+    try:
+        return "%.6g" % v
+    except OverflowError:
+        pass
+    sign, n = ("-" if v < 0 else ""), abs(v)
+    e = (n.bit_length() - 1) * 30103 // 100000          # near log10(n); the two loops make it exact
+    while 10 ** (e + 1) <= n:
+        e += 1
+    while 10 ** e > n:
+        e -= 1
+    unit = 10 ** (e - 5)                                 # e is above 300 here: a float holds every smaller int
+    head, rest = divmod(n, unit)
+    if 2 * rest > unit or (2 * rest == unit and head % 2):
+        head += 1
+    if head == 10 ** 6:
+        head, e = 10 ** 5, e + 1
+    m = str(head).rstrip("0")
+    return "%s%s%se+%d" % (sign, m[0], "." + m[1:] if len(m) > 1 else "", e)
 
 
 # -- the cohort (design section g) --------------------------------------------------------
@@ -2006,8 +2028,8 @@ def _say(lines, cut=None) -> int:
         return used
     # rv V17: the whole report, while a stop can still come. While the write waits for standard
     # output to take it, a SIGTERM ends the write (_put). Nothing taken by then: the cut report is
-    # made (it names the stop) and written instead. A prefix taken, or a stream's flush ended after
-    # its one write call (-1): nothing more is written (a report without its last line `report end`
+    # made (it names the stop) and written instead. A prefix taken, a stream's flush ended after
+    # it took the text, or a stream's count that is no progress (-1): nothing more is written (a report without its last line `report end`
     # is incomplete, module text) and the run still ends non-zero. Everything taken: the report
     # stands, whatever came after.
     taken = _put(text)
@@ -2029,15 +2051,18 @@ class _WriteStopped(BaseException):
 def _put(text) -> int:
     """Write `text` to standard output; the number of its characters taken
     when a stop ended the write, else len(text); -1 when a stream took the
-    whole text in its one write call and a stop ended the flush after it
-    (how much of it is out is not known). The report's characters are
-    ASCII, one byte each. On a POSIX descriptor: non-blocking writes, each
-    after a wait of at most _PUT_LOOK_S for the descriptor to take bytes,
-    with the stop looked at before every wait and write (os.write says how
-    much each took, and nothing interrupts it). Otherwise ONE write call to
-    the stream ([14]), then its flush, while _on_term raises _WriteStopped
-    out of the call it interrupts. A stream says nothing of how much of an
-    interrupted write it took: that write counts as nothing taken (0)."""
+    whole text and a stop ended the flush after it, or when a stream's write
+    gave a count that is no progress (how much of it is out is not known).
+    The report's characters are ASCII, one byte each. On a POSIX descriptor:
+    non-blocking writes, each after a wait of at most _PUT_LOOK_S for the
+    descriptor to take bytes, with the stop looked at before every wait and
+    again before every write (os.write says how much each took, and nothing
+    interrupts it). Otherwise the stream's write is handed the whole text in
+    ONE call ([14]), and the rest after a call that took fewer characters,
+    then its flush, while _on_term raises _WriteStopped out of the call it
+    interrupts. A stream says nothing of how much of an interrupted write it
+    took: that write counts as nothing taken (the characters of the calls
+    before it stand)."""
     out = sys.stdout
     try:
         fd = out.fileno() if os.name == "posix" else None
@@ -2050,28 +2075,46 @@ def _put(text) -> int:
         wrote = False
         _OUT["writing"] = True
         try:
-            out.write(text)
+            # rw W36: the first call is handed the whole text; a call that says it took fewer characters
+            # is followed by a call with the rest, until all is taken. A count that is no progress (0, less,
+            # more than was handed, not an int) ends the write: -1, nothing more is written, non-zero.
+            # None (a stream that does not count) is taken as the whole of what it was handed.
+            while taken < len(text):
+                n = out.write(text[taken:] if taken else text)
+                if n is None:
+                    n = len(text) - taken
+                if not isinstance(n, int) or isinstance(n, bool) or not 0 < n <= len(text) - taken:
+                    return -1
+                taken += n
             wrote = True
             out.flush()
-            taken = len(text)
         except _WriteStopped:
-            taken = -1 if wrote else 0
+            taken = -1 if wrote else taken
         finally:
             _OUT["writing"] = False
         return taken
     import select                             # here: the module's imports sit under its guard, line-pinned
     out.flush()
     data = text.encode("ascii", "replace")
+    hold = getattr(signal, "pthread_sigmask", None)
     was = os.get_blocking(fd)
     os.set_blocking(fd, False)
     try:
         while taken < len(data) and not _STOP["word"]:
             if not select.select([], [fd], [], _PUT_LOOK_S)[1]:
                 continue
+            # rw V17: a stop that came while select waited is looked at once more after it returns and before
+            # any byte goes out; where the platform can hold SIGTERM, it is held from that look through the write
+            mask = hold(signal.SIG_BLOCK, {signal.SIGTERM}) if hold is not None else None
             try:
+                if _STOP["word"]:
+                    break
                 taken += os.write(fd, data[taken:])
             except BlockingIOError:
                 continue
+            finally:
+                if mask is not None:
+                    hold(signal.SIG_SETMASK, mask)
     finally:
         os.set_blocking(fd, was)
     return taken

@@ -73,13 +73,15 @@ def test_rv_16_a_four_hundred_digit_integer_never_ends_the_count(rs, monkeypatch
     assert rcs.base.counts(tally).get(kit.ID_NOT_GAP)[0] == 2
 
 
-def test_rv_16_calib_float_takes_every_finite_number_and_no_other():
-    assert rc._calib_float(3) == 3.0 and rc._calib_float(2.5) == 2.5
-    assert rc._calib_float(10 ** 400) is None and rc._calib_float(-10 ** 400) is None
-    assert rc._calib_float(float("inf")) is None and rc._calib_float(float("nan")) is None
-    assert rc._calib_float(True) is None and rc._calib_float("7") is None
-    # the neighbouring input: the largest integer a float still holds is a sample
-    assert rc._calib_float(2 ** 1023) == float(2 ** 1023)
+def test_rv_16_calib_value_takes_every_finite_number_and_no_other():
+    # rw V16 (test_review_calibrate_rw_cal.py): an integer beyond float range is kept exact, never left out
+    assert rc._calib_value(3) == 3 and rc._calib_value(2.5) == 2.5
+    big = rc._calib_value(10 ** 400)
+    assert type(big) is int and big == 10 ** 400 and rc._calib_value(-10 ** 400) == -10 ** 400
+    assert rc._calib_value(float("inf")) is None and rc._calib_value(float("nan")) is None
+    assert rc._calib_value(True) is None and rc._calib_value("7") is None
+    # the neighbouring input: the largest integer a float still holds is a sample as well
+    assert rc._calib_value(2 ** 1023) == 2 ** 1023
 
 
 # -- V29: another room's unreadable payload under the same key and pair never skips the game ----------------------
