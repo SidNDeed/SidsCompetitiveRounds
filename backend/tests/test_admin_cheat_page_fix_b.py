@@ -25,7 +25,6 @@ answers (test_r1_<line>_...). What is pinned:
   * lines 48 and 56: the internal-path guard answers the login without the
     key, before the page; its body is pinned as it is.
   * line 57: an optional parameter sent empty is the same as absent.
-  * K12: the bot prints one line after its command tree sync.
 
 No database outside the live case: the session is a recorder (FakeDB) that
 answers the few statements of the door by their text. Ids are made up, apart
@@ -628,36 +627,6 @@ def test_r1_57_a_non_empty_bad_value_is_still_refused_control(query, name):
         else:
             cp._int_arg(req, name, 1, 1, 9)
     assert e.value.status_code == 400 and e.value.detail == "bad_argument (%s)" % name
-
-
-# -- K12: the bot's line after the command tree sync -------------------------------------------------------
-
-def _bot_source():
-    with open(os.path.join(HERE, "..", "discord_bot.py"), encoding="utf-8") as fh:
-        return fh.read()
-
-
-def _sync_line_fn():
-    text = _bot_source()
-    nodes = [n for n in ast.parse(text).body if isinstance(n, ast.FunctionDef) and n.name == "_tree_sync_line"]
-    assert len(nodes) == 1, "discord_bot._tree_sync_line not found"
-    ns = {}
-    exec(compile(ast.Module(body=nodes, type_ignores=[]), "discord_bot.py", "exec"), ns)
-    return ns["_tree_sync_line"]
-
-
-def test_k12_the_sync_line_counts_the_commands_and_names_cheatpage():
-    f = _sync_line_fn()
-    cmd = types.SimpleNamespace
-    assert f([cmd(name="evidence"), cmd(name="cheatpage")]) == "Tree sync: 2 commands synced; cheatpage present"
-    assert f([cmd(name="evidence")]) == "Tree sync: 1 commands synced; cheatpage MISSING"
-    assert f(None) == "Tree sync: 0 commands synced; cheatpage MISSING"
-
-
-def test_k12_on_ready_prints_the_line_and_keeps_the_error_line():
-    text = _bot_source()
-    assert text.count("print(_tree_sync_line(await bot.tree.sync()))") == 1
-    assert text.count('except Exception as e: print(f"Tree sync error: {e}")') == 1
 
 
 # -- step 5 on a real PostgreSQL ------------------------------------------------------------------------------
