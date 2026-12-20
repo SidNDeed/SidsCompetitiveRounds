@@ -837,6 +837,16 @@ async def update_member_role(member, rating):
     if role: await member.add_roles(role, reason=f"Rated {rating:.0f}")
     return target
 
+def _tree_sync_line(synced):
+    """The one line printed after the command tree sync: how many commands
+    Discord accepted and whether /cheatpage is among them (a command's
+    `name`; a sync answer that is not a list counts as none)."""
+    cmds = list(synced) if isinstance(synced, (list, tuple)) else []
+    names = {getattr(c, "name", None) for c in cmds}
+    return "Tree sync: %d commands synced; cheatpage %s" % (
+        len(cmds), "present" if "cheatpage" in names else "MISSING")
+
+
 async def find_member(guild, discord_id):
     try: return guild.get_member(int(discord_id)) or await guild.fetch_member(int(discord_id))
     except: return None
@@ -849,7 +859,7 @@ async def on_ready():
     # is sufficient.) Per-call headers can still override or add to this default.
     default_headers = {"X-Internal-Key": API_SECRET_KEY} if API_SECRET_KEY else {}
     http_session = aiohttp.ClientSession(headers=default_headers)
-    try: await bot.tree.sync()
+    try: print(_tree_sync_line(await bot.tree.sync()))
     except Exception as e: print(f"Tree sync error: {e}")
     if not poll_recent_series.is_running(): poll_recent_series.start()
     if not sync_roles_periodic.is_running(): sync_roles_periodic.start()
@@ -19657,6 +19667,63 @@ async def evidence_player(interaction: discord.Interaction, steam_id: str,
 
 
 bot.tree.add_command(evidence_group)
+
+
+# ── /cheatpage: the cheat detection page's link (CHEAT-ADMIN-PAGE) ──────────
+# Who may open it is the api's decision (the internal key plus the asking
+# admin's Discord id, linked to a live account on the admin roster: the rule
+# of /evidence). The bot keeps the command to the admin channel, as /evidence
+# does, and answers the caller alone (ephemeral). The link carries a page
+# token in its fragment, valid 12 hours.
+CHEATPAGE_SESSION_PATH = "/api/v1/internal/cheat-page/session"
+CHEATPAGE_TIMEOUT_S = 15
+CHEATPAGE_REFUSED = ("Cheat page refused: it opens only for authorized admins, in the admin "
+                     "channel.")
+
+
+def _cheatpage_local_gate(interaction):
+    """The admin channel itself, inside the guild (the /evidence rule)."""
+    return interaction.guild is not None and interaction.channel_id == ADMIN_CHANNEL_ID
+
+
+async def _cheatpage_mint(actor_id):
+    """POST the session mint with the internal key and the actor's Discord id:
+    `(status, parsed JSON or None)`, `(0, None)` when the api cannot be reached."""
+    if http_session is None or not API_SECRET_KEY:
+        return 0, None
+    try:
+        async with http_session.post(
+                API_BASE_URL + CHEATPAGE_SESSION_PATH,
+                headers={"X-Internal-Key": API_SECRET_KEY, "X-Actor-Discord-Id": str(actor_id)},
+                timeout=aiohttp.ClientTimeout(total=CHEATPAGE_TIMEOUT_S)) as resp:
+            raw = await resp.read()
+            try:
+                body = json.loads(raw.decode("utf-8"))
+            except Exception:
+                body = None
+            return resp.status, body
+    except Exception:
+        return 0, None
+
+
+def _cheatpage_answer(status, body):
+    """The one ephemeral line for a mint outcome."""
+    if status == 200 and isinstance(body, dict) and isinstance(body.get("url"), str):
+        return ("Your cheat detection page (valid for 12 hours; it is yours alone, do not share it):\n<"
+                + body["url"] + ">")
+    if status == 403:
+        return CHEATPAGE_REFUSED
+    return "The cheat page could not be opened right now (status %d). Try again in a minute." % status
+
+
+@bot.tree.command(name="cheatpage", description="Open the cheat detection page (admins; shown to you alone)")
+async def cheatpage_command(interaction: discord.Interaction):
+    if not _cheatpage_local_gate(interaction):
+        await interaction.response.send_message(CHEATPAGE_REFUSED, ephemeral=True)
+        return
+    await interaction.response.defer(ephemeral=True)
+    status, body = await _cheatpage_mint(interaction.user.id)
+    await interaction.followup.send(_cheatpage_answer(status, body), ephemeral=True)
 
 
 # ── /modlog: one player's moderator log (MODLOG-1) ──────────────────────────

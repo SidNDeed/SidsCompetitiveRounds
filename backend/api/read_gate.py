@@ -36,6 +36,10 @@ Classes, and what the gate requires of each:
                 in every stage it refuses nothing. A banned account holds no
                 session, so a gate that required one would refuse every read
                 these serve
+  CHEAT_PAGE    the cheat page's six reads: the handler's page token check
+                (admin_cheat_page.page_actor, X-Cheat-Page-Token) runs; in log
+                and enforce the gate counts the request by the presence of
+                that header, and in every stage it refuses nothing
   INTERNAL      the internal key, required by rate_limit_gate and by the
                 handler as today; the gate counts and refuses nothing
   BOT_ONLY      enforce: the internal key only (403 internal_key_required);
@@ -136,6 +140,7 @@ C_WRITE_ON_GET = "WRITE_ON_GET"
 C_ADMIN_SIGNED = "ADMIN_SIGNED"
 C_PORTAL = "PORTAL"
 C_BAN = "BAN"
+C_CHEAT_PAGE = "CHEAT_PAGE"
 C_INTERNAL = "INTERNAL"
 C_BOT_ONLY = "BOT_ONLY"
 C_PLAYER = "PLAYER"
@@ -164,6 +169,8 @@ OPEN: dict[str, str] = {
                                   "before any session",
     "/translate": "the translation portal's HTML page; it carries no data and every data "
                   "call it makes is a PORTAL route",
+    "/admin/cheats": "the cheat page's HTML shell; it carries no data and every data call it "
+                     "makes requires the page token (admin_cheat_page.page_actor)",
 }
 
 # A GET whose handler can reach a mutation or a commit that changes game,
@@ -310,6 +317,13 @@ for _p in ("/api/v1/internal/evidence-report/game/{code}",
            "/api/v1/internal/evidence-report/pair",
            "/api/v1/internal/evidence-report/player/{steam_id}"):
     WRITE_REVIEWED[_p] = (frozenset({"AUDIT_SQL", "_audit"}), _R_EVIDENCE)
+_R_CHEAT_PAGE = ("one admin_actions audit row per read of one game or one player (the findings read "
+                 "with its player filter included), in its own short transaction; no game, queue, "
+                 "lease or player state; the handler requires the page token (CHEAT_PAGE class: "
+                 "the gate refuses nothing)")
+for _p in ("/api/v1/admin/cheat-page/game", "/api/v1/admin/cheat-page/player",
+           "/api/v1/admin/cheat-page/findings"):
+    WRITE_REVIEWED[_p] = (frozenset({"CP_AUDIT_SQL", "audit"}), _R_CHEAT_PAGE)
 _R_PORTAL = ("the portal token's first-use address binding (_portal_auth), written only for "
              "a presented portal token; PORTAL: the gate refuses nothing")
 for _p in ("/api/v1/i18n/approved", "/api/v1/i18n/contributors", "/api/v1/i18n/grants/mine",
@@ -381,6 +395,22 @@ BAN: frozenset = frozenset({
     "/api/v1/ban/me",
 })
 
+# The cheat page's six reads (admin_cheat_page.py): each handler requires
+# X-Cheat-Page-Token through admin_cheat_page.page_actor before any read: the
+# request came over https, the token's signature, version and expiry hold, and
+# the token's account is live, on the admin roster and linked to the Discord
+# id that the token carries. Nothing else reads that header's value. Their
+# caller is an admin's browser, which holds no session. Counted by presence
+# only (_presence_class); refused by the gate in no stage, as BAN.
+CHEAT_PAGE: frozenset = frozenset({
+    "/api/v1/admin/cheat-page/overview",
+    "/api/v1/admin/cheat-page/cheats",
+    "/api/v1/admin/cheat-page/findings",
+    "/api/v1/admin/cheat-page/game",
+    "/api/v1/admin/cheat-page/player",
+    "/api/v1/admin/cheat-page/players",
+})
+
 # INTERNAL is every /api/v1/internal/* GET by prefix, plus these two, which
 # check the internal key in their handlers. Unchanged in every stage.
 INTERNAL_PREFIX = "/api/v1/internal/"
@@ -429,10 +459,10 @@ PROBE: frozenset = frozenset({PROBE_PATH})
 # The classes the gate never refuses for want of a read credential. The
 # client sends a request to any of these whatever the advertised stage; it is
 # published in /api/v1/mod-version as `read_gate_open`.
-UNGATED_CLASSES = (C_OPEN, C_WRITE_ON_GET, C_ADMIN_SIGNED, C_PORTAL, C_INTERNAL, C_BAN)
+UNGATED_CLASSES = (C_OPEN, C_WRITE_ON_GET, C_ADMIN_SIGNED, C_PORTAL, C_INTERNAL, C_BAN, C_CHEAT_PAGE)
 # Classes exempt from the never-loaded 503 (their behaviour does not depend on
 # the stage).
-_UNKNOWN_EXEMPT = (C_OPEN, C_WRITE_ON_GET, C_ADMIN_SIGNED, C_PORTAL, C_INTERNAL, C_BAN)
+_UNKNOWN_EXEMPT = (C_OPEN, C_WRITE_ON_GET, C_ADMIN_SIGNED, C_PORTAL, C_INTERNAL, C_BAN, C_CHEAT_PAGE)
 # Classes that never take the version exemption for an operator key.
 _NO_OPERATOR_VERSION_EXEMPTION = (C_WRITE_ON_GET, C_PLAYER, C_BOT_ONLY)
 
@@ -452,6 +482,8 @@ def route_class(template: str) -> str:
         return C_PORTAL
     if template in BAN:
         return C_BAN
+    if template in CHEAT_PAGE:
+        return C_CHEAT_PAGE
     if template.startswith(INTERNAL_PREFIX) or template in INTERNAL_NAMED:
         return C_INTERNAL
     if template in BOT_ONLY:
@@ -900,6 +932,8 @@ def _presence_class(request, cls: str) -> str:
         return "portal_token"
     if cls == C_BAN and request.headers.get("X-Ban-Token"):
         return "ban_token"
+    if cls == C_CHEAT_PAGE and request.headers.get("X-Cheat-Page-Token"):
+        return "page_token"
     return "other"
 
 
@@ -920,7 +954,7 @@ async def read_gate(request: Request) -> None:
     host = _client_host(request)
     agent = request.headers.get("User-Agent")
     mode = await current_mode()
-    if cls in (C_ADMIN_SIGNED, C_PORTAL, C_INTERNAL, C_BAN):
+    if cls in (C_ADMIN_SIGNED, C_PORTAL, C_INTERNAL, C_BAN, C_CHEAT_PAGE):
         if mode in ("log", "enforce"):
             census_add(template, method, _presence_class(request, cls), "", version_present,
                   False, host, agent)

@@ -6622,6 +6622,9 @@ app.include_router(title_ladders.router)
 # after replica_write_gate below.
 import admin_evidence as _admin_evidence
 app.include_router(_admin_evidence.router)
+# The cheat page (admin_cheat_page.py): its login, its six reads and the page.
+import admin_cheat_page as _admin_cheat_page
+app.include_router(_admin_cheat_page.cheat_page_router)
 
 
 # ── Version gate ───────────────────────────────────────────────
@@ -6791,7 +6794,7 @@ _VERSION_GATE_BYPASS = frozenset({
     "/api/v1/admin/operators",
     "/api/v1/admin/read-gate/mode",
     "/api/v1/admin/read-census",
-})
+}) | _admin_cheat_page.VERSION_GATE_PATHS  # the cheat page's six reads: a browser; each requires its page token
 
 
 # The release that carries the live-point REPORTERS (2v2 + FFA). Betting in
@@ -8426,7 +8429,7 @@ async def health_check(db: AsyncSession = Depends(get_db)):
                               review_calibrate_build=_REVIEW_CALIBRATE_BUILD, qapply_build=_QAPPLY_BUILD, lfp_casual_build=_LFP_CASUAL_BUILD,
                               ban_sweep_build=_BAN_SWEEP_BUILD, ban_answers_build=_BAN_ANSWERS_BUILD, ban_record_build=_BAN_RECORD_BUILD,
                               bot_text_build=_BOT_TEXT_BUILD, leave_free_build=_LEAVE_FREE_BUILD, query_text_build=_QUERY_TEXT_BUILD, storable_text_build=_STORABLE_TEXT_BUILD,
-                              account_deletion_lock_build=_ACCOUNT_DELETION_LOCK_BUILD,
+                              account_deletion_lock_build=_ACCOUNT_DELETION_LOCK_BUILD, cheat_page_build=_CHEAT_PAGE_BUILD,
                               build_manifest=_build_manifest.health_word(),
                               review_eval=_review_rules.review_eval(),
                               review_rules=_review_rules.health_word(),
@@ -8512,7 +8515,7 @@ async def health_check(db: AsyncSession = Depends(get_db)):
                               review_calibrate_build=_REVIEW_CALIBRATE_BUILD, qapply_build=_QAPPLY_BUILD, lfp_casual_build=_LFP_CASUAL_BUILD,
                               ban_sweep_build=_BAN_SWEEP_BUILD, ban_answers_build=_BAN_ANSWERS_BUILD, ban_record_build=_BAN_RECORD_BUILD,
                               bot_text_build=_BOT_TEXT_BUILD, leave_free_build=_LEAVE_FREE_BUILD, query_text_build=_QUERY_TEXT_BUILD, storable_text_build=_STORABLE_TEXT_BUILD,
-                              account_deletion_lock_build=_ACCOUNT_DELETION_LOCK_BUILD,
+                              account_deletion_lock_build=_ACCOUNT_DELETION_LOCK_BUILD, cheat_page_build=_CHEAT_PAGE_BUILD,
                               build_manifest=_build_manifest.health_word(),
                               review_eval=_review_rules.review_eval(),
                               review_rules=_review_rules.health_word(),
@@ -93924,3 +93927,16 @@ app.add_exception_handler(DBAPIError, _storable_text_refusal_handler)
 # `storable_text_build`; absent before it. The live signal beside it is GET
 # /api/v1/admin/modlog?admin_steam_id=%00: 422 on this build, 400 before it.
 _STORABLE_TEXT_BUILD = 1
+
+
+# Release-train verification plumbing, not a design mechanism: the build
+# marker of the cheat page (admin_cheat_page.py): GET /admin/cheats, its token
+# login POST /api/v1/internal/cheat-page/session and its six reads under
+# /api/v1/admin/cheat-page/. Build identity only. A code constant, equal on
+# both boxes by construction, probed by the release train and read by nothing
+# else (#306). Reported on /health as `cheat_page_build`; absent before it. The
+# live signal beside it: GET /api/v1/admin/cheat-page/overview asked at a box
+# directly (no X-Forwarded-Proto header) answers 400 {"detail":
+# "cheat_page_https"} on this build, 426 or 404 before it; through the TLS
+# entry with no token it answers 401 {"detail": "cheat_page_token"}.
+_CHEAT_PAGE_BUILD = 1

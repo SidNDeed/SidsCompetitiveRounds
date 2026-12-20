@@ -1,0 +1,647 @@
+"""ORDER-5 lane C: every number of the cheat page names its own base (law 3,
+C1-C8 and law 4 in SQL), against a real PostgreSQL 16.
+
+The set-up is builder P's (test_admin_cheat_page_db.py): the combat lane's
+case schema (every migration replayed), SEAT_EVIDENCE_TEST_PG_DSN with its
+opt-out, requests through `main.app` with the session pointed at the case
+engine, a page token from the module's own `mint_token` under a test key,
+`X-Forwarded-Proto: https` on every request, `loaded_rules` patched to a
+made-up rule set. Each test empties the tables it seeds first, so every
+figure it reads is of its own rows. Rules, ids and levels are MADE UP; steam
+ids are synthetic 16-digit ids. Live cases FAIL rather than skip unless
+SEAT_EVIDENCE_TEST_PG_OPTOUT=1.
+
+Each test named test_r1_<n>_... is the proof of the review's finding on line
+<n> of codex-r1/r1.out; test_c8_... is the integrator's C8.
+"""
+
+import asyncio
+import hashlib
+import json
+import os
+import re
+import sys
+import types
+import uuid
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from sqlalchemy import event, text
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "api"))
+sys.path.insert(0, HERE)
+
+import admin_cheat_page as cp  # noqa: E402
+import review_measures as rm  # noqa: E402
+import seat_evidence_pg as sp  # noqa: E402
+
+KEY = "made-up-test-key-" + uuid.uuid4().hex
+ROOT = cp.API_ROOT
+S_ADMIN, S_A, S_B, S_C = "1000000000009401", "1000000000009411", "1000000000009412", "1000000000009413"
+D_ADMIN = "900000000000009401"
+REV, OLD_REV = "r0cfc0001", "r0cfc0000"
+
+
+class _Rule:
+    def __init__(self, **kw):
+        self.id = kw["id"]
+        self.scope = kw.get("scope", "combat")
+        self.effect = kw.get("effect", "flag")
+        self.post = kw.get("post", False)
+        self.post_since = None
+        self.when = kw.get("when")
+        self.sitting = kw.get("sitting")
+        self.show = kw.get("show", [])
+        self.raw = {"line": kw.get("line", "made-up line {x}")}
+
+
+def _m(name):
+    return rm.Entry("measure", name)
+
+
+def _cmp(measure, rel, level):
+    op = rm.Entry("operator", "op.cmp", args=(("a", "expr"), ("rel", "rel"), ("b", "expr")))
+    return ("op", op, [("m", _m(measure)), ("v", rel), ("v", level)])
+
+
+R_COMBAT, R_SEAT, R_SIT, R_NOTE, R_PLUG = "r0cfc0002", "r0cfc0003", "r0cfc0006", "r0cfc0007", "r0cfc0005"
+R_GONE = "r0cfcffff"          # stored under the loaded revision, not in the loaded set
+
+RULES = [
+    _Rule(id=R_COMBAT, scope="combat", when=_cmp("b2.refill.made_up", "lt", 1),
+          show=[("ms", _m("b2.refill.made_up"))]),
+    _Rule(id=R_SEAT, scope="identity", when=_cmp("ic.seat.gdig_not_ok", "gt", 0),
+          show=[("seat", _m("ic.seat.index")), ("n", _m("ic.seat.gdig_not_ok"))]),
+    _Rule(id=R_PLUG, scope="identity", when=_cmp("ic.seat.plug_names", "ne", 0),
+          show=[("plugins", _m("ic.seat.plug_names"))]),
+    _Rule(id=R_SIT, scope="sitting",
+          sitting=(rm.Entry("sitting", "sitting.rate_vs_own", args=(("num", "side"), ("den", "side"))),
+                   {"num": "side.shots_hit", "den": "side.shots_fired"}, {}),
+          show=[("r", "rate"), ("o", "own_rate")]),
+    _Rule(id=R_NOTE, scope="combat", effect="note", when=_cmp("b5.made_up", "lt", 1)),
+]
+
+
+class _RS:
+    rev = REV
+    rules = RULES
+
+    def render_line(self, rule, items):
+        return "made-up line of %s over %d item(s)" % (rule.id, len(items))
+
+
+def _sha(s):
+    return hashlib.sha256(s.encode("utf-8")).hexdigest()
+
+
+@pytest.fixture(scope="module")
+def live():
+    sp.require_live_pg()
+    import combat_evidence_pg as cpg
+    import database
+    import main
+    loop = asyncio.new_event_loop()
+    cmgr = cpg.case("cheatfixc")
+    c, sm, _snaps = loop.run_until_complete(cmgr.__aenter__())
+    mp = pytest.MonkeyPatch()
+    stmts = []
+    engine = sm.kw["bind"]
+
+    def record(conn, cursor, statement, params, context, executemany):
+        stmts.append(statement)
+
+    event.listen(engine.sync_engine, "before_cursor_execute", record)
+    state = {"rules": ("loaded", _RS(), None)}
+
+    async def _db():
+        async with sm() as s:
+            yield s
+    try:
+        mp.setenv("API_SECRET_KEY", KEY)
+        mp.setitem(main.app.dependency_overrides, database.get_db, _db)
+        mp.setattr(cp, "loaded_rules", lambda: state["rules"])
+        ids = loop.run_until_complete(_make_people(sm))
+        token, _exp = cp.mint_token(ids["admin"], S_ADMIN, D_ADMIN, 2)
+        yield types.SimpleNamespace(run=loop.run_until_complete, sm=sm, stmts=stmts, token=token,
+                                    state=state, ids=ids)
+    finally:
+        mp.undo()
+        event.remove(engine.sync_engine, "before_cursor_execute", record)
+        loop.run_until_complete(cmgr.__aexit__(None, None, None))
+        loop.close()
+
+
+async def _make_people(sm):
+    import main
+    import test_title_ladder_hooks_live as lh
+    async with sm() as db:
+        admin = await main.get_or_create_player(db, S_ADMIN, "Made-up admin")
+        made = [(await main.get_or_create_player(db, s, "Made-up " + n)).id
+                for s, n in ((S_A, "A"), (S_B, "B"), (S_C, "C"))]
+        await db.commit()
+        await db.execute(text("UPDATE players SET discord_id = :d WHERE id = :i"), {"d": D_ADMIN, "i": admin.id})
+        await lh._insert(db, "admin_users", {"steam_id": S_ADMIN})
+        await db.commit()
+    by_steam = dict(zip((S_A, S_B, S_C), made))
+    # lo is the lower id: sitting keys and pairs are (lo, hi)
+    (lo, slo), (hi, shi) = sorted([(by_steam[S_A], S_A), (by_steam[S_B], S_B)], key=lambda t: str(t[0]))
+    return {"admin": str(admin.id), "lo": lo, "hi": hi, "slo": slo, "shi": shi, "c": by_steam[S_C]}
+
+
+async def _call(path, token, **params):
+    import httpx
+    import main
+    h = {"X-Forwarded-Proto": "https", cp.TOKEN_HEADER: token}
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://t") as client:
+        r = await client.get(path, params=params, headers=h)
+    try:
+        return r.status_code, r.json()
+    except ValueError:
+        return r.status_code, r.text
+
+
+def _get(live, read, **params):
+    st, body = live.run(_call(ROOT + "/" + read, live.token, **params))
+    assert st == 200, (read, params, body)
+    return body
+
+
+# -- seeding ----------------------------------------------------------------------------------------
+
+_TABLES = ("seat_evidence_findings", "flagged_matches", "seat_evidence_games", "card_games", "combat_games",
+           "identity_clock_games", "seat_evidence", "card_evidence", "combat_evidence",
+           "identity_clock_evidence", "review_seen", "review_cursor", "review_sitting_dirty", "matches")
+
+
+class Seed:
+    def __init__(self, live):
+        self.live = live
+        self.lo, self.hi = live.ids["lo"], live.ids["hi"]
+        self.now = datetime.now(timezone.utc).replace(microsecond=0)
+        self.ended = self.now - timedelta(hours=2)
+        self.n = 0
+        live.run(self._clean())
+
+    async def _clean(self):
+        async with self.live.sm() as db:
+            for t in _TABLES:
+                await db.execute(text("DELETE FROM %s" % t))
+            await db.commit()
+
+    def _do(self, sql, binds):
+        async def go():
+            async with self.live.sm() as db:
+                r = await db.execute(text(sql), binds)
+                out = r.scalar() if r.returns_rows else None
+                await db.commit()
+                return out
+        return self.live.run(go())
+
+    def match(self, ranked=True, invalid=False, ended=None, p1=None, p2=None, room=None):
+        self.n += 1
+        return str(self._do(
+            "INSERT INTO matches (player1_id, player2_id, photon_room_id, is_ranked, p1_rounds_won, "
+            " p2_rounds_won, winner_id, reported_by, ended_at, invalidated_at) "
+            "VALUES (:a, :b, :r, :k, 5, 3, :a, :a, :e, :i) RETURNING id",
+            {"a": p1 or self.lo, "b": p2 or self.hi, "r": room or "cfcroom_%d_%s" % (self.n, uuid.uuid4().hex[:6]),
+             "k": ranked, "e": ended or self.ended, "i": self.now if invalid else None}))
+
+    def finding(self, rule, mid, items, scope="game", domain="combat", dedup=None, rev=REV, flag=None,
+                computed=None):
+        self.n += 1
+        return int(self._do(
+            "INSERT INTO seat_evidence_findings (scope, domain, dedup_key, rule_id, rules_rev, match_id, "
+            " details, computed_at, changed_at, flag_id) "
+            "VALUES (:sc, :dom, :dk, :r, :rev, :m, CAST(:d AS jsonb), :t, :t, :f) RETURNING id",
+            {"sc": scope, "dom": domain, "dk": dedup or "combat cfc%d|%s|%s" % (self.n, self.lo, self.hi),
+             "r": rule, "rev": rev, "m": mid, "d": json.dumps({"items": items}), "t": computed or self.now,
+             "f": flag}))
+
+    def sitting(self, mid, subject_is_lo, day):
+        return self.finding(R_SIT, mid, [{"subject_is_lo": subject_is_lo, "r": 0.6, "o": 0.3}],
+                            scope="sitting", domain="seat", dedup="%s|%s|%s" % (self.lo, self.hi, day))
+
+    def progress(self, table, mid, rev):
+        self.n += 1
+        self._do("INSERT INTO %s (stable_game_key, pair_lo, pair_hi, match_id, processed_at, finalized_at, "
+                 " evaluated_rev) VALUES (:k, :lo, :hi, :m, :t, :t, :rev)" % table,
+                 {"k": "cfcg%d" % self.n, "lo": self.lo, "hi": self.hi, "m": mid, "t": self.now, "rev": rev})
+
+    def flag(self, mid, steams):
+        import test_title_ladder_hooks_live as lh     # builder P's way: it fills the ORM table's columns
+
+        async def go():
+            async with self.live.sm() as db:
+                row = await lh._insert(db, "flagged_matches", {"match_id": mid, "player_steam_ids": steams,
+                                                               "flag_reason": "made_up_reason",
+                                                               "created_at": self.now})
+                await db.commit()
+                return str(row["id"])
+        return self.live.run(go())
+
+    def ident(self, key, room, seat, other):
+        p = json.dumps({})
+        self._do("INSERT INTO identity_clock_evidence (stable_game_key, attach_key, seat_player_id, "
+                 " other_player_id, header_mod_version, payload, payload_sha256, received_at) "
+                 "VALUES (:k, :r, :s, :o, '1.41.0', CAST(:p AS jsonb), :h, :t)",
+                 {"k": key, "r": room, "s": seat, "o": other, "p": p, "h": _sha(p), "t": self.ended})
+
+    def ident_game(self, key, mid, n, rev=REV):
+        self._do("INSERT INTO identity_clock_games (stable_game_key, pair_lo, pair_hi, match_id, records_n, "
+                 " processed_at, finalized_at, evaluated_rev) VALUES (:k, :lo, :hi, :m, :n, :t, :t, :rev)",
+                 {"k": key, "lo": self.lo, "hi": self.hi, "m": mid, "n": n, "t": self.now, "rev": rev})
+
+    def indexed_game(self, key, seat_index):
+        """A game with both identity records (lo's first) and a `seat` finding
+        naming the record at `seat_index`."""
+        room = "cfcidroom_%s" % uuid.uuid4().hex[:8]
+        mid = self.match(room=room)
+        self.ident(key, room, self.lo, self.hi)
+        self.ident(key, room, self.hi, self.lo)
+        self.ident_game(key, mid, 2)
+        fid = self.finding(R_SEAT, mid, [{"seat": seat_index, "n": 1}], domain="seat",
+                           dedup="identity %s|%s|%s" % (key, self.lo, self.hi))
+        return mid, fid
+
+
+def _docs(ch):
+    return {d["rule_id"]: d for c in ch["cheats"] for d in c["checks"]}
+
+
+def _cheat_of(ch, rule_id):
+    return next(c for c in ch["cheats"] if any(d["rule_id"] == rule_id for d in c["checks"]))
+
+
+# -- C1 (24, and builder P's casual / invalidated observation) ----------------------------------------
+
+def test_r1_24_invalidated_and_casual_games_are_in_no_figure(live):
+    s = Seed(live)
+    bad1, bad2 = s.match(invalid=True), s.match(invalid=True)
+    casual = s.match(ranked=False)
+    good = s.match()
+    s.progress("combat_games", good, REV)
+    for mid in (bad1, bad2, casual):
+        s.finding(R_COMBAT, mid, [{"ms": 0}])
+    ch = _get(live, "cheats")
+    d = _docs(ch)[R_COMBAT]
+    assert (d["games_judged_this_rule_set"], d["times_fired"], d["games_fired"], d["rate_pct"]) == (1, 0, 0, 0.0)
+    assert sum(d["daily"]) == 0
+    other = _cheat_of(ch, R_COMBAT)
+    assert (other["games_fired"], other["findings"]) == (0, 0)
+    assert ch["games_ended"] == 1
+    assert _get(live, "findings")["items"] == []
+    pl = _get(live, "player", id=live.ids["slo"])
+    assert pl["games_played"] == 1 and pl["findings"] == [] and pl["findings_total"] == 0
+    assert _get(live, "players")["players"] == []
+    ov = _get(live, "overview")
+    assert sum(x["findings"] for x in ov["days"]) == 0 and sum(x["games_ended"] for x in ov["days"]) == 1
+    # control: the same finding on the valid game is counted everywhere
+    s.finding(R_COMBAT, good, [{"ms": 0}])
+    d = _docs(_get(live, "cheats"))[R_COMBAT]
+    assert (d["times_fired"], d["games_fired"], d["rate_pct"]) == (1, 1, 100.0)
+    assert len(_get(live, "findings")["items"]) == 1
+
+
+# -- C2 (25) -----------------------------------------------------------------------------------------
+
+def test_r1_25_sitting_games_judged_come_from_the_sitting_pass(live):
+    s = Seed(live)
+    g1, g2, g3 = s.match(), s.match(), s.match()
+    d = _docs(_get(live, "cheats"))[R_SIT]
+    assert (d["games_judged"], d["games_judged_this_rule_set"], d["rate_pct"]) == (0, 0, None)
+    # the sitting pass took g1 and g2 in under the loaded revision; g2's sitting waits again
+    s._do("INSERT INTO review_cursor (name, rules_rev) VALUES ('sittings', :r)", {"r": REV})
+    for mid in (g1, g2):
+        s._do("INSERT INTO review_seen (match_id, created_at) VALUES (:m, :t)", {"m": mid, "t": s.now})
+    s._do("UPDATE matches SET ended_at = ended_at - interval '1 day' WHERE id = :m", {"m": g1})
+    s._do("INSERT INTO review_sitting_dirty (pair_lo, pair_hi, day) VALUES (:lo, :hi, :d)",
+          {"lo": s.lo, "hi": s.hi, "d": s.ended.date()})
+    ch = _get(live, "cheats")
+    assert _docs(ch)[R_SIT]["games_judged_this_rule_set"] == 1 and ch["games_judged_sitting"] == 1
+    # control: the cursor under an older revision judges nothing
+    s._do("UPDATE review_cursor SET rules_rev = :r", {"r": OLD_REV})
+    assert _docs(_get(live, "cheats"))[R_SIT]["games_judged_this_rule_set"] == 0
+    assert g3
+
+
+def test_sitting_cursor_is_the_seat_lanes():
+    import seat_evidence as se
+    assert cp.SITTING_CURSOR == se.CURSOR == "sittings"
+
+
+# -- C1 (26): the rate's base and every judged count are of the loaded revision ----------------------
+
+def test_r1_26_rate_divides_by_games_judged_under_the_loaded_revision(live):
+    s = Seed(live)
+    fired = s.match()
+    s.progress("combat_games", fired, REV)
+    s.finding(R_COMBAT, fired, [{"ms": 0}])
+    for _ in range(4):
+        s.progress("combat_games", s.match(), OLD_REV)
+    d = _docs(_get(live, "cheats"))[R_COMBAT]
+    assert (d["games_judged"], d["games_judged_this_rule_set"], d["games_fired"]) == (5, 1, 1)
+    assert d["rate_pct"] == 100.0
+
+
+def test_r1_26_every_judged_count_names_the_loaded_revision(live):
+    s = Seed(live)
+    a, b = s.match(), s.match()
+    s.progress("combat_games", a, REV)
+    s.progress("combat_games", b, OLD_REV)
+    ov = _get(live, "overview")
+    assert sum(x["judged"]["combat"] for x in ov["days"]) == 1
+    assert ov["coverage"]["30"]["lanes"]["combat"]["judged"] == 1
+    pl = _get(live, "player", id=live.ids["slo"])
+    assert pl["games_played"] == 2 and pl["games_judged"]["combat"] == 1
+    ch = _get(live, "cheats")
+    assert ch["games_judged"]["combat"] == 2 and ch["games_judged_this_rule_set"]["combat"] == 1
+
+
+# -- C1 (30, 31) and law 4 (40) -----------------------------------------------------------------------
+
+def test_r1_30_a_rule_outside_the_loaded_set_counts_alike_in_games_and_findings(live):
+    s = Seed(live)
+    s.finding(R_GONE, s.match(), [{"ms": 0}])
+    other = next(c for c in _get(live, "cheats")["cheats"] if c["key"] == "other")
+    assert (other["games_fired"], other["findings"]) == (1, 1)
+
+
+def _recorder(monkeypatch):
+    seen = []
+    real = cp._cp_rows
+
+    async def rec(db, sql, params=None):
+        rows = await real(db, sql, params)
+        seen.append((sql, rows))
+        return rows
+    monkeypatch.setattr(cp, "_cp_rows", rec)
+    return seen
+
+
+def test_r1_31_cheat_totals_come_from_the_rows_of_the_check_figures(live, monkeypatch):
+    s = Seed(live)
+    s.finding(R_COMBAT, s.match(), [{"ms": 0}])
+    seen = _recorder(monkeypatch)
+    ch = _get(live, "cheats")
+    finding_reads = [(sql, rows) for sql, rows in seen if "seat_evidence_findings" in sql and rows]
+    holders = [rows for _sql, rows in finding_reads if any(r.get("kind") == "cheat" for r in rows)]
+    assert len(holders) == 1, [sql[:60] for sql, _r in finding_reads]
+    kinds = {(r["kind"], r["k"]) for r in holders[0]}
+    assert ("rule", R_COMBAT) in kinds and ("cheat", _cheat_of(ch, R_COMBAT)["key"]) in kinds
+
+
+def test_r1_40_cheats_returns_no_row_per_rule_and_game(live, monkeypatch):
+    s = Seed(live)
+    for _ in range(12):
+        s.finding(R_COMBAT, s.match(), [{"ms": 0}])
+    seen = _recorder(monkeypatch)
+    d = _docs(_get(live, "cheats"))[R_COMBAT]
+    assert d["games_fired"] == 12
+    big = [(sql[:60], len(rows)) for sql, rows in seen if len(rows) >= 12]
+    assert big == []
+
+
+# -- C5 (28, 29, 32) -----------------------------------------------------------------------------------
+
+def test_r1_28_player_totals_read_every_finding_not_the_listed_ones(live, monkeypatch):
+    monkeypatch.setitem(cp.BOUNDS, "PLAYER_FINDINGS", 3)
+    s = Seed(live)
+    ga, gb = s.match(), s.match()
+    s.sitting(ga, True, "2026-11-01")               # the oldest names lo
+    for day in ("2026-11-02", "2026-11-03", "2026-11-04"):
+        s.sitting(gb, False, day)                    # the newest three name hi
+    pl = _get(live, "player", id=live.ids["slo"])
+    assert len(pl["findings"]) == 3 and pl["findings_total"] == 4 and pl["findings_capped"] is True
+    assert pl["games_named"] == 1 and pl["totals_partial"] is False
+    hi = _get(live, "player", id=live.ids["shi"])
+    assert hi["games_named"] == 1 and hi["findings_total"] == 4
+
+
+def test_r1_29_players_marked_says_when_its_read_was_cut(live, monkeypatch):
+    s = Seed(live)
+    g = s.match()
+    s.sitting(g, True, "2026-11-01")
+    s.sitting(g, False, "2026-11-02")
+    s.sitting(g, False, "2026-11-03")
+    d = _docs(_get(live, "cheats"))[R_SIT]
+    assert (d["players_marked"], d["players_marked_partial"]) == (2, False)
+    monkeypatch.setitem(cp.BOUNDS, "SITTING_SCAN", 2)
+    d = _docs(_get(live, "cheats"))[R_SIT]
+    assert d["players_marked_partial"] is True and d["players_marked"] == 1
+
+
+def test_r1_29_an_indexed_finding_counts_its_named_player(live):
+    s = Seed(live)
+    s.indexed_game("cfckey1", 1)                     # record 1 is hi's: names hi
+    docs = _docs(_get(live, "cheats"))
+    assert docs[R_SEAT]["players_marked"] == 1 and docs[R_SEAT]["players_marked_partial"] is False
+    assert docs[R_COMBAT]["players_marked"] is None  # a combat check names nobody by its kind
+
+
+def test_r1_32_game_findings_total_counts_past_the_cut(live, monkeypatch):
+    monkeypatch.setitem(cp.BOUNDS, "GAME_FINDINGS", 2)
+    s = Seed(live)
+    g = s.match()
+    for _ in range(3):
+        s.finding(R_COMBAT, g, [{"ms": 0}])
+    body = _get(live, "game", match_id=g)
+    shown = len(body["both"]) + sum(len(c["findings"]) for c in body["columns"])
+    assert shown == 2 and body["findings_total"] == 3
+
+
+# -- C3 (34), C4 (35) ----------------------------------------------------------------------------------
+
+def test_r1_34_a_progress_row_without_a_revision_is_not_judged(live):
+    s = Seed(live)
+    g = s.match()
+    s.progress("seat_evidence_games", g, None)
+    s.progress("card_games", g, REV)
+    j = _get(live, "game", match_id=g)["judged"]
+    assert j["seat"] is None and j["card"]["rev"] == REV
+
+
+def test_r1_35_judged_any_counts_distinct_games_over_the_lanes(live):
+    s = Seed(live)
+    x, y = s.match(), s.match()
+    s.progress("seat_evidence_games", x, REV)
+    s.progress("card_games", y, REV)
+    s.progress("combat_games", y, REV)
+    ov = _get(live, "overview")
+    assert sum(d["judged_any"] for d in ov["days"]) == 2
+    assert ov["coverage"]["30"]["judged_any"] == 2 and ov["coverage"]["7"]["judged_any"] == 2
+    assert _get(live, "player", id=live.ids["slo"])["games_judged_any"] == 2
+    assert _get(live, "cheats")["games_judged_any"] == 2
+
+
+# -- C6 (21, 22) ---------------------------------------------------------------------------------------
+
+def _view_rules(node, out):
+    if isinstance(node, dict):
+        for k, v in node.items():
+            if k == "findings" and isinstance(v, list):
+                out += [x.get("rule_id") for x in v if isinstance(x, dict)]
+            else:
+                _view_rules(v, out)
+    elif isinstance(node, list):
+        for x in node:
+            _view_rules(x, out)
+    return out
+
+
+def test_r1_21_full_views_show_only_findings_of_the_loaded_revision(live):
+    s = Seed(live)
+    mid, _fid = s.indexed_game("cfckey2", 0)
+    s.finding("r0cfc0099", mid, [{"n": 1}], domain="seat", rev=OLD_REV,
+              dedup="identity cfckey2|%s|%s" % (s.lo, s.hi))
+    seen = _view_rules(_get(live, "game", match_id=mid, full="1")["views"], [])
+    assert R_SEAT in seen, seen                      # the loaded revision's finding is still shown
+    assert "r0cfc0099" not in seen
+    saved = live.state["rules"]
+    live.state["rules"] = ("absent", None, "no rule set")
+    try:
+        assert _view_rules(_get(live, "game", match_id=mid, full="1")["views"], []) == []
+    finally:
+        live.state["rules"] = saved
+
+
+def test_r1_22_every_answer_carries_the_rule_set_state(live):
+    s = Seed(live)
+    g = s.match()
+    reads = (("overview", {}), ("cheats", {}), ("findings", {}), ("game", {"match_id": g}),
+             ("player", {"id": live.ids["slo"]}), ("players", {}))
+    for read, params in reads:
+        body = _get(live, read, **params)
+        assert (body["rules_state"], body["rules_rev"]) == ("loaded", REV), read
+    saved = live.state["rules"]
+    live.state["rules"] = ("absent", None, "no rule set")
+    try:
+        for read, params in reads:
+            body = _get(live, read, **params)
+            assert (body["rules_state"], body["rules_rev"]) == ("absent", None), read
+    finally:
+        live.state["rules"] = saved
+
+
+# -- C7 (15) and law 4 (41, 42, 43) --------------------------------------------------------------------
+
+def test_r1_15_player_flags_are_not_said_to_be_about_the_player(live):
+    s = Seed(live)
+    g = s.match()
+    s.flag(g, [live.ids["slo"], live.ids["shi"]])
+    pl = _get(live, "player", id=live.ids["slo"])
+    assert len(pl["flags"]) == 1 and pl["flags_total"] == 1
+    assert "about_this_player" in pl["flags"][0] and pl["flags"][0]["about_this_player"] is None
+
+
+def _explain(live, sql, binds):
+    for k, v in binds.items():
+        sql = sql.replace(":" + k, v)
+
+    async def go():
+        async with live.sm() as db:
+            await db.execute(text("SET LOCAL enable_seqscan = off"))
+            plan = [r[0] for r in (await db.execute(text("EXPLAIN " + sql))).all()]
+            await db.rollback()
+            return "\n".join(plan)
+    return live.run(go())
+
+
+def test_r1_41_player_flags_statement_is_served_by_the_array_index(live):
+    binds = {"steams": "'{%s}'" % S_A, "steam": "'%s'" % S_A, "since": "'2026-01-01T00:00:00+00:00'",
+             "lim": "100"}
+    plan = _explain(live, cp.PLAYER_FLAGS_SQL, binds)
+    assert "idx_flagged_matches_steam_ids" in plan, plan
+    # control: the scalar `= ANY(array)` form is not served by it
+    old = cp.PLAYER_FLAGS_SQL.replace("f.player_steam_ids @> :steams",
+                                      "CAST(:steam AS varchar) = ANY(f.player_steam_ids)")
+    assert old != cp.PLAYER_FLAGS_SQL
+    plan = _explain(live, old, binds)
+    assert "idx_flagged_matches_steam_ids" not in plan, plan
+
+
+def _cte(sql, name):
+    m = re.search(r"\b%s AS \(" % name, sql)
+    assert m, name
+    depth, i = 1, m.end()
+    while depth:
+        depth += {"(": 1, ")": -1}.get(sql[i], 0)
+        i += 1
+    return sql[m.end():i - 1]
+
+
+def test_r1_42_the_ranking_reads_each_side_by_its_own_arm(live):
+    gp = _cte(cp.PLAYERS_SQL, "gp")
+    assert not re.search(r"\bOR\b", gp, re.I), gp
+    s = Seed(live)
+    c = live.ids["c"]
+    for _ in range(2):
+        s.finding(R_COMBAT, s.match(), [{"ms": 0}])
+    s.match(p1=s.hi, p2=c)                           # hi's third game, as player 1
+    s.match(p1=c, p2=s.lo)                           # lo's third game, as player 2
+    rows = {p["steam_id"]: p for p in _get(live, "players")["players"]}
+    assert rows[live.ids["slo"]]["games_played"] == 3 and rows[live.ids["shi"]]["games_played"] == 3
+
+
+def test_r1_43_game_flags_are_limited_and_counted(live, monkeypatch):
+    monkeypatch.setitem(cp.BOUNDS, "GAME_FLAGS", 1)
+    s = Seed(live)
+    g = s.match()
+    s.flag(g, [live.ids["slo"], live.ids["shi"]])
+    s.flag(g, [live.ids["slo"], live.ids["shi"]])
+    body = _get(live, "game", match_id=g)
+    assert len(body["flags"]) == 1 and body["flags_total"] == 2
+
+
+# -- C8: a finding is windowed by its game's end time ---------------------------------------------------
+
+def test_c8_findings_are_windowed_by_their_games_end_time(live):
+    s = Seed(live)
+    old = s.match(ended=s.now - timedelta(days=40))
+    s.finding(R_COMBAT, old, [{"ms": 0}])            # computed now, on a game of 40 days ago
+    s.finding(R_COMBAT, None, [{"ms": 0}])           # computed now, no game row
+    recent = s.match()
+    s.finding(R_COMBAT, recent, [{"ms": 0}])
+    s.finding(R_COMBAT, recent, [{"ms": 0}], rev=OLD_REV)
+    assert [it["game"]["match_id"] for it in _get(live, "findings")["items"]] == [recent]
+    wide = _get(live, "findings", days="90")["items"]
+    assert sorted(it["game"]["match_id"] for it in wide) == sorted([old, recent])
+    ov = _get(live, "overview")
+    assert (ov["findings_all_time"], ov["findings_in_window"]) == (3, 1)
+    assert ov["history"]["findings"] == 1
+
+
+# -- every statement lane C wrote or changed ran on PostgreSQL ------------------------------------------
+
+_POS = re.compile(r"\$\d+(?:::[A-Za-z_]+(?:\[\])?)?")
+_BIND = re.compile(r"(?<![:\w]):[A-Za-z_]\w*")
+LANE_C_STATEMENTS = ("DAYS_SQL", "COVERAGE_SQL", "HISTORY_SQL", "JUDGED_SQL", "RULE_STATS_SQL", "RULE_DAILY_SQL",
+                     "CHEATS_NAMED_SQL", "FINDINGS_SQL", "PLUGIN_FINDINGS_SQL", "GAME_FINDINGS_TOTAL_SQL",
+                     "GAME_FLAGS_SQL", "PLAYER_GAMES_SQL", "PLAYER_FINDINGS_SQL", "PLAYER_FINDINGS_TOTAL_SQL",
+                     "PLAYER_FLAGS_SQL", "PLAYERS_SQL")
+
+
+def test_every_lane_c_statement_ran(live):
+    s = Seed(live)
+    g = s.match()
+    s.progress("seat_evidence_games", g, REV)
+    s.finding(R_COMBAT, g, [{"ms": 0}])
+    s.finding(R_PLUG, g, [{"plugins": ["com.example.madeup"]}], domain="seat",
+              dedup="identity cfckey9|%s|%s" % (s.lo, s.hi))
+    s.sitting(g, True, "2026-11-09")
+    s.flag(g, [live.ids["slo"], live.ids["shi"]])
+    n0 = len(live.stmts)
+    per_read = {}
+    for read, params in (("overview", {}), ("cheats", {}), ("findings", {}), ("game", {"match_id": g}),
+                         ("player", {"id": live.ids["slo"]}), ("players", {})):
+        k = len(live.stmts)
+        _get(live, read, **params)
+        per_read[read] = len(live.stmts) - k
+    # the statements each read sent over this data set (CONTRACT v4 lane c, finding 44)
+    print("STATEMENTS PER READ:", per_read)
+    ran = {" ".join(_POS.sub("?", x).split()) for x in live.stmts[n0:]}
+    mine = {n: getattr(cp, n) for n in LANE_C_STATEMENTS}
+    mine.update({"_judged_game_sql(%s)" % l: cp._judged_game_sql(l) for l in cp.LANES})
+    never = sorted(n for n, sql in mine.items() if " ".join(_BIND.sub("?", sql).split()) not in ran)
+    print("LANE-C CENSUS: %d statements; never executed: %s" % (len(mine), never))
+    assert len(mine) == 20 and never == []
