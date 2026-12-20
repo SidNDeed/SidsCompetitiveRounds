@@ -26,6 +26,48 @@ def _seat_findings(body):
     return {f["rule_id"]: f for g in body["views"]["seat"]["games"] for f in g["findings"]}
 
 
+# -- R12 ------------------------------------------------------------
+
+def test_rm_y3_r12_db_a_sitting_row_sharing_key_and_rule_admits_no_other_games_finding(live):
+    s = Seed(live)
+    room_a, room_b = s.room(), s.room()
+    a = s.match(room=room_a, ended=s.now - timedelta(hours=3))
+    b = s.match(room=room_b, ended=s.now - timedelta(hours=2))
+    key = "rmy3r12key"
+    s.rec("seat", key, room_b, s.lo, s.hi)
+    s.game("seat", key, b)
+    dedup = "%s|%s|%s" % (key, s.lo, s.hi)
+    s.finding(R_ONE, a, dedup, flag=s.flag(a))                 # A's retained game row
+    _stored(s, "sitting", R_ONE, b, dedup, json.dumps(OBJ))    # B's sitting row: same key and rule id
+    body = _get(live, "game", match_id=b, full="1")
+    assert body["findings_total"] == 1                         # baseline: B lists its sitting row
+    assert _view_rules(body["views"], []) == [], _view_rules(body["views"], [])
+    # control: B's own game row under the key is shown
+    s.finding(R_TWO, b, dedup)
+    body = _get(live, "game", match_id=b, full="1")
+    assert _view_rules(body["views"], []) == [R_TWO], _view_rules(body["views"], [])
+
+
+# -- R13 ------------------------------------------------------------
+
+def test_rm_y3_r13_db_an_older_readable_sitting_row_lends_no_id_to_an_unreadable_game_finding(live):
+    s = Seed(live)
+    room = s.room()
+    b = s.match(room=room)
+    key = "rmy3r13key"
+    s.rec("seat", key, room, s.lo, s.hi)
+    s.game("seat", key, b)
+    dedup = "%s|%s|%s" % (key, s.lo, s.hi)
+    older = _stored(s, "sitting", R_ONE, b, dedup, json.dumps(OBJ))
+    game = _stored(s, "game", R_ONE, b, dedup, json.dumps(json.dumps(OBJ)))   # a jsonb STRING of object text
+    assert older < game
+    body = _get(live, "game", match_id=b, full="1")
+    listed = {it["id"]: it for it in body["both"] + [x for c in body["columns"] for x in c["findings"]]}
+    assert listed[game]["unreadable"] is True                  # baseline: the page reads the game row unreadable
+    shown = _seat_findings(body)
+    assert shown[R_ONE]["details"] is None and shown[R_ONE]["unreadable"] is True, shown
+
+
 # -- R37 ------------------------------------------------------------
 
 def test_rm_y3_r37_db_records_with_one_receipt_time_show_the_newest_by_id(live):

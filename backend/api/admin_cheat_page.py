@@ -2980,10 +2980,15 @@ async def build_game(db, request, actor, now=None, args=None):
             "findings_total": findings_total,
             "flags": flags, "flags_total": int(frows[0]["total"]) if frows else 0}
     if a["full"]:
-        # R2 12: a view shows only the game's own listed findings (each stored with this match id)
-        finding_keys = frozenset((r.get("dedup_key"), r.get("rule_id")) for r in rows)
+        # R2 12: a view shows only the game's own listed findings (each stored with this match id). The
+        # lane views list GAME-scope rows by finding key alone, and (scope, finding key, rule id) is one
+        # stored row (seat_evidence_findings_once), so both lookups below take the listed game-scope rows
+        # only: a listed sitting row with the same finding key and rule id is another stored row, and
+        # neither admits a view's entry nor lends it its id (rm R12, R13).
+        game_rows = [r for r in rows if r.get("scope") == "game"]
+        finding_keys = frozenset((r.get("dedup_key"), r.get("rule_id")) for r in game_rows)
         # C25: the page's own read decides whether a view shows a stored details value as readable
-        ids_by_key = {(r.get("dedup_key"), r.get("rule_id")): int(r["id"]) for r in rows}
+        ids_by_key = {(r.get("dedup_key"), r.get("rule_id")): int(r["id"]) for r in game_rows}
         unreadable_ids = frozenset(it["id"] for it in items if it["unreadable"])
         pair = tuple(sorted(pids))            # (lo, hi): canonical uuid text orders as PostgreSQL does
         body["views"] = _loaded_views(await lane_views(db, str(match_id), rs, g["photon_room_id"],
@@ -3050,8 +3055,8 @@ def game_only_view(view, match_id, room, steams, *, lane, pair, finding_keys, un
     (R2 24, _records_sql). In each kept entry every `findings` list keeps
     only the findings that are this game's (R2 12): (the entry's finding
     key in `lane` for its stable key and `pair` (lo, hi), rule id) in
-    `finding_keys`, the keys of the game's own listed findings, each stored
-    with this game's match id. A finding the view lists by its key alone
+    `finding_keys`, the keys of the game's own listed GAME-scope findings,
+    each stored with this game's match id. A finding the view lists by its key alone
     whose stored match is another game is never shown. C25: each view
     decodes the stored details itself, so a kept finding whose page finding
     (`ids_by_key`: (finding key, rule id) -> the listed finding's id) is in

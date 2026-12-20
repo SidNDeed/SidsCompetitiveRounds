@@ -111,6 +111,49 @@ def _shown(body, lane):
     return [(f["rule_id"], f) for g in body["views"][lane]["games"] for f in g["findings"]]
 
 
+# -- R12: the allowlist is the game's GAME-scope rows ----------------------------------------------
+
+def test_rm_y3_r12_a_sitting_row_sharing_key_and_rule_admits_no_other_games_finding(monkeypatch):
+    # B (MID) lists a SITTING row whose finding key and rule id equal those of A's retained GAME row (stored
+    # with OTHER_MID). The lane views list game-scope rows by finding key alone, so the view shows A's row;
+    # B's answer may show only findings stored with B's id (ORDER-R2 ruling 12).
+    for lane in LANES:
+        a_game = xs._row(R_ONE, OBJ, scope="game", dk=_dk(lane), id=900, match_id=OTHER_MID)
+        b_sit = xs._row(R_ONE, OBJ, scope="sitting", dk=_dk(lane), id=901)
+        b_game = xs._row(R_TWO, OBJ, scope="game", dk=_dk(lane), id=902)
+        body, items = _full_game(monkeypatch, [b_game, b_sit], [a_game, b_sit, b_game])
+        assert sorted(items) == [901, 902], lane           # baseline: B's page lists its own two rows
+        # control: B's own game row under the same key is shown; A's is not
+        assert [rid for rid, _f in _shown(body, lane)] == [R_TWO], (lane, _shown(body, lane))
+
+
+# -- R13: the id lookup is the game's GAME-scope rows ----------------------------------------------
+
+def test_rm_y3_r13_an_older_readable_sitting_row_lends_no_id_to_an_unreadable_game_finding(monkeypatch):
+    # B lists its game row 950 (stored details a jsonb STRING holding object text: the page reads it
+    # unreadable) and an older sitting row 940 with the same finding key and rule id, readable. The newest-
+    # first list puts 940 last; the view's entry for the game row must still be shown unreadable (C25).
+    for lane in LANES:
+        game = xs._row(R_ONE, json.dumps(OBJ), scope="game", dk=_dk(lane), id=950)
+        sit = xs._row(R_ONE, OBJ, scope="sitting", dk=_dk(lane), id=940)
+        body, items = _full_game(monkeypatch, [game, sit], [game, sit])
+        assert items[950]["unreadable"] is True, lane       # baseline: the page reads the game row unreadable
+        shown = _shown(body, lane)
+        assert [rid for rid, _f in shown] == [R_ONE], (lane, shown)
+        assert shown[0][1]["details"] is None and shown[0][1]["unreadable"] is True, (lane, shown)
+
+
+def test_rm_y3_r13_an_older_unreadable_sitting_row_lends_no_id_to_a_readable_game_finding(monkeypatch):
+    # the same lookup the other way round (red on 253d5f39 too): the sitting row's id made the view show the
+    # readable game finding unreadable
+    game = xs._row(R_ONE, OBJ, scope="game", dk=_dk("seat"), id=950)
+    sit = xs._row(R_ONE, json.dumps(OBJ), scope="sitting", dk=_dk("seat"), id=940)
+    body, items = _full_game(monkeypatch, [game, sit], [game, sit])
+    assert items[950]["unreadable"] is False
+    shown = _shown(body, "seat")
+    assert shown[0][1]["details"] == OBJ and "unreadable" not in shown[0][1], shown
+
+
 # -- R37: equal receipt times keep the id order ----------------------------------------------------
 
 @pytest.mark.parametrize("lane", LANES)
