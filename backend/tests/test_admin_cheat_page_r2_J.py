@@ -220,10 +220,10 @@ def check_46_reopening_reads_fresh_numbers(html):
     assert "Seen in 7 of 300 judged games" in out["view"], out["view"]
     assert "of 100 judged" not in out["view"], out["view"]
     assert sum(1 for c in out["calls"] if "/cheats" in c) == 2, out["calls"]
-    # Control: the findings view still keeps its own window's list (back to Cheat list and Findings again: one
-    # more read for the Cheat list, none for Findings).
-    out = _run(html, "#t=tok&tab=cheats", routes, clicks=["Findings", "Cheat list", "Findings"])
-    assert sum(1 for c in out["calls"] if "/cheats" in c) == 3, out["calls"]
+    # Control: the findings view keeps its own window's list while no newer list was seen (a filter change draws
+    # the view again with no second read). After the Cheat list it reads again (RL-JUDGED C11).
+    out = _run(html, "#t=tok&tab=findings", routes, clicks=["toggle:Group by check"])
+    assert sum(1 for c in out["calls"] if "/cheats" in c) == 1, out["calls"]
 
 
 def test_r2_46_reopening_reads_fresh_numbers():

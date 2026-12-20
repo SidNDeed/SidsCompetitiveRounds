@@ -1019,16 +1019,21 @@ const S={tab:FRAG.tab||"overview",view:FRAG.game?{kind:"game",id:FRAG.game}:(FRA
   f:Object.assign({},FDEF),cheatsDays:30,playersDays:30};
 let OVERVIEW=null, OVERVIEW_P=null, SEQ=0;
 // The cheat list, kept per window for the findings, player and game views (cheatsFor): one answer per number of
-// days. The Cheat list view reads its own answer every time and writes nothing here, so it always shows fresh
-// numbers and the other views read their own. CHEATS is the answer for the window of the view
-// on screen, or null; render() clears it, so no view borrows a rate from another window. rateOf() also refuses a
-// check whose cheat list is of another rule set than the finding.
+// days. The Cheat list view reads its own answer every time; when that answer arrives every kept answer is older
+// than one already seen, so cheatsSeen() drops them all, and a cheatsFor read that was already out then is not
+// kept (CHEATS_GEN). CHEATS is the answer for the window of the view on screen, or null; render() clears it, so no
+// view borrows a rate from another window. rateOf() also refuses a check whose cheat list is of another rule set
+// than the finding.
 const CHEATS_BY={};
-let CHEATS=null;
+let CHEATS=null, CHEATS_GEN=0;
+function cheatsSeen(){CHEATS_GEN++;Object.keys(CHEATS_BY).forEach(function(k){delete CHEATS_BY[k];});}
 async function cheatsFor(days){
   const k=String(days);
-  if(!CHEATS_BY[k]){try{CHEATS_BY[k]=await api("/cheats",{days:days});}catch(e){if(e&&e.status===401)throw e;return null;}}
-  return CHEATS_BY[k];
+  if(CHEATS_BY[k])return CHEATS_BY[k];
+  const gen=CHEATS_GEN;let a;
+  try{a=await api("/cheats",{days:days});}catch(e){if(e&&e.status===401)throw e;return null;}
+  if(gen===CHEATS_GEN)CHEATS_BY[k]=a;
+  return a;
 }
 // The overview this page load already has or is asking for; never a second request.
 function overviewKnown(){return OVERVIEW?Promise.resolve(OVERVIEW):(OVERVIEW_P?OVERVIEW_P.catch(function(){return null;}):Promise.resolve(null));}
@@ -1344,6 +1349,7 @@ async function viewCheats(stale){
   viewEl.appendChild(loadingBox("the cheat list"));
   let c;
   try{c=await api("/cheats",{days:days});}catch(e){fail(stale,viewEl,"the cheat list",e);return;}
+  cheatsSeen();
   if(stale())return;
   CHEATS=c;clear(viewEl);
   add(viewEl,el("h2",{text:"Your cheats, in your order, and the checks that look for each"}));

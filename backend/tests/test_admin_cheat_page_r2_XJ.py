@@ -4,7 +4,7 @@ list (admin_cheat_page_html.py).
 Each check_<item> takes the page document, so a mutant can hand it a changed copy; each test_ runs it on the
 served page. The script runs in lane J's node harness (test_admin_cheat_page_r2_J), widened here: a browser
 that refuses history.replaceState (rs_throw), and a route that answers late (a route whose fourth item is
-"slow", fifth the delay in ms). Made-up players and ids only.
+"slow", fifth the delay in ms; or a "seq" answer [status, body, delay in ms or "click:N"]). Made-up players and ids only.
 """
 import json
 import os
@@ -23,11 +23,21 @@ _HARNESS_XJ = tj._HARNESS_J
 _HARNESS_XJ = _sub(_HARNESS_XJ, "const history={replaceState:function(a,b,u){setUrl(u);},",
                    "const history={replaceState:function(a,b,u){if(inp.rsThrow)throw new Error(\"replaceState refused\");"
                    "setUrl(u);},")
+_HARNESS_XJ = _sub(_HARNESS_XJ, "let st=r[1],b0=r[2];", "let st=r[1],b0=r[2],DLY=(r[3]===\"slow\"?r[4]:0);")
+_HARNESS_XJ = _sub(_HARNESS_XJ, "st=e[0];b0=e[1];}", "st=e[0];b0=e[1];DLY=e[2]||0;}")
 _HARNESS_XJ = _sub(_HARNESS_XJ,
                    "return Promise.resolve({ok:st>=200&&st<300,status:st,json:function(){return Promise.resolve(JSON.parse(bd));}});",
                    "const ans={ok:st>=200&&st<300,status:st,json:function(){return Promise.resolve(JSON.parse(bd));}};"
-                   "if(r[3]===\"slow\")return new Promise(function(z){setTimeout(function(){z(ans);},r[4]);});"
+                   "if(typeof DLY===\"string\"){const cn=Number(DLY.slice(6));return new Promise(function(z){"
+                   "(function w(){if(CLICKN>=cn)setTimeout(function(){z(ans);},30);else setTimeout(w,5);})();});}"
+                   "if(DLY)return new Promise(function(z){setTimeout(function(){z(ans);},DLY);});"
                    "return Promise.resolve(ans);")
+# A "seq" answer whose delay is "click:N" answers only after the Nth click has been dispatched (and the
+# synchronous work it started has run), so the order of two answers does not hang on the machine's timers.
+_HARNESS_XJ = _sub(_HARNESS_XJ, "const errors=[],calls=[],hdrs=[],SEQN={};",
+                   "const errors=[],calls=[],hdrs=[],SEQN={};let CLICKN=0;")
+_HARNESS_XJ = _sub(_HARNESS_XJ, "    await settle();\n    steps.push(report().view);",
+                   "    CLICKN++;await settle();\n    steps.push(report().view);")
 
 SS_KEY = tj.SS_KEY
 
@@ -218,3 +228,27 @@ def check_c10_a_sitting_judged_game_is_a_judged_game(html):
 
 def test_xj_c10_a_sitting_judged_game_is_a_judged_game():
     check_c10_a_sitting_judged_game_is_a_judged_game(page.CHEAT_PAGE_HTML)
+
+
+# ── C11: no view shows an older cheat list than one already seen ────────────
+def check_c11_no_view_shows_an_older_cheat_list_than_one_seen(html):
+    a = th._cheats([th._check("rx1", 5, 100)])
+    b = th._cheats([th._check("rx1", 7, 300)])
+    f = th._findings_answer([th._finding(1, rule="rx1")])
+    # Findings, Cheat list, Findings: the second visit to Findings shows the Cheat list's newer numbers.
+    routes = [("/overview", 200, th._overview()), ("/cheats", None, [[200, a], [200, b]], "seq"), ("/findings", 200, f)]
+    out = _run(html, "#t=tok&tab=findings", routes, clicks=["Cheat list", "Findings"])
+    assert "Seen in 5 of 100 judged games" in out["firstView"], out["firstView"]
+    assert "Seen in 7 of 300 judged games" in out["steps"][0], out["steps"][0]
+    assert "Seen in 7 of 300 judged games" in out["view"] and "of 100 judged" not in out["view"], out["view"]
+    # The first Findings' read is still out when the Cheat list's newer answer arrives: it is not kept.
+    routes = [("/overview", 200, th._overview()), ("/cheats", None, [[200, a, "click:1"], [200, b]], "seq"),
+              ("/findings", 200, f)]
+    out = _run(html, "#t=tok&tab=findings", routes, clicks=["Cheat list", "Findings"])
+    assert "Seen in" not in out["firstView"], out["firstView"]  # the first read was still out at the click
+    assert "Seen in 7 of 300 judged games" in out["steps"][0], out["steps"][0]
+    assert "Seen in 7 of 300 judged games" in out["view"] and "of 100 judged" not in out["view"], out["view"]
+
+
+def test_xj_c11_no_view_shows_an_older_cheat_list_than_one_seen():
+    check_c11_no_view_shows_an_older_cheat_list_than_one_seen(page.CHEAT_PAGE_HTML)
