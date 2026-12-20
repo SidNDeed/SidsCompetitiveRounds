@@ -2884,23 +2884,35 @@ SELECT f.id, f.flag_reason, f.created_at, f.reviewed_at, count(*) OVER () total
  LIMIT CAST(:lim AS int)"""
 
 
-def _loaded_views(node, rev):
-    """C6, `full=1`: the lane views with every `findings` list kept to the
-    findings of the loaded revision (none when no rule set is loaded); an
-    element that is not a finding object is left out. A number that is not
-    finite, anywhere in a view, is None (_cp_finite)."""
+def _cp_view_finite(node):
+    """`node` with every number that is not finite, at any depth, as None
+    (_cp_finite); everything else whole."""
     if isinstance(node, dict):
-        out = {}
-        for k, v in node.items():
-            if k == "findings" and isinstance(v, list):
-                out[k] = [_loaded_views(x, rev) for x in v
-                          if isinstance(x, dict) and rev is not None and x.get("rules_rev") == rev]
-            else:
-                out[k] = _loaded_views(v, rev)
-        return out
+        return {k: _cp_view_finite(v) for k, v in node.items()}
     if isinstance(node, list):
-        return [_loaded_views(x, rev) for x in node]
+        return [_cp_view_finite(x) for x in node]
     return None if _cp_not_finite(node) else node
+
+
+def _loaded_views(views, rev):
+    """C6, `full=1`: the lane views (lane -> view) with each game entry's
+    own `findings` list (view["games"][i]["findings"], where every admin
+    view puts a game's findings) kept to the findings of the loaded revision
+    (none when no rule set is loaded); an element that is not a finding
+    object is left out. Only that list is cut (rm R29): a value named
+    `findings` anywhere else, inside a finding's details, a record, a
+    comparison or a view's own fields, is shown whole. A number that is not
+    finite, anywhere in a view, is None (_cp_view_finite)."""
+    out = {}
+    for lane, view in views.items():
+        if isinstance(view, dict) and isinstance(view.get("games"), list):
+            view = dict(view, games=[
+                dict(g, findings=[x for x in g["findings"]
+                                  if isinstance(x, dict) and rev is not None and x.get("rules_rev") == rev])
+                if isinstance(g, dict) and isinstance(g.get("findings"), list) else g
+                for g in view["games"]])
+        out[lane] = _cp_view_finite(view)
+    return out
 
 
 async def build_game(db, request, actor, now=None, args=None):
@@ -3026,20 +3038,17 @@ def _view_finding(x, fkey, unreadable_ids, ids_by_key):
     return x
 
 
-def _only_findings(node, fkey, finding_keys, unreadable_ids=frozenset(), ids_by_key=None):
-    """`node` with every `findings` list in it kept to the finding objects
-    whose (fkey, rule id) is one of `finding_keys`, each through
-    _view_finding."""
+def _only_findings(g, fkey, finding_keys, unreadable_ids=frozenset(), ids_by_key=None):
+    """The game entry `g` with its own `findings` list (where every admin
+    view puts a game's findings) kept to the finding objects whose (fkey,
+    rule id) is one of `finding_keys`, each through _view_finding. Only that
+    list is cut (rm R29): a value named `findings` inside a finding's
+    details, a record or a comparison is shown whole."""
     ids_by_key = ids_by_key or {}
-    if isinstance(node, dict):
-        return {k: ([_view_finding(x, fkey, unreadable_ids, ids_by_key) for x in v
-                     if isinstance(x, dict) and (fkey, x.get("rule_id")) in finding_keys]
-                    if k == "findings" and isinstance(v, list)
-                    else _only_findings(v, fkey, finding_keys, unreadable_ids, ids_by_key))
-                for k, v in node.items()}
-    if isinstance(node, list):
-        return [_only_findings(x, fkey, finding_keys, unreadable_ids, ids_by_key) for x in node]
-    return node
+    if not isinstance(g.get("findings"), list):
+        return g
+    return dict(g, findings=[_view_finding(x, fkey, unreadable_ids, ids_by_key) for x in g["findings"]
+                             if isinstance(x, dict) and (fkey, x.get("rule_id")) in finding_keys])
 
 
 def game_only_view(view, match_id, room, steams, *, lane, pair, finding_keys, unreadable_ids=frozenset(),

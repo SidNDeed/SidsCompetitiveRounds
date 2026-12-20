@@ -154,6 +154,32 @@ def test_rm_y3_r13_an_older_unreadable_sitting_row_lends_no_id_to_a_readable_gam
     assert shown[0][1]["details"] == OBJ and "unreadable" not in shown[0][1], shown
 
 
+# -- R29: only a game entry's own findings list is cut ---------------------------------------------
+
+def test_rm_y3_r29_a_value_named_findings_inside_details_or_a_record_is_shown_whole(monkeypatch):
+    det = {"items": [{"seat": 0, "n": 1, "findings": [1, 2]}]}
+    for lane in LANES:
+        row = xs._row(R_ONE, det, scope="game", dk=_dk(lane), id=970)
+        body, items = _full_game(monkeypatch, [row], [row], payloads=[json.dumps({"findings": [3]})])
+        assert items[970]["unreadable"] is False, lane
+        view = body["views"][lane]
+        shown = _shown(body, lane)
+        assert [rid for rid, _f in shown] == [R_ONE], (lane, shown)
+        assert shown[0][1]["details"] == det, (lane, shown)
+        g = view["games"][0]
+        assert g["records"][0]["record"] == {"findings": [3]}, (lane, g["records"])
+        assert g["comparison"] == {"findings": [4, 5]}, (lane, g["comparison"])
+        assert view["labels"] == {"findings": [6]}, (lane, view["labels"])
+
+
+def test_rm_y3_r29_control_the_game_entrys_findings_list_is_still_cut(monkeypatch):
+    # a finding of another revision and an element that is not a finding object stay out of the list
+    row = xs._row(R_ONE, OBJ, scope="game", dk=_dk("seat"), id=971)
+    old = xs._row(R_TWO, OBJ, scope="game", dk=_dk("seat"), id=972, rules_rev="rev0")
+    body, _items = _full_game(monkeypatch, [row], [row, old])
+    assert [rid for rid, _f in _shown(body, "seat")] == [R_ONE]
+
+
 # -- R37: equal receipt times keep the id order ----------------------------------------------------
 
 @pytest.mark.parametrize("lane", LANES)
