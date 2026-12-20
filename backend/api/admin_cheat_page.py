@@ -2015,11 +2015,16 @@ def checked_order(lane, dedup_key, room, match_id, recs, games):
     lane's game row of the finding's (key, lo, hi) is present and unique and
     belongs to this finding's match, and the list is proved to be the one
     the finding's own evaluation numbered. `games` are GAME_ROW_SQL's rows
-    of this finding (each with the finding's frev and fat)."""
+    of this finding (each with the finding's frev, fat and fdom). A finding
+    has ONE lane in the whole answer: the lookup refuses when the lane the
+    answer shows for the stored row (finding_lane over its domain and key)
+    is not `lane`, the loaded rule's lane."""
     g = game_key_of(lane, dedup_key)
     if g is None:
         return []
     rows = [r for r in games if (r.get("k"), str(r.get("lo")), str(r.get("hi"))) == g]
+    if any(finding_lane({"domain": r.get("fdom"), "dedup_key": dedup_key}) != lane for r in rows):
+        return []
     return proved_order(match_id, rows, record_order(lane, dedup_key, room, recs))
 
 
