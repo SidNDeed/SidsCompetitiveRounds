@@ -320,3 +320,20 @@ def test_xs_c14_a_sitting_finding_stored_in_another_lane_marks_nobody(monkeypatc
         assert ok["about_state"] == "named" and _marks(ok)[0] == ("p1", True, "marked"), dom
     body = _run(cp.build_players(_DB([_row(rule.id, det, scope="sitting", dk=SIT_DK)]), _Req()))
     assert {p["steam_id"]: p["games_named"] for p in body["players"]} == {STEAM_A: 1}   # B: no row (named A)
+
+
+# -- C24: a malformed key is never the day of a sentence ------------------------------------------
+
+def test_xs_c24_a_malformed_sitting_key_is_never_read_as_the_day():
+    rule = _sitting("sitting.rate_vs_own")
+    det = {"items": [dict(SIT_ITEM)]}
+    for dk in ("PlayerB", "%s|PlayerB" % PA, "%s|%s|PlayerB" % (PA, PB), "a|b|PlayerB", "%s|%s|" % (PA, PB)):
+        it = _item(rule, det, scope="sitting", dk=dk)
+        assert it["about_state"] == "unknown", dk
+        s = it["sentence"]
+        assert _no_player_named(s), (dk, s)
+        assert s == ("One player hit 50.0 percent of their shots against the other player on ?; "
+                     "their own rate elsewhere is 30.0 percent."), (dk, s)
+    # control: a key in the pass's form gives its day, also when it names nobody (a cut list)
+    cut = _item(rule, dict(det, truncated=True), scope="sitting", dk=SIT_DK)
+    assert cut["about_state"] == "unknown" and " on 2026-12-18;" in cut["sentence"]

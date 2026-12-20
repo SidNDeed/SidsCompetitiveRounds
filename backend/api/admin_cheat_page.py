@@ -2435,7 +2435,8 @@ def finding_item(row, rules_by_id, rs, *, orders=None):
                                                       key=lambda kv: list(pid).index(kv[0]) if kv[0] in pid else 2)]
     sentence = rule_sentence(rule) if rule is not None else "A check of an older rule set."
     if rule is not None and row["scope"] == "sitting" and items:
-        day = (row["dedup_key"] or "").split("|")[-1] if isinstance(row["dedup_key"], str) else "?"
+        key = sitting_key(row["dedup_key"])          # a key that fails its own form gives no day
+        day = key[2] if key is not None else "?"
         lines = []
         # ONE source: a line names a player only when proof S named the finding (`marked`, from the same
         # sitting_subjects); a finding that names nobody gets neutral words and no "points at" sentence.
