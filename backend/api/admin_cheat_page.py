@@ -2299,9 +2299,14 @@ def about_of(rule, row, details, *, orders=None):
             if got is not None:
                 marked, witness, recorders = got
     items = details.get("items") if isinstance(details, dict) else []
+    plugin = plugin_block(rule, items, order if (marked and recorders) else None)
+    if plugin is not None and not plugin["names"]:
+        # a plugin statement only from stored evidence: a stored name the check does not allow. A check
+        # that merely reads a name measure makes none; the finding is an ordinary one.
+        plugin = None
     if not marked:
-        return "unknown", None, None, None, plugin_block(rule, items)
-    return "named", marked, witness or set(), recorders, plugin_block(rule, items, order if recorders else None)
+        return "unknown", None, None, None, plugin
+    return "named", marked, witness or set(), recorders, plugin
 
 
 UNREADABLE_SENTENCE = "This finding's stored details could not be read."

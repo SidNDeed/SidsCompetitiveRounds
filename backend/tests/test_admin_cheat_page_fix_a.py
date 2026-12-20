@@ -363,8 +363,8 @@ def test_r1_10_names_come_only_from_the_findings_own_items(rules):
     world = _World(findings=[_row(rule.id, {"items": [{"seat": 0, "plugins": []}]})],
                    records=[rec_ac] + _recs_ab(), games=[GAME_AB])
     it = _run(cp.build_findings(_DB(world), _Req()))["items"][0]
-    assert it["plugin"]["names"] == [] and X not in it["sentence"]
-    assert it["plugin"]["source"] is None
+    # R2 finding 9: no stored foreign name, no plugin statement (the block is null)
+    assert it["plugin"] is None and X not in it["sentence"]
     assert not any("e.attach_key = m.photon_room_id" in s for s in world.seen)
     assert not hasattr(cp, "plugin_seats") and not hasattr(cp, "PLUGIN_SEATS_SQL")
 
