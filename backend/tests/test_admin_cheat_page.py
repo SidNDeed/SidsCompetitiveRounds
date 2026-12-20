@@ -148,11 +148,9 @@ class _Req:
 def _seam(monkeypatch, live=True, admin=True):
     reached = []
 
-    async def account_live(db, a, s, d=None):
-        return live
-
-    async def roster(db, s):
-        return admin
+    async def account_facts(db, a, s, d=None):
+        # round 2, finding 13: the link and the roster are one statement (live, on the roster)
+        return live, admin
 
     async def snapshot(db):
         pass
@@ -160,8 +158,7 @@ def _seam(monkeypatch, live=True, admin=True):
     async def build_overview(db, now=None):
         reached.append("read")
         return {"ok": True}
-    monkeypatch.setattr(cp, "_account_live", account_live)
-    monkeypatch.setattr(cp._ae, "admin_roster_has", roster)
+    monkeypatch.setattr(cp, "_account_facts", account_facts)
     monkeypatch.setattr(cp, "begin_snapshot", snapshot)
     monkeypatch.setattr(cp, "build_overview", build_overview)
     return reached

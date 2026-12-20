@@ -108,6 +108,12 @@ class FakeDB:
                 raise RuntimeError("made-up insert failure")
             self.pending.append(params)
             return _Res([], sql)
+        if "FROM admin_users" in sql and "FROM players" in sql:
+            # the door's one account statement (round 2, finding 13): the link and the roster at once
+            live = [p for p in self.players if not p.get("deleted") and p["id"] == params["a"]
+                    and p["steam_id"] == params["s"] and p.get("discord_id") is not None
+                    and p["discord_id"] == params["d"]]
+            return _Res([{"live": bool(live), "admin": params.get("s") in self.admins}], sql)
         if "FROM admin_users" in sql:
             return _Res([{"one": 1}] if params.get("s") in self.admins else [], sql)
         if "FROM players" in sql:
@@ -334,7 +340,8 @@ def test_r1_19_an_unknown_game_still_leaves_its_row_written_before_any_game_row_
     assert e.value.status_code == 404 and e.value.detail == "not_found"
     assert len(db.audit_rows) == 1
     row = db.audit_rows[0]
-    assert row["t_match"] == MATCH and json.loads(row["details"])["asked"] == {"match_id": MATCH}
+    # round 2, finding 16: the row holds the game argument as the read parses it (dashes removed)
+    assert row["t_match"] == MATCH and json.loads(row["details"])["asked"] == {"match_id": MATCH.replace("-", "")}
     com = db.index(lambda e: e[0] == "commit")
     first_match_read = db.index(_is_sql("FROM matches"))
     assert com is not None and first_match_read is not None and com < first_match_read
@@ -449,8 +456,11 @@ def test_r1_37_another_database_error_is_not_called_slow_control(monkeypatch):
     async def other(n, db, args):
         raise DBAPIError("SELECT 1", {}, _PgSerial("could not serialize access"))
     _stub_builders(monkeypatch, other)
-    with pytest.raises(DBAPIError):
-        _get(_app(_admin_db()), ROOT + "overview", token=_token())
+    # round 2, finding 42: another failure is answered (500 cheat_page_failed, with the private headers), not
+    # left to the framework; it is still not called slow
+    r = _get(_app(_admin_db()), ROOT + "overview", token=_token())
+    assert r.status_code == 500 and r.json() == {"detail": "cheat_page_failed"}, r.text
+    _private(r)
 
 
 # -- step 6 (line 2): no-store and Vary on every answer -----------------------------------------------
@@ -731,15 +741,22 @@ def test_r1_37_live_a_statement_that_sleeps_past_the_limit_is_503_cheat_page_slo
 def test_r1_9_live_a_write_inside_a_read_is_refused_by_read_only(live):
     from sqlalchemy import text
 
+    seen = []
+
     async def build_cheats(db, days, now=None):
-        await db.execute(text("INSERT INTO admin_actions (id, admin_steam_id, action, details, created_at) "
-                              "VALUES (CAST(:i AS uuid), 'x', 'made_up', CAST('{}' AS jsonb), now())"),
-                         {"i": str(uuid.uuid4())})
+        try:
+            await db.execute(text("INSERT INTO admin_actions (id, admin_steam_id, action, details, created_at) "
+                                  "VALUES (CAST(:i AS uuid), 'x', 'made_up', CAST('{}' AS jsonb), now())"),
+                             {"i": str(uuid.uuid4())})
+        except DBAPIError as exc:
+            seen.append(getattr(exc.orig, "sqlstate", None))
+            raise
         return {"wrote": True}
     live.mp.setattr(cp, "build_cheats", build_cheats)
-    with pytest.raises(DBAPIError) as e:
-        _live_get(live, "cheats")
-    assert getattr(e.value.orig, "sqlstate", None) == "25006", repr(e.value.orig)   # read_only_sql_transaction
+    r = _live_get(live, "cheats")
+    assert seen == ["25006"], seen                                   # read_only_sql_transaction
+    # round 2, finding 42: the failure is answered (500 cheat_page_failed, private headers), not left escaping
+    assert r.status_code == 500 and r.json() == {"detail": "cheat_page_failed"}, r.text
 
 
 def test_r1_19_live_an_unknown_game_leaves_its_committed_row(live):

@@ -12,16 +12,20 @@ What this module holds, in one place:
     API_SECRET_KEY with a fixed label; the raw secret never signs a token.
     No table.
   * the READS under /api/v1/admin/cheat-page/: `page_actor` is their one
-    door, in this order: https (`cp_over_https`, the rule of
-    main._require_https; else 400 `{"detail": "cheat_page_https"}`, before
-    the token is read); the header X-Cheat-Page-Token, verified by
-    `verify_token`; the token's account by `account_admits` (a failure of
-    either is 401 `{"detail": "cheat_page_token"}`); the audit row of a read
-    that names one game or one player, committed before any row of the
-    target is read (else 503 `audit_unavailable`); then one REPEATABLE READ,
-    READ ONLY transaction with a statement time limit, in which the whole
-    answer is read (a statement cut by the limit is 503 `cheat_page_slow`).
-    Every answer of the reads and of the login, refusals included, carries
+    door, and it authorizes only, in this order: https (`cp_over_https`, the
+    rule of main._require_https; else 400 `{"detail": "cheat_page_https"}`,
+    before the token is read); the header X-Cheat-Page-Token, verified by
+    `verify_token`; the token's account by `account_admits` (ONE statement
+    for the link and the roster, under the reads' time limits; a failure of
+    either is 401 `{"detail": "cheat_page_token"}`). The reads of one game,
+    one player or the findings of one player (`page_read_audited`) then
+    write their audit row (`page_audit`), committed before any row of the
+    target is read (else 503 `audit_unavailable`, or 503 `cheat_page_slow`
+    when it cannot be written within the time limits); the other three
+    (`page_read`) write none. Then one REPEATABLE READ, READ ONLY transaction
+    with a statement time limit, in which the whole answer is read (a
+    statement cut by the limit is 503 `cheat_page_slow`). Every answer of the
+    reads and of the login, refusals and failures included, carries
     `Cache-Control: no-store` and `Vary: X-Cheat-Page-Token` (`_CpRoute`).
   * the PAGE route GET /admin/cheats, which serves the page string of
     admin_cheat_page_html (no data, only the shell), or a 307 to the
@@ -38,7 +42,7 @@ Judging covers ranked 1v1 games only; /overview says so in its data.
 Every query is bounded (a limit with a ceiling, days with a ceiling) and binds
 typed parameters. No LATERAL join (asyncpg): CTEs only. A read of one game, of
 one player, or of the findings filtered to one player writes one admin_actions
-row (page_actor), as does a mint.
+row (page_audit), as does a mint.
 """
 
 from __future__ import annotations
@@ -102,6 +106,8 @@ _PAYLOAD_KEYS = frozenset({"v", "a", "s", "d", "iat", "exp", "n"})
 # step 5), in milliseconds; a statement cut by it answers 503 cheat_page_slow.
 CP_STATEMENT_TIMEOUT_MS = 5000
 CP_CANCELLED_SQLSTATE = "57014"          # PostgreSQL query_canceled (statement_timeout)
+CP_LOCK_SQLSTATE = "55P03"               # PostgreSQL lock_not_available (lock_timeout)
+CP_FAILED = "cheat_page_failed"          # 500: any other failure of a read or of the login
 
 # Every answer of the six reads and of the login carries these (_CpRoute).
 CP_PRIVATE_HEADERS = (("Cache-Control", "no-store"), ("Vary", TOKEN_HEADER))
@@ -801,32 +807,52 @@ def _refuse_token(cls):
     raise _CpHTTPException(status_code=401, detail=TOKEN_REFUSED)
 
 
-CP_ACCOUNT_SQL = ("SELECT 1 FROM players WHERE id = CAST(:a AS uuid) AND steam_id = CAST(:s AS varchar) "
-                  "AND discord_id = CAST(:d AS varchar) AND deleted_at IS NULL")
+# The link and the roster in ONE statement, so both facts come from one
+# snapshot: `live` (the account row is live and holds exactly this steam id AND
+# this linked Discord id) and `admin` (the steam id is on the admin roster,
+# admin_users, the table admin_evidence.admin_roster_has reads).
+CP_ACCOUNT_SQL = ("SELECT EXISTS (SELECT 1 FROM players WHERE id = CAST(:a AS uuid) "
+                  "AND steam_id = CAST(:s AS varchar) AND discord_id = CAST(:d AS varchar) "
+                  "AND deleted_at IS NULL) AS live, "
+                  "EXISTS (SELECT 1 FROM admin_users WHERE steam_id = CAST(:s AS varchar)) AS admin")
 
 
-async def _account_live(db, account_id, steam, discord_id):
-    """The account row is live and holds exactly this steam id AND this linked
-    Discord id. Ill-formed values are refused before any statement."""
+async def cp_limits(db):
+    """The reads' two limits for the open transaction only (SET LOCAL; the
+    session begins one when none is open): statement_timeout and
+    lock_timeout, each CP_STATEMENT_TIMEOUT_MS. The door's account statement
+    and the audit row's write run under them."""
+    await db.execute(_cp_text("SET LOCAL statement_timeout = %d" % int(CP_STATEMENT_TIMEOUT_MS)))
+    await db.execute(_cp_text("SET LOCAL lock_timeout = %d" % int(CP_STATEMENT_TIMEOUT_MS)))
+
+
+async def _account_facts(db, account_id, steam, discord_id):
+    """(live and linked, on the roster) for this account, read by the ONE
+    statement CP_ACCOUNT_SQL under the reads' limits (cp_limits). Ill-formed
+    values are (False, False) before any statement."""
     try:
         _cp_uuid.UUID(account_id)
     except (ValueError, TypeError, AttributeError):
-        return False
+        return False, False
     if not (isinstance(steam, str) and steam.isascii() and steam.isdigit()) or not _discord_id_ok(discord_id):
-        return False
+        return False, False
+    await cp_limits(db)
     row = (await db.execute(_cp_text(CP_ACCOUNT_SQL),
-                            {"a": account_id, "s": steam, "d": discord_id})).first()
-    return row is not None
+                            {"a": account_id, "s": steam, "d": discord_id})).mappings().first()
+    if row is None:
+        return False, False
+    return bool(row["live"]), bool(row["admin"])
 
 
 async def account_admits(db, account_id, steam, discord_id):
     """The ONE account check of the login, the operator command and every
-    read (page_actor): the account is live, it is on the admin roster
-    (admin_evidence.admin_roster_has), AND it is linked to `discord_id`.
+    read (page_actor): the account is live, it is on the admin roster, AND it
+    is linked to `discord_id`, all read by one statement (_account_facts).
     Returns the failed part ("not_live_or_unlinked", "not_admin") or None."""
-    if not await _account_live(db, account_id, steam, discord_id):
+    live, admin = await _account_facts(db, account_id, steam, discord_id)
+    if not live:
         return "not_live_or_unlinked"
-    if not await _ae.admin_roster_has(db, steam):
+    if not admin:
         return "not_admin"
     return None
 
@@ -845,20 +871,40 @@ def _cp_clip(value):
     return str(value)[:CP_ASKED_CHARS]
 
 
+# page_audit: the query names each read of one target USES (its handler's own
+# arguments), recorded first in the row's "asked", before any other name.
+CP_USED = {"game": ("match_id",), "player": ("id", "days"),
+           "findings": ("player", "days", "limit", "before", "flags_only", "cheat", "rule")}
+
+
+def _cp_game_text(raw):
+    """A game argument as the game read parses it (_game_id): stripped,
+    lower case, dashes removed; None when that is not 12 or 32 hex."""
+    s = (raw or "").strip().lower().replace("-", "")
+    return s if s and set(s) <= _CP_HEX and len(s) in (12, 32) else None
+
+
 def cp_target(request, read):
-    """page_actor step 4: (t_steam, t_match, asked) when this request names one
-    game or one player, else None. Decided from the query text alone: no row
-    is read. `asked` keeps what was asked, as text (at most CP_ASKED_MAX
-    parameters, each name and value cut to CP_ASKED_CHARS), so an unknown or
-    ill-formed target still leaves its row. t_steam / t_match are set only
-    when the asked value has the column's form (digits of a steam id; a full
-    match UUID), never looked up."""
+    """page_audit's target: (t_steam, t_match, asked) when this request names
+    one game or one player, else None. Decided from the query text alone: no
+    row is read. `asked` holds first every argument of CP_USED[read] the
+    request sends, as the read parses it (a game argument by _cp_game_text,
+    the rest as text), then other query names, as text, up to CP_ASKED_MAX
+    parameters, each name and value cut to CP_ASKED_CHARS; so the row of a
+    read that used a target always holds it, and an unknown or ill-formed
+    target still leaves its row. t_steam / t_match are set only when the
+    value has the column's form (digits of a steam id; a full game id as the
+    read parses it), never looked up."""
     if read not in READS:
-        raise ValueError("page_actor: unknown read %r" % (read,))
+        raise ValueError("page_audit: unknown read %r" % (read,))
     named = [p for p in CP_TARGETS.get(read, ()) if _cp_arg(request, p) is not None]
     if not named:
         return None
     asked = {}
+    for k in CP_USED.get(read, ()):
+        raw = _cp_arg(request, k)
+        if raw is not None:
+            asked[_cp_clip(k)] = _cp_clip((k == "match_id" and _cp_game_text(raw)) or raw)
     for k, v in request.query_params.items():
         if len(asked) >= CP_ASKED_MAX:
             break
@@ -867,10 +913,8 @@ def cp_target(request, read):
     for p in named:
         raw = _cp_arg(request, p)
         if p == "match_id":
-            try:
-                t_match = str(_cp_uuid.UUID(raw.strip()))
-            except (ValueError, AttributeError):
-                t_match = None
+            s = _cp_game_text(raw)
+            t_match = str(_cp_uuid.UUID(s)) if s is not None and len(s) == 32 else None
         elif raw.isascii() and raw.isdigit() and len(raw) <= 20:
             t_steam = raw
     return t_steam, t_match, asked
@@ -888,26 +932,23 @@ async def begin_snapshot(db):
 
 
 async def page_actor(request: _CpRequest, db, read):
-    """The one door of the six reads (`read` names which). In this order, and
-    no read does any of these steps itself:
+    """The one door of the six reads (`read` names which). It authorizes and
+    does nothing else, in this order:
       1. https: the request proven to have come over https (cp_over_https),
          else 400 cheat_page_https, decided before the token is read: no
-         statement runs and no audit row is written;
+         statement runs;
       2. the token (verify_token);
       3. the token's account by account_admits (live, on the admin roster,
-         linked to the token's Discord id); a failure of 2 or 3 is 401
-         cheat_page_token;
-      4. a read that names one game or one player (cp_target) gets its
-         admin_actions row, written and COMMITTED before any row of the target
-         is read; a row that cannot be written is 503 audit_unavailable and
-         nothing is read;
-      5. begin_snapshot: the whole answer is then read in one REPEATABLE READ,
-         READ ONLY transaction with a statement time limit.
-    Returns the admin's steam id."""
+         linked to the token's Discord id; one statement under the reads'
+         limits); a failure of 2 or 3 is 401 cheat_page_token.
+    Returns the admin's steam id. A read never calls it alone: page_read
+    (the reads of no target) and page_read_audited (the reads of one game or
+    one player) add the next steps."""
     if not cp_over_https(request):
         _cp_log.info("cheat_page refused: not_https")
         raise _CpHTTPException(status_code=400, detail=CP_HTTPS_REFUSED)
-    target = cp_target(request, read)
+    if read not in READS:
+        raise ValueError("page_actor: unknown read %r" % (read,))
     try:
         payload = verify_token(request.headers.get(TOKEN_HEADER))
     except TokenRefused as r:
@@ -915,12 +956,44 @@ async def page_actor(request: _CpRequest, db, read):
     failed = await account_admits(db, payload["a"], payload["s"], payload["d"])
     if failed is not None:
         _refuse_token(failed)
-    if target is not None:
-        t_steam, t_match, asked = target
-        await audit(db, payload["s"], "cheat_page_read", {"via": "cheat_page", "shape": read, "asked": asked},
-                    t_steam=t_steam, t_match=t_match)
-    await begin_snapshot(db)
     return payload["s"]
+
+
+async def page_audit(request: _CpRequest, db, read, actor):
+    """Step 4 of a read of one game or one player: when the request names its
+    target (cp_target), the admin_actions row of the read, written and
+    COMMITTED before any row of the target is read; a row that cannot be
+    written is 503 (audit: audit_unavailable, or cheat_page_slow past the
+    reads' limits) and nothing is read."""
+    target = cp_target(request, read)
+    if target is None:
+        return
+    t_steam, t_match, asked = target
+    await audit(db, actor, "cheat_page_read", {"via": "cheat_page", "shape": read, "asked": asked},
+                t_steam=t_steam, t_match=t_match)
+
+
+async def page_read(request: _CpRequest, db, read):
+    """The reads that name no game and no player (overview, cheats,
+    players): the door (page_actor), then begin_snapshot. Nothing here
+    reaches the audit row. Returns the admin's steam id."""
+    if read in CP_TARGETS:
+        raise ValueError("page_read: the read %r names a target; it enters by page_read_audited" % (read,))
+    actor = await page_actor(request, db, read)
+    await begin_snapshot(db)
+    return actor
+
+
+async def page_read_audited(request: _CpRequest, db, read):
+    """The reads of one game, one player or the findings of one player
+    (CP_TARGETS): the door (page_actor), the audit row (page_audit), then
+    begin_snapshot, in that order. Returns the admin's steam id."""
+    if read not in CP_TARGETS:
+        raise ValueError("page_read_audited: the read %r names no target; it enters by page_read" % (read,))
+    actor = await page_actor(request, db, read)
+    await page_audit(request, db, read, actor)
+    await begin_snapshot(db)
+    return actor
 
 
 # -- Audit -----------------------------------------------------------------------
@@ -933,11 +1006,13 @@ VALUES (CAST(:id AS uuid), :admin, CAST(:action AS text), :t_steam, CAST(:t_matc
 
 
 async def audit_write(db, actor, action, details, t_steam=None, t_match=None):
-    """One admin_actions row in its own short transaction. A failed write is
-    rolled back and its exception raised again, unlogged: each caller says
-    the refusal its own way (audit for the page, _mint_cli for the shell)."""
+    """One admin_actions row in its own short transaction, under the reads'
+    limits (cp_limits). A failed write is rolled back and its exception
+    raised again, unlogged: each caller says the refusal its own way (audit
+    for the page, _mint_cli for the shell)."""
     try:
         await db.rollback()
+        await cp_limits(db)
         await db.execute(_cp_text(CP_AUDIT_SQL), {
             "id": str(_cp_uuid.uuid4()), "admin": actor, "action": action, "t_steam": t_steam,
             "t_match": t_match, "details": _cp_json.dumps(details, separators=(",", ":"), sort_keys=True)})
@@ -952,10 +1027,14 @@ async def audit_write(db, actor, action, details, t_steam=None, t_match=None):
 
 async def audit(db, actor, action, details, t_steam=None, t_match=None):
     """audit_write for the page; a failed write is logged and is 503
-    audit_unavailable (the read then answers no data)."""
+    cheat_page_slow when the reads' limits cut it (cp_query_cancelled), else
+    503 audit_unavailable (the read then answers no data)."""
     try:
         await audit_write(db, actor, action, details, t_steam=t_steam, t_match=t_match)
     except Exception as exc:
+        if cp_query_cancelled(exc):
+            _cp_log.warning("cheat_page audit cut by the time limits")
+            raise _CpHTTPException(status_code=503, detail=CP_SLOW)
         _cp_log.warning("cheat_page audit unavailable: %s", type(exc).__name__)
         raise _CpHTTPException(status_code=503, detail=CP_AUDIT_REFUSED)
 
@@ -1069,15 +1148,17 @@ CP_PRIVATE_PATHS = frozenset({SESSION_PATH}) | VERSION_GATE_PATHS
 
 def cp_query_cancelled(exc):
     """True when `exc`, or an error it wraps (SQLAlchemy's DBAPIError.orig,
-    the adapter's __cause__), carries PostgreSQL's query_canceled state: a
-    statement cut by the snapshot's statement time limit."""
+    the adapter's __cause__), carries PostgreSQL's query_canceled state (a
+    statement cut by statement_timeout) or its lock_not_available state (a
+    lock wait cut by lock_timeout, cp_limits)."""
+    cut = (CP_CANCELLED_SQLSTATE, CP_LOCK_SQLSTATE)
     seen, todo = set(), [exc]
     while todo:
         e = todo.pop()
         if e is None or id(e) in seen:
             continue
         seen.add(id(e))
-        if getattr(e, "sqlstate", None) == CP_CANCELLED_SQLSTATE or getattr(e, "pgcode", None) == CP_CANCELLED_SQLSTATE:
+        if getattr(e, "sqlstate", None) in cut or getattr(e, "pgcode", None) in cut:
             return True
         todo.extend((getattr(e, "orig", None), e.__cause__, e.__context__))
     return False
@@ -1085,11 +1166,14 @@ def cp_query_cancelled(exc):
 
 class _CpRoute(_CpReadGateRoute):
     """The page's routes. For the six reads and the login it is the one place
-    that (a) puts CP_PRIVATE_HEADERS on every answer, success or refusal (an
-    HTTPException raised anywhere in the handler or its dependencies gets
-    them too), and (b) answers 503 cheat_page_slow for a statement cut by
-    the statement time limit. Every other route of the router (the page
-    shell) is left as the read gate's route builds it."""
+    that (a) puts CP_PRIVATE_HEADERS on every answer, success, refusal or
+    failure (an HTTPException raised anywhere in the handler or its
+    dependencies gets them too), (b) answers 503 cheat_page_slow for a
+    statement cut by the time limits, and (c) answers any other failure,
+    one before or during authorization included, as 500 cheat_page_failed
+    with those headers, never as the framework's bare 500. Every other
+    route of the router (the page shell) is left as the read gate's route
+    builds it."""
 
     def get_route_handler(self):
         inner = super().get_route_handler()
@@ -1107,7 +1191,8 @@ class _CpRoute(_CpReadGateRoute):
                 if cp_query_cancelled(exc):
                     _cp_log.warning("cheat_page read cut by the statement time limit: %s", self.path)
                     raise _CpHTTPException(status_code=503, detail=CP_SLOW, headers=private)
-                raise
+                _cp_log.warning("cheat_page answer failed: %s %s", self.path, type(exc).__name__)
+                raise _CpHTTPException(status_code=500, detail=CP_FAILED, headers=private)
             for k, v in private.items():
                 response.headers[k] = v
             return response
@@ -1472,7 +1557,7 @@ async def build_overview(db, now=None):
 
 @cheat_page_router.get(API_ROOT + "/overview", tags=["Admin"])
 async def cheat_page_overview(request: _CpRequest, db: _CpAsyncSession = _CpDepends(_cp_get_db)):
-    await page_actor(request, db, "overview")
+    await page_read(request, db, "overview")
     return await build_overview(db)
 
 
@@ -1690,7 +1775,7 @@ async def build_cheats(db, days, now=None):
 
 @cheat_page_router.get(API_ROOT + "/cheats", tags=["Admin"])
 async def cheat_page_cheats(request: _CpRequest, db: _CpAsyncSession = _CpDepends(_cp_get_db)):
-    await page_actor(request, db, "cheats")
+    await page_read(request, db, "cheats")
     return await build_cheats(db, _days(request, 30))
 
 
@@ -2351,7 +2436,7 @@ async def build_findings(db, request, now=None):
 
 @cheat_page_router.get(API_ROOT + "/findings", tags=["Admin"])
 async def cheat_page_findings(request: _CpRequest, db: _CpAsyncSession = _CpDepends(_cp_get_db)):
-    await page_actor(request, db, "findings")
+    await page_read_audited(request, db, "findings")
     return await build_findings(db, request)
 
 
@@ -2549,7 +2634,7 @@ async def lane_views(db, match_id, rs, room, steams):
 
 @cheat_page_router.get(API_ROOT + "/game", tags=["Admin"])
 async def cheat_page_game(request: _CpRequest, db: _CpAsyncSession = _CpDepends(_cp_get_db)):
-    actor = await page_actor(request, db, "game")
+    actor = await page_read_audited(request, db, "game")
     return await build_game(db, request, actor)
 
 
@@ -2752,7 +2837,7 @@ async def build_player(db, request, actor, now=None):
 
 @cheat_page_router.get(API_ROOT + "/player", tags=["Admin"])
 async def cheat_page_player(request: _CpRequest, db: _CpAsyncSession = _CpDepends(_cp_get_db)):
-    actor = await page_actor(request, db, "player")
+    actor = await page_read_audited(request, db, "player")
     return await build_player(db, request, actor)
 
 
@@ -2846,7 +2931,7 @@ async def build_players(db, request, now=None):
 
 @cheat_page_router.get(API_ROOT + "/players", tags=["Admin"])
 async def cheat_page_players(request: _CpRequest, db: _CpAsyncSession = _CpDepends(_cp_get_db)):
-    await page_actor(request, db, "players")
+    await page_read(request, db, "players")
     return await build_players(db, request)
 
 

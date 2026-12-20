@@ -65,13 +65,10 @@ def _token():
 def _recorders(monkeypatch):
     log = []
 
-    async def account_live(db, a, s, d=None):
+    async def account_facts(db, a, s, d=None):
+        # round 2, finding 13: the link and the roster are one statement (live, on the roster)
         log.append("account")
-        return True
-
-    async def roster(db, s):
-        log.append("roster")
-        return True
+        return True, True
 
     async def audit(db, actor, action, details, t_steam=None, t_match=None):
         log.append("audit")
@@ -79,8 +76,7 @@ def _recorders(monkeypatch):
     async def snapshot(db):
         log.append("snapshot")
 
-    monkeypatch.setattr(cp, "_account_live", account_live)
-    monkeypatch.setattr(cp._ae, "admin_roster_has", roster)
+    monkeypatch.setattr(cp, "_account_facts", account_facts)
     monkeypatch.setattr(cp, "audit", audit)
     monkeypatch.setattr(cp, "begin_snapshot", snapshot)
     for name, (_handler, builder) in READS.items():
@@ -125,7 +121,7 @@ def test_a_read_over_https_with_a_valid_token_answers_as_before_control(monkeypa
     actor = STEAM if name in ("game", "player") else None
     # page_actor (ORDER-5 law 2): the audit row of a read of one game or one player comes BEFORE the read,
     # then the snapshot opens, then the read
-    want = ["account", "roster"] + (["audit"] if actor else []) + ["snapshot", ("read", name, actor)]
+    want = ["account"] + (["audit"] if actor else []) + ["snapshot", ("read", name, actor)]
     assert log == want, log
 
 
@@ -149,7 +145,7 @@ def test_the_request_scheme_https_without_the_header_is_proven(monkeypatch):
     log = _recorders(monkeypatch)
     assert _call("overview", _req("/api/v1/admin/cheat-page/overview", token=_token(), scheme="https")) \
         == {"read": "overview"}
-    assert log == ["account", "roster", "snapshot", ("read", "overview", None)]
+    assert log == ["account", "snapshot", ("read", "overview", None)]
 
 
 # -- the page path ---------------------------------------------------------------------------------------------
