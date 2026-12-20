@@ -412,6 +412,57 @@ def test_c19_mutants_go_red():
 # ==== end of C19 ====
 
 
+# ==== C21: a flags heading shows the total also when every flag is shown ====
+
+def _gflag(i):
+    return {"id": "g%d" % i, "reason": "review", "created_at": "2026-12-19T20:00:00+00:00", "reviewed_at": None}
+
+
+def _pflag(i, about):
+    return {"id": "fl%d" % i, "match_id": "m%d" % i, "reason": "review",
+            "created_at": "2026-12-19T20:00:00+00:00", "reviewed_at": None, "about_this_player": about}
+
+
+def check_c21_flags_heading_shows_the_total(html):
+    out = _game_view(html, _game([], [], flags=[_gflag(1), _gflag(2)], flags_total=2))
+    assert "2 flags posted to admins for this game" in out["heads"], out["heads"]
+    assert "Showing" not in out["view"], out["view"]
+    # an older answer without flags_total: the rows' count
+    out = _game_view(html, _game([], [], flags=[_gflag(1)]))
+    assert "1 flag posted to admins for this game" in out["heads"], out["heads"]
+    # a cut list: the heading shows the whole count and the line says how many are shown
+    out = _game_view(html, _game([], [], flags=[_gflag(1)], flags_total=3))
+    assert "3 flags posted to admins for this game" in out["heads"], out["heads"]
+    assert "Showing 1 of 3 flags posted to admins for this game." in out["view"], out["view"]
+    # control: no flag, no heading
+    out = _game_view(html, _game([], [], flags_total=0))
+    assert not any("posted to admins for this game" in h for h in out["heads"]), out["heads"]
+    # the player view: with the flags split by whom they are about, the whole count still stands
+    out = _player_view(html, flags=[_pflag(1, True), _pflag(2, False)], flags_total=2)
+    assert th._between(out["view"], "2 flags posted on games this player took part in, in all.",
+                       "Posted to admins about this player"), out["view"]
+    out = _player_view(html, flags=[], flags_total=0)
+    assert "in all." not in out["view"], out["view"]
+
+
+def test_c21_a_flags_heading_shows_the_total():
+    check_c21_flags_heading_shows_the_total(page.CHEAT_PAGE_HTML)
+
+
+MUTANTS_C21 = [
+    (check_c21_flags_heading_shows_the_total, "if(gfn>0)add(viewEl,", "if(false)add(viewEl,"),
+    (check_c21_flags_heading_shows_the_total, "const gfn=Math.max(gft===null?0:gft,flags.length);",
+     "const gfn=flags.length;"),
+    (check_c21_flags_heading_shows_the_total, "((ftot!==null&&ftot>0)?el(", "(false?el("),
+]
+
+
+def test_c21_mutants_go_red():
+    _check_mutants(MUTANTS_C21)
+
+# ==== end of C21 ====
+
+
 # The lane's step tool (red on the base, green on the tree, every mutant red) reads this table.
 STEPS = {
     "C5": ("html", [check_c5_both_marked_in_both_lists], MUTANTS_C5),
@@ -420,4 +471,5 @@ STEPS = {
     "C16": ("html", [check_c16_capped_plugin_heading_says_at_least], MUTANTS_C16),
     "C17": ("html", [check_c17_unsaid_finding_clears_nobody], MUTANTS_C17),
     "C19": ("html", [check_c19_class_headings_say_what_is_counted], MUTANTS_C19),
+    "C21": ("html", [check_c21_flags_heading_shows_the_total], MUTANTS_C21),
 }

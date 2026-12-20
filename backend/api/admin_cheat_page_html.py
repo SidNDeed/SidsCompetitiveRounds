@@ -1886,7 +1886,9 @@ async function viewPlayer(id,stale){
     add(viewEl,el("p",{class:"small muted",text:"The server sent one mixed count per cheat, not the three counts; it is not shown as about this player."}));
     add(viewEl,byTable(["Findings","Games"],function(b){return [b.findings,b.games];}));
   }
-  const fline=fcut?el("p",{class:"small warnline",text:"Showing "+fmtInt(flags.length)+" of "+fmtInt(ftot)+" flags posted on games this player took part in."}):null;
+  // The flags headings carry the whole count: "showing N of M" when cut, else the total.
+  const fline=fcut?el("p",{class:"small warnline",text:"Showing "+fmtInt(flags.length)+" of "+fmtInt(ftot)+" flags posted on games this player took part in."}):
+    ((ftot!==null&&ftot>0)?el("p",{class:"small muted",text:plural(ftot,"flag","flags")+" posted on games this player took part in, in all."}):null);
   const fnone=function(){return el("p",{class:"muted",text:fcut?readNote("None among the newest "+plural(flags.length,"flag","flags"),flags.length,ftot):"None in this window."});};
   if(said){
     add(viewEl,el("h3",{style:"margin-top:16px",text:"Posted to admins about this player"}));
@@ -2021,6 +2023,9 @@ async function viewGame(id,stale){
   add(viewEl,rulesBox(r));
   const flags=Array.isArray(r.flags)?r.flags:[];
   const gft=num(r.flags_total);
+  // A heading over the flags shows how many there are (flags_total when the answer sends it).
+  const gfn=Math.max(gft===null?0:gft,flags.length);
+  if(gfn>0)add(viewEl,el("h3",{text:plural(gfn,"flag","flags")+" posted to admins for this game"}));
   if(gft!==null&&gft>flags.length)add(viewEl,el("p",{class:"warnline",text:"Showing "+fmtInt(flags.length)+" of "+fmtInt(gft)+" flags posted to admins for this game."}));
   flags.forEach(function(fl){add(viewEl,el("p",{},[el("span",{class:"chip posted",text:"Posted to admins"}),"Posted ",timeEl(fl.created_at,{ago:true}),
     fl.reviewed_at?el("span",{},[", reviewed ",timeEl(fl.reviewed_at)]):", not reviewed yet","."]));});
