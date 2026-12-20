@@ -26,7 +26,8 @@ from test_sitting_receipts_rv_sv_db import _day_games  # noqa: E402
 def test_rv_item1_the_tab_counts_a_sitting_checks_own_receipts(live, revs):
     rs = revs.shadow.ruleset
     rules_by_id = {r.id: r for r in rs.rules}
-    Seed(live)                                   # a clean cheat page database (its own tables)
+    s = Seed(live)                               # a clean cheat page database (its own tables)
+    extra = s.match()                            # no duration: the step rule does not admit it (no receipt here)
 
     async def go():
         sm = live.sm
@@ -42,9 +43,9 @@ def test_rv_item1_the_tab_counts_a_sitting_checks_own_receipts(live, revs):
             judged = {r["lane"]: r for r in (await db.execute(text(cp.JUDGED_SQL), binds)).mappings().all()}
             stats = (await db.execute(text(cp.RULE_STATS_SQL), dict(
                 cp.base_binds(rules_by_id), since=binds["since"], now=now, rev=rs.rev))).mappings().all()
-            # a receipt of another revision, and one of a game outside the window, count nothing
+            # a receipt of another revision, on a game with none of the loaded one, counts nothing
             await db.execute(text("INSERT INTO review_judged (rules_rev, rule_id, match_id) "
-                                  "SELECT 'rv0other0rev0', CAST(:r AS varchar), id FROM matches"), {"r": tk.ID_STEP})
+                                  "VALUES ('rv0other0rev0', CAST(:r AS varchar), CAST(:m AS uuid))"), {"r": tk.ID_STEP, "m": extra})
             await db.commit()
             again = {r["lane"]: r for r in (await db.execute(text(cp.JUDGED_SQL), binds)).mappings().all()}
         return games, judged, stats, again

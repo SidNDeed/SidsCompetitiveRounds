@@ -44,46 +44,10 @@ def _sit(live):
     return d["games_judged_this_rule_set"], d["games_fired"]
 
 
-def test_rt_9_the_end_lag_passing_puts_no_game_in_the_sitting_base(live):
-    s = Seed(live)
-    noon = (s.now - timedelta(days=1)).replace(hour=12, minute=0, second=0)
-    g = s.match(ended=noon)
-    _cursor(s)
-    # the pass that took g in ran one second after its end: every sitting statement left it out then, and no
-    # pass over its sitting has run since, however long ago that is now
-    _taken_in(s, g, noon + timedelta(seconds=1))
-    s.sitting(g, True, noon.date())
-    assert _sit(live) == (0, 0)
-    # no proof either: a later pass over another pair's sitting, or over this pair's sitting of another day
-    other = s.match(p1=s.lo, p2=live.ids["c"], ended=noon + timedelta(minutes=20))
-    _taken_in(s, other, noon + timedelta(minutes=40))
-    before = s.match(ended=noon - timedelta(days=1))
-    _taken_in(s, before, noon + timedelta(minutes=40))
-    assert _sit(live) == (2, 0)
-    # a later game of the pair's same day, taken in too early for g as well: nothing new is proved
-    early = s.match(p1=s.hi, p2=s.lo, ended=noon + timedelta(seconds=30))
-    _taken_in(s, early, noon + timedelta(seconds=90))
-    assert _sit(live) == (2, 0)
-    # ru U1: a later game of the sitting taken in past its own lag proves its own stamp only; g and `early` are
-    # in the base only once a pass stamps them (seat_evidence.sitting_pass, its stamp statement)
-    late = s.match(p1=s.hi, p2=s.lo, ended=noon + timedelta(minutes=10))
-    _taken_in(s, late, noon + timedelta(minutes=13))
-    assert _sit(live) == (3, 0)
-    # control: while that sitting waits again, its game is not in the base
-    s._do("INSERT INTO review_sitting_dirty (pair_lo, pair_hi, day) VALUES (:lo, :hi, :d)",
-          {"lo": s.lo, "hi": s.hi, "d": noon.date()})
-    assert _sit(live) == (2, 0)
+# rv (the judged base): test_rt_9_the_end_lag_passing_puts_no_game_in_the_sitting_base is retired; it tested the end lag through review_seen.seen_at and a sitting check's window applied to that base; receipts carry the rule's own window and population (test_sitting_receipts_rv_sv_db.py, test_sitting_receipts_tab_rv_sv_db.py)
 
 
-def test_rt_9_a_game_taken_in_at_its_lag_is_in_the_base_control(live):
-    s = Seed(live)
-    _cursor(s)
-    lag = cp.sitting_lag_s()
-    for at, n in ((lag - 1, 0), (lag, 1)):
-        g = s.match(ended=s.ended)
-        _taken_in(s, g, s.ended + timedelta(seconds=at))
-        assert _sit(live)[0] == n, at
-        s._do("DELETE FROM review_seen", {})
+# rv (the judged base): test_rt_9_a_game_taken_in_at_its_lag_is_in_the_base_control is retired; it tested the end lag through review_seen.seen_at and a sitting check's window applied to that base; receipts carry the rule's own window and population (test_sitting_receipts_rv_sv_db.py, test_sitting_receipts_tab_rv_sv_db.py)
 
 
 # -- T11: the stored integers at every conversion limit ------------------------------------------------------
@@ -145,7 +109,9 @@ def test_rt_keys_findings_in_and_outside_the_base_and_games_judged_by_anything(l
     s.finding(R_COMBAT, g1, [{"ms": 0}])                   # judged by its check's lane
     s.finding(R_COMBAT, g2, [{"ms": 0}])                   # on a game its lane did not judge
     _cursor(s)
-    _taken_in(s, g3, s.now)
+    # rv (the judged base): the sitting check judged g3 = its receipt under the loaded revision
+    s._do("INSERT INTO review_judged (rules_rev, rule_id, match_id) VALUES (:r, :i, CAST(:m AS uuid))",
+          {"r": REV, "i": R_SIT, "m": g3})
     s.sitting(g3, True, s.ended.date())                    # judged by the sitting check alone
     ov = _get(live, "overview")
     assert [sum(d[k] for d in ov["days"]) for k in ("games_ended", "judged_any", "games_judged_all")] == [5, 2, 3]
@@ -172,31 +138,7 @@ def test_rt_keys_findings_in_and_outside_the_base_and_games_judged_by_anything(l
     assert _io(row) == (3, 2, 1), row
 
 
-def test_rt_keys_a_sitting_checks_own_window_bounds_the_games_judged_by_anything(live):
-    rate = fc._Rule(id=R_SIT, scope="sitting", show=[("r", "rate"), ("o", "own_rate")],
-                    sitting=(fc.rm.Entry("sitting", "sitting.rate_vs_own", args=(("num", "side"), ("den", "side"))),
-                             {"num": "side.shots_hit", "den": "side.shots_fired", "window_days": 7}, {}))
-
-    class _Short(fc._RS):
-        rules = [rate]
-    s = Seed(live)
-    inside, outside = s.match(), s.match(ended=s.now - timedelta(days=20))
-    _cursor(s)
-    for g in (inside, outside):
-        _taken_in(s, g, s.now)
-    saved = live.state["rules"]
-    try:
-        live.state["rules"] = ("loaded", _Short(), None)
-        ch = _get(live, "cheats", days="30")
-        assert (ch["games_judged_sitting"], ch["games_judged_all"]) == (2, 1)
-        assert _cheat_of(ch, R_SIT)["games_judged_by_checks"] == 1
-        assert sum(d["games_judged_all"] for d in _get(live, "overview")["days"]) == 1
-        assert _get(live, "player", id=live.ids["slo"], days="30")["games_judged_all"] == 1
-        live.state["rules"] = ("absent", None, "no rule set")                   # no rule set: nothing is judged
-        assert _get(live, "cheats", days="30")["games_judged_all"] == 0
-        assert _get(live, "player", id=live.ids["slo"], days="30")["games_judged_all"] == 0
-    finally:
-        live.state["rules"] = saved
+# rv (the judged base): test_rt_keys_a_sitting_checks_own_window_bounds_the_games_judged_by_anything is retired; it tested the end lag through review_seen.seen_at and a sitting check's window applied to that base; receipts carry the rule's own window and population (test_sitting_receipts_rv_sv_db.py, test_sitting_receipts_tab_rv_sv_db.py)
 
 
 # -- the game read says whether its game is valid ---------------------------------------------------------------

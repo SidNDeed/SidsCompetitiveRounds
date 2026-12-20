@@ -248,3 +248,19 @@ def test_rv_item1_each_admission_is_written_from_its_operators_own_text(op):
         assert "(m.p1_bullets_fired) > 0" in one and "(m.p2_bullets_hit) <= (m.p2_bullets_fired)" in one
     else:
         assert one == ""
+
+
+def test_rv_item1_a_game_outside_the_rules_own_window_gets_no_receipt(live, revs):
+    window = revs.shadow.ruleset.rule(tk.ID_STEP).sitting[1]["window_days"]
+
+    async def go():
+        sm = live.sm
+        await _fresh(sm)
+        ids = await _players(sm, *CU[:4])
+        await _step_sitting(sm, ids, CU[0], CU[1], window + 2, "wo")     # outside the rule's window
+        await _step_sitting(sm, ids, CU[2], CU[3], window - 2, "wi")     # inside it (the control)
+        await _drain(sm, revs.shadow)
+        return (await _receipts(sm), await _day_games(sm, ids[CU[0]], ids[CU[1]]),
+                await _day_games(sm, ids[CU[2]], ids[CU[3]]))
+    got, outside, inside = live.run(go())
+    assert not (got & outside) and inside <= got, (got, outside, inside)
