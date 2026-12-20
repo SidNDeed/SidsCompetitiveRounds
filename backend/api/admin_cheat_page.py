@@ -76,13 +76,8 @@ _cp_log = _cp_logging.getLogger("admin_cheat_page")
 # -- Paths and bounds ----------------------------------------------------------
 
 SESSION_PATH = "/api/v1/internal/cheat-page/session"
-API_ROOT = "/api/v1/admin/cheat-page"
 PAGE_PATH = "/admin/cheats"
 READS = ("overview", "cheats", "findings", "game", "player", "players")
-# The exact read paths. A browser sends no X-Mod-Version, so main.py's version
-# gate lets exactly these through; each handler requires https and then its own
-# token (page_actor).
-VERSION_GATE_PATHS = frozenset(API_ROOT + "/" + r for r in READS)
 
 TOKEN_HEADER = "X-Cheat-Page-Token"
 TOKEN_PREFIX = "cp1"
@@ -1313,7 +1308,7 @@ async def _cp_rows(db, sql, params=None):
 # -- Router ------------------------------------------------------------------------
 
 # Every route of the router: the login, the six reads and the page shell.
-CP_PRIVATE_PATHS = frozenset({SESSION_PATH}) | VERSION_GATE_PATHS
+CP_PRIVATE_PATHS = frozenset({SESSION_PATH})
 
 
 def cp_query_cancelled(exc):
@@ -1728,12 +1723,6 @@ async def build_overview(db, now=None):
             "days": day_rows, "coverage": coverage, "history": history}
 
 
-@cheat_page_router.get(API_ROOT + "/overview", tags=["Admin"])
-async def cheat_page_overview(request: _CpRequest, db: _CpAsyncSession = _CpDepends(_cp_get_db)):
-    await page_read(request, db, "overview")
-    return await build_overview(db)
-
-
 # -- /cheats -----------------------------------------------------------------------
 
 def _judged_sql():
@@ -2074,12 +2063,6 @@ async def build_cheats(db, days, now=None):
             "games_judged_any": int((judged.get("any") or {}).get("n") or 0),
             "games_judged_sitting": int((judged.get("sitting") or {}).get("n") or 0),
             "games_ended": games_total, "cheats": cheats, "retired": retired}
-
-
-@cheat_page_router.get(API_ROOT + "/cheats", tags=["Admin"])
-async def cheat_page_cheats(request: _CpRequest, db: _CpAsyncSession = _CpDepends(_cp_get_db)):
-    await page_read(request, db, "cheats")
-    return await build_cheats(db, _days(request, 30))
 
 
 # -- findings: one shared item builder ------------------------------------------------
@@ -2864,13 +2847,6 @@ async def build_findings(db, request, now=None, args=None):
             "next_before": items[-1]["id"] if len(rows) > limit else None, "items": items}
 
 
-@cheat_page_router.get(API_ROOT + "/findings", tags=["Admin"])
-async def cheat_page_findings(request: _CpRequest, db: _CpAsyncSession = _CpDepends(_cp_get_db)):
-    parsed = cp_args(request, "findings")
-    await page_read_audited(request, db, "findings", parsed)
-    return await build_findings(db, request, args=parsed[0])
-
-
 # -- /game -------------------------------------------------------------------------
 
 GAME_SQL = """
@@ -3329,13 +3305,6 @@ async def lane_views(db, match_id, rs, room, steams, follow, pair, finding_keys,
     return out
 
 
-@cheat_page_router.get(API_ROOT + "/game", tags=["Admin"])
-async def cheat_page_game(request: _CpRequest, db: _CpAsyncSession = _CpDepends(_cp_get_db)):
-    parsed = cp_args(request, "game")
-    actor = await page_read_audited(request, db, "game", parsed)
-    return await build_game(db, request, actor, args=parsed[0])
-
-
 # -- /player -----------------------------------------------------------------------
 
 # The player's window games, games judged per lane under the loaded revision,
@@ -3556,13 +3525,6 @@ async def build_player(db, request, actor, now=None, args=None):
     return body
 
 
-@cheat_page_router.get(API_ROOT + "/player", tags=["Admin"])
-async def cheat_page_player(request: _CpRequest, db: _CpAsyncSession = _CpDepends(_cp_get_db)):
-    parsed = cp_args(request, "player")
-    actor = await page_read_audited(request, db, "player", parsed)
-    return await build_player(db, request, actor, args=parsed[0])
-
-
 # -- /players ----------------------------------------------------------------------
 
 # gp reads each side of a game by its own arm (law 4: no OR join over the
@@ -3663,12 +3625,6 @@ async def build_players(db, request, now=None):
             # R2 45: the ranking reads one player beyond the limit, so a cut list says so;
             # rm R19: a cut scan may have left a player out, so it says so too
             "more": len(out) > limit or scan_capped}
-
-
-@cheat_page_router.get(API_ROOT + "/players", tags=["Admin"])
-async def cheat_page_players(request: _CpRequest, db: _CpAsyncSession = _CpDepends(_cp_get_db)):
-    await page_read(request, db, "players")
-    return await build_players(db, request)
 
 
 # -- The operator command ------------------------------------------------------------
