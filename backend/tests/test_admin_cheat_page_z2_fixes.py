@@ -4,14 +4,21 @@
     `rules_state`, never the about state of a finding it read.
   * item K (finding 59 of round 1): a heading built from a check's line never
     shows a placeholder, in any form the rule loader accepts.
+  * stage 2, item 2: the operator command, when its audit row cannot be
+    written, prints one plain refusal line and no token, no traceback.
 
-No database: lane a's stand-in session (test_admin_cheat_page_fix_a). Rules
-and players are made up; the Steam ids are Sid's own test accounts."""
+No database: lane a's stand-in session (test_admin_cheat_page_fix_a) and lane
+b's recording session (test_admin_cheat_page_fix_b). Rules and players are
+made up; the Steam ids are Sid's own test accounts."""
+import asyncio
+import logging
+
 import pytest
 
 import admin_cheat_page as cp
 import review_rules
 import test_admin_cheat_page_fix_a as fa
+import test_admin_cheat_page_fix_b as fb
 
 
 # -- item N: /players' rules_state is the rule set's word --------------------------------------------
@@ -72,3 +79,36 @@ def test_r1_59_a_line_that_is_no_sentence_still_gives_no_heading_control():
     assert cp.rule_title(_LineRule("Fired {n|none} times")) is None           # no full stop
     assert cp.rule_title(_LineRule("shots: {n|none}.")) is None               # a key and a colon
     assert cp.rule_title(_LineRule("Fired {n|none times.")) is None           # a lone brace
+
+
+# -- stage 2, item 2: the operator command when its audit row cannot be written ----------------------
+
+def test_z_the_operator_command_refuses_in_one_plain_line_when_its_audit_row_fails(monkeypatch, capsys):
+    import database
+    monkeypatch.setenv("API_SECRET_KEY", fb.SECRET)
+    monkeypatch.setenv("CHEAT_PAGE_BASE_URL", "https://page.example.invalid")
+    # as the command runs from a shell: no logging handler, so a warning would reach stderr too
+    monkeypatch.setattr(logging.getLogger(), "handlers", [])
+    db = fb._admin_db(fail_insert=True)
+    monkeypatch.setattr(database, "async_session", fb._fake_session_factory(db))
+    assert asyncio.run(cp._mint_cli(fb.STEAM, 12)) == 1
+    out = capsys.readouterr()
+    assert out.out == ""                                               # no page address, no token
+    lines = out.err.splitlines()
+    assert lines == ["refused: the audit row could not be written, so no token is given"], lines
+    assert "cp1." not in out.err and "Traceback" not in out.err
+    assert db.index(fb._is_sql("INSERT INTO admin_actions")) is not None   # the write was tried
+    assert db.audit_rows == []
+
+
+def test_z_the_operator_command_with_its_audit_row_written_prints_the_address_control(monkeypatch, capsys):
+    import database
+    monkeypatch.setenv("API_SECRET_KEY", fb.SECRET)
+    monkeypatch.setenv("CHEAT_PAGE_BASE_URL", "https://page.example.invalid")
+    monkeypatch.setattr(logging.getLogger(), "handlers", [])
+    db = fb._admin_db()
+    monkeypatch.setattr(database, "async_session", fb._fake_session_factory(db))
+    assert asyncio.run(cp._mint_cli(fb.STEAM, 12)) == 0
+    out = capsys.readouterr()
+    assert out.err == "" and out.out.startswith("https://page.example.invalid/admin/cheats#t=cp1.")
+    assert len(db.audit_rows) == 1

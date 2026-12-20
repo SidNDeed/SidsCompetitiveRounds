@@ -931,21 +931,31 @@ VALUES (CAST(:id AS uuid), :admin, CAST(:action AS text), :t_steam, CAST(:t_matc
         NULL, CAST(:details AS jsonb), now())"""
 
 
-async def audit(db, actor, action, details, t_steam=None, t_match=None):
-    """One admin_actions row in its own short transaction; a failed insert is
-    503 audit_unavailable (the read then answers no data)."""
+async def audit_write(db, actor, action, details, t_steam=None, t_match=None):
+    """One admin_actions row in its own short transaction. A failed write is
+    rolled back and its exception raised again, unlogged: each caller says
+    the refusal its own way (audit for the page, _mint_cli for the shell)."""
     try:
         await db.rollback()
         await db.execute(_cp_text(CP_AUDIT_SQL), {
             "id": str(_cp_uuid.uuid4()), "admin": actor, "action": action, "t_steam": t_steam,
             "t_match": t_match, "details": _cp_json.dumps(details, separators=(",", ":"), sort_keys=True)})
         await db.commit()
-    except Exception as exc:
-        _cp_log.warning("cheat_page audit unavailable: %s", type(exc).__name__)
+    except Exception:
         try:
             await db.rollback()
         except Exception:
             pass
+        raise
+
+
+async def audit(db, actor, action, details, t_steam=None, t_match=None):
+    """audit_write for the page; a failed write is logged and is 503
+    audit_unavailable (the read then answers no data)."""
+    try:
+        await audit_write(db, actor, action, details, t_steam=t_steam, t_match=t_match)
+    except Exception as exc:
+        _cp_log.warning("cheat_page audit unavailable: %s", type(exc).__name__)
         raise _CpHTTPException(status_code=503, detail=CP_AUDIT_REFUSED)
 
 
@@ -2777,8 +2787,12 @@ async def _mint_cli(steam, hours):
             print("refused: that account is not admitted (%s)" % failed, file=_cp_sys.stderr)
             return 1
         token, exp = mint_token(account, steam, d, hours)
-        await audit(db, steam, "cheat_page_mint", {"via": "operator", "discord_id": d,
-                                                   "hours": hours, "exp": exp})
+        try:
+            await audit_write(db, steam, "cheat_page_mint", {"via": "operator", "discord_id": d,
+                                                             "hours": hours, "exp": exp})
+        except Exception:                # noqa: BLE001 -- any failed write is the one refusal below
+            print("refused: the audit row could not be written, so no token is given", file=_cp_sys.stderr)
+            return 1
     print(page_url(token))
     return 0
 
