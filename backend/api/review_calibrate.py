@@ -781,7 +781,7 @@ def utc_cutoff(instant, days: int):
 # series classification included). Every evidence row read is pinned to the
 # anchor: received by :t0.
 _CARD_ROWS = text(
-    "SELECT id, seat_player_id, other_player_id, attach_key, payload, pool_digest, conflict_at, "
+    "SELECT id, seat_player_id, other_player_id, attach_key, CAST(payload AS text) payload, pool_digest, conflict_at, "
     "       received_at, gen FROM card_evidence "
     "WHERE stable_game_key = :k AND LEAST(seat_player_id, other_player_id) = :lo "
     "  AND GREATEST(seat_player_id, other_player_id) = :hi "
@@ -790,7 +790,7 @@ _CARD_ROWS = text(
 _CARD_MATCH = text(ce._MATCH.text.split(" WHERE ", 1)[0] + " WHERE m.id = :mid")
 
 _ICE_ROWS = text(
-    "SELECT id, seat_player_id, other_player_id, attach_key, payload, header_mod_version, "
+    "SELECT id, seat_player_id, other_player_id, attach_key, CAST(payload AS text) payload, header_mod_version, "
     "       conflict_at, conn_class, conn_ranges, post_clock, post_proc, lists_purged_at "
     "  FROM identity_clock_evidence "
     " WHERE stable_game_key = :k AND LEAST(seat_player_id, other_player_id) = :lo "
@@ -801,7 +801,7 @@ _ICE_MATCH = text("SELECT id, player1_id, player2_id, ended_at, photon_room_id F
                   "WHERE id = :mid")
 
 _COMBAT_ROWS = text(
-    "SELECT id, seat_player_id, other_player_id, attach_key, payload, conflict_at "
+    "SELECT id, seat_player_id, other_player_id, attach_key, CAST(payload AS text) payload, conflict_at "
     "  FROM combat_evidence WHERE stable_game_key = :k "
     "   AND LEAST(seat_player_id, other_player_id) = :lo "
     "   AND GREATEST(seat_player_id, other_player_id) = :hi "
@@ -813,7 +813,7 @@ _COMBAT_MATCH = text("SELECT id, photon_room_id, player1_id, player2_id, ended_a
 # Seat: seat_evidence.evaluate_one's record and match reads (seat_evidence.py:561-577)
 # with NO row lock, NO insert and NO update; the match is the canonical one, by id.
 _SEAT_ROWS = text(
-    "SELECT id, seat_player_id, other_player_id, attach_key, payload, header_mod_version, conflict_at "
+    "SELECT id, seat_player_id, other_player_id, attach_key, CAST(payload AS text) payload, header_mod_version, conflict_at "
     "  FROM seat_evidence WHERE stable_game_key = :k "
     "   AND LEAST(seat_player_id, other_player_id) = :lo "
     "   AND GREATEST(seat_player_id, other_player_id) = :hi "
@@ -1019,7 +1019,7 @@ class DbFetch:
                     elif tied:
                         got.append(AMBIGUOUS)
                     else:
-                        got.append(await read(db, key, lo, hi, mid, regs))
+                        got.append(await _calib_read_one(read, db, key, lo, hi, mid, regs))
             # The page's transaction has ended: only now is a game built and
             # handed on to be evaluated.
             self._resize(self.last_s)
@@ -1042,7 +1042,7 @@ class DbFetch:
         # registry, records, the purge check, the report (the view is built
         # after the page's transaction, _build_card).
         b = {"k": key, "lo": lo, "hi": hi, "t0": self.t0}
-        rows = (await db.execute(_CARD_ROWS, b)).mappings().all()
+        rows = _calib_rows((await db.execute(_CARD_ROWS, b)).mappings().all())
         if not rows:
             return _skip("empty")
         match = (await db.execute(_CARD_MATCH, {"mid": mid})).mappings().first()
@@ -1072,8 +1072,8 @@ class DbFetch:
         # identity_clock_evidence.ice_evaluate_one with a revision: evaluated
         # only with a match, at least one attached record and no attached
         # record whose lists are purged (identity_clock_evidence.py:634).
-        rows = (await db.execute(_ICE_ROWS, {"k": key, "lo": lo, "hi": hi,
-                                             "t0": self.t0})).mappings().all()
+        rows = _calib_rows((await db.execute(_ICE_ROWS, {"k": key, "lo": lo, "hi": hi,
+                                                         "t0": self.t0})).mappings().all())
         if not rows:
             return _skip("empty")
         match = (await db.execute(_ICE_MATCH, {"mid": mid})).mappings().first()
@@ -1097,8 +1097,8 @@ class DbFetch:
         # with a purged list (PURGED_LISTS). A game with a match and no such
         # record is skipped as unnamed here (the pass would hand the empty
         # list to the evaluator).
-        rows = (await db.execute(_COMBAT_ROWS, {"k": key, "lo": lo, "hi": hi,
-                                                "t0": self.t0})).mappings().all()
+        rows = _calib_rows((await db.execute(_COMBAT_ROWS, {"k": key, "lo": lo, "hi": hi,
+                                                            "t0": self.t0})).mappings().all())
         if not rows:
             return _skip("empty")
         match = (await db.execute(_COMBAT_MATCH, {"mid": mid})).mappings().first()
@@ -1117,8 +1117,8 @@ class DbFetch:
         # seat_evidence.evaluate_one with a revision, minus its row lock and
         # every write: the records, the canonical match, the records its
         # room names, the purge check (seat_evidence.py:561-604).
-        rows = (await db.execute(_SEAT_ROWS, {"k": key, "lo": lo, "hi": hi,
-                                              "t0": self.t0})).mappings().all()
+        rows = _calib_rows((await db.execute(_SEAT_ROWS, {"k": key, "lo": lo, "hi": hi,
+                                                          "t0": self.t0})).mappings().all())
         if not rows:
             return _skip("empty")
         match = (await db.execute(_SEAT_MATCH, {"mid": mid})).mappings().first()
@@ -1914,11 +1914,60 @@ def _run_loop(coro):
         loop.close()
 
 
-def _say(lines) -> None:
-    """THE one write of a run: every line in one call, then a flush."""
+class _CalibUnreadable(Exception):
+    """A stored evidence payload of one game that is no object once decoded."""
+
+
+def _calib_rows(rows):
+    """ru U34 U35: the evidence rows of one game, each payload decoded ONCE
+    here from the text the statement asked for (CAST(payload AS text): the
+    driver decodes no jsonb of these statements, so a stored integer longer
+    than the process converts reaches no decoder before this one). A
+    payload that cannot be decoded (an over-long integer, too deep a
+    nesting) or that is not an object (a stored JSON string is that string,
+    never decoded a second time) raises _CalibUnreadable: the game is
+    counted as `unreadable` (_calib_read_one) and the walk goes on."""
+    import json                               # here: the module's imports sit under its guard, line-pinned
+    out = []
+    for r in rows:
+        r = dict(r)
+        try:
+            # the statement's text is decoded once; a value already decoded (an object a stand-in session
+            # hands over) is taken as it is, never decoded again
+            rec = json.loads(r["payload"]) if isinstance(r["payload"], str) else r["payload"]
+        except (ValueError, RecursionError):
+            raise _CalibUnreadable() from None
+        if not isinstance(rec, dict):
+            raise _CalibUnreadable()
+        r["payload"] = rec
+        out.append(r)
+    return out
+
+
+async def _calib_read_one(read, db, key, lo, hi, mid, regs):
+    """One game's read (DbFetch's per-domain reader), or `unreadable` when a
+    payload of it is (_calib_rows): that game alone is marked, and the count
+    goes on."""
+    try:
+        return await read(db, key, lo, hi, mid, regs)
+    except _CalibUnreadable:
+        return _skip("unreadable")
+
+
+def _say(lines, cut=None) -> int:
+    """THE one write of a run: every line in one call, then a flush. ru U36:
+    the caller holds the stop handler through this write (calibrate_cli), so
+    a SIGTERM while the text is put together is a stop, never the end of the
+    process; when one has come by the time the text is whole and the run
+    has a cut report (`cut`), the cut report is written instead. Returns 1
+    when it was, else 0."""
     _OUT["written"] = True
-    sys.stdout.write("".join(line + "\n" for line in lines))
+    text, used = "".join(line + "\n" for line in lines), 0
+    if cut is not None and _STOP["word"]:
+        text, used = "".join(line + "\n" for line in cut()), 1
+    sys.stdout.write(text)
     sys.stdout.flush()
+    return used
 
 
 def failure_word(exc) -> str:
@@ -1973,7 +2022,9 @@ def _calibrate_main(argv, start) -> tuple:
     """(exit status, every line of the run). Raises CalibrateRefused or a failure."""
     opts = parse_args(argv)
     deadline_at = start + opts["deadline_s"]
-    _STOP["word"] = None
+    _STOP["cut"] = None
+    if signal.getsignal(signal.SIGTERM) is not _on_term:
+        _STOP["word"] = None                  # ru U36: a stop calibrate_cli's own hold caught is kept
     head = []
     if opts["mode"] == "count":
         try:
@@ -2044,10 +2095,11 @@ def _calib_report(lines, cut) -> tuple:
     """(0, the report), or (EXIT_REFUSED, `cut()`, the cut report) when a
     SIGTERM reached the run at any point before its handler was given back,
     the last rendering included (rt T16). Called after the handler is given
-    back: a SIGTERM from then on ends the process by the default action, so
-    none is ever held and passed over."""
+    back; `cut` stays in _STOP["cut"] for calibrate_cli, whose own hold of
+    the handler lasts through the write (ru U36, _say)."""
     if _STOP["word"]:
         return EXIT_REFUSED, cut()
+    _STOP["cut"] = cut
     return 0, lines
 
 
@@ -2063,13 +2115,22 @@ def calibrate_cli(argv=None) -> int:
     is one fixed line."""
     start = time.monotonic()                  # the deadline counts the whole run, loading included
     with quiet_streams():
+        # ru U36: the stop handler is held from here until the one write is out (_say), so a SIGTERM
+        # while the report is put together or written is a stop, never the end of the process
+        _STOP["word"], _STOP["cut"] = None, None
+        before = signal.signal(signal.SIGTERM, _on_term)
         try:
-            code, lines = _calibrate_main(sys.argv[1:] if argv is None else argv, start)
-        except CalibrateRefused as e:
-            code, lines = e.code, [e.line]
-        except BaseException as e:            # noqa: BLE001 -- THE outermost handler
-            code, lines = EXIT_FAILED, ["failed (%s)" % failure_word(e)]
-        _say(lines)
+            try:
+                code, lines = _calibrate_main(sys.argv[1:] if argv is None else argv, start)
+            except CalibrateRefused as e:
+                code, lines = e.code, [e.line]
+            except BaseException as e:        # noqa: BLE001 -- THE outermost handler
+                code, lines = EXIT_FAILED, ["failed (%s)" % failure_word(e)]
+            if _say(lines, _STOP["cut"] if code == 0 else None):
+                code = EXIT_REFUSED
+        finally:
+            signal.signal(signal.SIGTERM, before)
+            _STOP["cut"] = None
         return code
 
 
