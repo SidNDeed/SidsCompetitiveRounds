@@ -214,13 +214,15 @@ def check_token_handling(html):
     js = _script(html)
     assert 'const TOKEN_HEADER="X-Cheat-Page-Token";' in js
     assert "headers:{[TOKEN_HEADER]:TOKEN}" in js
-    # The fragment's t= is cleaned, kept in sessionStorage and taken off the address bar before anything else.
+    # The fragment's t= is cleaned, kept in sessionStorage (or dropped off https), then taken off the address bar
+    # before any request; a refused replaceState cannot stop the script after the token is settled.
     assert 'if(k==="t")out.t=cleanToken(v);' in _function(js, "parseFrag")
     assert "const FRAG=parseFrag(location.hash);" in js
-    strip = 'if(FRAG.t){history.replaceState(null,"",location.pathname+location.search);}'
-    assert strip in js, "the fragment strip is gone"
+    strip = 'if(FRAG.t){try{history.replaceState(null,"",location.pathname+location.search);}catch(e){}}'
+    assert js.count(strip) == 1, "the fragment strip is gone"
     assert js.index(strip) < js.index("async function api(")
     assert "if(FRAG.t){TOKEN=FRAG.t;try{sessionStorage.setItem(SS_KEY,TOKEN);}catch(e){}}" in js
+    assert js.index("let HTTPS_ONLY=!IS_HTTPS;") < js.index(strip)
     assert 'else{try{TOKEN=cleanToken(sessionStorage.getItem(SS_KEY)||"");}catch(e){TOKEN="";}}' in js
     assert "localStorage" not in js
     assert "document.cookie" not in js

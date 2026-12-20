@@ -759,9 +759,9 @@ function parseFrag(h){
   return out;
 }
 const FRAG=parseFrag(location.hash);
-if(FRAG.t){history.replaceState(null,"",location.pathname+location.search);}
 // The token leaves this tab only over https. On any other protocol the page keeps no token (the fragment's is
-// dropped, a stored one is removed), sends no request and shows HTTPS_TEXT alone.
+// dropped, a stored one is removed), sends no request and shows HTTPS_TEXT alone. All of this is settled before
+// the address is touched: a browser that refuses history.replaceState cannot leave a token behind.
 const IS_HTTPS=String(location.protocol||"").replace(/:$/,"").toLowerCase()==="https";
 let TOKEN="";
 if(!IS_HTTPS){try{sessionStorage.removeItem(SS_KEY);}catch(e){}}
@@ -774,6 +774,8 @@ let OUT_WHY=LOGGED_OUT?"none":"";
 // Set from the start when the page is not at an https address, or once a read answered 400 HTTPS_DETAIL; never
 // cleared in this page load. api() refuses every request while it is set, before fetch.
 let HTTPS_ONLY=!IS_HTTPS;
+// Last: the token leaves the address bar. A refusal here changes none of the state above.
+if(FRAG.t){try{history.replaceState(null,"",location.pathname+location.search);}catch(e){}}
 
 // ── DOM helpers. Data only ever becomes a text node or an attribute value.
 function el(tag,props,kids){
