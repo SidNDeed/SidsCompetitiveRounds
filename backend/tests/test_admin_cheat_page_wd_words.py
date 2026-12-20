@@ -92,28 +92,32 @@ def test_wd_the_clock_rates_are_not_given_in_milliseconds():
 
 # -- the filing of a check --------------------------------------------------------------------
 
-def test_wd_a_guard_on_a_sample_or_a_record_state_does_not_file_the_check():
-    # the first comparison is the condition; the others guard it with samples, stated values and states
+def test_wd_a_guard_on_a_sample_or_a_record_state_reads_an_other_measure():
+    # round rw (M1, filing by bound): a guard's measure of `other` beside the condition makes the check
+    # several, and the check lists both
     rule = _Rule(when=("all", [_cmp("b1.react.first", "lt", 7), _cmp("b2.cycle.rexp", "gt", 1),
                                _cmp("b1.hist.compatible", "eq", 1), _cmp("rec.tot_s.volleys", "gt", 3)]))
-    assert cp.rule_cheat(rule) == "aimbot"
+    assert cp.rule_cheat(rule) == "several" and cp.rule_cheats_read(rule) == ["aimbot", "other"]
     rule = _Rule(when=("all", [_cmp("b2.refill.d_rl_g", "lt", 7), _cmp("b2.shot.d_first", "eq", 0),
                                _cmp("b2.cycle.mag_plus_regen", "gt", 1), _cmp("b2.stat.self.mag", "gt", 1)]))
-    assert cp.rule_cheat(rule) == "instant_reload"
+    assert cp.rule_cheat(rule) == "several" and cp.rule_cheats_read(rule) == ["instant_reload", "other"]
     card = _Rule(scope="card", when=("all", [_cmp("b4.hand.deal", "gt", 1), _cmp("b4.ph.phase", "gt", 1),
                                             _cmp("b4.hand.picked", "eq", 1), _cmp("b4.hand.w0", "gt", 0)]))
-    assert cp.rule_cheat(card) == "card_draw"
+    assert cp.rule_cheat(card) == "several" and cp.rule_cheats_read(card) == ["card_draw", "other"]
+    # controls: the conditions alone file under their own cheats
+    assert cp.rule_cheat(_Rule(when=_cmp("b1.react.first", "lt", 7))) == "aimbot"
+    assert cp.rule_cheat(_Rule(scope="card", when=_cmp("b4.hand.w0", "gt", 0))) == "card_draw"
 
 
 def test_wd_a_stated_cheat_wins_and_a_word_that_is_no_cheat_does_not():
     rule = _Rule(when=("all", [_cmp("b1.react.first", "lt", 7), _cmp("b2.cycle.excess", "gt", 1)]))
-    assert cp.rule_cheat(rule) == "aimbot"                # the fixed order decides between two
+    assert cp.rule_cheat(rule) == "several"               # two cheats' measures: no order decides
     rule.raw["cheat"] = "extra_shots"
     assert cp.rule_cheat(rule) == "extra_shots"
     rule.raw["cheat"] = "no_such_cheat"
-    assert cp.rule_cheat(rule) == "aimbot"
+    assert cp.rule_cheat(rule) == "several"
     rule.raw["cheat"] = ["extra_shots"]
-    assert cp.rule_cheat(rule) == "aimbot"
+    assert cp.rule_cheat(rule) == "several"
     sit = _sitting("sitting.rate_vs_own", num="side.shots_hit", den="side.shots_fired")
     sit.raw["cheat"] = "other"
     assert cp.rule_cheat(sit) == "other"
@@ -128,10 +132,10 @@ def _identity(measure, *keys):
     ("ic.seat.rpc_total", "modified_client"), ("ic.seat.gclk_rate_ppm", "game_speed"),
     ("ic.seat.tdg_unexplained_share", "game_speed"), ("ic.seat.cad_step_ratio", "game_speed"),
     ("ic.seat.chain_other_game_ppm", "game_speed")])
-def test_wd_the_other_players_game_files_no_check_that_names_the_recorder(measure, cheat):
+def test_wd_an_identity_check_files_by_its_measure_whoever_it_names(measure, cheat):
+    # round rw (M1): the filing reads the measure's cheat only, never which player the index key names
     assert cp.index_keys(_identity(measure, "seat")) == ("seat",)
-    assert cp.rule_cheat(_identity(measure, "seat")) == "other"
-    # controls: the finding names the other player, or the check names nobody
+    assert cp.rule_cheat(_identity(measure, "seat")) == cheat
     assert cp.rule_cheat(_identity(measure, "witness")) == cheat
     assert cp.rule_cheat(_identity(measure)) == cheat
     # and the recorder's own client still files a check that names the recorder
@@ -224,7 +228,7 @@ WORDS = (
     ("seat.shooter_block_faults", "other",
      "this player's right-click blocks the other player's game received and did not start", "count"),
     ("seat.blocks_unrecorded_by_other", "other",
-     "this player's window-opening blocks the other record lacks, leaving out the game's last moments; 0 if it omits "
+     "window-opening blocks the other record lacks, except any in flight at this player's last stamp; 0 if it omits "
      "some", "count"),
     ("game.age_sum_buckets", "other", "time slots in which the network delay could be compared", "count"),
     ("game.age_sum_min_median", "game_speed",
@@ -258,7 +262,7 @@ WORDS = (
     ("b4.hand.w0", "card_draw", "offered cards of a rarity the draw never gives", "count"),
     ("b4.hand.spx", "extra_cards", "cards created for the hand minus the cards in it", "count"),
     ("b4.hand.spo", "extra_cards",
-     "whether the cards created differ from the cards in the hand, in number or order (1 yes, 0 no)", None),
+     "whether the hand's created-card list in the record is not empty (1 yes, 0 no)", None),
     ("b4.hand.ds0", "other",
      "whether someone other than the picker created a card or sent the pick (1 yes, 0 no)", None),
     ("b4.pick.out", "extra_cards", "whether the picked card was not in the offered hand (1 yes, 0 no)", None),
@@ -274,7 +278,9 @@ WORDS = (
     ("b4.ph.last", "other", "whether it is the last recorded pick phase (1 yes, 0 no)", None),
     ("b4.ph.dvp", "extra_cards", "hands dealt in a pick phase, minus the picks it allows", "count"),
     ("b4.ph.picker", "extra_cards", "whether a pick phase opened for the wrong player (1 yes, 0 no)", None),
-    ("b4.ph.notdone", "extra_cards", "whether a pick phase never finished (1 yes, 0 no)", None),
+    ("b4.ph.notdone", "extra_cards",
+     "whether a pick phase is recorded unfinished, except the last phase of a record that states a cut game "
+     "(1 yes, 0 no)", None),
     ("b4.rec.index", "other", "which card record this is", None),
     ("b4.rec.inc", "other", "what the card record says it is missing", None),
     ("b4.rec.conflict", "other", "two different card records sent for one player (1 yes, 0 no)", None),
@@ -390,7 +396,7 @@ WORDS = (
     ("b2.refill.d_rl_r", "instant_reload",
      "the reload time in real time, the shooter's record minus the other's", "ms"),
     ("b2.refill.d_st_end", "instant_reload",
-     "the moment a reload ended, the shooter's record minus the other's", "ms"),
+     "the end stamp of a refill entry, which a point's end can close too, the shooter's record minus the other's", "ms"),
     ("b2.refill.owner_only_units", "instant_reload", "ammunition refilled only in the shooter's own record", "count"),
     ("b2.refill.meas_only_units", "instant_reload", "ammunition refilled only in the other player's record", "count"),
     ("b2.regen.amt", "instant_reload", "ammunition regained at once", "count"),
@@ -493,7 +499,7 @@ WORDS = (
     ("b2.ivl.vexp", "other", "the volleys the gun allows inside one stated time between shots", "count"),
     ("b2.ivl.refreshes", "other", "times a card refreshed the gun", "count"),
     ("b2.ivl.account", "other", "whose record the times between shots come from", None),
-    ("b3.tb.gap", "aimbot", "the time from a bounce to the bullet's new direction", "ms"),
+    ("b3.tb.gap", "aimbot", "the time from a bounce to the bullet's next recorded flight, new direction or not", "ms"),
     ("b3.tb.has_retarget", "aimbot", "whether the bullet took a new direction after the bounce (1 yes, 0 no)", None),
     ("b3.tb.ang_to_me", "aimbot",
      "the angle between a bounced bullet's new direction and the player whose record this is", "milliradians"),
@@ -527,7 +533,7 @@ WORDS = (
     ("rec.tot_s.why_over_mag", "extra_shots",
      "magazines of this player with more shots than the magazine and its regeneration hold", "count"),
     ("rec.tot_s.why_in_reload", "instant_reload",
-     "magazines of this player with shots while the gun was reloading", "count"),
+     "magazines of this player with shots after the magazine ran out, while the gun was reloading", "count"),
     ("rec.tot_s.why_short_gap", "instant_reload",
      "reloads of this player followed by a shot sooner than the stated reload time", "count"),
     ("rec.tot_s.why_found_reloading", "instant_reload",
@@ -558,7 +564,7 @@ WORDS = (
     ("rec.tot_o.why_over_mag", "extra_shots",
      "magazines of the other player with more shots than the magazine and its regeneration hold", "count"),
     ("rec.tot_o.why_in_reload", "instant_reload",
-     "magazines of the other player with shots while the gun was reloading", "count"),
+     "magazines of the other player with shots after the magazine ran out, while the gun was reloading", "count"),
     ("rec.tot_o.why_short_gap", "instant_reload",
      "reloads of the other player followed by a shot sooner than the stated reload time", "count"),
     ("rec.tot_o.why_found_reloading", "instant_reload",
@@ -576,7 +582,8 @@ WORDS = (
     ("rec.tot_o.rf_idle", "other", "refills of the other player with no magazine in use", "count"),
     ("rec.p3n.seen", "other", "the other player's bullets seen", "count"),
     ("rec.p3n.steer", "other", "the other player's bullets with a card that steers them", "count"),
-    ("rec.p3n.hits_checked", "other", "the other player's hits whose bullet was compared", "count"),
+    ("rec.p3n.hits_checked", "other", "the other player's hits the record counted as compared, the comparison run or not",
+     "count"),
     ("rec.p3n.edge", "other", "bounces of the other player's bullets at the map's edge, each bounce counted", "count"),
     ("rec.p3n.target", "other", "bounces of the other player's bullets toward a target, each bounce counted", "count"),
     ("rec.p3n.sync", "other", "updates received for the other player's bullets", "count"),
@@ -742,13 +749,16 @@ WORDS = (
      "aim error summaries of this player's aim and the other player's aim at them (samples, average, spread, "
      "unsighted)", None),
     ("rec.faults", "other", "faults found in the combat record", None),
-    ("b3.tb.min_gap", "aimbot", "the shortest time from a bounce to the bullet's new direction", "ms"),
+    ("b3.tb.min_gap", "aimbot", "the shortest time from a bounce to the bullet's next recorded flight, new direction or not",
+     "ms"),
     ("b3.hm.max_ratio_pm", "aimbot",
      "the largest turn of a homing bullet, against the turn its cards allow", "per mille"),
     ("b3.hm.hist", "aimbot", "updates of homing bullets counted by how much the bullet turned", "count"),
-    ("b3.counts", "other", "the counts of bullets seen and checked in the game, by kind", None),
+    ("b3.counts", "other",
+     "the record's counters about the other player's bullets: seen, steered, hits checked, bounces, updates, dropped",
+     None),
     ("b3.bounce.meas_gap", "aimbot",
-     "the time from a bounce to the bullet's new direction, in the other player's record", "ms"),
+     "the time from a bounce to the bullet's next recorded flight, in the other player's record", "ms"),
     ("death.boundary.push_unlisted", "other", "hits just before a death that have no recorded push", "count"),
     ("ic.seat.index", "other", "which of the two records this is", None),
     ("ic.seat.record_conflict", "other", "two different identity records sent for one player", None),
@@ -769,8 +779,8 @@ WORDS = (
     ("ic.seat.proc_not_run_total", "other", "plugin checks that could not run since the game program started", "count"),
     ("ic.seat.proc_findings_total", "modified_client",
      "checks that found another plugin since the game program started", "count"),
-    ("ic.seat.plug_count", "modified_client", "other plugins loaded beside the mod", "count"),
-    ("ic.seat.plug_names", "modified_client", "the names of other plugins loaded beside the mod", None),
+    ("ic.seat.plug_count", "modified_client", "entries in the record's list of loaded plugins", "count"),
+    ("ic.seat.plug_names", "modified_client", "the names in the record's list of loaded plugins", None),
     ("ic.seat.asm_total", "modified_client", "code files loaded into the game", "count"),
     ("ic.seat.asm_dynamic", "modified_client", "code files made while the game ran", "count"),
     ("ic.seat.asm_added", "modified_client", "code files loaded after the game began", "count"),
@@ -789,18 +799,21 @@ WORDS = (
     ("ic.seat.aload_mvid_differs", "modified_client",
      "whether the game's loaded main file differs from the one on disk", None),
     ("ic.seat.ldir_plugins_state", "modified_client", "whether the plugin folder could be read", None),
-    ("ic.seat.ldir_plugins_files", "modified_client", "files in the plugin folder", "count"),
+    ("ic.seat.ldir_plugins_files", "modified_client", "DLL files the survey counted in the plugin folder", "count"),
     ("ic.seat.ldir_patchers_state", "modified_client", "whether the patcher folder could be read", None),
-    ("ic.seat.ldir_patchers_files", "modified_client", "files in the patcher folder", "count"),
+    ("ic.seat.ldir_patchers_files", "modified_client", "DLL files the survey counted in the patcher folder", "count"),
     ("ic.seat.ldir_truncated", "other", "whether a folder's file list was cut short", None),
     ("ic.seat.hp_foreign_methods", "modified_client",
      "game functions the mod depends on that code other than the mod changed", "count"),
     ("ic.seat.hp_owner_names", "modified_client",
      "the names of other code that changed game functions the mod depends on", None),
     ("ic.seat.hp_all_patched", "modified_client", "game functions changed by any code, the mod included", "count"),
-    ("ic.seat.hp_all_owner_names", "modified_client", "the names of all code that changed game functions", None),
-    ("ic.seat.rpc_names", "modified_client", "the kinds of network calls received from the other player", None),
-    ("ic.seat.rpc_total", "modified_client", "network calls received from the other player", "count"),
+    ("ic.seat.hp_all_owner_names", "modified_client", "the names in the record's list of code that changed game functions",
+     None),
+    ("ic.seat.rpc_names", "modified_client", "the names in the record's list of network calls received from the other player",
+     None),
+    ("ic.seat.rpc_total", "modified_client",
+     "network calls received from the other player, summed over the record's list of call names", "count"),
     ("ic.seat.send_cfg_changes", "modified_client",
      "changes of the network update rate away from its start value during the game", "count"),
     ("ic.seat.ser_rate_start", "game_speed", "the network update rate at the start of the game", "per second"),
@@ -812,7 +825,8 @@ WORDS = (
     ("ic.seat.tdg_sat", "other",
      "the other player's updates while they moved whose stated time step is at its limit", "count"),
     ("ic.seat.tdg_unexplained_share", "game_speed",
-     "the part of the other player's updates with a gap their stated time step does not explain (1 is all)", None),
+     "the share of the other player's moving updates in the record's gap bins from the check's cut bin up (1 is all)",
+     None),
     ("ic.seat.cad_step_ratio", "game_speed",
      "the largest change in the time between the other player's updates (2 is double)", "times"),
     ("ic.seat.cad_step_bucket", "other", "when the time between the other player's updates changed the most", None),
@@ -867,7 +881,8 @@ WORDS = (
     ("ic.point.seen_n_pk", "other", "the player's updates received in a point, through the one with their first input",
      "count"),
     ("ic.point.seen_dist_start", "other",
-     "the player's distance from their start position at a point's start", "hundredths of a map unit"),
+     "the player's distance from their start position at the first update of the point the other game received",
+     "hundredths of a map unit"),
     ("ic.point.seen_pub_fps", "other", "the frame rate the player's game published", "frames per second"),
     ("ic.point.own_map_wait", "game_speed", "the time the player's game waited for the map", "ms"),
     ("ic.point.own_rel", "game_speed", "when the player's game let them move at a point's start", "ms"),
@@ -879,7 +894,7 @@ WORDS = (
     ("ic.point.own_ps_age", "other", "how old the point's start message was in the player's game", "ms"),
     ("ic.point.input_arrival_lag", "other", "the time the first input took to arrive", "ms"),
     ("ic.point.wall_minus_game", "game_speed",
-     "the length of a point in real time, minus its length on the game clock", "ms"),
+     "from release to the end of a point, the real time minus the game clock time", "ms"),
 )
 
 # the same reading, held by two lanes or two lists

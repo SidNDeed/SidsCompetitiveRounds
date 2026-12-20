@@ -37,88 +37,45 @@ def _cmp_left(level, rel, measure):
     return ("op", op, [("v", level), ("v", rel), ("m", _m(measure))])
 
 
-# -- U17: a measure of one player's client never files a finding that names the other ---------
+# -- U17 to U19, as round rw (M1) files a check: by the cheats of the measures it reads ----------
+# The side and guard probing these findings were first fixed with is deleted; the index key names the
+# players, and the filing never reads which client a measure describes or what a comparison admits.
 
-def test_ru_u17_a_witness_check_over_the_recorders_own_client_files_no_cheat():
-    # the finding names the OTHER player (witness); the plugin count is the recorder's own client
-    assert cp.rule_cheat(_identity(_cmp("ic.seat.plug_count", "gt", 0), "witness")) == "other"
-    assert cp.rule_cheat(_identity(_cmp("ic.seat.fit_unity_ppm", "gt", 9), "witness")) == "other"
-    assert cp.rule_cheat(_identity(_cmp("ic.seat.conn_class", "eq", 2), "witness")) == "other"
-    # controls: the finding names the recorder, or names nobody
-    assert cp.rule_cheat(_identity(_cmp("ic.seat.plug_count", "gt", 0), "seat")) == "modified_client"
-    assert cp.rule_cheat(_identity(_cmp("ic.seat.plug_count", "gt", 0))) == "modified_client"
-    # and the other player's game still files a witness check
-    assert cp.rule_cheat(_identity(_cmp("ic.seat.gclk_rate_ppm", "gt", 9), "witness")) == "game_speed"
+def test_ru_u17_a_witness_check_files_by_its_measures_cheat():
+    for keys in (("witness",), ("seat",), (), ("seat", "witness")):
+        assert cp.rule_cheat(_identity(_cmp("ic.seat.plug_count", "gt", 0), *keys)) == "modified_client", keys
+        assert cp.rule_cheat(_identity(_cmp("ic.seat.gclk_rate_ppm", "gt", 9), *keys)) == "game_speed", keys
+    assert cp.rule_cheat(_identity(_cmp("ic.point.inpos_late", "gt", 9), "seat", "witness")) == "game_speed"
 
-
-def test_ru_u17_a_check_that_may_name_either_player_is_filed_by_neither_side():
-    both = ("seat", "witness")
-    assert cp.rule_cheat(_identity(_cmp("ic.seat.asm_added", "gt", 0), *both)) == "other"
-    assert cp.rule_cheat(_identity(_cmp("ic.seat.gclk_rate_ppm", "gt", 9), *both)) == "other"
-    # control: a point measure is bound to neither record's client, so it still files
-    assert cp.rule_cheat(_identity(_cmp("ic.point.inpos_late", "gt", 9), *both)) == "game_speed"
-
-
-# -- U18: a plugin check is filed by the plugin list, whose owner the finding names --------------
 
 def _plugin_and_clock(key):
     when = ("all", [_cmp("ic.seat.gclk_rate_ppm", "gt", 9), _cmp("ic.seat.plug_names", "ne", 0)])
     return _identity(when, key, show=[("plugins", _m("ic.seat.plug_names"))])
 
 
-def test_ru_u18_a_plugin_and_clock_check_files_the_plugin_owner_under_modified_client():
+def test_ru_u18_a_plugin_and_clock_check_is_several_and_names_by_its_key():
     rule = _plugin_and_clock("witness")
-    assert cp.rule_cheat(rule) == "modified_client"
-    assert cp.is_plugin_rule(rule) and cp.named_side(rule) == "recorder"
+    assert cp.rule_cheat(rule) == "several"
+    assert cp.rule_cheats_read(rule) == ["game_speed", "modified_client"]
     it = _item(rule, {"items": [{"witness": 0, "plugins": [X]}]}, orders={501: [PA, PB]})
-    # A's record holds the plugin; A is named, and the finding is filed as A's modified client
-    assert _marks(it) == [("p1", True, "marked"), ("p2", False, None)]
-    assert it["check"]["cheat"] == "modified_client"
+    # the witness key names B; A's record holds the plugin name, shown beside A's record only
+    assert _marks(it) == [("p1", False, "witness"), ("p2", True, "marked")]
+    assert it["check"]["cheat"] == "several"
     assert {b["steam_id"]: b["names"] for b in it["plugin"]["by_player"]} == {STEAM_A: [X]}
-    # control: a clock check with no plugin test still files the other player's game speed
-    clock = _identity(_cmp("ic.seat.gclk_rate_ppm", "gt", 9), "witness")
-    assert cp.rule_cheat(clock) == "game_speed" and cp.named_side(clock) == "other"
+    # control: with no stored name, no plugin block and the same key reading
+    bare = _item(rule, {"items": [{"witness": 0}]}, orders={501: [PA, PB]})
+    assert bare["plugin"] is None and _marks(bare) == [("p1", False, "witness"), ("p2", True, "marked")]
 
 
-def test_ru_u18_a_plugin_finding_without_a_stored_name_names_the_recorder_not_the_witness():
-    rule = _plugin_and_clock("witness")
-    it = _item(rule, {"items": [{"witness": 0}]}, orders={501: [PA, PB]})
-    # the plugin list read was A's (record 0): A is named, as the filing says
-    assert it["plugin"] is None
-    assert _marks(it) == [("p1", True, "marked"), ("p2", False, None)]
-    # control: a check that is no plugin check keeps the witness reading (B named, A the witness)
-    clock = _identity(_cmp("ic.seat.gclk_rate_ppm", "gt", 9), "witness")
-    plain = _item(clock, {"items": [{"witness": 0}]}, orders={501: [PA, PB]})
-    assert _marks(plain) == [("p1", False, "witness"), ("p2", True, "marked")]
-
-
-# -- U19: a comparison that requires the absence of a behaviour never files under it -------------
-
-def test_ru_u19_a_guard_that_requires_no_excess_never_files_extra_shots():
+def test_ru_u19_a_guard_of_another_cheats_measure_makes_several():
     gap = _cmp("b2.cycle.gap_first", "lt", 50)
-    for guard in (_cmp("b2.cycle.excess", "eq", 0), _cmp("b2.cycle.excess", "le", 0),
-                  _cmp("b2.cycle.excess", "lt", 1), _not(_cmp("b2.cycle.excess", "gt", 0)),
-                  _not(_cmp("b2.cycle.excess", "ge", 1)), _cmp_left(0, "eq", "b2.cycle.excess"),
-                  _cmp_left(1, "gt", "b2.cycle.excess")):
-        rule = _Rule(when=("all", [gap, guard]))
-        assert cp.rule_cheat(rule) == "instant_reload", guard
-        assert cp.rule_label(rule).startswith("The time from the magazine's last shot"), guard
-    # controls: a comparison that needs excess files under extra shots (first in the fixed order)
-    for need in (_cmp("b2.cycle.excess", "gt", 0), _cmp("b2.cycle.excess", "ge", 1),
-                 _not(_cmp("b2.cycle.excess", "eq", 0)), _cmp("b2.cycle.excess", "lt", 2)):
-        assert cp.rule_cheat(_Rule(when=("all", [gap, need]))) == "extra_shots", need
-
-
-def test_ru_u19_a_signed_difference_and_a_yes_no_measure_are_read_by_their_own_kind():
-    gap = _cmp("b2.cycle.gap_first", "lt", 50)
-    # a signed difference is "none" only at exactly 0
-    assert cp.rule_cheat(_Rule(when=("all", [gap, _cmp("b2.shot.d_ammo", "eq", 0)]))) == "instant_reload"
-    assert cp.rule_cheat(_Rule(when=("all", [gap, _cmp("b2.shot.d_ammo", "le", 0)]))) == "extra_shots"
-    # a yes/no measure required false guards; required true files (aimbot comes before instant reload)
-    assert cp.rule_cheat(_Rule(when=("all", [gap, _not(_truth("b3.tb.has_retarget"))]))) == "instant_reload"
-    assert cp.rule_cheat(_Rule(when=("all", [gap, _truth("b3.tb.has_retarget")]))) == "aimbot"
-    # a time measure at 0 is no absence: a zero reload gap is the behaviour itself
-    assert cp.rule_cheat(_Rule(when=_cmp("b2.cycle.gap_first", "eq", 0))) == "instant_reload"
+    for guard in (_cmp("b2.cycle.excess", "eq", 0), _not(_cmp("b2.cycle.excess", "gt", 0)),
+                  _cmp_left(0, "eq", "b2.cycle.excess"), _not(_truth("b3.tb.has_retarget"))):
+        assert cp.rule_cheat(_Rule(when=("all", [gap, guard]))) == "several", guard
+    # control: the gap alone files under instant reload, its label from its own measure
+    alone = _Rule(when=gap)
+    assert cp.rule_cheat(alone) == "instant_reload"
+    assert cp.rule_label(alone).startswith("The time from the magazine's last shot")
 
 
 # -- U20: what a sitting check counts out of never files it --------------------------------------

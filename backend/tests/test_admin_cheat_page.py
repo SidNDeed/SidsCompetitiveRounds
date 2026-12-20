@@ -38,7 +38,9 @@ def test_every_table_prefix_names_a_registered_measure():
     assert dead == []
     assert {c for _p, c, _w, _u in cp.MEASURES} <= set(cp.CHEAT_KEYS)
     assert cp.CHEAT_KEYS == ("extra_cards", "card_draw", "auto_block", "aimbot", "game_speed",
-                             "extra_shots", "instant_reload", "modified_client", "vpn_shared", "other")
+                             "extra_shots", "instant_reload", "modified_client", "vpn_shared", "several", "other")
+    # no measure belongs to `several`: it is where a check reading more than one cheat's measures files
+    assert "several" not in {c for _p, c, _w, _u in cp.MEASURES}
 
 
 # -- made-up rules ------------------------------------------------------------------------
@@ -64,7 +66,8 @@ def _cmp(measure, rel, level):
 def test_a_made_up_rule_maps_to_its_cheat_and_shows_its_level():
     rule = _Rule(when=("all", [_cmp("b2.refill.d_rl_g", "lt", 7), _cmp("rec.faults", "eq", 0)]))
     assert cp.rule_measures(rule) == ["b2.refill.d_rl_g", "rec.faults"]
-    assert cp.rule_cheat(rule) == "instant_reload"
+    assert cp.rule_cheat(rule) == "several"            # round rw: a reload measure beside an `other` one
+    assert cp.rule_cheat(_Rule(when=_cmp("b2.refill.d_rl_g", "lt", 7))) == "instant_reload"
     cond = cp.rule_condition(rule)
     assert "< 7" in cond and " and " in cond
     doc = cp.rule_doc(rule)
@@ -148,11 +151,14 @@ def test_plugin_finding_without_stored_names_shows_none_control():
 
 
 def test_player_view_puts_the_plugin_finding_first_with_games_and_days():
-    def item(i, plugin, day, steam_marked):
+    # round rw (M1): the player's own record listing the names puts a finding here, never `marked`
+    def item(i, plugin, day, own_record):
         return {"id": i, "sentence": "s%d" % i, "game": {"match_id": "g%d" % i, "ended_at": day + "T10:00:00Z"},
-                "plugin": ({"names": [MADE_UP], "shown": [MADE_UP], "source": "finding"} if plugin else None),
-                "players": [{"steam_id": STEAM, "marked": steam_marked}]}
-    items = [item(3, False, "2026-12-18", None), item(2, True, "2026-12-17", True),
+                "plugin": ({"names": [MADE_UP], "shown": [MADE_UP], "source": "finding",
+                            "by_player": [{"steam_id": STEAM, "names": [MADE_UP], "shown": [MADE_UP]}]
+                            if own_record else []} if plugin else None),
+                "players": [{"steam_id": STEAM, "marked": None}]}
+    items = [item(3, False, "2026-12-18", True), item(2, True, "2026-12-17", True),
              item(1, True, "2026-12-15", True), item(0, True, "2026-12-16", False)]
     got = cp.player_plugins(STEAM, items)
     assert len(got) == 1 and got[0]["games"] == 2
@@ -312,10 +318,14 @@ def test_a_long_plain_sentence_is_cut_at_a_word_and_ends_with_the_ellipsis():
 
 
 def test_the_label_is_the_first_measure_of_the_rules_own_cheat():
-    rule = _Rule(scope="card", when=("all", [_cmp("b4.hand.meas", "eq", 0), _cmp("b4.hand.w0", "gt", 1)]))
-    assert cp.rule_measures(rule) == ["b4.hand.meas", "b4.hand.w0"]
+    rule = _Rule(scope="card", when=_cmp("b4.hand.w0", "gt", 1))
     assert cp.rule_cheat(rule) == "card_draw"
     assert cp.rule_label(rule) == "Offered cards of a rarity the draw never gives"
+    # round rw: beside an `other` measure the check is several; its label is its first worded measure
+    rule = _Rule(scope="card", when=("all", [_cmp("b4.hand.meas", "eq", 0), _cmp("b4.hand.w0", "gt", 1)]))
+    assert cp.rule_measures(rule) == ["b4.hand.meas", "b4.hand.w0"]
+    assert cp.rule_cheat(rule) == "several"
+    assert cp.rule_label(rule) == "The seat whose offered hand is measured"
 
 
 def test_a_rule_whose_measures_are_all_other_is_labelled_by_the_first_worded_control():

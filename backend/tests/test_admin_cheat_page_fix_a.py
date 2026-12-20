@@ -419,12 +419,13 @@ def test_r1_13_a_names_finding_is_marked_by_the_index_alone_and_keeps_recorded_b
 def test_r1_13_a_witness_index_never_gives_the_marked_player_the_recorders_names():
     rule = _plug_rule(key="witness")
     it = _item(rule, {"items": [{"witness": 0, "plugins": [X]}]}, orders={501: [PA, PB]})
-    # R2 finding 8: the mark, the sentence and the history all follow by_player: A's own record holds X,
-    # so A is marked with X and B (whose record holds no name) is neither marked nor given an entry
-    assert _marks(it) == [("p1", True, "marked"), ("p2", False, None)]
+    # round rw (M1): the witness key alone marks (B named, A the witness); the sentence and the history
+    # follow by_player, A's own record's names, and give B (whose record holds no name) no entry
+    assert _marks(it) == [("p1", False, "witness"), ("p2", True, "marked")]
     assert it["sentence"].startswith("PlayerA's client") and "PlayerB" not in it["sentence"]
     assert {b["steam_id"]: b["names"] for b in it["plugin"]["by_player"]} == {STEAM_A: [X]}
     assert cp.player_plugins(STEAM_B, [it]) == []
+    assert [g["names"] for g in cp.player_plugins(STEAM_A, [it])] == [[X]]
 
 
 def test_r1_14_a_null_mark_is_never_a_plugin_yes():
@@ -433,9 +434,11 @@ def test_r1_14_a_null_mark_is_never_a_plugin_yes():
                 "plugin": {"names": [X], "shown": [X], "source": "finding",
                            "by_player": [{"steam_id": STEAM_A, "names": [X], "shown": [X]}]},
                 "players": [{"steam_id": STEAM_A, "name": "PlayerA", "marked": marked}]}
-    assert cp.player_plugins(STEAM_A, [item(None)]) == []
-    assert cp.player_plugins(STEAM_A, [item(False)]) == []
-    assert len(cp.player_plugins(STEAM_A, [item(True)])) == 1            # control
+    # round rw (M1): the history follows the player's own record's names, whatever `marked` says
+    for marked in (None, False, True):
+        assert len(cp.player_plugins(STEAM_A, [item(marked)])) == 1, marked
+    # control: a player whose own record lists no name has no history row
+    assert cp.player_plugins(STEAM_B, [item(True)]) == []
 
 
 # -- one game only ---------------------------------------------------------------------------

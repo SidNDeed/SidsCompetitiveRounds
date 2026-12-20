@@ -231,12 +231,13 @@ def test_r2_s2_controls_the_shown_pair_still_marks_and_a_bad_pair_is_no_proof():
 
 # -- 8: a plugin finding's sentence, mark and history from by_player ------------------------
 
-def test_r2_8_a_witness_item_with_a_name_marks_the_player_whose_record_holds_it():
+def test_r2_8_a_witness_item_with_a_name_is_said_of_the_record_that_holds_it():
     rule = _plug_rule(key="witness")
     it = _item(rule, {"items": [{"witness": 0, "plugins": [X]}]}, orders={501: [PA, PB]})
     assert {b["steam_id"]: b["names"] for b in it["plugin"]["by_player"]} == {STEAM_A: [X]}
     assert it["about_state"] == "named"
-    assert _marks(it) == [("p1", True, "marked"), ("p2", False, None)]
+    # round rw (M1): the witness key names B; A's record holds the name, said of A's client only
+    assert _marks(it) == [("p1", False, "witness"), ("p2", True, "marked")]
     assert it["sentence"] == "PlayerA's client had a plugin loaded that is not part of the mod: %s." % X
     assert "PlayerB" not in it["sentence"]
     assert cp.player_plugins(STEAM_B, [it]) == []
@@ -247,7 +248,9 @@ def test_r2_8_a_player_whose_own_items_hold_no_name_is_never_said_to_have_one():
     rule = _plug_rule()
     it = _item(rule, {"items": [{"seat": 0, "plugins": [X]}, {"seat": 1, "plugins": []}]},
                orders={501: [PA, PB]})
-    assert _marks(it) == [("p1", True, "marked"), ("p2", False, None)]
+    # round rw (M1): both seat items name their own records, so the index marks both; the names are
+    # said of A's record only, the one that holds them
+    assert _marks(it) == [("p1", True, "marked"), ("p2", True, "marked")]
     assert "PlayerB" not in it["sentence"] and X in it["sentence"]
     assert [b["steam_id"] for b in it["plugin"]["by_player"]] == [STEAM_A]
     assert cp.player_plugins(STEAM_B, [it]) == []
