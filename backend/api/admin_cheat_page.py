@@ -1900,6 +1900,20 @@ def _cp_not_finite(v):
     return isinstance(v, float) and (v != v or v in (float("inf"), float("-inf")))
 
 
+def _cp_finite(v):
+    """A decoded stored value with every number that is not finite (a stored
+    1e400 or a 400-digit decimal decodes as inf) replaced by None, inside
+    lists and objects too: no JSON answer can carry it, and no sentence shows
+    it."""
+    if _cp_not_finite(v):
+        return None
+    if isinstance(v, list):
+        return [_cp_finite(x) for x in v]
+    if isinstance(v, dict):
+        return {k: _cp_finite(x) for k, x in v.items()}
+    return v
+
+
 def sitting_sentence(rule, item, names, day, points=True):
     """The plain sentence of one sitting item, read in the sense of its kind
     (`about`): rate_vs_own is about the subject; binomial_vs_own and
@@ -2349,7 +2363,7 @@ def finding_item(row, rules_by_id, rs, *, orders=None):
     index. A finding whose stored details cannot be read is still listed:
     `unreadable` true, no numbers, nobody named."""
     rule = rules_by_id.get(row["rule_id"])
-    details = read_details(row.get("details"))
+    details = _cp_finite(read_details(row.get("details")))      # every decoded number finite, arrays included
     unreadable = details is None
     items = [] if unreadable else details["items"]
     units = rule_show_units(rule) if rule is not None else {}
@@ -2552,7 +2566,8 @@ SELECT f.id, f.flag_reason, f.created_at, f.reviewed_at, count(*) OVER () total
 def _loaded_views(node, rev):
     """C6, `full=1`: the lane views with every `findings` list kept to the
     findings of the loaded revision (none when no rule set is loaded); an
-    element that is not a finding object is left out."""
+    element that is not a finding object is left out. A number that is not
+    finite, anywhere in a view, is None (_cp_finite)."""
     if isinstance(node, dict):
         out = {}
         for k, v in node.items():
@@ -2564,7 +2579,7 @@ def _loaded_views(node, rev):
         return out
     if isinstance(node, list):
         return [_loaded_views(x, rev) for x in node]
-    return node
+    return None if _cp_not_finite(node) else node
 
 
 async def build_game(db, request, actor, now=None):

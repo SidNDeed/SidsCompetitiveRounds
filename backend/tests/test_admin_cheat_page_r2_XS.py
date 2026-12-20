@@ -224,3 +224,31 @@ def test_xs_c3_an_empty_plugin_name_accuses_nobody_and_makes_no_history_row():
     it = _item(rule, {"items": [{"seat": 0, "plugins": ["", X]}]}, orders=ORD)
     assert it["plugin"]["names"] == [X]
     assert {b["steam_id"]: b["names"] for b in it["plugin"]["by_player"]} == {STEAM_A: [X]}
+
+
+# -- C7: every decoded number finite, arrays included ---------------------------------------------
+
+BIG = json.loads("1" * 400 + ".5")          # a legal JSONB decimal; the driver's json.loads makes it inf
+
+
+def test_xs_c7_a_stored_array_holding_a_number_that_decodes_as_infinity_still_answers():
+    assert BIG == float("inf")
+    rule = _ix_rule("seat")
+    det = {"items": [{"seat": 0, "n": [BIG, 2, -BIG, float("nan")], "m": {"deep": [BIG, 1.5]}}]}
+    it = _item(rule, det, orders=ORD)
+    vals = {n["name"]: n["value"] for n in it["numbers"][0]}
+    assert vals["n"] == [None, 2, None, None] and vals["m"] == {"deep": [None, 1.5]}, vals
+    assert cp._CpJSONResponse(content=it).status_code == 200
+    json.dumps(it, allow_nan=False)
+    # a sentence never carries a stored number that cannot be shown
+    sit = _item(_sitting("sitting.binomial_vs_own"), {"items": [dict(SIT_ITEM, s=BIG)]}, scope="sitting", dk=SIT_DK)
+    assert "inf" not in sit["sentence"], sit["sentence"]
+    # the full views of a game: the identity view hands over decoded details as stored
+    views = cp._loaded_views({"identity_clock": {"games": [{"findings": [
+        {"rules_rev": "rev1", "details": {"items": [{"x": [BIG, 3]}]}}], "fits": [{"fit": {"a": BIG}}]}]}}, "rev1")
+    g = views["identity_clock"]["games"][0]
+    assert g["findings"][0]["details"]["items"][0]["x"] == [None, 3] and g["fits"][0]["fit"] == {"a": None}
+    assert cp._CpJSONResponse(content=views).status_code == 200
+    # control: finite numbers, lists and objects pass whole
+    ok = _item(rule, {"items": [{"seat": 0, "n": [1, 2.5], "m": {"deep": [3]}}]}, orders=ORD)
+    assert {n["name"]: n["value"] for n in ok["numbers"][0]} == {"n": [1, 2.5], "m": {"deep": [3]}}
