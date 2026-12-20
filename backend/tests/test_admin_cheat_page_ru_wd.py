@@ -165,11 +165,12 @@ def test_ru_u22_a_step_check_says_it_compares_the_averages_before_and_from_a_gam
     step = _sitting("sitting.step_ratio", num="reporter.observed_batches", den="row.duration_s")
     s = cp.rule_sentence(step)
     assert "from one game to the next" not in s
-    assert "the average over a game and the games after it against the average over the games before it" in s
+    assert "the average over that game and the games after it divided by the average over the games before it" in s
     step.show = [("n", "steps")]
     line = cp.sitting_sentence(step, {"subject_is_lo": True, "n": 1}, ("PlayerA", "PlayerB"), "2026-12-01")
-    assert "the average over that game and the games after it differs from the average over the games before it" \
-        in line
+    # round rv V13: the words say what the bound tests, never that the averages differ
+    assert "the average over that game and the games after it, divided by the average over the games before it, " \
+        "was outside the check's range" in line
 
 
 # -- U23 to U30: each measure's words say what its code counts -----------------------------------
@@ -205,9 +206,10 @@ def test_ru_u27_unpaired_hands_include_hands_whose_view_ids_differ():
 
 
 def test_ru_u28_updates_in_a_point_are_counted_up_to_the_first_input():
-    assert _words("ic.point.seen_n_pk").endswith("up to their first input")
-    assert _words("ic.point.seen_gap_max").endswith("up to their first input")
-    assert _words("ic.point.seen_td_max").endswith("before they were in position")
+    # round rv V42: the update that sets in position (or holds the first input) is counted too
+    assert _words("ic.point.seen_n_pk").endswith("through the one with their first input")
+    assert _words("ic.point.seen_gap_max").endswith("through the one with their first input")
+    assert _words("ic.point.seen_td_max").endswith("through the update that put them in position")
 
 
 def test_ru_u29_the_first_bullet_mark_is_a_signed_difference_not_agreement():
@@ -246,7 +248,7 @@ def test_ru_sweep_totals_a_record_never_counts_say_so():
 def test_ru_sweep_identity_and_aim_words_follow_their_code():
     assert "release or beta" in _words("ic.seat.build_source")
     assert _words("ic.seat.post_clock").startswith("the state of the clock stamp")
-    assert "before the player was in position" in _words("ic.point.seen_td_sat")
+    assert "through the update that put the player in position" in _words("ic.point.seen_td_sat")
     assert "the other player's aim at them" in _words("rec.a1sum")
     assert "this player's blocks during which" in _words("seat.blocks_case_c")
     assert "right-click blocks" in _words("seat.shooter_block_faults")
