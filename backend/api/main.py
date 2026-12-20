@@ -6622,9 +6622,6 @@ app.include_router(title_ladders.router)
 # after replica_write_gate below.
 import admin_evidence as _admin_evidence
 app.include_router(_admin_evidence.router)
-# The cheat page (admin_cheat_page.py): its login.
-import admin_cheat_page as _admin_cheat_page
-app.include_router(_admin_cheat_page.cheat_page_router)
 import admin_cheat_tab as _admin_cheat_tab; app.include_router(_admin_cheat_tab.cheat_tab_router)  # noqa: E702 (the mod's Cheats tab: six admin-signed reads; one line keeps main.py's line keys)
 
 

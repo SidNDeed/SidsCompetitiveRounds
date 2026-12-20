@@ -1,45 +1,32 @@
-"""The cheat page: one admin page that shows what the review worker judged.
+"""The cheat page's reads: what the review worker judged, as the Cheats tab in
+the mod shows it to an admin.
 
 What this module holds, in one place:
 
-  * the LOGIN: `POST /api/v1/internal/cheat-page/session` requires the
-    internal key and a STATED actor Discord id (holders of the internal key
-    are trusted to state the actor, as for the evidence report); the account
-    linked to that id must pass `account_admits` (live, on the admin roster,
-    linked to that Discord id). It answers a page token. The token is
-    STATELESS: a payload (version, account id, steam id, Discord id, issued,
-    expires, a nonce) and an HMAC-SHA256 over it under a key DERIVED from
-    API_SECRET_KEY with a fixed label; the raw secret never signs a token.
-    No table.
-  * the READS under /api/v1/admin/cheat-page/: `page_actor` is their one
-    door, and it authorizes only, in this order: https (`cp_over_https`, the
-    rule of main._require_https; else 400 `{"detail": "cheat_page_https"}`,
-    before the token is read); the header X-Cheat-Page-Token, verified by
-    `verify_token`; the token's account by `account_admits` (ONE statement
-    for the link and the roster, under the reads' time limits; a failure of
-    either is 401 `{"detail": "cheat_page_token"}`). The reads of one game,
-    one player or the findings of one player (`page_read_audited`) then
-    write their audit row (`page_audit`), committed before any row of the
+  * the six READS (READS), each a build_* function that builds the JSON body
+    of one answer. No route is mounted here: the caller (the tab's door)
+    verifies the admin and passes that admin's steam id as the ACTOR.
+    `page_read` (the reads of no target) and `page_read_audited` (the reads
+    of one game, one player or the findings of one player) take that actor
+    as an argument; the second writes the read's audit row (`page_audit`,
+    action cheat_page_read, via "cheat_page"), committed before any row of the
     target is read (else 503 `audit_unavailable`, or 503 `cheat_page_slow`
-    when it cannot be written within the time limits); the other three
-    (`page_read`) write none. Then one REPEATABLE READ, READ ONLY transaction
-    with a statement time limit, in which the whole answer is read (a
-    statement cut by the limit is 503 `cheat_page_slow`). Every answer of the
-    reads and of the login, refusals and failures included, carries
-    `Cache-Control: no-store` and `Vary: X-Cheat-Page-Token` (`_CpRoute`).
+    when it cannot be written within the time limits). Then one REPEATABLE
+    READ, READ ONLY transaction with a statement time limit, in which the
+    whole answer is read (a statement cut by the limit is 503
+    `cheat_page_slow`).
   * the PUBLIC table from measure name to cheat and plain words. Measures are
     public code (review_measures, card_measures, combat_measures,
     identity_clock_measures). Rule levels are NOT here: they come from the
     loaded rule set at run time (review_rules.current_rules()) and are shown
     to the admin only, never written into a file.
-  * the operator command: `python -m admin_cheat_page mint --steam ID --hours N`.
 
 Judging covers ranked 1v1 games only; /overview says so in its data.
 
 Every query is bounded (a limit with a ceiling, days with a ceiling) and binds
 typed parameters. No LATERAL join (asyncpg): CTEs only. A read of one game, of
 one player, or of the findings filtered to one player writes one admin_actions
-row (page_audit), as does a mint.
+row (page_audit).
 """
 
 from __future__ import annotations
@@ -48,53 +35,29 @@ from __future__ import annotations
 # route gate folds each import line that binds a name a route reaches into
 # that route's fingerprint (main.py:36), so a shared name here would move
 # every route's fingerprint.
-import base64 as _cp_base64
 import datetime as _dt
-import hashlib as _cp_hashlib
-import hmac as _cp_hmac
 import json as _cp_json
 import logging as _cp_logging
-import os as _cp_os
 import re as _cp_re
-import secrets as _cp_secrets
-import sys as _cp_sys
 import time as _cp_time
 import uuid as _cp_uuid
 
-from fastapi import APIRouter as _CpAPIRouter, Depends as _CpDepends
 from fastapi import HTTPException as _CpHTTPException, Request as _CpRequest
-from fastapi.responses import JSONResponse as _CpJSONResponse
 from sqlalchemy import text as _cp_text
-from sqlalchemy.ext.asyncio import AsyncSession as _CpAsyncSession
 
 import admin_evidence as _ae
-from database import get_db as _cp_get_db
-from read_gate import ReadGateRoute as _CpReadGateRoute
 
 _cp_log = _cp_logging.getLogger("admin_cheat_page")
 
 # -- Paths and bounds ----------------------------------------------------------
 
-SESSION_PATH = "/api/v1/internal/cheat-page/session"
-PAGE_PATH = "/admin/cheats"
 READS = ("overview", "cheats", "findings", "game", "player", "players")
 
-TOKEN_HEADER = "X-Cheat-Page-Token"
-TOKEN_PREFIX = "cp1"
-TOKEN_VERSION = 1
-TOKEN_LABEL = b"scr-cheat-page-token-v1"
-TOKEN_HOURS = 12
-TOKEN_HOURS_MAX = 72
-TOKEN_CHARS_MAX = 512
-TOKEN_SKEW_S = 120
-TOKEN_REFUSED = "cheat_page_token"
-CP_HTTPS_REFUSED = "cheat_page_https"
 CP_SLOW = "cheat_page_slow"
 CP_AUDIT_REFUSED = "audit_unavailable"
-_PAYLOAD_KEYS = frozenset({"v", "a", "s", "d", "iat", "exp", "n"})
 
-# The one statement time limit of a read's snapshot transaction (page_actor
-# step 5), in milliseconds; a statement cut by it answers 503 cheat_page_slow.
+# The one statement time limit of a read's snapshot transaction (begin_snapshot),
+# in milliseconds; a statement cut by it answers 503 cheat_page_slow.
 CP_STATEMENT_TIMEOUT_MS = 5000
 # The one deadline of a whole read (R2 22), in milliseconds from the start of
 # its snapshot (begin_snapshot): a statement due past it is not sent, and the
@@ -102,21 +65,14 @@ CP_STATEMENT_TIMEOUT_MS = 5000
 CP_REQUEST_MS = 15000
 CP_CANCELLED_SQLSTATE = "57014"          # PostgreSQL query_canceled (statement_timeout)
 CP_LOCK_SQLSTATE = "55P03"               # PostgreSQL lock_not_available (lock_timeout)
-CP_FAILED = "cheat_page_failed"          # 500: any other failure of a read or of the login
 
-# Every answer of the six reads and of the login carries these (_CpRoute).
-CP_PRIVATE_HEADERS = (("Cache-Control", "no-store"), ("Vary", TOKEN_HEADER))
-
-# page_actor step 4: the reads that can name one game or one player, and the
+# page_read_audited: the reads that can name one game or one player, and the
 # query parameters that name it. A request that sends one of them (non-empty)
 # gets its audit row before any row is read. The findings read has no game
 # filter; its player filter names one player.
 CP_TARGETS = {"game": ("match_id",), "player": ("id",), "findings": ("player",)}
 CP_ASKED_MAX = 16                        # parameters kept in an audit row's "asked"
 CP_ASKED_CHARS = 64                      # characters kept of each name and value
-
-BASE_URL_ENV = "CHEAT_PAGE_BASE_URL"
-BASE_URL_DEFAULT = "https://competitive-rounds.duckdns.org:8444"
 
 BOUNDS = {
     "DAYS_MAX": 365,
@@ -708,172 +664,13 @@ def _seen_since(rev):
     return _CP_SEEN[rev]
 
 
-# -- The token -------------------------------------------------------------------
-
-class TokenRefused(Exception):
-    """A token check refused; `cls` names the check (logged, never sent)."""
-
-    def __init__(self, cls):
-        super().__init__(cls)
-        self.cls = cls
-
-
-def _derived_key():
-    """HMAC-SHA256(API_SECRET_KEY, TOKEN_LABEL): the only key a token is
-    signed with. None when the secret is not set (every check then refuses)."""
-    secret = _cp_os.getenv("API_SECRET_KEY", "")
-    if not secret:
-        return None
-    return _cp_hmac.new(secret.encode("utf-8"), TOKEN_LABEL, _cp_hashlib.sha256).digest()
-
-
-def _b64e(raw):
-    return _cp_base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
-
-
-def _b64d(s):
-    if not s or not all(c.isascii() and (c.isalnum() or c in "-_") for c in s):
-        raise ValueError("alphabet")
-    return _cp_base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
-
-
-def _sign(key, body):
-    return _cp_hmac.new(key, (TOKEN_PREFIX + "." + body).encode("ascii"), _cp_hashlib.sha256).digest()
-
-
-def _discord_id_ok(d):
-    """A Discord id as a token carries it: a str of 1 to ACTOR_ID_MAX_DIGITS
-    ASCII digits (admin_evidence.actor_id_well_formed). Never empty."""
-    return isinstance(d, str) and _ae.actor_id_well_formed(d)
-
-
-def mint_token(account_id, steam_id, discord_id, hours=TOKEN_HOURS, now=None):
-    """(token, expires epoch seconds). Refuses (ValueError) without a secret
-    and without a well-formed Discord id: every token names the Discord id
-    its account must still be linked to."""
-    key = _derived_key()
-    if key is None:
-        raise ValueError("no secret")
-    if not 1 <= int(hours) <= TOKEN_HOURS_MAX:
-        raise ValueError("hours")
-    if not _discord_id_ok(discord_id):
-        raise ValueError("discord_id")
-    iat = int(_cp_time.time() if now is None else now)
-    exp = iat + int(hours) * 3600
-    payload = {"v": TOKEN_VERSION, "a": str(account_id), "s": str(steam_id),
-               "d": discord_id, "iat": iat, "exp": exp, "n": _cp_secrets.token_hex(8)}
-    body = _b64e(_cp_json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8"))
-    return "%s.%s.%s" % (TOKEN_PREFIX, body, _b64e(_sign(key, body))), exp
-
-
-def verify_token(token, now=None):
-    """The payload of a valid token, else TokenRefused. Checks, in order: the
-    form (prefix, three parts, alphabet, length), the signature (constant
-    time, under the derived key), the payload's form, its version, its
-    issue time and expiry."""
-    if not isinstance(token, str) or not token or len(token) > TOKEN_CHARS_MAX:
-        raise TokenRefused("missing")
-    parts = token.split(".")
-    if len(parts) != 3 or parts[0] != TOKEN_PREFIX:
-        raise TokenRefused("malformed")
-    try:
-        sig = _b64d(parts[2])
-        raw = _b64d(parts[1])
-    except Exception:
-        raise TokenRefused("malformed")
-    key = _derived_key()
-    if key is None:
-        raise TokenRefused("no_secret")
-    if not _cp_hmac.compare_digest(sig, _sign(key, parts[1])):
-        raise TokenRefused("signature")
-    try:
-        payload = _cp_json.loads(raw.decode("utf-8"))
-    except Exception:
-        raise TokenRefused("malformed")
-    if not isinstance(payload, dict) or set(payload) != _PAYLOAD_KEYS:
-        raise TokenRefused("malformed")
-    if type(payload["v"]) is not int or payload["v"] != TOKEN_VERSION:
-        raise TokenRefused("version")
-    iat, exp = payload["iat"], payload["exp"]
-    if (not isinstance(iat, int) or not isinstance(exp, int) or isinstance(iat, bool)
-            or isinstance(exp, bool) or exp <= iat or exp - iat > TOKEN_HOURS_MAX * 3600):
-        raise TokenRefused("malformed")
-    t = int(_cp_time.time() if now is None else now)
-    if iat > t + TOKEN_SKEW_S:
-        raise TokenRefused("not_yet")
-    if t >= exp:
-        raise TokenRefused("expired")
-    s, a = payload["s"], payload["a"]
-    if not (isinstance(s, str) and s.isascii() and s.isdigit() and isinstance(a, str)):
-        raise TokenRefused("malformed")
-    if not _discord_id_ok(payload["d"]):
-        raise TokenRefused("malformed")
-    return payload
-
-
-def _refuse_token(cls):
-    _cp_log.info("cheat_page refused: %s", cls)
-    raise _CpHTTPException(status_code=401, detail=TOKEN_REFUSED)
-
-
-# The link and the roster in ONE statement, so both facts come from one
-# snapshot: `live` (the account row is live and holds exactly this steam id AND
-# this linked Discord id) and `admin` (the steam id is on the admin roster,
-# admin_users, the table admin_evidence.admin_roster_has reads).
-CP_ACCOUNT_SQL = ("SELECT EXISTS (SELECT 1 FROM players WHERE id = CAST(:a AS uuid) "
-                  "AND steam_id = CAST(:s AS varchar) AND discord_id = CAST(:d AS varchar) "
-                  "AND deleted_at IS NULL) AS live, "
-                  "EXISTS (SELECT 1 FROM admin_users WHERE steam_id = CAST(:s AS varchar)) AS admin")
-
-
 async def cp_limits(db):
     """The reads' two limits for the open transaction only (SET LOCAL; the
     session begins one when none is open): statement_timeout and
-    lock_timeout, each CP_STATEMENT_TIMEOUT_MS. The door's account statement
-    and the audit row's write run under them."""
+    lock_timeout, each CP_STATEMENT_TIMEOUT_MS. The audit row's write runs
+    under them, as the caller's own authorization statements may."""
     await db.execute(_cp_text("SET LOCAL statement_timeout = %d" % int(CP_STATEMENT_TIMEOUT_MS)))
     await db.execute(_cp_text("SET LOCAL lock_timeout = %d" % int(CP_STATEMENT_TIMEOUT_MS)))
-
-
-async def _account_facts(db, account_id, steam, discord_id):
-    """(live and linked, on the roster) for this account, read by the ONE
-    statement CP_ACCOUNT_SQL under the reads' limits (cp_limits). Ill-formed
-    values are (False, False) before any statement."""
-    try:
-        _cp_uuid.UUID(account_id)
-    except (ValueError, TypeError, AttributeError):
-        return False, False
-    if not (isinstance(steam, str) and steam.isascii() and steam.isdigit()) or not _discord_id_ok(discord_id):
-        return False, False
-    await cp_limits(db)
-    row = (await db.execute(_cp_text(CP_ACCOUNT_SQL),
-                            {"a": account_id, "s": steam, "d": discord_id})).mappings().first()
-    if row is None:
-        return False, False
-    return bool(row["live"]), bool(row["admin"])
-
-
-async def account_admits(db, account_id, steam, discord_id):
-    """The ONE account check of the login, the operator command and every
-    read (page_actor): the account is live, it is on the admin roster, AND it
-    is linked to `discord_id`, all read by one statement (_account_facts).
-    Returns the failed part ("not_live_or_unlinked", "not_admin") or None."""
-    live, admin = await _account_facts(db, account_id, steam, discord_id)
-    if not live:
-        return "not_live_or_unlinked"
-    if not admin:
-        return "not_admin"
-    return None
-
-
-def cp_over_https(request):
-    """True only when the request is proven to have come over https, by
-    exactly what main._require_https accepts: the header X-Forwarded-Proto
-    equal to "https" without regard to case (the edge sets it to the entry
-    port's scheme), or the request's own scheme "https". A request without
-    the header and with a plain scheme is not proven."""
-    proto = (request.headers.get("X-Forwarded-Proto") or "").lower()
-    return proto == "https" or request.url.scheme == "https"
 
 
 def _cp_clip(value):
@@ -932,7 +729,7 @@ def cp_target(request, read, parsed=None):
 
 
 async def begin_snapshot(db):
-    """page_actor step 5: end the open transaction and start the one in which
+    """A read's last step before its build: end the open transaction and start the one in which
     the whole answer is read: REPEATABLE READ, READ ONLY, with the statement
     time limit CP_STATEMENT_TIMEOUT_MS set for that transaction only (SET
     LOCAL). The two SET statements are the new transaction's first
@@ -966,36 +763,8 @@ def cp_deadline_check(db):
         raise _CpHTTPException(status_code=503, detail=CP_SLOW)
 
 
-async def page_actor(request: _CpRequest, db, read):
-    """The one door of the six reads (`read` names which). It authorizes and
-    does nothing else, in this order:
-      1. https: the request proven to have come over https (cp_over_https),
-         else 400 cheat_page_https, decided before the token is read: no
-         statement runs;
-      2. the token (verify_token);
-      3. the token's account by account_admits (live, on the admin roster,
-         linked to the token's Discord id; one statement under the reads'
-         limits); a failure of 2 or 3 is 401 cheat_page_token.
-    Returns the admin's steam id. A read never calls it alone: page_read
-    (the reads of no target) and page_read_audited (the reads of one game or
-    one player) add the next steps."""
-    if not cp_over_https(request):
-        _cp_log.info("cheat_page refused: not_https")
-        raise _CpHTTPException(status_code=400, detail=CP_HTTPS_REFUSED)
-    if read not in READS:
-        raise ValueError("page_actor: unknown read %r" % (read,))
-    try:
-        payload = verify_token(request.headers.get(TOKEN_HEADER))
-    except TokenRefused as r:
-        _refuse_token(r.cls)
-    failed = await account_admits(db, payload["a"], payload["s"], payload["d"])
-    if failed is not None:
-        _refuse_token(failed)
-    return payload["s"]
-
-
 async def page_audit(request: _CpRequest, db, read, actor, parsed=None):
-    """Step 4 of a read of one game or one player: when the request names its
+    """The audit step of a read of one game or one player: when the request names its
     target (cp_target, from the handler's own parsed arguments `parsed`),
     the admin_actions row of the read, written and COMMITTED before any row
     of the target is read; a request the read refuses (400) leaves its row
@@ -1006,34 +775,33 @@ async def page_audit(request: _CpRequest, db, read, actor, parsed=None):
     if target is None:
         return
     t_steam, t_match, asked, refused = target
-    details = {"via": "cheat_page", "shape": read, "asked": asked}
+    details = {"via": CP_AUDIT_VIA, "shape": read, "asked": asked}
     if refused is not None:
         details["refused"] = refused
-    await audit(db, actor, "cheat_page_read", details, t_steam=t_steam, t_match=t_match)
+    await audit(db, actor, CP_AUDIT_ACTION, details, t_steam=t_steam, t_match=t_match)
 
 
-async def page_read(request: _CpRequest, db, read):
+async def page_read(request: _CpRequest, db, read, actor):
     """The reads that name no game and no player (overview, cheats,
-    players): the door (page_actor), then begin_snapshot. Nothing here
-    reaches the audit row. Returns the admin's steam id."""
+    players), after the caller has verified `actor` (the admin's steam id):
+    begin_snapshot. Nothing here reaches the audit row. Returns `actor`."""
     if read in CP_TARGETS:
         raise ValueError("page_read: the read %r names a target; it enters by page_read_audited" % (read,))
-    actor = await page_actor(request, db, read)
     await begin_snapshot(db)
     return actor
 
 
-async def page_read_audited(request: _CpRequest, db, read, parsed=None):
+async def page_read_audited(request: _CpRequest, db, read, actor, parsed=None):
     """The reads of one game, one player or the findings of one player
-    (CP_TARGETS): the door (page_actor), the audit row (page_audit, from
-    `parsed`, the handler's own cp_args(request, read)), the read's 400
-    when its parsing refused an argument, then begin_snapshot, in that
-    order. The handler hands the SAME parsed values to its builder, so the
-    row records what the read uses. Returns the admin's steam id."""
+    (CP_TARGETS), after the caller has verified `actor` (the admin's steam
+    id): the audit row with that actor (page_audit, from `parsed`, the
+    handler's own cp_args(request, read)), the read's 400 when its parsing
+    refused an argument, then begin_snapshot, in that order. The handler
+    hands the SAME parsed values to its builder, so the row records what the
+    read uses. Returns `actor`."""
     if read not in CP_TARGETS:
         raise ValueError("page_read_audited: the read %r names no target; it enters by page_read" % (read,))
     parsed = cp_args(request, read) if parsed is None else parsed
-    actor = await page_actor(request, db, read)
     await page_audit(request, db, read, actor, parsed)
     if parsed[1] is not None:
         raise parsed[1]
@@ -1042,6 +810,9 @@ async def page_read_audited(request: _CpRequest, db, read, parsed=None):
 
 
 # -- Audit -----------------------------------------------------------------------
+
+CP_AUDIT_ACTION = "cheat_page_read"     # admin_actions.action of a read's audit row
+CP_AUDIT_VIA = "cheat_page"           # its details' "via"
 
 CP_AUDIT_SQL = """
 INSERT INTO admin_actions (id, admin_steam_id, action, target_steam_id, target_match_id,
@@ -1096,8 +867,7 @@ async def audit_write(db, actor, action, details, t_steam=None, t_match=None):
     """One admin_actions row in its own short transaction, under the reads'
     limits (cp_limits), its details stored as jsonb can hold them
     (cp_audit_details). A failed write is rolled back and its exception
-    raised again, unlogged: each caller says the refusal its own way (audit
-    for the page, _mint_cli for the shell)."""
+    raised again, unlogged, for the caller to say the refusal (audit)."""
     try:
         await db.rollback()
         await cp_limits(db)
@@ -1115,7 +885,7 @@ async def audit_write(db, actor, action, details, t_steam=None, t_match=None):
 
 
 async def audit(db, actor, action, details, t_steam=None, t_match=None):
-    """audit_write for the page; a failed write is logged and is 503
+    """audit_write for a read; a failed write is logged and is 503
     cheat_page_slow when the reads' limits cut it (cp_query_cancelled), else
     503 audit_unavailable (the read then answers no data)."""
     try:
@@ -1294,8 +1064,8 @@ async def _cp_rows(db, sql, params=None):
     deadline is tested before the statement. The lane views' statements go
     through _CpDeadlineDb. The module's other direct statements are
     begin_snapshot's two SET statements (they come before the deadline
-    starts) and the steps outside a read's snapshot (_account_facts,
-    cp_limits, audit_write, _linked_account, _mint_cli);
+    starts) and the steps outside a read's snapshot (cp_limits,
+    audit_write);
     test_admin_cheat_page_r2_G.py pins that list. rm R15: the deadline is
     tested again once the rows are read, so a statement that ends past it
     is never used."""
@@ -1305,11 +1075,7 @@ async def _cp_rows(db, sql, params=None):
     return rows
 
 
-# -- Router ------------------------------------------------------------------------
-
-# Every route of the router: the login, the six reads and the page shell.
-CP_PRIVATE_PATHS = frozenset({SESSION_PATH})
-
+# -- Statements cut by the time limits ------------------------------------------
 
 def cp_query_cancelled(exc):
     """True when `exc`, or an error it wraps (SQLAlchemy's DBAPIError.orig,
@@ -1327,99 +1093,6 @@ def cp_query_cancelled(exc):
             return True
         todo.extend((getattr(e, "orig", None), e.__cause__, e.__context__))
     return False
-
-
-class _CpRoute(_CpReadGateRoute):
-    """The page's routes. For every route of CP_PRIVATE_PATHS (the six reads,
-    the login and the page shell) it is the one place that (a) puts
-    CP_PRIVATE_HEADERS on every answer, success, redirect, refusal or
-    failure (an HTTPException raised anywhere in the handler or its
-    dependencies gets them too), (b) answers 503 cheat_page_slow for a
-    statement cut by the time limits, and (c) answers any other failure,
-    one before or during authorization included, as 500 cheat_page_failed
-    with those headers, never as the framework's bare 500. A route not in
-    CP_PRIVATE_PATHS is left as the read gate's route builds it."""
-
-    def get_route_handler(self):
-        inner = super().get_route_handler()
-        if self.path not in CP_PRIVATE_PATHS:
-            return inner
-        private = dict(CP_PRIVATE_HEADERS)
-
-        async def handler(request):
-            try:
-                response = await inner(request)
-            except _CpHTTPException as exc:
-                exc.headers = dict(exc.headers or {}, **private)
-                raise
-            except Exception as exc:
-                if cp_query_cancelled(exc):
-                    _cp_log.warning("cheat_page read cut by the statement time limit: %s", self.path)
-                    raise _CpHTTPException(status_code=503, detail=CP_SLOW, headers=private)
-                _cp_log.warning("cheat_page answer failed: %s %s", self.path, type(exc).__name__)
-                raise _CpHTTPException(status_code=500, detail=CP_FAILED, headers=private)
-            for k, v in private.items():
-                response.headers[k] = v
-            return response
-        return handler
-
-
-cheat_page_router = _CpAPIRouter(route_class=_CpRoute)
-
-
-async def _linked_account(db, discord_id):
-    """(account id, steam id) of the live account linked to this Discord id,
-    or (None, None). The login's first statement: it runs under the reads'
-    limits (cp_limits), as every later statement of the login does."""
-    await cp_limits(db)
-    steam = await _ae.linked_live_steam(db, discord_id)
-    if not steam:
-        return None, None
-    account = (await db.execute(_cp_text(
-        "SELECT id FROM players WHERE steam_id = :s AND deleted_at IS NULL"), {"s": steam})).scalar()
-    return (str(account), steam) if account is not None else (None, None)
-
-
-@cheat_page_router.post(SESSION_PATH, tags=["Internal"])
-async def cheat_page_session(request: _CpRequest, db: _CpAsyncSession = _CpDepends(_cp_get_db)):
-    """Mint a page token for the admin the caller states. Requires
-    X-Internal-Key; the holder of that key is trusted to STATE the actor in
-    X-Actor-Discord-Id (as for the evidence report). The account linked to
-    the stated id must pass account_admits (live, on the admin roster, linked
-    to that id); any failure is 403 `refused`. The audit row records what was
-    verified (the internal key) and what was stated (the Discord id)."""
-    if not _ae._key_matches(request.headers.get("X-Internal-Key")):
-        _cp_log.info("cheat_page mint refused: no_key")
-        return _ae._evidence_refusal()
-    d = request.headers.get("X-Actor-Discord-Id")
-    if not _discord_id_ok(d):
-        _cp_log.info("cheat_page mint refused: bad_actor")
-        return _ae._evidence_refusal()
-    account, steam = await _linked_account(db, d)
-    if account is None:
-        _cp_log.info("cheat_page mint refused: not_linked")
-        return _ae._evidence_refusal()
-    failed = await account_admits(db, account, steam, d)
-    if failed is not None:
-        _cp_log.info("cheat_page mint refused: %s", failed)
-        return _ae._evidence_refusal()
-    try:
-        token, exp = mint_token(account, steam, d)
-    except ValueError:
-        return _CpJSONResponse(status_code=503, content={"detail": "token_unavailable"})
-    await audit(db, steam, "cheat_page_mint", {"verified": "internal_key", "stated_via": "discord",
-                                               "stated_discord_id": d, "hours": TOKEN_HOURS, "exp": exp})
-    return {"token": token, "expires_at": _ae._iso(exp), "hours": TOKEN_HOURS, "url": page_url(token)}
-
-
-def cp_page_base():
-    """The page's configured address: CHEAT_PAGE_BASE_URL or the default,
-    without a trailing slash. Never built from a request."""
-    return (_cp_os.getenv(BASE_URL_ENV) or BASE_URL_DEFAULT).rstrip("/")
-
-
-def page_url(token):
-    return cp_page_base() + PAGE_PATH + "#t=" + token
 
 
 # -- the window: which games every figure counts (ORDER-5 law 3, C1 and C8) ---------
@@ -3625,78 +3298,3 @@ async def build_players(db, request, now=None):
             # R2 45: the ranking reads one player beyond the limit, so a cut list says so;
             # rm R19: a cut scan may have left a player out, so it says so too
             "more": len(out) > limit or scan_capped}
-
-
-# -- The operator command ------------------------------------------------------------
-
-CP_CLI_ACCOUNT_SQL = "SELECT id, discord_id FROM players WHERE steam_id = :s AND deleted_at IS NULL"
-
-
-async def _mint_cli(steam, hours):
-    """The operator command's mint: the live account of `steam`, its linked
-    Discord id (an account with none is refused), then account_admits, as
-    the login and every read do. The token carries that Discord id."""
-    from database import async_session
-    async with async_session() as db:
-        try:
-            await cp_limits(db)                  # its first statement too runs under the reads' limits
-            row = (await db.execute(_cp_text(CP_CLI_ACCOUNT_SQL), {"s": steam})).mappings().first()
-            if row is None:
-                print("refused: no live account for that steam id", file=_cp_sys.stderr)
-                return 1
-            account, d = str(row["id"]), row["discord_id"]
-            if not _discord_id_ok(d):
-                print("refused: that account has no linked Discord id", file=_cp_sys.stderr)
-                return 1
-            failed = await account_admits(db, account, steam, d)
-        except Exception as exc:         # noqa: BLE001 -- every failed account statement is one refusal
-            print("refused: the account check %s; no token is given" % _cli_cause(exc), file=_cp_sys.stderr)
-            return 1
-        if failed is not None:
-            print("refused: that account is not admitted (%s)" % failed, file=_cp_sys.stderr)
-            return 1
-        try:
-            token, exp = mint_token(account, steam, d, hours)
-        except ValueError:
-            print("refused: a token could not be made (mint_token refused: no signing key, or the hours)",
-                  file=_cp_sys.stderr)
-            return 1
-        try:
-            await audit_write(db, steam, "cheat_page_mint", {"via": "operator", "discord_id": d,
-                                                             "hours": hours, "exp": exp})
-        except Exception as exc:         # noqa: BLE001 -- any failed write is the one refusal below
-            cut = (" (cut by the time limits: a lock held on its table, or a slow statement)"
-                   if cp_query_cancelled(exc) else "")
-            print("refused: the audit row could not be written, so no token is given" + cut, file=_cp_sys.stderr)
-            return 1
-    print(page_url(token))
-    return 0
-
-
-def _cli_cause(exc):
-    """The operator command's stated cause of a failed statement: cut by the
-    reads' limits (cp_query_cancelled), or failed, with its class name only
-    (never the exception's text)."""
-    if cp_query_cancelled(exc):
-        return "was cut by the time limits (a lock held on its table, or a slow statement)"
-    return "failed (%s)" % type(exc).__name__
-
-
-def cli(argv):
-    """`mint --steam ID [--hours N]`: print the page URL with its fragment."""
-    import argparse
-    ap = argparse.ArgumentParser(prog="admin_cheat_page")
-    sub = ap.add_subparsers(dest="cmd", required=True)
-    m = sub.add_parser("mint")
-    m.add_argument("--steam", required=True)
-    m.add_argument("--hours", type=int, default=TOKEN_HOURS)
-    a = ap.parse_args(argv)
-    if not (a.steam.isascii() and a.steam.isdigit()) or not 1 <= a.hours <= TOKEN_HOURS_MAX:
-        print("usage: mint --steam <digits> --hours 1..%d" % TOKEN_HOURS_MAX, file=_cp_sys.stderr)
-        return 2
-    import asyncio
-    return asyncio.run(_mint_cli(a.steam, a.hours))
-
-
-if __name__ == "__main__":
-    _cp_sys.exit(cli(_cp_sys.argv[1:]))
