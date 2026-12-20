@@ -1913,7 +1913,11 @@ async function playerFindings(box,sid,name,days,r,stale){
     const ot=ps.some(function(q){return marks(q)&&q.steam_id!==sid;});
     if(mk)mine.push(f);
     if(ot)other.push(f);});
-  const total=num(r&&r.findings_total);
+  // The /player answer's findings_total counts the findings of ITS rule set. It is this list's total only when
+  // the list was read under that same rule set and never started again; otherwise the list stands on its own
+  // pages (the /findings pages carry no total), so a cut rests on next_before alone.
+  const sameRules=!res.changed&&res.first!==null&&rulesKey(r)===rulesKey(res.first);
+  const total=sameRules?num(r&&r.findings_total):null;
   // A list cut by the page limit or by the server's total clears nobody: each empty list says what was read.
   const n=res.items.length, cut=res.next!==null||(total!==null&&total>n);
   const noneOf=function(tail){return emptyBox(readNote("None among the newest "+plural(n,"finding","findings")+" of "+name+"'s games"+tail,n,total));};

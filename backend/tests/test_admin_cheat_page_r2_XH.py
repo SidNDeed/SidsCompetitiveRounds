@@ -131,7 +131,69 @@ def test_c5_mutants_go_red():
 # ==== end of C5 ====
 
 
+# ==== C8: a player's cut sentence rests on the list's own rule set, never on another rule set's total ====
+
+_CLEAR = "No finding on games that ended in the last 90 days says it is about Player One."
+
+
+def _player_seq(html, pages, rev, total):
+    routes = [("/overview", 200, th._overview()), ("/cheats", 200, th._cheats([])),
+              ("/player", 200, th._player_answer(rules_rev=rev, findings_total=total)),
+              ("/findings", None, [[200, p] for p in pages], "seq")]
+    return _run_seq(html, "#t=tok&player=pone", routes)
+
+
+def check_c8_cut_rests_on_the_lists_own_rule_set(html):
+    fa = th._finding(11, rule="ra", rev="revA", marked="ptwo")
+    fb = th._finding(7, rule="rb", rev="revB", marked="ptwo", match="m2")
+    pa = rj._page_of([fa], "revA", nxt=11)
+    pb = rj._page_of([fb], "revB")
+    # /player counted 201 findings under revA; the list started again and read revB's complete list of one
+    out = _player_seq(html, [pa, pb, pb], "revA", 201)
+    v = out["view"]
+    assert rj._RULES_CHANGED in v, v
+    assert "were not read" not in v and "Showing" not in v, v
+    assert _CLEAR in v, v
+    # no new start, but every page is of another rule set than the /player answer's
+    out = _player_seq(html, [pb], "revA", 201)
+    v = out["view"]
+    assert "were not read" not in v and "Showing" not in v and _CLEAR in v, v
+    # a new start onto the /player answer's own rule set: still the list's own pages only
+    out = _player_seq(html, [pa, pb, pb], "revB", 201)
+    v = out["view"]
+    assert "were not read" not in v and "Showing" not in v and _CLEAR in v, v
+    # control: one rule set throughout keeps the server's total and says what was read
+    fb_a = th._finding(7, rule="rb", rev="revA", marked="ptwo", match="m2")
+    out = _player_seq(html, [rj._page_of([fb_a], "revA")], "revA", 201)
+    v = out["view"]
+    assert ("None among the newest 1 finding of Player One's games says it is about Player One; "
+            "200 more were not read.") in v, v
+    assert "Showing 1 of 201 findings of this player's games." in v, v
+
+
+def test_c8_a_restarted_list_never_borrows_the_first_answers_total():
+    check_c8_cut_rests_on_the_lists_own_rule_set(page.CHEAT_PAGE_HTML)
+
+
+_C8_FIX = "const sameRules=!res.changed&&res.first!==null&&rulesKey(r)===rulesKey(res.first);"
+MUTANTS_C8 = [
+    (check_c8_cut_rests_on_the_lists_own_rule_set, _C8_FIX, "const sameRules=true;"),
+    # the new start no longer drops the total
+    (check_c8_cut_rests_on_the_lists_own_rule_set, _C8_FIX,
+     "const sameRules=res.first!==null&&rulesKey(r)===rulesKey(res.first);"),
+    # the rule set comparison taken out
+    (check_c8_cut_rests_on_the_lists_own_rule_set, _C8_FIX, "const sameRules=!res.changed&&res.first!==null;"),
+]
+
+
+def test_c8_mutants_go_red():
+    _check_mutants(MUTANTS_C8)
+
+# ==== end of C8 ====
+
+
 # The lane's step tool (red on the base, green on the tree, every mutant red) reads this table.
 STEPS = {
     "C5": ("html", [check_c5_both_marked_in_both_lists], MUTANTS_C5),
+    "C8": ("html", [check_c8_cut_rests_on_the_lists_own_rule_set], MUTANTS_C8),
 }
