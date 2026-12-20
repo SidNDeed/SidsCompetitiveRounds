@@ -1,9 +1,9 @@
 """The server door of the mod's in-game Cheats tab (Admin group of the mod's
 menu): six admin GET reads under /api/v1/admin/cheat-tab/, each answering
-the body the matching cheat page read (admin_cheat_page.py) builds, unchanged.
+the body the matching build function of admin_cheat_page.py builds, unchanged.
 
 What each read requires, in this order:
-  1. the cheat page reads' statement and lock time limits for the open
+  1. admin_cheat_page's statement and lock time limits for the open
      transaction (admin_cheat_page.cp_limits);
   2. main._require_admin, the gate of GET /api/v1/admin/flagged-matches:
      `admin_steam_id` on the admin roster and under no active ban (403
@@ -11,14 +11,15 @@ What each read requires, in this order:
      `admin:{admin_steam_id}:{action}:{target}` (403 "Bad admin signature").
      The action words and targets are CT_ACTIONS and CT_TARGET_PARAM below; a
      read of no target signs the empty target;
-  3. the page read's own steps after its token door, by the page's own
-     functions: for the game read, the player read and the findings read with
-     a player filter (admin_cheat_page.CP_TARGETS) the admin_actions audit row
-     (page_audit), committed before any row of the target is read, its actor
-     the verified admin; the read's 400 when its parsing refused an argument;
-     the read's snapshot (begin_snapshot); the read's build function.
-No page token and no https rule: the caller is the mod, which signs as every
-admin GET of the mod does. The tab's player read names the player `steam_id`
+  3. admin_cheat_page's own entry steps: for the game read, the player read and
+     the findings read with a player filter (page_read_audited, the reads of
+     admin_cheat_page.CP_TARGETS) the admin_actions audit row (page_audit),
+     committed before any row of the target is read, its actor the verified
+     admin; the read's 400 when its parsing refused an argument; the read's
+     snapshot (begin_snapshot; page_read for a read of no target); then the
+     read's build function.
+The caller is the mod, which signs as every admin GET of the mod does. The
+tab's player read names the player `steam_id`
 where the page's read names it `id` (_ct_page_view); every other argument has
 the page's name, bounds and default.
 """
@@ -117,32 +118,29 @@ async def _ct_door(request: _CtRequest, db, read: str, admin_steam_id: str, sign
 
 
 async def _ct_audited(view: _CtRequest, db, read: str, actor: str):
-    """Step 3 up to the build, for a read of CP_TARGETS: page_audit, the
-    read's 400, begin_snapshot. Returns the page's parsed values."""
+    """Step 3 up to the build, for a read of CP_TARGETS (page_read_audited).
+    Returns the parsed values."""
     parsed = _ct_cp.cp_args(view, read)
-    await _ct_cp.page_audit(view, db, read, actor, parsed)
-    if parsed[1] is not None:
-        raise parsed[1]
-    await _ct_cp.begin_snapshot(db)
+    await _ct_cp.page_read_audited(view, db, read, actor, parsed)
     return parsed[0]
 
 
 @cheat_tab_router.get(CT_ROOT + "/overview", tags=["Admin"])
 async def cheat_tab_overview(request: _CtRequest, admin_steam_id: str = _CtQuery(...),
                              hmac_signature: str = _CtQuery(None), db: _CtAsyncSession = _CtDepends(_ct_get_db)):
-    await _ct_door(request, db, "overview", admin_steam_id, hmac_signature)
+    actor = await _ct_door(request, db, "overview", admin_steam_id, hmac_signature)
     # the page's overview takes no window (its windows are fixed); `days` is
     # held to the page's bounds all the same, so a bad one is 400
     _ct_cp._days(_ct_page_view(request, "overview"), 7)
-    await _ct_cp.begin_snapshot(db)
+    await _ct_cp.page_read(request, db, "overview", actor)
     return await _ct_cp.build_overview(db)
 
 
 @cheat_tab_router.get(CT_ROOT + "/cheats", tags=["Admin"])
 async def cheat_tab_cheats(request: _CtRequest, admin_steam_id: str = _CtQuery(...),
                            hmac_signature: str = _CtQuery(None), db: _CtAsyncSession = _CtDepends(_ct_get_db)):
-    await _ct_door(request, db, "cheats", admin_steam_id, hmac_signature)
-    await _ct_cp.begin_snapshot(db)
+    actor = await _ct_door(request, db, "cheats", admin_steam_id, hmac_signature)
+    await _ct_cp.page_read(request, db, "cheats", actor)
     return await _ct_cp.build_cheats(db, _ct_cp._days(_ct_page_view(request, "cheats"), 30))
 
 
@@ -158,8 +156,8 @@ async def cheat_tab_findings(request: _CtRequest, admin_steam_id: str = _CtQuery
 @cheat_tab_router.get(CT_ROOT + "/players", tags=["Admin"])
 async def cheat_tab_players(request: _CtRequest, admin_steam_id: str = _CtQuery(...),
                             hmac_signature: str = _CtQuery(None), db: _CtAsyncSession = _CtDepends(_ct_get_db)):
-    await _ct_door(request, db, "players", admin_steam_id, hmac_signature)
-    await _ct_cp.begin_snapshot(db)
+    actor = await _ct_door(request, db, "players", admin_steam_id, hmac_signature)
+    await _ct_cp.page_read(request, db, "players", actor)
     return await _ct_cp.build_players(db, _ct_page_view(request, "players"))
 
 

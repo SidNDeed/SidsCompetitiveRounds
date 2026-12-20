@@ -206,7 +206,7 @@ def test_a_target_read_writes_one_audit_row_by_the_admin_before_the_build(door, 
     st, body, _r = _call(read)
     assert st == 200, body
     (row,) = db.inserts()
-    assert row["admin"] == ADMIN and row["action"] == "cheat_page_read"
+    assert row["admin"] == ADMIN and row["action"] == "cheat_tab_read"
     details = json.loads(row["details"])
     assert details["shape"] == read
     assert "hmac_signature" not in details["asked"] and "admin_steam_id" not in details["asked"]

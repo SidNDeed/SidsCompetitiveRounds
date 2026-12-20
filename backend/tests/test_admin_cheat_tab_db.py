@@ -2,12 +2,12 @@
 
 The case, the made-up rules and the made-up data set are the cheat page's own
 (test_admin_cheat_page_db.py: its `live` and `data` fixtures). The clock of the
-page's builders (admin_cheat_page._cp_now) is held at one instant, so a tab
-read and a page read of the same query answer the same bytes:
+builders (admin_cheat_page._cp_now) is held at one instant, so a tab read and
+a direct call of the same read and query answer the same bytes:
 
-  * each of the six reads: the tab's body (admin signature) equals the page's
-    body (page token) for the same query, the player named `steam_id` on the
-    tab and `id` on the page;
+  * each of the six reads: the tab's body (admin signature) equals the body of
+    the read called directly (cheat_page_direct.call) for the same query, the
+    player named `steam_id` on the tab and `id` in the direct call;
   * the tab's game and player reads write one admin_actions row each, its
     actor the signing admin, its target the game or the player;
   * with another action's signature, or from a steam id off the roster, the
@@ -23,7 +23,8 @@ from datetime import datetime, timezone
 import pytest
 
 import admin_cheat_page as cp
-from test_admin_cheat_page_db import S_ADMIN, S_A, _audits, _call, data, live  # noqa: F401 (fixtures)
+import cheat_page_direct
+from test_admin_cheat_page_db import S_ADMIN, S_A, _audits, data, live  # noqa: F401 (fixtures)
 
 SECRET = "made-up-tab-secret"
 NOW = datetime(2026, 12, 20, 12, 0, 0, tzinfo=timezone.utc)
@@ -64,11 +65,11 @@ def _cases(data):
             ("game", {"match_id": data.g1}, {"match_id": data.g1})]
 
 
-def test_each_tab_read_answers_the_page_reads_body_byte_for_byte(held, data):
+def test_each_tab_read_answers_the_direct_reads_body_byte_for_byte(held, data):
     seen = []
     for read, tab_q, page_q in _cases(data):
         st, body, raw = held.run(_tab(read, **tab_q))
-        pst, pbody = held.run(_call(cp.API_ROOT + "/" + read, held.token, **page_q))
+        pst, pbody = held.run(cheat_page_direct.call(held.sm, read, S_ADMIN, **page_q))
         assert (st, pst) == (200, 200), (read, body, pbody)
         assert body == pbody, read
         import json

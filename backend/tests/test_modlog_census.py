@@ -53,7 +53,7 @@ import modlog_census as C  # noqa: E402
 WRITER = "_modlog_write"
 MODULE_FILES = {m: os.path.join(API, m + ".py") for m in
                 ("main", "admin_evidence", "tournaments", "mail_discord", "match_hold",
-                 "auto_logs", "title_ladders", "admin_cheat_page",    # the cheat page (2026-12-20)
+                 "auto_logs", "title_ladders", "admin_cheat_page",   # the cheat reads' audit write (2026-12-20)
                  "admin_cheat_tab")}   # the mod's Cheats tab (2026-12-20)
 
 
@@ -234,7 +234,7 @@ def test_main_has_no_other_writer_of_admin_actions():
     ev = open(MODULE_FILES["admin_evidence"], encoding="utf-8").read()
     assert ev.count("INSERT INTO admin_actions") == 1   # _audit, the evidence report's read audit
     cp = open(MODULE_FILES["admin_cheat_page"], encoding="utf-8").read()
-    assert cp.count("INSERT INTO admin_actions") == 1   # CP_AUDIT_SQL, run by audit_write (the cheat page)
+    assert cp.count("INSERT INTO admin_actions") == 1   # CP_AUDIT_SQL, run by audit_write (the cheat reads)
 
 
 def test_words_that_name_no_player_are_called_without_players_and_420_agrees():
@@ -783,9 +783,6 @@ CLOSED = {
         "a read that also keeps the server's own state on the way (a cache, a heartbeat, a poll's step, a delivery attempt, a session refresh), changing no moderator state on a player",
         (
             ('GET', '/api/v1/achievements/{key}/earners'),
-            ('GET', '/api/v1/admin/cheat-page/findings'),
-            ('GET', '/api/v1/admin/cheat-page/game'),
-            ('GET', '/api/v1/admin/cheat-page/player'),
             ('GET', '/api/v1/admin/cheat-tab/findings'),
             ('GET', '/api/v1/admin/cheat-tab/game'),
             ('GET', '/api/v1/admin/cheat-tab/player'),
@@ -863,7 +860,6 @@ CLOSED = {
             ('POST', '/api/v1/internal/chat/bridge'),
             ('POST', '/api/v1/internal/chat/mirrors'),
             ('POST', '/api/v1/internal/chat/mod-actions/ack'),
-            ('POST', '/api/v1/internal/cheat-page/session'),
             ('POST', '/api/v1/internal/lfp-pings/ack'),
             ('POST', '/api/v1/internal/logs/auto/prune'),
             ('POST', '/api/v1/internal/mail/relay-pref'),
@@ -884,10 +880,9 @@ CLOSED = {
         ),
     ),
 }
-# The cheat page (2026-12-20): read_upkeep 60 -> 63 by its game, player and findings reads (each writes one
-# read-audit row when it names a game or a player), service 27 -> 28 by the bot's mint of a page token.
-# The mod's Cheats tab (2026-12-20): read_upkeep 63 -> 66 by its game, player and findings reads (the same rows).
-CLOSED_LENGTHS = {'automatic': 1, 'config': 25, 'gameplay': 93, 'own': 65, 'read_upkeep': 66, 'service': 28}
+# The mod's Cheats tab (2026-12-20): read_upkeep 60 -> 63 by its game, player and findings reads (each
+# writes one read-audit row when it names a game or a player).
+CLOSED_LENGTHS = {'automatic': 1, 'config': 25, 'gameplay': 93, 'own': 65, 'read_upkeep': 63, 'service': 27}
 
 
 def closed_failures(census=None):

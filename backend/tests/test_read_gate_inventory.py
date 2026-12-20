@@ -245,13 +245,7 @@ def test_read_gate_inventory(capsys):
     assert sum(counts.values()) == len(gets)
     for t in read_gate.OPEN:
         assert read_gate.OPEN[t].strip()
-    # Ten open paths (cheat page, finding 51 of its round 1): main's nine plus
-    # GET /admin/cheats, the cheat page's document path (its HTML shell
-    # carries no data; every data call it makes requires the page token).
-    # Measured on the main-based tree, 2026-12-20: OPEN 10 of 215 GET routes.
-    # The same change lists the page's findings read as a writing read in
-    # read_gate.WRITE_REVIEWED, beside its game and player reads.
-    assert counts[read_gate.C_OPEN] == len(read_gate.OPEN) == 10
+    assert counts[read_gate.C_OPEN] == len(read_gate.OPEN) == 9
 
 
 def test_session_review_controls():
