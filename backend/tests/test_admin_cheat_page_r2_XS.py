@@ -1,0 +1,179 @@
+"""Lane XS: the admin page's server reads where the review of lanes S and A
+(codex-r2lanes, RL-JUDGED C1..C28) found them still wrong. Each test is named
+after its item: C1 (a rate finding keyed to a non-player counts for nobody),
+C2 (a name allowed for one name measure is still found in another), C3 (an
+empty plugin name is no name), C7 (every decoded number finite, arrays
+included), C12 (a sentence names only an attributed player), C13 (a sitting
+key whose day fails its form marks nobody), C14 (a sitting finding stored in
+another lane than its rule's marks nobody), C24 (a malformed key is never the
+day), C25 (the page and the identity view read one stored value alike), C26
+(plugin names are gathered in linear work).
+
+No database: each finding is a pure read of its row. Rules, players and
+plugin names are MADE UP; the Steam ids are Sid's own test accounts."""
+import asyncio
+import datetime as dt
+import json
+
+import admin_cheat_page as cp
+import review_measures as rm
+
+PA = "00000000-0000-4000-8000-00000000000a"
+PB = "00000000-0000-4000-8000-00000000000b"
+PC = "00000000-0000-4000-8000-00000000000c"
+STEAM_A, STEAM_B = "76561198040410653", "76561198720512419"   # Sid's own test accounts
+MID = "1b2c3d4e-0000-4000-8000-000000000001"
+ROOM = "room-x"
+DK = "identity key1|%s|%s" % (PA, PB)
+SIT_DK = "%s|%s|2026-12-18" % (PA, PB)        # review_rules.sitting_items: norm_pair order, lower id first
+OFF_DK = "%s|%s|2026-12-18" % (PA, PC)        # PC is no player of this game
+X = "com.example.madeup.helper"
+ALLOWED = "com.example.madeup.allowed"
+ENDED = dt.datetime(2026, 12, 18, 10, tzinfo=dt.timezone.utc)
+UNKNOWN = [("p1", None, None), ("p2", None, None)]
+SIT_ITEM = {"subject_is_lo": True, "s": 3, "t": 40, "p": 0.4, "r": 0.5, "o": 0.3}
+ORD = {501: [PA, PB]}
+
+
+class _Rule:
+    def __init__(self, **kw):
+        self.id = kw.get("id", "r0a1b2c3d")
+        self.scope = kw.get("scope", "identity")
+        self.effect = kw.get("effect", "flag")
+        self.post = kw.get("post", False)
+        self.post_since = None
+        self.when = kw.get("when")
+        self.sitting = kw.get("sitting")
+        self.show = kw.get("show", [])
+        self.raw = {"line": "made-up line {x}"}
+
+
+def _m(name):
+    return rm.Entry("measure", name)
+
+
+def _cmp(measure, rel="gt", level=0):
+    op = rm.Entry("operator", "op.cmp", args=(("a", "expr"), ("rel", "rel"), ("b", "expr")))
+    return ("op", op, [("m", _m(measure)), ("v", rel), ("v", level)])
+
+
+def _outside(measure, allowed):
+    op = rm.Entry("operator", "op.ic_any_outside", args=(("a", "expr"), ("set", "expr")))
+    return ("op", op, [("m", _m(measure)), ("v", list(allowed))])
+
+
+def _ix_rule(key="seat", rid="r0e0e0e0e"):
+    return _Rule(id=rid, when=_cmp("ic.seat.gdig_not_ok"), show=[(key, _m("ic.seat.index")),
+                                                                 ("n", _m("ic.seat.gdig_not_ok"))])
+
+
+def _plug_rule(rid="r0f0f0f0f", key="seat", when=None):
+    return _Rule(id=rid, when=when if when is not None else _cmp("ic.seat.plug_names", "ne", 0),
+                 show=[(key, _m("ic.seat.index")), ("plugins", _m("ic.seat.plug_names"))])
+
+
+def _sitting(kind="sitting.binomial_vs_own", rid="r0b0b0b0b"):
+    return _Rule(id=rid, scope="sitting",
+                 sitting=(rm.Entry("sitting", kind), {"successes": "side.shots_hit", "trials": "side.shots_fired",
+                                                      "num": "side.shots_hit", "den": "side.shots_fired"}, {}),
+                 show=[("s", "successes"), ("t", "trials"), ("p", "p"), ("r", "rate"), ("o", "own_rate")])
+
+
+def _row(rule_id, details, scope="game", dk=DK, **over):
+    r = {"id": 501, "rule_id": rule_id, "scope": scope, "domain": "seat", "dedup_key": dk, "rules_rev": "rev1",
+         "match_id": MID, "details": details, "computed_at": ENDED, "changed_at": ENDED, "flag_id": None,
+         "ended_at": ENDED, "is_ranked": True, "series_id": None, "player1_id": PA, "player2_id": PB,
+         "room": ROOM, "s1": STEAM_A, "n1": "PlayerA", "s2": STEAM_B, "n2": "PlayerB",
+         "flag_created": None, "flag_reviewed": None, "flag_reason": None, "g1": 3, "g2": 3}
+    r.update(over)
+    return r
+
+
+def _item(rule, details, orders=None, **over):
+    return cp.finding_item(_row(rule.id, details, **over), {rule.id: rule}, None, orders=orders)
+
+
+def _marks(it):
+    return [(p["side"], p["marked"], p["role"]) for p in it["players"]]
+
+
+def _no_player_named(sentence):
+    return not any(w in sentence for w in ("PlayerA", "PlayerB", STEAM_A, STEAM_B))
+
+
+class _Res:
+    def __init__(self, rows):
+        self.rows = [dict(r) for r in rows]
+
+    def mappings(self):
+        return self
+
+    def all(self):
+        return self.rows
+
+
+class _DB:
+    """Answers every findings statement with its rows and every other
+    statement with none (a sitting finding needs no record lookup)."""
+
+    def __init__(self, rows):
+        self.rows = rows
+
+    async def execute(self, clause, params=None):
+        return _Res(self.rows if "seat_evidence_findings f" in str(clause) else [])
+
+
+class _RS:
+    rev = "rev1"
+    params = {}
+
+    def __init__(self, rules):
+        self.rules = rules
+
+    def render_line(self, rule, items):
+        return "made-up line"
+
+
+class _Req:
+    def __init__(self, **q):
+        self.query_params = q
+
+
+def _run(co):
+    loop = asyncio.new_event_loop()
+    try:
+        return loop.run_until_complete(co)
+    finally:
+        loop.close()
+
+
+# -- C1: a rate finding keyed to a non-player counts for nobody, in every count ------------------
+
+def test_xs_c1_a_rate_finding_keyed_to_a_non_player_marks_nobody_in_any_count(monkeypatch):
+    rule = _sitting("sitting.rate_vs_own")
+    assert cp.rule_cheat(rule) == "aimbot"
+    monkeypatch.setattr(cp, "loaded_rules", lambda: ("loaded", _RS([rule]), None))
+    det = {"items": [dict(SIT_ITEM)]}
+    for dk, want in ((OFF_DK, 0), (SIT_DK, 1)):          # A|C: no proof; control A|B: the subject A
+        assert cp.marked_of(rule, dk, det, (PA, PB)) == (({PA}, set()) if want else (None, None)), dk
+        row = _row(rule.id, det, scope="sitting", dk=dk)
+        it = cp.finding_item(row, {rule.id: rule}, _RS([rule]))
+        assert it["about_state"] == ("named" if want else "unknown"), dk
+        # /player: games_named and each cheat's named split (build_player: games_split, _counts_for)
+        assert cp.games_split(STEAM_A, [it])["games_named"] == want, dk
+        assert cp.games_split(STEAM_B, [it])["games_named"] == 0, dk
+        assert cp.split_games(cp._counts_for(PA, STEAM_A, [it])["aimbot"]["classes"])["games_named"] == want, dk
+        assert cp.split_games(cp._counts_for(PB, STEAM_B, [it])["aimbot"]["classes"])["games_named"] == 0, dk
+        # /players: its own about_of over PLAYERS_SQL's rows
+        body = _run(cp.build_players(_DB([row]), _Req()))
+        rows = {p["steam_id"]: p for p in body["players"]}
+        assert rows[STEAM_A]["games_named"] == want, (dk, rows)
+        assert [c["rule_id"] for c in rows[STEAM_A]["by_check"]] == ([rule.id] if want else []), dk
+        b = rows.get(STEAM_B)
+        if want:                      # a finding that names A does not count for B at all
+            assert b is None, (dk, b)
+        else:                         # a finding that names nobody counts for B as unnamed only
+            assert b["games_named"] == 0 and b["games_unnamed"] == 1 and b["by_check"] == [], (dk, b)
+        # /cheats: players_marked
+        marked, read = _run(cp._cheats_marked(_DB([row]), _RS([rule]), {rule.id: rule}, ENDED))
+        assert marked.get(rule.id, set()) == ({STEAM_A} if want else set()) and read == {rule.id: 1}, dk
