@@ -173,13 +173,13 @@ def check_36_a_later_page_of_another_rule_set_restarts_the_list(html):
             [200, _page_of([fc], "revA")]]
     out = _run(html, "#t=tok&tab=findings", routes[:2] + [("/findings", None, seq2, "seq")])
     assert "Label ra" not in out["view"] and _RULES_CHANGED in out["view"], out["view"]
-    # A rule set that keeps changing: at most two new starts, then the list keeps one rule set's pages and says
-    # older ones were not loaded.
+    # A rule set that keeps changing: at most two new starts, then the list shows no finding and says why
+    # (RL-JUDGED C6).
     flip = [[200, _page_of([fa], "revA", nxt=11)], [200, _page_of([fb], "revB", nxt=7)]] * 4
     out = _run(html, "#t=tok&tab=findings", routes[:2] + [("/findings", None, flip, "seq")])
     v = out["view"]
     assert len([c for c in out["calls"] if "/findings" in c]) == 6, out["calls"]
-    assert "Label rb" not in v and "Label ra" in v and _RULES_CHANGED in v and "older ones were not loaded" in v, v
+    assert "Label rb" not in v and "Label ra" not in v and "the rule set kept changing" in v and "Retry" in v, v
     # The player view's lists come from the same loader.
     seqp = [[200, _page_of([fa], "revA", nxt=11)], [200, _page_of([fb], "revB")], [200, _page_of([fc], "revB")]]
     routes_p = [("/overview", 200, th._overview()), ("/cheats", 200, th._cheats([])),

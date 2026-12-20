@@ -252,3 +252,39 @@ def check_c11_no_view_shows_an_older_cheat_list_than_one_seen(html):
 
 def test_xj_c11_no_view_shows_an_older_cheat_list_than_one_seen():
     check_c11_no_view_shows_an_older_cheat_list_than_one_seen(page.CHEAT_PAGE_HTML)
+
+
+# ── C6: a rule set that keeps changing: no list mixes or keeps a left rule set ─
+_UNSETTLED = "the rule set kept changing while the list was loading, so no findings are shown."
+
+
+def check_c6_a_rule_set_that_keeps_changing_shows_no_findings(html):
+    fa = th._finding(11, rule="ra", rev="revA")
+    fb = th._finding(7, rule="rb", rev="revB", match="m2")
+    pa = tj._page_of([fa], "revA", nxt=11)
+    # The third mismatch is a refused rule set (the reviewer's case).
+    seq = [[200, pa], [200, tj._page_of([fb], "revB")], [200, pa], [200, tj._page_of([fb], "revB")],
+           [200, pa], [200, tj._page_of([], "revA", state="refused")]]
+    base = [("/overview", 200, th._overview()), ("/cheats", 200, th._cheats([]))]
+    out = _run(html, "#t=tok&tab=findings", base + [("/findings", None, seq, "seq")])
+    v = out["view"]
+    assert len([c for c in out["calls"] if "/findings" in c]) == 6, out["calls"]
+    assert "Label ra" not in v and "Label rb" not in v, v
+    assert _UNSETTLED in v and "Retry" in v, v
+    # The player view's lists come from the same loader: the same, and nothing there clears a player.
+    out = _run(html, "#t=tok&player=pone", base + [("/player", 200, th._player_answer()),
+                                                   ("/findings", None, seq, "seq")])
+    v = out["view"]
+    assert "Label ra" not in v and "Label rb" not in v and _UNSETTLED in v, v
+    # The three lists (and their empty-state sentences) are not drawn at all: the error stands in their place.
+    for clearing in ("Findings about the other player", "In this player's games, nobody named",
+                     "Nothing fired on this player", "No finding on games", "None among"):
+        assert clearing not in v, (clearing, v)
+    # Control: one change, then the new rule set's pages: the list loads again and shows them.
+    seq2 = [[200, pa], [200, tj._page_of([fb], "revB")], [200, tj._page_of([fb], "revB")]]
+    out = _run(html, "#t=tok&tab=findings", base + [("/findings", None, seq2, "seq")])
+    assert "Label rb" in out["view"] and _UNSETTLED not in out["view"], out["view"]
+
+
+def test_xj_c6_a_rule_set_that_keeps_changing_shows_no_findings():
+    check_c6_a_rule_set_that_keeps_changing_shows_no_findings(page.CHEAT_PAGE_HTML)

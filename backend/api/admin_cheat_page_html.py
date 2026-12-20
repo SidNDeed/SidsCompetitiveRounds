@@ -878,6 +878,7 @@ function errorText(what,e){
   const s=e&&typeof e.status==="number"?e.status:null;
   if(s===503&&e.message===SLOW_DETAIL)return SLOW_TEXT;
   if(s===503&&e.message===AUDIT_DETAIL)return "Could not load "+what+": the server could not write its audit record, so it showed nothing; retry in a minute.";
+  if(s===-2&&e.message===RULES_UNSETTLED)return "Could not load "+what+": the rule set kept changing while the list was loading, so no findings are shown. Retry in a minute.";
   if(s===0)return "Could not load "+what+": the server could not be reached. Check the connection and retry.";
   if(s===-1)return "Could not load "+what+": the server's answer could not be read.";
   const w=STATUS_WORDS[s]||"the server answered with an error";
@@ -1691,10 +1692,11 @@ const GROUP_OPEN_MAX=20, GROUP_PAGES=10;
 // Every finding of a window, newest first, in pages of 200 (at most GROUP_PAGES). null when the view went stale;
 // next is not null when older findings were left unloaded.
 // A list holds the findings of ONE rule set: the rules_rev and rules_state of its first page. A later page of
-// another is never appended; the list is emptied and read again from the newest (at most RULES_RESTARTS times;
-// after that it keeps the pages it has of one rule set, and next stays set, so the view says older ones were not
-// loaded). changed: the rule set changed while the list was loading (the view says so in RULES_CHANGED_TEXT).
-const RULES_RESTARTS=2;
+// another is never appended; the list is emptied and read again from the newest, at most RULES_RESTARTS times.
+// One more change throws ApiError(-2,RULES_UNSETTLED): the caller's fail() then shows no finding at all, only
+// errorText's sentence and a retry, so no list mixes rule sets or shows one the server has left. changed: the rule
+// set changed while the list was loading (the view says so in RULES_CHANGED_TEXT).
+const RULES_RESTARTS=2, RULES_UNSETTLED="rules_unsettled";
 const RULES_CHANGED_TEXT="The rule set changed while this list was loading, so the list was loaded again from the start.";
 function rulesKey(r){const v=function(x){return (x===undefined||x===null)?"":String(x);};
   return v(r&&r.rules_rev)+"|"+v(r&&r.rules_state);}
@@ -1706,7 +1708,7 @@ async function loadAllFindings(params,stale){
     if(stale())return null;
     if(first!==null&&rulesKey(r)!==rulesKey(first)){
       changed=true;
-      if(restarts>=RULES_RESTARTS)break;
+      if(restarts>=RULES_RESTARTS)throw new ApiError(-2,RULES_UNSETTLED);
       restarts++;items=[];next=null;pages=0;first=null;continue;
     }
     if(first===null)first=r;
