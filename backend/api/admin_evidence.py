@@ -1427,34 +1427,13 @@ def _aer_fail(status, word, headers=None):
     raise HTTPException(status_code=status, detail=word, headers=headers)
 
 
-async def admin_roster_has(db, steam_id):
-    """The account is on the admin roster (`admin_users`, as main._is_admin).
-    Shared by this report's gate and the cheat page (admin_cheat_page.py)."""
+async def _aer_is_admin(db, steam_id):
+    """The account is on the admin roster (`admin_users`, as main._is_admin):
+    the one authority this report accepts (#447)."""
     from sqlalchemy import text
     row = (await db.execute(text("SELECT 1 FROM admin_users WHERE steam_id = :s"),
                             {"s": steam_id})).first()
     return row is not None
-
-
-def actor_id_well_formed(d):
-    """An actor Discord id: 1 to ACTOR_ID_MAX_DIGITS ASCII digits."""
-    return (d is not None and 1 <= len(d) <= AER_CONTRACT_BOUNDS["ACTOR_ID_MAX_DIGITS"]
-            and d.isascii() and d.isdigit())
-
-
-async def linked_live_steam(db, discord_id):
-    """The steam id of the live account linked to this Discord id, or None.
-    Shared by this report's gate and the cheat page."""
-    from sqlalchemy import text
-    return (await db.execute(text(
-        "SELECT steam_id FROM players WHERE discord_id = :d AND deleted_at IS NULL"),
-        {"d": discord_id})).scalar()
-
-
-async def _aer_is_admin(db, steam_id):
-    """The account is on the admin roster: the one authority this report
-    accepts (#447)."""
-    return await admin_roster_has(db, steam_id)
 
 
 async def _evidence_gate(request, db):
@@ -1463,11 +1442,15 @@ async def _evidence_gate(request, db):
     to ACTOR_ID_MAX_DIGITS ASCII digits, linked to a live account, and that
     account on the admin roster; returns the account's steam id. Any failure
     is the same `403 refused`."""
+    from sqlalchemy import text
     d = request.headers.get("X-Actor-Discord-Id")
-    if not actor_id_well_formed(d):
+    if (d is None or not 1 <= len(d) <= AER_CONTRACT_BOUNDS["ACTOR_ID_MAX_DIGITS"]
+            or not d.isascii() or not d.isdigit()):
         _refuse_class("bad_actor")
         _aer_fail(403, REFUSED)
-    steam = await linked_live_steam(db, d)
+    steam = (await db.execute(text(
+        "SELECT steam_id FROM players WHERE discord_id = :d AND deleted_at IS NULL"),
+        {"d": d})).scalar()
     if not steam:
         _refuse_class("not_linked")
         _aer_fail(403, REFUSED)
