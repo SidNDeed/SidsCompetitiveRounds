@@ -489,7 +489,7 @@ def test_r2_22_a_key_shared_with_more_pairs_than_the_bound_is_cut(live):
 
 def test_r2_22_g2_an_overview_past_the_deadline_before_its_first_finding_read_sends_it_not(live, monkeypatch):
     last_pass = "max(processed_at) at FROM"                       # written out: LAST_PASS_SQL's text
-    first_finding = "SELECT min(computed_at) FROM seat_evidence_findings"
+    first_finding = "SELECT min(computed_at) FROM (SELECT * FROM seat_evidence_findings"
     Seed(live)
     n = len(live.stmts)
     _get(live, "overview")                                        # control: the statement is sent at all

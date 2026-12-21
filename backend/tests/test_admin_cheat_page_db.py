@@ -805,7 +805,8 @@ SQL_BUILDERS = {"_days_sql", "_coverage_sql", "_judged_sql", "_records_sql", "_j
 # statement: 23 *_SQL strings, ORDER_SQL and GAME_ROW_SQL, 8 lane statements, 1 inline.
 # Round rx added the declared-cheat read: RULE_CHEAT_TABLE_SQL and RULE_CHEAT_SQL (25 *_SQL strings), then
 # PAIR_RECORDS_SQL, the two seat records of a seat-lane finding (26).
-MODULE_STATEMENTS = 37
+# Ruling R4 added the authority read, ACTIVE_RULES_SQL (27).
+MODULE_STATEMENTS = 38
 
 # A seat-lane check showing a measure whose state reads the finding's two seat records (PAIR_MEASURES).
 R_PAIR = "r0d0c0301"
@@ -897,12 +898,18 @@ def test_the_census_holds_every_statement_of_the_module():
     assert len(borrowed_statements()) == 2
 
 
+async def _authority_read(sm):
+    async with sm() as db:
+        await cp_active.real_active_rules(db)
+
+
 def test_every_statement_of_the_module_was_executed(live, data):
     # one more pass of every read, so that the test stands on its own
     _get(live, "overview"), _get(live, "cheats"), _get(live, "findings", player=data.sa)
     _get(live, "players"), _get(live, "player", id=data.sa)
     _get(live, "game", match_id=data.g1.replace("-", "")[:12])
     pair_pass(live, data, [{"b": 0}])                  # PAIR_RECORDS_SQL: a seat-lane finding with a pair measure
+    live.run(_authority_read(live.sm))                 # ACTIVE_RULES_SQL: this case names its rule set through cp_active
     ran = {_norm_run(s) for s in live.stmts}
     mine = module_statements()
     never = sorted(n for n, s in mine.items() if _norm_src(s) not in ran)

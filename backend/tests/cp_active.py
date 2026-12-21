@@ -9,6 +9,8 @@ none, are proven against PostgreSQL in test_rx_mr4_db.py, never through this hel
 
 import admin_cheat_page as cp
 
+real_active_rules = cp.active_rules          # the page's own read, for a case that runs it beside use()
+
 
 def use(mp, rules):
     """`rules()` -> (word, ruleset or None, reason), as loaded_rules gives it; `mp` a monkeypatch."""
