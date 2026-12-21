@@ -68,9 +68,10 @@ def _walk(rs, keys, monkeypatch, session):
 
 def test_rv_16_a_four_hundred_digit_integer_never_ends_the_count(rs, monkeypatch):
     tally = _walk(rs, [rcs.KEY_GAP, rcs.KEY_QUIET], monkeypatch, _BigSession)
-    assert tally.domains.get("seat") == {"walked": 2, "skipped": {}}, tally.domains
+    # rx W7: the huge record is outside its stored shape, so its game is unreadable, as the live pass reads it
+    assert tally.domains.get("seat") == {"walked": 1, "skipped": {"unreadable": 1}}, tally.domains
     # the quiet game after it was counted as well: the walk went on past the huge value
-    assert rcs.base.counts(tally).get(kit.ID_NOT_GAP)[0] == 2
+    assert rcs.base.counts(tally).get(kit.ID_NOT_GAP)[0] == 1
 
 
 def test_rv_16_calib_value_takes_every_finite_number_and_no_other():

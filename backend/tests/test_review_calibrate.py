@@ -1164,7 +1164,8 @@ def test_the_days_cutoff_is_computed_in_utc_and_bound_as_a_time_stamp_with_zone(
 def test_a_purged_record_is_skipped_by_its_own_word(planted):
     _path, rs = planted
     sess = RecordingSession()
-    sess.card_rec = {k: v for k, v in sess.card_rec.items() if k != ce.LIST_KEYS[0]}
+    # the retention purge takes every list together (one list gone alone is outside the stored shape)
+    sess.card_rec = {k: v for k, v in sess.card_rec.items() if k not in ce.LIST_KEYS}
     tally = run(rc.walk_db(rs, lambda: sess, 41))
     assert tally.domains["card"] == {"walked": 0, "skipped": {"purged": 1}}
 

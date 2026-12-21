@@ -1072,6 +1072,10 @@ class DbFetch:
         digests = {r["pool_digest"] for r in rows if r["pool_digest"]}
         registry = await ce._registry(db, digests, {})
         records = ce._records(_calib_readable(named))
+        # rx W7 (sibling): the live shape check, before the purge check (card_evidence.py:700): the game is
+        # the pass's fault of its records, counted like a view that raised
+        if any(ce.card_record_fault(r["rec"]) is not None for r in records):
+            return _skip("fault")
         if any(not ce._has_lists(r["rec"]) for r in records):
             return _skip("purged")
         report = await ce._report(db, match["id"])
@@ -1100,9 +1104,13 @@ class DbFetch:
         named, _other = se.attached_records(rows, match)
         if not named:
             return _skip("unnamed")
+        views = await ice.ice_views(db, key, _calib_readable(named))
+        # rx W7 (sibling): the live shape check, after the views and before the purge check
+        # (identity_clock_evidence.py:644, 678): a record outside its stored shape makes the game unreadable
+        if any(ice.ice_record_fault(v["rec"]) is not None for v in views):
+            return _skip("unreadable")
         if any(r["lists_purged_at"] is not None for r in named):
             return _skip("purged")
-        views = await ice.ice_views(db, key, _calib_readable(named))
         return ("read", ("identity", (views, regs)))
 
     @staticmethod
@@ -1128,6 +1136,10 @@ class DbFetch:
                    for r in _calib_readable([r for r in rows if r["attach_key"] == attach])]
         if not records:
             return _skip("unnamed")
+        # rx W7 (sibling): the live shape check, before the purge check (combat_evidence.py:397): the pass
+        # stores the game's derive fault and evaluates nothing
+        if any(cev.combat_record_fault(r["rec"]) is not None for r in records):
+            return _skip("rebuild_fault")
         if any(not cev._has_lists(r["rec"]) for r in records):
             return _skip("purged")
         return ("read", ("combat", records))
@@ -1149,6 +1161,10 @@ class DbFetch:
         records = [{"seat": r["seat_player_id"], "other": r["other_player_id"],
                     "rec": se._jsonv(r["payload"]), "header_version": r["header_mod_version"],
                     "conflict": r["conflict_at"] is not None} for r in _calib_readable(named)]
+        # rx W7: the live shape check, before the purge check (seat_evidence.py:656): a record outside its
+        # stored shape makes the game unreadable; nothing of it enters a measure or a rule
+        if any(se.record_fault(r["rec"]) is not None for r in records):
+            return _skip("unreadable")
         if any(not se._has_lists(r["rec"]) for r in records):
             return _skip("purged")
         return ("read", ("seat", (records, dict(match), registry)))
@@ -2078,11 +2094,10 @@ def _put(text) -> int:
             # rw W36: the first call is handed the whole text; a call that says it took fewer characters
             # is followed by a call with the rest, until all is taken. A count that is no progress (0, less,
             # more than was handed, not an int) ends the write: -1, nothing more is written, non-zero.
-            # None (a stream that does not count) is taken as the whole of what it was handed.
+            # rx W36: None (a stream that does not count) says nothing of how much it took, so it is no
+            # progress either: never counted as the whole of what it was handed.
             while taken < len(text):
                 n = out.write(text[taken:] if taken else text)
-                if n is None:
-                    n = len(text) - taken
                 if not isinstance(n, int) or isinstance(n, bool) or not 0 < n <= len(text) - taken:
                     return -1
                 taken += n
