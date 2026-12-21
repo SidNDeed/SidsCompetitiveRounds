@@ -2787,11 +2787,11 @@ def sitting_sentence(rule, item, names, day):
     was counted. It carries no measured number (the item's measures carry
     them) and says no direction."""
     kind = sitting_kind(rule)
-    if not kind or not isinstance(item, dict) or not isinstance(item.get("subject_is_lo"), bool):
+    if kind not in SITTING_KINDS or not isinstance(item, dict) or not isinstance(item.get("subject_is_lo"), bool):
         return None
     _e, args, _r = rule.sitting
     lost = any(sitting_value(c, item.get(lab, _ABSENT))[1] for lab, c in (getattr(rule, "show", None) or ())
-               if isinstance(c, str))
+               if isinstance(c, str) and lab != "subject_is_lo")
     note = " (" + TOO_LARGE_WORDS + ")" if lost else ""
     a, b = names
     # what the check compares is the rule document's to say (rule_sentence), never the sentence's
@@ -3308,9 +3308,13 @@ def finding_item(row, rules_by_id, rs, *, orders=None, declared=None):
         # the record that holds each name says whose client listed it (by_player); no player is marked by it
         own = {b["steam_id"]: b["names"] for b in plugin["by_player"]}
         who = [pl for pl in players if own.get(pl["steam_id"])]
-        sentence = " ".join(plugin_sentence((pl["name"] or pl["steam_id"]) + "'s", own[pl["steam_id"]])
-                            for pl in who) if who else \
-            plugin_sentence("A", plugin["names"]).replace("A client", "A client in this game", 1)
+        if who:
+            sentence = " ".join(plugin_sentence((pl["name"] or pl["steam_id"]) + "'s", own[pl["steam_id"]])
+                                for pl in who)
+        elif sum(1 for it in items if item_names(rule, [it])) > 1:
+            sentence = "These names were listed in the players' records: %s." % ", ".join(plugin["shown"])
+        else:
+            sentence = plugin_sentence("A", plugin["names"]).replace("A client", "A client in this game", 1)
     if unreadable:
         sentence = UNREADABLE_SENTENCE
     cheat = filed_cheat(declared, row["rule_id"])
