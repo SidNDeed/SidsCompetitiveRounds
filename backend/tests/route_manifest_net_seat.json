@@ -4229,7 +4229,7 @@
           ],
           "admin_cheat_tab",
           "cheat_tab_cheats",
-          "947e1509a3773299207133236e29ef68d467eed1"
+          "9dac1ac3c5b973d84e522ae09bd08e7af82366e8"
         ],
         [
           "/api/v1/admin/cheat-tab/findings",
@@ -4238,7 +4238,7 @@
           ],
           "admin_cheat_tab",
           "cheat_tab_findings",
-          "73d89e9b4724ebe0c899e1074b63bd9c33c139f9"
+          "a44592c5649b3d16daae59f56ffa1d6eb77de5b8"
         ],
         [
           "/api/v1/admin/cheat-tab/game",
@@ -4247,7 +4247,7 @@
           ],
           "admin_cheat_tab",
           "cheat_tab_game",
-          "edd6f8b5a1ecd8e3648738c98fd07fbe5bcb419a"
+          "44ac061a414e653edea8bd8b85c2ab1d4ad81e1e"
         ],
         [
           "/api/v1/admin/cheat-tab/overview",
@@ -4265,7 +4265,7 @@
           ],
           "admin_cheat_tab",
           "cheat_tab_player",
-          "0fcfa0fd9fe35a89d5b97394ec9be2f00dd7b666"
+          "f7721c179f520721dbaa60d6ac3c387241ab951d"
         ],
         [
           "/api/v1/admin/cheat-tab/players",
