@@ -62,7 +62,7 @@ FINDING_RETENTION_DAYS = 365
 GAMES_PER_PASS = 500           # scheduling bounds: everything left is taken by a later pass
 SITTINGS_PER_PASS = 500
 MARK_ROWS_PER_PASS = 5000
-RECEIPT_KEEP_DAYS = 30         # rw W17: the cheat tab's widest window (admin_cheat_page BOUNDS["DAYS"]; a test pins it)
+RECEIPT_KEEP_DAYS = 30         # rw: the cheat tab's widest window (admin_cheat_page BOUNDS["DAYS"]; a test pins it)
 SWITCHES = ("seat_evidence_accept", "seat_evidence_worker", "seat_evidence_purge")
 CURSOR = "sittings"
 COMPAT_ROWS_SHOWN = 10
@@ -406,7 +406,7 @@ def budget_record(rec: dict, limit: int = RECORD_MAX_BYTES) -> str:
 def bounded_details(details: dict) -> dict:
     """A finding's details, at most DETAILS_MAX_BYTES serialized (unless the
     labels of its first item alone, with no values, exceed it); details
-    with items keep at least one item (rw V24, _cut_item). rv (the
+    with items keep at least one item (rw, _cut_item). rv (the
     stored JSON ruling): every writer of seat_evidence_findings.details (this
     module's upsert_finding, card_evidence.upsert_card_finding,
     combat_evidence._upsert_combat_finding) stores what this returns, so a
@@ -418,10 +418,10 @@ def bounded_details(details: dict) -> dict:
     if len(body) <= DETAILS_MAX_BYTES:
         return details
     items = list(details.get("items") or [])
-    while len(items) > 1 and len(_dumps({"items": items, "truncated": True})) > DETAILS_MAX_BYTES:
-        items.pop()
+    while items[1:] and len(_dumps({"items": items, "truncated": True})) > DETAILS_MAX_BYTES:
+        items.pop()                              # items[1:]: more than one item left
     if items and len(_dumps({"items": items, "truncated": True})) > DETAILS_MAX_BYTES:
-        # rw V24: one item alone is over the bound: it is kept, its values cut (_cut_item), so the
+        # rw (the repost): one item alone is over the bound: it is kept, its values cut (_cut_item), so the
         # details never lose every item (a repost never replaces a flag's evidence with none)
         items = [_cut_item(items[0])]
     return {"items": items, "truncated": True}
@@ -528,7 +528,7 @@ async def post_finding(db, finding_id: int, rs) -> str:
         return "unreadable"
     det = _dumps(review_flag_payload(rs, rule, f["id"], dict(stored)))
     if f["flag_id"] is not None:
-        # rw W23: a repost carries the finding's current game too: when a later game became the finding's
+        # rw (the repost): a repost carries the finding's current game too: when a later game became the finding's
         # match (a sitting finding names its sitting's last game), the flag moves to that game and its series
         await db.execute(text(
             "UPDATE flagged_matches SET flag_details = CAST(:d AS jsonb), match_id = CAST(:m AS uuid), "
@@ -804,15 +804,15 @@ async def games_pass(session_factory, state=None, limit: int = GAMES_PER_PASS) -
 async def _mark_dirty(db, rs, limit: int):
     """Fold committed ranked match rows into the persisted dirty-sitting set.
 
-    THE CURSOR (rw W15 W16). The cursor row names the revision the ledger and
-    the receipts belong to; it is locked FOR UPDATE through the caller's
-    commit. review_rev_order (migration 446) holds one row per revision that
+    THE CURSOR (rw, revision order). The cursor row names the revision the
+    ledger and the receipts belong to; it is locked FOR UPDATE through the
+    caller's commit. review_rev_order (its migration) holds one row per revision that
     has held the cursor under this code, and a retired stamp once another
     revision took it. A worker whose revision is retired changes nothing and
     returns None (the caller rolls back): it never resets the cursor and never
     deletes a receipt. A worker takes the cursor when the cursor names another
     revision, or when its own revision has no row yet (the first pass of this
-    code after 446, which the previous api never wrote): it empties
+    code after its migration, which the previous api never wrote): it empties
     review_seen, so every game its revision can see is folded and its sitting
     judged again, deletes every other revision's receipts, retires every other
     revision (the cursor's previous one included) and records its own. A
@@ -827,11 +827,11 @@ async def _mark_dirty(db, rs, limit: int):
     transaction committed after a later-stamped row was already folded is
     still absent from review_seen, so the next pass reads it. A row is read at
     least READY_LAG_S after it was stamped. An invalidated row is not folded
-    (rw W19): restored later, it is read as a new row and its sitting marked.
-    An id leaves review_seen once its row was created AND ended outside the
-    window (the fold reads neither), receipts once their game ended outside
-    both the window and RECEIPT_KEEP_DAYS (rw W17: the tab reads up to that
-    many days back), or their game is gone. Returns the rows consumed."""
+    (rw, restored games): restored later, it is read as a new row and its
+    sitting marked. An id leaves review_seen once its row was created AND
+    ended outside the window (the fold reads neither), receipts once their
+    game ended outside both the window and RECEIPT_KEEP_DAYS (rw: the tab
+    reads up to that many days back), or their game is gone. Returns the rows consumed."""
     await db.execute(text(
         "INSERT INTO review_cursor (name) VALUES (:n) ON CONFLICT (name) DO NOTHING"),
         {"n": CURSOR})
@@ -1002,7 +1002,7 @@ async def _sitting_batch(session_factory, rs, limit, mark_limit) -> dict:
             return {"off": 1}
         marked = await _mark_dirty(db, rs, mark_limit)
         if marked is None:
-            # rw W16: this worker's revision is retired; nothing of it is written
+            # rw (revision order): this worker's revision is retired; nothing of it is written
             await db.rollback()
             return {"retired_rev": 1, "evaluated": 0, "fired": 0, "rule_errors": 0}
         keys = (await db.execute(text(
@@ -1013,7 +1013,7 @@ async def _sitting_batch(session_factory, rs, limit, mark_limit) -> dict:
             await db.commit()
             return stats
         # the bound statements read review_sitting_dirty up to `snap`; every key marked before `snap` is
-        # chosen (the order), so only a key marked at `snap` itself can lie beyond the limit. rw W22: each
+        # chosen (the order), so only a key marked at `snap` itself can lie beyond the limit. rw (the batch limit): each
         # such key is first given its own later stamp (snap plus its rank in microseconds, in the key order),
         # so the statements read the chosen keys alone and the next pass takes those keys in the same order
         snap = max(k[3] for k in keys)
@@ -1041,9 +1041,9 @@ async def _sitting_batch(session_factory, rs, limit, mark_limit) -> dict:
                         await post_finding(db, fid, rs)
                         fired += 1
                     tsql, tbinds = sitting_targets(rule)
-                    # rw W18: a game of the chosen keys inside this rule's window that its population no longer
+                    # rw (eligibility): a game of the chosen keys inside this rule's window that its population no longer
                     # admits (a corrected input, an invalidation) loses this rule's receipt; a game past the
-                    # window keeps the receipt it earned (the tab reads it, W17)
+                    # window keeps the receipt it earned (the tab reads it)
                     await db.execute(text(
                         "DELETE FROM review_judged j USING matches m "
                         " WHERE j.rules_rev = CAST(:rev AS varchar) AND j.rule_id = CAST(:rid AS varchar) "
@@ -1081,7 +1081,7 @@ async def _sitting_batch(session_factory, rs, limit, mark_limit) -> dict:
             done = [k for k in keys if (str(k[0]), str(k[1]), k[2]) not in waiting]
             again = [k for k in keys if (str(k[0]), str(k[1]), k[2]) in waiting]
         else:
-            # rw W21: a rule failed over these keys: they stay dirty and go to the back of the queue, so a
+            # rw (a failing sitting): a rule failed over these keys: they stay dirty and go to the back of the queue, so a
             # failure that repeats on them never holds back the sittings behind them
             done, again = [], list(keys)
         for group, stmt in ((done, "DELETE FROM review_sitting_dirty WHERE (pair_lo, pair_hi, day) IN "),
@@ -1477,7 +1477,8 @@ def seat_record_positions(entry: dict, own: list) -> dict:
             if at is not None and at < len(slots):
                 slots[at] = a
         comp["aggregates"] = slots
-    comp["case_table"] = _moved_positions(comp.get("case_table"), "victim_index", own)
+    if comp.get("case_table") is not None:       # a comparison without a case table gains no key
+        comp["case_table"] = _moved_positions(comp["case_table"], "victim_index", own)
     entry["comparison"] = comp
     return entry
 

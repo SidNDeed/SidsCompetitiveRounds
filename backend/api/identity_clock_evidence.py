@@ -572,7 +572,7 @@ async def ice_views(db, key, rows, relay=ice_relayed_build) -> list:
         "SELECT seat_player_id, other_player_id, attach_key, build_version, build_variant, build_commit, "
         "       dll_sha256, CAST(payload AS text) payload_text FROM seat_evidence WHERE stable_game_key = :k"),
         {"k": key})).mappings().all()
-    # rw W24: a seat record is this game's only when it names the same two seats: under one stable key
+    # rw (the pairing class): a seat record is this game's only when it names the same two seats: under one stable key
     # and attach key a seat can also have recorded a game against a third account, whose record (and
     # relayed build) is never read for this pair
     by = {(r["seat_player_id"], r["other_player_id"], r["attach_key"]): r for r in seat_rows}

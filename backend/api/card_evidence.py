@@ -324,6 +324,11 @@ def _card_rules(rec):
         raise cm.Refusal("inc_first")
 
 
+class RecordUnreadable(Exception):
+    """A record of the game with a fault of its stored shape (card_record_fault): the pass records the
+    derivation fault `RecordUnreadable` on the game, as for a view that raised, and derives nothing."""
+
+
 def card_record_fault(rec):
     """Card: the first fault of a stored card record (se.stored_fault over the layout's field checks, an
     object's keys compared as a set, the optional keys, LIST_KEYS purged together, check_record's
@@ -699,9 +704,7 @@ async def evaluate_card_game(db, key: str, lo, hi, rs) -> tuple:
     evaluated = None
     fault = None
     if match is not None and named:
-        if unreadable:
-            fault = "RecordUnreadable"
-        elif purged:              # lists purged: nothing left to derive
+        if purged:                # lists purged: nothing left to derive (never with an unreadable record)
             if g["evaluated_rev"] != rev:
                 # what another revision derived from the lists is not this
                 # revision's: retired, the windows it was in evaluated again
@@ -710,6 +713,8 @@ async def evaluate_card_game(db, key: str, lo, hi, rs) -> tuple:
         else:
             report = await _report(db, match["id"])
             try:
+                if unreadable:            # the fault is the exception's name, as for a view that raised
+                    raise RecordUnreadable()
                 view = await asyncio.to_thread(cm.card_view, records, registry, match["sc"],
                                                rs.params.get(cm.WEIGHTS), report)
             except Exception as exc:          # noqa: BLE001 -- recorded on the game, next game
@@ -1018,7 +1023,7 @@ async def admin_view(db, *, match_id=None, stable_game_key=None, rs=None) -> dic
                     "SELECT photon_room_id FROM matches WHERE id = :m"), {"m": g["match_id"]})).scalar()}
             named, _other = se.attached_records(prs, match)
             view_rows = named if match is not None else prs
-            # rw W25 (the pairing class): a record is compared only with no fault of its stored shape
+            # rw (the pairing class): a record is compared only with no fault of its stored shape
             # (card_record_fault) and its lists held; one with a fault is listed and marked. Every
             # position the view computes over the compared records is moved to the index of its record
             # in `records` (se.card_record_positions)
