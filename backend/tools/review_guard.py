@@ -296,9 +296,9 @@ PINNED_SHA = {
 # A contract layout written as CODE rather than as a literal: the seat and identity records' field
 # checks (built from the combinators), their patterns and the intake's cross-field rules. The admin
 # views reach them through the one stored shape check of each record type. A top-level definition
-# named here is judged by its pin: the sha256 of its exact source text (source_pin: every line of it, comments included) must equal the pin,
-# or the guard refuses it as `pinned`; nothing inside it is judged at its uses. Every definition it
-# names is still followed, and judged unless it is pinned too.
+# named here is judged by its pin: the sha256 of its source text (source_pin: every line of it, comments
+# included) must equal the pin, or the guard refuses it as `pinned`; nothing inside it is judged at its
+# uses. Every definition it names is still followed, and judged unless it is pinned too.
 PINNED_SRC = {
     ("seat_evidence", "EvidenceRefused"):
         "7d6d6cd8279cb8da7bb5415942060ca888eb9bf834197f0d9d2c32df24f1754b",
@@ -2856,7 +2856,9 @@ def scan_tree(read, available, label_prefix):
     reached_nodes = {}
     for m in rooted:
         s = peer(m)
-        reached = s.reach(s.roots(ROOTED[m]))
+        # a pinned layout (PINNED_SHA, PINNED_SRC) is a root itself: its pin holds whichever function reaches it
+        reached = s.reach(s.roots(ROOTED[m]) | {n for o, n in (*PINNED_SHA, *PINNED_SRC)
+                                                if o == m and (n in s.defs or n in s.assigns)})
         nodes = [s.defs.get(n) or s.assigns.get(n) for n in sorted(reached)]
         reached_nodes[m] = [n for n in nodes if n is not None]
         s.site_spans = [(n.lineno, getattr(n, "end_lineno", n.lineno)) for n in reached_nodes[m]]
@@ -2907,14 +2909,20 @@ def _git(repo, *args):
     return subprocess.run(["git", "-C", repo, *args], check=True, capture_output=True).stdout
 
 
+def _source(raw):
+    """A module's text from its bytes, its line ends read as open() reads them: a definition has one
+    source pin whether its file or its committed blob ends its lines with LF or CRLF. Both modes read by it."""
+    return raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+
+
 def tree_mode(repo):
     base = os.path.join(repo, *API.split("/"))
     available = {f[:-3] for f in os.listdir(base) if f.endswith(".py")}
 
     def read(m):
         p = os.path.join(base, m + ".py")
-        with open(p, encoding="utf-8") as fh:
-            return fh.read()
+        with open(p, "rb") as fh:
+            return _source(fh.read())
     return scan_tree(read, available, "tree"), 1
 
 
@@ -2927,7 +2935,7 @@ def range_mode(repo, base, tip):
 
         def read(m, c=c):
             try:
-                return _git(repo, "show", "%s:%s%s.py" % (c, API, m)).decode("utf-8")
+                return _source(_git(repo, "show", "%s:%s%s.py" % (c, API, m)))
             except subprocess.CalledProcessError:
                 return None
         findings.extend(scan_tree(read, available, c[:12]))
