@@ -242,8 +242,8 @@ JUDGED = {
     "main._report_rows:85564": {
         "reading": "WIDEST", "reach": "ccee7a528106f0f2", "tables": ['ffa_lobbies', 'ffa_match_cards', 'ffa_match_players', 'ffa_matches', 'gold_transactions', 'match_cards', 'matches', 'ovt_match_cards', 'ovt_matches', 'ovt_series', 'players', 'ranked_series', 'rating_history', 'spectate_games', 'spectate_watch_grants', 'team_match_cards', 'team_match_telemetry', 'team_matches', 'team_series', 'tournament_matches'],
         "reason": "as J8"},
-    # rx lane SV7: remaining already at a8f013df (main.py, no lane code); pinned WIDEST as measured so the table
-    # holds every open place. The reason clause is the lane's, for the integrator to confirm or replace.
+    # expanded at main 98926126; remaining here, because card_evidence and combat_evidence pass a list named
+    # `checks` whole to stored_fault and the analyzer reads that name as changed in every module. Pinned WIDEST.
     "main._run_service_policy_audit:82496": {
         "reading": "WIDEST", "reach": "1bbd7c291d6acb2d",
         "tables": ["bets", "ffa_bets", "ffa_lobbies", "ffa_match_players", "ffa_matches", "glicko_ratings",
@@ -652,6 +652,8 @@ _BAN_LOCK = ["main._ban_void_lock:53273", "main._ban_void_lock:53277", "main._ba
              "main._ban_void_lock:53283"]
 _RANKED = '"ranked_series": {"active": "live", "completed": "terminal", "abandoned": "terminal"},'
 _CHECKS = '    checks = {\n'
+_OWN_CHECKS = '    o3_audit_checks = {\n'
+_OWN_LOOP = ('        for label, body in checks.items():\n', '        for label, body in o3_audit_checks.items():\n')
 _SETS = '        sets.append("present_at = CAST(:now AS timestamptz)")\n'
 _PC_RETURN = '    return _PC_PRINT_FACE_SELECT.replace(frag, cols, 1) + _pc_motion_servable_joins("s")\n'
 _PC_PLACES = ["main._pc_bot_face_row:37509", "main._pc_motion_atlas_job:39479", "main.pc_face_motion_atlas:39557",
@@ -723,9 +725,12 @@ def test_dict_parts_a_store_into_the_dictionary_ends_the_split(base):
 
 def test_expansion_a_further_value_holding_a_lock_clause_changes_a_verdict(base):
     _ns, vals, _rows = base
-    ns0 = _form_base("EXPANSION", vals)
+    # `checks` is also the name of a list that card_evidence and combat_evidence pass whole to stored_fault, and
+    # the analyzer reads such a name as changed in every module: the place is judged by its pin (JUDGED). Here
+    # the audit's dictionary has a name of its own, in the base and in the mutant, so that the form is read.
+    ns0 = _form_run("EXPANSION", vals, _sources((_CHECKS, _OWN_CHECKS), _OWN_LOOP))
     ns = _form_run("EXPANSION", vals, _sources(
-        (_CHECKS, _CHECKS + '        "o3_mutant": "SELECT id FROM players FOR UPDATE",\n')))
+        (_CHECKS, _OWN_CHECKS + '        "o3_mutant": "SELECT id FROM players FOR UPDATE",\n'), _OWN_LOOP))
     a = _rows_by_key(ns0["rows"])[_AUDIT_PLACE]
     b = _row_at(ns0["rows"], ns["rows"], _AUDIT_PLACE)
     assert a["verdict"] == "expanded"
