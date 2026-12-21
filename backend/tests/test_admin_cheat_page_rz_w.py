@@ -1,7 +1,6 @@
 """Round rz, lane W: a value is what the finding stored. No measure says what its
 collector does and no measure is credited to a record: an answer carries two
-general sentences once. An index is a measure, never a label; a label a check
-shows is a value, whatever its name.
+general sentences once. An index is a measure, never a label.
 
 No database. Rules, values and names are MADE UP; steam ids are synthetic."""
 import re
@@ -73,7 +72,7 @@ def test_rz_no_finding_plugin_or_rule_document_carries_a_note_or_an_attribution(
 
 def test_rz_the_two_general_sentences():
     assert cp.GENERAL_NOTES == {
-        "reading_note": ("Values are shown as the games recorded them. A long list or count can be cut at a limit, and "
+        "reading_note": ("Values are shown as the finding stored them. A long list or count can be cut at a limit, and "
                          "0, an empty list or a negative number can mean that nothing was measured."),
         "record_note": ("'Recorded by' names the player whose game sent the record this finding was made from. Some "
                         "values can also come from the other player's record or from the server.")}
@@ -81,17 +80,16 @@ def test_rz_the_two_general_sentences():
 
 # -- labels ----------------------------------------------------------------------------------------------
 
-def test_rz_a_label_a_check_shows_is_a_value_whatever_its_name():
-    # R15: the two keys an item's writer adds are kept apart from a rule's own labels of those names
+def test_rz_what_an_items_writer_adds_is_no_value_and_any_other_value_is():
+    # rz2 line 2: a list under `notes` is the evaluator's, whatever the check shows under that name
     rule = _Rule(scope="game", when=_cmp("seat.decided_hits", "gt", 1),
                  show=[("notes", _m("seat.decided_hits")), ("subject_is_lo", _m("seat.compat"))])
     it = _item(rule, {"items": [{"notes": 3, "subject_is_lo": True}]}, scope="game")
     assert [(n["name"], n["measure"], n["value"]) for n in it["numbers"][0]] == [
         ("notes", "seat.decided_hits", 3), ("subject_is_lo", "seat.compat", True)]
-    names = _Rule(scope="game", when=_cmp(PLUG, "gt", 1), show=[("notes", _m(PLUG))])
-    li = _item(names, {"items": [{"notes": ["com.example.a"]}], "notes": ["the check's own"]}, scope="game")
-    assert li["numbers"][0][0]["value"] == ["com.example.a"] and li["notes"] == ["the check's own"]
-    # control: the writer's own keys are no values
+    noted = _item(rule, {"items": [{"notes": ["a card note"], "subject_is_lo": True}]}, scope="game")
+    assert [n["name"] for n in noted["numbers"][0]] == ["subject_is_lo"] and noted["notes"] == ["a card note"]
+    # a sitting item's `subject_is_lo` is its writer's
     sit = _item(_sitting("sitting.rate_vs_own"), {"items": [{"subject_is_lo": True, "r": 0.5}], "notes": ["n"]},
                 scope="sitting", dk=SIT_DK)
     assert [n["name"] for n in sit["numbers"][0]] == ["r"] and sit["notes"] == ["n"]
@@ -106,7 +104,7 @@ def test_rz_a_measure_shown_under_an_index_label_is_a_measure():
     # R16: the shown index is listed in the rule document, in words
     docs = {m["name"]: m["words"] for m in cp.rule_doc(rule)["measures"]}
     assert list(docs) == ["ic.seat.gclk_rate_ppm", "ic.seat.index", PLUG]
-    assert docs["ic.seat.index"] == "which of the two records this is"
+    assert docs["ic.seat.index"] == "which record this is"
     # control: two shown indexes in one item name nobody, and neither is a number
     both = _identity("ic.seat.gclk_rate_ppm", show=[("witness", _m("ic.seat.index")), ("seat", _m("ic.seat.index"))])
     two = _item(both, {"items": [{"witness": 0, "seat": 1}]}, orders={501: [PA, PB]})
@@ -127,30 +125,22 @@ def test_rz_a_sittings_basis_is_a_legal_string():
     assert cp.sitting_value("p", "0.4") == (None, True) and cp.sitting_value("basis", 3) == (None, True)
 
 
-def test_rz_a_rate_sentence_says_when_there_was_no_own_rate():
-    # R19: a first sitting fires on few other games, with no own rate
-    rule = _sitting("sitting.rate_vs_own", num="side.shots_hit", den="side.shots_fired")
+def test_rz_a_sitting_sentence_says_who_what_and_when():
+    # rz2 lines 4 and 5: nothing of the comparison, whatever is stored; the rule document says what the check tests
+    rate = _sitting("sitting.rate_vs_own", num="side.shots_hit", den="side.shots_fired")
+    binomial = _sitting("sitting.binomial_vs_own", successes="side.shots_hit", trials="side.shots_fired")
+    step = _sitting("sitting.step_ratio", num="reporter.observed_batches", den="row.duration_s")
 
-    def line(**item):
+    def line(rule, **item):
         return cp.sitting_sentence(rule, dict({"subject_is_lo": True}, **item), ("PlayerA", "PlayerB"), "2026-12-01")
-    head = "PlayerA: shots that hit out of their shots against PlayerB on 2026-12-01"
-    for item in ({"r": 0.5, "o": None}, {"r": 0.5}):
-        assert line(**item) == head + "; no rate of their own from other games was available to compare with.", item
-    for own in (0.3, 0):
-        assert line(r=0.5, o=own) == head + ", compared with their own rate in their other games."
-    # a check that does not show the own rate stores nothing that says whether there was one
-    rule.show = [("r", "rate")]
-    assert line(r=0.5) == head + "."
-
-
-def test_rz_a_step_sentence_speaks_of_the_checks_own_windows():
-    # R20
-    rule = _sitting("sitting.step_ratio", num="reporter.observed_batches", den="row.duration_s")
-    assert cp.sitting_sentence(rule, {"subject_is_lo": True}, ("PlayerA", "PlayerB"), "2026-12-01") == (
-        "PlayerA's record of PlayerB on 2026-12-01: in network updates received from the other player per the game's "
-        "length, the check compared the games before and the games after each game, over the check's own windows, and "
-        "at least one game was outside the check's range.")
-    assert "over the check's own windows" in cp.rule_sentence(rule)
+    for item in ({}, {"r": 0.5, "o": None}, {"r": None, "o": 0.3}, {"r": 0.5, "o": 0.3}):
+        for rule in (rate, binomial):
+            assert line(rule, **item) == (
+                "PlayerA: shots that hit out of their shots against PlayerB on 2026-12-01."), (rule.sitting[0], item)
+    assert line(step) == (
+        "PlayerA's record of PlayerB on 2026-12-01, in network updates received from the other player per the game's "
+        "length.")
+    assert "over the check's own windows" in cp.rule_sentence(step)
 
 
 def test_rz_no_sentence_says_a_direction():
@@ -177,10 +167,12 @@ def test_rz_the_words_claim_no_more_than_was_recorded():
 
 
 def test_rz_a_plugin_sentence_says_only_what_the_client_listed():
-    # R21: the mod's own patch owner can be among the names
+    # a listed name can be the mod's own patch owner, and one the check never tested
     it = _item(_plugin_rule(), {"items": [{"seat": 0, "plugins": ["scr.ic.postboot", "com.example.a"]}]},
                orders={501: [PA, PB]})
     assert it["sentence"] == (
-        "PlayerA's client listed names this check does not expect: scr.ic.postboot, com.example.a.")
+        "PlayerA's client listed these names: scr.ic.postboot, com.example.a.")
     (row,) = cp.player_plugins(STEAM_A, [it])
     assert row["sentence"] == it["sentence"]
+    # a name sent as a digest is a name, of a plugin or of a patch owner alike
+    assert cp.names_shown(["h:0123456789ab"]) == ["a name the client did not send in clear"]

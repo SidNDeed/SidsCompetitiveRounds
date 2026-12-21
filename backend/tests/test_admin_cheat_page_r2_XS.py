@@ -200,14 +200,14 @@ def test_xs_c2_a_name_allowed_as_a_patch_owner_is_still_found_in_the_plugin_list
     assert it["plugin"] is not None and it["plugin"]["names"] == [X], it["plugin"]
     assert {b["steam_id"]: b["names"] for b in it["plugin"]["by_player"]} == {STEAM_A: [X]}
     assert _marks(it) == [("p1", False, "witness"), ("p2", True, "marked")]      # round rw: the key marks
-    assert it["sentence"] == "PlayerA's client listed names this check does not expect: %s." % X
+    assert it["sentence"] == "PlayerA's client listed these names: %s." % X
     assert [g["names"] for g in cp.player_plugins(STEAM_A, [it])] == [[X]]
     assert cp.player_plugins(STEAM_B, [it]) == []
     rows = [_row(rule.id, {"items": [{"witness": 0, "plugins": [X], "owners": []}]})]
     assert [(g["steam_id"], g["names"]) for g in cp.plugin_rows(rows, {rule.id: rule}, ORD)] == [(STEAM_A, [X])]
     # control: X as a patch owner is what the check's own owner test allows: never said to be found
     own = _item(rule, {"items": [{"witness": 0, "plugins": [], "owners": [X]}]}, orders=ORD)
-    assert own["plugin"] is None and "client listed names" not in own["sentence"]
+    assert own["plugin"] is None and "client listed these names" not in own["sentence"]
     # control: ALLOWED in the plugin list stays allowed
     ok = _item(rule, {"items": [{"witness": 0, "plugins": [ALLOWED], "owners": []}]}, orders=ORD)
     assert ok["plugin"] is None
@@ -221,7 +221,7 @@ def test_xs_c3_an_empty_plugin_name_accuses_nobody_and_makes_no_history_row():
         det = {"items": [{"seat": 0, "plugins": empty}]}
         it = _item(rule, det, orders=ORD)
         assert it["plugin"] is None, (empty, it["plugin"])
-        assert it["sentence"] == cp.rule_sentence(rule) and "client listed names" not in it["sentence"], empty
+        assert it["sentence"] == cp.rule_sentence(rule) and "client listed these names" not in it["sentence"], empty
         assert cp.player_plugins(STEAM_A, [it]) == [] and cp.player_plugins(STEAM_B, [it]) == [], empty
         assert cp.plugin_rows([_row(rule.id, det)], {rule.id: rule}, ORD) == [], empty
         assert cp.foreign_names(empty) == [], empty
@@ -268,8 +268,8 @@ def test_xs_c12_a_rate_finding_that_marks_one_player_names_only_that_player():
     rule = _sitting("sitting.rate_vs_own")
     it = _item(rule, {"items": [dict(SIT_ITEM)]}, scope="sitting", dk=SIT_DK)
     assert _marks(it) == [("p1", True, "marked"), ("p2", False, None)]
-    assert it["sentence"] == ("PlayerA: shots that hit out of their shots against the other player on 2026-12-18, "
-                              "compared with their own rate in their other games."), it["sentence"]
+    assert it["sentence"] == (
+        "PlayerA: shots that hit out of their shots against the other player on 2026-12-18."), it["sentence"]
     itb = _item(rule, {"items": [dict(SIT_ITEM, subject_is_lo=False)]}, scope="sitting", dk=SIT_DK)
     assert _marks(itb) == [("p1", False, None), ("p2", True, "marked")]
     assert itb["sentence"].startswith("PlayerB: shots that hit out of their shots against the other player")
@@ -340,8 +340,7 @@ def test_xs_c24_a_malformed_sitting_key_is_never_read_as_the_day():
         assert it["about_state"] == "unknown", dk
         s = it["sentence"]
         assert _no_player_named(s), (dk, s)
-        assert s == ("One player: shots that hit out of their shots against the other player on ?, compared with "
-                     "their own rate in their other games."), (dk, s)
+        assert s == ("One player: shots that hit out of their shots against the other player on ?."), (dk, s)
     # control: a key in the pass's form gives its day, also when it names nobody (a cut list)
     cut = _item(rule, dict(det, truncated=True), scope="sitting", dk=SIT_DK)
     assert cut["about_state"] == "unknown" and " on 2026-12-18," in cut["sentence"]

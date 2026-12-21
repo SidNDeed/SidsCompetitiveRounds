@@ -78,7 +78,7 @@ def test_ru_u21_a_binomial_sentence_says_no_direction():
     # round rz: whatever the stored numbers, the same words
     rule = _binomial_with_z()
     want = ("PlayerA: right-click blocks that stopped a shot out of their right-click blocks against PlayerB on "
-            "2026-12-01, compared with their own usual rate.")
+            "2026-12-01.")
     for item in ({"s": 50, "t": 100, "p": 0.5, "z": 0.0}, {"s": 50, "t": 100, "p": 0.5},
                  {"s": 12, "t": 230, "p": 0.14, "z": -3.1}, {"s": 90, "t": 100, "p": 0.5, "z": 8}, {}):
         assert cp.sitting_sentence(rule, dict({"subject_is_lo": True}, **item), ("PlayerA", "PlayerB"),
@@ -93,11 +93,9 @@ def test_ru_u22_a_step_check_says_it_compares_the_averages_before_and_from_a_gam
     s = cp.rule_sentence(step)
     assert "from one game to the next" not in s
     assert "the average over that game and the games after it divided by the average over the games before it" in s
-    step.show = [("n", "steps")]
+    # round rz2: the comparison is the rule text's to say, never the sentence's
     line = cp.sitting_sentence(step, {"subject_is_lo": True, "n": 1}, ("PlayerA", "PlayerB"), "2026-12-01")
-    # round rv V13: the words say what the bound tests, never that the averages differ
-    assert "the average over that game and the games after it, divided by the average over the games before it, " \
-        "was outside the check's range" in line
+    assert "average" not in line and "range" not in line and "compared" not in line
 
 
 # -- U23 to U30: each measure's words say what its code counts -----------------------------------
