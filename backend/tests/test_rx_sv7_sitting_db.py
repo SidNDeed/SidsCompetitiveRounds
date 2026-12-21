@@ -199,15 +199,19 @@ def test_rx_39_restoring_the_previous_revision_judges(live, revs, monkeypatch):
         await _drain(sm, revs.shadow)
         _point(monkeypatch, revs, revs.armed)
         await _drain(sm, revs.armed)
+        mid = (json.loads(await _scalar(sm, "SELECT value FROM runtime_settings WHERE key = :k", k=se.ACTIVE_KEY)),
+               await _scalar(sm, "SELECT rules_rev FROM review_cursor"))
         _point(monkeypatch, revs, revs.shadow)                # the earlier revision, activated again
         await _step_sitting(sm, ids, CU[2], CU[3], 1, "xk")
         passes = await _drain(sm, revs.shadow)
         new = await _day_games(sm, ids[CU[2]], ids[CU[3]])
         mine = {str(r["match_id"]) for r in await _rows(
             sm, "SELECT match_id FROM review_judged WHERE rules_rev = :v", v=revs.shadow.ruleset.rev)}
-        return (passes, new, mine, await _scalar(sm, "SELECT rules_rev FROM review_cursor"),
+        return (mid, passes, new, mine, await _scalar(sm, "SELECT rules_rev FROM review_cursor"),
                 json.loads(await _scalar(sm, "SELECT value FROM runtime_settings WHERE key = :k", k=se.ACTIVE_KEY)))
-    passes, new, mine, cursor, active = live.run(go())
+    mid, passes, new, mine, cursor, active = live.run(go())
+    # the later revision took the row first, and its seeded work reconciled (the page reads it)
+    assert mid[0]["rev"] == revs.armed.ruleset.rev and mid[1] == revs.armed.ruleset.rev, mid
     assert not any(p.get("not_active") or p.get("retired_rev") for p in passes), passes
     assert new and new <= mine, (new, mine)
     assert cursor == revs.shadow.ruleset.rev and active["rev"] == revs.shadow.ruleset.rev
