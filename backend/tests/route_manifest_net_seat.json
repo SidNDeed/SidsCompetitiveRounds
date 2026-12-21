@@ -3791,7 +3791,7 @@
           ],
           "main",
           "admin_seat_evidence",
-          "83a9717c43442b8737d6c35aa8036b423da68c74"
+          "d042598cff42d5bfe6d4bece1f5c094b0a53cc72"
         ],
         [
           "/api/v1/client/compat-outcome",
@@ -4001,7 +4001,7 @@
           ],
           "main",
           "admin_identity_clock_evidence",
-          "684754eba5024c3a63b2adcad3fd2621b1e0d624"
+          "1e40db9c28f65077cf3b71f53c9ff43022cb4e90"
         ],
         [
           "/api/v1/matches/identity-clock-evidence",
@@ -4025,7 +4025,7 @@
           ],
           "main",
           "admin_card_evidence",
-          "5165113e427f9e8c3cc9e62ad4be6088465b428f"
+          "d605140582c6ff8a070f5ba937247c54cb44e29f"
         ],
         [
           "/api/v1/admin/card-pool-census",
@@ -4058,7 +4058,7 @@
           ],
           "main",
           "admin_combat_evidence",
-          "374330c23dd96b8a66f00ff8fc8940a53048f929"
+          "232a83754bf6b16f4cf6777b79e9ab860314819a"
         ],
         [
           "/api/v1/matches/combat-evidence",
@@ -4247,7 +4247,7 @@
           ],
           "admin_cheat_tab",
           "cheat_tab_game",
-          "e58cc98452ab0bee472a00c5791f0e0464ea8df9"
+          "a67267acf979abb707566dea65e0779a137af0c2"
         ],
         [
           "/api/v1/admin/cheat-tab/overview",
@@ -4333,7 +4333,7 @@
       [
         "main",
         "lifespan",
-        "d1a860d23a618ce1b807fac5ba5e8b2555fa5009"
+        "dc7773303a2fa84458a33dc3a1538e321a1da2e6"
       ]
     ]
   },
