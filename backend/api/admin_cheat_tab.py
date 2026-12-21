@@ -1,6 +1,7 @@
 """The server door of the mod's in-game Cheats tab (Admin group of the mod's
-menu): six admin GET reads under /api/v1/admin/cheat-tab/, each answering
-the body the matching build function of admin_cheat_page.py builds, unchanged.
+menu): seven admin GET reads under /api/v1/admin/cheat-tab/, each answering
+the body the matching build function of admin_cheat_page.py (the play read's:
+admin_cheat_play.py) builds, unchanged.
 
 What each read requires, in this order:
   1. admin_cheat_page's statement and lock time limits for the open
@@ -14,16 +15,16 @@ What each read requires, in this order:
      `admin:{admin_steam_id}:{action}:{target}` (403 "Bad admin signature").
      The action words and targets are CT_ACTIONS and CT_TARGET_PARAM below; a
      read of no target signs the empty target;
-  3. admin_cheat_page's own entry steps: for the game read, the player read and
-     the findings read with a player filter (page_read_audited, the reads of
+  3. admin_cheat_page's own entry steps: for the game read, the player read, the
+     play read and the findings read with a player filter (page_read_audited, the reads of
      admin_cheat_page.CP_TARGETS) the admin_actions audit row (page_audit),
      committed before any row of the target is read, its actor the verified
      admin; the read's 400 when its parsing refused an argument; the read's
      snapshot (begin_snapshot; page_read for a read of no target); then the
      read's build function.
 The caller is the mod, which signs as every admin GET of the mod does. The
-tab's player read names the player `steam_id`
-where the page's read names it `id` (_ct_page_view); every other argument has
+tab's player read and play read name the player `steam_id`
+where the page's reads name it `id` (_ct_page_view); every other argument has
 the page's name, bounds and default.
 """
 
@@ -45,6 +46,7 @@ from fastapi.responses import JSONResponse as _CtJSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession as _CtAsyncSession
 
 import admin_cheat_page as _ct_cp
+import admin_cheat_play as _ct_pl
 from database import get_db as _ct_get_db
 from read_gate import ReadGateRoute as _CtReadGateRoute
 
@@ -57,10 +59,11 @@ CT_ACTIONS = {
     "players": "cheat_tab_players",
     "player": "cheat_tab_player",
     "game": "cheat_tab_game",
+    "play": "cheat_tab_play",
 }
 # read -> the query parameter whose text, as sent, is the signature's target;
 # a read not listed signs the empty target
-CT_TARGET_PARAM = {"player": "steam_id", "game": "match_id"}
+CT_TARGET_PARAM = {"player": "steam_id", "game": "match_id", "play": "steam_id"}
 CT_PATHS = frozenset(CT_ROOT + "/" + r for r in CT_ACTIONS)
 # never handed to the page's functions: the signature and the signer
 # (page_audit keeps every query name it is shown in its row's "asked")
@@ -125,13 +128,13 @@ def _ct_answer(db, body):
 
 def _ct_page_view(request: _CtRequest, read: str) -> _CtRequest:
     """The request as the page's functions read it: the query without the
-    signing parameters and, for the player read, `steam_id` under the page's
+    signing parameters and, for a read of one player, `steam_id` under the page's
     name `id` (an `id` the tab sent is not passed on)."""
     pairs = []
     for k, v in request.query_params.multi_items():
         if k in CT_SIGNING_PARAMS:
             continue
-        if read == "player":
+        if read in ("player", "play"):
             if k == "id":
                 continue
             if k == "steam_id":
@@ -210,3 +213,11 @@ async def cheat_tab_game(request: _CtRequest, admin_steam_id: str = _CtQuery(...
     view = _ct_page_view(request, "game")
     args = await _ct_audited(view, db, "game", actor)
     return _ct_answer(db, await _ct_cp.build_game(db, view, actor, args=args))
+
+
+@cheat_tab_router.get(CT_ROOT + "/play", tags=["Admin"])
+async def cheat_tab_play(request: _CtRequest, admin_steam_id: str = _CtQuery(...),
+                         hmac_signature: str = _CtQuery(None), db: _CtAsyncSession = _CtDepends(_ct_get_db)):
+    actor = await _ct_door(request, db, "play", admin_steam_id, hmac_signature)
+    args = await _ct_audited(_ct_page_view(request, "play"), db, "play", actor)
+    return _ct_answer(db, await _ct_pl.build_play(db, args))
