@@ -243,7 +243,7 @@ _LOST_WORDS = (
 MEASURES = (
     # seat evidence (review_measures.py); "the other player's game" is the
     # record's opponent, "this player" the one whose game sent the record
-    ("seat.index", "which of the two records this is", None),
+    ("seat.index", "which record this is", None),
     ("seat.record_conflict", "two different records sent for one player", None),
     # the registry tuple holds the dll file's digest (empty unless the file was read) and has release and beta rows
     ("seat.build_registered",
@@ -441,7 +441,7 @@ MEASURES = (
      "the reload time left at a shot (-1 when not reloading), the shooter's record minus the other's", "ms"),
     ("b2.shot.d_first", "the first-bullet-of-its-volley mark (1 yes, 0 no), the shooter's record minus the"
      " other's", None),
-    ("b2.shot.absent", "which of the two records lacks a shot", None),
+    ("b2.shot.absent", "which record lacks a shot", None),
     # combat_measures W["fl"]: bits of unrelated facts, one of them a reload state: no one cheat
     ("b2.shot.owner_gate_flags",
      "how the shot was fired: a code adding 1 forced, 2 ammunition used, 4 reloading, 8 no ammunition, 16 other gun",
@@ -587,7 +587,7 @@ MEASURES = (
     ("tb.point.clamp", "the time a point lost to frames longer than the game allows", "ms"),
     ("tb.point.real", "the length of a point in real time", "ms"),
     ("tb.point.frames", "the frames of a point", "count"),
-    ("tb.point.dt_med_us", "the middle frame length of a point", "microseconds"),
+    ("tb.point.dt_med_us", "the middle frame length of a point, as recorded in bins", "microseconds"),
     ("tb.point.dt_max_us", "the longest recorded frame of a point", "microseconds"),
     ("tb.point.ps", "the start of the point on the shared server clock", "ms"),
     ("death.boundary.cause", "what a death was recorded as (a code)", None),
@@ -653,7 +653,7 @@ MEASURES = (
     ("rec.a1_tot.rx_on_o", "times this player came into the other player's sight", "count"),
     ("rec.a1_tot.rx_samples", "sight checks made", "count"),
     ("rec.l_hat", "the one-way network delay, half the middle ping", "ms"),
-    ("rec.frame_p50_us", "the middle frame length", "microseconds"),
+    ("rec.frame_p50_us", "the middle frame length, as recorded in bins", "microseconds"),
     ("rec.caps", "which parts the combat record holds (a code)", None),
     ("rec.t0", "the start of the game on the shared server clock", "ms"),
     ("rec.t0_src", "where the start of the game was read from", None),
@@ -669,7 +669,7 @@ MEASURES = (
     # identity, clock and connection (identity_clock_measures.py). "This
     # player" is the one whose game sent the record; rpc_, gclk_, tdg_, cad_
     # and chain_ measure the OTHER player's game (OTHER_PLAYER_MEASURES)
-    ("ic.seat.index", "which of the two records this is", None),
+    ("ic.seat.index", "which record this is", None),
     ("ic.seat.record_conflict", "two different identity records sent for one player", None),
     ("ic.seat.conn_class", "the kind of address range the connection came from", None),
     ("ic.seat.conn_ranges", "the address range list the connection was read with", None),
@@ -902,7 +902,7 @@ def measure_info(name):
 # {name, label, measure, value, unit, unreadable}). No record is read for it,
 # nothing is inferred and no measure says what its collector does: an answer
 # carries the two general sentences below once, at its top level.
-READING_NOTE = ("Values are shown as the games recorded them. A long list or count can be cut at a limit, and 0, an "
+READING_NOTE = ("Values are shown as the finding stored them. A long list or count can be cut at a limit, and 0, an "
                 "empty list or a negative number can mean that nothing was measured.")
 RECORD_NOTE = ("'Recorded by' names the player whose game sent the record this finding was made from. Some values can "
                "also come from the other player's record or from the server.")
@@ -2794,26 +2794,15 @@ def sitting_sentence(rule, item, names, day):
                if isinstance(c, str))
     note = " (" + TOO_LARGE_WORDS + ")" if lost else ""
     a, b = names
-    if kind == "sitting.rate_vs_own":
-        num, den = args.get("num"), args.get("den")
-        # sit_rate_vs_own fires on few other games too, with no own rate at all (rz R19); a check that does not
-        # show the own rate stores nothing that says whether there was one
-        own = [item.get(lab) for lab, c in (getattr(rule, "show", None) or ()) if c == "own_rate"]
-        how = ("" if not own else ", compared with their own rate in their other games" if own[0] is not None else
-               "; no rate of their own from other games was available to compare with")
-        return "%s: %s out of their %s against %s on %s%s%s." % (
-            a, SIDE_WORDS.get(num, num), SIDE_WORDS.get(den, den), b, day, how, note)
-    if kind == "sitting.binomial_vs_own":
-        num, den = args.get("successes"), args.get("trials")
-        return "%s: %s out of their %s against %s on %s, compared with their own usual rate%s." % (
-            a, SIDE_WORDS.get(num, num), SIDE_WORDS.get(den, den), b, day, note)
+    # what the check compares is the rule document's to say (rule_sentence), never the sentence's
     if kind == "sitting.step_ratio":
-        # sit_step_ratio averages at most the check's own number of games on each side (its two windows)
-        return ("%s's record of %s on %s: in %s per %s, the check compared the games before and the games after each "
-                "game, over the check's own windows, and at least one game was outside the check's range%s." % (
-                    a, b, day, SIDE_WORDS.get(args.get("num"), args.get("num")),
-                    SIDE_WORDS.get(args.get("den"), args.get("den")), note))
-    return None
+        return "%s's record of %s on %s, in %s per %s%s." % (
+            a, b, day, SIDE_WORDS.get(args.get("num"), args.get("num")),
+            SIDE_WORDS.get(args.get("den"), args.get("den")), note)
+    num, den = ((args.get("num"), args.get("den")) if kind == "sitting.rate_vs_own" else
+                (args.get("successes"), args.get("trials")))
+    return "%s: %s out of their %s against %s on %s%s." % (
+        a, SIDE_WORDS.get(num, num), SIDE_WORDS.get(den, den), b, day, note)
 
 
 # -- plugin findings: name what was found ----------------------------------------------
@@ -2829,7 +2818,7 @@ INTEROP_ID = "org.bepinex.fixes.harmonyinterop"
 HARMONY_AUTO_PREFIX = "harmony-auto-"
 HASHED_PREFIX = "h:"
 HASHED_CHARS = 12
-HASHED_WORDS = "a plugin whose name the client did not send in clear"
+HASHED_WORDS = "a name the client did not send in clear"
 
 
 def is_plugin_rule(rule):
@@ -2937,13 +2926,13 @@ def names_shown(names):
 
 
 def plugin_sentence(who, names):
-    """`who`'s client listed names the check does not expect: each as stored
-    (a name the client sent only as a digest is said so). What a name belongs
-    to is not said: a patch owner can be the mod's own (rz R21)."""
+    """The names `who`'s client listed, each as stored (a name the client sent
+    only as a digest is said so). What a name belongs to, and whether the check
+    tested it, is not said."""
     shown = names_shown(names)
     if not shown:
-        return "%s client listed names this check does not expect; they are not in the stored finding." % who
-    return "%s client listed names this check does not expect: %s." % (who, ", ".join(shown))
+        return "%s client listed names that are not in the stored finding." % who
+    return "%s client listed these names: %s." % (who, ", ".join(shown))
 
 
 def plugin_block(rule, items, order=None):
@@ -3223,10 +3212,12 @@ def about_of(rule, row, details, *, orders=None):
 UNREADABLE_SENTENCE = "This finding's stored details could not be read."
 
 
-def _writers_key(key, value):
-    """True for the two keys an item's writer adds beside the shown values: a
-    sitting item's `subject_is_lo`, a bool, and an evaluator's list `notes`."""
-    return (key == "subject_is_lo" and isinstance(value, bool)) or (key == "notes" and isinstance(value, list))
+def _writers_key(key, value, scope):
+    """True for what an item's writer adds beside the shown values: a list under
+    `notes` (the evaluator's), and a sitting item's bool `subject_is_lo`. Any
+    other value under these names is a value a check shows."""
+    return (key == "notes" and isinstance(value, list)) or (
+        key == "subject_is_lo" and scope == "sitting" and isinstance(value, bool))
 
 
 def finding_item(row, rules_by_id, rs, *, orders=None, declared=None):
@@ -3247,15 +3238,14 @@ def finding_item(row, rules_by_id, rs, *, orders=None, declared=None):
     units = rule_show_units(rule) if rule is not None else {}
     shown = rule_show_measures(rule) if rule is not None else {}
     cols = {lab: c for lab, c in (getattr(rule, "show", None) or ()) if isinstance(c, str)} if rule else {}
-    labels = set(shown) | set(cols)
     fid = int(row["id"])
     numbers, unreadable_items = [], []
     for i, it in enumerate(raw_items):
         nums = []
         for k, val in it.items():
             name = shown.get(k)
-            # a label the rule shows is a value, whatever its name; the record index is never one
-            if name in INDEX_MEASURES or (k not in labels and _writers_key(k, val)):
+            # the record index is no value
+            if name in INDEX_MEASURES or _writers_key(k, val, row.get("scope")):
                 continue
             words, unit = units.get(k, (None, None))
             value, bad = sitting_value(cols[k], val) if k in cols else measure_value(val)
@@ -3266,7 +3256,7 @@ def finding_item(row, rules_by_id, rs, *, orders=None, declared=None):
         numbers.append(nums)
     notes = [] if unreadable else _str_notes(details.get("notes"))
     had = set(notes)                         # rt T15: a set, never a scan of the list
-    for it in items if "notes" not in labels else ():
+    for it in items:
         for n in _str_notes(it.get("notes")):
             if n not in had:
                 had.add(n)
