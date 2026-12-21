@@ -167,7 +167,7 @@ def test_rz_the_words_claim_no_more_than_was_recorded():
 
 
 def test_rz_a_plugin_sentence_says_only_what_the_client_listed():
-    # a listed name can be the mod's own patch owner, and one the check never tested
+    # the two answers say the same of the same record
     it = _item(_plugin_rule(), {"items": [{"seat": 0, "plugins": ["scr.ic.postboot", "com.example.a"]}]},
                orders={501: [PA, PB]})
     assert it["sentence"] == (
@@ -176,3 +176,42 @@ def test_rz_a_plugin_sentence_says_only_what_the_client_listed():
     assert row["sentence"] == it["sentence"]
     # a name sent as a digest is a name, of a plugin or of a patch owner alike
     assert cp.names_shown(["h:0123456789ab"]) == ["a name the client did not send in clear"]
+
+
+def _owner_rule():
+    rule = _plugin_rule()                             # tests the plugin list alone, and also shows the patch owners
+    rule.show = list(rule.show) + [("harmony_owners", _m("ic.seat.hp_owner_names"))]
+    return rule
+
+
+def test_rz_a_listed_name_the_check_does_not_test_is_only_listed():
+    # rz3 line 4: the owner stands under a shown measure the check does not test, and can be the mod's own
+    it = _item(_owner_rule(), {"items": [
+        {"seat": 0, "plugins": ["com.example.a"], "harmony_owners": ["scr.ic.postboot"]}]}, orders={501: [PA, PB]})
+    assert it["sentence"] == "PlayerA's client listed these names: com.example.a, scr.ic.postboot."
+
+
+def test_rz_names_of_two_records_in_no_known_order_have_no_owner():
+    # rz3 line 1
+    rule = _plugin_rule()
+    x, y = {"seat": 0, "plugins": ["com.example.a"]}, {"seat": 1, "plugins": ["com.example.b"]}
+    it = _item(rule, {"items": [x, y]}, orders={})
+    assert it["sentence"] == "These names were listed in the players' records: com.example.a, com.example.b."
+    # controls: one record's list, and the same two with their order known
+    for items in ([x], [x, dict(y, plugins=[])]):
+        assert _item(rule, {"items": items}, orders={})["sentence"] == (
+            "A client in this game listed these names: com.example.a."), items
+    two = _item(rule, {"items": [x, y]}, orders={501: [PA, PB]})["sentence"]
+    assert two.count("client listed these names: ") == 2 and "players' records" not in two
+
+
+def test_rz_a_sitting_sentence_reads_no_number_under_the_writers_key_and_knows_three_kinds():
+    # rz3 lines 6 and 7
+    names = ("PlayerA", "PlayerB")
+    rule = _sitting("sitting.rate_vs_own", num="side.shots_hit", den="side.shots_fired")
+    rule.show = [("subject_is_lo", "rate"), ("o", "own_rate")]
+    line = cp.sitting_sentence(rule, {"subject_is_lo": True, "o": 0.3}, names, "2026-12-01")
+    assert line and cp.TOO_LARGE_WORDS not in line
+    # control: another label that cannot be read is still said
+    assert cp.TOO_LARGE_WORDS in cp.sitting_sentence(rule, {"subject_is_lo": True, "o": 10 ** 400}, names, "2026-12-01")
+    assert cp.sitting_sentence(_sitting("sitting.other"), {"subject_is_lo": True}, names, "2026-12-01") is None
