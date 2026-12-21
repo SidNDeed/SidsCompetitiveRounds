@@ -62,6 +62,7 @@ sys.path.insert(0, HERE)
 
 import admin_cheat_page as cp
 import cheat_page_direct  # noqa: E402
+import rule_cheat_fixture  # noqa: E402
 import review_measures as rm  # noqa: E402
 import seat_evidence_pg as sp  # noqa: E402
 
@@ -160,13 +161,17 @@ def live():
         stmts.append(statement)
 
     event.listen(engine.sync_engine, "before_cursor_execute", record)
+    ns = None
     state = {"rules": ("loaded", _RS(), None)}
     try:
         mp.setattr(cp, "loaded_rules", lambda: state["rules"])
         admin = loop.run_until_complete(_make_admin(sm))
-        yield types.SimpleNamespace(run=loop.run_until_complete, case=c, sm=sm, stmts=stmts,
-                                    admin=admin, state=state, mp=mp)
+        ns = types.SimpleNamespace(run=loop.run_until_complete, case=c, sm=sm, stmts=stmts,
+                                   admin=admin, state=state, mp=mp, rule_cheat_made=False)
+        yield ns
     finally:
+        if ns is not None and ns.rule_cheat_made:          # round rx: the census drops only what the build left
+            loop.run_until_complete(rule_cheat_fixture.undeclare(sm, True))
         mp.undo()
         event.remove(engine.sync_engine, "before_cursor_execute", record)
         loop.run_until_complete(cmgr.__aexit__(None, None, None))
@@ -211,9 +216,8 @@ def _get(live, read, **params):
 
 # -- (a) empty tables -------------------------------------------------------------------------
 
-# migration 447's table, created here until it merges (the same columns and key)
-RULE_CHEAT_DDL = ("CREATE TABLE IF NOT EXISTS rule_cheat (rules_rev TEXT NOT NULL, rule_id TEXT NOT NULL, "
-                  "cheat TEXT NOT NULL, PRIMARY KEY (rules_rev, rule_id))")
+# round rx: the authors' declarations (rule_cheat, migration 447; rule_cheat_fixture makes the table until it
+# merges and drops it again before the case schema goes)
 DECLARED = [(REV, r, "modified_client") for r in (R_SEAT, R_WIT, R_PLUG, R_SEAT_B, R_SEAT_C)] + [
     (REV, R_COMBAT, "instant_reload"), (REV, R_SIT, "aimbot"), (OLD_REV, R_CARD, "extra_cards")]
 
@@ -369,12 +373,8 @@ async def _seed(live):
         await db.commit()
         # round rx: each check is filed under the cheat its author declared for (rules_rev, rule_id);
         # R_CARD is declared only under an older rule set, so under the loaded one it is unlabelled
-        await db.execute(text(RULE_CHEAT_DDL))
-        await db.execute(text("DELETE FROM rule_cheat"))
-        for rev, rule, cheat in DECLARED:
-            await db.execute(text("INSERT INTO rule_cheat (rules_rev, rule_id, cheat) VALUES (:v, :r, :c)"),
-                             {"v": rev, "r": rule, "c": cheat})
-        await db.commit()
+        made = await rule_cheat_fixture.declare(sm, DECLARED)
+        live.rule_cheat_made = getattr(live, "rule_cheat_made", False) or made
     return types.SimpleNamespace(a=str(a), b=str(b), sa=sa, sb=sb, g1=str(g1), g2=str(g2), g3=str(g3),
                                  g4=str(g4), g5=str(g5), flag=str(flag), ids=ids, rooms=rooms)
 
@@ -805,7 +805,8 @@ SQL_BUILDERS = {"_days_sql", "_coverage_sql", "_judged_sql", "_records_sql", "_j
 # 25 *_SQL strings, ORDER_SQL and GAME_ROW_SQL, 8 lane statements, 2 inline.
 # The browser page's removal took out CP_ACCOUNT_SQL, CP_CLI_ACCOUNT_SQL and the login's inline account
 # statement: 23 *_SQL strings, ORDER_SQL and GAME_ROW_SQL, 8 lane statements, 1 inline.
-MODULE_STATEMENTS = 34
+# Round rx added the declared-cheat read: RULE_CHEAT_TABLE_SQL and RULE_CHEAT_SQL (25 *_SQL strings).
+MODULE_STATEMENTS = 36
 
 
 def _norm_src(sql):

@@ -11,8 +11,6 @@ codex-rx/rx.out (32, 33).
 """
 
 import json
-from datetime import datetime, timezone
-
 import pytest
 from sqlalchemy import text
 
@@ -42,15 +40,19 @@ class _RS(base._RS):
 
 
 def _add(live, data, rule, items):
+    """A finding of `rule` on G1's identity key, computed in the same evaluation as the data set's own
+    plugin finding (its computed_at): proof I accepts only a finding its game row's evaluation numbered."""
     async def go():
         async with live.sm() as db:
-            now = datetime.now(timezone.utc).replace(microsecond=0)
-            await db.execute(text(
+            r = await db.execute(text(
                 "INSERT INTO seat_evidence_findings (scope, domain, dedup_key, rule_id, rules_rev, match_id, "
                 "  details, computed_at, changed_at) "
-                "VALUES ('game', 'seat', :dk, :r, :rev, :m, CAST(:d AS jsonb), :t, :t)"),
+                "SELECT 'game', 'seat', CAST(:dk AS varchar), CAST(:r AS varchar), CAST(:rev AS varchar), "
+                "  CAST(:m AS uuid), CAST(:d AS jsonb), p.computed_at, p.changed_at FROM seat_evidence_findings p "
+                " WHERE p.rule_id = CAST(:plug AS varchar) AND p.dedup_key = CAST(:dk AS varchar)"),
                 {"dk": "identity %s|%s|%s" % (base.KEY1, data.a, data.b), "r": rule, "rev": base.REV,
-                 "m": data.g1, "d": json.dumps({"items": items}), "t": now})
+                 "m": data.g1, "d": json.dumps({"items": items}), "plug": base.R_PLUG})
+            assert r.rowcount == 1, r.rowcount
             await db.commit()
     live.run(go())
 

@@ -32,6 +32,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "api"))
 sys.path.insert(0, HERE)
 
 import admin_cheat_page as cp
+import rule_cheat_fixture  # noqa: E402
 import cheat_page_direct  # noqa: E402
 import review_measures as rm  # noqa: E402
 import seat_evidence_pg as sp  # noqa: E402
@@ -81,6 +82,10 @@ RULES = [
 ]
 
 
+# round rx: each check is filed under the cheat its author declared (rule_cheat, migration 447)
+DECLARED = [(REV, R_COMBAT, "instant_reload"), (REV, R_SEAT, "modified_client"), (REV, R_PLUG, "modified_client"),
+            (REV, R_SIT, "aimbot"), (REV, R_NOTE, "auto_block")]
+
 class _RS:
     rev = REV
     rules = RULES
@@ -108,13 +113,17 @@ def live():
         stmts.append(statement)
 
     event.listen(engine.sync_engine, "before_cursor_execute", record)
+    made = None
     state = {"rules": ("loaded", _RS(), None)}
     try:
         mp.setattr(cp, "loaded_rules", lambda: state["rules"])
         ids = loop.run_until_complete(_make_people(sm))
+        made = loop.run_until_complete(rule_cheat_fixture.declare(sm, DECLARED))
         yield types.SimpleNamespace(run=loop.run_until_complete, sm=sm, stmts=stmts,
                                     state=state, ids=ids)
     finally:
+        if made is not None:          # round rx: the census drops only what the build left
+            loop.run_until_complete(rule_cheat_fixture.undeclare(sm, made))
         mp.undo()
         event.remove(engine.sync_engine, "before_cursor_execute", record)
         loop.run_until_complete(cmgr.__aexit__(None, None, None))
@@ -321,13 +330,14 @@ def test_r1_26_every_judged_count_names_the_loaded_revision(live):
 # -- C1 (30, 31) and law 4 (40) -----------------------------------------------------------------------
 
 def test_r1_30_a_rule_outside_the_loaded_set_counts_alike_in_games_and_findings(live):
-    # the finding of a rule id outside the loaded set stands in Other's findings; since builder Z5 it
-    # counts no game there, because a cheat's games_fired counts only games in a check's own base and
-    # that rule id is no check of Other (test_z5_a)
+    # the finding of a rule id outside the loaded set stands in Unlabelled's findings (round rx: nobody
+    # declared a cheat for it); since builder Z5 it counts no game there, because a cheat's games_fired
+    # counts only games in a check's own base and that rule id is no check of the row (test_z5_a)
     s = Seed(live)
     s.finding(R_GONE, s.match(), [{"ms": 0}])
-    other = next(c for c in _get(live, "cheats")["cheats"] if c["key"] == "other")
-    assert (other["games_fired"], other["findings"]) == (0, 1)
+    cheats = {c["key"]: c for c in _get(live, "cheats")["cheats"]}
+    assert (cheats["unlabelled"]["games_fired"], cheats["unlabelled"]["findings"]) == (0, 1)
+    assert cheats["other"]["findings"] == 0
 
 
 def _recorder(monkeypatch):

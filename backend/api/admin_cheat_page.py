@@ -2843,7 +2843,7 @@ PLUGIN_FINDINGS_SQL = FINDINGS_SELECT + """
                                         THEN it.v -> pl.lab ELSE CAST('[]' AS jsonb) END) AS e(x) ON true
         WHERE pl.rule_id = f.rule_id
           AND jsonb_typeof(e.x) = 'string'
-          AND (e.x #>> '{}') ~ '[^[:space:]]'
+          AND (e.x #>> '{}') ~ '\\S'
           AND NOT ((e.x #>> '{}') = ANY(CAST(:pub AS text[])))
           AND NOT starts_with(e.x #>> '{}', CAST(:auto AS text))
           AND NOT EXISTS (SELECT 1 FROM unnest(CAST(:arids AS varchar[]), CAST(:alabs AS text[]),
