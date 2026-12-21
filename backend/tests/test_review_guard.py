@@ -742,3 +742,21 @@ def test_rw_mr3_the_identity_wire_is_pinned_by_its_digest(tmp_path):
     _edit(dst, "identity_clock_evidence", '"hourly_cap": 40,', '"hourly_cap": 41,')
     classes, findings = _classes(repo)
     assert classes == ["pinned"], findings
+
+
+def test_both_modes_judge_the_same_text_whatever_the_line_ends_are(tmp_path):
+    repo, dst = _copy_identity(tmp_path)
+    for m in IDENTITY_MODULES:
+        p = os.path.join(dst, m + ".py")
+        with open(p, "rb") as f:
+            raw = f.read().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+        with open(p, "wb") as f:
+            f.write(raw)
+    subprocess.run(["git", "init", "-q", repo], check=True)
+    _git(repo, "config", "core.autocrlf", "false")
+    _git(repo, "commit", "-q", "--allow-empty", "-m", "base")
+    base = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "crlf")
+    assert g.tree_mode(repo)[0] == []
+    assert g.range_mode(repo, base, _git(repo, "rev-parse", "HEAD")) == ([], 1)
