@@ -108,11 +108,13 @@ async def _record(sm, rid, key, room, seat, other):
 async def _pass(sm, key, lo, hi, rs):
     """One run of the identity pass's per-game function, in its own transaction (as ice_games_pass)."""
     async with sm() as db:
-        # rx SV7 (the one authority): the active revision's row names rs's revision, as a claim would
-        await db.execute(text(
-            "INSERT INTO runtime_settings (key, value) VALUES ('review_active_rev', :v) "
-            "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value"),
-            {"v": json.dumps({"rev": rs.rev, "activated_ns": 1, "horizon_days": 30})})
+        # rx SV7 (the one authority): the active revision's row names rs's revision, as a claim would (a pass
+        # with no rule set loaded leaves the row as it is)
+        if rs is not None:
+            await db.execute(text(
+                "INSERT INTO runtime_settings (key, value) VALUES ('review_active_rev', :v) "
+                "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value"),
+                {"v": json.dumps({"rev": rs.rev, "activated_ns": 1, "horizon_days": 30})})
         regs = await ice.ice_registries(db)
         out = await ice.ice_evaluate_one(db, key, lo, hi, regs, rs)
         await db.commit()
