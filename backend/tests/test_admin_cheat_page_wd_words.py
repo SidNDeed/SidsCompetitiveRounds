@@ -92,18 +92,18 @@ def test_wd_the_clock_rates_are_not_given_in_milliseconds():
 
 # -- the filing of a check --------------------------------------------------------------------
 
-def test_wd_a_guard_on_a_sample_or_a_record_state_reads_an_other_measure():
-    # round rw (M1, filing by bound): a guard's measure of `other` beside the condition makes the check
-    # several, and the check lists both
+def test_wd_a_guard_on_a_sample_or_a_record_state_does_not_file_the_check():
+    # round rw (M1 ruling): samples, stated values and states are context measures and never file
     rule = _Rule(when=("all", [_cmp("b1.react.first", "lt", 7), _cmp("b2.cycle.rexp", "gt", 1),
                                _cmp("b1.hist.compatible", "eq", 1), _cmp("rec.tot_s.volleys", "gt", 3)]))
-    assert cp.rule_cheat(rule) == "several" and cp.rule_cheats_read(rule) == ["aimbot", "other"]
+    assert cp.rule_cheat(rule) == "aimbot" and cp.rule_cheats_read(rule) == ["aimbot"]
+    card = _Rule(scope="card", when=("all", [_cmp("b4.hand.deal", "gt", 1), _cmp("b4.ph.phase", "gt", 1),
+                                            _cmp("b4.hand.picked", "eq", 1), _cmp("b4.hand.w0", "gt", 0)]))
+    assert cp.rule_cheat(card) == "card_draw" and cp.rule_cheats_read(card) == ["card_draw"]
+    # a disagreement of the two records is evidence of its own (other): beside a reload time it is several
     rule = _Rule(when=("all", [_cmp("b2.refill.d_rl_g", "lt", 7), _cmp("b2.shot.d_first", "eq", 0),
                                _cmp("b2.cycle.mag_plus_regen", "gt", 1), _cmp("b2.stat.self.mag", "gt", 1)]))
     assert cp.rule_cheat(rule) == "several" and cp.rule_cheats_read(rule) == ["instant_reload", "other"]
-    card = _Rule(scope="card", when=("all", [_cmp("b4.hand.deal", "gt", 1), _cmp("b4.ph.phase", "gt", 1),
-                                            _cmp("b4.hand.picked", "eq", 1), _cmp("b4.hand.w0", "gt", 0)]))
-    assert cp.rule_cheat(card) == "several" and cp.rule_cheats_read(card) == ["card_draw", "other"]
     # controls: the conditions alone file under their own cheats
     assert cp.rule_cheat(_Rule(when=_cmp("b1.react.first", "lt", 7))) == "aimbot"
     assert cp.rule_cheat(_Rule(scope="card", when=_cmp("b4.hand.w0", "gt", 0))) == "card_draw"

@@ -66,8 +66,7 @@ def _cmp(measure, rel, level):
 def test_a_made_up_rule_maps_to_its_cheat_and_shows_its_level():
     rule = _Rule(when=("all", [_cmp("b2.refill.d_rl_g", "lt", 7), _cmp("rec.faults", "eq", 0)]))
     assert cp.rule_measures(rule) == ["b2.refill.d_rl_g", "rec.faults"]
-    assert cp.rule_cheat(rule) == "several"            # round rw: a reload measure beside an `other` one
-    assert cp.rule_cheat(_Rule(when=_cmp("b2.refill.d_rl_g", "lt", 7))) == "instant_reload"
+    assert cp.rule_cheat(rule) == "instant_reload"     # round rw: rec.faults is a context measure
     cond = cp.rule_condition(rule)
     assert "< 7" in cond and " and " in cond
     doc = cp.rule_doc(rule)
@@ -318,14 +317,10 @@ def test_a_long_plain_sentence_is_cut_at_a_word_and_ends_with_the_ellipsis():
 
 
 def test_the_label_is_the_first_measure_of_the_rules_own_cheat():
-    rule = _Rule(scope="card", when=_cmp("b4.hand.w0", "gt", 1))
-    assert cp.rule_cheat(rule) == "card_draw"
-    assert cp.rule_label(rule) == "Offered cards of a rarity the draw never gives"
-    # round rw: beside an `other` measure the check is several; its label is its first worded measure
     rule = _Rule(scope="card", when=("all", [_cmp("b4.hand.meas", "eq", 0), _cmp("b4.hand.w0", "gt", 1)]))
     assert cp.rule_measures(rule) == ["b4.hand.meas", "b4.hand.w0"]
-    assert cp.rule_cheat(rule) == "several"
-    assert cp.rule_label(rule) == "The seat whose offered hand is measured"
+    assert cp.rule_cheat(rule) == "card_draw"           # round rw: b4.hand.meas is a context measure
+    assert cp.rule_label(rule) == "Offered cards of a rarity the draw never gives"
 
 
 def test_a_rule_whose_measures_are_all_other_is_labelled_by_the_first_worded_control():

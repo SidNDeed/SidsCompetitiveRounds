@@ -979,6 +979,148 @@ MEASURE_UNCAPPED = {
 NO_DATA_WORDS = "no data"
 
 
+# -- The class column of the measure table (round rw, M1 ruling) -----------------
+#
+# Every MEASURES row is in exactly one of these two sets, decided row by row
+# (never from a name): CONTEXT for a measure that only gates or describes what
+# was measured (sample counts, state and phase guards, coverage and recorded
+# flags, durations, baselines, settings), EVIDENCE for one that shows a cheat
+# or a disagreement of the records. Filing reads only the evidence measures
+# (rule_cheats_read). A test fails on a row in neither set or in both.
+MEASURE_CONTEXT = frozenset({
+    "b1.hist.compatible", "b1.hist.meas_volleys", "b1.hist.self_volleys", "b1.react.account", "b2.cycle.account",
+    "b2.cycle.end", "b2.cycle.mag_plus_regen", "b2.cycle.pid0", "b2.cycle.regen", "b2.cycle.regen_stated",
+    "b2.cycle.rexp", "b2.cycle.tail", "b2.cycle.units", "b2.ivl.account", "b2.ivl.cexp_min", "b2.ivl.refreshes",
+    "b2.ivl.vexp", "b2.regen.stream_whole", "b2.shot.owner_gate_flags", "b2.stat.meas.as", "b2.stat.meas.auto",
+    "b2.stat.meas.bursts", "b2.stat.meas.cexp", "b2.stat.meas.charge", "b2.stat.meas.lock", "b2.stat.meas.mag",
+    "b2.stat.meas.mult", "b2.stat.meas.nproj", "b2.stat.meas.refresh", "b2.stat.meas.regen", "b2.stat.meas.rexp",
+    "b2.stat.meas.rt", "b2.stat.meas.rta", "b2.stat.meas.rtm", "b2.stat.meas.spr", "b2.stat.meas.tbb",
+    "b2.stat.meas.tmpl", "b2.stat.self.as", "b2.stat.self.auto", "b2.stat.self.bursts", "b2.stat.self.cexp",
+    "b2.stat.self.charge", "b2.stat.self.lock", "b2.stat.self.mag", "b2.stat.self.mult", "b2.stat.self.nproj",
+    "b2.stat.self.refresh", "b2.stat.self.regen", "b2.stat.self.rexp", "b2.stat.self.rt", "b2.stat.self.rta",
+    "b2.stat.self.rtm", "b2.stat.self.spr", "b2.stat.self.tbb", "b2.stat.self.tmpl", "b3.bounce.nearer",
+    "b3.counts", "b3.hm.packages", "b3.top.dt", "b3.top.mask", "b3.top.speed", "b3.vchange.cause", "b4.game.paired",
+    "b4.game.records", "b4.hand.deal", "b4.hand.eligible", "b4.hand.meas", "b4.hand.n", "b4.hand.n_exp",
+    "b4.hand.n_reg", "b4.hand.notrun", "b4.hand.phase", "b4.hand.picked", "b4.hand.recorder", "b4.pair.deal",
+    "b4.pair.n", "b4.pair.phase", "b4.pair.unpair", "b4.ph.last", "b4.ph.phase", "b4.ph.recorder", "b4.ph.role",
+    "b4.rar.exp.common", "b4.rar.exp.rare", "b4.rar.exp.uncommon", "b4.rar.games", "b4.rar.hands", "b4.rar.meas",
+    "b4.rar.notrun", "b4.rar.paired", "b4.rar.slots", "b4.rar.var.common", "b4.rar.var.rare", "b4.rar.var.uncommon",
+    "b4.rec.census", "b4.rec.cut", "b4.rec.hands", "b4.rec.inc", "b4.rec.index", "b4.rec.notrun_hands",
+    "b4.rec.uncovered", "b5.chain.hp_to_frame", "b5.contact.contact_to_decision", "b5.ctl.cd", "b5.ctl.cd_c",
+    "b5.ctl.fr", "b5.ctl.gap_prev", "b5.ctl.gap_prev_s", "b5.ctl.len_cg", "b5.ctl.len_g", "b5.ctl.o_pred",
+    "b5.ctl.press", "b5.ctl.scale_pm", "b5.ctl.started", "b5.ctl.ta", "b5.pair.frame_bound", "b5.push.mass",
+    "b5.refused.cd", "b5.refused.since_prev", "death.boundary.cause", "death.boundary.edge",
+    "death.boundary.recent_hits", "game.age_sum_buckets", "game.age_sum_budget", "game.age_sum_median",
+    "game.age_sum_min_median", "game.drift_sign", "ic.point.index", "ic.point.inpos_expected",
+    "ic.point.input_arrival_lag", "ic.point.own_map_wait", "ic.point.own_mv_frames", "ic.point.own_mv_ft_max_us",
+    "ic.point.own_mv_t", "ic.point.own_ps_age", "ic.point.own_rel", "ic.point.paired", "ic.point.seat",
+    "ic.point.seen_dist_start", "ic.point.seen_gap_max", "ic.point.seen_n_pk", "ic.point.seen_ps_age",
+    "ic.point.seen_pub_fps", "ic.point.seen_td_max", "ic.point.seen_td_sat", "ic.seat.aload_disk_state",
+    "ic.seat.asm_omitted", "ic.seat.asm_origin_unreadable", "ic.seat.asm_total", "ic.seat.build_source",
+    "ic.seat.cad_step_bucket", "ic.seat.chk_boots", "ic.seat.chk_first_change_moment", "ic.seat.chk_not_run",
+    "ic.seat.chk_runs", "ic.seat.conn_ranges", "ic.seat.cost_faults", "ic.seat.fit_photon_err_ppm",
+    "ic.seat.fit_photon_points", "ic.seat.fit_photon_span_ms", "ic.seat.fit_sw_err_ppm", "ic.seat.fit_sw_points",
+    "ic.seat.fit_sw_span_ms", "ic.seat.fit_unity_err_ppm", "ic.seat.fit_unity_points", "ic.seat.fit_unity_span_ms",
+    "ic.seat.gclk_pairs", "ic.seat.gclk_span_ms", "ic.seat.gdig_listed", "ic.seat.gdig_ok",
+    "ic.seat.hp_all_patched", "ic.seat.index", "ic.seat.ldir_patchers_state", "ic.seat.ldir_plugins_state",
+    "ic.seat.ldir_truncated", "ic.seat.omitted", "ic.seat.points_over_cap", "ic.seat.points_unpaired",
+    "ic.seat.post_clock", "ic.seat.proc_not_run_total", "ic.seat.ser_rate_end", "ic.seat.ser_rate_start",
+    "ic.seat.tdg_n", "ic.seat.tdg_sat", "rec.a1_tot.b5_h", "rec.a1_tot.rx_on_o", "rec.a1_tot.rx_on_s",
+    "rec.a1_tot.rx_samples", "rec.b5_tot.contacts", "rec.b5_tot.other_blocks", "rec.b5_tot.own_blocks",
+    "rec.b5_tot.own_refused", "rec.caps", "rec.cost.calls", "rec.cost.faults", "rec.cost.max_us",
+    "rec.cost.total_us", "rec.cost_a1.calls", "rec.cost_a1.faults", "rec.cost_a1.max_us", "rec.cost_a1.total_us",
+    "rec.drop.aim", "rec.drop.c_outside", "rec.drop.c_unpaired", "rec.drop.force_unkeyed", "rec.drop.mask",
+    "rec.drop.mask_unscanned", "rec.drop.pack", "rec.drop.push_expired", "rec.drop.ray_full", "rec.drop.res",
+    "rec.drop.res_incomparable", "rec.drop.res_mask_unknown", "rec.drop.unkeyed", "rec.drop.vol_o",
+    "rec.drop.vol_s", "rec.drop.wait", "rec.faults", "rec.frame_p50_us", "rec.l_hat", "rec.listed",
+    "rec.omitted.b5_c", "rec.omitted.b5_h", "rec.omitted.b5_o", "rec.omitted.b5_r", "rec.omitted.b5_s",
+    "rec.omitted.bd_o", "rec.omitted.bd_s", "rec.omitted.bsel", "rec.omitted.ch_o", "rec.omitted.ch_s",
+    "rec.omitted.cx_o", "rec.omitted.cx_s", "rec.omitted.gun_o", "rec.omitted.gun_s", "rec.omitted.ivl_o",
+    "rec.omitted.ivl_s", "rec.omitted.p3ht", "rec.omitted.p3tb", "rec.omitted.p3top", "rec.omitted.push_o",
+    "rec.omitted.push_s", "rec.omitted.rx_o", "rec.omitted.rx_s", "rec.omitted.sh_o", "rec.omitted.sh_s",
+    "rec.omitted.tb", "rec.omitted.vchg", "rec.p3n.edge", "rec.p3n.evicted", "rec.p3n.hits_checked", "rec.p3n.seen",
+    "rec.p3n.steer", "rec.p3n.sync", "rec.p3n.target", "rec.p3self.own", "rec.p3self.own_target_bounces",
+    "rec.p3self.steer_a", "rec.p3self.steer_b", "rec.p3self.steer_c", "rec.p3self.steer_d", "rec.p3self.steer_e",
+    "rec.p3self.steer_f", "rec.p3self.steer_g", "rec.p3self.steer_h", "rec.r_tot.bsel", "rec.r_tot.chain_other",
+    "rec.r_tot.chain_own", "rec.r_tot.death_other", "rec.r_tot.death_own", "rec.r_tot.push_other",
+    "rec.r_tot.push_own", "rec.r_tot.vchg", "rec.t0", "rec.t0_src", "rec.tb_tot.clamp", "rec.tb_tot.frames",
+    "rec.tb_tot.game", "rec.tb_tot.points", "rec.tb_tot.ramp", "rec.tb_tot.real", "rec.tb_tot.slow",
+    "rec.tb_tot.srv", "rec.tot_o.atk_msg", "rec.tot_o.atk_noinit", "rec.tot_o.cx_n", "rec.tot_o.cx_units",
+    "rec.tot_o.cx_volleys", "rec.tot_o.cycles", "rec.tot_o.emit", "rec.tot_o.gate", "rec.tot_o.noammo",
+    "rec.tot_o.rf_idle", "rec.tot_o.separate", "rec.tot_o.units", "rec.tot_o.volleys", "rec.tot_s.atk_msg",
+    "rec.tot_s.atk_noinit", "rec.tot_s.cx_n", "rec.tot_s.cx_units", "rec.tot_s.cx_volleys", "rec.tot_s.cycles",
+    "rec.tot_s.emit", "rec.tot_s.gate", "rec.tot_s.noammo", "rec.tot_s.rf_idle", "rec.tot_s.separate",
+    "rec.tot_s.units", "rec.tot_s.volleys", "seat.build_commit", "seat.build_variant", "seat.build_version",
+    "seat.cadence_interval_median", "seat.decided_hits", "seat.index", "seat.observed_hits",
+    "seat.other_received_hits", "seat.published_fps", "seat.published_hits", "seat.rounds_match",
+    "seat.rounds_recorded", "tb.point.clamp", "tb.point.dt_max_us", "tb.point.dt_med_us", "tb.point.frames",
+    "tb.point.game", "tb.point.ps", "tb.point.ramp", "tb.point.real", "tb.point.slow", "tb.point.srv",
+})
+MEASURE_EVIDENCE = frozenset({
+    "b1.react.aim_on", "b1.react.err", "b1.react.first", "b2.atk.d_count", "b2.cycle.excess", "b2.cycle.gap_first",
+    "b2.cycle.gap_second", "b2.cycle.gap_third", "b2.cycle.in_rl", "b2.cycle.partner_absent", "b2.cycle.why",
+    "b2.direction.case", "b2.direction.differs_by", "b2.ivl.gmin", "b2.ivl.vmax", "b2.refill.", "b2.refill.d_rl_g",
+    "b2.refill.d_rl_r", "b2.refill.d_rl_s", "b2.refill.d_st_end", "b2.refill.meas_only_units",
+    "b2.refill.meas_rl_g", "b2.refill.meas_rl_r", "b2.refill.meas_rl_s", "b2.refill.owner_only_units",
+    "b2.refill.self_rl_g", "b2.refill.self_rl_r", "b2.refill.self_rl_s", "b2.regen.amt", "b2.regen.gap_g",
+    "b2.regen.gap_r", "b2.regen.gap_s", "b2.shot.absent", "b2.shot.d_ammo", "b2.shot.d_counter", "b2.shot.d_first",
+    "b2.shot.d_reloading", "b2.shot.owner_since", "b2.stat.d_as", "b2.stat.d_auto", "b2.stat.d_bursts",
+    "b2.stat.d_cexp", "b2.stat.d_charge", "b2.stat.d_lock", "b2.stat.d_mag", "b2.stat.d_mult", "b2.stat.d_nproj",
+    "b2.stat.d_refresh", "b2.stat.d_regen", "b2.stat.d_rexp", "b2.stat.d_rt", "b2.stat.d_rta", "b2.stat.d_rtm",
+    "b2.stat.d_spr", "b2.stat.d_tbb", "b2.stat.d_tmpl", "b2.stat.fields_differing", "b2.totals.d_units",
+    "b3.bounce.meas_gap", "b3.bounce.target", "b3.hm.hist", "b3.hm.max_ratio_pm", "b3.hm.ratio_pm",
+    "b3.tb.ang_to_me", "b3.tb.gap", "b3.tb.has_retarget", "b3.tb.min_gap", "b3.top.ang", "b3.top.d_along",
+    "b3.top.d_perp", "b3.vchange.turn_mrad", "b4.app.offline", "b4.app.unpaired", "b4.hand.ds0", "b4.hand.dup",
+    "b4.hand.heldrej", "b4.hand.notpool", "b4.hand.size", "b4.hand.spo", "b4.hand.spx", "b4.hand.unres",
+    "b4.hand.w0", "b4.pair.held", "b4.pair.pick", "b4.pair.slot", "b4.pair.spawn", "b4.ph.dvp", "b4.ph.notdone",
+    "b4.ph.picker", "b4.pick.out", "b4.pick.slot", "b4.pick.who", "b4.rar.dev.common", "b4.rar.dev.rare",
+    "b4.rar.dev.uncommon", "b4.rar.obs.common", "b4.rar.obs.rare", "b4.rar.obs.uncommon", "b4.rec.conflict",
+    "b4.rec.unreg", "b4.report.picks.meas.rec", "b4.report.picks.meas.rep", "b4.report.picks.self.rec",
+    "b4.report.picks.self.rep", "b4.sc.k", "b4.sc.norule", "b4.sc.open", "b4.sc.rule",
+    "b5.chain.decision_to_screen", "b5.chain.dmg_transit", "b5.chain.msg_transit", "b5.contact.own_since",
+    "b5.contact.pred_since", "b5.contact.since_c", "b5.contact.since_ms", "b5.ctl.reopen", "b5.ctl.reopen_c",
+    "b5.pair.d_len", "b5.pair.d_len_g", "b5.pair.d_open", "b5.pair.d_pred_hi", "b5.pair.d_pred_lo", "b5.push.d_fx",
+    "b5.push.d_fy", "b5.push.d_vax", "b5.push.d_vay", "death.boundary.d_px", "death.boundary.push_unlisted",
+    "game.age_sum_excess", "game.drift_first", "game.drift_second", "game.drift_sum", "ic.point.inpos_late",
+    "ic.point.input_after_inpos", "ic.point.input_seen_minus_stated", "ic.point.move_after_inpos",
+    "ic.point.release_seen_minus_stated", "ic.point.seen_aim_first", "ic.point.seen_in_first",
+    "ic.point.seen_move_first", "ic.point.seen_shot_first", "ic.point.shot_seen_minus_stated",
+    "ic.point.wall_minus_game", "ic.seat.aload_mvid_differs", "ic.seat.asm_added", "ic.seat.asm_dynamic",
+    "ic.seat.asm_names", "ic.seat.asm_origin_none", "ic.seat.asm_origin_other", "ic.seat.asm_removed",
+    "ic.seat.build_header_match", "ic.seat.build_registered", "ic.seat.build_relayed_match",
+    "ic.seat.cad_step_ratio", "ic.seat.chain_other_game_ppm", "ic.seat.chk_findings", "ic.seat.conn_class",
+    "ic.seat.fit_photon_ppm", "ic.seat.fit_sw_ppm", "ic.seat.fit_unity_ppm", "ic.seat.gclk_rate_ppm",
+    "ic.seat.gdig_not_ok", "ic.seat.gdig_unregistered", "ic.seat.hp_all_owner_names", "ic.seat.hp_foreign_methods",
+    "ic.seat.hp_owner_names", "ic.seat.ldir_patchers_files", "ic.seat.ldir_plugins_files", "ic.seat.plug_count",
+    "ic.seat.plug_names", "ic.seat.proc_findings_total", "ic.seat.record_conflict", "ic.seat.rpc_names",
+    "ic.seat.rpc_total", "ic.seat.send_cfg_changes", "ic.seat.tdg_unexplained_share", "rec.a1sum",
+    "rec.b5_tot.contacts_in_own_window", "rec.b5_tot.copy_starts_failed", "rec.b5_tot.other_gaps_below_cd",
+    "rec.b5_tot.own_gaps_below_cd", "rec.tb_tot.base_changes", "rec.tot_o.gap_minus_rexp_min", "rec.tot_o.inits_rl",
+    "rec.tot_o.sum_excess", "rec.tot_o.why_found_reloading", "rec.tot_o.why_gate_reloading",
+    "rec.tot_o.why_in_reload", "rec.tot_o.why_over_mag", "rec.tot_o.why_short_gap", "rec.tot_s.gap_minus_rexp_min",
+    "rec.tot_s.inits_rl", "rec.tot_s.sum_excess", "rec.tot_s.why_found_reloading", "rec.tot_s.why_gate_reloading",
+    "rec.tot_s.why_in_reload", "rec.tot_s.why_over_mag", "rec.tot_s.why_short_gap", "seat.blocks_case_a_late",
+    "seat.blocks_case_b", "seat.blocks_case_c", "seat.blocks_unrecorded_by_other", "seat.build_differs",
+    "seat.build_header_match", "seat.build_registered", "seat.build_relayed_match", "seat.compat", "seat.dll_state",
+    "seat.record_conflict", "seat.shooter_block_faults", "tb.point.base", "tb.point.game_real", "tb.point.srv_real",
+})
+
+
+def measure_class(name):
+    """"context" or "evidence" for a measure, by the MEASURES row its name
+    falls under (the longest prefix, as measure_info); None for a name no
+    row covers."""
+    best = None
+    for p, _c, _w, _u in MEASURES:
+        if name.startswith(p) and (best is None or len(p) > len(best)):
+            best = p
+    if best is None:
+        return None
+    if best in MEASURE_CONTEXT:
+        return "context"
+    return "evidence" if best in MEASURE_EVIDENCE else None
+
+
 def measure_cap(name):
     """(C, form) of a measure's CAP row, or None."""
     return MEASURE_CAP.get(name)
@@ -1200,27 +1342,30 @@ def _sitting_cheat(rule):
 
 
 def rule_cheats_read(rule):
-    """The cheats whose measures a rule reads, in Sid's order (CHEATS): for
-    a game, card or combat rule the MEASURES cheat of every measure its test
-    reads (rule_measures), whatever the test does with it; for a stated key
-    or a sitting rule its one cheat."""
+    """The cheats whose evidence measures a rule reads, in Sid's order
+    (CHEATS): for a game, card or combat rule the MEASURES cheat of every
+    measure its test reads (rule_measures) that is not a context measure
+    (measure_class), whatever the test does with it; for a stated key or a
+    sitting rule its one cheat. A context measure never files: it only gates
+    or describes what the evidence measured."""
     stated = _stated_cheat(rule)
     if stated is not None:
         return [stated]
     if sitting_kind(rule):
         return [_sitting_cheat(rule)]
-    got = {measure_info(n)[0] for n in rule_measures(rule)}
+    got = {measure_info(n)[0] for n in rule_measures(rule) if measure_class(n) != "context"}
     return [k for k in CHEAT_KEYS if k in got]
 
 
 def rule_cheat(rule):
     """The cheat a rule is filed under, by bound (round rw, method M1): the
-    one cheat when every measure its test reads belongs to that cheat in
-    MEASURES (rule_cheats_read); `several` when its measures belong to more
-    than one (its finding then lists them); `other` when it reads none. The
-    filing never reads what the condition does with a measure: a guard of
-    another cheat's measure makes it `several`, never that cheat. A stated
-    key and a sitting kind's table file as they state."""
+    one cheat when every evidence measure its test reads belongs to that
+    cheat in MEASURES (rule_cheats_read; context measures never file);
+    `several` when they belong to more than one (its finding then lists
+    them); `other` when it reads no evidence measure. The filing never reads
+    what the condition does with a measure: a guard on another cheat's
+    evidence measure makes it `several`, never that cheat. A stated key and a
+    sitting kind's table file as they state."""
     got = rule_cheats_read(rule)
     if len(got) == 1:
         return got[0]

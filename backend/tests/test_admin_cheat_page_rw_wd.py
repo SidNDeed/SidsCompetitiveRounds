@@ -116,12 +116,50 @@ def test_rw_m1_v38_w38_a_reason_code_files_under_other_checks_whatever_it_admits
 
 
 def test_rw_m1_w30_a_fractional_bound_files_by_its_measure():
-    rare = "b4.rar.exp.rare"
+    rare = "b4.rar.dev.rare"
     rule = _Rule(scope="card", when=_all(_cmp(rare, "gt", 0), _cmp(rare, "lt", 1)))
     assert cp.rule_cheat(rule) == "card_draw"
-    # control: a context measure beside it makes the filing less specific, never wrong
+    # ruling 2026-12-20: a context measure beside it (a sample count) never files
     both = _Rule(scope="card", when=_all(_cmp(rare, "gt", 0), _cmp("b4.rar.hands", "gt", 3)))
-    assert cp.rule_cheat(both) == "several" and cp.rule_cheats_read(both) == ["card_draw", "other"]
+    assert cp.rule_cheat(both) == "card_draw" and cp.rule_cheats_read(both) == ["card_draw"]
+    # the draw's expected count is a baseline (context): alone it files under other
+    assert cp.rule_cheat(_Rule(scope="card", when=_cmp("b4.rar.exp.rare", "gt", 0))) == "other"
+
+
+# -- the class column (M1 ruling 2026-12-20: context measures do not file) --------------------------
+
+def test_rw_m1_every_measures_row_has_exactly_one_class():
+    rows = [p for p, _c, _w, _u in cp.MEASURES]
+    none = [p for p in rows if p not in cp.MEASURE_CONTEXT and p not in cp.MEASURE_EVIDENCE]
+    both = [p for p in rows if p in cp.MEASURE_CONTEXT and p in cp.MEASURE_EVIDENCE]
+    extra = sorted((cp.MEASURE_CONTEXT | cp.MEASURE_EVIDENCE) - set(rows))
+    assert (none, both, extra) == ([], [], [])
+    assert len(rows) == len(set(rows)) and len(cp.MEASURE_CONTEXT) + len(cp.MEASURE_EVIDENCE) == len(rows)
+    assert {cp.measure_class(p) for p in rows} == {"context", "evidence"}
+
+
+def test_rw_m1_the_class_column_fails_on_a_row_without_a_class_negative_control(monkeypatch):
+    monkeypatch.setattr(cp, "MEASURE_EVIDENCE", cp.MEASURE_EVIDENCE - {EX})
+    assert cp.measure_class(EX) is None
+    rows = [p for p, _c, _w, _u in cp.MEASURES]
+    assert [p for p in rows if p not in cp.MEASURE_CONTEXT and p not in cp.MEASURE_EVIDENCE] == [EX]
+
+
+def test_rw_m1_a_context_measure_beside_the_evidence_never_files():
+    vol = "rec.tot_s.volleys"                       # a sample count: context
+    assert cp.measure_class(vol) == "context" and cp.measure_class(EX) == "evidence"
+    rule = _Rule(when=_all(GAP, _cmp(vol, "gt", 3), _cmp("b2.cycle.rexp", "gt", 1)))
+    assert cp.rule_cheat(rule) == "instant_reload" and cp.rule_cheats_read(rule) == ["instant_reload"]
+    # context alone reads no evidence measure: other, with no cheat read
+    alone = _Rule(when=_cmp(vol, "gt", 3))
+    assert cp.rule_cheat(alone) == "other" and cp.rule_cheats_read(alone) == []
+    # a context row tied to a cheat (the hand's size) does not file under that cheat either
+    hand = _Rule(scope="card", when=_all(_cmp("b4.hand.n", "gt", 3), _cmp("b2.cycle.gap_first", "lt", 9)))
+    assert cp.rule_cheat(hand) == "instant_reload"
+    # measure_records still lists every measure the check reads, context ones included
+    it = _item(rule, {"items": [{"x": 1}]})
+    assert [m["name"] for m in it["measure_records"]] == ["b2.cycle.gap_first", vol, "b2.cycle.rexp"]
+    assert [c["key"] for c in it["check"]["cheats_read"]] == ["instant_reload"]
 
 
 def test_rw_m1_v10_w29_a_plugin_guard_beside_a_clock_names_no_modified_client():
