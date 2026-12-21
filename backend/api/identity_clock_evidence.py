@@ -548,8 +548,13 @@ def ice_relayed_build(oth):
     build): a record that is no object, or cannot be decoded, raises
     StoredJsonUnreadable, so a pass or count that evaluates the views marks
     the game unreadable rather than evaluating it as if no build had been
-    relayed."""
-    return se.stored_record(oth).get("other_build") or None
+    relayed. A seat record that fails its one stored shape check
+    (se.record_fault) is unreadable the same way (the integrator's ruling:
+    unreadable everywhere), so no build is ever taken from it."""
+    rec = se.stored_record(oth)
+    if se.record_fault(rec) is not None:
+        raise se.StoredJsonUnreadable()
+    return rec.get("other_build") or None
 
 
 def ice_relayed_build_shown(oth):

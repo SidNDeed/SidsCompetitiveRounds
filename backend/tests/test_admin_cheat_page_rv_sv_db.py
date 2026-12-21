@@ -191,6 +191,27 @@ def test_rv_23_a_readable_relaying_seat_record_relays_its_build_control(live):
     assert got[0] in ("final", "evaluated") and seen and build in seen[0], (got, seen)
 
 
+@pytest.mark.parametrize("over", [{"drift": 7}, {"made_up": 1}], ids=["wrong-type", "extra-key"])
+def test_rv_23_mr3_a_seat_record_failing_its_shape_check_relays_nothing_and_marks_the_game(live, over):
+    # integrator's ruling (MR3): a seat record that fails its shape check is unreadable everywhere; the
+    # identity pass never takes the relayed build from it, and the game is counted unreadable
+    build = "9.9.9|STANDALONE|abcdef999999"
+    relay = json.dumps(dict(FULL["seat"], other_build=build, **over))
+    assert se.record_fault(json.loads(relay)) is not None                   # the input is faulty
+    s, mid, key = _ice_game(live, relay=relay)
+    seen = []
+    got = _db(live, lambda db: ice.ice_evaluate_one(db, key, s.lo, s.hi, {}, _ice_rs(seen)))
+    assert got == ("unreadable", 0, 0, False) and seen == [], (got, seen)    # nothing evaluated
+    assert live.run(_one(live, "SELECT processed_at FROM identity_clock_games"))["processed_at"] is not None
+    # the admin view's reading relays none from it either
+    room = s._do("SELECT photon_room_id FROM matches WHERE id = :m", {"m": mid})
+    rows = [{"seat_player_id": s.hi, "other_player_id": s.lo, "attach_key": room,
+             "payload": FULL["identity_clock"], "header_mod_version": "1.41.0", "conflict_at": None,
+        "conn_class": None, "conn_ranges": None, "post_clock": None, "post_proc": None}]
+    (v,) = _db(live, lambda db: ice.ice_views(db, key, rows, relay=ice.ice_relayed_build_shown))
+    assert v["relayed_build"] is None, v["relayed_build"]
+
+
 def test_rv_23_no_seat_record_at_all_relays_no_build_control(live):
     s, _mid, key = _ice_game(live)
     seen = []

@@ -95,7 +95,9 @@ def _ident_rows(s):
 
 @pytest.mark.parametrize("stored,want", [(SEAT_STRING, None),
                                          ('{"other_build": "made-up", "big": %s}' % BIG, None),
-                                         ('{"other_build": "made-up"}', "made-up")],
+                                         # MR3 ruling: only a seat record that passes its shape check relays
+                                         (__import__("json").dumps(dict(FULL["seat"], other_build="made-up")),
+                                          "made-up")],
                          ids=["string", "undecodable", "object-control"])
 def test_ru_35s_the_relayed_build_comes_from_a_seat_record_object_only(live, stored, want):
     s, _mid, key = _game(live, "identity_clock")
