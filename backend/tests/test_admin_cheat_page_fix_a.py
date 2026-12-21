@@ -582,15 +582,19 @@ def test_r1_20_a_number_of_another_type_where_the_sentence_wants_a_fraction_is_n
     rule = _sitting(kind="sitting.rate_vs_own")
     it = _item(rule, {"items": [{"subject_is_lo": True, "r": "high", "o": [1]}]}, scope="sitting",
                dk="%s|%s|2026-12-18" % (PA, PB))
-    assert "? percent" in it["sentence"]
+    # round rx: no number in the sentence; the item says one could not be read, and the measures say which
+    assert cp.TOO_LARGE_WORDS in it["sentence"] and "percent" not in it["sentence"]
+    assert {n["name"]: (n["value"], n["state"]) for n in it["numbers"][0]} == {
+        "r": (None, "unreadable"), "o": (None, "unreadable")}
 
 
 # -- one percentage --------------------------------------------------------------------------
 
-def test_r1_58_a_stored_fraction_is_the_same_percentage_in_the_numbers_and_the_sentence():
+def test_r1_58_a_stored_fraction_goes_out_as_stored_and_the_sentence_carries_no_number():
     rule = _sitting(kind="sitting.rate_vs_own")
     it = _item(rule, {"items": [{"subject_is_lo": True, "r": 0.54, "o": 0.31}]}, scope="sitting",
                dk="%s|%s|2026-12-18" % (PA, PB))
     nums = {n["name"]: (n["value"], n["unit"]) for n in it["numbers"][0]}
-    assert nums == {"r": (54.0, "percent"), "o": (31.0, "percent")}
-    assert "54.0 percent" in it["sentence"] and "31.0 percent" in it["sentence"]
+    # round rx (rx 11, 22): the fraction is the value, unrounded; the sentence names the rate, no number
+    assert nums == {"r": (0.54, "fraction"), "o": (0.31, "fraction")}
+    assert "percent" not in it["sentence"] and "0.54" not in it["sentence"]

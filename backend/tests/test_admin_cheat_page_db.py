@@ -211,6 +211,13 @@ def _get(live, read, **params):
 
 # -- (a) empty tables -------------------------------------------------------------------------
 
+# migration 447's table, created here until it merges (the same columns and key)
+RULE_CHEAT_DDL = ("CREATE TABLE IF NOT EXISTS rule_cheat (rules_rev TEXT NOT NULL, rule_id TEXT NOT NULL, "
+                  "cheat TEXT NOT NULL, PRIMARY KEY (rules_rev, rule_id))")
+DECLARED = [(REV, r, "modified_client") for r in (R_SEAT, R_WIT, R_PLUG, R_SEAT_B, R_SEAT_C)] + [
+    (REV, R_COMBAT, "instant_reload"), (REV, R_SIT, "aimbot"), (OLD_REV, R_CARD, "extra_cards")]
+
+
 def _assert_empty_reads(live):
     st, ov = _get(live, "overview")
     assert st == 200, ov
@@ -219,9 +226,9 @@ def _assert_empty_reads(live):
     assert ov["history"]["findings"] == 0 and ov["plugins"] == []
     st, ch = _get(live, "cheats")
     assert st == 200, ch
-    # rw M1: ten cheats plus "Several checks" (a check whose measures belong to more than one cheat)
+    # round rx: ten cheats plus "Unlabelled" (checks whose author declared no cheat for the rule set)
     assert ch["games_ended"] == 0 and len(ch["cheats"]) == 11
-    assert [c["key"] for c in ch["cheats"]][-2:] == ["several", "other"], [c["key"] for c in ch["cheats"]]
+    assert [c["key"] for c in ch["cheats"]][-2:] == ["other", "unlabelled"], [c["key"] for c in ch["cheats"]]
     assert all(c["games_fired"] == 0 and c["findings"] == 0 for c in ch["cheats"])
     st, fi = _get(live, "findings")
     assert st == 200, fi
@@ -360,6 +367,14 @@ async def _seed(live):
                       [{"subject_is_lo": True, "r": 0.61, "o": 0.32}])
         await finding("old", "game", "seat", idk1, R_OLD, g1, [{"n": 1}], rev=OLD_REV)
         await db.commit()
+        # round rx: each check is filed under the cheat its author declared for (rules_rev, rule_id);
+        # R_CARD is declared only under an older rule set, so under the loaded one it is unlabelled
+        await db.execute(text(RULE_CHEAT_DDL))
+        await db.execute(text("DELETE FROM rule_cheat"))
+        for rev, rule, cheat in DECLARED:
+            await db.execute(text("INSERT INTO rule_cheat (rules_rev, rule_id, cheat) VALUES (:v, :r, :c)"),
+                             {"v": rev, "r": rule, "c": cheat})
+        await db.commit()
     return types.SimpleNamespace(a=str(a), b=str(b), sa=sa, sb=sb, g1=str(g1), g2=str(g2), g3=str(g3),
                                  g4=str(g4), g5=str(g5), flag=str(flag), ids=ids, rooms=rooms)
 
@@ -409,15 +424,17 @@ def test_each_read_answers_200_over_the_data_set(live, data):
     assert st == 200 and _rules_of(flags["items"]) == [R_CARD]
     st, page = _get(live, "findings", limit="1")
     assert st == 200 and len(page["items"]) == 1 and page["next_before"] == page["items"][0]["id"]
-    # rw M1 (filing by bound, replacing ru U17's side probing): a check is filed under one cheat when every
-    # measure its rule reads belongs to that cheat, whatever player its finding names. R_WIT reads only
-    # ic.seat.gdig_not_ok (its `witness` key names the other player), as R_SEAT does: modified_client too
+    # round rx: a check is filed under the cheat its author declared, whatever player its finding names
     st, mc = _get(live, "findings", cheat="modified_client")
     assert st == 200 and _rules_of(mc["items"]) == sorted([R_SEAT, R_WIT, R_PLUG, R_SEAT])
-    # rw (context measures do not file, ruled 2026-12-20): R_CARD reads only b4.hand.n, a context measure
-    # (the hand's size; b4.hand.size is the evidence), so it is filed under `other`
+    # R_CARD has no declaration under the loaded rule set (only under an older one): unlabelled; nobody
+    # declared `other`, so nothing is filed there
+    st, un = _get(live, "findings", cheat="unlabelled")
+    assert st == 200 and _rules_of(un["items"]) == [R_CARD]
     st, other = _get(live, "findings", cheat="other")
-    assert st == 200 and _rules_of(other["items"]) == [R_CARD]
+    assert st == 200 and _rules_of(other["items"]) == []
+    assert {d["rule_id"]: d["cheat"] for c in ch["cheats"] for d in c["checks"]}[R_CARD] == "unlabelled"
+    assert {c["key"]: c["findings"] for c in ch["cheats"]}["unlabelled"] == 1
     st, one = _get(live, "findings", rule=R_SIT, player=data.sb)
     assert st == 200 and _rules_of(one["items"]) == [R_SIT]
 
@@ -438,13 +455,13 @@ def test_z5_b_each_cheats_games_fired_lies_between_its_checks_max_and_sum(live, 
         assert all(isinstance(g, int) for g in gs), (c["key"], gs)
         assert max(gs, default=0) <= c["games_fired"] <= sum(gs), (c["key"], c["games_fired"], gs)
         rows[c["key"]] = (c["games_fired"], max(gs, default=0), sum(gs))
-    assert len(rows) == 11                     # rw M1: ten cheats plus "several"
+    assert len(rows) == 11                     # round rx: ten cheats plus "unlabelled"
     # not vacuous: modified_client's checks fire on G1 and G2 (R_SEAT on both, R_PLUG and R_WIT on G1):
-    # max 2 and sum 4, and the cheat counts the two distinct games. rw M1: R_WIT reads only the
-    # modified_client measure ic.seat.gdig_not_ok, so it is filed there (no side probing any more)
+    # max 2 and sum 4, and the cheat counts the two distinct games (round rx: all three declared there)
     assert rows["modified_client"] == (2, 2, 4)
-    # R_CARD (G1 only) reads only the context measure b4.hand.n: filed `other` (context measures do not file)
-    assert rows["other"] == (1, 1, 1) and rows["several"] == (0, 0, 0) and rows["extra_cards"] == (0, 0, 0)
+    # R_CARD (G1 only) is declared under an older rule set only: unlabelled, and not extra_cards
+    assert rows["unlabelled"] == (1, 1, 1) and rows["other"] == (0, 0, 0) and rows["extra_cards"] == (0, 0, 0)
+    assert rows["instant_reload"] == (1, 1, 1)
     # the sitting finding on G3 (the sitting pass took no game in) is a finding of its cheat and no game
     sit = next(c for c in ch["cheats"] if any(k["rule_id"] == R_SIT for k in c["checks"]))
     doc = next(k for k in sit["checks"] if k["rule_id"] == R_SIT)

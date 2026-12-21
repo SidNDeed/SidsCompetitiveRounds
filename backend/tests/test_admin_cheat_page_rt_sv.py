@@ -381,7 +381,7 @@ class _InWorld(zw._WireWorld):
         if sql == cp.DAYS_SQL:
             return [dict(r, j_all=5, n_in=2) for r in out]
         if sql == cp.RULE_STATS_SQL:
-            key = cp.rule_cheat(zw.IX)
+            key = "unlabelled"
             return [dict(r, n_in=r["n"] - 1) for r in out] + [
                 {"kind": "cheat_judged", "k": key, "n": 21, "games": None, "players": None, "last_at": None},
                 {"kind": "all", "k": "all", "n": 35, "games": None, "players": None, "last_at": None}]
@@ -405,7 +405,7 @@ def test_rt_keys_the_added_counts_are_on_the_wire():
     assert (ch["games_judged_all"], ch["games_judged_any"]) == (35, 33)
     for c in ch["cheats"]:
         assert sum(_in_out(c)) == c["findings"]
-        assert c["games_judged_by_checks"] == (21 if c["key"] == cp.rule_cheat(zw.IX) else 0)
+        assert c["games_judged_by_checks"] == (21 if c["key"] == "unlabelled" else 0)
         for d in c["checks"]:
             assert sum(_in_out(d, "times_fired")) == d["times_fired"]
     assert pl["games_judged_all"] == 9 and _in_out(pl) == (4, pl["findings_total"] - 4)

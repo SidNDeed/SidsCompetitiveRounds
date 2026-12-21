@@ -66,7 +66,7 @@ class _WireWorld(fa._World):
                 out.append({"kind": "rule", "k": rule.id, "n": n, "games": g, "players": 2, "last_at": fa.ENDED})
             cheats = {}
             for rule, n, g in ((IX, 5, 3), (PLUG, 1, 1)):
-                c = cheats.setdefault(cp.rule_cheat(rule), {"kind": "cheat", "k": cp.rule_cheat(rule), "n": 0,
+                c = cheats.setdefault("unlabelled", {"kind": "cheat", "k": "unlabelled", "n": 0,
                                                              "games": 0, "players": 0, "last_at": fa.ENDED})
                 c["n"] += n
                 c["games"] += g
