@@ -202,7 +202,12 @@ def _census_line(rows):
 # named `checks`, a name the analyzer then treats as changed everywhere); the sitting batch's key filter
 # (seat_evidence._sitting_batch:980) is a new place, expanded; the receipt INSERT (_sitting_batch:950) is a new
 # place, remaining and judged below. The sitting statement's place moved from sitting_pass to _sitting_batch.
-CENSUS_LINE = {"bounded": 32, "expanded": 126, "judged": 4, "read": 123, "remaining": 14}
+# rx lane SV7 (21 Dec 2026), measured by _measure (split at its child) over a8f013df and over the lane's tree: the
+# same line at both, so the lane moves no count. At a8f013df the line was already the one below (expanded
+# 126 -> 125, remaining 14 -> 16): the service audit's statement is remaining again, and the sitting batch's
+# statements were remaining at new lines; the counting program's five places sit one or more lines lower. The lane
+# moves the three sitting places into _judge_rule (1165, 1182, 1192), the revoke now judged beside the INSERT.
+CENSUS_LINE = {"bounded": 32, "expanded": 125, "judged": 4, "read": 123, "remaining": 16}
 
 
 def test_the_census_line_is_as_measured(base):
@@ -247,6 +252,15 @@ JUDGED = {
     "main._report_rows:85564": {
         "reading": "WIDEST", "reach": "ccee7a528106f0f2", "tables": ['ffa_lobbies', 'ffa_match_cards', 'ffa_match_players', 'ffa_matches', 'gold_transactions', 'match_cards', 'matches', 'ovt_match_cards', 'ovt_matches', 'ovt_series', 'players', 'ranked_series', 'rating_history', 'spectate_games', 'spectate_watch_grants', 'team_match_cards', 'team_match_telemetry', 'team_matches', 'team_series', 'tournament_matches'],
         "reason": "as J8"},
+    # rx lane SV7: remaining already at a8f013df (main.py, no lane code); pinned WIDEST as measured so the table
+    # holds every open place. The reason clause is the lane's, for the integrator to confirm or replace.
+    "main._run_service_policy_audit:82496": {
+        "reading": "WIDEST", "reach": "1bbd7c291d6acb2d",
+        "tables": ["bets", "ffa_bets", "ffa_lobbies", "ffa_match_players", "ffa_matches", "glicko_ratings",
+                   "glicko_ratings_1v2", "glicko_ratings_2v2", "glicko_ratings_ffa", "gold_transactions", "lobby_bets",
+                   "matches", "ovt_matches", "ovt_series", "players", "ranked_series", "rating_history", "team_bets",
+                   "team_matches", "team_series", "tournament_signups"],
+        "reason": "each audit body is a literal of the checks table: COUNT(*) reads under a CTE of players"},
     "main.read:80179": {
         "reading": "CALLERS", "reason": "judged by its callers: the union of the 22 handle calls' statements"},
     "admin_evidence.read_baseline:748": {
@@ -256,17 +270,23 @@ JUDGED = {
         "causes": ["attribute: v.column"], "tables": ["matches"],
         "reason": "the place runs SEAT_BASELINE_SQL or PAIR_BASELINE_SQL, each a literal formatted at import "
                   "with _SELECT_LIST"},
-    "seat_evidence._sitting_batch:942": {
+    # rx lane SV7: one sitting rule's statements moved from _sitting_batch into _judge_rule (the batch runs a
+    # rule over its keys, or over each key alone); the receipt revoke beside the INSERT is a place of its own
+    "seat_evidence._judge_rule:1165": {
         "reading": "TEMPLATES", "reason": "a rule's argument reaches a sitting statement's text only as a registry "
                                           "name given to R, through _pop, or as the length of a list argument "
                                           "written by %d"},
-    "seat_evidence._sitting_batch:950": {
+    "seat_evidence._judge_rule:1182": {
+        "reading": "TEMPLATES", "reason": "the receipt revoke is a literal around sitting_targets(rule), as the "
+                                          "INSERT: _pop over the registry as J11, one admission text per "
+                                          "operator and the key list, every rule value bound (J11b below)"},
+    "seat_evidence._judge_rule:1192": {
         "reading": "TEMPLATES", "reason": "the receipt INSERT is a literal around sitting_targets(rule): _pop over the "
                                           "registry as J11, one admission text of this module per operator and "
                                           "the key list, every rule value bound (J11b below)"},
     # J13 to J15 (the counting program, review_calibrate.py): each pin holds every text the place can run; the
     # texts, each field filled by each of its values, are scanned as J12's are (j13_scan_failures below).
-    "review_calibrate.items:1029": {
+    "review_calibrate.items:1030": {
         "reading": "VALUE", "requested": True,
         "values": {"review_calibrate|_CALIB_PAGE_SQL": "de5f7c23345d171e",
                    "review_calibrate|_CALIB_AFTER": "bf7fa4e453f80889",
@@ -276,24 +296,24 @@ JUDGED = {
         "reason": "the place runs calib_page_sql(domain, after): _CALIB_PAGE_SQL with {t} filled from _TABLES and "
                   "{after} empty or _CALIB_AFTER; every page is bounded by LIMIT CAST(:n AS int), n at most "
                   "CALIB_PAGE_MAX"},
-    "review_calibrate.total:975": {
+    "review_calibrate.total:976": {
         "reading": "VALUE", "requested": True,
         "values": {"review_calibrate|_CALIB_COUNT_SQL": "6e06db7ac32c963c",
                    "review_calibrate|_TABLES.values": "ff28b612632b9972"},
         "tables": ["card_evidence", "combat_evidence", "identity_clock_evidence", "matches", "seat_evidence"],
         "reason": "the place runs calib_count_sql(domain): _CALIB_COUNT_SQL with its one field filled from "
                   "_TABLES, a table name of the module per domain"},
-    "review_calibrate._card:1065": {
+    "review_calibrate._card:1066": {
         "reading": "VALUE", "requested": True,
         "values": {"review_calibrate|_CARD_MATCH.text": "9d77b9fc8657e57f"},
         "tables": ["matches", "ranked_series"],
         "reason": "the place runs _CARD_MATCH, built at import from card_evidence's _MATCH text before its first "
                   "WHERE, with one bound id"},
-    "review_calibrate.sittings:997": {
+    "review_calibrate.sittings:998": {
         "reading": "TEMPLATES", "reason": "the place runs a revision's sitting statement in its days_back mode, "
                                           "review_rules.sitting_statement over the bound sitting operators: the "
                                           "templates J11 judges for seat_evidence.sitting_pass"},
-    "review_calibrate.read_cohort:1811": {
+    "review_calibrate.read_cohort:1833": {
         "reading": "VALUE", "requested": True,
         "values": {"review_calibrate|_COHORT_SQL": "b8a30fba0c88a71b",
                    "review_calibrate|_TABLES.values": "ff28b612632b9972",
@@ -608,7 +628,7 @@ def test_j11_the_sitting_pass_is_judged_by_its_templates(base):
     assert bad == []
 
 
-# ---- J11b: seat_evidence._sitting_batch:950, the receipt INSERT, judged by its templates --------------------
+# ---- J11b: seat_evidence._judge_rule:1192 and :1182, the receipt INSERT and revoke, judged by their templates ---
 # rv lane SV4: the INSERT is a literal around sitting_targets(rule), which joins _pop (J11) to one admission text
 # per operator (seat_evidence.SITTING_ADMITS) and _TARGET_KEYS. Each admission function is held to J11's argument
 # check; the texts name one lock word, the receipt's own INSERT on its primary key, read matches and
@@ -632,12 +652,13 @@ def receipt_failures(srcs, vals, ns):
     for n in tr.body:
         if isinstance(n, ast.Assign) and [t.id for t in n.targets if isinstance(t, ast.Name)] == ["_TARGET_KEYS"]:
             texts += [c.value for c in ast.walk(n.value) if isinstance(c, ast.Constant) and isinstance(c.value, str)]
-        if isinstance(n, ast.AsyncFunctionDef) and n.name == "_sitting_batch":
+        if isinstance(n, ast.AsyncFunctionDef) and n.name == "_judge_rule":
             texts += [c.value for c in ast.walk(n) if isinstance(c, ast.Constant) and isinstance(c.value, str)
-                      and "review_judged" in c.value and "INSERT" in c.value]
+                      and "review_judged" in c.value and ("INSERT" in c.value or "DELETE" in c.value)]
     words = sorted({w.upper() for t in texts for w in ns["LOCK_RX"].findall(t)})
     tables = sorted({tb for t in texts for tb, rx in ns["TABLE_RX"].items() if rx.search(t)})
-    if words != ["INSERT"] or tables != ["matches", "ranked_series", "review_judged"]:
+    # rx lane SV7: the receipt's own two writes, the INSERT and the revoke (DELETE), and nothing else
+    if words not in (["INSERT"], ["DELETE", "INSERT"]) or tables != ["matches", "ranked_series", "review_judged"]:
         out.append("the receipt texts name lock words %s and tables %s" % (words, tables))
     return out
 
@@ -1157,18 +1178,18 @@ def test_the_judged_pins_refuse_an_empty_value_an_empty_word_table_and_no_table(
     assert judged_table_failures(ns["rows"], json.loads(json.dumps(vals))) == []
     for key, edit, place in (
             ("review_calibrate|_CALIB_PAGE_SQL", lambda t: t.replace("LIMIT CAST(:n AS int)", "", 1),
-             "review_calibrate.items:1029"),
-            ("review_calibrate|_CALIB_AFTER", lambda t: t.replace(" > ", " >= ", 1), "review_calibrate.items:1029"),
-            ("review_calibrate|CALIB_PAGE_MAX", lambda t: t + "0", "review_calibrate.items:1029"),
-            ("review_calibrate|_TABLES.values", lambda t: [t[0] + "x"] + t[1:], "review_calibrate.items:1029"),
+             "review_calibrate.items:1030"),
+            ("review_calibrate|_CALIB_AFTER", lambda t: t.replace(" > ", " >= ", 1), "review_calibrate.items:1030"),
+            ("review_calibrate|CALIB_PAGE_MAX", lambda t: t + "0", "review_calibrate.items:1030"),
+            ("review_calibrate|_TABLES.values", lambda t: [t[0] + "x"] + t[1:], "review_calibrate.items:1030"),
             ("review_calibrate|_CALIB_COUNT_SQL", lambda t: t.replace("DISTINCT", "DISTINCt", 1),
-             "review_calibrate.total:975"),
+             "review_calibrate.total:976"),
             ("review_calibrate|_CARD_MATCH.text", lambda t: t.replace("m.id = :mid", "m.id = :mie", 1),
-             "review_calibrate._card:1065"),
+             "review_calibrate._card:1066"),
             ("review_calibrate|_COHORT_SQL", lambda t: t.replace("DISTINCT", "DISTINCt", 1),
-             "review_calibrate.read_cohort:1811"),
+             "review_calibrate.read_cohort:1833"),
             ("review_calibrate|_GAMES_TABLES.values", lambda t: t[:-1] + [t[-1] + "x"],
-             "review_calibrate.read_cohort:1811")):
+             "review_calibrate.read_cohort:1833")):
         v2 = json.loads(json.dumps(vals))
         v2[key]["value"] = edit(v2[key]["value"])
         bad = judged_table_failures(ns["rows"], v2)
@@ -1278,11 +1299,11 @@ def j13_texts(vals):
             "_COHORT_SQL", "_GAMES_TABLES.values", "_FAILED.values", "_MARKED.values")):
         return None
     return {
-        "review_calibrate.items:1029": [v[rc + "_CALIB_PAGE_SQL"].format(t=t, after=a)
+        "review_calibrate.items:1030": [v[rc + "_CALIB_PAGE_SQL"].format(t=t, after=a)
                                        for t in v[rc + "_TABLES.values"] for a in ("", v[rc + "_CALIB_AFTER"])],
-        "review_calibrate.total:975": [v[rc + "_CALIB_COUNT_SQL"].format(t=t) for t in v[rc + "_TABLES.values"]],
-        "review_calibrate._card:1065": [v[rc + "_CARD_MATCH.text"]],
-        "review_calibrate.read_cohort:1811": [
+        "review_calibrate.total:976": [v[rc + "_CALIB_COUNT_SQL"].format(t=t) for t in v[rc + "_TABLES.values"]],
+        "review_calibrate._card:1066": [v[rc + "_CARD_MATCH.text"]],
+        "review_calibrate.read_cohort:1833": [
             v[rc + "_COHORT_SQL"].format(t=t, g=g, failed=f, marked=m) for t, g, f, m in zip(
                 v[rc + "_TABLES.values"], v[rc + "_GAMES_TABLES.values"], v[rc + "_FAILED.values"],
                 v[rc + "_MARKED.values"])],
@@ -1312,10 +1333,10 @@ def test_j13_the_counting_program_texts_hold_no_lock_word_and_name_their_tables(
     assert j13_scan_failures(ns["verdicts"], vals) == []
     # one planted defect per place: a row lock appended to its text names that place; a further table in a
     # mapping names the places that read it
-    for key, place in (("review_calibrate|_CALIB_PAGE_SQL", "review_calibrate.items:1029"),
-                       ("review_calibrate|_CALIB_COUNT_SQL", "review_calibrate.total:975"),
-                       ("review_calibrate|_CARD_MATCH.text", "review_calibrate._card:1065"),
-                       ("review_calibrate|_COHORT_SQL", "review_calibrate.read_cohort:1811")):
+    for key, place in (("review_calibrate|_CALIB_PAGE_SQL", "review_calibrate.items:1030"),
+                       ("review_calibrate|_CALIB_COUNT_SQL", "review_calibrate.total:976"),
+                       ("review_calibrate|_CARD_MATCH.text", "review_calibrate._card:1066"),
+                       ("review_calibrate|_COHORT_SQL", "review_calibrate.read_cohort:1833")):
         v2 = json.loads(json.dumps(vals))
         v2[key]["value"] += " FOR UPDATE"
         bad = j13_scan_failures(ns["verdicts"], v2)
@@ -1323,8 +1344,8 @@ def test_j13_the_counting_program_texts_hold_no_lock_word_and_name_their_tables(
     v2 = json.loads(json.dumps(vals))
     v2["review_calibrate|_TABLES.values"]["value"][-1] = "players"
     bad = j13_scan_failures(ns["verdicts"], v2)
-    assert any(b.startswith("review_calibrate.items:1029: the tables") for b in bad), bad
-    assert any(b.startswith("review_calibrate.total:975: the tables") for b in bad), bad
+    assert any(b.startswith("review_calibrate.items:1030: the tables") for b in bad), bad
+    assert any(b.startswith("review_calibrate.total:976: the tables") for b in bad), bad
 
 
 # ---- RULING-CENSUS-9 section 3 (d): the registry strings J6 and J7 write are read by J12's scan ----------

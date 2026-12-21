@@ -43,13 +43,14 @@ async def _day_games(sm, a_id, b_id):
 
 
 async def _fresh(sm):
-    # rw SV5 (revision order, migration 446): review_rev_order keeps every revision that held the cursor,
-    # retired once another took it, and a retired revision changes nothing. These tests run the module's
-    # shadow and armed revisions in turn, so each starts with no revision order, as on a new database
+    # rx SV7 (the one authority): the active revision's row decides which revision judges. These tests run
+    # the module's shadow and armed revisions in turn, so each starts with no such row, as on a new database
     async with sm() as db:
-        for t in ("review_judged", "review_seen", "review_sitting_dirty", "review_cursor", "review_rev_order",
+        for t in ("review_judged", "review_seen", "review_sitting_dirty", "review_cursor",
                   "seat_evidence_findings", "matches"):
             await db.execute(text("DELETE FROM %s" % t))
+        await db.execute(text("DELETE FROM runtime_settings WHERE key IN (:a, :b)"),
+                         {"a": "review_active_rev", "b": "review_active_reconcile"})
         await db.commit()
     await _set(sm, "seat_evidence_worker", "1")
 
@@ -86,19 +87,25 @@ def test_rv_item1_each_admitted_game_gets_its_rules_receipt_and_no_other(live, r
     assert left == 0
 
 
-def test_rv_item1_a_new_revision_drops_the_old_revisions_receipts(live, revs):
+def test_rv_item1_a_new_revision_judges_its_own_receipts_and_the_tab_reads_only_them(live, revs):
+    # rx SV7 (the one authority): a new revision's claim refolds every game and issues its own receipts; the
+    # old revision's stay (an edit revokes every revision's), and review_cursor, which the tab's count is
+    # gated on, names the new revision once its work is reconciled
     async def go():
         sm = live.sm
         await _fresh(sm)
         ids = await _players(sm, *CU[:2])
         await _step_sitting(sm, ids, CU[0], CU[1], 1, "rc")
         await _drain(sm, revs.shadow)
-        before = await _rows(sm, "SELECT DISTINCT rules_rev FROM review_judged")
+        before = await _rows(sm, "SELECT DISTINCT rules_rev FROM review_judged ORDER BY 1")
         await _drain(sm, revs.armed)
-        after = await _rows(sm, "SELECT DISTINCT rules_rev FROM review_judged")
-        return [r["rules_rev"] for r in before], [r["rules_rev"] for r in after]
-    before, after = live.run(go())
-    assert before == [revs.shadow.ruleset.rev] and after == [revs.armed.ruleset.rev], (before, after)
+        after = await _rows(sm, "SELECT DISTINCT rules_rev FROM review_judged ORDER BY 1")
+        cur = await _scalar(sm, "SELECT rules_rev FROM review_cursor WHERE name = :n", n=se.CURSOR)
+        return [r["rules_rev"] for r in before], [r["rules_rev"] for r in after], cur
+    before, after, cur = live.run(go())
+    assert before == [revs.shadow.ruleset.rev], before
+    assert after == sorted([revs.shadow.ruleset.rev, revs.armed.ruleset.rev]), after
+    assert cur == revs.armed.ruleset.rev
 
 
 # -- a game of a series that has not completed: no receipt, its key waits, and is judged once complete -----------
@@ -180,7 +187,7 @@ def test_rv_item1_a_serialization_failure_retries_the_whole_batch(live, revs, mo
 def test_rv_item1_a_marker_committing_during_the_batch_retries_it_from_a_fresh_snapshot(live, revs, monkeypatch):
     """Two sessions: while the pass holds its snapshot, another transaction re-marks the pass's key and
     commits; the pass's clearing of that key is a serialization failure, and the retried batch clears it."""
-    real, calls = se.sitting_targets, []
+    real, calls, box = se.sitting_targets, [], {}
 
     async def go():
         sm = live.sm
@@ -188,6 +195,7 @@ def test_rv_item1_a_marker_committing_during_the_batch_retries_it_from_a_fresh_s
         ids = await _players(sm, *CU[:2])
         await _step_sitting(sm, ids, CU[0], CU[1], 1, "rm")
         # the rows are folded first, so the pass's own marking writes no dirty row the other session waits on
+        await se.claim_active(sm, revs.shadow.ruleset)    # rx SV7: the first claim seeds (refolds); marks after
         async with sm() as db:
             await se._mark_dirty(db, revs.shadow.ruleset, 1000)
             await db.commit()
@@ -198,25 +206,35 @@ def test_rv_item1_a_marker_committing_during_the_batch_retries_it_from_a_fresh_s
                 import asyncio
                 import threading
                 done = threading.Event()
+                box["done"] = done
 
                 def other():
                     loop = asyncio.new_event_loop()
 
                     async def bump():
                         async with sm() as db2:
-                            await db2.execute(text("UPDATE review_sitting_dirty SET marked_at = now()"))
+                            # rx SV7: a marker writes as every real one does (an upsert on the key)
+                            await db2.execute(text(
+                                "INSERT INTO review_sitting_dirty (pair_lo, pair_hi, day) "
+                                "SELECT pair_lo, pair_hi, day FROM review_sitting_dirty "
+                                "ON CONFLICT (pair_lo, pair_hi, day) DO UPDATE SET marked_at = now()"))
                             await db2.commit()
                     loop.run_until_complete(bump())
                     loop.close()
                     done.set()
                 threading.Thread(target=other).start()
-                done.wait(30)
+                done.wait(5)                  # rx SV7: the batch holds the key it moved; the marker waits
             return real(rule)
         monkeypatch.setattr(se, "sitting_targets", remark)
         got = await se.sitting_pass(sm, revs.shadow, mark_limit=1000)
+        if "done" in box:
+            box["done"].wait(30)              # the marker (its own thread and loop) has committed
         return got, await _scalar(sm, "SELECT count(*) FROM review_sitting_dirty"), await _receipts(sm)
     got, left, receipts = live.run(go())
-    assert got.get("rule_errors") == 0 and len(calls) == 2 and left == 0 and receipts, (got, calls, left)
+    # rx SV7: the mark is never lost: either the batch retried and judged it (the marker went first), or the
+    # marker waited on the key the batch held and its upsert stands after the batch cleared the key
+    assert got.get("rule_errors") == 0 and receipts, (got, calls, left)
+    assert (len(calls) == 2 and left == 0) or (len(calls) == 1 and left == 1), (got, calls, left)
 
 
 # -- the admission tests are parts of each operator's bound statement text ------------------------------------------

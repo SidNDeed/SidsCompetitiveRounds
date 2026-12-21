@@ -3,7 +3,8 @@
 The rules are the public test kit's sitting rule (review_testkit ID_STEP: sitting.step_ratio, window 9
 days, min_den 17, filter pop.reporter_is_player) under the module's built revisions, over real match
 rows; each step that two transactions take runs on two connections. Steam ids are synthetic; every
-value is MADE UP.
+value is MADE UP. rx SV7: the revision order and its retirement are gone; the active revision's row
+(seat_evidence.ACTIVE_KEY) is the one authority, so W15 and W16 are re-proved against it.
 """
 import asyncio
 import os
@@ -18,6 +19,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "api"))
 sys.path.insert(0, HERE)
 
+import review_rules as rr  # noqa: E402
 import review_testkit as tk  # noqa: E402
 import seat_evidence as se  # noqa: E402
 import seat_evidence_pg as sp  # noqa: E402
@@ -31,14 +33,22 @@ async def _fresh(sm):
         for t in ("review_judged", "review_seen", "review_sitting_dirty", "review_cursor",
                   "seat_evidence_findings", "flagged_matches", "matches"):
             await db.execute(text("DELETE FROM %s" % t))
-        if await db.scalar(text("SELECT to_regclass('review_rev_order') IS NOT NULL")):
-            await db.execute(text("DELETE FROM review_rev_order"))
+        await db.execute(text("DELETE FROM runtime_settings WHERE key IN (:a, :b)"),
+                         {"a": "review_active_rev", "b": "review_active_reconcile"})
         await db.commit()
     await _set(sm, "seat_evidence_worker", "1")
 
 
 async def _exec(sm, sql, **p):
     async with sm() as db:
+        await db.execute(text(sql), p)
+        await db.commit()
+
+
+async def _shift(sm, sql, **p):
+    """`sql` with the triggers off for its own transaction: the clock moving, not an edit."""
+    async with sm() as db:
+        await db.execute(text("SET LOCAL session_replication_role = replica"))
         await db.execute(text(sql), p)
         await db.commit()
 
@@ -61,6 +71,16 @@ def _other_loop(fn):
     return box, run
 
 
+def _point(monkeypatch, revs, state):
+    """The rule root's `current` pointer names `state`'s revision (a re-point: a fresh change stamp)."""
+    monkeypatch.setenv(rr.ROOT_ENV, revs.store)
+    path = os.path.join(revs.store, rr.POINTER)
+    with open(path, "w", encoding="ascii") as f:
+        f.write("rules-" + state.ruleset.rev + "\n")
+    st = os.lstat(path)
+    os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns + 1000))      # strictly newer than any earlier point
+
+
 # -- W15: the migration applied before the api leaves no game unjudged ---------------------------------------------
 
 def test_rw_w15_the_first_pass_after_446_requeues_the_games_the_previous_api_cleared(live, revs):
@@ -77,49 +97,58 @@ def test_rw_w15_the_first_pass_after_446_requeues_the_games_the_previous_api_cle
                     r=revs.shadow.ruleset.rev)
         before = await _receipts(sm)
         await _drain(sm, revs.shadow)
-        order = (await _rows(sm, "SELECT rules_rev, retired_at FROM review_rev_order")
-                 if await _scalar(sm, "SELECT to_regclass('review_rev_order') IS NOT NULL") else None)
-        return before, await _receipts(sm), await _day_games(sm, ids[CU[0]], ids[CU[1]]), order or []
-    before, after, games, order = live.run(go())
+        return (before, await _receipts(sm), await _day_games(sm, ids[CU[0]], ids[CU[1]]),
+                await _scalar(sm, "SELECT value FROM runtime_settings WHERE key = :k", k=se.ACTIVE_KEY),
+                await _scalar(sm, "SELECT rules_rev FROM review_cursor WHERE name = :n", n=se.CURSOR))
+    before, after, games, active, cursor = live.run(go())
     assert before == set() and games and games <= after, (before, after, games)
-    assert [(r["rules_rev"], r["retired_at"]) for r in order] == [(revs.shadow.ruleset.rev, None)]
+    import json
+    assert json.loads(active)["rev"] == revs.shadow.ruleset.rev
+    assert cursor == revs.shadow.ruleset.rev                    # reconciled: the tab reads these receipts
 
 
-# -- W16: an older revision never resets a newer cursor or deletes its receipts ------------------------------------
+# -- W16: an older revision never resets a newer one's work or deletes its receipts --------------------------------
 
-def test_rw_w16_an_older_worker_after_the_newer_commit_changes_nothing(live, revs):
+def test_rw_w16_an_older_worker_after_the_newer_commit_changes_nothing(live, revs, monkeypatch):
     async def go():
         sm = live.sm
         await _fresh(sm)
         ids = await _players(sm, *CU[:2])
         await _step_sitting(sm, ids, CU[0], CU[1], 1, "ra")
+        _point(monkeypatch, revs, revs.shadow)
         await _drain(sm, revs.shadow)                 # A
-        await _drain(sm, revs.armed)                  # B takes the cursor and commits its receipts
-        b_receipts = await _rows(sm, "SELECT rules_rev, rule_id, match_id FROM review_judged ORDER BY 3")
-        older = await se.sitting_pass(sm, revs.shadow, mark_limit=1000)
+        _point(monkeypatch, revs, revs.armed)
+        await _drain(sm, revs.armed)                  # B claims the row and commits its receipts
+        b_receipts = await _rows(sm, "SELECT rules_rev, rule_id, match_id FROM review_judged ORDER BY 1, 3")
+        older = await se.sitting_pass(sm, revs.shadow, mark_limit=1000)   # A's process, still on shadow
         return (b_receipts, older, await _scalar(sm, "SELECT rules_rev FROM review_cursor"),
-                await _rows(sm, "SELECT rules_rev, rule_id, match_id FROM review_judged ORDER BY 3"))
-    b_receipts, older, cursor, after = live.run(go())
-    assert b_receipts and {r["rules_rev"] for r in b_receipts} == {revs.armed.ruleset.rev}
-    assert older.get("retired_rev") == 1, older
+                await _rows(sm, "SELECT rules_rev, rule_id, match_id FROM review_judged ORDER BY 1, 3"),
+                await _scalar(sm, "SELECT value FROM runtime_settings WHERE key = :k", k=se.ACTIVE_KEY))
+    b_receipts, older, cursor, after, active = live.run(go())
+    import json
+    assert b_receipts and revs.armed.ruleset.rev in {r["rules_rev"] for r in b_receipts}
+    assert older.get("not_active") == 1, older
     assert cursor == revs.armed.ruleset.rev and after == b_receipts
+    assert json.loads(active)["rev"] == revs.armed.ruleset.rev
 
 
-def test_rw_w16_an_older_worker_waiting_on_the_cursor_retries_and_finds_its_revision_retired(live, revs, monkeypatch):
-    """Two connections: B (the newer revision) holds the cursor row inside its batch; A (the older one)
-    starts its batch on another connection and waits on that row; B commits; A's lock is a serialization
-    failure, A retries from the revision check and finds its revision retired."""
+def test_rw_w16_an_older_worker_waiting_on_the_row_writes_nothing_after_the_claim(live, revs, monkeypatch):
+    """Two connections: A (the older revision) is inside its batch holding the active row FOR SHARE; B's
+    claim waits on that lock (FOR UPDATE), commits after A, and from then on A's next batch finds the row
+    naming B and writes nothing."""
     real, calls = se.sitting_targets, []
-    box, run = _other_loop(lambda sm2: se.sitting_pass(sm2, revs.shadow, mark_limit=1000))
+    box, run = _other_loop(lambda sm2: se.claim_active(sm2, revs.armed.ruleset))
     box["schema"] = live.case.schema
 
     def pause(rule):
         calls.append(rule.id)
         if len(calls) == 1:
+            _point(monkeypatch, revs, revs.armed)
             t = threading.Thread(target=run)
             t.start()
             box["t"] = t
-            time.sleep(4)                         # A has begun and waits on the cursor row B holds
+            time.sleep(4)                         # B's claim waits on the row A holds FOR SHARE
+            box["early"] = "out" in box           # it has not got through
         return real(rule)
 
     async def go():
@@ -127,18 +156,21 @@ def test_rw_w16_an_older_worker_waiting_on_the_cursor_retries_and_finds_its_revi
         await _fresh(sm)
         ids = await _players(sm, *CU[:2])
         await _step_sitting(sm, ids, CU[0], CU[1], 1, "rw")
-        await _drain(sm, revs.shadow)                 # A held the cursor and has its row
+        _point(monkeypatch, revs, revs.shadow)
+        assert await se.claim_active(sm, revs.shadow.ruleset) == "claimed"
         monkeypatch.setattr(se, "sitting_targets", pause)
-        b = await se.sitting_pass(sm, revs.armed, mark_limit=1000)
+        a = await se.sitting_pass(sm, revs.shadow, mark_limit=1000)
         box["t"].join(90)
         monkeypatch.setattr(se, "sitting_targets", real)
-        return (b, await _scalar(sm, "SELECT rules_rev FROM review_cursor"),
-                await _rows(sm, "SELECT DISTINCT rules_rev FROM review_judged"))
-    b, cursor, revs_left = live.run(go())
+        a_receipts = await _rows(sm, "SELECT rules_rev, rule_id, match_id FROM review_judged ORDER BY 1, 3")
+        late = await se.sitting_pass(sm, revs.shadow, mark_limit=1000)
+        return (a, late, a_receipts,
+                await _rows(sm, "SELECT rules_rev, rule_id, match_id FROM review_judged ORDER BY 1, 3"))
+    a, late, a_receipts, after = live.run(go())
     assert "exc" not in box, box.get("exc")
-    assert b.get("rule_errors") == 0 and box["out"].get("retired_rev") == 1, (b, box.get("out"))
-    assert cursor == revs.armed.ruleset.rev
-    assert [r["rules_rev"] for r in revs_left] == [revs.armed.ruleset.rev]
+    assert box["early"] is False, "the claim did not wait for the batch holding the row"
+    assert box["out"] == "claimed" and a.get("rule_errors") == 0, (a, box.get("out"))
+    assert late.get("not_active") == 1 and after == a_receipts, late
 
 
 # -- W17: marking outside a rule's window keeps the receipts the tab reads -----------------------------------------
@@ -151,13 +183,15 @@ def test_rw_w17_a_receipt_outlives_the_rules_window_up_to_the_tabs_widest_window
         await _step_sitting(sm, ids, CU[0], CU[1], 2, "wk")
         await _drain(sm, revs.shadow)
         first = await _receipts(sm)
-        # another connection: the games are now 12 days old (the rule reads 9); a pass marks
-        await _exec(sm, "UPDATE matches SET ended_at = ended_at - interval '10 days', "
+        # another connection: the games are now 12 days old (the rule reads 9); a pass marks. rx SV7: time passing
+        # is no edit, so the shift runs with the eligibility triggers off (session_replication_role, this
+        # transaction only); an edit revokes its receipts (test_rx_sv7_sitting_db)
+        await _shift(sm, "UPDATE matches SET ended_at = ended_at - interval '10 days', "
                         "created_at = created_at - interval '10 days'")
         await se.sitting_pass(sm, revs.shadow, mark_limit=1000)
         kept = await _receipts(sm)
         # control: past 30 days a receipt goes
-        await _exec(sm, "UPDATE matches SET ended_at = ended_at - interval '20 days', "
+        await _shift(sm, "UPDATE matches SET ended_at = ended_at - interval '20 days', "
                         "created_at = created_at - interval '20 days'")
         await se.sitting_pass(sm, revs.shadow, mark_limit=1000)
         return first, kept, await _receipts(sm)
@@ -281,6 +315,7 @@ def test_rw_w22_with_tied_marks_a_pass_of_limit_one_reads_one_sitting(live, revs
         ids = await _players(sm, *CU[:6])
         for a, b, tag in ((0, 1, "ta"), (2, 3, "tb"), (4, 5, "tc")):
             await _step_sitting(sm, ids, CU[a], CU[b], 1, tag)
+        await se.claim_active(sm, rs)                 # rx SV7: the first claim seeds (refolds); marks after
         async with sm() as db:
             await se._mark_dirty(db, rs, 1000)
             await db.commit()
@@ -293,7 +328,7 @@ def test_rw_w22_with_tied_marks_a_pass_of_limit_one_reads_one_sitting(live, revs
     tied, got, stamps, left = live.run(go())
     assert tied == 1 and got.get("rule_errors") == 0
     assert seen == [1], seen                       # the rule read the chosen sitting alone
-    assert left == 2 and stamps == 2               # the two others wait, each with its own stamp
+    assert left == 2 and stamps == 1               # rx line 29: the two others wait, their marks untouched
 
 
 # -- W23 and V24: a repost keeps the flag on the finding's game and never empties its items -------------------------

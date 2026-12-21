@@ -77,8 +77,8 @@ MUTANTS = [
     ("hoisted_rooted", "seat_evidence", "async def evaluate_one(db, key: str, lo, hi, registry, rs) -> tuple:\n",
      "SYNTHETIC_FLOOR = 7\n\n\nasync def evaluate_one(db, key: str, lo, hi, registry, rs) -> tuple:\n"
      "    _unused = SYNTHETIC_FLOOR\n", "number"),
-    ("setting", "seat_evidence", 'if await setting(db, "seat_evidence_worker") != "1":\n            return {"off": 1}\n        cands',
-     'if await setting(db, "review_post_synthetic") != "1":\n            return {"off": 1}\n        cands', "setting"),
+    ("setting", "seat_evidence", 'if await setting(db, "seat_evidence_worker") != "1":\n            return {"off": 1}\n    if rs is not None:\n        await claim_active',
+     'if await setting(db, "review_post_synthetic") != "1":\n            return {"off": 1}\n    if rs is not None:\n        await claim_active', "setting"),
     ("rooted_sql", "seat_evidence", '"WHERE id = :i FOR UPDATE"), {"i": finding_id})',
      '"WHERE id = :i AND 17 > 1 FOR UPDATE"), {"i": finding_id})', "text"),
 ]
