@@ -197,7 +197,17 @@ def _census_line(rows):
 # remaining 11 -> 13. The counting program's places are now five: the paged read (items), the totals (total),
 # the card match (_card), the cohort (read_cohort) and the sitting statements (sittings); the removed
 # games place is gone. The other four counts stay.
-CENSUS_LINE = {"bounded": 32, "expanded": 125, "judged": 4, "read": 123, "remaining": 16}
+# The Cheats tab batch (claude/rz-tables-1221 on 8610c46c, 21 Dec 2026), measured by _measure on the seat over
+# that tree: expanded 125 -> 124 and remaining 16 -> 14; the other three counts stay. The line before was the rv/rx
+# lanes' (the three seat_evidence._judge_rule places, remaining, and the sitting batch's key filter
+# _sitting_batch:980, expanded); 7e86827e removed _judge_rule and _sitting_batch with the receipts, so the key
+# filter's place is gone (expanded -1), the receipt INSERT and revoke places are gone, and the sitting statement
+# stands again at seat_evidence.sitting_pass:752 (remaining -2). Against main 98926126 (125 / 11): expanded -1 is the
+# service audit, read as remaining here (its pin below); remaining +3 is that audit and the counting program's five
+# places for main's three (items, total and sittings in, games out). The measured open places are the table's 18,
+# the cohort's at its new line: read_cohort's statement moved from :1833 to :1852 with the module's edits above it,
+# and its five pinned digests measure unchanged.
+CENSUS_LINE = {"bounded": 32, "expanded": 124, "judged": 4, "read": 123, "remaining": 14}
 
 
 def test_the_census_line_is_as_measured(base):
@@ -293,7 +303,8 @@ JUDGED = {
         "reading": "TEMPLATES", "reason": "the place runs a revision's sitting statement in its days_back mode, "
                                           "review_rules.sitting_statement over the bound sitting operators: the "
                                           "templates J11 judges for seat_evidence.sitting_pass"},
-    "review_calibrate.read_cohort:1833": {
+    # at :1833 until the Cheats tab batch; the place is the cohort_sql execute in read_cohort, measured at :1852
+    "review_calibrate.read_cohort:1852": {
         "reading": "VALUE", "requested": True,
         "values": {"review_calibrate|_COHORT_SQL": "b8a30fba0c88a71b",
                    "review_calibrate|_TABLES.values": "ff28b612632b9972",
@@ -1119,9 +1130,9 @@ def test_the_judged_pins_refuse_an_empty_value_an_empty_word_table_and_no_table(
             ("review_calibrate|_CARD_MATCH.text", lambda t: t.replace("m.id = :mid", "m.id = :mie", 1),
              "review_calibrate._card:1066"),
             ("review_calibrate|_COHORT_SQL", lambda t: t.replace("DISTINCT", "DISTINCt", 1),
-             "review_calibrate.read_cohort:1833"),
+             "review_calibrate.read_cohort:1852"),
             ("review_calibrate|_GAMES_TABLES.values", lambda t: t[:-1] + [t[-1] + "x"],
-             "review_calibrate.read_cohort:1833")):
+             "review_calibrate.read_cohort:1852")):
         v2 = json.loads(json.dumps(vals))
         v2[key]["value"] = edit(v2[key]["value"])
         bad = judged_table_failures(ns["rows"], v2)
@@ -1235,7 +1246,7 @@ def j13_texts(vals):
                                        for t in v[rc + "_TABLES.values"] for a in ("", v[rc + "_CALIB_AFTER"])],
         "review_calibrate.total:976": [v[rc + "_CALIB_COUNT_SQL"].format(t=t) for t in v[rc + "_TABLES.values"]],
         "review_calibrate._card:1066": [v[rc + "_CARD_MATCH.text"]],
-        "review_calibrate.read_cohort:1833": [
+        "review_calibrate.read_cohort:1852": [
             v[rc + "_COHORT_SQL"].format(t=t, g=g, failed=f, marked=m) for t, g, f, m in zip(
                 v[rc + "_TABLES.values"], v[rc + "_GAMES_TABLES.values"], v[rc + "_FAILED.values"],
                 v[rc + "_MARKED.values"])],
@@ -1268,7 +1279,7 @@ def test_j13_the_counting_program_texts_hold_no_lock_word_and_name_their_tables(
     for key, place in (("review_calibrate|_CALIB_PAGE_SQL", "review_calibrate.items:1030"),
                        ("review_calibrate|_CALIB_COUNT_SQL", "review_calibrate.total:976"),
                        ("review_calibrate|_CARD_MATCH.text", "review_calibrate._card:1066"),
-                       ("review_calibrate|_COHORT_SQL", "review_calibrate.read_cohort:1833")):
+                       ("review_calibrate|_COHORT_SQL", "review_calibrate.read_cohort:1852")):
         v2 = json.loads(json.dumps(vals))
         v2[key]["value"] += " FOR UPDATE"
         bad = j13_scan_failures(ns["verdicts"], v2)
@@ -1420,21 +1431,3 @@ def test_r2_control_a_row_with_no_lock_word_leaves_every_count(base, tmp_path):
     a, b = _rows_by_key(ns0["rows"])[_PROBE], _rows_by_key(ns["rows"])[_PROBE]
     assert (b["verdict"], b.get("verdict_set")) == (a["verdict"], a.get("verdict_set")), b
     assert _census_line(ns["rows"]) == _census_line(ns0["rows"])
-
-
-
-def test_zz_probe_rz_tables(base):
-    import pytest as _p
-    ns, vals, _rows = base
-    out = ["CENSUS %s" % _census_line(ns["rows"])]
-    for r in sorted(ns["rows"], key=lambda r: r["place"]):
-        if r["verdict"] in ("expanded", "remaining", "judged"):
-            out.append("ROW %s | %s" % (r["verdict"], r["place"].split(": ")[0]))
-    j = JUDGED["review_calibrate.read_cohort:1833"]
-    got = {key: _digest([_value_text((vals.get(key) or {}).get("value") or "")]) for key in sorted(j["values"])}
-    out.append("COHORT_DIGESTS %s" % got)
-    out.append("COHORT_PIN %s" % j["values"])
-    for k, r in _rows_by_key(ns["rows"]).items():
-        if k.startswith("review_calibrate.read_cohort"):
-            out.append("COHORT_ROW %s %s %s" % (k, r["verdict"], sorted(r.get("judged_values", []))))
-    _p.fail("\n".join(out))

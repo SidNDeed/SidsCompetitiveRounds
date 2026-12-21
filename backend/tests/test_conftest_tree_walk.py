@@ -176,6 +176,21 @@ def test_one_pass_stays_affordable():
     main 732d96b1 (64.28 MiB across 1249 files as working files on a
     core.autocrlf=true checkout, the lane's seven files 0.50 MiB of it). Its
     merge of main 234ea0f8 keeps main's 72 MiB.
+
+    Measured at the Cheats tab batch (claude/rz-tables-1221 on 8610c46c), 21
+    Dec 2026, by a probe calling this function on the LXC test seat over the
+    lane's synced tree (working files of a core.autocrlf=true checkout): 72.41
+    MiB across 1504 files (75923583 bytes; 71.33 MiB as committed blobs, and
+    main 98926126 reads 70.35 MiB as committed blobs over the 1446 of those
+    paths it holds), so the batch crosses 72 MiB. Every file is tracked (each
+    of the 1504 paths stands in git ls-tree of the measured commit), no new
+    binary directory (the 21 .png files are the Player Cards art under
+    backend/api/assets/pc; the rest are .py 737, .sql 449, .cs 191, .json
+    104, .yml 2): backend/tests 26.96 across 688, up 6.5 MiB and 201 files
+    since the last note; plugin 18.78 across 191, the Player Cards art 8.8
+    unchanged, backend/api 7.63 across 54, backend/sql 5.89 across 449, tools
+    3.28 across 89. The ceiling moves from 72 to 80 MiB, about 7.6 MiB of
+    headroom.
     """
     # Ceiling from the measured budget (fix pass 4, logs d4-fix4-walk-measure.log
     # and d4-fix4-walk-commit.log): the fix-pass-4 working tree on 9b8e3cb0 reads
@@ -193,7 +208,7 @@ def test_one_pass_stays_affordable():
     # it with about 3 MiB of headroom and stands; the lane's 44 MiB is not carried.
     stamps = ct._source_stamps()
     total = sum(size for size, _digest in stamps.values())
-    assert total < 72 * 1024 * 1024, (
+    assert total < 80 * 1024 * 1024, (
         "one tree-movement pass now reads %.1f MiB across %d files, and it runs "
         "twice per session" % (total / 1048576.0, len(stamps)))
 
@@ -212,24 +227,3 @@ def test_font_binaries_are_out_of_the_walk():
         assert str(lock) in stamps, (
             "fonts are excluded from the walk AND their lock file is not "
             "stamped, so a font change during a run is invisible either way")
-
-
-
-def test_zz_probe_rz_walk():
-    stamps = ct._source_stamps()
-    total = sum(size for size, _d in stamps.values())
-    groups = {}
-    rel = []
-    for p, (size, _d) in stamps.items():
-        r = os.path.relpath(p, str(REPO)).replace(os.sep, "/")
-        rel.append((r, size))
-        parts = r.split("/")
-        g = "/".join(parts[:3]) if parts[:2] == ["backend", "api"] and len(parts) > 3 else "/".join(parts[:2])
-        n, s = groups.get(g, (0, 0))
-        groups[g] = (n + 1, s + size)
-    out = ["TOTAL %.4f MiB %d files %d bytes" % (total / 1048576.0, len(stamps), total)]
-    for g, (n, s) in sorted(groups.items(), key=lambda x: -x[1][1]):
-        out.append("GROUP %s %.3f MiB %d files" % (g, s / 1048576.0, n))
-    for r, size in sorted(rel):
-        out.append("FILE %d %s" % (size, r))
-    pytest.fail("\n".join(out))

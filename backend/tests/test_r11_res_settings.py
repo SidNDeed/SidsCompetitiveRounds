@@ -246,9 +246,36 @@ def test_r11_res_sweep_production_settings_statements():
     # with a pg_settings row, already measured, so the existing pg_settings
     # reading measures it. The count moves from 33 to 34 for this one and no
     # other reason.
+    # Judged, +4 (the Cheats tab, admin_cheat_page.py, measured on the seat
+    # at 8610c46c): two transaction-local pairs. cp_limits (:1379, :1380)
+    # sends SET LOCAL statement_timeout and SET LOCAL lock_timeout, each the
+    # int() of the module constant CP_STATEMENT_TIMEOUT_MS (5000, read as
+    # milliseconds), interpolated, never a request input. In
+    # admin_cheat_tab._ct_door it is each route's first statement, which
+    # begins the request's transaction ahead of the admin check
+    # (main._require_admin, reads only); that transaction ends at the
+    # rollback that opens audit_write or begin_snapshot, or, when the check
+    # refuses, at the session's close (get_db never commits; the close rolls
+    # back). In audit_write it follows that rollback (:1615), so it opens the
+    # audit row's own transaction ahead of its INSERT, which ends at the
+    # commit (:1621) or, on failure, at the rollback of its except branch
+    # (:1624). begin_snapshot (:1472, :1473) rolls back (:1471), then sends
+    # SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY (this
+    # transaction's own characteristics: the reading counts no form and
+    # reads no name in it, as in SET TRANSACTION READ ONLY of READING) and
+    # SET LOCAL statement_timeout, the new transaction's first two
+    # statements, ahead of the whole read; neither module commits after it,
+    # so the transaction, and the setting with it, ends at the session's
+    # close. statement_timeout and lock_timeout are literal names with
+    # pg_settings rows, already measured, so `names` does not move.
+    # admin_overview.py:693 and :701 (take_reading and prune) stand in the
+    # seat's failing list because the list is printed whole: they are two of
+    # the 34 (ADMIN-OVERVIEW-1 part B above), at the lines they held on main
+    # 98926126, and admin_overview.py is unchanged. The count moves from 34
+    # to 38 for these four and no other reason.
     assert names == {"lock_timeout", "statement_timeout",
                      "idle_in_transaction_session_timeout", "synchronous_commit"}, names
-    assert len(got) == 34, got
+    assert len(got) == 38, got
     assert [sql for _w, sql in got if "'statement_timeout', :st," in sql] == [
         "SELECT set_config('lock_timeout', :lt, true), "
         "set_config('statement_timeout', :st, true)"], got
@@ -502,12 +529,3 @@ def test_r11_res_proc_census_diff_routes(monkeypatch):
     matched, compiled, _t = ro_covered.proc_census(rows[2:], "s1")
     assert ro_covered.proc_census_diff(matched, compiled) == (
         "compiled gone ext1 public.g(x integer) f", "gone public.f() f")
-
-
-
-def test_zz_probe_rz_settings():
-    got, _fragments = _production_settings_texts()
-    out = ["COUNT %d" % len(got)]
-    for where, sql in got:
-        out.append("STMT %s %r %r" % (where, sql, ro_covered.settings_forms([sql])))
-    pytest.fail("\n".join(out))
