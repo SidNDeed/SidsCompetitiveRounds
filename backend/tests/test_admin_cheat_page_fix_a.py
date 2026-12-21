@@ -585,8 +585,8 @@ def test_r1_20_a_number_of_another_type_where_the_sentence_wants_a_fraction_is_n
                dk="%s|%s|2026-12-18" % (PA, PB))
     # round rx: no number in the sentence; the item says one could not be read, and the measures say which
     assert cp.TOO_LARGE_WORDS in it["sentence"] and "percent" not in it["sentence"]
-    assert {n["name"]: (n["value"], n["state"]) for n in it["numbers"][0]} == {
-        "r": (None, "unreadable"), "o": (None, "unreadable")}
+    assert {n["name"]: (n["value"], n["unreadable"]) for n in it["numbers"][0]} == {
+        "r": (None, True), "o": (None, True)}
 
 
 # -- one percentage --------------------------------------------------------------------------

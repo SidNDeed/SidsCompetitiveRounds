@@ -121,8 +121,7 @@ def test_wd_blocks_that_stop_working_against_one_opponent_are_filed_by_the_oppon
     assert cp.rule_about(low) == "opponent"
     assert cp.rule_sentence(low) == (
         "Looks at a player's right-click blocks that stopped a shot out of their right-click blocks against one "
-        "opponent on one day, against their own usual rate (a z-score at or below the check's level); a low rate "
-        "points at the opponent's game, not at this player.")
+        "opponent on one day, against their own usual rate (a z-score at or below the check's level).")
 
 
 def test_wd_a_step_check_says_what_changed():

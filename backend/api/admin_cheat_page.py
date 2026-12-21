@@ -189,7 +189,7 @@ _SHOT_TOTALS = (
      "magazines of {who} in which a shot passed the firing check while the gun was reloading", "count"),
     ("sum_excess", "shots of {who} beyond the magazine and its regeneration, over the game", "count"),
     # CombatEvidenceCore CloseCycle: the first gap after the magazine emptied, at any magazine end; with no
-    # emptied magazine the row holds W gap_none (MEASURE_DEFAULT: no_data)
+    # emptied magazine the row holds W gap_none (MEASURE_NOTE)
     ("gap_minus_rexp_min",
      "the shortest time from {who}'s emptied magazine to the next volley, minus the stated reload time", "ms"),
     ("cx_n", "magazines of {who} marked for any reason", "count"),
@@ -844,8 +844,7 @@ SITTING_KINDS = {
     "sitting.binomial_vs_own": {
         "about": "opponent",
         "words": ("a player's {num} out of their {den} against one opponent on one day, against their own usual "
-                  "rate (a z-score at or below the check's level); a low rate points at the opponent's game, not "
-                  "at this player")},
+                  "rate (a z-score at or below the check's level)")},
     # step_ratio keeps a game where the average of {num}/{den} over that game and the games after it, divided by
     # the average over the games before it, is outside the check's [low, high] (review_measures sit_step_ratio);
     # the accepted bounds may leave a ratio of 1 outside, so the words say what the bound tests, not "a change"
@@ -874,6 +873,7 @@ SEAT_KEY = "seat"
 WITNESS_KEY = "witness"
 INDEX_KEYS = (SEAT_KEY, WITNESS_KEY)
 INDEX_MEASURE = {"identity_clock": "ic.seat.index"}
+INDEX_MEASURES = frozenset(INDEX_MEASURE.values())
 
 
 SIDE_UNITS = {"side.opponent_ping_avg": "ms", "row.duration_s": "seconds"}
@@ -895,204 +895,151 @@ def measure_info(name):
     return best[1], best[2]
 
 
-# -- Measures as data (round rx, P2) ----------------------------------------------
+# -- Measures as data (round rz) ---------------------------------------------------
 #
-# Every value a finding shows goes out as a measure object (finding_item:
-# {name, label, measure, value, unit, state, cap, subset, inputs_state}).
-# Its STATE is computed at read from the stored finding and, where the record
-# it came from is identified (proof I) and still holds the list, from that
-# record:
-#   measured    the value is what was measured
-#   at_cap      the value is a lower bound: the list it was read from was cut
-#               (its count before any filtering reached its cap, the record
-#               counts entries left out, the byte budget trimmed it, a survey
-#               stopped at its file cap)
-#   no_data     nothing was measured: no value, the collector's default where
-#               the stored records cannot tell it from a measured value
-#               (DEFAULT_PRESENCE), a list the record no longer keeps
-#               (purged), or a capped measure read from a record list whose
-#               record is not identified and whose own value does not show
-#               the list's cover (nothing shows the cap was reached)
-#   unreadable  the stored number could not be read
-MEASURE_STATES = ("measured", "at_cap", "no_data", "unreadable")
+# Every value a finding shows goes out as the finding stored it, with a note
+# that is a function of the measure's name and value alone (finding_item:
+# {name, label, measure, value, unit, note, unreadable}). No record is read
+# for it and nothing is inferred: each note is true of EVERY record a value
+# of that measure can have come from ("can be higher", "can be missing").
+def _counted(cap, what):
+    return "Counted from a list that keeps at most %d %s, so the real number can be higher." % (cap, what)
 
-# CAP: measure -> (C, form, source). The value is read from a list the record
-# keeps at most C entries of (or a survey that stops at C files).
-#   count     counts every entry of the list: the value is the list's count
-#   filtered  counts the entries that pass a test (the count before the test
-#             decides, never the value)
-#   names     a name list built from the list (at_cap: a subset)
-#   sum       adds a field over the entries
-#   from      any other value derived from the list (a share, a ratio, a first
-#             change): measured, with the list's coverage as inputs_state
-# source: the identity record's list that decides, as a key of the record, or
-# (key, index) for a list inside a fixed array, or ("ldir", part) for a folder
-# survey; None when no stored record is read for the measure.
-MEASURE_CAP = {
-    # identity_clock_evidence.RECORD_SPEC: plug 16, chk 32, asm 200, gdig 24, hp 48, hp_all owners 16,
-    # rpc_o 64, cost 16, cad_b 360, tdg bins 32; IdentityClockCore.FILES_MAX 512 per folder survey
-    "ic.seat.plug_count": (16, "count", "plug"), "ic.seat.plug_names": (16, "names", "plug"),
-    "ic.seat.chk_runs": (32, "count", "chk"), "ic.seat.chk_findings": (32, "filtered", "chk"),
-    "ic.seat.chk_not_run": (32, "filtered", "chk"), "ic.seat.chk_boots": (32, "filtered", "chk"),
-    "ic.seat.chk_first_change_moment": (32, "from", "chk"),
-    "ic.seat.asm_names": (200, "names", "asm"), "ic.seat.asm_origin_other": (200, "filtered", "asm"),
-    "ic.seat.asm_origin_none": (200, "filtered", "asm"), "ic.seat.asm_origin_unreadable": (200, "filtered", "asm"),
-    "ic.seat.gdig_listed": (24, "count", "gdig"), "ic.seat.gdig_ok": (24, "filtered", "gdig"),
-    "ic.seat.gdig_not_ok": (24, "filtered", "gdig"), "ic.seat.gdig_unregistered": (24, "filtered", "gdig"),
-    "ic.seat.hp_foreign_methods": (48, "filtered", "hp"), "ic.seat.hp_owner_names": (48, "names", "hp"),
-    "ic.seat.hp_all_owner_names": (16, "names", ("hp_all", 2)),
-    "ic.seat.rpc_names": (64, "names", "rpc_o"), "ic.seat.rpc_total": (64, "sum", "rpc_o"),
-    "ic.seat.cost_faults": (16, "sum", "cost"),
-    "ic.seat.cad_step_ratio": (360, "from", "cad_b"), "ic.seat.cad_step_bucket": (360, "from", "cad_b"),
-    "ic.seat.tdg_unexplained_share": (32, "from", ("tdg", 2)),
-    "ic.seat.ldir_plugins_files": (512, "count", ("ldir", "plugins")),
-    "ic.seat.ldir_patchers_files": (512, "count", ("ldir", "patchers")),
-    # seat_evidence.RECORD_SPEC: blk_sent, blk_recv, hit_recv at most LIST_CAP (160) each
-    "seat.blocks_unrecorded_by_other": (160, "filtered", None),
-    # card_measures W["caps"]: sl 16 (a hand's slots), ap 64, hd 40, ph 40
-    "b4.hand.dup": (16, "filtered", None), "b4.hand.unres": (16, "filtered", None),
-    "b4.hand.notpool": (16, "filtered", None), "b4.hand.w0": (16, "filtered", None),
-    "b4.hand.heldrej": (16, "filtered", None),
-    "b4.app.unpaired": (64, "filtered", None), "b4.app.offline": (64, "filtered", None),
-    "b4.rec.hands": (40, "count", None), "b4.rec.notrun_hands": (40, "filtered", None),
-    "b4.ph.last": (40, "from", None),
-    # combat_measures W["recent_hits"]: a death keeps its 3 most recent hits
-    "death.boundary.recent_hits": (3, "count", None), "death.boundary.push_unlisted": (3, "filtered", None),
+
+def _listed(cap, what):
+    return "Read from a list that keeps at most %d %s, so some can be missing." % (cap, what)
+
+
+_CHECKS = (32, "file checks")
+_FILES = (200, "code files")
+_READINGS = (24, "file readings")
+_BLOCKS = "Counted from lists that keep at most 160 entries each, so the real number can be higher."
+_CADENCE = _listed(360, "time slots")
+_SURVEY = "The count stops at 512 files, so the real number can be higher."
+_DELAY = _listed(160, "time slots")
+_NO_PING = "A player's ping that was not measured counts as 0 in it."
+_FIT = "Worked out from at most 500 of the client's requests, the oldest first, so later ones can be missing."
+_GUN = "Uses the last listed gun values; the record keeps at most 10 changes of them, so a later one can be missing."
+_WHOLE = "Stored only when the lists it is read from were whole."
+_POINTS = "Added over the listed points only; the record keeps at most 27, so the real number can be higher."
+_HITS = "Counted from a list that keeps the 3 most recent hits, so the real number can be higher."
+_CENSUS = "when the client's survey of loaded code did not run"
+_SECTION = "when the record did not collect this part"
+_SIGHT = "when the client's aim readings did not run"
+_FRAMES = "when no frame was measured"
+
+
+def _also(value, when):
+    return value, "%s is also stored %s." % (value if value != [] else "An empty list", when)
+
+
+# measure -> (the list note or None, (default value, default note) or None).
+# The list note goes with every value of the measure; the default note only
+# with a value equal to the default. A key ending in "." stands for every
+# measure under it that has no row of its own. The numbers are the caps the
+# record specifications hold (a test compares them).
+MEASURE_NOTE = {
+    # identity_clock_evidence.RECORD_SPEC and IdentityClockCore's survey limit
+    "ic.seat.plug_count": (_counted(16, "plugins"), _also(0, "when the record keeps no plugin check that ran")),
+    "ic.seat.plug_names": (_listed(16, "plugins"), _also([], "when the record keeps no plugin check that ran")),
+    "ic.seat.chk_runs": (_counted(*_CHECKS), None), "ic.seat.chk_findings": (_counted(*_CHECKS), None),
+    "ic.seat.chk_not_run": (_counted(*_CHECKS), None), "ic.seat.chk_boots": (_counted(*_CHECKS), None),
+    "ic.seat.chk_first_change_moment": (_listed(*_CHECKS), None),
+    "ic.seat.asm_total": (None, _also(0, _CENSUS)), "ic.seat.asm_dynamic": (None, _also(0, _CENSUS)),
+    "ic.seat.asm_added": (None, _also(0, _CENSUS)), "ic.seat.asm_removed": (None, _also(0, _CENSUS)),
+    "ic.seat.asm_names": (_listed(*_FILES), _also([], _CENSUS)),
+    "ic.seat.asm_origin_other": (_counted(*_FILES), _also(0, _CENSUS)),
+    "ic.seat.asm_origin_none": (_counted(*_FILES), _also(0, _CENSUS)),
+    "ic.seat.asm_origin_unreadable": (_counted(*_FILES), _also(0, _CENSUS)),
+    "ic.seat.gdig_listed": (_counted(*_READINGS), None), "ic.seat.gdig_ok": (_counted(*_READINGS), None),
+    "ic.seat.gdig_not_ok": (_counted(*_READINGS), None),
+    "ic.seat.gdig_unregistered": (_counted(*_READINGS), None),
+    "ic.seat.hp_foreign_methods": (_counted(48, "changed functions"), _also(0, _CENSUS)),
+    "ic.seat.hp_owner_names": ("Read from a list that keeps at most 48 changed functions and 4 names for each, so "
+                               "some can be missing.", _also([], _CENSUS)),
+    "ic.seat.hp_all_patched": (None, _also(0, _CENSUS)),
+    "ic.seat.hp_all_owner_names": (_listed(16, "names"), _also([], _CENSUS)),
+    "ic.seat.rpc_names": (_listed(64, "call names"), None),
+    "ic.seat.rpc_total": (_counted(64, "call names"), None),
+    "ic.seat.cost_faults": (_counted(16, "parts"), None),
+    "ic.seat.cad_step_ratio": (_CADENCE, None), "ic.seat.cad_step_bucket": (_CADENCE, None),
+    "ic.seat.ldir_plugins_files": (_SURVEY, None), "ic.seat.ldir_patchers_files": (_SURVEY, None),
+    "ic.seat.ser_rate_start": (None, _also(0, "when the rate could not be read")),
+    "ic.seat.ser_rate_end": (None, _also(0, "when the rate could not be read")),
+    "ic.seat.send_cfg_changes": (None, _also(0, "when the rate at the start could not be read")),
+    "ic.seat.gclk_span_ms": (None, _also(0, "when no clock reading was made")),
+    "ic.seat.fit_": (_FIT, None), "ic.seat.chain_other_game_ppm": (_FIT, None),
+    # seat_evidence.LIST_CAP
+    "seat.blocks_case_a_late": (_BLOCKS, None), "seat.blocks_case_b": (_BLOCKS, None),
+    "seat.blocks_case_c": (_BLOCKS, None),
+    "seat.blocks_unrecorded_by_other": (_BLOCKS, _also(0, "when the other record's block list was cut or this "
+                                                          "player's record has no block or hit time")),
+    "seat.cadence_interval_median": (None, _also(0, "when no time between updates was read")),
+    "game.age_sum_buckets": (_counted(160, "time slots"), None),
+    "game.age_sum_min_median": (_DELAY, None), "game.age_sum_median": (_DELAY, None),
+    "game.age_sum_budget": (_NO_PING, None), "game.age_sum_excess": (_DELAY + " " + _NO_PING, None),
+    "game.drift_first": (None, _also(0, "when fewer than two clock readings were made")),
+    "game.drift_second": (None, _also(0, "when fewer than two clock readings were made")),
+    "game.drift_sum": ("A clock rate made from fewer than two readings counts as 0 in it.", None),
+    # card_measures.NEEDS and _gate: a measure of these is None unless the lists it needs were whole
+    **{n: (_WHOLE, None) for n in (
+        "b4.hand.n_reg", "b4.hand.unres", "b4.hand.notpool", "b4.hand.dup", "b4.hand.heldrej", "b4.hand.w0",
+        "b4.hand.spo", "b4.hand.eligible", "b4.ph.last", "b4.ph.dvp", "b4.ph.picker", "b4.ph.notdone",
+        "b4.rec.hands", "b4.rec.notrun_hands", "b4.app.unpaired", "b4.app.offline", "b4.report.picks.",
+        "b4.sc.open", "b4.pair.n", "b4.pair.unpair", "b4.pair.slot", "b4.pair.pick", "b4.pair.held")},
+    "b4.ph.role": (None, (-1, "-1 means the player is not known.")),
+    "b4.sc.norule": (_WHOLE, _also(0, "when the series had Same Cards on")),
+    "b4.sc.k": (_WHOLE, _also(0, "when no later Same Cards hands could be compared")),
+    # combat_measures: gun_s and gun_o (stat_at), tb, W recent_hits, W gap_none
+    "b2.cycle.mag_plus_regen": (_GUN, None), "b2.cycle.excess": (_GUN, None), "b2.cycle.why": (_GUN, None),
+    "b2.cycle.rexp": (_GUN, None), "b2.cycle.in_rl": (_GUN, None), "b2.cycle.tail": (_GUN, None),
+    "b2.cycle.gap_first": (_GUN, None), "b2.cycle.gap_second": (_GUN, None), "b2.cycle.gap_third": (_GUN, None),
+    "b2.stat.": (_GUN, None),
+    "b2.ivl.vexp": (None, _also(0, "when the gun's values were not read")),
+    "death.boundary.recent_hits": (_HITS, None), "death.boundary.push_unlisted": (_HITS, None),
+    "rec.tb_tot.real": (_POINTS, None), "rec.tb_tot.game": (_POINTS, None), "rec.tb_tot.srv": (_POINTS, None),
+    "rec.tb_tot.frames": (_POINTS, None), "rec.tb_tot.slow": (_POINTS, None),
+    "rec.tb_tot.ramp": (_POINTS, None), "rec.tb_tot.clamp": (_POINTS, None),
+    "rec.omitted.p3ht": ("Counted from the bullets still followed at the end, so the real number can be higher.",
+                         None),
+    "rec.a1sum": ("An average and a spread of 0 are also stored for a set with no samples.", None),
+    "rec.tot_s.gap_minus_rexp_min": (None, (-600001, "-600001 means no magazine was emptied.")),
+    "rec.tot_o.gap_minus_rexp_min": (None, (-600001, "-600001 means no magazine was emptied.")),
+    "rec.r_tot.": (None, _also(0, _SECTION)),
+    "rec.a1_tot.rx_on_s": (None, _also(0, _SIGHT)), "rec.a1_tot.rx_on_o": (None, _also(0, _SIGHT)),
+    "rec.a1_tot.rx_samples": (None, _also(0, _SIGHT)),
+    "rec.frame_p50_us": (None, _also(0, _FRAMES)), "tb.point.dt_med_us": (None, _also(0, _FRAMES)),
+    "tb.point.dt_max_us": (None, _also(0, _FRAMES)),
+    "b3.tb.ang_to_me": (None, _also(0, "when the measuring player's position was not available")),
 }
-# The identity lists the record's byte budget trims (identity_clock_evidence.IC_TRIM, pinned by a test): a list
-# of these can be cut below its cap, counted in the record's `omit`.
-IC_TRIMMED = ("asm", "cad_b", "rpc_o", "hp", "ldir")
-# Name measures whose value IS their record list, sorted (identity_clock_measures icm_plug_names,
-# icm_hp_all_owner_names), of a list the byte budget never trims: its own length decides.
-NAMES_ARE_THE_LIST = ("ic.seat.plug_names", "ic.seat.hp_all_owner_names")
-# DEFAULT: measure -> (the value its collector writes when nothing was
-# measured, PRESENCE). A value equal to the default goes out as no_data only
-# when the stored records cannot tell it from a measured value: PRESENCE is
-# None when nothing stored can (the reason is on the row), else a key of
-# DEFAULT_PRESENCE, whose test over the records the value came from shows
-# that the collector ran and wrote the field; when it holds, the default is a
-# measured value.
-MEASURE_DEFAULT = {
-    # combat_measures W["gap_none"]: no magazine emptied; no combat record is read for a finding
-    "rec.tot_s.gap_minus_rexp_min": (-600001, None),
-    "rec.tot_o.gap_minus_rexp_min": (-600001, None),
-    # CombatEvidence.cs: the measuring player's position unavailable leaves the angle 0 (the presence bit is owed
-    # to the next client release with the rule-set batch); no combat record is read for a finding
-    "b3.tb.ang_to_me": (0, None),
-    # SeatEvidenceCore.Drift: fewer than two points give a rate of 0, and the record's drift keeps the count
-    "game.drift_first": (0, "seat_pair_drift"), "game.drift_second": (0, "seat_pair_drift"),
-    "game.drift_sum": (0, "seat_pair_drift"),
-    # SeatEvidenceCore.Percentile of an empty gap list is 0; the record keeps no count of the gaps
-    "seat.cadence_interval_median": (0, None),
-    # review_measures.blocks_missing writes 0 when the received list is cut or the player has no stamp
-    "seat.blocks_unrecorded_by_other": (0, "seat_pair_blocks"),
-    # IdentityClockEvidence.cs: an unread rate (-1) is clamped into the wire's 0..1000; the record keeps nothing
-    # else of the read
-    "ic.seat.ser_rate_start": (0, None), "ic.seat.ser_rate_end": (0, None),
-    # IdentityClockCore: no clock pair read gives a span of 0, and the record's gclk keeps the pair count
-    "ic.seat.gclk_span_ms": (0, "ic_gclk_pairs"),
-    # CardDrawEvidenceCore: the dealer's role unknown; -1 is no role code
-    "b4.ph.role": (-1, None),
-}
-# Positions inside the records the presence tests read (pinned by tests against their specs):
-# seat_evidence.RECORD_SPEC "drift" = [rate, points, jumps]; identity_clock_measures.ICM_FIELDS["gclk"] =
-# (rate_cppm, pairs, span_ms).
-SEAT_DRIFT_POINTS_AT = 1
-GCLK_PAIRS_AT = 1
 
 
-def _count_at(v, i):
-    return v[i] if isinstance(v, list) and len(v) > i and _is_count(v[i]) else None
+def _name_row(table, name):
+    """The row of a measure name: its own, else that of the longest key
+    ending in "." or "_" it starts with, else None."""
+    if name in table:
+        return table[name]
+    best = [k for k in table if k[-1] in "._" and isinstance(name, str) and name.startswith(k)]
+    return table[max(best, key=len)] if best else None
 
 
-def _seat_list_whole(r, key):
-    """True when seat record `r` keeps its list `key` and counts none of it left out."""
-    omit = r.get("omit") if isinstance(r, dict) else None
-    return (isinstance(r, dict) and isinstance(r.get(key), list) and isinstance(omit, dict)
-            and _whole(omit.get(key)) and omit.get(key) == 0)
+def list_note(name):
+    """The note that goes with every value of a measure, or None."""
+    return (_name_row(MEASURE_NOTE, name) or (None, None))[0]
 
 
-def _pair_blocks(rec, pair):
-    """Both seat records keep whole block lists (sent and received), and each
-    has a sent block or a received hit: blocks_missing then reached its count
-    whichever record is the measured seat, and the count is of a whole list."""
-    return pair is not None and len(pair) == 2 and all(
-        _seat_list_whole(r, "blk_sent") and _seat_list_whole(r, "blk_recv") and isinstance(r.get("hit_recv"), list)
-        and (len(r["blk_sent"]) + len(r["hit_recv"])) > 0 for r in pair)
+def every_note(name):
+    """Every note a measure's values can carry, joined, or None."""
+    always, dflt = _name_row(MEASURE_NOTE, name) or (None, None)
+    return " ".join(w for w in (always, dflt[1] if dflt else None) if w) or None
 
 
-def _pair_drift(rec, pair):
-    """Both seat records' drift fits have two or more points (a fit over
-    distinct buckets then has a slope; the rate it wrote is measured)."""
-    return pair is not None and len(pair) == 2 and all(
-        isinstance(r, dict) and (_count_at(r.get("drift"), SEAT_DRIFT_POINTS_AT) or 0) >= 2 for r in pair)
-
-
-def _ic_gclk_pairs(rec, pair):
-    """The identity record (proof I) read at least one clock pair."""
-    return isinstance(rec, dict) and (_count_at(rec.get("gclk"), GCLK_PAIRS_AT) or 0) >= 1
-
-
-# PRESENCE key -> (plain words of what shows a measurement, its test over (rec, pair)): `rec` the identity record
-# proof I names, `pair` the finding's two seat records (seat_orders' pair read), each None when not read.
-DEFAULT_PRESENCE = {
-    "seat_pair_blocks": ("both players' records keep whole block lists and each has a block or hit stamp",
-                         _pair_blocks),
-    "seat_pair_drift": ("both players' records fitted their clock drift over two or more points", _pair_drift),
-    "ic_gclk_pairs": ("the player's record read at least one clock pair", _ic_gclk_pairs),
-}
-# The measures whose state reads the finding's two seat records.
-PAIR_MEASURES = tuple(sorted(n for n, (_d, pr) in MEASURE_DEFAULT.items() if pr in ("seat_pair_blocks",
-                                                                                    "seat_pair_drift")))
-# Readers whose code reads a no-data value but never returns it (why, per row).
-MEASURE_DEFAULT_READ = {
-    "b3.top.mask": "an unscanned mask (WA mask_unknown) answers no value",
-    "b4.hand.picked": "compares the pick with W pk_none; the value is 1 or 0",
-}
-# Readers whose code counts or sums something that is no kept list (why, per row).
-MEASURE_UNCAPPED = {
-    "b1.hist.meas_volleys": "adds a histogram's bins; no value when its set is marked incomplete",
-    "b1.hist.self_volleys": "adds a histogram's bins; no value when its set is marked incomplete",
-    "b2.refill.owner_only_units": "no value when either record's event list is incomplete",
-    "b2.refill.meas_only_units": "no value when either record's event list is incomplete",
-    "b4.hand.notrun": "counts the hand checks that did not run",
-    "b4.rec.uncovered": "counts the record's coverage facts that are not whole",
-    "ic.point.inpos_late": "the length only tests that the rung is inside the recorded ladder",
-    "ic.point.input_after_inpos": "the length only tests that the rung is inside the recorded ladder",
-    "ic.point.move_after_inpos": "the length only tests that the rung is inside the recorded ladder",
-    "ic.point.release_seen_minus_stated": "the length only tests that the rung is inside the recorded ladder",
-    "ic.seat.omitted": "adds the record's own counts of entries left out",
-    "ic.seat.asm_omitted": "reads the record's own count of entries left out, not the list",
-}
-# The identity lists a purge removes (identity_clock_evidence.ICE_PURGED_LISTS, pinned by a test) and the
-# measures read from them: once the record no longer keeps the list, the measure is no_data ("not kept").
-IC_PURGED = ("asm", "ldir", "hp", "rpc_o", "cad_b", "pt_s", "pt_o")
-PURGED_SOURCE = {"ic.seat.asm_": "asm", "ic.seat.ldir_": "ldir", "ic.seat.hp_foreign_methods": "hp",
-                 "ic.seat.hp_owner_names": "hp", "ic.seat.rpc_": "rpc_o", "ic.seat.cad_": "cad_b",
-                 "ic.point.": ("pt_s", "pt_o")}
-
-
-def measure_cap(name):
-    """(C, form, source) of a measure's CAP row, or None."""
-    return MEASURE_CAP.get(name)
-
-
-def measure_default(name):
-    """The collector default of a measure's DEFAULT row, or None."""
-    got = MEASURE_DEFAULT.get(name)
-    return None if got is None else got[0]
-
-
-def default_presence_words(name):
-    """The plain words of what shows a measurement of a measure's default, or
-    None (no DEFAULT row, or the records cannot tell: the default is no_data)."""
-    got = MEASURE_DEFAULT.get(name)
-    return None if got is None or got[1] is None else DEFAULT_PRESENCE[got[1]][0]
-
-
-def _cap_doc(name):
-    got = measure_cap(name)
-    return None if got is None else {"max": got[0], "form": got[1]}
+def measure_note(name, value):
+    """The note of one value: a function of the measure's name and value."""
+    always, dflt = _name_row(MEASURE_NOTE, name) or (None, None)
+    if dflt is not None and not isinstance(value, bool) and value == dflt[0]:
+        return every_note(name)
+    return always
 
 
 def _whole(v):
@@ -1101,40 +1048,6 @@ def _whole(v):
 
 def _is_count(v):
     return _whole(v) and v >= 0
-
-
-def _purged_key(name):
-    for prefix, key in PURGED_SOURCE.items():
-        if name.startswith(prefix):
-            return key
-    return None
-
-
-def list_cover(rec, source, cap):
-    """"whole" or "at_cap" of the list `source` of a decoded identity
-    record `rec` (a dict), against `cap`: at_cap when its count
-    before any filtering reached the cap, the record counts entries of it
-    left out (`omit`, the byte budget included), or a folder survey says it
-    stopped (its truncated bit, or the file count at the cap). A source the
-    record does not hold, or holds in a shape that cannot be read: at_cap
-    (the weaker claim; a purged list is measure_value's no_data first)."""
-    omit = rec.get("omit") if isinstance(rec.get("omit"), dict) else {}
-    if isinstance(source, tuple) and source[0] == "ldir":
-        part = rec.get("ldir")
-        part = part.get(source[1]) if isinstance(part, dict) else None
-        if not isinstance(part, list) or len(part) < 3 or not _is_count(part[1]):
-            return "at_cap"
-        return "at_cap" if part[2] or part[1] >= cap else "whole"
-    key, idx = (source, None) if isinstance(source, str) else source
-    lst = rec.get(key)
-    if idx is not None:
-        lst = lst[idx] if isinstance(lst, list) and len(lst) > idx else None
-    if not isinstance(lst, list):
-        return "at_cap"
-    n_omit = omit.get(key, 0) if key in IC_TRIMMED else 0
-    if not _is_count(n_omit) or n_omit > 0 or len(lst) >= cap:
-        return "at_cap"
-    return "whole"
 
 
 def _number_unreadable(v):
@@ -1163,49 +1076,16 @@ def _readable_part(v):
     return None if _number_unreadable(v) else v
 
 
-def measure_value(name, raw, rec=None, pair=None):
-    """(value, state, cap, subset, inputs_state) of one stored value of
-    measure `name`. `rec` is the decoded identity record the value came from
-    when proof I identifies it (and the read holds it), else None; `pair` the
-    finding's two decoded seat records when seat_orders read them (a check
-    showing a PAIR_MEASURES measure), else None."""
+def measure_value(raw):
+    """(value, unreadable) of one stored value: as stored, every digit kept.
+    Absent or null: no value. A stored number no float can hold, or one not
+    finite: unreadable, its value null (a list or an object keeps its
+    readable parts)."""
     if raw is None or raw is _ABSENT:
-        return None, "no_data", None, False, None
+        return None, False
     if _number_unreadable(raw):
-        # a list or an object keeps its readable parts (r2 XS C7); the state says a part could not be read
-        return _readable_part(raw), "unreadable", None, False, None
-    dflt = MEASURE_DEFAULT.get(name)
-    if dflt is not None and _whole(raw) and raw == dflt[0]:
-        if dflt[1] is None or not DEFAULT_PRESENCE[dflt[1]][1](rec, pair):
-            return None, "no_data", None, False, None          # the records cannot tell it from a measurement
-    pk = _purged_key(name)
-    if pk is not None and isinstance(rec, dict) and all(k not in rec for k in ((pk,) if isinstance(pk, str) else pk)):
-        return None, "no_data", None, False, None              # the record no longer keeps the list
-    got = measure_cap(name)
-    if got is None:
-        return raw, "measured", None, False, None
-    c, form, source = got
-    if name == "seat.blocks_unrecorded_by_other" and _pair_blocks(rec, pair):
-        cover = "whole"             # both records keep every block entry: the count is of whole lists
-    elif isinstance(rec, dict) and source is not None:
-        cover = list_cover(rec, source, c)
-    elif form == "count" and _is_count(raw) and raw >= c:
-        cover = "at_cap"            # the value itself shows its list reached the cap
-    elif form == "count" and _is_count(raw) and (source is None or (isinstance(source, str)
-                                                                    and source not in IC_TRIMMED)):
-        cover = "whole"             # the value is the count of a list no budget trims
-    elif name in NAMES_ARE_THE_LIST and isinstance(raw, list):
-        cover = "at_cap" if len(raw) >= c else "whole"      # the value is the (uncut-by-budget) list itself
-    elif source is None:
-        cover = "at_cap"            # no stored record keeps the list: the value is read as a lower bound
-    else:
-        cover = None                # its record is not identified and the value does not show the cover
-    if form == "from":
-        return raw, "measured", c, False, cover or "no_data"
-    if cover is None:
-        return None, "no_data", None, False, None
-    state = "at_cap" if cover == "at_cap" else "measured"
-    return raw, state, c, form == "names" and state == "at_cap", None
+        return _readable_part(raw), True
+    return raw, False
 
 
 # -- Rules: what the loaded rule set says, read at run time ---------------------
@@ -1508,15 +1388,22 @@ def index_keys(rule):
     return tuple(k for k in INDEX_KEYS if k in shown)
 
 
-def item_index(item, keys, n_records):
+def other_labels(rule):
+    """The labels a rule shows a measure under that is not a record index:
+    an item's value under one is that measure, whatever the label."""
+    return {lab for lab, n in rule_show_measures(rule).items() if n not in INDEX_MEASURES}
+
+
+def item_index(item, keys, n_records, other=()):
     """(key, index) of an item's index (proof I, I2), or None: the item holds
     exactly one of ALL the index keys (INDEX_KEYS) AS A KEY, whatever the
     values (`{"seat": 0, "witness": null}` holds two and names nobody); that
     key is one of `keys` (the keys the check shows); its value is an int,
-    not a bool, inside the record list."""
+    not a bool, inside the record list. A label in `other` (other_labels)
+    is no index key of this check."""
     if not isinstance(item, dict):
         return None
-    have = [k for k in INDEX_KEYS if k in item]
+    have = [k for k in INDEX_KEYS if k in item and k not in other]
     if len(have) != 1 or have[0] not in keys:
         return None
     v = item[have[0]]
@@ -1560,8 +1447,9 @@ def index_about(rule, items, order, pair, truncated=_ABSENT):
     if len(pair) != 2 or pair[0] == pair[1]:
         return None
     marked, witness, recorders = set(), set(), set()
+    other = other_labels(rule)
     for it in items:
-        got = item_index(it, keys, len(order))
+        got = item_index(it, keys, len(order), other)
         if got is None or str(order[got[1]]) not in pair:
             return None
         rec = str(order[got[1]])
@@ -1578,11 +1466,11 @@ def rule_read_measures(rule):
     """Every measure a rule reads: those of its test (rule_measures), then
     those it shows and stores (rule_show_measures), in order, without
     repeats (rx line 2: a shown measure is evidence the finding holds). The
-    record index a check shows under an index key (INDEX_KEYS) says whose
-    record the item is, not what it measured: it is not listed."""
+    record index (INDEX_MEASURES) says whose record the item is, not what it
+    measured: it is not listed, whatever its label."""
     out = list(rule_measures(rule))
-    for lab, n in rule_show_measures(rule).items():
-        if n not in out and lab not in INDEX_KEYS:
+    for n in rule_show_measures(rule).values():
+        if n not in out and n not in INDEX_MEASURES:
             out.append(n)
     return out
 
@@ -1598,8 +1486,7 @@ def rule_doc(rule, declared=None):
             "about": rule_about(rule), "sentence": rule_sentence(rule), "line": rule_line(rule),
             "condition": rule_condition(rule),
             "measures": [{"name": n, "words": measure_info(n)[0], "unit": measure_info(n)[1],
-                          "cap": _cap_doc(n), "default": measure_default(n),
-                          "default_measured_when": default_presence_words(n)}
+                          "note": every_note(n)}
                          for n in rule_read_measures(rule)]}
 
 
@@ -2958,6 +2845,7 @@ def finding_lane(row):
 
 SITTING_FRACTIONS = ("rate", "own_rate", "p")      # sitting output columns stored as fractions of one
 SITTING_COUNTS = ("successes", "trials", "steps")   # sitting output columns stored as counts
+SITTING_TEXTS = ("subject", "opponent", "d", "basis", "last_mid")   # sitting output columns stored as text
 # A sitting column's unit: a fraction goes out as stored, every digit kept (rx 22: never rounded here).
 SITTING_UNITS = {"rate": "fraction", "own_rate": "fraction", "p": "fraction", "successes": "count",
                  "trials": "count", "steps": "count"}
@@ -2997,86 +2885,33 @@ TOO_LARGE_WORDS = "a stored number of this item could not be read"
 
 
 def sitting_value(col, raw):
-    """(value, state) of one stored sitting column: THE one check of a
-    sitting number, used by the item's measures and its sentence alike
-    (rx 23, 37). Absent or null: no_data. A bool or any other non-number, a
-    number no float can hold or one not finite, a fraction outside 0..1, a
-    count that is not a whole number of at least 0: unreadable (value None).
-    Else the stored value, measured, unrounded."""
+    """(value, unreadable) of one stored sitting column: THE one check of a
+    sitting value, used by the item's measures and its sentence alike
+    (rx 23, 37). Absent or null: no value. A text column holds a string.
+    Any other: a bool or non-number, a number no float can hold or one not
+    finite, a fraction outside 0..1, a count that is not a whole number of
+    at least 0 is unreadable (value None). Else the stored value, unrounded."""
     if raw is _ABSENT or raw is None:
-        return None, "no_data"
-    if isinstance(raw, bool) or not isinstance(raw, (int, float)) or _number_unreadable(raw):
-        return None, "unreadable"
-    if col in SITTING_FRACTIONS and not 0 <= raw <= 1:
-        return None, "unreadable"
-    if col in SITTING_COUNTS and not _is_count(raw):
-        return None, "unreadable"
-    return raw, "measured"
+        return None, False
+    if col in SITTING_TEXTS:
+        return (raw, False) if isinstance(raw, str) else (None, True)
+    if (isinstance(raw, bool) or not isinstance(raw, (int, float)) or _number_unreadable(raw)
+            or (col in SITTING_FRACTIONS and not 0 <= raw <= 1)
+            or (col in SITTING_COUNTS and not _is_count(raw))):
+        return None, True
+    return raw, False
 
 
-def sitting_values(rule, item):
-    """{column: (value, state)} of one stored sitting item, by the rule's
-    shown columns (sitting_value over each)."""
-    out = {}
-    for lab, c in (getattr(rule, "show", None) or ()):
-        if isinstance(c, str):
-            out[c] = sitting_value(c, item.get(lab, _ABSENT) if isinstance(item, dict) else _ABSENT)
-    return out
-
-
-def _half_unit(p):
-    """Half a unit in the last decimal place the stored fraction `p` holds
-    (its shortest decimal form), as an exact fraction; 0 for a whole number
-    (0 or 1, exact)."""
-    from decimal import Decimal
-    from fractions import Fraction
-    if _whole(p):
-        return Fraction(0)
-    exp = Decimal(repr(float(p))).as_tuple().exponent
-    return Fraction(1, 2 * 10 ** -exp) if exp < 0 else Fraction(10 ** exp, 2)
-
-
-def binomial_direction(s, t, p, z):
-    """-1, 0 or 1: whether a binomial sitting's successes `s` of `t` trials
-    are below, at or above its usual rate, or None when the stored numbers
-    cannot tell. The arguments are sitting_value's values (None for one not
-    measured). The day's rate s/t against the stored p, EXACTLY; the stored p
-    may be a rounding of the rate the check used, so when s/t lies within
-    half a unit of p's last stored decimal (rx 21) the counts cannot tell,
-    and the sign of the stored z (built on the unrounded rate) decides; a z
-    whose sign disagrees with a direction the counts do tell: None (V30)."""
-    from fractions import Fraction
-    # the stored z decides only when it is a finite number (rx judgement 4): an absent, non-finite or
-    # non-numeric z gives no direction where the counts cannot tell
-    zs = (z > 0) - (z < 0) if isinstance(z, (int, float)) and not isinstance(z, bool) and not _number_unreadable(z) \
-        else None
-    if s is None or t is None or p is None or not t > 0 or s > t:
-        return zs
-    d = Fraction(s) / Fraction(t) - Fraction(p)
-    h = _half_unit(p)
-    if d == 0 and h == 0:
-        c = 0
-    elif abs(d) <= h:
-        return zs
-    else:
-        c = 1 if d > 0 else -1
-    return c if zs is None or zs == c else None
-
-
-def sitting_sentence(rule, item, names, day, points=True):
-    """The plain sentence of one sitting item, read in the sense of its kind
-    (`about`): rate_vs_own is about the subject; binomial_vs_own and
-    step_ratio are about the opponent, the subject being the witness. It
-    carries no measured number (round rx, P2: the item's measures carry
-    them); a binomial item says a direction only when binomial_direction
-    proves it from the item's checked values. `points` False (a finding that
-    names nobody): the sentence does not say whom the item points at."""
+def sitting_sentence(rule, item, names, day):
+    """The plain sentence of one sitting item: the players, the day and what
+    was counted. It carries no measured number (the item's measures carry
+    them) and says no direction."""
     kind = sitting_kind(rule)
     if not kind or not isinstance(item, dict) or not isinstance(item.get("subject_is_lo"), bool):
         return None
     _e, args, _r = rule.sitting
-    vals = sitting_values(rule, item)
-    lost = any(st == "unreadable" for _v, st in vals.values())
+    lost = any(sitting_value(c, item.get(lab, _ABSENT))[1] for lab, c in (getattr(rule, "show", None) or ())
+               if isinstance(c, str))
     note = " (" + TOO_LARGE_WORDS + ")" if lost else ""
     a, b = names
     if kind == "sitting.rate_vs_own":
@@ -3084,17 +2919,9 @@ def sitting_sentence(rule, item, names, day, points=True):
         return "%s: %s out of their %s against %s on %s, compared with their own rate in their other games%s." % (
             a, SIDE_WORDS.get(num, num), SIDE_WORDS.get(den, den), b, day, note)
     if kind == "sitting.binomial_vs_own":
-        succ = args.get("successes")
-        what = "right-click blocks" if succ == "side.blocks_successful" else SIDE_WORDS.get(succ, succ)
-        s, t, p, z = (vals.get(c, (None, "no_data"))[0] for c in ("successes", "trials", "p", "z"))
-        # a stored number that could not be read stops the direction (V32); the check keeps a z at or below
-        # the rule set's level, which may be 0 or above: only a sitting proved below usual is said to be below
-        sign = None if lost else binomial_direction(s, t, p, z)
-        how = {-1: "worked less often than usual", 0: "worked as often as usual",
-               1: "worked more often than usual"}.get(sign, "were counted against their usual rate")
-        shots = "%s's shots" % b if succ == "side.blocks_successful" else b
-        head = "%s's %s %s against %s on %s%s." % (a, what, how, b, day, note)
-        return head + (" This points at %s, not at %s." % (shots, a) if points and sign == -1 else "")
+        num, den = args.get("successes"), args.get("trials")
+        return "%s: %s out of their %s against %s on %s, compared with their own usual rate%s." % (
+            a, SIDE_WORDS.get(num, num), SIDE_WORDS.get(den, den), b, day, note)
     if kind == "sitting.step_ratio":
         # sit_step_ratio keeps a game where post/pre is outside [low, high]; the accepted bounds may hold 1
         # (low above 1, or high below 1), so equal averages can fire: the words say what the bound tests
@@ -3225,19 +3052,23 @@ def names_shown(names):
     return out
 
 
-def plugin_sentence(who, names, subset=False):
+def plugin_sentence(who, names):
     """`who`'s client had a plugin loaded that is not part of the mod: the
     names, each as stored (a name the client sent only as a digest is said
-    so). `subset`: the names come from a list that was cut, so they are
-    said to be among the plugins ("including")."""
+    so)."""
     shown = names_shown(names)
     if not shown:
         return ("%s client had a plugin loaded that is not part of the mod; its name is not in the "
                 "stored finding." % who)
-    inc = "including " if subset else ""
-    if len(shown) == 1 and not subset:
+    if len(shown) == 1:
         return "%s client had a plugin loaded that is not part of the mod: %s." % (who, shown[0])
-    return "%s client had plugins loaded that are not part of the mod: %s%s." % (who, inc, ", ".join(shown))
+    return "%s client had plugins loaded that are not part of the mod: %s." % (who, ", ".join(shown))
+
+
+def names_note(rule):
+    """The fixed notes of the name lists a check shows, each once, or None."""
+    notes = [list_note(n) for n in rule_show_measures(rule).values() if n in NAME_MEASURES]
+    return " ".join(dict.fromkeys(w for w in notes if w)) or None
 
 
 def plugin_block(rule, items, order=None):
@@ -3246,15 +3077,15 @@ def plugin_block(rule, items, order=None):
     gives each player the names of the items whose index names that
     player's record (N2), and is filled only for a finding that proof I
     named (`order` is then its checked record order); [] otherwise. Keyed by
-    player id here; finding_item gives the Steam ids."""
+    player id here; finding_item gives the Steam ids. `note`: names_note."""
     if not is_plugin_rule(rule):
         return None
     names = item_names(rule, items) or []
     by, had = {}, {}
     if order:
-        keys = index_keys(rule)
+        keys, other = index_keys(rule), other_labels(rule)
         for it in items:
-            got = item_index(it, keys, len(order))
+            got = item_index(it, keys, len(order), other)
             if got is None:
                 return None          # cannot happen after proof I; never guess
             pid = str(order[got[1]])
@@ -3264,7 +3095,7 @@ def plugin_block(rule, items, order=None):
                     seen.add(n)
                     own.append(n)
     return {"names": names, "shown": names_shown(names), "source": "finding" if names else None,
-            "by_player": by}
+            "note": names_note(rule) if names else None, "by_player": by}
 
 
 # Proof I's two statements. Each filters by the finding's key, pair and room
@@ -3272,9 +3103,8 @@ def plugin_block(rule, items, order=None):
 # the filter: the count of a game's records is the count of ALL its records.
 _WANT_RECORDS = ("FROM unnest(CAST(:keys AS varchar[]), CAST(:rooms AS varchar[]), CAST(:los AS uuid[]), "
                  "CAST(:his AS uuid[])) AS w(k, room, lo, hi) ")
-# rx P2: the record itself (its own text, decoded once by row_details' rule) for the states of its values
 ORDER_SQL = {lane: ("SELECT e.id, e.stable_game_key k, e.seat_player_id seat, e.other_player_id other, "
-                     "e.attach_key room, CAST(e.payload AS text) ptext " + _WANT_RECORDS +
+                     "e.attach_key room " + _WANT_RECORDS +
                      "JOIN %s e ON e.stable_game_key = w.k AND e.attach_key = w.room "
                      " AND ((e.seat_player_id = w.lo AND e.other_player_id = w.hi) "
                      "   OR (e.seat_player_id = w.hi AND e.other_player_id = w.lo)) "
@@ -3428,7 +3258,7 @@ async def seat_orders(db, rows, rules_by_id):
         if g is None or pair is None or not isinstance(room, str) or not room or {g[1], g[2]} != set(pair):
             continue
         want.setdefault(lane, []).append((r, g, room))
-    out = _Orders()
+    out = {}
     for lane, found in want.items():
         recs_w = sorted({(g[0], room) + tuple(sorted((g[1], g[2]))) for _r, g, room in found})
         games_w = sorted({(int(r["id"]), g[0]) + tuple(sorted((g[1], g[2]))) for r, g, _room in found})
@@ -3439,105 +3269,12 @@ async def seat_orders(db, rows, rules_by_id):
                                                        "los": [w[2] for w in games_w],
                                                        "his": [w[3] for w in games_w]})
         rec_index = record_index(recs)
-        texts = record_texts(recs)
         by_fid = {}
         for x in games:
             by_fid.setdefault(x.get("fid"), []).append(x)
         for r, g, room in found:
             fid = int(r["id"])
             out[fid] = _checked(lane, r["dedup_key"], room, r.get("match_id"), rec_index, by_fid.get(fid, []))
-            if out[fid]:
-                out.recs[fid] = texts.get((g[0], room, frozenset((g[1], g[2]))), [])
-    await _pair_records(db, rows, rules_by_id, out)
-    return out
-
-
-# The two seat records of a seat-lane game finding, for the states of its PAIR_MEASURES values. A seat record is
-# one per (key, seat player) (seat_evidence_one_per_seat) and is never rewritten but by the purge, which takes
-# its lists out; so the game's two records, both received no later than the finding was computed, are the two
-# the evaluation read (a value it stored needed both: review_measures, pair_other / two).
-PAIR_RECORDS_SQL = (
-    "SELECT e.stable_game_key k, CAST(e.seat_player_id AS text) seat, CAST(e.other_player_id AS text) other, "
-    "e.received_at rat, CAST(e.payload AS text) ptext "
-    "FROM unnest(CAST(:keys AS varchar[]), CAST(:los AS uuid[]), CAST(:his AS uuid[])) AS w(k, lo, hi) "
-    "JOIN seat_evidence e ON e.stable_game_key = w.k "
-    " AND ((e.seat_player_id = w.lo AND e.other_player_id = w.hi) "
-    "   OR (e.seat_player_id = w.hi AND e.other_player_id = w.lo)) "
-    "ORDER BY e.id")
-
-
-def _pair_wanted(row, rules_by_id):
-    """(key, lo, hi) of a seat-lane game finding whose check shows a
-    PAIR_MEASURES measure, else None."""
-    rule = rules_by_id.get(row.get("rule_id"))
-    if rule is None or row.get("scope") != "game" or row.get("id") is None or rule_lane(rule) != "seat":
-        return None
-    if finding_lane(row) != "seat":
-        return None
-    if not any(n in PAIR_MEASURES for n in rule_show_measures(rule).values()):
-        return None
-    return game_key_of("seat", row.get("dedup_key"))
-
-
-def pair_of(found, computed_at):
-    """The two decoded seat records of one finding from PAIR_RECORDS_SQL's
-    rows `found` of its (key, pair), or None: exactly two records, of the
-    pair's two seats, each received no later than `computed_at`, each text a
-    JSON object."""
-    if len(found) != 2 or len({r["seat"] for r in found}) != 2 or computed_at is None:
-        return None
-    out = []
-    for r in found:
-        if r.get("rat") is None or r["rat"] > computed_at:
-            return None
-        got = _cp_decoded(r["ptext"])[0] if isinstance(r.get("ptext"), str) else None
-        if not isinstance(got, dict):
-            return None
-        out.append(got)
-    return out
-
-
-async def _pair_records(db, rows, rules_by_id, out):
-    """Fill `out.pair` {finding id: pair_of(...)} for the findings among
-    `rows` that _pair_wanted names: one statement for the batch."""
-    want = {}
-    for r in rows:
-        g = _pair_wanted(r, rules_by_id)
-        if g is not None:
-            want[int(r["id"])] = (g, r.get("computed_at"))
-    if not want:
-        return
-    keys = sorted({(g[0],) + tuple(sorted((g[1], g[2]))) for g, _t in want.values()})
-    got = await _cp_rows(db, PAIR_RECORDS_SQL, {"keys": [w[0] for w in keys], "los": [w[1] for w in keys],
-                                                "his": [w[2] for w in keys]})
-    by = {}
-    for x in got:
-        by.setdefault((x["k"], frozenset((x["seat"], x["other"]))), []).append(x)
-    for fid, (g, at) in want.items():
-        out.pair[fid] = pair_of(by.get((g[0], frozenset((g[1], g[2]))), []), at)
-
-
-class _Orders(dict):
-    """seat_orders' answer: {finding id: checked record order}, and `recs`
-    {finding id: the decoded records in that order (a dict, or None for a
-    record whose text cannot be read)} for each finding with a proven order;
-    `pair` {finding id: its two decoded seat records or None} for the
-    seat-lane findings _pair_wanted names."""
-
-    def __init__(self):
-        super().__init__()
-        self.recs = {}
-        self.pair = {}
-
-
-def record_texts(recs):
-    """record_index's keys -> the records' decoded payloads in id order."""
-    out = {}
-    for r in sorted(recs, key=lambda x: x["id"]):
-        text = r.get("ptext")
-        got = _cp_decoded(text)[0] if isinstance(text, str) else None
-        out.setdefault((r["k"], r["room"], frozenset((str(r["seat"]), str(r["other"])))), []).append(
-            got if isinstance(got, dict) else None)
     return out
 
 
@@ -3610,51 +3347,38 @@ def about_of(rule, row, details, *, orders=None):
 
 UNREADABLE_SENTENCE = "This finding's stored details could not be read."
 RECORD_NOT_NAMED = "record not named"
-# rx 38: identity seat measures whose value is not this record's own observation. The server observes the
-# connection and the clock stamp a record came with (identity_clock_evidence stores them beside the record);
-# the relayed build is what the OTHER client's record relayed, compared with this record's stated build.
-SERVER_OBSERVED = ("ic.seat.conn_class", "ic.seat.conn_ranges", "ic.seat.post_clock")
-SERVER_WORDS = "observed by the server"
-RELAYED_BY_OTHER = ("ic.seat.build_relayed_match",)
-RELAYED_WORDS = "this record's stated build against the build the other client's record relayed"
+# Whose record a measure is read from: "own" (the record the item's index names), "both" (the two clients'
+# records), "server" (what the server observed or worked out); a measure with no row reads no record an index
+# can name. A key ending in "." or "_" stands for every measure under it with no row of its own.
+MEASURE_SOURCE = {
+    "ic.seat.": ("own", None),
+    "ic.seat.build_relayed_match": (
+        "both", "this record's stated build against the build the other client's record relayed"),
+    "ic.seat.conn_class": ("server", "observed by the server"),
+    "ic.seat.conn_ranges": ("server", "observed by the server"),
+    "ic.seat.post_clock": ("server", "observed by the server"),
+    "ic.seat.record_conflict": ("server", "observed by the server"),
+    "ic.seat.build_header_match": ("server", "the record's stated version against the request the server received"),
+    "ic.seat.fit_": ("server", "worked out by the server over several of the client's requests"),
+    "ic.seat.chain_other_game_ppm": (
+        "server", "worked out by the server from this record and several of the client's requests"),
+}
 
 
-def measure_records(rule, recorded_by, players=()):
+def measure_records(rule, recorded_by):
     """Per measure the rule reads in its test or shows (rule_read_measures),
-    which client's record it came from, where the record says so: an
-    identity seat measure (`ic.seat.`) is read from the record at the item's
-    index (identity_clock_measures: ctx.r), so it came from the records proof
-    I named (`recorded_by`, the finding's own index fields); a relayed build
-    came from those records AND the other client's (RELAYED_BY_OTHER); a
-    server observation from no client's record (SERVER_OBSERVED). Every
-    other measure, or any measure of a finding no index names, is "record
-    not named". `players` are the finding's two players ({steam_id, name,
-    side})."""
+    which client's record it came from (MEASURE_SOURCE): an "own" measure
+    came from the records proof I named (`recorded_by`, the finding's own
+    index fields); a value that is no one client's record names none, and
+    `record_words` says whose it is; every other measure, or an "own" one of
+    a finding no index names, is "record not named"."""
     out = []
-    own = {r["steam_id"] for r in recorded_by or ()}
     for n in (rule_read_measures(rule) if rule is not None else ()):
-        words = measure_info(n)[0]
-        if n in SERVER_OBSERVED:
-            out.append({"name": n, "words": words, "records": [], "record_words": SERVER_WORDS})
-            continue
-        recs = list(recorded_by) if (recorded_by and n.startswith("ic.seat.")) else []
-        rw = None if recs else RECORD_NOT_NAMED
-        if recs and n in RELAYED_BY_OTHER:
-            recs += [{"steam_id": p["steam_id"], "name": p["name"], "side": p["side"]}
-                     for p in players if p["steam_id"] not in own]
-            rw = RELAYED_WORDS
-        out.append({"name": n, "words": words, "records": recs, "record_words": rw})
+        whose, words = _name_row(MEASURE_SOURCE, n) or (None, None)
+        recs = list(recorded_by or ()) if whose == "own" else []
+        out.append({"name": n, "words": measure_info(n)[0], "records": recs,
+                    "record_words": None if recs else words or RECORD_NOT_NAMED})
     return out
-
-
-def item_record(recs, item, keys):
-    """The decoded identity record an item's index names (proof I), from
-    seat_orders' records of the finding (`recs`, in the order the pass
-    numbered them), or None (no index, no proven order, no record read)."""
-    if not recs or not keys:
-        return None
-    got = item_index(item, keys, len(recs))
-    return recs[got[1]] if got is not None else None
 
 
 def finding_item(row, rules_by_id, rs, *, orders=None, declared=None):
@@ -3669,35 +3393,25 @@ def finding_item(row, rules_by_id, rs, *, orders=None, declared=None):
     details = _cp_finite(raw)        # every decoded number finite, arrays included
     unreadable = details is None
     items = [] if unreadable else details["items"]
-    # V32: each value's state is decided once from the STORED item (measure_value, sitting_value): a stored
-    # number that cannot be read is unreadable there, marks its item, and stops the item's direction words
+    # V32: each value is read once from the STORED item (measure_value, sitting_value): a stored number that
+    # cannot be read is unreadable there and marks its item
     raw_items = [] if unreadable else raw["items"]
     units = rule_show_units(rule) if rule is not None else {}
     shown = rule_show_measures(rule) if rule is not None else {}
     cols = {lab: c for lab, c in (getattr(rule, "show", None) or ()) if isinstance(c, str)} if rule else {}
     fid = int(row["id"])
-    proven = orders.get(fid) if orders is not None else None
-    recs = (getattr(orders, "recs", None) or {}).get(fid) if proven else None
-    pair = (getattr(orders, "pair", None) or {}).get(fid)
-    keys = index_keys(rule) if rule is not None else ()
-    numbers, unreadable_items, name_cut = [], [], False
-    for i, rit in enumerate(raw_items):
-        rec = item_record(recs, rit, keys)
+    numbers, unreadable_items = [], []
+    for i, it in enumerate(raw_items):
         nums = []
-        for k, val in rit.items():
-            if k in ("subject_is_lo", "notes") or k in INDEX_KEYS:   # never a number (CONTRACT v3)
+        for k, val in it.items():
+            name = shown.get(k)
+            if k in ("subject_is_lo", "notes") or name in INDEX_MEASURES:   # never a number (CONTRACT v3)
                 continue
             words, unit = units.get(k, (None, None))
-            if k in cols:
-                value, state = sitting_value(cols[k], val)
-                cap, subset, inputs = None, False, None
-            else:
-                value, state, cap, subset, inputs = measure_value(shown.get(k, ""), val, rec, pair)
-            nums.append({"name": k, "label": words, "measure": shown.get(k), "value": value, "unit": unit,
-                         "state": state, "cap": cap, "subset": subset, "inputs_state": inputs})
-            if shown.get(k) in NAME_MEASURES and state == "at_cap":
-                name_cut = True
-            if state == "unreadable" and i not in unreadable_items:
+            value, bad = sitting_value(cols[k], val) if k in cols else measure_value(val)
+            nums.append({"name": k, "label": words, "measure": name, "value": value, "unit": unit,
+                         "note": measure_note(name, value), "unreadable": bad})
+            if bad and i not in unreadable_items:
                 unreadable_items.append(i)
         numbers.append(nums)
     notes = [] if unreadable else _str_notes(details.get("notes"))
@@ -3726,7 +3440,6 @@ def finding_item(row, rules_by_id, rs, *, orders=None, declared=None):
             if recorders and str(p) in recorders:
                 recorded_by.append({"steam_id": s, "name": _cp_name(n), "side": side})
     if plugin is not None:
-        plugin["subset"] = name_cut
         plugin["by_player"] = [{"steam_id": pid.get(p), "names": names, "shown": names_shown(names)}
                                for p, names in sorted(plugin["by_player"].items(),
                                                       key=lambda kv: list(pid).index(kv[0]) if kv[0] in pid else 2)]
@@ -3736,7 +3449,7 @@ def finding_item(row, rules_by_id, rs, *, orders=None, declared=None):
         day = key[2] if key is not None else "?"
         lines = []
         # ONE source: a line names a player only when proof S named the finding (`marked`, from the same
-        # sitting_subjects); a finding that names nobody gets neutral words and no "points at" sentence.
+        # sitting_subjects); a finding that names nobody gets neutral words.
         # Within a named finding a line names only a player the attribution names (role marked or
         # witness): a rate finding marks its subject alone, so its opponent is "the other player".
         named = marked is not None
@@ -3746,8 +3459,7 @@ def finding_item(row, rules_by_id, rs, *, orders=None, declared=None):
                   ((k, next((x for x in players if x["steam_id"] == pid.get(k)), None)) for k in (subj, opp))
                   if pl is not None and p is not None and pl["role"] in ("marked", "witness")}
             first = "one player" if named else "One player"
-            line = sitting_sentence(rule, it, (nm.get(subj, first), nm.get(opp, "the other player")), day,
-                                    points=named)
+            line = sitting_sentence(rule, it, (nm.get(subj, first), nm.get(opp, "the other player")), day)
             if line:
                 lines.append(line)
         if lines:
@@ -3756,9 +3468,9 @@ def finding_item(row, rules_by_id, rs, *, orders=None, declared=None):
         # the record that holds each name says whose client listed it (by_player); no player is marked by it
         own = {b["steam_id"]: b["names"] for b in plugin["by_player"]}
         who = [pl for pl in players if own.get(pl["steam_id"])]
-        sentence = " ".join(plugin_sentence((pl["name"] or pl["steam_id"]) + "'s", own[pl["steam_id"]], name_cut)
+        sentence = " ".join(plugin_sentence((pl["name"] or pl["steam_id"]) + "'s", own[pl["steam_id"]])
                             for pl in who) if who else \
-            plugin_sentence("A", plugin["names"], name_cut).replace("A client", "A client in this game", 1)
+            plugin_sentence("A", plugin["names"]).replace("A client", "A client in this game", 1)
     if unreadable:
         sentence = UNREADABLE_SENTENCE
     cheat = filed_cheat(declared, row["rule_id"])
@@ -3783,7 +3495,7 @@ def finding_item(row, rules_by_id, rs, *, orders=None, declared=None):
                       "grade": rule_grade(rule),
                       "cheat": cheat, "cheat_name": CHEAT_NAME[cheat], "known": rule is not None,
                       "about": rule_about(rule) if rule is not None else None},
-            "measure_records": measure_records(rule, recorded_by, players),
+            "measure_records": measure_records(rule, recorded_by),
             "sentence": sentence, "numbers": numbers, "notes": notes,
             "unreadable_items": unreadable_items,
             "truncated": (not unreadable) and not _uncut(details),
@@ -4656,8 +4368,10 @@ def player_plugins(steam, items):
         me = next(p for p in it["players"] if p["steam_id"] == steam)
         key = tuple(own)
         g = groups.setdefault(key, {"names": list(key), "shown": names_shown(own), "who": me.get("name") or steam,
-                                    "subset": False, "games": set(), "days": set(), "finding_ids": []})
-        g["subset"] = g["subset"] or bool(it["plugin"].get("subset"))     # rx: a cut list in any of its findings
+                                    "notes": [], "games": set(), "days": set(), "finding_ids": []})
+        note = it["plugin"].get("note")
+        if note and note not in g["notes"]:
+            g["notes"].append(note)
         g["finding_ids"].append(it["id"])
         if it["game"]:
             g["games"].add(it["game"]["match_id"])
@@ -4665,8 +4379,8 @@ def player_plugins(steam, items):
     out = []
     for g in groups.values():
         days = sorted(g["days"])
-        out.append({"names": g["names"], "shown": g["shown"], "subset": g["subset"],
-                    "sentence": plugin_sentence(g["who"] + "'s", g["names"], g["subset"]),
+        out.append({"names": g["names"], "shown": g["shown"], "note": " ".join(g["notes"]) or None,
+                    "sentence": plugin_sentence(g["who"] + "'s", g["names"]),
                     "games": len(g["games"]), "first_day": days[0] if days else None,
                     "last_day": days[-1] if days else None, "finding_ids": g["finding_ids"]})
     out.sort(key=lambda g: (g["last_day"] or ""), reverse=True)

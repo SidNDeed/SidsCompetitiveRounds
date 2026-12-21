@@ -87,10 +87,6 @@ def test_d6_live_a_role_granted_only_the_read_columns_runs_the_anchored_text(liv
     async def go():
         async with live.sm() as db:
             schema = (await db.execute(text("SELECT current_schema()"))).scalar()
-            may = (await db.execute(text(
-                "SELECT rolsuper OR rolcreaterole FROM pg_roles WHERE rolname = current_user"))).scalar()
-            if not may:
-                pytest.skip("NOT RUN: the account of this test database may not create a role")
             await db.execute(text("CREATE ROLE %s NOLOGIN" % role))
             await db.execute(text('GRANT USAGE ON SCHEMA "%s" TO %s' % (schema, role)))
             await db.execute(text("GRANT SELECT (created_at, ended_at, photon_room_id) ON matches TO %s" % role))

@@ -3,8 +3,8 @@
 P1(b): a finding files under the cheat its rule's author declared for its
 (rules_rev, rule_id) (rule_cheat, migration 447); no row is `unlabelled`. No
 filing is inferred from a rule's condition, measures or codes.
-P2: every value goes out as a measure object whose state (measured, at_cap,
-no_data, unreadable) is computed at read; no rendered text reaches the mod.
+P2: every value goes out as a measure object holding what the finding stored
+(round rz: test_admin_cheat_page_rz_w.py); no rendered text reaches the mod.
 Each test named test_rx_<n>_... is the proof of physical line n of
 codex-rx/rx.out (several lines share one where the same method covers them).
 Rules, values and names are MADE UP; steam ids are synthetic."""
@@ -12,10 +12,9 @@ import asyncio
 import json
 
 import admin_cheat_page as cp
-import identity_clock_evidence as ice
 import review_measures as rm
 from test_admin_cheat_page import _cmp, _Rule, _sitting
-from test_admin_cheat_page_fix_a import PA, PB, STEAM_A, STEAM_B, _item, _RS, _row
+from test_admin_cheat_page_fix_a import PA, PB, STEAM_A, _item, _row
 
 SIT_DK = "%s|%s|2026-12-18" % (PA, PB)
 GCLK = "ic.seat.gclk_rate_ppm"
@@ -38,19 +37,6 @@ def _any_outside(measure, values):
 
 def _num(it, name, i=0):
     return next(n for n in it["numbers"][i] if n["name"] == name)
-
-
-def _shown(rule_measure, value, scope="combat", **kw):
-    rule = _Rule(scope=scope, when=_cmp(rule_measure, "gt", 1), show=[("v", _m(rule_measure))])
-    return _num(_item(rule, {"items": [{"v": value}]}, scope="game", **kw), "v")
-
-
-class _Ord(dict):
-    """A stand-in seat_orders answer carrying the proven records."""
-
-    def __init__(self, order, recs):
-        super().__init__({501: order})
-        self.recs = {501: recs}
 
 
 # -- P1(b): filing by the declared cheat ------------------------------------------------------------
@@ -143,115 +129,14 @@ def test_rx_38_a_relayed_build_and_a_server_observation_name_their_sources():
     it = _item(rule, {"items": [{"seat": 0}]}, orders={501: [PA, PB]})
     got = {m["name"]: (m["records"], m["record_words"]) for m in it["measure_records"]}
     a = {"steam_id": STEAM_A, "name": "PlayerA", "side": "p1"}
-    b = {"steam_id": STEAM_B, "name": "PlayerB", "side": "p2"}
-    assert got["ic.seat.build_relayed_match"] == ([a, b], cp.RELAYED_WORDS)
+    # round rz: a comparison of the two clients' records is neither one's
+    assert got["ic.seat.build_relayed_match"] == (
+        [], "this record's stated build against the build the other client's record relayed")
     assert got["ic.seat.conn_class"] == ([], "observed by the server")
     assert got[GCLK] == ([a], None)                    # control: the record's own observation
 
 
 # -- P2: measures as data -----------------------------------------------------------------------------
-
-def test_rx_11_no_rendered_text_and_a_reload_gap_with_no_data_is_no_data():
-    rule = _Rule(when=_cmp("rec.tot_s.gap_minus_rexp_min", "gt", 1), show=[("g", _m("rec.tot_s.gap_minus_rexp_min"))])
-    it = cp.finding_item(_row(rule.id, {"items": [{"g": -600001}, {"g": 120}]}, scope="game"), {rule.id: rule},
-                         _RS([rule]))
-    assert "rendered" not in it
-    n0, n1 = it["numbers"][0][0], it["numbers"][1][0]
-    assert (n0["value"], n0["state"]) == (None, "no_data")
-    assert (n1["value"], n1["state"], n1["cap"]) == (120, "measured", None)
-    assert set(n0) == {"name", "label", "measure", "value", "unit", "state", "cap", "subset", "inputs_state"}
-    assert not any(k in n0 for k in ("value_words", "no_data", "unreadable", "compare_to"))
-
-
-def test_rx_11_a_count_at_its_lists_cap_is_a_lower_bound():
-    for name, v in (("ic.seat.plug_count", 16),):
-        n = _shown(name, v, scope="identity")
-        assert (n["value"], n["state"]) == (v, "at_cap"), name
-    assert _shown("ic.seat.plug_count", 15, scope="identity")["state"] == "measured"      # control
-    names = ["com.example.n%d" % i for i in range(16)]
-    n = _shown(PLUG, names, scope="identity")
-    assert (n["state"], n["subset"], n["cap"]) == ("at_cap", True, 16)
-    assert _shown(PLUG, names[:2], scope="identity")["state"] == "measured"
-    # a sum or a name list derived from a trimmed list (distinct owners of patched methods): only the record can
-    # say, and without it nothing shows the cap was reached (WD7b ruling 3)
-    assert _shown("ic.seat.rpc_total", 5, scope="identity")["state"] == "no_data"
-    assert _shown("ic.seat.hp_owner_names", names[:2], scope="identity")["state"] == "no_data"
-
-
-def _chk(n):
-    return [[0, 1, 1000, 0, 0, 0, 0] for _ in range(n)]
-
-
-def test_rx_12_a_filtered_count_is_decided_from_its_list_before_the_filter():
-    rule = _identity(_cmp("ic.seat.chk_findings", "eq", 0), "seat", show=[("f", _m("ic.seat.chk_findings"))])
-    full = {"chk": _chk(32), "omit": {}}
-    it = _item(rule, {"items": [{"seat": 0, "f": 0}]}, orders=_Ord([PA, PB], [full, None]))
-    assert (_num(it, "f")["value"], _num(it, "f")["state"], _num(it, "f")["cap"]) == (0, "at_cap", 32)
-    # no record identified: nothing shows the cap was reached (WD7b ruling 3)
-    assert _num(_item(rule, {"items": [{"seat": 0, "f": 0}]}, orders={501: [PA, PB]}), "f")["state"] == "no_data"
-    # control: a short list with nothing left out is exact
-    short = _item(rule, {"items": [{"seat": 0, "f": 0}]}, orders=_Ord([PA, PB], [{"chk": _chk(5), "omit": {}}, None]))
-    assert _num(short, "f")["state"] == "measured"
-
-
-def test_rx_12_a_byte_budget_trim_below_the_cap_is_a_lower_bound():
-    rule = _identity(_cmp("ic.seat.rpc_total", "gt", 0), "seat", show=[("t", _m("ic.seat.rpc_total"))])
-    trimmed = {"rpc_o": [["Call", 3]] * 10, "omit": {"rpc_o": 2}}
-    it = _item(rule, {"items": [{"seat": 0, "t": 30}]}, orders=_Ord([PA, PB], [trimmed, None]))
-    assert _num(it, "t")["state"] == "at_cap"
-    whole = _item(rule, {"items": [{"seat": 0, "t": 30}]},
-                  orders=_Ord([PA, PB], [{"rpc_o": [["Call", 3]] * 10, "omit": {"rpc_o": 0}}, None]))
-    assert _num(whole, "t")["state"] == "measured"
-    # a record whose lists were purged keeps no list: no data ("not kept")
-    purged = _item(rule, {"items": [{"seat": 0, "t": 30}]}, orders=_Ord([PA, PB], [{"omit": {}}, None]))
-    assert (_num(purged, "t")["value"], _num(purged, "t")["state"]) == (None, "no_data")
-    # so is a point measure, uncapped, once both point lists are gone; control: a record that keeps them
-    point = _identity(_cmp("ic.point.inpos_late", "gt", 9), "seat", show=[("p", _m("ic.point.inpos_late"))])
-    gone = _item(point, {"items": [{"seat": 0, "p": 40}]}, orders=_Ord([PA, PB], [{"omit": {}}, None]))
-    kept = _item(point, {"items": [{"seat": 0, "p": 40}]},
-                 orders=_Ord([PA, PB], [{"pt_s": [], "pt_o": [], "omit": {}}, None]))
-    assert (_num(gone, "p")["state"], _num(kept, "p")["state"], _num(kept, "p")["value"]) == ("no_data", "measured", 40)
-
-
-def test_rx_13_the_angle_collectors_zero_is_no_data():
-    n = _shown("b3.tb.ang_to_me", 0)
-    assert (n["value"], n["state"]) == (None, "no_data")
-    assert _shown("b3.tb.ang_to_me", 15)["state"] == "measured"                            # control
-
-
-def test_rx_14_a_derived_ratio_keeps_its_value_and_carries_its_inputs_coverage():
-    n = _shown("ic.seat.cad_step_ratio", 2, scope="identity")
-    assert (n["value"], n["state"], n["inputs_state"]) == (2, "measured", "no_data")  # no record: cover unknown
-    rule = _identity(_cmp("ic.seat.cad_step_ratio", "gt", 1), "seat", show=[("r", _m("ic.seat.cad_step_ratio"))])
-    rec = {"cad_b": [[1, 1, 1, 1, 1]] * 4, "omit": {"cad_b": 0}}
-    it = _item(rule, {"items": [{"seat": 0, "r": 2}]}, orders=_Ord([PA, PB], [rec, None]))
-    assert (_num(it, "r")["value"], _num(it, "r")["inputs_state"]) == (2, "whole")
-
-
-def test_rx_15_sixteen_held_card_rejections_are_a_lower_bound():
-    n = _shown("b4.hand.heldrej", 16, scope="card")
-    assert (n["value"], n["state"], n["cap"]) == (16, "at_cap", 16)
-
-
-def test_rx_16_a_folder_survey_at_its_file_cap_is_a_lower_bound():
-    rule = _identity(_cmp("ic.seat.ldir_plugins_files", "gt", 1), "seat",
-                     show=[("n", _m("ic.seat.ldir_plugins_files"))])
-
-    def at(part):
-        return _num(_item(rule, {"items": [{"seat": 0, "n": part[1]}]},
-                          orders=_Ord([PA, PB], [{"ldir": {"plugins": part, "patchers": [0, 0, 0, []]}}, None])), "n")
-    assert (at([0, 512, 1, []])["state"], at([0, 512, 1, []])["cap"]) == ("at_cap", 512)
-    assert at([0, 40, 1, []])["state"] == "at_cap"                 # the survey says it stopped
-    assert at([0, 40, 0, []])["state"] == "measured"               # control
-    assert _shown("ic.seat.ldir_plugins_files", 40, scope="identity")["state"] == "no_data"    # no record
-
-
-def test_rx_16_the_trimmed_and_purged_lists_are_the_evidence_modules_own():
-    assert set(cp.IC_TRIMMED) == set(ice.IC_TRIM)
-    assert set(cp.IC_PURGED) == set(ice.ICE_PURGED_LISTS)
-    assert all(m in rm.REGISTRY for m in cp.MEASURE_CAP) and all(m in rm.REGISTRY for m in cp.MEASURE_DEFAULT)
-    assert all(m in rm.REGISTRY for m in cp.SERVER_OBSERVED + cp.RELAYED_BY_OTHER)
-
 
 def _binomial():
     rule = _sitting("sitting.binomial_vs_own", successes="side.blocks_successful", trials="side.blocks_activated")
@@ -266,20 +151,10 @@ def _sit_item(item, text=None):
     return cp.finding_item(row, {rule.id: rule}, None)
 
 
-def test_rx_21_rounding_of_the_stored_baseline_hides_the_direction():
-    it = _sit_item({"s": 16666, "t": 50000, "p": 0.3333})
-    assert "more often" not in it["sentence"] and "less often" not in it["sentence"]
-    assert "were counted against their usual rate" in it["sentence"]
-    # control: a difference beyond the stored precision tells the direction
-    far = _sit_item({"s": 16000, "t": 50000, "p": 0.3333})
-    assert "worked less often than usual" in far["sentence"]
-
-
 def test_rx_22_the_baseline_goes_out_with_every_digit_it_holds():
     it = _sit_item({"s": 16667, "t": 50000, "p": 0.3334, "z": -0.1})
-    assert "worked less often than usual" in it["sentence"]
     p = _num(it, "p")
-    assert (p["value"], p["unit"], p["state"]) == (0.3334, "fraction", "measured")
+    assert (p["value"], p["unit"], p["unreadable"]) == (0.3334, "fraction", False)
     assert _num(it, "s")["value"] == 16667 and not any(c.isdigit() for c in it["sentence"].split(" on ")[0])
 
 
@@ -287,20 +162,19 @@ def test_rx_23_an_unreadable_count_is_unreadable_in_the_measures_and_the_sentenc
     text = '{"items": [{"subject_is_lo": true, "s": 1%s, "t": 5, "p": 0.5, "z": -1}]}' % ("0" * 400)
     it = _sit_item(None, text)
     s = _num(it, "s")
-    assert (s["value"], s["state"]) == (None, "unreadable") and it["unreadable_items"] == [0]
-    assert cp.TOO_LARGE_WORDS in it["sentence"] and "points at" not in it["sentence"]
-    assert _num(it, "z")["state"] == "measured"                    # control: the readable value in the same item
+    assert (s["value"], s["unreadable"]) == (None, True) and it["unreadable_items"] == [0]
+    assert cp.TOO_LARGE_WORDS in it["sentence"]
+    assert (_num(it, "z")["value"], _num(it, "z")["unreadable"]) == (-1, False)                    # control: the readable value in the same item
 
 
 def test_rx_37_a_probability_outside_one_is_unreadable_and_no_read_overflows():
     it = _sit_item({"s": 1, "t": 2, "p": 1e307, "z": -1})
     p = _num(it, "p")
-    assert (p["value"], p["state"]) == (None, "unreadable") and it["unreadable_items"] == [0]
-    assert "less often" not in it["sentence"] and "more often" not in it["sentence"]
+    assert (p["value"], p["unreadable"]) == (None, True) and it["unreadable_items"] == [0]
     for bad in (-0.1, 1.5, True, "0.5"):
-        assert cp.sitting_value("p", bad) == (None, "unreadable"), bad
-    assert cp.sitting_value("p", 0.25) == (0.25, "measured") and cp.sitting_value("p", 1) == (1, "measured")
-    assert cp.sitting_value("successes", 2.5) == (None, "unreadable")
+        assert cp.sitting_value("p", bad) == (None, True), bad
+    assert cp.sitting_value("p", 0.25) == (0.25, False) and cp.sitting_value("p", 1) == (1, False)
+    assert cp.sitting_value("successes", 2.5) == (None, True)
 
 
 def test_rx_11_a_sitting_sentence_carries_no_measured_number():
@@ -329,145 +203,3 @@ def test_rx_33_a_mixed_plugin_check_is_in_the_overview_scan():
     b = cp.plugin_scan_binds({mixed.id: mixed}, [mixed.id])
     assert (b["lrids"], b["llabs"]) == (["r0000000a"], ["plugins"])
     assert (b["arids"], b["alabs"], b["anames"]) == (["r0000000a"], ["plugins"], ["com.example.allowed"])
-
-
-def test_rx_33_a_cut_plugin_list_says_including():
-    rule = _identity(_any_outside(PLUG, []), "seat", show=[("plugins", _m(PLUG))])
-    names = ["com.example.n%02d" % i for i in range(16)]
-    it = _item(rule, {"items": [{"seat": 0, "plugins": names}]}, orders={501: [PA, PB]})
-    assert it["plugin"]["subset"] is True and ": including com.example.n00" in it["sentence"]
-    few = _item(rule, {"items": [{"seat": 0, "plugins": names[:2]}]}, orders={501: [PA, PB]})
-    assert few["plugin"]["subset"] is False and "including" not in few["sentence"]
-    # the player view's plugin sentence says the same, and carries no measured number
-    cut, whole = cp.player_plugins(STEAM_A, [it]), cp.player_plugins(STEAM_A, [few])
-    assert (cut[0]["subset"], whole[0]["subset"]) == (True, False)
-    assert ": including com.example.n00" in cut[0]["sentence"] and "including" not in whole[0]["sentence"]
-    assert not any(ch.isdigit() for ch in whole[0]["sentence"].replace("n00", "").replace("n01", ""))
-
-
-# -- the integrator's rulings on judgement items 2, 3 and 4 (round rx, WD7b) -------------------------------------
-
-def _seat_rec(sent=1, hits=0, omit_sent=0, omit_recv=0, drift_points=5):
-    return {"blk_sent": [[1000 + i, 1, i] for i in range(sent)], "hit_recv": [[0, 2000 + i] for i in range(hits)],
-            "blk_recv": [], "omit": {"blk_sent": omit_sent, "blk_recv": omit_recv}, "drift": [0, drift_points, 0]}
-
-
-def test_rx_b2_a_default_is_measured_when_the_stored_records_show_the_collector_wrote_it():
-    blocks = "seat.blocks_unrecorded_by_other"
-    whole = [_seat_rec(), _seat_rec(sent=0, hits=2)]
-    assert cp.measure_value(blocks, 0, None, whole) == (0, "measured", 160, False, None)
-    # each way the collector writes its default without counting: no data
-    for pair in ([_seat_rec(), _seat_rec(omit_recv=3)],          # a received list cut
-                 [_seat_rec(), _seat_rec(sent=0, hits=0)],       # a player with no stamp
-                 [_seat_rec()],                                  # one record
-                 None):                                          # the records not read
-        assert cp.measure_value(blocks, 0, None, pair)[:2] == (None, "no_data"), pair
-    purged = _seat_rec()
-    del purged["blk_recv"]
-    assert cp.measure_value(blocks, 0, None, [_seat_rec(), purged])[:2] == (None, "no_data")
-    # the same records decide the cover of a count that is not the default
-    assert cp.measure_value(blocks, 3, None, whole)[:2] == (3, "measured")
-    assert cp.measure_value(blocks, 3, None, [_seat_rec(), _seat_rec(omit_sent=1)])[:2] == (3, "at_cap")
-    assert cp.measure_value(blocks, 3)[:2] == (3, "at_cap")
-    # drift: two or more fitted points in both records
-    assert cp.measure_value("game.drift_sum", 0, None, [_seat_rec(), _seat_rec(drift_points=2)])[:2] == (0, "measured")
-    one = [_seat_rec(), _seat_rec(drift_points=1)]
-    assert cp.measure_value("game.drift_sum", 0, None, one)[:2] == (None, "no_data")
-    # the clock span: the identity record proof I names read at least one pair
-    span = "ic.seat.gclk_span_ms"
-    assert cp.measure_value(span, 0, {"gclk": [0, 1, 0]})[:2] == (0, "measured")
-    assert cp.measure_value(span, 0, {"gclk": [0, 0, 0]})[:2] == (None, "no_data")
-    assert cp.measure_value(span, 0, None)[:2] == (None, "no_data")
-    # a default the records cannot tell apart stays no data whatever is read
-    assert cp.measure_value("seat.cadence_interval_median", 0, None, whole)[:2] == (None, "no_data")
-
-
-def test_rx_b2_every_default_row_names_its_presence_and_the_positions_are_the_collectors():
-    import identity_clock_measures as icm
-    import os
-    for name, row in cp.MEASURE_DEFAULT.items():
-        assert isinstance(row, tuple) and len(row) == 2, name
-        assert row[1] is None or row[1] in cp.DEFAULT_PRESENCE, name
-        assert cp.measure_default(name) == row[0]
-        assert (cp.default_presence_words(name) is None) == (row[1] is None)
-    assert set(cp.PAIR_MEASURES) == {"seat.blocks_unrecorded_by_other", "game.drift_first", "game.drift_second",
-                                     "game.drift_sum"}
-    assert icm.ICM_FIELDS["gclk"][cp.GCLK_PAIRS_AT] == "pairs"
-    core = open(os.path.join(os.path.dirname(cp.__file__), "..", "..", "plugin", "SeatEvidenceCore.cs"),
-                encoding="utf-8").read()
-    assert "if (n < 2) return new long[] { 0, n, 0 };" in core and cp.SEAT_DRIFT_POINTS_AT == 1
-    rule = _Rule(id="r0000000e", scope="game", when=_cmp("seat.blocks_unrecorded_by_other", "gt", 0),
-                 show=[("b", _m("seat.blocks_unrecorded_by_other")), ("c", _m("seat.cadence_interval_median"))])
-    doc = {m["name"]: m for m in cp.rule_doc(rule)["measures"]}
-    assert doc["seat.blocks_unrecorded_by_other"]["default_measured_when"] == \
-        cp.DEFAULT_PRESENCE["seat_pair_blocks"][0]
-    assert doc["seat.cadence_interval_median"]["default_measured_when"] is None
-
-
-def test_rx_b2_pair_of_takes_only_the_two_records_received_before_the_finding():
-    import datetime as dt
-    t = dt.datetime(2026, 12, 20, tzinfo=dt.timezone.utc)
-    a = {"seat": PA, "other": PB, "rat": t, "ptext": json.dumps(_seat_rec())}
-    b = {"seat": PB, "other": PA, "rat": t, "ptext": json.dumps(_seat_rec(sent=2))}
-    assert cp.pair_of([a, b], t) == [_seat_rec(), _seat_rec(sent=2)]
-    late = dict(b, rat=t + dt.timedelta(seconds=1))
-    assert cp.pair_of([a, late], t) is None                  # received after the evaluation: not what it read
-    assert cp.pair_of([a, dict(a)], t) is None               # one seat twice
-    assert cp.pair_of([a], t) is None
-    assert cp.pair_of([a, dict(b, ptext="[1]")], t) is None
-    assert cp.pair_of([a, b], None) is None
-
-
-def test_rx_b2_a_seat_finding_reads_its_pair_through_the_orders():
-    rule = _Rule(id="r0000000f", scope="game", when=_cmp("seat.blocks_unrecorded_by_other", "gt", 0),
-                 show=[("b", _m("seat.blocks_unrecorded_by_other"))])
-    row = _row(rule.id, {"items": [{"b": 0}]})
-    row.update(scope="game", domain="seat", dedup_key="cdbk|%s|%s" % (PA, PB))
-    assert cp._pair_wanted(row, {rule.id: rule}) == ("cdbk", PA, PB)
-    orders = cp._Orders()
-    orders.pair[int(row["id"])] = [_seat_rec(), _seat_rec()]
-    it = cp.finding_item(row, {rule.id: rule}, _RS([rule]), orders=orders)
-    assert _num(it, "b")["state"] == "measured" and _num(it, "b")["value"] == 0
-    orders.pair[int(row["id"])] = None
-    it = cp.finding_item(row, {rule.id: rule}, _RS([rule]), orders=orders)
-    assert _num(it, "b")["state"] == "no_data"
-    # an identity finding, or one whose check shows no pair measure, is not read
-    assert cp._pair_wanted(dict(row, dedup_key="identity cdbk|%s|%s" % (PA, PB)), {rule.id: rule}) is None
-    assert cp._pair_wanted(dict(row, domain="combat"), {rule.id: rule}) is None         # another lane's row
-    other = _Rule(id=rule.id, scope="game", when=_cmp("seat.decided_hits", "gt", 0),
-                  show=[("h", _m("seat.decided_hits"))])
-    assert cp._pair_wanted(row, {rule.id: other}) is None
-
-
-def test_rx_b3_a_capped_measure_without_its_record_is_no_data_unless_its_value_shows_the_cover():
-    owners = "ic.seat.hp_owner_names"
-    assert cp.measure_value(owners, ["com.example.a"]) == (None, "no_data", None, False, None)
-    assert cp.measure_value("ic.seat.asm_origin_other", 3)[:2] == (None, "no_data")
-    assert cp.measure_value("ic.seat.rpc_total", 9)[:2] == (None, "no_data")
-    assert cp.measure_value("ic.seat.ldir_plugins_files", 5)[:2] == (None, "no_data")
-    # the value itself shows the cap was reached, or is the count of a list no budget trims
-    assert cp.measure_value("ic.seat.ldir_plugins_files", 512)[:2] == (512, "at_cap")
-    assert cp.measure_value("ic.seat.chk_runs", 3)[:2] == (3, "measured")
-    assert cp.measure_value("ic.seat.plug_names", ["com.example.a"])[:2] == (["com.example.a"], "measured")
-    # a derived value keeps its value; its inputs' cover is unknown
-    assert cp.measure_value("ic.seat.cad_step_ratio", 1.5) == (1.5, "measured", 360, False, "no_data")
-    # a measure no stored record keeps a list for is read as before
-    assert cp.measure_value("b4.hand.dup", 2)[:2] == (2, "at_cap")
-    # with the record the list decides
-    assert cp.measure_value(owners, ["com.example.a"], {"hp": [[1]], "omit": {"hp": 0}})[:2] == (
-        ["com.example.a"], "measured")
-    # a plugin check whose owner names have no identified record says no "including"
-    rule = _identity(_any_outside(owners, []), show=[("owners", _m(owners))])
-    it = _item(rule, {"items": [{"owners": ["com.example.x"]}]})
-    assert _num(it, "owners")["state"] == "no_data" and "including" not in (it["sentence"] or "")
-
-
-def test_rx_b4_the_stored_z_decides_only_when_it_is_a_finite_number():
-    # 1 of 3 against a stored 0.333: within half a unit of its last digit, the counts cannot tell
-    assert cp.binomial_direction(1, 3, 0.333, -2.0) == -1
-    assert cp.binomial_direction(1, 3, 0.333, 0.0) == 0
-    for z in (float("nan"), float("inf"), float("-inf"), None, True, "1"):
-        assert cp.binomial_direction(1, 3, 0.333, z) is None, z
-        assert cp.binomial_direction(None, None, None, z) is None, z
-    # counts that tell a direction still do, with or without a z
-    assert cp.binomial_direction(0, 10, 0.5, None) == -1

@@ -66,7 +66,7 @@ def test_ru_u18_a_plugin_and_clock_check_names_by_its_key():
 
 
 
-# -- U21: a sitting at its usual rate is never said to be far below it ---------------------------
+# -- U21: no sitting is said to be below or above its usual rate ---------------------------
 
 def _binomial_with_z():
     rule = _sitting("sitting.binomial_vs_own", successes="side.blocks_successful", trials="side.blocks_activated")
@@ -74,22 +74,15 @@ def _binomial_with_z():
     return rule
 
 
-def test_ru_u21_a_sitting_at_its_usual_rate_is_not_said_to_be_below_it():
+def test_ru_u21_a_binomial_sentence_says_no_direction():
+    # round rz: whatever the stored numbers, the same words
     rule = _binomial_with_z()
-    at = cp.sitting_sentence(rule, {"subject_is_lo": True, "s": 50, "t": 100, "p": 0.5, "z": 0.0},
-                             ("PlayerA", "PlayerB"), "2026-12-01")
-    assert "far" not in at and "less often" not in at
-    assert "PlayerA's right-click blocks worked as often as usual against PlayerB" in at
-    assert "z-score" not in at and "This points at" not in at     # round rx: no number in the sentence
-    # without a stored z, counts equal to the stored rate say no direction (round rx: 0.5 is 0.45..0.55)
-    no_z = cp.sitting_sentence(rule, {"subject_is_lo": True, "s": 50, "t": 100, "p": 0.5},
-                               ("PlayerA", "PlayerB"), "2026-12-01")
-    assert "were counted against their usual rate" in no_z and "This points at" not in no_z
-    # control: a sitting below usual says so and points at the other player's game
-    low = cp.sitting_sentence(rule, {"subject_is_lo": True, "s": 12, "t": 230, "p": 0.14, "z": -3.1},
-                              ("PlayerA", "PlayerB"), "2026-12-01")
-    assert "worked less often than usual" in low and "far" not in low
-    assert low.endswith("This points at PlayerB's shots, not at PlayerA.")
+    want = ("PlayerA: right-click blocks that stopped a shot out of their right-click blocks against PlayerB on "
+            "2026-12-01, compared with their own usual rate.")
+    for item in ({"s": 50, "t": 100, "p": 0.5, "z": 0.0}, {"s": 50, "t": 100, "p": 0.5},
+                 {"s": 12, "t": 230, "p": 0.14, "z": -3.1}, {"s": 90, "t": 100, "p": 0.5, "z": 8}, {}):
+        assert cp.sitting_sentence(rule, dict({"subject_is_lo": True}, **item), ("PlayerA", "PlayerB"),
+                                   "2026-12-01") == want, item
     assert "far" not in cp.rule_sentence(rule) and "far" not in cp.rule_label(rule)
 
 

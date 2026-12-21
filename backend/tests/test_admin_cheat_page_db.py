@@ -791,7 +791,8 @@ def test_a2_the_findings_and_player_reads_follow_the_proofs(live, data2):
 _BIND = re.compile(r"(?<![:\w]):[A-Za-z_]\w*")
 _POS = re.compile(r"\$\d+(?:::[A-Za-z_]+(?:\[\])?)?")
 # the module's own helpers that build statements; each is accounted for below
-SQL_BUILDERS = {"_days_sql", "_coverage_sql", "_judged_sql", "_records_sql", "_judged_game_sql"}
+# sitting_games_sql builds one statement per loaded sitting rule at read time: test_sitting_base_db.py runs it
+SQL_BUILDERS = {"_days_sql", "_coverage_sql", "_judged_sql", "_records_sql", "_judged_game_sql", "sitting_games_sql"}
 # 21 *_SQL strings, ORDER_SQL and GAME_ROW_SQL (1 each), 8 lane statements, 3 inline. Lane B (the door)
 # turned two inline account statements into CP_ACCOUNT_SQL and CP_CLI_ACCOUNT_SQL and added begin_snapshot's
 # literal SET TRANSACTION; its SET LOCAL statement_timeout text is built with % and is not a literal here.
@@ -802,42 +803,8 @@ SQL_BUILDERS = {"_days_sql", "_coverage_sql", "_judged_sql", "_records_sql", "_j
 # 25 *_SQL strings, ORDER_SQL and GAME_ROW_SQL, 8 lane statements, 2 inline.
 # The browser page's removal took out CP_ACCOUNT_SQL, CP_CLI_ACCOUNT_SQL and the login's inline account
 # statement: 23 *_SQL strings, ORDER_SQL and GAME_ROW_SQL, 8 lane statements, 1 inline.
-# Round rx added the declared-cheat read: RULE_CHEAT_TABLE_SQL and RULE_CHEAT_SQL (25 *_SQL strings), then
-# PAIR_RECORDS_SQL, the two seat records of a seat-lane finding (26).
-# Ruling R4 added the authority read, ACTIVE_RULES_SQL (27).
-MODULE_STATEMENTS = 38
-
-# A seat-lane check showing a measure whose state reads the finding's two seat records (PAIR_MEASURES).
-R_PAIR = "r0d0c0301"
-
-
-def pair_pass(live, data, items, key="cdbseat1"):
-    """The findings read with one seat-lane finding of R_PAIR on `key` (G1's pair) storing `items`, under a
-    rule set holding R_PAIR; the finding is removed again. Returns the finding's item from /findings."""
-    lo, hi = sorted((data.a, data.b))
-
-    class _PairRS(_RS):
-        rules = RULES + [_Rule(id=R_PAIR, scope="game", when=_cmp("seat.blocks_unrecorded_by_other", "gt", 0),
-                               show=[("b", _m("seat.blocks_unrecorded_by_other"))])]
-
-    async def put(sql, args):
-        async with live.sm() as db:
-            await db.execute(text(sql), args)
-            await db.commit()
-    saved = live.state["rules"]
-    live.state["rules"] = ("loaded", _PairRS(), None)
-    try:
-        live.run(put(
-            "INSERT INTO seat_evidence_findings (scope, domain, dedup_key, rule_id, rules_rev, match_id, details) "
-            "VALUES ('game', 'seat', :dk, :r, :rev, :m, CAST(:d AS jsonb))",
-            {"dk": "%s|%s|%s" % (key, lo, hi), "r": R_PAIR, "rev": REV, "m": data.g1,
-             "d": json.dumps({"items": items})}))
-        st, fi = _get(live, "findings")
-        assert st == 200, fi
-        return next(it for it in fi["items"] if it["check"]["rule_id"] == R_PAIR)
-    finally:
-        live.state["rules"] = saved
-        live.run(put("DELETE FROM seat_evidence_findings WHERE rule_id = :r", {"r": R_PAIR}))
+# Round rx added the declared-cheat read: RULE_CHEAT_TABLE_SQL and RULE_CHEAT_SQL (25 *_SQL strings).
+MODULE_STATEMENTS = 36
 
 
 def _norm_src(sql):
@@ -903,7 +870,6 @@ def test_every_statement_of_the_module_was_executed(live, data):
     _get(live, "overview"), _get(live, "cheats"), _get(live, "findings", player=data.sa)
     _get(live, "players"), _get(live, "player", id=data.sa)
     _get(live, "game", match_id=data.g1.replace("-", "")[:12])
-    pair_pass(live, data, [{"b": 0}])                  # PAIR_RECORDS_SQL: a seat-lane finding with a pair measure
     ran = {_norm_run(s) for s in live.stmts}
     mine = module_statements()
     never = sorted(n for n, s in mine.items() if _norm_src(s) not in ran)
@@ -955,14 +921,9 @@ LIVE_COLUMNS_VAR = "CHEAT_PAGE_LIVE_COLUMNS"
 # statement that starts reading another table moves this list on purpose
 TABLES_READ = ("admin_actions", "card_evidence", "card_games", "combat_evidence", "combat_games",
                "flagged_matches", "identity_clock_evidence", "identity_clock_games", "matches", "players",
-               # R2 29 (W2): the population filter pop.completed_series joins ranked_series (popf)
-               "ranked_series", "review_cursor", "review_seen", "review_sitting_dirty", "runtime_settings", "seat_evidence",
-               "seat_evidence_findings", "seat_evidence_games")
-# R2 29 (W2): ranked_series is read only for pop.completed_series (id, status, invalidated_at); live
-# holds invalidation_reason as text where the migrations give varchar. Exempt because the page never
-# reads that column, and varchar and text are one text family on PostgreSQL; only while no statement
-# names the column (the test asserts it). The drift itself is filed for a later batch.
-KNOWN_DRIFT = {"ranked_series.invalidation_reason: case varchar, live text": "invalidation_reason"}
+               "runtime_settings", "seat_evidence", "seat_evidence_findings", "seat_evidence_games")
+# made by this release's own migration (447), so a list of the live columns read before it holds no such table
+NEW_TABLES = {"rule_cheat"}
 _TABLE_REF = re.compile(r"\b(?:FROM|JOIN|INTO)\s+([a-z_][a-z0-9_]*)\b(?!\()", re.I)
 
 
@@ -1018,11 +979,9 @@ def test_d_the_case_schema_matches_the_live_columns(live):
     case = live.run(_case_columns(live.sm))
     texts = list(module_statements().values()) + list(borrowed_statements().values())
     named = {t for s in texts for t in _TABLE_REF.findall(s)} & set(case)
+    assert NEW_TABLES <= named, sorted(named)
+    named -= NEW_TABLES
     diffs = column_differences(sorted(named | set(TABLES_READ)), case, live_cols)
-    # a drift is let through only in a column that no statement of the module names
-    for d, col in KNOWN_DRIFT.items():
-        assert not any(col in s for s in texts), d
-    diffs = [d for d in diffs if d not in KNOWN_DRIFT]
     extra = sorted("%s.%s" % (t, c) for t in TABLES_READ for c in live_cols.get(t, {}) if c not in case.get(t, {}))
     print("LIVE-COLUMNS: tables named %s; differences: %s; live columns the case lacks: %s"
           % (sorted(named), diffs, extra))

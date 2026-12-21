@@ -73,9 +73,6 @@ def _line(rule, item):
 def test_rv_v12_the_binomial_label_never_says_below():
     rule = _binomial()
     assert "below" not in cp.rule_label(rule) and cp.rule_label(rule).startswith("Day result against own usual")
-    # control: an item below usual says so in its own sentence
-    assert "worked less often than usual" in _line(rule, {"s": 12, "t": 230, "p": 0.14, "z": -3.1})
-    assert "worked as often as usual" in _line(rule, {"s": 50, "t": 100, "p": 0.5, "z": 0.0})
 
 
 # -- V13: a step check never says two averages differ ---------------------------------------------
@@ -96,45 +93,14 @@ def test_rv_v13_a_step_check_says_what_its_bound_tests():
     assert "tested against the check's range" in cp.rule_sentence(step)
 
 
-# -- V30, V31, V32: the direction of a binomial item ------------------------------------------------
-
-def test_rv_v30_the_direction_is_exact_never_rounded():
-    # round rx (rx 21-23): the stored p is only as exact as its digits (0.5 is 0.45..0.55), so the counts
-    # give a direction only beyond half a unit of its last digit; within it the stored z decides, or nothing
-    rule = _binomial()
-    low = _line(rule, {"s": 4000, "t": 10000, "p": 0.5})
-    assert "worked less often than usual" in low and low.endswith("This points at PlayerB's shots, not at PlayerA.")
-    high = _line(rule, {"s": 6000, "t": 10000, "p": 0.5})
-    assert "worked more often than usual" in high and "points at" not in high
-    for s in (4999, 5000, 5001):
-        hidden = _line(rule, {"s": s, "t": 10000, "p": 0.5})
-        assert "were counted against their usual rate" in hidden and "points at" not in hidden, s
-    tie = _line(rule, {"s": 3, "t": 10, "p": 0.3})
-    assert "were counted against their usual rate" in tie and "points at" not in tie
-    # within the stored precision the z (computed on the unrounded rate) decides
-    assert "less often" in _line(rule, {"s": 4999, "t": 10000, "p": 0.5, "z": -0.1})
-    assert "worked as often as usual" in _line(rule, {"s": 4999, "t": 10000, "p": 0.5, "z": 0.0})
-    # beyond it, a z of the other sign stops the direction
-    assert "were counted against their usual rate" in _line(rule, {"s": 4000, "t": 10000, "p": 0.5, "z": 0.5})
-
-
-def test_rv_v31_an_item_that_cannot_tell_the_direction_points_at_nobody():
-    rule = _binomial()
-    for item in ({"n": 3}, {"s": 4, "t": 0, "p": 0.5}, {"s": 4, "t": 9}, {}):
-        line = _line(rule, item)
-        assert "were counted against their usual rate" in line and "points at" not in line, item
-    # controls: a stored z below 0 points; a z of 0 or above does not
-    assert _line(rule, {"z": -0.5}).endswith("This points at PlayerB's shots, not at PlayerA.")
-    assert "points at" not in _line(rule, {"z": 0}) and "points at" not in _line(rule, {"z": 1.5})
-
+# -- V32: a number no float can hold ------------------------------------------------------------------
 
 def test_rv_v32_a_number_too_large_for_a_float_marks_the_item():
     rule = _binomial()
     for item in ({"s": 10 ** 400, "t": 1, "p": 0.5}, {"s": 1, "t": 10 ** 400, "p": 0.5},
                  {"s": 1, "t": 2, "p": 10 ** 400}, {"z": -(10 ** 400)}, {"s": 1, "t": 2, "p": float("inf")}):
         line = _line(rule, item)
-        assert cp.TOO_LARGE_WORDS in line and "points at" not in line, item
-        assert "were counted against their usual rate" in line, item
+        assert line.endswith("compared with their own usual rate (%s)." % cp.TOO_LARGE_WORDS), item
     # the whole read answers: one finding item over the same stored item
     it = _item(rule, {"items": [{"subject_is_lo": True, "s": 10 ** 400, "t": 1, "p": 0.5}]}, scope="sitting",
                dk=SIT_DK)
@@ -199,9 +165,8 @@ def test_rv_v43_the_aim_summary_has_no_single_unit():
 
 def test_rv_v44_the_missing_block_count_says_what_it_leaves_out():
     w = _info("seat.blocks_unrecorded_by_other")[0]
-    # round rx (rx 24): the cutoff is the latest sent block or received hit; a 0 that omits some is no_data
+    # round rx (rx 24): the cutoff is the latest sent block or received hit
     assert "window-opening" in w and "latest sent block or received hit" in w and "last stamp" not in w
-    assert cp.measure_default("seat.blocks_unrecorded_by_other") == 0
 
 
 def test_rv_every_changed_row_keeps_the_page_word_rules():
