@@ -140,7 +140,7 @@ def test_r2_2_a_sitting_finding_whose_key_names_another_player_names_nobody_in_i
     # only PA: lane XS C12, the opponent has no attributed role)
     it = _item(_sitting("sitting.rate_vs_own"), {"items": [dict(SIT_ITEM)]}, scope="sitting", dk=SIT_DK)
     assert it["about_state"] == "named" and _marks(it) == [("p1", True, "marked"), ("p2", False, None)]
-    assert it["sentence"].startswith("PlayerA hit 50.0 percent of their shots against the other player")
+    assert it["sentence"].startswith("PlayerA: shots that hit out of their shots against the other player")
 
 
 # -- 3: `truncated` is whole only when absent or exactly the bool false ----------------------
@@ -206,7 +206,7 @@ def test_r2_s2_a_subject_finding_whose_key_names_a_non_player_marks_nobody():
         assert off["about_state"] == "unknown" and _marks(off) == UNKNOWN, dk
         s = off["sentence"]
         assert _no_player_named(s) and "points at" not in s, (dk, s)
-        assert s.startswith("One player hit 50.0 percent of their shots against the other player"), (dk, s)
+        assert s.startswith("One player: shots that hit out of their shots against the other player"), (dk, s)
         assert cp.games_split(STEAM_A, [off])["games_named"] == 0, dk
         assert cp.games_split(STEAM_B, [off])["games_named"] == 0, dk
         assert cp.marked_of(rule, dk, det, (PA, PB)) == (None, None), dk
@@ -307,8 +307,9 @@ def test_r2_38_a_sitting_fraction_too_large_for_a_float_is_shown_as_no_number():
         json.dumps(it, allow_nan=False)
     rate = _item(_sitting("sitting.rate_vs_own"), {"items": [{"subject_is_lo": True, "r": HUGE, "o": HUGE}]},
                  scope="sitting", dk=SIT_DK)
-    assert rate["sentence"] == "PlayerA hit ? percent of their shots against the other player on 2026-12-18."
-    assert cp._cp_pct(0.54) == 54.0 and cp._cp_pct(3) == 300.0                     # control
+    assert rate["sentence"] == ("PlayerA: shots that hit out of their shots against the other player on 2026-12-18, "
+                                "compared with their own rate in their other games (" + cp.TOO_LARGE_WORDS + ").")
+    assert cp.sitting_value("rate", 0.54) == (0.54, "measured")                     # control
 
 
 def test_r2_38_a_stored_number_that_decodes_as_infinity_is_shown_as_no_number():
@@ -318,7 +319,10 @@ def test_r2_38_a_stored_number_that_decodes_as_infinity_is_shown_as_no_number():
     it = _item(rule, {"items": [{"seat": 0, "n": json.loads("1e400")}]}, orders={501: [PA, PB]})
     assert [n["value"] for n in it["numbers"][0] if n["name"] == "n"] == [None]
     assert JSONResponse(content=it).status_code == 200
-    ok = _item(rule, {"items": [{"seat": 0, "n": 2.5}]}, orders={501: [PA, PB]})           # control
+    # a measure with no list cap (WD7b ruling 3: a capped value without its record is no data)
+    free = _Rule(id="r0e0e0e1e", when=_cmp("ic.seat.gclk_rate_ppm"), show=[("seat", _m("ic.seat.index")),
+                                                                         ("n", _m("ic.seat.gclk_rate_ppm"))])
+    ok = _item(free, {"items": [{"seat": 0, "n": 2.5}]}, orders={501: [PA, PB]})           # control
     assert [n["value"] for n in ok["numbers"][0] if n["name"] == "n"] == [2.5]
 
 

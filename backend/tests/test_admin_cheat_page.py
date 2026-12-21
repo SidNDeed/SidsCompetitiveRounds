@@ -15,17 +15,10 @@ STEAM = "76561198040410653"          # Sid's own test account
 # -- the public measure table ----------------------------------------------------------
 
 def test_measure_table_examples():
-    assert cp.measure_info("b2.refill.d_rl_g")[0] == "instant_reload"
-    assert cp.measure_info("b2.cycle.excess")[0] == "extra_shots"
-    assert cp.measure_info("ic.seat.conn_class")[0] == "vpn_shared"
-    assert cp.measure_info("ic.seat.gclk_rate_ppm")[0] == "game_speed"
-    assert cp.measure_info("ic.seat.asm_added")[0] == "modified_client"
-    assert cp.measure_info("b4.rar.obs.rare")[0] == "card_draw"
-    assert cp.measure_info("b4.hand.size")[0] == "extra_cards"
-    assert cp.measure_info("seat.blocks_case_b")[0] == "other"         # the other player's game did not start it
-    assert cp.measure_info("b5.contact.since_c")[0] == "auto_block"
-    assert cp.measure_info("b1.react.first")[0] == "aimbot"
-    assert cp.measure_info("no.such.measure") == ("other", None, None)
+    # round rx: a row is (name, words, unit); no row names a cheat (filing is the author's declaration)
+    assert cp.measure_info("b2.cycle.excess")[0] == "ammunition used beyond the magazine and its regeneration"
+    assert cp.measure_info("b2.cycle.excess")[1] == "count"
+    assert cp.measure_info("no.such.measure") == (None, None)
 
 
 def test_every_table_prefix_names_a_registered_measure():
@@ -34,13 +27,11 @@ def test_every_table_prefix_names_a_registered_measure():
     import identity_clock_measures  # noqa: F401
     names = [n for n, e in rm.REGISTRY.items() if e.kind == "measure"]
     assert len(names) > 100
-    dead = [p for p, _c, _w, _u in cp.MEASURES if not any(n.startswith(p) for n in names)]
+    dead = [p for p, _w, _u in cp.MEASURES if not any(n.startswith(p) for n in names)]
     assert dead == []
-    assert {c for _p, c, _w, _u in cp.MEASURES} <= set(cp.CHEAT_KEYS)
     assert cp.CHEAT_KEYS == ("extra_cards", "card_draw", "auto_block", "aimbot", "game_speed",
-                             "extra_shots", "instant_reload", "modified_client", "vpn_shared", "several", "other")
-    # no measure belongs to `several`: it is where a check reading more than one cheat's measures files
-    assert "several" not in {c for _p, c, _w, _u in cp.MEASURES}
+                             "extra_shots", "instant_reload", "modified_client", "vpn_shared", "other",
+                             "unlabelled")
 
 
 # -- made-up rules ------------------------------------------------------------------------
@@ -66,13 +57,11 @@ def _cmp(measure, rel, level):
 def test_a_made_up_rule_maps_to_its_cheat_and_shows_its_level():
     rule = _Rule(when=("all", [_cmp("b2.refill.d_rl_g", "lt", 7), _cmp("rec.faults", "eq", 0)]))
     assert cp.rule_measures(rule) == ["b2.refill.d_rl_g", "rec.faults"]
-    assert cp.rule_cheat(rule) == "instant_reload"     # round rw: rec.faults is a context measure
     cond = cp.rule_condition(rule)
     assert "< 7" in cond and " and " in cond
     doc = cp.rule_doc(rule)
     assert doc["lane"] == "combat" and doc["effect"] == "flag" and doc["about"] is None
-    # a rule over measures that map to no cheat is "other"
-    assert cp.rule_cheat(_Rule(when=_cmp("rec.faults", "gt", 1))) == "other"
+    assert doc["cheat"] == "unlabelled"            # round rx: no declaration, no inference
 
 
 def _sitting(kind, **args):
@@ -90,7 +79,7 @@ def test_binomial_sitting_marks_the_opponent_and_names_the_subject_the_witness()
     line = cp.sitting_sentence(rule, {"subject_is_lo": True, "s": 12, "t": 230, "p": 0.14},
                                ("PlayerA", "PlayerB"), "2026-12-01")
     assert "PlayerA's right-click blocks worked less often than usual against PlayerB" in line
-    assert "12 of 230" in line and "14.0 percent" in line
+    assert "230" not in line and "percent" not in line      # round rx: the numbers are the item's measures
     assert line.endswith("This points at PlayerB's shots, not at PlayerA.")
 
 
@@ -101,9 +90,8 @@ def test_rate_sitting_marks_the_subject_control():
     assert marked == {PB} and witness == set()
     line = cp.sitting_sentence(rule, {"subject_is_lo": False, "r": 0.54, "o": 0.31},
                                ("PlayerA", "PlayerB"), "2026-12-01")
-    assert line == ("PlayerA hit 54.0 percent of their shots against PlayerB on 2026-12-01; "
-                    "their own rate elsewhere is 31.0 percent.")
-    assert cp.rule_cheat(rule) == "aimbot"
+    assert line == ("PlayerA: shots that hit out of their shots against PlayerB on 2026-12-01, compared with "
+                    "their own rate in their other games.")
 
 
 def test_a_card_window_finding_names_no_player():
@@ -133,7 +121,7 @@ def test_clean_client_names_are_left_out_and_a_digest_name_is_described():
 
 def test_plugin_finding_names_the_stored_plugin():
     rule = _plug_rule()
-    assert cp.is_plugin_rule(rule) and cp.rule_cheat(rule) == "modified_client"
+    assert cp.is_plugin_rule(rule)
     block = cp.plugin_block(rule, [{"plugins": sorted(CLEAN + [MADE_UP])}])
     assert (block["names"], block["source"], block["by_player"]) == ([MADE_UP], "finding", {})
     assert cp.plugin_sentence("PlayerA's", block["names"]) == (
@@ -316,16 +304,15 @@ def test_a_long_plain_sentence_is_cut_at_a_word_and_ends_with_the_ellipsis():
     assert full.startswith(t[:-1]) and full[len(t) - 1] == " "
 
 
-def test_the_label_is_the_first_measure_of_the_rules_own_cheat():
-    rule = _Rule(scope="card", when=("all", [_cmp("b4.hand.meas", "eq", 0), _cmp("b4.hand.w0", "gt", 1)]))
-    assert cp.rule_measures(rule) == ["b4.hand.meas", "b4.hand.w0"]
-    assert cp.rule_cheat(rule) == "card_draw"           # round rw: b4.hand.meas is a context measure
+def test_the_label_is_the_first_worded_measure_the_test_reads():
+    # round rx: no measure has a cheat, so the label is the first measure with words, whatever it is
+    rule = _Rule(scope="card", when=("all", [_cmp("b4.hand.w0", "gt", 1), _cmp("b4.hand.meas", "eq", 0)]))
+    assert cp.rule_measures(rule) == ["b4.hand.w0", "b4.hand.meas"]
     assert cp.rule_label(rule) == "Offered cards of a rarity the draw never gives"
 
 
 def test_a_rule_whose_measures_are_all_other_is_labelled_by_the_first_worded_control():
     rule = _Rule(scope="card", when=("all", [_cmp("b4.hand.meas", "eq", 0), _cmp("b4.hand.notrun", "gt", 1)]))
-    assert cp.rule_cheat(rule) == "other"
     assert cp.rule_label(rule) == "The seat whose offered hand is measured"
 
 

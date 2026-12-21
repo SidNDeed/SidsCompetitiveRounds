@@ -41,11 +41,6 @@ def _cmp_left(level, rel, measure):
 # The side and guard probing these findings were first fixed with is deleted; the index key names the
 # players, and the filing never reads which client a measure describes or what a comparison admits.
 
-def test_ru_u17_a_witness_check_files_by_its_measures_cheat():
-    for keys in (("witness",), ("seat",), (), ("seat", "witness")):
-        assert cp.rule_cheat(_identity(_cmp("ic.seat.plug_count", "gt", 0), *keys)) == "modified_client", keys
-        assert cp.rule_cheat(_identity(_cmp("ic.seat.gclk_rate_ppm", "gt", 9), *keys)) == "game_speed", keys
-    assert cp.rule_cheat(_identity(_cmp("ic.point.inpos_late", "gt", 9), "seat", "witness")) == "game_speed"
 
 
 def _plugin_and_clock(key):
@@ -53,40 +48,22 @@ def _plugin_and_clock(key):
     return _identity(when, key, show=[("plugins", _m("ic.seat.plug_names"))])
 
 
-def test_ru_u18_a_plugin_and_clock_check_is_several_and_names_by_its_key():
+def test_ru_u18_a_plugin_and_clock_check_names_by_its_key():
     rule = _plugin_and_clock("witness")
-    assert cp.rule_cheat(rule) == "several"
-    assert cp.rule_cheats_read(rule) == ["game_speed", "modified_client"]
     it = _item(rule, {"items": [{"witness": 0, "plugins": [X]}]}, orders={501: [PA, PB]})
     # the witness key names B; A's record holds the plugin name, shown beside A's record only
     assert _marks(it) == [("p1", False, "witness"), ("p2", True, "marked")]
-    assert it["check"]["cheat"] == "several"
+    assert it["check"]["cheat"] == "unlabelled"            # round rx: nothing declared here
     assert {b["steam_id"]: b["names"] for b in it["plugin"]["by_player"]} == {STEAM_A: [X]}
     # control: with no stored name, no plugin block and the same key reading
     bare = _item(rule, {"items": [{"witness": 0}]}, orders={501: [PA, PB]})
     assert bare["plugin"] is None and _marks(bare) == [("p1", False, "witness"), ("p2", True, "marked")]
 
 
-def test_ru_u19_a_guard_of_another_cheats_measure_makes_several():
-    gap = _cmp("b2.cycle.gap_first", "lt", 50)
-    for guard in (_cmp("b2.cycle.excess", "eq", 0), _not(_cmp("b2.cycle.excess", "gt", 0)),
-                  _cmp_left(0, "eq", "b2.cycle.excess"), _not(_truth("b3.tb.has_retarget"))):
-        assert cp.rule_cheat(_Rule(when=("all", [gap, guard]))) == "several", guard
-    # control: the gap alone files under instant reload, its label from its own measure
-    alone = _Rule(when=gap)
-    assert cp.rule_cheat(alone) == "instant_reload"
-    assert cp.rule_label(alone).startswith("The time from the magazine's last shot")
 
 
 # -- U20: what a sitting check counts out of never files it --------------------------------------
 
-def test_ru_u20_the_trials_of_a_binomial_check_never_file_it():
-    miss = _sitting("sitting.binomial_vs_own", successes="side.shots_hit", trials="side.blocks_successful")
-    assert cp.rule_cheat(miss) == "other"
-    # control: the counted measure files it
-    low = _sitting("sitting.binomial_vs_own", successes="side.blocks_successful", trials="side.blocks_activated")
-    assert cp.rule_cheat(low) == "modified_client"
-    assert cp.SITTING_FILED_BY == ("num", "successes")
 
 
 # -- U21: a sitting at its usual rate is never said to be far below it ---------------------------
@@ -103,11 +80,11 @@ def test_ru_u21_a_sitting_at_its_usual_rate_is_not_said_to_be_below_it():
                              ("PlayerA", "PlayerB"), "2026-12-01")
     assert "far" not in at and "less often" not in at
     assert "PlayerA's right-click blocks worked as often as usual against PlayerB" in at
-    assert "z-score 0.0" in at and "This points at" not in at
-    # without a stored z, the counts against the usual rate give the direction
+    assert "z-score" not in at and "This points at" not in at     # round rx: no number in the sentence
+    # without a stored z, counts equal to the stored rate say no direction (round rx: 0.5 is 0.45..0.55)
     no_z = cp.sitting_sentence(rule, {"subject_is_lo": True, "s": 50, "t": 100, "p": 0.5},
                                ("PlayerA", "PlayerB"), "2026-12-01")
-    assert "worked as often as usual" in no_z and "This points at" not in no_z
+    assert "were counted against their usual rate" in no_z and "This points at" not in no_z
     # control: a sitting below usual says so and points at the other player's game
     low = cp.sitting_sentence(rule, {"subject_is_lo": True, "s": 12, "t": 230, "p": 0.14, "z": -3.1},
                               ("PlayerA", "PlayerB"), "2026-12-01")
@@ -133,7 +110,7 @@ def test_ru_u22_a_step_check_says_it_compares_the_averages_before_and_from_a_gam
 # -- U23 to U30: each measure's words say what its code counts -----------------------------------
 
 def _words(name):
-    return cp.measure_info(name)[1]
+    return cp.measure_info(name)[0]
 
 
 def test_ru_u23_the_lowest_delay_measure_says_it_is_the_middle_of_the_slot_lows():
@@ -175,7 +152,7 @@ def test_ru_u29_the_first_bullet_mark_is_a_signed_difference_not_agreement():
 
 
 def test_ru_u30_a_list_of_names_has_no_count_unit():
-    assert cp.measure_info("b2.stat.fields_differing")[1:] == (
+    assert cp.measure_info("b2.stat.fields_differing") == (
         "the names of the gun values on which the two records differ", None)
 
 

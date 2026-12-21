@@ -123,79 +123,79 @@ CHEATS = (
     ("instant_reload", "Instant reload", "Reloads sooner than the gun's stated reload time."),
     ("modified_client", "A modified client or mod", "The game or the mod is not a released build, or code was added."),
     ("vpn_shared", "VPNs or shared connections", "The connection comes through a VPN, a hosting range or a shared line."),
-    # rule_cheat: a check whose measures belong to more than one row here; it lists them (rule_cheats_read)
-    ("several", "Several checks", "Checks that read measures of more than one cheat; each lists the cheats it reads."),
-    ("other", "Other checks", "Checks that watch the records themselves, or are not tied to one cheat."),
+    ("other", "Other checks", "Checks their author declared as not tied to one cheat."),
+    # round rx, P1(b): a finding whose rule has no declared cheat for its rule set revision
+    ("unlabelled", "Unlabelled", "Checks whose author has not declared a cheat for this rule set."),
 )
 CHEAT_KEYS = tuple(c[0] for c in CHEATS)
 CHEAT_NAME = {c[0]: c[1] for c in CHEATS}
+UNLABELLED = "unlabelled"
+# The keys an author may declare in rule_cheat (migration 447): every key but `unlabelled`.
+DECLARED_KEYS = tuple(k for k in CHEAT_KEYS if k != UNLABELLED)
 
-# Measure name (or name prefix) -> (cheat, plain words, unit). Public: names
-# and meanings only, never a level.
+# Measure name (or name prefix) -> (plain words, unit). Public: names and
+# meanings only, never a level. The words are one line naming what the
+# measure's code computes; no row files a check under a cheat (round rx: a
+# finding files under the cheat its rule's author declared, rule_cheat).
 #
 # Every registered measure has an entry of its own, so that a rule is never
 # described by words written for another measure. The one group left is
-# `b2.refill.`; a name nothing matches is ("other", None, None), and the page
-# then says it has no words for it. A test lists every registered measure
-# with its cheat and words and is red for one without its own entry.
-#
-# The cheat is the one the VALUE ITSELF can show. `other` is for everything
-# that cannot show one alone: names and positions in a list, sample sizes,
-# the gun's stated values a shot is compared with, the state of a record, and
-# codes that cover several unrelated things.
+# `b2.refill.`; a name nothing matches is (None, None), and the page then
+# says it has no words for it. A test lists every registered measure with
+# its words and is red for one without its own entry.
 _GUN_FIELDS = (
-    # field, cheat of a difference between the two records, words, unit
-    ("mag", "extra_shots", "the magazine size", "count"),
-    ("rt", "instant_reload", "the base reload time", "ms"),
-    ("rta", "instant_reload", "the reload time added by cards", "ms"),
-    ("rtm", "instant_reload", "the reload time multiplier", "per mille"),
-    ("rexp", "instant_reload", "the stated reload time", "ms"),
-    ("as", "extra_shots", "the base time between shots", "ms"),
-    ("mult", "extra_shots", "the attack speed multiplier", "per mille"),
-    ("cexp", "extra_shots", "the stated time between shots", "ms"),
-    ("nproj", "extra_shots", "the bullets per shot", "count"),
-    ("bursts", "extra_shots", "the shots per burst", "count"),
-    ("tbb", "extra_shots", "the time between the shots of a burst", "ms"),
-    ("regen", "instant_reload", "the ammunition regeneration value", "per mille"),
-    ("auto", "instant_reload", "whether the gun reloads by itself (1 yes, 0 no)", None),
-    ("refresh", "other", "whether damage refreshes the gun (1 yes, 0 no)", None),
-    ("charge", "other", "whether the gun charges its shot (1 yes, 0 no)", None),
-    ("lock", "other", "whether the gun is locked to its default (1 yes, 0 no)", None),
-    ("spr", "other", "the spread of the shots", "milliradians"),
-    ("tmpl", "other", "the number of bullet kinds the gun fires", "count"),
+    # field, words, unit
+    ("mag", "the magazine size", "count"),
+    ("rt", "the base reload time", "ms"),
+    ("rta", "the reload time added by cards", "ms"),
+    ("rtm", "the reload time multiplier", "per mille"),
+    ("rexp", "the stated reload time", "ms"),
+    ("as", "the base time between shots", "ms"),
+    ("mult", "the attack speed multiplier", "per mille"),
+    ("cexp", "the stated time between shots", "ms"),
+    ("nproj", "the bullets per shot", "count"),
+    ("bursts", "the shots per burst", "count"),
+    ("tbb", "the time between the shots of a burst", "ms"),
+    ("regen", "the ammunition regeneration value", "per mille"),
+    ("auto", "whether the gun reloads by itself (1 yes, 0 no)", None),
+    ("refresh", "whether damage refreshes the gun (1 yes, 0 no)", None),
+    ("charge", "whether the gun charges its shot (1 yes, 0 no)", None),
+    ("lock", "whether the gun is locked to its default (1 yes, 0 no)", None),
+    ("spr", "the spread of the shots", "milliradians"),
+    ("tmpl", "the number of bullet kinds the gun fires", "count"),
 )
 _SHOT_TOTALS = (
     # field, cheat, words, unit; {who} = the recording player or the other one
-    ("cycles", "other", "magazines fired by {who}", "count"),
-    ("volleys", "other", "volleys fired by {who} (one press can fire several bullets)", "count"),
-    ("units", "other", "ammunition used by {who}", "count"),
-    ("noammo", "other", "bullets of {who} that use no ammunition", "count"),
-    ("separate", "other", "bullets of {who} from a separate gun, such as a card's", "count"),
-    ("gate", "other", "shots of {who} that passed the game's own firing check", "count"),
-    ("emit", "other", "attacks {who} sent to the other game", "count"),
-    ("atk_msg", "other", "attack messages received from {who}", "count"),
-    ("atk_noinit", "other", "attacks of {who} that started no bullet", "count"),
-    ("inits_rl", "instant_reload", "bullets of {who} started while the empty gun was reloading", "count"),
-    ("why_over_mag", "extra_shots", "magazines of {who} with more shots than the magazine and its regeneration hold",
+    ("cycles", "magazines fired by {who}", "count"),
+    ("volleys", "volleys fired by {who} (one press can fire several bullets)", "count"),
+    ("units", "ammunition used by {who}", "count"),
+    ("noammo", "bullets of {who} that use no ammunition", "count"),
+    ("separate", "bullets of {who} from a separate gun, such as a card's", "count"),
+    ("gate", "shots of {who} that passed the game's own firing check", "count"),
+    ("emit", "attacks {who} sent to the other game", "count"),
+    ("atk_msg", "attack messages received from {who}", "count"),
+    ("atk_noinit", "attacks of {who} that started no bullet", "count"),
+    ("inits_rl", "bullets of {who} started while the empty gun was reloading", "count"),
+    ("why_over_mag", "magazines of {who} with more shots than the magazine and its regeneration hold",
      "count"),
-    # CloseCycle bit 2: shots after the magazine ran out while the gun reloaded (a shot during a reload
-    # before the magazine ran out sets another bit, or none)
-    ("why_in_reload", "instant_reload", "magazines of {who} with shots after the magazine ran out, while the gun was "
-     "reloading", "count"),
-    ("why_short_gap", "instant_reload", "reloads of {who} followed by a shot sooner than the stated reload time",
+    # CloseCycle bit 2: the emptied magazine's shots during the reload went beyond the burst tail the gun
+    # allows (a permitted tail shot of the same burst sets no bit)
+    ("why_in_reload", "magazines of {who} whose shots during the reload went beyond the burst tail the gun allows",
      "count"),
-    ("why_found_reloading", "instant_reload", "magazines of {who} in which a shot found the gun reloading", "count"),
-    ("why_gate_reloading", "instant_reload",
+    ("why_short_gap", "reloads of {who} followed by a shot sooner than the stated reload time",
+     "count"),
+    ("why_found_reloading", "magazines of {who} in which a shot found the gun reloading", "count"),
+    ("why_gate_reloading",
      "magazines of {who} in which a shot passed the firing check while the gun was reloading", "count"),
-    ("sum_excess", "extra_shots", "shots of {who} beyond the magazine and its regeneration, over the game", "count"),
+    ("sum_excess", "shots of {who} beyond the magazine and its regeneration, over the game", "count"),
     # CombatEvidenceCore CloseCycle: the first gap after the magazine emptied, at any magazine end; with no
-    # emptied magazine the row holds W gap_none (MEASURE_SENTINEL: the tab shows "no data")
-    ("gap_minus_rexp_min", "instant_reload",
+    # emptied magazine the row holds W gap_none (MEASURE_DEFAULT: no_data)
+    ("gap_minus_rexp_min",
      "the shortest time from {who}'s emptied magazine to the next volley, minus the stated reload time", "ms"),
-    ("cx_n", "other", "magazines of {who} marked for any reason", "count"),
-    ("cx_volleys", "other", "volleys of {who} in the marked magazines", "count"),
-    ("cx_units", "other", "ammunition used by {who} in the marked magazines", "count"),
-    ("rf_idle", "other", "refills of {who} with no magazine in use", "count"),
+    ("cx_n", "magazines of {who} marked for any reason", "count"),
+    ("cx_volleys", "volleys of {who} in the marked magazines", "count"),
+    ("cx_units", "ammunition used by {who} in the marked magazines", "count"),
+    ("rf_idle", "refills of {who} with no magazine in use", "count"),
 )
 # Totals a record never counts for that gun: a record counts the attacks a
 # player sends (emit, gate) only for its own player's gun, and the attack
@@ -243,74 +243,74 @@ _LOST_WORDS = (
 MEASURES = (
     # seat evidence (review_measures.py); "the other player's game" is the
     # record's opponent, "this player" the one whose game sent the record
-    ("seat.index", "other", "which of the two records this is", None),
-    ("seat.record_conflict", "other", "two different records sent for one player", None),
+    ("seat.index", "which of the two records this is", None),
+    ("seat.record_conflict", "two different records sent for one player", None),
     # the registry tuple holds the dll file's digest (empty unless the file was read) and has release and beta rows
-    ("seat.build_registered", "modified_client",
+    ("seat.build_registered",
      "whether the stated mod build and its file digest are registered (release or beta)", None),
-    ("seat.build_version", "modified_client", "the mod version the record states", None),
-    ("seat.build_variant", "modified_client", "the kind of mod build the record states", None),
-    ("seat.build_commit", "modified_client", "the source revision the mod build states", None),
-    ("seat.build_header_match", "modified_client",
+    ("seat.build_version", "the mod version the record states", None),
+    ("seat.build_variant", "the kind of mod build the record states", None),
+    ("seat.build_commit", "the source revision the mod build states", None),
+    ("seat.build_header_match",
      "whether the record and the request it came with state the same mod version", None),
-    ("seat.build_relayed_match", "modified_client",
+    ("seat.build_relayed_match",
      "whether the mod build (version, kind and source revision) the other player's game saw is the one the record "
      "states", None),
-    ("seat.build_differs", "modified_client",
+    ("seat.build_differs",
      "in what the stated mod build differs from what the server and the other player saw", None),
-    ("seat.dll_state", "modified_client", "whether the mod could read its own file", None),
-    ("seat.compat", "modified_client", "the mod's own check for other plugins", None),
-    ("seat.published_hits", "other", "hits the other player's game published", "count"),
+    ("seat.dll_state", "whether the mod could read its own file", None),
+    ("seat.compat", "the mod's own check for other plugins", None),
+    ("seat.published_hits", "hits the other player's game published", "count"),
     # SeatEvidence.cs HitEnter: imp[2] counts distinct bullets of unblocked hits; dec[0] and imp[0] count every hit
-    ("seat.observed_hits", "other", "distinct bullets this player's game saw hit this player unblocked", "count"),
-    ("seat.decided_hits", "other", "hits on the other player that this player's game decided, blocked ones included",
+    ("seat.observed_hits", "distinct bullets this player's game saw hit this player unblocked", "count"),
+    ("seat.decided_hits", "hits on the other player that this player's game decided, blocked ones included",
      "count"),
-    ("seat.other_received_hits", "other",
+    ("seat.other_received_hits",
      "hits from this player that the other player's game recorded, blocked ones included", "count"),
-    ("seat.published_fps", "other", "the frame rate the other player's game published", "frames per second"),
-    ("seat.cadence_interval_median", "other", "the middle time between the other player's network updates", "ms"),
+    ("seat.published_fps", "the frame rate the other player's game published", "frames per second"),
+    ("seat.cadence_interval_median", "the middle time between the other player's network updates", "ms"),
     # both are [this player's rounds won, the other player's rounds won]
-    ("seat.rounds_recorded", "other", "the rounds won as the record holds them: this player's, then the other's",
+    ("seat.rounds_recorded", "the rounds won as the record holds them: this player's, then the other's",
      "count"),
-    ("seat.rounds_match", "other", "the rounds won in the game's result: this player's, then the other's", "count"),
+    ("seat.rounds_match", "the rounds won in the game's result: this player's, then the other's", "count"),
     # blocks_case_*: only blocks followed by a hit that went through (review_measures.classify_blocks); a and b
     # need the hit in the other player's sent list and the block in its received list (_shooter_case): a = the
     # block arrived after that game decided the hit, b = it arrived no later and did not start
-    ("seat.blocks_case_a_late", "other",
+    ("seat.blocks_case_a_late",
      "this player's blocks followed by a hit that went through, which reached the other game late, after it decided "
      "the hit", "count"),
-    ("seat.blocks_case_b", "other",
+    ("seat.blocks_case_b",
      "this player's blocks followed by a hit that went through, which the other game had by the hit decision and "
      "did not start", "count"),
-    ("seat.blocks_case_c", "other",
+    ("seat.blocks_case_c",
      "this player's blocks during which the other player's game let a hit through", "count"),
-    ("seat.shooter_block_faults", "other",
+    ("seat.shooter_block_faults",
      "this player's right-click blocks the other player's game received and did not start", "count"),
     # review_measures.blocks_missing: window-opening blocks only; a block within the in-flight span before this
     # player's latest sent-block or received-hit stamp is left out (that stamp, not the game's end), and a
     # received list with omissions gives 0
-    ("seat.blocks_unrecorded_by_other", "other",
-     "window-opening blocks the other record lacks, except any in flight at this player's last stamp; 0 if it omits "
-     "some", "count"),
-    ("game.age_sum_buckets", "other", "time slots in which the network delay could be compared", "count"),
+    ("seat.blocks_unrecorded_by_other",
+     "window-opening blocks the other record lacks, bar any in flight at this player's latest sent block or "
+     "received hit", "count"),
+    ("game.age_sum_buckets", "time slots in which the network delay could be compared", "count"),
     # age_sum: per time slot the two directions added; the value is the MIDDLE over the slots (review_measures.age_sum)
-    ("game.age_sum_min_median", "game_speed",
+    ("game.age_sum_min_median",
      "the middle, over the time slots, of each slot's lowest network delay, both ways added", "ms"),
-    ("game.age_sum_median", "game_speed",
+    ("game.age_sum_median",
      "the middle, over the time slots, of each slot's middle network delay, both ways added", "ms"),
-    ("game.age_sum_budget", "other", "the network delay the two players' pings allow", "ms"),
-    ("game.age_sum_excess", "game_speed", "the network delay between the two players beyond what their pings allow",
+    ("game.age_sum_budget", "the network delay the two players' pings allow", "ms"),
+    ("game.age_sum_excess", "the network delay between the two players beyond what their pings allow",
      "ms"),
-    ("game.drift_first", "game_speed", "the other player's clock rate measured by the first player's game",
+    ("game.drift_first", "the other player's clock rate measured by the first player's game",
      "hundredths of a ppm"),
-    ("game.drift_second", "game_speed", "the other player's clock rate measured by the second player's game",
+    ("game.drift_second", "the other player's clock rate measured by the second player's game",
      "hundredths of a ppm"),
-    ("game.drift_sum", "game_speed", "the two clock rate measurements added (two honest clocks give about zero)",
+    ("game.drift_sum", "the two clock rate measurements added (two honest clocks give about zero)",
      "hundredths of a ppm"),
-    ("game.drift_sign", "other", "how to read the sign of the clock rate", None),
+    ("game.drift_sign", "how to read the sign of the clock rate", None),
     # card evidence (card_measures.py)
 ) + tuple(
-    ("b4.rar.%s.%s" % (part, rar), "card_draw", words % rar, "count" if part != "dev" else "standard deviations")
+    ("b4.rar.%s.%s" % (part, rar), words % rar, "count" if part != "dev" else "standard deviations")
     # card_measures: the rarity sums run over counted hands only (a hand left out adds nothing)
     for part, words in (("obs", "%s cards offered in counted hands"),
                         ("exp", "%s cards the game's draw should offer in counted hands"),
@@ -318,509 +318,507 @@ MEASURES = (
                         ("dev", "%s cards offered in counted hands against what the game's draw should offer"))
     for rar in ("common", "uncommon", "rare")
 ) + (
-    ("b4.rar.games", "other", "games counted for the card rarities, games whose hands were all left out included",
+    ("b4.rar.games", "games counted for the card rarities, games whose hands were all left out included",
      "count"),
-    ("b4.rar.hands", "other", "offered hands counted for the card rarities", "count"),
-    ("b4.rar.slots", "other", "offered cards counted for the card rarities", "count"),
-    ("b4.rar.notrun", "other", "offered hands left out of the card rarities", "count"),
-    ("b4.rar.meas", "other", "whether the card rarities come from the other player's record", None),
-    ("b4.rar.paired", "other", "whether both players' records cover the card rarities", None),
-    ("b4.hand.recorder", "other", "which record the offered hand comes from", None),
-    ("b4.hand.meas", "other", "the seat whose offered hand is measured", None),
-    ("b4.hand.phase", "other", "the number of the pick phase", None),
-    ("b4.hand.deal", "other", "which deal of its pick phase the hand is", None),
-    ("b4.hand.n", "extra_cards", "the number of cards in the offered hand", "count"),
-    ("b4.hand.n_exp", "other", "the number of card places the game stated", "count"),
-    ("b4.hand.n_reg", "other", "the number of card places the released game has", "count"),
-    ("b4.hand.size", "extra_cards", "whether the offered hand has another size than the game states (1 yes, 0 no)",
+    ("b4.rar.hands", "offered hands counted for the card rarities", "count"),
+    ("b4.rar.slots", "offered cards counted for the card rarities", "count"),
+    ("b4.rar.notrun", "offered hands left out of the card rarities", "count"),
+    ("b4.rar.meas", "whether the card rarities come from the other player's record", None),
+    ("b4.rar.paired", "whether both players' records cover the card rarities", None),
+    ("b4.hand.recorder", "which record the offered hand comes from", None),
+    ("b4.hand.meas", "the seat whose offered hand is measured", None),
+    ("b4.hand.phase", "the number of the pick phase", None),
+    ("b4.hand.deal", "which deal of its pick phase the hand is", None),
+    ("b4.hand.n", "the number of cards in the offered hand", "count"),
+    ("b4.hand.n_exp", "the number of card places the game stated", "count"),
+    ("b4.hand.n_reg", "the number of card places the released game has", "count"),
+    ("b4.hand.size", "whether the offered hand has another size than the game states (1 yes, 0 no)",
      None),
-    ("b4.hand.unres", "card_draw", "offered cards that are not in the recorded card list", "count"),
-    ("b4.hand.notpool", "card_draw", "offered cards whose place, name or rarity does not match the game's card pool",
+    ("b4.hand.unres", "offered cards that are not in the recorded card list", "count"),
+    ("b4.hand.notpool", "offered cards whose place, name or rarity does not match the game's card pool",
      "count"),
-    ("b4.hand.dup", "extra_cards", "copies of a card offered again in one hand, after its first", "count"),
-    ("b4.hand.heldrej", "extra_cards", "offered cards the held-card rule should have refused", "count"),
-    ("b4.hand.w0", "card_draw", "offered cards of a rarity the draw never gives", "count"),
+    ("b4.hand.dup", "copies of a card offered again in one hand, after its first", "count"),
+    ("b4.hand.heldrej", "offered cards the held-card rule should have refused", "count"),
+    ("b4.hand.w0", "offered cards of a rarity the draw never gives", "count"),
     # card_measures: spx = created minus shown (either sign, other players' cards left out); spo =
     # int(bool(sp)): 1 when the record's created-card list of the hand holds an entry, whatever the hand
-    ("b4.hand.spx", "extra_cards", "cards created for the hand minus the cards in it", "count"),
-    ("b4.hand.spo", "extra_cards",
+    ("b4.hand.spx", "cards created for the hand minus the cards in it", "count"),
+    ("b4.hand.spo",
      "whether the hand's created-card list in the record is not empty (1 yes, 0 no)", None),
-    ("b4.hand.ds0", "other", "whether someone other than the picker created a card or sent the pick (1 yes, 0 no)",
+    ("b4.hand.ds0", "whether someone other than the picker created a card or sent the pick (1 yes, 0 no)",
      None),
-    ("b4.hand.picked", "other", "whether a card was picked from the hand (1 yes, 0 no)", None),
-    ("b4.hand.notrun", "other", "card checks that could not run on the hand", "count"),
-    ("b4.hand.eligible", "other", "whether the hand can be counted for the card rarities (1 yes, 0 no)", None),
-    ("b4.pick.out", "extra_cards", "whether the picked card was not in the offered hand (1 yes, 0 no)", None),
-    ("b4.pick.slot", "extra_cards", "whether the stated place of the pick is not the picked card's (1 yes, 0 no)",
+    ("b4.hand.picked", "whether a card was picked from the hand (1 yes, 0 no)", None),
+    ("b4.hand.notrun", "card checks that could not run on the hand", "count"),
+    ("b4.hand.eligible", "whether the hand can be counted for the card rarities (1 yes, 0 no)", None),
+    ("b4.pick.out", "whether the picked card was not in the offered hand (1 yes, 0 no)", None),
+    ("b4.pick.slot", "whether the stated place of the pick is not the picked card's (1 yes, 0 no)",
      None),
-    ("b4.pick.who", "extra_cards", "whether the pick names another player than the hand's (1 yes, 0 no)", None),
-    ("b4.ph.recorder", "other", "which record the pick phase comes from", None),
-    ("b4.ph.phase", "other", "the number of the pick phase", None),
-    ("b4.ph.role", "other", "the player whose pick phase it is", None),
-    ("b4.ph.last", "other", "whether it is the last recorded pick phase (1 yes, 0 no)", None),
-    ("b4.ph.dvp", "extra_cards", "hands dealt in a pick phase, minus the picks it allows", "count"),
-    ("b4.ph.picker", "extra_cards", "whether a pick phase opened for the wrong player (1 yes, 0 no)", None),
+    ("b4.pick.who", "whether the pick names another player than the hand's (1 yes, 0 no)", None),
+    ("b4.ph.recorder", "which record the pick phase comes from", None),
+    ("b4.ph.phase", "the number of the pick phase", None),
+    ("b4.ph.role", "the player whose pick phase it is", None),
+    ("b4.ph.last", "whether it is the last recorded pick phase (1 yes, 0 no)", None),
+    ("b4.ph.dvp", "hands dealt in a pick phase, minus the picks it allows", "count"),
+    ("b4.ph.picker", "whether a pick phase opened for the wrong player (1 yes, 0 no)", None),
     # card_measures _phase_rows: not done and not exempt; a record stating a cut game exempts its last phase
-    ("b4.ph.notdone", "extra_cards",
+    ("b4.ph.notdone",
      "whether a pick phase is recorded unfinished, except the last phase of a record that states a cut game "
      "(1 yes, 0 no)", None),
-    ("b4.rec.index", "other", "which card record this is", None),
-    ("b4.rec.inc", "other", "what the card record says it is missing", None),
-    ("b4.rec.conflict", "other", "two different card records sent for one player (1 yes, 0 no)", None),
-    ("b4.rec.unreg", "other", "whether the record's card pool is one the server does not know (1 yes, 0 no)", None),
-    ("b4.rec.census", "other", "whether the server knows the record's card pool in full (1 yes, 0 no)", None),
-    ("b4.rec.hands", "other", "offered hands in the card record", "count"),
-    ("b4.rec.cut", "other", "whether the game ended before its result (1 yes, 0 no)", None),
-    ("b4.rec.notrun_hands", "other", "offered hands that some card check could not run on", "count"),
-    ("b4.rec.uncovered", "other", "parts of the card record that are not complete", "count"),
-    ("b4.app.unpaired", "extra_cards", "cards added in play without a recorded pick", "count"),
-    ("b4.app.offline", "other", "cards added through the game's offline path", "count"),
-    ("b4.sc.rule", "other", "whether the record's Same Cards setting differs from the series' (1 yes, 0 no)", None),
-    ("b4.sc.norule", "other", "cards marked as shared in a series without Same Cards", "count"),
-    ("b4.sc.open", "other", "Same Cards opening cards that differ between the two players", "count"),
-    ("b4.sc.k", "other", "later Same Cards cards that differ between the two players without a reason", "count"),
-    ("b4.report.picks.self.rec", "extra_cards", "this player's recorded picks missing from the game report", "count"),
-    ("b4.report.picks.self.rep", "extra_cards", "this player's cards in the game report with no recorded pick",
+    ("b4.rec.index", "which card record this is", None),
+    ("b4.rec.inc", "what the card record says it is missing", None),
+    ("b4.rec.conflict", "two different card records sent for one player (1 yes, 0 no)", None),
+    ("b4.rec.unreg", "whether the record's card pool is one the server does not know (1 yes, 0 no)", None),
+    ("b4.rec.census", "whether the server knows the record's card pool in full (1 yes, 0 no)", None),
+    ("b4.rec.hands", "offered hands in the card record", "count"),
+    ("b4.rec.cut", "whether the game ended before its result (1 yes, 0 no)", None),
+    ("b4.rec.notrun_hands", "offered hands that some card check could not run on", "count"),
+    ("b4.rec.uncovered", "parts of the card record that are not complete", "count"),
+    ("b4.app.unpaired", "cards added in play without a recorded pick", "count"),
+    ("b4.app.offline", "cards added through the game's offline path", "count"),
+    ("b4.sc.rule", "whether the record's Same Cards setting differs from the series' (1 yes, 0 no)", None),
+    ("b4.sc.norule", "cards marked as shared in a series without Same Cards", "count"),
+    ("b4.sc.open", "Same Cards opening cards that differ between the two players", "count"),
+    ("b4.sc.k", "later Same Cards cards that differ between the two players without a reason", "count"),
+    ("b4.report.picks.self.rec", "this player's recorded picks missing from the game report", "count"),
+    ("b4.report.picks.self.rep", "this player's cards in the game report with no recorded pick",
      "count"),
-    ("b4.report.picks.meas.rec", "extra_cards", "the other player's recorded picks missing from the game report",
+    ("b4.report.picks.meas.rec", "the other player's recorded picks missing from the game report",
      "count"),
-    ("b4.report.picks.meas.rep", "extra_cards", "the other player's cards in the game report with no recorded pick",
+    ("b4.report.picks.meas.rep", "the other player's cards in the game report with no recorded pick",
      "count"),
-    ("b4.game.records", "other", "card records of the game", "count"),
-    ("b4.game.paired", "other", "whether both players sent a card record (1 yes, 0 no)", None),
+    ("b4.game.records", "card records of the game", "count"),
+    ("b4.game.paired", "whether both players sent a card record (1 yes, 0 no)", None),
     # a hand pairs by its deal and the same view id in both records (card_measures.card_view)
-    ("b4.pair.n", "other", "hands both players recorded under the same view id", "count"),
-    ("b4.pair.unpair", "other", "hands that could not be paired: recorded by one player only, or without the same "
+    ("b4.pair.n", "hands both players recorded under the same view id", "count"),
+    ("b4.pair.unpair", "hands that could not be paired: recorded by one player only, or without the same "
      "view id", "count"),
-    ("b4.pair.phase", "other", "the number of the pick phase both players recorded", None),
-    ("b4.pair.deal", "other", "which deal of its pick phase both players recorded", None),
-    ("b4.pair.slot", "extra_cards", "cards of one hand that differ between the two records", "count"),
-    ("b4.pair.pick", "extra_cards", "whether the two records name different picks (1 yes, 0 no)", None),
-    ("b4.pair.held", "extra_cards", "whether the two records name different held cards (1 yes, 0 no)", None),
-    ("b4.pair.spawn", "extra_cards", "whether the two records count different numbers of created cards (1 yes, 0 no)",
+    ("b4.pair.phase", "the number of the pick phase both players recorded", None),
+    ("b4.pair.deal", "which deal of its pick phase both players recorded", None),
+    ("b4.pair.slot", "cards of one hand that differ between the two records", "count"),
+    ("b4.pair.pick", "whether the two records name different picks (1 yes, 0 no)", None),
+    ("b4.pair.held", "whether the two records name different held cards (1 yes, 0 no)", None),
+    ("b4.pair.spawn", "whether the two records count different numbers of created cards (1 yes, 0 no)",
      None),
     # combat evidence (combat_measures.py)
-    ("b1.react.first", "aimbot", "the time from the other player coming into sight to the first shot", "ms"),
-    ("b1.react.aim_on", "aimbot", "the time from the other player coming into sight to the aim being on them", "ms"),
-    ("b1.react.err", "aimbot", "the aim's error when the other player came into sight", "milliradians"),
-    ("b1.react.account", "other", "whose record the reaction comes from", None),
-    ("b1.hist.compatible", "other", "whether the two records' aim counts can be compared", None),
-    ("b1.hist.meas_volleys", "other", "volleys with an aim reading in the other player's record", "count"),
-    ("b1.hist.self_volleys", "other", "volleys with an aim reading in the shooter's own record", "count"),
+    ("b1.react.first", "the time from the other player coming into sight to the first shot", "ms"),
+    ("b1.react.aim_on", "the time from the other player coming into sight to the aim being on them", "ms"),
+    ("b1.react.err", "the aim's error when the other player came into sight", "milliradians"),
+    ("b1.react.account", "whose record the reaction comes from", None),
+    ("b1.hist.compatible", "whether the two records' aim counts can be compared", None),
+    ("b1.hist.meas_volleys", "volleys with an aim reading in the other player's record", "count"),
+    ("b1.hist.self_volleys", "volleys with an aim reading in the shooter's own record", "count"),
     # combat_measures SPEC a1sum: per set n (samples), mean and sd (milliradians), no_sight (samples): mixed units
-    ("rec.a1sum", "aimbot",
+    ("rec.a1sum",
      "aim error summaries of this player's aim and the other player's aim at them (samples, average, spread, "
      "unsighted)", None),
-    ("b2.cycle.account", "other", "whose record the magazine comes from", None),
-    ("b2.cycle.pid0", "other", "the first bullet of the magazine", None),
-    ("b2.cycle.partner_absent", "other", "which record lacks the magazine", None),
-    ("b2.cycle.end", "other", "how the magazine ended", None),
-    ("b2.cycle.units", "extra_shots", "ammunition used from one magazine", "count"),
-    ("b2.cycle.mag_plus_regen", "other", "the magazine size plus the ammunition regained", "count"),
-    ("b2.cycle.excess", "extra_shots", "ammunition used beyond the magazine and its regeneration", "count"),
-    ("b2.cycle.regen", "other", "ammunition regained during the magazine", "count"),
-    ("b2.cycle.regen_stated", "other", "ammunition regained as the record states it", "count"),
-    ("b2.cycle.tail", "other", "ammunition the empty gun still allows, such as the rest of a burst", "count"),
-    # combat_measures W["why"]: bits of unrelated reasons (1 over the magazine; 2, 4, 8, 16 reload reasons),
-    # so the code alone shows no one cheat: a check reading it reads an `other` measure (rule_cheat)
-    ("b2.cycle.why", "other",
+    ("b2.cycle.account", "whose record the magazine comes from", None),
+    ("b2.cycle.pid0", "the first bullet of the magazine", None),
+    ("b2.cycle.partner_absent", "which record lacks the magazine", None),
+    ("b2.cycle.end", "how the magazine ended", None),
+    ("b2.cycle.units", "ammunition used from one magazine", "count"),
+    ("b2.cycle.mag_plus_regen", "the magazine size plus the ammunition regained", "count"),
+    ("b2.cycle.excess", "ammunition used beyond the magazine and its regeneration", "count"),
+    ("b2.cycle.regen", "ammunition regained during the magazine", "count"),
+    ("b2.cycle.regen_stated", "ammunition regained as the record states it", "count"),
+    ("b2.cycle.tail", "ammunition the empty gun still allows, such as the rest of a burst", "count"),
+    # combat_measures W["why"]: bits of unrelated reasons (1 over the magazine; 2, 4, 8, 16 reload reasons)
+    ("b2.cycle.why",
      "why the magazine was marked: a code adding 1 for too many shots and 2, 4, 8 or 16 for reload reasons", None),
-    ("b2.cycle.in_rl", "instant_reload", "ammunition used after the magazine ran out, while the gun was reloading",
+    ("b2.cycle.in_rl", "ammunition used after the magazine ran out, while the gun was reloading",
      "count"),
-    ("b2.cycle.gap_first", "instant_reload", "the time from the magazine's last shot to the next volley", "ms"),
-    ("b2.cycle.gap_second", "instant_reload", "the time from the magazine's last shot to the second volley after it",
+    ("b2.cycle.gap_first", "the time from the magazine's last shot to the next volley", "ms"),
+    ("b2.cycle.gap_second", "the time from the magazine's last shot to the second volley after it",
      "ms"),
-    ("b2.cycle.gap_third", "instant_reload", "the time from the magazine's last shot to the third volley after it",
+    ("b2.cycle.gap_third", "the time from the magazine's last shot to the third volley after it",
      "ms"),
-    ("b2.cycle.rexp", "other", "the gun's stated reload time", "ms"),
-    ("b2.shot.d_ammo", "extra_shots", "the ammunition left at a shot, the shooter's record minus the other's",
+    ("b2.cycle.rexp", "the gun's stated reload time", "ms"),
+    ("b2.shot.d_ammo", "the ammunition left at a shot, the shooter's record minus the other's",
      "count"),
-    ("b2.shot.d_reloading", "instant_reload", "whether the gun was reloading at a shot, the shooter's record minus the"
+    ("b2.shot.d_reloading", "whether the gun was reloading at a shot, the shooter's record minus the"
      " other's", None),
     # the counter is -1 on a gun that is not reloading, and the difference takes that -1 in
-    ("b2.shot.d_counter", "instant_reload",
+    ("b2.shot.d_counter",
      "the reload time left at a shot (-1 when not reloading), the shooter's record minus the other's", "ms"),
-    ("b2.shot.d_first", "other", "the first-bullet-of-its-volley mark (1 yes, 0 no), the shooter's record minus the"
+    ("b2.shot.d_first", "the first-bullet-of-its-volley mark (1 yes, 0 no), the shooter's record minus the"
      " other's", None),
-    ("b2.shot.absent", "extra_shots", "which of the two records lacks a shot", None),
+    ("b2.shot.absent", "which of the two records lacks a shot", None),
     # combat_measures W["fl"]: bits of unrelated facts, one of them a reload state: no one cheat
-    ("b2.shot.owner_gate_flags", "other",
+    ("b2.shot.owner_gate_flags",
      "how the shot was fired: a code adding 1 forced, 2 ammunition used, 4 reloading, 8 no ammunition, 16 other gun",
      None),
-    ("b2.shot.owner_since", "extra_shots", "the time since the shooter's previous attack", "ms"),
+    ("b2.shot.owner_since", "the time since the shooter's previous attack", "ms"),
 ) + tuple(
-    ("b2.stat.%s.%s" % (part, f), "other", words + whose, unit)
+    ("b2.stat.%s.%s" % (part, f), words + whose, unit)
     for part, whose in (("self", " in the shooter's own record"), ("meas", " in the other player's record"))
-    for f, _cheat, words, unit in _GUN_FIELDS
+    for f, words, unit in _GUN_FIELDS
 ) + tuple(
-    ("b2.stat.d_" + f, cheat, words + ", the shooter's record minus the other's", unit)
-    for f, cheat, words, unit in _GUN_FIELDS
+    ("b2.stat.d_" + f, words + ", the shooter's record minus the other's", unit)
+    for f, words, unit in _GUN_FIELDS
 ) + (
-    ("b2.stat.fields_differing", "other", "the names of the gun values on which the two records differ", None),
-    ("b2.ivl.gmin", "extra_shots", "the shortest time between two volleys", "ms"),
-    ("b2.ivl.vmax", "extra_shots", "the most volleys inside one stated time between shots", "count"),
-    ("b2.ivl.cexp_min", "other", "the shortest stated time between shots", "ms"),
-    ("b2.ivl.vexp", "other", "the volleys the gun allows inside one stated time between shots", "count"),
-    ("b2.ivl.refreshes", "other", "times a card refreshed the gun", "count"),
-    ("b2.ivl.account", "other", "whose record the times between shots come from", None),
-    ("b2.refill.", "instant_reload", "a reload against the gun's stated reload time", "ms"),
-    ("b2.refill.self_rl_g", "instant_reload", "the reload time in the shooter's record, on the game clock", "ms"),
-    ("b2.refill.self_rl_s", "instant_reload", "the reload time in the shooter's record, on the shared server clock",
+    ("b2.stat.fields_differing", "the names of the gun values on which the two records differ", None),
+    ("b2.ivl.gmin", "the shortest time between two volleys", "ms"),
+    ("b2.ivl.vmax", "the most volleys inside one stated time between shots", "count"),
+    ("b2.ivl.cexp_min", "the shortest stated time between shots", "ms"),
+    ("b2.ivl.vexp", "the volleys the gun allows inside one stated time between shots", "count"),
+    ("b2.ivl.refreshes", "times a card refreshed the gun", "count"),
+    ("b2.ivl.account", "whose record the times between shots come from", None),
+    ("b2.refill.", "a reload against the gun's stated reload time", "ms"),
+    ("b2.refill.self_rl_g", "the reload time in the shooter's record, on the game clock", "ms"),
+    ("b2.refill.self_rl_s", "the reload time in the shooter's record, on the shared server clock",
      "ms"),
-    ("b2.refill.self_rl_r", "instant_reload", "the reload time in the shooter's record, in real time", "ms"),
-    ("b2.refill.meas_rl_g", "instant_reload", "the reload time in the other player's record, on the game clock", "ms"),
-    ("b2.refill.meas_rl_s", "instant_reload",
+    ("b2.refill.self_rl_r", "the reload time in the shooter's record, in real time", "ms"),
+    ("b2.refill.meas_rl_g", "the reload time in the other player's record, on the game clock", "ms"),
+    ("b2.refill.meas_rl_s",
      "the reload time in the other player's record, on the shared server clock", "ms"),
-    ("b2.refill.meas_rl_r", "instant_reload", "the reload time in the other player's record, in real time", "ms"),
+    ("b2.refill.meas_rl_r", "the reload time in the other player's record, in real time", "ms"),
     # combat_measures refill pair: each d_ is the shooter's value minus the other record's
-    ("b2.refill.d_rl_g", "instant_reload",
+    ("b2.refill.d_rl_g",
      "the reload time on the game clock, the shooter's record minus the other's", "ms"),
-    ("b2.refill.d_rl_s", "instant_reload",
+    ("b2.refill.d_rl_s",
      "the reload time on the shared server clock, the shooter's record minus the other's", "ms"),
-    ("b2.refill.d_rl_r", "instant_reload", "the reload time in real time, the shooter's record minus the other's",
+    ("b2.refill.d_rl_r", "the reload time in real time, the shooter's record minus the other's",
      "ms"),
-    ("b2.refill.d_st_end", "instant_reload",
+    ("b2.refill.d_st_end",
      "the end stamp of a refill entry, which a point's end can close too, the shooter's record minus the other's", "ms"),
-    ("b2.refill.owner_only_units", "instant_reload", "ammunition refilled only in the shooter's own record", "count"),
-    ("b2.refill.meas_only_units", "instant_reload", "ammunition refilled only in the other player's record", "count"),
-    ("b2.regen.amt", "instant_reload", "ammunition regained at once", "count"),
+    ("b2.refill.owner_only_units", "ammunition refilled only in the shooter's own record", "count"),
+    ("b2.refill.meas_only_units", "ammunition refilled only in the other player's record", "count"),
+    ("b2.regen.amt", "ammunition regained at once", "count"),
     # the gun's mark moves on a shot, a refill, a regain or a redraw (CombatEvidence Mark), not on regains only
-    ("b2.regen.gap_g", "instant_reload",
+    ("b2.regen.gap_g",
      "the time from the gun's previous shot, refill, regain or redraw to regained ammunition, on the game clock", "ms"),
-    ("b2.regen.gap_s", "instant_reload",
+    ("b2.regen.gap_s",
      "the time from the gun's previous shot, refill, regain or redraw to regained ammunition, on the server clock",
      "ms"),
-    ("b2.regen.gap_r", "instant_reload",
+    ("b2.regen.gap_r",
      "the time from the gun's previous shot, refill, regain or redraw to regained ammunition, in real time", "ms"),
-    ("b2.regen.stream_whole", "other", "whether every regain of ammunition was recorded", None),
-    ("b2.atk.d_count", "extra_shots", "attacks the shooter sent, minus attacks the other player's game received",
+    ("b2.regen.stream_whole", "whether every regain of ammunition was recorded", None),
+    ("b2.atk.d_count", "attacks the shooter sent, minus attacks the other player's game received",
      "count"),
-    ("b2.totals.d_units", "extra_shots", "ammunition used over the game, the shooter's record minus the other's",
+    ("b2.totals.d_units", "ammunition used over the game, the shooter's record minus the other's",
      "count"),
-    ("b2.direction.case", "other", "whether the two records of the shots agree", None),
-    ("b2.direction.differs_by", "other", "in what the two records of the shots differ", None),
-    ("b3.top.d_perp", "aimbot", "how far a bullet was to the side of the path the game gives it",
+    ("b2.direction.case", "whether the two records of the shots agree", None),
+    ("b2.direction.differs_by", "in what the two records of the shots differ", None),
+    ("b3.top.d_perp", "how far a bullet was to the side of the path the game gives it",
      "hundredths of a map unit"),
-    ("b3.top.d_along", "aimbot", "how far a bullet was ahead on the path the game gives it",
+    ("b3.top.d_along", "how far a bullet was ahead on the path the game gives it",
      "hundredths of a map unit"),
-    ("b3.top.ang", "aimbot", "the angle between a bullet's flight and the one the game gives it", "milliradians"),
-    ("b3.top.mask", "other", "the cards that can steer the bullet (a code)", None),
-    ("b3.top.speed", "other", "the bullet's speed", "hundredths of a map unit per second"),
-    ("b3.top.dt", "other", "the time between the two states of the bullet that were compared", "ms"),
+    ("b3.top.ang", "the angle between a bullet's flight and the one the game gives it", "milliradians"),
+    ("b3.top.mask", "the cards that can steer the bullet (a code)", None),
+    ("b3.top.speed", "the bullet's speed", "hundredths of a map unit per second"),
+    ("b3.top.dt", "the time between the two states of the bullet that were compared", "ms"),
     # combat_measures W["cause"]: bits of unrelated causes, most of them the game's own physics: no one cheat
-    ("b3.vchange.cause", "other",
+    ("b3.vchange.cause",
      "what changed a bullet's flight in the shooter's game: a code adding causes, most of them the game's physics",
      None),
-    ("b3.vchange.turn_mrad", "aimbot", "how far a bullet turned at a change in the shooter's game", "milliradians"),
-    ("b3.bounce.target", "aimbot", "whom a bouncing bullet chose as its target", None),
-    ("b3.bounce.nearer", "other", "which player was nearer to the bounce", None),
-    ("b3.bounce.meas_gap", "aimbot", "the time from a bounce to the bullet's next recorded flight, in the other player's"
+    ("b3.vchange.turn_mrad", "how far a bullet turned at a change in the shooter's game", "milliradians"),
+    ("b3.bounce.target", "whom a bouncing bullet chose as its target", None),
+    ("b3.bounce.nearer", "which player was nearer to the bounce", None),
+    ("b3.bounce.meas_gap", "the time from a bounce to the bullet's next recorded flight, in the other player's"
      " record", "ms"),
-    ("b3.tb.gap", "aimbot", "the time from a bounce to the bullet's next recorded flight, new direction or not", "ms"),
-    ("b3.tb.min_gap", "aimbot", "the shortest time from a bounce to the bullet's next recorded flight, new direction or not",
+    ("b3.tb.gap", "the time from a bounce to the bullet's next recorded flight, new direction or not", "ms"),
+    ("b3.tb.min_gap", "the shortest time from a bounce to the bullet's next recorded flight, new direction or not",
      "ms"),
-    ("b3.tb.has_retarget", "aimbot", "whether the bullet took a new direction after the bounce (1 yes, 0 no)", None),
+    ("b3.tb.has_retarget", "whether the bullet took a new direction after the bounce (1 yes, 0 no)", None),
     # combat_measures bounce replay: `me` is the measuring record's own player, whatever the bounce's target
-    ("b3.tb.ang_to_me", "aimbot",
+    ("b3.tb.ang_to_me",
      "the angle between a bounced bullet's new direction and the player whose record this is", "milliradians"),
-    ("b3.hm.ratio_pm", "aimbot", "one homing bullet's largest turn, against the turn its cards allow", "per mille"),
-    ("b3.hm.max_ratio_pm", "aimbot", "the largest turn of a homing bullet, against the turn its cards allow",
+    ("b3.hm.ratio_pm", "one homing bullet's largest turn, against the turn its cards allow", "per mille"),
+    ("b3.hm.max_ratio_pm", "the largest turn of a homing bullet, against the turn its cards allow",
      "per mille"),
-    ("b3.hm.hist", "aimbot", "updates of homing bullets counted by how much the bullet turned", "count"),
-    ("b3.hm.packages", "other", "updates received for the homing bullet", "count"),
-    ("b3.counts", "other",
+    ("b3.hm.hist", "updates of homing bullets counted by how much the bullet turned", "count"),
+    ("b3.hm.packages", "updates received for the homing bullet", "count"),
+    ("b3.counts",
      "the record's counters about the other player's bullets: seen, steered, hits checked, bounces, updates, dropped",
      None),
-    ("b5.contact.since_c", "auto_block", "the time from a block to the shot that reached the blocking player", "ms"),
-    ("b5.contact.since_ms", "auto_block",
+    ("b5.contact.since_c", "the time from a block to the shot that reached the blocking player", "ms"),
+    ("b5.contact.since_ms",
      "the time from a block to the hit decision, as the shooter's game saw the block", "ms"),
-    ("b5.contact.own_since", "auto_block", "the time from a block to the hit message, in the blocking player's game",
+    ("b5.contact.own_since", "the time from a block to the hit message, in the blocking player's game",
      "ms"),
-    ("b5.contact.pred_since", "auto_block",
+    ("b5.contact.pred_since",
      "the time from a block to the hit decision, corrected for the network delay", "ms"),
-    ("b5.contact.contact_to_decision", "other", "the time from the shot reaching the player to the hit decision",
+    ("b5.contact.contact_to_decision", "the time from the shot reaching the player to the hit decision",
      "ms"),
-    ("b5.pair.d_open", "other", "the start of a block, the shooter's record minus the blocking player's", "ms"),
-    ("b5.pair.d_len", "other", "the length of a block, the shooter's record minus the blocking player's", "ms"),
-    ("b5.pair.d_len_g", "other",
+    ("b5.pair.d_open", "the start of a block, the shooter's record minus the blocking player's", "ms"),
+    ("b5.pair.d_len", "the length of a block, the shooter's record minus the blocking player's", "ms"),
+    ("b5.pair.d_len_g",
      "the length of a block on the game clock, the shooter's record minus the blocking player's", "ms"),
     # combat_measures blocks: fb is the sum of the two games' frame COUNTS (fr), and d_pred -/+ fb
-    ("b5.pair.d_pred_lo", "other",
+    ("b5.pair.d_pred_lo",
      "the start of a block minus the expected start, less the frame counts of the two games", "ms"),
-    ("b5.pair.d_pred_hi", "other",
+    ("b5.pair.d_pred_hi",
      "the start of a block minus the expected start, plus the frame counts of the two games", "ms"),
-    ("b5.pair.frame_bound", "other", "the frame counts of the two games during a block, added", "count"),
-    ("b5.refused.since_prev", "other", "the time since the last block at a press the game refused", "ms"),
-    ("b5.refused.cd", "other", "the block's cooldown at a press the game refused", "ms"),
-    ("b5.ctl.cd", "other", "the block's cooldown", "ms"),
-    ("b5.ctl.gap_prev", "other", "the time since the last block", "ms"),
-    ("b5.ctl.len_g", "other", "the length of a block on the game clock", "ms"),
-    ("b5.ctl.reopen", "other", "whether a block started again while it was up (1 yes, 0 no)", None),
-    ("b5.ctl.scale_pm", "other", "the game's speed at a block", "per mille"),
-    ("b5.ctl.press", "other", "the key press of a block, against its sending", "ms"),
-    ("b5.ctl.fr", "other", "frames a block was up", "count"),
-    ("b5.ctl.cd_c", "other", "the block's cooldown in the shooter's game", "ms"),
-    ("b5.ctl.gap_prev_s", "other", "the time since the last block, in the shooter's game", "ms"),
-    ("b5.ctl.len_cg", "other", "the length of a block on the shooter's game clock", "ms"),
-    ("b5.ctl.started", "other", "whether a block started in the shooter's game (1 yes, 0 no)", None),
-    ("b5.ctl.reopen_c", "other", "whether a block started again while it was up in the shooter's game (1 yes, 0 no)",
+    ("b5.pair.frame_bound", "the frame counts of the two games during a block, added", "count"),
+    ("b5.refused.since_prev", "the time since the last block at a press the game refused", "ms"),
+    ("b5.refused.cd", "the block's cooldown at a press the game refused", "ms"),
+    ("b5.ctl.cd", "the block's cooldown", "ms"),
+    ("b5.ctl.gap_prev", "the time since the last block", "ms"),
+    ("b5.ctl.len_g", "the length of a block on the game clock", "ms"),
+    ("b5.ctl.reopen", "whether a block started again while it was up (1 yes, 0 no)", None),
+    ("b5.ctl.scale_pm", "the game's speed at a block", "per mille"),
+    ("b5.ctl.press", "the key press of a block, against its sending", "ms"),
+    ("b5.ctl.fr", "frames a block was up", "count"),
+    ("b5.ctl.cd_c", "the block's cooldown in the shooter's game", "ms"),
+    ("b5.ctl.gap_prev_s", "the time since the last block, in the shooter's game", "ms"),
+    ("b5.ctl.len_cg", "the length of a block on the shooter's game clock", "ms"),
+    ("b5.ctl.started", "whether a block started in the shooter's game (1 yes, 0 no)", None),
+    ("b5.ctl.reopen_c", "whether a block started again while it was up in the shooter's game (1 yes, 0 no)",
      None),
-    ("b5.ctl.ta", "other", "the time a block took to reach the shooter's game", "ms"),
-    ("b5.ctl.o_pred", "other", "the expected start of a block, against its sending", "ms"),
-    ("b5.push.d_fx", "other", "the sideways push of a hit, one record minus the other", "hundredths"),
-    ("b5.push.d_fy", "other", "the upward push of a hit, one record minus the other", "hundredths"),
-    ("b5.push.d_vax", "other", "the sideways speed after a push, one record minus the other",
+    ("b5.ctl.ta", "the time a block took to reach the shooter's game", "ms"),
+    ("b5.ctl.o_pred", "the expected start of a block, against its sending", "ms"),
+    ("b5.push.d_fx", "the sideways push of a hit, one record minus the other", "hundredths"),
+    ("b5.push.d_fy", "the upward push of a hit, one record minus the other", "hundredths"),
+    ("b5.push.d_vax", "the sideways speed after a push, one record minus the other",
      "hundredths of a map unit per second"),
-    ("b5.push.d_vay", "other", "the upward speed after a push, one record minus the other",
+    ("b5.push.d_vay", "the upward speed after a push, one record minus the other",
      "hundredths of a map unit per second"),
-    ("b5.push.mass", "other", "the mass of the pushed player", "hundredths"),
-    ("b5.chain.msg_transit", "game_speed", "the time a hit message took to arrive", "ms"),
-    ("b5.chain.dmg_transit", "game_speed", "the time a damage message took to arrive", "ms"),
-    ("b5.chain.decision_to_screen", "game_speed", "the time from a hit decision to the hit on the other screen", "ms"),
-    ("b5.chain.hp_to_frame", "other", "the time from the health change to the frame that showed it", "ms"),
-    ("tb.point.game_real", "game_speed", "the game clock against real time (1000 is equal)", "per mille"),
-    ("tb.point.srv_real", "game_speed", "the shared server clock against real time (1000 is equal)", "per mille"),
-    ("tb.point.base", "game_speed", "the game's base speed (1000 is normal)", "per mille"),
-    ("tb.point.game", "game_speed", "the length of a point on the game clock", "ms"),
-    ("tb.point.srv", "game_speed", "the length of a point on the shared server clock", "ms"),
-    ("tb.point.slow", "game_speed", "the time a point ran in the game's slow motion", "ms"),
-    ("tb.point.ramp", "game_speed", "the time a point ran while the game's speed was changing", "ms"),
-    ("tb.point.clamp", "game_speed", "the time a point lost to frames longer than the game allows", "ms"),
-    ("tb.point.real", "other", "the length of a point in real time", "ms"),
-    ("tb.point.frames", "other", "the frames of a point", "count"),
-    ("tb.point.dt_med_us", "other", "the middle frame length of a point", "microseconds"),
-    ("tb.point.dt_max_us", "other", "the longest frame of a point", "microseconds"),
-    ("tb.point.ps", "other", "the start of the point on the shared server clock", "ms"),
-    ("death.boundary.cause", "other", "what a death was recorded as (a code)", None),
-    ("death.boundary.edge", "other", "the map edge a player died at (a code)", None),
-    ("death.boundary.recent_hits", "other", "hits listed just before a death", "count"),
-    ("death.boundary.d_px", "other", "the place of a death, one record minus the other", "hundredths of a map unit"),
-    ("death.boundary.push_unlisted", "other", "hits just before a death that have no recorded push", "count"),
-    ("rec.b5_tot.own_blocks", "other", "this player's blocks", "count"),
-    ("rec.b5_tot.other_blocks", "other", "the other player's blocks that arrived", "count"),
-    ("rec.b5_tot.own_refused", "other", "this player's block presses the game refused", "count"),
-    ("rec.b5_tot.own_gaps_below_cd", "other", "this player's blocks sooner than the block's cooldown", "count"),
-    ("rec.b5_tot.other_gaps_below_cd", "other", "the other player's blocks sooner than the block's cooldown",
+    ("b5.push.mass", "the mass of the pushed player", "hundredths"),
+    ("b5.chain.msg_transit", "the time a hit message took to arrive", "ms"),
+    ("b5.chain.dmg_transit", "the time a damage message took to arrive", "ms"),
+    ("b5.chain.decision_to_screen", "the time from a hit decision to the hit on the other screen", "ms"),
+    ("b5.chain.hp_to_frame", "the time from the health change to the frame that showed it", "ms"),
+    ("tb.point.game_real", "the game clock against real time (1000 is equal)", "per mille"),
+    ("tb.point.srv_real", "the shared server clock against real time (1000 is equal)", "per mille"),
+    ("tb.point.base", "the game's base speed (1000 is normal)", "per mille"),
+    ("tb.point.game", "the length of a point on the game clock", "ms"),
+    ("tb.point.srv", "the length of a point on the shared server clock", "ms"),
+    ("tb.point.slow", "the time a point ran in the game's slow motion", "ms"),
+    ("tb.point.ramp", "the time a point ran while the game's speed was changing", "ms"),
+    ("tb.point.clamp", "the time a point lost to frames longer than the game allows", "ms"),
+    ("tb.point.real", "the length of a point in real time", "ms"),
+    ("tb.point.frames", "the frames of a point", "count"),
+    ("tb.point.dt_med_us", "the middle frame length of a point", "microseconds"),
+    ("tb.point.dt_max_us", "the longest frame of a point", "microseconds"),
+    ("tb.point.ps", "the start of the point on the shared server clock", "ms"),
+    ("death.boundary.cause", "what a death was recorded as (a code)", None),
+    ("death.boundary.edge", "the map edge a player died at (a code)", None),
+    ("death.boundary.recent_hits", "hits listed just before a death", "count"),
+    ("death.boundary.d_px", "the place of a death, one record minus the other", "hundredths of a map unit"),
+    ("death.boundary.push_unlisted", "hits just before a death that have no recorded push", "count"),
+    ("rec.b5_tot.own_blocks", "this player's blocks", "count"),
+    ("rec.b5_tot.other_blocks", "the other player's blocks that arrived", "count"),
+    ("rec.b5_tot.own_refused", "this player's block presses the game refused", "count"),
+    ("rec.b5_tot.own_gaps_below_cd", "this player's blocks sooner than the block's cooldown", "count"),
+    ("rec.b5_tot.other_gaps_below_cd", "the other player's blocks sooner than the block's cooldown",
      "count"),
-    ("rec.b5_tot.copy_starts_failed", "other",
+    ("rec.b5_tot.copy_starts_failed",
      "the other player's blocks that arrived and did not start in this player's game", "count"),
-    ("rec.b5_tot.contacts", "other", "shots that reached the player, blocked or not", "count"),
-    ("rec.b5_tot.contacts_in_own_window", "auto_block", "shots that arrived just after the player's own block",
+    ("rec.b5_tot.contacts", "shots that reached the player, blocked or not", "count"),
+    ("rec.b5_tot.contacts_in_own_window", "shots that arrived just after the player's own block",
      "count"),
 ) + tuple(
-    ("rec.%s.%s" % (key, f), cheat, _SHOT_ZERO.get((key, f)) or words.replace("{who}", who), unit)
+    ("rec.%s.%s" % (key, f), _SHOT_ZERO.get((key, f)) or words.replace("{who}", who), unit)
     for key, who in (("tot_s", "this player"), ("tot_o", "the other player"))
-    for f, cheat, words, unit in _SHOT_TOTALS
+    for f, words, unit in _SHOT_TOTALS
 ) + (
-    ("rec.tb_tot.game", "game_speed", "the game's length on the game clock", "ms"),
-    ("rec.tb_tot.srv", "game_speed", "the game's length on the shared server clock", "ms"),
-    ("rec.tb_tot.slow", "game_speed", "the time the game ran in slow motion", "ms"),
-    ("rec.tb_tot.ramp", "game_speed", "the time the game ran while its speed was changing", "ms"),
-    ("rec.tb_tot.clamp", "game_speed", "the time the game lost to frames longer than it allows", "ms"),
-    ("rec.tb_tot.base_changes", "game_speed", "changes of the game's base speed", "count"),
-    ("rec.tb_tot.real", "other", "the game's length in real time", "ms"),
-    ("rec.tb_tot.frames", "other", "the frames of the game", "count"),
-    ("rec.tb_tot.points", "other", "the points of the game", "count"),
-    ("rec.p3n.seen", "other", "the other player's bullets seen", "count"),
-    ("rec.p3n.steer", "other", "the other player's bullets with a card that steers them", "count"),
-    ("rec.p3n.hits_checked", "other", "the other player's hits the record counted as compared, the comparison run or not",
+    ("rec.tb_tot.game", "the game's length on the game clock", "ms"),
+    ("rec.tb_tot.srv", "the game's length on the shared server clock", "ms"),
+    ("rec.tb_tot.slow", "the time the game ran in slow motion", "ms"),
+    ("rec.tb_tot.ramp", "the time the game ran while its speed was changing", "ms"),
+    ("rec.tb_tot.clamp", "the time the game lost to frames longer than it allows", "ms"),
+    ("rec.tb_tot.base_changes", "changes of the game's base speed", "count"),
+    ("rec.tb_tot.real", "the game's length in real time", "ms"),
+    ("rec.tb_tot.frames", "the frames of the game", "count"),
+    ("rec.tb_tot.points", "the points of the game", "count"),
+    ("rec.p3n.seen", "the other player's bullets seen", "count"),
+    ("rec.p3n.steer", "the other player's bullets with a card that steers them", "count"),
+    ("rec.p3n.hits_checked", "the other player's hits the record counted as compared, the comparison run or not",
      "count"),
     # CombatEvidence.cs P3n[3] and P3n[4] count each bounce (EdgeBounceBody, TargetBounceBody), not each bullet
-    ("rec.p3n.edge", "other", "bounces of the other player's bullets at the map's edge, each bounce counted", "count"),
-    ("rec.p3n.target", "other", "bounces of the other player's bullets toward a target, each bounce counted", "count"),
-    ("rec.p3n.sync", "other", "updates received for the other player's bullets", "count"),
-    ("rec.p3n.evicted", "other", "the other player's bullets followed no longer, to make room", "count"),
-    ("rec.p3self.own", "other", "this player's own bullets", "count"),
-    ("rec.p3self.steer_a", "other", "this player's bullets with homing", "count"),
-    ("rec.p3self.steer_b", "other", "this player's bullets with target bounce", "count"),
-    ("rec.p3self.steer_c", "other", "this player's bullets with a map edge bounce", "count"),
-    ("rec.p3self.steer_d", "other", "this player's bullets steered by remote", "count"),
-    ("rec.p3self.steer_e", "other", "this player's bullets that dodge", "count"),
-    ("rec.p3self.steer_f", "other", "this player's bullets with a flight pattern of their own, such as a wave",
+    ("rec.p3n.edge", "bounces of the other player's bullets at the map's edge, each bounce counted", "count"),
+    ("rec.p3n.target", "bounces of the other player's bullets toward a target, each bounce counted", "count"),
+    ("rec.p3n.sync", "updates received for the other player's bullets", "count"),
+    ("rec.p3n.evicted", "the other player's bullets followed no longer, to make room", "count"),
+    ("rec.p3self.own", "this player's own bullets", "count"),
+    ("rec.p3self.steer_a", "this player's bullets with homing", "count"),
+    ("rec.p3self.steer_b", "this player's bullets with target bounce", "count"),
+    ("rec.p3self.steer_c", "this player's bullets with a map edge bounce", "count"),
+    ("rec.p3self.steer_d", "this player's bullets steered by remote", "count"),
+    ("rec.p3self.steer_e", "this player's bullets that dodge", "count"),
+    ("rec.p3self.steer_f", "this player's bullets with a flight pattern of their own, such as a wave",
      "count"),
-    ("rec.p3self.steer_g", "other", "this player's bullets that drill through walls", "count"),
-    ("rec.p3self.steer_h", "other", "this player's bullets that speed up", "count"),
-    ("rec.p3self.own_target_bounces", "other", "target bounces of this player's own bullets", "count"),
-    ("rec.r_tot.push_own", "other", "pushes on this player", "count"),
-    ("rec.r_tot.push_other", "other", "pushes on the other player", "count"),
-    ("rec.r_tot.vchg", "other", "changes to the flight of this player's bullets", "count"),
-    ("rec.r_tot.bsel", "other", "bounce targets chosen for this player's bullets", "count"),
-    ("rec.r_tot.chain_own", "other", "hits on this player followed from message to screen", "count"),
-    ("rec.r_tot.chain_other", "other", "hits on the other player followed from decision to message", "count"),
-    ("rec.r_tot.death_own", "other", "this player's deaths", "count"),
-    ("rec.r_tot.death_other", "other", "the other player's deaths", "count"),
-    ("rec.a1_tot.b5_h", "other", "hit decisions on the other player", "count"),
-    ("rec.a1_tot.rx_on_s", "other", "times the other player came into this player's sight", "count"),
-    ("rec.a1_tot.rx_on_o", "other", "times this player came into the other player's sight", "count"),
-    ("rec.a1_tot.rx_samples", "other", "sight checks made", "count"),
-    ("rec.l_hat", "other", "the one-way network delay, half the middle ping", "ms"),
-    ("rec.frame_p50_us", "other", "the middle frame length", "microseconds"),
-    ("rec.caps", "other", "which parts the combat record holds (a code)", None),
-    ("rec.t0", "other", "the start of the game on the shared server clock", "ms"),
-    ("rec.t0_src", "other", "where the start of the game was read from", None),
-    ("rec.listed", "other", "the entries in each list of the combat record", "count"),
-    ("rec.faults", "other", "faults found in the combat record", None),
+    ("rec.p3self.steer_g", "this player's bullets that drill through walls", "count"),
+    ("rec.p3self.steer_h", "this player's bullets that speed up", "count"),
+    ("rec.p3self.own_target_bounces", "target bounces of this player's own bullets", "count"),
+    ("rec.r_tot.push_own", "pushes on this player", "count"),
+    ("rec.r_tot.push_other", "pushes on the other player", "count"),
+    ("rec.r_tot.vchg", "changes to the flight of this player's bullets", "count"),
+    ("rec.r_tot.bsel", "bounce targets chosen for this player's bullets", "count"),
+    ("rec.r_tot.chain_own", "hits on this player followed from message to screen", "count"),
+    ("rec.r_tot.chain_other", "hits on the other player followed from decision to message", "count"),
+    ("rec.r_tot.death_own", "this player's deaths", "count"),
+    ("rec.r_tot.death_other", "the other player's deaths", "count"),
+    ("rec.a1_tot.b5_h", "hit decisions on the other player", "count"),
+    ("rec.a1_tot.rx_on_s", "times the other player came into this player's sight", "count"),
+    ("rec.a1_tot.rx_on_o", "times this player came into the other player's sight", "count"),
+    ("rec.a1_tot.rx_samples", "sight checks made", "count"),
+    ("rec.l_hat", "the one-way network delay, half the middle ping", "ms"),
+    ("rec.frame_p50_us", "the middle frame length", "microseconds"),
+    ("rec.caps", "which parts the combat record holds (a code)", None),
+    ("rec.t0", "the start of the game on the shared server clock", "ms"),
+    ("rec.t0_src", "where the start of the game was read from", None),
+    ("rec.listed", "the entries in each list of the combat record", "count"),
+    ("rec.faults", "faults found in the combat record", None),
 ) + tuple(
-    ("rec.%s.%s" % (key, f), "other", words, unit) for key in ("cost", "cost_a1") for f, words, unit in _COST_WORDS
+    ("rec.%s.%s" % (key, f), words, unit) for key in ("cost", "cost_a1") for f, words, unit in _COST_WORDS
 ) + tuple(
-    ("rec.omitted." + key, "other", "entries left out of the record: " + words, "count") for key, words in _LIST_WORDS
+    ("rec.omitted." + key, "entries left out of the record: " + words, "count") for key, words in _LIST_WORDS
 ) + tuple(
-    ("rec.drop." + key, "other", "readings the recording code lost: " + words, "count") for key, words in _LOST_WORDS
+    ("rec.drop." + key, "readings the recording code lost: " + words, "count") for key, words in _LOST_WORDS
 ) + (
     # identity, clock and connection (identity_clock_measures.py). "This
     # player" is the one whose game sent the record; rpc_, gclk_, tdg_, cad_
     # and chain_ measure the OTHER player's game (OTHER_PLAYER_MEASURES)
-    ("ic.seat.index", "other", "which of the two records this is", None),
-    ("ic.seat.record_conflict", "other", "two different identity records sent for one player", None),
-    ("ic.seat.conn_class", "vpn_shared", "the kind of address range the connection came from", None),
-    ("ic.seat.conn_ranges", "other", "the address range list the connection was read with", None),
-    ("ic.seat.build_registered", "modified_client",
+    ("ic.seat.index", "which of the two records this is", None),
+    ("ic.seat.record_conflict", "two different identity records sent for one player", None),
+    ("ic.seat.conn_class", "the kind of address range the connection came from", None),
+    ("ic.seat.conn_ranges", "the address range list the connection was read with", None),
+    ("ic.seat.build_registered",
      "whether the stated mod build and its file digest are registered (release or beta)", None),
-    ("ic.seat.build_source", "modified_client", "the list (release or beta) the stated mod build is registered in",
+    ("ic.seat.build_source", "the list (release or beta) the stated mod build is registered in",
      None),
-    ("ic.seat.build_header_match", "modified_client",
+    ("ic.seat.build_header_match",
      "whether the record and the request it came with state the same mod version", None),
-    ("ic.seat.build_relayed_match", "modified_client",
+    ("ic.seat.build_relayed_match",
      "whether the mod build (version, kind and source revision) the other player's game saw is the one the record "
      "states", None),
-    ("ic.seat.chk_runs", "other", "times the mod checked for other plugins", "count"),
-    ("ic.seat.chk_findings", "modified_client", "checks that found another plugin", "count"),
-    ("ic.seat.chk_not_run", "other", "plugin checks that could not run", "count"),
-    ("ic.seat.chk_boots", "other", "plugin checks made at the start of the game program", "count"),
-    ("ic.seat.chk_first_change_moment", "modified_client", "when a plugin check first gave another result", None),
-    ("ic.seat.proc_not_run_total", "other", "plugin checks that could not run since the game program started",
+    ("ic.seat.chk_runs", "times the mod checked for other plugins", "count"),
+    ("ic.seat.chk_findings", "checks that found another plugin", "count"),
+    ("ic.seat.chk_not_run", "plugin checks that could not run", "count"),
+    ("ic.seat.chk_boots", "plugin checks made at the start of the game program", "count"),
+    ("ic.seat.chk_first_change_moment", "when a plugin check first gave another result", None),
+    ("ic.seat.proc_not_run_total", "plugin checks that could not run since the game program started",
      "count"),
-    ("ic.seat.proc_findings_total", "modified_client",
+    ("ic.seat.proc_findings_total",
      "checks that found another plugin since the game program started", "count"),
     # identity_clock_measures: len and names of the record's plug list, as the client listed it
-    ("ic.seat.plug_count", "modified_client", "entries in the record's list of loaded plugins", "count"),
-    ("ic.seat.plug_names", "modified_client", "the names in the record's list of loaded plugins", None),
-    ("ic.seat.asm_total", "modified_client", "code files loaded into the game", "count"),
-    ("ic.seat.asm_dynamic", "modified_client", "code files made while the game ran", "count"),
-    ("ic.seat.asm_added", "modified_client", "code files loaded after the game began", "count"),
-    ("ic.seat.asm_removed", "modified_client", "code files gone since the game began", "count"),
-    ("ic.seat.asm_origin_other", "modified_client", "code files loaded from outside the game's folders", "count"),
-    ("ic.seat.asm_origin_none", "modified_client", "code files loaded from no file", "count"),
-    ("ic.seat.asm_origin_unreadable", "modified_client", "code files whose place could not be read", "count"),
-    ("ic.seat.asm_names", "modified_client", "the names of the listed code files", None),
-    ("ic.seat.asm_omitted", "other", "code files left out of the record's list", "count"),
-    ("ic.seat.gdig_listed", "other", "game and loader files in the record", "count"),
-    ("ic.seat.gdig_ok", "other", "game and loader files the mod could read", "count"),
+    ("ic.seat.plug_count", "entries in the record's list of loaded plugins", "count"),
+    ("ic.seat.plug_names", "the names in the record's list of loaded plugins", None),
+    ("ic.seat.asm_total", "code files loaded into the game", "count"),
+    ("ic.seat.asm_dynamic", "code files made while the game ran", "count"),
+    ("ic.seat.asm_added", "code files loaded after the game began", "count"),
+    ("ic.seat.asm_removed", "code files gone since the game began", "count"),
+    ("ic.seat.asm_origin_other", "code files loaded from outside the game's folders", "count"),
+    ("ic.seat.asm_origin_none", "code files loaded from no file", "count"),
+    ("ic.seat.asm_origin_unreadable", "code files whose place could not be read", "count"),
+    ("ic.seat.asm_names", "the names of the listed code files", None),
+    ("ic.seat.asm_omitted", "code files left out of the record's list", "count"),
+    ("ic.seat.gdig_listed", "game and loader files in the record", "count"),
+    ("ic.seat.gdig_ok", "game and loader files the mod could read", "count"),
     # icm_gdig_not_ok: every state but ok (no file, read failed, not yet read)
-    ("ic.seat.gdig_not_ok", "modified_client",
+    ("ic.seat.gdig_not_ok",
      "game and loader files the mod has no reading of: missing, failed to read, or not read yet", "count"),
-    ("ic.seat.gdig_unregistered", "modified_client", "game and loader files that are not a known version", "count"),
-    ("ic.seat.aload_disk_state", "modified_client", "whether the game's loaded main file could be found on disk",
+    ("ic.seat.gdig_unregistered", "game and loader files that are not a known version", "count"),
+    ("ic.seat.aload_disk_state", "whether the game's loaded main file could be found on disk",
      None),
-    ("ic.seat.aload_mvid_differs", "modified_client", "whether the game's loaded main file differs from the one on"
+    ("ic.seat.aload_mvid_differs", "whether the game's loaded main file differs from the one on"
      " disk", None),
-    ("ic.seat.ldir_plugins_state", "modified_client", "whether the plugin folder could be read", None),
-    ("ic.seat.ldir_plugins_files", "modified_client", "DLL files the survey counted in the plugin folder", "count"),
-    ("ic.seat.ldir_patchers_state", "modified_client", "whether the patcher folder could be read", None),
-    ("ic.seat.ldir_patchers_files", "modified_client", "DLL files the survey counted in the patcher folder", "count"),
-    ("ic.seat.ldir_truncated", "other", "whether a folder's file list was cut short", None),
+    ("ic.seat.ldir_plugins_state", "whether the plugin folder could be read", None),
+    ("ic.seat.ldir_plugins_files", "DLL files the survey counted in the plugin folder", "count"),
+    ("ic.seat.ldir_patchers_state", "whether the patcher folder could be read", None),
+    ("ic.seat.ldir_patchers_files", "DLL files the survey counted in the patcher folder", "count"),
+    ("ic.seat.ldir_truncated", "whether a folder's file list was cut short", None),
     # rec hp: one entry per method of the mod's dependency list (IdentityClockCore.Patches); hp_all covers all
-    ("ic.seat.hp_foreign_methods", "modified_client",
+    ("ic.seat.hp_foreign_methods",
      "game functions the mod depends on that code other than the mod changed", "count"),
-    ("ic.seat.hp_owner_names", "modified_client",
+    ("ic.seat.hp_owner_names",
      "the names of other code that changed game functions the mod depends on", None),
-    ("ic.seat.hp_all_patched", "modified_client", "game functions changed by any code, the mod included", "count"),
-    ("ic.seat.hp_all_owner_names", "modified_client", "the names in the record's list of code that changed game functions",
+    ("ic.seat.hp_all_patched", "game functions changed by any code, the mod included", "count"),
+    ("ic.seat.hp_all_owner_names", "the names in the record's list of code that changed game functions",
      None),
-    ("ic.seat.rpc_names", "modified_client", "the names in the record's list of network calls received from the other player",
+    ("ic.seat.rpc_names", "the names in the record's list of network calls received from the other player",
      None),
-    ("ic.seat.rpc_total", "modified_client",
+    ("ic.seat.rpc_total",
      "network calls received from the other player, summed over the record's list of call names", "count"),
     # IdentityClockEvidence: SerChanges counts the update (serialization) rate leaving its start value
-    ("ic.seat.send_cfg_changes", "modified_client",
+    ("ic.seat.send_cfg_changes",
      "changes of the network update rate away from its start value during the game", "count"),
-    ("ic.seat.ser_rate_start", "game_speed", "the network update rate at the start of the game", "per second"),
-    ("ic.seat.ser_rate_end", "game_speed", "the network update rate at the end of the game", "per second"),
-    ("ic.seat.gclk_rate_ppm", "game_speed", "the other player's game clock against this player's real clock", "ppm"),
-    ("ic.seat.gclk_pairs", "other", "readings of the other player's game clock", "count"),
-    ("ic.seat.gclk_span_ms", "other", "how long the other player's game clock was read", "ms"),
+    ("ic.seat.ser_rate_start", "the network update rate at the start of the game", "per second"),
+    ("ic.seat.ser_rate_end", "the network update rate at the end of the game", "per second"),
+    ("ic.seat.gclk_rate_ppm", "the other player's game clock against this player's real clock", "ppm"),
+    ("ic.seat.gclk_pairs", "readings of the other player's game clock", "count"),
+    ("ic.seat.gclk_span_ms", "how long the other player's game clock was read", "ms"),
     # IdentityClockCore.Package: tdg counts only updates while the other player moved, with a positive stamp gap
-    ("ic.seat.tdg_n", "other", "the other player's updates with a time reading, while they moved", "count"),
-    ("ic.seat.tdg_sat", "other",
+    ("ic.seat.tdg_n", "the other player's updates with a time reading, while they moved", "count"),
+    ("ic.seat.tdg_sat",
      "the other player's updates while they moved whose stated time step is at its limit", "count"),
-    ("ic.seat.tdg_unexplained_share", "game_speed",
+    ("ic.seat.tdg_unexplained_share",
      "the share of the other player's moving updates in the record's gap bins from the check's cut bin up (1 is all)",
      None),
-    ("ic.seat.cad_step_ratio", "game_speed",
+    ("ic.seat.cad_step_ratio",
      "the largest change in the time between the other player's updates (2 is double)", "times"),
-    ("ic.seat.cad_step_bucket", "other", "when the time between the other player's updates changed the most", None),
-    ("ic.seat.fit_sw_ppm", "game_speed", "this player's real clock against the server's clock", "ppm"),
-    ("ic.seat.fit_unity_ppm", "game_speed", "this player's game clock against the server's clock", "ppm"),
-    ("ic.seat.fit_photon_ppm", "game_speed", "this player's shared network clock against the server's clock", "ppm"),
-    ("ic.seat.chain_other_game_ppm", "game_speed",
+    ("ic.seat.cad_step_bucket", "when the time between the other player's updates changed the most", None),
+    ("ic.seat.fit_sw_ppm", "this player's real clock against the server's clock", "ppm"),
+    ("ic.seat.fit_unity_ppm", "this player's game clock against the server's clock", "ppm"),
+    ("ic.seat.fit_photon_ppm", "this player's shared network clock against the server's clock", "ppm"),
+    ("ic.seat.chain_other_game_ppm",
      "the other player's game clock against the server's clock, through this player's real clock", "ppm"),
 ) + tuple(
-    ("ic.seat.fit_%s_%s" % (clock, part), "other", words % name, unit)
+    ("ic.seat.fit_%s_%s" % (clock, part), words % name, unit)
     for clock, name in (("sw", "real clock"), ("unity", "game clock"), ("photon", "shared network clock"))
     for part, words, unit in (
         ("err_ppm", "how exact the reading of this player's %s is", "ppm"),
         ("points", "readings of this player's %s at the server", "count"),
         ("span_ms", "how long this player's %s was read at the server", "ms"))
 ) + (
-    ("ic.seat.post_clock", "other", "the state of the clock stamp the record first came with", None),
-    ("ic.seat.points_unpaired", "other", "points that began without a shared start time", "count"),
-    ("ic.seat.points_over_cap", "other", "points beyond the number the record holds", "count"),
-    ("ic.seat.cost_faults", "other", "errors inside the recording code", "count"),
-    ("ic.seat.omitted", "other", "entries left out of the identity record", "count"),
-    ("ic.point.seat", "other", "which player the point's times are about", None),
-    ("ic.point.index", "other", "the number of the point", None),
-    ("ic.point.paired", "other", "whether both players recorded the point", None),
+    ("ic.seat.post_clock", "the state of the clock stamp the record first came with", None),
+    ("ic.seat.points_unpaired", "points that began without a shared start time", "count"),
+    ("ic.seat.points_over_cap", "points beyond the number the record holds", "count"),
+    ("ic.seat.cost_faults", "errors inside the recording code", "count"),
+    ("ic.seat.omitted", "entries left out of the identity record", "count"),
+    ("ic.point.seat", "which player the point's times are about", None),
+    ("ic.point.index", "the number of the point", None),
+    ("ic.point.paired", "whether both players recorded the point", None),
     # icm_pt_release_pair: in position as the other record saw it, minus release as the player's own record states
-    ("ic.point.release_seen_minus_stated", "game_speed",
+    ("ic.point.release_seen_minus_stated",
      "when the other record saw the player in position, minus when their own record says they could move", "ms"),
-    ("ic.point.input_seen_minus_stated", "game_speed",
+    ("ic.point.input_seen_minus_stated",
      "the player's first input of a point, the other record minus their own", "ms"),
-    ("ic.point.shot_seen_minus_stated", "game_speed",
+    ("ic.point.shot_seen_minus_stated",
      "the player's first shot of a point, the other record minus their own", "ms"),
-    ("ic.point.inpos_expected", "other", "when the player should be in position at a point's start", "ms"),
-    ("ic.point.inpos_late", "game_speed", "how late the player was in position at a point's start", "ms"),
-    ("ic.point.input_after_inpos", "game_speed", "the time from being in position to the first input", "ms"),
-    ("ic.point.move_after_inpos", "game_speed", "the time from being in position to the first movement", "ms"),
+    ("ic.point.inpos_expected", "when the player should be in position at a point's start", "ms"),
+    ("ic.point.inpos_late", "how late the player was in position at a point's start", "ms"),
+    ("ic.point.input_after_inpos", "the time from being in position to the first input", "ms"),
+    ("ic.point.move_after_inpos", "the time from being in position to the first movement", "ms"),
     # IdentityClockCore.PointPkg: first aim change and first movement are read only once the player is in position
-    ("ic.point.seen_aim_first", "game_speed",
+    ("ic.point.seen_aim_first",
      "the first aim movement once in position, from a point's start, as the other game saw it", "ms"),
-    ("ic.point.seen_shot_first", "game_speed", "the first shot after a point's start, as the other game saw it", "ms"),
-    ("ic.point.seen_in_first", "game_speed", "the first input after a point's start, as the other game saw it", "ms"),
-    ("ic.point.seen_move_first", "game_speed",
+    ("ic.point.seen_shot_first", "the first shot after a point's start, as the other game saw it", "ms"),
+    ("ic.point.seen_in_first", "the first input after a point's start, as the other game saw it", "ms"),
+    ("ic.point.seen_move_first",
      "the first movement once in position, from a point's start, as the other game saw it", "ms"),
     # IdentityClockCore.PointPkg reads in-position and first input BEFORE the update that sets them: td_* include
     # the update that put the player in position, gap_max and n_pk the update with their first input
-    ("ic.point.seen_td_max", "other",
+    ("ic.point.seen_td_max",
      "the longest time step the player's updates stated in a point, through the update that put them in position",
      "ms"),
-    ("ic.point.seen_td_sat", "other",
+    ("ic.point.seen_td_sat",
      "updates of a point whose stated time step is at its limit, through the update that put the player in position",
      "count"),
-    ("ic.point.seen_gap_max", "other",
+    ("ic.point.seen_gap_max",
      "the longest time between the player's updates in a point, through the one with their first input", "ms"),
-    ("ic.point.seen_n_pk", "other", "the player's updates received in a point, through the one with their first input",
+    ("ic.point.seen_n_pk", "the player's updates received in a point, through the one with their first input",
      "count"),
-    ("ic.point.seen_dist_start", "other",
+    ("ic.point.seen_dist_start",
      "the player's distance from their start position at the first update of the point the other game received",
      "hundredths of a map unit"),
-    ("ic.point.seen_pub_fps", "other", "the frame rate the player's game published", "frames per second"),
-    ("ic.point.own_map_wait", "game_speed", "the time the player's game waited for the map", "ms"),
-    ("ic.point.own_rel", "game_speed", "when the player's game let them move at a point's start", "ms"),
-    ("ic.point.own_mv_t", "game_speed", "the length of the move to the start position, as the player's game states it",
+    ("ic.point.seen_pub_fps", "the frame rate the player's game published", "frames per second"),
+    ("ic.point.own_map_wait", "the time the player's game waited for the map", "ms"),
+    ("ic.point.own_rel", "when the player's game let them move at a point's start", "ms"),
+    ("ic.point.own_mv_t", "the length of the move to the start position, as the player's game states it",
      "ms"),
-    ("ic.point.own_mv_frames", "other", "the frames of the move to the start position", "count"),
-    ("ic.point.own_mv_ft_max_us", "other", "the longest frame of the move to the start position", "microseconds"),
-    ("ic.point.seen_ps_age", "other", "how old the point's start message was in the other game", "ms"),
-    ("ic.point.own_ps_age", "other", "how old the point's start message was in the player's game", "ms"),
-    ("ic.point.input_arrival_lag", "other", "the time the first input took to arrive", "ms"),
-    ("ic.point.wall_minus_game", "game_speed",
+    ("ic.point.own_mv_frames", "the frames of the move to the start position", "count"),
+    ("ic.point.own_mv_ft_max_us", "the longest frame of the move to the start position", "microseconds"),
+    ("ic.point.seen_ps_age", "how old the point's start message was in the other game", "ms"),
+    ("ic.point.own_ps_age", "how old the point's start message was in the player's game", "ms"),
+    ("ic.point.input_arrival_lag", "the time the first input took to arrive", "ms"),
+    ("ic.point.wall_minus_game",
      "from release to the end of a point, the real time minus the game clock time", "ms"),
 )
 
 # The identity measures that a player's record holds about the OTHER player's
 # game (identity_clock_measures.py marks them OTHER-SEAT-MEASURED). They come
-# from the recording player's record all the same (measure_records); filing
-# reads only their cheat in MEASURES (rule_cheat).
+# from the recording player's record all the same (measure_records).
 OTHER_PLAYER_MEASURES = ("ic.seat.rpc_", "ic.seat.gclk_", "ic.seat.tdg_", "ic.seat.cad_", "ic.seat.chain_")
 
 # Sitting checks (review_measures sitting operators) read match rows by side.
@@ -856,19 +854,6 @@ SITTING_KINDS = {
         "words": ("{num} compared with {den} on one day: at a game, the average over that game and the games "
                   "after it divided by the average over the games before it, tested against the check's range")},
 }
-# (kind, the side measure counted) -> cheat of the player the check is about.
-# Only the counted measure (num, successes) files a sitting check; what it is
-# counted out of (den, trials) never does. Unlisted kinds and sides: other.
-# A player's blocks that stop fewer shots than usual against one opponent:
-# the opponent's game decides whether a shot was blocked. A player's shots
-# that hit less than usual show no cheat of either player.
-SITTING_FILED_BY = ("num", "successes")
-SITTING_CHEAT = {
-    ("sitting.rate_vs_own", "side.shots_hit"): "aimbot",
-    ("sitting.rate_vs_own", "side.blocks_successful"): "auto_block",
-    ("sitting.binomial_vs_own", "side.blocks_successful"): "modified_client",
-    ("sitting.step_ratio", "reporter.observed_batches"): "game_speed",
-}
 REL_WORDS = {"gt": ">", "ge": ">=", "lt": "<", "le": "<=", "eq": "=", "ne": "!="}
 
 # Grade of a check: what happens when it fires (CONTRACT v3 item 1).
@@ -895,69 +880,172 @@ SIDE_UNITS = {"side.opponent_ping_avg": "ms", "row.duration_s": "seconds"}
 
 
 def measure_info(name):
-    """(cheat, words, unit) of one measure name by the longest prefix; a
-    sitting check's side, row or reporter entry by SIDE_WORDS (the sitting
-    kind, not the entry, gives its cheat)."""
+    """(words, unit) of one measure name by the longest prefix; a sitting
+    check's side, row or reporter entry by SIDE_WORDS."""
     if name in SIDE_WORDS:
-        return "other", SIDE_WORDS[name], SIDE_UNITS.get(name, "count")
+        return SIDE_WORDS[name], SIDE_UNITS.get(name, "count")
     best = None
-    for prefix, cheat, words, unit in MEASURES:
+    for prefix, words, unit in MEASURES:
         if name == prefix or (name.startswith(prefix) and (best is None or len(prefix) > len(best[0]))):
             if name == prefix:
-                return cheat, words, unit
-            best = (prefix, cheat, words, unit)
+                return words, unit
+            best = (prefix, words, unit)
     if best is None:
-        return "other", None, None
-    return best[1], best[2], best[3]
+        return None, None
+    return best[1], best[2]
 
 
-# -- The two display columns of the measure table (round rw, method M2) ---------
+# -- Measures as data (round rx, P2) ----------------------------------------------
 #
-# What a value's code allows it to mean at its edges is a COLUMN the display
-# applies, never prose of a row. A test reads each measure's code (the six
-# rule files, read only: a reader's source, the wire layouts' list caps and
-# no-data values) and fails on a row that lacks its column.
-#
-# CAP: measure -> (C, form): the value comes from a list the record keeps at
-# most C entries of (the wire layout refuses a longer one). `count` counts
-# entries of it and `names` is the list itself: at C or more the tab shows "at
-# least N (list kept at most C)"; `sum` adds a field over its entries: always
-# "at least N (summed over a list kept at most C)"; `from` is any other value
-# read from it (a share, a ratio, a first change): "from a list kept at most C".
+# Every value a finding shows goes out as a measure object (finding_item:
+# {name, label, measure, value, unit, state, cap, subset, inputs_state}).
+# Its STATE is computed at read from the stored finding and, where the record
+# it came from is identified (proof I) and still holds the list, from that
+# record:
+#   measured    the value is what was measured
+#   at_cap      the value is a lower bound: the list it was read from was cut
+#               (its count before any filtering reached its cap, the record
+#               counts entries left out, the byte budget trimmed it, a survey
+#               stopped at its file cap)
+#   no_data     nothing was measured: no value, the collector's default where
+#               the stored records cannot tell it from a measured value
+#               (DEFAULT_PRESENCE), a list the record no longer keeps
+#               (purged), or a capped measure read from a record list whose
+#               record is not identified and whose own value does not show
+#               the list's cover (nothing shows the cap was reached)
+#   unreadable  the stored number could not be read
+MEASURE_STATES = ("measured", "at_cap", "no_data", "unreadable")
+
+# CAP: measure -> (C, form, source). The value is read from a list the record
+# keeps at most C entries of (or a survey that stops at C files).
+#   count     counts every entry of the list: the value is the list's count
+#   filtered  counts the entries that pass a test (the count before the test
+#             decides, never the value)
+#   names     a name list built from the list (at_cap: a subset)
+#   sum       adds a field over the entries
+#   from      any other value derived from the list (a share, a ratio, a first
+#             change): measured, with the list's coverage as inputs_state
+# source: the identity record's list that decides, as a key of the record, or
+# (key, index) for a list inside a fixed array, or ("ldir", part) for a folder
+# survey; None when no stored record is read for the measure.
 MEASURE_CAP = {
     # identity_clock_evidence.RECORD_SPEC: plug 16, chk 32, asm 200, gdig 24, hp 48, hp_all owners 16,
-    # rpc_o 64, cost 16, cad_b 360, tdg bins 32
-    "ic.seat.plug_count": (16, "count"), "ic.seat.plug_names": (16, "names"),
-    "ic.seat.chk_runs": (32, "count"), "ic.seat.chk_findings": (32, "count"), "ic.seat.chk_not_run": (32, "count"),
-    "ic.seat.chk_boots": (32, "count"), "ic.seat.chk_first_change_moment": (32, "from"),
-    "ic.seat.asm_names": (200, "names"), "ic.seat.asm_origin_other": (200, "count"),
-    "ic.seat.asm_origin_none": (200, "count"), "ic.seat.asm_origin_unreadable": (200, "count"),
-    "ic.seat.gdig_listed": (24, "count"), "ic.seat.gdig_ok": (24, "count"), "ic.seat.gdig_not_ok": (24, "count"),
-    "ic.seat.gdig_unregistered": (24, "count"),
-    "ic.seat.hp_foreign_methods": (48, "count"), "ic.seat.hp_owner_names": (48, "from"),
-    "ic.seat.hp_all_owner_names": (16, "names"),
-    "ic.seat.rpc_names": (64, "names"), "ic.seat.rpc_total": (64, "sum"),
-    "ic.seat.cost_faults": (16, "sum"),
-    "ic.seat.cad_step_ratio": (360, "from"), "ic.seat.cad_step_bucket": (360, "from"),
-    "ic.seat.tdg_unexplained_share": (32, "from"),
+    # rpc_o 64, cost 16, cad_b 360, tdg bins 32; IdentityClockCore.FILES_MAX 512 per folder survey
+    "ic.seat.plug_count": (16, "count", "plug"), "ic.seat.plug_names": (16, "names", "plug"),
+    "ic.seat.chk_runs": (32, "count", "chk"), "ic.seat.chk_findings": (32, "filtered", "chk"),
+    "ic.seat.chk_not_run": (32, "filtered", "chk"), "ic.seat.chk_boots": (32, "filtered", "chk"),
+    "ic.seat.chk_first_change_moment": (32, "from", "chk"),
+    "ic.seat.asm_names": (200, "names", "asm"), "ic.seat.asm_origin_other": (200, "filtered", "asm"),
+    "ic.seat.asm_origin_none": (200, "filtered", "asm"), "ic.seat.asm_origin_unreadable": (200, "filtered", "asm"),
+    "ic.seat.gdig_listed": (24, "count", "gdig"), "ic.seat.gdig_ok": (24, "filtered", "gdig"),
+    "ic.seat.gdig_not_ok": (24, "filtered", "gdig"), "ic.seat.gdig_unregistered": (24, "filtered", "gdig"),
+    "ic.seat.hp_foreign_methods": (48, "filtered", "hp"), "ic.seat.hp_owner_names": (48, "names", "hp"),
+    "ic.seat.hp_all_owner_names": (16, "names", ("hp_all", 2)),
+    "ic.seat.rpc_names": (64, "names", "rpc_o"), "ic.seat.rpc_total": (64, "sum", "rpc_o"),
+    "ic.seat.cost_faults": (16, "sum", "cost"),
+    "ic.seat.cad_step_ratio": (360, "from", "cad_b"), "ic.seat.cad_step_bucket": (360, "from", "cad_b"),
+    "ic.seat.tdg_unexplained_share": (32, "from", ("tdg", 2)),
+    "ic.seat.ldir_plugins_files": (512, "count", ("ldir", "plugins")),
+    "ic.seat.ldir_patchers_files": (512, "count", ("ldir", "patchers")),
     # seat_evidence.RECORD_SPEC: blk_sent, blk_recv, hit_recv at most LIST_CAP (160) each
-    "seat.blocks_unrecorded_by_other": (160, "count"),
-    # card_measures W["caps"]: sl 16 (a hand), ap 64, hd 40, ph 40
-    "b4.hand.dup": (16, "count"), "b4.hand.unres": (16, "count"), "b4.hand.notpool": (16, "count"),
-    "b4.hand.w0": (16, "count"), "b4.app.unpaired": (64, "count"), "b4.app.offline": (64, "count"),
-    "b4.rec.hands": (40, "count"), "b4.rec.notrun_hands": (40, "count"), "b4.ph.last": (40, "from"),
+    "seat.blocks_unrecorded_by_other": (160, "filtered", None),
+    # card_measures W["caps"]: sl 16 (a hand's slots), ap 64, hd 40, ph 40
+    "b4.hand.dup": (16, "filtered", None), "b4.hand.unres": (16, "filtered", None),
+    "b4.hand.notpool": (16, "filtered", None), "b4.hand.w0": (16, "filtered", None),
+    "b4.hand.heldrej": (16, "filtered", None),
+    "b4.app.unpaired": (64, "filtered", None), "b4.app.offline": (64, "filtered", None),
+    "b4.rec.hands": (40, "count", None), "b4.rec.notrun_hands": (40, "filtered", None),
+    "b4.ph.last": (40, "from", None),
     # combat_measures W["recent_hits"]: a death keeps its 3 most recent hits
-    "death.boundary.recent_hits": (3, "count"), "death.boundary.push_unlisted": (3, "count"),
+    "death.boundary.recent_hits": (3, "count", None), "death.boundary.push_unlisted": (3, "filtered", None),
 }
-# SENTINEL: measure -> the value its code writes for "no data"; the tab shows
-# "no data" for it. combat_measures W["gap_none"] stands in CombatEvidenceCore's
-# tot_s/tot_o row when no magazine emptied, and the generated reader passes it.
-MEASURE_SENTINEL = {
-    "rec.tot_s.gap_minus_rexp_min": -600001,
-    "rec.tot_o.gap_minus_rexp_min": -600001,
+# The identity lists the record's byte budget trims (identity_clock_evidence.IC_TRIM, pinned by a test): a list
+# of these can be cut below its cap, counted in the record's `omit`.
+IC_TRIMMED = ("asm", "cad_b", "rpc_o", "hp", "ldir")
+# Name measures whose value IS their record list, sorted (identity_clock_measures icm_plug_names,
+# icm_hp_all_owner_names), of a list the byte budget never trims: its own length decides.
+NAMES_ARE_THE_LIST = ("ic.seat.plug_names", "ic.seat.hp_all_owner_names")
+# DEFAULT: measure -> (the value its collector writes when nothing was
+# measured, PRESENCE). A value equal to the default goes out as no_data only
+# when the stored records cannot tell it from a measured value: PRESENCE is
+# None when nothing stored can (the reason is on the row), else a key of
+# DEFAULT_PRESENCE, whose test over the records the value came from shows
+# that the collector ran and wrote the field; when it holds, the default is a
+# measured value.
+MEASURE_DEFAULT = {
+    # combat_measures W["gap_none"]: no magazine emptied; no combat record is read for a finding
+    "rec.tot_s.gap_minus_rexp_min": (-600001, None),
+    "rec.tot_o.gap_minus_rexp_min": (-600001, None),
+    # CombatEvidence.cs: the measuring player's position unavailable leaves the angle 0 (the presence bit is owed
+    # to the next client release with the rule-set batch); no combat record is read for a finding
+    "b3.tb.ang_to_me": (0, None),
+    # SeatEvidenceCore.Drift: fewer than two points give a rate of 0, and the record's drift keeps the count
+    "game.drift_first": (0, "seat_pair_drift"), "game.drift_second": (0, "seat_pair_drift"),
+    "game.drift_sum": (0, "seat_pair_drift"),
+    # SeatEvidenceCore.Percentile of an empty gap list is 0; the record keeps no count of the gaps
+    "seat.cadence_interval_median": (0, None),
+    # review_measures.blocks_missing writes 0 when the received list is cut or the player has no stamp
+    "seat.blocks_unrecorded_by_other": (0, "seat_pair_blocks"),
+    # IdentityClockEvidence.cs: an unread rate (-1) is clamped into the wire's 0..1000; the record keeps nothing
+    # else of the read
+    "ic.seat.ser_rate_start": (0, None), "ic.seat.ser_rate_end": (0, None),
+    # IdentityClockCore: no clock pair read gives a span of 0, and the record's gclk keeps the pair count
+    "ic.seat.gclk_span_ms": (0, "ic_gclk_pairs"),
+    # CardDrawEvidenceCore: the dealer's role unknown; -1 is no role code
+    "b4.ph.role": (-1, None),
 }
+# Positions inside the records the presence tests read (pinned by tests against their specs):
+# seat_evidence.RECORD_SPEC "drift" = [rate, points, jumps]; identity_clock_measures.ICM_FIELDS["gclk"] =
+# (rate_cppm, pairs, span_ms).
+SEAT_DRIFT_POINTS_AT = 1
+GCLK_PAIRS_AT = 1
+
+
+def _count_at(v, i):
+    return v[i] if isinstance(v, list) and len(v) > i and _is_count(v[i]) else None
+
+
+def _seat_list_whole(r, key):
+    """True when seat record `r` keeps its list `key` and counts none of it left out."""
+    omit = r.get("omit") if isinstance(r, dict) else None
+    return (isinstance(r, dict) and isinstance(r.get(key), list) and isinstance(omit, dict)
+            and _whole(omit.get(key)) and omit.get(key) == 0)
+
+
+def _pair_blocks(rec, pair):
+    """Both seat records keep whole block lists (sent and received), and each
+    has a sent block or a received hit: blocks_missing then reached its count
+    whichever record is the measured seat, and the count is of a whole list."""
+    return pair is not None and len(pair) == 2 and all(
+        _seat_list_whole(r, "blk_sent") and _seat_list_whole(r, "blk_recv") and isinstance(r.get("hit_recv"), list)
+        and (len(r["blk_sent"]) + len(r["hit_recv"])) > 0 for r in pair)
+
+
+def _pair_drift(rec, pair):
+    """Both seat records' drift fits have two or more points (a fit over
+    distinct buckets then has a slope; the rate it wrote is measured)."""
+    return pair is not None and len(pair) == 2 and all(
+        isinstance(r, dict) and (_count_at(r.get("drift"), SEAT_DRIFT_POINTS_AT) or 0) >= 2 for r in pair)
+
+
+def _ic_gclk_pairs(rec, pair):
+    """The identity record (proof I) read at least one clock pair."""
+    return isinstance(rec, dict) and (_count_at(rec.get("gclk"), GCLK_PAIRS_AT) or 0) >= 1
+
+
+# PRESENCE key -> (plain words of what shows a measurement, its test over (rec, pair)): `rec` the identity record
+# proof I names, `pair` the finding's two seat records (seat_orders' pair read), each None when not read.
+DEFAULT_PRESENCE = {
+    "seat_pair_blocks": ("both players' records keep whole block lists and each has a block or hit stamp",
+                         _pair_blocks),
+    "seat_pair_drift": ("both players' records fitted their clock drift over two or more points", _pair_drift),
+    "ic_gclk_pairs": ("the player's record read at least one clock pair", _ic_gclk_pairs),
+}
+# The measures whose state reads the finding's two seat records.
+PAIR_MEASURES = tuple(sorted(n for n, (_d, pr) in MEASURE_DEFAULT.items() if pr in ("seat_pair_blocks",
+                                                                                    "seat_pair_drift")))
 # Readers whose code reads a no-data value but never returns it (why, per row).
-MEASURE_SENTINEL_READ = {
+MEASURE_DEFAULT_READ = {
     "b3.top.mask": "an unscanned mask (WA mask_unknown) answers no value",
     "b4.hand.picked": "compares the pick with W pk_none; the value is 1 or 0",
 }
@@ -976,159 +1064,30 @@ MEASURE_UNCAPPED = {
     "ic.seat.omitted": "adds the record's own counts of entries left out",
     "ic.seat.asm_omitted": "reads the record's own count of entries left out, not the list",
 }
-NO_DATA_WORDS = "no data"
-
-
-# -- The class column of the measure table (round rw, M1 ruling) -----------------
-#
-# Every MEASURES row is in exactly one of these two sets, decided row by row
-# (never from a name): CONTEXT for a measure that only gates or describes what
-# was measured (sample counts, state and phase guards, coverage and recorded
-# flags, durations, baselines, settings), EVIDENCE for one that shows a cheat
-# or a disagreement of the records. Filing reads only the evidence measures
-# (rule_cheats_read). A test fails on a row in neither set or in both.
-MEASURE_CONTEXT = frozenset({
-    "b1.hist.compatible", "b1.hist.meas_volleys", "b1.hist.self_volleys", "b1.react.account", "b2.cycle.account",
-    "b2.cycle.end", "b2.cycle.mag_plus_regen", "b2.cycle.pid0", "b2.cycle.regen", "b2.cycle.regen_stated",
-    "b2.cycle.rexp", "b2.cycle.tail", "b2.cycle.units", "b2.ivl.account", "b2.ivl.cexp_min", "b2.ivl.refreshes",
-    "b2.ivl.vexp", "b2.regen.stream_whole", "b2.shot.owner_gate_flags", "b2.stat.meas.as", "b2.stat.meas.auto",
-    "b2.stat.meas.bursts", "b2.stat.meas.cexp", "b2.stat.meas.charge", "b2.stat.meas.lock", "b2.stat.meas.mag",
-    "b2.stat.meas.mult", "b2.stat.meas.nproj", "b2.stat.meas.refresh", "b2.stat.meas.regen", "b2.stat.meas.rexp",
-    "b2.stat.meas.rt", "b2.stat.meas.rta", "b2.stat.meas.rtm", "b2.stat.meas.spr", "b2.stat.meas.tbb",
-    "b2.stat.meas.tmpl", "b2.stat.self.as", "b2.stat.self.auto", "b2.stat.self.bursts", "b2.stat.self.cexp",
-    "b2.stat.self.charge", "b2.stat.self.lock", "b2.stat.self.mag", "b2.stat.self.mult", "b2.stat.self.nproj",
-    "b2.stat.self.refresh", "b2.stat.self.regen", "b2.stat.self.rexp", "b2.stat.self.rt", "b2.stat.self.rta",
-    "b2.stat.self.rtm", "b2.stat.self.spr", "b2.stat.self.tbb", "b2.stat.self.tmpl", "b3.bounce.nearer",
-    "b3.counts", "b3.hm.packages", "b3.top.dt", "b3.top.mask", "b3.top.speed", "b3.vchange.cause", "b4.game.paired",
-    "b4.game.records", "b4.hand.deal", "b4.hand.eligible", "b4.hand.meas", "b4.hand.n", "b4.hand.n_exp",
-    "b4.hand.n_reg", "b4.hand.notrun", "b4.hand.phase", "b4.hand.picked", "b4.hand.recorder", "b4.pair.deal",
-    "b4.pair.n", "b4.pair.phase", "b4.pair.unpair", "b4.ph.last", "b4.ph.phase", "b4.ph.recorder", "b4.ph.role",
-    "b4.rar.exp.common", "b4.rar.exp.rare", "b4.rar.exp.uncommon", "b4.rar.games", "b4.rar.hands", "b4.rar.meas",
-    "b4.rar.notrun", "b4.rar.paired", "b4.rar.slots", "b4.rar.var.common", "b4.rar.var.rare", "b4.rar.var.uncommon",
-    "b4.rec.census", "b4.rec.cut", "b4.rec.hands", "b4.rec.inc", "b4.rec.index", "b4.rec.notrun_hands",
-    "b4.rec.uncovered", "b5.chain.hp_to_frame", "b5.contact.contact_to_decision", "b5.ctl.cd", "b5.ctl.cd_c",
-    "b5.ctl.fr", "b5.ctl.gap_prev", "b5.ctl.gap_prev_s", "b5.ctl.len_cg", "b5.ctl.len_g", "b5.ctl.o_pred",
-    "b5.ctl.press", "b5.ctl.scale_pm", "b5.ctl.started", "b5.ctl.ta", "b5.pair.frame_bound", "b5.push.mass",
-    "b5.refused.cd", "b5.refused.since_prev", "death.boundary.cause", "death.boundary.edge",
-    "death.boundary.recent_hits", "game.age_sum_buckets", "game.age_sum_budget", "game.age_sum_median",
-    "game.age_sum_min_median", "game.drift_sign", "ic.point.index", "ic.point.inpos_expected",
-    "ic.point.input_arrival_lag", "ic.point.own_map_wait", "ic.point.own_mv_frames", "ic.point.own_mv_ft_max_us",
-    "ic.point.own_mv_t", "ic.point.own_ps_age", "ic.point.own_rel", "ic.point.paired", "ic.point.seat",
-    "ic.point.seen_dist_start", "ic.point.seen_gap_max", "ic.point.seen_n_pk", "ic.point.seen_ps_age",
-    "ic.point.seen_pub_fps", "ic.point.seen_td_max", "ic.point.seen_td_sat", "ic.seat.aload_disk_state",
-    "ic.seat.asm_omitted", "ic.seat.asm_origin_unreadable", "ic.seat.asm_total", "ic.seat.build_source",
-    "ic.seat.cad_step_bucket", "ic.seat.chk_boots", "ic.seat.chk_first_change_moment", "ic.seat.chk_not_run",
-    "ic.seat.chk_runs", "ic.seat.conn_ranges", "ic.seat.cost_faults", "ic.seat.fit_photon_err_ppm",
-    "ic.seat.fit_photon_points", "ic.seat.fit_photon_span_ms", "ic.seat.fit_sw_err_ppm", "ic.seat.fit_sw_points",
-    "ic.seat.fit_sw_span_ms", "ic.seat.fit_unity_err_ppm", "ic.seat.fit_unity_points", "ic.seat.fit_unity_span_ms",
-    "ic.seat.gclk_pairs", "ic.seat.gclk_span_ms", "ic.seat.gdig_listed", "ic.seat.gdig_ok",
-    "ic.seat.hp_all_patched", "ic.seat.index", "ic.seat.ldir_patchers_state", "ic.seat.ldir_plugins_state",
-    "ic.seat.ldir_truncated", "ic.seat.omitted", "ic.seat.points_over_cap", "ic.seat.points_unpaired",
-    "ic.seat.post_clock", "ic.seat.proc_not_run_total", "ic.seat.ser_rate_end", "ic.seat.ser_rate_start",
-    "ic.seat.tdg_n", "ic.seat.tdg_sat", "rec.a1_tot.b5_h", "rec.a1_tot.rx_on_o", "rec.a1_tot.rx_on_s",
-    "rec.a1_tot.rx_samples", "rec.b5_tot.contacts", "rec.b5_tot.other_blocks", "rec.b5_tot.own_blocks",
-    "rec.b5_tot.own_refused", "rec.caps", "rec.cost.calls", "rec.cost.faults", "rec.cost.max_us",
-    "rec.cost.total_us", "rec.cost_a1.calls", "rec.cost_a1.faults", "rec.cost_a1.max_us", "rec.cost_a1.total_us",
-    "rec.drop.aim", "rec.drop.c_outside", "rec.drop.c_unpaired", "rec.drop.force_unkeyed", "rec.drop.mask",
-    "rec.drop.mask_unscanned", "rec.drop.pack", "rec.drop.push_expired", "rec.drop.ray_full", "rec.drop.res",
-    "rec.drop.res_incomparable", "rec.drop.res_mask_unknown", "rec.drop.unkeyed", "rec.drop.vol_o",
-    "rec.drop.vol_s", "rec.drop.wait", "rec.faults", "rec.frame_p50_us", "rec.l_hat", "rec.listed",
-    "rec.omitted.b5_c", "rec.omitted.b5_h", "rec.omitted.b5_o", "rec.omitted.b5_r", "rec.omitted.b5_s",
-    "rec.omitted.bd_o", "rec.omitted.bd_s", "rec.omitted.bsel", "rec.omitted.ch_o", "rec.omitted.ch_s",
-    "rec.omitted.cx_o", "rec.omitted.cx_s", "rec.omitted.gun_o", "rec.omitted.gun_s", "rec.omitted.ivl_o",
-    "rec.omitted.ivl_s", "rec.omitted.p3ht", "rec.omitted.p3tb", "rec.omitted.p3top", "rec.omitted.push_o",
-    "rec.omitted.push_s", "rec.omitted.rx_o", "rec.omitted.rx_s", "rec.omitted.sh_o", "rec.omitted.sh_s",
-    "rec.omitted.tb", "rec.omitted.vchg", "rec.p3n.edge", "rec.p3n.evicted", "rec.p3n.hits_checked", "rec.p3n.seen",
-    "rec.p3n.steer", "rec.p3n.sync", "rec.p3n.target", "rec.p3self.own", "rec.p3self.own_target_bounces",
-    "rec.p3self.steer_a", "rec.p3self.steer_b", "rec.p3self.steer_c", "rec.p3self.steer_d", "rec.p3self.steer_e",
-    "rec.p3self.steer_f", "rec.p3self.steer_g", "rec.p3self.steer_h", "rec.r_tot.bsel", "rec.r_tot.chain_other",
-    "rec.r_tot.chain_own", "rec.r_tot.death_other", "rec.r_tot.death_own", "rec.r_tot.push_other",
-    "rec.r_tot.push_own", "rec.r_tot.vchg", "rec.t0", "rec.t0_src", "rec.tb_tot.clamp", "rec.tb_tot.frames",
-    "rec.tb_tot.game", "rec.tb_tot.points", "rec.tb_tot.ramp", "rec.tb_tot.real", "rec.tb_tot.slow",
-    "rec.tb_tot.srv", "rec.tot_o.atk_msg", "rec.tot_o.atk_noinit", "rec.tot_o.cx_n", "rec.tot_o.cx_units",
-    "rec.tot_o.cx_volleys", "rec.tot_o.cycles", "rec.tot_o.emit", "rec.tot_o.gate", "rec.tot_o.noammo",
-    "rec.tot_o.rf_idle", "rec.tot_o.separate", "rec.tot_o.units", "rec.tot_o.volleys", "rec.tot_s.atk_msg",
-    "rec.tot_s.atk_noinit", "rec.tot_s.cx_n", "rec.tot_s.cx_units", "rec.tot_s.cx_volleys", "rec.tot_s.cycles",
-    "rec.tot_s.emit", "rec.tot_s.gate", "rec.tot_s.noammo", "rec.tot_s.rf_idle", "rec.tot_s.separate",
-    "rec.tot_s.units", "rec.tot_s.volleys", "seat.build_commit", "seat.build_variant", "seat.build_version",
-    "seat.cadence_interval_median", "seat.decided_hits", "seat.index", "seat.observed_hits",
-    "seat.other_received_hits", "seat.published_fps", "seat.published_hits", "seat.rounds_match",
-    "seat.rounds_recorded", "tb.point.clamp", "tb.point.dt_max_us", "tb.point.dt_med_us", "tb.point.frames",
-    "tb.point.game", "tb.point.ps", "tb.point.ramp", "tb.point.real", "tb.point.slow", "tb.point.srv",
-})
-MEASURE_EVIDENCE = frozenset({
-    "b1.react.aim_on", "b1.react.err", "b1.react.first", "b2.atk.d_count", "b2.cycle.excess", "b2.cycle.gap_first",
-    "b2.cycle.gap_second", "b2.cycle.gap_third", "b2.cycle.in_rl", "b2.cycle.partner_absent", "b2.cycle.why",
-    "b2.direction.case", "b2.direction.differs_by", "b2.ivl.gmin", "b2.ivl.vmax", "b2.refill.", "b2.refill.d_rl_g",
-    "b2.refill.d_rl_r", "b2.refill.d_rl_s", "b2.refill.d_st_end", "b2.refill.meas_only_units",
-    "b2.refill.meas_rl_g", "b2.refill.meas_rl_r", "b2.refill.meas_rl_s", "b2.refill.owner_only_units",
-    "b2.refill.self_rl_g", "b2.refill.self_rl_r", "b2.refill.self_rl_s", "b2.regen.amt", "b2.regen.gap_g",
-    "b2.regen.gap_r", "b2.regen.gap_s", "b2.shot.absent", "b2.shot.d_ammo", "b2.shot.d_counter", "b2.shot.d_first",
-    "b2.shot.d_reloading", "b2.shot.owner_since", "b2.stat.d_as", "b2.stat.d_auto", "b2.stat.d_bursts",
-    "b2.stat.d_cexp", "b2.stat.d_charge", "b2.stat.d_lock", "b2.stat.d_mag", "b2.stat.d_mult", "b2.stat.d_nproj",
-    "b2.stat.d_refresh", "b2.stat.d_regen", "b2.stat.d_rexp", "b2.stat.d_rt", "b2.stat.d_rta", "b2.stat.d_rtm",
-    "b2.stat.d_spr", "b2.stat.d_tbb", "b2.stat.d_tmpl", "b2.stat.fields_differing", "b2.totals.d_units",
-    "b3.bounce.meas_gap", "b3.bounce.target", "b3.hm.hist", "b3.hm.max_ratio_pm", "b3.hm.ratio_pm",
-    "b3.tb.ang_to_me", "b3.tb.gap", "b3.tb.has_retarget", "b3.tb.min_gap", "b3.top.ang", "b3.top.d_along",
-    "b3.top.d_perp", "b3.vchange.turn_mrad", "b4.app.offline", "b4.app.unpaired", "b4.hand.ds0", "b4.hand.dup",
-    "b4.hand.heldrej", "b4.hand.notpool", "b4.hand.size", "b4.hand.spo", "b4.hand.spx", "b4.hand.unres",
-    "b4.hand.w0", "b4.pair.held", "b4.pair.pick", "b4.pair.slot", "b4.pair.spawn", "b4.ph.dvp", "b4.ph.notdone",
-    "b4.ph.picker", "b4.pick.out", "b4.pick.slot", "b4.pick.who", "b4.rar.dev.common", "b4.rar.dev.rare",
-    "b4.rar.dev.uncommon", "b4.rar.obs.common", "b4.rar.obs.rare", "b4.rar.obs.uncommon", "b4.rec.conflict",
-    "b4.rec.unreg", "b4.report.picks.meas.rec", "b4.report.picks.meas.rep", "b4.report.picks.self.rec",
-    "b4.report.picks.self.rep", "b4.sc.k", "b4.sc.norule", "b4.sc.open", "b4.sc.rule",
-    "b5.chain.decision_to_screen", "b5.chain.dmg_transit", "b5.chain.msg_transit", "b5.contact.own_since",
-    "b5.contact.pred_since", "b5.contact.since_c", "b5.contact.since_ms", "b5.ctl.reopen", "b5.ctl.reopen_c",
-    "b5.pair.d_len", "b5.pair.d_len_g", "b5.pair.d_open", "b5.pair.d_pred_hi", "b5.pair.d_pred_lo", "b5.push.d_fx",
-    "b5.push.d_fy", "b5.push.d_vax", "b5.push.d_vay", "death.boundary.d_px", "death.boundary.push_unlisted",
-    "game.age_sum_excess", "game.drift_first", "game.drift_second", "game.drift_sum", "ic.point.inpos_late",
-    "ic.point.input_after_inpos", "ic.point.input_seen_minus_stated", "ic.point.move_after_inpos",
-    "ic.point.release_seen_minus_stated", "ic.point.seen_aim_first", "ic.point.seen_in_first",
-    "ic.point.seen_move_first", "ic.point.seen_shot_first", "ic.point.shot_seen_minus_stated",
-    "ic.point.wall_minus_game", "ic.seat.aload_mvid_differs", "ic.seat.asm_added", "ic.seat.asm_dynamic",
-    "ic.seat.asm_names", "ic.seat.asm_origin_none", "ic.seat.asm_origin_other", "ic.seat.asm_removed",
-    "ic.seat.build_header_match", "ic.seat.build_registered", "ic.seat.build_relayed_match",
-    "ic.seat.cad_step_ratio", "ic.seat.chain_other_game_ppm", "ic.seat.chk_findings", "ic.seat.conn_class",
-    "ic.seat.fit_photon_ppm", "ic.seat.fit_sw_ppm", "ic.seat.fit_unity_ppm", "ic.seat.gclk_rate_ppm",
-    "ic.seat.gdig_not_ok", "ic.seat.gdig_unregistered", "ic.seat.hp_all_owner_names", "ic.seat.hp_foreign_methods",
-    "ic.seat.hp_owner_names", "ic.seat.ldir_patchers_files", "ic.seat.ldir_plugins_files", "ic.seat.plug_count",
-    "ic.seat.plug_names", "ic.seat.proc_findings_total", "ic.seat.record_conflict", "ic.seat.rpc_names",
-    "ic.seat.rpc_total", "ic.seat.send_cfg_changes", "ic.seat.tdg_unexplained_share", "rec.a1sum",
-    "rec.b5_tot.contacts_in_own_window", "rec.b5_tot.copy_starts_failed", "rec.b5_tot.other_gaps_below_cd",
-    "rec.b5_tot.own_gaps_below_cd", "rec.tb_tot.base_changes", "rec.tot_o.gap_minus_rexp_min", "rec.tot_o.inits_rl",
-    "rec.tot_o.sum_excess", "rec.tot_o.why_found_reloading", "rec.tot_o.why_gate_reloading",
-    "rec.tot_o.why_in_reload", "rec.tot_o.why_over_mag", "rec.tot_o.why_short_gap", "rec.tot_s.gap_minus_rexp_min",
-    "rec.tot_s.inits_rl", "rec.tot_s.sum_excess", "rec.tot_s.why_found_reloading", "rec.tot_s.why_gate_reloading",
-    "rec.tot_s.why_in_reload", "rec.tot_s.why_over_mag", "rec.tot_s.why_short_gap", "seat.blocks_case_a_late",
-    "seat.blocks_case_b", "seat.blocks_case_c", "seat.blocks_unrecorded_by_other", "seat.build_differs",
-    "seat.build_header_match", "seat.build_registered", "seat.build_relayed_match", "seat.compat", "seat.dll_state",
-    "seat.record_conflict", "seat.shooter_block_faults", "tb.point.base", "tb.point.game_real", "tb.point.srv_real",
-})
-
-
-def measure_class(name):
-    """"context" or "evidence" for a measure, by the MEASURES row its name
-    falls under (the longest prefix, as measure_info); None for a name no
-    row covers."""
-    best = None
-    for p, _c, _w, _u in MEASURES:
-        if name.startswith(p) and (best is None or len(p) > len(best)):
-            best = p
-    if best is None:
-        return None
-    if best in MEASURE_CONTEXT:
-        return "context"
-    return "evidence" if best in MEASURE_EVIDENCE else None
+# The identity lists a purge removes (identity_clock_evidence.ICE_PURGED_LISTS, pinned by a test) and the
+# measures read from them: once the record no longer keeps the list, the measure is no_data ("not kept").
+IC_PURGED = ("asm", "ldir", "hp", "rpc_o", "cad_b", "pt_s", "pt_o")
+PURGED_SOURCE = {"ic.seat.asm_": "asm", "ic.seat.ldir_": "ldir", "ic.seat.hp_foreign_methods": "hp",
+                 "ic.seat.hp_owner_names": "hp", "ic.seat.rpc_": "rpc_o", "ic.seat.cad_": "cad_b",
+                 "ic.point.": ("pt_s", "pt_o")}
 
 
 def measure_cap(name):
-    """(C, form) of a measure's CAP row, or None."""
+    """(C, form, source) of a measure's CAP row, or None."""
     return MEASURE_CAP.get(name)
 
 
-def measure_sentinel(name):
-    """The no-data value of a measure's SENTINEL row, or None."""
-    return MEASURE_SENTINEL.get(name)
+def measure_default(name):
+    """The collector default of a measure's DEFAULT row, or None."""
+    got = MEASURE_DEFAULT.get(name)
+    return None if got is None else got[0]
+
+
+def default_presence_words(name):
+    """The plain words of what shows a measurement of a measure's default, or
+    None (no DEFAULT row, or the records cannot tell: the default is no_data)."""
+    got = MEASURE_DEFAULT.get(name)
+    return None if got is None or got[1] is None else DEFAULT_PRESENCE[got[1]][0]
 
 
 def _cap_doc(name):
@@ -1140,30 +1099,113 @@ def _whole(v):
     return isinstance(v, int) and not isinstance(v, bool)
 
 
-def number_words(name, value):
-    """{value, value_words, no_data, cap} of one shown value of measure
-    `name`, by its two columns: the SENTINEL value is no number ("no data",
-    value None); at its CAP a count or a name list is "at least N (list kept
-    at most C)", a sum is "at least N (summed over a list kept at most C)" at
-    every value, any other value read from the list says so."""
-    out = {"value": value, "value_words": None, "no_data": False, "cap": None}
-    s = measure_sentinel(name)
-    if s is not None and _whole(value) and value == s:
-        return dict(out, value=None, value_words=NO_DATA_WORDS, no_data=True)
+def _is_count(v):
+    return _whole(v) and v >= 0
+
+
+def _purged_key(name):
+    for prefix, key in PURGED_SOURCE.items():
+        if name.startswith(prefix):
+            return key
+    return None
+
+
+def list_cover(rec, source, cap):
+    """"whole" or "at_cap" of the list `source` of a decoded identity
+    record `rec` (a dict), against `cap`: at_cap when its count
+    before any filtering reached the cap, the record counts entries of it
+    left out (`omit`, the byte budget included), or a folder survey says it
+    stopped (its truncated bit, or the file count at the cap). A source the
+    record does not hold, or holds in a shape that cannot be read: at_cap
+    (the weaker claim; a purged list is measure_value's no_data first)."""
+    omit = rec.get("omit") if isinstance(rec.get("omit"), dict) else {}
+    if isinstance(source, tuple) and source[0] == "ldir":
+        part = rec.get("ldir")
+        part = part.get(source[1]) if isinstance(part, dict) else None
+        if not isinstance(part, list) or len(part) < 3 or not _is_count(part[1]):
+            return "at_cap"
+        return "at_cap" if part[2] or part[1] >= cap else "whole"
+    key, idx = (source, None) if isinstance(source, str) else source
+    lst = rec.get(key)
+    if idx is not None:
+        lst = lst[idx] if isinstance(lst, list) and len(lst) > idx else None
+    if not isinstance(lst, list):
+        return "at_cap"
+    n_omit = omit.get(key, 0) if key in IC_TRIMMED else 0
+    if not _is_count(n_omit) or n_omit > 0 or len(lst) >= cap:
+        return "at_cap"
+    return "whole"
+
+
+def _number_unreadable(v):
+    """True for a stored value that is, or holds, a number no float can hold
+    (a 400-digit integer) or one that is not finite."""
+    if isinstance(v, list):
+        return any(_number_unreadable(x) for x in v)
+    if isinstance(v, dict):
+        return any(_number_unreadable(x) for x in v.values())
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return False
+    try:
+        f = float(v)
+    except (OverflowError, ValueError):
+        return True
+    return _cp_not_finite(f)
+
+
+def _readable_part(v):
+    """`v` with every number _number_unreadable finds replaced by None,
+    inside lists and objects too (a bare number: None)."""
+    if isinstance(v, list):
+        return [_readable_part(x) for x in v]
+    if isinstance(v, dict):
+        return {k: _readable_part(x) for k, x in v.items()}
+    return None if _number_unreadable(v) else v
+
+
+def measure_value(name, raw, rec=None, pair=None):
+    """(value, state, cap, subset, inputs_state) of one stored value of
+    measure `name`. `rec` is the decoded identity record the value came from
+    when proof I identifies it (and the read holds it), else None; `pair` the
+    finding's two decoded seat records when seat_orders read them (a check
+    showing a PAIR_MEASURES measure), else None."""
+    if raw is None or raw is _ABSENT:
+        return None, "no_data", None, False, None
+    if _number_unreadable(raw):
+        # a list or an object keeps its readable parts (r2 XS C7); the state says a part could not be read
+        return _readable_part(raw), "unreadable", None, False, None
+    dflt = MEASURE_DEFAULT.get(name)
+    if dflt is not None and _whole(raw) and raw == dflt[0]:
+        if dflt[1] is None or not DEFAULT_PRESENCE[dflt[1]][1](rec, pair):
+            return None, "no_data", None, False, None          # the records cannot tell it from a measurement
+    pk = _purged_key(name)
+    if pk is not None and isinstance(rec, dict) and all(k not in rec for k in ((pk,) if isinstance(pk, str) else pk)):
+        return None, "no_data", None, False, None              # the record no longer keeps the list
     got = measure_cap(name)
     if got is None:
-        return out
-    c, form = got
-    out["cap"] = c
-    if form == "count" and _whole(value) and value >= c:
-        out["value_words"] = "at least %d (list kept at most %d)" % (value, c)
-    elif form == "names" and isinstance(value, list) and len(value) >= c:
-        out["value_words"] = "at least %d names (list kept at most %d)" % (len(value), c)
-    elif form == "sum" and _whole(value):
-        out["value_words"] = "at least %d (summed over a list kept at most %d)" % (value, c)
-    elif form == "from" and value is not None:
-        out["value_words"] = "from a list kept at most %d" % c
-    return out
+        return raw, "measured", None, False, None
+    c, form, source = got
+    if name == "seat.blocks_unrecorded_by_other" and _pair_blocks(rec, pair):
+        cover = "whole"             # both records keep every block entry: the count is of whole lists
+    elif isinstance(rec, dict) and source is not None:
+        cover = list_cover(rec, source, c)
+    elif form == "count" and _is_count(raw) and raw >= c:
+        cover = "at_cap"            # the value itself shows its list reached the cap
+    elif form == "count" and _is_count(raw) and (source is None or (isinstance(source, str)
+                                                                    and source not in IC_TRIMMED)):
+        cover = "whole"             # the value is the count of a list no budget trims
+    elif name in NAMES_ARE_THE_LIST and isinstance(raw, list):
+        cover = "at_cap" if len(raw) >= c else "whole"      # the value is the (uncut-by-budget) list itself
+    elif source is None:
+        cover = "at_cap"            # no stored record keeps the list: the value is read as a lower bound
+    else:
+        cover = None                # its record is not identified and the value does not show the cover
+    if form == "from":
+        return raw, "measured", c, False, cover or "no_data"
+    if cover is None:
+        return None, "no_data", None, False, None
+    state = "at_cap" if cover == "at_cap" else "measured"
+    return raw, state, c, form == "names" and state == "at_cap", None
 
 
 # -- Rules: what the loaded rule set says, read at run time ---------------------
@@ -1217,7 +1259,7 @@ def rule_measures(rule):
 def _expr_text(node):
     k = node[0]
     if k == "m":
-        words = measure_info(node[1].name)[1]
+        words = measure_info(node[1].name)[0]
         return words or node[1].name
     if k == "v":
         v = node[1]
@@ -1319,62 +1361,39 @@ def sitting_kind(rule):
     return s[0].name if s else None
 
 
-def _stated_cheat(rule):
-    """The key `cheat` the rule set states for a rule, when it holds one of
-    CHEAT_KEYS; else None. No loaded rule can hold it until the rule
-    compiler admits the key (review_rules.RULE_KEYS)."""
-    raw = getattr(rule, "raw", None)
-    if isinstance(raw, dict) and raw.get("cheat") in CHEAT_KEYS:
-        return raw["cheat"]
-    return None
+# -- Filing: the cheat the rule's author declared (round rx, P1(b)) -----------------
+#
+# A finding files under rule_cheat.cheat for its (rules_rev, rule_id)
+# (migration 447, filled by its import function from the private mapping kept
+# beside the rule set). Nothing is inferred from a rule's condition, its
+# measures or its codes. A finding whose pair has no row, or a row whose cheat
+# is not a declared key, files under `unlabelled`: counted and filterable like
+# any cheat. Every read takes the declaration of the loaded revision in its
+# one snapshot (declared_cheats).
+RULE_CHEAT_TABLE_SQL = "SELECT to_regclass('rule_cheat') IS NOT NULL t"
+RULE_CHEAT_SQL = "SELECT rule_id, cheat FROM rule_cheat WHERE rules_rev = CAST(:rev AS text)"
 
 
-def _sitting_cheat(rule):
-    """A sitting rule's cheat by its table, read at the counted measure only
-    (SITTING_FILED_BY); `other` for an unlisted kind or side."""
-    kind = sitting_kind(rule)
-    _e, args, _r = rule.sitting
-    for side in (args.get(a) for a in SITTING_FILED_BY):
-        c = SITTING_CHEAT.get((kind, side))
-        if c:
-            return c
-    return "other"
+async def declared_cheats(db, rev):
+    """{rule id: declared cheat key} of revision `rev` (only rows whose cheat
+    is a declared key); {} with no revision or before migration 447 made the
+    table (every finding is then unlabelled)."""
+    if rev is None:
+        return {}
+    have = await _cp_rows(db, RULE_CHEAT_TABLE_SQL)
+    if not have or not have[0].get("t"):
+        return {}
+    out = {}
+    for r in await _cp_rows(db, RULE_CHEAT_SQL, {"rev": rev}):
+        if r.get("cheat") in DECLARED_KEYS and isinstance(r.get("rule_id"), str):
+            out[r["rule_id"]] = r["cheat"]
+    return out
 
 
-def rule_cheats_read(rule):
-    """The cheats whose evidence measures a rule reads, in Sid's order
-    (CHEATS): for a game, card or combat rule the MEASURES cheat of every
-    measure its test reads (rule_measures) that is not a context measure
-    (measure_class), whatever the test does with it; for a stated key or a
-    sitting rule its one cheat. A context measure never files: it only gates
-    or describes what the evidence measured."""
-    stated = _stated_cheat(rule)
-    if stated is not None:
-        return [stated]
-    if sitting_kind(rule):
-        return [_sitting_cheat(rule)]
-    got = {measure_info(n)[0] for n in rule_measures(rule) if measure_class(n) != "context"}
-    return [k for k in CHEAT_KEYS if k in got]
-
-
-def rule_cheat(rule):
-    """The cheat a rule is filed under, by bound (round rw, method M1): the
-    one cheat when every evidence measure its test reads belongs to that
-    cheat in MEASURES (rule_cheats_read; context measures never file);
-    `several` when they belong to more than one (its finding then lists
-    them); `other` when it reads no evidence measure. The filing never reads
-    what the condition does with a measure: a guard on another cheat's
-    evidence measure makes it `several`, never that cheat. A stated key and a
-    sitting kind's table file as they state."""
-    got = rule_cheats_read(rule)
-    if len(got) == 1:
-        return got[0]
-    return "several" if got else "other"
-
-
-def cheats_read_doc(rule):
-    """[{key, name}] of rule_cheats_read, for an answer."""
-    return [{"key": k, "name": CHEAT_NAME[k]} for k in rule_cheats_read(rule)]
+def filed_cheat(declared, rule_id):
+    """The key a finding of `rule_id` files under: its declared cheat, else
+    `unlabelled`."""
+    return (declared or {}).get(rule_id) or UNLABELLED
 
 
 def rule_about(rule):
@@ -1393,7 +1412,7 @@ def rule_sentence(rule):
         return "Looks at " + words + "."
     words = []
     for n in rule_measures(rule):
-        w = measure_info(n)[1]
+        w = measure_info(n)[0]
         if w and w not in words:
             words.append(w)
     if not words:
@@ -1412,16 +1431,10 @@ def rule_label(rule):
                 "sitting.binomial_vs_own": "Day result against own usual",
                 "sitting.step_ratio": "Ratio of game averages in one day"}.get(kind, kind)
         return base + (" (" + side + ")" if side else "")
-    # The words of the first measure whose cheat is the rule's own cheat
-    # (when that is one cheat, not `several` or `other`), else of the first
-    # measure that has words.
-    own = rule_cheat(rule)
-    worded = [(c, w) for c, w, _u in (measure_info(n) for n in rule_measures(rule)) if w]
-    for c, w in worded:
-        if own not in ("other", "several") and c == own:
-            return w[0].upper() + w[1:]
+    # the words of the first measure the test reads that has words
+    worded = [w for w, _u in (measure_info(n) for n in rule_measures(rule)) if w]
     if worded:
-        w = worded[0][1]
+        w = worded[0]
         return w[0].upper() + w[1:]
     return "Check " + str(rule.id)
 
@@ -1453,9 +1466,9 @@ def rule_show_units(rule):
     out = {}
     for label, target in getattr(rule, "show", None) or ():
         if isinstance(target, str):          # a sitting output column
-            out[label] = (target.replace("_", " "), "percent" if target in SITTING_FRACTIONS else None)
+            out[label] = (target.replace("_", " "), SITTING_UNITS.get(target))
         else:
-            _c, words, unit = measure_info(getattr(target, "name", ""))
+            words, unit = measure_info(getattr(target, "name", ""))
             out[label] = (words, unit)
     return out
 
@@ -1561,19 +1574,33 @@ def index_about(rule, items, order, pair, truncated=_ABSENT):
     return marked, witness - marked, recorders
 
 
-def rule_doc(rule):
-    """Everything the page says about one loaded rule (no counts)."""
+def rule_read_measures(rule):
+    """Every measure a rule reads: those of its test (rule_measures), then
+    those it shows and stores (rule_show_measures), in order, without
+    repeats (rx line 2: a shown measure is evidence the finding holds). The
+    record index a check shows under an index key (INDEX_KEYS) says whose
+    record the item is, not what it measured: it is not listed."""
+    out = list(rule_measures(rule))
+    for lab, n in rule_show_measures(rule).items():
+        if n not in out and lab not in INDEX_KEYS:
+            out.append(n)
+    return out
+
+
+def rule_doc(rule, declared=None):
+    """Everything the page says about one loaded rule (no counts);
+    `declared` is declared_cheats(...) of the loaded revision."""
     return {"rule_id": rule.id, "label": rule_label(rule), "title": rule_title(rule), "lane": rule_lane(rule),
             "grade": rule_grade(rule), "grade_words": GRADE_WORDS[rule_grade(rule)],
             "index_keys": list(index_keys(rule)),
             "scope": rule.scope, "effect": rule.effect, "posts": bool(rule.post),
-            "post_since": _ae._iso(rule.post_since), "cheat": rule_cheat(rule),
-            "cheats_read": cheats_read_doc(rule),
+            "post_since": _ae._iso(rule.post_since), "cheat": filed_cheat(declared, rule.id),
             "about": rule_about(rule), "sentence": rule_sentence(rule), "line": rule_line(rule),
             "condition": rule_condition(rule),
-            "measures": [{"name": n, "words": measure_info(n)[1], "unit": measure_info(n)[2],
-                          "cap": _cap_doc(n), "sentinel": measure_sentinel(n)}
-                         for n in rule_measures(rule)]}
+            "measures": [{"name": n, "words": measure_info(n)[0], "unit": measure_info(n)[1],
+                          "cap": _cap_doc(n), "default": measure_default(n),
+                          "default_measured_when": default_presence_words(n)}
+                         for n in rule_read_measures(rule)]}
 
 
 def loaded_rules():
@@ -2147,7 +2174,8 @@ async def _finding_items(db, rows, rules_by_id, rs):
     """finding_item over `rows` (FINDINGS_SELECT rows), with the lookups it
     needs: the ONE place the counting reads (/cheats, /player) call them."""
     orders = await seat_orders(db, rows, rules_by_id)
-    return [finding_item(r, rules_by_id, rs, orders=orders) for r in rows]
+    declared = await declared_cheats(db, rs.rev if rs is not None else None)
+    return [finding_item(r, rules_by_id, rs, orders=orders, declared=declared) for r in rows]
 
 
 # -- /overview -------------------------------------------------------------------
@@ -2254,25 +2282,46 @@ def plugin_rows(rows, rules_by_id, orders):
 
 def plugin_scan_rules(rules_by_id):
     """The rule ids whose findings the overview's plugin scan reads, sorted:
-    checks filed under modified_client by bound (rule_cheat: every measure
-    they read is that cheat's) that show a name list (item_names: only shown
-    values are stored). A check that reads a plugin list beside another
-    cheat's measure files under `several` and takes no place in the scan."""
-    return sorted(rid for rid, r in rules_by_id.items()
-                  if is_plugin_rule(r) and rule_cheat(r) == "modified_client" and item_names(r, []) is not None)
+    every plugin check (its test reads a name list) that shows a name list
+    (item_names: only shown values are stored), whatever else it reads and
+    whatever cheat its author declared (rx 33: a mixed clock-or-plugin check
+    that stores a foreign name is on the overview as in the player's view)."""
+    return sorted(rid for rid, r in rules_by_id.items() if is_plugin_rule(r) and item_names(r, []) is not None)
+
+
+def plugin_scan_binds(rules_by_id, ids):
+    """PLUGIN_FINDINGS_SQL's name binds: one (rule id, label) row per name
+    list each scanned check shows, and one (rule id, label, name) row per name
+    the check allows for that list's measure (rule_allowed_by_measure), so
+    the statement keeps only findings that store a foreign name (rx 32)."""
+    lr, ll, ar, al, an = [], [], [], [], []
+    for rid in ids:
+        rule = rules_by_id[rid]
+        allowed = rule_allowed_by_measure(rule)
+        for lab, m in (getattr(rule, "show", None) or ()):
+            if getattr(m, "name", None) in NAME_MEASURES:
+                lr.append(rid)
+                ll.append(lab)
+                for n in sorted(allowed.get(m.name, ())):
+                    ar.append(rid)
+                    al.append(lab)
+                    an.append(n)
+    return {"lrids": lr, "llabs": ll, "arids": ar, "alabs": al, "anames": an,
+            "pub": [MOD_PLUGIN_ID, INTEROP_ID], "auto": HARMONY_AUTO_PREFIX}
 
 
 async def overview_plugins(db, rs, since, now=None):
     """(plugin_rows over the loaded rule set's plugin findings of the window
-    `since`..`now` (plugin_scan_rules), whether the bounded scan was full)."""
+    `since`..`now` (plugin_scan_rules) that store a foreign name
+    (plugin_scan_binds), whether the bounded scan was full)."""
     if rs is None:
         return [], False
     rules_by_id = {r.id: r for r in rs.rules}
     ids = plugin_scan_rules(rules_by_id)
     if not ids:
         return [], False
-    rows = await _cp_rows(db, PLUGIN_FINDINGS_SQL, {"rev": rs.rev, "rules": ids, "since": since,
-                                                 "now": now or _cp_now(), "lim": BOUNDS["SITTING_SCAN"]})
+    rows = await _cp_rows(db, PLUGIN_FINDINGS_SQL, dict(plugin_scan_binds(rules_by_id, ids), **{
+        "rev": rs.rev, "rules": ids, "since": since, "now": now or _cp_now(), "lim": BOUNDS["SITTING_SCAN"]}))
     orders = await seat_orders(db, rows, rules_by_id)
     return plugin_rows(rows, rules_by_id, orders), len(rows) >= BOUNDS["SITTING_SCAN"]
 
@@ -2393,8 +2442,9 @@ def _judged_sql():
 JUDGED_SQL = _judged_sql()
 # One statement for every count of /cheats over findings (C1, law 4): a row per
 # loaded rule id (`kind` 'rule') and a row per cheat (`kind` 'cheat'), both from
-# the same rows `fm`; a rule id outside the loaded set is `other` in games AND
-# in findings. No row per (rule, game) pair leaves the database.
+# the same rows `fm`; a finding files under its rule id's declared cheat (`dc`),
+# or `unlabelled` when its rule id has none (round rx, P1(b)). No row per (rule,
+# game) pair leaves the database.
 # A rule's `games` counts only the games of its own base (`in_base`): the games
 # judged for it under the loaded revision, its lane's j_<lane> or, for a
 # sitting check, its own receipts (rj; `:bases` names each loaded rule id's
@@ -2444,7 +2494,11 @@ BASE_CTES = (judged_ctes() + ",\n" + SITTING_JUDGED + ",\n"
              "               AS x(rule_id, cheat, base, wdays, jbase)),\n"
              + _popf_cte() + ",\n"
              "rf AS (SELECT y.rule_id, y.f FROM unnest(CAST(:frids AS varchar[]), CAST(:fnames AS text[]))\n"
-             "              AS y(rule_id, f))")
+             "              AS y(rule_id, f)),\n"
+             # round rx, P1(b): the loaded revision's declared cheat per rule id (declared_cheats); a finding of
+             # a rule id with no row files under unlabelled
+             "dc AS (SELECT d.rule_id, d.cheat FROM unnest(CAST(:dcrids AS varchar[]), CAST(:dccheats AS text[]))\n"
+             "              AS d(rule_id, cheat))")
 
 
 def pop_filter_test(rule_col, match_col):
@@ -2507,11 +2561,11 @@ DAYS_SQL = _days_sql()
 RULE_STATS_SQL = """
 WITH """ + window_cte("m.id, m.player1_id, m.player2_id, m.ended_at") + """,
 """ + BASE_CTES + """,
-fm AS (SELECT f.rule_id, COALESCE(map.cheat, 'other') cheat, f.match_id, f.computed_at,
+fm AS (SELECT f.rule_id, COALESCE(dc.cheat, 'unlabelled') cheat, f.match_id, f.computed_at,
               m.player1_id, m.player2_id,
               """ + in_base_test("f.rule_id", "f.match_id", "m.ended_at") + """ in_base
          FROM seat_evidence_findings f JOIN m ON m.id = f.match_id
-         LEFT JOIN map ON map.rule_id = f.rule_id
+         LEFT JOIN dc ON dc.rule_id = f.rule_id
         WHERE f.rules_rev = CAST(:rev AS varchar)),
 """ + SITTING_ANY + """,
 pp AS (SELECT rule_id, player1_id p FROM fm UNION ALL SELECT rule_id, player2_id FROM fm),
@@ -2579,8 +2633,9 @@ def rule_filters(rule):
     return [str(x) for x in f] if isinstance(f, (list, tuple)) else []
 
 
-def base_binds(rules_by_id):
-    """The binds of BASE_CTES' `map`: per loaded rule id its cheat, its base
+def base_binds(rules_by_id, declared=None):
+    """The binds of BASE_CTES' `map`: per loaded rule id its declared cheat (filed_cheat over `declared`,
+    declared_cheats of the loaded revision), its base
     (rule_base; none for a check that is not counted, so it counts no game)
     and its own window (rule_window); `jbases` its base whatever its effect
     (ru U8: what it judged, SITTING_ANY); and of `rf`, one (rule id, filter
@@ -2589,7 +2644,9 @@ def base_binds(rules_by_id):
     # rv (the judged base): a sitting check's base is its own receipts, which already hold only the games
     # its own window and filters admitted when it ran, so no window and no filter is applied again here
     # (a corrected match row never credits a check that skipped the game)
-    return {"rids": rids, "cheats": [rule_cheat(rules_by_id[x]) for x in rids],
+    dc = sorted((declared or {}).items())
+    return {"rids": rids, "cheats": [filed_cheat(declared, x) for x in rids],
+            "dcrids": [k for k, _c in dc], "dccheats": [c for _k, c in dc],
             "bases": [rule_base(rules_by_id[x]) if rules_by_id[x].effect == "flag" else None for x in rids],
             "wdays": [None for _x in rids], "cursor": SITTING_CURSOR,
             "jbases": [rule_base(rules_by_id[x]) for x in rids],
@@ -2704,13 +2761,14 @@ async def build_cheats(db, days, now=None):
     state, rev = rules_words(word, rs)
     since = _since(days, now)
     rules_by_id = {r.id: r for r in rs.rules} if rs is not None else {}
+    declared = await declared_cheats(db, rev)
     judged = {r["lane"]: r for r in await _cp_rows(db, JUDGED_SQL, {"since": since, "now": now, "rev": rev,
                                                                     "cursor": SITTING_CURSOR,
                                                                     "srids": sitting_rule_ids(rules_by_id)})}
     games_total = int((judged.get("games") or {}).get("n") or 0)
     stats, by_cheat, sit_judged, cheat_judged, judged_all = {}, {}, {}, {}, {}
     # a check that is not counted has no base (base_binds): its games_fired is null, so it counts no game
-    for r in await _cp_rows(db, RULE_STATS_SQL, dict(base_binds(rules_by_id), since=since, now=now, rev=rev)):
+    for r in await _cp_rows(db, RULE_STATS_SQL, dict(base_binds(rules_by_id, declared), since=since, now=now, rev=rev)):
         {"rule": stats, "cheat": by_cheat, "judged": sit_judged, "cheat_judged": cheat_judged,
          "all": judged_all}[r["kind"]][r["k"]] = r
     daily_since = _since(BOUNDS["DAILY_DAYS"], now)
@@ -2721,7 +2779,7 @@ async def build_cheats(db, days, now=None):
     marked, read = await _cheats_marked(db, rs, rules_by_id, since, now) if rs is not None else ({}, {})
     groups = {k: [] for k in CHEAT_KEYS}
     for rule in (rs.rules if rs is not None else ()):
-        doc = rule_doc(rule)
+        doc = rule_doc(rule, declared)
         # C2: a sitting check's base is the sitting pass's own progress; RULE_STATS_SQL
         # counts games_fired inside the same base (rule_base)
         j = judged.get(rule_base(rule)) or {}
@@ -2846,10 +2904,29 @@ FINDINGS_SQL = FINDINGS_SELECT + """
  ORDER BY f.id DESC
  LIMIT CAST(:lim AS int)"""
 
+# rx 32: only findings whose stored items hold, under a name list the check shows (pl), a non-blank string
+# that no clean client carries (`pub`, the `auto` prefix) and the check does not allow for that list (al):
+# foreign_names in SQL, so findings without a foreign name never fill the bounded scan.
 PLUGIN_FINDINGS_SQL = FINDINGS_SELECT + """
  WHERE f.rules_rev = CAST(:rev AS varchar)
    AND f.rule_id = ANY(CAST(:rules AS varchar[]))
    AND """ + WINDOW_GAME + """
+   AND jsonb_typeof(f.details) = 'object' AND jsonb_typeof(f.details -> 'items') = 'array'
+   AND EXISTS (
+       SELECT 1
+         FROM unnest(CAST(:lrids AS varchar[]), CAST(:llabs AS text[])) AS pl(rule_id, lab)
+         JOIN jsonb_array_elements(f.details -> 'items') AS it(v) ON true
+         JOIN jsonb_array_elements(CASE WHEN jsonb_typeof(it.v) = 'object'
+                                             AND jsonb_typeof(it.v -> pl.lab) = 'array'
+                                        THEN it.v -> pl.lab ELSE CAST('[]' AS jsonb) END) AS e(x) ON true
+        WHERE pl.rule_id = f.rule_id
+          AND jsonb_typeof(e.x) = 'string'
+          AND (e.x #>> '{}') ~ '\\S'
+          AND NOT ((e.x #>> '{}') = ANY(CAST(:pub AS text[])))
+          AND NOT starts_with(e.x #>> '{}', CAST(:auto AS text))
+          AND NOT EXISTS (SELECT 1 FROM unnest(CAST(:arids AS varchar[]), CAST(:alabs AS text[]),
+                                               CAST(:anames AS text[])) AS al(rule_id, lab, name)
+                           WHERE al.rule_id = pl.rule_id AND al.lab = pl.lab AND al.name = (e.x #>> '{}')))
  ORDER BY f.id DESC
  LIMIT CAST(:lim AS int)"""
 
@@ -2906,20 +2983,10 @@ def finding_lane(row):
 
 
 SITTING_FRACTIONS = ("rate", "own_rate", "p")      # sitting output columns stored as fractions of one
-
-
-def _cp_pct(v):
-    """The ONE place a stored fraction becomes the percentage the page shows
-    (numbers and sentences alike); None for anything but a number, and for
-    a stored number that cannot be shown as one (an integer too large for a
-    float, or a result that is not finite): the read still answers."""
-    if isinstance(v, bool) or not isinstance(v, (int, float)):
-        return None
-    try:
-        out = round(100.0 * float(v), 1)
-    except (OverflowError, ValueError, TypeError):
-        return None
-    return None if _cp_not_finite(out) else out
+SITTING_COUNTS = ("successes", "trials", "steps")   # sitting output columns stored as counts
+# A sitting column's unit: a fraction goes out as stored, every digit kept (rx 22: never rounded here).
+SITTING_UNITS = {"rate": "fraction", "own_rate": "fraction", "p": "fraction", "successes": "count",
+                 "trials": "count", "steps": "count"}
 
 
 def _cp_not_finite(v):
@@ -2952,145 +3019,115 @@ def _cp_finite(v):
     return v
 
 
-_TOO_LARGE = object()      # a stored number no float can hold (a 400-digit integer), or one that is not finite
 TOO_LARGE_WORDS = "a stored number of this item could not be read"
 
 
-def _sit_number(x):
-    """A stored sitting value as a number: the value when it is a number a
-    float can hold, _TOO_LARGE for a number it cannot (or one not finite),
-    None for anything that is no number (true and false included)."""
-    if isinstance(x, bool) or not isinstance(x, (int, float)):
-        return None
-    try:
-        f = float(x)
-    except (OverflowError, ValueError):
-        return _TOO_LARGE
-    return _TOO_LARGE if _cp_not_finite(f) else x
+def sitting_value(col, raw):
+    """(value, state) of one stored sitting column: THE one check of a
+    sitting number, used by the item's measures and its sentence alike
+    (rx 23, 37). Absent or null: no_data. A bool or any other non-number, a
+    number no float can hold or one not finite, a fraction outside 0..1, a
+    count that is not a whole number of at least 0: unreadable (value None).
+    Else the stored value, measured, unrounded."""
+    if raw is _ABSENT or raw is None:
+        return None, "no_data"
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)) or _number_unreadable(raw):
+        return None, "unreadable"
+    if col in SITTING_FRACTIONS and not 0 <= raw <= 1:
+        return None, "unreadable"
+    if col in SITTING_COUNTS and not _is_count(raw):
+        return None, "unreadable"
+    return raw, "measured"
+
+
+def sitting_values(rule, item):
+    """{column: (value, state)} of one stored sitting item, by the rule's
+    shown columns (sitting_value over each)."""
+    out = {}
+    for lab, c in (getattr(rule, "show", None) or ()):
+        if isinstance(c, str):
+            out[c] = sitting_value(c, item.get(lab, _ABSENT) if isinstance(item, dict) else _ABSENT)
+    return out
+
+
+def _half_unit(p):
+    """Half a unit in the last decimal place the stored fraction `p` holds
+    (its shortest decimal form), as an exact fraction; 0 for a whole number
+    (0 or 1, exact)."""
+    from decimal import Decimal
+    from fractions import Fraction
+    if _whole(p):
+        return Fraction(0)
+    exp = Decimal(repr(float(p))).as_tuple().exponent
+    return Fraction(1, 2 * 10 ** -exp) if exp < 0 else Fraction(10 ** exp, 2)
 
 
 def binomial_direction(s, t, p, z):
     """-1, 0 or 1: whether a binomial sitting's successes `s` of `t` trials
-    are below, at or above its usual rate `p`, by the same difference the
-    check's z-score is built on (s - t*p), computed EXACTLY on the stored
-    numbers; when the stored p's own precision (half a unit in its last
-    place) cannot tell the two apart, None. Without usable counts, the sign
-    of the stored z; else None (the item cannot tell the direction).
-    V30: the stored p may be rounded while the rule's z was built on the
-    unrounded rate, so when the item holds a z whose sign the counts'
-    direction disagrees with, None: no direction is said."""
+    are below, at or above its usual rate, or None when the stored numbers
+    cannot tell. The arguments are sitting_value's values (None for one not
+    measured). The day's rate s/t against the stored p, EXACTLY; the stored p
+    may be a rounding of the rate the check used, so when s/t lies within
+    half a unit of p's last stored decimal (rx 21) the counts cannot tell,
+    and the sign of the stored z (built on the unrounded rate) decides; a z
+    whose sign disagrees with a direction the counts do tell: None (V30)."""
     from fractions import Fraction
-    import math
-    zs = None if z is None else (z > 0) - (z < 0)
-    if s is not None and t is not None and p is not None and t > 0:
-        d = Fraction(s) / Fraction(t) - Fraction(p)
-        if d == 0:
-            c = 0
-        elif abs(d) <= Fraction(math.ulp(float(p))) / 2:
-            return None
-        else:
-            c = 1 if d > 0 else -1
-        return c if zs is None or zs == c else None
-    return zs
-
-
-BASELINE_DIGITS_MAX = 12
-
-
-def baseline_words(s, t, p, sign):
-    """The usual rate `p` as a percentage with the fewest digits (one at
-    least) at which the day's s of t stands on the side of it that `sign`
-    says (-1 below, 0 equal, 1 above), so the shown numbers agree with the
-    direction words; None when no such form exists within
-    BASELINE_DIGITS_MAX digits. Without usable counts or a direction, the
-    one-digit form (_cp_pct)."""
-    from fractions import Fraction
-    if sign is None or s is None or t is None or not t > 0:
-        got = _cp_pct(p)
-        return None if got is None else str(got)
-    rate = Fraction(s) / Fraction(t) * 100
-    exact = Fraction(p) * 100
-    for d in range(1, BASELINE_DIGITS_MAX + 1):
-        q = round(exact, d)
-        if (sign == -1 and rate < q) or (sign == 1 and rate > q) or (sign == 0 and rate == q):
-            return "%.*f" % (d, q)
-    return None
+    # the stored z decides only when it is a finite number (rx judgement 4): an absent, non-finite or
+    # non-numeric z gives no direction where the counts cannot tell
+    zs = (z > 0) - (z < 0) if isinstance(z, (int, float)) and not isinstance(z, bool) and not _number_unreadable(z) \
+        else None
+    if s is None or t is None or p is None or not t > 0 or s > t:
+        return zs
+    d = Fraction(s) / Fraction(t) - Fraction(p)
+    h = _half_unit(p)
+    if d == 0 and h == 0:
+        c = 0
+    elif abs(d) <= h:
+        return zs
+    else:
+        c = 1 if d > 0 else -1
+    return c if zs is None or zs == c else None
 
 
 def sitting_sentence(rule, item, names, day, points=True):
     """The plain sentence of one sitting item, read in the sense of its kind
     (`about`): rate_vs_own is about the subject; binomial_vs_own and
-    step_ratio are about the opponent, the subject being the witness.
-    `points` False (a finding that names nobody): the sentence does not say
-    whom the item points at."""
+    step_ratio are about the opponent, the subject being the witness. It
+    carries no measured number (round rx, P2: the item's measures carry
+    them); a binomial item says a direction only when binomial_direction
+    proves it from the item's checked values. `points` False (a finding that
+    names nobody): the sentence does not say whom the item points at."""
     kind = sitting_kind(rule)
     if not kind or not isinstance(item, dict) or not isinstance(item.get("subject_is_lo"), bool):
         return None
     _e, args, _r = rule.sitting
-    col = {c: lab for lab, c in (rule.show or ()) if isinstance(c, str)}
-
-    def v(c):
-        lab = col.get(c)
-        return item.get(lab) if lab is not None else None
+    vals = sitting_values(rule, item)
+    lost = any(st == "unreadable" for _v, st in vals.values())
+    note = " (" + TOO_LARGE_WORDS + ")" if lost else ""
     a, b = names
     if kind == "sitting.rate_vs_own":
         num, den = args.get("num"), args.get("den")
-        rate, own = _cp_pct(v("rate")), _cp_pct(v("own_rate"))
-        if num == "side.shots_hit" and den == "side.shots_fired":
-            head = "%s hit %s percent of their shots against %s on %s" % (
-                a, "?" if rate is None else rate, b, day)
-        else:
-            head = "%s: %s per %s was %s percent against %s on %s" % (
-                a, SIDE_WORDS.get(num, num), SIDE_WORDS.get(den, den), "?" if rate is None else rate, b, day)
-        tail = ("; their own rate elsewhere is %s percent." % own) if own is not None else "."
-        return head + tail
+        return "%s: %s out of their %s against %s on %s, compared with their own rate in their other games%s." % (
+            a, SIDE_WORDS.get(num, num), SIDE_WORDS.get(den, den), b, day, note)
     if kind == "sitting.binomial_vs_own":
         succ = args.get("successes")
         what = "right-click blocks" if succ == "side.blocks_successful" else SIDE_WORDS.get(succ, succ)
-        s, t, p_raw, z = (_sit_number(v(c)) for c in ("successes", "trials", "p", "z"))
-        too_large = _TOO_LARGE in (s, t, p_raw, z)
-        s, t, p_raw, z = (None if x is _TOO_LARGE else x for x in (s, t, p_raw, z))
-        # the direction is read from the item itself (binomial_direction): its counts against its usual
-        # rate, exactly, else its z-score, and never against the sign of its z. The check keeps a z at or
-        # below the rule set's level, which may be 0 or above: only a sitting below usual by that reading
-        # is said to be below, and only such a one points at the other player. An item that cannot tell
-        # the direction claims none. A stored number that could not be read stops the direction (V32).
-        sign = None if too_large else binomial_direction(s, t, p_raw, z)
-        p = baseline_words(s, t, p_raw, sign) if p_raw is not None else None
-        if p is None and sign is not None and p_raw is not None:
-            # no form of the baseline agrees with the words: the words go, the one-digit baseline stays
-            sign, p = None, baseline_words(None, None, p_raw, None)
-        counts = []
-        if s is not None and t is not None:
-            counts.append("%s of %s" % (s, t))
-        if p is not None:
-            counts.append("usually about %s percent" % p)
+        s, t, p, z = (vals.get(c, (None, "no_data"))[0] for c in ("successes", "trials", "p", "z"))
+        # a stored number that could not be read stops the direction (V32); the check keeps a z at or below
+        # the rule set's level, which may be 0 or above: only a sitting proved below usual is said to be below
+        sign = None if lost else binomial_direction(s, t, p, z)
         how = {-1: "worked less often than usual", 0: "worked as often as usual",
                1: "worked more often than usual"}.get(sign, "were counted against their usual rate")
-        if z is not None:
-            counts.append("z-score %s" % round(z, 2))
-        if too_large:
-            counts.append(TOO_LARGE_WORDS)
-        par = (" (" + "; ".join(counts) + ")") if counts else ""
         shots = "%s's shots" % b if succ == "side.blocks_successful" else b
-        head = "%s's %s %s against %s on %s%s." % (a, what, how, b, day, par)
+        head = "%s's %s %s against %s on %s%s." % (a, what, how, b, day, note)
         return head + (" This points at %s, not at %s." % (shots, a) if points and sign == -1 else "")
     if kind == "sitting.step_ratio":
-        steps = v("steps")
         # sit_step_ratio keeps a game where post/pre is outside [low, high]; the accepted bounds may hold 1
         # (low above 1, or high below 1), so equal averages can fire: the words say what the bound tests
-        n = _sit_number(steps)
-        if n is None or n is _TOO_LARGE:
-            games = "at least one game"            # a finding holds one such game or more
-        else:
-            games = "one game" if n == 1 else "%s games" % n
-        return ("%s's record of %s on %s shows %s at which, in %s per %s, the average over that game and the "
-                "games after it, divided by the average over the games before it, was outside the check's "
-                "range%s." % (
-                    a, b, day, games,
-                    SIDE_WORDS.get(args.get("num"), args.get("num")),
-                    SIDE_WORDS.get(args.get("den"), args.get("den")),
-                    " (" + TOO_LARGE_WORDS + ")" if n is _TOO_LARGE else ""))
+        return ("%s's record of %s on %s shows at least one game at which, in %s per %s, the average over that "
+                "game and the games after it, divided by the average over the games before it, was outside the "
+                "check's range%s." % (a, b, day, SIDE_WORDS.get(args.get("num"), args.get("num")),
+                                      SIDE_WORDS.get(args.get("den"), args.get("den")), note))
     return None
 
 
@@ -3214,17 +3251,19 @@ def names_shown(names):
     return out
 
 
-def plugin_sentence(who, names):
+def plugin_sentence(who, names, subset=False):
     """`who`'s client had a plugin loaded that is not part of the mod: the
     names, each as stored (a name the client sent only as a digest is said
-    so)."""
+    so). `subset`: the names come from a list that was cut, so they are
+    said to be among the plugins ("including")."""
     shown = names_shown(names)
     if not shown:
         return ("%s client had a plugin loaded that is not part of the mod; its name is not in the "
                 "stored finding." % who)
-    if len(shown) == 1:
+    inc = "including " if subset else ""
+    if len(shown) == 1 and not subset:
         return "%s client had a plugin loaded that is not part of the mod: %s." % (who, shown[0])
-    return "%s client had plugins loaded that are not part of the mod: %s." % (who, ", ".join(shown))
+    return "%s client had plugins loaded that are not part of the mod: %s%s." % (who, inc, ", ".join(shown))
 
 
 def plugin_block(rule, items, order=None):
@@ -3259,8 +3298,9 @@ def plugin_block(rule, items, order=None):
 # the filter: the count of a game's records is the count of ALL its records.
 _WANT_RECORDS = ("FROM unnest(CAST(:keys AS varchar[]), CAST(:rooms AS varchar[]), CAST(:los AS uuid[]), "
                  "CAST(:his AS uuid[])) AS w(k, room, lo, hi) ")
+# rx P2: the record itself (its own text, decoded once by row_details' rule) for the states of its values
 ORDER_SQL = {lane: ("SELECT e.id, e.stable_game_key k, e.seat_player_id seat, e.other_player_id other, "
-                     "e.attach_key room " + _WANT_RECORDS +
+                     "e.attach_key room, CAST(e.payload AS text) ptext " + _WANT_RECORDS +
                      "JOIN %s e ON e.stable_game_key = w.k AND e.attach_key = w.room "
                      " AND ((e.seat_player_id = w.lo AND e.other_player_id = w.hi) "
                      "   OR (e.seat_player_id = w.hi AND e.other_player_id = w.lo)) "
@@ -3414,7 +3454,7 @@ async def seat_orders(db, rows, rules_by_id):
         if g is None or pair is None or not isinstance(room, str) or not room or {g[1], g[2]} != set(pair):
             continue
         want.setdefault(lane, []).append((r, g, room))
-    out = {}
+    out = _Orders()
     for lane, found in want.items():
         recs_w = sorted({(g[0], room) + tuple(sorted((g[1], g[2]))) for _r, g, room in found})
         games_w = sorted({(int(r["id"]), g[0]) + tuple(sorted((g[1], g[2]))) for r, g, _room in found})
@@ -3425,12 +3465,105 @@ async def seat_orders(db, rows, rules_by_id):
                                                        "los": [w[2] for w in games_w],
                                                        "his": [w[3] for w in games_w]})
         rec_index = record_index(recs)
+        texts = record_texts(recs)
         by_fid = {}
         for x in games:
             by_fid.setdefault(x.get("fid"), []).append(x)
-        for r, _g, room in found:
+        for r, g, room in found:
             fid = int(r["id"])
             out[fid] = _checked(lane, r["dedup_key"], room, r.get("match_id"), rec_index, by_fid.get(fid, []))
+            if out[fid]:
+                out.recs[fid] = texts.get((g[0], room, frozenset((g[1], g[2]))), [])
+    await _pair_records(db, rows, rules_by_id, out)
+    return out
+
+
+# The two seat records of a seat-lane game finding, for the states of its PAIR_MEASURES values. A seat record is
+# one per (key, seat player) (seat_evidence_one_per_seat) and is never rewritten but by the purge, which takes
+# its lists out; so the game's two records, both received no later than the finding was computed, are the two
+# the evaluation read (a value it stored needed both: review_measures, pair_other / two).
+PAIR_RECORDS_SQL = (
+    "SELECT e.stable_game_key k, CAST(e.seat_player_id AS text) seat, CAST(e.other_player_id AS text) other, "
+    "e.received_at rat, CAST(e.payload AS text) ptext "
+    "FROM unnest(CAST(:keys AS varchar[]), CAST(:los AS uuid[]), CAST(:his AS uuid[])) AS w(k, lo, hi) "
+    "JOIN seat_evidence e ON e.stable_game_key = w.k "
+    " AND ((e.seat_player_id = w.lo AND e.other_player_id = w.hi) "
+    "   OR (e.seat_player_id = w.hi AND e.other_player_id = w.lo)) "
+    "ORDER BY e.id")
+
+
+def _pair_wanted(row, rules_by_id):
+    """(key, lo, hi) of a seat-lane game finding whose check shows a
+    PAIR_MEASURES measure, else None."""
+    rule = rules_by_id.get(row.get("rule_id"))
+    if rule is None or row.get("scope") != "game" or row.get("id") is None or rule_lane(rule) != "seat":
+        return None
+    if finding_lane(row) != "seat":
+        return None
+    if not any(n in PAIR_MEASURES for n in rule_show_measures(rule).values()):
+        return None
+    return game_key_of("seat", row.get("dedup_key"))
+
+
+def pair_of(found, computed_at):
+    """The two decoded seat records of one finding from PAIR_RECORDS_SQL's
+    rows `found` of its (key, pair), or None: exactly two records, of the
+    pair's two seats, each received no later than `computed_at`, each text a
+    JSON object."""
+    if len(found) != 2 or len({r["seat"] for r in found}) != 2 or computed_at is None:
+        return None
+    out = []
+    for r in found:
+        if r.get("rat") is None or r["rat"] > computed_at:
+            return None
+        got = _cp_decoded(r["ptext"])[0] if isinstance(r.get("ptext"), str) else None
+        if not isinstance(got, dict):
+            return None
+        out.append(got)
+    return out
+
+
+async def _pair_records(db, rows, rules_by_id, out):
+    """Fill `out.pair` {finding id: pair_of(...)} for the findings among
+    `rows` that _pair_wanted names: one statement for the batch."""
+    want = {}
+    for r in rows:
+        g = _pair_wanted(r, rules_by_id)
+        if g is not None:
+            want[int(r["id"])] = (g, r.get("computed_at"))
+    if not want:
+        return
+    keys = sorted({(g[0],) + tuple(sorted((g[1], g[2]))) for g, _t in want.values()})
+    got = await _cp_rows(db, PAIR_RECORDS_SQL, {"keys": [w[0] for w in keys], "los": [w[1] for w in keys],
+                                                "his": [w[2] for w in keys]})
+    by = {}
+    for x in got:
+        by.setdefault((x["k"], frozenset((x["seat"], x["other"]))), []).append(x)
+    for fid, (g, at) in want.items():
+        out.pair[fid] = pair_of(by.get((g[0], frozenset((g[1], g[2]))), []), at)
+
+
+class _Orders(dict):
+    """seat_orders' answer: {finding id: checked record order}, and `recs`
+    {finding id: the decoded records in that order (a dict, or None for a
+    record whose text cannot be read)} for each finding with a proven order;
+    `pair` {finding id: its two decoded seat records or None} for the
+    seat-lane findings _pair_wanted names."""
+
+    def __init__(self):
+        super().__init__()
+        self.recs = {}
+        self.pair = {}
+
+
+def record_texts(recs):
+    """record_index's keys -> the records' decoded payloads in id order."""
+    out = {}
+    for r in sorted(recs, key=lambda x: x["id"]):
+        text = r.get("ptext")
+        got = _cp_decoded(text)[0] if isinstance(text, str) else None
+        out.setdefault((r["k"], r["room"], frozenset((str(r["seat"]), str(r["other"])))), []).append(
+            got if isinstance(got, dict) else None)
     return out
 
 
@@ -3503,65 +3636,96 @@ def about_of(rule, row, details, *, orders=None):
 
 UNREADABLE_SENTENCE = "This finding's stored details could not be read."
 RECORD_NOT_NAMED = "record not named"
+# rx 38: identity seat measures whose value is not this record's own observation. The server observes the
+# connection and the clock stamp a record came with (identity_clock_evidence stores them beside the record);
+# the relayed build is what the OTHER client's record relayed, compared with this record's stated build.
+SERVER_OBSERVED = ("ic.seat.conn_class", "ic.seat.conn_ranges", "ic.seat.post_clock")
+SERVER_WORDS = "observed by the server"
+RELAYED_BY_OTHER = ("ic.seat.build_relayed_match",)
+RELAYED_WORDS = "this record's stated build against the build the other client's record relayed"
 
 
-def measure_records(rule, recorded_by):
-    """Per measure the rule reads, which client's record it came from, where
-    the record says so: an identity seat measure (`ic.seat.`) is read from the
-    record at the item's index (identity_clock_measures: ctx.r), so it came
-    from the records proof I named (`recorded_by`, the finding's own index
-    fields). Every other measure, or any measure of a finding no index names,
-    is "record not named"."""
+def measure_records(rule, recorded_by, players=()):
+    """Per measure the rule reads in its test or shows (rule_read_measures),
+    which client's record it came from, where the record says so: an
+    identity seat measure (`ic.seat.`) is read from the record at the item's
+    index (identity_clock_measures: ctx.r), so it came from the records proof
+    I named (`recorded_by`, the finding's own index fields); a relayed build
+    came from those records AND the other client's (RELAYED_BY_OTHER); a
+    server observation from no client's record (SERVER_OBSERVED). Every
+    other measure, or any measure of a finding no index names, is "record
+    not named". `players` are the finding's two players ({steam_id, name,
+    side})."""
     out = []
-    for n in (rule_measures(rule) if rule is not None else ()):
+    own = {r["steam_id"] for r in recorded_by or ()}
+    for n in (rule_read_measures(rule) if rule is not None else ()):
+        words = measure_info(n)[0]
+        if n in SERVER_OBSERVED:
+            out.append({"name": n, "words": words, "records": [], "record_words": SERVER_WORDS})
+            continue
         recs = list(recorded_by) if (recorded_by and n.startswith("ic.seat.")) else []
-        out.append({"name": n, "words": measure_info(n)[1], "records": recs,
-                    "record_words": None if recs else RECORD_NOT_NAMED})
+        rw = None if recs else RECORD_NOT_NAMED
+        if recs and n in RELAYED_BY_OTHER:
+            recs += [{"steam_id": p["steam_id"], "name": p["name"], "side": p["side"]}
+                     for p in players if p["steam_id"] not in own]
+            rw = RELAYED_WORDS
+        out.append({"name": n, "words": words, "records": recs, "record_words": rw})
     return out
 
 
-def finding_item(row, rules_by_id, rs, *, orders=None):
-    """One finding as the page shows it (CONTRACT.md, /findings item).
-    `orders` is seat_orders(...)'s answer, for findings that carry the seat
-    index. A finding whose stored details cannot be read is still listed:
-    `unreadable` true, no numbers, nobody named."""
+def item_record(recs, item, keys):
+    """The decoded identity record an item's index names (proof I), from
+    seat_orders' records of the finding (`recs`, in the order the pass
+    numbered them), or None (no index, no proven order, no record read)."""
+    if not recs or not keys:
+        return None
+    got = item_index(item, keys, len(recs))
+    return recs[got[1]] if got is not None else None
+
+
+def finding_item(row, rules_by_id, rs, *, orders=None, declared=None):
+    """One finding as the page shows it (CONTRACT.md, /findings item; the rx
+    fields of TAB-CONTRACT.md). `orders` is seat_orders(...)'s answer, for
+    findings that carry the seat index; `declared` is declared_cheats(...)
+    of the loaded revision (the finding files under its rule's declared
+    cheat, else unlabelled). A finding whose stored details cannot be read is
+    still listed: `unreadable` true, no numbers, nobody named."""
     rule = rules_by_id.get(row["rule_id"])
     raw = read_details(row_details(row))
     details = _cp_finite(raw)        # every decoded number finite, arrays included
     unreadable = details is None
     items = [] if unreadable else details["items"]
-    # V32: a stored number that cannot be read (an integer too long to convert, a 1e400) is no number the
-    # answer can carry; it marks its item, and the item's sentence is made from the stored item itself
-    # (sitting_sentence then reads it as _TOO_LARGE), never from the copy with the number taken out
+    # V32: each value's state is decided once from the STORED item (measure_value, sitting_value): a stored
+    # number that cannot be read is unreadable there, marks its item, and stops the item's direction words
     raw_items = [] if unreadable else raw["items"]
     units = rule_show_units(rule) if rule is not None else {}
     shown = rule_show_measures(rule) if rule is not None else {}
-    numbers, unreadable_items = [], []
-    for i, (it, rit) in enumerate(zip(items, raw_items)):
+    cols = {lab: c for lab, c in (getattr(rule, "show", None) or ()) if isinstance(c, str)} if rule else {}
+    fid = int(row["id"])
+    proven = orders.get(fid) if orders is not None else None
+    recs = (getattr(orders, "recs", None) or {}).get(fid) if proven else None
+    pair = (getattr(orders, "pair", None) or {}).get(fid)
+    keys = index_keys(rule) if rule is not None else ()
+    numbers, unreadable_items, name_cut = [], [], False
+    for i, rit in enumerate(raw_items):
+        rec = item_record(recs, rit, keys)
         nums = []
-        for k, val in it.items():
+        for k, val in rit.items():
             if k in ("subject_is_lo", "notes") or k in INDEX_KEYS:   # never a number (CONTRACT v3)
                 continue
             words, unit = units.get(k, (None, None))
-            lost = _cp_lost(rit.get(k))
-            if unit == "percent":            # a sitting fraction, shown as the sentence shows it
-                val = _cp_pct(val)
-            elif _cp_not_finite(val):
-                val = None
-            col = number_words(shown[k], val) if k in shown and not lost else \
-                {"value": val, "value_words": None, "no_data": False, "cap": None}
-            nums.append({"name": k, "label": words, "value": col["value"], "unit": unit, "compare_to": None,
-                         "value_words": col["value_words"], "no_data": col["no_data"], "cap": col["cap"],
-                         "unreadable": lost})
-            if lost and i not in unreadable_items:
+            if k in cols:
+                value, state = sitting_value(cols[k], val)
+                cap, subset, inputs = None, False, None
+            else:
+                value, state, cap, subset, inputs = measure_value(shown.get(k, ""), val, rec, pair)
+            nums.append({"name": k, "label": words, "measure": shown.get(k), "value": value, "unit": unit,
+                         "state": state, "cap": cap, "subset": subset, "inputs_state": inputs})
+            if shown.get(k) in NAME_MEASURES and state == "at_cap":
+                name_cut = True
+            if state == "unreadable" and i not in unreadable_items:
                 unreadable_items.append(i)
         numbers.append(nums)
-    rendered = None
-    if rule is not None and rs is not None and not unreadable:
-        try:
-            rendered = rs.render_line(rule, items)
-        except Exception:
-            rendered = None
     notes = [] if unreadable else _str_notes(details.get("notes"))
     had = set(notes)                         # rt T15: a set, never a scan of the list
     for it in items:
@@ -3588,6 +3752,7 @@ def finding_item(row, rules_by_id, rs, *, orders=None):
             if recorders and str(p) in recorders:
                 recorded_by.append({"steam_id": s, "name": _cp_name(n), "side": side})
     if plugin is not None:
+        plugin["subset"] = name_cut
         plugin["by_player"] = [{"steam_id": pid.get(p), "names": names, "shown": names_shown(names)}
                                for p, names in sorted(plugin["by_player"].items(),
                                                       key=lambda kv: list(pid).index(kv[0]) if kv[0] in pid else 2)]
@@ -3617,12 +3782,12 @@ def finding_item(row, rules_by_id, rs, *, orders=None):
         # the record that holds each name says whose client listed it (by_player); no player is marked by it
         own = {b["steam_id"]: b["names"] for b in plugin["by_player"]}
         who = [pl for pl in players if own.get(pl["steam_id"])]
-        sentence = " ".join(plugin_sentence((pl["name"] or pl["steam_id"]) + "'s", own[pl["steam_id"]])
+        sentence = " ".join(plugin_sentence((pl["name"] or pl["steam_id"]) + "'s", own[pl["steam_id"]], name_cut)
                             for pl in who) if who else \
-            plugin_sentence("A", plugin["names"]).replace("A client", "A client in this game", 1)
+            plugin_sentence("A", plugin["names"], name_cut).replace("A client", "A client in this game", 1)
     if unreadable:
         sentence = UNREADABLE_SENTENCE
-    cheat = rule_cheat(rule) if rule is not None else "other"
+    cheat = filed_cheat(declared, row["rule_id"])
     flag = None
     if row.get("flag_id") is not None:
         flag = {"id": str(row["flag_id"]), "created_at": _ae._iso(row.get("flag_created")),
@@ -3633,7 +3798,7 @@ def finding_item(row, rules_by_id, rs, *, orders=None):
                 "ended_at": _ae._iso(row["ended_at"]),
                 "mode": "ranked_1v1" if row.get("is_ranked") else "casual_1v1",
                 "series_id": str(row["series_id"]) if row.get("series_id") else None}
-    return {"id": int(row["id"]), "found_at": _ae._iso(row["computed_at"]),
+    return {"id": fid, "found_at": _ae._iso(row["computed_at"]),
             "changed_at": _ae._iso(row["changed_at"]), "scope": row["scope"],
             "lane": finding_lane(row), "rules_rev": row["rules_rev"],
             "about_state": state, "recorded_by": recorded_by,
@@ -3643,23 +3808,24 @@ def finding_item(row, rules_by_id, rs, *, orders=None):
                       "effect": rule.effect if rule is not None else None,
                       "grade": rule_grade(rule),
                       "cheat": cheat, "cheat_name": CHEAT_NAME[cheat], "known": rule is not None,
-                      "cheats_read": cheats_read_doc(rule) if rule is not None else [],
                       "about": rule_about(rule) if rule is not None else None},
-            "measure_records": measure_records(rule, recorded_by),
-            "sentence": sentence, "rendered": rendered, "numbers": numbers, "notes": notes,
+            "measure_records": measure_records(rule, recorded_by, players),
+            "sentence": sentence, "numbers": numbers, "notes": notes,
             "unreadable_items": unreadable_items,
             "truncated": (not unreadable) and not _uncut(details),
             "unreadable": unreadable, "game": game, "players": players,
             "plugin": plugin, "flag": flag}
 
 
-def _rules_of_cheat(rs, cheat):
-    """(rules, not_rules) bind values for a cheat filter: a named cheat is its
-    rules; `other` is every rule id NOT mapped to one of the nine."""
-    rules = rs.rules if rs is not None else ()
-    if cheat == "other":
-        return None, sorted(r.id for r in rules if rule_cheat(r) != "other") or None
-    return sorted(r.id for r in rules if rule_cheat(r) == cheat) or [""], None
+def _rules_of_cheat(declared, cheat):
+    """(rules, not_rules) bind values for a cheat filter over the loaded
+    revision's declarations (declared_cheats): a declared key is the rule ids
+    declared under it; `unlabelled` is every rule id with no declaration (no
+    exclusion at all when nothing is declared)."""
+    declared = declared or {}
+    if cheat == UNLABELLED:
+        return None, sorted(declared) or None
+    return sorted(r for r, c in declared.items() if c == cheat) or [""], None
 
 
 PLAYER_ID_SQL = "SELECT id, steam_id, display_name FROM players WHERE steam_id = :s AND deleted_at IS NULL"
@@ -3681,8 +3847,9 @@ async def build_findings(db, request, now=None, args=None):
     _w, rs, _r = loaded_rules()
     state, rev = rules_words(_w, rs)
     rules, not_rules = (None, None)
+    declared = await declared_cheats(db, rs.rev if rs is not None else None)
     if cheat is not None:
-        rules, not_rules = _rules_of_cheat(rs, cheat)
+        rules, not_rules = _rules_of_cheat(declared, cheat)
     if rule is not None:
         rules = [rule] if rules is None else [x for x in rules if x == rule] or [""]
     pid = str((await _cp_player_id(db, steam))["id"]) if steam else None
@@ -3692,7 +3859,7 @@ async def build_findings(db, request, now=None, args=None):
         "rev": rs.rev if rs is not None else None})
     rules_by_id = {r.id: r for r in rs.rules} if rs is not None else {}
     orders = await seat_orders(db, rows[:limit], rules_by_id)
-    items = [finding_item(r, rules_by_id, rs, orders=orders) for r in rows[:limit]]
+    items = [finding_item(r, rules_by_id, rs, orders=orders, declared=declared) for r in rows[:limit]]
     body = {"generated_at": _ae._iso(now), "rules_state": state, "rules_rev": rev, "limit": limit,
             "next_before": items[-1]["id"] if len(rows) > limit else None, "items": items}
     return cp_whole(db, body)
@@ -3833,7 +4000,8 @@ async def build_game(db, request, actor, now=None, args=None):
     total = await _cp_rows(db, GAME_FINDINGS_TOTAL_SQL, {"mid": str(match_id), "rev": rev})
     findings_total = int(total[0]["n"]) if total else 0
     orders = await seat_orders(db, rows, rules_by_id)
-    items = [finding_item(r, rules_by_id, rs, orders=orders) for r in rows]
+    declared = await declared_cheats(db, rs.rev if rs is not None else None)
+    items = [finding_item(r, rules_by_id, rs, orders=orders, declared=declared) for r in rows]
     pids = [str(g["player1_id"]), str(g["player2_id"])]
     lanes_by_player = {p: {} for p in pids}
     for lane in LANES:
@@ -4513,9 +4681,9 @@ def player_plugins(steam, items):
         own = next((b["names"] for b in it["plugin"].get("by_player") or () if b["steam_id"] == steam), [])
         me = next(p for p in it["players"] if p["steam_id"] == steam)
         key = tuple(own)
-        g = groups.setdefault(key, {"names": list(key), "shown": names_shown(own),
-                                    "sentence": plugin_sentence((me.get("name") or steam) + "'s", own),
-                                    "games": set(), "days": set(), "finding_ids": []})
+        g = groups.setdefault(key, {"names": list(key), "shown": names_shown(own), "who": me.get("name") or steam,
+                                    "subset": False, "games": set(), "days": set(), "finding_ids": []})
+        g["subset"] = g["subset"] or bool(it["plugin"].get("subset"))     # rx: a cut list in any of its findings
         g["finding_ids"].append(it["id"])
         if it["game"]:
             g["games"].add(it["game"]["match_id"])
@@ -4523,7 +4691,8 @@ def player_plugins(steam, items):
     out = []
     for g in groups.values():
         days = sorted(g["days"])
-        out.append({"names": g["names"], "shown": g["shown"], "sentence": g["sentence"],
+        out.append({"names": g["names"], "shown": g["shown"], "subset": g["subset"],
+                    "sentence": plugin_sentence(g["who"] + "'s", g["names"], g["subset"]),
                     "games": len(g["games"]), "first_day": days[0] if days else None,
                     "last_day": days[-1] if days else None, "finding_ids": g["finding_ids"]})
     out.sort(key=lambda g: (g["last_day"] or ""), reverse=True)
@@ -4632,7 +4801,8 @@ async def build_players(db, request, now=None):
     state, rev = rules_words(_w, rs)
     rules_by_id = {r.id: r for r in rs.rules} if rs is not None else {}
     scan = BOUNDS["SITTING_SCAN"]
-    rows = await _cp_rows(db, PLAYERS_SQL, dict(base_binds(rules_by_id), since=_since(days, now), now=now,
+    declared = await declared_cheats(db, rev)
+    rows = await _cp_rows(db, PLAYERS_SQL, dict(base_binds(rules_by_id, declared), since=_since(days, now), now=now,
                                                 scan=scan + 1, rev=rev))
     # rm R19: one row beyond the scan says whether the scan was cut (an older
     # finding of a player the scan did not find may then exist)
@@ -4643,7 +4813,7 @@ async def build_players(db, request, now=None):
     check_games = {}          # rule id -> games where a finding of it names a player
     for r in rows:
         rule = rules_by_id.get(r["rule_id"])
-        cheat = rule_cheat(rule) if rule is not None else "other"
+        cheat = filed_cheat(declared, r["rule_id"])
         details = read_details(row_details(r))
         # the finding's about state; `state` stays the rule set's word (rules_words)
         about, marked, witness = "unknown", None, None

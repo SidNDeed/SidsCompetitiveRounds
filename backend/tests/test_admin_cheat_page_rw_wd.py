@@ -8,7 +8,6 @@ The six fingerprinted rule files are only READ here (their source text, their
 wire layouts), never changed."""
 
 import ast
-import asyncio
 import inspect
 import re
 import sys
@@ -22,7 +21,7 @@ import identity_clock_measures as icm
 import review_measures as rm
 import seat_evidence as se
 from test_admin_cheat_page import _cmp, _Rule, _sitting
-from test_admin_cheat_page_fix_a import PA, PB, STEAM_A, STEAM_B, _item, _marks, _RS, _row
+from test_admin_cheat_page_fix_a import PA, PB, STEAM_A, _item, _marks
 
 SIT_DK = "%s|%s|2026-12-18" % (PA, PB)
 GCLK = "ic.seat.gclk_rate_ppm"
@@ -83,100 +82,33 @@ DELETED = ("_absence_kind", "_cmp_holds", "_leaf_test", "_probes", "_decides_not
 def test_rw_m1_the_condition_probing_is_deleted():
     left = [n for n in DELETED if hasattr(cp, n)]
     assert left == [], left
-    # control: the filing itself is still there
-    assert callable(cp.rule_cheat) and callable(cp.rule_cheats_read)
+    # round rx: every filing inference is gone too; a check files only by its author's declaration
+    gone = [n for n in ("rule_cheat", "rule_cheats_read", "MEASURE_CONTEXT", "MEASURE_EVIDENCE",
+                        "measure_class", "number_words", "MEASURE_SENTINEL", "SITTING_FILED_BY",
+                        "SITTING_CHEAT", "baseline_words", "_cp_pct") if hasattr(cp, n)]
+    assert gone == [], gone
+    # control: the declared filing is there
+    assert callable(cp.filed_cheat) and callable(cp.declared_cheats)
 
 
-def test_rw_m1_several_checks_is_a_cheat_row_of_its_own():
-    assert cp.CHEAT_KEYS[-2:] == ("several", "other")
-    assert cp.CHEAT_NAME["several"] == "Several checks"
-    # control: no measure row is filed under it; it is a filing of rules, not of measures
-    assert "several" not in {c for _p, c, _w, _u in cp.MEASURES}
 
 
 # -- M1: a rule files under one cheat only when every measure it reads is that cheat's ------------
 
-def test_rw_m1_v11_a_guard_beside_the_condition_files_under_several_checks():
-    plus_zero = _cmp_expr(("add", ("m", _m(EX)), ("v", 0)), "eq", 0)      # V11: excess + 0 == 0
-    for guard in (_cmp(EX, "eq", 0), _in_set(EX, [0]), _not(_cmp(EX, "gt", 0)), plus_zero):
-        rule = _Rule(when=_all(GAP, guard))
-        assert cp.rule_cheat(rule) == "several", guard
-        assert cp.rule_cheats_read(rule) == ["extra_shots", "instant_reload"], guard
-    # control: the condition alone files under its one cheat
-    assert cp.rule_cheat(_Rule(when=GAP)) == "instant_reload"
-    assert cp.rule_cheats_read(_Rule(when=GAP)) == ["instant_reload"]
 
 
-def test_rw_m1_v38_w38_a_reason_code_files_under_other_checks_whatever_it_admits():
-    for when in (_in_set(WHY, [0, 1]), _in_set(WHY, [1, 8]), _cmp(WHY, "eq", 1), _cmp(WHY, "ge", 2)):
-        assert cp.rule_cheat(_Rule(when=when)) == "other", when             # W38: [0, 1]; the code is "other"
-    rule = _Rule(when=_all(_in_set(WHY, [1, 8]), _cmp(EX, "ge", 0)))         # V38: reason 1 or 8, with excess
-    assert cp.rule_cheat(rule) == "several"
-    assert cp.rule_cheats_read(rule) == ["extra_shots", "other"]
 
 
-def test_rw_m1_w30_a_fractional_bound_files_by_its_measure():
-    rare = "b4.rar.dev.rare"
-    rule = _Rule(scope="card", when=_all(_cmp(rare, "gt", 0), _cmp(rare, "lt", 1)))
-    assert cp.rule_cheat(rule) == "card_draw"
-    # ruling 2026-12-20: a context measure beside it (a sample count) never files
-    both = _Rule(scope="card", when=_all(_cmp(rare, "gt", 0), _cmp("b4.rar.hands", "gt", 3)))
-    assert cp.rule_cheat(both) == "card_draw" and cp.rule_cheats_read(both) == ["card_draw"]
-    # the draw's expected count is a baseline (context): alone it files under other
-    assert cp.rule_cheat(_Rule(scope="card", when=_cmp("b4.rar.exp.rare", "gt", 0))) == "other"
 
 
 # -- the class column (M1 ruling 2026-12-20: context measures do not file) --------------------------
 
-def test_rw_m1_every_measures_row_has_exactly_one_class():
-    rows = [p for p, _c, _w, _u in cp.MEASURES]
-    none = [p for p in rows if p not in cp.MEASURE_CONTEXT and p not in cp.MEASURE_EVIDENCE]
-    both = [p for p in rows if p in cp.MEASURE_CONTEXT and p in cp.MEASURE_EVIDENCE]
-    extra = sorted((cp.MEASURE_CONTEXT | cp.MEASURE_EVIDENCE) - set(rows))
-    assert (none, both, extra) == ([], [], [])
-    assert len(rows) == len(set(rows)) and len(cp.MEASURE_CONTEXT) + len(cp.MEASURE_EVIDENCE) == len(rows)
-    assert {cp.measure_class(p) for p in rows} == {"context", "evidence"}
 
 
-def test_rw_m1_the_class_column_fails_on_a_row_without_a_class_negative_control(monkeypatch):
-    monkeypatch.setattr(cp, "MEASURE_EVIDENCE", cp.MEASURE_EVIDENCE - {EX})
-    assert cp.measure_class(EX) is None
-    rows = [p for p, _c, _w, _u in cp.MEASURES]
-    assert [p for p in rows if p not in cp.MEASURE_CONTEXT and p not in cp.MEASURE_EVIDENCE] == [EX]
 
 
-def test_rw_m1_a_context_measure_beside_the_evidence_never_files():
-    vol = "rec.tot_s.volleys"                       # a sample count: context
-    assert cp.measure_class(vol) == "context" and cp.measure_class(EX) == "evidence"
-    rule = _Rule(when=_all(GAP, _cmp(vol, "gt", 3), _cmp("b2.cycle.rexp", "gt", 1)))
-    assert cp.rule_cheat(rule) == "instant_reload" and cp.rule_cheats_read(rule) == ["instant_reload"]
-    # context alone reads no evidence measure: other, with no cheat read
-    alone = _Rule(when=_cmp(vol, "gt", 3))
-    assert cp.rule_cheat(alone) == "other" and cp.rule_cheats_read(alone) == []
-    # a context row tied to a cheat (the hand's size) does not file under that cheat either
-    hand = _Rule(scope="card", when=_all(_cmp("b4.hand.n", "gt", 3), _cmp("b2.cycle.gap_first", "lt", 9)))
-    assert cp.rule_cheat(hand) == "instant_reload"
-    # measure_records still lists every measure the check reads, context ones included
-    it = _item(rule, {"items": [{"x": 1}]})
-    assert [m["name"] for m in it["measure_records"]] == ["b2.cycle.gap_first", vol, "b2.cycle.rexp"]
-    assert [c["key"] for c in it["check"]["cheats_read"]] == ["instant_reload"]
 
 
-def test_rw_m1_v10_w29_a_plugin_guard_beside_a_clock_names_no_modified_client():
-    rule = _clock_and_plugin_guard()
-    assert cp.rule_cheat(rule) == "several"
-    assert cp.rule_cheats_read(rule) == ["game_speed", "modified_client"]
-    it = _item(rule, {"items": [{"witness": 0, "plugins": []}]}, orders={501: [PA, PB]})
-    assert it["check"]["cheat"] == "several" and it["check"]["cheat_name"] == "Several checks"
-    assert it["check"]["cheats_read"] == [{"key": "game_speed", "name": "Game speed or timing changes"},
-                                          {"key": "modified_client", "name": "A modified client or mod"}]
-    # the finding's own field (witness, record 0 = A) names B and A as the witness; no plugin statement
-    assert _marks(it) == [("p1", False, "witness"), ("p2", True, "marked")]
-    assert it["plugin"] is None
-    # control: with the same stored item, a clock rule alone files under game speed and names the same players
-    clock = _identity(_cmp(GCLK, "gt", 9), "witness")
-    plain = _item(clock, {"items": [{"witness": 0}]}, orders={501: [PA, PB]})
-    assert plain["check"]["cheat"] == "game_speed" and _marks(plain) == _marks(it)
 
 
 def test_rw_m1_a_stored_plugin_name_never_marks_a_player():
@@ -194,12 +126,12 @@ def test_rw_m1_each_measure_says_which_clients_record_it_came_from():
     it = _item(rule, {"items": [{"witness": 0, "plugins": []}]}, orders={501: [PA, PB]})
     a = {"steam_id": STEAM_A, "name": "PlayerA", "side": "p1"}
     assert it["measure_records"] == [
-        {"name": GCLK, "words": cp.measure_info(GCLK)[1], "records": [a], "record_words": None},
-        {"name": PLUG, "words": cp.measure_info(PLUG)[1], "records": [a], "record_words": None}]
+        {"name": GCLK, "words": cp.measure_info(GCLK)[0], "records": [a], "record_words": None},
+        {"name": PLUG, "words": cp.measure_info(PLUG)[0], "records": [a], "record_words": None}]
     # control: a measure no record names (a game measure, or an item without its index)
     game = _Rule(scope="game", when=_cmp("game.age_sum_excess", "gt", 9))
     g = _item(game, {"items": [{"x": 1}]})
-    assert g["measure_records"] == [{"name": "game.age_sum_excess", "words": cp.measure_info("game.age_sum_excess")[1],
+    assert g["measure_records"] == [{"name": "game.age_sum_excess", "words": cp.measure_info("game.age_sum_excess")[0],
                                      "records": [], "record_words": "record not named"}]
     unindexed = _item(rule, {"items": [{"plugins": []}]}, orders={501: [PA, PB]})
     assert {m["record_words"] for m in unindexed["measure_records"]} == {"record not named"}
@@ -212,32 +144,8 @@ def test_rw_m1_each_measure_says_which_clients_record_it_came_from():
         (GCLK, [a], None), (point, [], "record not named")]
 
 
-def test_rw_m1_per_cheat_counts_follow_the_same_filing():
-    mixed = _Rule(id="r00000001", when=_all(GAP, _cmp(EX, "eq", 0)))
-    one = _Rule(id="r00000002", when=GAP)
-    binds = cp.base_binds({mixed.id: mixed, one.id: one})
-    assert dict(zip(binds["rids"], binds["cheats"])) == {"r00000001": "several", "r00000002": "instant_reload"}
-    doc = cp.rule_doc(mixed)
-    assert doc["cheat"] == "several" and [c["key"] for c in doc["cheats_read"]] == ["extra_shots", "instant_reload"]
 
 
-def test_rw_m1_w31_the_overview_plugin_scan_reads_only_checks_filed_under_modified_client(monkeypatch):
-    seen = {}
-
-    async def rows(db, sql, binds):
-        seen.update(binds)
-        return []
-
-    async def orders(db, rows_, rules_by_id):
-        return {}
-    monkeypatch.setattr(cp, "_cp_rows", rows)
-    monkeypatch.setattr(cp, "seat_orders", orders)
-    clock = _clock_and_plugin_guard(rid="r0000000a")
-    plug = _identity(_cmp(PLUG, "ne", 0), "seat", show=[("plugins", _m(PLUG))], rid="r0000000b")
-    count_only = _identity(_cmp("ic.seat.plug_count", "gt", 0), "seat", rid="r0000000c")    # shows no names
-    asyncio.run(cp.overview_plugins(None, _RS([clock, plug, count_only]), None))
-    assert seen["rules"] == ["r0000000b"]
-    assert cp.plugin_scan_rules({r.id: r for r in (clock, plug, count_only)}) == ["r0000000b"]
 
 
 # -- V30, V32: the direction of a binomial item --------------------------------------------------
@@ -253,72 +161,18 @@ def _line(item):
                                "2026-12-01")
 
 
-def test_rw_v30_direction_words_never_disagree_with_the_sign_of_z():
-    line = _line({"s": 16666, "t": 50000, "p": 0.3333, "z": -1.2})           # V30: a rounded stored baseline
-    assert "more often" not in line and "less often" not in line and "points at" not in line
-    assert "were counted against their usual rate" in line
-    # control: counts and z that agree keep the direction, and point
-    low = _line({"s": 4999, "t": 10000, "p": 0.5, "z": -0.02})
-    assert "worked less often than usual" in low and low.endswith("This points at PlayerB's shots, not at PlayerA.")
 
 
-def test_rw_v30_the_baseline_has_digits_enough_for_its_direction_words():
-    line = _line({"s": 3333, "t": 10000, "p": 0.33335, "z": -0.1})
-    # 33.33 percent of the day is below 33.335 percent; one digit (33.3) would put it above
-    assert "worked less often than usual" in line and "usually about 33.335 percent" in line
-    assert "usually about 33.3 percent" not in line
-    # control: one digit is kept when one digit already agrees
-    assert "usually about 14.0 percent" in _line({"s": 12, "t": 230, "p": 0.14, "z": -3.1})
 
 
-def test_rw_v32_an_unreadable_stored_number_marks_its_item_and_stops_the_direction():
-    rule = _binomial()
-    text = '{"items": [{"subject_is_lo": true, "s": %s, "t": 5, "p": 0.5, "z": -1}]}' % ("9" * 4301)
-    row = _row(rule.id, None, scope="sitting", dk=SIT_DK, details_text=text)
-    it = cp.finding_item(row, {rule.id: rule}, None)
-    assert cp.TOO_LARGE_WORDS in it["sentence"] and "points at" not in it["sentence"]
-    assert it["unreadable_items"] == [0]
-    by_name = {n["name"]: n for n in it["numbers"][0]}
-    assert by_name["s"]["unreadable"] is True and by_name["s"]["value"] is None
-    assert by_name["z"]["unreadable"] is False and by_name["z"]["value"] == -1
-    # control: the same item with a readable count marks nothing and points
-    ok = cp.finding_item(_row(rule.id, None, scope="sitting", dk=SIT_DK, details_text=text.replace("9" * 4301, "1")),
-                         {rule.id: rule}, None)
-    assert ok["unreadable_items"] == [] and "points at" in ok["sentence"]
 
 
 # -- M2: the cap and no-data columns, applied by the display --------------------------------------
 
-def test_rw_m2_a_no_data_value_is_shown_as_no_data():
-    name = "rec.tot_s.gap_minus_rexp_min"
-    assert cp.number_words(name, -600001) == {"value": None, "value_words": "no data", "no_data": True,
-                                              "cap": None}
-    assert cp.number_words(name, 120) == {"value": 120, "value_words": None, "no_data": False, "cap": None}
-    rule = _Rule(when=_cmp(name, "gt", 1), show=[("g", _m(name))])
-    it = _item(rule, {"items": [{"g": -600001}]}, scope="game")
-    n = it["numbers"][0][0]
-    assert (n["value"], n["value_words"], n["no_data"]) == (None, "no data", True)
 
 
-def test_rw_m2_a_value_at_its_lists_cap_is_shown_as_at_least():
-    assert cp.number_words("ic.seat.plug_count", 16)["value_words"] == "at least 16 (list kept at most 16)"
-    assert cp.number_words("ic.seat.plug_count", 15)["value_words"] is None                     # below the cap
-    names = ["n%d" % i for i in range(16)]
-    assert cp.number_words(PLUG, names)["value_words"] == "at least 16 names (list kept at most 16)"
-    assert cp.number_words(PLUG, names[:3])["value_words"] is None
-    # a sum over a kept list is a lower bound at every value
-    assert cp.number_words("ic.seat.rpc_total", 5)["value_words"] == "at least 5 (summed over a list kept at most 64)"
-    assert cp.number_words("ic.seat.rpc_total", 5)["cap"] == 64
-    # control: a measure with neither column
-    assert cp.number_words("b1.react.first", 16) == {"value": 16, "value_words": None, "no_data": False, "cap": None}
 
 
-def test_rw_m2_the_rule_doc_carries_both_columns():
-    rule = _Rule(scope="identity", when=_all(_cmp("ic.seat.plug_count", "gt", 0),
-                                              _cmp("rec.tot_s.gap_minus_rexp_min", "lt", 5)))
-    got = {m["name"]: (m["cap"], m["sentinel"]) for m in cp.rule_doc(rule)["measures"]}
-    assert got == {"ic.seat.plug_count": ({"max": 16, "form": "count"}, None),
-                   "rec.tot_s.gap_minus_rexp_min": (None, -600001)}
 
 
 # -- M2: a test reads each measure's code for literal sentinels and bounded lists -----------------
@@ -456,8 +310,8 @@ def _missing(needs, cap_col, sent_col, sent_read, uncapped):
     bad = []
     for name, (sentinels, caps, takes) in sorted(needs.items()):
         for s in sorted(sentinels):
-            if sent_col.get(name) != s and name not in sent_read:
-                bad.append("%s: no-data value %s has no SENTINEL row" % (name, s))
+            if (sent_col.get(name) or (None,))[0] != s and name not in sent_read:     # (default, presence) rows
+                bad.append("%s: no-data value %s has no DEFAULT row" % (name, s))
         got = cap_col.get(name)
         if caps and name not in uncapped and (got is None or got[0] not in caps):
             bad.append("%s: kept at most %s, CAP row %r" % (name, sorted(caps), got))
@@ -473,10 +327,10 @@ def test_rw_m2_every_measure_whose_code_writes_a_no_data_value_or_reads_a_kept_l
     assert needs["rec.tot_s.gap_minus_rexp_min"][0] == {-600001}
     assert 16 in needs["ic.seat.plug_count"][1] and 64 in needs["ic.seat.rpc_total"][1]
     assert 16 in needs["ic.seat.hp_all_owner_names"][1] and 160 in needs["seat.blocks_unrecorded_by_other"][1]
-    bad = _missing(needs, cp.MEASURE_CAP, cp.MEASURE_SENTINEL, cp.MEASURE_SENTINEL_READ, cp.MEASURE_UNCAPPED)
+    bad = _missing(needs, cp.MEASURE_CAP, cp.MEASURE_DEFAULT, cp.MEASURE_DEFAULT_READ, cp.MEASURE_UNCAPPED)
     assert bad == [], "\n".join(bad)
     # every column row names a registered measure
-    for col in (cp.MEASURE_CAP, cp.MEASURE_SENTINEL, cp.MEASURE_SENTINEL_READ, cp.MEASURE_UNCAPPED):
+    for col in (cp.MEASURE_CAP, cp.MEASURE_DEFAULT, cp.MEASURE_DEFAULT_READ, cp.MEASURE_UNCAPPED):
         assert [n for n in col if n not in rm.REGISTRY] == []
 
 
@@ -484,12 +338,12 @@ def test_rw_m2_the_column_reading_fails_on_a_row_without_its_column_negative_con
     needs = _all_needs()
     cap = dict(cp.MEASURE_CAP)
     del cap["ic.seat.plug_count"]
-    assert _missing(needs, cap, cp.MEASURE_SENTINEL, cp.MEASURE_SENTINEL_READ, cp.MEASURE_UNCAPPED) == [
+    assert _missing(needs, cap, cp.MEASURE_DEFAULT, cp.MEASURE_DEFAULT_READ, cp.MEASURE_UNCAPPED) == [
         "ic.seat.plug_count: kept at most [16], CAP row None"]
-    sent = dict(cp.MEASURE_SENTINEL)
+    sent = dict(cp.MEASURE_DEFAULT)
     del sent["rec.tot_o.gap_minus_rexp_min"]
-    assert _missing(needs, cp.MEASURE_CAP, sent, cp.MEASURE_SENTINEL_READ, cp.MEASURE_UNCAPPED) == [
-        "rec.tot_o.gap_minus_rexp_min: no-data value -600001 has no SENTINEL row"]
+    assert _missing(needs, cp.MEASURE_CAP, sent, cp.MEASURE_DEFAULT_READ, cp.MEASURE_UNCAPPED) == [
+        "rec.tot_o.gap_minus_rexp_min: no-data value -600001 has no DEFAULT row"]
     # a made-up reader of a kept list is found by the same reading
     fake = {"x.fake": _needs("x.fake", icm.icm_plug_count, None)}
     assert _missing(fake, {}, {}, {}, {}) == ["x.fake: kept at most [16], CAP row None"]
@@ -501,8 +355,8 @@ WORDS_ROWS = [
     # (row, words that must stand, words that must be gone)
     ("b4.hand.spo", "created-card list", "in number or order"),                             # W40 :338
     ("b4.ph.notdone", "except the last phase of a record that states a cut game", None),    # W41 :355
-    ("rec.tot_s.why_in_reload", "after the magazine ran out", None),                         # W43 :179
-    ("rec.tot_o.why_in_reload", "after the magazine ran out", None),
+    ("rec.tot_s.why_in_reload", "beyond the burst tail the gun allows", "after the magazine ran out"),  # W43 :179
+    ("rec.tot_o.why_in_reload", "beyond the burst tail the gun allows", "after the magazine ran out"),
     ("b2.refill.d_st_end", "a point's end can close", "the moment a reload ended"),           # W44 :471
     ("b3.tb.gap", "next recorded flight, new direction or not", "to the bullet's new direction"),   # W45 :508
     ("b3.tb.min_gap", "next recorded flight, new direction or not", "to the bullet's new direction"),
@@ -517,14 +371,14 @@ WORDS_ROWS = [
     ("ic.seat.tdg_unexplained_share", "from the check's cut bin up", "does not explain"),      # W51 :727
     ("ic.point.seen_dist_start", "at the first update of the point the other game received", "at a point's start"),
     ("ic.point.wall_minus_game", "from release to the end of a point", "the length of a point"),   # W53 :795
-    ("seat.blocks_unrecorded_by_other", "in flight at this player's last stamp", "the game's last moments"),  # V44
+    ("seat.blocks_unrecorded_by_other", "latest sent block or received hit", "last stamp"),  # V44
     ("b3.counts", "counters about the other player's bullets", "the counts of bullets"),       # W37 :519
 ]
 
 
 def test_rw_m2_each_named_row_says_what_its_code_computes():
     for name, stand, gone in WORDS_ROWS:
-        w = cp.measure_info(name)[1]
+        w = cp.measure_info(name)[0]
         assert stand in w, (name, w)
         assert gone is None or gone not in w, (name, w)
         assert w == w.strip() and len(w) <= 120 and not w.endswith("."), (name, len(w))
@@ -533,6 +387,6 @@ def test_rw_m2_each_named_row_says_what_its_code_computes():
 
 def test_rw_m2_the_cap_and_no_data_classes_left_the_prose():
     # the cap and the no-data value are columns, never words of a row
-    for name in list(cp.MEASURE_CAP) + list(cp.MEASURE_SENTINEL):
-        w = cp.measure_info(name)[1] or ""
+    for name in list(cp.MEASURE_CAP) + list(cp.MEASURE_DEFAULT):
+        w = cp.measure_info(name)[0] or ""
         assert "at most" not in w and "no data" not in w and "600001" not in w, name

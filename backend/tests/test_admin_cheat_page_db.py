@@ -62,6 +62,7 @@ sys.path.insert(0, HERE)
 
 import admin_cheat_page as cp
 import cheat_page_direct  # noqa: E402
+import rule_cheat_fixture  # noqa: E402
 import review_measures as rm  # noqa: E402
 import seat_evidence_pg as sp  # noqa: E402
 
@@ -160,13 +161,17 @@ def live():
         stmts.append(statement)
 
     event.listen(engine.sync_engine, "before_cursor_execute", record)
+    ns = None
     state = {"rules": ("loaded", _RS(), None)}
     try:
         mp.setattr(cp, "loaded_rules", lambda: state["rules"])
         admin = loop.run_until_complete(_make_admin(sm))
-        yield types.SimpleNamespace(run=loop.run_until_complete, case=c, sm=sm, stmts=stmts,
-                                    admin=admin, state=state, mp=mp)
+        ns = types.SimpleNamespace(run=loop.run_until_complete, case=c, sm=sm, stmts=stmts,
+                                   admin=admin, state=state, mp=mp, rule_cheat_made=False)
+        yield ns
     finally:
+        if ns is not None and ns.rule_cheat_made:          # round rx: the census drops only what the build left
+            loop.run_until_complete(rule_cheat_fixture.undeclare(sm, True))
         mp.undo()
         event.remove(engine.sync_engine, "before_cursor_execute", record)
         loop.run_until_complete(cmgr.__aexit__(None, None, None))
@@ -211,6 +216,12 @@ def _get(live, read, **params):
 
 # -- (a) empty tables -------------------------------------------------------------------------
 
+# round rx: the authors' declarations (rule_cheat, migration 447; rule_cheat_fixture makes the table until it
+# merges and drops it again before the case schema goes)
+DECLARED = [(REV, r, "modified_client") for r in (R_SEAT, R_WIT, R_PLUG, R_SEAT_B, R_SEAT_C)] + [
+    (REV, R_COMBAT, "instant_reload"), (REV, R_SIT, "aimbot"), (OLD_REV, R_CARD, "extra_cards")]
+
+
 def _assert_empty_reads(live):
     st, ov = _get(live, "overview")
     assert st == 200, ov
@@ -219,9 +230,9 @@ def _assert_empty_reads(live):
     assert ov["history"]["findings"] == 0 and ov["plugins"] == []
     st, ch = _get(live, "cheats")
     assert st == 200, ch
-    # rw M1: ten cheats plus "Several checks" (a check whose measures belong to more than one cheat)
+    # round rx: ten cheats plus "Unlabelled" (checks whose author declared no cheat for the rule set)
     assert ch["games_ended"] == 0 and len(ch["cheats"]) == 11
-    assert [c["key"] for c in ch["cheats"]][-2:] == ["several", "other"], [c["key"] for c in ch["cheats"]]
+    assert [c["key"] for c in ch["cheats"]][-2:] == ["other", "unlabelled"], [c["key"] for c in ch["cheats"]]
     assert all(c["games_fired"] == 0 and c["findings"] == 0 for c in ch["cheats"])
     st, fi = _get(live, "findings")
     assert st == 200, fi
@@ -360,6 +371,10 @@ async def _seed(live):
                       [{"subject_is_lo": True, "r": 0.61, "o": 0.32}])
         await finding("old", "game", "seat", idk1, R_OLD, g1, [{"n": 1}], rev=OLD_REV)
         await db.commit()
+        # round rx: each check is filed under the cheat its author declared for (rules_rev, rule_id);
+        # R_CARD is declared only under an older rule set, so under the loaded one it is unlabelled
+        made = await rule_cheat_fixture.declare(sm, DECLARED)
+        live.rule_cheat_made = getattr(live, "rule_cheat_made", False) or made
     return types.SimpleNamespace(a=str(a), b=str(b), sa=sa, sb=sb, g1=str(g1), g2=str(g2), g3=str(g3),
                                  g4=str(g4), g5=str(g5), flag=str(flag), ids=ids, rooms=rooms)
 
@@ -409,15 +424,17 @@ def test_each_read_answers_200_over_the_data_set(live, data):
     assert st == 200 and _rules_of(flags["items"]) == [R_CARD]
     st, page = _get(live, "findings", limit="1")
     assert st == 200 and len(page["items"]) == 1 and page["next_before"] == page["items"][0]["id"]
-    # rw M1 (filing by bound, replacing ru U17's side probing): a check is filed under one cheat when every
-    # measure its rule reads belongs to that cheat, whatever player its finding names. R_WIT reads only
-    # ic.seat.gdig_not_ok (its `witness` key names the other player), as R_SEAT does: modified_client too
+    # round rx: a check is filed under the cheat its author declared, whatever player its finding names
     st, mc = _get(live, "findings", cheat="modified_client")
     assert st == 200 and _rules_of(mc["items"]) == sorted([R_SEAT, R_WIT, R_PLUG, R_SEAT])
-    # rw (context measures do not file, ruled 2026-12-20): R_CARD reads only b4.hand.n, a context measure
-    # (the hand's size; b4.hand.size is the evidence), so it is filed under `other`
+    # R_CARD has no declaration under the loaded rule set (only under an older one): unlabelled; nobody
+    # declared `other`, so nothing is filed there
+    st, un = _get(live, "findings", cheat="unlabelled")
+    assert st == 200 and _rules_of(un["items"]) == [R_CARD]
     st, other = _get(live, "findings", cheat="other")
-    assert st == 200 and _rules_of(other["items"]) == [R_CARD]
+    assert st == 200 and _rules_of(other["items"]) == []
+    assert {d["rule_id"]: d["cheat"] for c in ch["cheats"] for d in c["checks"]}[R_CARD] == "unlabelled"
+    assert {c["key"]: c["findings"] for c in ch["cheats"]}["unlabelled"] == 1
     st, one = _get(live, "findings", rule=R_SIT, player=data.sb)
     assert st == 200 and _rules_of(one["items"]) == [R_SIT]
 
@@ -438,13 +455,13 @@ def test_z5_b_each_cheats_games_fired_lies_between_its_checks_max_and_sum(live, 
         assert all(isinstance(g, int) for g in gs), (c["key"], gs)
         assert max(gs, default=0) <= c["games_fired"] <= sum(gs), (c["key"], c["games_fired"], gs)
         rows[c["key"]] = (c["games_fired"], max(gs, default=0), sum(gs))
-    assert len(rows) == 11                     # rw M1: ten cheats plus "several"
+    assert len(rows) == 11                     # round rx: ten cheats plus "unlabelled"
     # not vacuous: modified_client's checks fire on G1 and G2 (R_SEAT on both, R_PLUG and R_WIT on G1):
-    # max 2 and sum 4, and the cheat counts the two distinct games. rw M1: R_WIT reads only the
-    # modified_client measure ic.seat.gdig_not_ok, so it is filed there (no side probing any more)
+    # max 2 and sum 4, and the cheat counts the two distinct games (round rx: all three declared there)
     assert rows["modified_client"] == (2, 2, 4)
-    # R_CARD (G1 only) reads only the context measure b4.hand.n: filed `other` (context measures do not file)
-    assert rows["other"] == (1, 1, 1) and rows["several"] == (0, 0, 0) and rows["extra_cards"] == (0, 0, 0)
+    # R_CARD (G1 only) is declared under an older rule set only: unlabelled, and not extra_cards
+    assert rows["unlabelled"] == (1, 1, 1) and rows["other"] == (0, 0, 0) and rows["extra_cards"] == (0, 0, 0)
+    assert rows["instant_reload"] == (1, 1, 1)
     # the sitting finding on G3 (the sitting pass took no game in) is a finding of its cheat and no game
     sit = next(c for c in ch["cheats"] if any(k["rule_id"] == R_SIT for k in c["checks"]))
     doc = next(k for k in sit["checks"] if k["rule_id"] == R_SIT)
@@ -788,7 +805,41 @@ SQL_BUILDERS = {"_days_sql", "_coverage_sql", "_judged_sql", "_records_sql", "_j
 # 25 *_SQL strings, ORDER_SQL and GAME_ROW_SQL, 8 lane statements, 2 inline.
 # The browser page's removal took out CP_ACCOUNT_SQL, CP_CLI_ACCOUNT_SQL and the login's inline account
 # statement: 23 *_SQL strings, ORDER_SQL and GAME_ROW_SQL, 8 lane statements, 1 inline.
-MODULE_STATEMENTS = 34
+# Round rx added the declared-cheat read: RULE_CHEAT_TABLE_SQL and RULE_CHEAT_SQL (25 *_SQL strings), then
+# PAIR_RECORDS_SQL, the two seat records of a seat-lane finding (26).
+MODULE_STATEMENTS = 37
+
+# A seat-lane check showing a measure whose state reads the finding's two seat records (PAIR_MEASURES).
+R_PAIR = "r0d0c0301"
+
+
+def pair_pass(live, data, items, key="cdbseat1"):
+    """The findings read with one seat-lane finding of R_PAIR on `key` (G1's pair) storing `items`, under a
+    rule set holding R_PAIR; the finding is removed again. Returns the finding's item from /findings."""
+    lo, hi = sorted((data.a, data.b))
+
+    class _PairRS(_RS):
+        rules = RULES + [_Rule(id=R_PAIR, scope="game", when=_cmp("seat.blocks_unrecorded_by_other", "gt", 0),
+                               show=[("b", _m("seat.blocks_unrecorded_by_other"))])]
+
+    async def put(sql, args):
+        async with live.sm() as db:
+            await db.execute(text(sql), args)
+            await db.commit()
+    saved = live.state["rules"]
+    live.state["rules"] = ("loaded", _PairRS(), None)
+    try:
+        live.run(put(
+            "INSERT INTO seat_evidence_findings (scope, domain, dedup_key, rule_id, rules_rev, match_id, details) "
+            "VALUES ('game', 'seat', :dk, :r, :rev, :m, CAST(:d AS jsonb))",
+            {"dk": "%s|%s|%s" % (key, lo, hi), "r": R_PAIR, "rev": REV, "m": data.g1,
+             "d": json.dumps({"items": items})}))
+        st, fi = _get(live, "findings")
+        assert st == 200, fi
+        return next(it for it in fi["items"] if it["check"]["rule_id"] == R_PAIR)
+    finally:
+        live.state["rules"] = saved
+        live.run(put("DELETE FROM seat_evidence_findings WHERE rule_id = :r", {"r": R_PAIR}))
 
 
 def _norm_src(sql):
@@ -853,6 +904,7 @@ def test_every_statement_of_the_module_was_executed(live, data):
     _get(live, "overview"), _get(live, "cheats"), _get(live, "findings", player=data.sa)
     _get(live, "players"), _get(live, "player", id=data.sa)
     _get(live, "game", match_id=data.g1.replace("-", "")[:12])
+    pair_pass(live, data, [{"b": 0}])                  # PAIR_RECORDS_SQL: a seat-lane finding with a pair measure
     ran = {_norm_run(s) for s in live.stmts}
     mine = module_statements()
     never = sorted(n for n, s in mine.items() if _norm_src(s) not in ran)

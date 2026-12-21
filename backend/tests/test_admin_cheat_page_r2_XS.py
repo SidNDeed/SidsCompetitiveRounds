@@ -153,7 +153,6 @@ def _run(co):
 
 def test_xs_c1_a_rate_finding_keyed_to_a_non_player_marks_nobody_in_any_count(monkeypatch):
     rule = _sitting("sitting.rate_vs_own")
-    assert cp.rule_cheat(rule) == "aimbot"
     monkeypatch.setattr(cp, "loaded_rules", lambda: ("loaded", _RS([rule]), None))
     det = {"items": [dict(SIT_ITEM)]}
     for dk, want in ((OFF_DK, 0), (SIT_DK, 1)):          # A|C: no proof; control A|B: the subject A
@@ -166,8 +165,9 @@ def test_xs_c1_a_rate_finding_keyed_to_a_non_player_marks_nobody_in_any_count(mo
         assert cp.games_split(STEAM_B, [it])["games_named"] == 0, dk
         # (lane W's base_ids: the finding is inside its check's base, so only the marking decides)
         inb = {it["id"]}
-        assert cp.split_games(cp._counts_for(PA, STEAM_A, [it], inb)["aimbot"]["classes"])["games_named"] == want, dk
-        assert cp.split_games(cp._counts_for(PB, STEAM_B, [it], inb)["aimbot"]["classes"])["games_named"] == 0, dk
+        a_counts = cp._counts_for(PA, STEAM_A, [it], inb)["unlabelled"]["classes"]
+        assert cp.split_games(a_counts)["games_named"] == want, dk
+        assert cp.split_games(cp._counts_for(PB, STEAM_B, [it], inb)["unlabelled"]["classes"])["games_named"] == 0, dk
         # /players: its own about_of over PLAYERS_SQL's rows
         body = _run(cp.build_players(_DB([row]), _Req()))
         rows = {p["steam_id"]: p for p in body["players"]}
@@ -199,6 +199,8 @@ def test_xs_c2_a_name_allowed_as_a_patch_owner_is_still_found_in_the_plugin_list
     assert it["plugin"] is not None and it["plugin"]["names"] == [X], it["plugin"]
     assert {b["steam_id"]: b["names"] for b in it["plugin"]["by_player"]} == {STEAM_A: [X]}
     assert _marks(it) == [("p1", False, "witness"), ("p2", True, "marked")]      # round rw: the key marks
+    # WD7b ruling 3: the owners list comes from a list the byte budget may cut, but no record is read here, so
+    # nothing shows it was cut: the names are said plainly (no "including")
     assert it["sentence"] == "PlayerA's client had a plugin loaded that is not part of the mod: %s." % X
     assert [g["names"] for g in cp.player_plugins(STEAM_A, [it])] == [[X]]
     assert cp.player_plugins(STEAM_B, [it]) == []
@@ -254,7 +256,10 @@ def test_xs_c7_a_stored_array_holding_a_number_that_decodes_as_infinity_still_an
     assert g["findings"][0]["details"]["items"][0]["x"] == [None, 3] and g["fits"][0]["fit"] == {"a": None}
     assert JSONResponse(content=views).status_code == 200
     # control: finite numbers, lists and objects pass whole
-    ok = _item(rule, {"items": [{"seat": 0, "n": [1, 2.5], "m": {"deep": [3]}}]}, orders=ORD)
+    # measures with no list cap (WD7b ruling 3: a capped value without its record is no data)
+    free = _Rule(id="r0e0e0e1e", when=_cmp("ic.seat.gclk_rate_ppm"), show=[("seat", _m("ic.seat.index")),
+                 ("n", _m("ic.seat.gclk_rate_ppm")), ("m", _m("ic.seat.gclk_rate_ppm"))])
+    ok = _item(free, {"items": [{"seat": 0, "n": [1, 2.5], "m": {"deep": [3]}}]}, orders=ORD)
     assert {n["name"]: n["value"] for n in ok["numbers"][0]} == {"n": [1, 2.5], "m": {"deep": [3]}}
 
 
@@ -264,11 +269,11 @@ def test_xs_c12_a_rate_finding_that_marks_one_player_names_only_that_player():
     rule = _sitting("sitting.rate_vs_own")
     it = _item(rule, {"items": [dict(SIT_ITEM)]}, scope="sitting", dk=SIT_DK)
     assert _marks(it) == [("p1", True, "marked"), ("p2", False, None)]
-    assert it["sentence"] == ("PlayerA hit 50.0 percent of their shots against the other player on 2026-12-18; "
-                              "their own rate elsewhere is 30.0 percent."), it["sentence"]
+    assert it["sentence"] == ("PlayerA: shots that hit out of their shots against the other player on 2026-12-18, "
+                              "compared with their own rate in their other games."), it["sentence"]
     itb = _item(rule, {"items": [dict(SIT_ITEM, subject_is_lo=False)]}, scope="sitting", dk=SIT_DK)
     assert _marks(itb) == [("p1", False, None), ("p2", True, "marked")]
-    assert itb["sentence"].startswith("PlayerB hit 50.0 percent of their shots against the other player")
+    assert itb["sentence"].startswith("PlayerB: shots that hit out of their shots against the other player")
     assert "PlayerA" not in itb["sentence"] and STEAM_A not in itb["sentence"]
     # control: the opponent kinds mark the opponent and hold the subject as witness: both attributed, both named
     for kind in ("sitting.binomial_vs_own", "sitting.step_ratio"):
@@ -336,11 +341,11 @@ def test_xs_c24_a_malformed_sitting_key_is_never_read_as_the_day():
         assert it["about_state"] == "unknown", dk
         s = it["sentence"]
         assert _no_player_named(s), (dk, s)
-        assert s == ("One player hit 50.0 percent of their shots against the other player on ?; "
-                     "their own rate elsewhere is 30.0 percent."), (dk, s)
+        assert s == ("One player: shots that hit out of their shots against the other player on ?, compared with "
+                     "their own rate in their other games."), (dk, s)
     # control: a key in the pass's form gives its day, also when it names nobody (a cut list)
     cut = _item(rule, dict(det, truncated=True), scope="sitting", dk=SIT_DK)
-    assert cut["about_state"] == "unknown" and " on 2026-12-18;" in cut["sentence"]
+    assert cut["about_state"] == "unknown" and " on 2026-12-18," in cut["sentence"]
 
 
 # -- C25: the page and the identity view read one stored value alike ------------------------------

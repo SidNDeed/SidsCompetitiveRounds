@@ -86,10 +86,11 @@ def test_rv_v13_a_step_check_says_what_its_bound_tests():
     for words in (cp.rule_sentence(step), cp.rule_label(step), _line(step, {"n": 1})):
         assert "differ" not in words and "sudden" not in words and "change" not in words, words
     one = _line(step, {"n": 1})
-    assert "shows one game at which" in one and "was outside the check's range." in one
+    # round rx: the sentence carries no measured number, so a stored count of steps is never in it
+    assert "shows at least one game at which" in one and "was outside the check's range." in one
     # neighbours: no stored count, several, one too large for a float
     assert "shows at least one game at which" in _line(step, {})
-    assert "shows 3 games at which" in _line(step, {"n": 3})
+    assert "shows at least one game at which" in _line(step, {"n": 3}) and "3" not in _line(step, {"n": 3})
     big = _line(step, {"n": 10 ** 400})
     assert "at least one game" in big and cp.TOO_LARGE_WORDS in big
     assert "tested against the check's range" in cp.rule_sentence(step)
@@ -98,19 +99,23 @@ def test_rv_v13_a_step_check_says_what_its_bound_tests():
 # -- V30, V31, V32: the direction of a binomial item ------------------------------------------------
 
 def test_rv_v30_the_direction_is_exact_never_rounded():
+    # round rx (rx 21-23): the stored p is only as exact as its digits (0.5 is 0.45..0.55), so the counts
+    # give a direction only beyond half a unit of its last digit; within it the stored z decides, or nothing
     rule = _binomial()
-    low = _line(rule, {"s": 4999, "t": 10000, "p": 0.5})
+    low = _line(rule, {"s": 4000, "t": 10000, "p": 0.5})
     assert "worked less often than usual" in low and low.endswith("This points at PlayerB's shots, not at PlayerA.")
-    high = _line(rule, {"s": 5001, "t": 10000, "p": 0.5})
+    high = _line(rule, {"s": 6000, "t": 10000, "p": 0.5})
     assert "worked more often than usual" in high and "points at" not in high
-    at = _line(rule, {"s": 5000, "t": 10000, "p": 0.5})
-    assert "worked as often as usual" in at and "points at" not in at
-    # a stored p that is no exact binary fraction: its own precision cannot tell 3 of 10 from 0.3
+    for s in (4999, 5000, 5001):
+        hidden = _line(rule, {"s": s, "t": 10000, "p": 0.5})
+        assert "were counted against their usual rate" in hidden and "points at" not in hidden, s
     tie = _line(rule, {"s": 3, "t": 10, "p": 0.3})
     assert "were counted against their usual rate" in tie and "points at" not in tie
-    # the counts decide over a stored z when both agree; a z of the other sign stops the direction (rw V30)
+    # within the stored precision the z (computed on the unrounded rate) decides
     assert "less often" in _line(rule, {"s": 4999, "t": 10000, "p": 0.5, "z": -0.1})
-    assert "were counted against their usual rate" in _line(rule, {"s": 4999, "t": 10000, "p": 0.5, "z": 0.0})
+    assert "worked as often as usual" in _line(rule, {"s": 4999, "t": 10000, "p": 0.5, "z": 0.0})
+    # beyond it, a z of the other sign stops the direction
+    assert "were counted against their usual rate" in _line(rule, {"s": 4000, "t": 10000, "p": 0.5, "z": 0.5})
 
 
 def test_rv_v31_an_item_that_cannot_tell_the_direction_points_at_nobody():
@@ -156,54 +161,47 @@ def _info(name):
 
 
 def test_rv_v14_case_b_is_a_block_received_by_the_hit_decision():
-    assert "had by the hit decision and did not start" in _info("seat.blocks_case_b")[1]
+    assert "had by the hit decision and did not start" in _info("seat.blocks_case_b")[0]
     # a block that arrived after the decision is case a (review_measures._shooter_case), late only past the delay
-    assert "late, after it decided the hit" in _info("seat.blocks_case_a_late")[1]
+    assert "late, after it decided the hit" in _info("seat.blocks_case_a_late")[0]
 
 
-def test_rv_v38_a_code_of_several_reasons_files_no_one_cheat():
-    for name in ("b2.cycle.why", "b2.shot.owner_gate_flags", "b3.vchange.cause"):
-        assert _info(name)[0] == "other", name
-    # WD5: a test of b2.cycle.why files by the bits the values it admits carry (test_wd5_why_*)
-    for name in ("b2.shot.owner_gate_flags", "b3.vchange.cause"):
-        assert cp.rule_cheat(_Rule(when=_cmp(name, "eq", 2))) == "other", name
-    assert "2, 4, 8 or 16 for reload reasons" in _info("b2.cycle.why")[1]
-    # round rw, filing by bound: a reload condition beside the code reads two cheats' measures
-    assert cp.rule_cheat(_Rule(when=_all(GAP, _cmp("b2.cycle.why", "eq", 2)))) == "several"
 
 
 def test_rv_v39_edge_and_target_counts_are_bounces():
     for name in ("rec.p3n.edge", "rec.p3n.target"):
-        assert _info(name)[1].startswith("bounces of the other player's bullets"), name
-        assert "each bounce counted" in _info(name)[1], name
+        assert _info(name)[0].startswith("bounces of the other player's bullets"), name
+        assert "each bounce counted" in _info(name)[0], name
 
 
 def test_rv_v40_files_with_no_reading_include_the_pending():
-    assert "not read yet" in _info("ic.seat.gdig_not_ok")[1]
-    assert "could not read" not in _info("ic.seat.gdig_not_ok")[1]
+    assert "not read yet" in _info("ic.seat.gdig_not_ok")[0]
+    assert "could not read" not in _info("ic.seat.gdig_not_ok")[0]
 
 
 def test_rv_v41_foreign_patches_are_counted_on_the_mods_own_functions():
     want = "game functions the mod depends on that code other than the mod changed"
-    assert _info("ic.seat.hp_foreign_methods")[1] == want
-    assert _info("ic.seat.hp_owner_names")[1].endswith("game functions the mod depends on")
+    assert _info("ic.seat.hp_foreign_methods")[0] == want
+    assert _info("ic.seat.hp_owner_names")[0].endswith("game functions the mod depends on")
     # control: the measure over every patched function keeps its words
-    assert _info("ic.seat.hp_all_patched")[1] == "game functions changed by any code, the mod included"
+    assert _info("ic.seat.hp_all_patched")[0] == "game functions changed by any code, the mod included"
 
 
 def test_rv_v42_the_update_that_puts_the_player_in_position_is_counted():
-    assert _info("ic.point.seen_td_max")[1].endswith("through the update that put them in position")
-    assert _info("ic.point.seen_td_sat")[1].endswith("through the update that put the player in position")
+    assert _info("ic.point.seen_td_max")[0].endswith("through the update that put them in position")
+    assert _info("ic.point.seen_td_sat")[0].endswith("through the update that put the player in position")
 
 
 def test_rv_v43_the_aim_summary_has_no_single_unit():
-    name, words, unit = ("rec.a1sum",) + _info("rec.a1sum")[1:]
+    name, words, unit = ("rec.a1sum",) + _info("rec.a1sum")
     assert unit is None and "samples" in words and "unsighted" in words, name
 
 
 def test_rv_v44_the_missing_block_count_says_what_it_leaves_out():
-    w = _info("seat.blocks_unrecorded_by_other")[1]
-    assert "window-opening" in w and "in flight at this player's last stamp" in w and "0 if it omits some" in w
+    w = _info("seat.blocks_unrecorded_by_other")[0]
+    # round rx (rx 24): the cutoff is the latest sent block or received hit; a 0 that omits some is no_data
+    assert "window-opening" in w and "latest sent block or received hit" in w and "last stamp" not in w
+    assert cp.measure_default("seat.blocks_unrecorded_by_other") == 0
 
 
 def test_rv_every_changed_row_keeps_the_page_word_rules():
@@ -211,7 +209,7 @@ def test_rv_every_changed_row_keeps_the_page_word_rules():
                  "ic.seat.gdig_not_ok", "ic.seat.hp_foreign_methods", "ic.seat.hp_owner_names",
                  "ic.point.seen_td_max", "ic.point.seen_td_sat", "ic.point.seen_gap_max", "ic.point.seen_n_pk",
                  "rec.a1sum", "seat.blocks_unrecorded_by_other", "seat.blocks_case_a_late", "seat.blocks_case_b"):
-        w = _info(name)[1]
+        w = _info(name)[0]
         assert w == w.strip() and len(w) <= 120 and not w.endswith("."), (name, len(w))
         assert not any(c in w for c in "_{}|<>"), name
 
@@ -228,29 +226,13 @@ def _why(rel, level):
     return cp.rule_cheat(_Rule(when=_cmp(WHY, rel, level)))
 
 
-def test_wd5_why_files_under_other_whatever_values_it_admits():
-    # round rw, filing by bound: the code is an `other` measure; what values a test admits is never read
-    for rel, level in (("eq", 1), ("eq", 2), ("ge", 2), ("eq", 16), ("eq", 3), ("ne", 0), ("gt", 0), ("eq", 0)):
-        assert _why(rel, level) == "other", (rel, level)
-    assert cp.rule_cheat(_Rule(when=_in_set(WHY, [1, 3, 5]))) == "other"
-    assert cp.rule_cheat(_Rule(when=_any(_cmp(WHY, "eq", 1), _cmp(WHY, "eq", 8)))) == "other"
 
 
-def test_wd5_why_beside_another_cheats_measure_is_several():
-    rule = _Rule(when=_all(_cmp("b4.hand.dup", "gt", 0), _cmp(WHY, "eq", 1)))
-    assert cp.rule_cheat(rule) == "several"
-    assert cp.rule_cheats_read(rule) == ["extra_cards", "other"]
-    # the codes of the gun's and the bullet's state stay with no cheat
-    assert cp.rule_cheat(_Rule(when=_cmp("b2.shot.owner_gate_flags", "eq", 4))) == "other"
-    assert cp.rule_cheat(_Rule(when=_cmp("b3.vchange.cause", "eq", 1))) == "other"
 
 
 def test_wd5_the_created_cards_count_is_a_signed_difference():
     spx = "b4.hand.spx"
-    # round rw: any test of it files by its measure, alone under extra cards, beside a reload gap as several
-    assert cp.rule_cheat(_Rule(when=_cmp(spx, "lt", 0))) == "extra_cards"
-    assert cp.rule_cheat(_Rule(when=_all(GAP, _cmp(spx, "eq", 0)))) == "several"
-    assert " minus " in _info(spx)[1]
+    assert " minus " in _info(spx)[0]
 
 
 @pytest.mark.parametrize("name, part", [
@@ -308,7 +290,7 @@ def test_wd5_the_created_cards_count_is_a_signed_difference():
     ("ic.point.seen_move_first", "once in position"),
 ])
 def test_wd5_each_changed_row_says_what_its_code_measures(name, part):
-    assert part in _info(name)[1], name
+    assert part in _info(name)[0], name
 
 
 @pytest.mark.parametrize("name, gone", [
@@ -323,13 +305,13 @@ def test_wd5_each_changed_row_says_what_its_code_measures(name, part):
     ("ic.seat.send_cfg_changes", "send rate"),
 ])
 def test_wd5_the_old_words_are_gone(name, gone):
-    assert gone not in _info(name)[1], name
+    assert gone not in _info(name)[0], name
 
 
 def test_wd5_units_follow_the_code():
-    assert _info("b5.pair.frame_bound")[2] == "count"            # a sum of frame counts
-    assert _info("b3.counts")[2] is None                         # a set of counts, no one unit
-    assert _info("b5.pair.d_pred_lo")[2] == "ms"                 # control: the row stays in ms
+    assert _info("b5.pair.frame_bound")[1] == "count"            # a sum of frame counts
+    assert _info("b3.counts")[1] is None                         # a set of counts, no one unit
+    assert _info("b5.pair.d_pred_lo")[1] == "ms"                 # control: the row stays in ms
 
 
 def test_wd5_every_changed_row_keeps_the_page_word_rules():
@@ -341,6 +323,6 @@ def test_wd5_every_changed_row_keeps_the_page_word_rules():
                  "b3.hm.ratio_pm", "b3.hm.hist", "b3.counts", "b5.pair.frame_bound", "b5.pair.d_pred_lo",
                  "b5.pair.d_pred_hi", "ic.seat.send_cfg_changes", "ic.seat.tdg_n", "ic.seat.tdg_sat",
                  "ic.point.release_seen_minus_stated", "ic.point.seen_aim_first", "ic.point.seen_move_first"):
-        w = _info(name)[1]
+        w = _info(name)[0]
         assert w == w.strip() and len(w) <= 120 and not w.endswith("."), (name, len(w))
         assert not any(c in w for c in "_{}|<>"), name
