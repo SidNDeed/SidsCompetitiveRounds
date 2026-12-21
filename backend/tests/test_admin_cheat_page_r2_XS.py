@@ -198,7 +198,7 @@ def test_xs_c2_a_name_allowed_as_a_patch_owner_is_still_found_in_the_plugin_list
     it = _item(rule, {"items": [{"witness": 0, "plugins": [X], "owners": []}]}, orders=ORD)
     assert it["plugin"] is not None and it["plugin"]["names"] == [X], it["plugin"]
     assert {b["steam_id"]: b["names"] for b in it["plugin"]["by_player"]} == {STEAM_A: [X]}
-    assert _marks(it) == [("p1", True, "marked"), ("p2", False, None)]
+    assert _marks(it) == [("p1", False, "witness"), ("p2", True, "marked")]      # round rw: the key marks
     assert it["sentence"] == "PlayerA's client had a plugin loaded that is not part of the mod: %s." % X
     assert [g["names"] for g in cp.player_plugins(STEAM_A, [it])] == [[X]]
     assert cp.player_plugins(STEAM_B, [it]) == []
