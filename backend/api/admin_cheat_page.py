@@ -906,10 +906,13 @@ def measure_info(name):
 #   at_cap      the value is a lower bound: the list it was read from was cut
 #               (its count before any filtering reached its cap, the record
 #               counts entries left out, the byte budget trimmed it, a survey
-#               stopped at its file cap); a capped measure whose record is not
-#               identified is at_cap (the weaker claim)
-#   no_data     nothing was measured: no value, the collector's default, a
-#               list the record no longer keeps (purged)
+#               stopped at its file cap)
+#   no_data     nothing was measured: no value, the collector's default where
+#               the stored records cannot tell it from a measured value
+#               (DEFAULT_PRESENCE), a list the record no longer keeps
+#               (purged), or a capped measure read from a record list whose
+#               record is not identified and whose own value does not show
+#               the list's cover (nothing shows the cap was reached)
 #   unreadable  the stored number could not be read
 MEASURE_STATES = ("measured", "at_cap", "no_data", "unreadable")
 
@@ -962,29 +965,85 @@ IC_TRIMMED = ("asm", "cad_b", "rpc_o", "hp", "ldir")
 # Name measures whose value IS their record list, sorted (identity_clock_measures icm_plug_names,
 # icm_hp_all_owner_names), of a list the byte budget never trims: its own length decides.
 NAMES_ARE_THE_LIST = ("ic.seat.plug_names", "ic.seat.hp_all_owner_names")
-# DEFAULT: measure -> the value its collector writes when nothing was measured.
-# A value equal to it goes out as no_data (no other evidence of a measurement
-# is stored with the finding).
+# DEFAULT: measure -> (the value its collector writes when nothing was
+# measured, PRESENCE). A value equal to the default goes out as no_data only
+# when the stored records cannot tell it from a measured value: PRESENCE is
+# None when nothing stored can (the reason is on the row), else a key of
+# DEFAULT_PRESENCE, whose test over the records the value came from shows
+# that the collector ran and wrote the field; when it holds, the default is a
+# measured value.
 MEASURE_DEFAULT = {
-    # combat_measures W["gap_none"]: no magazine emptied
-    "rec.tot_s.gap_minus_rexp_min": -600001,
-    "rec.tot_o.gap_minus_rexp_min": -600001,
+    # combat_measures W["gap_none"]: no magazine emptied; no combat record is read for a finding
+    "rec.tot_s.gap_minus_rexp_min": (-600001, None),
+    "rec.tot_o.gap_minus_rexp_min": (-600001, None),
     # CombatEvidence.cs: the measuring player's position unavailable leaves the angle 0 (the presence bit is owed
-    # to the next client release with the rule-set batch)
-    "b3.tb.ang_to_me": 0,
-    # SeatEvidenceCore.Drift: fewer than two points give a rate of 0
-    "game.drift_first": 0, "game.drift_second": 0, "game.drift_sum": 0,
-    # SeatEvidenceCore.Percentile of an empty gap list is 0
-    "seat.cadence_interval_median": 0,
+    # to the next client release with the rule-set batch); no combat record is read for a finding
+    "b3.tb.ang_to_me": (0, None),
+    # SeatEvidenceCore.Drift: fewer than two points give a rate of 0, and the record's drift keeps the count
+    "game.drift_first": (0, "seat_pair_drift"), "game.drift_second": (0, "seat_pair_drift"),
+    "game.drift_sum": (0, "seat_pair_drift"),
+    # SeatEvidenceCore.Percentile of an empty gap list is 0; the record keeps no count of the gaps
+    "seat.cadence_interval_median": (0, None),
     # review_measures.blocks_missing writes 0 when the received list is cut or the player has no stamp
-    "seat.blocks_unrecorded_by_other": 0,
-    # IdentityClockEvidence.cs: an unread rate (-1) is clamped into the wire's 0..1000
-    "ic.seat.ser_rate_start": 0, "ic.seat.ser_rate_end": 0,
-    # IdentityClockCore: no clock pair read gives a span of 0
-    "ic.seat.gclk_span_ms": 0,
-    # CardDrawEvidenceCore: the dealer's role unknown
-    "b4.ph.role": -1,
+    "seat.blocks_unrecorded_by_other": (0, "seat_pair_blocks"),
+    # IdentityClockEvidence.cs: an unread rate (-1) is clamped into the wire's 0..1000; the record keeps nothing
+    # else of the read
+    "ic.seat.ser_rate_start": (0, None), "ic.seat.ser_rate_end": (0, None),
+    # IdentityClockCore: no clock pair read gives a span of 0, and the record's gclk keeps the pair count
+    "ic.seat.gclk_span_ms": (0, "ic_gclk_pairs"),
+    # CardDrawEvidenceCore: the dealer's role unknown; -1 is no role code
+    "b4.ph.role": (-1, None),
 }
+# Positions inside the records the presence tests read (pinned by tests against their specs):
+# seat_evidence.RECORD_SPEC "drift" = [rate, points, jumps]; identity_clock_measures.ICM_FIELDS["gclk"] =
+# (rate_cppm, pairs, span_ms).
+SEAT_DRIFT_POINTS_AT = 1
+GCLK_PAIRS_AT = 1
+
+
+def _count_at(v, i):
+    return v[i] if isinstance(v, list) and len(v) > i and _is_count(v[i]) else None
+
+
+def _seat_list_whole(r, key):
+    """True when seat record `r` keeps its list `key` and counts none of it left out."""
+    omit = r.get("omit") if isinstance(r, dict) else None
+    return (isinstance(r, dict) and isinstance(r.get(key), list) and isinstance(omit, dict)
+            and _whole(omit.get(key)) and omit.get(key) == 0)
+
+
+def _pair_blocks(rec, pair):
+    """Both seat records keep whole block lists (sent and received), and each
+    has a sent block or a received hit: blocks_missing then reached its count
+    whichever record is the measured seat, and the count is of a whole list."""
+    return pair is not None and len(pair) == 2 and all(
+        _seat_list_whole(r, "blk_sent") and _seat_list_whole(r, "blk_recv") and isinstance(r.get("hit_recv"), list)
+        and (len(r["blk_sent"]) + len(r["hit_recv"])) > 0 for r in pair)
+
+
+def _pair_drift(rec, pair):
+    """Both seat records' drift fits have two or more points (a fit over
+    distinct buckets then has a slope; the rate it wrote is measured)."""
+    return pair is not None and len(pair) == 2 and all(
+        isinstance(r, dict) and (_count_at(r.get("drift"), SEAT_DRIFT_POINTS_AT) or 0) >= 2 for r in pair)
+
+
+def _ic_gclk_pairs(rec, pair):
+    """The identity record (proof I) read at least one clock pair."""
+    return isinstance(rec, dict) and (_count_at(rec.get("gclk"), GCLK_PAIRS_AT) or 0) >= 1
+
+
+# PRESENCE key -> (plain words of what shows a measurement, its test over (rec, pair)): `rec` the identity record
+# proof I names, `pair` the finding's two seat records (seat_orders' pair read), each None when not read.
+DEFAULT_PRESENCE = {
+    "seat_pair_blocks": ("both players' records keep whole block lists and each has a block or hit stamp",
+                         _pair_blocks),
+    "seat_pair_drift": ("both players' records fitted their clock drift over two or more points", _pair_drift),
+    "ic_gclk_pairs": ("the player's record read at least one clock pair", _ic_gclk_pairs),
+}
+# The measures whose state reads the finding's two seat records.
+PAIR_MEASURES = tuple(sorted(n for n, (_d, pr) in MEASURE_DEFAULT.items() if pr in ("seat_pair_blocks",
+                                                                                    "seat_pair_drift")))
 # Readers whose code reads a no-data value but never returns it (why, per row).
 MEASURE_DEFAULT_READ = {
     "b3.top.mask": "an unscanned mask (WA mask_unknown) answers no value",
@@ -1020,7 +1079,15 @@ def measure_cap(name):
 
 def measure_default(name):
     """The collector default of a measure's DEFAULT row, or None."""
-    return MEASURE_DEFAULT.get(name)
+    got = MEASURE_DEFAULT.get(name)
+    return None if got is None else got[0]
+
+
+def default_presence_words(name):
+    """The plain words of what shows a measurement of a measure's default, or
+    None (no DEFAULT row, or the records cannot tell: the default is no_data)."""
+    got = MEASURE_DEFAULT.get(name)
+    return None if got is None or got[1] is None else DEFAULT_PRESENCE[got[1]][0]
 
 
 def _cap_doc(name):
@@ -1096,18 +1163,21 @@ def _readable_part(v):
     return None if _number_unreadable(v) else v
 
 
-def measure_value(name, raw, rec=None):
+def measure_value(name, raw, rec=None, pair=None):
     """(value, state, cap, subset, inputs_state) of one stored value of
     measure `name`. `rec` is the decoded identity record the value came from
-    when proof I identifies it (and the read holds it), else None."""
+    when proof I identifies it (and the read holds it), else None; `pair` the
+    finding's two decoded seat records when seat_orders read them (a check
+    showing a PAIR_MEASURES measure), else None."""
     if raw is None or raw is _ABSENT:
         return None, "no_data", None, False, None
     if _number_unreadable(raw):
         # a list or an object keeps its readable parts (r2 XS C7); the state says a part could not be read
         return _readable_part(raw), "unreadable", None, False, None
-    d = measure_default(name)
-    if d is not None and _whole(raw) and raw == d:
-        return None, "no_data", None, False, None
+    dflt = MEASURE_DEFAULT.get(name)
+    if dflt is not None and _whole(raw) and raw == dflt[0]:
+        if dflt[1] is None or not DEFAULT_PRESENCE[dflt[1]][1](rec, pair):
+            return None, "no_data", None, False, None          # the records cannot tell it from a measurement
     pk = _purged_key(name)
     if pk is not None and isinstance(rec, dict) and all(k not in rec for k in ((pk,) if isinstance(pk, str) else pk)):
         return None, "no_data", None, False, None              # the record no longer keeps the list
@@ -1115,18 +1185,25 @@ def measure_value(name, raw, rec=None):
     if got is None:
         return raw, "measured", None, False, None
     c, form, source = got
-    if isinstance(rec, dict) and source is not None:
+    if name == "seat.blocks_unrecorded_by_other" and _pair_blocks(rec, pair):
+        cover = "whole"             # both records keep every block entry: the count is of whole lists
+    elif isinstance(rec, dict) and source is not None:
         cover = list_cover(rec, source, c)
-    elif form == "count" and source is not None and (isinstance(source, tuple) or source in IC_TRIMMED):
-        cover = "at_cap"            # a trimmed list or a survey: only the record can say it is whole
-    elif form == "count" and _is_count(raw):
-        cover = "at_cap" if raw >= c else "whole"           # the value is the list's own count
+    elif form == "count" and _is_count(raw) and raw >= c:
+        cover = "at_cap"            # the value itself shows its list reached the cap
+    elif form == "count" and _is_count(raw) and (source is None or (isinstance(source, str)
+                                                                    and source not in IC_TRIMMED)):
+        cover = "whole"             # the value is the count of a list no budget trims
     elif name in NAMES_ARE_THE_LIST and isinstance(raw, list):
         cover = "at_cap" if len(raw) >= c else "whole"      # the value is the (uncut-by-budget) list itself
+    elif source is None:
+        cover = "at_cap"            # no stored record keeps the list: the value is read as a lower bound
     else:
-        cover = "at_cap"
+        cover = None                # its record is not identified and the value does not show the cover
     if form == "from":
-        return raw, "measured", c, False, cover
+        return raw, "measured", c, False, cover or "no_data"
+    if cover is None:
+        return None, "no_data", None, False, None
     state = "at_cap" if cover == "at_cap" else "measured"
     return raw, state, c, form == "names" and state == "at_cap", None
 
@@ -1521,7 +1598,8 @@ def rule_doc(rule, declared=None):
             "about": rule_about(rule), "sentence": rule_sentence(rule), "line": rule_line(rule),
             "condition": rule_condition(rule),
             "measures": [{"name": n, "words": measure_info(n)[0], "unit": measure_info(n)[1],
-                          "cap": _cap_doc(n), "default": measure_default(n)}
+                          "cap": _cap_doc(n), "default": measure_default(n),
+                          "default_measured_when": default_presence_words(n)}
                          for n in rule_read_measures(rule)]}
 
 
@@ -2994,7 +3072,10 @@ def binomial_direction(s, t, p, z):
     and the sign of the stored z (built on the unrounded rate) decides; a z
     whose sign disagrees with a direction the counts do tell: None (V30)."""
     from fractions import Fraction
-    zs = None if z is None else (z > 0) - (z < 0)
+    # the stored z decides only when it is a finite number (rx judgement 4): an absent, non-finite or
+    # non-numeric z gives no direction where the counts cannot tell
+    zs = (z > 0) - (z < 0) if isinstance(z, (int, float)) and not isinstance(z, bool) and not _number_unreadable(z) \
+        else None
     if s is None or t is None or p is None or not t > 0 or s > t:
         return zs
     d = Fraction(s) / Fraction(t) - Fraction(p)
@@ -3393,17 +3474,86 @@ async def seat_orders(db, rows, rules_by_id):
             out[fid] = _checked(lane, r["dedup_key"], room, r.get("match_id"), rec_index, by_fid.get(fid, []))
             if out[fid]:
                 out.recs[fid] = texts.get((g[0], room, frozenset((g[1], g[2]))), [])
+    await _pair_records(db, rows, rules_by_id, out)
     return out
+
+
+# The two seat records of a seat-lane game finding, for the states of its PAIR_MEASURES values. A seat record is
+# one per (key, seat player) (seat_evidence_one_per_seat) and is never rewritten but by the purge, which takes
+# its lists out; so the game's two records, both received no later than the finding was computed, are the two
+# the evaluation read (a value it stored needed both: review_measures, pair_other / two).
+PAIR_RECORDS_SQL = (
+    "SELECT e.stable_game_key k, CAST(e.seat_player_id AS text) seat, CAST(e.other_player_id AS text) other, "
+    "e.received_at rat, CAST(e.payload AS text) ptext "
+    "FROM unnest(CAST(:keys AS varchar[]), CAST(:los AS uuid[]), CAST(:his AS uuid[])) AS w(k, lo, hi) "
+    "JOIN seat_evidence e ON e.stable_game_key = w.k "
+    " AND ((e.seat_player_id = w.lo AND e.other_player_id = w.hi) "
+    "   OR (e.seat_player_id = w.hi AND e.other_player_id = w.lo)) "
+    "ORDER BY e.id")
+
+
+def _pair_wanted(row, rules_by_id):
+    """(key, lo, hi) of a seat-lane game finding whose check shows a
+    PAIR_MEASURES measure, else None."""
+    rule = rules_by_id.get(row.get("rule_id"))
+    if rule is None or row.get("scope") != "game" or row.get("id") is None or rule_lane(rule) != "seat":
+        return None
+    if finding_lane(row) != "seat":
+        return None
+    if not any(n in PAIR_MEASURES for n in rule_show_measures(rule).values()):
+        return None
+    return game_key_of("seat", row.get("dedup_key"))
+
+
+def pair_of(found, computed_at):
+    """The two decoded seat records of one finding from PAIR_RECORDS_SQL's
+    rows `found` of its (key, pair), or None: exactly two records, of the
+    pair's two seats, each received no later than `computed_at`, each text a
+    JSON object."""
+    if len(found) != 2 or len({r["seat"] for r in found}) != 2 or computed_at is None:
+        return None
+    out = []
+    for r in found:
+        if r.get("rat") is None or r["rat"] > computed_at:
+            return None
+        got = _cp_decoded(r["ptext"])[0] if isinstance(r.get("ptext"), str) else None
+        if not isinstance(got, dict):
+            return None
+        out.append(got)
+    return out
+
+
+async def _pair_records(db, rows, rules_by_id, out):
+    """Fill `out.pair` {finding id: pair_of(...)} for the findings among
+    `rows` that _pair_wanted names: one statement for the batch."""
+    want = {}
+    for r in rows:
+        g = _pair_wanted(r, rules_by_id)
+        if g is not None:
+            want[int(r["id"])] = (g, r.get("computed_at"))
+    if not want:
+        return
+    keys = sorted({(g[0],) + tuple(sorted((g[1], g[2]))) for g, _t in want.values()})
+    got = await _cp_rows(db, PAIR_RECORDS_SQL, {"keys": [w[0] for w in keys], "los": [w[1] for w in keys],
+                                                "his": [w[2] for w in keys]})
+    by = {}
+    for x in got:
+        by.setdefault((x["k"], frozenset((x["seat"], x["other"]))), []).append(x)
+    for fid, (g, at) in want.items():
+        out.pair[fid] = pair_of(by.get((g[0], frozenset((g[1], g[2]))), []), at)
 
 
 class _Orders(dict):
     """seat_orders' answer: {finding id: checked record order}, and `recs`
     {finding id: the decoded records in that order (a dict, or None for a
-    record whose text cannot be read)} for each finding with a proven order."""
+    record whose text cannot be read)} for each finding with a proven order;
+    `pair` {finding id: its two decoded seat records or None} for the
+    seat-lane findings _pair_wanted names."""
 
     def __init__(self):
         super().__init__()
         self.recs = {}
+        self.pair = {}
 
 
 def record_texts(recs):
@@ -3554,6 +3704,7 @@ def finding_item(row, rules_by_id, rs, *, orders=None, declared=None):
     fid = int(row["id"])
     proven = orders.get(fid) if orders is not None else None
     recs = (getattr(orders, "recs", None) or {}).get(fid) if proven else None
+    pair = (getattr(orders, "pair", None) or {}).get(fid)
     keys = index_keys(rule) if rule is not None else ()
     numbers, unreadable_items, name_cut = [], [], False
     for i, rit in enumerate(raw_items):
@@ -3567,7 +3718,7 @@ def finding_item(row, rules_by_id, rs, *, orders=None, declared=None):
                 value, state = sitting_value(cols[k], val)
                 cap, subset, inputs = None, False, None
             else:
-                value, state, cap, subset, inputs = measure_value(shown.get(k, ""), val, rec)
+                value, state, cap, subset, inputs = measure_value(shown.get(k, ""), val, rec, pair)
             nums.append({"name": k, "label": words, "measure": shown.get(k), "value": value, "unit": unit,
                          "state": state, "cap": cap, "subset": subset, "inputs_state": inputs})
             if shown.get(k) in NAME_MEASURES and state == "at_cap":

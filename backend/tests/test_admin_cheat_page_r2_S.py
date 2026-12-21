@@ -319,7 +319,10 @@ def test_r2_38_a_stored_number_that_decodes_as_infinity_is_shown_as_no_number():
     it = _item(rule, {"items": [{"seat": 0, "n": json.loads("1e400")}]}, orders={501: [PA, PB]})
     assert [n["value"] for n in it["numbers"][0] if n["name"] == "n"] == [None]
     assert JSONResponse(content=it).status_code == 200
-    ok = _item(rule, {"items": [{"seat": 0, "n": 2.5}]}, orders={501: [PA, PB]})           # control
+    # a measure with no list cap (WD7b ruling 3: a capped value without its record is no data)
+    free = _Rule(id="r0e0e0e1e", when=_cmp("ic.seat.gclk_rate_ppm"), show=[("seat", _m("ic.seat.index")),
+                                                                         ("n", _m("ic.seat.gclk_rate_ppm"))])
+    ok = _item(free, {"items": [{"seat": 0, "n": 2.5}]}, orders={501: [PA, PB]})           # control
     assert [n["value"] for n in ok["numbers"][0] if n["name"] == "n"] == [2.5]
 
 

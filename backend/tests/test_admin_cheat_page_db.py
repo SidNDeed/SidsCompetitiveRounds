@@ -805,8 +805,41 @@ SQL_BUILDERS = {"_days_sql", "_coverage_sql", "_judged_sql", "_records_sql", "_j
 # 25 *_SQL strings, ORDER_SQL and GAME_ROW_SQL, 8 lane statements, 2 inline.
 # The browser page's removal took out CP_ACCOUNT_SQL, CP_CLI_ACCOUNT_SQL and the login's inline account
 # statement: 23 *_SQL strings, ORDER_SQL and GAME_ROW_SQL, 8 lane statements, 1 inline.
-# Round rx added the declared-cheat read: RULE_CHEAT_TABLE_SQL and RULE_CHEAT_SQL (25 *_SQL strings).
-MODULE_STATEMENTS = 36
+# Round rx added the declared-cheat read: RULE_CHEAT_TABLE_SQL and RULE_CHEAT_SQL (25 *_SQL strings), then
+# PAIR_RECORDS_SQL, the two seat records of a seat-lane finding (26).
+MODULE_STATEMENTS = 37
+
+# A seat-lane check showing a measure whose state reads the finding's two seat records (PAIR_MEASURES).
+R_PAIR = "r0d0c0301"
+
+
+def pair_pass(live, data, items, key="cdbseat1"):
+    """The findings read with one seat-lane finding of R_PAIR on `key` (G1's pair) storing `items`, under a
+    rule set holding R_PAIR; the finding is removed again. Returns the finding's item from /findings."""
+    lo, hi = sorted((data.a, data.b))
+
+    class _PairRS(_RS):
+        rules = RULES + [_Rule(id=R_PAIR, scope="game", when=_cmp("seat.blocks_unrecorded_by_other", "gt", 0),
+                               show=[("b", _m("seat.blocks_unrecorded_by_other"))])]
+
+    async def put(sql, args):
+        async with live.sm() as db:
+            await db.execute(text(sql), args)
+            await db.commit()
+    saved = live.state["rules"]
+    live.state["rules"] = ("loaded", _PairRS(), None)
+    try:
+        live.run(put(
+            "INSERT INTO seat_evidence_findings (scope, domain, dedup_key, rule_id, rules_rev, match_id, details) "
+            "VALUES ('game', 'seat', :dk, :r, :rev, :m, CAST(:d AS jsonb))",
+            {"dk": "%s|%s|%s" % (key, lo, hi), "r": R_PAIR, "rev": REV, "m": data.g1,
+             "d": json.dumps({"items": items})}))
+        st, fi = _get(live, "findings")
+        assert st == 200, fi
+        return next(it for it in fi["items"] if it["check"]["rule_id"] == R_PAIR)
+    finally:
+        live.state["rules"] = saved
+        live.run(put("DELETE FROM seat_evidence_findings WHERE rule_id = :r", {"r": R_PAIR}))
 
 
 def _norm_src(sql):
@@ -871,6 +904,7 @@ def test_every_statement_of_the_module_was_executed(live, data):
     _get(live, "overview"), _get(live, "cheats"), _get(live, "findings", player=data.sa)
     _get(live, "players"), _get(live, "player", id=data.sa)
     _get(live, "game", match_id=data.g1.replace("-", "")[:12])
+    pair_pass(live, data, [{"b": 0}])                  # PAIR_RECORDS_SQL: a seat-lane finding with a pair measure
     ran = {_norm_run(s) for s in live.stmts}
     mine = module_statements()
     never = sorted(n for n, s in mine.items() if _norm_src(s) not in ran)

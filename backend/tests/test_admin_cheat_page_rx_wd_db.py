@@ -104,3 +104,38 @@ def test_rx_33_a_mixed_clock_or_plugin_check_storing_a_foreign_name_is_on_the_ov
     # as in the player's own view
     st, pa = _get(live, "player", id=data.sa)
     assert st == 200 and any(OTHER in p["names"] for p in pa["plugins"])
+
+
+# -- WD7b ruling 2: a collector default is no data only when the stored records cannot tell it from a measurement --
+
+def _seat_payload(sent):
+    return {"blk_sent": [[1000 + i, 1, i] for i in range(sent)], "hit_recv": [], "blk_recv": [],
+            "omit": {"blk_sent": 0, "blk_recv": 0}}
+
+
+def test_rx_b2_a_seat_finding_reads_its_two_records_for_a_default(live, data):
+    async def go(sql, args):
+        async with live.sm() as db:
+            await db.execute(text(sql), args)
+            await db.commit()
+    put = ("INSERT INTO seat_evidence (stable_game_key, attach_key, seat_player_id, other_player_id, "
+           "  header_mod_version, payload, payload_sha256, received_at) "
+           "VALUES ('cdbpair1', :r, :s, :o, '1.41.0', CAST(:p AS jsonb), 'made-up', now() - interval '1 hour')")
+    for s, o in ((data.a, data.b), (data.b, data.a)):
+        live.run(go(put, {"r": data.rooms["g1"], "s": s, "o": o, "p": json.dumps(_seat_payload(1))}))
+    try:
+        it = base.pair_pass(live, data, [{"b": 0}], key="cdbpair1")
+        b = next(n for n in it["numbers"][0] if n["name"] == "b")
+        assert (b["value"], b["state"]) == (0, "measured")
+        # control: the data set's own seat key has one record (no stamps, no lists): the default is no data
+        it = base.pair_pass(live, data, [{"b": 0}])
+        b = next(n for n in it["numbers"][0] if n["name"] == "b")
+        assert (b["value"], b["state"]) == (None, "no_data")
+        # a record received after the finding was computed is not one its evaluation read
+        live.run(go("UPDATE seat_evidence SET received_at = now() + interval '1 day' "
+                    "WHERE stable_game_key = 'cdbpair1' AND seat_player_id = :s", {"s": data.b}))
+        it = base.pair_pass(live, data, [{"b": 0}], key="cdbpair1")
+        b = next(n for n in it["numbers"][0] if n["name"] == "b")
+        assert (b["value"], b["state"]) == (None, "no_data")
+    finally:
+        live.run(go("DELETE FROM seat_evidence WHERE stable_game_key = 'cdbpair1'", {}))

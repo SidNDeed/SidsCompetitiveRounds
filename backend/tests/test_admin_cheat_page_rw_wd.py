@@ -310,7 +310,7 @@ def _missing(needs, cap_col, sent_col, sent_read, uncapped):
     bad = []
     for name, (sentinels, caps, takes) in sorted(needs.items()):
         for s in sorted(sentinels):
-            if sent_col.get(name) != s and name not in sent_read:
+            if (sent_col.get(name) or (None,))[0] != s and name not in sent_read:     # (default, presence) rows
                 bad.append("%s: no-data value %s has no DEFAULT row" % (name, s))
         got = cap_col.get(name)
         if caps and name not in uncapped and (got is None or got[0] not in caps):

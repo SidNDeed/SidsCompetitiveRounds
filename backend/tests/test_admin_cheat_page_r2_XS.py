@@ -199,9 +199,9 @@ def test_xs_c2_a_name_allowed_as_a_patch_owner_is_still_found_in_the_plugin_list
     assert it["plugin"] is not None and it["plugin"]["names"] == [X], it["plugin"]
     assert {b["steam_id"]: b["names"] for b in it["plugin"]["by_player"]} == {STEAM_A: [X]}
     assert _marks(it) == [("p1", False, "witness"), ("p2", True, "marked")]      # round rw: the key marks
-    # round rx: the owners list comes from a list the byte budget may cut, and no record is read here, so
-    # the names are said to be among the plugins
-    assert it["sentence"] == "PlayerA's client had plugins loaded that are not part of the mod: including %s." % X
+    # WD7b ruling 3: the owners list comes from a list the byte budget may cut, but no record is read here, so
+    # nothing shows it was cut: the names are said plainly (no "including")
+    assert it["sentence"] == "PlayerA's client had a plugin loaded that is not part of the mod: %s." % X
     assert [g["names"] for g in cp.player_plugins(STEAM_A, [it])] == [[X]]
     assert cp.player_plugins(STEAM_B, [it]) == []
     rows = [_row(rule.id, {"items": [{"witness": 0, "plugins": [X], "owners": []}]})]
@@ -256,7 +256,10 @@ def test_xs_c7_a_stored_array_holding_a_number_that_decodes_as_infinity_still_an
     assert g["findings"][0]["details"]["items"][0]["x"] == [None, 3] and g["fits"][0]["fit"] == {"a": None}
     assert JSONResponse(content=views).status_code == 200
     # control: finite numbers, lists and objects pass whole
-    ok = _item(rule, {"items": [{"seat": 0, "n": [1, 2.5], "m": {"deep": [3]}}]}, orders=ORD)
+    # measures with no list cap (WD7b ruling 3: a capped value without its record is no data)
+    free = _Rule(id="r0e0e0e1e", when=_cmp("ic.seat.gclk_rate_ppm"), show=[("seat", _m("ic.seat.index")),
+                 ("n", _m("ic.seat.gclk_rate_ppm")), ("m", _m("ic.seat.gclk_rate_ppm"))])
+    ok = _item(free, {"items": [{"seat": 0, "n": [1, 2.5], "m": {"deep": [3]}}]}, orders=ORD)
     assert {n["name"]: n["value"] for n in ok["numbers"][0]} == {"n": [1, 2.5], "m": {"deep": [3]}}
 
 
