@@ -189,9 +189,9 @@ def test_z5_i_player_and_players_count_a_cheats_games_only_inside_its_checks_bas
     s.progress("combat_games", g_in, REV)                     # g_out: no combat pass judged it
     for mid in (g_in, g_out):
         s.finding(R_COMBAT, mid, [{"ms": 0}])
-    sit_in = s.match()
     sit_out = s.match(ended=s.now - timedelta(days=1, hours=2))
-    _sitting_pass_took(s, sit_in)                              # sit_out: the sitting pass never took it in
+    s.not_covered()                                           # sit_out: the check's own conditions do not admit it
+    sit_in = s.match()
     s.sitting(sit_in, True, s.ended.date().isoformat())       # names lo (proof S)
     s.sitting(sit_out, True, (s.now - timedelta(days=1, hours=2)).date().isoformat())
     ch = _get(live, "cheats")

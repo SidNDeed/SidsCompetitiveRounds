@@ -459,10 +459,10 @@ def test_z5_b_each_cheats_games_fired_lies_between_its_checks_max_and_sum(live, 
     # R_CARD (G1 only) is declared under an older rule set only: unlabelled, and not extra_cards
     assert rows["unlabelled"] == (1, 1, 1) and rows["other"] == (0, 0, 0) and rows["extra_cards"] == (0, 0, 0)
     assert rows["instant_reload"] == (1, 1, 1)
-    # the sitting finding on G3 (the sitting pass took no game in) is a finding of its cheat and no game
+    # the sitting finding on G3, a game that meets the check's own conditions, is a finding and a game of its cheat
     sit = next(c for c in ch["cheats"] if any(k["rule_id"] == R_SIT for k in c["checks"]))
     doc = next(k for k in sit["checks"] if k["rule_id"] == R_SIT)
-    assert (doc["times_fired"], doc["games_fired"]) == (1, 0) and sit["findings"] >= 1
+    assert (doc["times_fired"], doc["games_fired"]) == (1, 1) and sit["findings"] >= 1
 
 
 def test_findings_pages_follow_the_cursor_without_repeat_or_gap(live, data):

@@ -2036,8 +2036,8 @@ SITTING_ADMITS = {"sitting.rate_vs_own": _admit_rate, "sitting.binomial_vs_own":
 
 
 def sitting_games_sql(rule):
-    """(sql, binds) selecting the window's games (:since, :now; of one player with :pid) that the sitting
-    rule's own population admits: review_measures._pop over its bound filters (its window_days and the
+    """(sql, binds) selecting, as one array `ids`, the window's games (:since, :now; of one player with :pid)
+    that the sitting rule's own population admits: review_measures._pop over its bound filters (its window_days and the
     worker's end lag included) and its operator's per-game test. None when the operator has no test
     written above, or an argument or entry the test names is not bound: the check's counts are then null."""
     import review_measures as _rm
@@ -2049,7 +2049,7 @@ def sitting_games_sql(rule):
         admit = SITTING_ADMITS[entry.name](args, R)
     except KeyError:
         return None
-    sql = ("SELECT DISTINCT m.id FROM matches m %s WHERE %s%s AND %s AND (CAST(:pid AS uuid) IS NULL "
+    sql = ("SELECT array_agg(DISTINCT m.id) ids FROM matches m %s WHERE %s%s AND %s AND (CAST(:pid AS uuid) IS NULL "
            "OR m.player1_id = CAST(:pid AS uuid) OR m.player2_id = CAST(:pid AS uuid))"
            % (join, pop, admit, WINDOW_GAME))
     named = set(_rr._BIND.findall(sql))
@@ -2066,8 +2066,9 @@ async def sitting_base(db, rules_by_id, since, now, pid=None):
             continue
         out["srids"].append(rid)
         for r in await _cp_rows(db, built[0], dict(built[1], since=since, now=now, pid=pid)):
-            out["rjr"].append(rid)
-            out["rjm"].append(str(r["id"]))
+            ids = [str(i) for i in (r["ids"] or ())]
+            out["rjr"] += [rid] * len(ids)
+            out["rjm"] += ids
     return out
 
 
