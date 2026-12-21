@@ -84,10 +84,10 @@ def test_rv_v13_a_step_check_says_what_its_bound_tests():
         assert "differ" not in words and "sudden" not in words and "change" not in words, words
     one = _line(step, {"n": 1})
     # round rx: the sentence carries no measured number, so a stored count of steps is never in it
-    assert "shows at least one game at which" in one and "was outside the check's range." in one
+    assert "over the check's own windows, and at least one game was outside the check's range." in one
     # neighbours: no stored count, several, one too large for a float
-    assert "shows at least one game at which" in _line(step, {})
-    assert "shows at least one game at which" in _line(step, {"n": 3}) and "3" not in _line(step, {"n": 3})
+    assert "at least one game was outside" in _line(step, {})
+    assert "at least one game was outside" in _line(step, {"n": 3}) and "3" not in _line(step, {"n": 3})
     big = _line(step, {"n": 10 ** 400})
     assert "at least one game" in big and cp.TOO_LARGE_WORDS in big
     assert "tested against the check's range" in cp.rule_sentence(step)
@@ -239,7 +239,7 @@ def test_wd5_the_created_cards_count_is_a_signed_difference():
     # bullet paths
     ("b3.top.dt", "two states of the bullet"),
     ("b3.tb.ang_to_me", "the player whose record this is"),
-    ("b3.hm.ratio_pm", "largest turn"),
+    ("b3.hm.ratio_pm", "largest recorded turn"),
     ("b3.hm.hist", "updates of homing bullets"),
     ("b3.counts", "seen, steered"),
     # blocks: the bound is a sum of frame counts

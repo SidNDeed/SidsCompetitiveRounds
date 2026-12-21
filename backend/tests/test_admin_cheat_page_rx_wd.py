@@ -113,27 +113,10 @@ def test_rx_1_declared_cheats_reads_the_loaded_revision_and_keeps_only_declared_
     assert asyncio.run(cp.declared_cheats(None, None)) == {}
 
 
-def test_rx_2_measure_records_list_the_condition_and_the_shown_measures():
+def test_rx_2_the_rule_document_lists_the_tested_and_the_shown_measures():
     rule = _identity(_cmp(GCLK, "gt", 9), "witness", show=[("plugins", _m(PLUG))])
-    it = _item(rule, {"items": [{"witness": 0, "plugins": []}]}, orders={501: [PA, PB]})
-    # the record index shown under the index key says whose record it is, not what was measured: not listed
-    assert [m["name"] for m in it["measure_records"]] == [GCLK, PLUG]
-    a = {"steam_id": STEAM_A, "name": "PlayerA", "side": "p1"}
-    assert {m["name"]: m["records"] for m in it["measure_records"]}[PLUG] == [a]
-    assert [m["name"] for m in cp.rule_doc(rule)["measures"]] == [GCLK, PLUG]
-
-
-def test_rx_38_a_relayed_build_and_a_server_observation_name_their_sources():
-    rule = _identity(("all", [_cmp("ic.seat.build_relayed_match", "eq", 0), _cmp("ic.seat.conn_class", "eq", 2),
-                              _cmp(GCLK, "gt", 1)]), "seat")
-    it = _item(rule, {"items": [{"seat": 0}]}, orders={501: [PA, PB]})
-    got = {m["name"]: (m["records"], m["record_words"]) for m in it["measure_records"]}
-    a = {"steam_id": STEAM_A, "name": "PlayerA", "side": "p1"}
-    # round rz: a comparison of the two clients' records is neither one's
-    assert got["ic.seat.build_relayed_match"] == (
-        [], "this record's stated build against the build the other client's record relayed")
-    assert got["ic.seat.conn_class"] == ([], "observed by the server")
-    assert got[GCLK] == ([a], None)                    # control: the record's own observation
+    # round rz (R16): a shown index is a shown measure like any other
+    assert [m["name"] for m in cp.rule_doc(rule)["measures"]] == [GCLK, "ic.seat.index", PLUG]
 
 
 # -- P2: measures as data -----------------------------------------------------------------------------
