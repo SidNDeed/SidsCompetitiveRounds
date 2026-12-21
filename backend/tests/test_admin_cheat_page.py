@@ -80,7 +80,7 @@ def test_binomial_sitting_marks_the_opponent_and_names_the_subject_the_witness()
                                ("PlayerA", "PlayerB"), "2026-12-01")
     # round rz: the players, the day and what was counted; no number and no direction
     assert line == ("PlayerA: right-click blocks that stopped a shot out of their right-click blocks against PlayerB "
-                    "on 2026-12-01, compared with their own usual rate.")
+                    "on 2026-12-01.")
 
 
 def test_rate_sitting_marks_the_subject_control():
@@ -90,8 +90,7 @@ def test_rate_sitting_marks_the_subject_control():
     assert marked == {PB} and witness == set()
     line = cp.sitting_sentence(rule, {"subject_is_lo": False, "r": 0.54, "o": 0.31},
                                ("PlayerA", "PlayerB"), "2026-12-01")
-    assert line == ("PlayerA: shots that hit out of their shots against PlayerB on 2026-12-01, compared with "
-                    "their own rate in their other games.")
+    assert line == ("PlayerA: shots that hit out of their shots against PlayerB on 2026-12-01.")
 
 
 def test_a_card_window_finding_names_no_player():
@@ -115,7 +114,7 @@ def _plug_rule(show_names=True):
 def test_clean_client_names_are_left_out_and_a_digest_name_is_described():
     assert cp.foreign_names(CLEAN) == []
     assert cp.foreign_names(CLEAN + [MADE_UP, MADE_UP]) == [MADE_UP]
-    assert cp.name_words("h:0123456789ab") == "a plugin whose name the client did not send in clear"
+    assert cp.name_words("h:0123456789ab") == "a name the client did not send in clear"
     assert cp.name_words("h:short") == "h:short"
 
 
@@ -125,7 +124,7 @@ def test_plugin_finding_names_the_stored_plugin():
     block = cp.plugin_block(rule, [{"plugins": sorted(CLEAN + [MADE_UP])}])
     assert (block["names"], block["source"], block["by_player"]) == ([MADE_UP], "finding", {})
     assert cp.plugin_sentence("PlayerA's", block["names"]) == (
-        "PlayerA's client listed names this check does not expect: " + MADE_UP + ".")
+        "PlayerA's client listed these names: " + MADE_UP + ".")
 
 
 def test_plugin_finding_without_stored_names_shows_none_control():

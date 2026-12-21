@@ -237,7 +237,7 @@ def test_r2_8_a_witness_item_with_a_name_is_said_of_the_record_that_holds_it():
     assert it["about_state"] == "named"
     # round rw (M1): the witness key names B; A's record holds the name, said of A's client only
     assert _marks(it) == [("p1", False, "witness"), ("p2", True, "marked")]
-    assert it["sentence"] == "PlayerA's client listed names this check does not expect: %s." % X
+    assert it["sentence"] == "PlayerA's client listed these names: %s." % X
     assert "PlayerB" not in it["sentence"]
     assert cp.player_plugins(STEAM_B, [it]) == []
     assert [g["names"] for g in cp.player_plugins(STEAM_A, [it])] == [[X]]
@@ -273,7 +273,7 @@ def test_r2_9_a_rule_that_only_mentions_the_plugin_measure_makes_no_plugin_state
     assert cp.is_plugin_rule(rule) and cp.rule_allowed_names(rule) == {ALLOWED}
     it = _item(rule, {"items": [{"seat": 0, "plugins": [ALLOWED]}]}, orders={501: [PA, PB]})
     assert it["plugin"] is None
-    assert it["sentence"] == cp.rule_sentence(rule) and "client listed names" not in it["sentence"]
+    assert it["sentence"] == cp.rule_sentence(rule) and "client listed these names" not in it["sentence"]
     assert cp.player_plugins(STEAM_A, [it]) == []
     assert _marks(it)[0] == ("p1", True, "marked")          # an ordinary finding: the index names A's record
     rows = [_row(rule.id, {"items": [{"seat": 0, "plugins": [ALLOWED]}]})]
@@ -281,7 +281,7 @@ def test_r2_9_a_rule_that_only_mentions_the_plugin_measure_makes_no_plugin_state
     # control: a stored name the check does not allow is the plugin statement
     found = _item(rule, {"items": [{"seat": 0, "plugins": [ALLOWED, X]}]}, orders={501: [PA, PB]})
     assert found["plugin"]["names"] == [X]
-    assert found["sentence"] == "PlayerA's client listed names this check does not expect: %s." % X
+    assert found["sentence"] == "PlayerA's client listed these names: %s." % X
 
 
 def test_r2_9_a_finding_that_names_nobody_and_holds_no_found_name_makes_no_plugin_statement():
@@ -306,8 +306,8 @@ def test_r2_38_a_sitting_fraction_too_large_for_a_float_is_shown_as_no_number():
         json.dumps(it, allow_nan=False)
     rate = _item(_sitting("sitting.rate_vs_own"), {"items": [{"subject_is_lo": True, "r": HUGE, "o": HUGE}]},
                  scope="sitting", dk=SIT_DK)
-    assert rate["sentence"] == ("PlayerA: shots that hit out of their shots against the other player on 2026-12-18, "
-                                "compared with their own rate in their other games (" + cp.TOO_LARGE_WORDS + ").")
+    assert rate["sentence"] == ("PlayerA: shots that hit out of their shots against the other player on 2026-12-18 ("
+                                + cp.TOO_LARGE_WORDS + ").")
     assert cp.sitting_value("rate", 0.54) == (0.54, False)                     # control
 
 

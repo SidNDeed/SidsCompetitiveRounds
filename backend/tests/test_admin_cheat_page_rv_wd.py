@@ -82,14 +82,12 @@ def test_rv_v13_a_step_check_says_what_its_bound_tests():
     step.show = [("n", "steps")]
     for words in (cp.rule_sentence(step), cp.rule_label(step), _line(step, {"n": 1})):
         assert "differ" not in words and "sudden" not in words and "change" not in words, words
+    # round rz2: the sentence says who, what and when; no number, whatever count of steps is stored
     one = _line(step, {"n": 1})
-    # round rx: the sentence carries no measured number, so a stored count of steps is never in it
-    assert "over the check's own windows, and at least one game was outside the check's range." in one
-    # neighbours: no stored count, several, one too large for a float
-    assert "at least one game was outside" in _line(step, {})
-    assert "at least one game was outside" in _line(step, {"n": 3}) and "3" not in _line(step, {"n": 3})
-    big = _line(step, {"n": 10 ** 400})
-    assert "at least one game" in big and cp.TOO_LARGE_WORDS in big
+    assert one == ("PlayerA's record of PlayerB on 2026-12-01, in network updates received from the other player per "
+                   "the game's length.")
+    assert _line(step, {}) == one and _line(step, {"n": 3}) == one
+    assert _line(step, {"n": 10 ** 400}) == one[:-1] + " (" + cp.TOO_LARGE_WORDS + ")."
     assert "tested against the check's range" in cp.rule_sentence(step)
 
 
@@ -100,7 +98,7 @@ def test_rv_v32_a_number_too_large_for_a_float_marks_the_item():
     for item in ({"s": 10 ** 400, "t": 1, "p": 0.5}, {"s": 1, "t": 10 ** 400, "p": 0.5},
                  {"s": 1, "t": 2, "p": 10 ** 400}, {"z": -(10 ** 400)}, {"s": 1, "t": 2, "p": float("inf")}):
         line = _line(rule, item)
-        assert line.endswith("compared with their own usual rate (%s)." % cp.TOO_LARGE_WORDS), item
+        assert line.endswith("on 2026-12-01 (%s)." % cp.TOO_LARGE_WORDS), item
     # the whole read answers: one finding item over the same stored item
     it = _item(rule, {"items": [{"subject_is_lo": True, "s": 10 ** 400, "t": 1, "p": 0.5}]}, scope="sitting",
                dk=SIT_DK)

@@ -105,7 +105,7 @@ def test_rw_m1_a_stored_plugin_name_never_marks_a_player():
     # the names are shown with the record that holds them; the players named are the finding's own
     assert _marks(it) == [("p1", False, "witness"), ("p2", True, "marked")]
     assert [(b["steam_id"], b["names"]) for b in it["plugin"]["by_player"]] == [(STEAM_A, [foreign])]
-    assert it["sentence"].startswith("PlayerA's client listed names")
+    assert it["sentence"].startswith("PlayerA's client listed these names: ")
 
 
 # -- M2: the rows the WORDS lines, V44 and W37 name say what their code computes --------------------
