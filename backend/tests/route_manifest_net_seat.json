@@ -34,7 +34,7 @@
           ],
           "main",
           "admin_list_actions",
-          "6ae6adf5d1e8d234768b803072587752a53966eb"
+          "79550a9e52bebbe5ac4394fecb4c26cfc459ee28"
         ],
         [
           "/api/v1/admin/admins",
@@ -43,7 +43,7 @@
           ],
           "main",
           "admin_list_admins",
-          "30f61a4c5a2c63b053dba586678039451bbd6573"
+          "9dc906b0f66fe44fc82ced5a032bd0a518455e64"
         ],
         [
           "/api/v1/admin/admins/add",
@@ -52,7 +52,7 @@
           ],
           "main",
           "admin_roster_add",
-          "28254bc1107e5bce97ede823ff3792bf2c6d22c4"
+          "b3df2fb3ce9c62c6ed3ba31a5c7ffc598db591f6"
         ],
         [
           "/api/v1/admin/admins/remove",
@@ -61,7 +61,7 @@
           ],
           "main",
           "admin_roster_remove",
-          "748bd7e6bfd705f77aaf6da180ca8261091b8f79"
+          "1545f75bd24c5f6a4b269ea0db5c2b5b507d4d85"
         ],
         [
           "/api/v1/admin/alerts",
@@ -79,7 +79,7 @@
           ],
           "main",
           "admin_alerts_list",
-          "3c9d84b1497d5892883d7577b8931ae1db1431c8"
+          "35bb6005bfa8d933c5abfac54430d132b10ab0bf"
         ],
         [
           "/api/v1/admin/alerts/revoke",
@@ -106,7 +106,7 @@
           ],
           "main",
           "admin_ban",
-          "9f48a6c7d55f98b35de92c566a1b6435b7b38a19"
+          "6f04c791b03a04101d6877d797d8836c089702cd"
         ],
         [
           "/api/v1/admin/ban/details",
@@ -115,7 +115,7 @@
           ],
           "main",
           "admin_ban_details",
-          "1999a522cd0bfb77247d240793125e3ee36a1259"
+          "04cb2f22f31a731db163dc4420e342bff2da0202"
         ],
         [
           "/api/v1/admin/banned-users",
@@ -124,7 +124,7 @@
           ],
           "main",
           "admin_list_bans",
-          "61fb942fcd573eca0b103ebea023651d4d331bcf"
+          "da930129ea0d715d74f60f087a3467bfc8144eb1"
         ],
         [
           "/api/v1/admin/bans/links",
@@ -133,7 +133,7 @@
           ],
           "main",
           "admin_ban_links",
-          "126ffdc56cdcfa1bdb27e3d9a1db24f1117f112b"
+          "d128494e3491d0a15934a86dc30d755b5c87d7aa"
         ],
         [
           "/api/v1/admin/check-status",
@@ -142,7 +142,7 @@
           ],
           "main",
           "admin_check_status",
-          "ca3541de4e98ddf4adf204e8d578caed066895d1"
+          "7391dda329ff2a298e84bad89cf61b831edac47b"
         ],
         [
           "/api/v1/admin/cosmetic-frames",
@@ -151,7 +151,7 @@
           ],
           "main",
           "admin_cosmetic_frames",
-          "b52c3c8814be1cda3cc8db36bb3b460f1c81d071"
+          "d76c981b57e43766d906addd6020fcb462c3b16b"
         ],
         [
           "/api/v1/admin/cosmetic-release-candidates",
@@ -160,7 +160,7 @@
           ],
           "main",
           "admin_cosmetic_release_candidates",
-          "5defdcc7db64c4bfa292553d357ade905ee2bd02"
+          "92c2ef3e0439b00548ef1f06710195f13e37516e"
         ],
         [
           "/api/v1/admin/cosmetic-review",
@@ -178,7 +178,7 @@
           ],
           "main",
           "admin_cosmetic_submissions",
-          "a715cacb9ad1e000dc3cccdf69b9d30e39f4d74b"
+          "bf11b7e5a0963b7432e6b7ab536d027078fb021a"
         ],
         [
           "/api/v1/admin/ffa-g3-seats",
@@ -196,7 +196,7 @@
           ],
           "main",
           "admin_list_flagged",
-          "e2593a6aae7e457d60bcadb9ebd6446ffba68eb7"
+          "2caa9e0e277aac75d09c740cf610b138092a0b8b"
         ],
         [
           "/api/v1/admin/grant-achievement",
@@ -205,7 +205,7 @@
           ],
           "main",
           "admin_grant_achievement",
-          "7dcae885012a539a47224a5c948bdcf1d28b75dc"
+          "be613ad1c11ea6935c221f8129bf6671862ea6d0"
         ],
         [
           "/api/v1/admin/i18n/grants",
@@ -214,7 +214,7 @@
           ],
           "main",
           "admin_i18n_grant",
-          "85dfd949f3352ffe044747818a7e93846e292b31"
+          "2865bc8a68cb4f7b81b6aa064e3fd8a88e8c4b63"
         ],
         [
           "/api/v1/admin/i18n/grants/list",
@@ -223,7 +223,7 @@
           ],
           "main",
           "admin_i18n_grants_list",
-          "a2d994d9d2faf9014ed9ceb60d2397ec7f56d7b9"
+          "1fa16c1671f4b3aec9100b1c958dac08425757be"
         ],
         [
           "/api/v1/admin/i18n/sync-keys",
@@ -250,7 +250,7 @@
           ],
           "main",
           "maintenance_status",
-          "75691d0c5faed2cfe3e34e1ee4d1dc3d0fdae15e"
+          "4109f36f612fe47e99949c611bac09c044b67ee2"
         ],
         [
           "/api/v1/admin/maintenance/stop",
@@ -268,7 +268,7 @@
           ],
           "main",
           "missing_discord_usernames",
-          "cecf24df6d1e08c8fe5cc77a5b4906ebaad0092c"
+          "aaba309d9ede55298d05b874077df4fe072b2c8c"
         ],
         [
           "/api/v1/admin/quarantine",
@@ -277,7 +277,7 @@
           ],
           "main",
           "admin_list_quarantine",
-          "9ce01af56a7df9e52d3fd5103f702efbc7a32ff9"
+          "82861e4237eb2e4946cc176d9476d569e3b505ed"
         ],
         [
           "/api/v1/admin/quarantine/triage",
@@ -286,7 +286,7 @@
           ],
           "main",
           "admin_quarantine_triage",
-          "a2e29318602d780b90b467ca6f2b74184a165d1d"
+          "4eac177d475a45e302fd39ac78b8b1de7ffe648a"
         ],
         [
           "/api/v1/admin/quarantine/triage/{mode}/{group_id}",
@@ -295,7 +295,7 @@
           ],
           "main",
           "admin_quarantine_triage_group",
-          "f9e32976737b1a920d928e67479d566f50f840bd"
+          "17eaf15afecf880a9d5b8444e2191e3ac88002c7"
         ],
         [
           "/api/v1/admin/quarantine/{qid}/accept",
@@ -304,7 +304,7 @@
           ],
           "main",
           "admin_accept_quarantine",
-          "b4b08feeb381e806858f54738060f7871acc2cd1"
+          "f96fe1b2e31d57b9d94d0e72bbe2e12d516abf9b"
         ],
         [
           "/api/v1/admin/quarantine/{qid}/credit",
@@ -313,7 +313,7 @@
           ],
           "main",
           "admin_credit_quarantine",
-          "ef0dc62957f71847746c386727b0e24c7546f579"
+          "c4eb4f398b8fdb5a167afc5c066a22bdabebd488"
         ],
         [
           "/api/v1/admin/quarantine/{qid}/discard",
@@ -331,7 +331,7 @@
           ],
           "main",
           "admin_recent_series",
-          "9b43edeaf5d87de01cfdb7e4b87bede69056322a"
+          "39c54f5969e622105d7a95e1959f067143db7b1b"
         ],
         [
           "/api/v1/admin/records/exclude",
@@ -367,7 +367,7 @@
           ],
           "main",
           "admin_reverse_series",
-          "10cae8c5683880b88bdd149bc894521c4237eb0e"
+          "ee7d376918c187abc724d93756b4a73344e187d3"
         ],
         [
           "/api/v1/admin/review-flag",
@@ -403,7 +403,7 @@
           ],
           "main",
           "admin_rebuild_team_glicko",
-          "7d8269d5c7498efd495ac959e99d6e4b12713733"
+          "3bbee6f3094c3f27ace8bd290e337c5e55d1f2d4"
         ],
         [
           "/api/v1/admin/team/reverse-series",
@@ -412,7 +412,7 @@
           ],
           "main",
           "admin_reverse_team_series",
-          "8897e69d69f7cb9017bd28cc91a41fddaca969b0"
+          "ca902933dd7d65d36ef3e80051f45c80e3f2baf8"
         ],
         [
           "/api/v1/admin/team/series/{series_id}/resolve",
@@ -421,7 +421,7 @@
           ],
           "main",
           "admin_resolve_team_series",
-          "b153446a66e816bd97dfd905d9ea4b630d0a8fc0"
+          "a9252b90d2edda7b5128fd93e38869f2d560fa70"
         ],
         [
           "/api/v1/admin/unban",
@@ -430,7 +430,7 @@
           ],
           "main",
           "admin_unban",
-          "8f48ba415beebc543caad4c49b7d91cb07f90d17"
+          "44d957353967d9c563a08ac5c5f802ad2e682313"
         ],
         [
           "/api/v1/bug-reports",
@@ -439,7 +439,7 @@
           ],
           "main",
           "list_bug_reports",
-          "f1c54a7bda8b7b0f728ea70a86d19d9ebd321eb7"
+          "e43a8a211e04518f2cc4a89f9b8c86ce15815de4"
         ],
         [
           "/api/v1/bug-reports",
@@ -448,7 +448,7 @@
           ],
           "main",
           "submit_bug_report",
-          "59e61ad7361767b4047e4ad72ee510419da5df15"
+          "7d8d10452575f775700e6541b10b79763b9254d1"
         ],
         [
           "/api/v1/bug-reports/events/recent",
@@ -457,7 +457,7 @@
           ],
           "main",
           "recent_bug_report_events",
-          "e91ccf89c959ebac3fb2d0df889e441a6a473109"
+          "3061952684d716ce76502544ce0f9fc211547740"
         ],
         [
           "/api/v1/bug-reports/recent",
@@ -466,7 +466,7 @@
           ],
           "main",
           "recent_bug_reports",
-          "50107586e6b4a3467b143aa340bd679cc2083486"
+          "f1209f90b7d7c8eb708f8a72a21d1935df0f5c27"
         ],
         [
           "/api/v1/bug-reports/{report_id}",
@@ -475,7 +475,7 @@
           ],
           "main",
           "get_bug_report",
-          "7fc2092bd20ff07cf515b21c5ce574c19f2a6abd"
+          "f58f79b8ee46732a1ec502dfc512af2cbae5bb3f"
         ],
         [
           "/api/v1/bug-reports/{report_id}/comment",
@@ -493,7 +493,7 @@
           ],
           "main",
           "download_bug_report_log",
-          "eb38213955b2ab29bfbd97a0e393be4aee66a40c"
+          "dc159bd4fca97702999dd8bb2d1482739c66075e"
         ],
         [
           "/api/v1/bug-reports/{report_id}/status",
@@ -511,7 +511,7 @@
           ],
           "main",
           "get_card_stats",
-          "024a0df0baa76d34e4e464525153268b2cb1f179"
+          "c025856061138525df3d755e667b5b949f4686d0"
         ],
         [
           "/api/v1/cards/leaders-summary",
@@ -520,7 +520,7 @@
           ],
           "main",
           "get_card_leaders_summary",
-          "d1b4bbee42fda62d5297ce43fc7cc4cae656279a"
+          "1d5c7dd57feae85b97fc48c773a8dff6aed80298"
         ],
         [
           "/api/v1/cards/pickers-summary",
@@ -529,7 +529,7 @@
           ],
           "main",
           "get_card_pickers_summary",
-          "ddffdbb5679f1d76f8a762df574ecdb15278e0bc"
+          "ae5ecb979b8eefb8528ec5112ac1c1bfcd565c73"
         ],
         [
           "/api/v1/cards/top-pickers",
@@ -538,7 +538,7 @@
           ],
           "main",
           "get_card_top_pickers",
-          "aef95da3616d93bb4af2b2bb454255b9bdba33a2"
+          "331d1af363b425fc0dbe530f592c08693df33f54"
         ],
         [
           "/api/v1/compare/player-nemesis",
@@ -547,7 +547,7 @@
           ],
           "main",
           "get_compare_player_nemesis",
-          "0250e864998409467df8c608674fe2d39616f753"
+          "94c5be743e456c06925098ee1fd7b02b90224e82"
         ],
         [
           "/api/v1/ffa/leaderboard",
@@ -556,7 +556,7 @@
           ],
           "main",
           "ffa_leaderboard",
-          "6b3ce2fd24da75ab21951dbe796db183708ae263"
+          "764fbbb5a1e1d30409603f7f8ab8cc795cc57cc6"
         ],
         [
           "/api/v1/ffa/matches",
@@ -565,7 +565,7 @@
           ],
           "main",
           "submit_ffa_match",
-          "9afbcbf9677c86b6b49666ef3f01ae0f917757f5"
+          "89be7661ffae8a269d2d6fc49a7db351d3ce9f78"
         ],
         [
           "/api/v1/h2h/{steam_id}/{opponent_steam_id}",
@@ -574,7 +574,7 @@
           ],
           "main",
           "h2h_summary",
-          "2af2eff55c2092eba353d06672a678dd6f213099"
+          "3b7f929a47cb01c763570e35cda0fc01607dcb00"
         ],
         [
           "/api/v1/internal/bug-reports/by-number/{bug_number}/user-comment",
@@ -619,7 +619,7 @@
           ],
           "main",
           "internal_linked_players",
-          "7be7aa864aa17a30107c613a45252951dfc8489c"
+          "39e5e7b74b9c9991be2873010e5ff325a02d9061"
         ],
         [
           "/api/v1/internal/quarantine/digest",
@@ -628,7 +628,7 @@
           ],
           "main",
           "internal_quarantine_digest",
-          "f7a25c1bc06d6ec1a037330679e678c29e9e2ea1"
+          "adbb7b3054436f970d5d57bbbe1e2a0bf4a7c854"
         ],
         [
           "/api/v1/internal/recent-flags",
@@ -637,7 +637,7 @@
           ],
           "main",
           "get_recent_flags",
-          "e0d3d97fe7bece08cf3163c5189a7af96c4a2b8c"
+          "ba02ae789d0bde9c4e09f04c66d1da681409e23d"
         ],
         [
           "/api/v1/internal/recent-flags/ack",
@@ -655,7 +655,7 @@
           ],
           "main",
           "get_leaderboard",
-          "844e1c600e8c4d1ba139035afd728827d8162c1f"
+          "daf3ee82c50a458af892b2296dacf9f1814180ee"
         ],
         [
           "/api/v1/matches",
@@ -664,7 +664,7 @@
           ],
           "main",
           "submit_match",
-          "9292297acc398730c7f2754806fa83542f5b79e4"
+          "3903f38cfeb27b4ad70b104df3ab8d68fab3b930"
         ],
         [
           "/api/v1/matches/casual-dc",
@@ -673,7 +673,7 @@
           ],
           "main",
           "report_casual_dc",
-          "cfb32d29b57563e1f8ea9498f43f054ccc619273"
+          "cb4c049cb9a72d56466db7e09e3555d90fddc174"
         ],
         [
           "/api/v1/matches/macro-evidence",
@@ -682,7 +682,7 @@
           ],
           "main",
           "submit_macro_evidence",
-          "454c9264ef97d61707c208dba8eaefede12d531a"
+          "d56420fbc032a3dbf2d8c59095dfe3b7d8b7b9fe"
         ],
         [
           "/api/v1/ovt/leaderboard",
@@ -691,7 +691,7 @@
           ],
           "main",
           "ovt_leaderboard",
-          "4b45bf4564790a2ff2f91c8860878734c6c954d5"
+          "2ecdf60af1756746818e89b540c6b7d07032cc06"
         ],
         [
           "/api/v1/ovt/matches",
@@ -700,7 +700,7 @@
           ],
           "main",
           "submit_ovt_match",
-          "2639075856e3b51c5531349deb1d89738bad5c51"
+          "44fd6c58036c73f8e839fb589e5f1296791bcf5c"
         ],
         [
           "/api/v1/ovt/series/active",
@@ -709,7 +709,7 @@
           ],
           "main",
           "ovt_series_active",
-          "bacbe2160c1c84afbd1d204b99452e2a02462cb3"
+          "9a01bd0aa11c5f98525a785cb3d7c8bc193750b0"
         ],
         [
           "/api/v1/ovt/series/continuation",
@@ -718,7 +718,7 @@
           ],
           "main",
           "ovt_series_continuation",
-          "cf074969de15c1b704008a599ecb1afaf7d7075c"
+          "8f22d8ea810f5482b52a22ceea7cf531d77cd147"
         ],
         [
           "/api/v1/pc/card",
@@ -727,7 +727,7 @@
           ],
           "main",
           "pc_card_face",
-          "b0aed5b63ea53f9160d4b3a38e7475c04e761b2e"
+          "679d9c36a99e075a852c989bb1e878fa5d80caa8"
         ],
         [
           "/api/v1/pc/collection",
@@ -736,7 +736,7 @@
           ],
           "main",
           "pc_collection",
-          "74138788e1d8ad35f78c1fbce4dd9c7500730da5"
+          "3296c015d4beac6fc1437f6f0ae5483ba35447db"
         ],
         [
           "/api/v1/pc/daily",
@@ -745,7 +745,7 @@
           ],
           "main",
           "pc_daily_claim",
-          "8ddd58ff57bb250efbf9310d508d5f17b89c0ce6"
+          "ec839a87523ef623f45f37376b5506163892526a"
         ],
         [
           "/api/v1/pc/me",
@@ -754,7 +754,7 @@
           ],
           "main",
           "pc_me",
-          "c59b455aab082545c2ec52120613d8809e732fda"
+          "0ccfe3abde6f77a29445d6d84b3c5c41ea2e757a"
         ],
         [
           "/api/v1/pc/packs",
@@ -763,7 +763,7 @@
           ],
           "main",
           "pc_packs_history",
-          "9a50975953c264c81c0929d996f3f0f50fcfa2b3"
+          "3fa56f379def45f34c4d5158f025d299615875ce"
         ],
         [
           "/api/v1/pc/packs/open",
@@ -772,7 +772,7 @@
           ],
           "main",
           "pc_open_pack",
-          "07b4c1ac3ccc5d74a4c69153fcbd91288231fa7f"
+          "1e29535ab5549f24e929533327f9b116043ec229"
         ],
         [
           "/api/v1/pc/packs/result",
@@ -781,7 +781,7 @@
           ],
           "main",
           "pc_pack_result",
-          "83d3e5caa28f0211e85fa9b0e73d3e9cb367cf5a"
+          "99a54259833aa0d584fd84fa3d8f1e93b4156ba5"
         ],
         [
           "/api/v1/pc/pool",
@@ -790,7 +790,7 @@
           ],
           "main",
           "pc_pool_summary",
-          "081ab2f95db67c3323dc0027d5ceaf5d9e43bf3e"
+          "9f13ca82c89b46e5432d1e281c34ca64b286d559"
         ],
         [
           "/api/v1/pc/prints/discard",
@@ -799,7 +799,7 @@
           ],
           "main",
           "pc_discard_print",
-          "27787c708385eb971b8d51533b67c88e59609b70"
+          "d331185afdfc0d54e6ae13a3af46a7694c868ca3"
         ],
         [
           "/api/v1/pc/settings",
@@ -808,7 +808,7 @@
           ],
           "main",
           "pc_set_setting",
-          "6729700330549837338483e15d5e68c74411b368"
+          "67f31019e9bef63d5c644774cff7232799cdaf43"
         ],
         [
           "/api/v1/players/block",
@@ -826,7 +826,7 @@
           ],
           "main",
           "get_player_blocks",
-          "0f729dafb556737b5c0b163df9aa9bb7cd730520"
+          "49d749d241dbafff5f9c9d801057081ac0fe5bb5"
         ],
         [
           "/api/v1/players/by-discord/{discord_id}",
@@ -835,7 +835,7 @@
           ],
           "main",
           "get_player_by_discord",
-          "2838e3fa27fd4de39f0e8dd4429378fdb3a114d6"
+          "d801e4acdf8f53db43da819849639f6cb91ff605"
         ],
         [
           "/api/v1/players/link-code",
@@ -862,7 +862,7 @@
           ],
           "main",
           "search_players",
-          "0a895967a0a32e32bb4af4a1ab8c0416a99b51fa"
+          "bb54e59c7f1e6bc1327f96c21f31bd98bf43e4f6"
         ],
         [
           "/api/v1/players/unblock",
@@ -880,7 +880,7 @@
           ],
           "main",
           "get_player_stats",
-          "451d76e68d2d7e7218bf25a660934aaded766eb7"
+          "f662aa3349a8d145c08ce8329b9420dbce9c668c"
         ],
         [
           "/api/v1/players/{steam_id}/active-color",
@@ -952,7 +952,7 @@
           ],
           "main",
           "get_player_bets",
-          "6cf5ac181c2017ff55f139686337e425cfbe3914"
+          "68bfc0ee58890d2a6ec42a8ab4eeab0ffccaae74"
         ],
         [
           "/api/v1/players/{steam_id}/build-type",
@@ -961,7 +961,7 @@
           ],
           "main",
           "get_player_build_type",
-          "4d1a5940dd130edb3f6f246dd5ede75cd5aa0bac"
+          "b7d5d6130fcbe6179eff42abe49535e827c7aa33"
         ],
         [
           "/api/v1/players/{steam_id}/card-tiers",
@@ -970,7 +970,7 @@
           ],
           "main",
           "get_player_card_tiers",
-          "d3cddaa4fd219d16445ba161828217b225f4ccbe"
+          "8cbda79635a143e947d43789e21fdf290d87e3b1"
         ],
         [
           "/api/v1/players/{steam_id}/card-tiers",
@@ -997,7 +997,7 @@
           ],
           "main",
           "delete_player_data",
-          "f8b3a8162b68f6901eeb1d98a46d4d9e49e61e0d"
+          "8e2aa723e6b311cac52da72fdc139879071bcd3f"
         ],
         [
           "/api/v1/players/{steam_id}/ffa-history",
@@ -1006,7 +1006,7 @@
           ],
           "main",
           "player_ffa_history",
-          "d292e01d438c71be14277abc86378dd65f713604"
+          "2a3410345e715bb89cd45cdda95e58fe628845b2"
         ],
         [
           "/api/v1/players/{steam_id}/gold-sources",
@@ -1015,7 +1015,7 @@
           ],
           "main",
           "get_gold_sources",
-          "9d81af7af65b314a19633af0bc4036aaa48bd6c6"
+          "88daaeea12b77a74474481b2856a58d6a88b52e9"
         ],
         [
           "/api/v1/players/{steam_id}/hide-gold",
@@ -1033,7 +1033,7 @@
           ],
           "main",
           "get_inventory",
-          "8e250895826956ebb2e54879dc6828fa381f9b4d"
+          "d2090c6c4f0c7c94d86c7f3cd9498c77ee63a69c"
         ],
         [
           "/api/v1/players/{steam_id}/matches",
@@ -1042,7 +1042,7 @@
           ],
           "main",
           "get_player_matches",
-          "cba8d90fb02670c8e2b3f8f809f953c6953e7e75"
+          "0f641040f4419a1011a27d7447ae71660768229c"
         ],
         [
           "/api/v1/players/{steam_id}/matches/summary",
@@ -1051,7 +1051,7 @@
           ],
           "main",
           "get_player_matches_summary",
-          "b37a139a28bc7e1e420de72e1febcb1d3343041e"
+          "dd9ca97e19bf2365ebd8954b554b006089d77c98"
         ],
         [
           "/api/v1/players/{steam_id}/nametag-toggle",
@@ -1069,7 +1069,7 @@
           ],
           "main",
           "player_ovt_history",
-          "9e5a4c39f673b938acff11e0a6e3b912e1abb45a"
+          "5602ce4f49e102dc5b17165865dae989339b57ba"
         ],
         [
           "/api/v1/players/{steam_id}/pref-same-cards",
@@ -1087,7 +1087,7 @@
           ],
           "main",
           "get_ranked_friends",
-          "b165e5ba42a14c2cf90a57c610db1ca77ef3054c"
+          "4663f3c352059f4459ac128705b18791a5f85819"
         ],
         [
           "/api/v1/players/{steam_id}/rating-history",
@@ -1096,7 +1096,7 @@
           ],
           "main",
           "get_player_rating_history",
-          "ba8ffba6547b58fe388b9e7435b6395166ceee33"
+          "68acf44e0c132794eb02ac9475dc738f8c8e99a2"
         ],
         [
           "/api/v1/players/{steam_id}/rating-preview",
@@ -1105,7 +1105,7 @@
           ],
           "main",
           "get_rating_preview",
-          "b91556d4c1ad6b041415ddb44643770df5a39484"
+          "b499deab3f1eea8a60961d586ba3c65c3fdaf439"
         ],
         [
           "/api/v1/players/{steam_id}/show-discord",
@@ -1123,7 +1123,7 @@
           ],
           "main",
           "get_similar_players",
-          "aa859e9b6076351459dc33351aba76145aafa862"
+          "f4529caa86be1c516e94570929aa5808d4e36e6f"
         ],
         [
           "/api/v1/players/{steam_id}/team-bets",
@@ -1132,7 +1132,7 @@
           ],
           "main",
           "get_player_team_bets",
-          "f8ed1e218247b44457fcd0cfd5376f2da6565dd0"
+          "3d8c968f05200ada042ce0378326042467115856"
         ],
         [
           "/api/v1/players/{steam_id}/team-history",
@@ -1141,7 +1141,7 @@
           ],
           "main",
           "player_team_history",
-          "8698760bddbee851183f6f8deee0e79a7bb06acc"
+          "3fa02eea3be67e0095431bcaf759be653142ea77"
         ],
         [
           "/api/v1/players/{steam_id}/vs/{opponent_steam_id}/top-cards",
@@ -1150,7 +1150,7 @@
           ],
           "main",
           "get_h2h_top_cards",
-          "091adb2a52979c440f0ab56f0fc22c7f6a62ae78"
+          "80b4769417010c28a4379fd8677a385ee5107a58"
         ],
         [
           "/api/v1/records",
@@ -1159,7 +1159,7 @@
           ],
           "main",
           "get_records_board",
-          "499504a943fe6c08f2c2bd8fe4a1e727cda8e43c"
+          "5673f9998de7b69d9d7780e260534154cfd68b4c"
         ],
         [
           "/api/v1/series/active",
@@ -1168,7 +1168,7 @@
           ],
           "main",
           "get_active_series",
-          "1bcfb4c4045045ee4afe959f4d6c7b790cf95b17"
+          "bb3d4724019d2e55cafbbd9c31115f3f2dc7148c"
         ],
         [
           "/api/v1/series/preflight",
@@ -1177,7 +1177,7 @@
           ],
           "main",
           "series_preflight",
-          "77d35d49598ffd3ab036637de6ece882958fc094"
+          "a024f67fbcd9050fe22f2d3c24266a552b302759"
         ],
         [
           "/api/v1/series/recent",
@@ -1186,7 +1186,7 @@
           ],
           "main",
           "get_recent_series",
-          "c40f4f02e436606f02ea97f0f8941ff1b319e962"
+          "8f3090688c558904d8d2738636bfecb23d41b868"
         ],
         [
           "/api/v1/series/recent-multimode",
@@ -1195,7 +1195,7 @@
           ],
           "main",
           "get_recent_multimode_series",
-          "0a92f213e34a232c70518e4ef6da6e8b204a4a1b"
+          "4d58fd71fb74c44cd450a618df6a2e90da195e1d"
         ],
         [
           "/api/v1/series/{series_id}/live-points",
@@ -1204,7 +1204,7 @@
           ],
           "main",
           "update_live_points",
-          "896fc3e7f6eeec7c0e2438dc99b9d497e14c4829"
+          "0a18bcddfe23bae3b3554d63e7990eae0690cd3b"
         ],
         [
           "/api/v1/team/all-series-paged",
@@ -1213,7 +1213,7 @@
           ],
           "main",
           "team_all_series_paged",
-          "e3dad6696abc7176a2407e996bd2b8ad507df44b"
+          "184a97cb9a8dc10fabc84dae894f2dc08cbad006"
         ],
         [
           "/api/v1/team/leaderboard",
@@ -1222,7 +1222,7 @@
           ],
           "main",
           "team_leaderboard",
-          "0359dc08e688fa426391357d148a6a4caff8a9a8"
+          "02d1395bffb5df96dbdc6f81fad1725af643431a"
         ],
         [
           "/api/v1/team/matches",
@@ -1231,7 +1231,7 @@
           ],
           "main",
           "submit_team_match",
-          "71bc631eb4d3d2d55c59386e949bdef19851756b"
+          "c9ad8f9d703e5db23fd8da3136ae0dcdc4f8b843"
         ],
         [
           "/api/v1/team/players/{steam_id}/team-matches",
@@ -1240,7 +1240,7 @@
           ],
           "main",
           "get_player_team_matches",
-          "df4e51c27951e9ba2ed3720cc6cf2e7fa63223db"
+          "b6701a9fb1412f704bd9fd27da6dd1335ead1503"
         ],
         [
           "/api/v1/team/players/{steam_id}/team-stats",
@@ -1249,7 +1249,7 @@
           ],
           "main",
           "get_player_team_stats",
-          "409e0048af0d688a4080bbace6e178462649e703"
+          "68c05486b51db57cc9de5223471cd4f31acd1e29"
         ],
         [
           "/api/v1/team/series/active",
@@ -1258,7 +1258,7 @@
           ],
           "main",
           "get_active_team_series",
-          "ec9a22a68e4a1f41395377cd2b22142098dbdd75"
+          "cab021d96fd51530c6694c46722af19e46b009ff"
         ],
         [
           "/api/v1/team/series/continuation",
@@ -1267,7 +1267,7 @@
           ],
           "main",
           "team_series_continuation",
-          "fc10580f03e48b30124ea0430aadb53e37b9070a"
+          "dc1dfe407bd03078e631c269f975e408a1c39e60"
         ],
         [
           "/api/v1/team/series/recent",
@@ -1276,7 +1276,7 @@
           ],
           "main",
           "team_series_recent",
-          "fd8db474d1340b9b11b997fddb32e2cc3ae62860"
+          "213af1bde8e649ad26340c9f7401443c8ddf9052"
         ],
         [
           "/api/v1/team/series/{series_id}/live-points",
@@ -1285,7 +1285,7 @@
           ],
           "main",
           "update_team_live_points",
-          "d759d08f7b2e73160c79fd80fd226e6d84781623"
+          "3dbd38798ccca373ebf3ee39a18ea967da9556ae"
         ],
         [
           "/api/v1/team/series/{series_id}/report-dc",
@@ -1294,7 +1294,7 @@
           ],
           "main",
           "team_series_report_dc",
-          "a15bfb93e0adf9bcbd071299e5f6ba899e6e6362"
+          "5c9853336a2830819fbcc2d7159128962776642a"
         ],
         [
           "/api/v1/team/series/{series_id}/spawn-confirm",
@@ -1303,7 +1303,7 @@
           ],
           "main",
           "team_series_spawn_confirm",
-          "df66953a9b45a9b056a42242a04d77f13991b96f"
+          "223245a6eaaf478290c83e97d4ad8e534191e7c3"
         ],
         [
           "/api/v1/team/series/{series_id}/state",
@@ -1312,7 +1312,7 @@
           ],
           "main",
           "team_series_state",
-          "7f512d6770266eb3654dcaa8098441fdf36d5083"
+          "5c5709a6c855025ed6961a37a514c1c466e7c071"
         ],
         [
           "/api/v1/team/series/{series_id}/status",
@@ -1321,7 +1321,7 @@
           ],
           "main",
           "team_series_status_readonly",
-          "d50519cd9998cdd00835cd20c3baa867a71a5fbc"
+          "89aa500137285f4b9eba78ea0e48bea27a06cfcb"
         ]
       ]
     },
@@ -1336,7 +1336,7 @@
           ],
           "main",
           "get_achievement_definitions",
-          "22d72673eeca9f63c908013b0e720bcfdc156109"
+          "30791e366ceb7b3550dcc02b70afe62fd3c52dba"
         ],
         [
           "/api/v1/achievements/unlock",
@@ -1345,7 +1345,7 @@
           ],
           "main",
           "unlock_achievement",
-          "0a9d114666de72f5760bb5487437b49aa2895a1e"
+          "f622a44c70dac9678688811751a7426b84bf97a3"
         ],
         [
           "/api/v1/achievements/{key}/earners",
@@ -1354,7 +1354,7 @@
           ],
           "main",
           "get_achievement_earners",
-          "33e63d7b76cf51d8faf11e0901886bd46aadd647"
+          "ac566eb23fb64b3cbdc275211075e7625164fe2e"
         ],
         [
           "/api/v1/achievements/{steam_id}",
@@ -1363,7 +1363,7 @@
           ],
           "main",
           "get_player_achievements",
-          "e2cf999958426574fb9acadc9e82a97052a97908"
+          "fb2f48a8d9db530c2a505e267d5ae28c55866444"
         ],
         [
           "/api/v1/alerts/active",
@@ -1372,7 +1372,7 @@
           ],
           "main",
           "alerts_active",
-          "099cc83a880ce1029949626459d82ec47b6dc269"
+          "1ef22ceda7d80f8450cac17dc7cb4d73f875cf42"
         ],
         [
           "/api/v1/artist/block",
@@ -1408,7 +1408,7 @@
           ],
           "main",
           "artist_cosmetic_preview",
-          "6d5448f2f9ba422ce719975f6486397e568117f6"
+          "7c92711f7e0931aaba76e3241690e1377894d7e1"
         ],
         [
           "/api/v1/artist/gift",
@@ -1417,7 +1417,7 @@
           ],
           "main",
           "artist_gift",
-          "554172d176215a7eb6abebfeb2d3989c9eb5cc3d"
+          "4ed8c7f036eca4e2e2c48140a73cbd6c4fc87490"
         ],
         [
           "/api/v1/artist/my-submissions",
@@ -1426,7 +1426,7 @@
           ],
           "main",
           "artist_my_submissions",
-          "af33c5255814041c00a7329a28d038aa5023aa65"
+          "03799047abda9ecf56fc8efdfa1e653a5ec9854c"
         ],
         [
           "/api/v1/artist/set-desc",
@@ -1471,7 +1471,7 @@
           ],
           "main",
           "artist_status",
-          "4c39f68dc2941b791864ced7848b696417bcca4a"
+          "626a470a54834e2d57dba0f0b600ab701bf0e6c5"
         ],
         [
           "/api/v1/artist/submit-cosmetic",
@@ -1516,7 +1516,7 @@
           ],
           "main",
           "artist_items",
-          "86288c5292127811e91691cc1d45d739981b56c3"
+          "98219df884545e9991748d05f7e39bebf6760af4"
         ],
         [
           "/api/v1/artist/{steam_id}/sales",
@@ -1525,7 +1525,7 @@
           ],
           "main",
           "artist_sales",
-          "96bc29c6918ac4362d03acd4ace1bec634ed96e4"
+          "f37e1ec9230a36e3c7f167c0ba98a1bf393f7797"
         ],
         [
           "/api/v1/artists",
@@ -1534,7 +1534,7 @@
           ],
           "main",
           "list_artists",
-          "ab96ba336f4ea03bef03dc143b70771eb61a5c9c"
+          "35d15d6a8a424679d1b58d674f69623137b3e281"
         ],
         [
           "/api/v1/auth/steam",
@@ -1543,7 +1543,7 @@
           ],
           "main",
           "steam_auth",
-          "af8a831de8d153a1c36a26b9e3a8f72c322cc171"
+          "71ed34d23824420d60395180bb0eb54b2dbf8d98"
         ],
         [
           "/api/v1/auth/steam/banned",
@@ -1552,7 +1552,7 @@
           ],
           "main",
           "steam_auth_banned",
-          "841fe9823e26d697e7374653876e74df880aa717"
+          "d80aaf56f6bb53399cd4f46addcafe047bce66c8"
         ],
         [
           "/api/v1/ban/appeal",
@@ -1561,7 +1561,7 @@
           ],
           "main",
           "ban_appeal_thread",
-          "0a79dba694661ce6e5856c883f0ffe56b94243c1"
+          "4564635fefd5f9b6f3a20390d9a47dd5e1a74595"
         ],
         [
           "/api/v1/ban/appeal",
@@ -1570,7 +1570,7 @@
           ],
           "main",
           "ban_appeal_send",
-          "6c626c0375140da43e948c913fdb7844ab052b45"
+          "ad4abe7f52c233f138a232be3f656ed21f554153"
         ],
         [
           "/api/v1/ban/me",
@@ -1579,7 +1579,7 @@
           ],
           "main",
           "ban_me",
-          "36cfc7360dd33852258a5c3c12735a86f985af2c"
+          "5606eb007c23ecde8fad2295435537f1640c980f"
         ],
         [
           "/api/v1/bets",
@@ -1588,7 +1588,7 @@
           ],
           "main",
           "place_bet",
-          "84d72ba8ffc2ac8356f4d149493e19b13dd96de8"
+          "4ae30d406730903b933c7a12b90966d7a39655d0"
         ],
         [
           "/api/v1/broadcast/report-status",
@@ -1597,7 +1597,7 @@
           ],
           "main",
           "broadcast_report_status",
-          "b7553e1cece47e3c01783b8ed24dde7d20ef02d2"
+          "588110034a556e7cb9afd925798413cb2b1b3dc5"
         ],
         [
           "/api/v1/broadcast/target",
@@ -1606,7 +1606,7 @@
           ],
           "main",
           "broadcast_target",
-          "ff7fba0ced93188c8228ff7dd06a65cbaa6e0421"
+          "80e4e5df8725612697e191f5f931f9495d4d4634"
         ],
         [
           "/api/v1/chat/moderate/bridge-unmute",
@@ -1660,7 +1660,7 @@
           ],
           "main",
           "chat_moderate_list_mutes",
-          "06d3876b86c321ea2d30d18de62e3ee166f27eea"
+          "bd66425bef95053f0fe6bb7733902d4281e40322"
         ],
         [
           "/api/v1/chat/moderate/spam-patterns",
@@ -1669,7 +1669,7 @@
           ],
           "main",
           "chat_moderate_spam_patterns",
-          "d033d8f4c0a48e52d16403ee07e0ddb486565b36"
+          "3cb0e14792652cfdcaaf30718ee8012a1fc6ef67"
         ],
         [
           "/api/v1/chat/moderate/spam-patterns/add",
@@ -1705,7 +1705,7 @@
           ],
           "main",
           "post_chat_from_discord",
-          "9781c4f5f6a0a69bc8805e403b7254f43ce1624c"
+          "00e85b1b11c60f5b0e7f552963db487c8dd9b923"
         ],
         [
           "/api/v1/chat/recent",
@@ -1714,7 +1714,7 @@
           ],
           "main",
           "get_recent_chat",
-          "da3b0df7f4cc6af7939573db9fee9019053b26af"
+          "74aa545fdcd6754df1d70d4aa9e1899628fd1e86"
         ],
         [
           "/api/v1/compare/nemesis",
@@ -1723,7 +1723,7 @@
           ],
           "main",
           "get_compare_nemesis",
-          "f80478d17df12f3360179bed6dd514d26c8b501b"
+          "9a92cff3c671cfc6f31e054f43b2e5f2b6356beb"
         ],
         [
           "/api/v1/discord-bets",
@@ -1732,7 +1732,7 @@
           ],
           "main",
           "place_discord_bet",
-          "99be52186fb96f7de48b6b5e9e216c5b68301f16"
+          "84772af32528cc3165b048ed6e51d6e026f47790"
         ],
         [
           "/api/v1/discord-ffa-bets",
@@ -1741,7 +1741,7 @@
           ],
           "main",
           "place_discord_ffa_bet",
-          "8896a250fa424ef0a282c6ebd31a9f05ebe6c548"
+          "809989ab07895e7c3cc7d03e61f6c78965de7c54"
         ],
         [
           "/api/v1/discord-lobby-bets",
@@ -1750,7 +1750,7 @@
           ],
           "main",
           "place_discord_lobby_bet",
-          "4da55ed048d4c20f9eae4cdebb6093acec6e97a4"
+          "5bd4f736a14a7d5d72f43ce58664c0843b46dee5"
         ],
         [
           "/api/v1/discord-team-bets",
@@ -1759,7 +1759,7 @@
           ],
           "main",
           "place_discord_team_bet",
-          "7abfbeaea904c02665021a0510434611d57ee0ae"
+          "70387e3b5b5307cef8199984aed658301494d393"
         ],
         [
           "/api/v1/ffa/bets",
@@ -1768,7 +1768,7 @@
           ],
           "main",
           "place_ffa_bet",
-          "794d9ad9e04d67757c06862e41af321197cd1d87"
+          "4089adf4b2ef010ef2629903a8473990d499aef4"
         ],
         [
           "/api/v1/ffa/bettable",
@@ -1777,7 +1777,7 @@
           ],
           "main",
           "ffa_bettable",
-          "ea734e275339dd5b3f8a04263f5ffc7f726eb60d"
+          "3199710a42ed478d0cdb1a8179564d9000941cd2"
         ],
         [
           "/api/v1/ffa/lobbies",
@@ -1786,7 +1786,7 @@
           ],
           "main",
           "ffa_lobby_browser",
-          "3ce776c6e1960310140e1c6311e1059d794f3d41"
+          "bb64ce7bde177903f14ce6c13504f05580106cc3"
         ],
         [
           "/api/v1/ffa/lobbies/{lobby_id}/live-points",
@@ -1795,7 +1795,7 @@
           ],
           "main",
           "update_ffa_live_points",
-          "81ef36fa258098fe276aa220c2292dbd80bb47b3"
+          "b055bc56b3d1f17f5dda125b3e3d85c68a00d355"
         ],
         [
           "/api/v1/ffa/lobby/create",
@@ -1804,7 +1804,7 @@
           ],
           "main",
           "ffa_lobby_create",
-          "825243cebfe2e3b65b5c890a98ee87aede6f3729"
+          "a899d207d9ce44792402aa0b6fe366c99acd9611"
         ],
         [
           "/api/v1/ffa/lobby/join",
@@ -1813,7 +1813,7 @@
           ],
           "main",
           "ffa_lobby_join",
-          "d9fb4e3d20d3dbfdfa017b9f5a07c2539408d959"
+          "5cb8b96f3d5a9d8df578c8f08f3259899fd647dd"
         ],
         [
           "/api/v1/ffa/lobby/kick",
@@ -1822,7 +1822,7 @@
           ],
           "main",
           "ffa_lobby_kick",
-          "be2975e411ddf281feddd5035911662d3fa96b68"
+          "2daa48c569a4b36870396a154c6d34de52c9c55c"
         ],
         [
           "/api/v1/ffa/lobby/settings",
@@ -1831,7 +1831,7 @@
           ],
           "main",
           "ffa_lobby_settings",
-          "29f66e65229f508af6487168cba75d3421f77c0d"
+          "78f8ebdb56708853c7b18980424561b992d36484"
         ],
         [
           "/api/v1/ffa/lobby/start",
@@ -1840,7 +1840,7 @@
           ],
           "main",
           "ffa_lobby_start",
-          "efcf6c4849d37d52e7dcfac55800f225d9234df7"
+          "202393a3c1045ea2b1ca7f4f5514375685cff649"
         ],
         [
           "/api/v1/ffa/lobby/{lobby_id}/assembly",
@@ -1849,7 +1849,7 @@
           ],
           "main",
           "ffa_lobby_assembly",
-          "7280983d9b4dc3253c2818cfc75d5f6ddcc2db1d"
+          "783b9adbea0ba3179e60f920430386434588f05f"
         ],
         [
           "/api/v1/ffa/lobby/{lobby_id}/connect",
@@ -1858,7 +1858,7 @@
           ],
           "main",
           "ffa_lobby_connect",
-          "59dbf0154b8cd7e6cd15848e5ea31ff30fc92de0"
+          "b18a287fb9e3fbd2ad61b8316fd998694507eca8"
         ],
         [
           "/api/v1/ffa/lobby/{lobby_id}/release",
@@ -1867,7 +1867,7 @@
           ],
           "main",
           "ffa_lobby_release",
-          "c3bdcb4dd388b00f1f2262587e94682c2fdc377c"
+          "39f2dcc9f42a8ed7e1c77ba9535d3cb771069a3b"
         ],
         [
           "/api/v1/ffa/lobby/{lobby_id}/readmit",
@@ -1876,7 +1876,7 @@
           ],
           "main",
           "ffa_lobby_readmit",
-          "93300b5b418f895bbaef18e4ee921825f5a72596"
+          "b7e2081d8dae4ad8fad6423f909ce4a097ecf586"
         ],
         [
           "/api/v1/ffa/readmit/offer",
@@ -1885,7 +1885,7 @@
           ],
           "main",
           "ffa_readmit_offer",
-          "78224be0088b0946f42db2d6ae896cd40595e74e"
+          "0bc2e2a370ca4901682fe03bf189210c6eded107"
         ],
         [
           "/api/v1/ffa/queue/join",
@@ -1894,7 +1894,7 @@
           ],
           "main",
           "ffa_queue_join",
-          "d0fced06961ec8fcc48ec3ded9320e910cb78f8f"
+          "3c4f1ffa5e3161afa501ae1b5c417ea4251137cf"
         ],
         [
           "/api/v1/ffa/queue/leave",
@@ -1903,7 +1903,7 @@
           ],
           "main",
           "ffa_queue_leave",
-          "1db2d6a79a8b9ebb6ed538d6d1a7af7c430f97da"
+          "2416dba3cf76a0c232da6874de87d44ac297f481"
         ],
         [
           "/api/v1/ffa/queue/list",
@@ -1912,7 +1912,7 @@
           ],
           "main",
           "ffa_queue_list",
-          "029ff647e6fc2d93e0304fe94a1c72f9e9cfdbd9"
+          "54b14f3a787bc3640a397bb6fed7a3e031696094"
         ],
         [
           "/api/v1/ffa/queue/poll/{steam_id}",
@@ -1921,7 +1921,7 @@
           ],
           "main",
           "ffa_queue_poll",
-          "39ac4f3207180c9ea7dbb76e45969ac5db261502"
+          "3603522218f19ccd701273f462060e2d7308e8a0"
         ],
         [
           "/api/v1/ffa/queue/recent-joins",
@@ -1930,7 +1930,7 @@
           ],
           "main",
           "ffa_queue_recent_joins",
-          "9b3e514fbda72d6da9095d1d16fd9b2614a1d053"
+          "99d9adef16559092b3ccea316abfb90a8290059c"
         ],
         [
           "/api/v1/ffa/recent",
@@ -1939,7 +1939,7 @@
           ],
           "main",
           "ffa_recent",
-          "cea1f694f9776c509abb4700a0fbc0784a29873d"
+          "b80f5a933318670647acd374edfd66ae647749c2"
         ],
         [
           "/api/v1/health",
@@ -1948,7 +1948,7 @@
           ],
           "main",
           "health_check",
-          "861ae18a75c4a1cf52ad8ee2501ef31621e937cf"
+          "6feef9c68241ce36eeaf2beb511631399580afc0"
         ],
         [
           "/api/v1/i18n/approved",
@@ -1957,7 +1957,7 @@
           ],
           "main",
           "i18n_approved_list",
-          "10f9411e5ce2e83f10272e8a9176797324074d5d"
+          "cef9ec66cae7c69c43e11fcd649c2bc4f5617628"
         ],
         [
           "/api/v1/i18n/contributors",
@@ -1966,7 +1966,7 @@
           ],
           "main",
           "i18n_contributors",
-          "0d8366031b21737bd6a9c79e33074b134a47ffd8"
+          "56bba692b0220936714e80be24989ff731602acc"
         ],
         [
           "/api/v1/i18n/grants/mine",
@@ -1975,7 +1975,7 @@
           ],
           "main",
           "i18n_my_grants",
-          "884640271daf7653ef6f54f463af45e052e0aa9c"
+          "77769aa633d5372606118144b304424c5211e6e0"
         ],
         [
           "/api/v1/i18n/history",
@@ -1984,7 +1984,7 @@
           ],
           "main",
           "i18n_key_history",
-          "1d3b3da28aec43a3620fd1cd9a90fe85405c2aea"
+          "08d4de300c1dac648ccf4965633c108a3354408d"
         ],
         [
           "/api/v1/i18n/keys",
@@ -1993,7 +1993,7 @@
           ],
           "main",
           "i18n_keys",
-          "ee3b39a93cfbe45a2f85d0ec981f104d6aea756e"
+          "9bded3125b67ad05125daadc56673c46822637f4"
         ],
         [
           "/api/v1/i18n/pack/{locale}",
@@ -2002,7 +2002,7 @@
           ],
           "main",
           "i18n_pack",
-          "631a8dee4d403dcb1086aa0ab9d6b9758004b1e4"
+          "6a9f6d93c54705ac465815579c6507d6603a24ea"
         ],
         [
           "/api/v1/i18n/portal-session",
@@ -2029,7 +2029,7 @@
           ],
           "main",
           "i18n_progress",
-          "77e5f4d2114f1b27b059dd4b17c0b60e51d63d60"
+          "1627c93b3db5bf55c31de49d86b87c20fd3170d0"
         ],
         [
           "/api/v1/i18n/proposals",
@@ -2038,7 +2038,7 @@
           ],
           "main",
           "i18n_proposal_queue",
-          "332fae01bbc8fec40ae40c84290693ea1baf32fc"
+          "69f488a12ccdf081ca75ee4e9013186145af111a"
         ],
         [
           "/api/v1/i18n/proposals",
@@ -2065,7 +2065,7 @@
           ],
           "main",
           "i18n_review",
-          "dac94e5affaaaccb1555ae6ff021fbf39273558e"
+          "aae4fb3109881354c14e7f061cdf036669fdb176"
         ],
         [
           "/api/v1/internal/booster-grant",
@@ -2074,7 +2074,7 @@
           ],
           "main",
           "booster_grant",
-          "e4b767ea621de8a4bcaa9f9b68558fb1da948d1c"
+          "042b1b4666f79563f5726ddf0b65f1638e88410b"
         ],
         [
           "/api/v1/internal/channel-posts/ack",
@@ -2092,7 +2092,7 @@
           ],
           "main",
           "pending_channel_posts",
-          "d0a153e4dc5dcb03e89b27349be69b761d851098"
+          "42e94192f4ff25560a6f43f7a7102bd1c946fce5"
         ],
         [
           "/api/v1/internal/chat/bridge",
@@ -2146,7 +2146,7 @@
           ],
           "main",
           "internal_chat_lockdown_state",
-          "aa90cf92eaefb76fe10f5dfa6e9c428739f8b7a2"
+          "2f6ba4cda95bce69328a498aec8b8ec7b38ccacb"
         ],
         [
           "/api/v1/internal/chat/mirrors",
@@ -2164,7 +2164,7 @@
           ],
           "main",
           "internal_chat_mod_actions",
-          "122ddcd345704646c206cd065f0181466e55c960"
+          "0bf853d50aa4c649805585b12b2b8eda12b7ede1"
         ],
         [
           "/api/v1/internal/chat/mod-actions/ack",
@@ -2182,7 +2182,7 @@
           ],
           "main",
           "internal_chat_since",
-          "0672a83554779baa919a820c63a12121d68d985b"
+          "9a1c9b9234749da3de718778e2d1ef348aaa299e"
         ],
         [
           "/api/v1/internal/janitor-selftest",
@@ -2191,7 +2191,7 @@
           ],
           "main",
           "get_janitor_selftest",
-          "f6ecebf6cb89c537781ecbd6e7b855a9c66c0e13"
+          "43e05282ed1c888ac10e16cd330a63bfa8368fc3"
         ],
         [
           "/api/v1/internal/lfp-pings",
@@ -2200,7 +2200,7 @@
           ],
           "main",
           "internal_lfp_pings",
-          "11f2a6008ec240dfd1637aac13431c71391b99f1"
+          "422f60576859c3d09960dc93fb751fd9085f4457"
         ],
         [
           "/api/v1/internal/lfp-pings/ack",
@@ -2218,7 +2218,7 @@
           ],
           "main",
           "internal_pending_dms",
-          "9f085f15fd0e8eac1b6381bc67bd1e3ffef2eb95"
+          "582500231ff6fcdcf770a060cafc8fe2babc1d4d"
         ],
         [
           "/api/v1/internal/pending-dms/ack",
@@ -2245,7 +2245,7 @@
           ],
           "main",
           "get_recent_bans",
-          "f447f38051d3a51a476b837257dfc23ba77a0ab9"
+          "0655f5c68a071fe30d7a56a419436d49df7161a9"
         ],
         [
           "/api/v1/internal/release-posts",
@@ -2272,7 +2272,7 @@
           ],
           "main",
           "internal_stream_posts_pending",
-          "b1293252cf15bb0065a93fafa298bc1d83e3add7"
+          "0ea9516918bca5d4ebfdccde09977d016b059647"
         ],
         [
           "/api/v1/internal/tournament-notices",
@@ -2281,7 +2281,7 @@
           ],
           "main",
           "internal_tournament_notices",
-          "9526493c210d63a20b97763f5ce29fd45ce2e569"
+          "711b4453d89a16b9bc058d7dad1fca711c1e6f8a"
         ],
         [
           "/api/v1/internal/tournament-notices/ack",
@@ -2299,7 +2299,7 @@
           ],
           "main",
           "internal_tournament_checkin_response",
-          "f0506bc72b12b4f3ad584a99b0bb409d943d999e"
+          "5d06007ce6ad288745eb13fa678a890e44d43999"
         ],
         [
           "/api/v1/lfp-ping",
@@ -2317,7 +2317,7 @@
           ],
           "main",
           "place_lobby_bet",
-          "4308283317e045a1c7763eebb7e908cc99bd9fba"
+          "6351cc0d1ec1910c1af96c1e29d3bcf40211d8c9"
         ],
         [
           "/api/v1/lobby-bets/cancel",
@@ -2326,7 +2326,7 @@
           ],
           "main",
           "cancel_lobby_bet",
-          "abce091fc319c2451d3c119eb7f9366f7118ccc8"
+          "aeb7fe63c8a38b0456c5c6c5e49285dde780e76b"
         ],
         [
           "/api/v1/mod-version",
@@ -2335,7 +2335,7 @@
           ],
           "main",
           "get_mod_version",
-          "aa0c1ad6e4e552a13e0345bba12c9522bcd8e9ce"
+          "6a0a58d624957b24ef928190cb321bdc10237ae4"
         ],
         [
           "/api/v1/mod/check/{steam_id}",
@@ -2344,7 +2344,7 @@
           ],
           "main",
           "check_player_registered",
-          "1c7bfa3ec5f94f8d83ba41cf9f3652660d865a02"
+          "6be7ffa408253526429b01596486d0606ce06e43"
         ],
         [
           "/api/v1/mod/toggle-ranked/{steam_id}",
@@ -2362,7 +2362,7 @@
           ],
           "main",
           "music_rate",
-          "8e71fb43c392b785215a19f453becfc6085fd707"
+          "07e92562b5ede2875377a4b8cfd11de15ed150b8"
         ],
         [
           "/api/v1/music/ratings",
@@ -2371,7 +2371,7 @@
           ],
           "main",
           "music_ratings_public",
-          "64e0be71ac47bfbdd3fd82a6c7e6ca78d506debe"
+          "d0e8eb437b5401d077a388e04b4e19fda3fe3f9d"
         ],
         [
           "/api/v1/music/ratings/mine",
@@ -2380,7 +2380,7 @@
           ],
           "main",
           "music_ratings_mine",
-          "155a1d0a75fd56d249ab446479b0b05fa7566d57"
+          "3b6a2936b4b7388cfe5d173a24a8bd20a7eb9e7f"
         ],
         [
           "/api/v1/ovt/lobbies",
@@ -2389,7 +2389,7 @@
           ],
           "main",
           "ovt_lobby_browser",
-          "ca83c562a2b60cab839f64d7938a4f66b36f10e2"
+          "63b69b308b59560b7140aca5454ca609ed567348"
         ],
         [
           "/api/v1/ovt/lobby/create",
@@ -2398,7 +2398,7 @@
           ],
           "main",
           "ovt_lobby_create",
-          "bfd1f91b75c5862d6bd7144612c50bb77ee52d18"
+          "4d804363506c5e4eb6e8e6b2aac18f2ddd034887"
         ],
         [
           "/api/v1/ovt/lobby/join",
@@ -2407,7 +2407,7 @@
           ],
           "main",
           "ovt_lobby_join",
-          "59db3175b2abe4767c465e4a654220fcd69bfc2c"
+          "52b77b4a5340e9be853e168a83d02c5b84d7f902"
         ],
         [
           "/api/v1/ovt/lobby/kick",
@@ -2416,7 +2416,7 @@
           ],
           "main",
           "ovt_lobby_kick",
-          "2d6da012ee3a005c89f80295fcbd80d5a017252c"
+          "5122758e48454bafa85d15295f457c7d818c306e"
         ],
         [
           "/api/v1/ovt/lobby/leave",
@@ -2425,7 +2425,7 @@
           ],
           "main",
           "ovt_lobby_leave",
-          "2a9a85c74450e8a73461b1c0d8ceb04ebecf80b4"
+          "54daf7eeefc2c8866d9b2d60ce482a94b25ce1c8"
         ],
         [
           "/api/v1/ovt/lobby/prefs",
@@ -2434,7 +2434,7 @@
           ],
           "main",
           "ovt_lobby_prefs",
-          "0ffb3a9a5aeec5f646c7eeb3a0dcf79a69ed0ec0"
+          "5620694f7178e2d0b776bc520e7f58c6e0c5a9c6"
         ],
         [
           "/api/v1/ovt/lobby/resolve",
@@ -2443,7 +2443,7 @@
           ],
           "main",
           "ovt_lobby_resolve",
-          "1a62a32a726619b575ccd3939a1bf3af87270a4e"
+          "fdfab42d5b0289a011deba00e1f97018799fbcac"
         ],
         [
           "/api/v1/ovt/lobby/settings",
@@ -2452,7 +2452,7 @@
           ],
           "main",
           "ovt_lobby_settings",
-          "60d0a7ac057389fdd1ad34e0c86fddfa86f31540"
+          "bb14ea458bcbe909aefa28a55a7047ce22fd4912"
         ],
         [
           "/api/v1/ovt/lobby/start",
@@ -2461,7 +2461,7 @@
           ],
           "main",
           "ovt_lobby_start",
-          "57ecfffd4c0c25deab5c22541b5e35d8cb0a872f"
+          "1d669fdbdc2f38d65f84ac9945f7f2e67c75ce3b"
         ],
         [
           "/api/v1/ovt/lobby/state",
@@ -2470,7 +2470,7 @@
           ],
           "main",
           "ovt_lobby_state",
-          "59cfd62a07c7882702e01141f6b4486a924dec13"
+          "f079a6a01ac0e05b025866c45bb958c34b078eb7"
         ],
         [
           "/api/v1/ovt/queue/join",
@@ -2479,7 +2479,7 @@
           ],
           "main",
           "ovt_queue_join",
-          "9cf6ead7f2acde3e9356c5cb58698303cac27c27"
+          "fbea6392f7425644117089a0010c6072e587f0c6"
         ],
         [
           "/api/v1/ovt/queue/leave",
@@ -2488,7 +2488,7 @@
           ],
           "main",
           "ovt_queue_leave",
-          "baa89e96dce81fdc2c05aa158d3282a64d36c7f3"
+          "623f051002b06709aca477b97f71e061fbe83a90"
         ],
         [
           "/api/v1/ovt/queue/list",
@@ -2497,7 +2497,7 @@
           ],
           "main",
           "ovt_queue_list",
-          "fb6e8cdcc471c83b7fee8c04a6448cba548bdc19"
+          "eefd46f5c82fbcb3e7a03ee14432eb602b76e9d8"
         ],
         [
           "/api/v1/ovt/queue/poll/{steam_id}",
@@ -2506,7 +2506,7 @@
           ],
           "main",
           "ovt_queue_poll",
-          "7723fc5f019b266f394e2be2091f317cf5bd961f"
+          "882a6f570387822ba0d0e381ef7b5d49b11b2e86"
         ],
         [
           "/api/v1/ovt/queue/recent-joins",
@@ -2515,7 +2515,7 @@
           ],
           "main",
           "ovt_queue_recent_joins",
-          "7d5786712a7cec4840f9392678cae1907fee354c"
+          "b42ecc37db1024ba8341e14d1b21d1d125177a0e"
         ],
         [
           "/api/v1/ovt/recent",
@@ -2524,7 +2524,7 @@
           ],
           "main",
           "ovt_recent",
-          "ae2ee61cce9862579ba246910948370429c96ac6"
+          "ab9221737be454e502aaf67e568967640c2441b2"
         ],
         [
           "/api/v1/presence/online",
@@ -2533,7 +2533,7 @@
           ],
           "main",
           "presence_online",
-          "36c4ef74bc1b59214743848575300b7d732829dc"
+          "809fa1cef1d1bba2708d662aefd76b5fc4e21eaa"
         ],
         [
           "/api/v1/presence/ping",
@@ -2542,7 +2542,7 @@
           ],
           "main",
           "presence_ping",
-          "77376149d54d820a79df8bdc5ffb1212d9df2f9c"
+          "0d768597622df0330971463bdd747d3f8925d92f"
         ],
         [
           "/api/v1/queue/count",
@@ -2551,7 +2551,7 @@
           ],
           "main",
           "queue_count",
-          "9284e3a815d19ea149f09d9b1a4500145247b09f"
+          "7b8a0415cf242729e1a015f2d2623abdf63b99bd"
         ],
         [
           "/api/v1/queue/decline",
@@ -2569,7 +2569,7 @@
           ],
           "main",
           "queue_join",
-          "05e85580ecc65147fca00339e6ea7883c1daacf8"
+          "32080331bee9746fb8759ab8068685e7ebf0da92"
         ],
         [
           "/api/v1/queue/leave",
@@ -2587,7 +2587,7 @@
           ],
           "main",
           "queue_poll",
-          "a8623dbd505adffd49b9daf2fcd73531beecb87e"
+          "a5635d911486f89ba87a4ce90dcbd7c995b02503"
         ],
         [
           "/api/v1/queue/ready",
@@ -2596,7 +2596,7 @@
           ],
           "main",
           "queue_ready",
-          "408be1c8ff109c28f684a3e473e7e7d421e241f1"
+          "6d6d2c522e0d23243eafc3487f43abe2f7038f3f"
         ],
         [
           "/api/v1/queue/recent-joins",
@@ -2605,7 +2605,7 @@
           ],
           "main",
           "queue_recent_joins",
-          "be2cf0d4b45e76b456b95f90132fd239b4ad12a0"
+          "a2c16d292df61dd2b21803e48ba810ebbc9f62f8"
         ],
         [
           "/api/v1/queues/escape",
@@ -2623,7 +2623,7 @@
           ],
           "main",
           "get_rank_tiers",
-          "4161c8ef30b467a4b201125b197988b339381e82"
+          "d1713c1d2505f5c1dbba55d14c365869f3b3299f"
         ],
         [
           "/api/v1/release-notes/full/{locale}",
@@ -2632,7 +2632,7 @@
           ],
           "main",
           "release_notes_full",
-          "deb879a78a3ad5a27dc800ffddf19112390ce2bd"
+          "f4043fdd93226f3dbfd504cda1f8796a9d53d115"
         ],
         [
           "/api/v1/release-notes/{locale}",
@@ -2641,7 +2641,7 @@
           ],
           "main",
           "release_notes_localized",
-          "0c10cb9d5c26869d6de62ee54c9b3ef0a2c2caca"
+          "a5d8c266be97984a9dbff66b6e88bd26982e5dec"
         ],
         [
           "/api/v1/releases/recent",
@@ -2650,7 +2650,7 @@
           ],
           "main",
           "get_recent_releases",
-          "557e492bfba1b4855b015cfc882bb6ed8a63c1c6"
+          "e8e40183546498a3aa644ae21ebc914d51f2e907"
         ],
         [
           "/api/v1/report-disconnect",
@@ -2659,7 +2659,7 @@
           ],
           "main",
           "report_disconnect",
-          "51e6d6625603e2a53f73beec6b17a697ec3b5a52"
+          "4357a97860d419c3e97024591c644c7d539063b0"
         ],
         [
           "/api/v1/settings/allow-spectators",
@@ -2677,7 +2677,7 @@
           ],
           "main",
           "list_shop_items",
-          "364fa90e6a3ed74cf443b295e0c48a6a677c2a12"
+          "620303c1244ade018790e24413a1add0410f43fb"
         ],
         [
           "/api/v1/shop/newest",
@@ -2686,7 +2686,7 @@
           ],
           "main",
           "newest_shop_items",
-          "b851696a01d2acf3c9ec3a00f6ac1eac121428f7"
+          "44cb8d04861d1f67d4f03e36741f04fc2326aa50"
         ],
         [
           "/api/v1/shop/purchase",
@@ -2695,7 +2695,7 @@
           ],
           "main",
           "purchase_item",
-          "98282bc833727d8237a4f749a36bb2a792eeecd9"
+          "1264c7489bef3ef3354416cd74680bbab541c827"
         ],
         [
           "/api/v1/shop/sales-board",
@@ -2704,7 +2704,7 @@
           ],
           "main",
           "shop_sales_board",
-          "6556e230305379bd3ba6ac073eb6dbfc16edbbb5"
+          "475f4b2a43dccd0cc39a7f31264f04b456995522"
         ],
         [
           "/api/v1/spectate/close",
@@ -2713,7 +2713,7 @@
           ],
           "main",
           "spectate_close",
-          "188a855d8b19516d0532c0b63768c2c0228ff588"
+          "6ff3c24e201acc57dbae9fbf17b4b03cf9fda9b0"
         ],
         [
           "/api/v1/spectate/games",
@@ -2722,7 +2722,7 @@
           ],
           "main",
           "spectate_games",
-          "ecd7cf875661470a137f6305bd02333ca66a8df3"
+          "d3677300753f39a79f33406ef2e8d60773ad1c17"
         ],
         [
           "/api/v1/spectate/grant",
@@ -2731,7 +2731,7 @@
           ],
           "main",
           "spectate_grant",
-          "a3aed9215d7a4085541a18e7b2dd216c8cfd4443"
+          "046a5d4fba0a98943d627dffd4b74fb6fd6c73ff"
         ],
         [
           "/api/v1/spectate/heartbeat",
@@ -2758,7 +2758,7 @@
           ],
           "main",
           "spectate_participant_attest",
-          "6758b6a0fedb320219c0c84ff1eef208adf92490"
+          "245fa96fbebbcc9b6a30262d419b7724c209e868"
         ],
         [
           "/api/v1/spectate/validate",
@@ -2767,7 +2767,7 @@
           ],
           "main",
           "spectate_validate",
-          "1e7ce8eb3ab71d36a336e62fec67a9a22cc03ec9"
+          "f2840bf19266b237bdc0177ec3742d131058b791"
         ],
         [
           "/api/v1/team-bets",
@@ -2776,7 +2776,7 @@
           ],
           "main",
           "place_team_bet",
-          "c35e1ac7f1b33cef3a4197cc53fe43388d03e248"
+          "0981f1157cd3a8605f3f0941d5b81fc5b8503857"
         ],
         [
           "/api/v1/team/lobbies",
@@ -2785,7 +2785,7 @@
           ],
           "main",
           "team_lobby_browser",
-          "68fcdaed0dc55a957815083a14d4a46537c1ada4"
+          "50de402bd4e777c5caca774782006d593e95b104"
         ],
         [
           "/api/v1/team/lobby/create",
@@ -2794,7 +2794,7 @@
           ],
           "main",
           "team_lobby_create",
-          "b3738d43f5182948173b2262b02c4b90e42a3020"
+          "7d40f36248c912b4a56c791b5c90af03df6dc2d8"
         ],
         [
           "/api/v1/team/lobby/join",
@@ -2803,7 +2803,7 @@
           ],
           "main",
           "team_lobby_join",
-          "d9fce2997437635611640ab08e078c582d35cffe"
+          "f9c44ba192dfb6d1e9bf3c69ee00cd8660d1acec"
         ],
         [
           "/api/v1/team/lobby/kick",
@@ -2812,7 +2812,7 @@
           ],
           "main",
           "team_lobby_kick",
-          "76f2be6b0758664a939d63face9eb6e7bdb9a676"
+          "580efb97a39ec628c308d8e98b188272d4cf78c3"
         ],
         [
           "/api/v1/team/lobby/leave",
@@ -2821,7 +2821,7 @@
           ],
           "main",
           "team_lobby_leave",
-          "fa8c05922fbec63e3d47afdf143e91e9b8c74435"
+          "2246395c2d40815badbd01ec5f39023366bba096"
         ],
         [
           "/api/v1/team/lobby/prefs",
@@ -2830,7 +2830,7 @@
           ],
           "main",
           "team_lobby_prefs",
-          "259ac0df63023b1f9439e3d4ef5e4ae9c084f6c2"
+          "6cdccd8b30104ace14692dac8b4decc033518ff7"
         ],
         [
           "/api/v1/team/lobby/resolve",
@@ -2839,7 +2839,7 @@
           ],
           "main",
           "team_lobby_resolve",
-          "d18039510137d133f74564b5a31717c7a9da6174"
+          "60a85f29449f3bccbf65ac7aa5151209ac0e0d6b"
         ],
         [
           "/api/v1/team/lobby/settings",
@@ -2848,7 +2848,7 @@
           ],
           "main",
           "team_lobby_settings",
-          "742cecc85fdeae8d80ef3c6d8d44b31158ae1146"
+          "e767dee06aacaee2bcb3b3061536c43d89de8e4b"
         ],
         [
           "/api/v1/team/lobby/start",
@@ -2857,7 +2857,7 @@
           ],
           "main",
           "team_lobby_start",
-          "4b7596075fccac8158c31171613de17fd9f41556"
+          "b3b0322dcdb0a99817c46e6c189cbb0ce4952e3d"
         ],
         [
           "/api/v1/team/lobby/state",
@@ -2866,7 +2866,7 @@
           ],
           "main",
           "team_lobby_state",
-          "c68c20065fb68db503f16549631fa2ea59d77d27"
+          "0314304fba9fcda996cc8744f0ea53960ea80d12"
         ],
         [
           "/api/v1/team/queue/count",
@@ -2875,7 +2875,7 @@
           ],
           "main",
           "team_queue_count",
-          "bd08ebe5479c1c7293ca3cf0a755e1df1a4d1829"
+          "fb12bdec4383675a61906294d302b2b14a4687e1"
         ],
         [
           "/api/v1/team/queue/join",
@@ -2884,7 +2884,7 @@
           ],
           "main",
           "team_queue_join",
-          "87d55871566984c14000c5e7d5b6d7b56220e1cf"
+          "c0ec4ea2223ec26e4f13b259663fda74562c6e57"
         ],
         [
           "/api/v1/team/queue/leave",
@@ -2893,7 +2893,7 @@
           ],
           "main",
           "team_queue_leave",
-          "2f4b0a7d13b4ca2c82d3df90c2ff8f1e3c130912"
+          "9b36ac35172eba00f716dea5816f80a1f7e2b93d"
         ],
         [
           "/api/v1/team/queue/list",
@@ -2902,7 +2902,7 @@
           ],
           "main",
           "team_queue_list",
-          "cdf060c81d89f3b65d9a733bcd72044fa03ac50e"
+          "d7184be8fc640d90860cbcdaf7519999a1a6c008"
         ],
         [
           "/api/v1/team/queue/manual-pick-toggle",
@@ -2911,7 +2911,7 @@
           ],
           "main",
           "team_queue_manual_pick_toggle",
-          "4923c03fc297ba955599da7d2bfdb49c9b5f07bb"
+          "fdb9c75fa85c9350da2aa0e6743656b972b6291f"
         ],
         [
           "/api/v1/team/queue/poll/{steam_id}",
@@ -2920,7 +2920,7 @@
           ],
           "main",
           "team_queue_poll",
-          "01467735330d786dd1166ff063915f1ea8bd7c46"
+          "b464e7d6ab1503ecec8a092d1021ba20e80efc13"
         ],
         [
           "/api/v1/team/queue/preferred-team",
@@ -2929,7 +2929,7 @@
           ],
           "main",
           "team_queue_preferred_team",
-          "36d403f837c570f2986f7aa470dcce41baacb8f4"
+          "d3d116c5fea7a0e44f8c8418f299e0fd697b99cf"
         ],
         [
           "/api/v1/team/queue/ready",
@@ -2938,7 +2938,7 @@
           ],
           "main",
           "team_queue_ready",
-          "033e42469c699020328852f8bdcd9935d82152bf"
+          "01a59aa0ab9fdb5cfdeadeca704ef7a7f383f9c6"
         ],
         [
           "/api/v1/team/queue/recent-joins",
@@ -2947,14 +2947,14 @@
           ],
           "main",
           "team_queue_recent_joins",
-          "35dae0c9f8cbba7cc642fd2175b8c6d4b1db66ac"
+          "6295c6841ea69a9ecee2cb4a126c5c181b8d012c"
         ],
         [
           "/api/v1/ws/chat",
           [],
           "main",
           "ws_chat",
-          "76018f0491a853c74c826f81737c917a975bb4eb"
+          "ef52bafa607f959ff0c79f4c1e0a53523195f58e"
         ],
         [
           "/api/v1/rating-preview/2v2",
@@ -2963,7 +2963,7 @@
           ],
           "main",
           "get_rating_preview_2v2",
-          "581317e2a49ec3b18c0e68369c1da51baf84f593"
+          "e45c4082685efdba37e3320a464db6d06b51c54c"
         ],
         [
           "/api/v1/rating-preview/ffa",
@@ -2972,7 +2972,7 @@
           ],
           "main",
           "get_rating_preview_ffa",
-          "7b26d08a9492e2ec0b015808028767027b543df0"
+          "e92c575a8795b6a1f39cfe0d48813441ca0dca7d"
         ],
         [
           "/api/v1/admin/mail/broadcast",
@@ -2981,7 +2981,7 @@
           ],
           "main",
           "admin_mail_broadcast",
-          "01f6e2a7ea576c36a6d95a2af4b3519dff0b3954"
+          "4af2c8b5895360d07f7ff44b078e879840a97f01"
         ],
         [
           "/api/v1/admin/mail/bulk-grants",
@@ -2990,7 +2990,7 @@
           ],
           "main",
           "admin_mail_bulk_grant",
-          "217cc048a15004b702837b5d9ca7aed380f57c32"
+          "14fba69cc33dc0790eea37f6a64f954ef14f3472"
         ],
         [
           "/api/v1/admin/mail/bulk-grants/{steam_id}",
@@ -2999,7 +2999,7 @@
           ],
           "main",
           "admin_mail_bulk_grant_revoke",
-          "c9a92035d311449dcb6ed94f66da9afa4aef50d3"
+          "abe68ebc6c0c7ff44deacf3988af63fb6a9af44b"
         ],
         [
           "/api/v1/admin/moderation-cases",
@@ -3008,7 +3008,7 @@
           ],
           "main",
           "admin_moderation_cases",
-          "60b93b0a31d4e1b823be789d7a3e782fc0e70f80"
+          "1f2424c904e6db5840ce16a101c3610a3b1d59f6"
         ],
         [
           "/api/v1/admin/moderation-cases/{case_id}/act",
@@ -3017,7 +3017,7 @@
           ],
           "main",
           "admin_moderation_case_act",
-          "d1a648682cf9f6b6227b5459143a544b075bbd59"
+          "fdd551bd7c90463ae238aaad51ae9998e0a03eb6"
         ],
         [
           "/api/v1/admin/moderation-cases/{case_id}/notified",
@@ -3035,7 +3035,7 @@
           ],
           "main",
           "admin_pc_snapshot",
-          "db261c66b685588ff3d6fcd1bcc90d67a2ef9d99"
+          "96eb04a6ee1680da6d076d03f88ff93f9ad028b6"
         ],
         [
           "/api/v1/admin/pc/trades",
@@ -3044,7 +3044,7 @@
           ],
           "main",
           "admin_pc_trades",
-          "e79bf58ea8cde583431348277ed8e2695bfd92a8"
+          "e274f06767da177bc32028ccd56278e1970e9321"
         ],
         [
           "/api/v1/admin/pc/trades/reverse",
@@ -3080,7 +3080,7 @@
           ],
           "main",
           "internal_moderation_case_act",
-          "32f54b5df93319526f6ad35d0d2af61a1e1837fe"
+          "ce118be7fda3f66912297ffb9cb57ce0cc8f0ed0"
         ],
         [
           "/api/v1/internal/moderation-cases/{case_id}/notified",
@@ -3098,7 +3098,7 @@
           ],
           "main",
           "internal_pc_binder",
-          "d976ca10cd23a0ffd851a6b561dfdbf150d39b37"
+          "de0df3bb0a79a74ae4c6c1f7fb5556a6e78ad877"
         ],
         [
           "/api/v1/internal/pc/binder/{owner_ref}/page/{page}/{locale}.png",
@@ -3107,7 +3107,7 @@
           ],
           "main",
           "internal_pc_binder_page",
-          "7b4b392e0a804f7bacc609ed97c85b9c9344b534"
+          "cd48e79bdc3d9bb0fe8d7551cabc05af2dc107a7"
         ],
         [
           "/api/v1/internal/pc/card",
@@ -3116,7 +3116,7 @@
           ],
           "main",
           "internal_pc_card",
-          "f2cf8f0e0c1590a5199768c6f852237c4798733d"
+          "f040935a3f78d40f0950bb2e9c3c056d696b834b"
         ],
         [
           "/api/v1/internal/pc/collection",
@@ -3125,7 +3125,7 @@
           ],
           "main",
           "internal_pc_collection",
-          "bae7d1879b187e4857ea3b2a80106720d2158569"
+          "abe715dea10d870346ee78cebad5a30744802322"
         ],
         [
           "/api/v1/internal/pc/daily",
@@ -3134,7 +3134,7 @@
           ],
           "main",
           "internal_pc_daily",
-          "3c2b6468cd1971eaea2073118866c09f693f1786"
+          "29d8945ca806cbc01cbe817f2ee2a85d69cd414f"
         ],
         [
           "/api/v1/internal/pc/events/ack",
@@ -3152,7 +3152,7 @@
           ],
           "main",
           "internal_pc_events_pending",
-          "c927c4b2872bf2d76b4b68e350a3f6e3d920113a"
+          "63ed5c91961ded0ec7dc49c0a06d5533b069ae29"
         ],
         [
           "/api/v1/mail",
@@ -3161,7 +3161,7 @@
           ],
           "main",
           "mail_send",
-          "47024acef8cc23975fcd40fc00fedd4f34b76da6"
+          "ec2b63171118f9d54b6395d8e2fce3b379aa31af"
         ],
         [
           "/api/v1/mail/blocks",
@@ -3170,7 +3170,7 @@
           ],
           "main",
           "mail_block_add",
-          "10b53803caaa5df0668a0b8a23abd9d67f2bc4a5"
+          "e0694c9ee0dbe9778c7f2379dda17f32c3980c4f"
         ],
         [
           "/api/v1/mail/blocks",
@@ -3179,7 +3179,7 @@
           ],
           "main",
           "mail_blocks_list",
-          "e352f5e20b56aed22a5aa3f9425b6d06ef46ed96"
+          "a2d13537d5bc15dbd16447172315db2409da31ed"
         ],
         [
           "/api/v1/mail/blocks/{steam_id}",
@@ -3188,7 +3188,7 @@
           ],
           "main",
           "mail_block_remove",
-          "8e9cc50d21ed8dc510e7e57434c8c8fc466dbe52"
+          "4b05c6bdc769f7d1e15ef247f6ccf1b8c4b73c1c"
         ],
         [
           "/api/v1/mail/inbox",
@@ -3197,7 +3197,7 @@
           ],
           "main",
           "mail_inbox",
-          "6bcf18443f0124e0417f6ac72c8583b8375274d7"
+          "2a32ae0e87b9dac0b4610451846312cc199de523"
         ],
         [
           "/api/v1/mail/sent",
@@ -3206,7 +3206,7 @@
           ],
           "main",
           "mail_sent",
-          "53a517e93a05a867987acd6aee530983185e0bbd"
+          "9c8300354e77aef51e9f8093c2271671c38df51c"
         ],
         [
           "/api/v1/mail/settings",
@@ -3224,7 +3224,7 @@
           ],
           "main",
           "mail_settings_get",
-          "c4f81a4dd26231ac4d7644ee4af89d2745f28130"
+          "9c4e5ce4c521ac385c4f026d50352e234112ba5a"
         ],
         [
           "/api/v1/mail/status",
@@ -3233,7 +3233,7 @@
           ],
           "main",
           "mail_status",
-          "9ce55facc5a6c0839fe28e2e2f3be6322961e1a1"
+          "1e42d79abefbff032d767d2c81bcc2b4a9676522"
         ],
         [
           "/api/v1/mail/{message_id}",
@@ -3251,7 +3251,7 @@
           ],
           "main",
           "mail_detail",
-          "cfc7b2e7f90c11c470cc05cdf5c4604afbb9910d"
+          "f2fdb2c883f2b6b81d5fa02a5d08074c036a2206"
         ],
         [
           "/api/v1/mail/{message_id}/read",
@@ -3269,7 +3269,7 @@
           ],
           "main",
           "mail_reply",
-          "e7c83cccafaff9016600c4fd3396296aa9e32c95"
+          "a324d434825ae8ceb8270e3e323a6801b3fc5197"
         ],
         [
           "/api/v1/mail/{message_id}/report",
@@ -3278,7 +3278,7 @@
           ],
           "main",
           "mail_report",
-          "d934b4fba0bb75a9f02643e4be5fabc379b44505"
+          "9e1cc87ebba59c78c8fa90670591554ae8ac0d6a"
         ],
         [
           "/api/v1/report",
@@ -3287,7 +3287,7 @@
           ],
           "main",
           "get_set_report",
-          "cf2421bc365658180715bd7d50d5528d71fea2b3"
+          "5484222fae0b03090444997c9a28c2c92849bfea"
         ],
         [
           "/api/v1/admin/pc/portrait/clear",
@@ -3305,7 +3305,7 @@
           ],
           "main",
           "internal_pc_face_back",
-          "87bf3c41cccf4724039bc47f3bedc8cb674964b0"
+          "858a0f3354519fb7ede4284e4d317bd242047494"
         ],
         [
           "/api/v1/internal/pc/face/preview/{player_ref}/{locale}",
@@ -3314,7 +3314,7 @@
           ],
           "main",
           "internal_pc_face_preview",
-          "0a871350fab7f136d1c76546737f9474c89c25e7"
+          "4c903b0056c9a9c7c347249585c96eedb85b974f"
         ],
         [
           "/api/v1/internal/pc/face/print/{print_id}/{locale}",
@@ -3323,7 +3323,7 @@
           ],
           "main",
           "internal_pc_face_print",
-          "1d876f217effc3429ddbcf5bc0a4d14279db10e4"
+          "ae87b36fd7dffc2f10d7d6333fa542d1d978ec95"
         ],
         [
           "/api/v1/internal/pc/lease",
@@ -3350,7 +3350,7 @@
           ],
           "main",
           "internal_pc_lease_check",
-          "9d660add59c490ad5e9bf09b435662726b381661"
+          "17fc3e905ed255709a2fdffe7fc11748533cc109"
         ],
         [
           "/api/v1/internal/pc/packs",
@@ -3359,7 +3359,7 @@
           ],
           "main",
           "internal_pc_packs",
-          "5195aa96500e73679a656d90f8912d2427963cd4"
+          "78ca54355531d37ce5c42d5edc5f319c9e45491e"
         ],
         [
           "/api/v1/internal/pc/packs/open",
@@ -3368,7 +3368,7 @@
           ],
           "main",
           "internal_pc_open_pack",
-          "9812c38f373821b86b425e7d9910ad4a62301cd9"
+          "4ca723963b5c9fdf5b0a3c32078b5ba966b356b2"
         ],
         [
           "/api/v1/internal/pc/packs/{pack_id}/strip/{locale}.png",
@@ -3377,7 +3377,7 @@
           ],
           "main",
           "internal_pc_pack_strip",
-          "faacb1ee38ef26046c5a368d8a002ce7384a5ddb"
+          "8952a0b03c2045859ee7d8eead0f5573cfb04b02"
         ],
         [
           "/api/v1/pc-face/{print_id}/{rev}/{locale}/{size}.png",
@@ -3386,7 +3386,7 @@
           ],
           "main",
           "pc_face_png",
-          "8ed7e3a7612e1073dc72140aae41a9f03c46ed72"
+          "38e963d4e0599097e5140aca9a0d185c775e8c97"
         ],
         [
           "/api/v1/pc/portrait",
@@ -3395,7 +3395,7 @@
           ],
           "main",
           "pc_portrait_upload",
-          "56719e5886df21d4f8a853a3e9256d70cff175a9"
+          "bddb19ce0d1a0a614304a8a8c35cd0d5a4b976ed"
         ],
         [
           "/api/v1/pc/portrait/motion",
@@ -3404,7 +3404,7 @@
           ],
           "main",
           "pc_motion_upload",
-          "dab86f999b0cf32d3632753823d7688c8870bc71"
+          "75b604d96b03d291e9f1306f40c3d4d80f529e08"
         ],
         [
           "/api/v1/pc/dance",
@@ -3413,7 +3413,7 @@
           ],
           "main",
           "pc_dance_select",
-          "9bafdb3072514fea6481b21f50f27943d86cad11"
+          "2e5f84e92fc983ef6104cc0209e5a63a651b0dd2"
         ],
         [
           "/api/v1/pc-face/motion",
@@ -3422,7 +3422,7 @@
           ],
           "main",
           "pc_face_motion_read",
-          "eebc37a41f441aa447ff5ec6f1a1c2cf7d470cce"
+          "294f34af428b5b4c441072846d78afec5cff53de"
         ],
         [
           "/api/v1/pc-face/motion/{print_id}/{motion_rev}/{locale}/{size}.png",
@@ -3431,7 +3431,7 @@
           ],
           "main",
           "pc_face_motion_atlas",
-          "c654c710fb627a04a47747fbb0e127b3d1eabdd8"
+          "51eb8f79bb690526beb16ff8da536e432e8a6133"
         ],
         [
           "/api/v1/internal/pc/motion/preview/{player_ref}/{locale}.gif",
@@ -3440,7 +3440,7 @@
           ],
           "main",
           "internal_pc_motion_preview",
-          "3ca8b44263c080e6ffed8fd6e2c9018a76b5f7f9"
+          "8295f4de065e5d7242f19c8fec6957d3bf6cfbf7"
         ],
         [
           "/api/v1/pc/trades",
@@ -3449,7 +3449,7 @@
           ],
           "main",
           "pc_trades",
-          "8112fc59af66f68627070bb28e07e3eb32aa1e10"
+          "6f63753e6f8e1d0084aff6e14b97b4c5c79eee4d"
         ],
         [
           "/api/v1/pc/trades/accept",
@@ -3458,7 +3458,7 @@
           ],
           "main",
           "pc_trade_accept",
-          "c5da833f1ee798b578bb035b464ee89bdb9df998"
+          "c6e17c0200045eb7357d17bdf341094d745b6fa3"
         ],
         [
           "/api/v1/pc/trades/cancel",
@@ -3467,7 +3467,7 @@
           ],
           "main",
           "pc_trade_cancel",
-          "83cc514c31c7f40a6f444cb48607e14d339a2578"
+          "101e4be2bcae89a44ac163d4f5b2f8ff5e61a536"
         ],
         [
           "/api/v1/pc/trades/decline",
@@ -3476,7 +3476,7 @@
           ],
           "main",
           "pc_trade_decline",
-          "35470334f95d43723c4f6edab203ebd23793bd6e"
+          "ba131ce4998c7f23e7287caa60b15d5e1a9ef4bc"
         ],
         [
           "/api/v1/pc/trades/propose",
@@ -3485,7 +3485,7 @@
           ],
           "main",
           "pc_trade_propose",
-          "dd62a25eb48f4044d44d82dcd12ccce71dc0458c"
+          "3519f7ee5bf4f1a54519c05346fece24228b3204"
         ]
       ]
     },
@@ -3500,7 +3500,7 @@
           ],
           "tournaments",
           "get_current",
-          "9a0620c293d069210c36d4c15e83d365b3184d6e"
+          "48d862c7495cd365dea5cef4e60369e37cd93c74"
         ],
         [
           "/api/v1/tournaments/history",
@@ -3509,7 +3509,7 @@
           ],
           "tournaments",
           "history",
-          "ae72253e03d6c3fa6307544c0830520c492fbbc0"
+          "97d6ea920788cf3e3bfaa06d50449ccca0cf3cfd"
         ],
         [
           "/api/v1/tournaments/history-detail",
@@ -3518,7 +3518,7 @@
           ],
           "tournaments",
           "history_detail",
-          "a3d64fd5ecfcc0fdd8c1eaee9e92aedb6a5b6337"
+          "a657e30ce1cf665ac76c94648fec1b06abfffc33"
         ],
         [
           "/api/v1/tournaments/internal/watch",
@@ -3527,7 +3527,7 @@
           ],
           "tournaments",
           "internal_watch",
-          "9c7cb8f71a2cebdca7db5f2a1fd93214f5cd8c0c"
+          "938aacbfabb41e71e681afba742bf336d5e81c42"
         ],
         [
           "/api/v1/tournaments/my-active-matches",
@@ -3536,7 +3536,7 @@
           ],
           "tournaments",
           "my_active_matches",
-          "fcbd3514394aa3b81ca809f49936272bcd2e5c6f"
+          "11fecbbc0cb8d3190596091537e74b634c626444"
         ],
         [
           "/api/v1/tournaments/players/{steam_id}/penalty",
@@ -3545,7 +3545,7 @@
           ],
           "tournaments",
           "player_penalty",
-          "f49a499293bb1ebe2cb80f3ba78795806cc9415d"
+          "809055454c2fa5d0f73c6fb8de2def7b1e053b38"
         ],
         [
           "/api/v1/tournaments/players/{steam_id}/tournaments",
@@ -3554,7 +3554,7 @@
           ],
           "tournaments",
           "player_tournaments",
-          "7e0c0c8df9d069a7f9e468e968b774aaff5dc615"
+          "1d63c6d189e3448dcb51d085a96dfef43faf6e1a"
         ],
         [
           "/api/v1/tournaments/{tournament_id}/bracket-detail",
@@ -3563,7 +3563,7 @@
           ],
           "tournaments",
           "bracket_detail",
-          "da1522946a0d2b571ca401a200ab98bb0a93d408"
+          "ee1b8ce8efec4935c9cd0d2c14f6bbaa67723d14"
         ],
         [
           "/api/v1/tournaments/{tournament_id}/force-start-vote",
@@ -3572,7 +3572,7 @@
           ],
           "tournaments",
           "force_vote",
-          "12f8a10964c40d19f0ea67b54785cf822e1a436d"
+          "7d212cbef1480f3bf5f60828eea70360ec342290"
         ],
         [
           "/api/v1/tournaments/{tournament_id}/matches/{match_id}/forfeit",
@@ -3581,7 +3581,7 @@
           ],
           "tournaments",
           "forfeit_match",
-          "eb754dec9941482ace00ed943ed8085f471bac8e"
+          "fb881124bc4db9d42b83ee3e4fb1e93041297646"
         ],
         [
           "/api/v1/tournaments/{tournament_id}/matches/{match_id}/play-now",
@@ -3590,7 +3590,7 @@
           ],
           "tournaments",
           "play_now",
-          "e16427774fd79f3ab99509b0f6eab34de3b5c86f"
+          "84d69da4373beb655ccd28eae8674137df1043da"
         ],
         [
           "/api/v1/tournaments/{tournament_id}/ready",
@@ -3599,7 +3599,7 @@
           ],
           "tournaments",
           "ready",
-          "9c2f6b3c116fcc0870ce895e4bf526bd04596e24"
+          "e9bfa0204ce418922834f25bc7557f10803aa3dd"
         ],
         [
           "/api/v1/tournaments/{tournament_id}/signup",
@@ -3608,7 +3608,7 @@
           ],
           "tournaments",
           "signup",
-          "26c98d6c740069aca67fb13f32adffb59e7f4ec9"
+          "ca32f54941b244467b6f30efce453d7e0dc93944"
         ],
         [
           "/api/v1/tournaments/{tournament_id}/time-vote",
@@ -3617,7 +3617,7 @@
           ],
           "tournaments",
           "time_vote",
-          "2372c84c50b82415bd95ab713aac08a368b1845a"
+          "8fac532b89a8673d086967074c5f9ba853dfae8c"
         ],
         [
           "/api/v1/tournaments/{tournament_id}/unsignup",
@@ -3626,7 +3626,7 @@
           ],
           "tournaments",
           "unsignup",
-          "285771c701a3d6f3c0fe738287b69c8d71e6099b"
+          "dbd1ad5333e59bfa7287dc3483ebf20bc50e1f09"
         ]
       ]
     },
@@ -3641,7 +3641,7 @@
           ],
           "title_ladders",
           "get_title_ladders",
-          "ed214caac9ed292ec6960ff9a054857b010e0cfd"
+          "3463c0c11d2b0a71be3c55fb6ceaa21c3b384fe7"
         ]
       ]
     },
@@ -3656,7 +3656,7 @@
           ],
           "admin_evidence",
           "evidence_report_game",
-          "2755a17d16be068e4e2cc213f518f9ab3bf0818c"
+          "300249f7de502b4f310505991fa7dffc7f5950f9"
         ],
         [
           "/api/v1/internal/evidence-report/series/{code}",
@@ -3665,7 +3665,7 @@
           ],
           "admin_evidence",
           "evidence_report_series",
-          "101586ba04012b945063d05012ff5a3c7229106c"
+          "c81d2e7345f88c538db92b6603da1478ae176528"
         ],
         [
           "/api/v1/internal/evidence-report/pair",
@@ -3674,7 +3674,7 @@
           ],
           "admin_evidence",
           "evidence_report_pair",
-          "5a82d5912e8c82b4e57f5636a54faaee60e5fefd"
+          "aa2f2de5c5107c376f788db653be0795e9685c0b"
         ],
         [
           "/api/v1/internal/evidence-report/player/{steam_id}",
@@ -3683,7 +3683,7 @@
           ],
           "admin_evidence",
           "evidence_report_player",
-          "da540ab6b93e2763c5cfd441d6764b4f81e8951d"
+          "44bd97deb30ed1bd4818448da95cd0ac0ec3349b"
         ]
       ]
     },
@@ -3698,7 +3698,7 @@
           ],
           "main",
           "admin_operator_list",
-          "ad67ad00b7922e053605bdf397d23e0bb46b11b3"
+          "4dbc66961b627582913474faebbae60dd261e0a4"
         ],
         [
           "/api/v1/admin/operators/keys",
@@ -3707,7 +3707,7 @@
           ],
           "main",
           "admin_operator_key_issue",
-          "b4dfbf040adafaa0e288385d104f749dad15c37b"
+          "24cf376a266362d4ffb05cdea1d2e665342ff4a2"
         ],
         [
           "/api/v1/admin/operators/keys/revoke",
@@ -3716,7 +3716,7 @@
           ],
           "main",
           "admin_operator_key_revoke",
-          "d59acd402b36a8f93f59109720fbccf9f71f3ffb"
+          "dfc6e40cdd5296d896bafc93a8583b480a03eb69"
         ],
         [
           "/api/v1/admin/read-census",
@@ -3725,7 +3725,7 @@
           ],
           "main",
           "admin_read_census",
-          "e10963d2ce4fcbd8cb2df56f2dd704b788f7ab00"
+          "a5c03a5665f1420986eac5e3815caf3f5fbc907e"
         ],
         [
           "/api/v1/admin/read-gate/mode",
@@ -3734,7 +3734,7 @@
           ],
           "main",
           "admin_read_gate_mode",
-          "daff057be43b0a0bf64373fe11994d4645e41aa2"
+          "e77cf092f521cb7306f15172278464c6277f04ed"
         ],
         [
           "/api/v1/read-gate/probe",
@@ -3743,7 +3743,7 @@
           ],
           "main",
           "read_gate_probe",
-          "d66d769ac80952e00bde22b5cef79beb504327a3"
+          "e3ceeaf60cfb066d190a6aaf432f68eb8eb57b24"
         ]
       ]
     },
@@ -3758,7 +3758,7 @@
           ],
           "auto_logs",
           "upload_auto_log",
-          "4998a9cfe896f0024e11317cd9a3724aa7324f2f"
+          "b206477dceb3923296e9ffc88cf8841911e5ab6e"
         ],
         [
           "/api/v1/internal/logs/auto/prune",
@@ -3767,7 +3767,7 @@
           ],
           "auto_logs",
           "run_auto_log_prune",
-          "7d20f842db9d274d02ee89e0254b10d8ad7fce9a"
+          "0bd2de438342eed1f935c72d45708c6f5e07ed47"
         ]
       ]
     },
@@ -3791,7 +3791,7 @@
           ],
           "main",
           "admin_seat_evidence",
-          "0bec905773af1a9690ea10b30409b5dd4a56388e"
+          "1ae6cbf567313609ed382f461f4c470c535ede0c"
         ],
         [
           "/api/v1/client/compat-outcome",
@@ -3857,7 +3857,7 @@
           ],
           "main",
           "internal_pending_dm_cancelled",
-          "89edd010bd4f7fb0e8104290ba1a53c98dfc113d"
+          "f53aa3803987b65ffe8739b4ccc65720b74dc056"
         ]
       ]
     },
@@ -3872,7 +3872,7 @@
           ],
           "main",
           "pc_discard_batch",
-          "c3b96ac2acfb29c733110516e02746629f7bd96c"
+          "33c422f3ed525ada19823940d90ef61ae42a6fa8"
         ],
         [
           "/api/v1/pc/face/preview",
@@ -3881,7 +3881,7 @@
           ],
           "main",
           "pc_face_preview",
-          "d14851c7e61ef1a7a29d17c32c708b4ba9af7b82"
+          "ebd774ffe4eeeadfb9d429a7d2535c4e199621e0"
         ]
       ]
     },
@@ -3896,7 +3896,7 @@
           ],
           "match_hold",
           "match_game_start",
-          "dcae8542e14b1486ad737465478ac0ec4f8f50b1"
+          "acc271bc5f9929e02afd2bb10ba32f26ec81512f"
         ],
         [
           "/api/v1/match/hold/beat",
@@ -3905,7 +3905,7 @@
           ],
           "match_hold",
           "match_hold_beat",
-          "06ee967d4068ea89ededb94c1739f9b52b1b0062"
+          "b861d4714c842bcff21851456fbacfc8aefe356a"
         ],
         [
           "/api/v1/match/hold/by-room",
@@ -3914,7 +3914,7 @@
           ],
           "match_hold",
           "match_hold_by_room",
-          "fd9d2559192fdeabd43bba2f412fb274945d5b10"
+          "2b97d7a67e7a98f2a5f2a67520e3e0cec00298fd"
         ],
         [
           "/api/v1/match/hold/mine",
@@ -3923,7 +3923,7 @@
           ],
           "match_hold",
           "match_hold_mine",
-          "f5b0394c3037397724423e67d36f378d1df88f5b"
+          "b922598b56ba52b26feefb49e56276504d3362a2"
         ],
         [
           "/api/v1/match/hold/open",
@@ -3932,7 +3932,7 @@
           ],
           "match_hold",
           "match_hold_open",
-          "be4102446ced53ae6fe54c519b1b8c7ee410c340"
+          "c19a7ff150582fd43c80317e87f27e90c772ff90"
         ],
         [
           "/api/v1/match/hold/{hold_id}/bind",
@@ -3941,7 +3941,7 @@
           ],
           "match_hold",
           "match_hold_bind",
-          "c0ab7dd10ffe030f31cfe0bd783bfad7976be503"
+          "b5e2ea5978ee0a5a9c4580600673d1916f1c38d6"
         ],
         [
           "/api/v1/match/hold/{hold_id}/claim",
@@ -3950,7 +3950,7 @@
           ],
           "match_hold",
           "match_hold_claim",
-          "33f8248e22fe47912af08b77b77f1b53311aa053"
+          "68b2863bcd0230918e0d99a308327aa994af9cb0"
         ],
         [
           "/api/v1/match/hold/{hold_id}/end",
@@ -3959,7 +3959,7 @@
           ],
           "match_hold",
           "match_hold_end",
-          "34b38b37500bd02197d0441337e486f71a4511ff"
+          "992704eb62de4deaad0466d4d4bba69ddd0470b0"
         ],
         [
           "/api/v1/match/hold/{hold_id}/entered",
@@ -3968,7 +3968,7 @@
           ],
           "match_hold",
           "match_hold_entered",
-          "8633e2d56a0fdab905ed1e93b9755db170a08fe0"
+          "aa84de32649cb3965d4cc807c2556a0dc57d1812"
         ],
         [
           "/api/v1/match/hold/{hold_id}/state",
@@ -3977,7 +3977,7 @@
           ],
           "match_hold",
           "match_hold_state",
-          "a192a7acc774a0974e02d0ea87c23c464afc1b60"
+          "1685e34b0ee91f60e33c035b8c74435b0e5243ba"
         ]
       ]
     },
@@ -4001,7 +4001,7 @@
           ],
           "main",
           "admin_identity_clock_evidence",
-          "f699724d45a3a898b85512dec21b2fc48ad38640"
+          "21db2655010e91b04ca18a7a3e4dec920c8850dc"
         ],
         [
           "/api/v1/matches/identity-clock-evidence",
@@ -4025,7 +4025,7 @@
           ],
           "main",
           "admin_card_evidence",
-          "01ba496798510c12010e5b37c54db04203e1205a"
+          "75ef3ccd80795293b1e78a44f86e6a581d8a8291"
         ],
         [
           "/api/v1/admin/card-pool-census",
@@ -4058,7 +4058,7 @@
           ],
           "main",
           "admin_combat_evidence",
-          "b842cf01ef49580bbb9bb772f09632767ac6c670"
+          "f5720e2fa4dbd2ae14c86ff68865d331b0042166"
         ],
         [
           "/api/v1/matches/combat-evidence",
@@ -4082,7 +4082,7 @@
           ],
           "main",
           "invite_send",
-          "f1eae482d852c7b5af7b3656e247b18ed2f606ec"
+          "93d16d39b98dab0955645cc3d34dcced5ee5b295"
         ],
         [
           "/api/v1/invites/{invite_id}/accept",
@@ -4091,7 +4091,7 @@
           ],
           "main",
           "invite_accept",
-          "4c43304ac07d97c9a2e4396ab8f3832c887c8fec"
+          "3274ff593ffe1d74bac24b7eb051f400e23af8bc"
         ],
         [
           "/api/v1/invites/{invite_id}/decline",
@@ -4118,7 +4118,7 @@
           ],
           "main",
           "invite_pending",
-          "d3164e6fd7eb9abba14afdc1232b0a360a061b8a"
+          "07c56ec1de110a6b633d2a2cbc5c07c8ad12edac"
         ]
       ]
     },
@@ -4148,7 +4148,7 @@
           ],
           "main",
           "admin_modlog",
-          "cf9ebbcbbf50800c9800abb7505060963b9f581d"
+          "caeb11cc8a8e882cb36e0c73d5ec769c34583737"
         ],
         [
           "/api/v1/internal/modlog",
@@ -4157,7 +4157,7 @@
           ],
           "main",
           "internal_modlog",
-          "ea3118f12b848e136549049c5638fe7553661153"
+          "fc3e71394dea1098846e779bac80eb7757086495"
         ]
       ]
     },
@@ -4172,7 +4172,7 @@
           ],
           "main",
           "admin_bans_ended",
-          "60506e2b0fc20598535331ae9edffa9665c763d8"
+          "e14a30be76f0b6431b9baede0560e9d5e26d2e8d"
         ],
         [
           "/api/v1/admin/overview",
@@ -4181,7 +4181,7 @@
           ],
           "main",
           "admin_overview_read",
-          "9f9b54e41916fbbdf3c6d114b6e2c97fb6096e6d"
+          "184fc3d048ba0313bd0df6c9e8d42b6cd6fc902b"
         ],
         [
           "/api/v1/admin/player-file",
@@ -4190,7 +4190,7 @@
           ],
           "main",
           "admin_player_file",
-          "21062b523a23079683ad27d0b80683aa7719f273"
+          "490c13f269cb1f4b3e9dcb0976a99f0c1ebe1667"
         ]
       ]
     },
@@ -4214,7 +4214,7 @@
           ],
           "main",
           "team_queue_room_exit",
-          "84298ea71e2f5ad1d6089525d800f401130f03cc"
+          "802cfb2390b9f4412cb2f6a2e97a4a6c84c75a95"
         ]
       ]
     },
@@ -4229,7 +4229,7 @@
           ],
           "admin_cheat_tab",
           "cheat_tab_cheats",
-          "43f33132f09d456b8d0f257c58eff0f9b8ddda9c"
+          "42166dc09dc3944e9151d63489ec081e2bbc38b5"
         ],
         [
           "/api/v1/admin/cheat-tab/findings",
@@ -4238,7 +4238,7 @@
           ],
           "admin_cheat_tab",
           "cheat_tab_findings",
-          "b53de1e29798be558cf0c2ceade48c2f935fc61c"
+          "16b562382ebb45e6d89cb83c06a37556df3e2435"
         ],
         [
           "/api/v1/admin/cheat-tab/game",
@@ -4247,7 +4247,7 @@
           ],
           "admin_cheat_tab",
           "cheat_tab_game",
-          "eade2cbfd2006d31a1e781450ea7e841ec534240"
+          "5ed22d9a8a5dc5fb6a5829139a4bf3b553ab54b4"
         ],
         [
           "/api/v1/admin/cheat-tab/overview",
@@ -4256,7 +4256,7 @@
           ],
           "admin_cheat_tab",
           "cheat_tab_overview",
-          "589feee0fedb0c95cec0ab69a2749509628713b8"
+          "ea4e353b191c95234d17dff25372a68317b831a1"
         ],
         [
           "/api/v1/admin/cheat-tab/player",
@@ -4265,7 +4265,7 @@
           ],
           "admin_cheat_tab",
           "cheat_tab_player",
-          "f6700fb83ccc6ba5a21b10ab2b8132e595b06220"
+          "918c4f79be0a7664edb3b01d0846d797905519db"
         ],
         [
           "/api/v1/admin/cheat-tab/players",
@@ -4274,7 +4274,7 @@
           ],
           "admin_cheat_tab",
           "cheat_tab_players",
-          "8c74f9bdba8fbe700baf59dc29b20b58879c5693"
+          "2476d50a063972e79d7d090db2959089e61df510"
         ]
       ]
     }
@@ -4299,12 +4299,12 @@
       [
         "main",
         "rate_limit_gate",
-        "e2f7f8a494a195a8431cc4fc2ab2518e763cc846"
+        "8078a21a29756834369c7fdfa73ec0a29c4c6004"
       ],
       [
         "main",
         "read_gate_cache_control",
-        "a5fa30042102af879a6de44e9878f9892de8abde"
+        "9dd35a074f99c0a72bb27de579115a144a6c1f6c"
       ],
       [
         "main",
@@ -4314,7 +4314,7 @@
       [
         "main",
         "version_gate",
-        "037b1ebc8dc8cbef2e1bd20da84bce139c72b6d8"
+        "e820b75caeff8288f6ec3f839d5dc41c5aebca07"
       ]
     ],
     "exception_handlers": [
@@ -4333,7 +4333,7 @@
       [
         "main",
         "lifespan",
-        "b16a61496af61ff0289095dac6248a421769f01f"
+        "ac3e9051a7a0eb7069c1663feb03a5ab9c596b24"
       ]
     ]
   },
