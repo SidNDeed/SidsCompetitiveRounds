@@ -114,7 +114,7 @@ def test_rv_v15_a_sitting_note_says_it_is_in_its_cheats_total():
     note.effect = "note"
     w = cp.note_words(note)
     assert "counts flags only" not in w
-    assert "counted in its cheat's total of findings, among the findings outside the base" in w
+    assert "counted in its cheat's total of findings, but" in w and "outside the base" not in w
     # controls: a game note is only text inside a flag; a flag has no such words
     assert "inside a flag's finding" in cp.note_words(_Rule(when=_cmp("b2.cycle.excess", "gt", 0), effect="note"))
     assert cp.note_words(_Rule(when=_cmp("b2.cycle.excess", "gt", 0))) is None

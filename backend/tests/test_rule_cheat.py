@@ -35,6 +35,12 @@ def test_a_mapping_failing_a_check_is_refused(doc, why):
     assert e.value.why == why
 
 
+def test_the_ids_are_taken_as_the_loaded_rule_set_holds_them():
+    ids = ["r0000000\u0661", "r" + "0" * 15]                    # the loader takes any decimal digit
+    cheats = {i: "other" for i in ids}
+    assert rc.check_mapping({"rules_rev": REVN.rev, "cheats": cheats}, REVN.rev, ids) == cheats
+
+
 def test_the_keys_are_the_cheat_pages_own_without_unlabelled():
     assert rc.declared_keys() == tuple(k for k in cp.CHEAT_KEYS if k != "unlabelled")
     ids = ["r%d" % i for i in range(len(rc.declared_keys()))]

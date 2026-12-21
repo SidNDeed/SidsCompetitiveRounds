@@ -305,7 +305,7 @@ def test_r1_26_rate_divides_by_games_judged_under_the_loaded_revision(live):
     for _ in range(4):
         s.progress("combat_games", s.match(), OLD_REV)
     d = _docs(_get(live, "cheats"))[R_COMBAT]
-    assert (d["games_judged"], d["games_judged_this_rule_set"], d["games_fired"]) == (5, 1, 1)
+    assert (d["games_judged"], d["games_judged_this_rule_set"], d["games_fired"]) == (1, 1, 1)
     assert d["rate_pct"] == 100.0
 
 
@@ -558,6 +558,9 @@ def test_r1_22_every_answer_carries_the_rule_set_state(live):
         for read, params in reads:
             body = _get(live, read, **params)
             assert (body["rules_state"], body["rules_rev"]) == ("absent", None), read
+        assert _get(live, "overview")["judging"]["summary"] == "This server has no rule set loaded right now."
+        live.state["rules"] = ("refused", None, "malformed")
+        assert _get(live, "overview")["judging"]["summary"] == "This server could not load the rule set (malformed)."
     finally:
         live.state["rules"] = saved
 

@@ -24,12 +24,8 @@ Nothing here reads a finding, judges anything, or names a person.
 from __future__ import annotations
 
 import json
-import re
 
 from sqlalchemy import text
-
-_REV = re.compile(r"[a-f0-9]{1,16}")
-_RULE_ID = re.compile(r"[A-Za-z0-9_.\-]{1,16}")
 
 
 class RuleCheatRefused(Exception):
@@ -70,13 +66,14 @@ def parse_mapping(raw) -> dict:
 
 def check_mapping(doc: dict, rules_rev: str, rule_ids) -> dict:
     """The mapping `doc` checked against the revision `rules_rev` whose rules are `rule_ids`, and the cheat
-    page's declared keys. Returns {rule id: cheat}. Raises RuleCheatRefused."""
-    if not isinstance(rules_rev, str) or not _REV.fullmatch(rules_rev):
+    page's declared keys. The revision and the ids are the loaded rule set's own, taken as it holds them. Returns
+    {rule id: cheat}. Raises RuleCheatRefused."""
+    if not isinstance(rules_rev, str):
         raise RuleCheatRefused("revision")
     if doc.get("rules_rev") != rules_rev:
         raise RuleCheatRefused("revision_mismatch")
     ids = list(rule_ids)
-    if len(set(ids)) != len(ids) or not all(isinstance(i, str) and _RULE_ID.fullmatch(i) for i in ids):
+    if len(set(ids)) != len(ids):
         raise RuleCheatRefused("revision_rules")
     cheats = doc.get("cheats")
     if not isinstance(cheats, dict):

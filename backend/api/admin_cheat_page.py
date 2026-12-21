@@ -1329,11 +1329,10 @@ def note_words(rule):
         return None
     if sitting_kind(rule):
         # RULE_STATS_SQL's cheat row counts every stored finding of the loaded rule set (fm), the note's
-        # included, among those outside the base (in_base_test: a note has no base); its rule row is
-        # shown only for a flag (build_cheats: counted)
+        # included, in the base when the check covers its game (in_base_test); its rule row is shown only
+        # for a flag (build_cheats: counted), and it counts no game as fired (counted_base_test)
         return ("A sitting note is stored as a finding of its own: it is counted in its cheat's total of "
-                "findings, among the findings outside the base, but this check's own times fired, games "
-                "and rate are not counted here.")
+                "findings, but this check's own times fired, games and rate are not counted here.")
     return "A note is stored only as text inside a flag's finding, so how often it fires on its own is not recorded."
 
 
@@ -2028,7 +2027,7 @@ def _admit_binomial(a, R):
 def _admit_step(a, R):
     (num,) = R(a["num"], "reporter").data
     (den,) = R(a["den"], "row").data
-    return " AND {d} >= CAST(:min_den AS int) AND ({n})::float / NULLIF({d}, 0) IS NOT NULL".format(n=num, d=den)
+    return " AND {d} >= CAST(:min_den AS bigint) AND ({n})::float / NULLIF({d}, 0) IS NOT NULL".format(n=num, d=den)
 
 
 SITTING_ADMITS = {"sitting.rate_vs_own": _admit_rate, "sitting.binomial_vs_own": _admit_binomial,
@@ -2296,9 +2295,9 @@ async def build_overview(db, now=None):
     elif loaded:
         summary = "Judging is OFF: rule set %s is loaded but every evidence worker is switched off." % rev
     elif rules["state"] == "absent":
-        summary = "Judging is OFF: no rule set is loaded, so nothing is judged."
+        summary = "This server has no rule set loaded right now."
     else:
-        summary = "Judging is OFF: the rule set failed to load (%s), so nothing is judged." % (reason or "refused")
+        summary = "This server could not load the rule set (%s)." % (reason or "refused")
     days = BOUNDS["OVERVIEW_DAYS"]
     rules_by_id = {r.id: r for r in rs.rules} if loaded else {}
     sit = await sitting_base(db, rules_by_id, _since(days, now), now)
@@ -2383,12 +2382,12 @@ JUDGED_SQL = _judged_sql()
 # each loaded rule id's base, rule_base, and `map` turns a sitting base into
 # 'sitting:' and the id). So games fired over games covered never passes 100.
 # `n` (times fired), `players` and a cheat row's `n` count every finding of the
-# window. A cheat row's `games` counts a game only when it is in the base of a
-# check of that cheat with a finding on it (`in_base`): a rule id outside the
-# loaded set, and a check that is not counted (build_cheats binds no base for
-# it), count no game. The 'judged' rows count each sitting check's own covered
-# games. /player and /players take a finding's game as fired by the same test
-# (in_base_test, Z5-i).
+# window; `n_in` those of them whose check, counted or not, covers the game
+# (`in_base`). A cheat row's `games` counts a game only when it is in the base
+# of a COUNTED check of that cheat with a finding on it (`fires`): a rule id
+# outside the loaded set, and a check that is not counted, count no game. The
+# 'judged' rows count each sitting check's own covered games. /player and
+# /players take a finding's game as fired by the same rule (fired_ids, Z5-i).
 BASE_CTES = (judged_ctes() + ",\n" + SITTING_BASE + ",\n"
              "base AS (" + " UNION ALL ".join("SELECT CAST('%s' AS text) b, id FROM j_%s" % (l, l) for l in LANES)
              + "\n         UNION ALL SELECT 'sitting:' || rule_id, id FROM rj),\n"
@@ -2405,11 +2404,26 @@ BASE_CTES = (judged_ctes() + ",\n" + SITTING_BASE + ",\n"
 
 def in_base_test(rule_col, match_col):
     """True when the finding (its rule id and game id) has its game in its
-    check's own base: the check's lane's j_<lane>, or a sitting check's own
-    covered games (rj). No base bound (a check that is not counted, a rule id
-    outside the loaded set): no game."""
+    check's own base, the check's effect aside: the check's lane's j_<lane>,
+    or a sitting check's own covered games (rj). No base bound (a rule id
+    outside the loaded set, a sitting check whose games could not be read):
+    no game."""
+    return ("EXISTS (SELECT 1 FROM map JOIN base ON base.b = CASE WHEN map.jbase = 'sitting' "
+            "THEN 'sitting:' || map.rule_id ELSE map.jbase END WHERE map.rule_id = %s AND base.id = %s)"
+            % (rule_col, match_col))
+
+
+def counted_base_test(rule_col, match_col):
+    """in_base_test for a counted check only (`map`.base): the finding's game counts as a game fired."""
     return ("EXISTS (SELECT 1 FROM map JOIN base ON base.b = map.base WHERE map.rule_id = %s AND base.id = %s)"
             % (rule_col, match_col))
+
+
+def fired_ids(rows, rules_by_id):
+    """The ids of `rows` (each with its `in_base`) whose game counts as a game fired: in the base of a
+    counted check (counted_base_test, over rows already read)."""
+    return {r["id"] for r in rows if r.get("in_base") is True
+            and getattr(rules_by_id.get(r["rule_id"]), "effect", None) == "flag"}
 
 
 # The games any loaded sitting check covers, beside BASE_CTES; with the four
@@ -2453,7 +2467,8 @@ WITH """ + window_cte("m.id, m.player1_id, m.player2_id, m.ended_at") + """,
 """ + BASE_CTES + """,
 fm AS (SELECT f.rule_id, COALESCE(dc.cheat, 'unlabelled') cheat, f.match_id, f.computed_at,
               m.player1_id, m.player2_id,
-              """ + in_base_test("f.rule_id", "f.match_id") + """ in_base
+              """ + in_base_test("f.rule_id", "f.match_id") + """ in_base,
+              """ + counted_base_test("f.rule_id", "f.match_id") + """ fires
          FROM seat_evidence_findings f JOIN m ON m.id = f.match_id
          LEFT JOIN dc ON dc.rule_id = f.rule_id
         WHERE f.rules_rev = CAST(:rev AS varchar)),
@@ -2461,13 +2476,13 @@ fm AS (SELECT f.rule_id, COALESCE(dc.cheat, 'unlabelled') cheat, f.match_id, f.c
 pp AS (SELECT rule_id, player1_id p FROM fm UNION ALL SELECT rule_id, player2_id FROM fm),
 pc AS (SELECT rule_id, count(DISTINCT p) players FROM pp GROUP BY rule_id)
 SELECT CAST('rule' AS text) kind, fm.rule_id k, count(*) n,
-       count(DISTINCT fm.match_id) FILTER (WHERE fm.in_base) games,
+       count(DISTINCT fm.match_id) FILTER (WHERE fm.fires) games,
        max(fm.computed_at) last_at, max(pc.players) players,
        count(*) FILTER (WHERE fm.in_base) n_in
   FROM fm LEFT JOIN pc ON pc.rule_id = fm.rule_id
  GROUP BY fm.rule_id
 UNION ALL
-SELECT CAST('cheat' AS text), fm.cheat, count(*), count(DISTINCT fm.match_id) FILTER (WHERE fm.in_base),
+SELECT CAST('cheat' AS text), fm.cheat, count(*), count(DISTINCT fm.match_id) FILTER (WHERE fm.fires),
        max(fm.computed_at),
        CAST(NULL AS bigint), count(*) FILTER (WHERE fm.in_base)
   FROM fm GROUP BY fm.cheat
@@ -2624,7 +2639,7 @@ async def build_cheats(db, days, now=None):
     judged = {r["lane"]: r for r in await _cp_rows(db, JUDGED_SQL, dict(sit, since=since, now=now, rev=rev))}
     games_total = int((judged.get("games") or {}).get("n") or 0)
     stats, by_cheat, sit_judged, cheat_judged, judged_all = {}, {}, {}, {}, {}
-    # a check that is not counted has no base (base_binds): its games_fired is null, so it counts no game
+    # a check that is not counted has no `base` (base_binds): its games_fired is null, so it counts no game
     for r in await _cp_rows(db, RULE_STATS_SQL, dict(base_binds(rules_by_id, declared, sit), since=since, now=now,
                                                      rev=rev)):
         {"rule": stats, "cheat": by_cheat, "judged": sit_judged, "cheat_judged": cheat_judged,
@@ -2638,15 +2653,15 @@ async def build_cheats(db, days, now=None):
     groups = {k: [] for k in CHEAT_KEYS}
     for rule in (rs.rules if rs is not None else ()):
         doc = rule_doc(rule, declared)
-        # C2: a lane check's base is the games its worker has finished; a sitting check's, the window's
+        # C2: a lane check's base is the games its worker has finished under the LOADED revision (both
+        # counts, one number); a sitting check's, the window's
         # games that meet its own conditions now (sitting_base), null when they could not be read
         sitting = rule_base(rule) == "sitting"
         if sitting:
             n_judged = n_rev = (int((sit_judged.get(rule.id) or {}).get("n") or 0) if rule.id in sit["srids"]
                                 else None)
         else:
-            j = judged.get(rule_base(rule)) or {}
-            n_judged, n_rev = int(j.get("n") or 0), int(j.get("n_rev") or 0)
+            n_judged = n_rev = int((judged.get(rule_base(rule)) or {}).get("n_rev") or 0)
         s = stats.get(rule.id)
         counted = rule.effect == "flag"
         based = counted and n_rev is not None        # its findings can be told in or outside its base
@@ -4326,12 +4341,12 @@ def games_split(steam, items):
     return split_games(classes)
 
 
-def _counts_for(player_id, steam, items, base_ids):
+def _counts_for(player_id, steam, items, base_ids, fire_ids):
     """by cheat: findings and distinct games that count for this player (a
     finding that names the other player does not), split three ways. A game
-    counts for a cheat only through a finding whose id is in `base_ids`, the
-    findings whose game is in their check's own base (Z5-i: the cheats
-    read's rule, in_base_test); every such finding still counts as a finding."""
+    counts for a cheat only through a finding whose id is in `fire_ids`
+    (fired_ids; Z5-i: the cheats read's rule); every such finding still counts
+    as a finding, in the base when its id is in `base_ids` (in_base_test)."""
     out = {k: {"findings": 0, "in_base": 0, "games": set(), "classes": {}} for k in CHEAT_KEYS}
     for it in items:
         cls = _class_of(it, steam)
@@ -4340,7 +4355,7 @@ def _counts_for(player_id, steam, items, base_ids):
         c = out[it["check"]["cheat"]]
         c["findings"] += 1
         c["in_base"] += 1 if it["id"] in base_ids else 0
-        if it["game"] and it["id"] in base_ids:
+        if it["game"] and it["id"] in fire_ids:
             c["games"].add(it["game"]["match_id"])
             c["classes"].setdefault(it["game"]["match_id"], set()).add(cls)
     return out
@@ -4411,7 +4426,8 @@ async def build_player(db, request, actor, now=None, args=None):
     total = await _cp_rows(db, PLAYER_FINDINGS_TOTAL_SQL, binds)
     findings_total = int(total[0]["n"]) if total else 0
     every = await _finding_items(db, rows, rules_by_id, rs)
-    by = _counts_for(p["id"], steam, every, {r["id"] for r in rows if r.get("in_base") is True})
+    by = _counts_for(p["id"], steam, every, {r["id"] for r in rows if r.get("in_base") is True},
+                     fired_ids(rows, rules_by_id))
     split = games_split(steam, every)
     plugins = player_plugins(steam, every)
     # a plugin finding whose names this player's own record listed stands first, then newest first
@@ -4501,6 +4517,7 @@ async def build_players(db, request, now=None):
     rows = rows[:scan]
     orders = await seat_orders(db, rows, rules_by_id)
     acc = {}
+    fires = fired_ids(rows, rules_by_id)
     check_games = {}          # rule id -> games where a finding of it names a player
     for r in rows:
         rule = rules_by_id.get(r["rule_id"])
@@ -4527,9 +4544,9 @@ async def build_players(db, request, now=None):
                 a["in_base"].add(r["id"])
             a["games"].add(str(r["match_id"]))
             a["classes"].setdefault(str(r["match_id"]), set()).add(cls)
-            # Z5-i: a game counts for a check or a cheat only inside that check's own base
-            # (in_base, the cheats read's rule); the check or cheat is still listed with its count
-            fired = {str(r["match_id"])} if r.get("in_base") is True else set()
+            # Z5-i: a game counts for a check or a cheat only inside a counted check's own base
+            # (fired_ids, the cheats read's rule); the check or cheat is still listed with its count
+            fired = {str(r["match_id"])} if r["id"] in fires else set()
             if cls == "named":
                 a.setdefault("by_check", {}).setdefault(r["rule_id"], set()).update(fired)
                 check_games.setdefault(r["rule_id"], set()).update(fired)

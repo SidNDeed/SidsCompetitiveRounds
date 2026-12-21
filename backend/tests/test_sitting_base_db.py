@@ -108,6 +108,43 @@ def test_an_operators_own_test_of_a_game_decides(live):
         assert (_covered(live, R_BIN), _covered(live, R_STEP)) == ((2, 0), (2, 0))
 
 
+def test_a_step_rules_argument_wider_than_an_int_covers_no_game_and_every_read_answers(live):
+    s = Seed(live)
+    mid = s.match()
+    s._do("UPDATE matches SET p1_obs_batches = 30, p2_obs_batches = 30, match_duration = 100 WHERE id = :m", {"m": mid})
+    wide = _spec("step_ratio", num="reporter.observed_batches", den="row.duration_s", min_den=2 ** 31)
+    with _rules(live, _rule(R_STEP, wide)):
+        assert _covered(live, R_STEP) == (0, 0)
+        for read, params in (("overview", {}), ("players", {}), ("player", {"id": live.ids["slo"]})):
+            _get(live, read, **params)
+
+
+def test_a_notes_finding_is_in_the_base_when_the_check_covers_its_game_and_fires_no_game(live):
+    s = Seed(live)
+    good, outside = s.match(), s.match()
+    _finding(s, R_ALL, good), _finding(s, R_ALL, outside)
+    s._do("UPDATE matches SET ended_at = :t WHERE id = :m", {"t": s.now - timedelta(days=2), "m": outside})
+    note = _rule(R_ALL, cp_active.sit_spec(days=1))
+    note.effect = "note"
+
+    def io(d, name="findings"):
+        return d[name], d[name + "_in_base"], d[name + "_outside_base"]
+    with _rules(live, note):
+        ch = _get(live, "cheats")
+        d = _docs(ch)[R_ALL]
+        assert (d["games_judged"], d["times_fired"], d["games_fired"], d["rate_pct"], d["times_fired_in_base"]) == \
+            (1, None, None, None, None)
+        (c,) = [c for c in ch["cheats"] if any(x["rule_id"] == R_ALL for x in c["checks"])]
+        assert io(c) == (2, 1, 1) and c["games_fired"] == 0
+        days = _get(live, "overview")["days"]
+        assert (sum(x["findings_in_base"] for x in days), sum(x["findings_outside_base"] for x in days)) == (1, 1)
+        pl = _get(live, "player", id=live.ids["slo"])
+        assert (pl["findings_in_base"], pl["findings_outside_base"]) == (1, 1)
+        assert sum(x["games"] for x in pl["by_cheat"]) == 0
+        row = {p["steam_id"]: p for p in _get(live, "players")["players"]}[live.ids["slo"]]
+        assert io(row) == (2, 1, 1) and set(row["by_cheat"].values()) == {0}
+
+
 def test_a_check_whose_games_cannot_be_read_counts_null_and_the_answer_goes_out(live):
     s = Seed(live)
     mid = s.match()
