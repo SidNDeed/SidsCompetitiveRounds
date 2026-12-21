@@ -34,6 +34,7 @@ from sqlalchemy.exc import DBAPIError
 from starlette.requests import Request
 
 import admin_cheat_page as cp
+import cp_active  # noqa: E402
 import cheat_page_direct
 
 ACCOUNT = "00000000-0000-4000-8000-0000000000bb"
@@ -273,7 +274,7 @@ def test_r1_9_31_each_read_is_answered_inside_one_repeatable_read_read_only_snap
 # -- line 57: an empty optional parameter is absent ------------------------------------------------------
 
 def test_r1_57_the_documented_findings_address_with_empty_filters_answers_the_first_page(monkeypatch):
-    monkeypatch.setattr(cp, "loaded_rules", lambda: ("absent", None, None))
+    cp_active.use(monkeypatch, lambda: ("absent", None, None))
     db = FakeDB()
     req = _req(ROOT + "findings", query=b"days=30&cheat=&rule=&player=&flags_only=&before=&limit=")
     out = asyncio.run(cp.build_findings(db, req))

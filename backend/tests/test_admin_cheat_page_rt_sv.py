@@ -21,6 +21,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "api"))
 sys.path.insert(0, HERE)
 
 import admin_cheat_page as cp  # noqa: E402
+import cp_active  # noqa: E402
 import review_calibrate as rc  # noqa: E402
 import test_admin_cheat_page_fix_a as fa  # noqa: E402
 import test_admin_cheat_page_r2_D as rd  # noqa: E402
@@ -32,7 +33,7 @@ NOW = zw.NOW
 
 @pytest.fixture(autouse=True)
 def _rules(monkeypatch):
-    monkeypatch.setattr(cp, "loaded_rules", lambda: ("loaded", fa._RS([zw.IX, zw.PLUG]), None))
+    cp_active.use(monkeypatch, lambda: ("loaded", fa._RS([zw.IX, zw.PLUG]), None))
 
     async def _no_audit(*a, **k):
         return None
@@ -417,7 +418,7 @@ def test_rt_keys_a_note_has_no_fired_counts():
     note = fa._Rule(id="r0a0a0a0a", effect="note", when=fa._cmp("ic.seat.gdig_not_ok"))
     mp = pytest.MonkeyPatch()
     try:
-        mp.setattr(cp, "loaded_rules", lambda: ("loaded", fa._RS([note]), None))
+        cp_active.use(mp, lambda: ("loaded", fa._RS([note]), None))
         ch = fa._run(cp.build_cheats(fa._DB(fa._World()), 30, now=NOW))
     finally:
         mp.undo()

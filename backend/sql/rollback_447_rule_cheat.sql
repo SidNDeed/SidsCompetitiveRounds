@@ -10,6 +10,9 @@
 -- What this loses: every imported filing. The private mapping files stay
 -- beside their rule sets; importing them again restores the rows exactly.
 --
+-- It LEAVES seat_evidence_findings.retired_reason: an older api never names
+-- the column, and a 447 applied again finds every retirement as it was.
+--
 -- FORM: BEGIN, the four SET LOCAL lines of 447, one IF EXISTS statement,
 -- COMMIT. A second run drops nothing.
 

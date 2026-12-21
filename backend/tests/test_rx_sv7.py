@@ -112,10 +112,13 @@ def test_p3_the_activation_is_the_pointer_stamp_while_it_names_the_revision(tmp_
     assert se.activation_of(rs) is None
 
 
-def test_p3_without_a_pointer_the_stamp_set_on_the_revision_is_used(tmp_path, monkeypatch):
+def test_p3_without_a_pointer_there_is_no_stamp(tmp_path, monkeypatch):
+    # ruling R3 (MR4): no pointer, no claim -- neither a stamp set on the revision nor the time of the call
+    real = getattr(se.activation_of, "real", se.activation_of)
     monkeypatch.setenv(rr.ROOT_ENV, str(tmp_path))  # no `current` here
     rs = types.SimpleNamespace(rev="0a1b2c3d4e5f", activation_ns=5)
-    assert se.activation_of(rs) == 5
+    assert real(rs) is None
+    assert real(types.SimpleNamespace(rev="0a1b2c3d4e5f")) is None
 
 
 # -- P1(b): the rule-to-cheat import's checks (no server: a stand-in session) -----------------------------------------

@@ -18,6 +18,7 @@ import json
 from fastapi.responses import JSONResponse
 
 import admin_cheat_page as cp
+import cp_active  # noqa: E402
 import review_measures as rm
 
 PA = "00000000-0000-4000-8000-00000000000a"
@@ -153,7 +154,7 @@ def _run(co):
 
 def test_xs_c1_a_rate_finding_keyed_to_a_non_player_marks_nobody_in_any_count(monkeypatch):
     rule = _sitting("sitting.rate_vs_own")
-    monkeypatch.setattr(cp, "loaded_rules", lambda: ("loaded", _RS([rule]), None))
+    cp_active.use(monkeypatch, lambda: ("loaded", _RS([rule]), None))
     det = {"items": [dict(SIT_ITEM)]}
     for dk, want in ((OFF_DK, 0), (SIT_DK, 1)):          # A|C: no proof; control A|B: the subject A
         assert cp.marked_of(rule, dk, det, (PA, PB)) == (({PA}, set()) if want else (None, None)), dk
@@ -308,7 +309,7 @@ def test_xs_c13_a_sitting_key_whose_day_fails_its_form_marks_nobody():
 def test_xs_c14_a_sitting_finding_stored_in_another_lane_marks_nobody(monkeypatch):
     rule = _sitting("sitting.rate_vs_own")
     assert cp.rule_lane(rule) == "seat"
-    monkeypatch.setattr(cp, "loaded_rules", lambda: ("loaded", _RS([rule]), None))
+    cp_active.use(monkeypatch, lambda: ("loaded", _RS([rule]), None))
     det = {"items": [dict(SIT_ITEM)]}
     for dom in ("combat", "card"):
         it = _item(rule, det, scope="sitting", dk=SIT_DK, domain=dom)
@@ -389,7 +390,7 @@ def _c25_full_game(monkeypatch, lanes_rows):
     for lane, (mod, name) in mods.items():
         monkeypatch.setattr(mod, name, view_of(lane))
     rs = _RS(rules)
-    monkeypatch.setattr(cp, "loaded_rules", lambda: ("loaded", rs, None))
+    cp_active.use(monkeypatch, lambda: ("loaded", rs, None))
 
     async def _no_audit(*a, **k):
         return None

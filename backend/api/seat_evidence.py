@@ -25,7 +25,7 @@ revision's rows of `runtime_settings` (rx, the one authority: `review_active_rev
 reconciliation row and one-time markers; never a value that judges). The
 lane's own tables are `seat_evidence`, `seat_evidence_games`,
 `seat_evidence_findings`, `client_compat_events`, `mod_release_digests`,
-`review_sitting_dirty`, `review_seen`, `review_judged` and `review_cursor`. No
+`review_sitting_dirty`, `review_seen`, `review_judged`, `review_edits` and `review_cursor`. No
 statement here touches a match result, a rating or gold; a test scans every
 statement of this module and finds only reads of those.
 
@@ -42,7 +42,6 @@ import hmac
 import json
 import os
 import re
-import time
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import text
@@ -497,9 +496,9 @@ async def setting(db, key: str, default: str = "0") -> str:
 # receipt of the revision until its receipts are reconciled (_reconcile: the fold has read everything
 # and every key dirty before then has been judged). Receipts of other revisions are kept: a restored
 # revision keeps what its games earned, those that only aged out of a rule's window included, and the
-# eligibility trigger (the review_judged migration) has revoked every receipt of a game edited since, under every
-# revision. review_cursor is no longer an authority: it mirrors the revision whose receipts are
-# reconciled, the one the cheat page reads.
+# eligibility trigger (the review_judged migration) has revoked every receipt of a game whose eligibility was
+# edited since, under every revision. review_cursor is no longer an authority: it mirrors the revision
+# whose receipts are reconciled, the one the cheat page reads.
 
 ACTIVE_KEY = "review_active_rev"
 RECONCILE_KEY = "review_active_reconcile"
@@ -509,17 +508,14 @@ ICE_RELAY_REPLAY_KEY = "review_replay_ice_relay"     # the identity relay replay
 def activation_of(rs):
     """The activation stamp (ns) under which this process holds `rs`: the change stamp of the rule root's
     `current` pointer, read between two reads of its target, while both name rs's own directory. A
-    pointer naming another target (the loader has not followed a re-point yet), or one that cannot be
-    read, gives None: no claim. With no pointer at all (a rule root that is not mounted: a test tree),
-    the stamp is rs's own `activation_ns` when one was set on it, else the time of this call."""
+    pointer naming another target (the loader has not followed a re-point yet), one that cannot be
+    read, or no pointer at all gives None: no claim, so this api judges nothing. The stamp is never the
+    time of the call."""
     base = rr.rules_root()
     try:
         before = rr._pointer_target(base)
         st = os.lstat(os.path.join(base, rr.POINTER))
         after = rr._pointer_target(base)
-    except FileNotFoundError:
-        own = rs.__dict__.get("activation_ns")
-        return time.time_ns() if own is None else own
     except (OSError, rr.Refused):
         return None
     mine = "rules-" + str(rs.rev)
@@ -615,9 +611,12 @@ async def claim_active(session_factory, rs) -> str:
 async def judging_guard(db, rs):
     """The judging writers' guard, the first lock of their transaction: the active revision's row FOR SHARE
     through the caller's commit. Returns the row when it names rs's revision, else None (the caller
-    writes nothing)."""
+    writes nothing). A process whose rule pointer does not name rs (none at all included: activation_of)
+    gets None as well, even while the row still names rs's revision from an earlier claim."""
+    if rs is None or activation_of(rs) is None:
+        return None
     row = await _authority_share(db)
-    if row is None or rs is None or row.get("rev") != rs.rev:
+    if row is None or row.get("rev") != rs.rev:
         return None
     return row
 
@@ -982,6 +981,36 @@ async def games_pass(session_factory, state=None, limit: int = GAMES_PER_PASS) -
     return stats
 
 
+async def _take_edits(db, horizon: int) -> int:
+    """The eligibility edits waiting in review_edits (appended by the matches trigger of the review_judged
+    migration, which marks nothing itself), taken under the caller's guard before anything else is read. Of
+    a game the lane has folded (review_seen), the edited sitting, old and new, is marked, and every sitting
+    of either player inside the revision's widest window (the sittings whose baseline the game is part of).
+    An edit of a game not folded marks nothing: this transaction's fold, or a later one, reads the game as
+    it now stands. An edit committed after this transaction's snapshot is not seen, so it stays for the next
+    pass. Returns the rows taken."""
+    edits = (await db.execute(text(
+        "DELETE FROM review_edits e RETURNING e.player1_id, e.player2_id, "
+        "       (e.ended_at AT TIME ZONE 'UTC')::date, "
+        "       EXISTS (SELECT 1 FROM review_seen s WHERE s.match_id = e.match_id)"))).all()
+    keys = sorted({(min(str(a), str(b)), max(str(a), str(b)), day) for a, b, day, seen in edits
+                   if seen and a is not None and b is not None and a != b and day is not None})
+    if keys:
+        await db.execute(text(
+            "INSERT INTO review_sitting_dirty (pair_lo, pair_hi, day) "
+            "SELECT * FROM unnest(CAST(:klo AS uuid[]), CAST(:khi AS uuid[]), CAST(:kday AS date[])) "
+            "UNION "
+            "SELECT LEAST(m.player1_id, m.player2_id), GREATEST(m.player1_id, m.player2_id), "
+            "       (m.ended_at AT TIME ZONE 'UTC')::date "
+            "  FROM matches m "
+            " WHERE (m.player1_id = ANY(CAST(:p AS uuid[])) OR m.player2_id = ANY(CAST(:p AS uuid[]))) "
+            "   AND m.is_ranked IS TRUE AND m.player1_id <> m.player2_id "
+            "   AND m.ended_at > now() - make_interval(days => CAST(:h AS int)) "
+            "ON CONFLICT (pair_lo, pair_hi, day) DO UPDATE SET marked_at = now()"),
+            dict(_key_binds(keys), p=sorted({p for lo, hi, _day in keys for p in (lo, hi)}), h=horizon))
+    return len(edits)
+
+
 async def _mark_dirty(db, rs, limit: int):
     """Fold committed ranked match rows into the persisted dirty-sitting set. The caller holds the active
     revision's row FOR SHARE (judging_guard) and it names rs's revision: which revision the ledger serves
@@ -998,13 +1027,13 @@ async def _mark_dirty(db, rs, limit: int):
     (rw, restored games): restored later, it is read as a new row and its
     sitting marked. A row edited after it was folded (an invalidation, a
     restore, a correction) is not this fold's: the eligibility trigger of
-    the review_judged migration revokes its receipts and marks its old and new sittings and
-    its players' comparison sittings in the edit's own transaction (rx lines
-    the folded edits). An id leaves review_seen once its row was created AND
+    the review_judged migration revokes its receipts and queues the edit (review_edits), and
+    _take_edits, first here, marks its sittings and its players' comparison sittings. An id leaves review_seen once its row was created AND
     ended outside the window (the fold reads neither), receipts once their
     game ended outside both the window and RECEIPT_KEEP_DAYS (rw: the tab
     reads up to that many days back), or their game is gone. Returns the rows consumed."""
     horizon = rs.horizon_days()
+    await _take_edits(db, horizon)               # first: it reads review_seen before the retention below
     await db.execute(text(
         "DELETE FROM review_seen s WHERE s.created_at <= now() - make_interval(days => CAST(:h AS int)) "
         "   AND NOT EXISTS (SELECT 1 FROM matches m WHERE m.id = s.match_id "

@@ -18,6 +18,7 @@ import pytest
 from sqlalchemy import text
 
 import admin_cheat_page as cp
+import cp_active  # noqa: E402
 import test_admin_cheat_page_fix_a as fa
 import test_admin_cheat_page_r2_XS as xs
 
@@ -102,7 +103,7 @@ def _views(monkeypatch):
 def _full_game(monkeypatch, listed, store, payloads=(), rules=(R_ONE, R_TWO)):
     _views(monkeypatch)
     rs = xs._RS([_rule(r) for r in rules])
-    monkeypatch.setattr(cp, "loaded_rules", lambda: ("loaded", rs, None))
+    cp_active.use(monkeypatch, lambda: ("loaded", rs, None))
 
     async def _no_audit(*a, **k):
         return None

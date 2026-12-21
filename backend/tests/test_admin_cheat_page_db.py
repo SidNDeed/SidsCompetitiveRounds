@@ -61,6 +61,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "api"))
 sys.path.insert(0, HERE)
 
 import admin_cheat_page as cp
+import cp_active  # noqa: E402
 import cheat_page_direct  # noqa: E402
 import rule_cheat_fixture  # noqa: E402
 import review_measures as rm  # noqa: E402
@@ -164,14 +165,12 @@ def live():
     ns = None
     state = {"rules": ("loaded", _RS(), None)}
     try:
-        mp.setattr(cp, "loaded_rules", lambda: state["rules"])
+        cp_active.use(mp, lambda: state["rules"])
         admin = loop.run_until_complete(_make_admin(sm))
         ns = types.SimpleNamespace(run=loop.run_until_complete, case=c, sm=sm, stmts=stmts,
-                                   admin=admin, state=state, mp=mp, rule_cheat_made=False)
+                                   admin=admin, state=state, mp=mp)
         yield ns
     finally:
-        if ns is not None and ns.rule_cheat_made:          # round rx: the census drops only what the build left
-            loop.run_until_complete(rule_cheat_fixture.undeclare(sm, True))
         mp.undo()
         event.remove(engine.sync_engine, "before_cursor_execute", record)
         loop.run_until_complete(cmgr.__aexit__(None, None, None))
@@ -216,8 +215,8 @@ def _get(live, read, **params):
 
 # -- (a) empty tables -------------------------------------------------------------------------
 
-# round rx: the authors' declarations (rule_cheat, migration 447; rule_cheat_fixture makes the table until it
-# merges and drops it again before the case schema goes)
+# round rx: the authors' declarations (rule_cheat, migration 447, in the case schema's build; rule_cheat_fixture
+# replaces its rows)
 DECLARED = [(REV, r, "modified_client") for r in (R_SEAT, R_WIT, R_PLUG, R_SEAT_B, R_SEAT_C)] + [
     (REV, R_COMBAT, "instant_reload"), (REV, R_SIT, "aimbot"), (OLD_REV, R_CARD, "extra_cards")]
 
@@ -373,8 +372,7 @@ async def _seed(live):
         await db.commit()
         # round rx: each check is filed under the cheat its author declared for (rules_rev, rule_id);
         # R_CARD is declared only under an older rule set, so under the loaded one it is unlabelled
-        made = await rule_cheat_fixture.declare(sm, DECLARED)
-        live.rule_cheat_made = getattr(live, "rule_cheat_made", False) or made
+        await rule_cheat_fixture.declare(sm, DECLARED)
     return types.SimpleNamespace(a=str(a), b=str(b), sa=sa, sb=sb, g1=str(g1), g2=str(g2), g3=str(g3),
                                  g4=str(g4), g5=str(g5), flag=str(flag), ids=ids, rooms=rooms)
 

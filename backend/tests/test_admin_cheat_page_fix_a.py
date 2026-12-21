@@ -13,6 +13,7 @@ import datetime as dt
 import pytest
 
 import admin_cheat_page as cp
+import cp_active  # noqa: E402
 import review_measures as rm
 
 PA = "00000000-0000-4000-8000-00000000000a"
@@ -228,7 +229,7 @@ def rules(monkeypatch):
 
     def use(*rs):
         box["rs"] = _RS(list(rs))
-        monkeypatch.setattr(cp, "loaded_rules", lambda: ("loaded", box["rs"], None))
+        cp_active.use(monkeypatch, lambda: ("loaded", box["rs"], None))
         return box["rs"]
 
     async def _no_audit(*a, **k):

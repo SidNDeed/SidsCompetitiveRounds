@@ -324,6 +324,35 @@ def _read_gate_stage_known():
 
 
 @pytest.fixture(autouse=True)
+def _review_activation_in_a_test_tree(monkeypatch):
+    """An api with no rule pointer makes no claim on the active revision and judges nothing
+    (seat_evidence.activation_of; ruling R3). A test tree holds its revisions in a store with no
+    `current` pointer unless the test writes one, so here, and only while the rule root has no pointer
+    at all, a claim takes a fresh stamp from the clock, as a re-point would. A pointer that exists is
+    always read as production reads it. A test of the production answer puts back
+    `seat_evidence.activation_of.real` (the function itself) with its own monkeypatch.
+
+    Only when `seat_evidence` is already imported (as for `main` below)."""
+    se = sys.modules.get("seat_evidence")
+    if se is None or not hasattr(se, "activation_of"):
+        yield
+        return
+    real = getattr(se.activation_of, "real", se.activation_of)
+    import time as _time
+    import review_rules as _rr
+
+    def stamped(rs):
+        got = real(rs)
+        if got is not None or os.path.lexists(os.path.join(_rr.rules_root(), _rr.POINTER)):
+            return got
+        return _time.time_ns()
+
+    stamped.real = real
+    monkeypatch.setattr(se, "activation_of", stamped)
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _pc_card_themes_loaded():
     """Production loads the card -> ink map once at startup and every face
     route refuses while it is empty, because that colour is part of

@@ -6,6 +6,7 @@ import pytest
 from fastapi import HTTPException
 
 import admin_cheat_page as cp
+import cp_active  # noqa: E402
 import test_admin_cheat_page_fix_a as fa
 
 BIGINT_MAX = 9223372036854775807
@@ -22,7 +23,7 @@ class _RecDB(fa._DB):
 
 
 def _findings(monkeypatch, **q):
-    monkeypatch.setattr(cp, "loaded_rules", lambda: ("loaded", fa._RS([fa._ix_rule("seat")]), None))
+    cp_active.use(monkeypatch, lambda: ("loaded", fa._RS([fa._ix_rule("seat")]), None))
     db = _RecDB(fa._World())
     out = fa._run(cp.build_findings(db, fa._Req(**q)))
     sent = [p for sql, p in db.sent if sql == cp.FINDINGS_SQL]
@@ -41,7 +42,7 @@ def test_r2_44_the_largest_bigint_is_an_accepted_before(monkeypatch):
 
 
 def test_r2_44_a_before_past_the_bigint_range_is_refused_before_any_read(monkeypatch):
-    monkeypatch.setattr(cp, "loaded_rules", lambda: ("loaded", fa._RS([fa._ix_rule("seat")]), None))
+    cp_active.use(monkeypatch, lambda: ("loaded", fa._RS([fa._ix_rule("seat")]), None))
     db = _RecDB(fa._World())
     with pytest.raises(HTTPException) as e:
         fa._run(cp.build_findings(db, fa._Req(before="9223372036854775808")))

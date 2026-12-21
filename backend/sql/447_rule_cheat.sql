@@ -18,10 +18,24 @@
 -- No foreign key: a revision is a directory of the private rule store, not a
 -- row. The rule id and revision widths are those of seat_evidence_findings.
 --
--- ORDER: apply this file, then deploy the api that reads it. An older api
--- never names the table.
+-- seat_evidence_findings.retired_reason: a finding the cheat page no longer
+-- counts or lists, kept with the reason it left (NULL: a live finding). The
+-- one writer is the identity relay replay (identity_clock_evidence
+-- .ice_relay_replay): an unposted finding of a game whose records' lists are
+-- purged cannot be judged again under the corrected relayed-build read, so it
+-- is retired with the reason 'relay_replay_purged', never deleted. Posted
+-- findings are never retired. It lives here, beside rule_cheat, because both
+-- are read by the cheat page of this build and by nothing older: this file's
+-- rollback already requires the older api first.
 --
--- FORM: BEGIN, the four SET LOCAL lines, one IF NOT EXISTS statement,
+-- ORDER: apply this file, then deploy the api that reads it. An older api
+-- never names the table or the column.
+--
+-- PRECONDITION: 368 is applied (seat_evidence_findings). On a schema
+-- without it the column is not added (ALTER TABLE IF EXISTS), and this
+-- file must run again after 368.
+--
+-- FORM: BEGIN, the four SET LOCAL lines, two IF NOT EXISTS statements,
 -- COMMIT. A second run changes nothing.
 
 BEGIN;
@@ -38,5 +52,7 @@ CREATE TABLE IF NOT EXISTS rule_cheat (
     imported_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     CONSTRAINT rule_cheat_pk PRIMARY KEY (rules_rev, rule_id)
 );
+
+ALTER TABLE IF EXISTS seat_evidence_findings ADD COLUMN IF NOT EXISTS retired_reason VARCHAR(32) NULL;
 
 COMMIT;

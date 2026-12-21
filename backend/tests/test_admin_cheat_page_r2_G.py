@@ -17,6 +17,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "api"))
 sys.path.insert(0, HERE)
 
 import admin_cheat_page as cp  # noqa: E402
+import cp_active  # noqa: E402
 
 MID = "1b2c3d4e-0000-4000-8000-0000000000a1"
 MID_OTHER = "1b2c3d4e-0000-4000-8000-0000000000a2"
@@ -264,7 +265,7 @@ def _overview_db(clock, monkeypatch, jump):
     """A session for build_overview under a loaded rule set; `jump` seconds
     pass on the clock as the overview's LAST_PASS statement is sent (the
     statement just before FIRST_FINDING_SQL)."""
-    monkeypatch.setattr(cp, "loaded_rules", lambda: ("loaded", _LoadedNoRules(), None))
+    cp_active.use(monkeypatch, lambda: ("loaded", _LoadedNoRules(), None))
     db = _DB(clock)
     plain = db.execute
 

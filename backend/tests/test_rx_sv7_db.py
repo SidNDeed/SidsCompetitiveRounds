@@ -228,18 +228,38 @@ def test_rx_31_the_first_pass_reopens_and_judges_the_game_again_once(live):
           "ON CONFLICT (key) DO UPDATE SET value = '1'", {})
     seen = []
     first = live.run(ice.ice_games_pass(live.sm, _state(seen)))
-    assert first.get("relay_replay") == {"reopened": 1, "findings_removed": 0}, first
+    assert first.get("relay_replay") == {"reopened": 1, "findings_retired": 0}, first
     assert seen, first                                          # judged again under the corrected read
     again = live.run(ice.ice_games_pass(live.sm, _state([])))
     assert "relay_replay" not in again                          # once per database
 
 
-def test_rx_31_a_purged_game_s_unposted_findings_are_removed(live):
+def test_rx_31_a_purged_game_s_unposted_findings_are_retired_never_deleted(live):
+    # ruling R2 (MR4): the replay never deletes a finding; one it cannot judge again is kept, with its reason,
+    # and the cheat page no longer counts it
+    import admin_cheat_page as cp
     s, key = _third_account_game(live, purge=True)
+    d = ice.ice_dedup_key(key, s.lo, s.hi)
+
+    async def counted(db):
+        return (await cp._cp_rows(db, cp.HISTORY_SQL, {"rev": REV}))[0]["n_loaded"]
+    before = _db(live, counted)
     got = live.run(ice.ice_relay_replay(live.sm, _state([]).ruleset))
-    assert got == {"reopened": 1, "findings_removed": 1}, got
-    assert _scalar(s, "SELECT count(*) FROM seat_evidence_findings WHERE dedup_key = :d",
-                   d=ice.ice_dedup_key(key, s.lo, s.hi)) == 0
+    assert got == {"reopened": 1, "findings_retired": 1}, got
+    assert _scalar(s, "SELECT count(*) FROM seat_evidence_findings WHERE dedup_key = :d", d=d) == 1
+    assert _scalar(s, "SELECT retired_reason FROM seat_evidence_findings WHERE dedup_key = :d",
+                   d=d) == ice.ICE_RELAY_RETIRED
+    assert _db(live, counted) == before - 1                 # the page's count leaves it out
+
+
+def test_rx_31_a_posted_finding_of_a_purged_game_stays_live_control(live):
+    s, key = _third_account_game(live, purge=True)
+    d = ice.ice_dedup_key(key, s.lo, s.hi)
+    s._do("UPDATE seat_evidence_findings SET flag_id = gen_random_uuid() WHERE dedup_key = :d", {"d": d})
+    got = live.run(ice.ice_relay_replay(live.sm, _state([]).ruleset))
+    assert got == {"reopened": 1, "findings_retired": 0}, got
+    assert _scalar(s, "SELECT retired_reason IS NULL FROM seat_evidence_findings WHERE dedup_key = :d",
+                   d=d) is True
 
 
 def test_rx_31_a_game_with_no_third_account_is_left_alone_control(live):
@@ -247,5 +267,5 @@ def test_rx_31_a_game_with_no_third_account_is_left_alone_control(live):
     s._do("UPDATE identity_clock_games SET finalized_at = now(), evaluated_rev = :r", {"r": REV})
     s._do("DELETE FROM runtime_settings WHERE key = :k", {"k": se.ICE_RELAY_REPLAY_KEY})
     got = live.run(ice.ice_relay_replay(live.sm, _state([]).ruleset))
-    assert got == {"reopened": 0, "findings_removed": 0}
+    assert got == {"reopened": 0, "findings_retired": 0}
     assert _scalar(s, "SELECT finalized_at IS NOT NULL FROM identity_clock_games") is True

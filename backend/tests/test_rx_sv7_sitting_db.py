@@ -101,10 +101,15 @@ def test_p3_an_edit_dirties_the_comparison_sittings_of_both_players(live, revs):
         g = await _scalar(sm, "SELECT CAST(id AS varchar) FROM matches WHERE player2_id = CAST(:b AS uuid) "
                               "ORDER BY ended_at LIMIT 1", b=str(ids[CU[1]]))
         await _exec(sm, "UPDATE matches SET p1_obs_batches = 41 WHERE id = CAST(:i AS uuid)", i=g)
-        return ids, await _dirty(sm)
-    ids, dirty = live.run(go())
-    pairs = {(lo, hi) for lo, hi, _d in dirty}
+        edit = await _dirty(sm)
+        # ruling R1 (MR4): the edit's trigger only queues it; the worker's next pass, under its guard,
+        # marks the edited sitting and the comparison sittings (seat_evidence._take_edits)
+        await se.sitting_pass(sm, revs.shadow, limit=0, mark_limit=0)
+        return ids, edit, await _dirty(sm)
+    ids, edit, dirty = live.run(go())
     a, b, c = (str(ids[s]) for s in CU[:3])
+    assert edit == set(), edit
+    pairs = {(lo, hi) for lo, hi, _d in dirty}
     assert (min(a, b), max(a, b)) in pairs and (min(a, c), max(a, c)) in pairs, dirty
 
 

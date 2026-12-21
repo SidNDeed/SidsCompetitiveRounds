@@ -10,6 +10,7 @@ made up; the Steam ids are Sid's own test accounts."""
 import pytest
 
 import admin_cheat_page as cp
+import cp_active  # noqa: E402
 import review_rules
 import test_admin_cheat_page_fix_a as fa
 
@@ -20,7 +21,7 @@ import test_admin_cheat_page_fix_a as fa
 def test_z_players_rules_state_is_the_rule_sets_word(monkeypatch, loaded):
     rule = fa._ix_rule("seat")
     rs = fa._RS([rule]) if loaded else None
-    monkeypatch.setattr(cp, "loaded_rules", lambda: ("loaded", rs, None) if loaded else ("absent", None, None))
+    cp_active.use(monkeypatch, lambda: ("loaded", rs, None) if loaded else ("absent", None, None))
     # stored details that cannot be read: the finding's about state is "unknown", the rule set's word is not
     world = fa._World(findings=[fa._row(rule.id, None, id=900)], records=fa._recs_ab(), games=[fa.GAME_AB])
     out = fa._run(cp.build_players(fa._DB(world), fa._Req()))
@@ -34,7 +35,7 @@ def test_z_players_rules_state_is_the_rule_sets_word(monkeypatch, loaded):
 
 def test_z_players_rules_state_with_no_row_control(monkeypatch):
     rule = fa._ix_rule("seat")
-    monkeypatch.setattr(cp, "loaded_rules", lambda: ("loaded", fa._RS([rule]), None))
+    cp_active.use(monkeypatch, lambda: ("loaded", fa._RS([rule]), None))
     out = fa._run(cp.build_players(fa._DB(fa._World()), fa._Req()))
     assert out["players"] == [] and (out["rules_state"], out["rules_rev"]) == ("loaded", "rev1")
 

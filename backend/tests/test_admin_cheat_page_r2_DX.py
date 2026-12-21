@@ -31,6 +31,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "api"))
 sys.path.insert(0, HERE)
 
 import admin_cheat_page as cp  # noqa: E402
+import cp_active  # noqa: E402
 import review_calibrate as rc  # noqa: E402
 import test_admin_cheat_page_fix_b as fb  # noqa: E402
 import test_admin_cheat_page_r2_D as rd  # noqa: E402
@@ -44,7 +45,7 @@ BEFORE_DEFAULT = None                    # the findings read's cursor default: n
 
 @pytest.fixture(autouse=True)
 def _env(monkeypatch):
-    monkeypatch.setattr(cp, "loaded_rules", lambda: ("absent", None, None))
+    cp_active.use(monkeypatch, lambda: ("absent", None, None))
 
 
 class _WorldDB(fb.FakeDB):

@@ -86,6 +86,8 @@ ICE_GAMES_PER_PASS = 500
 ICE_FIT_ROWS_MAX = 500
 ICE_SEATS = 2
 ICE_PURGED_LISTS = ("asm", "ldir", "hp", "rpc_o", "cad_b", "pt_s", "pt_o")
+# seat_evidence_findings.retired_reason of a finding the relay replay cannot judge again (migration 447)
+ICE_RELAY_RETIRED = "relay_replay_purged"
 
 W = IC_WIRE
 _I, _A, _L, _S, _O, _ENUM = se._I, se._A, se._L, se._S, se._O, se._ENUM
@@ -766,9 +768,11 @@ async def ice_relay_replay(session_factory, rs):
     fix (ice_views reads only the pair's own seat records since), and a game final under an unchanged
     revision is never judged again by itself. Each such game is reopened (its finalization, revision and
     signature cleared), so the corrected pass judges it again; where its records' lists are already purged
-    (nothing left to judge again), its unposted findings are removed, since they can no longer be checked
-    against the corrected read. Posted flags are never touched. Returns the counts, or None when the
-    replay already ran (its marker exists) or this worker's revision is not the active one."""
+    (nothing left to judge again), its unposted findings are RETIRED (seat_evidence_findings.retired_reason
+    = ICE_RELAY_RETIRED, the rule_cheat migration): kept, with the reason, and no longer counted or listed by the cheat
+    page, since they can no longer be checked against the corrected read. No finding is deleted. Posted
+    flags are never touched. Returns the counts, or None when the replay already ran (its marker exists) or
+    this worker's revision is not the active one."""
     async with session_factory() as db:
         if await se.judging_guard(db, rs) is None:
             await db.rollback()
@@ -786,18 +790,19 @@ async def ice_relay_replay(session_factory, rs):
             " WHERE EXISTS (SELECT 1 FROM seat_evidence s WHERE s.stable_game_key = g.stable_game_key "
             "                 AND NOT (LEAST(s.seat_player_id, s.other_player_id) = g.pair_lo "
             "                          AND GREATEST(s.seat_player_id, s.other_player_id) = g.pair_hi))"))).all()
-        reopened = removed = 0
+        reopened = retired = 0
         for k, glo, ghi, purged in games:
             await db.execute(text(
                 "UPDATE identity_clock_games SET finalized_at = NULL, evaluated_rev = NULL, signature = NULL "
                 "WHERE stable_game_key = :k AND pair_lo = :lo AND pair_hi = :hi"), {"k": k, "lo": glo, "hi": ghi})
             reopened += 1
             if purged:
-                removed += (await db.execute(text(
-                    "DELETE FROM seat_evidence_findings WHERE scope = 'game' AND dedup_key = :d "
-                    "AND flag_id IS NULL"), {"d": ice_dedup_key(k, glo, ghi)})).rowcount
+                retired += (await db.execute(text(
+                    "UPDATE seat_evidence_findings SET retired_reason = :why WHERE scope = 'game' "
+                    "AND dedup_key = :d AND flag_id IS NULL AND retired_reason IS NULL"),
+                    {"d": ice_dedup_key(k, glo, ghi), "why": ICE_RELAY_RETIRED})).rowcount
         await db.commit()
-    return {"reopened": reopened, "findings_removed": removed}
+    return {"reopened": reopened, "findings_retired": retired}
 
 
 async def ice_games_pass(session_factory, state=None, limit: int = ICE_GAMES_PER_PASS) -> dict:

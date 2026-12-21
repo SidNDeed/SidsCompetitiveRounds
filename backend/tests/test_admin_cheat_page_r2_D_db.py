@@ -33,6 +33,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "api"))
 sys.path.insert(0, HERE)
 
 import admin_cheat_page as cp  # noqa: E402
+import cp_active  # noqa: E402
 import cheat_page_direct  # noqa: E402
 import seat_evidence_pg as sp  # noqa: E402
 import test_admin_cheat_page_db as cdb  # noqa: E402
@@ -56,7 +57,7 @@ def live():
 
     event.listen(engine.sync_engine, "before_cursor_execute", record)
     try:
-        mp.setattr(cp, "loaded_rules", lambda: ("loaded", cdb._RS(), None))
+        cp_active.use(mp, lambda: ("loaded", cdb._RS(), None))
         admin = loop.run_until_complete(cdb._make_admin(sm))
         yield types.SimpleNamespace(run=loop.run_until_complete, sm=sm, stmts=stmts, admin=admin)
     finally:

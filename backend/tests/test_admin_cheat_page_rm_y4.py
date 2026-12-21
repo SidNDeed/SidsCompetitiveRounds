@@ -19,6 +19,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "api"))
 sys.path.insert(0, HERE)
 
 import admin_cheat_page as cp  # noqa: E402
+import cp_active  # noqa: E402
 import review_calibrate as rc  # noqa: E402
 import test_admin_cheat_page_r2_DX as dx  # noqa: E402
 import test_admin_cheat_page_r2_S as rs  # noqa: E402
@@ -30,7 +31,7 @@ X, Y = "com.example.madeup.x", "com.example.madeup.y"
 
 @pytest.fixture(autouse=True)
 def _env(monkeypatch):
-    monkeypatch.setattr(cp, "loaded_rules", lambda: ("absent", None, None))
+    cp_active.use(monkeypatch, lambda: ("absent", None, None))
 
 
 # -- R14: two tests of one measure allow a name only when both list it --------------------------------------

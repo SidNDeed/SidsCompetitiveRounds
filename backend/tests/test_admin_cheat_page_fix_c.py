@@ -32,6 +32,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "api"))
 sys.path.insert(0, HERE)
 
 import admin_cheat_page as cp
+import cp_active  # noqa: E402
 import rule_cheat_fixture  # noqa: E402
 import cheat_page_direct  # noqa: E402
 import review_measures as rm  # noqa: E402
@@ -113,17 +114,14 @@ def live():
         stmts.append(statement)
 
     event.listen(engine.sync_engine, "before_cursor_execute", record)
-    made = None
     state = {"rules": ("loaded", _RS(), None)}
     try:
-        mp.setattr(cp, "loaded_rules", lambda: state["rules"])
+        cp_active.use(mp, lambda: state["rules"])
         ids = loop.run_until_complete(_make_people(sm))
-        made = loop.run_until_complete(rule_cheat_fixture.declare(sm, DECLARED))
+        loop.run_until_complete(rule_cheat_fixture.declare(sm, DECLARED))
         yield types.SimpleNamespace(run=loop.run_until_complete, sm=sm, stmts=stmts,
                                     state=state, ids=ids)
     finally:
-        if made is not None:          # round rx: the census drops only what the build left
-            loop.run_until_complete(rule_cheat_fixture.undeclare(sm, made))
         mp.undo()
         event.remove(engine.sync_engine, "before_cursor_execute", record)
         loop.run_until_complete(cmgr.__aexit__(None, None, None))

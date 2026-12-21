@@ -16,6 +16,7 @@ import json
 from fastapi.responses import JSONResponse
 
 import admin_cheat_page as cp
+import cp_active  # noqa: E402
 import review_measures as rm
 
 PA = "00000000-0000-4000-8000-00000000000a"
@@ -366,7 +367,7 @@ class _Req:
 
 def test_r2_38_the_findings_read_answers_with_a_number_too_large_for_a_float(monkeypatch):
     rule = _sitting("sitting.binomial_vs_own")
-    monkeypatch.setattr(cp, "loaded_rules", lambda: ("loaded", _RS([rule]), None))
+    cp_active.use(monkeypatch, lambda: ("loaded", _RS([rule]), None))
     row = _row(rule.id, {"items": [{"subject_is_lo": True, "s": 3, "t": 40, "p": HUGE}]}, scope="sitting",
                dk=SIT_DK)
     body = asyncio.new_event_loop().run_until_complete(cp.build_findings(_SitDB([row]), _Req()))

@@ -4,8 +4,10 @@
 -- trg_review_eligibility_delete and their function review_eligibility_edit. It
 -- LEAVES the table review_judged (with its key and index): the api this
 -- rollback returns to may still name it (the reviewed predecessor queries it),
--- and an older api that never names it ignores it. It drops no table at all;
--- a review_rev_order left by the earlier form of 446 stays too.
+-- and an older api that never names it ignores it. It leaves review_edits too,
+-- with any row still waiting; nothing appends to it once the triggers are
+-- gone, and a later 446 finds both tables as they were. It drops no table at
+-- all; a review_rev_order left by the earlier form of 446 stays too.
 --
 -- ORDER: the api goes first. Deploy the previous api, then apply this file.
 --

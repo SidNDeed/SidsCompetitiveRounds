@@ -13,6 +13,7 @@ import datetime as dt
 from fastapi.encoders import jsonable_encoder
 
 import admin_cheat_page as cp
+import cp_active  # noqa: E402
 import test_admin_cheat_page_fix_a as fa
 
 NOW = fa.ENDED + dt.timedelta(hours=1)
@@ -100,7 +101,7 @@ def _world():
 
 def _answers(monkeypatch, loaded=True):
     rs = fa._RS([IX, PLUG]) if loaded else None
-    monkeypatch.setattr(cp, "loaded_rules", lambda: ("loaded", rs, None) if loaded else ("absent", None, None))
+    cp_active.use(monkeypatch, lambda: ("loaded", rs, None) if loaded else ("absent", None, None))
     db = fa._DB(_world())
     run = fa._run
     out = {"overview": run(cp.build_overview(db, now=NOW)),
