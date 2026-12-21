@@ -2604,7 +2604,11 @@ def test_the_helper_closure_stays_affordable():
     # moves to 435, the measured value, for that reason and no other.
     # The mod's Cheats tab (CHEAT-TAB, 2026-12-20, on main): 466 of 7064 indexed bindings (median 257), the
     # population grown by the tab's six reads as at the code p90 above. The bound moves to 466, the measured value.
-    assert all_p90 <= 466, f"p90 closure {all_p90} of {total}"
+    # The round rx merge (2026-12-21): 469 of 7247 (median 260), at GET
+    # /api/v1/internal/evidence-report/player/{steam_id}, position 413 of 459; 466 there before the merge. +3 by
+    # name, all import lines, none executed by the route: rule_cheat's json and text (the declared cheats of a
+    # rule set) and seat_evidence's os (the activation stamp). The bound moves to 469, the measured value.
+    assert all_p90 <= 469, f"p90 closure {all_p90} of {total}"
     # Steam pictures (2026-09-12): a pack open now primes the subjects'
     # Steam pictures, and that chain (claim, feed, download, the bound write
     # and its blob locks) is ~20 real bindings on top of the face path the
@@ -2839,7 +2843,10 @@ def test_the_helper_closure_stays_affordable():
     # to 1075, the measured value, for that reason and no other.
     # The mod's Cheats tab (CHEAT-TAB, 2026-12-20, on main): 1076 of 7064 indexed bindings at GET /api/v1/health,
     # the one code binding counted in the code tier above. The bound moves to 1076, the measured value.
-    assert all_worst <= 1076, f"worst closure {all_worst} of {total}"
+    # The round rx merge (2026-12-21): 1080 of 7247 at GET /api/v1/health, +4 import lines by name: rule_cheat's
+    # json, re and text, and seat_evidence's os; the code tier stands (768). The bound moves to 1080, the measured
+    # value.
+    assert all_worst <= 1080, f"worst closure {all_worst} of {total}"
 
 
 def _route_covering(module, name):
