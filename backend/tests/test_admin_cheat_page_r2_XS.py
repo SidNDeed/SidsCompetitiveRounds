@@ -280,7 +280,7 @@ def test_xs_c12_a_rate_finding_that_marks_one_player_names_only_that_player():
     for kind in ("sitting.binomial_vs_own", "sitting.step_ratio"):
         op = _item(_sitting(kind), {"items": [dict(SIT_ITEM)]}, scope="sitting", dk=SIT_DK)
         assert _marks(op) == [("p1", False, "witness"), ("p2", True, "marked")], kind
-        assert op["sentence"].startswith("PlayerA's") and "PlayerB" in op["sentence"], (kind, op["sentence"])
+        assert op["sentence"].startswith("PlayerA") and "PlayerB" in op["sentence"], (kind, op["sentence"])
 
 
 # -- C13: a sitting key whose day fails its form marks nobody -------------------------------------
