@@ -1,6 +1,6 @@
 """Round rw, lane WD6: the filing of a check by bound (method M1), the words of
-the measure table by code with a cap and a no-data column (method M2), and the
-direction and readability of a binomial item's numbers (V30, V32).
+the measure table by code, and the fixed notes the code of each measure's reader
+asks for (method M2, round rz).
 
 Each test names the review finding or the method it proves. No database. Rules
 here are MADE UP; no level of the real private rule store appears in this file.
@@ -20,7 +20,7 @@ import identity_clock_evidence as ice
 import identity_clock_measures as icm
 import review_measures as rm
 import seat_evidence as se
-from test_admin_cheat_page import _cmp, _Rule, _sitting
+from test_admin_cheat_page import _cmp, _Rule
 from test_admin_cheat_page_fix_a import PA, PB, STEAM_A, _item, _marks
 
 SIT_DK = "%s|%s|2026-12-18" % (PA, PB)
@@ -148,26 +148,6 @@ def test_rw_m1_each_measure_says_which_clients_record_it_came_from():
 
 
 
-# -- V30, V32: the direction of a binomial item --------------------------------------------------
-
-def _binomial():
-    rule = _sitting("sitting.binomial_vs_own", successes="side.blocks_successful", trials="side.blocks_activated")
-    rule.show = list(rule.show) + [("z", "z")]
-    return rule
-
-
-def _line(item):
-    return cp.sitting_sentence(_binomial(), dict({"subject_is_lo": True}, **item), ("PlayerA", "PlayerB"),
-                               "2026-12-01")
-
-
-
-
-
-
-
-
-# -- M2: the cap and no-data columns, applied by the display --------------------------------------
 
 
 
@@ -267,28 +247,18 @@ def _needs(name, fn, data):
     return sentinels, caps, _calls(src)
 
 
-_CARD_ROW = re.compile(r'(?:row|prow)\["(b4\.[\w.]+)"\]\s*=\s*(.+)|^\s*"(b4\.[\w.]+)":\s*(.+)$')
-
-
 def _card_needs():
-    """{name: (sentinels, caps, takes_len_or_sum)} of every card row whose value is written on one line of
-    card_measures' row builders (the card readers are one generic function over the built rows)."""
-    out = {}
+    """{name: (sentinels, caps, True)} of every card measure that needs a kept list whole: card_measures' own
+    NEEDS names the coverage facts, a kept list among them by its key. A hand's own row of the hands list
+    (_HAND alone) is no list it reads."""
     caps = card_m.W["caps"]
-    for line in inspect.getsource(card_m).split("\n"):
-        mt = _CARD_ROW.search(line)
-        if not mt:
-            continue
-        name, expr = (mt.group(1), mt.group(2)) if mt.group(1) else (mt.group(3), mt.group(4))
-        if name not in rm.REGISTRY:
-            continue
-        sent = {card_m.W["pk_none"]} if 'W["pk_none"]' in expr else set()
-        if 'GEN["unknown"]' in expr:
-            sent.add(card_m.GEN["unknown"])
-        listed = {c for k, c in caps.items() if re.search(r"\b%s\b" % re.escape(k), expr)}
-        takes = "len(" in expr or "sum(" in expr
-        old = out.get(name, (set(), set(), False))
-        out[name] = (old[0] | sent, old[1] | (listed if takes else set()), old[2] or takes)
+    out = {}
+    for name, needs in card_m.NEEDS.items():
+        lists = set(needs) & set(caps)
+        if name.startswith(("b4.hand.", "b4.pick.")) or name == "b4.pair.spawn":
+            lists -= {"hd"}
+        if name in rm.REGISTRY and not name.startswith("b4.rar."):     # sums over hands already whole
+            out[name] = (set(), {caps[k] for k in lists}, bool(lists))
     return out
 
 
@@ -305,48 +275,73 @@ def _all_needs():
     return out
 
 
-def _missing(needs, cap_col, sent_col, sent_read, uncapped):
-    """The rows the code shows a column for that the table lacks."""
+# Readers whose code reads a no-data value but never returns it (why, per row).
+SENTINEL_READ = {
+    "b3.top.mask": "an unscanned mask answers no value",
+}
+# Readers whose code counts, sums or tests something that is no cut list (why, per row).
+NO_LIST = {
+    "b1.hist.meas_volleys": "adds a histogram's bins; no value when its set is marked incomplete",
+    "b1.hist.self_volleys": "adds a histogram's bins; no value when its set is marked incomplete",
+    "b2.refill.owner_only_units": "no value when either record's event list is incomplete",
+    "b2.refill.meas_only_units": "no value when either record's event list is incomplete",
+    "ic.point.inpos_late": "the length only tests that the rung is inside the recorded ladder",
+    "ic.point.input_after_inpos": "the length only tests that the rung is inside the recorded ladder",
+    "ic.point.move_after_inpos": "the length only tests that the rung is inside the recorded ladder",
+    "ic.point.release_seen_minus_stated": "the length only tests that the rung is inside the recorded ladder",
+    "ic.seat.omitted": "adds the record's own counts of entries left out",
+    "ic.seat.asm_omitted": "reads the record's own count of entries left out, not the list",
+    "ic.seat.tdg_unexplained_share": "the kept bins are every bin there is (the bins' sum is the count)",
+}
+
+
+def _missing(needs, list_note, default_of):
+    """The measures whose reader the walk shows a list or a no-data value for, without the note of it."""
     bad = []
     for name, (sentinels, caps, takes) in sorted(needs.items()):
         for s in sorted(sentinels):
-            if (sent_col.get(name) or (None,))[0] != s and name not in sent_read:     # (default, presence) rows
-                bad.append("%s: no-data value %s has no DEFAULT row" % (name, s))
-        got = cap_col.get(name)
-        if caps and name not in uncapped and (got is None or got[0] not in caps):
-            bad.append("%s: kept at most %s, CAP row %r" % (name, sorted(caps), got))
-        elif takes and not caps and got is None and name not in uncapped:
-            bad.append("%s: counts or sums, neither CAP nor UNCAPPED row" % name)
+            if default_of(name) != s and name not in SENTINEL_READ:
+                bad.append("%s: no-data value %s has no default note" % (name, s))
+        if (caps or takes) and name not in NO_LIST and list_note(name) is None:
+            bad.append("%s: reads a list of at most %s, no list note" % (name, sorted(caps)))
     return bad
 
 
-def test_rw_m2_every_measure_whose_code_writes_a_no_data_value_or_reads_a_kept_list_has_its_column():
+def _default_of(name):
+    row = cp.MEASURE_NOTE.get(name)
+    return row[1][0] if row and row[1] else None
+
+
+def test_rz_every_measure_whose_reader_reads_a_kept_list_has_a_list_note():
     needs = _all_needs()
     assert len(needs) > 300
-    # the reading finds what its literal sources say (the classes of the WORDS lines)
+    # the walk finds what its literal sources say
     assert needs["rec.tot_s.gap_minus_rexp_min"][0] == {-600001}
     assert 16 in needs["ic.seat.plug_count"][1] and 64 in needs["ic.seat.rpc_total"][1]
     assert 16 in needs["ic.seat.hp_all_owner_names"][1] and 160 in needs["seat.blocks_unrecorded_by_other"][1]
-    bad = _missing(needs, cp.MEASURE_CAP, cp.MEASURE_DEFAULT, cp.MEASURE_DEFAULT_READ, cp.MEASURE_UNCAPPED)
+    assert 16 in needs["b4.hand.heldrej"][1] and 40 in needs["b4.rec.hands"][1]        # ry 26
+    bad = _missing(needs, cp.list_note, _default_of)
     assert bad == [], "\n".join(bad)
-    # every column row names a registered measure
-    for col in (cp.MEASURE_CAP, cp.MEASURE_DEFAULT, cp.MEASURE_DEFAULT_READ, cp.MEASURE_UNCAPPED):
-        assert [n for n in col if n not in rm.REGISTRY] == []
+    # each note about an identity list names a cap of the lists its reader reads
+    for name, (_s, caps, _t) in needs.items():
+        if name.startswith("ic.seat.") and caps and name not in NO_LIST:
+            nums = {int(x) for x in re.findall(r"\d+", cp.list_note(name))}
+            assert nums & (caps | {512}), (name, caps, cp.list_note(name))
+    # every row names a registered measure, or the start of one
+    assert [k for k in cp.MEASURE_NOTE if k not in rm.REGISTRY
+            and not (k[-1] in "._" and any(n.startswith(k) for n in rm.REGISTRY))] == []
 
 
-def test_rw_m2_the_column_reading_fails_on_a_row_without_its_column_negative_control():
+def test_rz_the_walk_names_a_measure_without_its_note_negative_control():
     needs = _all_needs()
-    cap = dict(cp.MEASURE_CAP)
-    del cap["ic.seat.plug_count"]
-    assert _missing(needs, cap, cp.MEASURE_DEFAULT, cp.MEASURE_DEFAULT_READ, cp.MEASURE_UNCAPPED) == [
-        "ic.seat.plug_count: kept at most [16], CAP row None"]
-    sent = dict(cp.MEASURE_DEFAULT)
-    del sent["rec.tot_o.gap_minus_rexp_min"]
-    assert _missing(needs, cp.MEASURE_CAP, sent, cp.MEASURE_DEFAULT_READ, cp.MEASURE_UNCAPPED) == [
-        "rec.tot_o.gap_minus_rexp_min: no-data value -600001 has no DEFAULT row"]
-    # a made-up reader of a kept list is found by the same reading
-    fake = {"x.fake": _needs("x.fake", icm.icm_plug_count, None)}
-    assert _missing(fake, {}, {}, {}, {}) == ["x.fake: kept at most [16], CAP row None"]
+
+    def without(gone):
+        return lambda n: None if n == gone else cp.list_note(n)
+    assert _missing(needs, without("ic.seat.plug_count"), _default_of) == [
+        "ic.seat.plug_count: reads a list of at most [16], no list note"]
+    assert len(_missing(needs, without("b4.hand.heldrej"), _default_of)) == 1          # ry 26: the bounded loop
+    assert _missing(needs, cp.list_note, lambda n: None if n == "rec.tot_o.gap_minus_rexp_min" else _default_of(n)) == [
+        "rec.tot_o.gap_minus_rexp_min: no-data value -600001 has no default note"]
 
 
 # -- M2: the rows the WORDS lines, V44 and W37 name say what their code computes --------------------
@@ -386,7 +381,7 @@ def test_rw_m2_each_named_row_says_what_its_code_computes():
 
 
 def test_rw_m2_the_cap_and_no_data_classes_left_the_prose():
-    # the cap and the no-data value are columns, never words of a row
-    for name in list(cp.MEASURE_CAP) + list(cp.MEASURE_DEFAULT):
+    # the cap and the no-data value are notes, never words of a row
+    for name in cp.MEASURE_NOTE:
         w = cp.measure_info(name)[0] or ""
         assert "at most" not in w and "no data" not in w and "600001" not in w, name

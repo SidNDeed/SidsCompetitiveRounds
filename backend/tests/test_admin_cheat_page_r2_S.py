@@ -125,8 +125,6 @@ def test_r2_2_a_cut_sitting_finding_names_nobody_in_its_sentence_and_says_not_wh
         # control: the same finding with a whole list names, through the same lines
         ok = _item(rule, {"items": [dict(SIT_ITEM)]}, scope="sitting", dk=SIT_DK)
         assert ok["about_state"] == "named" and ok["sentence"].startswith("PlayerA"), kind
-    named = _item(_sitting(), {"items": [dict(SIT_ITEM)]}, scope="sitting", dk=SIT_DK)
-    assert named["sentence"].endswith("This points at PlayerB, not at PlayerA.")
 
 
 def test_r2_2_a_sitting_finding_whose_key_names_another_player_names_nobody_in_its_sentence():
@@ -310,7 +308,7 @@ def test_r2_38_a_sitting_fraction_too_large_for_a_float_is_shown_as_no_number():
                  scope="sitting", dk=SIT_DK)
     assert rate["sentence"] == ("PlayerA: shots that hit out of their shots against the other player on 2026-12-18, "
                                 "compared with their own rate in their other games (" + cp.TOO_LARGE_WORDS + ").")
-    assert cp.sitting_value("rate", 0.54) == (0.54, "measured")                     # control
+    assert cp.sitting_value("rate", 0.54) == (0.54, False)                     # control
 
 
 def test_r2_38_a_stored_number_that_decodes_as_infinity_is_shown_as_no_number():

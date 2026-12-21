@@ -200,8 +200,8 @@ def test_xs_c2_a_name_allowed_as_a_patch_owner_is_still_found_in_the_plugin_list
     assert it["plugin"] is not None and it["plugin"]["names"] == [X], it["plugin"]
     assert {b["steam_id"]: b["names"] for b in it["plugin"]["by_player"]} == {STEAM_A: [X]}
     assert _marks(it) == [("p1", False, "witness"), ("p2", True, "marked")]      # round rw: the key marks
-    # WD7b ruling 3: the owners list comes from a list the byte budget may cut, but no record is read here, so
-    # nothing shows it was cut: the names are said plainly (no "including")
+    # round rz: the names are said plainly, and the block carries the fixed notes of the two lists
+    assert "at most 16 plugins" in it["plugin"]["note"] and "at most 48 changed functions" in it["plugin"]["note"]
     assert it["sentence"] == "PlayerA's client had a plugin loaded that is not part of the mod: %s." % X
     assert [g["names"] for g in cp.player_plugins(STEAM_A, [it])] == [[X]]
     assert cp.player_plugins(STEAM_B, [it]) == []
