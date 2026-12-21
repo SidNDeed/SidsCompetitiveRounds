@@ -337,8 +337,10 @@ PINNED_SRC = {
         "0869c549b3fbdf38e50ae50b95139a8df91085e586ce8bea759561a0590f9d06",
     ("seat_evidence", "stored_spec_ok"):
         "892541ad5cb76edd63218a9bd595c4455d4fc0985b2d177b9b03fd291ebb33f3",
+    # rx SV7 (the untouched record): stored_fault gained `lists_kept` (a row whose purge stamp is unset requires
+    # every purged key); re-pinned to that text
     ("seat_evidence", "stored_fault"):
-        "857ffd569729218ce4a287935837aef1fc2580a5a1abd534db2900cb36174005",
+        "dfb5617c4e1065b7c86d64a54bed18e946832e2bb01fa0f63d75a1b220382951",
     ("seat_evidence", "_seat_rules"):
         "e15a58d19911c14f72e1e10da20c7530c5c3df9e4156f3ea7c4e85d62440ef64",
     ("identity_clock_evidence", "_NAME"):
@@ -366,7 +368,13 @@ SWITCHES = {"seat_evidence_accept", "seat_evidence_worker", "seat_evidence_purge
             "card_evidence_accept", "card_evidence_worker", "card_evidence_purge",
             "combat_evidence_accept", "combat_evidence_worker", "combat_evidence_purge"}
 SETTINGS_READERS = {("seat_evidence", "setting"), ("identity_clock_evidence", "ice_setting"),
-                    ("card_evidence", "setting"), ("combat_evidence", "setting")}
+                    ("card_evidence", "setting"), ("combat_evidence", "setting"),
+                    # rx P3, the one authority for the active revision: the rows ACTIVE_KEY, RECONCILE_KEY and
+                    # the one-time markers of seat_evidence, each read or written only here. They decide WHICH
+                    # worker may write (the revision a row names), never what a rule judges or at what value.
+                    ("seat_evidence", "_authority_share"), ("seat_evidence", "_authority_lock"),
+                    ("seat_evidence", "_authority_put"), ("seat_evidence", "_authority_get"),
+                    ("seat_evidence", "_authority_once")}
 ENV_KEYS = {"SCR_REVIEW_ROOT", "SYSTEMROOT"}
 
 # Identifiers that carry a digit and decide nothing: match-row columns of the
