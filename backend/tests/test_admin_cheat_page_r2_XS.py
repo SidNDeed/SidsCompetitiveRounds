@@ -166,9 +166,9 @@ def test_xs_c1_a_rate_finding_keyed_to_a_non_player_marks_nobody_in_any_count(mo
         assert cp.games_split(STEAM_B, [it])["games_named"] == 0, dk
         # (lane W's base_ids: the finding is inside its check's base, so only the marking decides)
         inb = {it["id"]}
-        a_counts = cp._counts_for(PA, STEAM_A, [it], inb)["unlabelled"]["classes"]
+        a_counts = cp._counts_for(PA, STEAM_A, [it], inb, inb)["unlabelled"]["classes"]
         assert cp.split_games(a_counts)["games_named"] == want, dk
-        assert cp.split_games(cp._counts_for(PB, STEAM_B, [it], inb)["unlabelled"]["classes"])["games_named"] == 0, dk
+        assert cp.split_games(cp._counts_for(PB, STEAM_B, [it], inb, inb)["unlabelled"]["classes"])["games_named"] == 0, dk
         # /players: its own about_of over PLAYERS_SQL's rows
         body = _run(cp.build_players(_DB([row]), _Req()))
         rows = {p["steam_id"]: p for p in body["players"]}
@@ -343,7 +343,7 @@ def test_xs_c24_a_malformed_sitting_key_is_never_read_as_the_day():
         assert s == ("One player: shots that hit out of their shots against the other player on ?."), (dk, s)
     # control: a key in the pass's form gives its day, also when it names nobody (a cut list)
     cut = _item(rule, dict(det, truncated=True), scope="sitting", dk=SIT_DK)
-    assert cut["about_state"] == "unknown" and " on 2026-12-18," in cut["sentence"]
+    assert cut["about_state"] == "unknown" and " on 2026-12-18." in cut["sentence"]
 
 
 # -- C25: the page and the identity view read one stored value alike ------------------------------
