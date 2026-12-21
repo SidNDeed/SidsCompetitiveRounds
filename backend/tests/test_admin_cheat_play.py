@@ -1,0 +1,143 @@
+"""The play read's arithmetic (admin_cheat_play.py, aim_normal.py), no database: the three states, the
+histogram's bounds, the band, one measurement version at a time. Every number is worked out in the
+comment beside it. The read against PostgreSQL is test_admin_cheat_play_db.py."""
+
+import asyncio
+import json
+import re
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+import admin_cheat_play as pl
+import aim_normal as an
+import combat_evidence_fixtures as cf
+import combat_measures as cm
+
+PLUGIN = Path(__file__).resolve().parents[2] / "plugin"
+
+
+def _hist(**bins):
+    h = [0] * 16
+    for k, n in bins.items():
+        h[int(k[1:])] = n
+    return h
+
+
+def test_the_bin_edges_are_the_clients_own():
+    src = (PLUGIN / "CombatEvidenceCore.cs").read_text(encoding="utf-8")
+    (lit,) = re.findall(r"long\[\] AIM_EDGES = \{([^}]*)\};", src)
+    assert tuple(int(x) for x in lit.split(",")) == an.AN_EDGES
+    # a record's histogram has one count per bin, and its largest error is the open bin's end
+    assert cm.SPEC["a1s"][1] == an.AN_BINS and cm.SPEC["rx_s"][3][3][2] == an.AN_TOP
+
+
+def test_the_error_a_share_of_the_volleys_lies_within():
+    # 2 volleys in 0..5, 4 in 20..35, 2 in 35..50: 8 in all.
+    h = _hist(b0=2, b3=4, b4=2)
+    assert an.an_hist_bound(h, 0.5) == 27.5       # the 4th: 2 of the 4 in 20..35, 20 + 15 * 2/4
+    assert an.an_hist_bound(h, 0.8) == 38.0       # the 6.4th: 0.4 of the 2 in 35..50, 35 + 15 * 0.4/2
+    assert an.an_hist_bound(_hist(b15=1), 0.5) == 2571.0     # the open bin: 2000 + 1142 / 2
+    assert an.an_hist_bound([0] * 16, 0.5) is None
+
+
+def test_the_band_counts_each_player_once_and_is_missing_below_the_fixed_number(monkeypatch):
+    # middles: 2.5 (one bin 0..5), 27.5 (20..35), 58.3 (1 in 0..5 and 3 in 50..75: 50 + 25 * 1/3)
+    hists = [_hist(b0=2), _hist(b3=700), _hist(b0=1, b5=3), [0] * 16]
+    monkeypatch.setattr(an, "AN_MIN_PLAYERS", 3)
+    b = an.an_band(hists, 1)
+    # places 0.2, 1 and 1.8 of the three: 2.5 + 0.2 * 25; 27.5; 27.5 + 0.8 * 30.8
+    assert (b["state"], b["p10_mrad"], b["p50_mrad"], b["p90_mrad"]) == ("ok", 7.5, 27.5, 52.1)
+    assert (b["players"], b["min_players"], b["consts_version"]) == (3, 3, 1)     # the empty one is not counted
+    monkeypatch.setattr(an, "AN_MIN_PLAYERS", 4)
+    b = an.an_band(hists, 1)
+    assert (b["state"], b["reason"], b["players"]) == ("missing", "few_players", 3)
+    assert [b[k] for k in ("p10_mrad", "p50_mrad", "p90_mrad")] == [None] * 3
+
+
+def test_the_band_is_read_once_per_version_until_its_time_is_up(monkeypatch):
+    monkeypatch.setattr(an, "_AN_CACHE", {})
+    monkeypatch.setattr(an, "AN_MIN_PLAYERS", 1)
+    clock, asked = [100.0], []
+    monkeypatch.setattr(an, "_an_clock", lambda: clock[0])
+
+    async def rows(db, sql, params):
+        asked.append(params)
+        return [{"h": _hist(b0=2)}]
+
+    def read(cv):
+        return asyncio.run(an.aim_normal(None, cv, date(2026, 1, 9), rows=rows))
+    first = read(1)
+    first["p50_mrad"] = "changed by its reader"
+    assert read(1)["p50_mrad"] == 2.5 and [a["cv"] for a in asked] == [1]
+    assert read(2)["consts_version"] == 2 and [a["cv"] for a in asked] == [1, 2]
+    clock[0] += an.AN_CACHE_S
+    read(1)
+    assert [a["cv"] for a in asked] == [1, 2, 1]
+
+
+def test_the_three_states():
+    assert [pl.pl_state(0, 0), pl.pl_state(2, 0), pl.pl_state(2, 1)] == ["missing", "none", "ok"]
+
+
+def test_blocking_tells_the_three_states_apart_and_names_each_count_of_games():
+    d1, d2 = date(2026, 1, 1), date(2026, 1, 2)
+    games = [{"id": 1, "day": d1, "used": 0}, {"id": 2, "day": d1, "used": None}]
+    out = pl.pl_blocking(games, [d1, d2], {1: [11, 0, 11]}, {})
+    t = out["total"]
+    assert (t["used_state"], t["used"], t["used_games"]) == ("none", 0, 1)          # measured, never blocked
+    assert (t["shots_state"], t["absorbed"], t["faced"], t["shots_games"]) == ("ok", 0, 11, 1)      # 0 of 11
+    assert (t["refused_state"], t["refused"], t["refused_games"]) == ("missing", None, 0)   # not recorded
+    assert t["games_played"] == 2
+    assert [r["day"] for r in out["daily"]] == ["2026-01-01", "2026-01-02"]
+    assert [out["daily"][1][k] for k in ("used", "faced", "absorbed", "refused")] == [None] * 4
+
+
+def _aim_row(rec, cv=1):
+    return {"cv": cv, "caps": json.dumps(rec["caps"]), "lost": json.dumps(rec.get("drop")),
+            "hist": json.dumps(rec["a1s"]), "summed": json.dumps(rec["a1sum"][0]),
+            "guns": json.dumps(rec["gun_s"])}
+
+
+def _volleys(n_bin3, no_sight=0, spr=()):
+    rec = cf.empty_record()
+    rec["a1s"][3] = n_bin3
+    rec["a1sum"][0] = [n_bin3, 0, 0, no_sight]
+    rec["gun_s"] = [cf.gun(pt=i, spr=s) for i, s in enumerate(spr)]
+    return rec
+
+
+def test_aim_never_adds_two_measurement_versions_nor_a_part_of_a_game():
+    # two games of version 2 (4 + 6 volleys), one of version 1, one of version 2 that lost aim inputs
+    rows = [_aim_row(_volleys(4, 1, (10, 30)), 2), _aim_row(_volleys(6, 2, (50,)), 2), _aim_row(_volleys(90), 1),
+            _aim_row(cf.amend(_volleys(70), aim=1), 2)]
+    a = pl.pl_aim(9, rows)
+    assert (a["state"], a["consts_version"], a["volleys"], a["hist"][3]) == ("ok", 2, 10, 10)
+    assert (a["games_played"], a["games_recorded"], a["games_partial"], a["games_other_version"]) == (9, 2, 1, 1)
+    assert (a["no_sight"], a["no_sight_share"], a["gun_spread_mrad"], a["gun_points"]) == (3, 0.3, 30, 3)
+    # control: the same record, amended with nothing lost, is added
+    assert pl.pl_aim(9, rows[:3] + [_aim_row(cf.amend(_volleys(70)), 2)])["volleys"] == 80
+
+
+def test_aim_none_is_a_game_without_a_volley_and_missing_is_no_whole_record():
+    a = pl.pl_aim(1, [_aim_row(_volleys(0))])
+    assert (a["state"], a["volleys"], a["middle_mrad"], a["no_sight_share"]) == ("none", 0, None, None)
+    a = pl.pl_aim(1, [_aim_row(cf.amend(_volleys(70), aim=1))])
+    assert (a["state"], a["reason"], a["volleys"], a["hist"]) == ("missing", "record_partial", None, None)
+    a = pl.pl_aim(1, [])
+    assert (a["state"], a["reason"], a["consts_version"]) == ("missing", "not_recorded", None)
+    assert pl.pl_aim(0, [])["reason"] == "no_games"
+
+
+@pytest.mark.parametrize("raw", [None, "null", "3", "[1, 2]", "[1, 2, -3]", "[1, 2, true]", "[1, 2, 2.5]"])
+def test_a_stored_row_that_is_not_counts_is_not_recorded(raw):
+    assert pl._pl_counts(raw, 3) is None
+    assert pl._pl_counts("[1, 2, 3]", 3) == [1, 2, 3]
+
+
+def test_hands_dealt_that_could_not_be_weighed_are_missing_and_said():
+    row = {"games": 1, "hands": 0, "slots": 0, "notrun": 6}
+    p = pl.pl_luck_seat(row)
+    assert (p["state"], p["reason"], p["hands"], p["hands_not_run"], p["rarities"]) == (
+        "missing", "hands_not_run", None, 6, [])
