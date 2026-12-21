@@ -35,19 +35,15 @@ class _HugeSession(rcs.SeatSession):
         return got
 
 
-def test_rw_v16_a_count_beyond_float_range_is_counted_and_is_the_maximum(rs, monkeypatch):
+def test_rw_v16_a_count_beyond_float_range_never_ends_the_count(rs, monkeypatch):
+    # rx W7: the record holding BIG is outside its stored shape, so its game is unreadable (the live pass's
+    # shape check, test_review_calibrate_rx_cal.py); the walk goes on and counts the quiet game exactly
     tally = _walk(rs, [rcs.KEY_GAP, rcs.KEY_QUIET], monkeypatch, _HugeSession)
     sp = tally.spread["seat.decided_hits"]
-    # four seats read, four numbers counted: BIG, 7 and the two second seats' 21
-    assert (sp["present"], sp["n"]) == (4, 4), sp
-    assert type(sp["max"]) is int and sp["max"] == BIG, sp["max"] == BIG
-    assert sorted(sp["values"]) == [7, 21, 21, BIG]
+    assert (sp["present"], sp["n"], sp["max"]) == (2, 2, 21), sp
     lines = rc.calibrate_render(tally)
-    assert "measure seat.decided_hits present=4 p50=21 p90=1e+400 p95=1e+400 p99=1e+400 max=1e+400" in lines, \
+    assert "measure seat.decided_hits present=2 p50=7 p90=21 p95=21 p99=21 max=21" in lines, \
         [ln for ln in lines if "decided" in ln]
-    # the rule lines stay the evaluator's: every game evaluated, the gap rule fired on both, no error
-    got = base.counts(tally)
-    assert got.get(kit.ID_GAP) == (2, 2, 0) and got.get(kit.ID_NOT_GAP) == (2, 2, 0), got
 
 
 def test_rw_v16_ordinary_counts_are_shown_as_before_control(rs, monkeypatch):
@@ -195,7 +191,14 @@ def test_rw_w36_a_stop_during_the_second_call_keeps_the_prefix_and_ends_non_zero
 
 def test_rw_w36_a_stream_that_takes_all_is_one_write_control(monkeypatch):
     whole = _whole(monkeypatch)
-    for cap in ("none", 10 ** 9):
-        out = _ShortOut(cap)
-        code, lines, outside = _cli(monkeypatch, out)
-        assert (code, out.calls, "".join(out.taken)) == (0, [whole], whole), (cap, code, len(out.calls))
+    out = _ShortOut(10 ** 9)
+    code, lines, outside = _cli(monkeypatch, out)
+    assert (code, out.calls, "".join(out.taken)) == (0, [whole], whole), (code, len(out.calls))
+
+
+def test_rw_w36_a_stream_that_says_none_is_one_write_and_ends_non_zero(monkeypatch):
+    # rx W36: None says nothing of how much was taken; the report is handed over once and never called delivered
+    whole = _whole(monkeypatch)
+    out = _ShortOut("none")
+    code, lines, outside = _cli(monkeypatch, out)
+    assert (code, out.calls) == (rc.EXIT_REFUSED, [whole]), (code, len(out.calls))

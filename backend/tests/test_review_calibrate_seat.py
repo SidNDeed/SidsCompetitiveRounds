@@ -50,7 +50,8 @@ def records_of(key):
         return kit.game(kit.rec(dec=[40, 2]))
     recs = kit.game()
     if key == KEY_PURGED:
-        recs[0]["rec"] = {k: v for k, v in recs[0]["rec"].items() if k != rc.se.LIST_ORDER[0]}
+        # the retention purge takes every list together (one list gone alone is outside the stored shape)
+        recs[0]["rec"] = {k: v for k, v in recs[0]["rec"].items() if k not in rc.se.LIST_ORDER}
     return recs
 
 
