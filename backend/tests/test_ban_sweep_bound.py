@@ -1420,3 +1420,21 @@ def test_r2_control_a_row_with_no_lock_word_leaves_every_count(base, tmp_path):
     a, b = _rows_by_key(ns0["rows"])[_PROBE], _rows_by_key(ns["rows"])[_PROBE]
     assert (b["verdict"], b.get("verdict_set")) == (a["verdict"], a.get("verdict_set")), b
     assert _census_line(ns["rows"]) == _census_line(ns0["rows"])
+
+
+
+def test_zz_probe_rz_tables(base):
+    import pytest as _p
+    ns, vals, _rows = base
+    out = ["CENSUS %s" % _census_line(ns["rows"])]
+    for r in sorted(ns["rows"], key=lambda r: r["place"]):
+        if r["verdict"] in ("expanded", "remaining", "judged"):
+            out.append("ROW %s | %s" % (r["verdict"], r["place"].split(": ")[0]))
+    j = JUDGED["review_calibrate.read_cohort:1833"]
+    got = {key: _digest([_value_text((vals.get(key) or {}).get("value") or "")]) for key in sorted(j["values"])}
+    out.append("COHORT_DIGESTS %s" % got)
+    out.append("COHORT_PIN %s" % j["values"])
+    for k, r in _rows_by_key(ns["rows"]).items():
+        if k.startswith("review_calibrate.read_cohort"):
+            out.append("COHORT_ROW %s %s %s" % (k, r["verdict"], sorted(r.get("judged_values", []))))
+    _p.fail("\n".join(out))

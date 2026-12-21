@@ -212,3 +212,24 @@ def test_font_binaries_are_out_of_the_walk():
         assert str(lock) in stamps, (
             "fonts are excluded from the walk AND their lock file is not "
             "stamped, so a font change during a run is invisible either way")
+
+
+
+def test_zz_probe_rz_walk():
+    stamps = ct._source_stamps()
+    total = sum(size for size, _d in stamps.values())
+    groups = {}
+    rel = []
+    for p, (size, _d) in stamps.items():
+        r = os.path.relpath(p, str(REPO)).replace(os.sep, "/")
+        rel.append((r, size))
+        parts = r.split("/")
+        g = "/".join(parts[:3]) if parts[:2] == ["backend", "api"] and len(parts) > 3 else "/".join(parts[:2])
+        n, s = groups.get(g, (0, 0))
+        groups[g] = (n + 1, s + size)
+    out = ["TOTAL %.4f MiB %d files %d bytes" % (total / 1048576.0, len(stamps), total)]
+    for g, (n, s) in sorted(groups.items(), key=lambda x: -x[1][1]):
+        out.append("GROUP %s %.3f MiB %d files" % (g, s / 1048576.0, n))
+    for r, size in sorted(rel):
+        out.append("FILE %d %s" % (size, r))
+    pytest.fail("\n".join(out))

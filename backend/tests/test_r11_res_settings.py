@@ -502,3 +502,12 @@ def test_r11_res_proc_census_diff_routes(monkeypatch):
     matched, compiled, _t = ro_covered.proc_census(rows[2:], "s1")
     assert ro_covered.proc_census_diff(matched, compiled) == (
         "compiled gone ext1 public.g(x integer) f", "gone public.f() f")
+
+
+
+def test_zz_probe_rz_settings():
+    got, _fragments = _production_settings_texts()
+    out = ["COUNT %d" % len(got)]
+    for where, sql in got:
+        out.append("STMT %s %r %r" % (where, sql, ro_covered.settings_forms([sql])))
+    pytest.fail("\n".join(out))

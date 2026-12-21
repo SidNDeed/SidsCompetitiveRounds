@@ -1199,3 +1199,12 @@ def test_ban_answers_unlabelled_are_reachable():
         assert set(coverage_gaps(server, client)) == set(saved)
     finally:
         BAN_ANSWERS_UNLABELLED.update(saved)
+
+
+
+def test_zz_probe_rz_labels():
+    import pytest as _p
+    found = composed_labels()
+    out = ["NEW %r" % (x,) for x in sorted(found - set(COMPOSED))]
+    out += ["GONE %r" % (x,) for x in sorted(set(COMPOSED) - found)]
+    _p.fail("\n".join(out) or "NONE")
