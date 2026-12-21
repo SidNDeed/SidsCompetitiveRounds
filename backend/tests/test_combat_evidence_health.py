@@ -19,6 +19,7 @@ import asyncio
 import hashlib
 import json
 import os
+import re
 import shutil
 import sys
 
@@ -206,57 +207,123 @@ def test_a2_a_float_or_a_non_finite_value_never_reaches_the_check():
 # -- T2: the wire round-trips; T3: stored as sent -------------------------------------------
 
 class _Rows:
-    """The answer of one statement on _StoreDB: no prior record, no recent ones."""
+    """The answer of one statement on _MemStore."""
+
+    def __init__(self, rows=(), scalar=None):
+        self._rows, self._scalar = list(rows), scalar
 
     def mappings(self):
         return self
 
     def first(self):
-        return None
+        return self._rows[0] if self._rows else None
 
     def scalar_one(self):
-        return 0
+        return self._scalar
 
 
-class _StoreDB:
-    """Records every statement the route's store_record executes, with its
-    parameters, so a test can read the INSERT that would have been written."""
+def _split_top(s):
+    """s split at its top-level commas (outside parentheses and quoted literals)."""
+    out, depth, quoted, cur = [], 0, False, ""
+    for ch in s:
+        if ch == "'":
+            quoted = not quoted
+        elif not quoted and ch == "(":
+            depth += 1
+        elif not quoted and ch == ")":
+            depth -= 1
+        if ch == "," and depth == 0 and not quoted:
+            out.append(cur.strip())
+            cur = ""
+        else:
+            cur += ch
+    out.append(cur.strip())
+    return out
+
+
+def _sql_value(expr, params):
+    """The value one VALUES expression writes, as PostgreSQL stores it: a bind
+    parameter, a quoted literal, an integer, or a CAST of one (jsonb is parsed,
+    as a jsonb column holds the JSON value). Any other expression is refused, so
+    a statement this store cannot read can never pass for a faithful one."""
+    m = re.fullmatch(r"CAST\((.*) AS (\w+)\)", expr, re.S)
+    if m:
+        v, typ = _sql_value(m.group(1).strip(), params), m.group(2).lower()
+        if typ == "jsonb":
+            return json.loads(v)
+        if typ in ("smallint", "int", "integer", "bigint"):
+            return int(v)
+        if typ == "text":
+            return str(v)
+        raise AssertionError("cast to %s not modelled" % typ)
+    m = re.fullmatch(r":(\w+)", expr)
+    if m:
+        return params[m.group(1)]
+    m = re.fullmatch(r"'((?:[^']|'')*)'", expr, re.S)
+    if m:
+        return m.group(1).replace("''", "'")
+    if re.fullmatch(r"-?\d+", expr):
+        return int(expr)
+    raise AssertionError("expression not modelled: %r" % expr)
+
+
+class _MemStore:
+    """An in-memory combat_evidence table that persists what each INSERT writes
+    (lane HD3): the statement text is read, column by column, so the stored row
+    is what the SQL puts there, not what was bound. The store's other statements
+    (its lock, the prior-row lookup, the hourly count) read the stored rows."""
 
     def __init__(self):
-        self.calls = []
+        self.rows = []
         self.commits = 0
 
     async def execute(self, stmt, params=None):
-        self.calls.append((" ".join(str(stmt).split()), dict(params or {})))
-        return _Rows()
+        s, p = " ".join(str(stmt).split()), dict(params or {})
+        if s.startswith("SELECT pg_advisory_xact_lock("):
+            return _Rows()
+        if s.startswith("SELECT id, attach_key, other_player_id, payload_sha256 FROM combat_evidence WHERE "
+                        "stable_game_key = :k AND seat_player_id = :s"):
+            return _Rows([r for r in self.rows if r["stable_game_key"] == p["k"] and r["seat_player_id"] == p["s"]])
+        if s.startswith("SELECT count(*) FROM combat_evidence WHERE seat_player_id = :s"):
+            return _Rows(scalar=sum(1 for r in self.rows if r["seat_player_id"] == p["s"]))
+        m = re.fullmatch(r"INSERT INTO combat_evidence \(([^)]*)\) VALUES \((.*)\)", s, re.S)
+        if m:
+            cols = [c.strip() for c in m.group(1).split(",")]
+            vals = _split_top(m.group(2))
+            assert len(cols) == len(vals), (cols, vals)
+            row = {c: _sql_value(v, p) for c, v in zip(cols, vals)}
+            row["id"] = len(self.rows) + 1
+            self.rows.append(row)
+            return _Rows()
+        raise AssertionError("statement not modelled: %s" % s[:120])
 
     async def commit(self):
         self.commits += 1
 
 
 def _stored(env, rec, store=None):
-    """The parameters of the one INSERT the route's store writes for (env, rec)."""
-    db = _StoreDB()
+    """The row the route's store persists for (env, rec), read back from the table."""
+    db = _MemStore()
     answer = asyncio.run((store or ce.store_record)(db, env, rec, 11, 22, "1.41.0"))
-    ins = [p for s, p in db.calls if s.startswith("INSERT INTO combat_evidence ")]
-    assert answer == {"status": "recorded"} and len(ins) == 1 and db.commits == 1, (answer, len(ins), db.commits)
-    return ins[0]
+    assert answer == {"status": "recorded"} and len(db.rows) == 1 and db.commits == 1, (answer, len(db.rows), db.commits)
+    return db.rows[0]
 
 
 def _stored_as_sent(rec, parse, text=None, store=None):
-    """Whether the record the route stores is the record as sent (lane HD2: read
-    from the INSERT the route's own store_record writes, not from the parse): the
-    stored payload is the sent bytes, and as JSON the parse's value; the stored
-    digest and length are the sent bytes'; the consts column is the record's."""
+    """Whether the record the route stores is the record as sent, read from the
+    STORED row (lane HD3: the row _MemStore persists from the INSERT's own text,
+    not the bound parameters): the stored payload is the sent record's JSON value
+    and the parse's; the stored digest and length are the sent bytes'; the consts
+    column is the record's."""
     sent = cm.budget_record(rec) if text is None else text          # the text fx.envelope sends by default
     env = ce.parse_envelope(fx.envelope(rec, text=sent))
     got = parse(env)
-    ins = _stored(env, got, store)
+    row = _stored(env, got, store)
     raw = sent.encode("ascii")
     return (got == json.loads(sent) and env["record_bytes"] == raw
-            and ins["p"] == sent and json.loads(ins["p"]) == got
-            and ins["dg"] == hashlib.sha256(raw).hexdigest() and ins["n"] == len(raw)
-            and ins["cv"] == rec["consts"])
+            and row["payload"] == json.loads(sent) and row["payload"] == got
+            and row["payload_sha256"] == hashlib.sha256(raw).hexdigest() and row["payload_bytes"] == len(raw)
+            and row["consts_version"] == rec["consts"])
 
 
 def test_a2_t2_t3_old_and_new_records_round_trip_and_are_stored_as_sent():
@@ -292,15 +359,36 @@ async def _store_empty(db, env, rec, *rest):
     return await ce.store_record(db, dict(env, record_text="{}"), rec, *rest)
 
 
-async def _store_reserialized(db, env, rec, *rest):
-    """A store that writes its own serialization of the parse, not the sent text."""
-    return await ce.store_record(db, dict(env, record_text=json.dumps(rec)), rec, *rest)
+async def _store_sql_empty(db, env, rec, *rest):
+    """Lane HD3's mutant: the route's own store, its INSERT writing `{}` as the
+    payload while it still binds the sent text as :p (the SQL, not the parameters)."""
+    real = ce.text
+
+    def text_empty(sql):
+        return real(sql.replace("CAST(:p AS jsonb)", "CAST('{}' AS jsonb)"))
+
+    ce.text = text_empty
+    try:
+        return await ce.store_record(db, env, rec, *rest)
+    finally:
+        ce.text = real
 
 
-@pytest.mark.parametrize("store", [_store_empty, _store_reserialized], ids=["empty", "reserialized"])
+async def _store_empty_a2_only(db, env, rec, *rest):
+    """`{}` written only for a record with A2 rows (the payload still bound)."""
+    if not cm.health_rows(rec):
+        return await ce.store_record(db, env, rec, *rest)
+    return await _store_sql_empty(db, env, rec, *rest)
+
+
+@pytest.mark.parametrize("store", [_store_empty, _store_sql_empty, _store_empty_a2_only],
+                         ids=["empty", "sql_empty", "sql_empty_a2_only"])
 def test_a2_mutant_t3_a_store_that_writes_other_text_is_seen(store):
-    """Lane HD2: a store writing `{}` (or any text but the sent bytes) turns the
-    stored-as-sent check red, for the synthetic pair and every client record."""
+    """Lanes HD2, HD3: a store writing `{}` (through its parameters, or through its
+    SQL with the parameters untouched) turns the stored-as-sent check red, for the
+    synthetic pair and every client record. (A reserialization of the same value
+    is not a mutant: the jsonb column holds the JSON value, not its bytes; the
+    bytes are held by the stored digest and length.)"""
     v, _s = _pair()
     assert _stored_as_sent(v, ce.parse_record)                      # control
     assert not _stored_as_sent(v, ce.parse_record, store=store)
@@ -308,6 +396,27 @@ def test_a2_mutant_t3_a_store_that_writes_other_text_is_seen(store):
         raw, rec = _a2_fixture(name)
         assert _stored_as_sent(rec, ce.parse_record, text=raw.decode("ascii")), name
         assert not _stored_as_sent(rec, ce.parse_record, text=raw.decode("ascii"), store=store), name
+
+
+def test_a2_mutant_t3_the_parameter_reading_check_misses_the_sql_mutant():
+    """Lane HD3's red case: the HD2 check (the INSERT's bound parameters) stays
+    green under the SQL `{}` mutant; the stored-row check above is what sees it."""
+    v, _s = _pair()
+    sent = cm.budget_record(v)
+    env = ce.parse_envelope(fx.envelope(v, text=sent))
+    got = ce.parse_record(env)
+    seen = []
+
+    class Recording(_MemStore):
+        async def execute(self, stmt, params=None):
+            seen.append((" ".join(str(stmt).split()), dict(params or {})))
+            return await super().execute(stmt, params)
+
+    db = Recording()
+    asyncio.run(_store_sql_empty(db, env, got, 11, 22, "1.41.0"))
+    bound = [p for s, p in seen if s.startswith("INSERT INTO combat_evidence ")][0]
+    assert bound["p"] == sent                                       # the parameters look faithful
+    assert db.rows[0]["payload"] == {}                              # the stored row is not
 
 
 # -- T4: nothing moves ----------------------------------------------------------------
@@ -521,7 +630,7 @@ def test_a2_the_client_records_pass_the_check_under_the_second_amendment():
         assert cm.section_faults(rec) == [], name
         env = ce.parse_envelope(fx.envelope(rec, text=raw.decode("ascii")))
         assert ce.parse_record(env) == rec, name                    # the route's parse accepts it
-        assert _stored_as_sent(rec, ce.parse_record, text=raw.decode("ascii")), name   # and its store writes the sent bytes
+        assert _stored_as_sent(rec, ce.parse_record, text=raw.decode("ascii")), name   # and its stored row is the sent record
         n += 1
     assert n == 7
     print("\nPROOF SIZE a2 client records: %d records (1f0f79bb, sha256-pinned) accepted under A2" % n)
