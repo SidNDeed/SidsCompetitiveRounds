@@ -91,7 +91,10 @@ async def _game(sm, lo, hi):
 
 
 async def _record(sm, rid, key, room, seat, other):
-    p = json.dumps({})
+    # rw SV5: the identity record's ONE stored shape check reads every key, so an empty object is a faulty
+    # record and its game is marked unreadable; these tests need a record the pass reads, so a whole one
+    import identity_clock_fixtures as icf
+    p = json.dumps(icf.base_record())
     async with sm() as db:
         await db.execute(text(
             "INSERT INTO identity_clock_evidence (id, stable_game_key, attach_key, seat_player_id, "

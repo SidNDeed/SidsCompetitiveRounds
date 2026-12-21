@@ -43,8 +43,11 @@ async def _day_games(sm, a_id, b_id):
 
 
 async def _fresh(sm):
+    # rw SV5 (revision order, migration 446): review_rev_order keeps every revision that held the cursor,
+    # retired once another took it, and a retired revision changes nothing. These tests run the module's
+    # shadow and armed revisions in turn, so each starts with no revision order, as on a new database
     async with sm() as db:
-        for t in ("review_judged", "review_seen", "review_sitting_dirty", "review_cursor",
+        for t in ("review_judged", "review_seen", "review_sitting_dirty", "review_cursor", "review_rev_order",
                   "seat_evidence_findings", "matches"):
             await db.execute(text("DELETE FROM %s" % t))
         await db.commit()

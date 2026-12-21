@@ -102,8 +102,8 @@ R_OLD = "r0d0c0099"
 R_SEAT_B, R_SEAT_C = "r0d0c0008", "r0d0c0009"
 
 RULES = [
-    # MR2: b4.hand.n, the count of cards in the offered hand (the finding stores n = 11): b4.hand.size is a
-    # yes/no measure that no value passes `gt 9` for, which the filing reads as requiring none (WD4)
+    # MR2: b4.hand.n, the count of cards in the offered hand (the finding stores n = 11). rw: b4.hand.n is a
+    # context measure, so this check, reading nothing else, is filed under `other` (context does not file)
     _Rule(id=R_CARD, scope="card", post=True, when=_cmp("b4.hand.n", "gt", 9),
           show=[("n", _m("b4.hand.n"))]),
     _Rule(id=R_COMBAT, scope="combat", when=_cmp("b2.refill.made_up", "lt", 1),
@@ -219,7 +219,9 @@ def _assert_empty_reads(live):
     assert ov["history"]["findings"] == 0 and ov["plugins"] == []
     st, ch = _get(live, "cheats")
     assert st == 200, ch
-    assert ch["games_ended"] == 0 and len(ch["cheats"]) == 10
+    # rw M1: ten cheats plus "Several checks" (a check whose measures belong to more than one cheat)
+    assert ch["games_ended"] == 0 and len(ch["cheats"]) == 11
+    assert [c["key"] for c in ch["cheats"]][-2:] == ["several", "other"], [c["key"] for c in ch["cheats"]]
     assert all(c["games_fired"] == 0 and c["findings"] == 0 for c in ch["cheats"])
     st, fi = _get(live, "findings")
     assert st == 200, fi
@@ -407,12 +409,15 @@ def test_each_read_answers_200_over_the_data_set(live, data):
     assert st == 200 and _rules_of(flags["items"]) == [R_CARD]
     st, page = _get(live, "findings", limit="1")
     assert st == 200 and len(page["items"]) == 1 and page["next_before"] == page["items"][0]["id"]
-    # ru U17: R_WIT tests the recording player's own ic.seat.gdig_not_ok and names the OTHER player
-    # (key `witness`), so that measure never files it against the player it names: it is `other`
+    # rw M1 (filing by bound, replacing ru U17's side probing): a check is filed under one cheat when every
+    # measure its rule reads belongs to that cheat, whatever player its finding names. R_WIT reads only
+    # ic.seat.gdig_not_ok (its `witness` key names the other player), as R_SEAT does: modified_client too
     st, mc = _get(live, "findings", cheat="modified_client")
-    assert st == 200 and _rules_of(mc["items"]) == sorted([R_SEAT, R_PLUG, R_SEAT])
+    assert st == 200 and _rules_of(mc["items"]) == sorted([R_SEAT, R_WIT, R_PLUG, R_SEAT])
+    # rw (context measures do not file, ruled 2026-12-20): R_CARD reads only b4.hand.n, a context measure
+    # (the hand's size; b4.hand.size is the evidence), so it is filed under `other`
     st, other = _get(live, "findings", cheat="other")
-    assert st == 200 and _rules_of(other["items"]) == [R_WIT]
+    assert st == 200 and _rules_of(other["items"]) == [R_CARD]
     st, one = _get(live, "findings", rule=R_SIT, player=data.sb)
     assert st == 200 and _rules_of(one["items"]) == [R_SIT]
 
@@ -433,12 +438,13 @@ def test_z5_b_each_cheats_games_fired_lies_between_its_checks_max_and_sum(live, 
         assert all(isinstance(g, int) for g in gs), (c["key"], gs)
         assert max(gs, default=0) <= c["games_fired"] <= sum(gs), (c["key"], c["games_fired"], gs)
         rows[c["key"]] = (c["games_fired"], max(gs, default=0), sum(gs))
-    assert len(rows) == 10
-    # not vacuous: modified_client's checks fire on G1 and G2 (R_SEAT on both, R_PLUG on G1): max 2 and
-    # sum 3, and the cheat counts the two distinct games. R_WIT (G1) is filed `other` under ru U17 (the
-    # recorder's own measure never files a check against the other player its finding names): one game
-    assert rows["modified_client"] == (2, 2, 3)
-    assert rows["other"] == (1, 1, 1)
+    assert len(rows) == 11                     # rw M1: ten cheats plus "several"
+    # not vacuous: modified_client's checks fire on G1 and G2 (R_SEAT on both, R_PLUG and R_WIT on G1):
+    # max 2 and sum 4, and the cheat counts the two distinct games. rw M1: R_WIT reads only the
+    # modified_client measure ic.seat.gdig_not_ok, so it is filed there (no side probing any more)
+    assert rows["modified_client"] == (2, 2, 4)
+    # R_CARD (G1 only) reads only the context measure b4.hand.n: filed `other` (context measures do not file)
+    assert rows["other"] == (1, 1, 1) and rows["several"] == (0, 0, 0) and rows["extra_cards"] == (0, 0, 0)
     # the sitting finding on G3 (the sitting pass took no game in) is a finding of its cheat and no game
     sit = next(c for c in ch["cheats"] if any(k["rule_id"] == R_SIT for k in c["checks"]))
     doc = next(k for k in sit["checks"] if k["rule_id"] == R_SIT)

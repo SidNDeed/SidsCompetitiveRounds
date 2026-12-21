@@ -17,7 +17,7 @@ sys.path.insert(0, HERE)
 import identity_clock_evidence as ice  # noqa: E402
 import seat_evidence as se  # noqa: E402
 from test_admin_cheat_page_r2_G_db import REV  # noqa: E402
-from test_admin_cheat_page_rt_sv_g_db import BIG, FINE, _game, _rec, live  # noqa: E402,F401  (live: the fixture)
+from test_admin_cheat_page_rt_sv_g_db import BIG, FINE, FULL, _game, _rec, live  # noqa: E402,F401  (live: the fixture)
 
 SEAT_STRING = '"{\\"drift\\": [1, 0, 0], \\"other_build\\": \\"made-up\\"}"'   # a JSON string, as stored
 
@@ -80,7 +80,9 @@ def test_ru_35s_finding_details_stored_as_a_string_stay_that_string(live, lane):
 def test_ru_35s_an_object_record_is_shown_as_stored_control(live):
     _s, _mid, key = _game(live, "seat")
     (g,) = _db(live, lambda db: se.admin_view(db, stable_game_key=key))["games"]
-    assert all(r["record"] == {"drift": [3, 0, 0]} for r in g["records"]) and "compared_records" not in g
+    # rw SV5: the record is a whole fixture record (the one stored shape check reads every key)
+    assert len(g["records"]) == 2 and all(r["record"] == FULL["seat"] for r in g["records"])
+    assert all("record_unreadable" not in r for r in g["records"]) and "compared_records" not in g
 
 
 # -- ice_views: the seat record's relayed build is read from an object only --------------------------------------

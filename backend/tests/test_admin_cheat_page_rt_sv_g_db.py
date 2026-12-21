@@ -23,8 +23,34 @@ from test_admin_cheat_page_r2_G_db import (  # noqa: E402,F401  (live: the modul
     EVIDENCE, EXTRA, LANES, R_ONE, R_TWO, REV, Seed, _get, live)
 
 BIG = "9" * 5000
-FINE = {"seat": '{"drift": [3, 0, 0]}', "card": '{"made_up": 1}', "combat": '{"made_up": 1}',
-        "identity_clock": '{"made_up": 1}'}
+
+
+def _whole(lane):
+    """A whole fixture record of `lane`, one its stored shape check accepts (rw SV5: ONE stored shape
+    check per record type reads every key, so a partial object is a faulty record)."""
+    import card_revision_kit as ck
+    import combat_evidence_fixtures as cbf
+    import identity_clock_fixtures as icf
+    import seat_evidence_fixtures as sfx
+    return {"seat": sfx.base_record, "identity_clock": icf.base_record, "combat": cbf.empty_record,
+            "card": lambda: ck.fixture_record("full_game")}[lane]()
+
+
+FULL = {lane: _whole(lane) for lane in LANES}
+FINE = {lane: json.dumps(FULL[lane]) for lane in LANES}
+# the seat record's event lists (seat_evidence.LIST_ORDER), written out: a seat view's aggregate is the
+# record without them
+SEAT_LISTS = ("blk_sent", "hit_recv", "blk_recv", "hit_sent", "age_b")
+
+
+def seat_aggregate(rec):
+    """The seat comparison's aggregate of a readable record: every field but its event lists."""
+    return {k: v for k, v in rec.items() if k not in SEAT_LISTS}
+
+
+def whole(lane, **over):
+    """FINE[lane] with the fields `over` replaced, as stored JSON text."""
+    return json.dumps(dict(FULL[lane], **over))
 
 
 def _rec(s, lane, key, room, seat, other, payload):
@@ -76,8 +102,12 @@ def test_rt_10_an_overlong_stored_integer_leaves_the_lane_and_its_findings_shown
     view, g, recs = _view(live, mid, lane)
     shown = {f["rule_id"]: f["details"] for f in g["findings"]}
     assert shown == {R_ONE: {"items": [{"ms": None}]}, R_TWO: {"items": [{"ms": 4}]}}
-    assert recs[live.ids["shi"]]["record"] == dict(json.loads(FINE[lane]), big=None)
-    assert recs[live.ids["slo"]]["record"] == json.loads(FINE[lane]) and view["records_unreadable"] == 0
+    # the overlong integer is shown as null; the key it sits under is outside the record's layout, so
+    # that record is faulty (rw SV5: no other key) and marked, alone: its whole partner stays readable
+    assert recs[live.ids["shi"]]["record"] == dict(FULL[lane], big=None)
+    assert recs[live.ids["shi"]]["record_unreadable"] is True
+    assert recs[live.ids["slo"]]["record"] == FULL[lane] and "record_unreadable" not in recs[live.ids["slo"]]
+    assert view["records_unreadable"] == 1
 
 
 def test_rt_10_no_statement_of_a_view_hands_the_driver_a_json_column(live, monkeypatch):
@@ -120,7 +150,7 @@ def test_rt_13_a_record_that_is_no_object_is_shown_as_stored_and_the_lane_stays(
     view, g, recs = _view(live, mid, lane)
     bad, good = recs[live.ids["shi"]], recs[live.ids["slo"]]
     assert bad["record"] == json.loads(payload) and bad["record_unreadable"] is True, bad
-    assert good["record"] == json.loads(FINE[lane]) and "record_unreadable" not in good
+    assert good["record"] == FULL[lane] and "record_unreadable" not in good
     assert view["records_unreadable"] == 1 and [f["rule_id"] for f in g["findings"]] == [R_ONE]
 
 
@@ -132,9 +162,14 @@ def test_rt_13_two_records_that_are_no_objects_leave_the_lane_shown(live, lane):
     assert (recs[live.ids["slo"]]["record"], recs[live.ids["shi"]]["record"]) == (7, "words")
 
 
-@pytest.mark.parametrize("lane,wrong", [("identity_clock", '{"pt_s": 5}'),
-                                        ("card", '{"cards": 1, "held0": 1, "ph": 1, "hd": 1, "ap": 1}')])
-def test_rt_13_a_wrong_type_inside_a_record_costs_that_record_alone(live, lane, wrong):
+@pytest.mark.parametrize("lane,fields", [("identity_clock", {"pt_s": 5}),
+                                         ("card", {"cards": 1, "held0": 1, "ph": 1, "hd": 1, "ap": 1})],
+                         ids=["identity_clock", "card"])
+def test_rt_13_a_wrong_type_inside_a_record_costs_that_record_alone(live, lane, fields):
+    # rw SV5: a whole record with these fields of the wrong type (an integer where the layout holds a list
+    # or an object), so the fault is inside the record, not a missing key
+    assert set(fields) <= set(FULL[lane]), sorted(set(fields) - set(FULL[lane]))
+    wrong = whole(lane, **fields)
     _s, mid, _key = _game(live, lane, hi_payload=wrong)
     view, _g, recs = _view(live, mid, lane)
     assert recs[live.ids["shi"]]["record"] == json.loads(wrong)
@@ -145,9 +180,9 @@ def test_rt_13_a_wrong_type_inside_a_record_costs_that_record_alone(live, lane, 
 def test_rt_13_ru_3_the_record_outside_its_field_check_alone_is_left_out_of_the_comparison(live):
     # ru U3: each record is read alone against its lane's field checks (cp_record_fault): the one whose
     # `drift` is a number is unreadable, its partner's healthy record stays in the comparison
-    _s, mid, _key = _game(live, "seat", hi_payload='{"drift": 7}')
+    _s, mid, _key = _game(live, "seat", hi_payload=whole("seat", drift=7))
     view, g, recs = _view(live, mid, "seat")
-    assert [recs[live.ids[x]]["record"] for x in ("slo", "shi")] == [{"drift": [3, 0, 0]}, {"drift": 7}]
+    assert [recs[live.ids[x]]["record"] for x in ("slo", "shi")] == [FULL["seat"], dict(FULL["seat"], drift=7)]
     assert recs[live.ids["shi"]]["record_unreadable"] is True and "record_unreadable" not in recs[live.ids["slo"]]
     assert view["records_unreadable"] == 1 and g["comparison"]["records"] == 1, (view["records_unreadable"],
                                                                                  g["comparison"])

@@ -22,7 +22,11 @@ import combat_evidence as cbe  # noqa: E402
 import identity_clock_evidence as ice  # noqa: E402
 import seat_evidence as se  # noqa: E402
 from test_admin_cheat_page_r2_G_db import REV  # noqa: E402
-from test_admin_cheat_page_rt_sv_g_db import BIG, FINE, _find, _game, _rec, _view, live  # noqa: E402,F401
+from test_admin_cheat_page_rt_sv_g_db import (  # noqa: E402,F401
+    BIG, FINE, FULL, _find, _game, _rec, _view, live, seat_aggregate, whole)
+
+# rw SV5: ONE stored shape check per record type reads the whole record; the readable records below are
+# whole fixture records (FINE, FULL), the faulty ones stay as they were
 
 SEAT_STRING = '"{\\"drift\\": [1, 0, 0], \\"other_build\\": \\"made-up\\"}"'   # a JSON string, as stored
 NOT_OBJECTS = [SEAT_STRING, "[]", "7", '{"drift": [1, 0, 0], "big": %s}' % BIG]
@@ -108,7 +112,8 @@ def test_rv_21_26_the_seat_pass_marks_the_game_and_keeps_its_findings(live, stor
     assert s._do("SELECT count(*) FROM seat_evidence_findings WHERE id = :i", {"i": fid}) == 1
 
 
-WITH_LISTS = '{"drift": [3, 0, 0], "blk_sent": [], "hit_recv": [], "blk_recv": [], "hit_sent": [], "age_b": []}'
+WITH_LISTS = FINE["seat"]                     # a whole seat record, its five event lists present
+assert all(k in FULL["seat"] for k in ("blk_sent", "hit_recv", "blk_recv", "hit_sent", "age_b"))
 
 
 def test_rv_21_object_records_are_evaluated_as_before_control(live):
@@ -179,10 +184,11 @@ def test_rv_23_an_unreadable_relaying_seat_record_marks_the_game_not_no_build(li
 
 
 def test_rv_23_a_readable_relaying_seat_record_relays_its_build_control(live):
-    s, _mid, key = _ice_game(live, relay='{"drift": [1, 0, 0], "other_build": "made-up"}')
+    build = "9.9.9|STANDALONE|abcdef999999"               # a made-up build in the record's own form
+    s, _mid, key = _ice_game(live, relay=whole("seat", other_build=build))
     seen = []
     got = _db(live, lambda db: ice.ice_evaluate_one(db, key, s.lo, s.hi, {}, _ice_rs(seen)))
-    assert got[0] in ("final", "evaluated") and seen and "made-up" in seen[0], (got, seen)
+    assert got[0] in ("final", "evaluated") and seen and build in seen[0], (got, seen)
 
 
 def test_rv_23_no_seat_record_at_all_relays_no_build_control(live):
@@ -206,7 +212,7 @@ def test_rv_28_the_seat_view_puts_the_healthy_aggregate_in_its_own_slot(live, ba
     g = _standalone(live, "seat", key)
     assert g["records"][0]["record_unreadable"] is True and "record_unreadable" not in g["records"][1], g["records"]
     comp = g["comparison"]
-    assert comp["records"] == 1 and comp["aggregates"] == [None, {"drift": [3, 0, 0]}], comp
+    assert comp["records"] == 1 and comp["aggregates"] == [None, seat_aggregate(FULL["seat"])], comp
     assert [c["victim_index"] for c in comp["case_table"]] == [1] and g["compared_records"] == [1], g
 
 
@@ -214,7 +220,8 @@ def test_rv_28_two_healthy_records_keep_their_slots_control(live):
     _s, _mid, key = _game(live, "seat")
     g = _standalone(live, "seat", key)
     comp = g["comparison"]
-    assert comp["aggregates"] == [{"drift": [3, 0, 0]}, {"drift": [3, 0, 0]}] and "compared_records" not in g
+    agg = seat_aggregate(FULL["seat"])
+    assert comp["aggregates"] == [agg, agg] and "compared_records" not in g
     assert [c["victim_index"] for c in comp["case_table"]] == [0, 1]
 
 
@@ -224,7 +231,10 @@ def test_rv_27_the_identity_view_puts_the_healthy_fit_at_its_own_index(live, bad
     g = _standalone(live, "identity_clock", key)
     assert g["records"][0]["record_unreadable"] is True and "record_unreadable" not in g["records"][1]
     assert [f["seat_index"] for f in g["fits"]] == [1] and g["compared_records"] == [1], g
-    assert all(p["seat"] == 1 for p in g["points"]), g["points"]
+    # every point names the healthy record (index 1) or, for a point only the healthy record saw of its
+    # partner (whose record was set aside), no record (identity_clock_measures: seat None); never index 0
+    assert any(p["seat"] == 1 for p in g["points"]), g["points"]
+    assert all(p["seat"] == 1 or (p["seat"] is None and p["own"] is None) for p in g["points"]), g["points"]
 
 
 def test_rv_3_the_full_view_keeps_the_healthy_partner_of_a_record_without_drift(live):
@@ -235,7 +245,7 @@ def test_rv_3_the_full_view_keeps_the_healthy_partner_of_a_record_without_drift(
     assert g["comparison"]["records"] == 1, g["comparison"]
     lo_at = [r["seat_steam_id"] for r in g["records"]].index(live.ids["slo"])
     assert g["comparison"]["aggregates"][lo_at] is None
-    assert g["comparison"]["aggregates"][1 - lo_at] == {"drift": [3, 0, 0]}
+    assert g["comparison"]["aggregates"][1 - lo_at] == seat_aggregate(FULL["seat"])
 
 
 # -- V46, V47: the standalone card and combat views decode a finding's details once ------------------------------
