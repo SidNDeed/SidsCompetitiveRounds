@@ -15,6 +15,7 @@ under A2) are carried in fixtures/combat_evidence_a2, each pinned by sha256,
 and checked in the last section.
 """
 
+import asyncio
 import hashlib
 import json
 import os
@@ -204,12 +205,58 @@ def test_a2_a_float_or_a_non_finite_value_never_reaches_the_check():
 
 # -- T2: the wire round-trips; T3: stored as sent -------------------------------------------
 
-def _stored_as_sent(rec, parse):
-    """Whether the record the route stores (`parse`'s value, and the bytes the
-    store hashes) is the record as sent: the same value, the same bytes."""
-    env = ce.parse_envelope(fx.envelope(rec))
+class _Rows:
+    """The answer of one statement on _StoreDB: no prior record, no recent ones."""
+
+    def mappings(self):
+        return self
+
+    def first(self):
+        return None
+
+    def scalar_one(self):
+        return 0
+
+
+class _StoreDB:
+    """Records every statement the route's store_record executes, with its
+    parameters, so a test can read the INSERT that would have been written."""
+
+    def __init__(self):
+        self.calls = []
+        self.commits = 0
+
+    async def execute(self, stmt, params=None):
+        self.calls.append((" ".join(str(stmt).split()), dict(params or {})))
+        return _Rows()
+
+    async def commit(self):
+        self.commits += 1
+
+
+def _stored(env, rec, store=None):
+    """The parameters of the one INSERT the route's store writes for (env, rec)."""
+    db = _StoreDB()
+    answer = asyncio.run((store or ce.store_record)(db, env, rec, 11, 22, "1.41.0"))
+    ins = [p for s, p in db.calls if s.startswith("INSERT INTO combat_evidence ")]
+    assert answer == {"status": "recorded"} and len(ins) == 1 and db.commits == 1, (answer, len(ins), db.commits)
+    return ins[0]
+
+
+def _stored_as_sent(rec, parse, text=None, store=None):
+    """Whether the record the route stores is the record as sent (lane HD2: read
+    from the INSERT the route's own store_record writes, not from the parse): the
+    stored payload is the sent bytes, and as JSON the parse's value; the stored
+    digest and length are the sent bytes'; the consts column is the record's."""
+    sent = cm.budget_record(rec) if text is None else text          # the text fx.envelope sends by default
+    env = ce.parse_envelope(fx.envelope(rec, text=sent))
     got = parse(env)
-    return got == json.loads(env["record_text"]) and env["record_bytes"] == env["record_text"].encode("ascii")
+    ins = _stored(env, got, store)
+    raw = sent.encode("ascii")
+    return (got == json.loads(sent) and env["record_bytes"] == raw
+            and ins["p"] == sent and json.loads(ins["p"]) == got
+            and ins["dg"] == hashlib.sha256(raw).hexdigest() and ins["n"] == len(raw)
+            and ins["cv"] == rec["consts"])
 
 
 def test_a2_t2_t3_old_and_new_records_round_trip_and_are_stored_as_sent():
@@ -240,6 +287,29 @@ def test_a2_mutant_t3_values_dropped_at_the_parse_are_seen():
     assert not _stored_as_sent(v, dropping)
 
 
+async def _store_empty(db, env, rec, *rest):
+    """A store that writes `{}` where the sent record belongs (lane HD2's mutant)."""
+    return await ce.store_record(db, dict(env, record_text="{}"), rec, *rest)
+
+
+async def _store_reserialized(db, env, rec, *rest):
+    """A store that writes its own serialization of the parse, not the sent text."""
+    return await ce.store_record(db, dict(env, record_text=json.dumps(rec)), rec, *rest)
+
+
+@pytest.mark.parametrize("store", [_store_empty, _store_reserialized], ids=["empty", "reserialized"])
+def test_a2_mutant_t3_a_store_that_writes_other_text_is_seen(store):
+    """Lane HD2: a store writing `{}` (or any text but the sent bytes) turns the
+    stored-as-sent check red, for the synthetic pair and every client record."""
+    v, _s = _pair()
+    assert _stored_as_sent(v, ce.parse_record)                      # control
+    assert not _stored_as_sent(v, ce.parse_record, store=store)
+    for name in sorted(A2_PINS):
+        raw, rec = _a2_fixture(name)
+        assert _stored_as_sent(rec, ce.parse_record, text=raw.decode("ascii")), name
+        assert not _stored_as_sent(rec, ce.parse_record, text=raw.decode("ascii"), store=store), name
+
+
 # -- T4: nothing moves ----------------------------------------------------------------
 
 def _answers(records):
@@ -261,19 +331,63 @@ def _answers(records):
             "contrib": json.dumps(cm.contributions(records), sort_keys=True, default=repr)}, caps
 
 
-def test_a2_t4_the_same_game_with_and_without_the_values_gives_equal_answers():
+# The caps the pair's records carry, written out: without the values 63 (push 1,
+# vchg 2, chain 4, death 8, rx 16, the first amendment 32), with them 127 (and
+# the health bit 64). Every record row of the view and every rec.caps answer
+# must be exactly this; the set-aside field is compared, not dropped (lane HD2).
+CAPS_WITHOUT, CAPS_WITH = 63, 127
+
+
+def _t4_faults():
+    """Every way the with-values game's answers differ from the without-values
+    game's, beyond the caps field (which must read CAPS_WITH against CAPS_WITHOUT
+    in every place it is answered): an empty list is the test's pass."""
     with_v, with_s = _pair(health=True)
     without_v, without_s = _pair(health=False)
     got, caps_with = _answers(fx.records(with_v, with_s))
     want, caps_without = _answers(fx.records(without_v, without_s))
-    assert got["view"] == want["view"]
-    assert got["measures"] == want["measures"]
-    assert got["contrib"] == want["contrib"]
-    assert [c & ~cm.CAPS_HEALTH for c in caps_with] == caps_without
-    assert all(c & cm.CAPS_HEALTH for c in caps_with) and not any(c & cm.CAPS_HEALTH for c in caps_without)
+    faults = [k for k in ("view", "measures", "contrib") if got[k] != want[k]]
+    n = len(caps_without)
+    if n < 4 or len(caps_with) != n:                               # two view rows and two rec.caps answers at least
+        faults.append("caps answered %d and %d times" % (len(caps_with), n))
+    if caps_with != [CAPS_WITH] * n:
+        faults.append("caps with the values %s (want %d each)" % (caps_with, CAPS_WITH))
+    if caps_without != [CAPS_WITHOUT] * n:
+        faults.append("caps without the values %s (want %d each)" % (caps_without, CAPS_WITHOUT))
+    return faults, got
+
+
+def test_a2_t4_the_same_game_with_and_without_the_values_gives_equal_answers():
+    faults, got = _t4_faults()
+    assert not faults, faults
     deaths = [m for m in got["measures"] if m.startswith("death.")]
     assert deaths and all(got["measures"][m] for m in deaths)       # the death measures ran
-    print("\nPROOF SIZE a2 t4: %d measures equal, %d of them on deaths" % (len(got["measures"]), len(deaths)))
+    print("\nPROOF SIZE a2 t4: %d measures equal, %d of them on deaths; caps %d against %d in every answer"
+          % (len(got["measures"]), len(deaths), CAPS_WITH, CAPS_WITHOUT))
+
+
+@pytest.mark.parametrize("answer", ["a2_reads_63", "a2_reads_255", "a1_reads_127"])
+def test_a2_mutant_t4_a_changed_caps_answer_is_seen(monkeypatch, answer):
+    """Lane HD2: the rec.caps measure answering a different caps (the health bit
+    dropped, a bit past caps_hi added, the health bit claimed without the values)
+    turns T4 red; the record rows' caps field alone is not what carries it."""
+    e = rm.REGISTRY["rec.caps"]
+    real = e.impl[0]
+
+    def changed(ctx, arg):
+        v = int(real(ctx, arg))
+        if answer == "a2_reads_63" and v == CAPS_WITH:
+            return CAPS_WITHOUT
+        if answer == "a2_reads_255" and v == CAPS_WITH:
+            return 255
+        if answer == "a1_reads_127" and v == CAPS_WITHOUT:
+            return CAPS_WITH
+        return v
+
+    assert not _t4_faults()[0]                                       # control: the real measure
+    monkeypatch.setattr(e, "impl", (changed,) + tuple(e.impl[1:]))
+    faults, _got = _t4_faults()
+    assert any(f.startswith("caps with") or f.startswith("caps without") for f in faults), faults
 
 
 def test_a2_mutant_t4_a_reader_that_reads_the_values_is_seen(monkeypatch):
@@ -407,6 +521,7 @@ def test_a2_the_client_records_pass_the_check_under_the_second_amendment():
         assert cm.section_faults(rec) == [], name
         env = ce.parse_envelope(fx.envelope(rec, text=raw.decode("ascii")))
         assert ce.parse_record(env) == rec, name                    # the route's parse accepts it
+        assert _stored_as_sent(rec, ce.parse_record, text=raw.decode("ascii")), name   # and its store writes the sent bytes
         n += 1
     assert n == 7
     print("\nPROOF SIZE a2 client records: %d records (1f0f79bb, sha256-pinned) accepted under A2" % n)
