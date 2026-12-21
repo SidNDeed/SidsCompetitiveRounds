@@ -76,8 +76,7 @@ RULES = [
     _Rule(id=R_PLUG, scope="identity", when=_cmp("ic.seat.plug_names", "ne", 0),
           show=[("plugins", _m("ic.seat.plug_names"))]),
     _Rule(id=R_SIT, scope="sitting",
-          sitting=(rm.Entry("sitting", "sitting.rate_vs_own", args=(("num", "side"), ("den", "side"))),
-                   {"num": "side.shots_hit", "den": "side.shots_fired"}, {}),
+          sitting=cp_active.sit_spec(["pop.reporter_is_player"]),
           show=[("r", "rate"), ("o", "own_rate")]),
     _Rule(id=R_NOTE, scope="combat", effect="note", when=_cmp("b5.contact.since_ms", "lt", 1)),
 ]
@@ -202,6 +201,10 @@ class Seed:
              "r": rule, "rev": rev, "m": mid, "d": json.dumps({"items": items}), "t": computed or self.now,
              "f": flag}))
 
+    def not_covered(self):
+        """Every game stored so far is reported by somebody else: the sitting check's filter admits none of them."""
+        self._do("UPDATE matches SET reported_by = :c", {"c": self.live.ids["c"]})
+
     def sitting(self, mid, subject_is_lo, day):
         return self.finding(R_SIT, mid, [{"subject_is_lo": subject_is_lo, "r": 0.6, "o": 0.3}],
                             scope="sitting", domain="seat", dedup="%s|%s|%s" % (self.lo, self.hi, day))
@@ -289,12 +292,7 @@ def test_r1_24_invalidated_and_casual_games_are_in_no_figure(live):
 
 # -- C2 (25) -----------------------------------------------------------------------------------------
 
-# rv (the judged base): test_r1_25_sitting_games_judged_come_from_the_sitting_pass is retired; the sitting games judged come from the pass's receipts (test_sitting_receipts_tab_rv_sv_db.py)
-
-
-def test_sitting_cursor_is_the_seat_lanes():
-    import seat_evidence as se
-    assert cp.SITTING_CURSOR == se.CURSOR == "sittings"
+# The games of a sitting check are the games its own conditions admit now: test_sitting_base_db.py.
 
 
 # -- C1 (26): the rate's base and every judged count are of the loaded revision ----------------------
@@ -390,14 +388,11 @@ def test_z3_c_games_fired_counts_only_games_of_the_checks_own_base(live):
     s.progress("combat_games", no_rev, None)
     s.finding(R_COMBAT, no_rev, [{"ms": 0}])
     s.finding(R_COMBAT, s.match(), [{"ms": 0}])     # no progress row at all
-    # the sitting check's base is the sitting pass's: one game taken in under the loaded revision
-    s._do("INSERT INTO review_cursor (name, rules_rev) VALUES ('sittings', :r)", {"r": REV})
+    # the sitting check covers the games its own conditions admit (here: the reporter is a player): only `seen`
+    s.not_covered()
     seen = s.match()
-    # rv (the judged base): the sitting check judged `seen` = its receipt under the loaded revision
-    s._do("INSERT INTO review_judged (rules_rev, rule_id, match_id) VALUES (:r, :i, CAST(:m AS uuid))",
-          {"r": REV, "i": R_SIT, "m": seen})
     s.sitting(seen, True, "2026-11-05")
-    s.sitting(judged, True, "2026-11-06")            # judged in the combat lane, not by the sitting pass
+    s.sitting(judged, True, "2026-11-06")            # judged in the combat lane, not covered by the sitting check
     docs = _docs(_get(live, "cheats"))
     d = docs[R_COMBAT]
     assert (d["games_judged_this_rule_set"], d["times_fired"], d["games_fired"], d["rate_pct"]) == (1, 4, 1, 100.0)

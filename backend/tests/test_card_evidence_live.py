@@ -1081,7 +1081,6 @@ def test_m7_a_conflict_that_waits_on_the_evaluations_row_lock_is_later_than_it_a
                     return 200
                 except ce.EvidenceRefused as r:
                     return r.status
-        await ce.se.claim_active(sm, revs.conflict.ruleset)     # rx SV7: the evaluation below judges under it
         async with sm() as hold:
             await hold.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"),
                                {"k": "card_evidence:" + str(ids[a])})

@@ -250,20 +250,6 @@ def test_rv_17_on_a_descriptor_every_byte_taken_is_the_whole_report_control(monk
     assert (used, b"".join(wrote), taken) == (0, b"line one\nreport end\n", [])
 
 
-# -- item 2: every writer of a finding's details stores an object -------------------------------------------------
-
-@pytest.mark.parametrize("value", [[{"ms": 4}], 7, "words", None], ids=["list", "number", "string", "null"])
-def test_rv_item2_a_finding_detail_that_is_no_object_is_refused_at_the_writer(value):
-    with pytest.raises(TypeError):
-        se.bounded_details(value)
-
-
-def test_rv_item2_an_object_detail_is_kept_as_before_control():
-    assert se.bounded_details({"items": [{"ms": 4}]}) == {"items": [{"ms": 4}]}
-    big = {"items": [{"ms": i} for i in range(5000)]}
-    assert se.bounded_details(big)["truncated"] is True
-
-
 # -- items 3: every position names the record it came from --------------------------------------------------------
 
 def test_rv_item3_seat_positions_name_the_listed_record():

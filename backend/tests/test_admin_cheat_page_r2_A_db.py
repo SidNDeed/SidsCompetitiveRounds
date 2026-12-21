@@ -15,6 +15,7 @@ import pytest
 from sqlalchemy import text
 
 import admin_cheat_page as cp
+import cp_active
 import identity_clock_evidence as ice
 import test_admin_cheat_page_db as dbt
 from test_admin_cheat_page_db import live  # noqa: F401  (the suite's own case and skip rule)
@@ -31,8 +32,7 @@ def _ix(rid, post=False):
 
 RULES = [_ix(R_IX), _ix(R_IXP, post=True),
          dbt._Rule(id=R_SIT, scope="sitting",
-                   sitting=(dbt.rm.Entry("sitting", "sitting.rate_vs_own", args=(("num", "side"), ("den", "side"))),
-                            {"num": "side.shots_hit", "den": "side.shots_fired"}, {}),
+                   sitting=cp_active.sit_spec(),
                    show=[("r", "rate"), ("o", "own_rate")])]
 
 
@@ -108,13 +108,6 @@ async def _record(sm, rid, key, room, seat, other):
 async def _pass(sm, key, lo, hi, rs):
     """One run of the identity pass's per-game function, in its own transaction (as ice_games_pass)."""
     async with sm() as db:
-        # rx SV7 (the one authority): the active revision's row names rs's revision, as a claim would (a pass
-        # with no rule set loaded leaves the row as it is)
-        if rs is not None:
-            await db.execute(text(
-                "INSERT INTO runtime_settings (key, value) VALUES ('review_active_rev', :v) "
-                "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value"),
-                {"v": json.dumps({"rev": rs.rev, "activated_ns": 1, "horizon_days": 30})})
         regs = await ice.ice_registries(db)
         out = await ice.ice_evaluate_one(db, key, lo, hi, regs, rs)
         await db.commit()

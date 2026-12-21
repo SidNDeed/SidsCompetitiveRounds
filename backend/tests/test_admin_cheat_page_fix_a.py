@@ -154,7 +154,7 @@ class _World:
         # lane C's whole counts beside a cut list (C5): one row with the count, not finding rows
         if sql in (cp.GAME_FINDINGS_TOTAL_SQL, cp.PLAYER_FINDINGS_TOTAL_SQL):
             return [{"n": len(self.findings)}]
-        if "FROM (SELECT * FROM seat_evidence_findings WHERE retired_reason IS NULL) f" in sql:
+        if "FROM seat_evidence_findings f" in sql:
             return self.findings
         if "identity_clock_evidence e ON e.attach_key = m.photon_room_id" in sql:
             m = self.match

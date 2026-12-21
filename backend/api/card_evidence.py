@@ -307,53 +307,13 @@ _MATCH = text(
 _WHERE_GAME = "stable_game_key = :k AND pair_lo = :lo AND pair_hi = :hi"
 
 
-def _decoded_once(row):
-    """rx (the one-decode class): a stored record decoded exactly once (se.stored_json over the row's
-    `payload_text`): a stored JSON string stays a string, and so a fault of its stored shape ("record"),
-    never an object found by decoding it a second time. One that cannot be decoded is None (the same
-    fault)."""
-    try:
-        return se.stored_json(row, "payload")
-    except se.StoredJsonUnreadable:
-        return None
-
-
 def _records(rows) -> list:
     return [{"seat": str(r["seat_player_id"]), "other": str(r["other_player_id"]),
-             "rec": _decoded_once(r), "conflict": r["conflict_at"] is not None} for r in rows]
+             "rec": se._jsonv(r["payload"]), "conflict": r["conflict_at"] is not None} for r in rows]
 
 
 def _has_lists(rec) -> bool:
     return all(k in rec for k in LIST_KEYS)
-
-
-def _card_rules(rec):
-    """card_measures.check_record's cross-field rules over a stored record (its key order aside)."""
-    if not cm._refs(rec) <= {c[0] for c in rec["cards"]}:
-        raise cm.Refusal("cards_named")
-    if rec["inc"] & cm.INC["first"] and (rec["po"] or any(x is not None for x in rec["held0"])):
-        raise cm.Refusal("inc_first")
-
-
-class RecordUnreadable(Exception):
-    """A record of the game with a fault of its stored shape (card_record_fault): the pass records the
-    derivation fault `RecordUnreadable` on the game, as for a view that raised, and derives nothing."""
-
-
-def card_record_fault(rec, lists_kept=None):
-    """Card: the first fault of a stored card record (se.stored_fault over the layout's field checks, an
-    object's keys compared as a set, the optional keys, LIST_KEYS purged together, check_record's
-    cross-field rules; `lists_kept` as se.stored_fault's), or None. The one shape check of this record
-    type: the pass, admin_view and the cheat page's full view each ask it."""
-    omit = cm.W["omit_keys"]
-
-    def in_order(v):
-        return {k: v[k] for k in omit} if isinstance(v, dict) and set(v) == set(omit) else v
-    checks = [(k, (lambda f, k: lambda v: f(in_order(v) if k == "omit" else v))(cm._FIELD[k], k))
-              for k in cm.W["keys"]]
-    return se.stored_fault(rec, checks, optional=tuple(cm.W["optional"]), purged=LIST_KEYS,
-                           fill={"cards": [], "held0": [None] * cm.WIDTH["held0"], "ph": [], "hd": [], "ap": []},
-                           rules=_card_rules, lists_kept=lists_kept)
 
 
 def _signature(match, rows, named_ids, registry) -> str:
@@ -662,12 +622,7 @@ async def evaluate_card_game(db, key: str, lo, hi, rs) -> tuple:
     rows, the contributions and daily sums, the card rules over the game and
     over each touched window. Final once the match is attached and both
     records name it, or after the expiry, or with lists purged. Returns
-    (state, fired, rule errors, evaluated). rx (the one authority): with a
-    revision loaded, nothing is written unless the active revision's row
-    names it (se.judging_guard, held through the caller's commit); then this
-    returns None."""
-    if rs is not None and await se.judging_guard(db, rs) is None:
-        return None
+    (state, fired, rule errors, evaluated)."""
     lim = CARD_LIMITS
     b = {"k": key, "lo": lo, "hi": hi}
     await db.execute(text(
@@ -678,8 +633,8 @@ async def evaluate_card_game(db, key: str, lo, hi, rs) -> tuple:
         "WHERE " + _WHERE_GAME + " FOR UPDATE"), b)).mappings().first()
     rev = rs.rev if rs is not None else None
     rows = (await db.execute(text(
-        "SELECT id, seat_player_id, other_player_id, attach_key, CAST(payload AS text) payload_text, "
-        "       pool_digest, conflict_at, received_at, gen, lists_purged_at FROM card_evidence "
+        "SELECT id, seat_player_id, other_player_id, attach_key, payload, pool_digest, conflict_at, "
+        "       received_at, gen FROM card_evidence "
         "WHERE stable_game_key = :k AND LEAST(seat_player_id, other_player_id) = :lo "
         "  AND GREATEST(seat_player_id, other_player_id) = :hi ORDER BY id FOR SHARE"), b)).mappings().all()
     if not rows:
@@ -711,18 +666,13 @@ async def evaluate_card_game(db, key: str, lo, hi, rs) -> tuple:
                               + _CLEAR + "WHERE " + _WHERE_GAME), dict(b, fp=fp))
         return "unchanged", 0, 0, False
     records = _records(named) if match is not None else []
-    # rw (the pairing class): a record outside its stored shape is never paired or derived; the game is a
-    # deterministic fault of its records (counted and parked like a view that raised)
-    # rx (the untouched record): a record the purge never touched must hold its lists
-    unreadable = any(card_record_fault(r["rec"], lists_kept=n["lists_purged_at"] is None) is not None
-                     for r, n in zip(records, named))
-    purged = not unreadable and any(not _has_lists(r["rec"]) for r in records)
+    purged = any(not _has_lists(r["rec"]) for r in records)
     final = purged or (match is not None and ((len(named) >= cm.W["players"] and not other_key) or expired))
     fired = errors = 0
     evaluated = None
     fault = None
     if match is not None and named:
-        if purged:                # lists purged: nothing left to derive (never with an unreadable record)
+        if purged:                # lists purged: nothing left to derive
             if g["evaluated_rev"] != rev:
                 # what another revision derived from the lists is not this
                 # revision's: retired, the windows it was in evaluated again
@@ -731,8 +681,6 @@ async def evaluate_card_game(db, key: str, lo, hi, rs) -> tuple:
         else:
             report = await _report(db, match["id"])
             try:
-                if unreadable:            # the fault is the exception's name, as for a view that raised
-                    raise RecordUnreadable()
                 view = await asyncio.to_thread(cm.card_view, records, registry, match["sc"],
                                                rs.params.get(cm.WEIGHTS), report)
             except Exception as exc:          # noqa: BLE001 -- recorded on the game, next game
@@ -891,9 +839,6 @@ async def games_pass(session_factory, state=None, limit: int = None) -> dict:
     async with session_factory() as db:
         if await setting(db, "card_evidence_worker") != "1":
             return {"off": 1}
-    if rs is not None:
-        await se.claim_active(session_factory, rs)
-    async with session_factory() as db:
         cands = (await db.execute(_CANDIDATES, {
             "lim": limit or CARD_LIMITS["games_per_pass"], "rev": rev,
             "cap": CARD_FAULT_LIMITS["attempts"], "reprobe": CARD_RETRY_LIMITS["reprobe_s"]})).all()
@@ -904,12 +849,7 @@ async def games_pass(session_factory, state=None, limit: int = None) -> dict:
                 try:
                     if _VISIT_HOOK is not None:
                         _VISIT_HOOK(key)
-                    res = await evaluate_card_game(db, key, lo, hi, rs)
-                    if res is None:           # rx: the active revision is not this worker's
-                        await db.rollback()
-                        stats["not_active"] = 1
-                        break
-                    st, fired, errors, done = res
+                    st, fired, errors, done = await evaluate_card_game(db, key, lo, hi, rs)
                     await db.commit()
                 except Exception:
                     try:
@@ -1003,6 +943,40 @@ def _jsonable(view) -> dict:
             "not_run_because": view["uncovered"]}
 
 
+def _decoded_once(row):
+    """A stored record decoded exactly once (se.stored_json over the row's
+    `payload_text`): a stored JSON string stays a string, and so a fault of its stored shape ("record"),
+    never an object found by decoding it a second time. One that cannot be decoded is None (the same
+    fault)."""
+    try:
+        return se.stored_json(row, "payload")
+    except se.StoredJsonUnreadable:
+        return None
+
+
+def _card_rules(rec):
+    """card_measures.check_record's cross-field rules over a stored record (its key order aside)."""
+    if not cm._refs(rec) <= {c[0] for c in rec["cards"]}:
+        raise cm.Refusal("cards_named")
+    if rec["inc"] & cm.INC["first"] and (rec["po"] or any(x is not None for x in rec["held0"])):
+        raise cm.Refusal("inc_first")
+
+
+def card_record_fault(rec):
+    """Card: the first fault of a stored card record (se.stored_fault over the layout's field checks, an
+    object's keys compared as a set, the optional keys, LIST_KEYS purged together, check_record's
+    cross-field rules), or None. Asked by admin_view, the cheat page's full view and the calibration count."""
+    omit = cm.W["omit_keys"]
+
+    def in_order(v):
+        return {k: v[k] for k in omit} if isinstance(v, dict) and set(v) == set(omit) else v
+    checks = [(k, (lambda f, k: lambda v: f(in_order(v) if k == "omit" else v))(cm._FIELD[k], k))
+              for k in cm.W["keys"]]
+    return se.stored_fault(rec, checks, optional=tuple(cm.W["optional"]), purged=LIST_KEYS,
+                           fill={"cards": [], "held0": [None] * cm.WIDTH["held0"], "ph": [], "hd": [], "ap": []},
+                           rules=_card_rules)
+
+
 async def admin_view(db, *, match_id=None, stable_game_key=None, rs=None) -> dict:
     """Both card records of a game, the measures computed now, the stored
     hand and phase rows, contributions and findings (rule id, revision,
@@ -1055,7 +1029,8 @@ async def admin_view(db, *, match_id=None, stable_game_key=None, rs=None) -> dic
             # in `records` (se.card_record_positions)
             fault = {r["id"]: card_record_fault(_decoded_once(r)) for r in prs}
             compared = [r for r in view_rows if fault[r["id"]] is None and _has_lists(_decoded_once(r))]
-            records = _records(compared)
+            records = [{"seat": str(r["seat_player_id"]), "other": str(r["other_player_id"]),
+                        "rec": _decoded_once(r), "conflict": r["conflict_at"] is not None} for r in compared]
             at = {r["id"]: i for i, r in enumerate(prs)}
             own = [at[r["id"]] for r in compared]
             registry = await _registry(db, {r["pool_digest"] for r in prs if r["pool_digest"]})

@@ -1,7 +1,7 @@
 """Round ru, lane SV3 (codex-ru/RU-JUDGED.md): the cheat page's server reads,
 no database. Each test named test_ru_<n>_... is the proof of finding U<n>
-(line n + 1 of codex-ru/ru.out). The PostgreSQL cases are in
-test_admin_cheat_page_ru_sv_db.py. Rules, names, keys and ids are MADE UP."""
+(line n + 1 of codex-ru/ru.out). The sitting base
+against PostgreSQL is in test_sitting_base_db.py. Rules, names, keys and ids are MADE UP."""
 import asyncio
 import json
 import os

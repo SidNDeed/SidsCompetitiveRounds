@@ -86,8 +86,6 @@ ICE_GAMES_PER_PASS = 500
 ICE_FIT_ROWS_MAX = 500
 ICE_SEATS = 2
 ICE_PURGED_LISTS = ("asm", "ldir", "hp", "rpc_o", "cad_b", "pt_s", "pt_o")
-# seat_evidence_findings.retired_reason of a finding the relay replay cannot judge again (migration 447)
-ICE_RELAY_RETIRED = "relay_replay_purged"
 
 W = IC_WIRE
 _I, _A, _L, _S, _O, _ENUM = se._I, se._A, se._L, se._S, se._O, se._ENUM
@@ -252,22 +250,6 @@ def ice_check_record(rec) -> None:
         if not check(rec[key]):
             raise se.EvidenceRefused(422, key)
     ice_check_invariants(rec)
-
-
-# rw (the pairing class): the purged lists read as empty by the cross-field rules of a stored record
-_ICE_EMPTY = {"asm": [], "hp": [], "rpc_o": [], "cad_b": [], "pt_s": [], "pt_o": [],
-              "ldir": {part: [0, 0, 0, []] for part in IC_LDIR_PARTS}}
-
-
-def ice_record_fault(rec, lists_kept=None):
-    """Identity: the first fault of a stored identity record (se.stored_fault over RECORD_SPEC, the
-    ICE_PURGED_LISTS purged together, ice_check_invariants), or None. The one shape check of this record
-    type: the pass, ice_admin_view and the cheat page's full view each ask it. rx (the untouched record):
-    `lists_kept` is True when the row's purge stamp is unset, and then a record missing the purgeable
-    fields is a fault (se.stored_fault)."""
-    return se.stored_fault(rec, [(k, (lambda c: lambda v: se.stored_spec_ok(c, v))(c)) for k, c in RECORD_SPEC],
-                           purged=ICE_PURGED_LISTS, fill=_ICE_EMPTY, rules=ice_check_invariants,
-                           lists_kept=lists_kept)
 
 
 def ice_parse_envelope(payload) -> dict:
@@ -548,105 +530,35 @@ async def ice_fit_for(db, seat_id, proc) -> tuple:
     return icm.icm_fit_all(samples), len(samples)
 
 
-def ice_relayed_build(oth):
-    """The build the OTHER seat's seat record `oth` relayed. rv (the relayed
-    build): a record that is no object, or cannot be decoded, raises
-    StoredJsonUnreadable, so a pass or count that evaluates the views marks
-    the game unreadable rather than evaluating it as if no build had been
-    relayed. A seat record that fails its one stored shape check
-    (se.record_fault) is unreadable the same way (the integrator's ruling:
-    unreadable everywhere), so no build is ever taken from it."""
-    rec = se.stored_record(oth)
-    if se.record_fault(rec) is not None:
-        raise se.StoredJsonUnreadable()
-    return rec.get("other_build") or None
-
-
-def ice_relayed_build_shown(oth):
-    """The admin view's reading of the relayed build: a seat record that
-    cannot be read relays none (the view marks that record in its own row)."""
-    try:
-        return ice_relayed_build(oth)
-    except se.StoredJsonUnreadable:
-        return None
-
-
-def ice_seat_build(own):
-    """The build tuple the seat record `own` states for its OWN seat (its
-    projected build columns). rx (the projected build): the columns are read
-    only from a record that passes its one stored shape check
-    (se.record_fault), as the relayed build is: a record that cannot be
-    decoded, is no object or has a fault raises StoredJsonUnreadable, so the
-    pass and the calibration count mark the game unreadable instead of
-    checking a malformed record's build against the registry."""
-    rec = se.stored_record(own)
-    if se.record_fault(rec) is not None:
-        raise se.StoredJsonUnreadable()
-    if own["build_version"] is None:
-        return None
-    return (own["build_version"], own["build_variant"] or "", own["build_commit"] or "",
-            own["dll_sha256"] or "")
-
-
-def ice_seat_build_shown(own):
-    """The admin view's reading of the stated build: a seat record that
-    cannot be read states none."""
-    try:
-        return ice_seat_build(own)
-    except se.StoredJsonUnreadable:
-        return None
-
-
-async def ice_views(db, key, rows, relay=ice_relayed_build, build=ice_seat_build) -> list:
+async def ice_views(db, key, rows) -> list:
     """The evaluation input of each identity record: the record, the server's
     observations of its first post, the seat record's stated build tuple for
-    the same seat and attach key (read by `build`: ice_seat_build for the pass
-    and the calibration count, ice_seat_build_shown for the admin view), the
-    build the OTHER seat relayed for it
-    (read by `relay`: ice_relayed_build for the pass and the calibration
-    count, ice_relayed_build_shown for the admin view), and the process
-    clock fit. A record that cannot be read raises StoredJsonUnreadable."""
+    the same seat and attach key, the build the OTHER seat relayed for it,
+    and the process clock fit."""
     seat_rows = (await db.execute(text(
-        "SELECT seat_player_id, other_player_id, attach_key, build_version, build_variant, build_commit, "
-        "       dll_sha256, CAST(payload AS text) payload_text FROM seat_evidence WHERE stable_game_key = :k"),
+        "SELECT seat_player_id, attach_key, build_version, build_variant, build_commit, "
+        "       dll_sha256, payload FROM seat_evidence WHERE stable_game_key = :k"),
         {"k": key})).mappings().all()
-    # rw (the pairing class): a seat record is this game's only when it names the same two seats: under one stable key
-    # and attach key a seat can also have recorded a game against a third account, whose record (and
-    # relayed build) is never read for this pair
-    by = {(r["seat_player_id"], r["other_player_id"], r["attach_key"]): r for r in seat_rows}
+    by = {(r["seat_player_id"], r["attach_key"]): r for r in seat_rows}
     views = []
     for r in rows:
-        own = by.get((r["seat_player_id"], r["other_player_id"], r["attach_key"]))
-        oth = by.get((r["other_player_id"], r["seat_player_id"], r["attach_key"]))
-        seat_build = build(own) if own is not None else None
-        relayed = relay(oth) if oth is not None else None
+        own = by.get((r["seat_player_id"], r["attach_key"]))
+        oth = by.get((r["other_player_id"], r["attach_key"]))
+        build = None
+        if own is not None and own["build_version"] is not None:
+            build = (own["build_version"], own["build_variant"] or "", own["build_commit"] or "",
+                     own["dll_sha256"] or "")
+        relayed = None
+        if oth is not None:
+            relayed = (se._jsonv(oth["payload"]) or {}).get("other_build") or None
         fit, fit_rows = await ice_fit_for(db, r["seat_player_id"], r["post_proc"])
         views.append({"seat": r["seat_player_id"], "other": r["other_player_id"],
-                      "rec": se.stored_record(r), "header_version": r["header_mod_version"],
+                      "rec": se._jsonv(r["payload"]), "header_version": r["header_mod_version"],
                       "conflict": r["conflict_at"] is not None, "conn_class": r["conn_class"],
                       "conn_ranges": r["conn_ranges"], "post_clock": r["post_clock"],
-                      "seat_build": seat_build, "relayed_build": relayed,
+                      "seat_build": build, "relayed_build": relayed,
                       "fit": fit, "fit_rows": fit_rows})
     return views
-
-
-def ice_pair_by_attach(views, rows, regs) -> dict:
-    """rx (pairing before attachment): the pairing of the identity views `views` (one per row of `rows`,
-    in order) taken over each attach key's records alone, so two records of one pair and stable key that
-    name different rooms (different games, before attachment picks one) are never paired with each
-    other. Once attached, every named record carries the match's key: one group, the whole pairing. Each
-    point's `seat` names its view's index in `views`."""
-    groups = {}
-    for i, r in enumerate(rows):
-        groups.setdefault(r["attach_key"], []).append(i)
-    points, paired = [], 0
-    for idx in groups.values():
-        got = icm.icm_pair_view([views[i] for i in idx], regs)
-        paired += got["paired"]
-        points += [dict(p, seat=idx[p["seat"]]) if isinstance(p, dict) and isinstance(p.get("seat"), int)
-                   and not isinstance(p.get("seat"), bool) and p["seat"] < len(idx) else p
-                   for p in got["points"]]
-    return {"points": points, "paired": paired}
 
 
 async def ice_evaluate_one(db, key: str, lo, hi, regs, rs) -> tuple:
@@ -654,12 +566,7 @@ async def ice_evaluate_one(db, key: str, lo, hi, regs, rs) -> tuple:
     records' own attach keys name, pair the records and their points, and with
     a revision loaded evaluate the identity rules over the records the
     match's key names, storing findings in shadow and posting what the
-    revision arms. Returns (state, fired, rule errors, evaluated). rx (the one
-    authority): with a revision loaded, nothing is written unless the active
-    revision's row names it (se.judging_guard, held through the caller's
-    commit); then this returns None."""
-    if rs is not None and await se.judging_guard(db, rs) is None:
-        return None
+    revision arms. Returns (state, fired, rule errors, evaluated)."""
     await db.execute(text(
         "INSERT INTO identity_clock_games (stable_game_key, pair_lo, pair_hi) "
         "VALUES (:k, :lo, :hi) ON CONFLICT DO NOTHING"), {"k": key, "lo": lo, "hi": hi})
@@ -671,8 +578,8 @@ async def ice_evaluate_one(db, key: str, lo, hi, regs, rs) -> tuple:
     if g["finalized_at"] is not None and (rev is None or g["evaluated_rev"] == rev):
         return "final", 0, 0, False
     rows = (await db.execute(text(
-        "SELECT id, seat_player_id, other_player_id, attach_key, CAST(payload AS text) payload_text, "
-        "       header_mod_version, conflict_at, conn_class, conn_ranges, post_clock, post_proc, lists_purged_at "
+        "SELECT id, seat_player_id, other_player_id, attach_key, payload, header_mod_version, "
+        "       conflict_at, conn_class, conn_ranges, post_clock, post_proc, lists_purged_at "
         "  FROM identity_clock_evidence "
         " WHERE stable_game_key = :k AND LEAST(seat_player_id, other_player_id) = :lo "
         "   AND GREATEST(seat_player_id, other_player_id) = :hi ORDER BY id"),
@@ -689,18 +596,8 @@ async def ice_evaluate_one(db, key: str, lo, hi, regs, rs) -> tuple:
         {"keys": keys, "lo": lo, "hi": hi, "lag": ICE_READY_LAG_S, "one": 1})).mappings().first()
     named, other_key = se.attached_records(rows, match)
     shown = named if match is not None else list(rows)
-    try:
-        views = await ice_views(db, key, shown)
-    except se.StoredJsonUnreadable:
-        # rv (stored JSON ruling): a record of the game, or the seat record relaying a build for it, cannot be read:
-        # the game is marked unreadable; nothing is evaluated and no finding of it is touched
-        return await se.mark_unreadable(db, "identity_clock_games", key, lo, hi, match)
-    if any(ice_record_fault(v["rec"], lists_kept=r["lists_purged_at"] is None) is not None
-           for v, r in zip(views, shown)):
-        # rw (the pairing class): a record outside its stored shape is never paired or evaluated; rx (the
-        # untouched record): a record the purge never touched must hold every purgeable field
-        return await se.mark_unreadable(db, "identity_clock_games", key, lo, hi, match)
-    paired = ice_pair_by_attach(views, shown, regs)["paired"]
+    views = await ice_views(db, key, shown)
+    paired = icm.icm_pair_view(views, regs)["paired"]
     named_ids = {r["id"] for r in named}
     seat_ids = (await db.execute(text(
         "SELECT string_agg(CAST(id AS varchar), ',' ORDER BY id) FROM seat_evidence "
@@ -761,50 +658,6 @@ async def ice_evaluate_one(db, key: str, lo, hi, regs, rs) -> tuple:
     return state, fired, errors, evaluated is not None
 
 
-async def ice_relay_replay(session_factory, rs):
-    """rx (the relayed build's historical correction), ONCE per database, under the active revision's guard:
-    every identity game whose stable key also holds a seat record of a THIRD account (another pair) is a
-    game the relayed-build read could have taken from that third account's record before the pairing
-    fix (ice_views reads only the pair's own seat records since), and a game final under an unchanged
-    revision is never judged again by itself. Each such game is reopened (its finalization, revision and
-    signature cleared), so the corrected pass judges it again; where its records' lists are already purged
-    (nothing left to judge again), its unposted findings are RETIRED (seat_evidence_findings.retired_reason
-    = ICE_RELAY_RETIRED, the rule_cheat migration): kept, with the reason, and no longer counted or listed by the cheat
-    page, since they can no longer be checked against the corrected read. No finding is deleted. Posted
-    flags are never touched. Returns the counts, or None when the replay already ran (its marker exists) or
-    this worker's revision is not the active one."""
-    async with session_factory() as db:
-        if await se.judging_guard(db, rs) is None:
-            await db.rollback()
-            return None
-        if not await se._authority_once(db, se.ICE_RELAY_REPLAY_KEY):
-            await db.rollback()
-            return None
-        games = (await db.execute(text(
-            "SELECT g.stable_game_key k, g.pair_lo lo, g.pair_hi hi, "
-            "       EXISTS (SELECT 1 FROM identity_clock_evidence e WHERE e.stable_game_key = g.stable_game_key "
-            "                 AND LEAST(e.seat_player_id, e.other_player_id) = g.pair_lo "
-            "                 AND GREATEST(e.seat_player_id, e.other_player_id) = g.pair_hi "
-            "                 AND e.lists_purged_at IS NOT NULL) purged "
-            "  FROM identity_clock_games g "
-            " WHERE EXISTS (SELECT 1 FROM seat_evidence s WHERE s.stable_game_key = g.stable_game_key "
-            "                 AND NOT (LEAST(s.seat_player_id, s.other_player_id) = g.pair_lo "
-            "                          AND GREATEST(s.seat_player_id, s.other_player_id) = g.pair_hi))"))).all()
-        reopened = retired = 0
-        for k, glo, ghi, purged in games:
-            await db.execute(text(
-                "UPDATE identity_clock_games SET finalized_at = NULL, evaluated_rev = NULL, signature = NULL "
-                "WHERE stable_game_key = :k AND pair_lo = :lo AND pair_hi = :hi"), {"k": k, "lo": glo, "hi": ghi})
-            reopened += 1
-            if purged:
-                retired += (await db.execute(text(
-                    "UPDATE seat_evidence_findings SET retired_reason = :why WHERE scope = 'game' "
-                    "AND dedup_key = :d AND flag_id IS NULL AND retired_reason IS NULL"),
-                    {"d": ice_dedup_key(k, glo, ghi), "why": ICE_RELAY_RETIRED})).rowcount
-        await db.commit()
-    return {"reopened": reopened, "findings_retired": retired}
-
-
 async def ice_games_pass(session_factory, state=None, limit: int = ICE_GAMES_PER_PASS) -> dict:
     """Identity games waiting for work, each in its own transaction so one bad
     game cannot hold back the rest. `state` is review_rules' published state."""
@@ -813,24 +666,13 @@ async def ice_games_pass(session_factory, state=None, limit: int = ICE_GAMES_PER
     async with session_factory() as db:
         if await ice_setting(db, "identity_clock_evidence_worker") != "1":
             return {"off": 1}
-    if rs is not None:
-        await se.claim_active(session_factory, rs)
-        replay = await ice_relay_replay(session_factory, rs)
-        if replay is not None:
-            stats["relay_replay"] = replay
-    async with session_factory() as db:
         cands = (await db.execute(_ICE_CANDIDATES, {"lim": limit,
                                                     "rev": rs.rev if rs else None})).all()
         regs = await ice_registries(db)
     for key, lo, hi, _rx in cands:
         async with session_factory() as db:
             try:
-                res = await ice_evaluate_one(db, key, lo, hi, regs, rs)
-                if res is None:               # rx: the active revision is not this worker's
-                    await db.rollback()
-                    stats["not_active"] = 1
-                    break
-                st, fired, errors, done = res
+                st, fired, errors, done = await ice_evaluate_one(db, key, lo, hi, regs, rs)
                 await db.commit()
             except Exception as exc:          # noqa: BLE001 -- counted, next game
                 await db.rollback()
@@ -897,6 +739,68 @@ def _fit_out(fit):
                                          "span_ms": f[3]}) for c, f in fit.items()}
 
 
+# The purged lists read as empty by the cross-field rules of a stored record
+_ICE_EMPTY = {"asm": [], "hp": [], "rpc_o": [], "cad_b": [], "pt_s": [], "pt_o": [],
+              "ldir": {part: [0, 0, 0, []] for part in IC_LDIR_PARTS}}
+
+
+def ice_record_fault(rec):
+    """Identity: the first fault of a stored identity record (se.stored_fault over RECORD_SPEC, the
+    ICE_PURGED_LISTS purged together, ice_check_invariants), or None. Asked by
+    ice_admin_view, the cheat page's full view and the calibration count."""
+    return se.stored_fault(rec, [(k, (lambda c: lambda v: se.stored_spec_ok(c, v))(c)) for k, c in RECORD_SPEC],
+                           purged=ICE_PURGED_LISTS, fill=_ICE_EMPTY, rules=ice_check_invariants)
+
+
+async def ice_views_shown(db, key, rows) -> list:
+    """ice_views for the admin view, over records already found readable. A seat record is read only when it
+    names the same two seats and has no fault of its stored shape (se.record_fault); any other states no
+    build and relays none, and costs the view nothing."""
+    seats = {}
+    for r in (await db.execute(text(
+            "SELECT seat_player_id, other_player_id, attach_key, build_version, build_variant, build_commit, "
+            "       dll_sha256, CAST(payload AS text) payload_text FROM seat_evidence WHERE stable_game_key = :k"),
+            {"k": key})).mappings().all():
+        rec, bad = se.shown_json(r, "payload")
+        if not bad and se.record_fault(rec) is None:
+            seats[(r["seat_player_id"], r["other_player_id"], r["attach_key"])] = (r, rec)
+    views = []
+    for r in rows:
+        own = seats.get((r["seat_player_id"], r["other_player_id"], r["attach_key"]))
+        oth = seats.get((r["other_player_id"], r["seat_player_id"], r["attach_key"]))
+        build = None
+        if own is not None and own[0]["build_version"] is not None:
+            b = own[0]
+            build = (b["build_version"], b["build_variant"] or "", b["build_commit"] or "", b["dll_sha256"] or "")
+        fit, fit_rows = await ice_fit_for(db, r["seat_player_id"], r["post_proc"])
+        views.append({"seat": r["seat_player_id"], "other": r["other_player_id"],
+                      "rec": se.stored_json(r, "payload"), "header_version": r["header_mod_version"],
+                      "conflict": r["conflict_at"] is not None, "conn_class": r["conn_class"],
+                      "conn_ranges": r["conn_ranges"], "post_clock": r["post_clock"], "seat_build": build,
+                      "relayed_build": (oth[1].get("other_build") or None) if oth is not None else None,
+                      "fit": fit, "fit_rows": fit_rows})
+    return views
+
+
+def ice_pair_by_attach(views, rows, regs) -> dict:
+    """rx (pairing before attachment): the pairing of the identity views `views` (one per row of `rows`,
+    in order) taken over each attach key's records alone, so two records of one pair and stable key that
+    name different rooms (different games, before attachment picks one) are never paired with each
+    other. Once attached, every named record carries the match's key: one group, the whole pairing. Each
+    point's `seat` names its view's index in `views`."""
+    groups = {}
+    for i, r in enumerate(rows):
+        groups.setdefault(r["attach_key"], []).append(i)
+    points, paired = [], 0
+    for idx in groups.values():
+        got = icm.icm_pair_view([views[i] for i in idx], regs)
+        paired += got["paired"]
+        points += [dict(p, seat=idx[p["seat"]]) if isinstance(p, dict) and isinstance(p.get("seat"), int)
+                   and not isinstance(p.get("seat"), bool) and p["seat"] < len(idx) else p
+                   for p in got["points"]]
+    return {"points": points, "paired": paired}
+
+
 async def ice_admin_view(db, *, match_id=None, stable_game_key=None) -> dict:
     """Every identity record of the game (attached or not), the server's
     observations of each first post, each seat process's clock fit, the
@@ -945,7 +849,7 @@ async def ice_admin_view(db, *, match_id=None, stable_game_key=None) -> dict:
             stored = {r["id"]: (lambda v: (v[0], v[1] or ice_record_fault(v[0]) is not None))(
                 se.shown_json(r, "payload")) for r in prs}
             compared = [r for r in shown if not stored[r["id"]][1]]
-            views = await ice_views(db, key, compared, relay=ice_relayed_build_shown, build=ice_seat_build_shown)
+            views = await ice_views_shown(db, key, compared)
             pair = ice_pair_by_attach(views, compared, regs)       # rx: pairing within one attach key
             findings = (await db.execute(text(
                 "SELECT rule_id, rules_rev, CAST(details AS text) details_text, flag_id FROM seat_evidence_findings "

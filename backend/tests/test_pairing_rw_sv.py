@@ -1,9 +1,9 @@
-"""Round rw, lane SV5: the pairing class (W24-W28, V3, V6) by ONE rule, V24 and the receipt window pin.
+"""Round rw, lane SV5: the pairing class (W24-W28, V3, V6) by ONE rule.
 
 Each record type has ONE shape check for a stored record (seat_evidence.record_fault,
 identity_clock_evidence.ice_record_fault, card_evidence.card_record_fault,
-combat_evidence.combat_record_fault); the pass, the lane's admin view and the cheat page's full view
-ask the same one. The admin views run here over a stand-in session that answers each statement with
+combat_evidence.combat_record_fault); the lane's admin view and the cheat page's full view ask the
+same one (a pass asks none: intake stores no other shape). The admin views run here over a stand-in session that answers each statement with
 made-up rows (no database). Steam ids and every value are synthetic.
 """
 import copy
@@ -123,7 +123,7 @@ def test_rw_v3_a_seat_record_lacking_only_blk_faults_is_set_aside_and_its_partne
     assert rm.game_view(recs, None, set(), None)["aggregates"]          # the partner alone still compares
 
 
-def test_rw_w27_drift_empty_is_unreadable_to_the_view_and_the_pass():
+def test_rw_w27_drift_empty_is_unreadable_to_the_view():
     assert se.view_readable(fx.base_record())
     assert not se.view_readable(fx.base_record(drift=[]))
 
@@ -179,11 +179,11 @@ def test_rw_w24_the_relayed_build_is_the_partners_own_record_for_this_pair():
                  dict(mine, seat_player_id=12, other_player_id=13, attach_key=row["attach_key"],
                       payload_text=json.dumps(fx.base_record(other_build="relayed-for-13")))]
     db = _FakeDb([("FROM seat_evidence WHERE", seat_rows)])
-    views = _run(ice.ice_views(db, "rv_stable", [row]))
+    views = _run(ice.ice_views_shown(db, "rv_stable", [row]))
     assert views[0]["relayed_build"] == "relayed-for-11", views[0]["relayed_build"]
     # control: with the third account's record absent the answer is the same
     db2 = _FakeDb([("FROM seat_evidence WHERE", seat_rows[:2])])
-    assert _run(ice.ice_views(db2, "rv_stable", [row]))[0]["relayed_build"] == "relayed-for-11"
+    assert _run(ice.ice_views_shown(db2, "rv_stable", [row]))[0]["relayed_build"] == "relayed-for-11"
 
 
 def _card_row(i, seat, other, rec, room="rv_room_r8"):
@@ -245,25 +245,3 @@ def test_rw_v6_the_full_view_moves_positions_when_it_cuts_another_rooms_record()
                        "comparison": {"aggregates": [{"n": 4}], "case_table": [{"victim_index": 0}]}}]}
     g2 = cp.game_only_view(same, "m1", room, steams, lane="seat", pair=("p1", "p2"), finding_keys=())["games"][0]
     assert g2["comparison"]["case_table"] == [{"victim_index": 0}]
-
-
-# -- V24: a repost never empties a finding's items ---------------------------------------------------------------
-
-def test_rw_v24_one_item_over_the_bound_is_kept_cut_never_emptied():
-    names = ["Assembly%032d" % i for i in range(64)]
-    assert all(len(n) == 40 for n in names)
-    out = se.bounded_details({"items": [{"asm": names, "n": 64}]})
-    assert out["truncated"] is True and len(out["items"]) == 1
-    assert out["items"][0]["n"] == 64 and 0 < len(out["items"][0]["asm"]) < 64
-    assert out["items"][0]["asm"] == names[: len(out["items"][0]["asm"])]
-    assert len(se._dumps(out)) <= se.DETAILS_MAX_BYTES
-    # control: under the bound, the details are returned as they are
-    small = {"items": [{"asm": names[:3], "n": 3}]}
-    assert se.bounded_details(small) is small
-
-
-# -- W17: receipts are kept for the tab's widest window ----------------------------------------------------------
-
-def test_rw_w17_receipts_are_kept_for_the_cheat_tabs_widest_window():
-    assert se.RECEIPT_KEEP_DAYS == 30
-    assert max(cp.BOUNDS["DAYS"]) == 30

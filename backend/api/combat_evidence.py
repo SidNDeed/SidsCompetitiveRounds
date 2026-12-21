@@ -217,52 +217,6 @@ def _has_lists(rec) -> bool:
     return all(k in rec for k in PURGED_LISTS)
 
 
-class RecordUnreadable(Exception):
-    """A record of the game with a fault of its stored shape (combat_record_fault): the pass records the
-    derivation fault `RecordUnreadable` in the game's faults (`derive`) and leaves the records, earlier
-    findings and rows as they are."""
-
-
-def _decoded_once(row):
-    """rx (the one-decode class): a stored record decoded exactly once (_sev.stored_json over the row's
-    `payload_text`): a stored JSON string stays a string, and so a fault of its stored shape ("record"),
-    never an object found by decoding it a second time. One that cannot be decoded is None (the same
-    fault)."""
-    try:
-        return _sev.stored_json(row, "payload")
-    except _sev.StoredJsonUnreadable:
-        return None
-
-
-def combat_record_fault(rec, lists_kept=None):
-    """Combat: the first fault of a stored combat record, or None: _sev.stored_fault over the layout's
-    field checks (an object's keys compared as a set; the amendment's keys exactly when its caps bit is
-    set), PURGED_LISTS purged together (`lists_kept` as _sev.stored_fault's), check_record's cross-field
-    rule (a section claimed without the push section). The one shape check of this record type: the
-    pass, admin_view and the cheat page's full view each ask it."""
-    if not isinstance(rec, dict):
-        return "record"
-    try:
-        amend = bool(cm.amended(rec))
-    except Exception:                         # noqa: BLE001 -- the key the amendment reads
-        return "caps"
-    omits = {k for k in cm.KEYS if cm.SPEC.get(k, ("",))[0] == "omit"}
-
-    def in_order(v):
-        order = list(cm.OMIT_KEYS)
-        return {k: v[k] for k in order} if isinstance(v, dict) and set(v) == set(order) else v
-    checks = ([(k, (lambda k: lambda v: cm.check_field(k, in_order(v) if k in omits else v, amend))(k))
-               for k in cm.KEYS]
-              + [(k, (lambda k: lambda v: cm.check_amended_field(k, v))(k)) for k in (cm.A1_KEYS if amend else ())])
-
-    def rules(full):
-        for section, needs in (cm.A1_REQUIRES if amend else ()):
-            if full["caps"] & cm.W["caps"][section] and not full["caps"] & cm.W["caps"][needs]:
-                raise cm.Refusal("caps.%s_without_%s" % (section, needs))
-    return _sev.stored_fault(rec, checks, purged=PURGED_LISTS, fill={k: [] for k in PURGED_LISTS}, rules=rules,
-                             lists_kept=lists_kept)
-
-
 async def _upsert_combat_finding(db, scope, dedup_key, rule_id, rules_rev, match_id, details) -> int:
     """seat_evidence.upsert_finding for the combat domain: one row per (domain
     combat, scope, key, rule); a repeat with the same details leaves changed_at
@@ -336,12 +290,7 @@ async def evaluate_game(db, key: str, lo, hi, rs) -> tuple:
     at least the ready lag ago, with the same unordered pair). With a
     revision loaded, re-derives when the readiness signature or the revision
     changed. A derivation that raises is stored as a fault of the game and
-    leaves every record in place. Returns (state, fired, errors, evaluated).
-    rx (the one authority): with a revision loaded, nothing is written unless
-    the active revision's row names it (_sev.judging_guard, held through the
-    caller's commit); then this returns None."""
-    if rs is not None and await _sev.judging_guard(db, rs) is None:
-        return None
+    leaves every record in place. Returns (state, fired, errors, evaluated)."""
     await db.execute(text(
         "INSERT INTO combat_games (stable_game_key, pair_lo, pair_hi) "
         "VALUES (:k, :lo, :hi) ON CONFLICT DO NOTHING"), {"k": key, "lo": lo, "hi": hi})
@@ -352,8 +301,7 @@ async def evaluate_game(db, key: str, lo, hi, rs) -> tuple:
         {"k": key, "lo": lo, "hi": hi})).mappings().first()
     rev = rs.rev if rs is not None else None
     rows = (await db.execute(text(
-        "SELECT id, seat_player_id, other_player_id, attach_key, CAST(payload AS text) payload_text, "
-        "       conflict_at, lists_purged_at "
+        "SELECT id, seat_player_id, other_player_id, attach_key, payload, conflict_at "
         "  FROM combat_evidence WHERE stable_game_key = :k "
         "   AND LEAST(seat_player_id, other_player_id) = :lo "
         "   AND GREATEST(seat_player_id, other_player_id) = :hi ORDER BY id"),
@@ -406,16 +354,12 @@ async def evaluate_game(db, key: str, lo, hi, rs) -> tuple:
     # Exact attachment identity: only records whose attach key IS the attached
     # match's room take part. A record of the same stable key and pair under
     # another attach key is named in the game's faults and never compared.
-    exact_rows = [r for r in rows if match is not None and r["attach_key"] == attach]
     records = [{"seat": r["seat_player_id"], "other": r["other_player_id"],
-                "rec": _decoded_once(r)} for r in exact_rows]
+                "rec": _jsonv(r["payload"])} for r in rows
+               if match is not None and r["attach_key"] == attach]
     by_seat = {r["seat"] for r in records}
     paired = len(records) == cm.SEATS and all(r["other"] in by_seat for r in records)
-    # rw (the pairing class): a record outside its stored shape is never paired or derived; rx (the untouched
-    # record): a record the purge never touched must hold its lists
-    unreadable = [str(r["seat"]) for r, x in zip(records, exact_rows)
-                  if combat_record_fault(r["rec"], lists_kept=x["lists_purged_at"] is None) is not None]
-    purged = not unreadable and any(not _has_lists(r["rec"]) for r in records)
+    purged = any(not _has_lists(r["rec"]) for r in records)
     fired = errors = 0
     evaluated = None
     findings = None
@@ -425,8 +369,6 @@ async def evaluate_game(db, key: str, lo, hi, rs) -> tuple:
         faults["other_attach_key"] = other_keys
     if match is not None and not purged:
         try:
-            if unreadable:
-                raise RecordUnreadable(",".join(unreadable))
             for r in records:
                 faults[str(r["seat"])] = {"own_gun": cm.rebuild_faults(r["rec"], "s"),
                                           "other_gun": cm.rebuild_faults(r["rec"], "o"),
@@ -550,20 +492,12 @@ async def games_pass(session_factory, state=None, limit: int = GAMES_PER_PASS) -
     async with session_factory() as db:
         if await setting(db, "combat_evidence_worker") != "1":
             return {"off": 1}
-    if rs is not None:
-        await _sev.claim_active(session_factory, rs)
-    async with session_factory() as db:
         cands = (await db.execute(_CANDIDATES, {"lim": limit,
                                                 "rev": rs.rev if rs else None})).all()
     for key, lo, hi, _rx in cands:
         async with session_factory() as db:
             try:
-                res = await evaluate_game(db, key, lo, hi, rs)
-                if res is None:               # rx: the active revision is not this worker's
-                    await db.rollback()
-                    stats["not_active"] = 1
-                    break
-                st, fired, errors, done = res
+                st, fired, errors, done = await evaluate_game(db, key, lo, hi, rs)
                 await db.commit()
             except Exception as exc:          # noqa: BLE001 -- counted, next game
                 await db.rollback()
@@ -659,6 +593,45 @@ def q1_display(view, not_run="lists_purged") -> list:
                     "meas_label": d["meas_label"] if d["meas_present"] else None,
                     "not_run": _not_run_counts(d, {})})
     return out
+
+
+def _decoded_once(row):
+    """A stored record decoded exactly once (_sev.stored_json over the row's
+    `payload_text`): a stored JSON string stays a string, and so a fault of its stored shape ("record"),
+    never an object found by decoding it a second time. One that cannot be decoded is None (the same
+    fault)."""
+    try:
+        return _sev.stored_json(row, "payload")
+    except _sev.StoredJsonUnreadable:
+        return None
+
+
+def combat_record_fault(rec):
+    """Combat: the first fault of a stored combat record, or None: _sev.stored_fault over the layout's
+    field checks (an object's keys compared as a set; the amendment's keys exactly when its caps bit is
+    set), PURGED_LISTS purged together, check_record's cross-field
+    rule (a section claimed without the push section). Asked by admin_view, the cheat page's full view and
+    the calibration count."""
+    if not isinstance(rec, dict):
+        return "record"
+    try:
+        amend = bool(cm.amended(rec))
+    except Exception:                         # noqa: BLE001 -- the key the amendment reads
+        return "caps"
+    omits = {k for k in cm.KEYS if cm.SPEC.get(k, ("",))[0] == "omit"}
+
+    def in_order(v):
+        order = list(cm.OMIT_KEYS)
+        return {k: v[k] for k in order} if isinstance(v, dict) and set(v) == set(order) else v
+    checks = ([(k, (lambda k: lambda v: cm.check_field(k, in_order(v) if k in omits else v, amend))(k))
+               for k in cm.KEYS]
+              + [(k, (lambda k: lambda v: cm.check_amended_field(k, v))(k)) for k in (cm.A1_KEYS if amend else ())])
+
+    def rules(full):
+        for section, needs in (cm.A1_REQUIRES if amend else ()):
+            if full["caps"] & cm.W["caps"][section] and not full["caps"] & cm.W["caps"][needs]:
+                raise cm.Refusal("caps.%s_without_%s" % (section, needs))
+    return _sev.stored_fault(rec, checks, purged=PURGED_LISTS, fill={k: [] for k in PURGED_LISTS}, rules=rules)
 
 
 async def admin_view(db, *, match_id=None, stable_game_key=None, rs=None) -> dict:

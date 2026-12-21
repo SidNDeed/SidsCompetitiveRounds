@@ -146,7 +146,7 @@ def _get(live, read, **params):
 
 _TABLES = ("seat_evidence_findings", "flagged_matches", "seat_evidence_games", "card_games", "combat_games",
            "identity_clock_games", "seat_evidence", "card_evidence", "combat_evidence",
-           "identity_clock_evidence", "review_seen", "review_judged", "review_cursor", "review_sitting_dirty", "matches")
+           "identity_clock_evidence", "review_seen", "review_cursor", "review_sitting_dirty", "matches")
 EVIDENCE = {"seat": "seat_evidence", "card": "card_evidence", "combat": "combat_evidence",
             "identity_clock": "identity_clock_evidence"}
 GAMES = {"seat": "seat_evidence_games", "card": "card_games", "combat": "combat_games",
@@ -168,12 +168,6 @@ class Seed:
         async with self.live.sm() as db:
             for t in _TABLES:
                 await db.execute(text("DELETE FROM %s" % t))
-            # rx SV7 (the one authority): the active revision's row names REV, so a test calling a lane's
-            # per-game evaluation directly under REV judges (seat_evidence.judging_guard)
-            await db.execute(text(
-                "INSERT INTO runtime_settings (key, value) VALUES ('review_active_rev', :v) "
-                "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value"),
-                {"v": json.dumps({"rev": REV, "activated_ns": 1, "horizon_days": 30})})
             await db.commit()
 
     def _do(self, sql, binds):

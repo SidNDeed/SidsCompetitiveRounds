@@ -1,20 +1,19 @@
-"""The cheat page's rule set in a case that tests what the page does WITH a rule set (ruling R4, MR4).
-
-The page shows the revision the authority row names (admin_cheat_page.active_rules reads runtime_settings
-'review_active_rev' in the read's snapshot) and takes the checks' words from the loaded set only when it is
-that revision. A case built on a made-up rule set and no judging worker has no such row, so use() stands
-the made-up set in as the active one: loaded_rules gives it, and active_rules gives it without reading the
-authority row. The authority read itself, and what the page shows when the row names another revision or
-none, are proven against PostgreSQL in test_rx_mr4_db.py, never through this helper."""
+"""The cheat page's rule set in a case that tests what the page does WITH a rule set: use() stands a made-up set in
+as the one the process has loaded. sit_spec() is a made-up sitting check's bound specification, complete enough for
+the page to read the games its own conditions admit."""
 
 import admin_cheat_page as cp
-
-real_active_rules = cp.active_rules          # the page's own read, for a case that runs it beside use()
+import review_measures as rm
 
 
 def use(mp, rules):
     """`rules()` -> (word, ruleset or None, reason), as loaded_rules gives it; `mp` a monkeypatch."""
-    async def active(_db):
-        return rules()
     mp.setattr(cp, "loaded_rules", rules)
-    mp.setattr(cp, "active_rules", active)
+
+
+def sit_spec(filters=(), days=30):
+    """(entry, args, refs) of a rate_vs_own sitting rule: every argument, and the registry entries it names."""
+    args = {"num": "side.shots_hit", "den": "side.shots_fired", "filters": list(filters), "window_days": days,
+            "elig_min_den": 1, "quantile": 0.5, "min_games": 1, "min_q_games": 1, "other_min": 1, "margin": 0.1}
+    names = [args["num"], args["den"]] + args["filters"]
+    return rm.REGISTRY["sitting.rate_vs_own"], args, {n: rm.REGISTRY[n] for n in names}

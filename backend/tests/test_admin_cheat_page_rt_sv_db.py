@@ -10,7 +10,6 @@ codex-rt/rt.out. Rules, ids and levels are MADE UP; steam ids are synthetic
 
 import os
 import sys
-from datetime import timedelta
 
 import pytest
 from sqlalchemy import text
@@ -24,30 +23,6 @@ import cheat_page_direct  # noqa: E402
 import test_admin_cheat_page_fix_c as fc  # noqa: E402
 from test_admin_cheat_page_fix_c import (  # noqa: E402,F401  (live: the module fixture)
     R_COMBAT, R_NOTE, R_SIT, REV, S_ADMIN, Seed, _cheat_of, _docs, _get, live)
-
-
-def _cursor(s):
-    s._do("INSERT INTO review_cursor (name, rules_rev) VALUES ('sittings', :r)", {"r": REV})
-
-
-def _taken_in(s, mid, at):
-    """The sitting pass took the game in at `at` (review_seen.seen_at)."""
-    s._do("INSERT INTO review_seen (match_id, created_at, seen_at) VALUES (:m, :t, :t)", {"m": mid, "t": at})
-
-
-# -- T9: a game is in a sitting check's base only when a pass that examined it has run ------------------------
-
-def _sit(live):
-    ch = _get(live, "cheats")
-    d = _docs(ch)[R_SIT]
-    assert ch["games_judged_sitting"] == d["games_judged_this_rule_set"]
-    return d["games_judged_this_rule_set"], d["games_fired"]
-
-
-# rv (the judged base): test_rt_9_the_end_lag_passing_puts_no_game_in_the_sitting_base is retired; it tested the end lag through review_seen.seen_at and a sitting check's window applied to that base; receipts carry the rule's own window and population (test_sitting_receipts_rv_sv_db.py, test_sitting_receipts_tab_rv_sv_db.py)
-
-
-# rv (the judged base): test_rt_9_a_game_taken_in_at_its_lag_is_in_the_base_control is retired; it tested the end lag through review_seen.seen_at and a sitting check's window applied to that base; receipts carry the rule's own window and population (test_sitting_receipts_rv_sv_db.py, test_sitting_receipts_tab_rv_sv_db.py)
 
 
 # -- T11: the stored integers at every conversion limit ------------------------------------------------------
@@ -104,15 +79,13 @@ def _io(d, name="findings"):
 def test_rt_keys_findings_in_and_outside_the_base_and_games_judged_by_anything(live):
     s = Seed(live)
     g1, g2, g3, g4, _g5 = (s.match() for _ in range(5))
+    s.not_covered()
+    s._do("UPDATE matches SET reported_by = player1_id WHERE id = :m", {"m": g3})   # the one game the sitting check covers
     s.progress("combat_games", g1, REV)
     s.progress("combat_games", g4, REV)
     s.finding(R_COMBAT, g1, [{"ms": 0}])                   # judged by its check's lane
     s.finding(R_COMBAT, g2, [{"ms": 0}])                   # on a game its lane did not judge
-    _cursor(s)
-    # rv (the judged base): the sitting check judged g3 = its receipt under the loaded revision
-    s._do("INSERT INTO review_judged (rules_rev, rule_id, match_id) VALUES (:r, :i, CAST(:m AS uuid))",
-          {"r": REV, "i": R_SIT, "m": g3})
-    s.sitting(g3, True, s.ended.date())                    # judged by the sitting check alone
+    s.sitting(g3, True, s.ended.date())                    # covered by the sitting check alone
     ov = _get(live, "overview")
     assert [sum(d[k] for d in ov["days"]) for k in ("games_ended", "judged_any", "games_judged_all")] == [5, 2, 3]
     assert [sum(d[k] for d in ov["days"]) for k in ("findings", "findings_in_base", "findings_outside_base")] \
@@ -136,9 +109,6 @@ def test_rt_keys_findings_in_and_outside_the_base_and_games_judged_by_anything(l
     assert by == [3, 2, 1], by
     row = {p["steam_id"]: p for p in _get(live, "players")["players"]}[live.ids["slo"]]
     assert _io(row) == (3, 2, 1), row
-
-
-# rv (the judged base): test_rt_keys_a_sitting_checks_own_window_bounds_the_games_judged_by_anything is retired; it tested the end lag through review_seen.seen_at and a sitting check's window applied to that base; receipts carry the rule's own window and population (test_sitting_receipts_rv_sv_db.py, test_sitting_receipts_tab_rv_sv_db.py)
 
 
 # -- the game read says whether its game is valid ---------------------------------------------------------------

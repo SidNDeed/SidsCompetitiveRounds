@@ -1072,8 +1072,8 @@ class DbFetch:
         digests = {r["pool_digest"] for r in rows if r["pool_digest"]}
         registry = await ce._registry(db, digests, {})
         records = ce._records(_calib_readable(named))
-        # rx W7 (sibling): the live shape check, before the purge check (card_evidence.py:700): the game is
-        # the pass's fault of its records, counted like a view that raised
+        # rx W7 (sibling): a record outside its stored shape (intake stores none) is counted as a fault, like
+        # a view that raised
         if any(ce.card_record_fault(r["rec"]) is not None for r in records):
             return _skip("fault")
         if any(not ce._has_lists(r["rec"]) for r in records):
@@ -1104,9 +1104,13 @@ class DbFetch:
         named, _other = se.attached_records(rows, match)
         if not named:
             return _skip("unnamed")
-        views = await ice.ice_views(db, key, _calib_readable(named))
-        # rx W7 (sibling): the live shape check, after the views and before the purge check
-        # (identity_clock_evidence.py:644, 678): a record outside its stored shape makes the game unreadable
+        try:
+            views = await ice.ice_views(db, key, _calib_readable(named))
+        except (AttributeError, ValueError, RecursionError):
+            # the seat record relaying a build is no object, or cannot be decoded: the pass counts that
+            # game as its error and evaluates nothing
+            return _skip("unreadable")
+        # rx W7 (sibling): a record outside its stored shape (intake stores none) makes the game unreadable
         if any(ice.ice_record_fault(v["rec"]) is not None for v in views):
             return _skip("unreadable")
         if any(r["lists_purged_at"] is not None for r in named):
@@ -1136,8 +1140,7 @@ class DbFetch:
                    for r in _calib_readable([r for r in rows if r["attach_key"] == attach])]
         if not records:
             return _skip("unnamed")
-        # rx W7 (sibling): the live shape check, before the purge check (combat_evidence.py:397): the pass
-        # stores the game's derive fault and evaluates nothing
+        # rx W7 (sibling): a record outside its stored shape (intake stores none) is counted as a rebuild fault
         if any(cev.combat_record_fault(r["rec"]) is not None for r in records):
             return _skip("rebuild_fault")
         if any(not cev._has_lists(r["rec"]) for r in records):
@@ -1161,8 +1164,8 @@ class DbFetch:
         records = [{"seat": r["seat_player_id"], "other": r["other_player_id"],
                     "rec": se._jsonv(r["payload"]), "header_version": r["header_mod_version"],
                     "conflict": r["conflict_at"] is not None} for r in _calib_readable(named)]
-        # rx W7: the live shape check, before the purge check (seat_evidence.py:656): a record outside its
-        # stored shape makes the game unreadable; nothing of it enters a measure or a rule
+        # rx W7: a record outside its stored shape (intake stores none) makes the game unreadable; nothing of
+        # it enters a measure or a rule
         if any(se.record_fault(r["rec"]) is not None for r in records):
             return _skip("unreadable")
         if any(not se._has_lists(r["rec"]) for r in records):
@@ -2018,12 +2021,12 @@ def _calib_readable(rows):
 
 async def _calib_read_one(read, db, key, lo, hi, mid, regs):
     """One game's read (DbFetch's per-domain reader), or `unreadable` when a
-    record it evaluates cannot be read (_calib_readable; for identity also
-    the seat record relaying a build, ice_views strict): that game alone is
+    record it evaluates cannot be read (_calib_readable; _identity marks a
+    seat record it cannot read a relayed build from): that game alone is
     marked, and the count goes on."""
     try:
         return await read(db, key, lo, hi, mid, regs)
-    except (_CalibUnreadable, se.StoredJsonUnreadable):
+    except _CalibUnreadable:
         return _skip("unreadable")
 
 

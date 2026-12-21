@@ -53,10 +53,6 @@ M390_NAME = "390_combat_evidence.sql"
 # on match_id, so it cannot replay before 370 and 390 have run; held out with
 # them, and applied whole by the combat evidence build after 390.
 M401_NAME = "401_contrib_match_provenance.sql"
-# 447 adds a column to a table 368 makes (seat_evidence_findings.retired_reason),
-# guarded with IF EXISTS so the replays before 368 pass; as production applies it
-# after 368, the build runs it whole once more after it.
-M447_NAME = "447_rule_cheat.sql"
 SEV_TABLES = frozenset({"seat_evidence", "seat_evidence_games", "seat_evidence_findings",
                         "mod_release_digests", "client_compat_events",
                         "review_sitting_dirty", "review_cursor", "review_seen",
@@ -161,7 +157,6 @@ async def build(case, dsn):
     first = await snapshot(conn)
     await conn.execute(read_368())
     again = await snapshot(conn)
-    await conn.execute(io.open(os.path.join(cf_pg.SQL_DIR, M447_NAME), encoding="utf-8").read())
     return first, again
 
 

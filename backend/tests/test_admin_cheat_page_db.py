@@ -119,8 +119,7 @@ RULES = [
     _Rule(id=R_PLUG, scope="identity", when=_cmp("ic.seat.plug_names", "ne", 0),
           show=[("seat", _m("ic.seat.index")), ("plugins", _m("ic.seat.plug_names"))]),
     _Rule(id=R_SIT, scope="sitting",
-          sitting=(rm.Entry("sitting", "sitting.rate_vs_own", args=(("num", "side"), ("den", "side"))),
-                   {"num": "side.shots_hit", "den": "side.shots_fired"}, {}),
+          sitting=cp_active.sit_spec(),
           show=[("r", "rate"), ("o", "own_rate")]),
     _Rule(id=R_NOTE, scope="combat", effect="note", when=_cmp("b5.made_up", "lt", 1)),
     # the second data set's extra seat-index checks (one finding per check and key)
@@ -898,10 +897,6 @@ def test_the_census_holds_every_statement_of_the_module():
     assert len(borrowed_statements()) == 2
 
 
-async def _authority_read(sm):
-    async with sm() as db:
-        await cp_active.real_active_rules(db)
-
 
 def test_every_statement_of_the_module_was_executed(live, data):
     # one more pass of every read, so that the test stands on its own
@@ -909,7 +904,6 @@ def test_every_statement_of_the_module_was_executed(live, data):
     _get(live, "players"), _get(live, "player", id=data.sa)
     _get(live, "game", match_id=data.g1.replace("-", "")[:12])
     pair_pass(live, data, [{"b": 0}])                  # PAIR_RECORDS_SQL: a seat-lane finding with a pair measure
-    live.run(_authority_read(live.sm))                 # ACTIVE_RULES_SQL: this case names its rule set through cp_active
     ran = {_norm_run(s) for s in live.stmts}
     mine = module_statements()
     never = sorted(n for n, s in mine.items() if _norm_src(s) not in ran)

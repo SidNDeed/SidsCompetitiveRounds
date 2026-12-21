@@ -238,18 +238,8 @@ PINNED = {
     ("seat_evidence", "GAMES_PER_PASS"): 500,
     ("seat_evidence", "SITTINGS_PER_PASS"): 500,
     ("seat_evidence", "MARK_ROWS_PER_PASS"): 5000,
-    # rv: how many times a sitting batch is retried after a serialization failure or a deadlock; a
-    # scheduling bound like the three above (no rule reads it, and no finding depends on it)
-    ("seat_evidence", "SITTING_TRIES"): 3,
     ("seat_evidence", "DETAILS_MAX_BYTES"): 2048,
     ("seat_evidence", "COMPAT_ROWS_SHOWN"): 10,
-    # rw: how long a sitting receipt is kept after its game ended (the cheat tab's widest window); a
-    # retention bound like GAME_EXPIRY_DAYS (no rule reads it, and no finding depends on it)
-    ("seat_evidence", "RECEIPT_KEEP_DAYS"): 30,
-    # rw (the pairing class): the seat record layout's list cap and count bound, reached through the
-    # stored shape check (PINNED_SRC below holds the layout itself)
-    ("seat_evidence", "LIST_CAP"): 160,
-    ("seat_evidence", "BIG"): 10_000_000,
     ("main", "REVIEW_PASS_S"): 600,
     ("main", "REVIEW_FIRST_PASS_S"): 90,
     ("main", "REVIEW_PURGE_EVERY_S"): 72000,
@@ -295,72 +285,6 @@ PINNED_SHA = {
         "cf51bb58df95b57e062ad4dcbfc90c6d34b57469d58012e85108c308561b295f",
     ("combat_measures", "COMBAT_WIRE_A1"):
         "d303b52f7c482bce35db16627a29380a364bb8acfe0230c358b594ffc007c412",
-    # rw (the pairing class): the identity record's wire layout, reached through its stored shape check
-    ("identity_clock_evidence", "IC_WIRE"):
-        "f79a037a03b1a4c6c6eb47f7e3a0bd0cfd765411fb140a617d07770b74d85324",
-}
-# A contract layout written as CODE rather than as a literal: the seat and identity records' field
-# checks (built from the combinators), their patterns and the intake's cross-field rules. The pass
-# reaches them through the one stored shape check of each record type (rw, the pairing class), as it
-# reaches the card and combat wires above. A top-level definition named here is judged by its pin: the
-# sha256 of its exact source text (source_pin: every line of it, comments included) must equal the pin,
-# or the guard refuses it as `pinned`; nothing inside it is judged at its uses. Every definition it
-# names is still followed, and judged unless it is pinned too.
-PINNED_SRC = {
-    ("seat_evidence", "EvidenceRefused"):
-        "7d6d6cd8279cb8da7bb5415942060ca888eb9bf834197f0d9d2c32df24f1754b",
-    ("seat_evidence", "_BUILD_PART"):
-        "fac697ab1cb83a24dbd64ffa0b47c0913a0a596071b7e0eeb4abe6837cf2f130",
-    ("seat_evidence", "_CAP_NAME"):
-        "f0a7c2cccc474db88eb442097238ee182c91a3c7cb9195cd9e4137cd1ed50e66",
-    ("seat_evidence", "_OTHER_BUILD"):
-        "86f3713f5ebf9a8eef9e8d61f60a50eb2c82a820305a0428f004108f4dede946",
-    ("seat_evidence", "_L"):
-        "38f26198991f0a2599f47db25508689e5e0959fee04148606e694b594eeffb6b",
-    ("seat_evidence", "CNT"):
-        "50a3ac7031ea2e2f80de3c67b067edfff691fdbe5f768b2bcd8ccda54be39112",
-    ("seat_evidence", "MS"):
-        "2365f9d4ba29354a02a7dac45149d965d28152ebe33ab16823f717b5f74e7527",
-    ("seat_evidence", "ORD"):
-        "13b716bb99246a48647953a1e3e74838c5f94009af0e1f5013feb350bf152852",
-    ("seat_evidence", "KIND"):
-        "ae178817000e5799749fa4adbfce031f780b4d60a30964c90cd2c67789438faa",
-    ("seat_evidence", "SINCE"):
-        "e2442e4a4883b5687647b03d67baffb9cc4496f08c8d287b1a78292b7229d194",
-    ("seat_evidence", "DLL"):
-        "97cb07fc10add704f8a2aa46c736c6e987c040a92a9a7a89e05ac81fe8f85558",
-    ("seat_evidence", "ENTRY"):
-        "907e65223b1179a7638919db5f96f742e0eb317cdd7675054e1c3516b01e9f53",
-    ("seat_evidence", "RECORD_SPEC"):
-        "863403f971b9e931e56a71ac8e6e89a731cf67e1a62ae44dc6f3d56dc34015e4",
-    ("seat_evidence", "check_events"):
-        "0869c549b3fbdf38e50ae50b95139a8df91085e586ce8bea759561a0590f9d06",
-    ("seat_evidence", "stored_spec_ok"):
-        "892541ad5cb76edd63218a9bd595c4455d4fc0985b2d177b9b03fd291ebb33f3",
-    # rx SV7 (the untouched record): stored_fault gained `lists_kept` (a row whose purge stamp is unset requires
-    # every purged key); re-pinned to that text
-    ("seat_evidence", "stored_fault"):
-        "dfb5617c4e1065b7c86d64a54bed18e946832e2bb01fa0f63d75a1b220382951",
-    ("seat_evidence", "_seat_rules"):
-        "e15a58d19911c14f72e1e10da20c7530c5c3df9e4156f3ea7c4e85d62440ef64",
-    ("identity_clock_evidence", "_NAME"):
-        "657e79eb1330ca08e451f997ea637ade3e45eb8b73515f20ccf1471151275646",
-    ("identity_clock_evidence", "_VERSION"):
-        "50fe2fc2ed054c05d92c44e4287e809d6d88b8713d5f0a00f7eb861788140cbf",
-    ("identity_clock_evidence", "_HEX12"):
-        "ac06e60356026ee75ffa00b0c6ea32c78f4e512f78a31a1e64367617f43f5989",
-    ("identity_clock_evidence", "_HEX32"):
-        "4d7bcb58ed698c9204bd1c7c1795740d38725c7ee34675411fca9fedf905d4f0",
-    ("identity_clock_evidence", "_SHA_OR_EMPTY"):
-        "7783fe62a5ab81f940e09e40ed2fe4dce04eef85c4d703ddafa28f31d12cc334",
-    ("identity_clock_evidence", "_HEX64"):
-        "74404f6f1d8abbd5e6bdb03b0ad84ec4a0fb4dbcea2ccc09752b0bae183f2795",
-    ("identity_clock_evidence", "ENTRY"):
-        "831a789a2a09ba5d0cef691b006991005897bf46002359ca7c6e19f4a439167a",
-    ("identity_clock_evidence", "RECORD_SPEC"):
-        "ea8c936adb3ab2d51ecf5ba3d45fc7503a45ddc7df73a4de6fff625bccb356fa",
-    ("identity_clock_evidence", "ice_check_invariants"):
-        "0010a6bef6604f403d47e8285268ccc42d4828f4a3a5921bcfcabdb2b41746e3",
 }
 SWITCHES = {"seat_evidence_accept", "seat_evidence_worker", "seat_evidence_purge",
             "identity_clock_evidence_accept", "identity_clock_evidence_worker",
@@ -368,13 +292,7 @@ SWITCHES = {"seat_evidence_accept", "seat_evidence_worker", "seat_evidence_purge
             "card_evidence_accept", "card_evidence_worker", "card_evidence_purge",
             "combat_evidence_accept", "combat_evidence_worker", "combat_evidence_purge"}
 SETTINGS_READERS = {("seat_evidence", "setting"), ("identity_clock_evidence", "ice_setting"),
-                    ("card_evidence", "setting"), ("combat_evidence", "setting"),
-                    # rx P3, the one authority for the active revision: the rows ACTIVE_KEY, RECONCILE_KEY and
-                    # the one-time markers of seat_evidence, each read or written only here. They decide WHICH
-                    # worker may write (the revision a row names), never what a rule judges or at what value.
-                    ("seat_evidence", "_authority_share"), ("seat_evidence", "_authority_lock"),
-                    ("seat_evidence", "_authority_put"), ("seat_evidence", "_authority_get"),
-                    ("seat_evidence", "_authority_once")}
+                    ("card_evidence", "setting"), ("combat_evidence", "setting")}
 ENV_KEYS = {"SCR_REVIEW_ROOT", "SYSTEMROOT"}
 
 # Identifiers that carry a digit and decide nothing: match-row columns of the
@@ -452,22 +370,6 @@ class _Choice:
 _DECODERS = {"int", "float", "Decimal", "complex", "len", "loads", "literal_eval", "fromhex"}
 
 
-def top_name(node):
-    """The name a top-level definition binds (a def or class, or a one-name assignment), or None."""
-    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-        return node.name
-    if isinstance(node, (ast.Assign, ast.AnnAssign)):
-        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-        names = [t.id for t in targets if isinstance(t, ast.Name)]
-        return names[0] if len(names) == 1 and len(targets) == 1 else None
-    return None
-
-
-def source_pin(src: str, node) -> str:
-    """The pin of one top-level definition (PINNED_SRC): the sha256 of its exact source text."""
-    return hashlib.sha256((ast.get_source_segment(src, node) or "").encode("utf-8")).hexdigest()
-
-
 def text_bad(s: str) -> bool:
     s = _SAFE_TEXT.sub(" ", s)
     s = _STANDALONE.sub(" ", s)
@@ -517,9 +419,6 @@ class _Scan:
                 for t in targets:
                     if isinstance(t, ast.Name):
                         self.assigns[t.id] = node
-        # PINNED_SRC: the lines of each pinned top-level definition, judged by its pin alone
-        self.pinned_spans = [(n.lineno, n.end_lineno) for n in self.tree.body
-                             if (self.mod, top_name(n)) in PINNED_SRC]
         self.str_consts = {}
         for name, node in self.assigns.items():
             if isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
@@ -2488,10 +2387,6 @@ class _Scan:
     def check_nodes(self, nodes, pinned_ok=frozenset()):
         for top in nodes:
             pinned_node = None
-            if (self.mod, top_name(top)) in PINNED_SRC:
-                if source_pin(self.src, top) != PINNED_SRC[(self.mod, top_name(top))]:
-                    self.add(top.lineno, "pinned")
-                continue
             if isinstance(top, (ast.Assign, ast.AnnAssign)):
                 targets = top.targets if isinstance(top, ast.Assign) else [top.target]
                 names = [t.id for t in targets if isinstance(t, ast.Name)]
@@ -2798,8 +2693,6 @@ class _Scan:
                     line = tok.start[0]
                     if spans is not None and not any(a <= line <= b for a, b in spans):
                         continue
-                    if any(a <= line <= b for a, b in self.pinned_spans):
-                        continue                # inside a PINNED_SRC definition: its pin covers it
                     if text_bad(tok.string):
                         self.add(line, "text")
         except (tokenize.TokenError, SyntaxError):

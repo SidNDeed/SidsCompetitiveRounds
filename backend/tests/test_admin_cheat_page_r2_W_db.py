@@ -124,17 +124,16 @@ def test_r2_45_the_ranking_says_more_when_eligible_players_pass_the_limit(live):
 
 import contextlib  # noqa: E402
 
-import review_measures as rm  # noqa: E402
+import cp_active  # noqa: E402
 import test_admin_cheat_page_fix_c as fc  # noqa: E402
 
-_RATE = rm.Entry("sitting", "sitting.rate_vs_own", args=(("num", "side"), ("den", "side")))
 R_SIT1, R_SIT30 = "r0cfc0601", "r0cfc0630"
 
 
 def _sit_rule(rid, days):
     # a loaded sitting rule always carries window_days (review_rules refuses one without it)
     return fc._Rule(id=rid, scope="sitting", show=[("r", "rate"), ("o", "own_rate")],
-                    sitting=(_RATE, {"num": "side.shots_hit", "den": "side.shots_fired", "window_days": days}, {}))
+                    sitting=cp_active.sit_spec(days=days))
 
 
 class _WindowRS(fc._RS):
@@ -151,21 +150,6 @@ def _rules(live, rs):
         live.state["rules"] = saved
 
 
-def _sitting_pass_took(s, *mids):
-    """rv (the judged base): what a sitting pass leaves for these games: a receipt per sitting rule whose own
-    window admits the game (seat_evidence.sitting_targets reads POP_BASE's window the same way)."""
-    s._do("INSERT INTO review_cursor (name, rules_rev) VALUES ('sittings', :r)", {"r": REV})
-    for mid in mids:
-        for rule in _WindowRS.rules:
-            if rule.scope != "sitting":
-                continue
-            days = cp.rule_window(rule)
-            s._do("INSERT INTO review_judged (rules_rev, rule_id, match_id) "
-                  "SELECT :r, :i, id FROM matches WHERE id = CAST(:m AS uuid) "
-                  "   AND (CAST(:d AS int) IS NULL OR ended_at > now() - make_interval(days => CAST(:d AS int)))",
-                  {"r": REV, "i": rule.id, "m": mid, "d": days})
-
-
 def _sit_finding(s, rule, mid, day):
     return s.finding(rule, mid, [{"subject_is_lo": True, "r": 0.6, "o": 0.3}], scope="sitting", domain="seat",
                      dedup="%s|%s|%s" % (s.lo, s.hi, day))
@@ -174,9 +158,8 @@ def _sit_finding(s, rule, mid, day):
 def test_r2_29_a_sitting_checks_base_and_games_fired_stay_inside_its_own_window(live):
     s = Seed(live)
     recent, old = s.match(), s.match(ended=s.now - timedelta(days=20))
-    _sitting_pass_took(s, recent, old)
     old_day = (s.now - timedelta(days=20)).date().isoformat()
-    _sit_finding(s, R_SIT1, old, old_day)       # in the pass's base, outside the one-day rule's window
+    _sit_finding(s, R_SIT1, old, old_day)       # outside the one-day rule's window
     _sit_finding(s, R_SIT30, old, old_day)
     with _rules(live, _WindowRS()):
         ch = _get(live, "cheats", days="30")
@@ -184,7 +167,7 @@ def test_r2_29_a_sitting_checks_base_and_games_fired_stay_inside_its_own_window(
         row = {p["steam_id"]: p for p in _get(live, "players", days="30")["players"]}[live.ids["slo"]]
     d = _docs(ch)
     one, thirty = d[R_SIT1], d[R_SIT30]
-    # rv (the judged base): games judged by EVERY sitting rule (the intersection of their receipts): only
+    # the games EVERY sitting rule covers: only
     # `recent`, the one-day rule's window admitting no game twenty days old
     assert ch["games_judged_sitting"] == 1
     assert (one["games_judged"], one["games_judged_this_rule_set"], one["times_fired"], one["games_fired"]) == \

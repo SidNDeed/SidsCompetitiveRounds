@@ -1610,43 +1610,6 @@ def loaded_rules():
     return st.word, st.ruleset, st.reason
 
 
-# The active revision's authority row (seat_evidence.ACTIVE_KEY, pinned by a test): the ONE revision whose
-# workers judge. The tab reads it inside the read's snapshot, beside the receipts (SITTING_JUDGED reads the
-# reconciled review_cursor there) and rule_cheat.
-ACTIVE_RULES_KEY = "review_active_rev"
-ACTIVE_RULES_SQL = "SELECT value FROM runtime_settings WHERE key = CAST(:k AS varchar)"
-INACTIVE = "inactive"        # the word active_rules gives when this process's set is not the active one
-
-
-def _active_rev_of(rows):
-    """The revision an authority row names (its "rev" text), or None: no row, or one that cannot be read."""
-    if not rows:
-        return None
-    try:
-        v = _cp_json.loads(str(rows[0].get("value")))
-    except ValueError:
-        return None
-    rev = v.get("rev") if isinstance(v, dict) else None
-    return rev if isinstance(rev, str) and rev else None
-
-
-async def active_rules(db):
-    """(state word, ruleset or None, reason) of the revision the tab shows, read in the read's snapshot
-    (ruling R4): the revision the authority row names. This process's loaded set supplies the checks' words
-    only when it IS that revision; otherwise the tab shows no rule set (INACTIVE, the reason naming the
-    active revision, or saying none is active), and so counts and lists nothing as judged. The process's own
-    loaded revision never decides which revision the tab reads."""
-    active = _active_rev_of(await _cp_rows(db, ACTIVE_RULES_SQL, {"k": ACTIVE_RULES_KEY}))
-    word, rs, reason = loaded_rules()
-    if rs is None:
-        return word, None, reason
-    if active is None:
-        return INACTIVE, None, "no rule set is active (no worker has claimed one)"
-    if active != rs.rev:
-        return INACTIVE, None, "rule set %s is active; this server has %s loaded" % (active, rs.rev)
-    return word, rs, reason
-
-
 _CP_SEEN = {}       # rule set revision -> when this process first saw it loaded
 
 
@@ -2150,31 +2113,75 @@ JUDGED_TEST = "g.evaluated_rev = CAST(:rev AS varchar)"
 # A game in any of the four lanes' j_<lane> (C4: judged_any).
 JUDGED_ANY = "(" + " OR ".join("j_%s.id IS NOT NULL" % l for l in LANES) + ")"
 JUDGED_JOINS = " ".join("LEFT JOIN j_%s ON j_%s.id = m.id" % (l, l) for l in LANES)
-# The sitting checks' judged games (rv, the judged base): the sitting pass writes a receipt for a game
-# under a sitting rule (review_judged: revision, rule, game) inside that rule's own savepoint, with its
-# findings, for each game the rule's own population admitted in its final state (seat_evidence
-# .sitting_pass, sitting_targets). `rj` is the receipts of the loaded revision's sitting rules (:srids)
-# for the window's games, while the cursor names that revision; a sitting check's base is its OWN
-# receipts (base_binds maps its base to 'sitting:' and its id). `s_j` is the games every loaded sitting
-# rule has a receipt for (the intersection); SITTING_ANY the games any has one for (the distinct union).
-# review_seen.seen_at is not read, and whether a sitting is still waiting is not part of the count.
-SITTING_CURSOR = "sittings"      # seat_evidence.CURSOR (pinned by a test)
-SITTING_JUDGED = (
-    "rj AS (SELECT j.rule_id, j.match_id id FROM review_judged j "
-    " WHERE j.rules_rev = CAST(:rev AS varchar) AND j.match_id IN (SELECT id FROM m) "
-    "   AND j.rule_id = ANY(CAST(:srids AS varchar[])) "
-    "   AND EXISTS (SELECT 1 FROM review_cursor c WHERE c.name = CAST(:cursor AS varchar) "
-    "                 AND c.rules_rev = CAST(:rev AS varchar))), "
+# The sitting checks' covered games: for each loaded sitting rule, the ranked 1v1 games of the window that
+# meet the rule's own conditions NOW, read in the read's own snapshot by one statement per rule
+# (sitting_games_sql, run by sitting_base) and handed to the counting statements as (:rjr, :rjm). `rj` holds
+# them for the games of the CTE `m`; `s_j` the games every counted sitting rule covers (:srids);
+# SITTING_ANY the games any covers. Nothing here says that the sitting pass has run over a game.
+SITTING_BASE = (
+    "rj AS (SELECT x.rule_id, x.id FROM unnest(CAST(:rjr AS varchar[]), CAST(:rjm AS uuid[])) AS x(rule_id, id) "
+    "        WHERE x.id IN (SELECT id FROM m)), "
     "s_j AS (SELECT id FROM rj GROUP BY id "
     "         HAVING count(DISTINCT rule_id) = cardinality(CAST(:srids AS varchar[])))")
 
 
-def sitting_lag_s():
-    """The sitting worker's own end lag in seconds (seat_evidence.READY_LAG_S,
-    the value its sitting statements bind as `:lag_s`), read from the
-    worker's module, never copied."""
-    import seat_evidence as _se
-    return int(_se.READY_LAG_S)
+# Each sitting operator's own per-game test, before any firing threshold, from the bound registry entries its
+# statement reads (review_measures.sit_rate_vs_own, sit_binomial_vs_own, sit_step_ratio): the rate operator
+# counts every game of its population, so it adds none.
+def _admit_rate(a, R):
+    return ""
+
+
+def _admit_binomial(a, R):
+    one = "(({t}) > 0 AND ({s}) IS NOT NULL AND ({s}) >= 0 AND ({s}) <= ({t}))"
+    sides = zip(R(a["trials"], "side").data, R(a["successes"], "side").data)
+    return " AND (" + " OR ".join(one.format(t=t, s=s) for t, s in sides) + ")"
+
+
+def _admit_step(a, R):
+    (num,) = R(a["num"], "reporter").data
+    (den,) = R(a["den"], "row").data
+    return " AND {d} >= CAST(:min_den AS int) AND ({n})::float / NULLIF({d}, 0) IS NOT NULL".format(n=num, d=den)
+
+
+SITTING_ADMITS = {"sitting.rate_vs_own": _admit_rate, "sitting.binomial_vs_own": _admit_binomial,
+                  "sitting.step_ratio": _admit_step}
+
+
+def sitting_games_sql(rule):
+    """(sql, binds) selecting the window's games (:since, :now; of one player with :pid) that the sitting
+    rule's own population admits: review_measures._pop over its bound filters (its window_days and the
+    worker's end lag included) and its operator's per-game test. None when the operator has no test
+    written above, or an argument or entry the test names is not bound: the check's counts are then null."""
+    import review_measures as _rm
+    import review_rules as _rr
+    entry, args, refs = rule.sitting
+    R = _rr._bound_lookup(refs)
+    try:
+        join, pop = _rm._pop(args["filters"], R)
+        admit = SITTING_ADMITS[entry.name](args, R)
+    except KeyError:
+        return None
+    sql = ("SELECT DISTINCT m.id FROM matches m %s WHERE %s%s AND %s AND (CAST(:pid AS uuid) IS NULL "
+           "OR m.player1_id = CAST(:pid AS uuid) OR m.player2_id = CAST(:pid AS uuid))"
+           % (join, pop, admit, WINDOW_GAME))
+    named = set(_rr._BIND.findall(sql))
+    return sql, {k: v for k, v in _rm.sitting_binds(entry, args).items() if k in named}
+
+
+async def sitting_base(db, rules_by_id, since, now, pid=None):
+    """The binds of SITTING_BASE: `srids` the loaded sitting rules whose games could be read (sorted), and
+    `rjr`, `rjm` one (rule id, game id) per game each covers."""
+    out = {"srids": [], "rjr": [], "rjm": []}
+    for rid in sorted(x for x, r in rules_by_id.items() if r.scope == "sitting"):
+        built = sitting_games_sql(rules_by_id[rid])
+        if built is None:
+            continue
+        out["srids"].append(rid)
+        for r in await _cp_rows(db, built[0], dict(built[1], since=since, now=now, pid=pid)):
+            out["rjr"].append(rid)
+            out["rjm"].append(str(r["id"]))
+    return out
 
 
 def window_cte(cols="m.id"):
@@ -2253,7 +2260,7 @@ COVERAGE_SQL = _coverage_sql()
 LAST_PASS_SQL = " UNION ALL ".join(
     "SELECT CAST('%s' AS text) lane, max(processed_at) at FROM %s" % (l, PROGRESS_TABLE[l]) for l in LANES)
 SWITCHES_SQL = "SELECT key, value FROM runtime_settings WHERE key = ANY(CAST(:keys AS varchar[]))"
-FIRST_FINDING_SQL = ("SELECT min(computed_at) FROM (SELECT * FROM seat_evidence_findings WHERE retired_reason IS NULL) live_findings "
+FIRST_FINDING_SQL = ("SELECT min(computed_at) FROM seat_evidence_findings "
                      "WHERE rules_rev = CAST(:rev AS varchar)")
 # Findings of earlier rule sets are history: one count on the overview, and
 # no other count or list of the page reads them (every finding read below
@@ -2263,7 +2270,7 @@ FIRST_FINDING_SQL = ("SELECT min(computed_at) FROM (SELECT * FROM seat_evidence_
 HISTORY_SQL = ("SELECT count(*) FILTER (WHERE rules_rev IS DISTINCT FROM CAST(:rev AS varchar)) n, "
                "count(DISTINCT rules_rev) FILTER (WHERE rules_rev IS DISTINCT FROM CAST(:rev AS varchar)) revs, "
                "count(*) FILTER (WHERE rules_rev = CAST(:rev AS varchar)) n_loaded "
-               "FROM (SELECT * FROM seat_evidence_findings WHERE retired_reason IS NULL) live_findings")
+               "FROM seat_evidence_findings")
 
 
 def rule_grades(rs, held):
@@ -2372,7 +2379,7 @@ def _in_and_out(n, n_in, name="findings"):
 
 async def build_overview(db, now=None):
     now = now or _cp_now()
-    word, rs, reason = await active_rules(db)
+    word, rs, reason = loaded_rules()
     loaded = rs is not None
     rev = rs.rev if loaded else None
     keys = []
@@ -2402,14 +2409,13 @@ async def build_overview(db, now=None):
         summary = "Judging is OFF: rule set %s is loaded but every evidence worker is switched off." % rev
     elif rules["state"] == "absent":
         summary = "Judging is OFF: no rule set is loaded, so nothing is judged."
-    elif word == INACTIVE:
-        summary = "This page shows no rule set: %s." % reason
     else:
         summary = "Judging is OFF: the rule set failed to load (%s), so nothing is judged." % (reason or "refused")
     days = BOUNDS["OVERVIEW_DAYS"]
+    rules_by_id = {r.id: r for r in rs.rules} if loaded else {}
+    sit = await sitting_base(db, rules_by_id, _since(days, now), now)
     by_day = {r["day"]: r for r in await _cp_rows(
-        db, DAYS_SQL, dict(base_binds({r.id: r for r in rs.rules} if loaded else {}), since=_since(days, now),
-                           now=now, rev=rev))}
+        db, DAYS_SQL, dict(base_binds(rules_by_id, sit=sit), since=_since(days, now), now=now, rev=rev))}
     hist = (await _cp_rows(db, HISTORY_SQL, {"rev": rev}))
     hist = hist[0] if hist else {}
     history = {"findings": int(hist.get("n") or 0), "rule_sets": int(hist.get("revs") or 0),
@@ -2470,7 +2476,7 @@ def _judged_sql():
                      "FROM %s g JOIN m ON m.id = g.match_id WHERE g.evaluated_rev IS NOT NULL"
                      % (lane, lane, PROGRESS_TABLE[lane]))
     return ("WITH " + window_cte("m.id, m.player1_id, m.player2_id, m.ended_at") + ", "
-            + judged_ctes() + ", " + SITTING_JUDGED + " "
+            + judged_ctes() + ", " + SITTING_BASE + " "
             + " UNION ALL ".join(parts)
             + " UNION ALL SELECT CAST('sitting' AS text), count(*), count(*) FROM s_j"
             + " UNION ALL SELECT CAST('any' AS text), count(*), count(*) FROM m " + JUDGED_JOINS
@@ -2484,90 +2490,47 @@ JUDGED_SQL = _judged_sql()
 # the same rows `fm`; a finding files under its rule id's declared cheat (`dc`),
 # or `unlabelled` when its rule id has none (round rx, P1(b)). No row per (rule,
 # game) pair leaves the database.
-# A rule's `games` counts only the games of its own base (`in_base`): the games
-# judged for it under the loaded revision, its lane's j_<lane> or, for a
-# sitting check, its own receipts (rj; `:bases` names each loaded rule id's
-# base, rule_base, and `map` turns a sitting base into 'sitting:' and the id). So
-# games fired over games judged never passes 100. `n` (times fired), `players`
-# and a cheat row's `n` count every finding of the window. A cheat row's `games`
-# counts a game only when it is in the base of a check of that cheat with a finding
-# on it (`in_base`): a rule id outside the loaded set, and a check that is not
-# counted (build_cheats binds no base for it), count no game.
-# rv (the judged base): a sitting check's receipts hold only the games its own
-# window and its own population filters admitted when it ran (seat_evidence
-# .sitting_targets), so base_binds binds no window (`:wdays` null) and no filter
-# (`rf` empty) for it: neither is applied again to today's match row. The
-# 'judged' rows count each sitting check's own receipts. `popf` and `rf` stay
-# in the statement with nothing bound. /player and /players take a finding's
-# game as fired by the same test (in_base_test, Z5-i).
-def _population_filters():
-    """[(name, join, where)] of every population filter the measures define
-    (review_measures.REGISTRY, kind 'population'), sorted by name."""
-    import review_measures as _rm
-    out = []
-    for name in sorted(n for n, e in _rm.REGISTRY.items() if e.kind == "population"):
-        join, where = _rm.REGISTRY[name].data
-        if "'" in name:
-            raise ValueError("population filter name with a quote: " + name)
-        out.append((name, join, where))
-    return out
-
-
-def _popf_cte():
-    arms = ["SELECT CAST('%s' AS text) f, m.id FROM matches m %s WHERE m.id IN (SELECT id FROM s_j) AND (%s)"
-            % (name, join, where) for name, join, where in _population_filters()]
-    if not arms:
-        arms = ["SELECT CAST(NULL AS text) f, CAST(NULL AS uuid) id WHERE false"]
-    return "popf AS (" + "\n          UNION ALL ".join(arms) + ")"
-
-
-BASE_CTES = (judged_ctes() + ",\n" + SITTING_JUDGED + ",\n"
+# A rule's `games` counts only the games of its own base (`in_base`): its lane's
+# j_<lane>, or, for a sitting check, its own covered games (rj; `:bases` names
+# each loaded rule id's base, rule_base, and `map` turns a sitting base into
+# 'sitting:' and the id). So games fired over games covered never passes 100.
+# `n` (times fired), `players` and a cheat row's `n` count every finding of the
+# window. A cheat row's `games` counts a game only when it is in the base of a
+# check of that cheat with a finding on it (`in_base`): a rule id outside the
+# loaded set, and a check that is not counted (build_cheats binds no base for
+# it), count no game. The 'judged' rows count each sitting check's own covered
+# games. /player and /players take a finding's game as fired by the same test
+# (in_base_test, Z5-i).
+BASE_CTES = (judged_ctes() + ",\n" + SITTING_BASE + ",\n"
              "base AS (" + " UNION ALL ".join("SELECT CAST('%s' AS text) b, id FROM j_%s" % (l, l) for l in LANES)
              + "\n         UNION ALL SELECT 'sitting:' || rule_id, id FROM rj),\n"
-             # rv: a sitting check's base is its own receipts ('sitting:' and its id)
+             # a sitting check's base is its own covered games ('sitting:' and its id)
              "map AS (SELECT x.rule_id, x.cheat,\n"
-             "               CASE WHEN x.base = 'sitting' THEN 'sitting:' || x.rule_id ELSE x.base END base,\n"
-             "               x.wdays, x.jbase\n"
+             "               CASE WHEN x.base = 'sitting' THEN 'sitting:' || x.rule_id ELSE x.base END base, x.jbase\n"
              "          FROM unnest(CAST(:rids AS varchar[]), CAST(:cheats AS varchar[]), CAST(:bases AS text[]),\n"
-             "                      CAST(:wdays AS int[]), CAST(:jbases AS text[]))\n"
-             "               AS x(rule_id, cheat, base, wdays, jbase)),\n"
-             + _popf_cte() + ",\n"
-             "rf AS (SELECT y.rule_id, y.f FROM unnest(CAST(:frids AS varchar[]), CAST(:fnames AS text[]))\n"
-             "              AS y(rule_id, f)),\n"
+             "                      CAST(:jbases AS text[])) AS x(rule_id, cheat, base, jbase)),\n"
              # round rx, P1(b): the loaded revision's declared cheat per rule id (declared_cheats); a finding of
              # a rule id with no row files under unlabelled
              "dc AS (SELECT d.rule_id, d.cheat FROM unnest(CAST(:dcrids AS varchar[]), CAST(:dccheats AS text[]))\n"
              "              AS d(rule_id, cheat))")
 
 
-def pop_filter_test(rule_col, match_col):
-    """True when the game passes every population filter of the rule (rf),
-    by the filter's own test (popf). A rule with no filter: true."""
-    return ("NOT EXISTS (SELECT 1 FROM rf WHERE rf.rule_id = %s AND NOT EXISTS "
-            "(SELECT 1 FROM popf WHERE popf.f = rf.f AND popf.id = %s))" % (rule_col, match_col))
+def in_base_test(rule_col, match_col):
+    """True when the finding (its rule id and game id) has its game in its
+    check's own base: the check's lane's j_<lane>, or a sitting check's own
+    covered games (rj). No base bound (a check that is not counted, a rule id
+    outside the loaded set): no game."""
+    return ("EXISTS (SELECT 1 FROM map JOIN base ON base.b = map.base WHERE map.rule_id = %s AND base.id = %s)"
+            % (rule_col, match_col))
 
 
-def in_base_test(rule_col, match_col, ended_col):
-    """True when the finding (its rule id, game id and game end time) has its
-    game in its check's own base: the check's lane's j_<lane>, or s_j inside
-    a sitting check's own window and its own population filters. No base
-    bound (a check that is not counted, a rule id outside the loaded set): no
-    game."""
-    return ("EXISTS (SELECT 1 FROM map JOIN base ON base.b = map.base "
-            "WHERE map.rule_id = %s AND base.id = %s AND (map.wdays IS NULL OR %s > "
-            "CAST(:now AS timestamptz) - make_interval(days => map.wdays)) AND %s)"
-            % (rule_col, match_col, ended_col, pop_filter_test("map.rule_id", "base.id")))
-
-
-# rt, lane SV: the games judged by a sitting check of the loaded rule set (in
-# its own window and filters), beside BASE_CTES; with the four lanes'
-# progress, the games judged by anything (JUDGED_ALL): `games_judged_all`.
-# ru U8: a check judges a game whether it flags or only notes, so `jbase`
+# The games any loaded sitting check covers, beside BASE_CTES; with the four
+# lanes' progress, the games covered by anything (JUDGED_ALL): `games_judged_all`.
+# ru U8: a check covers a game whether it flags or only notes, so `jbase`
 # (every loaded rule's base, its effect aside; base_binds) decides here, not
 # `base` (bound only for a counted check). JUDGED_ALL over SITTING_ANY is the
 # one computation of games_judged_all: the overview (DAYS_SQL), the cheats
 # read (RULE_STATS_SQL's 'all' row) and the player read (PLAYER_GAMES_SQL).
-# rv: a game any loaded sitting check has a receipt for (the distinct union of their own receipts).
 SITTING_ANY = ("s_any AS (SELECT DISTINCT rj.id FROM map JOIN rj ON rj.rule_id = map.rule_id "
                "WHERE map.jbase = 'sitting')")
 JUDGED_ALL = "(" + JUDGED_ANY + " OR s_any.id IS NOT NULL)"
@@ -2582,8 +2545,8 @@ def _days_sql():
                                  "(m.ended_at AT TIME ZONE 'UTC')::date AS day") + ", "
             + BASE_CTES + ", " + SITTING_ANY + ", "
             "fd AS (SELECT f.match_id id, count(*) n, count(*) FILTER (WHERE f.flag_id IS NOT NULL) nf, "
-            "              count(*) FILTER (WHERE " + in_base_test("f.rule_id", "f.match_id", "m.ended_at") + ") n_in "
-            "        FROM (SELECT * FROM seat_evidence_findings WHERE retired_reason IS NULL) f JOIN m ON m.id = f.match_id "
+            "              count(*) FILTER (WHERE " + in_base_test("f.rule_id", "f.match_id") + ") n_in "
+            "        FROM seat_evidence_findings f JOIN m ON m.id = f.match_id "
             "       WHERE f.rules_rev = CAST(:rev AS varchar) GROUP BY f.match_id) "
             "SELECT m.day, count(*) games, " + counts + ", "
             "count(*) FILTER (WHERE " + JUDGED_ANY + ") j_any, "
@@ -2602,8 +2565,8 @@ WITH """ + window_cte("m.id, m.player1_id, m.player2_id, m.ended_at") + """,
 """ + BASE_CTES + """,
 fm AS (SELECT f.rule_id, COALESCE(dc.cheat, 'unlabelled') cheat, f.match_id, f.computed_at,
               m.player1_id, m.player2_id,
-              """ + in_base_test("f.rule_id", "f.match_id", "m.ended_at") + """ in_base
-         FROM (SELECT * FROM seat_evidence_findings WHERE retired_reason IS NULL) f JOIN m ON m.id = f.match_id
+              """ + in_base_test("f.rule_id", "f.match_id") + """ in_base
+         FROM seat_evidence_findings f JOIN m ON m.id = f.match_id
          LEFT JOIN dc ON dc.rule_id = f.rule_id
         WHERE f.rules_rev = CAST(:rev AS varchar)),
 """ + SITTING_ANY + """,
@@ -2629,9 +2592,7 @@ SELECT CAST('judged' AS text), map.rule_id, count(*), CAST(NULL AS bigint), CAST
 UNION ALL
 SELECT CAST('cheat_judged' AS text), map.cheat, count(DISTINCT base.id), CAST(NULL AS bigint),
        CAST(NULL AS timestamptz), CAST(NULL AS bigint), CAST(NULL AS bigint)
-  FROM map JOIN base ON base.b = map.base JOIN m ON m.id = base.id
- WHERE (map.wdays IS NULL OR m.ended_at > CAST(:now AS timestamptz) - make_interval(days => map.wdays))
-   AND """ + pop_filter_test("map.rule_id", "base.id") + """
+  FROM map JOIN base ON base.b = map.base
  GROUP BY map.cheat
 UNION ALL
 SELECT CAST('all' AS text), CAST('all' AS text), count(*), CAST(NULL AS bigint), CAST(NULL AS timestamptz),
@@ -2640,7 +2601,7 @@ SELECT CAST('all' AS text), CAST('all' AS text), count(*), CAST(NULL AS bigint),
  WHERE """ + JUDGED_ALL
 RULE_DAILY_SQL = """
 SELECT f.rule_id, (m.ended_at AT TIME ZONE 'UTC')::date AS day, count(*) n
-  FROM (SELECT * FROM seat_evidence_findings WHERE retired_reason IS NULL) f JOIN matches m ON m.id = f.match_id
+  FROM seat_evidence_findings f JOIN matches m ON m.id = f.match_id
  WHERE """ + WINDOW_GAME + """
    AND f.rules_rev = CAST(:rev AS varchar)
  GROUP BY f.rule_id, (m.ended_at AT TIME ZONE 'UTC')::date"""
@@ -2652,50 +2613,20 @@ def rule_base(rule):
     return "sitting" if rule.scope == "sitting" else rule_lane(rule)
 
 
-def rule_window(rule):
-    """A sitting rule's own window in days: `window_days` of the loaded rule
-    (review_rules refuses a sitting rule without a positive one), else None
-    (not a sitting rule, or no window given: the pass-wide base)."""
-    sit = getattr(rule, "sitting", None) if rule.scope == "sitting" else None
-    args = sit[1] if isinstance(sit, (tuple, list)) and len(sit) > 1 else None
-    w = args.get("window_days") if isinstance(args, dict) else None
-    return w if isinstance(w, int) and not isinstance(w, bool) and w > 0 else None
-
-
-def rule_filters(rule):
-    """A sitting rule's population filter names: `filters` of the loaded
-    rule, as given (a name no population entry defines passes no game in
-    popf), else []."""
-    sit = getattr(rule, "sitting", None) if rule.scope == "sitting" else None
-    args = sit[1] if isinstance(sit, (tuple, list)) and len(sit) > 1 else None
-    f = args.get("filters") if isinstance(args, dict) else None
-    return [str(x) for x in f] if isinstance(f, (list, tuple)) else []
-
-
-def base_binds(rules_by_id, declared=None):
-    """The binds of BASE_CTES' `map`: per loaded rule id its declared cheat (filed_cheat over `declared`,
-    declared_cheats of the loaded revision), its base
-    (rule_base; none for a check that is not counted, so it counts no game)
-    and its own window (rule_window); `jbases` its base whatever its effect
-    (ru U8: what it judged, SITTING_ANY); and of `rf`, one (rule id, filter
-    name) pair per population filter of each loaded rule (rule_filters)."""
+def base_binds(rules_by_id, declared=None, sit=None):
+    """The binds of BASE_CTES: `map`, per loaded rule id its declared cheat (filed_cheat over `declared`,
+    declared_cheats of the loaded revision), its base (rule_base; none for a check that is not counted, so
+    it counts no game, nor for a sitting check whose games could not be read) and `jbases` its base
+    whatever its effect (ru U8, SITTING_ANY); `dc`, the declared cheats; and `sit`, sitting_base's."""
     rids = sorted(rules_by_id)
-    # rv (the judged base): a sitting check's base is its own receipts, which already hold only the games
-    # its own window and filters admitted when it ran, so no window and no filter is applied again here
-    # (a corrected match row never credits a check that skipped the game)
     dc = sorted((declared or {}).items())
+    sit = sit or {"srids": [], "rjr": [], "rjm": []}
+    base = {x: rule_base(rules_by_id[x]) for x in rids}
+    base = {x: b if b != "sitting" or x in sit["srids"] else None for x, b in base.items()}
     return {"rids": rids, "cheats": [filed_cheat(declared, x) for x in rids],
             "dcrids": [k for k, _c in dc], "dccheats": [c for _k, c in dc],
-            "bases": [rule_base(rules_by_id[x]) if rules_by_id[x].effect == "flag" else None for x in rids],
-            "wdays": [None for _x in rids], "cursor": SITTING_CURSOR,
-            "jbases": [rule_base(rules_by_id[x]) for x in rids],
-            "srids": sitting_rule_ids(rules_by_id),
-            "frids": [], "fnames": []}
-
-
-def sitting_rule_ids(rules_by_id):
-    """The loaded sitting rules' ids, sorted (SITTING_JUDGED's :srids)."""
-    return sorted(x for x, r in rules_by_id.items() if r.scope == "sitting")
+            "bases": [base[x] if rules_by_id[x].effect == "flag" else None for x in rids],
+            "jbases": [base[x] for x in rids], **sit}
 
 
 def sitting_key(dedup_key):
@@ -2796,18 +2727,18 @@ async def _cheats_marked(db, rs, rules_by_id, since, now=None):
 
 async def build_cheats(db, days, now=None):
     now = now or _cp_now()
-    word, rs, _reason = await active_rules(db)
+    word, rs, _reason = loaded_rules()
     state, rev = rules_words(word, rs)
     since = _since(days, now)
     rules_by_id = {r.id: r for r in rs.rules} if rs is not None else {}
     declared = await declared_cheats(db, rev)
-    judged = {r["lane"]: r for r in await _cp_rows(db, JUDGED_SQL, {"since": since, "now": now, "rev": rev,
-                                                                    "cursor": SITTING_CURSOR,
-                                                                    "srids": sitting_rule_ids(rules_by_id)})}
+    sit = await sitting_base(db, rules_by_id, since, now)
+    judged = {r["lane"]: r for r in await _cp_rows(db, JUDGED_SQL, dict(sit, since=since, now=now, rev=rev))}
     games_total = int((judged.get("games") or {}).get("n") or 0)
     stats, by_cheat, sit_judged, cheat_judged, judged_all = {}, {}, {}, {}, {}
     # a check that is not counted has no base (base_binds): its games_fired is null, so it counts no game
-    for r in await _cp_rows(db, RULE_STATS_SQL, dict(base_binds(rules_by_id, declared), since=since, now=now, rev=rev)):
+    for r in await _cp_rows(db, RULE_STATS_SQL, dict(base_binds(rules_by_id, declared, sit), since=since, now=now,
+                                                     rev=rev)):
         {"rule": stats, "cheat": by_cheat, "judged": sit_judged, "cheat_judged": cheat_judged,
          "all": judged_all}[r["kind"]][r["k"]] = r
     daily_since = _since(BOUNDS["DAILY_DAYS"], now)
@@ -2819,32 +2750,36 @@ async def build_cheats(db, days, now=None):
     groups = {k: [] for k in CHEAT_KEYS}
     for rule in (rs.rules if rs is not None else ()):
         doc = rule_doc(rule, declared)
-        # C2: a sitting check's base is the sitting pass's own progress; RULE_STATS_SQL
-        # counts games_fired inside the same base (rule_base)
-        j = judged.get(rule_base(rule)) or {}
-        n_judged, n_rev = int(j.get("n") or 0), int(j.get("n_rev") or 0)
-        if rule_window(rule) is not None:
-            # R2 29: a sitting check with its own window is judged on the pass's games inside it
-            n_judged = n_rev = int((sit_judged.get(rule.id) or {}).get("n") or 0)
+        # C2: a lane check's base is the games its worker has finished; a sitting check's, the window's
+        # games that meet its own conditions now (sitting_base), null when they could not be read
+        sitting = rule_base(rule) == "sitting"
+        if sitting:
+            n_judged = n_rev = (int((sit_judged.get(rule.id) or {}).get("n") or 0) if rule.id in sit["srids"]
+                                else None)
+        else:
+            j = judged.get(rule_base(rule)) or {}
+            n_judged, n_rev = int(j.get("n") or 0), int(j.get("n_rev") or 0)
         s = stats.get(rule.id)
         counted = rule.effect == "flag"
+        based = counted and n_rev is not None        # its findings can be told in or outside its base
         fired = int(s["n"]) if (s and counted) else (0 if counted else None)
-        g = int(s["games"]) if (s and counted) else (0 if counted else None)
+        g = int(s["games"]) if (s and based) else (0 if based else None)
         names = counted and rule_names_players(rule)
         doc.update({
+            "base_kind": "conditions" if sitting else "finished",
             "games_judged": n_judged,
             "games_judged_this_rule_set": n_rev,
             "times_fired": fired, "games_fired": g,
-            **(_in_and_out(fired, (s or {}).get("n_in"), "times_fired") if counted
+            **(_in_and_out(fired, (s or {}).get("n_in"), "times_fired") if based
                else {"times_fired_in_base": None, "times_fired_outside_base": None}),
             # C1: games fired over the games judged under the LOADED revision
-            "rate_pct": (round(100.0 * g / n_rev, 2) if (counted and n_rev) else None),
+            "rate_pct": (round(100.0 * g / n_rev, 2) if (based and n_rev) else None),
             "players_in_games": (int(s["players"] or 0) if (s and counted) else (0 if counted else None)),
             "players_marked": len(marked.get(rule.id, ())) if names else None,
             # C5: true when the bounded read held fewer of the check's findings than the window has
             "players_marked_partial": bool(names and read.get(rule.id, 0) < (fired or 0)),
             "last_fired": _ae._iso(s["last_at"]) if s else None,
-            "little_data": n_rev < BOUNDS["LITTLE_DATA_GAMES"],
+            "little_data": n_rev is not None and n_rev < BOUNDS["LITTLE_DATA_GAMES"],
             "counted": counted,
             "counted_words": note_words(rule),
             "daily": ([daily.get(rule.id, {}).get(d, 0) for d in days_old_first] if counted else None),
@@ -2923,7 +2858,7 @@ SELECT f.id, f.scope, f.domain, f.dedup_key, f.rule_id, f.rules_rev, f.match_id,
        m.ended_at, m.is_ranked, m.series_id, m.player1_id, m.player2_id, m.photon_room_id room,
        p1.steam_id s1, p1.display_name n1, p2.steam_id s2, p2.display_name n2,
        fm.created_at flag_created, fm.reviewed_at flag_reviewed, fm.flag_reason
-  FROM (SELECT * FROM seat_evidence_findings WHERE retired_reason IS NULL) f
+  FROM seat_evidence_findings f
   LEFT JOIN matches m ON m.id = f.match_id
   LEFT JOIN players p1 ON p1.id = m.player1_id
   LEFT JOIN players p2 ON p2.id = m.player2_id
@@ -2984,7 +2919,7 @@ GAME_FINDINGS_SQL = FINDINGS_SELECT + """
  ORDER BY f.id DESC
  LIMIT CAST(:lim AS int)"""
 # C5: the game's whole count of findings (the list above is cut at GAME_FINDINGS)
-GAME_FINDINGS_TOTAL_SQL = ("SELECT count(*) n FROM (SELECT * FROM seat_evidence_findings WHERE retired_reason IS NULL) f "
+GAME_FINDINGS_TOTAL_SQL = ("SELECT count(*) n FROM seat_evidence_findings f "
                            "WHERE f.match_id = CAST(:mid AS uuid) AND f.rules_rev = CAST(:rev AS varchar)")
 
 # The player's games in the window, one arm per side (law 4: no OR join).
@@ -2997,7 +2932,7 @@ _PLAYER_WINDOW = ("pm AS ((SELECT m.id FROM matches m WHERE m.player1_id = CAST(
 # /player counts a cheat's games as /cheats does).
 PLAYER_FINDINGS_SQL = ("WITH " + _PLAYER_WINDOW + ",\nm AS (SELECT m.id, m.player1_id, m.player2_id, m.ended_at "
                        "FROM matches m WHERE m.id IN (SELECT id FROM pm)),\n" + BASE_CTES + "\n"
-                       "SELECT x.*, " + in_base_test("x.rule_id", "x.match_id", "x.ended_at") + " in_base FROM ("
+                       "SELECT x.*, " + in_base_test("x.rule_id", "x.match_id") + " in_base FROM ("
                        + FINDINGS_SELECT + """
  WHERE f.match_id IN (SELECT id FROM pm)
    AND f.rules_rev = CAST(:rev AS varchar)
@@ -3007,8 +2942,8 @@ PLAYER_FINDINGS_SQL = ("WITH " + _PLAYER_WINDOW + ",\nm AS (SELECT m.id, m.playe
 PLAYER_FINDINGS_TOTAL_SQL = ("WITH " + _PLAYER_WINDOW + ",\nm AS (SELECT m.id, m.player1_id, m.player2_id, "
                              "m.ended_at FROM matches m WHERE m.id IN (SELECT id FROM pm)),\n" + BASE_CTES + "\n"
                              "SELECT count(*) n, count(*) FILTER (WHERE "
-                             + in_base_test("f.rule_id", "f.match_id", "m.ended_at") + ") n_in "
-                             "FROM (SELECT * FROM seat_evidence_findings WHERE retired_reason IS NULL) f JOIN m ON m.id = f.match_id "
+                             + in_base_test("f.rule_id", "f.match_id") + ") n_in "
+                             "FROM seat_evidence_findings f JOIN m ON m.id = f.match_id "
                              "WHERE f.rules_rev = CAST(:rev AS varchar)")
 
 
@@ -3372,7 +3307,7 @@ GAME_ROW_SQL = {"identity_clock": (
     "g.records_n n, g.match_id mid, g.finalized_at fin, g.evaluated_rev ev, g.processed_at pat, "
     "f.rules_rev frev, f.computed_at fat, f.domain fdom "
     "FROM unnest(CAST(:fids AS bigint[]), CAST(:keys AS varchar[]), CAST(:los AS uuid[]), "
-    "CAST(:his AS uuid[])) AS w(fid, k, lo, hi) JOIN (SELECT * FROM seat_evidence_findings WHERE retired_reason IS NULL) f ON f.id = w.fid "
+    "CAST(:his AS uuid[])) AS w(fid, k, lo, hi) JOIN seat_evidence_findings f ON f.id = w.fid "
     "JOIN identity_clock_games g ON g.stable_game_key = w.k "
     " AND ((g.pair_lo = w.lo AND g.pair_hi = w.hi) OR (g.pair_lo = w.hi AND g.pair_hi = w.lo))")}
 
@@ -3883,7 +3818,7 @@ async def build_findings(db, request, now=None, args=None):
     a = cp_read_args(request, "findings") if args is None else args
     days, limit, before, flags_only = a["days"], a["limit"], a["before"], a["flags_only"]
     cheat, rule, steam = a["cheat"], a["rule"], a["player"]
-    _w, rs, _r = await active_rules(db)
+    _w, rs, _r = loaded_rules()
     state, rev = rules_words(_w, rs)
     rules, not_rules = (None, None)
     declared = await declared_cheats(db, rs.rev if rs is not None else None)
@@ -4031,7 +3966,7 @@ async def build_game(db, request, actor, now=None, args=None):
     if not g:
         raise _CpHTTPException(404, "not_found")
     g = g[0]
-    _w, rs, _r = await active_rules(db)
+    _w, rs, _r = loaded_rules()
     state, rev = rules_words(_w, rs)
     rules_by_id = {r.id: r for r in rs.rules} if rs is not None else {}
     rows = await _cp_rows(db, GAME_FINDINGS_SQL, {"mid": str(match_id), "lim": BOUNDS["GAME_FINDINGS"],
@@ -4745,10 +4680,11 @@ async def build_player(db, request, actor, now=None, args=None):
     steam, days = a["id"], a["days"]
     p = await _cp_player_id(db, steam)
     since = _since(days, now)
-    _w, rs, _r = await active_rules(db)
+    _w, rs, _r = loaded_rules()
     state, rev = rules_words(_w, rs)
     rules_by_id = {r.id: r for r in rs.rules} if rs is not None else {}
-    binds = dict(base_binds(rules_by_id), pid=str(p["id"]), since=since, now=now, rev=rev)
+    sit = await sitting_base(db, rules_by_id, since, now, str(p["id"]))
+    binds = dict(base_binds(rules_by_id, sit=sit), pid=str(p["id"]), since=since, now=now, rev=rev)
     counts = {r["lane"]: int(r["n"] or 0) for r in await _cp_rows(db, PLAYER_GAMES_SQL, binds)}
     # C5: the totals, the named games and the plugin history read EVERY finding
     # of the player's window games (up to SITTING_SCAN, said by totals_partial);
@@ -4807,8 +4743,8 @@ WITH """ + window_cte("m.id, m.player1_id, m.player2_id, m.photon_room_id, m.end
 """ + BASE_CTES + """,
 f AS (SELECT f.id, f.rule_id, f.scope, f.domain, f.dedup_key, """ + details_cols() + """, f.flag_id, f.match_id,
              m.player1_id, m.player2_id, m.photon_room_id room,
-             """ + in_base_test("f.rule_id", "f.match_id", "m.ended_at") + """ in_base
-        FROM (SELECT * FROM seat_evidence_findings WHERE retired_reason IS NULL) f JOIN m ON m.id = f.match_id
+             """ + in_base_test("f.rule_id", "f.match_id") + """ in_base
+        FROM seat_evidence_findings f JOIN m ON m.id = f.match_id
        WHERE f.rules_rev = CAST(:rev AS varchar)),
 fp AS (SELECT player1_id p FROM f UNION SELECT player2_id FROM f),
 gp AS (SELECT x.p, count(*) games FROM (
@@ -4836,13 +4772,14 @@ async def build_players(db, request, now=None):
     now = now or _cp_now()
     days = _days(request, 30)
     limit = _int_arg(request, "limit", BOUNDS["PLAYERS_DEFAULT"], 1, BOUNDS["LIMIT_MAX"])
-    _w, rs, _r = await active_rules(db)
+    _w, rs, _r = loaded_rules()
     state, rev = rules_words(_w, rs)
     rules_by_id = {r.id: r for r in rs.rules} if rs is not None else {}
     scan = BOUNDS["SITTING_SCAN"]
     declared = await declared_cheats(db, rev)
-    rows = await _cp_rows(db, PLAYERS_SQL, dict(base_binds(rules_by_id, declared), since=_since(days, now), now=now,
-                                                scan=scan + 1, rev=rev))
+    sit = await sitting_base(db, rules_by_id, _since(days, now), now)
+    rows = await _cp_rows(db, PLAYERS_SQL, dict(base_binds(rules_by_id, declared, sit), since=_since(days, now),
+                                                now=now, scan=scan + 1, rev=rev))
     # rm R19: one row beyond the scan says whether the scan was cut (an older
     # finding of a player the scan did not find may then exist)
     scan_capped = len(rows) > scan

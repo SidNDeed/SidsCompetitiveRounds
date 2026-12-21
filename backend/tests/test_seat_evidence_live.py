@@ -579,10 +579,6 @@ def test_a4_each_refused_revision_changes_no_count_and_a_loaded_one_does(live, s
             s = await se.sitting_pass(sm, st)
             out[how] = (st.word, st.reason, before, await _counts(sm), g["evaluated"], s["evaluated"])
         before = await _counts(sm)
-        # rx SV7 (the one authority): the pointer above names a refused directory, so a process holding shadow
-        # is not the active revision and claims nothing; the control runs with no rule root pointer (a test
-        # tree), where the revision's own claim takes the row
-        monkeypatch.delenv(rr.ROOT_ENV)
         await se.games_pass(sm, revs.shadow)
         control = (before, await _counts(sm))
         return out, control

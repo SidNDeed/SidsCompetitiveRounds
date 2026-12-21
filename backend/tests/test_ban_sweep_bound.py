@@ -197,16 +197,6 @@ def _census_line(rows):
 # remaining 11 -> 13. The counting program's places are now five: the paged read (items), the totals (total),
 # the card match (_card), the cohort (read_cohort) and the sitting statements (sittings); the removed
 # games place is gone. The other four counts stay.
-# rv lane SV4 (20 Dec 2026, on 0d2e650c), measured by _measure over the lane's tree: expanded 125 -> 126 and
-# remaining 13 -> 14. The service audit's statement expands again (cp_record_fault no longer extends a list
-# named `checks`, a name the analyzer then treats as changed everywhere); the sitting batch's key filter
-# (seat_evidence._sitting_batch:980) is a new place, expanded; the receipt INSERT (_sitting_batch:950) is a new
-# place, remaining and judged below. The sitting statement's place moved from sitting_pass to _sitting_batch.
-# rx lane SV7 (21 Dec 2026), measured by _measure (split at its child) over a8f013df and over the lane's tree: the
-# same line at both, so the lane moves no count. At a8f013df the line was already the one below (expanded
-# 126 -> 125, remaining 14 -> 16): the service audit's statement is remaining again, and the sitting batch's
-# statements were remaining at new lines; the counting program's five places sit one or more lines lower. The lane
-# moves the three sitting places into _judge_rule (1165, 1182, 1192), the revoke now judged beside the INSERT.
 CENSUS_LINE = {"bounded": 32, "expanded": 125, "judged": 4, "read": 123, "remaining": 16}
 
 
@@ -270,20 +260,10 @@ JUDGED = {
         "causes": ["attribute: v.column"], "tables": ["matches"],
         "reason": "the place runs SEAT_BASELINE_SQL or PAIR_BASELINE_SQL, each a literal formatted at import "
                   "with _SELECT_LIST"},
-    # rx lane SV7: one sitting rule's statements moved from _sitting_batch into _judge_rule (the batch runs a
-    # rule over its keys, or over each key alone); the receipt revoke beside the INSERT is a place of its own
-    "seat_evidence._judge_rule:1165": {
+    "seat_evidence.sitting_pass:752": {
         "reading": "TEMPLATES", "reason": "a rule's argument reaches a sitting statement's text only as a registry "
                                           "name given to R, through _pop, or as the length of a list argument "
                                           "written by %d"},
-    "seat_evidence._judge_rule:1182": {
-        "reading": "TEMPLATES", "reason": "the receipt revoke is a literal around sitting_targets(rule), as the "
-                                          "INSERT: _pop over the registry as J11, one admission text per "
-                                          "operator and the key list, every rule value bound (J11b below)"},
-    "seat_evidence._judge_rule:1192": {
-        "reading": "TEMPLATES", "reason": "the receipt INSERT is a literal around sitting_targets(rule): _pop over the "
-                                          "registry as J11, one admission text of this module per operator and "
-                                          "the key list, every rule value bound (J11b below)"},
     # J13 to J15 (the counting program, review_calibrate.py): each pin holds every text the place can run; the
     # texts, each field filled by each of its values, are scanned as J12's are (j13_scan_failures below).
     "review_calibrate.items:1030": {
@@ -626,59 +606,6 @@ def test_j11_the_sitting_pass_is_judged_by_its_templates(base):
     ns, vals, _rows = base
     bad, _reading = sitting_failures(_api_sources(), vals, ns)
     assert bad == []
-
-
-# ---- J11b: seat_evidence._judge_rule:1192 and :1182, the receipt INSERT and revoke, judged by their templates ---
-# rv lane SV4: the INSERT is a literal around sitting_targets(rule), which joins _pop (J11) to one admission text
-# per operator (seat_evidence.SITTING_ADMITS) and _TARGET_KEYS. Each admission function is held to J11's argument
-# check; the texts name one lock word, the receipt's own INSERT on its primary key, read matches and
-# ranked_series alone, and write review_judged.
-_ADMITS = {"_admit_rate", "_admit_binomial", "_admit_step"}
-_TEXT_DEFS = _ADMITS | {"sitting_targets"}
-
-
-def receipt_failures(srcs, vals, ns):
-    s = vals["__sitting__"]["value"]
-    tr = ast.parse(srcs["seat_evidence"])
-    defs = [n for n in tr.body if isinstance(n, ast.FunctionDef) and n.name in _ADMITS]
-    helpers = {n.name: n for n in tr.body if isinstance(n, ast.FunctionDef)}
-    out = [] if {d.name for d in defs} == _ADMITS else ["an admission is not a module-level def: %s" % _ADMITS]
-    for d in defs:
-        bad, rows = sitting_argument_failures(d, d.name, helpers, s["constants"])
-        out += [b.replace("review_measures.", "seat_evidence.", 1) for b in bad]
-        out += ["seat_evidence.%s: a length row %s" % (d.name, sorted(rows))] if rows else []
-    texts = [t for n in tr.body if isinstance(n, ast.FunctionDef) and n.name in _TEXT_DEFS
-             for t in _string_constants(n)]
-    for n in tr.body:
-        if isinstance(n, ast.Assign) and [t.id for t in n.targets if isinstance(t, ast.Name)] == ["_TARGET_KEYS"]:
-            texts += [c.value for c in ast.walk(n.value) if isinstance(c, ast.Constant) and isinstance(c.value, str)]
-        if isinstance(n, ast.AsyncFunctionDef) and n.name == "_judge_rule":
-            texts += [c.value for c in ast.walk(n) if isinstance(c, ast.Constant) and isinstance(c.value, str)
-                      and "review_judged" in c.value and ("INSERT" in c.value or "DELETE" in c.value)]
-    words = sorted({w.upper() for t in texts for w in ns["LOCK_RX"].findall(t)})
-    tables = sorted({tb for t in texts for tb, rx in ns["TABLE_RX"].items() if rx.search(t)})
-    # rx lane SV7: the receipt's own two writes, the INSERT and the revoke (DELETE), and nothing else
-    if words not in (["INSERT"], ["DELETE", "INSERT"]) or tables != ["matches", "ranked_series", "review_judged"]:
-        out.append("the receipt texts name lock words %s and tables %s" % (words, tables))
-    return out
-
-
-def test_j11b_the_receipt_insert_is_judged_by_its_templates(base):
-    ns, vals, _rows = base
-    assert receipt_failures(_api_sources(), vals, ns) == []
-
-
-@pytest.mark.parametrize("old,new", [
-    ('(num,) = R(a["num"], "reporter").data', '(num,) = R(str(a["num"]), "reporter").data'),
-    ('"WHERE fin.id = m.series_id AND fin.completed_at IS NOT NULL))")',
-     '"WHERE fin.id = m.series_id AND fin.completed_at IS NOT NULL FOR UPDATE))")'),
-], ids=["a subscript passed to a function that is neither R nor _pop", "a lock clause in the key list"])
-def test_j11b_each_mutant_turns_the_receipt_check_red(base, old, new):
-    ns, vals, _rows = base
-    srcs = _api_sources()
-    assert srcs["seat_evidence"].count(old) == 1, old
-    srcs["seat_evidence"] = srcs["seat_evidence"].replace(old, new)
-    assert receipt_failures(srcs, vals, ns) != []
 
 
 def _rm_sources(old, new):

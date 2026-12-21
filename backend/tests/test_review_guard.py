@@ -77,8 +77,8 @@ MUTANTS = [
     ("hoisted_rooted", "seat_evidence", "async def evaluate_one(db, key: str, lo, hi, registry, rs) -> tuple:\n",
      "SYNTHETIC_FLOOR = 7\n\n\nasync def evaluate_one(db, key: str, lo, hi, registry, rs) -> tuple:\n"
      "    _unused = SYNTHETIC_FLOOR\n", "number"),
-    ("setting", "seat_evidence", 'if await setting(db, "seat_evidence_worker") != "1":\n            return {"off": 1}\n    if rs is not None:\n        await claim_active',
-     'if await setting(db, "review_post_synthetic") != "1":\n            return {"off": 1}\n    if rs is not None:\n        await claim_active', "setting"),
+    ("setting", "seat_evidence", 'if await setting(db, "seat_evidence_worker") != "1":\n            return {"off": 1}\n        cands',
+     'if await setting(db, "review_post_synthetic") != "1":\n            return {"off": 1}\n        cands', "setting"),
     ("rooted_sql", "seat_evidence", '"WHERE id = :i FOR UPDATE"), {"i": finding_id})',
      '"WHERE id = :i AND 17 > 1 FOR UPDATE"), {"i": finding_id})', "text"),
 ]
@@ -684,61 +684,3 @@ def test_m5_fix5_decide_never_turns_several_bindings_into_a_plain_choice():
     flow = g._Scan("review_rules", "synthetic", "def f(x):\n    if x:\n        return 0\n    return 2\n")
     rv = flow.return_value(flow.defs["f"])
     assert isinstance(rv, g._Choice) and rv.owners == ()
-
-
-# -- rw (the pairing class): a contract layout written as code is judged by its source pin -------------------
-# The pass reaches the seat and identity record layouts through the one stored shape check of each record
-# type. PINNED_SRC pins each layout definition by the sha256 of its exact source text: a changed bound,
-# word or comment inside it is refused as `pinned`; a definition it names that is not pinned is still
-# judged at its uses. Every value planted here is synthetic.
-
-IDENTITY_MODULES = MODULES + ("identity_clock_evidence", "identity_clock_measures")
-
-
-def _copy_identity(tmp):
-    dst = os.path.join(str(tmp), "backend", "api")
-    os.makedirs(dst)
-    for m in IDENTITY_MODULES:
-        shutil.copy(os.path.join(API, m + ".py"), dst)
-    return str(tmp), dst
-
-
-def _lines_of(findings, cls):
-    return sorted(line for _l, line, c in findings if c.split(" ")[0] == cls)
-
-
-def test_rw_mr3_a_changed_bound_inside_a_pinned_layout_is_refused_as_pinned(tmp_path):
-    repo, dst = _copy(tmp_path)
-    assert _classes(repo)[0] == []                                   # negative control: the copy is clean
-    _edit(dst, "seat_evidence", '    ("foreign", _A(_I(0, 9999), _I(0, 9999))),\n',
-          '    ("foreign", _A(_I(0, 9998), _I(0, 9999))),\n')
-    classes, findings = _classes(repo)
-    assert classes == ["pinned"], findings
-    with open(os.path.join(dst, "seat_evidence.py"), encoding="utf-8") as f:
-        at = f.read().split("\n").index("RECORD_SPEC = (") + 1
-    assert _lines_of(findings, "pinned") == [at], (at, findings)       # the definition's own first line
-
-
-def test_rw_mr3_a_comment_added_inside_a_pinned_definition_is_refused_as_pinned(tmp_path):
-    repo, dst = _copy(tmp_path)
-    _edit(dst, "seat_evidence", '    ranges: own_open is any integer in the MS bound, see above)."""\n',
-          '    ranges: own_open is any integer in the MS bound, see above)."""\n'
-          "    # a slack of 7 is tolerated\n")
-    classes, findings = _classes(repo)
-    assert classes == ["pinned"], findings
-
-
-def test_rw_mr3_a_definition_a_pinned_layout_names_is_still_judged(tmp_path):
-    # B01 is not pinned; the pinned RECORD_SPEC and ENTRY name it, so it is reached and judged at its value
-    repo, dst = _copy(tmp_path)
-    _edit(dst, "seat_evidence", "B01 = _I(0, 1)\n", "B01 = _I(0, 7)\n")
-    classes, findings = _classes(repo)
-    assert classes == ["number"], findings
-
-
-def test_rw_mr3_the_identity_wire_is_pinned_by_its_digest(tmp_path):
-    repo, dst = _copy_identity(tmp_path)
-    assert _classes(repo)[0] == []                                   # negative control: the copy is clean
-    _edit(dst, "identity_clock_evidence", '"hourly_cap": 40,', '"hourly_cap": 41,')
-    classes, findings = _classes(repo)
-    assert classes == ["pinned"], findings

@@ -20,14 +20,11 @@ purges on schedule, evaluates nothing and opens nothing.
 Outside this lane's own tables, statements here read `matches`,
 `ranked_series`, `players` and `runtime_settings`, and write only
 `flagged_matches` (advisory rows, `flag_reason = 'review'`,
-`auto_invalidated = false`, only for a rule the revision arms) and the active
-revision's rows of `runtime_settings` (rx, the one authority: `review_active_rev`, its
-reconciliation row and one-time markers; never a value that judges). The
-lane's own tables are `seat_evidence`, `seat_evidence_games`,
-`seat_evidence_findings`, `client_compat_events`, `mod_release_digests`,
-`review_sitting_dirty`, `review_seen`, `review_judged`, `review_edits` and `review_cursor`. No
-statement here touches a match result, a rating or gold; a test scans every
-statement of this module and finds only reads of those.
+`auto_invalidated = false`, only for a rule the revision arms). The lane's own
+tables are `seat_evidence`, `seat_evidence_games`, `seat_evidence_findings`,
+`client_compat_events`, `mod_release_digests`, `review_sitting_dirty`,
+`review_seen` and `review_cursor`. No statement here touches a match result, a rating or gold;
+a test scans every statement of this module and finds only reads of those.
 
 A seat's record is a statement by that seat. Nothing here turns one into a
 result, a rating, a reward, a refusal or a display; at most it opens a review
@@ -40,7 +37,6 @@ import asyncio
 import hashlib
 import hmac
 import json
-import os
 import re
 from datetime import datetime, timedelta, timezone
 
@@ -66,7 +62,6 @@ FINDING_RETENTION_DAYS = 365
 GAMES_PER_PASS = 500           # scheduling bounds: everything left is taken by a later pass
 SITTINGS_PER_PASS = 500
 MARK_ROWS_PER_PASS = 5000
-RECEIPT_KEEP_DAYS = 30         # rw: the cheat tab's widest window (admin_cheat_page BOUNDS["DAYS"]; a test pins it)
 SWITCHES = ("seat_evidence_accept", "seat_evidence_worker", "seat_evidence_purge")
 CURSOR = "sittings"
 COMPAT_ROWS_SHOWN = 10
@@ -407,61 +402,15 @@ def budget_record(rec: dict, limit: int = RECORD_MAX_BYTES) -> str:
     return body
 
 
-def stored_bytes(obj) -> int:
-    """rx (the stored size): the bytes `obj` takes as stored: its compact JSON text in utf-8, each character as
-    itself (the jsonb column and the Discord feed carry utf-8), never the six bytes of a \\u escape
-    that an ASCII-only serialization spends on a letter outside ASCII."""
-    return len(json.dumps(obj, separators=(",", ":"), ensure_ascii=False).encode("utf-8", "surrogatepass"))
-
-
 def bounded_details(details: dict) -> dict:
-    """A finding's details, at most DETAILS_MAX_BYTES stored (stored_bytes: utf-8, rx; unless the
-    labels of its first item alone, with no values, exceed it); details
-    with items keep at least one item (rw, _cut_item). rv (the
-    stored JSON ruling): every writer of seat_evidence_findings.details (this
-    module's upsert_finding, card_evidence.upsert_card_finding,
-    combat_evidence._upsert_combat_finding) stores what this returns, so a
-    value that is not an object is refused here (TypeError) and never
-    stored."""
-    if not isinstance(details, dict):
-        raise TypeError("finding details must be an object")
-    if stored_bytes(details) <= DETAILS_MAX_BYTES:
+    """A finding's details, at most DETAILS_MAX_BYTES serialized."""
+    body = _dumps(details)
+    if len(body) <= DETAILS_MAX_BYTES:
         return details
     items = list(details.get("items") or [])
-    while items[1:] and stored_bytes({"items": items, "truncated": True}) > DETAILS_MAX_BYTES:
-        items.pop()                              # items[1:]: more than one item left
-    if items and stored_bytes({"items": items, "truncated": True}) > DETAILS_MAX_BYTES:
-        # rw (the repost): one item alone is over the bound: it is kept, its values cut (_cut_item), so the
-        # details never lose every item (a repost never replaces a flag's evidence with none)
-        items = [_cut_item(items[0])]
+    while items and len(_dumps({"items": items, "truncated": True})) > DETAILS_MAX_BYTES:
+        items.pop()
     return {"items": items, "truncated": True}
-
-
-def _cut_item(item):
-    """One finding item cut until {"items": [it], "truncated": true} fits DETAILS_MAX_BYTES: the longest list
-    value loses its last element, then (no list left to cut) the longest text value is halved. A value
-    that is cut keeps its label and its type. An item that is not an object is replaced by an empty one."""
-    if not isinstance(item, dict):
-        return {}
-    it = dict(item)
-
-    def size():
-        return stored_bytes({"items": [it], "truncated": True})
-    while size() > DETAILS_MAX_BYTES:
-        lists = [k for k, v in it.items() if isinstance(v, list) and v]
-        if lists:
-            k = max(lists, key=lambda k: len(_dumps(it[k])))
-            it[k] = it[k][:-1]
-            continue
-        texts = [k for k, v in it.items() if isinstance(v, str) and v]
-        if not texts:
-            break
-        k = max(texts, key=lambda k: len(it[k]))
-        it[k] = it[k][: len(it[k]) // 2]
-    if size() > DETAILS_MAX_BYTES:
-        # labels and numbers alone over the bound: the item keeps its labels with no values
-        it = {k: None for k in it}
-    return it
 
 
 # -- database passes (the worker; primary only) ------------------------------
@@ -474,151 +423,6 @@ async def setting(db, key: str, default: str = "0") -> str:
     row = (await db.execute(text("SELECT value FROM runtime_settings WHERE key = :k"),
                             {"k": key})).first()
     return default if row is None else str(row[0])
-
-
-# -- the active revision (rx: one database authority) -----------------------
-#
-# The row `review_active_rev` of runtime_settings names the ONE revision whose workers may judge:
-# {"rev": <revision>, "activated_ns": <the activation stamp>, "horizon_days": <its widest window>}.
-# The api that loads a revision claims the row when its activation is newer (claim_active: the row
-# locked FOR UPDATE, which conflicts with every judging writer's FOR SHARE). Every judging writer (the
-# seat, identity, card and combat game passes with their posting and game cleanup, the sitting batch
-# with its receipts and deletes) first locks the row FOR SHARE through its commit (judging_guard) and
-# writes nothing unless the row names its compiled revision. A worker of an older activation therefore
-# never writes after a newer one claimed, whatever it has in memory; two processes of one activation
-# both pass. The activation stamp is the change stamp of the rule root's `current` pointer while it
-# names the loaded revision (activation_of): re-pointing, a deliberate restore of an older revision
-# included, is a new activation and wins.
-#
-# A claim that changes the revision (or creates the row: the first deployment) seeds the work:
-# review_seen is emptied (it is keyed by match only), so every game in the revision's window is folded
-# and its sitting judged under the revision, and review_cursor is cleared, so the cheat page shows no
-# receipt of the revision until its receipts are reconciled (_reconcile: the fold has read everything
-# and every key dirty before then has been judged). Receipts of other revisions are kept: a restored
-# revision keeps what its games earned, those that only aged out of a rule's window included, and the
-# eligibility trigger (the review_judged migration) has revoked every receipt of a game whose eligibility was
-# edited since, under every revision. review_cursor is no longer an authority: it mirrors the revision
-# whose receipts are reconciled, the one the cheat page reads.
-
-ACTIVE_KEY = "review_active_rev"
-RECONCILE_KEY = "review_active_reconcile"
-ICE_RELAY_REPLAY_KEY = "review_replay_ice_relay"     # the identity relay replay (identity_clock_evidence)
-
-
-def activation_of(rs):
-    """The activation stamp (ns) under which this process holds `rs`: the change stamp of the rule root's
-    `current` pointer, read between two reads of its target, while both name rs's own directory. A
-    pointer naming another target (the loader has not followed a re-point yet), one that cannot be
-    read, or no pointer at all gives None: no claim, so this api judges nothing. The stamp is never the
-    time of the call."""
-    base = rr.rules_root()
-    try:
-        before = rr._pointer_target(base)
-        st = os.lstat(os.path.join(base, rr.POINTER))
-        after = rr._pointer_target(base)
-    except (OSError, rr.Refused):
-        return None
-    mine = "rules-" + str(rs.rev)
-    if before != mine or after != mine:
-        return None
-    return st.st_mtime_ns
-
-
-def _decoded_setting(row):
-    if row is None:
-        return None
-    try:
-        v = json.loads(row[0])
-    except ValueError:
-        return None
-    return v if isinstance(v, dict) else None
-
-
-async def _authority_share(db):
-    """The active revision's row, locked FOR SHARE through the caller's commit (None: no row)."""
-    return _decoded_setting((await db.execute(text(
-        "SELECT value FROM runtime_settings WHERE key = :k FOR SHARE"), {"k": ACTIVE_KEY})).first())
-
-
-async def _authority_lock(db):
-    """The active revision's row, created when absent and locked FOR UPDATE (the claim's lock)."""
-    await db.execute(text(
-        "INSERT INTO runtime_settings (key, value) VALUES (:k, :v) ON CONFLICT (key) DO NOTHING"),
-        {"k": ACTIVE_KEY, "v": "{}"})
-    return _decoded_setting((await db.execute(text(
-        "SELECT value FROM runtime_settings WHERE key = :k FOR UPDATE"), {"k": ACTIVE_KEY})).first())
-
-
-async def _authority_put(db, key: str, value: dict) -> None:
-    """Write one of this section's rows (ACTIVE_KEY under the claim's lock, RECONCILE_KEY)."""
-    await db.execute(text(
-        "INSERT INTO runtime_settings (key, value, updated_at) VALUES (:k, :v, now()) "
-        "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()"),
-        {"k": key, "v": _dumps(value)})
-
-
-async def _authority_get(db, key: str):
-    """One of this section's rows as written (None: no row), unlocked."""
-    return _decoded_setting((await db.execute(text(
-        "SELECT value FROM runtime_settings WHERE key = :k"), {"k": key})).first())
-
-
-async def _authority_once(db, key: str) -> bool:
-    """A one-time step's marker: True when this call created it (the step runs in this transaction)."""
-    got = (await db.execute(text(
-        "INSERT INTO runtime_settings (key, value) VALUES (:k, :v) ON CONFLICT (key) DO NOTHING "
-        "RETURNING key"), {"k": key, "v": _dumps({"done": True})})).first()
-    return got is not None
-
-
-def _activation_id(row) -> list:
-    """The reconciliation's key: the revision alone. Every claim that seeds (a revision other than the row's)
-    writes a fresh reconciliation record, so a later claim of the same revision (a newer stamp, no seeding)
-    keeps the record it is reconciling instead of orphaning it."""
-    return [row.get("rev")]
-
-
-async def claim_active(session_factory, rs) -> str:
-    """Claim the active revision's row for `rs` when its activation is newer than the row's (its own
-    transaction, committed). Returns `claimed`, `held` (the row names this activation), `newer` (the row
-    names a newer one: this worker judges nothing) or `unknown` (no activation stamp: no claim)."""
-    act = activation_of(rs)
-    if act is None:
-        return "unknown"
-    async with session_factory() as db:
-        row = await _authority_lock(db)
-        stamp = row.get("activated_ns") if row else None
-        if row and row.get("rev") == rs.rev and stamp == act:
-            await db.rollback()
-            return "held"
-        if isinstance(stamp, int) and not isinstance(stamp, bool) and stamp >= act:
-            await db.rollback()
-            return "newer"
-        seed = not row or row.get("rev") != rs.rev
-        new = {"rev": rs.rev, "activated_ns": act, "horizon_days": rs.horizon_days()}
-        await _authority_put(db, ACTIVE_KEY, new)
-        if seed:
-            await db.execute(text("DELETE FROM review_seen"))
-            await db.execute(text(
-                "INSERT INTO review_cursor (name) VALUES (:n) ON CONFLICT (name) DO NOTHING"), {"n": CURSOR})
-            await db.execute(text(
-                "UPDATE review_cursor SET rules_rev = NULL, updated_at = now() WHERE name = :n"), {"n": CURSOR})
-            await _authority_put(db, RECONCILE_KEY, {"act": _activation_id(new), "folded_at": None})
-        await db.commit()
-    return "claimed"
-
-
-async def judging_guard(db, rs):
-    """The judging writers' guard, the first lock of their transaction: the active revision's row FOR SHARE
-    through the caller's commit. Returns the row when it names rs's revision, else None (the caller
-    writes nothing). A process whose rule pointer does not name rs (none at all included: activation_of)
-    gets None as well, even while the row still names rs's revision from an earlier claim."""
-    if rs is None or activation_of(rs) is None:
-        return None
-    row = await _authority_share(db)
-    if row is None or row.get("rev") != rs.rev:
-        return None
-    return row
 
 
 async def upsert_finding(db, scope: str, dedup_key: str, rule_id: str, rules_rev: str,
@@ -661,7 +465,7 @@ async def post_finding(db, finding_id: int, rs) -> str:
     only for a game that ended at or after the rule's `post_since`. Under the
     finding's row lock, so two passes cannot both insert. Returns what it did."""
     f = (await db.execute(text(
-        "SELECT id, rule_id, match_id, CAST(details AS text) details_text, flag_id FROM seat_evidence_findings "
+        "SELECT id, rule_id, match_id, details, flag_id FROM seat_evidence_findings "
         "WHERE id = :i FOR UPDATE"), {"i": finding_id})).mappings().first()
     if f is None or f["match_id"] is None:
         return "no_match"
@@ -676,32 +480,12 @@ async def post_finding(db, finding_id: int, rs) -> str:
         return "no_match"
     if rule.post_since is not None and m["ended_at"] < rule.post_since:
         return "shadow"
-    # rv (stored JSON ruling): the details decoded once; a stored value that cannot be decoded, or is no object, is
-    # unreadable: nothing is posted, and a flag already posted keeps the evidence it carries
-    stored, bad = shown_json(f, "details")
-    if bad or not isinstance(stored, dict):
-        return "unreadable"
-    det = _dumps(review_flag_payload(rs, rule, f["id"], dict(stored)))
+    det = _dumps(review_flag_payload(rs, rule, f["id"], dict(_jsonv(f["details"]) or {})))
     if f["flag_id"] is not None:
-        # rw (the repost): a repost carries the finding's current game too: when a later game became the finding's
-        # match (a sitting finding names its sitting's last game), the flag moves to that game and its series.
-        # rx (a moved post): a move with unchanged details requeues the Discord post too (a new evidence revision,
-        # the post cleared), as trg_flag_discord_evidence_revision does for changed details; when the details
-        # changed as well that trigger sets the same revision, so the row advances once
         await db.execute(text(
-            "UPDATE flagged_matches SET flag_details = CAST(:d AS jsonb), match_id = CAST(:m AS uuid), "
-            "  series_id = CAST(:s AS uuid), player_steam_ids = CAST(:ids AS varchar[]), "
-            "  discord_evidence_revision = discord_evidence_revision + CASE WHEN "
-            "    match_id IS DISTINCT FROM CAST(:m AS uuid) OR series_id IS DISTINCT FROM CAST(:s AS uuid) "
-            "    OR player_steam_ids IS DISTINCT FROM CAST(:ids AS varchar[]) THEN 1 ELSE 0 END, "
-            "  discord_posted_at = CASE WHEN "
-            "    match_id IS DISTINCT FROM CAST(:m AS uuid) OR series_id IS DISTINCT FROM CAST(:s AS uuid) "
-            "    OR player_steam_ids IS DISTINCT FROM CAST(:ids AS varchar[]) THEN NULL ELSE discord_posted_at END "
-            "WHERE id = :fid AND (flag_details IS DISTINCT FROM CAST(:d AS jsonb) "
-            "  OR match_id IS DISTINCT FROM CAST(:m AS uuid) OR series_id IS DISTINCT FROM CAST(:s AS uuid) "
-            "  OR player_steam_ids IS DISTINCT FROM CAST(:ids AS varchar[]))"),
-            {"d": det, "fid": f["flag_id"], "m": str(f["match_id"]),
-             "s": None if m["series_id"] is None else str(m["series_id"]), "ids": [m["s1"], m["s2"]]})
+            "UPDATE flagged_matches SET flag_details = CAST(:d AS jsonb) "
+            "WHERE id = :fid AND flag_details IS DISTINCT FROM CAST(:d AS jsonb)"),
+            {"d": det, "fid": f["flag_id"]})
         return "updated"
     fid = (await db.execute(text(
         "INSERT INTO flagged_matches (id, match_id, series_id, player_steam_ids, flag_reason, "
@@ -763,12 +547,7 @@ async def evaluate_one(db, key: str, lo, hi, registry, rs) -> tuple:
     final once the match is attached AND both records name it, its age passed
     GAME_EXPIRY_DAYS, or its lists were purged. A game with no match is never
     final; the purge removes it after expiry. With no revision it attaches and
-    evaluates nothing. Returns (state, fired, rule errors, evaluated). rx (the one authority): with a revision loaded, the
-    game is judged (evaluated, its findings posted and cleaned up) only while the active revision's row
-    names that revision (judging_guard, held through the caller's commit); otherwise it returns None and
-    writes nothing."""
-    if rs is not None and await judging_guard(db, rs) is None:
-        return None
+    evaluates nothing. Returns (state, fired, rule errors, evaluated)."""
     await db.execute(text(
         "INSERT INTO seat_evidence_games (stable_game_key, pair_lo, pair_hi) "
         "VALUES (:k, :lo, :hi) ON CONFLICT DO NOTHING"), {"k": key, "lo": lo, "hi": hi})
@@ -780,8 +559,8 @@ async def evaluate_one(db, key: str, lo, hi, registry, rs) -> tuple:
     if g["finalized_at"] is not None and (rev is None or g["evaluated_rev"] == rev):
         return "final", 0, 0, False
     rows = (await db.execute(text(
-        "SELECT id, seat_player_id, other_player_id, attach_key, CAST(payload AS text) payload_text, "
-        "       header_mod_version, conflict_at, received_at, lists_purged_at FROM seat_evidence "
+        "SELECT id, seat_player_id, other_player_id, attach_key, payload, header_mod_version, "
+        "       conflict_at, received_at FROM seat_evidence "
         "WHERE stable_game_key = :k AND LEAST(seat_player_id, other_player_id) = :lo "
         "  AND GREATEST(seat_player_id, other_player_id) = :hi ORDER BY id"),
         {"k": key, "lo": lo, "hi": hi})).mappings().all()
@@ -815,19 +594,9 @@ async def evaluate_one(db, key: str, lo, hi, registry, rs) -> tuple:
             "WHERE stable_game_key = :k AND pair_lo = :lo AND pair_hi = :hi"),
             {"k": key, "lo": lo, "hi": hi})
         return "unchanged", 0, 0, False
-    # rv (stored JSON ruling): each record decoded once; one that cannot be, or is no object, makes this game
-    # unreadable (mark_unreadable): nothing is evaluated and no finding of the game is touched
-    try:
-        records = [{"seat": r["seat_player_id"], "other": r["other_player_id"],
-                    "rec": stored_record(r), "header_version": r["header_mod_version"],
-                    "conflict": r["conflict_at"] is not None} for r in named] if match is not None else []
-    except StoredJsonUnreadable:
-        return await mark_unreadable(db, "seat_evidence_games", key, lo, hi, match)
-    if any(record_fault(x["rec"], lists_kept=r["lists_purged_at"] is None) is not None
-           for x, r in zip(records, named)):
-        # rw (the pairing class): a record outside its stored shape is never paired or evaluated; rx
-        # (swept here): a record the purge never touched must hold its lists
-        return await mark_unreadable(db, "seat_evidence_games", key, lo, hi, match)
+    records = [{"seat": r["seat_player_id"], "other": r["other_player_id"],
+                "rec": _jsonv(r["payload"]), "header_version": r["header_mod_version"],
+                "conflict": r["conflict_at"] is not None} for r in named] if match is not None else []
     purged = any(not _has_lists(r["rec"]) for r in records)     # lists purged: nothing left to compare
     final = purged or (match is not None and ((len(named) >= SEATS and not other_key) or expired))
     fired = errors = 0
@@ -860,86 +629,9 @@ async def evaluate_one(db, key: str, lo, hi, registry, rs) -> tuple:
     return state, fired, errors, evaluated is not None
 
 
-_UNREADABLE_MARK = {
-    "seat_evidence_games": text(
-        "UPDATE seat_evidence_games SET match_id = :m, processed_at = now() "
-        "WHERE stable_game_key = :k AND pair_lo = :lo AND pair_hi = :hi"),
-    "identity_clock_games": text(
-        "UPDATE identity_clock_games SET match_id = :m, processed_at = now() "
-        "WHERE stable_game_key = :k AND pair_lo = :lo AND pair_hi = :hi"),
-}
-
-
-async def mark_unreadable(db, table: str, key: str, lo, hi, match) -> tuple:
-    """rv (the stored JSON ruling): a game a record of which cannot be read
-    (StoredJsonUnreadable) is marked in the caller's transaction, which then
-    commits: its match is attached and processed_at is set, so the candidate
-    order (least recently processed first) puts it behind every waiting game
-    and it never holds back the rest. Nothing is evaluated: the game's
-    findings, posted or not, are left as they are, and it is neither
-    evaluated under the revision nor final, so a later pass reads it again.
-    Returns games_pass's tuple with the state `unreadable`."""
-    await db.execute(_UNREADABLE_MARK[table],
-                     {"m": match["id"] if match else None, "k": key, "lo": lo, "hi": hi})
-    return "unreadable", 0, 0, False
-
-
 def _jsonv(v):
     """A jsonb value as Python, whichever form the driver returned it in."""
     return json.loads(v) if isinstance(v, (str, bytes)) else v
-
-
-class StoredJsonUnreadable(Exception):
-    """A stored JSON value that cannot be decoded in this process (an integer
-    longer than it converts, too deep a nesting), or a stored record that is
-    not an object where one is read as a record."""
-
-
-def stored_json(row, name):
-    """ru (the one-decode class): the stored JSON column `name` of a row, decoded
-    exactly once. A statement of this module or identity_clock_evidence reads
-    such a column as text, named `<name>_text`: that text is decoded here
-    (SQL NULL stays None). A row without it carries the value its reader
-    already decoded (a caller's rows), which is never decoded again, so a
-    stored JSON string stays that string. A text that cannot be decoded
-    raises StoredJsonUnreadable."""
-    t = name + "_text"
-    if t not in row:
-        return row[name]
-    v = row[t]
-    if not isinstance(v, (str, bytes)):
-        return v
-    try:
-        return json.loads(v)
-    except (ValueError, RecursionError):
-        raise StoredJsonUnreadable(name) from None
-
-
-def stored_record(row):
-    """The stored record (payload) of an evidence row as an object, decoded
-    once (stored_json). One that cannot be decoded, or is not an object,
-    raises StoredJsonUnreadable: the caller marks that record, or that game
-    (a pass counts it as that game's error), never another."""
-    rec = stored_json(row, "payload")
-    if not isinstance(rec, dict):
-        raise StoredJsonUnreadable("payload")
-    return rec
-
-
-def shown_json(row, name):
-    """(the stored value decoded once, False), or (None, True) when it cannot
-    be decoded: an admin view shows the value and marks only that one."""
-    try:
-        return stored_json(row, name), False
-    except StoredJsonUnreadable:
-        return None, True
-
-
-def _shown_details(f) -> dict:
-    """A finding's details as an admin view lists them: decoded once; one that cannot be is null and
-    marked `details_unreadable`."""
-    value, bad = shown_json(f, "details")
-    return {"details": value, **({"details_unreadable": True} if bad else {})}
 
 
 def _has_lists(rec) -> bool:
@@ -955,21 +647,13 @@ async def games_pass(session_factory, state=None, limit: int = GAMES_PER_PASS) -
     async with session_factory() as db:
         if await setting(db, "seat_evidence_worker") != "1":
             return {"off": 1}
-    if rs is not None:
-        await claim_active(session_factory, rs)
-    async with session_factory() as db:
         cands = (await db.execute(_CANDIDATES, {"lim": limit,
                                                 "rev": rs.rev if rs else None})).all()
         registry = await _registry(db)
     for key, lo, hi, _rx in cands:
         async with session_factory() as db:
             try:
-                res = await evaluate_one(db, key, lo, hi, registry, rs)
-                if res is None:               # rx: the active revision is not this worker's
-                    await db.rollback()
-                    stats["not_active"] = 1
-                    break
-                st, fired, errors, done = res
+                st, fired, errors, done = await evaluate_one(db, key, lo, hi, registry, rs)
                 await db.commit()
             except Exception as exc:          # noqa: BLE001 -- counted, next game
                 await db.rollback()
@@ -981,77 +665,42 @@ async def games_pass(session_factory, state=None, limit: int = GAMES_PER_PASS) -
     return stats
 
 
-async def _take_edits(db, horizon: int) -> int:
-    """The eligibility edits waiting in review_edits (appended by the matches trigger of the review_judged
-    migration, which marks nothing itself), taken under the caller's guard before anything else is read. Of
-    a game the lane has folded (review_seen), the edited sitting, old and new, is marked, and every sitting
-    of either player inside the revision's widest window (the sittings whose baseline the game is part of).
-    An edit of a game not folded marks nothing: this transaction's fold, or a later one, reads the game as
-    it now stands. An edit committed after this transaction's snapshot is not seen, so it stays for the next
-    pass. Returns the rows taken."""
-    edits = (await db.execute(text(
-        "DELETE FROM review_edits e RETURNING e.player1_id, e.player2_id, "
-        "       (e.ended_at AT TIME ZONE 'UTC')::date, "
-        "       EXISTS (SELECT 1 FROM review_seen s WHERE s.match_id = e.match_id)"))).all()
-    keys = sorted({(min(str(a), str(b)), max(str(a), str(b)), day) for a, b, day, seen in edits
-                   if seen and a is not None and b is not None and a != b and day is not None})
-    if keys:
+async def _mark_dirty(db, rs, limit: int) -> int:
+    """Fold committed ranked match rows into the persisted dirty-sitting set.
+
+    The ledger is DURABLE and keyed by row, not by position: every ranked row
+    created inside the revision's widest window that review_seen does not yet
+    hold is read (an anti-join), its sitting marked dirty and its id recorded
+    in review_seen, in the same transaction. `created_at` is a transaction
+    -time stamp, not commit order: a row whose transaction committed after a
+    later-stamped row was already folded is still absent from review_seen,
+    so the next pass reads it. Every row is therefore visited exactly once
+    per revision, at least READY_LAG_S after it was stamped. A new revision
+    empties review_seen, so every sitting that revision can see is evaluated
+    under it; ids leave review_seen once their row falls out of the window
+    (and so can never be read again). Returns the rows consumed."""
+    await db.execute(text(
+        "INSERT INTO review_cursor (name) VALUES (:n) ON CONFLICT (name) DO NOTHING"),
+        {"n": CURSOR})
+    cur = (await db.execute(text(
+        "SELECT rules_rev FROM review_cursor WHERE name = :n FOR UPDATE"),
+        {"n": CURSOR})).scalar()
+    if cur != rs.rev:
+        await db.execute(text("DELETE FROM review_seen"))
         await db.execute(text(
-            "INSERT INTO review_sitting_dirty (pair_lo, pair_hi, day) "
-            "SELECT * FROM unnest(CAST(:klo AS uuid[]), CAST(:khi AS uuid[]), CAST(:kday AS date[])) "
-            "UNION "
-            "SELECT LEAST(m.player1_id, m.player2_id), GREATEST(m.player1_id, m.player2_id), "
-            "       (m.ended_at AT TIME ZONE 'UTC')::date "
-            "  FROM matches m "
-            " WHERE (m.player1_id = ANY(CAST(:p AS uuid[])) OR m.player2_id = ANY(CAST(:p AS uuid[]))) "
-            "   AND m.is_ranked IS TRUE AND m.player1_id <> m.player2_id "
-            "   AND m.ended_at > now() - make_interval(days => CAST(:h AS int)) "
-            "ON CONFLICT (pair_lo, pair_hi, day) DO UPDATE SET marked_at = now()"),
-            dict(_key_binds(keys), p=sorted({p for lo, hi, _day in keys for p in (lo, hi)}), h=horizon))
-    return len(edits)
-
-
-async def _mark_dirty(db, rs, limit: int):
-    """Fold committed ranked match rows into the persisted dirty-sitting set. The caller holds the active
-    revision's row FOR SHARE (judging_guard) and it names rs's revision: which revision the ledger serves
-    is decided there (claim_active seeds it), never here.
-
-    The ledger is DURABLE and keyed by row, not by position: every ranked,
-    not invalidated row created or ended inside the revision's widest window
-    that review_seen does not yet hold is read (an anti-join), its sitting
-    marked dirty and its id recorded in review_seen, in the same transaction.
-    `created_at` is a transaction-time stamp, not commit order: a row whose
-    transaction committed after a later-stamped row was already folded is
-    still absent from review_seen, so the next pass reads it. A row is read at
-    least READY_LAG_S after it was stamped. An invalidated row is not folded
-    (rw, restored games): restored later, it is read as a new row and its
-    sitting marked. A row edited after it was folded (an invalidation, a
-    restore, a correction) is not this fold's: the eligibility trigger of
-    the review_judged migration revokes its receipts and queues the edit (review_edits), and
-    _take_edits, first here, marks its sittings and its players' comparison sittings. An id leaves review_seen once its row was created AND
-    ended outside the window (the fold reads neither), receipts once their
-    game ended outside both the window and RECEIPT_KEEP_DAYS (rw: the tab
-    reads up to that many days back), or their game is gone. Returns the rows consumed."""
+            "UPDATE review_cursor SET rules_rev = :rev, updated_at = now() WHERE name = :n"),
+            {"rev": rs.rev, "n": CURSOR})
     horizon = rs.horizon_days()
-    await _take_edits(db, horizon)               # first: it reads review_seen before the retention below
     await db.execute(text(
-        "DELETE FROM review_seen s WHERE s.created_at <= now() - make_interval(days => CAST(:h AS int)) "
-        "   AND NOT EXISTS (SELECT 1 FROM matches m WHERE m.id = s.match_id "
-        "                     AND m.ended_at > now() - make_interval(days => CAST(:h AS int)))"),
+        "DELETE FROM review_seen WHERE created_at <= now() - make_interval(days => CAST(:h AS int))"),
         {"h": horizon})
-    await db.execute(text(
-        "DELETE FROM review_judged j WHERE NOT EXISTS (SELECT 1 FROM matches m WHERE m.id = j.match_id "
-        "   AND m.ended_at > now() - make_interval(days => CAST(:k AS int)))"),
-        {"k": max(horizon, RECEIPT_KEEP_DAYS)})
     rows = (await db.execute(text(
         "SELECT m.id, m.created_at, LEAST(m.player1_id, m.player2_id) lo, "
         "       GREATEST(m.player1_id, m.player2_id) hi, (m.ended_at AT TIME ZONE 'UTC')::date d "
         "  FROM matches m "
-        " WHERE (m.created_at > now() - make_interval(days => CAST(:h AS int)) "
-        "        OR m.ended_at > now() - make_interval(days => CAST(:h AS int))) "
+        " WHERE m.created_at > now() - make_interval(days => CAST(:h AS int)) "
         "   AND m.created_at <= now() - make_interval(secs => CAST(:lag AS int)) "
-        "   AND m.is_ranked IS TRUE AND m.invalidated_at IS NULL "
-        "   AND m.player1_id <> m.player2_id AND m.ended_at IS NOT NULL "
+        "   AND m.is_ranked IS TRUE AND m.player1_id <> m.player2_id AND m.ended_at IS NOT NULL "
         "   AND NOT EXISTS (SELECT 1 FROM review_seen s WHERE s.match_id = m.id) "
         " ORDER BY m.created_at, m.id LIMIT CAST(:lim AS int)"),
         {"h": horizon, "lag": READY_LAG_S, "lim": limit})).mappings().all()
@@ -1071,296 +720,50 @@ async def _mark_dirty(db, rs, limit: int):
     return len(rows)
 
 
-# rv (the judged base): which games a sitting rule's own population admits, before any firing threshold.
-# Each operator's admission is written from the same pieces its bound statement is built from
-# (review_measures._pop over the rule's bound registry entries, the operator's own per-game test); the
-# bound statement text itself is never changed, so the revision's code fingerprint holds. A test pins
-# each admission test as a part of its operator's bound statement text.
-def _admit_rate(a, R):
-    return ""
-
-
-def _admit_binomial(a, R):
-    t1, t2 = R(a["trials"], "side").data
-    s1, s2 = R(a["successes"], "side").data
-    one = "(({t}) > 0 AND ({s}) IS NOT NULL AND ({s}) >= 0 AND ({s}) <= ({t}))"
-    return " AND ({} OR {})".format(one.format(t=t1, s=s1), one.format(t=t2, s=s2))
-
-
-def _admit_step(a, R):
-    (num,) = R(a["num"], "reporter").data
-    (den,) = R(a["den"], "row").data
-    return " AND {d} >= CAST(:min_den AS int) AND ({n})::float / NULLIF({d}, 0) IS NOT NULL".format(n=num, d=den)
-
-
-SITTING_ADMITS = {"sitting.rate_vs_own": _admit_rate, "sitting.binomial_vs_own": _admit_binomial,
-                  "sitting.step_ratio": _admit_step}
-# the games of the pass's own keys, final in the pass's snapshot: no series, or a series whose completion
-# that snapshot sees (never a comparison with now())
-_TARGET_KEYS = ("(LEAST(m.player1_id, m.player2_id), GREATEST(m.player1_id, m.player2_id), "
-                "(m.ended_at AT TIME ZONE 'UTC')::date) IN (SELECT * FROM unnest(CAST(:klo AS uuid[]), "
-                "CAST(:khi AS uuid[]), CAST(:kday AS date[]))) "
-                "AND (m.series_id IS NULL OR EXISTS (SELECT 1 FROM ranked_series fin "
-                "WHERE fin.id = m.series_id AND fin.completed_at IS NOT NULL))")
-
-
-def sitting_targets(rule):
-    """(sql, binds) selecting the ids of the games `rule`'s own population admits among the pass's keys
-    (binds klo, khi, kday added by the caller). An operator with no admission written raises KeyError, so
-    that rule writes no receipt and its keys stay dirty."""
-    entry, args, refs = rule.sitting
-    R = rr._bound_lookup(refs)
-    join, pop = rm._pop(args["filters"], R)
-    sql = "SELECT DISTINCT m.id FROM matches m %s WHERE %s%s AND %s" % (
-        join, pop, SITTING_ADMITS[entry.name](args, R), _TARGET_KEYS)
-    binds = rm.sitting_binds(entry, args)
-    named = set(rr._BIND.findall(sql))
-    return sql, {k: v for k, v in binds.items() if k in named}
-
-
-def _retryable(exc) -> bool:
-    """A serialization failure or a deadlock (asyncpg's own classes for those two states), anywhere in the
-    batch, the driver's error found on the exception or the errors it was raised from: the whole batch is
-    retried."""
-    import asyncpg.exceptions as _pgx
-    from sqlalchemy.exc import DBAPIError
-    todo, seen = [exc], []
-    while todo:
-        e = todo.pop()
-        if e is None or any(e is s for s in seen):
-            continue
-        if isinstance(e, (_pgx.SerializationError, _pgx.DeadlockDetectedError)):
-            return True
-        seen.append(e)
-        todo.extend([e.__cause__, e.__context__] + ([e.orig] if isinstance(e, DBAPIError) else []))
-    return False
-
-
-SITTING_TRIES = 3
-
-
 async def sitting_pass(session_factory, state=None, *, limit: int = SITTINGS_PER_PASS,
                        mark_limit: int = MARK_ROWS_PER_PASS) -> dict:
-    """The revision's sitting rules over the oldest dirty sittings, in ONE transaction at REPEATABLE READ:
-    the active revision's row locked FOR SHARE through the commit (judging_guard: a worker whose revision
-    the row does not name writes nothing), the marking, the choice of at most `limit` whole keys in a
-    fixed order, every rule (each in its own savepoint: its findings, the removal of the unposted findings
-    of the chosen keys it no longer produces, and one receipt per game its own population admitted, final
-    in the shared snapshot) and the clearing of the keys every rule judged. A rule that fails over more
-    than one key is run again over each key alone (_judge_alone): a key it cannot judge stays dirty and
-    goes to the back of the queue, and the other keys are judged and cleared. A key with a game not yet
-    final (end lag, an open series) is marked again instead of cleared, so that game is judged once it is
-    final. A serialization failure or a deadlock anywhere, the commit included, rolls the whole batch back
-    and retries it from the guard, at most SITTING_TRIES times. The pass first claims the active revision's
-    row for its revision (claim_active), so a revision with no sitting rule still takes the row."""
+    """The revision's sitting rules over the oldest dirty sittings (at most
+    `limit` per pass; the rest wait for the next), each rule in its own
+    transaction, written in shadow and posted per rule. The dirty rows are
+    cleared only when every rule succeeded, so a failed rule is retried."""
     rs = state.ruleset if state is not None else None
-    if rs is None:
+    if rs is None or not rs.sitting_rules:
         return {"evaluated": 0, "fired": 0, "rule_errors": 0}
     async with session_factory() as db:
         if await setting(db, "seat_evidence_worker") != "1":
             return {"off": 1}
-    await claim_active(session_factory, rs)
-    if not rs.sitting_rules:
-        return {"evaluated": 0, "fired": 0, "rule_errors": 0}
-    last = None
-    for _try in range(SITTING_TRIES):
-        try:
-            return await _sitting_batch(session_factory, rs, limit, mark_limit)
-        except Exception as exc:              # noqa: BLE001 -- retried only when retryable
-            if not _retryable(exc):
-                raise
-            last = exc
-    return {"retry_exhausted": type(last).__name__, "evaluated": 0, "fired": 0, "rule_errors": 0}
-
-
-def _key_binds(keys) -> dict:
-    return {"klo": [str(k[0]) for k in keys], "khi": [str(k[1]) for k in keys], "kday": [k[2] for k in keys]}
-
-
-def _key_name(k) -> str:
-    return "%s|%s|%s" % (k[0], k[1], k[2])
-
-
-async def _judge_rule(db, rs, rule, snap, keys) -> int:
-    """One sitting rule over the dirty keys `keys` (the statement reads every dirty key marked at or before
-    `snap`; the caller arranges that those are exactly `keys`), in the caller's savepoint: its findings
-    upserted and posted, the unposted findings of these keys it no longer produces removed (rx: a corrected
-    sitting rerun below its threshold), its receipts revoked for the games of these keys inside its window
-    that its population no longer admits, and written for every game it admits. Returns the findings."""
-    kb = _key_binds(keys)
-    chosen = {_key_name(k) for k in keys}
-    sql, binds = rs.sitting_statement(rule)
-    binds["snap"] = snap
-    rows = (await db.execute(text(sql), binds)).mappings().all()
-    produced = set()
-    for dedup, mid, items in rs.sitting_items(rule, rows):
-        if dedup not in chosen:
-            continue
-        fid = await upsert_finding(db, "sitting", dedup, rule.id, rs.rev, mid, {"items": items})
-        await post_finding(db, fid, rs)
-        produced.add(dedup)
-    await db.execute(text(
-        "DELETE FROM seat_evidence_findings WHERE scope = 'sitting' AND rule_id = CAST(:rid AS varchar) "
-        "   AND flag_id IS NULL AND dedup_key = ANY(CAST(:keys AS varchar[])) "
-        "   AND NOT (dedup_key = ANY(CAST(:made AS varchar[])))"),
-        {"rid": rule.id, "keys": sorted(chosen), "made": sorted(produced) or [""]})
-    tsql, tbinds = sitting_targets(rule)
-    # rw (eligibility): a game of these keys inside this rule's window that its population no longer admits (a
-    # corrected input, an invalidation) loses this rule's receipt; a game past the window keeps the receipt it
-    # earned (the tab reads it)
-    await db.execute(text(
-        "DELETE FROM review_judged j USING matches m "
-        " WHERE j.rules_rev = CAST(:rev AS varchar) AND j.rule_id = CAST(:rid AS varchar) "
-        "   AND m.id = j.match_id "
-        "   AND m.ended_at > now() - make_interval(days => CAST(:wd AS int)) "
-        "   AND (LEAST(m.player1_id, m.player2_id), GREATEST(m.player1_id, m.player2_id), "
-        "        (m.ended_at AT TIME ZONE 'UTC')::date) IN (SELECT * FROM unnest("
-        "        CAST(:klo AS uuid[]), CAST(:khi AS uuid[]), CAST(:kday AS date[]))) "
-        "   AND j.match_id NOT IN (" + tsql + ")"),
-        dict(tbinds, rev=rs.rev, rid=rule.id, wd=rule.sitting[1]["window_days"], **kb))
-    await db.execute(text(
-        "INSERT INTO review_judged (rules_rev, rule_id, match_id) "
-        "SELECT CAST(:rev AS varchar), CAST(:rid AS varchar), t.id FROM (" + tsql + ") t "
-        "ON CONFLICT (rules_rev, rule_id, match_id) DO UPDATE SET judged_at = now()"),
-        dict(tbinds, rev=rs.rev, rid=rule.id, **kb))
-    return len(produced)
-
-
-async def _judge_alone(db, rs, rule, snap, key, others, stamps) -> int:
-    """rx (a failing sitting): `rule` over the one dirty key `key`, in the caller's savepoint: the other
-    chosen keys are moved past `snap` for the statement and put back at their own stamps (`stamps`) after
-    it, so the statement reads `key` alone."""
-    ob = _key_binds(others)
-    if others:
-        await db.execute(text(
-            "UPDATE review_sitting_dirty SET marked_at = CAST(:after AS timestamptz) "
-            " WHERE (pair_lo, pair_hi, day) IN (SELECT * FROM unnest(CAST(:klo AS uuid[]), "
-            "       CAST(:khi AS uuid[]), CAST(:kday AS date[])))"),
-            dict(ob, after=snap + timedelta(microseconds=1)))
-    fired = await _judge_rule(db, rs, rule, snap, [key])
-    if others:
-        await db.execute(text(
-            "UPDATE review_sitting_dirty d SET marked_at = s.at "
-            "  FROM unnest(CAST(:klo AS uuid[]), CAST(:khi AS uuid[]), CAST(:kday AS date[]), "
-            "              CAST(:kat AS timestamptz[])) AS s(lo, hi, day, at) "
-            " WHERE d.pair_lo = s.lo AND d.pair_hi = s.hi AND d.day = s.day"),
-            dict(ob, kat=[stamps[_key_name(k)] for k in others]))
-    return fired
-
-
-async def _reconcile(db, rs, active, marked) -> None:
-    """rx (restore reconciliation): the revision's receipts are shown (review_cursor names it, the row the
-    cheat page reads) only once they are reconciled after the claim that seeded them: the fold has read
-    every row (a pass that folded none stamps `folded_at`) and no key marked before that stamp is still
-    dirty (each was judged, or failed and went to the back of the queue). A claim that did not seed (the
-    same revision activated again) leaves the shown revision as it is."""
-    rec = await _authority_get(db, RECONCILE_KEY)
-    if rec is None or rec.get("act") != _activation_id(active) or rec.get("done") is True:
-        return
-    folded = rec.get("folded_at")
-    if folded is None:
-        if marked:
-            return
-        folded = (await db.execute(text("SELECT CAST(now() AS text)"))).scalar()
-        rec = dict(rec, folded_at=folded)
-    left = (await db.execute(text(
-        "SELECT EXISTS (SELECT 1 FROM review_sitting_dirty WHERE marked_at < CAST(CAST(:f AS text) AS timestamptz))"),
-        {"f": folded})).scalar()
-    if not left:
-        rec = dict(rec, done=True)
-        await db.execute(text(
-            "INSERT INTO review_cursor (name) VALUES (:n) ON CONFLICT (name) DO NOTHING"), {"n": CURSOR})
-        await db.execute(text(
-            "UPDATE review_cursor SET rules_rev = :rev, updated_at = now() WHERE name = :n"),
-            {"rev": rs.rev, "n": CURSOR})
-    await _authority_put(db, RECONCILE_KEY, rec)
-
-
-async def _sitting_batch(session_factory, rs, limit, mark_limit) -> dict:
-    async with session_factory() as db:
-        await db.connection(execution_options={"isolation_level": "REPEATABLE READ"})
-        if await setting(db, "seat_evidence_worker") != "1":
-            await db.rollback()
-            return {"off": 1}
-        active = await judging_guard(db, rs)
-        if active is None:
-            # rx (the one authority): the active revision's row does not name this worker's revision
-            await db.rollback()
-            return {"not_active": 1, "evaluated": 0, "fired": 0, "rule_errors": 0}
         marked = await _mark_dirty(db, rs, mark_limit)
-        keys = (await db.execute(text(
-            "SELECT pair_lo, pair_hi, day, marked_at FROM review_sitting_dirty "
-            " ORDER BY marked_at, pair_lo, pair_hi, day LIMIT CAST(:lim AS int)"), {"lim": limit})).all()
-        stats = {"marked_rows": marked, "evaluated": len(keys), "fired": 0, "rule_errors": 0}
-        if not keys:
-            await _reconcile(db, rs, active, marked)
-            await db.commit()
-            return stats
-        # the bound statements read review_sitting_dirty up to `snap`; every key marked before the latest chosen
-        # stamp `top` is chosen (the order), so only a key marked at `top` itself can lie beyond the limit. rx (tied
-        # keys): the chosen keys at `top` alone move one microsecond earlier and `snap` is that stamp, so the
-        # statements read the chosen keys alone and no key beyond the limit is rewritten; the next pass takes
-        # those keys first, in the key order
-        top = max(k[3] for k in keys)
-        snap = top - timedelta(microseconds=1)
-        kb = _key_binds(keys)
-        await db.execute(text(
-            "UPDATE review_sitting_dirty SET marked_at = CAST(:snap AS timestamptz) "
-            " WHERE marked_at = CAST(:top AS timestamptz) AND (pair_lo, pair_hi, day) IN (SELECT * FROM unnest("
-            "       CAST(:klo AS uuid[]), CAST(:khi AS uuid[]), CAST(:kday AS date[])))"),
-            dict(kb, snap=snap, top=top))
-        stamps = {_key_name(k): (snap if k[3] == top else k[3]) for k in keys}
-        failed = set()
-        for rule in rs.sitting_rules:
-            try:
-                async with db.begin_nested():
-                    fired = await _judge_rule(db, rs, rule, snap, keys)
-                stats["fired"] += fired
-                continue
-            except Exception as exc:          # noqa: BLE001 -- counted; retryable: whole batch
-                if _retryable(exc):
-                    raise
-                stats["rule_errors"] += 1
-            if not keys[1:]:
-                failed.update(_key_name(k) for k in keys)
-                continue
-            for k in keys:
-                others = [x for x in keys if x is not k]
-                try:
-                    async with db.begin_nested():
-                        fired = await _judge_alone(db, rs, rule, snap, k, others, stamps)
-                    stats["fired"] += fired
-                except Exception as exc:      # noqa: BLE001 -- this key stays dirty; retryable: whole batch
-                    if _retryable(exc):
-                        raise
-                    failed.add(_key_name(k))
-        if failed:
-            stats["keys_failed"] = len(failed)
-        waiting = {_key_name(r) for r in (await db.execute(text(
-            "SELECT DISTINCT LEAST(m.player1_id, m.player2_id), GREATEST(m.player1_id, m.player2_id), "
-            "       (m.ended_at AT TIME ZONE 'UTC')::date FROM matches m "
-            " WHERE m.is_ranked IS TRUE AND m.invalidated_at IS NULL AND m.player1_id <> m.player2_id "
-            "   AND m.ended_at > now() - make_interval(days => CAST(:h AS int)) "
-            "   AND (LEAST(m.player1_id, m.player2_id), GREATEST(m.player1_id, m.player2_id), "
-            "        (m.ended_at AT TIME ZONE 'UTC')::date) IN (SELECT * FROM unnest(CAST(:klo AS uuid[]), "
-            "        CAST(:khi AS uuid[]), CAST(:kday AS date[]))) "
-            "   AND (m.ended_at > now() - make_interval(secs => CAST(:lag AS int)) "
-            "        OR NOT (m.series_id IS NULL OR EXISTS (SELECT 1 FROM ranked_series fin "
-            "                WHERE fin.id = m.series_id AND fin.completed_at IS NOT NULL)))"),
-            dict(kb, h=rs.horizon_days(), lag=READY_LAG_S))).all()}
-        # rw (a failing sitting): a key a rule failed over stays dirty and goes to the back of the queue, so a
-        # failure that repeats on it never holds back the sittings behind it
-        again = [k for k in keys if _key_name(k) in waiting or _key_name(k) in failed]
-        done = [k for k in keys if not (_key_name(k) in waiting or _key_name(k) in failed)]
-        for group, stmt in ((done, "DELETE FROM review_sitting_dirty WHERE (pair_lo, pair_hi, day) IN "),
-                            (again, "UPDATE review_sitting_dirty SET marked_at = now() "
-                                    "WHERE (pair_lo, pair_hi, day) IN ")):
-            if group:
-                await db.execute(text(
-                    stmt + "(SELECT * FROM unnest(CAST(:klo AS uuid[]), CAST(:khi AS uuid[]), "
-                    "CAST(:kday AS date[])))"), _key_binds(group))
-        await _reconcile(db, rs, active, marked)
         await db.commit()
+        snap = (await db.execute(text(
+            "SELECT marked_at FROM review_sitting_dirty ORDER BY marked_at "
+            "OFFSET (CAST(:lim AS int) - 1) LIMIT 1"), {"lim": limit})).scalar()
+        if snap is None:
+            snap = (await db.execute(text("SELECT max(marked_at) FROM review_sitting_dirty"))).scalar()
+        n = 0 if snap is None else (await db.execute(text(
+            "SELECT count(*) FROM review_sitting_dirty WHERE marked_at <= :s"), {"s": snap})).scalar()
+    stats = {"marked_rows": marked, "evaluated": int(n or 0), "fired": 0, "rule_errors": 0}
+    if snap is None:
+        return stats
+    for rule in rs.sitting_rules:
+        async with session_factory() as db:
+            try:
+                sql, binds = rs.sitting_statement(rule)
+                binds["snap"] = snap
+                rows = (await db.execute(text(sql), binds)).mappings().all()
+                for dedup, mid, items in rs.sitting_items(rule, rows):
+                    fid = await upsert_finding(db, "sitting", dedup, rule.id, rs.rev, mid,
+                                               {"items": items})
+                    await post_finding(db, fid, rs)
+                    stats["fired"] += 1
+                await db.commit()
+            except Exception:                 # noqa: BLE001 -- counted, next rule
+                await db.rollback()
+                stats["rule_errors"] += 1
+    if not stats["rule_errors"]:
+        async with session_factory() as db:
+            await db.execute(text("DELETE FROM review_sitting_dirty WHERE marked_at <= :s"),
+                             {"s": snap})
+            await db.commit()
     return stats
 
 
@@ -1535,6 +938,52 @@ def _norm_pair(a, b):
     return (a, b) if str(a) < str(b) else (b, a)
 
 
+# -- read-only: the admin view, and the stored-record helpers it, the other lanes' views and the cheat page share.
+# No pass of the worker calls anything below this line.
+
+
+class StoredJsonUnreadable(Exception):
+    """A stored JSON value that cannot be decoded in this process (an integer
+    longer than it converts, too deep a nesting), or a stored record that is
+    not an object where one is read as a record."""
+
+
+def stored_json(row, name):
+    """ru (the one-decode class): the stored JSON column `name` of a row, decoded
+    exactly once. A statement of this module or identity_clock_evidence reads
+    such a column as text, named `<name>_text`: that text is decoded here
+    (SQL NULL stays None). A row without it carries the value its reader
+    already decoded (a caller's rows), which is never decoded again, so a
+    stored JSON string stays that string. A text that cannot be decoded
+    raises StoredJsonUnreadable."""
+    t = name + "_text"
+    if t not in row:
+        return row[name]
+    v = row[t]
+    if not isinstance(v, (str, bytes)):
+        return v
+    try:
+        return json.loads(v)
+    except (ValueError, RecursionError):
+        raise StoredJsonUnreadable(name) from None
+
+
+def shown_json(row, name):
+    """(the stored value decoded once, False), or (None, True) when it cannot
+    be decoded: an admin view shows the value and marks only that one."""
+    try:
+        return stored_json(row, name), False
+    except StoredJsonUnreadable:
+        return None, True
+
+
+def _shown_details(f) -> dict:
+    """A finding's details as an admin view lists them: decoded once; one that cannot be is null and
+    marked `details_unreadable`."""
+    value, bad = shown_json(f, "details")
+    return {"details": value, **({"details_unreadable": True} if bad else {})}
+
+
 async def admin_view(db, *, match_id=None, stable_game_key=None, rs=None) -> dict:
     """Both records of a game, its findings (rule id, revision, details, the
     posted flag), the comparison computed now (descriptions only; the
@@ -1628,16 +1077,15 @@ async def admin_view(db, *, match_id=None, stable_game_key=None, rs=None) -> dic
     return out
 
 
-# rw (the pairing class: W24-W28, V3, V6): ONE shape check per record type, for a STORED record. The
-# pass (before it pairs or evaluates a game's records), every lane's admin view (before it compares
-# them) and the cheat page's full view (cp_record_fault) all ask the same function of their lane:
+# ONE shape check per record type, for a STORED record. Every lane's admin view (before it compares the
+# records), the cheat page's full view (cp_record_fault) and the calibration count ask the same function:
 # seat_evidence.record_fault, identity_clock_evidence.ice_record_fault, card_evidence.card_record_fault,
 # combat_evidence.combat_record_fault. Each is the lane's intake check, read as stored: every key of
 # the layout present (an optional key may be absent; the retention purge's lists are either all present
 # or all absent, never some), no other key, every value inside its own field check, and the lane's
 # cross-field rules over the record (with the purged lists read as empty). A stored object's keys are
 # compared as a set (jsonb keeps its own key order), at every depth. A record with a fault is set
-# aside alone: never paired, never compared, never evaluated.
+# aside alone by those readers. The passes do not ask it: intake refused such a record already.
 
 def stored_spec_ok(check, v):
     """The record check `check` (one of this module's combinators _I _N _S _ENUM _A _L _O, which
@@ -1660,14 +1108,11 @@ def stored_spec_ok(check, v):
     return bool(check(v))
 
 
-def stored_fault(rec, checks, *, optional=(), purged=(), fill=None, rules=None, lists_kept=None):
+def stored_fault(rec, checks, *, optional=(), purged=(), fill=None, rules=None):
     """The first fault of the stored record `rec` against one lane's layout, or None. `checks` is the
     layout in order, (key, a test of the stored value); `optional` keys may be absent; `purged` keys are
     all present or all absent, and `fill` gives each its value as empty; `rules` (the lane's cross-field
-    rules) is called on the record with any purged key filled and raises for a fault. rx (the untouched record):
-    `lists_kept` is True when the row's own purge stamp is unset (the retention purge never ran on it):
-    then every purged key is required, so a record missing them is a fault; None (the stamp not read)
-    leaves them all present or all absent. A fault names a key, "record" when `rec` is no object, or
+    rules) is called on the record with any purged key filled and raises for a fault. A fault names a key, "record" when `rec` is no object, or
     "rules" when the cross-field rules refuse (or raise)."""
     if not isinstance(rec, dict):
         return "record"
@@ -1676,8 +1121,6 @@ def stored_fault(rec, checks, *, optional=(), purged=(), fill=None, rules=None, 
     if extra:
         return str(extra[0])
     held = [k for k in purged if k in rec]       # any purged key held: every purged key is required
-    if lists_kept is True:
-        held = list(purged)                      # never purged: every purged key is required
     for key, ok in checks:
         if key not in rec:
             if key in optional or (not held and key in purged):
@@ -1708,17 +1151,17 @@ def _seat_rules(rec):
     check_events(rec)
 
 
-def record_fault(rec, lists_kept=None):
+def record_fault(rec):
     """Seat: the first fault of a stored seat record (stored_fault over RECORD_SPEC, `end` optional, the
-    five event lists purged together, check_record's cross-field rules; `lists_kept` as stored_fault's),
+    five event lists purged together, check_record's cross-field rules),
     or None."""
     return stored_fault(rec, [(k, (lambda c: lambda v: stored_spec_ok(c, v))(c)) for k, c in RECORD_SPEC],
                         optional=OPTIONAL_KEYS, purged=LIST_ORDER, fill={k: [] for k in LIST_ORDER},
-                        rules=_seat_rules, lists_kept=lists_kept)
+                        rules=_seat_rules)
 
 
 def view_readable(rec) -> bool:
-    """A decoded seat record a view or the pass compares: one with no fault (record_fault)."""
+    """A decoded seat record a view compares: one with no fault (record_fault)."""
     return record_fault(rec) is None
 
 
