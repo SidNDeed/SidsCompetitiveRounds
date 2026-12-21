@@ -123,7 +123,7 @@ class _DB:
         self.rows = rows
 
     async def execute(self, clause, params=None):
-        return _Res(self.rows if "seat_evidence_findings f" in str(clause) else [])
+        return _Res(self.rows if "seat_evidence_findings WHERE retired_reason IS NULL) f" in str(clause) else [])
 
 
 class _RS:

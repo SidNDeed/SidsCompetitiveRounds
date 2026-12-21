@@ -341,7 +341,9 @@ _UPSERT = re.compile(r"INSERT\s+INTO\s+([a-z_]+)(?:(?!INSERT\s|DO\s+NOTHING).)*?
 
 
 def assigned_columns(source: str) -> dict:
-    lits = [n.value for n in ast.walk(ast.parse(source))
+    # in source order: the pieces of one statement stand side by side, those of two never mix
+    lits = [n.value for n in sorted((n for n in ast.walk(ast.parse(source)) if hasattr(n, "lineno")),
+                                    key=lambda n: (n.lineno, n.col_offset))
             if isinstance(n, ast.Constant) and isinstance(n.value, str)]
     out = {}
     for sql in (" ".join(lits[i:i + 12]) for i in range(len(lits))):

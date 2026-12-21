@@ -253,7 +253,7 @@ def test_r2_12_each_lanes_finding_key_is_the_lanes_own(lane, dedup):
 # -- 22 (i), lane G2: every statement of a read goes through the deadline -------------------------
 
 LAST_PASS_TEXT = "max(processed_at) at FROM"                       # written out: LAST_PASS_SQL's text
-FIRST_FINDING_TEXT = "SELECT min(computed_at) FROM seat_evidence_findings"   # FIRST_FINDING_SQL's text
+FIRST_FINDING_TEXT = "SELECT min(computed_at) FROM (SELECT * FROM seat_evidence_findings"   # FIRST_FINDING_SQL's text
 
 
 class _LoadedNoRules:

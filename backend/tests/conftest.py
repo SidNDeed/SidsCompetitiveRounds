@@ -324,7 +324,7 @@ def _read_gate_stage_known():
 
 
 @pytest.fixture(autouse=True)
-def _review_activation_in_a_test_tree(monkeypatch):
+def _review_activation_in_a_test_tree():
     """An api with no rule pointer makes no claim on the active revision and judges nothing
     (seat_evidence.activation_of; ruling R3). A test tree holds its revisions in a store with no
     `current` pointer unless the test writes one, so here, and only while the rule root has no pointer
@@ -348,8 +348,12 @@ def _review_activation_in_a_test_tree(monkeypatch):
         return _time.time_ns()
 
     stamped.real = real
-    monkeypatch.setattr(se, "activation_of", stamped)
-    yield
+    mp = pytest.MonkeyPatch()           # its own: a test that undoes its monkeypatch keeps the stamp
+    mp.setattr(se, "activation_of", stamped)
+    try:
+        yield
+    finally:
+        mp.undo()
 
 
 @pytest.fixture(autouse=True)
