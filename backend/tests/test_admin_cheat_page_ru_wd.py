@@ -108,7 +108,7 @@ def _words(name):
 
 def test_ru_u23_the_lowest_delay_measure_says_it_is_the_middle_of_the_slot_lows():
     w = _words("game.age_sum_min_median")
-    assert "at its lowest" not in w and "the middle, over the time slots, of each slot's lowest" in w
+    assert "at its lowest" not in w and "the middle, over the time slots, of each slot's lowest recorded" in w
 
 
 def test_ru_u24_the_relayed_build_check_says_it_compares_whole_builds():

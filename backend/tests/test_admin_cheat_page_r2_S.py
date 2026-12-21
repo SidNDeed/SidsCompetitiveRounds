@@ -237,7 +237,7 @@ def test_r2_8_a_witness_item_with_a_name_is_said_of_the_record_that_holds_it():
     assert it["about_state"] == "named"
     # round rw (M1): the witness key names B; A's record holds the name, said of A's client only
     assert _marks(it) == [("p1", False, "witness"), ("p2", True, "marked")]
-    assert it["sentence"] == "PlayerA's client had a plugin loaded that is not part of the mod: %s." % X
+    assert it["sentence"] == "PlayerA's client listed names this check does not expect: %s." % X
     assert "PlayerB" not in it["sentence"]
     assert cp.player_plugins(STEAM_B, [it]) == []
     assert [g["names"] for g in cp.player_plugins(STEAM_A, [it])] == [[X]]
@@ -273,7 +273,7 @@ def test_r2_9_a_rule_that_only_mentions_the_plugin_measure_makes_no_plugin_state
     assert cp.is_plugin_rule(rule) and cp.rule_allowed_names(rule) == {ALLOWED}
     it = _item(rule, {"items": [{"seat": 0, "plugins": [ALLOWED]}]}, orders={501: [PA, PB]})
     assert it["plugin"] is None
-    assert it["sentence"] == cp.rule_sentence(rule) and "client had a plugin" not in it["sentence"]
+    assert it["sentence"] == cp.rule_sentence(rule) and "client listed names" not in it["sentence"]
     assert cp.player_plugins(STEAM_A, [it]) == []
     assert _marks(it)[0] == ("p1", True, "marked")          # an ordinary finding: the index names A's record
     rows = [_row(rule.id, {"items": [{"seat": 0, "plugins": [ALLOWED]}]})]
@@ -281,7 +281,7 @@ def test_r2_9_a_rule_that_only_mentions_the_plugin_measure_makes_no_plugin_state
     # control: a stored name the check does not allow is the plugin statement
     found = _item(rule, {"items": [{"seat": 0, "plugins": [ALLOWED, X]}]}, orders={501: [PA, PB]})
     assert found["plugin"]["names"] == [X]
-    assert found["sentence"] == "PlayerA's client had a plugin loaded that is not part of the mod: %s." % X
+    assert found["sentence"] == "PlayerA's client listed names this check does not expect: %s." % X
 
 
 def test_r2_9_a_finding_that_names_nobody_and_holds_no_found_name_makes_no_plugin_statement():

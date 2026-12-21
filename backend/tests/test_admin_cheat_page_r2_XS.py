@@ -200,16 +200,14 @@ def test_xs_c2_a_name_allowed_as_a_patch_owner_is_still_found_in_the_plugin_list
     assert it["plugin"] is not None and it["plugin"]["names"] == [X], it["plugin"]
     assert {b["steam_id"]: b["names"] for b in it["plugin"]["by_player"]} == {STEAM_A: [X]}
     assert _marks(it) == [("p1", False, "witness"), ("p2", True, "marked")]      # round rw: the key marks
-    # round rz: the names are said plainly, and the block carries the fixed notes of the two lists
-    assert "at most 16 plugins" in it["plugin"]["note"] and "at most 48 changed functions" in it["plugin"]["note"]
-    assert it["sentence"] == "PlayerA's client had a plugin loaded that is not part of the mod: %s." % X
+    assert it["sentence"] == "PlayerA's client listed names this check does not expect: %s." % X
     assert [g["names"] for g in cp.player_plugins(STEAM_A, [it])] == [[X]]
     assert cp.player_plugins(STEAM_B, [it]) == []
     rows = [_row(rule.id, {"items": [{"witness": 0, "plugins": [X], "owners": []}]})]
     assert [(g["steam_id"], g["names"]) for g in cp.plugin_rows(rows, {rule.id: rule}, ORD)] == [(STEAM_A, [X])]
     # control: X as a patch owner is what the check's own owner test allows: never said to be found
     own = _item(rule, {"items": [{"witness": 0, "plugins": [], "owners": [X]}]}, orders=ORD)
-    assert own["plugin"] is None and "client had a plugin" not in own["sentence"]
+    assert own["plugin"] is None and "client listed names" not in own["sentence"]
     # control: ALLOWED in the plugin list stays allowed
     ok = _item(rule, {"items": [{"witness": 0, "plugins": [ALLOWED], "owners": []}]}, orders=ORD)
     assert ok["plugin"] is None
@@ -223,7 +221,7 @@ def test_xs_c3_an_empty_plugin_name_accuses_nobody_and_makes_no_history_row():
         det = {"items": [{"seat": 0, "plugins": empty}]}
         it = _item(rule, det, orders=ORD)
         assert it["plugin"] is None, (empty, it["plugin"])
-        assert it["sentence"] == cp.rule_sentence(rule) and "client had a plugin" not in it["sentence"], empty
+        assert it["sentence"] == cp.rule_sentence(rule) and "client listed names" not in it["sentence"], empty
         assert cp.player_plugins(STEAM_A, [it]) == [] and cp.player_plugins(STEAM_B, [it]) == [], empty
         assert cp.plugin_rows([_row(rule.id, det)], {rule.id: rule}, ORD) == [], empty
         assert cp.foreign_names(empty) == [], empty

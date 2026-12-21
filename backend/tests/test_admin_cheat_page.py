@@ -125,7 +125,7 @@ def test_plugin_finding_names_the_stored_plugin():
     block = cp.plugin_block(rule, [{"plugins": sorted(CLEAN + [MADE_UP])}])
     assert (block["names"], block["source"], block["by_player"]) == ([MADE_UP], "finding", {})
     assert cp.plugin_sentence("PlayerA's", block["names"]) == (
-        "PlayerA's client had a plugin loaded that is not part of the mod: " + MADE_UP + ".")
+        "PlayerA's client listed names this check does not expect: " + MADE_UP + ".")
 
 
 def test_plugin_finding_without_stored_names_shows_none_control():

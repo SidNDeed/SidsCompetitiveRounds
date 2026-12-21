@@ -807,6 +807,21 @@ SQL_BUILDERS = {"_days_sql", "_coverage_sql", "_judged_sql", "_records_sql", "_j
 MODULE_STATEMENTS = 36
 
 
+def _note_keys(v):
+    got = [x for x in v.values() if isinstance(x, (dict, list))] if isinstance(v, dict) else v
+    keys = set(v) & {"note", "measure_records"} if isinstance(v, dict) else set()
+    return keys.union(*(_note_keys(x) for x in got if isinstance(x, (dict, list))))
+
+
+def test_rz_each_answer_with_findings_or_rule_documents_carries_the_general_sentences_once(live, data):
+    for read, args in (("findings", {}), ("cheats", {}), ("player", {"id": data.sa}),
+                       ("game", {"match_id": data.g1.replace("-", "")[:12]})):
+        st, body = _get(live, read, **args)
+        assert st == 200, (read, body)
+        assert (body["reading_note"], body["record_note"]) == (cp.READING_NOTE, cp.RECORD_NOTE), read
+        assert json.dumps(body).count('"reading_note"') == 1 and _note_keys(body) == set(), read
+
+
 def _norm_src(sql):
     return " ".join(_BIND.sub("?", sql).split())
 
