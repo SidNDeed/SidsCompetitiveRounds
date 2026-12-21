@@ -217,6 +217,40 @@ def _has_lists(rec) -> bool:
     return all(k in rec for k in PURGED_LISTS)
 
 
+class RecordUnreadable(Exception):
+    """A record of the game with a fault of its stored shape (combat_record_fault): the pass records the
+    derivation fault `RecordUnreadable` in the game's faults (`derive`) and leaves the records, earlier
+    findings and rows as they are."""
+
+
+def combat_record_fault(rec):
+    """Combat: the first fault of a stored combat record, or None: _sev.stored_fault over the layout's
+    field checks (an object's keys compared as a set; the amendment's keys exactly when its caps bit is
+    set), PURGED_LISTS purged together, check_record's cross-field rule (a section claimed without the
+    push section). The one shape check of this record type: the pass, admin_view and the cheat page's
+    full view each ask it."""
+    if not isinstance(rec, dict):
+        return "record"
+    try:
+        amend = bool(cm.amended(rec))
+    except Exception:                         # noqa: BLE001 -- the key the amendment reads
+        return "caps"
+    omits = {k for k in cm.KEYS if cm.SPEC.get(k, ("",))[0] == "omit"}
+
+    def in_order(v):
+        order = list(cm.OMIT_KEYS)
+        return {k: v[k] for k in order} if isinstance(v, dict) and set(v) == set(order) else v
+    checks = ([(k, (lambda k: lambda v: cm.check_field(k, in_order(v) if k in omits else v, amend))(k))
+               for k in cm.KEYS]
+              + [(k, (lambda k: lambda v: cm.check_amended_field(k, v))(k)) for k in (cm.A1_KEYS if amend else ())])
+
+    def rules(full):
+        for section, needs in (cm.A1_REQUIRES if amend else ()):
+            if full["caps"] & cm.W["caps"][section] and not full["caps"] & cm.W["caps"][needs]:
+                raise cm.Refusal("caps.%s_without_%s" % (section, needs))
+    return _sev.stored_fault(rec, checks, purged=PURGED_LISTS, fill={k: [] for k in PURGED_LISTS}, rules=rules)
+
+
 async def _upsert_combat_finding(db, scope, dedup_key, rule_id, rules_rev, match_id, details) -> int:
     """seat_evidence.upsert_finding for the combat domain: one row per (domain
     combat, scope, key, rule); a repeat with the same details leaves changed_at
@@ -359,7 +393,9 @@ async def evaluate_game(db, key: str, lo, hi, rs) -> tuple:
                if match is not None and r["attach_key"] == attach]
     by_seat = {r["seat"] for r in records}
     paired = len(records) == cm.SEATS and all(r["other"] in by_seat for r in records)
-    purged = any(not _has_lists(r["rec"]) for r in records)
+    # rw (the pairing class): a record outside its stored shape is never paired or derived
+    unreadable = [str(r["seat"]) for r in records if combat_record_fault(r["rec"]) is not None]
+    purged = not unreadable and any(not _has_lists(r["rec"]) for r in records)
     fired = errors = 0
     evaluated = None
     findings = None
@@ -369,6 +405,8 @@ async def evaluate_game(db, key: str, lo, hi, rs) -> tuple:
         faults["other_attach_key"] = other_keys
     if match is not None and not purged:
         try:
+            if unreadable:
+                raise RecordUnreadable(",".join(unreadable))
             for r in records:
                 faults[str(r["seat"])] = {"own_gun": cm.rebuild_faults(r["rec"], "s"),
                                           "other_gun": cm.rebuild_faults(r["rec"], "o"),
@@ -655,8 +693,13 @@ async def admin_view(db, *, match_id=None, stable_game_key=None, rs=None) -> dic
                         "rec": _jsonv(r["payload"])} for r in compared]
             view = None
             not_run = None
+            # rw (the pairing class): a compared record with a fault of its stored shape is marked, and no
+            # pair view is built over it
+            bad = {r["id"] for r in compared if combat_record_fault(_jsonv(r["payload"])) is not None}
             if unresolved:
                 not_run = "attachment_unresolved"
+            elif bad:
+                not_run = "record_unreadable"
             elif all(_has_lists(x["rec"]) for x in records):
                 view = cm.pair_view(records)
             else:
@@ -679,7 +722,8 @@ async def admin_view(db, *, match_id=None, stable_game_key=None, rs=None) -> dic
                              "received_at": r["received_at"].isoformat(),
                              "conflict_kind": r["conflict_kind"], "payload_bytes": r["payload_bytes"],
                              "lists_purged": r["lists_purged_at"] is not None,
-                             "record": _jsonv(r["payload"])} for r in compared],
+                             "record": _jsonv(r["payload"]),
+                             **({"record_unreadable": True} if r["id"] in bad else {})} for r in compared],
                 "other_attachment": [{"seat_steam_id": r["seat_steam"],
                                       "other_steam_id": r["other_steam"],
                                       "attach_key": r["attach_key"], "consts": r["consts_version"],

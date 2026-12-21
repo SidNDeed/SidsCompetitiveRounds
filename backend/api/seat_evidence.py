@@ -62,6 +62,7 @@ FINDING_RETENTION_DAYS = 365
 GAMES_PER_PASS = 500           # scheduling bounds: everything left is taken by a later pass
 SITTINGS_PER_PASS = 500
 MARK_ROWS_PER_PASS = 5000
+RECEIPT_KEEP_DAYS = 30         # rw W17: the cheat tab's widest window (admin_cheat_page BOUNDS["DAYS"]; a test pins it)
 SWITCHES = ("seat_evidence_accept", "seat_evidence_worker", "seat_evidence_purge")
 CURSOR = "sittings"
 COMPAT_ROWS_SHOWN = 10
@@ -403,7 +404,9 @@ def budget_record(rec: dict, limit: int = RECORD_MAX_BYTES) -> str:
 
 
 def bounded_details(details: dict) -> dict:
-    """A finding's details, at most DETAILS_MAX_BYTES serialized. rv (the
+    """A finding's details, at most DETAILS_MAX_BYTES serialized (unless the
+    labels of its first item alone, with no values, exceed it); details
+    with items keep at least one item (rw V24, _cut_item). rv (the
     stored JSON ruling): every writer of seat_evidence_findings.details (this
     module's upsert_finding, card_evidence.upsert_card_finding,
     combat_evidence._upsert_combat_finding) stores what this returns, so a
@@ -415,9 +418,40 @@ def bounded_details(details: dict) -> dict:
     if len(body) <= DETAILS_MAX_BYTES:
         return details
     items = list(details.get("items") or [])
-    while items and len(_dumps({"items": items, "truncated": True})) > DETAILS_MAX_BYTES:
+    while len(items) > 1 and len(_dumps({"items": items, "truncated": True})) > DETAILS_MAX_BYTES:
         items.pop()
+    if items and len(_dumps({"items": items, "truncated": True})) > DETAILS_MAX_BYTES:
+        # rw V24: one item alone is over the bound: it is kept, its values cut (_cut_item), so the
+        # details never lose every item (a repost never replaces a flag's evidence with none)
+        items = [_cut_item(items[0])]
     return {"items": items, "truncated": True}
+
+
+def _cut_item(item):
+    """One finding item cut until {"items": [it], "truncated": true} fits DETAILS_MAX_BYTES: the longest list
+    value loses its last element, then (no list left to cut) the longest text value is halved. A value
+    that is cut keeps its label and its type. An item that is not an object is replaced by an empty one."""
+    if not isinstance(item, dict):
+        return {}
+    it = dict(item)
+
+    def size():
+        return len(_dumps({"items": [it], "truncated": True}))
+    while size() > DETAILS_MAX_BYTES:
+        lists = [k for k, v in it.items() if isinstance(v, list) and v]
+        if lists:
+            k = max(lists, key=lambda k: len(_dumps(it[k])))
+            it[k] = it[k][:-1]
+            continue
+        texts = [k for k, v in it.items() if isinstance(v, str) and v]
+        if not texts:
+            break
+        k = max(texts, key=lambda k: len(it[k]))
+        it[k] = it[k][: len(it[k]) // 2]
+    if size() > DETAILS_MAX_BYTES:
+        # labels and numbers alone over the bound: the item keeps its labels with no values
+        it = {k: None for k in it}
+    return it
 
 
 # -- database passes (the worker; primary only) ------------------------------
@@ -494,10 +528,15 @@ async def post_finding(db, finding_id: int, rs) -> str:
         return "unreadable"
     det = _dumps(review_flag_payload(rs, rule, f["id"], dict(stored)))
     if f["flag_id"] is not None:
+        # rw W23: a repost carries the finding's current game too: when a later game became the finding's
+        # match (a sitting finding names its sitting's last game), the flag moves to that game and its series
         await db.execute(text(
-            "UPDATE flagged_matches SET flag_details = CAST(:d AS jsonb) "
-            "WHERE id = :fid AND flag_details IS DISTINCT FROM CAST(:d AS jsonb)"),
-            {"d": det, "fid": f["flag_id"]})
+            "UPDATE flagged_matches SET flag_details = CAST(:d AS jsonb), match_id = CAST(:m AS uuid), "
+            "  series_id = CAST(:s AS uuid), player_steam_ids = CAST(:ids AS varchar[]) "
+            "WHERE id = :fid AND (flag_details IS DISTINCT FROM CAST(:d AS jsonb) "
+            "  OR match_id IS DISTINCT FROM CAST(:m AS uuid) OR series_id IS DISTINCT FROM CAST(:s AS uuid))"),
+            {"d": det, "fid": f["flag_id"], "m": str(f["match_id"]),
+             "s": None if m["series_id"] is None else str(m["series_id"]), "ids": [m["s1"], m["s2"]]})
         return "updated"
     fid = (await db.execute(text(
         "INSERT INTO flagged_matches (id, match_id, series_id, player_steam_ids, flag_reason, "
@@ -613,6 +652,9 @@ async def evaluate_one(db, key: str, lo, hi, registry, rs) -> tuple:
                     "rec": stored_record(r), "header_version": r["header_mod_version"],
                     "conflict": r["conflict_at"] is not None} for r in named] if match is not None else []
     except StoredJsonUnreadable:
+        return await mark_unreadable(db, "seat_evidence_games", key, lo, hi, match)
+    if any(record_fault(r["rec"]) is not None for r in records):
+        # rw (the pairing class): a record outside its stored shape is never paired or evaluated
         return await mark_unreadable(db, "seat_evidence_games", key, lo, hi, match)
     purged = any(not _has_lists(r["rec"]) for r in records)     # lists purged: nothing left to compare
     final = purged or (match is not None and ((len(named) >= SEATS and not other_key) or expired))
@@ -759,49 +801,86 @@ async def games_pass(session_factory, state=None, limit: int = GAMES_PER_PASS) -
     return stats
 
 
-async def _mark_dirty(db, rs, limit: int) -> int:
+async def _mark_dirty(db, rs, limit: int):
     """Fold committed ranked match rows into the persisted dirty-sitting set.
 
-    The ledger is DURABLE and keyed by row, not by position: every ranked row
-    created inside the revision's widest window that review_seen does not yet
-    hold is read (an anti-join), its sitting marked dirty and its id recorded
-    in review_seen, in the same transaction. `created_at` is a transaction
-    -time stamp, not commit order: a row whose transaction committed after a
-    later-stamped row was already folded is still absent from review_seen,
-    so the next pass reads it. Every row is therefore visited exactly once
-    per revision, at least READY_LAG_S after it was stamped. A new revision
-    empties review_seen, so every sitting that revision can see is evaluated
-    under it; ids leave review_seen once their row falls out of the window
-    (and so can never be read again). Returns the rows consumed."""
+    THE CURSOR (rw W15 W16). The cursor row names the revision the ledger and
+    the receipts belong to; it is locked FOR UPDATE through the caller's
+    commit. review_rev_order (migration 446) holds one row per revision that
+    has held the cursor under this code, and a retired stamp once another
+    revision took it. A worker whose revision is retired changes nothing and
+    returns None (the caller rolls back): it never resets the cursor and never
+    deletes a receipt. A worker takes the cursor when the cursor names another
+    revision, or when its own revision has no row yet (the first pass of this
+    code after 446, which the previous api never wrote): it empties
+    review_seen, so every game its revision can see is folded and its sitting
+    judged again, deletes every other revision's receipts, retires every other
+    revision (the cursor's previous one included) and records its own. A
+    revision that never held the cursor is taken as the newer one; a retired
+    revision never takes it back (its rules return only as a new build).
+
+    The ledger is DURABLE and keyed by row, not by position: every ranked,
+    not invalidated row created or ended inside the revision's widest window
+    that review_seen does not yet hold is read (an anti-join), its sitting
+    marked dirty and its id recorded in review_seen, in the same transaction.
+    `created_at` is a transaction-time stamp, not commit order: a row whose
+    transaction committed after a later-stamped row was already folded is
+    still absent from review_seen, so the next pass reads it. A row is read at
+    least READY_LAG_S after it was stamped. An invalidated row is not folded
+    (rw W19): restored later, it is read as a new row and its sitting marked.
+    An id leaves review_seen once its row was created AND ended outside the
+    window (the fold reads neither), receipts once their game ended outside
+    both the window and RECEIPT_KEEP_DAYS (rw W17: the tab reads up to that
+    many days back), or their game is gone. Returns the rows consumed."""
     await db.execute(text(
         "INSERT INTO review_cursor (name) VALUES (:n) ON CONFLICT (name) DO NOTHING"),
         {"n": CURSOR})
     cur = (await db.execute(text(
         "SELECT rules_rev FROM review_cursor WHERE name = :n FOR UPDATE"),
         {"n": CURSOR})).scalar()
-    if cur != rs.rev:
+    mine = (await db.execute(text(
+        "SELECT retired_at IS NOT NULL FROM review_rev_order WHERE rules_rev = CAST(:rev AS varchar)"),
+        {"rev": rs.rev})).first()
+    if mine is not None and mine[0]:
+        return None
+    if cur != rs.rev or mine is None:
         await db.execute(text("DELETE FROM review_seen"))
         # rv: receipts are per revision; another revision's are never read again
         await db.execute(text("DELETE FROM review_judged WHERE rules_rev <> CAST(:rev AS varchar)"),
                          {"rev": rs.rev})
         await db.execute(text(
+            "INSERT INTO review_rev_order (rules_rev, retired_at) "
+            "SELECT r, now() FROM unnest(CAST(:old AS varchar[])) r "
+            "ON CONFLICT (rules_rev) DO UPDATE SET retired_at = COALESCE(review_rev_order.retired_at, now())"),
+            {"old": [cur] if cur is not None and cur != rs.rev else []})
+        await db.execute(text(
+            "UPDATE review_rev_order SET retired_at = now() "
+            " WHERE rules_rev <> CAST(:rev AS varchar) AND retired_at IS NULL"), {"rev": rs.rev})
+        await db.execute(text(
+            "INSERT INTO review_rev_order (rules_rev) VALUES (CAST(:rev AS varchar)) "
+            "ON CONFLICT (rules_rev) DO NOTHING"), {"rev": rs.rev})
+        await db.execute(text(
             "UPDATE review_cursor SET rules_rev = :rev, updated_at = now() WHERE name = :n"),
             {"rev": rs.rev, "n": CURSOR})
     horizon = rs.horizon_days()
     await db.execute(text(
-        "DELETE FROM review_seen WHERE created_at <= now() - make_interval(days => CAST(:h AS int))"),
+        "DELETE FROM review_seen s WHERE s.created_at <= now() - make_interval(days => CAST(:h AS int)) "
+        "   AND NOT EXISTS (SELECT 1 FROM matches m WHERE m.id = s.match_id "
+        "                     AND m.ended_at > now() - make_interval(days => CAST(:h AS int)))"),
         {"h": horizon})
-    # rv: a receipt leaves once its game ended before the revision's widest window (no rule reads it)
     await db.execute(text(
-        "DELETE FROM review_judged j USING matches m WHERE m.id = j.match_id "
-        "   AND m.ended_at <= now() - make_interval(days => CAST(:h AS int))"), {"h": horizon})
+        "DELETE FROM review_judged j WHERE NOT EXISTS (SELECT 1 FROM matches m WHERE m.id = j.match_id "
+        "   AND m.ended_at > now() - make_interval(days => CAST(:k AS int)))"),
+        {"k": max(horizon, RECEIPT_KEEP_DAYS)})
     rows = (await db.execute(text(
         "SELECT m.id, m.created_at, LEAST(m.player1_id, m.player2_id) lo, "
         "       GREATEST(m.player1_id, m.player2_id) hi, (m.ended_at AT TIME ZONE 'UTC')::date d "
         "  FROM matches m "
-        " WHERE m.created_at > now() - make_interval(days => CAST(:h AS int)) "
+        " WHERE (m.created_at > now() - make_interval(days => CAST(:h AS int)) "
+        "        OR m.ended_at > now() - make_interval(days => CAST(:h AS int))) "
         "   AND m.created_at <= now() - make_interval(secs => CAST(:lag AS int)) "
-        "   AND m.is_ranked IS TRUE AND m.player1_id <> m.player2_id AND m.ended_at IS NOT NULL "
+        "   AND m.is_ranked IS TRUE AND m.invalidated_at IS NULL "
+        "   AND m.player1_id <> m.player2_id AND m.ended_at IS NOT NULL "
         "   AND NOT EXISTS (SELECT 1 FROM review_seen s WHERE s.match_id = m.id) "
         " ORDER BY m.created_at, m.id LIMIT CAST(:lim AS int)"),
         {"h": horizon, "lag": READY_LAG_S, "lim": limit})).mappings().all()
@@ -896,7 +975,8 @@ async def sitting_pass(session_factory, state=None, *, limit: int = SITTINGS_PER
     `limit` whole keys in a fixed order, every rule (each in its own savepoint: its findings and one receipt
     per game its own population admitted, final in the shared snapshot) and the clearing of those same
     keys. A rule that fails costs only its own savepoint; its counts are kept only when it succeeded, and
-    the keys stay dirty unless every rule succeeded. A key with a game not yet final (end lag, an open
+    the keys stay dirty unless every rule succeeded (then marked again at the pass's time, behind every key
+    marked before it). A worker whose revision is retired (_mark_dirty) writes nothing. A key with a game not yet final (end lag, an open
     series) is marked again instead of cleared, so that game is judged once it is final. A serialization
     failure or a deadlock anywhere, the commit included, rolls the whole batch back and retries it from
     the revision check, at most SITTING_TRIES times."""
@@ -921,6 +1001,10 @@ async def _sitting_batch(session_factory, rs, limit, mark_limit) -> dict:
             await db.rollback()
             return {"off": 1}
         marked = await _mark_dirty(db, rs, mark_limit)
+        if marked is None:
+            # rw W16: this worker's revision is retired; nothing of it is written
+            await db.rollback()
+            return {"retired_rev": 1, "evaluated": 0, "fired": 0, "rule_errors": 0}
         keys = (await db.execute(text(
             "SELECT pair_lo, pair_hi, day, marked_at FROM review_sitting_dirty "
             " ORDER BY marked_at, pair_lo, pair_hi, day LIMIT CAST(:lim AS int)"), {"lim": limit})).all()
@@ -928,11 +1012,21 @@ async def _sitting_batch(session_factory, rs, limit, mark_limit) -> dict:
         if not keys:
             await db.commit()
             return stats
-        # the bound statements read review_sitting_dirty up to `snap` (every chosen key, and any key marked at
-        # that same instant beyond them); only the chosen keys' findings and receipts are written
+        # the bound statements read review_sitting_dirty up to `snap`; every key marked before `snap` is
+        # chosen (the order), so only a key marked at `snap` itself can lie beyond the limit. rw W22: each
+        # such key is first given its own later stamp (snap plus its rank in microseconds, in the key order),
+        # so the statements read the chosen keys alone and the next pass takes those keys in the same order
         snap = max(k[3] for k in keys)
-        chosen = {"%s|%s|%s" % (k[0], k[1], k[2]) for k in keys}
         kb = {"klo": [str(k[0]) for k in keys], "khi": [str(k[1]) for k in keys], "kday": [k[2] for k in keys]}
+        await db.execute(text(
+            "UPDATE review_sitting_dirty d SET marked_at = CAST(:snap AS timestamptz) + o.n * interval '1 microsecond' "
+            "  FROM (SELECT pair_lo, pair_hi, day, row_number() OVER (ORDER BY pair_lo, pair_hi, day) n "
+            "          FROM review_sitting_dirty WHERE marked_at = CAST(:snap AS timestamptz) "
+            "           AND (pair_lo, pair_hi, day) NOT IN (SELECT * FROM unnest(CAST(:klo AS uuid[]), "
+            "               CAST(:khi AS uuid[]), CAST(:kday AS date[])))) o "
+            " WHERE d.pair_lo = o.pair_lo AND d.pair_hi = o.pair_hi AND d.day = o.day"),
+            dict(kb, snap=snap))
+        chosen = {"%s|%s|%s" % (k[0], k[1], k[2]) for k in keys}
         for rule in rs.sitting_rules:
             fired = 0
             try:
@@ -947,6 +1041,19 @@ async def _sitting_batch(session_factory, rs, limit, mark_limit) -> dict:
                         await post_finding(db, fid, rs)
                         fired += 1
                     tsql, tbinds = sitting_targets(rule)
+                    # rw W18: a game of the chosen keys inside this rule's window that its population no longer
+                    # admits (a corrected input, an invalidation) loses this rule's receipt; a game past the
+                    # window keeps the receipt it earned (the tab reads it, W17)
+                    await db.execute(text(
+                        "DELETE FROM review_judged j USING matches m "
+                        " WHERE j.rules_rev = CAST(:rev AS varchar) AND j.rule_id = CAST(:rid AS varchar) "
+                        "   AND m.id = j.match_id "
+                        "   AND m.ended_at > now() - make_interval(days => CAST(:wd AS int)) "
+                        "   AND (LEAST(m.player1_id, m.player2_id), GREATEST(m.player1_id, m.player2_id), "
+                        "        (m.ended_at AT TIME ZONE 'UTC')::date) IN (SELECT * FROM unnest("
+                        "        CAST(:klo AS uuid[]), CAST(:khi AS uuid[]), CAST(:kday AS date[]))) "
+                        "   AND j.match_id NOT IN (" + tsql + ")"),
+                        dict(tbinds, rev=rs.rev, rid=rule.id, wd=rule.sitting[1]["window_days"], **kb))
                     await db.execute(text(
                         "INSERT INTO review_judged (rules_rev, rule_id, match_id) "
                         "SELECT CAST(:rev AS varchar), CAST(:rid AS varchar), t.id FROM (" + tsql + ") t "
@@ -973,15 +1080,19 @@ async def _sitting_batch(session_factory, rs, limit, mark_limit) -> dict:
                 dict(kb, h=rs.horizon_days(), lag=READY_LAG_S))).all()}
             done = [k for k in keys if (str(k[0]), str(k[1]), k[2]) not in waiting]
             again = [k for k in keys if (str(k[0]), str(k[1]), k[2]) in waiting]
-            for group, stmt in ((done, "DELETE FROM review_sitting_dirty WHERE (pair_lo, pair_hi, day) IN "),
-                                (again, "UPDATE review_sitting_dirty SET marked_at = now() "
-                                        "WHERE (pair_lo, pair_hi, day) IN ")):
-                if group:
-                    await db.execute(text(
-                        stmt + "(SELECT * FROM unnest(CAST(:klo AS uuid[]), CAST(:khi AS uuid[]), "
-                        "CAST(:kday AS date[])))"),
-                        {"klo": [str(k[0]) for k in group], "khi": [str(k[1]) for k in group],
-                         "kday": [k[2] for k in group]})
+        else:
+            # rw W21: a rule failed over these keys: they stay dirty and go to the back of the queue, so a
+            # failure that repeats on them never holds back the sittings behind them
+            done, again = [], list(keys)
+        for group, stmt in ((done, "DELETE FROM review_sitting_dirty WHERE (pair_lo, pair_hi, day) IN "),
+                            (again, "UPDATE review_sitting_dirty SET marked_at = now() "
+                                    "WHERE (pair_lo, pair_hi, day) IN ")):
+            if group:
+                await db.execute(text(
+                    stmt + "(SELECT * FROM unnest(CAST(:klo AS uuid[]), CAST(:khi AS uuid[]), "
+                    "CAST(:kday AS date[])))"),
+                    {"klo": [str(k[0]) for k in group], "khi": [str(k[1]) for k in group],
+                     "kday": [k[2] for k in group]})
         await db.commit()
     return stats
 
@@ -1202,7 +1313,7 @@ async def admin_view(db, *, match_id=None, stable_game_key=None, rs=None) -> dic
             view_rows = named if match is not None else rs_rows
             # ru: each record decoded once (shown_json); the comparison reads the records that are objects,
             # and one that cannot be decoded is listed, marked, and costs no other record
-            # rv: a record lacking a key the pair comparison reads is unreadable too (view_readable)
+            # rw: a record with a fault of its stored shape (record_fault) is unreadable too
             shown = {r["id"]: (lambda v: (v[0], v[1] or not view_readable(v[0])))(shown_json(r, "payload"))
                      for r in rs_rows}
             compared = [r for r in view_rows if not shown[r["id"]][1]]
@@ -1250,16 +1361,92 @@ async def admin_view(db, *, match_id=None, stable_game_key=None, rs=None) -> dic
     return out
 
 
-# rv: the keys the seat comparison reads from BOTH records of a pair and no retention removes
-# (review_measures.game_view: `drift` of the first and the second record when there are two). A record
-# lacking one is unreadable in a view: its partner alone could never show it, and the pair
-# comparison would fail for both.
-PAIR_READ_KEYS = ("drift",)
+# rw (the pairing class: W24-W28, V3, V6): ONE shape check per record type, for a STORED record. The
+# pass (before it pairs or evaluates a game's records), every lane's admin view (before it compares
+# them) and the cheat page's full view (cp_record_fault) all ask the same function of their lane:
+# seat_evidence.record_fault, identity_clock_evidence.ice_record_fault, card_evidence.card_record_fault,
+# combat_evidence.combat_record_fault. Each is the lane's intake check, read as stored: every key of
+# the layout present (an optional key may be absent; the retention purge's lists are either all present
+# or all absent, never some), no other key, every value inside its own field check, and the lane's
+# cross-field rules over the record (with the purged lists read as empty). A stored object's keys are
+# compared as a set (jsonb keeps its own key order), at every depth. A record with a fault is set
+# aside alone: never paired, never compared, never evaluated.
+
+def stored_spec_ok(check, v):
+    """The record check `check` (one of this module's combinators _I _N _S _ENUM _A _L _O, which
+    identity_clock_evidence's spec uses too) over the stored value `v`, an object's keys compared as a
+    set at every depth."""
+    kind = getattr(check, "__qualname__", "").split(".")[0]
+    names = getattr(getattr(check, "__code__", None), "co_freevars", ())
+    cells = dict(zip(names, (c.cell_contents for c in (getattr(check, "__closure__", None) or ()))))
+    if kind == "_O" and "spec" in cells:
+        spec = cells["spec"]
+        return (isinstance(v, dict) and set(v) == {k for k, _c in spec}
+                and all(stored_spec_ok(c, v[k]) for k, c in spec))
+    if kind == "_A" and "parts" in cells:
+        parts = cells["parts"]
+        return isinstance(v, list) and len(v) == len(parts) and all(stored_spec_ok(p, x) for p, x in zip(parts, v))
+    if kind == "_L" and "entry" in cells:
+        return isinstance(v, list) and len(v) <= cells["cap"] and all(stored_spec_ok(cells["entry"], x) for x in v)
+    if kind == "_N" and "inner" in cells:
+        return v is None or stored_spec_ok(cells["inner"], v)
+    return bool(check(v))
+
+
+def stored_fault(rec, checks, *, optional=(), purged=(), fill=None, rules=None):
+    """The first fault of the stored record `rec` against one lane's layout, or None. `checks` is the
+    layout in order, (key, a test of the stored value); `optional` keys may be absent; `purged` keys are
+    all present or all absent, and `fill` gives each its value as empty; `rules` (the lane's cross-field
+    rules) is called on the record with any purged key filled and raises for a fault. A fault names a key,
+    "record" when `rec` is no object, or "rules" when the cross-field rules refuse (or raise)."""
+    if not isinstance(rec, dict):
+        return "record"
+    keys = [k for k, _c in checks]
+    extra = [k for k in rec if k not in keys]
+    if extra:
+        return str(extra[0])
+    held = [k for k in purged if k in rec]       # any purged key held: every purged key is required
+    for key, ok in checks:
+        if key not in rec:
+            if key in optional or (not held and key in purged):
+                continue
+            return key
+        try:
+            good = ok(rec[key])
+        except Exception:                     # noqa: BLE001 -- a check that cannot read the value
+            good = False
+        if not good:
+            return key
+    if rules is not None:
+        full = dict(rec)
+        if not held:
+            full.update({k: fill[k] for k in purged})
+        try:
+            rules(full)
+        except Exception:                     # noqa: BLE001 -- refused, or unreadable to the rules
+            return "rules"
+    return None
+
+
+def _seat_rules(rec):
+    for name in ("dll", "game_dll"):
+        sha, state = rec[name]
+        if (state == "ok") != bool(sha):
+            raise EvidenceRefused(422, name)
+    check_events(rec)
+
+
+def record_fault(rec):
+    """Seat: the first fault of a stored seat record (stored_fault over RECORD_SPEC, `end` optional, the
+    five event lists purged together, check_record's cross-field rules), or None."""
+    return stored_fault(rec, [(k, (lambda c: lambda v: stored_spec_ok(c, v))(c)) for k, c in RECORD_SPEC],
+                        optional=OPTIONAL_KEYS, purged=LIST_ORDER, fill={k: [] for k in LIST_ORDER},
+                        rules=_seat_rules)
 
 
 def view_readable(rec) -> bool:
-    """A decoded seat record a view compares: an object holding every PAIR_READ_KEYS key."""
-    return isinstance(rec, dict) and all(k in rec for k in PAIR_READ_KEYS)
+    """A decoded seat record a view or the pass compares: one with no fault (record_fault)."""
+    return record_fault(rec) is None
 
 
 # rv (record indexes): a view entry with every per-record position its view computed over the records it
@@ -1302,9 +1489,37 @@ def identity_record_positions(entry: dict, own: list) -> dict:
     return entry
 
 
+# rw W26: every card row field that names a compared record by its position (card_measures.card_view:
+# the hand rows' and phase rows' recorder, the record rows' index); a test reads card_view for `rf.i`
+CARD_POSITION_FIELDS = (("hands", "b4.hand.recorder"), ("phases", "b4.ph.recorder"), ("records", "b4.rec.index"))
+
+
 def card_record_positions(entry: dict, own: list) -> dict:
-    """Card: each record row's `b4.rec.index` (measures.records)."""
+    """Card: every CARD_POSITION_FIELDS field of the view's rows (measures.hands, .phases, .records)."""
     if isinstance(entry.get("measures"), dict):
-        entry["measures"] = dict(entry["measures"],
-                                 records=_moved_positions(entry["measures"].get("records"), "b4.rec.index", own))
+        m = dict(entry["measures"])
+        for rows, field in CARD_POSITION_FIELDS:
+            m[rows] = _moved_positions(m.get(rows), field, own)
+        entry["measures"] = m
     return entry
+
+
+RECORD_POSITIONS = {"seat": seat_record_positions, "identity_clock": identity_record_positions,
+                    "card": card_record_positions}
+
+
+def keep_records(entry: dict, lane: str, keep: list) -> dict:
+    """rw V6: the view entry `entry` of `lane` with its `records` cut to the indexes `keep` (in that
+    order), and every position its view names moved with them: each record-index field of the lane
+    (RECORD_POSITIONS, the same movers the views use) and `compared_records`. A position naming a record
+    that is cut becomes null. A lane whose rows name no record by position (combat) moves nothing."""
+    old = entry.get("records")
+    if not isinstance(old, list):
+        return entry
+    at = {i: n for n, i in enumerate(keep)}
+    own = [at.get(i) for i in range(len(old))]
+    entry = dict(entry, records=[old[i] for i in keep])
+    if isinstance(entry.get("compared_records"), list):
+        entry["compared_records"] = [at.get(i) if isinstance(i, int) else None for i in entry["compared_records"]]
+    mover = RECORD_POSITIONS.get(lane)
+    return mover(entry, own) if mover is not None else entry

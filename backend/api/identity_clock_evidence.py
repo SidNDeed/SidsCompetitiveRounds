@@ -252,6 +252,19 @@ def ice_check_record(rec) -> None:
     ice_check_invariants(rec)
 
 
+# rw (the pairing class): the purged lists read as empty by the cross-field rules of a stored record
+_ICE_EMPTY = {"asm": [], "hp": [], "rpc_o": [], "cad_b": [], "pt_s": [], "pt_o": [],
+              "ldir": {part: [0, 0, 0, []] for part in IC_LDIR_PARTS}}
+
+
+def ice_record_fault(rec):
+    """Identity: the first fault of a stored identity record (se.stored_fault over RECORD_SPEC, the
+    ICE_PURGED_LISTS purged together, ice_check_invariants), or None. The one shape check of this record
+    type: the pass, ice_admin_view and the cheat page's full view each ask it."""
+    return se.stored_fault(rec, [(k, (lambda c: lambda v: se.stored_spec_ok(c, v))(c)) for k, c in RECORD_SPEC],
+                           purged=ICE_PURGED_LISTS, fill=_ICE_EMPTY, rules=ice_check_invariants)
+
+
 def ice_parse_envelope(payload) -> dict:
     """The seat evidence envelope (same keys, contract 2) with this record's
     own byte bound. Raises EvidenceRefused(400/413/422, field)."""
@@ -556,14 +569,17 @@ async def ice_views(db, key, rows, relay=ice_relayed_build) -> list:
     count, ice_relayed_build_shown for the admin view), and the process
     clock fit. A record that cannot be read raises StoredJsonUnreadable."""
     seat_rows = (await db.execute(text(
-        "SELECT seat_player_id, attach_key, build_version, build_variant, build_commit, "
+        "SELECT seat_player_id, other_player_id, attach_key, build_version, build_variant, build_commit, "
         "       dll_sha256, CAST(payload AS text) payload_text FROM seat_evidence WHERE stable_game_key = :k"),
         {"k": key})).mappings().all()
-    by = {(r["seat_player_id"], r["attach_key"]): r for r in seat_rows}
+    # rw W24: a seat record is this game's only when it names the same two seats: under one stable key
+    # and attach key a seat can also have recorded a game against a third account, whose record (and
+    # relayed build) is never read for this pair
+    by = {(r["seat_player_id"], r["other_player_id"], r["attach_key"]): r for r in seat_rows}
     views = []
     for r in rows:
-        own = by.get((r["seat_player_id"], r["attach_key"]))
-        oth = by.get((r["other_player_id"], r["attach_key"]))
+        own = by.get((r["seat_player_id"], r["other_player_id"], r["attach_key"]))
+        oth = by.get((r["other_player_id"], r["seat_player_id"], r["attach_key"]))
         build = None
         if own is not None and own["build_version"] is not None:
             build = (own["build_version"], own["build_variant"] or "", own["build_commit"] or "",
@@ -619,6 +635,9 @@ async def ice_evaluate_one(db, key: str, lo, hi, regs, rs) -> tuple:
     except se.StoredJsonUnreadable:
         # rv (stored JSON ruling): a record of the game, or the seat record relaying a build for it, cannot be read:
         # the game is marked unreadable; nothing is evaluated and no finding of it is touched
+        return await se.mark_unreadable(db, "identity_clock_games", key, lo, hi, match)
+    if any(ice_record_fault(v["rec"]) is not None for v in views):
+        # rw (the pairing class): a record outside its stored shape is never paired or evaluated
         return await se.mark_unreadable(db, "identity_clock_games", key, lo, hi, match)
     paired = icm.icm_pair_view(views, regs)["paired"]
     named_ids = {r["id"] for r in named}
@@ -806,9 +825,9 @@ async def ice_admin_view(db, *, match_id=None, stable_game_key=None) -> dict:
             # ru: each record decoded once; the views read the records that are objects, and one that cannot
             # be decoded is listed, marked, and costs no other record; fits and points name the index of
             # their own record in `records` (rv, se.identity_record_positions)
-            # rv: a stored value that is no object is unreadable as well, and marked so
-            stored = {r["id"]: (lambda v: (v[0], v[1] or not isinstance(v[0], dict)))(se.shown_json(r, "payload"))
-                      for r in prs}
+            # rw: a stored value with a fault of its stored shape (ice_record_fault) is unreadable as well
+            stored = {r["id"]: (lambda v: (v[0], v[1] or ice_record_fault(v[0]) is not None))(
+                se.shown_json(r, "payload")) for r in prs}
             compared = [r for r in shown if not stored[r["id"]][1]]
             views = await ice_views(db, key, compared, relay=ice_relayed_build_shown)
             pair = icm.icm_pair_view(views, regs)

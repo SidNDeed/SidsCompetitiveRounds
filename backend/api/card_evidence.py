@@ -316,6 +316,30 @@ def _has_lists(rec) -> bool:
     return all(k in rec for k in LIST_KEYS)
 
 
+def _card_rules(rec):
+    """card_measures.check_record's cross-field rules over a stored record (its key order aside)."""
+    if not cm._refs(rec) <= {c[0] for c in rec["cards"]}:
+        raise cm.Refusal("cards_named")
+    if rec["inc"] & cm.INC["first"] and (rec["po"] or any(x is not None for x in rec["held0"])):
+        raise cm.Refusal("inc_first")
+
+
+def card_record_fault(rec):
+    """Card: the first fault of a stored card record (se.stored_fault over the layout's field checks, an
+    object's keys compared as a set, the optional keys, LIST_KEYS purged together, check_record's
+    cross-field rules), or None. The one shape check of this record type: the pass, admin_view and the
+    cheat page's full view each ask it."""
+    omit = cm.W["omit_keys"]
+
+    def in_order(v):
+        return {k: v[k] for k in omit} if isinstance(v, dict) and set(v) == set(omit) else v
+    checks = [(k, (lambda f, k: lambda v: f(in_order(v) if k == "omit" else v))(cm._FIELD[k], k))
+              for k in cm.W["keys"]]
+    return se.stored_fault(rec, checks, optional=tuple(cm.W["optional"]), purged=LIST_KEYS,
+                           fill={"cards": [], "held0": [None] * cm.WIDTH["held0"], "ph": [], "hd": [], "ap": []},
+                           rules=_card_rules)
+
+
 def _signature(match, rows, named_ids, registry) -> str:
     regs = ",".join(sorted(registry))
     return "%s|%s|%s|%s" % (
@@ -666,13 +690,18 @@ async def evaluate_card_game(db, key: str, lo, hi, rs) -> tuple:
                               + _CLEAR + "WHERE " + _WHERE_GAME), dict(b, fp=fp))
         return "unchanged", 0, 0, False
     records = _records(named) if match is not None else []
-    purged = any(not _has_lists(r["rec"]) for r in records)
+    # rw (the pairing class): a record outside its stored shape is never paired or derived; the game is a
+    # deterministic fault of its records (counted and parked like a view that raised)
+    unreadable = any(card_record_fault(r["rec"]) is not None for r in records)
+    purged = not unreadable and any(not _has_lists(r["rec"]) for r in records)
     final = purged or (match is not None and ((len(named) >= cm.W["players"] and not other_key) or expired))
     fired = errors = 0
     evaluated = None
     fault = None
     if match is not None and named:
-        if purged:                # lists purged: nothing left to derive
+        if unreadable:
+            fault = "RecordUnreadable"
+        elif purged:              # lists purged: nothing left to derive
             if g["evaluated_rev"] != rev:
                 # what another revision derived from the lists is not this
                 # revision's: retired, the windows it was in evaluated again
@@ -989,7 +1018,15 @@ async def admin_view(db, *, match_id=None, stable_game_key=None, rs=None) -> dic
                     "SELECT photon_room_id FROM matches WHERE id = :m"), {"m": g["match_id"]})).scalar()}
             named, _other = se.attached_records(prs, match)
             view_rows = named if match is not None else prs
-            records = [r for r in _records(view_rows) if _has_lists(r["rec"])]
+            # rw W25 (the pairing class): a record is compared only with no fault of its stored shape
+            # (card_record_fault) and its lists held; one with a fault is listed and marked. Every
+            # position the view computes over the compared records is moved to the index of its record
+            # in `records` (se.card_record_positions)
+            fault = {r["id"]: card_record_fault(se._jsonv(r["payload"])) for r in prs}
+            compared = [r for r in view_rows if fault[r["id"]] is None and _has_lists(se._jsonv(r["payload"]))]
+            records = _records(compared)
+            at = {r["id"]: i for i, r in enumerate(prs)}
+            own = [at[r["id"]] for r in compared]
             registry = await _registry(db, {r["pool_digest"] for r in prs if r["pool_digest"]})
             report = await _report(db, match["id"]) if match is not None else None
             view = cm.card_view(records, registry, g["series_sc"] if g else None,
@@ -1009,7 +1046,7 @@ async def admin_view(db, *, match_id=None, stable_game_key=None, rs=None) -> dic
                 "SELECT rule_id, rules_rev, CAST(details AS text) details_text, flag_id FROM seat_evidence_findings "
                 "WHERE domain = 'card' AND scope = 'game' AND dedup_key = :d ORDER BY rule_id"),
                 {"d": game_key(key, lo, hi)})).mappings().all()
-            out["games"].append({
+            out["games"].append(se.card_record_positions({
                 "stable_game_key": key,
                 "match_id": str(match["id"]) if match else None,
                 "series_sc": g["series_sc"] if g else None,
@@ -1024,7 +1061,9 @@ async def admin_view(db, *, match_id=None, stable_game_key=None, rs=None) -> dic
                              "payload_bytes": r["payload_bytes"],
                              "lists_purged": r["lists_purged_at"] is not None,
                              "names_the_match": (r["id"] in {x["id"] for x in named}) if match else None,
-                             "record": se._jsonv(r["payload"])} for r in prs],
+                             "record": se._jsonv(r["payload"]),
+                             **({"record_unreadable": True} if fault[r["id"]] is not None else {})} for r in prs],
+                **({"compared_records": own} if len(compared) != len(view_rows) else {}),
                 "measures": _jsonable(view),
                 "hand_rows": [dict(h, recorder_player_id=str(h["recorder_player_id"]),
                                    dealer_player_id=str(h["dealer_player_id"]) if h["dealer_player_id"] else None,
@@ -1038,5 +1077,5 @@ async def admin_view(db, *, match_id=None, stable_game_key=None, rs=None) -> dic
                               **se._shown_details(f),          # rv: decoded once (seat_evidence.stored_json)
                               "posted_flag_id": str(f["flag_id"]) if f["flag_id"] else None}
                              for f in findings],
-            })
+            }, own))
     return out

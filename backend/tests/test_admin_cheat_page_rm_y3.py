@@ -198,7 +198,8 @@ def test_rm_y3_r28_a_stored_string_of_ordinary_text_leaves_the_lanes_other_findi
 
 def test_rm_y3_r28_a_record_payload_of_ordinary_text_is_shown_as_the_stored_string(monkeypatch):
     ok = xs._row(R_TWO, OBJ, scope="game", dk=_dk("seat"), id=961)
-    good = {"drift": [3, 0, 0]}
+    import seat_evidence_fixtures as sfx
+    good = sfx.base_record()                  # rw SV5: the one stored shape check reads a whole record
     body, _items = _full_game(monkeypatch, [ok], [ok],
                               payloads=["plain made-up words", json.dumps({"a": 1}), {"a": 1}, good])
     assert "error" not in body["views"]["seat"], body["views"]["seat"]
