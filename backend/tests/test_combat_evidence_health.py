@@ -301,6 +301,12 @@ class _MemStore:
         self.commits += 1
 
 
+def _canon(v):
+    """One canonical JSON text of a value: keys sorted, no spaces. Distinct JSON types
+    give distinct texts (true and 1, 1 and 1.0, "1" and 1), unlike Python's ==."""
+    return json.dumps(v, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
 def _stored(env, rec, store=None):
     """The row the route's store persists for (env, rec), read back from the table."""
     db = _MemStore()
@@ -320,8 +326,9 @@ def _stored_as_sent(rec, parse, text=None, store=None):
     got = parse(env)
     row = _stored(env, got, store)
     raw = sent.encode("ascii")
-    return (got == json.loads(sent) and env["record_bytes"] == raw
-            and row["payload"] == json.loads(sent) and row["payload"] == got
+    # lane HD4: compared type-strict, through one canonical JSON text: JSON true is not 1, as jsonb holds them
+    return (_canon(got) == _canon(json.loads(sent)) and env["record_bytes"] == raw
+            and _canon(row["payload"]) == _canon(json.loads(sent)) and _canon(row["payload"]) == _canon(got)
             and row["payload_sha256"] == hashlib.sha256(raw).hexdigest() and row["payload_bytes"] == len(raw)
             and row["consts_version"] == rec["consts"])
 
@@ -381,8 +388,19 @@ async def _store_empty_a2_only(db, env, rec, *rest):
     return await _store_sql_empty(db, env, rec, *rest)
 
 
-@pytest.mark.parametrize("store", [_store_empty, _store_sql_empty, _store_empty_a2_only],
-                         ids=["empty", "sql_empty", "sql_empty_a2_only"])
+async def _store_sent_here_as_bool(db, env, rec, *rest):
+    """Lane HD4's mutant: every death row's sent_here stored as a JSON boolean (true for
+    1, false for 0), the digest and length still the sent bytes'."""
+    stored = json.loads(env["record_text"])
+    for key in cm.DEATH_LISTS:
+        for r in stored.get(key, []):
+            if len(r) == 39:
+                r[37] = bool(r[37])
+    return await ce.store_record(db, dict(env, record_text=json.dumps(stored)), rec, *rest)
+
+
+@pytest.mark.parametrize("store", [_store_empty, _store_sql_empty, _store_empty_a2_only, _store_sent_here_as_bool],
+                         ids=["empty", "sql_empty", "sql_empty_a2_only", "sent_here_as_bool"])
 def test_a2_mutant_t3_a_store_that_writes_other_text_is_seen(store):
     """Lanes HD2, HD3: a store writing `{}` (through its parameters, or through its
     SQL with the parameters untouched) turns the stored-as-sent check red, for the
@@ -396,6 +414,18 @@ def test_a2_mutant_t3_a_store_that_writes_other_text_is_seen(store):
         raw, rec = _a2_fixture(name)
         assert _stored_as_sent(rec, ce.parse_record, text=raw.decode("ascii")), name
         assert not _stored_as_sent(rec, ce.parse_record, text=raw.decode("ascii"), store=store), name
+
+
+def test_a2_mutant_t3_value_equality_misses_a_boolean_sent_here():
+    """Lane HD4's red case: under the boolean sent_here mutant the stored row equals the
+    sent record by Python's == (true == 1), and only the type-strict text tells them apart."""
+    v, _s = _pair()
+    sent = cm.budget_record(v)
+    env = ce.parse_envelope(fx.envelope(v, text=sent))
+    got = ce.parse_record(env)
+    row = _stored(env, got, _store_sent_here_as_bool)
+    assert row["payload"] == json.loads(sent)                       # value equality: green
+    assert _canon(row["payload"]) != _canon(json.loads(sent))       # type-strict: red
 
 
 def test_a2_mutant_t3_the_parameter_reading_check_misses_the_sql_mutant():
