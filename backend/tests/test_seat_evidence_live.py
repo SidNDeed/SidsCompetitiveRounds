@@ -974,6 +974,46 @@ def test_a_flagged_sitting_says_what_the_next_run_finds(live, revs):
     assert [(m["unfound_rev"], m["unfound_at"]) for m in beside] == [(None, None)] * 3
 
 
+def test_the_whole_window_is_read_before_a_flag_is_locked(live, revs, monkeypatch):
+    """Two posted sittings, of which the next run finds one again. That run
+    reads the window twice, the second time with the levels open, and at every
+    reading another session can lock the flag of the one it finds: nothing
+    waits for a reading. The one it finds has no mark, the other one has the
+    mark with the rule set."""
+    a, b, c, d = "1000000000000711", "1000000000000712", "1000000000000713", "1000000000000714"
+
+    async def go():
+        sm, seen = live.sm, []
+        ids = await _players(sm, a, b, c, d)
+        await _step_sitting(sm, ids, a, b, 2, "wa")
+        await _step_sitting(sm, ids, c, d, 2, "wb")
+        await se.sitting_pass(sm, revs.posting)
+        (stays,), (goes,) = [await _sitting_found(sm, ids, x, y, tk.ID_STEP) for x, y in ((a, b), (c, d))]
+        assert stays["flag_id"] is not None and goes["flag_id"] is not None      # control: both were posted
+        await _seen_batches(sm, ids, c, d, 40)                                   # it can be judged, and has no step
+        real = se._sitting_rows
+
+        async def read(db, rs, rule, days_back, opened):
+            rows = await real(db, rs, rule, days_back, opened)
+            if rule.id == tk.ID_STEP:
+                async with sm() as other:
+                    free = (await other.execute(text("SELECT id FROM flagged_matches WHERE id = :i "
+                                                     "FOR UPDATE SKIP LOCKED"), {"i": stays["flag_id"]})).first()
+                    await other.rollback()
+                seen.append((bool(opened), free is not None))
+            return rows
+        monkeypatch.setattr(se, "_sitting_rows", read)
+        s = await se.sitting_pass(sm, revs.posting)
+        monkeypatch.undo()
+        return s, seen, await _marks(sm, stays["id"]), await _marks(sm, goes["id"]), stays["flag_id"]
+    s, seen, found, gone, flag = live.run(go())
+    assert s["rule_errors"] == 0 and s["evaluated"] == 2, s
+    assert seen[0] == (False, True) and any(opened for opened, _free in seen)    # control: it was read again
+    assert all(free for _opened, free in seen), seen
+    assert (found["unfound_rev"], found["unfound_at"], found["flag_id"]) == (None, None, flag)
+    assert gone["unfound_rev"] == revs.posting.ruleset.rev and gone["unfound_at"] > gone["computed_at"]
+
+
 async def _seen_batches(sm, ids, a, b, later):
     """The reporter's counts of a _step_sitting: 40 in the first two games, `later` in the last two."""
     async with sm() as db:

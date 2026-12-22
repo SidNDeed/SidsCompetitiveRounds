@@ -1118,15 +1118,15 @@ async def sitting_pass(session_factory, state=None) -> dict:
     record elsewhere), so any game can change the answer for any sitting: no
     record of what changed is kept, and every run asks again.
 
-    Each rule runs in one transaction: its statement, the findings it returns
-    stored and posted, then the removal of that rule's unposted findings on
-    the same days that it did not return. A statement's error rolls back that
-    rule alone, its removal included. now() is one instant for the whole
-    transaction, so the statement and the removal mean the same days. The days
-    are the window's less one: the window opens in the middle of its oldest
-    day, so a sitting on that day is neither judged nor removed, and its
-    finding stands as last judged until the purge. A posted finding is never
-    removed: one on those days that the statement did not return is marked, with
+    Each rule runs in one transaction: its statement and all that reads the
+    window again, the findings it returns stored and posted, then the removal
+    of that rule's unposted findings on the same days that it did not return.
+    A statement's error rolls back that rule alone, its removal included. now()
+    is one instant for the whole transaction, so the statement and the removal
+    mean the same days. The days are the window's less one: the window opens in
+    the middle of its oldest day, so a sitting on that day is neither judged nor
+    removed, and its finding stands as last judged until the purge. A posted
+    finding is never removed: one on those days that the statement did not return is marked, with
     the revision only where the statement could judge it (_sitting_answered),
     and one it returned is cleared of its mark. One it returned for one player
     alone keeps the item of the other where the statement could not judge them
@@ -1152,18 +1152,22 @@ async def sitting_pass(session_factory, state=None) -> dict:
             try:
                 days_back = rule.sitting[1]["window_days"] - 1
                 rows = await _sitting_rows(db, rs, rule, days_back, {})
-                produced = []
                 found = rs.sitting_items(rule, rows)
-                for dedup, mid, det in await _sitting_details(db, rs, rule, days_back, found):
+                produced = [key for key, _mid, _items in found]
+                days = {"rid": rule.id, "days_back": days_back, "produced": produced}
+                # All that may read the whole window again stands before the first
+                # write: post_finding locks a posted finding's flag until the
+                # commit, and a verdict on that flag waits for it.
+                details = await _sitting_details(db, rs, rule, days_back, found)
+                marks = await unfound_ready(db)
+                answered = await _sitting_answered(db, rs, rule, days) if marks else []
+                for dedup, mid, det in details:
                     fid = await upsert_finding(db, "sitting", dedup, rule.id, rs.rev, mid, det)
                     await post_finding(db, fid, rs)
-                    produced.append(dedup)
-                days = {"rid": rule.id, "days_back": days_back, "produced": produced}
                 removed = (await db.execute(_SITTING_NOT_PRODUCED, days)).rowcount
-                if await unfound_ready(db):
+                if marks:
                     await db.execute(_FOUND_AGAIN, {"s": "sitting", "pk": produced,
                                                     "pr": [rule.id for _k in produced]})
-                    answered = await _sitting_answered(db, rs, rule, days)
                     await db.execute(_SITTING_UNFOUND, dict(days, rev=rs.rev, answered=answered))
                 await db.commit()
             except Exception:                 # noqa: BLE001 -- counted, next rule
