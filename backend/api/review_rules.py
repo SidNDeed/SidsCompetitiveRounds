@@ -938,8 +938,9 @@ def relayed_items(rule, details) -> list:
     where the row decides it. False where neither says it."""
     items = details.get("items") or []
     held = details.get("relayed")
-    held = held if isinstance(held, list) and len(held) == len(items) else [False for _it in items]
-    return [relayed(rule) or h is True for h in held]
+    said = isinstance(held, list) and len(held) == len(items)
+    seen = relayed(rule)
+    return [seen or (said and h is True) for h in (held if said else items)]
 
 
 def rows_answered(rs, rule, rows) -> list:
