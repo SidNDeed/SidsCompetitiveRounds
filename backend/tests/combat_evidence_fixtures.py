@@ -357,6 +357,23 @@ A1_FIXTURES = ("seat1.rec.txt", "seat2.rec.txt")
 # list), kept as the records a revision 2 server refuses.
 A1_REV1_DIR = os.path.join(A1_FIXTURE_DIR, "rev1")
 
+A2_FIXTURE_DIR = os.path.join(HERE, "fixtures", "combat_evidence_a2")
+# The second amendment's records the client lane committed at 1f0f79bb (its
+# scenario runs under A2: both seats, the norx, m6over, m9ring and m9gone
+# variants of the first seat, and the hd run whose death rows carry the
+# health fields at their bounds), carried byte for byte, each pinned by its
+# sha256 below.
+A2_CLIENT_SHA256 = {
+    "seat1.rec.txt": "df98b608cfa2c67aebd4cede9fe6d8eed352024e23c6a5482da1f82e4494e636",
+    "seat2.rec.txt": "36bc44fad37a251995a9a01562db0d445aaa5a5f0bfd7682cf37c28e988cfab2",
+    "norx.seat1.rec.txt": "89779d15e2445eb31ef7eb53ca1edc245174dac270e0c0b46cecc3a7e99095e7",
+    "m6over.seat1.rec.txt": "c692aab0cdd3587c8b011f6ba7c574378a032fc04ad7886774f8d2d1dd63d627",
+    "m9ring.seat1.rec.txt": "a7d8e5d1693a37b118747178c89811bebfad26f867593f693cf9882742c5eb08",
+    "m9gone.seat1.rec.txt": "5e81b356aa0204790dc830ca6ce275ca28dda2061b819b144b6e020739a5339d",
+    "hd.seat1.rec.txt": "a7a0595ba1c5dee01248c2414c1022a81154beef281b20ee2f62c387129d4d01",
+}
+A2_HD_FIXTURE = "hd.seat1.rec.txt"
+
 
 def widen(rec):
     """`rec`'s rows of the four widened lists given their revision 2 fields
@@ -403,7 +420,7 @@ def max_width_protected(n_groups=4):
     omit counts left room to grow at the same width), with `n_groups`
     widest-possible protected cycle groups per gun: every group named by a
     kept cycle summary."""
-    rec = cm.max_width_record(False)
+    rec = cm.max_width_record(False, False)
     rec["omit"] = {k: 9990000 for k in cm.OMIT_KEYS}
     lo = SPEC["cx_s"][3][0][1]
     for side in ("s", "o"):
@@ -564,7 +581,7 @@ def canonical_set():
     files["sign.json"] = (json.dumps(sign_set(), indent=1, sort_keys=True) + "\n").encode("ascii")
     files["integrator.json"] = (json.dumps(integrator_set(), indent=1, sort_keys=True)
                                 + "\n").encode("ascii")
-    files["byte_proof.json"] = (json.dumps(cm.byte_proof(False), indent=1, sort_keys=True)
+    files["byte_proof.json"] = (json.dumps(cm.byte_proof(False, False), indent=1, sort_keys=True)
                                 + "\n").encode("ascii")
     files["steering.json"] = (json.dumps(steering_set(), indent=1, sort_keys=True)
                               + "\n").encode("ascii")

@@ -289,6 +289,9 @@ PINNED_SHA = {
         "cf51bb58df95b57e062ad4dcbfc90c6d34b57469d58012e85108c308561b295f",
     ("combat_measures", "COMBAT_WIRE_A1"):
         "d303b52f7c482bce35db16627a29380a364bb8acfe0230c358b594ffc007c412",
+    # The second amendment (lane HD: the health fields of a death row).
+    ("combat_measures", "COMBAT_WIRE_A2"):
+        "7ac073549c36697f4f281bd302c5dcb34af84175a23f23db1ad2223d6af97ba1",
     # rw (the pairing class): the identity record's wire layout, reached through its stored shape check
     ("identity_clock_evidence", "IC_WIRE"):
         "f79a037a03b1a4c6c6eb47f7e3a0bd0cfd765411fb140a617d07770b74d85324",
