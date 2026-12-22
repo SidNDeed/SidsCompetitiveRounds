@@ -2714,7 +2714,8 @@ async def build_cheats(db, days, now=None):
     sit = await sitting_base(db, rules_by_id, since, now, cut=cut)
     # `daily` always covers DAILY_DAYS, so our own builds are looked for over those days, and the window's
     # part is taken out by the start of WINDOW_GAME. The look is cut by the finding's number, not by the day,
-    # so when it was cut the window gets a look of its own.
+    # so when it was cut the window gets a look of its own. The days take the first look alone: they are the
+    # same whatever window is asked for.
     daily_since = _since(BOUNDS["DAILY_DAYS"], now)
     look = daily_look = await own_look(db, rs, rules_by_id, daily_since, now)
     if since > daily_since:
@@ -2733,7 +2734,7 @@ async def build_cheats(db, days, now=None):
          "all": judged_all}[r["kind"]][r["k"]] = r
     daily, daily_own = {}, {}
     for r in await _cp_rows(db, RULE_DAILY_SQL, {"since": daily_since, "now": now, "rev": rev,
-                                                 "own": sorted({*daily_look["ids"], *look["ids"]})}):
+                                                 "own": daily_look["ids"]}):
         daily.setdefault(r["rule_id"], {})[r["day"]] = int(r["n"])
         daily_own.setdefault(r["rule_id"], {})[r["day"]] = int(r.get("n_own") or 0)
     days_old_first = list(reversed(_day_list(BOUNDS["DAILY_DAYS"], now)))
@@ -4437,7 +4438,7 @@ def by_check_rows(mine, check_games, rules_by_id):
     """A /players row's `by_check`: the checks whose findings name this
     player, with this player's games of each; the check that names players
     in the fewest games of the window first (then rule id), at most
-    BY_CHECK_MAX. `mine` and `check_games` map rule id -> set of games."""
+    BY_CHECK_MAX (the row's `by_check_total` is their whole count). `mine` and `check_games` map rule id -> set of games."""
     out = []
     for rid in sorted(mine, key=lambda x: (len(check_games.get(x, ())), x))[:BY_CHECK_MAX]:
         rule = rules_by_id.get(rid)
@@ -4696,6 +4697,7 @@ def players_rows(rows, rules_by_id, orders, declared, limit):
     out.sort(key=players_order)
     shown = out[:limit]
     for p in shown:
+        p["by_check_total"] = len(p["by_check"])
         p["by_check"] = by_check_rows(p["by_check"], check_games, rules_by_id)
     return shown, len(out)
 

@@ -88,10 +88,45 @@ def test_a_band_that_could_not_be_read_is_missing_and_is_not_kept(monkeypatch):
 def test_the_band_has_one_shape_whatever_its_state(monkeypatch):
     monkeypatch.setattr(an, "AN_MIN_PLAYERS", 1)
     monkeypatch.setattr(an, "AN_MIN_VOLLEYS", 1)
-    keys = ["state", "reason", "consts_version", "p10_mrad", "p50_mrad", "p90_mrad", "players", "min_players",
-            "min_volleys", "days"]
+    keys = ["state", "reason", "consts_version", "p10_mrad", "p50_mrad", "p90_mrad", "players", "players_capped",
+            "min_players", "min_volleys", "days"]
     assert list(an.an_band([_hist(b0=2)], 1)) == list(an.an_band([], 1)) == list(an.an_missing(1, "not_read")) == keys
     assert an.an_missing(1, "not_read")["days"] == 60
+    # nobody was read, so nothing is said about a cut; nobody found is not a cut
+    assert (an.an_missing(1, "not_read")["players_capped"], an.an_band([], 1)["players_capped"]) == (None, False)
+
+
+@pytest.mark.parametrize("stored, players, capped", [(2, 2, False), (3, 2, True)])
+def test_more_players_than_the_band_counts_are_said(monkeypatch, stored, players, capped):
+    monkeypatch.setattr(an, "_AN_CACHE", {})
+    monkeypatch.setattr(an, "AN_MIN_PLAYERS", 1)
+    monkeypatch.setattr(an, "AN_MIN_VOLLEYS", 5)
+    monkeypatch.setattr(an, "AN_PLAYERS_MAX", 2)
+    asked = []
+
+    async def rows(db, sql, params):
+        asked.append(params)
+        return [{"h": _hist(b0=5)}, {"h": _hist(b0=5)}, {"h": _hist(b3=5)}][:min(stored, params["an_lim"])]
+    b = asyncio.run(an.aim_normal(None, 1, date(2026, 1, 9), rows=rows))
+    assert (b["state"], b["players"], b["players_capped"], b["p90_mrad"]) == ("ok", players, capped, 2.5)
+    assert (asked[0]["an_least"], asked[0]["an_lim"]) == (5, 3)       # the least number goes into the statement
+    monkeypatch.setattr(an, "AN_MIN_PLAYERS", 9)
+    monkeypatch.setattr(an, "_AN_CACHE", {})
+    b = asyncio.run(an.aim_normal(None, 1, date(2026, 1, 9), rows=rows))
+    assert (b["reason"], b["players"], b["players_capped"]) == ("few_players", players, capped)
+
+
+@pytest.mark.parametrize("n, capped", [(2, False), (3, True)])
+def test_more_players_than_the_usual_share_counts_are_said(monkeypatch, n, capped):
+    monkeypatch.setattr(an, "AN_PLAYERS_MAX", 2)
+    monkeypatch.setattr(an, "AN_MIN_PLAYERS", 1)
+    monkeypatch.setattr(pl, "PL_USUAL_MIN_FACED", 4)
+    rows = _faced((1, 4), (1, 4), (4, 4))[:n]
+    u = pl.pl_usual(rows)
+    assert (u["state"], u["players"], u["players_capped"], u["p90_share"]) == ("ok", 2, capped, 0.25)
+    monkeypatch.setattr(an, "AN_MIN_PLAYERS", 9)
+    u = pl.pl_usual(rows)
+    assert (u["reason"], u["players"], u["players_capped"]) == ("few_players", 2, capped)
 
 
 def test_the_band_is_read_once_per_version_until_its_time_is_up(monkeypatch):
@@ -151,8 +186,8 @@ def test_the_usual_share_of_blocks_counts_each_player_once_and_is_missing_below_
     assert (few["state"], few["reason"], few["players"]) == ("missing", "few_players", 3)
     assert [few[k] for k in ("p10_share", "p50_share", "p90_share")] == [None] * 3
     # one shape, and the aim band's words for all but the numbers and the least volleys
-    assert list(few) == list(u) == ["state", "reason", "p10_share", "p50_share", "p90_share", "players", "min_players",
-                                    "min_faced", "days"]
+    assert list(few) == list(u) == ["state", "reason", "p10_share", "p50_share", "p90_share", "players",
+                                    "players_capped", "min_players", "min_faced", "days"]
 
 
 def test_a_player_who_blocked_nothing_is_a_share_of_zero_in_the_range(monkeypatch):
@@ -185,7 +220,8 @@ def test_the_usual_share_is_read_once_until_its_time_is_up_and_a_failed_read_is_
     first = read()                                              # the failed read is not held
     assert (first["p50_share"], len(asked)) == (0.25, 2)
     # sixty UTC days with today: 30 of January from the 2nd on, 28 of February, 2 of March
-    assert asked[1] == (pl.PL_USUAL_SQL, {"since": datetime(2026, 1, 2, tzinfo=timezone.utc), "now": now, "lim": 5000})
+    assert asked[1] == (pl.PL_USUAL_SQL, {"since": datetime(2026, 1, 2, tzinfo=timezone.utc), "now": now, "least": 1,
+                                          "lim": 5001})
     first["p50_share"] = "changed by its reader"
     assert read()["p50_share"] == 0.25 and len(asked) == 2      # held: no second read
     # held beside the aim band's, under a name no measurement version has
@@ -332,11 +368,11 @@ def test_hands_that_entered_no_sum_are_not_said_to_be_unrecorded():
     assert [pl.pl_luck_seat(None, listed)["reason"] for listed in (True, False)] == ["not_weighed", "not_recorded"]
 
 
-def _hand_row(omit=None, inc=0, own=True):
+def _hand_row(omit=None, inc=0, own=True, slots=(0, 1), n=2, match_id=1):
     hand = [0] * 18
     f = card_measures._hand_fields(list(range(18)))         # name -> its place in a hand's row
-    hand[f["w"]], hand[f["n"]], hand[f["sl"]], hand[f["sp"]] = 0 if own else 1, 2, [0, 1], []
-    return {"match_id": 1, "own": own, "hands": json.dumps([hand]), "cards": json.dumps([[0, "Aa", 0], [1, "Bb", 2]]),
+    hand[f["w"]], hand[f["n"]], hand[f["sl"]], hand[f["sp"]] = 0 if own else 1, n, list(slots), []
+    return {"match_id": match_id, "own": own, "hands": json.dumps([hand]), "cards": json.dumps([[0, "Aa", 0], [1, "Bb", 2]]),
             "omitted": json.dumps(dict({"hd": 0, "sl": 0}, **(omit or {}))), "inc": json.dumps(inc)}
 
 
@@ -346,6 +382,35 @@ def _hand_row(omit=None, inc=0, own=True):
 def test_a_record_that_misses_cards_shown_is_counted_as_a_part(omit, inc, partial):
     s = pl.pl_offers(1, [_hand_row(omit, inc)], [])["self"]
     assert (s["shown_state"], s["cards_shown"], s["shown_games_partial"]) == ("ok", 2, partial)
+
+
+def _shown(*rows):
+    s = pl.pl_offers(len(rows), list(rows), [])["self"]
+    return (s["shown_state"], s["shown_reason"], s["cards_shown"], [r["shown"] for r in s["rarities"]],
+            s["shown_games"], s["shown_games_partial"], s["hands"])
+
+
+@pytest.mark.parametrize("row", [
+    dict(slots=(), n=5, omit={"sl": 5}),            # the hand's cards were left out, and the record says so twice
+    dict(slots=(), n=5),                            # the hand's own number alone says it
+    dict(slots=(), n=0, omit={"hd": 1}),            # another hand was left out
+    dict(slots=(), n=0, inc=2)])                    # the collector missed something
+def test_no_card_read_from_a_part_of_a_record_is_missing_and_not_zero(row):
+    assert _shown(_hand_row(**row)) == ("missing", "record_partial", None, [None] * 4, 1, 1, 1)
+    # beside a whole record of no card it is still not proved
+    whole = _hand_row(slots=(), n=0, match_id=2)
+    assert _shown(_hand_row(**row), whole)[:4] == ("missing", "record_partial", None, [None] * 4)
+    # beside cards that were read the counts stand, and the part is said
+    assert _shown(_hand_row(**row), _hand_row(match_id=2)) == ("ok", None, 2, [1, 0, 1, 0], 2, 1, 2)
+
+
+def test_no_card_in_whole_records_is_a_true_zero():
+    assert _shown(_hand_row(slots=(), n=0)) == ("none", None, 0, [0, 0, 0, 0], 1, 0, 1)
+
+
+def test_a_hand_with_fewer_cards_listed_than_it_had_is_a_part():
+    assert _shown(_hand_row(n=5)) == ("ok", None, 2, [1, 0, 1, 0], 1, 1, 1)
+    assert _shown(_hand_row(n=2))[5] == 0           # control: every card listed
 
 
 def test_taken_cards_without_a_known_hand_say_that_the_hands_are_missing():

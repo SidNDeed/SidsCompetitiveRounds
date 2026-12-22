@@ -43,7 +43,7 @@ import combat_measures as _pl_combat
 import play_why as _pl_pw
 
 PL_GAMES_MAX = 1000           # the newest window games read
-PL_CARD_NAMES_MAX = 500       # distinct card names of one player's picks
+PL_CARD_NAMES_MAX = 5000      # distinct card names of one player's picks; more are said (`partial`)
 
 PL_OK, PL_NONE, PL_MISSING = "ok", "none", "missing"
 PL_SEATS = ("self", "other")  # whose record it is: the player's own, the opponent's
@@ -134,12 +134,12 @@ SELECT d.source, sum(d.games) games, sum(d.hands) hands, sum(d.slots) slots, sum
  GROUP BY d.source ORDER BY d.source LIMIT CAST(:lim AS int)"""
 
 # The picks of every game that counts for the public build picture (ranked, not
-# invalidated), and of them those of the window.
+# invalidated), and of them those of the window: the window's cards first, so that a cut takes older ones.
 PL_BUILD_SQL = """
 SELECT mc.card_name, count(*) n_all, count(*) FILTER (WHERE """ + _pl_cp.WINDOW_GAME + """) n_window
   FROM match_cards mc JOIN matches m ON m.id = mc.match_id
  WHERE mc.player_id = CAST(:pid AS uuid) AND m.is_ranked IS TRUE AND m.invalidated_at IS NULL
- GROUP BY mc.card_name ORDER BY count(*) DESC, mc.card_name LIMIT CAST(:lim AS int)"""
+ GROUP BY mc.card_name ORDER BY n_window DESC, n_all DESC, mc.card_name LIMIT CAST(:lim AS int)"""
 
 
 # -- stored values ------------------------------------------------------------------
@@ -270,7 +270,8 @@ PL_USUAL_MIN_FACED = 200
 PL_USUAL_HELD = "usual_blocking"        # its place in aim_normal's cache, beside the bands of aim
 
 # Per player: the shots that reached them and those a block took, over the games of the tab's own kind
-# that ended in the days read, from the player's own newest record of each game, as PL_SHOTS_SQL.
+# that ended in the days read, from the player's own newest record of each game, as PL_SHOTS_SQL. Only the
+# players with :least shots leave the database (pl_usual's own test), so the limit cuts nobody else.
 PL_USUAL_SQL = """
 WITH one AS (
 SELECT DISTINCT ON (g.match_id, e.seat_player_id) e.seat_player_id pid, e.payload->'imp' imp
@@ -284,29 +285,34 @@ SELECT DISTINCT ON (g.match_id, e.seat_player_id) e.seat_player_id pid, e.payloa
  ORDER BY g.match_id, e.seat_player_id, e.received_at DESC, e.id DESC)
 SELECT CAST(one.pid AS text) p, sum(CAST(one.imp->>0 AS bigint)) faced, sum(CAST(one.imp->>1 AS bigint)) absorbed
   FROM one WHERE one.imp->2 IS NOT NULL
- GROUP BY one.pid ORDER BY one.pid LIMIT CAST(:lim AS int)"""
+ GROUP BY one.pid HAVING sum(CAST(one.imp->>0 AS bigint)) >= CAST(:least AS bigint)
+ ORDER BY one.pid LIMIT CAST(:lim AS int)"""
 
 
-def pl_usual_answer(state, reason, players, bounds=(None, None, None)):
+def pl_usual_answer(state, reason, players, bounds=(None, None, None), capped=False):
     """The one shape of the range, the aim band's with shares for its numbers."""
     return {"state": state, "reason": reason, "p10_share": bounds[0], "p50_share": bounds[1], "p90_share": bounds[2],
-            "players": players, "min_players": _pl_an.AN_MIN_PLAYERS, "min_faced": PL_USUAL_MIN_FACED,
-            "days": _pl_an.AN_DAYS}
+            "players": players, "players_capped": None if players is None else capped,
+            "min_players": _pl_an.AN_MIN_PLAYERS, "min_faced": PL_USUAL_MIN_FACED, "days": _pl_an.AN_DAYS}
 
 
 def pl_usual(rows):
     """The range over one row per player: each with enough shots counts once,
     by their own share. `players` counts those, whether or not they are
-    enough players."""
+    enough players; one row more than AN_PLAYERS_MAX says that there are
+    more of them (`players_capped`) and is not counted."""
+    capped, rows = len(rows) > _pl_an.AN_PLAYERS_MAX, rows[:_pl_an.AN_PLAYERS_MAX]
     shares = [int(r["absorbed"]) / int(r["faced"]) for r in rows if int(r["faced"]) >= max(1, PL_USUAL_MIN_FACED)]
     if len(shares) < max(1, _pl_an.AN_MIN_PLAYERS):
-        return pl_usual_answer(PL_MISSING, "few_players", len(shares))
-    return pl_usual_answer(PL_OK, None, len(shares), [_pl_an.an_percentile(shares, s, 4) for s in (0.1, 0.5, 0.9)])
+        return pl_usual_answer(PL_MISSING, "few_players", len(shares), capped=capped)
+    return pl_usual_answer(PL_OK, None, len(shares), [_pl_an.an_percentile(shares, s, 4) for s in (0.1, 0.5, 0.9)],
+                           capped)
 
 
 async def _pl_usual_rows(db, now):
     return await _pl_cp._cp_rows(db, PL_USUAL_SQL, {"since": _pl_cp._since(_pl_an.AN_DAYS, now), "now": now,
-                                                    "lim": _pl_an.AN_PLAYERS_MAX})
+                                                    "least": max(1, PL_USUAL_MIN_FACED),
+                                                    "lim": _pl_an.AN_PLAYERS_MAX + 1})
 
 
 async def pl_usual_blocks(db, now):
@@ -419,23 +425,26 @@ def _pl_hands_of(row):
     if not isinstance(hands, list) or not isinstance(cards, list):
         return None
     tier = {c[0]: PL_RARITIES[c[2]] for c in cards if _pl_count(c[2]) is not None and c[2] < len(PL_RARITIES)}
-    role, n, shown = 0 if row["own"] else 1, 0, dict.fromkeys(PL_TIERS, 0)
+    role, n, short, shown = 0 if row["own"] else 1, 0, False, dict.fromkeys(PL_TIERS, 0)
     for e in hands:
         f = _pl_card._hand_fields(e)
         if f["w"] != role:
             continue
         n += 1
+        short = short or len(f["sl"]) < f["n"]      # the hand had more cards than its list holds
         for ix in f["sl"]:
             shown[tier.get(ix, "unknown")] += 1
     omitted, inc = _pl_load(row["omitted"]), _pl_load(row["inc"])
     # hands left out, cards of a hand left out, or a collector that missed something, the first pick included
-    partial = any((omitted or {}).get(k) for k in ("hd", "sl")) or bool((inc or 0) & _pl_card.INC["all"])
+    partial = (short or any((omitted or {}).get(k) for k in ("hd", "sl"))
+               or bool((inc or 0) & _pl_card.INC["all"]))
     return (n, shown, partial) if n else None
 
 
 def pl_offers(games_played, hand_rows, taken_rows, causes=None):
     """Per seat: the cards of the player's hands by rarity, and the cards the
-    match report says they took in the SAME games."""
+    match report says they took in the SAME games. No card read is "none" only
+    when every record is whole; beside a part it is "missing", its counts null."""
     taken = {}
     for r in taken_rows:
         t = taken.setdefault(r["match_id"], dict.fromkeys(PL_TIERS, 0))
@@ -455,14 +464,19 @@ def pl_offers(games_played, hand_rows, taken_rows, causes=None):
         shown = {t: sum(h[1][t] for h in got.values()) for t in PL_TIERS}
         took = {t: sum(x[t] for x in both) for t in PL_TIERS}
         s_state, t_state = pl_state(len(got), sum(shown.values())), pl_state(len(both), sum(took.values()))
+        n_partial = sum(1 for h in got.values() if h[2])
+        if s_state == PL_NONE and n_partial:
+            s_state = PL_MISSING
+        known = s_state != PL_MISSING
         out[seat] = {
-            "shown_state": s_state, "shown_reason": _pl_reason(s_state, games_played),
-            "shown_games": len(got), "shown_games_partial": sum(1 for h in got.values() if h[2]),
+            "shown_state": s_state,
+            "shown_reason": _pl_reason(s_state, games_played, "record_partial" if got else "not_recorded"),
+            "shown_games": len(got), "shown_games_partial": n_partial,
             "hands": sum(h[0] for h in got.values()) if got else None,
-            "cards_shown": sum(shown.values()) if got else None,
+            "cards_shown": sum(shown.values()) if known else None,
             "taken_state": t_state, "taken_reason": _pl_reason(t_state, games_played, "not_recorded" if got else "no_hands"),
             "taken_games": len(both), "cards_taken": sum(took.values()) if both else None,
-            "rarities": [{"rarity": t, "shown": shown[t] if got else None, "taken": took[t] if both else None}
+            "rarities": [{"rarity": t, "shown": shown[t] if known else None, "taken": took[t] if both else None}
                          for t in PL_TIERS] if got else []}
         _pl_why(out[seat], "shown_state", (causes or {}).get(seat, {}).values())
     return out
@@ -470,15 +484,17 @@ def pl_offers(games_played, hand_rows, taken_rows, causes=None):
 
 def pl_build(rows):
     """The public build picture's own buckets (main._build_bucket_counts), over
-    the window and over every ranked game."""
+    the window and over every ranked game. `partial`: the player's picks have
+    more card names than the PL_CARD_NAMES_MAX counted here."""
     from main import BUILD_TYPE_BUCKETS, _build_bucket_counts    # late import: main mounts this read
     out = {"buckets": list(BUILD_TYPE_BUCKETS)}
+    partial, rows = len(rows) > PL_CARD_NAMES_MAX, rows[:PL_CARD_NAMES_MAX]
     for key, col in (("window", "n_window"), ("all_time", "n_all")):
         picks = {r["card_name"]: int(r[col]) for r in rows if r[col]}
         counts = _build_bucket_counts(picks)
         out[key] = {"state": PL_OK if picks else PL_MISSING, "reason": None if picks else "not_recorded",
                     "total_picks": sum(picks.values()) if picks else None,
-                    "counts": [counts[b] for b in BUILD_TYPE_BUCKETS] if picks else None}
+                    "counts": [counts[b] for b in BUILD_TYPE_BUCKETS] if picks else None, "partial": partial}
     return out
 
 
@@ -488,16 +504,22 @@ async def _pl_findings_daily(db, pid, steam, rules_state, rs, now):
     """The cheats read's daily series, for this player: per counted check, its
     findings per UTC day of the game over BOUNDS["DAILY_DAYS"] days, oldest
     first. A finding that names the other player is not this player's, as in
-    the player read."""
+    the player read. What was cut is said: `partial` when findings were left
+    out or the look for those about our own test builds was cut
+    (`own_builds_partial`: such findings may then be counted here), and
+    `sitting_checks_cut`, the sitting checks with more games than are read
+    (`games_judged` may then be too low)."""
     n_days = _pl_cp.BOUNDS["DAILY_DAYS"]
     days = [d.isoformat() for d in reversed(_pl_cp._day_list(n_days, now))]
     out = {"state": PL_MISSING, "reason": None, "days": days, "games_judged": None, "findings": None,
-           "partial": False, "checks": []}
+           "partial": False, "own_builds_partial": False, "sitting_checks_cut": 0, "checks": []}
     if rs is None:
         return dict(out, reason="rules_" + rules_state)
     rules = {r.id: r for r in rs.rules}
     since = _pl_cp._since(n_days, now)
-    sit = await _pl_cp.sitting_base(db, rules, since, now, pid)
+    cut = set()
+    sit = await _pl_cp.sitting_base(db, rules, since, now, pid, cut)
+    out["sitting_checks_cut"] = len(cut)
     binds = dict(_pl_cp.base_binds(rules, sit=sit), pid=pid, since=since, now=now, rev=rs.rev)
     judged = {r["lane"]: int(r["n"] or 0) for r in await _pl_cp._cp_rows(db, _pl_cp.PLAYER_GAMES_SQL, binds)}
     if not judged.get("all"):
@@ -519,7 +541,8 @@ async def _pl_findings_daily(db, pid, steam, rules_state, rs, now):
         c["daily"][at[it["game"]["ended_at"][:10]]] += 1
     total = sum(sum(c["daily"]) for c in checks.values())
     return dict(out, state=PL_OK if total else PL_NONE, games_judged=judged["all"], findings=total,
-                partial=len(rows) > scan, checks=[checks[k] for k in sorted(checks)])
+                partial=len(rows) > scan or look["partial"], own_builds_partial=look["partial"],
+                checks=[checks[k] for k in sorted(checks)])
 
 
 # -- /play --------------------------------------------------------------------------
@@ -546,24 +569,31 @@ async def build_play(db, args, now=None):
         hands = await _pl_cp._cp_rows(db, PL_HANDS_SQL, dict(mine, lim=read * len(PL_SEATS)))
         # a game's picks fall in at most one row per stored rarity word
         taken = await _pl_cp._cp_rows(db, PL_TAKEN_SQL, dict(mine, lim=read * 8))
-    shots = {r["match_id"]: i for r in shot_rows if r["own"] for i in [_pl_counts(r["imp"], 3)] if i is not None}
-    causes = pl_causes(games, builds, shot_rows, combat, hands)
-    refused = {r["match_id"]: b[_PL_REFUSED] for r in combat
-               for b in [_pl_counts(r["blocks"], len(_pl_combat.IX["b5_tot"]))] if b is not None}
-    aim = pl_aim(read, combat, causes)
+
+    def from_records():
+        """The parts made of the rows read above, thousands of stored records for a player of many games: no
+        statement, no session and nothing shared, so they run in a thread (_cp_off_loop)."""
+        shots = {r["match_id"]: i for r in shot_rows if r["own"]
+                 for i in [_pl_counts(r["imp"], 3)] if i is not None}
+        refused = {r["match_id"]: b[_PL_REFUSED] for r in combat
+                   for b in [_pl_counts(r["blocks"], len(_pl_combat.IX["b5_tot"]))] if b is not None}
+        causes = pl_causes(games, builds, shot_rows, combat, hands)
+        return (causes, bool(shots), pl_aim(read, combat, causes),
+                pl_blocking(games, day_list, shots, refused, causes), pl_offers(read, hands, taken, causes))
+
+    causes, any_shots, aim, blocking, offers = await _pl_cp._cp_off_loop(from_records)
     # no record of the player's own aim, no version to compare it in
     aim["aim_normal"] = (await _pl_an.aim_normal(db, aim["consts_version"], day_list[-1], rows=_pl_cp._cp_rows)
                          if aim["consts_version"] is not None else _pl_an.an_missing(None, "not_recorded"))
-    blocking = pl_blocking(games, day_list, shots, refused, causes)
     # no shot recorded for the player, nothing to hold against the range
-    blocking["usual"] = await pl_usual_blocks(db, now) if shots else pl_usual_answer(PL_MISSING, "not_recorded", None)
+    blocking["usual"] = await pl_usual_blocks(db, now) if any_shots else pl_usual_answer(PL_MISSING, "not_recorded", None)
     body = {"generated_at": _pl_cp._ae._iso(now), "rules_state": rules_state, "rules_rev": rev, "days": days,
             "mode": "ranked_1v1", "player": {"steam_id": steam, "name": _pl_cp._cp_name(p["display_name"])},
             "games_played": played, "games_read": read, "games_capped": played > read,
             "blocking": blocking,
             "aim": aim,
             "luck": await _pl_luck(db, pid, rules_state, rs, day_list, causes, hands),
-            "offers_vs_taken": pl_offers(read, hands, taken, causes),
-            "build": pl_build(await _pl_cp._cp_rows(db, PL_BUILD_SQL, dict(window, lim=PL_CARD_NAMES_MAX))),
+            "offers_vs_taken": offers,
+            "build": pl_build(await _pl_cp._cp_rows(db, PL_BUILD_SQL, dict(window, lim=PL_CARD_NAMES_MAX + 1))),
             "findings_daily": await _pl_findings_daily(db, pid, steam, rules_state, rs, now)}
     return _pl_cp.cp_whole(db, body)

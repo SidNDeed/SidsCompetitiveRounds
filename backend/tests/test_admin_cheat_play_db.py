@@ -38,6 +38,7 @@ import admin_cheat_play as pl
 import aim_normal as an
 import card_measures
 import combat_evidence_fixtures as cf
+import threading
 from test_admin_cheat_page_db import (REV, OLD_REV, R_COMBAT, R_SIT, S_ADMIN, _RS, _norm_run, _norm_src,  # noqa: F401
                                       _sha, data, live)
 from test_admin_cheat_tab_db import _sig, _tab, held  # noqa: F401 (held: the tab's fixture)
@@ -314,6 +315,117 @@ def test_the_usual_share_of_blocks_over_the_players(weighed, live, play):
     assert u == pl.pl_usual(rows) and (u["state"], u["min_faced"], u["days"]) == ("ok", 1, 60) and u["players"] >= 4
 
 
+LEASTS = (1, 99, 100, 101, 199, 200, 201)
+
+
+def _in_a_transaction(live, go):
+    """go(db) in one session whose rows are never committed."""
+    async def run():
+        async with live.sm() as db:
+            try:
+                return await go(db)
+            finally:
+                await db.rollback()
+    return live.run(run())
+
+
+def _same_players(rows_of, count, monkeypatch, module, name):
+    """For each least number, the players the statement answers and those the module's own test keeps of all."""
+    async def go(db):
+        monkeypatch.setattr(module, name, 1)
+        every = {r["p"]: count(r) for r in await rows_of(db)}
+        for least in LEASTS:
+            monkeypatch.setattr(module, name, least)
+            assert {r["p"] for r in await rows_of(db)} == {p for p, n in every.items() if n >= least}, least
+        return every
+    return go
+
+
+def test_the_statement_of_the_usual_share_keeps_the_players_its_test_keeps(weighed, live, play, monkeypatch):
+    import test_title_ladder_hooks_live as lh
+    now, want = pl._pl_cp._cp_now(), {S_OLD: 99, S_GONE: 100, S_LOST: 199, S_SEEN: 200}     # S_LOST: 198 and its seed's 1
+
+    async def game(db, room, faced):
+        (a, na), (b, nb) = faced
+        ia, ib = play.ids[a], play.ids[b]
+        row = await lh._insert(db, "matches", {
+            "player1_id": ia, "player2_id": ib, "photon_room_id": room, "is_ranked": True, "p1_rounds_won": 5,
+            "p2_rounds_won": 3, "winner_id": ia, "reported_by": ia, "ended_at": now - timedelta(days=20)})
+        for seat, other, n in ((ia, ib, na), (ib, ia, nb)):
+            body = json.dumps({"imp": [n, 0, n]})
+            await db.execute(text(
+                "INSERT INTO seat_evidence (stable_game_key, attach_key, seat_player_id, other_player_id, payload, "
+                "payload_sha256) VALUES (:k, :r, :s, :o, CAST(:p AS jsonb), :h)"),
+                {"k": "k" + room, "r": room, "s": seat, "o": other, "p": body, "h": _sha(body)})
+        lo, hi = sorted((ia, ib), key=str)
+        await db.execute(text(
+            "INSERT INTO seat_evidence_games (stable_game_key, pair_lo, pair_hi, match_id, processed_at) "
+            "VALUES (:k, :lo, :hi, :m, now())"), {"k": "k" + room, "lo": lo, "hi": hi, "m": row["id"]})
+
+    async def go(db):
+        await game(db, "plleast1", ((S_OLD, 99), (S_GONE, 60)))
+        await game(db, "plleast2", ((S_SEEN, 200), (S_LOST, 198)))
+        await game(db, "plleast3", ((S_GONE, 40), (S_BAND[1], 0)))
+        every = await _same_players(lambda d: pl._pl_usual_rows(d, now), lambda r: int(r["faced"]), monkeypatch, pl,
+                                    "PL_USUAL_MIN_FACED")(db)
+        assert {s: every[str(play.ids[s])] for s in want} == want and str(play.ids[S_BAND[1]]) not in every
+    _in_a_transaction(live, go)
+
+
+def test_the_statement_of_the_aim_band_keeps_the_players_its_test_keeps(weighed, live, play, monkeypatch):
+    today, want = datetime.now(timezone.utc).date(), {S_OLD: 99, S_GONE: 100, S_LOST: 199, S_SEEN: 200}
+
+    async def rows_of(db):
+        return await an._an_rows(db, an.AN_SQL, {"an_cv": 7, "an_today": today, "an_days": an.AN_DAYS,
+                                                 "an_least": max(1, an.AN_MIN_VOLLEYS), "an_lim": 100})
+
+    async def go(db):
+        async def day(steam, back, hist):
+            await db.execute(text(
+                "INSERT INTO combat_player_daily (subject_player_id, utc_day, source, consts_version, games, sums) "
+                "VALUES (:s, :d, 'self', 7, 1, CAST(:j AS jsonb))"),
+                {"s": play.ids[steam], "d": today - timedelta(days=back), "j": json.dumps({"a1s": hist})})
+        await day(S_OLD, 1, [99] + [0] * 15)
+        # over two days and the first and the last bin; a stored list that is short counts its missing bins as 0
+        await day(S_GONE, 1, [30] + [0] * 14 + [30])
+        await day(S_GONE, 2, [0, 40])
+        await day(S_LOST, 1, [199])
+        await day(S_SEEN, 1, [0] * 15 + [200])
+        await day(S_SEEN, 2, [])
+        await day(S_AUTH, 1, [0] * 16)
+        every = await _same_players(rows_of, lambda r: sum(int(n or 0) for n in r["h"]), monkeypatch, an,
+                                    "AN_MIN_VOLLEYS")(db)
+        assert every == {str(play.ids[s]): n for s, n in want.items()}
+        # and the band counts the same ones: at 100 all but the player of 99 volleys
+        monkeypatch.setattr(an, "AN_MIN_VOLLEYS", 100)
+        monkeypatch.setattr(an, "AN_MIN_PLAYERS", 1)
+        b = await an.aim_normal(db, 7, today)
+        assert (b["players"], b["players_capped"]) == (3, False)
+        monkeypatch.setattr(an, "_AN_CACHE", {})
+        monkeypatch.setattr(an, "AN_PLAYERS_MAX", 2)
+        b = await an.aim_normal(db, 7, today)
+        assert (b["players"], b["players_capped"]) == (2, True)
+    _in_a_transaction(live, go)
+
+
+def test_the_work_over_the_records_leaves_the_loop_free(weighed, play, monkeypatch):
+    seen, loop = {}, []
+    for name in ("pl_causes", "pl_aim", "pl_blocking", "pl_offers"):
+        def noted(*a, _name=name, _real=getattr(pl, name), **k):
+            seen[_name] = threading.get_ident()
+            return _real(*a, **k)
+        monkeypatch.setattr(pl, name, noted)
+    real_luck = pl._pl_luck
+
+    async def luck(*a):
+        loop.append(threading.get_ident())
+        return await real_luck(*a)
+    monkeypatch.setattr(pl, "_pl_luck", luck)
+    _play(weighed)
+    assert sorted(seen) == ["pl_aim", "pl_blocking", "pl_causes", "pl_offers"] and len(loop) == 1
+    assert loop[0] not in seen.values()
+
+
 def test_a_player_no_shot_is_recorded_for_starts_no_read_of_the_range(weighed, play):
     n = len(weighed.stmts)
     u = _play(weighed, steam=S_BARE)["blocking"]["usual"]
@@ -406,11 +518,22 @@ def test_build_counts_the_window_and_all_time(weighed, play):
     assert (b["all_time"]["state"], b["all_time"]["total_picks"], b["all_time"]["counts"]) == ("ok", 4, want)
 
 
+@pytest.mark.parametrize("cap, partial, all_time", [(2, True, 3), (3, False, 4)])
+def test_a_cut_of_the_card_names_takes_older_cards_and_is_said(weighed, play, monkeypatch, cap, partial, all_time):
+    # three names: Huge and Teleport of the window, and G0's Mayhem, sixty days ago, which stands before Teleport
+    # in the alphabet and has as many picks
+    monkeypatch.setattr(pl, "PL_CARD_NAMES_MAX", cap)
+    b = _play(weighed)["build"]
+    assert (b["window"]["total_picks"], b["window"]["partial"]) == (3, partial)
+    assert (b["all_time"]["total_picks"], b["all_time"]["partial"]) == (all_time, partial)
+
+
 def test_findings_per_day_leave_out_what_names_the_other_player(weighed, play):
     f = _play(weighed)["findings_daily"]
     assert len(f["days"]) == 30 and f["state"] == "ok" and f["games_judged"] == 3
     (c,) = f["checks"]                              # R_SIT's finding is about O
     assert c["rule_id"] == R_COMBAT and f["findings"] == 2 and f["partial"] is False
+    assert (f["own_builds_partial"], f["sitting_checks_cut"]) == (False, 0)
     assert {d: n for d, n in zip(f["days"], c["daily"]) if n} == {play.d1.isoformat(): 1, play.d2.isoformat(): 1}
     # control: O's own read counts it
     o = _play(weighed, steam=S_O)["findings_daily"]
@@ -451,7 +574,7 @@ def test_the_other_seats_cause_is_that_seats_own(weighed, play):
 # the counts of games, records and players behind a measure: true whether or not there is evidence
 BASES = {"games_played", "games_read", "used_games", "shots_games", "refused_games", "games_recorded",
          "games_partial", "games_other_version", "gun_points", "shown_games", "shown_games_partial", "taken_games",
-         "games_judged"}
+         "games_judged", "sitting_checks_cut"}
 
 
 def _walk(node, path=()):

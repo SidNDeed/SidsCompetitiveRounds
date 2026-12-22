@@ -15,6 +15,7 @@ import threading
 import pytest
 
 import admin_cheat_page as cp
+import admin_cheat_play as pl
 import admin_cheat_tab as tab
 import cp_active
 import own_builds as ob
@@ -271,8 +272,8 @@ def test_a_look_cut_at_its_bound_says_so(loaded, monkeypatch):
 
 # -- the counts ----------------------------------------------------------------------------------------------------
 
-def _cheats(world):
-    return fa._run(cp.build_cheats(fa._DB(world), 7, now=NOW))
+def _cheats(world, days=7):
+    return fa._run(cp.build_cheats(fa._DB(world), days, now=NOW))
 
 
 def test_the_cheat_list_counts_them_beside_the_open_findings(loaded):
@@ -287,9 +288,9 @@ def test_the_cheat_list_counts_them_beside_the_open_findings(loaded):
     assert (body["sitting_checks_cut"], body["games_judged_all"]) == (0, 0)
 
 
-def _days_of(world):
-    """(the answer over 7 days, the check on builds' `daily` and `daily_own`): 30 days, the oldest first."""
-    body = _cheats(world)
+def _days_of(world, days=7):
+    """(the answer over `days` days, the check on builds' `daily` and `daily_own`): 30 days, the oldest first."""
+    body = _cheats(world, days)
     (d,) = [x for c in body["cheats"] for x in c["checks"] if x["rule_id"] == BUILD]
     assert len(d["daily"]) == len(d["daily_own"]) == 30
     return body, d["daily"], d["daily_own"]
@@ -318,7 +319,83 @@ def test_days_that_were_cut_say_so_and_leave_the_window_whole(loaded, monkeypatc
     body, daily, own = _days_of(_older(_three_games(), 3, 4))     # two older games, judged after the window's one
     assert body["daily_own_partial"] is True
     assert (body["own_builds"]["findings"], body["own_builds"]["partial"]) == (1, False)
-    assert (daily[29], own[29], daily[9], own[9]) == (0, 1, 2, 0)
+    # the days take the 30 days' own look, which held one finding, the newest judged (an open one)
+    assert (daily[29], own[29], daily[9], own[9]) == (1, 0, 2, 0)
+
+
+@pytest.mark.parametrize("scan", [1, 2, 3])
+def test_the_days_of_a_check_are_the_same_whatever_window_is_asked_for(loaded, monkeypatch, scan):
+    loaded(_build_rule())
+    monkeypatch.setitem(cp.BOUNDS, "SITTING_SCAN", scan)
+    got = [_days_of(_older(_three_games(), 3, 4), days) for days in (1, 7, 30)]
+    assert [g[1:] for g in got] == [got[2][1:]] * 3
+    assert {g[0]["daily_own_partial"] for g in got} == {scan < 3}
+    # the window's own count stays the window's: our finding stands inside every window
+    assert [g[0]["own_builds"]["findings"] for g in got] == [1, 1, int(scan == 3)]
+
+
+class _PlayWorld(_World):
+    def answer(self, sql, p):
+        if sql == cp.PLAYER_GAMES_SQL:
+            self.sent.append((sql, p))
+            return [{"lane": "games", "n": 9}, {"lane": "all", "n": self.judged}]
+        if "array_agg(x.id" in sql:
+            return [{"ids": [_mid(i) for i in range(4)]}]
+        return super().answer(sql, p)
+
+
+def _by_day(rules, judged=8):
+    world = _three_games()
+    world.__class__, world.judged = _PlayWorld, judged
+    rs = fa._RS(list(rules)) if rules else None
+    return fa._run(pl._pl_findings_daily(fa._DB(world), fa.PA, A1, "loaded" if rules else "absent", rs, NOW))
+
+
+@pytest.mark.parametrize("scan,partial,findings", [(1, True, 1), (2, True, 1), (3, False, 2)])
+def test_the_play_reads_days_say_when_the_look_for_our_own_builds_was_cut(loaded, monkeypatch, scan, partial, findings):
+    loaded(_build_rule())
+    monkeypatch.setitem(cp.BOUNDS, "SITTING_SCAN", scan)
+    f = _by_day([_build_rule()])
+    assert (f["own_builds_partial"], f["partial"], f["findings"]) == (partial, partial, findings)
+
+
+def test_a_cut_look_alone_makes_the_days_a_part(loaded, monkeypatch):
+    """Three own findings, a look of two: one finding is left for the days, and no other cut would say so."""
+    loaded(_build_rule())
+    monkeypatch.setitem(cp.BOUNDS, "SITTING_SCAN", 2)
+    world = _World(findings=[_finding(i, BUILD, i) for i in (3, 2, 1)], seats=[_rec(i, fa.PA, OURS) for i in (1, 2, 3)],
+                   listed=[OURS])
+    world.__class__, world.judged = _PlayWorld, 8
+    f = fa._run(pl._pl_findings_daily(fa._DB(world), fa.PA, A1, "loaded", fa._RS([_build_rule()]), NOW))
+    assert (f["findings"], f["own_builds_partial"], f["partial"]) == (1, True, True)
+
+
+@pytest.mark.parametrize("cap,cut", [(3, 1), (4, 0)])
+@pytest.mark.parametrize("judged,state,reason", [(8, "ok", None), (0, "missing", "not_judged")])
+def test_the_play_reads_days_say_which_sitting_checks_games_were_cut(loaded, monkeypatch, cap, cut, judged, state, reason):
+    rules = [_plain_rule(), fa._Rule(id="r0b0b0b0b", scope="sitting", sitting=cp_active.sit_spec())]
+    loaded(*rules)
+    monkeypatch.setitem(cp.BOUNDS, "SITTING_GAMES", cap)
+    f = _by_day(rules, judged)
+    assert (f["state"], f["reason"], f["sitting_checks_cut"]) == (state, reason, cut)
+
+
+def test_the_days_have_one_shape_whatever_their_state(loaded):
+    loaded(_plain_rule())
+    ok, unjudged, none = _by_day([_plain_rule()]), _by_day([_plain_rule()], 0), _by_day([])
+    assert set(ok) == set(unjudged) == set(none) and none["reason"] == "rules_absent"
+    assert [(none[k], unjudged[k]) for k in ("own_builds_partial", "sitting_checks_cut")] == [(False, False), (0, 0)]
+
+
+def test_a_players_checks_beyond_those_listed_are_counted(loaded, monkeypatch):
+    ids = ["r0ab0001%d" % i for i in range(3)]
+    loaded(*[_build_rule(i) for i in ids])
+    monkeypatch.setattr(cp, "BY_CHECK_MAX", 2)
+    world = _named_world(False)
+    world.findings = [fa._row(rid, {"items": [{"seat": 0}]}, id=9 - n, s1=A1, s2=A2) for n, rid in enumerate(ids)]
+    body = fa._run(cp.build_players(fa._DB(world), fa._Req(), now=NOW))
+    assert [(p["steam_id"], len(p["by_check"]), p["by_check_total"]) for p in body["players"]
+            if p["by_check_total"]] == [(A1, 2, 3)]
 
 
 @pytest.mark.parametrize("kw", [dict(table=False), dict(unmarked=True)])
