@@ -80,7 +80,7 @@ def test_any_other_age_is_a_400(raw):
 
 
 def test_a_refused_caller_costs_no_statement(monkeypatch):
-    """The session check comes first; the clock is read behind it."""
+    """The session check comes first, also for a report that states an age."""
     async def _refuse(*_a, **_k):
         raise main.HTTPException(status_code=401, detail="session_required")
     monkeypatch.setattr(main, "_check_steam_session", _refuse)

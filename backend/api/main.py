@@ -23562,11 +23562,20 @@ async def report_disconnect(
     beside it says that the series is not known; without it that is a
     malformed id.
     """
-    arrived = time.monotonic()   # the age is as of here, not as of a later statement
+    # The moment of the leave is the moment this request arrived less the age
+    # it states. It is taken here once, before anything can wait, and every ask
+    # of every attempt judges this one value.
+    # The api and PostgreSQL run on one host (docker-compose.yml), so one clock serves.
+    # The api stamps a completion (completed_at); the database stamps the grants
+    # and the sweep's end of a series (invalidated_at). The age is in whole
+    # seconds, and the moment is no finer than that. The client sends a duration
+    # and no time of its own, so its clock is not compared with the server's.
+    # The session takes its connection only at the first statement, later than this.
+    left_at = datetime.now(timezone.utc)
     seen_ago = _dc_seen_ago(seen_ago_s)
     if seen_ago is not None and series_id == DC_AT_LEAVE_SERIES:
         series_id = None
-    moment = []   # the leave, on the database's clock: read once, for every attempt
+    left_at = None if seen_ago is None else left_at - timedelta(seconds=seen_ago)
     # r12 MEDIUM. This endpoint locks the two participants and then the series
     # (the 1v1 order, #206). Tournament completion runs the other way round: it
     # holds FOR SHARE on every bound bracket series through commit — that is
@@ -23591,7 +23600,7 @@ async def report_disconnect(
         try:
             return await _report_disconnect_once(
                 request, reporter_steam_id, disconnected_steam_id, series_id, db,
-                seen_ago=seen_ago, arrived=arrived, moment=moment)
+                left_at=left_at)
         except DBAPIError as exc:
             if getattr(getattr(exc, "orig", None), "sqlstate", None) != "40P01":
                 raise
@@ -23624,17 +23633,15 @@ async def _report_disconnect_once(
     disconnected_steam_id: str,
     series_id: str | None,
     db: AsyncSession,
-    seen_ago: int | None = None,
-    arrived: float = 0.0,
-    moment: list | None = None,
+    left_at: datetime | None = None,
 ):
     """One attempt at the report above. Every read, every lock and the write
     live here, so a caller that rolls back and calls again starts from a clean
-    state rather than from half-loaded ORM objects. `seen_ago` is the leave's
-    age when the request arrived, and `arrived` that moment on
-    time.monotonic(). `moment` is the caller's list: the first attempt that
-    gets past the caller check puts the leave into it, and the later ones use
-    that value."""
+    state rather than from half-loaded ORM objects.
+
+    `left_at` is the moment of the leave, the same in every attempt; None when
+    the report does not say how old it is. It decides only when no series of
+    the pair is named."""
     # Codex (bug-321 audit): the F5 hardening below verifies the PAIR (shared
     # active series + per-series dedup) but never verified the CALLER — any
     # third party who can read the live-games listings could pin one spurious
@@ -23644,17 +23651,10 @@ async def _report_disconnect_once(
     # exactly like every other mutating endpoint. Safe for deployed clients:
     # the shipped client's PostRequest already attaches X-Session-Token here.
     await _check_steam_session(request, reporter_steam_id, db)
-    # The moment of the leave, read once in a request: every ask of every
-    # attempt judges this one value. What has passed since the request arrived
-    # is added to the age. Before the next statement, which can wait for a ban.
-    # The DATABASE's clock: it stamps the grants and the sweep's ends. An
-    # ordinary completion is stamped by the api's (completed_at).
-    if seen_ago is not None and not moment:
-        moment.append((await db.execute(text(
-            "SELECT clock_timestamp()"
-            " - make_interval(secs => CAST(:ago AS double precision))"
-        ), {"ago": seen_ago + (time.monotonic() - arrived)})).scalar_one())
-    left_at = moment[0] if moment else None
+    # `left_at` is asked about twice (_dc_series_open_at): where the series is
+    # chosen, and once more under the pair's lock, because a sitting's grant or
+    # its end can be committed between the two. The next statement can wait for
+    # a ban, and the value does not move with it.
     # Bans part 2a (S4, BAN-R5): a disconnect report naming an actively banned
     # account, as reporter or as leaver, creates no disconnect count.
     await _ban_lock_and_gate(db, [disconnected_steam_id], request, actor=reporter_steam_id)
