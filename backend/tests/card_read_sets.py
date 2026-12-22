@@ -1496,9 +1496,13 @@ class Analysis:
             out = set()
             for x in self.ev(base, fn, site, scopes):
                 if x.startswith("E:"):
-                    # a slice of an entry from its front leaves every position where it was; any other moves them
-                    front = sl.lower is None and sl.step is None
-                    out |= {x} if front else self._entry_whole(x[2:])
+                    # e[:WIDTH["hd"]] of a hand is its known fields, every position where it was, counted from
+                    # either end; any other slice moves a position
+                    up = sl.upper
+                    known = (sl.lower is None and sl.step is None and isinstance(up, ast.Subscript)
+                             and isinstance(up.value, ast.Name) and up.value.id == "WIDTH"
+                             and _const(up.slice) == x[2:])
+                    out |= {x} if known else self._entry_whole(x[2:])
                 elif x in (REC, OMIT, AGG, SELF) or x in KEYED or x == DD:
                     raise Unsupported("slice of a record-derived structure (%s) at line %d" % (x, node.lineno))
                 else:
@@ -1714,7 +1718,13 @@ class Analysis:
             raise Unsupported("measures with no definition: %s" % missing)
         for key, v in self.fns.items():
             node = v[1] if isinstance(v, tuple) else v
-            writes = any(isinstance(_const(n), str) and _const(n) in MEAS for n in ast.walk(node))
+            # row["b4..."] read as a value gives no measure its value; every other mention may, also
+            # one whose value is changed in place (row["b4..."][0] = v, row["b4..."].append(v))
+            held = {id(n.value) for n in ast.walk(node) if isinstance(n, (ast.Subscript, ast.Attribute))}
+            read = {id(n.slice) for n in ast.walk(node)
+                    if isinstance(n, ast.Subscript) and isinstance(n.ctx, ast.Load) and id(n) not in held}
+            writes = any(isinstance(_const(n), str) and _const(n) in MEAS and id(n) not in read
+                         for n in ast.walk(node))
             if writes and key not in self.reach and key not in GATE:
                 raise Unsupported("%s names a measure and is not reachable" % key)
         for key in self.reach:
