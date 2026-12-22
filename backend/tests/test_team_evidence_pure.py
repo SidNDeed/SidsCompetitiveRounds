@@ -1287,6 +1287,17 @@ def _names_read(path):
     return read
 
 
+# The api modules that read names of this one on purpose, beside main's `_tev.`: name -> the files, exactly.
+# A further reader, and a name of this list that is no longer read, are both red below.
+TEAM_READERS = {
+    "CARD_SCHEMAS": ["team_pairs.py"],
+    "COMBAT_A1_SELF": ["team_pairs.py"],
+    "COMBAT_SELF": ["team_pairs.py"],
+    "COMBAT_SPLIT": ["team_pairs.py"],
+    "OTHERS_MAX": ["team_pairs.py"],
+}
+
+
 def test_no_other_api_module_reads_a_top_level_name_of_the_module():
     """The route manifest's gate resolves a name a closure reads in every
     module that binds it (test_route_manifest_net_seat._walk_bindings), so a
@@ -1294,7 +1305,8 @@ def test_no_other_api_module_reads_a_top_level_name_of_the_module():
     carries this module's code into routes that never call it, and a library
     import bound under the library's name (`import json`) carries its line
     into every closure that reads json. Each top-level name here is read
-    elsewhere only through main's `_tev.`.
+    elsewhere only through main's `_tev.` and by the readers of TEAM_READERS,
+    each with exactly the names it reads.
     Mutants: one name given back its old spelling (`_team_members` ->
     `_members`, which match_hold binds and reads); `import json as _te_json`
     given back as a plain `import json` -> named here."""
@@ -1306,4 +1318,4 @@ def test_no_other_api_module_reads_a_top_level_name_of_the_module():
         if f.endswith(".py") and f != "team_evidence.py":
             for name in mine & _names_read(os.path.join(api, f)):
                 shared.setdefault(name, []).append(f)
-    assert shared == {}, shared
+    assert shared == TEAM_READERS, shared
