@@ -575,3 +575,58 @@ def test_the_heartbeat_is_written_and_a_service_account_writes_none(monkeypatch)
         assert (a.status, a.body) == (403, "service_account_forbidden"), a
         assert await age() >= 8
     q.run(monkeypatch, body)
+
+
+# -- 4: a locked row whose lobby or series has no row -------------------------
+
+async def orphan(env, table, polled_s):
+    """A locked row that names a lobby (1v2: a series) that does not exist."""
+    ((pid, sid),) = await q.people(env, 1, "orphan")
+    await env.conn.execute(
+        "INSERT INTO %s (player_id, steam_id, display_name, status, series_id,"
+        "  matched_at, last_polled)"
+        " VALUES ($1, $2, 'orphan', 'ready_join', $3,"
+        "         clock_timestamp() - make_interval(secs => $4),"
+        "         clock_timestamp() - make_interval(secs => $4))" % table,
+        pid, sid, cf_asm.fixture_uuid("fpc-nowhere", sid), float(polled_s))
+    return pid
+
+
+async def live_seats(env, table):
+    """The seats of a running game that have not polled for two hours."""
+    if table == "ffa_queue":
+        lob = await long_sitting(env, "seats", 60)
+        await q.age_queue(env, lob, polled_s=2 * HOUR)
+        return set(lob.pids)
+    gid, ps = await q.ovt_group(env, age_s=2 * HOUR, polled_s=2 * HOUR)
+    await q.stamp(env, "ovt", gid, 300)
+    return {pid for pid, _sid in ps}
+
+
+async def swept(env, table, loop_fn):
+    """One pass over an old orphan, a young one and a running game's seats.
+    Returns (does the old one stand, do all the others)."""
+    old = await orphan(env, table, 2 * HOUR)
+    others = await live_seats(env, table) | {await orphan(env, table, 600)}
+    await q.tick(env, loop_fn)
+    left = {r[0] for r in await env.conn.fetch(
+        "SELECT player_id FROM %s WHERE player_id = ANY($1::uuid[])" % table, [old, *others])}
+    return old in left, others <= left
+
+
+@pytest.mark.parametrize("table", ["ffa_queue", "ovt_queue"])
+def test_a_locked_row_without_a_lobby_is_swept_and_a_live_seat_is_not(monkeypatch, table):
+    async def body(env):
+        assert await swept(env, table, main.queue_cleanup_loop) == (False, True)
+    q.run(monkeypatch, body)
+
+
+@pytest.mark.parametrize("table, alias", [("ffa_queue", "l"), ("ovt_queue", "s")])
+def test_mutant_the_plain_comparison_is_red(monkeypatch, table, alias):
+    async def body(env):
+        fn = q.mutant(main.queue_cleanup_loop, alias + ".status IS NOT DISTINCT FROM 'active')",
+                      alias + ".status = 'active')")
+        got = await swept(env, table, fn)
+        print("RED plain-comparison", table, got)
+        assert got == (True, True), got
+    q.run(monkeypatch, body)

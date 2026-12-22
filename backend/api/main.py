@@ -5755,8 +5755,12 @@ async def queue_cleanup_loop():
                                    -- next poll auto-rejoins by design.
                                    OR (q.status = 'searching'
                                        AND q.last_polled < NOW() - INTERVAL '75 seconds'))
+                              -- IS NOT DISTINCT FROM, not '=': with no series
+                              -- row at all the joined status is NULL, '='
+                              -- made this whole condition NULL, and nothing
+                              -- ever took such a row.
                               AND NOT (q.status = 'ready_join'
-                                       AND s.status = 'active')
+                                       AND s.status IS NOT DISTINCT FROM 'active')
                               -- Aug 6 item 9: 'lobby' rows point at
                               -- ovt_LOBBIES, so s.* is NULL for them and they
                               -- reach this sweep on age alone. That is the
@@ -6141,8 +6145,12 @@ async def queue_cleanup_loop():
                                    -- FFA poll sweeps nobody else's row.
                                    OR (q.status = 'searching'
                                        AND q.last_polled < NOW() - INTERVAL '75 seconds'))
+                              -- IS NOT DISTINCT FROM, not '=': with no lobby
+                              -- row at all the joined status is NULL, '='
+                              -- made this whole condition NULL, and nothing
+                              -- ever took such a row.
                               AND NOT (q.status = 'ready_join'
-                                       AND l.status = 'active')
+                                       AND l.status IS NOT DISTINCT FROM 'active')
                             FOR UPDATE OF q SKIP LOCKED
                         )
                         RETURNING steam_id, status"""))
