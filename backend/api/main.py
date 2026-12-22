@@ -10779,6 +10779,17 @@ async def _duplicate_match_response(db, room, p1_id, p2_id, reporter_id):
     )
 
 
+# The rooms of the other modes, by the prefix their issuer writes, in lower
+# case: (prefix, the mode, the route that records its games). A 1v1 report that
+# names one of them is refused: recorded here it would be a 1v1 game of two of
+# that room's players.
+_OTHER_MODE_ROOMS = (
+    ("team_", "2v2", "/team/matches"),
+    ("ovt_", "1v2", "/ovt/matches"),
+    ("ffa_", "FFA", "/ffa/matches"),
+)
+
+
 @app.post("/api/v1/matches", response_model=MatchResponse, tags=["Matches"])
 async def submit_match(report: MatchReport, request: Request, db: AsyncSession = Depends(get_db)):
     """
@@ -10817,9 +10828,12 @@ async def submit_match(report: MatchReport, request: Request, db: AsyncSession =
     # client routes them through the 1v1 endpoint, the match would create phantom
     # ranked_series rows and contaminate both /series/active and 1v1 history with
     # arbitrary opponent pairings. Defense in depth — client gates this too.
-    if report.photon_room_id and report.photon_room_id.startswith("team_"):
-        print(f"[MATCH] rejected misrouted 2v2 match: room={report.photon_room_id} reporter={report.reported_by_steam_id}")
-        raise HTTPException(status_code=400, detail="2v2 matches must use /team/matches endpoint")
+    # The same for 1v2 ("ovt_") and FFA ("ffa_") rooms: when the client's own
+    # routing of such a game fails, it goes on to this route.
+    for _prefix, _mode, _route in _OTHER_MODE_ROOMS:
+        if (report.photon_room_id or "").lower().startswith(_prefix):
+            print(f"[MATCH] rejected misrouted {_mode} match: room={report.photon_room_id} reporter={report.reported_by_steam_id}")
+            raise HTTPException(status_code=400, detail=f"{_mode} matches must use {_route} endpoint")
 
     # Lifecycle r3 find 1 (CRITICAL): a blank room id would skip EVERY
     # room-based authority check below — the closed-room lock pass, the
