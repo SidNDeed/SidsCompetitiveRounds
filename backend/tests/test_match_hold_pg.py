@@ -1627,6 +1627,29 @@ def test_t3_discovery_mine(monkeypatch):
     run_env(monkeypatch, body)
 
 
+@pytest.mark.parametrize("mode", ["team", "ovt"])
+def test_t3_1b_a_granted_claim_answers_the_series_room_rules(monkeypatch, mode):
+    """The one who comes back compares the room's rules with those it was told:
+    the claim answers the series' own, and the defaults for a series that keeps
+    none. A refused claim answers no rules."""
+    table = {"team": "team_series", "ovt": "ovt_series"}[mode]
+
+    async def body(env):
+        s, _g, hid = await held(env, mode)
+        await env.conn.execute(f"UPDATE {table} SET rules = NULL WHERE id = $1", s.sid)
+        got = await claim(env, s, 1, hid)
+        assert got["status"] == "claimed", got
+        assert (got["rules_prop"], got["rules_src"]) == ("ff=1;sc=0", "queue"), got
+        await env.conn.execute(
+            f"UPDATE {table} SET rules = CAST($2::text AS jsonb) WHERE id = $1", s.sid,
+            '{"ff": false, "sc": true, "src": "lobby"}')
+        got = await claim(env, s, 1, hid)
+        assert got["status"] == "claimed", got
+        assert (got["rules_prop"], got["rules_src"]) == ("ff=0;sc=1", "lobby"), got
+        assert await claim(env, s, 2, hid) == {"status": "refused", "reason": "not_yours"}
+    run_env(monkeypatch, body)
+
+
 def test_t3_1_claim_refusals_grant_and_rotation(monkeypatch):
     """T3.1: a claim by another player is not_yours; a lapsed or ended hold
     is hold_lapsed (a late claim never binds); a closed series is

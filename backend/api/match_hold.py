@@ -309,7 +309,7 @@ def _series_select(mode: str) -> str:
     cols = ", ".join(c for c, _ in _MEMBER_COLS[mode])
     wins = ("t1_series_wins AS w0, t2_series_wins AS w1" if mode == "team"
             else "solo_series_wins AS w0, duo_series_wins AS w1")
-    return (f"SELECT id, status, hold_v2, hold_room, region, photon_room_id, {wins}, {cols}"
+    return (f"SELECT id, status, hold_v2, hold_room, region, photon_room_id, rules, {wins}, {cols}"
             f"  FROM {_SERIES_TABLE[mode]} WHERE id = CAST(:sid AS uuid)")
 
 
@@ -1291,7 +1291,7 @@ async def match_hold_claim(hold_id: uuid.UUID, req: HoldClaimReq, request: Reque
                 "room_region": series["region"], "boundary_digest": digest,
                 "series_id": str(hold["series_id"]),
                 "series_tally": [series["w0"], series["w1"]],
-                "roster": roster})
+                "roster": roster, **_series_rules(series)})
     return out
 
 
@@ -1460,3 +1460,12 @@ async def match_hold_entered(hold_id: uuid.UUID, req: HoldEnteredReq, request: R
     out = _state_payload(done, now)
     out["status"] = "entered"
     return out
+
+
+def _series_rules(series) -> dict:
+    """The room rules a returning client stages before it enters the held room:
+    the exact room property and where the rules came from, as the ready answers
+    give them. A series that keeps no rules is played on the defaults."""
+    from main import _rules_payload, _rules_prop   # late import
+    return {"rules_prop": _rules_prop(series["rules"]),
+            "rules_src": _rules_payload(series["rules"])["src"]}
