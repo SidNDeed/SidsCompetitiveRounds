@@ -1175,6 +1175,63 @@ def test_a_flagged_card_finding_says_what_a_later_rule_set_finds(live, revs):
     assert [r["unfound_rev"] for r in win3] == [None] * len(win3)
 
 
+def test_a_held_card_finding_ends_the_visit_in_its_own_time_and_the_game_is_judged_later(live, revs, monkeypatch):
+    """Another session holds the row of a game's flagged finding, which the
+    later rule set no longer finds. The visit ends after the judging's own lock
+    limit with nothing of it stored; the failure is the database's, so the game
+    waits (retry_at) and nothing counts toward the park. Once the row is free
+    the next visit judges it."""
+    monkeypatch.setattr(ce.se, "JUDGING_LOCK_MS", 300)
+    key = "ranked_cardhr_000001"
+    monkeypatch.setattr(ce, "_CANDIDATES", text(         # this game alone, whether it waits or not
+        "SELECT stable_game_key, pair_lo, pair_hi, seen_inputs FROM card_games WHERE stable_game_key = '%s' "
+        "AND CAST(:rev AS varchar) IS NOT NULL AND CAST(:cap AS int) > 0 AND CAST(:reprobe AS int) > 0 "
+        "LIMIT CAST(:lim AS int)" % key))
+
+    async def go():
+        sm = live.sm
+        a, b = "1000000000000881", "1000000000000882"
+        ids = await _players(sm, a, b)
+        _ra, _rb, c = _pair()
+        dup = k.on_census(k.dup_record(), c)
+        await _register(sm, k.census_dump(c.cards))
+        await _store(sm, ids, a, b, key, dup)
+        await _store(sm, ids, b, a, key, k.mirror(dup))
+        await _match(sm, ids, a, b, key + "_r5", sc="off")
+        _key, lo, hi = await _pair_of(sm, key)
+        async with sm() as db:
+            st = await ce.evaluate_card_game(db, key, lo, hi, revs.armed.ruleset)
+            await db.commit()
+        assert st[2] == 0 and st[3] is True, st
+
+        async def now():
+            (found,) = await _flagged(sm, ids, k.ID_DUP)
+            return dict(found), dict((await _rows(sm, WROW, k=key))[0])
+        out = [await now()]
+        async with sm() as holder:
+            assert (await holder.execute(text(
+                "SELECT 1 FROM seat_evidence_findings WHERE flag_id = :f FOR UPDATE"),
+                {"f": out[0][0]["flag_id"]})).scalar() == 1
+            try:
+                held = await asyncio.wait_for(ce.games_pass(sm, revs.moved), 20)
+            except asyncio.TimeoutError:
+                held = "waits"
+            finally:
+                await holder.rollback()
+        out.append(await now())
+        free = await ce.games_pass(sm, revs.moved)
+        return out + [await now()], held, free
+    ((f0, _g0), (f1, g1), (f2, g2)), held, free = live.run(go())
+    armed, moved = revs.armed.ruleset.rev, revs.moved.ruleset.rev
+    assert held != "waits", "a held finding is waited for without an end"
+    assert (held["evaluated"], held.get("operational"), held.get("deterministic")) == (0, 1, None), held
+    assert f1 == f0 and f0["unfound_at"] is None and g1["evaluated_rev"] == armed    # nothing of the visit is stored
+    assert (g1["op_attempts"], g1["fault_attempts"], g1["parked_at"]) == (1, 0, None) and g1["retry_at"] is not None
+    assert free["evaluated"] == 1 and not _errors(free), free
+    assert (f2["rules_rev"], f2["unfound_rev"], f2["flag_id"]) == (armed, moved, f0["flag_id"])
+    assert (g2["evaluated_rev"], g2["op_attempts"], g2["retry_at"], g2["derive_fault"]) == (moved, 0, None, None)
+
+
 @pytest.mark.parametrize("n,record,unnamed,known", ((0, "own", 3, False), (1, "other", 2, True), (2, "own", 2, False),
                                                     (3, "own", None, True)), ids=(
     "an unnamed slot in their own other hand", "one in the other player's own record",
