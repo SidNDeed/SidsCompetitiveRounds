@@ -1420,7 +1420,7 @@ def cp_target(request, read, parsed=None):
         return None
     values, refusal, _bad = cp_args(request, read) if parsed is None else parsed
     asked = {}
-    for k, _parse in CP_ARGS[read]:
+    for k, _cp_parser in CP_ARGS[read]:
         if k in values:
             v = values[k]
             asked[k] = _cp_clip(v) if isinstance(v, str) else v
@@ -1917,7 +1917,7 @@ def sitting_games_sql(rule):
     sql = ("SELECT array_agg(DISTINCT m.id) ids FROM matches m %s WHERE %s%s AND %s AND (CAST(:pid AS uuid) IS NULL "
            "OR m.player1_id = CAST(:pid AS uuid) OR m.player2_id = CAST(:pid AS uuid))"
            % (join, pop, admit, WINDOW_GAME))
-    named = set(_rr._BIND.findall(sql))
+    named = set(_cp_re.findall(_rr._BIND, sql))
     return sql, {k: v for k, v in _rm.sitting_binds(entry, args).items() if k in named}
 
 

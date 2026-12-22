@@ -32,7 +32,7 @@ def _spec(op, **args):
 
 
 BIN = _spec("binomial_vs_own", successes="side.shots_hit", trials="side.shots_fired", stratify="side.opponent_ping_avg",
-            edges=[], strata_label="made up")
+            edges=[3], strata_label="made_up")
 STEP = _spec("step_ratio", num="reporter.observed_batches", den="row.duration_s", min_den=60)
 UNWRITTEN = (rm.Entry("sitting", "sitting.made_up", args=()), {"filters": [], "window_days": 30}, {})
 
