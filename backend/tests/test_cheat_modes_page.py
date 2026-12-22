@@ -8,6 +8,7 @@ test_admin_cheat_page_db.py.
 
 import asyncio
 import datetime
+import inspect
 import json
 import os
 import sys
@@ -293,3 +294,61 @@ def test_the_mode_statements_leave_the_read_its_last_second(full, monkeypatch):
     assert got is None and db.sent == []
     got, db = read_modes(full, {}, {cp._CP_DEADLINE: 100.0 + room + 0.5})
     assert got == {"items": [], "total": 0} and len(db.sent) == 2
+
+
+# -- the overview's sentence, for a client that does not know mode_findings ---------------------------------------------
+
+SUMMARY_CUT = 300                                        # where the released client cuts judging.summary
+
+
+def sign(rs, rows=(), days=cp.BOUNDS["OVERVIEW_DAYS"]):
+    db = FakeSession({str(cp._cp_text(cp.MODE_FINDINGS_SQL)): rows if isinstance(rows, Exception) else list(rows)}, {})
+    return asyncio.run(cp.mode_sign(db, rs, days, AT)), db
+
+
+def test_the_summary_gains_one_sentence_while_a_check_of_these_modes_is_loaded(load, full):
+    shown = ", in a list of their own that the next version of the tab shows."
+    assert sign(full)[0] == " Ranked 2v2 and FFA: 0 findings in the last 30 days" + shown
+    assert sign(full, [{"total": 1}])[0] == " Ranked 2v2 and FFA: 1 finding in the last 30 days" + shown
+    assert sign(full, [{"total": 3}], days=12)[0] == " Ranked 2v2 and FFA: 3 findings in the last 12 days" + shown
+    assert sign(load(mk.hit_rule("2v2")))[0].startswith(" Ranked 2v2: 0 ")
+    assert sign(load(mk.block_rule("ffa")))[0].startswith(" Ranked FFA: 0 ")
+    # no such check, or no rule set: not a character, and nothing is asked
+    for rs in (None, types.SimpleNamespace(rev="made-up", rules=[types.SimpleNamespace(id="r1", scope="game")])):
+        said, db = sign(rs)
+        assert (said, db.sent, db.log) == ("", [], [])
+
+
+def test_the_sentence_counts_the_overviews_window_by_the_lists_own_statement(full, monkeypatch):
+    asked = []
+
+    async def rows(db, sql, params=None):
+        asked.append((sql, params))
+        return [{"total": 4}]
+    monkeypatch.setattr(cp, "_cp_rows", rows)
+    assert ": 4 findings in the last 12 days," in sign(full, days=12)[0]
+    ((_l, _p), (sql, binds)) = asked
+    assert sql == cp.MODE_FINDINGS_SQL
+    assert (binds["rev"], binds["since"], binds["now"]) == (full.rev, cp._since(12, AT), AT)
+    assert [binds[k] for k in ("rules", "not_rules", "pid", "flags_only")] == [None, None, None, False]
+
+
+def test_a_count_that_failed_is_said_and_is_never_nought(full):
+    said, db = sign(full, RuntimeError("made up"))
+    assert said == (" Ranked 2v2 and FFA: the findings of the last 30 days could not be counted this time. The next "
+                    "version of the tab shows them in a list of their own.")
+    assert db.log == ["savepoint", "undone"]
+
+
+def test_the_whole_summary_stays_inside_the_clients_cut(full):
+    """The longest text there is: a revision word of the one length the loader takes, all four workers on, a count of
+    ten digits; and the same with the count that failed."""
+    src = inspect.getsource(cp.build_overview)
+    head = "Judging is ON: rule set %s is loaded; %d of 4 evidence workers run (%s)."
+    off = "Judging is OFF: rule set %s is loaded but every evidence worker is switched off."
+    assert src.count(head) == src.count(off) == 1
+    rev = "f" * rr._BOUNDS["rev_hex"]
+    assert rr._REV_DIR.fullmatch("rules-" + rev) and not rr._REV_DIR.fullmatch("rules-" + rev + "f")
+    for first in (head % (rev, 4, ", ".join(cp.LANES)), off % rev):
+        for rows in ([{"total": 9999999999}], RuntimeError("made up")):
+            assert len(first + sign(full, rows)[0]) <= SUMMARY_CUT

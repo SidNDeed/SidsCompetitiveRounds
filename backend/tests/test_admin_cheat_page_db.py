@@ -871,8 +871,11 @@ def test_mode_findings_go_out_under_their_own_key_and_change_no_other(live, data
             st, body = _get(live, read, **args)
             assert st == 200, (read, args, body)
             body.pop("generated_at")
+            if read == "overview":
+                signs.append(body["judging"].pop("summary"))
             out.append((read, body.pop("mode_findings", None), body))
         return out
+    signs = []
     saved = live.state["rules"]
     w = live.run(_seed_modes(live))
     live.state["rules"] = ("loaded", _ModeRS(), None)
@@ -898,10 +901,14 @@ def test_mode_findings_go_out_under_their_own_key_and_change_no_other(live, data
         assert (by["ffa"]["match_id"], by["ffa"]["game"]["game_id"]) == (None, str(w.ffa))
         assert by["ffa"]["flag"]["reason"] == "made_up_reason" and by["ranked_2v2"]["flag"] is None
         assert not any(it["unreadable"] for it in by.values())
-        # the same answers under a rule set without the checks: only `modes` can say anything else
+        # the same answers under a rule set without the checks: only `modes` and judging.summary say anything else,
+        # and the summary is the old text and one sentence
         live.state["rules"] = saved
         plain = every()
         assert all(m in (None, {"items": [], "total": 0}) for _r, m, _b in plain)
+        assert "Ranked" not in signs[2] and signs[2].startswith("Judging is ") and signs == [signs[2] + (
+            " Ranked 2v2 and FFA: %d findings in the last 30 days, in a list of their own that the next version of "
+            "the tab shows." % n) for n in (0, 2)] + [signs[2]]
         for (read, _m, a), (_r, _n, b) in zip(stored, plain):
             if read == "overview":
                 assert [r["judged"] for r in a.pop("modes")] == [True, False, True, True, False]
@@ -927,6 +934,7 @@ def test_mode_findings_go_out_under_their_own_key_and_change_no_other(live, data
             for read, args in (("findings", {}), ("player", {"id": data.sa})):
                 got = _get(live, read, **args)[1]["mode_findings"]
                 assert ([it["mode"] for it in got["items"]], got["total"]) == ([left], 1), (table, read)
+            assert ": 1 finding in the last 30 days," in _get(live, "overview")[1]["judging"]["summary"], table
             live.run(_sql(live, "UPDATE %s SET invalidated_at = NULL WHERE id = :i" % table, i=i))
         assert listed() == ["ffa", "ranked_2v2"]
         # an account that was deleted keeps its row and its id: still marked, under the row's new words
@@ -944,7 +952,8 @@ def test_mode_findings_go_out_under_their_own_key_and_change_no_other(live, data
 
 def test_mode_findings_that_cannot_be_read_cost_the_read_nothing_else(live, data, monkeypatch):
     """A statement of theirs that fails, one that runs past their time and no time left for them: the key is null, the
-    answer is 200 and every other key is as with them; the key is the last of the answer."""
+    answer is 200 and every other key is as with them; the key is the last of the answer. The overview says that they
+    could not be counted, and is otherwise as with them."""
     saved = live.state["rules"]
     w = live.run(_seed_modes(live))
     live.state["rules"] = ("loaded", _ModeRS(), None)
@@ -957,10 +966,18 @@ def test_mode_findings_that_cannot_be_read_cost_the_read_nothing_else(live, data
             body.pop("generated_at")
             out.append((body.pop("mode_findings"), body))
         return out
+
+    def overview():
+        st, body = _get(live, "overview")
+        assert st == 200, body
+        body.pop("generated_at")
+        return body["judging"].pop("summary"), body
     try:
         live.run(_store_modes(live, w))
         whole = answers()
         assert [m["total"] for m, _b in whole] == [2, 2]
+        said, over = overview()
+        assert ": 2 findings in" in said
         good = {n: getattr(cp, n) for n in ("MODE_FINDINGS_SQL", "MODE_PLAYERS_SQL", "CP_MODE_MS")}
 
         def bad(name, sql, ms=2000):
@@ -969,6 +986,10 @@ def test_mode_findings_that_cannot_be_read_cost_the_read_nothing_else(live, data
             monkeypatch.setattr(cp, name, sql)
             monkeypatch.setattr(cp, "CP_MODE_MS", ms)
             assert answers() == [(None, b) for _m, b in whole], (name, ms)
+            if name == "MODE_FINDINGS_SQL":
+                assert overview() == (said.partition(" Ranked ")[0] + " Ranked 2v2 and FFA: the findings of the last "
+                                      "30 days could not be counted this time. The next version of the tab shows them "
+                                      "in a list of their own.", over), ms
         slow = good["MODE_FINDINGS_SQL"].replace("SELECT f.id,", "SELECT pg_sleep(9), f.id,", 1)
         assert slow != good["MODE_FINDINGS_SQL"]
         bad("MODE_FINDINGS_SQL", "SELECT 1 / 0")

@@ -533,8 +533,9 @@ LISTS = {"the list": ({}, 2), "a player's list": ({"pid": "C"}, 2), "one check's
 def test_a_game_made_invalid_after_its_findings_were_stored_is_out_of_every_list_and_count(
         world, make_state, monkeypatch, mode, void):
     """Two findings name one game, each with its flag; then the game, or its series or lobby, is made invalid. Every
-    list and its total leave them out, both checks judge the day without the game, and so does a second pass; the bot's
-    feed still holds the flags and says that the game is invalid. Made valid again, all of it is as before."""
+    list and its total leave them out, the overview's sentence too, both checks judge the day without the game, and so
+    does a second pass; the bot's feed still holds the flags and says that the game is invalid. Made valid again, all
+    of it is as before."""
     monkeypatch.setattr(me, "MODE_POSTS", mk.MODES)
     monkeypatch.setenv("API_SECRET_KEY", SECRET)
     own_records(world, mode)
@@ -552,6 +553,7 @@ def test_a_game_made_invalid_after_its_findings_were_stored_is_out_of_every_list
                 kw = {k: given[v] if isinstance(v, str) else v for k, v in kw.items()}
                 got = await cp.mode_findings(db, st.ruleset, world.now - timedelta(days=30), world.now, {}, **kw)
                 out[name] = (len(got["items"]), got["total"])
+            out["the overview"] = (await cp.mode_sign(db, st.ruleset, 30, world.now)).split(":")[1][:11]
             flags = (await main.get_recent_flags(since_id=None, limit=50, modes=1, x_internal_key=SECRET,
                                                  db=db))["flags"]
         out["the feed"] = [(f["game_id"], f["match_invalidated"], f["match_invalidation_reason"]) for f in flags]
@@ -562,8 +564,9 @@ def test_a_game_made_invalid_after_its_findings_were_stored_is_out_of_every_list
         out["judged"] = [set(world.judge(r, make_state)) for r in rules]
         return out
     valid = {**{n: (k, k) for n, (_kw, k) in LISTS.items()}, "the feed": [(game, False, None)] * 2,
-             "judged": [{("C", 2)}] * 2}
-    invalid = {**{n: (0, 0) for n in LISTS}, "the feed": [(game, True, "made up")] * 2, "judged": [set()] * 2}
+             "the overview": " 2 findings", "judged": [{("C", 2)}] * 2}
+    invalid = {**{n: (0, 0) for n in LISTS}, "the feed": [(game, True, "made up")] * 2,
+               "the overview": " 0 findings", "judged": [set()] * 2}
     assert look() == valid, "before"
     table = VOID[mode, void]
     row = game if void == "game" else str(world.rows(
@@ -573,10 +576,40 @@ def test_a_game_made_invalid_after_its_findings_were_stored_is_out_of_every_list
     assert look() == invalid, "made invalid"
     world.do("DELETE FROM review_mode_seen")                                      # the day is judged again
     again = world.run_pass(st)
-    assert (again["evaluated"] > 0, again["fired"], again["rule_errors"]) == (True, 0, 0)
-    assert look() == invalid
+    assert (again["evaluated"] > 0, again["fired"], again["rule_errors"], again["removed"]) == (True, 0, 0, 0)
+    assert look() == invalid                                                      # a flagged finding is never removed
     world.do("UPDATE %s SET invalidated_at = NULL, invalidation_reason = NULL WHERE id = :i" % table, i=row)
     assert look() == valid
+
+
+@both
+def test_a_day_judged_again_that_no_longer_holds_loses_its_finding(world, make_state, mode):
+    """The game made invalid is not the one the finding names, so no list could tell; the day judged again does. The
+    findings of another day, and one with a flag, stay."""
+    own_records(world, mode)
+    bad_day(world, mode, c={"hits": 80})
+    bad_day(world, mode, c={"hits": 80}, days=4)
+    st = make_state(mk.block_rule(mode), mk.hit_rule(mode))
+    assert world.run_pass(st)["fired"] == 4 and len(world.findings()) == 4
+    table = "team_matches" if mode == "2v2" else "ffa_matches"
+    of_day = [str(r["id"]) for r in world.rows(
+        "SELECT id FROM %s WHERE (ended_at AT TIME ZONE 'UTC')::date = :d ORDER BY ended_at" % table, d=world.day(2))]
+    named = {str(f["game_id"]) for f in world.findings()}
+    assert len(of_day) == 2 and of_day[1] in named and of_day[0] not in named
+    world.do("UPDATE %s SET invalidated_at = now() WHERE id = :i" % table, i=of_day[0])
+    flag = str(uuid.uuid4())
+    world.do("INSERT INTO flagged_matches (id, %s, player_steam_ids, flag_reason, flag_details, auto_invalidated, "
+             "restoration_required, discord_evidence_revision, created_at) VALUES (CAST(:f AS uuid), CAST(:g AS uuid), "
+             "CAST(:p AS varchar[]), 'review', '{}', false, false, 1, now())" % me.FLAG_COLUMN[mode],
+             f=flag, g=of_day[1], p=[STEAM["C"]])
+    world.do("UPDATE seat_evidence_findings SET flag_id = CAST(:f AS uuid) WHERE rule_id = :r "
+             "AND dedup_key LIKE CAST(:k AS varchar)", f=flag, r=mk.ID_HIT[mode], k="%%|%s" % world.day(2))
+    world.do("DELETE FROM review_mode_seen")
+    out = world.run_pass(st)
+    assert (out["fired"], out["removed"], out["rule_errors"]) == (2, 1, 0)
+    assert {(f["rule_id"], f["dedup_key"].rsplit("|", 1)[1]) for f in world.findings()} == {
+        (mk.ID_HIT[mode], str(world.day(2))), (mk.ID_HIT[mode], str(world.day(4))),
+        (mk.ID_BLOCK[mode], str(world.day(4)))}
 
 
 def test_a_note_is_counted_and_stored_nowhere(world, make_state):

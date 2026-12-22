@@ -2281,6 +2281,7 @@ async def build_overview(db, now=None):
     checks = rule_grades(rs, 0)
     plugins, plugins_capped = await overview_plugins(db, rs, _since(days, now), now)
     state, _rev = rules_words(word, rs)
+    summary += await mode_sign(db, all_rules, days, now)                  # the last statements of the read
     body = {"generated_at": _ae._iso(now), "rules_state": state, "rules_rev": rev,
             "findings_all_time": findings_all_time,
             "findings_in_window": sum(d["findings"] for d in day_rows),
@@ -3560,44 +3561,76 @@ def mode_item(row, seats, names, rule, declared):
             "unreadable": not got, "flag": finding_flag(row)}
 
 
-async def mode_findings(db, rs, since, now, declared=None, *, pid=None, rules=None, not_rules=None, flags_only=False):
-    """{"items", "total"}: the loaded revision's findings of the window about a day in ranked 2v2 or ranked FFA,
-    newest first, at most BOUNDS["MODE_FINDINGS"] of the `total`; with `pid`, those whose game that player was in.
-    `rs` is the whole loaded rule set; one with no check of these modes has no finding, and nothing is read.
+async def _mode_apart(db, work):
+    """work(read), or None when it could not be done this time. A read asks for the 2v2 and FFA findings LAST, and
+    nothing that goes wrong here reaches it: the statements run in a savepoint, so a failed one leaves the session
+    usable, and together they have CP_MODE_MS and never the last CP_MODE_LEAVE_MS before the read's own deadline."""
+    info = getattr(db, "info", None)
+    at = info.get(_CP_DEADLINE) if isinstance(info, dict) else None
+    end = _cp_clock() + CP_MODE_MS / 1000.0
+    if at is not None:
+        end = min(end, at - CP_MODE_LEAVE_MS / 1000.0)
 
-    None when they could not be read this time. A read asks for them LAST, and nothing that goes wrong here reaches
-    it: the statements run in a savepoint, so a failed one leaves the session usable, and together they have
-    CP_MODE_MS and never the last CP_MODE_LEAVE_MS before the read's own deadline."""
-    by_id = {r.id: r for r in (rs.rules if rs is not None else ()) if is_mode_rule(r)}
-    if not by_id:
-        return {"items": [], "total": 0}
+    async def read(sql, binds):
+        left = int((end - _cp_clock()) * 1000)
+        if left < 1:
+            raise TimeoutError("no time left for the findings of 2v2 and FFA")
+        await _cp_rows(db, MODE_LIMIT_SQL, {"ms": str(left)})
+        return await _cp_rows(db, sql, binds)
     try:
-        info = getattr(db, "info", None)
-        at = info.get(_CP_DEADLINE) if isinstance(info, dict) else None
-        end = _cp_clock() + CP_MODE_MS / 1000.0
-        if at is not None:
-            end = min(end, at - CP_MODE_LEAVE_MS / 1000.0)
-
-        async def read(sql, binds):
-            left = int((end - _cp_clock()) * 1000)
-            if left < 1:
-                raise TimeoutError("no time left for the findings of 2v2 and FFA")
-            await _cp_rows(db, MODE_LIMIT_SQL, {"ms": str(left)})
-            return await _cp_rows(db, sql, binds)
         async with db.begin_nested():
-            return await _mode_findings(read, by_id, {
-                "rev": rs.rev, "since": since, "now": now, "rules": rules, "not_rules": not_rules, "pid": pid,
-                "flags_only": flags_only, "lim": BOUNDS["MODE_FINDINGS"]},
-                declared if declared is not None else await declared_cheats(db, rs.rev))
+            return await work(read)
     except Exception as exc:                  # noqa: BLE001 -- the read's other keys stand without these
         _cp_log.warning("cheat_page mode findings not read: %s", type(exc).__name__)
         return None
 
 
-async def _mode_findings(read, by_id, binds, declared):
-    rows = await read(MODE_FINDINGS_SQL, binds)
-    if not rows:
+def _mode_binds(rs, since, now, **over):
+    return {"rev": rs.rev, "since": since, "now": now, "rules": None, "not_rules": None, "pid": None,
+            "flags_only": False, "lim": BOUNDS["MODE_FINDINGS"], **over}
+
+
+async def mode_findings(db, rs, since, now, declared=None, *, pid=None, rules=None, not_rules=None, flags_only=False):
+    """{"items", "total"}: the loaded revision's findings of the window about a day in ranked 2v2 or ranked FFA,
+    newest first, at most BOUNDS["MODE_FINDINGS"] of the `total`; with `pid`, those whose game that player was in.
+    `rs` is the whole loaded rule set; one with no check of these modes has no finding, and nothing is read. None
+    when they could not be read this time (_mode_apart)."""
+    by_id = {r.id: r for r in (rs.rules if rs is not None else ()) if is_mode_rule(r)}
+    if not by_id:
         return {"items": [], "total": 0}
+
+    async def work(read):
+        rows = await read(MODE_FINDINGS_SQL, _mode_binds(rs, since, now, rules=rules, not_rules=not_rules, pid=pid,
+                                                         flags_only=flags_only))
+        if not rows:
+            return {"items": [], "total": 0}
+        return await _mode_entries(read, rows, by_id, declared if declared is not None else
+                                   await declared_cheats(db, rs.rev))
+    return await _mode_apart(db, work)
+
+
+async def mode_sign(db, rs, days, now):
+    """What judging.summary says of these modes while the loaded rule set holds a check of them, else "": how many
+    findings `mode_findings` would hold over the overview's `days`, by the same statement. A client that does not
+    know that key draws the summary, cut at 300 characters, and so is not left to say that nothing was found."""
+    import review_rules as _rr
+    held = {_rr.mode_word(r) for r in (rs.rules if rs is not None else ()) if is_mode_rule(r)}
+    if not held:
+        return ""
+    who = " and ".join(w for m, w in (("2v2", "2v2"), ("ffa", "FFA")) if m in held)
+
+    async def count(read):
+        rows = await read(MODE_FINDINGS_SQL, _mode_binds(rs, _since(days, now), now, lim=1))
+        return int(rows[0]["total"]) if rows else 0
+    n = await _mode_apart(db, count)
+    if n is None:
+        return (" Ranked %s: the findings of the last %d days could not be counted this time. The next version of the "
+                "tab shows them in a list of their own." % (who, days))
+    return (" Ranked %s: %d finding%s in the last %d days, in a list of their own that the next version of the tab "
+            "shows." % (who, n, "" if n == 1 else "s", days))
+
+
+async def _mode_entries(read, rows, by_id, declared):
     games = {m: sorted({str(r["game_id"]) for r in rows if r["mode"] == m}) for m in MODE_NAMES}
     seats, names = {}, {}
     for p in await read(MODE_PLAYERS_SQL, {"teams": games["2v2"], "ffas": games["ffa"]}):

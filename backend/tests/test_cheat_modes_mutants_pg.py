@@ -186,6 +186,20 @@ def test_a_member_that_keeps_a_game_made_invalid_later_is_seen(world, make_state
             world, make_state, monkeypatch, mode, void)
 
 
+REMOVAL = {"a flagged finding goes too": ("f.flag_id IS NULL", "TRUE"),
+           "the answer's own go": ("AND NOT (f.dedup_key = ANY", "AND (f.dedup_key = ANY"),
+           "nothing goes": ("k.mode = CAST(:mode AS varchar)", "k.mode || 'x' = CAST(:mode AS varchar)")}
+
+
+@pytest.mark.parametrize("mode", mk.MODES)
+@pytest.mark.parametrize("name", list(REMOVAL))
+def test_a_defect_of_the_removal_is_seen(world, make_state, monkeypatch, mode, name):  # noqa: F811
+    (old, new), sql = REMOVAL[name], str(me.NOT_PRODUCED)
+    assert sql.count(old) == 1
+    monkeypatch.setattr(me, "NOT_PRODUCED", text(sql.replace(old, new)))
+    seen_red(t.test_a_day_judged_again_that_no_longer_holds_loses_its_finding, world, make_state, mode)
+
+
 def test_a_feed_that_ignores_the_switch_is_seen(world, make_state, monkeypatch):  # noqa: F811
     """An older bot asks without `modes`; a feed that sends the flags all the same is caught."""
     src = inspect.getsource(main.get_recent_flags)

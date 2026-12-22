@@ -8,10 +8,11 @@ UTC day and the last game of that day, and goes into seat_evidence_findings
 under the domain 'mode': the game's id in game_id, and match_id left null,
 since that column names a 1v1 match to every reader of the table.
 
-The pass is the 1v1 sitting pass's twin (seat_evidence.sitting_pass): its
-bounds, its switches and its order of work, on tables of its own. Two things
-differ. A 2v2 game is folded once its series is completed, not when it is
-stored, since only then does it count. And no finding is posted: MODE_POSTS
+The pass follows the evidence worker's switch and judges the days whose games
+changed, on tables of its own: a stored game marks its players' day, each rule
+judges the marked days, and what the store holds of those days afterwards is
+that answer. A 2v2 game is folded once its series is completed, not when it is
+stored, since only then does it count. No finding is posted: MODE_POSTS
 names the modes whose findings may reach flagged_matches, and it names none,
 because the released in-game list shows no flag of these modes, so nobody
 could review one. A rule that asks for posting is judged and stored like any
@@ -24,10 +25,13 @@ import json
 
 from sqlalchemy import text
 
-import seat_evidence as se
+import seat_evidence as se      # first: it imports review_boot ahead of the review closure
+import review_rules as rr       # noqa: E402
 
 MODE_CURSOR = "mode_sittings"
 MODE_POSTS = ()
+DAYS_PER_PASS = 500            # scheduling bounds: everything left is taken by a later pass
+GAMES_FOLDED_PER_PASS = 5000
 
 # Per mode: the games to fold (ranked, finished, stored inside the window and
 # at least the ready lag ago, not folded yet), who sits in them, and one game's
@@ -73,9 +77,10 @@ FLAG_COLUMN = {"2v2": "team_match_id", "ffa": "ffa_match_id"}
 
 async def _fold(db, rs, limit: int) -> int:
     """Mark the days of the games not folded yet, at most `limit` of each mode,
-    and record those games in review_mode_seen, in the caller's transaction
-    (seat_evidence._mark_dirty says why the ledger is by game, not by time). A
-    revision review_mode_seen was not filled under empties it, so the window
+    and record those games in review_mode_seen, in the caller's transaction. The
+    ledger is by game, not by a last time read: created_at is a transaction's
+    stamp, not its place in commit order, so a game committed after a later
+    -stamped one was folded is still found by its absence. A revision review_mode_seen was not filled under empties it, so the window
     is read again under the new rules. Every player of a folded game is marked,
     whatever his seat did: the check itself decides who counts. Returns the
     games folded."""
@@ -180,12 +185,26 @@ async def post_mode_finding(db, finding_id: int, rs) -> str:
     return "posted"
 
 
-async def mode_pass(session_factory, state=None, *, limit: int = se.SITTINGS_PER_PASS,
-                    mark_limit: int = se.MARK_ROWS_PER_PASS) -> dict:
+# The unflagged findings of one rule on the judged days that its answer does not
+# hold. A day the window opens in is judged on part of its games, so nothing is
+# removed there.
+NOT_PRODUCED = text(
+    "DELETE FROM seat_evidence_findings f USING review_mode_dirty k "
+    " WHERE f.domain = 'mode' AND f.rule_id = :rid AND f.flag_id IS NULL "
+    "   AND k.mode = CAST(:mode AS varchar) AND k.marked_at <= CAST(:snap AS timestamptz) "
+    "   AND k.day > (now() AT TIME ZONE 'UTC')::date - CAST(:window_days AS int) "
+    "   AND f.dedup_key = 'mode ' || k.mode || '|' || CAST(k.player_id AS text) || '|' || to_char(k.day, 'YYYY-MM-DD') "
+    "   AND NOT (f.dedup_key = ANY(CAST(:produced AS varchar[])))")
+
+
+async def mode_pass(session_factory, state=None, *, limit: int = DAYS_PER_PASS,
+                    mark_limit: int = GAMES_FOLDED_PER_PASS) -> dict:
     """The revision's mode rules over the oldest marked days (at most `limit`
     per pass; the rest wait for the next), each rule in its own transaction.
     The marks are cleared only when every rule succeeded, so a failed rule is
-    retried. A note opens nothing and is stored nowhere: its hits are counted.
+    retried. A finding of a judged day that its rule no longer names is removed
+    with it, unless it has a flag. A note opens nothing and is stored nowhere:
+    its hits are counted.
     posts_refused counts the findings whose rule asks for a post."""
     rs = state.ruleset if state is not None else None
     if rs is None or not rs.mode_rules:
@@ -203,7 +222,7 @@ async def mode_pass(session_factory, state=None, *, limit: int = se.SITTINGS_PER
         n = 0 if snap is None else (await db.execute(text(
             "SELECT count(*) FROM review_mode_dirty WHERE marked_at <= :s"), {"s": snap})).scalar()
     stats = {"folded_games": folded, "evaluated": int(n or 0), "fired": 0, "notes": 0, "rule_errors": 0,
-             "posts_refused": 0}
+             "posts_refused": 0, "removed": 0}
     if snap is None:
         return stats
     for rule in rs.mode_rules:
@@ -222,8 +241,12 @@ async def mode_pass(session_factory, state=None, *, limit: int = se.SITTINGS_PER
                     fired += 1
                     if await post_mode_finding(db, fid, rs) == "refused":
                         refused += 1
+                removed = (await db.execute(NOT_PRODUCED, {
+                    "rid": rule.id, "mode": rr.mode_word(rule), "snap": snap,
+                    "window_days": rule.sitting[1]["window_days"], "produced": [i[1] for i in items]})).rowcount
                 await db.commit()
                 stats["fired"] += fired
+                stats["removed"] += removed
                 stats["posts_refused"] += refused
             except Exception:                 # noqa: BLE001 -- counted, next rule
                 await db.rollback()
