@@ -16,9 +16,10 @@ The states of one such finding (ob_state_of):
   unknown   no record of the game states a build id.
 
 Nothing here judges anything or changes a finding. The table is written only by
-ob_add() and ob_remove(), for the signed action of the Cheats tab. No function hands
-out a build id for an answer: a caller gets the state, its words and whether
-the action can apply (ob_block). A build comes onto the list only from a record
+ob_add() and ob_remove(), for the signed action of the Cheats tab. An answer never
+carries a whole build id: a caller gets the state, its words, whether the action
+can apply, and the first digits of the builds that are ours (ob_block). The whole
+ids that a change moved go to the moderator log. A build comes onto the list only from a record
 of an account on the admin roster (ob_markable); once it is there, the account
 is not asked about again.
 
@@ -32,6 +33,7 @@ from __future__ import annotations
 OB_OWN, OB_LISTED, OB_UNLISTED, OB_UNKNOWN = "own", "listed", "unlisted", "unknown"
 OB_STATE_WORDS = {OB_OWN: "our own test build", OB_LISTED: "one of our unreleased test builds"}
 OB_NOTE_MAX = 120
+OB_SHA_SHOWN, OB_COMMIT_SHOWN = 8, 9          # the digits an answer shows of a build id and of its commit
 
 OB_TABLE_SQL = "SELECT to_regclass('own_test_builds') IS NOT NULL t"
 # One row per seat record of a finding's game (at most two per finding: a
@@ -40,7 +42,7 @@ OB_TABLE_SQL = "SELECT to_regclass('own_test_builds') IS NOT NULL t"
 # use: the registered tuple (review_measures seat.build_registered) and
 # admin_users.
 OB_RECORDS_SQL = """
-SELECT w.fid, e.dll_sha256 sha,
+SELECT w.fid, e.dll_sha256 sha, e.build_commit,
        EXISTS (SELECT 1 FROM mod_release_digests d
                 WHERE d.version = e.build_version AND d.variant = COALESCE(e.build_variant, '')
                   AND d.commit_sha = COALESCE(e.build_commit, '')
@@ -123,9 +125,21 @@ def ob_markable(recs) -> list:
                    if r.get("sha") and r.get("on_roster") is True and r.get("registered") is not True})
 
 
-def ob_block(state, can_mark=False, can_unmark=False) -> dict:
+def ob_id_words(recs, listed):
+    """The builds of a finding's game that are ours, as "build 0a1b2c3d, commit 4e5f60718", or None: those that are
+    not registered and either ran on an account of the admin roster or are on the list. Of any other build, and of a
+    registered one, nothing is said."""
+    ours = {(r["sha"][:OB_SHA_SHOWN], (r.get("build_commit") or "")[:OB_COMMIT_SHOWN]) for r in recs
+            if r.get("sha") and r.get("registered") is not True
+            and (r.get("on_roster") is True or r["sha"] in listed)}
+    return " and ".join("build " + sha + (", commit " + commit if commit else "")
+                        for sha, commit in sorted(ours)) or None
+
+
+def ob_block(state, can_mark=False, can_unmark=False, id_words=None) -> dict:
     """What an answer says of one finding's build."""
-    return {"state": state, "words": OB_STATE_WORDS.get(state), "can_mark": can_mark, "can_unmark": can_unmark}
+    return {"state": state, "words": OB_STATE_WORDS.get(state), "can_mark": can_mark, "can_unmark": can_unmark,
+            "id_words": id_words}
 
 
 def ob_blocks(recs, listed, have_table) -> dict:
@@ -136,15 +150,16 @@ def ob_blocks(recs, listed, have_table) -> dict:
         by.setdefault(int(r["fid"]), []).append(r)
     return {fid: ob_block(ob_state_of(rs, listed),
                        bool(have_table and set(ob_markable(rs)) - listed),
-                       bool(have_table and any(r.get("sha") in listed for r in rs)))
+                       bool(have_table and any(r.get("sha") in listed for r in rs)),
+                       ob_id_words(rs, listed))
             for fid, rs in by.items()}
 
 
-async def ob_add(run, shas, note, by) -> int:
-    """Put `shas` on the list; how many were not on it."""
-    return len(await run(OB_ADD_SQL, {"shas": list(shas), "note": note, "by": by}))
+async def ob_add(run, shas, note, by) -> list:
+    """Put `shas` on the list; those that were not on it, in order."""
+    return sorted(r["sha"] for r in await run(OB_ADD_SQL, {"shas": list(shas), "note": note, "by": by}))
 
 
-async def ob_remove(run, shas) -> int:
-    """Take `shas` off the list; how many were on it."""
-    return len(await run(OB_REMOVE_SQL, {"shas": list(shas)}))
+async def ob_remove(run, shas) -> list:
+    """Take `shas` off the list; those that were on it, in order."""
+    return sorted(r["sha"] for r in await run(OB_REMOVE_SQL, {"shas": list(shas)}))

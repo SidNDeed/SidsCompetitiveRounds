@@ -34,8 +34,9 @@ build of one finding on the list of our own test builds, or takes it off
 (own_builds.py). It requires steps 1 and 2, its signature's target being the
 finding's number and `own` as sent, `{finding_id}:{own}`. A change and its one
 row in the moderator log are one transaction; a call that changes nothing
-writes nothing. The note is the reason in that row; the answer does not repeat it,
-and neither of the two holds a build id.
+writes nothing. The note is the reason in that row, and the row's details name
+the build ids that the call put on the list or took off (`digests`); the answer
+repeats neither (of a build id it has the first digits, own_builds.ob_id_words).
 """
 
 from __future__ import annotations
@@ -265,7 +266,7 @@ def _ct_own_args(finding_id, own, note):
 
 
 async def _ct_own_change(db, finding_id, add, note, actor):
-    """(status, builds changed, the finding's new block) of the own-build
+    """(status, the ids of the builds changed, the finding's new block) of the own-build
     action on one finding of the loaded rule set, in the open transaction.
     The builds are read from the finding's own game (own_builds.ob_read), never
     taken from the request."""
@@ -285,12 +286,12 @@ async def _ct_own_change(db, finding_id, add, note, actor):
         shas = _ct_ob.ob_markable(recs)
         if not shas:
             raise _CtHTTPException(409, "no_admin_build")
-        n = await _ct_ob.ob_add(run, shas, note, actor)
-        listed, status = listed | set(shas), "listed" if n else "already_listed"
+        moved = await _ct_ob.ob_add(run, shas, note, actor)
+        listed, status = listed | set(shas), "listed" if moved else "already_listed"
     else:
-        n = await _ct_ob.ob_remove(run, sorted(listed)) if listed else 0
-        listed, status = set(), "removed" if n else "not_listed"
-    return status, n, _ct_ob.ob_blocks(recs, listed, True).get(finding_id, _ct_ob.ob_block(_ct_ob.OB_UNKNOWN))
+        moved = await _ct_ob.ob_remove(run, sorted(listed)) if listed else []
+        listed, status = set(), "removed" if moved else "not_listed"
+    return status, moved, _ct_ob.ob_blocks(recs, listed, True).get(finding_id, _ct_ob.ob_block(_ct_ob.OB_UNKNOWN))
 
 
 @cheat_tab_router.post(CT_OWN_BUILD, tags=["Admin"])
@@ -304,7 +305,8 @@ async def cheat_tab_own_build(finding_id: str = _CtQuery(...), own: str = _CtQue
     status, changed, block = await _ct_own_change(db, fid, add, why, admin_steam_id)
     if changed:
         await _modlog_write(db, actor=admin_steam_id, action="own_test_build", reason=why,
-                            details={"op": "add" if add else "remove", "finding": fid, "builds": changed})
+                            details={"op": "add" if add else "remove", "finding": fid, "builds": len(changed),
+                                     "digests": changed})
         await db.commit()
     else:
         await db.rollback()

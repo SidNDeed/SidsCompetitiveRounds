@@ -46,9 +46,13 @@ def _finding(fid, rule_id, game, details=None, **over):
                    s1=A1, s2=A2, **over)
 
 
-def _rec(game, seat, sha, registered=False, on_roster=False):
+COMMIT = "0123456789ab"                                    # made up, as long as a record holds it
+A_WORDS, B_WORDS = "build aaaaaaaa, commit 012345678", "build bbbbbbbb, commit 012345678"
+
+
+def _rec(game, seat, sha, registered=False, on_roster=False, commit=COMMIT):
     return {"k": "k%d" % game, "room": "room%d" % game, "seat": seat, "sha": sha, "registered": registered,
-            "on_roster": on_roster}
+            "on_roster": on_roster, "build_commit": commit}
 
 
 class _World(fa._World):
@@ -173,6 +177,21 @@ def test_only_an_unregistered_build_of_an_admins_account_can_be_marked():
     assert ob.ob_markable([_rec(1, "A", None, on_roster=True)]) == []
 
 
+@pytest.mark.parametrize("recs,words", [
+    ([_rec(1, "A", OTHER, on_roster=True), _rec(1, "B", RELEASED, registered=True)], B_WORDS),   # not on the list yet
+    ([_rec(1, "A", OURS)], A_WORDS),                                                         # listed, on any account
+    ([_rec(1, "A", OTHER)], None),                                                           # another player's own
+    ([_rec(1, "A", RELEASED, registered=True, on_roster=True)], None),
+    ([_rec(1, "A", OTHER, on_roster=True), _rec(1, "B", OURS)], A_WORDS + " and " + B_WORDS),
+    ([_rec(1, "A", OURS), _rec(1, "B", OURS)], A_WORDS),                                      # one build is said once
+    ([_rec(1, "A", OTHER, on_roster=True, commit=None)], "build bbbbbbbb"),
+    ([_rec(1, "A", None, on_roster=True)], None),
+    ([], None),
+])
+def test_only_the_builds_that_are_ours_are_named_by_their_first_digits(recs, words):
+    assert ob.ob_id_words(recs, {OURS}) == words
+
+
 def test_a_check_on_unreleased_builds_is_known_by_what_its_test_reads():
     both = ("any", [fa._cmp("ic.seat.build_registered", "eq", 0), fa._cmp("ic.seat.gdig_not_ok")])
     beside = ("all", [fa._cmp("seat.build_registered", "eq", 0), fa._cmp("seat.build_version", "ne", 0)])
@@ -199,8 +218,9 @@ def test_the_list_leaves_our_own_builds_out_and_says_how_many(loaded):
     build = {it["id"]: it["build"] for it in body["items"]}
     assert build[2] is None                                                   # another finding of the same game
     assert build[3] == {"state": "listed", "words": "one of our unreleased test builds", "can_mark": False,
-                        "can_unmark": True}
-    assert build[4] == {"state": "unlisted", "words": None, "can_mark": True, "can_unmark": False}
+                        "can_unmark": True, "id_words": A_WORDS}
+    assert build[4] == {"state": "unlisted", "words": None, "can_mark": True, "can_unmark": False,
+                        "id_words": B_WORDS}
     assert OURS not in json.dumps(body, default=str) and OTHER not in json.dumps(body, default=str)
 
 
@@ -211,7 +231,8 @@ def test_a_marked_build_is_left_out_on_an_account_that_is_no_admins(loaded):
     body = _findings(world)
     assert sorted(it["id"] for it in body["items"]) == [2, 4] and body["own_builds"]["findings"] == 2
     it = {i["id"]: i for i in _findings(world, own_builds="1")["items"]}[3]
-    assert it["build"] == {"state": "own", "words": "our own test build", "can_mark": False, "can_unmark": True}
+    assert it["build"] == {"state": "own", "words": "our own test build", "can_mark": False, "can_unmark": True,
+                           "id_words": A_WORDS}
 
 
 def test_the_filter_shows_them_with_their_words_and_their_own_time_and_reason(loaded):
@@ -825,13 +846,13 @@ def test_marking_a_finding_lists_its_admins_build_and_writes_one_log_row(door):
     assert r.status_code == 200, r.text
     assert r.json() == {"status": "listed", "finding_id": 4, "own": 1,
                         "build": {"state": "listed", "words": "one of our unreleased test builds",
-                                  "can_mark": False, "can_unmark": True}}
+                                  "can_mark": False, "can_unmark": True, "id_words": B_WORDS}}
     assert world.ran(ob.OB_ADD_SQL) == [{"shas": [OTHER], "note": "made-up note", "by": A1}]
     assert db.log == ["LOG ROW", "COMMIT"] and r.headers.get("Cache-Control") == "no-store"
     (row,) = db.logged
     assert (row["a"], row["act"], row["aff"], row["r"]) == (A1, "own_test_build", [], "made-up note")
-    assert json.loads(row["d"]) == {"op": "add", "finding": 4, "builds": 1}
-    assert OTHER not in r.text and "made-up note" not in r.text and OTHER not in json.dumps(row, default=str)
+    assert json.loads(row["d"]) == {"op": "add", "finding": 4, "builds": 1, "digests": [OTHER]}
+    assert OTHER not in r.text and "dddddddd" not in r.text and "made-up note" not in r.text
 
 
 @pytest.mark.parametrize("finding_id,own,op", [("4", "1", "add"), ("1", "0", "remove")])
@@ -841,7 +862,8 @@ def test_the_note_stands_as_the_reason_in_the_moderator_log_both_ways(door, find
     r = _press(finding_id, own, **sent)
     assert r.status_code == 200 and "made-up note" not in r.text, r.text
     (row,) = db.logged
-    assert row["r"] == kept and json.loads(row["d"]) == {"op": op, "finding": int(finding_id), "builds": 1}
+    assert row["r"] == kept and json.loads(row["d"]) == {"op": op, "finding": int(finding_id), "builds": 1,
+                                                         "digests": [OTHER if op == "add" else OURS]}
 
 
 def test_pressing_again_changes_nothing_and_writes_no_row(door):
@@ -857,9 +879,10 @@ def test_the_way_back(door):
     db = door(world)
     r = _press("1", "0")
     assert r.json() == {"status": "removed", "finding_id": 1, "own": 0,
-                        "build": {"state": "unlisted", "words": None, "can_mark": True, "can_unmark": False}}
+                        "build": {"state": "unlisted", "words": None, "can_mark": True, "can_unmark": False,
+                                  "id_words": A_WORDS}}
     assert world.listed == set() and db.log == ["LOG ROW", "COMMIT"]
-    assert json.loads(db.logged[0]["d"]) == {"op": "remove", "finding": 1, "builds": 1}
+    assert json.loads(db.logged[0]["d"]) == {"op": "remove", "finding": 1, "builds": 1, "digests": [OURS]}
     r = _press("1", "0")
     assert r.json()["status"] == "not_listed" and db.log == ["LOG ROW", "COMMIT", "ROLLBACK"]
 

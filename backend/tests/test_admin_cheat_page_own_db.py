@@ -93,8 +93,8 @@ def test_our_build_is_left_out_everywhere_on_every_account_and_another_build_is_
     m4, other_check = _m1, s.finding(fc.R_COMBAT, _m1, [{"ms": 0}])
     ids = {own, elsewhere, unlisted, beside, other_check}
     with _rules(live, BUILD):
-        assert _run_on(live, lambda run: ob.ob_add(run, [OURS], "made-up", S_ADMIN)) == 1
-        assert _run_on(live, lambda run: ob.ob_add(run, [OURS], None, S_ADMIN)) == 0             # already there
+        assert _run_on(live, lambda run: ob.ob_add(run, [OURS], "made-up", S_ADMIN)) == [OURS]
+        assert _run_on(live, lambda run: ob.ob_add(run, [OURS], None, S_ADMIN)) == []            # already there
         body = _get(live, "findings")
         assert {i["id"] for i in body["items"]} == ids - {own, elsewhere} and body["own_builds"]["findings"] == 2
         states = {i["id"]: (i["build"] or {}).get("state") for i in _get(live, "findings", own_builds="1")["items"]}
@@ -110,7 +110,7 @@ def test_our_build_is_left_out_everywhere_on_every_account_and_another_build_is_
         game = _get(live, "game", match_id=m4)
         assert {f["id"]: (f["build"] or {}).get("state") for f in game["both"]} == {own: "own", other_check: None}
         assert OURS not in json.dumps(_get(live, "findings", own_builds="1"))
-        assert _run_on(live, lambda run: ob.ob_remove(run, [OURS])) == 1
+        assert _run_on(live, lambda run: ob.ob_remove(run, [OURS])) == [OURS]
         assert {i["id"] for i in _get(live, "findings")["items"]} == ids
 
 
@@ -129,7 +129,7 @@ def test_a_marked_build_of_twenty_days_ago_is_out_of_the_days_of_a_seven_day_rea
     with _rules(live, BUILD):
         body, daily, own = days()
         assert (daily[at], sum(daily), sum(own), body["daily_own_partial"]) == (2, 3, 0, False)
-        assert _run_on(live, lambda run: ob.ob_add(run, [OURS], None, S_ADMIN)) == 1
+        assert _run_on(live, lambda run: ob.ob_add(run, [OURS], None, S_ADMIN)) == [OURS]
         body, after, own = days()
         assert (after[at], own[at], sum(after), sum(own)) == (1, 1, 1, 2)
         assert [a + b for a, b in zip(after, own)] == daily
@@ -200,7 +200,7 @@ def test_the_tile_the_grid_and_the_line_count_the_same_findings(live, table):
     s.finding(note.id, mid, [{"subject_is_lo": True, "r": 0.6, "o": 0.3}], scope="sitting", domain="seat",
               dedup="%s|%s|%s" % (s.lo, s.hi, then.date()))
     with _rules(live, BUILD, note):
-        assert _run_on(live, lambda run: ob.ob_add(run, [OURS], None, S_ADMIN)) == 1
+        assert _run_on(live, lambda run: ob.ob_add(run, [OURS], None, S_ADMIN)) == [OURS]
         tile = _get(live, "overview")["head"]["30"]["open_findings"]
         body = _get(live, "cheats")
     # as the tab adds them up: every check that is counted, and every other one that has days
@@ -230,7 +230,7 @@ def test_the_play_reads_findings_by_day_leave_our_own_test_build_out(live, table
     with _rules(live, BUILD):
         before = _by_day(live, S_ADMIN, admin)
         assert {c["rule_id"]: sum(c["daily"]) for c in before["checks"]} == {R_BUILD: 1, fc.R_COMBAT: 1}
-        assert _run_on(live, lambda run: ob.ob_add(run, [OURS], None, S_ADMIN)) == 1
+        assert _run_on(live, lambda run: ob.ob_add(run, [OURS], None, S_ADMIN)) == [OURS]
         after = _by_day(live, S_ADMIN, admin)
         assert {c["rule_id"]: sum(c["daily"]) for c in after["checks"]} == {fc.R_COMBAT: 1}
         assert (before["findings"], after["findings"], after["games_judged"]) == (2, 1, before["games_judged"])
@@ -245,6 +245,7 @@ def test_a_marked_build_is_read_from_the_findings_own_game(live, table):
     assert _run_on(live, lambda run: run(ob.OB_FINDING_SQL, {"id": fid, "rev": "other"})) == []
     recs, listed = _run_on(live, lambda run: ob.ob_read(run, cp._build_wants(rows, {R_BUILD: BUILD}), True))
     assert (ob.ob_markable(recs), listed, len(recs)) == ([OTHER], set(), 2)
+    assert ob.ob_id_words(recs, listed) == "build bbbbbbbb, commit abc"          # the commit its own record states
     assert {(r["sha"], r["registered"], r["on_roster"]) for r in recs} == \
         {(OTHER, False, True), (RELEASED, True, False)}
 
