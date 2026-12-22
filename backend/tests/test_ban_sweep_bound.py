@@ -217,7 +217,7 @@ def _census_line(rows):
 # The marks of flagged findings (migration 478) stand above it in the module: the same statement, at :813.
 # Two lines for the bounded values then put the five places at items :1042, total :987, _card :1078, sittings :1010 and
 # read_cohort :1865, and the sitting statement stands at seat_evidence.sitting_pass:837 (counted in the file).
-# The statement is sent from one helper now, for the run and for the days it could judge: seat_evidence._sitting_rows:861
+# The statement is sent from one helper now, for the run and for the days it could judge: seat_evidence._sitting_rows:1067
 # (counted in the file). Its text is the same one; the numbers of the line below are to be measured again.
 CENSUS_LINE = {"bounded": 32, "expanded": 124, "judged": 4, "read": 123, "remaining": 14}
 
@@ -282,7 +282,7 @@ JUDGED = {
         "causes": ["attribute: v.column"], "tables": ["matches"],
         "reason": "the place runs SEAT_BASELINE_SQL or PAIR_BASELINE_SQL, each a literal formatted at import "
                   "with _SELECT_LIST"},
-    "seat_evidence._sitting_rows:861": {
+    "seat_evidence._sitting_rows:1067": {
         "reading": "TEMPLATES", "reason": "a rule's argument reaches a sitting statement's text only as a registry "
                                           "name given to R, through _pop, or as the length of a list argument "
                                           "written by %d"},
@@ -683,7 +683,7 @@ _SETS = '        sets.append("present_at = CAST(:now AS timestamptz)")\n'
 _PC_RETURN = '    return _PC_PRINT_FACE_SELECT.replace(frag, cols, 1) + _pc_motion_servable_joins("s")\n'
 _PC_PLACES = ["main._pc_bot_face_row:37524", "main._pc_motion_atlas_job:39494", "main.pc_face_motion_atlas:39572",
               "main.pc_face_motion_read:39538"]
-_FLAG_PLACE = "flag_evidence.fetch_flag_context_rows:341"
+_FLAG_PLACE = "flag_evidence.fetch_flag_context_rows:346"
 _ASM_PLACE = "main._asm_census_write:68970"
 _AUDIT_PLACE = "main._run_service_policy_audit:82706"
 

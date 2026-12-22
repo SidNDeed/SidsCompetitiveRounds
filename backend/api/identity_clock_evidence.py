@@ -636,8 +636,11 @@ async def ice_evaluate_one(db, key: str, lo, hi, regs, rs) -> tuple:
         tally = {}
         findings, _fired, errors = await asyncio.to_thread(rs.evaluate_identity, views, regs, None, tally)
         dedup = ice_dedup_key(key, lo, hi)
+        stored = await se.stored_findings(db, dedup)
+        rows_of = se.row_reader(rs, lambda: icm.icm_subjects(views, regs))
         produced = set()
         for rule, det in findings:
+            det = se.with_unanswered_rows(stored, rule, det, rows_of, rev)
             fid = await se.upsert_finding(db, "game", dedup, rule.id, rev, match["id"], det)
             produced.add(rule.id)
             await se.post_finding(db, fid, rs)
@@ -646,8 +649,9 @@ async def ice_evaluate_one(db, key: str, lo, hi, regs, rs) -> tuple:
             "DELETE FROM seat_evidence_findings WHERE scope = 'game' AND dedup_key = :k "
             "AND flag_id IS NULL AND NOT (rule_id = ANY(CAST(:ids AS varchar[])))"),
             {"k": dedup, "ids": sorted(produced) or [""]})
-        await se.settle_unfound(db, "game", [dedup], {(dedup, rid) for rid in produced}, rev,
-                                se.answered_rules(tally, se.flag_rule_ids(rs, "identity")), errors)
+        judged = () if errors else se.judged_rules(
+            rs, se.flag_rule_ids(rs, "identity"), tally, stored, produced, rows_of)
+        await se.settle_unfound(db, "game", [dedup], {(dedup, rid) for rid in produced}, rev, judged, errors)
         evaluated = rev
     await db.execute(text(
         "UPDATE identity_clock_games SET match_id = :m, signature = :s, processed_at = now(), "

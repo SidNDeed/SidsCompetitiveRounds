@@ -833,8 +833,10 @@ async def _from_scratch(sm, state, games, dealers):
     rs = state.ruleset
     want = {}
 
-    def put(scope, key, rule, items):
-        want.setdefault((scope, key, rule), []).extend(items)
+    def put(scope, key, rule, items, whom):
+        det = want.setdefault((scope, key, rule), {"items": [], "subject_is_lo": []})
+        det["items"].extend(items)
+        det["subject_is_lo"].extend(whom)
     win = rs.params.get(cm.WINDOW)
     windows = []
     if win:
@@ -862,7 +864,7 @@ async def _from_scratch(sm, state, games, dealers):
     for rule, items in found:
         for kk, item in items:
             (s, src, cov, p), e = windows[kk[1]][0]
-            put("sitting", ce.window_key(s, src, cov, p, e), rule.id, [item])
+            put("sitting", ce.window_key(s, src, cov, p, e), rule.id, [item], [None])
     async with sm() as db:
         for key, lo, hi in games:
             rows = (await db.execute(text(
@@ -886,8 +888,15 @@ async def _from_scratch(sm, state, games, dealers):
             assert not errors
             for rule, items in found:
                 its = [dict(it, notes=[ln for _r, ln in notes]) if notes else it for _k, it in items]
-                put("game", ce.game_key(key, lo, hi), rule.id, its)
-    return {kk: json.loads(ce.se._dumps(ce.se.bounded_details({"items": v}))) for kk, v in want.items()}
+                # the two rules on a hand are about whose hand it is where it is the recorder's own and nobody
+                # else sent any of it; no other rule here names a player
+                whom = [None] * len(items)
+                if rule.id in (k.ID_DUP, k.ID_HELD):
+                    hands = [view["hands"][kk[1]] for kk, _it in items]
+                    whom = [str(m["dealer"]) == str(lo) if m["w"] == 0 and row["b4.hand.ds0"] == 0 else None
+                            for row, m in hands]
+                put("game", ce.game_key(key, lo, hi), rule.id, its, whom)
+    return {kk: json.loads(ce.se._dumps(ce.se.bounded_details(v))) for kk, v in want.items()}
 
 
 async def _pair_of(sm, key):
@@ -1053,8 +1062,19 @@ def test_a_flagged_card_finding_says_what_a_later_rule_set_finds(live, revs):
                 await db.commit()
             assert st[2] == 0 and st[3] is True, (name, st)
             out.setdefault(name, []).append((await _flagged(sm, ids, k.ID_DUP), await _flagged(sm, ids, k.ID_WIN)))
-        return out
-    out = live.run(go())
+        # the key of a window is `card win `, nine letters, then the player's id
+        windows = await _rows(sm, "SELECT p.steam_id, g.flag_details FROM seat_evidence_findings f "
+                                  "JOIN flagged_matches g ON g.id = f.flag_id JOIN players p "
+                                  "  ON CAST(p.id AS text) = split_part(substr(f.dedup_key, 10), '|', 1) "
+                                  "WHERE f.domain = 'card' AND f.rule_id = :r AND p.steam_id IN (:a, :b)",
+                              r=k.ID_WIN, a=a, b=b)
+        return out, windows
+    out, windows = live.run(go())
+    assert windows                                       # a window's flag says whose hands, and names nobody
+    for w in windows:
+        said = _details(w["flag_details"])
+        assert said["about_steam_ids"] == [None] * len(said["items"])
+        assert said["line"].startswith("(the hands of player %s were counted) " % w["steam_id"])
     armed, moved = revs.armed.ruleset.rev, revs.moved.ruleset.rev
     (dup0, win0), (dup2, win2) = out["armed"]
     (dup1, _win1), (_dup3, win3) = out["moved"][0], out["noprofile"][0]
@@ -1069,24 +1089,32 @@ def test_a_flagged_card_finding_says_what_a_later_rule_set_finds(live, revs):
     assert [r["unfound_rev"] for r in win3] == [None] * len(win3)
 
 
-@pytest.mark.parametrize("known", (False, True), ids=("a hand with an unnamed slot", "every slot named"))
-def test_a_flagged_card_finding_the_check_cannot_test_whole_has_no_answer(live, revs, known):
+@pytest.mark.parametrize("n,record,unnamed,known", ((0, "own", 3, False), (1, "other", 2, True), (2, "own", 2, False),
+                                                    (3, "own", None, True)), ids=(
+    "an unnamed slot in their own other hand", "one in the other player's own record",
+    "one in the other player's hand as they recorded it", "every slot named"))
+def test_a_flagged_card_finding_the_check_cannot_test_whole_has_no_answer(live, revs, n, record, unnamed, known):
     """The dup check finds nothing on the hands it can read under the later
-    rule set. With a slot of another hand not named it has no answer for that
-    hand, and the finding does not say whose hand it was about, so the mark
-    names no rule set. The second case is the control."""
+    rule set. The finding is about the player of the first hand, whose own
+    record alone shows the repeated slot. With a slot of their other hand not
+    named there is no answer about them, and the mark names no rule set. A slot
+    of the other player's own record changes nothing about them; one in the
+    other player's hand as THEY recorded it names nobody, so it may be about
+    them. The last case is the control."""
     async def go():
         sm = live.sm
         a, b = _steams()
         ids = await _players(sm, a, b)
-        key = "ranked_cardna_00000%d" % known
+        key = "ranked_cardna_00000%d" % n
         _ra, _rb, c = _pair()
-        dup = k.on_census(k.dup_record(), c)
-        if not known:
-            dup["hd"][2][6][4] = -1
+        dup, theirs = k.on_census(k.dup_record(), c), k.mirror(k.on_census(k.fixture_record("full_game"), c))
+        assert [e[2] for e in dup["hd"]] == [0, 1, 1, 0]                  # control: whose hands they are
+        assert {e[11] for e in dup["hd"] + theirs["hd"]} == {1}           # and nobody else sent any of them
+        if unnamed is not None:
+            (dup if record == "own" else theirs)["hd"][unnamed][6][4] = -1
         await _register(sm, k.census_dump(c.cards))
         await _store(sm, ids, a, b, key, dup)
-        await _store(sm, ids, b, a, key, k.mirror(dup))
+        await _store(sm, ids, b, a, key, theirs)
         await _match(sm, ids, a, b, key + "_r5", sc="off")
         _key, lo, hi = await _pair_of(sm, key)
         out = []
@@ -1101,6 +1129,62 @@ def test_a_flagged_card_finding_the_check_cannot_test_whole_has_no_answer(live, 
     assert first["unfound_at"] is None and first["flag_id"] is not None          # control: the first hand raised it
     assert later["unfound_rev"] == (revs.moved.ruleset.rev if known else None)
     assert later["unfound_at"] > later["computed_at"] == first["computed_at"]
+
+
+@pytest.mark.parametrize("n,known,seen_by_both,later_set", (
+    (0, False, False, "armed"), (1, True, False, "armed"), (2, False, True, "again"), (3, False, True, "armed"),
+    (4, False, False, "again")), ids=(
+    "no answer about the first player", "an answer", "an item that names nobody, another rule set",
+    "an item that names nobody, the same rule set", "no answer, another rule set"))
+def test_a_card_finding_about_one_player_keeps_the_other_ones_item(live, revs, n, known, seen_by_both, later_set):
+    """The first player's hand repeats a slot in their own record; at the next
+    judging the second player's does in theirs. The first player's item stays
+    where a slot of their other hand is not named, and goes where the check
+    answered for them. It stays only under the rule set it was written under,
+    also where the first player's record shows the second one's repeated slot
+    too, so that this item names nobody."""
+    def record(c, slots, unnamed=False):
+        rec = k.on_census(k.fixture_record("full_game"), c)
+        for j, sl in slots.items():
+            rec["hd"][j][6] = list(sl)
+        if unnamed:
+            rec["hd"][3][6][4] = -1
+        return rec
+
+    async def go():
+        sm, out = live.sm, []
+        a, b = _steams()
+        ids = await _players(sm, a, b)
+        key = "ranked_cardkp_00000%d" % n
+        _ra, _rb, c = _pair()
+        theirs = {1: (5, 6, 7, 5, 9)}
+        await _register(sm, k.census_dump(c.cards))
+        await _store(sm, ids, a, b, key, record(c, {0: (0, 1, 2, 3, 0)}))
+        await _store(sm, ids, b, a, key, k.mirror(record(c, {})))
+        await _match(sm, ids, a, b, key + "_r5", sc="off")
+        _key, lo, hi = await _pair_of(sm, key)
+        later = ((a, record(c, theirs if seen_by_both else {}, not known)), (b, k.mirror(record(c, theirs))))
+        for name, recs in (("armed", None), (later_set, later)):
+            if recs:                                        # one rule set judges a game again only where its inputs moved
+                await _exec(sm, "UPDATE card_games SET signature = NULL WHERE stable_game_key = :k", k=key)
+            for s, rec in recs or ():
+                await _exec(sm, "UPDATE card_evidence SET payload = CAST(:p AS jsonb) "
+                                "WHERE stable_game_key = :k AND seat_player_id = :s", p=json.dumps(rec), k=key, s=ids[s])
+            async with sm() as db:
+                st = await ce.evaluate_card_game(db, key, lo, hi, getattr(revs, name).ruleset)
+                await db.commit()
+            assert st[2] == 0 and st[3] is True, (name, st)
+            (f,) = await _rows(sm, "SELECT details FROM seat_evidence_findings WHERE domain = 'card' "
+                                   "AND scope = 'game' AND dedup_key = :k AND rule_id = :r",
+                               k=ce.game_key(key, lo, hi), r=k.ID_DUP)
+            out.append(_details(f["details"]))
+        return out, str(ids[a]) == str(lo)
+    (one, two), side = live.run(go())
+    kept, new = not known and later_set == "armed", 1 + seen_by_both
+    assert one["subject_is_lo"] == [side]
+    assert set(two["subject_is_lo"][:new]) == ({None, not side} if seen_by_both else {not side})
+    assert two["subject_is_lo"][new:] == ([side] if kept else [])
+    assert two["items"][new:] == (one["items"] if kept else []) and ("notes" in two) is kept
 
 
 def test_m3_the_oracle_differs_from_a_stale_store(live, revs):

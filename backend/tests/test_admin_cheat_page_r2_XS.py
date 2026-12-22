@@ -276,11 +276,13 @@ def test_xs_c12_a_rate_finding_that_marks_one_player_names_only_that_player():
     assert _marks(itb) == [("p1", False, None), ("p2", True, "marked")]
     assert itb["sentence"].startswith("PlayerB: shots that hit out of their shots against the other player")
     assert "PlayerA" not in itb["sentence"] and STEAM_A not in itb["sentence"]
-    # control: the opponent kinds mark the opponent and hold the subject as witness: both attributed, both named
-    for kind in ("sitting.binomial_vs_own", "sitting.step_ratio"):
-        op = _item(_sitting(kind), {"items": [dict(SIT_ITEM)]}, scope="sitting", dk=SIT_DK)
-        assert _marks(op) == [("p1", False, "witness"), ("p2", True, "marked")], kind
-        assert op["sentence"].startswith("PlayerA") and "PlayerB" in op["sentence"], (kind, op["sentence"])
+    # control: the opponent kind marks the opponent and holds the subject as witness: both attributed, both named
+    op = _item(_sitting("sitting.binomial_vs_own"), {"items": [dict(SIT_ITEM)]}, scope="sitting", dk=SIT_DK)
+    assert _marks(op) == [("p1", False, "witness"), ("p2", True, "marked")]
+    assert op["sentence"].startswith("PlayerA") and "PlayerB" in op["sentence"], op["sentence"]
+    # the step kind attributes nothing to anybody: neither is named
+    step = _item(_sitting("sitting.step_ratio"), {"items": [dict(SIT_ITEM)]}, scope="sitting", dk=SIT_DK)
+    assert _marks(step) == UNKNOWN and _no_player_named(step["sentence"]), step["sentence"]
 
 
 # -- C13: a sitting key whose day fails its form marks nobody -------------------------------------
@@ -344,9 +346,10 @@ def test_xs_c24_a_malformed_sitting_key_is_never_read_as_the_day():
         assert _no_player_named(s), (dk, s)
         assert s == ("One player: shots that hit out of their shots against the other player on ?, tested against "
                      "all players' games and above their own usual."), (dk, s)
-    # control: a key in the pass's form gives its day, also when it names nobody (a cut list)
-    cut = _item(rule, dict(det, truncated=True), scope="sitting", dk=SIT_DK)
-    assert cut["about_state"] == "unknown" and " on 2026-12-18, " in cut["sentence"]
+    # control: a key in the pass's form gives its day, also when it names nobody (a player who is not of the game)
+    dk = "%s|%s|2026-12-18" % (PA, PC)
+    other = _item(rule, det, scope="sitting", dk=dk)
+    assert other["about_state"] == "unknown" and " on 2026-12-18, " in other["sentence"]
 
 
 # -- C25: the page and the identity view read one stored value alike ------------------------------

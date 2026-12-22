@@ -534,7 +534,10 @@ def test_a8_shadow_then_posting_from_post_since_and_the_bot_prints_the_line(live
     det = se._jsonv(flags[0]["flag_details"])
     rule = revs.armed.ruleset.rule(tk.ID_GAP)
     want = revs.armed.ruleset.render_line(rule, se._jsonv(f2[new][0]["details"])["items"])
+    # the gap rule sets one player's figure against the other's: about both
+    want = "\n".join("(about both players, or not known which) " + said for said in want.split("\n"))
     assert det["line"] == want and det["rule_id"] == tk.ID_GAP
+    assert det["about_steam_ids"] == [None] * len(det["items"])
     assert det["rules_rev"] == revs.armed.ruleset.rev
     assert want.startswith("synthetic gap ")
     assert _bot_line()(flags[0]["flag_details"]) == want
@@ -1005,6 +1008,35 @@ def test_a_flagged_sitting_is_answered_for_the_player_it_names(live, revs, n, fi
     assert mark["unfound_at"] > mark["computed_at"] and mark["unfound_rev"] == (rev if judged else None)
 
 
+@pytest.mark.parametrize("first", (0, 1), ids=("first player", "second player"))
+def test_a_day_found_for_one_player_keeps_the_item_of_one_it_could_not_judge(live, revs, first):
+    """Found for both players of a day. Then one of them has no counters: the
+    day is found for the other alone, and both items stay, at a second run too,
+    with one line that says so. With counters again that are not high, the item
+    goes, and the line with it."""
+    a, b, c, d = ("10000000000079%d%d" % (first, i) for i in range(4))
+
+    async def go():
+        sm, out = live.sm, []
+        ids = await _players(sm, a, b, c, d)
+        await _shot_sitting(sm, ids, a, b, 2, "ka%d" % first, 3, HIGH, HIGH)
+        await _shot_sitting(sm, ids, c, d, 2, "kb%d" % first, 12, HIGH, HIGH)       # keeps the ladder's quantile high
+        for mine in (HIGH, None, None, LOW):
+            await _shots(sm, ids, a, b, *((mine, HIGH) if first == 0 else (HIGH, mine)))
+            s = await se.sitting_pass(sm, revs.rate)
+            assert s["rule_errors"] == 0, s
+            (f,) = await _sitting_found(sm, ids, a, b, tk.ID_RATE)
+            out.append(se._jsonv(f["details"]))
+        for x, y in ((a, b), (c, d)):                       # out of the ladder the other tests read
+            await _invalidate(sm, ids, x, y)
+        return out, str(ids[(a, b)[first]]) < str(ids[(b, a)[first]])
+    (both, kept, again, gone), side = live.run(go())
+    sides = [[it["subject_is_lo"] for it in det["items"]] for det in (both, kept, again, gone)]
+    assert sides == [[True, False], [not side, side], [not side, side], [not side]]
+    assert kept["items"][1] in both["items"] and again == kept
+    assert len(kept["notes"]) == 1 and "notes" not in both and "notes" not in gone
+
+
 async def _found_times(sm, ids, a, b, rule_id=tk.ID_STEP):
     """The pair's one finding of the rule: its id, its revision and its three times."""
     lo, hi = sorted([str(ids[a]), str(ids[b])])
@@ -1170,9 +1202,17 @@ def test_a_posted_finding_and_its_flag_stay_when_the_rule_no_longer_fires(live, 
         flag = await flags(sm, before[0]["flag_id"])
         await _invalidate(sm, ids, a, b)
         s = await se.sitting_pass(sm, revs.posting)
-        return before, flag, s, await _sitting_found(sm, ids, a, b, tk.ID_STEP), await flags(sm, before[0]["flag_id"])
-    before, flag, s, after, flag_after = live.run(go())
+        after = await _sitting_found(sm, ids, a, b, tk.ID_STEP)
+        return before, flag, s, after, await flags(sm, before[0]["flag_id"]), ids
+    before, flag, s, after, flag_after, ids = live.run(go())
     assert len(before) == 1 and before[0]["flag_id"] is not None and len(flag) == 1
+    # the finding keeps the player whose games were counted; the flag names
+    # nobody: the connection of either player moves what the step rule reads
+    det = json.loads(flag[0]["d"])
+    counted = [it["subject_is_lo"] for it in se._jsonv(before[0]["details"])["items"]]
+    assert counted and [it["subject_is_lo"] for it in det["items"]] == counted
+    assert det["about_steam_ids"] == [None] * len(counted) and "about player" not in det["line"]
+    assert det["line"].startswith("(this can come from either player's connection) ")
     assert s["rule_errors"] == 0
     assert [dict(r) for r in after] == [dict(r) for r in before]
     assert [dict(r) for r in flag_after] == [dict(r) for r in flag]

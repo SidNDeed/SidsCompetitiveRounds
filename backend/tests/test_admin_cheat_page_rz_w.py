@@ -146,8 +146,7 @@ def test_rz_a_sitting_sentence_says_who_what_when_and_against_what():
             "same numbers."), item
     assert line(step) == (
         "PlayerA's game on 2026-12-01: network updates received from PlayerB for the game's length, the average from "
-        "one game on against the one before it. PlayerB is named because PlayerB's game sent those updates; either "
-        "player's connection can cause this.")
+        "one game on against the one before it. This can come from either player's connection, so nobody is named.")
     assert "over the check's own windows" in cp.rule_sentence(step)
 
 
@@ -160,7 +159,8 @@ def test_rz_no_sentence_says_a_direction():
         rule.show = list(rule.show) + [("z", "z")]
         it = _item(rule, {"items": [{"subject_is_lo": True, "s": 1, "t": 99, "p": 0.9, "z": -8}]}, scope="sitting",
                    dk=SIT_DK)
-        assert it["sentence"].startswith("PlayerA") and not DIRECTION.search(it["sentence"]), it["sentence"]
+        who = "One player" if kind == "sitting.step_ratio" else "PlayerA"                   # a step names nobody
+        assert it["sentence"].startswith(who) and not DIRECTION.search(it["sentence"]), it["sentence"]
         assert not DIRECTION.search(cp.rule_sentence(rule)), cp.rule_sentence(rule)         # R29
 
 

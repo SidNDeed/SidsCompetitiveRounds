@@ -403,25 +403,38 @@ def budget_record(rec: dict, limit: int = RECORD_MAX_BYTES) -> str:
     return body
 
 
+# The lists a finding may hold beside its items, one entry per item:
+#   subject_is_lo  whom the check is about there (true: the pair's lower id), None
+#                  for both players or not known. A day's items hold this word
+#                  themselves, and there it is the player whose games were counted;
+#   at_least       the labels of the item's numbers that are lower bounds;
+#   relayed        whether the value stands in the other player's record, where
+#                  the check's rows are of either record (review_rules.evaluate_combat);
+#   kept           whether the item is kept from an earlier judging (with_unanswered).
+BESIDE = ("subject_is_lo", "at_least", "relayed", "kept")
+
+
 def bounded_details(details: dict) -> dict:
     """A finding's details, at most DETAILS_MAX_BYTES serialized. A cut finding
-    keeps, beside the items it keeps, their entries of `subject_is_lo` (whom
-    each item's row names) and of `at_least` (which of its numbers are lower
-    bounds), so a cut list never shifts either to another item."""
+    keeps, beside the items it keeps, their entries of the lists of BESIDE, so
+    a cut list never shifts one to another item. The items go from the end. The
+    notes stay whole, or go where the first item would not fit beside them."""
     body = _dumps(details)
     if len(body) <= DETAILS_MAX_BYTES:
         return details
     items = list(details.get("items") or [])
-    beside = {k: list(details[k]) for k in ("subject_is_lo", "at_least") if details.get(k)}
+    beside = {k: list(details[k]) for k in BESIDE if details.get(k)}
 
-    def cut():
-        return dict({"items": items, "truncated": True}, **{k: v for k, v in beside.items() if v})
+    def cut(n, notes):
+        out = dict({"items": items[:n], "truncated": True}, **{k: v[:n] for k, v in beside.items() if v[:n]})
+        return dict(out, notes=notes) if notes else out
 
-    while items and len(_dumps(cut())) > DETAILS_MAX_BYTES:
-        items.pop()
-        for v in beside.values():
-            del v[len(items):]
-    return cut()
+    notes, n = list(details.get("notes") or []), len(items)
+    if len(_dumps(cut(1, notes))) > DETAILS_MAX_BYTES:
+        notes = []
+    while n and len(_dumps(cut(n, notes))) > DETAILS_MAX_BYTES:
+        n -= 1
+    return cut(n, notes)
 
 
 # -- database passes (the worker; primary only) ------------------------------
@@ -513,7 +526,8 @@ def whom_named(details):
     """The sides a stored finding names (true: the pair's lower id), from its
     list `subject_is_lo` or from that word of each item; None where the list of
     items is cut or an item does not say it: the finding may then be about
-    either player."""
+    either player. In a day's finding the word means the player whose games were
+    counted, and so do the statement's rows it is held against."""
     stored = dict(_jsonv(details) or {})
     items = list(stored.get("items") or [])
     said = list(stored.get("subject_is_lo") or [it.get("subject_is_lo") for it in items])
@@ -530,13 +544,128 @@ def answered_about(rows, named) -> bool:
     return bool(mine) and all(oks and all(oks) for oks in mine)
 
 
+async def stored_findings(db, dedup) -> dict:
+    """The stored findings of one game's key: {rule id: (details, the id of the
+    flag it raised or None, the rule set it was written under)}."""
+    rows = (await db.execute(text(
+        "SELECT rule_id, details, flag_id, rules_rev FROM seat_evidence_findings "
+        "WHERE scope = 'game' AND dedup_key = :k"), {"k": dedup})).all()
+    return {r[0]: (r[1], r[2], r[3]) for r in rows}
+
+
+def row_reader(rs, build):
+    """A function that reads one rule's rows once more: (side, answered) of each
+    (review_rules.rows_answered). `build` makes the rows by subject; it is
+    called when the first rule is read, so a judging that asks for no rule
+    makes none."""
+    made = []
+
+    def read(rule):
+        if not made:
+            made.append(build())
+        return rr.rows_answered(rs, rule, made[0].get(rule.subject, ()))
+    return read
+
+
+def judged_rules(rs, ids, tally, stored, produced, rows_of) -> list:
+    """Of the rules `ids`, those this judging of one game answered for
+    (settle_unfound's `judged`). A rule whose flagged finding says of every item
+    whom it is about, and was not produced now, is answered for when every row
+    that may be about one of those players was; any other rule when it answered
+    every row. `stored`: the game's findings (stored_findings); `rows_of`:
+    row_reader's function."""
+    whole = answered_rules(tally, ids)
+    out = []
+    for rid in ids:
+        details, flag_id = stored.get(rid, (None, None))[:2]
+        named = whom_named(details) if flag_id is not None and rid not in produced else None
+        if rid in whole if named is None else answered_about(rows_of(rs.rule(rid)), named):
+            out.append(rid)
+    return out
+
+
+KEPT_NOTE = ("One or more items are kept from an earlier judging: this time the check could not be answered for "
+             "every part of the game or day that may be about the player they name.")
+KEPT_WORDS = "kept from an earlier judging"
+CUT_WORDS = "The list was cut: items left out may be about the other player."
+CUT_WINDOW = "The list was cut."                  # a card window counts one player's hands
+EITHER_LINE = "this can come from either player's connection"
+
+
+def _item_sides(details) -> list:
+    """The stored word of each item of a finding (true: the pair's lower id),
+    None where there is none: the player it is about, in a day's finding the
+    player whose games were counted (flag_sides turns that round for a flag)."""
+    items = list(details.get("items") or [])
+    said = list(details.get("subject_is_lo") or [it.get("subject_is_lo") for it in items])
+    return said if len(said) == len(items) else [None] * len(items)
+
+
+def with_unanswered(stored, det, answered, same_rev) -> dict:
+    """The details to store for a finding a judging produced (`det`): after its
+    own items those of the `stored` finding that name a player `det` has no item
+    of and for whom the check was not answered this time (`answered`, called
+    with the side), and a line that says so. A player the check did answer for
+    loses their item, and so does an item that names nobody.
+
+    The stored ones are kept only if they were written under the rule set of
+    this judging (`same_rev`): under another one the check may read another
+    value or say of the same row that it is about somebody else, and the stored
+    item would go on naming a player whom the check does not name any more.
+    Under one rule set the same row gets the same word again, unless the record
+    itself was replaced: the item can then stand twice, named and not, until the
+    check answers for the player.
+
+    The kept ones stand last, so a list that is too long loses them first
+    (bounded_details); the list `kept` beside the items says which they are. The
+    line stands only over a kept item; where none has room the finding says that
+    it is cut."""
+    was = dict(_jsonv(stored) or {})
+    items, sides, now = list(was.get("items") or []), _item_sides(was), set(_item_sides(det))
+    keep = set()
+    if same_rev:
+        keep = {s for s in set(sides) - now if isinstance(s, bool) and not answered(s)}
+    at = [j for j, side in enumerate(sides) if side in keep]
+    if not at:
+        return det
+    new = list(det["items"])
+    out = dict(det, items=new + [items[j] for j in at], notes=list(det.get("notes") or []) + [KEPT_NOTE],
+               kept=[False] * len(new) + [True] * len(at))
+    if "subject_is_lo" in det:                         # a sitting's items hold the word themselves
+        out["subject_is_lo"] = list(det["subject_is_lo"]) + [sides[j] for j in at]
+    for name, none in (("at_least", []), ("relayed", False)):
+        if was.get(name) or det.get(name):
+            old = list(was.get(name) or [none] * len(items))
+            out[name] = list(det.get(name) or [none] * len(new)) + [old[j] for j in at]
+    if was.get("truncated"):
+        out["truncated"] = True
+    out = bounded_details(out)
+    return out if len(out["items"]) > len(new) and out.get("notes") else dict(det, truncated=True)
+
+
+def with_unanswered_rows(stored, rule, det, rows_of, rev) -> dict:
+    """with_unanswered for a finding of one game: `stored`, the game's findings
+    (stored_findings); `rows_of`, row_reader's function; `rev`, the rule set of
+    this judging."""
+    details, _flag_id, was_rev = stored.get(rule.id, (None, None, None))
+    return with_unanswered(details, det, lambda side: answered_about(rows_of(rule), {side}), was_rev == rev)
+
+
+def _game_rows(rs, records, match, registry) -> dict:
+    """The rows a game rule ranges over, by subject, as review_rules.evaluate_game
+    makes them."""
+    cache = {}
+    return {"seat": [rm.Ctx(records, i, match, registry, rs.params, cache) for i in range(len(records))],
+            "game": [rm.Ctx(records, None, match, registry, rs.params, cache)]}
+
+
 async def settle_unfound(db, scope, keys, produced, rev, judged, errors) -> None:
     """After a judging of `keys` (finding keys of one scope): every flagged
     finding it produced (`produced`, (key, rule id)) is cleared of its mark,
     and every flagged finding of those keys it did not produce is marked.
 
     The mark names the revision only for a rule in `judged` (the caller's: the
-    rules that answered, answered_rules) and only when no check of the judging
+    rules that answered, judged_rules) and only when no check of the judging
     failed (`errors`, a count that does not say which check it was). Otherwise
     the mark holds the time alone: the finding was not produced, and nobody can
     say what the check would have answered. A mark that says the same already
@@ -559,16 +688,84 @@ def _with_marks(items, marks):
     return [{k: rm.at_least(v, k in low) for k, v in it.items()} for it, low in zip(items, marks)]
 
 
-def review_flag_payload(rs, rule, finding_id, details) -> dict:
+def flag_sides(rule, details) -> list:
+    """Whom the check is about on each item of a finding (true: the pair's lower
+    id), None where that is both players or not known. A day's item holds the
+    player whose games were counted; where the check is about their opponent
+    (review_measures.SITTING_ABOUT) it is turned round here."""
+    about = "subject" if rule.sitting is None else rm.SITTING_ABOUT.get(rule.sitting[0].name)
+    return [side == (about == "subject") if about and isinstance(side, bool) else None
+            for side in _item_sides(details)]
+
+
+def about_words(rule, steam_id, seen=False, hands=None) -> str:
+    """What a flag's line says of an item: whom it is about, and that a figure of
+    it is the other player's where the check, or the item (`seen`), shows that
+    one is. `hands`: the player whose card hands a window counted. A window is a
+    judgement of nobody, so it is said whose hands they were and no more."""
+    if hands is not None:
+        return "the hands of player %s were counted" % hands
+    kind = None if rule.sitting is None else rule.sitting[0].name
+    if steam_id is None:
+        either = kind in rm.SITTING_ABOUT and rm.SITTING_ABOUT[kind] is None
+        return EITHER_LINE if either else "about both players, or not known which"
+    if kind is not None:
+        turned = rm.SITTING_ABOUT.get(kind) == "opponent"
+        return "about player %s%s" % (steam_id, "; the games counted are the other player's" if turned else "")
+    return "about player %s%s" % (steam_id, "; a value is from the other player's record" if seen else "")
+
+
+def _line_order(sides, kept) -> list:
+    """The items in the order a flag's line shows them, which has room for some
+    only: a new one, the kept ones, one of each player first, then the other new
+    ones. Without a kept one the items' own order."""
+    old = [j for j, k in enumerate(kept) if k]
+    new = [j for j, k in enumerate(kept) if not k]
+    first = [j for i, j in enumerate(old) if sides[j] not in [sides[x] for x in old[:i]]]
+    return new[:1] + first + [j for j in old if j not in first] + new[1:]
+
+
+def window_player(dedup_key):
+    """The id of the player whose hands a card window's finding counted, from its
+    key (card_evidence.window_key); None for any other key."""
+    head, _sep, rest = str(dedup_key).partition("card win ")
+    return rest.split("|")[0] if rest and not head else None
+
+
+def review_flag_payload(rs, rule, finding_id, details, pair=None, hands=None) -> dict:
     """What a posted finding carries into flagged_matches: the rule id and
     revision, the rendered line (numbers and recorded text only), the items and,
-    where the finding has them, the two lists beside its items: `subject_is_lo`
-    (whom each item's row names) and `at_least` (which of its numbers are lower
-    bounds). A list that does not hold one entry per item is left out."""
+    where the finding has them, the lists beside its items (BESIDE). A list that
+    does not hold one entry per item is left out.
+
+    With `pair`, the two players' Steam ids with the lower player id's first, it
+    also says whom each item is about, which `subject_is_lo` cannot tell a
+    reader who has no player ids: `about_steam_ids`, one entry per item, None
+    for both or not known; and the same in words BEFORE each item of the line,
+    whose end the feed cuts. An item kept from an earlier judging says so there
+    too, and is among the items shown. A cut list says first that it was cut:
+    the players named are those of the items that are there. `hands`: the Steam
+    id of the player whose hands a card window counted."""
     items = list(details.get("items") or [])
-    beside = {k: list(details[k]) for k in ("subject_is_lo", "at_least")
-              if details.get(k) and len(details[k]) == len(items)}
-    line = rs.render_line(rule, _with_marks(items, beside.get("at_least")))
+    beside = {k: list(details[k]) for k in BESIDE if details.get(k) and len(details[k]) == len(items)}
+    marked = _with_marks(items, beside.get("at_least"))
+    kept, sides = beside.get("kept") or [False] * len(items), flag_sides(rule, details) if pair is not None else []
+    if pair is None and True not in kept:
+        line = rs.render_line(rule, marked)
+    else:
+        heads = [[KEPT_WORDS] if k else [] for k in kept]
+        if pair is not None:
+            lower, higher = pair
+            about = beside["about_steam_ids"] = [{True: lower, False: higher}.get(side) for side in sides]
+            named = rule.sitting is None and any(sid is not None for sid in about)
+            seen = rr.relayed_items(rule, details) if named else [False] * len(items)
+            for head, sid, far in zip(heads, about, seen):
+                head.append(about_words(rule, sid, far, hands))
+        said = ["%s%s" % ("(%s) " % "; ".join(head) if head else "", rs.render_line(rule, [it]))
+                for head, it in zip(heads, marked)]
+        order = _line_order(sides or _item_sides(details), kept)
+        lead = [CUT_WORDS if hands is None else CUT_WINDOW] if pair is not None and details.get("truncated") else []
+        line = "\n".join(lead + [said[j] for j in order[: rr._BOUNDS["render_items_max"]]])
     notes = details.get("notes") or []
     if notes:
         line = "\n".join([line] + [n for n in notes if n])
@@ -585,7 +782,7 @@ async def post_finding(db, finding_id: int, rs) -> str:
     only for a game that ended at or after the rule's `post_since`. Under the
     finding's row lock, so two passes cannot both insert. Returns what it did."""
     f = (await db.execute(text(
-        "SELECT id, rule_id, match_id, details, flag_id FROM seat_evidence_findings "
+        "SELECT id, rule_id, match_id, dedup_key, details, flag_id FROM seat_evidence_findings "
         "WHERE id = :i FOR UPDATE"), {"i": finding_id})).mappings().first()
     if f is None or f["match_id"] is None:
         return "no_match"
@@ -593,14 +790,16 @@ async def post_finding(db, finding_id: int, rs) -> str:
     if rule is None or rule.effect != "flag" or not rule.post:
         return "shadow"
     m = (await db.execute(text(
-        "SELECT m.series_id, m.ended_at, p1.steam_id s1, p2.steam_id s2 FROM matches m "
+        "SELECT m.series_id, m.ended_at, p1.steam_id s1, p2.steam_id s2, p1.id i1, p2.id i2 FROM matches m "
         "JOIN players p1 ON p1.id = m.player1_id JOIN players p2 ON p2.id = m.player2_id "
         "WHERE m.id = :m"), {"m": f["match_id"]})).mappings().first()
     if m is None:
         return "no_match"
     if rule.post_since is not None and m["ended_at"] < rule.post_since:
         return "shadow"
-    det = _dumps(review_flag_payload(rs, rule, f["id"], dict(_jsonv(f["details"]) or {})))
+    pair = (m["s1"], m["s2"]) if str(m["i1"]) < str(m["i2"]) else (m["s2"], m["s1"])
+    hands = {str(m["i1"]): m["s1"], str(m["i2"]): m["s2"]}.get(window_player(f["dedup_key"]))
+    det = _dumps(review_flag_payload(rs, rule, f["id"], dict(_jsonv(f["details"]) or {}), pair, hands))
     if f["flag_id"] is not None:
         # A reviewed flag keeps the details its verdict was given on. A change
         # of an open flag's details raises discord_evidence_revision and
@@ -745,8 +944,11 @@ async def evaluate_one(db, key: str, lo, hi, registry, rs) -> tuple:
         findings, _fired, errors = await asyncio.to_thread(
             rs.evaluate_game, records, dict(match), registry, None, tally)
         dedup = "%s|%s|%s" % (key, lo, hi)
+        stored = await stored_findings(db, dedup)
+        rows_of = row_reader(rs, lambda: _game_rows(rs, records, dict(match), registry))
         produced = set()
         for rule, det in findings:
+            det = with_unanswered_rows(stored, rule, det, rows_of, rev)
             fid = await upsert_finding(db, "game", dedup, rule.id, rev, match["id"], det)
             produced.add(rule.id)
             await post_finding(db, fid, rs)
@@ -755,8 +957,8 @@ async def evaluate_one(db, key: str, lo, hi, registry, rs) -> tuple:
             "DELETE FROM seat_evidence_findings WHERE scope = 'game' AND dedup_key = :k "
             "AND flag_id IS NULL AND NOT (rule_id = ANY(CAST(:ids AS varchar[])))"),
             {"k": dedup, "ids": sorted(produced) or [""]})
-        await settle_unfound(db, "game", [dedup], {(dedup, rid) for rid in produced}, rev,
-                             answered_rules(tally, flag_rule_ids(rs, "game")), errors)
+        judged = () if errors else judged_rules(rs, flag_rule_ids(rs, "game"), tally, stored, produced, rows_of)
+        await settle_unfound(db, "game", [dedup], {(dedup, rid) for rid in produced}, rev, judged, errors)
         evaluated = rev
     await db.execute(text(
         "UPDATE seat_evidence_games SET match_id = :m, signature = :s, processed_at = now(), "
@@ -825,6 +1027,10 @@ _SITTING_LEFT = text(
     "  AND substring(dedup_key from '[^|]*$') COLLATE \"C\" "
     "      >= to_char((now() AT TIME ZONE 'UTC')::date - CAST(:days_back AS int), 'YYYY-MM-DD') "
     "  AND NOT (dedup_key = ANY(CAST(:produced AS varchar[])))")
+# What one sitting rule has stored under the keys a run produced again.
+_SITTING_STORED = text(
+    "SELECT dedup_key, details, rules_rev FROM seat_evidence_findings "
+    "WHERE scope = 'sitting' AND rule_id = :rid AND dedup_key = ANY(CAST(:keys AS varchar[]))")
 _SITTING_UNFOUND = text(
     "UPDATE seat_evidence_findings SET "
     "  unfound_rev = CASE WHEN dedup_key = ANY(CAST(:answered AS varchar[])) THEN CAST(:rev AS varchar) END, "
@@ -861,17 +1067,40 @@ async def _sitting_rows(db, rs, rule, days_back, opened):
     return (await db.execute(text(sql), binds)).mappings().all()
 
 
+async def _sitting_judged(db, rs, rule, days_back) -> dict:
+    """Whose games the rule's statement could judge on the days from `days_back`
+    on, finding or not: {key: the sides (true: the pair's lower id)}."""
+    opened = LEVELS_OPEN.get(rule.sitting[0].name)
+    if opened is None:
+        return {}
+    rows = await _sitting_rows(db, rs, rule, days_back, opened)
+    return {key: set(_item_sides({"items": items})) for key, _mid, items in rs.sitting_items(rule, rows)}
+
+
+async def _sitting_details(db, rs, rule, days_back, found) -> list:
+    """(key, match id, details) of each finding the run produced (`found`:
+    sitting_items), with the items kept that with_unanswered keeps. The days are
+    judged a second time, with the levels open, only where a stored finding of
+    one of those keys names a player the run has no item of."""
+    rows = (await db.execute(
+        _SITTING_STORED, {"rid": rule.id, "keys": [key for key, _mid, _items in found]})).all() if found else []
+    stored, revs = {r[0]: _jsonv(r[1]) or {} for r in rows}, {r[0]: r[2] for r in rows}
+    judged = {}
+    if any(set(_item_sides(stored.get(key) or {})) - set(_item_sides({"items": items})) - {None}
+           for key, _mid, items in found):
+        judged = await _sitting_judged(db, rs, rule, days_back)
+    return [(key, mid, with_unanswered(stored.get(key), {"items": items},
+                                       lambda side, key=key: side in judged.get(key, ()), revs.get(key) == rs.rev))
+            for key, mid, items in found]
+
+
 async def _sitting_answered(db, rs, rule, days) -> list:
     """The keys of the rule's flagged findings on the days of `days` (the binds
     of the removal) that the run did not produce and that its statement could
     judge for every player the finding names; for both where the finding does
     not say. With no such finding nothing further is read."""
     left = (await db.execute(_SITTING_LEFT, days)).all()
-    opened = LEVELS_OPEN.get(rule.sitting[0].name)
-    if not left or opened is None:
-        return []
-    rows = await _sitting_rows(db, rs, rule, days["days_back"], opened)
-    judged = {key: {it["subject_is_lo"] for it in items} for key, _mid, items in rs.sitting_items(rule, rows)}
+    judged = await _sitting_judged(db, rs, rule, days["days_back"]) if left else {}
     return [key for key, named, sides in ((k, whom_named(det), judged.get(k, set())) for k, det in left)
             if len(sides) == SEATS or (named is not None and named <= sides)]
 
@@ -893,8 +1122,10 @@ async def sitting_pass(session_factory, state=None) -> dict:
     finding stands as last judged until the purge. A posted finding is never
     removed: one on those days that the statement did not return is marked, with
     the revision only where the statement could judge it (_sitting_answered),
-    and one it returned is cleared of its mark. Nor is a finding of a rule this
-    revision does not have.
+    and one it returned is cleared of its mark. One it returned for one player
+    alone keeps the item of the other where the statement could not judge them
+    (_sitting_details). Nor is a finding removed of a rule this revision does
+    not have.
 
     Runs at most every SITTING_PASS_EVERY_S seconds in a process; a call
     inside that time returns {"skipped": 1} and judges nothing. `evaluated`
@@ -916,9 +1147,9 @@ async def sitting_pass(session_factory, state=None) -> dict:
                 days_back = rule.sitting[1]["window_days"] - 1
                 rows = await _sitting_rows(db, rs, rule, days_back, {})
                 produced = []
-                for dedup, mid, items in rs.sitting_items(rule, rows):
-                    fid = await upsert_finding(db, "sitting", dedup, rule.id, rs.rev, mid,
-                                               {"items": items})
+                found = rs.sitting_items(rule, rows)
+                for dedup, mid, det in await _sitting_details(db, rs, rule, days_back, found):
+                    fid = await upsert_finding(db, "sitting", dedup, rule.id, rs.rev, mid, det)
                     await post_finding(db, fid, rs)
                     produced.append(dedup)
                 days = {"rid": rule.id, "days_back": days_back, "produced": produced}

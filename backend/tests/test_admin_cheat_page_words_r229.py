@@ -98,12 +98,22 @@ def test_words_the_opponent_is_named_with_the_reason():
 def test_words_a_step_sentence_says_whose_updates_they_are():
     assert _line(_step(), steps=1) == (
         "PlayerA's game on 2026-12-18: network updates received from PlayerB for the game's length, the average from "
-        "one game on against the one before it. PlayerB is named because PlayerB's game sent those updates; either "
-        "player's connection can cause this.")
+        "one game on against the one before it. This can come from either player's connection, so nobody is named.")
+
+
+def test_words_a_step_finding_names_nobody_and_says_why_once():
+    one = _found(_step(), {"subject_is_lo": True, "steps": 1})
+    two = _found(_step(), {"subject_is_lo": True, "steps": 1}, {"subject_is_lo": False, "steps": 2})
+    for it, lines in ((one, 1), (two, 2)):
+        s = it["sentence"]
+        assert it["about_state"] == "unknown" and "PlayerA" not in s and "PlayerB" not in s, s
+        assert s.count("network updates received from the other player") == lines, s
+        assert s.count("is named") == 1 and s.endswith(
+            ". This can come from either player's connection, so nobody is named."), s
 
 
 def test_words_a_finding_that_names_nobody_gives_no_reason_for_a_name():
-    for rule in (_binomial(), _step()):
+    for rule in (_binomial(), _rate()):
         it = _found(rule, {"subject_is_lo": True, "z": -3, "steps": 1}, dk="%s|%s|2026-12-18" % (PA, PC))
         assert it["about_state"] == "unknown" and it["sentence"].startswith("One player"), it["sentence"]
         assert " is named" not in it["sentence"] and "PlayerA" not in it["sentence"], it["sentence"]
@@ -121,7 +131,7 @@ def test_words_two_items_say_both_countings_first_and_the_reason_once():
 
 def test_words_the_rule_sentence_says_why_an_opponent_is_named_where_the_check_is_about_one():
     for kind, about, pair in (("sitting.rate_vs_own", "subject", HITS), ("sitting.binomial_vs_own", "opponent", BLOCKS),
-                              ("sitting.step_ratio", "opponent", UPDATES)):
+                              ("sitting.step_ratio", None, UPDATES)):
         rule = _rule(kind, pair)
         assert cp.rule_about(rule) == about
         assert (" is named, as the one" in cp.rule_sentence(rule)) is (about == "opponent"), cp.rule_sentence(rule)

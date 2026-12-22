@@ -74,6 +74,11 @@ def _suspects(reason: str, details: dict, row) -> list[str]:
         return suspects
     if reason in ("short_duration_pattern", "suspected_speedhack"):
         return [row["p1_steam_id"], row["p2_steam_id"]]
+    if reason == "review":
+        # whom the posted items are about (seat_evidence.review_flag_payload);
+        # a flag written before that list was, or about nobody known, has none
+        about = details.get("about_steam_ids") or []
+        return [sid for sid in (row["p1_steam_id"], row["p2_steam_id"]) if sid in about]
     return []
 
 

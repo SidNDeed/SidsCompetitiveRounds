@@ -1192,20 +1192,38 @@ REPORT_PICKS = tuple("b4.report.picks." + part + "." + side
 
 
 class CardCtx:
-    """One row of one card subject; `i` keys the evaluator's memo."""
+    """One row of one card subject; `i` keys the evaluator's memo. `is_lo`:
+    whether the player the row names is the lower id of the game's pair, None
+    for a row that names nobody."""
 
-    __slots__ = ("i", "row")
+    __slots__ = ("i", "row", "is_lo")
 
-    def __init__(self, i, row):
+    def __init__(self, i, row, is_lo=None):
         self.i = i
         self.row = row
+        self.is_lo = is_lo
 
 
 def card_subjects(view, windows=()) -> dict:
+    """The rows each card subject evaluates over. A phase names the player whose
+    pick phase it is, a record its recorder. A hand names its dealer only when
+    it is the recorder's own and the record says that its cards and its pick
+    came from the recorder's own game (b4.hand.ds0 is 0). The other player's
+    hand is measured against the recorder's own slot count, card names and deal
+    profile, so a difference there may be the recorder's; and a card or a pick
+    that another actor sent is kept in the hand it reached. Every other row
+    names nobody."""
     out = {s: [] for s in CARD_SUBJECTS}
-    for name, rows in (("card.hand", view.get("hands", ())), ("card.phase", view.get("phases", ())),
-                       ("card.record", view.get("records", ())), ("card.pair", view.get("pairs", ()))):
-        out[name] = [CardCtx((name, j), r) for j, (r, _m) in enumerate(rows)]
+    facts = {rf.seat: rf for rf in view.get("facts", ())}
+    pair = [str(p) for rf in facts.values() for p in (rf.seat, rf.other)]
+    named = {"card.hand": [(r, m["dealer"] if m["w"] == 0 and r["b4.hand.ds0"] == 0 else None)
+                           for r, m in view.get("hands", ())],
+             "card.phase": [(r, facts[m["recorder"]].player(m["w"])) for r, m in view.get("phases", ())],
+             "card.record": [(r, m["recorder"]) for r, m in view.get("records", ())]}
+    for name, rows in named.items():
+        out[name] = [CardCtx((name, j), r, None if who is None else all(str(who) <= p for p in pair))
+                     for j, (r, who) in enumerate(rows)]
+    out["card.pair"] = [CardCtx(("card.pair", j), r) for j, (r, _m) in enumerate(view.get("pairs", ()))]
     if view.get("game") is not None:
         out["card.game"] = [CardCtx(("card.game", 0), view["game"])]
     out["card.window"] = [CardCtx(("card.window", j), w) for j, w in enumerate(windows)]
@@ -1231,6 +1249,24 @@ MEASURES = {
                    + tuple("b4.rar." + part + "." + name for part in ("obs", "exp", "var", "dev")
                            for name in RARITIES),
 }
+
+
+# Whom a measure's value DESCRIBES, in combat_measures' words: `row`, the player
+# the row names (card_subjects; every one of them stands in that player's own
+# record); `none`, nobody (it says how the record was made). A measure without an entry is open
+# and names nobody: either seat's game can move it, somebody else may have made
+# the card or sent the pick (a deal another actor opened counts in b4.ph.dvp),
+# it is the recorder's own setting beside another's hand (b4.hand.n_exp), or it
+# is about both players.
+MEASURE_ABOUT = dict.fromkeys((
+    "b4.hand.recorder", "b4.hand.meas", "b4.hand.phase", "b4.hand.deal", "b4.hand.n_reg",
+    "b4.hand.notrun", "b4.hand.eligible", "b4.ph.recorder", "b4.ph.phase", "b4.ph.role",
+    "b4.ph.last", "b4.rec.index", "b4.rec.inc", "b4.rec.conflict", "b4.rec.census",
+    "b4.rec.hands", "b4.rec.cut", "b4.rec.notrun_hands", "b4.rec.uncovered"), "none")
+MEASURE_ABOUT.update(dict.fromkeys((
+    "b4.hand.n", "b4.hand.size", "b4.hand.notpool", "b4.hand.dup", "b4.hand.heldrej", "b4.hand.w0",
+    "b4.hand.spx", "b4.hand.spo", "b4.hand.picked", "b4.pick.out", "b4.pick.slot",
+    "b4.rec.unreg"), "row"))
 
 
 # -- the coverage catalog ------------------------------------------------------------

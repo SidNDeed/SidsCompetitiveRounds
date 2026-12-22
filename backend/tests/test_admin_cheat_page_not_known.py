@@ -47,6 +47,8 @@ LEVEL = ["rec.a2sum.%s.%s" % (s, f) for s in ("a2s", "a2p", "a2m", "a2n")
          for f in ("n", "mean", "sd", "up_mean", "up_sd", "skip")]
 SOURCES = ["rec.bsrc." + k for k in ("right", "echo", "charge", "card", "revive", "abs_right", "abs_echo", "abs_charge",
                                      "abs_card", "abs_revive", "abs_unsure")]
+THIRD = ["rec.a3_tot.a1m_short", "rec.a3_tot.a1n_short", "rec.a3_tot.plain", "rec.a3_tot.plain_turn",
+         "rec.vchg.caused", "b1.react.first", "b1.react.aim_on"]
 
 
 def _numbers(details, *measures, dk=COMBAT_DK, domain="combat"):
@@ -65,7 +67,7 @@ def _said(measure, value, **over):
 def test_the_table_holds_every_measure_that_answers_not_known_and_no_other():
     assert {n: old for n, (old, _w) in cp.NO_READING.items() if old is not None} == OLD_NUMBER
     null_only = sorted(n for n, (old, _w) in cp.NO_READING.items() if old is None)
-    assert null_only == sorted(NULL_ONLY + AIM + LEVEL + SOURCES)
+    assert null_only == sorted(NULL_ONLY + AIM + LEVEL + SOURCES + THIRD)
     # a measure stands in one row only: a later row would replace the earlier one's words
     named = [n for _why, _old, names in cp._NO_READING for n in names]
     assert len(named) == len(set(named)) == len(cp.NO_READING)
@@ -110,6 +112,10 @@ def test_the_cause_is_said_where_it_is_known():
     assert _said("b5.ctl.press", None)[0] == "not known (the block was never sent)"
     assert _said("rec.tb_tot.real", None)[0] == "not known (the game had more points than the record lists)"
     assert _said("ic.seat.ser_rate_end", 0)[0] == "not known (the rate was not read)"
+    # both causes of the null are named where the null cannot tell them apart
+    assert _said("b1.react.first", None)[0] == "not known (no such moment was seen, or not at an even pace)"
+    assert _said("b1.react.err", 3142)[0] == "not known (the aim was not measured, or not at an even pace)"
+    assert _said("rec.a3_tot.plain_turn", None)[0] == "not known (no such change, or this record does not hold it)"
     # these measures' own words give the cause already
     assert _said("rec.tot_o.emit", None)[0] == _said("rec.b5_tot.own_gaps_below_cd", 0)[0] == "not known"
 
@@ -205,7 +211,6 @@ def test_the_names_do_not_turn_with_the_places_of_the_game():
 
 
 @pytest.mark.parametrize("over", [
-    {"details": {"truncated": True}},                                    # a cut list says nothing of what it lost
     {"details": {"subject_is_lo": [True, True]}},                        # not one entry per item
     {"details": {"subject_is_lo": [1]}}, {"details": {"subject_is_lo": "true"}},
     {"dk": "combat key1|%s|%s" % (PB, PA)},                              # the key's lower id does not come first

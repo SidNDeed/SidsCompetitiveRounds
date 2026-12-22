@@ -2461,8 +2461,8 @@ def row_player_is_lo(ctx):
 # Whom one measure speaks about:
 #   row     the player its row names;
 #   other   the other player of the game;
-#   open    not decided: it compares the two games, or a cause in either of them
-#           moves it;
+#   open    not decided: it compares the two games, or a cause in either of them,
+#           or in the connection between them, moves it;
 #   none    nobody: it says how the record was made.
 # Without an entry here a measure speaks about the row's player where the row is
 # that player's own, and is open where the row holds facts about both.
@@ -2473,7 +2473,7 @@ MEASURE_ABOUT = {
     "rec.b5_tot.own_gaps_below_cd": "row",
     "rec.b5_tot.other_blocks": "other", "rec.b5_tot.other_gaps_below_cd": "other",
     "rec.p3n.seen": "other", "rec.p3n.steer": "other", "rec.p3n.edge": "other",
-    "rec.p3n.target": "other", "rec.p3n.sync": "other",
+    "rec.p3n.target": "other",
     "rec.caps": "none", "rec.t0": "none", "rec.t0_src": "none", "rec.l_hat": "none",
     "rec.frame_p50_us": "none", "rec.listed": "none", "rec.faults": "none",
     # a block as the two games saw it, and the shooter's copy of it: either game
@@ -2509,6 +2509,41 @@ MEASURE_ABOUT.update({"rec.%s.%s" % (BLOCK_SOURCE_KEY, _fd[0]): "row" for _fd in
 MEASURE_ABOUT.update({"rec.%s.%s" % (A3_TOTAL_KEY, _f): "none" for _s, _f in WA3["short"]})
 MEASURE_ABOUT.update({"rec.%s.%s" % (A3_TOTAL_KEY, _f): "row" for _f in (PLAIN_RUNS, PLAIN_TURN)})
 MEASURE_ABOUT["rec.vchg.caused"] = "row"
+# Values computed from BOTH records of one gun: a message that was lost, or a
+# moment that came late, moves them as much as what either player did. The names
+# are made from the layout's own fields and the comparison's own tables, as the
+# measures are, so a field added there is open here too.
+MEASURE_ABOUT.update(dict.fromkeys(
+    ["b2.stat.d_" + _fd[0] for _fd in SPEC["gun_s"][3] if _fd[0] != "pt"]
+    + ["b2.shot." + _d for _d in SHOT_COMPARED.values()] + ["b2.refill.d_" + _k for _k in CLOCKS]
+    + ["b2.stat.fields_differing", "b2.cycle.partner_absent", "b2.shot.absent", "b2.refill.d_st_end",
+       "b2.refill.owner_only_units", "b2.refill.meas_only_units", "b2.atk.d_count", "b2.direction.case", "b2.direction.differs_by",
+       "b2.totals.d_units", "b1.hist.compatible"], "open"))
+# Times that are not on the row's player's own clock: on the shared server clock,
+# between two stamps of which each seat estimates its own, or on the game clock or
+# the stopwatch of the seat that recorded the other player. A regeneration's two
+# times are open on every row: their names do not say whose record it is.
+MEASURE_ABOUT.update(dict.fromkeys((
+    "tb.point.srv", "tb.point.srv_real", "rec.tb_tot.srv", "b5.ctl.press_after_shot", "b2.refill.meas_rl_g",
+    "b2.refill.meas_rl_r", "b2.regen.gap_g", "b2.regen.gap_r"), "open"))
+# What the recorder's own connection moves in its account of the other player's
+# bullets (the client's CombatEvidence.cs):
+#   b3.top  the recorder's copy of a bullet flew on by itself until the owner's
+#           message came. `dt` is how much later that message came than the one
+#           before it; the residual is taken over that time as a free flight, so
+#           a wall met in it is a residual too; and the rows listed are those with
+#           the largest residual, so what is said of them follows it (HitBody,
+#           DrainResiduals, TopInsert);
+#   b3.hm   the turn between two packages RECEIVED over the time the later one
+#           states for itself. Packages are not sent again: with one lost, the
+#           turn of two steps stands over the time of one (SyncRead,
+#           DrainPackages, HomingRatio). How many came is the same matter, and
+#           `b3.counts` holds that count (`sync`).
+MEASURE_ABOUT.update(dict.fromkeys((
+    "b3.top.d_perp", "b3.top.d_along", "b3.top.ang", "b3.top.dt", "b3.top.speed", "b3.top.mask", "b3.hm.ratio_pm",
+    "b3.hm.packages", "b3.hm.max_ratio_pm", "b3.hm.hist", "b3.counts", "rec.p3n.sync"), "open"))
+# Whose record the row stands in: nobody's doing.
+MEASURE_ABOUT.update(dict.fromkeys(("b2.cycle.account", "b1.react.account", "b2.ivl.account"), "none"))
 ROLE_ABOUT = {"own": "row", "hit": "open", "recorder": "open"}
 
 
@@ -2518,12 +2553,23 @@ def measure_about(subject, name) -> str:
     return MEASURE_ABOUT.get(name, ROLE_ABOUT[row_player_role(subject)])
 
 
-def finding_about(subject, names) -> str:
-    """Whom a check speaks about whose condition reads the measures `names`: row
-    or other when every one of them that speaks about a player says the same,
-    open in every other case."""
-    said = {measure_about(subject, name) for name in names} - {"none"}
-    return said.pop() if len(said) == 1 else "open"
+# Where a value about the row's player stands in the OTHER player's record: on
+# every row of the first list's subjects, and for the names of the second. A row
+# of the third list's subjects says it itself (`account`: self or meas).
+SEEN_SUBJECTS = ("combat.b3", "combat.top", "combat.tbounce", "combat.homing")
+SEEN_MEASURES = frozenset(["b2.stat.meas." + _fd[0] for _fd in SPEC["gun_s"][3] if _fd[0] != "pt"]
+                          + ["b2.refill.meas_rl_s", "b1.hist.meas_volleys", "b3.bounce.meas_gap"])
+ACCOUNT_SUBJECTS = ("combat.cycle", "combat.regen", "combat.react", "combat.interval")
+
+
+def measure_relayed(subject, name, account=None) -> bool:
+    """Whether what measure `name` says about a player on a row of `subject`
+    stands in the other player's record. `account`: the row's own word, for the
+    subjects whose rows are of either record; without it the answer there is
+    false, which is no proof of the player's own record."""
+    about = measure_about(subject, name)
+    seen = subject in SEEN_SUBJECTS or name in SEEN_MEASURES or (subject in ACCOUNT_SUBJECTS and account == "meas")
+    return about == "other" or (about == "row" and seen)
 
 
 def about_is_lo(ctx, about):

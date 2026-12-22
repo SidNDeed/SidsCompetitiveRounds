@@ -161,9 +161,9 @@ def test_a_combat_flag_is_answered_for_the_player_it_names(live, pair, aims, nam
 
 
 def test_the_identity_lane_waits_for_both_records(live, pair):  # noqa: F811
-    """An identity finding stores the place of a record and no player, and that place
-    is proved for the last judging alone: with one record open there is no
-    answer, whichever record it is."""
+    """An older identity finding holds the place of a record and no word of the
+    player it is about, and that place is proved for the last judging alone:
+    with one record open there is no answer, whichever record it is."""
     lo, hi, rid = pair.lo, pair.hi, t.RULES["identity"][0].id
 
     async def go():

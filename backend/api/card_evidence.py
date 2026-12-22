@@ -543,17 +543,23 @@ async def upsert_card_finding(db, scope, dedup_key, rule_id, rules_rev, match_id
     return int(row[0])
 
 
-async def _post_findings(db, findings, dedup_of, rs, match_id) -> tuple:
+async def _post_findings(db, findings, dedup_of, side_of, kept, rs, match_id) -> tuple:
     """Upsert one finding per (dedup key, rule) the evaluation produced and
-    post those the revision arms. Returns (count, produced (scope, key, rule
-    id))."""
+    post those the revision arms. Beside its items a finding holds
+    `subject_is_lo`, one entry per item: whom the check speaks about there
+    (`side_of`, from the rule and the row's key). A game's finding keeps what
+    `kept` (from the rule and the new details) says it must. Returns (count,
+    produced (scope, key, rule id))."""
     grouped = {}
     for rule, items in findings:
         for k, item in items:
-            grouped.setdefault((dedup_of(k), rule), []).append(item)
-    for (dedup, rule), items in sorted(grouped.items(), key=lambda x: (x[0][0][1], x[0][1].id)):
+            grouped.setdefault((dedup_of(k), rule), []).append((item, side_of(rule, k)))
+    for (dedup, rule), found in sorted(grouped.items(), key=lambda x: (x[0][0][1], x[0][1].id)):
         scope, key = dedup
-        fid = await upsert_card_finding(db, scope, key, rule.id, rs.rev, match_id, {"items": items})
+        det = {"items": [it for it, _s in found], "subject_is_lo": [s for _it, s in found]}
+        if scope == "game":
+            det = kept(rule, det)
+        fid = await upsert_card_finding(db, scope, key, rule.id, rs.rev, match_id, det)
         await se.post_finding(db, fid, rs)
     return len(grouped), {(d[0], d[1], rule.id) for (d, rule) in grouped}
 
@@ -610,7 +616,12 @@ async def _evaluate(db, rs, view, touched, key, lo, hi, match_id) -> tuple:
     if notes:
         findings = [(rule, [(k, dict(it, notes=[ln for _r, ln in notes])) for k, it in items])
                     for rule, items in findings]
-    fired, produced = await _post_findings(db, findings, dedup_of, rs, match_id)
+    row_of = {ctx.i: ctx for rows in subjects.values() for ctx in rows}
+    stored = await se.stored_findings(db, game_dedup[1])
+    rows_of = se.row_reader(rs, lambda: subjects)
+    fired, produced = await _post_findings(
+        db, findings, dedup_of, lambda rule, k: rr.row_side(rule, row_of[k]),
+        lambda rule, det: se.with_unanswered_rows(stored, rule, det, rows_of, rs.rev), rs, match_id)
     own = ([game_dedup] if view is not None else []) + [("sitting", w) for w in sorted(owned)]
     prefixes = {window_key(s, src, cov, p, "") for s, _d, src, cov, p, _r in touched}
     await _retire_findings(db, rs.rev, produced, own,
@@ -618,15 +629,16 @@ async def _evaluate(db, rs, view, touched, key, lo, hi, match_id) -> tuple:
                            stale_prefixes=prefixes)
     # The flagged ones stand and are marked (seat_evidence.settle_unfound): the
     # game's when its view was derived, for the card rules judged on a game that
-    # answered every row (a stored card finding does not say whom it is about,
-    # so one open row leaves it without an answer). A window is judged on the
-    # days read so far under this revision, which need not be all of them, so no
-    # window rule is answered for.
+    # answered for the player the finding names, or for every row where it does
+    # not say (seat_evidence.judged_rules). A window is judged on the days read
+    # so far under this revision, which need not be all of them, so no window
+    # rule is answered for.
     if view is not None:
-        judged = se.answered_rules(tally, [
-            r.id for r in rs.rules if r.scope == "card" and r.effect == "flag" and r.subject != cm.WINDOW_SUBJECT])
-        await se.settle_unfound(db, "game", [game_dedup[1]],
-                                {(kk, rid) for s, kk, rid in produced if s == "game"}, rs.rev, judged, errors)
+        here = {(kk, rid) for s, kk, rid in produced if s == "game"}
+        judged = () if errors else se.judged_rules(rs, [
+            r.id for r in rs.rules if r.scope == "card" and r.effect == "flag" and r.subject != cm.WINDOW_SUBJECT],
+            tally, stored, {rid for _kk, rid in here}, rows_of)
+        await se.settle_unfound(db, "game", [game_dedup[1]], here, rs.rev, judged, errors)
     await se.settle_unfound(db, "sitting", owned,
                             {(kk, rid) for s, kk, rid in produced if s == "sitting"}, rs.rev, (), errors)
     return fired, errors

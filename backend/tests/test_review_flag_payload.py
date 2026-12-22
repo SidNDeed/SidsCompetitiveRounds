@@ -12,6 +12,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "api"))
 sys.path.insert(0, HERE)
 
+import flag_evidence as fe  # noqa: E402
 import review_measures as rm  # noqa: E402
 import review_rules as rr  # noqa: E402
 import seat_evidence as se  # noqa: E402
@@ -83,6 +84,14 @@ def test_a_finding_without_the_lists_gives_the_payload_it_gave_before():
     assert _payload({"items": items, "notes": ["a note", None, ""], "truncated": True}) == {
         "rule_id": _Rule.id, "rules_rev": "made-up", "line": "n 1 f 0.5 w word z 2\na note", "items": items,
         "seat_finding_id": 7, "truncated": True}
+
+
+@pytest.mark.parametrize("details,named", [
+    ({"about_steam_ids": ["7002", None, "7002"]}, ["7002"]), ({"about_steam_ids": ["7002", "7001"]}, ["7001", "7002"]),
+    ({"about_steam_ids": [None]}, []), ({"about_steam_ids": ["7009"]}, []),
+    ({"line": "n 1", "subject_is_lo": [True]}, [])])                 # a flag written before the list was
+def test_the_feed_names_whom_the_posted_items_are_about(details, named):
+    assert fe._suspects("review", details, {"p1_steam_id": "7001", "p2_steam_id": "7002"}) == named
 
 
 def test_a_list_that_does_not_hold_one_entry_per_item_is_left_out():

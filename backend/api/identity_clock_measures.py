@@ -175,12 +175,14 @@ def icm_fit_all(samples: list) -> dict:
 
 class IcCtx:
     """One subject: a seat record (`r`, `other`) or one point (`own`, `seen`).
-    `i` is the memo key, unique within one evaluation."""
+    `i` is the memo key, unique within one evaluation. `is_lo`: whether the
+    seat it is about is the lower id of the pair."""
 
-    __slots__ = ("i", "r", "other", "regs", "own", "seen", "seat")
+    __slots__ = ("i", "r", "other", "regs", "own", "seen", "seat", "is_lo")
 
-    def __init__(self, i, r=None, other=None, regs=None, own=None, seen=None, seat=None):
+    def __init__(self, i, r=None, other=None, regs=None, own=None, seen=None, seat=None, is_lo=None):
         self.i = i
+        self.is_lo = is_lo
         self.r = r
         self.other = other
         self.regs = regs
@@ -209,7 +211,8 @@ def icm_subjects(records: list, regs: dict) -> dict:
     seats, points = [], []
     for idx, r in enumerate(records):
         other = by_seat.get(r["other"])
-        seats.append(IcCtx(("seat", idx), r=r, other=other, regs=regs, seat=idx))
+        seats.append(IcCtx(("seat", idx), r=r, other=other, regs=regs, seat=idx,
+                           is_lo=str(r["seat"]) < str(r["other"])))
     for idx, r in enumerate(records):
         own = icm_points_by_ps(r["rec"], "pt_s")
         other = by_seat.get(r["other"])
@@ -218,7 +221,8 @@ def icm_subjects(records: list, regs: dict) -> dict:
             o, s = own.get(ps), seen.get(ps)
             if o is None and s is None:
                 continue
-            points.append(IcCtx(("point", idx, ps), own=o, seen=s, regs=regs, seat=idx))
+            points.append(IcCtx(("point", idx, ps), own=o, seen=s, regs=regs, seat=idx,
+                                is_lo=str(r["seat"]) < str(r["other"])))
     for idx, r in enumerate(records):
         if r["other"] in by_seat:
             continue
@@ -226,7 +230,7 @@ def icm_subjects(records: list, regs: dict) -> dict:
             if d is None:
                 continue
             points.append(IcCtx(("about_other", idx, ps), own=None, seen=d, regs=regs,
-                                seat=None))
+                                seat=None, is_lo=str(r["other"]) < str(r["seat"])))
     return {"ic.seat": seats, "ic.point": points}
 
 
@@ -930,6 +934,42 @@ def icm_pt_wall_minus_game(ctx, p):
     if ctx.own is None:
         return None
     return _diff(icm_known(ctx.own["wall_ms"]), icm_known(ctx.own["th_ms"]))
+
+
+# -- whom a measure speaks about --------------------------------------------------
+#
+# The words are combat_measures' own and say whom the value DESCRIBES, not whose
+# record holds it: `row`, the seat the row is about; `other`, the other seat of
+# the pair; `none`, nobody (it says how the record was made). A measure without
+# an entry is open and names nobody: it sets what one seat's game says against
+# what the other's says, it runs on both seats' clocks or on Photon's, or
+# the connection of the seat that recorded it moves it (a time between two
+# packages it received, or a place it knew only once the package had come).
+MEASURE_ABOUT = dict.fromkeys(["ic.seat." + _n for _n in (
+    "index", "record_conflict", "asm_omitted", "ldir_truncated", "points_unpaired",
+    "points_over_cap", "cost_faults", "omitted", "gclk_pairs", "gclk_span_ms", "tdg_n")]
+    + ["ic.seat.fit_%s_%s" % (_c, _n) for _c in ICM_CLOCKS for _n in ("points", "span_ms")]
+    + ["ic.point." + _n for _n in ("seat", "index", "paired")], "none")
+MEASURE_ABOUT.update(dict.fromkeys(["ic.seat." + _n for _n in (
+    "build_registered", "build_source", "build_header_match", "chk_runs", "chk_findings",
+    "chk_not_run", "chk_boots", "chk_first_change_moment", "proc_not_run_total",
+    "proc_findings_total", "plug_count", "plug_names", "asm_total", "asm_dynamic", "asm_added",
+    "asm_removed", "asm_origin_other", "asm_origin_none", "asm_origin_unreadable", "asm_names",
+    "gdig_listed", "gdig_ok", "gdig_not_ok", "gdig_unregistered", "aload_disk_state",
+    "aload_mvid_differs", "ldir_plugins_state", "ldir_plugins_files", "ldir_patchers_state",
+    "ldir_patchers_files", "hp_foreign_methods", "hp_owner_names", "hp_all_patched",
+    "hp_all_owner_names", "send_cfg_changes", "ser_rate_start", "ser_rate_end", "post_clock",
+    "conn_class", "conn_ranges")]
+    + ["ic.seat.fit_%s_%s" % (_c, _n) for _c in ("sw", "unity") for _n in ("ppm", "err_ppm")]
+    + ["ic.point." + _n for _n in (
+        "own_map_wait", "own_rel", "own_mv_frames", "own_mv_ft_max_us", "own_mv_t", "wall_minus_game")], "row"))
+# These stand in the record of the player they do NOT describe: as good as that
+# record is. A flag's text says so (seat_evidence.about_words).
+_SEEN_OF_THE_ROW = ["ic.point.seen_" + _n for _n in ("shot_first", "in_first", "td_max", "td_sat", "pub_fps")]
+_SEEN_OF_THE_OTHER = ["ic.seat." + _n for _n in ("rpc_names", "rpc_total", "tdg_sat")]
+MEASURE_ABOUT.update(dict.fromkeys(_SEEN_OF_THE_ROW, "row"))
+MEASURE_ABOUT.update(dict.fromkeys(_SEEN_OF_THE_OTHER, "other"))
+RELAYED = frozenset(_SEEN_OF_THE_ROW + _SEEN_OF_THE_OTHER)
 
 
 # -- operators --------------------------------------------------------------------

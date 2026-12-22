@@ -618,6 +618,51 @@ def m_refused_figures(ctx, p):
     return len(held) if isinstance(held, list) else None
 
 
+# -- whom a measure speaks about ------------------------------------------------
+#
+# The words are combat_measures' own and say whom the value DESCRIBES, not whose
+# record holds it: `row`, the seat whose record the row is; `other`, the other
+# seat of the pair; `none`, nobody (it says how the record was made). A measure
+# without an entry is open and names nobody: it sets what one seat's game says
+# against what the other's says, or it is what one seat saw the other's bullets
+# do to it, or a count both have a part in, or the row's own connection moves it
+# (the time between the other seat's batches).
+# seat.blocks_case_c: the shooter's own record says that the block's window was
+# open on its copy and that it did not count the hit as blocked. The row's own
+# record only says which blocks are looked at.
+# match.refused_figures: what the server refused of the game's one report, which
+# is of no player.
+MEASURE_ABOUT = dict.fromkeys(("seat.index", "seat.record_conflict", "match.refused_figures"), "none")
+MEASURE_ABOUT.update(dict.fromkeys((
+    "seat.build_registered", "seat.build_version", "seat.build_variant", "seat.build_commit",
+    "seat.build_header_match", "seat.dll_state", "seat.compat", "seat.decided_hits"), "row"))
+MEASURE_ABOUT.update(dict.fromkeys((
+    "seat.published_hits", "seat.published_fps", "seat.blocks_case_c",
+    "seat.shooter_block_faults"), "other"))
+# Those of them that stand in the record of the player they do NOT describe: as
+# good as that record is. A flag's text says so (seat_evidence.about_words).
+RELAYED = frozenset(("seat.published_hits", "seat.published_fps"))
+
+# Whom the check of a day operator is about: the `subject`, the player whose
+# games were counted (the word its stored items hold), or their `opponent`; None,
+# nobody. The same values as `about` in admin_cheat_page.SITTING_KINDS (a test
+# holds the two equal).
+# sitting.step_ratio names nobody: it follows, over a day, the updates a player
+# RECEIVED from the other one, and the connection of either of them moves that.
+# The same signal within one game (seat.cadence_interval_median and the identity
+# lane's cad_step_*) is open for the same reason.
+SITTING_ABOUT = {
+    "sitting.rate_vs_own": "subject", "sitting.binomial_vs_own": "opponent", "sitting.step_ratio": None,
+    "mode.rate_vs_own_days": "subject", "mode.opponents_shortfall": "subject",
+}
+
+
+def player_is_lo(ctx):
+    """Whether the seat a row is about is the lower id of its pair; None for
+    the row of the whole game."""
+    return None if ctx.r is None else str(ctx.r["seat"]) < str(ctx.r["other"])
+
+
 # -- operators (generic comparisons; no defaults) ------------------------------
 
 def _num(v):

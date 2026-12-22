@@ -871,13 +871,86 @@ def _tally_broken(tally, rule):
         tally[rule.id] = {"rows": 0, "answered": 0, "broken": 1}
 
 
+def _about(node, word, turned=False):
+    """Whom a loaded condition speaks about, in combat_measures' words (`word`
+    gives them for a measure's name): row or other where every part of it that
+    speaks about a player says the same, none where no part does, open in every
+    other case. Under `any` each arm can be the one that fired, so an arm that
+    names nobody opens the whole; under `all` and in one comparison it stands
+    beside the others and is passed over. `not` leaves whom a part is about and
+    exchanges the two (`turned`): not all of them is true when any one of them
+    is false, not any when all are."""
+    if node[0] == "not":
+        return _about(node[1], word, not turned)
+    if node[0] in ("all", "any"):
+        said = {_about(arm, word, turned) for arm in node[1]}
+        one_is_enough = (node[0] == "any") != turned
+    else:
+        said, one_is_enough = {word(name) for name in _names_read(node)}, False
+    if not one_is_enough:
+        said -= {"none"}
+    if not said:
+        return "none"
+    return said.pop() if len(said) == 1 else "open"
+
+
+def rule_about(rule) -> str:
+    """Whom a check judged by the game speaks about on a row: row (the player
+    the row names), other, open or none."""
+    if rule.scope == "combat":
+        return _about(rule.when, lambda name: cbm.measure_about(rule.subject, name))
+    words = (cm.MEASURE_ABOUT if rule.scope == "card" else
+             icm.MEASURE_ABOUT if rule.scope == "identity" else rm.MEASURE_ABOUT)
+    return _about(rule.when, lambda name: words.get(name, "open"))
+
+
+def row_side(rule, ctx):
+    """Whom `rule` speaks about on one row of its subject, in every lane judged
+    by the game: true, the lower id of the pair; false, the higher; None, the
+    row is about both players or does not say."""
+    about = rule_about(rule)
+    if rule.scope == "combat":
+        return cbm.about_is_lo(ctx, about)
+    is_lo = ctx.is_lo if rule.scope in ("card", "identity") else rm.player_is_lo(ctx)
+    return None if is_lo is None else {"row": is_lo, "other": not is_lo}.get(about)
+
+
+def relayed(rule, account=None) -> bool:
+    """Whether the measures of a check judged by the game show that a value it
+    reads about a player stands in the other player's record. The rows of some
+    combat subjects are of either record: there the row's own word (`account`)
+    shows it, and without it false is no proof of the player's own record
+    (relayed_items says it of each stored item)."""
+    if rule.scope == "combat":
+        return any(cbm.measure_relayed(rule.subject, name, account) for name in _names_read(rule.when))
+    return bool(_names_read(rule.when) & (rm.RELAYED | icm.RELAYED))
+
+
+def relayed_items(rule, details) -> list:
+    """relayed for each item of a stored finding of one game: from the check's
+    measures, or from what evaluate_combat stored beside the items (`relayed`)
+    where the row decides it. False where neither says it."""
+    items = details.get("items") or []
+    held = details.get("relayed")
+    held = held if isinstance(held, list) and len(held) == len(items) else [False] * len(items)
+    return [relayed(rule) or h is True for h in held]
+
+
+def rows_answered(rs, rule, rows) -> list:
+    """(side, answered) of each row: whom the check speaks about there
+    (row_side), and whether it gave an answer."""
+    memo = {}
+    return [(row_side(rule, ctx), eval_pred(rule.when, ctx, memo, rs, None) is not None) for ctx in rows]
+
+
 def evaluate_game(rs, records, match, registry, budget=None, tally=None):
     """Every game rule of `rs` over one game's records (one or two). Returns
     (findings, fired, errors): findings are (rule, details) for flag rules
     that fired on at least one subject, with the rendered lines of any note
     rule that fired attached; fired is every rule id that fired. `tally`, a dict
     of the caller, is filled per rule id as _tally_answers and _tally_broken say
-    (the other evaluators the same)."""
+    (the other evaluators the same). A finding's `subject_is_lo` holds one entry
+    per item in the items' order: whom the check speaks about there (row_side)."""
     cache = {}
     seats = [rm.Ctx(records, i, match, registry, rs.params, cache)
              for i in range(len(records))]
@@ -887,10 +960,11 @@ def evaluate_game(rs, records, match, registry, budget=None, tally=None):
     for rule in rs.game_rules:
         subjects = seats if rule.subject == "seat" else game
         try:
-            items = []
+            items, lows = [], []
             for ctx in subjects:
                 if eval_pred(rule.when, ctx, memo, rs, budget) is True:
                     items.append({label: _measure_value(m, ctx, memo, rs) for label, m in rule.show})
+                    lows.append(row_side(rule, ctx))
         except _WorkExceeded:
             raise
         except Exception:                 # noqa: BLE001 -- one rule cannot stop another
@@ -902,7 +976,7 @@ def evaluate_game(rs, records, match, registry, budget=None, tally=None):
             continue
         fired.append(rule.id)
         if rule.effect == "flag":
-            findings.append((rule, _with_bounds({"items": items})))
+            findings.append((rule, _with_bounds({"items": items, "subject_is_lo": lows})))
         else:
             notes.append(rs.render_line(rule, items))
     if notes:
@@ -972,7 +1046,10 @@ def _py(v):
 def sitting_items(rule, rows):
     """Rows of one sitting rule grouped per normalized (pair, UTC day): both
     seats of a sitting can meet a rule and share ONE finding, the lower id's
-    item first. Returns [(dedup_key, last match id, items)]."""
+    item first. An item's `subject_is_lo` says whose games were counted, not
+    whom the check is about: under some operators that is the opponent
+    (review_measures.SITTING_ABOUT). Returns [(dedup_key, last match id,
+    items)]."""
     grouped = {}
     for r in rows:
         lo, hi = norm_pair(r["subject"], r["opponent"])
@@ -1147,10 +1224,11 @@ def evaluate_identity(rs, records, regs, budget=None, tally=None):
     findings, notes, fired, errors = [], [], [], 0
     for rule in rs.identity_rules:
         try:
-            items = []
+            items, lows = [], []
             for ctx in subjects.get(rule.subject, ()):
                 if eval_pred(rule.when, ctx, memo, rs, budget) is True:
                     items.append({label: _measure_value(m, ctx, memo, rs) for label, m in rule.show})
+                    lows.append(row_side(rule, ctx))
         except _WorkExceeded:
             raise
         except Exception:                 # noqa: BLE001 -- one rule cannot stop another
@@ -1162,7 +1240,7 @@ def evaluate_identity(rs, records, regs, budget=None, tally=None):
             continue
         fired.append(rule.id)
         if rule.effect == "flag":
-            findings.append((rule, _with_bounds({"items": items})))
+            findings.append((rule, _with_bounds({"items": items, "subject_is_lo": lows})))
         else:
             notes.append(rs.render_line(rule, items))
     if notes:
@@ -1231,18 +1309,20 @@ def evaluate_combat(rs, records, budget=None, tally=None):
     `subject_is_lo`, one entry per item in the items' order: whether the player
     that the check speaks about on that item's row is the lower id of the pair
     (the row's own player or the other one, by the measures the check reads),
-    None where that is not decided."""
+    None where that is not decided. Where the rows are of either record
+    (combat_measures.ACCOUNT_SUBJECTS) it also carries `relayed`, one entry per
+    item: whether the value stands in the other player's record."""
     subjects = cbm.combat_subjects(cbm.pair_view(records))
     memo = {}
     findings, notes, fired, errors = [], [], [], 0
     for rule in rs.combat_rules:
         try:
-            items, lows = [], []
-            about = cbm.finding_about(rule.subject, _names_read(rule.when))
+            items, lows, seen = [], [], []
             for ctx in subjects.get(rule.subject, ()):
                 if eval_pred(rule.when, ctx, memo, rs, budget) is True:
                     items.append({label: _measure_value(m, ctx, memo, rs) for label, m in rule.show})
-                    lows.append(cbm.about_is_lo(ctx, about))
+                    lows.append(row_side(rule, ctx))
+                    seen.append(relayed(rule, ctx.row.get("account")))
         except _WorkExceeded:
             raise
         except Exception:                 # noqa: BLE001 -- one rule cannot stop another
@@ -1254,7 +1334,8 @@ def evaluate_combat(rs, records, budget=None, tally=None):
             continue
         fired.append(rule.id)
         if rule.effect == "flag":
-            findings.append((rule, {"items": items, "subject_is_lo": lows}))
+            det = {"items": items, "subject_is_lo": lows}
+            findings.append((rule, dict(det, relayed=seen) if rule.subject in cbm.ACCOUNT_SUBJECTS else det))
         else:
             notes.append(rs.render_line(rule, items))
     if notes:

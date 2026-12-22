@@ -133,6 +133,7 @@ SCOPE_LANE = {"game": "seat", "sitting": "seat", "card": "card", "combat": "comb
               "identity": "identity_clock", "mode_sitting": "mode"}
 IDENTITY_PREFIX = "identity "     # identity_clock_evidence.NAMESPACE (pinned by a test)
 COMBAT_PREFIX = "combat "         # combat_evidence.DEDUP_PREFIX (pinned by a test)
+CARD_PREFIX = "card "             # the first word of card_evidence.game_key (pinned by a test)
 
 CHEAT_PAGE_MODES = (
     {"mode": "ranked_1v1", "judged": True, "words": "Judged: ranked 1v1 games."},
@@ -762,6 +763,15 @@ MEASURES = (
 ) + tuple(
     ("rec.bsrc." + key, words, "count") for key, words in _BLOCK_SOURCE_WORDS
 ) + (
+    # the third amendment's totals (`a3_tot`); every run is `rec.r_tot.vchg`
+    ("rec.a3_tot.a1m_short", "shots of the other player that came later than the kept positions reach back", "count"),
+    ("rec.a3_tot.a1n_short", "shots of the other player whose closest approach the kept positions do not cover",
+     "count"),
+    ("rec.a3_tot.plain", "changes to the flight of the recording player's bullets by their own drop alone", "count"),
+    ("rec.a3_tot.plain_turn", "the largest turn of one of the recording player's bullets by its own drop alone",
+     "milliradians"),
+    ("rec.vchg.caused", "changes to the flight of the recording player's bullets by more than their own drop", "count"),
+) + (
     # identity, clock and connection (identity_clock_measures.py). "The recording
     # player" is the one whose game sent the record; rpc_, gclk_, tdg_, cad_
     # and chain_ measure the OTHER player's game (OTHER_PLAYER_MEASURES)
@@ -944,7 +954,8 @@ SIDE_WORDS = {
     "reporter.observed_batches": "network updates received from the other player",
 }
 # `about`: whose play the check is about. "subject" = the stored subject;
-# "opponent" = the other player (the stored subject is then the witness).
+# "opponent" = the other player (the stored subject is then the witness);
+# None = nobody. The same values as review_measures.SITTING_ABOUT.
 # {num} and {den}: the SIDE_WORDS of the two things the check counts.
 SITTING_KINDS = {
     "sitting.rate_vs_own": {
@@ -963,11 +974,13 @@ SITTING_KINDS = {
     # step_ratio keeps a game where the average of {num}/{den} over that game and the games after it, divided by
     # the average over the games before it, is outside the check's [low, high] (review_measures sit_step_ratio);
     # the accepted bounds may leave a ratio of 1 outside, so the words say what the bound tests, not "a change"
+    # Nobody is named: what a player received from the other one falls with either player's connection. The check of
+    # the same signal within one game (the cadence measures of review_measures and identity_clock_measures) says the same.
     "sitting.step_ratio": {
-        "about": "opponent",
+        "about": None,
         "words": ("{num} compared with {den} on one day: at a game, the average over that game and the games "
                   "after it divided by the average over the games before it, over the check's own windows, tested against "
-                  "the check's range; the other player is named, as the one whose game sent the updates")},
+                  "the check's range; nobody is named, because this can come from either player's connection")},
     # the two checks of a day in ranked 2v2 or ranked FFA: the stored subject is the player named in both; the
     # second counts the play of that player's opponents, and theirs alone (a partner is no witness)
     "mode.rate_vs_own_days": {
@@ -1033,9 +1046,9 @@ GRADE_WORDS = {"posts": "Posts to admins", "recorded": "Recorded only", "context
 # the position of the record among the records the identity pass evaluated
 # (identity_clock_evidence: rows ORDER BY id, then attached_records). A key is
 # read only when the check shows it as that index measure. Neither key is
-# ever a number on the page. A combat finding carries no key and says itself, item
-# by item, whom it is about (combat_marked); a card finding carries none (a card
-# row key is the subject and a row number, and is not stored): its state is "unknown".
+# ever a number on the page. A finding of one game that says itself, item by
+# item, whom it is about is read by that word in every lane (cp_word_proof); one
+# of the seat, card or combat lane without it names nobody.
 SEAT_KEY = "seat"
 WITNESS_KEY = "witness"
 INDEX_KEYS = (SEAT_KEY, WITNESS_KEY)
@@ -1144,7 +1157,7 @@ _NO_READING = (
     ("the block never closed", 0, ("b5.ctl.fr",)),
     ("no expected block was recorded", 600000, ("b5.contact.pred_since",)),
     # an aim exactly straight away reads the same number, and cannot be told from none
-    ("the aim was not measured", 3142, ("b1.react.err",)),
+    ("the aim was not measured, or not at an even pace", 3142, ("b1.react.err",)),
     ("no measured frame rate was published", 0, ("seat.published_fps", "ic.point.seen_pub_fps")),
     ("the rate was not read", 0, ("ic.seat.ser_rate_start", "ic.seat.ser_rate_end")),
     ("the record does not say who was picking", -1, ("b4.ph.role",)),
@@ -1162,7 +1175,10 @@ _NO_READING = (
     ("no aim reading could be used", None, tuple(
         "rec.a1sum.%s.%s" % (s, f) for s, _w in _AIM_SETS for f in ("mean", "sd", "size")) + tuple(
         "rec.a2sum.%s.%s" % (s, f) for s, _w in _LEVEL_AIM_SETS for f in ("mean", "sd", "up_mean", "up_sd"))),
-    ("this record does not hold it", None, tuple("rec.bsrc." + k for k, _w in _BLOCK_SOURCE_WORDS)),
+    ("no such moment was seen, or not at an even pace", None, ("b1.react.first", "b1.react.aim_on")),
+    ("this record does not hold it", None, tuple("rec.bsrc." + k for k, _w in _BLOCK_SOURCE_WORDS) + (
+        "rec.a3_tot.a1m_short", "rec.a3_tot.a1n_short", "rec.a3_tot.plain", "rec.vchg.caused")),
+    ("no such change, or this record does not hold it", None, ("rec.a3_tot.plain_turn",)),
     ("the two records do not both show when this block started", None, ("b5.pair.d_open",)),
     ("the block was never sent", None, ("b5.ctl.press",)),
     ("no shot before this block is known for certain", None, ("b5.ctl.press_after_shot",)),
@@ -2281,24 +2297,58 @@ def rules_words(word, rs):
     return ("absent" if word == "absent" else "refused"), None
 
 
-def combat_names(rule):
-    """True when a combat check's own condition says whom it is about: the
-    player its row names, or the other one (combat_measures.finding_about, as
-    the evaluator asks it). An open check names nobody."""
-    if rule is None or rule_lane(rule) != "combat" or getattr(rule, "subject", None) is None:
+def cp_by_game(rule):
+    """True for a loaded check judged by the game (never a day's check): one
+    review_rules.rule_about and relayed can be asked about."""
+    if rule is None or getattr(rule, "sitting", None) or getattr(rule, "when", None) is None:
         return False
-    import combat_measures as _cbm
+    lane = rule_lane(rule)
+    return lane in LANES and (lane != "combat" or getattr(rule, "subject", None) is not None)
+
+
+def cp_check_about(rule):
+    """Whom a check judged by the game speaks about, as the evaluator itself
+    says (review_rules.rule_about): "row", the player whose row it reads;
+    "other", the other one; "open", both, nobody, or it does not say. Any check
+    of another kind is "open"."""
+    if not cp_by_game(rule):
+        return "open"
     import review_rules as _rr
-    return _cbm.finding_about(rule.subject, _rr._names_read(rule.when)) in ("row", "other")
+    about = _rr.rule_about(rule)
+    return about if about in ("row", "other") else "open"
+
+
+def combat_names(rule):
+    """True when a combat check's own condition says whom it is about."""
+    return rule is not None and rule_lane(rule) == "combat" and cp_check_about(rule) != "open"
 
 
 def rule_names_players(rule):
-    """True when a finding of this check can name a player (law 1's three
-    proofs): a sitting check with an `about` (proof S), a check that shows its
-    lane's index measure (proof I; a plugin check names a player only that
-    way), or a combat check that says whom it is about (proof C). Else its
-    findings name nobody by kind, and its `players_marked` is null."""
-    return rule is not None and bool(rule_about(rule) or index_keys(rule) or combat_names(rule))
+    """True when a finding of this check can name a player: a sitting check
+    with an `about` (proof S), a check that shows its lane's index measure
+    (proof I), or a check judged by the game whose measures say whom it is
+    about (its items then hold the word: cp_word_proof). Else its findings name
+    nobody by kind, and its `players_marked` is null."""
+    return rule is not None and (bool(rule_about(rule) or index_keys(rule)) or cp_check_about(rule) != "open")
+
+
+def cp_from_opponent(rule, details, said):
+    """True when an item that names a player (`said`: cp_item_words) rests on a
+    value about that player which stands in the other player's record
+    (review_rules.relayed_items)."""
+    if not cp_by_game(rule):
+        return False
+    import review_rules as _rr
+    return any(far and who is not None for far, who in zip(_rr.relayed_items(rule, details), said))
+
+
+def cp_says_nothing_of_a_player(rule):
+    """True when every measure of a check judged by the game says how a record or
+    the game's report was made, and none is of a player."""
+    if not cp_by_game(rule):
+        return False
+    import review_rules as _rr
+    return _rr.rule_about(rule) == "none"
 
 
 def _facts_of(rows, rules_by_id, orders, declared):
@@ -2988,7 +3038,8 @@ def marked_of(rule, dedup_key, details, pair=None):
     """(marked player ids, witness player ids) of a sitting finding by proof
     S, else (None, None): the rule is loaded and is a sitting rule whose kind
     has an `about` in SITTING_KINDS; the stored key names two different ids
-    and every item says its subject (sitting_subjects); the list is not cut;
+    and every item says its subject (sitting_subjects; of a cut list, every
+    item that is there, as the flag's line does: cp_whom_notes says the cut);
     and the key's two ids ARE `pair`, the two different players the answer
     shows for the finding: the set {lo, hi} equals the set of `pair`, both
     as strings, in the same letter form. A key naming anyone who is not one
@@ -2996,8 +3047,6 @@ def marked_of(rule, dedup_key, details, pair=None):
     No pair, no proof."""
     about = SITTING_KINDS.get(sitting_kind(rule), {}).get("about") if rule is not None else None
     if about not in ("subject", "opponent") or pair is None:
-        return None, None
-    if not _uncut(details):
         return None, None
     pairs = sitting_subjects(dedup_key, details)
     if not pairs:
@@ -3425,8 +3474,7 @@ def _day_words(rule, item, a, b, when, named):
         # sit_step_ratio: num/den averaged over a game and the games after it, over its average on the games before
         return ("%s's game on %s: %s for %s, the average from one game on against the one before it%s" % (
             a, when, num.replace("the other player", b), den, note),
-            "%s is named because %s's game sent those updates; either player's connection can cause this." % (b, b)
-            if named else "")
+            "This can come from either player's connection, so nobody is named.")
     counted = "%s out of their %s" % (num, den)
     if kind == "sitting.rate_vs_own":
         # sit_rate_vs_own: games at the ladder's level first; own_rate is null when no other game counts
@@ -3457,9 +3505,9 @@ DAY_WHY_BOTH = "In each, the opponent is named; the cause can also lie with the 
 
 def _day_sentence(parts):
     """One sentence of the (counted, why) pairs of a finding's items: what was counted of each first, so that a cut
-    text still says it."""
+    text still says it. A reason both items share is said once in its own words."""
     whys = [w for _c, w in parts if w]
-    return " ".join([c for c, _w in parts] + ([DAY_WHY_BOTH] if len(whys) > 1 else whys))
+    return " ".join([c for c, _w in parts] + ([DAY_WHY_BOTH] if len(set(whys)) > 1 else whys[:1]))
 
 
 def sitting_parts(rule, item, names, day, named=True):
@@ -3610,29 +3658,25 @@ def plugin_sentence(who, names):
     return "%s client listed these names: %s." % (who, ", ".join(shown))
 
 
-def plugin_block(rule, items, order=None):
+def plugin_block(rule, items, holders=()):
     """The `plugin` block of a plugin finding, or None for any other finding.
     Names come ONLY from the finding's own stored items (N1). `by_player`
-    gives each player the names of the items whose index names that
-    player's record (N2), and is filled only for a finding that proof I
-    named (`order` is then its checked record order); [] otherwise. Keyed by
-    player id here; finding_item gives the Steam ids."""
+    gives each player the names of the items whose record is that player's
+    (N2): `holders` holds one entry per item, the player whose record it came
+    from, None where that is not proved (cp_places, cp_word_proof); [] without
+    one. Keyed by player id here; finding_item gives the Steam ids."""
     if not is_plugin_rule(rule):
         return None
     names = item_names(rule, items) or []
     by, had = {}, {}
-    if order:
-        keys, other = index_keys(rule), other_labels(rule)
-        for it in items:
-            got = item_index(it, keys, len(order), other)
-            if got is None:
-                return None          # cannot happen after proof I; never guess
-            pid = str(order[got[1]])
-            own, seen = by.setdefault(pid, []), had.setdefault(pid, set())
-            for n in item_names(rule, [it]) or []:
-                if n not in seen:    # rm R35: a set per player, never a scan of the list
-                    seen.add(n)
-                    own.append(n)
+    for it, pid in zip(items, holders):
+        if pid is None:
+            continue
+        own, seen = by.setdefault(pid, []), had.setdefault(pid, set())
+        for n in item_names(rule, [it]) or []:
+            if n not in seen:    # rm R35: a set per player, never a scan of the list
+                seen.add(n)
+                own.append(n)
     return {"names": names, "shown": names_shown(names), "source": "finding" if names else None,
             "by_player": by}
 
@@ -3653,10 +3697,11 @@ ORDER_SQL = {lane: ("SELECT e.id, e.stable_game_key k, e.seat_player_id seat, e.
 
 def game_key_of(lane, dedup_key):
     """(stable key, lo, hi) of a game finding's dedup key in `lane`
-    (seat_evidence: `key|lo|hi`; identity_clock_evidence.ice_dedup_key and
-    combat_evidence.dedup_key: the same after their namespace), or None."""
+    (seat_evidence: `key|lo|hi`; identity_clock_evidence.ice_dedup_key,
+    combat_evidence.dedup_key and card_evidence.game_key: the same after their
+    namespace), or None."""
     k = dedup_key or ""
-    prefix = {"identity_clock": IDENTITY_PREFIX, "combat": COMBAT_PREFIX}.get(lane)
+    prefix = {"identity_clock": IDENTITY_PREFIX, "combat": COMBAT_PREFIX, "card": CARD_PREFIX}.get(lane)
     if prefix is not None:
         if not k.startswith(prefix):
             return None
@@ -3859,42 +3904,129 @@ def _str_notes(value):
     return [n for n in value if isinstance(n, str)] if isinstance(value, list) else []
 
 
-def combat_marked(rule, row, details, pair):
-    """The marked player ids of a combat finding by proof C, or None. The
-    details hold, beside the items, the list `subject_is_lo` with one entry per
-    item: true, the item is about the pair's lower id; false, about the higher;
-    null, the check leaves it open. The finding names a player when the row and
-    the loaded rule are both of the combat lane, the stored key has the lane's
-    own form with the lower id first, its two ids are the two shown players
-    (`pair`), the list is whole and holds nothing else, and at least one item
-    names somebody. A finding stored without the list names nobody."""
-    if "domain" not in row or finding_lane(row) != "combat" or rule_lane(rule) != "combat" or not _uncut(details):
-        return None
-    key = game_key_of("combat", row.get("dedup_key"))
-    about = beside_items(details, "subject_is_lo")
-    if key is None or not about or not all(x is None or isinstance(x, bool) for x in about):
-        return None
-    _key, lo, hi = key
-    if not lo < hi or {lo, hi} != set(pair):
-        return None
-    return {lo if x else hi for x in about if x is not None} or None
+WHOM_KEY = "subject_is_lo"       # the list beside the items of a finding of one game: whom each item is about
+
+
+def cp_item_words(details):
+    """What each item of a finding of one game says of whom it is about, in the
+    items' order: true, the pair's lower id; false, the higher; null, both
+    players or not known. [] when the list is not there, holds no entry for an
+    item, or holds anything else. A finding whose list of items was cut says it
+    of the items that are there, as the flag's line does."""
+    said = beside_items(details, WHOM_KEY)
+    if not said or not all(x is None or isinstance(x, bool) for x in said):
+        return []
+    return said
+
+
+def cp_places(rule, items, order):
+    """(index key, the player whose record it names) of each item, for items
+    index_about has held proof I for."""
+    keys, other = index_keys(rule), other_labels(rule)
+    got = [item_index(it, keys, len(order), other) for it in items]
+    return [(key, str(order[i])) for key, i in got]
+
+
+def cp_kept(details):
+    """True when the finding says it holds an item kept from an earlier judging
+    (seat_evidence.with_unanswered)."""
+    import seat_evidence as _se
+    return _se.KEPT_NOTE in _str_notes(details.get("notes"))
+
+
+def cp_key_pair(rule, row, pair):
+    """(the lower id, the higher) of a finding of one game when the row and the
+    loaded rule are of one lane, the stored key has that lane's own form with
+    the lower id first, and its two ids are the two shown players; else None."""
+    lane = rule_lane(rule)
+    key = game_key_of(lane, row.get("dedup_key")) if "domain" in row and finding_lane(row) == lane else None
+    return key[1:] if key is not None and key[1] < key[2] and {key[1], key[2]} == set(pair) else None
+
+
+def cp_word_proof(rule, row, details, order, pair):
+    """THE ONE READING of the word a finding of one game carries, in every
+    lane: (marked, witness, holders). Each item names the player its word says,
+    null nobody. The finding names a player when its key is this check's and of
+    the two shown players (`pair`: cp_key_pair), the list of words has one entry
+    for each item there and holds nothing else, and at least one item names
+    somebody.
+    Where proof I holds too (index_about over `order`), an item whose record's
+    place names another player than its word leaves the finding with nobody. A
+    finding that holds a kept item is read by the words alone: that item's
+    place is of an earlier judging.
+    `holders`: for a check that shows its lane's index measure, the player
+    whose record each item came from, by its place, else by its word and whom
+    the check speaks about; None where neither says it. `witness`: those of
+    them whose item names the other player."""
+    said, ids = cp_item_words(details), cp_key_pair(rule, row, pair)
+    if ids is None or not said:
+        return None, None, []
+    lo, hi = ids
+    across = {lo: hi, hi: lo}
+    named = [None if x is None else (lo if x else hi) for x in said]
+    if not cp_kept(details) and index_about(rule, details["items"], order, pair) is not None:
+        places = cp_places(rule, details["items"], order)
+        if any(p is not None and p != (rec if k == SEAT_KEY else across[rec]) for p, (k, rec) in zip(named, places)):
+            return None, None, []
+        holders = [rec for _k, rec in places]
+    elif index_keys(rule):
+        about = cp_check_about(rule)
+        holders = [None if p is None or about == "open" else (p if about == "row" else across[p]) for p in named]
+    else:
+        holders = []
+    marked = {p for p in named if p is not None}
+    witness = {rec for p, rec in zip(named, holders) if p is not None and rec is not None and rec != p}
+    return marked or None, witness - marked, holders
+
+
+FROM_OPPONENT_NOTE = "This rests on a value from the other player's record, not on the named player's own record alone."
+EITHER_NOTE = "This can come from either player, so nobody is named."
+SOME_EITHER_NOTE = "Some of these values can come from either player."
+NO_MATCH_NOTE = "This finding's own word and its record do not name the same player, so nobody is named."
+NO_KEY_NOTE = "This finding's stored key is not one of this check and these two players, so nobody is named."
+NOTHING_NOTE = "This check says nothing of either player, so nobody is named."
+
+
+def cp_whom_notes(rule, row, details, marked):
+    """The lines the page adds to a finding whose items say whom they are about:
+    that its list was cut, in the words of the flag's line; and for a finding of
+    one game why nobody is named, or that what names a player rests on the other
+    player's record."""
+    import seat_evidence as _se
+    if rule is None or _shown_pair(row) is None:
+        return []
+    if row.get("scope") == "sitting":
+        said = sitting_subjects(row.get("dedup_key"), details) if sitting_kind(rule) in SITTING_KINDS else []
+        return [] if _uncut(details) or not said else [_se.CUT_WORDS]
+    said = cp_item_words(details) if row.get("scope") == "game" else []
+    if not said:
+        return []
+    cut = [] if _uncut(details) else [_se.CUT_WORDS]
+    if all(x is None for x in said):
+        return [NOTHING_NOTE if cp_says_nothing_of_a_player(rule) else EITHER_NOTE] + cut
+    if marked is None:
+        return [NO_MATCH_NOTE if cp_key_pair(rule, row, _shown_pair(row)) is not None else NO_KEY_NOTE] + cut
+    return ([FROM_OPPONENT_NOTE] if cp_from_opponent(rule, details, said) else []) + (
+        [SOME_EITHER_NOTE] if None in said else []) + cut
 
 
 def about_of(rule, row, details, *, orders=None):
     """(about_state, marked, witness, recorders, plugin) of one finding, from
     read_details(...)'s dict. A finding names a player ONLY by proof S (a
-    sitting finding: marked_of), proof C (a combat finding whose items say whom
-    they are about: combat_marked) or proof I (a game finding whose loaded rule
-    shows its lane's index measure: index_about over seat_orders' checked
-    order). Every other finding is "unknown": marked, witness and recorders
+    sitting finding: marked_of), by its items' own word (a finding of one game
+    in any lane that carries it: cp_word_proof) or, without that word, by proof
+    I (a game finding whose loaded rule shows its lane's index measure:
+    index_about over seat_orders' checked order). Every other finding is
+    "unknown": marked, witness and recorders
     None. "source" stays a word of the contract with no data path.
-    `recorders`: the players whose records an index names (proof I).
+    `recorders`: the players whose records the items came from, for a check
+    that shows its lane's index measure.
     The players named are ONLY those the finding's own fields name (round rw,
     M1): a plugin list, stored or read by the check, never marks a player;
     `plugin` shows each stored name with the record that holds it."""
     pair = _shown_pair(row)
     marked = witness = recorders = None
-    order = None
+    holders = []
     if pair is not None and rule is not None and isinstance(details, dict):
         if row.get("scope") == "sitting":
             # a finding has ONE lane: the lane the answer shows for the stored row (finding_lane, from the
@@ -3902,21 +4034,24 @@ def about_of(rule, row, details, *, orders=None):
             # rule's lane; a row that does not carry its domain proves nothing
             if "domain" in row and finding_lane(row) == rule_lane(rule):
                 marked, witness = marked_of(rule, row.get("dedup_key"), details, pair)
-        elif row.get("scope") == "game" and rule_lane(rule) == "combat":
-            marked = combat_marked(rule, row, details, pair)
-        elif row.get("scope") == "game" and orders is not None and row.get("id") is not None:
-            order = orders.get(int(row["id"])) or []
-            got = index_about(rule, details.get("items"), order, pair, details.get("truncated", _ABSENT))
-            if got is not None:
-                marked, witness, recorders = got
+        elif row.get("scope") == "game":
+            order = (orders.get(int(row["id"])) or []) if orders is not None and row.get("id") is not None else []
+            if WHOM_KEY in details:
+                marked, witness, holders = cp_word_proof(rule, row, details, order, pair)
+                recorders = {p for p in holders if p is not None} or None
+            else:
+                got = index_about(rule, details.get("items"), order, pair, details.get("truncated", _ABSENT))
+                if got is not None:
+                    marked, witness, recorders = got
+                    holders = [rec for _k, rec in cp_places(rule, details["items"], order)]
     items = details.get("items") if isinstance(details, dict) else []
-    plugin = plugin_block(rule, items, order if recorders else None)
+    plugin = plugin_block(rule, items, holders)
     if plugin is not None and not plugin["names"]:
         # a plugin statement only from stored evidence: a stored name the check does not allow. A check
         # that merely reads a name measure makes none; the finding is an ordinary one.
         plugin = None
     if plugin is not None:
-        # each stored name beside the record that holds it (by_player, proof I's record order); a record
+        # each stored name beside the record that holds it (by_player, `holders`); a record
         # with no stored name of its own gets no entry. Nobody is marked by it.
         plugin["by_player"] = {p: ns for p, ns in plugin["by_player"].items() if ns}
     if not marked:
@@ -4056,6 +4191,7 @@ def finding_item(row, rules_by_id, rs, *, orders=None, declared=None, builds=Non
                 had.add(n)
                 notes.append(n)
     state, marked, pid, players, recorded_by, plugin = _finding_who(rule, row, details, orders)
+    notes += [n for n in cp_whom_notes(rule, row, details, marked) if n not in had]
     sentence = rule_sentence(rule) if rule is not None else "A check of an older rule set."
     if rule is not None and row["scope"] == "sitting" and items:
         key = sitting_key(row["dedup_key"])          # a key that fails its own form gives no day

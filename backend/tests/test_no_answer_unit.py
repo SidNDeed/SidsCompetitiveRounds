@@ -3,12 +3,10 @@ evaluator's tally, of the players a stored finding names, and of the combat
 rows that may be about one of them; and the levels that open a day rule's
 statement. Rules, levels, seats and numbers are MADE UP."""
 
-import asyncio
 import json
 import math
 import os
 import sys
-import types
 
 import pytest
 
@@ -16,7 +14,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "api"))
 sys.path.insert(0, HERE)
 
-import combat_evidence as cbe  # noqa: E402
 import combat_evidence_fixtures as cfx  # noqa: E402
 import combat_measures as cbm  # noqa: E402
 import review_measures as rm  # noqa: E402
@@ -122,24 +119,18 @@ def aim(tmp_path_factory):
     return rr.load_dir(os.path.join(store, "rules-" + rev))
 
 
-class _Db:
-    """Answers the one read of _answered_rules; `sent` holds its binds."""
-
-    def __init__(self, details):
-        self.details, self.sent = details, []
-
-    async def execute(self, _sql, binds):
-        self.sent.append(binds)
-        rows = [] if self.details is None else [(ID_AIM, self.details)]
-        return types.SimpleNamespace(all=lambda: rows)
-
-
-def _judged(aim, first, second, details, produced=()):
-    records, tally = aim_records(first, second), {}
+def _judged(aim, first, second, details, produced=(), flag="made-up flag"):
+    """The rules answered for, and how often the rows were made to read them again."""
+    records, tally, made = aim_records(first, second), {}, []
     findings, _fired, errors = aim.evaluate_combat(records, None, tally)
     assert errors == 0 and (produced or not findings)
-    db = _Db(details)
-    return asyncio.run(cbe._answered_rules(db, "k", records, aim, tally, set(produced))), db.sent
+
+    def build():
+        made.append(1)
+        return cbm.combat_subjects(cbm.pair_view(records))
+    stored = {} if details is None else {ID_AIM: (details, flag)}
+    ids = se.flag_rule_ids(aim, "combat")
+    return se.judged_rules(aim, ids, tally, stored, set(produced), se.row_reader(aim, build)), len(made)
 
 
 NAMES_A = {"items": [{"size": 900}], "subject_is_lo": [True]}
@@ -157,20 +148,15 @@ NAMES_NOBODY = {"items": [{"size": 900}]}
     (1, None, NAMES_NOBODY, False),            # the finding does not say whom: every row is needed
     (1, 1, NAMES_NOBODY, True)])
 def test_the_combat_pass_answers_for_the_player_the_finding_names(aim, first, second, details, answered):
-    got, sent = _judged(aim, first, second, details)
+    got, made = _judged(aim, first, second, details)
     assert got == ([ID_AIM] if answered else [])
-    # nothing is read again where every row was answered
-    assert len(sent) == (0 if None not in (first, second) else 1)
+    assert made == (0 if details is NAMES_NOBODY else 1)       # rows are read again only for a named player
 
 
-def test_no_row_is_read_again_without_a_flagged_finding_or_for_a_produced_one(aim, monkeypatch):
-    def never(*_a):
-        raise AssertionError("rows were read again")
-    monkeypatch.setattr(cbe, "_rows_answered", never)
-    got, sent = _judged(aim, 1, None, None)
-    assert got == [] and [b["ids"] for b in sent] == [[ID_AIM]]
-    got, sent = _judged(aim, LEVEL + 1, None, NAMES_A, produced=(ID_AIM,))
-    assert got == [] and sent == []
+def test_no_row_is_read_again_without_a_flagged_finding_or_for_a_produced_one(aim):
+    assert _judged(aim, 1, None, None) == ([], 0)
+    assert _judged(aim, 1, None, NAMES_A, flag=None) == ([], 0)
+    assert _judged(aim, LEVEL + 1, None, NAMES_A, produced=(ID_AIM,)) == ([], 0)
 
 
 # -- the open levels of the day rules --------------------------------------------------------------------

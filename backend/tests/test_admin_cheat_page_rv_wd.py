@@ -82,11 +82,11 @@ def test_rv_v13_a_step_check_says_what_its_bound_tests():
     step.show = [("n", "steps")]
     for words in (cp.rule_sentence(step), cp.rule_label(step), _line(step, {"n": 1})):
         assert "differ" not in words and "sudden" not in words and "change" not in words, words
-    # the sentence says who, what, when and why PlayerB is named; no number, whatever count of steps is stored
+    # the sentence says who, what, when and why nobody is named; no number, whatever count of steps is stored
     one = _line(step, {"n": 1})
     head = ("PlayerA's game on 2026-12-01: network updates received from PlayerB for the game's length, the average "
             "from one game on against the one before it")
-    why = " PlayerB is named because PlayerB's game sent those updates; either player's connection can cause this."
+    why = " This can come from either player's connection, so nobody is named."
     assert one == head + "." + why
     assert _line(step, {}) == one and _line(step, {"n": 3}) == one
     assert _line(step, {"n": 10 ** 400}) == head + " (" + cp.TOO_LARGE_WORDS + ")." + why

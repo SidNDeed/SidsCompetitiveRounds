@@ -133,8 +133,8 @@ def test_wd_a_step_check_says_what_changed():
     assert cp.rule_sentence(step) == (
         "Looks at network updates received from the other player compared with the game's length on one day: at a "
         "game, the average over that game and the games after it divided by the average over the games before it, "
-        "over the check's own windows, tested against the check's range; the other player is named, as the one whose "
-        "game sent the updates.")
+        "over the check's own windows, tested against the check's range; nobody is named, because this can come "
+        "from either player's connection.")
 
 
 def test_wd_every_sitting_sentence_is_filled():
@@ -779,6 +779,13 @@ WORDS = (
     ("rec.bsrc.abs_card", "bullets stopped by the recording player's block from any other card", "count"),
     ("rec.bsrc.abs_revive", "bullets stopped by the recording player's block from a revive", "count"),
     ("rec.bsrc.abs_unsure", "bullets stopped by the recording player's block, its source not certain", "count"),
+    ("rec.a3_tot.a1m_short", "shots of the other player that came later than the kept positions reach back", "count"),
+    ("rec.a3_tot.a1n_short", "shots of the other player whose closest approach the kept positions do not cover",
+     "count"),
+    ("rec.a3_tot.plain", "changes to the flight of the recording player's bullets by their own drop alone", "count"),
+    ("rec.a3_tot.plain_turn", "the largest turn of one of the recording player's bullets by its own drop alone",
+     "milliradians"),
+    ("rec.vchg.caused", "changes to the flight of the recording player's bullets by more than their own drop", "count"),
     ("rec.listed", "the entries in each list of the combat record", "count"),
     ("rec.a1sum.a1s.n", "aim readings: the recording player's shots", "count"),
     ("rec.a1sum.a1s.no_sight",
