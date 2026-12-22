@@ -737,10 +737,6 @@ async def team_setting(db) -> str:
 SEAT_LOCK_SQL = "SELECT pg_advisory_xact_lock(hashtext(:k))"
 
 
-def seat_lock_key(seat_id) -> str:
-    return "team_evidence:" + str(seat_id)
-
-
 async def store_team_record(db, env: dict, rec, seat_id, other_ids: list) -> dict:
     """Insert the first record for (kind, evidence key, seat), or answer the
     repeat. `rec` is parse_team_record's object: its serialization (stored_text)
@@ -750,7 +746,8 @@ async def store_team_record(db, env: dict, rec, seat_id, other_ids: list) -> dic
     first, so the hourly count and the insert of one seat's records run one
     transaction at a time. Returns the answer body; raises
     TeamRefused(409/429)."""
-    await db.execute(_te_text(SEAT_LOCK_SQL), {"k": seat_lock_key(seat_id)})
+    from sqlalchemy import text   # by its own name: the census of advisory locks reads the key beside text()
+    await db.execute(text(SEAT_LOCK_SQL), {"k": "team_evidence:" + str(seat_id)})
     digest = _team_sha(env["record_bytes"])
     cdig = canon_digest(env)
     prior = (await db.execute(_te_text(

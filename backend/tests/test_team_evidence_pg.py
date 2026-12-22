@@ -373,7 +373,7 @@ def test_the_count_and_the_store_are_one_step_for_one_seat(live):
 
     async def race():
         async with live.sm() as a, live.sm() as b, live.sm() as watch:
-            await a.execute(text(te.SEAT_LOCK_SQL), {"k": te.seat_lock_key(sid)})
+            await a.execute(text(te.SEAT_LOCK_SQL), {"k": "team_evidence:" + str(sid)})
             await a.execute(text(
                 "INSERT INTO team_evidence (kind, mode, evidence_key, seat_player_id, n_others, "
                 "  payload, digest, canon_digest, n_bytes) "

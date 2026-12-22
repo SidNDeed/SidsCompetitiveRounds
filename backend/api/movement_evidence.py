@@ -123,7 +123,8 @@ async def mve_store_record(db, env: dict, seat_id, other_id, header_version) -> 
     stored row, which is otherwise left as it is. The seat's transaction
     advisory lock is taken first, so one seat's count and insert run one
     transaction at a time. Raises EvidenceRefused(409/429)."""
-    await db.execute(_mve_text("SELECT pg_advisory_xact_lock(hashtext(:k))"),
+    from sqlalchemy import text   # by its own name: the census of advisory locks reads the key beside text()
+    await db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"),
                      {"k": "movement_evidence:" + str(seat_id)})
     digest = _mve_sha(env["record_bytes"])
     prior = (await db.execute(_mve_text(
