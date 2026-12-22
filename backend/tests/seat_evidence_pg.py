@@ -56,6 +56,9 @@ M401_NAME = "401_contrib_match_provenance.sql"
 # 473 indexes tables of 368 and 372, so it cannot replay before 368 has run;
 # held out with them, and applied whole by the combat evidence build, last.
 M473_NAME = "473_cheat_read_indexes.sql"
+# 472 alters 368's findings table (and needs 370's domain column), so it is held
+# out too; the combat evidence build applies it whole, last.
+M472_NAME = "472_cheat_modes.sql"
 SEV_TABLES = frozenset({"seat_evidence", "seat_evidence_games", "seat_evidence_findings",
                         "mod_release_digests", "client_compat_events",
                         "review_sitting_dirty", "review_cursor", "review_seen",
@@ -86,9 +89,10 @@ def ddl_statements():
     370 changes 368's findings table (its evidence domain) and 390 changes
     370's domain CHECK, so neither can replay before 368 has run. The card
     evidence build applies 370 itself, after; the combat evidence build
-    applies 370 and then 390, and 473, which indexes 368's tables, last."""
+    applies 370 and then 390, and 472 and 473 last."""
     saved = cf_pg.HELD_OUT
-    cf_pg.HELD_OUT = frozenset(saved | {M368_NAME, M370_NAME, M390_NAME, M401_NAME, M473_NAME})
+    cf_pg.HELD_OUT = frozenset(saved | {M368_NAME, M370_NAME, M390_NAME, M401_NAME,
+                                          M472_NAME, M473_NAME})
     try:
         return cf_pg.ddl_statements()
     finally:

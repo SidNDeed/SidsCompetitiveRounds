@@ -57,7 +57,7 @@ SEATS = 2      # the two seats of a game
 
 class Entry:
     """One vocabulary entry. kind: measure | operator | side | row | reporter
-    | population | sitting | params | core."""
+    | population | sitting | mode | counter | mode_sitting | params | core."""
 
     __slots__ = ("kind", "name", "impl", "subject", "family", "args", "outputs", "data")
 
@@ -766,6 +766,140 @@ st AS (SELECT meas, subj, d, mid, ended_at, post / pre ratio FROM w
 SELECT meas subject, subj opponent, d, count(*) steps, min(ratio) min_ratio, max(ratio) max_ratio,
        (array_agg(mid ORDER BY ended_at DESC))[1] last_mid
   FROM st WHERE {_scope(mode, "meas", "subj")} GROUP BY meas, subj, d"""
+
+
+# -- mode sittings: a player's UTC day of ranked 2v2 or ranked FFA ---------------
+# One rule judges one mode, and a mode entry carries the mode's word, its games
+# and its seat rows. The population stands inside it: a rule cannot leave out
+# "ranked, ended, not invalidated". One player has one row per game he has a
+# seat in: seat is his place in the game from 0 (the columns' order in a 2v2;
+# ascending Steam id over EVERY seat of an FFA game), side his team (in FFA
+# each player is his own), live whether the seat played to the end, f and h the
+# two counters the operator names. A counter that was not reported is null
+# and stays null: no operator reads it as zero.
+
+TEAM_SEATS = ("t1a_id", "t1b_id", "t2a_id", "t2b_id")
+
+_sitting_sql("mode", "mode.2v2", "2v2",
+     "SELECT m.id mid, m.ended_at, " + ", ".join("m." + c for c in TEAM_SEATS)
+     + " FROM team_matches m JOIN team_series s ON s.id = m.series_id WHERE " + POP_BASE
+     + " AND s.status = 'completed' AND s.invalidated_at IS NULL",
+     " UNION ALL ".join(
+         "SELECT q.mid, q.ended_at, q.%s pid, %d seat, %d side, true live, {f} f, {h} h FROM gm q "
+         "LEFT JOIN team_match_telemetry t ON t.match_id = q.mid AND t.player_id = q.%s"
+         % (c, i, i // SEATS, c) for i, c in enumerate(TEAM_SEATS)))
+_sitting_sql("mode", "mode.ffa", "ffa",
+     "SELECT m.id mid, m.ended_at FROM ffa_matches m LEFT JOIN ffa_lobbies l ON l.id = m.lobby_id WHERE "
+     + POP_BASE + " AND l.invalidated_at IS NULL",
+     "SELECT r.mid, r.ended_at, r.pid, r.seat, r.seat side, r.live, r.f, r.h FROM ("
+     "SELECT q.mid, q.ended_at, t.player_id pid, "
+     "row_number() OVER (PARTITION BY q.mid ORDER BY p.steam_id COLLATE \"C\") - 1 seat, "
+     "NOT t.absent AND NOT t.left_early live, {f} f, {h} h FROM gm q "
+     "JOIN ffa_match_players t ON t.match_id = q.mid JOIN players p ON p.id = t.player_id) r")
+_sitting_sql("counter", "counter.shots_fired", "t.bullets_fired")
+_sitting_sql("counter", "counter.shots_hit", "t.bullets_hit")
+_sitting_sql("counter", "counter.blocks_activated", "t.blocks_activated")
+_sitting_sql("counter", "counter.blocks_successful", "t.blocks_successful")
+
+
+def _mode_rows(a, R, den, num):
+    """The CTE gd every mode operator reads: one row per game and seat with its
+    UTC day, and ok, whether the seat COUNTS: live, both counters reported,
+    something tried, no more successes than trials."""
+    _word, games, seats = R(a["mode"], "mode").data
+    (f,) = R(a[den], "counter").data
+    (h,) = R(a[num], "counter").data
+    return f"""
+WITH gm AS ({games}),
+g AS ({seats.format(f=f, h=h)}),
+gd AS (SELECT mid, ended_at, {DAY} d, pid, seat, side, live, f, h,
+              COALESCE(live AND f > 0 AND h >= 0 AND h <= f, false) ok FROM g)"""
+
+
+def mode_operator(name, args, outputs):
+    def deco(fn):
+        _register(Entry("mode_sitting", name, (fn,), args=args, outputs=outputs))
+        return fn
+    return deco
+
+
+@mode_operator("mode.rate_vs_own_days",
+         (("mode", "mode"), ("num", "counter"), ("den", "counter"), ("window_days", "int"),
+          ("min_games", "int"), ("min_trials", "int"), ("base_min", "int"), ("margin", "num"),
+          ("z", "num")),
+         ("d", "games", "trials", "successes", "rate", "own_rate", "own_games", "own_trials", "z",
+          "seat"))
+def mode_rate_vs_own_days(a, R, mode):
+    """Per (player, UTC day) of one mode: the player's pooled num/den rate that
+    day against the same player's rate over every OTHER day of the window in
+    the same mode. The player named is the player measured."""
+    rows = _mode_rows(a, R, "den", "num")
+    return f"""{rows},
+dy AS (SELECT pid, d, count(*) n, sum(f) aa, sum(h) hh,
+              (array_agg(mid ORDER BY ended_at DESC, mid DESC))[1] last_mid,
+              (array_agg(seat ORDER BY ended_at DESC, mid DESC))[1] seat
+         FROM gd WHERE ok GROUP BY pid, d),
+al AS (SELECT pid, sum(n) n, sum(aa) aa, sum(hh) hh FROM dy GROUP BY pid),
+j AS (SELECT y.pid, y.d, y.n, y.aa, y.hh, y.last_mid, y.seat, al.n - y.n own_n, al.aa - y.aa own_aa,
+             (al.hh - y.hh)::float / NULLIF(al.aa - y.aa, 0) p
+        FROM dy y JOIN al ON al.pid = y.pid),
+z AS (SELECT j.*, hh::float / aa rate, (hh - aa * p) / NULLIF(sqrt(aa * p * (1 - p)), 0) z
+        FROM j WHERE p > 0 AND p < 1)
+SELECT pid subject, d, n games, aa trials, hh successes, rate, p own_rate, own_n own_games,
+       own_aa own_trials, z, seat, last_mid
+  FROM z
+ WHERE n >= CAST(:min_games AS int) AND aa >= CAST(:min_trials AS int)
+   AND own_aa >= CAST(:base_min AS int) AND rate >= p + CAST(:margin AS float)
+   AND z >= CAST(:z AS float) AND {SCOPE_DAYS_BACK}"""
+
+
+@mode_operator("mode.opponents_shortfall",
+         (("mode", "mode"), ("trials", "counter"), ("successes", "counter"), ("window_days", "int"),
+          ("min_games", "int"), ("min_trials", "int"), ("min_opponents", "int"), ("base_min", "int"),
+          ("short_z", "num"), ("z", "num")),
+         ("d", "games", "opponents", "short", "trials", "successes", "expected", "z", "seat"))
+def mode_opponents_shortfall(a, R, mode):
+    """Per (player X, UTC day) of one mode: the successes of X's OPPONENTS in
+    X's games that day against what each one's own record says, the record of
+    that opponent's games of the window in which X had no seat at all. X is
+    named, the opponents are the witnesses: X's own counters are not read, and
+    a partner is no witness. z sums over ALL counted opponents, so one who did
+    better than his own record weighs against the finding. short counts only
+    the opponents who each fell short by short_z of their own; min_opponents
+    is a minimum of those, and one alone never names X. not_separable lists
+    every other player the same rule names that day who shares a judged game
+    with X."""
+    rows = _mode_rows(a, R, "trials", "successes")
+    return f"""{rows},
+tot AS (SELECT pid, sum(f) aa, sum(h) ss FROM gd WHERE ok GROUP BY pid),
+wx AS (SELECT x.pid x, o.pid o, sum(o.f) aa, sum(o.h) ss
+         FROM gd x JOIN gd o ON o.mid = x.mid AND o.pid <> x.pid WHERE o.ok GROUP BY x.pid, o.pid),
+own AS (SELECT wx.x, wx.o, (tot.ss - wx.ss)::float / NULLIF(tot.aa - wx.aa, 0) p
+          FROM wx JOIN tot ON tot.pid = wx.o WHERE tot.aa - wx.aa >= CAST(:base_min AS int)),
+jr AS (SELECT x.pid x, x.d, x.mid, x.ended_at, x.seat, o.pid o, o.f, o.h, own.p
+         FROM gd x JOIN gd o ON o.mid = x.mid AND o.side <> x.side
+         JOIN own ON own.x = x.pid AND own.o = o.pid
+        WHERE x.live AND o.ok AND own.p > 0 AND own.p < 1),
+wt AS (SELECT x, d, o, sum(f) aa, sum(h) ss, sum(f) * p ex, sum(f) * p * (1 - p) va
+         FROM jr GROUP BY x, d, o, p),
+su AS (SELECT x, d, count(*) opponents,
+              count(*) FILTER (WHERE (ss - ex) / NULLIF(sqrt(va), 0) <= CAST(:short_z AS float)) short,
+              sum(aa) aa, sum(ss) ss, sum(ex) ex, (sum(ss) - sum(ex)) / NULLIF(sqrt(sum(va)), 0) z
+         FROM wt GROUP BY x, d),
+gx AS (SELECT x, d, count(DISTINCT mid) n, (array_agg(mid ORDER BY ended_at DESC, mid DESC))[1] last_mid,
+              (array_agg(seat ORDER BY ended_at DESC, mid DESC))[1] seat FROM jr GROUP BY x, d),
+fd AS (SELECT su.*, gx.n, gx.last_mid, gx.seat FROM su JOIN gx ON gx.x = su.x AND gx.d = su.d
+        WHERE gx.n >= CAST(:min_games AS int) AND su.aa >= CAST(:min_trials AS int)
+          AND su.short > 1 AND su.short >= CAST(:min_opponents AS int)
+          AND su.z <= CAST(:z AS float)),
+jg AS (SELECT DISTINCT x, d, mid FROM jr),
+ns AS (SELECT a.x, a.d, array_agg(DISTINCT CAST(b.x AS varchar)) others
+         FROM jg a JOIN jg b ON b.mid = a.mid AND b.x <> a.x
+         JOIN fd ON fd.x = b.x AND fd.d = b.d GROUP BY a.x, a.d),
+nd AS (SELECT fd.*, ns.others FROM fd LEFT JOIN ns ON ns.x = fd.x AND ns.d = fd.d)
+SELECT x subject, d, n games, opponents, short, aa trials, ss successes, ex expected, z, seat, last_mid,
+       others not_separable
+  FROM nd WHERE {SCOPE_DAYS_BACK}"""
 
 
 def sitting_binds(entry: Entry, args: dict) -> dict:

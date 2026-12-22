@@ -375,6 +375,33 @@ def _448_prereq():
         "INSERT INTO players (steam_id, display_name) VALUES ('%s', 'Seat');" % sids.pop())
 
 
+def _472_prereq():
+    """The tables 472 alters, as 027, 368, 370 and 390 write them (their
+    statements read out of those files, not retyped), over the tables they
+    refer to; a seat finding, a card finding and a flag stand, so the second
+    run and every check are measured against rows that exist."""
+    m, f = "00000000-0000-4000-8000-000000000472", "00000000-0000-4000-8000-000000004720"
+    return "\n".join([
+        "CREATE TABLE players (id UUID PRIMARY KEY);",
+        "CREATE TABLE matches (id UUID PRIMARY KEY);",
+        "CREATE TABLE ranked_series (id UUID PRIMARY KEY);",
+        "CREATE TABLE team_matches (id UUID PRIMARY KEY);",
+        "CREATE TABLE ffa_matches (id UUID PRIMARY KEY);",
+        _one_statement("027_anticheat.sql", r"CREATE TABLE IF NOT EXISTS flagged_matches \(.*?\n\);"),
+        _one_statement("368_seat_evidence.sql", r"CREATE TABLE IF NOT EXISTS seat_evidence_findings \(.*?\n\);"),
+        _one_statement("370_card_evidence.sql",
+                       r"ALTER TABLE seat_evidence_findings\s+ADD COLUMN IF NOT EXISTS domain [^;]*;"),
+        _one_statement("390_combat_evidence.sql",
+                       r"ALTER TABLE seat_evidence_findings\s+ADD CONSTRAINT seat_evidence_findings_domain [^;]*;"),
+        _one_statement("370_card_evidence.sql",
+                       r"CREATE UNIQUE INDEX IF NOT EXISTS ux_seat_evidence_findings_domain[^;]*;"),
+        "INSERT INTO matches (id) VALUES ('%s');" % m,
+        "INSERT INTO flagged_matches (id, match_id, player_steam_ids, flag_reason) "
+        "VALUES ('%s', '%s', ARRAY['76561199000000472'], 'review');" % (f, m),
+        "INSERT INTO seat_evidence_findings (scope, domain, dedup_key, rule_id, rules_rev, match_id) VALUES "
+        "('sitting', 'seat', 'a|b|2026-12-01', 'R1', 'r', '%s'), ('game', 'card', 'card k', 'R2', 'r', NULL);" % m])
+
+
 def _491_prereq():
     """runtime_settings as 242 makes it, with the two rows that 407 writes (read
     from 407, never typed here) and one row of another key beside them."""
@@ -627,6 +654,9 @@ PREREQ = {
     # 448 enters one more, by its account number, and appends its log row: the
     # account is read from 448, so the first run writes both rows.
     "448": _448_prereq(),
+    # 472 gives seat_evidence_findings and flagged_matches the two modes'
+    # columns and checks (_472_prereq).
+    "472": _472_prereq(),
     # 491 sets one row of runtime_settings from 1 to 0: the table over 407's two
     # rows, so the first run writes the row and the second finds it closed.
     "491": _491_prereq(),
@@ -664,6 +694,7 @@ TABLES = {
     "435": ("admin_users", "players"),
     "440": ("team_evidence", "team_evidence_others", "runtime_settings"),
     "448": ("admin_users", "admin_actions", "players"),
+    "472": ("seat_evidence_findings", "flagged_matches", "team_matches", "ffa_matches"),
     "491": ("runtime_settings",),
 }
 
@@ -695,6 +726,7 @@ MIGRATION_FILES = {
     "435": "435_admin_roster_grant.sql",
     "440": "440_team_evidence.sql",
     "448": "448_admin_roster_test_account.sql",
+    "472": "472_cheat_modes.sql",
     "491": "491_player_reports_closed.sql",
 }
 
@@ -862,7 +894,7 @@ async def _apply_twice(number, *, between=None, prereq_extra="", cleanup=None):
 
 @pytest.mark.parametrize("number", ["331", "332", "333", "336", "337", "365", "366", "377", "391", "396",
                                     "397", "398", "399", "401", "415", "416", "419", "421", "426", "427", "431", "432",
-                                    "434", "435", "440", "448", "491"])
+                                    "434", "435", "440", "448", "472", "491"])
 def test_a_second_run_writes_no_row(number):
     """Applied twice, back to back, on the state the first run left."""
     applied = _run(_apply_twice(number))
@@ -876,7 +908,7 @@ def test_a_second_run_writes_no_row(number):
 
 @pytest.mark.parametrize("number", ["331", "332", "333", "336", "337", "365", "366", "377", "391", "396",
                                     "397", "398", "399", "401", "415", "416", "419", "421", "426", "427", "431", "432",
-                                    "434", "435", "440", "448", "491"])
+                                    "434", "435", "440", "448", "472", "491"])
 def test_a_second_run_leaves_every_row_byte_identical(number):
     """The value half of the bar, stated separately so a failure says which
     of the two properties broke."""
@@ -891,7 +923,7 @@ def test_a_second_run_leaves_every_row_byte_identical(number):
 
 @pytest.mark.parametrize("number", ["331", "332", "333", "336", "337", "365", "366", "377", "391", "396",
                                     "397", "398", "399", "401", "410", "415", "416", "419", "421", "426", "427", "431", "432",
-                                    "434", "435", "440", "448", "491"])
+                                    "434", "435", "440", "448", "472", "491"])
 def test_a_second_run_replaces_no_constraint_or_index(number):
     """OIDs, not definitions. A dropped-and-recreated constraint has the same
     definition, a new OID, and cost an ACCESS EXCLUSIVE lock plus a validating
@@ -912,7 +944,7 @@ def test_a_second_run_replaces_no_constraint_or_index(number):
 
 @pytest.mark.parametrize("number", ["331", "332", "333", "336", "337", "365", "366", "377", "391", "396",
                                     "397", "398", "399", "401", "410", "415", "416", "419", "421", "426", "427", "431", "432",
-                                    "434", "435", "440", "448", "491"])
+                                    "434", "435", "440", "448", "472", "491"])
 def test_a_second_run_removes_no_relation_from_the_database(number):
     """THE THIRD MEASUREMENT, AND THE ONE THE OTHER TWO CANNOT MAKE.
 
@@ -1837,7 +1869,7 @@ _BYSTANDERS = {
 
 _LOCK_CASES = [(number, table, who)
                for number in ("331", "332", "333", "336", "377", "391", "396", "397", "398", "399",
-                              "401", "410", "415", "416")
+                              "401", "410", "415", "416", "472")
                for table in TABLES[number]
                for who in sorted(_HOLDERS)]
 

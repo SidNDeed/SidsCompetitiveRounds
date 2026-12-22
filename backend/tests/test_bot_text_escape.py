@@ -2086,7 +2086,7 @@ KEY_CLASSES = {
         category channel code created_at current_streak custom_id damage_dealt
         deadline_at default_start_ts discord_id duo_rounds_won duration_seconds ended_at entries
         error_answer family field final_placement flag_reason fps_avg game_code
-        game_codes game_number gold_earned gold_gained gold_spent group h2h_casual_losses
+        game_codes game_id game_number gold_earned gold_gained gold_spent group h2h_casual_losses
         h2h_casual_wins h2h_ranked_losses h2h_ranked_wins h2h_series_losses h2h_series_wins
         html_url id kind label latest_mod_version level lobby_id lobby_members lock_at loss_delta
         losses match_id match_invalidation_reason match_label max_players min_players

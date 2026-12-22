@@ -898,6 +898,7 @@ CONTRIB_SQL = ("SELECT subject_player_id, source, coverage, match_id, computed_a
 def test_migration_401_applies_after_390_and_a_second_run_writes_nothing(live):
     s = live.snaps
     assert s["m401"] == s["m401_again"]                              # a re-run writes nothing
+    assert s["m472"] == s["m472_again"]
     names = {r[0] for r in s["m401"]["indexes"]}
     assert {"ix_combat_contrib_match", "ix_card_contrib_match"} <= names
     assert not {"ix_combat_contrib_match", "ix_card_contrib_match"} & {

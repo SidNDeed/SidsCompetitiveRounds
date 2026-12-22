@@ -128,7 +128,8 @@ SQL_NOW = (
 )
 
 # What waits for a moderator, and since when the oldest one waits. Each
-# predicate is its own list's. Player reports (lane 407) have no table on this
+# predicate is its own list's (the flag list shows 1v1 games: a flag on a 2v2
+# or FFA game names no match and is not counted here). Player reports (lane 407) have no table on this
 # server: wait_player_reports and its time are null, filled HERE (and
 # reports_by_players and reports in player_file) when that lane lands.
 SQL_WAITING = (
@@ -142,7 +143,7 @@ SQL_WAITING = (
     "       (SELECT COUNT(*) AS n, MIN(created_at) AS at FROM match_report_quarantine"
     "         WHERE status = 'pending') held,"
     "       (SELECT COUNT(*) AS n, MIN(fm.created_at) AS at FROM flagged_matches fm"
-    "         WHERE (fm.reviewed_at IS NULL OR fm.restoration_required)) flag,"
+    "         WHERE (fm.reviewed_at IS NULL OR fm.restoration_required) AND fm.match_id IS NOT NULL) flag,"
     "       (SELECT COUNT(*) AS n, MIN(created_at) AS at FROM moderation_cases"
     "         WHERE status = 'open') mail,"
     "       (SELECT COUNT(*) AS n, MIN(COALESCE(cs.placement_submitted_at, cs.created_at)) AS at"

@@ -359,6 +359,10 @@ class Ruleset:
         return [r for r in self.rules if r.scope == "sitting"]
 
     @property
+    def mode_rules(self):
+        return [r for r in self.rules if r.scope == "mode_sitting"]
+
+    @property
     def identity_rules(self):
         return [r for r in self.rules if r.scope == "identity"]
 
@@ -438,6 +442,18 @@ class Ruleset:
         """The widest window any sitting rule reads (None without sitting rules)."""
         days = [r.sitting[1]["window_days"] for r in self.sitting_rules]
         return max(days) if days else None
+
+    # Mode rules (a player's day of 2v2 or FFA) run through the mode core the
+    # revision bound; a revision with none binds none and judges nothing there.
+    # A mode statement has the one form: every day from :days_back on.
+    def mode_items(self, rule, rows):
+        return self.core[MODE_CORE].impl[0](rule, rows)
+
+    def mode_statement(self, rule):
+        return self.core[MODE_CORE].impl[1](rule, "days_back")
+
+    def run_mode_selftest(self):
+        return self.core[MODE_CORE].impl[-1](self)
 
 
 def _finite(v) -> bool:
@@ -561,7 +577,7 @@ def _compile_template(line, labels):
     return parts
 
 
-def _compile_sitting(node, bind0):
+def _compile_sitting(node, bind0, kind_of="sitting"):
     if not isinstance(node, dict) or set(node) != {"op", "args"}:
         raise Refused("malformed", "sitting")
     refs = {}
@@ -571,14 +587,14 @@ def _compile_sitting(node, bind0):
         refs[name] = e
         return e
 
-    entry = bind(node["op"], "sitting")
+    entry = bind(node["op"], kind_of)
     args = node["args"]
     if not isinstance(args, dict) or set(args) != {a for a, _ in entry.args}:
         raise Refused("malformed", "sitting arguments")
     out = {}
     for name, kind in entry.args:
         v = args[name]
-        if kind in ("side", "row", "reporter"):
+        if kind in ("side", "row", "reporter", "mode", "counter"):
             bind(v, kind)
         elif kind == "filters":
             if not isinstance(v, list) or len(set(v)) != len(v):
@@ -744,6 +760,18 @@ def compile_rules(doc, bind, data) -> Ruleset:
             if not all(s[1] in outputs for s in show):
                 raise Refused("malformed", "sitting show")
             r.show = [(s[0], s[1]) for s in show]
+        elif r.scope == "mode_sitting":
+            if set(raw) != RULE_KEYS | {"sitting"}:
+                raise Refused("malformed", "rule keys")
+            r.subject = None
+            r.when = None
+            r.sitting = _compile_sitting(raw["sitting"], bind, "mode_sitting")
+            outputs = r.sitting[0].outputs
+            # the last entry names the marked player's place in the last game:
+            # without it a stored finding would not say whom it is about
+            if not all(s[1] in outputs for s in show) or tuple(show[-1]) != MODE_SEAT:
+                raise Refused("malformed", "mode sitting show")
+            r.show = [(s[0], s[1]) for s in show]
         else:
             raise Refused("malformed", "scope")
         r.line = _compile_template(raw["line"], {s[0] for s in show})
@@ -763,6 +791,8 @@ def compile_rules(doc, bind, data) -> Ruleset:
         rs.core[CARD_CORE] = bind(CARD_CORE, "core")
     if rs.combat_rules:
         rs.core[COMBAT_CORE] = bind(COMBAT_CORE, "core")
+    if rs.mode_rules:
+        rs.core[MODE_CORE] = bind(MODE_CORE, "core")
     families = {n for n, k in bind.kinds.items() if k == "params"}
     if not families <= set(rs.params):
         raise Refused("malformed", "measure_params missing a family a measure needs")
@@ -956,6 +986,35 @@ def sitting_selftest(rs):
                 raise Refused("selftest", "sitting binds")
 
 
+def mode_word(rule) -> str:
+    """The mode a mode rule judges: the word its mode entry carries."""
+    entry, args, refs = rule.sitting
+    return refs[args["mode"]].data[0]
+
+
+def mode_items(rule, rows):
+    """Rows of one mode rule, one finding each: one per player, mode and UTC
+    day. Returns [(mode, dedup_key, game id, details)]: the shown values
+    with the marked player's place last, the player's id beside them (a place
+    alone needs the game's row to be read), and the other players the rule
+    names that day whom it cannot tell apart from this one."""
+    word, out = mode_word(rule), []
+    for r in rows:
+        item = {label: _py(r[col]) for label, col in rule.show}
+        details = {"items": [item], "player": str(r["subject"]),
+                   "not_separable": sorted(str(p) for p in r.get("not_separable") or [])}
+        out.append((word, "mode %s|%s|%s" % (word, r["subject"], r["d"]), r["last_mid"], details))
+    return sorted(out, key=lambda f: f[1])
+
+
+def mode_selftest(rs):
+    """As sitting_selftest, for every mode rule."""
+    for rule in rs.mode_rules:
+        sql, binds = rs.mode_statement(rule)
+        if set(_BIND.findall(sql)) != set(binds) | CALLER_BINDS["days_back"]:
+            raise Refused("selftest", "mode sitting binds")
+
+
 def evaluate_card(rs, subjects, budget=None):
     """Every card rule of `rs` over the card subjects of one game (or of the
     windows of one pass): `subjects` maps a card subject to its rows
@@ -1046,6 +1105,8 @@ def run_selftest(rs, cases, deadline):
 CORE_ENTRIES = ("core.game", "core.render", "core.sitting")
 IDENTITY_CORE = "core.identity"
 COMBAT_CORE = "core.combat"
+MODE_CORE = "core.mode_sitting"
+MODE_SEAT = ("seat", "seat")      # the last show entry of every mode rule
 
 
 def evaluate_identity(rs, records, regs, budget=None):
@@ -1206,6 +1267,8 @@ def _register_core():
     rm._register(rm.Entry("core", COMBAT_CORE, (evaluate_combat, eval_pred, eval_expr,
                                                 _measure_value, cbm.pair_view, cbm.combat_subjects,
                                                 cbm.check_record, run_combat_selftest)))
+    rm._register(rm.Entry("core", MODE_CORE, (mode_items, sitting_statement, mode_word, _py,
+                                              _bound_lookup, mode_selftest)))
 
 
 if __name__ != "__main__" and "core.game" not in rm.REGISTRY:
@@ -1364,6 +1427,8 @@ def load_dir(rdir: str, *, deadline: float | None = None) -> Ruleset:
     if rs.combat_rules:
         rs.run_combat_selftest(combat_cases, deadline)
     rs.run_sitting_selftest()
+    if rs.mode_rules:
+        rs.run_mode_selftest()
     rs.rev = digest[: _BOUNDS["rev_hex"]]
     rs.digest = digest
     rs.vocabulary = list(binder.vocab)
@@ -1582,14 +1647,14 @@ def build_revision(draft: str, store: str, reason: str) -> str:
 
 
 def literal(rdir: str, rule_id: str, days_back: int) -> str:
-    """One sitting rule as ONE statement with its values written in (no
+    """One sitting or mode rule as ONE statement with its values written in (no
     binds), scoped to the days back from today: the tuning tool's form for
     the read-only wrapper. Its output stays on the seat."""
     rs = load_dir(rdir)
     rule = rs.rule(rule_id)
-    if rule is None or rule.scope != "sitting":
+    if rule is None or rule.scope not in ("sitting", "mode_sitting"):
         raise KeyError(rule_id)
-    sql, binds = rs.sitting_statement(rule, "days_back")
+    sql, binds = rs.sitting_statement(rule, "days_back") if rule.scope == "sitting" else rs.mode_statement(rule)
     binds["days_back"] = int(days_back)
     for k in sorted(binds, key=len, reverse=True):
         v = binds[k]

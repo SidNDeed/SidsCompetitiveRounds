@@ -41,6 +41,12 @@ _CLOCK_WORDS), that names matches any other way, or whose match columns
 cannot be listed (`m.*`, a quoted column), cannot be pinned: it is not
 sent, and its line says `read=unpinned` with one error.
 
+Every MODE_SITTING rule (a player's day in ranked 2v2 or ranked FFA) is
+counted the same way: its own days-back statement (mode_statement), pinned
+to T0 through the reads of its mode's own game table (`team_matches m`,
+`ffa_matches m`), and its line says scope=mode_sitting. `sittings` is then
+the findings of review_rules.mode_items: one per player and day.
+
 It prints one line per rule, one line per evidence domain (games walked,
 games skipped by the word of the step that skipped them) and one line of
 the games left out as AMBIGUOUS (below).
@@ -880,18 +886,19 @@ _CALIB_CLOCK = re.compile(r"\b(?:" + "|".join(_CLOCK_WORDS) + r")\b", re.IGNOREC
 _ANCHOR_NAMED = re.compile(r"(?<![:\w]):" + _ANCHOR_BIND + r"\b")
 # The same population as the four game selectors (_CALIB_CAND): every read of
 # matches in the sitting text (the operators' `FROM matches m` / `JOIN matches
-# m`) becomes the matches created by the anchor. A text that names matches in
+# m`) becomes the matches created by the anchor, and so with the two mode
+# tables, team_matches and ffa_matches. A text that names one of them in
 # any other way cannot be bounded so and is not sent. The bounded subquery
 # names ONLY the match columns the text reads (every `m.<column>` of it: the
 # sitting measures read match columns only, each as m.<column>), so a role
 # granted those columns and created_at, as the four selectors need, can run
 # it; a text that reads `m.*` or a quoted column cannot be listed so and is
 # not sent.
-_MATCHES_READ = re.compile(r"\b(FROM|JOIN)(\s+)matches\s+m\b", re.IGNORECASE)
-_MATCHES_WORD = re.compile(r"\bmatches\b", re.IGNORECASE)
+_MATCHES_READ = re.compile(r"\b(FROM|JOIN)(\s+)((?:team_|ffa_)?matches)\s+m\b", re.IGNORECASE)
+_MATCHES_WORD = re.compile(r"\b(?:team_|ffa_)?matches\b", re.IGNORECASE)
 _M_COLUMN = re.compile(r"\bm\.([A-Za-z_][A-Za-z0-9_]*)")
 _M_UNLISTED = re.compile(r"\bm\.\s*(?:\*|\")")
-_MATCHES_BY_ANCHOR = "(SELECT %s FROM matches WHERE created_at <= CAST(:" + _ANCHOR_BIND + " AS timestamptz)) m"
+_MATCHES_BY_ANCHOR = "(SELECT %s FROM %s WHERE created_at <= CAST(:" + _ANCHOR_BIND + " AS timestamptz)) m"
 
 
 def anchored_sitting_sql(sql: str):
@@ -912,8 +919,8 @@ def anchored_sitting_sql(sql: str):
     cols = sorted({c.lower() for c in _M_COLUMN.findall(sql)})
     if _M_UNLISTED.search(sql) or not cols:
         return None
-    bounded = _MATCHES_BY_ANCHOR % ", ".join(cols)
-    return _MATCHES_READ.sub(lambda mo: mo.group(1) + mo.group(2) + bounded, out)
+    return _MATCHES_READ.sub(lambda mo: mo.group(1) + mo.group(2) + _MATCHES_BY_ANCHOR % (
+        ", ".join(cols), mo.group(3)), out)
 
 
 class _CalibSnapshots:
@@ -980,8 +987,8 @@ class DbFetch:
         return int(n)
 
     async def sittings(self, rs, rule):
-        """One sitting rule's own days-back statement (the revision's text,
-        review_rules.sitting_statement(rule, "days_back")) with days back =
+        """One sitting or mode rule's own days-back statement (the revision's
+        text, sitting_statement's "days_back" or mode_statement) with days back =
         the run's days and every now() bound to the anchor T0
         (anchored_sitting_sql), in a transaction of its own: ("ok", rows),
         or the word of how it ended otherwise ("unpinned": the text cannot
@@ -989,7 +996,8 @@ class DbFetch:
         ended it; "failed"), as the sitting pass counts a failed rule and
         goes on."""
         await self.anchor()
-        sql, binds = rs.sitting_statement(rule, "days_back")
+        sql, binds = (rs.mode_statement(rule) if rule.scope == "mode_sitting" else
+                      rs.sitting_statement(rule, "days_back"))
         sql = anchored_sitting_sql(sql)
         if sql is None:
             return ("unpinned", None)
@@ -1320,11 +1328,11 @@ class Tally:
     def __init__(self, rs):
         self.rs = rs
         self.rules = [r for r in rs.rules if r.scope in COUNTED_SCOPES]
-        self.sitting_rules = [r for r in rs.rules if r.scope == "sitting"]
+        self.sitting_rules = [r for r in rs.rules if r.scope in ("sitting", "mode_sitting")]
         self.uncounted = len(rs.rules) - len(self.rules) - len(self.sitting_rules)
         # Per sitting rule, its own statement's count; read: no (not read), ok, timeout, failed.
-        self.sittings = {r.id: {"class": r.effect, "sittings": 0, "rows": 0, "errors": 0, "read": "no"}
-                         for r in self.sitting_rules}
+        self.sittings = {r.id: {"scope": r.scope, "class": r.effect, "sittings": 0, "rows": 0, "errors": 0,
+                                "read": "no"} for r in self.sitting_rules}
         self.single = {r.id: one_rule(rs, r) for r in self.rules}
         self.counts = {r.id: {"scope": r.scope, "class": r.effect, "evaluated": 0, "fired": 0,
                               "errors": 0, "inputs": 0} for r in self.rules}
@@ -1371,7 +1379,7 @@ class Tally:
     def sitting(self, rule, got):
         """One sitting rule's read, counted under that rule's own id: ("ok",
         rows) or (word, None). Sittings are the findings the pass would make
-        of the rows (review_rules.sitting_items); a read that did not end ok,
+        of the rows (review_rules.sitting_items, mode_items); a read that did not end ok,
         or rows the grouping refuses, is one error."""
         row = self.sittings[rule.id]
         word, rows = got
@@ -1381,7 +1389,8 @@ class Tally:
             return
         row["rows"] = len(rows)
         try:
-            row["sittings"] = len(self.rs.sitting_items(rule, rows))
+            items = self.rs.mode_items if rule.scope == "mode_sitting" else self.rs.sitting_items
+            row["sittings"] = len(items(rule, rows))
         except Exception:                     # noqa: BLE001 -- counted as the rule's error
             row["errors"] += 1
 
@@ -1678,8 +1687,8 @@ def calibrate_render(tally: Tally) -> list:
                         c["inputs"]))
     for rule in tally.sitting_rules:
         s = tally.sittings[rule.id]
-        lines.append(pre + "rule %s scope=sitting class=%s sittings=%d rows=%d errors=%d read=%s"
-                     % (rule.id, s["class"], s["sittings"], s["rows"], s["errors"], s["read"]))
+        lines.append(pre + "rule %s scope=%s class=%s sittings=%d rows=%d errors=%d read=%s"
+                     % (rule.id, s["scope"], s["class"], s["sittings"], s["rows"], s["errors"], s["read"]))
     for domain in DOMAINS:
         d = tally.domains[domain]
         line = "domain %s walked=%d" % (domain, d["walked"])

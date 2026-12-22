@@ -21,7 +21,10 @@ What this module holds, in one place:
     loaded rule set at run time (review_rules.current_rules()) and are shown
     to the admin only, never written into a file.
 
-Judging covers ranked 1v1 games only; /overview says so in its data.
+Every list and count of the page is about 1v1 games. What the checks of a
+player's day in ranked 2v2 or ranked FFA found goes out apart, under the one
+key `mode_findings` of the findings and player reads (mode_findings), and
+/overview says in its data which modes are judged.
 
 What bounds a read: `days` is one of BOUNDS["DAYS"]. A statement that lists
 findings, flags, a game's records or the games of a sitting check has a LIMIT,
@@ -50,6 +53,7 @@ from __future__ import annotations
 # that route's fingerprint (main.py:36), so a shared name here would move
 # every route's fingerprint.
 import asyncio as _cp_asyncio
+import copy as _cp_copy
 import datetime as _dt
 import json as _cp_json
 import logging as _cp_logging
@@ -80,6 +84,10 @@ CP_STATEMENT_TIMEOUT_MS = 5000
 # read answers 503 cheat_page_slow (cp_deadline_check); so does a read whose
 # last work ends past it (cp_whole).
 CP_REQUEST_MS = 15000
+# What `mode_findings` may take of a read, all its statements together, and what it leaves before the read's deadline
+# whatever happens to it (mode_findings).
+CP_MODE_MS = 2000
+CP_MODE_LEAVE_MS = 1000
 CP_CANCELLED_SQLSTATE = "57014"          # PostgreSQL query_canceled (statement_timeout)
 CP_LOCK_SQLSTATE = "55P03"               # PostgreSQL lock_not_available (lock_timeout)
 
@@ -104,6 +112,7 @@ BOUNDS = {
     "SITTING_GAMES": 5000,           # the newest games read per sitting check (sitting_base)
     "LITTLE_DATA_GAMES": 30,
     "GAME_FINDINGS": 200,
+    "MODE_FINDINGS": 100,
     "GAME_FLAGS": 50,
     "IN_SET_SHOWN": 8,
     "PASS_EVERY_MINUTES": 10,
@@ -117,7 +126,7 @@ EVIDENCE_TABLE = {"seat": "seat_evidence", "card": "card_evidence",
 LANE_SWITCH = {"seat": "seat_evidence", "card": "card_evidence",
                "combat": "combat_evidence", "identity_clock": "identity_clock_evidence"}
 SCOPE_LANE = {"game": "seat", "sitting": "seat", "card": "card", "combat": "combat",
-              "identity": "identity_clock"}
+              "identity": "identity_clock", "mode_sitting": "mode"}
 IDENTITY_PREFIX = "identity "     # identity_clock_evidence.NAMESPACE (pinned by a test)
 
 CHEAT_PAGE_MODES = (
@@ -125,8 +134,10 @@ CHEAT_PAGE_MODES = (
     {"mode": "casual_1v1", "judged": False, "words": "Recorded, not judged."},
     {"mode": "ranked_2v2", "judged": False, "words": "Not judged yet."},
     {"mode": "ffa", "judged": False, "words": "Not judged yet."},
-    {"mode": "1v2", "judged": False, "words": "Not judged yet."},
+    {"mode": "1v2", "judged": False, "words": "Not judged: unrated."},
 )
+# A mode's word in the rule set and in the stored rows -> (its key above, its name in a sentence).
+MODE_NAMES = {"2v2": ("ranked_2v2", "ranked 2v2"), "ffa": ("ffa", "ranked FFA")}
 
 # -- The cheats, in Sid's order ------------------------------------------------
 
@@ -831,6 +842,18 @@ MEASURES = (
     ("ic.point.input_arrival_lag", "the time the first input took to arrive", "ms"),
     ("ic.point.wall_minus_game",
      "from release to the end of a point, the real time minus the game clock time", "ms"),
+    # a player's day in ranked 2v2 or ranked FFA (review_measures, "mode sittings"): the games a check reads, the
+    # counters it reads of each seat, and the two comparisons
+    ("mode.2v2", "ranked 2v2 games of a finished series", None),
+    ("mode.ffa", "ranked FFA games", None),
+    ("mode.rate_vs_own_days", "a player's day against their own other days of the same mode", None),
+    ("mode.opponents_shortfall",
+     "how a player's opponents did in the games against them on one day, against each opponent's own other games",
+     None),
+    ("counter.shots_fired", "shots", "count"),
+    ("counter.shots_hit", "shots that hit", "count"),
+    ("counter.blocks_activated", "right-click blocks", "count"),
+    ("counter.blocks_successful", "right-click blocks that stopped a shot", "count"),
 )
 
 # The identity measures that a player's record holds about the OTHER player's
@@ -870,6 +893,32 @@ SITTING_KINDS = {
         "words": ("{num} compared with {den} on one day: at a game, the average over that game and the games "
                   "after it divided by the average over the games before it, over the check's own windows, tested against "
                   "the check's range")},
+    # the two checks of a day in ranked 2v2 or ranked FFA: the stored subject is the player named in both; the
+    # second counts the play of that player's opponents, and theirs alone (a partner is no witness)
+    "mode.rate_vs_own_days": {
+        "about": "subject",
+        "words": ("a player's {num} out of their {den} on one day, compared with their own rate on their other "
+                  "days of the same mode")},
+    "mode.opponents_shortfall": {
+        "about": "subject",
+        "words": ("the {num} out of their {den} of a player's opponents on one day, compared with each opponent's "
+                  "own rate in their games without that player")},
+}
+# What a mode check can show beside its counters (the outputs of review_measures' mode operators): words, unit.
+MODE_OUTPUTS = {
+    "d": ("the day", None),
+    "games": ("games counted that day", "count"),
+    "trials": ("tries counted that day", "count"),
+    "successes": ("successes counted that day", "count"),
+    "rate": ("the rate that day", "fraction"),
+    "own_rate": ("the player's own rate on their other days", "fraction"),
+    "own_games": ("games on the player's other days", "count"),
+    "own_trials": ("tries on the player's other days", "count"),
+    "opponents": ("opponents counted", "count"),
+    "short": ("opponents who fell short of their own usual", "count"),
+    "expected": ("successes the opponents' own rates lead to", None),
+    "z": ("how far the day stands from the usual, in standard deviations", None),
+    "seat": ("the player's place in the game", None),
 }
 REL_WORDS = {"gt": ">", "ge": ">=", "lt": "<", "le": "<=", "eq": "=", "ne": "!="}
 
@@ -1007,12 +1056,12 @@ def _walk_pred(node, out):
 
 def rule_measures(rule):
     """The measure names a rule's test reads, in order, without repeats; for a
-    sitting rule the side, row and reporter entries it counts."""
+    sitting rule the side, row, reporter and counter entries it counts."""
     out = []
     if getattr(rule, "sitting", None):
         entry, args, _refs = rule.sitting
         for name, kind in entry.args:
-            if kind in ("side", "row", "reporter"):
+            if kind in ("side", "row", "reporter", "counter"):
                 out.append(args[name])
     else:
         _walk_pred(getattr(rule, "when", None), out)
@@ -1073,8 +1122,8 @@ def rule_condition(rule):
             parts = []
             for name, kind in entry.args:
                 v = args[name]
-                if kind in ("side", "row", "reporter"):
-                    v = SIDE_WORDS.get(v, v)
+                if kind in ("side", "row", "reporter", "mode", "counter"):
+                    v = measure_info(v)[0] or v
                 elif kind == "filters":
                     v = ", ".join(v) if v else "none"
                 parts.append("%s=%s" % (name, v))
@@ -1164,6 +1213,12 @@ def filed_cheat(declared, rule_id):
     return (declared or {}).get(rule_id) or UNLABELLED
 
 
+def _counted_words(rule, *names):
+    """The words of the entry a sitting check reads under the first of `names` it has, or None."""
+    args = rule.sitting[1]
+    return measure_info(next((args[n] for n in names if args.get(n)), ""))[0]
+
+
 def rule_about(rule):
     kind = sitting_kind(rule)
     return SITTING_KINDS.get(kind, {}).get("about") if kind else None
@@ -1173,9 +1228,8 @@ def rule_sentence(rule):
     """One plain sentence of what the check looks at."""
     kind = sitting_kind(rule)
     if kind:
-        _e, args, _r = rule.sitting
-        num = SIDE_WORDS.get(args.get("successes") or args.get("num") or "", "plays")
-        den = SIDE_WORDS.get(args.get("trials") or args.get("den") or "", "plays")
+        num = _counted_words(rule, "successes", "num") or "plays"
+        den = _counted_words(rule, "trials", "den") or "plays"
         words = SITTING_KINDS.get(kind, {}).get("words", kind).replace("{num}", num).replace("{den}", den)
         return "Looks at " + words + "."
     words = []
@@ -1191,13 +1245,14 @@ def rule_sentence(rule):
 def rule_label(rule):
     kind = sitting_kind(rule)
     if kind:
-        _e, args, _r = rule.sitting
-        side = SIDE_WORDS.get(args.get("successes") or args.get("num") or "", "")
+        side = _counted_words(rule, "successes", "num")
         base = {"sitting.rate_vs_own": "Day rate against own rate",
                 # binomial_vs_own fires at a z at or below the rule set's level, which may be 0 or above: the
                 # label claims no direction (the item's own sentence says below only when it is)
                 "sitting.binomial_vs_own": "Day result against own usual",
-                "sitting.step_ratio": "Ratio of game averages in one day"}.get(kind, kind)
+                "sitting.step_ratio": "Ratio of game averages in one day",
+                "mode.rate_vs_own_days": "Day rate against own other days",
+                "mode.opponents_shortfall": "Opponents' day against their own usual"}.get(kind, kind)
         return base + (" (" + side + ")" if side else "")
     # the words of the first measure the test reads that has words
     worded = [w for w, _u in (measure_info(n) for n in rule_measures(rule)) if w]
@@ -1225,7 +1280,8 @@ def note_words(rule):
 
 
 def rule_lane(rule):
-    return SCOPE_LANE.get(getattr(rule, "scope", None), "seat")
+    """The lane a rule's findings belong to; "unknown" for a scope this page does not know, never another lane's."""
+    return SCOPE_LANE.get(getattr(rule, "scope", None), "unknown")
 
 
 def rule_show_units(rule):
@@ -1233,7 +1289,8 @@ def rule_show_units(rule):
     out = {}
     for label, target in getattr(rule, "show", None) or ():
         if isinstance(target, str):          # a sitting output column
-            out[label] = (target.replace("_", " "), SITTING_UNITS.get(target))
+            out[label] = (MODE_OUTPUTS.get(target, (None, None)) if rule.scope == "mode_sitting" else
+                          (target.replace("_", " "), SITTING_UNITS.get(target)))
         else:
             words, unit = measure_info(getattr(target, "name", ""))
             out[label] = (words, unit)
@@ -1379,6 +1436,31 @@ def loaded_rules():
     import review_rules as _rr
     st = _rr.current_rules()
     return st.word, st.ruleset, st.reason
+
+
+def is_mode_rule(rule):
+    """True for a check of a player's day in ranked 2v2 or ranked FFA."""
+    return getattr(rule, "scope", None) == "mode_sitting"
+
+
+def pair_rules(rs):
+    """The rule set as every list and count about 1v1 games reads it: the same revision without the checks of the
+    other modes, whose findings name no 1v1 game and go out under `mode_findings` alone."""
+    if rs is None or not any(is_mode_rule(r) for r in rs.rules):
+        return rs
+    view = _cp_copy.copy(rs)
+    view.rules = [r for r in rs.rules if not is_mode_rule(r)]
+    return view
+
+
+def page_modes(rs):
+    """/overview `modes`. A mode with checks of its own is judged only while the loaded revision `rs` holds one; its
+    words then say where its findings are, and hold for a client that does not draw them."""
+    import review_rules as _rr
+    held = {MODE_NAMES[_rr.mode_word(r)][0] for r in (rs.rules if rs is not None else ()) if is_mode_rule(r)}
+    names = dict(MODE_NAMES.values())
+    return [dict(m, judged=True, words="Judged: %s games. Their findings are listed apart from the 1v1 lists."
+                 % names[m["mode"]]) if m["mode"] in held else dict(m) for m in CHEAT_PAGE_MODES]
 
 
 _CP_SEEN = {}       # rule set revision -> when this process first saw it loaded
@@ -2155,16 +2237,17 @@ LAST_PASS_SQL = " UNION ALL ".join(
     "SELECT CAST('%s' AS text) lane, max(processed_at) at FROM %s" % (l, PROGRESS_TABLE[l]) for l in LANES)
 SWITCHES_SQL = "SELECT key, value FROM runtime_settings WHERE key = ANY(CAST(:keys AS varchar[]))"
 FIRST_FINDING_SQL = ("SELECT min(computed_at) FROM seat_evidence_findings "
-                     "WHERE rules_rev = CAST(:rev AS varchar)")
+                     "WHERE rules_rev = CAST(:rev AS varchar) AND domain <> 'mode'")
 # Findings of earlier rule sets are history: one count on the overview, and
 # no other count or list of the page reads them (every finding read below
 # carries `f.rules_rev = CAST(:rev AS varchar)`, the loaded revision).
 # `n_loaded` (C8): every finding stored under the loaded revision, with no
-# window: the overview's findings_all_time.
+# window: the overview's findings_all_time. No finding of a 2v2 or FFA day (domain
+# 'mode') is in either statement: the lists these two stand beside show none.
 HISTORY_SQL = ("SELECT count(*) FILTER (WHERE rules_rev IS DISTINCT FROM CAST(:rev AS varchar)) n, "
                "count(DISTINCT rules_rev) FILTER (WHERE rules_rev IS DISTINCT FROM CAST(:rev AS varchar)) revs, "
                "count(*) FILTER (WHERE rules_rev = CAST(:rev AS varchar)) n_loaded "
-               "FROM seat_evidence_findings")
+               "FROM seat_evidence_findings WHERE domain <> 'mode'")
 
 
 def rule_grades(rs, held):
@@ -2307,7 +2390,8 @@ def history_words(n, sets, loaded):
 
 async def build_overview(db, now=None):
     now = now or _cp_now()
-    word, rs, reason = loaded_rules()
+    word, all_rules, reason = loaded_rules()
+    rs = pair_rules(all_rules)
     loaded = rs is not None
     rev = rs.rev if loaded else None
     keys = []
@@ -2380,6 +2464,7 @@ async def build_overview(db, now=None):
     checks = rule_grades(rs, 0)
     plugins, plugins_capped = await overview_plugins(db, rs, _since(days, now), now)
     state, _rev = rules_words(word, rs)
+    summary += await mode_sign(db, all_rules, days, now)                  # the last statements of the read
     body = {"generated_at": _ae._iso(now), "rules_state": state, "rules_rev": rev,
             "head": head_windows(day_rows), "own_builds": own_block(look, "beside"),
             "sitting_checks_cut": len(cut),
@@ -2395,7 +2480,7 @@ async def build_overview(db, now=None):
                         "on_since_words": ("The api first saw this rule set loaded at this time "
                                            "(an api restart moves it later).") if since else None,
                         "held_checks": 0, "held_words": None},
-            "modes": [dict(m) for m in CHEAT_PAGE_MODES],
+            "modes": page_modes(all_rules),
             "days": day_rows, "coverage": coverage, "history": history}
     return cp_whole(db, body)
 
@@ -2706,6 +2791,7 @@ async def _cheats_marked(db, rs, rules_by_id, since, now=None, own=frozenset(), 
 async def build_cheats(db, days, now=None):
     now = now or _cp_now()
     word, rs, _reason = loaded_rules()
+    rs = pair_rules(rs)
     state, rev = rules_words(word, rs)
     since = _since(days, now)
     rules_by_id = {r.id: r for r in rs.rules} if rs is not None else {}
@@ -2968,16 +3054,22 @@ PLAYER_FINDINGS_TOTAL_SQL = ("WITH " + _PLAYER_WINDOW + ",\nm AS (SELECT m.id, m
 
 
 def finding_lane(row):
+    """The lane a stored finding belongs to: its domain (seat_evidence_findings.domain; a row read without one is a
+    seat finding, the column's default), the identity findings told from the seat ones by their key; "unknown" for a
+    domain this page does not know, never another lane's."""
     dom = row.get("domain") or "seat"
-    if dom in ("card", "combat"):
+    if dom in ("card", "combat", "mode"):
         return dom
+    if dom != "seat":
+        return "unknown"
     if (row.get("dedup_key") or "").startswith(IDENTITY_PREFIX):
         return "identity_clock"
     return "seat"
 
 
 SITTING_FRACTIONS = ("rate", "own_rate", "p")      # sitting output columns stored as fractions of one
-SITTING_COUNTS = ("successes", "trials", "steps")   # sitting output columns stored as counts
+# sitting output columns stored as counts
+SITTING_COUNTS = ("successes", "trials", "steps", "games", "own_games", "own_trials", "opponents", "short")
 SITTING_TEXTS = ("subject", "opponent", "d", "basis", "last_mid")   # sitting output columns stored as text
 # A sitting column's unit: a fraction goes out as stored, every digit kept (rx 22: never rounded here).
 SITTING_UNITS = {"rate": "fraction", "own_rate": "fraction", "p": "fraction", "successes": "count",
@@ -3538,6 +3630,25 @@ def finding_facts(row, rules_by_id, *, orders=None, declared=None):
             "game": _finding_game(row)}
 
 
+def finding_check(rule, rule_id, cheat):
+    """A finding's `check`: the rule behind it, None when the loaded rule set no longer holds it."""
+    return {"rule_id": rule_id,
+            "label": rule_label(rule) if rule is not None else "Retired check",
+            "title": rule_title(rule),
+            "effect": rule.effect if rule is not None else None,
+            "grade": rule_grade(rule),
+            "cheat": cheat, "cheat_name": CHEAT_NAME[cheat], "known": rule is not None,
+            "about": rule_about(rule) if rule is not None else None}
+
+
+def finding_flag(row):
+    """A finding's `flag`: the moderator flag it raised, or None."""
+    if row.get("flag_id") is None:
+        return None
+    return {"id": str(row["flag_id"]), "created_at": _ae._iso(row.get("flag_created")),
+            "reviewed_at": _ae._iso(row.get("flag_reviewed")), "reason": row.get("flag_reason")}
+
+
 def finding_item(row, rules_by_id, rs, *, orders=None, declared=None, builds=None):
     """One finding as the page shows it (CONTRACT.md, /findings item; the rx
     fields of TAB-CONTRACT.md). `orders` is seat_orders(...)'s answer, for
@@ -3617,26 +3728,213 @@ def finding_item(row, rules_by_id, rs, *, orders=None, declared=None, builds=Non
     if unreadable:
         sentence = UNREADABLE_SENTENCE
     cheat = filed_cheat(declared, row["rule_id"])
-    flag = None
-    if row.get("flag_id") is not None:
-        flag = {"id": str(row["flag_id"]), "created_at": _ae._iso(row.get("flag_created")),
-                "reviewed_at": _ae._iso(row.get("flag_reviewed")), "reason": row.get("flag_reason")}
     return {"id": fid, "found_at": _ae._iso(row["computed_at"]),
             "changed_at": _ae._iso(row["changed_at"]), "scope": row["scope"],
             "lane": finding_lane(row), "rules_rev": row["rules_rev"],
             "about_state": state, "recorded_by": recorded_by,
-            "check": {"rule_id": row["rule_id"],
-                      "label": rule_label(rule) if rule is not None else "Retired check",
-                      "title": rule_title(rule),
-                      "effect": rule.effect if rule is not None else None,
-                      "grade": rule_grade(rule),
-                      "cheat": cheat, "cheat_name": CHEAT_NAME[cheat], "known": rule is not None,
-                      "about": rule_about(rule) if rule is not None else None},
+            "check": finding_check(rule, row["rule_id"], cheat),
             "sentence": sentence, "numbers": numbers, "notes": notes,
             "unreadable_items": unreadable_items,
             "truncated": (not unreadable) and not _uncut(details),
             "unreadable": unreadable, "game": _finding_game(row), "players": players,
-            "plugin": plugin, "flag": flag, "build": (builds or {}).get(fid)}
+            "plugin": plugin, "flag": finding_flag(row), "build": (builds or {}).get(fid)}
+
+
+# -- mode_findings: a player's day in ranked 2v2 or ranked FFA -------------------------------
+#
+# The findings of the checks of scope mode_sitting (mode_evidence writes them). A row carries no match id: its game is
+# a team_matches or ffa_matches row (game_id), the last game of the day it is about. The window is that game's end,
+# and a game made invalid, or whose series or lobby was, is in no window, as WINDOW_GAME has it for a 1v1 game.
+MODE_FINDINGS_SQL = """
+SELECT f.id, f.mode, f.game_id, f.scope, f.domain, f.dedup_key, f.rule_id, f.rules_rev, """ + details_cols() + """,
+       f.computed_at, f.changed_at, f.flag_id, COALESCE(t.ended_at, a.ended_at) ended_at,
+       fm.created_at flag_created, fm.reviewed_at flag_reviewed, fm.flag_reason, count(*) OVER () total
+  FROM seat_evidence_findings f
+  LEFT JOIN team_matches t ON f.mode = '2v2' AND t.id = f.game_id
+  LEFT JOIN team_series s ON s.id = t.series_id
+  LEFT JOIN ffa_matches a ON f.mode = 'ffa' AND a.id = f.game_id
+  LEFT JOIN ffa_lobbies l ON l.id = a.lobby_id
+  LEFT JOIN flagged_matches fm ON fm.id = f.flag_id
+ WHERE f.domain = 'mode' AND f.scope = 'sitting'
+   AND f.rules_rev = CAST(:rev AS varchar)
+   AND COALESCE(t.is_ranked, a.is_ranked) IS TRUE
+   AND COALESCE(t.invalidated_at, s.invalidated_at, a.invalidated_at, l.invalidated_at) IS NULL
+   AND COALESCE(t.ended_at, a.ended_at) >= CAST(:since AS timestamptz)
+   AND COALESCE(t.ended_at, a.ended_at) <= CAST(:now AS timestamptz)
+   AND (CAST(:rules AS varchar[]) IS NULL OR f.rule_id = ANY(CAST(:rules AS varchar[])))
+   AND (CAST(:not_rules AS varchar[]) IS NULL OR NOT (f.rule_id = ANY(CAST(:not_rules AS varchar[]))))
+   AND (CAST(:flags_only AS boolean) IS FALSE OR f.flag_id IS NOT NULL)
+   AND (CAST(:pid AS uuid) IS NULL OR CAST(:pid AS uuid) IN (t.t1a_id, t.t1b_id, t.t2a_id, t.t2b_id)
+        OR EXISTS (SELECT 1 FROM ffa_match_players x WHERE x.match_id = a.id AND x.player_id = CAST(:pid AS uuid)))
+ ORDER BY f.id DESC
+ LIMIT CAST(:lim AS int)"""
+# Every player of the games, each with his place from 0: the order of the columns in a 2v2 (places 0 and 1 are team 1),
+# ascending Steam id over every seat of an FFA game, as review_measures' seat rows place them.
+MODE_PLAYERS_SQL = """
+SELECT t.id game_id, p.id pid, p.steam_id, p.display_name,
+       array_position(ARRAY[t.t1a_id, t.t1b_id, t.t2a_id, t.t2b_id], p.id) - 1 place
+  FROM team_matches t JOIN players p ON p.id IN (t.t1a_id, t.t1b_id, t.t2a_id, t.t2b_id)
+ WHERE t.id = ANY(CAST(:teams AS uuid[]))
+UNION ALL
+SELECT x.match_id, p.id, p.steam_id, p.display_name,
+       row_number() OVER (PARTITION BY x.match_id ORDER BY p.steam_id COLLATE "C") - 1
+  FROM ffa_match_players x JOIN players p ON p.id = x.player_id
+ WHERE x.match_id = ANY(CAST(:ffas AS uuid[]))"""
+# The time limit of the next statement, for the open transaction only, as begin_snapshot's SET LOCAL sets the read's.
+MODE_LIMIT_SQL = "SELECT set_config('statement_timeout', CAST(:ms AS text), true)"
+MODE_OTHERS_SQL = "SELECT id, steam_id, display_name FROM players WHERE id = ANY(CAST(:ids AS uuid[]))"
+
+
+def _player_id(v):
+    """True for a stored player id in the one form str(uuid) writes."""
+    try:
+        return isinstance(v, str) and str(_cp_uuid.UUID(v)) == v
+    except ValueError:
+        return False
+
+
+def mode_marked(row, details):
+    """(the marked player's id, the day, the ids the check could not tell apart from him) of a mode finding, or None
+    when the stored row cannot be read: the key `mode <mode>|<player>|<day>` and the details' `player` are two
+    records of the same player and must agree."""
+    parts = (row.get("dedup_key") or "").split("|")
+    if details is None or len(parts) != 3 or parts[0] != "mode %s" % row.get("mode"):
+        return None
+    try:
+        day = _dt.date.fromisoformat(parts[2]).isoformat()
+    except ValueError:
+        return None
+    others = details.get("not_separable")
+    if (not _player_id(parts[1]) or details.get("player") != parts[1] or not isinstance(others, list)
+            or not all(_player_id(p) for p in others) or not all(isinstance(i, dict) for i in details["items"])):
+        return None
+    return parts[1], day, others
+
+
+def mode_item(row, seats, names, rule, declared):
+    """One finding of a player's day in ranked 2v2 or ranked FFA. `seats` is the game's players in the order of their
+    places, `names` the other players a finding can name, by id. The stored player id says who is marked; the stored
+    place is no number of the page, since an account that was deleted has another place by now."""
+    details = read_details(row_details(row))
+    got = mode_marked(row, details)
+    if got and got[0] not in {str(p["pid"]) for p in seats}:
+        got = None                           # the player it names sits in no place of its game
+    marked, day, others = got or (None, None, [])
+    key, name = MODE_NAMES[row["mode"]]
+    players = [{"steam_id": p["steam_id"], "name": _cp_name(p["display_name"]), "seat": int(p["place"]),
+                "team": int(p["place"]) // 2 + 1 if row["mode"] == "2v2" else None,
+                "marked": str(p["pid"]) == marked if got else None} for p in seats]
+    players.sort(key=lambda p: (p["marked"] is not True, p["seat"]))
+    units = rule_show_units(rule) if rule is not None else {}
+    cols = dict(getattr(rule, "show", None) or ())
+    numbers = []
+    for it in (details["items"] if got else ()):
+        nums = []
+        for k, val in it.items():
+            if k == SEAT_KEY:
+                continue
+            words, unit = units.get(k, (None, None))
+            value, bad = sitting_value(cols.get(k), val)
+            nums.append({"name": k, "label": words, "measure": None, "value": value, "unit": unit, "unreadable": bad})
+        numbers.append(nums)
+    sentence = UNREADABLE_SENTENCE if not got else "A check of an older rule set."
+    if got and rule is not None:
+        who = next((p["name"] or p["steam_id"] for p in players if p["marked"]), None) or "One player"
+        sentence = "%s on %s in %s. %s" % (who, day, name, rule_sentence(rule))
+    cheat = filed_cheat(declared, row["rule_id"])
+    return {"id": int(row["id"]), "found_at": _ae._iso(row["computed_at"]), "changed_at": _ae._iso(row["changed_at"]),
+            "scope": "mode_sitting", "lane": finding_lane(row), "rules_rev": row["rules_rev"],
+            "match_id": None, "mode": key, "day": day,
+            "game": {"game_id": str(row["game_id"]), "code": _ae._code(row["game_id"]),
+                     "ended_at": _ae._iso(row["ended_at"])},
+            "about_state": "named" if got else "unknown", "players": players,
+            "not_separable": [{"steam_id": (names.get(p) or {}).get("steam_id"),
+                               "name": _cp_name((names.get(p) or {}).get("display_name"))} for p in others],
+            "check": finding_check(rule, row["rule_id"], cheat), "sentence": sentence, "numbers": numbers,
+            "unreadable": not got, "flag": finding_flag(row)}
+
+
+async def _mode_apart(db, work):
+    """work(read), or None when it could not be done this time. A read asks for the 2v2 and FFA findings LAST, and
+    nothing that goes wrong here reaches it: the statements run in a savepoint, so a failed one leaves the session
+    usable, and together they have CP_MODE_MS and never the last CP_MODE_LEAVE_MS before the read's own deadline."""
+    info = getattr(db, "info", None)
+    at = info.get(_CP_DEADLINE) if isinstance(info, dict) else None
+    end = _cp_clock() + CP_MODE_MS / 1000.0
+    if at is not None:
+        end = min(end, at - CP_MODE_LEAVE_MS / 1000.0)
+
+    async def read(sql, binds):
+        left = int((end - _cp_clock()) * 1000)
+        if left < 1:
+            raise TimeoutError("no time left for the findings of 2v2 and FFA")
+        await _cp_rows(db, MODE_LIMIT_SQL, {"ms": str(left)})
+        return await _cp_rows(db, sql, binds)
+    try:
+        async with db.begin_nested():
+            return await work(read)
+    except Exception as exc:                  # noqa: BLE001 -- the read's other keys stand without these
+        _cp_log.warning("cheat_page mode findings not read: %s", type(exc).__name__)
+        return None
+
+
+def _mode_binds(rs, since, now, **over):
+    return {"rev": rs.rev, "since": since, "now": now, "rules": None, "not_rules": None, "pid": None,
+            "flags_only": False, "lim": BOUNDS["MODE_FINDINGS"], **over}
+
+
+async def mode_findings(db, rs, since, now, declared=None, *, pid=None, rules=None, not_rules=None, flags_only=False):
+    """{"items", "total"}: the loaded revision's findings of the window about a day in ranked 2v2 or ranked FFA,
+    newest first, at most BOUNDS["MODE_FINDINGS"] of the `total`; with `pid`, those whose game that player was in.
+    `rs` is the whole loaded rule set; one with no check of these modes has no finding, and nothing is read. None
+    when they could not be read this time (_mode_apart)."""
+    by_id = {r.id: r for r in (rs.rules if rs is not None else ()) if is_mode_rule(r)}
+    if not by_id:
+        return {"items": [], "total": 0}
+
+    async def work(read):
+        rows = await read(MODE_FINDINGS_SQL, _mode_binds(rs, since, now, rules=rules, not_rules=not_rules, pid=pid,
+                                                         flags_only=flags_only))
+        if not rows:
+            return {"items": [], "total": 0}
+        return await _mode_entries(read, rows, by_id, declared if declared is not None else
+                                   await declared_cheats(db, rs.rev))
+    return await _mode_apart(db, work)
+
+
+async def mode_sign(db, rs, days, now):
+    """What judging.summary says of these modes while the loaded rule set holds a check of them, else "": how many
+    findings `mode_findings` would hold over the overview's `days`, by the same statement. A client that does not
+    know that key draws the summary, cut at 300 characters, and so is not left to say that nothing was found."""
+    import review_rules as _rr
+    held = {_rr.mode_word(r) for r in (rs.rules if rs is not None else ()) if is_mode_rule(r)}
+    if not held:
+        return ""
+    who = " and ".join(w for m, w in (("2v2", "2v2"), ("ffa", "FFA")) if m in held)
+
+    async def count(read):
+        rows = await read(MODE_FINDINGS_SQL, _mode_binds(rs, _since(days, now), now, lim=1))
+        return int(rows[0]["total"]) if rows else 0
+    n = await _mode_apart(db, count)
+    if n is None:
+        return (" Ranked %s: the findings of the last %d days could not be counted this time. They have a list of "
+                "their own (older versions of the tab do not show that list)." % (who, days))
+    return (" Ranked %s: %d finding%s in the last %d days, in a list of their own (older versions of the tab do not "
+            "show that list)." % (who, n, "" if n == 1 else "s", days))
+
+
+async def _mode_entries(read, rows, by_id, declared):
+    games = {m: sorted({str(r["game_id"]) for r in rows if r["mode"] == m}) for m in MODE_NAMES}
+    seats, names = {}, {}
+    for p in await read(MODE_PLAYERS_SQL, {"teams": games["2v2"], "ffas": games["ffa"]}):
+        seats.setdefault(str(p["game_id"]), []).append(p)
+    for s in seats.values():
+        s.sort(key=lambda p: p["place"])
+    ids = sorted({p for r in rows for p in (mode_marked(r, read_details(row_details(r))) or (0, 0, ()))[2]})
+    if ids:
+        names = {str(p["id"]): p for p in await read(MODE_OTHERS_SQL, {"ids": ids})}
+    return {"items": [mode_item(r, seats.get(str(r["game_id"]), []), names, by_id.get(r["rule_id"]), declared)
+                      for r in rows], "total": int(rows[0]["total"])}
 
 
 def _rules_of_cheat(declared, cheat):
@@ -3666,7 +3964,8 @@ async def build_findings(db, request, now=None, args=None):
     a = cp_read_args(request, "findings") if args is None else args
     days, limit, before, flags_only = a["days"], a["limit"], a["before"], a["flags_only"]
     cheat, rule, steam = a["cheat"], a["rule"], a["player"]
-    _w, rs, _r = loaded_rules()
+    _w, all_rules, _r = loaded_rules()
+    rs = pair_rules(all_rules)
     state, rev = rules_words(_w, rs)
     rules, not_rules = (None, None)
     declared = await declared_cheats(db, rs.rev if rs is not None else None)
@@ -3692,6 +3991,10 @@ async def build_findings(db, request, now=None, args=None):
     body = {"generated_at": _ae._iso(now), "rules_state": state, "rules_rev": rev, "limit": limit,
             "own_builds": own_block(look, "shown" if shown else "hidden", n_own, shown=shown),
             "next_before": items[-1]["id"] if more else None, "items": items, **GENERAL_NOTES}
+    if before is None:       # the last statements and the last key; a later page of the 1v1 list does not say them again
+        body["mode_findings"] = await mode_findings(
+            db, all_rules, _since(days, now), now, declared, pid=pid, rules=rules, not_rules=not_rules,
+            flags_only=bool(flags_only))
     return cp_whole(db, body)
 
 
@@ -3823,6 +4126,7 @@ async def build_game(db, request, actor, now=None, args=None):
         raise _CpHTTPException(404, "not_found")
     g = g[0]
     _w, rs, _r = loaded_rules()
+    rs = pair_rules(rs)
     state, rev = rules_words(_w, rs)
     rules_by_id = {r.id: r for r in rs.rules} if rs is not None else {}
     rows = await _cp_rows(db, GAME_FINDINGS_SQL, {"mid": str(match_id), "lim": BOUNDS["GAME_FINDINGS"],
@@ -4548,7 +4852,8 @@ async def build_player(db, request, actor, now=None, args=None):
     steam, days = a["id"], a["days"]
     p = await _cp_player_id(db, steam)
     since = _since(days, now)
-    _w, rs, _r = loaded_rules()
+    _w, all_rules, _r = loaded_rules()
+    rs = pair_rules(all_rules)
     state, rev = rules_words(_w, rs)
     rules_by_id = {r.id: r for r in rs.rules} if rs is not None else {}
     cut = set()
@@ -4602,6 +4907,8 @@ async def build_player(db, request, actor, now=None, args=None):
             "totals_partial": totals_partial,
             "flags": flags, "flags_total": int(frows[0]["total"]) if frows else 0,
             "flags_on_invalid_games": int(frows[0].get("invalid_total") or 0) if frows else 0, **GENERAL_NOTES}
+    # the last statements of the read and the last key of its answer
+    body["mode_findings"] = await mode_findings(db, all_rules, since, now, pid=str(p["id"]))
     return cp_whole(db, body)
 
 
@@ -4719,6 +5026,7 @@ async def build_players(db, request, now=None):
     days = _days(request, 30)
     limit = _int_arg(request, "limit", BOUNDS["PLAYERS_DEFAULT"], 1, BOUNDS["LIMIT_MAX"])
     _w, rs, _r = loaded_rules()
+    rs = pair_rules(rs)
     state, rev = rules_words(_w, rs)
     rules_by_id = {r.id: r for r in rs.rules} if rs is not None else {}
     scan = BOUNDS["SITTING_SCAN"]

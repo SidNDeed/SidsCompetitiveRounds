@@ -128,7 +128,7 @@ API = "backend/api/"
 JUDGING = ("review_measures", "review_rules", "identity_clock_measures", "card_measures",
            "combat_measures")
 ROOTED = {"seat_evidence": None, "identity_clock_evidence": None, "card_evidence": None,
-          "combat_evidence": None, "main": ("review_worker_loop", "review_worker_pass",
+          "combat_evidence": None, "mode_evidence": None, "main": ("review_worker_loop", "review_worker_pass",
                                           "review_rules_refresh_loop", "_review_pass_line")}
 REVIEW_NAMES = {"rm", "rr", "_review_rules", "review_measures", "review_rules"}
 REVIEW_PARAMS = {"rs", "state", "ruleset"}
@@ -163,6 +163,8 @@ SELECTORS = frozenset({
     "missing", "ne", "not", "note", "nt", "num", "open", "params", "pointer", "posix",
     "post_rows", "read", "refused", "identity", "rel", "reporter", "row", "rules-none", "seat", "side",
     "sitting", "card", "core.card",
+    # the 2v2 and FFA lane: the rule scope word and its two argument kinds
+    "mode_sitting", "mode", "counter",
     "sub", "unhonoured", "v", "validate", "window_days", "{", "}",
     # reached through followed bindings since fix pass 3 (the resolver now
     # sees a tuple's members): the public format's file names, the record's
@@ -239,11 +241,14 @@ PINNED = {
     ("seat_evidence", "SITTINGS_PER_PASS"): 500,
     ("seat_evidence", "MARK_ROWS_PER_PASS"): 5000,
     ("seat_evidence", "DETAILS_MAX_BYTES"): 2048,
+    ("seat_evidence", "FINDING_RETENTION_DAYS"): 365,
     ("seat_evidence", "COMPAT_ROWS_SHOWN"): 10,
     # rw (the pairing class): the seat record layout's list cap and count bound, reached through the
     # stored shape check (PINNED_SRC below holds the layout itself)
     ("seat_evidence", "LIST_CAP"): 160,
     ("seat_evidence", "BIG"): 10_000_000,
+    # the modes whose findings may be posted: none (mode_evidence's text)
+    ("mode_evidence", "MODE_POSTS"): (),
     ("main", "REVIEW_PASS_S"): 600,
     ("main", "REVIEW_FIRST_PASS_S"): 90,
     ("main", "REVIEW_PURGE_EVERY_S"): 72000,
@@ -367,12 +372,13 @@ ENV_KEYS = {"SCR_REVIEW_ROOT", "SYSTEMROOT"}
 
 # Identifiers that carry a digit and decide nothing: match-row columns of the
 # two seats, their SQL aliases, digest and encoding names, the Windows
-# system library the non-following open calls, the combat wire's own key
+# system library the non-following open calls, the names of the team mode and
+# of its four seats' columns, the combat wire's own key
 # names (a closed list) and its public vocabulary names (the dotted b-family
 # names).
 _SAFE_TEXT = re.compile(
     r"\bp[12]_\w+|\bplayer[12](?:_id)?\b|\b[ps][12]\b|sha256\b|\butf-8\b|\bint(?:32|64)\b"
-    r"|\bkernel32\b"
+    r"|\bkernel32\b|\b[12]v[12]\b|\bt[12][ab](?:_id)?\b"
     r"|\bb4(?:\.[a-z_]*)*|\bheld0\b"
     r"|\bnoqa: ?[A-Z]+\d+(?:, ?[A-Z]+\d+)*"
     r"|\bt0(?:_src)?\b|\bframe_p50_us\b|\ba1(?:s|p|m|n|sum)\b"
