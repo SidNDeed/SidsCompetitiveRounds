@@ -37,7 +37,7 @@ from pydantic import field_validator   # its own line: an import line is part of
 from database import RELEASE_POOL_OVERFLOW, RELEASE_POOL_SIZE, get_db, get_release_db
 from database import get_asm_db
 from identity_order import identity_lock_key
-from flag_evidence import fetch_flag_context_rows, flag_payload; from flag_evidence import mode_flag_payloads  # noqa: E702 (one line: main.py's line keys stay put)
+from flag_evidence import fetch_flag_context_rows, flag_payload; from flag_evidence import mode_flag_payloads; import flag_now as _fnow  # noqa: E702 (one line: main.py's line keys stay put)
 import review_boot, seat_evidence as _sev   # review_boot FIRST: the review closure executes from source only
 import card_evidence as _cev
 import combat_evidence as _cbev, combat_player_events as _cpe
@@ -53018,7 +53018,7 @@ async def admin_list_flagged(
     )
     rows = await fetch_flag_context_rows(
         db, where_sql, {}, "fm.created_at DESC", limit, offset)
-    return {"flags": [flag_payload(r) for r in rows]}
+    return {"flags": await _fnow.fn_admin_payloads(db, rows, _review_rules.current_rules().ruleset)}
 
 
 @app.get("/api/v1/admin/banned-users", tags=["Admin"])

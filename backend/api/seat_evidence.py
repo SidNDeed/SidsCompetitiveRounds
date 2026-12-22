@@ -444,6 +444,69 @@ async def upsert_finding(db, scope: str, dedup_key: str, rule_id: str, rules_rev
     return int(row[0])
 
 
+# A finding that raised a flag is never removed, so what a later judging says of
+# it is stored beside it, in two columns:
+#
+#   unfound_rev, unfound_at null     no later judging failed to find it
+#   both set                         judged under that revision, and not found
+#   unfound_at alone                 judged again and not found, but the judging
+#                                    does not answer for this check
+#
+# Only a row with a flag is marked. The time is clock_timestamp(), not now():
+# it is compared with the row's computed_at, the start of the transaction that
+# last produced the finding, and the judgings of one key follow each other.
+_UNFOUND_COLUMNS = ("unfound_at", "unfound_rev")
+_UNFOUND_READY = text(
+    "SELECT count(*) FROM pg_attribute "
+    "WHERE attrelid = to_regclass('seat_evidence_findings') AND NOT attisdropped "
+    "  AND CAST(attname AS varchar) = ANY(CAST(:cols AS varchar[]))")
+_FOUND_AGAIN = text(
+    "UPDATE seat_evidence_findings SET unfound_rev = NULL, unfound_at = NULL "
+    "WHERE scope = :s AND flag_id IS NOT NULL AND unfound_at IS NOT NULL "
+    "  AND (dedup_key, rule_id) IN "
+    "      (SELECT * FROM unnest(CAST(:pk AS varchar[]), CAST(:pr AS varchar[])))")
+_UNFOUND = text(
+    "UPDATE seat_evidence_findings SET "
+    "  unfound_rev = CASE WHEN rule_id = ANY(CAST(:judged AS varchar[])) THEN CAST(:rev AS varchar) END, "
+    "  unfound_at = clock_timestamp() "
+    "WHERE scope = :s AND dedup_key = ANY(CAST(:keys AS varchar[])) AND flag_id IS NOT NULL "
+    "  AND (dedup_key, rule_id) NOT IN "
+    "      (SELECT * FROM unnest(CAST(:pk AS varchar[]), CAST(:pr AS varchar[]))) "
+    "  AND (unfound_at IS NULL OR unfound_at < computed_at OR unfound_rev IS DISTINCT FROM "
+    "       CASE WHEN rule_id = ANY(CAST(:judged AS varchar[])) THEN CAST(:rev AS varchar) END)")
+
+
+async def unfound_ready(db) -> bool:
+    """Whether the findings table has the two columns. An api that is newer
+    than its database marks nothing."""
+    n = (await db.execute(_UNFOUND_READY, {"cols": list(_UNFOUND_COLUMNS)})).scalar()
+    return n == len(_UNFOUND_COLUMNS)
+
+
+def flag_rule_ids(rs, scope) -> list:
+    """The ids of the revision's rules of one scope that can raise a flag."""
+    return [r.id for r in rs.rules if r.scope == scope and r.effect == "flag"]
+
+
+async def settle_unfound(db, scope, keys, produced, rev, judged, errors) -> None:
+    """After a judging of `keys` (finding keys of one scope): every flagged
+    finding it produced (`produced`, (key, rule id)) is cleared of its mark,
+    and every flagged finding of those keys it did not produce is marked.
+
+    The mark names the revision only for a rule in `judged` and only when no
+    check of the judging failed (`errors`, a count that does not say which
+    check it was). Otherwise the mark holds the time alone: the finding was
+    not produced, and nobody can say what the check would have answered. A
+    mark that says the same already is left as it stands."""
+    if not keys or not await unfound_ready(db):
+        return
+    pairs = sorted(produced)
+    b = {"s": scope, "pk": [k for k, _rid in pairs], "pr": [rid for _k, rid in pairs]}
+    await db.execute(_FOUND_AGAIN, b)
+    await db.execute(_UNFOUND, dict(b, keys=sorted(keys), rev=rev,
+                                    judged=[] if errors else sorted(judged)))
+
+
 def review_flag_payload(rs, rule, finding_id, details) -> dict:
     """What a posted finding carries into flagged_matches: the rule id and
     revision, the rendered line (numbers and recorded text only), the items."""
@@ -482,9 +545,13 @@ async def post_finding(db, finding_id: int, rs) -> str:
         return "shadow"
     det = _dumps(review_flag_payload(rs, rule, f["id"], dict(_jsonv(f["details"]) or {})))
     if f["flag_id"] is not None:
+        # A reviewed flag keeps the details its verdict was given on. A change
+        # of an open flag's details raises discord_evidence_revision in the
+        # database (trg_flag_discord_evidence_revision), whoever writes it.
         await db.execute(text(
             "UPDATE flagged_matches SET flag_details = CAST(:d AS jsonb) "
-            "WHERE id = :fid AND flag_details IS DISTINCT FROM CAST(:d AS jsonb)"),
+            "WHERE id = :fid AND reviewed_at IS NULL "
+            "  AND flag_details IS DISTINCT FROM CAST(:d AS jsonb)"),
             {"d": det, "fid": f["flag_id"]})
         return "updated"
     fid = (await db.execute(text(
@@ -617,6 +684,8 @@ async def evaluate_one(db, key: str, lo, hi, registry, rs) -> tuple:
             "DELETE FROM seat_evidence_findings WHERE scope = 'game' AND dedup_key = :k "
             "AND flag_id IS NULL AND NOT (rule_id = ANY(CAST(:ids AS varchar[])))"),
             {"k": dedup, "ids": sorted(produced) or [""]})
+        await settle_unfound(db, "game", [dedup], {(dedup, rid) for rid in produced}, rev,
+                             flag_rule_ids(rs, "game"), errors)
         evaluated = rev
     await db.execute(text(
         "UPDATE seat_evidence_games SET match_id = :m, signature = :s, processed_at = now(), "
@@ -676,6 +745,17 @@ _SITTING_NOT_PRODUCED = text(
     "  AND substring(dedup_key from '[^|]*$') COLLATE \"C\" "
     "      >= to_char((now() AT TIME ZONE 'UTC')::date - CAST(:days_back AS int), 'YYYY-MM-DD') "
     "  AND NOT (dedup_key = ANY(CAST(:produced AS varchar[])))")
+# The posted findings of the same rule and days that the run did not produce are
+# marked instead (see _UNFOUND): the rule's statement answered for every sitting
+# of those days, so the mark names the revision.
+_SITTING_UNFOUND = text(
+    "UPDATE seat_evidence_findings SET unfound_rev = CAST(:rev AS varchar), unfound_at = clock_timestamp() "
+    "WHERE scope = 'sitting' AND rule_id = :rid AND flag_id IS NOT NULL AND dedup_key NOT LIKE '% %' "
+    "  AND substring(dedup_key from '[^|]*$') COLLATE \"C\" "
+    "      >= to_char((now() AT TIME ZONE 'UTC')::date - CAST(:days_back AS int), 'YYYY-MM-DD') "
+    "  AND NOT (dedup_key = ANY(CAST(:produced AS varchar[]))) "
+    "  AND (unfound_at IS NULL OR unfound_at < computed_at "
+    "       OR unfound_rev IS DISTINCT FROM CAST(:rev AS varchar))")
 _SITTINGS_RAN = {"at": None}   # this process's last run of the sitting rules (time.monotonic)
 
 
@@ -694,7 +774,9 @@ async def sitting_pass(session_factory, state=None) -> dict:
     are the window's less one: the window opens in the middle of its oldest
     day, so a sitting on that day is neither judged nor removed, and its
     finding stands as last judged until the purge. A posted finding is never
-    removed, and neither is one of a rule this revision does not have.
+    removed: one on those days that the statement did not return is marked
+    (unfound_rev), and one it returned is cleared of its mark. Nor is a finding
+    of a rule this revision does not have.
 
     Runs at most every SITTING_PASS_EVERY_S seconds in a process; a call
     inside that time returns {"skipped": 1} and judges nothing. `evaluated`
@@ -724,6 +806,11 @@ async def sitting_pass(session_factory, state=None) -> dict:
                     produced.append(dedup)
                 removed = (await db.execute(_SITTING_NOT_PRODUCED, {
                     "rid": rule.id, "days_back": binds["days_back"], "produced": produced})).rowcount
+                if await unfound_ready(db):
+                    await db.execute(_FOUND_AGAIN, {"s": "sitting", "pk": produced,
+                                                    "pr": [rule.id for _k in produced]})
+                    await db.execute(_SITTING_UNFOUND, {"rid": rule.id, "rev": rs.rev, "produced": produced,
+                                                        "days_back": binds["days_back"]})
                 await db.commit()
             except Exception:                 # noqa: BLE001 -- counted, next rule
                 await db.rollback()

@@ -1206,10 +1206,10 @@ TABLES_READ = ("admin_actions", "card_evidence", "card_games", "combat_evidence"
 # made by this release's own migration (447), so a list of the live columns read before it holds no such table
 NEW_TABLES = {"rule_cheat"}
 # the columns migration 472 adds to two of the tables, later than the reading of the live columns
-# and the column a later migration adds (finding_first_found.py), absent from the same list for the same reason
+# and those of finding_first_found.py and flag_unfound_pg.py, absent from the same list for the same reason
 NEW_COLUMNS = {("seat_evidence_findings", "mode"), ("seat_evidence_findings", "game_id"),
                ("flagged_matches", "team_match_id"), ("flagged_matches", "ffa_match_id"),
-               (fff.TABLE, fff.COLUMN)}
+               (fff.TABLE, fff.COLUMN), (fff.TABLE, "unfound_rev"), (fff.TABLE, "unfound_at")}
 _TABLE_REF = re.compile(r"\b(?:FROM|JOIN|INTO)\s+([a-z_][a-z0-9_]*)\b(?!\()", re.I)
 
 

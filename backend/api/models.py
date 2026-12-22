@@ -1917,6 +1917,11 @@ class SeatEvidenceFinding(Base):
     computed_at = Column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
     changed_at = Column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
     flag_id = Column(UUID(as_uuid=True), nullable=True)
+    # Migration 478, written for a row with a flag only (seat_evidence.settle_unfound): the rule set that judged
+    # it again and did not find it, and when. The time alone: judged again and not found, by a judging that does
+    # not answer for this check.
+    unfound_rev = Column(String(16), nullable=True)
+    unfound_at = Column(DateTime(timezone=True), nullable=True)
 
 
 class ModReleaseDigest(Base):

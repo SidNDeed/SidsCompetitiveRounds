@@ -252,9 +252,10 @@ def _inputs_fp(rows, gens) -> str:
 
 
 # Games waiting for work, least recently processed first. With a revision:
-# every game not yet final; every game whose last visit was under another
-# revision, its lists held or purged (a purged game is visited once per
-# revision, so what another revision derived from it is retired); every game
+# every game not yet final; every game not judged under this revision that
+# still holds its lists, or still holds what another revision derived from it
+# (its lists purged: the visit retires that and judges nothing, so the game is
+# never stamped with this revision and is not visited again); every game
 # whose committed inputs differ from the ones its last completed visit read
 # (a record received, a conflict marked, a census registered). With none:
 # only games not yet attached to their match.
@@ -276,7 +277,7 @@ def _inputs_fp(rows, gens) -> str:
 _CANDIDATES = text(
     "WITH f AS (SELECT e.stable_game_key k, LEAST(e.seat_player_id, e.other_player_id) lo, "
     "       GREATEST(e.seat_player_id, e.other_player_id) hi, max(e.received_at) rx, "
-    "       " + _FP_SQL + " fp "
+    "       bool_and(e.lists_purged_at IS NULL) held, " + _FP_SQL + " fp "
     "  " + _FP_FROM
     + " GROUP BY e.stable_game_key, LEAST(e.seat_player_id, e.other_player_id), "
     "          GREATEST(e.seat_player_id, e.other_player_id)) "
@@ -285,7 +286,12 @@ _CANDIDATES = text(
     " WHERE (g.retry_at IS NULL OR g.retry_at <= now()) "
     "   AND ((CAST(:rev AS varchar) IS NULL AND g.finalized_at IS NULL AND g.match_id IS NULL) "
     "    OR (CAST(:rev AS varchar) IS NOT NULL AND (g.finalized_at IS NULL "
-    "        OR g.evaluated_rev IS DISTINCT FROM CAST(:rev AS varchar) "
+    "        OR (g.evaluated_rev IS DISTINCT FROM CAST(:rev AS varchar) AND (f.held "
+    "            OR EXISTS (SELECT FROM card_contrib c WHERE c.stable_game_key = f.k AND c.pair_lo = f.lo "
+    "                        AND c.pair_hi = f.hi AND c.rules_rev IS DISTINCT FROM CAST(:rev AS varchar)) "
+    "            OR EXISTS (SELECT FROM seat_evidence_findings s WHERE s.domain = 'card' AND s.scope = 'game' "
+    "                        AND s.flag_id IS NULL AND s.rules_rev IS DISTINCT FROM CAST(:rev AS varchar) "
+    "                        AND s.dedup_key = 'card ' || f.k || '|' || f.lo::text || '|' || f.hi::text))) "
     "        OR g.seen_inputs IS DISTINCT FROM f.fp))) "
     "   AND NOT (COALESCE(g.fault_attempts, 0) >= CAST(:cap AS int) "
     "        AND g.retry_at IS NULL "
@@ -609,6 +615,17 @@ async def _evaluate(db, rs, view, touched, key, lo, hi, match_id) -> tuple:
     await _retire_findings(db, rs.rev, produced, own,
                            stale_games=[] if view is not None else [game_dedup[1]],
                            stale_prefixes=prefixes)
+    # The flagged ones stand and are marked (seat_evidence.settle_unfound): the
+    # game's when its view was derived, for the card rules judged on a game. A
+    # window is judged on the days read so far under this revision, which need
+    # not be all of them, so no window rule is answered for.
+    if view is not None:
+        judged = [r.id for r in rs.rules
+                  if r.scope == "card" and r.effect == "flag" and r.subject != cm.WINDOW_SUBJECT]
+        await se.settle_unfound(db, "game", [game_dedup[1]],
+                                {(kk, rid) for s, kk, rid in produced if s == "game"}, rs.rev, judged, errors)
+    await se.settle_unfound(db, "sitting", owned,
+                            {(kk, rid) for s, kk, rid in produced if s == "sitting"}, rs.rev, (), errors)
     return fired, errors
 
 
@@ -691,9 +708,9 @@ async def evaluate_card_game(db, key: str, lo, hi, rs) -> tuple:
                 touched = await _write_contrib(db, key, lo, hi, view, rs, match)
                 fired, errors = await _evaluate(db, rs, view, touched, key, lo, hi, match["id"])
                 evaluated = rev
-    # a final game is stamped with the revision that visited it, derived or
-    # not, so the candidate query visits it again only under another one
-    stamp = evaluated or (rev if final and fault is None else None)
+    # a game is stamped with the revision that judged it, and only then: a visit
+    # to a game whose lists are purged judges nothing and leaves the stamp as it
+    # stands (the candidate query says when such a game is visited again)
     # a view that raised is a deterministic fault of this game's records
     # (_FAULT_COUNT: counted, recorded with the inputs it read); a visit
     # without one clears every fault field and records the inputs it read
@@ -705,7 +722,7 @@ async def evaluate_card_game(db, key: str, lo, hi, rs) -> tuple:
         "    ELSE seen_inputs END, "
         + _FAULT_COUNT + "WHERE " + _WHERE_GAME),
         dict(b, m=match["id"] if match else None, sc=match["sc"] if match else None,
-             s=sig if fault is None else None, fault=fault, ev=stamp,
+             s=sig if fault is None else None, fault=fault, ev=evaluated,
              f=bool(final) and fault is None, rev=rev, fp=fp, cap=CARD_FAULT_LIMITS["attempts"]))
     state = "final" if final and fault is None else ("evaluated" if evaluated else
                                                      ("fault" if fault else "waiting"))

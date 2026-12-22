@@ -1,0 +1,474 @@
+"""A flagged finding that a later judging does not find again, on a real
+PostgreSQL 16: the seat, identity and combat lanes' own per-game functions
+write the mark and take it back; a failed check leaves no rule set in it; the
+flag and its review stand; a reviewed flag keeps its details, and any change
+of a flag's stored details raises discord_evidence_revision; the reader tells
+the states from stored facts, purged lists included, in the cheat page and in
+the admin flag list; and the migration runs twice, rolls back, and an api of
+this tree works without its columns.
+
+The case, its marker and its skip rule are test_admin_cheat_page_db.py's
+(`live`). The card lane's writer is tested in test_card_evidence_live.py, the
+sitting pass in test_seat_evidence_live.py. Rules, players, keys and rooms are
+MADE UP; Steam ids are synthetic 16-digit ids (no Steam account has 16
+digits)."""
+
+import json
+import types
+import uuid
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from sqlalchemy import text
+
+import combat_evidence as cbe
+import combat_evidence_fixtures as cfx
+import flag_evidence
+import flag_now as fn
+import flag_unfound_pg as fuf
+import identity_clock_evidence as ice
+import identity_clock_fixtures as icf
+import seat_evidence as se
+import seat_evidence_fixtures as sfx
+import test_admin_cheat_page_db as dbt
+import test_admin_cheat_page_r2_A_db as r2a
+import test_title_ladder_hooks_live as lh
+from test_admin_cheat_page_db import live  # noqa: F401  (the suite's own case and skip rule)
+
+S_A, S_B = "1000000000009471", "1000000000009472"
+REVS = ("r478aaaa", "r478bbbb", "r478cccc")
+
+
+def _rule(rid, scope):
+    return dbt._Rule(id=rid, scope=scope, post=True, when=dbt._cmp("ic.seat.gdig_not_ok", "gt", 0),
+                     show=[("n", dbt._m("ic.seat.gdig_not_ok"))])
+
+
+# two rules a lane: the first is the one the cases follow, the second fires or not beside it
+RULES = {"seat": (_rule("r478s001", "game"), _rule("r478s002", "game")),
+         "identity": (_rule("r478i001", "identity"), _rule("r478i002", "identity")),
+         "combat": (_rule("r478c001", "combat"), _rule("r478c002", "combat"))}
+LANES = tuple(sorted(RULES))
+
+
+class _RS:
+    """A rule set whose answers the case writes: `fire` is what the next
+    judging returns, (rule id, n) pairs, `errors` its count of failed checks."""
+    params = {}
+
+    def __init__(self, rev, rules=None):
+        self.rev = rev
+        self.rules = [r for lane in LANES for r in RULES[lane]] if rules is None else rules
+        self.fire, self.errors = [], 0
+
+    def rule(self, rid):
+        return next((r for r in self.rules if r.id == rid), None)
+
+    def _answer(self, *_a):
+        return ([(self.rule(rid), {"items": [{"n": n}]}) for rid, n in self.fire], len(self.fire), self.errors)
+
+    evaluate_game = evaluate_identity = evaluate_combat = _answer
+
+    def render_line(self, rule, items):
+        return "made-up line of %s: %s" % (rule.id, [i["n"] for i in items])
+
+
+@pytest.fixture(scope="module")
+def pair(live):  # noqa: F811
+    async def go():
+        import main
+        async with live.sm() as db:
+            ids = [(await main.get_or_create_player(db, s, "Made-up " + s[-1])).id for s in (S_A, S_B)]
+            await db.commit()
+        return sorted(ids, key=str)
+    lo, hi = live.run(go())
+    return types.SimpleNamespace(lo=lo, hi=hi)
+
+
+TRIGGER = "trg_flag_discord_evidence_revision"
+
+
+@pytest.fixture(scope="module")
+def trigger(live):  # noqa: F811
+    """The trigger that raises a flag's revision, made by migration 148's own
+    statement: the harness replays that file's tables, columns and functions,
+    and passes over the DO block that makes the trigger."""
+    made = [s for s in lh._split_sql(fuf.read("148_cosmetic_placement_and_macro_evidence.sql"))
+            if "CREATE TRIGGER " + TRIGGER in s]
+    assert len(made) == 1, len(made)
+
+    async def go():
+        await live.case.conn.execute(made[0])
+        return await live.case.conn.fetchval(
+            "SELECT count(*) FROM pg_trigger WHERE tgrelid = to_regclass('flagged_matches') AND tgname = $1", TRIGGER)
+    assert live.run(go()) == 1
+
+
+async def _rows(sm, sql, **p):
+    async with sm() as db:
+        return [dict(r) for r in (await db.execute(text(sql), p)).mappings().all()]
+
+
+async def _exec(sm, sql, **p):
+    async with sm() as db:
+        n = (await db.execute(text(sql), p)).rowcount
+        await db.commit()
+    return n
+
+
+TABLE = {"seat": "seat_evidence", "identity": "identity_clock_evidence", "combat": "combat_evidence",
+         "card": "card_evidence"}
+
+
+async def _record(sm, lane, key, room, seat, other, first=True):
+    """One stored record of a lane, whole enough for its pass to read."""
+    payload = {"seat": sfx.base_record, "identity": icf.base_record, "card": dict,
+               "combat": lambda: cfx.a24_pair()[0 if first else 1]}[lane]()
+    p = json.dumps(payload)
+    cols = {"stable_game_key": key, "attach_key": room, "seat_player_id": seat, "other_player_id": other,
+            "header_mod_version": "1.41.0", "payload_sha256": dbt._sha(p),
+            "received_at": datetime.now(timezone.utc) - timedelta(hours=2)}
+    if lane == "card":
+        cols["deal_profile"] = "made_up"
+        del cols["header_mod_version"]
+    names = sorted(cols)
+    async with sm() as db:
+        await db.execute(text("INSERT INTO %s (%s, payload) VALUES (%s, CAST(:payload AS jsonb))" % (
+            TABLE[lane], ", ".join(names), ", ".join(":" + n for n in names))), dict(cols, payload=p))
+        await db.commit()
+
+
+async def _judge(sm, lane, key, lo, hi, rs):
+    """One run of the lane's own per-game function, in its own transaction."""
+    async with sm() as db:
+        if lane == "seat":
+            out = await se.evaluate_one(db, key, lo, hi, await se._registry(db), rs)
+        elif lane == "identity":
+            out = await ice.ice_evaluate_one(db, key, lo, hi, await ice.ice_registries(db), rs)
+        else:
+            out = await cbe.evaluate_game(db, key, lo, hi, rs)
+        await db.commit()
+    assert out[3] is True, (lane, out)                      # control: the game was judged
+    return out
+
+
+def _dedup(lane, key, lo, hi):
+    return {"seat": "%s|%s|%s" % (key, lo, hi), "identity": ice.ice_dedup_key(key, lo, hi),
+            "combat": cbe.dedup_key(key, lo, hi), "card": "card %s|%s|%s" % (key, lo, hi)}[lane]
+
+
+async def _finding(sm, dedup, rule_id):
+    got = await _rows(sm, "SELECT id, rules_rev, unfound_rev, unfound_at, computed_at, details, flag_id "
+                          "FROM seat_evidence_findings WHERE scope = 'game' AND dedup_key = :k AND rule_id = :r",
+                      k=dedup, r=rule_id)
+    assert len(got) <= 1
+    return got[0] if got else None
+
+
+async def _flag(sm, fid):
+    return (await _rows(sm, "SELECT flag_details, reviewed_at, review_action, discord_evidence_revision rev "
+                            "FROM flagged_matches WHERE id = :i", i=fid))[0]
+
+
+async def _said(sm, fid, rs):
+    async def run(sql, binds):
+        return await _rows(sm, sql, **binds)
+    got = await fn.fn_read(run, [fid], rs, datetime.now(timezone.utc).date())
+    return got.get(str(fid), {}).get("state")
+
+
+async def _game(sm, lane, lo, hi, both=True):
+    key = "r478_%s_%s" % (lane, uuid.uuid4().hex[:8])
+    mid, room = await r2a._game(sm, lo, hi)
+    await _record(sm, lane, key, room, lo, hi)
+    if both:
+        await _record(sm, lane, key, room, hi, lo, first=False)
+    return key, mid, room
+
+
+# -- the three lanes that share the per-game form --------------------------------------------
+
+@pytest.mark.parametrize("lane", LANES)
+def test_each_lane_marks_a_flagged_finding_it_no_longer_finds_and_clears_it_again(live, pair, lane):  # noqa: F811
+    lo, hi, main_rule, other = pair.lo, pair.hi, RULES[lane][0].id, RULES[lane][1].id
+
+    async def go():
+        sm = live.sm
+        key, _mid, _room = await _game(sm, lane, lo, hi)
+        dk = _dedup(lane, key, lo, hi)
+        out = []
+        for rev, fire in zip(REVS, ([(main_rule, 1)], [(other, 1)], [(main_rule, 1)])):
+            rs = _RS(rev)
+            rs.fire = fire
+            await _judge(sm, lane, key, lo, hi, rs)
+            f, o = await _finding(sm, dk, main_rule), await _finding(sm, dk, other)
+            out.append((f, o, await _said(sm, f["flag_id"], rs), await _flag(sm, f["flag_id"])))
+        return out
+    (f1, _o1, s1, g1), (f2, o2, s2, g2), (f3, o3, s3, _g3) = live.run(go())
+    assert f1["flag_id"] is not None                                             # control: it raised a flag
+    assert (f1["rules_rev"], f1["unfound_rev"], f1["unfound_at"], s1) == (REVS[0], None, None, "found")
+    # the second rule set judged the game and does not find it
+    assert (f2["rules_rev"], f2["unfound_rev"], s2) == (REVS[0], REVS[1], "not_found")
+    assert f2["unfound_at"] > f2["computed_at"]
+    assert (o2["rules_rev"], o2["unfound_rev"], o2["unfound_at"]) == (REVS[1], None, None)   # what it did find
+    # the flag stands as it was
+    assert f2["flag_id"] == f1["flag_id"] and g2 == g1 and g2["reviewed_at"] is None
+    # the third finds it again: no mark is left, and now the other one has it
+    assert (f3["rules_rev"], f3["unfound_rev"], f3["unfound_at"], s3) == (REVS[2], None, None, "found")
+    assert o3["unfound_rev"] == REVS[2]
+
+
+@pytest.mark.parametrize("lane", LANES)
+def test_a_judging_with_a_failed_check_names_no_rule_set(live, pair, lane):  # noqa: F811
+    lo, hi, main_rule = pair.lo, pair.hi, RULES[lane][0].id
+
+    async def go():
+        sm = live.sm
+        out = []
+        for errors in (1, 0):                               # the second is the control
+            key, _mid, _room = await _game(sm, lane, lo, hi)
+            rs = _RS(REVS[0])
+            rs.fire = [(main_rule, 1)]
+            await _judge(sm, lane, key, lo, hi, rs)
+            rs = _RS(REVS[1])
+            rs.errors = errors
+            await _judge(sm, lane, key, lo, hi, rs)
+            f = await _finding(sm, _dedup(lane, key, lo, hi), main_rule)
+            out.append((f["unfound_rev"], f["unfound_at"] is not None, await _said(sm, f["flag_id"], rs)))
+        return out
+    assert live.run(go()) == [(None, True, "no_answer"), (REVS[1], True, "not_found")]
+
+
+def test_the_same_rule_set_with_the_second_record_does_not_go_on_saying_found(live, pair):  # noqa: F811
+    lo, hi, rid = pair.lo, pair.hi, RULES["seat"][0].id
+
+    async def go():
+        sm = live.sm
+        key, _mid, room = await _game(sm, "seat", lo, hi, both=False)
+        rs = _RS(REVS[0])
+        rs.fire = [(rid, 1)]
+        await _judge(sm, "seat", key, lo, hi, rs)
+        dk = _dedup("seat", key, lo, hi)
+        one = await _finding(sm, dk, rid)
+        said1 = await _said(sm, one["flag_id"], rs)
+        await _record(sm, "seat", key, room, hi, lo, first=False)
+        rs.fire = []
+        await _judge(sm, "seat", key, lo, hi, rs)
+        two = await _finding(sm, dk, rid)
+        said2 = await _said(sm, two["flag_id"], rs)
+        # a judging by an api that does not know the columns finds it once more
+        await _exec(sm, "UPDATE seat_evidence_findings SET computed_at = clock_timestamp() WHERE id = :i", i=two["id"])
+        return said1, said2, two["rules_rev"], await _said(sm, two["flag_id"], rs)
+    assert live.run(go()) == ("found", "not_found", REVS[0], "found")
+
+
+def test_an_unflagged_finding_is_removed_as_before_and_never_marked(live, pair):  # noqa: F811
+    lo, hi, rid = pair.lo, pair.hi, "r478s009"
+    quiet = dbt._Rule(id=rid, scope="game", post=False, when=dbt._cmp("ic.seat.gdig_not_ok", "gt", 0), show=[])
+
+    async def go():
+        sm = live.sm
+        key, _mid, _room = await _game(sm, "seat", lo, hi)
+        dk = _dedup("seat", key, lo, hi)
+        rs = _RS(REVS[0], [quiet])
+        rs.fire = [(rid, 1)]
+        await _judge(sm, "seat", key, lo, hi, rs)
+        before = await _finding(sm, dk, rid)
+        await _judge(sm, "seat", key, lo, hi, _RS(REVS[1], [quiet]))
+        return before, await _finding(sm, dk, rid)
+    before, after = live.run(go())
+    assert before["flag_id"] is None and after is None
+
+
+# -- the details of a flag and its revision ------------------------------------------------------
+
+def test_every_change_of_a_flags_details_raises_its_revision_reviewed_or_not(live, pair, trigger):  # noqa: F811
+    """The database does it, for every writer (migration 148's trigger): the
+    review call asks for a refresh when the revision has moved."""
+    lo, hi, rid = pair.lo, pair.hi, RULES["seat"][0].id
+
+    async def go():
+        sm = live.sm
+        key, _mid, _room = await _game(sm, "seat", lo, hi)
+        rs = _RS(REVS[0])
+        rs.fire = [(rid, 1)]
+        await _judge(sm, "seat", key, lo, hi, rs)
+        fid = (await _finding(sm, _dedup("seat", key, lo, hi), rid))["flag_id"]
+        revs = [(await _flag(sm, fid))["rev"]]
+        await _exec(sm, "UPDATE flagged_matches SET reviewed_at = now(), review_action = 'made_up' WHERE id = :i",
+                    i=fid)
+        revs.append((await _flag(sm, fid))["rev"])                          # a review is not a change of details
+        await _exec(sm, "UPDATE flagged_matches SET flag_details = flag_details WHERE id = :i", i=fid)
+        revs.append((await _flag(sm, fid))["rev"])                          # the same details
+        await _exec(sm, "UPDATE flagged_matches SET flag_details = CAST(:d AS jsonb) WHERE id = :i",
+                    i=fid, d=json.dumps({"made_up": 2}))
+        revs.append((await _flag(sm, fid))["rev"])                          # other details, reviewed flag
+        return revs
+    assert live.run(go()) == [1, 1, 1, 2]
+
+
+def test_a_reviewed_flag_keeps_the_details_its_verdict_was_given_on(live, pair, trigger):  # noqa: F811
+    lo, hi, rid = pair.lo, pair.hi, RULES["seat"][0].id
+
+    async def go():
+        sm = live.sm
+        key, _mid, _room = await _game(sm, "seat", lo, hi)
+        dk = _dedup("seat", key, lo, hi)
+        got = []
+        for i, rev in enumerate(REVS):
+            if i == 2:
+                await _exec(sm, "UPDATE flagged_matches SET reviewed_at = now(), review_action = 'made_up' "
+                                "WHERE id = :i", i=got[0][1]["flag_id"])
+            rs = _RS(rev)
+            rs.fire = [(rid, 10 + i)]
+            await _judge(sm, "seat", key, lo, hi, rs)
+            f = await _finding(sm, dk, rid)
+            got.append((await _flag(sm, f["flag_id"]), f))
+        return got
+    (g1, _f1), (g2, _f2), (g3, f3) = live.run(go())
+    said = [se._jsonv(g["flag_details"])["items"] for g in (g1, g2, g3)]
+    assert said == [[{"n": 10}], [{"n": 11}], [{"n": 11}]]                  # open: rewritten; reviewed: kept
+    assert (g1["rev"], g2["rev"], g3["rev"]) == (1, 2, 2)
+    assert se._jsonv(f3["details"])["items"] == [{"n": 12}]                 # the finding itself moves on
+
+
+# -- what is said of a flag ----------------------------------------------------------------------
+
+async def _by_hand(sm, lane, lo, hi, rule_id, rev, purged=False, scope="game", dedup=None):
+    """A flagged finding as an earlier rule set left it, with its lane's record."""
+    key, mid, _room = await _game(sm, lane, lo, hi)
+    if purged:
+        assert await _exec(sm, "UPDATE %s SET lists_purged_at = now() WHERE stable_game_key = :k "
+                               "AND seat_player_id = :s" % TABLE[lane], k=key, s=lo) == 1
+    async with sm() as db:
+        fid = (await lh._insert(db, "flagged_matches", {
+            "match_id": mid, "player_steam_ids": [S_A, S_B], "flag_reason": "review", "flag_details": '{"n": 1}',
+            "created_at": datetime.now(timezone.utc)}))["id"]
+        await db.execute(text(
+            "INSERT INTO seat_evidence_findings (scope, dedup_key, rule_id, rules_rev, match_id, details, flag_id) "
+            "VALUES (:s, :k, :r, :rev, :m, CAST('{}' AS jsonb), :f)"),
+            {"s": scope, "k": dedup or _dedup(lane, key, lo, hi), "r": rule_id, "rev": rev, "m": mid, "f": fid})
+        await db.commit()
+    return fid, mid
+
+
+@pytest.mark.parametrize("lane", ("seat", "identity", "combat", "card"))
+def test_purged_lists_of_the_findings_own_lane_read_as_too_old(live, pair, lane):  # noqa: F811
+    rule = _rule("r478p001", lane)
+
+    async def go():
+        sm, rs = live.sm, _RS(REVS[1], [rule])
+        out = []
+        for purged in (True, False):                        # the second is the control
+            fid, _mid = await _by_hand(sm, lane, pair.lo, pair.hi, rule.id, REVS[0], purged=purged)
+            out.append(await _said(sm, fid, rs))
+        return out
+    assert live.run(go()) == ["too_old", "no_answer"]
+
+
+def test_a_flag_without_a_finding_or_without_a_rule_set_has_no_sentence(live, pair):  # noqa: F811
+    async def go():
+        sm = live.sm
+        fid, mid = await _by_hand(sm, "seat", pair.lo, pair.hi, RULES["seat"][0].id, REVS[0])
+        async with sm() as db:
+            bare = (await lh._insert(db, "flagged_matches", {
+                "match_id": mid, "player_steam_ids": [S_A, S_B], "flag_reason": "made_up_reason",
+                "created_at": datetime.now(timezone.utc)}))["id"]
+            await db.commit()
+        rs = _RS(REVS[0])
+        return await _said(sm, fid, rs), await _said(sm, fid, None), await _said(sm, bare, rs)
+    assert live.run(go()) == ("found", None, None)
+
+
+def test_the_cheat_page_and_the_admin_list_say_the_same_of_a_flag(live, pair, monkeypatch):  # noqa: F811
+    import main
+    rid = RULES["identity"][0].id
+    gone = "The check that raised this flag is no longer used to raise flags."
+    rs = _RS(REVS[1], [RULES["identity"][1]])               # the flag's own check is not in this set
+
+    async def flag():
+        return await _by_hand(live.sm, "identity", pair.lo, pair.hi, rid, REVS[0])
+    fid, mid = live.run(flag())
+    saved = live.state["rules"]
+    live.state["rules"] = ("loaded", rs, None)
+    try:
+        answers = {"game": dbt._get(live, "game", match_id=str(mid).replace("-", "")[:12]),
+                   "player": dbt._get(live, "player", id=S_A)}
+    finally:
+        live.state["rules"] = saved
+    for read, (st, body) in answers.items():
+        assert st == 200, (read, body)
+        mine = [f for f in body["flags"] if f["id"] == str(fid)]
+        assert [f["now"] for f in mine] == [{"state": "gone", "words": gone}], (read, mine)
+
+    async def no_check(*_a, **_k):
+        return None
+    monkeypatch.setattr(main, "_require_admin", no_check)
+    monkeypatch.setattr(main._review_rules, "current_rules", lambda: types.SimpleNamespace(ruleset=rs))
+
+    async def panel():
+        async with live.sm() as db:
+            row = (await flag_evidence.fetch_flag_context_rows(
+                db, "fm.id = :i", {"i": fid}, "fm.created_at DESC", 1, 0))[0]
+            own = flag_evidence.flag_payload(row)["evidence_summary"]
+            return own, await main.admin_list_flagged(admin_steam_id=S_A, hmac_signature=None, include_reviewed=False,
+                                                      limit=200, offset=0, db=db)
+    own, answer = live.run(panel())
+    got = [f for f in answer["flags"] if f["id"] == str(fid)]
+    assert len(got) == 1 and got[0]["now"] == {"state": "gone", "words": gone}
+    # the first line of the text today's clients print, and the text itself unchanged after it
+    assert own and got[0]["evidence_summary"] == gone + "\n" + own
+
+
+# -- the migration -------------------------------------------------------------------------------
+
+COLUMNS = ("SELECT attname, format_type(atttypid, atttypmod), attnotnull, atthasdef FROM pg_attribute "
+           "WHERE attrelid = to_regclass('seat_evidence_findings') AND attname IN ('unfound_at', 'unfound_rev') "
+           "AND NOT attisdropped ORDER BY attname")
+INDEX = ("SELECT indexdef FROM pg_indexes WHERE schemaname = current_schema() "
+         "AND indexname = 'ix_seat_evidence_findings_flag'")
+
+
+def test_478_runs_twice_rolls_back_and_the_api_works_without_its_columns(live, pair):  # noqa: F811
+    """Last in the file: it takes the columns away and puts them back."""
+    lo, hi, rid = pair.lo, pair.hi, RULES["seat"][0].id
+
+    async def shape(conn):
+        return ([tuple(r) for r in await conn.fetch(COLUMNS)], await conn.fetchval(INDEX))
+
+    async def flagged_then_not(sm):
+        key, _mid, _room = await _game(sm, "seat", lo, hi)
+        rs = _RS(REVS[0])
+        rs.fire = [(rid, 1)]
+        await _judge(sm, "seat", key, lo, hi, rs)
+        fid = (await _rows(sm, "SELECT flag_id FROM seat_evidence_findings WHERE dedup_key = :k",
+                           k=_dedup("seat", key, lo, hi)))[0]["flag_id"]
+        rs = _RS(REVS[1])
+        await _judge(sm, "seat", key, lo, hi, rs)
+        return key, fid, rs
+
+    async def go():
+        sm, conn = live.sm, live.case.conn
+        key, _fid, _rs = await flagged_then_not(sm)
+        mark = await _finding(sm, _dedup("seat", key, lo, hi), rid)
+        one = await shape(conn)
+        await conn.execute(fuf.read())
+        two = await shape(conn)
+        kept = await _finding(sm, _dedup("seat", key, lo, hi), rid)
+        await conn.execute(fuf.read(fuf.ROLLBACK_NAME))
+        await conn.execute(fuf.read(fuf.ROLLBACK_NAME))
+        gone = await shape(conn)
+        try:
+            _key, fid, rs = await flagged_then_not(sm)      # judging and reading on the older table
+            older = await _said(sm, fid, rs)
+        finally:
+            await conn.execute(fuf.read())
+        return mark, kept, one, two, gone, older, await shape(conn), await _said(sm, fid, rs)
+    mark, kept, one, two, gone, older, again, after = live.run(go())
+    assert mark["unfound_rev"] == REVS[1] and kept == mark                  # the second run moves no mark
+    assert one[0] == [("unfound_at", "timestamp with time zone", False, False),
+                      ("unfound_rev", "character varying(16)", False, False)]
+    assert one[1].endswith("USING btree (flag_id) WHERE (flag_id IS NOT NULL)")
+    assert two == one and again == one and gone == ([], None)
+    assert older is None                                                    # nothing is said without the columns
+    assert after == "no_answer"                                             # and the lost mark is not made up

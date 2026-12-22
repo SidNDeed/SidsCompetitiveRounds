@@ -645,6 +645,8 @@ async def ice_evaluate_one(db, key: str, lo, hi, regs, rs) -> tuple:
             "DELETE FROM seat_evidence_findings WHERE scope = 'game' AND dedup_key = :k "
             "AND flag_id IS NULL AND NOT (rule_id = ANY(CAST(:ids AS varchar[])))"),
             {"k": dedup, "ids": sorted(produced) or [""]})
+        await se.settle_unfound(db, "game", [dedup], {(dedup, rid) for rid in produced}, rev,
+                                se.flag_rule_ids(rs, "identity"), errors)
         evaluated = rev
     await db.execute(text(
         "UPDATE identity_clock_games SET match_id = :m, signature = :s, processed_at = now(), "

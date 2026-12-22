@@ -96,7 +96,7 @@ class _World(fa._World):
         if sql == cp.DAYS_SQL:
             return [{"day": NOW.date(), "games": 9, "j_all": 8, "findings": len(self.findings)}]
         if sql == cp.HISTORY_SQL:
-            return [{"n": 412, "revs": 3, "n_loaded": len(self.findings)}]
+            return [{"n": 412, "n_flagged": 7, "revs": 3, "n_loaded": len(self.findings)}]
         if "NOT (f.id = ANY(CAST(:own AS bigint[])))" in sql:
             kept, self.findings = self.findings, [f for f in self.findings if f["id"] not in p["own"]]
             try:
@@ -482,8 +482,9 @@ def test_the_head_splits_the_findings(loaded):
                                                              "from our own test builds."}
     assert body["days"][0]["own_build_findings"] == 1 and body["days"][0]["findings"] == 4
     assert body["findings_in_window"] == 4                          # what the released tab reads is as it was
-    assert body["history"] == {"findings": 412, "rule_sets": 3,
-                               "words": "412 findings of 3 earlier rule sets are not counted on this page."}
+    assert body["history"] == {"findings": 412, "rule_sets": 3, "flagged": 7,
+                               "words": "412 stored findings are from earlier rule sets and are in no list "
+                                        "here; 7 of them raised a flag."}
 
 
 def test_each_window_of_the_head_sums_its_own_days():
@@ -495,11 +496,11 @@ def test_each_window_of_the_head_sums_its_own_days():
     assert head["1"]["line"] == "Today (UTC): 1 game checked, 1 finding."
 
 
-@pytest.mark.parametrize("n,sets,loaded_,words", [
-    (0, 0, True, None), (1, 1, True, "1 finding of 1 earlier rule set is not counted on this page."),
-    (5, 2, False, "5 findings of 2 rule sets are not counted on this page: no rule set is loaded.")])
-def test_the_sentence_about_earlier_rule_sets_has_its_number_or_is_not_sent(n, sets, loaded_, words):
-    assert cp.history_words(n, sets, loaded_) == words
+@pytest.mark.parametrize("n,flagged,loaded_,words", [
+    (0, 0, True, None), (1, 1, True, "1 stored finding is from an earlier rule set and is in no list here; it raised a flag."),
+    (5, 2, False, "5 stored findings are in no list here: no rule set is loaded; 2 of them raised a flag.")])
+def test_the_sentence_about_earlier_rule_sets_has_its_number_or_is_not_sent(n, flagged, loaded_, words):
+    assert cp.history_words(n, flagged, loaded_) == words
 
 
 # -- the bounds and the speed --------------------------------------------------------------------------------------

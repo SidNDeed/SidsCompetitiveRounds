@@ -993,7 +993,7 @@ async def _two_revisions(sm, first, second, tag, purge=False):
     contrib = await _rows(sm, "SELECT DISTINCT rules_rev FROM card_contrib WHERE stable_game_key = :k", k=key)
     sel = "SELECT processed_at, evaluated_rev FROM card_games WHERE stable_game_key = :k"
     g1 = (await _rows(sm, sel, k=key))[0]
-    await ce.games_pass(sm, second)                       # visited once per revision, not again
+    await ce.games_pass(sm, second)                       # nothing left to do: not visited again
     g2 = (await _rows(sm, sel, k=key))[0]
     return (before, after, want, {r["rules_rev"] for r in stamped}, {r["rules_rev"] for r in contrib},
             (g1["processed_at"], g1["evaluated_rev"], g2["processed_at"]))
@@ -1007,7 +1007,8 @@ def test_m3_what_another_revision_wrote_is_retired_when_the_current_one_produces
     set for the game's exact profile, or the game's lists are purged before
     R2 visits it. Afterwards the stored unposted findings of the game and its
     dealers equal a fresh evaluation under R2, and none another revision
-    stamped remains."""
+    stamped remains. A game whose lists are purged is not judged: it keeps the
+    revision that judged it last, and one visit is enough."""
     tag = {"nowindow": "nw", "noprofile": "np", "again": "pg"}[second]
     before, after, want, stamped, contrib, (p1, ev, p2) = live.run(
         _two_revisions(live.sm, revs.shadow, getattr(revs, second), tag, purge=purge))
@@ -1015,7 +1016,57 @@ def test_m3_what_another_revision_wrote_is_retired_when_the_current_one_produces
     assert any(kk[0] == "sitting" for kk in before) and any(kk[0] == "game" for kk in before)  # control
     assert after == want
     assert stamped <= {r2} and r1 not in contrib
-    assert ev == r2 and p2 == p1
+    assert ev == (r1 if purge else r2) and p2 == p1
+
+
+async def _flagged(sm, ids, rule_id):
+    """The flagged card findings of one rule about these players, with the marks."""
+    return await _rows(sm, "SELECT f.scope, f.dedup_key, f.rules_rev, f.unfound_rev, f.unfound_at, f.computed_at, "
+                           "       f.flag_id, g.reviewed_at FROM seat_evidence_findings f "
+                           "  JOIN flagged_matches g ON g.id = f.flag_id JOIN matches m ON m.id = f.match_id "
+                           " WHERE f.domain = 'card' AND f.rule_id = :r AND m.player1_id = ANY(CAST(:p AS uuid[])) "
+                           " ORDER BY f.dedup_key", r=rule_id, p=[str(i) for i in ids.values()])
+
+
+def test_a_flagged_card_finding_says_what_a_later_rule_set_finds(live, revs):
+    """Armed: the game's repeated slot and the dealers' windows raise flags.
+    Under a rule set whose dup check no longer fires on this game, the game's
+    finding is marked with that rule set; armed again, it is cleared. Under a
+    rule set with no weights for the game's profile no window is produced, and
+    a window is never answered for: its mark holds the time alone."""
+    async def go():
+        sm = live.sm
+        a, b = _steams()
+        ids = await _players(sm, a, b)
+        key = "ranked_cardun_000001"
+        _ra, _rb, c = _pair()
+        dup = k.on_census(k.dup_record(), c)
+        await _register(sm, k.census_dump(c.cards))
+        await _store(sm, ids, a, b, key, dup)
+        await _store(sm, ids, b, a, key, k.mirror(dup))
+        await _match(sm, ids, a, b, key + "_r5", sc="off")
+        _key, lo, hi = await _pair_of(sm, key)
+        out = {}
+        for name in ("armed", "moved", "armed", "noprofile"):
+            async with sm() as db:                        # this game alone: no other test's game is flagged
+                st = await ce.evaluate_card_game(db, key, lo, hi, getattr(revs, name).ruleset)
+                await db.commit()
+            assert st[2] == 0 and st[3] is True, (name, st)
+            out.setdefault(name, []).append((await _flagged(sm, ids, k.ID_DUP), await _flagged(sm, ids, k.ID_WIN)))
+        return out
+    out = live.run(go())
+    armed, moved = revs.armed.ruleset.rev, revs.moved.ruleset.rev
+    (dup0, win0), (dup2, win2) = out["armed"]
+    (dup1, _win1), (_dup3, win3) = out["moved"][0], out["noprofile"][0]
+    assert len(dup0) == 1 and win0                                               # control: both raised flags
+    assert (dup0[0]["rules_rev"], dup0[0]["unfound_rev"], dup0[0]["unfound_at"]) == (armed, None, None)
+    assert (dup1[0]["rules_rev"], dup1[0]["unfound_rev"]) == (armed, moved)       # judged again, not found
+    assert dup1[0]["unfound_at"] > dup1[0]["computed_at"]
+    assert (dup1[0]["flag_id"], dup1[0]["reviewed_at"]) == (dup0[0]["flag_id"], None)   # the flag stands
+    assert (dup2[0]["unfound_rev"], dup2[0]["unfound_at"]) == (None, None)       # found again: cleared
+    assert [r["unfound_at"] for r in win2] == [None] * len(win0)
+    assert len(win3) == len(win0) and all(r["unfound_at"] is not None for r in win3)
+    assert [r["unfound_rev"] for r in win3] == [None] * len(win3)
 
 
 def test_m3_the_oracle_differs_from_a_stale_store(live, revs):

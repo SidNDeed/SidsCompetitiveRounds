@@ -395,6 +395,8 @@ async def evaluate_game(db, key: str, lo, hi, rs) -> tuple:
                 "DELETE FROM seat_evidence_findings WHERE domain = 'combat' AND scope = 'game' "
                 "AND dedup_key = :k AND flag_id IS NULL AND NOT (rule_id = ANY(CAST(:ids AS varchar[])))"),
                 {"k": dedup, "ids": sorted(produced) or [""]})
+            await _sev.settle_unfound(db, "game", [dedup], {(dedup, rid) for rid in produced}, rev,
+                                      _sev.flag_rule_ids(rs, "combat"), errors)
             await _write_contributions(db, key, lo, hi, records, match, paired)
             evaluated = rev
     # Final once the match is known and either a record has lost its lists

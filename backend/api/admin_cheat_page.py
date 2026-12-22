@@ -68,6 +68,7 @@ from sqlalchemy import text as _cp_text
 from sqlalchemy.engine import Result as _CpResult
 
 import admin_evidence as _ae
+import flag_now as _fn
 import own_builds as _ob
 
 _cp_log = _cp_logging.getLogger("admin_cheat_page")
@@ -2139,6 +2140,18 @@ def _own_run(db):
     return run
 
 
+async def flags_now(db, rs, now, flags, items=()):
+    """Puts `now` on every flag object of an answer: those of its flag list
+    (`flags`) and the one of each listed finding (`items`). `now` is flag_now's
+    {"state", "words"}, or None where nothing can be said. `rs`: the whole
+    loaded rule set, since a rule that is missing from it reads as gone."""
+    flags = list(flags) + [it["flag"] for it in items if it["flag"] is not None]
+    said = await _fn.fn_read(_own_run(db), [f["id"] for f in flags], rs,
+                             now.astimezone(_dt.timezone.utc).date())
+    for f in flags:
+        f["now"] = said.get(f["id"])
+
+
 async def build_blocks(db, rows, rules_by_id, have_table=None):
     """{finding id: own_builds.ob_block} for every finding of `rows` whose check
     is on unreleased builds; one with no record to read is `unknown`.
@@ -2246,13 +2259,16 @@ SWITCHES_SQL = "SELECT key, value FROM runtime_settings WHERE key = ANY(CAST(:ke
 # rule set still holds was first found, and can lie before that rule set was loaded.
 FIRST_FINDING_SQL = ("SELECT min(first_found_at) FROM seat_evidence_findings "
                      "WHERE rules_rev = CAST(:rev AS varchar) AND domain <> 'mode'")
-# Findings of earlier rule sets are history: one count on the overview, and
+# Findings of earlier rule sets are history: their count, and how many of them
+# raised a flag (`n_flagged`), on the overview, and
 # no other count or list of the page reads them (every finding read below
 # carries `f.rules_rev = CAST(:rev AS varchar)`, the loaded revision).
 # `n_loaded` (C8): every finding stored under the loaded revision, with no
 # window: the overview's findings_all_time. No finding of a 2v2 or FFA day (domain
 # 'mode') is in either statement: the lists these two stand beside show none.
 HISTORY_SQL = ("SELECT count(*) FILTER (WHERE rules_rev IS DISTINCT FROM CAST(:rev AS varchar)) n, "
+               "count(*) FILTER (WHERE rules_rev IS DISTINCT FROM CAST(:rev AS varchar) "
+               "                 AND flag_id IS NOT NULL) n_flagged, "
                "count(DISTINCT rules_rev) FILTER (WHERE rules_rev IS DISTINCT FROM CAST(:rev AS varchar)) revs, "
                "count(*) FILTER (WHERE rules_rev = CAST(:rev AS varchar)) n_loaded "
                "FROM seat_evidence_findings WHERE domain <> 'mode'")
@@ -2385,15 +2401,22 @@ def head_windows(day_rows):
     return out
 
 
-def history_words(n, sets, loaded):
-    """The sentence about findings the page does not count, with their
-    number; None when there is none."""
+def history_words(n, flagged, loaded):
+    """The sentence about stored findings no list of the page holds, and how
+    many of them raised a flag (`flagged`); None when there is none."""
     if not n:
         return None
     one = n == 1
-    return "%s of %s %s not counted on this page%s." % (
-        _n_of(n, "finding"), _n_of(sets, "earlier rule set" if loaded else "rule set"), "is" if one else "are",
-        "" if loaded else ": no rule set is loaded")
+    if one:
+        tail = "it raised a flag" if flagged else "it raised no flag"
+    else:
+        tail = "%s of them raised a flag" % (flagged or "none")
+    if loaded:
+        return "%s %s from %s and %s in no list here; %s." % (
+            _n_of(n, "stored finding"), "is" if one else "are",
+            "an earlier rule set" if one else "earlier rule sets", "is" if one else "are", tail)
+    return "%s %s in no list here: no rule set is loaded; %s." % (
+        _n_of(n, "stored finding"), "is" if one else "are", tail)
 
 
 async def build_overview(db, now=None):
@@ -2444,8 +2467,9 @@ async def build_overview(db, now=None):
         db, DAYS_SQL, dict(base_binds(rules_by_id, sit=sit), since=_since(days, now), now=now, rev=rev))}
     hist = (await _cp_rows(db, HISTORY_SQL, {"rev": rev}))
     hist = hist[0] if hist else {}
-    history = {"findings": int(hist.get("n") or 0), "rule_sets": int(hist.get("revs") or 0)}
-    history["words"] = history_words(history["findings"], history["rule_sets"], loaded)
+    history = {"findings": int(hist.get("n") or 0), "rule_sets": int(hist.get("revs") or 0),
+               "flagged": int(hist.get("n_flagged") or 0)}
+    history["words"] = history_words(history["findings"], history["flagged"], loaded)
     findings_all_time = int(hist.get("n_loaded") or 0) if loaded else 0
     day_rows = []
     for d in _day_list(days, now):
@@ -3994,6 +4018,7 @@ async def build_findings(db, request, now=None, args=None):
     orders = await seat_orders(db, rows, rules_by_id)
     builds = await build_blocks(db, rows, rules_by_id, look["ready"])
     items = await _cp_off_loop(_items_of, rows, rules_by_id, rs, orders, declared, builds)
+    await flags_now(db, all_rules, now, (), items)
     # the own-build findings that pass the request's other filters, as FINDINGS_SQL tests them
     n_own = sum(1 for r in look["rows"] if (rules is None or r["rule_id"] in rules)
                 and r["rule_id"] not in (not_rules or ()) and (not flags_only or r["flag_id"] is not None))
@@ -4196,6 +4221,7 @@ async def build_game(db, request, actor, now=None, args=None):
     frows = await _cp_rows(db, GAME_FLAGS_SQL, {"mid": str(match_id), "lim": BOUNDS["GAME_FLAGS"]})
     flags = [{"id": str(f["id"]), "reason": f["flag_reason"], "created_at": _ae._iso(f["created_at"]),
               "reviewed_at": _ae._iso(f["reviewed_at"])} for f in frows]
+    await flags_now(db, all_rules, now, flags, items)
     body = {"generated_at": _ae._iso(now), "rules_state": state, "rules_rev": rev,
             "game": {"match_id": str(match_id), "code": _ae._code(match_id), "ended_at": _ae._iso(g["ended_at"]),
                      "mode": "ranked_1v1" if g["is_ranked"] else "casual_1v1",
@@ -4958,6 +4984,7 @@ async def build_player(db, request, actor, now=None, args=None):
               "reviewed_at": _ae._iso(f["reviewed_at"]), "about_this_player": None,
               "game_valid": f.get("game_valid") is True}
              for f in frows]
+    await flags_now(db, all_rules, now, flags, items)
     body = {"generated_at": _ae._iso(now), "rules_state": state, "rules_rev": rev, "days": days,
             "player": {"steam_id": steam, "name": _cp_name(p["display_name"])},
             "own_builds": own_block(look, "left_out"), "sitting_checks_cut": len(cut),

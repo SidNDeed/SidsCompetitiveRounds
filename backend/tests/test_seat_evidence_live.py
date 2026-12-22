@@ -884,6 +884,62 @@ def test_a_restored_sitting_has_its_finding_back_at_the_next_pass(live, revs):
     assert (gone, back) == ([0, 0], [1, 1])
 
 
+async def _marks(sm, fid):
+    got = await _rows(sm, "SELECT rules_rev, unfound_rev, unfound_at, computed_at, flag_id "
+                          "FROM seat_evidence_findings WHERE id = :i", i=fid)
+    assert len(got) == 1, fid                                     # a flagged finding is never removed
+    return dict(got[0])
+
+
+async def _raise_flag(sm, fid, mid):
+    async with sm() as db:
+        flag = (await lh._insert(db, "flagged_matches", {
+            "match_id": mid, "player_steam_ids": [], "flag_reason": "review",
+            "created_at": datetime.now(timezone.utc)}))["id"]
+        await db.execute(text("UPDATE seat_evidence_findings SET flag_id = :f WHERE id = :i"), {"f": flag, "i": fid})
+        await db.commit()
+
+
+def test_a_flagged_sitting_says_what_the_next_run_finds(live, revs):
+    """A flagged sitting the rule no longer returns is marked with the rule set
+    that judged it, and cleared when it is returned again. Beside it, three the
+    run does not answer for: one of another rule on the same key, one on a day
+    before those the run judges, and one whose key is a card window's."""
+    a, b = "1000000000000681", "1000000000000682"
+    rule = revs.shadow.ruleset.rule(tk.ID_STEP)
+    window, rev = rule.sitting[1]["window_days"], revs.shadow.ruleset.rev
+
+    async def go():
+        sm = live.sm
+        ids = await _players(sm, a, b)
+        await _step_sitting(sm, ids, a, b, 2, "uf")
+        await se.sitting_pass(sm, revs.shadow)
+        f = (await _sitting_found(sm, ids, a, b, tk.ID_STEP))[0]
+        old = (datetime.now(timezone.utc) - timedelta(days=window + 1)).date()
+        beside = []
+        async with sm() as db:
+            for key, rid in ((f["dedup_key"], "r0000z001"), (f["dedup_key"].rsplit("|", 1)[0] + "|%s" % old, tk.ID_STEP),
+                             ("card win " + f["dedup_key"], tk.ID_STEP)):
+                beside.append(await se.upsert_finding(db, "sitting", key, rid, "r0000old", f["match_id"], {"items": []}))
+            await db.commit()
+        for fid in [f["id"]] + beside:
+            await _raise_flag(sm, fid, f["match_id"])
+        out = []
+        for on in (None, True, False):
+            if on is not None:
+                await _invalidate(sm, ids, a, b, on=on)
+            s = await se.sitting_pass(sm, revs.shadow)
+            assert not s.get("rule_errors") and s["evaluated"] == 1, s
+            out.append(await _marks(sm, f["id"]))
+        return out, [await _marks(sm, i) for i in beside]
+    (found, gone, back), beside = live.run(go())
+    assert (found["rules_rev"], found["unfound_rev"], found["unfound_at"]) == (rev, None, None)
+    assert gone["unfound_rev"] == rev and gone["unfound_at"] > gone["computed_at"]
+    assert gone["flag_id"] == found["flag_id"] is not None
+    assert (back["unfound_rev"], back["unfound_at"]) == (None, None)
+    assert [(m["unfound_rev"], m["unfound_at"]) for m in beside] == [(None, None)] * 3
+
+
 async def _found_times(sm, ids, a, b):
     """The pair's one step finding: its id, its revision and its three times."""
     lo, hi = sorted([str(ids[a]), str(ids[b])])
