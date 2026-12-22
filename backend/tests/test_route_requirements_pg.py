@@ -649,6 +649,8 @@ async def _new_ffa_lobby(sm):
 
 @pytest.mark.parametrize("what,want", [
     ("reporter outside the lobby", (403, "Report must cover exactly the lobby roster")),
+    # red before the roster was asked about every seat: the reporter's own seat was enough
+    ("another seat outside the lobby", (403, "Report must cover exactly the lobby roster")),
     ("reporter not in the report", (400, "Reporter is not a participant")),
     ("winner not in the report", (400, "Winner is not among the players")),
     ("one player twice", (400, "Need at least two distinct players")),
@@ -666,7 +668,8 @@ def test_an_ffa_report_that_does_not_fit_its_lobby_settles_no_window(case, soft,
 
     async def body(sm):
         lobby, four, fifth = await _new_ffa_lobby(sm)
-        seats = [fifth] + four[1:] if what == "reporter outside the lobby" else list(four)
+        seats = {"reporter outside the lobby": [fifth] + four[1:],
+                 "another seat outside the lobby": four[:3] + [fifth]}.get(what, list(four))
         report = lh._report_ffa(lobby, "zz-ffa-" + uuid.uuid4().hex[:8], lh._ffa_game(seats), seats[0])
         if what == "reporter not in the report":
             report.reported_by_steam_id = fifth
@@ -687,8 +690,8 @@ def test_an_ffa_report_that_does_not_fit_its_lobby_settles_no_window(case, soft,
 
 @pytest.mark.parametrize("left", [False, True])
 def test_a_seat_of_the_lobby_still_settles_its_windows_ahead_of_its_report(case, soft, monkeypatch, left):
-    """Control: green with and without the change. left: the lobby is completed and the reporter has
-    no queue row, as after a leave; the lobby's roster still names the seat."""
+    """Control: green with and without the change. left: the lobby is completed, and the reporter has
+    no queue row and stands in departed_ids, as after a leave; the lobby's roster still names the seat."""
     class Settled(Exception):
         pass
     settled = []
@@ -705,7 +708,9 @@ def test_a_seat_of_the_lobby_still_settles_its_windows_ahead_of_its_report(case,
                 "SELECT count(*) FROM ffa_queue q JOIN players p ON p.id = q.player_id WHERE p.steam_id = :s"),
                 {"s": four[3]})).scalar() == 0
             if left:
-                await db.execute(text("UPDATE ffa_lobbies SET status = 'completed' WHERE id = :i"), {"i": lobby})
+                await db.execute(text(
+                    "UPDATE ffa_lobbies SET status = 'completed', departed_ids = ARRAY("
+                    "SELECT id FROM players WHERE steam_id = :s) WHERE id = :i"), {"i": lobby, "s": four[3]})
                 await db.commit()
         report = lh._report_ffa(lobby, "zz-ffa-" + uuid.uuid4().hex[:8], lh._ffa_game(four), four[0])
         report.reported_by_steam_id = four[3]

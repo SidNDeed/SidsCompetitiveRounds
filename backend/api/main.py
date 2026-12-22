@@ -60794,8 +60794,8 @@ async def _report_window_receive(db, mode, report):
         return None
     if not _re.fullmatch(_re.escape(room) + r"_\d{6}_r\d+", report.photon_room_id or ""):
         return None
-    members = _report_members(mode, series)
-    keys = set(_report_steams(mode, report)) | {report.reported_by_steam_id}
+    members, keys = _report_members(mode, series), _report_steams(mode, report) | {report.reported_by_steam_id}
+    if len(_report_steams(mode, report)) != len(members): return None  # noqa: E701 (a seat named twice: 400 by the route)
     async with _match_hold.database_deadline(db):
         by_steam = await _match_hold._guard_identities(db, keys)
     if any(key not in by_steam for key in keys):
@@ -71210,18 +71210,18 @@ async def _qapply_unit(kind: str):
 
 
 async def _ffa_settle_due_windows_for_report(db, report) -> None:
-    """The report route's settlement of its own lobby's expired windows, before the report it
-    carries. Only for a report that names its reporter, winner and distinct players and whose
-    reporter is in the lobby's frozen roster, where a seat that left still is. Any other settles
-    nothing here, and the body gives it the answer it gives today."""
+    """The report route's settlement of its own lobby's expired windows, before the report it carries: only
+    when its distinct players, reporter and winner among them, are exactly the lobby's frozen roster (a seat
+    that left still is in it) and all have live accounts. Any other settles nothing here, and the body answers
+    it by what is recorded so far: a differing one from outside, for a game whose window is due, gets 403, not 409."""
     try:
         lid = UUID(str(report.lobby_id))
     except (ValueError, TypeError):
         return
-    if _ffa_check_participants(report) is None and (await db.execute(text(
-            "SELECT 1 FROM ffa_lobbies l JOIN players p ON p.id = ANY(l.member_ids)"
-            " WHERE l.id = :lid AND p.steam_id = :me AND p.deleted_at IS NULL"),
-            {"lid": lid, "me": report.reported_by_steam_id})).first() is not None:
+    if _ffa_check_participants(report) is None and {(p.steam_id, True) for p in report.players} == {
+            tuple(seat) for seat in (await db.execute(text(
+                "SELECT p.steam_id, p.deleted_at IS NULL FROM ffa_lobbies l CROSS JOIN unnest(l.member_ids) AS m(id)"
+                " LEFT JOIN players p ON p.id = m.id WHERE l.id = :lid"), {"lid": lid})).all()}:
         await _ffa_settle_due_windows(db, lid)
 
 
