@@ -53,7 +53,7 @@ A1_SPANS = (
     ('main.py', 57806, '_team_lock_family_pick', 441),
     ('main.py', 57905, '_team_resolve_live_family', 214),
     ('main.py', 57945, '_team_relock_existing_series', 271),
-    ('main.py', 59597, 'ovt_queue_poll', 2152),
+    ('main.py', 59829, 'ovt_queue_poll', 2174),  # OVT-SLOT: the duo in Steam-id order (+22)
     ('main.py', 60324, '_mrw_mod', 9),
     ('main.py', 61920, '_ffa_gather_decide', 92),
     ('main.py', 62406, '_rules_normalize', 114),
@@ -91,7 +91,7 @@ A1_SPANS = (
 )
 
 
-A1_NODES = 20572  # MDPL class C: 20183 + 100, the five spans' lane nodes, + 209, the three helpers' spans (26 + 47 + 136), + 26 (team_queue_poll's peer count check) + 54 (QCLOSE-1 item 7, _ffa_queue_poll_inner)
+A1_NODES = 20594  # OVT-SLOT + 22 (ovt_queue_poll); before it 20572: MDPL class C: 20183 + 100, the five spans' lane nodes, + 209, the three helpers' spans (26 + 47 + 136), + 26 (team_queue_poll's peer count check) + 54 (QCLOSE-1 item 7, _ffa_queue_poll_inner)
 
 
 A1_SHAPES = frozenset({
@@ -3260,8 +3260,10 @@ A1_POSITIONS = frozenset({
     ("'player_id'", 'const', 'ovt_queue_poll', ('body[15]', 'body[4]', 'body[1]', 'value', 'value', 'args[1]', 'values[0]', 'slice')),
     ("'player_id'", 'const', 'ovt_queue_poll', ('body[21]', 'body[12]', 'value', 'value', 'args[1]', 'elt', 'elts[1]', 'slice')),
     ("'player_id'", 'const', 'ovt_queue_poll', ('body[21]', 'body[7]', 'value', 'elt', 'slice')),
-    ("'player_id'", 'const', 'ovt_queue_poll', ('body[24]', 'value', 'generators[0]', 'ifs[0]', 'comparators[0]', 'slice')),
-    ("'player_id'", 'const', 'ovt_queue_poll', ('body[24]', 'value', 'generators[0]', 'ifs[0]', 'left', 'slice')),
+    ("'player_id'", 'const', 'ovt_queue_poll', ('body[24]', 'value', 'args[0]', 'generators[0]', 'ifs[0]', 'comparators[0]', 'slice')),
+    ("'player_id'", 'const', 'ovt_queue_poll', ('body[24]', 'value', 'args[0]', 'generators[0]', 'ifs[0]', 'left', 'slice')),
+    ("'player_id'", 'const', 'ovt_queue_poll', ('body[24]', 'value', 'keywords[0]', 'value', 'body', 'elts[1]', 'slice')),
+    ("'steam_id'", 'const', 'ovt_queue_poll', ('body[24]', 'value', 'keywords[0]', 'value', 'body', 'elts[0]', 'args[0]', 'slice')),
     ("'player_id'", 'const', 'ovt_queue_poll', ('body[28]', 'value', 'value', 'keywords[0]', 'value', 'args[0]', 'slice')),
     ("'player_id'", 'const', 'ovt_queue_poll', ('body[30]', 'value', 'value', 'keywords[0]', 'value', 'elt', 'slice')),
     ("'player_id'", 'const', 'ovt_queue_poll', ('body[31]', 'value', 'value', 'args[1]', 'elt', 'slice')),
@@ -5920,7 +5922,7 @@ A1_ORDERS = frozenset({
     ('ac36b241dd5311d3', 'order', '_region_pings_newer', ('body[1]', 'body[1]')),
     ('ac3e64f544fd668d', 'order', '_formation_lease_conflict', ('body[3]', 'body[0]')),
     ('aca40187e57b098b', 'order', '_team_lock_family_pick', ('body[9]', 'body[0]')),
-    ('acad70209ef35387', 'order', 'ovt_queue_poll', ('body[24]',)),
+    ('1ae1e51ffff12951', 'order', 'ovt_queue_poll', ('body[24]',)),
     ('acbd4eeb1a9da701', 'order', 'queue_poll', ('body[25]', 'body[2]')),
     ('ad15c0fa9394cdb4', 'order', '_lease_acquire', ('body[4]',)),
     ('ad39babe09aa0d5e', 'order', '_lease_acquire', ('body[1]',)),

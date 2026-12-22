@@ -60153,10 +60153,10 @@ async def ovt_queue_poll(steam_id: str, request: Request, db: AsyncSession = Dep
             "   AND last_polled > NOW() - INTERVAL '75 seconds'"
         ))).scalar() or 0
         return {"status": "searching", "queue_count": int(n)}
-    # Assign sides: first player who wants solo (pref 1) takes solo, else the
-    # first by join order; the other two are the duo.
+    # Sides: first who wants solo (pref 1), else the first by join order; the other two are the duo, in the order
+    # of _ovt_canonical_duo: the first report then moves no seat, and a hold finds the slot this lock gave out.
     solo = next((r for r in lobby if r["preferred_side"] == 1), None) or lobby[0]
-    duo = [r for r in lobby if r["player_id"] != solo["player_id"]]
+    duo = sorted((r for r in lobby if r["player_id"] != solo["player_id"]), key=lambda r: (str(r["steam_id"]), r["player_id"]))
     if len(duo) != 2:
         await db.rollback()   # nothing written -- this only releases the locks
         return {"status": "searching", "queue_count": len(rows)}
@@ -65486,9 +65486,9 @@ async def ovt_lobby_start(req: _LobbyStartReq, request: Request,
     lobby_id = me["series_id"]
     _lobby_rules = _rules_from_lobby_row(lrow)
     # Sides: first member who wants solo takes it, else the earliest joiner —
-    # identical rule to the 1v2 auto-lock.
+    # identical rule to the 1v2 auto-lock, the duo's order by Steam id too.
     solo = next((m for m in live if m["preferred_side"] == 1), None) or live[0]
-    duo = [m for m in live if m["player_id"] != solo["player_id"]]
+    duo = sorted((m for m in live if m["player_id"] != solo["player_id"]), key=lambda m: (str(m["steam_id"]), m["player_id"]))
     if len(duo) != 2:
         raise HTTPException(409, "Could not assign sides — try again")
     # Aug 8 (Sid): the extra pick is the HOST's setting now, not a lobby OR —
