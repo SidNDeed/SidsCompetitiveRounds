@@ -1027,6 +1027,8 @@ _DOMAIN_PREDICATES = (
     ("api/seat_evidence.py", "UPDATE", "WHERE id = :i"),
     ("api/seat_evidence.py", "DELETE", "scope = 'game' AND dedup_key = :k"),
     ("api/seat_evidence.py", "DELETE", "dedup_key NOT LIKE 'card %'"),
+    ("api/seat_evidence.py", "DELETE", "scope = 'sitting' AND rule_id = :rid AND flag_id IS NULL "
+                                       "AND dedup_key NOT LIKE '% %'"),
     ("sql/370_card_evidence.sql", "UPDATE", "dedup_key LIKE 'card %'"),
     ("sql/rollback_370_card_evidence.sql", "DELETE", "domain = 'card'"),
     # the combat lane (its migration 390 adds the domain value; its rollback
@@ -1068,7 +1070,7 @@ def test_every_write_on_the_shared_findings_table_is_kept_to_one_domain():
     rows = _domain_table()
     assert None not in [p for _f, _k, p in rows], rows
     assert rows == sorted(_DOMAIN_PREDICATES, key=lambda r: (r[0], r[1], r[2]))   # the count is checkable
-    assert len(rows) == 14
+    assert len(rows) == 15
     # the seat purge names the card key form; control: without it the row is unclassified
     purge = [s for kk, s in _finding_writes("api/seat_evidence.py") if "changed_at <" in s]
     assert len(purge) == 1 and "dedup_key NOT LIKE 'card %'" in purge[0]

@@ -273,8 +273,7 @@ PROTECTED = ("matches", "ranked_series", "players", "rating_history", "glicko_ra
              "glicko_ratings_2v2", "player_gold", "gold_ledger", "player_items",
              "player_achievements", "team_series", "ffa_lobbies", "ffa_matches")
 LANE_WRITES = {"seat_evidence", "seat_evidence_games", "seat_evidence_findings",
-               "client_compat_events", "mod_release_digests", "flagged_matches",
-               "review_sitting_dirty", "review_cursor", "review_seen"}
+               "client_compat_events", "mod_release_digests", "flagged_matches"}
 _WRITE = re.compile(r"\b(?:INSERT\s+INTO|(?<!DO\s)(?<!FOR\s)UPDATE|DELETE\s+FROM"
                     r"|TRUNCATE(?:\s+TABLE)?|ALTER\s+TABLE)"
                     r"\s+(?:ONLY\s+)?([A-Za-z_][A-Za-z0-9_]*)")
@@ -357,8 +356,6 @@ def test_the_models_declare_every_column_the_lane_assigns():
         assert cols <= declared, (table, sorted(cols - declared))
     assert {"rule_id", "rules_rev"} <= got["seat_evidence_findings"]
     assert "evaluated_rev" in got["seat_evidence_games"]
-    assert got["review_cursor"] == {"name", "rules_rev", "updated_at"}
-    assert {"match_id", "created_at"} <= got["review_seen"]
 
 
 def test_the_column_check_sees_an_undeclared_column():
