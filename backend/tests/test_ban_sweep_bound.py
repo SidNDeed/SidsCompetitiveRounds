@@ -210,6 +210,8 @@ def _census_line(rows):
 # The mend of the evaluator's closure (22 Dec 2026) put two lines at the head of review_calibrate.py: the module's five
 # places stand two lines lower (items :1032, total :978, _card :1068, sittings :1000, read_cohort :1854). Their texts,
 # their pinned digests and the line below did not move.
+# The sitting pass over the whole window (claude/judge2a-1221): the sitting statement stands at
+# seat_evidence.sitting_pass:718. The marking and clearing statements are gone and the removal is new.
 CENSUS_LINE = {"bounded": 32, "expanded": 124, "judged": 4, "read": 123, "remaining": 14}
 
 
@@ -273,7 +275,7 @@ JUDGED = {
         "causes": ["attribute: v.column"], "tables": ["matches"],
         "reason": "the place runs SEAT_BASELINE_SQL or PAIR_BASELINE_SQL, each a literal formatted at import "
                   "with _SELECT_LIST"},
-    "seat_evidence.sitting_pass:752": {
+    "seat_evidence.sitting_pass:718": {
         "reading": "TEMPLATES", "reason": "a rule's argument reaches a sitting statement's text only as a registry "
                                           "name given to R, through _pop, or as the length of a list argument "
                                           "written by %d"},
