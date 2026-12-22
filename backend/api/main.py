@@ -7008,12 +7008,12 @@ _alerts_cache: list | None = None
 _alerts_rev: int = 0
 
 
-async def _alerts_load(db) -> tuple[int, list]:
+async def _alerts_load(db) -> None:
     """The revision (seeded on the first load, before the rows are read) and the live rows read
-    under it. Both are kept in memory only if no create or revoke moved the revision meanwhile;
-    else it reads again, three times at most, and keeps nothing."""
+    under it, for memory. When a create, a revoke or another first load moved the revision meanwhile it reads again: a
+    list is never kept under a number that is not its own, and behind this call one is kept."""
     global _alerts_cache, _alerts_rev
-    for _ in range(3):
+    while True:
         rev = _alerts_rev
         seen = rev or max(1, int((await db.execute(text(
             "SELECT COALESCE(EXTRACT(EPOCH FROM MAX(GREATEST(created_at, "
@@ -7025,7 +7025,7 @@ async def _alerts_load(db) -> tuple[int, list]:
          WHERE revoked_at IS NULL
            AND (expires_at IS NULL OR expires_at > clock_timestamp())
       ORDER BY created_at DESC
-         LIMIT 10"""))).mappings().all()
+         LIMIT 100"""))).mappings().all()
         alerts = [{
             "id": int(r["id"]),
             "category": r["category"],
@@ -7035,10 +7035,10 @@ async def _alerts_load(db) -> tuple[int, list]:
             # message LAST: free text stays at the tail for the client's manual parser.
             "message": r["message"] or "",
         } for r in rows]
-        if _alerts_rev == rev:
+        if _alerts_rev == rev:   # else a create, a revoke or another first load moved it during the read: once more
             _alerts_rev, _alerts_cache = seen, alerts
-            break
-    return seen, alerts
+            return
+
 
 
 # ── Rate limiting + body-size cap (F7/F9 hardening) ─────────────────────────
@@ -54571,19 +54571,19 @@ async def maintenance_status():
 
 @app.get("/api/v1/alerts/active", tags=["Alerts"])
 async def alerts_active(db: AsyncSession = Depends(get_db)):
-    """Public: currently-standing admin notices. Served from the in-memory cache (#125 single worker);
-    expiry is ALSO filtered at read time because an alert can lapse between cache rebuilds. In
-    _MAINT_BYPASS (an outage notice must survive maintenance 503s) and _VERSION_GATE_BYPASS (below-min clients are
-    a prime audience); deliberately NOT rate-limit-bypassed — three separate lists, three separate decisions (#285)."""
-    def standing(kept):
-        return [a for a in kept if not a["expires_at"] or a["expires_at"] > datetime.now(timezone.utc).isoformat()]
-    rev, alerts = (_alerts_rev, _alerts_cache) if _alerts_cache is not None else await _alerts_load(db)
-    if len(alerts) == 10 and len(standing(alerts)) < 10:   # a full list (_alerts_load's LIMIT) may have left one out
-        try:
-            rev, alerts = await _alerts_load(db)
-        except Exception as e:   # the list in memory still holds the others
-            print(f"[ALERTS] a full list could not be read again: {type(e).__name__}")
-    return {"rev": rev, "alerts": standing(alerts)}
+    """Public: currently-standing admin notices. Served from the in-memory
+    cache (#125 single worker); expiry is ALSO filtered at read time because
+    an alert can lapse between cache rebuilds. In _MAINT_BYPASS (an outage
+    notice must survive maintenance 503s) and _VERSION_GATE_BYPASS (below-min
+    clients are a prime audience); deliberately NOT rate-limit-bypassed —
+    three separate lists, three separate decisions (#285)."""
+    global _alerts_cache
+    if _alerts_cache is None:
+        await _alerts_load(db)
+    now_iso = datetime.now(timezone.utc).isoformat()
+    live = [a for a in (_alerts_cache or [])
+            if not a["expires_at"] or a["expires_at"] > now_iso]
+    return {"rev": _alerts_rev, "alerts": live}
 
 
 class _AdminAlertCreateReq(BaseModel):
@@ -94532,7 +94532,7 @@ async def _presence_stored_after_start(db: AsyncSession, steam_id: str | None) -
 async def _alert_repeat(db: AsyncSession, admin_steam_id: str, category: str, message: str,
                         msg_hash: str, arrived: datetime) -> int | None:
     """admin_alert_create: the id of this admin's standing alert with the same category and
-    message, made less than five minutes before `arrived` (the request's arrival), or None. A lock
+    message, made less than five minutes before or after `arrived` (the request's arrival), or None. A lock
     on the three values comes first: a second request at the same time looks only after the first
     has ended, and no wait for the body, a connection or the lock is counted. An alert
     that has run out meanwhile is no repeat. Writes nothing. Seeds the revision if need be."""
@@ -94542,7 +94542,7 @@ async def _alert_repeat(db: AsyncSession, admin_steam_id: str, category: str, me
         "SELECT id FROM admin_alerts"
         " WHERE admin_steam_id = :sid AND category = :cat AND message = :msg"
         "   AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > clock_timestamp())"
-        "   AND created_at > CAST(:arrived AS timestamptz) - INTERVAL '5 minutes'"
+        "   AND created_at > CAST(:arrived AS timestamptz) - INTERVAL '5 minutes' AND created_at < CAST(:arrived AS timestamptz) + INTERVAL '5 minutes'"
         " ORDER BY id DESC LIMIT 1"
     ), {"sid": admin_steam_id, "cat": category, "msg": message, "arrived": arrived})).scalar()
     if found is not None and _alerts_cache is None:
