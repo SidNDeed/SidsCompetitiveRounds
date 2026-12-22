@@ -54387,7 +54387,7 @@ class _AdminAlertCreateReq(BaseModel):
 
 @app.post("/api/v1/admin/alerts", tags=["Alerts"])
 async def admin_alert_create(req: _AdminAlertCreateReq, db: AsyncSession = Depends(get_db)):
-    global _alerts_rev
+    global _alerts_rev, _alerts_cache
     # Category from a closed Python set — never a Query enum (#188).
     if req.category not in ("outage", "issue", "update", "info"):
         raise HTTPException(400, "category must be outage|issue|update|info")
@@ -54401,9 +54401,9 @@ async def admin_alert_create(req: _AdminAlertCreateReq, db: AsyncSession = Depen
     msg_hash = hashlib.sha256(msg.encode("utf-8")).hexdigest()[:16]
     await _require_admin(db, req.admin_steam_id, "alert_create",
                          f"{req.category}:{msg_hash}", req.hmac_signature)
-    admin_name = (await db.execute(text(
-        "SELECT display_name FROM players WHERE steam_id = :sid"
-    ), {"sid": req.admin_steam_id})).scalar() or "Admin"
+    again = await _alert_repeat(db, req.admin_steam_id, req.category, msg, msg_hash)
+    if again is not None: return {"status": "ok", "alert_id": again, "rev": _alerts_rev}  # noqa: E701
+    admin_name = (await db.execute(text("SELECT display_name FROM players WHERE steam_id = :sid"), {"sid": req.admin_steam_id})).scalar() or "Admin"
     exp_min = int(req.expires_minutes) if req.expires_minutes else 0
     row = (await db.execute(text("""
         INSERT INTO admin_alerts (admin_steam_id, admin_name, category, message, expires_at)
@@ -54433,7 +54433,7 @@ async def admin_alert_create(req: _AdminAlertCreateReq, db: AsyncSession = Depen
     except Exception as ex:
         print(f"[ALERTS] channel-post queue failed (alert stands): {ex}")
     await db.commit()
-    _alerts_rev += 1
+    _alerts_rev, _alerts_cache = _alerts_rev + 1, None   # a load that fails leaves no old list behind
     await _alerts_load(db)
     return {"status": "ok", "alert_id": int(row), "rev": _alerts_rev}
 
@@ -54446,7 +54446,7 @@ class _AdminAlertRevokeReq(BaseModel):
 
 @app.post("/api/v1/admin/alerts/revoke", tags=["Alerts"])
 async def admin_alert_revoke(req: _AdminAlertRevokeReq, db: AsyncSession = Depends(get_db)):
-    global _alerts_rev
+    global _alerts_rev, _alerts_cache
     await _require_admin(db, req.admin_steam_id, "alert_revoke",
                          str(int(req.alert_id)), req.hmac_signature)
     res = await db.execute(text(
@@ -54458,7 +54458,7 @@ async def admin_alert_revoke(req: _AdminAlertRevokeReq, db: AsyncSession = Depen
     await _modlog_write(db, actor=req.admin_steam_id, action="alert_revoke",
                             details={"alert_id": int(req.alert_id)})
     await db.commit()
-    _alerts_rev += 1
+    _alerts_rev, _alerts_cache = _alerts_rev + 1, None   # as in admin_alert_create
     await _alerts_load(db)
     return {"status": "ok", "rev": _alerts_rev}
 
@@ -94315,3 +94315,24 @@ async def _presence_stored_after_start(db: AsyncSession, steam_id: str | None) -
     ), {"sid": steam_id,
         "age": PRESENCE_TTL_SEC})).first()
     return row is not None
+
+
+async def _alert_repeat(db: AsyncSession, admin_steam_id: str, category: str, message: str,
+                        msg_hash: str) -> int | None:
+    """admin_alert_create: the id of this admin's standing alert with the same
+    category and message from the last five minutes, or None. A transaction
+    lock on the three values comes first, so a second request at the same
+    time looks only after the first has committed or rolled back. Writes
+    nothing. The revision is seeded here when this process has not yet."""
+    await db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(CAST(:k AS text), 0))"),
+                     {"k": f"alert_create:{admin_steam_id}:{category}:{msg_hash}"})
+    found = (await db.execute(text(
+        "SELECT id FROM admin_alerts"
+        " WHERE admin_steam_id = :sid AND category = :cat AND message = :msg"
+        "   AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > clock_timestamp())"
+        "   AND created_at > clock_timestamp() - INTERVAL '5 minutes'"
+        " ORDER BY id DESC LIMIT 1"
+    ), {"sid": admin_steam_id, "cat": category, "msg": message})).scalar()
+    if found is not None and _alerts_cache is None:
+        await _alerts_load(db)
+    return None if found is None else int(found)

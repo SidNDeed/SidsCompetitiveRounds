@@ -4,6 +4,8 @@ route gives when the requirement is met.
 
     LADDER_TEST_PG_DSN = the lane database
 """
+import asyncio
+import hashlib
 import os
 import sys
 import time
@@ -116,4 +118,186 @@ def test_a_spawn_confirm_from_outside_the_series_is_refused(case, soft):
                 assert await confirm(db, steams[3]) == want
         await L._expect_refused_no_row(sm, lambda db: confirm(db, steams[4], uuid.uuid4()),
                                        (404, "Series not found"))
+    L._with_sm(case, body)
+
+
+# -- one alert for a repeated request -----------------------------------------
+
+@pytest.fixture
+def alerts(soft, monkeypatch):
+    monkeypatch.setattr(main, "_alerts_cache", None)
+    monkeypatch.setattr(main, "_alerts_rev", 0)
+
+
+async def _alert(sm, admin, message, category="info", minutes=None):
+    digest = hashlib.sha256(message.encode("utf-8")).hexdigest()[:16]
+    req = main._AdminAlertCreateReq(
+        admin_steam_id=admin, category=category, message=message, expires_minutes=minutes,
+        hmac_signature=L._admin_sig(admin, "alert_create", f"{category}:{digest}"))
+    async with sm() as db:
+        return await main.admin_alert_create(req, db=db)
+
+
+async def _alert_ids(sm, message):
+    async with sm() as db:
+        return [int(i) for i in (await db.execute(text(
+            "SELECT id FROM admin_alerts WHERE message = :m ORDER BY id"), {"m": message})).scalars()]
+
+
+async def _new_admin(sm):
+    async with sm() as db:
+        admin = await L._admin(db)
+        await db.commit()
+    return admin
+
+
+def test_a_repeated_alert_request_writes_nothing_and_answers_the_same(case, alerts):
+    message = "zz alert " + uuid.uuid4().hex
+
+    async def body(sm):
+        admin = await _new_admin(sm)
+        first = await _alert(sm, admin, message)
+        assert first == {"status": "ok", "alert_id": (await _alert_ids(sm, message))[0],
+                         "rev": main._alerts_rev}
+        before = await L._digest(sm)
+        assert await _alert(sm, admin, message) == first
+        # another duration makes it no other alert, and the first one's stands (none: until revoked)
+        assert await _alert(sm, admin, message, minutes=60) == first
+        assert await L._digest(sm) == before
+        async with sm() as db:
+            assert (await db.execute(text("SELECT expires_at FROM admin_alerts WHERE id = :i"),
+                                     {"i": first["alert_id"]})).scalar_one() is None
+        # after a restart the revision is seeded before the answer, never 0
+        main._alerts_cache, main._alerts_rev = None, 0
+        again = await _alert(sm, admin, message)
+        assert again["alert_id"] == first["alert_id"] and again["rev"] > 0
+        assert await L._digest(sm) == before
+    L._with_sm(case, body)
+
+
+@pytest.mark.parametrize("what", ["category", "admin", "revoked", "expired", "older"])
+def test_an_alert_that_is_no_repeat_is_written(case, alerts, what):
+    """Control: green with and without the change."""
+    message = "zz alert " + uuid.uuid4().hex
+    change = {"revoked": "revoked_at = NOW()",
+              "expired": "expires_at = NOW() - INTERVAL '1 second'",
+              "older": "created_at = NOW() - INTERVAL '6 minutes'"}.get(what)
+
+    async def body(sm):
+        admin = await _new_admin(sm)
+        first = await _alert(sm, admin, message)
+        if change:
+            async with sm() as db:
+                await db.execute(text(f"UPDATE admin_alerts SET {change} WHERE id = :i"),
+                                 {"i": first["alert_id"]})
+                await db.commit()
+        second = await _alert(sm, await _new_admin(sm) if what == "admin" else admin, message,
+                              "update" if what == "category" else "info")
+        assert await _alert_ids(sm, message) == [first["alert_id"], second["alert_id"]]
+    L._with_sm(case, body)
+
+
+async def _waiting(sm):
+    async with sm() as probe:
+        return (await probe.execute(text(
+            "SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid"
+            " WHERE NOT l.granted AND l.locktype = 'advisory'"
+            " AND a.datname = current_database() AND l.pid <> pg_backend_pid()"))).scalar()
+
+
+@pytest.mark.parametrize("first_fails", [False, True])
+def test_two_alert_requests_at_once_give_one_alert(case, alerts, monkeypatch, first_fails):
+    """The first request is held between its insert and its commit until the
+    second either waits for the lock or has written too. first_fails: the
+    first rolls back, so the second writes its own (a control: green with and
+    without the change)."""
+    message = "zz alert " + uuid.uuid4().hex
+    entered = []
+    real = main._modlog_write
+
+    async def body(sm):
+        admin = await _new_admin(sm)
+        first_in = asyncio.Event()
+
+        async def write(db, **kw):
+            entered.append(1)
+            if len(entered) == 1:
+                first_in.set()
+                for _ in range(100):                 # bound: about five seconds
+                    if len(entered) > 1 or await _waiting(sm):
+                        break
+                    await asyncio.sleep(0.05)
+                else:
+                    raise AssertionError("the second request neither waited nor wrote")
+                if first_fails:
+                    raise RuntimeError("the first request fails")
+            return await real(db, **kw)
+        monkeypatch.setattr(main, "_modlog_write", write)
+        one = asyncio.create_task(_alert(sm, admin, message))
+        await asyncio.wait_for(first_in.wait(), 10)
+        two = asyncio.create_task(_alert(sm, admin, message))
+        got = await asyncio.gather(one, two, return_exceptions=True)
+        return got, await _alert_ids(sm, message)
+    got, ids = L._with_sm(case, body)
+    assert len(ids) == 1, (got, ids)
+    if first_fails:
+        assert isinstance(got[0], RuntimeError), got
+        assert got[1]["alert_id"] == ids[0] and len(entered) == 2
+    else:
+        assert [g["alert_id"] for g in got] == [ids[0], ids[0]], got
+        assert [g["status"] for g in got] == ["ok", "ok"] and len(entered) == 1
+
+
+def _load_fails_once(monkeypatch):
+    """The next read of the alert list into memory fails, the ones after it work."""
+    real, failed = main._alerts_load, []
+
+    async def load(db):
+        if not failed:
+            failed.append(1)
+            raise RuntimeError("the list is not read")
+        return await real(db)
+    monkeypatch.setattr(main, "_alerts_load", load)
+
+
+async def _shown(sm):
+    """What players are answered: (the revision, the alert ids)."""
+    async with sm() as db:
+        got = await main.alerts_active(db)
+    return got["rev"], [a["id"] for a in got["alerts"]]
+
+
+def test_a_new_alert_is_shown_although_its_first_load_failed(case, alerts, monkeypatch):
+    message = "zz alert " + uuid.uuid4().hex
+
+    async def body(sm):
+        admin = await _new_admin(sm)
+        await _alert(sm, admin, "zz earlier " + uuid.uuid4().hex)     # a list stands in memory
+        rev, _ = await _shown(sm)
+        _load_fails_once(monkeypatch)
+        with pytest.raises(RuntimeError, match="the list is not read"):
+            await _alert(sm, admin, message)
+        again = await _alert(sm, admin, message)
+        ids = await _alert_ids(sm, message)
+        assert len(ids) == 1 and (again["status"], again["alert_id"]) == ("ok", ids[0]), (again, ids)
+        now, shown = await _shown(sm)
+        assert ids[0] in shown and now > rev, (ids, shown, rev, now)
+        assert again["rev"] == now
+    L._with_sm(case, body)
+
+
+def test_a_revoked_alert_is_gone_although_the_load_behind_it_failed(case, alerts, monkeypatch):
+    async def body(sm):
+        admin = await _new_admin(sm)
+        aid = (await _alert(sm, admin, "zz alert " + uuid.uuid4().hex))["alert_id"]
+        rev, shown = await _shown(sm)
+        assert aid in shown
+        _load_fails_once(monkeypatch)
+        req = main._AdminAlertRevokeReq(admin_steam_id=admin, alert_id=aid,
+                                        hmac_signature=L._admin_sig(admin, "alert_revoke", str(aid)))
+        async with sm() as db:
+            with pytest.raises(RuntimeError, match="the list is not read"):
+                await main.admin_alert_revoke(req, db=db)
+        now, shown = await _shown(sm)
+        assert aid not in shown and now > rev, (aid, shown, rev, now)
     L._with_sm(case, body)
