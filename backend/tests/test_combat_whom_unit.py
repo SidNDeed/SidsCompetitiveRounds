@@ -196,3 +196,6 @@ def test_a_row_of_either_record_says_for_each_item_which_one(tmp_path):
     # a check whose measures say it for every row stores no list, and one that does not fit is not read
     assert "relayed" not in details[ID_TOTAL] and rr.relayed_items(rs.rule(ID_TOTAL), details[ID_TOTAL]) == [True]
     assert rr.relayed_items(rs.rule(ID_CYCLE), dict(det, relayed=[True])) == [False, False]
+    for held in (None, (True, True), {"a": True, "b": True}):
+        assert rr.relayed_items(rs.rule(ID_CYCLE), dict(det, relayed=held)) == [False, False]
+    assert rr.relayed_items(rs.rule(ID_CYCLE), dict(det, items=[], relayed=[])) == []

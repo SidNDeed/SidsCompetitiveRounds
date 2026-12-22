@@ -332,6 +332,27 @@ def check_every_record_of_the_game_has_a_state(w):
     assert w.row(g)["faults"] == [{"word": "record.twice", "kind": "combat", "player": w.ids["C"]}]
 
 
+def check_the_intake_was_off_when_the_game_ended(w):
+    """A missing record reads `intake_off` only where the switch is off and was
+    last changed before the game's end, 20 minutes ago."""
+    mod, key = ta, ta.te.SWITCH
+    first, mod.RECORDS_FROM = mod.RECORDS_FROM, dict.fromkeys(mod.te.TEAM_KINDS, "1.41.0")     # all players have it
+    try:
+        for n, (value, minutes, want) in enumerate([
+                (None, None, "not_known"), ("1", 30, "not_known"), ("0", 30, "intake_off"), ("0", 10, "not_known")]):
+            w.do("DELETE FROM runtime_settings WHERE key = :k", k=key)
+            if value is not None:
+                w.do("INSERT INTO runtime_settings (key, value, updated_at) VALUES (:k, :v, CAST(:at AS timestamptz))",
+                     k=key, v=value, at=w.now - timedelta(minutes=minutes))
+            g = w.game("ffa", "ffa_x%d_r7" % n)
+            w.attach()
+            said = {word for kinds in w.row(g)["states"].values() for word in kinds.values()}
+            assert said == {want}, (value, minutes)
+    finally:
+        mod.RECORDS_FROM = first
+        w.do("DELETE FROM runtime_settings WHERE key = :k", k=key)
+
+
 def check_a_room_is_asked_for_one_day_around_the_game(w):
     g, far = w.game("2v2", "tm_x_120000_r3"), w.game("2v2", "tm_x_110000_r3", days=3)
     w.record("2v2", "tm_x_130000", "B", ["A"], 5000)
@@ -803,6 +824,11 @@ MUTANTS = [
      "an_ffa_record_is_tied_by_the_games_number"),
     ("slots-unread", "COALESCE(other_player_id = ANY(CAST(:players AS uuid[])), false)",
      "(CAST(:players AS uuid[]) IS NOT NULL)", "an_ffa_record_is_tied_by_the_games_number"),
+    ("switch-on-is-off", "SELECT value <> '1' AND updated_at <= (", "SELECT updated_at <= (",
+     "the_intake_was_off_when_the_game_ended"),
+    ("off-since-then", "AND updated_at <= (", "AND updated_at IS DISTINCT FROM (",
+     "the_intake_was_off_when_the_game_ended"),
+    ("off-not-said", "intake_off=off,", "intake_off=False,", "the_intake_was_off_when_the_game_ended"),
     ("anchor-alone", "START_APART_S = 5\n", "START_APART_S = None\n", "a_2v2_record_is_tied_by_its_start"),
     ("wide-start", "START_APART_S = 5\n", "START_APART_S = 60\n", "a_record_opened_on_a_return_stays_untied"),
     ("tied-again", " WHERE id = ANY(CAST(:ids AS bigint[])) AND match_id IS NULL\")",

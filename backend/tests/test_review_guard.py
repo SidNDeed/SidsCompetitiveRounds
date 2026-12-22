@@ -55,7 +55,7 @@ def test_a10_the_real_tree_is_clean():
 
 
 @pytest.mark.parametrize("mod,name", [("team_evidence", "OTHERS_MAX"), ("team_evidence", "CARD_SCHEMAS"),
-                                      ("seat_evidence", "LIST_RETENTION_DAYS")])
+                                      ("team_evidence", "SWITCH"), ("seat_evidence", "LIST_RETENTION_DAYS")])
 def test_a_pin_the_guard_does_not_compare_is_the_live_value(mod, name):
     """The guard compares a pin with the module's text only where the module's
     own judged code reaches the name. These are read from another module alone."""
@@ -64,6 +64,39 @@ def test_a_pin_the_guard_does_not_compare_is_the_live_value(mod, name):
     live = [ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign)
             and name in [t.id for t in n.targets if isinstance(t, ast.Name)]]
     assert live == [g.PINNED[mod, name]]
+    assert _times_bound(tree, name) == 1                 # a later `+=` or a second value would be the live one
+
+
+def _times_bound(tree, name):
+    """How often a module's text binds `name`, in any form and at any depth."""
+    return sum(getattr(n, "name", None) == name or isinstance(n, ast.Name) and n.id == name
+               and isinstance(n.ctx, ast.Store) for n in ast.walk(tree))
+
+
+ROW_STEP = ("COMBAT_SELF", "COMBAT_SPLIT", "COMBAT_A1_SELF", "COMBAT_ADDED_SELF", "combat_row")
+
+
+def test_the_pair_lanes_row_step_is_pinned_and_bound_once():
+    assert {n for m, n in g.PINNED_SRC if m == "team_evidence"} == set(ROW_STEP)
+    with open(os.path.join(API, "team_evidence.py"), encoding="utf-8") as f:
+        tree = ast.parse(f.read())
+    assert [_times_bound(tree, n) for n in ROW_STEP] == [1] * len(ROW_STEP)
+
+
+@pytest.mark.parametrize("old,new", [
+    ("            row[place] = v\n", "            row[place] = v if v > 5 else 0\n"),
+    ('"b5_tot": (("b5_tot_s", (0, 2, 3))', '"b5_tot": (("b5_tot_s", (0, 3, 2))'),
+    ('"b5_r", "push_s", "vchg"', '"b5_r", "vchg"'),
+    ('COMBAT_A1_SELF = ("drop", "cost_a1")', 'COMBAT_A1_SELF = ("drop",)'),
+    ('COMBAT_ADDED_SELF = COMBAT_A1_SELF + ("bsrc",)', "COMBAT_ADDED_SELF = COMBAT_A1_SELF"),
+], ids=["a-number", "split", "self", "a1", "added"])
+def test_a_change_of_the_pair_lanes_row_step_is_refused(tmp_path, old, new):
+    repo, dst = _copy(tmp_path)
+    shutil.copy(os.path.join(API, "team_evidence.py"), dst)
+    assert _classes(repo)[0] == []                                   # negative control: the copy is clean
+    _edit(dst, "team_evidence", old, new)
+    classes, findings = _classes(repo)
+    assert classes == ["pinned"], findings
 
 
 def test_the_copied_tree_is_clean(tmp_path):

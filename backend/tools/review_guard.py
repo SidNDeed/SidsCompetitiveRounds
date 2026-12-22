@@ -291,10 +291,12 @@ PINNED = {
     ("team_attach", "DETAILS_MAX_BYTES"): 4096,
     ("team_attach", "FAULTS_KEPT"): 20,
     ("team_attach", "MARGIN_S"): 300,
-    # how many other players one record can hold, and the two shapes of a card record. team_evidence
-    # decides nothing about a finding and is not judged here, so test_review_guard holds these equal to it
+    # how many other players one record can hold, the two shapes of a card record, and the switch that
+    # team_attach._intake_was_off asks for. Of team_evidence only combat_row and what it reads is judged
+    # here (PINNED_SRC below), and that reads none of these, so test_review_guard holds them equal to it
     ("team_evidence", "OTHERS_MAX"): 9,
     ("team_evidence", "CARD_SCHEMAS"): (1, 2),
+    ("team_evidence", "SWITCH"): "team_evidence_accept",
     # where a card row holds its slots (the wire's order of a row)
     ("team_pairs", "CARD_SLOTS"): {"ph": (1,), "hd": (2, 3), "ap": (0,)},
     # after how many days a record's raw lists are deleted; team_attach reads it from seat_evidence, whose
@@ -422,6 +424,18 @@ PINNED_SRC = {
         "ea8c936adb3ab2d51ecf5ba3d45fc7503a45ddc7df73a4de6fff625bccb356fa",
     ("identity_clock_evidence", "ice_check_invariants"):
         "0010a6bef6604f403d47e8285268ccc42d4828f4a3a5921bcfcabdb2b41746e3",
+    # how the pair lane takes a combat row out of a team record: which part holds a key, and how a split
+    # row is put together again. Every combat measure of 2v2 and FFA reads what this step gives
+    ("team_evidence", "COMBAT_SELF"):
+        "8c864482504bcf9b98b3aa32937a8f6b1708e4af5b0fe0b448c8652cb82239f6",
+    ("team_evidence", "COMBAT_SPLIT"):
+        "7c4bfbbfa916ae429d0c80087cb25eb2a8a6a2821ce68bffa9ba7c7cb7dd6813",
+    ("team_evidence", "COMBAT_A1_SELF"):
+        "2dc085537cc85f89cae674b3d310b71bab57df7160fea3ae4e6c90369a939ee8",
+    ("team_evidence", "COMBAT_ADDED_SELF"):
+        "91e14dec40b4d8afb44ce0e142a1c7ff8238844295c48496f23e10eddf972921",
+    ("team_evidence", "combat_row"):
+        "19014c6f24ac42502c2650edbc75a724381f4a2cdbf74194286499ead273c5bb",
 }
 SWITCHES = {"seat_evidence_accept", "seat_evidence_worker", "seat_evidence_purge",
             "identity_clock_evidence_accept", "identity_clock_evidence_worker",
