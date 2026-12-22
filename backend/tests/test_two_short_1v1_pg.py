@@ -194,12 +194,38 @@ def test_a_game_whose_series_was_never_granted_is_not_counted_on_last_weeks(worl
     assert plain == (200, "recorded") and control == ([str(old)], 1)
 
 
-def test_two_series_open_at_the_leave_are_one_too_many(world):
-    """The first was resumed after the second had begun, so the pair had not
-    moved on from either."""
+def test_the_series_resumed_last_before_the_leave_is_the_one(world):
+    """The first was resumed after the second had begun, and the leave came
+    after that: the second is the one the pair had moved on from."""
     async def course(p):
-        await p.series(issued=3 * HOUR, seen=50 * MINUTE)
+        first = await p.series(issued=3 * HOUR, seen=50 * MINUTE)
         await p.series(issued=60 * MINUTE)
+        return first, await p.report(ago=40 * MINUTE), await p.counted()
+    first, answer, counted = world(course)
+    assert answer == (200, "recorded")
+    assert counted == ([str(first)], 1)
+
+
+def test_a_series_resumed_only_after_the_leave_is_not_taken_for_it(world):
+    """The first at 09:00, the second from 10:00 to 10:30, the leave at 11:00
+    between sittings, the first again at 12:00; now it is 12:05. The first
+    grant's last stamp does not say where the pair was at 11:00."""
+    async def course(p):
+        await p.series(issued=185 * MINUTE, seen=5 * MINUTE)
+        await p.series(issued=125 * MINUTE, ended=95 * MINUTE)
+        return await p.report(ago=65 * MINUTE), await p.counted()
+    assert world(course) == (NOT_ONE, NOTHING)
+
+
+def test_two_sittings_with_one_stamp_are_not_told_apart(world):
+    async def course(p):
+        await p.series(issued=60 * MINUTE)
+        await p.series(issued=60 * MINUTE)
+        async with p.sm() as db:
+            await db.execute(text(
+                "UPDATE series_dc_grants SET issued_at = NOW() - INTERVAL '1 hour',"
+                " last_seen_at = NOW() - INTERVAL '1 hour' WHERE holder_id = :a"), {"a": p.a})
+            await db.commit()
         return await p.report(ago=40 * MINUTE), await p.counted()
     assert world(course) == (NOT_ONE, NOTHING)
 
@@ -235,24 +261,22 @@ def test_a_pair_without_any_grant_is_not_guessed_about(world):
     assert world(course) == (NOT_ONE, NOTHING)
 
 
-@pytest.mark.parametrize("wrong_by", [-5, 0, 5])
-def test_an_age_a_few_seconds_wrong_gives_the_same_answer(world, wrong_by):
-    """The leave came 3 s after the series was issued. An age 5 s too old puts
-    it 2 s before the issue."""
+@pytest.mark.parametrize("after_the_leave", [4, 60])
+def test_a_series_issued_after_the_leave_is_not_its(world, after_the_leave):
     async def course(p):
-        sid = await p.series(issued=40 * MINUTE + 3)
-        return sid, await p.report(ago=40 * MINUTE + wrong_by), await p.counted()
+        await p.series(issued=40 * MINUTE - after_the_leave)
+        return await p.report(ago=40 * MINUTE), await p.counted()
+    assert world(course) == (NOT_ONE, NOTHING)
+
+
+def test_a_series_issued_just_before_the_leave_is_its(world):
+    """The control of the test above."""
+    async def course(p):
+        sid = await p.series(issued=40 * MINUTE + 4)
+        return sid, await p.report(ago=40 * MINUTE), await p.counted()
     sid, answer, counted = world(course)
     assert answer == (200, "recorded")
     assert counted == ([str(sid)], 1)
-
-
-def test_a_leave_well_before_the_series_was_issued_is_not_its(world):
-    """The control of the test above: the tolerance ends."""
-    async def course(p):
-        await p.series(issued=40 * MINUTE)
-        return await p.report(ago=41 * MINUTE), await p.counted()
-    assert world(course) == (NOT_ONE, NOTHING)
 
 
 def test_a_series_that_ended_after_the_leave_was_open_at_it(world):
@@ -263,14 +287,11 @@ def test_a_series_that_ended_after_the_leave_was_open_at_it(world):
     assert answer == (200, "recorded") and counted == ([str(sid)], 1)
 
 
-def test_a_series_that_ended_a_moment_after_the_leave_was_open_at_it(world):
-    """The end came 2 s after the leave, and the age is 3 s too small: the
-    moment worked out lies 1 s behind the end."""
+def test_a_series_that_ended_a_moment_before_the_leave_was_not_open_at_it(world):
     async def course(p):
-        sid = await p.series(issued=60 * MINUTE, ended=40 * MINUTE - 2)
-        return sid, await p.report(ago=40 * MINUTE - 3), await p.counted()
-    sid, answer, counted = world(course)
-    assert answer == (200, "recorded") and counted == ([str(sid)], 1)
+        await p.series(issued=60 * MINUTE, ended=40 * MINUTE + 2)
+        return await p.report(ago=40 * MINUTE), await p.counted()
+    assert world(course) == (NOT_ONE, NOTHING)
 
 
 def test_the_word_for_no_series_counts_only_beside_an_age(world):
@@ -351,11 +372,10 @@ class _Deadlock(Exception):
 
 @pytest.mark.parametrize("deadlock", [False, True])
 def test_every_ask_of_one_report_judges_the_same_moment(world, monkeypatch, deadlock):
-    """The two asks of one attempt judge one value, to the microsecond. An
-    attempt that follows a deadlock reads the clock anew and takes off what
-    has passed since the request arrived: here an hour of the process's clock,
-    in which the database's hardly moved, so its moment lies an hour earlier.
-    The series ends in between; it was open at the leave."""
+    """All asks of one request judge one value, to the microsecond, those of
+    an attempt that follows a deadlock too, although an hour of the process's
+    clock has passed by then. The series ends in between; it was open at the
+    leave."""
     passed, moments = [0.0], []
 
     class _Clock:
@@ -390,16 +410,14 @@ def test_every_ask_of_one_report_judges_the_same_moment(world, monkeypatch, dead
     assert done == [1]
     assert answer == (200, "recorded") and counted == ([str(sid)], 1)
     assert len(moments) == (3 if deadlock else 2)
-    assert moments[-1] == moments[-2]
-    if deadlock:
-        assert abs((moments[0] - moments[1]).total_seconds() - HOUR) < 60
+    assert len(set(moments)) == 1, moments
 
 
 def test_a_grant_committed_since_the_first_ask_is_seen_under_the_pairs_lock(world, monkeypatch):
     """A second sitting whose transaction began before the leave is committed
     after the first ask. Its grant is older than the resumed series' own, so
-    the newest grant is unchanged and only the second ask can see that two
-    were open. The count is given back."""
+    the newest grant is unchanged and only the second ask can see that another
+    sitting was stamped since that series' issue. The count is given back."""
     async def course(p):
         await p.series(issued=3 * HOUR, seen=1 * MINUTE)
 
@@ -425,8 +443,11 @@ def test_the_route_reads_the_value_from_the_query(world):
                 out.append((r.status_code, r.json().get("detail") or r.json().get("status")))
                 if raw == "":
                     before = await p.counted()
-        return sid, out, before, await p.counted()
-    sid, out, before, counted = world(course)
+            named = await client.post("/api/v1/report-disconnect", params=dict(
+                base, series_id=str(sid), seen_ago_s="soon"))
+        return sid, out, before, await p.counted(), named.status_code
+    sid, out, before, counted, named = world(course)
+    assert named == 400     # a malformed age is one beside a named series too
     assert out[:4] == [(400, "invalid seen_ago_s")] * 4 and before == NOTHING
     assert out[4] == (200, "recorded") and counted == ([str(sid)], 1)
 

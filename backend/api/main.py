@@ -23474,12 +23474,6 @@ caller than answering something its outbox will bring back."""
 DC_SEEN_AGO_MAX_SECONDS = 86400
 """The oldest leave a report without a series may speak of (`seen_ago_s`)."""
 
-DC_SEEN_SKEW_SECONDS = 5
-"""How far the moment worked out from `seen_ago_s` may be off, either way: a
-grant issued up to this much after it counts as issued before, a series ended
-up to this much before it as not ended yet. The age arrives in whole seconds,
-the report travels, and an ordinary end is stamped by the api's clock."""
-
 DC_AT_LEAVE_SERIES = "at-leave"
 """What a client writes in the place of `series_id` when it does not know the
 series and leaves the finding to `seen_ago_s`. A name for "no name", and only
@@ -23488,39 +23482,39 @@ build that does not know it. So no server files such a report by a guess.
 The client's word is QueuedReportRules.AtLeaveSeries."""
 
 # A report without a series id that says how old its observation is
-# (`seen_ago_s`) is filed by what stood AT THE LEAVE, not by what stands now.
-# One row for each of the pair's grants that was open then: issued by that
-# moment, its series neither completed nor invalidated by it, and the pair not
-# moved on from it: no other grant of theirs was issued after this one was
-# last seen and by that moment. A series that is broken off and never closed
-# stays active, a forfeited tournament series for good, and would otherwise
-# stand beside every later one. A series resumed since is seen later than the
-# other's issue and stays: then there are two. `is_newest` is the grant term's
-# own order (last_seen_at, series_id), read in the same statement, so that one
-# snapshot answers all of it. LIMIT 2: two are too many.
+# (`seen_ago_s`) is filed by what stood AT THE LEAVE, not by what stands now:
+# the sitting the server had last put the pair into by then, if its series was
+# neither completed nor invalidated by then. A grant keeps its issue and only
+# its LAST stamp. So a grant is taken from its last stamp that is known to lie
+# at or before the leave (its issue, when it was stamped again after it), and
+# it is out when another grant issued by the leave was last stamped at that
+# moment or later (g2): that one may have replaced it by the leave. Given up:
+# a leave in a series that was resumed before it and once more after it is
+# filed nowhere when another grant of the pair, issued by the leave, was
+# stamped since that series' own issue. g3: only the pair's newest grant now,
+# in the order of _DC_GRANT_TERM, which leaves one row at most.
 _DC_OPEN_AT_LEAVE_SQL = (
-    "SELECT g.series_id AS open_at_leave,"
-    "       NOT EXISTS (SELECT 1 FROM series_dc_grants g2"
-    "                    WHERE g2.holder_id = g.holder_id"
-    "                      AND g2.counterparty_id = g.counterparty_id"
-    "                      AND (g2.last_seen_at, g2.series_id)"
-    "                        > (g.last_seen_at, g.series_id)) AS is_newest"
+    "SELECT g.series_id AS open_at_leave"
     "  FROM series_dc_grants g JOIN ranked_series s ON s.id = g.series_id"
     " WHERE g.holder_id = :rp AND g.counterparty_id = :dp"
     "   AND g.issued_at <= CAST(:left_at AS timestamptz)"
-    "                      + make_interval(secs => CAST(:skew AS integer))"
+    "   AND (s.completed_at IS NULL"
+    "        OR s.completed_at > CAST(:left_at AS timestamptz))"
+    "   AND (s.invalidated_at IS NULL"
+    "        OR s.invalidated_at > CAST(:left_at AS timestamptz))"
+    "   AND NOT EXISTS (SELECT 1 FROM series_dc_grants g2"
+    "                    WHERE g2.holder_id = g.holder_id"
+    "                      AND g2.counterparty_id = g.counterparty_id"
+    "                      AND g2.series_id <> g.series_id"
+    "                      AND g2.issued_at <= CAST(:left_at AS timestamptz)"
+    "                      AND g2.last_seen_at >="
+    "                          CASE WHEN g.last_seen_at <= CAST(:left_at AS timestamptz)"
+    "                               THEN g.last_seen_at ELSE g.issued_at END)"
     "   AND NOT EXISTS (SELECT 1 FROM series_dc_grants g3"
     "                    WHERE g3.holder_id = g.holder_id"
     "                      AND g3.counterparty_id = g.counterparty_id"
-    "                      AND g3.issued_at > g.last_seen_at"
-    "                      AND g3.issued_at <= CAST(:left_at AS timestamptz))"
-    "   AND (s.completed_at IS NULL"
-    "        OR s.completed_at > CAST(:left_at AS timestamptz)"
-    "                            - make_interval(secs => CAST(:skew AS integer)))"
-    "   AND (s.invalidated_at IS NULL"
-    "        OR s.invalidated_at > CAST(:left_at AS timestamptz)"
-    "                              - make_interval(secs => CAST(:skew AS integer)))"
-    " ORDER BY g.last_seen_at DESC, g.series_id DESC LIMIT 2")
+    "                      AND (g3.last_seen_at, g3.series_id)"
+    "                        > (g.last_seen_at, g.series_id))")
 
 
 def _dc_seen_ago(raw: str | None) -> int | None:
@@ -23534,15 +23528,10 @@ def _dc_seen_ago(raw: str | None) -> int | None:
 
 
 async def _dc_series_open_at(db, reporter_id, disconnected_id, left_at):
-    """The one series of this pair that was open at `left_at`, or None: when
-    there was none, when there were two, and when the server has since put the
-    pair into another one."""
-    rows = (await db.execute(text(_DC_OPEN_AT_LEAVE_SQL), {
-        "rp": reporter_id, "dp": disconnected_id, "left_at": left_at,
-        "skew": int(DC_SEEN_SKEW_SECONDS)})).all()
-    if len(rows) != 1 or not rows[0][1]:
-        return None
-    return rows[0][0]
+    """The one series of this pair that was open at `left_at` by the rule of
+    _DC_OPEN_AT_LEAVE_SQL, or None."""
+    return (await db.execute(text(_DC_OPEN_AT_LEAVE_SQL), {
+        "rp": reporter_id, "dp": disconnected_id, "left_at": left_at})).scalar()
 
 
 @app.post("/api/v1/report-disconnect", tags=["Players"])
@@ -23566,16 +23555,18 @@ async def report_disconnect(
     The client enforces eligibility (ranked, >=2 total points, neither has >=4 rounds).
 
     `seen_ago_s`: how many seconds ago the leave was seen (a whole number, 0
-    to 86,400; anything else is a 400). It is read only when no series of the
-    pair is named: the report is then filed for the one series that was open
-    at the leave, or refused with 403. Without it a report that names no
-    series is resolved at delivery. `series_id=at-leave` beside it says that
-    the series is not known; without it that is a malformed id.
+    to 86,400; anything else is a 400, also beside a named series). It decides
+    only when no series of the pair is named: the report is then filed for the
+    one series that was open at the leave, or refused with 403. Without it a
+    report that names no series is resolved at delivery. `series_id=at-leave`
+    beside it says that the series is not known; without it that is a
+    malformed id.
     """
     arrived = time.monotonic()   # the age is as of here, not as of a later statement
     seen_ago = _dc_seen_ago(seen_ago_s)
     if seen_ago is not None and series_id == DC_AT_LEAVE_SERIES:
         series_id = None
+    moment = []   # the leave, on the database's clock: read once, for every attempt
     # r12 MEDIUM. This endpoint locks the two participants and then the series
     # (the 1v1 order, #206). Tournament completion runs the other way round: it
     # holds FOR SHARE on every bound bracket series through commit — that is
@@ -23600,7 +23591,7 @@ async def report_disconnect(
         try:
             return await _report_disconnect_once(
                 request, reporter_steam_id, disconnected_steam_id, series_id, db,
-                seen_ago=seen_ago, arrived=arrived)
+                seen_ago=seen_ago, arrived=arrived, moment=moment)
         except DBAPIError as exc:
             if getattr(getattr(exc, "orig", None), "sqlstate", None) != "40P01":
                 raise
@@ -23635,12 +23626,15 @@ async def _report_disconnect_once(
     db: AsyncSession,
     seen_ago: int | None = None,
     arrived: float = 0.0,
+    moment: list | None = None,
 ):
     """One attempt at the report above. Every read, every lock and the write
     live here, so a caller that rolls back and calls again starts from a clean
     state rather than from half-loaded ORM objects. `seen_ago` is the leave's
     age when the request arrived, and `arrived` that moment on
-    time.monotonic()."""
+    time.monotonic(). `moment` is the caller's list: the first attempt that
+    gets past the caller check puts the leave into it, and the later ones use
+    that value."""
     # Codex (bug-321 audit): the F5 hardening below verifies the PAIR (shared
     # active series + per-series dedup) but never verified the CALLER — any
     # third party who can read the live-games listings could pin one spurious
@@ -23650,19 +23644,17 @@ async def _report_disconnect_once(
     # exactly like every other mutating endpoint. Safe for deployed clients:
     # the shipped client's PostRequest already attaches X-Session-Token here.
     await _check_steam_session(request, reporter_steam_id, db)
-    # The moment of the leave, read once in an attempt: both asks below judge
-    # this one value. What has passed since the request arrived is added to the
-    # age, so a second attempt comes to the same moment within milliseconds.
-    # Before the next statement, which can wait for a ban. The DATABASE's
-    # clock: it stamps the grants and the sweep's ends. An ordinary completion
-    # is stamped by the api's (completed_at), and DC_SEEN_SKEW_SECONDS is what
-    # covers a small difference of the two.
-    left_at = None
-    if seen_ago is not None:
-        left_at = (await db.execute(text(
+    # The moment of the leave, read once in a request: every ask of every
+    # attempt judges this one value. What has passed since the request arrived
+    # is added to the age. Before the next statement, which can wait for a ban.
+    # The DATABASE's clock: it stamps the grants and the sweep's ends. An
+    # ordinary completion is stamped by the api's (completed_at).
+    if seen_ago is not None and not moment:
+        moment.append((await db.execute(text(
             "SELECT clock_timestamp()"
             " - make_interval(secs => CAST(:ago AS double precision))"
-        ), {"ago": seen_ago + (time.monotonic() - arrived)})).scalar_one()
+        ), {"ago": seen_ago + (time.monotonic() - arrived)})).scalar_one())
+    left_at = moment[0] if moment else None
     # Bans part 2a (S4, BAN-R5): a disconnect report naming an actively banned
     # account, as reporter or as leaver, creates no disconnect count.
     await _ban_lock_and_gate(db, [disconnected_steam_id], request, actor=reporter_steam_id)
@@ -24120,7 +24112,7 @@ async def _report_disconnect_once(
     # The same question as at the start, under the pair's lock and for the
     # same moment. A sitting's grant carries the start of its transaction, so
     # one that began before the leave can have been committed since the first
-    # ask: two were open then, and this report cannot say which it saw.
+    # ask, and the leave may have been in that one.
     if by_leave and (await _dc_series_open_at(
             db, reporter.id, disconnected.id, left_at)) != resolved_series_id:
         await db.rollback()
