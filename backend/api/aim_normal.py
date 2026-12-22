@@ -124,10 +124,10 @@ def an_hist_bound(hist, share):
 def an_percentile(values, share):
     """The `share` percentile of `values`, linear between neighbours."""
     xs = sorted(values)
-    at = share * (len(xs) - 1)
-    i = int(at)
+    place = share * (len(xs) - 1)
+    i = int(place)
     j = min(i + 1, len(xs) - 1)
-    return round(xs[i] + (xs[j] - xs[i]) * (at - i), 1)
+    return round(xs[i] + (xs[j] - xs[i]) * (place - i), 1)
 
 
 def an_answer(consts_version, state, reason, players, bounds=(None, None, None)):
