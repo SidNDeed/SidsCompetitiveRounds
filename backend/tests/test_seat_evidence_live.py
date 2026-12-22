@@ -4,8 +4,8 @@ rule and its conflict marker (M2), evidence before and after its match and
 both seats racing (M3), the match path with the worker's statements failing
 (M10), the absent state (A3), refused revisions leaving every count alone
 (A4), shadow then posting under a SYNTHETIC revision (A8), re-evaluation on a
-revision change, and the persisted dirty-sitting cursor (design report
-finding 3).
+revision change, and the sitting findings: every sitting of a rule's window
+judged by one pass, and the stored findings equal to that answer.
 
 One case schema per module run (the build replays every migration and takes
 minutes), on one event loop. Each case uses its own stable keys and accounts.
@@ -30,6 +30,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "api"))
 sys.path.insert(0, HERE)
 
 import main  # noqa: E402
+import card_evidence as cev  # noqa: E402
 import models  # noqa: E402
 import review_rules as rr  # noqa: E402
 import review_testkit as tk  # noqa: E402
@@ -70,10 +71,20 @@ def _armed_doc(post_since):
     return doc
 
 
+def _posting_doc(post_since):
+    doc = tk.rate_doc()
+    for r in doc["rules"]:
+        if r["id"] == tk.ID_STEP:
+            r["post"] = True
+            r["post_since"] = post_since
+    return doc
+
+
 @pytest.fixture(scope="module")
 def revs(tmp_path_factory):
-    """Two synthetic revisions in one store: everything in shadow, and the same
-    rules with the two-seat gap rule armed from one day ago."""
+    """Synthetic revisions in one store: everything in shadow; the same rules
+    with the two-seat gap rule armed from one day ago; the rules with a second
+    sitting rule (rate_doc); and those with the step rule armed."""
     tmp = tmp_path_factory.mktemp("review")
     store, shadow = tk.build_revision(tmp, name="shadow")
     since = (datetime.now(timezone.utc) - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -82,7 +93,11 @@ def revs(tmp_path_factory):
     def state(rev):
         rs = rr.load_dir(os.path.join(store, "rules-" + rev))
         return rr.State(rs.rev, rs)
-    return types.SimpleNamespace(store=store, shadow=state(shadow), armed=state(armed))
+    _store, rate = tk.build_revision(tmp, tk.rate_doc(), name="rate")
+    since = (datetime.now(timezone.utc) - timedelta(days=20)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    _store, posting = tk.build_revision(tmp, _posting_doc(since), name="posting")
+    return types.SimpleNamespace(store=store, shadow=state(shadow), armed=state(armed), rate=state(rate),
+                                 posting=state(posting))
 
 
 @pytest.fixture
@@ -375,15 +390,17 @@ def test_m3_both_seats_and_two_passes_racing_on_separate_connections(live, signi
 
 # -- M10 / B11: the match path never waits on, or fails with, this lane ---------
 
+def _broken_statement(rule, mode="dirty"):
+    return "SELECT * FROM sev_no_such_table WHERE 1 = CAST(:days_back AS int)", {}
+
+
 def test_m10_the_match_commits_while_every_worker_statement_fails(live, monkeypatch, revs):
     from soft_check_standin import SoftCheckStandIn
     no_session_check = SoftCheckStandIn()   # admits every caller; records keywords (M3)
 
-    async def broken_mark(db, rs, limit):
-        await db.execute(text("SELECT * FROM sev_no_such_table"))
     monkeypatch.setattr(main, "MATCH_HMAC_SECRET", "")
     monkeypatch.setattr(main, "_check_steam_session", no_session_check)
-    monkeypatch.setattr(se, "_mark_dirty", broken_mark)
+    monkeypatch.setattr(revs.shadow.ruleset, "sitting_statement", _broken_statement, raising=False)
     monkeypatch.setattr(se, "_CANDIDATES", text(
         "SELECT * FROM sev_no_such_table WHERE 1 = CAST(:lim AS int) AND CAST(:rev AS varchar) IS NULL"))
     room = "ranked_sevm10_000001_r1"
@@ -402,7 +419,8 @@ def test_m10_the_match_commits_while_every_worker_statement_fails(live, monkeypa
     res, n = live.run(go())
     assert not isinstance(res[0], BaseException), res[0]
     assert n == 1
-    assert isinstance(res[1], Exception) and isinstance(res[2], Exception)   # the worker's own failures
+    assert isinstance(res[1], Exception)                          # the worker's own failures
+    assert res[2] == {"evaluated": 0, "fired": 0, "removed": 0, "rule_errors": 1}
 
 
 # -- A3: the absent state ------------------------------------------------------
@@ -693,7 +711,7 @@ def test_m7_differing_attach_keys_with_both_matches_present_never_cross(live, si
     assert tk.ID_GAP in {r["rule_id"] for r in f}
 
 
-# -- design report finding 3: the persisted dirty-sitting cursor -----------------
+# -- design report finding 3: every sitting in the window is judged ---------------
 
 async def _step_sitting(sm, ids, a, b, days_ago, tag, *, created_seconds_ago=None):
     """Four ranked games on one UTC day, reported by `a`, whose observed batch
@@ -713,122 +731,417 @@ async def _step_sitting(sm, ids, a, b, days_ago, tag, *, created_seconds_ago=Non
             await db.commit()
 
 
-async def _drain(sm, state, cap=150):
-    """Bounded passes (one sitting and three match rows per pass) until the
-    cursor has nothing left to read and the dirty set is empty."""
-    passes = []
-    for _ in range(cap):
-        s = await se.sitting_pass(sm, state, limit=1, mark_limit=3)
-        passes.append(s)
-        left = await _scalar(sm, "SELECT count(*) FROM review_sitting_dirty")
-        if not s.get("marked_rows") and not left:
-            return passes
-    raise AssertionError("the dirty set did not drain: %r" % passes[-3:])
+def _pair_prefix(ids, a, b):
+    return "%s|%s|" % tuple(sorted([str(ids[a]), str(ids[b])]))
 
 
-def test_finding3_the_cursor_reaches_every_sitting_in_the_window_including_after_downtime(live, revs):
+def test_finding3_one_pass_judges_every_sitting_in_the_window_including_after_downtime(live, revs):
     rule = revs.shadow.ruleset.rule(tk.ID_STEP)
     window = rule.sitting[1]["window_days"]
+    rdir = os.path.join(revs.store, "rules-" + revs.shadow.ruleset.rev)
+
+    async def keys(sm, ids):
+        got = await _rows(sm, "SELECT dedup_key, rules_rev FROM seat_evidence_findings "
+                              "WHERE scope = 'sitting' AND rule_id = :r ORDER BY dedup_key", r=tk.ID_STEP)
+        mine = {str(i) for i in ids.values()}
+        return [(k["dedup_key"], k["rules_rev"]) for k in got if k["dedup_key"].split("|")[0] in mine]
 
     async def go():
         sm = live.sm
         ids = await _players(sm, *CU)
         await _step_sitting(sm, ids, CU[0], CU[1], 1, "a")
-        await _step_sitting(sm, ids, CU[2], CU[3], window - 2, "b")   # older than any short cutoff
+        await _step_sitting(sm, ids, CU[2], CU[3], window - 1, "b")   # the window's oldest whole day
         await _step_sitting(sm, ids, CU[4], CU[5], window + 2, "c")   # outside the rule's window
-        p1 = await _drain(sm, revs.shadow)
-        keys1 = await _rows(sm, "SELECT dedup_key, rules_rev FROM seat_evidence_findings "
-                                "WHERE scope = 'sitting' AND rule_id = :r ORDER BY dedup_key", r=tk.ID_STEP)
-        # downtime: a sitting played days ago whose rows were written after the
-        # cursor moved on (late reports, a stopped worker)
+        p1 = await se.sitting_pass(sm, revs.shadow)
+        keys1 = await keys(sm, ids)
+        # downtime: a sitting played days ago whose rows were written after
+        # the last run (late reports, a stopped worker)
         await _step_sitting(sm, ids, CU[6], CU[7], window - 3, "d", created_seconds_ago=150)
-        p2 = await _drain(sm, revs.shadow)
-        keys2 = await _rows(sm, "SELECT dedup_key FROM seat_evidence_findings "
-                                "WHERE scope = 'sitting' AND rule_id = :r ORDER BY dedup_key", r=tk.ID_STEP)
+        p2 = await se.sitting_pass(sm, revs.shadow)
+        keys2 = await keys(sm, ids)
         # the literal form over the same days, for the same rule
-        lit = rr.literal(os.path.join(revs.store, "rules-" + revs.shadow.ruleset.rev), tk.ID_STEP, 400)
+        lit = rr.literal(rdir, tk.ID_STEP, window - 1)
         lit_rows = await live.case.conn.fetch(lit)
-        # a new revision restarts the cursor at its own horizon
-        p3 = await _drain(sm, revs.armed)
-        keys3 = await _rows(sm, "SELECT dedup_key, rules_rev FROM seat_evidence_findings "
-                                "WHERE scope = 'sitting' AND rule_id = :r ORDER BY dedup_key", r=tk.ID_STEP)
-        cur = await _rows(sm, "SELECT rules_rev FROM review_cursor WHERE name = :n", n=se.CURSOR)
-        return ids, (p1, p2, p3), keys1, keys2, lit_rows, keys3, cur
-    ids, passes, keys1, keys2, lit_rows, keys3, cur = live.run(go())
-    for ps in passes:
-        assert all(not p.get("rule_errors") for p in ps), ps
-        assert len(ps) > 2                                       # bounded: it took several passes
-
-    def pair(a, b):
-        lo, hi = sorted([str(ids[a]), str(ids[b])])
-        return "%s|%s|" % (lo, hi)
-    got1 = {k["dedup_key"].rsplit("|", 1)[0] + "|" for k in keys1}
-    assert got1 == {pair(CU[0], CU[1]), pair(CU[2], CU[3])}
-    got2 = {k["dedup_key"].rsplit("|", 1)[0] + "|" for k in keys2}
-    assert got2 == got1 | {pair(CU[6], CU[7])}
+        n = await live.case.conn.fetchval(
+            "SELECT count(DISTINCT (LEAST(q.subject, q.opponent), GREATEST(q.subject, q.opponent), q.d)) AS findings "
+            "FROM (" + lit + ") q WHERE NOT (q IS NULL)")
+        # another revision judges its whole window in its first run
+        p3 = await se.sitting_pass(sm, revs.armed)
+        keys3 = await keys(sm, ids)
+        tracked = [await _scalar(sm, "SELECT count(*) FROM " + t)
+                   for t in ("review_seen", "review_sitting_dirty", "review_cursor")]
+        return ids, (p1, p2, p3), keys1, keys2, lit_rows, n, keys3, tracked
+    ids, passes, keys1, keys2, lit_rows, n, keys3, tracked = live.run(go())
+    for p in passes:
+        assert p["rule_errors"] == 0 and p["evaluated"] == 1, passes
+    got1 = {k.rsplit("|", 1)[0] + "|" for k, _r in keys1}
+    assert got1 == {_pair_prefix(ids, CU[0], CU[1]), _pair_prefix(ids, CU[2], CU[3])}
+    got2 = {k.rsplit("|", 1)[0] + "|" for k, _r in keys2}
+    assert got2 == got1 | {_pair_prefix(ids, CU[6], CU[7])}
     lit_keys = {"%s|%s|%s" % (*sorted([str(r["subject"]), str(r["opponent"])]), r["d"]) for r in lit_rows}
-    assert {k["dedup_key"] for k in keys2} <= lit_keys
-    assert {k for k in lit_keys if k.split("|")[0] in {str(i) for i in ids.values()}} == \
-        {k["dedup_key"] for k in keys2}
-    assert {k["rules_rev"] for k in keys3} == {revs.armed.ruleset.rev}
-    assert cur[0]["rules_rev"] == revs.armed.ruleset.rev
+    assert {k for k in lit_keys if k.split("|")[0] in {str(i) for i in ids.values()}} == {k for k, _r in keys2}
+    assert passes[1]["fired"] == len(lit_keys) == n
+    assert [k for k, _r in keys3] == [k for k, _r in keys2]
+    assert {r for _k, r in keys3} == {revs.armed.ruleset.rev}
+    assert tracked == [0, 0, 0]                                   # nothing records what changed
 
 
-def test_m3_a_row_committed_behind_an_already_folded_row_is_still_read(live, revs):
+def test_m3_a_row_committed_behind_rows_already_judged_is_still_read(live, revs):
     """created_at is stamped when a transaction starts, not when it commits:
-    a match row stamped EARLIER than rows already folded, but committed after
-    they were folded, must still reach the dirty set (the review_seen ledger
-    is keyed by row, not by position)."""
+    match rows stamped EARLIER than rows a run has judged, but committed after
+    that run, are judged by the next."""
     a, b, c, d = ("1000000000000801", "1000000000000802", "1000000000000803",
                   "1000000000000804")
 
     async def go():
         sm = live.sm
         ids = await _players(sm, a, b, c, d)
-        await _drain(sm, revs.shadow)
         await _step_sitting(sm, ids, a, b, 2, "f", created_seconds_ago=150)
-        await _drain(sm, revs.shadow)                              # folded: the later stamps
+        await se.sitting_pass(sm, revs.shadow)                     # judged: the later stamps
         await _step_sitting(sm, ids, c, d, 2, "g", created_seconds_ago=900)   # earlier stamps, later commit
-        passes = await _drain(sm, revs.shadow)
-        seen = await _scalar(sm, "SELECT count(*) FROM review_seen s JOIN matches m ON m.id = s.match_id "
-                                 "WHERE m.player1_id = ANY(CAST(:p AS uuid[]))",
-                             p=[str(ids[c]), str(ids[d])])
-
-        def k(x, y):
-            lo, hi = sorted([str(ids[x]), str(ids[y])])
-            return "%s|%s|%%" % (lo, hi)
-        found = [await _scalar(sm, "SELECT count(*) FROM seat_evidence_findings WHERE scope = 'sitting' "
-                                   "AND rule_id = :r AND dedup_key LIKE :k", r=tk.ID_STEP, k=k(x, y))
-                 for x, y in ((a, b), (c, d))]
-        return passes, seen, found
-    passes, seen, found = live.run(go())
-    assert any(p.get("marked_rows") for p in passes), passes
-    assert seen == 4                                              # all four late rows recorded
-    assert found == [1, 1]
+        before = len(await _sitting_found(sm, ids, c, d, tk.ID_STEP))
+        await se.sitting_pass(sm, revs.shadow)
+        return before, [len(await _sitting_found(sm, ids, x, y, tk.ID_STEP)) for x, y in ((a, b), (c, d))]
+    before, found = live.run(go())
+    assert before == 0 and found == [1, 1]
 
 
-def test_finding3_a_failing_sitting_rule_keeps_the_dirty_rows_for_the_next_pass(live, revs, monkeypatch):
-    a, b = "1000000000000601", "1000000000000602"
+# -- the stored sitting findings are what the rules say on today's data ----------
+
+async def _shot_sitting(sm, ids, a, b, days_ago, tag, games, a_shots, b_shots):
+    """`games` ranked games of one pair on one UTC day, each seat's shots
+    (fired, hit) the same in every one."""
+    for g in range(games):
+        mid = await _match(sm, ids, a, b, "ranked_sevsh%s_0000%02d_r8" % (tag, g),
+                           p1_bullets_fired=a_shots[0], p1_bullets_hit=a_shots[1],
+                           p2_bullets_fired=b_shots[0], p2_bullets_hit=b_shots[1])
+        async with sm() as db:
+            await db.execute(text(
+                "UPDATE matches SET ended_at = t.stamp, created_at = t.stamp FROM ("
+                "  SELECT date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' "
+                "    - make_interval(days => CAST(:d AS int)) + make_interval(hours => 12, mins => CAST(:g AS int)) AS stamp"
+                ") t WHERE id = :i"), {"d": days_ago, "g": g, "i": mid})
+            await db.commit()
+
+
+async def _invalidate(sm, ids, a, b, on=True):
+    """What an admin's reversal of a series writes on its games, or its undoing."""
+    async with sm() as db:
+        n = (await db.execute(text(
+            "UPDATE matches SET invalidated_at = CASE WHEN :on THEN now() END, "
+            "  invalidation_reason = CASE WHEN :on THEN 'admin_reverse' END "
+            "WHERE player1_id = :a AND player2_id = :b"), {"on": on, "a": ids[a], "b": ids[b]})).rowcount
+        await db.commit()
+    assert n > 0
+
+
+async def _sitting_found(sm, ids, a, b, rule_id):
+    lo, hi = sorted([str(ids[a]), str(ids[b])])
+    return await _rows(sm, "SELECT id, dedup_key, rules_rev, match_id, details, flag_id FROM seat_evidence_findings "
+                           "WHERE scope = 'sitting' AND rule_id = :r AND dedup_key LIKE :k ORDER BY dedup_key",
+                       r=rule_id, k="%s|%s|%%" % (lo, hi))
+
+
+def test_a_reversed_sitting_loses_its_finding_at_the_next_pass(live, revs):
+    a, b = "1000000000000611", "1000000000000612"
 
     async def go():
         sm = live.sm
         ids = await _players(sm, a, b)
-        await _step_sitting(sm, ids, a, b, 2, "e", created_seconds_ago=150)
-        rs = revs.shadow.ruleset
+        await _step_sitting(sm, ids, a, b, 2, "ra")
+        s1 = await se.sitting_pass(sm, revs.shadow)
+        fired = await _sitting_found(sm, ids, a, b, tk.ID_STEP)
+        await _invalidate(sm, ids, a, b)
+        s2 = await se.sitting_pass(sm, revs.shadow)
+        return s1, s2, len(fired), await _sitting_found(sm, ids, a, b, tk.ID_STEP)
+    s1, s2, fired, left = live.run(go())
+    assert not s1.get("rule_errors") and not s2.get("rule_errors"), (s1, s2)
+    assert fired == 1                                             # the control: it was there to lose
+    assert left == []
+
+
+def test_a_restored_sitting_has_its_finding_back_at_the_next_pass(live, revs):
+    """Restored after a pass saw it reversed, whether an earlier pass had seen
+    it whole (the first pair) or not (the second)."""
+    a, b, c, d = "1000000000000621", "1000000000000622", "1000000000000623", "1000000000000624"
+
+    async def go():
+        sm = live.sm
+        ids = await _players(sm, a, b, c, d)
+        await _step_sitting(sm, ids, a, b, 2, "rb")
+        await se.sitting_pass(sm, revs.shadow)
+        await _step_sitting(sm, ids, c, d, 2, "rc")
+        await _invalidate(sm, ids, a, b)
+        await _invalidate(sm, ids, c, d)
+        await se.sitting_pass(sm, revs.shadow)
+        gone = [len(await _sitting_found(sm, ids, x, y, tk.ID_STEP)) for x, y in ((a, b), (c, d))]
+        await _invalidate(sm, ids, a, b, on=False)
+        await _invalidate(sm, ids, c, d, on=False)
+        await se.sitting_pass(sm, revs.shadow)
+        back = [len(await _sitting_found(sm, ids, x, y, tk.ID_STEP)) for x, y in ((a, b), (c, d))]
+        return gone, back
+    gone, back = live.run(go())
+    assert (gone, back) == ([0, 0], [1, 1])
+
+
+async def _found_times(sm, ids, a, b):
+    """The pair's one step finding: its id, its revision and its three times."""
+    lo, hi = sorted([str(ids[a]), str(ids[b])])
+    got = await _rows(sm, "SELECT id, rules_rev, first_found_at, computed_at, changed_at FROM seat_evidence_findings "
+                          "WHERE scope = 'sitting' AND rule_id = :r AND dedup_key LIKE :k",
+                      r=tk.ID_STEP, k="%s|%s|%%" % (lo, hi))
+    assert len(got) == 1, got
+    return dict(got[0])
+
+
+def test_a_later_pass_leaves_a_findings_first_time_alone(live, revs):
+    """Two passes of one revision, then the same finding with other details:
+    computed_at moves each time and changed_at with the details (the controls);
+    first_found_at stays where the first pass put it."""
+    a, b = "1000000000000671", "1000000000000672"
+
+    async def go():
+        sm = live.sm
+        ids = await _players(sm, a, b)
+        await _step_sitting(sm, ids, a, b, 2, "ft")
+        await se.sitting_pass(sm, revs.shadow)
+        one = await _found_times(sm, ids, a, b)
+        await se.sitting_pass(sm, revs.shadow)
+        two = await _found_times(sm, ids, a, b)
+        key = (await _sitting_found(sm, ids, a, b, tk.ID_STEP))[0]["dedup_key"]
+        async with sm() as db:
+            await se.upsert_finding(db, "sitting", key, tk.ID_STEP, revs.shadow.ruleset.rev, None, {"items": []})
+            await db.commit()
+        return one, two, await _found_times(sm, ids, a, b)
+    one, two, three = live.run(go())
+    assert one["first_found_at"] == one["computed_at"] == one["changed_at"]
+    assert one["id"] == two["id"] == three["id"] and one["rules_rev"] == two["rules_rev"]
+    assert one["computed_at"] < two["computed_at"] < three["computed_at"]
+    assert two["changed_at"] == one["changed_at"] < three["changed_at"]
+    assert two["first_found_at"] == three["first_found_at"] == one["first_found_at"]
+
+
+def test_a_new_rule_set_leaves_a_findings_first_time_alone(live, revs):
+    a, b = "1000000000000673", "1000000000000674"
+
+    async def go():
+        sm = live.sm
+        ids = await _players(sm, a, b)
+        await _step_sitting(sm, ids, a, b, 2, "fr")
+        await se.sitting_pass(sm, revs.shadow)
+        one = await _found_times(sm, ids, a, b)
+        await se.sitting_pass(sm, revs.armed)
+        return one, await _found_times(sm, ids, a, b)
+    one, two = live.run(go())
+    assert (one["rules_rev"], two["rules_rev"]) == (revs.shadow.ruleset.rev, revs.armed.ruleset.rev)
+    assert one["rules_rev"] != two["rules_rev"] and one["id"] == two["id"]
+    assert one["computed_at"] < two["computed_at"]
+    assert two["first_found_at"] == one["first_found_at"]
+
+
+def test_a_finding_that_vanished_and_came_back_has_a_new_first_time(live, revs):
+    a, b = "1000000000000675", "1000000000000676"
+
+    async def go():
+        sm = live.sm
+        ids = await _players(sm, a, b)
+        await _step_sitting(sm, ids, a, b, 2, "fv")
+        await se.sitting_pass(sm, revs.shadow)
+        one = await _found_times(sm, ids, a, b)
+        await _invalidate(sm, ids, a, b)
+        await se.sitting_pass(sm, revs.shadow)
+        await _invalidate(sm, ids, a, b, on=False)
+        await se.sitting_pass(sm, revs.shadow)
+        return one, await _found_times(sm, ids, a, b)
+    one, two = live.run(go())
+    assert two["id"] > one["id"]
+    assert two["first_found_at"] == two["computed_at"] > one["first_found_at"]
+
+
+def test_a_finding_follows_the_ladder_when_only_other_pairs_play(live, revs):
+    """C's games against D reach the ladder's quantile; then A and B alone
+    play, the quantile passes C's rate, and C's finding is gone with no game
+    of C or D changed."""
+    a, b, c, d = "1000000000000631", "1000000000000632", "1000000000000633", "1000000000000634"
+
+    async def go():
+        sm = live.sm
+        ids = await _players(sm, a, b, c, d)
+        await _shot_sitting(sm, ids, c, d, 1, "cd", 3, (100, 30), (100, 5))
+        s1 = await se.sitting_pass(sm, revs.rate)
+        before = await _sitting_found(sm, ids, c, d, tk.ID_RATE)
+        await _shot_sitting(sm, ids, a, b, 1, "ab", 12, (100, 80), (100, 70))
+        s2 = await se.sitting_pass(sm, revs.rate)
+        return (s1, s2, before, await _sitting_found(sm, ids, c, d, tk.ID_RATE),
+                await _sitting_found(sm, ids, a, b, tk.ID_RATE))
+    s1, s2, before, after, other = live.run(go())
+    assert not s1.get("rule_errors") and not s2.get("rule_errors"), (s1, s2)
+    assert len(before) == 1 and se._jsonv(before[0]["details"])["items"][0]["rate"] == 0.3  # it fired on C's rate
+    assert len(other) == 1                                         # the ladder's new head fires in its place
+    assert after == []
+
+
+async def _plant(sm, key, rule_id, days_ago, *, scope="sitting"):
+    """An unposted finding with no game behind it; `key` with {day} filled by
+    the UTC day `days_ago` days back."""
+    async with sm() as db:
+        day = (await db.execute(text("SELECT CAST((now() AT TIME ZONE 'UTC')::date - CAST(:d AS int) AS text)"),
+                                {"d": days_ago})).scalar()
+        fid = await se.upsert_finding(db, scope, key.format(day=day), rule_id, "planted", None, {"items": []})
+        await db.commit()
+    return fid
+
+
+async def _left(sm, fids):
+    got = {r["id"] for r in await _rows(sm, "SELECT id FROM seat_evidence_findings "
+                                            "WHERE id = ANY(CAST(:i AS bigint[]))", i=list(fids.values()))}
+    return {name for name, fid in fids.items() if fid in got}
+
+
+PLANT_PAIR = "00000000-0000-4000-8000-0000000000a1|00000000-0000-4000-8000-0000000000a2|{day}"
+
+
+def test_a_rule_removes_only_inside_its_own_window(live, revs):
+    """Two rules with windows of different length: on a day that only the
+    longer window covers, the shorter rule's finding stays."""
+    step = revs.rate.ruleset.rule(tk.ID_STEP).sitting[1]["window_days"]
+    rate = revs.rate.ruleset.rule(tk.ID_RATE).sitting[1]["window_days"]
+    assert rate + 1 < step - 1
+
+    async def go():
+        sm = live.sm
+        fids = {"rate, past its window": await _plant(sm, PLANT_PAIR, tk.ID_RATE, rate + 1),
+                "rate, inside": await _plant(sm, PLANT_PAIR, tk.ID_RATE, rate - 2),
+                "step, inside": await _plant(sm, PLANT_PAIR, tk.ID_STEP, rate + 1)}
+        s = await se.sitting_pass(sm, revs.rate)
+        return s, await _left(sm, fids)
+    s, left = live.run(go())
+    assert s["rule_errors"] == 0 and s["evaluated"] == 2, s
+    assert left == {"rate, past its window"}                      # the controls are gone
+
+
+def test_the_windows_partly_cut_day_is_neither_judged_nor_removed(live, revs):
+    window = revs.shadow.ruleset.rule(tk.ID_STEP).sitting[1]["window_days"]
+
+    async def go():
+        sm = live.sm
+        fids = {"cut day": await _plant(sm, PLANT_PAIR, tk.ID_STEP, window),
+                "oldest whole day": await _plant(sm, PLANT_PAIR, tk.ID_STEP, window - 1)}
+        s = await se.sitting_pass(sm, revs.shadow)
+        return s, await _left(sm, fids)
+    s, left = live.run(go())
+    assert s["rule_errors"] == 0 and left == {"cut day"}, s
+
+
+def test_a_posted_finding_and_its_flag_stay_when_the_rule_no_longer_fires(live, revs):
+    a, b = "1000000000000641", "1000000000000642"
+
+    async def flags(sm, fid):
+        return await _rows(sm, "SELECT id, match_id, flag_reason, auto_invalidated, CAST(flag_details AS text) d "
+                               "FROM flagged_matches WHERE id = :i", i=fid)
+
+    async def go():
+        sm = live.sm
+        ids = await _players(sm, a, b)
+        await _step_sitting(sm, ids, a, b, 2, "po")
+        await se.sitting_pass(sm, revs.posting)
+        before = await _sitting_found(sm, ids, a, b, tk.ID_STEP)
+        flag = await flags(sm, before[0]["flag_id"])
+        await _invalidate(sm, ids, a, b)
+        s = await se.sitting_pass(sm, revs.posting)
+        return before, flag, s, await _sitting_found(sm, ids, a, b, tk.ID_STEP), await flags(sm, before[0]["flag_id"])
+    before, flag, s, after, flag_after = live.run(go())
+    assert len(before) == 1 and before[0]["flag_id"] is not None and len(flag) == 1
+    assert s["rule_errors"] == 0
+    assert [dict(r) for r in after] == [dict(r) for r in before]
+    assert [dict(r) for r in flag_after] == [dict(r) for r in flag]
+
+
+def test_other_domains_scopes_and_rules_are_not_removed(live, revs):
+    """Beside a finding the run removes, on the same day and under the same
+    rule id where one is named: a card window's finding, which shares the
+    scope word; a game's finding; and a finding of a rule this revision does
+    not have."""
+    async def go():
+        sm = live.sm
+        card = cev.window_key("1000000000000651", "source", "coverage", "profile", "{day}")
+        fids = {"sitting": await _plant(sm, PLANT_PAIR, tk.ID_STEP, 3),
+                "card window": await _plant(sm, card, tk.ID_STEP, 3),
+                "game": await _plant(sm, PLANT_PAIR, tk.ID_STEP, 3, scope="game"),
+                "another rule": await _plant(sm, PLANT_PAIR, "r0000a0ff", 3)}
+        s = await se.sitting_pass(sm, revs.shadow)
+        return s, await _left(sm, fids)
+    s, left = live.run(go())
+    assert s["rule_errors"] == 0 and s["removed"] >= 1, s
+    assert left == {"card window", "game", "another rule"}
+
+
+def test_a_failing_rule_loses_nothing_and_the_other_rules_finish(live, revs, monkeypatch):
+    """The step rule comes first and its statement raises: its stale finding
+    stays, and the rate rule's is still removed. Then the statement answers
+    again and the stale finding goes."""
+    async def go():
+        sm = live.sm
+        rs = revs.rate.ruleset
+        assert [r.id for r in rs.sitting_rules] == [tk.ID_STEP, tk.ID_RATE]
+        fids = {"step": await _plant(sm, PLANT_PAIR, tk.ID_STEP, 1),
+                "rate": await _plant(sm, PLANT_PAIR, tk.ID_RATE, 1)}
+        whole = rs.sitting_statement
         monkeypatch.setattr(rs, "sitting_statement",
-                            lambda rule, mode="dirty": ("SELECT * FROM sev_no_such_table", {}),
-                            raising=False)
-        failed = await se.sitting_pass(sm, revs.shadow, mark_limit=1000)
-        kept = await _scalar(sm, "SELECT count(*) FROM review_sitting_dirty")
+                            lambda rule, mode="dirty": (_broken_statement if rule.id == tk.ID_STEP else whole)(
+                                rule, mode), raising=False)
+        failed = await se.sitting_pass(sm, revs.rate)
+        left = await _left(sm, fids)
         monkeypatch.undo()
-        await _drain(sm, revs.shadow)
-        lo, hi = sorted([str(ids[a]), str(ids[b])])
-        found = await _scalar(sm, "SELECT count(*) FROM seat_evidence_findings WHERE scope = 'sitting' "
-                                  "AND rule_id = :r AND dedup_key LIKE :k", r=tk.ID_STEP, k="%s|%s|%%" % (lo, hi))
-        return failed, kept, found
-    failed, kept, found = live.run(go())
-    assert failed["rule_errors"] >= 1 and kept > 0, (failed, kept)
-    assert found == 1
+        again = await se.sitting_pass(sm, revs.rate)
+        return failed, left, again, await _left(sm, fids)
+    failed, left, again, after = live.run(go())
+    assert (failed["rule_errors"], failed["evaluated"]) == (1, 1), failed
+    assert left == {"step"}
+    assert again["rule_errors"] == 0 and after == set()
+
+
+def test_a_rules_findings_and_its_removal_are_one_transaction(live, revs, monkeypatch):
+    """The removal raises: the findings the same run stored are not kept."""
+    a, b = "1000000000000661", "1000000000000662"
+
+    async def go():
+        sm = live.sm
+        ids = await _players(sm, a, b)
+        await _step_sitting(sm, ids, a, b, 2, "tx")
+        monkeypatch.setattr(se, "_SITTING_NOT_PRODUCED", text(
+            "DELETE FROM sev_no_such_table WHERE :rid = '' AND CAST(:days_back AS int) = 0 "
+            "AND CAST(:produced AS varchar[]) IS NULL"))
+        failed = await se.sitting_pass(sm, revs.shadow)
+        during = len(await _sitting_found(sm, ids, a, b, tk.ID_STEP))
+        monkeypatch.undo()
+        await se.sitting_pass(sm, revs.shadow)
+        return failed, during, len(await _sitting_found(sm, ids, a, b, tk.ID_STEP))
+    failed, during, after = live.run(go())
+    assert failed == {"evaluated": 0, "fired": 0, "removed": 0, "rule_errors": 1}
+    assert (during, after) == (0, 1)
+
+
+def test_the_interval_skips_a_run_and_the_next_due_run_judges(live, revs, monkeypatch):
+    clock = {"t": 1000.0}
+    monkeypatch.setattr(se, "time", types.SimpleNamespace(monotonic=lambda: clock["t"]))
+    monkeypatch.setattr(se, "_SITTINGS_RAN", {"at": None})
+    monkeypatch.setattr(se, "SITTING_PASS_EVERY_S", 3600)
+
+    async def go():
+        sm = live.sm
+        out = [await se.sitting_pass(sm)]                          # nothing loaded: no run is counted
+        out.append(await se.sitting_pass(sm, revs.shadow))
+        fids = {"stale": await _plant(sm, PLANT_PAIR, tk.ID_STEP, 1)}
+        clock["t"] += 3599
+        out.append(await se.sitting_pass(sm, revs.shadow))
+        kept = await _left(sm, fids)
+        clock["t"] += 1
+        out.append(await se.sitting_pass(sm, revs.shadow))
+        return out, kept, await _left(sm, fids)
+    out, kept, after = live.run(go())
+    assert [o.get("evaluated") for o in out] == [0, 1, None, 1] and out[2] == {"skipped": 1}
+    assert kept == {"stale"} and after == set()
 
 
 # -- retention and the compat outcome ------------------------------------------

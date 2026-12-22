@@ -241,13 +241,13 @@ def test_the_unread_judgements_premises_hold(src):
     for fn in callers:
         used = {c.args[1].value.id for c in calls if c in list(mc.ast.walk(fn))}
         assert used and used <= from_table(fn), (fn.name, used, from_table(fn))
-    # seat_evidence:sitting_pass: its statement is rs.sitting_statement(rule),
+    # seat_evidence:sitting_pass: its statement is rs.sitting_statement(rule, "days_back"),
     # which runs a sitting operator; operators are registered only in
     # review_measures (sitting_operator), a module that imports nothing and whose
     # source neither locks nor writes. mode_evidence:mode_pass, the 2v2 and FFA
     # twin, runs rs.mode_statement(rule) over that module's mode operators.
     se = open(os.path.join(mc.API, "seat_evidence.py"), encoding="utf-8").read()
-    assert re.search(r"sql, binds = rs\.sitting_statement\(rule\)", se)
+    assert re.search(r'sql, binds = rs\.sitting_statement\(rule, "days_back"\)', se)
     me = open(os.path.join(mc.API, "mode_evidence.py"), encoding="utf-8").read()
     assert re.search(r"sql, binds = rs\.mode_statement\(rule\)", me)
     rm_src = open(os.path.join(mc.API, "review_measures.py"), encoding="utf-8").read()

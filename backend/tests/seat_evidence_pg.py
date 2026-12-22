@@ -31,6 +31,7 @@ import pytest  # noqa: E402
 from sqlalchemy.ext.asyncio import async_sessionmaker  # noqa: E402
 
 import cf_pg  # noqa: E402
+import finding_first_found as fff  # noqa: E402
 import ladder_pg_harness as harness  # noqa: E402
 import models  # noqa: E402
 import test_title_ladder_hooks_live as lh  # noqa: E402
@@ -59,6 +60,8 @@ M473_NAME = "473_cheat_read_indexes.sql"
 # 472 alters 368's findings table (and needs 370's domain column), so it is held
 # out too; the combat evidence build applies it whole, last.
 M472_NAME = "472_cheat_modes.sql"
+# fff.NAME adds a column to 368's findings table, so it cannot replay before
+# 368 has run either; `build` applies it whole after 368.
 SEV_TABLES = frozenset({"seat_evidence", "seat_evidence_games", "seat_evidence_findings",
                         "mod_release_digests", "client_compat_events",
                         "review_sitting_dirty", "review_cursor", "review_seen",
@@ -89,10 +92,11 @@ def ddl_statements():
     370 changes 368's findings table (its evidence domain) and 390 changes
     370's domain CHECK, so neither can replay before 368 has run. The card
     evidence build applies 370 itself, after; the combat evidence build
-    applies 370 and then 390, and 472 and 473 last."""
+    applies 370 and then 390, and 472 and 473 last. The first-found column's
+    migration waits for 368 as well, and `build` applies it."""
     saved = cf_pg.HELD_OUT
     cf_pg.HELD_OUT = frozenset(saved | {M368_NAME, M370_NAME, M390_NAME, M401_NAME,
-                                          M472_NAME, M473_NAME})
+                                          M472_NAME, M473_NAME, fff.NAME})
     try:
         return cf_pg.ddl_statements()
     finally:
@@ -137,8 +141,8 @@ async def _widen(conn, schema):
 
 async def build(case, dsn):
     """Into case.schema: the cf_pg build without 368 and without its tables,
-    then 368 whole, twice. Returns (snapshot after the first apply, after the
-    second)."""
+    then 368 whole, twice, then the first-found column's migration whole.
+    Returns (snapshot after 368's first apply, after its second)."""
     conn, schema = case.conn, case.schema
     statements = ddl_statements()
     await lh._replay(conn, statements)
@@ -164,6 +168,7 @@ async def build(case, dsn):
     first = await snapshot(conn)
     await conn.execute(read_368())
     again = await snapshot(conn)
+    await conn.execute(fff.read())
     return first, again
 
 

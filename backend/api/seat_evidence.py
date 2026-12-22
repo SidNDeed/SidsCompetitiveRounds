@@ -22,9 +22,10 @@ Outside this lane's own tables, statements here read `matches`,
 `flagged_matches` (advisory rows, `flag_reason = 'review'`,
 `auto_invalidated = false`, only for a rule the revision arms). The lane's own
 tables are `seat_evidence`, `seat_evidence_games`, `seat_evidence_findings`,
-`client_compat_events`, `mod_release_digests`, `review_sitting_dirty`,
-`review_seen` and `review_cursor`. No statement here touches a match result, a rating or gold;
-a test scans every statement of this module and finds only reads of those.
+`client_compat_events` and `mod_release_digests`. No statement here touches a
+match result, a rating or gold; a test scans every statement of this module
+and finds only reads of those. (Migration 368 also made `review_sitting_dirty`,
+`review_seen` and `review_cursor`; no statement of this module names them.)
 
 A seat's record is a statement by that seat. Nothing here turns one into a
 result, a rating, a reward, a refusal or a display; at most it opens a review
@@ -38,6 +39,7 @@ import hashlib
 import hmac
 import json
 import re
+import time
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import text
@@ -59,11 +61,9 @@ GAME_EXPIRY_DAYS = 14          # unattached records, and attached games still mi
 LIST_RETENTION_DAYS = 120
 COMPAT_RETENTION_DAYS = 365
 FINDING_RETENTION_DAYS = 365
-GAMES_PER_PASS = 500           # scheduling bounds: everything left is taken by a later pass
-SITTINGS_PER_PASS = 500
-MARK_ROWS_PER_PASS = 5000
+GAMES_PER_PASS = 500           # a scheduling bound: everything left is taken by a later pass
+SITTING_PASS_EVERY_S = 0       # the sitting rules run at most this often in a process; 0: in every worker pass
 SWITCHES = ("seat_evidence_accept", "seat_evidence_worker", "seat_evidence_purge")
-CURSOR = "sittings"
 COMPAT_ROWS_SHOWN = 10
 
 _STEAM = re.compile(r"\d{15,20}")
@@ -665,105 +665,73 @@ async def games_pass(session_factory, state=None, limit: int = GAMES_PER_PASS) -
     return stats
 
 
-async def _mark_dirty(db, rs, limit: int) -> int:
-    """Fold committed ranked match rows into the persisted dirty-sitting set.
-
-    The ledger is DURABLE and keyed by row, not by position: every ranked row
-    created inside the revision's widest window that review_seen does not yet
-    hold is read (an anti-join), its sitting marked dirty and its id recorded
-    in review_seen, in the same transaction. `created_at` is a transaction
-    -time stamp, not commit order: a row whose transaction committed after a
-    later-stamped row was already folded is still absent from review_seen,
-    so the next pass reads it. Every row is therefore visited exactly once
-    per revision, at least READY_LAG_S after it was stamped. A new revision
-    empties review_seen, so every sitting that revision can see is evaluated
-    under it; ids leave review_seen once their row falls out of the window
-    (and so can never be read again). Returns the rows consumed."""
-    await db.execute(text(
-        "INSERT INTO review_cursor (name) VALUES (:n) ON CONFLICT (name) DO NOTHING"),
-        {"n": CURSOR})
-    cur = (await db.execute(text(
-        "SELECT rules_rev FROM review_cursor WHERE name = :n FOR UPDATE"),
-        {"n": CURSOR})).scalar()
-    if cur != rs.rev:
-        await db.execute(text("DELETE FROM review_seen"))
-        await db.execute(text(
-            "UPDATE review_cursor SET rules_rev = :rev, updated_at = now() WHERE name = :n"),
-            {"rev": rs.rev, "n": CURSOR})
-    horizon = rs.horizon_days()
-    await db.execute(text(
-        "DELETE FROM review_seen WHERE created_at <= now() - make_interval(days => CAST(:h AS int))"),
-        {"h": horizon})
-    rows = (await db.execute(text(
-        "SELECT m.id, m.created_at, LEAST(m.player1_id, m.player2_id) lo, "
-        "       GREATEST(m.player1_id, m.player2_id) hi, (m.ended_at AT TIME ZONE 'UTC')::date d "
-        "  FROM matches m "
-        " WHERE m.created_at > now() - make_interval(days => CAST(:h AS int)) "
-        "   AND m.created_at <= now() - make_interval(secs => CAST(:lag AS int)) "
-        "   AND m.is_ranked IS TRUE AND m.player1_id <> m.player2_id AND m.ended_at IS NOT NULL "
-        "   AND NOT EXISTS (SELECT 1 FROM review_seen s WHERE s.match_id = m.id) "
-        " ORDER BY m.created_at, m.id LIMIT CAST(:lim AS int)"),
-        {"h": horizon, "lag": READY_LAG_S, "lim": limit})).mappings().all()
-    if not rows:
-        return 0
-    keys = sorted({(str(r["lo"]), str(r["hi"]), r["d"]) for r in rows})
-    await db.execute(text(
-        "INSERT INTO review_sitting_dirty (pair_lo, pair_hi, day) "
-        "SELECT * FROM unnest(CAST(:lo AS uuid[]), CAST(:hi AS uuid[]), CAST(:d AS date[])) "
-        "ON CONFLICT (pair_lo, pair_hi, day) DO UPDATE SET marked_at = now()"),
-        {"lo": [k[0] for k in keys], "hi": [k[1] for k in keys], "d": [k[2] for k in keys]})
-    await db.execute(text(
-        "INSERT INTO review_seen (match_id, created_at) "
-        "SELECT * FROM unnest(CAST(:ids AS uuid[]), CAST(:ts AS timestamptz[])) "
-        "ON CONFLICT (match_id) DO NOTHING"),
-        {"ids": [str(r["id"]) for r in rows], "ts": [r["created_at"] for r in rows]})
-    return len(rows)
+# The unposted findings of one sitting rule, on the days its run judged, that the
+# run did not produce. The day is the last part of a sitting finding's key
+# (review_rules.sitting_items). Card and combat findings share the table and the
+# scope word; their keys hold a space, which no seat key can, so the key form
+# names the domain here as it does in purge_pass.
+_SITTING_NOT_PRODUCED = text(
+    "DELETE FROM seat_evidence_findings "
+    "WHERE scope = 'sitting' AND rule_id = :rid AND flag_id IS NULL AND dedup_key NOT LIKE '% %' "
+    "  AND substring(dedup_key from '[^|]*$') COLLATE \"C\" "
+    "      >= to_char((now() AT TIME ZONE 'UTC')::date - CAST(:days_back AS int), 'YYYY-MM-DD') "
+    "  AND NOT (dedup_key = ANY(CAST(:produced AS varchar[])))")
+_SITTINGS_RAN = {"at": None}   # this process's last run of the sitting rules (time.monotonic)
 
 
-async def sitting_pass(session_factory, state=None, *, limit: int = SITTINGS_PER_PASS,
-                       mark_limit: int = MARK_ROWS_PER_PASS) -> dict:
-    """The revision's sitting rules over the oldest dirty sittings (at most
-    `limit` per pass; the rest wait for the next), each rule in its own
-    transaction, written in shadow and posted per rule. The dirty rows are
-    cleared only when every rule succeeded, so a failed rule is retried."""
+async def sitting_pass(session_factory, state=None) -> dict:
+    """Every sitting rule of the revision over every sitting inside the rule's
+    own window, so that the stored findings equal the rule's answer on the
+    committed data. A rule reads its whole window (the ladder, a player's own
+    record elsewhere), so any game can change the answer for any sitting: no
+    record of what changed is kept, and every run asks again.
+
+    Each rule runs in one transaction: its statement, the findings it returns
+    stored and posted, then the removal of that rule's unposted findings on
+    the same days that it did not return. A statement's error rolls back that
+    rule alone, its removal included. now() is one instant for the whole
+    transaction, so the statement and the removal mean the same days. The days
+    are the window's less one: the window opens in the middle of its oldest
+    day, so a sitting on that day is neither judged nor removed, and its
+    finding stands as last judged until the purge. A posted finding is never
+    removed, and neither is one of a rule this revision does not have.
+
+    Runs at most every SITTING_PASS_EVERY_S seconds in a process; a call
+    inside that time returns {"skipped": 1} and judges nothing. `evaluated`
+    counts the rules judged, `fired` the findings their answers hold."""
     rs = state.ruleset if state is not None else None
+    stats = {"evaluated": 0, "fired": 0, "removed": 0, "rule_errors": 0}
     if rs is None or not rs.sitting_rules:
-        return {"evaluated": 0, "fired": 0, "rule_errors": 0}
+        return stats
     async with session_factory() as db:
         if await setting(db, "seat_evidence_worker") != "1":
             return {"off": 1}
-        marked = await _mark_dirty(db, rs, mark_limit)
-        await db.commit()
-        snap = (await db.execute(text(
-            "SELECT marked_at FROM review_sitting_dirty ORDER BY marked_at "
-            "OFFSET (CAST(:lim AS int) - 1) LIMIT 1"), {"lim": limit})).scalar()
-        if snap is None:
-            snap = (await db.execute(text("SELECT max(marked_at) FROM review_sitting_dirty"))).scalar()
-        n = 0 if snap is None else (await db.execute(text(
-            "SELECT count(*) FROM review_sitting_dirty WHERE marked_at <= :s"), {"s": snap})).scalar()
-    stats = {"marked_rows": marked, "evaluated": int(n or 0), "fired": 0, "rule_errors": 0}
-    if snap is None:
-        return stats
+    started = time.monotonic()
+    if _SITTINGS_RAN["at"] is not None and started - _SITTINGS_RAN["at"] < SITTING_PASS_EVERY_S:
+        return {"skipped": 1}
+    _SITTINGS_RAN["at"] = started
     for rule in rs.sitting_rules:
         async with session_factory() as db:
             try:
-                sql, binds = rs.sitting_statement(rule)
-                binds["snap"] = snap
+                sql, binds = rs.sitting_statement(rule, "days_back")
+                binds["days_back"] = rule.sitting[1]["window_days"] - 1
                 rows = (await db.execute(text(sql), binds)).mappings().all()
+                produced = []
                 for dedup, mid, items in rs.sitting_items(rule, rows):
                     fid = await upsert_finding(db, "sitting", dedup, rule.id, rs.rev, mid,
                                                {"items": items})
                     await post_finding(db, fid, rs)
-                    stats["fired"] += 1
+                    produced.append(dedup)
+                removed = (await db.execute(_SITTING_NOT_PRODUCED, {
+                    "rid": rule.id, "days_back": binds["days_back"], "produced": produced})).rowcount
                 await db.commit()
             except Exception:                 # noqa: BLE001 -- counted, next rule
                 await db.rollback()
                 stats["rule_errors"] += 1
-    if not stats["rule_errors"]:
-        async with session_factory() as db:
-            await db.execute(text("DELETE FROM review_sitting_dirty WHERE marked_at <= :s"),
-                             {"s": snap})
-            await db.commit()
+                continue
+        stats["evaluated"] += 1
+        stats["fired"] += len(produced)
+        stats["removed"] += removed
     return stats
 
 

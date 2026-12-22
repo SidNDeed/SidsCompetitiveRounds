@@ -253,6 +253,50 @@ def test_r2_1_live_the_no_rule_set_branch_raising_the_count_marks_nobody(live, w
     assert it["about_state"] == "unknown" and set(_marked(it).values()) == {None}
 
 
+# -- first_found_at: the page's found and last-fired times, and the naming proof beside them ----------
+
+async def _set_first(sm, fid, at):
+    async with sm() as db:
+        await db.execute(text("UPDATE seat_evidence_findings SET first_found_at = :t WHERE id = :i"),
+                         {"t": at, "i": fid})
+        await db.commit()
+
+
+def test_the_page_shows_a_findings_first_time_and_a_new_rule_set_still_names_its_player(
+        live, world, a_id, monkeypatch):  # noqa: F811
+    w = world
+    key = "r2ak_" + uuid.uuid4().hex[:8]
+    mid, room = live.run(_game(live.sm, w.lo, w.hi))
+    lo_rid, hi_rid = _ids(w, 2)
+    live.run(_record(live.sm, lo_rid, key, room, w.lo, w.hi))
+    live.run(_record(live.sm, hi_rid, key, room, w.hi, w.lo))
+    w.rs.fire = [(R_IX, {"items": [{"seat": 0, "n": 1}]})]
+    assert live.run(_pass(live.sm, key, w.lo, w.hi, w.rs))[0] == "final"
+    _g1, f1 = live.run(_rows(live.sm, key, w.lo, w.hi))
+    # the row was first written three days ago; then another revision judges the final game again
+    first = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(days=3)
+    live.run(_set_first(live.sm, f1[0]["id"], first))
+    monkeypatch.setattr(w.rs, "rev", "r0a2a0002", raising=False)
+    assert live.run(_pass(live.sm, key, w.lo, w.hi, w.rs))[0] == "final"
+    g2, f2 = live.run(_rows(live.sm, key, w.lo, w.hi))
+    assert f2[0]["id"] == f1[0]["id"] and f2[0]["rules_rev"] == g2["evaluated_rev"] == "r0a2a0002"
+    assert f2[0]["computed_at"] == g2["processed_at"] > f1[0]["computed_at"]
+    # the item's found_at; its player is named still, by the proof that reads computed_at
+    it = _read(live, f2[0]["id"], R_IX)
+    lo_steam = S_A if str(w.lo) == a_id else S_B
+    hi_steam = S_B if lo_steam == S_A else S_A
+    assert datetime.fromisoformat(it["found_at"]) == first
+    assert it["about_state"] == "named" and _marked(it) == {lo_steam: True, hi_steam: False}
+    # the only finding of this revision: the check's last_fired, and the overview's first finding
+    st, ch = dbt._get(live, "cheats")
+    assert st == 200, ch
+    docs = {d["rule_id"]: d for c in ch["cheats"] for d in c["checks"]}
+    assert docs[R_IX]["times_fired"] == 1 and datetime.fromisoformat(docs[R_IX]["last_fired"]) == first
+    st, ov = dbt._get(live, "overview")
+    assert st == 200, ov
+    assert datetime.fromisoformat(ov["judging"]["rules"]["first_finding_at"]) == first
+
+
 # -- finding 6 ---------------------------------------------------------------------------------------
 
 def test_r2_6_live_a_jsonb_string_holding_object_text_is_unreadable(live, world, a_id):  # noqa: F811

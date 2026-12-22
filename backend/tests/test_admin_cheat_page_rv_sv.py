@@ -61,7 +61,7 @@ class _BigSession(rcs.SeatSession):
 
 def _walk(rs, keys, monkeypatch, session):
     world = pages.World(seat=[pages.game(k) for k in keys])
-    for name in ("evaluate_one", "upsert_finding", "post_finding", "games_pass", "sitting_pass", "_mark_dirty"):
+    for name in ("evaluate_one", "upsert_finding", "post_finding", "games_pass", "sitting_pass"):
         monkeypatch.setattr(rc.se, name, lambda *_a, **_k: (_ for _ in ()).throw(AssertionError(name)))
     return asyncio.run(rc.walk_db(rs, lambda: session(world), 41))
 

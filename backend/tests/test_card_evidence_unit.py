@@ -30,6 +30,7 @@ import card_read_dispositions as crdisp  # noqa: E402
 import card_read_dynamic as crd  # noqa: E402
 import card_read_sets as crs  # noqa: E402
 import card_revision_kit as k  # noqa: E402
+import finding_first_found as fff  # noqa: E402
 import review_rules as rr  # noqa: E402
 import seat_evidence as se  # noqa: E402
 
@@ -1027,6 +1028,8 @@ _DOMAIN_PREDICATES = (
     ("api/seat_evidence.py", "UPDATE", "WHERE id = :i"),
     ("api/seat_evidence.py", "DELETE", "scope = 'game' AND dedup_key = :k"),
     ("api/seat_evidence.py", "DELETE", "dedup_key NOT LIKE 'card %'"),
+    ("api/seat_evidence.py", "DELETE", "scope = 'sitting' AND rule_id = :rid AND flag_id IS NULL "
+                                       "AND dedup_key NOT LIKE '% %'"),
     ("sql/370_card_evidence.sql", "UPDATE", "dedup_key LIKE 'card %'"),
     ("sql/rollback_370_card_evidence.sql", "DELETE", "domain = 'card'"),
     # the combat lane (its migration 390 adds the domain value; its rollback
@@ -1036,6 +1039,8 @@ _DOMAIN_PREDICATES = (
     ("api/combat_evidence.py", "DELETE", "domain = 'combat'"),
     ("sql/rollback_390_combat_evidence.sql", "DELETE", "domain = 'combat'"),
     ("sql/rollback_390_combat_evidence.sql", "DELETE", "left(dedup_key, 7) = 'combat '"),
+    # the first-found column's fill: every domain alike, on purpose, and only its own column
+    ("sql/" + fff.NAME, "UPDATE", "SET first_found_at = LEAST(computed_at, changed_at)"),
 )
 
 
@@ -1068,7 +1073,7 @@ def test_every_write_on_the_shared_findings_table_is_kept_to_one_domain():
     rows = _domain_table()
     assert None not in [p for _f, _k, p in rows], rows
     assert rows == sorted(_DOMAIN_PREDICATES, key=lambda r: (r[0], r[1], r[2]))   # the count is checkable
-    assert len(rows) == 14
+    assert len(rows) == 16
     # the seat purge names the card key form; control: without it the row is unclassified
     purge = [s for kk, s in _finding_writes("api/seat_evidence.py") if "changed_at <" in s]
     assert len(purge) == 1 and "dedup_key NOT LIKE 'card %'" in purge[0]

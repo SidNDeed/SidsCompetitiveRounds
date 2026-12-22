@@ -156,7 +156,7 @@ def stored(rule, mode, marked=2, **over):
     row.update(over.pop("out", {}))
     ((_m, key, game, details),) = rr.mode_items(rule, [row])
     out = {"id": 5, "mode": mode, "game_id": uuid.UUID(game), "scope": "sitting", "domain": "mode", "dedup_key": key,
-           "rule_id": rule.id, "rules_rev": "made-up", "details_text": json.dumps(details), "computed_at": AT,
+           "rule_id": rule.id, "rules_rev": "made-up", "details_text": json.dumps(details), "first_found_at": AT, "computed_at": AT,
            "changed_at": AT, "ended_at": AT, "flag_id": None}
     out.update(over)
     return out

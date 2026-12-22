@@ -28,6 +28,7 @@ ID_GAP = "r0000a002"
 ID_NOT_GAP = "r0000a003"
 ID_NOTE = "r0000a004"
 ID_STEP = "r0000a005"
+ID_RATE = "r0000a006"            # in rate_doc only
 
 
 def M(name):
@@ -95,6 +96,22 @@ def synthetic_doc():
              "line": "synthetic step {d}: {steps} ({lo:2}..{hi:2})"},
         ],
     }
+
+
+def rate_doc():
+    """synthetic_doc and one sitting rule more: a rate rule, whose answer for
+    a pair moves with the ladder's quantile and so with other pairs' games.
+    Its window is shorter than the step rule's."""
+    doc = synthetic_doc()
+    doc["rules"].append(
+        {"id": ID_RATE, "scope": "sitting", "effect": "flag", "post": False, "post_since": None,
+         "sitting": {"op": "sitting.rate_vs_own", "args": {
+             "num": "side.shots_hit", "den": "side.shots_fired",
+             "filters": ["pop.reporter_is_player"], "window_days": 5, "elig_min_den": 13,
+             "quantile": 0.9, "min_games": 3, "min_q_games": 2, "other_min": 6, "margin": 0.17}},
+         "show": [["d", "d"], ["n", "n"], ["high", "n_q"], ["rate", "rate"], ["ladder", "q_value"]],
+         "line": "synthetic rate {d}: {rate:2} at {ladder:2} ({high} of {n})"})
+    return doc
 
 
 def rec(**over):

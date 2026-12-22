@@ -90,8 +90,7 @@ def walk(rs, keys, monkeypatch):
 
     def never(*_a, **_k):
         raise AssertionError("a writing seat pass function was called")
-    for name in ("evaluate_one", "upsert_finding", "post_finding", "games_pass", "sitting_pass",
-                 "_mark_dirty"):
+    for name in ("evaluate_one", "upsert_finding", "post_finding", "games_pass", "sitting_pass"):
         monkeypatch.setattr(rc.se, name, never)
     tally = asyncio.run(rc.walk_db(rs, lambda: SeatSession(world), 41))
     return world, tally

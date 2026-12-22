@@ -238,8 +238,6 @@ PINNED = {
     ("review_rules", "EXIT_USAGE"): 2,
     ("seat_evidence", "GAME_EXPIRY_DAYS"): 14,
     ("seat_evidence", "GAMES_PER_PASS"): 500,
-    ("seat_evidence", "SITTINGS_PER_PASS"): 500,
-    ("seat_evidence", "MARK_ROWS_PER_PASS"): 5000,
     ("seat_evidence", "DETAILS_MAX_BYTES"): 2048,
     ("seat_evidence", "FINDING_RETENTION_DAYS"): 365,
     ("seat_evidence", "COMPAT_ROWS_SHOWN"): 10,

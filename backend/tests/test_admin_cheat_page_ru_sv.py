@@ -201,7 +201,7 @@ class _TextSeat(rcs.SeatSession):
 
 def _walk(rs, keys, monkeypatch):
     world = rcs.pages.World(seat=[rcs.pages.game(k) for k in keys])
-    for name in ("evaluate_one", "upsert_finding", "post_finding", "games_pass", "sitting_pass", "_mark_dirty"):
+    for name in ("evaluate_one", "upsert_finding", "post_finding", "games_pass", "sitting_pass"):
         monkeypatch.setattr(rc.se, name, lambda *a, **k: pytest.fail("a writing seat pass function was called"))
     return asyncio.run(rc.walk_db(rs, lambda: _TextSeat(world), 41))
 

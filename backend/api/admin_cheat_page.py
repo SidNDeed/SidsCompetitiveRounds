@@ -2236,7 +2236,12 @@ COVERAGE_SQL = _coverage_sql()
 LAST_PASS_SQL = " UNION ALL ".join(
     "SELECT CAST('%s' AS text) lane, max(processed_at) at FROM %s" % (l, PROGRESS_TABLE[l]) for l in LANES)
 SWITCHES_SQL = "SELECT key, value FROM runtime_settings WHERE key = ANY(CAST(:keys AS varchar[]))"
-FIRST_FINDING_SQL = ("SELECT min(computed_at) FROM seat_evidence_findings "
+# first_found_at (migration 476) is the time a finding's stored row was first written: no later pass and no
+# later rule set moves it, while computed_at is the last pass that produced it. The answer's found_at, a check's
+# and a cheat's last_fired (the newest first time among the window's findings) and this read take it. A row kept
+# under a later rule set keeps its first time, so first_finding_at says when the oldest finding that the loaded
+# rule set still holds was first found, and can lie before that rule set was loaded.
+FIRST_FINDING_SQL = ("SELECT min(first_found_at) FROM seat_evidence_findings "
                      "WHERE rules_rev = CAST(:rev AS varchar) AND domain <> 'mode'")
 # Findings of earlier rule sets are history: one count on the overview, and
 # no other count or list of the page reads them (every finding read below
@@ -2601,7 +2606,7 @@ DAYS_SQL = _days_sql()
 RULE_STATS_SQL = """
 WITH """ + window_cte("m.id, m.player1_id, m.player2_id, m.ended_at") + """,
 """ + BASE_CTES + """,
-fm AS (SELECT f.rule_id, COALESCE(dc.cheat, 'unlabelled') cheat, f.match_id, f.computed_at,
+fm AS (SELECT f.rule_id, COALESCE(dc.cheat, 'unlabelled') cheat, f.match_id, f.first_found_at,
               m.player1_id, m.player2_id, f.id = ANY(CAST(:own AS bigint[])) own,
               """ + in_base_test("f.rule_id", "f.match_id") + """ in_base,
               """ + counted_base_test("f.rule_id", "f.match_id") + """ fires
@@ -2613,14 +2618,14 @@ pp AS (SELECT rule_id, player1_id p FROM fm UNION ALL SELECT rule_id, player2_id
 pc AS (SELECT rule_id, count(DISTINCT p) players FROM pp GROUP BY rule_id)
 SELECT CAST('rule' AS text) kind, fm.rule_id k, count(*) n,
        count(DISTINCT fm.match_id) FILTER (WHERE fm.fires) games,
-       max(fm.computed_at) last_at, max(pc.players) players,
+       max(fm.first_found_at) last_at, max(pc.players) players,
        count(*) FILTER (WHERE fm.in_base) n_in,
        count(*) FILTER (WHERE fm.own) n_own, count(DISTINCT fm.match_id) FILTER (WHERE NOT fm.own) games_open
   FROM fm LEFT JOIN pc ON pc.rule_id = fm.rule_id
  GROUP BY fm.rule_id
 UNION ALL
 SELECT CAST('cheat' AS text), fm.cheat, count(*), count(DISTINCT fm.match_id) FILTER (WHERE fm.fires),
-       max(fm.computed_at),
+       max(fm.first_found_at),
        CAST(NULL AS bigint), count(*) FILTER (WHERE fm.in_base),
        count(*) FILTER (WHERE fm.own), count(DISTINCT fm.match_id) FILTER (WHERE NOT fm.own)
   FROM fm GROUP BY fm.cheat
@@ -2955,7 +2960,7 @@ def row_details(row):
 
 FINDINGS_SELECT = """
 SELECT f.id, f.scope, f.domain, f.dedup_key, f.rule_id, f.rules_rev, f.match_id, """ + details_cols() + """,
-       f.computed_at, f.changed_at, f.flag_id,
+       f.first_found_at, f.computed_at, f.changed_at, f.flag_id,
        m.ended_at, m.is_ranked, m.series_id, m.player1_id, m.player2_id, m.photon_room_id room,
        p1.steam_id s1, p1.display_name n1, p2.steam_id s2, p2.display_name n2,
        fm.created_at flag_created, fm.reviewed_at flag_reviewed, fm.flag_reason
@@ -3341,6 +3346,7 @@ def game_key_of(lane, dedup_key):
 # Per finding id (`fid`): the lane's game row of the finding's key and pair, beside the finding's own
 # rules_rev (`frev`), computed_at (`fat`) and domain (`fdom`), read in the read's one snapshot, so that
 # proof (b) of checked_order stands on the stored finding whatever columns the read's own rows carry.
+# The proof takes computed_at, the time of the finding's LAST evaluation, never first_found_at.
 GAME_ROW_SQL = {"identity_clock": (
     "SELECT w.fid, g.stable_game_key k, CAST(g.pair_lo AS text) lo, CAST(g.pair_hi AS text) hi, "
     "g.records_n n, g.match_id mid, g.finalized_at fin, g.evaluated_rev ev, g.processed_at pat, "
@@ -3728,7 +3734,7 @@ def finding_item(row, rules_by_id, rs, *, orders=None, declared=None, builds=Non
     if unreadable:
         sentence = UNREADABLE_SENTENCE
     cheat = filed_cheat(declared, row["rule_id"])
-    return {"id": fid, "found_at": _ae._iso(row["computed_at"]),
+    return {"id": fid, "found_at": _ae._iso(row["first_found_at"]),
             "changed_at": _ae._iso(row["changed_at"]), "scope": row["scope"],
             "lane": finding_lane(row), "rules_rev": row["rules_rev"],
             "about_state": state, "recorded_by": recorded_by,
@@ -3747,7 +3753,7 @@ def finding_item(row, rules_by_id, rs, *, orders=None, declared=None, builds=Non
 # and a game made invalid, or whose series or lobby was, is in no window, as WINDOW_GAME has it for a 1v1 game.
 MODE_FINDINGS_SQL = """
 SELECT f.id, f.mode, f.game_id, f.scope, f.domain, f.dedup_key, f.rule_id, f.rules_rev, """ + details_cols() + """,
-       f.computed_at, f.changed_at, f.flag_id, COALESCE(t.ended_at, a.ended_at) ended_at,
+       f.first_found_at, f.computed_at, f.changed_at, f.flag_id, COALESCE(t.ended_at, a.ended_at) ended_at,
        fm.created_at flag_created, fm.reviewed_at flag_reviewed, fm.flag_reason, count(*) OVER () total
   FROM seat_evidence_findings f
   LEFT JOIN team_matches t ON f.mode = '2v2' AND t.id = f.game_id
@@ -3842,7 +3848,7 @@ def mode_item(row, seats, names, rule, declared):
         who = next((p["name"] or p["steam_id"] for p in players if p["marked"]), None) or "One player"
         sentence = "%s on %s in %s. %s" % (who, day, name, rule_sentence(rule))
     cheat = filed_cheat(declared, row["rule_id"])
-    return {"id": int(row["id"]), "found_at": _ae._iso(row["computed_at"]), "changed_at": _ae._iso(row["changed_at"]),
+    return {"id": int(row["id"]), "found_at": _ae._iso(row["first_found_at"]), "changed_at": _ae._iso(row["changed_at"]),
             "scope": "mode_sitting", "lane": finding_lane(row), "rules_rev": row["rules_rev"],
             "match_id": None, "mode": key, "day": day,
             "game": {"game_id": str(row["game_id"]), "code": _ae._code(row["game_id"]),
@@ -4125,8 +4131,8 @@ async def build_game(db, request, actor, now=None, args=None):
     if not g:
         raise _CpHTTPException(404, "not_found")
     g = g[0]
-    _w, rs, _r = loaded_rules()
-    rs = pair_rules(rs)
+    _w, all_rules, _r = loaded_rules()
+    rs = pair_rules(all_rules)
     state, rev = rules_words(_w, rs)
     rules_by_id = {r.id: r for r in rs.rules} if rs is not None else {}
     rows = await _cp_rows(db, GAME_FINDINGS_SQL, {"mid": str(match_id), "lim": BOUNDS["GAME_FINDINGS"],
