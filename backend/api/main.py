@@ -59324,8 +59324,8 @@ def _ovt_difficulty_mult(is_solo: bool, extra_pick: bool,
 # assembly timeout, an abandoned sitting, an administrative cancel. A game
 # reported against one of these is still a game that was played, and no
 # series-completion bonus was ever paid on that series, so the report sink pays
-# its per-game award there (bug 391 r2 finding 1). 'completed' is deliberately
-# absent: that series was resolved BY play and already paid its own bonus.
+# its per-game award there (bug 391 r2 finding 1). 'completed' is absent: that
+# series paid its own bonus, and _ovt_played_on judges a game recorded after it.
 # Both spellings are listed because migration 145 had to normalise 'cancelled'
 # rows that an older janitor wrote and the reader set still accepts both.
 _OVT_SETTLED_WITHOUT_PLAY = ("canceled", "cancelled")
@@ -59333,7 +59333,7 @@ _OVT_SETTLED_WITHOUT_PLAY = ("canceled", "cancelled")
 # A 1v2 sitting is a best-of-three, and that is what bounds how many games ONE
 # series can ever be paid for. On the live arm the bound is implicit in the
 # tally: the moment a side reaches OVT_SERIES_WINS_REQUIRED the series is set
-# 'completed', and every later report lands on the arm that pays nothing.
+# 'completed', and a later report is paid by _ovt_played_on's rule or not at all.
 #
 # The settled-without-play arm deliberately does NOT advance the tally — a
 # settled series' score is final — so it cannot inherit that bound and must
@@ -61585,10 +61585,11 @@ async def _settle_ovt_report(db: AsyncSession, report: OvtMatchReport, *,
     # nobody can see is exactly what #276/#430 call the blocking-by-default
     # outcome, and an award is not something the server may lose quietly.
     #
-    # FAILURE DIRECTION. Paying is scoped to a series settled WITHOUT play —
-    # a void/cancel, where no series-completion bonus was ever paid and
-    # nothing else will ever pay this game. A game is recorded, and so paid,
-    # at most once whichever seats its players arrive in: the replay check
+    # FAILURE DIRECTION. Paying is scoped to a series settled WITHOUT play (a
+    # void/cancel) and to a trio that played on past its completed series
+    # (_ovt_played_on): nothing else pays that game. It is recorded, and so paid,
+    # at most once PER REPORT ROOM, whichever seats its players arrive in (one
+    # game reported under two rooms is two here: _ovt_played_on): the replay check
     # above answers a second report of a room already on record for these
     # three players — in ANY seats — before any write and under the room
     # lock, and the duo pair reaches the INSERT in canonical order, so the
@@ -61599,33 +61600,32 @@ async def _settle_ovt_report(db: AsyncSession, report: OvtMatchReport, *,
     # AT MOST once, not exactly once — a match row committed by the second arm
     # below carries no award at all, deliberately, and says so. Sibling arms,
     # swept (#432): the live path and this one are the only two that pay, and
-    # both sit after the same check and the same UNIQUE. Any OTHER resolved
-    # status — by play today, an unknown word tomorrow — falls to the second
-    # arm and is NOT paid: money is the integrity bar, so the unhandled case
-    # fails toward not paying. That arm is no longer silent: it prints the
+    # both sit after the same check and the same UNIQUE. A completed series that
+    # _ovt_played_on refuses, and any status word it does not know, fall to the
+    # second arm and are NOT paid: money is the integrity bar, so the unhandled
+    # case fails toward not paying. That arm is not silent: it prints the
     # match id, the status and the reason, so a skip is on the record and can
     # be settled by hand.
     #
     # BOUNDED, the same way the live arm is. "At most once per match row" is
-    # not by itself a bound on what one SERIES can pay: the live arm stops
-    # because the tally resolves the series and every later report is refused,
-    # and this arm deliberately never advances the tally. So it reads the
-    # series' recorded game count and pays only within OVT_SERIES_MAX_GAMES —
-    # the best-of-three a 1v2 sitting is, from the one constant the live arm's
-    # own comparison reads. Past that the game is still recorded and the award
-    # is refused, on its own named reason in the log rather than in silence.
+    # not by itself a bound on what one SERIES can pay: the live arm ends with the
+    # tally, and this arm deliberately never advances the tally. So it reads the
+    # series' recorded game count and pays only within OVT_SERIES_MAX_GAMES, the
+    # best-of-three a 1v2 sitting is; past a completed series, that many games
+    # more than its score holds. Beyond that the game is still recorded and the
+    # award is refused, on its own named reason in the log, not in silence.
     if series["status"] != "active":
-        # How many games this series has on record, INCLUDING the row inserted
-        # above — same transaction, under the same series row lock, so this is
-        # the count as it will be committed and not a stale read. It is READ
-        # rather than derived from the tally, because the tally is exactly what
-        # this arm does not advance.
+        # The series' games on record, INCLUDING the row inserted above: same
+        # transaction, same series row lock, so this is the count as it will be
+        # committed. It is READ rather than derived from the tally, because the
+        # tally is exactly what this arm does not advance.
         _games_recorded = (await db.execute(text(
             "SELECT COUNT(*) FROM ovt_matches WHERE series_id = :sid"
         ), {"sid": series_uuid})).scalar() or 0
         _within_series_bound = _games_recorded <= OVT_SERIES_MAX_GAMES
-        if (series["status"] in _OVT_SETTLED_WITHOUT_PLAY
-                and _within_series_bound):
+        _played_on, _why_not_on = _ovt_played_on(series, _games_recorded, in_window)
+        if _played_on or (series["status"] in _OVT_SETTLED_WITHOUT_PLAY
+                          and _within_series_bound):
             _res_a, _lbl_a = await _award_the_game()
             _sx, _sg = _res_a[solo_id]
             _ax, _ag = _res_a[duo_a_id]
@@ -61647,7 +61647,7 @@ async def _settle_ovt_report(db: AsyncSession, report: OvtMatchReport, *,
                    "bg": _bg, "sid": series_uuid})
             await _report_commit(db, in_window)
             print(f"[OVT-REPORT] match {match_id} series {series_uuid} landed on a "
-                  f"series settled without play (status={series['status']} "
+                  f"series that is over (status={series['status']} "
                   f"reason={series['invalidation_reason']}); the game and its "
                   f"per-game award are recorded, the series tally stays "
                   f"{series['solo_series_wins']}-{series['duo_series_wins']}")
@@ -61664,14 +61664,14 @@ async def _settle_ovt_report(db: AsyncSession, report: OvtMatchReport, *,
                 xp_bonuses=list(_lbl_a.get(_rp, [])),
                 message="Series already resolved")
         await _report_commit(db, in_window)  # keeps the match/card rows we already inserted
-        # 'completed' today; any status word outside the settled-without-play
-        # set lands here, which is why this line names the status instead of
-        # asserting how the series was resolved (#302). TWO reasons reach this
-        # arm now and they are different facts, so the line says WHICH: a
-        # status this path does not pay, or a settled series already carrying
-        # every game a best-of-three can have. Naming only the status would
-        # make the bound the silent skip that finding 1 exists to remove.
-        _why_unpaid = (
+        # A completed series that _ovt_played_on refuses lands here, and any
+        # status word this path does not know, which is why the line names the
+        # status instead of asserting how the series was resolved (#302). The
+        # reasons are different facts, so the line says WHICH: _ovt_played_on's
+        # own, a status this path does not pay, or a settled series already
+        # carrying every game a best-of-three can have. Naming only the status
+        # would make the bound the silent skip that finding 1 exists to remove.
+        _why_unpaid = _why_not_on or (
             f"status={series['status']} is not a settled-without-play status"
             if _within_series_bound else
             f"the series already carries {_games_recorded} recorded games, "
@@ -61693,7 +61693,7 @@ async def _settle_ovt_report(db: AsyncSession, report: OvtMatchReport, *,
     # The SAME constant the settled-without-play arm bounds itself by. These
     # two are the only paths that pay a 1v2 game, and the live one's bound on
     # "how many games may one series pay" is this comparison: once it holds,
-    # the series is 'completed' and every later report is refused an award.
+    # the series is 'completed' and _ovt_played_on judges every later report.
     # Two literals that must agree are a check that cannot fail (#342), so
     # there is one constant and both halves read it.
     series_done = (solo_wins >= OVT_SERIES_WINS_REQUIRED
@@ -94761,3 +94761,41 @@ def _shared_living(rows, names: dict, limit: int):
 # can show fewer until the renewal.
 _LEADERS_KEPT = 12
 _PICKERS_KEPT = 9   # the same for the pickers: the route gives 5 at most
+
+
+# A 1v2 trio that plays on past its completed series gets a new series from the
+# reporter's request at the start of the next game. When the series' last report
+# is still on its way at that moment, that request is answered with the old
+# series, and the next game arrives under it when it is completed: recorded, and
+# until now without a reward. At the end of the file so that no line moves.
+def _ovt_played_on(series, games_recorded: int, in_window: bool):
+    """(whether a game recorded against this COMPLETED 1v2 series is paid its
+    per-game award, the reason when it is not; None for any other status).
+
+    The bounds are those of the next series the trio would have had: the series'
+    own room (the caller has held the report's room to it), the continuation's
+    window from its end, and at most OVT_SERIES_MAX_GAMES games beyond those its
+    score counts. `series` is the row under the caller's lock, `games_recorded`
+    counts the game in question too.
+
+    In a flagged room (hold_v2) every seat files, each under a report room of its
+    own, and only the report window, which is keyed by the game id, makes the
+    three reports one. So there a game is paid only inside the window. A game
+    that began while the series was live has a game id and gets there."""
+    if series["status"] != "completed":
+        return False, None
+    if series["invalidated_at"] is not None:
+        return False, "the completed series was taken back"
+    if series.get("hold_v2") and not in_window:
+        return False, "every seat of the room reports, and this report came outside the report window"
+    if not (series["photon_room_id"] or "").strip():
+        return False, "the completed series names no room"
+    ended = series["completed_at"]
+    if ended is None or (datetime.now(timezone.utc) - ended
+                         > timedelta(minutes=_CONTINUATION_WINDOW_MINUTES)):
+        return False, f"the series ended more than {_CONTINUATION_WINDOW_MINUTES} minutes ago"
+    beyond = games_recorded - series["solo_series_wins"] - series["duo_series_wins"]
+    if beyond > OVT_SERIES_MAX_GAMES:
+        return False, (f"{beyond} games are recorded beyond the series' score, "
+                       f"past the {OVT_SERIES_MAX_GAMES} of one more sitting")
+    return True, None
