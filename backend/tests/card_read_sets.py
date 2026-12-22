@@ -82,8 +82,10 @@ Why it is complete (the proof refuses rather than under-reads):
     measure name pattern;
   - variables are tracked per definition with reaching definitions
     (structural dominance kills only), parameters per function over every
-    call site, dict fields per key over the whole module: each merge is a
-    union, so imprecision only ever adds facts.
+    call site (a function that is one return statement: per call, so that a
+    helper two measures share does not give one of them the other's facts),
+    dict fields per key over the whole module: each merge is a union, so
+    imprecision only ever adds facts.
 Excluded by construction, and only these: the gate itself (_gate and
 covered, which enforce NEEDS); the record's coverage statement (the ok
 dict, which only the gate and the coverage counters read, and the incident
@@ -564,6 +566,19 @@ class Analysis:
                 raise Unsupported("no function " + key)
             self.built[key] = Fn(key, v[1], v[0]) if isinstance(v, tuple) else Fn(key, v)
         return self.built[key]
+
+    def _call_key(self, name, call, fn):
+        """The key a called function is followed under: its own name, or, when its
+        body is one return statement, a name of this call alone (its caller's key
+        and the place), which keeps the labels of one caller from another."""
+        node = self.fns[name]
+        body = [st for st in node.body if not (isinstance(st, ast.Expr) and isinstance(_const(st.value), str))]
+        if len(body) != 1 or not isinstance(body[0], ast.Return) or name + "@" in fn.key or name in GATE:
+            return name
+        key = "%s@%s:%d:%d" % (name, fn.key, call.lineno, call.col_offset)
+        if key not in self.built:
+            self.built[key] = Fn(key, node)
+        return key
 
     def _add(self, d, key, labels):
         cur = d.setdefault(key, set())
@@ -1572,8 +1587,9 @@ class Analysis:
                                    "the gate applied to what is not a measure row", ln)
                 return set()
             if n in self.fns and not isinstance(self.fns[n], tuple):
-                self._bind(n, node, fn, site, scopes)
-                return set(self.ret.get(n, set()))
+                key = self._call_key(n, node, fn)
+                self._bind(key, node, fn, site, scopes)
+                return set(self.ret.get(key, set()))
             if n in self.classes:
                 self._bind(n + ".__init__", node, fn, site, scopes)
                 return set()
@@ -1716,6 +1732,7 @@ class Analysis:
         missing = sorted(MEAS - set(self.sites))
         if missing:
             raise Unsupported("measures with no definition: %s" % missing)
+        followed = {key.split("@")[0] for key in self.reach}
         for key, v in self.fns.items():
             node = v[1] if isinstance(v, tuple) else v
             # row["b4..."] read as a value gives no measure its value; every other mention may, also
@@ -1725,7 +1742,7 @@ class Analysis:
                     if isinstance(n, ast.Subscript) and isinstance(n.ctx, ast.Load) and id(n) not in held}
             writes = any(isinstance(_const(n), str) and _const(n) in MEAS and id(n) not in read
                          for n in ast.walk(node))
-            if writes and key not in self.reach and key not in GATE:
+            if writes and key not in followed and key not in GATE:
                 raise Unsupported("%s names a measure and is not reachable" % key)
         for key in self.reach:
             for n in ast.walk(self._fn(key).node):
