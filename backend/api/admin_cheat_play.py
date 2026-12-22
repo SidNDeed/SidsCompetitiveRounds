@@ -184,8 +184,9 @@ def pl_blocking(games, day_list, shots, refused):
 # -- aim ----------------------------------------------------------------------------
 
 _PL_AIM_WIDTH = len(_pl_combat.SPEC["a1sum"][2])
-_PL_AIM_N, _PL_AIM_NO_SIGHT = (_pl_combat.IX["a1sum"][k] for k in ("n", "no_sight"))
+_PL_AIM_N, _PL_AIM_NO_SIGHT = _pl_combat.IX["a1sum"]["n"], _pl_combat.IX["a1sum"]["no_sight"]
 _PL_REFUSED = _pl_combat.IX["b5_tot"]["own_refused"]
+_PL_GUN_SPREAD, _PL_GUN_WIDTH = _pl_combat.GUN["spr"], len(_pl_combat.GUN)
 
 
 def _pl_aim_lost(row):
@@ -228,7 +229,7 @@ def pl_aim(games_played, rows):
         volleys += s[_PL_AIM_N]
         no_sight += s[_PL_AIM_NO_SIGHT]
         for e in _pl_load(r["guns"]) or ():
-            spr = e[_pl_combat.GUN["spr"]] if isinstance(e, list) and len(e) == len(_pl_combat.GUN) else None
+            spr = e[_PL_GUN_SPREAD] if isinstance(e, list) and len(e) == _PL_GUN_WIDTH else None
             if _pl_count(spr) is not None:
                 spreads.append(spr)
     state = pl_state(n_games, volleys)
