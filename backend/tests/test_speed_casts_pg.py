@@ -429,3 +429,133 @@ def test_an_acknowledgement_by_uuid_asks_the_key(monkeypatch, mark, call):
         conds = await _index_conditions(env, *sent[0])
         assert any(re.match(r"\(id = ", c) for c in conds), conds
     inv_pg.case(monkeypatch, body, prefix="spd")
+
+
+# == commit 4: BIGSERIAL ids ==================================================================
+
+BASE = 1000050      # int() reads "1_000_050" as this number
+
+
+def _bad_numbers(n):
+    """Texts that the server never prints for a BIGSERIAL id. Seven of them
+    are `n` to int()."""
+    return ["0%d" % n, "+%d" % n, " %d" % n, "%d\n" % n, "{:_}".format(n),
+            "".join(chr(0x0660 + int(d)) for d in str(n)), "%d " % n,
+            "%d.0" % n, "-%d" % n, "0", "abc", "9223372036854775808", "9" * 40]
+
+
+DM_STATE = ("SELECT id, delivered_at IS NOT NULL AS out, undeliverable AS und, attempts, claim_id"
+            "  FROM pending_dms ORDER BY id")
+# The three statements as they were before the change.
+DM_LOCK = "SELECT id FROM pending_dms WHERE id::text = ANY($1::text[]) ORDER BY id FOR NO KEY UPDATE"
+DM_SETTLE = ("UPDATE pending_dms u SET claim_id = NULL, claim_until = NULL, attempts = u.attempts + $3::int"
+             "  FROM unnest($1::text[], $2::uuid[]) AS s(sid, sclaim)"
+             " WHERE u.id::text = s.sid AND u.claim_id = s.sclaim"
+             "   AND u.delivered_at IS NULL AND NOT u.undeliverable AND u.cancelled_at IS NULL")
+DM_ACK = ("UPDATE pending_dms SET delivered_at = NOW(), undeliverable = $2, claim_id = NULL, claim_until = NULL"
+          " WHERE id::text = ANY($1::text[]) AND delivered_at IS NULL")
+
+
+async def _dms(env, n):
+    """`n` handed-out rows from BASE on: {id: claim}."""
+    p = await env.player()
+    claims = {BASE + k: uuid.UUID("0a1b2c3d-1111-4000-8000-%012d" % k) for k in range(n)}
+    for i, claim in claims.items():
+        await env.conn.execute(
+            "INSERT INTO pending_dms (id, steam_id, content, claim_id, claim_until)"
+            " VALUES ($1, $2, 'text', $3, NOW() + INTERVAL '5 minutes')", i, p.sid, claim)
+    return claims
+
+
+async def _dm_state(env):
+    return [tuple(r) for r in await env.conn.fetch(DM_STATE)]
+
+
+@pytest.mark.parametrize("und", [False, True], ids=["delivered", "undeliverable"])
+def test_the_dm_report_a_bad_id_beside_good_ones_marks_nothing_and_stops_nothing(monkeypatch, und):
+    """Three acknowledgements in one report: delivered, tried, not tried. In
+    each list the bad ids stand before the good one, so a claim that kept its
+    place when its id was left out would meet the wrong row."""
+    async def body(env):
+        env.mp.setenv("API_SECRET_KEY", KEY)
+        claims = await _dms(env, 6)
+        out, tried, idle, x, y, z = claims
+        lists = [_bad_numbers(x) + [str(out)], _bad_numbers(y) + [str(tried)], _bad_numbers(z) + [str(idle)]]
+        named = {**{i: str(claims[y]) for i in lists[1]}, **{i: str(claims[z]) for i in lists[2]},
+                 str(tried): str(claims[tried]), str(idle): str(claims[idle])}
+
+        await env.conn.execute("BEGIN")
+        try:                                      # the former statements, with the texts as they came
+            await env.conn.execute(DM_LOCK, [i for ids in lists for i in ids])
+            for ids, charge in ((lists[1], 1), (lists[2], 0)):
+                ids = [i for i in ids if i not in lists[0]]
+                await env.conn.execute(DM_SETTLE, ids, [named[i] for i in ids], charge)
+            await env.conn.execute(DM_ACK, lists[0], und)
+            want = await _dm_state(env)
+        finally:
+            await env.conn.execute("ROLLBACK")
+        assert want == [(out, True, und, 0, None), (tried, False, False, 1, None), (idle, False, False, 0, None),
+                        *((i, False, False, 0, claims[i]) for i in (x, y, z))]
+
+        report = main._PendingDmAck(dm_ids=lists[0], undeliverable=und, claims=named,
+                                    retry_ids=lists[1], not_attempted_ids=lists[2])
+        for answer in ({"acked": 1, "settled": 2}, {"acked": 0, "settled": 0}):     # the second is a replay
+            ans = await env.ok(lambda db: main.ack_pending_dms(report, x_internal_key=KEY, db=db))
+            assert ans.body == answer
+            assert await _dm_state(env) == want
+    inv_pg.case(monkeypatch, body, prefix="spd")
+
+
+def test_a_dm_report_of_bad_ids_alone_answers_as_a_report_that_matched_nothing(monkeypatch):
+    async def body(env):
+        env.mp.setenv("API_SECRET_KEY", KEY)
+        claims = await _dms(env, 1)
+        before = await _dm_state(env)
+        bad = _bad_numbers(BASE)
+        for req in (main._PendingDmAck(dm_ids=bad),
+                    main._PendingDmAck(dm_ids=[], retry_ids=bad, claims={i: str(claims[BASE]) for i in bad})):
+            ans = await env.ok(lambda db: main.ack_pending_dms(req, x_internal_key=KEY, db=db))
+            assert ans.body == {"acked": 0, "settled": 0}
+        assert await _dm_state(env) == before
+    inv_pg.case(monkeypatch, body, prefix="spd")
+
+
+def test_the_lfp_pings_a_bad_id_beside_good_ones_marks_nothing_and_stops_nothing(monkeypatch):
+    async def body(env):
+        env.mp.setenv("API_SECRET_KEY", KEY)
+        p = await env.player()
+        for i in (BASE, BASE + 1, BASE + 2):
+            await env.conn.execute("INSERT INTO lfp_pings (id, steam_id, expires_at)"
+                                   " VALUES ($1, $2, NOW() + INTERVAL '1 hour')", i, p.sid)
+        ids = _bad_numbers(BASE + 1) + [str(BASE), str(BASE + 2)]
+        want = await _changed(env, "lfp_pings", "posted_at",
+                              "UPDATE lfp_pings SET posted_at = NOW()"
+                              " WHERE id::text = ANY($1::text[]) AND posted_at IS NULL", ids)
+        assert want == {BASE, BASE + 2}
+        for acked in (2, 0):
+            ans = await env.ok(lambda db: main.ack_lfp_pings(main._LfpPingAck(ping_ids=ids), x_internal_key=KEY, db=db))
+            assert ans.body == {"acked": acked}
+            assert await _set(env, "lfp_pings", "posted_at") == want
+    inv_pg.case(monkeypatch, body, prefix="spd")
+
+
+def test_the_number_of_an_id_and_its_edges():
+    assert main._bigint_id("1") == 1
+    assert main._bigint_id("9223372036854775807") == 9223372036854775807
+    for bad in _bad_numbers(BASE) + ["", "null"]:
+        assert main._bigint_id(bad) is None, repr(bad)
+    assert main._bigint_pairs(["x", "7", "08", "9"], ["a", "b", "c", "d"]) == {"ids": [7, 9], "claims": ["b", "d"]}
+
+
+def test_the_dm_and_ping_statements_ask_the_key(monkeypatch):
+    async def body(env):
+        env.mp.setenv("API_SECRET_KEY", KEY)
+        report = main._PendingDmAck(dm_ids=["7"], retry_ids=["8"], claims={"8": str(_u(8))})
+        with _recording(env, "pending_dms") as dms, _recording(env, "UPDATE lfp_pings") as pings:
+            await env.ok(lambda db: main.ack_pending_dms(report, x_internal_key=KEY, db=db))
+            await env.ok(lambda db: main.ack_lfp_pings(main._LfpPingAck(ping_ids=["7"]), x_internal_key=KEY, db=db))
+        assert len(dms) == 3 and len(pings) == 1, (dms, pings)      # the lock pass, the settle, the ack
+        for statement, params in dms + pings:
+            conds = await _index_conditions(env, statement, params, "enable_hashjoin", "enable_mergejoin")
+            assert any(re.match(r"\(id = ", c) for c in conds), (statement, conds)
+    inv_pg.case(monkeypatch, body, prefix="spd")

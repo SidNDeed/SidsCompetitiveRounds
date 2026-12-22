@@ -48180,7 +48180,7 @@ _PENDING_DM_ACK_SQL = (
     "UPDATE pending_dms SET delivered_at = NOW(), undeliverable = :und, "
     "cancelled_at = CASE WHEN CAST(:und AS boolean) THEN cancelled_at END, "
     "claim_id = NULL, claim_until = NULL "
-    "WHERE id::text = ANY(:ids) AND delivered_at IS NULL")
+    "WHERE id = ANY(CAST(:ids AS bigint[])) AND delivered_at IS NULL")
 
 # Settlement of a hand-out that produced NO delivery. Called once per charge
 # bucket: 1 for a row the bot reached and could not send, 0 for a row a
@@ -48192,15 +48192,15 @@ _PENDING_DM_ACK_SQL = (
 # report and a report arriving after the row was handed out again both hit,
 # and neither can touch the later hand-out's state.
 _PENDING_DM_ACK_LOCK_SQL = (
-    "SELECT id FROM pending_dms WHERE id::text = ANY(CAST(:ids AS TEXT[]))"
+    "SELECT id FROM pending_dms WHERE id = ANY(CAST(:ids AS bigint[]))"
     " ORDER BY id FOR NO KEY UPDATE")
 _PENDING_DM_SETTLE_SQL = (
     "UPDATE pending_dms u "
     "   SET claim_id = NULL, claim_until = NULL, "
     "       attempts = u.attempts + CAST(:charge AS INTEGER) "
-    "  FROM unnest(CAST(:ids AS TEXT[]), CAST(:claims AS UUID[])) "
+    "  FROM unnest(CAST(:ids AS bigint[]), CAST(:claims AS UUID[])) "
     "         AS s(sid, sclaim) "
-    " WHERE u.id::text = s.sid AND u.claim_id = s.sclaim "
+    " WHERE u.id = s.sid AND u.claim_id = s.sclaim "
     "   AND u.delivered_at IS NULL AND NOT u.undeliverable "
     "   AND u.cancelled_at IS NULL")
 
@@ -48315,20 +48315,20 @@ async def ack_pending_dms(
     # and the ack's UPDATEs take. The settles and the ack touch no other row.
     every = list(dict.fromkeys([*ids, *(i for _c, sids, _s in buckets for i in sids)]))
     if every:
-        await db.execute(text(_PENDING_DM_ACK_LOCK_SQL), {"ids": every})
+        await db.execute(text(_PENDING_DM_ACK_LOCK_SQL), {"ids": _bigint_ids(every)})
     settled = 0
     for charge, sids, sclaims in buckets:
         if not sids:
             continue
         r0 = await db.execute(text(_PENDING_DM_SETTLE_SQL),
-                              {"ids": sids, "claims": sclaims,
+                              {**_bigint_pairs(sids, sclaims),
                                "charge": charge})
         settled += r0.rowcount or 0
     if not ids:
         await db.commit()
         return {"acked": 0, "settled": settled}
     res = await db.execute(text(_PENDING_DM_ACK_SQL),
-                           {"ids": ids, "und": bool(body.undeliverable)})
+                           {"ids": _bigint_ids(ids), "und": bool(body.undeliverable)})
     await db.commit()
     return {"acked": res.rowcount or 0, "settled": settled}
 
@@ -48502,8 +48502,8 @@ async def ack_lfp_pings(
         return {"acked": 0}
     res = await db.execute(text(
         "UPDATE lfp_pings SET posted_at = NOW(), undeliverable = :und "
-        "WHERE id::text = ANY(:ids) AND posted_at IS NULL"
-    ), {"ids": ids, "und": bool(body.undeliverable)})
+        "WHERE id = ANY(CAST(:ids AS bigint[])) AND posted_at IS NULL"
+    ), {"ids": _bigint_ids(ids), "und": bool(body.undeliverable)})
     await db.commit()
     return {"acked": res.rowcount or 0}
 
@@ -94309,3 +94309,25 @@ def _is_uuid_text(value: str) -> bool:
         return str(UUID(value)) == value
     except ValueError:
         return False
+
+
+def _bigint_id(value: str) -> int | None:
+    """The number of a BIGSERIAL id, or None for a text the server never prints
+    for one: int() alone also takes "007", "+7", " 7" and "7_0", and a number of
+    2**63 or more fits no bigint."""
+    if _re.fullmatch("[1-9][0-9]{0,18}", value) is None:
+        return None
+    number = int(value)
+    return number if number < 2 ** 63 else None
+
+
+def _bigint_ids(ids: list) -> list:
+    """The numbers of the ids that are one, in their order."""
+    return [n for n in map(_bigint_id, ids) if n is not None]
+
+
+def _bigint_pairs(ids: list, claims: list) -> dict:
+    """The settle's two binds, of one length: an id that is no number is left
+    out together with the claim that stands beside it."""
+    pairs = [(n, c) for n, c in zip(map(_bigint_id, ids), claims) if n is not None]
+    return {"ids": [n for n, _c in pairs], "claims": [c for _n, c in pairs]}
