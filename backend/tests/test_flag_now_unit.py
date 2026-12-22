@@ -3,6 +3,7 @@ rule set, the order the states are tested in, the words, and the page's
 sentence about findings of earlier rule sets. Rules, ids and keys are MADE UP."""
 
 import asyncio
+import json
 import os
 import sys
 import types
@@ -31,10 +32,25 @@ RS = types.SimpleNamespace(rev="rnew", rules=[
     _rule("made01"), _rule("made02", effect="note"), _rule("made03", window=5)])
 
 
+LO, HI = True, False                     # whom an item is about: the pair's lower id, or the higher
+
+
+def _ev(*sides, n=1, **more):
+    """Evidence with one item per side and the list of sides beside them; without sides, one item and no list."""
+    doc = {"items": [{"n": n + i} for i in range(len(sides) or 1)], **more}
+    return dict(doc, subject_is_lo=list(sides)) if sides else doc
+
+
+def _day(side, n=1):
+    """The evidence of a day: its item holds the word itself."""
+    return {"items": [{"subject_is_lo": side, "n": n}]}
+
+
 def _row(**over):
-    """A finding last produced under an earlier rule set, with no later fact."""
+    """A finding last produced under an earlier rule set, with no later fact, and a flag that holds its evidence."""
     row = {"flag_id": FLAG, "rule_id": "made01", "rules_rev": "rold", "scope": "game", "dedup_key": "k|lo|hi",
-           "has_marks": True, "unfound_rev": None, "later": False, "purged": False}
+           "has_marks": True, "unfound_rev": None, "later": False, "purged": False,
+           "details": _ev(LO), "flag_details": _ev(LO)}
     row.update(over)
     return row
 
@@ -60,8 +76,53 @@ def test_the_state_is_the_first_one_whose_fact_is_stored(over, want):
     assert fn.fn_state(_row(**over), RS, TODAY) == want
 
 
+WINDOW, MODE = "card win s|a|b|c|2026-01-19", "mode 2v2|p|2026-01-19"
+
+
+@pytest.mark.parametrize("flag,finding,key,found,unfound", [
+    # the flag's evidence, the finding's now; is it said of the flag that the rules find it, and that they do not?
+    (_ev(LO), _ev(LO), None, True, True),                       # an open flag holds what its finding holds
+    (_ev(LO), _ev(LO, n=7), None, True, True),                  # reviewed; the finding moved on, the same player
+    (_ev(LO), _ev(HI), None, False, False),                     # it came to name the other player
+    (_ev(HI), _ev(LO), None, False, False),
+    (_ev(LO), _ev(LO, HI), None, False, True),                  # it names one more; not found: both were answered for
+    (_ev(LO, HI), _ev(LO), None, False, False),                 # it names one of the two
+    (_ev(LO, HI), _ev(HI, LO, n=7), None, True, True),          # the order of the items is nothing
+    # a flag that names nobody: written before the items held names
+    (_ev(), _ev(LO), None, False, False),
+    (_ev(), _ev(LO, HI), None, False, True),
+    (_ev(), _ev(n=7), None, False, True),                       # no name in either: a mark means both were answered
+    (_ev(), _ev(), None, True, True),                           # and not judged again since: the same evidence
+    # both players, or not known which
+    (_ev(None), _ev(None), None, True, True),
+    (_ev(None), _ev(None, n=7), None, False, True),
+    (_ev(None), _ev(LO), None, False, False),
+    # a cut list: the items left out may name the other player
+    (_ev(LO, truncated=True), _ev(LO, truncated=True), None, True, True),
+    (_ev(LO, truncated=True), _ev(LO), None, False, False),
+    (_ev(LO), _ev(LO, truncated=True), None, False, True),
+    # a day's items
+    (_day(LO), _day(LO, 7), None, True, True),
+    (_day(LO), _day(HI), None, False, False),
+    # the key names the player
+    (_ev(), _ev(n=7), WINDOW, True, True),
+    (_ev(), _ev(n=7), MODE, True, True),
+    # what cannot be read
+    (None, _ev(LO), None, False, False), ([], _ev(LO), None, False, False), ({}, {}, None, False, True),
+    ({"items": [1]}, _ev(LO), None, False, False),
+    ({"items": [{}], "subject_is_lo": [LO, HI]}, _ev(LO), None, False, False),
+    (json.dumps(_ev(LO)), json.dumps(_ev(LO, n=7)), None, True, True)])       # as the driver gives it
+def test_what_is_said_of_a_flag_is_true_of_the_player_its_evidence_names(flag, finding, key, found, unfound):
+    row = _row(flag_details=flag, details=finding, **({} if key is None else {"dedup_key": key}))
+    again, gone = dict(row, rules_rev="rnew"), dict(row, unfound_rev="rnew", later=True)
+    assert fn.fn_state(again, RS, TODAY) == ("found" if found else "no_answer")
+    assert fn.fn_state(gone, RS, TODAY) == ("not_found" if unfound else "no_answer")
+    # lists purged since: still no answer, for the finding was judged under the loaded rules
+    assert fn.fn_state(dict(again, purged=True), RS, TODAY) == ("found" if found else "no_answer")
+
+
 @pytest.mark.parametrize("day,want", [
-    ("2026-01-16", "no_answer"),                 # five days read: the 16th to the 20th
+    ("2026-01-16", "no_answer"),                # five days read: the 16th to the 20th
     ("2026-01-15", "too_old"),
     ("not a day", "no_answer")])
 def test_a_sitting_is_too_old_only_before_the_days_its_rule_reads(day, want):
@@ -110,6 +171,17 @@ def test_the_reader_answers_by_flag_and_sends_nothing_it_does_not_need():
     assert len(sent) == 1 and sent[0][1] == {"ids": [FLAG, FLAG2]}
     assert _read([_row()], []) == ({}, [])
     assert _read([_row()], [FLAG], rs=None) == ({}, [])
+
+
+def test_a_flag_is_from_earlier_rules_when_its_own_evidence_is():
+    """The finding under a reviewed flag was produced again and names another player: the flag's evidence is still the
+    earlier rules'. Where the flag does not say, its finding's rule set stands for it."""
+    none = "No answer of the current rules is recorded here."
+    for flag, rev, words in ((_ev(LO, rules_rev="rold"), "rnew", none + " This flag is from earlier rules."),
+                             (_ev(LO, rules_rev="rnew"), "rnew", none), (_ev(LO), "rnew", none),
+                             (_ev(LO), "rold", none + " This flag is from earlier rules.")):
+        said, _sent = _read([_row(rules_rev=rev, flag_details=flag, details=_ev(HI))], [FLAG])
+        assert said == {FLAG: {"state": "no_answer", "words": words}}
 
 
 def test_a_flag_that_two_findings_name_gets_no_answer():

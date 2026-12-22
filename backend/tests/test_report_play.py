@@ -733,11 +733,12 @@ def added_statements(n):
 
 
 def check_added_statements():
-    """Three, and while they are not held the band's and the ranges' three, each after its own time limit, and the limit
-    put back after either. added_statements() empties the memory before each call."""
+    """Three, the seats' after its own limits, and while they are not held the band's and the ranges' three, each after
+    its own time limit, and the limit put back after either. added_statements() empties the memory before each call."""
     pl = report_play._rplay_pl
     want = [norm(s) for s in (main._REPORT_ROSTER_SQL, main._REPORT_COMBAT_RECORDS_SQL,
-                              main._rplay.RPLAY_SEATS_SQL, pl.PL_LIMIT_SQL, aim_normal.AN_SQL, pl.PL_LIMIT_SQL,
+                              main._rplay.RPLAY_LIMITS_SQL, main._rplay.RPLAY_SEATS_SQL,
+                              pl.PL_LIMIT_SQL, aim_normal.AN_SQL, pl.PL_LIMIT_SQL,
                               pl.PL_LIMIT_SQL, pl.PL_ONE_GAMES_SQL, pl.PL_LIMIT_SQL, pl.PL_USUAL_SQL,
                               pl.PL_LIMIT_SQL, pl.PL_ONE_AIM_SQL, pl.PL_LIMIT_SQL)]
     assert added_statements(1) == want
@@ -892,7 +893,8 @@ def test_the_statements_are_named_to_the_health_probe():
     assert report_play.RPLAY_STATEMENTS == {
         "seats": report_play.RPLAY_SEATS_SQL, "band": aim_normal.AN_SQL, "usual_games": pl.PL_ONE_GAMES_SQL,
         "usual_blocks": pl.PL_USUAL_SQL, "usual_aims": pl.PL_ONE_AIM_SQL}
-    assert " FROM " not in norm(pl.PL_LIMIT_SQL), "the one statement not named reads no row"
+    for sql in (pl.PL_LIMIT_SQL, report_play.RPLAY_LIMITS_SQL):
+        assert " FROM " not in norm(sql), "a statement that is not named reads no row"
     for sql in report_play.RPLAY_STATEMENTS.values():
         assert sql in main._SESSION_REPORT_STATEMENTS and "EXISTS (" + sql + ")" in main._SESSION_REPORT_PROBE
         assert "LATERAL" not in sql.upper()

@@ -10,12 +10,31 @@ The states, in the order they are tested (fn_state), and the fact behind each:
   gone        the finding's rule is not in the loaded set, or is only a note
               there;
   not_found   the finding was judged again under the loaded set and not found
-              (unfound_rev, written by seat_evidence.settle_unfound);
+              (unfound_rev, written by seat_evidence.settle_unfound), and that
+              answer covers the players the flag's evidence names;
   found       the finding was last produced under the loaded set
-              (rules_rev), and no later judging failed to produce it;
+              (rules_rev), no later judging failed to produce it, and it names
+              the players the flag's evidence names;
   too_old     the lists its game was judged from are purged, or its day is
               outside the days the rule reads;
-  no_answer   none of these.
+  no_answer   none of these; or one of the first two holds of the finding, and
+              the players do not agree or cannot be read.
+
+WHOSE ANSWER IT IS. A finding is one row per check and game (or pair and day).
+A reviewed flag keeps the evidence its verdict was given on, while the finding
+under it moves on and can come to name the other player only. So what is said
+of a flag is held against the players its own evidence names:
+  - an open flag is written again with its finding, holds the same items and
+    has the finding's answer;
+  - a card window and a 2v2 or FFA finding name their player in the key, which
+    never changes, so the items are not asked;
+  - a finding that turned to the other player and was then not found was
+    answered for that player alone: a flag about the first one has no answer.
+    A finding that names nobody is marked as not found only when the check
+    answered for both players, and that covers every flag of it;
+  - a flag written before the items held names does not say whom it is about.
+    Once reviewed it has no answer when the finding is produced again with
+    other evidence, and "not found" only where both players were answered for.
 
 No state at all (None) where nothing can be said: no rule set is loaded, the
 flag has no stored finding (the older detectors), or the table does not hold
@@ -34,6 +53,7 @@ import datetime as _fn_dt
 
 from sqlalchemy import text as _fn_text
 
+import seat_evidence as _fn_se
 from flag_evidence import flag_payload as _fn_flag_payload
 
 FN_GONE, FN_NOT_FOUND, FN_FOUND, FN_TOO_OLD, FN_NO_ANSWER = (
@@ -45,7 +65,7 @@ FN_WORDS = {
     FN_TOO_OLD: "Too old to judge again with the current rules.",
     FN_NO_ANSWER: "No answer of the current rules is recorded here.",
 }
-# Said after the last two, and only when the finding is of another rule set.
+# Said after the last two, and only when the flag's evidence is of another rule set.
 FN_EARLIER = "This flag is from earlier rules."
 
 # The findings of the flags `:ids`. `has_marks` says whether the row's table
@@ -54,8 +74,9 @@ FN_EARLIER = "This flag is from earlier rules."
 # not produce the finding came after the last one that did. `purged`: a record
 # of the finding's lane, in its game's room and of its pair, has lost its lists;
 # the lane is told by the form of the finding key (seat keys hold no space).
+# `details` is the finding's evidence as it stands, `flag_details` the flag's own.
 FN_FINDINGS_SQL = """
-SELECT s.flag_id, s.rule_id, s.rules_rev, s.scope, s.dedup_key,
+SELECT s.flag_id, s.rule_id, s.rules_rev, s.scope, s.dedup_key, s.details, f.flag_details,
        (s.j ? 'unfound_rev' AND s.j ? 'unfound_at') has_marks,
        s.j ->> 'unfound_rev' unfound_rev,
        COALESCE(CAST(s.j ->> 'unfound_at' AS timestamptz) >= s.computed_at, false) later,
@@ -82,10 +103,57 @@ SELECT s.flag_id, s.rule_id, s.rules_rev, s.scope, s.dedup_key,
                  AND GREATEST(e.seat_player_id, e.other_player_id) = GREATEST(m.player1_id, m.player2_id)
                  AND e.lists_purged_at IS NOT NULL) END purged
   FROM (SELECT x.flag_id, x.rule_id, x.rules_rev, x.scope, x.dedup_key, x.match_id, x.computed_at,
-               to_jsonb(x) - 'details' j
+               x.details, to_jsonb(x) - 'details' j
           FROM seat_evidence_findings x
          WHERE x.flag_id = ANY(CAST(:ids AS uuid[]))) s
+  LEFT JOIN flagged_matches f ON f.id = s.flag_id
   LEFT JOIN matches m ON m.id = s.match_id"""
+# What a flag holds unchanged of its finding's evidence (seat_evidence.review_flag_payload).
+FN_EVIDENCE = ("items", "subject_is_lo", "truncated")
+
+
+def _fn_doc(details) -> dict:
+    """Stored details as a dict, empty when they are none."""
+    details = _fn_se._jsonv(details)
+    return details if isinstance(details, dict) else {}
+
+
+def _fn_names(doc):
+    """The players the items of a document name (true: the pair's lower id), by
+    the reading the judging itself goes by (seat_evidence.whom_named); None when
+    an item names nobody, the list is cut, or it cannot be read."""
+    try:
+        return _fn_se.whom_named(doc)
+    except (AttributeError, TypeError, ValueError):
+        return None
+
+
+def _fn_key_names(dedup_key) -> bool:
+    """Whether the finding's key itself names its one player."""
+    return dedup_key.startswith("mode ") or _fn_se.window_player(dedup_key) is not None
+
+
+def _fn_found_covers(row) -> bool:
+    """Whether the finding is about the players the flag's evidence is about:
+    its key names them, it holds the same evidence, or both name the same."""
+    if _fn_key_names(row["dedup_key"]):
+        return True
+    flag, finding = _fn_doc(row["flag_details"]), _fn_doc(row["details"])
+    if flag.get("items") and all(flag.get(k) == finding.get(k) for k in FN_EVIDENCE):
+        return True
+    named = _fn_names(flag)
+    return named is not None and named == _fn_names(finding)
+
+
+def _fn_unfound_covers(row) -> bool:
+    """Whether the judging that did not find the finding answered for the
+    players the flag's evidence is about. It answered for those the finding
+    names, and for both where the finding names nobody (seat_evidence.judged_rules)."""
+    answered = _fn_names(_fn_doc(row["details"]))
+    if _fn_key_names(row["dedup_key"]) or answered is None or len(answered) == 2:
+        return True
+    named = _fn_names(_fn_doc(row["flag_details"]))
+    return named is not None and named <= answered
 
 
 def _fn_day_is_out(row, rule, today) -> bool:
@@ -112,9 +180,9 @@ def fn_state(row, rs, today):
     if rule is None or rule.effect != "flag":
         return FN_GONE
     if row["later"] and row["unfound_rev"] == rs.rev:
-        return FN_NOT_FOUND
+        return FN_NOT_FOUND if _fn_unfound_covers(row) else FN_NO_ANSWER
     if row["rules_rev"] == rs.rev and not row["later"]:
-        return FN_FOUND
+        return FN_FOUND if _fn_found_covers(row) else FN_NO_ANSWER
     if row["purged"] or _fn_day_is_out(row, rule, today):
         return FN_TOO_OLD
     return FN_NO_ANSWER
@@ -122,7 +190,7 @@ def fn_state(row, rs, today):
 
 def fn_words(state, rules_rev, rev) -> str:
     """The sentence of one state. A flag is said to be from earlier rules only
-    when its finding is (`rules_rev`, against the loaded `rev`)."""
+    when its evidence is (`rules_rev`, against the loaded `rev`)."""
     words = FN_WORDS[state]
     if state in (FN_TOO_OLD, FN_NO_ANSWER) and rules_rev != rev:
         words += " " + FN_EARLIER
@@ -143,7 +211,9 @@ async def fn_read(run, flag_ids, rs, today) -> dict:
     for fid, rows in by_flag.items():
         state = fn_state(rows[0], rs, today) if len(rows) == 1 else None
         if state is not None:
-            out[fid] = {"state": state, "words": fn_words(state, rows[0]["rules_rev"], rs.rev)}
+            # the rule set of the flag's own evidence; the finding's where the flag does not say
+            written = _fn_doc(rows[0]["flag_details"]).get("rules_rev") or rows[0]["rules_rev"]
+            out[fid] = {"state": state, "words": fn_words(state, written, rs.rev)}
     return out
 
 

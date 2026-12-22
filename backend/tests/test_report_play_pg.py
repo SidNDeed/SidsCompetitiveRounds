@@ -18,6 +18,7 @@ would count.
 """
 import asyncio
 import json
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -255,6 +256,115 @@ def test_a_slow_band_is_cut_at_its_own_time_and_the_limit_goes_no_further(monkey
             assert after == ("5s" if sql is whole else before), (before, after)
     finally:
         aim_normal._AN_CACHE.clear()
+
+
+# -- the limits of the seats statement -------------------------------------------------------
+
+SEATS = {"rp_ids": [G1, G2, G3, G4], "rp_n": 96}
+BEFORE = ("4s", "9s")                     # the lock and statement limits of the transaction the statement runs in
+
+
+async def _limits(db):
+    return tuple((await db.execute(text(
+        "SELECT current_setting('lock_timeout'), current_setting('statement_timeout')"))).one())
+
+
+async def _timed(db, rp, sql, params):
+    """The rows of one statement of rplay_rows and the seconds it took, in a transaction with limits of its own."""
+    await db.execute(text("SELECT set_config('lock_timeout', :lt, true), set_config('statement_timeout', :st, true)"),
+                     dict(zip(("lt", "st"), BEFORE)))
+    began = time.monotonic()
+    rows = await rp.rplay_rows(db, sql, params)
+    return rows, time.monotonic() - began
+
+
+HOLD = ("BEGIN", "SET LOCAL idle_in_transaction_session_timeout = '8s'",       # let go even if nobody asks it to
+        "LOCK TABLE seat_evidence IN ACCESS EXCLUSIVE MODE")
+
+
+async def _hold():
+    """Another session that holds the seat records' table."""
+    holder = await pg.asyncpg.connect(pg.PLAIN_DSN, server_settings={"search_path": pg._LAB["schema"]})
+    for sql in HOLD:
+        await holder.execute(sql)
+    return holder
+
+
+def check_held_table(rp):
+    """The statement gives a held table up after its own lock limit, and the transaction goes on."""
+    async def ask(db):
+        holder = await _hold()
+        try:
+            rows, took = await _timed(db, rp, rp.RPLAY_SEATS_SQL, SEATS)
+        finally:
+            await holder.close()
+        return rows, took, (await db.execute(text("SELECT 1"))).scalar()
+    rows, took, goes_on = _with_db(ask)
+    assert rows is None and goes_on == 1
+    assert took < 1.5, "a report waits longer than its lock limit for a held table"
+
+
+def check_slow_statement(rp):
+    rows, took = _with_db(lambda db: _timed(db, rp, "SELECT pg_sleep(4) AS seat_player_id", {}))
+    assert rows is None and took < 3.5, "a slow statement is not cut at its own limit"
+
+
+def check_limits_back(rp):
+    async def ask(db):
+        failed, _took = await _timed(db, rp, "SELECT 1 / 0 AS seat_player_id", {})
+        after_failure = await _limits(db)
+        rows, _took = await _timed(db, rp, rp.RPLAY_SEATS_SQL, SEATS)
+        return failed, after_failure, rows, await _limits(db)
+    failed, after_failure, rows, after_answer = _with_db(ask)
+    assert failed is None and len(rows) == 4
+    assert after_failure == BEFORE, "after a failure the limits stay on the report's transaction"
+    assert after_answer == BEFORE, "after an answer the limits stay on the report's transaction"
+
+
+LIMIT_MUTANTS = [
+    (check_held_table, '"lt": str(RPLAY_SEATS_LOCK_MS)', '"lt": "0"',
+     "a report waits longer than its lock limit for a held table"),
+    (check_slow_statement, '"st": str(RPLAY_SEATS_MS)', '"st": "0"', "a slow statement is not cut at its own limit"),
+    (check_limits_back, "await savepoint.rollback()", "pass",
+     "after an answer the limits stay on the report's transaction"),
+]
+
+
+@pytest.mark.parametrize("check", (check_held_table, check_slow_statement, check_limits_back),
+                         ids=lambda c: c.__name__)
+def test_the_seats_statement_has_limits_of_its_own(check):
+    check(report_play)
+
+
+@pytest.mark.parametrize("check, old, new, reason", LIMIT_MUTANTS, ids=[m[0].__name__ for m in LIMIT_MUTANTS])
+def test_a_mutant_of_those_limits_reds(check, old, new, reason):
+    with pytest.raises(AssertionError, match=reason):
+        check(trp.mutated(old, new))
+
+
+def test_the_route_answers_while_the_seat_records_are_held(monkeypatch, capsys):
+    """Another session holds the table: the report comes, with its counters and the combat record's values, and says
+    of the seat record's values that they are missing, without a word why. Were the statement to wait, the holder
+    would be ended first and the values would be there."""
+    async def _ok(request, steam_id, db):
+        return steam_id == STEAM[P]
+    monkeypatch.setattr(main, "_strict_steam_session_ok", _ok)
+    aim_normal._AN_CACHE.clear()
+    loop = asyncio.new_event_loop()                    # the holder's own: _report runs one for itself
+    try:
+        holder = loop.run_until_complete(_hold())
+        try:
+            env = pg._report(STEAM[P], match=G1, stats="1")
+        finally:
+            loop.run_until_complete(holder.close())
+    finally:
+        loop.close()
+        aim_normal._AN_CACHE.clear()
+    assert "[RPLAY-UNREAD] seats: " in capsys.readouterr().out
+    mine = env["games"][0]["blk"][0]
+    assert (mine["state"], mine["used"], mine["ref_state"], mine["refused"]) == ("ok", 5, "ok", 3)
+    assert (mine["hit_state"], mine["echo_state"]) == ("missing", "missing")
+    assert "hit_why" not in mine and "faced" not in mine
 
 
 def check_newest_fight():

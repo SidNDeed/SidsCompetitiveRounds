@@ -339,20 +339,21 @@ def test_a_reviewed_flag_keeps_the_details_its_verdict_was_given_on(live, pair, 
 
 # -- what is said of a flag ----------------------------------------------------------------------
 
-async def _by_hand(sm, lane, lo, hi, rule_id, rev, purged=False, scope="game", dedup=None):
-    """A flagged finding as an earlier rule set left it, with its lane's record."""
+async def _by_hand(sm, lane, lo, hi, rule_id, rev, purged=False, scope="game", dedup=None, evidence=None):
+    """A flagged finding as an earlier rule set left it, with its lane's record. `evidence`: what both hold."""
     key, mid, _room = await _game(sm, lane, lo, hi)
     if purged:
         assert await _exec(sm, "UPDATE %s SET lists_purged_at = now() WHERE stable_game_key = :k "
                                "AND seat_player_id = :s" % TABLE[lane], k=key, s=lo) == 1
     async with sm() as db:
         fid = (await lh._insert(db, "flagged_matches", {
-            "match_id": mid, "player_steam_ids": [S_A, S_B], "flag_reason": "review", "flag_details": '{"n": 1}',
-            "created_at": datetime.now(timezone.utc)}))["id"]
+            "match_id": mid, "player_steam_ids": [S_A, S_B], "flag_reason": "review",
+            "flag_details": evidence or '{"n": 1}', "created_at": datetime.now(timezone.utc)}))["id"]
         await db.execute(text(
             "INSERT INTO seat_evidence_findings (scope, dedup_key, rule_id, rules_rev, match_id, details, flag_id) "
-            "VALUES (:s, :k, :r, :rev, :m, CAST('{}' AS jsonb), :f)"),
-            {"s": scope, "k": dedup or _dedup(lane, key, lo, hi), "r": rule_id, "rev": rev, "m": mid, "f": fid})
+            "VALUES (:s, :k, :r, :rev, :m, CAST(:d AS jsonb), :f)"),
+            {"s": scope, "k": dedup or _dedup(lane, key, lo, hi), "r": rule_id, "rev": rev, "m": mid, "f": fid,
+             "d": evidence or "{}"})
         await db.commit()
     return fid, mid
 
@@ -374,7 +375,8 @@ def test_purged_lists_of_the_findings_own_lane_read_as_too_old(live, pair, lane)
 def test_a_flag_without_a_finding_or_without_a_rule_set_has_no_sentence(live, pair):  # noqa: F811
     async def go():
         sm = live.sm
-        fid, mid = await _by_hand(sm, "seat", pair.lo, pair.hi, RULES["seat"][0].id, REVS[0])
+        fid, mid = await _by_hand(sm, "seat", pair.lo, pair.hi, RULES["seat"][0].id, REVS[0],
+                                  evidence='{"items": [{"n": 1}]}')
         async with sm() as db:
             bare = (await lh._insert(db, "flagged_matches", {
                 "match_id": mid, "player_steam_ids": [S_A, S_B], "flag_reason": "made_up_reason",

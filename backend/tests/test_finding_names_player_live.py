@@ -148,6 +148,79 @@ def test_a_later_finding_about_the_other_player_keeps_the_first_ones_item(live, 
         assert g2["posted"] is not None and g3["posted"] == g2["posted"]
 
 
+async def _review(sm, fid):
+    assert await t._exec(sm, "UPDATE flagged_matches SET reviewed_at = now(), review_action = 'made_up' "
+                             "WHERE id = :i", i=fid) == 1
+
+
+@pytest.mark.parametrize("lane", LANES)
+@pytest.mark.parametrize("named", (True, False), ids=("lower id", "higher id"))
+@pytest.mark.parametrize("reviewed,states", [
+    (True, ["found", "found", "no_answer", "no_answer"]),
+    (False, ["found", "found", "found", "not_found"])], ids=("reviewed", "open"))
+def test_what_is_said_of_a_flag_is_said_of_the_player_its_evidence_names(live, pair, sets, lane, named,  # noqa: F811
+                                                                         reviewed, states):
+    """Found for one player, twice; then for the other alone; then not found, with an answer about the other alone.
+    A reviewed flag goes on showing the first player: the last two say nothing of that player. An open one shows
+    whom its finding names, and has its answer each time."""
+    lo, hi, rid = pair.lo, pair.hi, fu.RULE[lane]
+
+    def order(mine, theirs):
+        return (mine, theirs) if named else (theirs, mine)
+
+    async def go():
+        sm, out = live.sm, []
+        key, _mid, _room = await t._game(sm, lane, lo, hi)
+        dk = t._dedup(lane, key, lo, hi)
+        for rs, own, other in zip(sets + sets[:1], (HIGH, HIGH, FINE, None), (FINE, FINE, HIGH, FINE)):
+            await _say(sm, lane, key, lo, hi, *order(own, other))
+            await t._exec(sm, MOVED[lane], k=key)
+            await t._judge(sm, lane, key, lo, hi, rs)
+            f = await t._finding(sm, dk, rid)
+            if reviewed and not out:
+                await _review(sm, f["flag_id"])
+            flag = t.se._jsonv((await t._flag(sm, f["flag_id"]))["flag_details"])
+            out.append((_details(f)["subject_is_lo"], flag["subject_is_lo"], f["unfound_rev"],
+                        await t._said(sm, f["flag_id"], rs)))
+        return out
+    out = live.run(go())
+    assert [o[0] for o in out] == [[named], [named], [not named], [not named]]          # whom the finding names
+    assert [o[1] for o in out] == ([[named]] * 4 if reviewed else [o[0] for o in out])  # whom the flag shows
+    assert [o[2] for o in out] == [None, None, None, sets[0].rev]                       # the last one is marked
+    assert [o[3] for o in out] == states
+
+
+@pytest.mark.parametrize("lane", LANES)
+@pytest.mark.parametrize("own,other,reviewed,state", [
+    (HIGH, FINE, True, "no_answer"),           # found again, and now by name: nobody can tell it is the same player
+    (HIGH, FINE, False, "found"),              # the open flag is written again, with the name
+    (FINE, FINE, True, "not_found"),           # both players were answered for
+    (FINE, None, True, "no_answer")])
+def test_a_flag_from_before_the_names_is_said_no_more_of_than_is_known(live, pair, sets, lane, own,  # noqa: F811
+                                                                       other, reviewed, state):
+    """The finding and its flag as they were written before the items held names, then one judging."""
+    lo, hi, rid = pair.lo, pair.hi, fu.RULE[lane]
+
+    async def go():
+        sm = live.sm
+        key, _mid, _room = await t._game(sm, lane, lo, hi)
+        dk = t._dedup(lane, key, lo, hi)
+        await _say(sm, lane, key, lo, hi, HIGH, FINE)
+        await t._judge(sm, lane, key, lo, hi, sets[0])
+        f = await t._finding(sm, dk, rid)
+        assert await t._exec(sm, "UPDATE seat_evidence_findings SET details = details - 'subject_is_lo' "
+                                 "WHERE id = :i", i=f["id"]) == 1
+        assert await t._exec(sm, "UPDATE flagged_matches SET flag_details = flag_details - 'subject_is_lo' "
+                                 "- 'about_steam_ids' WHERE id = :i", i=f["flag_id"]) == 1
+        before = await t._said(sm, f["flag_id"], sets[0])
+        if reviewed:
+            await _review(sm, f["flag_id"])
+        await _say(sm, lane, key, lo, hi, own, other)
+        await t._judge(sm, lane, key, lo, hi, sets[1])
+        return before, await t._said(sm, f["flag_id"], sets[1])
+    assert live.run(go()) == ("found", state)  # before it is judged again flag and finding hold the same evidence
+
+
 @pytest.mark.parametrize("lower_first", (True, False), ids=("lower id first", "higher id first"))
 def test_a_flag_names_the_same_player_whoever_stands_first_in_the_match(live, pair, sets, lower_first):  # noqa: F811
     lo, hi, rid = pair.lo, pair.hi, fu.RULE["seat"]

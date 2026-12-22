@@ -293,12 +293,8 @@ def test_a_released_clients_report_is_stored_and_answered_as_before(played, monk
 
 def test_the_values_move_the_ten_columns_and_the_seen_part_only(played, monkeypatch):
     """The same two games, one with the five values: of all that a report
-    leaves, only the other side's seen columns and the report's seen part
-    (with its one word in `blk`) differ."""
+    leaves, only the other side's seen columns and the report's seen part differ."""
     without, told = _told(played, monkeypatch), _told(played, monkeypatch, **tsp.SENT)
-    for g in told["stats"]["games"] + without["stats"]["games"]:
-        for b in g.get("blk") or ():
-            b.pop("why", None)
     assert told["stats"]["games"][0].pop("seen") == [{"id": "OTHER", **tsp.PART}]
     assert _apart(without, told) == {"match": sorted("p2_" + k for k in tsp.SENT), "me": [], "other": [],
                                      "unlocked": False, "answer": False, "report": False, "stats": False}

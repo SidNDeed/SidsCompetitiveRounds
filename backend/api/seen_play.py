@@ -20,7 +20,10 @@ part per player who has such values and whose own four counters of that game
 are all NULL. A game without such a player has no `seen` key.
   {"id", "state": "seen", "shots", "hits", "used", "ok", "about"}
 A value that is NULL has no key. {"id", "state": "omit"} says the part did not
-fit under the body's bound. The values never enter `totals`.
+fit under the body's bound. The values never enter `totals`, and no other part
+of the answer changes beside them. They do not show why the player's own
+counters are missing: that word stands in `blk` where the server's own facts
+prove it (play_why.py), and nowhere else.
 
 This module has no import and runs no statement, and gives every name of its
 own a prefix: the route manifest folds a module's names into the fingerprint
@@ -87,26 +90,6 @@ def seenplay_parts(shown, game, *, reader, cpid, live):
             for name, pid in ((str(reader), str(cpid)), (other, theirs)) if pid in seen and live(name)]
 
 
-def seenplay_block_words(shown, parts):
-    """The game's `blk` list with the word "nomod" on each missing part of a
-    player who has a seen part, or None when nothing changes. A part that
-    itself shows the player had the mod in this game is left as it is: it has
-    a measured value of one of the player's own records, or a word that rests
-    on such a record or on a known build (lost, old, gone)."""
-    ids = {p["id"] for p in parts}
-    old = shown.get("blk")
-    if not isinstance(old, list):
-        return None
-
-    def had_mod(b):
-        return (any(b.get(k) in ("ok", "none") for k in ("hit_state", "ref_state", "echo_state"))
-                or any(b.get(k) in ("lost", "old", "gone") for k in ("why", "hit_why", "ref_why", "echo_why")))
-
-    new = [{**b, "why": "nomod"} if b.get("id") in ids and b.get("state") == "missing"
-           and not had_mod(b) else b for b in old]
-    return new if new != old else None
-
-
 def seenplay_attach(envelope, games, reader, cpid, *, live, max_bytes, wire_bytes):
     """The route's last step with stats=1: the seen parts on an envelope that
     is already fitted and already holds its other parts. No game is dropped.
@@ -132,13 +115,9 @@ def seenplay_attach(envelope, games, reader, cpid, *, live, max_bytes, wire_byte
             del shown["seen"]
         return envelope
     for shown, parts in reversed(todo):
-        new = {"seen": parts}
-        words = seenplay_block_words(shown, parts)
-        if words is not None:
-            new["blk"] = words
-        grow = sum(wire_bytes(new[k]) - wire_bytes(shown[k]) for k in new)
+        grow = wire_bytes(parts) - wire_bytes(shown["seen"])
         if size + grow > max_bytes:
             break
-        shown.update(new)
+        shown["seen"] = parts
         size += grow
     return envelope

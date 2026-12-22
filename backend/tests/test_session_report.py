@@ -267,6 +267,10 @@ class _NoopSavepoint:
     async def __aexit__(self, *exc):
         return False
 
+    async def rollback(self):
+        """report_play ends the seats' savepoint so; what the limits do then is
+        test_report_play_pg.py's to show."""
+
 
 class FakeDb:
     """Scripted read-only session. Each branch asserts the predicates the
@@ -352,6 +356,9 @@ class FakeDb:
             return _Res(self.play_band)
         if sql == " ".join(report_play._rplay_pl.PL_LIMIT_SQL.split()):
             return _Res([{"ms": params["ms"]}])
+        if sql == " ".join(report_play.RPLAY_LIMITS_SQL.split()):
+            assert params == {"lt": str(report_play.RPLAY_SEATS_LOCK_MS), "st": str(report_play.RPLAY_SEATS_MS)}
+            return _Res([])
         for name, one in report_play.RPLAY_STATEMENTS.items():
             if name.startswith("usual_") and sql == " ".join(one.split()):
                 return _Res(self.play_usual.get(name, ()))

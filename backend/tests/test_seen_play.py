@@ -354,9 +354,6 @@ def _check_apart(ask):
     bare = [_row(sr.M1, 0, seen=False), rows[1]]
     assert ask(rows) == ask(bare), "the body without stats=1 changed"
     got, want = ask(rows, stats="1"), ask(bare, stats="1")
-    for g in got["games"] + want["games"]:
-        for b in g.get("blk") or ():        # the one word that may differ (_check_words)
-            b.pop("why", None)
     assert got["games"][0].pop("seen")
     assert got == want, "a seen value stands outside the seen part"
 
@@ -365,10 +362,12 @@ def test_the_values_stand_in_the_seen_part_and_nowhere_else(route):
     _check_apart(route)
 
 
+ATTACHED = '        shown["seen"] = parts\n'          # the line that puts a game's parts in place
+
+
 def test_mutant_a_seen_value_in_the_totals_is_caught(route, monkeypatch):
     monkeypatch.setattr(main, "_seen_play", _mutant(
-        "        shown.update(new)\n",
-        "        shown.update(new)\n        shown['totals'].setdefault(parts[0]['id'], {})['shots'] = 41\n"))
+        ATTACHED, ATTACHED + "        shown['totals'].setdefault(parts[0]['id'], {})['shots'] = 41\n"))
     with pytest.raises(AssertionError, match="a seen value stands outside the seen part"):
         _check_apart(route)
 
@@ -439,53 +438,65 @@ def test_mutant_a_part_for_a_deleted_account_is_caught():
 
 
 def _check_words(mod):
-    """R-008's missing block part of the same player says "nomod". A part that
-    is not missing, the other player's part, and a part that itself shows the
-    player had the mod in this game stand as they are."""
-    def words(b_part):
-        a_part = {"id": sr.CALLER, "state": "missing"}
-        env, games = _world(n=1, blk=[a_part, {"id": sr.OPP, **b_part}])
-        out = _attach(mod, env, games)["games"][0]["blk"]
-        assert out[0] == a_part, "the other player's block part changed"
-        return {k: v for k, v in out[1].items() if k != "id"}
-    missing = {"state": "missing", "hit_state": "missing", "hit_why": "mode", "ref_state": "missing",
-               "echo_state": "missing", "card_state": "missing", "card_why": "card_blocks_not_recorded"}
-    for b_part in ({"state": "missing"}, missing, {**missing, "hit_why": "nomod"}):
-        assert words(b_part) == {**b_part, "why": "nomod"}, "nomod is missing"
-    for shown in ({"why": "lost"}, {"hit_why": "lost"}, {"ref_why": "old"}, {"echo_why": "gone"}):
-        assert words({**missing, **shown}) == {**missing, **shown}, "a proven word was overwritten"
-    for shown in ({"hit_state": "ok", "faced": 6, "absorbed": 1}, {"ref_state": "none", "refused": 0},
-                  {"echo_state": "ok", "echo": 2}):
-        assert words({**missing, **shown}) == {**missing, **shown}, "a record of the player's own was passed over"
-    for whole in ({"state": "ok", "used": 3, "ok": 1}, {"state": "none", "used": 0}, {"state": "omit"}):
-        assert words(whole) == whole, "a part that is not missing changed"
+    """A seen part shows that the player's own counters are missing, not why:
+    the block parts beside it stand as they came, with the word they had or
+    with none."""
+    missing = {"state": "missing", "hit_state": "missing", "ref_state": "missing", "echo_state": "missing",
+               "card_state": "missing", "card_why": "card_blocks_not_recorded"}
+    for b_part in ({"state": "missing"}, missing, {**missing, "hit_why": "mode"}, {**missing, "why": "nomod"},
+                   {**missing, "why": "lost"}, {**missing, "ref_state": "none", "refused": 0},
+                   {"state": "none", "used": 0}, {"state": "omit"}):
+        blk = [{"id": sr.CALLER, "state": "missing"}, {"id": sr.OPP, **b_part}]
+        env, games = _world(n=1, blk=blk)
+        (game,) = _attach(mod, env, games)["games"]
+        assert game["seen"][0]["state"] == "seen"                # control: the seen part is there
+        assert game["blk"] == blk, "a seen part gave a missing value a reason"
 
 
-def test_the_block_part_beside_a_seen_part_says_nomod():
+BLANKET = ATTACHED + '        for b in shown.get("blk") or ():\n            if b["state"] == "missing":\n' \
+                     '                b["why"] = "nomod"\n'
+
+
+def test_a_seen_part_gives_no_missing_value_a_reason():
     _check_words(seen_play)
 
 
-@pytest.mark.parametrize("old, new, says", [
-    ('{**b, "why": "nomod"}', "{**b}", "nomod is missing"),
-    ('("lost", "old", "gone")', '("lost", "old")', "a proven word was overwritten"),
-    ('for k in ("why", "hit_why", "ref_why", "echo_why")', 'for k in ("why",)', "a proven word was overwritten"),
-    ('b.get(k) in ("ok", "none")', 'b.get(k) in ("none",)', "a record of the player's own was passed over"),
-    ('and b.get("state") == "missing"', "and True", "a part that is not missing changed"),
-    ('if b.get("id") in ids', "if True", "the other player's block part changed")])
-def test_mutant_the_block_words_are_caught(old, new, says):
-    with pytest.raises(AssertionError, match=says):
-        _check_words(_mutant(old, new))
+def test_mutant_no_mod_said_of_every_missing_part_is_caught():
+    with pytest.raises(AssertionError, match="a seen part gave a missing value a reason"):
+        _check_words(_mutant(ATTACHED, BLANKET))
 
 
-def test_the_routes_own_block_part_says_nomod_beside_a_seen_part(route):
-    """report_play's part of the same player in the same answer: without a
-    seen part it has no word, beside one it says nomod; no other key moves."""
-    def parts(**row):
-        (game,) = route([_row(sr.M1, 0, **row)], stats="1")["games"]
-        return {p["id"]: p for p in game["blk"]}
-    bare, seen = parts(seen=False), parts()
-    assert bare[sr.OPP]["state"] == "missing" and "why" not in bare[sr.OPP]
-    assert seen == {**bare, sr.OPP: {**bare[sr.OPP], "why": "nomod"}}
+def _check_no_mod(monkeypatch, never):
+    """The route's block part of a player with a seen part: "nomod" for one the
+    mod never signed in for, no word for one who has used the mod, and the same
+    with and without the seen part."""
+    async def _ok(request, steam_id, db):
+        return steam_id == sr.CALLER
+    monkeypatch.setattr(main, "_strict_steam_session_ok", _ok)
+    monkeypatch.setattr(main, "_pstats_reader", ssr.Reader(own={sr.PID_A}))      # no record of the other player
+
+    def part(seen):
+        aim_normal._AN_CACHE.clear()
+        db = sr.FakeDb(matches=[_row(sr.M1, 0, seen=seen)], play_never={sr.PID_B} if never else ())
+        (game,) = sr._call(db, sr.CALLER, series=sr.SERIES, stats="1")["games"]
+        assert ("seen" in game) == seen
+        return next(p for p in game["blk"] if p["id"] == sr.OPP)
+    beside, alone = part(True), part(False)
+    assert beside["state"] == "missing"
+    assert beside.get("why") == ("nomod" if never else None), "no mod is said without a fact, or not with one"
+    assert beside == alone, "a seen part gave a missing value a reason"
+
+
+@pytest.mark.parametrize("never", (True, False), ids=("never signed in", "has used the mod"))
+def test_no_mod_is_said_only_of_a_player_the_mod_never_signed_in_for(monkeypatch, never):
+    _check_no_mod(monkeypatch, never)
+
+
+def test_mutant_no_mod_in_the_routes_answer_without_a_fact_is_caught(monkeypatch):
+    monkeypatch.setattr(main, "_seen_play", _mutant(ATTACHED, BLANKET))
+    _check_no_mod(monkeypatch, True)                             # control: here the fact is there
+    with pytest.raises(AssertionError, match="no mod is said without a fact"):
+        _check_no_mod(monkeypatch, False)
 
 
 # -- the lifetime totals ---------------------------------------------------------------------

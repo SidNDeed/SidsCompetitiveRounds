@@ -84,8 +84,17 @@ RPLAY_SEATS_SQL = (
     "WHERE rpm.id = ANY(CAST(:rp_ids AS uuid[])) "
     "ORDER BY rpm.id, rpe.seat_player_id, rpe.received_at DESC, rpe.id DESC LIMIT CAST(:rp_n AS integer)")
 
-# Every statement that reads a stored row. The usual ranges' own time limit
-# (admin_cheat_play.PL_LIMIT_SQL) reads none.
+# The limits of the seats statement, for its savepoint alone. The client gives a
+# report 20 seconds; the seat records may take 2 of them, as the band may, and
+# as the usual ranges may together. A read waits only for a lock that shuts the
+# whole table (a schema change takes one), and for that half a second is enough.
+RPLAY_SEATS_MS = 2000
+RPLAY_SEATS_LOCK_MS = 500
+RPLAY_LIMITS_SQL = ("SELECT set_config('lock_timeout', CAST(:lt AS text), true),"
+                    " set_config('statement_timeout', CAST(:st AS text), true)")
+
+# Every statement that reads a stored row. The two that set a time limit
+# (RPLAY_LIMITS_SQL, admin_cheat_play.PL_LIMIT_SQL) read none.
 RPLAY_STATEMENTS = {"seats": RPLAY_SEATS_SQL, "band": _rplay_an.AN_SQL,
                     "usual_games": _rplay_pl.PL_ONE_GAMES_SQL, "usual_blocks": _rplay_pl.PL_USUAL_SQL,
                     "usual_aims": _rplay_pl.PL_ONE_AIM_SQL}
@@ -237,13 +246,19 @@ def rplay_consts_version():
 async def rplay_rows(db, sql, params, limited=False):
     """The rows of one of RPLAY_STATEMENTS, or None when it failed. It runs in
     a savepoint, so a failure costs these parts and never the report that
-    released clients read. `limited`: under the time limit of rplay_time, and
-    the limit is put back as pl_games_usual puts it back."""
+    released clients read. It runs under RPLAY_SEATS_MS and RPLAY_SEATS_LOCK_MS,
+    and its savepoint is always rolled back, also when it was answered: that
+    puts back the two limits that stood before, and it wrote nothing.
+    `limited`: under the time limit of rplay_time instead, and after an answer
+    the page's own limit is set, as pl_games_usual sets it."""
     from sqlalchemy import text
     try:
-        async with db.begin_nested():
+        async with db.begin_nested() as savepoint:
             if not limited:
-                return (await db.execute(text(sql), params)).mappings().all()
+                await db.execute(text(RPLAY_LIMITS_SQL), {"lt": str(RPLAY_SEATS_LOCK_MS), "st": str(RPLAY_SEATS_MS)})
+                rows = (await db.execute(text(sql), params)).mappings().all()
+                await savepoint.rollback()
+                return rows
             rows = await _rplay_pl._pl_one_run(db, sql, params)
             await db.execute(text(_rplay_pl.PL_LIMIT_SQL), {"ms": str(_rplay_pl._pl_cp.CP_STATEMENT_TIMEOUT_MS)})
             return rows

@@ -1550,6 +1550,11 @@ def _band_statements():
     return [limit, _norm(aim_normal.AN_SQL), limit]
 
 
+def _seats_statements():
+    """What R-008's seats cost: their statement after its own limits, which the savepoint's rollback takes back."""
+    return [_norm(report_play.RPLAY_LIMITS_SQL), _norm(report_play.RPLAY_SEATS_SQL)]
+
+
 def test_ff_with_the_word_a_kept_ranked_1v1_set_costs_exactly_these_statements(ok_sessions):
     """C6: with stats=1 and kept ranked 1v1 games the route issues the plain
     report's statements, in order, then exactly these: the roster's, the one
@@ -1559,8 +1564,8 @@ def test_ff_with_the_word_a_kept_ranked_1v1_set_costs_exactly_these_statements(o
     asked, body = _statements(_LoaderDb, sr.CALLER, series=sr.SERIES, stats="1")
     assert [p["state"] for g in body["games"] for p in g["pstats"]] == ["ok", "ok"] * 3
     assert asked[:len(plain)] == plain, "F-F: the plain report's statements moved with the word"
-    assert asked[len(plain):] == [_norm(main._REPORT_ROSTER_SQL), _norm(main._REPORT_COMBAT_RECORDS_SQL),
-                                  _norm(report_play.RPLAY_SEATS_SQL)] + _band_statements() + _usual_statements(), \
+    assert asked[len(plain):] == [_norm(main._REPORT_ROSTER_SQL), _norm(main._REPORT_COMBAT_RECORDS_SQL)] \
+        + _seats_statements() + _band_statements() + _usual_statements(), \
         "F-F: the word did not cost exactly the roster, the loader, the seats, the band and the usual ranges"
 
 
@@ -1576,7 +1581,7 @@ def test_ff_without_the_word_or_for_another_mode_no_statement_more(ok_sessions, 
                       lambda db, stats, viewer, reader_, cpid, mode, games, bc, env: _aw(main._report_fit(env)))
             fit_only, _ = _statements(_LoaderDb, sr.CALLER, **sel)
         assert without == fit_only, ("F-F: a statement more without the word", sel)
-    for sel, more in (({"session": sr.SESSION}, [_norm(report_play.RPLAY_SEATS_SQL)]),
+    for sel, more in (({"session": sr.SESSION}, _seats_statements()),
                       ({"match": sr.TM1}, []), ({"sitting": sr.FFA1}, [])):
         without, _ = _statements(_LoaderDb, sr.CALLER, **sel)
         asked, _ = _statements(_LoaderDb, sr.CALLER, stats="1", **sel)
