@@ -32,6 +32,7 @@ import io
 import itertools
 import json
 import os
+import re
 import sys
 import textwrap
 import traceback
@@ -945,6 +946,7 @@ async def check_file_reports(db):
     long = "0123456789" * 30
     await report(db, by[0][0], w["pid"], now - h, reason="griefing", details=long)
     await report(db, by[1][0], w["pid"], now - 2 * h, "dismissed", reason="name", details="short")
+    await report(db, by[1][0], w["pid"], now - 3 * h, "actioned", reason="other", details="acted on")   # among the newest 20
     await report(db, by[2][0], w["pid"], now - 30 * d + h, "actioned")      # inside the 30 days
     await report(db, by[3][0], w["pid"], now - 30 * d - h)                  # and just before them
     await report(db, by[3][0], w["oid"], now - 3 * h, details="about another")
@@ -952,13 +954,14 @@ async def check_file_reports(db):
     for k in range(22):
         await report(db, by[0][0], w["pid"], now - 5 * h - k * h, details="r%d" % k)
     a = await pfile(db, w["sid"])
-    assert a["reports"][:2] == [{"at": ao.iso(now - h), "kind": "griefing", "text": long[:200]},
-                                {"at": ao.iso(now - 2 * h), "kind": "name", "text": "short"}], a["reports"][:2]
-    assert [x["text"] for x in a["reports"][2:]] == ["r%d" % k for k in range(18)], a["reports"]
+    assert a["reports"][:3] == [{"at": ao.iso(now - h), "kind": "griefing", "text": long[:200]},
+                                {"at": ao.iso(now - 2 * h), "kind": "name", "text": "short"},
+                                {"at": ao.iso(now - 3 * h), "kind": "other", "text": "acted on"}], a["reports"][:3]
+    assert [x["text"] for x in a["reports"][3:]] == ["r%d" % k for k in range(17)], a["reports"]
     assert a["reports_by_players"] == 3, a["reports_by_players"]
     listed = (await db.execute(text(player_reports.LIST_SQL), {"lim": 200, "off": 0})).mappings().all()
     mine = sorted((r for r in listed if r["reported_steam_id"] == w["sid"]), key=lambda r: r["created_at"], reverse=True)
-    assert len(mine) == 26 and {r["reporters_30d"] for r in mine} == {a["reports_by_players"]}, len(mine)
+    assert len(mine) == 27 and {r["reporters_30d"] for r in mine} == {a["reports_by_players"]}, len(mine)
     assert a["reports"] == [{"at": ao.iso(r["created_at"]), "kind": r["reason"], "text": r["details"][:200]}
                             for r in mine[:20]]
     assert a["mutes"] == a["bans"] == [], "a report stands among the bans or the mutes"
@@ -1146,6 +1149,7 @@ MUTANTS = [
         ("           AND pr.created_at > NOW() - (30 * INTERVAL '24 hours')", ""))],
     *[_m(check_file_reports, "SQL_FILE_RECORD", old, new) for old, new in (
         ("WHERE pr.reported_id = (SELECT rd.id FROM players rd WHERE rd.steam_id = CAST(:sid AS text))", "WHERE TRUE"),
+        ("WHERE pr.reported_id =", "WHERE pr.status <> 'actioned' AND pr.reported_id ="),
         ("ORDER BY pr.created_at DESC", "ORDER BY pr.created_at ASC"),
         ("pr.reason, pr.details", "pr.game_kind, pr.details"))],
     _m(check_file_reports, "REPORT_TEXT", 200, 201),
@@ -1361,20 +1365,52 @@ def test_the_whole_reads_control_without_the_hold_the_file_and_the_route_meet_th
 
 
 def _indexes_of(node, table, out, heap=None):
-    """Every (node type, index) of one plan that reads `table`; the index
-    nodes under a bitmap heap scan count for the heap's table."""
+    """Every (node type, index, index condition) of one plan that reads
+    `table`; the index nodes under a bitmap heap scan count for the heap's
+    table."""
     rel = node.get("Relation Name") or heap
     if rel == table and (node.get("Relation Name") or node.get("Index Name")):
-        out.append((node["Node Type"], node.get("Index Name")))
+        out.append((node["Node Type"], node.get("Index Name"), node.get("Index Cond", "")))
     for child in node.get("Plans", ()):
         _indexes_of(child, table, out, rel)
     return out
 
 
+def _whole_or_other(reads, index, conds):
+    """What is wrong with one statement's reads of a table: a read of the
+    table whole, a read by another index, and a read of `index` whose index
+    condition lacks one of `conds` (then it walks more of the index than the
+    rows it wants). Empty when every read is as asked."""
+    out = [r for r in reads if r[0] == "Seq Scan" or (r[1] or index) != index]
+    named = [r for r in reads if r[1] == index]
+    return out + [r for r in named if not all(re.search(c, r[2]) for c in conds)] + ([] if named else ["no " + index])
+
+
+def test_a_read_of_an_index_without_its_condition_is_named():
+    """The judge alone, on made plans: the index's name does not satisfy it."""
+    def reads(**node):
+        return _indexes_of({"Node Type": "Index Scan", "Relation Name": "t", "Index Name": "ix", **node}, "t", [])
+    conds = ("a = ", "b > ")
+    assert _whole_or_other(reads(**{"Index Cond": "((a = 1) AND (b > 2))"}), "ix", conds) == []
+    assert _whole_or_other(reads(), "ix", conds) == [("Index Scan", "ix", "")]
+    assert _whole_or_other(reads(**{"Index Cond": "(a = 1)", "Filter": "(b > 2)"}), "ix", conds)
+    assert _whole_or_other(reads(**{"Index Name": "other", "Index Cond": "((a = 1) AND (b > 2))"}), "ix", conds)
+    assert _whole_or_other(_indexes_of({"Node Type": "Seq Scan", "Relation Name": "t"}, "t", []), "ix", conds)
+    heap = {"Node Type": "Bitmap Heap Scan", "Relation Name": "t",
+            "Plans": [{"Node Type": "Bitmap Index Scan", "Index Name": "ix", "Index Cond": "((a = 1) AND (b > 2))"}]}
+    assert _whole_or_other(_indexes_of(heap, "t", []), "ix", conds) == []
+    del heap["Plans"][0]["Index Cond"]
+    assert _whole_or_other(_indexes_of(heap, "t", []), "ix", conds) == [("Bitmap Index Scan", "ix", "")]
+
+
 def test_the_reads_of_player_reports_go_through_407s_two_indexes(case, capsys):
     """20000 reports, 40 of them open, over 2000 players: the three
-    statements read player_reports through 407's two indexes and never
-    whole. The control: with an index dropped its statement leaves it."""
+    statements read player_reports through 407's two indexes, never whole,
+    and each index by its condition: the open status; the reported player and
+    the thirty days; the reported player. The mutants: the same statements
+    with the condition written so that no index can serve it are refused,
+    also where the plan may not read the table whole. The control: with an
+    index dropped its statement leaves it."""
     async def check(db):
         now, by_status, by_reported = await db_now(db), "ix_player_reports_status_time", "ix_player_reports_reported_time"
         await db.execute(text(
@@ -1401,16 +1437,33 @@ def test_the_reads_of_player_reports_go_through_407s_two_indexes(case, capsys):
             plan = (await raw).scalar()
             plan = (json.loads(plan) if isinstance(plan, str) else plan)[0]["Plan"]
             return sorted(set(_indexes_of(plan, "player_reports", [])), key=str)
-        blocks = ((ao.SQL_WAITING, by_status), (ao.SQL_FILE_NUMBERS, by_reported), (ao.SQL_FILE_RECORD, by_reported))
-        for sql, index in blocks:
+        opened, player_is, since = r"status\)?(::text)? = 'open'", r"reported_id = ", r"created_at > "
+        blocks = ((ao.SQL_WAITING, by_status, (opened,)), (ao.SQL_FILE_NUMBERS, by_reported, (player_is, since)),
+                  (ao.SQL_FILE_RECORD, by_reported, (player_is,)))
+        for sql, index, conds in blocks:
             got = await reads(sql)
             with capsys.disabled():
                 print("\nPLAN", index, got)
-            assert {i for _n, i in got if i} == {index} and "Seq Scan" not in {n for n, _i in got}, got
+            assert _whole_or_other(got, index, conds) == [], got
+        mutants = ((0, "WHERE status = 'open') rep", "WHERE status || '' = 'open') rep"),
+                   (1, "pr.reported_id = CAST(:pid AS uuid)",
+                    "CAST(pr.reported_id AS text) = CAST(CAST(:pid AS uuid) AS text)"),
+                   (1, "pr.created_at > NOW()", "pr.created_at + INTERVAL '0' > NOW()"),
+                   (2, "pr.reported_id = (SELECT rd.id", "CAST(pr.reported_id AS text) = (SELECT CAST(rd.id AS text)"))
+        for whole in ("on", "off"):
+            await db.execute(text("SET LOCAL enable_seqscan = " + whole))
+            for block, old, new in mutants:
+                sql, index, conds = blocks[block]
+                assert sql.count(old) == 1, old
+                got = await reads(sql.replace(old, new))
+                with capsys.disabled():
+                    print("\nPLAN MUTANT", whole, new[:50], got)
+                assert _whole_or_other(got, index, conds), ("a read without its condition passes", new, got)
+        await db.execute(text("SET LOCAL enable_seqscan = on"))
         for index in (by_status, by_reported):
             await db.execute(text("DROP INDEX " + index))
-        for sql, index in blocks:
-            assert index not in {i for _n, i in await reads(sql)}, index
+        for sql, index, _conds in blocks:
+            assert index not in {i for _n, i, _c in await reads(sql)}, index
     _go(case, check)
 
 
