@@ -6464,8 +6464,8 @@ async def queue_cleanup_loop():
                 # 1v1: settle catch-up only — a completed, non-reversed series
                 # whose bet-settle savepoint rolled back. Refunds for stalled/
                 # abandoned 1v1 series stay the _prune_stale_series job. One
-                # exception: a stake that a ban could not give back. No sweep
-                # reads it; the ban's record says how many there are.
+                # exception: a stake that a ban could not give back. No sweep of
+                # this file reads it; the ban's record says how many there are.
                 stranded_1v1 = (await db.execute(text("""
                     SELECT b.id AS bet_id, b.player_id, b.bet_on_player_id, b.amount,
                            b.odds_multiplier, rs.winner_id, rs.id AS series_id,
@@ -42033,8 +42033,8 @@ async def _return_stake_exactly(db: AsyncSession, player_id, amount,
     CLAIMS the stake with a conditional `UPDATE ... RETURNING` in THIS
     transaction, so the raise takes the claim down with it and the wager goes
     back to unsettled for the next pass to find. The ban is the exception
-    (`_refund_series_bets_each`): no later pass reads its void series, so the
-    ban's record and its answer say how many stakes stayed open.
+    (`_refund_series_bets_each`): only a tournament forfeit reads its void
+    series again, so its record and its answer say how many stakes stayed open.
 
     WHAT A REFUSAL COSTS IS THE THING TO JUDGE IT BY (#430), and it is not the
     same at the four kinds of call site. Each is named from a resolved caller
@@ -42117,7 +42117,9 @@ async def _refund_series_bets(db: AsyncSession, sid, reason: str = "refund_aband
     committed version, matches zero rows, and pays nothing. Only claimed
     rows are paid, in the same transaction as the claim. No new lock-order
     edge: the only rows locked are this series' bet rows plus each claimed
-    bettor's player row (below).
+    bettor's player row (below). The bets are locked first, in the order of
+    _refund_series_bets_each, so of two refunds of one series one waits for
+    the other; they do not each hold a bet that the other needs.
 
     Lifecycle r1 find 10: bettor player rows are paid in sorted player_id
     order so two concurrent REFUNDS over overlapping bettor sets cannot
@@ -42127,20 +42129,26 @@ async def _refund_series_bets(db: AsyncSession, sid, reason: str = "refund_aband
     aborts — the losing sweep retries next tick, a losing admin request
     surfaces its error; money moves at most once either way because the
     claim above already settled the rows."""
+    await db.execute(text(
+        "SELECT id FROM bets WHERE series_id = :sid AND settled_at IS NULL"
+        " ORDER BY player_id::text, id FOR NO KEY UPDATE"), {"sid": str(sid)})
     claimed = (await db.execute(text("""
         UPDATE bets
            SET settled_at = NOW(),
                payout = amount,          -- full stake returned
                settlement_kind = 'refunded'
          WHERE series_id = :sid AND settled_at IS NULL
-        RETURNING id, player_id, amount
+        RETURNING id, player_id, amount,
+                  (SELECT p.steam_id FROM players p WHERE p.id = bets.player_id) AS steam_id
     """), {"sid": str(sid)})).all()
     if not claimed:
         return 0
     # Raising here (service hold) rolls the claim back with the caller's
-    # transaction — same all-or-nothing contract the old shape had.
+    # transaction — same all-or-nothing contract the old shape had. The Steam
+    # ids too: the hold's own list of player ids can be an hour old.
     await _assert_no_service_subject(
-        db, affected_player_ids=[r.player_id for r in claimed])
+        db, affected_player_ids=[r.player_id for r in claimed],
+        affected_steam_ids=[r.steam_id for r in claimed])
     for r in sorted(claimed, key=lambda x: str(x.player_id)):
         # Aug 9 bet audit r1 find 3: atomic delta (an absolute write here
         # could clobber a concurrent stake debit and hand back gold twice).
@@ -42155,7 +42163,9 @@ async def _refund_series_bets(db: AsyncSession, sid, reason: str = "refund_aband
 async def _refund_series_bets_each(db: AsyncSession, sid, reason: str = "refund_abandoned") -> tuple:
     """_refund_series_bets for a caller that must go on when one stake cannot
     go back: a ban, which would otherwise answer with an error for as long as
-    one bettor's balance does not cover that bettor's stake.
+    one bettor's balance does not cover that bettor's stake; and the forfeit
+    of a tournament match whose series a ban ended, which would otherwise
+    hold the bracket for as long.
 
     The bettors in the same order (player_id as text, then the bet's id), each
     bet in its own savepoint: the claim, the balance and the ledger row stand
@@ -42163,18 +42173,21 @@ async def _refund_series_bets_each(db: AsyncSession, sid, reason: str = "refund_
 
     One refusal ends one bet only: a balance that does not cover the stake
     (StakeRefundRefused). That bet stays unsettled. No sweep of this file
-    reads the bets of an 'abandoned' series, so the printed line asks for an
-    operator. Every other error goes to the caller, the service hold among
-    them: it is asked for all bettors before the first write. Returns (how
-    many stakes went back, how many stayed open). Does not commit."""
+    reads the bets of an 'abandoned' series; only the forfeit of a tournament
+    match tries them once more (_apply_terminal_transitions in tournaments.py).
+    So the printed line asks for an operator. Every other error goes to the
+    caller, the service hold among them: it is asked for all bettors before
+    the first write. Returns (how many stakes went back, how many stayed
+    open). Does not commit."""
     open_bets = (await db.execute(text(
-        "SELECT id, player_id, amount FROM bets WHERE series_id = :sid AND settled_at IS NULL"
-        " ORDER BY player_id::text, id"
+        "SELECT b.id, b.player_id, b.amount, p.steam_id FROM bets b JOIN players p ON p.id = b.player_id"
+        " WHERE b.series_id = :sid AND b.settled_at IS NULL ORDER BY b.player_id::text, b.id"
     ), {"sid": str(sid)})).all()
     await _assert_no_service_subject(
-        db, affected_player_ids=[b.player_id for b in open_bets])
+        db, affected_player_ids=[b.player_id for b in open_bets],
+        affected_steam_ids=[b.steam_id for b in open_bets])
     paid = left_open = 0
-    for bet_id, player_id, amount in open_bets:
+    for bet_id, player_id, amount, _steam_id in open_bets:
         try:
             async with db.begin_nested():
                 claimed = (await db.execute(text(

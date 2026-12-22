@@ -2180,10 +2180,20 @@ async def _apply_terminal_transitions(db: AsyncSession, m: TournamentMatch, winn
     # refund fails, the terminal transition rolls back with it and the
     # sweep retries next tick — a visible conservative wedge beats a
     # silent re-strand.
+    # One exception: a series that a ban ended. The ban left open what a
+    # bettor's balance does not cover; that stake is tried once more here,
+    # and when it still cannot go back it stays open and the bracket goes on.
     if m.status in ("forfeit", "double_forfeit") and m.series_id is not None:
-        from main import _refund_series_bets
-        _n_refunded = await _refund_series_bets(
-            db, m.series_id, "refund_tournament_forfeit")
+        from main import _refund_series_bets, _refund_series_bets_each
+        _by_ban = (await db.execute(text(
+            "SELECT 1 FROM ranked_series WHERE id = :sid AND invalidation_reason = 'member_banned'"
+        ), {"sid": str(m.series_id)})).first()
+        if _by_ban is not None:
+            _n_refunded, _ = await _refund_series_bets_each(
+                db, m.series_id, "refund_tournament_forfeit")
+        else:
+            _n_refunded = await _refund_series_bets(
+                db, m.series_id, "refund_tournament_forfeit")
         if _n_refunded:
             print(f"[TOURNAMENT] refunded {_n_refunded} unsettled bet(s) on "
                   f"series {m.series_id} (match {m.id} -> {m.status})")
