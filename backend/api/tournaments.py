@@ -3514,7 +3514,7 @@ async def _ensure_next_tournament(db: AsyncSession) -> None:
     ))
     if (await db.execute(aaq)).scalars().first():
         return
-    last_async_q = select(Tournament).where(Tournament.kind == "async").order_by(Tournament.created_at.desc())
+    last_async_q = select(Tournament).where(Tournament.kind == "async").order_by(Tournament.created_at.desc()).limit(1)
     last_async = (await db.execute(last_async_q)).scalars().first()
     if last_async:
         # Safety net: never spawn within 24h of the prior creation, no matter
