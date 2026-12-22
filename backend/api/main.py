@@ -11060,9 +11060,9 @@ async def submit_match(report: MatchReport, request: Request, db: AsyncSession =
                 "                  AND m.ended_at > NOW() - (:w || ' minutes')::interval)) "
                 "LIMIT 1"
             ), {"a": p1.id, "b": p2.id, "w": str(SERIES_REUSE_WINDOW_MIN)})).first()
-            # Evidence rule 2 — opponent's mod is presence-LIVE right now.
-            if _recent_series_evidence is not None or _presence_is_online(_opp_steam):
-                _via = "live series" if _recent_series_evidence is not None else "presence"
+            # Evidence rule 2 — opponent's mod is presence-LIVE right now, by memory or, soon after a start, by the stored stamp.
+            if _recent_series_evidence is not None or _presence_is_online(_opp_steam) or await _presence_stored_after_start(db, _opp_steam):
+                _via = "live series" if _recent_series_evidence is not None else "presence" if _presence_is_online(_opp_steam) else "stored presence"
                 print(f"[MATCH] upgraded to ranked via {_via}: both mod users ranked-enabled, "
                       f"client reported casual (race) (room={report.photon_room_id} "
                       f"reporter={report.reported_by_steam_id})")
@@ -94296,3 +94296,22 @@ _CHEAT_TAB_BUILD = 1
 # build before it, which has no such route.
 # At the end of the file, so that no line key of this module moves.
 _PLAYER_REPORTS_BUILD = 1
+
+
+async def _presence_stored_after_start(db: AsyncSession, steam_id: str | None) -> bool:
+    """submit_match's evidence rule 2 while this process is too young for its
+    own presence map to say "not running" (_in_match_evidence_trustworthy):
+    the stored stamp players.presence_seen_at answers, when it is no older
+    than PRESENCE_TTL_SEC, the map's own limit. False without a read once
+    the process is old enough for the map to answer. The stamp is written
+    for a ping with a verified session only, so an account without one gets
+    False here."""
+    if not steam_id or _in_match_evidence_trustworthy():
+        return False
+    row = (await db.execute(text(
+        "SELECT 1 FROM players WHERE steam_id = :sid AND deleted_at IS NULL"
+        "   AND presence_seen_at > clock_timestamp()"
+        "       - make_interval(secs => CAST(:age AS double precision))"
+    ), {"sid": steam_id,
+        "age": PRESENCE_TTL_SEC})).first()
+    return row is not None
