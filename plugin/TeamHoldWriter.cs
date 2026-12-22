@@ -91,6 +91,11 @@ namespace CompetitiveRounds
                         {
                             Plugin.Log.LogInfo("[HOLD] game id unavailable (status " + st.ToString(CultureInfo.InvariantCulture)
                                 + "): no hold can open this game");
+                            // Only the master asked, so only it knows: told to
+                            // every seat, whose picks then wait for no record.
+                            if (string.Equals(CurrentRoom(), room, StringComparison.Ordinal) && PhotonNetwork.IsMasterClient
+                                && RoomProp(TeamHoldRules.KEY_TGID) == old)
+                                CasRoomProp(TeamHoldRules.KEY_TGNO, TeamHoldRules.NoIdValue(RoomProp(TeamHoldRules.KEY_TGNO)), null);
                             return;
                         }
                         if (!string.Equals(CurrentRoom(), room, StringComparison.Ordinal)) return;

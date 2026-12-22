@@ -73,6 +73,71 @@ namespace CompetitiveRounds.Stage2Harness
                 return All(Expect("entry", R.Entry0("g-7", 1, 2), null), Expect("late", R.RecordLate(0, 4.0, false), true),
                            Expect("in time", R.RecordLate(0, 3.9, false), false), Expect("arrived", R.RecordLate(0, 9, true), false));
             });
+            // The request for the game's id failed and the master told it: a
+            // deal starts at once, on every seat that reads the count. The
+            // count of an earlier game says nothing about this one, and a
+            // game that has its id waits for its record as ever.
+            Add("t4_no_id_deal_at_once", () =>
+            {
+                string one = R.NoIdValue(null), two = R.NoIdValue(one);
+                var got = Capture(() => R.DealGoes(1, false, R.NoIdTold(one, null, null), 0, 0));
+                return All(Expect("counts", one + "," + two, "1,2"), Expect("told", R.NoIdTold(one, null, null), true),
+                           Expect("starts at once", R.DealGoes(1, false, R.NoIdTold(one, null, null), 0, 0), true),
+                           ExpectLines(got, "[HOLD] no record this game slot=1"),
+                           Expect("told in the game after", R.NoIdTold(two, one, "g-7:g"), true));
+            });
+            Add("t4_no_id_other_game", () => All(
+                Expect("nothing told", R.NoIdTold(null, null, null), false),
+                Expect("the count of the last game", R.NoIdTold("1", "1", "g-7:g"), false),
+                Expect("this game has its id", R.NoIdTold("1", null, "g-7:s"), false)));
+            // The answer is still open: the deal waits 4 s, as before; the
+            // record ends the wait as soon as it is there.
+            Add("t4_id_open", () => All(
+                Expect("at once", R.DealGoes(1, false, false, 0, 0), false), Expect("3.9 s", R.DealGoes(1, false, false, 0, 3.9), false),
+                Expect("4 s", R.DealGoes(1, false, false, 0, 4.0), true), Expect("record at 2 s", R.DealGoes(1, true, false, 0, 2.0), true)));
+            // The id comes 2 s into a pick: the master builds the record then,
+            // once, and the waiting deal uses it. An id that comes too late
+            // for its owner builds nothing.
+            Add("t4_id_arrives", () =>
+            {
+                var b = new R.RecordBuild();
+                b.NoId(1, 0);
+                bool owing = b.Owing;
+                int early = b.Owed(1.9, false), at = b.Owed(2.0, true), again = b.Owed(2.1, true);
+                var late = new R.RecordBuild();
+                late.NoId(1, 0);
+                int tooLate = late.Owed(3.5, true);
+                return All(Expect("owing", owing && !b.Owing, true), Expect("no id yet", early, -1), Expect("the id is there", at, 1), Expect("once", again, -1),
+                           Expect("too late", tooLate, -1), Expect("nothing owed", new R.RecordBuild().Owed(0, true), -1));
+            });
+            // A build that failed is not a build: the phase stays due and the
+            // ledger is as it was; the next try builds, and then it is done.
+            Add("t4_failed_build", () =>
+            {
+                var b = new R.RecordBuild();
+                var spend = new FfaReadmitRules.SpendState(); spend.Ledger.Add("A");
+                string v1, v2;
+                var none = R.TryMasterOff(null, "g-7", 0, () => { spend.Ledger.Add("B"); return null; }, spend, out v1);
+                string after = string.Join(",", spend.Ledger);
+                if (v1 != null) b.Built("g-7:0");
+                bool due = b.Due("g-7:0");
+                var rec = R.TryMasterOff(null, "g-7", 0, () =>
+                {
+                    spend.Ledger.Add("B");
+                    var o = new FfaReadmitRules.FfaOfferRecord { Epoch = "g-7", Game = 0, Rule = 's' };
+                    var e = new FfaReadmitRules.OfferEntry { K = 1 }; e.Names.Add("C"); o.Entries[1] = e;
+                    return o;
+                }, spend, out v2);
+                if (v2 != null) b.Built("g-7:0");
+                return All(Expect("no record", none, null), Expect("ledger after the failure", after, "A"), Expect("still due", due, true),
+                           Expect("record", rec != null && v2 != null, true), Expect("ledger", string.Join(",", spend.Ledger), "A,B"),
+                           Expect("done", b.Due("g-7:0"), false), Expect("next phase", b.Due("g-7:1"), true));
+            });
+            // The glue: the owner's wait asks the rule with the id of this
+            // frame, the master marks a phase only after its value is there,
+            // a frame of the pick builds an owed record, a failed request is
+            // told under its own key.
+            Add("t4_pick_wired", () => Expect("wired", Stage2Replay.TeamHoldLoop.PickWired, true));
             Add("t43_tap_codec", () =>
             {
                 string g, card; int slot, k;

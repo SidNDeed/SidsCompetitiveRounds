@@ -321,6 +321,7 @@ namespace CompetitiveRounds
         [HarmonyPrefix]
         private static void Prefix()
         {
+            try { TeamHoldPick.OnGameOver(); } catch { }
             try { TeamHoldWriter.OnGameOver(); } catch { }
         }
     }

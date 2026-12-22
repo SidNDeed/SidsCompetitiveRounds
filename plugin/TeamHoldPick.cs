@@ -28,7 +28,19 @@ namespace CompetitiveRounds
 
         // ── KX5: the record (S4 steps 2, 3 and 6) ─────────────────────────
 
-        private static string _offBuiltFor, _spendG;
+        private static string _spendG;
+        private static readonly TeamHoldRules.RecordBuild _build = new TeamHoldRules.RecordBuild();
+        /// <summary>cr_tgno as it stood when the last game of this room ended.</summary>
+        private static string _noIdAtEnd;
+
+        /// <summary>The game-over edge, on every client.</summary>
+        internal static void OnGameOver() { _noIdAtEnd = TeamHoldWriter.RoomProp(TeamHoldRules.KEY_TGNO); }
+
+        private static bool NoId()
+        {
+            return TeamHoldRules.NoIdTold(TeamHoldWriter.RoomProp(TeamHoldRules.KEY_TGNO), _noIdAtEnd,
+                                          TeamHoldWriter.RoomProp(TeamHoldRules.KEY_TGID));
+        }
         private static readonly FfaReadmitRules.SpendState _spend = new FfaReadmitRules.SpendState();
         private static List<string> _preLedger = new List<string>();
         /// <summary>The deal index each listed slot was at when the phase's
@@ -106,17 +118,20 @@ namespace CompetitiveRounds
         /// record over the phase's picker set, built once per G and phase (or
         /// adopted when one is already readable), spent into the one ledger
         /// and published as cr_toff. Rule s when the shared engine runs this
-        /// game, rule p (its own roll over the deal's cards) when not.</summary>
+        /// game, rule p (its own roll over the deal's cards) when not. While
+        /// the game has no id the pick is owed its record (Tick builds it when
+        /// the id arrives); a build that failed is tried again at the next
+        /// DoPick of the phase.</summary>
         internal static void MasterRecord(int pickerId)
         {
             if (!PhotonNetwork.IsMasterClient || !Flagged()) return;
             var gm = GM_ArmsRace.instance;
             string g;
-            if (gm == null || !TeamHoldRules.GidStarted(TeamHoldWriter.RoomProp(TeamHoldRules.KEY_TGID), out g)) return;
+            if (gm == null) return;
+            if (!TeamHoldRules.GidStarted(TeamHoldWriter.RoomProp(TeamHoldRules.KEY_TGID), out g)) { _build.NoId(pickerId, Time.unscaledTime); return; }
             int phase = PhaseNow();
             string key = g + ":" + phase.ToString(CultureInfo.InvariantCulture);
-            if (_offBuiltFor == key) return;
-            _offBuiltFor = key;
+            if (!_build.Due(key)) return;
             ResetSpendFor(g);
             var pin = TeamHoldRules.PinFor(TeamHoldWriter.CurrentRoom());
             string mode = pin != null ? pin.Mode : null;
@@ -133,16 +148,17 @@ namespace CompetitiveRounds
                 manifest.Add(e.Key);
             var cc = CardChoice.instance;
             bool same = RoomRules.SameCards && FfaCardSequence.ActiveThisGame;
-            var rec = TeamHoldRules.MasterOff(Off(), g, phase, () =>
+            string v;
+            var rec = TeamHoldRules.TryMasterOff(Off(), g, phase, () =>
             {
                 var pool = same ? FfaCardSequence.OfferPoolNow() : RollPool(cc);
                 Func<string> roll = null;
                 if (cc != null) roll = () => { var o = cc.GetRandomCard(); return o != null ? o.name : null; };
                 return TeamHoldRules.BuildOff(g, phase, manifest, same, s => DealsOf(s) + 1, DeckOf, pool,
                                               same ? FfaCardSequence.SeqStateNow() : null, VanillaCardSequence.DealSize, roll, _spend);
-            });
-            string v = TeamHoldRules.EncodeOff(rec);
+            }, _spend, out v);
             if (v == null) { Plugin.Log.LogInfo(TeamHold.TAG + " no record for phase " + key); return; }
+            _build.Built(key);
             TeamHoldRules.AdoptOff(rec, _spend, null);
             NoteBase(rec);
             if (Off() != v) TeamHoldWriter.CasRoomProps(new Hashtable { { TeamHoldRules.KEY_TOFF, v } }, null, null);
@@ -262,6 +278,13 @@ namespace CompetitiveRounds
         {
             try
             {
+                string g;
+                int owed = !_build.Owing ? -1 : _build.Owed(Time.unscaledTime, TeamHoldRules.GidStarted(TeamHoldWriter.RoomProp(TeamHoldRules.KEY_TGID), out g));
+                if (owed >= 0) MasterRecord(owed);
+            }
+            catch (Exception ex) { Plugin.Log.LogWarning(TeamHold.TAG + " record: " + ex.Message); }
+            try
+            {
                 var cc = CardChoice.instance;
                 if (cc == null || !cc.IsPicking) { _donePickingFor = null; return; }
                 if (TeamHold.Cut == null || !Flagged()) return;
@@ -279,19 +302,20 @@ namespace CompetitiveRounds
 
         /// <summary>A present owner's deal waits for the record up to 4 s,
         /// then falls back to today with [HOLD] record late. Only when a
-        /// record source is bound (KX5): unbound, the deal is today's at once.</summary>
+        /// record source is bound (KX5): unbound, the deal is today's at once.
+        /// The same at once when the master told that this game has no id. The
+        /// id is read in every frame: it may arrive while the deal waits.</summary>
         internal static IEnumerator WaitRecord(IEnumerator inner, int slot)
         {
             double start = Time.unscaledTime;
-            string g;
-            TeamHoldRules.GidStarted(TeamHoldWriter.RoomProp(TeamHoldRules.KEY_TGID), out g);
             SeatDeckLog.Seat seat;
             int k = SeatDeckLog.TryGetSeat(slot, out seat) ? seat.Deals : 0;
             while (true)
             {
-                bool have = TeamHoldRules.Entry0(g, slot, k) != null;
-                if (have) break;
-                if (TeamHoldRules.RecordLateFor(slot, start, Time.unscaledTime, have)) break;
+                string g;
+                bool have = TeamHoldRules.GidStarted(TeamHoldWriter.RoomProp(TeamHoldRules.KEY_TGID), out g)
+                            && TeamHoldRules.Entry0(g, slot, k) != null;
+                if (TeamHoldRules.DealGoes(slot, have, NoId(), start, Time.unscaledTime)) break;
                 yield return null;
             }
             yield return inner;
@@ -316,7 +340,8 @@ namespace CompetitiveRounds
             _phaseKey = null;
             _granted.Clear();
             _donePickingFor = null;
-            _offBuiltFor = null;
+            _build.Reset();
+            _noIdAtEnd = null;
             _spendG = null;
             _spend.Reset();
             _preLedger = new List<string>();

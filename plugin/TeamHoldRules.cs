@@ -168,6 +168,22 @@ namespace CompetitiveRounds
 
         internal static string GidValue(string g, bool started) { return g + (started ? ":s" : ":g"); }
 
+        /// <summary>cr_tgno: the number of games of this room whose request
+        /// for an id failed, counted up by the master. A game that has no id
+        /// has no name either, so a seat tells this game's failure from an
+        /// earlier one by the count that stood when the last game ended.
+        /// cr_tgid is not touched.</summary>
+        internal const string KEY_TGNO = "cr_tgno";
+
+        internal static string NoIdValue(string old) { return I(Math.Max(0, ParseInt(old, 0)) + 1); }
+
+        /// <summary>The running game has no id and gets none.</summary>
+        internal static bool NoIdTold(string count, string atLastEnd, string tgid)
+        {
+            string g;
+            return !string.IsNullOrEmpty(count) && count != (atLastEnd ?? "") && !GidStarted(tgid, out g);
+        }
+
         // ── The classifier (S1 step 5) ─────────────────────────────────────
 
         /// <summary>What the classifier reads about a departure. The first
@@ -969,6 +985,51 @@ namespace CompetitiveRounds
             return late;
         }
 
+        /// <summary>Whether a present owner's deal starts now: with the
+        /// record, at once when this game has no id (then no record can come),
+        /// otherwise when the record is late.</summary>
+        internal static bool DealGoes(int slot, bool haveRecord, bool noId, double phaseStart, double now)
+        {
+            if (haveRecord) return true;
+            if (!noId) return RecordLateFor(slot, phaseStart, now, false);
+            SeatDeckLog.Emit("[HOLD] no record this game slot=" + I(slot));
+            return true;
+        }
+
+        /// <summary>The master's record building over a game: one record a
+        /// phase, a failed build does not count as one, and a pick that began
+        /// before the game's id was there is owed its record.</summary>
+        internal sealed class RecordBuild
+        {
+            /// <summary>An owed record is built only this long after the pick
+            /// began; the rest of RecordLateS is for its way to the owner.</summary>
+            internal const double OwedS = 3;
+            private string _builtFor;
+            private int _owed = -1;
+            private double _until;
+
+            internal void Reset() { _builtFor = null; _owed = -1; }
+
+            internal bool Owing { get { return _owed >= 0; } }
+
+            internal bool Due(string phaseKey) { return _builtFor != phaseKey; }
+
+            internal void Built(string phaseKey) { _builtFor = phaseKey; }
+
+            internal void NoId(int picker, double now) { _owed = picker; _until = now + OwedS; }
+
+            /// <summary>The picker whose record is to be built now, once, or -1.</summary>
+            internal int Owed(double now, bool idStarted)
+            {
+                if (_owed < 0) return -1;
+                int picker = _owed;
+                if (now > _until) { _owed = -1; return -1; }
+                if (!idStarted) return -1;
+                _owed = -1;
+                return picker;
+            }
+        }
+
         /// <summary>S4 step 6: one audit answer emits [HOLD] audit; it never
         /// changes what is applied.</summary>
         internal static void AuditLine(int slot, bool match)
@@ -1275,6 +1336,26 @@ namespace CompetitiveRounds
             var h = OffFor(held, g, phase);
             if (h != null) return h;
             return build != null ? build() : null;
+        }
+
+        /// <summary>MasterOff with its room value; null when either is
+        /// missing. A build that gives no value leaves the ledger as it was,
+        /// so trying again in the same phase spends no card twice.</summary>
+        internal static FfaReadmitRules.FfaOfferRecord TryMasterOff(string held, string g, int phase, Func<FfaReadmitRules.FfaOfferRecord> build,
+                                                                    FfaReadmitRules.SpendState spend, out string value)
+        {
+            var before = new List<string>(spend.Ledger);
+            value = null;
+            try
+            {
+                var rec = MasterOff(held, g, phase, build);
+                value = EncodeOff(rec);
+                return value != null ? rec : null;
+            }
+            finally
+            {
+                if (value == null) { spend.Ledger.Clear(); spend.Ledger.AddRange(before); }
+            }
         }
 
         /// <summary>Every client, as the record arrives (the master as it

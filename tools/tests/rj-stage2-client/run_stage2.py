@@ -32,7 +32,8 @@ REPO = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 PLUGIN = os.path.join(REPO, "plugin")
 PROJ = os.path.join(HERE, "Stage2Tests.csproj")
 FILES = {"seat": "SeatDeckLog.cs", "rules": "TeamHoldRules.cs", "net": "TeamHoldNet.cs",
-         "return": "TeamHoldReturn.cs", "writer": "TeamHoldWriter.cs", "watcher": "GameStateWatcher.cs"}
+         "return": "TeamHoldReturn.cs", "writer": "TeamHoldWriter.cs", "watcher": "GameStateWatcher.cs",
+         "pick": "TeamHoldPick.cs"}
 PROPS = {"seat": "SeatSource", "rules": "RulesSource", "net": "NetSource"}
 
 # Fixture name prefix per piece.
@@ -226,6 +227,34 @@ MUTANTS = [
     ("M4.6", "K4", "seat", [
         ("if (seat.Deals > k) { superseded = true; return false; }", "")],
      "t43_after_own_pick", "t43_before_phase"),
+    # K4, the pick of a game without an id, the late id and the failed build
+    # (lane-added).
+    ("M4.T1", "K4", "rules", [
+        ("if (!noId) return RecordLateFor(slot, phaseStart, now, false);", "return RecordLateFor(slot, phaseStart, now, false);")],
+     "t4_no_id_deal_at_once", "t4_id_open"),
+    ("M4.T2", "K4", "rules", [
+        ("return !string.IsNullOrEmpty(count) && count != (atLastEnd ?? \"\") && !GidStarted(tgid, out g);",
+         "return !string.IsNullOrEmpty(count) && !GidStarted(tgid, out g);")],
+     "t4_no_id_other_game", "t4_no_id_deal_at_once"),
+    ("M4.T3", "K4", "rules", [
+        ("internal void NoId(int picker, double now) { _owed = picker; _until = now + OwedS; }",
+         "internal void NoId(int picker, double now) { }")],
+     "t4_id_arrives", "t4_id_open"),
+    ("M4.T4", "K4", "rules", [
+        ("if (value == null) { spend.Ledger.Clear(); spend.Ledger.AddRange(before); }", "")],
+     "t4_failed_build", "t4_id_open"),
+    ("M4.T5", "K4", "pick", [
+        ("            if (!_build.Due(key)) return;\n", "            if (!_build.Due(key)) return;\n            _build.Built(key);\n")],
+     "t4_pick_wired", "t4_id_open"),
+    ("M4.T6", "K4", "pick", [
+        ("                if (owed >= 0) MasterRecord(owed);\n", "")],
+     "t4_pick_wired", "t4_id_open"),
+    ("M4.T7", "K4", "pick", [
+        ("DealGoes(slot, have, NoId(), start, Time.unscaledTime)", "DealGoes(slot, have, false, start, Time.unscaledTime)")],
+     "t4_pick_wired", "t4_id_open"),
+    ("M4.T8", "K4", "writer", [
+        ("CasRoomProp(TeamHoldRules.KEY_TGNO, TeamHoldRules.NoIdValue(RoomProp(TeamHoldRules.KEY_TGNO)), null);", "{ }")],
+     "t4_pick_wired", "t4_id_open"),
     # K5, S5
     ("M5.2", "K5", "rules", [
         ("case DcKind.Floor: r.Add(ExpiryOp.ReportFloor); break;",
@@ -819,6 +848,20 @@ def end_runs_wired(writer):
             and in_order(leave, "if (EndRuns(p))\n", "return true;", "if (!Classify(p)) return false;", "new TeamHoldRules.DropCut"))
 
 
+def pick_wired(pick, writer):
+    """The pick's glue asks TeamHoldRules.DealGoes, RecordBuild and NoIdTold."""
+    record = extract_member(pick, "internal static void MasterRecord(int pickerId)")
+    tick = extract_member(pick, "internal static void Tick()")
+    wait = extract_member(pick, "internal static IEnumerator WaitRecord(")
+    start = extract_member(writer, "internal static void OnGameStart()")
+    return (in_order(record, "_build.NoId(pickerId, Time.unscaledTime); return; }", "if (!_build.Due(key)) return;\n",
+                     "TeamHoldRules.TryMasterOff(", "if (v == null)", "_build.Built(key);\n")
+            and record.count("_build.Built(") == 1
+            and in_order(tick, "int owed = !_build.Owing ? -1 : _build.Owed(", "if (owed >= 0) MasterRecord(owed);\n")
+            and in_order(wait, "while (true)", "TeamHoldRules.GidStarted(", "TeamHoldRules.DealGoes(slot, have, NoId(), start, Time.unscaledTime)")
+            and in_order(start, "if (!TeamHoldNet.TryParseGameStart(st, body, out g))", "CasRoomProp(TeamHoldRules.KEY_TGNO,", "return;"))
+
+
 def gen_production(overrides):
     def read(key):
         with open(overrides.get(key, os.path.join(PLUGIN, FILES[key])), encoding="utf-8-sig") as f:
@@ -850,11 +893,13 @@ internal static partial class TeamHoldLoop {
 internal static bool SurvivorWired = %s;
 internal static bool ToldEndWired = %s;
 internal static bool EndRunsWired = %s;
+internal static bool PickWired = %s;
 %s
 }
 }
 """ % (str(activation_wired).lower(), "\n".join(members), str(survivor_wired).lower(),
-       str(told_end_wired(writer)).lower(), str(end_runs_wired(writer)).lower(), "\n".join(loop)) + gameover_report_source(read("watcher"))
+       str(told_end_wired(writer)).lower(), str(end_runs_wired(writer)).lower(),
+       str(pick_wired(read("pick"), writer)).lower(), "\n".join(loop)) + gameover_report_source(read("watcher"))
 
 def build(work, tag, overrides):
     out = os.path.join(work, tag)
