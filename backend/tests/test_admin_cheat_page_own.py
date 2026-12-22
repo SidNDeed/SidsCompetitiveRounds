@@ -585,10 +585,27 @@ def test_what_is_stored_per_utc_day_is_read_by_utc_days(loaded, monkeypatch):
     night = dt.datetime(2026, 12, 20, 20, tzinfo=HERE.tzinfo)              # 04:00 UTC on the 21st
     world = _late_world()
     body = fa._run(pl.build_play(fa._DB(world), {"id": A1, "days": 7}, now=night))
-    assert [d.isoformat() for d in (asked[0][0], asked[0][-1])] == ["2026-12-15", "2026-12-21"]
+    assert [d.isoformat() for d in (asked[0][0], asked[0][-1])] == ["2026-12-14", "2026-12-21"]
     (binds,) = world.ran(pl.PL_GAMES_SQL)
     assert (binds["off"], binds["since"].isoformat()) == (-480, "2026-12-14T00:00:00-08:00")
     assert (body["findings_daily"]["days"][-1], body["utc_offset_min"]) == ("2026-12-20", -480)
+
+
+@pytest.mark.parametrize("n_days,minutes,hour,first,last", [
+    (1, -480, 20, "2026-12-20", "2026-12-21"), (1, -480, 10, "2026-12-20", "2026-12-20"),
+    (1, 660, 20, "2026-12-19", "2026-12-20"), (1, 660, 9, "2026-12-19", "2026-12-19"),
+    (7, 0, 20, "2026-12-14", "2026-12-20")])
+def test_the_draws_are_of_every_utc_day_the_window_touches(loaded, monkeypatch, n_days, minutes, hour, first, last):
+    """In the evening behind UTC the window began on the UTC day before: its draws are in the answer too."""
+    loaded(_plain_rule())
+    asked = []
+
+    async def luck(db, pid, state, rs, days, *a):
+        asked.append([d.isoformat() for d in days])
+    monkeypatch.setattr(pl, "_pl_luck", luck)
+    now = dt.datetime(2026, 12, 20, hour, tzinfo=dt.timezone(dt.timedelta(minutes=minutes)))
+    fa._run(pl.build_play(fa._DB(_World()), {"id": A1, "days": n_days}, now=now))
+    assert (asked[0][0], asked[0][-1]) == (first, last)
 
 
 def test_a_note_that_is_a_finding_of_its_own_has_its_days(loaded):

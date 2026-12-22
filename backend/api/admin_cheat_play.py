@@ -27,8 +27,8 @@ window and stand (admin_cheat_page._PLAYER_WINDOW), the newest PL_GAMES_MAX of
 them (`games_capped` says when there were more). A record is a game's by the
 lane's own attachment, as _records_sql of that module states it. Two blocks
 have another window and say so: `build.all_time`, and `findings_daily` (the
-cheats read's fixed days). `luck` reads the per-day sums of the window's UTC
-days, whatever clock the read's own days go by (admin_cheat_page.cp_clock);
+cheats read's fixed days). `luck` reads the per-day sums of every UTC day the
+window touches, whatever clock the read's own days go by (admin_cheat_page.cp_clock);
 those sums are kept per UTC day, not per game, so a game invalidated later is
 still in them.
 
@@ -815,8 +815,10 @@ async def build_play(db, args, now=None):
     # what is stored per UTC day (the draws, the aim band's days) or held for every reader (the usual ranges)
     # is read by the UTC clock
     utc = now.astimezone(_pl_cp._dt.timezone.utc)
-    utc_days = list(reversed(_pl_cp._day_list(days, utc)))
     window = {"pid": pid, "since": _pl_cp._since(days, now), "now": now}
+    # from the UTC day in which the window begins, so that no day of the window is left out
+    touched = (utc.date() - _pl_cp.cp_day(window["since"])).days + 1
+    utc_days = list(reversed(_pl_cp._day_list(touched, utc)))
     games = await _pl_cp._cp_rows(db, PL_GAMES_SQL, dict(window, lim=PL_GAMES_MAX, off=_pl_cp.cp_offset(now)))
     played = int(games[0]["total"]) if games else 0
     # `read`: the games every measure below is out of (games_played of each block)
