@@ -51,7 +51,12 @@ import team_pairs as tp
 
 # How far apart two players' start times of ONE 2v2 game may lie, in seconds.
 # None: only the reporter's own record is tied to a 2v2 game.
-START_APART_S = 60
+# All seats of one game open their record at its first fight; a seat that comes back
+# to a running game opens one at that moment. Between any moment of a game and the first fight of the next one
+# every player picks a card, which takes longer than this. So a record that was
+# opened in one game is never this near to another game's start. A wider window
+# would tie a returned player's record to the next game of the room.
+START_APART_S = 5
 GAME_DAYS = 14                 # a record not tied by then is deleted, and no game is opened later
 LATE_WAIT_DAYS = 7             # the client deletes a queued record after seven days
 LIST_DAYS = se.LIST_RETENTION_DAYS

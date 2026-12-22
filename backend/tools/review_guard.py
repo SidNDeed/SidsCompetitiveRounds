@@ -255,7 +255,7 @@ PINNED = {
     # the modes whose findings may be posted: none (mode_evidence's text)
     ("mode_evidence", "MODE_POSTS"): (),
     # the pair lane: the start-time rule of a 2v2 game, terms, time shares and sizes
-    ("team_attach", "START_APART_S"): 60,
+    ("team_attach", "START_APART_S"): 5,
     ("team_attach", "GAME_DAYS"): 14,
     ("team_attach", "LATE_WAIT_DAYS"): 7,
     ("team_attach", "STEP_S"): 60,

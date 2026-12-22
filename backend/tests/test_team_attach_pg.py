@@ -269,6 +269,16 @@ def check_a_2v2_record_is_tied_by_its_start(w):
     assert w.tied() == {r["A1"]: g1, r["B1"]: g1, r["A2"]: g2, r["B2"]: g2}
 
 
+def check_a_record_opened_on_a_return_stays_untied(w):
+    g1, g2 = w.game("2v2", "tm_x_120000_r3"), w.game("2v2", "tm_x_121020_r3")
+    a1 = w.record("2v2", "tm_x_120000", "A", ["B"], 100000)
+    a2 = w.record("2v2", "tm_x_121020", "A", ["B"], 720000)
+    w.record("2v2", "tm_x_120950", "B", ["A"], 714000)      # back in the first game, 6 s before the second
+    w.attach()
+    assert w.tied() == {a1: g1, a2: g2}
+    assert w.row(g2)["states"][w.ids["B"]]["combat"] != "given"
+
+
 def check_a_tied_record_is_never_moved(w):
     g = w.game("ffa", "ffa_x_r7")
     rid = w.record("ffa", "ffa_x_000007", "A", ["B"])
@@ -793,7 +803,8 @@ MUTANTS = [
      "an_ffa_record_is_tied_by_the_games_number"),
     ("slots-unread", "COALESCE(other_player_id = ANY(CAST(:players AS uuid[])), false)",
      "(CAST(:players AS uuid[]) IS NOT NULL)", "an_ffa_record_is_tied_by_the_games_number"),
-    ("anchor-alone", "START_APART_S = 60", "START_APART_S = None", "a_2v2_record_is_tied_by_its_start"),
+    ("anchor-alone", "START_APART_S = 5\n", "START_APART_S = None\n", "a_2v2_record_is_tied_by_its_start"),
+    ("wide-start", "START_APART_S = 5\n", "START_APART_S = 60\n", "a_record_opened_on_a_return_stays_untied"),
     ("tied-again", " WHERE id = ANY(CAST(:ids AS bigint[])) AND match_id IS NULL\")",
      " WHERE id = ANY(CAST(:ids AS bigint[]))\")", "a_tied_record_is_never_moved"),
     ("casual-opened", "\" WHERE m.is_ranked IS TRUE AND m.invalidated_at IS NULL AND l.invalidated_at IS NULL \"",

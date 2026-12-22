@@ -57,6 +57,17 @@ def check_a_start_time_must_lie_near_the_anchor():
     assert ids(ta.fits_2v2(game(), [game()], records, 60)) == [1, 2]
 
 
+def check_a_record_opened_on_a_return_is_not_the_next_games():
+    """B comes back to g1 half a minute before g2 begins, and B's own record of g2 is missing. Also the other way
+    round: the reporter comes back, so g1 carries that late start, and g2 has no record of its reporter."""
+    games = [game(), game("g2", key="room_121020")]
+    records = [rec(1, A, "room_120000", 100000), rec(2, A, "room_121020", 720000), rec(3, B, "room_120950", 690000)]
+    assert [ids(ta.fits_2v2(g, games, records, ta.START_APART_S)) for g in games] == [[1], [2]]
+    games = [game(key="room_120950"), game("g2", key="room_121020")]
+    records = [rec(1, A, "room_120950", 690000), rec(2, B, "room_121020", 720000), rec(3, C, "room_121021", 721000)]
+    assert [ids(ta.fits_2v2(g, games, records, ta.START_APART_S)) for g in games] == [[1], []]
+
+
 def check_a_record_near_two_games_belongs_to_neither():
     games = [game(), game("g2", key="room_120100")]
     records = [rec(1, A, "room_120000", 5000), rec(2, A, "room_120100", 25000), rec(3, B, "room_120001", 15000)]
@@ -291,6 +302,8 @@ ATTACH, PAIR, PAIRS = "team_attach", "rule_pair", "team_pairs"
 MUTANTS = [
     ("ffa-anyone", ATTACH, ' and r["seat"] in game["players"]]', "]",
      "an_ffa_record_needs_the_key_and_a_player_of_the_game"),
+    ("wide-start", ATTACH, "START_APART_S = 5\n", "START_APART_S = 60\n",
+     "a_record_opened_on_a_return_is_not_the_next_games"),
     ("any-start", ATTACH, "abs(wrap_ms(at, start)) <= apart_s * 1000", "True", "a_start_time_must_lie_near_the_anchor"),
     ("stranger-tied", ATTACH, 'if r["seat"] not in game["players"]:', "if False:",
      "the_reporters_record_is_the_anchor"),
