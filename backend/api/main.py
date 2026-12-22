@@ -6464,8 +6464,8 @@ async def queue_cleanup_loop():
                 # 1v1: settle catch-up only — a completed, non-reversed series
                 # whose bet-settle savepoint rolled back. Refunds for stalled/
                 # abandoned 1v1 series stay the _prune_stale_series job. One
-                # exception: a stake that a ban could not give back. No sweep of
-                # this file reads it; the ban's record says how many there are.
+                # exception: a stake that a ban could not give back. No sweep
+                # reads it; the ban's record says how many there are.
                 stranded_1v1 = (await db.execute(text("""
                     SELECT b.id AS bet_id, b.player_id, b.bet_on_player_id, b.amount,
                            b.odds_multiplier, rs.winner_id, rs.id AS series_id,
@@ -42025,8 +42025,8 @@ async def _return_stake_exactly(db: AsyncSession, player_id, amount,
     CLAIMS the stake with a conditional `UPDATE ... RETURNING` in THIS
     transaction, so the raise takes the claim down with it and the wager goes
     back to unsettled for the next pass to find. The ban is the exception
-    (`_refund_series_bets_each`): only a tournament forfeit reads its void
-    series again, so its record and its answer say how many stakes stayed open.
+    (`_refund_series_bets_each`): no later pass reads its void series, so the
+    ban's record and its answer say how many stakes stayed open.
 
     WHAT A REFUSAL COSTS IS THE THING TO JUDGE IT BY (#430), and it is not the
     same at the four kinds of call site. Each is named from a resolved caller
@@ -42154,26 +42154,26 @@ async def _refund_series_bets(db: AsyncSession, sid, reason: str = "refund_aband
 
 async def _refund_series_bets_each(db: AsyncSession, sid, reason: str = "refund_abandoned") -> tuple:
     """_refund_series_bets for a caller that must go on when one stake cannot
-    go back: a ban, which would otherwise answer with an error for as long as
-    one bettor's balance does not cover that bettor's stake; and the forfeit
-    of a tournament match whose series a ban ended, which would otherwise
-    hold the bracket for as long.
+    go back: the ban, its one caller, which would otherwise answer with an
+    error for as long as one bettor's balance does not cover that bettor's
+    stake.
 
-    The bettors in the same order (player_id as text, then the bet's id), each
-    bet in its own savepoint: the claim, the balance and the ledger row stand
-    or fall together, so a stake is never marked as returned without its gold.
+    All open bets are locked first, in the same order (player_id as text, then
+    the bet's id), so no balance is written while a bet is still waited for.
+    Each bet then has its own savepoint: the claim, the balance and the ledger
+    row stand or fall together, so a stake is never marked as returned without
+    its gold.
 
     One refusal ends one bet only: a balance that does not cover the stake
-    (StakeRefundRefused). That bet stays unsettled. No sweep of this file
-    reads the bets of an 'abandoned' series; only the forfeit of a tournament
-    match tries them once more (_apply_terminal_transitions in tournaments.py).
-    So the printed line asks for an operator. Every other error goes to the
-    caller, the service hold among them: it is asked for all bettors before
-    the first write. Returns (how many stakes went back, how many stayed
-    open). Does not commit."""
+    (StakeRefundRefused). That bet stays unsettled. No sweep reads the bets of
+    an 'abandoned' series, so the printed line asks for an operator. Every
+    other error goes to the caller, the service hold among them: it is asked
+    for all bettors before the first bet is written. Returns (how many stakes
+    went back, how many stayed open). Does not commit. A tournament's series
+    does not come here: the ban leaves its bets as they are."""
     open_bets = (await db.execute(text(
         "SELECT b.id, b.player_id, b.amount, p.steam_id FROM bets b JOIN players p ON p.id = b.player_id"
-        " WHERE b.series_id = :sid AND b.settled_at IS NULL ORDER BY b.player_id::text, b.id"
+        " WHERE b.series_id = :sid AND b.settled_at IS NULL ORDER BY b.player_id::text, b.id FOR NO KEY UPDATE OF b"
     ), {"sid": str(sid)})).all()
     await _assert_no_service_subject(
         db, affected_player_ids=[b.player_id for b in open_bets],
@@ -53459,7 +53459,7 @@ async def _ban_active_by_wall_clock(db: AsyncSession, ban_id) -> bool:
 
 # Bans part 2a (F2, BAN-R4/R5/R22): every status each record table is written
 # with, classed ONCE. "live": the record still holds its members, and a ban of
-# any member ends it as void (_ban_void_lock/_ban_void_apply read this table).
+# any member ends it as void, a tournament's 1v1 series excepted (_ban_void_apply).
 # "open_lobby": a lobby that has not started; the ban removes the account as an
 # ordinary leave does (BAN-R21). "terminal": the record holds nobody. A status
 # word the code writes to one of these tables and this table does not class
@@ -53526,9 +53526,9 @@ async def _ban_void_apply(db: AsyncSession, pid, found: dict) -> int:
       - FFA: an unstarted lobby 'canceled' (member_banned), a played one
         'completed' (member_banned_played), bets reconciled; the other
         members' rows go back to searching (account deletion's statements);
-      - 1v1: unsettled bets refunded one by one (one that cannot go back stays
-        open and does not end the ban), status 'abandoned' (member_banned); the
-        partner's queue row matched with the account is deleted;
+      - 1v1: bets refunded one by one (one that cannot go back stays open and does not end the
+        ban), status 'abandoned' (member_banned), not for a series of a tournament
+        (its match's deadline decides); the partner's queue row matched with the account is deleted;
       - 2v2: status 'cancelled' (member_banned), bets reconciled, and the
         group dissolved by _dissolve_group_rows, the one disposition
         authority (a hosted group released and its lobby canceled, a public
@@ -53579,11 +53579,11 @@ async def _ban_void_apply(db: AsyncSession, pid, found: dict) -> int:
         _ended = (await db.execute(text(
             "UPDATE ranked_series SET status = 'abandoned', invalidated_at = NOW(),"
             " invalidation_reason = 'member_banned' WHERE id = :sid AND status = 'active'"
-            " RETURNING id"), {"sid": _sid})).scalar()
-        if _ended is None:
-            continue
-        ended += 1
-        left_open += (await _refund_series_bets_each(db, _sid))[1]
+            " AND tournament_id IS NULL RETURNING id"), {"sid": _sid})).scalar()
+        if _ended is not None:
+            ended += 1
+            left_open += (await _refund_series_bets_each(db, _sid))[1]
+        # A tournament's series stays with its score and bets; the partner's seat is freed all the same.
         _partners = (await db.execute(text(
             "DELETE FROM ranked_queue WHERE matched_with = :pid AND player_id IN"
             " (SELECT CASE WHEN player1_id = :pid THEN player2_id ELSE player1_id END"
