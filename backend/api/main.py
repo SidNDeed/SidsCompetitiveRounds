@@ -26022,7 +26022,7 @@ async def get_recent_chat(
     Soft-deleted rows are excluded — the deleted_at column ships ahead of any
     removal UI (D16 groundwork) precisely so this filter exists from day one."""
     _want = [c for c in (channels or "").lower().split(",") if c in CHAT_CHANNELS_ALLOWED]
-    _chan_filter = "AND cm.channel = ANY(:chans) " if _want else ""
+    _chans = list(dict.fromkeys(_want or CHAT_CHANNELS_ALLOWED))   # each once: one arm of the read below for each
     # PER-CHANNEL FAIRNESS (Aug-3). The old query was one
     # `ORDER BY created_at DESC LIMIT :limit` across every requested channel,
     # so a busy `global` consumed the entire budget and a correctly-subscribed
@@ -26036,26 +26036,26 @@ async def get_recent_chat(
     #   * no channel can be starved — each gets ~limit/n rows when all are busy;
     #   * a quiet channel does NOT waste its slice — when es/ru have nothing,
     #     global simply keeps taking the next rank and the caller still gets a
-    #     full `limit` rows (which is why :per_channel is bound to `limit` and
-    #     not to limit/n — a smaller ceiling would cap global at its share and
-    #     return a short page).
-    # CTE, not LATERAL (learning #32: LATERAL is incompatible with asyncpg).
-    # The window is fed by ix_chat_messages_channel_created (channel,
-    # created_at DESC), and the row->player/rating/title joins now run only on
-    # the <= limit rows that survive `fair` rather than on the raw scan.
+    #     full `limit` rows (which is why each arm has the whole `limit` and
+    #     not limit/n: a smaller one would cap global at its share and return
+    #     a short page).
+    # One arm for each channel, joined by UNION ALL, not LATERAL (learning #32).
+    # An arm has its own LIMIT, so ix_chat_messages_channel_created (channel,
+    # created_at DESC) can serve it without reading the whole channel; one row
+    # number over all channels could not stop. The joins run on `fair` only.
     rows = (await db.execute(
         text(
             "WITH ranked AS ("
-            "  SELECT cm.id, cm.source, cm.steam_id, cm.discord_id, cm.display_name,"
-            "         cm.message, cm.created_at, cm.channel,"
-            "         ROW_NUMBER() OVER (PARTITION BY cm.channel"
-            "                            ORDER BY cm.created_at DESC, cm.id DESC) AS rn"
-            "    FROM chat_messages cm"
-            "   WHERE cm.deleted_at IS NULL "
-            + _chan_filter +
+            + " UNION ALL ".join(
+                "(SELECT q.*, ROW_NUMBER() OVER (ORDER BY q.created_at DESC, q.id DESC) AS rn"
+                "   FROM (SELECT cm.id, cm.source, cm.steam_id, cm.discord_id, cm.display_name,"
+                "                cm.message, cm.created_at, cm.channel"
+                "           FROM chat_messages cm"
+                f"          WHERE cm.deleted_at IS NULL AND cm.channel = :c{i}"
+                "           ORDER BY cm.created_at DESC, cm.id DESC LIMIT :limit) q)"
+                for i in range(len(_chans))) +
             "), fair AS ("
-            "  SELECT * FROM ranked WHERE rn <= :per_channel"
-            "   ORDER BY rn, created_at DESC, id DESC LIMIT :limit"
+            "  SELECT * FROM ranked ORDER BY rn, created_at DESC, id DESC LIMIT :limit"
             ") "
             "SELECT cm.id, cm.source, cm.steam_id, cm.discord_id, cm.display_name, cm.message, cm.created_at, "
             "       cm.channel, "
@@ -26067,10 +26067,10 @@ async def get_recent_chat(
             "   (cm.steam_id IS NULL AND cm.discord_id IS NOT NULL AND p.discord_id = cm.discord_id) "
             "LEFT JOIN glicko_ratings gr ON gr.player_id = p.id AND p.deleted_at IS NULL "
             "LEFT JOIN shop_items si ON si.id = p.active_title_id "
-            "ORDER BY cm.created_at DESC"
+            "ORDER BY cm.created_at DESC, cm.id DESC"
         ),
-        ({"limit": limit, "per_channel": limit, "chans": _want} if _want
-         else {"limit": limit, "per_channel": limit}),
+        {"limit": limit,
+         **{f"c{i}": c for i, c in enumerate(_chans)}},
     )).mappings().all()
     # Key order is LOAD-BEARING for the mod's manual parser (learning #25 /
     # CLAUDE.md): the client splits entries on the literal '{"source"' (so
