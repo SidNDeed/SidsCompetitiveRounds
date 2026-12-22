@@ -3160,6 +3160,12 @@ def test_the_bounce_wait_pin_is_the_wire_wait_in_single_precision():
     assert cm.BOUNCE_WAIT_S == cm.f32(cm.W["bounce"]["wait_s"])
 
 
+def test_the_word_for_a_block_that_never_opened_is_the_layouts():
+    """OPEN_NEVER is the highest value that the layout lets an opening hold, on
+    the sending side and on the receiving one."""
+    assert cm.OPEN_NEVER == cm._top("b5_s", "open") == cm._top("b5_o", "open_c")
+
+
 def test_the_seat_purge_leaves_the_combat_findings_to_this_lane():
     """The shared findings table (the domain column of the card lane's
     migration): the seat purge excludes the combat key form, which only this

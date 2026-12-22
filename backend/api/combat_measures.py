@@ -462,6 +462,8 @@ SEATS = 2                            # the two seats of a game
 GROUP_SEPARATORS = 2                 # the byte proof: the comma after a protected group and the one after its point
 HOMING_CLAMP = 1                     # the pull toward the target is clamped to unit length (the reference's bound)
 BOUNCE_WAIT_S = 0.10000000149011612  # the wire's bounce wait rounded to single precision; a unit test holds it to the wire
+OPEN_NEVER = 600000                  # what a block row holds as its opening where the block never opened or was never
+                                     # sent: the layout's highest value, on both sides; a unit test holds it to the layout
 
 
 class Refusal(Exception):
@@ -1674,10 +1676,10 @@ def blocks(victim_rec, shooter_rec) -> list:
             row["d_pred_lo"], row["d_pred_hi"] = ((None, None) if fb is None else
                                                   (row["d_pred"] - fb, row["d_pred"] + fb))
             row["frame_bound"] = fb
-            if e[S["open"]] == _top("b5_s", "open"):
+            if e[S["open"]] == OPEN_NEVER:
                 # the own block never opened, or was never sent: no opening to time
                 row.update(d_open=None, d_pred=None, d_pred_lo=None, d_pred_hi=None)
-            if o[O["open_c"]] == _top("b5_o", "open_c"):
+            if o[O["open_c"]] == OPEN_NEVER:
                 row["d_open"] = None     # the copy never started this block
         rows.append(row)
     return rows
@@ -3319,7 +3321,7 @@ def m_block_press(ctx, p):
     was never sent: that row has no key, its stamp and press are both written
     as 0 and it never opened."""
     own = ctx.row["self"]
-    if own["open"] == _top("b5_s", "open") and not ctx.row["tb"] and not own["press"]:
+    if own["open"] == OPEN_NEVER and not ctx.row["tb"] and not own["press"]:
         return None
     return own["press"]
 

@@ -938,7 +938,7 @@ def relayed_items(rule, details) -> list:
     where the row decides it. False where neither says it."""
     items = details.get("items") or []
     held = details.get("relayed")
-    held = held if isinstance(held, list) and len(held) == len(items) else [False] * len(items)
+    held = held if isinstance(held, list) and len(held) == len(items) else [False for _it in items]
     return [relayed(rule) or h is True for h in held]
 
 

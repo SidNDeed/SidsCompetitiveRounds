@@ -334,6 +334,8 @@ PINNED = {
     ("combat_measures", "GROUP_SEPARATORS"): 2,
     ("combat_measures", "HOMING_CLAMP"): 1,
     ("combat_measures", "BOUNCE_WAIT_S"): 0.10000000149011612,
+    # the layout's word for "this block never opened": the highest value its field can hold, no level
+    ("combat_measures", "OPEN_NEVER"): 600000,
     ("card_measures", "WINDOW_DAYS_MAX"): 400,
 }
 # A wire layout too large to restate here: pinned by the sha256 of

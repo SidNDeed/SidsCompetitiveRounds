@@ -528,7 +528,7 @@ async def upsert_finding(db, scope: str, dedup_key: str, rule_id: str, rules_rev
 # last produced the finding, and the judgings of one key follow each other.
 _UNFOUND_COLUMNS = ("unfound_at", "unfound_rev")
 _UNFOUND_READY = text(
-    "SELECT count(*) FROM pg_attribute "
+    "SELECT count(*) = cardinality(CAST(:cols AS varchar[])) FROM pg_attribute "
     "WHERE attrelid = to_regclass('seat_evidence_findings') AND NOT attisdropped "
     "  AND CAST(attname AS varchar) = ANY(CAST(:cols AS varchar[]))")
 _FOUND_AGAIN = text(
@@ -550,8 +550,7 @@ _UNFOUND = text(
 async def unfound_ready(db) -> bool:
     """Whether the findings table has the two columns. An api that is newer
     than its database marks nothing."""
-    n = (await db.execute(_UNFOUND_READY, {"cols": list(_UNFOUND_COLUMNS)})).scalar()
-    return n == len(_UNFOUND_COLUMNS)
+    return bool((await db.execute(_UNFOUND_READY, {"cols": list(_UNFOUND_COLUMNS)})).scalar())
 
 
 def flag_rule_ids(rs, scope) -> list:
@@ -694,7 +693,7 @@ def _item_sides(details) -> list:
     player whose games were counted (flag_sides turns that round for a flag)."""
     items = list(details.get("items") or [])
     said = list(details.get("subject_is_lo") or [it.get("subject_is_lo") for it in items])
-    return said if len(said) == len(items) else [None] * len(items)
+    return said if len(said) == len(items) else [None for _it in items]
 
 
 def with_unanswered(stored, det, answered, same_rev) -> dict:
@@ -844,7 +843,8 @@ def review_flag_payload(rs, rule, finding_id, details, pair=None, hands=None) ->
     items = list(details.get("items") or [])
     beside = {k: list(details[k]) for k in BESIDE if details.get(k) and len(details[k]) == len(items)}
     marked = _with_marks(items, beside.get("at_least"))
-    kept, sides = beside.get("kept") or [False] * len(items), flag_sides(rule, details) if pair is not None else []
+    kept = beside.get("kept") or [False for _it in items]
+    sides = flag_sides(rule, details) if pair is not None else []
     if pair is None and not any(kept):
         line = rs.render_line(rule, marked)
     else:
@@ -853,7 +853,7 @@ def review_flag_payload(rs, rule, finding_id, details, pair=None, hands=None) ->
             lower, higher = pair
             about = beside["about_steam_ids"] = [{True: lower, False: higher}.get(side) for side in sides]
             named = rule.sitting is None and any(sid is not None for sid in about)
-            seen = rr.relayed_items(rule, details) if named else [False] * len(items)
+            seen = rr.relayed_items(rule, details) if named else [False for _it in items]
             for head, sid, far in zip(heads, about, seen):
                 head.append(about_words(rule, sid, far, hands))
         said = ["%s%s" % ("(%s) " % "; ".join(head) if head else "", rs.render_line(rule, [it]))
