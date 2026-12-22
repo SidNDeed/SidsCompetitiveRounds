@@ -248,16 +248,24 @@ ENV_ALLOWED = {"PGCLIENTENCODING": "UTF8"}
 # 452 -> 453, run 403 -> 404, test_zz stays 43; every other count is
 # unchanged. Computed from the cost rule and measured on a seat at teardown,
 # 19 Dec.
+# Then 447_rule_cheat.sql and its rollback file (the Cheats tab's server
+# side), neither with a d2_seed prerequisite (SEEDS names no 447 file) and
+# neither with a resume file: the numbered file at 401's cost (one run start,
+# one record start, two _connect opens) and the rollback file at
+# rollback_401's (one test_zz start, two _connect opens). So _connect
+# 1211 -> 1215, record 453 -> 454, run 404 -> 405, test_zz 43 -> 44; every
+# other count is unchanged. Computed from the cost rule and measured on a
+# seat at teardown, 22 Dec.
 OPEN_COUNTS = {
-    "_admin": 315, "_clone_with_oid": 2, "_connect": 1211, "_fetchval": 6, "_orm": 1,
+    "_admin": 315, "_clone_with_oid": 2, "_connect": 1215, "_fetchval": 6, "_orm": 1,
     "_probe_problems": 2, "_r10_authid_reading": 1, "_r10_inplace_bound": 1,
     "_r10_outside_across_drop": 2, "_r10_routes": 1, "_r10_settings": 2, "_r9_databases": 1,
     "_template_problem": 3, "_whoami": 3}
 START_COUNTS = {
-    "_apply_tail": 2, "_blobs": 1, "_build": 1, "_build.<locals>.record": 453,
-    "_build.<locals>.run": 404, "_git": 2, "_route_run": 56,
+    "_apply_tail": 2, "_blobs": 1, "_build": 1, "_build.<locals>.record": 454,
+    "_build.<locals>.run": 405, "_git": 2, "_route_run": 56,
     "test_migrations_are_applied_from_the_object_store": 2,
-    "test_zz_rollback_and_resume_files_do_not_change_mail_inbox_rev": 43}
+    "test_zz_rollback_and_resume_files_do_not_change_mail_inbox_rev": 44}
 
 REUSE_REFUSAL = ("D2_REUSE_DB is set: the chain was not built in this run, so the run is not "
                  "one the packet cites (ruling FOUR-R11-A17 (g))")

@@ -50,6 +50,11 @@ FILL = {
     # ALT-BAN-1: the links route declares target_steam_id required (Query(...)), as pc/trades
     # declares steam_id; without it the request is refused 422 before the handler's check runs.
     "/api/v1/admin/bans/links": ({}, {"target_steam_id": PLAYER_ID}),
+    # the mod's Cheats tab: its game read and its player read each require the argument
+    # that is their signature's target (admin_cheat_tab.CT_TARGET_PARAM); without it the
+    # answer after a passed check is 400 bad_argument
+    "/api/v1/admin/cheat-tab/game": ({}, {"match_id": "00000000-0000-4000-8000-000000000003"}),
+    "/api/v1/admin/cheat-tab/player": ({}, {"steam_id": PLAYER_ID}),
 }
 
 # Measured: the handler's answer after a passed check, for a row the schema
@@ -66,6 +71,8 @@ NON_AUTH_ANSWER = {
     "/api/v1/admin/identity-clock-evidence": 400,
     # ALT-BAN-1: signed for an account with no ban, the links route answers no_active_ban
     "/api/v1/admin/bans/links": 404,
+    # the Cheats tab's game read, signed for a game this schema does not hold
+    "/api/v1/admin/cheat-tab/game": 404,
 }
 
 
@@ -190,12 +197,13 @@ def test_portal_class_requires_token(client, route):
 
 
 def test_every_class_member_was_exercised():
-    """The parametrisation is the class list: 31 + 7, none dropped."""
+    """The parametrisation is the class list: 37 + 7, none dropped."""
     # admin evidence report re-land (2026-10-29): the four admin evidence views
     # (seat, card, combat, identity-clock) join ADMIN_SIGNED; 22 before.
     # MODLOG-1: the moderator log read (/api/v1/admin/modlog) joins; 26 before.
     # ALT-BAN-1: the links read (/api/v1/admin/bans/links, main.py admin_ban_links) joins; 27 before.
     # ADMIN-OVERVIEW-1: the admin pages' three reads join; 28 before.
-    assert len(ADMIN_ROUTES) == len(read_gate.ADMIN_SIGNED) == 31
+    # the mod's Cheats tab: its six reads (/api/v1/admin/cheat-tab/) join; 31 before.
+    assert len(ADMIN_ROUTES) == len(read_gate.ADMIN_SIGNED) == 37
     assert len(PORTAL_ROUTES) == len(read_gate.PORTAL) == 7
     assert set(NON_AUTH_ANSWER) <= set(read_gate.ADMIN_SIGNED) | set(read_gate.PORTAL)

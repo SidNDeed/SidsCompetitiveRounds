@@ -4201,10 +4201,14 @@ COMPLETE_FROZEN.setdefault('api/storable_text.py#complete', [])
 R10_FROZEN.setdefault('api/storable_text.py#complete', [])
 # The Cheats tab's server side (22 Dec 2026): ten complete forms of the four evidence modules, admitted by name. The
 # judgement, form by form, stands beside each one below. In short: seven are a function written in place and called
-# once (a stored field's check bound to its key, or a decoded record paired with whether it can be read), and three
-# are attribute names that seat_evidence.stored_spec_ok reads off a check function of its own module. None names a
-# database address, a user or a role, none opens a connection, and none reads a setting. The frozen form is the
-# expression's exact text: an edit of that line opens the census again and needs a new judgement. The commits that
+# once (a stored field's check bound to its key, or a decoded record paired with a flag that is True when it cannot be
+# read), and three are attribute names that seat_evidence.stored_spec_ok reads off a check function of its own module.
+# None names a database address, a user or a role, none opens a connection, and none reads a setting. A constructed row
+# holds the parsed expression as the parser writes it back: an edit that changes the expression opens the census again
+# and needs a new judgement; a change of quotes or of line breaks alone does not. An alias row holds its one literal and
+# NOT the call around it: the three getattr calls in stored_spec_ok were judged as they stood on 22 Dec 2026 (each
+# default is a constant), and an edit of such a call that keeps the literal does not open the census but fails
+# test_seat_evidence_unit.py, test_the_frozen_attribute_names_are_read_as_they_were_judged. The commits that
 # added them froze none. Frozen by hand, not by a re-derivation; FROZEN_COUNT is 918 after this block (908 before it).
 CHEAT_TAB_FROZEN = {
     'api/card_evidence.py#complete': [
@@ -4220,19 +4224,20 @@ CHEAT_TAB_FROZEN = {
     'api/identity_clock_evidence.py#complete': [
         # ice_record_fault: one stored identity field's check (seat_evidence.stored_spec_ok), bound to its rule
         ('constructed', '(lambda c: lambda v: se.stored_spec_ok(c, v))(c)'),
-        # ice_admin_view: a record decoded from a row already read, paired with whether it can be read
+        # ice_admin_view: a record decoded from a row already read, paired with a flag that is True when it cannot be read
         ('constructed', "(lambda v: (v[0], v[1] or ice_record_fault(v[0]) is not None))(se.shown_json(r, 'payload'))"),
     ],
     'api/seat_evidence.py#complete': [
         # stored_spec_ok: the attribute that holds a check function's bound parts, by getattr with a default
         ('alias', 'str __closure__'),
-        # the same function: the attribute that names those bound parts (co_freevars), read the same way
+        # the same function: the attribute that holds the check function's code object, read the same way; that
+        # object's co_freevars names those bound parts
         ('alias', 'str __code__'),
         # the same function: the attribute that says which of the module's combinators made the check
         ('alias', 'str __qualname__'),
         # record_fault: one stored seat field's check (stored_spec_ok), bound to its rule
         ('constructed', '(lambda c: lambda v: stored_spec_ok(c, v))(c)'),
-        # admin_view: a record decoded from a row already read, paired with whether it can be read
+        # admin_view: a record decoded from a row already read, paired with a flag that is True when it cannot be read
         ('constructed', "(lambda v: (v[0], v[1] or not view_readable(v[0])))(shown_json(r, 'payload'))"),
     ],
 }
