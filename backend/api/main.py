@@ -81494,8 +81494,8 @@ async def internal_quarantine_digest(
         # transaction, every statement admitted by the handle's deadline. The
         # detail is optional: a page whose detail reads the deadline stopped
         # answers 200 with `class` None on the rows it could not describe,
-        # and the bot describes them on a later pass. The accept gate's count
-        # runs in its own savepoint, as V2's c1 does, unposted rows first.
+        # and the bot describes them on a later pass. The verdict runs in its own savepoint, as V2's c1 does,
+        # and only for a row not posted yet: the bot shows it for those alone, a posted row answers "unchecked".
         qd = out["qdig"] = {"detail": [], "facts": None, "gates": {}, "budget_spent": False}
         try:
             ids = [str(q["id"]) for q in out["rows"]]
@@ -81503,8 +81503,8 @@ async def internal_quarantine_digest(
                 qd["detail"] = await _qscrub_read_rows(h._db, await h.read(_QDIG_SQL_D1_DETAIL, {
                     "ids": ids, "body_max": QDIG_BODY_MAX_BYTES, "budget": QDIG_DECODE_BUDGET_BYTES}), h._admit)
             qd["facts"] = await _qdig_load(h._db, qd["detail"], deadline_check=h._admit)
-            for d, _b in sorted(qd["detail"], key=lambda db_: (db_[0]["digest_posted_at"] is not None,
-                                                                 db_[0]["created_at"], str(db_[0]["id"]))):
+            for d, _b in sorted((db_ for db_ in qd["detail"] if db_[0]["digest_posted_at"] is None),
+                                key=lambda db_: (db_[0]["created_at"], str(db_[0]["id"]))):
                 try:
                     # QAPPLY-1: the list's verdict, read form (no row lock).
                     qd["gates"][str(d["id"])] = await h.run(_qapply_verdict, d, _b, savepoint=True)
