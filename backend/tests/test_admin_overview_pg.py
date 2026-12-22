@@ -365,7 +365,7 @@ async def check_days(db):
     await game(db, "team_matches", day(5), dc_at=day(20, hours=1))      # no player recorded: none
     await game(db, "ovt_matches", day(6), dc_player_id=a, dc_at=day(21, hours=1))
     await game(db, "ovt_matches", day(6), dc_at=day(21, hours=1))
-    words = {22: ["ban", "ban_length", "chat_mute", "evidence_report"], 23: ["chat_purge_user", "record_exclude"],
+    words = {22: ["ban", "ban_length", "chat_mute", "evidence_report", "cheat_tab_read", "cheat_page_read"], 23: ["chat_purge_user", "record_exclude"],
              24: ["reverse_match", "reverse_series", "unban", "a_word_of_an_old_build"]}
     for i, ws in words.items():
         for w in ws:

@@ -235,6 +235,10 @@ def test_main_has_no_other_writer_of_admin_actions():
     assert ev.count("INSERT INTO admin_actions") == 1   # _audit, the evidence report's read audit
     cp = open(MODULE_FILES["admin_cheat_page"], encoding="utf-8").read()
     assert cp.count("INSERT INTO admin_actions") == 1   # CP_AUDIT_SQL, run by audit_write (the cheat reads)
+    # Its word is a read of the log's list: unlisted, each read counted as an action.
+    (word,) = [ast.literal_eval(n.value) for n in ast.parse(cp).body
+               if isinstance(n, ast.Assign) and [getattr(t, "id", None) for t in n.targets] == ["CP_AUDIT_ACTION"]]
+    assert word in modlog.READ_ACTIONS, word
 
 
 def test_words_that_name_no_player_are_called_without_players_and_420_agrees():

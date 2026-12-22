@@ -16,7 +16,9 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 # word -> plain label. The words are exactly the ones the code writes, plus
-# the legacy word migration 028's comment names (reverse_match).
+# the legacy words no code writes any more: migration 028's comment names
+# reverse_match; cheat_page_read is the word of the Cheats web page, which
+# the page inside the mod replaced.
 ACTIONS: dict[str, str] = {
     # Bans
     "ban": "Ban",
@@ -81,11 +83,13 @@ ACTIONS: dict[str, str] = {
     "own_test_build": "Our own test build",
     # Reads (not actions on a player; left out of the log unless asked for)
     "evidence_report": "Evidence report read",
+    "cheat_tab_read": "Cheats page read",
+    "cheat_page_read": "Cheats web page read",
 }
 
 # Rows that record a READ, not an action: the read leaves them out unless the
 # caller asks for them (include_reads, or the word in its action filter).
-READ_ACTIONS = frozenset({"evidence_report"})
+READ_ACTIONS = frozenset({"evidence_report", "cheat_tab_read", "cheat_page_read"})
 
 # The words whose records name no player (affected_steam_ids '{}'): a change
 # to the server or its content, a refused action, a rule-chosen or long list
@@ -461,4 +465,8 @@ def _sentence(word: str, details, ended=None) -> str:
         return f"{verb} the list of our own test builds" + (f" (finding {n})." if n else ".")
     if word == "evidence_report":
         return "Read an evidence report."
+    if word == "cheat_tab_read":
+        return "Read the Cheats page."
+    if word == "cheat_page_read":
+        return "Read the Cheats web page."
     return f"{label(word)}."

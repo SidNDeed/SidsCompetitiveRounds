@@ -602,6 +602,16 @@ def test_before_the_table_the_action_is_503(door):
     assert not world.ran(ob.OB_ADD_SQL) and db.logged == []
 
 
+def test_a_read_of_the_cheats_page_is_a_read_in_the_moderator_log():
+    import admin_overview
+    import modlog
+    for word, label, said in ((cp.CP_AUDIT_ACTION, "Cheats page read", "Read the Cheats page."),
+                              ("cheat_page_read", "Cheats web page read", "Read the Cheats web page.")):
+        assert word in modlog.READ_ACTIONS and modlog.label(word) == label
+        assert modlog._sentence(word, {"shape": "game", "match": "aaaaaaaaaaaa"}) == said
+        assert admin_overview.group_of(word) is None
+
+
 def test_the_moderator_log_says_it_in_words():
     import modlog
     assert modlog.ACTIONS["own_test_build"] == "Our own test build"
