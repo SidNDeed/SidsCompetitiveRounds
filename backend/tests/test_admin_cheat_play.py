@@ -12,6 +12,7 @@ import pytest
 
 import admin_cheat_play as pl
 import aim_normal as an
+import card_measures
 import combat_evidence_fixtures as cf
 import combat_measures as cm
 
@@ -182,6 +183,46 @@ def test_the_guns_spread_can_be_gone_while_the_histogram_stands():
     a = pl.pl_aim(1, [_aim_row(_volleys(8))], {"aim": {1: None}, "gun": {1: "gone"}})
     assert (a["state"], "why" in a, a["gun_state"], a["gun_why"], a["gun_spread_mrad"]) == (
         "ok", False, "missing", "gone", None)
+
+
+def test_the_guns_spread_of_a_part_of_a_game_is_not_said_to_be_unrecorded():
+    a = pl.pl_aim(1, [_aim_row(cf.amend(_volleys(70, 0, (10,)), aim=1))])
+    assert (a["gun_state"], a["gun_reason"], a["gun_spread_mrad"]) == ("missing", "record_partial", None)
+    # control: a whole record without the gun's list, beside a part
+    a = pl.pl_aim(2, [_aim_row(_volleys(8)), _aim_row(cf.amend(_volleys(70), aim=1))])
+    assert (a["state"], a["gun_state"], a["gun_reason"]) == ("ok", "missing", "not_recorded")
+
+
+def test_hands_that_entered_no_sum_are_not_said_to_be_unrecorded():
+    assert [pl.pl_luck_seat(None, listed)["reason"] for listed in (True, False)] == ["not_weighed", "not_recorded"]
+
+
+def _hand_row(omit=None, inc=0, own=True):
+    hand = [0] * 18
+    f = card_measures._hand_fields(list(range(18)))         # name -> its place in a hand's row
+    hand[f["w"]], hand[f["n"]], hand[f["sl"]], hand[f["sp"]] = 0 if own else 1, 2, [0, 1], []
+    return {"match_id": 1, "own": own, "hands": json.dumps([hand]), "cards": json.dumps([[0, "Aa", 0], [1, "Bb", 2]]),
+            "omitted": json.dumps(dict({"hd": 0, "sl": 0}, **(omit or {}))), "inc": json.dumps(inc)}
+
+
+@pytest.mark.parametrize("omit, inc, partial", [
+    ({}, 0, 0), ({"hd": 1}, 0, 1), ({"sl": 1}, 0, 1), ({}, 1, 1), ({}, 2, 1), ({}, 4, 1),
+    ({"ap": 1, "sp": 1}, 0, 0)])        # the control: lists that hold no card shown
+def test_a_record_that_misses_cards_shown_is_counted_as_a_part(omit, inc, partial):
+    s = pl.pl_offers(1, [_hand_row(omit, inc)], [])["self"]
+    assert (s["shown_state"], s["cards_shown"], s["shown_games_partial"]) == ("ok", 2, partial)
+
+
+def test_taken_cards_without_a_known_hand_say_that_the_hands_are_missing():
+    picks = [{"match_id": 1, "rarity": "Rare", "n": 3}]
+    s = pl.pl_offers(1, [], picks)["self"]
+    assert (s["shown_reason"], s["taken_state"], s["taken_reason"], s["cards_taken"]) == (
+        "not_recorded", "missing", "no_hands", None)
+    # controls: hands known and no pick reported; both known
+    s = pl.pl_offers(1, [_hand_row()], [])["self"]
+    assert (s["taken_state"], s["taken_reason"]) == ("missing", "not_recorded")
+    s = pl.pl_offers(1, [_hand_row()], picks)["self"]
+    assert (s["taken_state"], s["taken_reason"], s["cards_taken"]) == ("ok", None, 3)
 
 
 def test_hands_dealt_that_could_not_be_weighed_are_missing_and_said():

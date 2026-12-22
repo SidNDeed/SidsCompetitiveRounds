@@ -86,6 +86,7 @@ SELECT DISTINCT ON (g.match_id) g.match_id, CAST(e.payload->'imp' AS text) imp, 
    AND g.pair_lo = LEAST(e.seat_player_id, e.other_player_id)
    AND g.pair_hi = GREATEST(e.seat_player_id, e.other_player_id)
   JOIN matches m ON m.id = g.match_id AND m.photon_room_id = e.attach_key
+   AND e.seat_player_id IN (m.player1_id, m.player2_id) AND e.other_player_id IN (m.player1_id, m.player2_id)
  WHERE e.seat_player_id = CAST(:pid AS uuid) AND g.match_id = ANY(CAST(:ids AS uuid[]))
  ORDER BY g.match_id, e.received_at DESC, e.id DESC LIMIT CAST(:lim AS int)"""
 
@@ -100,6 +101,7 @@ SELECT DISTINCT ON (g.match_id) g.match_id, e.consts_version cv, e.header_mod_ve
    AND g.pair_lo = LEAST(e.seat_player_id, e.other_player_id)
    AND g.pair_hi = GREATEST(e.seat_player_id, e.other_player_id)
   JOIN matches m ON m.id = g.match_id AND m.photon_room_id = e.attach_key
+   AND e.seat_player_id IN (m.player1_id, m.player2_id) AND e.other_player_id IN (m.player1_id, m.player2_id)
  WHERE e.seat_player_id = CAST(:pid AS uuid) AND g.match_id = ANY(CAST(:ids AS uuid[]))
  ORDER BY g.match_id, e.received_at DESC, e.id DESC LIMIT CAST(:lim AS int)"""
 
@@ -114,6 +116,7 @@ SELECT DISTINCT ON (g.match_id, e.seat_player_id) g.match_id,
    AND LEAST(e.seat_player_id, e.other_player_id) = g.pair_lo
    AND GREATEST(e.seat_player_id, e.other_player_id) = g.pair_hi
   JOIN matches m ON m.id = g.match_id AND m.photon_room_id = e.attach_key
+   AND e.seat_player_id IN (m.player1_id, m.player2_id) AND e.other_player_id IN (m.player1_id, m.player2_id)
  WHERE CAST(:pid AS uuid) IN (e.seat_player_id, e.other_player_id)
    AND g.match_id = ANY(CAST(:ids AS uuid[]))
  ORDER BY g.match_id, e.seat_player_id, e.received_at DESC, e.id DESC LIMIT CAST(:lim AS int)"""
@@ -322,11 +325,12 @@ def pl_aim(games_played, rows, causes=None):
             if _pl_count(spr) is not None:
                 spreads.append(spr)
     state = pl_state(n_games, volleys)
+    lacks = "record_partial" if partial else "not_recorded"
     known, ok = state != PL_MISSING, state == PL_OK
     # the gun's own spread is a list of the record, and leaves it before the histogram does
     g_state, causes = PL_OK if spreads else PL_MISSING, causes or {}
     out = {"state": state,
-            "reason": _pl_reason(state, games_played, "record_partial" if partial else "not_recorded"),
+            "reason": _pl_reason(state, games_played, lacks),
             "consts_version": cv, "games_played": games_played, "games_recorded": n_games,
             "games_partial": partial, "games_other_version": sum(1 for r in rows if r["cv"] != cv),
             "volleys": volleys if known else None, "edges_mrad": list(_pl_an.AN_EDGES),
@@ -335,7 +339,7 @@ def pl_aim(games_played, rows, causes=None):
             "no_sight_share": round(no_sight / volleys, 4) if ok else None,
             "middle_mrad": _pl_an.an_hist_bound(hist, 0.5) if ok else None,
             "bound80_mrad": _pl_an.an_hist_bound(hist, 0.8) if ok else None,
-            "gun_state": g_state, "gun_reason": _pl_reason(g_state, games_played),
+            "gun_state": g_state, "gun_reason": _pl_reason(g_state, games_played, lacks if state == PL_MISSING else "not_recorded"),
             "gun_spread_mrad": _pl_middle(spreads), "gun_points": len(spreads)}
     _pl_why(out, "state", causes.get("aim", {}).values())
     _pl_why(out, "gun_state", causes.get("gun", {}).values())
@@ -344,13 +348,16 @@ def pl_aim(games_played, rows, causes=None):
 
 # -- cards --------------------------------------------------------------------------
 
-def pl_luck_seat(row):
+def pl_luck_seat(row, listed=False):
     """One seat's part: per rarity the cards seen, and the mean and variance
-    the loaded weights give for the same hands."""
+    the loaded weights give for the same hands. `listed`: a record of this
+    seat is there with its lists; with no sum under the loaded rule set the
+    reason is then "not_weighed" (not worked through yet, a list of it was
+    cut, or no weights for its deal profile), never "not_recorded"."""
     row = row or {}
     hands, notrun = int(row.get("hands") or 0), int(row.get("notrun") or 0)
     if not hands:
-        return {"state": PL_MISSING, "reason": "hands_not_run" if notrun else "not_recorded",
+        return {"state": PL_MISSING, "reason": "hands_not_run" if notrun else "not_weighed" if listed else "not_recorded",
                 "games": None, "hands": None, "slots": None, "hands_not_run": notrun if notrun else None,
                 "rarities": []}
     fix = _pl_card.W["fixed_point"]
@@ -360,7 +367,7 @@ def pl_luck_seat(row):
                           "variance": int(row["var_" + r]) / fix} for r in PL_RARITIES]}
 
 
-async def _pl_luck(db, pid, rules_state, rs, day_list, causes):
+async def _pl_luck(db, pid, rules_state, rs, day_list, causes, hand_rows):
     """Self and other-seat records apart, never added: the same hand can stand
     in both."""
     reason = None
@@ -373,8 +380,9 @@ async def _pl_luck(db, pid, rules_state, rs, day_list, causes):
                 **{seat: dict(pl_luck_seat(None), reason=reason) for seat in PL_SEATS}}
     rows = {r["source"]: r for r in await _pl_cp._cp_rows(db, PL_LUCK_SQL, {
         "pid": pid, "rev": rs.rev, "d0": day_list[0], "d1": day_list[-1], "lim": len(PL_SEATS)})}
-    out = {"self": pl_luck_seat(rows.get(_pl_card.WORD["self"])),
-           "other": pl_luck_seat(rows.get(_pl_card.WORD["meas"]))}
+    listed = {r["own"] for r in hand_rows if not r["purged"]}
+    out = {"self": pl_luck_seat(rows.get(_pl_card.WORD["self"]), True in listed),
+           "other": pl_luck_seat(rows.get(_pl_card.WORD["meas"]), False in listed)}
     for seat in PL_SEATS:
         if out[seat]["reason"] == "not_recorded":
             _pl_why(out[seat], "state", causes[seat].values())
@@ -399,8 +407,8 @@ def _pl_hands_of(row):
         for ix in f["sl"]:
             shown[tier.get(ix, "unknown")] += 1
     omitted, inc = _pl_load(row["omitted"]), _pl_load(row["inc"])
-    partial = bool((omitted or {}).get("hd")) or bool(
-        (inc or 0) & (_pl_card.INC["lost"] | _pl_card.INC["fault"]))
+    # hands left out, cards of a hand left out, or a collector that missed something, the first pick included
+    partial = any((omitted or {}).get(k) for k in ("hd", "sl")) or bool((inc or 0) & _pl_card.INC["all"])
     return (n, shown, partial) if n else None
 
 
@@ -431,7 +439,7 @@ def pl_offers(games_played, hand_rows, taken_rows, causes=None):
             "shown_games": len(got), "shown_games_partial": sum(1 for h in got.values() if h[2]),
             "hands": sum(h[0] for h in got.values()) if got else None,
             "cards_shown": sum(shown.values()) if got else None,
-            "taken_state": t_state, "taken_reason": _pl_reason(t_state, games_played),
+            "taken_state": t_state, "taken_reason": _pl_reason(t_state, games_played, "not_recorded" if got else "no_hands"),
             "taken_games": len(both), "cards_taken": sum(took.values()) if both else None,
             "rarities": [{"rarity": t, "shown": shown[t] if got else None, "taken": took[t] if both else None}
                          for t in PL_TIERS] if got else []}
@@ -525,7 +533,7 @@ async def build_play(db, args, now=None):
             "games_played": played, "games_read": read, "games_capped": played > read,
             "blocking": pl_blocking(games, day_list, shots, refused, causes),
             "aim": aim,
-            "luck": await _pl_luck(db, pid, rules_state, rs, day_list, causes),
+            "luck": await _pl_luck(db, pid, rules_state, rs, day_list, causes, hands),
             "offers_vs_taken": pl_offers(read, hands, taken, causes),
             "build": pl_build(await _pl_cp._cp_rows(db, PL_BUILD_SQL, dict(window, lim=PL_CARD_NAMES_MAX))),
             "findings_daily": await _pl_findings_daily(db, pid, steam, rules_state, rs, now)}

@@ -8,7 +8,8 @@ target, against opponent O (D1 is three days before the test's day, D2 one day b
                        aim record: 2 volleys in 0..5 mrad, 4 in 20..35, 2 in 35..50, 2 of the 8 without
                        sight, gun spread 10 and 30; one hand of P's in P's own record, one in O's.
   G2 on D1, P second:  0 right-click blocks (O used 9); 5 shots reached P, 0 absorbed; no combat and no card
-                       record. A second stable key names G2 too, but its record is of another room.
+                       record. A second stable key names G2 too, but its record is of another room; a third
+                       names it with G2's room, but its records are of P against a player who was not in G2.
   G3 on D2, P first:   blocks not recorded; no seat record; 0 presses refused; a combat record that lost
                        aim inputs (70 volleys that may not be added).
   G4 (invalidated), G5 (casual), both on D2: every kind of evidence, large numbers. Never counted.
@@ -150,6 +151,11 @@ async def _seed(live):
         await record("seat", "g1", o, p, {"imp": [700, 700, 0]})          # what reached O
         await record("seat", "g2", p, o, {"imp": [5, 0, 5]})
         await record("seat", "g2", p, o, {"imp": [900, 900, 0]}, room="plroom_of_another_game", key="plseother")
+        stranger = ids[S_BAND[1]]
+        await record("seat", "g2", p, stranger, {"imp": [800, 800, 0]}, key="plsestranger")
+        await record("combat", "g2", p, stranger, _combat({15: 800}, refused=800), key="plcostranger")
+        await record("card", "g2", p, stranger, _cards((0, [2] * 5), (1, [2] * 5)), key="plcastranger")
+        await record("card", "g2", stranger, p, _cards((0, [2] * 5), (1, [2] * 5)), key="plcastranger")
         await record("combat", "g1", p, o, _combat({0: 2, 3: 4, 4: 2}, no_sight=2, spr=(10, 30), refused=2))
         await record("combat", "g1", o, p, _combat({15: 700}, no_sight=700, spr=(3000,), refused=700))
         await record("combat", "g3", p, o, _combat({3: 70}, refused=0, aim=1))
