@@ -80,8 +80,10 @@ def test_a_mode_check_is_named_in_plain_words(full):
                                      "their own rate on their other days of the same mode.")
     assert cp.rule_sentence(block) == (
         "Looks at the right-click blocks that stopped a shot out of their right-click blocks of a player's opponents "
-        "on one day, compared with each opponent's own rate in their games without that player.")
-    assert cp.rule_label(hit) == "Day rate against own other days (shots that hit)"
+        "on one day, compared with each opponent's own rate in their games without that player; that player is named, "
+        "as the one those games were played against.")
+    assert cp.rule_label(hit) == "Shots that hit: day rate against own other days"
+    assert cp.rule_label(block) == "Right-click blocks that stopped a shot: opponents' day against their own usual"
     assert cp.rule_measures(block) == ["counter.blocks_activated", "counter.blocks_successful"]
     assert cp.rule_about(hit) == cp.rule_about(block) == "subject"
     doc = cp.rule_doc(hit)
@@ -175,7 +177,12 @@ def test_an_entry_names_the_marked_player_first_and_every_other(full, mode, key,
         ("Made-up C", 2, True), ("Made-up A", 0, False), ("Made-up B", 1, False), ("Made-up D", 3, False)]
     assert [p["team"] for p in it["players"]] == teams
     assert it["not_separable"] == [{"steam_id": "1000000000009203", "name": "Made-up D"}]
-    assert it["sentence"].startswith("Made-up C on 2026-03-09 in %s. Looks at " % cp.MODE_NAMES[mode][1])
+    # the item shows more successes than the opponents' own rates lead to: the words claim no shortfall
+    assert it["sentence"] == (
+        "Opponents of Made-up C: right-click blocks that stopped a shot out of their right-click blocks on 2026-03-09 "
+        "in %s, compared with what their own rates in games without Made-up C lead to. Made-up C is named as the "
+        "opponent in those games; the others playing badly or poor connections can give the same numbers."
+        % cp.MODE_NAMES[mode][1])
     assert (it["about_state"], it["unreadable"], it["flag"]) == ("named", False, None)
     assert (it["check"]["cheat"], it["check"]["grade"], it["check"]["known"]) == ("aimbot", "recorded", True)
     (nums,) = it["numbers"]

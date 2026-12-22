@@ -517,16 +517,30 @@ async def settle_unfound(db, scope, keys, produced, rev, judged, errors) -> None
                                     judged=[] if errors else sorted(judged)))
 
 
+def _with_marks(items, marks):
+    """The stored items with their lower bounds marked again, so that a line
+    worded from them says "at least" as one worded from the live items does.
+    `marks`: a finding's `at_least`, None where it has none."""
+    if marks is None:
+        return items
+    return [{k: rm.at_least(v, k in low) for k, v in it.items()} for it, low in zip(items, marks)]
+
+
 def review_flag_payload(rs, rule, finding_id, details) -> dict:
     """What a posted finding carries into flagged_matches: the rule id and
-    revision, the rendered line (numbers and recorded text only), the items."""
+    revision, the rendered line (numbers and recorded text only), the items and,
+    where the finding has them, the two lists beside its items: `subject_is_lo`
+    (whom each item's row names) and `at_least` (which of its numbers are lower
+    bounds). A list that does not hold one entry per item is left out."""
     items = list(details.get("items") or [])
-    line = rs.render_line(rule, items)
+    beside = {k: list(details[k]) for k in ("subject_is_lo", "at_least")
+              if details.get(k) and len(details[k]) == len(items)}
+    line = rs.render_line(rule, _with_marks(items, beside.get("at_least")))
     notes = details.get("notes") or []
     if notes:
         line = "\n".join([line] + [n for n in notes if n])
     out = {"rule_id": rule.id, "rules_rev": rs.rev, "line": line, "items": items,
-           "seat_finding_id": int(finding_id)}
+           "seat_finding_id": int(finding_id), **beside}
     if details.get("truncated"):
         out["truncated"] = True
     return out

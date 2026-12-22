@@ -72,7 +72,7 @@ def _line(rule, item):
 
 def test_rv_v12_the_binomial_label_never_says_below():
     rule = _binomial()
-    assert "below" not in cp.rule_label(rule) and cp.rule_label(rule).startswith("Day result against own usual")
+    assert cp.rule_label(rule) == "Right-click blocks that stopped a shot: day result against own usual"
 
 
 # -- V13: a step check never says two averages differ ---------------------------------------------
@@ -82,12 +82,14 @@ def test_rv_v13_a_step_check_says_what_its_bound_tests():
     step.show = [("n", "steps")]
     for words in (cp.rule_sentence(step), cp.rule_label(step), _line(step, {"n": 1})):
         assert "differ" not in words and "sudden" not in words and "change" not in words, words
-    # round rz2: the sentence says who, what and when; no number, whatever count of steps is stored
+    # the sentence says who, what, when and why PlayerB is named; no number, whatever count of steps is stored
     one = _line(step, {"n": 1})
-    assert one == ("PlayerA's record of PlayerB on 2026-12-01, in network updates received from the other player per "
-                   "the game's length.")
+    head = ("PlayerA's game on 2026-12-01: network updates received from PlayerB for the game's length, the average "
+            "from one game on against the one before it")
+    why = " PlayerB is named because PlayerB's game sent those updates; either player's connection can cause this."
+    assert one == head + "." + why
     assert _line(step, {}) == one and _line(step, {"n": 3}) == one
-    assert _line(step, {"n": 10 ** 400}) == one[:-1] + " (" + cp.TOO_LARGE_WORDS + ")."
+    assert _line(step, {"n": 10 ** 400}) == head + " (" + cp.TOO_LARGE_WORDS + ")." + why
     assert "tested against the check's range" in cp.rule_sentence(step)
 
 
@@ -98,7 +100,7 @@ def test_rv_v32_a_number_too_large_for_a_float_marks_the_item():
     for item in ({"s": 10 ** 400, "t": 1, "p": 0.5}, {"s": 1, "t": 10 ** 400, "p": 0.5},
                  {"s": 1, "t": 2, "p": 10 ** 400}, {"z": -(10 ** 400)}, {"s": 1, "t": 2, "p": float("inf")}):
         line = _line(rule, item)
-        assert line.endswith("on 2026-12-01 (%s)." % cp.TOO_LARGE_WORDS), item
+        assert "on 2026-12-01, compared with their usual rate (%s). " % cp.TOO_LARGE_WORDS in line, item
     # the whole read answers: one finding item over the same stored item
     it = _item(rule, {"items": [{"subject_is_lo": True, "s": 10 ** 400, "t": 1, "p": 0.5}]}, scope="sitting",
                dk=SIT_DK)
@@ -204,9 +206,9 @@ def test_wd5_the_created_cards_count_is_a_signed_difference():
     ("seat.observed_hits", "unblocked"),
     ("seat.decided_hits", "blocked ones included"),
     ("seat.other_received_hits", "blocked ones included"),
-    # [this player's rounds won, the other player's]
-    ("seat.rounds_recorded", "this player's, then the other's"),
-    ("seat.rounds_match", "this player's, then the other's"),
+    # [the recording player's rounds won, the other player's]
+    ("seat.rounds_recorded", "the recording player's, then the other's"),
+    ("seat.rounds_match", "the recording player's, then the other's"),
     # the registry tuple holds the file digest, and its rows are release and beta
     ("seat.build_registered", "file digest"),
     ("seat.build_registered", "(release or beta)"),
@@ -240,10 +242,10 @@ def test_wd5_the_created_cards_count_is_a_signed_difference():
     ("b3.hm.ratio_pm", "largest recorded turn"),
     ("b3.hm.hist", "updates of homing bullets"),
     ("b3.counts", "seen, steered"),
-    # blocks: the bound is a sum of frame counts
-    ("b5.pair.frame_bound", "frame counts"),
-    ("b5.pair.d_pred_lo", "less the frame counts"),
-    ("b5.pair.d_pred_hi", "plus the frame counts"),
+    # blocks: the bound is one frame of each game
+    ("b5.pair.frame_bound", "one frame of each game"),
+    ("b5.pair.d_pred_lo", "less one frame of each game"),
+    ("b5.pair.d_pred_hi", "plus one frame of each game"),
     # identity and clock
     ("ic.seat.send_cfg_changes", "update rate away from its start value"),
     ("ic.seat.tdg_n", "while they moved"),
@@ -264,7 +266,9 @@ def test_wd5_each_changed_row_says_what_its_code_measures(name, part):
     ("rec.tot_s.gap_minus_rexp_min", "shortest reload"),
     ("b3.top.dt", "followed"),
     ("b3.tb.ang_to_me", "flew at"),
-    ("b5.pair.frame_bound", "frame lengths"),
+    ("b5.pair.frame_bound", "frame counts"),
+    ("b5.pair.d_pred_lo", "frame counts"),
+    ("b5.pair.d_pred_hi", "frame counts"),
     ("ic.seat.send_cfg_changes", "send rate"),
 ])
 def test_wd5_the_old_words_are_gone(name, gone):
@@ -272,7 +276,7 @@ def test_wd5_the_old_words_are_gone(name, gone):
 
 
 def test_wd5_units_follow_the_code():
-    assert _info("b5.pair.frame_bound")[1] == "count"            # a sum of frame counts
+    assert _info("b5.pair.frame_bound")[1] == "ms"               # a sum of two frame lengths
     assert _info("b3.counts")[1] is None                         # a set of counts, no one unit
     assert _info("b5.pair.d_pred_lo")[1] == "ms"                 # control: the row stays in ms
 

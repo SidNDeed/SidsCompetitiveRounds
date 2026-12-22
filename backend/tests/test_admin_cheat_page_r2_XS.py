@@ -270,7 +270,8 @@ def test_xs_c12_a_rate_finding_that_marks_one_player_names_only_that_player():
     it = _item(rule, {"items": [dict(SIT_ITEM)]}, scope="sitting", dk=SIT_DK)
     assert _marks(it) == [("p1", True, "marked"), ("p2", False, None)]
     assert it["sentence"] == (
-        "PlayerA: shots that hit out of their shots against the other player on 2026-12-18."), it["sentence"]
+        "PlayerA: shots that hit out of their shots against the other player on 2026-12-18, tested against all "
+        "players' games and above their own usual."), it["sentence"]
     itb = _item(rule, {"items": [dict(SIT_ITEM, subject_is_lo=False)]}, scope="sitting", dk=SIT_DK)
     assert _marks(itb) == [("p1", False, None), ("p2", True, "marked")]
     assert itb["sentence"].startswith("PlayerB: shots that hit out of their shots against the other player")
@@ -341,10 +342,11 @@ def test_xs_c24_a_malformed_sitting_key_is_never_read_as_the_day():
         assert it["about_state"] == "unknown", dk
         s = it["sentence"]
         assert _no_player_named(s), (dk, s)
-        assert s == ("One player: shots that hit out of their shots against the other player on ?."), (dk, s)
+        assert s == ("One player: shots that hit out of their shots against the other player on ?, tested against "
+                     "all players' games and above their own usual."), (dk, s)
     # control: a key in the pass's form gives its day, also when it names nobody (a cut list)
     cut = _item(rule, dict(det, truncated=True), scope="sitting", dk=SIT_DK)
-    assert cut["about_state"] == "unknown" and " on 2026-12-18." in cut["sentence"]
+    assert cut["about_state"] == "unknown" and " on 2026-12-18, " in cut["sentence"]
 
 
 # -- C25: the page and the identity view read one stored value alike ------------------------------

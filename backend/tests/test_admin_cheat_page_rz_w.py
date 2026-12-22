@@ -51,9 +51,10 @@ def test_rz_a_value_goes_out_as_stored():
     for raw, want in ((None, (None, False)), (10 ** 400, (None, True))):
         n = _shown("b2.cycle.units", raw)
         assert (n["value"], n["unreadable"]) == want
-    # what a collector writes when it read nothing is a stored value like any other; so are a boolean and a string
+    # a boolean, a string and a list are stored values like any other; so is a stand-in value of another measure
+    # (NO_READING: what a measure's own stand-in gives is test_admin_cheat_page_not_known.py's)
     for v in (True, False, "release", ["a", "b"], [], 0, -600001, 0.30000000000000004):
-        n = _shown("rec.tot_s.gap_minus_rexp_min", v)
+        n = _shown("b2.cycle.units", v)
         assert n["value"] == v and type(n["value"]) is type(v) and n["unreadable"] is False, v
 
 
@@ -72,8 +73,10 @@ def test_rz_no_finding_plugin_or_rule_document_carries_a_note_or_an_attribution(
 
 def test_rz_the_two_general_sentences():
     assert cp.GENERAL_NOTES == {
-        "reading_note": ("Values are shown as the finding stored them. A long list or count can be cut at a limit, and "
-                         "0, an empty list or a negative number can mean that nothing was measured."),
+        "reading_note": ("Values are shown as the finding stored them, 'not known' where the stored value stands for "
+                         "no reading, and 'at least' where a number was counted from a list that was cut. A long "
+                         "list or count can be cut at a limit, and 0, an empty list or a "
+                         "negative number can mean that nothing was measured."),
         "record_note": ("'Recorded by' names the player whose game sent the record this finding was made from. Some "
                         "values can also come from the other player's record or from the server.")}
 
@@ -125,21 +128,26 @@ def test_rz_a_sittings_basis_is_a_legal_string():
     assert cp.sitting_value("p", "0.4") == (None, True) and cp.sitting_value("basis", 3) == (None, True)
 
 
-def test_rz_a_sitting_sentence_says_who_what_and_when():
-    # rz2 lines 4 and 5: nothing of the comparison, whatever is stored; the rule document says what the check tests
+def test_rz_a_sitting_sentence_says_who_what_when_and_against_what():
     rate = _sitting("sitting.rate_vs_own", num="side.shots_hit", den="side.shots_fired")
     binomial = _sitting("sitting.binomial_vs_own", successes="side.shots_hit", trials="side.shots_fired")
     step = _sitting("sitting.step_ratio", num="reporter.observed_batches", den="row.duration_s")
 
     def line(rule, **item):
         return cp.sitting_sentence(rule, dict({"subject_is_lo": True}, **item), ("PlayerA", "PlayerB"), "2026-12-01")
-    for item in ({}, {"r": 0.5, "o": None}, {"r": None, "o": 0.3}, {"r": 0.5, "o": 0.3}):
-        for rule in (rate, binomial):
-            assert line(rule, **item) == (
-                "PlayerA: shots that hit out of their shots against PlayerB on 2026-12-01."), (rule.sitting[0], item)
+    for item, tail in (({}, "."), ({"r": 0.5, "o": None}, "; no other counted games to compare."),
+                       ({"r": None, "o": 0.3}, "."), ({"r": 0.5, "o": 0.3}, " and above their own usual.")):
+        assert line(rate, **item) == (
+            "PlayerA: shots that hit out of their shots against PlayerB on 2026-12-01, tested against all players' "
+            "games" + tail), item
+        assert line(binomial, **item) == (
+            "PlayerA: shots that hit out of their shots against PlayerB on 2026-12-01, compared with their usual rate. "
+            "PlayerB is named as the opponent in those games; PlayerA playing badly or a poor connection can give the "
+            "same numbers."), item
     assert line(step) == (
-        "PlayerA's record of PlayerB on 2026-12-01, in network updates received from the other player per the game's "
-        "length.")
+        "PlayerA's game on 2026-12-01: network updates received from PlayerB for the game's length, the average from "
+        "one game on against the one before it. PlayerB is named because PlayerB's game sent those updates; either "
+        "player's connection can cause this.")
     assert "over the check's own windows" in cp.rule_sentence(step)
 
 
@@ -196,13 +204,13 @@ def test_rz_names_of_two_records_in_no_known_order_have_no_owner():
     rule = _plugin_rule()
     x, y = {"seat": 0, "plugins": ["com.example.a"]}, {"seat": 1, "plugins": ["com.example.b"]}
     it = _item(rule, {"items": [x, y]}, orders={})
-    assert it["sentence"] == "These names were listed in the players' records: com.example.a, com.example.b."
+    assert it["sentence"] == "These names were listed in this game's records: com.example.a, com.example.b."
     # controls: one record's list, and the same two with their order known
     for items in ([x], [x, dict(y, plugins=[])]):
         assert _item(rule, {"items": items}, orders={})["sentence"] == (
             "A client in this game listed these names: com.example.a."), items
     two = _item(rule, {"items": [x, y]}, orders={501: [PA, PB]})["sentence"]
-    assert two.count("client listed these names: ") == 2 and "players' records" not in two
+    assert two.count("client listed these names: ") == 2 and "this game's records" not in two
 
 
 def test_rz_a_sitting_sentence_reads_no_number_under_the_writers_key_and_knows_three_kinds():

@@ -307,8 +307,8 @@ def test_r2_38_a_sitting_fraction_too_large_for_a_float_is_shown_as_no_number():
         json.dumps(it, allow_nan=False)
     rate = _item(_sitting("sitting.rate_vs_own"), {"items": [{"subject_is_lo": True, "r": HUGE, "o": HUGE}]},
                  scope="sitting", dk=SIT_DK)
-    assert rate["sentence"] == ("PlayerA: shots that hit out of their shots against the other player on 2026-12-18 ("
-                                + cp.TOO_LARGE_WORDS + ").")
+    assert rate["sentence"] == ("PlayerA: shots that hit out of their shots against the other player on 2026-12-18, "
+                                "tested against all players' games (" + cp.TOO_LARGE_WORDS + ").")
     assert cp.sitting_value("rate", 0.54) == (0.54, False)                     # control
 
 

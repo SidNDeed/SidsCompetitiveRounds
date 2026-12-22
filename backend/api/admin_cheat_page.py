@@ -132,6 +132,7 @@ LANE_SWITCH = {"seat": "seat_evidence", "card": "card_evidence",
 SCOPE_LANE = {"game": "seat", "sitting": "seat", "card": "card", "combat": "combat",
               "identity": "identity_clock", "mode_sitting": "mode"}
 IDENTITY_PREFIX = "identity "     # identity_clock_evidence.NAMESPACE (pinned by a test)
+COMBAT_PREFIX = "combat "         # combat_evidence.DEDUP_PREFIX (pinned by a test)
 
 CHEAT_PAGE_MODES = (
     {"mode": "ranked_1v1", "judged": True, "words": "Judged: ranked 1v1 games."},
@@ -154,7 +155,7 @@ CHEATS = (
     ("extra_shots", "Extra shots", "More shots fired than the gun and its magazine allow."),
     ("instant_reload", "Instant reload", "Reloads sooner than the gun's stated reload time."),
     ("modified_client", "A modified client or mod", "The game or the mod is not a released build, or code was added."),
-    ("vpn_shared", "VPNs or shared connections", "The connection comes through a VPN, a hosting range or a shared line."),
+    ("vpn_shared", "VPN or hosting address", "The record was sent from an address in a VPN, hosting or relay range."),
     ("other", "Other checks", "Checks their author declared as not tied to one cheat."),
     # round rx, P1(b): a finding whose rule has no declared cheat for its rule set revision
     ("unlabelled", "Unlabelled", "Checks whose author has not declared a cheat for this rule set."),
@@ -197,7 +198,7 @@ _GUN_FIELDS = (
     ("tmpl", "the number of bullet kinds the gun fires", "count"),
 )
 _SHOT_TOTALS = (
-    # field, cheat, words, unit; {who} = the recording player or the other one
+    # field, words, unit; {who} = the recording player or the other one
     ("cycles", "magazines fired by {who}", "count"),
     ("volleys", "volleys fired by {who} (one press can fire several bullets)", "count"),
     ("units", "ammunition used by {who}", "count"),
@@ -230,15 +231,18 @@ _SHOT_TOTALS = (
     ("rf_idle", "refills of {who} with no magazine in use", "count"),
 )
 # Totals a record never counts for that gun: a record counts the attacks a
-# player sends (emit, gate) only for its own player's gun, and the attack
+# player sends (emit, gate, why_gate_reloading) only for its own player's gun, and the attack
 # messages it receives (atk_msg) only for the other player's gun
-# (CombatEvidenceCore.cs, the account's Own flag).
+# (CombatEvidenceCore.cs, the account's Own flag). Their stored 0 is no count (NO_READING).
 _SHOT_ZERO = {
-    ("tot_s", "atk_msg"): "attack messages received from this player, always 0 here (the other player's record "
-                          "counts them)",
-    ("tot_o", "emit"): "attacks the other player sent, always 0 here (only their own record counts them)",
-    ("tot_o", "gate"): "shots of the other player that passed the firing check, always 0 here (only their own "
+    ("tot_s", "atk_msg"): "attack messages received from the recording player, not counted here (the other player's "
+                          "record counts them)",
+    ("tot_o", "emit"): "attacks the other player sent, not counted here (only their own record counts them)",
+    ("tot_o", "gate"): "shots of the other player that passed the firing check, not counted here (only their own "
                        "record counts them)",
+    # CloseCycle: _gateRl is set, and read, only for the recording player's own gun
+    ("tot_o", "why_gate_reloading"): "magazines of the other player with a shot let through while reloading, not "
+                                     "counted here (only their own record does)",
 }
 _COST_WORDS = (
     ("calls", "times the recording code ran", "count"),
@@ -247,22 +251,24 @@ _COST_WORDS = (
     ("faults", "errors inside the recording code", "count"),
 )
 _LIST_WORDS = (
-    ("tb", "the time totals per point"), ("rx_s", "this player's reactions"), ("rx_o", "the other player's reactions"),
-    ("gun_s", "this player's gun values"), ("gun_o", "the other player's gun values"),
-    ("ivl_s", "this player's times between shots"), ("ivl_o", "the other player's times between shots"),
-    ("cx_s", "this player's marked magazines"), ("cx_o", "the other player's marked magazines"),
-    ("sh_s", "this player's shots"), ("sh_o", "the other player's shots"),
+    ("tb", "the time totals per point"),
+    ("rx_s", "the recording player's reactions"), ("rx_o", "the other player's reactions"),
+    ("gun_s", "the recording player's gun values"), ("gun_o", "the other player's gun values"),
+    ("ivl_s", "the recording player's times between shots"), ("ivl_o", "the other player's times between shots"),
+    ("cx_s", "the recording player's marked magazines"), ("cx_o", "the other player's marked magazines"),
+    ("sh_s", "the recording player's shots"), ("sh_o", "the other player's shots"),
     ("p3top", "bullet differences"), ("p3tb", "target bounces"), ("p3ht", "homing turns"),
-    ("b5_s", "this player's blocks"), ("b5_o", "the other player's blocks"), ("b5_h", "hit decisions"),
-    ("b5_c", "shots that reached this player"), ("b5_r", "refused block presses"),
-    ("push_s", "pushes on this player"), ("push_o", "pushes on the other player"),
+    ("b5_s", "the recording player's blocks"), ("b5_o", "the other player's blocks"), ("b5_h", "hit decisions"),
+    ("b5_c", "shots that reached the recording player"), ("b5_r", "refused block presses"),
+    ("push_s", "pushes on the recording player"), ("push_o", "pushes on the other player"),
     ("vchg", "changes to a bullet's flight"), ("bsel", "bounce targets"),
-    ("ch_s", "the hit timings on this player"), ("ch_o", "the hit timings on the other player"),
-    ("bd_s", "this player's deaths"), ("bd_o", "the other player's deaths"),
+    ("ch_s", "the hit timings on the recording player"), ("ch_o", "the hit timings on the other player"),
+    ("bd_s", "the recording player's deaths"), ("bd_o", "the other player's deaths"),
 )
 _LOST_WORDS = (
     ("mask", "bullets whose steering was not read"), ("aim", "aim samples"), ("res", "bullet comparisons"),
-    ("pack", "bullet update packets"), ("vol_s", "this player's volleys"), ("vol_o", "the other player's volleys"),
+    ("pack", "bullet update packets"),
+    ("vol_s", "the recording player's volleys"), ("vol_o", "the other player's volleys"),
     ("wait", "pushes waiting for their result"), ("c_unpaired", "hit messages with no matching contact"),
     ("c_outside", "hit messages whose contact was already matched"), ("push_expired", "hits whose push never came"),
     ("force_unkeyed", "pushes with no matching hit"), ("unkeyed", "events with no matching bullet or press"),
@@ -271,10 +277,47 @@ _LOST_WORDS = (
     ("res_incomparable", "bullet comparisons across a map edge bounce"),
     ("mask_unscanned", "bullets gone before their steering was read"),
 )
+# The aim sets and the figures of each, the third amendment's aim sets and their figures, and the sources of a block.
+_AIM_SETS = (
+    ("a1s", "the recording player's shots"), ("a1p", "the recording player's shot presses"),
+    ("a1m", "the other player's shots as seen here"), ("a1n", "the other player's shots at their closest"),
+)
+_AIM_WORDS = (
+    ("n", "aim readings", "count"),
+    ("no_sight", "aim readings with no clear line between the players", "count"),
+    ("mean", "the average aim error, where errors to both sides cancel", "milliradians"),
+    ("sd", "the spread of the aim error", "milliradians"),
+    ("size", "the usual size of the aim error, whichever side", "milliradians"),
+)
+_LEVEL_AIM_SETS = (
+    ("a2s", "the recording player's shots"), ("a2p", "the recording player's shot presses"),
+    ("a2m", "the other player's shots as seen here"), ("a2n", "the other player's shots at their closest"),
+)
+_LEVEL_AIM_WORDS = (
+    ("n", "aim readings without the game's lift", "count"),
+    ("mean", "the average aim error without the game's lift", "milliradians"),
+    ("sd", "the spread of the aim error without the game's lift", "milliradians"),
+    ("up_mean", "the average upward part of the aim error without the game's lift", "milliradians"),
+    ("up_sd", "the spread of the upward part of the aim error without the game's lift", "milliradians"),
+    ("skip", "aim readings left out for want of an aim direction", "count"),
+)
+_BLOCK_SOURCE_WORDS = (
+    ("right", "the recording player's blocks from a right-click"),
+    ("echo", "the recording player's blocks from the Echo card"),
+    ("charge", "the recording player's blocks from the Shield Charge card"),
+    ("card", "the recording player's blocks from any other card"),
+    ("revive", "the recording player's blocks from a revive"),
+    ("abs_right", "bullets stopped by the recording player's block from a right-click"),
+    ("abs_echo", "bullets stopped by the recording player's block from the Echo card"),
+    ("abs_charge", "bullets stopped by the recording player's block from the Shield Charge card"),
+    ("abs_card", "bullets stopped by the recording player's block from any other card"),
+    ("abs_revive", "bullets stopped by the recording player's block from a revive"),
+    ("abs_unsure", "bullets stopped by the recording player's block, its source not certain"),
+)
 
 MEASURES = (
     # seat evidence (review_measures.py); "the other player's game" is the
-    # record's opponent, "this player" the one whose game sent the record
+    # record's opponent, "the recording player" the one whose game sent the record
     ("seat.index", "which record this is", None),
     ("seat.record_conflict", "two different records sent for one player", None),
     # the registry tuple holds the dll file's digest (empty unless the file was read) and has release and beta rows
@@ -294,35 +337,36 @@ MEASURES = (
     ("seat.compat", "the mod's own check for other plugins", None),
     ("seat.published_hits", "hits the other player's game published", "count"),
     # SeatEvidence.cs HitEnter: imp[2] counts distinct bullets of unblocked hits; dec[0] and imp[0] count every hit
-    ("seat.observed_hits", "distinct bullets this player's game saw hit this player unblocked", "count"),
-    ("seat.decided_hits", "hits on the other player that this player's game decided, blocked ones included",
+    ("seat.observed_hits", "distinct bullets the recording player's game saw hit the recording player unblocked",
+     "count"),
+    ("seat.decided_hits", "hits on the other player that the recording player's game decided, blocked ones included",
      "count"),
     ("seat.other_received_hits",
-     "hits from this player that the other player's game recorded, blocked ones included", "count"),
+     "hits from the recording player that the other player's game recorded, blocked ones included", "count"),
     ("seat.published_fps", "the frame rate the other player's game published", "frames per second"),
     ("seat.cadence_interval_median", "the middle time between the other player's network updates", "ms"),
-    # both are [this player's rounds won, the other player's rounds won]
-    ("seat.rounds_recorded", "the rounds won as the record holds them: this player's, then the other's",
+    # both are [the recording player's rounds won, the other player's rounds won]
+    ("seat.rounds_recorded", "the rounds won as the record holds them: the recording player's, then the other's",
      "count"),
-    ("seat.rounds_match", "the rounds won in the game's result: this player's, then the other's", "count"),
+    ("seat.rounds_match", "the rounds won in the game's result: the recording player's, then the other's", "count"),
     # blocks_case_*: only blocks followed by a hit that went through (review_measures.classify_blocks); a and b
     # need the hit in the other player's sent list and the block in its received list (_shooter_case): a = the
     # block arrived after that game decided the hit, b = it arrived no later and did not start
     ("seat.blocks_case_a_late",
-     "this player's blocks followed by a hit that went through, which reached the other game late, after it decided "
+     "recording player's blocks followed by a hit that went through, which the other game got late, after it decided "
      "the hit", "count"),
     ("seat.blocks_case_b",
-     "this player's blocks followed by a hit that went through, which the other game had by the hit decision and "
+     "recording player's blocks followed by a hit that went through, which the other had by the hit decision and "
      "did not start", "count"),
     ("seat.blocks_case_c",
-     "this player's blocks during which the other player's game let a hit through", "count"),
+     "the recording player's blocks during which the other player's game let a hit through", "count"),
     ("seat.shooter_block_faults",
-     "this player's right-click blocks the other player's game received and did not start", "count"),
+     "the recording player's right-click blocks the other player's game received and did not start", "count"),
     # review_measures.blocks_missing: window-opening blocks only; a block within the in-flight span before this
-    # player's latest sent-block or received-hit stamp is left out (that stamp, not the game's end), and a
-    # received list with omissions gives 0
+    # player's latest sent-block or received-hit stamp is left out (that stamp, not the game's end); with a
+    # received list that was cut there is no answer
     ("seat.blocks_unrecorded_by_other",
-     "window-opening blocks the other record lacks, bar any in flight at this player's latest sent block or "
+     "window-opening blocks the other record lacks, not in flight at the recording player's latest sent block or "
      "received hit", "count"),
     ("game.age_sum_buckets", "time slots in which the network delay could be compared", "count"),
     # age_sum: per time slot the two directions added; the value is the MIDDLE over the slots (review_measures.age_sum)
@@ -340,6 +384,7 @@ MEASURES = (
     ("game.drift_sum", "the two clock rate measurements added (two honest clocks give about zero)",
      "hundredths of a ppm"),
     ("game.drift_sign", "how to read the sign of the clock rate", None),
+    ("match.refused_figures", "figures of this game's report that the server refused, of both players", "count"),
     # card evidence (card_measures.py)
 ) + tuple(
     ("b4.rar.%s.%s" % (part, rar), words % rar, "count" if part != "dev" else "standard deviations")
@@ -386,6 +431,8 @@ MEASURES = (
     ("b4.pick.slot", "whether the stated place of the pick is not the picked card's (1 yes, 0 no)",
      None),
     ("b4.pick.who", "whether the pick names another player than the hand's (1 yes, 0 no)", None),
+    # 1 when the dealt player's own record of the deal shows the same cards in the same places
+    ("b4.hand.dealer_same", "whether the player who was dealt this hand recorded the same cards (1 yes, 0 no)", None),
     ("b4.ph.recorder", "which record the pick phase comes from", None),
     ("b4.ph.phase", "the number of the pick phase", None),
     ("b4.ph.role", "the player whose pick phase it is", None),
@@ -411,8 +458,8 @@ MEASURES = (
     ("b4.sc.norule", "cards marked as shared in a series without Same Cards", "count"),
     ("b4.sc.open", "Same Cards opening cards that differ between the two players", "count"),
     ("b4.sc.k", "later Same Cards cards that differ between the two players without a reason", "count"),
-    ("b4.report.picks.self.rec", "this player's recorded picks missing from the game report", "count"),
-    ("b4.report.picks.self.rep", "this player's cards in the game report with no recorded pick",
+    ("b4.report.picks.self.rec", "the recording player's recorded picks missing from the game report", "count"),
+    ("b4.report.picks.self.rep", "the recording player's cards in the game report with no recorded pick",
      "count"),
     ("b4.report.picks.meas.rec", "the other player's recorded picks missing from the game report",
      "count"),
@@ -441,7 +488,7 @@ MEASURES = (
     ("b1.hist.self_volleys", "volleys with an aim reading in the shooter's own record", "count"),
     # combat_measures SPEC a1sum: per set n (samples), mean and sd (milliradians), no_sight (samples): mixed units
     ("rec.a1sum",
-     "aim error summaries of this player's aim and the other player's aim at them (samples, average, spread, "
+     "aim error summaries: the recording player's aim and the other player's aim at them (samples, average, spread, "
      "unsighted)", None),
     ("b2.cycle.account", "whose record the magazine comes from", None),
     ("b2.cycle.pid0", "the first bullet of the magazine", None),
@@ -575,12 +622,12 @@ MEASURES = (
     ("b5.pair.d_len", "the length of a block, the shooter's record minus the blocking player's", "ms"),
     ("b5.pair.d_len_g",
      "the length of a block on the game clock, the shooter's record minus the blocking player's", "ms"),
-    # combat_measures blocks: fb is the sum of the two games' frame COUNTS (fr), and d_pred -/+ fb
+    # combat_measures blocks: the bound is one median frame of each game, and d_pred -/+ the bound
     ("b5.pair.d_pred_lo",
-     "the start of a block minus the expected start, less the frame counts of the two games", "ms"),
+     "the start of a block minus the expected start, less one frame of each game", "ms"),
     ("b5.pair.d_pred_hi",
-     "the start of a block minus the expected start, plus the frame counts of the two games", "ms"),
-    ("b5.pair.frame_bound", "the frame counts of the two games during a block, added", "count"),
+     "the start of a block minus the expected start, plus one frame of each game", "ms"),
+    ("b5.pair.frame_bound", "how far apart two games can show one moment: one frame of each game, added", "ms"),
     ("b5.refused.since_prev", "the time since the last block at a press the game refused", "ms"),
     ("b5.refused.cd", "the block's cooldown at a press the game refused", "ms"),
     ("b5.ctl.cd", "the block's cooldown", "ms"),
@@ -589,6 +636,9 @@ MEASURES = (
     ("b5.ctl.reopen", "whether a block started again while it was up (1 yes, 0 no)", None),
     ("b5.ctl.scale_pm", "the game's speed at a block", "per mille"),
     ("b5.ctl.press", "the key press of a block, against its sending", "ms"),
+    ("b5.ctl.press_after_shot",
+     "the time from the other player's latest shot to the press of this block, the way over the network included",
+     "ms"),
     ("b5.ctl.fr", "frames a block was up", "count"),
     ("b5.ctl.cd_c", "the block's cooldown in the shooter's game", "ms"),
     ("b5.ctl.gap_prev_s", "the time since the last block, in the shooter's game", "ms"),
@@ -627,20 +677,27 @@ MEASURES = (
     ("death.boundary.recent_hits", "hits listed just before a death", "count"),
     ("death.boundary.d_px", "the place of a death, one record minus the other", "hundredths of a map unit"),
     ("death.boundary.push_unlisted", "hits just before a death that have no recorded push", "count"),
-    ("rec.b5_tot.own_blocks", "this player's blocks", "count"),
+    ("rec.b5_tot.own_blocks", "the recording player's blocks", "count"),
     ("rec.b5_tot.other_blocks", "the other player's blocks that arrived", "count"),
-    ("rec.b5_tot.own_refused", "this player's block presses the game refused", "count"),
-    ("rec.b5_tot.own_gaps_below_cd", "this player's blocks sooner than the block's cooldown", "count"),
+    ("rec.b5_tot.own_refused", "the recording player's block presses the game refused", "count"),
+    # CombatEvidence.cs ReserveOwnBlock: counted only for a press the game's own cooldown test accepted (NO_READING)
+    ("rec.b5_tot.own_gaps_below_cd",
+     "the recording player's blocks sooner than the block's cooldown (not known: only accepted presses are counted)",
+     "count"),
     ("rec.b5_tot.other_gaps_below_cd", "the other player's blocks sooner than the block's cooldown",
      "count"),
     ("rec.b5_tot.copy_starts_failed",
-     "the other player's blocks that arrived and did not start in this player's game", "count"),
-    ("rec.b5_tot.contacts", "shots that reached the player, blocked or not", "count"),
-    ("rec.b5_tot.contacts_in_own_window", "shots that arrived just after the player's own block",
+     "the other player's blocks that arrived and did not start in the recording player's game", "count"),
+    # a shot can be many bullets, and each bullet that arrives is a contact of its own
+    ("rec.b5_vol.contacts", "separate shots whose bullets reached the recording player, blocked or not", "count"),
+    ("rec.b5_vol.contacts_in_own_window",
+     "separate shots whose bullets arrived just after the recording player's own block", "count"),
+    ("rec.b5_tot.contacts", "shots that reached the recording player, blocked or not", "count"),
+    ("rec.b5_tot.contacts_in_own_window", "shots that arrived just after the recording player's own block",
      "count"),
 ) + tuple(
     ("rec.%s.%s" % (key, f), _SHOT_ZERO.get((key, f)) or words.replace("{who}", who), unit)
-    for key, who in (("tot_s", "this player"), ("tot_o", "the other player"))
+    for key, who in (("tot_s", "the recording player"), ("tot_o", "the other player"))
     for f, words, unit in _SHOT_TOTALS
 ) + (
     ("rec.tb_tot.game", "the game's length on the game clock", "ms"),
@@ -661,28 +718,28 @@ MEASURES = (
     ("rec.p3n.target", "bounces of the other player's bullets toward a target, each bounce counted", "count"),
     ("rec.p3n.sync", "updates received for the other player's bullets", "count"),
     ("rec.p3n.evicted", "the other player's bullets followed no longer, to make room", "count"),
-    ("rec.p3self.own", "this player's own bullets", "count"),
-    ("rec.p3self.steer_a", "this player's bullets with homing", "count"),
-    ("rec.p3self.steer_b", "this player's bullets with target bounce", "count"),
-    ("rec.p3self.steer_c", "this player's bullets with a map edge bounce", "count"),
-    ("rec.p3self.steer_d", "this player's bullets steered by remote", "count"),
-    ("rec.p3self.steer_e", "this player's bullets that dodge", "count"),
-    ("rec.p3self.steer_f", "this player's bullets with a flight pattern of their own, such as a wave",
+    ("rec.p3self.own", "the recording player's own bullets", "count"),
+    ("rec.p3self.steer_a", "the recording player's bullets with homing", "count"),
+    ("rec.p3self.steer_b", "the recording player's bullets with target bounce", "count"),
+    ("rec.p3self.steer_c", "the recording player's bullets with a map edge bounce", "count"),
+    ("rec.p3self.steer_d", "the recording player's bullets steered by remote", "count"),
+    ("rec.p3self.steer_e", "the recording player's bullets that dodge", "count"),
+    ("rec.p3self.steer_f", "the recording player's bullets with a flight pattern of their own, such as a wave",
      "count"),
-    ("rec.p3self.steer_g", "this player's bullets that drill through walls", "count"),
-    ("rec.p3self.steer_h", "this player's bullets that speed up", "count"),
-    ("rec.p3self.own_target_bounces", "target bounces of this player's own bullets", "count"),
-    ("rec.r_tot.push_own", "pushes on this player", "count"),
+    ("rec.p3self.steer_g", "the recording player's bullets that drill through walls", "count"),
+    ("rec.p3self.steer_h", "the recording player's bullets that speed up", "count"),
+    ("rec.p3self.own_target_bounces", "target bounces of the recording player's own bullets", "count"),
+    ("rec.r_tot.push_own", "pushes on the recording player", "count"),
     ("rec.r_tot.push_other", "pushes on the other player", "count"),
-    ("rec.r_tot.vchg", "changes to the flight of this player's bullets", "count"),
-    ("rec.r_tot.bsel", "bounce targets chosen for this player's bullets", "count"),
-    ("rec.r_tot.chain_own", "hits on this player followed from message to screen", "count"),
+    ("rec.r_tot.vchg", "changes to the flight of the recording player's bullets", "count"),
+    ("rec.r_tot.bsel", "bounce targets chosen for the recording player's bullets", "count"),
+    ("rec.r_tot.chain_own", "hits on the recording player followed from message to screen", "count"),
     ("rec.r_tot.chain_other", "hits on the other player followed from decision to message", "count"),
-    ("rec.r_tot.death_own", "this player's deaths", "count"),
+    ("rec.r_tot.death_own", "the recording player's deaths", "count"),
     ("rec.r_tot.death_other", "the other player's deaths", "count"),
     ("rec.a1_tot.b5_h", "hit decisions on the other player", "count"),
-    ("rec.a1_tot.rx_on_s", "times the other player came into this player's sight", "count"),
-    ("rec.a1_tot.rx_on_o", "times this player came into the other player's sight", "count"),
+    ("rec.a1_tot.rx_on_s", "times the other player came into the recording player's sight", "count"),
+    ("rec.a1_tot.rx_on_o", "times the recording player came into the other player's sight", "count"),
     ("rec.a1_tot.rx_samples", "sight checks made", "count"),
     ("rec.l_hat", "the one-way network delay, half the middle ping", "ms"),
     ("rec.frame_p50_us", "the middle frame length, as recorded in bins", "microseconds"),
@@ -697,14 +754,22 @@ MEASURES = (
     ("rec.omitted." + key, "entries left out of the record: " + words, "count") for key, words in _LIST_WORDS
 ) + tuple(
     ("rec.drop." + key, "readings the recording code lost: " + words, "count") for key, words in _LOST_WORDS
+) + tuple(
+    ("rec.a1sum.%s.%s" % (key, f), words + ": " + who, unit) for key, who in _AIM_SETS for f, words, unit in _AIM_WORDS
+) + tuple(
+    ("rec.a2sum.%s.%s" % (key, f), words + ": " + who, unit)
+    for key, who in _LEVEL_AIM_SETS for f, words, unit in _LEVEL_AIM_WORDS
+) + tuple(
+    ("rec.bsrc." + key, words, "count") for key, words in _BLOCK_SOURCE_WORDS
 ) + (
-    # identity, clock and connection (identity_clock_measures.py). "This
+    # identity, clock and connection (identity_clock_measures.py). "The recording
     # player" is the one whose game sent the record; rpc_, gclk_, tdg_, cad_
     # and chain_ measure the OTHER player's game (OTHER_PLAYER_MEASURES)
     ("ic.seat.index", "which record this is", None),
     ("ic.seat.record_conflict", "two different identity records sent for one player", None),
-    ("ic.seat.conn_class", "the kind of address range the connection came from", None),
-    ("ic.seat.conn_ranges", "the address range list the connection was read with", None),
+    # the address the record was posted from (icm_conn_class): the game's own path to the other player is not read
+    ("ic.seat.conn_class", "the kind of address range the record was sent from", None),
+    ("ic.seat.conn_ranges", "the list of address ranges the sending address was looked up in", None),
     ("ic.seat.build_registered",
      "whether the stated mod build and its file digest are registered (release or beta)", None),
     ("ic.seat.build_source", "the list (release or beta) the stated mod build is registered in",
@@ -718,7 +783,7 @@ MEASURES = (
     ("ic.seat.chk_findings", "checks that found another plugin", "count"),
     ("ic.seat.chk_not_run", "plugin checks that could not run", "count"),
     ("ic.seat.chk_boots", "plugin checks made at the start of the game program", "count"),
-    ("ic.seat.chk_first_change_moment", "when a plugin check first gave another result", None),
+    ("ic.seat.chk_first_change_moment", "when a plugin check first gave another result (a code for the moment)", None),
     ("ic.seat.proc_not_run_total", "plugin checks that could not run since the game program started",
      "count"),
     ("ic.seat.proc_findings_total",
@@ -730,6 +795,7 @@ MEASURES = (
     ("ic.seat.asm_dynamic", "code files made while the game ran", "count"),
     ("ic.seat.asm_added", "code files loaded after the game began", "count"),
     ("ic.seat.asm_removed", "code files gone since the game began", "count"),
+    # _origin_count runs over the record's list, which can be cut (asm_omitted)
     ("ic.seat.asm_origin_other", "code files loaded from outside the game's folders", "count"),
     ("ic.seat.asm_origin_none", "code files loaded from no file", "count"),
     ("ic.seat.asm_origin_unreadable", "code files whose place could not be read", "count"),
@@ -767,7 +833,7 @@ MEASURES = (
      "changes of the network update rate away from its start value during the game", "count"),
     ("ic.seat.ser_rate_start", "the network update rate at the start of the game", "per second"),
     ("ic.seat.ser_rate_end", "the network update rate at the end of the game", "per second"),
-    ("ic.seat.gclk_rate_ppm", "the other player's game clock against this player's real clock", "ppm"),
+    ("ic.seat.gclk_rate_ppm", "the other player's game clock against the recording player's real clock", "ppm"),
     ("ic.seat.gclk_pairs", "readings of the other player's game clock", "count"),
     ("ic.seat.gclk_span_ms", "how long the other player's game clock was read", "ms"),
     # IdentityClockCore.Package: tdg counts only updates while the other player moved, with a positive stamp gap
@@ -778,20 +844,22 @@ MEASURES = (
      "the share of the other player's moving updates in the record's gap bins from the check's cut bin up",
      None),
     ("ic.seat.cad_step_ratio",
-     "the largest recorded change in the time between the other player's updates (2 is double)", "times"),
+     "the largest recorded change in the time between the other player's updates (2 is double or half)", "times"),
     ("ic.seat.cad_step_bucket", "when the time between the other player's updates changed the most, as recorded", None),
-    ("ic.seat.fit_sw_ppm", "this player's real clock against the server's clock", "ppm"),
-    ("ic.seat.fit_unity_ppm", "this player's game clock against the server's clock", "ppm"),
-    ("ic.seat.fit_photon_ppm", "this player's shared network clock against the server's clock", "ppm"),
+    ("ic.seat.fit_sw_ppm", "the recording player's real clock against the server's clock", "ppm"),
+    # IdentityClockEvidence.cs: Time.unscaledTime, the engine's clock that the game's speed does not scale
+    ("ic.seat.fit_unity_ppm",
+     "the recording player's engine clock against the server's clock (a game speed change does not move it)", "ppm"),
+    ("ic.seat.fit_photon_ppm", "the recording player's shared network clock against the server's clock", "ppm"),
     ("ic.seat.chain_other_game_ppm",
-     "the other player's game clock against the server's clock, through this player's real clock", "ppm"),
+     "the other player's game clock against the server's clock, through the recording player's real clock", "ppm"),
 ) + tuple(
     ("ic.seat.fit_%s_%s" % (clock, part), words % name, unit)
-    for clock, name in (("sw", "real clock"), ("unity", "game clock"), ("photon", "shared network clock"))
+    for clock, name in (("sw", "real clock"), ("unity", "engine clock"), ("photon", "shared network clock"))
     for part, words, unit in (
-        ("err_ppm", "how exact the reading of this player's %s is", "ppm"),
-        ("points", "readings of this player's %s at the server", "count"),
-        ("span_ms", "how long this player's %s was read at the server", "ms"))
+        ("err_ppm", "how exact the reading of the recording player's %s is", "ppm"),
+        ("points", "readings of the recording player's %s at the server", "count"),
+        ("span_ms", "how long the recording player's %s was read at the server", "ms"))
 ) + (
     ("ic.seat.post_clock", "the state of the clock stamp the record first came with", None),
     ("ic.seat.points_unpaired", "points that began without a shared start time", "count"),
@@ -881,14 +949,17 @@ SIDE_WORDS = {
 SITTING_KINDS = {
     "sitting.rate_vs_own": {
         "about": "subject",
-        "words": ("a player's {num} out of their {den} against one opponent on one day, compared with their own "
-                  "rate in their other games")},
+        # sit_rate_vs_own: the day's games are first tested against a quantile of every player's games, then the
+        # day's rate against the player's own, or the player's other games are too few for that
+        "words": ("a player's {num} out of their {den} against one opponent on one day: the day's games against a "
+                  "level taken from all players' games, then the day's rate against their own rate in their other "
+                  "games, if there are enough of those")},
     # binomial_vs_own tests a z-score against the rule set's level (review_measures sit_binomial_vs_own): the words
     # say no direction
     "sitting.binomial_vs_own": {
         "about": "opponent",
         "words": ("a player's {num} out of their {den} against one opponent on one day, against their own usual "
-                  "rate")},
+                  "rate; the opponent is named, as the one those games were played against")},
     # step_ratio keeps a game where the average of {num}/{den} over that game and the games after it, divided by
     # the average over the games before it, is outside the check's [low, high] (review_measures sit_step_ratio);
     # the accepted bounds may leave a ratio of 1 outside, so the words say what the bound tests, not "a change"
@@ -896,7 +967,7 @@ SITTING_KINDS = {
         "about": "opponent",
         "words": ("{num} compared with {den} on one day: at a game, the average over that game and the games "
                   "after it divided by the average over the games before it, over the check's own windows, tested against "
-                  "the check's range")},
+                  "the check's range; the other player is named, as the one whose game sent the updates")},
     # the two checks of a day in ranked 2v2 or ranked FFA: the stored subject is the player named in both; the
     # second counts the play of that player's opponents, and theirs alone (a partner is no witness)
     "mode.rate_vs_own_days": {
@@ -906,7 +977,32 @@ SITTING_KINDS = {
     "mode.opponents_shortfall": {
         "about": "subject",
         "words": ("the {num} out of their {den} of a player's opponents on one day, compared with each opponent's "
-                  "own rate in their games without that player")},
+                  "own rate in their games without that player; that player is named, as the one those games were "
+                  "played against")},
+}
+# What a sitting check can show beside the values it stores (the outputs of review_measures' sitting operators):
+# words, unit. A column with no row here is shown under the check's own label; a test holds the table whole.
+SITTING_OUTPUTS = {
+    "subject": ("the player whose games were counted (an id)", None),
+    "opponent": ("the opponent in those games (an id)", None),
+    "d": ("the day", None),
+    "n": ("games counted that day", None),
+    "n_all": ("all games against the opponent that day, counted or not", None),
+    "n_q": ("games that day that reached the level taken from all players' games", None),
+    "q_value": ("the level taken from all players' games", None),
+    "rate": ("the rate that day", "fraction"),
+    "own_rate": ("the player's own rate in their other games", "fraction"),
+    "other_n": ("the player's other games, counted or not", None),
+    "last_mid": ("the last game of that day (an id)", None),
+    "trials": ("tries counted that day", "count"),
+    "successes": ("successes counted that day", "count"),
+    "stratum": ("the group most of the day's games fall in (a code)", None),
+    "p": ("the player's usual rate, from their other games", "fraction"),
+    "basis": ("which of the player's other games the usual rate comes from", None),
+    "z": ("how far the day stands from the usual, in standard deviations", None),
+    "steps": ("games of the day at which the check's range was left", "count"),
+    "min_ratio": ("the lowest average from one of those games on, divided by the average before it", None),
+    "max_ratio": ("the highest average from one of those games on, divided by the average before it", None),
 }
 # What a mode check can show beside its counters (the outputs of review_measures' mode operators): words, unit.
 MODE_OUTPUTS = {
@@ -937,9 +1033,9 @@ GRADE_WORDS = {"posts": "Posts to admins", "recorded": "Recorded only", "context
 # the position of the record among the records the identity pass evaluated
 # (identity_clock_evidence: rows ORDER BY id, then attached_records). A key is
 # read only when the check shows it as that index measure. Neither key is
-# ever a number on the page. Combat and card findings carry no key (no
-# measure gives a combat record's seat; a card row key is the subject and a
-# row number, and is not stored): their state is "unknown".
+# ever a number on the page. A combat finding carries no key and says itself, item
+# by item, whom it is about (combat_marked); a card finding carries none (a card
+# row key is the subject and a row number, and is not stored): its state is "unknown".
 SEAT_KEY = "seat"
 WITNESS_KEY = "witness"
 INDEX_KEYS = (SEAT_KEY, WITNESS_KEY)
@@ -972,12 +1068,15 @@ def measure_info(name):
 
 # -- Measures as data (round rz) ---------------------------------------------------
 #
-# Every value a finding shows goes out as the finding stored it (finding_item:
+# Every value a finding shows goes out as the finding stored it, but for two:
+# one that stands for no reading goes out as words (NO_READING), and a number
+# known only as a lower bound says so (AT_LEAST) (finding_item:
 # {name, label, measure, value, unit, unreadable}). No record is read for it,
 # nothing is inferred and no measure says what its collector does: an answer
 # carries the two general sentences below once, at its top level.
-READING_NOTE = ("Values are shown as the finding stored them. A long list or count can be cut at a limit, and 0, an "
-                "empty list or a negative number can mean that nothing was measured.")
+READING_NOTE = ("Values are shown as the finding stored them, 'not known' where the stored value stands for no "
+                "reading, and 'at least' where a number was counted from a list that was cut. A long list or count can "
+                "be cut at a limit, and 0, an empty list or a negative number can mean that nothing was measured.")
 RECORD_NOTE = ("'Recorded by' names the player whose game sent the record this finding was made from. Some values can "
                "also come from the other player's record or from the server.")
 GENERAL_NOTES = {"reading_note": READING_NOTE, "record_note": RECORD_NOTE}
@@ -1027,6 +1126,105 @@ def measure_value(raw):
     if _number_unreadable(raw):
         return _readable_part(raw), True
     return raw, False
+
+
+# The values that stand for no reading: (why there is none, the number a collector wrote there or None, the measures).
+# Each of these measures answers null where it has no reading. A finding stored earlier can still hold the number: where
+# no reading ever gives that number it is said like the null, and where a reading can give it too it stays a number.
+# A reason names only what holds for every null of its measures; "" where the measure's own words give it already.
+NOT_KNOWN = "not known"
+_SIDES = ("rec.tot_s.", "rec.tot_o.")
+_NO_READING = (
+    # CombatEvidenceCore.cs GAP_NONE
+    ("no emptied magazine was followed by another shot", -600001, tuple(s + "gap_minus_rexp_min" for s in _SIDES)),
+    # CombatEvidence.cs ReserveOwnBlock: only accepted presses come this far, so the count cannot leave 0; and the
+    # totals of _SHOT_ZERO: a record holds no such count of that gun
+    ("", 0, ("rec.b5_tot.own_gaps_below_cd",) + tuple("rec.%s.%s" % k for k in _SHOT_ZERO)),
+    ("no frame was counted", 0, ("rec.frame_p50_us", "tb.point.dt_med_us", "tb.point.dt_max_us")),
+    ("the block never closed", 0, ("b5.ctl.fr",)),
+    ("no expected block was recorded", 600000, ("b5.contact.pred_since",)),
+    # an aim exactly straight away reads the same number, and cannot be told from none
+    ("the aim was not measured", 3142, ("b1.react.err",)),
+    ("no measured frame rate was published", 0, ("seat.published_fps", "ic.point.seen_pub_fps")),
+    ("the rate was not read", 0, ("ic.seat.ser_rate_start", "ic.seat.ser_rate_end")),
+    ("the record does not say who was picking", -1, ("b4.ph.role",)),
+    # from here on the earlier number can be a reading
+    ("this part of the record was not collected", None, tuple("rec.r_tot." + k for k in (
+        "push_own", "push_other", "vchg", "bsel", "chain_own", "chain_other", "death_own", "death_other"))
+     + tuple("rec.omitted." + k for k in ("push_s", "push_o", "vchg", "bsel", "ch_s", "ch_o", "bd_s", "bd_o"))),
+    ("reactions were not measured in this game", None, (
+        "rec.omitted.rx_s", "rec.omitted.rx_o", "rec.a1_tot.rx_on_s", "rec.a1_tot.rx_on_o", "rec.a1_tot.rx_samples")),
+    ("the game had more points than the record lists", None, tuple("rec.tb_tot." + k for k in (
+        "real", "game", "srv", "frames", "slow", "ramp", "clamp"))),
+    ("the aim readings could not be used", None, ("rec.a1sum",) + tuple(
+        "rec.a1sum.%s.%s" % (s, f) for s, _w in _AIM_SETS for f in ("n", "no_sight")) + tuple(
+        "rec.a2sum.%s.%s" % (s, f) for s, _w in _LEVEL_AIM_SETS for f in ("n", "skip"))),
+    ("no aim reading could be used", None, tuple(
+        "rec.a1sum.%s.%s" % (s, f) for s, _w in _AIM_SETS for f in ("mean", "sd", "size")) + tuple(
+        "rec.a2sum.%s.%s" % (s, f) for s, _w in _LEVEL_AIM_SETS for f in ("mean", "sd", "up_mean", "up_sd"))),
+    ("this record does not hold it", None, tuple("rec.bsrc." + k for k, _w in _BLOCK_SOURCE_WORDS)),
+    ("the two records do not both show when this block started", None, ("b5.pair.d_open",)),
+    ("the block was never sent", None, ("b5.ctl.press",)),
+    ("no shot before this block is known for certain", None, ("b5.ctl.press_after_shot",)),
+    ("the list of these shots is not complete", None, ("rec.b5_vol.contacts", "rec.b5_vol.contacts_in_own_window")),
+    ("one of its two moments was not recorded", None, (
+        "b5.chain.dmg_transit", "b5.chain.hp_to_frame", "b5.chain.decision_to_screen")),
+    ("the other record's list of blocks is missing or was cut", None, ("seat.blocks_unrecorded_by_other",)),
+    ("a list it is counted from is missing or was cut", None, (
+        "seat.blocks_case_a_late", "seat.blocks_case_b", "seat.blocks_case_c")),
+    ("too little was recorded to measure it", None, (
+        "game.drift_first", "game.drift_second", "game.drift_sum", "game.age_sum_budget", "game.age_sum_excess")),
+    ("no time between two updates was measured", None, ("seat.cadence_interval_median",)),
+    ("the check of the loaded code did not run", None, tuple("ic.seat." + k for k in (
+        "asm_total", "asm_dynamic", "asm_added", "asm_removed", "hp_all_patched", "hp_all_owner_names"))),
+    ("the check of the loaded code did not run, or its list was removed by age", None, tuple("ic.seat." + k for k in (
+        "asm_names", "asm_origin_other", "asm_origin_none", "asm_origin_unreadable", "hp_foreign_methods",
+        "hp_owner_names"))),
+    ("the list of times is too short or was cut", None, ("ic.seat.cad_step_bucket",)),
+    ("the rate at the start was not read", None, ("ic.seat.send_cfg_changes",)),
+    ("the server's clock was not read often or long enough", None, tuple(
+        "ic.seat.fit_photon_" + k for k in ("ppm", "err_ppm", "points", "span_ms"))),
+    ("this hand was not compared", None, ("b4.hand.dealer_same",)),
+    ("the game's row holds no such list", None, ("match.refused_figures",)),
+    ("there was not enough to compare", None, (
+        "b5.pair.d_pred_lo", "b5.pair.d_pred_hi", "b5.pair.frame_bound", "b4.sc.open", "b4.sc.k", "b4.pair.slot",
+        "b4.pair.pick", "b4.pair.held", "b4.report.picks.self.rec", "b4.report.picks.self.rep",
+        "b4.report.picks.meas.rec", "b4.report.picks.meas.rep")),
+)
+# measure -> (the number that stood for no reading or None, what the page says instead of a number)
+NO_READING = {name: (old, "%s (%s)" % (NOT_KNOWN, why) if why else NOT_KNOWN)
+              for why, old, names in _NO_READING for name in names}
+AT_LEAST = "at least %s"         # a number counted from a list that was cut: the true one is this or greater
+
+
+def _bound_text(v):
+    """A lower bound's number with at most two places. It is cut, never rounded up: "at least 0.67" would be untrue of
+    a number of 0.666. From 1e15 on a fraction holds no places of its own and stays as it is."""
+    if isinstance(v, int) or abs(v) >= 1e15:
+        return str(v)
+    text = "%.2f" % v
+    if float(text) > v:
+        text = "%.2f" % (float(text) - 0.01)
+    text = text.rstrip("0").rstrip(".")
+    return "0" if text == "-0" else text
+
+
+def _plain_number(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def no_reading(name, value):
+    """What the page says for a readable stored value of the measure `name` that stands for no reading, or None: a
+    null of a measure of NO_READING, or the number it lists. A bool is no number."""
+    old, words = NO_READING.get(name, (None, None))
+    return words if value is None or (old is not None and _plain_number(value) and value == old) else None
+
+
+def beside_items(details, key):
+    """The list a finding's details hold under `key` beside their items, one entry per item in the items' order, or
+    None: a list of another length says nothing of any item."""
+    got = details.get(key) if isinstance(details, dict) else None
+    return got if isinstance(got, list) and len(got) == len(details.get("items") or ()) else None
 
 
 # -- Rules: what the loaded rule set says, read at run time ---------------------
@@ -1249,15 +1447,17 @@ def rule_sentence(rule):
 def rule_label(rule):
     kind = sitting_kind(rule)
     if kind:
+        # what is counted stands first: the client cuts a label at 40, 90 or 160 characters
         side = _counted_words(rule, "successes", "num")
-        base = {"sitting.rate_vs_own": "Day rate against own rate",
+        base = {"sitting.rate_vs_own": "day rate against all players' games",
                 # binomial_vs_own fires at a z at or below the rule set's level, which may be 0 or above: the
-                # label claims no direction (the item's own sentence says below only when it is)
-                "sitting.binomial_vs_own": "Day result against own usual",
-                "sitting.step_ratio": "Ratio of game averages in one day",
-                "mode.rate_vs_own_days": "Day rate against own other days",
-                "mode.opponents_shortfall": "Opponents' day against their own usual"}.get(kind, kind)
-        return base + (" (" + side + ")" if side else "")
+                # label claims no direction (the item's own sentence says lower only when it is)
+                "sitting.binomial_vs_own": "day result against own usual",
+                "sitting.step_ratio": "averages within one day",
+                "mode.rate_vs_own_days": "day rate against own other days",
+                "mode.opponents_shortfall": "opponents' day against their own usual"}.get(kind, kind)
+        w = side + ": " + base if side else base
+        return w[0].upper() + w[1:]
     # the words of the first measure the test reads that has words
     worded = [w for w, _u in (measure_info(n) for n in rule_measures(rule)) if w]
     if worded:
@@ -1293,8 +1493,7 @@ def rule_show_units(rule):
     out = {}
     for label, target in getattr(rule, "show", None) or ():
         if isinstance(target, str):          # a sitting output column
-            out[label] = (MODE_OUTPUTS.get(target, (None, None)) if rule.scope == "mode_sitting" else
-                          (target.replace("_", " "), SITTING_UNITS.get(target)))
+            out[label] = (MODE_OUTPUTS if rule.scope == "mode_sitting" else SITTING_OUTPUTS).get(target, (None, None))
         else:
             words, unit = measure_info(getattr(target, "name", ""))
             out[label] = (words, unit)
@@ -2082,13 +2281,24 @@ def rules_words(word, rs):
     return ("absent" if word == "absent" else "refused"), None
 
 
+def combat_names(rule):
+    """True when a combat check's own condition says whom it is about: the
+    player its row names, or the other one (combat_measures.finding_about, as
+    the evaluator asks it). An open check names nobody."""
+    if rule is None or rule_lane(rule) != "combat" or getattr(rule, "subject", None) is None:
+        return False
+    import combat_measures as _cbm
+    import review_rules as _rr
+    return _cbm.finding_about(rule.subject, _rr._names_read(rule.when)) in ("row", "other")
+
+
 def rule_names_players(rule):
-    """True when a finding of this check can name a player (law 1's two
-    proofs): a sitting check with an `about` (proof S), or a check that
-    shows its lane's index measure (proof I; a plugin check names a player
-    only that way). Else its findings name nobody by kind, and its
-    `players_marked` is null."""
-    return rule is not None and bool(rule_about(rule) or index_keys(rule))
+    """True when a finding of this check can name a player (law 1's three
+    proofs): a sitting check with an `about` (proof S), a check that shows its
+    lane's index measure (proof I; a plugin check names a player only that
+    way), or a combat check that says whom it is about (proof C). Else its
+    findings name nobody by kind, and its `players_marked` is null."""
+    return rule is not None and bool(rule_about(rule) or index_keys(rule) or combat_names(rule))
 
 
 def _facts_of(rows, rules_by_id, orders, declared):
@@ -2753,6 +2963,27 @@ def sitting_subjects(dedup_key, details):
     return out
 
 
+# The first word of a card window finding's key (card_evidence.window_key; equal to it by a test).
+CARD_WINDOW_PREFIX = "card win "
+
+
+def card_window(dedup_key):
+    """(the id of the player whose hands were counted, the last day of the window) of a card window finding's key, or
+    None unless the key has the form card_evidence.window_key writes: the prefix, then five parts, the first a
+    player id as str(uuid) writes it, the last a day as str(date) does, and none of them empty."""
+    if not isinstance(dedup_key, str) or not dedup_key.startswith(CARD_WINDOW_PREFIX):
+        return None
+    parts = dedup_key[len(CARD_WINDOW_PREFIX):].split("|")
+    if len(parts) != 5 or not all(parts) or not _player_id(parts[0]):
+        return None
+    try:
+        if _dt.date.fromisoformat(parts[4]).isoformat() != parts[4]:
+            return None
+    except ValueError:
+        return None
+    return parts[0], parts[4]
+
+
 def marked_of(rule, dedup_key, details, pair=None):
     """(marked player ids, witness player ids) of a sitting finding by proof
     S, else (None, None): the rule is loaded and is a sitting rule whose kind
@@ -3103,9 +3334,6 @@ SITTING_FRACTIONS = ("rate", "own_rate", "p")      # sitting output columns stor
 # sitting output columns stored as counts
 SITTING_COUNTS = ("successes", "trials", "steps", "games", "own_games", "own_trials", "opponents", "short")
 SITTING_TEXTS = ("subject", "opponent", "d", "basis", "last_mid")   # sitting output columns stored as text
-# A sitting column's unit: a fraction goes out as stored, every digit kept (rx 22: never rounded here).
-SITTING_UNITS = {"rate": "fraction", "own_rate": "fraction", "p": "fraction", "successes": "count",
-                 "trials": "count", "steps": "count"}
 
 
 def _cp_not_finite(v):
@@ -3138,7 +3366,7 @@ def _cp_finite(v):
     return v
 
 
-TOO_LARGE_WORDS = "a stored number of this item could not be read"
+TOO_LARGE_WORDS = "a stored value of this item could not be read"
 
 
 def sitting_value(col, raw):
@@ -3159,27 +3387,97 @@ def sitting_value(col, raw):
     return raw, False
 
 
-def sitting_sentence(rule, item, names, day):
-    """The plain sentence of one sitting item: the players, the day and what
-    was counted. It carries no measured number (the item's measures carry
-    them) and says no direction."""
+def _shown_columns(rule, item):
+    """({output column: its stored value} of the columns the check shows and the item holds, null included; whether
+    one of them could not be read). A rule chooses its labels, so a column is found through its `show` list; a
+    value that cannot be read is in no column. The writer's own `subject_is_lo` is never one."""
+    vals, lost = {}, False
+    for lab, col in getattr(rule, "show", None) or ():
+        if not isinstance(col, str) or lab == "subject_is_lo" or lab not in item:
+            continue
+        value, bad = sitting_value(col, item[lab])
+        if bad:
+            lost = True
+        else:
+            vals[col] = value
+    return vals, lost
+
+
+def _is_over(x, y):
+    """True when both numbers are shown and the first is the larger."""
+    return x is not None and y is not None and x > y
+
+
+def _day_words(rule, item, a, b, when, named):
+    """(what was counted and against what, why a player is named or "") of one item of a day check: every kind of
+    SITTING_KINDS, 1v1 or not, in one form of words. `a` is the player whose games were counted, `b` the opponent
+    ("" for the checks of a day in 2v2 or FFA, whose `a` is the player the finding names). A comparison is said to
+    be lower or above only where the item's own shown numbers say so; no number stands in the words."""
     kind = sitting_kind(rule)
-    if kind not in SITTING_KINDS or not isinstance(item, dict) or not isinstance(item.get("subject_is_lo"), bool):
-        return None
-    _e, args, _r = rule.sitting
-    lost = any(sitting_value(c, item.get(lab, _ABSENT))[1] for lab, c in (getattr(rule, "show", None) or ())
-               if isinstance(c, str) and lab != "subject_is_lo")
-    note = " (" + TOO_LARGE_WORDS + ")" if lost else ""
-    a, b = names
-    # what the check compares is the rule document's to say (rule_sentence), never the sentence's
+    vals, lost = _shown_columns(rule, item)
+    note = " (" + TOO_LARGE_WORDS + ")." if lost else "."
+    num = _counted_words(rule, "successes", "num") or "plays"
+    den = _counted_words(rule, "trials", "den") or "plays"
+    z = vals.get("z")
+    under = (z is not None and z < 0) or _is_over(vals.get("expected"), vals.get("successes"))
+    above = _is_over(vals.get("rate"), vals.get("own_rate"))
     if kind == "sitting.step_ratio":
-        return "%s's record of %s on %s, in %s per %s%s." % (
-            a, b, day, SIDE_WORDS.get(args.get("num"), args.get("num")),
-            SIDE_WORDS.get(args.get("den"), args.get("den")), note)
-    num, den = ((args.get("num"), args.get("den")) if kind == "sitting.rate_vs_own" else
-                (args.get("successes"), args.get("trials")))
-    return "%s: %s out of their %s against %s on %s%s." % (
-        a, SIDE_WORDS.get(num, num), SIDE_WORDS.get(den, den), b, day, note)
+        # sit_step_ratio: num/den averaged over a game and the games after it, over its average on the games before
+        return ("%s's game on %s: %s for %s, the average from one game on against the one before it%s" % (
+            a, when, num.replace("the other player", b), den, note),
+            "%s is named because %s's game sent those updates; either player's connection can cause this." % (b, b)
+            if named else "")
+    counted = "%s out of their %s" % (num, den)
+    if kind == "sitting.rate_vs_own":
+        # sit_rate_vs_own: games at the ladder's level first; own_rate is null when no other game counts
+        tail = (" and above their own usual" if above else
+                "; no other counted games to compare" if "own_rate" in vals and vals["own_rate"] is None
+                else "")
+        return "%s: %s against %s on %s, tested against all players' games%s%s" % (
+            a, counted, b, when, tail, note), ""
+    if kind == "sitting.binomial_vs_own":
+        # sit_binomial_vs_own: z below 0 is a day's rate under the rate of the player's other games
+        return ("%s: %s against %s on %s, %s their usual rate%s" % (
+            a, counted, b, when, "lower than" if under else "compared with", note),
+            "%s is named as the opponent in those games; %s playing badly or a poor connection can give the same "
+            "numbers." % (b, a) if named else "")
+    if kind == "mode.rate_vs_own_days":
+        return "%s: %s on %s, %s their own rate on their other days of that mode%s" % (
+            a, counted, when, "above" if above else "compared with", note), ""
+    # mode_opponents_shortfall: z below 0 is fewer successes than the opponents' own rates lead to
+    return ("Opponents of %s: %s on %s, %s what their own rates in games without %s lead to%s" % (
+        a, counted, when, "fewer than" if under else "compared with", a, note),
+        "%s is named as the opponent in those games; the others playing badly or poor connections can give the same "
+        "numbers." % a if named else "")
+
+
+# Said once for a finding of two items, in place of each one's own reason: the client cuts the sentence at 400.
+DAY_WHY_BOTH = "In each, the opponent is named; the cause can also lie with the counted player."
+
+
+def _day_sentence(parts):
+    """One sentence of the (counted, why) pairs of a finding's items: what was counted of each first, so that a cut
+    text still says it."""
+    whys = [w for _c, w in parts if w]
+    return " ".join([c for c, _w in parts] + ([DAY_WHY_BOTH] if len(whys) > 1 else whys))
+
+
+def sitting_parts(rule, item, names, day, named=True):
+    """_day_words of one item of a 1v1 day check, or None for an item that does not say its subject. `names` are the
+    counted player and the opponent as the sentence says them; `named`: the finding names a player."""
+    kind = sitting_kind(rule)
+    if (kind not in SITTING_KINDS or not kind.startswith("sitting.") or not isinstance(item, dict)
+            or not isinstance(item.get("subject_is_lo"), bool)):
+        return None
+    return _day_words(rule, item, names[0], names[1], day, named)
+
+
+def sitting_sentence(rule, item, names, day, named=True):
+    """The plain sentence of one sitting item: whose games were counted, what was counted, against whom, when and
+    against what, then why the opponent is named where the check is about the opponent (`about`). It carries no
+    measured number (the item's measures carry them)."""
+    parts = sitting_parts(rule, item, names, day, named)
+    return _day_sentence([parts]) if parts else None
 
 
 # -- plugin findings: name what was found ----------------------------------------------
@@ -3355,13 +3653,14 @@ ORDER_SQL = {lane: ("SELECT e.id, e.stable_game_key k, e.seat_player_id seat, e.
 
 def game_key_of(lane, dedup_key):
     """(stable key, lo, hi) of a game finding's dedup key in `lane`
-    (seat_evidence: `key|lo|hi`; identity_clock_evidence.ice_dedup_key: the
-    same after its namespace), or None."""
+    (seat_evidence: `key|lo|hi`; identity_clock_evidence.ice_dedup_key and
+    combat_evidence.dedup_key: the same after their namespace), or None."""
     k = dedup_key or ""
-    if lane == "identity_clock":
-        if not k.startswith(IDENTITY_PREFIX):
+    prefix = {"identity_clock": IDENTITY_PREFIX, "combat": COMBAT_PREFIX}.get(lane)
+    if prefix is not None:
+        if not k.startswith(prefix):
             return None
-        k = k[len(IDENTITY_PREFIX):]
+        k = k[len(prefix):]
     elif k.startswith(IDENTITY_PREFIX):
         return None
     parts = k.split("|")
@@ -3560,10 +3859,32 @@ def _str_notes(value):
     return [n for n in value if isinstance(n, str)] if isinstance(value, list) else []
 
 
+def combat_marked(rule, row, details, pair):
+    """The marked player ids of a combat finding by proof C, or None. The
+    details hold, beside the items, the list `subject_is_lo` with one entry per
+    item: true, the item is about the pair's lower id; false, about the higher;
+    null, the check leaves it open. The finding names a player when the row and
+    the loaded rule are both of the combat lane, the stored key has the lane's
+    own form with the lower id first, its two ids are the two shown players
+    (`pair`), the list is whole and holds nothing else, and at least one item
+    names somebody. A finding stored without the list names nobody."""
+    if "domain" not in row or finding_lane(row) != "combat" or rule_lane(rule) != "combat" or not _uncut(details):
+        return None
+    key = game_key_of("combat", row.get("dedup_key"))
+    about = beside_items(details, "subject_is_lo")
+    if key is None or not about or not all(x is None or isinstance(x, bool) for x in about):
+        return None
+    _key, lo, hi = key
+    if not lo < hi or {lo, hi} != set(pair):
+        return None
+    return {lo if x else hi for x in about if x is not None} or None
+
+
 def about_of(rule, row, details, *, orders=None):
     """(about_state, marked, witness, recorders, plugin) of one finding, from
     read_details(...)'s dict. A finding names a player ONLY by proof S (a
-    sitting finding: marked_of) or proof I (a game finding whose loaded rule
+    sitting finding: marked_of), proof C (a combat finding whose items say whom
+    they are about: combat_marked) or proof I (a game finding whose loaded rule
     shows its lane's index measure: index_about over seat_orders' checked
     order). Every other finding is "unknown": marked, witness and recorders
     None. "source" stays a word of the contract with no data path.
@@ -3581,6 +3902,8 @@ def about_of(rule, row, details, *, orders=None):
             # rule's lane; a row that does not carry its domain proves nothing
             if "domain" in row and finding_lane(row) == rule_lane(rule):
                 marked, witness = marked_of(rule, row.get("dedup_key"), details, pair)
+        elif row.get("scope") == "game" and rule_lane(rule) == "combat":
+            marked = combat_marked(rule, row, details, pair)
         elif row.get("scope") == "game" and orders is not None and row.get("id") is not None:
             order = orders.get(int(row["id"])) or []
             got = index_about(rule, details.get("items"), order, pair, details.get("truncated", _ABSENT))
@@ -3703,8 +4026,10 @@ def finding_item(row, rules_by_id, rs, *, orders=None, declared=None, builds=Non
     shown = rule_show_measures(rule) if rule is not None else {}
     cols = {lab: c for lab, c in (getattr(rule, "show", None) or ()) if isinstance(c, str)} if rule else {}
     fid = int(row["id"])
+    bounds = beside_items(raw, "at_least")       # the labels of each item whose number is only a lower bound
     numbers, unreadable_items = [], []
     for i, it in enumerate(raw_items):
+        low = bounds[i] if bounds is not None and isinstance(bounds[i], list) else ()
         nums = []
         for k, val in it.items():
             name = shown.get(k)
@@ -3713,6 +4038,11 @@ def finding_item(row, rules_by_id, rs, *, orders=None, declared=None, builds=Non
                 continue
             words, unit = units.get(k, (None, None))
             value, bad = sitting_value(cols[k], val) if k in cols else measure_value(val)
+            said = None if bad else no_reading(name, value)
+            if said is not None:
+                value, unit = said, None
+            elif k in low and not bad and _plain_number(value):
+                value = AT_LEAST % _bound_text(value)
             nums.append({"name": k, "label": words, "measure": name, "value": value, "unit": unit,
                          "unreadable": bad})
             if bad and i not in unreadable_items:
@@ -3730,7 +4060,7 @@ def finding_item(row, rules_by_id, rs, *, orders=None, declared=None, builds=Non
     if rule is not None and row["scope"] == "sitting" and items:
         key = sitting_key(row["dedup_key"])          # a key that fails its own form gives no day
         day = key[2] if key is not None else "?"
-        lines = []
+        parts = []
         # ONE source: a line names a player only when proof S named the finding (`marked`, from the same
         # sitting_subjects); a finding that names nobody gets neutral words.
         # Within a named finding a line names only a player the attribution names (role marked or
@@ -3742,11 +4072,17 @@ def finding_item(row, rules_by_id, rs, *, orders=None, declared=None, builds=Non
                   ((k, next((x for x in players if x["steam_id"] == pid.get(k)), None)) for k in (subj, opp))
                   if pl is not None and p is not None and pl["role"] in ("marked", "witness")}
             first = "one player" if named else "One player"
-            line = sitting_sentence(rule, it, (nm.get(subj, first), nm.get(opp, "the other player")), day)
-            if line:
-                lines.append(line)
-        if lines:
-            sentence = " ".join(lines)
+            got = sitting_parts(rule, it, (nm.get(subj, first), nm.get(opp, "the other player")), day, named)
+            if got:
+                parts.append(got)
+        if parts:
+            sentence = _day_sentence(parts)
+        # a card window says whose hands were counted, up to which day: words only, no player is marked by it
+        window = card_window(row["dedup_key"]) if rule_lane(rule) == finding_lane(row) == "card" else None
+        dealt = next((pl for pl in players if window and window[0] in pid and pl["steam_id"] == pid[window[0]]), None)
+        if dealt is not None:
+            sentence = "The card hands offered to %s, over the days up to and including %s. %s" % (
+                dealt["name"] or dealt["steam_id"], window[1], sentence)
     if plugin is not None:
         # the record that holds each name says whose client listed it (by_player); no player is marked by it
         own = {b["steam_id"]: b["names"] for b in plugin["by_player"]}
@@ -3755,7 +4091,8 @@ def finding_item(row, rules_by_id, rs, *, orders=None, declared=None, builds=Non
             sentence = " ".join(plugin_sentence((pl["name"] or pl["steam_id"]) + "'s", own[pl["steam_id"]])
                                 for pl in who)
         elif sum(1 for it in items if item_names(rule, [it])) > 1:
-            sentence = "These names were listed in the players' records: %s." % ", ".join(plugin["shown"])
+            # two items are not always two records, nor one: the words claim neither
+            sentence = "These names were listed in this game's records: %s." % ", ".join(plugin["shown"])
         else:
             sentence = plugin_sentence("A", plugin["names"]).replace("A client", "A client in this game", 1)
     if unreadable:
@@ -3873,7 +4210,9 @@ def mode_item(row, seats, names, rule, declared):
     sentence = UNREADABLE_SENTENCE if not got else "A check of an older rule set."
     if got and rule is not None:
         who = next((p["name"] or p["steam_id"] for p in players if p["marked"]), None) or "One player"
-        sentence = "%s on %s in %s. %s" % (who, day, name, rule_sentence(rule))
+        parts = [_day_words(rule, it, who, "", "%s in %s" % (day, name), True) for it in details["items"]
+                 if sitting_kind(rule) in SITTING_KINDS]
+        sentence = _day_sentence(parts) or "%s on %s in %s. %s" % (who, day, name, rule_sentence(rule))
     cheat = filed_cheat(declared, row["rule_id"])
     return {"id": int(row["id"]), "found_at": _ae._iso(row["first_found_at"]), "changed_at": _ae._iso(row["changed_at"]),
             "scope": "mode_sitting", "lane": finding_lane(row), "rules_rev": row["rules_rev"],

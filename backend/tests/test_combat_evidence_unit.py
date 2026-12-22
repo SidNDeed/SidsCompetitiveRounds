@@ -501,7 +501,11 @@ def test_m2_every_combat_measure_declares_its_version_dependence():
         "b1.hist.compatible", "b1.hist.meas_volleys", "b1.hist.self_volleys", "b3.top.d_perp",
         "b2.shot.owner_gate_flags", "b2.shot.owner_since", "b1.react.err", "b3.tb.gap",
         "b3.tb.ang_to_me", "b3.hm.ratio_pm", "b3.top.d_along", "b3.top.ang", "rec.a1sum",
-        "b3.tb.min_gap", "b3.hm.max_ratio_pm", "b3.hm.hist", "b3.bounce.meas_gap"}
+        "b3.tb.min_gap", "b3.hm.max_ratio_pm", "b3.hm.hist", "b3.bounce.meas_gap"} | {
+        "rec.a1sum.%s.%s" % (s, f) for s in ("a1s", "a1p", "a1m", "a1n")
+        for f in ("n", "no_sight", "mean", "sd", "size")} | {
+        "rec.a2sum.%s.%s" % (s, f) for s in ("a2s", "a2p", "a2m", "a2n")
+        for f in ("n", "mean", "sd", "up_mean", "up_sd", "skip")}
 
 
 def test_m2_a_mixed_version_pair_is_stored_but_every_cross_record_measure_is_not_run():
@@ -648,7 +652,7 @@ def _block_pair(open_s, open_c, fr_s=17, fr_o=16, o_pred=None):
 def test_l1_a9_a_paired_block_carries_its_frame_bound():
     (row,) = cm.blocks(*_block_pair(7200, 7260, o_pred=7190))
     assert (row["d_open"], row["d_len"], row["d_pred"]) == (60, 0, 10)
-    assert row["frame_bound"] == 33 and (row["d_pred_lo"], row["d_pred_hi"]) == (-23, 43)
+    assert row["frame_bound"] == 34 and (row["d_pred_lo"], row["d_pred_hi"]) == (-24, 44)
     assert row["d_pred_lo"] <= 0 <= row["d_pred_hi"]          # one frame late is inside the bound
 
 

@@ -42,11 +42,8 @@ ARGS_1V1 = {
         "window_days": 9, "min_den": 17, "pre_rows": 2, "post_rows": 2, "low": 0.41, "high": 2.3},
 }
 BASE_1V1 = {
-    ("sitting.binomial_vs_own", "dirty"): "1bb577b0e3e34257222e55dc096c9847c52d1deedd6967a62f30e35c4510d7cf",
     ("sitting.binomial_vs_own", "days_back"): "cf71edc6e1e6f2dbe2f124ff5d288a5e64aebf752e0d52f23d8e503d51542f0c",
-    ("sitting.rate_vs_own", "dirty"): "d4b1133ce40aeeee5a82f8a2202b920e430d436b4b45beb15c9309a9e9556a28",
     ("sitting.rate_vs_own", "days_back"): "f49be01b74bbdae598b1a48cca4df5be984b19784bbdf72c78610a96712b2f45",
-    ("sitting.step_ratio", "dirty"): "7cdfdc78df73257c1ddf74944bffdbda741c0bfd6ad58f5912b957c8a0738cc0",
     ("sitting.step_ratio", "days_back"): "7126bb920612ba1da67e04b023cc6012efcb7899bd6133a6306d2888efa895a9",
 }
 

@@ -66,7 +66,7 @@ def test_ru_u18_a_plugin_and_clock_check_names_by_its_key():
 
 
 
-# -- U21: no sitting is said to be below or above its usual rate ---------------------------
+# -- U21: a day is said to be lower than its usual rate only where the item shows it ---------
 
 def _binomial_with_z():
     rule = _sitting("sitting.binomial_vs_own", successes="side.blocks_successful", trials="side.blocks_activated")
@@ -74,15 +74,17 @@ def _binomial_with_z():
     return rule
 
 
-def test_ru_u21_a_binomial_sentence_says_no_direction():
-    # round rz: whatever the stored numbers, the same words
+def test_ru_u21_a_binomial_sentence_says_lower_only_when_the_item_shows_it():
     rule = _binomial_with_z()
     want = ("PlayerA: right-click blocks that stopped a shot out of their right-click blocks against PlayerB on "
-            "2026-12-01.")
-    for item in ({"s": 50, "t": 100, "p": 0.5, "z": 0.0}, {"s": 50, "t": 100, "p": 0.5},
-                 {"s": 12, "t": 230, "p": 0.14, "z": -3.1}, {"s": 90, "t": 100, "p": 0.5, "z": 8}, {}):
+            "2026-12-01, %s their usual rate. PlayerB is named as the opponent in those games; PlayerA playing badly "
+            "or a poor connection can give the same numbers.")
+    for word, item in (("compared with", {"s": 50, "t": 100, "p": 0.5, "z": 0.0}),
+                       ("compared with", {"s": 50, "t": 100, "p": 0.5}),
+                       ("lower than", {"s": 12, "t": 230, "p": 0.14, "z": -3.1}),
+                       ("compared with", {"s": 90, "t": 100, "p": 0.5, "z": 8}), ("compared with", {})):
         assert cp.sitting_sentence(rule, dict({"subject_is_lo": True}, **item), ("PlayerA", "PlayerB"),
-                                   "2026-12-01") == want, item
+                                   "2026-12-01") == want % word, item
     assert "far" not in cp.rule_sentence(rule) and "far" not in cp.rule_label(rule)
 
 
@@ -93,9 +95,9 @@ def test_ru_u22_a_step_check_says_it_compares_the_averages_before_and_from_a_gam
     s = cp.rule_sentence(step)
     assert "from one game to the next" not in s
     assert "the average over that game and the games after it divided by the average over the games before it" in s
-    # round rz2: the comparison is the rule text's to say, never the sentence's
+    # the item's sentence says the same comparison in short; the range is the rule text's to say
     line = cp.sitting_sentence(step, {"subject_is_lo": True, "n": 1}, ("PlayerA", "PlayerB"), "2026-12-01")
-    assert "average" not in line and "range" not in line and "compared" not in line
+    assert "the average from one game on against the one before it" in line and "range" not in line
 
 
 # -- U23 to U30: each measure's words say what its code counts -----------------------------------
@@ -163,11 +165,11 @@ def test_ru_u31_a_sitting_note_is_described_as_its_own_finding():
 # -- the sweep of the word table ------------------------------------------------------------------
 
 def test_ru_sweep_totals_a_record_never_counts_say_so():
-    for name in ("rec.tot_s.atk_msg", "rec.tot_o.emit", "rec.tot_o.gate"):
-        assert "always 0 here" in _words(name), name
+    for name in ("rec.tot_s.atk_msg", "rec.tot_o.emit", "rec.tot_o.gate", "rec.tot_o.why_gate_reloading"):
+        assert "not counted here" in _words(name) and "always 0" not in _words(name), name
     # controls: the same totals of the gun the record does count keep their plain words
     assert _words("rec.tot_o.atk_msg") == "attack messages received from the other player"
-    assert _words("rec.tot_s.emit") == "attacks this player sent to the other game"
+    assert _words("rec.tot_s.emit") == "attacks the recording player sent to the other game"
 
 
 def test_ru_sweep_identity_and_aim_words_follow_their_code():
@@ -175,6 +177,6 @@ def test_ru_sweep_identity_and_aim_words_follow_their_code():
     assert _words("ic.seat.post_clock").startswith("the state of the clock stamp")
     assert "through the update that put the player in position" in _words("ic.point.seen_td_sat")
     assert "the other player's aim at them" in _words("rec.a1sum")
-    assert "this player's blocks during which" in _words("seat.blocks_case_c")
+    assert "the recording player's blocks during which" in _words("seat.blocks_case_c")
     assert "right-click blocks" in _words("seat.shooter_block_faults")
     assert "each slot's middle network delay" in _words("game.age_sum_median")

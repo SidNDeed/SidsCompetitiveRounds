@@ -86,11 +86,13 @@ class AtLeast:
 
 
 class AtLeastInt(AtLeast, int):
-    """A whole number that is a lower bound; stored and shown as a plain one."""
+    """A whole number that is a lower bound; stored as a plain one; a line and
+    the page say 'at least'."""
 
 
 class AtLeastFloat(AtLeast, float):
-    """A fraction that is a lower bound; stored and shown as a plain one."""
+    """A fraction that is a lower bound; stored as a plain one; a line and the
+    page say 'at least'."""
 
 
 def at_least(v, cut):
@@ -605,6 +607,15 @@ def m_drift_sum(ctx, p):
 @measure("game.drift_sign", "game")
 def m_drift_sign(ctx, p):
     return "positive = the measured seat's stamp clock runs fast" if ctx.two else None
+
+
+@measure("match.refused_figures", "game")
+def m_refused_figures(ctx, p):
+    """How many figures of the game's report the server refused: the entries of
+    the match row's list. None without a match, and None where the row holds no
+    list. It says nothing of either player."""
+    held = None if ctx.match is None else ctx.match.get("refused_figures")
+    return len(held) if isinstance(held, list) else None
 
 
 # -- operators (generic comparisons; no defaults) ------------------------------

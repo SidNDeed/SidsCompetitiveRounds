@@ -921,13 +921,14 @@ def _with_bounds(det):
 
 def _render_value(v, places):
     if v is None:
-        return "None"
+        return "not known"
     if isinstance(v, bool):
         return "1" if v else "0"
+    lead = "at least " if isinstance(v, rm.AtLeast) else ""
     if isinstance(v, int):
-        return str(v)
+        return lead + str(v)
     if isinstance(v, float):
-        return "%.*f" % (places, v)
+        return lead + "%.*f" % (places, v)
     if isinstance(v, str):
         return v
     if isinstance(v, list):

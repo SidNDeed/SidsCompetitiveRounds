@@ -78,9 +78,11 @@ def test_binomial_sitting_marks_the_opponent_and_names_the_subject_the_witness()
     assert marked == {PB} and witness == {PA}
     line = cp.sitting_sentence(rule, {"subject_is_lo": True, "s": 12, "t": 230, "p": 0.14},
                                ("PlayerA", "PlayerB"), "2026-12-01")
-    # round rz: the players, the day and what was counted; no number and no direction
+    # the players, the day, what was counted and against what, why PlayerB is named; no number, and no direction
+    # the item does not show
     assert line == ("PlayerA: right-click blocks that stopped a shot out of their right-click blocks against PlayerB "
-                    "on 2026-12-01.")
+                    "on 2026-12-01, compared with their usual rate. PlayerB is named as the opponent in those games; "
+                    "PlayerA playing badly or a poor connection can give the same numbers.")
 
 
 def test_rate_sitting_marks_the_subject_control():
@@ -90,7 +92,8 @@ def test_rate_sitting_marks_the_subject_control():
     assert marked == {PB} and witness == set()
     line = cp.sitting_sentence(rule, {"subject_is_lo": False, "r": 0.54, "o": 0.31},
                                ("PlayerA", "PlayerB"), "2026-12-01")
-    assert line == ("PlayerA: shots that hit out of their shots against PlayerB on 2026-12-01.")
+    assert line == ("PlayerA: shots that hit out of their shots against PlayerB on 2026-12-01, tested against all "
+                    "players' games and above their own usual.")
 
 
 def test_a_card_window_finding_names_no_player():

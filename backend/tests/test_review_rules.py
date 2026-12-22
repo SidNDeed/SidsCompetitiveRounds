@@ -430,6 +430,10 @@ def test_rendering_places_none_lists_and_the_item_bound(tmp_path):
     parts = rr._compile_template("a {x} b {y:1} c {z|none} d {w}", {"x", "y", "z", "w"})
     assert rr.render_item(parts, {"x": 7, "y": 0.25, "z": None, "w": [3, 4]}) == "a 7 b 0.2 c none d 3/4"
     assert rr.render_item(parts, {"x": True, "y": 2.0, "z": 0.5, "w": "t"}) == "a 1 b 2.0 c 0.500 d t"
+    # a value that is not known is said to be so; a lower bound says "at least" before the same digits
+    low = {"x": rm.at_least(7, True), "y": rm.at_least(0.25, True), "z": None, "w": [rm.at_least(3, True), 4, None]}
+    assert rr.render_item(parts, low) == "a at least 7 b at least 0.2 c none d at least 3/4/not known"
+    assert rr.render_item(parts, dict(low, x=None, y=None)) == "a not known b not known c none d at least 3/4/not known"
 
     class R:
         line = rr._compile_template("{x}", {"x"})
