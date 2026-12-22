@@ -14676,7 +14676,7 @@ async def get_player_matches(
     if not player:
         raise HTTPException(status_code=404, detail="Player not found")
 
-    params = {"pid": player.id, "limit": limit, "offset": offset}
+    params = {"pid": (viewer_id := player.id), "limit": limit, "offset": offset}
     name_sql = ""
     if name_filter:
         esc = (name_filter.replace("\\", "\\\\")
@@ -14838,7 +14838,7 @@ async def get_player_matches(
             await asyncio.sleep(0)   # other requests get a turn before each 200 games
         # A side with no stored card in the game has an empty list.
         _mid = str(row["match_id"])
-        cards = picks.get((_mid, str(player.id)), [])
+        cards = picks.get((_mid, str(viewer_id)), [])
         opp_cards = picks.get((_mid, str(row["opp_id"])), [])
 
         # Compute series score from the requesting player's perspective
@@ -14850,7 +14850,7 @@ async def get_player_matches(
             s_p2w = row["s_p2w"] or 0
             s_p1id = row["s_p1id"]
             # Show score as "my_wins - their_wins"
-            if s_p1id == player.id:
+            if s_p1id == viewer_id:
                 series_score_str = f"{s_p1w}-{s_p2w}"
             else:
                 series_score_str = f"{s_p2w}-{s_p1w}"
@@ -14873,7 +14873,7 @@ async def get_player_matches(
             opponent_rounds_won=row["opp_rounds"],
             player_points=row["player_points"] or 0,
             opponent_points=row["opp_points"] or 0,
-            won=(row["winner_id"] == player.id),
+            won=(row["winner_id"] == viewer_id),
             ended_at=row["ended_at"],
             is_ranked=row["is_ranked"] if "is_ranked" in row.keys() else False,
             cards_picked=cards,

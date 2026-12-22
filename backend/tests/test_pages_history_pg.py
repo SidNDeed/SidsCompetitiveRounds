@@ -354,5 +354,31 @@ def test_the_loop_is_given_back_before_each_200_games(monkeypatch):
             rows, _ = await kit.ask(env, main.get_player_matches, v.sid, limit=2000, offset=0, name_filter=None)
             assert len(rows) == 401
         got = await kit.stretches(env, "_rules_history", page)
-        assert got == [200, 200, 1], got
+        # The 0: after the last card question a turn comes before the first entry.
+        assert got == [0, 200, 200, 1], got
+    kit.case(monkeypatch, body)
+
+
+def test_the_entries_do_not_read_the_players_row(monkeypatch):
+    """The session forgets its loaded rows once the page's games are read: the
+    cards, the score and the winner are still the viewer's."""
+    async def body(env):
+        v, a = await env.players(2)
+        series, = await kit.put(env, "ranked_series", {
+            "player1_id": v.id, "player2_id": a.id, "winner_id": v.id, "status": "completed",
+            "p1_series_wins": 2, "p2_series_wins": 1, "p1_rating_change": 3.5, "p2_rating_change": -3.5})
+        game = _game(v, a, v, _at(1), is_ranked=True, series_id=series["id"])
+        await kit.put(env, "matches", game)
+        await kit.put(env, "match_cards", _card(game, v, "V", 1, 1), _card(game, a, "A", 1, 1))
+        real = main._podium_maps_for
+
+        async def forgetting(db, skus):
+            maps = await real(db, skus)
+            db.expire_all()
+            return maps
+        with env.mp.context() as patch:
+            patch.setattr(main, "_podium_maps_for", forgetting)
+            (row,), _ = await kit.ask(env, main.get_player_matches, v.sid, limit=1, offset=0, name_filter=None)
+        assert (_names(row["cards_picked"]), _names(row["opponent_cards_picked"])) == (["V"], ["A"])
+        assert (row["series_score"], row["won"]) == ("2-1", True)
     kit.case(monkeypatch, body)

@@ -68,30 +68,48 @@ async def ask(env, fn, *args, **kwargs):
 
 
 async def stretches(env, name, call):
-    """How many calls of main's `name` came one after the other, while `call()`
-    ran, before another task of the loop had a turn: [2, 1] is two calls, a
-    turn of the other task, one call."""
-    counts, real = [0], getattr(main, name)
+    """The calls of main's `name` while `call()` ran, counted from the end of
+    the last statement before the last of them, and cut where another task of
+    the loop had a turn: [0, 2, 1] is a turn before the first call, two calls,
+    a turn, one call; [2, 1] is the same without the first turn."""
+    seen, real = [], getattr(main, name)
 
     def counted(*args, **kwargs):
-        counts[-1] += 1
+        seen.append("call")
         return real(*args, **kwargs)
+
+    def answered(*_args):
+        seen.append("statement")
 
     async def other():
         while True:
-            if counts[-1]:
-                counts.append(0)
+            if seen[-1:] != ["turn"]:
+                seen.append("turn")
             await asyncio.sleep(0)
-    with env.mp.context() as patch:
-        patch.setattr(main, name, counted)
-        task = asyncio.create_task(other())
-        try:
-            await call()
-        finally:
-            task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await task
-    return [n for n in counts if n]
+    event.listen(env.engine.sync_engine, "after_cursor_execute", answered)
+    try:
+        with env.mp.context() as patch:
+            patch.setattr(main, name, counted)
+            task = asyncio.create_task(other())
+            try:
+                await call()
+            finally:
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
+    finally:
+        event.remove(env.engine.sync_engine, "after_cursor_execute", answered)
+    counts = [0]
+    while seen and seen[-1] != "call":
+        seen.pop()
+    for what in seen:
+        if what == "statement":
+            counts = [0]
+        elif what == "turn":
+            counts.append(0)
+        else:
+            counts[-1] += 1
+    return counts
 
 
 def runs(rows, tie):
