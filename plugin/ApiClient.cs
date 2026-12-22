@@ -24837,11 +24837,11 @@ namespace CompetitiveRounds
         private static bool _loggedTokenWithheld;     // once-per-session log (F1)
         private static bool _insecureAuthNotified;    // once-per-session toast (F1)
 
-        // Stamp every outbound API call with the mod's own version so the server
-        // can reject (426) any client that drops below the configured floor.
-        // July 21 item 4: also stamps the Steam session token when one is held —
-        // the server binds it to our steam_id (spoof prevention). Absent token
-        // is always allowed client-side; the server's enforcement mode decides.
+        // Stamps a request to our server with the mod's version (below the
+        // server's floor the answer is 426), its language, and the Steam session
+        // token when one is held; the server binds the token to our steam_id and
+        // decides what a request without one gets. Without data consent the
+        // version check carries no token; the deletion of the player's data does.
         private static void StampVersionHeader(UnityWebRequest req)
         {
             try { req.SetRequestHeader("X-Mod-Version", Plugin.ModVersion ?? "0.0.0"); } catch { }
@@ -24850,7 +24850,7 @@ namespace CompetitiveRounds
             try { req.SetRequestHeader("X-Locale", string.IsNullOrEmpty(I18n.Locale) ? "en" : I18n.Locale); } catch { }
             try
             {
-                if (!string.IsNullOrEmpty(SteamAuth.SessionToken))
+                if (!string.IsNullOrEmpty(SteamAuth.SessionToken) && (Plugin.DataConsentGranted || !IsConsentBypassed(req.url)))
                 {
                     // F1: withhold the bearer on plaintext-to-public transport.
                     // The request still goes out anonymously — reads keep
