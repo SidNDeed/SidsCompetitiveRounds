@@ -42461,7 +42461,7 @@ async def _prune_stale_series(db: AsyncSession) -> int:
             continue
         await db.execute(text(
             "UPDATE ranked_series SET status = 'abandoned', "
-            "  invalidated_at = NOW(), invalidation_reason = :reason "
+            "  invalidated_at = clock_timestamp(), invalidation_reason = :reason "
             "WHERE id = :sid"
         ), {"sid": sid, "reason": prune_reason})
         await db.commit()
@@ -53541,7 +53541,7 @@ async def _ban_void_apply(db: AsyncSession, pid, found: dict) -> int:
     _dissolve_group_rows does for a 2v2 or 1v2 group: a seat put back to
     searching with its lease still held looks free and cannot be formed.
     Returns how many stakes of ordinary 1v1 series could not go back and stayed open."""
-    ended, left_open, _ended_1v1 = 0, 0, []
+    ended, left_open, _ordinary = 0, 0, []
     for _lid in found["ffa"]:
         _ended = (await db.execute(text(
             """UPDATE ffa_lobbies SET status='canceled', invalidation_reason='member_banned',
@@ -53580,19 +53580,19 @@ async def _ban_void_apply(db: AsyncSession, pid, found: dict) -> int:
         if _ended is None:
             continue
         ended += 1
-        _ended_1v1.append((_sid, _ended.tournament_id))
-        if _ended.tournament_id is not None:  # of a tournament: a stake that cannot go back refuses the ban
+        if _ended.tournament_id is None:
+            _ordinary.append(_sid)
+        else:  # of a tournament: a stake that cannot go back refuses the ban
             await _refund_series_bets(db, _sid)
-    for _sid, _tour in _ended_1v1:  # after every tournament's: a balance that covers one of a bettor's two stakes pays the tournament's
-        if _tour is None:
-            left_open += (await _refund_series_bets_each(db, _sid))[1]
+    for _sid in _ordinary:  # after every tournament's: a balance that covers one of a bettor's two stakes pays the tournament's
+        left_open += (await _refund_series_bets_each(db, _sid))[1]
+    for _sid in found["ranked"]:  # also one that something else ended before the ban locked it: its partner is free too
         _partners = (await db.execute(text(
             "DELETE FROM ranked_queue WHERE matched_with = :pid AND player_id IN"
             " (SELECT CASE WHEN player1_id = :pid THEN player2_id ELSE player1_id END"
             "    FROM ranked_series WHERE id = :sid) RETURNING player_id"), {"pid": pid, "sid": _sid})).scalars().all()
         for _x in _partners:
-            await db.execute(text(
-                "DELETE FROM queue_leases WHERE player_id = :pid AND mode = 'ranked'"), {"pid": _x})
+            await db.execute(text("DELETE FROM queue_leases WHERE player_id = :pid AND mode = 'ranked'"), {"pid": _x})
     _voided = []
     for _mode, _cancel in (
             ("team", "UPDATE team_series SET status='cancelled', invalidated_at=NOW(),"

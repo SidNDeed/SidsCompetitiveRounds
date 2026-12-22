@@ -91,10 +91,29 @@ async def _world(sm, bettors, last_first=False):
     return SimpleNamespace(admin=admin, xs=xs, ys=ys, x=x, y=y, series=series, pids=pids, case=cid)
 
 
-async def _ban(sm, w, route):
+class _After:
+    """A session that runs `then` once behind the first statement with `words`
+    in it, before the caller sees the answer."""
+
+    def __init__(self, db, words, then):
+        self._db, self._words, self._then = db, words, then
+
+    def __getattr__(self, name):
+        return getattr(self._db, name)
+
+    async def execute(self, statement, *args, **kw):
+        got = await self._db.execute(statement, *args, **kw)
+        if self._then is not None and self._words in str(statement):
+            then, self._then = self._then, None
+            await then()
+        return got
+
+
+async def _ban(sm, w, route, wrap=lambda db: db):
     """The ban through its route function: its whole answer. What it raises
-    goes to the test."""
+    goes to the test. `wrap` may put something round its session."""
     async with sm() as db:
+        db = wrap(db)
         if route == "admin_ban":
             return await main.admin_ban(main._AdminBanReq(
                 admin_steam_id=w.admin, target_steam_id=w.xs, reason="us",
@@ -342,6 +361,41 @@ def test_a_stake_on_a_tournaments_series_that_cannot_go_back_refuses_the_whole_b
     assert changed == [], changed
     assert seen.bans == [] and seen.series == [("active", None)], vars(seen)
     assert seen.bets == [OPEN, OPEN, OPEN] and seen.ledger == [[], [], []], vars(seen)
+
+
+def test_a_series_that_ends_between_the_bans_search_and_its_lock_still_frees_the_partner(
+        case, soft, capsys):  # noqa: F811
+    """Another connection ends the series when the ban has found it and has not
+    locked it yet. The ban ends no record and touches no stake, and y's matched
+    row and its hold are gone."""
+    ended = []
+
+    async def body(sm):
+        w = await _world(sm, COVERED)
+        async with sm() as db:
+            for a, b in ((w.x, w.y), (w.y, w.x)):
+                await lh._insert(db, "ranked_queue", {"player_id": a, "status": "matched", "matched_with": b})
+            await L._lease(db, w.y, "ranked", None)
+            await db.commit()
+
+        async def end_it():
+            async with sm() as other:
+                ended.extend((await other.execute(text(
+                    "UPDATE ranked_series SET status = 'abandoned', invalidated_at = clock_timestamp(),"
+                    " invalidation_reason = 'no_match_reported' WHERE id = :i AND status = 'active'"
+                    " RETURNING id"), {"i": w.series})).scalars().all())
+                await other.commit()
+        answer = await _ban(sm, w, "admin_ban", lambda db: _After(db, "SELECT id FROM ranked_series WHERE status IN", end_it))
+        held = await _rows(sm, "SELECT (SELECT count(*) FROM ranked_queue WHERE player_id IN (:x, :y)),"
+                               " (SELECT count(*) FROM queue_leases WHERE player_id = :y)", x=w.x, y=w.y)
+        return answer, held, await _seen(sm, w)
+    answer, held, seen = L._with_sm(case, body)
+    assert len(ended) == 1
+    assert list(answer) == ANSWER_KEYS["admin_ban"] and seen.bans == [(True, True)], (answer, seen.bans)
+    assert seen.series == [("abandoned", "no_match_reported")], seen.series
+    assert seen.bets == [OPEN, OPEN, OPEN] and seen.ledger == [[], [], []], vars(seen)
+    assert "[BAN] ended" not in capsys.readouterr().out
+    assert held == [(0, 0)], held      # red before this change: y's row and its hold stayed
 
 
 @pytest.mark.parametrize("ordinary_id", ["before", "after"])

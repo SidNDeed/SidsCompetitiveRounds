@@ -492,6 +492,50 @@ def test_a_leave_is_counted_although_its_series_ends_before_the_route_begins(wor
     assert answer == (200, "recorded") and counted == ([str(sid)], 1)       # red before this change: NOT_ONE
 
 
+def test_a_leave_that_arrives_while_the_sweep_waits_for_the_series_is_counted(world):
+    """The sweep of series without a game has begun and waits for this one's
+    row. The leave (age 0) arrives, and the sweep ends the series only then."""
+    async def course(p):
+        sid = await p.series(issued=4 * HOUR)
+        async with p.sm() as db:                             # the other courses' series
+            await db.execute(text("UPDATE ranked_series SET status = 'completed', completed_at = NOW()"
+                                  " WHERE status = 'active' AND id <> :s"), {"s": sid})
+            await db.commit()
+
+        async def sweep():
+            async with p.sm() as db:
+                await main._prune_stale_series(db)
+        async with p.sm() as holder, p.sm() as probe:
+            await holder.execute(text("SELECT 1 FROM ranked_series WHERE id = :s FOR UPDATE"), {"s": sid})
+            pid = (await holder.execute(text("SELECT pg_backend_pid()"))).scalar_one()
+            task = asyncio.create_task(sweep())
+            try:
+                for _ in range(200):                         # bound: about ten seconds
+                    waits = (await probe.execute(text(
+                        "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE :p = ANY(pg_blocking_pids(pid)))"),
+                        {"p": pid})).scalar_one()
+                    await probe.rollback()
+                    if waits or task.done():
+                        break
+                    await asyncio.sleep(0.05)
+
+                async def let_go():
+                    await holder.rollback()
+                    await task
+                answer = await p.report(ago=0, first=let_go)
+            finally:
+                await holder.rollback()
+                await task
+        async with p.sm() as db:
+            row = tuple((await db.execute(text(
+                "SELECT status, invalidation_reason FROM ranked_series WHERE id = :s"), {"s": sid})).one())
+        return sid, waits, answer, row, await p.counted()
+    sid, waits, answer, row, counted = world(course)
+    assert waits is True, "the sweep did not wait for the series"
+    assert row == ("abandoned", main.PRUNE_REASON_NO_MATCH), row
+    assert answer == (200, "recorded") and counted == ([str(sid)], 1)       # red before this change: NOT_ONE
+
+
 def test_the_route_reads_the_value_from_the_query(world):
     async def course(p):
         sid = await p.series(issued=60 * MINUTE)
