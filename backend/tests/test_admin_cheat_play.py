@@ -370,11 +370,13 @@ def test_hands_that_entered_no_sum_are_not_said_to_be_unrecorded():
     assert [pl.pl_luck_seat(None, listed)["reason"] for listed in (True, False)] == ["not_weighed", "not_recorded"]
 
 
-def _hand_row(omit=None, inc=0, own=True, slots=(0, 1), n=2, match_id=1, role=None):
+def _hand_row(omit=None, inc=0, own=True, slots=(0, 1), n=2, match_id=1, role=None, **places):
     hand = [0] * 18
     f = card_measures._hand_fields(list(range(18)))         # name -> its place in a hand's row
     role = role if role is not None else 0 if own else 1
     hand[f["w"]], hand[f["n"]], hand[f["sl"]], hand[f["sp"]] = role, n, list(slots), []
+    for name, value in places.items():
+        hand[f[name]] = value
     return {"match_id": match_id, "own": own, "hands": json.dumps([hand]), "cards": json.dumps([[0, "Aa", 0], [1, "Bb", 2]]),
             "omitted": json.dumps(dict({"hd": 0, "sl": 0}, **(omit or {}))), "inc": json.dumps(inc)}
 
@@ -427,6 +429,15 @@ def test_a_hand_of_unknown_role_beside_the_players_makes_the_record_a_part():
     row = _hand_row()
     row["hands"] = json.dumps(json.loads(row["hands"]) + json.loads(_hand_row(role=-1)["hands"]))
     assert _shown(row) == ("ok", None, 2, [1, 0, 1, 0], 1, 1, 1)
+
+
+@pytest.mark.parametrize("ds, pk, partial", [
+    (0, -2, 1),         # no end pick came, and another actor's spawn was not kept
+    (-1, -2, 0),        # no end pick came, and every spawn was kept
+    (0, 1, 0)])         # the end pick came: its own list is whole, whoever sent the spawns
+def test_a_hand_whose_spawns_were_not_all_kept_is_a_part(ds, pk, partial):
+    assert card_measures.W["pk_none"] == -2
+    assert _shown(_hand_row(ds=ds, pk=pk)) == ("ok", None, 2, [1, 0, 1, 0], 1, partial, 1)
 
 
 def test_a_hand_with_fewer_cards_listed_than_it_had_is_a_part():

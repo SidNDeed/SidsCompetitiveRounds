@@ -224,6 +224,7 @@ def test_the_players_games_with_a_few_values_each(weighed, pictures, monkeypatch
         m.setitem(pl._pl_cp.BOUNDS, "SITTING_SCAN", 1)
         part = _play(weighed, steam=S_O)
         assert part["games_findings_partial"] is True and part["findings_daily"]["partial"] is True
+        assert part["findings_daily"]["findings_cut"] is True
         assert {(r["findings"], r["posted"]) for r in part["games"]} == {(None, None)}
         assert True in {r["judged"] for r in part["games"]}
     monkeypatch.setitem(weighed.state, "rules", ("absent", None, "no rule set"))

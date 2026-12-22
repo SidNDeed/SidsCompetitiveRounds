@@ -622,6 +622,9 @@ def _pl_hands_of(row):
         # the hand had more cards than its list holds; one of no card is a hand whose cards were not captured
         # (CardDrawEvidenceCore.cs: opened by a spawn that is not kept, it closes empty), never a hand of none
         short = short or len(f["sl"]) < max(1, f["n"])
+        # without an end pick the list holds the spawns that were kept, and `ds` 0 then has one cause: another
+        # actor's spawn was not (CloseHand: Foreign); with an end pick the list is the pick's own, and whole
+        short = short or (f["ds"] == 0 and f["pk"] == _pl_card.W["pk_none"])
         for ix in f["sl"]:
             shown[tier.get(ix, "unknown")] += 1
     omitted, inc = _pl_load(row["omitted"]), _pl_load(row["inc"])
@@ -673,17 +676,19 @@ def pl_offers(games_played, hand_rows, taken_rows, causes=None):
 
 def pl_build(rows):
     """The public build picture's own buckets (main._build_bucket_counts), over
-    the window and over every ranked game. `partial`: the player's picks have
-    more card names than the PL_CARD_NAMES_MAX counted here."""
+    the window and over every ranked game. `partial`: a card name with picks of
+    that block is not among the PL_CARD_NAMES_MAX counted here. The rows hold
+    the window's names first, so the first row left out says it."""
     from main import BUILD_TYPE_BUCKETS, _build_bucket_counts    # late import: main mounts this read
     out = {"buckets": list(BUILD_TYPE_BUCKETS)}
-    partial, rows = len(rows) > PL_CARD_NAMES_MAX, rows[:PL_CARD_NAMES_MAX]
+    left, rows = rows[PL_CARD_NAMES_MAX:PL_CARD_NAMES_MAX + 1], rows[:PL_CARD_NAMES_MAX]
     for key, col in (("window", "n_window"), ("all_time", "n_all")):
         picks = {r["card_name"]: int(r[col]) for r in rows if r[col]}
         counts = _build_bucket_counts(picks)
         out[key] = {"state": PL_OK if picks else PL_MISSING, "reason": None if picks else "not_recorded",
                     "total_picks": sum(picks.values()) if picks else None,
-                    "counts": [counts[b] for b in BUILD_TYPE_BUCKETS] if picks else None, "partial": partial}
+                    "counts": [counts[b] for b in BUILD_TYPE_BUCKETS] if picks else None,
+                    "partial": any(r[col] > 0 for r in left)}
     return out
 
 
@@ -694,17 +699,18 @@ async def _pl_findings_daily(db, pid, steam, rules_state, rs, now, named=None):
     findings per UTC day of the game over BOUNDS["DAILY_DAYS"] days, oldest
     first. A finding that names the other player is not this player's, as in
     the player read. What was cut is said: `partial` when findings were left
-    out or the look for those about our own test builds was cut
-    (`own_builds_partial`: such findings may then be counted here), and
+    out (`findings_cut`: the counts may be too low) or the look for those about
+    our own test builds was cut (`own_builds_partial`: such findings may then
+    be counted here), and
     `sitting_checks_cut`, the sitting checks with more games than are read
     (`games_judged` may then be too low). Findings left out and none counted
-    is "missing" (`findings_cut`), not "none". `named`, when given, is filled
+    is "missing" (reason `findings_cut`), not "none". `named`, when given, is filled
     with {game id: [findings of any check that name the player, those of them
     posted]} of the same days."""
     n_days = _pl_cp.BOUNDS["DAILY_DAYS"]
     days = [d.isoformat() for d in reversed(_pl_cp._day_list(n_days, now))]
     out = {"state": PL_MISSING, "reason": None, "days": days, "games_judged": None, "findings": None,
-           "partial": False, "own_builds_partial": False, "sitting_checks_cut": 0, "checks": []}
+           "partial": False, "findings_cut": False, "own_builds_partial": False, "sitting_checks_cut": 0, "checks": []}
     if rs is None:
         return dict(out, reason="rules_" + rules_state)
     rules = {r.id: r for r in rs.rules}
@@ -736,7 +742,8 @@ async def _pl_findings_daily(db, pid, steam, rules_state, rs, now, named=None):
                                         "cheat": it["check"]["cheat"], "daily": [0] * n_days})
         c["daily"][at[it["game"]["ended_at"][:10]]] += 1
     total, cut_rows = sum(sum(c["daily"]) for c in checks.values()), len(rows) > scan
-    out.update(games_judged=judged["all"], partial=cut_rows or look["partial"], own_builds_partial=look["partial"])
+    out.update(games_judged=judged["all"], partial=cut_rows or look["partial"], findings_cut=cut_rows,
+               own_builds_partial=look["partial"])
     if cut_rows and not total:
         return dict(out, reason="findings_cut")
     return dict(out, state=PL_OK if total else PL_NONE, findings=total, checks=[checks[k] for k in sorted(checks)])

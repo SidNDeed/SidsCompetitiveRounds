@@ -367,7 +367,7 @@ def test_a_cut_look_alone_makes_the_days_a_part(loaded, monkeypatch):
                    listed=[OURS])
     world.__class__, world.judged = _PlayWorld, 8
     f = fa._run(pl._pl_findings_daily(fa._DB(world), fa.PA, A1, "loaded", fa._RS([_build_rule()]), NOW))
-    assert (f["findings"], f["own_builds_partial"], f["partial"]) == (1, True, True)
+    assert (f["findings"], f["own_builds_partial"], f["partial"], f["findings_cut"]) == (1, True, True, False)
 
 
 @pytest.mark.parametrize("scan,state,reason,findings,partial", [
@@ -381,7 +381,7 @@ def test_no_finding_counted_beside_findings_left_out_is_missing_and_not_zero(loa
     world.__class__, world.judged = _PlayWorld, 8
     f = fa._run(pl._pl_findings_daily(fa._DB(world), fa.PA, A1, "loaded", fa._RS([_build_rule()]), NOW))
     assert (f["state"], f["reason"], f["findings"], f["partial"]) == (state, reason, findings, partial)
-    assert (f["games_judged"], f["checks"], f["own_builds_partial"]) == (8, [], False)
+    assert (f["games_judged"], f["checks"], f["own_builds_partial"], f["findings_cut"]) == (8, [], False, partial)
 
 
 @pytest.mark.parametrize("cap,cut", [(3, 1), (4, 0)])
@@ -398,7 +398,8 @@ def test_the_days_have_one_shape_whatever_their_state(loaded):
     loaded(_plain_rule())
     ok, unjudged, none = _by_day([_plain_rule()]), _by_day([_plain_rule()], 0), _by_day([])
     assert set(ok) == set(unjudged) == set(none) and none["reason"] == "rules_absent"
-    assert [(none[k], unjudged[k]) for k in ("own_builds_partial", "sitting_checks_cut")] == [(False, False), (0, 0)]
+    assert [(none[k], unjudged[k]) for k in ("own_builds_partial", "findings_cut", "sitting_checks_cut")] == [
+        (False, False), (False, False), (0, 0)]
 
 
 def test_a_players_checks_beyond_those_listed_are_counted(loaded, monkeypatch):
