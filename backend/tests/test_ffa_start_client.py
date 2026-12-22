@@ -120,15 +120,38 @@ def check_next_count(src):
     probs = _need(_code(src), '[HarmonyPatch(typeof(GM_ArmsRace), "GameOverRematch")] internal static class FfaNextCount_Patch')
     probs += _need(body, "private static void Prefix()",
                    "if (!FfaMode.EngineActive() || !FfaAssembly.SittingGated() || !FfaLateEntry.MasterMaySend()) return;",
-                   "FfaLateEntry.RaiseScale(0, n, 1)")
+                   "FfaLateEntry.RaiseNextCount(n)")
     return probs
 
 
 def check_count_message(src):
-    """The same event with the same four fields; only the game's number may be the next one's."""
-    return _need(_body(src, "internal static bool RaiseScale(int k, int count, int gamesOn = 0)"),
-                 "int g = FfaMode.GameNumber + gamesOn;",
-                 "return Raise(EVT_SCALE, new object[] { Lobby8, g, k, count },")
+    """The count of a load keeps its four fields. The early one, of the next game, has a fifth
+    (1.41.0 reads the first four). A load neither runs on an early count nor finds two of them,
+    and a load without any uses the one that the load before it used for the same point."""
+    return (_need(_body(src, "internal static bool RaiseScale(int k, int count)"), "int g = FfaMode.GameNumber;",
+                  "return Raise(EVT_SCALE, new object[] { Lobby8, g, k, count },")
+            + _need(_body(src, "internal static bool RaiseNextCount(int count)"), "int g = FfaMode.GameNumber + 1;",
+                    "return Raise(EVT_SCALE, new object[] { Lobby8, g, 0, count, 1 },")
+            + _need(_body(src, "private static void OnScale("), "Early = N(a, 4, 0) != 0 };",
+                    "_scale.RemoveAll(x => x.Game == game && x.K == k && (x.Early || x.From == e.Sender)); _scale.Add(r);")
+            + _need(_body(src, "internal static bool HasLoadRecord("), "if (r.Confirmed && !r.Early && r.Game == g")
+            + _need(_body(src, "internal static int ConsumeLoadCount("),
+                    "FfaLateRules.ConsumeScale(_scale, g, kKnown ? k : int.MaxValue - 1); var used = AppliedScale; if (d.Count < 0 && used != null "
+                    "&& FfaStartRules.UsedCountServes(_scale.Count > 0, used.Game, used.K, g, k)) return used.Count;"))
+
+
+def check_lag_said(src):
+    """A state that ends at the call-in of the point cr_lag names: the others stop reading it as
+    sitting out there, and read the game again (the reporter election) from point 1 on."""
+    return (_need(_body(src, "private static void ApplyPair("),
+                  'LagOutEnd("callin"); if (_lagG == h.G && _lagK == h.K) PublishLag(FfaStartRules.LagGameSaid(h.G, h.K), 0);')
+            + _need(_body(src, "internal static void OnNextRound("),
+                    "PointK++; _bdDirty = true; if (PointK == 1 && LagGame > 0) PublishLag(LagGame, 0);"))
+
+
+def check_settle(src):
+    return _need(_body(src, "internal string Due("),
+                 "if (countHere && now + SettleS < _until) _until = now + SettleS; return now < _until ? null : Drop();")
 
 
 CHECKS = {
@@ -142,6 +165,8 @@ CHECKS = {
     "receipt": (check_receipt, "FfaAssembly.cs"),
     "next_count": (check_next_count, "FfaNextCount.cs"),
     "count_message": (check_count_message, "FfaLateEntry.cs"),
+    "lag_said": (check_lag_said, "FfaLateEntry.cs"),
+    "settle": (check_settle, "FfaStartRules.cs"),
 }
 
 MUTANTS = [
@@ -156,9 +181,16 @@ MUTANTS = [
     ("beat", "CensusAnswered(ok, code, resp);", ""),
     ("readmit_beat", "granted, FfaAssembly.CensusDue()", "granted, true"),
     ("receipt", "stop = FfaStartRules.ReceiptFinal(code);", "stop = code >= 400 && code < 500;"),
-    ("next_count", "FfaLateEntry.RaiseScale(0, n, 1)", "FfaLateEntry.RaiseScale(0, n)"),
+    ("next_count", "FfaLateEntry.RaiseNextCount(n)", "FfaLateEntry.RaiseScale(0, n)"),
     ("next_count", " || !FfaLateEntry.MasterMaySend()", ""),
-    ("count_message", "FfaMode.GameNumber + gamesOn;", "FfaMode.GameNumber;"),
+    ("count_message", "FfaMode.GameNumber + 1;", "FfaMode.GameNumber;"),
+    ("count_message", "{ Lobby8, g, 0, count, 1 }", "{ Lobby8, g, 0, count }"),
+    ("count_message", "(x.Early || x.From == e.Sender)", "x.From == e.Sender"),
+    ("count_message", " && !r.Early", ""),
+    ("count_message", "UsedCountServes(_scale.Count > 0,", "UsedCountServes(false,"),
+    ("lag_said", "if (_lagG == h.G && _lagK == h.K) PublishLag(FfaStartRules.LagGameSaid(h.G, h.K), 0);", ""),
+    ("lag_said", "if (PointK == 1 && LagGame > 0) PublishLag(LagGame, 0);", ""),
+    ("settle", "if (countHere && now + SettleS < _until) _until = now + SettleS;", "if (countHere) _until = now;"),
 ]
 
 

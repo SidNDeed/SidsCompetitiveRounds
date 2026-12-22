@@ -1704,7 +1704,8 @@ namespace CompetitiveRounds
 
         /// <summary>The count's hold (V10, N7): in a gated running room a
         /// boundary load whose (game, k) record has not arrived waits at most
-        /// ASM_STAMP_WAIT_S, then loads (unscaled, LAG_OUT at the read).</summary>
+        /// ASM_STAMP_WAIT_S, then loads (with the early count of FfaNextCount, or
+        /// unscaled and LAG_OUT at the read).</summary>
         private static bool CountHold(string sceneName)
         {
             if (!FfaLateEntry.GatedRunning) return true;

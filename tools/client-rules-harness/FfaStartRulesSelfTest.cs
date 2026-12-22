@@ -43,12 +43,16 @@ namespace CompetitiveRounds
             internal string Token;
             private string _level = "last map of game 2";
             internal bool Placed, Died;
+            /// <summary>The host named the new game's count early: no load runs for
+            /// it, but one that has waited its time out uses it.</summary>
+            internal bool Named;
 
             private readonly FfaStartRules.CountHold _hold = new FfaStartRules.CountHold();
             private readonly List<string> _loading = new List<string>();
             private readonly HashSet<string> _unloaded = new HashSet<string>();
             private int _handlers;
             private int _loadSeq, _lagLoad, _point, _lagPoint;
+            private int _usedPoint = -1;
             private bool _lag, _atLoad;
             internal bool Lagged { get { return _lag; } }
 
@@ -74,7 +78,8 @@ namespace CompetitiveRounds
             internal void Picture(float seconds = 0.016f)
             {
                 Now += seconds;
-                string due = _hold.Due(CountHere, Now);
+                // 1.41.0 ran the waiting load in the picture its count came in.
+                string due = !Drops && CountHere ? _hold.Drop() : _hold.Due(CountHere, Now);
                 if (due != null) Run(due);
                 var done = new List<string>(_loading);
                 _loading.Clear();
@@ -89,14 +94,16 @@ namespace CompetitiveRounds
                 if (_unloaded.Contains(Current)) return;   // the game's handler throws at the destroyed map
                 _unloaded.Add(Current);
                 _loadSeq++;
-                if (!CountHere)
+                bool again = Drops && FfaStartRules.UsedCountServes(false, 3, _usedPoint, 3, _point);
+                if (CountHere || Named) _usedPoint = _point;
+                else if (!again)
                 {
                     _lag = true;
                     _atLoad = true;
                     _lagLoad = _loadSeq;
                     _lagPoint = _point;
                 }
-                CountHere = false;
+                CountHere = Named = false;
                 Token = _level;
                 Current = _level = scene;
             }
@@ -164,8 +171,7 @@ namespace CompetitiveRounds
             two.Picture();
             two.Arrive("S");
             two.CountHere = true;
-            two.Picture();
-            two.Picture();
+            for (int i = 0; i < 20; i++) two.Picture();
             Check(r, "two loads that both wait: only the newer one runs, with the token",
                   two.Ran.Count == 1 && two.Ran[0] == "S" && two.Token == "P");
 
@@ -173,8 +179,11 @@ namespace CompetitiveRounds
             string gone;
             var alone = new FfaStartRules.CountHold();
             Check(r, "a load without its count waits", !alone.Arrive("A", false, 10f, 2f, out gone) && alone.Scene == "A");
-            Check(r, "it runs when the count comes", alone.Due(false, 11f) == null && alone.Due(true, 11f) == "A");
-            Check(r, "it runs once", alone.Due(true, 11.1f) == null);
+            Check(r, "its count is here: it waits a quarter of a second more, then runs",
+                  alone.Due(false, 11f) == null && alone.Due(true, 11f) == null && alone.Due(true, 11.2f) == null && alone.Due(true, 11.25f) == "A");
+            Check(r, "it runs once", alone.Due(true, 11.3f) == null);
+            alone.Arrive("A", false, 15f, 2f, out gone);
+            Check(r, "a count near the end of its wait does not make it longer", alone.Due(true, 16.9f) == null && alone.Due(true, 17f) == "A");
             alone.Arrive("A", false, 20f, 2f, out gone);
             Check(r, "without a count it runs after its wait", alone.Due(false, 21.9f) == null && alone.Due(false, 22f) == "A");
             alone.Arrive("A", false, 30f, 2f, out gone);
@@ -184,6 +193,45 @@ namespace CompetitiveRounds
             alone.Arrive("D", false, 50f, 2f, out gone);
             Check(r, "the same load again after its wait runs", !alone.Arrive("D", false, 51f, 2f, out gone) && alone.Arrive("D", false, 52f, 2f, out gone)
                                                                 && alone.Scene == null);
+
+            // The count and the new game's load do not come in one picture.
+            var split = new Seat();
+            split.Arrive("P");
+            for (int i = 0; i < 18; i++) split.Picture();
+            split.CountHere = true;
+            for (int i = 0; i < 6; i++) split.Picture();
+            split.Arrive("S");
+            for (int i = 0; i < 20; i++) split.Picture();
+            split.CallIn("S");
+            Check(r, "S 0.1 s behind its count: P does not take that count, only S runs", split.Ran.Count == 1 && split.Ran[0] == "S");
+            Check(r, "S 0.1 s behind its count: the seat is placed", split.Placed && !split.Died);
+            var wide = new Seat();
+            wide.Arrive("P");
+            wide.CountHere = true;
+            for (int i = 0; i < 30; i++) wide.Picture();
+            wide.Arrive("S");
+            for (int i = 0; i < 200; i++) wide.Picture();
+            wide.CallIn("S");
+            Check(r, "S half a second behind its count: P ran with it, S uses the same one", wide.Ran.Count == 2 && wide.Current == "S" && wide.Placed && !wide.Died);
+            Check(r, "a used count serves the same point only, and never against a newer one",
+                  FfaStartRules.UsedCountServes(false, 3, 0, 3, 0) && !FfaStartRules.UsedCountServes(true, 3, 0, 3, 0)
+                  && !FfaStartRules.UsedCountServes(false, 2, 0, 3, 0) && !FfaStartRules.UsedCountServes(false, 3, 1, 3, 0));
+
+            // The host named the count early, before the prompt's load.
+            var named = new Seat { Named = true };
+            named.Arrive("P");
+            for (int i = 0; i < 18; i++) named.Picture();
+            Check(r, "an early count: the prompt's load waits all the same", named.Ran.Count == 0);
+            named.CountHere = true;
+            named.Arrive("S");
+            for (int i = 0; i < 200; i++) named.Picture();
+            named.CallIn("S");
+            Check(r, "an early count: only S runs, and the seat is placed", named.Ran.Count == 1 && named.Placed && !named.Died && named.Token == "P");
+            var left = new Seat { Named = true };
+            left.Arrive("P");
+            for (int i = 0; i < 200; i++) left.Picture();
+            left.CallIn("P");
+            Check(r, "an early count, and the host is gone: P runs with it, and the seat plays there", left.Ran.Count == 1 && left.Placed && !left.Died);
 
             // Sitting out: a bad load, then a good one.
             var slow = new Seat();
@@ -201,6 +249,14 @@ namespace CompetitiveRounds
             bad.CallIn("S");
             Check(r, "the load of this very point was the bad one: it sits the point out", bad.Died);
             Check(r, "a state that did not begin at a load ends at a paired call-in", !FfaStartRules.LagLoadStands(false, 4, 4));
+            Check(r, "it ended at point 0's own call-in: a game is named that no seat is in", FfaStartRules.LagGameSaid(3, 0) == -1);
+            string said = FfaLateRules.LagValue("1a2b3c4d", FfaStartRules.LagGameSaid(3, 0), 0);
+            bool read = false;
+            for (int k = 0; k < 40; k++)
+                read |= FfaLateRules.LagNames(said, "1a2b3c4d", 0, k) || FfaLateRules.LagNames(said, "1a2b3c4d", 3, k);
+            Check(r, "nobody reads it as sitting out: not in the running game, not a late joiner whose game is still 0", !read);
+            Check(r, "control: the game itself is read so at point 0", FfaLateRules.LagNames(FfaLateRules.LagValue("1a2b3c4d", 3, 0), "1a2b3c4d", 3, 0));
+            Check(r, "at a later point the game stays named", FfaStartRules.LagGameSaid(3, 4) == 3);
 
             // The beat and the receipts, against the server's rule: a census less
             // than 5 s after the last one it took is refused.
@@ -229,12 +285,12 @@ namespace CompetitiveRounds
             spared.CountHere = true;
             spared.Arrive("P");
             for (int i = 0; i < 18; i++) spared.Picture();
-            Check(r, "a named count: 1.41.0 runs the prompt's load in its turn", spared.Ran.Count == 1 && spared.Current == "P" && !spared.Lagged);
+            Check(r, "an early count: 1.41.0 runs the prompt's load in its turn", spared.Ran.Count == 1 && spared.Current == "P" && !spared.Lagged);
             spared.CountHere = true;
             spared.Arrive("S");
             for (int i = 0; i < 200; i++) spared.Picture();
             spared.CallIn("S");
-            Check(r, "a named count: 1.41.0 is placed on S, with the common token", spared.Placed && !spared.Died && spared.Token == "P");
+            Check(r, "an early count: 1.41.0 is placed on S, with the common token", spared.Placed && !spared.Died && spared.Token == "P");
             return r;
         }
 

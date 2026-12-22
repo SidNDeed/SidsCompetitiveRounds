@@ -711,6 +711,7 @@ namespace CompetitiveRounds
             public int Count;
             public int From;
             public bool Confirmed;
+            public bool Early;     // named before the rematch prompt's load (FfaNextCount)
         }
 
         internal struct ScaleResult

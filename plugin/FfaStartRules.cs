@@ -37,12 +37,15 @@ namespace CompetitiveRounds
                 return false;
             }
 
-            /// <summary>The waiting load, when its count is here or its wait is
-            /// over; null otherwise. It no longer waits then.</summary>
+            /// <summary>The waiting load, when its wait is over; null otherwise.
+            /// It no longer waits then. Its count ends the wait SettleS later:
+            /// the host sends a count just before the load it is for, so a newer
+            /// load can be right behind it, and that one drops this one.</summary>
             internal string Due(bool countHere, float now)
             {
-                if (Scene == null || !countHere && now < _until) return null;
-                return Drop();
+                if (Scene == null) return null;
+                if (countHere && now + SettleS < _until) _until = now + SettleS;
+                return now < _until ? null : Drop();
             }
 
             /// <summary>A load ran, or the room was left: nothing waits any more.
@@ -55,6 +58,17 @@ namespace CompetitiveRounds
             }
         }
 
+        internal const float SettleS = 0.25f;
+
+        /// <summary>A load that finds no count of its own: the count that the load
+        /// before it used serves it too when that one was for the same point (the
+        /// rematch prompt's load took the new game's count) and no newer count
+        /// is here.</summary>
+        internal static bool UsedCountServes(bool newerHere, int usedGame, int usedK, int game, int k)
+        {
+            return !newerHere && usedGame == game && usedK == k;
+        }
+
         // ------------------------------------------------------------ sitting a point out
 
         /// <summary>Whether LAG_OUT that began at a load still stands at a paired
@@ -64,6 +78,17 @@ namespace CompetitiveRounds
         internal static bool LagLoadStands(bool atLoad, int lagLoad, int lastLoad)
         {
             return atLoad && lagLoad == lastLoad;
+        }
+
+        /// <summary>LAG_OUT ended at the call-in of the very point that cr_lag
+        /// names: the game that cr_lag names from then on, with point 0. The game
+        /// itself, so its reporter election still skips this seat; at point 0 -1,
+        /// because (game, 0) is what the others read as sitting out there. No
+        /// seat's game is -1; 0 is a late joiner's until its first snapshot.
+        /// FfaLateEntry.OnNextRound names the game again.</summary>
+        internal static int LagGameSaid(int game, int k)
+        {
+            return k == 0 ? -1 : game;
         }
 
         // ------------------------------------------------------------ the presence beat and the receipts

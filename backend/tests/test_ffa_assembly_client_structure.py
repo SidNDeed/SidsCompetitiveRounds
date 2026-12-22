@@ -2435,7 +2435,7 @@ def test_wp7_wp10_wp11_events():
         ("WP7 codes", codes, spec)
     assert payload == {"EVT_READY": ["Lobby8, r, ChainAt(r)"],
                        "EVT_EPOCH": ["proposal.Lobby8, proposal.N, proposal.Chain, g, k"],
-                       "EVT_SCALE": ["Lobby8, g, k, count"],
+                       "EVT_SCALE": ["Lobby8, g, k, count", "Lobby8, g, 0, count, 1"],
                        "EVT_EPOCH_ACK": ["p.Lobby8, p.N, p.Chain, p.G, p.K"],
                        "EVT_CALLIN": ["stamp.Lobby8, g, k, n, stamp.Chain, result"],
                        "EVT_MASTER": ["Lobby8, newMaster.ActorNumber, FfaMode.GameNumber, PointK"]}, \

@@ -9,10 +9,13 @@ namespace CompetitiveRounds
     /// new game's first map, which the host sent only with the load after this
     /// one; a released client (1.41.0) puts the prompt's load aside and runs it
     /// after the new game's own, and its seat is never placed. So the host names
-    /// that count before the prompt's load as well: the load has what it asks for
-    /// and runs in its turn. The new game's start sends the count again, as it
-    /// always did. It is the same message with the same fields, once more; a
-    /// client that has not begun its next game keeps it for then.
+    /// that count before the prompt's load as well: that client finds what it asks
+    /// for and runs the load in its turn. The new game's start sends the count
+    /// again, as it always did.
+    /// The early count carries a mark that 1.41.0 does not read. A client that
+    /// knows the mark lets the prompt's load wait all the same, because the new
+    /// game's own load drops it; it uses the early count only when that load has
+    /// waited its time out (FfaLateEntry.OnScale, HasLoadRecord).
     /// The prompt's load itself stays: if the host is gone before it starts the
     /// new game, that map is the one the others play on.</summary>
     [HarmonyPatch(typeof(GM_ArmsRace), "GameOverRematch")]
@@ -31,7 +34,7 @@ namespace CompetitiveRounds
                         if (p != null && p.gameObject != null) n++;
                 if (n == 0) n = RoomActors.ActiveFighterCount();
                 if (n < 2) n = 2;
-                if (FfaLateEntry.RaiseScale(0, n, 1)) FfaAssembly.StartLine("next_count", "count=" + n);
+                if (FfaLateEntry.RaiseNextCount(n)) FfaAssembly.StartLine("next_count", "count=" + n);
             }
             catch { }
         }

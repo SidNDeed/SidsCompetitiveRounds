@@ -515,6 +515,8 @@ namespace CompetitiveRounds
         {
             PointK++;
             _bdDirty = true;
+            // Point 0 is over: the election reads the game again (LagGameSaid).
+            if (PointK == 1 && LagGame > 0) PublishLag(LagGame, 0);
         }
 
         /// <summary>The next-round prefix, at RPCA_NextRound's dispatch: the
@@ -1045,7 +1047,11 @@ namespace CompetitiveRounds
                     LastPairMaster = h.CallInMaster;
                     _pairedAny = true;
                     if (_lagOut && FfaLateRules.LagOutEnds("callin", FfaStartRules.LagLoadStands(_lagAtLoad, _lagLoad, _loadSeq)))
+                    {
                         LagOutEnd("callin");
+                        // It plays this point, so cr_lag must not name it to the others.
+                        if (_lagG == h.G && _lagK == h.K) PublishLag(FfaStartRules.LagGameSaid(h.G, h.K), 0);
+                    }
                     AfterPair(r.Kind == FfaLateRules.PairKind.Apply ? "epoch" : "carry",
                               r.Kind == FfaLateRules.PairKind.CarryDown, h.G, h.K);
                     break;
@@ -1383,13 +1389,20 @@ namespace CompetitiveRounds
         internal static FfaLateRules.ScaleRecord AppliedScale;
 
         /// <summary>The master's publish in a gated room (FfaMapScale), in place
-        /// of the room property: {lobby8, game, k, count} to the others.
-        /// `gamesOn` is 1 for the game after this one (FfaNextCount).</summary>
-        internal static bool RaiseScale(int k, int count, int gamesOn = 0)
+        /// of the room property: {lobby8, game, k, count} to the others.</summary>
+        internal static bool RaiseScale(int k, int count)
         {
-            int g = FfaMode.GameNumber + gamesOn;
+            int g = FfaMode.GameNumber;
             if (k == 0) _latchMaster[Key(g, 0)] = OwnActor();
             return Raise(EVT_SCALE, new object[] { Lobby8, g, k, count }, new RaiseEventOptions { Receivers = ReceiverGroup.Others });
+        }
+
+        /// <summary>The next game's first count, named early (FfaNextCount): the
+        /// same event with a fifth field, the mark. 1.41.0 reads the first four.</summary>
+        internal static bool RaiseNextCount(int count)
+        {
+            int g = FfaMode.GameNumber + 1;
+            return Raise(EVT_SCALE, new object[] { Lobby8, g, 0, count, 1 }, new RaiseEventOptions { Receivers = ReceiverGroup.Others });
         }
 
         private static void OnScale(EventData e)
@@ -1410,9 +1423,11 @@ namespace CompetitiveRounds
                 JoinTimeline.Step("scale_refused", "why=" + why);
                 return;
             }
-            var r = new FfaLateRules.ScaleRecord { Game = game, K = k, Count = count, From = e.Sender, Confirmed = readGranted };
-            _scale.RemoveAll(x => x.Game == game && x.K == k && x.From == e.Sender);
+            var r = new FfaLateRules.ScaleRecord { Game = game, K = k, Count = count, From = e.Sender, Confirmed = readGranted, Early = N(a, 4, 0) != 0 };
+            // The count of the game's own start takes an early one's place, also after a host change.
+            _scale.RemoveAll(x => x.Game == game && x.K == k && (x.Early || x.From == e.Sender));
             _scale.Add(r);
+            if (r.Early) FfaAssembly.StartLine("next_count_kept", "count=" + I(count));
             var ap = AppliedScale;
             if (ap != null && FfaLateRules.ScaleLate(ap.Game, ap.K, ap.Count, r)) LagOutStart("scale_late", false);
         }
@@ -1431,19 +1446,21 @@ namespace CompetitiveRounds
             catch { return false; }
         }
 
-        /// <summary>A confirmed record for the load's (game, k) is here.</summary>
+        /// <summary>A confirmed record for the load's (game, k) is here. An early
+        /// one does not count: the load waits, and uses it when its wait is over.</summary>
         internal static bool HasLoadRecord()
         {
             int g = FfaMode.GameNumber;
             bool kKnown = !LateArmed || _snapK >= 0;
             foreach (var r in _scale)
-                if (r.Confirmed && r.Game == g && (!kKnown || r.K == PointK)) return true;
+                if (r.Confirmed && !r.Early && r.Game == g && (!kKnown || r.K == PointK)) return true;
             return false;
         }
 
         /// <summary>ReadPublishedCount in a gated room: the record for the
-        /// load's (game, k), consumed with every key at or below it; -1 and
-        /// LAG_OUT (why=scale) when there is no confirmed record.</summary>
+        /// load's (game, k), consumed with every key at or below it; without one
+        /// the count already used for this point (UsedCountServes), else -1 and
+        /// LAG_OUT (why=scale).</summary>
         internal static int ConsumeLoadCount()
         {
             _loadSeq++;
@@ -1454,6 +1471,8 @@ namespace CompetitiveRounds
             foreach (var r in _scale)
                 if (r.Confirmed && r.Game == g && (!kKnown || r.K == k) && r.Count == d.Count) { hit = r; break; }
             FfaLateRules.ConsumeScale(_scale, g, kKnown ? k : int.MaxValue - 1);
+            var used = AppliedScale;
+            if (d.Count < 0 && used != null && FfaStartRules.UsedCountServes(_scale.Count > 0, used.Game, used.K, g, k)) return used.Count;
             if (d.Count < 0)
             {
                 JoinTimeline.Step("scale_refused", "why=" + (d.Why ?? "none"));
