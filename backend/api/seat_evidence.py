@@ -1395,6 +1395,21 @@ def _shown_details(f) -> dict:
     return {"details": value, **({"details_unreadable": True} if bad else {})}
 
 
+def compared_rows(rows, match) -> list:
+    """The rows of one key and pair that a view compares: those the match's
+    own key names, or, while no match is attached, the rows of ONE attach
+    key, because two attach keys can be two games. The key that both seats
+    name, else the one with the newest row; the others are listed only. Of
+    no rows, none."""
+    if match is not None:
+        return attached_records(rows, match)[0]
+    groups = {}
+    for r in rows:
+        groups.setdefault(r["attach_key"], []).append(r)
+    return max(groups.values(), default=[],
+               key=lambda g: (len({r["seat_player_id"] for r in g}), max(r["id"] for r in g)))
+
+
 async def admin_view(db, *, match_id=None, stable_game_key=None, rs=None) -> dict:
     """Both records of a game, its findings (rule id, revision, details, the
     posted flag), the comparison computed now (descriptions only; the
@@ -1432,12 +1447,12 @@ async def admin_view(db, *, match_id=None, stable_game_key=None, rs=None) -> dic
                     "SELECT id, player1_id, player2_id, p1_rounds_won, p2_rounds_won, is_ranked, "
                     "       photon_room_id FROM matches WHERE id = :m"),
                     {"m": g["match_id"]})).mappings().first()
-            # The comparison reads the records the match's own key names (all
-            # of them while no match is attached), and it is ALWAYS rendered:
-            # after the purge the retained aggregates and the availability
-            # metadata stay, and only the list-derived parts read unavailable.
+            # The comparison reads the records of one attach key
+            # (compared_rows), and it is ALWAYS rendered: after the purge the
+            # retained aggregates and the availability metadata stay, and only
+            # the list-derived parts read unavailable.
             named, _other = attached_records(rs_rows, match)
-            view_rows = named if match is not None else rs_rows
+            view_rows = compared_rows(rs_rows, match)
             # ru: each record decoded once (shown_json); the comparison reads the records that are objects,
             # and one that cannot be decoded is listed, marked, and costs no other record
             # rw: a record with a fault of its stored shape (record_fault) is unreadable too
@@ -1475,7 +1490,8 @@ async def admin_view(db, *, match_id=None, stable_game_key=None, rs=None) -> dic
                              "record": shown[r["id"]][0],
                              **({"record_unreadable": True} if shown[r["id"]][1] else {})} for r in rs_rows],
                 "comparison": view,
-                **({"compared_records": own} if len(compared) != len(view_rows) else {}),
+                **({"compared_records": own}
+                   if len(compared) != len(named if match is not None else rs_rows) else {}),
                 "findings": [{"rule_id": f["rule_id"], "rules_rev": f["rules_rev"],
                               **_shown_details(f),
                               "posted_flag_id": str(f["flag_id"]) if f["flag_id"] else None}

@@ -208,6 +208,33 @@ def test_rw_w25_w26_the_card_view_names_each_row_by_its_listed_record():
     assert g["compared_records"] == [1]
 
 
+@pytest.mark.parametrize("other_room, records, compared", [("rv_room_r9", 1, [1]), ("rv_room_r8", 2, None)],
+                         ids=["two-rooms", "one-room-control"])
+def test_the_card_view_compares_the_records_of_one_room(other_room, records, compared):
+    """No match is attached. Two rooms can be two games: both records are listed, the newer one alone is compared."""
+    full = ck.fixture_record("full_game")
+    rows = [_card_row(1, 11, 12, full), _card_row(2, 12, 11, ck.mirror(full), room=other_room)]
+    db = _FakeDb([("FROM card_games", []), ("count(*) FROM card_evidence", []),
+                  ("FROM card_evidence e JOIN players", rows), ("card_hand_outside", []),
+                  ("card_phase_outside", []), ("FROM card_contrib", []), ("FROM seat_evidence_findings", [])])
+    g = _run(ce.admin_view(db, stable_game_key="rv_stable"))["games"][0]
+    game = g["measures"]["game"]
+    assert len(g["records"]) == 2
+    assert (game["b4.game.records"], game["b4.game.paired"]) == (records, int(records == 2))
+    assert g.get("compared_records") == compared
+
+
+@pytest.mark.parametrize("lane, view", [("seat", se.admin_view), ("card", ce.admin_view)], ids=["seat", "card"])
+def test_a_game_row_with_no_record_left_answers_no_game(lane, view):
+    """The game's row stands with no match, and no record does: both views answer an empty list of games."""
+    game = {"stable_game_key": "rv_stable", "pair_lo": 11, "pair_hi": 12, "match_id": None, "series_sc": None,
+            "finalized_at": None, "evaluated_rev": None, "derive_fault": None}
+    table = {"seat": "seat_evidence_games", "card": "card_games"}[lane]
+    db = _FakeDb([("FROM " + table, [game]), ("FROM mod_release_digests", []), ("count(*) FROM card_evidence", []),
+                  ("FROM %s_evidence e JOIN players" % lane, [])])
+    assert _run(view(db, stable_game_key="rv_stable"))["games"] == []
+
+
 def test_rw_w26_card_positions_move_every_record_index_field():
     entry = {"records": [{}, {}], "measures": {"records": [{"b4.rec.index": 0}], "hands": [{"b4.hand.recorder": 0}],
                                                "phases": [{"b4.ph.recorder": 0}]}}

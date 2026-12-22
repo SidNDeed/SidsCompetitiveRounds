@@ -65,6 +65,24 @@ def test_the_server_refuses_one_byte_over_and_a_list_over_the_cap():
     assert (e.value.status, e.value.field) == (422, "blk_sent")
 
 
+def test_the_rows_a_view_compares_are_of_one_attach_key():
+    """With a match, those its room names. With none, the key both seats name, though another key's row is newer;
+    without such a key, the one with the newest row."""
+    def row(i, seat, room):
+        return {"id": i, "seat_player_id": seat, "attach_key": room}
+    first, second, other = row(1, "a", "k_r8"), row(2, "b", "k_r8"), row(3, "b", "k_r9")
+    assert se.compared_rows([first, second, other], None) == [first, second]
+    assert se.compared_rows([first, other], None) == [other]
+    assert se.compared_rows([first], None) == [first]
+    assert se.compared_rows([first, second, other], {"photon_room_id": "k_r9"}) == [other]
+    assert se.compared_rows([first, second], {"photon_room_id": "k_r7"}) == []
+
+
+@pytest.mark.parametrize("match", [None, {"photon_room_id": "k_r8"}], ids=["no-match", "match"])
+def test_of_no_rows_a_view_compares_none(match):
+    assert se.compared_rows([], match) == []
+
+
 def test_the_attach_key_stays_within_64_bytes():
     rec = fx.base_record()
     body = fx.envelope(rec, stable="k" * 60, rounds=12)

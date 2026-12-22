@@ -1058,7 +1058,7 @@ async def admin_view(db, *, match_id=None, stable_game_key=None, rs=None) -> dic
                 match = {"id": g["match_id"], "photon_room_id": (await db.execute(text(
                     "SELECT photon_room_id FROM matches WHERE id = :m"), {"m": g["match_id"]})).scalar()}
             named, _other = se.attached_records(prs, match)
-            view_rows = named if match is not None else prs
+            view_rows = se.compared_rows(prs, match)      # the records of one attach key
             # rw (the pairing class): a record is compared only with no fault of its stored shape
             # (card_record_fault) and its lists held; one with a fault is listed and marked. Every
             # position the view computes over the compared records is moved to the index of its record
@@ -1105,7 +1105,8 @@ async def admin_view(db, *, match_id=None, stable_game_key=None, rs=None) -> dic
                              "names_the_match": (r["id"] in {x["id"] for x in named}) if match else None,
                              "record": _decoded_once(r),
                              **({"record_unreadable": True} if fault[r["id"]] is not None else {})} for r in prs],
-                **({"compared_records": own} if len(compared) != len(view_rows) else {}),
+                **({"compared_records": own}
+                   if len(compared) != len(named if match is not None else prs) else {}),
                 "measures": _jsonable(view),
                 "hand_rows": [dict(h, recorder_player_id=str(h["recorder_player_id"]),
                                    dealer_player_id=str(h["dealer_player_id"]) if h["dealer_player_id"] else None,
