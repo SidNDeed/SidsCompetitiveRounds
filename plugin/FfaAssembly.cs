@@ -1606,8 +1606,7 @@ namespace CompetitiveRounds
         private static string _heldRoom;
         private static string _holdPrinted;
         private static bool _replayBypass;
-        private static string _countHoldScene;
-        private static float _countHoldUntil;
+        private static readonly FfaStartRules.CountHold _count = new FfaStartRules.CountHold();
 
         /// <summary>The prefix's decision: true lets the load run.</summary>
         internal static bool LoadGate(string sceneName)
@@ -1675,32 +1674,72 @@ namespace CompetitiveRounds
             if (!FfaLateEntry.GatedRunning) return true;
             if (FfaLateEntry.OwnTicketServesLoad()) return true;
             if (FfaLateEntry.HasLoadRecord()) return true;
-            float now = Time.realtimeSinceStartup;
-            if (_countHoldScene == sceneName)
-            {
-                if (now >= _countHoldUntil)
-                {
-                    _countHoldScene = null;
-                    return true;
-                }
-                return false;
-            }
-            _countHoldScene = sceneName;
-            _countHoldUntil = now + StampWaitS;
-            return false;
+            string replaced;
+            bool runs = _count.Arrive(sceneName, false, Time.realtimeSinceStartup, StampWaitS, out replaced);
+            if (replaced != null) LoadSkipped(replaced, sceneName);
+            return runs;
         }
 
         private static void CountHoldTick()
         {
-            if (_countHoldScene == null) return;
-            if (FfaLateEntry.HasLoadRecord() || Time.realtimeSinceStartup >= _countHoldUntil)
+            if (_count.Scene == null) return;
+            string s = _count.Due(FfaLateEntry.HasLoadRecord(), Time.realtimeSinceStartup);
+            if (s != null) LoadNow(s);
+        }
+
+        /// <summary>Runs a map load on this client only, past the gate.</summary>
+        internal static bool LoadNow(string scene)
+        {
+            _replayBypass = true;
+            try { MapManager.instance.RPCA_LoadLevel(scene); return true; }
+            catch (Exception ex) { _replayBypass = false; Plugin.Log.LogWarning("[FFA-ASM] count replay: " + ex.Message); return false; }
+        }
+
+        /// <summary>A map load ran on this client, by whichever way through the
+        /// gate: every load put aside before it is dropped (report 483: the
+        /// rematch prompt's load ran after the new game's first one, and the
+        /// seat was never placed again).</summary>
+        internal static void LoadRan(string scene)
+        {
+            string was = _count.Drop();
+            if (_heldScene != null)
             {
-                string s = _countHoldScene;
-                _countHoldScene = null;
-                _replayBypass = true;
-                try { MapManager.instance.RPCA_LoadLevel(s); }
-                catch (Exception ex) { _replayBypass = false; Plugin.Log.LogWarning("[FFA-ASM] count replay: " + ex.Message); }
+                was = was ?? _heldScene;
+                _heldScene = null;
+                _heldRoom = null;
+                _holdPrinted = null;
             }
+            if (was != null) LoadSkipped(was, scene);
+        }
+
+        /// <summary>A load that the other clients ran is not run here. The base
+        /// game gives each map the level that was current before it as its
+        /// readiness token (MapManager.OnLevelFinishedLoading, Map.LoadedForAll),
+        /// and the map's moving parts start only while the clients' tokens agree.
+        /// So the level left out counts as the current one until the next map is
+        /// there, which is what every client that ran it has.</summary>
+        private static void LoadSkipped(string scene, string by)
+        {
+            var mm = MapManager.instance;
+            if (mm != null && mm.levels != null)
+                for (int i = 0; i < mm.levels.Length; i++)
+                    if (mm.levels[i] == scene) mm.currentLevelID = i;
+            StartLine("load_dropped", "scene=" + scene + " newer=" + by);
+        }
+
+        // ------------------------------------------------------------ the start's own log lines (report 483)
+
+        private static readonly Dictionary<string, int> _startLines = new Dictionary<string, int>();
+
+        /// <summary>One line in every build, at most twelve of a kind in a room.</summary>
+        internal static void StartLine(string what, string detail)
+        {
+            int n;
+            _startLines.TryGetValue(what, out n);
+            if (n >= 12) return;
+            _startLines[what] = n + 1;
+            Plugin.Log.LogInfo("[FFA-START] " + what + " g=" + I(FfaMode.GameNumber) + " k=" + I(FfaLateEntry.PointK)
+                               + (string.IsNullOrEmpty(detail) ? "" : " " + detail));
         }
 
         /// <summary>A grant for a room: replay its held scene locally under the
@@ -1744,7 +1783,7 @@ namespace CompetitiveRounds
             _heldScene = null;
             _heldRoom = null;
             _holdPrinted = null;
-            _countHoldScene = null;
+            _count.Drop();
         }
 
         /// <summary>The load hold's lease (the barrier's, K41): a held scene
@@ -2119,6 +2158,7 @@ namespace CompetitiveRounds
             _spawnClosedRoom = null;
             SpawnRunning = false;
             _callinCensus.Clear();
+            _startLines.Clear();
             try { FfaLateEntry.OnRoomLeft(room); } catch { }
             _gateFrame = -1;
         }
@@ -2249,6 +2289,13 @@ namespace CompetitiveRounds
         {
             try { return FfaAssembly.LoadGate(sceneName); }
             catch { return true; }
+        }
+
+        private static void Postfix(string sceneName, bool __runOriginal)
+        {
+            if (!__runOriginal) return;
+            try { FfaAssembly.LoadRan(sceneName); }
+            catch { }
         }
 
         [HarmonyCleanup]

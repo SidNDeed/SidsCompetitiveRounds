@@ -232,6 +232,9 @@ namespace CompetitiveRounds.Harness
             if (!RunSuite("heldseries", quiet, ref totalRun, ref totalFail, ref suites, () => { var r = HeldSeriesRuleCases.SelfTest(); return new Suite(r.Passed + r.Failed, r.Failed, r.Report.ToString()); })) return 2;
             if (!RunSuite("ovtexit", quiet, ref totalRun, ref totalFail, ref suites, () => { var r = OvtExitRuleCases.SelfTest(); return new Suite(r.Passed + r.Failed, r.Failed, r.Report.ToString()); })) return 2;
 
+            // Report 483: the start of an FFA game.
+            if (!RunSuite("ffastart", quiet, ref totalRun, ref totalFail, ref suites, () => { var r = FfaStartRulesCases.SelfTest(); return new Suite(r.Passed + r.Failed, r.Failed, r.Report.ToString()); })) return 2;
+
             string verdict = suites > 0 && totalRun > 0 && totalFail == 0 ? "PASS" : "FAIL";
             Console.WriteLine("client-rules-harness suites=" + suites
                               + " run=" + totalRun + " fail=" + totalFail

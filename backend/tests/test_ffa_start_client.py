@@ -1,0 +1,107 @@
+"""Report 483 (FFA, game 3 of a sitting: the other seats were never placed and
+died at full health). The rules run in the harness suite "ffastart"; these checks
+say that the game's code uses them. Each check is a function from source text to
+a list of problems, and test_mutants_fail requires the named check to report one
+for every mutation.
+"""
+import pathlib
+import re
+
+import pytest
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+PLUGIN = ROOT / "plugin"
+
+
+def _read(p):
+    return p.read_text(encoding="utf-8-sig").replace("\r\n", "\n")
+
+
+def _src(name):
+    return _read(PLUGIN / name)
+
+
+def _code(src):
+    """Source without comments, each run of blanks one blank."""
+    kept = re.sub(r'(@?\$?"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])\')|//[^\n]*|/\*.*?\*/',
+                  lambda m: m.group(1) or "", src, flags=re.S)
+    return " ".join(kept.split())
+
+
+def _body(src, header):
+    code = _code(src)
+    assert code.count(header) == 1, (header, code.count(header))
+    i = code.index("{", code.index(header))
+    depth = 0
+    for j in range(i, len(code)):
+        depth += {"{": 1, "}": -1}.get(code[j], 0)
+        if depth == 0:
+            return code[i:j + 1]
+    raise AssertionError("no end of " + header)
+
+
+def _need(body, *wanted):
+    return ["missing: " + w for w in wanted if w not in body]
+
+
+def check_every_run_drops(src):
+    """A load that RAN, by whichever way through the gate, drops what waits."""
+    patch = _body(src, "internal static class FfaAssembly_LoadGate_Patch")
+    ran = _body(src, "internal static void LoadRan(")
+    return (_need(patch, "private static void Postfix(string sceneName, bool __runOriginal)",
+                  "if (!__runOriginal) return;", "FfaAssembly.LoadRan(sceneName);")
+            + _need(ran, "string was = _count.Drop();", "_heldScene = null; _heldRoom = null; _holdPrinted = null;",
+                    "if (was != null) LoadSkipped(was, scene);"))
+
+
+def check_token(src):
+    """A load left out still counts as the level before the next map."""
+    return (_need(_body(src, "private static void LoadSkipped("),
+                  "if (mm.levels[i] == scene) mm.currentLevelID = i;", 'StartLine("load_dropped"')
+            + _need(_body(src, "private static bool CountHold("), "if (replaced != null) LoadSkipped(replaced, sceneName);"))
+
+
+def check_count_hold(src):
+    hold = _body(src, "private static bool CountHold(")
+    tick = _body(src, "private static void CountHoldTick(")
+    return (_need(hold, "if (FfaLateEntry.HasLoadRecord()) return true;",
+                  "bool runs = _count.Arrive(sceneName, false, Time.realtimeSinceStartup, StampWaitS, out replaced);", "return runs;")
+            + _need(tick, "string s = _count.Due(FfaLateEntry.HasLoadRecord(), Time.realtimeSinceStartup);",
+                    "if (s != null) LoadNow(s);")
+            + _need(_body(src, "private static void DropHeld("), "_count.Drop();"))
+
+
+CHECKS = {
+    "every_run_drops": (check_every_run_drops, "FfaAssembly.cs"),
+    "token": (check_token, "FfaAssembly.cs"),
+    "count_hold": (check_count_hold, "FfaAssembly.cs"),
+}
+
+MUTANTS = [
+    ("every_run_drops", "FfaAssembly.LoadRan(sceneName);", ""),
+    ("every_run_drops", "string was = _count.Drop();", "string was = _count.Scene;"),
+    ("token", "if (mm.levels[i] == scene) mm.currentLevelID = i;", ""),
+    ("count_hold", "if (s != null) LoadNow(s);", ""),
+]
+
+
+@pytest.mark.parametrize("name", sorted(CHECKS))
+def test_holds(name):
+    check, path = CHECKS[name]
+    assert check(_src(path)) == []
+
+
+@pytest.mark.parametrize("name,old,new", MUTANTS)
+def test_mutants_fail(name, old, new):
+    check, path = CHECKS[name]
+    src = _src(path)
+    assert old in src, "the mutation has nothing to change"
+    assert check(src.replace(old, new)), "the check does not see it"
+
+
+def test_the_harness_runs_the_suite():
+    main = _read(ROOT / "tools" / "client-rules-harness" / "Main.cs")
+    proj = _read(ROOT / "tools" / "client-rules-harness" / "client-rules-harness.csproj")
+    assert main.count('RunSuite("ffastart"') == 1
+    assert proj.count('Include="../../plugin/FfaStartRules.cs"') == 1
+    assert proj.count('Include="FfaStartRulesSelfTest.cs"') == 1

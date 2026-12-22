@@ -197,6 +197,8 @@
     <Compile Include="../../plugin/TransportExit.cs" />
     <Compile Include="../../plugin/OvtExitRule.cs" />
     <Compile Include="OvtExitRuleSelfTest.cs" />
+    <Compile Include="../../plugin/FfaStartRules.cs" />
+    <Compile Include="FfaStartRulesSelfTest.cs" />
   </ItemGroup>
 
 </Project>

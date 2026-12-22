@@ -1,0 +1,174 @@
+using System;
+using System.Collections.Generic;
+using System.Text;
+
+namespace CompetitiveRounds
+{
+    /// <summary>Report 483: FfaStartRules (plugin/FfaStartRules.cs), suite
+    /// "ffastart". Seat is one client's map handling without the engine, written
+    /// from the game's MapManager: a load subscribes the handler once more, and a
+    /// scene that has loaded runs every subscribed copy. Harness-only.</summary>
+    internal static class FfaStartRulesCases
+    {
+        internal sealed class SelfTestResult
+        {
+            internal int Passed;
+            internal int Failed;
+            internal readonly StringBuilder Report = new StringBuilder();
+        }
+
+        private static void Check(SelfTestResult r, string name, bool ok)
+        {
+            if (ok) r.Passed++;
+            else r.Failed++;
+            r.Report.Append(ok ? "ok   " : "FAIL ").Append(name).Append('\n');
+        }
+
+        private sealed class Seat
+        {
+            /// <summary>False: what 1.41.0 did, a newer load leaves the waiting
+            /// one where it is.</summary>
+            internal bool Drops = true;
+            /// <summary>The second run of the handler for the current scene is
+            /// skipped (MapLoadDuplicateGuard).</summary>
+            internal bool Guard;
+
+            internal float Now = 100f;
+            internal bool CountHere;
+            internal readonly List<string> Ran = new List<string>();
+            internal string Current = "last map of game 2";
+            /// <summary>The game's readiness token of the current map is the level
+            /// that was current before it. Every client must hold the same one, or
+            /// the map's moving parts never start.</summary>
+            internal string Token;
+            private string _level = "last map of game 2";
+            internal bool Placed, Died;
+
+            private readonly FfaStartRules.CountHold _hold = new FfaStartRules.CountHold();
+            private readonly List<string> _loading = new List<string>();
+            private readonly HashSet<string> _unloaded = new HashSet<string>();
+            private int _handlers;
+
+            internal void Arrive(string scene)
+            {
+                string replaced;
+                bool runs = _hold.Arrive(scene, CountHere, Now, 2f, out replaced);
+                if (replaced != null) _level = replaced;
+                if (runs) Run(scene);
+            }
+
+            private void Run(string scene)
+            {
+                Ran.Add(scene);
+                _loading.Add(scene);
+                _handlers++;
+                string dropped = Drops ? _hold.Drop() : null;
+                if (dropped != null) _level = dropped;
+            }
+
+            /// <summary>One picture: the mod's tick, then the loads end in the
+            /// order they were started.</summary>
+            internal void Picture(float seconds = 0.016f)
+            {
+                Now += seconds;
+                string due = _hold.Due(CountHere, Now);
+                if (due != null) Run(due);
+                var done = new List<string>(_loading);
+                _loading.Clear();
+                foreach (string scene in done)
+                    for (int copies = _handlers; copies > 0; copies--) Loaded(scene);
+            }
+
+            private void Loaded(string scene)
+            {
+                if (Guard && scene == Current) return;
+                _handlers--;
+                if (_unloaded.Contains(Current)) return;   // the game's handler throws at the destroyed map
+                _unloaded.Add(Current);
+                CountHere = false;
+                Token = _level;
+                Current = _level = scene;
+            }
+
+            /// <summary>The master's call-in for a map, with a valid stamp.</summary>
+            internal void CallIn(string scene)
+            {
+                Placed = Current == scene && !_unloaded.Contains(scene);
+            }
+        }
+
+        /// <summary>Report 483 on one client: its game 3 has started, the
+        /// prompt's load P arrives, then the count and the new game's load S in
+        /// one picture.</summary>
+        private static Seat Report483(bool drops, bool guard)
+        {
+            var s = new Seat { Drops = drops, Guard = guard };
+            s.Arrive("P");
+            for (int i = 0; i < 18; i++) s.Picture();
+            s.CountHere = true;
+            s.Arrive("S");
+            for (int i = 0; i < 200; i++) s.Picture();
+            return s;
+        }
+
+        internal static SelfTestResult SelfTest()
+        {
+            var r = new SelfTestResult();
+
+            var now = Report483(true, false);
+            Check(r, "two loads in the wrong order: the one put aside is dropped, only S runs",
+                  now.Ran.Count == 1 && now.Ran[0] == "S");
+            Check(r, "two loads in the wrong order: S carries the token every other client gives it", now.Token == "P");
+            now.CallIn("S");
+            Check(r, "two loads in the wrong order: the seat is placed on S", now.Placed && !now.Died);
+            now.CountHere = true;
+            now.Arrive("N1");
+            now.Picture();
+            now.CallIn("N1");
+            Check(r, "the next point places it too", now.Placed && !now.Died);
+
+            // The controls: 1.41.0's order gives the report's picture, and the
+            // duplicate guard alone does not mend it.
+            var old = Report483(false, false);
+            Check(r, "control: 1.41.0 runs P after S", old.Ran.Count == 2 && old.Ran[1] == "P");
+            old.CallIn("S");
+            Check(r, "control: 1.41.0 leaves the seat unplaced at point 0", !old.Placed);
+            old.CountHere = true;
+            old.Arrive("N1");
+            old.Picture();
+            old.CallIn("N1");
+            Check(r, "control: 1.41.0 leaves it unplaced, alive, at point 1", !old.Placed && !old.Died);
+            var half = Report483(false, true);
+            half.CallIn("S");
+            Check(r, "control: the duplicate guard alone ends on the old map P", half.Current == "P" && !half.Placed);
+
+            // Two loads that both have to wait: the newer takes the place, with the token.
+            var two = new Seat();
+            two.Arrive("P");
+            two.Picture();
+            two.Arrive("S");
+            two.CountHere = true;
+            two.Picture();
+            two.Picture();
+            Check(r, "two loads that both wait: only the newer one runs, with the token",
+                  two.Ran.Count == 1 && two.Ran[0] == "S" && two.Token == "P");
+
+            // A load alone still waits for its count, and not for ever.
+            string gone;
+            var alone = new FfaStartRules.CountHold();
+            Check(r, "a load without its count waits", !alone.Arrive("A", false, 10f, 2f, out gone) && alone.Scene == "A");
+            Check(r, "it runs when the count comes", alone.Due(false, 11f) == null && alone.Due(true, 11f) == "A");
+            Check(r, "it runs once", alone.Due(true, 11.1f) == null);
+            alone.Arrive("A", false, 20f, 2f, out gone);
+            Check(r, "without a count it runs after its wait", alone.Due(false, 21.9f) == null && alone.Due(false, 22f) == "A");
+            alone.Arrive("A", false, 30f, 2f, out gone);
+            Check(r, "a newer load that has to wait takes its place",
+                  !alone.Arrive("B", false, 31f, 2f, out gone) && gone == "A" && alone.Due(false, 32.5f) == null && alone.Due(false, 33f) == "B");
+            Check(r, "a load whose count is here runs at once", alone.Arrive("C", true, 40f, 2f, out gone) && alone.Scene == null);
+            alone.Arrive("D", false, 50f, 2f, out gone);
+            Check(r, "the same load again after its wait runs", !alone.Arrive("D", false, 51f, 2f, out gone) && alone.Arrive("D", false, 52f, 2f, out gone)
+                                                                && alone.Scene == null);
+            return r;
+        }
+    }
+}
