@@ -353,7 +353,7 @@ row("S14", "test_s14_the_writes_cap", [
 # -- S15 -------------------------------------------------------------------
 _ST_A = ('    if st == "A":\n'
          '        if info.get("wrong_region"):\n')
-_SEATREAD = ('"SELECT s.player_id, s.writes FROM ffa_assembly_seats s"\n'
+_SEATREAD = ('"SELECT s.player_id, s.writes, s.lag_games FROM ffa_assembly_seats s"\n'
              '        "  JOIN players p ON p.id = s.player_id"\n'
              '        " WHERE s.lobby_id = :lid AND p.steam_id = :sid AND p.deleted_at IS NULL"),')
 row("S15", "test_s15_the_seat_row_answer", [
@@ -372,10 +372,10 @@ row("S15", "test_s15_the_seat_row_answer", [
            " (str(): the driver hands back a UUID, the route carries the id as text)"),
  ], T("cte_read",
       E(MAIN, _SEATREAD,
-        '"WITH seat AS (SELECT s.player_id, s.writes FROM ffa_assembly_seats s"\n'
+        '"WITH seat AS (SELECT s.player_id, s.writes, s.lag_games FROM ffa_assembly_seats s"\n'
         '        " JOIN players p ON p.id = s.player_id"\n'
         '        " WHERE s.lobby_id = :lid AND p.steam_id = :sid AND p.deleted_at IS NULL)"\n'
-        '        " SELECT player_id, writes FROM seat"),')))
+        '        " SELECT player_id, writes, lag_games FROM seat"),')))
 
 # -- S16 -------------------------------------------------------------------
 _ATT_AT = ('"attempt_at = CASE WHEN CAST(:a AS smallint) >= attempt"\n'

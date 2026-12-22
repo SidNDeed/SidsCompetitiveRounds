@@ -61774,6 +61774,7 @@ ASM_START_HOLD_S = 30             # the start barrier's lease (sent in the paylo
 ASM_ADMIT_LATE_S = 140            # A, the admission deadline, from T0
 ASM_JOIN_CAP_S = 125              # a fallback room's outer join deadline
 ASM_PRESENCE_PERIOD_S = 5         # the granted seats' presence census period
+ASM_PRESENCE_MIN_GAP_S = 3        # the server's floor under it, not a design value: a census sent on time may arrive early
 ASM_LATE_WAIT_S = 6               # the master's bounded wait for a late body
 ASM_EPOCH_ACK_S = 2               # the master's epoch acknowledgement wait (V10, N7)
 ASM_STAMP_WAIT_S = 2              # a receiver's hold for the call-in stamp (V10, N7)
@@ -61783,8 +61784,7 @@ ASM_CAPS_TOKEN = "ffa_asm1"       # assembly_v1 capability token (ffa_queue.caps
 ADM_CAPS_TOKEN = "ffa_adm1"       # admission_v1 capability token
 ADM_PRODUCTION_ENABLED = True     # production from 1.41.0 (A7); False is the rollback: admission_v1 then also needs every member in ffa_g3_seats
 RDM_CAPS_TOKEN = "ffa_rdm1"       # readmit_v1 capability token (FFA mid-game readmission, V3 P4.6)
-# Values the design states in prose without a sec3.2 name. Named here so no
-# literal repeats; none of them substitutes for a sec3.2 name above.
+# Values the design states in prose without a sec3.2 name: named so no literal repeats; none replaces a name above.
 ASM_WRITES_CAP = 170              # I2: a write that finds writes >= 170 answers 429
 ASM_WITNESS_FRESH_S = 10          # I2 writer 4: a current witness's census is at most 10 s old
 ASM_NOTICE_WINDOW_MIN = 60        # sec3.4 the notice: excluded within the last hour
@@ -68436,29 +68436,30 @@ def _asm_deadline_answer(route, lobby_id, stage, t0):
     return JSONResponse(status_code=503, content={"error": "asm_deadline"})
 
 
-async def _asm_lock(db, lobby_id, steam_id, *, route, t0, cap=True, expire=True):
-    """Writer 3's locking, keyed on the lobby the URL names (sec3.2): the
-    lobby row FOR NO KEY UPDATE through _ffa_lock_lobby_slot (so k is the
-    locked row's own next game); the live caller identity and seat row re-read
-    below that lock, 404 with no write when either is gone; the writes cap (429); the
-    lobby's queue rows in UUID order (with the readmit caller appended to that
-    same sorted set); then the expiry once A has passed.
-    Never _lock_queue_group_for_player, which follows the caller's queue row
-    to another lobby (sec1.4). Lobby row first, queue rows second (#207)."""
+async def _asm_lock(db, lobby_id, steam_id, *, route, t0, cap=True, expire=True, lag=None):
+    """Writer 3's locking, keyed on the lobby the URL names (sec3.2): the lobby row FOR NO KEY UPDATE through
+    _ffa_lock_lobby_slot (so k is the locked row's own next game); the live caller identity and seat row re-read
+    below that lock, 404 with no write when either is gone; the writes cap (429; `lag` is the game a `lag` step
+    names); the lobby's queue rows in UUID order (with the readmit caller appended to that same sorted set); then
+    the expiry once A has passed. Never _lock_queue_group_for_player, which follows the caller's queue row to
+    another lobby (sec1.4). Lobby row first, queue rows second (#207)."""
     lob, k = await _ffa_lock_lobby_slot(db, lobby_id)
     if lob is None:
         raise HTTPException(404, "No seat in that lobby")
     seat = (await db.execute(text(
-        "SELECT s.player_id, s.writes FROM ffa_assembly_seats s"
+        "SELECT s.player_id, s.writes, s.lag_games FROM ffa_assembly_seats s"
         "  JOIN players p ON p.id = s.player_id"
         " WHERE s.lobby_id = :lid AND p.steam_id = :sid AND p.deleted_at IS NULL"),
         {"lid": lobby_id, "sid": steam_id})).mappings().first()
     if seat is None:
         raise HTTPException(404, "No seat in that lobby")
     pid = seat["player_id"]
-    started_readmit = route in ("assembly", "readmit") \
-        and lob["status"] == "active" and bool(lob["readmit_v1"]) \
-        and lob["start_granted_at"] is not None
+    # In a started sitting with readmit_v1 a game's first `lag` is outside the cap, however long the sitting lasts.
+    # k + 1 is an honest number too: k moves only when a game's report settles, and the next game starts meanwhile.
+    # A repeat falls under the cap as before; its 429 costs an honest client nothing, its game stands already.
+    first_lag = lag is not None and k - 1 <= lag <= k + 1 and lag not in seat["lag_games"]
+    started_readmit = (first_lag or route in ("assembly", "readmit")) and lob["status"] == "active" \
+        and bool(lob["readmit_v1"]) and lob["start_granted_at"] is not None
     if not started_readmit:
         if cap and int(seat["writes"] or 0) >= ASM_WRITES_CAP:
             raise HTTPException(429, "Too many assembly writes for this seat")
@@ -68471,8 +68472,7 @@ async def _asm_lock(db, lobby_id, steam_id, *, route, t0, cap=True, expire=True)
     ctx.expected_game = k
     ctx.now, ctx.mono = await _asm_clock(db)
     if expire:
-        ctx.prints.extend(_asm_log_expired(ctx, await _ffa_expire_admissions(
-            db, lobby_id, now=ctx.now)))
+        ctx.prints.extend(_asm_log_expired(ctx, await _ffa_expire_admissions(db, lobby_id, now=ctx.now)))
     await ctx.reload()
     return ctx, pid
 
@@ -68488,8 +68488,7 @@ async def _asm_run(route, lobby_id, steam_id, request, db, work, req, *, pre=Non
     `pre` step's own COMMIT: the release's marker and lease unit is durable
     once its pre-step commits and survives any later answer (M1); the connect
     and assembly routes have no pre-step, so theirs leave no write. Nothing
-    bounds the COMMIT itself (R39); a total over ASM_SLOW_COMMIT_MS is
-    printed.
+    bounds the COMMIT itself (R39); a total over ASM_SLOW_COMMIT_MS is printed.
 
     The connect and assembly routes can reach a REFORM, a formation, so each
     attempt takes the identity barrier of the lobby's seats before the locks
@@ -68510,7 +68509,8 @@ async def _asm_run(route, lobby_id, steam_id, request, db, work, req, *, pre=Non
             if route != "release":
                 if await _asm_identity_phase(db, lobby_id, t0=t0):
                     await _asm_begin(db, t0, stage="identity")
-            ctx, pid = await _asm_lock(db, lobby_id, steam_id, route=route, t0=t0,
+            lag = req.game if route == "connect" and req.step == "lag" else None
+            ctx, pid = await _asm_lock(db, lobby_id, steam_id, route=route, t0=t0, lag=lag,
                                        cap=(route != "release"), expire=(route != "release"))
             if route == "readmit" and req.step in ("claim", "bind", "entered"):
                 attempts = (await db.execute(text(
@@ -68784,32 +68784,32 @@ async def _asm_connect_work(ctx, pid, req) -> dict:
 # -- Writer 4: the assembly POST (the census) --------------------------------
 
 async def _asm_census_write(ctx, me, state, req, resolved, anon, seen_at) -> None:
-    """The census columns, replaced together, and the sender's claim (A-D).
-    `resolved` is [(slot, a, b, k)] for the entries whose s names a member of
-    this lobby; every other entry only counts in census_anon (V4, V3-F2)."""
-    if ctx.lobby["status"] == "active" and bool(ctx.lobby["readmit_v1"]) \
-            and ctx.lobby["start_granted_at"] is not None \
-            and me["census_at"] is not None \
-            and (ctx.now - me["census_at"]).total_seconds() < ASM_PRESENCE_PERIOD_S:
+    """The census columns, replaced together, and the sender's claim (A-D). `resolved` is [(slot, a, b, k)] for the
+    entries whose s names a member of this lobby; every other entry only counts in census_anon (V4, V3-F2)."""
+    # In a started sitting with readmit_v1 a seat sends its census to the end: spaced here, never counted in `writes`.
+    presence = ctx.lobby["status"] == "active" and bool(ctx.lobby["readmit_v1"]) \
+        and ctx.lobby["start_granted_at"] is not None
+    if presence and me["census_at"] is not None \
+            and (ctx.now - me["census_at"]).total_seconds() < ASM_PRESENCE_MIN_GAP_S:
         raise HTTPException(429, "Presence census is too frequent")
     p = {"lid": ctx.lid, "pid": me["player_id"], "now": ctx.now, "seen": seen_at,
          "cs": [r[0] for r in resolved], "ca": [r[1] for r in resolved],
          "cn": sorted({r[0] for r in resolved if r[2] == 0}),
          "cu": sorted({r[0] for r in resolved if r[3] == 0}),
-         "anon": anon, "reg": req.region, "g": req.game, "ep": req.epoch_seen,
-         "cms": req.client_ms}
+         "anon": anon, "reg": req.region, "g": req.game, "ep": req.epoch_seen, "cms": req.client_ms}
     sets = ["census_slots = CAST(:cs AS smallint[])", "census_actors = CAST(:ca AS smallint[])",
             "census_nobody = CAST(:cn AS smallint[])", "census_unkept = CAST(:cu AS smallint[])",
             "census_anon = CAST(:anon AS smallint)", "census_region = CAST(:reg AS varchar)",
             "census_game = CAST(:g AS smallint)", "census_at = CAST(:now AS timestamptz)",
             "census_seen_at = CAST(:seen AS timestamptz)", "epoch_seen = CAST(:ep AS smallint)",
-            "client_ms = CAST(:cms AS integer)", "writes = writes + 1"]
+            "client_ms = CAST(:cms AS integer)"]
+    if not presence:
+        sets.append("writes = writes + 1")
     if state in ("A", "B", "C", "D"):
         sets += ["actor_claim = CAST(:cl AS smallint)", "claim_region = CAST(:reg AS varchar)"]
         p["cl"] = req.actor
-    # V3 P4.1 (RJ2-H7): in a readmission lobby, the receipt time of a census
-    # this seat sent listing its own slot with its own bound actor, from its
-    # bound region, is the seat's last server evidence of presence.
+    # V3 P4.1 (RJ2-H7): in a readmission lobby, the receipt time of a census this seat sent listing its own slot with
+    # its own bound actor, from its bound region, is the seat's last server evidence of presence.
     if await _asm_readmit_on(ctx.db, ctx.lobby) and me["actor_nr"] is not None \
             and req.region == me["actor_region"] \
             and any(r[0] == int(me["slot"]) and r[1] == int(me["actor_nr"]) for r in resolved):
