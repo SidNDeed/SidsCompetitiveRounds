@@ -3778,6 +3778,7 @@
    "fallback": "READ",
    "held": [
     "ffa_lobbies",
+    "lobby_bets",
     "team_lobbies"
    ],
    "keys": [

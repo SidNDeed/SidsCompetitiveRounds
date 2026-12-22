@@ -664,7 +664,7 @@
           ],
           "main",
           "submit_match",
-          "de4d6de5218e26e928b182c26e0be329e6150bea"
+          "886e9165f959745e13f94aaae9c44285265892ca"
         ],
         [
           "/api/v1/matches/casual-dc",
@@ -700,7 +700,7 @@
           ],
           "main",
           "submit_ovt_match",
-          "36371525c8084e176b3343573997fe8266e13b12"
+          "208ab78a6bb7171d714fb385066a664ab4659864"
         ],
         [
           "/api/v1/ovt/series/active",
@@ -1177,7 +1177,7 @@
           ],
           "main",
           "series_preflight",
-          "ba311baeb36f7324edfbb89600f0e1e2e852c74d"
+          "a56a0ee985daa1d9721b0d12322684bde0cabeb7"
         ],
         [
           "/api/v1/series/recent",
@@ -1231,7 +1231,7 @@
           ],
           "main",
           "submit_team_match",
-          "4c017054778876e3725256933ae777eb09677682"
+          "1d2ae45e51e6266d5488301aff20e000873becc0"
         ],
         [
           "/api/v1/team/players/{steam_id}/team-matches",
@@ -1750,7 +1750,7 @@
           ],
           "main",
           "place_discord_lobby_bet",
-          "6336c8e373aadc5db3b67407947e3dac01b5b7cc"
+          "9b4f46d40b172a54e6cfa6f6ab1fa14554849e3a"
         ],
         [
           "/api/v1/discord-team-bets",
@@ -1948,7 +1948,7 @@
           ],
           "main",
           "health_check",
-          "1241eda969f21e1ade9d48a8a574cb3feeccd9e5"
+          "83602fcc31301e129580f365b6cdafbc35907f8f"
         ],
         [
           "/api/v1/i18n/approved",
@@ -2317,7 +2317,7 @@
           ],
           "main",
           "place_lobby_bet",
-          "efc9ec5444340572bcf76a6e186455d7703ecf08"
+          "b72406fc2fc17199d6f987df545a568be39369d6"
         ],
         [
           "/api/v1/lobby-bets/cancel",
@@ -2461,7 +2461,7 @@
           ],
           "main",
           "ovt_lobby_start",
-          "4ef2e50d9bc9e936455482565fa15ed65dd8dadf"
+          "eee6252c63c1757f14e05be0c1f7a905eb60eb5c"
         ],
         [
           "/api/v1/ovt/lobby/state",
@@ -2506,7 +2506,7 @@
           ],
           "main",
           "ovt_queue_poll",
-          "59177bac697cf10a2183060eddb9ef7191037076"
+          "d1030532e126c4de44b24828f698170e8d881907"
         ],
         [
           "/api/v1/ovt/queue/recent-joins",
@@ -2614,7 +2614,7 @@
           ],
           "main",
           "queues_escape",
-          "7aaee64d60b2c7c01183438c9cb72d706dcd6592"
+          "ef00e2c6a69cf6b81bfe50c35c1c51cf3a01831c"
         ],
         [
           "/api/v1/rank-tiers",
@@ -3545,7 +3545,7 @@
           ],
           "tournaments",
           "player_penalty",
-          "965b694d2fdc37b22eaa1e8f11b90654c5a01bc5"
+          "13e5e336a9598f1b3381518dd3904e9b2e10699b"
         ],
         [
           "/api/v1/tournaments/players/{steam_id}/tournaments",
@@ -3608,7 +3608,7 @@
           ],
           "tournaments",
           "signup",
-          "078d1c8127f1da52012a3c88c75ce7420d0839eb"
+          "cd905c2d89e55c42e94baad1b92e0f14eb0066c1"
         ],
         [
           "/api/v1/tournaments/{tournament_id}/time-vote",
@@ -3968,7 +3968,7 @@
           ],
           "match_hold",
           "match_hold_entered",
-          "81f49f4d0e52683d2582e8f7be5bed454f99aa40"
+          "557151d66cb62e535c3e4dbcfe3c50c8271b322f"
         ],
         [
           "/api/v1/match/hold/{hold_id}/state",
@@ -4408,7 +4408,7 @@
       [
         "main",
         "lifespan",
-        "411979492002efbfb901ae74e17461105d0541b3"
+        "6709b39f3e21634ee6c23f7ea4460eee363c6f5a"
       ]
     ]
   },
