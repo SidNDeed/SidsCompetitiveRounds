@@ -530,8 +530,8 @@ def test_an_overtaken_load_shows_no_ended_alert_in_the_place_of_a_standing_one(c
         main._alerts_cache = None
         async with sm() as db:
             got = await main.alerts_active(_After(db, "LIMIT 10", change))
-        assert [a["id"] for a in got["alerts"]] == [made[0], old], (got, made, old)
-        assert (await _shown(sm))[1] == [made[0], old]       # red before this change: without the old one
+        assert [a["id"] for a in got["alerts"]] == [made[0], old], (got, made, old)     # red before this change: without the old one
+        assert (await _shown(sm))[1] == [made[0], old]
     L._with_sm(case, body)
 
 
