@@ -87,6 +87,14 @@ def test_the_derived_statements_are_exactly_what_the_route_runs():
     assert "_cpe.combat_records_for_matches" in ast.unparse(reader)
     assert main._REPORT_COMBAT_RECORDS_SQL is main._cpe.COMBAT_RECORDS_FOR_MATCHES_SQL
     run.add(main._REPORT_COMBAT_RECORDS_SQL)
+    # R-008: the same route's statements in report_play, from the module's own
+    # table, which IS the one named to the probe: its own one, the aim band's
+    # and the three of the usual ranges.
+    fit = _top_level_function(_tree(), "_report_pstats_fit")
+    assert "_rplay.rplay_attach" in ast.unparse(fit)
+    assert main._REPORT_PLAY_STATEMENTS is main._rplay.RPLAY_STATEMENTS
+    assert sorted(main._REPORT_PLAY_STATEMENTS) == ["band", "seats", "usual_aims", "usual_blocks", "usual_games"]
+    run.update(main._REPORT_PLAY_STATEMENTS.values())
     derived = main._SESSION_REPORT_STATEMENTS
     assert len(derived) == len(set(derived))
     assert set(derived) == run, (sorted(set(derived) - run)[:1], sorted(run - set(derived))[:1])

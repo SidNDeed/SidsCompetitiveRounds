@@ -15,9 +15,11 @@ from pathlib import Path
 import pytest
 from fastapi import HTTPException
 
+import aim_normal
 import combat_evidence_fixtures as cfx
 import combat_measures as cm
 import main
+import report_play
 import session_stats
 import test_session_report as sr
 
@@ -110,6 +112,14 @@ def ok_sessions(monkeypatch):
         return steam_id in (sr.CALLER, sr.OPP, sr.OTHER, sr.XSTEAM, sr.YSTEAM, sr.GHOST,
                             sr.NOBODY, sr.BROADCAST)
     monkeypatch.setattr(main, "_strict_steam_session_ok", _ok)
+
+
+@pytest.fixture(autouse=True)
+def _no_band_in_memory():
+    """R-008's band and usual ranges are kept in memory between requests: each test starts without them."""
+    aim_normal._AN_CACHE.clear()
+    yield
+    aim_normal._AN_CACHE.clear()
 
 
 @pytest.fixture
@@ -863,10 +873,14 @@ def _max_answer():
 
 
 def _strip(env):
+    """The body without what stats=1 adds: `pstats`, and R-008's parts
+    (test_report_play.py holds those)."""
     out = json.loads(json.dumps(env, default=str))
-    out.pop("pstats_v", None)
+    for k in ("pstats_v", "aim_edges", "aim_normal", "blk_normal", "usual"):
+        out.pop(k, None)
     for g in out["games"]:
-        g.pop("pstats", None)
+        for k in ("pstats", "blk", "aim2"):
+            g.pop(k, None)
     return out
 
 
@@ -1516,27 +1530,39 @@ class _LoaderDb(sr.FakeDb):
 
 
 def _statements(db_factory, who, **sel):
+    aim_normal._AN_CACHE.clear()
     db = db_factory()
     body = sr._call(db, who, **sel)
     return [s for s, _ in db.statements], body
 
 
-def test_ff_with_the_word_a_kept_ranked_1v1_set_costs_exactly_two_statements(ok_sessions):
+def _usual_statements():
+    """What the usual ranges cost while none is held: three statements, each after its own time limit, and the
+    limit put back."""
+    pl = report_play._rplay_pl
+    return [_norm(s) for s in (pl.PL_LIMIT_SQL, pl.PL_ONE_GAMES_SQL, pl.PL_LIMIT_SQL, pl.PL_USUAL_SQL,
+                               pl.PL_LIMIT_SQL, pl.PL_ONE_AIM_SQL, pl.PL_LIMIT_SQL)]
+
+
+def test_ff_with_the_word_a_kept_ranked_1v1_set_costs_exactly_these_statements(ok_sessions):
     """C6: with stats=1 and kept ranked 1v1 games the route issues the plain
-    report's statements, in order, then exactly two: the roster's and the
-    one loader's. The real loader and builder run."""
+    report's statements, in order, then exactly these: the roster's, the one
+    loader's, R-008's seats and band, and the usual ranges' while none is
+    held. The real loader and builder run."""
     plain, _ = _statements(_LoaderDb, sr.CALLER, series=sr.SERIES)
     asked, body = _statements(_LoaderDb, sr.CALLER, series=sr.SERIES, stats="1")
     assert [p["state"] for g in body["games"] for p in g["pstats"]] == ["ok", "ok"] * 3
     assert asked[:len(plain)] == plain, "F-F: the plain report's statements moved with the word"
-    assert asked[len(plain):] == [_norm(main._REPORT_ROSTER_SQL), _norm(main._REPORT_COMBAT_RECORDS_SQL)], \
-        "F-F: the word did not cost exactly the roster and the loader"
+    assert asked[len(plain):] == [_norm(main._REPORT_ROSTER_SQL), _norm(main._REPORT_COMBAT_RECORDS_SQL),
+                                  _norm(report_play.RPLAY_SEATS_SQL), _norm(aim_normal.AN_SQL)] + _usual_statements(), \
+        "F-F: the word did not cost exactly the roster, the loader, the seats, the band and the usual ranges"
 
 
 def test_ff_without_the_word_or_for_another_mode_no_statement_more(ok_sessions, monkeypatch):
     """C6: without the word the route issues the statements of its own plain
     fit (the tail swapped for _report_fit alone); for games of another mode
-    the word adds none."""
+    the word adds none, and for casual 1v1 games R-008's seats statement only
+    (it says why a value is missing)."""
     for sel in ({"series": sr.SERIES}, {"session": sr.SESSION}, {"match": sr.TM1}, {"sitting": sr.FFA1}):
         without, _ = _statements(_LoaderDb, sr.CALLER, **sel)
         with monkeypatch.context() as m:
@@ -1544,10 +1570,11 @@ def test_ff_without_the_word_or_for_another_mode_no_statement_more(ok_sessions, 
                       lambda db, stats, viewer, reader_, cpid, mode, games, bc, env: _aw(main._report_fit(env)))
             fit_only, _ = _statements(_LoaderDb, sr.CALLER, **sel)
         assert without == fit_only, ("F-F: a statement more without the word", sel)
-    for sel in ({"session": sr.SESSION}, {"match": sr.TM1}, {"sitting": sr.FFA1}):
+    for sel, more in (({"session": sr.SESSION}, [_norm(report_play.RPLAY_SEATS_SQL)]),
+                      ({"match": sr.TM1}, []), ({"sitting": sr.FFA1}, [])):
         without, _ = _statements(_LoaderDb, sr.CALLER, **sel)
         asked, _ = _statements(_LoaderDb, sr.CALLER, stats="1", **sel)
-        assert asked == without, ("F-F: a statement more for a game of another mode", sel)
+        assert asked == without + more, ("F-F: a statement more for a game of another mode", sel)
 
 
 def _loader_world_b_deleted():
@@ -1558,7 +1585,7 @@ def _loader_world_b_deleted():
 
 def test_ff_a_deleted_account_costs_no_statement_more(ok_sessions):
     """C6: with the other player shown as a deleted account the word costs the
-    same two statements as with a live one, none more for the deleted account."""
+    same statements as with a live one, none more for the deleted account."""
     live, _ = _statements(_LoaderDb, sr.CALLER, series=sr.SERIES, stats="1")
     gone, body = _statements(_loader_world_b_deleted, sr.CALLER, series=sr.SERIES, stats="1")
     assert all(g["pstats"][1] == {"of": _DELETED_ID, "state": "gone"} for g in body["games"])

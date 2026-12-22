@@ -44,7 +44,7 @@ COMBAT_RECORDS_FOR_MATCHES_SQL = (
     " AND GREATEST(e.seat_player_id, e.other_player_id) = g.pair_hi "
     " AND e.attach_key = m.photon_room_id "
     "WHERE g.match_id = ANY(CAST(:ids AS uuid[])) "
-    "ORDER BY g.match_id, e.seat_player_id LIMIT CAST(:n AS integer)")
+    "ORDER BY g.match_id, e.seat_player_id, e.received_at DESC, e.id DESC LIMIT CAST(:n AS integer)")
 
 
 def _payload(v):

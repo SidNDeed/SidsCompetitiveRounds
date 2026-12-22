@@ -85482,8 +85482,8 @@ def _report_card_sql(table, with_round, with_rolled):
 # every one of them). The text is the one the loader used to build per call.
 _REPORT_CARD_STATEMENTS = {mode: _report_card_sql(*spec) for mode, spec in _REPORT_CARD_TABLES.items()}
 _REPORT_COMBAT_RECORDS_SQL = _cpe.COMBAT_RECORDS_FOR_MATCHES_SQL
-
-
+import report_play as _rplay   # the block and aim values beside `pstats` (R-008), its statements named to the /health probe
+_REPORT_PLAY_STATEMENTS = _rplay.RPLAY_STATEMENTS
 def _report_parse_uuid(raw):
     """Canonical lowercase UUID string, or None for anything that is not one."""
     try:
@@ -85535,10 +85535,10 @@ def _report_samples(csv, duration_s, part=None, cap=_REPORT_SAMPLES_MAX):
     only the SPAN is known, not the stride) BEFORE the envelope's own
     decimation to `cap` samples, so every kept sample keeps its true position.
     `part` picks one side of a "left:right" pair series; malformed and
-    non-finite tokens are skipped, not zero-filled."""
+    non-finite tokens are skipped, not zero-filled. A leading "v2|" (the block pairs' form mark) is no part of the first sample."""
     if not csv or not isinstance(csv, str):
         return None
-    toks = [t for t in csv.split(",") if t != ""]
+    toks = [t for t in csv.removeprefix("v2|").split(",") if t != ""]
     n = len(toks)
     try:
         dur = float(duration_s or 0)
@@ -86726,7 +86726,7 @@ _SESSION_REPORT_NAMED = {
     "_REPORT_ROSTER_SQL": _REPORT_ROSTER_SQL,
     "_REPORT_GOLD_SQL": _REPORT_GOLD_SQL,
     "_REPORT_RATING_SQL": _REPORT_RATING_SQL,
-    "_REPORT_CARD_STATEMENTS": _REPORT_CARD_STATEMENTS, "_REPORT_COMBAT_RECORDS_SQL": _REPORT_COMBAT_RECORDS_SQL,
+    "_REPORT_CARD_STATEMENTS": _REPORT_CARD_STATEMENTS, "_REPORT_COMBAT_RECORDS_SQL": _REPORT_COMBAT_RECORDS_SQL, "_REPORT_PLAY_STATEMENTS": _REPORT_PLAY_STATEMENTS,
 }
 _SESSION_REPORT_STATEMENTS = _session_report_statements(_SESSION_REPORT_NAMED)
 _SESSION_REPORT_PROBE = _session_report_probe_sql(_SESSION_REPORT_STATEMENTS)
@@ -93638,11 +93638,11 @@ def _pstats_reader():
 
 
 async def _report_pstats_fit(db, stats, viewer, reader, cpid, mode, games, broadcast, envelope):
-    """The route's return: the envelope fitted as before, and one `pstats`
-    part per participant attached after the fit when `stats=1` was asked,
-    by the caller itself or by the broadcast seat naming a viewer
-    (`broadcast`: the caller is in the spectate code's broadcast set; the
-    block comment above)."""
+    """The route's return: the envelope fitted as before, and with `stats=1`,
+    asked by the caller itself or by the broadcast seat naming a viewer
+    (`broadcast`; the block comment above), one `pstats` part per participant
+    attached after the fit, then report_play's `blk` and `aim2` parts in the
+    room that is left (they change neither `pstats` nor the games kept)."""
     envelope = _report_fit(envelope)
     if stats != "1" or (viewer is not None and not broadcast):
         return envelope
@@ -93652,8 +93652,7 @@ async def _report_pstats_fit(db, stats, viewer, reader, cpid, mode, games, broad
     kept = [str(g["match_id"]) for g in envelope["games"]]
     seats = {mid: {str(s["pid"]) for s in (by_id.get(mid) or {}).get("slots") or ()
                    if s.get("pid") is not None} for mid in kept}
-    recorded = [mid for mid in kept
-                if mode == "1v1" and (by_id.get(mid) or {}).get("is_ranked")]
+    recorded = [mid for mid in kept if mode == "1v1" and (by_id.get(mid) or {}).get("is_ranked")]
     records, build, pid_of = {}, None, {}
     if recorded:
         roster = await _report_roster(db, sorted(set().union(*(seats[mid] for mid in recorded))))
@@ -93670,7 +93669,8 @@ async def _report_pstats_fit(db, stats, viewer, reader, cpid, mode, games, broad
                                             seats=seats[mid], build=build,
                                             unread=lambda why, mid=mid: print(f"[PSTATS-UNREAD] match {mid}: {why}"))
              for mid in kept}
-    return _session_stats.attach_pstats(envelope, parts, max_bytes=_REPORT_MAX_BYTES,
+    envelope = _session_stats.attach_pstats(envelope, parts, wire_bytes=_report_wire_bytes, max_bytes=_REPORT_MAX_BYTES)
+    return await _rplay.rplay_attach(db, envelope, mode, games, reader, cpid, records, max_bytes=_REPORT_MAX_BYTES,
                                  wire_bytes=_report_wire_bytes)
 
 

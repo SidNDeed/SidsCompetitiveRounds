@@ -1,0 +1,269 @@
+"""R-008's seats and band statements against a REAL PostgreSQL
+(backend/api/report_play.py; the band's is aim_normal.py's), and the order of the
+combat loader's rows. What the usual ranges' statements select is held by
+test_admin_cheat_play_db.py; the route's test here holds that they run beside
+the report's own in one transaction.
+
+test_report_play.py holds the rules over planted rows; this file proves what
+the statements select: a seat record belongs to a game only by the game's room
+key and its two players, of two records of one seat the newest comes first, and
+the band reads one measurement version, one source and the last days only. Each filter has a decoy row that only it leaves out,
+and a mutant of the statement without the filter, which the same check refuses.
+
+The lab, its DSN (SESSION_REPORT_TEST_PG_DSN) and the rule that the database
+must be a throwaway one on this machine are test_session_report_pg.py's. This
+file seeds players and games of its own, and empties combat_player_daily in
+that lab first: the band has no key of its own, so rows of an earlier run
+would count.
+"""
+import asyncio
+import json
+import uuid
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+import aim_normal
+import combat_evidence_fixtures as cfx
+import combat_player_events
+import main
+import report_play
+import seat_evidence_fixtures as sfx
+import test_report_play as trp
+import test_session_report_pg as pg
+
+pytestmark = pg.pytestmark
+
+RUN = uuid.uuid4().hex[:10]
+P, Q, X = (str(uuid.uuid4()) for _ in range(3))
+STEAM = {k: "7656119%010d" % (uuid.uuid4().int % 10 ** 10) for k in (P, Q, X)}
+G1, G2, G3, G4 = (str(uuid.uuid4()) for _ in range(4))
+ROOM = {G1: "r008a_%s_r1" % RUN, G2: "r008b_%s_r1" % RUN, G3: None, G4: "r008d_%s_r1" % RUN}
+TODAY = datetime.now(timezone.utc).date()
+
+
+def _bins(**kw):
+    return trp.hist_of(**kw)
+
+
+async def _seed(conn):
+    ins = pg._ins
+    await ins(conn, "players", id=P, steam_id=STEAM[P], display_name="Pia", mod_version="1.41.2",
+              mod_seen_at=pg.T0)
+    await ins(conn, "players", id=Q, steam_id=STEAM[Q], display_name="Quinn")     # never signed in
+    await ins(conn, "players", id=X, steam_id=STEAM[X], display_name="Xeno", steam_auth_seen_at=pg.T0)
+    for i, g in enumerate((G1, G2, G3, G4)):
+        start = pg.T0 + timedelta(minutes=10 * i)
+        await ins(conn, "matches", id=g, is_ranked=True, started_at=start, created_at=start,
+                  ended_at=start + timedelta(minutes=5), duration_seconds=300, player1_id=P, player2_id=Q,
+                  winner_id=P, p1_rounds_won=5, p2_rounds_won=2, p1_points_total=10, p2_points_total=5,
+                  photon_room_id=ROOM[g], reported_by=P, reporter_mod_version="1.41.2",
+                  p1_blocks_activated=5, p1_blocks_successful=0)
+
+    async def seat(key, attach, imp, *, other=Q, purged=False, sent=(), at=pg.T0):
+        rec = sfx.base_record(imp=imp, blk_sent=[list(e) for e in sent], other_build="1.41.0|STANDALONE|abc")
+        if purged:
+            del rec["blk_sent"]
+        await ins(conn, "seat_evidence", stable_game_key="%s_%s" % (RUN, key), attach_key=attach,
+                  seat_player_id=P, other_player_id=other, payload=json.dumps(rec),
+                  received_at=at, lists_purged_at=pg.T0 if purged else None)
+    # The newest received, so a statement that let them in would read them first:
+    # the same room with another player, then another room with this pair.
+    late, early = pg.T0 + timedelta(hours=1), pg.T0 - timedelta(hours=1)
+    await seat("d1", ROOM[G1], [50, 49, 1], other=X, at=late)
+    await seat("d2", "r008z_%s_r1" % RUN, [90, 89, 1], at=late)
+    # G1's record, between two older ones: neither the first stored nor the last.
+    await seat("o1", ROOM[G1], [70, 0, 70], at=early)
+    await seat("g1", ROOM[G1], [11, 4, 7], sent=[(1, 0, 0, 0), (2, 3, 1, 200)])
+    await seat("o2", ROOM[G1], [80, 0, 80], at=early)
+    await seat("g4", ROOM[G4], [6, 2, 4], purged=True)
+
+    lo, hi = sorted((P, Q))
+
+    async def fight(key, refused, at):
+        rec = cfx.empty_record()
+        rec["a1s"], rec["a1sum"][0] = _bins(b3=4, b4=5, b10=1), [10, 1, 1, 3]
+        rec["b5_tot"] = cfx.named_row("b5_tot", own_refused=refused)
+        key = "%s_%s" % (RUN, key)
+        await ins(conn, "combat_evidence", stable_game_key=key, attach_key=ROOM[G1], seat_player_id=P,
+                  other_player_id=Q, consts_version=1, payload=json.dumps(rec), received_at=at)
+        await ins(conn, "combat_games", stable_game_key=key, pair_lo=lo, pair_hi=hi, match_id=G1)
+    await fight("co1", 70, early)
+    await fight("c1", 3, pg.T0)
+    await fight("co2", 80, early)
+
+    await conn.execute("DELETE FROM combat_player_daily")
+
+    async def day(who, back, hist, *, source="self", coverage="one", version=1):
+        await ins(conn, "combat_player_daily", subject_player_id=who, utc_day=TODAY - timedelta(days=back),
+                  source=source, coverage=coverage, consts_version=version, games=1,
+                  sums=json.dumps({} if hist is None else {"a1s": hist, "a1p": [7] * 16}))
+    await day(P, 1, _bins(b0=1, b3=2))
+    await day(P, 1, _bins(b3=5), coverage="paired")
+    await day(P, 9, _bins(b15=4))
+    await day(P, 1, _bins(b7=1000), version=2)
+    await day(P, 1, _bins(b8=2000), source="meas")
+    await day(P, 100, _bins(b9=3000))
+    await day(Q, 2, _bins(b1=6))
+    await day(X, 2, None)              # a day whose aim set was left out as incomplete
+
+
+@pytest.fixture(scope="module", autouse=True)
+def seeded():
+    if not pg._RAW_DSN or pg.asyncpg is None:
+        yield
+        return
+
+    async def go():
+        schema, failed = await pg._ensure_schema()
+        conn = await pg.asyncpg.connect(pg.PLAIN_DSN, server_settings={"search_path": schema})
+        try:
+            await _seed(conn)
+        finally:
+            await conn.close()
+        return schema, failed
+    pg._LAB["schema"], pg._LAB["failed"] = asyncio.run(go())
+    yield
+
+
+def _with_db(fn):
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+    from sqlalchemy.pool import NullPool
+
+    async def go():
+        engine = create_async_engine(pg.ASYNC_DSN, poolclass=NullPool,
+                                     connect_args={"server_settings": {"search_path": pg._LAB["schema"]}})
+        try:
+            async with async_sessionmaker(engine, expire_on_commit=False)() as db:
+                return await fn(db)
+        finally:
+            await engine.dispose()
+    return asyncio.run(go())
+
+
+def _facts(rp):
+    rows = _with_db(lambda db: rp.rplay_rows(db, rp.RPLAY_SEATS_SQL, {"rp_ids": [G1, G2, G3, G4], "rp_n": 96}))
+    assert rows is not None, "the seats statement failed"
+    return rp.rplay_facts(rows)
+
+
+def check_room(rp):
+    f = _facts(rp)
+    assert set(f) == {G1, G2, G3, G4}
+    assert f[G2]["seat"] == {} and f[G3]["seat"] == {}, "a record of another room was read for this game"
+
+
+def check_pair(rp):
+    f = _facts(rp)
+    assert f[G1]["seat"] == {P: {"imp": (11, 4), "echo": 1, "purged": False}}, \
+        "a record about another player was read for this game"
+
+
+def check_newest_seat(rp):
+    assert _facts(rp)[G1]["seat"][P]["imp"] == (11, 4), "an older record of the same seat was read for this game"
+
+
+def check_facts(rp):
+    f = _facts(rp)
+    assert f[G4]["seat"] == {P: {"imp": (6, 2), "echo": None, "purged": True}}
+    assert f[G2]["never"] == {P: False, Q: True}
+    assert f[G2]["build"] == {P: (1, 41, 2)} and f[G1]["build"] == {P: (1, 41, 2), Q: (1, 41, 0)}
+
+
+def _band_rows(rp):
+    rows = _with_db(lambda db: rp.rplay_rows(db, rp._rplay_an.AN_SQL, {
+        "an_cv": 1, "an_today": TODAY, "an_days": 60, "an_lim": 5000}))
+    assert rows is not None, "the band statement failed"
+    return sorted([int(n or 0) for n in r["h"]] for r in rows)
+
+
+BAND_WANT = sorted([_bins(b0=1, b3=7, b15=4), _bins(b1=6), [0] * 16])
+
+
+def check_band_version(rp):
+    assert not any(h[7] for h in _band_rows(rp)), "another measurement version is in the band"
+
+
+def check_band_source(rp):
+    assert not any(h[8] for h in _band_rows(rp)), "what the other player measured is in the band"
+
+
+def check_band_days(rp):
+    assert not any(h[9] for h in _band_rows(rp)), "a day past the window is in the band"
+
+
+def check_band_sums(rp):
+    assert _band_rows(rp) == BAND_WANT, "the days and coverages are not summed per player"
+
+
+MUTANTS = [
+    (check_room, "rpe.attach_key = rpm.photon_room_id", "TRUE", "a record of another room was read for this game"),
+    (check_pair, "rpe.other_player_id = rpm.player2_id)", "TRUE)",
+     "a record about another player was read for this game"),
+    (check_newest_seat, "rpe.received_at DESC, rpe.id DESC", "rpe.id",
+     "an older record of the same seat was read for this game"),
+    (check_band_version, "d.consts_version = CAST(:an_cv AS smallint)", "CAST(:an_cv AS smallint) IS NOT NULL",
+     "another measurement version is in the band"),
+    (check_band_source, "d.source = 'self'", "TRUE", "what the other player measured is in the band"),
+    (check_band_days, "d.utc_day > CAST(", "d.utc_day <> CAST(", "a day past the window is in the band"),
+    (check_band_sums, "GROUP BY d.subject_player_id", "GROUP BY d.subject_player_id, d.utc_day",
+     "the days and coverages are not summed per player"),
+]
+CHECKS = [check_room, check_pair, check_newest_seat, check_facts, check_band_version, check_band_source, check_band_days,
+          check_band_sums]
+
+
+@pytest.mark.parametrize("check", CHECKS, ids=lambda c: c.__name__)
+def test_statement(check):
+    check(report_play)
+
+
+@pytest.mark.parametrize("check, old, new, reason", MUTANTS, ids=[m[0].__name__ for m in MUTANTS])
+def test_statement_mutant_reds(check, old, new, reason):
+    with pytest.raises(AssertionError, match=reason):
+        check(trp.mutated(old, new))
+
+
+def check_newest_fight():
+    """The combat loader's first row of a seat, the one `pstats`, `blk` and `aim2` take, is the newest."""
+    got = _with_db(lambda db: combat_player_events.combat_records_for_matches(db, [G1]))[G1]
+    at = cfx.cm.IX["b5_tot"]["own_refused"]
+    assert [r["rec"]["b5_tot"][at] for r in got][0] == 3, "an older combat record of the same seat comes first"
+
+
+def test_the_combat_loader_gives_the_newest_record_of_a_seat_first(monkeypatch):
+    check_newest_fight()
+    sql = combat_player_events.COMBAT_RECORDS_FOR_MATCHES_SQL
+    assert sql.count(", e.received_at DESC, e.id DESC") == 1
+    monkeypatch.setattr(combat_player_events, "COMBAT_RECORDS_FOR_MATCHES_SQL",
+                        sql.replace(", e.received_at DESC, e.id DESC", ", e.id"))
+    with pytest.raises(AssertionError, match="an older combat record of the same seat comes first"):
+        check_newest_fight()
+
+
+def test_the_route_answers_from_the_stored_rows(monkeypatch, capsys):
+    """One ranked game through the route: every number is the planted record's,
+    no statement failed, and the room key is in no byte of the answer."""
+    async def _ok(request, steam_id, db):
+        return steam_id == STEAM[P]
+    monkeypatch.setattr(main, "_strict_steam_session_ok", _ok)
+    aim_normal._AN_CACHE.clear()
+    env = pg._report(STEAM[P], match=G1, stats="1")
+    aim_normal._AN_CACHE.clear()
+    assert "[RPLAY-UNREAD]" not in capsys.readouterr().out
+    # the lab may hold other files' games: what the ranges say is not asserted, only that they were read
+    ranges = [env["usual"][k] for k in trp.RANGES] + [env["blk_normal"]]
+    assert "not_read" not in [r["reason"] for r in ranges], "a usual range was not read"
+    mine, theirs = env["games"][0]["blk"]
+    assert mine == {"id": STEAM[P], "state": "ok", "used": 5, "ok": 0, "hit_state": "ok", "faced": 11,
+                    "absorbed": 4, "ref_state": "ok", "refused": 3, "echo_state": "ok", "echo": 1,
+                    "card_state": "missing", "card_why": "card_blocks_not_recorded"}
+    # Quinn's build stands in Pia's record, so "never signed in" is not what is said of the records.
+    assert theirs == {"id": STEAM[Q], "state": "missing", "hit_state": "missing", "hit_why": "lost",
+                      "ref_state": "missing", "ref_why": "lost", "echo_state": "missing", "echo_why": "lost",
+                      "card_state": "missing", "card_why": "card_blocks_not_recorded"}
+    aim = env["games"][0]["aim2"][0]
+    assert (aim["consts_version"], aim["n"], aim["no_sight"], aim["mid"], aim["p80"]) == (1, 10, 3, 38.0, 47.0)
+    # three players have rows, and none of them a hundred volleys in the window
+    assert env["aim_normal"] == trp.no_band("few_players", 0)
+    assert RUN not in json.dumps(env, default=str)
