@@ -21824,7 +21824,14 @@ async def queues_escape(request: Request, steam_id: str = Query(...),
     freeing anybody. So transaction one here contains a single statement and
     nothing else can ever roll it back:
 
-        DELETE FROM queue_leases WHERE player_id = :pid
+        DELETE FROM queue_leases WHERE player_id = :pid AND acquired_at < :t0
+
+    t0 is the database's clock at the start of the request, read before the
+    session check: a request that is worked on late must not take away a place
+    the player has taken since. Every grant writes `acquired_at` anew
+    (_lease_acquire), and a DELETE that waited for a grant's row lock checks
+    the condition again on the row as the grant left it. A request that ARRIVES
+    after the newer grant still ends it: nothing here can tell the two apart.
 
     That alone is sufficient, because the lease — not row existence — is the
     sole admission authority (migration 174). The queue rows are then swept in
@@ -21837,6 +21844,13 @@ async def queues_escape(request: Request, steam_id: str = Query(...),
     destroy a game that was actually played.
 
     Idempotent: escaping when already free returns 200."""
+    # Before anything that can take time; the database's clock, because
+    # `acquired_at` is written by it.
+    try:
+        t0 = (await db.execute(text("SELECT clock_timestamp()"))).scalar_one()
+    except Exception as ex:
+        print(f"[ESCAPE] clock read FAILED for {steam_id}: {ex}")
+        raise HTTPException(503, "Couldn't reach the queue service — try again")
     # An exit (BAN-R4 / BAN-R17): open to a banned account; it removes only
     # the caller's own state.
     await _check_steam_session(request, steam_id, db, banned_ok=True)
@@ -21847,10 +21861,12 @@ async def queues_escape(request: Request, steam_id: str = Query(...),
 
     # ── Transaction 1: the freedom. One statement, no dependencies. ──
     freed = False
+    pid = player.id
     try:
         res = await db.execute(
-            text("DELETE FROM queue_leases WHERE player_id = :pid"),
-            {"pid": player.id})
+            text("DELETE FROM queue_leases WHERE player_id = :pid"
+                 " AND acquired_at < CAST(:t0 AS timestamptz)"),
+            {"pid": pid, "t0": t0})
         freed = (res.rowcount or 0) > 0
         await db.commit()
     except Exception as ex:
@@ -21869,7 +21885,18 @@ async def queues_escape(request: Request, steam_id: str = Query(...),
     # client's poll. The rows are explicitly not authoritative (the lease is),
     # and the janitors already reap them, so the correct amount of extra work
     # here is none.
-    print(f"[ESCAPE] {steam_id} released (lease_freed={freed})")
+    kept = ""
+    if not freed:
+        # For the log line alone; the player's answer does not depend on it.
+        try:
+            if (await db.execute(text(
+                    "SELECT 1 FROM queue_leases WHERE player_id = :pid"
+                    " AND acquired_at >= CAST(:t0 AS timestamptz)"),
+                    {"pid": pid, "t0": t0})).scalar() is not None:
+                kept = " newer_lease_kept=True"
+        except Exception:
+            pass
+    print(f"[ESCAPE] {steam_id} released (lease_freed={freed}{kept})")
     return {"status": "ok", "freed": freed}
 
 

@@ -24,7 +24,8 @@ import os
 HERE = os.path.dirname(os.path.abspath(__file__))
 FIXTURE_MODULE = "ban_sweep_pg_bounds"
 FIXTURE = "bounded_pg"
-OTHER_LANE_IMPORTERS = frozenset({"test_lfp_casual_pg.py", "test_min_version_hold_pg.py"})
+OTHER_LANE_IMPORTERS = frozenset({"test_lfp_casual_pg.py", "test_min_version_hold_pg.py",
+                                 "test_queues_escape_late_pg.py"})
 
 
 def _lane_database_files(names):
