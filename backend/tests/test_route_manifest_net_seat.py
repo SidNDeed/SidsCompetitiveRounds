@@ -2281,7 +2281,8 @@ def test_the_helper_closure_stays_affordable():
     # Landing 2 on main with its own build marker (22 Dec 2026), computed at the join, not measured: over
     # 98926126's 767 the client's four session report helpers, main's _CHEAT_TAB_BUILD and landing 2's marker
     # main._PLAYER_REPORTS_BUILD, one code binding each, at GET /api/v1/health: 773.
-    assert code_worst <= 773, f"worst code closure {code_worst} of {total}"
+    # Small batch 1's build marker, main._SMALL_SERVER_BUILD, is one code binding more at GET /api/v1/health: 774.
+    assert code_worst <= 774, f"worst code closure {code_worst} of {total}"
 
     # Imports are counted separately rather than folded in or waved through.
     # They roughly triple the closure -- measured 69 / 119 / 308 -- and that is
@@ -2941,7 +2942,8 @@ def test_the_helper_closure_stays_affordable():
     # Landing 2 on main with its own build marker (22 Dec 2026), computed at the join, not measured: over
     # 98926126's 1075 the client's five (the four helpers and schemas.functools), main's five (its marker and
     # the four import lines above) and landing 2's marker main._PLAYER_REPORTS_BUILD: 1086.
-    assert all_worst <= 1086, f"worst closure {all_worst} of {total}"
+    # Small batch 1's build marker, main._SMALL_SERVER_BUILD, is one code binding more at GET /api/v1/health: 1087.
+    assert all_worst <= 1087, f"worst closure {all_worst} of {total}"
 
 
 def _route_covering(module, name):
