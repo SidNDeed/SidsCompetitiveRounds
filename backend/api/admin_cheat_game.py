@@ -5,7 +5,10 @@ check is read here.
 admin_cheat_tab.py's game route calls cgp_with_play on the body that
 admin_cheat_page.build_game made, inside the same read: every statement goes
 through that read's own runner (admin_cheat_page._cp_rows), so its one deadline
-holds for all of them. Each statement reads this one game. The rules for the
+holds for all of them, and has a limit of its own inside it
+(admin_cheat_play._pl_one_run). They run in a savepoint: a part that fails or
+runs out of time is `state` "missing", `reason` "not_read", and the rest of the
+answer stands. Each statement reads this one game. The rules for the
 states ("ok", "none", "missing" with `reason` and, where stored data proves
 one, `why`) and the arithmetic are the play read's own (admin_cheat_play.py);
 a value that is not recorded is null, never 0.
@@ -203,13 +206,17 @@ def cgp_player(g, side, seats, combat, hands, builds, luck_off, luck, picks, pic
         "ping": cgp_ping(col("ping_avg"), col("ping_max"), col("ping_timeline"), said["used"])}
 
 
+def cgp_no_play(reason):
+    return {"state": _cgp_pl.PL_MISSING, "reason": reason, "players": [], "rounds": None, "usual": None}
+
+
 async def build_game_play(db, match_id, now=None):
-    """`match_id`: the id of the game that build_game answered about."""
-    run, one = _cgp_cp._cp_rows, {"id": match_id}
-    empty = {"state": "missing", "reason": "not_ranked", "players": [], "rounds": None, "usual": None}
+    """`match_id`: the id of the game that build_game answered about. The
+    caller's savepoint holds it, and puts the time limit back (cgp_with_play)."""
+    run, one = _cgp_pl._pl_one_run, {"id": match_id}
     g = (await run(db, CGP_MATCH_SQL, one) or [None])[0]
     if g is None or g["is_ranked"] is not True:
-        return empty
+        return cgp_no_play("not_ranked")
     word, rs, _why = _cgp_cp.loaded_rules()
     rules_state, rev = _cgp_cp.rules_words(word, rs)
     luck_off = _cgp_pl.pl_luck_off(rules_state, rs)
@@ -233,6 +240,15 @@ async def build_game_play(db, match_id, now=None):
 
 
 async def cgp_with_play(db, body):
-    """The game read's body with `play`, held to the read's deadline once more."""
-    body["play"] = await build_game_play(db, body["game"]["match_id"])
+    """The game read's body with `play`, held to the read's deadline once more.
+    A play that could not be read costs only itself. A statement's limit stays on
+    the transaction when its savepoint ends well, so the read's own is put back."""
+    try:
+        async with db.begin_nested():
+            play = await build_game_play(db, body["game"]["match_id"])
+            await _cgp_cp._cp_rows(db, _cgp_pl.PL_LIMIT_SQL, {"ms": str(_cgp_cp.CP_STATEMENT_TIMEOUT_MS)})
+    except Exception as ex:
+        _cgp_cp._cp_log.warning("how a game was played was not read: %s", type(ex).__name__)
+        play = cgp_no_play("not_read")
+    body["play"] = play
     return _cgp_cp.cp_whole(db, body)

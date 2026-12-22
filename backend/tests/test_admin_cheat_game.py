@@ -271,6 +271,61 @@ def test_a_read_that_is_nearly_out_of_time_sends_no_statement_for_the_range(monk
     assert db.read()["hit_share"]["reason"] == "not_read" and db.asked == []
 
 
+# -- the play of a game costs the game read nothing else ---------------------------------------------------------
+
+NOT_READ = {"state": "missing", "reason": "not_read", "players": [], "rounds": None, "usual": None}
+
+
+class _Game:
+    """The game read's session at its last part: a casual game, or an exception for the statement `fails`."""
+
+    def __init__(self, monkeypatch, left_ms, fails=None):
+        self.asked, self.log, self.clock = [], [], [100.0]
+        self.info = {cp._CP_DEADLINE: 100.0 + left_ms / 1000.0}
+        monkeypatch.setattr(cp, "_cp_clock", lambda: self.clock[0])
+
+        async def rows(db, sql, params=None):
+            cp.cp_deadline_check(db)
+            self.asked.append((sql, params))
+            if sql == fails:
+                raise RuntimeError("made up")
+            return [{"is_ranked": False}] if sql == gm.CGP_MATCH_SQL else []
+        monkeypatch.setattr(cp, "_cp_rows", rows)
+
+    def begin_nested(self):
+        return fa._Nested(self.log)
+
+    def read(self):
+        return asyncio.run(gm.cgp_with_play(self, {"game": {"match_id": "g1"}, "other": 7}))
+
+
+def test_the_play_is_read_under_its_own_limit_and_the_reads_limit_is_put_back(monkeypatch):
+    db = _Game(monkeypatch, pl.PL_ONE_KEEP_MS + 700)
+    assert db.read() == {"game": {"match_id": "g1"}, "other": 7, "play": dict(NOT_READ, reason="not_ranked")}
+    assert db.asked == [(pl.PL_LIMIT_SQL, {"ms": "700"}), (gm.CGP_MATCH_SQL, {"id": "g1"}),
+                        (pl.PL_LIMIT_SQL, {"ms": str(cp.CP_STATEMENT_TIMEOUT_MS)})]
+    assert db.log == ["SAVEPOINT", "RELEASE SAVEPOINT"]
+    db = _Game(monkeypatch, cp.CP_REQUEST_MS)
+    db.read()
+    assert db.asked[0] == (pl.PL_LIMIT_SQL, {"ms": str(cp.CP_STATEMENT_TIMEOUT_MS)})
+
+
+def test_a_play_that_cannot_be_read_leaves_the_rest_of_the_answer(monkeypatch):
+    for fails in (gm.CGP_MATCH_SQL, pl.PL_LIMIT_SQL):
+        db = _Game(monkeypatch, cp.CP_REQUEST_MS, fails)
+        assert db.read() == {"game": {"match_id": "g1"}, "other": 7, "play": NOT_READ}
+        assert db.log == ["SAVEPOINT", "ROLLBACK TO SAVEPOINT"]
+    db = _Game(monkeypatch, pl.PL_ONE_KEEP_MS)                   # no time that is the play's: nothing is sent
+    assert db.read()["play"] == NOT_READ and db.asked == []
+
+
+def test_a_game_read_past_its_deadline_is_still_no_answer(monkeypatch):
+    db = _Game(monkeypatch, 0)
+    with pytest.raises(cp._CpHTTPException) as e:
+        db.read()
+    assert e.value.status_code == 503
+
+
 # -- a player's findings by cheat and day ------------------------------------------------------------------------
 
 def test_the_findings_by_cheat_and_day_count_each_open_finding_once(loaded):

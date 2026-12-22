@@ -225,6 +225,40 @@ def test_a_range_that_fails_leaves_both_pages_standing(weighed, pictures, monkey
     assert b["games_usual"]["hit_share"]["reason"] == "not_read" and b["blocking"]["usual"]["state"] == "ok"
 
 
+NOT_READ = {"state": "missing", "reason": "not_read", "players": [], "rounds": None, "usual": None}
+
+
+@pytest.mark.parametrize("broken", ("SELECT pg_sleep(9) FROM matches m WHERE m.id = CAST(:id AS uuid) AND :lim > 0",
+                                    "SELECT 1 / (count(*) - count(*)) FROM matches m WHERE m.id = CAST(:id AS uuid) "
+                                    "AND :lim > 0"))
+def test_a_play_that_runs_out_of_time_or_fails_leaves_the_game_read_standing(weighed, pictures, monkeypatch, broken):
+    def read():
+        st, body, _raw = weighed.run(_tab("game", match_id=str(pictures.games["g1"][0])))
+        assert st == 200, body
+        body.pop("generated_at")
+        return body.pop("play"), body
+    play, rest = read()
+    assert play["state"] == "ok"
+    monkeypatch.setattr(pl, "PL_ONE_KEEP_MS", 13000)             # two of the read's fifteen seconds are the play's
+    monkeypatch.setattr(gm, "CGP_PICKS_SQL", broken.replace(":lim", "CAST(:lim AS int)"))
+    assert read() == (NOT_READ, rest)
+
+
+@pytest.mark.parametrize("name", ("g1", "g5", None))
+def test_the_statement_after_the_play_has_the_reads_own_limit(weighed, pictures, monkeypatch, name):
+    """After a play that was read, one of a casual game and one that failed."""
+    if name is None:
+        monkeypatch.setattr(gm, "CGP_PICKS_SQL", "SELECT 1 / 0")
+    monkeypatch.setattr(pl, "PL_ONE_KEEP_MS", 11000)             # the play's statements have less than the read's five
+
+    async def go():
+        async with weighed.sm() as db:
+            await gm._cgp_cp.begin_snapshot(db)
+            body = await gm.cgp_with_play(db, {"game": {"match_id": str(pictures.games[name or "g1"][0])}})
+            return body["play"]["reason"], (await db.execute(text("SELECT current_setting('statement_timeout')"))).scalar()
+    assert weighed.run(go()) == ({"g1": None, "g5": "not_ranked", None: "not_read"}[name], "5s")
+
+
 def test_the_players_games_with_a_few_values_each(weighed, pictures, monkeypatch):
     b = _play(weighed)
     rows = {r["match_id"]: r for r in b["games"]}
