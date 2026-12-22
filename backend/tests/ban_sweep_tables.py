@@ -197,6 +197,8 @@ TABLE_CLASSES = {
     "stream_channel_posts": (NO_LINK, "stream post state"),
     "team_bets": (LIVE, "an unsettled 2v2 wager on a series the account plays ends with the series (the void "
                         "refunds it); the account's own wager on another's series settles by a game it is not in"),
+    "team_evidence": (LEFT, _EV),
+    "team_evidence_others": (LEFT, _EV),
     "team_lobbies": (LIVE, "an open 2v2 lobby the account hosts"),
     "team_match_cards": (LEFT, _HIST),
     "team_match_telemetry": (LEFT, _HIST),

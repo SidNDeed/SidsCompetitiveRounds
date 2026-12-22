@@ -22,9 +22,12 @@
 --                           is NULL when the Steam id names no player.
 --                           attached stays NULL until the attach.
 --
--- Player references take players.id's type, UUID. A seat's account deletion
--- removes its records (ON DELETE CASCADE); an other's leaves the row with a
--- NULL id (ON DELETE SET NULL).
+-- Player references take players.id's type, UUID. The account deletion a
+-- player asks for (main.delete_player_data) keeps the players row and clears
+-- what names the person in it, so it removes no row of these two tables, as
+-- with the 1v1 evidence tables. Only a DELETE of a players row reaches the two
+-- keys: the seat's records go with it (ON DELETE CASCADE), and an other's slot
+-- stays with a NULL id (ON DELETE SET NULL).
 --
 -- DEPLOY ORDER: THIS FILE FIRST, then the api. An api deployed first answers
 -- 500 on the team-evidence routes until this file lands; no other route
@@ -97,7 +100,7 @@ BEGIN
         PRIMARY KEY (evidence_id, slot)
     );
 
-    -- An account's other-part rows, for its deletion's SET NULL.
+    -- A player's slot rows, for the key's SET NULL.
     CREATE INDEX IF NOT EXISTS ix_team_evidence_others_player
         ON team_evidence_others (other_player_id);
 
