@@ -109,20 +109,12 @@ namespace CompetitiveRounds
             // previous transform — applying per-char colors over <color> spans
             // would produce nested-tag chaos.
             if (clean.IndexOf('<') >= 0) return clean;
-            var sb = new System.Text.StringBuilder(clean.Length * 18);
-            int colorIdx = 0;
-            foreach (char ch in clean)
-            {
-                if (char.IsWhiteSpace(ch)) { sb.Append(ch); continue; }
-                sb.Append("<color=").Append(_RAINBOW_COLORS[colorIdx % _RAINBOW_COLORS.Length])
-                  .Append('>').Append(ch).Append("</color>");
-                colorIdx++;
-            }
-            return sb.ToString();
+            return TextFitRules.ColorRuns(clean, (n, of) => _RAINBOW_COLORS[n % _RAINBOW_COLORS.Length]);
         }
 
         // Per-character interpolated gradient between two endpoint colors.
-        // Each non-whitespace char gets its own <color=#RRGGBB> wrapper with a
+        // Each non-whitespace character (a surrogate pair is one) gets its own
+        // <color=#RRGGBB> wrapper (TextFitRules.ColorRuns) with a
         // linearly-lerped color along the [start, end] range. Whitespace passes
         // through untagged so the gradient still reads cleanly on names with
         // spaces. Earlier implementation did a 2-char midpoint split which
@@ -133,30 +125,9 @@ namespace CompetitiveRounds
         {
             if (string.IsNullOrEmpty(clean)) return clean;
             if (clean.IndexOf('<') >= 0) return clean;
-            // Count the colorable (non-whitespace) chars so the lerp's t maps
-            // correctly even when the name contains spaces.
-            int colorable = 0;
-            foreach (char ch in clean) if (!char.IsWhiteSpace(ch)) colorable++;
-            if (colorable == 0) return clean;
-            // 1-char name → just emit the start color, no point lerping.
-            if (colorable == 1)
-            {
-                Color only = start;
-                return $"<color=#{ColorUtility.ToHtmlStringRGB(only)}>{clean}</color>";
-            }
-            var sb = new System.Text.StringBuilder(clean.Length * 18);
-            int idx = 0;
-            foreach (char ch in clean)
-            {
-                if (char.IsWhiteSpace(ch)) { sb.Append(ch); continue; }
-                float t = (float)idx / (float)(colorable - 1);
-                Color c = Color.Lerp(start, end, t);
-                sb.Append("<color=#")
-                  .Append(ColorUtility.ToHtmlStringRGB(c))
-                  .Append('>').Append(ch).Append("</color>");
-                idx++;
-            }
-            return sb.ToString();
+            // A name of one character takes the start color.
+            return TextFitRules.ColorRuns(clean, (n, of) =>
+                "#" + ColorUtility.ToHtmlStringRGB(Color.Lerp(start, end, of > 1 ? (float)n / (of - 1) : 0f)));
         }
 
         // Gradient palette table — each SKU is a pair of endpoint colors that
@@ -438,6 +409,11 @@ namespace CompetitiveRounds
                     Plugin.Log.LogInfo($"[NAMETAG] Published '{styled}' ({(skus == null ? 0 : skus.Count)} style(s))");
                 }
                 _lastPublished = styled;
+                // Ask 3 R2 (MEDIUM): the name's own send, and its answer, on every
+                // publish. The setter above sends only when the local name changes and
+                // drops the answer, so a refused send was never retried. (When the
+                // setter just sent, this sends the same value a second time.)
+                bool nameSent = SendLocalName(PhotonNetwork.LocalPlayer);
 
                 // Separate custom props for the two local-only effects (glow, typeface). Only
                 // modded clients read them — non-modded players see an unstyled name with no
@@ -445,25 +421,67 @@ namespace CompetitiveRounds
                 // most a single Photon roundtrip per PublishToPhoton invocation.
                 string glowSku = GetActiveGlowSku(skus);
                 string typefaceSku = GetActiveTypefaceSku(skus);
+                bool propsSent = false;
                 try
                 {
-                    var props = PhotonNetwork.LocalPlayer.CustomProperties;
-                    object existingGlow, existingFont;
-                    bool glowChanged = !props.TryGetValue("cr_nametag_glow", out existingGlow)
-                        || (existingGlow?.ToString() ?? "") != glowSku;
-                    bool fontChanged = !props.TryGetValue("cr_nametag_typeface", out existingFont)
-                        || (existingFont?.ToString() ?? "") != typefaceSku;
-                    if (glowChanged || fontChanged)
-                    {
-                        var upd = new ExitGames.Client.Photon.Hashtable();
-                        if (glowChanged) upd["cr_nametag_glow"] = glowSku;
-                        if (fontChanged) upd["cr_nametag_typeface"] = typefaceSku;
-                        PhotonNetwork.LocalPlayer.SetCustomProperties(upd);
-                    }
+                    // Ask 3 R2 (HIGH): both fields on every publish. In a room that broadcasts
+                    // property changes to all (Photon's default, kept by ROUNDS and the mod; see
+                    // FfaMapScale.cs:28-40), the local properties change only on the server's echo,
+                    // so comparing with them skipped a field an earlier send in flight then overwrote.
+                    var upd = new ExitGames.Client.Photon.Hashtable();
+                    upd["cr_nametag_glow"] = glowSku;
+                    upd["cr_nametag_typeface"] = typefaceSku;
+                    // Ask 3 R1 (M1): recorded only when Photon could send it.
+                    propsSent = PhotonNetwork.LocalPlayer.SetCustomProperties(upd);
                 }
                 catch { }
+                // Ask 3: record what was written (the style list the NickName and
+                // the two props now carry), an empty cache's included, so the next
+                // stats refresh republishes when the cache differs. R2: only when
+                // every send was sent. In an online room both answers are Photon's
+                // send (OpSetPropertiesOfActor). Outside one, SetCustomProperties
+                // merges locally and answers true, the name's send answers false,
+                // and the next join carries both (its player properties are the
+                // local ones plus the NickName); a rejoin carries none, and the
+                // join's republish covers it.
+                var room = PhotonNetwork.CurrentRoom;
+                bool online = room != null && !PhotonNetwork.OfflineMode;
+                if (propsSent && (nameSent || !online))
+                    CosmeticCarrierLedger.Shared.Wrote(CosmeticCarrier.Nametag, CosmeticCarrierLedger.NametagValue(skus));
+                else
+                    Plugin.Log.LogWarning($"[NAMETAG] not recorded (props sent={propsSent}, name sent={nameSent}); the next refresh owes them");
             }
             catch (Exception ex) { Plugin.Log.LogWarning($"[NAMETAG] Publish failed: {ex.Message}"); }
         }
+
+        // Ask 3 R2: Photon's own send of the local name. Player.SetPlayerNameProperty
+        // (private in the game's PhotonRealtime.dll) sends actor property 255 with
+        // the local NickName through OpSetPropertiesOfActor and answers whether it
+        // was sent; outside an online room it sends nothing and answers false. The
+        // NickName setter calls it only when the local name changes and drops the
+        // answer, and SetCustomProperties cannot carry the name (it keeps only
+        // string keys).
+        private static System.Reflection.MethodInfo _sendName;
+        private static bool _sendNameResolved;
+        private static bool SendLocalName(Photon.Realtime.Player local)
+        {
+            try
+            {
+                if (!_sendNameResolved)
+                {
+                    _sendNameResolved = true;
+                    _sendName = HarmonyLib.AccessTools.Method(typeof(Photon.Realtime.Player), "SetPlayerNameProperty");
+                    if (_sendName == null)
+                        Plugin.Log.LogWarning("[NAMETAG] Player.SetPlayerNameProperty not found; no name send is confirmed");
+                }
+                if (_sendName == null || local == null) return false;
+                return (bool)_sendName.Invoke(local, null);
+            }
+            catch { return false; }
+        }
+
+        /// <summary>Ask 3: this carrier's value in the cache, as PublishToPhoton writes it.</summary>
+        internal static string CarrierValue(ApiClient.PlayerStatsData s) =>
+            CosmeticCarrierLedger.NametagValue(s?.active_nametag_skus);
     }
 }

@@ -198,8 +198,16 @@ def gate_g5_the_keys(s):
 
 
 def gate_g6_click_guards(s):
+    # Both click sources reach ONE claimed handler: the raw poll's ClickHandler,
+    # and the uGUI Button, whose listener only forwards to that handler
+    # (ClickHandler.ButtonListener -> FromButton), so a click is claimed once.
     native = _member(s["native"], "public static GameObject CreateButton(")
-    assert native.count("ClickGuard.Claim(go)") == 2, "CreateButton no longer guards both click paths"
+    assert native.count("ClickGuard.Claim(go)") == 1, "CreateButton no longer claims its click exactly once"
+    assert "ch.onClick=()=>{if(ClickGuard.Claim(go))onClick();}" in native, "the handler's click is not claimed"
+    assert "new object[]{ClickHandler.ButtonListener(go)}" in native, (
+        "the Button's click no longer goes through the claimed handler")
+    listener = _member(s["native"], "internal static UnityEngine.Events.UnityAction ButtonListener(GameObject go)")
+    assert "h.FromButton();" in listener, "the Button's listener no longer forwards to the handler"
     ui = s["ui"]
     for name, handler in (("PcShardPack", "OnShardPackClick"), ("PcBSelect", "OnSelectClick"),
                           ("PcBShardSel", "OnShardSelectedClick")):
@@ -564,6 +572,11 @@ MUTATIONS = [
      "",
      "            if (!ClickGuard.Claim(t.root)) return;   // claimed first\n",
      "a tile click is no longer claimed"),
+    ("M25g2", gate_g6_click_guards, "native",
+     "new object[]{ClickHandler.ButtonListener(go)}",
+     "new object[]{new UnityEngine.Events.UnityAction(onClick)}",
+     "new object[]{ClickHandler.ButtonListener(go)}/* forwards to the claimed handler */",
+     "the Button's click no longer goes through the claimed handler"),
     ("M25h", gate_g7_the_last_copy_is_a_confirmation, "ui",
      "            SendShard(id, shown.pack_id, ids, shown.pack_id);",
      "            if (OnlyCopyNote(batch, col).Length > 0) return;\n            SendShard(id, shown.pack_id, ids, shown.pack_id);",

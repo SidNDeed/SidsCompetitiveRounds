@@ -8,6 +8,7 @@ The page's maths are executed by the client harness (test_client_rules_harness:
 test_the_your_play_page_rules_each_have_a_case).
 """
 import json
+import math
 import re
 from pathlib import Path
 
@@ -278,7 +279,18 @@ def test_the_block_bar_range_is_fixed_at_minus_800_to_plus_400_ms():
 # -- T12 client part (RULING-10, RULING-11, RULING-12, QUESTION-6 (B)) ---------
 
 RULES_CORE = PLUGIN / "SessionReportRules.cs"
-AXIS_NUMBERS = "#8FA3B8"   # the colour the page writes its axis numbers in
+
+
+def _axis_numbers():
+    """The colour the page writes its axis numbers in: the report's muted ink
+    (SessionReportRules.MUTED_HEX), which the view's MUTED_OPEN wears. At the
+    beta 11 trial join (claude/b11-trial-1201) the stack's raw #8FA3B8 became
+    that theme token, the client fold's mapping of the same ink (ask 9 stage C)."""
+    view = strip_comments_only(VIEW.read_text(encoding="utf-8"))
+    assert 'MUTED_OPEN = "<color=" + SessionReportRules.MUTED_HEX + ">";' in view
+    m = re.search(r'MUTED_HEX = "(#[0-9A-Fa-f]{6})"', strip_comments_only(RULES_CORE.read_text(encoding="utf-8")))
+    assert m
+    return m.group(1)
 
 
 def _hex(h):
@@ -298,22 +310,94 @@ def _view_colour(name):
     return tuple(out)
 
 
+COLOUR_RULES = PLUGIN / "SessionReportRules.cs"
+
+
+def _band():
+    """The dark band SessionReportRules.SnapTint holds a series colour to, read
+    from the client's own declaration (TINT_L_MIN, TINT_L_MAX, TINT_C_MIN,
+    TINT_C_GREY), never restated here."""
+    rules = strip_comments_only(COLOUR_RULES.read_text(encoding="utf-8"))
+    out = {}
+    for name in ("TINT_L_MIN", "TINT_L_MAX", "TINT_C_MIN", "TINT_C_GREY"):
+        m = re.search(r"\b" + name + r" = (-?[0-9.]+)f\b", rules)
+        assert m, name
+        out[name] = float(m.group(1))
+    return out
+
+
+def _snap_tint(rgb, band):
+    """SessionReportRules.SnapTint over 8-bit RGB, line for line (OKLab: hue
+    kept, lightness clamped to the band, chroma raised to its floor, then eased
+    back by 0.92 until the colour is inside the sRGB gamut)."""
+    def lin(c):
+        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+    def gam(c):
+        return 12.92 * c if c <= 0.0031308 else 1.055 * c ** (1 / 2.4) - 0.055
+
+    def cbrt(x):
+        return x ** (1 / 3) if x >= 0 else -((-x) ** (1 / 3))
+
+    def clamp01(v):
+        return 0.0 if v < 0 else 1.0 if v > 1 else v
+
+    def from_oklab(lum, a, b):
+        l_ = lum + 0.3963377774 * a + 0.2158037573 * b
+        m_ = lum - 0.1055613458 * a - 0.0638541728 * b
+        s_ = lum - 0.0894841775 * a - 1.2914855480 * b
+        l, m, s = l_ ** 3, m_ ** 3, s_ ** 3
+        return (gam(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s),
+                gam(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s),
+                gam(-0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s))
+
+    rl, gl, bl = (lin(clamp01(v / 255)) for v in rgb)
+    l = cbrt(0.4122214708 * rl + 0.5363325363 * gl + 0.0514459929 * bl)
+    m = cbrt(0.2119034982 * rl + 0.6806995451 * gl + 0.1073969566 * bl)
+    s = cbrt(0.0883024619 * rl + 0.2817188376 * gl + 0.6299787005 * bl)
+    lum = 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s
+    a = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s
+    b = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s
+    c, h = math.hypot(a, b), math.atan2(b, a)
+    lum = min(max(lum, band["TINT_L_MIN"]), band["TINT_L_MAX"])
+    if band["TINT_C_GREY"] <= c < band["TINT_C_MIN"]:
+        c = band["TINT_C_MIN"]
+    for _ in range(24):
+        out = from_oklab(lum, c * math.cos(h), c * math.sin(h))
+        if all(-0.002 <= v <= 1.002 for v in out):
+            return tuple(round(clamp01(v) * 255) for v in out)
+        c *= 0.92
+    return tuple(round(clamp01(v) * 255) for v in from_oklab(lum, 0.0, 0.0))
+
+
 def _player_colours():
-    """Every colour the report gives a player whose part can draw a mark: the
-    client's palette (SessionReportModel.PALETTE) and the route's
-    (_REPORT_PALETTE, assigned by roster place). They are the same eight. A
-    body names its own player colours only in the FFA lobby form, and that
-    mode records no evidence, so none of its parts draws a mark."""
+    """Every colour the report can give a player whose part can draw a mark, as
+    the client draws it. The route sends each player a colour by roster place
+    (_REPORT_PALETTE); the client holds every colour it is sent to its dark
+    band (SessionReportRules.SnapTint, ported above), gives a player it is sent
+    none the next validated slot (SLOT_HEX), and the muted ink past eight
+    (MUTED_HEX). A body names its own player colours only in the FFA lobby
+    form, and that mode records no evidence, so none of its parts draws a mark.
+    The port is held to the client's rule by the client's own fact: the eight
+    slots are fixed points of the snap, which the harness asserts in C#
+    ("colour: the eight validated slots are fixed points of the band snap")."""
     model = strip_comments_only(MODEL.read_text(encoding="utf-8"))
-    m = re.search(r"PALETTE =\s*\{([^}]*)\}", model)
+    assert "SnapTint(ref r, ref g, ref b);" in model, "the client no longer snaps a sent colour"
+    assert "SLOTS[m.Players.Count - 1] : MUTED;" in model, "the client no longer takes a slot, then the muted ink"
+    rules = strip_comments_only(COLOUR_RULES.read_text(encoding="utf-8"))
+    m = re.search(r"SLOT_HEX =\s*\{([^}]*)\}", rules)
     assert m
-    client = [_hex(h) for h in re.findall(r'"(#[0-9A-Fa-f]{6})"', m.group(1))]
+    slots = [_hex(h) for h in re.findall(r'"(#[0-9A-Fa-f]{6})"', m.group(1))]
+    muted = re.search(r'MUTED_HEX = "(#[0-9A-Fa-f]{6})"', rules)
+    assert muted
     main = (REPO / "backend" / "api" / "main.py").read_text(encoding="utf-8")
     s = re.search(r"_REPORT_PALETTE = \(([^)]*)\)", main)
     assert s
     server = [_hex(h) for h in re.findall(r'"(#[0-9A-Fa-f]{6})"', s.group(1))]
-    assert len(client) == 8 and sorted(client) == sorted(server)
-    return client
+    assert len(slots) == 8 and len(server) == 8
+    band = _band()
+    assert [_snap_tint(c, band) for c in slots] == slots, "the port does not hold the slots fixed"
+    return sorted(set([_snap_tint(c, band) for c in server] + slots + [_hex(muted.group(1))]))
 
 
 def _too_close_to_a_player(c, players, margin=40.0):
@@ -325,22 +409,32 @@ def _too_close_to_a_player(c, players, margin=40.0):
 def test_t12_neither_state_colour_is_a_player_colour():
     """RULING-11 (i): the not-active mark is a neutral light grey, brighter
     than the axis numbers; active stays cyan; neither equals, or sits near, any
-    colour the report can give a player. MUTANTS, each red here for its own
-    reason: the mock-up's cyan (102,217,230) IS the sixth palette colour
-    #66D9E6, and the first build's amber (1, 0.70, 0.28) is one step from the
-    seventh, #FFB347."""
+    colour the report can give a player.
+    The beta 11 trial join (claude/b11-trial-1201): the client fold draws each
+    sent colour through the band snap, so the colours a player is drawn in are
+    no longer the route's eight as sent. The two mutants pinned before (the
+    mock-up's cyan (102,217,230), the route's sixth #66D9E6 as sent, and the
+    first build's amber (1, 0.70, 0.28), one step from the seventh #FFB347)
+    stand 72 and 83 from every drawn colour. MUTANTS now, each red here for its
+    own reason: the drawn sixth colour one step off (20 up in red) is caught as
+    that colour alone; and the mock-up's cyan, which the route's colour as sent
+    catches, is not caught by the drawn set, so a colour set that skipped the
+    snap is red here."""
     players = _player_colours()
     active, not_active = _view_colour("BAR_ACTIVE"), _view_colour("BAR_NOT_ACTIVE")
     assert not _too_close_to_a_player(active, players), active
     assert not _too_close_to_a_player(not_active, players), not_active
-    assert _too_close_to_a_player((102, 217, 230), players) == [_hex("#66D9E6")], "mutant: the mock-up's cyan"
-    assert _too_close_to_a_player((255, 178, 71), players) == [_hex("#FFB347")], "mutant: the first amber"
+    sixth = _snap_tint(_hex("#66D9E6"), _band())
+    assert sixth in players and sixth != _hex("#66D9E6")
+    assert _too_close_to_a_player((sixth[0] + 20, sixth[1], sixth[2]), players) == [sixth], "mutant: the drawn sixth"
+    assert _too_close_to_a_player((102, 217, 230), [_hex("#66D9E6")]) == [_hex("#66D9E6")], "mutant: as sent"
+    assert _too_close_to_a_player((102, 217, 230), players) == [], "the drawn set, not the sent one"
     assert not_active == (205, 211, 219)
     assert max(not_active) - min(not_active) <= 16, "a neutral grey"
 
     def lum(c):
         return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
-    assert lum(not_active) > lum(_hex(AXIS_NUMBERS)), "at least the axis numbers' contrast on the dark track"
+    assert lum(not_active) > lum(_hex(_axis_numbers())), "at least the axis numbers' contrast on the dark track"
     assert active[2] >= active[1] > active[0] + 100, "cyan"
     assert "BAR_MISS" not in strip_comments_only(VIEW.read_text(encoding="utf-8"))
 

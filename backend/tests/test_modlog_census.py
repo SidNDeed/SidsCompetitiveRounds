@@ -54,7 +54,8 @@ WRITER = "_modlog_write"
 MODULE_FILES = {m: os.path.join(API, m + ".py") for m in
                 ("main", "admin_evidence", "tournaments", "mail_discord", "match_hold",
                  "auto_logs", "title_ladders", "admin_cheat_page",   # the cheat reads' audit write (2026-12-20)
-                 "admin_cheat_tab")}   # the mod's Cheats tab (2026-12-20)
+                 "admin_cheat_tab",   # the mod's Cheats tab (2026-12-20)
+                 "player_reports")}   # the player report form (JOIN-1)
 
 
 def _pinned_fastapi():
@@ -298,6 +299,20 @@ def test_reach_check_fails_without_the_writer_call_of_each_family(family, functi
     assert not _writer_calls(_functions(mutated)[fn_name]), "the mutant removed nothing"
     bad = reach_failures({module: mutated})
     assert any(f"{module}.{fn_name} holds no {WRITER}" in b for b in bad), bad
+
+
+def test_the_player_report_close_classed_not_is_red():
+    """JOIN-1, ruling C, mutant m-d: the close row turned NOT on a copy of the
+    census. As a NOT row without writers the family list is no longer closed
+    (player_reports names no MOD row); classed read, the read check finds the
+    close's writes."""
+    key = ("POST", "/api/v1/admin/player-reports/{report_id}/close")
+    assert C.CENSUS[key][:2] == (C.MOD, "player_reports"), C.CENSUS[key]
+    census = dict(C.CENSUS)
+    census[key] = (C.NOT, "config", ())
+    assert set(r[1] for r in census.values() if r[0] == C.MOD) != set(C.FAMILIES), "mutant: the close NOT config"
+    census[key] = (C.NOT, "read", ())
+    assert any(key[1] in b for b in read_failures(census)), "mutant: the close classed read"
 
 
 # ---------------------------------------------------------------------------
@@ -756,6 +771,7 @@ CLOSED = {
             ('POST', '/api/v1/pc/trades/cancel'),
             ('POST', '/api/v1/pc/trades/decline'),
             ('POST', '/api/v1/pc/trades/propose'),
+            ('POST', '/api/v1/player-reports'),
             ('POST', '/api/v1/players/block'),
             ('POST', '/api/v1/players/link-code'),
             ('POST', '/api/v1/players/link-discord'),
@@ -882,7 +898,10 @@ CLOSED = {
 }
 # The mod's Cheats tab (2026-12-20): read_upkeep 60 -> 63 by its game, player and findings reads (each
 # writes one read-audit row when it names a game or a player).
-CLOSED_LENGTHS = {'automatic': 1, 'config': 25, 'gameplay': 93, 'own': 65, 'read_upkeep': 63, 'service': 27}
+# Landing 2 on main (22 Dec 2026), computed at the join: own 66 (the client's player report submit, by its line
+# below) and read_upkeep 63 (the Cheats tab's three). The client's line, kept as text:
+# CLOSED_LENGTHS = {'automatic': 1, 'config': 25, 'gameplay': 93, 'own': 66, 'read_upkeep': 60, 'service': 27}   # the client fold 7 backend pins (5 Dec 2026): measured by closed_failures on the merged tree b804456f, gameplay 93 (main's 91 + LEAVE-FREE-1's two room exits) and own 66 (the client fold's player report submit)
+CLOSED_LENGTHS = {'automatic': 1, 'config': 25, 'gameplay': 93, 'own': 66, 'read_upkeep': 63, 'service': 27}
 
 
 def closed_failures(census=None):

@@ -34,7 +34,8 @@ namespace CompetitiveRounds
         private static readonly Color C_WHITE = Color.white;
         private static readonly Color C_SUB = new Color(0.8f, 0.85f, 1f);
         private static readonly Color C_LABEL = new Color(0.7f, 0.7f, 0.75f);
-        private static readonly Color C_DIM = new Color(0.5f, 0.5f, 0.55f);
+        private static readonly Color C_DIM = new Color(0.612f, 0.612f, 0.659f);   // #9C9CA8: 5.0 or better on every surface its text stands on
+        private static readonly Color C_GONE_FRAME = new Color(0.5f, 0.5f, 0.55f);   // a gone card's frame: an image colour, no text
         private static readonly Color C_GOLD = new Color(1f, 0.85f, 0.3f);
         private static readonly Color C_BTN = new Color(0.18f, 0.20f, 0.26f, 0.92f);
         private static readonly Color C_BTNACT = new Color(0.22f, 0.38f, 0.65f, 0.95f);
@@ -55,7 +56,7 @@ namespace CompetitiveRounds
         // The tile IS the server-rendered face (375x525, v22 section 1.6): 236 x 330
         // keeps its 5:7. The text block below is what a tile shows when no face
         // could be had (an api without the renderer, a refused fetch).
-        private const float TILE_W = 236f, TILE_H = 330f;
+        private const float TILE_W = BinderViewRules.TileW, TILE_H = BinderViewRules.TileH;   // 236 x 330 (BINDER-UI-1: one box for both views)
         private const int MAX_PACK_ROWS = 12;
         private const float INTENT_NOT_FOUND_RETIRE_S = 600f;     // design §6: not-found after 10 min = never claimed
         private const char INTENT_SEP = '~';                      // c6: one journal entry per owner, joined by '~'
@@ -64,7 +65,8 @@ namespace CompetitiveRounds
 
         private class Tile
         {
-            public GameObject root, actions, btnDiscard, btnDupes;
+            public GameObject root, actions, btnDiscard, btnDupes, btnTrade;   // btnTrade: BINDER-UI-1 B4, binder cards only
+            public object btnTradeTxt;
             public GameObject face, textBlock;   // exactly one of the two is active
             public GameObject faceMarkGO;        // the DISCARDED stamp over a face that is still cached
             public GameObject topBack, topArt;   // the Top card overlay (Sept 14 batch, C3): the real card art over the badge
@@ -72,7 +74,16 @@ namespace CompetitiveRounds
             public int bindSeq;                  // v22 section 5.2: a face answer that misses this paints nothing
             public object txtName, txtTitle, txtL1, txtL2, txtL3, txtL4, txtMark, txtSign, btnDiscardTxt, btnDupesTxt, faceMark;
             public ApiClient.PcPrint print;   // the row's CURRENT binding — callbacks read this, never a captured print (#265)
+            // BINDER-UI-1 T2 ADD1 L1: where this card stands, which decides
+            // whether its large card may offer it (BinderViewRules.CardOffers);
+            // a tile nobody named is Unknown, and Unknown never offers
+            public BinderViewRules.CardFrom from;
             public int dupes;
+            // SETTINGS-R5 H1: the exact other prints of this face the binder
+            // painted with this tile - what its Dupes button discards. Written
+            // only by FillTile, beside the binding that names it; never
+            // re-derived from the collection at the click.
+            public string[] dupeIds = NoIds;
             // item 18: true for the pull strip's five tiles, whose Discard
             // button shards that one card (PcQuickShardRules); false for the
             // binder's, which keep their own Discard. Set once in CreateTile.
@@ -102,6 +113,16 @@ namespace CompetitiveRounds
         private static object txtBinderHdr, txtBinderPage;
         private static GameObject btnPrev, btnNext, btnSort;
         private static object btnSortTxt;
+        // BINDER-UI-1 B1 (Sid, 25 Nov 2026): the binder opens CLEAN at every
+        // game start - a static that every start begins false and nothing
+        // stores - and Show Options brings the options back for the rest of
+        // the run (BinderViewRules.Shows decides each part).
+        private static bool binderOptions;
+        private static GameObject btnOptions;
+        private static object btnOptionsTxt;
+        // B3: whose binder the Binder view shows (null: one's own).
+        private static string viewSubject;
+        private static bool ViewingTheirs { get { return viewSubject != null; } }
         /// <summary>Binder orders (2026-09-13): the header button cycles them.
         /// Position is the leaderboard position printed on the card
         /// (board_rank); a card of a player who was off the board that day
@@ -129,7 +150,10 @@ namespace CompetitiveRounds
         private static Tile[] binderTiles;
         private static GameObject[] binderRows;
         private static int binderPage;
+        private static int binderPerPage = PAGE;   // the page size the page index was counted in (ADD2 E3)
         private static string armedPrintId; private static bool armedDupes; private static float armedAt;
+        private static string armedOpKey;   // SETTINGS-R5 H1: the armed tile's whole operation (DupesKey)
+        private static readonly string[] NoIds = new string[0];
         private static bool discardInFlight; private static readonly List<string> discardQueue = new List<string>();
         // The run latch's give-up (the settings card latch's rule, carried
         // item ii): discardSentAt is when the run's CURRENT step began - a
@@ -289,6 +313,16 @@ namespace CompetitiveRounds
             if (n.Length == 0) return I18n.Tr(p.subject_deleted ? "[deleted]" : "Unnamed player");
             if (n.Length > 24) n = n.Substring(0, 24);
             return n;
+        }
+
+        /// <summary>The name the binder's search reads: the whole name the card's face
+        /// draws (the server fits the full name to the face, not the tile's cut at 24),
+        /// else the same label SafeName gives an empty name.</summary>
+        private static string SearchName(ApiClient.PcPrint p)
+        {
+            if (p == null) return "";
+            string n = p.subject_name ?? "";
+            return n.Length == 0 ? SafeName(p) : n;
         }
 
         private static int RarityOrder(string r) { return BinderSortRules.RarityOrder(r); }
@@ -520,6 +554,11 @@ namespace CompetitiveRounds
             // A fetch still in flight is dropped by its epoch check.
             SettingsCardDrop();
             settingsCardInFlight = false; settingsCardRetryAt = 0f; settingsCardAt = -1000f;
+            // BINDER-UI-1 B3: another player's binder was read for the previous
+            // account; the view goes back to one's own and the match list closes.
+            viewSeq++; viewSubject = null; viewSubjectName = null; viewTheirs = null; viewTheirsError = null; viewTheirsInFlight = false;
+            playerListOpen = false; playerMatches.Clear();
+            devTradesHold = false;   // a look lever's stand-in trades answer never outlives the identity
             // Board row 25: a selection names the previous account's prints,
             // and an answer still in flight is dropped by its epoch check.
             selecting = false; selectedIds.Clear();
@@ -558,6 +597,7 @@ namespace CompetitiveRounds
         internal static void OnOverlayClosed()
         {
             try { HideCardPopup(); } catch { }
+            try { HideConfirm(); } catch { }   // T2-1: the confirm view is a persistent overlay child too
             try { PlayerCardMotion.Stop(); } catch { }   // every overlay stops (S5.7)
             pendingVisit = true; settingsVisited = false;
             tradesEdge.OverlayClosed();   // the Trades view survives a close: the reopen is an entry (TC-L2)
@@ -597,9 +637,11 @@ namespace CompetitiveRounds
             // return inside one throttle window never ran an off-Settings tick,
             // so the visit check stayed disarmed for the second entry.
             if (!onSettings) settingsVisited = false;   // leaving Settings re-arms its one check for the next entry (r6 L12)
+            if (confirmGO != null && (CardPopupOpen || NativeUI.InfoPopupOpen)) confirmCoveredFrame = Time.frameCount;   // T2-1: ConfirmCovered's frame
             tradesEdge.Frame(onTab && view == View.Trades);   // and a frame off the Trades view re-arms its entry read (TC-L2)
             if (danceChoice >= 0) { try { MaybeSendDance(); } catch (Exception ex) { danceChoice = -1; danceInFlight = false; Plugin.Log.LogWarning($"[PC] dance selection threw: {ex.Message}"); } }
             if (onTab || cardPopupTile != null) { try { PlaceTopCards(); } catch { } }   // every frame: the overlays follow the layout and the snapshots (C3)
+            if (onTab) { try { ViewedRetryTick(); } catch { } }   // BINDER-UI-1 B3: their binder asked again after "in-flight"
             // Dance cards playback (design S5.7): every call, before the throttle
             // below -- the clock is real time and the overlays follow the layout.
             try { MotionTick(onTab); }
@@ -694,9 +736,9 @@ namespace CompetitiveRounds
             header.AddComponent<RectTransform>();
             UIFactory.AddHLG(header, spacing: 14, forceExpandH: true);
             UIFactory.AddLE(header, prefH: 32, flexH: 0);
-            UIFactory.CreateText("PcTitle", header.transform, "Player Cards", 22f, C_GOLD, UIFactory.AlignMidLeft, sizeDelta: new Vector2(300, 30));
+            UIFactory.CreateText("PcTitle", header.transform, "Player Cards", 22f, NativeUI.OnSurface(C_GOLD, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(300, 30));
             var sp = new GameObject("PcSp"); sp.transform.SetParent(header.transform, false); sp.AddComponent<RectTransform>(); UIFactory.AddLE(sp, flexW: 1);
-            txtBalance = UIFactory.CreateText("PcBal", header.transform, "", 16f, C_GOLD, UIFactory.AlignMidRight, sizeDelta: new Vector2(420, 30));
+            txtBalance = UIFactory.CreateText("PcBal", header.transform, "", 16f, NativeUI.OnSurface(C_GOLD, BinderModel), UIFactory.AlignMidRight, sizeDelta: new Vector2(420, 30));
             UIFactory.SetBold(txtBalance, true);
 
             // view bar (same shape as the Shop's category bar)
@@ -707,17 +749,17 @@ namespace CompetitiveRounds
             UIFactory.AddLE(bar, prefH: 30, minH: 30, flexH: 0);
             // Four literal sites (c4): a label must sit AT a harvested
             // CreateButton call for the key catalogue to carry it.
-            ViewButton(0, UIFactory.CreateButton("PcView0", bar.transform, "Open Packs", 14f, C_LABEL, C_BTN,
+            ViewButton(0, UIFactory.CreateButton("PcView0", bar.transform, "Open Packs", 14f, NativeUI.OnSurface(C_LABEL, ReadableSurfaces.On(BinderModel, C_BTN.r, C_BTN.g, C_BTN.b, C_BTN.a)), C_BTN,
                 () => { view = (View)0; NativeUI.MarkDirty(); }, sizeDelta: new Vector2(0, 26)));
-            ViewButton(1, UIFactory.CreateButton("PcView1", bar.transform, "Binder", 14f, C_LABEL, C_BTN,
+            ViewButton(1, UIFactory.CreateButton("PcView1", bar.transform, "Binder", 14f, NativeUI.OnSurface(C_LABEL, ReadableSurfaces.On(BinderModel, C_BTN.r, C_BTN.g, C_BTN.b, C_BTN.a)), C_BTN,
                 () => { view = (View)1; NativeUI.MarkDirty(); }, sizeDelta: new Vector2(0, 26)));
-            ViewButton(2, UIFactory.CreateButton("PcView2", bar.transform, "Get packs", 14f, C_LABEL, C_BTN,
+            ViewButton(2, UIFactory.CreateButton("PcView2", bar.transform, "Get packs", 14f, NativeUI.OnSurface(C_LABEL, ReadableSurfaces.On(BinderModel, C_BTN.r, C_BTN.g, C_BTN.b, C_BTN.a)), C_BTN,
                 () => { view = (View)2; NativeUI.MarkDirty(); }, sizeDelta: new Vector2(0, 26)));
-            ViewButton(3, UIFactory.CreateButton("PcView3", bar.transform, "Trades", 14f, C_LABEL, C_BTN,
+            ViewButton(3, UIFactory.CreateButton("PcView3", bar.transform, "Trades", 14f, NativeUI.OnSurface(C_LABEL, ReadableSurfaces.On(BinderModel, C_BTN.r, C_BTN.g, C_BTN.b, C_BTN.a)), C_BTN,
                 () => { view = (View)3; NativeUI.MarkDirty(); }, sizeDelta: new Vector2(0, 26)));
             // hidden until a first view=summary read says the server trades (V8 6.9)
             if (viewBtns[3] != null) viewBtns[3].SetActive(PcTradeRules.TabShown(tradeDiscovery));
-            txtStatus = UIFactory.CreateText("PcStatus", tabRoot.transform, "", 14f, C_LABEL, UIFactory.AlignMidLeft, sizeDelta: new Vector2(1000, 22));
+            txtStatus = UIFactory.CreateText("PcStatus", tabRoot.transform, "", 14f, NativeUI.OnSurface(C_LABEL, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(1000, 22));
 
             BuildOpenView(tabRoot.transform);
             BuildBinderView(tabRoot.transform);
@@ -740,32 +782,32 @@ namespace CompetitiveRounds
             var box1 = UIFactory.CreatePanel("PcDailyBox", c, C_PANEL);
             UIFactory.AddVLG(box1, spacing: 6, padL: 12, padR: 12, padT: 8, padB: 8);
             UIFactory.AddLE(box1, flexH: 0);
-            UIFactory.CreateText("PcDailyHdr", box1.transform, "Free pack", 17f, C_WHITE, UIFactory.AlignMidLeft, sizeDelta: new Vector2(900, 24));
+            UIFactory.CreateText("PcDailyHdr", box1.transform, "Free pack", 17f, NativeUI.OnSurface(C_WHITE, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(900, 24));
             var r1 = new GameObject("PcDailyRow"); r1.transform.SetParent(box1.transform, false); r1.AddComponent<RectTransform>();
             UIFactory.AddHLG(r1, spacing: 12, forceExpandH: true); UIFactory.AddLE(r1, prefH: 30, flexH: 0);
-            btnDaily = UIFactory.CreateButton("PcDailyBtn", r1.transform, "Claim today's free pack", 14f, C_WHITE, C_BUY, ClaimDaily, sizeDelta: new Vector2(260, 28));
+            btnDaily = UIFactory.CreateButton("PcDailyBtn", r1.transform, "Claim today's free pack", 14f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(BinderModel, C_BUY.r, C_BUY.g, C_BUY.b, C_BUY.a)), C_BUY, ClaimDaily, sizeDelta: new Vector2(260, 28));
             btnDailyTxt = UIFactory.GetButtonText(btnDaily);
-            txtDaily = UIFactory.CreateText("PcDailyTxt", r1.transform, "", 14f, C_LABEL, UIFactory.AlignMidLeft, sizeDelta: new Vector2(600, 28));
+            txtDaily = UIFactory.CreateText("PcDailyTxt", r1.transform, "", 14f, NativeUI.OnSurface(C_LABEL, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(600, 28));
 
             // buy
             var box2 = UIFactory.CreatePanel("PcBuyBox", c, C_PANEL);
             UIFactory.AddVLG(box2, spacing: 6, padL: 12, padR: 12, padT: 8, padB: 8);
             UIFactory.AddLE(box2, flexH: 0);
-            UIFactory.CreateText("PcBuyHdr", box2.transform, "Open a pack", 17f, C_WHITE, UIFactory.AlignMidLeft, sizeDelta: new Vector2(900, 24));
+            UIFactory.CreateText("PcBuyHdr", box2.transform, "Open a pack", 17f, NativeUI.OnSurface(C_WHITE, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(900, 24));
             var r2 = new GameObject("PcBuyRow"); r2.transform.SetParent(box2.transform, false); r2.AddComponent<RectTransform>();
             UIFactory.AddHLG(r2, spacing: 12, forceExpandH: true); UIFactory.AddLE(r2, prefH: 30, flexH: 0);
-            btnBuyGold = UIFactory.CreateButton("PcBuyGold", r2.transform, "", 14f, C_WHITE, C_BUY, () => BeginBuy("gold"), sizeDelta: new Vector2(220, 28));
+            btnBuyGold = UIFactory.CreateButton("PcBuyGold", r2.transform, "", 14f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(BinderModel, C_BUY.r, C_BUY.g, C_BUY.b, C_BUY.a)), C_BUY, () => BeginBuy("gold"), sizeDelta: new Vector2(220, 28));
             btnBuyGoldTxt = UIFactory.GetButtonText(btnBuyGold);
-            btnBuyShards = UIFactory.CreateButton("PcBuyShards", r2.transform, "", 14f, C_WHITE, C_BUY, () => BeginBuy("shards"), sizeDelta: new Vector2(220, 28));
+            btnBuyShards = UIFactory.CreateButton("PcBuyShards", r2.transform, "", 14f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(BinderModel, C_BUY.r, C_BUY.g, C_BUY.b, C_BUY.a)), C_BUY, () => BeginBuy("shards"), sizeDelta: new Vector2(220, 28));
             btnBuyShardsTxt = UIFactory.GetButtonText(btnBuyShards);
-            txtPaid = UIFactory.CreateText("PcPaid", r2.transform, "", 13f, C_LABEL, UIFactory.AlignMidLeft, sizeDelta: new Vector2(420, 28));
-            txtPool = UIFactory.CreateText("PcPool", box2.transform, "", 13f, C_DIM, UIFactory.AlignMidLeft, sizeDelta: new Vector2(900, 20));
+            txtPaid = UIFactory.CreateText("PcPaid", r2.transform, "", 13f, NativeUI.OnSurface(C_LABEL, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(420, 28));
+            txtPool = UIFactory.CreateText("PcPool", box2.transform, "", 13f, NativeUI.OnSurface(C_DIM, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(900, 20));
 
             // packs waiting
             packsBox = UIFactory.CreatePanel("PcPacksBox", c, C_PANEL);
             UIFactory.AddVLG(packsBox, spacing: 4, padL: 12, padR: 12, padT: 8, padB: 8);
             UIFactory.AddLE(packsBox, flexH: 0);
-            txtPacksHdr = UIFactory.CreateText("PcPacksHdr", packsBox.transform, "Packs waiting to be opened", 17f, C_WHITE, UIFactory.AlignMidLeft, sizeDelta: new Vector2(900, 24));
+            txtPacksHdr = UIFactory.CreateText("PcPacksHdr", packsBox.transform, "Packs waiting to be opened", 17f, NativeUI.OnSurface(C_WHITE, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(900, 24));
             packRows = new PackRow[MAX_PACK_ROWS];
             for (int i = 0; i < MAX_PACK_ROWS; i++)
             {
@@ -776,9 +818,9 @@ namespace CompetitiveRounds
                 UIFactory.AddHLG(row.root, spacing: 10, forceExpandH: true);
                 UIFactory.AddLE(row.root, prefH: 26, flexH: 0);
                 var r = row;
-                row.btnOpen = UIFactory.CreateButton($"PcPackOpen{i}", row.root.transform, "Open", 13f, C_WHITE, C_BUY,
+                row.btnOpen = UIFactory.CreateButton($"PcPackOpen{i}", row.root.transform, "Open", 13f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(BinderModel, C_BUY.r, C_BUY.g, C_BUY.b, C_BUY.a)), C_BUY,
                     () => { var pk = r.pack; if (pk != null) BeginOpenHeld(pk.pack_id); }, sizeDelta: new Vector2(90, 24));
-                row.txt = UIFactory.CreateText($"PcPackTxt{i}", row.root.transform, "", 13f, C_LABEL, UIFactory.AlignMidLeft, sizeDelta: new Vector2(700, 24));
+                row.txt = UIFactory.CreateText($"PcPackTxt{i}", row.root.transform, "", 13f, NativeUI.OnSurface(C_LABEL, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(700, 24));
                 row.root.SetActive(false);
                 packRows[i] = row;
             }
@@ -794,7 +836,7 @@ namespace CompetitiveRounds
             hdrRow.AddComponent<RectTransform>();
             UIFactory.AddHLG(hdrRow, spacing: 8, forceExpandH: false);
             UIFactory.AddLE(hdrRow, prefH: 26, minH: 26, flexH: 0);
-            txtLastHdr = UIFactory.CreateText("PcLastHdr", hdrRow.transform, "Your packs", 17f, C_WHITE, UIFactory.AlignMidLeft, sizeDelta: new Vector2(700, 24));
+            txtLastHdr = UIFactory.CreateText("PcLastHdr", hdrRow.transform, "Your packs", 17f, NativeUI.OnSurface(C_WHITE, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(700, 24));
             UIFactory.SetOverflowMode(txtLastHdr, 2); UIFactory.SetWordWrap(txtLastHdr, false);
             var hdrGO = (txtLastHdr as Component)?.gameObject;
             if (hdrGO != null) UIFactory.AddLE(hdrGO, flexW: 1);
@@ -802,7 +844,7 @@ namespace CompetitiveRounds
             // yours, in one server transaction (two clicks: the first names the
             // total and any card that is your only copy). CreateButton routes
             // the click through ClickGuard.
-            btnShardPack = UIFactory.CreateButton("PcShardPack", hdrRow.transform, "", 12f, C_WHITE, C_DANGER, OnShardPackClick, sizeDelta: new Vector2(170, 22));
+            btnShardPack = UIFactory.CreateButton("PcShardPack", hdrRow.transform, "", 12f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(BinderModel, C_DANGER.r, C_DANGER.g, C_DANGER.b, C_DANGER.a)), C_DANGER, OnShardPackClick, sizeDelta: new Vector2(170, 22));
             btnShardPackTxt = UIFactory.GetButtonText(btnShardPack);
             if (btnShardPackTxt != null) { UIFactory.SetOverflowMode(btnShardPackTxt, 2); UIFactory.SetWordWrap(btnShardPackTxt, false); }
             btnShardPack.SetActive(false);
@@ -810,13 +852,13 @@ namespace CompetitiveRounds
             // duplicates, one live copy of every exact face kept, through the
             // same batch route (two clicks; CreateButton routes the click
             // through ClickGuard). Up only when the pack holds a duplicate.
-            btnShardDupes = UIFactory.CreateButton("PcShardDupes", hdrRow.transform, "", 12f, C_WHITE, C_DANGER, OnShardDupesClick, sizeDelta: new Vector2(150, 22));
+            btnShardDupes = UIFactory.CreateButton("PcShardDupes", hdrRow.transform, "", 12f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(BinderModel, C_DANGER.r, C_DANGER.g, C_DANGER.b, C_DANGER.a)), C_DANGER, OnShardDupesClick, sizeDelta: new Vector2(150, 22));
             btnShardDupesTxt = UIFactory.GetButtonText(btnShardDupes);
             if (btnShardDupesTxt != null) { UIFactory.SetOverflowMode(btnShardDupesTxt, 2); UIFactory.SetWordWrap(btnShardDupesTxt, false); }
             btnShardDupes.SetActive(false);
-            btnHistOlder = UIFactory.CreateButton("PcHistOlder", hdrRow.transform, "< Older", 12f, C_WHITE, C_BTN, () => PageHistory(+1), sizeDelta: new Vector2(76, 22));
-            txtHistPos = UIFactory.CreateText("PcHistPos", hdrRow.transform, "", 13f, C_LABEL, UIFactory.AlignMidCenter, sizeDelta: new Vector2(120, 22));
-            btnHistNewer = UIFactory.CreateButton("PcHistNewer", hdrRow.transform, "Newer >", 12f, C_WHITE, C_BTN, () => PageHistory(-1), sizeDelta: new Vector2(76, 22));
+            btnHistOlder = UIFactory.CreateButton("PcHistOlder", hdrRow.transform, "< Older", 12f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(BinderModel, C_BTN.r, C_BTN.g, C_BTN.b, C_BTN.a)), C_BTN, () => PageHistory(+1), sizeDelta: new Vector2(76, 22));
+            txtHistPos = UIFactory.CreateText("PcHistPos", hdrRow.transform, "", 13f, NativeUI.OnSurface(C_LABEL, BinderModel), UIFactory.AlignMidCenter, sizeDelta: new Vector2(120, 22));
+            btnHistNewer = UIFactory.CreateButton("PcHistNewer", hdrRow.transform, "Newer >", 12f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(BinderModel, C_BTN.r, C_BTN.g, C_BTN.b, C_BTN.a)), C_BTN, () => PageHistory(-1), sizeDelta: new Vector2(76, 22));
             foreach (var o in new[] { UIFactory.GetButtonText(btnHistOlder), UIFactory.GetButtonText(btnHistNewer), txtHistPos })
                 if (o != null) { UIFactory.SetOverflowMode(o, 2); UIFactory.SetWordWrap(o, false); }
             lastStrip = new GameObject("PcLastStrip");
@@ -827,7 +869,7 @@ namespace CompetitiveRounds
             revealTiles = new Tile[REVEAL_TILES];
             // Item 18: the strip's tiles carry the binder's action row, and its
             // Discard shards that one card (OnQuickShardClick).
-            for (int i = 0; i < REVEAL_TILES; i++) revealTiles[i] = CreateTile(lastStrip.transform, "PcRv" + i, true, true);
+            for (int i = 0; i < REVEAL_TILES; i++) { revealTiles[i] = CreateTile(lastStrip.transform, "PcRv" + i, true, true); revealTiles[i].from = BinderViewRules.CardFrom.Reveal; }
         }
 
         private static void BuildBinderView(Transform parent)
@@ -837,19 +879,44 @@ namespace CompetitiveRounds
             binderRoot.AddComponent<RectTransform>();
             UIFactory.AddVLG(binderRoot, spacing: 6);
             UIFactory.AddLE(binderRoot, flexH: 1);
+            // BINDER-UI-1: two rows above the cards. The first: the header line
+            // and Show Options. The second: the search boxes, the page arrows
+            // with the page line, and Sort (options only) at the far end, so
+            // nothing left of it moves when it comes or goes. Both rows keep
+            // their height in both views: the cards below never move.
             var hdr = new GameObject("PcBHdr"); hdr.transform.SetParent(binderRoot.transform, false); hdr.AddComponent<RectTransform>();
-            UIFactory.AddHLG(hdr, spacing: 10, forceExpandH: true); UIFactory.AddLE(hdr, prefH: 28, flexH: 0);
-            txtBinderHdr = UIFactory.CreateText("PcBHdrTxt", hdr.transform, "", 15f, C_WHITE, UIFactory.AlignMidLeft, sizeDelta: new Vector2(520, 26));
-            btnPrev = UIFactory.CreateButton("PcBPrev", hdr.transform, "<", 14f, C_WHITE, C_BTN, BinderPrev, sizeDelta: new Vector2(40, 24));
-            txtBinderPage = UIFactory.CreateText("PcBPage", hdr.transform, "", 13f, C_LABEL, UIFactory.AlignMidCenter, sizeDelta: new Vector2(160, 24));
-            btnNext = UIFactory.CreateButton("PcBNext", hdr.transform, ">", 14f, C_WHITE, C_BTN, BinderNext, sizeDelta: new Vector2(40, 24));
-            var sp = new GameObject("PcBSp"); sp.transform.SetParent(hdr.transform, false); sp.AddComponent<RectTransform>(); UIFactory.AddLE(sp, flexW: 1);
-            btnSort = UIFactory.CreateButton("PcBSort", hdr.transform, "", 13f, C_WHITE, C_BTN, CycleSort, sizeDelta: new Vector2(220, 24));
+            UIFactory.AddHLG(hdr, spacing: 10, forceExpandH: true); UIFactory.AddLE(hdr, prefH: 28, minH: 28, flexH: 0);
+            txtBinderHdr = UIFactory.CreateText("PcBHdrTxt", hdr.transform, "", 15f, NativeUI.OnSurface(C_WHITE, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(520, 26));
+            UIFactory.SetOverflowMode(txtBinderHdr, 2); UIFactory.SetWordWrap(txtBinderHdr, false);
+            var hsp = new GameObject("PcBHSp"); hsp.transform.SetParent(hdr.transform, false); hsp.AddComponent<RectTransform>(); UIFactory.AddLE(hsp, flexW: 1);
+            // B3: the one button back to one's own binder (only on another's).
+            btnOwnBinder = BoldBtn(UIFactory.CreateButton("PcBOwn", hdr.transform, "My binder", 13f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(BinderModel, C_BTN.r, C_BTN.g, C_BTN.b, C_BTN.a)), C_BTN, BackToOwnBinder, sizeDelta: new Vector2(130, 24)));
+            HoldForms(btnOwnBinder, UIFactory.GetButtonText(btnOwnBinder), 16f, "My binder");
+            btnOwnBinder.SetActive(false);
+            btnOptions =BoldBtn(UIFactory.CreateButton("PcBOpts", hdr.transform, "Show Options", 13f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(BinderModel, C_BTN.r, C_BTN.g, C_BTN.b, C_BTN.a)), C_BTN, OnOptionsClick, sizeDelta: new Vector2(150, 24)));
+            btnOptionsTxt = UIFactory.GetButtonText(btnOptions);
+            HoldForms(btnOptions, btnOptionsTxt, 16f, "Show Options", "Hide Options");
+            var bar = new GameObject("PcBBar"); bar.transform.SetParent(binderRoot.transform, false); bar.AddComponent<RectTransform>();
+            UIFactory.AddHLG(bar, spacing: 10, forceExpandH: true); UIFactory.AddLE(bar, prefH: 28, minH: 28, flexH: 0);
+            // B2: the card search's anchor; the field itself is the mod's IMGUI
+            // text field painted over it (CompetitiveUI.DrawBinderSearch).
+            cardSearchAnchor = UIFactory.CreatePanel("PcBCardSearch", bar.transform, new Color(0f, 0f, 0f, 0f));
+            UIFactory.AddLE(cardSearchAnchor, prefW: 220, minW: 220, prefH: 24, minH: 24, flexW: 0, flexH: 0);
+            // B3: the player search, NEXT TO the card search (its own IMGUI
+            // field and match list, CompetitiveUI.DrawBinderPlayerSearch).
+            playerSearchAnchor = UIFactory.CreatePanel("PcBPlayerSearch", bar.transform, new Color(0f, 0f, 0f, 0f));
+            UIFactory.AddLE(playerSearchAnchor, prefW: 220, minW: 220, prefH: 24, minH: 24, flexW: 0, flexH: 0);
+            btnPrev =BoldBtn(UIFactory.CreateButton("PcBPrev", bar.transform, "<", 14f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(BinderModel, C_BTN.r, C_BTN.g, C_BTN.b, C_BTN.a)), C_BTN, BinderPrev, sizeDelta: new Vector2(40, 24)));
+            txtBinderPage = Bold(UIFactory.CreateText("PcBPage", bar.transform, "", 13f, NativeUI.OnSurface(C_LABEL, BinderModel), UIFactory.AlignMidCenter, sizeDelta: new Vector2(160, 24)));
+            btnNext = BoldBtn(UIFactory.CreateButton("PcBNext", bar.transform, ">", 14f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(BinderModel, C_BTN.r, C_BTN.g, C_BTN.b, C_BTN.a)), C_BTN, BinderNext, sizeDelta: new Vector2(40, 24)));
+            var sp = new GameObject("PcBSp"); sp.transform.SetParent(bar.transform, false); sp.AddComponent<RectTransform>(); UIFactory.AddLE(sp, flexW: 1);
+            btnSort = BoldBtn(UIFactory.CreateButton("PcBSort", bar.transform, "", 13f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(BinderModel, C_BTN.r, C_BTN.g, C_BTN.b, C_BTN.a)), C_BTN, CycleSort, sizeDelta: new Vector2(220, 24)));
             btnSortTxt = UIFactory.GetButtonText(btnSort);
             if (btnSortTxt != null) { UIFactory.SetOverflowMode(btnSortTxt, 2); UIFactory.SetWordWrap(btnSortTxt, false); }
 
-            var sv = UIFactory.CreateScrollView("PcBSV", binderRoot.transform, spacing: 8);
+            var sv = UIFactory.CreateScrollView("PcBSV", binderRoot.transform, spacing: BINDER_ROW_GAP);
             UIFactory.AddLE(sv.scrollGO, flexH: 1);
+            binderScrollGO = sv.scrollGO; binderFitH = -1f; binderFitRows = -1; binderTileW = TILE_W; binderTileH = TILE_H;
             binderRows = new GameObject[BINDER_ROWS];
             binderTiles = new Tile[PAGE];
             for (int r = 0; r < BINDER_ROWS; r++)
@@ -861,11 +928,15 @@ namespace CompetitiveRounds
                 UIFactory.AddLE(row, prefH: TILE_H, minH: TILE_H, flexH: 0);
                 binderRows[r] = row;
                 for (int k = 0; k < TILES_PER_ROW; k++)
+                {
                     binderTiles[r * TILES_PER_ROW + k] = CreateTile(row.transform, $"PcB{r}_{k}", true);
+                    binderTiles[r * TILES_PER_ROW + k].from = BinderViewRules.CardFrom.Binder;
+                }
             }
+            BuildTray(binderRoot.transform);
             // Click-to-view (2026-09-13): the tiles have no View button; the
             // picture and the text block open the card, and this line says so.
-            txtBinderHint = UIFactory.CreateText("PcBHint", binderRoot.transform, "Click a card to view it", 12f, C_DIM, UIFactory.AlignMidCenter, sizeDelta: new Vector2(600, 18));
+            txtBinderHint = UIFactory.CreateText("PcBHint", binderRoot.transform, "Click a card to view it", 12f, NativeUI.OnSurface(C_DIM, BinderModel), UIFactory.AlignMidCenter, sizeDelta: new Vector2(600, 18));
             // Board row 25: a row below it carries Select (a click then picks a
             // card instead of opening it; the line above gives way to this
             // row's own line saying so) and Shard selected, which shards the
@@ -873,16 +944,231 @@ namespace CompetitiveRounds
             var foot = new GameObject("PcBFoot"); foot.transform.SetParent(binderRoot.transform, false); foot.AddComponent<RectTransform>();
             UIFactory.AddHLG(foot, spacing: 10, forceExpandH: false); UIFactory.AddLE(foot, prefH: 24, minH: 24, flexH: 0);
             UIFactory.SetHLGChildAlignMiddle(foot);
-            txtBinderSelHint = UIFactory.CreateText("PcBSelHint", foot.transform, "", 12f, C_DIM, UIFactory.AlignMidLeft, sizeDelta: new Vector2(600, 18));
+            txtBinderSelHint = UIFactory.CreateText("PcBSelHint", foot.transform, "", 12f, NativeUI.OnSurface(C_DIM, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(600, 18));
             var hintGO = (txtBinderSelHint as Component)?.gameObject;
             if (hintGO != null) UIFactory.AddLE(hintGO, flexW: 1);
-            btnSelect = UIFactory.CreateButton("PcBSelect", foot.transform, "Select", 12f, C_WHITE, C_BTN, OnSelectClick, sizeDelta: new Vector2(140, 22));
+            btnSelect = UIFactory.CreateButton("PcBSelect", foot.transform, "Select", 12f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(BinderModel, C_BTN.r, C_BTN.g, C_BTN.b, C_BTN.a)), C_BTN, OnSelectClick, sizeDelta: new Vector2(140, 22));
             btnSelectTxt = UIFactory.GetButtonText(btnSelect);
-            btnShardSel = UIFactory.CreateButton("PcBShardSel", foot.transform, "", 12f, C_WHITE, C_DANGER, OnShardSelectedClick, sizeDelta: new Vector2(200, 22));
+            btnShardSel = UIFactory.CreateButton("PcBShardSel", foot.transform, "", 12f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(BinderModel, C_DANGER.r, C_DANGER.g, C_DANGER.b, C_DANGER.a)), C_DANGER, OnShardSelectedClick, sizeDelta: new Vector2(200, 22));
             btnShardSelTxt = UIFactory.GetButtonText(btnShardSel);
             foreach (var o in new[] { btnSelectTxt, btnShardSelTxt })
                 if (o != null) { UIFactory.SetOverflowMode(o, 2); UIFactory.SetWordWrap(o, false); }
             btnShardSel.SetActive(false);
+        }
+
+        private const float BINDER_ROW_GAP = 8f;   // the binder scroll's row spacing
+        private static GameObject binderScrollGO;
+        private static float binderFitH = -1f, binderTileW = TILE_W, binderTileH = TILE_H;
+        private static int binderFitRows = -1;
+
+        /// <summary>T2-4 (ADD2 E1): the binder's rows stand whole without a
+        /// scroll when the page's height allows it at most 5 per cent smaller
+        /// (BinderViewRules.FitTile: the box shrinks with its shape kept, every
+        /// card alike in both views); else the full box stands and the page
+        /// scrolls, as in 1.41.0. One log line per change of height or rows
+        /// gives the numbers.</summary>
+        private static void FitBinderTiles(int rows)
+        {
+            if (binderScrollGO == null || binderTiles == null) return;
+            float vh = 0f;
+            try { var rt = binderScrollGO.GetComponent<RectTransform>(); if (rt != null) vh = rt.rect.height; } catch { }
+            if (vh <= 0f || (Mathf.Abs(vh - binderFitH) < 0.5f && rows == binderFitRows)) return;
+            binderFitH = vh; binderFitRows = rows;
+            float w, h; bool fits;
+            BinderViewRules.FitTile(vh, rows, BINDER_ROW_GAP, 0f, 0.95f, out w, out h, out fits);
+            float need = rows * TILE_H + (rows - 1) * BINDER_ROW_GAP;
+            Plugin.Log.LogInfo("[PC] binder fit viewport_h=" + vh.ToString("F0") + " rows=" + rows + " need_h=" + need.ToString("F0")
+                + " tile=" + w.ToString("F0") + "x" + h.ToString("F0") + " scale=" + (h / TILE_H).ToString("F3") + " whole_rows=" + (fits ? 1 : 0)
+                + (fits ? "" : " short_by_pct=" + ((1f - (vh - (rows - 1) * BINDER_ROW_GAP) / rows / TILE_H) * 100f).ToString("F1") + " (full box kept, the page scrolls)"));
+            if (w == binderTileW && h == binderTileH) return;
+            binderTileW = w; binderTileH = h;
+            foreach (var t in binderTiles)
+                if (t != null && t.root != null) { UIFactory.SetPrefW(t.root, w); UIFactory.SetMinW(t.root, w); UIFactory.SetPrefH(t.root, h); UIFactory.SetMinH(t.root, h); }
+            if (binderRows != null)
+                foreach (var row in binderRows) if (row != null) { UIFactory.SetPrefH(row, h); UIFactory.SetMinH(row, h); }
+        }
+
+        /// <summary>BINDER-UI-1 (the lane's longest-form rule): a box holds the
+        /// widest of every catalogue form of the English sources given
+        /// (I18n.AllForms), each measured by the label's own TMP settings as the
+        /// label draws it (bold, in b tags), two pixels over plus the pad; that
+        /// width becomes the box's preferred and minimum width when it is wider
+        /// than the built one. A measurement that is not available (0) leaves
+        /// the built width.</summary>
+        private static float HoldForms(GameObject box, object label, float pad, params string[] english)
+        {
+            if (box == null || label == null || english == null) return 0f;
+            float w = 0f;
+            foreach (var e in english)
+                foreach (var f in I18n.AllForms(e))
+                    w = Mathf.Max(w, UIFactory.MeasureTextWidth(label, "<b>" + f + "</b>"));
+            if (w <= 0f) return 0f;
+            w = Mathf.Ceil(w) + 2f + pad;
+            if (UIFactory.tLE == null) return w;
+            var le = box.GetComponent(UIFactory.tLE);
+            float built = 0f;
+            try { var pw = UIFactory.tLE.GetProperty("preferredWidth"); if (le != null && pw != null) built = (float)pw.GetValue(le, null); } catch { }
+            if (w > built) { UIFactory.SetPrefW(box, w); UIFactory.SetMinW(box, w); }
+            return w;
+        }
+
+        /// <summary>B1: Show Options / Hide Options. Hiding the options ends
+        /// Select mode and drops an armed Discard or Dupes
+        /// (BinderViewRules.KeepsHiddenState), so in the clean view a click on
+        /// a card always opens it and no hidden arm acts later. While a Shard
+        /// request is in flight the button waits for its answer: the selection
+        /// it was sent with stays as it was, and the press changes nothing.</summary>
+        private static void OnOptionsClick()
+        {
+            if (shardInFlight) return;
+            binderOptions = !binderOptions;
+            if (!BinderViewRules.KeepsHiddenState(binderOptions))
+            {
+                if (selecting) { selecting = false; selectedIds.Clear(); armedShard = null; }
+                armedPrintId = null; armedDupes = false; armedOpKey = null;
+            }
+            Plugin.Log.LogInfo("[PC] binder options " + (binderOptions ? "shown" : "hidden"));
+            NativeUI.MarkDirty();
+        }
+
+        // ── B3: the player search and another player's binder ─────────────
+
+        private static GameObject playerSearchAnchor;
+        private static readonly BinderViewRules.SearchClock playerClock = new BinderViewRules.SearchClock();
+        private static readonly List<ApiClient.PlayerSearchResult> playerMatches = new List<ApiClient.PlayerSearchResult>();
+        private static bool playerListOpen;
+        private static int playerListFrame = -10;
+        private static ApiClient.PcCollection viewTheirs;
+        private static string viewSubjectName, viewTheirsError;
+        private static bool viewTheirsInFlight;
+        private static int viewSeq;
+        private static float viewRetryAt;
+        private static GameObject btnOwnBinder;
+
+        internal static Rect PlayerSearchScreenRect() { return AnchorScreenRect(playerSearchAnchor); }
+        internal static string PlayerSearchText { get { return playerClock.Typed; } }
+        internal static List<ApiClient.PlayerSearchResult> PlayerMatches { get { return playerMatches; } }
+
+        /// <summary>The field's text this frame (CompetitiveUI.DrawBinderPlayerSearch).
+        /// The clock decides when to ask: once typing has rested (keys typed slower than the rest each ask).</summary>
+        internal static void PlayerSearchTyped(string text)
+        {
+            if (text != null && text.Length > BinderViewRules.QueryMax) text = text.Substring(0, BinderViewRules.QueryMax);
+            playerClock.Type(text, Time.unscaledTime);
+            if (!playerClock.ResultsStand && text != null && text.Trim().Length < BinderViewRules.PlayerQueryMin) playerListOpen = false;
+            string q; int ask;
+            if (!playerClock.Due(Time.unscaledTime, out q, out ask)) return;
+            Plugin.Log.LogInfo("[PC] binder player search asked (" + q.Length + " characters, ask " + ask + ")");
+            int ep = uiEpoch;
+            try
+            {
+                ApiClient.SearchPlayers(q, (ok, list) =>
+                {
+                    if (ep != uiEpoch) return;
+                    if (!playerClock.Accept(ask)) { Plugin.Log.LogInfo("[PC] binder player search answer " + ask + " dropped (a newer ask stands)"); return; }
+                    playerMatches.Clear();
+                    // ADD 1, note 1: the search answers deleted accounts too, under
+                    // an id that is not a Steam id; the list shows none of them
+                    if (ok && list != null) foreach (var m in list) if (m != null && BinderViewRules.IsSteamId(m.steam_id)) playerMatches.Add(m);
+                    playerListOpen = true;
+                    NativeUI.MarkDirty();
+                });
+            }
+            catch (Exception ex) { Plugin.Log.LogWarning("[PC] binder player search failed: " + ex.Message); }
+        }
+
+        /// <summary>The match list is drawn (CompetitiveUI marks each frame it
+        /// draws it): while it stands it owns the clicks (a click beside it only
+        /// closes it), so no card or button under it acts. A list not drawn for
+        /// a frame owns nothing, so it can never hold the page.</summary>
+        internal static void PlayerListDrawn() { playerListFrame = Time.frameCount; }
+        internal static bool PlayerListShows { get { return playerListOpen && playerClock.ResultsStand && BinderFieldsShown; } }
+        internal static bool PlayerListOwnsInput { get { return playerListOpen && Time.frameCount - playerListFrame <= 1; } }
+        internal static void ClosePlayerList() { if (playerListOpen) { playerListOpen = false; NativeUI.MarkDirty(); } }
+        /// <summary>A click into the field brings the standing answer back.</summary>
+        internal static void ReopenPlayerList() { if (!playerListOpen && playerClock.ResultsStand) playerListOpen = true; }
+
+        /// <summary>A match picked: that player's binder in the same view. One's
+        /// own id opens one's own binder.</summary>
+        internal static void OpenTheirBinder(string steamId, string name)
+        {
+            playerListOpen = false;
+            var id = LocalId();
+            if (id == null || string.IsNullOrEmpty(steamId)) return;
+            if (steamId == id) { BackToOwnBinder(); return; }
+            viewSeq++;
+            viewSubject = steamId;
+            viewSubjectName = string.IsNullOrEmpty(name) ? null : name;
+            viewTheirs = null; viewTheirsError = null; viewTheirsInFlight = false; viewRetryAt = 0f;
+            view = View.Binder; binderPage = 0;
+            // their binder offers no Select, no Discard and no Dupes: nothing
+            // of one's own stays armed or picked behind it
+            if (!shardInFlight) { selecting = false; selectedIds.Clear(); armedShard = null; }
+            armedPrintId = null; armedDupes = false; armedOpKey = null;
+            Plugin.Log.LogInfo("[PC] binder: another player's binder asked");
+            FetchViewed(id, viewSeq);
+            NativeUI.MarkDirty();
+        }
+
+        /// <summary>The one button back to one's own binder.</summary>
+        internal static void BackToOwnBinder()
+        {
+            viewSeq++;
+            viewSubject = null; viewSubjectName = null; viewTheirs = null; viewTheirsError = null; viewTheirsInFlight = false;
+            view = View.Binder; binderPage = 0;
+            NativeUI.MarkDirty();
+        }
+
+        /// <summary>Their binder through /pc/collection?subject= (the same read
+        /// the proposal used). One request in flight at a time across the
+        /// client: an answer of "in-flight" asks again a second later
+        /// (MaybeTick); an answer for a binder no longer on show is dropped.</summary>
+        private static void FetchViewed(string id, int seq)
+        {
+            if (seq != viewSeq || viewSubject == null || id == null) return;
+            viewTheirsInFlight = true;
+            int ep = uiEpoch; string subject = viewSubject;
+            ApiClient.FetchPcCollectionOf(id, subject, (ok, resp) =>
+            {
+                if (ep != uiEpoch || seq != viewSeq) return;
+                viewTheirsInFlight = false;
+                if (!ok && resp == "in-flight") { viewRetryAt = Time.unscaledTime + 1f; return; }
+                if (ok)
+                {
+                    var col = ApiClient.ParsePcCollection(resp);
+                    if (col == null) viewTheirsError = "parse";
+                    else
+                    {
+                        viewTheirs = col; viewTheirsError = null;
+                        if (!string.IsNullOrEmpty(col.owner_name)) viewSubjectName = col.owner_name;   // the server's render name
+                    }
+                }
+                else viewTheirsError = BinderViewRules.ViewedError(resp, ApiClient.PcTradeErrorCode(resp));
+                Plugin.Log.LogInfo("[PC] binder: another player's binder ok=" + (viewTheirs != null ? 1 : 0) + " code=" + (viewTheirsError ?? "-")
+                    + " prints=" + (viewTheirs != null ? viewTheirs.prints.Count : 0));
+                NativeUI.MarkDirty();
+            });
+        }
+
+        /// <summary>The asked-again read of their binder (MaybeTick, every frame
+        /// the tab is up): only after an "in-flight" answer set its time.</summary>
+        private static void ViewedRetryTick()
+        {
+            if (viewSubject == null || viewTheirs != null || viewTheirsError != null || viewTheirsInFlight || viewRetryAt <= 0f) return;
+            if (Time.unscaledTime < viewRetryAt) return;
+            viewRetryAt = 0f;
+            FetchViewed(LocalId(), viewSeq);
+        }
+
+        /// <summary>The name a their-binder line shows, cut as SafeName cuts: the
+        /// binder's own name, else the proposal's when the binder is of the player
+        /// the proposal is to (the tray's Open passes no name), else "Unnamed player".</summary>
+        private static string ViewedName()
+        {
+            string n = !string.IsNullOrEmpty(viewSubjectName) ? viewSubjectName
+                     : (viewSubject != null && viewSubject == composeTo && !string.IsNullOrEmpty(composeToName) ? composeToName
+                     : I18n.Tr("Unnamed player"));
+            return n.Length > 24 ? n.Substring(0, 24) : n;
         }
 
         private static void BuildInfoView(Transform parent)
@@ -897,7 +1183,7 @@ namespace CompetitiveRounds
             var box = UIFactory.CreatePanel("PcInfoBox", sv.content.transform, C_PANEL);
             UIFactory.AddVLG(box, spacing: 6, padL: 14, padR: 14, padT: 10, padB: 10);
             UIFactory.AddLE(box, flexH: 0);
-            txtInfo = UIFactory.CreateText("PcInfoTxt", box.transform, "", 14f, C_LABEL, UIFactory.AlignTopLeft, sizeDelta: new Vector2(960, 40));
+            txtInfo = UIFactory.CreateText("PcInfoTxt", box.transform, "", 14f, NativeUI.OnSurface(C_LABEL, BinderModel), UIFactory.AlignTopLeft, sizeDelta: new Vector2(960, 40));
             UIFactory.SetWordWrap(txtInfo, true);       // the Info article body's shape: wrap + auto height
             UIFactory.SetTextAutoHeight(txtInfo, 40f);   // scroll content: auto height, no baked floor (#449)
         }
@@ -907,10 +1193,15 @@ namespace CompetitiveRounds
             var t = new Tile();
             t.quickSurface = quickSurface;
             t.root = UIFactory.CreatePanel(name, parent, FrameColor("common", false));
-            UIFactory.AddVLG(t.root, spacing: 0, padL: 3, padR: 3, padT: 3, padB: 3);
+            // BINDER-UI-1 B1: the frame's padding, the inner padding and the
+            // button row's height are BinderViewRules.Box's, which no view
+            // changes: the clean view takes the frame's colour away and hides
+            // the row's buttons, never the frame or the row.
+            const int fp = (int)BinderViewRules.FramePad, ipx = (int)BinderViewRules.InnerPadX, ipy = (int)BinderViewRules.InnerPadY;
+            UIFactory.AddVLG(t.root, spacing: 0, padL: fp, padR: fp, padT: fp, padB: fp);
             UIFactory.AddLE(t.root, prefW: TILE_W, minW: TILE_W, prefH: TILE_H, minH: TILE_H, flexW: 0, flexH: 0);
             var inner = UIFactory.CreatePanel(name + "_in", t.root.transform, C_CARD);
-            UIFactory.AddVLG(inner, spacing: 1, padL: 6, padR: 6, padT: 4, padB: 4);
+            UIFactory.AddVLG(inner, spacing: 1, padL: ipx, padR: ipx, padT: ipy, padB: ipy);
             UIFactory.AddLE(inner, flexH: 1);
             // The face slot: an Image the fetched sprite is set on, aspect-preserving
             // and click-through (the tile's own buttons keep every click).
@@ -931,9 +1222,10 @@ namespace CompetitiveRounds
             // Created BEFORE the stamp so the stamp stays on top.
             t.topBack = CreatePanelCentred(name + "_tcb", t.face.transform, C_BADGE_DARK);
             t.topArt = CreatePanelCentred(name + "_tca", t.face.transform, Color.white);
+            RowDigest.Volatile(t.topBack); RowDigest.Volatile(t.topArt);   // SETTINGS-R6 G21-volatile: arrives asynchronously; the print is the tile's binding
             // The DISCARDED stamp: a centred label over the picture, shown for
             // a discarded print whose face is showing.
-            t.faceMark = UIFactory.CreateText(name + "_fm", t.face.transform, "", 14f, C_WARN, UIFactory.AlignMidCenter, sizeDelta: new Vector2(TILE_W - 24, 40));
+            t.faceMark = UIFactory.CreateText(name + "_fm", t.face.transform, "", 14f, NativeUI.OnSurface(C_WARN, FaceDimModel), UIFactory.AlignMidCenter, sizeDelta: new Vector2(TILE_W - 24, 40));
             UIFactory.SetOverflowMode(t.faceMark, 2); UIFactory.SetWordWrap(t.faceMark, true);
             t.faceMarkGO = (t.faceMark as Component)?.gameObject;
             if (t.faceMarkGO != null) t.faceMarkGO.SetActive(false);
@@ -956,14 +1248,14 @@ namespace CompetitiveRounds
             }
             var tb = t.textBlock.transform;
             float w = TILE_W - 18f;
-            t.txtName = UIFactory.CreateText(name + "_n", tb, "", 15f, C_WHITE, UIFactory.AlignMidLeft, sizeDelta: new Vector2(w, 20));
-            t.txtTitle = UIFactory.CreateText(name + "_t", tb, "", 12f, C_SUB, UIFactory.AlignMidLeft, sizeDelta: new Vector2(w, 16));
-            t.txtL1 = UIFactory.CreateText(name + "_1", tb, "", 12f, C_LABEL, UIFactory.AlignMidLeft, sizeDelta: new Vector2(w, 16));
-            t.txtL2 = UIFactory.CreateText(name + "_2", tb, "", 12f, C_LABEL, UIFactory.AlignMidLeft, sizeDelta: new Vector2(w, 16));
-            t.txtL3 = UIFactory.CreateText(name + "_3", tb, "", 12f, C_LABEL, UIFactory.AlignMidLeft, sizeDelta: new Vector2(w, 16));
-            t.txtL4 = UIFactory.CreateText(name + "_4", tb, "", 11f, C_DIM, UIFactory.AlignMidLeft, sizeDelta: new Vector2(w, 16));
-            t.txtMark = UIFactory.CreateText(name + "_m", tb, "", 12f, C_GOLD, UIFactory.AlignMidLeft, sizeDelta: new Vector2(w, 16));
-            t.txtSign = UIFactory.CreateText(name + "_s", tb, "", 13f, C_SIGN, UIFactory.AlignMidCenter, sizeDelta: new Vector2(w, 18));
+            t.txtName = UIFactory.CreateText(name + "_n", tb, "", 15f, NativeUI.OnSurface(C_WHITE, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(w, 20));
+            t.txtTitle = UIFactory.CreateText(name + "_t", tb, "", 12f, NativeUI.OnSurface(C_SUB, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(w, 16));
+            t.txtL1 = UIFactory.CreateText(name + "_1", tb, "", 12f, NativeUI.OnSurface(C_LABEL, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(w, 16));
+            t.txtL2 = UIFactory.CreateText(name + "_2", tb, "", 12f, NativeUI.OnSurface(C_LABEL, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(w, 16));
+            t.txtL3 = UIFactory.CreateText(name + "_3", tb, "", 12f, NativeUI.OnSurface(C_LABEL, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(w, 16));
+            t.txtL4 = UIFactory.CreateText(name + "_4", tb, "", 11f, NativeUI.OnSurface(C_DIM, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(w, 16));
+            t.txtMark = UIFactory.CreateText(name + "_m", tb, "", 12f, NativeUI.OnSurface(C_GOLD, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(w, 16));
+            t.txtSign = UIFactory.CreateText(name + "_s", tb, "", 13f, NativeUI.OnSurface(C_SIGN, BinderModel), UIFactory.AlignMidCenter, sizeDelta: new Vector2(w, 18));
             // No Truncate at these heights (c4): a taller fallback font (Cyrillic,
             // Greek) must not blank a line — MailUI's rule.
             foreach (var o in new[] { t.txtName, t.txtTitle, t.txtL1, t.txtL2, t.txtL3, t.txtL4, t.txtMark, t.txtSign })
@@ -980,18 +1272,29 @@ namespace CompetitiveRounds
                 UIFactory.AddHLG(t.actions, spacing: 4, forceExpandH: true);
                 // minH as well as prefH: a row with no minimum is the first
                 // thing a layout over budget shrinks to nothing (#449's rule).
-                UIFactory.AddLE(t.actions, prefH: 22, minH: 22, flexH: 0);
+                UIFactory.AddLE(t.actions, prefH: BinderViewRules.RowH, minH: BinderViewRules.RowH, flexH: 0);
                 // The strip's Discard shards the one card through the batch
                 // shard's route (item 18); the binder's keeps its own path.
-                t.btnDiscard = UIFactory.CreateButton(name + "_d", t.actions.transform, "Discard", 11f, C_WHITE, C_DANGER,
+                t.btnDiscard = UIFactory.CreateButton(name + "_d", t.actions.transform, "Discard", 11f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(BinderModel, C_DANGER.r, C_DANGER.g, C_DANGER.b, C_DANGER.a)), C_DANGER,
                     quickSurface ? (UnityEngine.Events.UnityAction)(() => OnQuickShardClick(tile)) : () => OnDiscardClick(tile, false), sizeDelta: new Vector2(76, 20));
                 t.btnDiscardTxt = UIFactory.GetButtonText(t.btnDiscard);
-                t.btnDupes = UIFactory.CreateButton(name + "_dd", t.actions.transform, "", 11f, C_WHITE, C_DANGER, () => OnDiscardClick(tile, true), sizeDelta: new Vector2(84, 20));
+                t.btnDupes = UIFactory.CreateButton(name + "_dd", t.actions.transform, "", 11f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(BinderModel, C_DANGER.r, C_DANGER.g, C_DANGER.b, C_DANGER.a)), C_DANGER, () => OnDiscardClick(tile, true), sizeDelta: new Vector2(84, 20));
                 t.btnDupesTxt = UIFactory.GetButtonText(t.btnDupes);
+                RowDigest.Volatile(t.btnDupes);   // SETTINGS-R7 H2: the copy count and Dupes' shown state; Dupes' own binding (DupesKey) carries count and ids
                 // Masking, never Truncate, on the two labels: the tile's own
                 // text lines opted out above and the buttons had not (c4/c5).
                 foreach (var o in new[] { t.btnDiscardTxt, t.btnDupesTxt })
                     if (o != null) { UIFactory.SetOverflowMode(o, 2); UIFactory.SetWordWrap(o, false); }
+                // BINDER-UI-1 B4: Trade, in the same row as Discard and Dupes, on
+                // a binder card only (the pull strip has none). Its box holds the
+                // longest form of both its labels in every language.
+                if (!quickSurface)
+                {
+                    t.btnTrade = BoldBtn(UIFactory.CreateButton(name + "_tr", t.actions.transform, "Trade", 12f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(BinderModel, C_BUY.r, C_BUY.g, C_BUY.b, C_BUY.a)), C_BUY, () => OnTradeClick(tile), sizeDelta: new Vector2(50, 20)));
+                    t.btnTradeTxt = UIFactory.GetButtonText(t.btnTrade);
+                    HoldForms(t.btnTrade, t.btnTradeTxt, 8f, "Trade", "In trade");
+                    t.btnTrade.SetActive(false);
+                }
                 // the binder's In a trade / Traded badge (V8 6.1), created last so it draws on
                 // top, just above the 22 px action row (root pad 3 + inner pad 4 below that row)
                 AddBadge(t, name + "_bd", TILE_W - 24f, 13f, 3f + 4f + 22f + 4f);
@@ -1027,16 +1330,21 @@ namespace CompetitiveRounds
         {
             var p = t?.print;
             if (p == null) return;
-            if (string.IsNullOrEmpty(p.face_rev)) { ShowCardText(p); return; }
+            // T2 ADD1 L1: the one rule for Offer in a trade beside the large
+            // card, from where the card was opened (every opener reaches here
+            // with its tile; a trade's cards are only viewed)
+            bool offers = BinderViewRules.CardOffers(t.from, ViewingTheirs, view == View.Trades || ConfirmOpen);
+            if (string.IsNullOrEmpty(p.face_rev)) { ShowCardText(p, offers); return; }
             try
             {
                 HideCardPopup();
                 var overlay = NativeUI.OverlayRoot;
-                if (overlay == null) { ShowCardText(p); return; }
+                if (overlay == null) { ShowCardText(p, offers); return; }
                 cardPopupGO = new GameObject("CR_PcCard");
                 cardPopupFrame = Time.frameCount;
                 cardPopupGO.hideFlags = HideFlags.HideAndDontSave;
                 cardPopupGO.transform.SetParent(overlay, false);
+                cardPopupGO.AddComponent<InputSurface>();
                 var rt = cardPopupGO.AddComponent<RectTransform>();
                 rt.anchorMin = Vector2.zero; rt.anchorMax = Vector2.one;
                 rt.offsetMin = Vector2.zero; rt.offsetMax = Vector2.zero;
@@ -1046,8 +1354,9 @@ namespace CompetitiveRounds
                 bdRT.offsetMin = Vector2.zero; bdRT.offsetMax = Vector2.zero;
                 var bdClick = bd.AddComponent<ClickHandler>();
                 bdClick.bypassModalBlock = true;
-                // Not on the frame that opened it: the tile's handler and this
-                // one both poll the same mouse-down (OnTileClick).
+                // Not on the frame that opened it: a press and release inside
+                // one frame reach this handler too if the tile's handler made
+                // it earlier in that frame (OnTileClick).
                 bdClick.onClick = () => { if (Time.frameCount != cardPopupFrame && ClickGuard.Claim(bd)) HideCardPopup(); };
                 var img = UIFactory.CreatePanel("Face", cardPopupGO.transform, C_CARD);
                 var irt = img.GetComponent<RectTransform>();
@@ -1073,12 +1382,12 @@ namespace CompetitiveRounds
                 popupTile.topArt = CreatePanelCentred("TcA", img.transform, Color.white);
                 if (p.discarded)
                 {
-                    var mk = UIFactory.CreateText("TcMark", img.transform, "<b>" + DiscardedLine(p) + "</b>", 30f, C_WARN, UIFactory.AlignMidCenter,
+                    var mk = UIFactory.CreateText("TcMark", img.transform, "<b>" + DiscardedLine(p) + "</b>", 30f, NativeUI.OnSurface(C_WARN, FaceDimModel), UIFactory.AlignMidCenter,
                                                   sizeDelta: new Vector2(h * 0.6f, 80f));
                     UIFactory.SetOverflowMode(mk, 2); UIFactory.SetWordWrap(mk, true);
                 }
                 cardPopupTile = popupTile;
-                MaybeAddOfferButton(p, h);   // card trading (V8 6.1): Offer in a trade
+                MaybeAddOfferButton(p, h, offers);   // card trading (V8 6.1): Offer in a trade, by the rule (L1)
                 int seq = ++cardPopupSeq, ep = uiEpoch, gen = PlayerCardFaces.Generation;
                 var hit = PlayerCardFaces.Cached(p.print_id, p.face_rev, p.face_locale, "card");
                 if (hit != null) { PopupFaceLanded(img, p, hit, popupTile); return; }
@@ -1086,7 +1395,7 @@ namespace CompetitiveRounds
                 PlayerCardFaces.Get(p.print_id, p.face_rev, p.face_locale, "card", spr =>
                 {
                     if (seq != cardPopupSeq || ep != uiEpoch || gen != PlayerCardFaces.Generation) return;
-                    if (spr == null) { HideCardPopup(); ShowCardText(print); return; }
+                    if (spr == null) { HideCardPopup(); ShowCardText(print, offers); return; }
                     if (cardPopupImg != null) PopupFaceLanded(cardPopupImg, print, spr, popupTile);
                 });
             }
@@ -1094,15 +1403,16 @@ namespace CompetitiveRounds
             {
                 Plugin.Log.LogWarning($"[PC] card view failed: {ex.Message}");
                 HideCardPopup();
-                ShowCardText(p);
+                ShowCardText(p, offers);
             }
         }
 
         /// <summary>Click-to-view (2026-09-13). The frame check is the same-frame
-        /// guard: ClickHandler polls the mouse-down, so the backdrop a click
-        /// creates would see the same press in its own Update, and the press
-        /// that closes the popup reaches the tile beneath in the frame the
-        /// modal block lifts.</summary>
+        /// guard for a press and release that land inside ONE frame (a quick
+        /// click at a low frame rate): the backdrop a click creates, or the
+        /// tile beneath a popup that closes in that frame, could otherwise take
+        /// the same gesture in its own Update. A gesture spanning frames cannot
+        /// reach either: ClickHandler records only a press it saw.</summary>
         private static void OnTileClick(Tile t)
         {
             if (t == null || t.print == null || Time.frameCount == cardPopupFrame) return;
@@ -1112,8 +1422,9 @@ namespace CompetitiveRounds
             if (t.click != null) { t.click(t); return; }
             // Board row 25: in Select mode a binder tile (the one with an action
             // row) is picked or dropped instead of opened. The reveal strip's
-            // tiles still open their card.
-            if (selecting && view == View.Binder && t.actions != null) { ToggleSelected(t.print); return; }
+            // tiles still open their card. BINDER-UI-1 B1: only with the options
+            // shown in one's own binder; in the clean view a click always opens.
+            if (view == View.Binder && t.actions != null && BinderViewRules.ClickPicks(selecting, binderOptions, ViewingTheirs)) { ToggleSelected(t.print); return; }
             ShowCard(t);
         }
 
@@ -1179,7 +1490,7 @@ namespace CompetitiveRounds
             return mark;
         }
 
-        private static void ShowCardText(ApiClient.PcPrint p)
+        private static void ShowCardText(ApiClient.PcPrint p, bool offers)
         {
             if (p == null) return;
             string name = SafeName(p);
@@ -1198,13 +1509,39 @@ namespace CompetitiveRounds
             if (p.signed) lines.Add("~ " + name + " ~");
             try { NativeUI.ShowInfoPopupRaw(name, string.Join("\n\n", lines.ToArray())); }
             catch (Exception ex) { Plugin.Log.LogWarning($"[PC] card view failed: {ex.Message}"); }
-            MaybeAddTextOfferButton(p);   // card trading (V8 6.1): the text view offers the card too
+            MaybeAddTextOfferButton(p, offers);   // card trading (V8 6.1): the text view offers the card too, by the rule (L1)
         }
 
-        private static void FillTile(Tile t, ApiClient.PcPrint p, int dupes)
+        /// <summary>SETTINGS-R5 H1: a binder tile's whole operation - the
+        /// print it shows, its copy count and the exact other prints its
+        /// Dupes button discards. The settings drive's witness g21 binds
+        /// through this same function.</summary>
+        internal static string DupesKey(string printId, int dupes, string[] dupeIds)
+        {
+            return printId + "|" + dupes + "|" + string.Join(",", dupeIds ?? NoIds);
+        }
+
+        /// <summary>SETTINGS-R5 H1: what a confirmed Discard or Dupes sends -
+        /// the one print, or exactly the bound other prints of its face;
+        /// nothing here reads the collection.</summary>
+        internal static List<string> DiscardQueueFor(string printId, string[] dupeIds, bool dupes)
+        {
+            var q = new List<string>();
+            if (!dupes) { if (printId != null) q.Add(printId); }
+            else foreach (var o in dupeIds ?? NoIds) if (o != null && o != printId) q.Add(o);
+            return q;
+        }
+
+        private static void FillTile(Tile t, ApiClient.PcPrint p, int dupes, string[] dupeIds)
         {
             if (t == null || t.root == null) return;
-            t.print = p; t.dupes = dupes;
+            // SETTINGS-R2 H2: a release acts only on the card pressed; R4 H1: and
+            // the copy count; R5 H1: and the exact prints its Dupes discards.
+            t.print = p; t.dupes = dupes; t.dupeIds = dupeIds ?? NoIds;
+            // SETTINGS-R6 H4: the tile (its face, text and single Discard) is the
+            // one print; Dupes alone is bound to the set it discards.
+            PoolBinding.Bind(t.root, p != null ? p.print_id : null);
+            if (t.btnDupes != null) PoolBinding.Bind(t.btnDupes, DupesKey(p != null ? p.print_id : null, t.dupes, t.dupeIds));
             t.bindSeq++;
             if (p == null) { ShowTileText(t); t.root.SetActive(false); return; }
             t.root.SetActive(true);
@@ -1231,6 +1568,14 @@ namespace CompetitiveRounds
             // for a tile showing its text block.
             bool picked = selecting && t.actions != null && !t.quickSurface && !p.discarded && selectedIds.Contains(p.print_id);
             if (picked) { UIFactory.SetImageColor(t.root, C_SELECT); mark = I18n.Tr("Selected") + " | " + mark; }
+            // BINDER-UI-1 B1: a binder card's frame keeps its padding in every
+            // view; the clean view takes its colour away (BinderViewRules.FrameAlpha).
+            bool binderTile = t.actions != null && !t.quickSurface;
+            if (binderTile && !BinderViewRules.Shows(BinderViewRules.Part.Frame, binderOptions, ViewingTheirs))
+            {
+                var fc = picked ? C_SELECT : FrameColor(p.rarity, p.foil);
+                UIFactory.SetImageColor(t.root, new Color(fc.r, fc.g, fc.b, BinderViewRules.FrameAlpha(binderOptions, fc.a)));
+            }
             UIFactory.SetTextRaw(t.txtMark, mark);
             if (t.faceMark != null) UIFactory.SetTextRaw(t.faceMark, p.discarded ? "<b>" + DiscardedLine(p) + "</b>" : (picked ? "<b>" + I18n.Tr("Selected") + "</b>" : ""));
             if (t.faceMarkGO != null) t.faceMarkGO.SetActive(p.discarded || picked);
@@ -1266,6 +1611,23 @@ namespace CompetitiveRounds
                     bool armedD = armedPrintId == p.print_id && armedDupes;
                     UIFactory.SetTextRaw(t.btnDupesTxt, armedD ? I18n.Tr("Sure? Discard dupes") : I18n.TrF("Dupes ({0})", dupes - 1));
                 }
+                // BINDER-UI-1 B1: each button stands only where the view lets it
+                // (BinderViewRules.TileButtons) AND its own rule above lets it; the
+                // row itself stays, so the card keeps its place and size.
+                bool vDiscard, vDupes, vTrade;
+                BinderViewRules.TileButtons(binderOptions, ViewingTheirs, t.quickSurface, out vDiscard, out vDupes, out vTrade);
+                if (!vDiscard && t.btnDiscard.activeSelf) t.btnDiscard.SetActive(false);
+                if (!vDupes && t.btnDupes.activeSelf) t.btnDupes.SetActive(false);
+                // B4: Trade where the view lets it, on a card that may be
+                // offered (own: OfferAllowed's rule, the card view's) or asked
+                // for (theirs: not discarded); a card in the proposal says so.
+                if (t.btnTrade != null)
+                {
+                    bool inTray = TrayHolds(p);
+                    bool tradeOn = vTrade && !selecting && !p.discarded && (inTray || ViewingTheirs || OfferAllowed(p));
+                    if (t.btnTrade.activeSelf != tradeOn) t.btnTrade.SetActive(tradeOn);
+                    if (tradeOn) UIFactory.SetText(t.btnTradeTxt, inTray ? "In trade" : "Trade");
+                }
             }
             PaintTileBadge(t, p);   // display only: Discard stays live on a print in a trade (V8 1.2)
         }
@@ -1300,16 +1662,27 @@ namespace CompetitiveRounds
         {
             if (t.face == null) return;
             PlayerCardFaces.SetFace(t.face, spr);
-            t.face.SetActive(true);
-            if (t.textBlock != null) t.textBlock.SetActive(false);
-            PlaceTopCard(t);
+            ClickHandler.FlushRelease();   // SETTINGS-R4 M1: a release this frame is decided before the swap
+            // SETTINGS-R3 M2: a press on the text resolves on the face; R6: the
+            // carried baseline is read after the whole swap, placement included
+            ClickHandler.CarryPress(t.textBlock, t.face, () =>
+            {
+                t.face.SetActive(true);
+                if (t.textBlock != null) t.textBlock.SetActive(false);
+                PlaceTopCard(t);
+            });
         }
 
         private static void ShowTileText(Tile t)
         {
-            if (t.face != null) { PlayerCardFaces.SetFace(t.face, null); t.face.SetActive(false); }
-            if (t.textBlock != null) t.textBlock.SetActive(true);
-            PlaceTopCard(t);
+            ClickHandler.FlushRelease();   // SETTINGS-R4 M1: a release this frame is decided before the swap
+            // SETTINGS-R3 M2: a press on the face resolves on the text; R6: as ShowTileFace
+            ClickHandler.CarryPress(t.face, t.textBlock, () =>
+            {
+                if (t.face != null) { PlayerCardFaces.SetFace(t.face, null); t.face.SetActive(false); }
+                if (t.textBlock != null) t.textBlock.SetActive(true);
+                PlaceTopCard(t);
+            });
         }
 
         // ── the Top card overlay (Sept 14 batch, C3; regeometried for 9a) ────
@@ -1385,6 +1758,21 @@ namespace CompetitiveRounds
         private const float TC_ART_X = 100f / 750f, TC_ART_Y = 651f / 1050f, TC_ART_W = 67f / 750f, TC_ART_H = 94f / 1050f;
         private static readonly Color C_BADGE_DARK = new Color(0.08f, 0.08f, 0.10f, 1f);
         private static readonly Color C_FACE_DIM = new Color(0.42f, 0.42f, 0.48f, 1f);
+        /// <summary>FIX 1 M5: what a stamp on a dimmed face stands on at the lightest: a white pixel times C_FACE_DIM.</summary>
+        private static readonly string FaceDimModel = ReadableSurfaces.HexOf(0.42, 0.42, 0.48);
+        /// <summary>FIX 1B R4: the model every other binder text is lifted against: the binder's lightest text
+        /// surface, a tile's inner C_CARD at 0.97 over the Shard-selected frame (C_SELECT; #173238, relative
+        /// luminance 0.0275, beside the foil legendary tile at 0.0273). FIX 1C C4b: the client rules harness
+        /// (UiPassRulesSelfTest.BinderTexts) lays each surface such a text stands on with its measured value: the
+        /// page, C_PANEL on it (the trades list, the tray, the open view's info panel), C_CARD on the page and on
+        /// C_PANEL (a trade row), every tile and small tile (C_CARD over each frame), and the confirm view (C_PANEL
+        /// on its 0.80 backdrop); it holds that none is lighter than this literal, so a light text lifted to 4.5 to
+        /// 1 here reads 4.5 to 1 or more on each. A button's text is lifted against its button laid on this model.
+        /// Two surfaces are not under it and have their own models: a card's face (FaceDimModel) and the badge
+        /// strip (BadgeModel); the Settings page's texts use NativeUI.SettingsRowModel.</summary>
+        private static readonly string BinderModel = "#173238";
+        /// <summary>FIX 1C C4: the badge strip (black at 0.90) at its lightest, on a white pixel of a face picture.</summary>
+        private static readonly string BadgeModel = "#595959";
 
         /// <summary>An Image child anchored at its parent's centre, click-through,
         /// aspect-preserving, inactive until placed.</summary>
@@ -1483,6 +1871,7 @@ namespace CompetitiveRounds
             if (face == null) return null;
             var go = CreatePanelCentred("DcMo", face.transform, Color.white);
             go.transform.SetAsFirstSibling();
+            RowDigest.Volatile(go);   // SETTINGS-R6 G21-volatile: animates every tick; the print is the tile's binding (witness d9)
             return go;
         }
 
@@ -1637,7 +2026,7 @@ namespace CompetitiveRounds
             if (p == null) return;
             if (PlayerCardFaces.Cached(p.print_id, p.face_rev, p.face_locale, "card") == null)
                 PlayerCardFaces.DevPut(p.print_id, p.face_rev, p.face_locale, "card", DevSprite(FrameColor(p.rarity, false)), 750L * 1050L * 4L);
-            ShowCard(new Tile { print = p });
+            ShowCard(new Tile { print = p, from = BinderViewRules.CardFrom.Binder });   // a binder tile's card (L1)
         }
 
         // ── repaint ──────────────────────────────────────────────────────────
@@ -1655,8 +2044,9 @@ namespace CompetitiveRounds
             PaintTradesLabel();
             for (int i = 0; i < viewBtns.Length; i++)
             {
-                if (viewBtns[i] != null) UIFactory.SetImageColor(viewBtns[i], (int)view == i ? C_BTNACT : C_BTN);
-                if (viewTxts[i] != null) UIFactory.SetColor(viewTxts[i], (int)view == i ? C_WHITE : C_LABEL);
+                Color vb = (int)view == i ? C_BTNACT : C_BTN;   // FIX 1B R4: the tab's text is lifted against its own button
+                if (viewBtns[i] != null) UIFactory.SetImageColor(viewBtns[i], vb);
+                if (viewTxts[i] != null) UIFactory.SetColor(viewTxts[i], NativeUI.OnSurface((int)view == i ? C_WHITE : C_LABEL, ReadableSurfaces.On(BinderModel, vb.r, vb.g, vb.b, vb.a)));
             }
             if (openRoot != null) openRoot.SetActive(view == View.Open);
             if (binderRoot != null) binderRoot.SetActive(view == View.Binder);
@@ -1682,7 +2072,7 @@ namespace CompetitiveRounds
             }
             else status = "";
             UIFactory.SetTextRaw(txtStatus, status);
-            UIFactory.SetColor(txtStatus, sc);
+            UIFactory.SetColor(txtStatus, NativeUI.OnSurface(sc, BinderModel));
 
             if (view == View.Open && me != null) EnsureHistory(id);
             if (pendingHistoryIndex >= 0 && !historyInFlight)
@@ -1695,6 +2085,7 @@ namespace CompetitiveRounds
             else if (view == View.Binder) RefreshBinder(me);
             else if (view == View.Trades) RefreshTrades(id);
             else RefreshInfo(me);
+            RefreshConfirm();   // T2-1: after the tray's pruning, whatever the view under it
         }
 
         private static void RefreshOpen(ApiClient.PcMe me)
@@ -1744,7 +2135,7 @@ namespace CompetitiveRounds
                 {
                     var u = me.unopened[i];
                     var row = packRows[n++];
-                    row.pack = u;
+                    row.pack = u; PoolBinding.Bind(row.root, u.pack_id);
                     row.root.SetActive(true);
                     UIFactory.SetTextRaw(row.txt, PackLabel(u));
                     UIFactory.SetImageColor(row.btnOpen, canAct ? C_BUY : C_BTN);
@@ -1768,14 +2159,14 @@ namespace CompetitiveRounds
                 UIFactory.SetImageColor(btnHistOlder, olderExists && !historyInFlight ? C_BTN : C_PANEL);
                 UIFactory.SetImageColor(btnHistNewer, historyIndex > 0 ? C_BTN : C_PANEL);
                 for (int i = 0; i < revealTiles.Length; i++)
-                    FillTile(revealTiles[i], i < shown.prints.Count ? shown.prints[i] : null, 0);
+                    FillTile(revealTiles[i], i < shown.prints.Count ? shown.prints[i] : null, 0, NoIds);
                 RefreshShardPackButton(shown);
             }
             else if (historyInFlight)
             {
                 UIFactory.SetTextRaw(txtLastHdr, I18n.Tr("Loading your packs..."));
                 UIFactory.SetTextRaw(txtHistPos, "");
-                for (int i = 0; i < revealTiles.Length; i++) FillTile(revealTiles[i], null, 0);
+                for (int i = 0; i < revealTiles.Length; i++) FillTile(revealTiles[i], null, 0, NoIds);
                 RefreshShardPackButton(null);
             }
             else RefreshShardPackButton(null);
@@ -2221,6 +2612,54 @@ namespace CompetitiveRounds
 
         private static readonly List<ApiClient.PcPrint> sorted = new List<ApiClient.PcPrint>();
         private static readonly Dictionary<string, int> faceCounts = new Dictionary<string, int>();
+        // SETTINGS-R5 H1: the print ids of each face in this paint (what a tile's Dupes binds)
+        private static readonly Dictionary<string, List<string>> faceIds = new Dictionary<string, List<string>>();
+        // BINDER-UI-1 B2: the card search's text (the IMGUI field writes it,
+        // CompetitiveUI.DrawBinderSearch), the text the last paint narrowed by,
+        // and the face lists handed to BinderViewRules.Narrow.
+        private static string binderSearch = "", binderQueryApplied = "";
+        private static readonly List<string> narrowKeys = new List<string>(), narrowNames = new List<string>();
+        private static GameObject cardSearchAnchor;
+
+        /// <summary>B2: whether the binder's search fields may draw: the
+        /// Collection page is up on the Binder view and its anchors stand.
+        /// CompetitiveUI asks this beside the page gate every IMGUI field asks.</summary>
+        internal static bool BinderFieldsShown
+        {
+            get { return NativeUI.PlayerCardsVisible && view == View.Binder && cardSearchAnchor != null && cardSearchAnchor.activeInHierarchy; }
+        }
+
+        /// <summary>The screen rect (IMGUI coordinates) of a binder anchor, or
+        /// an empty rect when it is not laid out.</summary>
+        internal static Rect AnchorScreenRect(GameObject go)
+        {
+            try
+            {
+                if (go == null) return new Rect(0, 0, 0, 0);
+                var rt = go.GetComponent<RectTransform>();
+                if (rt == null) return new Rect(0, 0, 0, 0);
+                var c = new Vector3[4]; rt.GetWorldCorners(c);
+                float x = c[0].x, w = c[2].x - c[0].x, h = c[1].y - c[0].y;
+                if (w < 1f || h < 1f) return new Rect(0, 0, 0, 0);
+                return new Rect(x, Screen.height - c[1].y, w, h);
+            }
+            catch { return new Rect(0, 0, 0, 0); }
+        }
+
+        internal static Rect CardSearchScreenRect() { return AnchorScreenRect(cardSearchAnchor); }
+
+        internal static string BinderSearch
+        {
+            get { return binderSearch; }
+            set
+            {
+                string v = value ?? "";
+                if (v.Length > BinderViewRules.QueryMax) v = v.Substring(0, BinderViewRules.QueryMax);
+                if (v == binderSearch) return;
+                binderSearch = v;
+                NativeUI.MarkDirty();
+            }
+        }
 
         /// <summary>What this session knows about the subjects' standings.
         /// Three values, because "no answer has been read yet" and "an answer
@@ -2317,8 +2756,19 @@ namespace CompetitiveRounds
 
         private static void RefreshBinder(ApiClient.PcMe me)
         {
-            var col = ApiClient.CachedPcCollection;
-            // Each print's key is built ONCE per refresh, not on every
+            // B3: the same view shows another player's binder when one is
+            // picked: their read's answer, painted by the same code (tiles,
+            // pages, sort, search, clean view); BinderViewRules decides what
+            // of the page and of each card stands for it.
+            bool theirs = ViewingTheirs;
+            var col = theirs ? viewTheirs : ApiClient.CachedPcCollection;
+            sorted.Clear(); faceCounts.Clear(); faceIds.Clear();
+            // BINDER-UI-1 B2: a changed search starts again at page 1.
+            binderPage = BinderViewRules.PageAfterQuery(binderQueryApplied, binderSearch, binderPage);
+            binderQueryApplied = binderSearch ?? "";
+            string query = BinderViewRules.NormalizeQuery(binderSearch);
+            int heldAll = 0;
+            // Each shown print's key is built ONCE per refresh, not on every
             // comparison: SortKey resolves the display name, and an empty name
             // looks up a translation. Compare reads only the keys, and its
             // order is total, so the result is the order sorting the prints
@@ -2327,14 +2777,23 @@ namespace CompetitiveRounds
             List<KeyValuePair<BinderSortRules.Subject, ApiClient.PcPrint>> keyed = null;
             if (col != null)
             {
+                // B2: the search narrows BEFORE the sort and the pages, by the
+                // face alone (BinderViewRules.Narrow), so every copy of a face
+                // stays or goes with it; the copy counts below still read the
+                // whole collection, so Dupes keeps its meaning.
+                heldAll = col.prints.Count;
+                narrowKeys.Clear(); narrowNames.Clear();
+                foreach (var p in col.prints) { narrowKeys.Add(p != null ? FaceKey(p) : ""); narrowNames.Add(p != null ? SearchName(p) : ""); }
+                var keep = BinderViewRules.Narrow(narrowKeys, narrowNames, binderSearch);
                 keyed = new List<KeyValuePair<BinderSortRules.Subject, ApiClient.PcPrint>>(col.prints.Count);
-                foreach (var p in col.prints)
-                    keyed.Add(new KeyValuePair<BinderSortRules.Subject, ApiClient.PcPrint>(SortKey(p), p));
+                for (int i = 0; i < col.prints.Count; i++)
+                    if (keep[i] && col.prints[i] != null)
+                        keyed.Add(new KeyValuePair<BinderSortRules.Subject, ApiClient.PcPrint>(SortKey(col.prints[i]), col.prints[i]));
             }
             // The deferred restore (item 20) and the binder order, in that
             // order, by BinderSortRules.Refresh, which the harness runs: the
-            // restore is resolved ONCE, off the same `col` this paint reads,
-            // whether or not there is a collection, and the prints are sorted
+            // restore is resolved ONCE, off this player's own collection,
+            // whether or not there is one to paint, and the prints are sorted
             // under the mode that step leaves. Unknown keeps it waiting; only
             // an answer that was actually read decides, and no outcome touches
             // the stored value. Apply: the pending mode becomes the mode and
@@ -2344,14 +2803,19 @@ namespace CompetitiveRounds
             binderSort = refreshed.Mode;
             pendingBinderSort = refreshed.Pending;
             if (refreshed.Outcome == BinderSortRules.Restore.Apply) binderPage = 0;
-            sorted.Clear(); faceCounts.Clear();
             if (col != null)
             {
                 sorted.AddRange(refreshed.Order);
-                foreach (var p in sorted) { string k = FaceKey(p); int n; faceCounts.TryGetValue(k, out n); faceCounts[k] = n + 1; }
+                foreach (var p in col.prints)
+                {
+                    if (p == null) continue;
+                    string k = FaceKey(p); int n; faceCounts.TryGetValue(k, out n); faceCounts[k] = n + 1;
+                    List<string> ids; if (!faceIds.TryGetValue(k, out ids)) faceIds[k] = ids = new List<string>();
+                    if (p.print_id != null) ids.Add(p.print_id);
+                }
                 // Board row 25: a picked card that left the collection (a
                 // refetch, a discard, another device) is no longer picked.
-                if (selectedIds.Count > 0)
+                if (selectedIds.Count > 0 && !theirs)
                 {
                     var held = new HashSet<string>(StringComparer.Ordinal);
                     foreach (var p in col.prints) if (p != null && p.print_id != null) held.Add(p.print_id);
@@ -2359,33 +2823,90 @@ namespace CompetitiveRounds
                 }
             }
             int total = sorted.Count;
-            int pages = Math.Max(1, (total + PAGE - 1) / PAGE);
+            // ADD2 E3: while the tray stands a page draws one row, so no card
+            // stands half under it; the first card shown stays on the page
+            RefreshTray();   // B4: before the cards, whose Trade labels read the proposal it prunes
+            int perPage = TILES_PER_ROW * BinderViewRules.PageRows(BINDER_ROWS, trayView);
+            FitBinderTiles(BinderViewRules.PageRows(BINDER_ROWS, trayView));   // T2-4 (ADD2 E1)
+            if (perPage != binderPerPage) { binderPage = BinderViewRules.PageKeepingFirst(binderPage, binderPerPage, perPage); binderPerPage = perPage; }
+            int pages = BinderViewRules.Pages(total, perPage);
             if (binderPage >= pages) binderPage = pages - 1;
             if (binderPage < 0) binderPage = 0;
             string hdr;
-            if (col == null) hdr = ApiClient.PcCollectionError != null ? ReasonText(ApiClient.PcErrorCode(ApiClient.PcCollectionError)) : I18n.Tr("Loading your binder...");
-            else if (total == 0) hdr = I18n.Tr("No cards yet - open a pack");
+            if (theirs)
+            {
+                // one line names whose binder; a private or unknown one shows
+                // one plain line and no card
+                string who = ViewedName();
+                if (col == null)
+                {
+                    if (viewTheirsError == "private") hdr = I18n.TrF("{0}'s binder is private - they can still propose a trade to you", who);
+                    else if (viewTheirsError == "not_found") hdr = I18n.Tr("That player was not found");
+                    else if (viewTheirsError != null) hdr = ReasonText(viewTheirsError);
+                    else hdr = I18n.TrF("Loading {0}'s binder...", who);
+                }
+                else if (heldAll == 0) hdr = I18n.TrF("{0}'s binder - no cards yet", who);
+                else if (total == 0) hdr = I18n.TrF("{0}'s binder - no card matches the search", who);
+                else if (query.Length > 0) hdr = I18n.TrF("{0}'s binder - {1} of {2} cards", who, total, heldAll);
+                else hdr = I18n.TrF("{0}'s binder - {1} cards", who, total);
+            }
+            else if (col == null) hdr = ApiClient.PcCollectionError != null ? ReasonText(ApiClient.PcErrorCode(ApiClient.PcCollectionError)) : I18n.Tr("Loading your binder...");
+            else if (heldAll == 0) hdr = I18n.Tr("No cards yet - open a pack");
+            else if (total == 0) hdr = I18n.Tr("No card matches the search");
+            else if (query.Length > 0) hdr = I18n.TrF("{0} of {1} cards", total, heldAll);
             else hdr = I18n.TrF("{0} cards", total);
+            if (btnOwnBinder != null && btnOwnBinder.activeSelf != theirs) btnOwnBinder.SetActive(theirs);
             if (discardInFlight) hdr += "  -  " + I18n.Tr("discarding...");
             else if (shardInFlight) hdr += "  -  " + I18n.Tr("sharding...");
             UIFactory.SetTextRaw(txtBinderHdr, hdr);
             RefreshSelectRow(col);
+            ApplyBinderView();
             UIFactory.SetTextRaw(txtBinderPage, I18n.TrF("Page {0} of {1}", binderPage + 1, pages));
             if (btnSortTxt != null) UIFactory.SetTextRaw(btnSortTxt, I18n.Tr("Sort:") + " " + SortLabel(binderSort));
             if (btnPrev != null) btnPrev.SetActive(pages > 1);
             if (btnNext != null) btnNext.SetActive(pages > 1);
-            int start = binderPage * PAGE;
+            int start = binderPage * perPage;
             for (int i = 0; i < PAGE; i++)
             {
                 int idx = start + i;
-                var p = idx < total ? sorted[idx] : null;
+                var p = i < perPage && idx < total ? sorted[idx] : null;
                 int d = 0;
-                if (p != null) faceCounts.TryGetValue(FaceKey(p), out d);
-                FillTile(binderTiles[i], p, d);
+                string[] others = NoIds;
+                if (p != null)
+                {
+                    faceCounts.TryGetValue(FaceKey(p), out d);
+                    List<string> ids;
+                    if (faceIds.TryGetValue(FaceKey(p), out ids))
+                    {
+                        var o = new List<string>(ids); o.Remove(p.print_id); o.Sort(StringComparer.Ordinal);
+                        others = o.ToArray();
+                    }
+                }
+                FillTile(binderTiles[i], p, d, others);
             }
             for (int r = 0; r < BINDER_ROWS; r++)
-                if (binderRows[r] != null) binderRows[r].SetActive(start + r * TILES_PER_ROW < total);
+                if (binderRows[r] != null) binderRows[r].SetActive(r * TILES_PER_ROW < perPage && start + r * TILES_PER_ROW < total);
             LogBadges(sorted);
+        }
+
+        /// <summary>BINDER-UI-1 B1: the page parts the view decides
+        /// (BinderViewRules.Shows), applied after the paint that sets them. Each
+        /// hidden part keeps its row's height: Sort stands at the end of its
+        /// row, the hint line keeps its line empty, and the foot row keeps its
+        /// height with Select and Shard selected gone.</summary>
+        private static void ApplyBinderView()
+        {
+            bool theirs = ViewingTheirs;
+            if (btnSort != null)
+            {
+                bool s = BinderViewRules.Shows(BinderViewRules.Part.Sort, binderOptions, theirs);
+                if (btnSort.activeSelf != s) btnSort.SetActive(s);
+            }
+            if (btnSelect != null && btnSelect.activeSelf && !BinderViewRules.Shows(BinderViewRules.Part.Select, binderOptions, theirs)) btnSelect.SetActive(false);
+            if (btnShardSel != null && btnShardSel.activeSelf && !BinderViewRules.Shows(BinderViewRules.Part.ShardSelected, binderOptions, theirs)) btnShardSel.SetActive(false);
+            if (BinderViewRules.Shows(BinderViewRules.Part.Hints, binderOptions, theirs)) UIFactory.SetText(txtBinderHint, "Click a card to view it");
+            else { UIFactory.SetTextRaw(txtBinderHint, ""); UIFactory.SetTextRaw(txtBinderSelHint, ""); }
+            if (btnOptionsTxt != null) UIFactory.SetText(btnOptionsTxt, binderOptions ? "Hide Options" : "Show Options");
         }
 
         private static void RefreshInfo(ApiClient.PcMe me)
@@ -2728,9 +3249,12 @@ namespace CompetitiveRounds
             var p = t?.print; var id = LocalId();
             if (p == null || id == null || discardInFlight || shardInFlight) return;
             if (!SessionReady) { Say(ReasonText("session_required"), C_WARN); return; }
-            if (armedPrintId != p.print_id || armedDupes != dupes || Now - armedAt > 6f)
+            // SETTINGS-R5 H1: the arm records the tile's whole operation; a
+            // second click on a tile now standing for other prints arms again.
+            string opKey = dupes ? DupesKey(p.print_id, t.dupes, t.dupeIds) : "1|" + p.print_id;   // SETTINGS-R6 H4: a single Discard arms on its one print
+            if (armedPrintId != p.print_id || armedDupes != dupes || armedOpKey != opKey || Now - armedAt > 6f)
             {
-                armedPrintId = p.print_id; armedDupes = dupes; armedAt = Now;
+                armedPrintId = p.print_id; armedDupes = dupes; armedOpKey = opKey; armedAt = Now;
                 string ask = dupes ? I18n.Tr("Click Dupes again to discard every other copy of that card") : I18n.Tr("Click Discard again to discard that card for shards");
                 // Board row 25 (b): the last copy of a card is the player's
                 // call, so the first click says so and the second still
@@ -2739,17 +3263,12 @@ namespace CompetitiveRounds
                 Say(ask);
                 return;
             }
-            armedPrintId = null;
+            armedPrintId = null; armedOpKey = null;
             discardQueue.Clear();
-            if (!dupes) discardQueue.Add(p.print_id);
-            else
-            {
-                string key = FaceKey(p);
-                var col = ApiClient.CachedPcCollection;
-                if (col != null)
-                    foreach (var o in col.prints)
-                        if (o.print_id != p.print_id && FaceKey(o) == key) discardQueue.Add(o.print_id);
-            }
+            // SETTINGS-R5 H1: exactly the prints the tile was bound to (the one
+            // print, or its painted other copies) - never the collection as it
+            // stands at the click, which a refetch may have changed since.
+            discardQueue.AddRange(DiscardQueueFor(p.print_id, t.dupeIds, dupes));
             if (discardQueue.Count == 0) return;
             discardDone = 0; discardShards = 0; discardWaited = 0f; discardRetriedIds.Clear(); discardInFlight = true;
             int serial = ++discardSerial;
@@ -3469,10 +3988,11 @@ namespace CompetitiveRounds
                         subject_rated = subjRated[subj], subject_rating = subjRating[subj],
                         face_rev = (mode == "binder-faces" || cardMode) ? "dev" : null,
                     });
+                    DevApplyLookFace(col.prints[col.prints.Count - 1], subj);   // T2-5: the look's rendered face, by subject (the two copies share one)
                 }
                 if (mode == "binder-faces" || cardMode)
                     for (int i = 0; i < col.prints.Count; i++)
-                        PlayerCardFaces.DevPut(col.prints[i].print_id, "dev", "en", "tile", DevSprite(FrameColor(col.prints[i].rarity, false)), 375L * 525L * 4L);
+                        PlayerCardFaces.DevPut(col.prints[i].print_id, "dev", "en", "tile", DevFaceSprite(i == 9 ? 8 : i, "tile", col.prints[i].rarity), 375L * 525L * 4L);
                 col.count = col.prints.Count;
                 ApiClient.DevSetCollection(col);
                 view = View.Binder;
@@ -3490,13 +4010,76 @@ namespace CompetitiveRounds
                 {
                     int idx = Mathf.Clamp(cardIndex, 0, col.prints.Count - 1);
                     PlayerCardFaces.DevPut(col.prints[idx].print_id, "dev", "en", "card",
-                                           DevSprite(FrameColor(col.prints[idx].rarity, false)), 750L * 1050L * 4L);
-                    ShowCard(new Tile { print = col.prints[idx] });
+                                           DevFaceSprite(idx == 9 ? 8 : idx, "card", col.prints[idx].rarity), 750L * 1050L * 4L);
+                    ShowCard(new Tile { print = col.prints[idx], from = BinderViewRules.CardFrom.Binder });   // a binder tile's card (L1)
                     Plugin.Log.LogInfo("[PC] dev card view: print " + idx + " top_card='" + col.prints[idx].top_card + "'");
                 }
             }
             Plugin.Log.LogInfo("[PC] synthetic tiles seeded (dev lever, mode=" + mode + ")");
             NativeUI.MarkDirty();
+        }
+
+        // -- T2-5 (ADD2 E6): the look's faces, rendered once by the server's own
+        // renderer for invented players and set beside the look build in a
+        // folder "look-faces" (never committed): faces.txt lists one face a
+        // line, "NN|band|name"; NN-tile.png and NN-card.png are its two sizes.
+        // The stand-in levers (broadcast identity only, as every lever) take
+        // the n-th face for their n-th stand-in card, with its band and name;
+        // with no folder they keep the band-coloured panel.
+
+        private sealed class DevLookFace { public string name, band; public byte[] tile, card; }
+        private static List<DevLookFace> devLookFaces;
+
+        private static List<DevLookFace> DevLookFaces()
+        {
+            if (devLookFaces != null) return devLookFaces;
+            devLookFaces = new List<DevLookFace>();
+            try
+            {
+                string dir = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(typeof(PlayerCardsUI).Assembly.Location) ?? "", "look-faces");
+                string list = System.IO.Path.Combine(dir, "faces.txt");
+                if (System.IO.File.Exists(list))
+                    foreach (var line in System.IO.File.ReadAllLines(list))
+                    {
+                        var a = line.Split('|');
+                        if (a.Length < 3 || a[0].Trim().Length == 0) continue;
+                        string nn = a[0].Trim(), t = System.IO.Path.Combine(dir, nn + "-tile.png"), c = System.IO.Path.Combine(dir, nn + "-card.png");
+                        var f = new DevLookFace { band = a[1].Trim(), name = a[2].Trim() };
+                        if (System.IO.File.Exists(t)) f.tile = System.IO.File.ReadAllBytes(t);
+                        if (System.IO.File.Exists(c)) f.card = System.IO.File.ReadAllBytes(c);
+                        if (f.tile != null || f.card != null) devLookFaces.Add(f);
+                    }
+                Plugin.Log.LogInfo("[PC] look faces: " + devLookFaces.Count + " rendered faces beside the build");
+            }
+            catch (Exception ex) { Plugin.Log.LogWarning("[PC] look faces not read: " + ex.Message); }
+            return devLookFaces;
+        }
+
+        /// <summary>The n-th look face's band and name on a stand-in card, so
+        /// its tile text and its picture agree (nothing when no face stands).</summary>
+        private static void DevApplyLookFace(ApiClient.PcPrint p, int n)
+        {
+            var all = DevLookFaces();
+            if (p == null || all.Count == 0) return;
+            var f = all[n % all.Count];
+            p.rarity = f.band; p.subject_name = f.name;
+        }
+
+        /// <summary>The n-th look face at a size, a texture of its own (the face
+        /// cache owns and disposes of each sprite it holds); the band panel
+        /// when no face stands or the picture cannot be read.</summary>
+        private static Sprite DevFaceSprite(int n, string size, string rarity)
+        {
+            var all = DevLookFaces();
+            if (all.Count > 0)
+            {
+                var f = all[n % all.Count];
+                var bytes = size == "card" ? (f.card ?? f.tile) : (f.tile ?? f.card);
+                var tex = new Texture2D(2, 2, TextureFormat.RGBA32, false);
+                if (bytes != null && tex.LoadImage(bytes, true)) return PlayerCardFaces.SpriteOf(tex);
+                UnityEngine.Object.Destroy(tex);
+            }
+            return DevSprite(FrameColor(rarity, false));
         }
 
         /// <summary>A 375x525 sprite for the dev lever: the band colour fading
@@ -3533,7 +4116,12 @@ namespace CompetitiveRounds
         ///   "killhost"      the persistent host destroyed and respawned (board
         ///                   row 24, round 2);
         ///   "trade:..."     the card-trading verbs, handed to DevTrade (listed
-        ///                   there).
+        ///                   there);
+        ///   "binder:..."    the binder's view (BINDER-UI-1), handed to
+        ///                   DevBinder: options, search:TEXT, own, and over
+        ///                   STAND-IN answers with invented names (nothing
+        ///                   asked of the api): theirs, private, notfound,
+        ///                   tray, trades, tradecard:N, owntrade.
         /// A "/n" suffix is dropped before matching, so a repeated press can
         /// carry a distinct value. Anything else is logged as unknown.</summary>
         internal static void DevAct(string what)
@@ -3544,6 +4132,7 @@ namespace CompetitiveRounds
             int slash = what.IndexOf('/');
             if (slash >= 0) what = what.Substring(0, slash);
             if (what.StartsWith("trade:")) { DevTrade(what.Substring(6)); return; }
+            if (what.StartsWith("binder:")) { DevBinder(what.Substring(7)); return; }
             if (what.StartsWith("setting:"))
             {
                 string key = what.Substring(8);
@@ -3592,6 +4181,274 @@ namespace CompetitiveRounds
             Plugin.Log.LogInfo("[PC] act: unknown '" + what + "'");
         }
 
+        /// <summary>BINDER-UI-1 (B7): the binder half of the act lever, for the
+        /// look pictures. Each presses the handler the real control does:
+        ///   "options"        Show Options / Hide Options (OnOptionsClick);
+        ///   "search:TEXT"    the card search's text (empty TEXT clears it);
+        /// on the Binder view. Pair it with the stand-in binder
+        /// ([Broadcast] TestPlayerCards = binder-faces), whose names are made up.</summary>
+        private static void DevBinder(string w)
+        {
+            // T2-6: the stream's overlay closes itself after 60 s without
+            // input, so a lever that opens a view opens the page first
+            if (!NativeUI.PlayerCardsVisible) { NativeUI.DevOpenTab(NativeUI.TAB_COLLECTION); Plugin.Log.LogInfo("[PC] act: binder opened the page on Collection first"); }
+            // a click on a card that stands (a row's, the confirm view's) and
+            // the closes keep the sub tab it was opened on: closing the large
+            // card comes back to where it was opened (T2-2)
+            bool keepsView = w.StartsWith("tradecard:") || w.StartsWith("confirmcard:") || w == "closecard" || w == "confirmback";
+            if (!keepsView) view = View.Binder;
+            if (w == "options") { Plugin.Log.LogInfo("[PC] act: binder options"); OnOptionsClick(); return; }
+            if (w == "tray15")
+            {
+                // the tray with fifteen a side: the stand-in bound 15, their
+                // stand-in binder (sixteen), Trade on fifteen of theirs, then on
+                // fifteen of one's own, each by OnTradeClick
+                DevTradesStandIn();
+                DevBinder("theirs");
+                var own15 = ApiClient.CachedPcCollection;
+                if (viewTheirs != null)
+                    for (int i = 0; i < viewTheirs.prints.Count && composeGet.Count < 15; i++) OnTradeClick(new Tile { print = viewTheirs.prints[i] });
+                if (own15 != null)
+                {
+                    viewSubject = null;   // one's own cards are offered from one's own binder
+                    for (int i = 0; i < own15.prints.Count && composeGive.Count < 15; i++) if (!TrayHolds(own15.prints[i])) OnTradeClick(new Tile { print = own15.prints[i] });
+                    viewSubject = DevOtherId;
+                }
+                Plugin.Log.LogInfo("[PC] act: binder tray15 give=" + composeGive.Count + " get=" + composeGet.Count);
+                NativeUI.MarkDirty();
+                return;
+            }
+            if (w == "confirmsend")
+            {
+                // the tray's Send proposal with fifteen a side, by its own handler
+                DevBinder("tray15");
+                Plugin.Log.LogInfo("[PC] act: binder confirmsend session_ready=" + (SessionReady ? 1 : 0));
+                OnTraySendClick();
+                if (!ConfirmOpen && !SessionReady)
+                {
+                    // a look seat with no session: the view alone, for the eye
+                    // (its yes still asks the session first, as SendProposal does)
+                    Plugin.Log.LogInfo("[PC] act: binder confirmsend - no session, the view opened by the lever (stand-in)");
+                    var give = new List<string>(composeGive); give.Sort(StringComparer.Ordinal);
+                    var get = new List<string>(composeGet); get.Sort(StringComparer.Ordinal);
+                    var own = ApiClient.CachedPcCollection;
+                    OpenConfirm(BinderViewRules.ConfirmKind.Send, I18n.TrF("To {0}", TrayName()),
+                                Resolve(composeGive, own != null ? own.prints : null), Resolve(composeGet, composeTheirs != null ? composeTheirs.prints : null),
+                                PcTradeRules.TermsKey(composeTo, give, get), null);
+                }
+                return;
+            }
+            if (w == "confirmaccept")
+            {
+                // the stand-in Incoming row of fifteen for fifteen, its Accept by its own handler
+                DevTradesStandIn();
+                view = View.Trades;
+                var inc = OpenIncoming("devtr1");
+                Plugin.Log.LogInfo("[PC] act: binder confirmaccept session_ready=" + (SessionReady ? 1 : 0) + " row=" + (inc != null ? inc.give.Count + "x" + inc.get.Count : "none"));
+                if (inc != null) OnAcceptClick(new TradeRow { trade = inc });
+                if (inc != null && !ConfirmOpen && !SessionReady)
+                {
+                    Plugin.Log.LogInfo("[PC] act: binder confirmaccept - no session, the view opened by the lever (stand-in)");
+                    OpenConfirmAccept(inc);   // the yes still asks the session first, as AcceptFromConfirm does
+                }
+                return;
+            }
+            if (w.StartsWith("confirmcard:"))
+            {
+                // a click on the Nth card of the confirm view (the give side's
+                // first, then the get side's), by the click's own path
+                int n;
+                if (!int.TryParse(w.Substring(12), out n) || n < 0 || n >= confirmTiles.Length || confirmTiles[n] == null || confirmTiles[n].print == null)
+                { Plugin.Log.LogInfo("[PC] act: binder confirmcard - no such card"); return; }
+                Plugin.Log.LogInfo("[PC] act: binder confirmcard " + n);
+                OnTileClick(confirmTiles[n]);
+                return;
+            }
+            if (w == "closecard") { Plugin.Log.LogInfo("[PC] act: binder closecard (the large card closes; what was under it stays)"); HideCardPopup(); NativeUI.MarkDirty(); return; }
+            if (w == "confirmback") { Plugin.Log.LogInfo("[PC] act: binder confirmback"); OnConfirmBack(); return; }
+            if (w.StartsWith("search:"))
+            {
+                BinderSearch = w.Substring(7);
+                Plugin.Log.LogInfo("[PC] act: binder search, " + BinderSearch.Length + " characters");
+                NativeUI.MarkDirty();
+                return;
+            }
+            if (w == "own") { BackToOwnBinder(); Plugin.Log.LogInfo("[PC] act: binder own"); return; }
+            if (w == "owntrade")
+            {
+                // ADD2 E2: Trade beside Discard and Dupes on one's own cards
+                // stands only while trading is known open (OfferAllowed); the
+                // stand-in trades answer makes it known on this seat
+                DevTradesStandIn();
+                BackToOwnBinder();
+                if (!binderOptions) OnOptionsClick();
+                Plugin.Log.LogInfo("[PC] act: binder owntrade (stand-in trades answer, options shown)");
+                NativeUI.MarkDirty();
+                return;
+            }
+            if (w == "trades")
+            {
+                // the Trades sub tab over the stand-in trades answer: one
+                // Incoming and one Sent row with small cards, two Recent lines
+                DevTradesStandIn();
+                view = View.Trades;
+                Plugin.Log.LogInfo("[PC] act: binder trades (stand-in)");
+                NativeUI.MarkDirty();
+                return;
+            }
+            if (w.StartsWith("tradecard:"))
+            {
+                // a click on the Nth small card of the first Incoming row (its
+                // give side first, then its get side), by the click's own path
+                int n;
+                var row = inRows.Count > 0 ? inRows[0] : null;
+                var all = new List<Tile>();
+                if (row != null) { if (row.give != null) all.AddRange(row.give); if (row.get != null) all.AddRange(row.get); }
+                if (!int.TryParse(w.Substring(10), out n) || n < 0 || n >= all.Count || all[n] == null || all[n].print == null)
+                { Plugin.Log.LogInfo("[PC] act: binder tradecard - no such small card"); return; }
+                Plugin.Log.LogInfo("[PC] act: binder tradecard " + n);
+                OnTileClick(all[n]);
+                return;
+            }
+            if (w == "theirs" || w == "private" || w == "notfound")
+            {
+                DevTradesStandIn();
+                viewSeq++; view = View.Binder; binderPage = 0;
+                viewTheirs = null; viewTheirsInFlight = false; viewRetryAt = 0f; viewTheirsError = null;
+                if (w == "theirs") { viewSubject = DevOtherId; viewSubjectName = "Rowan Testfield"; viewTheirs = DevTheirBinder(); }
+                else if (w == "private") { viewSubject = DevOtherId + "p"; viewSubjectName = "Kestrel Vane"; viewTheirsError = "private"; }
+                else { viewSubject = DevOtherId + "n"; viewSubjectName = null; viewTheirsError = "not_found"; }
+                Plugin.Log.LogInfo("[PC] act: binder " + w + " (stand-in)");
+                NativeUI.MarkDirty();
+                return;
+            }
+            if (w == "tray")
+            {
+                // the stand-in trades answer (the side cap, the expiry), their
+                // stand-in binder, then Trade on one of theirs and one of one's own
+                DevTradesStandIn();
+                DevBinder("theirs");
+                var own = ApiClient.CachedPcCollection;
+                if (viewTheirs != null) foreach (var tp in viewTheirs.prints) OnTradeClick(new Tile { print = tp });   // all eight: the get side pages
+                if (own != null && own.prints.Count > 1)
+                {
+                    viewSubject = null;   // one's own card is offered from one's own binder
+                    OnTradeClick(new Tile { print = own.prints[1] });
+                    viewSubject = DevOtherId;
+                }
+                Plugin.Log.LogInfo("[PC] act: binder tray give=" + composeGive.Count + " get=" + composeGet.Count);
+                NativeUI.MarkDirty();
+                return;
+            }
+            Plugin.Log.LogInfo("[PC] act: binder - unknown '" + w + "'");
+            NativeUI.MarkDirty();
+        }
+
+        private const string DevOtherId = "dev-other-player";
+        private static bool devTradesHold;   // the stand-in trades answer stands until a trade read answers (lever only; L5, FIX 1)
+        private static ApiClient.PcCollection devTheirBinder;   // the stand-in other binder, built once (lever only)
+
+        /// <summary>B7: a stand-in binder of another player, invented names and
+        /// cards, with stand-in faces so the tiles draw pictures.</summary>
+        private static ApiClient.PcCollection DevTheirBinder()
+        {
+            if (devTheirBinder != null) return devTheirBinder;   // ADD2 E4: built once, so the faces the tray shows are never put again under it
+            // T2-6: sixteen, so the tray and an Incoming row can hold 15 of theirs
+            string[] rar = { "legendary", "epic", "rare", "uncommon", "common", "rare", "common", "uncommon",
+                             "epic", "common", "rare", "uncommon", "common", "legendary", "uncommon", "rare" };
+            string[] who = { "Rowan Testfield", "Juniper Ashdown", "Tobin Quarry", "Marlowe Tensing", "Pella Ruark", "Quillon Ashby", "Ines Holloway", "Dax Mercer",
+                             "Odile Fenwright", "Bram Kettering", "Sabine Orrow", "Teodor Vask", "Lark Pemberly", "Corin Ashvale", "Mira Delacourt", "Ezra Thornbury" };
+            var col = new ApiClient.PcCollection { owner_steam_id = DevOtherId, owner_name = "Rowan Testfield", is_public = true, subject_standings = true };
+            for (int i = 0; i < rar.Length; i++)
+            {
+                col.prints.Add(new ApiClient.PcPrint
+                {
+                    print_id = "devt" + i, card_id = "cardt" + i, subject_player_id = "pt" + i, subject_name = who[i],
+                    edition_id = "1", minted_at = "2026-11-20T00:00:00", rarity = rar[i], foil = i == 2, signed = false,
+                    pool_rank = i + 3, rating = 1800 - i * 50, peak_rating = 1850 - i * 50, board_rank = i + 1,
+                    series_wins = 30 - i * 2, series_losses = 8 + i, top_card = "Poison", title = "", rank_name = "Advanced I",
+                    source = "bought", slot = i % 5, dup_at_pull = -1, subject_board_rank = i + 1, subject_rated = true, subject_rating = 1800 - i * 50,
+                    face_rev = "dev",
+                });
+                DevApplyLookFace(col.prints[i], 10 + i);   // T2-5
+                PlayerCardFaces.DevPut("devt" + i, "dev", "en", "tile", DevFaceSprite(10 + i, "tile", col.prints[i].rarity), 375L * 525L * 4L);
+                // the full card view of a clicked small card (its own sprite: the cache owns each one)
+                PlayerCardFaces.DevPut("devt" + i, "dev", "en", "card", DevFaceSprite(10 + i, "card", col.prints[i].rarity), 750L * 1050L * 4L);
+            }
+            col.count = col.prints.Count;
+            devTheirBinder = col;
+            return col;
+        }
+
+        /// <summary>T2-6: one's own stand-in binder holds at least `n` cards
+        /// (invented subjects with the look's faces, after the ten of
+        /// binder-faces), so the tray can hold 15 of one's own.</summary>
+        private static void DevOwnAtLeast(int n)
+        {
+            var own = ApiClient.CachedPcCollection;
+            if (own == null) { DevSeedTiles("binder-faces"); own = ApiClient.CachedPcCollection; }
+            if (own == null) return;
+            string[] who = { "Hollis Wren", "Ada Quarrington", "Pim Laskey", "Noor Valdane", "Gideon Fairweather", "Talia Brisk", "Oswin Mallory", "Rhea Lindqvist" };
+            string[] rar = { "rare", "common", "uncommon", "epic", "common", "rare", "uncommon", "common" };
+            for (int k = 0; own.prints.Count < n; k++)
+            {
+                var p = new ApiClient.PcPrint
+                {
+                    print_id = "devo" + k, card_id = "cardo" + k, subject_player_id = "po" + k, subject_name = who[k % who.Length],
+                    edition_id = "1", minted_at = "2026-11-21T00:00:00", rarity = rar[k % rar.Length], foil = false, signed = false,
+                    pool_rank = 20 + k, rating = 1600 - k * 20, peak_rating = 1650 - k * 20, board_rank = 20 + k,
+                    series_wins = 20 - k, series_losses = 10 + k, top_card = "Poison", title = "", rank_name = "Advanced I",
+                    source = "bought", slot = k % 5, dup_at_pull = -1, subject_board_rank = 20 + k, subject_rated = true, subject_rating = 1600 - k * 20,
+                    face_rev = "dev",
+                };
+                DevApplyLookFace(p, 26 + k);
+                own.prints.Add(p);
+                PlayerCardFaces.DevPut(p.print_id, "dev", "en", "tile", DevFaceSprite(26 + k, "tile", p.rarity), 375L * 525L * 4L);
+                PlayerCardFaces.DevPut(p.print_id, "dev", "en", "card", DevFaceSprite(26 + k, "card", p.rarity), 750L * 1050L * 4L);
+            }
+            own.count = own.prints.Count;
+            // the cards of binder-faces' ten have no card-size face yet: each gets one, so a click on one in the confirm view opens it
+            for (int i = 0; i < own.prints.Count && i < 10; i++)
+                if (PlayerCardFaces.Cached(own.prints[i].print_id, "dev", "en", "card") == null)
+                    PlayerCardFaces.DevPut(own.prints[i].print_id, "dev", "en", "card", DevFaceSprite(i == 9 ? 8 : i, "card", own.prints[i].rarity), 750L * 1050L * 4L);
+        }
+
+        /// <summary>B7: a stand-in trades answer (invented players and cards):
+        /// trading enabled and open, the bounds a proposal needs, one Incoming,
+        /// one Sent and two Recent trades. It stands until the identity changes
+        /// (devTradesHold keeps the polls from replacing it).</summary>
+        private static void DevTradesStandIn()
+        {
+            if (devTradesHold && ApiClient.CachedPcTrades != null) return;
+            var s = new ApiClient.PcTradeFull { enabled = true, tradesOpen = true, revision = 1, serverNow = "2026-11-25T10:00:00" };
+            s.bounds.prints_per_side_max = 15; s.bounds.ttl_hours = 48; s.bounds.executed_per_day = 5; s.bounds.executed_today = 1;
+            s.bounds.open_sent_max = 10; s.bounds.open_received_max = 10; s.bounds.proposals_per_day = 10;
+            var their = DevTheirBinder();
+            DevOwnAtLeast(16);   // T2-6: fifteen of one's own for the 15-for-15 row and tray
+            var mine = ApiClient.CachedPcCollection;
+            Func<int, ApiClient.PcPrint> ownAt = i => mine != null && mine.prints.Count > i ? mine.prints[i] : their.prints[(i + 4) % their.prints.Count];
+            var inc = new ApiClient.PcTrade { trade_id = "devtr1", role = "received", state = "proposed", counterparty_steam_id = DevOtherId, counterparty_name = "Juniper Ashdown",
+                created_at = "2026-11-25T09:00:00", expires_at = "2026-11-27T09:00:00", possible = true, counterparty_rating = 1720f, digest = "dev-digest" };
+            for (int g = 0; g < 15; g++) { inc.give.Add(ownAt(g)); inc.get.Add(their.prints[g]); }   // T2-6: fifteen for fifteen (the row pages, the confirm view draws all)
+            var snt = new ApiClient.PcTrade { trade_id = "devtr2", role = "sent", state = "proposed", counterparty_steam_id = DevOtherId, counterparty_name = "Tobin Quarry",
+                created_at = "2026-11-25T08:00:00", expires_at = "2026-11-27T08:00:00", possible = true, counterparty_rating = 1650f };
+            snt.give.Add(ownAt(3)); snt.get.Add(their.prints[2]);
+            s.offers.Add(inc); s.offers.Add(snt);
+            s.receivedOpen.Add("devtr1"); s.sentOpen.Add("devtr2");
+            for (int k = 0; k < 2; k++)
+            {
+                var rec = new ApiClient.PcTrade { trade_id = "devtr" + (3 + k), role = k == 0 ? "sent" : "received", state = k == 0 ? "executed" : "declined",
+                    counterparty_steam_id = DevOtherId, counterparty_name = k == 0 ? "Pella Ruark" : "Dax Mercer",
+                    created_at = "2026-11-23T08:00:00", closed_at = "2026-11-23T09:00:00", executed_at = k == 0 ? "2026-11-23T09:00:00" : null };
+                rec.give.Add(their.prints[5 + k]); rec.get.Add(their.prints[4]);
+                s.recent.Add(rec);
+            }
+            ApiClient.DevSetTrades(s);
+            tradeDiscovery = PcTradeRules.Discovery.Enabled;
+            devTradesHold = true;
+            Plugin.Log.LogInfo("[PC] act: stand-in trades answer set");
+        }
+
         /// <summary>The trade half of the act lever (card trading witness):
         /// poll, new, pick:STEAM, offer:STEAM (the open card view's print, then
         /// that player), give:N / get:N (the Nth card on the picker page), send,
@@ -3607,20 +4464,22 @@ namespace CompetitiveRounds
             switch (verb)
             {
                 case "poll": tradeSummaryAt = 0f; if (id != null) ReadTrades(id, true); break;
-                case "new": StartTradeSearch(null); break;
-                case "pick": if (a.Length > 1) StartCompose(a[1], null, null); break;
+                case "new": if (ViewingTheirs) BackToOwnBinder(); view = View.Binder; break;   // B5: a trade starts at Trade on a card
+                case "pick": if (a.Length > 1) OpenTradeWith(a[1], null, null); break;
                 case "offer":
                     {
                         // the Offer button showing on a card view (face or text), then that player
                         if (offerBtnGO == null || offerBtnPid == null || a.Length < 2) { Plugin.Log.LogInfo("[PC] act: trade offer - no Offer button showing"); return; }
                         string pid = offerBtnPid;
                         try { offerBtnHide?.Invoke(); } catch { }
-                        StartCompose(a[1], null, pid);
+                        OpenTradeWith(a[1], null, pid);
                         break;
                     }
-                case "give": DevToggle(givePickTiles, n, true); break;
-                case "get": DevToggle(getPickTiles, n, false); break;
-                case "send": SendProposal(); break;
+                // B5: the pickers are gone; give:N and get:N press Trade on the
+                // Nth card of one's own binder and of the binder on show
+                case "give": if (ViewingTheirs) BackToOwnBinder(); DevTradeTile(n); break;
+                case "get": DevTradeTile(n); break;
+                case "send": OnTraySendClick(); break;   // T2-1: the tray's Send, which opens the confirm view
                 case "back": OnComposeBack(); break;
                 case "accept": if (n >= 0 && n < inRows.Count && inRows[n].trade != null) OnAcceptClick(inRows[n]); break;
                 case "decline": if (n >= 0 && n < inRows.Count && inRows[n].trade != null) OnCloseClick(inRows[n], "decline"); break;
@@ -3631,11 +4490,11 @@ namespace CompetitiveRounds
             NativeUI.MarkDirty();
         }
 
-        private static void DevToggle(Tile[] tiles, int n, bool mine)
+        private static void DevTradeTile(int n)
         {
-            if (tiles == null || n < 0 || n >= tiles.Length || tiles[n] == null || tiles[n].print == null)
-            { Plugin.Log.LogInfo("[PC] act: trade - no such picker card"); return; }
-            ToggleComposeCard(tiles[n], mine);
+            if (binderTiles == null || n < 0 || n >= binderTiles.Length || binderTiles[n] == null || binderTiles[n].print == null)
+            { Plugin.Log.LogInfo("[PC] act: trade - no such binder card"); return; }
+            OnTradeClick(binderTiles[n]);
         }
 
         // -- Card trading (v1.41.0, design V8 section 6) ----------------------
@@ -3648,8 +4507,7 @@ namespace CompetitiveRounds
         // never a Steam id, a trade id or a name.
 
         private const float MINI_W = 90f, MINI_H = 126f;   // a mini face: 5:7, like the tile
-        private const int SIDE_TILES = 3;                  // faces drawn per side of a row; more read "+n"
-        private const int PICK_PAGE = 10;                  // faces per compose picker page
+        private const int SIDE_TILES = 3;                  // faces drawn at a time per side (a display width, never a side's bound); more page by the side's pager
         private const float NOTIFY_WAIT_S = 30f;           // a new-proposal toast waits this long for its name
         private static readonly Color C_PICKED = new Color(0.30f, 0.90f, 1.00f, 1f);
 
@@ -3661,8 +4519,8 @@ namespace CompetitiveRounds
             public ApiClient.PcTrade trade;   // the row's CURRENT binding - handlers read this, never a captured trade (#265)
         }
 
-        private static GameObject tradesRoot, tradeListsBox, composeBox, btnNewTrade, inBox, sentBox, recentBox;
-        private static object txtTradesHdr, txtInHdr, txtSentHdr, txtRecentHdr;
+        private static GameObject tradesRoot, tradeListsBox, inBox, sentBox, recentBox;
+        private static object txtTradesHdr, txtTradesStart, txtInHdr, txtSentHdr, txtRecentHdr;
         private static readonly List<TradeRow> inRows = new List<TradeRow>(), sentRows = new List<TradeRow>();
         private static readonly List<object> recentTxts = new List<object>();
         private static bool tradesBuilt;
@@ -3682,17 +4540,13 @@ namespace CompetitiveRounds
         private static GameObject offerBtnGO; private static string offerBtnPid; private static Action offerBtnHide;   // the card view's Offer button
         private static string tradePanelSig, tradeBadgeSig, tradesLabelPainted, collectionLabelPainted;
         private static object collectionLabelObj;
-        // compose (V8 6.2)
+        // compose (V8 6.2): the proposal's state; since BINDER-UI-1 the binder's
+        // tray shows it (B4) and the compose screen is gone (B5)
         private static bool composing, composeTheirsLoading;
-        private static int composeSeq, giveCardPage, getCardPage;
+        private static int composeSeq;
         private static string composeTo, composeToName, composeNonce, composeNonceKey, composeTheirsError;
         private static ApiClient.PcCollection composeTheirs;
         private static readonly List<string> composeGive = new List<string>(), composeGet = new List<string>();
-        private static readonly List<ApiClient.PcPrint> theirPickList = new List<ApiClient.PcPrint>(), ownPickList = new List<ApiClient.PcPrint>();
-        private static object txtComposeHdr, txtComposeWarn, txtComposeExpiry, txtGetPickHdr, txtGivePickHdr,
-                              txtTheirNote, txtOwnNote, txtGetPage, txtGivePage, composeGiveMore, composeGetMore;
-        private static GameObject btnSendProposal;
-        private static Tile[] giveSelTiles, getSelTiles, getPickTiles, givePickTiles;
 
         /// <summary>An identity edge (or a consent revoke) drops every trade
         /// state this client holds: the lists were the previous account's.</summary>
@@ -3707,6 +4561,7 @@ namespace CompetitiveRounds
             tradesEdge.Reset();
             offerBtnGO = null; offerBtnPid = null; offerBtnHide = null;
             tradePanelSig = null; tradeBadgeSig = null; tradesLabelPainted = null; collectionLabelPainted = null;
+            HideConfirm();   // T2-1: the view drew the previous account's terms
             EndCompose();
         }
 
@@ -3736,6 +4591,7 @@ namespace CompetitiveRounds
             if (armedTradeId != null && Now - armedTradeAt > PcTradeRules.ArmWindowSeconds) { armedTradeId = null; NativeUI.MarkDirty(); }
             if (tradeActInFlight && Now - tradeActAt > 25f) { tradeActInFlight = false; NativeUI.MarkDirty(); }
             if (pendingNotify.Count > 0 && Now - pendingNotifyAt > NOTIFY_WAIT_S) NotifyNew(null);
+            if (devTradesHold) return;   // BINDER-UI-1 B7: a look lever's stand-in answer stands (never set off the lever)
             if (!SessionReady) return;
             if (Now >= tradeSummaryAt)
             {
@@ -3953,7 +4809,6 @@ namespace CompetitiveRounds
         {
             tradesBuilt = false;
             inRows.Clear(); sentRows.Clear(); recentTxts.Clear();
-            giveSelTiles = null; getSelTiles = null; getPickTiles = null; givePickTiles = null;
             tradePanelSig = null;
             tradesRoot = new GameObject("PcTrades");
             tradesRoot.transform.SetParent(parent, false);
@@ -3962,11 +4817,12 @@ namespace CompetitiveRounds
             UIFactory.AddLE(tradesRoot, flexH: 1);
             var hdr = new GameObject("PcTHdr"); hdr.transform.SetParent(tradesRoot.transform, false); hdr.AddComponent<RectTransform>();
             UIFactory.AddHLG(hdr, spacing: 10, forceExpandH: true); UIFactory.AddLE(hdr, prefH: 28, flexH: 0);
-            txtTradesHdr = UIFactory.CreateText("PcTHdrTxt", hdr.transform, "", 15f, C_WHITE, UIFactory.AlignMidLeft, sizeDelta: new Vector2(760, 26));
+            txtTradesHdr = UIFactory.CreateText("PcTHdrTxt", hdr.transform, "", 15f, NativeUI.OnSurface(C_WHITE, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(760, 26));
             UIFactory.SetOverflowMode(txtTradesHdr, 2); UIFactory.SetWordWrap(txtTradesHdr, false);
-            var sp = new GameObject("PcTSp"); sp.transform.SetParent(hdr.transform, false); sp.AddComponent<RectTransform>(); UIFactory.AddLE(sp, flexW: 1);
-            btnNewTrade = UIFactory.CreateButton("PcTNew", hdr.transform, "New trade", 14f, C_WHITE, C_BUY, () => StartTradeSearch(null), sizeDelta: new Vector2(180, 26));
-            btnNewTrade.SetActive(false);
+            // BINDER-UI-1 B5: New trade and its compose screen left the sub tab;
+            // one plain line says where a trade starts now.
+            txtTradesStart = Bold(UIFactory.CreateText("PcTStart", tradesRoot.transform, "To start a trade, click Trade on a card in the Binder", 13f, NativeUI.OnSurface(C_LABEL, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(900, 20)));
+            UIFactory.AddLE((txtTradesStart as Component).gameObject, prefH: 20, minH: 20, flexH: 0);
             tradesRoot.SetActive(false);
         }
 
@@ -3983,7 +4839,6 @@ namespace CompetitiveRounds
             inBox = ListSection(c, "PcTIn", out txtInHdr);
             sentBox = ListSection(c, "PcTSent", out txtSentHdr);
             recentBox = ListSection(c, "PcTRec", out txtRecentHdr);
-            BuildCompose();
         }
 
         private static GameObject ListSection(Transform parent, string name, out object hdr)
@@ -3991,7 +4846,7 @@ namespace CompetitiveRounds
             var box = UIFactory.CreatePanel(name, parent, C_PANEL);
             UIFactory.AddVLG(box, spacing: 4, padL: 10, padR: 10, padT: 6, padB: 6);
             UIFactory.AddLE(box, flexH: 0);
-            hdr = UIFactory.CreateText(name + "H", box.transform, "", 16f, C_WHITE, UIFactory.AlignMidLeft, sizeDelta: new Vector2(900, 24));
+            hdr = UIFactory.CreateText(name + "H", box.transform, "", 16f, NativeUI.OnSurface(C_WHITE, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(900, 24));
             return box;
         }
 
@@ -4004,18 +4859,79 @@ namespace CompetitiveRounds
         }
 
         /// <summary>A labelled strip of mini faces: "You give" / "You get".</summary>
-        private static Tile[] SideStrip(Transform parent, string name, string label, out object more, int count, Action<Tile> click, bool withBadge)
+        private static Tile[] SideStrip(Transform parent, string name, string label, out object more, int count, Action<Tile> click, bool withBadge, BinderViewRules.CardFrom from)
         {
-            var col = Column(parent, name, count * (MINI_W + 4f) + 34f);
-            UIFactory.CreateText(name + "_h", col.transform, label, 13f, C_SUB, UIFactory.AlignMidLeft, sizeDelta: new Vector2(240, 18));
+            var col = Column(parent, name, SideWidth(count));
+            Bold(UIFactory.CreateText(name + "_h", col.transform, label, 13f, NativeUI.OnSurface(C_SUB, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(240, 18)));
             var strip = new GameObject(name + "_s"); strip.transform.SetParent(col.transform, false); strip.AddComponent<RectTransform>();
             UIFactory.AddHLG(strip, spacing: 4, forceExpandH: false);
             UIFactory.AddLE(strip, prefH: MINI_H, minH: MINI_H, flexH: 0);
             var tiles = new Tile[count];
-            for (int i = 0; i < count; i++) tiles[i] = CreateMiniTile(strip.transform, name + i, click, withBadge);
-            more = UIFactory.CreateText(name + "_m", strip.transform, "", 13f, C_LABEL, UIFactory.AlignMidLeft, sizeDelta: new Vector2(30, 20));
+            for (int i = 0; i < count; i++) { tiles[i] = CreateMiniTile(strip.transform, name + i, click, withBadge); tiles[i].from = from; }
+            // the pager (Sid, 2026-11-25 10:41Z: up to 15 cards a side): a side
+            // holding more than `count` pages through them, "4-6/15 >", so every
+            // card on it is drawn and opened by a click; hidden while it fits.
+            // T2 ADD1 L2: 13 pt and bold, as every label of this lane (its
+            // hyphen did not draw at 12 pt on a trade row)
+            var pg = new SidePager();
+            pg.root = BoldBtn(UIFactory.CreateButton(name + "_m", strip.transform, "", 13f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(BinderModel, C_BTN.r, C_BTN.g, C_BTN.b, C_BTN.a)), C_BTN,
+                () => { pg.sideFirst = BinderViewRules.SideNext(pg.sideHeld, count, pg.sideFirst); NativeUI.MarkDirty(); },
+                sizeDelta: new Vector2(SIDE_PAGER_W, 22)));
+            UIFactory.AddLE(pg.root, prefW: SIDE_PAGER_W, minW: SIDE_PAGER_W, prefH: 22, minH: 22, flexW: 0, flexH: 0);
+            more = UIFactory.GetButtonText(pg.root);
+            if (more != null) { UIFactory.SetOverflowMode(more, 2); UIFactory.SetWordWrap(more, false); sidePagers[more] = pg; }
+            pg.root.SetActive(false);
             return tiles;
         }
+
+        private const float SIDE_PAGER_W = 80f;   // holds "13-15/15 >" at 13 pt
+
+        /// <summary>T2 ADD1 L2: every label this lane adds or changes is bold
+        /// (the game's font drops thin glyphs, a hyphen, an l, otherwise; #14).
+        /// CreateText sets the style too; the lane says so at each label, and
+        /// a claim counts the labels.</summary>
+        private static object Bold(object label) { UIFactory.SetBold(label, true); return label; }
+        private static GameObject BoldBtn(GameObject btn) { if (btn != null) UIFactory.SetBold(UIFactory.GetButtonText(btn), true); return btn; }
+        private static float SideWidth(int count) { return count * (MINI_W + 4f) + SIDE_PAGER_W + 6f; }
+
+        /// <summary>A side's pager, a row of its own: root is the pager's button;
+        /// sideFirst the first card it shows, sideHeld the cards the side holds.</summary>
+        private sealed class SidePager { public GameObject root; public int sideFirst, sideHeld; }
+        private static readonly Dictionary<object, SidePager> sidePagers = new Dictionary<object, SidePager>();
+
+        /// <summary>The first index a side draws, after the pager's first card is
+        /// fitted to the side's count now; the pager's label and visibility. The
+        /// pager is bound to what its press pages: the side's owner (a trade's id
+        /// and its side, or the tray's side) with the side's count and first card
+        /// as they now stand. A press made while it paged another owner's side, or
+        /// a side whose cards moved, does nothing at its release; a repaint of the
+        /// same side binds the same identity again (SideOffset keeps a fitted first
+        /// card), so it voids no press.</summary>
+        private static int SidePage(object more, int perPage, int n, object owner)
+        {
+            SidePager pg;
+            if (more == null || !sidePagers.TryGetValue(more, out pg)) return 0;
+            pg.sideHeld = n;
+            pg.sideFirst = BinderViewRules.SideOffset(n, perPage, pg.sideFirst);
+            PoolBinding.Bind(pg.root, owner + "|" + pg.sideHeld + "|" + pg.sideFirst);
+            string label = BinderViewRules.SideLabel(n, perPage, pg.sideFirst);
+            UIFactory.SetTextRaw(more, label);
+            bool on = label.Length > 0;
+            if (pg.root != null && pg.root.activeSelf != on) pg.root.SetActive(on);
+            return pg.sideFirst;
+        }
+
+        /// <summary>A pooled trade row's side starts over for another trade: the
+        /// pager's first card goes back to 0 and it is bound to that trade's side
+        /// (the fill that follows binds it with the side's count too).</summary>
+        private static void SidePageReset(object more, object owner)
+        {
+            SidePager pg;
+            if (more != null && sidePagers.TryGetValue(more, out pg)) { pg.sideFirst = 0; PoolBinding.Bind(pg.root, owner + "|" + pg.sideHeld + "|" + pg.sideFirst); }
+        }
+
+        /// <summary>The owner a trade row's side is bound by: the trade's id and the side.</summary>
+        private static string TradeSideOwner(string tradeId, bool give) { return (tradeId ?? "") + (give ? "|give" : "|get"); }
 
         /// <summary>A small card: the server face through the existing face
         /// cache (PlayerCardFaces, the "tile" size scaled down), or the name and
@@ -4034,8 +4950,8 @@ namespace CompetitiveRounds
             t.textBlock = UIFactory.CreatePanel(name + "_tb", t.root.transform, C_CARD);
             UIFactory.AddVLG(t.textBlock, spacing: 2, padL: 4, padR: 4, padT: 4, padB: 4);
             UIFactory.AddLE(t.textBlock, prefW: 0, prefH: 0, flexH: 1, flexW: 1);
-            t.txtName = UIFactory.CreateText(name + "_n", t.textBlock.transform, "", 12f, C_WHITE, UIFactory.AlignTopLeft, sizeDelta: new Vector2(MINI_W - 12f, 48));
-            t.txtMark = UIFactory.CreateText(name + "_m", t.textBlock.transform, "", 12f, C_GOLD, UIFactory.AlignTopLeft, sizeDelta: new Vector2(MINI_W - 12f, 48));
+            t.txtName = UIFactory.CreateText(name + "_n", t.textBlock.transform, "", 12f, NativeUI.OnSurface(C_WHITE, BinderModel), UIFactory.AlignTopLeft, sizeDelta: new Vector2(MINI_W - 12f, 48));
+            t.txtMark = UIFactory.CreateText(name + "_m", t.textBlock.transform, "", 12f, NativeUI.OnSurface(C_GOLD, BinderModel), UIFactory.AlignTopLeft, sizeDelta: new Vector2(MINI_W - 12f, 48));
             foreach (var o in new[] { t.txtName, t.txtMark }) { UIFactory.SetOverflowMode(o, 2); UIFactory.SetWordWrap(o, true); }
             var tile = t;
             foreach (var go in new[] { t.face, t.textBlock })
@@ -4054,7 +4970,9 @@ namespace CompetitiveRounds
         /// click-through, hidden until painted.</summary>
         private static void AddBadge(Tile t, string name, float w, float fontSize, float bottom)
         {
-            var go = UIFactory.CreatePanel(name, t.root.transform, new Color(0f, 0f, 0f, 0.80f));
+            // FIX 1C C4: 0.90, not 0.80: the strip may lie on a card's face picture, whose lightest pixel is
+            // white; at 0.80 the strip there is #7C7C7C and C_WARN reads 3.04 to 1, at 0.90 it is BadgeModel.
+            var go = UIFactory.CreatePanel(name, t.root.transform, new Color(0f, 0f, 0f, 0.90f));
             try
             {
                 var bf = System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance;
@@ -4070,7 +4988,7 @@ namespace CompetitiveRounds
             var rt = go.GetComponent<RectTransform>();
             rt.anchorMin = new Vector2(0.5f, 0f); rt.anchorMax = new Vector2(0.5f, 0f); rt.pivot = new Vector2(0.5f, 0f);
             rt.anchoredPosition = new Vector2(0f, bottom); rt.sizeDelta = new Vector2(w, fontSize + 8f);
-            t.badge = UIFactory.CreateText(name + "_t", go.transform, "", fontSize, C_WARN, UIFactory.AlignMidCenter, sizeDelta: Vector2.zero);
+            t.badge = UIFactory.CreateText(name + "_t", go.transform, "", fontSize, NativeUI.OnSurface(C_WARN, BadgeModel), UIFactory.AlignMidCenter, sizeDelta: Vector2.zero);
             var tc = t.badge as Component;
             var trt = tc != null ? tc.GetComponent<RectTransform>() : null;
             if (trt != null) { trt.anchorMin = Vector2.zero; trt.anchorMax = Vector2.one; trt.offsetMin = Vector2.zero; trt.offsetMax = Vector2.zero; }
@@ -4099,7 +5017,10 @@ namespace CompetitiveRounds
                 else if (held) b = I18n.Tr("In a trade");
                 else if (p.traded) b = I18n.Tr("Traded");
             }
-            bool on = b.Length > 0;
+            // BINDER-UI-1 B1: a binder card's badge goes with the options; the
+            // trade lists' small cards and the pull strip keep theirs.
+            bool binderTile = !t.mini && !t.quickSurface;
+            bool on = b.Length > 0 && (!binderTile || BinderViewRules.Shows(BinderViewRules.Part.Badge, binderOptions, ViewingTheirs));
             if (t.badgeGO.activeSelf != on) t.badgeGO.SetActive(on);
             if (on) UIFactory.SetTextRaw(t.badge, b);
         }
@@ -4122,22 +5043,22 @@ namespace CompetitiveRounds
         private static void FillMiniTile(Tile t, ApiClient.PcPrint p, bool picked)
         {
             if (t == null || t.root == null) return;
-            t.print = p; t.dupes = 0;
+            t.print = p; t.dupes = 0; PoolBinding.Bind(t.root, p != null ? p.print_id : null);
             t.bindSeq++;
             if (p == null) { ShowTileText(t); t.root.SetActive(false); return; }
             if (!t.root.activeSelf) t.root.SetActive(true);
-            UIFactory.SetImageColor(t.root, picked ? C_PICKED : (p.gone ? C_DIM : FrameColor(p.rarity, p.foil)));
+            UIFactory.SetImageColor(t.root, picked ? C_PICKED : (p.gone ? C_GONE_FRAME : FrameColor(p.rarity, p.foil)));
             UIFactory.SetTextRaw(t.txtName, p.gone ? I18n.Tr("[deleted]") : SafeName(p));
             UIFactory.SetTextRaw(t.txtMark, p.gone ? "" : MarkLine(p));
             if (p.gone) ShowTileText(t); else BindFace(t, p);
             PaintTileBadge(t, p);
         }
 
-        private static void FillSide(Tile[] tiles, object more, List<ApiClient.PcPrint> prints)
+        private static void FillSide(Tile[] tiles, object more, List<ApiClient.PcPrint> prints, object owner)
         {
             int n = prints != null ? prints.Count : 0;
-            for (int i = 0; i < tiles.Length; i++) FillMiniTile(tiles[i], i < n ? prints[i] : null, false);
-            UIFactory.SetTextRaw(more, n > tiles.Length ? "+" + (n - tiles.Length) : "");
+            int o = SidePage(more, tiles.Length, n, owner);
+            for (int i = 0; i < tiles.Length; i++) FillMiniTile(tiles[i], o + i < n ? prints[o + i] : null, false);
         }
 
         private static TradeRow CreateTradeRow(Transform parent, string name, bool incoming)
@@ -4147,22 +5068,22 @@ namespace CompetitiveRounds
             UIFactory.AddHLG(r.root, spacing: 10, padL: 8, padR: 8, padT: 6, padB: 6, forceExpandH: false);
             UIFactory.AddLE(r.root, prefH: MINI_H + 36f, minH: MINI_H + 36f, flexH: 0);
             var info = Column(r.root.transform, name + "_i", 250f);
-            r.txtWho = UIFactory.CreateText(name + "_w", info.transform, "", 15f, C_WHITE, UIFactory.AlignMidLeft, sizeDelta: new Vector2(250, 22));
-            r.txtWhen = UIFactory.CreateText(name + "_e", info.transform, "", 13f, C_LABEL, UIFactory.AlignMidLeft, sizeDelta: new Vector2(250, 20));
-            r.txtNote = UIFactory.CreateText(name + "_o", info.transform, "", 12f, C_DIM, UIFactory.AlignMidLeft, sizeDelta: new Vector2(250, 20));
+            r.txtWho = UIFactory.CreateText(name + "_w", info.transform, "", 15f, NativeUI.OnSurface(C_WHITE, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(250, 22));
+            r.txtWhen = UIFactory.CreateText(name + "_e", info.transform, "", 13f, NativeUI.OnSurface(C_LABEL, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(250, 20));
+            r.txtNote = UIFactory.CreateText(name + "_o", info.transform, "", 12f, NativeUI.OnSurface(C_DIM, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(250, 20));
             foreach (var o in new[] { r.txtWho, r.txtWhen, r.txtNote }) { UIFactory.SetOverflowMode(o, 2); UIFactory.SetWordWrap(o, false); }
-            r.give = SideStrip(r.root.transform, name + "_g", I18n.Tr("You give"), out r.txtGiveMore, SIDE_TILES, null, false);
-            r.get = SideStrip(r.root.transform, name + "_t", I18n.Tr("You get"), out r.txtGetMore, SIDE_TILES, null, false);
+            r.give = SideStrip(r.root.transform, name + "_g", I18n.Tr("You give"), out r.txtGiveMore, SIDE_TILES, null, false, BinderViewRules.CardFrom.TradeRow);
+            r.get = SideStrip(r.root.transform, name + "_t", I18n.Tr("You get"), out r.txtGetMore, SIDE_TILES, null, false, BinderViewRules.CardFrom.TradeRow);
             var sp = new GameObject(name + "_sp"); sp.transform.SetParent(r.root.transform, false); sp.AddComponent<RectTransform>(); UIFactory.AddLE(sp, flexW: 1);
             var act = Column(r.root.transform, name + "_a", 170f);
             var row = r;
             if (incoming)
             {
-                r.btnA = UIFactory.CreateButton(name + "_ok", act.transform, "Accept", 13f, C_WHITE, C_BUY, () => OnAcceptClick(row), sizeDelta: new Vector2(170, 28));
-                r.btnB = UIFactory.CreateButton(name + "_no", act.transform, "Decline", 13f, C_WHITE, C_DANGER, () => OnCloseClick(row, "decline"), sizeDelta: new Vector2(170, 28));
+                r.btnA = UIFactory.CreateButton(name + "_ok", act.transform, "Accept", 13f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(BinderModel, C_BUY.r, C_BUY.g, C_BUY.b, C_BUY.a)), C_BUY, () => OnAcceptClick(row), sizeDelta: new Vector2(170, 28));
+                r.btnB = UIFactory.CreateButton(name + "_no", act.transform, "Decline", 13f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(BinderModel, C_DANGER.r, C_DANGER.g, C_DANGER.b, C_DANGER.a)), C_DANGER, () => OnCloseClick(row, "decline"), sizeDelta: new Vector2(170, 28));
             }
             else
-                r.btnA = UIFactory.CreateButton(name + "_cx", act.transform, "Cancel", 13f, C_WHITE, C_DANGER, () => OnCloseClick(row, "cancel"), sizeDelta: new Vector2(170, 28));
+                r.btnA = UIFactory.CreateButton(name + "_cx", act.transform, "Cancel", 13f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(BinderModel, C_DANGER.r, C_DANGER.g, C_DANGER.b, C_DANGER.a)), C_DANGER, () => OnCloseClick(row, "cancel"), sizeDelta: new Vector2(170, 28));
             r.btnATxt = UIFactory.GetButtonText(r.btnA);
             r.root.SetActive(false);
             return r;
@@ -4184,18 +5105,20 @@ namespace CompetitiveRounds
             else if (ApiClient.PcTradesError != null) { hdr = ReasonText(ApiClient.PcTradeErrorCode(ApiClient.PcTradesError)); hc = C_WARN; }
             else hdr = I18n.Tr("Loading...");
             UIFactory.SetTextRaw(txtTradesHdr, hdr);
-            UIFactory.SetColor(txtTradesHdr, hc);
-            bool showNew = propose && !composing && !OwnTradingClosed();
-            if (btnNewTrade != null && btnNewTrade.activeSelf != showNew) btnNewTrade.SetActive(showNew);
-            bool showLists = reads && !composing;
+            UIFactory.SetColor(txtTradesHdr, NativeUI.OnSurface(hc, BinderModel));
+            // B5: the lists stand whether or not a proposal is being made (the
+            // tray holds it, in the Binder); the start line shows where a new
+            // trade may be proposed.
+            bool showStart = propose && !OwnTradingClosed();
+            var startGO = txtTradesStart != null ? (txtTradesStart as Component).gameObject : null;
+            if (startGO != null && startGO.activeSelf != showStart) startGO.SetActive(showStart);
+            bool showLists = reads;
             if (tradeListsBox != null && tradeListsBox.activeSelf != showLists) tradeListsBox.SetActive(showLists);
-            if (composeBox != null && composeBox.activeSelf != composing) composeBox.SetActive(composing);
             int inc = 0, snt = 0;
-            if (composing) RefreshCompose();
-            else if (reads) RefreshTradeLists(full, out inc, out snt);
-            string sig = (composing ? "compose" : (reads ? "lists" : "blocked")) + " discovery=" + tradeDiscovery
-                + " in=" + inc + " sent=" + snt + " recent=" + (full != null ? full.recent.Count : 0) + " new_trade=" + (showNew ? 1 : 0)
-                + (composing ? " give=" + composeGive.Count + " get=" + composeGet.Count + " theirs=" + (composeTheirs != null ? composeTheirs.prints.Count : -1) + " err=" + (composeTheirsError ?? "-") : "");
+            if (reads) RefreshTradeLists(full, out inc, out snt);
+            string sig = (reads ? "lists" : "blocked") + " discovery=" + tradeDiscovery
+                + " in=" + inc + " sent=" + snt + " recent=" + (full != null ? full.recent.Count : 0) + " start_line=" + (showStart ? 1 : 0)
+                + (composing ? " tray give=" + composeGive.Count + " get=" + composeGet.Count : "");
             if (sig != tradePanelSig) { tradePanelSig = sig; Plugin.Log.LogInfo("[PC-TRADE-SENTINEL] panel " + sig); }
         }
 
@@ -4221,7 +5144,7 @@ namespace CompetitiveRounds
             PaintRows(sentRows, sentBox, "PcTS", snt, false, full);
             while (recentTxts.Count < rec.Count)
             {
-                var o = UIFactory.CreateText("PcTR" + recentTxts.Count, recentBox.transform, "", 13f, C_LABEL, UIFactory.AlignMidLeft, sizeDelta: new Vector2(1100, 20));
+                var o = UIFactory.CreateText("PcTR" + recentTxts.Count, recentBox.transform, "", 13f, NativeUI.OnSurface(C_LABEL, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(1100, 20));
                 UIFactory.SetOverflowMode(o, 2); UIFactory.SetWordWrap(o, false);
                 recentTxts.Add(o);
             }
@@ -4248,7 +5171,17 @@ namespace CompetitiveRounds
 
         private static void FillTradeRow(TradeRow r, ApiClient.PcTrade t, bool incoming, ApiClient.PcTradeFull full)
         {
+            // BINDER-UI-1 B5 (ADD 1, note 4): the trade's identity is bound on the
+            // row's two buttons, not on the row: RowDigest judges a press on
+            // the outermost bound object, which was the whole row, so any
+            // change of the row between a small card's press and its release
+            // refused the click. Now each small card (bound by FillMiniTile) is
+            // judged on its own tile and each button on itself.
+            string tid = t != null ? t.trade_id : null;
+            if (r.trade == null || r.trade.trade_id != tid) { SidePageReset(r.txtGiveMore, TradeSideOwner(tid, true)); SidePageReset(r.txtGetMore, TradeSideOwner(tid, false)); }   // a pooled row's pages start over for another trade
             r.trade = t;
+            if (r.btnA != null) PoolBinding.Bind(r.btnA, tid);
+            if (r.btnB != null) PoolBinding.Bind(r.btnB, tid);
             if (!r.root.activeSelf) r.root.SetActive(true);
             string name = TradeName(t);
             if (name.Length == 0) name = I18n.Tr("Unnamed player");
@@ -4258,25 +5191,24 @@ namespace CompetitiveRounds
             if (!t.possible)
             {
                 UIFactory.SetTextRaw(r.txtWhen, I18n.Tr("No longer possible"));
-                UIFactory.SetColor(r.txtWhen, C_WARN);
+                UIFactory.SetColor(r.txtWhen, NativeUI.OnSurface(C_WARN, BinderModel));
             }
             else
             {
                 // the server's clock, never this PC's (V8 1.6)
                 double left = PcTradeRules.SecondsLeft(t.expires_at, full != null ? full.serverNow : null, Now - ApiClient.PcTradesFetchedAt);
                 UIFactory.SetTextRaw(r.txtWhen, I18n.TrF("Expires in {0}", PcTradeRules.TimeLeftText(left)));
-                UIFactory.SetColor(r.txtWhen, C_LABEL);
+                UIFactory.SetColor(r.txtWhen, NativeUI.OnSurface(C_LABEL, BinderModel));
             }
             UIFactory.SetTextRaw(r.txtNote, incoming ? "" : I18n.Tr("Waiting for their answer"));
-            FillSide(r.give, r.txtGiveMore, t.give);
-            FillSide(r.get, r.txtGetMore, t.get);
+            FillSide(r.give, r.txtGiveMore, t.give, TradeSideOwner(tid, true));
+            FillSide(r.get, r.txtGetMore, t.get, TradeSideOwner(tid, false));
             if (incoming)
             {
                 // A row that is no longer possible, or trading paused: no Accept (V8 1.4, 6.9)
                 bool canAccept = t.possible && PcTradeRules.ProposeAllowed(tradeDiscovery);
                 if (r.btnA.activeSelf != canAccept) r.btnA.SetActive(canAccept);
-                bool armed = PcTradeRules.ConfirmsArmed(armedTradeId, armedTradeAt, t.trade_id, Now);
-                UIFactory.SetText(r.btnATxt, armed ? "Confirm accept" : "Accept");
+                UIFactory.SetText(r.btnATxt, "Accept");   // T2-1: Accept's arm reads on the confirm view's yes (RefreshConfirm)
             }
             UIFactory.SetImageColor(r.btnA, tradeActInFlight ? C_BTN : (incoming ? C_BUY : C_DANGER));
         }
@@ -4313,9 +5245,11 @@ namespace CompetitiveRounds
 
         // -- the inbox's actions (V8 1.4-1.5, 6.3, 6.6) ------------------------
 
-        /// <summary>Accept is armed by the first click and confirmed by a second
-        /// inside six seconds, Discard's rule, on its OWN armed pair: the
-        /// binder's armedPrintId would collide with it.</summary>
+        /// <summary>A row's Accept opens the confirm view (T2-1, ADD2 D1) after
+        /// the checks it always made; the view's yes (AcceptFromConfirm) makes
+        /// them again and holds Accept's arm: armed by the first press and
+        /// confirmed by a second inside six seconds, Discard's rule, on its
+        /// OWN armed pair (the binder's armedPrintId would collide with it).</summary>
         private static void OnAcceptClick(TradeRow r)
         {
             var t = r != null ? r.trade : null; var id = LocalId();
@@ -4323,14 +5257,8 @@ namespace CompetitiveRounds
             if (!SessionReady) { Say(ReasonText("session_required"), C_WARN); return; }
             if (tradeActInFlight) return;
             if (!PcTradeRules.ProposeAllowed(tradeDiscovery)) { Say(TradeState(), C_WARN); return; }
-            if (!PcTradeRules.ConfirmsArmed(armedTradeId, armedTradeAt, t.trade_id, Now))
-            {
-                armedTradeId = t.trade_id; armedTradeAt = Now;
-                NativeUI.MarkDirty();
-                return;
-            }
             armedTradeId = null;
-            TradeAct("accept", id, t, false);
+            OpenConfirmAccept(t);
         }
 
         private static void OnCloseClick(TradeRow r, string action)
@@ -4466,9 +5394,9 @@ namespace CompetitiveRounds
         /// trading is on, and not already held by one of the player's open
         /// offers (from the cached full read's own sent proposals - sent_open
         /// carries TRADE ids, never print ids).</summary>
-        private static void MaybeAddOfferButton(ApiClient.PcPrint p, float h)
+        private static void MaybeAddOfferButton(ApiClient.PcPrint p, float h, bool offers)
         {
-            if (cardPopupGO == null || !OfferAllowed(p)) return;
+            if (cardPopupGO == null || !offers || !OfferAllowed(p)) return;   // L1: BinderViewRules.CardOffers, decided by ShowCard
             float fw = h * PlayerCardFaces.CARD_W / PlayerCardFaces.CARD_H;
             AddOfferButton(cardPopupGO.transform, p.print_id, fw / 2f + 24f, HideCardPopup, "face");
         }
@@ -4486,9 +5414,9 @@ namespace CompetitiveRounds
         /// as it does beside a face, parented to that popup so closing the popup
         /// removes it. The newest popup is the last child of that name: one
         /// closed this frame may not be destroyed yet.</summary>
-        private static void MaybeAddTextOfferButton(ApiClient.PcPrint p)
+        private static void MaybeAddTextOfferButton(ApiClient.PcPrint p, bool offers)
         {
-            if (!OfferAllowed(p)) return;
+            if (!offers || !OfferAllowed(p)) return;   // L1, as MaybeAddOfferButton
             Transform pop = null;
             try
             {
@@ -4509,8 +5437,8 @@ namespace CompetitiveRounds
 
         private static void AddOfferButton(Transform parent, string pid, float x, Action hide, string kind)
         {
-            var btn = UIFactory.CreateButton("Offer", parent, "Offer in a trade", 16f, C_WHITE, C_BUY,
-                () => { hide(); StartTradeSearch(pid); NativeUI.MarkDirty(); }, sizeDelta: new Vector2(260, 40));
+            var btn = UIFactory.CreateButton("Offer", parent, "Offer in a trade", 16f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(BinderModel, C_BUY.r, C_BUY.g, C_BUY.b, C_BUY.a)), C_BUY,
+                () => { hide(); OfferFromCard(pid); NativeUI.MarkDirty(); }, sizeDelta: new Vector2(260, 40));
             var rt = btn.GetComponent<RectTransform>();
             rt.anchorMin = new Vector2(0.5f, 0.5f); rt.anchorMax = new Vector2(0.5f, 0.5f); rt.pivot = new Vector2(0f, 0.5f);
             rt.anchoredPosition = new Vector2(x, 0f);
@@ -4521,45 +5449,204 @@ namespace CompetitiveRounds
             Plugin.Log.LogInfo("[PC-TRADE-SENTINEL] offer-button shown=1 view=" + kind);
         }
 
-        // -- the proposal flow (V8 6.2) ----------------------------------------
+        // -- BINDER-UI-1 B4: Trade on a binder card, and the tray -------------
+        //
+        // The proposal is the compose's own state (composing, composeTo,
+        // composeTheirs, composeGive, composeGet, the nonce): Trade fills it
+        // through ToggleComposeCard (its side cap), the tray shows it and Send
+        // is SendProposal, so the request is the compose's request: the same
+        // route, body and signed digest (ApiClient.PcTradePropose).
 
-        /// <summary>New trade: the existing general player search (C5 - called
-        /// into, not rebuilt), then the compose screen. `preselect` is one of
-        /// the player's own prints, from the card view.</summary>
-        private static void StartTradeSearch(string preselect)
+        private const float TRAY_SPARE_H = 22f;   // the spare line under the two sides (ADD 1, note 3)
+        private static GameObject trayBox, btnTraySend, btnTrayOpen, traySides;
+        private static BinderViewRules.TrayView trayView;   // as RefreshTray last decided (ADD2 E3/E4)
+
+        /// <summary>The folded tray's ask: back to the binder of the player the
+        /// proposal is to (its Cancel is the tray's own).</summary>
+        private static void OnTrayOpen()
         {
-            if (tradeActInFlight) { FrozenInput("search"); return; }
-            if (!PcTradeRules.ProposeAllowed(tradeDiscovery)) { Say(TradeState(), C_WARN); return; }
-            if (OwnTradingClosed()) { Say(ReasonText("trading_closed"), C_WARN); return; }
-            int ep = uiEpoch;
-            try
-            {
-                CompetitiveUI.OpenPlayerSearch(I18n.Tr("Search for a player by name"), (sid, name) =>
-                {
-                    if (ep != uiEpoch) return;
-                    StartCompose(sid, name, preselect);
-                });
-            }
-            catch (Exception ex) { Plugin.Log.LogWarning("[PC] trade search failed: " + ex.Message); }
+            if (!string.IsNullOrEmpty(composeTo)) OpenTheirBinder(composeTo, null);   // the binder's line names the proposal's player (ViewedName)
+        }
+        private static Tile[] trayGiveTiles, trayGetTiles;
+        private static object trayGiveMore, trayGetMore, txtTrayTo, txtTrayWarn, txtTrayExpiry;
+
+        /// <summary>Whether the proposal holds this card (either side).</summary>
+        private static bool TrayHolds(ApiClient.PcPrint p)
+        {
+            if (!composing || p == null || p.print_id == null) return false;
+            return ViewingTheirs ? composeGet.Contains(p.print_id) : composeGive.Contains(p.print_id);
         }
 
-        private static void StartCompose(string toSteamId, string name, string preselect)
+        /// <summary>Trade on a binder card: in, or (pressed again) out of the
+        /// proposal. The first card of another player makes that player the
+        /// proposal's; while it holds that player's card another player's
+        /// Trade changes nothing and says why (BinderViewRules.Tray).</summary>
+        private static void OnTradeClick(Tile t)
+        {
+            var p = t != null ? t.print : null;
+            if (p == null || string.IsNullOrEmpty(p.print_id)) return;
+            var id = LocalId();
+            if (id == null) return;
+            if (tradeActInFlight) { FrozenInput("trade"); return; }
+            bool theirs = ViewingTheirs;
+            bool inTray = TrayHolds(p);
+            var step = BinderViewRules.Tray(theirs ? viewSubject : null, composing ? composeTo : null, composing ? composeGet.Count : 0, inTray, id);
+            Plugin.Log.LogInfo("[PC-TRADE-SENTINEL] binder trade step=" + step + " theirs=" + (theirs ? 1 : 0));
+            switch (step)
+            {
+                case BinderViewRules.TrayStep.Remove:
+                    ToggleComposeCard(t, !theirs);
+                    if (!BinderViewRules.TrayShows(composeGive.Count, composeGet.Count)) EndCompose();
+                    break;
+                case BinderViewRules.TrayStep.RefusedSelf:
+                    Say(ReasonText("self_trade"), C_WARN);
+                    return;
+                case BinderViewRules.TrayStep.RefusedOtherPlayer:
+                    Say(I18n.TrF("Your proposal is to {0}: send it or cancel it first", TrayName()), C_WARN);
+                    return;
+                default:
+                    if (!PcTradeRules.ProposeAllowed(tradeDiscovery)) { Say(TradeState(), C_WARN); return; }
+                    if (OwnTradingClosed()) { Say(ReasonText("trading_closed"), C_WARN); return; }
+                    if (p.discarded || (!theirs && !OfferAllowed(p))) return;
+                    if (!composing) BeginTray(id);
+                    if (step == BinderViewRules.TrayStep.SetPlayerAndAdd)
+                    {
+                        composeSeq++;
+                        composeTo = viewSubject; composeToName = viewSubjectName;
+                        composeTheirs = viewTheirs; composeTheirsError = null; composeTheirsLoading = false;
+                        composeGet.Clear(); composeNonce = null; composeNonceKey = null;
+                    }
+                    ToggleComposeCard(t, !theirs);
+                    if (!BinderViewRules.TrayShows(composeGive.Count, composeGet.Count)) EndCompose();
+                    break;
+            }
+            NativeUI.MarkDirty();
+        }
+
+        /// <summary>The proposal starts with no player (own cards first); the
+        /// reads the compose started with are asked for the same way.</summary>
+        private static void BeginTray(string id)
+        {
+            EndCompose();
+            composing = true;
+            if (ApiClient.CachedPcTrades == null) ReadTrades(id, true);   // the bounds: the side cap and the expiry
+            if (ApiClient.CachedPcCollection == null) ApiClient.FetchPcCollection(id);
+            Plugin.Log.LogInfo("[PC-TRADE-SENTINEL] tray start");
+        }
+
+        private static string TrayName()
+        {
+            string n = !string.IsNullOrEmpty(composeToName) ? composeToName : I18n.Tr("Unnamed player");
+            return n.Length > 24 ? n.Substring(0, 24) : n;
+        }
+
+        /// <summary>Cancel: the proposal empties (the compose's Back).</summary>
+        private static void OnTrayCancel() { OnComposeBack(); }
+
+        /// <summary>The tray: under the cards of either binder, in either view,
+        /// while the proposal holds a card. Both sides as small cards (a click
+        /// opens the card), the other player's name, the only-copy warning and
+        /// the expiry line of the compose's review panel, Send and Cancel.</summary>
+        private static void BuildTray(Transform parent)
+        {
+            trayBox = UIFactory.CreatePanel("PcBTray", parent, C_PANEL);
+            UIFactory.AddHLG(trayBox, spacing: 14, padL: 10, padR: 10, padT: 6, padB: 6, forceExpandH: false);
+            UIFactory.AddLE(trayBox, prefH: MINI_H + 36f + TRAY_SPARE_H, minH: MINI_H + 36f + TRAY_SPARE_H, flexH: 0);
+            // the two sides in a column with ONE spare line under them (ADD 1,
+            // note 3: a later turn's gold line), so that line can come without
+            // the tray or its buttons moving; nothing is drawn in it now
+            var sides = traySides = Column(trayBox.transform, "PcBTrSides", 2f * SideWidth(SIDE_TILES) + 14f);
+            var sideRow = new GameObject("PcBTrSideRow"); sideRow.transform.SetParent(sides.transform, false); sideRow.AddComponent<RectTransform>();
+            UIFactory.AddHLG(sideRow, spacing: 14, forceExpandH: false); UIFactory.AddLE(sideRow, prefH: MINI_H + 24f, minH: MINI_H + 24f, flexH: 0);
+            trayGiveTiles = SideStrip(sideRow.transform, "PcBTrGv", I18n.Tr("You give"), out trayGiveMore, SIDE_TILES, null, false, BinderViewRules.CardFrom.Tray);
+            trayGetTiles = SideStrip(sideRow.transform, "PcBTrGt", I18n.Tr("You get"), out trayGetMore, SIDE_TILES, null, false, BinderViewRules.CardFrom.Tray);
+            var spare = new GameObject("PcBTrSpare"); spare.transform.SetParent(sides.transform, false); spare.AddComponent<RectTransform>();
+            UIFactory.AddLE(spare, prefH: TRAY_SPARE_H, minH: TRAY_SPARE_H, flexH: 0);
+            var info = Column(trayBox.transform, "PcBTrInfo", 420f);
+            txtTrayTo = Bold(UIFactory.CreateText("PcBTrTo", info.transform, "", 14f, NativeUI.OnSurface(C_WHITE, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(420, 22)));
+            UIFactory.SetOverflowMode(txtTrayTo, 2); UIFactory.SetWordWrap(txtTrayTo, false);
+            txtTrayWarn = Bold(UIFactory.CreateText("PcBTrWarn", info.transform, "", 13f, NativeUI.OnSurface(C_WARN, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(420, 20)));
+            txtTrayExpiry = Bold(UIFactory.CreateText("PcBTrExp", info.transform, "", 13f, NativeUI.OnSurface(C_LABEL, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(420, 20)));
+            var btns = new GameObject("PcBTrBtns"); btns.transform.SetParent(info.transform, false); btns.AddComponent<RectTransform>();
+            UIFactory.AddHLG(btns, spacing: 10, forceExpandH: false); UIFactory.AddLE(btns, prefH: 30, minH: 30, flexH: 0);
+            btnTraySend = BoldBtn(UIFactory.CreateButton("PcBTrSend", btns.transform, "Send proposal", 14f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(BinderModel, C_BUY.r, C_BUY.g, C_BUY.b, C_BUY.a)), C_BUY, OnTraySendClick, sizeDelta: new Vector2(200, 30)));   // T2-1: the confirm view first
+            HoldForms(btnTraySend, UIFactory.GetButtonText(btnTraySend), 16f, "Send proposal");
+            btnTrayOpen = BoldBtn(UIFactory.CreateButton("PcBTrOpen", btns.transform, "Open it", 14f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(BinderModel, C_BTN.r, C_BTN.g, C_BTN.b, C_BTN.a)), C_BTN, OnTrayOpen, sizeDelta: new Vector2(160, 30)));
+            HoldForms(btnTrayOpen, UIFactory.GetButtonText(btnTrayOpen), 16f, "Open it");
+            btnTrayOpen.SetActive(false);
+            var cancel = BoldBtn(UIFactory.CreateButton("PcBTrCancel", btns.transform, "Cancel", 14f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(BinderModel, C_BTN.r, C_BTN.g, C_BTN.b, C_BTN.a)), C_BTN, OnTrayCancel, sizeDelta: new Vector2(120, 30)));
+            HoldForms(cancel, UIFactory.GetButtonText(cancel), 16f, "Cancel");
+            trayBox.SetActive(false);
+        }
+
+        /// <summary>The tray's paint, after the binder's: the compose's own
+        /// pruning (a discarded or gone card leaves), its chosen-side fill, its
+        /// warning and its expiry; Send is lit when the tray's terms may go (a missing sign-in is refused at the
+        /// press, with its own line; L5, FIX 1).</summary>
+        private static void RefreshTray()
+        {
+            if (trayBox == null) return;
+            if (composing && !PcTradeRules.ProposeAllowed(tradeDiscovery)) EndCompose();   // as RefreshTrades did: propose is not offered
+            if (composing) PruneCompose();
+            // ADD2 E4: whole under one's own binder or its player's; folded to
+            // one asking line under a third player's (BinderViewRules.TrayViewOf)
+            trayView = BinderViewRules.TrayViewOf(composing, composeGive.Count, composeGet.Count, composeTo, viewSubject);
+            bool shows = trayView != BinderViewRules.TrayView.Hidden;
+            if (trayBox.activeSelf != shows) trayBox.SetActive(shows);
+            if (!shows) return;
+            bool whole = trayView == BinderViewRules.TrayView.Full;
+            foreach (var go in new[] { traySides, btnTraySend }) if (go != null && go.activeSelf != whole) go.SetActive(whole);
+            if (btnTrayOpen != null && btnTrayOpen.activeSelf == whole) btnTrayOpen.SetActive(!whole);
+            if (!whole)
+            {
+                UIFactory.SetTextRaw(txtTrayTo, I18n.TrF("Your proposal to {0} is waiting", TrayName()));
+                UIFactory.SetTextRaw(txtTrayWarn, ""); UIFactory.SetTextRaw(txtTrayExpiry, "");
+                return;
+            }
+            var own = ApiClient.CachedPcCollection;
+            var full = ApiClient.CachedPcTrades;
+            FillChosen(trayGiveTiles, trayGiveMore, composeGive, own != null ? own.prints : null, "tray|give");   // the tray's sides: one owner each
+            FillChosen(trayGetTiles, trayGetMore, composeGet, composeTheirs != null ? composeTheirs.prints : null, "tray|get");
+            UIFactory.SetTextRaw(txtTrayTo, string.IsNullOrEmpty(composeTo)
+                ? I18n.Tr("Pick the other player with the player search")
+                : I18n.TrF("To {0}", TrayName()));
+            UIFactory.SetTextRaw(txtTrayWarn, OnlyCopyGiven(own) ? I18n.Tr("This is your only copy of this card") : "");
+            UIFactory.SetTextRaw(txtTrayExpiry, full != null && full.bounds.ttl_hours > 0
+                ? I18n.TrF("Expires in {0}", PcTradeRules.TimeLeftText(full.bounds.ttl_hours * 3600.0)) : "");
+            bool canSend = BinderViewRules.TrayMaySend(composeGive.Count, composeGet.Count, composeTo) && PcTradeRules.ProposeAllowed(tradeDiscovery) && !tradeActInFlight;
+            UIFactory.SetImageColor(btnTraySend, canSend ? C_BUY : C_BTN);
+        }
+
+        // -- the proposal flow (V8 6.2) ----------------------------------------
+
+        /// <summary>BINDER-UI-1 B5: the card view's Offer in a trade (it opened
+        /// the player search and then the compose screen, which is gone): the
+        /// card goes into the tray's You give, as Trade on it in the binder does
+        /// (OnTradeClick, every rule of it), and one's own binder shows, where
+        /// the tray names the player or asks for one by the player search.</summary>
+        private static void OfferFromCard(string preselect)
+        {
+            var id = LocalId();
+            if (id == null || string.IsNullOrEmpty(preselect)) return;
+            if (ViewingTheirs) BackToOwnBinder();
+            view = View.Binder;
+            var own = ApiClient.CachedPcCollection;
+            var p = own != null ? own.prints.Find(x => x.print_id == preselect) : null;
+            if (p != null && !TrayHolds(p)) OnTradeClick(new Tile { print = p });
+            Plugin.Log.LogInfo("[PC-TRADE-SENTINEL] offer from the card view to the tray");
+            NativeUI.MarkDirty();
+        }
+
+        /// <summary>B5: an opener that named a player (the lever's "pick" and
+        /// "offer", which opened the compose screen for that player): that
+        /// player's binder instead, with the offered card (if any) in the tray.</summary>
+        private static void OpenTradeWith(string toSteamId, string name, string preselect)
         {
             var id = LocalId();
             if (id == null || string.IsNullOrEmpty(toSteamId)) return;
-            if (tradeActInFlight) { FrozenInput("new"); return; }
             if (toSteamId == id) { Say(ReasonText("self_trade"), C_WARN); return; }
-            if (!PcTradeRules.ProposeAllowed(tradeDiscovery)) { Say(TradeState(), C_WARN); return; }
-            EndCompose();
-            composing = true; view = View.Trades;
-            composeTo = toSteamId;
-            composeToName = string.IsNullOrEmpty(name) ? null : name;
-            if (!string.IsNullOrEmpty(preselect)) composeGive.Add(preselect);
-            if (ApiClient.CachedPcTrades == null) ReadTrades(id, true);   // the bounds: the side cap and the expiry
-            if (ApiClient.CachedPcCollection == null) ApiClient.FetchPcCollection(id);
-            FetchTheirBinder(id, composeSeq);
-            Plugin.Log.LogInfo("[PC-TRADE-SENTINEL] compose start preselected=" + composeGive.Count);
-            NativeUI.MarkDirty();
+            if (!string.IsNullOrEmpty(preselect)) OfferFromCard(preselect);
+            OpenTheirBinder(toSteamId, name);
         }
 
         /// <summary>The compose is frozen while an attempt is pending (TC-M1):
@@ -4587,7 +5674,6 @@ namespace CompetitiveRounds
             composeTheirs = null; composeTheirsError = null; composeTheirsLoading = false;
             composeGive.Clear(); composeGet.Clear();
             composeNonce = null; composeNonceKey = null;
-            giveCardPage = 0; getCardPage = 0;
         }
 
         /// <summary>Their binder through /pc/collection?subject= (a private one
@@ -4652,77 +5738,6 @@ namespace CompetitiveRounds
             NativeUI.MarkDirty();
         }
 
-        private static void PageCompose(bool mine, int delta)
-        {
-            if (mine) giveCardPage += delta; else getCardPage += delta;
-            NativeUI.MarkDirty();
-        }
-
-        private static void BuildCompose()
-        {
-            composeBox = new GameObject("PcTCompose");
-            composeBox.transform.SetParent(tradesRoot.transform, false);
-            composeBox.AddComponent<RectTransform>();
-            UIFactory.AddVLG(composeBox, spacing: 6);
-            UIFactory.AddLE(composeBox, flexH: 1);
-            var hdr = new GameObject("PcTCHdr"); hdr.transform.SetParent(composeBox.transform, false); hdr.AddComponent<RectTransform>();
-            UIFactory.AddHLG(hdr, spacing: 10, forceExpandH: true); UIFactory.AddLE(hdr, prefH: 28, flexH: 0);
-            txtComposeHdr = UIFactory.CreateText("PcTCHdrT", hdr.transform, "", 16f, C_WHITE, UIFactory.AlignMidLeft, sizeDelta: new Vector2(700, 26));
-            var sp = new GameObject("PcTCSp"); sp.transform.SetParent(hdr.transform, false); sp.AddComponent<RectTransform>(); UIFactory.AddLE(sp, flexW: 1);
-            UIFactory.CreateButton("PcTCBack", hdr.transform, "Back", 14f, C_WHITE, C_BTN, OnComposeBack, sizeDelta: new Vector2(120, 26));
-            var sv = UIFactory.CreateScrollView("PcTCSV", composeBox.transform, spacing: 6);
-            UIFactory.AddLE(sv.scrollGO, flexH: 1);
-            var c = sv.content.transform;
-            // the review panel: both sides as faces, the only-copy warning, the expiry, Send
-            var rev = UIFactory.CreatePanel("PcTCRev", c, C_PANEL);
-            UIFactory.AddHLG(rev, spacing: 14, padL: 10, padR: 10, padT: 6, padB: 6, forceExpandH: false);
-            UIFactory.AddLE(rev, prefH: MINI_H + 36f, minH: MINI_H + 36f, flexH: 0);
-            giveSelTiles = SideStrip(rev.transform, "PcTCGv", I18n.Tr("You give"), out composeGiveMore, SIDE_TILES, t => ToggleComposeCard(t, true), false);
-            getSelTiles = SideStrip(rev.transform, "PcTCGt", I18n.Tr("You get"), out composeGetMore, SIDE_TILES, t => ToggleComposeCard(t, false), false);
-            var info = Column(rev.transform, "PcTCInfo", 420f);
-            txtComposeWarn = UIFactory.CreateText("PcTCWarn", info.transform, "", 13f, C_WARN, UIFactory.AlignMidLeft, sizeDelta: new Vector2(420, 20));
-            txtComposeExpiry = UIFactory.CreateText("PcTCExp", info.transform, "", 13f, C_LABEL, UIFactory.AlignMidLeft, sizeDelta: new Vector2(420, 20));
-            btnSendProposal = UIFactory.CreateButton("PcTCSend", info.transform, "Send proposal", 14f, C_WHITE, C_BUY, SendProposal, sizeDelta: new Vector2(240, 30));
-            // their cards first (what is asked for), then the player's own
-            getPickTiles = PickerSection(c, "PcTCTh", out txtGetPickHdr, out txtGetPage, out txtTheirNote,
-                () => PageCompose(false, -1), () => PageCompose(false, +1), t => ToggleComposeCard(t, false));
-            givePickTiles = PickerSection(c, "PcTCMy", out txtGivePickHdr, out txtGivePage, out txtOwnNote,
-                () => PageCompose(true, -1), () => PageCompose(true, +1), t => ToggleComposeCard(t, true));
-            composeBox.SetActive(false);
-        }
-
-        private static Tile[] PickerSection(Transform parent, string name, out object hdr, out object page, out object note,
-            UnityEngine.Events.UnityAction prev, UnityEngine.Events.UnityAction next, Action<Tile> click)
-        {
-            var box = UIFactory.CreatePanel(name, parent, C_PANEL);
-            UIFactory.AddVLG(box, spacing: 4, padL: 10, padR: 10, padT: 6, padB: 6);
-            UIFactory.AddLE(box, flexH: 0);
-            var hr = new GameObject(name + "_hr"); hr.transform.SetParent(box.transform, false); hr.AddComponent<RectTransform>();
-            UIFactory.AddHLG(hr, spacing: 8, forceExpandH: true); UIFactory.AddLE(hr, prefH: 26, flexH: 0);
-            hdr = UIFactory.CreateText(name + "_h", hr.transform, "", 14f, C_WHITE, UIFactory.AlignMidLeft, sizeDelta: new Vector2(600, 24));
-            var sp = new GameObject(name + "_sp"); sp.transform.SetParent(hr.transform, false); sp.AddComponent<RectTransform>(); UIFactory.AddLE(sp, flexW: 1);
-            UIFactory.CreateButton(name + "_p", hr.transform, "<", 14f, C_WHITE, C_BTN, prev, sizeDelta: new Vector2(40, 24));
-            page = UIFactory.CreateText(name + "_pg", hr.transform, "", 13f, C_LABEL, UIFactory.AlignMidCenter, sizeDelta: new Vector2(140, 24));
-            UIFactory.CreateButton(name + "_n", hr.transform, ">", 14f, C_WHITE, C_BTN, next, sizeDelta: new Vector2(40, 24));
-            note = UIFactory.CreateText(name + "_no", box.transform, "", 13f, C_WARN, UIFactory.AlignMidLeft, sizeDelta: new Vector2(1000, 20));
-            UIFactory.SetWordWrap(note, true); UIFactory.SetTextAutoHeight(note, 20f);
-            var strip = new GameObject(name + "_s"); strip.transform.SetParent(box.transform, false); strip.AddComponent<RectTransform>();
-            UIFactory.AddHLG(strip, spacing: 4, forceExpandH: false);
-            UIFactory.AddLE(strip, prefH: MINI_H, minH: MINI_H, flexH: 0);
-            var tiles = new Tile[PICK_PAGE];
-            for (int i = 0; i < PICK_PAGE; i++) tiles[i] = CreateMiniTile(strip.transform, name + i, click, true);
-            return tiles;
-        }
-
-        private static int ComparePick(ApiClient.PcPrint a, ApiClient.PcPrint b)
-        {
-            int c = RarityOrder(a.rarity).CompareTo(RarityOrder(b.rarity));
-            if (c != 0) return c;
-            c = string.Compare(SafeName(a), SafeName(b), StringComparison.OrdinalIgnoreCase);
-            if (c != 0) return c;
-            return string.CompareOrdinal(a.print_id ?? "", b.print_id ?? "");
-        }
-
         /// <summary>A chosen card that is gone from the binder it came from (a
         /// refetch after a refusal, a discard elsewhere) is dropped.</summary>
         private static void PruneCompose()
@@ -4732,66 +5747,16 @@ namespace CompetitiveRounds
             if (composeTheirs != null) composeGet.RemoveAll(pid => !composeTheirs.prints.Exists(p => p.print_id == pid && !p.discarded));
         }
 
-        private static void RefreshCompose()
-        {
-            PruneCompose();
-            var own = ApiClient.CachedPcCollection;
-            var full = ApiClient.CachedPcTrades;
-            int max = SideMax();
-            string name = !string.IsNullOrEmpty(composeToName) ? composeToName : I18n.Tr("Unnamed player");
-            if (name.Length > 24) name = name.Substring(0, 24);
-            UIFactory.SetTextRaw(txtComposeHdr, I18n.TrF("To {0}", name));
-            theirPickList.Clear();
-            if (composeTheirs != null) foreach (var p in composeTheirs.prints) if (p != null && !p.discarded) theirPickList.Add(p);
-            theirPickList.Sort(ComparePick);
-            ownPickList.Clear();
-            if (own != null) foreach (var p in own.prints) if (p != null && !p.discarded) ownPickList.Add(p);
-            ownPickList.Sort(ComparePick);
-            string theirNote;
-            if (composeTheirsError == "private") theirNote = I18n.TrF("{0}'s binder is private - they can still propose a trade to you", name);
-            else if (composeTheirsError != null) theirNote = ReasonText(composeTheirsError);
-            else if (composeTheirs == null || composeTheirsLoading) theirNote = I18n.Tr("Loading...");
-            else theirNote = "";
-            UIFactory.SetTextRaw(txtTheirNote, theirNote);
-            UIFactory.SetTextRaw(txtOwnNote, own == null ? (ApiClient.PcCollectionError != null ? ReasonText(ApiClient.PcErrorCode(ApiClient.PcCollectionError)) : I18n.Tr("Loading...")) : "");
-            UIFactory.SetTextRaw(txtGetPickHdr, max > 0 ? I18n.TrF("Choose up to {0} of their cards", max) : I18n.Tr("Loading..."));
-            UIFactory.SetTextRaw(txtGivePickHdr, max > 0 ? I18n.TrF("Choose up to {0} of your cards", max) : I18n.Tr("Loading..."));
-            PaintPicker(getPickTiles, theirPickList, ref getCardPage, txtGetPage, composeGet);
-            PaintPicker(givePickTiles, ownPickList, ref giveCardPage, txtGivePage, composeGive);
-            FillChosen(giveSelTiles, composeGiveMore, composeGive, own != null ? own.prints : null);
-            FillChosen(getSelTiles, composeGetMore, composeGet, composeTheirs != null ? composeTheirs.prints : null);
-            UIFactory.SetTextRaw(txtComposeWarn, OnlyCopyGiven(own) ? I18n.Tr("This is your only copy of this card") : "");
-            UIFactory.SetTextRaw(txtComposeExpiry, full != null && full.bounds.ttl_hours > 0
-                ? I18n.TrF("Expires in {0}", PcTradeRules.TimeLeftText(full.bounds.ttl_hours * 3600.0)) : "");
-            bool canSend = composeGive.Count > 0 && composeGet.Count > 0 && PcTradeRules.ProposeAllowed(tradeDiscovery) && !tradeActInFlight;
-            UIFactory.SetImageColor(btnSendProposal, canSend ? C_BUY : C_BTN);
-        }
-
-        private static void PaintPicker(Tile[] tiles, List<ApiClient.PcPrint> list, ref int page, object pageTxt, List<string> chosen)
+        private static void FillChosen(Tile[] tiles, object more, List<string> ids, List<ApiClient.PcPrint> pool, object owner)
         {
             if (tiles == null) return;
-            int pages = Math.Max(1, (list.Count + PICK_PAGE - 1) / PICK_PAGE);
-            if (page >= pages) page = pages - 1;
-            if (page < 0) page = 0;
-            UIFactory.SetTextRaw(pageTxt, I18n.TrF("Page {0} of {1}", page + 1, pages));
-            for (int i = 0; i < tiles.Length; i++)
-            {
-                int idx = page * PICK_PAGE + i;
-                var p = idx < list.Count ? list[idx] : null;
-                FillMiniTile(tiles[i], p, p != null && chosen.Contains(p.print_id));
-            }
-        }
-
-        private static void FillChosen(Tile[] tiles, object more, List<string> ids, List<ApiClient.PcPrint> pool)
-        {
-            if (tiles == null) return;
+            int o = SidePage(more, tiles.Length, ids.Count, owner);
             for (int i = 0; i < tiles.Length; i++)
             {
                 ApiClient.PcPrint p = null;
-                if (i < ids.Count && pool != null) { string want = ids[i]; p = pool.Find(x => x.print_id == want); }
+                if (o + i < ids.Count && pool != null) { string want = ids[o + i]; p = pool.Find(x => x.print_id == want); }
                 FillMiniTile(tiles[i], p, false);
             }
-            UIFactory.SetTextRaw(more, ids.Count > tiles.Length ? "+" + (ids.Count - tiles.Length) : "");
         }
 
         /// <summary>The only-copy warning (V8 6.2), advisory: a chosen card with
@@ -4823,6 +5788,15 @@ namespace CompetitiveRounds
             var give = new List<string>(composeGive); give.Sort(StringComparer.Ordinal);
             var get = new List<string>(composeGet); get.Sort(StringComparer.Ordinal);
             string key = PcTradeRules.TermsKey(composeTo, give, get);
+            // T2-1: a proposal starts only from the confirm view that drew every card of
+            // both sides of these terms (its yes is this function's one caller); a busy answer's
+            // retry (RetryLater) sends the same terms again with the view closed (L5, FIX 1)
+            if (!ConfirmPasses(BinderViewRules.ConfirmKind.Send, key, give, get))
+            {
+                Plugin.Log.LogInfo("[PC-TRADE-SENTINEL] send refused: not confirmed");
+                Say(ReasonText("bad_terms"), C_WARN); HideConfirm(); return;
+            }
+            HideConfirm();
             if (composeNonce == null || composeNonceKey != key) { composeNonce = NewNonce(); composeNonceKey = key; }
             ProposeNow(id, composeTo, give, get, composeNonce, composeSeq, false);
         }
@@ -4881,6 +5855,322 @@ namespace CompetitiveRounds
             NativeUI.MarkDirty();
         }
 
+        // -- BINDER-UI-1 T2-1 (ADD2 D1): the confirm view before Send and Accept --
+        //
+        // Send proposal (the tray) and Accept (an Incoming row) each open ONE
+        // view on the overlay canvas that draws every card of both sides at
+        // once, whole (BinderViewRules.ConfirmLayout: no pager, no scroll; a card whose print does not resolve
+        // is not drawn, and the yes then refuses, L5 FIX 1), each
+        // side's count in digits and the other player's name. Its yes button is
+        // the one way to the send call (SendProposal, the one caller of
+        // ProposeNow's first attempt) and to the accept call (AcceptFromConfirm,
+        // the one caller of TradeAct("accept")); each of those asks
+        // BinderViewRules.ConfirmMayAct first: the view open for that kind,
+        // drawn for the terms asked now, every card of both sides drawn on it.
+        // A click on a card opens the large card over the view; closing it
+        // comes back to the view.
+
+        private static GameObject confirmGO, confirmYesBtn;
+        private static object confirmYesTxt, confirmStatusTxt;
+        private static BinderViewRules.ConfirmKind confirmKind = BinderViewRules.ConfirmKind.None;
+        private static string confirmKey, confirmTradeId;
+        private static float confirmOpenedAt;
+        private static int confirmCoveredFrame = -10;
+        private static readonly List<string> confirmDrawnGive = new List<string>(), confirmDrawnGet = new List<string>();
+        private static Tile[] confirmTiles = new Tile[0];   // the give side's cards first, then the get side's (the look lever's index)
+
+        /// <summary>The confirm view stands: it owns input while it is up
+        /// (CompetitiveUI's modal term reads this; its own controls carry
+        /// bypassModalBlock), and the page's IMGUI is hidden under it.</summary>
+        internal static bool ConfirmOpen { get { return confirmGO != null; } }
+
+        /// <summary>The large card (or its text form) stands over the view, or
+        /// closed in this frame or the last: the view's own controls then take
+        /// no click, so the click that closes the card never also reaches the
+        /// yes button or a card under it (#141, #200, #369).</summary>
+        private static bool ConfirmCovered()
+        {
+            if (CardPopupOpen || NativeUI.InfoPopupOpen) return true;
+            return Time.frameCount == cardPopupFrame || Time.frameCount - confirmCoveredFrame <= 1;
+        }
+
+        /// <summary>The tray's Send proposal: the confirm view for the terms
+        /// the tray holds (the cards in the order they were picked; the key is
+        /// SendProposal's own, of the sorted lists). The tray's own rules
+        /// stand before it: a card a side and a player (TrayMaySend), the
+        /// session, trading on, no attempt in flight.</summary>
+        private static void OnTraySendClick()
+        {
+            var id = LocalId();
+            if (id == null || !composing) return;
+            if (!SessionReady) { Say(ReasonText("session_required"), C_WARN); return; }
+            if (!PcTradeRules.ProposeAllowed(tradeDiscovery)) { Say(TradeState(), C_WARN); return; }
+            if (tradeActInFlight || !BinderViewRules.TrayMaySend(composeGive.Count, composeGet.Count, composeTo)) return;
+            var give = new List<string>(composeGive); give.Sort(StringComparer.Ordinal);
+            var get = new List<string>(composeGet); get.Sort(StringComparer.Ordinal);
+            // The view paints the cards as the stores hold them now (arguments 1-3, what
+            // it draws); what it acts on is the key (argument 4): Yes sends only terms of
+            // that key whose every card the view drew (SendProposal, ConfirmPasses), and
+            // terms that move under the open view close it (RefreshConfirm).
+            OpenConfirm(BinderViewRules.ConfirmKind.Send, I18n.TrF("To {0}", TrayName()),
+                        Resolve(composeGive, ApiClient.CachedPcCollection != null ? ApiClient.CachedPcCollection.prints : null),
+                        Resolve(composeGet, composeTheirs != null ? composeTheirs.prints : null),
+                        PcTradeRules.TermsKey(composeTo, give, get), null);
+        }
+
+        /// <summary>An Incoming row's trade on the confirm view: its two sides
+        /// as the server answered them, the key its id and its digest.</summary>
+        private static void OpenConfirmAccept(ApiClient.PcTrade t)
+        {
+            if (t == null) return;
+            string name = TradeName(t);
+            if (name.Length == 0) name = I18n.Tr("Unnamed player");
+            OpenConfirm(BinderViewRules.ConfirmKind.Accept, I18n.TrF("From {0}", name),
+                        new List<ApiClient.PcPrint>(t.give), new List<ApiClient.PcPrint>(t.get),
+                        BinderViewRules.AcceptKey(t.trade_id, t.digest), t.trade_id);
+        }
+
+        private static List<ApiClient.PcPrint> Resolve(List<string> ids, List<ApiClient.PcPrint> pool)
+        {
+            var outp = new List<ApiClient.PcPrint>();
+            foreach (var pid in ids) outp.Add(pool != null ? pool.Find(x => x != null && x.print_id == pid) : null);
+            return outp;
+        }
+
+        private static void OpenConfirm(BinderViewRules.ConfirmKind kind, string nameLine, List<ApiClient.PcPrint> give, List<ApiClient.PcPrint> get, string key, string tradeId)
+        {
+            HideConfirm();
+            HideCardPopup();
+            var overlay = NativeUI.OverlayRoot;
+            if (overlay == null || key == null) return;
+            float cw = 1920f, ch = BinderViewRules.CanvasHeight(Screen.width, Screen.height, 1920f);
+            try
+            {
+                var crt = overlay.GetComponent<RectTransform>();
+                if (crt != null && crt.rect.width > 200f && crt.rect.height > 200f) { cw = crt.rect.width; ch = crt.rect.height; }
+            }
+            catch { }
+            confirmGO = new GameObject("CR_PcConfirm");
+            confirmGO.hideFlags = HideFlags.HideAndDontSave;
+            confirmGO.transform.SetParent(overlay, false);
+            // CLIENT-FOLD-6 FIX 1 M4: the view is a surface that owns the input (ConfirmOpen is a term of
+            // the modal block), so its controls act only while it is the top surface: under a card view
+            // opened from one of its cards they take no click
+            confirmGO.AddComponent<InputSurface>();
+            var rt = confirmGO.AddComponent<RectTransform>();
+            rt.anchorMin = Vector2.zero; rt.anchorMax = Vector2.one; rt.offsetMin = Vector2.zero; rt.offsetMax = Vector2.zero;
+            confirmGO.transform.SetAsLastSibling();
+            // the backdrop takes every click meant for the page beneath: uGUI's
+            // by its image, the raw handlers' by ConfirmOpen in the modal term
+            var bd = UIFactory.CreatePanel("BD", confirmGO.transform, new Color(0f, 0f, 0f, 0.80f));
+            var bdRT = bd.GetComponent<RectTransform>();
+            bdRT.anchorMin = Vector2.zero; bdRT.anchorMax = Vector2.one; bdRT.offsetMin = Vector2.zero; bdRT.offsetMax = Vector2.zero;
+            var panel = UIFactory.CreatePanel("View", confirmGO.transform, C_PANEL);
+            bool send = kind == BinderViewRules.ConfirmKind.Send;
+            var back = BoldBtn(UIFactory.CreateButton("PcCfBack", confirmGO.transform, "Back", 16f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(BinderModel, C_BTN.r, C_BTN.g, C_BTN.b, C_BTN.a)), C_BTN, OnConfirmBack, sizeDelta: new Vector2(200, 40)));
+            float backW = Mathf.Max(200f, HoldForms(back, UIFactory.GetButtonText(back), 24f, "Back"));
+            confirmYesBtn = BoldBtn(UIFactory.CreateButton("PcCfYes", confirmGO.transform, "Send proposal", 16f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(BinderModel, C_BUY.r, C_BUY.g, C_BUY.b, C_BUY.a)), C_BUY, OnConfirmYes, sizeDelta: new Vector2(300, 40)));
+            confirmYesTxt = UIFactory.GetButtonText(confirmYesBtn);
+            float yesW = Mathf.Max(300f, HoldForms(confirmYesBtn, confirmYesTxt, 24f, "Send proposal", "Accept", "Confirm accept"));
+            if (!send) UIFactory.SetText(confirmYesTxt, "Accept");
+            UIFactory.ActUnderModalBlock(back); UIFactory.ActUnderModalBlock(confirmYesBtn);
+            var g = BinderViewRules.ConfirmLayout(give.Count, get.Count, cw, ch, yesW, backW);
+            Place(panel, g.View); Place(back, g.Back); Place(confirmYesBtn, g.Yes);
+            ConfirmText("PcCfTitle", send ? I18n.Tr("Check every card before you send") : I18n.Tr("Check every card before you accept"), 20f, C_GOLD, g.Title);
+            ConfirmText("PcCfName", nameLine, 18f, C_WHITE, g.Name);
+            ConfirmText("PcCfGiveH", I18n.Tr("You give") + " (" + give.Count + ")", 17f, C_SUB, g.GiveHead);
+            ConfirmText("PcCfGetH", I18n.Tr("You get") + " (" + get.Count + ")", 17f, C_SUB, g.GetHead);
+            confirmStatusTxt = ConfirmText("PcCfStatus", "", 14f, C_DIM, g.Status);
+            bool whole = BinderViewRules.ConfirmWhole(g, cw, ch);
+            var tiles = new List<Tile>();
+            ConfirmSide("PcCfG", give, g.Give, whole, tiles, confirmDrawnGive);
+            ConfirmSide("PcCfT", get, g.Get, whole, tiles, confirmDrawnGet);
+            confirmTiles = tiles.ToArray();
+            confirmKind = kind; confirmKey = key; confirmTradeId = tradeId; confirmOpenedAt = Now;
+            Plugin.Log.LogInfo("[PC-TRADE-SENTINEL] confirm open kind=" + kind + " canvas=" + cw.ToString("F0") + "x" + ch.ToString("F0")
+                + " edges left=" + g.View.X.ToString("F0") + " top=" + g.View.Y.ToString("F0") + " right=" + g.View.Right.ToString("F0") + " bottom=" + g.View.Bottom.ToString("F0")
+                + " card=" + g.CardW.ToString("F0") + "x" + g.CardH.ToString("F0") + " grid=" + g.Cols + "x" + g.Rows + " whole=" + (whole ? 1 : 0)
+                + " drawn give=" + confirmDrawnGive.Count + "/" + give.Count + " get=" + confirmDrawnGet.Count + "/" + get.Count);
+            RefreshConfirm();
+            NativeUI.MarkDirty();
+        }
+
+        /// <summary>One side's cards at their cells, each a small card whose
+        /// click opens the large card. A card counts as drawn when its print is
+        /// known and the layout holds every card whole (ConfirmWhole).</summary>
+        private static void ConfirmSide(string name, List<ApiClient.PcPrint> prints, BinderViewRules.Box4[] cells, bool whole, List<Tile> tiles, List<string> drawn)
+        {
+            drawn.Clear();
+            for (int i = 0; i < cells.Length; i++)
+            {
+                var t = CreateMiniTile(confirmGO.transform, name + i, ConfirmTileClick, false);
+                t.from = BinderViewRules.CardFrom.Confirm;   // L1: a viewer
+                foreach (var go in new[] { t.face, t.textBlock })
+                {
+                    var h = go != null ? go.GetComponent<ClickHandler>() : null;
+                    if (h != null) h.bypassModalBlock = true;   // the view's own controls act under its modal term
+                }
+                Place(t.root, cells[i]);
+                var p = prints != null && i < prints.Count ? prints[i] : null;
+                FillMiniTile(t, p, false);
+                tiles.Add(t);
+                if (whole && p != null && !string.IsNullOrEmpty(p.print_id) && t.root.activeSelf) drawn.Add(p.print_id);
+            }
+        }
+
+        private static object ConfirmText(string name, string text, float size, Color c, BinderViewRules.Box4 b)
+        {
+            var o = Bold(UIFactory.CreateText(name, confirmGO.transform, "", size, NativeUI.OnSurface(c, BinderModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(b.W, b.H)));
+            UIFactory.SetOverflowMode(o, 2); UIFactory.SetWordWrap(o, false);
+            UIFactory.SetTextRaw(o, text);
+            var comp = o as Component;
+            if (comp != null) Place(comp.gameObject, b);
+            return o;
+        }
+
+        /// <summary>A part of the confirm view at its box, from the canvas's
+        /// top-left corner (the view's root spans the canvas).</summary>
+        private static void Place(GameObject go, BinderViewRules.Box4 b)
+        {
+            var rt = go != null ? go.GetComponent<RectTransform>() : null;
+            if (rt == null) return;
+            rt.anchorMin = new Vector2(0f, 1f); rt.anchorMax = new Vector2(0f, 1f); rt.pivot = new Vector2(0f, 1f);
+            rt.anchoredPosition = new Vector2(b.X, -b.Y); rt.sizeDelta = new Vector2(b.W, b.H);
+        }
+
+        /// <summary>T2-2: a card on the confirm view opens the large card over
+        /// the view (OnTileClick has claimed the click); closing the large card
+        /// leaves the view as it was.</summary>
+        private static void ConfirmTileClick(Tile t)
+        {
+            if (ConfirmCovered()) return;
+            ShowCard(t);
+        }
+
+        private static void OnConfirmYes()
+        {
+            if (confirmGO == null || ConfirmCovered()) return;
+            Plugin.Log.LogInfo("[PC-TRADE-SENTINEL] confirm yes kind=" + confirmKind);
+            if (confirmKind == BinderViewRules.ConfirmKind.Send) SendProposal();
+            else if (confirmKind == BinderViewRules.ConfirmKind.Accept) AcceptFromConfirm();
+            NativeUI.MarkDirty();
+        }
+
+        private static void OnConfirmBack()
+        {
+            if (confirmGO == null || ConfirmCovered()) return;
+            Plugin.Log.LogInfo("[PC-TRADE-SENTINEL] confirm back kind=" + confirmKind);
+            HideConfirm();
+            NativeUI.MarkDirty();
+        }
+
+        /// <summary>FIX 1 M4: the confirm view's closer for the shared Escape dispatcher
+        /// (EscapeTarget.BinderConfirm) and for a departure from the page
+        /// (NativeUI.PageSurfaces): what Back does, without its covered check (the
+        /// dispatcher closes a card view above the confirm first).</summary>
+        internal static void CloseConfirmView()
+        {
+            if (confirmGO == null) return;
+            HideConfirm();
+            NativeUI.MarkDirty();
+        }
+
+        /// <summary>Every close: the page's close paths (OnOverlayClosed), an
+        /// identity edge (ResetTrades), Back, the yes's own send or accept, and
+        /// terms that moved under the view (RefreshConfirm). Inactive first, so
+        /// no handler of it runs for the rest of the frame (#369 b).</summary>
+        private static void HideConfirm()
+        {
+            if (confirmGO != null) { try { confirmGO.SetActive(false); UnityEngine.Object.Destroy(confirmGO); } catch { } }
+            if (confirmKind == BinderViewRules.ConfirmKind.Accept) armedTradeId = null;   // the arm belongs to the view it was made on
+            confirmGO = null; confirmYesBtn = null; confirmYesTxt = null; confirmStatusTxt = null;
+            confirmTiles = new Tile[0];
+            confirmKind = BinderViewRules.ConfirmKind.None; confirmKey = null; confirmTradeId = null;
+            confirmDrawnGive.Clear(); confirmDrawnGet.Clear();
+        }
+
+        /// <summary>The rule both calls ask (BinderViewRules.ConfirmMayAct).</summary>
+        private static bool ConfirmPasses(BinderViewRules.ConfirmKind kind, string keyNow, List<string> give, List<string> get)
+        {
+            return BinderViewRules.ConfirmMayAct(confirmGO != null ? confirmKind : BinderViewRules.ConfirmKind.None, kind,
+                                                 confirmKey, keyNow, give, get, confirmDrawnGive, confirmDrawnGet);
+        }
+
+        /// <summary>An open incoming proposal of the cached full read, by id.</summary>
+        private static ApiClient.PcTrade OpenIncoming(string tid)
+        {
+            var full = ApiClient.CachedPcTrades;
+            if (full == null || tid == null) return null;
+            return full.offers.Find(x => x != null && x.trade_id == tid && PcTradeRules.BucketOf(x.role, x.state) == PcTradeRules.Bucket.Incoming);
+        }
+
+        /// <summary>The accept, from the confirm view's yes alone. Every check
+        /// OnAcceptClick made before this turn stands here, in its order (the
+        /// trade and the identity, the session, no attempt in flight, trading
+        /// on), then the row's own (the trade still possible), then the view's
+        /// (ConfirmMayAct), then Accept's arm (a second press inside six
+        /// seconds, PcTradeRules.ConfirmsArmed); then the one accept call.</summary>
+        private static void AcceptFromConfirm()
+        {
+            var t = OpenIncoming(confirmTradeId); var id = LocalId();
+            if (t == null || id == null) { HideConfirm(); return; }
+            if (!SessionReady) { Say(ReasonText("session_required"), C_WARN); return; }
+            if (tradeActInFlight) return;
+            if (!PcTradeRules.ProposeAllowed(tradeDiscovery)) { Say(TradeState(), C_WARN); return; }
+            if (!t.possible) { Say(ReasonText("void"), C_WARN); HideConfirm(); return; }
+            if (!ConfirmPasses(BinderViewRules.ConfirmKind.Accept, BinderViewRules.AcceptKey(t.trade_id, t.digest), PrintIdsOf(t.give), PrintIdsOf(t.get)))
+            {
+                Plugin.Log.LogInfo("[PC-TRADE-SENTINEL] accept refused: not confirmed");
+                Say(ReasonText("bad_terms"), C_WARN); HideConfirm(); return;
+            }
+            if (!PcTradeRules.ConfirmsArmed(armedTradeId, armedTradeAt, t.trade_id, Now))
+            {
+                armedTradeId = t.trade_id; armedTradeAt = Now;
+                NativeUI.MarkDirty();
+                return;
+            }
+            armedTradeId = null;
+            HideConfirm();
+            TradeAct("accept", id, t, false);
+        }
+
+        /// <summary>The view's paint, on each of the page's: terms that moved
+        /// under it (a card pruned from the tray, a trade gone, no longer
+        /// possible or re-digested) close it with the line that says so; the
+        /// yes is lit while the view's terms pass (a missing sign-in is refused at the press; L5, FIX 1); Accept's arm reads on the yes; a
+        /// line said since the view opened (the page's status line is under
+        /// it) shows on the view.</summary>
+        private static void RefreshConfirm()
+        {
+            if (confirmGO == null) return;
+            bool may;
+            if (confirmKind == BinderViewRules.ConfirmKind.Send)
+            {
+                var give = new List<string>(composeGive); give.Sort(StringComparer.Ordinal);
+                var get = new List<string>(composeGet); get.Sort(StringComparer.Ordinal);
+                if (!composing || PcTradeRules.TermsKey(composeTo, give, get) != confirmKey) { HideConfirm(); Say(ReasonText("bad_terms"), C_WARN); return; }
+                may = ConfirmPasses(BinderViewRules.ConfirmKind.Send, confirmKey, give, get);
+            }
+            else
+            {
+                var t = OpenIncoming(confirmTradeId);
+                if (t == null || !t.possible || BinderViewRules.AcceptKey(t.trade_id, t.digest) != confirmKey)
+                {
+                    HideConfirm();
+                    Say(ReasonText(t == null ? "not_found" : (t.possible ? "bad_terms" : "void")), C_WARN);
+                    return;
+                }
+                may = ConfirmPasses(BinderViewRules.ConfirmKind.Accept, confirmKey, PrintIdsOf(t.give), PrintIdsOf(t.get));
+                bool armed = PcTradeRules.ConfirmsArmed(armedTradeId, armedTradeAt, t.trade_id, Now);
+                UIFactory.SetText(confirmYesTxt, armed ? "Confirm accept" : "Accept");
+            }
+            may = may && PcTradeRules.ProposeAllowed(tradeDiscovery) && !tradeActInFlight;
+            UIFactory.SetImageColor(confirmYesBtn, may ? C_BUY : C_BTN);
+            bool said = lastMsg != null && lastMsgAt >= confirmOpenedAt;
+            UIFactory.SetTextRaw(confirmStatusTxt, said ? lastMsg : I18n.Tr("Click a card to view it"));
+            UIFactory.SetColor(confirmStatusTxt, NativeUI.OnSurface(said ? lastMsgColor : C_DIM, BinderModel));
+        }
+
 
         // ── Settings tab rows (design v4 §12 wording; no opt-out and no picture
         // choice since 2026-09-13: nobody leaves the pool by choice, the card
@@ -4896,7 +6186,7 @@ namespace CompetitiveRounds
 
         internal static void BuildSettingsRows(Transform parent)
         {
-            UIFactory.CreateText("SPcHdr", parent, "Player Cards", 15f, C_GOLD, UIFactory.AlignMidLeft, sizeDelta: new Vector2(700, 22));
+            UIFactory.CreateText("SPcHdr", parent, "Player Cards", 15f, NativeUI.OnSurface(C_GOLD, NativeUI.SettingsRowModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(700, 22));
             btnPublic = NativeUI.SettingsSwitch(parent, "SPcPub",
                 I18n.Tr("Lets others see which cards you hold, in the mod and in Discord."),
                 () => ApiClient.CachedPcMe != null && ApiClient.CachedPcMe.collection_public,
@@ -4950,7 +6240,7 @@ namespace CompetitiveRounds
         {
             var info = UIFactory.CreateText("SPcInfo", infoParent,
                 "Other players can pull, collect and trade a card of you showing your name, rank title, rating and ranked record - the same things the leaderboard shows. Its picture is your Steam profile picture until this PC has sent your in-game character - the same body, face, colour and effect you play with, drawn here and sent once. Deleting your data (below) removes every card of you from every binder.",
-                13f, C_DIM, sizeDelta: new Vector2(700, 36));
+                13f, NativeUI.OnSurface(C_DIM, NativeUI.SettingsRowModel), sizeDelta: new Vector2(700, 36));
             // wrap + auto height, the Info body's shape: CreateText defaults to a
             // single Truncate line, and this caption is longer than the column
             UIFactory.SetWordWrap(info, true); UIFactory.SetTextAutoHeight(info, 36f);
@@ -4978,14 +6268,14 @@ namespace CompetitiveRounds
             presetPreview = UIFactory.CreatePanel("SPcPrev", slot.transform, C_CARD);
             PlayerCardFaces.SetFace(presetPreview, null);
             settingsCardBound = null;
-            txtSettingsCardCap = UIFactory.CreateText("SPcCardCap", presetPreviewRow.transform, "", 13f, C_LABEL, UIFactory.AlignMidLeft, sizeDelta: new Vector2(SETTINGS_CAP_W, 60));
+            txtSettingsCardCap = UIFactory.CreateText("SPcCardCap", presetPreviewRow.transform, "", 13f, NativeUI.OnSurface(C_LABEL, NativeUI.SettingsRowModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(SETTINGS_CAP_W, 60));
             UIFactory.SetWordWrap(txtSettingsCardCap, true);
             var capGO = (txtSettingsCardCap as Component)?.gameObject;
             if (capGO != null) UIFactory.AddLE(capGO, prefW: SETTINGS_CAP_W, minW: SETTINGS_CAP_W, flexW: 0);
             presetPreviewRow.SetActive(false);
             // The renderer's last word (rendered / uploading / picture current /
             // why it refused), the diagnostic the picture row used to carry.
-            txtPicNote = UIFactory.CreateText("SPcPicN", previewParent, "", 12f, C_DIM, UIFactory.AlignMidLeft, sizeDelta: new Vector2(700, 16));
+            txtPicNote = UIFactory.CreateText("SPcPicN", previewParent, "", 12f, NativeUI.OnSurface(C_DIM, NativeUI.SettingsRowModel), UIFactory.AlignMidLeft, sizeDelta: new Vector2(700, 16));
             return ((Component)info).gameObject;
         }
 

@@ -232,9 +232,12 @@ def test_every_tag_the_styler_emits_is_known_and_cleans_back():
             styled = opn + base + cls
             assert clean_player_name(styled) == base, (sku, styled)
             assert strip_known(sanitize_styled_name(styled)) == base, (sku, styled)
-    # The per-character builders emit <color=#RRGGBB> runs from ToHtmlStringRGB, six hex digits.
-    assert 'sb.Append("<color=#")' in sty
-    assert "ToHtmlStringRGB(" in sty and "ToHtmlStringRGBA(" not in sty
+    # The two per-character builders emit <color=#RRGGBB> runs through TextFitRules.ColorRuns (shop fix 9: a run holds a
+    # whole character). A run's colour is one of the table below, or "#" and ToHtmlStringRGB's six hex digits.
+    runs = _src(PLUGIN / "TextFitRules.cs")
+    assert """runs.Append("<color=").Append(colour(n++, of)).Append('>').Append(name, at, wide).Append("</color>");""" in runs
+    assert sty.count("return TextFitRules.ColorRuns(clean, (n, of) =>") == 2
+    assert '"#" + ColorUtility.ToHtmlStringRGB(' in sty and "ToHtmlStringRGBA(" not in sty
     hexes = re.findall(r'"#([0-9A-Fa-f]{6})"', sty)
     assert len(hexes) >= 6
     for base in BASES:

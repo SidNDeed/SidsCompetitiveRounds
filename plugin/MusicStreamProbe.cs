@@ -21,7 +21,10 @@ namespace CompetitiveRounds
     /// unreachable on a player seat (review r9). While enabled the probe
     /// re-reads the config file itself every 2 s, so a new command starts a new
     /// run and turning the key off ends a live one. A command that is refused
-    /// is not retried until it changes or the key is toggled.
+    /// is not retried until it changes or the key is toggled. A run starts
+    /// only while the broadcast condition holds (MusicEngine.BroadcastPredicate)
+    /// and ends when it falls: every run plays an album file, and album files
+    /// are read only there.
     ///
     /// Per run it logs [MUSIC-PROBE] records: seat context and any music owner
     /// already sounding (custom music REFUSES the run; vanilla is reported),
@@ -86,7 +89,15 @@ namespace CompetitiveRounds
         /// Every other refusal the reviews put here STANDS: never inside an
         /// online room (a second music owner during someone's match), and
         /// ":stress" only inside an offline Sandbox round, re-checked every tick
-        /// and cancelled on exit.</summary>
+        /// and cancelled on exit.
+        ///
+        /// Since the albums were withdrawn, album files are read only under
+        /// the broadcast condition (MusicEngine.BroadcastPredicate: the
+        /// broadcast identity with BroadcastCustomMusic on), and every run of
+        /// this probe plays an album file. So this key is the opt-in, and a run
+        /// STARTS only while that condition holds (Start refuses with one line
+        /// otherwise) and ENDS at the tick it falls (Tick). The player-hardware
+        /// question above is therefore no longer measurable here.</summary>
         private static bool SeatAllowed()
         {
             try { return Plugin.MusicProbeEnabled != null && Plugin.MusicProbeEnabled.Value; }
@@ -308,9 +319,17 @@ namespace CompetitiveRounds
                 // The key going false mid-run must END the run (Stop: the
                 // source stops, the tap and the host object are destroyed, the
                 // end record is written) rather than strand it mid-flight. The
-                // request and the clip are retained either way (D11): a
-                // disabled run keeps them on the key's record, by design.
+                // request and the clip are retained either way (D11); a read
+                // still in flight is cancelled first, in CloseObjects.
                 if (!SeatAllowed()) { Stop("probe key turned off"); return; }
+                // The broadcast condition fell mid-run: the run ends now, its
+                // `end` record the one line. The album read in flight is
+                // cancelled by CloseObjects, which every end of a run passes.
+                if (!MusicEngine.BroadcastPredicate())
+                {
+                    Stop("broadcast-predicate-off");
+                    return;
+                }
                 if (_req != null) { PumpRequest(now); return; }
                 if (_src != null) PumpPlayback(now);
             }
@@ -323,6 +342,14 @@ namespace CompetitiveRounds
 
         private static void Start(string raw, float now)
         {
+            // Every run plays an album file: none starts off the broadcast
+            // condition. One line per command (Tick runs Start once per new
+            // value), and not a missing-file line.
+            if (!MusicEngine.BroadcastPredicate())
+            {
+                MusicEngine.SafeLog(BepInEx.Logging.LogLevel.Info, "[MUSIC-PROBE] refused: the stream probe plays album files, which are read only on the broadcast seat with BroadcastCustomMusic on");
+                return;
+            }
             string[] parts = raw.Split(':');
             if (parts.Length < 2) { MusicEngine.SafeLog(BepInEx.Logging.LogLevel.Warning, "[MUSIC-PROBE] bad lever '" + raw + "' (want sku:idx[:stress|:churn])"); return; }
             var album = MusicCatalog.Get(parts[0]);
@@ -546,7 +573,10 @@ namespace CompetitiveRounds
             MusicEngine.NoteProbeOpen(_key, bytes);   // D11: probe_opens= on the residency line — the record, whatever the allocation did (R11: no engine baseline seeding)
             if (failed != null)
             {
-                rec.Req = _req; _req = null;   // a request that exists is retained on the record (D-m); nothing is disposed
+                // A request that exists is retained on the record (D-m); nothing is disposed.
+                // The send may have thrown after the read began: it is cancelled first.
+                if (_req != null) { try { _req.Abort(); } catch { } }
+                rec.Req = _req; _req = null;
                 MusicEngine.SafeLog(BepInEx.Logging.LogLevel.Warning, "[MUSIC-PROBE] request failed key=" + _key + ": " + failed + " (record kept clip-less; key refused from now on)");
                 return false;
             }
@@ -557,8 +587,8 @@ namespace CompetitiveRounds
         /// <summary>D11/R8: the pair fills the key's record — the record was
         /// written at BeginOpen, before the allocation — once per key,
         /// whatever GetContent returned, and clip-less for a request the run
-        /// ended before it completed (InProgress at teardown is the retain
-        /// class). A record that already holds a request or a clip is never
+        /// ended before it completed (CloseObjects cancels such a request
+        /// before it hands it here). A record that already holds a request or a clip is never
         /// overwritten; nothing ever leaves the store.</summary>
         private static void RetainOpen(UnityWebRequest req, AudioClip clip)
         {
@@ -601,6 +631,8 @@ namespace CompetitiveRounds
             sw.Stop();
             _getContentMs = (float)sw.Elapsed.TotalMilliseconds;
             // D11: the pair is retained from here whatever GetContent returned.
+            // The read is done here (the member returned above while it was
+            // not), so nothing is in flight to cancel.
             var req = _req; _req = null;
             RetainOpen(req, clip);
             if (clip == null) { MusicEngine.SafeLog(BepInEx.Logging.LogLevel.Warning, "[MUSIC-PROBE] GetContent returned no clip (request retained, key refused from now on)"); Stop("null clip"); return; }
@@ -1121,9 +1153,15 @@ namespace CompetitiveRounds
             if ((object)_tap != null) Release(_tap, "tap");
             if ((object)_go != null) Release(_go, "host");
             // D11: the request and the clip are the retained pair — never
-            // released, never destroyed. A request still in flight at the stop
-            // (timeout, refusal) is retained too, clip-less.
-            if (_req != null) { RetainOpen(_req, null); _req = null; }
+            // released, never destroyed. THE BOUND: every end of a run passes
+            // here (the key off, the broadcast condition off, an online room,
+            // a time-out, an error, a refusal, the catch in Tick, a churn
+            // cycle), so a request still in flight is cancelled HERE, before
+            // it is retained: after this member returns, no request this
+            // probe made is in flight. The cancelled request is retained
+            // clip-less, as a finished one is (Abort on a finished request
+            // does nothing).
+            if (_req != null) { try { _req.Abort(); } catch { } RetainOpen(_req, null); _req = null; }
             _src = null; _tap = null; _go = null; _clip = null;
             HostDestroyed = false;
         }

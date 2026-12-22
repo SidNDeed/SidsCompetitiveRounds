@@ -483,6 +483,11 @@ MOVED_SEPT12 = {
     # in the destructive rows' help pane.
     "8296ada6cf24fcb6": ("NativeUI \u00b7 BuildSettingsTab",
                          "NativeUI \u00b7 BuildSettingsPaneTexts"),
+    # "Click a card to view it": BINDER-UI-1 draws the hint in its clean view (ApplyBinderView) and in the
+    # trade's confirm view (RefreshConfirm) as well, so the extractor lists three places (measured at the
+    # client fold 6 merge by the sync tool's build_client_keys over tools/i18n_source.json).
+    "b255fb0f4377600f": ("PlayerCardsUI \u00b7 BuildBinderView",
+                         "PlayerCardsUI \u00b7 ApplyBinderView, BuildBinderView, RefreshConfirm"),
 }
 
 

@@ -52,7 +52,10 @@ namespace CompetitiveRounds
             internal SettingsKind Kind;
             internal string Desc;
             internal int Tab = -1;
-            internal GameObject Row, Help, Cell;
+            internal GameObject Row, Cell;
+            // The row background at rest (the zebra); null on the delete
+            // row's member records, which do not own the row.
+            internal Color? RowBg;
             internal object Label;
             internal int Paints;
             internal string LastPainted = "", LastLabel = "", LastValue = "";
@@ -110,6 +113,16 @@ namespace CompetitiveRounds
         private const float SetDetBodySpacing = 8f;
         private static readonly Color SW_ON = new Color(0.22f, 0.55f, 0.30f, 0.95f);
         private static readonly Color SW_OFF = new Color(0.30f, 0.30f, 0.34f, 0.95f);
+        // The keyboard-focused row's background (ask item 10: it carries the
+        // highlight the retired "?" button used to).
+        private static readonly Color C_ROWFOCUS = new Color(0.22f, 0.38f, 0.65f, 0.35f);
+        /// <summary>CLIENT-FOLD-6 FIX 1C C4: the Settings page's one text model, its lightest text surface: an odd
+        /// zebra row (white at 0.04, SettingsZebra) on the list (C_PANEL, darker than the page, so the page's model).
+        /// The focused row (C_ROWFOCUS replaces the zebra), the even row, both panels (SetList, SetDetail) and a
+        /// dropdown's C_BTN face on a row are darker; the client rules harness lays each of them with its measured
+        /// value and holds that none is lighter than this literal. The row words (a switch's word, a dropdown's face)
+        /// have their tags lifted against it at the two sinks below, and the Player Cards section's texts too.</summary>
+        internal static readonly string SettingsRowModel = "#3F4146";
         // Round-2 R4: the neutral switch, for a row whose Known is false - a
         // dim track and a dim knob at the centre, so the widget never reads
         // on or off beside a label that says the value is not known.
@@ -424,28 +437,28 @@ namespace CompetitiveRounds
             UIFactory.AddLE(row, minH: 34, prefH: 34, flexH: 0, flexW: 0);
         }
 
-        /// <summary>The help button and the label column. The delete row's
-        /// decoration also creates its group record: its three buttons share
-        /// one row, one help button and one combined pane (design 6.1).</summary>
+        /// <summary>The label column. Ask item 10 retired the "?" button that
+        /// stood left of it: the label takes its 26 px plus the 10 px row
+        /// spacing (376 px), so the control cell keeps its place and width,
+        /// and the label is a raycast target so a click on it reaches the
+        /// row. The delete row's decoration also creates its group record:
+        /// its three buttons share one row and one combined pane (design 6.1).</summary>
         private static object SettingsDecorateRow(GameObject row, string key)
         {
-            var q = UIFactory.CreateButton(key + "_q", row.transform, "", 14f, C_WHITE, C_BTN,
-                () => SettingsHelpClicked(key), new Vector2(26, 26));
-            UIFactory.SetMinW(q, 26);
-            UIFactory.SetMinH(q, 26);
-            UIFactory.SetTextNoHook(UIFactory.GetButtonText(q), "?");
             var l = UIFactory.CreateText(key + "_l", row.transform, "", 14f, C_WHITE,
-                UIFactory.AlignMidLeft, sizeDelta: new Vector2(340, 26));
-            UIFactory.SetMinW(((Component)l).gameObject, 340);
+                UIFactory.AlignMidLeft, sizeDelta: new Vector2(376, 26), raycastTarget: true);
+            UIFactory.SetMinW(((Component)l).gameObject, 376);
             UIFactory.FitOneLine(l);
             if (key == "SDR")
             {
                 var grp = new SettingsRowRec
                 {
-                    Key = "SDR", Kind = SettingsKind.Destructive, Row = row, Help = q, Label = l,
-                    Tab = SettingsTabOf(row.transform), Members = new List<SettingsRowRec>()
+                    Key = "SDR", Kind = SettingsKind.Destructive, Row = row, Label = l,
+                    Tab = SettingsTabOf(row.transform), Members = new List<SettingsRowRec>(),
+                    RowBg = SettingsRowSurface(row)
                 };
                 settingsByKey["SDR"] = grp;
+                SettingsWireRowClick(grp);
                 if (grp.Tab >= 0) settingsTabRows[grp.Tab].Add(grp);
                 settingsDeleteStateTxt = l;
             }
@@ -470,16 +483,71 @@ namespace CompetitiveRounds
             var cell = new GameObject(key + "_c");
             cell.transform.SetParent(row.transform, false);
             SettingsCellLayout(cell);
-            var q = row.transform.Find(key + "_q");
             var rec = new SettingsRowRec
             {
                 Key = key, Kind = kind, Desc = desc, Row = row, Label = label, Cell = cell,
-                Help = q != null ? q.gameObject : null, Tab = SettingsTabOf(parent)
+                RowBg = SettingsRowSurface(row), Tab = SettingsTabOf(parent)
             };
             if (label != null) settingsRegistry[label] = rec;
             settingsByKey[key] = rec;
             if (rec.Tab >= 0) settingsTabRows[rec.Tab].Add(rec);
+            SettingsWireRowClick(rec);
             return rec;
+        }
+
+        /// <summary>The row's own Image as a raycast target, so the uGUI half
+        /// of the row click receives a press on the label or the empty space.
+        /// An even zebra row (alpha 0) has no Image yet: it gets a 0.001-alpha
+        /// one (the click blocker's shape). Returns the colour at rest.</summary>
+        private static Color SettingsRowSurface(GameObject row)
+        {
+            var rest = new Color(0f, 0f, 0f, 0.001f);
+            if (row == null || UIFactory.tImage == null) return rest;
+            var bf = BindingFlags.Public | BindingFlags.Instance;
+            var img = row.GetComponent(UIFactory.tImage);
+            if (img == null) { img = row.AddComponent(UIFactory.tImage); UIFactory.tImage.GetProperty("color", bf)?.SetValue(img, rest); }
+            else { try { rest = (Color)UIFactory.tImage.GetProperty("color", bf).GetValue(img); } catch { } }
+            UIFactory.tImage.GetProperty("raycastTarget", bf)?.SetValue(img, true);
+            return rest;
+        }
+
+        /// <summary>Ask item 10: the whole line is one click target. The row
+        /// and every control inside it each claim their OWN ClickGuard key; a
+        /// gesture reaches one owner (ClickHandler.OwnsPoint for the poller,
+        /// uGUI's ancestor walk for the Buttons), and that owner's two sources
+        /// deduplicate on its key. So the row yields to its controls for every
+        /// kind but one. A Slider row does NOT yield (SETTINGS-R1 H3): its
+        /// primary action is select-only and the Slider has no click of its
+        /// own, so the row's poller selects on any gesture inside the row
+        /// (handle, track, fill, ticks, blank space) while uGUI's Slider moves
+        /// the value where the press differs. uGUI sends the press on the
+        /// Slider's graphics to the Slider, so the row's Button gets no click
+        /// there; on the row's blank space both row sources select, deduped on
+        /// the row's key.</summary>
+        private static void SettingsWireRowClick(SettingsRowRec rec)
+        {
+            if (rec == null || rec.Row == null) return;
+            UIFactory.AddClick(rec.Row, () => SettingsRowClicked(rec), yieldToChildControls: rec.Kind != SettingsKind.Slider);
+        }
+
+        /// <summary>A gesture the row owns: select the row (the pane shows
+        /// its description, what the retired "?" did), then the control's
+        /// primary action for Switch, Dropdown, Action and Disclosure.
+        /// Segmented, Slider, Keybind and the delete row only select: their
+        /// segments, Slider, key buttons and delete buttons act on their own
+        /// gestures.</summary>
+        private static void SettingsRowClicked(SettingsRowRec rec)
+        {
+            if (rec == null) return;
+            SettingsSelectRec(rec);
+            SettingsRenderPane();
+            switch (rec.Kind)
+            {
+                case SettingsKind.Switch: if (rec.Toggle != null) rec.Toggle(); break;
+                case SettingsKind.Dropdown: SettingsOpenDropdown(rec); break;
+                case SettingsKind.Action: if (rec.Act != null) rec.Act(); break;
+                case SettingsKind.Disclosure: if (rec.Toggle != null) rec.Toggle(); break;
+            }
         }
 
         // ---------------------------------------------------------------
@@ -576,6 +644,11 @@ namespace CompetitiveRounds
             {
                 // One tick per stop, hanging below the track, at the handle's
                 // travel (the handle area is inset 6 px each side).
+                // The ticks stay raycast targets: a press on one is the
+                // Slider's (uGUI routes it to the Slider, the nearest
+                // Selectable above it; OwnsPoint gives it the same owner) and
+                // jumps the value to that stop. The row does not yield
+                // (SettingsWireRowClick), so it selects on that gesture too.
                 for (int i = 0; i < n; i++)
                 {
                     float x = 6f + i * (sw - 12f) / (n - 1);
@@ -702,6 +775,10 @@ namespace CompetitiveRounds
                 rec.LastValue = "";
                 UIFactory.SetTextNoHook(rec.Label, s);
             }
+            // SETTINGS-R4 G18: the row is bound to its key and the label its
+            // dropdown title reads at click time; a release whose press saw
+            // another label (a language switch while held) does nothing.
+            PoolBinding.Bind(rec.Row, rec.Key + "|" + rec.LastLabel);
             SettingsSyncWidget(rec);
             settingsPaneDirty = true;
         }
@@ -731,7 +808,7 @@ namespace CompetitiveRounds
                         UIFactory.SetImageColor(rec.Track, !known ? SW_NA : on ? SW_ON : SW_OFF);
                         UIFactory.SetImageColor(rec.Knob, known ? SW_KNOB : SW_KNOB_NA);
                         if (rec.Knob != null) rec.Knob.GetComponent<RectTransform>().anchoredPosition = new Vector2(!known ? 14f : on ? 26f : 2f, 0f);
-                        UIFactory.SetTextNoHook(rec.Word, rec.LastValue);
+                        UIFactory.SetTextNoHook(rec.Word, ReadableColorRules.Spans(rec.LastValue ?? "", SettingsRowModel));   // FIX 1C C4: on its row
                         break;
                     }
                     case SettingsKind.Segmented:
@@ -744,7 +821,7 @@ namespace CompetitiveRounds
                         break;
                     }
                     case SettingsKind.Dropdown:
-                        UIFactory.SetTextNoHook(rec.FaceTxt, rec.LastValue + "  v");
+                        UIFactory.SetTextNoHook(rec.FaceTxt, ReadableColorRules.Spans(rec.LastValue ?? "", SettingsRowModel) + "  v");   // FIX 1C C4: a C_BTN face on its row
                         break;
                     case SettingsKind.Slider:
                     {
@@ -890,9 +967,6 @@ namespace CompetitiveRounds
                 case "SInpOv": PaintInputOverlay(t, SettingsAsBool(v)); return true;
                 case "SBlkDbg": PaintBlockDebug(t, SettingsAsBool(v)); return true;
                 case "SCursor": PaintCursorShape(t, SettingsAsStr(v)); return true;
-                case "SAvAuto": PaintAvatarAuto(t, SettingsAsBool(v)); return true;
-                case "SAvMod": PaintAvatarModded(t, SettingsAsInt(v)); return true;
-                case "SAvVan": PaintAvatarVanilla(t, SettingsAsInt(v)); return true;
                 case "STrail": PaintTrails(t, SettingsAsBool(v)); return true;
                 case "SPColor": PaintPlayerColors(t, SettingsAsBool(v)); return true;
                 case "SAnimCos": PaintAnimCos(t, SettingsAsBool(v)); return true;
@@ -1020,19 +1094,11 @@ namespace CompetitiveRounds
             if (settingsByKey.TryGetValue("SDR", out grp)) SettingsSelectRec(grp);
         }
 
-        private static void SettingsHelpClicked(string key)
-        {
-            SettingsRowRec rec;
-            if (!settingsByKey.TryGetValue(key, out rec)) return;
-            SettingsSelectRec(rec);
-            SettingsRenderPane();
-        }
-
         private static void SettingsUpdateFocusHighlight()
         {
             var f = SettingsFocusedRec();
             foreach (var r in settingsTabRows[Mathf.Clamp(settingsSubTab, 0, SETTINGS_TABS - 1)])
-                if (r.Help != null) UIFactory.SetImageColor(r.Help, r == f ? C_TABACT : C_BTN);
+                if (r.Row != null && r.RowBg.HasValue) UIFactory.SetImageColor(r.Row, r == f ? C_ROWFOCUS : r.RowBg.Value);
         }
 
         private static void SettingsSwitchSubTab(int idx)
@@ -1164,7 +1230,7 @@ namespace CompetitiveRounds
                 case "SCT": case "SAutoLog": k = "tracking"; break;
                 case "SPcPub": case "SPcAnn": case "SPcTrd": k = "cards"; break;
                 case "SPcPre": case "SPcDnc": k = "cards-pictures"; break;
-                case "SAnimCos": case "STrail": case "SCursor": case "SAvAuto": case "SAvMod": case "SAvVan": k = "cosmetics"; break;
+                case "SAnimCos": case "STrail": case "SCursor": k = "cosmetics"; break;
                 case "SPColor": k = "colors"; break;
             }
             try { return (k != null && InfoLibrary.Find(k) != null) ? k : null; } catch { return null; }
@@ -1189,8 +1255,11 @@ namespace CompetitiveRounds
             if (setDetailGO == null) return;
             int privacy = SettingsModel.SubTabIndex("privacy");
             bool onPrivacy = settingsSubTab == privacy;
+            // Drive-run A4: the Controls tab's footer is its own reset-all
+            // (kbResetAllBtn); this tab reset is not shown there.
+            bool onControls = settingsSubTab == SettingsModel.SubTabIndex("controls");
             // footer
-            SettingsSetActive(setResetBtn, !settingsResetArmed);
+            SettingsSetActive(setResetBtn, !settingsResetArmed && !onControls);
             SettingsSetActive(setResetConfirmBtn, settingsResetArmed);
             SettingsSetActive(setResetCancelBtn, settingsResetArmed);
             SettingsSetActive(setDetSkipGO, onPrivacy && !settingsResetArmed);
@@ -1363,6 +1432,7 @@ namespace CompetitiveRounds
         private static void SettingsResetClicked()
         {
             if (settingsSubTab == SettingsModel.SubTabIndex("privacy")) return;   // drawn disabled: nothing here is bulk-written
+            if (settingsSubTab == SettingsModel.SubTabIndex("controls")) return;  // not shown: Controls has its own reset-all
             settingsResetArmed = true;
             SettingsRenderPane();
         }
@@ -1792,7 +1862,7 @@ namespace CompetitiveRounds
             "SCT", "SChatTtl", "SCursor", "SBloom", "SShake", "SHpPrec", "SLang", "SDateFmt", "SPerfH",
             "SPerf_Master", "SPerf_Stun", "SPerf_OOB", "SPerf_HitSnd", "SPerf_EdgeBn", "SPerf_Menu",
             "SPerf_BulletCap", "SPerf_PoolInit", "SMailFrom", "SMailRelay", "SMailBlocked", "SPcPre",
-            "SPcDnc", "SDmgNum", "SAvMod", "SAvVan",
+            "SPcDnc", "SDmgNum",
         };
 
         private static void SettingsSelfTestStart(string why, string mutation = "")
@@ -2102,15 +2172,14 @@ namespace CompetitiveRounds
                 if (r.Row == null) continue;
                 Rect rr = SettingsWorldRect(r.Row);
                 string bad = null;
-                var q = r.Row.transform.Find(r.Key + "_q");
                 var l = r.Row.transform.Find(r.Key + "_l");
                 var c = r.Row.transform.Find(r.Key + "_c");
-                if (q == null || l == null || c == null) bad = "missing a cell";
+                if (l == null || c == null) bad = "missing a cell";
                 else
                 {
-                    Rect qr = SettingsWorldRect(q.gameObject), lr = SettingsWorldRect(l.gameObject), cr = SettingsWorldRect(c.gameObject);
-                    if (!SettingsInside(rr, qr, tol) || !SettingsInside(rr, lr, tol) || !SettingsInside(rr, cr, tol)) bad = "a cell lies outside its row";
-                    else if (qr.xMax > lr.xMin + tol || lr.xMax > cr.xMin + tol) bad = "cells overlap";
+                    Rect lr = SettingsWorldRect(l.gameObject), cr = SettingsWorldRect(c.gameObject);
+                    if (!SettingsInside(rr, lr, tol) || !SettingsInside(rr, cr, tol)) bad = "a cell lies outside its row";
+                    else if (lr.xMax > cr.xMin + tol) bad = "cells overlap";
                     else if (rr.xMin < vpRect.xMin - tol || rr.xMax > vpRect.xMax + tol)
                         bad = (rr.width / scale).ToString("0", CultureInfo.InvariantCulture) + " px wide, viewport "
                             + (vpRect.width / scale).ToString("0", CultureInfo.InvariantCulture);

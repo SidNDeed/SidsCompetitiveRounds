@@ -1426,6 +1426,10 @@ namespace CompetitiveRounds
             try { SpectatorSession.TickPendingClear(); } catch { }
             AudioSelfCheck.Tick();   // bug 337: one float compare; a delta line names our writer
 
+            // The ban sweep (BAN-R8 as BAN-R15 narrows it), above the
+            // spectator branch's return so a spectator seat sweeps too (A6).
+            // Its own try: a throw costs only the sweep.
+            try { TickBanSweep(); } catch (Exception e) { SafeAchLog("TickBanSweep threw: " + e.Message); }
 
             // SPECTATOR (design §3.5): the whole watcher sleeps — no room
             // watchdogs, no match tracking, no card/FPS/telemetry publishing,
@@ -2151,6 +2155,8 @@ namespace CompetitiveRounds
                 // FFA kills + damage-dealt, all players, same 3s x-axis as
                 // hit/block so the /game chart panels line up (#127/#130).
                 try { FfaMode.SampleTimelines(); } catch { }
+                // Ask 9 stage B: cumulative kills per seat, every mode, same grid.
+                try { CombatLedger.Sample(); } catch { }
             }
             TickInputSampling(dt);
         }
@@ -3082,6 +3088,8 @@ namespace CompetitiveRounds
             public int[] Fps = new int[4];
             public ApiClient.TeamTelemetry[] Tele = new ApiClient.TeamTelemetry[4];
             public string[] EndStats = new string[4];
+            // Ask 9 stage B: the game's point events (PointEventsCsv), side 1 left.
+            public string PointTimeline, PointTimes;
         }
 
         /// <summary>Index one captured build under every spelling of its
@@ -3199,10 +3207,38 @@ namespace CompetitiveRounds
         private static void StampPointTime()
         {
             if (pointTimes.Count >= 64) return;
-            int secs = 0;
-            try { secs = (int)Math.Max(0, (DateTime.UtcNow - matchStartTime).TotalSeconds); }
-            catch { }
-            pointTimes.Add(secs);
+            pointTimes.Add(SecondsSinceMatchStart());
+        }
+
+        /// <summary>Seconds since match start on the point markers' clock; the
+        /// death marks (ask 9, CombatLedger) share it so both sit on one axis.</summary>
+        internal static int SecondsSinceMatchStart()
+        {
+            try { return (int)Math.Max(0, (DateTime.UtcNow - matchStartTime).TotalSeconds); }
+            catch { return 0; }
+        }
+
+        /// <summary>Ask 9 stage B: the game's point events as the 2v2 and 1v2
+        /// reports carry them (migration 403), the same two CSVs the 1v1 report
+        /// sends: "a:b" cumulative totals with ROUNDS team 0 on the left, and
+        /// their stamps. swapSides puts team 1 on the left (the 1v2 report wants
+        /// the solo there). Both empty when nothing was recorded.</summary>
+        private static void PointEventsCsv(bool swapSides, out string timeline, out string times)
+        {
+            timeline = ""; times = "";
+            try
+            {
+                if (matchPointTimeline.Count == 0) return;
+                var parts = new List<string>(matchPointTimeline.Count);
+                foreach (var e in matchPointTimeline)
+                {
+                    int c = e.IndexOf(':');
+                    parts.Add(swapSides && c >= 0 ? e.Substring(c + 1) + ":" + e.Substring(0, c) : e);
+                }
+                timeline = string.Join(",", parts);
+                times = string.Join(",", pointTimes);
+            }
+            catch { timeline = ""; times = ""; }
         }
 
         // \u2500\u2500 Room state \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
@@ -3511,6 +3547,18 @@ namespace CompetitiveRounds
             if (inRoom && !wasInRoom)
             {
                 photonRoomId = PhotonNetwork.CurrentRoom?.Name ?? "";
+                // OVT-LEAVE-1: a seat's landing clears the confirmed-leave mark,
+                // and the battle fact of any other room, in every mode's marks;
+                // it counts as after a battle unless the mode assembled the room
+                // last and neither this process nor the installation's record of
+                // landings has been there (RoomExitMarks), and it is written to
+                // that record. A spectator's landing holds no seat and changes
+                // nothing there.
+                try { RoomExitMarks.EveryRoomJoined(photonRoomId, RoomActors.LocalIsSpectator); } catch { }
+                // LEAVE-FREE: the ranked 1v1 rooms' marks, fed here on their own:
+                // they stand outside the Every list (no poll assembles a ranked
+                // room, and the ranked table sends the same in both phases).
+                try { RoomExitMarks.Ranked1v1.NoteRoomJoined(photonRoomId); } catch { }
                 photonRegion = PhotonNetwork.CloudRegion ?? "";
                 roomJoinTime = DateTime.UtcNow;
                 MintSessionUuid();   // Sept 6 item c: one opaque id per room occupancy
@@ -3779,6 +3827,10 @@ namespace CompetitiveRounds
 
             if (!inRoom && wasInRoom)
             {
+                // The ban sweep's stay ends with the room (A2), whether or not
+                // a Photon callback reported the leave.
+                try { EndBanStay(); } catch { }
+
                 // Accumulate session time for this opponent
                 AccumulateSessionTime();
 
@@ -3993,8 +4045,112 @@ namespace CompetitiveRounds
                 // to the menu, where the tab reads them as a pending lock.
                 if ((photonRoomId ?? "").StartsWith("ovt_"))
                 {
-                    ApiClient.ActiveOvt1v2SeriesId = null;
+                    // OVT-LEAVE-1: the seat's own leave, decided BEFORE the
+                    // clear below, from the departing room's own record
+                    // (RoomExitLeaveRule.PlanExit, ROUND-T2 R1): its series is
+                    // the leave's fence, given to OvtLeaveQueue; its own
+                    // in-flight marker; and the two room facts (the confirmed
+                    // leave is consumed, the battle fact stands until another
+                    // room is joined). RoomExitLeaveRule holds the table and
+                    // its reasons. The belief clears only while it names this
+                    // room's series, or when the room has no record (as
+                    // before): a series staged from inside this room keeps it.
+                    bool ovtTransport = false;
+                    try { string tc; ovtTransport = TransportExit.TryGetFreshInvoluntary(TransportExit.NowSeconds(), out tc); } catch { }
+                    var ovtPlan = RoomExitLeaveRule.PlanExit(RoomExitLeaveRule.LeaveTable.Ovt1v2, RoomExitMarks.Ovt1v2,
+                        photonRoomId, Time.realtimeSinceStartup, ovtTransport);
+                    string ovtFence = ovtPlan.Fence;
+                    var ovtLeave = ovtPlan.Leave;
+                    Plugin.Log.LogInfo(RoomExitLeaveRule.LogLine("1v2-EXIT", ovtLeave));
+                    if (ovtLeave.Send)
+                    {
+                        try { ApiClient.OvtLeaveQueue(ovtLeave.Cause, ovtFence); } catch { }
+                    }
+                    if (RoomExitLeaveRule.ClearsOvtBelief(ApiClient.ActiveOvt1v2SeriesId, ovtFence))
+                        ApiClient.ActiveOvt1v2SeriesId = null;
                     try { Plugin.ClearPendingOvtSlot(); } catch { }
+                }
+                if ((photonRoomId ?? "").StartsWith("team_"))
+                {
+                    // OVT-LEAVE-1 turn 2 and LEAVE-FREE-1: the 2v2 seat's own
+                    // leave, decided from the departing room's own record
+                    // (RoomExitLeaveRule.PlanExit, ROUND-T2 R1): its series is
+                    // the leave's fence, given to each sender; its in-flight
+                    // marker (a leave fenced on this room's series: the menu's,
+                    // the stall watchdog's or this one's); the two room facts
+                    // (the confirmed leave consumed, the battle fact kept: turn
+                    // 2's marks decide WHEN a room counts as after a battle),
+                    // and the transport cause. LeaveTable.Team2v2 (LEAVE-FREE-1)
+                    // says what each cell sends: a confirmed leave after a
+                    // battle sends POST /api/v1/team/queue/room-exit
+                    // (TeamRoomExit), which frees this seat at once and moves no
+                    // series; a confirmed leave before any battle sends the
+                    // untagged fenced queue leave (TeamRoomExitLeave, which
+                    // clears the id in its response). In BOTH confirmed cells
+                    // the series belief is then cleared while it still names
+                    // this room's series, as the 1v2 branch
+                    // clears its own: the send holds its own copy of the fence,
+                    // and a belief left set would refuse the menu's lobby
+                    // actions locally with no end. The transport and
+                    // unclassified cells send and clear nothing, as before.
+                    bool teamTransport = false;
+                    try { string tc; teamTransport = TransportExit.TryGetFreshInvoluntary(TransportExit.NowSeconds(), out tc); } catch { }
+                    var teamPlan = RoomExitLeaveRule.PlanExit(RoomExitLeaveRule.LeaveTable.Team2v2, RoomExitMarks.Team2v2,
+                        photonRoomId, Time.realtimeSinceStartup, teamTransport);
+                    string teamFence = teamPlan.Fence;
+                    var teamLeave = teamPlan.Leave;
+                    Plugin.Log.LogInfo(RoomExitLeaveRule.LogLine("2v2-EXIT", teamLeave));
+                    if (teamLeave.Send)
+                    {
+                        if (teamLeave.Cause == RoomExitLeaveRule.RoomExitRoute)
+                        {
+                            try { ApiClient.TeamRoomExit(MatchTracker.LocalSteamId, teamFence); } catch { }
+                        }
+                        else
+                        {
+                            try { ApiClient.TeamRoomExitLeave(MatchTracker.LocalSteamId, teamFence); } catch { }
+                        }
+                    }
+                    if (RoomExitLeaveRule.ClearsBelief(teamLeave, ApiClient.ActiveTeamSeriesId, teamFence))
+                        ApiClient.ActiveTeamSeriesId = null;
+                    if (RoomExitLeaveRule.TellsSeatHeld(teamLeave))
+                    {
+                        // Turn 2's notice for a confirmed leave that sends
+                        // nothing. With LEAVE-FREE-1's table every confirmed
+                        // 2v2 cell sends (the room-exit route after a battle),
+                        // so no cell of LeaveTable.Team2v2 reaches it today; it
+                        // stands for a table that sends nothing after a battle.
+                        // Fix 2, G2: the usual case is the in-game lease's 15
+                        // minutes from the last ping; a request for the next
+                        // series sent while this seat was still here keeps its
+                        // roster of four through its retries (TryRequestContinuationSeries,
+                        // ApiClient PostRequestWithRetry) and its success takes
+                        // a new 900-second lease from that moment (main.py
+                        // 57493 at a07b60b5), with no latest moment in the
+                        // code, so that case is named without a number.
+                        try { CompetitiveUI.ShowNotification("You left the 2v2 game — your seat frees itself within 15 minutes (later if the next series was being opened as you left); until then no new game can start for you.", new Color(1f, 0.6f, 0.2f), 8f); } catch { }
+                    }
+                }
+                if ((photonRoomId ?? "").StartsWith("ranked_"))
+                {
+                    // LEAVE-FREE: a confirmed exit of a ranked 1v1 room
+                    // releases this seat's own lease, on the leaver's client
+                    // and on the stayer's at its own confirmed exit. The series
+                    // id is the room's own record's (ROUND-T2 R1): written by
+                    // the binding's one writer (ApiClient.PublishActiveSeries)
+                    // and kept when a game's report ends the binding, so a
+                    // confirmed exit before the next preflight still names it.
+                    bool rankedTransport = false;
+                    try { string tc; rankedTransport = TransportExit.TryGetFreshInvoluntary(TransportExit.NowSeconds(), out tc); } catch { }
+                    var rankedPlan = RoomExitLeaveRule.PlanExit(RoomExitLeaveRule.LeaveTable.Ranked1v1, RoomExitMarks.Ranked1v1,
+                        photonRoomId, Time.realtimeSinceStartup, rankedTransport);
+                    string rankedFence = rankedPlan.Fence;
+                    var rankedLeave = rankedPlan.Leave;
+                    Plugin.Log.LogInfo(RoomExitLeaveRule.LogLine("1v1-EXIT", rankedLeave));
+                    if (rankedLeave.Send)
+                    {
+                        try { ApiClient.RankedRoomExit(MatchTracker.LocalSteamId, rankedFence); } catch { }
+                    }
                 }
                 if ((photonRoomId ?? "").StartsWith("ffa_"))
                 {
@@ -4024,7 +4180,16 @@ namespace CompetitiveRounds
                     try { asmReleased = FfaAssembly.ConsumeRelease(photonRoomId); } catch { }
                     if (!asmHandoff && !asmReleased)
                     {
-                        try { ApiClient.FfaLeaveQueue(FfaMode.GameStartedInRoom ? ApiClient.FfaInRoomExitCause() : "", label: "room_exit"); } catch { }
+                        // OVT-LEAVE-1 turn 2 fix 1: three reads. GameStartedInRoom
+                        // proves a game started here on this seat (or the late
+                        // entry seeded one); ClaimedRoomIs proves the seat came
+                        // back by a readmission claim, which the server issues
+                        // only into a lobby in play, so a return that exits
+                        // before the late entry seeds the game is still in-room;
+                        // FfaInRoomExitCause picks which in-room tag.
+                        bool rdmRoom = false;
+                        try { rdmRoom = FfaReadmit.ClaimedRoomIs(photonRoomId); } catch { }
+                        try { ApiClient.FfaLeaveQueue(RoomExitLeaveRule.FfaExitCause(FfaMode.GameStartedInRoom, rdmRoom, ApiClient.FfaInRoomExitCause), label: "room_exit"); } catch { }
                     }
                     if (!asmHandoff)
                     {
@@ -4434,7 +4599,7 @@ namespace CompetitiveRounds
                         //  - neither player at match point in current game (>=4 firefights);
                         //    DC'er already in a losing position when they leave at 4-X
                         //    is recorded as a regular DC win, not a leave-% incident.
-                        bool meaningfulPlay = totalPts >= 2 || seriesGames >= 1;
+                        bool meaningfulPlay = RoomExitLeaveRule.MeaningfulPlay(totalPts, seriesGames);
                         if (matchIsRanked && meaningfulPlay && localR < 4 && oppR < 4
                             && opponentSteamIdResolved && !opponentSteamId.StartsWith("photon_"))
                         {
@@ -4451,13 +4616,15 @@ namespace CompetitiveRounds
                             Plugin.Log.LogInfo($"[DC] Opponent {opponentDisplayName} disconnected at game-rounds={localR}-{oppR}, pts={totalPts}, series-games={seriesGames}, series={dcSeriesLabel} — reporting leave");
                             ApiClient.ReportDisconnect(localSteamId, opponentSteamId, dcSeriesId);
                         }
-                        else if (!matchIsRanked && opponentSteamIdResolved
+                        else if (!matchIsRanked && meaningfulPlay && opponentSteamIdResolved
                                  && !opponentSteamId.StartsWith("photon_"))
                         {
-                            // Aug 6 item 1: casual rage-quit tracking. ANY
-                            // midgame leave counts, including at 4-0 (Sid's
-                            // explicit rule) — no meaningful-play or
-                            // match-point gate like the ranked branch.
+                            // Aug 6 item 1: casual rage-quit tracking. A
+                            // midgame leave counts at any score, 4-0 included
+                            // (no match-point gate like the ranked branch).
+                            // LEAVE-FREE: the ranked branch's play bar applies
+                            // (RoomExitLeaveRule.MeaningfulPlay), and the report
+                            // carries the play figures it was judged on.
                             string _dcRoom = PhotonNetwork.CurrentRoom?.Name ?? "";
                             // Item 12: name the leaver. A vanilla quickplay
                             // opponent whose FIRST contact with any mod user is
@@ -4504,7 +4671,7 @@ namespace CompetitiveRounds
                             Plugin.Log.LogInfo($"[DC] Casual midgame leave by {opponentDisplayName} at {localR}-{oppR} — reporting rage-quit (game={_dcGameId ?? "unknown"})");
                             ApiClient.ReportCasualDc(localSteamId, opponentSteamId, _dcRoom,
                                                      string.IsNullOrEmpty(_dcLeaverName) ? null : _dcLeaverName,
-                                                     _dcGameId);
+                                                     _dcGameId, totalPts, seriesGames);
                         }
                         else
                         {
@@ -4857,6 +5024,9 @@ namespace CompetitiveRounds
                 // Consent-blocked refetches are dropped, not kept pending:
                 // OnConsentChanged refetches for the current id on grant.
                 _identityRefetchPending = false;
+                // F1 (CLIENT-FOLD-4-FIX1): the hook above set both authority flags false;
+                // the status is asked again, once, for the resolved new identity.
+                try { ApiClient.AskAuthorityOnce(newId); } catch { }
                 try
                 {
                     if (Plugin.DataConsentGranted)
@@ -5729,6 +5899,13 @@ namespace CompetitiveRounds
             }
             catch { }
             isTracking = true;
+            // OVT-LEAVE-1: the sticky "a battle started in this room" fact the
+            // ovt_ and team_ room exits read, in every mode's marks; no
+            // game-over path clears it.
+            try { RoomExitMarks.EveryBattleStarted(photonRoomId); } catch { }
+            // LEAVE-FREE: the same fact for the ranked_ room exit, whose marks
+            // stand outside the Every list.
+            try { RoomExitMarks.Ranked1v1.NoteBattleStarted(photonRoomId); } catch { }
             gameOverReported = false;
             macroEvidenceDispatched = false;
             // Bug 324: per-GAME cumulative live-point counters (rematches fire
@@ -6999,6 +7176,57 @@ namespace CompetitiveRounds
         /// other two are the duo. A live held seat comes from the pinned roster.
         /// Files selects the lowest id in an unflagged room and every present
         /// fighter in a flagged room.</summary>
+        /// <summary>Ask 9 stage B: one seat's telemetry blob in the 2v2 shape, the
+        /// local seat from its own counters, a peer from its cr_gstats harvest
+        /// (null when the peer published none). The 1v2 report fills
+        /// ovt_match_telemetry with it; the 2v2 and FFA builders keep their
+        /// inline twins (the FFA one drops the peer's damage series on purpose).</summary>
+        private static ApiClient.TeamTelemetry BuildSeatTelemetry(Photon.Realtime.Player pp)
+        {
+            if (pp == null) return null;
+            if (pp.IsLocal)
+            {
+                return new ApiClient.TeamTelemetry
+                {
+                    fpsTimeline = string.Join(",", localFps3sTimeline.Items),
+                    pingTimeline = string.Join(",", pingSamples),
+                    pingAvg = pingSamples.Count > 0 ? (int)Math.Round(pingSamples.Average()) : 0,
+                    hitTimeline = string.Join(",", localHitTimeline.Items),
+                    blockTimeline = localBlockTimeline.Count > 0
+                        ? "v2|" + string.Join(",", localBlockTimeline.Items) : "",
+                    damageTimeline = string.Join(",", localDamage3sTimeline.Items),
+                    bulletsFired = LocalBulletsFiredThisMatch,
+                    bulletsHit = LocalBulletsHitThisMatch,
+                    blocksActivated = LocalBlocksActivatedThisMatch,
+                    blocksSuccessful = LocalBlocksSuccessfulThisMatch,
+                    keysPressed = LocalKeysThisMatch,
+                    activeSeconds = LocalActiveSecondsThisMatch,
+                };
+            }
+            if (!TryGetPeerTelemetry(pp.ActorNumber,
+                    out string pFps, out string pPing, out string pHit, out string pBlock,
+                    out string pDamage, out int[] pCounters, out bool pBulletsKnown))
+                return null;
+            int pingAvg = 0;
+            try
+            {
+                var pings = new List<int>();
+                foreach (var s in (pPing ?? "").Split(','))
+                    if (int.TryParse(s, out int v) && v > 0) pings.Add(v);
+                if (pings.Count > 0) pingAvg = (int)Math.Round(pings.Average());
+            }
+            catch { }
+            return new ApiClient.TeamTelemetry
+            {
+                fpsTimeline = pFps, pingTimeline = pPing, pingAvg = pingAvg,
+                hitTimeline = pHit, blockTimeline = pBlock, damageTimeline = pDamage,
+                bulletsFired = pCounters[0], bulletsHit = pCounters[1],
+                bulletStatsKnown = pBulletsKnown,
+                blocksActivated = pCounters[2], blocksSuccessful = pCounters[3],
+                keysPressed = pCounters[4], activeSeconds = pCounters[5],
+            };
+        }
+
         private static bool TryReportOvtMatch(string reportRoomId, int duration)
         {
             // Census: gate + roster from ONE fighter view (converted together
@@ -7016,6 +7244,7 @@ namespace CompetitiveRounds
             }
             // Resolve each FIGHTER actor → Steam ID + in-game TeamID + cards + fps + damage series.
             var info = new Dictionary<string, (string name, int teamId, List<MatchTracker.CardPickData> cards, int fps, string dmgTl)>();
+            var teleBySid = new Dictionary<string, ApiClient.TeamTelemetry>();   // ask 9 stage B: per-seat blobs
             foreach (var pp in reportFighters)
             {
                 if (pp == null) continue;
@@ -7046,6 +7275,10 @@ namespace CompetitiveRounds
                 if (pp.IsLocal) { if (localCards != null && localCards.Count > 0) picks = new List<MatchTracker.CardPickData>(localCards); int myFps = LocalAvgFps; if (myFps > 0) fps = myFps; dmgTl = string.Join(",", localDamage3sTimeline.Items); }
                 else if (TryGetPeerTelemetry(pp.ActorNumber, out _, out _, out _, out _, out string pDmg, out _, out _)) dmgTl = pDmg ?? "";
                 info[sid] = (name, teamId, picks, fps, dmgTl);
+                // Ask 9 stage B: the seat's blob (the 2v2 shape) with the ledger's
+                // kills, deaths, death marks and foe damage; none = nothing sent.
+                var seatTele = BuildSeatTelemetry(pp);
+                if (seatTele != null) { CombatLedger.Fill(pp.ActorNumber, seatTele); teleBySid[sid] = seatTele; }
             }
             if (heldSid != null && !info.ContainsKey(heldSid))
                 info[heldSid] = (heldSid, heldTeam, new List<MatchTracker.CardPickData>(), 0, "");
@@ -7081,6 +7314,10 @@ namespace CompetitiveRounds
             //   EndStatsFor(duoBSid) -> duo_b.end_stats
             // Any may be null ("not recorded") — omit the field then (#257).
             // ADVISORY — the 10-field 1v2 HMAC canonical does not change.
+            // Ask 9 stage B: the point events with the solo on the left (the
+            // watcher records ROUNDS team 0 on the left), and the seat blobs.
+            PointEventsCsv(soloTeam != 0, out string ovtPointTl, out string ovtPointTs);
+            ApiClient.TeamTelemetry seatOf(string s) => teleBySid.TryGetValue(s, out var tb) ? tb : null;
             ApiClient.ReportOvtMatch(
                 ApiClient.ActiveOvt1v2SeriesId, reportRoomId, photonRegion, duration,
                 soloSid, info[soloSid].name, info[soloSid].cards,
@@ -7091,7 +7328,9 @@ namespace CompetitiveRounds
                 info[soloSid].dmgTl, info[duoASid].dmgTl, info[duoBSid].dmgTl,
                 soloEndStats: EndStatsFor(soloSid),
                 duoAEndStats: EndStatsFor(duoASid),
-                duoBEndStats: EndStatsFor(duoBSid));
+                duoBEndStats: EndStatsFor(duoBSid),
+                soloTele: seatOf(soloSid), duoATele: seatOf(duoASid), duoBTele: seatOf(duoBSid),
+                pointTimeline: ovtPointTl, pointTimes: ovtPointTs);
             Plugin.Log.LogInfo($"[1v2-REPORT] submitted solo={soloSid} duo={duoASid},{duoBSid} {soloRounds}-{duoRounds}");
             return true;
         }
@@ -7189,6 +7428,7 @@ namespace CompetitiveRounds
             localDamageTimeline.Clear(); oppDamageTimeline.Clear();
             OppDamageDealt = 0f; OppMaxSingleHit = 0f; OppMaxHealthSeen = 0f; OppBestBounceKill = 0;
             OppExpandedTelemetrySeen = false;
+            CombatLedger.Reset();   // ask 9 stage B: the per-seat combat ledger is per game
             // The end-of-game build stash belongs to exactly ONE game. This is
             // its only clear site, and BOTH game-start hooks (OnMatchStarted
             // and OnFfaMatchStarted) call this method — so a report can never
@@ -7770,6 +8010,10 @@ namespace CompetitiveRounds
                         keysPressed = pCounters[4], activeSeconds = pCounters[5],
                     };
                 }
+                // Ask 9 stage B: this seat's deaths and death marks from the ledger
+                // (FFA's kills stay the signed FfaMode tally and its damage rides
+                // at entry level), only onto a blob that exists (#257).
+                if (tele != null) CombatLedger.Fill(pp.ActorNumber, tele, deathsOnly: true);
                 // Build stats: EndStatsFor(sid) -> this entry's end_stats.
                 // ADVISORY — outside the "ffa:"-tagged HMAC canonical.
                 entries.Add(new ApiClient.FfaReportPlayer
@@ -8111,6 +8355,10 @@ namespace CompetitiveRounds
                         activeSeconds = pCounters[5],
                     };
                 }
+                // Ask 9 stage B: this seat's kills, deaths, death marks and foe
+                // damage as the reporter observed them (CombatLedger), onto a
+                // blob that exists; a seat without a blob sends nothing (#257).
+                if (teleBySid.TryGetValue(sid, out var seatBlob)) CombatLedger.Fill(pp.ActorNumber, seatBlob);
                 bySteam[sid] = (name, peerTeamId, pickList, fps);
             }
 
@@ -8162,9 +8410,11 @@ namespace CompetitiveRounds
 
             var slots = new string[] { team0Sids[0], team0Sids[1], team1Sids[0], team1Sids[1] };
 
+            PointEventsCsv(false, out string pointTl, out string pointTs);   // ask 9 stage B
             var payload = new TeamReportPayload
             {
                 RoomId = reportRoomId,
+                PointTimeline = pointTl, PointTimes = pointTs,
                 // Room-scoped, but frozen with the rest so that a reader of this
                 // type never has to ask which fields are live and which are not.
                 Region = photonRegion,
@@ -8217,7 +8467,8 @@ namespace CompetitiveRounds
                 t1aFps: p.Fps[0], t1bFps: p.Fps[1], t2aFps: p.Fps[2], t2bFps: p.Fps[3],
                 t1aTele: p.Tele[0], t1bTele: p.Tele[1], t2aTele: p.Tele[2], t2bTele: p.Tele[3],
                 t1aEndStats: p.EndStats[0], t1bEndStats: p.EndStats[1],
-                t2aEndStats: p.EndStats[2], t2bEndStats: p.EndStats[3]
+                t2aEndStats: p.EndStats[2], t2bEndStats: p.EndStats[3],
+                pointTimeline: p.PointTimeline, pointTimes: p.PointTimes
             );
             Plugin.Log.LogInfo($"[2v2-REPORT] submitted: t1={p.Steam[0]},{p.Steam[1]} t2={p.Steam[2]},{p.Steam[3]} winner=T{p.WinnerTeam}");
         }
@@ -9360,6 +9611,7 @@ namespace CompetitiveRounds
             localDamageTimeline.Clear(); oppDamageTimeline.Clear();
             OppDamageDealt = 0f; OppMaxSingleHit = 0f; OppMaxHealthSeen = 0f; OppBestBounceKill = 0;
             OppExpandedTelemetrySeen = false;
+            CombatLedger.Reset();   // ask 9 stage B: the per-seat combat ledger is per game
             CombatTelemetry.ClearMatchState();
             OppStatMacroSuspectSeconds = 0;
             OppStatMacroPeakKeysPerSecond = 0;
@@ -9398,6 +9650,281 @@ namespace CompetitiveRounds
             }
         }
         public static bool LeavingForRanked { get; set; } = false;
+
+        // ── The ban sweep (BAN-R8 as BAN-R15 narrows it) ─────────────────────
+        // Each actor in the room that publishes an id (RoomActors.SteamIdOf) is
+        // asked through the shared GET /mod/check/{id} (ApiClient.ModCheckAsk:
+        // the askers of an id share one request). A leave happens only on an
+        // answer this stay asked for that says banned, asked at most
+        // BanRules.FreshSeconds ago (less when the answer's ban ends sooner),
+        // for an actor still in the room, and only at a moment BanRules.FreeNow
+        // calls free (tools/ban_sweep/FREE-NOW.md). At a moment that is not
+        // free this client stays, plays and reports as it would without the
+        // sweep, shows one notice for the stay, and asks again at a free
+        // moment if one comes. Where none can come in the stay (a room whose
+        // cr_tgid shows a game, a team or 1v2 room once its game has begun for
+        // this seat, a stay the poll found, a stay begun while coming back to
+        // a held seat), the notice says the mod will not leave
+        // (BanRules.NoticeVerdict). The leave is the exit
+        // this client already makes in that state: a fighter leaves the Photon
+        // room and the room-exit handler above does what it does for any exit;
+        // a spectator leaves through SpectatorSync.LeaveToMenu. What the sweep
+        // keeps for one stay lives in the stay (BanRules.SweepStay), begun at
+        // this client's join or by the tick for a room no callback reported,
+        // and ended at a leave, a disconnect, the poll's room-exit edge or a
+        // poll that finds no room. What is remembered of an account across
+        // stays is the shared book's (ApiClient.ModCheckRequests): its request
+        // in flight, its last answer and last failure, and when the sweep last
+        // asked, keyed by the account id. Nothing is kept by a room's name, and
+        // no report is held back. Poll calls the tick above the spectator
+        // branch's return, so spectator seats sweep too. The opponent check's
+        // own leave (ApiClient.CheckOpponentRanked) takes the same terms for
+        // its answer, without the free moment (BanRules.OpponentCheckActs).
+
+        private static BanRules.SweepStay banStay;
+        /// <summary>The Photon Room object of the stay, compared by reference
+        /// (a rejoin of the same room is a new object, so a new stay).</summary>
+        private static object banStayRoom;
+        private static long banStaySeq;
+        /// <summary>The sequence number of the stay on now, or 0 when no
+        /// stay is on (the opponent check binds its leave to it, A4).</summary>
+        internal static long BanStaySeqNow
+        {
+            get { var s = banStay; return s != null && !s.Ended ? s.Id : 0; }
+        }
+        /// <summary>When the stay on now began (Time.realtimeSinceStartup), or
+        /// +infinity when no stay is on (the opponent check acts only on an
+        /// answer requested in its stay, A3).</summary>
+        internal static double BanStayBeganAtNow
+        {
+            get { var s = banStay; return s != null && !s.Ended ? s.BeganAt : double.PositiveInfinity; }
+        }
+        /// <summary>Whether `steamId` is among the room's others now, each read
+        /// as the tick reads them (RoomActors.SteamIdOf); false when the list
+        /// cannot be read.</summary>
+        internal static bool BanIdInRoomNow(string steamId)
+        {
+            try
+            {
+                var others = PhotonNetwork.PlayerListOthers;
+                if (others == null || !BanRules.IsSteamId(steamId)) return false;
+                foreach (var actor in others)
+                    if (string.Equals(RoomActors.SteamIdOf(actor), steamId, StringComparison.Ordinal)) return true;
+            }
+            catch { }
+            return false;
+        }
+        private static float lastBanSweepAt = -999f;
+        private const float BanSweepEverySeconds = 2f;
+        /// <summary>The tick's spacing while the stay holds a deferred actor,
+        /// so a short free moment (this client's own pick) is not missed. It
+        /// sends nothing more: what is asked, and when, is PlanSweep's.</summary>
+        private const float BanSweepDeferredEverySeconds = 0.25f;
+
+        /// <summary>A stay begins: `byJoin` from Plugin.OnJoinedRoom; not by
+        /// a join from the tick when it finds a room object no callback
+        /// reported (BanRules.KeepStay). The last one ends first.</summary>
+        internal static void BeginBanStay(bool byJoin)
+        {
+            EndBanStay();
+            object room = null;
+            try { room = PhotonNetwork.CurrentRoom; } catch { }
+            if (room == null) return;
+            bool returning;
+            try { returning = TeamHoldReturn.Returning; } catch { returning = true; }
+            banStay = new BanRules.SweepStay(++banStaySeq, Time.realtimeSinceStartup, gameOverReported, byJoin, returning);
+            banStayRoom = room;
+        }
+
+        /// <summary>The stay ends (Plugin.OnLeftRoom, Plugin.OnDisconnected,
+        /// the poll's room-exit edge, the tick on a poll that finds no room, a
+        /// new stay). Ending it twice changes nothing.</summary>
+        internal static void EndBanStay()
+        {
+            var s = banStay;
+            banStay = null;
+            banStayRoom = null;
+            if (s != null && !s.Ended) s.End();
+        }
+
+        private static void TickBanSweep()
+        {
+            // The stay's keeping, decided by one reading of the room on every
+            // poll, above the rate limit: a room no callback reported has its
+            // stay before PollRoomState's asks in the same poll
+            // (BanRules.KeepStay).
+            object room = null;
+            bool inRoom = false;
+            try { inRoom = PhotonNetwork.InRoom && !PhotonNetwork.OfflineMode; room = PhotonNetwork.CurrentRoom; } catch { }
+            var keep = BanRules.KeepStay(inRoom, room != null, banStay != null, banStay != null && banStay.Ended,
+                                         ReferenceEquals(banStayRoom, room));
+            if (keep == BanRules.StayKeep.End) { EndBanStay(); return; }
+            if (keep == BanRules.StayKeep.Begin) BeginBanStay(false);
+            float nowF = Time.realtimeSinceStartup;
+            float every = banStay != null && banStay.DeferredCount > 0 ? BanSweepDeferredEverySeconds : BanSweepEverySeconds;
+            if (nowF - lastBanSweepAt < every) return;
+            lastBanSweepAt = nowF;
+            double now = nowF;
+            var stay = banStay;
+            if (stay == null) return;
+            stay.ObserveGameOver(gameOverReported, now);
+            stay.ObserveScene(BanGameSceneLoaded());
+            // A banned client's own requests are refused anyway; without
+            // consent nothing is sent.
+            if (BanState.Locked || !Plugin.DataConsentGranted) return;
+            bool spectator = RoomActors.LocalIsSpectator;
+            var free = BanRules.FreeNow(spectator, BanFfaRoom(), IsTournamentMatch, BanRoomKindNow(), BanRoomGameNow(),
+                                        BanGameRunning(), BanGameSceneLoaded(), BanOwnPickOn(), stay, now);
+            var ids = new List<string>();
+            var others = PhotonNetwork.PlayerListOthers;
+            if (others != null)
+                foreach (var actor in others)
+                {
+                    string id = RoomActors.SteamIdOf(actor);
+                    if (BanRules.IsSteamId(id) && !ids.Contains(id)) ids.Add(id);
+                }
+            // The notice is planned with NoticeVerdict: in the stays where it
+            // shows that no state can be free, the notice says the mod will
+            // not leave.
+            var plan = BanRules.PlanSweep(stay, ApiClient.ModCheckRequests, ids, MatchTracker.LocalSteamId,
+                                          BanRules.NoticeVerdict(free, BanRoomKindNow(), BanRoomGameNow(), stay, BanGameSceneLoaded()), now);
+            if (plan.Notice == BanRules.SweepNotice.Wait)
+                CompetitiveUI.ShowNotification("A banned player is in this room. You will leave when this game is over.", new Color(1f, 0.6f, 0.3f), 10f);
+            else if (plan.Notice == BanRules.SweepNotice.Never)
+                CompetitiveUI.ShowNotification("A banned player is in this room. Leaving it can count against you here, so the mod will not leave it for you.", new Color(1f, 0.6f, 0.3f), 10f);
+            if (plan.LeaveFor != null)
+            {
+                if (LeaveRoomForBan(spectator)) stay.MarkLeft();
+                return;
+            }
+            foreach (string id in plan.Ask) AskForBanStay(stay, id, now);
+        }
+
+        private static void AskForBanStay(BanRules.SweepStay stay, string id, double now)
+        {
+            long stayId = stay.Id;
+            ApiClient.ModCheckRequests.NoteSweepAsk(id, now);
+            ApiClient.ModCheckAsk(id, a =>
+            {
+                // The stay's id is compared where the answer lands (A2): an
+                // answer for an earlier stay is dropped.
+                var s = banStay;
+                if (s == null || s.Id != stayId) return;
+                // The next poll plans with this answer at once.
+                if (s.Land(a)) lastBanSweepAt = -999f;
+            });
+        }
+
+        /// <summary>A game is running for this client: a tracked game not yet
+        /// over, or a battle the game itself reports as ongoing.</summary>
+        private static bool BanGameRunning()
+        {
+            if (isTracking && !gameOverReported) return true;
+            try { var gm = GameManager.instance; if (gm != null && gm.battleOngoing) return true; } catch { }
+            return false;
+        }
+
+        /// <summary>The game scene is loaded (the same test the roomless-scene
+        /// watchdog uses): a start is near, or a game is on, or one is over.</summary>
+        private static bool BanGameSceneLoaded()
+        {
+            try { return GM_ArmsRace.instance != null; } catch { return true; }
+        }
+
+        /// <summary>This client's own pick is on: CardChoice is picking and
+        /// its picker is this client's player (vanilla DoStartGame passes each
+        /// player's PlayerID; the picking client sets the picker to -1 when it
+        /// picks). The other clients wait in that pick for this client's
+        /// RPCA_DonePicking.</summary>
+        private static bool BanOwnPickOn()
+        {
+            try
+            {
+                var cc = CardChoice.instance;
+                if (cc == null || !cc.IsPicking || cc.pickrID < 0) return false;
+                var pm = PlayerManager.instance;
+                if (pm == null || pm.players == null) return false;
+                foreach (var p in pm.players)
+                    if (p != null && p.data != null && p.data.view != null && p.data.view.IsMine)
+                        return cc.pickrID == p.PlayerID;
+            }
+            catch { }
+            return false;
+        }
+
+        /// <summary>The room's kind for the free table (BanRules.RoomKindOf):
+        /// the team hold's pin for this room, the room's cr_ff marker, the
+        /// game's own player count, and the room's name, which is read only
+        /// toward Unknown. Anything that cannot be read is Unknown.</summary>
+        private static BanRules.BanRoomKind BanRoomKindNow()
+        {
+            try
+            {
+                var room = PhotonNetwork.CurrentRoom;
+                if (room == null) return BanRules.BanRoomKind.Unknown;
+                string name = room.Name ?? "";
+                var pin = TeamHoldRules.PinFor(name);
+                bool pinTeam = pin != null && (pin.Mode == TeamHoldRules.MODE_TEAM || pin.Mode == TeamHoldRules.MODE_OVT);
+                var props = room.CustomProperties;
+                bool ffMarker = props != null && props.ContainsKey("cr_ff");
+                bool teamName = name.StartsWith("team_", StringComparison.Ordinal) || name.StartsWith("ovt_", StringComparison.Ordinal);
+                int need = GM_ArmsRace.instance != null ? GM_ArmsRace.instance.playersNeededToStart : 0;
+                return BanRules.RoomKindOf(pinTeam, ffMarker, teamName, need);
+            }
+            catch { return BanRules.BanRoomKind.Unknown; }
+        }
+
+        /// <summary>What the room's cr_tgid shows (BanRules.ReadRoomGame).
+        /// A room or properties that cannot be read are Unreadable.</summary>
+        private static BanRules.RoomGame BanRoomGameNow()
+        {
+            try
+            {
+                var props = PhotonNetwork.CurrentRoom?.CustomProperties;
+                if (props == null) return BanRules.ReadRoomGame(false, false, null);
+                bool present = props.ContainsKey(TeamHoldRules.KEY_TGID);
+                return BanRules.ReadRoomGame(true, present, present ? props[TeamHoldRules.KEY_TGID] : null);
+            }
+            catch { return BanRules.RoomGame.Unreadable; }
+        }
+
+        /// <summary>This client's FFA state. The room-exit handler sends the FFA
+        /// leave for an ffa_ room (the ffa_ block above), so that test is
+        /// mirrored here too; it can only make a room count as an FFA room,
+        /// never make one free.</summary>
+        private static bool BanFfaRoom()
+        {
+            try
+            {
+                if (FfaMode.EngineActive() || FfaMode.GameStartedInRoom) return true;
+                if (!string.IsNullOrEmpty(ApiClient.ActiveFfaLobbyId) || Plugin.PendingFfaSlot >= 0) return true;
+                return (PhotonNetwork.CurrentRoom?.Name ?? "").StartsWith("ffa_", StringComparison.Ordinal);
+            }
+            catch { return true; }
+        }
+
+        /// <summary>The sweep's leave at a free moment, with one notice. A
+        /// fighter leaves the Photon room, the call the opponent check makes;
+        /// the poll's room-exit handler then sends what it sends for any exit
+        /// in that state. A spectator leaves through SpectatorSync.LeaveToMenu
+        /// (its spectate leave). True when the leave was made.</summary>
+        private static bool LeaveRoomForBan(bool spectator)
+        {
+            Plugin.Log.LogWarning("[BAN] banned player in the room - leaving at a free moment" + (spectator ? " (spectator)" : ""));
+            try { CompetitiveUI.ShowNotification("A player in this room is banned from the mod - leaving.", new Color(1f, 0.3f, 0.3f), 8f); } catch { }
+            try
+            {
+                if (spectator) SpectatorSync.LeaveToMenu("banned player in the room");
+                else if (PhotonNetwork.InRoom) PhotonNetwork.LeaveRoom();
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Plugin.Log.LogWarning("[BAN] leave failed: " + ex.Message);
+                return false;
+            }
+        }
+
         public static string LocalSteamId => localSteamId;
 
         /// <summary>Seat evidence: this game's T0. With the shared token adopted

@@ -19,6 +19,21 @@ namespace CompetitiveRounds
     {
         internal static readonly FfaReadmitEntryRules.RdmClient State = new FfaReadmitEntryRules.RdmClient();
 
+        /// <summary>The room of this process's last readmission claim. Set
+        /// only by the claim's answer and never cleared: a new offer resets
+        /// State.Room (FfaReadmitEntryRules.Offer), a release or a refusal
+        /// moves State away from the claimed states, and the room exit must
+        /// still know the seat came back into a lobby in play. Room names are
+        /// server-issued per lobby (ffa_ and 12 random hex), so a later lobby
+        /// never matches.</summary>
+        private static string _lastClaimedRoom;
+
+        /// <summary>Whether this process claimed its way back into `room`.</summary>
+        internal static bool ClaimedRoomIs(string room)
+        {
+            return !string.IsNullOrEmpty(room) && string.Equals(_lastClaimedRoom, room, StringComparison.Ordinal);
+        }
+
         private static bool _discovered;
         private static bool _discoveryInFlight;
         private static bool _postInFlight;
@@ -421,6 +436,9 @@ namespace CompetitiveRounds
                     // The claim set this seat's queue row to ready_join for the
                     // lobby: the poll's lock routine joins the room, with
                     // cr_rdt staged pre-join (StageInto).
+                    // The room exit reads this room (ClaimedRoomIs): the server
+                    // claims a seat back only into a lobby whose game runs.
+                    _lastClaimedRoom = State.Room;
                     _nextBindRt = 0f;
                     ApiClient.FfaStartReadmitPoll();
                     break;

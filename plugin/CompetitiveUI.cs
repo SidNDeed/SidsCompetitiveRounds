@@ -30,6 +30,12 @@ namespace CompetitiveRounds
         /// the duration rather than replacing it (Aug 12 review r2/r3).</summary>
         private static float notifCriticalUntil = 0f;
         private struct QueuedNotif { public string text; public Color color; public float dur; }
+        /// <summary>FIX 1 M1: the slot's text was made by an admin or artist page
+        /// (ShowAdminNotification). Every other writer of the slot
+        /// clears it. DropAdminNotifications erases such a text, and DropAdminData calls it at
+        /// every departure from a page and at the end of the authority; the draw erases it
+        /// when its time is up.</summary>
+        private static bool notifAdmin;
         private static GUIStyle notifStyle;
 
         // Match status
@@ -61,7 +67,35 @@ namespace CompetitiveRounds
             notifText = text;
             notifColor = color;
             notifTimer = duration;
+            notifAdmin = false;
             return true;
+        }
+
+        /// <summary>FIX 1 M1: the toast of an admin or artist page (the moderation,
+        /// ban, quarantine, artist, alert, cosmetic review and flag review results). It
+        /// shows as ShowNotification does and is erased with its page and with the
+        /// authority (DropAdminNotifications).</summary>
+        internal static bool ShowAdminNotification(string text, Color color, float duration = 5f)
+        {
+            bool placed = ShowNotification(text, color, duration);
+            if (placed) notifAdmin = true;
+            return placed;
+        }
+
+        /// <summary>FIX 1 M1: closes and erases the toast an admin page made. No admin page
+        /// queues a toast (QueueNotification's callers are the match, series, gold and
+        /// server-notice toasts), so the slot is the only place one stands. Called by
+        /// DropAdminData (each departure from a page, and the end of the authority).</summary>
+        internal static void DropAdminNotifications()
+        {
+            if (notifAdmin) DropAdminNotificationSlot();
+        }
+
+        private static void DropAdminNotificationSlot()
+        {
+            notifText = "";
+            notifTimer = 0f;
+            notifAdmin = false;
         }
 
         /// <summary>Item 19: is the toast slot showing exactly this text right
@@ -96,6 +130,7 @@ namespace CompetitiveRounds
             notifText = text;
             notifColor = color;
             notifTimer = duration;
+            notifAdmin = false;
             notifCriticalUntil = Time.unscaledTime + duration;
             // A critical cue OWNS the whole notification surface for its
             // duration (#356), and the set band is part of that surface. This
@@ -276,6 +311,9 @@ namespace CompetitiveRounds
             // event source is live.
             try { if (Keybinds.ChatChannelTapped(chatInputOpen)) CycleChatSendChannel(); }
             catch (Exception e) { VanillaFixSupport.DiagLimited("KeybindChatTap", "[KEYBIND] chat tap: " + e.Message, 3); }
+            // The ban page (ask 2026-11-13): closes when the ban ends or its
+            // draw stops, and holds the EventSystem's navigation while open.
+            try { BanUI.Tick(); } catch { }
             NativeUI.Tick();
         }
 
@@ -314,7 +352,15 @@ namespace CompetitiveRounds
             // Sept 6 mail: the report-reason picker (IMGUI, backdrop-less).
             || MailUI.ModalOpen
             // Sept 6 item c: the full-screen IMGUI session report over the F5 page.
-            || SessionReportView.Active;
+            || SessionReportView.Active
+            // The ban page (ask 2026-11-13): IMGUI over whatever screen is up.
+            || BanUI.PageOpen
+            // Ask 14: the player report form and the admins' report viewer (IMGUI,
+            // backdrop-less).
+            // Ask 2026-11-24: the Bans page's details editor and links window (the
+            // same kind of surface).
+            || BanAdminUI.AnyOpen
+            || PlayerReportUI.AnyOpen;
 
         // AnyModalOwnsInput — the above PLUS every modal that raises its own
         // uGUI backdrop. A backdrop absorbs EventSystem clicks; NOTHING absorbs
@@ -346,11 +392,29 @@ namespace CompetitiveRounds
             // click that dismissed it ALSO reached the armed Discard on the
             // tile beneath, in the same click (#141/#200).
             || PlayerCardsUI.CardPopupOpen
+            // BINDER-UI-1 T2-1: the trade's confirm view is a full-screen uGUI
+            // surface with its own backdrop; the page's raw handlers beneath it
+            // (the tray, the rows, the binder's cards) take no click while it stands.
+            || PlayerCardsUI.ConfirmOpen
+            // BINDER-UI-1 B3: the binder's player match list paints (IMGUI)
+            // over the cards, whose raw ClickHandlers would otherwise take the
+            // same click; while it is drawn it owns the clicks, and a click
+            // beside it only closes it (true only while it was drawn this
+            // frame or the last, so it can never hold the page).
+            || PlayerCardsUI.PlayerListOwnsInput
             // (The title ladders' tier popup was a term here until the
             // five-tier build replaced it with a dropdown inside the Shop's
             // own list: no backdrop, nothing to own input for.)
             || !Plugin.DataConsentAsked;
         private static bool AnyModalOwnsInput => OtherModalOwnsInput || NativeUI.UtilityPopupOpen;
+
+        /// <summary>What the main menu's own rows yield to: the F5 menu and every
+        /// input owner of the mod. The broadcast seat's menu press refuses while this
+        /// is true, and so does a click on an avatar choice under the game's preset
+        /// grid (AvatarGridControls.Step).</summary>
+        internal static bool InputOwnedOverMenu =>
+               NativeUI.IsOpen || OtherModalOwnsInput
+            || NativeUI.UtilityPopupOpen || quickChatOpen || danceWheelOpen;
 
         /// <summary>Item 13: the raw-keystroke gate, named ONCE. It is what
         /// ClickHandler.ModalBlockInput is written from, and it is the first
@@ -383,10 +447,19 @@ namespace CompetitiveRounds
             || NativeUI.TournBetsPopupOpen || NativeUI.RecentTournPopupOpen
             || NativeUI.CardPreviewOpen
             || PlayerCardsUI.CardPopupOpen
+            || PlayerCardsUI.ConfirmOpen   // BINDER-UI-1 T2-1: the binder's search fields are page IMGUI under it
             // Sept 8 r1b L2: the language chooser is a backdrop modal too (Home has the
             // ranked-hint callout + caret as page IMGUI).
             || NativeUI.LangPromptOpen;
-        internal static bool PageImguiHidden => PopupCoversPage || NativeUI.PickerOpen;
+        // Client fold fix 1 (M4): the player report form and the admins' report
+        // viewer are IMGUI surfaces over the F5 page with no uGUI backdrop. They
+        // are drawn before the page block, so while either is open the page's
+        // fields would still take clicks outside the report's box and keys once
+        // focused; PlayerReportUI.AnyOpen hides the page block like a popup does,
+        // and BanAdminUI.AnyOpen (the Bans page's two windows) the same way.
+        // The report's own children (the list picker, the log preview) are not
+        // page IMGUI and are drawn after the block, as before.
+        internal static bool PageImguiHidden => PopupCoversPage || NativeUI.PickerOpen || BanAdminUI.AnyOpen || PlayerReportUI.AnyOpen;
 
         /// <summary>Called from OnGUI. FPS + notifications + match status. The server-down
         /// banner moved to the F5 menu (NativeUI.RefreshServerBanner) — it was constantly
@@ -396,6 +469,10 @@ namespace CompetitiveRounds
             // FIRST, before anything that can throw: releases the chat input lock
             // if the box stopped rendering (bug #128 — see TickChatLockWatchdog).
             TickChatLockWatchdog();
+            // The ban band (ask 2026-11-13, B5): the first claim on the
+            // top-centre column, so nothing paints over it; Repaint only, no
+            // control, its own try so it can never starve what follows.
+            try { BanUI.DrawBand(); } catch { }
             // Spectator blackout/HUD draws EARLY (#255): it must not be
             // starveable by a later overlay throwing, and everything after it
             // may legitimately paint on top (notifications, Tab stats, chat).
@@ -439,7 +516,17 @@ namespace CompetitiveRounds
             DrawAdminPrompt();
             DrawConfirm();
             DrawBugReportModal();
+            try { BanUI.DrawPage(); } catch { }   // the ban page (ask 2026-11-13, B5)
+            // The Bans page's windows (ask 2026-11-24): a throw closes them and
+            // the rest of the frame goes on (BanAdminUI.Failed).
+            try { BanAdminUI.Draw(); BanAdminUI.UseUpPointerBehind(); }
+            catch (Exception ex) { BanAdminUI.Failed(ex); }
             DrawBugReportAdminViewer();
+            // Ask 14: ahead of the log preview and the list picker, which the
+            // form opens and which therefore have to draw on top of it.
+            PlayerReportUI.Draw();
+            PlayerReportUI.DrawAdmin();
+            PlayerReportUI.UseUpPointerBehind();   // M4: the report screens' IMGUI backdrop
             DrawLogViewerModal();
             DrawBlockDebug();  // debug-only; toggle via BlockDebugEnabled below
             DrawInputOverlay();
@@ -476,17 +563,35 @@ namespace CompetitiveRounds
                 DrawCompareSearch();
                 DrawLeaderboardSearch();
                 DrawCardStatsSearch();   // Aug 31 — Card Stats card search
+                DrawShopSearch();     // SHOP-REDESIGN-1 — the shop's search
                 DrawHistorySearch();  // Bug 263 — My Stats opponent search
                 DrawInfoSearch();     // Aug 23 r2 — Info library article search
+                DrawAdminSearch();    // ADMIN-UI-1: the admin pages' search field
+                DrawBinderSearch();   // BINDER-UI-1 B2 — the binder's card search
+                DrawBinderPlayerSearch();   // BINDER-UI-1 B3 — the binder's player search and its match list
             }
             // The picker's own search field, alone: the picker is one of the surfaces
             // the block hides under (its field and the page's must not share focus).
-            if (NativeUI.PickerOpen && !PopupCoversPage)
+            // M4: a report screen over the picker hides its field as well.
+            if (NativeUI.PickerOpen && !PopupCoversPage && !PlayerReportUI.AnyOpen)
                 DrawPickerSearch();   // Aug 6 item 2 — searchable metric/card dropdown
-            // The shop's trail preview lives on a uGUI canvas ABOVE the popups'
-            // (30001 vs 30000) and follows the cursor: end it the frame a popup
-            // covers the page instead of painting through the popup.
-            if (PageImguiHidden && TrailPreview.IsActive) TrailPreview.Stop();
+            // The shop's trail preview stands on a uGUI canvas ABOVE the popups'
+            // (30001 vs 30000) and follows the cursor, so it would paint through
+            // whatever covers the page. Shop fix 9 (rules 6 and 14): while the shop's
+            // own artist picker alone covers the Shop, the same trail goes on behind
+            // the picker, and above again when it closes. Every other cover ends it in
+            // the frame it opens: a popup (also one over that picker), the report
+            // windows, the Bans page's windows, any other picker, and a picker over a
+            // page that is not the Shop. A window that hides no page (the admins' picker
+            // of an artist) ends it over the shop's picker, and leaves it alone otherwise.
+            if (TrailPreview.IsActive)
+            {
+                var shopPicker = NativeUI.ShopPickerCover;
+                var place = ShopRules.TrailUnder(PageImguiHidden, NativeUI.IsOpen && NativeUI.CurrentTab == 4, shopPicker != null,
+                    PopupCoversPage || BackdroplessModalOpen);
+                if (place == ShopRules.TrailPlace.Stop) TrailPreview.Stop();
+                else TrailPreview.Under(place == ShopRules.TrailPlace.Behind ? shopPicker : null);
+            }
             DrawMapColorToast();
             DrawCustomBetPrompt();
             DrawLfpPrompt();
@@ -505,7 +610,7 @@ namespace CompetitiveRounds
             // clicks on the bug-report form were also hitting F5 buttons underneath).
             // TWO independent input paths must be blocked: the uGUI EventSystem
             // (SetClickBlocker's raycast-absorbing Image) AND the mod's own
-            // ClickHandler poller, which hit-tests Input.GetMouseButtonDown itself
+            // ClickHandler poller, which hit-tests the mouse button itself
             // and ignores the uGUI blocker (bug #75 — artist price/stock modal).
             // Consent modal has its OWN dedicated blocker (EnsureConsentBlocker),
             // which is why it is not in the click-blocker half.
@@ -521,24 +626,26 @@ namespace CompetitiveRounds
             // The raw-poll half additionally covers the modals that DO raise
             // their own uGUI backdrop (info popup, picker, language prompt,
             // consent) — a backdrop stops EventSystem clicks but not a
-            // ClickHandler polling Input.GetMouseButtonDown itself (#141/#200).
+            // ClickHandler polling the mouse button itself (#141/#200).
             // Adding them to anyModal instead would double-blocker them.
             // Item 17: a keybind capture owns clicks on BOTH paths, but never joins
             // KeyboardInputOwnedByModal - the capture poll reads that gate first.
             ClickHandler.ModalBlockInput = KeyboardInputOwnedByModal || Keybinds.CaptureOwnsInput;
             // Sept 7 item 1 (contract 7 / 1-1a): a backdropless modal is topmost
             // by definition, so while one is up every popup's bypass handlers
-            // are inert as well. Single writer, beside ModalBlockInput's.
-            ClickHandler.BypassSuspended = BackdroplessModalOpen;
+            // are inert as well. Single writer, beside ModalBlockInput's. The
+            // consent question is such a modal too: it is IMGUI over everything,
+            // and on a first start the language prompt can stand under it (F5:
+            // the prompt's buttons act by standing under the top surface).
+            ClickHandler.BypassSuspended = BackdroplessModalOpen || !Plugin.DataConsentAsked;
             // Consent modal drawn LAST so it paints on top of everything.
             DrawConsentModal();
         }
 
         /// <summary>First-timer Search-Ranked callout (Spirit, Aug 27):
-        /// bouncing gold pointer ABOVE the rainbow-tinted button, its down-
-        /// caret aimed at it (r1 finding 9 moved it up — under the button it
-        /// sat squarely on the tab bar; above is the title/alert text strip,
-        /// label-only). IMGUI so it has ZERO layout footprint; anchor rect
+        /// bouncing gold pointer in the rainbow-tinted button's own row, after
+        /// its buttons (under it is the tab bar, over it the player's name; UI
+        /// pass 1). IMGUI so it has ZERO layout footprint; anchor rect
         /// read LIVE per draw (#143); display-only, raycast-free by nature.
         /// Geometry and font scale with the uGUI canvas's width-match factor
         /// (r2 nit: fixed pixels read ~half-size on ultrawide). It stands down
@@ -568,15 +675,16 @@ namespace CompetitiveRounds
                 rankedHintStyle.fontSize = Mathf.RoundToInt(14f * k);
                 float bounce = 4f * k * Mathf.Abs(Mathf.Sin(Time.unscaledTime * 3f));
                 float w = 300f * k, h = 24f * k;
-                float cx = anchor.x + anchor.width * 0.5f;
-                var r = new Rect(cx - w * 0.5f, anchor.y - h - 20f * k, w, h);
-                var caret = new Rect(cx - 10f * k, anchor.y - 18f * k + bounce, 20f * k, 16f * k);
+                float left = Mathf.Min(NativeUI.RankedHintLeft(anchor), Screen.width - w - 28f * k);
+                float top = anchor.y + (anchor.height - h) * 0.5f;
+                var r = new Rect(left + 24f * k, top, w, h);
+                var caret = new Rect(left + bounce, top, 20f * k, h);
                 var bg = new Color(0.08f, 0.07f, 0.02f, 0.85f);
                 var old = GUI.color;
                 GUI.color = bg; GUI.DrawTexture(r, Texture2D.whiteTexture);
                 GUI.color = new Color(1f, 0.85f, 0.35f, 1f);
                 GUI.Label(r, I18n.Tr("Play your first ranked match here"), rankedHintStyle);
-                GUI.Label(caret, "v", rankedHintStyle);
+                GUI.Label(caret, "<", rankedHintStyle);
                 GUI.color = old;
             }
             catch { }
@@ -926,12 +1034,13 @@ namespace CompetitiveRounds
                 : new string(ffaHudNameBuffer, start, count - start);
         }
 
+        /// <summary>A player's skin colour as the colour of its name: the one rule
+        /// (UI pass 1, U3), on the row refresh (0.5 s).</summary>
         private static Color FfaHudReadableNameColor(Color raw)
         {
-            float max = Mathf.Max(raw.r, Mathf.Max(raw.g, raw.b));
-            float min = Mathf.Min(raw.r, Mathf.Min(raw.g, raw.b));
-            if (max <= 0.2f || min >= 0.82f) return Color.white;
-            return new Color(raw.r, raw.g, raw.b, 1f);
+            Color c;
+            return ColorUtility.TryParseHtmlString(
+                ReadableColorRules.Hex("#" + ColorUtility.ToHtmlStringRGB(raw), "#FFFFFF"), out c) ? c : Color.white;
         }
 
         private static int ffaHudLayoutTarget = -1;
@@ -1666,12 +1775,14 @@ namespace CompetitiveRounds
         // not an alert; the rule is still there when the popup closes.
         //
         // The flag is NOT PageImguiHidden, which is the gate the page-level
-        // IMGUI block uses: that one means "a uGUI popup covers the F5 PAGE",
-        // so it is FALSE for the backdrop-less IMGUI modals (bug report, log
-        // viewer, confirms, admin prompt, session report - they live in
-        // BackdroplessModalOpen) and FALSE for a plainly open F5 menu, which
-        // are most of what this strip was painting over. AnyModalOwnsInput is
-        // the superset: it contains every term of PageImguiHidden (via
+        // IMGUI block uses: that one means "a uGUI popup, the metric picker or a
+        // player report screen covers the F5 PAGE", so it is FALSE for the other
+        // backdrop-less IMGUI modals (bug report, log viewer, confirms, admin
+        // prompt, session report - they live in BackdroplessModalOpen) and FALSE
+        // for a plainly open F5 menu, which are most of what this strip was
+        // painting over. AnyModalOwnsInput is the superset: it contains every
+        // term of PageImguiHidden (the report screens via BackdroplessModalOpen,
+        // the rest via
         // OtherModalOwnsInput) plus those modals. NativeUI.IsOpen adds the menu
         // itself, and it is live at OnGUI time - SpectatorHud.DrawBlackout
         // already chooses the bar over the cover by reading it there.
@@ -1943,7 +2054,7 @@ namespace CompetitiveRounds
                 {
                     if (ev.keyCode == KeyCode.Return || ev.keyCode == KeyCode.KeypadEnter)
                     { ev.Use(); NativeUI.SubmitCustomBet(); return; }
-                    if (ev.keyCode == KeyCode.Escape)
+                    if (ev.keyCode == KeyCode.Escape && !OverlayInputGate.EscapeConsumedThisFrame)
                     { ev.Use(); NativeUI.CancelCustomBet(); return; }
                 }
                 if (betPromptStyle == null)
@@ -1955,7 +2066,7 @@ namespace CompetitiveRounds
                 // Dim backdrop + eat stray clicks outside the box (IMGUI side).
                 GUI.color = new Color(0f, 0f, 0f, 0.55f);
                 GUI.DrawTexture(new Rect(0, 0, Screen.width, Screen.height), Texture2D.whiteTexture);
-                GUI.color = new Color(0.10f, 0.11f, 0.14f, 0.98f);
+                GUI.color = new Color(0.10f, 0.11f, 0.14f, PageBackdropRules.Opaque);
                 GUI.DrawTexture(new Rect(x, y, w, h), Texture2D.whiteTexture);
                 GUI.color = Color.white;
                 GUI.Label(new Rect(x, y + 6f, w, 22f),
@@ -1993,7 +2104,7 @@ namespace CompetitiveRounds
                 {
                     if (ev.keyCode == KeyCode.Return || ev.keyCode == KeyCode.KeypadEnter)
                     { ev.Use(); NativeUI.SubmitLfpPing(); return; }
-                    if (ev.keyCode == KeyCode.Escape)
+                    if (ev.keyCode == KeyCode.Escape && !OverlayInputGate.EscapeConsumedThisFrame)
                     { ev.Use(); NativeUI.CancelLfpPing(); return; }
                 }
                 if (lfpFieldStyle == null)
@@ -2010,7 +2121,7 @@ namespace CompetitiveRounds
                 float x = (Screen.width - w) / 2f, y = (Screen.height - h) / 2f;
                 GUI.color = new Color(0f, 0f, 0f, 0.55f);
                 GUI.DrawTexture(new Rect(0, 0, Screen.width, Screen.height), Texture2D.whiteTexture);
-                GUI.color = new Color(0.10f, 0.11f, 0.14f, 0.98f);
+                GUI.color = new Color(0.10f, 0.11f, 0.14f, PageBackdropRules.Opaque);
                 GUI.DrawTexture(new Rect(x, y, w, h), Texture2D.whiteTexture);
                 GUI.color = Color.white;
                 GUI.Label(new Rect(x, y + 6f, w, 22f),
@@ -2080,7 +2191,7 @@ namespace CompetitiveRounds
             compareSearchFocused = false;
             try
             {
-                if (!SessionReportRules.PageElementMayDraw(NativeUI.IsOpen, NativeUI.CurrentTab == 9, SessionReportView.Active)) return;
+                if (!SessionReportRules.PageElementMayDraw(NativeUI.IsOpen, NativeUI.CurrentTab == 9, SessionReportView.Active) || PageImguiHidden) return;   // M4
                 Rect r = NativeUI.GetCompareSearchScreenRect();
                 if (r.width < 1f || r.height < 1f) return;
                 if (compareSearchStyle == null)
@@ -2143,20 +2254,55 @@ namespace CompetitiveRounds
                 if (pickerSearchStyle == null)
                     pickerSearchStyle = new GUIStyle(GUI.skin.textField) { fontSize = 13, alignment = TextAnchor.MiddleLeft };
                 if (pickerSearchHintStyle == null)
-                    pickerSearchHintStyle = new GUIStyle(GUI.skin.label) { fontSize = 12, alignment = TextAnchor.MiddleLeft, richText = true };
+                    pickerSearchHintStyle = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleLeft, richText = true, padding = pickerSearchStyle.padding };
                 float h = Mathf.Max(r.height, 22f);
                 var fieldRect = new Rect(r.x, r.y, Mathf.Max(r.width, 200f), h);
+                // Fold fix 1 (F7): the field is as high as the canvas draws its
+                // anchor (26 units, 35 px at 1440 lines); its text follows that
+                // height, and the hint is drawn in the field's own rect at the
+                // field's own size.
+                pickerSearchStyle.fontSize = Mathf.Clamp(Mathf.RoundToInt(h * 0.5f), 13, 28);
+                pickerSearchHintStyle.fontSize = pickerSearchStyle.fontSize;
                 string cur = NativeUI.PickerSearch ?? "";
                 GUI.SetNextControlName(PICKER_SEARCH_CTRL);
                 string next = GUI.TextField(fieldRect, cur, pickerSearchStyle);
                 pickerSearchFocused = GUI.GetNameOfFocusedControl() == PICKER_SEARCH_CTRL;
                 if (string.IsNullOrEmpty(next))
-                    GUI.Label(new Rect(fieldRect.x + 6f, fieldRect.y, fieldRect.width - 8f, h),
-                              I18n.Tr("<color=#7788AA><i>search...</i></color>"), pickerSearchHintStyle);
+                    GUI.Label(fieldRect, I18n.Tr("<color=#7788AA><i>search...</i></color>"), pickerSearchHintStyle);
                 if (next != cur)
                     NativeUI.PickerSearch = next;   // setter rebuilds the list
+                DrawPickerHover();
             }
             catch { /* search is best-effort cosmetic */ }
+        }
+
+        private static GUIStyle pickerHoverStyle;
+        /// <summary>Fold fix 1 (F7): the hover line of a picker row that is cut: its
+        /// whole text under the row (over it where the screen ends), as wide as the
+        /// row, as high as the text measures there.</summary>
+        private static void DrawPickerHover()
+        {
+            if (Event.current == null || Event.current.type != EventType.Repaint) return;
+            Rect row;
+            string text = NativeUI.PickerCutRowUnderPointer(out row);
+            if (string.IsNullOrEmpty(text)) return;
+            if (pickerHoverStyle == null)
+            {
+                pickerHoverStyle = new GUIStyle(GUI.skin.label)
+                {
+                    richText = false, wordWrap = true, fontStyle = FontStyle.Bold,
+                    alignment = TextAnchor.UpperLeft, padding = new RectOffset(10, 10, 6, 6),
+                };
+                pickerHoverStyle.normal.textColor = Color.white;
+            }
+            pickerHoverStyle.fontSize = Mathf.Clamp(Mathf.RoundToInt(row.height * 0.55f), 14, 28);
+            text = text.Replace('\r', ' ').Replace('\n', ' ');
+            float h = pickerHoverStyle.CalcHeight(new GUIContent(text), row.width);
+            float y = row.yMax + 2f;
+            if (y + h > Screen.height) y = row.y - 2f - h;
+            var box = new Rect(row.x, y, row.width, h);
+            GUI.DrawTexture(box, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0, new Color(0.04f, 0.05f, 0.08f, 0.98f), 0, 0);
+            GUI.Label(box, text, pickerHoverStyle);
         }
 
         // July 22 item 8: leaderboard search — same IMGUI-over-anchor clone,
@@ -2169,7 +2315,7 @@ namespace CompetitiveRounds
             lbSearchFocused = false;
             try
             {
-                if (!SessionReportRules.PageElementMayDraw(NativeUI.IsOpen, NativeUI.CurrentTab == 1, SessionReportView.Active)) return;
+                if (!SessionReportRules.PageElementMayDraw(NativeUI.IsOpen, NativeUI.CurrentTab == 1, SessionReportView.Active) || PageImguiHidden) return;   // M4: never under a popup or a report screen, whoever calls it
                 Rect r = NativeUI.GetLbSearchScreenRect();
                 if (r.width < 1f || r.height < 1f) return;
                 if (compareSearchStyle == null)
@@ -2204,7 +2350,7 @@ namespace CompetitiveRounds
             cardStatsSearchFocused = false;
             try
             {
-                if (!SessionReportRules.PageElementMayDraw(NativeUI.IsOpen, NativeUI.CurrentTab == 2, SessionReportView.Active)) return;
+                if (!SessionReportRules.PageElementMayDraw(NativeUI.IsOpen, NativeUI.CurrentTab == 2, SessionReportView.Active) || PageImguiHidden) return;   // M4
                 Rect r = NativeUI.GetCardStatsSearchScreenRect();
                 if (r.width < 1f || r.height < 1f) return;
                 if (compareSearchStyle == null)
@@ -2229,6 +2375,169 @@ namespace CompetitiveRounds
             catch { /* search is best-effort cosmetic */ }
         }
 
+        // SHOP-REDESIGN-1 (T2): the shop's search, the IMGUI-over-anchor clone
+        // again, gated to tab 4 like its siblings (the report screen, the popups
+        // over the page), own focus flag feeding the T-chat mutex. A key only
+        // writes NativeUI.ShopSearch, whose settle clock makes the one plan.
+        private static bool shopSearchFocused = false;
+        public static bool IsShopSearchFocused => shopSearchFocused;
+        private const string SHOP_SEARCH_CTRL = "ShopSearchField";
+        // Shop fix 8 (MEDIUM 3, and the search's bold text): the shop field's own styles.
+        private static GUIStyle shopSearchStyle, shopSearchHintStyle;
+
+        /// <summary>Shop fix 8 (MEDIUM 3): the shop's search field in its anchor, as
+        /// ShopRules.FieldRect places it.</summary>
+        internal static Rect ShopSearchFieldRect(Rect anchor)
+        {
+            var f = ShopRules.FieldRect(new ShopRules.Box { X = anchor.x, Y = anchor.y, W = anchor.width, H = anchor.height });
+            return new Rect(f.X, f.Y, f.W, f.H);
+        }
+
+        /// <summary>The field's text size for its height (ShopRules.FieldFont).</summary>
+        internal static int ShopSearchFontSize(float height, int full)
+        {
+            return ShopRules.FieldFont(height, full);
+        }
+
+        private static void DrawShopSearch()
+        {
+            shopSearchFocused = false;
+            try
+            {
+                if (!SessionReportRules.PageElementMayDraw(NativeUI.IsOpen, NativeUI.CurrentTab == 4, SessionReportView.Active) || PageImguiHidden) return;
+                Rect r = NativeUI.GetShopSearchScreenRect();
+                if (r.width < 1f || r.height < 1f) return;
+                if (shopSearchStyle == null)
+                    shopSearchStyle = new GUIStyle(GUI.skin.textField) { fontSize = 13, alignment = TextAnchor.MiddleLeft, fontStyle = FontStyle.Bold };
+                if (shopSearchHintStyle == null)
+                    shopSearchHintStyle = new GUIStyle(GUI.skin.label) { fontSize = 12, alignment = TextAnchor.MiddleLeft, richText = true, fontStyle = FontStyle.Bold };
+                // Shop fix 8 (MEDIUM 3): the field is its anchor, at 1280x720 and at the
+                // largest scale alike, so it never lies over Clear; the text size
+                // follows the anchor's height (13 at full size, never under 9).
+                var fieldRect = ShopSearchFieldRect(r);
+                float h = fieldRect.height;
+                shopSearchStyle.fontSize = ShopSearchFontSize(h, 13);
+                shopSearchHintStyle.fontSize = ShopSearchFontSize(h, 12);
+                string cur = NativeUI.ShopSearch ?? "";
+                GUI.SetNextControlName(SHOP_SEARCH_CTRL);
+                string next = GUI.TextField(fieldRect, cur, shopSearchStyle);
+                shopSearchFocused = GUI.GetNameOfFocusedControl() == SHOP_SEARCH_CTRL;
+                if (string.IsNullOrEmpty(next))
+                    GUI.Label(new Rect(fieldRect.x + 6f, fieldRect.y, fieldRect.width - 8f, h),
+                              I18n.Tr("<color=#7788AA><i>search the shop...</i></color>"), shopSearchHintStyle);
+                if (next != cur)
+                    NativeUI.ShopSearch = next;
+            }
+            catch { /* search is best-effort cosmetic */ }
+        }
+
+        // BINDER-UI-1 B2: the binder's card search, the IMGUI-over-anchor
+        // clone again, gated to the Collection tab's Binder view, own focus
+        // flag feeding the T-chat mutex (a key typed here opens no chat and
+        // fires no hotkey). PlayerCardsUI.BinderSearch keeps the text (at most
+        // BinderViewRules.QueryMax characters) and repaints the binder.
+        private static bool binderSearchFocused = false;
+        public static bool IsBinderSearchFocused => binderSearchFocused;
+        private const string BINDER_SEARCH_CTRL = "BinderCardSearchField";
+        private static void DrawBinderSearch()
+        {
+            binderSearchFocused = false;
+            try
+            {
+                if (!SessionReportRules.PageElementMayDraw(NativeUI.IsOpen, NativeUI.CurrentTab == NativeUI.TAB_COLLECTION && PlayerCardsUI.BinderFieldsShown, SessionReportView.Active) || PageImguiHidden) return;
+                Rect r = PlayerCardsUI.CardSearchScreenRect();
+                if (r.width < 1f || r.height < 1f) return;
+                if (compareSearchStyle == null)
+                    compareSearchStyle = new GUIStyle(GUI.skin.textField) { fontSize = 13, alignment = TextAnchor.MiddleLeft };
+                if (compareSearchHintStyle == null)
+                    compareSearchHintStyle = new GUIStyle(GUI.skin.label) { fontSize = 12, alignment = TextAnchor.MiddleLeft, richText = true };
+                float h = Mathf.Max(r.height, 22f);
+                var fieldRect = new Rect(r.x, r.y, r.width, h);
+                string cur = PlayerCardsUI.BinderSearch ?? "";
+                GUI.SetNextControlName(BINDER_SEARCH_CTRL);
+                string next = GUI.TextField(fieldRect, cur, BinderViewRules.QueryMax, compareSearchStyle);
+                binderSearchFocused = GUI.GetNameOfFocusedControl() == BINDER_SEARCH_CTRL;
+                if (string.IsNullOrEmpty(next))
+                    GUI.Label(new Rect(fieldRect.x + 6f, fieldRect.y, fieldRect.width - 8f, h),
+                              I18n.Tr("<color=#7788AA><i>search cards...</i></color>"), compareSearchHintStyle);
+                if (next != cur) PlayerCardsUI.BinderSearch = next;
+            }
+            catch { /* search is best-effort cosmetic */ }
+        }
+
+        // BINDER-UI-1 B3: the binder's player search, next to the card search.
+        // The field writes its text to PlayerCardsUI.PlayerSearchTyped, whose
+        // clock asks /players/search once typing has rested (keys typed slower than the rest each ask)
+        // and drops an older answer. The matches stand as a short list right
+        // under the field, drawn here in IMGUI so it paints over the cards; while
+        // it stands it owns the clicks (PlayerCardsUI.PlayerListOwnsInput, a
+        // term of the modal gate), so a click beside it only closes it.
+        private static bool binderPlayerSearchFocused = false;
+        public static bool IsBinderPlayerSearchFocused => binderPlayerSearchFocused;
+        private const string BINDER_PLAYER_CTRL = "BinderPlayerSearchField";
+        private const float BINDER_PLAYER_ROW_H = 24f;
+        private static void DrawBinderPlayerSearch()
+        {
+            binderPlayerSearchFocused = false;
+            try
+            {
+                if (!SessionReportRules.PageElementMayDraw(NativeUI.IsOpen, NativeUI.CurrentTab == NativeUI.TAB_COLLECTION && PlayerCardsUI.BinderFieldsShown, SessionReportView.Active) || PageImguiHidden) return;
+                Rect r = PlayerCardsUI.PlayerSearchScreenRect();
+                if (r.width < 1f || r.height < 1f) return;
+                if (compareSearchStyle == null)
+                    compareSearchStyle = new GUIStyle(GUI.skin.textField) { fontSize = 13, alignment = TextAnchor.MiddleLeft };
+                if (compareSearchHintStyle == null)
+                    compareSearchHintStyle = new GUIStyle(GUI.skin.label) { fontSize = 12, alignment = TextAnchor.MiddleLeft, richText = true };
+                float h = Mathf.Max(r.height, 22f);
+                var fieldRect = new Rect(r.x, r.y, r.width, h);
+                var ev = Event.current;
+                if (ev != null && ev.type == EventType.MouseDown && fieldRect.Contains(ev.mousePosition)) PlayerCardsUI.ReopenPlayerList();
+                string cur = PlayerCardsUI.PlayerSearchText ?? "";
+                GUI.SetNextControlName(BINDER_PLAYER_CTRL);
+                string next = GUI.TextField(fieldRect, cur, BinderViewRules.QueryMax, compareSearchStyle);
+                binderPlayerSearchFocused = GUI.GetNameOfFocusedControl() == BINDER_PLAYER_CTRL;
+                if (string.IsNullOrEmpty(next))
+                    GUI.Label(new Rect(fieldRect.x + 6f, fieldRect.y, fieldRect.width - 8f, h),
+                              I18n.Tr("<color=#7788AA><i>search players...</i></color>"), compareSearchHintStyle);
+                // every frame: the clock's rest is measured while nothing is typed
+                PlayerCardsUI.PlayerSearchTyped(next);
+                if (!PlayerCardsUI.PlayerListShows) return;
+                // FIX 1 M4: Escape over the list is the shared dispatcher's (EscapeTarget.BinderPlayerList),
+                // which takes the press in Update before this draw sees it
+                var matches = PlayerCardsUI.PlayerMatches;
+                int rows = Mathf.Max(1, matches.Count);
+                var listRect = new Rect(fieldRect.x, fieldRect.yMax + 2f, Mathf.Max(fieldRect.width, 260f), rows * BINDER_PLAYER_ROW_H + 4f);
+                if (ev != null && ev.type == EventType.MouseDown && !fieldRect.Contains(ev.mousePosition) && !listRect.Contains(ev.mousePosition))
+                { PlayerCardsUI.ClosePlayerList(); ev.Use(); return; }
+                PlayerCardsUI.PlayerListDrawn();
+                var keep = GUI.color;
+                GUI.color = new Color(0.07f, 0.08f, 0.11f, 1f);
+                GUI.DrawTexture(listRect, Texture2D.whiteTexture);
+                GUI.color = keep;
+                if (matches.Count == 0)
+                {
+                    GUI.Label(new Rect(listRect.x + 8f, listRect.y + 2f, listRect.width - 12f, BINDER_PLAYER_ROW_H),
+                              "<b>" + I18n.Tr("No player found") + "</b>", compareSearchHintStyle);
+                    return;
+                }
+                for (int i = 0; i < matches.Count; i++)
+                {
+                    var m = matches[i];
+                    string name = string.IsNullOrEmpty(m.display_name) ? I18n.Tr("Unnamed player") : m.display_name;
+                    name = name.Replace("<", "");
+                    if (name.Length > 24) name = name.Substring(0, 24);
+                    var row = new Rect(listRect.x + 2f, listRect.y + 2f + i * BINDER_PLAYER_ROW_H, listRect.width - 4f, BINDER_PLAYER_ROW_H - 2f);
+                    if (GUI.Button(row, "<b>" + name + "</b>  " + m.rating, compareSearchHintStyle))
+                    {
+                        PlayerCardsUI.OpenTheirBinder(m.steam_id, m.display_name);
+                        ev?.Use();
+                        return;
+                    }
+                }
+            }
+            catch { /* search is best-effort cosmetic */ }
+        }
+
         // Info library search (Aug 23 round 2) — 5th instance of the
         // IMGUI-over-anchor clone, gated to tab 15, own focus flag feeding
         // the T-chat mutex. NativeUI.InfoSearch's setter filters the static
@@ -2241,7 +2550,7 @@ namespace CompetitiveRounds
             infoSearchFocused = false;
             try
             {
-                if (!SessionReportRules.PageElementMayDraw(NativeUI.IsOpen, NativeUI.CurrentTab == 15, SessionReportView.Active)) return;
+                if (!SessionReportRules.PageElementMayDraw(NativeUI.IsOpen, NativeUI.CurrentTab == 15, SessionReportView.Active) || PageImguiHidden) return;   // M4
                 Rect r = NativeUI.GetInfoSearchScreenRect();
                 if (r.width < 1f || r.height < 1f) return;
                 if (compareSearchStyle == null)
@@ -2281,7 +2590,7 @@ namespace CompetitiveRounds
             histSearchFocused = false;
             try
             {
-                if (!SessionReportRules.PageElementMayDraw(NativeUI.IsOpen, NativeUI.CurrentTab == 0, SessionReportView.Active)) return;
+                if (!SessionReportRules.PageElementMayDraw(NativeUI.IsOpen, NativeUI.CurrentTab == 0, SessionReportView.Active) || PageImguiHidden) return;   // M4
                 Rect r = NativeUI.GetHistorySearchScreenRect();
                 if (r.width < 1f || r.height < 1f) return;
                 if (compareSearchStyle == null)
@@ -2310,6 +2619,38 @@ namespace CompetitiveRounds
                               I18n.Tr("<color=#7788AA><i>search players...</i></color>"), compareSearchHintStyle);
                 if (next != cur)
                     NativeUI.HistorySearch = next;
+            }
+            catch { /* search is best-effort cosmetic */ }
+        }
+
+        // ADMIN-UI-1: the admin pages' search field (the Log's today), the same
+        // IMGUI-over-anchor pattern, its own focus flag in the T-chat mutex.
+        // NativeUI.AdminSearch owns the debounce.
+        private static bool adminSearchFocused = false;
+        private const string ADMIN_SEARCH_CTRL = "AdminSearchField";
+        private static void DrawAdminSearch()
+        {
+            adminSearchFocused = false;
+            try
+            {
+                if (!SessionReportRules.PageElementMayDraw(NativeUI.IsOpen, NativeUI.AdminSearchShown, SessionReportView.Active) || PageImguiHidden) return;
+                Rect r = NativeUI.GetAdminSearchScreenRect();
+                if (r.width < 1f || r.height < 1f) return;
+                if (compareSearchStyle == null)
+                    compareSearchStyle = new GUIStyle(GUI.skin.textField) { fontSize = 13, alignment = TextAnchor.MiddleLeft };
+                if (compareSearchHintStyle == null)
+                    compareSearchHintStyle = new GUIStyle(GUI.skin.label) { fontSize = 12, alignment = TextAnchor.MiddleLeft, richText = true };
+                float h = Mathf.Max(r.height, 22f);
+                var fieldRect = new Rect(r.x, r.y, r.width, h);
+                string cur = NativeUI.AdminSearch;
+                GUI.SetNextControlName(ADMIN_SEARCH_CTRL);
+                string next = GUI.TextField(fieldRect, cur, compareSearchStyle);
+                adminSearchFocused = GUI.GetNameOfFocusedControl() == ADMIN_SEARCH_CTRL;
+                if (string.IsNullOrEmpty(next))
+                    GUI.Label(new Rect(fieldRect.x + 6f, fieldRect.y, fieldRect.width - 8f, h),
+                              I18n.Tr("<color=#7788AA><i>search...</i></color>"), compareSearchHintStyle);
+                if (next != cur)
+                    NativeUI.AdminSearch = next;
             }
             catch { /* search is best-effort cosmetic */ }
         }
@@ -3757,7 +4098,8 @@ namespace CompetitiveRounds
         private static bool bugAdminOpen = false;
         private static string bugAdminSelectedId = null;
         private static Vector2 bugAdminListScroll, bugAdminDetailScroll;
-        private static bool bugAdminLoading = false;
+        private static readonly FlightFlag bugAdminFlight = FlightHost.AdminFlag();   // M3 (FIX2): host, bound and generation
+        private static bool bugAdminLoading => bugAdminFlight.On;
         private static GUIStyle bugAdminRowStyle, bugAdminDetailStyle, bugAdminTabStyle, bugAdminTabActiveStyle;
         // richText = FALSE: an attached game log contains real rich-text tags
         // and tag-shaped stack frames, so it must be drawn verbatim (#115).
@@ -3811,11 +4153,11 @@ namespace CompetitiveRounds
             bugAdminOpen = true;
             bugAdminSelectedId = null;
             ApiClient.CachedBugReportDetail = null;
-            bugAdminLoading = true;
+            int bugG = bugAdminFlight.Set();
             bugAdminCommentDraft = "";
             bugAdminActionStatus = "";
             string sid = MatchTracker.LocalSteamId;
-            ApiClient.FetchBugReports(sid, ok => { bugAdminLoading = false; });
+            ApiClient.FetchBugReports(sid, ok => { bugAdminFlight.Release(bugG); });
         }
 
         private static void DrawBugReportAdminViewer()
@@ -3824,7 +4166,7 @@ namespace CompetitiveRounds
             if (!NativeUI.IsOpen) { bugAdminOpen = false; return; }
 
             var ev = Event.current;
-            if (ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape)
+            if (ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape && !OverlayInputGate.EscapeConsumedThisFrame)
             { bugAdminOpen = false; ev.Use(); return; }
 
             if (bugAdminRowStyle == null)
@@ -3847,7 +4189,7 @@ namespace CompetitiveRounds
             GUI.DrawTexture(new Rect(0, 0, Screen.width, Screen.height), Texture2D.whiteTexture,
                             ScaleMode.StretchToFill, true, 0, new Color(0, 0, 0, 0.55f), 0, 0);
             GUI.DrawTexture(new Rect(x - 10, y - 10, w + 20, h + 20), Texture2D.whiteTexture,
-                            ScaleMode.StretchToFill, true, 0, new Color(0.05f, 0.06f, 0.08f, 0.98f), 0, 0);
+                            ScaleMode.StretchToFill, true, 0, new Color(0.05f, 0.06f, 0.08f, PageBackdropRules.Opaque), 0, 0);
 
             // #115 companion: bugTitleStyle is created by EnsureBugStyles(),
             // whose only other caller is the SUBMIT modal — so opening this
@@ -3859,9 +4201,9 @@ namespace CompetitiveRounds
             if (GUI.Button(new Rect(x + w - 100, y, 100, 26), "Close")) { bugAdminOpen = false; return; }
             if (GUI.Button(new Rect(x + w - 210, y, 100, 26), "Refresh"))
             {
-                bugAdminLoading = true;
+                int bugG = bugAdminFlight.Set();
                 string sid = MatchTracker.LocalSteamId;
-                ApiClient.FetchBugReports(sid, ok => { bugAdminLoading = false; });
+                ApiClient.FetchBugReports(sid, ok => { bugAdminFlight.Release(bugG); });
                 if (!string.IsNullOrEmpty(bugAdminSelectedId))
                     ApiClient.FetchBugReportDetail(sid, bugAdminSelectedId);
             }
@@ -3997,8 +4339,8 @@ namespace CompetitiveRounds
                                               : $"<color=#FF6666>fail: {(resp ?? "").Replace("\n", " ")}</color>";
                     if (ok)
                     {
-                        ApiClient.FetchBugReportDetail(sid, d.id);
-                        ApiClient.FetchBugReports(sid);
+                        ApiClient.FollowUp(AuthorityNeed.Admin, nowId => ApiClient.FetchBugReportDetail(nowId, d.id));
+                        ApiClient.FollowUp(AuthorityNeed.Admin, nowId => ApiClient.FetchBugReports(nowId));
                     }
                 });
             }
@@ -4122,7 +4464,7 @@ namespace CompetitiveRounds
                     if (ok)
                     {
                         bugAdminCommentDraft = "";
-                        ApiClient.FetchBugReportDetail(sid, d.id);
+                        ApiClient.FollowUp(AuthorityNeed.Admin, nowId => ApiClient.FetchBugReportDetail(nowId, d.id));
                     }
                 });
             }
@@ -4667,7 +5009,19 @@ namespace CompetitiveRounds
             }
             if (muteLine.Length > 0)
                 ChatOverlayTmp.Add(muteLine, maxAlpha * 0.75f, new Color(0.72f, 0.76f, 0.84f));
-            ChatOverlayTmp.End(0.55f * maxAlpha);
+            // Ask 2 (Nov 2026): while the SCR menu is open (every tab but Home,
+            // whose own chat pane hides this panel above) the backdrop is
+            // SOLID, so the lines read over the menu chrome instead of showing
+            // it through. Keyed on NativeUI.IsOpen alone - never on room state
+            // (#122: OfflineMode keeps InRoom true at the main menu). The fade
+            // is untouched: a normal-mode line's alpha still comes from the TTL
+            // and the 10 s tail above, Pinned still holds every line at 1 and
+            // the muted-players row stays at 0.75 x the most visible line, menu
+            // open or not; with the menu closed the 0.55 backdrop still follows
+            // the most visible line as before. A solid panel also owns the
+            // clicks over its body (ChatOverlayTmp.OwnsScreenPoint plus its
+            // raycaster), so nothing hidden under it can fire.
+            ChatOverlayTmp.End(NativeUI.IsOpen ? 1f : 0.55f * maxAlpha);
         }
 
         // ── Admin prompt (IMGUI overlay) ─────────────────────────
@@ -4738,21 +5092,110 @@ namespace CompetitiveRounds
             confirmOpen = false; confirmOnYes = null;
             playerSearchOpen = false; playerSearchOnPick = null;
         }
-        /// <summary>NativeUI.Tick, Escape with a utility popup open: a confirm
-        /// answers No, the recipient picker cancels; true when one was consumed.
-        /// Runs in Update, before the IMGUI draw would see the same press.</summary>
+        /// <summary>The surfaces standing over the open page now, one bit each, for
+        /// the one Escape rule (OverlayRules.EscapeCloses).</summary>
+        private static EscapeTarget EscapeOpen()
+        {
+            return Esc(SessionReportView.Active, EscapeTarget.SessionReport)
+                 | Esc(MailUI.ModalOpen, EscapeTarget.MailReport)
+                 | Esc(Keybinds.KeybindCaptureActive, EscapeTarget.Capture)
+                 | Esc(artistPickerOpen, EscapeTarget.ArtistPicker)
+                 | Esc(confirmOpen, EscapeTarget.Confirm)
+                 | Esc(playerSearchOpen, EscapeTarget.PlayerSearch)
+                 | Esc(artistPromptOpen, EscapeTarget.ArtistInput)
+                 | Esc(BanAdminUI.AnyOpen, EscapeTarget.BanWindow)
+                 | Esc(adminPromptOpen, EscapeTarget.AdminPrompt)
+                 | Esc(NativeUI.CustomBetPromptOpen, EscapeTarget.CustomBetPrompt)
+                 | Esc(NativeUI.LfpPromptOpen, EscapeTarget.LfpPrompt)
+                 | Esc(logViewerOpen, EscapeTarget.LogViewer)
+                 | Esc(cosTestOpen, EscapeTarget.CosmeticTest)
+                 | Esc(cosReviewOpen, EscapeTarget.CosmeticReview)
+                 | Esc(cosReleaseOpen, EscapeTarget.ReleaseQueue)
+                 | Esc(flagEvidenceOpen, EscapeTarget.FlagEvidence)
+                 | Esc(bugAdminOpen, EscapeTarget.BugAdminViewer)
+                 | Esc(PlayerReportUI.ViewerOpen, EscapeTarget.ReportViewer)
+                 | Esc(PlayerReportUI.FormOpen, EscapeTarget.ReportForm)
+                 | Esc(bugModalOpen, EscapeTarget.BugReport)
+                 | Esc(chatInputOpen, EscapeTarget.ChatInput)
+                 | Esc(quickChatOpen, EscapeTarget.QuickChat)
+                 | Esc(danceWheelOpen, EscapeTarget.DanceWheel)
+                 | Esc(NativeUI.LangPromptOpen, EscapeTarget.LangPrompt)
+                 | Esc(NativeUI.CardPreviewOpen, EscapeTarget.CardPreview)
+                 | Esc(NativeUI.InfoPopupOpen, EscapeTarget.InfoPopup)
+                 | Esc(NativeUI.PickerOpen, EscapeTarget.ListPicker)
+                 | Esc(NativeUI.TournBetsPopupOpen, EscapeTarget.TournBetsPopup)
+                 | Esc(NativeUI.RecentTournPopupOpen, EscapeTarget.RecentTournPopup)
+                 | Esc(NativeUI.UtilityPopupOpen, EscapeTarget.UtilityPopup)
+                 | Esc(PlayerCardsUI.CardPopupOpen, EscapeTarget.BinderCard)              // FIX 1 M4
+                 | Esc(PlayerCardsUI.ConfirmOpen, EscapeTarget.BinderConfirm)
+                 | Esc(PlayerCardsUI.PlayerListOwnsInput, EscapeTarget.BinderPlayerList)
+                 | Esc(ProfileCard.IsPinned, EscapeTarget.ProfileCard);
+        }
+
+        private static EscapeTarget Esc(bool open, EscapeTarget one)
+        {
+            return open ? one : EscapeTarget.None;
+        }
+
+        /// <summary>NativeUI.Tick, every Escape while the page is open: the one rule
+        /// (OverlayRules.EscapeCloses) names the topmost surface over the page and
+        /// it closes alone (a step of the admin report viewer); true when a surface
+        /// took the press, false when none stands and the page closes. Runs in
+        /// Update, before the IMGUI draw would see the same press; every IMGUI
+        /// Escape branch of these surfaces does nothing in that frame
+        /// (OverlayInputGate.EscapeConsumedThisFrame).</summary>
         public static bool ConsumePromptEscape()
         {
-            // Item 13: FIRST, because the picker is backdrop-less IMGUI and so
-            // topmost by definition. Tick runs before OnGUI, so the picker's
-            // own Escape branch never sees a press consumed here; without this
-            // clause the page closed under an open dropdown.
-            // Item 17: an armed keybind capture is topmost of all - Escape cancels it
-            // and the page stays (without this the page closed under the capture).
-            if (Keybinds.KeybindCaptureActive) { Keybinds.CancelCapture("escape"); return true; }
-            if (artistPickerOpen) { artistPickerOpen = false; artistPickerOnPick = null; return true; }
-            if (confirmOpen) { confirmOpen = false; confirmOnYes = null; return true; }
-            if (playerSearchOpen) { playerSearchOpen = false; playerSearchOnPick = null; return true; }
+            // Item 13: the picker is backdrop-less IMGUI and so topmost by
+            // definition; without its clause the page closed under an open dropdown.
+            // Item 17: an armed keybind capture - Escape cancels it and the page stays.
+            // CLIENT-FOLD-4-FIX1 F5: one rule decides (OverlayRules.EscapeCloses); a
+            // text input and the Bans page's two windows close alone too.
+            // M5 (CLIENT-FOLD-4-FIX2): every surface over the page is in the same
+            // rule: the session report, the utility popup and its report modal,
+            // the pinned profile card (each once a branch of Tick of its own), the
+            // player report form, the admin report viewer, the admin windows, the
+            // prompts, the chat box, the two wheels and the overlay canvas's popups (the
+            // language prompt, the card preview, the info popup, the list picker, the
+            // tournament bets and recent tournaments). The page closes on the press
+            // that no surface takes.
+            switch (OverlayRules.EscapeCloses(EscapeOpen()))
+            {
+                case EscapeTarget.SessionReport: SessionReportView.Close(); return true;
+                case EscapeTarget.MailReport: return MailUI.ConsumeEscape();
+                case EscapeTarget.Capture: Keybinds.CancelCapture("escape"); return true;
+                case EscapeTarget.ArtistPicker: artistPickerOpen = false; artistPickerOnPick = null; return true;
+                case EscapeTarget.Confirm: confirmOpen = false; confirmOnYes = null; return true;
+                case EscapeTarget.PlayerSearch: playerSearchOpen = false; playerSearchOnPick = null; return true;
+                case EscapeTarget.ArtistInput: artistPromptOpen = false; artistPromptOnSubmit = null; return true;
+                case EscapeTarget.BanWindow: BanAdminUI.CloseWindows(); return true;
+                case EscapeTarget.AdminPrompt: adminPromptOpen = false; return true;
+                case EscapeTarget.CustomBetPrompt: NativeUI.CancelCustomBet(); return true;
+                case EscapeTarget.LfpPrompt: NativeUI.CancelLfpPing(); return true;
+                case EscapeTarget.LogViewer: logViewerOpen = false; return true;
+                case EscapeTarget.CosmeticTest: CloseCosmeticTestPreview(false); return true;
+                case EscapeTarget.CosmeticReview: CloseCosmeticReview(); return true;
+                case EscapeTarget.ReleaseQueue: cosReleaseOpen = false; return true;
+                case EscapeTarget.FlagEvidence: CloseFlagEvidence(); return true;
+                case EscapeTarget.BugAdminViewer: bugAdminOpen = false; return true;
+                case EscapeTarget.ReportViewer: PlayerReportUI.EscapeStep(); return true;
+                case EscapeTarget.ReportForm: PlayerReportUI.CloseForm(); return true;
+                case EscapeTarget.BugReport: bugModalOpen = false; return true;
+                case EscapeTarget.ChatInput: CloseChatInput(discardDraft: false); return true;
+                case EscapeTarget.QuickChat: QcClose(); return true;
+                case EscapeTarget.DanceWheel: DwClose(); return true;
+                case EscapeTarget.LangPrompt: return true;   // the ask-once prompt is never dismissed without a choice: the press is taken and the page stays
+                case EscapeTarget.CardPreview: NativeUI.HideCardPreview(); return true;
+                case EscapeTarget.InfoPopup: NativeUI.HideInfoPopup(); return true;
+                case EscapeTarget.ListPicker: NativeUI.HidePicker(); return true;
+                case EscapeTarget.TournBetsPopup: NativeUI.HideTournamentBetsPopup(); return true;
+                case EscapeTarget.RecentTournPopup: NativeUI.HideRecentTournamentsPopup(); return true;
+                case EscapeTarget.UtilityPopup: NativeUI.CloseUtilityPopup(); return true;
+                case EscapeTarget.BinderCard: PlayerCardsUI.HideCardPopup(); return true;   // FIX 1 M4: the card alone, the binder stays
+                case EscapeTarget.BinderConfirm: PlayerCardsUI.CloseConfirmView(); return true;
+                case EscapeTarget.BinderPlayerList: PlayerCardsUI.ClosePlayerList(); return true;
+                case EscapeTarget.ProfileCard: return ProfileCard.ConsumeEscape();
+            }
             return false;
         }
 
@@ -4762,13 +5205,13 @@ namespace CompetitiveRounds
             if (!NativeUI.IsOpen) { confirmOpen = false; confirmOnYes = null; return; }
             var ev = Event.current;
             bool yes = false, no = false;
-            if (ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape) { no = true; ev.Use(); }
+            if (ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape && !OverlayInputGate.EscapeConsumedThisFrame) { no = true; ev.Use(); }
             if (adminLabelStyle == null) adminLabelStyle = new GUIStyle(GUI.skin.label) { fontSize = 14 };
 
             float w = 540, h = 170;
             float x = (Screen.width - w) / 2f, y = (Screen.height - h) / 2f;
             GUI.DrawTexture(new Rect(x - 8, y - 8, w + 16, h + 16),
-                Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0, new Color(0, 0, 0, 0.94f), 0, 0);
+                Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0, new Color(0, 0, 0, PageBackdropRules.Opaque), 0, 0);
             GUI.Label(new Rect(x + 12, y + 10, w - 24, 26), I18n.Tr("Confirm"),
                 new GUIStyle(adminLabelStyle) { fontSize = 17, fontStyle = FontStyle.Bold });
             GUI.Label(new Rect(x + 12, y + 42, w - 24, 70), confirmMessage,
@@ -4859,7 +5302,7 @@ namespace CompetitiveRounds
             if (!NativeUI.IsOpen) { artistPickerOpen = false; artistPickerOnPick = null; return; }
             var ev = Event.current;
             bool cancel = false;
-            if (ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape) { cancel = true; ev.Use(); }
+            if (ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape && !OverlayInputGate.EscapeConsumedThisFrame) { cancel = true; ev.Use(); }
             if (adminLabelStyle == null) adminLabelStyle = new GUIStyle(GUI.skin.label) { fontSize = 14 };
             if (pickerRowStyle == null)
                 pickerRowStyle = new GUIStyle(GUI.skin.button)
@@ -4872,7 +5315,7 @@ namespace CompetitiveRounds
             float w = 540, h = 118f + listH;
             float x = (Screen.width - w) / 2f, y = (Screen.height - h) / 2f;
             GUI.DrawTexture(new Rect(x - 8, y - 8, w + 16, h + 16),
-                Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0, new Color(0, 0, 0, 0.93f), 0, 0);
+                Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0, new Color(0, 0, 0, PageBackdropRules.Opaque), 0, 0);
             string countNote = string.IsNullOrEmpty(artistPickerNoun) ? ""
                 : $"  <color=#999>({n} {artistPickerNoun}{(n == 1 ? "" : "s")})</color>";
             GUI.Label(new Rect(x + 12, y + 10, w - 24, 26), $"{artistPickerTitle}{countNote}",
@@ -4949,7 +5392,7 @@ namespace CompetitiveRounds
             if (!SessionReportRules.PageElementMayDraw(NativeUI.IsOpen, playerSearchOpen, SessionReportView.Active)) return;
             var ev = Event.current;
             bool cancel = false;
-            if (ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape) { cancel = true; ev.Use(); }
+            if (ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape && !OverlayInputGate.EscapeConsumedThisFrame) { cancel = true; ev.Use(); }
             if (adminFieldStyle == null) adminFieldStyle = new GUIStyle(GUI.skin.textField) { fontSize = 15 };
             if (adminLabelStyle == null) adminLabelStyle = new GUIStyle(GUI.skin.label) { fontSize = 14 };
             if (pickerRowStyle == null)
@@ -4962,7 +5405,7 @@ namespace CompetitiveRounds
             float w = 560, h = 158f + listH;
             float x = (Screen.width - w) / 2f, y = (Screen.height - h) / 2f;
             GUI.DrawTexture(new Rect(x - 8, y - 8, w + 16, h + 16),
-                Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0, new Color(0, 0, 0, 0.93f), 0, 0);
+                Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0, new Color(0, 0, 0, PageBackdropRules.Opaque), 0, 0);
             GUI.Label(new Rect(x + 12, y + 10, w - 24, 26), playerSearchTitle,
                 new GUIStyle(adminLabelStyle) { fontSize = 17, fontStyle = FontStyle.Bold });
             GUI.Label(new Rect(x + 12, y + 40, w - 24, 20), "Steam name", adminLabelStyle);
@@ -5229,13 +5672,13 @@ namespace CompetitiveRounds
                 // their load-bearing stored offset. Scale is the only number
                 // the modal actually edits.
                 try { cb(scale, initialOffset.x, initialOffset.y); }
-                catch (Exception ex) { Plugin.Log.LogWarning($"[COSMETIC] preview submit: {ex.Message}"); }
+                catch (Exception ex) { Plugin.Log.LogWarning("[COSMETIC] preview submit: " + ex.GetType().Name); }
             }
             if (cbAnim != null)
             {
                 // Animated submit: same placement contract + the edited fps.
                 try { cbAnim(scale, initialOffset.x, initialOffset.y, fpsOut); }
-                catch (Exception ex) { Plugin.Log.LogWarning($"[COSMETIC] anim preview submit: {ex.Message}"); }
+                catch (Exception ex) { Plugin.Log.LogWarning("[COSMETIC] anim preview submit: " + ex.GetType().Name); }
             }
         }
 
@@ -5308,7 +5751,7 @@ namespace CompetitiveRounds
             if (!cosTestOpen) return;
             if (!NativeUI.IsOpen) { CloseCosmeticTestPreview(false); return; }
             var ev = Event.current;
-            if (ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape)
+            if (ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape && !OverlayInputGate.EscapeConsumedThisFrame)
             { ev.Use(); CloseCosmeticTestPreview(false); return; }
             if (adminLabelStyle == null) adminLabelStyle = new GUIStyle(GUI.skin.label) { fontSize = 14 };
 
@@ -5317,7 +5760,7 @@ namespace CompetitiveRounds
             float x = (Screen.width - w) / 2f, y = (Screen.height - h) / 2f;
             GUI.DrawTexture(new Rect(x - 8, y - 8, w + 16, h + 16),
                 Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0,
-                new Color(0, 0, 0, 0.96f), 0, 0);
+                new Color(0, 0, 0, PageBackdropRules.Opaque), 0, 0);
             GUI.Label(new Rect(x + 12, y + 10, w - 24, 26),
                 $"Placement preview: '{cosTestName}' ({cosTestSlot})",
                 new GUIStyle(adminLabelStyle) { fontSize = 17, fontStyle = FontStyle.Bold });
@@ -5426,7 +5869,8 @@ namespace CompetitiveRounds
         private static bool cosReviewOpen = false;
         private static List<ApiClient.CosmeticSubmission> cosReviewSubs = null;
         private static int cosReviewIdx = 0;
-        private static bool cosReviewBusy = false;
+        private static readonly FlightFlag cosReviewFlight = FlightHost.AdminFlag();   // M3 (FIX2): host, bound and generation
+        private static bool cosReviewBusy => cosReviewFlight.On;
         private static string cosReviewStatus = "";
         private static string cosReviewDenialReason = "";
         private static bool cosReviewDragging = false;
@@ -5446,13 +5890,13 @@ namespace CompetitiveRounds
             cosReviewOpen = true;
             cosReviewSubs = null;
             cosReviewIdx = 0;
-            cosReviewBusy = true;
+            int crG = cosReviewFlight.Set();
             cosReviewStatus = "Loading pending submissions...";
             cosReviewDenialReason = "";
             cosReviewDragging = false;
             ApiClient.FetchCosmeticSubmissionsAdmin(MatchTracker.LocalSteamId, (ok, list) =>
             {
-                cosReviewBusy = false;
+                cosReviewFlight.Release(crG);
                 if (!cosReviewOpen) return;
                 if (!ok) { cosReviewStatus = "Fetch failed - are you an admin?"; return; }
                 cosReviewSubs = list;
@@ -5562,7 +6006,7 @@ namespace CompetitiveRounds
             if (!cosReviewOpen) return;
             if (!NativeUI.IsOpen) { CloseCosmeticReview(); return; }
             var ev = Event.current;
-            if (ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape) { ev.Use(); CloseCosmeticReview(); return; }
+            if (ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape && !OverlayInputGate.EscapeConsumedThisFrame) { ev.Use(); CloseCosmeticReview(); return; }
             if (adminLabelStyle == null) adminLabelStyle = new GUIStyle(GUI.skin.label) { fontSize = 14 };
             if (cosReviewReasonStyle == null)
                 cosReviewReasonStyle = new GUIStyle(GUI.skin.textArea) { fontSize = 13, wordWrap = true };
@@ -5573,7 +6017,7 @@ namespace CompetitiveRounds
             float h = Mathf.Min(620f, Mathf.Max(500f, Screen.height - 24f));
             float x = (Screen.width - w) / 2f, y = (Screen.height - h) / 2f;
             GUI.DrawTexture(new Rect(x - 8, y - 8, w + 16, h + 16),
-                Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0, new Color(0, 0, 0, 0.94f), 0, 0);
+                Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0, new Color(0, 0, 0, PageBackdropRules.Opaque), 0, 0);
             GUI.Label(new Rect(x + 12, y + 10, w - 24, 26), "Cosmetic submissions",
                 new GUIStyle(adminLabelStyle) { fontSize = 17, fontStyle = FontStyle.Bold });
             if (GUI.Button(new Rect(x + w - 90, y + 10, 78, 26), "Close")) { CloseCosmeticReview(); return; }
@@ -5681,16 +6125,16 @@ namespace CompetitiveRounds
 
             if (!cosReviewBusy && GUI.Button(new Rect(x + 12, by, 120, 32), "Approve"))
             {
-                cosReviewBusy = true;
+                int crG = cosReviewFlight.Set();
                 int sid = s.id; string nm = s.name;
                 ApiClient.AdminReviewCosmetic(
                     MatchTracker.LocalSteamId, sid, true, s.placement_revision,
                     s.render_scale, s.render_offset_x, s.render_offset_y, "", (ok, resp) =>  // stored proposal offset — the drag is never saved (item 5)
                 {
-                    cosReviewBusy = false;
+                    cosReviewFlight.Release(crG);
                     if (!cosReviewOpen) return;
-                    if (ok) { ShowNotification($"Approved '{nm}'.", new Color(0.4f, 0.9f, 0.5f), 5f); RemoveCosReview(sid); }
-                    else ShowNotification("Approve failed: " + CosTrunc(resp, 90), new Color(1f, 0.45f, 0.4f), 6f);
+                    if (ok) { ShowAdminNotification($"Approved '{nm}'.", new Color(0.4f, 0.9f, 0.5f), 5f); RemoveCosReview(sid); }
+                    else ShowAdminNotification("Approve failed: " + CosTrunc(resp, 90), new Color(1f, 0.45f, 0.4f), 6f);
                 });
             }
             if (!cosReviewBusy && GUI.Button(new Rect(x + 142, by, 120, 32), "Deny"))
@@ -5699,19 +6143,19 @@ namespace CompetitiveRounds
                 string note = (cosReviewDenialReason ?? "").Trim();
                 if (string.IsNullOrEmpty(note))
                 {
-                    ShowNotification("Enter a denial reason first.", new Color(1f, 0.7f, 0.4f), 4f);
+                    ShowAdminNotification("Enter a denial reason first.", new Color(1f, 0.7f, 0.4f), 4f);
                 }
                 else
                 {
-                    cosReviewBusy = true;
+                    int crG = cosReviewFlight.Set();
                     ApiClient.AdminReviewCosmetic(
                         MatchTracker.LocalSteamId, sid, false, s.placement_revision,
                         s.render_scale, s.render_offset_x, s.render_offset_y, note, (ok, resp) =>  // stored proposal offset — the drag is never saved (item 5)
                     {
-                        cosReviewBusy = false;
+                        cosReviewFlight.Release(crG);
                         if (!cosReviewOpen) return;
-                        if (ok) { ShowNotification($"Denied '{nm}'.", new Color(1f, 0.7f, 0.4f), 4f); RemoveCosReview(sid); }
-                        else ShowNotification("Deny failed: " + CosTrunc(resp, 90), new Color(1f, 0.45f, 0.4f), 6f);
+                        if (ok) { ShowAdminNotification($"Denied '{nm}'.", new Color(1f, 0.7f, 0.4f), 4f); RemoveCosReview(sid); }
+                        else ShowAdminNotification("Deny failed: " + CosTrunc(resp, 90), new Color(1f, 0.45f, 0.4f), 6f);
                     });
                 }
             }
@@ -5724,7 +6168,8 @@ namespace CompetitiveRounds
         }
 
         private static bool cosReleaseOpen = false;
-        private static bool cosReleaseBusy = false;
+        private static readonly FlightFlag cosReleaseFlight = FlightHost.AdminFlag();   // M3 (FIX2): host, bound and generation
+        private static bool cosReleaseBusy => cosReleaseFlight.On;
         private static string cosReleaseStatus = "";
         private static Vector2 cosReleaseScroll = Vector2.zero;
         private static List<ApiClient.CosmeticReleaseCandidate> cosReleaseCandidates =
@@ -5734,14 +6179,14 @@ namespace CompetitiveRounds
         {
             if (cosReviewOpen) CloseCosmeticReview();
             cosReleaseOpen = true;
-            cosReleaseBusy = true;
+            int relG = cosReleaseFlight.Set();
             cosReleaseStatus = "Loading approved cosmetics...";
             cosReleaseScroll = Vector2.zero;
             cosReleaseCandidates.Clear();
             ApiClient.FetchCosmeticReleaseCandidatesAdmin(
                 MatchTracker.LocalSteamId, (ok, list, resp) =>
                 {
-                    cosReleaseBusy = false;
+                    cosReleaseFlight.Release(relG);
                     if (!cosReleaseOpen) return;
                     if (!ok)
                     {
@@ -5768,7 +6213,7 @@ namespace CompetitiveRounds
             if (!cosReleaseOpen) return;
             if (!NativeUI.IsOpen) { cosReleaseOpen = false; return; }
             var ev = Event.current;
-            if (ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape)
+            if (ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape && !OverlayInputGate.EscapeConsumedThisFrame)
             {
                 ev.Use();
                 cosReleaseOpen = false;
@@ -5783,7 +6228,7 @@ namespace CompetitiveRounds
             GUI.DrawTexture(
                 new Rect(x - 8, y - 8, w + 16, h + 16),
                 Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0,
-                new Color(0, 0, 0, 0.96f), 0, 0);
+                new Color(0, 0, 0, PageBackdropRules.Opaque), 0, 0);
             GUI.Label(
                 new Rect(x + 12, y + 10, w - 118, 28),
                 "Approved cosmetics awaiting a client update",
@@ -5873,7 +6318,8 @@ namespace CompetitiveRounds
         }
 
         private static bool flagEvidenceOpen = false;
-        private static bool flagEvidenceBusy = false;
+        private static readonly FlightFlag flagEvidenceFlight = FlightHost.AdminFlag();   // M3 (FIX2): host, bound and generation
+        private static bool flagEvidenceBusy => flagEvidenceFlight.On;
         private static bool flagRepairConfirm = false;
         private static ApiClient.FlaggedMatchEntry flagEvidenceEntry;
         private static Vector2 flagEvidenceScroll = Vector2.zero;
@@ -5883,7 +6329,7 @@ namespace CompetitiveRounds
             if (entry == null) return;
             flagEvidenceEntry = entry;
             flagEvidenceScroll = Vector2.zero;
-            flagEvidenceBusy = false;
+            flagEvidenceFlight.Clear();
             flagRepairConfirm = false;
             flagEvidenceOpen = true;
         }
@@ -5891,9 +6337,61 @@ namespace CompetitiveRounds
         private static void CloseFlagEvidence()
         {
             flagEvidenceOpen = false;
-            flagEvidenceBusy = false;
+            flagEvidenceFlight.Clear();
             flagRepairConfirm = false;
             flagEvidenceEntry = null;
+        }
+
+        /// <summary>F1 (CLIENT-FOLD-4-FIX1): the admin windows of this file (the bug
+        /// report viewer, the cosmetic review and release queue, the flag evidence)
+        /// close and hold nothing at a change of identity or the loss of a flag.
+        /// Called by ApiClient.DropAuthorityData and by ClosePageSurfaces (H1, FIX2: every
+        /// departure from a page). One statement per field: the
+        /// census test holds each one here.</summary>
+        internal static void DropAdminData()
+        {
+            bugAdminOpen = false;
+            bugAdminSelectedId = null;
+            bugAdminFlight.Clear();
+            bugAdminActionStatus = "";
+            bugAdminCommentDraft = "";
+            bugAdminLookup = "";
+            bugAdminLogChunks = null;
+            bugAdminLayoutKey = null;
+            cosReviewOpen = false;
+            cosReviewSubs = null;
+            cosReviewIdx = 0;
+            cosReviewFlight.Clear();
+            cosReviewStatus = "";
+            cosReviewDenialReason = "";
+            cosReleaseOpen = false;
+            cosReleaseFlight.Clear();
+            cosReleaseStatus = "";
+            cosReleaseCandidates.Clear();
+            flagEvidenceOpen = false;
+            flagEvidenceFlight.Clear();
+            flagRepairConfirm = false;
+            flagEvidenceEntry = null;
+            DropAdminNotifications();   // FIX 1 M1: the toasts these pages made go with them
+        }
+
+        /// <summary>H1 (CLIENT-FOLD-4-FIX2): one closer of NativeUI.PageSurfaces. The
+        /// prompts over a page (the admin prompt, the confirm, the text input, the list
+        /// picker of this class, the player search) close, emptied with what each was
+        /// opened with, and the admin windows close with their data (DropAdminData).</summary>
+        internal static void ClosePageSurfaces()
+        {
+            Keybinds.CancelCapture("page closed");
+            adminPromptOpen = false; adminPromptMode = ""; adminInputA = ""; adminInputB = "";
+            confirmOpen = false; confirmMessage = ""; confirmOnYes = null;
+            artistPromptOpen = false; artistPromptTitle = ""; artistPromptLabel = ""; artistPromptValue = ""; artistPromptOnSubmit = null;
+            artistPickerOpen = false; artistPickerTitle = ""; artistPickerNames = null; artistPickerIds = null; artistPickerIdx = 0; artistPickerOnPick = null;
+            artistPickerAction = "Assign"; artistPickerNoun = "artist";
+            if (cosTestOpen) CloseCosmeticTestPreview(false);
+            cosTestSubmitLabel = "Submit";
+            playerSearchOpen = false; playerSearchTitle = ""; playerSearchQuery = ""; playerSearchPrevQuery = ""; playerSearchLastFetched = null;
+            playerSearchStatus = ""; playerSearchResults.Clear(); playerSearchOnPick = null;
+            DropAdminData();
         }
 
         private static void SubmitFlagEvidenceVerdict(string action)
@@ -5901,23 +6399,23 @@ namespace CompetitiveRounds
             var entry = flagEvidenceEntry;
             string adminId = MatchTracker.LocalSteamId;
             if (entry == null || string.IsNullOrEmpty(entry.id) || string.IsNullOrEmpty(adminId)) return;
-            flagEvidenceBusy = true;
+            int feG = flagEvidenceFlight.Set();
             ApiClient.AdminReviewFlag(
                 adminId, entry.id, action, entry.discord_evidence_revision,
                 (ok, resp) =>
             {
-                flagEvidenceBusy = false;
+                flagEvidenceFlight.Release(feG);
                 if (!flagEvidenceOpen || flagEvidenceEntry != entry) return;
                 if (!ok)
                 {
-                    ShowNotification("Flag review failed: " + CosTrunc(resp, 100),
+                    ShowAdminNotification("Flag review failed: " + CosTrunc(resp, 100),
                         new Color(1f, 0.45f, 0.4f), 6f);
                     return;
                 }
                 bool restorationRequired = resp != null
                     && (resp.Contains("\"restoration_required\":true")
                         || resp.Contains("\"restoration_required\": true"));
-                ShowNotification(
+                ShowAdminNotification(
                     restorationRequired
                         ? "Marked false positive. You still need to repair the rewards and series by hand."
                         : action == "confirmed_cheat"
@@ -5928,7 +6426,7 @@ namespace CompetitiveRounds
                         : new Color(0.45f, 0.9f, 0.55f),
                     restorationRequired ? 9f : 5f);
                 CloseFlagEvidence();
-                ApiClient.FetchFlaggedMatches(adminId);
+                ApiClient.FollowUp(AuthorityNeed.Admin, nowId => ApiClient.FetchFlaggedMatches(nowId));
             });
         }
 
@@ -5938,21 +6436,21 @@ namespace CompetitiveRounds
             string adminId = MatchTracker.LocalSteamId;
             if (entry == null || !entry.restoration_required
                 || string.IsNullOrEmpty(entry.id) || string.IsNullOrEmpty(adminId)) return;
-            flagEvidenceBusy = true;
+            int feG = flagEvidenceFlight.Set();
             ApiClient.AdminResolveFlagRestoration(adminId, entry.id, (ok, resp) =>
             {
-                flagEvidenceBusy = false;
+                flagEvidenceFlight.Release(feG);
                 if (!flagEvidenceOpen || flagEvidenceEntry != entry) return;
                 if (!ok)
                 {
-                    ShowNotification("Could not close repair reminder: " + CosTrunc(resp, 100),
+                    ShowAdminNotification("Could not close repair reminder: " + CosTrunc(resp, 100),
                         new Color(1f, 0.45f, 0.4f), 6f);
                     return;
                 }
-                ShowNotification("Manual restoration marked complete.",
+                ShowAdminNotification("Manual restoration marked complete.",
                     new Color(0.45f, 0.9f, 0.55f), 5f);
                 CloseFlagEvidence();
-                ApiClient.FetchFlaggedMatches(adminId);
+                ApiClient.FollowUp(AuthorityNeed.Admin, nowId => ApiClient.FetchFlaggedMatches(nowId));
             });
         }
 
@@ -5961,7 +6459,7 @@ namespace CompetitiveRounds
             if (!flagEvidenceOpen) return;
             if (!NativeUI.IsOpen || flagEvidenceEntry == null) { CloseFlagEvidence(); return; }
             var ev = Event.current;
-            if (ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape)
+            if (ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape && !OverlayInputGate.EscapeConsumedThisFrame)
             { ev.Use(); CloseFlagEvidence(); return; }
             if (adminLabelStyle == null) adminLabelStyle = new GUIStyle(GUI.skin.label) { fontSize = 14 };
             var e = flagEvidenceEntry;
@@ -5970,7 +6468,7 @@ namespace CompetitiveRounds
             float x = (Screen.width - w) / 2f, y = (Screen.height - h) / 2f;
             GUI.DrawTexture(new Rect(x - 8, y - 8, w + 16, h + 16),
                 Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0,
-                new Color(0, 0, 0, 0.96f), 0, 0);
+                new Color(0, 0, 0, PageBackdropRules.Opaque), 0, 0);
             var titleStyle = new GUIStyle(adminLabelStyle)
                 { fontSize = 17, fontStyle = FontStyle.Bold, richText = false };
             GUI.Label(new Rect(x + 12, y + 10, w - 112, 28),
@@ -6073,7 +6571,7 @@ namespace CompetitiveRounds
             bool submit = false, cancel = false;
             if (ev != null && ev.type == EventType.KeyDown)
             {
-                if (ev.keyCode == KeyCode.Escape) { cancel = true; ev.Use(); }
+                if (ev.keyCode == KeyCode.Escape && !OverlayInputGate.EscapeConsumedThisFrame) { cancel = true; ev.Use(); }
                 else if (ev.keyCode == KeyCode.Return || ev.keyCode == KeyCode.KeypadEnter) { submit = true; ev.Use(); }
             }
             if (adminFieldStyle == null) adminFieldStyle = new GUIStyle(GUI.skin.textField) { fontSize = 15 };
@@ -6082,7 +6580,7 @@ namespace CompetitiveRounds
             float w = 520, h = 168;
             float x = (Screen.width - w) / 2f, y = (Screen.height - h) / 2f;
             GUI.DrawTexture(new Rect(x - 8, y - 8, w + 16, h + 16),
-                Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0, new Color(0, 0, 0, 0.93f), 0, 0);
+                Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0, new Color(0, 0, 0, PageBackdropRules.Opaque), 0, 0);
             GUI.Label(new Rect(x + 12, y + 10, w - 24, 26), artistPromptTitle,
                 new GUIStyle(adminLabelStyle) { fontSize = 17, fontStyle = FontStyle.Bold });
             GUI.Label(new Rect(x + 12, y + 44, w - 24, 20), artistPromptLabel, adminLabelStyle);
@@ -6108,7 +6606,7 @@ namespace CompetitiveRounds
 
             var ev = Event.current;
             bool submit = false, cancel = false;
-            if (ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape)
+            if (ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape && !OverlayInputGate.EscapeConsumedThisFrame)
             { cancel = true; ev.Use(); }
 
             if (adminFieldStyle == null) adminFieldStyle = new GUIStyle(GUI.skin.textField) { fontSize = 15 };
@@ -6117,7 +6615,7 @@ namespace CompetitiveRounds
             float w = 560, h = 220;
             float x = (Screen.width - w) / 2f, y = (Screen.height - h) / 2f;
             GUI.DrawTexture(new Rect(x - 8, y - 8, w + 16, h + 16),
-                Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0, new Color(0, 0, 0, 0.92f), 0, 0);
+                Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0, new Color(0, 0, 0, PageBackdropRules.Opaque), 0, 0);
 
             string title = adminPromptMode switch
             {
@@ -6181,8 +6679,8 @@ namespace CompetitiveRounds
                 if (string.IsNullOrEmpty(a)) return;  // require primary id
                 Action<bool, string> done = (ok, resp) =>
                 {
-                    Plugin.Log.LogInfo($"[ADMIN] {adminPromptMode} -> {(ok?"OK":"FAIL")} {resp}");
-                    if (ok) { ApiClient.FetchFlaggedMatches(sid); ApiClient.FetchBannedUsers(sid); }
+                    Plugin.Log.LogInfo("[ADMIN] the admin prompt's request: " + ApiClient.AnswerNote(ok, resp));
+                    if (ok) { ApiClient.FollowUp(AuthorityNeed.Admin, nowId => ApiClient.FetchFlaggedMatches(nowId)); ApiClient.FollowUp(AuthorityNeed.Admin, nowId => ApiClient.FetchBannedUsers(nowId)); }
                 };
                 switch (adminPromptMode)
                 {
@@ -6269,7 +6767,7 @@ namespace CompetitiveRounds
             EnsureBugStyles();
 
             var ev = Event.current;
-            if (ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape)
+            if (ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape && !OverlayInputGate.EscapeConsumedThisFrame)
             { bugModalOpen = false; ev.Use(); return; }
 
             float w = 680, h = 580;
@@ -6278,7 +6776,7 @@ namespace CompetitiveRounds
             GUI.DrawTexture(new Rect(0, 0, Screen.width, Screen.height), Texture2D.whiteTexture,
                             ScaleMode.StretchToFill, true, 0, new Color(0, 0, 0, 0.45f), 0, 0);
             GUI.DrawTexture(new Rect(x - 10, y - 10, w + 20, h + 20), Texture2D.whiteTexture,
-                            ScaleMode.StretchToFill, true, 0, new Color(0.07f, 0.08f, 0.11f, 0.97f), 0, 0);
+                            ScaleMode.StretchToFill, true, 0, new Color(0.07f, 0.08f, 0.11f, PageBackdropRules.Opaque), 0, 0);
             GUI.DrawTexture(new Rect(x - 10, y - 10, w + 20, 1), Texture2D.whiteTexture,
                             ScaleMode.StretchToFill, true, 0, new Color(1f, 1f, 1f, 0.4f), 0, 0);
 
@@ -6725,6 +7223,9 @@ namespace CompetitiveRounds
         // (LogBundleCore.OffMainJob), and only the lines inside the scroll
         // viewport are drawn, so a frame's cost no longer scales with the log.
         private static bool logViewerOpen = false;
+        /// <summary>Ask 14: the player report form opens this preview and leaves
+        /// Escape and the mouse to it while it is up.</summary>
+        internal static bool LogViewerOpen { get { return logViewerOpen; } }
         private static int logViewerTab = 0;     // 0=BepInEx, 1=BepInEx-prev, 2=Unity
         private static Vector2 logViewerScroll;
         private static string[][] logViewerLines = new string[3][];
@@ -6746,7 +7247,7 @@ namespace CompetitiveRounds
         private static readonly LogBundleCore.ReadRequestLatch _logViewerRequests =
             new LogBundleCore.ReadRequestLatch();
 
-        private static void OpenLogViewer()
+        internal static void OpenLogViewer()
         {
             logViewerOpen = true;
             StartLogViewerRead();
@@ -6827,7 +7328,7 @@ namespace CompetitiveRounds
             }
 
             var ev = Event.current;
-            if (ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape)
+            if (ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape && !OverlayInputGate.EscapeConsumedThisFrame)
             { logViewerOpen = false; ev.Use(); return; }
 
             float w = Mathf.Min(Screen.width - 60, 1100);
@@ -6836,9 +7337,9 @@ namespace CompetitiveRounds
             GUI.DrawTexture(new Rect(0, 0, Screen.width, Screen.height), Texture2D.whiteTexture,
                             ScaleMode.StretchToFill, true, 0, new Color(0, 0, 0, 0.55f), 0, 0);
             GUI.DrawTexture(new Rect(x - 10, y - 10, w + 20, h + 20), Texture2D.whiteTexture,
-                            ScaleMode.StretchToFill, true, 0, new Color(0.05f, 0.06f, 0.08f, 0.98f), 0, 0);
+                            ScaleMode.StretchToFill, true, 0, new Color(0.05f, 0.06f, 0.08f, PageBackdropRules.Opaque), 0, 0);
 
-            GUI.Label(new Rect(x, y, w, 24), I18n.Tr("<b>Game logs (tail)</b> — included with your report when the box is checked."),
+            GUI.Label(new Rect(x, y, w, PlayerReportUI.LabelH(24f, bugLabelStyle ?? GUI.skin.label)), I18n.Tr("<b>Game logs (tail)</b> — included with your report when the box is checked."),
                       bugLabelStyle ?? GUI.skin.label);
 
             // Tab labels kept short so they fit inside the buttons without clipping
@@ -6887,7 +7388,10 @@ namespace CompetitiveRounds
                 GUI.EndScrollView();
                 return;
             }
-            float contentH = Mathf.Max(bodyH - 12, lines.Length * LOG_VIEWER_LINE_H + 8f);
+            // A line's box holds the line and the style's padding (fold fix 1, F3); the lines stay a
+            // LOG_VIEWER_LINE_H apart, so a box reaches under the next line, where it draws nothing.
+            float lineBoxH = PlayerReportUI.LabelH(LOG_VIEWER_LINE_H + 6f, logViewerStyle);
+            float contentH = Mathf.Max(bodyH - 12, lines.Length * LOG_VIEWER_LINE_H + 4f + (lineBoxH - LOG_VIEWER_LINE_H));
             logViewerScroll = GUI.BeginScrollView(new Rect(x, bodyY, w, bodyH),
                                                   logViewerScroll,
                                                   new Rect(0, 0, contentW, contentH));
@@ -6897,7 +7401,7 @@ namespace CompetitiveRounds
             int count = Mathf.CeilToInt(bodyH / LOG_VIEWER_LINE_H) + 2;
             int last = Mathf.Min(lines.Length, first + count);
             for (int i = first; i < last; i++)
-                GUI.Label(new Rect(4, 4 + i * LOG_VIEWER_LINE_H, contentW - 8, LOG_VIEWER_LINE_H), lines[i], logViewerStyle);
+                GUI.Label(new Rect(4, 4 + i * LOG_VIEWER_LINE_H, contentW - 8, lineBoxH), lines[i], logViewerStyle);
             GUI.EndScrollView();
         }
 
@@ -7659,6 +8163,12 @@ namespace CompetitiveRounds
                 || infoSearchFocused
                 // Aug 31: the Card Stats search field, same contract.
                 || cardStatsSearchFocused
+                // ADMIN-UI-1: the admin pages' search field, same contract.
+                || adminSearchFocused
+                // BINDER-UI-1: the binder's search fields, same contract.
+                || binderSearchFocused || binderPlayerSearchFocused
+                // SHOP-REDESIGN-1: the shop's search field, same contract.
+                || shopSearchFocused
                 // Sept 6: the mail composer's subject/body fields, same contract (design B-4).
                 || MailUI.AnyFieldFocused) { quickChatOpen = false; DwClose(); CloseChatInput(discardDraft: false); return; }
 
@@ -7791,7 +8301,7 @@ namespace CompetitiveRounds
                 {
                     submit = true; ev.Use();
                 }
-                else if (ev.keyCode == KeyCode.Escape)
+                else if (ev.keyCode == KeyCode.Escape && !OverlayInputGate.EscapeConsumedThisFrame)
                 {
                     cancel = true; ev.Use();
                 }
@@ -8169,8 +8679,11 @@ namespace CompetitiveRounds
             // Same modal exclusions as the Q wheel, PLUS the Q wheel itself.
             if (chatInputOpen || AnyModalOwnsInput || quickChatOpen
                 || compareSearchFocused || lbSearchFocused
-                || histSearchFocused || infoSearchFocused
+                || histSearchFocused || infoSearchFocused || adminSearchFocused
                 || pickerSearchFocused || cardStatsSearchFocused
+                || binderSearchFocused || binderPlayerSearchFocused
+                // SHOP-REDESIGN-1: the shop's search field, same contract.
+                || shopSearchFocused
                 || MailUI.AnyFieldFocused) { DwClose(); return; }
             if (IsVanillaChatTyping()) { DwClose(); return; }
 
@@ -8242,7 +8755,7 @@ namespace CompetitiveRounds
             try { stillInRoom = Photon.Pun.PhotonNetwork.InRoom; } catch { }
             if (!stillInRoom && !DevDanceWheelPin) { DwClose(); return; }
             if (dwIds == null || dwIds.Length == 0 || !DanceEmotes.WindowOpen()) { DwClose(); return; }
-            if (ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape)
+            if (ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape && !OverlayInputGate.EscapeConsumedThisFrame)
             { DwClose(); ev.Use(); return; }
             if (dwClickMode && Keybinds.Matches(KeybindRules.DanceWheel, ev))
             { DwClose(); ev.Use(); return; }
@@ -8394,7 +8907,7 @@ namespace CompetitiveRounds
                 float x = Screen.width - w - 40f;
                 float y = (Screen.height - h) * 0.5f;
                 GUI.DrawTexture(new Rect(x, y, w, h), tex, ScaleMode.StretchToFill, true, 0,
-                    new Color(0.07f, 0.08f, 0.12f, 0.93f), 0, 0);
+                    new Color(0.07f, 0.08f, 0.12f, PageBackdropRules.Opaque), 0, 0);
                 GUI.Label(new Rect(x, y + 8f, w, 20f),
                     $"<color=#FFC8F0><b>{I18n.TrF("Preview: {0}", I18n.Tr(name))}</b></color>", qcHintStyle);
                 GUI.Label(new Rect(x, y + h - 26f, w, 20f),
@@ -8456,8 +8969,12 @@ namespace CompetitiveRounds
                 || compareSearchFocused || lbSearchFocused
                 || histSearchFocused
                 || infoSearchFocused
+                || adminSearchFocused
                 || pickerSearchFocused
                 || cardStatsSearchFocused
+                || binderSearchFocused || binderPlayerSearchFocused
+                // SHOP-REDESIGN-1: the shop's search field, same contract.
+                || shopSearchFocused
                 || MailUI.AnyFieldFocused) { QcClose(); return; }
             if (IsVanillaChatTyping()) { QcClose(); return; }
 
@@ -8483,7 +9000,7 @@ namespace CompetitiveRounds
             }
             if (!inRoom && !DevWheelPin) { QcClose(); return; }
 
-            if (ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape)
+            if (ev != null && ev.type == EventType.KeyDown && ev.keyCode == KeyCode.Escape && !OverlayInputGate.EscapeConsumedThisFrame)
             { QcClose(); ev.Use(); return; }
             // Q pressed again while in a click-mode wheel = dismiss (the main
             // hold gesture closes on RELEASE below; a fresh KeyDown can only
@@ -8763,6 +9280,9 @@ namespace CompetitiveRounds
                 "are scrubbed. Matches stay so other players' ratings and histories aren't disturbed. " +
                 "Deletion is IRREVERSIBLE — you cannot re-register this Steam ID later.\n\n" +
                 "Choose Allow to use the leaderboard. Choose Decline to run the mod fully offline.");
+            // Ask 2026-11-24 (C5): the list above says the data can be deleted;
+            // its own key, as below.
+            body += "\n\n" + I18n.Tr("While an account is banned its data cannot be deleted; deletion opens again when the ban has ended.");
             // Sept 10 WP-B (01-room-rules §9): the region sentence is its OWN
             // catalogue key, appended after the body, so the body's existing
             // translations stay valid.
@@ -8789,7 +9309,7 @@ namespace CompetitiveRounds
             float y = (Screen.height - h) / 2f;
 
             GUI.DrawTexture(new Rect(x, y, w, h), bg, ScaleMode.StretchToFill, true, 0,
-                new Color(0.10f, 0.11f, 0.16f, 0.97f), 0, 0);
+                new Color(0.10f, 0.11f, 0.16f, PageBackdropRules.Opaque), 0, 0);
             GUI.Label(new Rect(x, y + 14, w, 30),
                 I18n.Tr("Competitive ROUNDS — Data Consent"), consentTitleStyle);
             GUI.Label(new Rect(x + 24, y + 50, w - 48, h - 122f - warnH), body, consentBodyStyle);
@@ -8831,7 +9351,7 @@ namespace CompetitiveRounds
             float y = (Screen.height - h) / 2f;
 
             GUI.DrawTexture(new Rect(x, y, w, h), bg, ScaleMode.StretchToFill, true, 0,
-                new Color(0.10f, 0.11f, 0.16f, 0.97f), 0, 0);
+                new Color(0.10f, 0.11f, 0.16f, PageBackdropRules.Opaque), 0, 0);
             GUI.Label(new Rect(x, y + 14, w, 30),
                 I18n.Tr("Competitive ROUNDS — Data Consent"), consentTitleStyle);
             // Clamped to the screen like the first page: a question longer than the
@@ -9266,10 +9786,11 @@ namespace CompetitiveRounds
         private static void DrawNotification()
         {
             if (Event.current == null || Event.current.type != EventType.Repaint) return;
+            if (notifTimer <= 0f && notifAdmin) DropAdminNotificationSlot();   // FIX 1 M1: an admin toast's text goes at its end
             if (notifTimer <= 0f && notifQueue.Count > 0)
             {
                 var n = notifQueue[0]; notifQueue.RemoveAt(0);
-                notifText = n.text; notifColor = n.color; notifTimer = n.dur;
+                notifText = n.text; notifColor = n.color; notifTimer = n.dur; notifAdmin = false;
             }
             if (notifTimer <= 0f) return;
             // OnGUI runs 2+ times per frame (Layout + Repaint + one per input event);

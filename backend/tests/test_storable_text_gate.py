@@ -69,6 +69,8 @@ import combat_evidence_fixtures  # noqa: E402
 import identity_clock_evidence  # noqa: E402
 import identity_clock_fixtures  # noqa: E402
 import main  # noqa: E402
+import player_report_rules  # noqa: E402
+import player_reports  # noqa: E402
 import schemas  # noqa: E402
 import seat_evidence  # noqa: E402
 import seat_evidence_fixtures  # noqa: E402
@@ -674,7 +676,7 @@ def test_small_a_json_body_is_refused_naming_the_leaf_before_the_route():
 
 def test_small_lib_a_bounded_field_with_a_surrogate_is_a_500_without_the_edge():
     """(lib) pydantic refuses a lone surrogate in a bounded str as string_unicode and FastAPI's 422 echoes
-    the input, which cannot be written out (main.py:90655-90658): the edge's own 422 replaces that 500."""
+    the input, which cannot be written out (main.py:91003-91006): the edge's own 422 replaces that 500."""
     c, _ = _small(gated=False)
     assert c.post("/model", content=b'{"name":"\\ud800"}', headers=JSON).status_code == 500
     c, _ = _small()
@@ -1132,6 +1134,7 @@ HAND_READERS = {
     ("main.py", "bridge_stream_chat"): "STX_OWN_BODY",
     ("main.py", "_sev_claimed_seat"): "STX_OWN_BODY",
     ("main.py", "admin_register_card_census"): "STX_OWN_BODY",
+    ("player_reports.py", "_read_body"): "STX_OWN_BODY",
     ("main.py", "pc_motion_upload"): "no JSON: its own type alone, a body of bytes",
     ("main.py", "pc_portrait_upload"): "no JSON: image/png alone, a body of bytes",
 }
@@ -1417,6 +1420,36 @@ def test_own_body_the_card_census_asks_for_the_admin_first_and_stores_no_such_te
     assert call("good") == (422, "census.cards[0][1] is not storable text") and stored == []
     call, stored = _census(monkeypatch, "_storable_body_or_422(doc); ")
     assert call("good") == {"status": "registered"} and len(stored) == 1      # control: without its check
+
+
+def test_own_body_the_player_report_holds_its_names_and_cleans_its_two_texts():
+    """player_report_rules.parse_submit is the one reader of that route's body. Such text in a name from a closed
+    list or in the game's id is refused with the field's own code; in the reported player's id it names no player of
+    a listed game, which is all that id is read for before a lock. The two free texts lose it ahead of the credential
+    rule, so a credential that it splits is found, and a log that held nothing else says so."""
+    src, facts = _source(player_reports.submit_player_report), _source(player_reports._facts)
+    assert src.index("_plr.parse_submit(obj)") < src.index("_facts(db, steam_id, sub, at)")
+    assert facts.count("sub.reported_steam_id") == facts.count("_plr.find_player(game, sub.reported_steam_id)") == 1
+    rules, game = player_report_rules, types.SimpleNamespace(others=[types.SimpleNamespace(steam_id=SID)])
+    good = {"game_kind": "2v2", "game_id": str(uuid.UUID(int=11)), "reported_steam_id": SID, "reason": "griefing"}
+
+    def stored(text):
+        sub, refusal = _total(rules.parse_submit, {**good, "details": text})
+        assert refusal is None, ascii(text)
+        return sub.details, rules.unpack_log(_total(rules.prepare_log, text)[0])
+    sub, refusal = _total(rules.parse_submit, good)
+    assert refusal is None and rules.find_player(game, sub.reported_steam_id) is game.others[0]
+    label = "Session Ticket: "
+    for bad in ("\x00", "\ud800"):
+        for name, code in (("game_kind", "bad_game_kind"), ("game_id", "bad_game_id"), ("reason", "bad_reason")):
+            said = _total(rules.parse_submit, {**good, name: good[name] + bad})
+            assert said == (None, rules.ReportRefusal(422, code)), (name, ascii(bad))
+        sub, refusal = _total(rules.parse_submit, {**good, "reported_steam_id": SID + bad})
+        assert refusal is None and rules.find_player(game, sub.reported_steam_id) is None, ascii(bad)
+        assert stored("%sa%sb" % (bad, bad)) == ("ab", "ab"), ascii(bad)
+        for text in stored(label + "a" * 20 + bad + "b" * 20):
+            assert text.startswith(label + "[redacted len=40"), (ascii(bad), ascii(text))
+        assert stored(bad) == ("", NO_WORDS), ascii(bad)
 
 
 # ================================================================ 5. the routes' own checks and their order
@@ -1919,6 +1952,8 @@ _LOG_CUT = ("            if len(v) > BUG_REPORT_LOG_MAX_CHARS:\n"
 _AUTO_SHORT_RULE = "log_redaction.redact_credentials(_al_stx.stx_clean(v))"
 _AUTO_CLEAN = "        v = _al_stx.stx_clean_kept(v)  # ZERO-BYTE-2"
 _AUTO_RULE = "            v = log_redaction.redact_credentials(v)     # the rule, over the log as sent\n"
+_PLR_TEXT = "_plr_redact.redact_credentials(_plr_stx.stx_clean(value))"
+_PLR_LOG = "_plr_redact.redact_credentials(_plr_stx.stx_clean_kept(log_text))"
 _HELD_NUL = '0000"\n    rb"|'
 _HELD_AHEAD = r"(?!\\u[dD][c-fC-F])"
 _HELD_HIGH = "[89abAB][0-9a-fA-F][0-9a-fA-F]" + _HELD_AHEAD + '"\n    rb"|'
@@ -2156,6 +2191,17 @@ CHECKS = (
      test_auto_log_cleans_first_then_the_rule_then_the_cut_and_leaves_steam_id),
     ("auto_logs", "_al_stx.stx_decoded(raw)", 'raw.decode("utf-8", errors="replace")',
      test_auto_log_takes_a_raw_half_out_of_a_label_before_the_rule),
+    # the player report's two texts
+    ("player_report_rules", _PLR_TEXT, "_plr_redact.redact_credentials(value)",
+     test_own_body_the_player_report_holds_its_names_and_cleans_its_two_texts),
+    ("player_report_rules", _PLR_TEXT, "_plr_stx.stx_clean(_plr_redact.redact_credentials(value))",
+     test_own_body_the_player_report_holds_its_names_and_cleans_its_two_texts),
+    ("player_report_rules", _PLR_LOG, "_plr_redact.redact_credentials(log_text)",
+     test_own_body_the_player_report_holds_its_names_and_cleans_its_two_texts),
+    ("player_report_rules", _PLR_LOG, "_plr_stx.stx_clean_kept(_plr_redact.redact_credentials(log_text))",
+     test_own_body_the_player_report_holds_its_names_and_cleans_its_two_texts),
+    ("player_report_rules", _PLR_LOG, _PLR_LOG.replace("_kept", ""),
+     test_own_body_the_player_report_holds_its_names_and_cleans_its_two_texts),
     # the record inside an evidence envelope
     ("seat_evidence", "    if _sev_stx.stx_body_holds(record_text):\n", "    if False:\n",
      test_own_body_evidence_refuses_such_text_in_the_envelope_and_inside_the_record),

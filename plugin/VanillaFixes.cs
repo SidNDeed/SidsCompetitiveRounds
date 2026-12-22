@@ -1102,6 +1102,14 @@ namespace CompetitiveRounds
                 // (PoisonSync) instead, which needs no unanimity because the decision
                 // is made once by the victim rather than agreed room-wide.
                 if (!VanillaFixSupport.GameplayScope()) return;
+                // Bug 472 r1: the bypass is correct only when EVERY machine that
+                // simulates this victim forces it. Online, that is a room whose
+                // published verdict is 1 (every fighter runs a build carrying
+                // this patch) and a victim whose owner forces it on its own body
+                // (cr_pghost1). This line is the gate's only change; the arm
+                // below is unchanged.
+                var ghostView = __instance.GetComponent<PhotonView>();
+                if (!PoisonSync.RoomVerdictOn() || !PoisonSync.OwnerHasGhost(ghostView)) return;
 
                 // FALLBACK ARM ONLY. Three cases route past this patch:
                 //
@@ -1174,6 +1182,7 @@ namespace CompetitiveRounds
         private static Exception Cleanup(MethodBase original, Exception exception)
         {
             if (original != null) return exception;
+            if (exception == null) PoisonSync.GhostLive = true;
             return VanillaFixSupport.Cleanup("PoisonGhost", exception);
         }
     }
@@ -1717,7 +1726,10 @@ namespace CompetitiveRounds
         {
             try
             {
-                __result = SafeRespawn(__instance, playerIDToRevive);
+                // Bug 429: this charge belongs to the death just admitted.
+                int serial = 0;
+                try { serial = PhoenixLifeGuard.CurrentSerial(playerIDToRevive); } catch { }
+                __result = SafeRespawn(__instance, playerIDToRevive, serial);
                 return false;
             }
             catch (Exception ex)
@@ -1834,7 +1846,7 @@ namespace CompetitiveRounds
             catch { }
         }
 
-        private static System.Collections.IEnumerator SafeRespawn(DeathEffect fx, int playerIDToRevive)
+        private static System.Collections.IEnumerator SafeRespawn(DeathEffect fx, int playerIDToRevive, int lifeSerial)
         {
             // Codex design find 4: in FFA, a Phoenix that charges across a
             // point resolution must NOT fire its delayed Revive+DoBlock into
@@ -1924,9 +1936,15 @@ namespace CompetitiveRounds
                 yield break;
             }
 
+            // Bug 429: revive and block once per admitted life, under the
+            // whole-room gate (PhoenixLifeGuard); outside it, vanilla.
+            if (!PhoenixLifeGuard.MayComplete(playerIDToRevive, lifeSerial, target.data.healthHandler))
+                yield break;
+
             try
             {
                 target.data.healthHandler.Revive(isFullRevive: false);
+                PhoenixLifeGuard.NoteRevived(target);   // bug 401 diagnostic, no behaviour
                 // Stage 2 S0: the revive completed, so the slot's next death is
                 // a new key of the accepted-death ledger.
                 TeamHoldGlue.OnPhoenixRevived(playerIDToRevive);
@@ -3608,6 +3626,12 @@ namespace CompetitiveRounds
                 // first — the fence is a property of the join op, not of a
                 // feature.
                 WeaponCooldownReset.StageCapability("pre-join");
+                // Bug 466's cr_aby1 rides the same fence for the same reason.
+                AbyssalRoundReset.StageCapability("pre-join");
+                // Bug 465's cr_rad1 rides the same fence for the same reason.
+                RadianceTargetFix.StageCapability("pre-join");
+                // Bug 429's cr_phx2 rides the same fence for the same reason.
+                PhoenixLifeGuard.StageCapability("pre-join");
             }
             catch (Exception ex) { VanillaFixSupport.LogError("GrowPreJoinSync", ex); }
         }
@@ -5253,6 +5277,10 @@ namespace CompetitiveRounds
 
             Photon.Realtime.Player localPlayer = PhotonNetwork.LocalPlayer;
             if (localPlayer == null) return;
+            // Ask 3 R1 (H1): a spectator writes no cosmetic carrier into the
+            // watched room, and the NickName carries the nametag, so the repair
+            // leaves a spectator's name as it is, as PublishToPhoton does.
+            if (RoomActors.LocalIsSpectator) return;
 
             string currentNickname = PhotonNetwork.NickName;
             if (!NeedsRepair(currentNickname)) return;
@@ -5308,6 +5336,12 @@ namespace CompetitiveRounds
                     return;
                 }
 
+                // Ask 3 R2 (MEDIUM): the setter below drops Photon's answer, and the
+                // nametag's record (a style list) does not hold the base name this
+                // repair changes. So the record is forgotten first: the restyle below
+                // records it again only when its sends were sent, and otherwise the
+                // next refresh owes the nametag and publishes it again.
+                CosmeticCarrierLedger.Shared.Forget(CosmeticCarrier.Nametag);
                 // Verified against installed PhotonRealtime.Player.NickName:
                 // for the local actor in an online room this sends property key 255.
                 PhotonNetwork.NickName = persona;
@@ -6217,6 +6251,30 @@ namespace CompetitiveRounds
                 pre[global::Player.VAR_PLAYERID] = slot;
                 pre[global::Player.VAR_TEAMID] = slot;
                 local.SetCustomProperties(pre);
+                // Bug 475: write the slot into OUR OWN cache as well. Rooms keep
+                // PUN's broadcastPropsChangeToAll default (true), so
+                // OpSetPropertiesOfActor does not apply a change to the setter's
+                // cache; it lands only when the server echoes it. Vanilla's
+                // AssignPlayerID, right after the instantiate, re-sends the WHOLE
+                // cache (Player.AssignPlayerID: LocalPlayer.CustomProperties, one
+                // key changed, SetCustomProperties). A seat that hosted an earlier
+                // room still caches t_id=0 from it, so that re-send carried t_id=0
+                // after our t_id=1, until AssignTeamID's re-send restored it. A
+                // peer whose Player.Start reads in that gap takes team 0 for our
+                // body; the 475 master behaved exactly as if it had (every point
+                // to team 0 while team 0's only player died). Setting the cache
+                // here makes every later re-send from it carry the slot; the
+                // echo then writes the same values.
+                try
+                {
+                    var cache = local.CustomProperties;
+                    if (cache != null)
+                    {
+                        cache[global::Player.VAR_PLAYERID] = slot;
+                        cache[global::Player.VAR_TEAMID] = slot;
+                    }
+                }
+                catch (Exception ex) { VanillaFixSupport.LogError("LocalPlayerIdPublishCache", ex); }
                 VanillaFixSupport.DiagLimited(
                     "LocalPlayerIdPublish",
                     "published p_id/t_id=" + slot + " ahead of the local spawn so peers read the slot before the body (bug 329)", 20);

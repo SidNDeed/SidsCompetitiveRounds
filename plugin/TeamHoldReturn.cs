@@ -81,6 +81,10 @@ namespace CompetitiveRounds
         /// <summary>The offer shown to this player, or null.</summary>
         internal static TeamHoldNet.MineAnswer Offer { get { return _route == null ? _offer : null; } }
         internal static double OfferLeft { get { return _offer == null ? 0 : Math.Max(0, _offer.HoldS - (Now - _offerAt)); } }
+        /// <summary>This client is coming back to a held seat: from the claim
+        /// until it is back in the match or the return ended (the ban sweep
+        /// reads it when a stay begins).</summary>
+        internal static bool Returning => _route != null;
 
         /// <summary>GET mine: shown only for a readmissible answer (T3.9).</summary>
         internal static void Discover(string why)
@@ -170,6 +174,9 @@ namespace CompetitiveRounds
             // KX9: the claim answer's roster (NX1) pins the series roster,
             // as the join answer does for a player who never left.
             TeamHoldRules.PinRoom(a.Room, a.Hold, offer.Mode, a.SeriesId, a.Roster);
+            // ROUND-T2 R1: the admitted room's exit names the admitted series
+            // (a readmission, a return after a relaunch, a 1v2 transport return).
+            try { RoomExitMarks.BindEverySeries(a.Room, a.SeriesId); } catch { }
             if (offer.Mode == TeamHoldRules.MODE_TEAM) Plugin.SetPending2v2Slot(a.Slot);
             else Plugin.SetPendingOvtSlot(a.Slot);
             Plugin.SetPendingRoom(a.Room, a.Region);

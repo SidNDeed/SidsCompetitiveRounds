@@ -1167,10 +1167,10 @@ def test_the_routes_answer_an_admin_and_refuse_a_chat_moderator(case, monkeypatc
 
 # The time-kept states of the five measures' paths below (lesson 1395), each with its line at a0c73376 and its
 # window. A refresh that falls due inside a counted call adds its statement to that call's count:
-# - the rank colours, main._rank_colors_cache (main.py:387), refreshed by main._rank_colors (main.py:407, due at
-#   :409) through main._rank_info (main.py:454), which admin_overview.player_file calls for a live account
-#   (admin_overview.py:657): 300 s (main._RANK_COLORS_TTL_SECONDS, main.py:386; a failed read is kept the same
-#   300 s, main.py:425). On the file's and the route's paths. Its read reaches Counted as one statement
+# - the rank colours, main._rank_colors_cache (main.py:389), refreshed by main._rank_colors (main.py:409, due at
+#   :411) through main._rank_info (main.py:456), which admin_overview.player_file calls for a live account
+#   (admin_overview.py:657): 300 s (main._RANK_COLORS_TTL_SECONDS, main.py:388; a failed read is kept the same
+#   300 s, main.py:427). On the file's and the route's paths. Its read reaches Counted as one statement
 #   (_whole_colours_read); its savepoint and release go through the session's begin_nested, which Counted does
 #   not see (the engine's observer test holds them).
 # - the usual share, admin_overview._usual (admin_overview.py:583), refreshed by dc_share_usual
@@ -1178,9 +1178,9 @@ def test_the_routes_answer_an_admin_and_refuse_a_chat_moderator(case, monkeypatc
 #   cold on purpose right before each counted call, after the hold: its read is one of the file's four by the
 #   test's own reset, never by the clock.
 # - the kept overview, admin_overview._kept (admin_overview.py:510): 20 s (KEEP_S, admin_overview.py:48). Read by
-#   shared_overview alone (the overview route, main.py:93411 since _activity_online_count, 90654 at a0c73376); the
+#   shared_overview alone (the overview route, main.py:93759 since _activity_online_count, 90654 at a0c73376); the
 #   measure calls build directly, so no measured path reads it.
-# The log's read (main._modlog_answer, main.py:28141), the admin check (main._require_admin, main.py:52587) and
+# The log's read (main._modlog_answer, main.py:28156), the admin check (main._require_admin, main.py:52615) and
 # build (admin_overview.py:439) keep nothing by time.
 # THE HOLD (_whole_reads with hold=True): right before each counted call the colours are made due (_colours_due)
 # and one whole call of the same shape, the other player's where the call names one, runs through the same path

@@ -42,6 +42,10 @@ namespace CompetitiveRounds
             public List<Person> addressees = new List<Person>();    // sent rows
             public bool IsUnread => string.IsNullOrEmpty(readAt);
             public bool IsBroadcast => kind == "system_broadcast";
+            /// <summary>The ban lane (B6): a banned player's mail to the
+            /// admins. Shown in an admin's normal inbox with an "Appeal" tag;
+            /// the reply is the existing reply.</summary>
+            public bool IsAppeal => kind == "ban_appeal";
         }
 
         public class Message : Summary
@@ -350,7 +354,8 @@ namespace CompetitiveRounds
         internal static string ErrorCode(string resp)
         {
             if (string.IsNullOrEmpty(resp)) return "";
-            if (resp == "no-consent" || resp == "outdated" || resp == "insecure-transport" || resp == "not ready") return resp;
+            if (resp == "no-consent" || resp == "outdated" || resp == "insecure-transport" || resp == "not ready"
+                || resp == "banned") return resp;
             int brace = resp.IndexOf('{');
             if (brace >= 0)
             {
@@ -437,6 +442,10 @@ namespace CompetitiveRounds
                 case "http_403": return I18n.Tr("Not allowed.");
                 case "mod_required": return I18n.Tr("This account is not ready for mail yet - try again later.");
                 case "banned": return I18n.Tr("This account cannot send mail.");
+                // The ban lane's appeal routes (design note section 8).
+                case "ban_session_required": return I18n.Tr("Sign-in for mail to the admins is not ready yet - try again in a moment.");
+                case "not_banned": return I18n.Tr("Your ban has ended.");
+                case "appeal_rate_limited": return BanRules.AppealRefusalText(resp) ?? RateLimitText(RetryAfterSeconds(resp));
                 case "muted": return I18n.Tr("You are muted - mail is unavailable while the mute lasts.");
                 case "censored": return I18n.Tr("The message contains a word that is not allowed.");
                 case "recipients_empty": return I18n.Tr("Add at least one recipient.");

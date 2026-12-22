@@ -79,6 +79,9 @@ namespace CompetitiveRounds
             bool selfTest;
             try { selfTest = NativeUI.SettingsTestRunning; } catch { selfTest = false; }
             if (selfTest) { lastPresenceRt = now; return; }
+            // UI pass 1 (1B, the look: the page closed at its 60th second under the audit, a stop lost in ru, uk
+            // and sv): the UI audit (lever "audit") is an operator session too; its page is held for its run.
+            if (UiAudit.Running) { lastPresenceRt = now; return; }
 
             float idle = now - lastPresenceRt;
             if (InLiveOnlineRoom)

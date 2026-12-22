@@ -270,6 +270,18 @@ namespace CompetitiveRounds
 
         private static readonly Dictionary<int, CosmeticDef> byId = new Dictionary<int, CosmeticDef>();
         private static readonly Dictionary<string, CosmeticDef> byTemplateName = new Dictionary<string, CosmeticDef>();
+
+        /// <summary>Every part of the catalog as the shop's rules read it: its sku,
+        /// its slot and the id that a saved face carries (the one BuildFromDisk
+        /// gives it, known here before the art is built).</summary>
+        internal static List<ShopRules.FacePart> FaceParts()
+        {
+            var parts = new List<ShopRules.FacePart>(Catalog.Length);
+            for (int i = 0; i < Catalog.Length; i++)
+                parts.Add(new ShopRules.FacePart { Sku = Catalog[i].Sku, Slot = (int)Catalog[i].Slot, Id = CUSTOM_ID_BASE + i });
+            return parts;
+        }
+
         // Shop preview art (item 1): the runtime-loaded sprite per sku, so shop
         // rows can render the actual cosmetic instead of a text description.
         private static readonly Dictionary<string, Sprite> _spriteBySku =

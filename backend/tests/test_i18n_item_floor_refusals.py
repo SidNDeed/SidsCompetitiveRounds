@@ -8,7 +8,10 @@ shipped cosmetic from the purchase route, and the not-yet-shipped cosmetic
 from the artist gift and set-stock routes. The client recognises each by its
 status and exact detail in ServerTextRules (NativeUI.TrShopRefusal calls it),
 reading the body structurally, and shows the catalogue row instead of the raw
-body.
+body. The one exception is the music album floor: the albums were withdrawn
+after community feedback (every purchase refunded in full), this client lists
+none to buy, so it maps that detail to nothing; the server still sends it to
+older clients, and test_the_withdrawn_album_floor_is_not_mapped holds both.
 
 The same lane routes the tournament bracket's "BYE" / "TBD" labels, the time
 slot's "(TBD)", and the tournament page's status, deadline, countdown, room
@@ -42,6 +45,8 @@ UNSHIPPED_STOCK = "This cosmetic has not shipped in the mod yet; stock stays clo
 REFUSALS = {G1: "purchase_item", G2: "artist_gift", ALBUM: "purchase_item",
             UNSHIPPED_BUY: "purchase_item", UNSHIPPED_GIFT: "artist_gift",
             UNSHIPPED_STOCK: "artist_set_stock"}
+# The details the client maps: every refusal but the withdrawn album floor.
+MAPPED = {s: fn for s, fn in REFUSALS.items() if s != ALBUM}
 
 
 def _read(rel):
@@ -104,10 +109,150 @@ def test_helper_matches_each_detail_and_returns_its_catalogue_row():
     assert "if (r.Detail != null) return TrRefusalDetail(r.Status, r.Detail);" in tr
     body = _helper()
     assert 'string k = status + "|" + d;' in body
-    for s in REFUSALS:
+    for s in MAPPED:
         lit = '"%s"' % s
         assert body.count('if (k == "409|%s") return I18n.Tr(%s);' % (s, lit)) == 1, s
         assert body.count('return I18n.Tr(%s);' % lit) == 1, s
+
+
+def test_the_withdrawn_album_floor_is_not_mapped():
+    # The server still raises it (test_server_still_sends_every_detail_as_409
+    # keeps ALBUM in REFUSALS); the client shows nothing of its own for it and
+    # no longer harvests its text.
+    assert ALBUM in REFUSALS and ALBUM not in MAPPED
+    rules = _read("plugin/ServerTextRules.cs")
+    assert '"%s"' % ALBUM not in rules, "the withdrawn album floor is mapped again"
+    assert "music_purchase_requires_update" not in rules.split("TrRefusalObject(int status, string code)", 1)[1].split("\n        }", 1)[0]
+    assert '"%s",' % ALBUM not in _read("plugin/I18nSourceKeys.g.cs")
+    # Control: the same scan sees a mapped detail.
+    assert '"%s"' % G1 in rules
+
+
+# -- a small reader of C# expressions, for the gift and set-stock callbacks ---
+# It skips string and char literals (with interpolation holes), comments and
+# bracketed groups, so a call's arguments and a conditional's branches are read
+# by their real boundaries, never by a regular expression that could stop at,
+# or run past, the wrong parenthesis. Anything it cannot read fails closed.
+_CS_OPEN = {"(": ")", "[": "]", "{": "}"}
+
+
+def _cs_string_end(src, i):
+    """Index just past the string literal starting at src[i] (", @", $", $@" or @$")."""
+    j, verbatim, interp = i, False, False
+    while src[j] in "@$":
+        verbatim, interp, j = verbatim or src[j] == "@", interp or src[j] == "$", j + 1
+    assert src[j] == '"', ("not a string literal", src[i:i + 40])
+    j += 1
+    while True:
+        c = src[j]
+        if c == "\\" and not verbatim:
+            j += 2
+        elif c == '"' and verbatim and src[j + 1:j + 2] == '"':
+            j += 2
+        elif c == '"':
+            return j + 1
+        elif interp and c == "{" and src[j + 1:j + 2] == "{":
+            j += 2
+        elif interp and c == "{":
+            j = _cs_scan(src, j + 1, "}") + 1
+        else:
+            j += 1
+
+
+def _cs_scan(src, j, stop):
+    """Walks C# code from j; returns the index of the first character of `stop`
+    met outside literals, comments and bracketed groups (len(src) if none)."""
+    while j < len(src):
+        c, k = src[j], j
+        while k < len(src) and k - j < 2 and src[k] in "@$":
+            k += 1
+        if src[k:k + 1] == '"':
+            j = _cs_string_end(src, j)
+        elif c == "'":
+            j = src.index("'", j + 3 if src[j + 1] == "\\" else j + 2) + 1
+        elif src.startswith("//", j):
+            n = src.find("\n", j)
+            j = len(src) if n < 0 else n
+        elif src.startswith("/*", j):
+            j = src.index("*/", j) + 2
+        elif c in stop:
+            return j
+        elif c in _CS_OPEN:
+            e = _cs_scan(src, j + 1, _CS_OPEN[c])
+            assert e < len(src), ("unbalanced C#", src[j:j + 60])
+            j = e + 1
+        else:
+            assert c not in ")]}", ("unbalanced C#", src[max(0, j - 60):j + 1])
+            j += 1
+    return j
+
+
+def _cs_args(src, i):
+    """(the top-level arguments, stripped; the index past the closing parenthesis)
+    of the argument list whose "(" is src[i]."""
+    assert src[i] == "(", src[i:i + 40]
+    args, j = [], i + 1
+    while True:
+        e = _cs_scan(src, j, ",)")
+        assert e < len(src), ("unclosed argument list", src[i:i + 60])
+        args.append(src[j:e].strip())
+        if src[e] == ")":
+            return args, e + 1
+        j = e + 1
+
+
+def _cs_ternary(expr):
+    """(condition, then, else) when expr's top level holds exactly one '?' and
+    one ':' after it, else None. Every '?' or ':' outside literals and brackets
+    counts, so a nested conditional, '??', '?.', a nullable type or '::' at the
+    top level is not read (it fails closed); a nested conditional in a branch
+    must stand in parentheses."""
+    marks, j = [], 0
+    while True:
+        j = _cs_scan(expr, j, "?:")
+        if j >= len(expr):
+            break
+        marks.append((j, expr[j]))
+        j += 1
+    if [m for _, m in marks] != ["?", ":"]:
+        return None
+    q, c = marks[0][0], marks[1][0]
+    return expr[:q].strip(), expr[q + 1:c].strip(), expr[c + 1:].strip()
+
+
+def _failure_words_are_resp(expr):
+    """True when expr is `ok ? <anything> : resp`: on a failure the server's words, as they came."""
+    t = _cs_ternary(expr)
+    return t is not None and t[0] == "ok" and t[2] == "resp"
+
+
+def _artist_callback_shape(native, call):
+    """'old' when ApiClient.<call>(...)'s last argument is exactly
+    (ok, resp) => ShowArtistResult(ok, ok ? ... : resp); 'ticketed' when it is exactly
+    TicketedArtist(<surface>, (ok, resp) => ok ? ... : resp); else None. The call must
+    be a statement of its own."""
+    head = "ApiClient.%s" % call
+    args, end = _cs_args(native, native.index(head + "(") + len(head))
+    if not native[end:].lstrip().startswith(";"):
+        return None
+    cb = " ".join(args[-1].split())
+    lam = re.match(r"\(ok, resp\) => ", cb)
+    if lam and cb.startswith("ShowArtistResult(", lam.end()):
+        inner, e = _cs_args(cb, lam.end() + len("ShowArtistResult"))
+        if e == len(cb) and len(inner) == 2 and inner[0] == "ok" and _failure_words_are_resp(inner[1]):
+            return "old"
+    if cb.startswith("TicketedArtist("):
+        inner, e = _cs_args(cb, len("TicketedArtist"))
+        if e == len(cb) and len(inner) == 2:
+            words = re.match(r"\(ok, resp\) => ", inner[1])
+            if words and _failure_words_are_resp(inner[1][words.end():]):
+                return "ticketed"
+    return None
+
+
+def _flat_member(src, signature):
+    """_member's body with every run of whitespace made one space."""
+    return " ".join(_member(src, signature).split())
 
 
 def test_every_purchase_gift_and_stock_failure_routes_through_the_helper():
@@ -118,17 +263,47 @@ def test_every_purchase_gift_and_stock_failure_routes_through_the_helper():
     assert native.count(frame) == 1, "a Shop purchase failure site does not use the helper"
     assert ladders.count(frame + "NativeUI.TrShopRefusal(resp) ?? resp)") == 1
     assert ladders.count(frame) == 1, "a ladder purchase failure site does not use the helper"
-    # every client purchase goes through one of those two callbacks
-    assert len(re.findall(r"ApiClient\.PurchaseItem\(", native)) == 2
+    # every client purchase goes through one of those two callbacks (the shop
+    # row's second, price-attested call left with the withdrawn music albums)
+    assert len(re.findall(r"ApiClient\.PurchaseItem\(", native)) == 1
     assert len(re.findall(r"ApiClient\.PurchaseItem\(", ladders)) == 1
     show = _member(native, "private static void ShowArtistResult(bool ok, string msg)")
-    assert "string known = ok ? null : TrShopRefusal(msg);" in show
+    # the mapping is the body's first statement, so nothing before it changes msg
+    assert _flat_member(native, "private static void ShowArtistResult(bool ok, string msg)").startswith(
+        "{ string known = ok ? null : TrShopRefusal(msg); "), "ShowArtistResult does not map msg first"
     assert 'known != null ? I18n.TrF("Failed: {0}", known)' in show
-    # the gift and set-stock answers reach ShowArtistResult unchanged on failure
+    # the gift and set-stock answers reach ShowArtistResult unchanged on failure.
+    # Each call's last argument (read by _cs_args, never by a pattern) is one of
+    # two callbacks whose failure branch is exactly resp (read by _cs_ternary):
+    # the first shape, (ok, resp) => ShowArtistResult(ok, ok ? ... : resp); or,
+    # since CLIENT-FOLD-7 FIX 1's P2-F1, TicketedArtist(<surface>, (ok, resp) =>
+    # ok ? ... : resp). The second counts only while the chain passes those
+    # words on unchanged, read as whole bodies (or, for ShowArtistResultAt, its
+    # first statement) so that no added statement can replace them: Ticketed
+    # hands the answer to its completion, and TicketedArtist's completion gives
+    # words(ok, resp) to ShowArtistResult, directly or through
+    # ShowArtistResultAt while the page ticket is due (after the page is left,
+    # P2-F1 shows the action's title and outcome alone, by design).
+    ticketed = []
     for call in ("ArtistGift", "ArtistSetStock"):
         sites = re.findall(r"ApiClient\.%s\(" % call, native)
         assert len(sites) == 1, call
-        assert re.search(r"ApiClient\.%s\([^;]*ShowArtistResult\(ok, ok \? [^;]* : resp\)\)" % call, native, re.S), call
+        shape = _artist_callback_shape(native, call)
+        assert shape in ("old", "ticketed"), call
+        if shape == "ticketed":
+            ticketed.append(call)
+    if ticketed:
+        assert _flat_member(native, "private static Action<bool, string> Ticketed(Action<int, bool, string> done)") == (
+            "{ int ticket = SurfaceTicket(); return (ok, resp) => done(ticket, ok, resp); }"), (
+            "Ticketed does not pass the answer on", ticketed)
+        ta = _flat_member(native, "private static Action<bool, string> TicketedArtist(string surface, Func<bool, string, string> words)")
+        direct = ta == "{ return Ticketed((ticket, ok, resp) => ShowArtistResult(ok, words(ok, resp))); }"
+        via_at = ta == "{ return Ticketed((ticket, ok, resp) => ShowArtistResultAt(ticket, surface, ok, () => words(ok, resp))); }"
+        assert direct or via_at, ("TicketedArtist does not pass the words on to ShowArtistResult", ticketed)
+        if via_at:
+            at = _flat_member(native, "private static void ShowArtistResultAt(int ticket, string surface, bool ok, Func<string> words)")
+            assert at.startswith("{ if (SurfaceDue(ticket)) { ShowArtistResult(ok, words()); return; } "), (
+                "ShowArtistResultAt does not pass the words on to ShowArtistResult", ticketed)
 
 
 # -- the tournament surfaces --------------------------------------------------
@@ -245,7 +420,7 @@ def test_no_replaced_tournament_literal_is_left():
 # every catalogue (the convention the "Pumpking Hat" rows follow); SYNC and
 # ASYNC keep the English mode names the "Sync (weekly)" rows keep; every other
 # row must be a real translation.
-LANE_KEYS = dict({s: False for s in REFUSALS},
+LANE_KEYS = dict({s: False for s in MAPPED},
                  **{"BYE": False, "TBD": False, "(TBD)": False,
                     "Straw Hat": False, "FloraBelle": True,
                     "Red mouth": False, "Soft eyes": False, "Clavar la Bala": True})

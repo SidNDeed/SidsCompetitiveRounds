@@ -368,7 +368,7 @@
     {
       "class": "reason",
       "key": "SShake",
-      "text": "Reduced keeps the hit feedback without the camera motion"
+      "text": "Off stops the screen shake and touches no other hit effect"
     },
     {
       "class": "reason",
@@ -564,36 +564,6 @@
       "class": "sub_tab_label",
       "key": "privacy",
       "text": "Privacy & account"
-    },
-    {
-      "class": "reason",
-      "key": "SAvAuto",
-      "text": "keeps a modded avatar out of games where it renders with holes"
-    },
-    {
-      "class": "help_body",
-      "key": "SAvAuto",
-      "text": "Modded eyes, mouths and details are drawn by the mod. A player without the mod sees an empty slot where each one should be. This picks the plain preset for you in games where that would happen, and gives you your own face back when you leave."
-    },
-    {
-      "class": "reason",
-      "key": "SAvMod",
-      "text": "any preset; this is the one you wear everywhere else"
-    },
-    {
-      "class": "help_body",
-      "key": "SAvMod",
-      "text": "The preset you wear everywhere the mod is running: ranked, 2v2, 1v2, FFA and private games where everyone has the mod."
-    },
-    {
-      "class": "reason",
-      "key": "SAvVan",
-      "text": "only presets an unmodded opponent's own loader can resolve are visible to them"
-    },
-    {
-      "class": "help_body",
-      "key": "SAvVan",
-      "text": "The preset you wear in Quick Match and in any game where somebody does not have the mod. Only presets a base-game player's own game can load are offered here, because those are the only ones an unmodded opponent can actually see. To make a preset an unmodded opponent can see: open the character menu, choose an empty preset, and build the face from base-game eyes, mouths and details only."
     }
   ],
   "descriptors": {
@@ -610,7 +580,7 @@
       },
       "help_entry_id": "help_SAllowSpec",
       "help_reachable_without_actuating": true,
-      "help_target_id": "SAllowSpec_q",
+      "help_target_id": "SAllowSpec_l",
       "home": "privacy",
       "home_label": "Privacy & account",
       "i18n_literals": {
@@ -725,7 +695,7 @@
       },
       "help_entry_id": "help_SAnimCos",
       "help_reachable_without_actuating": true,
-      "help_target_id": "SAnimCos_q",
+      "help_target_id": "SAnimCos_l",
       "home": "visuals",
       "home_label": "Visuals",
       "i18n_literals": {
@@ -804,7 +774,7 @@
       },
       "help_entry_id": "help_SAppOff",
       "help_reachable_without_actuating": true,
-      "help_target_id": "SAppOff_q",
+      "help_target_id": "SAppOff_l",
       "home": "privacy",
       "home_label": "Privacy & account",
       "i18n_literals": {
@@ -916,7 +886,7 @@
       },
       "help_entry_id": "help_SAutoLog",
       "help_reachable_without_actuating": true,
-      "help_target_id": "SAutoLog_q",
+      "help_target_id": "SAutoLog_l",
       "home": "privacy",
       "home_label": "Privacy & account",
       "i18n_literals": {
@@ -978,248 +948,6 @@
         "writes_entry_as_side_effect": null
       }
     },
-    "SAvAuto": {
-      "bulk_reset": false,
-      "config": {
-        "lane": [],
-        "pin": []
-      },
-      "help_body": {
-        "authored": "Modded eyes, mouths and details are drawn by the mod. A player without the mod sees an empty slot where each one should be. This picks the plain preset for you in games where that would happen, and gives you your own face back when you leave.",
-        "description_chars": null,
-        "source": "authored"
-      },
-      "help_entry_id": "help_SAvAuto",
-      "help_reachable_without_actuating": true,
-      "help_target_id": "SAvAuto_q",
-      "home": "visuals",
-      "home_label": "Visuals",
-      "i18n_literals": {
-        "option_words": [],
-        "reason": "keeps a modded avatar out of games where it renders with holes",
-        "state_words": []
-      },
-      "key": "SAvAuto",
-      "kind": "SWITCH",
-      "present_on": [
-        "lane"
-      ],
-      "reason": "keeps a modded avatar out of games where it renders with holes",
-      "recommendation": {
-        "kind": "painted_literal",
-        "new_i18n_key": false,
-        "painter": {
-          "file": "NativeUI.cs",
-          "method": "PaintAvatarAuto",
-          "source": "declared",
-          "writer": "SetText"
-        },
-        "stored": "true",
-        "value": "ON"
-      },
-      "reset_call": {
-        "args": [
-          "true"
-        ],
-        "server": null,
-        "writer": "AvatarDefaults.SetAuto(bool on)"
-      },
-      "reset_excluded_reason": "a picture choice has no right answer",
-      "reset_operand": {
-        "canonical_set": null,
-        "canonical_source": null,
-        "expression": "true",
-        "independent_of_painted": true,
-        "kind": "bool",
-        "painted_value": "ON",
-        "type": "bool",
-        "writer_value_param": "bool"
-      },
-      "reset_selectors": [],
-      "row_group": "SAvAuto",
-      "stores_value": true,
-      "sub_tab_body": "SubVisuals",
-      "target_id": "SAvAuto",
-      "writer": {
-        "applies_on_same_value": true,
-        "captured_effects": [
-          "AvatarDefaults.Evaluate"
-        ],
-        "kind": "semantic_setter",
-        "name": "AvatarDefaults.SetAuto(bool on)",
-        "note": "item 19: every write is edge E8 and evaluates f at once",
-        "source": "AvatarDefaults.cs",
-        "writes_entry_as_side_effect": null
-      }
-    },
-    "SAvMod": {
-      "bulk_reset": false,
-      "config": {
-        "lane": [],
-        "pin": []
-      },
-      "help_body": {
-        "authored": "The preset you wear everywhere the mod is running: ranked, 2v2, 1v2, FFA and private games where everyone has the mod.",
-        "description_chars": null,
-        "source": "authored"
-      },
-      "help_entry_id": "help_SAvMod",
-      "help_reachable_without_actuating": true,
-      "help_target_id": "SAvMod_q",
-      "home": "visuals",
-      "home_label": "Visuals",
-      "i18n_literals": {
-        "option_words": [],
-        "reason": "any preset; this is the one you wear everywhere else",
-        "state_words": []
-      },
-      "key": "SAvMod",
-      "kind": "DROPDOWN",
-      "present_on": [
-        "lane"
-      ],
-      "reason": "any preset; this is the one you wear everywhere else",
-      "recommendation": {
-        "kind": "painted_runtime",
-        "new_i18n_key": false,
-        "painter": {
-          "file": "NativeUI.cs",
-          "method": "PaintAvatarModded",
-          "source": "declared",
-          "writer": "SetTextRaw"
-        },
-        "painter_token": "PresetLabel",
-        "render": {
-          "expression": "AvatarDefaults.PresetLabel(-1)",
-          "extracted_from": "PresetLabel",
-          "label": "PresetLabel",
-          "label_source": "AvatarDefaults.cs",
-          "not_constant_because": null,
-          "text": "Not set",
-          "text_source": "AvatarDefaults.cs"
-        },
-        "stored": "-1",
-        "value": null
-      },
-      "reset_call": {
-        "args": [
-          "-1"
-        ],
-        "server": null,
-        "writer": "AvatarDefaults.SetModded(int slot)"
-      },
-      "reset_excluded_reason": "a picture choice has no right answer",
-      "reset_operand": {
-        "canonical_set": null,
-        "canonical_source": null,
-        "expression": "-1",
-        "independent_of_painted": true,
-        "kind": "number",
-        "painted_value": "Not set",
-        "type": "int",
-        "writer_value_param": "int"
-      },
-      "reset_selectors": [],
-      "row_group": "SAvMod",
-      "stores_value": true,
-      "sub_tab_body": "SubVisuals",
-      "target_id": "SAvMod",
-      "writer": {
-        "applies_on_same_value": true,
-        "captured_effects": [
-          "AvatarDefaults.Evaluate"
-        ],
-        "kind": "semantic_setter",
-        "name": "AvatarDefaults.SetModded(int slot)",
-        "note": "item 19: every write is edge E8 and evaluates f at once",
-        "source": "AvatarDefaults.cs",
-        "writes_entry_as_side_effect": null
-      }
-    },
-    "SAvVan": {
-      "bulk_reset": false,
-      "config": {
-        "lane": [],
-        "pin": []
-      },
-      "help_body": {
-        "authored": "The preset you wear in Quick Match and in any game where somebody does not have the mod. Only presets a base-game player's own game can load are offered here, because those are the only ones an unmodded opponent can actually see. To make a preset an unmodded opponent can see: open the character menu, choose an empty preset, and build the face from base-game eyes, mouths and details only.",
-        "description_chars": null,
-        "source": "authored"
-      },
-      "help_entry_id": "help_SAvVan",
-      "help_reachable_without_actuating": true,
-      "help_target_id": "SAvVan_q",
-      "home": "visuals",
-      "home_label": "Visuals",
-      "i18n_literals": {
-        "option_words": [],
-        "reason": "only presets an unmodded opponent's own loader can resolve are visible to them",
-        "state_words": []
-      },
-      "key": "SAvVan",
-      "kind": "DROPDOWN",
-      "present_on": [
-        "lane"
-      ],
-      "reason": "only presets an unmodded opponent's own loader can resolve are visible to them",
-      "recommendation": {
-        "kind": "painted_runtime",
-        "new_i18n_key": false,
-        "painter": {
-          "file": "NativeUI.cs",
-          "method": "PaintAvatarVanilla",
-          "source": "declared",
-          "writer": "SetTextRaw"
-        },
-        "painter_token": "PresetLabel",
-        "render": {
-          "expression": "AvatarDefaults.PresetLabel(-1)",
-          "extracted_from": "PresetLabel",
-          "label": "PresetLabel",
-          "label_source": "AvatarDefaults.cs",
-          "not_constant_because": null,
-          "text": "Not set",
-          "text_source": "AvatarDefaults.cs"
-        },
-        "stored": "-1",
-        "value": null
-      },
-      "reset_call": {
-        "args": [
-          "-1"
-        ],
-        "server": null,
-        "writer": "AvatarDefaults.SetVanilla(int slot)"
-      },
-      "reset_excluded_reason": "a picture choice has no right answer",
-      "reset_operand": {
-        "canonical_set": null,
-        "canonical_source": null,
-        "expression": "-1",
-        "independent_of_painted": true,
-        "kind": "number",
-        "painted_value": "Not set",
-        "type": "int",
-        "writer_value_param": "int"
-      },
-      "reset_selectors": [],
-      "row_group": "SAvVan",
-      "stores_value": true,
-      "sub_tab_body": "SubVisuals",
-      "target_id": "SAvVan",
-      "writer": {
-        "applies_on_same_value": true,
-        "captured_effects": [
-          "AvatarDefaults.Evaluate"
-        ],
-        "kind": "semantic_setter",
-        "name": "AvatarDefaults.SetVanilla(int slot)",
-        "note": "item 19: every write is edge E8 and evaluates f at once",
-        "source": "AvatarDefaults.cs",
-        "writes_entry_as_side_effect": null
-      }
-    },
     "SBlkDbg": {
       "bulk_reset": true,
       "config": {
@@ -1237,7 +965,7 @@
       },
       "help_entry_id": "help_SBlkDbg",
       "help_reachable_without_actuating": true,
-      "help_target_id": "SBlkDbg_q",
+      "help_target_id": "SBlkDbg_l",
       "home": "ingame",
       "home_label": "In game",
       "i18n_literals": {
@@ -1304,10 +1032,10 @@
       "bulk_reset": true,
       "config": {
         "lane": [
-          "BloomStrength=UI.BloomStrength(\"Full\")"
+          "BloomStrength=UI.BloomStrength(\"Reduced\")"
         ],
         "pin": [
-          "BloomStrength=UI.BloomStrength(\"Full\")"
+          "BloomStrength=UI.BloomStrength(\"Reduced\")"
         ]
       },
       "help_body": {
@@ -1317,7 +1045,7 @@
       },
       "help_entry_id": "help_SBloom",
       "help_reachable_without_actuating": true,
-      "help_target_id": "SBloom_q",
+      "help_target_id": "SBloom_l",
       "home": "visuals",
       "home_label": "Visuals",
       "i18n_literals": {
@@ -1349,20 +1077,20 @@
         },
         "painter_token": "ToUpperInvariant",
         "render": {
-          "expression": "I18n.Tr(\"Full\".ToUpperInvariant())",
+          "expression": "I18n.Tr(\"Reduced\".ToUpperInvariant())",
           "extracted_from": null,
           "label": null,
           "label_source": null,
           "not_constant_because": null,
-          "text": "FULL",
+          "text": "REDUCED",
           "text_source": null
         },
-        "stored": "Full",
+        "stored": "Reduced",
         "value": null
       },
       "reset_call": {
         "args": [
-          "\"Full\""
+          "\"Reduced\""
         ],
         "server": null,
         "writer": "MapPhysicalColorPatch.BloomStrengthSetting.Set(string level)"
@@ -1375,10 +1103,10 @@
           "Off"
         ],
         "canonical_source": "Plugin.cs:10464-10468 BloomStrengthSetting.Level",
-        "expression": "\"Full\"",
+        "expression": "\"Reduced\"",
         "independent_of_painted": true,
         "kind": "canonical_id",
-        "painted_value": "FULL",
+        "painted_value": "REDUCED",
         "type": "string",
         "writer_value_param": "string"
       },
@@ -1411,7 +1139,7 @@
       },
       "help_entry_id": "help_SBugBtn",
       "help_reachable_without_actuating": true,
-      "help_target_id": "SBugBtn_q",
+      "help_target_id": "SBugBtn_l",
       "home": "ingame",
       "home_label": "In game",
       "i18n_literals": {
@@ -1479,7 +1207,7 @@
       },
       "help_entry_id": "help_SCT",
       "help_reachable_without_actuating": true,
-      "help_target_id": "SCT_q",
+      "help_target_id": "SCT_l",
       "home": "privacy",
       "home_label": "Privacy & account",
       "i18n_literals": {
@@ -1565,7 +1293,7 @@
       },
       "help_entry_id": "help_SChatTtl",
       "help_reachable_without_actuating": true,
-      "help_target_id": "SChatTtl_q",
+      "help_target_id": "SChatTtl_l",
       "home": "chatmail",
       "home_label": "Chat & mail",
       "i18n_literals": {
@@ -1644,10 +1372,10 @@
       "bulk_reset": true,
       "config": {
         "lane": [
-          "ChromaticAberrationEnabled=UI.ChromaticAberrationEnabled(true)"
+          "ChromaticAberrationEnabled=UI.ChromaticAberrationEnabled(false)"
         ],
         "pin": [
-          "ChromaticAberrationEnabled=UI.ChromaticAberrationEnabled(true)"
+          "ChromaticAberrationEnabled=UI.ChromaticAberrationEnabled(false)"
         ]
       },
       "help_body": {
@@ -1657,7 +1385,7 @@
       },
       "help_entry_id": "help_SChromAb",
       "help_reachable_without_actuating": true,
-      "help_target_id": "SChromAb_q",
+      "help_target_id": "SChromAb_l",
       "home": "visuals",
       "home_label": "Visuals",
       "i18n_literals": {
@@ -1684,12 +1412,12 @@
           "via": "handle",
           "writer": "SetText"
         },
-        "painter_token": "ON",
-        "value": "ON"
+        "painter_token": "OFF",
+        "value": "OFF"
       },
       "reset_call": {
         "args": [
-          "true"
+          "false"
         ],
         "server": null,
         "writer": "MapPhysicalColorPatch.ChromaticAberrationSetting.Set(bool)"
@@ -1698,10 +1426,10 @@
       "reset_operand": {
         "canonical_set": null,
         "canonical_source": null,
-        "expression": "true",
+        "expression": "false",
         "independent_of_painted": true,
         "kind": "bool",
-        "painted_value": "ON",
+        "painted_value": "OFF",
         "type": "bool",
         "writer_value_param": "bool"
       },
@@ -1735,7 +1463,7 @@
       },
       "help_entry_id": "help_SCursor",
       "help_reachable_without_actuating": true,
-      "help_target_id": "SCursor_q",
+      "help_target_id": "SCursor_l",
       "home": "visuals",
       "home_label": "Visuals",
       "i18n_literals": {
@@ -1835,7 +1563,7 @@
       },
       "help_entry_id": "help_SDBtn",
       "help_reachable_without_actuating": true,
-      "help_target_id": "SDR_q",
+      "help_target_id": "SDR_l",
       "home": "privacy",
       "home_label": "Privacy & account",
       "i18n_literals": {
@@ -1905,7 +1633,7 @@
       },
       "help_entry_id": "help_SDCBtn",
       "help_reachable_without_actuating": true,
-      "help_target_id": "SDR_q",
+      "help_target_id": "SDR_l",
       "home": "privacy",
       "home_label": "Privacy & account",
       "i18n_literals": {
@@ -1975,7 +1703,7 @@
       },
       "help_entry_id": "help_SDXBtn",
       "help_reachable_without_actuating": true,
-      "help_target_id": "SDR_q",
+      "help_target_id": "SDR_l",
       "home": "privacy",
       "home_label": "Privacy & account",
       "i18n_literals": {
@@ -2045,7 +1773,7 @@
       },
       "help_entry_id": "help_SDateFmt",
       "help_reachable_without_actuating": true,
-      "help_target_id": "SDateFmt_q",
+      "help_target_id": "SDateFmt_l",
       "home": "langmenus",
       "home_label": "Language & menus",
       "i18n_literals": {
@@ -2131,7 +1859,7 @@
       },
       "help_entry_id": "help_SDeepIdle",
       "help_reachable_without_actuating": true,
-      "help_target_id": "SDeepIdle_q",
+      "help_target_id": "SDeepIdle_l",
       "home": "perf",
       "home_label": "Performance",
       "i18n_literals": {
@@ -2208,7 +1936,7 @@
       },
       "help_entry_id": "help_SDmgNum",
       "help_reachable_without_actuating": true,
-      "help_target_id": "SDmgNum_q",
+      "help_target_id": "SDmgNum_l",
       "home": "ingame",
       "home_label": "In game",
       "i18n_literals": {
@@ -2287,7 +2015,7 @@
       },
       "help_entry_id": "help_SEBtn",
       "help_reachable_without_actuating": true,
-      "help_target_id": "SEBtn_q",
+      "help_target_id": "SEBtn_l",
       "home": "ingame",
       "home_label": "In game",
       "i18n_literals": {
@@ -2356,7 +2084,7 @@
       },
       "help_entry_id": "help_SFPS",
       "help_reachable_without_actuating": true,
-      "help_target_id": "SFPS_q",
+      "help_target_id": "SFPS_l",
       "home": "perf",
       "home_label": "Performance",
       "i18n_literals": {
@@ -2436,7 +2164,7 @@
       },
       "help_entry_id": "help_SFPSCap",
       "help_reachable_without_actuating": true,
-      "help_target_id": "SFPSCap_q",
+      "help_target_id": "SFPSCap_l",
       "home": "perf",
       "home_label": "Performance",
       "i18n_literals": {
@@ -2516,7 +2244,7 @@
       },
       "help_entry_id": "help_SHeavyFont",
       "help_reachable_without_actuating": true,
-      "help_target_id": "SHeavyFont_q",
+      "help_target_id": "SHeavyFont_l",
       "home": "langmenus",
       "home_label": "Language & menus",
       "i18n_literals": {
@@ -2599,7 +2327,7 @@
       },
       "help_entry_id": "help_SHpPrec",
       "help_reachable_without_actuating": true,
-      "help_target_id": "SHpPrec_q",
+      "help_target_id": "SHpPrec_l",
       "home": "ingame",
       "home_label": "In game",
       "i18n_literals": {
@@ -2686,7 +2414,7 @@
       },
       "help_entry_id": "help_SIgChat",
       "help_reachable_without_actuating": true,
-      "help_target_id": "SIgChat_q",
+      "help_target_id": "SIgChat_l",
       "home": "chatmail",
       "home_label": "Chat & mail",
       "i18n_literals": {
@@ -2772,7 +2500,7 @@
       },
       "help_entry_id": "help_SInactiveLb",
       "help_reachable_without_actuating": true,
-      "help_target_id": "SInactiveLb_q",
+      "help_target_id": "SInactiveLb_l",
       "home": "langmenus",
       "home_label": "Language & menus",
       "i18n_literals": {
@@ -2850,7 +2578,7 @@
       },
       "help_entry_id": "help_SInfoOpen",
       "help_reachable_without_actuating": true,
-      "help_target_id": "SInfoOpen_q",
+      "help_target_id": "SInfoOpen_l",
       "home": "langmenus",
       "home_label": "Language & menus",
       "i18n_literals": {
@@ -2919,7 +2647,7 @@
       },
       "help_entry_id": "help_SInpOv",
       "help_reachable_without_actuating": true,
-      "help_target_id": "SInpOv_q",
+      "help_target_id": "SInpOv_l",
       "home": "ingame",
       "home_label": "In game",
       "i18n_literals": {
@@ -2999,7 +2727,7 @@
       },
       "help_entry_id": "help_SLagNotice",
       "help_reachable_without_actuating": true,
-      "help_target_id": "SLagNotice_q",
+      "help_target_id": "SLagNotice_l",
       "home": "ingame",
       "home_label": "In game",
       "i18n_literals": {
@@ -3079,7 +2807,7 @@
       },
       "help_entry_id": "help_SLang",
       "help_reachable_without_actuating": true,
-      "help_target_id": "SLang_q",
+      "help_target_id": "SLang_l",
       "home": "langmenus",
       "home_label": "Language & menus",
       "i18n_literals": {
@@ -3188,7 +2916,7 @@
       },
       "help_entry_id": "help_SLight",
       "help_reachable_without_actuating": true,
-      "help_target_id": "SLight_q",
+      "help_target_id": "SLight_l",
       "home": "visuals",
       "home_label": "Visuals",
       "i18n_literals": {
@@ -3269,7 +2997,7 @@
       },
       "help_entry_id": "help_SMailBlocked",
       "help_reachable_without_actuating": true,
-      "help_target_id": "SMailBlocked_q",
+      "help_target_id": "SMailBlocked_l",
       "home": "chatmail",
       "home_label": "Chat & mail",
       "i18n_literals": {
@@ -3335,7 +3063,7 @@
       },
       "help_entry_id": "help_SMailFrom",
       "help_reachable_without_actuating": true,
-      "help_target_id": "SMailFrom_q",
+      "help_target_id": "SMailFrom_l",
       "home": "chatmail",
       "home_label": "Chat & mail",
       "i18n_literals": {
@@ -3415,7 +3143,7 @@
       },
       "help_entry_id": "help_SMailRelay",
       "help_reachable_without_actuating": true,
-      "help_target_id": "SMailRelay_q",
+      "help_target_id": "SMailRelay_l",
       "home": "chatmail",
       "home_label": "Chat & mail",
       "i18n_literals": {
@@ -3495,7 +3223,7 @@
       },
       "help_entry_id": "help_SMenuMus",
       "help_reachable_without_actuating": true,
-      "help_target_id": "SMenuMus_q",
+      "help_target_id": "SMenuMus_l",
       "home": "sound",
       "home_label": "Sound",
       "i18n_literals": {
@@ -3582,7 +3310,7 @@
       },
       "help_entry_id": "help_SMusCredit",
       "help_reachable_without_actuating": true,
-      "help_target_id": "SMusCredit_q",
+      "help_target_id": "SMusCredit_l",
       "home": "sound",
       "home_label": "Sound",
       "i18n_literals": {
@@ -3662,7 +3390,7 @@
       },
       "help_entry_id": "help_SMuteBg",
       "help_reachable_without_actuating": true,
-      "help_target_id": "SMuteBg_q",
+      "help_target_id": "SMuteBg_l",
       "home": "sound",
       "home_label": "Sound",
       "i18n_literals": {
@@ -3742,7 +3470,7 @@
       },
       "help_entry_id": "help_SNT",
       "help_reachable_without_actuating": true,
-      "help_target_id": "SNT_q",
+      "help_target_id": "SNT_l",
       "home": "chatmail",
       "home_label": "Chat & mail",
       "i18n_literals": {
@@ -3822,7 +3550,7 @@
       },
       "help_entry_id": "help_SPColor",
       "help_reachable_without_actuating": true,
-      "help_target_id": "SPColor_q",
+      "help_target_id": "SPColor_l",
       "home": "visuals",
       "home_label": "Visuals",
       "i18n_literals": {
@@ -3901,7 +3629,7 @@
       },
       "help_entry_id": "help_SPcAnn",
       "help_reachable_without_actuating": true,
-      "help_target_id": "SPcAnn_q",
+      "help_target_id": "SPcAnn_l",
       "home": "privacy",
       "home_label": "Privacy & account",
       "i18n_literals": {
@@ -3985,7 +3713,7 @@
       },
       "help_entry_id": "help_SPcDnc",
       "help_reachable_without_actuating": true,
-      "help_target_id": "SPcDnc_q",
+      "help_target_id": "SPcDnc_l",
       "home": "privacy",
       "home_label": "Privacy & account",
       "i18n_literals": {
@@ -4075,7 +3803,7 @@
       },
       "help_entry_id": "help_SPcPre",
       "help_reachable_without_actuating": true,
-      "help_target_id": "SPcPre_q",
+      "help_target_id": "SPcPre_l",
       "home": "privacy",
       "home_label": "Privacy & account",
       "i18n_literals": {
@@ -4160,7 +3888,7 @@
       },
       "help_entry_id": "help_SPcPub",
       "help_reachable_without_actuating": true,
-      "help_target_id": "SPcPub_q",
+      "help_target_id": "SPcPub_l",
       "home": "privacy",
       "home_label": "Privacy & account",
       "i18n_literals": {
@@ -4244,7 +3972,7 @@
       },
       "help_entry_id": "help_SPcTrd",
       "help_reachable_without_actuating": true,
-      "help_target_id": "SPcTrd_q",
+      "help_target_id": "SPcTrd_l",
       "home": "privacy",
       "home_label": "Privacy & account",
       "i18n_literals": {
@@ -4327,7 +4055,7 @@
       },
       "help_entry_id": "help_SPerfH",
       "help_reachable_without_actuating": true,
-      "help_target_id": "SPerfH_q",
+      "help_target_id": "SPerfH_l",
       "home": "perf",
       "home_label": "Performance",
       "i18n_literals": {
@@ -4399,7 +4127,7 @@
       },
       "help_entry_id": "help_SPerf_BulletCap",
       "help_reachable_without_actuating": true,
-      "help_target_id": "SPerf_BulletCap_q",
+      "help_target_id": "SPerf_BulletCap_l",
       "home": "perf",
       "home_label": "Performance",
       "i18n_literals": {
@@ -4485,7 +4213,7 @@
       },
       "help_entry_id": "help_SPerf_EdgeBn",
       "help_reachable_without_actuating": true,
-      "help_target_id": "SPerf_EdgeBn_q",
+      "help_target_id": "SPerf_EdgeBn_l",
       "home": "perf",
       "home_label": "Performance",
       "i18n_literals": {
@@ -4571,7 +4299,7 @@
       },
       "help_entry_id": "help_SPerf_HitSnd",
       "help_reachable_without_actuating": true,
-      "help_target_id": "SPerf_HitSnd_q",
+      "help_target_id": "SPerf_HitSnd_l",
       "home": "perf",
       "home_label": "Performance",
       "i18n_literals": {
@@ -4657,7 +4385,7 @@
       },
       "help_entry_id": "help_SPerf_Master",
       "help_reachable_without_actuating": true,
-      "help_target_id": "SPerf_Master_q",
+      "help_target_id": "SPerf_Master_l",
       "home": "perf",
       "home_label": "Performance",
       "i18n_literals": {
@@ -4743,7 +4471,7 @@
       },
       "help_entry_id": "help_SPerf_Menu",
       "help_reachable_without_actuating": true,
-      "help_target_id": "SPerf_Menu_q",
+      "help_target_id": "SPerf_Menu_l",
       "home": "perf",
       "home_label": "Performance",
       "i18n_literals": {
@@ -4829,7 +4557,7 @@
       },
       "help_entry_id": "help_SPerf_OOB",
       "help_reachable_without_actuating": true,
-      "help_target_id": "SPerf_OOB_q",
+      "help_target_id": "SPerf_OOB_l",
       "home": "perf",
       "home_label": "Performance",
       "i18n_literals": {
@@ -4915,7 +4643,7 @@
       },
       "help_entry_id": "help_SPerf_PoolInit",
       "help_reachable_without_actuating": true,
-      "help_target_id": "SPerf_PoolInit_q",
+      "help_target_id": "SPerf_PoolInit_l",
       "home": "perf",
       "home_label": "Performance",
       "i18n_literals": {
@@ -5001,7 +4729,7 @@
       },
       "help_entry_id": "help_SPerf_Stun",
       "help_reachable_without_actuating": true,
-      "help_target_id": "SPerf_Stun_q",
+      "help_target_id": "SPerf_Stun_l",
       "home": "perf",
       "home_label": "Performance",
       "i18n_literals": {
@@ -5087,7 +4815,7 @@
       },
       "help_entry_id": "help_SPing",
       "help_reachable_without_actuating": true,
-      "help_target_id": "SPing_q",
+      "help_target_id": "SPing_l",
       "home": "ingame",
       "home_label": "In game",
       "i18n_literals": {
@@ -5163,7 +4891,7 @@
       },
       "help_entry_id": "help_SPortal",
       "help_reachable_without_actuating": true,
-      "help_target_id": "SPortal_q",
+      "help_target_id": "SPortal_l",
       "home": "langmenus",
       "home_label": "Language & menus",
       "i18n_literals": {
@@ -5227,7 +4955,7 @@
       },
       "help_entry_id": "help_SPrefSC",
       "help_reachable_without_actuating": true,
-      "help_target_id": "SPrefSC_q",
+      "help_target_id": "SPrefSC_l",
       "home": "ingame",
       "home_label": "In game",
       "i18n_literals": {
@@ -5342,7 +5070,7 @@
       },
       "help_entry_id": "help_SShad",
       "help_reachable_without_actuating": true,
-      "help_target_id": "SShad_q",
+      "help_target_id": "SShad_l",
       "home": "visuals",
       "home_label": "Visuals",
       "i18n_literals": {
@@ -5414,10 +5142,10 @@
       "bulk_reset": true,
       "config": {
         "lane": [
-          "ScreenShakeStrength=UI.ScreenShakeStrength(\"Full\")"
+          "ScreenShakeStrength=UI.ScreenShakeStrength(\"Off\")"
         ],
         "pin": [
-          "ScreenShakeStrength=UI.ScreenShakeStrength(\"Full\")"
+          "ScreenShakeStrength=UI.ScreenShakeStrength(\"Off\")"
         ]
       },
       "help_body": {
@@ -5427,12 +5155,12 @@
       },
       "help_entry_id": "help_SShake",
       "help_reachable_without_actuating": true,
-      "help_target_id": "SShake_q",
+      "help_target_id": "SShake_l",
       "home": "visuals",
       "home_label": "Visuals",
       "i18n_literals": {
         "option_words": [],
-        "reason": "Reduced keeps the hit feedback without the camera motion",
+        "reason": "Off stops the screen shake and touches no other hit effect",
         "state_words": []
       },
       "key": "SShake",
@@ -5441,7 +5169,7 @@
         "pin",
         "lane"
       ],
-      "reason": "Reduced keeps the hit feedback without the camera motion",
+      "reason": "Off stops the screen shake and touches no other hit effect",
       "recommendation": {
         "kind": "painted_runtime",
         "new_i18n_key": false,
@@ -5456,20 +5184,20 @@
         },
         "painter_token": "ToUpperInvariant",
         "render": {
-          "expression": "I18n.Tr(\"Full\".ToUpperInvariant())",
+          "expression": "I18n.Tr(\"Off\".ToUpperInvariant())",
           "extracted_from": null,
           "label": null,
           "label_source": null,
           "not_constant_because": null,
-          "text": "FULL",
+          "text": "OFF",
           "text_source": null
         },
-        "stored": "Full",
+        "stored": "Off",
         "value": null
       },
       "reset_call": {
         "args": [
-          "\"Full\""
+          "\"Off\""
         ],
         "server": null,
         "writer": "ScreenshakerDisablePatch.Set(string level)"
@@ -5482,10 +5210,10 @@
           "Off"
         ],
         "canonical_source": "PerfPatches.cs:637-640 ScreenshakerDisablePatch.Level",
-        "expression": "\"Full\"",
+        "expression": "\"Off\"",
         "independent_of_painted": true,
         "kind": "canonical_id",
-        "painted_value": "FULL",
+        "painted_value": "OFF",
         "type": "string",
         "writer_value_param": "string"
       },
@@ -5519,7 +5247,7 @@
       },
       "help_entry_id": "help_SShowDc",
       "help_reachable_without_actuating": true,
-      "help_target_id": "SShowDc_q",
+      "help_target_id": "SShowDc_l",
       "home": "privacy",
       "home_label": "Privacy & account",
       "i18n_literals": {
@@ -5634,7 +5362,7 @@
       },
       "help_entry_id": "help_STrail",
       "help_reachable_without_actuating": true,
-      "help_target_id": "STrail_q",
+      "help_target_id": "STrail_l",
       "home": "visuals",
       "home_label": "Visuals",
       "i18n_literals": {

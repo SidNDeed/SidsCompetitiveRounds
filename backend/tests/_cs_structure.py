@@ -143,7 +143,7 @@ def _string_end(src: str, i: int) -> int:
     (`$@` / `@$`) strings and char literals. Interpolation holes are walked
     rather than skipped, because a hole may contain further literals - this
     repository has `$"...{(chan == null ? "null" : $"...")}..."` at
-    `plugin/ApiClient.cs:5608`, and a scanner that stops at the first quote
+    `plugin/ApiClient.cs:9742`, and a scanner that stops at the first quote
     ends the outer string in the middle of the expression.
     """
     n = len(src)

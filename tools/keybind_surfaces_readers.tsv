@@ -1,9 +1,9 @@
 # tools/keybind_surfaces.py readers (fix pass 2 H1): file	member	root reads	digest	role	via (consumers, self, - for none)	note
-CompetitiveUI.cs	DrawChatInput	2	4be333f13d21acf3	input	-	matches the ChatOpen and ChatOverlayMode key events; decides behaviour, names nothing
-CompetitiveUI.cs	DrawDanceWheel	3	a3b6dcb6d2012b67	input	-	the DanceWheel key event and held state open and keep the wheel; the hint it shows is the KeybindRowFace site of this member
+CompetitiveUI.cs	DrawChatInput	2	05af05568552304d	input	-	matches the ChatOpen and ChatOverlayMode key events; decides behaviour, names nothing
+CompetitiveUI.cs	DrawDanceWheel	3	6fe99bd74907d165	input	-	the DanceWheel key event and held state open and keep the wheel; the hint it shows is the KeybindRowFace site of this member
 CompetitiveUI.cs	DrawInputOverlay	7	86fd3e02f1ba9af3	display	self	lights each overlay cap while its bound source is held; the cap labels are this member's KeybindOverlayCap site
-CompetitiveUI.cs	DrawQuickChat	3	6ea6e40bf85a9330	input	-	the QuickChat key event and held state open and keep the wheel; the hint it shows is the KeybindRowFace site of this member
-CompetitiveUI.cs	Tick	1	ad1b283fd6ec5433	input	-	a ChatChannel tap cycles the chat send channel
+CompetitiveUI.cs	DrawQuickChat	3	3eb5b944bf20f936	input	-	the QuickChat key event and held state open and keep the wheel; the hint it shows is the KeybindRowFace site of this member
+CompetitiveUI.cs	Tick	1	ffd70830cb5e9fb6	input	-	a ChatChannel tap cycles the chat send channel (the ban page tick it also calls reads no binding)
 GameStateWatcher.cs	TickInputSampling	7	bdfd66699fcf5abb	input	-	achievement input sampling: counts bound-row edges, renders nothing
 GameStateWatcher.cs	UnionActed	1	5a329bea5d0ea936	input	-	achievement input: whether a union of bound rows acted, renders nothing
 InfoViz.cs	Fill	1	69fb7fdb2ba78913	producer	-	the keyboard guide's cap colour: the board role of the bindings now (fix pass 4 M2: no swallow, a failure fails the guide's build)
@@ -48,9 +48,9 @@ Keybinds.cs	VanillaDown	1	fc5fb132e2f70929	input	-	the vanilla input hook's edge
 Keybinds.cs	VanillaHeld	1	e7f3f9a61c1c784b	input	-	the vanilla input hook's held read
 Keybinds.cs	Write	3	fba55cff50524b42	registry	-	the one writer
 NativeUI.Keybinds.cs	KeybindKeyName	4	2f5fd09b0543b031	producer	-	a key's face
-NativeUI.Keybinds.cs	KeybindPaintRow	1	befb2074ef840355	display	self	colours a Controls row's face red while its bound mouse button is unreadable; the face text is this member's KeybindRowFace site
+NativeUI.Keybinds.cs	KeybindPaintRow	1	d530dd4705735b97	display	self	colours a Controls row's face red while its bound mouse button is unreadable; the face text is this member's KeybindRowFace site
 NativeUI.Keybinds.cs	KeybindResetRow	1	341c4e67f56f8f47	registry	-	the Controls row's reset button handler: the per-row reset writer; the row repaints from the revision
 NativeUI.Keybinds.cs	KeybindRowFace	1	8ad08b4f28d18909	producer	-	a row's face
 Plugin.cs	Prefix#26	1	18f21d2b9e197860	input	-	MapSkinCycle held: the manual map-art cycle
-Plugin.cs	Update#2	1	33eecebb712ae429	input	-	MenuToggle edge: opens the menu
+Plugin.cs	Update#2	1	0948c84fbe8e47ed	input	-	MenuToggle edge: opens the menu
 TabStatsOverlay.cs	Draw	1	b2a9c72a08978a83	input	-	Scoreboard held: the overlay shows while the key is held; its hint is the EnsureLocaleStrings site

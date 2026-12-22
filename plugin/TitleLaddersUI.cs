@@ -77,7 +77,8 @@ namespace CompetitiveRounds
         private static readonly Color C_BUY_OFF = new Color(0.25f, 0.25f, 0.28f, 0.8f);
         private static readonly Color C_BUY_OFF_TXT = new Color(0.55f, 0.55f, 0.6f);
         private static readonly Color C_WEAR = new Color(0.3f, 0.3f, 0.5f, 0.9f);
-        private static readonly Color C_WORN = new Color(0.2f, 0.55f, 0.2f, 0.95f);
+        // FIX 1 M5: 0.18, 0.5, 0.18 (was 0.2, 0.55, 0.2, where its white "In use" read 4.41 to 1): 5.14 on a tier row
+        private static readonly Color C_WORN = new Color(0.18f, 0.5f, 0.18f, 0.95f);
 
         // The catalogue is 32 ladders of five tiers. Both pools are built past
         // that so a catalogue that grows renders whole. A ladder the entry pool
@@ -101,6 +102,8 @@ namespace CompetitiveRounds
             public bool enabled;   // the button's PAINTED state: the row yields to it only while enabled
             public string line;    // the entry's CURRENT binding - every callback reads this, never a captured line (#265)
             public string sig;     // the last decision logged for this entry, so the log fires on change only
+            public string sku;     // SETTINGS-R4 H1: the SKU the painted button buys (null: nothing to buy)
+            public int price;      // and the price painted beside it
         }
 
         /// <summary>One tier row of the dropdown.</summary>
@@ -179,7 +182,7 @@ namespace CompetitiveRounds
             subHeader = UIFactory.CreatePanel("TLHead", container, new Color(0f, 0f, 0f, 0f));
             UIFactory.AddHLG(subHeader, spacing: 10, padL: 10, padR: 10, padT: 4, padB: 0, forceExpandH: true);
             UIFactory.AddLE(subHeader, prefH: 30, flexH: 0);
-            var headTxt = UIFactory.CreateText("TLHeadT", subHeader.transform, I18n.Tr("Title Ladders"), 16f, C_GOLD,
+            var headTxt = UIFactory.CreateText("TLHeadT", subHeader.transform, I18n.Tr("Title Ladders"), 16f, NativeUI.OnSurface(C_GOLD, ReadableColorRules.Background),
                 UIFactory.AlignMidLeft, sizeDelta: new Vector2(900, 26));
             UIFactory.SetBold(headTxt, true);
             UIFactory.FitOneLine(headTxt);
@@ -191,7 +194,7 @@ namespace CompetitiveRounds
             noteRow = UIFactory.CreatePanel("TLNote", container, C_PANEL);
             UIFactory.AddHLG(noteRow, spacing: 10, padL: 10, padR: 10, padT: 6, padB: 6, forceExpandH: true);
             UIFactory.AddLE(noteRow, prefH: 44, flexH: 0);
-            txtNote = UIFactory.CreateText("TLNoteT", noteRow.transform, "", 15f, C_LABEL,
+            txtNote = UIFactory.CreateText("TLNoteT", noteRow.transform, "", 15f, NativeUI.OnSurface(C_LABEL, ReadableSurfaces.Model(ReadableSurfaces.ShopRow)),
                 UIFactory.AlignMidLeft, sizeDelta: new Vector2(900, 30));
             UIFactory.SetBold(txtNote, true);
             UIFactory.FitOneLine(txtNote);
@@ -223,23 +226,23 @@ namespace CompetitiveRounds
             info.AddComponent<RectTransform>();
             UIFactory.AddVLG(info, spacing: 0);
             UIFactory.AddLE(info, flexW: 1);
-            e.txtName = UIFactory.CreateText($"tln{idx}", info.transform, "", 17f, C_WHITE,
+            e.txtName = UIFactory.CreateText($"tln{idx}", info.transform, "", 17f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.Model(ReadableSurfaces.ShopRow)),
                 UIFactory.AlignMidLeft, sizeDelta: new Vector2(500, 22));
             UIFactory.SetBold(e.txtName, true);
             UIFactory.FitOneLine(e.txtName);
-            e.txtDesc = UIFactory.CreateText($"tld{idx}", info.transform, "", 13f, C_DIM,
+            e.txtDesc = UIFactory.CreateText($"tld{idx}", info.transform, "", 13f, NativeUI.OnSurface(C_DIM, ReadableSurfaces.Model(ReadableSurfaces.ShopRow)),   // FIX 1 M5: until its paint
                 UIFactory.AlignMidLeft, sizeDelta: new Vector2(500, 18));
             UIFactory.SetBold(e.txtDesc, true);
             UIFactory.FitOneLine(e.txtDesc);
 
-            e.txtPrice = UIFactory.CreateText($"tlp{idx}", e.root.transform, "", 17f, C_GOLD,
+            e.txtPrice = UIFactory.CreateText($"tlp{idx}", e.root.transform, "", 17f, NativeUI.OnSurface(C_GOLD, ReadableSurfaces.Model(ReadableSurfaces.ShopRow)),
                 UIFactory.AlignMidRight, sizeDelta: new Vector2(120, 30));
             UIFactory.SetBold(e.txtPrice, true);
 
             // 100 wide where the Shop's Buy is 80: this label can also read
             // Upgrade or Maxed, and the longest translations need the room.
-            e.btn = UIFactory.CreateButton($"tlb{idx}", e.root.transform, I18n.Tr("Buy"), 14f, C_WHITE, C_BUY,
-                () => OnActionClicked(e.line), sizeDelta: new Vector2(100, 28));
+            e.btn = UIFactory.CreateButton($"tlb{idx}", e.root.transform, I18n.Tr("Buy"), 14f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(ReadableSurfaces.Model(ReadableSurfaces.ShopRow), C_BUY.r, C_BUY.g, C_BUY.b, C_BUY.a)), C_BUY,
+                () => OnActionClicked(e.line, e.sku, e.price), sizeDelta: new Vector2(100, 28));
             UIFactory.AddLE(e.btn, prefW: 100, prefH: 28, flexW: 0, flexH: 0);
             e.btnTxt = UIFactory.GetButtonText(e.btn);
             UIFactory.FitOneLine(e.btnTxt);
@@ -258,11 +261,11 @@ namespace CompetitiveRounds
             UIFactory.AddVLG(drop, spacing: DROP_GAP, padL: 24, padR: 10, padT: 8, padB: 8);
             UIFactory.AddLE(drop, prefH: 200, flexH: 0);
 
-            dropCond = UIFactory.CreateText("Cond", drop.transform, "", 15f, C_WHITE,
+            dropCond = UIFactory.CreateText("Cond", drop.transform, "", 15f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.Model(ReadableSurfaces.LadderDrop)),
                 UIFactory.AlignMidLeft, sizeDelta: new Vector2(870, DROP_HEAD));
             UIFactory.SetBold(dropCond, true);
             UIFactory.FitOneLine(dropCond);
-            dropProgress = UIFactory.CreateText("Prog", drop.transform, "", 14f, C_LABEL,
+            dropProgress = UIFactory.CreateText("Prog", drop.transform, "", 14f, NativeUI.OnSurface(C_LABEL, ReadableSurfaces.Model(ReadableSurfaces.LadderDrop)),
                 UIFactory.AlignMidLeft, sizeDelta: new Vector2(870, DROP_LINE));
             UIFactory.SetBold(dropProgress, true);
             UIFactory.FitOneLine(dropProgress);
@@ -276,7 +279,7 @@ namespace CompetitiveRounds
             dropRows = new TierRow[MAX_RUNGS];
             for (int i = 0; i < MAX_RUNGS; i++) dropRows[i] = BuildTierRow(list.transform, i);
 
-            dropMsg = UIFactory.CreateText("Msg", drop.transform, "", 14f, C_LABEL,
+            dropMsg = UIFactory.CreateText("Msg", drop.transform, "", 14f, NativeUI.OnSurface(C_LABEL, ReadableSurfaces.Model(ReadableSurfaces.LadderDrop)),
                 UIFactory.AlignMidLeft, sizeDelta: new Vector2(870, DROP_LINE));
             UIFactory.SetBold(dropMsg, true);
             UIFactory.FitOneLine(dropMsg);
@@ -289,20 +292,20 @@ namespace CompetitiveRounds
             tr.root = UIFactory.CreatePanel($"TLT{idx}", parent, C_CARD);
             UIFactory.AddHLG(tr.root, spacing: 10, padL: 10, padR: 10, padT: 4, padB: 4, forceExpandH: true);
             UIFactory.AddLE(tr.root, prefH: DROP_ROW - DROP_GAP, flexH: 0);
-            tr.txtTier = UIFactory.CreateText("Ti", tr.root.transform, "", 15f, C_LABEL,
+            tr.txtTier = UIFactory.CreateText("Ti", tr.root.transform, "", 15f, NativeUI.OnSurface(C_LABEL, ReadableSurfaces.Model(ReadableSurfaces.LadderDropRow)),
                 UIFactory.AlignMidLeft, sizeDelta: new Vector2(80, 26));
             UIFactory.SetBold(tr.txtTier, true);
             UIFactory.FitOneLine(tr.txtTier);
-            tr.txtName = UIFactory.CreateText("Nm", tr.root.transform, "", 17f, C_WHITE,
+            tr.txtName = UIFactory.CreateText("Nm", tr.root.transform, "", 17f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.Model(ReadableSurfaces.LadderDropRow)),
                 UIFactory.AlignMidLeft, sizeDelta: new Vector2(260, 26));
             UIFactory.SetBold(tr.txtName, true);
             UIFactory.FitOneLine(tr.txtName);
             UIFactory.SetFlexW((tr.txtName as Component)?.gameObject, 1f);
-            tr.txtReq = UIFactory.CreateText("Rq", tr.root.transform, "", 15f, C_LABEL,
+            tr.txtReq = UIFactory.CreateText("Rq", tr.root.transform, "", 15f, NativeUI.OnSurface(C_LABEL, ReadableSurfaces.Model(ReadableSurfaces.LadderDropRow)),
                 UIFactory.AlignMidRight, sizeDelta: new Vector2(240, 26));
             UIFactory.SetBold(tr.txtReq, true);
             UIFactory.FitOneLine(tr.txtReq);
-            tr.txtState = UIFactory.CreateText("St", tr.root.transform, "", 14f, C_LABEL,
+            tr.txtState = UIFactory.CreateText("St", tr.root.transform, "", 14f, NativeUI.OnSurface(C_LABEL, ReadableSurfaces.Model(ReadableSurfaces.LadderDropRow)),
                 UIFactory.AlignMidRight, sizeDelta: new Vector2(130, 26));
             UIFactory.SetBold(tr.txtState, true);
             UIFactory.FitOneLine(tr.txtState);
@@ -312,7 +315,7 @@ namespace CompetitiveRounds
             slot.transform.SetParent(tr.root.transform, false);
             slot.AddComponent<RectTransform>();
             UIFactory.AddLE(slot, minW: 120, prefW: 120, prefH: 26, flexW: 0, flexH: 0);
-            tr.wearBtn = UIFactory.CreateButton($"TLW{idx}", slot.transform, I18n.Tr("Set Active"), 13f, C_WHITE, C_WEAR,
+            tr.wearBtn = UIFactory.CreateButton($"TLW{idx}", slot.transform, I18n.Tr("Set Active"), 13f, NativeUI.OnSurface(C_WHITE, ReadableSurfaces.On(ReadableSurfaces.Model(ReadableSurfaces.LadderDropRow), C_WEAR.r, C_WEAR.g, C_WEAR.b, C_WEAR.a)), C_WEAR,
                 () => OnWearClicked(tr), sizeDelta: new Vector2(120, 26));
             tr.wearTxt = UIFactory.GetButtonText(tr.wearBtn);
             UIFactory.FitOneLine(tr.wearTxt);
@@ -467,11 +470,21 @@ namespace CompetitiveRounds
             return null;
         }
 
+        /// <summary>SETTINGS-R4 H1: an entry's binding key - the line, the SKU
+        /// its button buys, the price shown and the enabled state. The settings
+        /// drive's witness g17 binds through this same function.</summary>
+        internal static string EntryKey(string line, string sku, int price, bool enabled)
+        {
+            return line + "|" + sku + "|" + price + "|" + enabled;
+        }
+
         /// <summary>The Buy / Upgrade button on an entry. It re-decides from
-        /// the answers in hand at CLICK time and buys only the rung that
-        /// decision names. ClickGuard is already applied inside CreateButton,
-        /// so nothing here re-claims it (#158).</summary>
-        private static void OnActionClicked(string lineId)
+        /// the answers in hand at CLICK time and buys only when that decision
+        /// still names the SKU and price the button was painted with (the
+        /// bound target, SETTINGS-R4 H1); a changed decision buys nothing and
+        /// says the price changed. ClickGuard is already applied inside
+        /// CreateButton, so nothing here re-claims it (#158).</summary>
+        private static void OnActionClicked(string lineId, string boundSku, int boundPrice)
         {
             var ln = FindLine(Board, lineId);
             if (ln == null) return;
@@ -484,9 +497,14 @@ namespace CompetitiveRounds
                 if (why != null) SetMsg(why, C_WARN);
                 return;
             }
+            if (d.TargetSku != boundSku || d.Price != boundPrice)
+            {
+                SetMsgRaw(I18n.Tr("<color=#FF8888>The price changed - check the new price and buy again.</color>"));
+                return;
+            }
             ApiClient.TitleLadderRung r = null;
             for (int i = 0; i < ln.rungs.Count; i++)
-                if (ln.rungs[i] != null && ln.rungs[i].sku == d.TargetSku) { r = ln.rungs[i]; break; }
+                if (ln.rungs[i] != null && ln.rungs[i].sku == boundSku) { r = ln.rungs[i]; break; }
             if (r == null) return;
             if (devBoard != null)
             {
@@ -518,8 +536,10 @@ namespace CompetitiveRounds
                 }
             };
             // The purchase statement is the ordinary Shop row's, byte for byte
-            // (NativeUI.CreateShopRow's non-music branch): one wire contract.
-            ApiClient.PurchaseItem(id, r.sku, pcb);   // non-music: no attestation (old contract)
+            // (NativeUI.CreateShopRow's buy button): one wire contract. Like the
+            // row's, it keeps the order of the page (shop fix 9, rules 1 and 2).
+            NativeUI.KeepShopOrder();
+            ApiClient.PurchaseItem(id, r.sku, pcb);
         }
 
         /// <summary>Set Active on an owned rung in the dropdown. The equip path
@@ -553,6 +573,7 @@ namespace CompetitiveRounds
             // sends `item_id` and its authentication fields and no name at
             // all, so this string never leaves the client.
             string wanted = r.name;
+            NativeUI.KeepShopOrder();   // shop fix 9 (rules 1 and 2): the title worn until now may stand among the cards
             ApiClient.SetActiveTitle(id, r.item_id, (ok, resp) =>
             {
                 equipInFlight = false;
@@ -621,7 +642,7 @@ namespace CompetitiveRounds
         {
             lastMsg = s;
             try { NativeUI.SetShopStatus(s ?? ""); } catch { }
-            if (dropMsg != null) UIFactory.SetTextRaw(dropMsg, s ?? "");
+            if (dropMsg != null) UIFactory.SetTextRaw(dropMsg, ReadableColorRules.Spans(s ?? "", ReadableSurfaces.Model(ReadableSurfaces.LadderDrop)));   // FIX 1 M5
             try { NativeUI.MarkDirty(); } catch { }
         }
 
@@ -747,7 +768,7 @@ namespace CompetitiveRounds
                         continue;
                     }
                     var ln = b.lines[li];
-                    e.line = ln.line;
+                    e.line = ln.line;   // SETTINGS-R4 H1: bound by PaintEntry below (line, sku, price, enabled)
                     e.root.SetActive(true);
                     e.root.transform.SetSiblingIndex(sibling++);
                     PaintEntry(e, ln);
@@ -777,12 +798,17 @@ namespace CompetitiveRounds
             // Name line: the Shop row's own shape - the name in its colour, a
             // grey parenthetical after it. Composed, so every part is
             // translated on its own and the whole is set raw (#298c).
-            string col = held != null ? NativeUI.ReadableNameColor(held.preview_color) : Hex(C_DIM);
+            // Bug report 470: the entry's texts are judged against the surface they stand on: the open
+            // entry's tint (its rung's colour times 0.35, ReadableSurfaces.LadderOpen), else the shop's row.
+            Color rung = RungColor(held);
+            string back = open ? ReadableSurfaces.ModelOf(ReadableSurfaces.LadderOpen, rung.r, rung.g, rung.b)
+                               : ReadableSurfaces.Model(ReadableSurfaces.ShopRow);
+            string col = held != null ? ReadableColorRules.Hex(held.preview_color, "#FFFFFF", back) : ReadableColorRules.Hex(Hex(C_DIM), null, back);
             int tiers = ln.max_tier;
             for (int i = 0; i < rungs.Count; i++) if (rungs[i].Tier > tiers) tiers = rungs[i].Tier;
             string hint = open ? I18n.Tr("click to close") : I18n.TrF("{0} tiers - click to see them all", tiers);
-            UIFactory.SetTextRaw(e.txtName,
-                $"<color={col}>{LadderName(ln.name ?? ln.line)}</color>  <color=#888>({hint})</color>");
+            UIFactory.SetTextRaw(e.txtName, ReadableColorRules.Spans(
+                $"<color={col}>{LadderName(ln.name ?? ln.line)}</color>  <color=#888>({hint})</color>", back));
 
             // Description line: the tier held (or none), then why the button
             // is disabled, or where the ladder stands at the top.
@@ -793,7 +819,7 @@ namespace CompetitiveRounds
                 ? I18n.Tr("Top of the ladder.")
                 : ReasonText(d, ln.unit);
             UIFactory.SetTextRaw(e.txtDesc, string.IsNullOrEmpty(detail) ? heldTxt : heldTxt + "  -  " + detail);
-            UIFactory.SetColor(e.txtDesc, d.Enabled || d.Label == TitleLadderRules.Label.Maxed ? C_LABEL : C_DIM);
+            UIFactory.SetColor(e.txtDesc, NativeUI.OnSurface(d.Enabled || d.Label == TitleLadderRules.Label.Maxed ? C_LABEL : C_DIM, back));
 
             // Price cell: the next tier's price where it is sold; where it is
             // earned instead, the count toward it; nothing at the top.
@@ -802,17 +828,24 @@ namespace CompetitiveRounds
             else if (d.Reason == TitleLadderRules.Reason.EarnedByPlay)
             {
                 UIFactory.SetTextRaw(e.txtPrice, $"{ln.games}/{d.Threshold}");
-                UIFactory.SetColor(e.txtPrice, C_LABEL);
+                UIFactory.SetColor(e.txtPrice, NativeUI.OnSurface(C_LABEL, back));
             }
             else
             {
                 UIFactory.SetTextRaw(e.txtPrice, $"{d.Price}g");
-                UIFactory.SetColor(e.txtPrice, d.Enabled ? C_GOLD : C_DIM);
+                UIFactory.SetColor(e.txtPrice, NativeUI.OnSurface(d.Enabled ? C_GOLD : C_DIM, back));
             }
             UIFactory.SetImageColor(e.root, open ? Dimmed(RungColor(held), 0.35f) : C_PANEL);
 
-            PaintAction(e.btn, e.btnTxt, d);
+            PaintAction(e.btn, e.btnTxt, d, back);
             e.enabled = d.Enabled;
+            // SETTINGS-R4 H1: the complete target the button shows - the line,
+            // the SKU the decision names, its price and whether it is enabled.
+            // A press held across a repaint that changes any of them does
+            // nothing; the callback buys this SKU or nothing.
+            e.sku = d.Enabled ? d.TargetSku : null;
+            e.price = d.Price;
+            PoolBinding.Bind(e.root, EntryKey(e.line, e.sku, e.price, e.enabled));
 
             string sig = $"held={d.Held} next={d.NextTier} label={d.Label} enabled={d.Enabled} reason={d.Reason} price={d.Price}";
             if (sig != e.sig)
@@ -822,13 +855,15 @@ namespace CompetitiveRounds
             }
         }
 
-        private static void PaintAction(GameObject btn, object txt, TitleLadderRules.Decision d)
+        private static void PaintAction(GameObject btn, object txt, TitleLadderRules.Decision d, string back)
         {
             if (btn == null) return;
             UIFactory.SetText(txt, ActionLabel(d));
-            UIFactory.SetColor(txt, d.Enabled ? C_WHITE : C_BUY_OFF_TXT);
+            Color bc = d.Enabled ? C_BUY : C_BUY_OFF;
+            // FIX 1 M5: the button's text is judged against the button on its entry (back, the entry's model)
+            UIFactory.SetColor(txt, NativeUI.OnSurface(d.Enabled ? C_WHITE : C_BUY_OFF_TXT, ReadableSurfaces.On(back, bc.r, bc.g, bc.b, bc.a)));
             UIFactory.SetBold(txt, true);
-            UIFactory.SetImageColor(btn, d.Enabled ? C_BUY : C_BUY_OFF);
+            UIFactory.SetImageColor(btn, bc);
             // Both input paths: Button.interactable AND the raw-poll
             // ClickHandler (#141), or a disabled button stays clickable.
             NativeUI.SetButtonInteractable(btn, d.Enabled);
@@ -870,10 +905,13 @@ namespace CompetitiveRounds
             string cond = !string.IsNullOrEmpty(ln.condition)
                 ? LadderName(ln.condition)
                 : I18n.Tr("Wear it and finish ranked series");
-            UIFactory.SetTextRaw(dropCond, cond + "   <color=#888>" + I18n.Tr("(only the ladder you are wearing counts)") + "</color>");
+            // FIX 1 M5: the dropdown's texts are judged against the dropdown (ReadableSurfaces.LadderDrop)
+            string pb = ReadableSurfaces.Model(ReadableSurfaces.LadderDrop);
+            UIFactory.SetTextRaw(dropCond, ReadableColorRules.Spans(cond + "   <color=#888>" + I18n.Tr("(only the ladder you are wearing counts)") + "</color>", pb));
+            UIFactory.SetColor(dropCond, NativeUI.OnSurface(C_WHITE, pb));
 
             UIFactory.SetTextRaw(dropProgress, ProgressText(ln, d));
-            UIFactory.SetColor(dropProgress, d.Held > 0 ? (d.NextTier == 0 ? C_GOLD : C_LABEL) : C_DIM);
+            UIFactory.SetColor(dropProgress, NativeUI.OnSurface(d.Held > 0 ? (d.NextTier == 0 ? C_GOLD : C_LABEL) : C_DIM, pb));
             UIFactory.SetFill(dropFill, TitleLadderRules.Progress(rungs, ln.games, d));
 
             // Every tier in order. The answer sends them in order; this sorts
@@ -897,11 +935,13 @@ namespace CompetitiveRounds
                 states.Add(st.ToString());
                 row.rung = r;
                 row.owned = rr.Owned;
+                PoolBinding.Bind(row.root, (r != null ? r.sku : null) + "|" + row.owned);   // SETTINGS-R4 H1: the rung and its owned state
                 row.root.SetActive(true);
                 shown++;
                 PaintTierRow(row, r, rr, st, listing, ln.unit);
             }
-            UIFactory.SetTextRaw(dropMsg, lastMsg ?? "");
+            UIFactory.SetTextRaw(dropMsg, ReadableColorRules.Spans(lastMsg ?? "", pb));
+            UIFactory.SetColor(dropMsg, NativeUI.OnSurface(C_LABEL, pb));
             UIFactory.SetPrefH(drop, DROP_PAD + DROP_HEAD + DROP_LINE + DROP_BAR + DROP_LINE
                                      + shown * DROP_ROW + 4 * DROP_GAP);
 
@@ -918,8 +958,14 @@ namespace CompetitiveRounds
         {
             UIFactory.SetTextRaw(row.txtTier, I18n.TrF("Tier {0}", r.tier));
             Color rc = RungColor(r);
+            // FIX 1 M5: a tier row's texts are judged against its row: the held tier's (its rung's colour times 0.45,
+            // ReadableSurfaces.LadderDropHeld), else the plain tier row (LadderDropRow), each on the dropdown
+            bool heldRow = st == TitleLadderRules.TierState.Current;
+            string back = heldRow ? ReadableSurfaces.ModelOf(ReadableSurfaces.LadderDropHeld, rc.r, rc.g, rc.b)
+                                  : ReadableSurfaces.Model(ReadableSurfaces.LadderDropRow);
+            UIFactory.SetColor(row.txtTier, NativeUI.OnSurface(C_LABEL, back));
             UIFactory.SetText(row.txtName, r.name ?? r.sku);
-            UIFactory.SetColor(row.txtName, rr.Owned ? Color.Lerp(rc, Color.white, 0.35f) : C_DIM);
+            UIFactory.SetColor(row.txtName, NativeUI.OnSurface(rr.Owned ? Color.Lerp(rc, Color.white, 0.35f) : C_DIM, back));
 
             // Requirement: the price where the tier is sold (the listing's,
             // which is what the purchase endpoint charges, when it lists the
@@ -929,7 +975,7 @@ namespace CompetitiveRounds
                 UIFactory.SetTextRaw(row.txtReq, $"{(listing != null && r.sku != null && listing.TryGetValue(r.sku, out listed) ? listed : r.price)}g");
             else
                 UIFactory.SetTextRaw(row.txtReq, I18n.TrF("Earned at {0}", UnitCount(unit, r.threshold)));
-            UIFactory.SetColor(row.txtReq, rr.Owned ? C_DIM : (r.price > 0 ? C_GOLD : C_LABEL));
+            UIFactory.SetColor(row.txtReq, NativeUI.OnSurface(rr.Owned ? C_DIM : (r.price > 0 ? C_GOLD : C_LABEL), back));
 
             string state; Color sc;
             switch (st)
@@ -940,9 +986,9 @@ namespace CompetitiveRounds
                 default: state = I18n.Tr("Locked"); sc = C_DIM; break;
             }
             UIFactory.SetTextRaw(row.txtState, state);
-            UIFactory.SetColor(row.txtState, sc);
+            UIFactory.SetColor(row.txtState, NativeUI.OnSurface(sc, back));
             // The held tier is the highlighted row.
-            UIFactory.SetImageColor(row.root, st == TitleLadderRules.TierState.Current ? Dimmed(rc, 0.45f) : C_CARD);
+            UIFactory.SetImageColor(row.root, heldRow ? Dimmed(rc, 0.45f) : C_CARD);
 
             bool wearable = rr.Owned;
             row.wearBtn.SetActive(wearable);
@@ -950,8 +996,9 @@ namespace CompetitiveRounds
             {
                 bool canWear = !r.active && r.item_id > 0;
                 UIFactory.SetText(row.wearTxt, r.active ? I18n.Tr("In use") : I18n.Tr("Set Active"));
-                UIFactory.SetImageColor(row.wearBtn, r.active ? C_WORN : (canWear ? C_WEAR : C_BUY_OFF));
-                UIFactory.SetColor(row.wearTxt, r.active || canWear ? C_WHITE : C_BUY_OFF_TXT);
+                Color wb = r.active ? C_WORN : (canWear ? C_WEAR : C_BUY_OFF);
+                UIFactory.SetImageColor(row.wearBtn, wb);
+                UIFactory.SetColor(row.wearTxt, NativeUI.OnSurface(r.active || canWear ? C_WHITE : C_BUY_OFF_TXT, ReadableSurfaces.On(back, wb.r, wb.g, wb.b, wb.a)));   // FIX 1 M5: on its button, on its row
                 NativeUI.SetButtonInteractable(row.wearBtn, canWear);
             }
         }

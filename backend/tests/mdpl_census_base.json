@@ -1927,6 +1927,15 @@
    "keys": [],
    "phases": []
   },
+  "_settle_ovt_report | INSERT INTO ovt_match_telemetry (match_id, player_id, fps_timeline, ping | 0": {
+   "class": "CLEAR",
+   "entries": [
+    "submit_ovt_match"
+   ],
+   "held": [],
+   "keys": [],
+   "phases": []
+  },
   "_settle_ovt_report | INSERT INTO ovt_matches (id, series_id, solo_id, duo_a_id, duo_b_id, sol | 0": {
    "class": "CLEAR",
    "entries": [
@@ -3781,6 +3790,9 @@
    "pending_dms / UPDATE",
    "player_bans / NO KEY UPDATE",
    "player_blocks / UPDATE",
+   "player_report_filings / UPDATE",
+   "player_reports / NO KEY UPDATE",
+   "player_reports / UPDATE",
    "players / UPDATE OWN ROW",
    "queue_blocks / UPDATE",
    "queue_leases / UPDATE",

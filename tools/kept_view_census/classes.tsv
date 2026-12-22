@@ -16,6 +16,8 @@ CardDrawEvidence.cs	CardDrawEvidence	PlayerById	GetPlayerWithID	R	the card-draw 
 CardDrawEvidence.cs	CardDrawEvidence	Rounds	players	R	the card-draw evidence record: a raw fact of the pick phase written into the record the server judges; it decides no count, send gate, damage, pick or result (each body's rounds won, recorded as seen)	
 CombatEvidence.cs	CombatEvidence	BeginGame	OtherActiveFighters	V	the opponent the record is about is the one other fighter of OtherActiveFighters(), the kept view	
 CombatEvidence.cs	CombatEvidence	ResolvePlayers	GetPlayerWithActorID	R	the combat evidence record: a raw fact written into the record the server judges; it decides no count, damage, block, hit or result (the bodies of this seat's actor and the opponent's actor, resolved once for the window)	
+CombatLedger.cs	CombatLedger	Sample	players	R	ask 9 combat ledger: one kills-timeline seat per present body, recorded as seen for the session report; it decides no count, send gate, damage, pick or result	
+CombatTelemetry.cs	CombatTelemetry	SoleOpponentOf	players	N	ask 9 kill credit: runs only when OneVsOneRoom() holds (no FFA, no OVT, no cr_ff team room), so never in a gated room; any other room returns -1 before the list is read	
 CompetitiveUI.cs	CompetitiveUI	DrawDanceWheel	players	N	UI	
 CompetitiveUI.cs	CompetitiveUI	FfaMatchPointName	players	N	HUD label	
 CompetitiveUI.cs	CompetitiveUI	MutedPlayersLine	PlayerList	N	chat UI	
@@ -167,6 +169,8 @@ FfaNumberingRules.cs	FfaNumberingRules.SittingModel.Model	RemoveFromRoom	RecordL
 FfaNumberingRules.cs	FfaNumberingRules.SittingModel.Model	StartCurrent	Leavers	N	the harness model's own simulated seats (FfaNumberingRules.SittingModel): no room, no Photon player, no send	
 FfaNumberingRules.cs	FfaNumberingRules.SittingModel.Model	StartNew	Leavers	N	the harness model's own simulated seats (FfaNumberingRules.SittingModel): no room, no Photon player, no send	
 FfaNumberingRules.cs	FfaNumberingRules.SittingModel.Seat	Dictionary	Leavers	N	the harness model's own simulated seats (FfaNumberingRules.SittingModel): no room, no Photon player, no send	
+GameStateWatcher.cs	GameStateWatcher	BanIdInRoomNow	PlayerListOthers	R	the opponent check's presence term (BanRules.OpponentCheckActs, BAN-R19): whether the asked opponent's id is among the room's others when the answer lands, read raw as TickBanSweep reads them, whatever the kept view admits; false holds the check's leave and notice back, and true alone moves nothing; it feeds no count, damage, pick or result	
+GameStateWatcher.cs	GameStateWatcher	BanOwnPickOn	players	N	the ban sweep's free-moment input (BanRules.FreeNow): finds this client's own player (IsMine) to compare with vanilla's picker; it counts no actor and feeds no result, pick or send, and an FFA room is Never whatever it returns	
 GameStateWatcher.cs	GameStateWatcher	BothPlayersSupportSharedGameToken	ActiveFighters	N	two-fighter shared-token consensus (1v1 rooms)	
 GameStateWatcher.cs	GameStateWatcher	BuildTeamReportPayload	ActiveFighters	N	2v2 report payload (team rooms)	
 GameStateWatcher.cs	GameStateWatcher	BuildTeamReportPayload	players	N	2v2 report payload (team rooms)	
@@ -199,6 +203,7 @@ GameStateWatcher.cs	GameStateWatcher	RecordFfaSession	ActiveFighters	N	local ses
 GameStateWatcher.cs	GameStateWatcher	RecordFfaSession	Leavers	N	the local session tally, display only (GameStateWatcher.cs:6615-6621)	
 GameStateWatcher.cs	GameStateWatcher	RecordFfaSession	players	N	local session history for the post-session screen	
 GameStateWatcher.cs	GameStateWatcher	RegisteredFighterBodies	players	N	used only when not an FFA room (GameStateWatcher.cs:3791)	
+GameStateWatcher.cs	GameStateWatcher	TickBanSweep	PlayerListOthers	R	the ban sweep (BAN-R15): every remote actor that publishes an id is asked on the sweep's schedule (one shared /mod/check request per id), whatever the kept view admits, in every room kind; a fresh banned answer of the stay makes this seat leave the room at a moment tools/ban_sweep/FREE-NOW.md calls free, and it feeds no count, damage, pick or result	
 GameStateWatcher.cs	GameStateWatcher	TickSpectateAttest	ActiveFighters	R	attestation roster (the third freeze); a gated room passes the lock roster (K47)	
 GameStateWatcher.cs	GameStateWatcher	TickSpectateAttest	IsMasterClient	N	code-room master attestation (codeRoom guard, GameStateWatcher.cs:1478)	
 GameStateWatcher.cs	GameStateWatcher	TickSpectateAttest	IsMasterClient#2	N	the master's spectate-validation cadence (GameStateWatcher.cs:1502-1518); its callees SpectateValidateActors and MasterSweepUnvalidated read the fence in their own spans (row 48; V9 per-occurrence override, N5)	
@@ -229,6 +234,7 @@ NametagGlowRenderer.cs	NametagGlowRenderer	ScanAndApply	ActiveFighters	N	cosmeti
 NativeUI.cs	NativeUI	BuildComparePlayerNemesisPanel	players	N	JSON record field	
 NativeUI.cs	NativeUI	BuildFfaRecentRowText	players	N	JSON record field	
 NativeUI.cs	NativeUI	DrawFfaRecentHoverGraph	players	N	JSON record field	
+NativeUI.cs	NativeUI	FfaSessionOwn	players	N	JSON record field (the recent match record's own player list, FfaRecentMatch.players)	
 NativeUI.cs	NativeUI	EstimateFfaRecentHeight	players	N	JSON record field	
 NativeUI.cs	NativeUI	RenderFfaBettingSection	players	N	JSON record field	
 NetworkReplicaDiagnostics.cs	NetworkReplicaSpectatorSnapshotPatch	Postfix	MasterClient	N	diagnostics	
@@ -249,7 +255,7 @@ Plugin.cs	BlockTryBlockCounterPatch	Postfix	IsMasterClient	N	log field only (Plu
 Plugin.cs	CardChoiceEndPickPatch	Prefix	GetPlayerWithID	N	local picker (IsMine) only	
 Plugin.cs	CardChoiceVisuals_Show_Competitive_Patch	Postfix	players	N	pick visuals UI	
 Plugin.cs	CardChoiceVisuals_Show_Competitive_Patch	Prefix	players	N	pick visuals UI	
-Plugin.cs	CardPickBodyTinter	RetintAfterChildrenSpawn	ActiveFighters	N	cosmetic tint	
+Plugin.cs	CardPickBodyTinter	Paint	ActiveFighters	N	cosmetic tint; ask 3 moved the picker's colour read from RetintAfterChildrenSpawn into Paint, which the Show coroutine and the colour-change repaint both call	
 Plugin.cs	CharacterSelectionMenu_PlayerJoined_2v2_Patch	Prefix	players	N	2v2 lobby	
 Plugin.cs	CompetitiveRoundsBehaviour	MaybeRigDump	players	N	dev diagnostics	
 Plugin.cs	CompetitiveRoundsBehaviour	ProbeDancePose	players	N	dev diagnostics	
@@ -346,12 +352,16 @@ SessionReportModel.cs	SessionReportModel	FinalScore	RoomPlayers	N	the session re
 SessionReportModel.cs	SessionReportModel	FinishRace	RoomPlayers	N	the session report's own parsed player list (SessionReportRules.cs Envelope.Players / Derived.Players), not the room's	
 SessionReportModel.cs	SessionReportModel	MakeBars	RoomPlayers	N	the session report's own parsed player list (SessionReportRules.cs Envelope.Players / Derived.Players), not the room's	
 SessionReportModel.cs	SessionReportModel	RatingCell	RoomPlayers	N	the session report's own parsed player list (SessionReportRules.cs Envelope.Players / Derived.Players), not the room's	
-SessionReportModel.cs	SessionReportModel	ScoreLine	RoomPlayers	N	the session report model's own player list (SessionReportModel.cs:98, 461), not the room's	
-SessionReportModel.cs	SessionReportModel	TeamScoreLabel	RoomPlayers	N	the session report model's own player list (SessionReportModel.cs:98, 461), not the room's	
+SessionReportModel.cs	SessionReportModel	RatingDelta	RoomPlayers	N	the session report model's own player list (its Players field, SessionReportModel.cs:214), not the room's	
+SessionReportModel.cs	SessionReportModel	SideId	RoomPlayers	N	the session report model's own player list (its Players field, SessionReportModel.cs:214), not the room's	
+SessionReportModel.cs	SessionReportModel	SideNameIn	RoomPlayers	N	the session report model's own player list (its Players field, SessionReportModel.cs:214), not the room's	
+SessionReportModel.cs	SessionReportModel	SumOf	RoomPlayers	N	the session report model's own player list (its Players field, SessionReportModel.cs:214), not the room's	
 SessionReportRules.cs	SessionReportRules	Derive	RoomPlayers	N	the session report's own parsed player list (SessionReportRules.cs Envelope.Players / Derived.Players), not the room's	
 SessionReportRules.cs	SessionReportRules	Parse	RoomPlayers	N	the session report's own parsed player list (SessionReportRules.cs Envelope.Players / Derived.Players), not the room's	
 SessionReportView.cs	SessionReportView	DrawBars	RoomPlayers	N	the session report's own parsed player list (SessionReportRules.cs Envelope.Players / Derived.Players), not the room's	
 SessionReportView.cs	SessionReportView	DrawProgressPage	RoomPlayers	N	the session report's own parsed player list (SessionReportRules.cs Envelope.Players / Derived.Players), not the room's	
+SessionReportView.cs	SessionReportView	DrawToggles	RoomPlayers	N	the session report model's own player list (its Players field, SessionReportModel.cs:214), not the room's	
+SessionReportView.cs	SessionReportView	SyncToggles	RoomPlayers	N	the session report model's own player list (its Players field, SessionReportModel.cs:214), not the room's	
 SpectatorPatches.cs	Spectator_NoMapAuthority_CallInBare_Patch	Prefix	MasterFenced	F	a fenced master sends no call-in (item 13, row 48)	
 SpectatorPatches.cs	Spectator_NoMapAuthority_CallIn_Patch	Prefix	MasterFenced	F	a fenced master sends no call-in (item 13, row 48)	
 SpectatorPatches.cs	Spectator_NoMapAuthority_Load_Patch	Prefix	MasterFenced	F	a fenced master sends no map load (item 13, row 48)	
@@ -441,3 +451,21 @@ VanillaFixes.cs	SawLiveTargetPatch	RestoreOrder	players	R	restores the raw list'
 VanillaFixes.cs	SawTargetSync	AllFightersCapable	PlayerList	R	whole-room capability quorum over every non-spectator actor, kept or not: an unkept actor only makes the quorum stricter	
 VanillaFixes.cs	WeaponCooldownReset	AllFightersCapable	PlayerList	R	whole-room capability quorum over every non-spectator actor, kept or not: an unkept actor only makes the quorum stricter	
 VanillaFixes.cs	WeaponCooldownReset	ApplyToAll	players	R	a per-boundary cooldown reset on every body vanilla holds; it chooses no target, point or report	
+PickCallInFence.cs	PickCallInFence	IsLocalPlayer	GetPlayerWithID	N	local picker (IsMine) only: whether the running pick is this seat's own, so the fence ends only its own cards; chooses no target, count or send	
+AbyssalRoundReset.cs	AbyssalRoundReset	AllFightersCapable	PlayerList	R	whole-room capability quorum over every non-spectator actor, kept or not: an unkept actor only makes the quorum stricter	
+AbyssalRoundReset.cs	AbyssalRoundReset	OnTransition	IsMasterClient	N	runs only from vanilla's accepted RPCA_NextRound (GM_ArmsRace.isTransitioning false to true); FFA's replacement returns false and keeps its own flag, so a gated room never reaches it; the master publishes the bug-466 verdict (1v1 and 2v2 alike: OnTransition reads no mode)	
+AbyssalRoundReset.cs	AbyssalRoundReset	TryApplyFromRoom	MasterClient	N	the same path as OnTransition, never reached in a gated (FFA) room: a follower compares the verdict's issuer with the current master; a read, no send	
+RadianceTargetFix.cs	RadianceTargetFix	AllFightersCapable	PlayerList	R	whole-room capability quorum over every non-spectator actor, kept or not: an unkept actor only makes the quorum stricter	
+RadianceTargetFix.cs	RadianceTargetFix	ClosestLiveVisibleOpponent	GetPlayersInTeam	N	bug 465: the Radiance wave owner's target among the other team, vanilla's own roster read with the liveness test on the candidate; its only caller returns first under FfaMode.EngineActive(), so a gated (FFA) room never reaches it	
+RadianceTargetFix.cs	RadianceTargetFix	ObserveWave	GetPlayersInTeam	N	bug 465 miss diagnostic: log text only, owner side; its only caller returns first under FfaMode.EngineActive()	
+PhoenixLifeGuard.cs	PhoenixLifeGuard	AllFightersCapable	PlayerList	R	whole-room capability quorum over every non-spectator actor, kept or not: an unkept actor only makes the quorum stricter	
+PoisonSync.cs	PoisonSync	ResetAtGameStart	IsMasterClient	R	bug 472: at game start the current master, by the replicated role, writes the entrant value 0; raw by design, and any capable machine also writes 0 where the room value reads 1, so a stale master role writes nothing wrong	
+PoisonSync.cs	PoisonRpcStampPatch	Prefix	Sender	R	bug 472: records the actor that sent the executing RPC (the receive funnel's own Player argument), read only by TrySenderFor; identity, not a roster	
+PoisonSync.cs	PoisonRpcStampPatch	TrySenderFor	Sender	R	bug 472: the boundary's sender, returned only when the executing RPC targets that view; -1 otherwise, which applies verdict 0	
+PoisonSync.cs	PoisonSync	OnVerdictEventData	Sender	R	bug 472: identity check: a verdict is held with the actor that sent it, and applies only at a boundary that same actor sent	
+AdminModel.cs	AdminModel	ParseModlog	RoomPlayers	N	the moderator log entry's own parsed list of the players it names (AdminModel.cs Row.Players), not the room's	
+AdminPageRules.cs	AdminPageRules	Whom	RoomPlayers	N	a moderator log entry's named players (AdminModel Row.Players) joined for its Whom cell, not the room's	
+AdminPageRules.cs	AdminPageRules	Details	RoomPlayers	N	a moderator log entry's named players (AdminModel Row.Players) listed in its details text, not the room's	
+NativeUI.Admin.cs	NativeUI	BuildAdminPage	RoomPlayers	N	the admin menu's page value AdminMenuRules.Page.Players (an enum member), not a player set	
+NativeUI.Admin.cs	NativeUI	BuildAdminPlayers	RoomPlayers	N	the admin menu's page value AdminMenuRules.Page.Players (an enum member), not a player set	
+AdminMenuRules.cs	AdminMenuRules	?	RoomPlayers	N	the launcher table's page value Page.Players (an enum member, a field initializer), not a player set	

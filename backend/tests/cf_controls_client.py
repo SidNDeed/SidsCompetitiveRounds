@@ -489,15 +489,15 @@ row("K4", N("k04"), [
 _POLL = ("private static void PollRoomState(",)
 _HOOK = "if (!asmHandoff && !asmReleased)"
 _CLEAR = ("if (!asmHandoff) { try { Plugin.ClearPendingFfaSlot(); } catch { }", "if (!asmHandoff)")
-_ROOMEXIT = ('try { ApiClient.FfaLeaveQueue(FfaMode.GameStartedInRoom ? ApiClient.FfaInRoomExitCause() : "", '
-             'label: "room_exit"); } catch { }')
+_ROOMEXIT = ('try { ApiClient.FfaLeaveQueue(RoomExitLeaveRule.FfaExitCause(FfaMode.GameStartedInRoom, rdmRoom, '
+             'ApiClient.FfaInRoomExitCause), label: "room_exit"); } catch { }')
 row("K5", N("k05"), [
     M("leave_unconditional", "K5 leave behind consumes", R(GSW, _POLL, _HOOK, "if (true)")),
     M("leave_ignores_release", "K5 leave behind consumes", R(GSW, _POLL, _HOOK, "if (!asmHandoff)")),
     M("clear_skips_release", "K5 clear keeps release", R(GSW, _POLL, _CLEAR, "if (!asmHandoff && !asmReleased)")),
 ], T("exit_cause_through_local",
      R(GSW, _POLL, _ROOMEXIT,
-       'string exitCause = FfaMode.GameStartedInRoom ? ApiClient.FfaInRoomExitCause() : "";\n'
+       'string exitCause = RoomExitLeaveRule.FfaExitCause(FfaMode.GameStartedInRoom, rdmRoom, ApiClient.FfaInRoomExitCause);\n'
        '^try { ApiClient.FfaLeaveQueue(exitCause, label: "room_exit"); } catch { }'),
      note="deviation: the evidence's twin hoists photonRoomId, which the gate pins by name; this "
           "hoists the leave's cause, the same refactor class on a value the gate does not read"),

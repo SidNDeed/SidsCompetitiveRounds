@@ -936,7 +936,7 @@ namespace CompetitiveRounds
         internal static void CancelCapture(string why)
         {
             if (captureRow < 0) return;
-            Plugin.Log.LogInfo("[KEYBIND] capture cancelled on " + KeybindRules.RowIds[captureRow] + " (" + why + ")");
+            Plugin.Log.LogInfo("[KEYBIND] capture cancelled (" + why + ")");
             captureRow = -1;
             CaptureConsumedFrame = Time.frameCount;
             Revision++;

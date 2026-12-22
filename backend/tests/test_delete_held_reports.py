@@ -967,14 +967,19 @@ def number_leaves(mode):
 
 
 def number_takes(mode, pat):
-    """Whether the model takes the deleted id as the number at the leaf (in the green control body)."""
+    """Whether a STORED body can hold the deleted id as the number at the leaf (in the green control body).
+    A held row stores the validated model's dump (the captures pass report.model_dump() to
+    _quarantine_report), so the id is taken only when the model validates the body AND its dump holds a
+    value at that place. A leaf whose declaration refuses the id does not take it, and neither does a leaf
+    that carries schemas.NotRecordedWhenInvalid: its declaration's refusal is stored as null (JOIN-1)."""
     body = green(mode)
-    _put(body, _place(mode, pat, 0), int(IDS[GONE_AT]))
+    place = _place(mode, pat, 0)
+    _put(body, place, int(IDS[GONE_AT]))
     try:
-        MODELS[mode].model_validate(body)
-        return True
+        dumped = MODELS[mode].model_validate(body).model_dump()
     except ValidationError:
         return False
+    return _get(dumped, place) is not None
 
 
 G2_ROWS = _kind_rows()
@@ -1042,7 +1047,7 @@ def test_a_kinds_value_inside_its_grammar_stays_and_one_outside_it_or_holding_th
 
 
 def test_the_kind_plant_set_is_every_kind_leaf_of_the_models_with_every_owner_and_plant():
-    """The source is model_leaves of FfaMatchReport and TeamMatchReport: the string leaves whose field is in KIND_FIELDS (5 FFA and 12 team, 17 in all: 7 top-level, 10 in a participant's entry, each of those planted under two owners: 27 placings), their display_name leaves (1 FFA, 4 team: G7), their datetime leaves (1 FFA, 1 team: G8) their 8 id paths (3 FFA, 5 team: G9) and their number leaves (19 FFA, 50 team: G10). Rows: 27 in, 27 out, 15 id, 12 refused, 5 another participant's name, 4 datetime (ISO and float form per leaf), 8 whole id, 8 longer id, 14 number whole, 14 number longer, 55 number refused: 189. A new string field without a row turns the census test red; a new kind, name, datetime, id or number leaf turns this count red until it is pinned again with that leaf named here."""
+    """The source is model_leaves of FfaMatchReport and TeamMatchReport: the string leaves whose field is in KIND_FIELDS (5 FFA and 12 team, 17 in all: 7 top-level, 10 in a participant's entry, each of those planted under two owners: 27 placings), their display_name leaves (1 FFA, 4 team: G7), their datetime leaves (1 FFA, 1 team: G8) their 8 id paths (3 FFA, 5 team: G9) and their number leaves (22 FFA, 62 team: G10; JOIN-1: the telemetry blob's damage_dealt, kills and deaths, once in the FFA entry and once per team seat, 3 + 12). Rows: 27 in, 27 out, 15 id, 12 refused, 5 another participant's name, 4 datetime (ISO and float form per leaf), 8 whole id, 8 longer id, 14 number whole, 14 number longer, 70 number refused (the 20 leaves whose bound refuses the id and the 50 telemetry leaves that store it as null): 81 + 5 + 4 + 16 + 98 = 204. A new string field without a row turns the census test red; a new kind, name, datetime, id or number leaf turns this count red until it is pinned again with that leaf named here."""
     want, n = set(), collections.Counter()
     for mode, model in MODELS.items():
         for p, t, mx in model_leaves(model):
@@ -1075,12 +1080,12 @@ def test_the_kind_plant_set_is_every_kind_leaf_of_the_models_with_every_owner_an
            | {("number", m, p, x) for m, p, x in NUMBER_ROWS})
     assert got == want, (sorted(got - want, key=str)[:8], sorted(want - got, key=str)[:8])
     rows = len(G2_ROWS) + len(NAME_ROWS) + len(DATE_ROWS) + len(ID_ROWS) + len(NUMBER_ROWS)
-    assert rows == len(got) == 189, (rows, len(got))
+    assert rows == len(got) == 204, (rows, len(got))
     assert (n["kind ffa"], n["kind team"], n["kind top"], n["kind entry"]) == (5, 12, 7, 10), n
     assert (n["in"], n["out"], n["id"], n["refused"]) == (27, 27, 15, 12), n
     assert (n["name"], n["datetime"], n["id whole"], n["id longer"]) == (5, 4, 8, 8), n
-    assert (n["number ffa"], n["number team"]) == (19, 50), n
-    assert (n["number whole"], n["number longer"], n["number refused"]) == (14, 14, 55), n
+    assert (n["number ffa"], n["number team"]) == (22, 62), n
+    assert (n["number whole"], n["number longer"], n["number refused"]) == (14, 14, 70), n
 
 
 def test_the_short_marker_fits_the_smallest_bound_and_stands_outside_every_grammar():
@@ -1236,14 +1241,17 @@ def test_an_id_leaf_that_holds_the_deleted_id_makes_its_entry_or_reference_delet
 
 @pytest.mark.parametrize("mode,pat,plant", NUMBER_ROWS, ids=["%s-%s-%s" % (m, _label(p), x) for m, p, x in NUMBER_ROWS])
 def test_a_number_leaf_is_refused_the_deleted_id_by_its_bound_or_becomes_its_least_value(mode, pat, plant):
-    """Every number leaf of the two models, from model_leaves: the deleted id as the number is refused by the leaf's bound at that path, or it is taken; a taken leaf holding the id, whole or inside a longer number, becomes the least value the model takes there (_QSCRUB_NUMBER_FLOOR) and the row parses as the readers parse it."""
+    """Every number leaf of the two models, from model_leaves: the deleted id as the number is refused by the leaf's bound at that path, or stored as null by the leaf's NotRecordedWhenInvalid (JOIN-1: what a held row stores is the model's dump), or it is taken; a taken leaf holding the id, whole or inside a longer number, becomes the least value the model takes there (_QSCRUB_NUMBER_FLOOR) and the row parses as the readers parse it. A refused row accepts exactly those two outcomes: a value the model clamps or changes is red."""
     place, body = _place(mode, pat, 0), green(mode)
     orig = _get(body, place)
     if plant == "refused":
         _put(body, place, int(IDS[GONE_AT]))
-        with pytest.raises(ValidationError) as e:
-            MODELS[mode].model_validate(body)
-        assert [tuple(x["loc"]) for x in e.value.errors()] == [place], e.value.errors()
+        try:
+            dumped = MODELS[mode].model_validate(body).model_dump()
+        except ValidationError as e:
+            assert [tuple(x["loc"]) for x in e.errors()] == [place], e.errors()
+        else:
+            assert _get(dumped, place) is None, ("neither refused nor stored as null", place, _get(dumped, place))
         _put(body, place, orig)
         MODELS[mode].model_validate(body)          # the green control: the unplanted body
         return
@@ -1275,7 +1283,7 @@ def _field_at(model, path):
 
 @pytest.mark.parametrize("mode", ["ffa", "team"])
 def test_every_number_leaf_that_takes_the_deleted_id_has_a_floor_row(mode):
-    """From model_leaves (19 FFA and 50 team number leaf paths): a leaf whose model takes the deleted id as its number has exactly one row of _QSCRUB_NUMBER_FLOOR; a leaf that refuses it has none. A new number field without an upper bound fails here until it has its row."""
+    """From model_leaves (22 FFA and 62 team number leaf paths): a leaf whose model takes the deleted id as its number (number_takes: the stored dump holds it) has exactly one row of _QSCRUB_NUMBER_FLOOR; a leaf that refuses it, or stores it as null, has none. A new number field without an upper bound fails here until it has its row."""
     taken = refused = 0
     for p in number_leaves(mode):
         place = _concrete(p)
@@ -1287,7 +1295,106 @@ def test_every_number_leaf_that_takes_the_deleted_id_has_a_floor_row(mode):
         else:
             refused += 1
             assert rows == [], ("a floor row for a leaf that refuses the deleted id", p)
-    assert (taken, refused) == {"ffa": (3, 16), "team": (11, 39)}[mode], (taken, refused)
+    assert (taken, refused) == {"ffa": (3, 19), "team": (11, 51)}[mode], (taken, refused)
+
+
+# -- JOIN-1: the fold's telemetry and 2v2 text leaves -------------------------------------------------
+
+TEXT_LEAF_NAMES = ("kill_timeline", "death_times", "point_timeline", "point_times")
+TEXT_ROWS = [(m, p, form) for m in MODELS for p, t, _x in model_leaves(MODELS[m])
+             if t is str and p[-1] in TEXT_LEAF_NAMES for form in ("whole", "entry")]
+
+
+@pytest.mark.parametrize("mode,pat,form", TEXT_ROWS, ids=["%s-%s-%s" % (m, _label(p), x) for m, p, x in TEXT_ROWS])
+def test_join1_a_text_leaf_holding_the_deleted_id_whole_or_as_one_entry_keeps_no_id_and_validates_strictly(
+        mode, pat, form):
+    """JOIN-1: the four text leaves kill_timeline, death_times, point_timeline and point_times, wherever the
+    two models hold them (13 paths: FFA 3, team 10), with the deleted id planted as the whole value and as one
+    entry among others ("12.4,<id>,47.0", a timeline's own form). The planted body is one the model takes
+    strictly, so a held row can store it; after the rewrite the stored text holds no id, the leaf holds
+    QSCRUB_TEXT_GONE, and the rewritten body validates strictly with the same model (_qdig_strict_model
+    through _qscrub_model_of, as the readers validate it) and reads as the readers read it."""
+    assert {p[-1] for _m, p, _f in TEXT_ROWS} == set(TEXT_LEAF_NAMES) and len(TEXT_ROWS) == 26, len(TEXT_ROWS)
+    k = None if mode == "ffa" else _owner_index(mode, _place(mode, pat, 0))
+    gone = GONE_AT if k is None else k                  # a team seat's own leaf: that seat's player is deleted
+    place, gid = _place(mode, pat, gone), IDS[gone]
+    body = green(mode)
+    _put(body, place, gid if form == "whole" else "12.4,%s,47.0" % gid)
+    main._qdig_strict_model(MODELS[mode], body)          # the plant is a stored form: the model takes it strictly
+    f = main._qscrub_form(mode, json.dumps(body), None, [ROOM], None, {gid})
+    assert gid not in f["body"], "the stored text still holds the deleted id"
+    after = json.loads(f["body"])
+    assert _get(after, place) == main.QSCRUB_TEXT_GONE, (place, _get(after, place))
+    main._qscrub_model_of(MODELS[mode], after, {"mode": mode, "_qscrub_gone": f["gone"]}, main._qdig_strict_model)
+    b = reads(mode, f, {gid})
+    assert b["ok"], b.get("why")
+
+
+def _number_takes_by_validation(mode, pat):
+    """m3 of JOIN-1: number_takes as it read before JOIN-1 ("the model validates the body")."""
+    body = green(mode)
+    _put(body, _place(mode, pat, 0), int(IDS[GONE_AT]))
+    try:
+        MODELS[mode].model_validate(body)
+        return True
+    except ValidationError:
+        return False
+
+
+def _ffa_report_with_unbounded_kills():
+    """m2 of JOIN-1: a copy of FfaMatchReport whose entries' telemetry holds kills without its bound and
+    without NotRecordedWhenInvalid; the real models are not touched."""
+    from pydantic import Field
+
+    class Tele(schemas.TeamPlayerTelemetry):
+        kills: int | None = None
+
+    class Entry(schemas.FfaPlayerEntry):
+        telemetry: Tele | None = None
+
+    class Report(schemas.FfaMatchReport):
+        players: list[Entry] = Field(..., min_length=2, max_length=10)
+
+    return Report
+
+
+@pytest.mark.parametrize("mutant", ["m1a", "m1b", "m2", "m3", "m4"])
+def test_join1_each_mutant_turns_its_named_check_red_on_a_copy(mutant, monkeypatch):
+    """JOIN-1's five mutants, each on a copy put in place by monkeypatch and taken away after the node: m1a
+    kills out of _QSCRUB_TELEMETRY_NUM (one team census row set); m1b the team row of point_timeline and
+    point_times dropped; m2 the FFA entry telemetry's kills without its bound (a model copy); m3
+    number_takes back to "the model validates the body"; m4 death_times out of _QSCRUB_TELEMETRY_TEXT. The
+    named check passes on the tree first (the control), then fails on the mutant with the named assertion."""
+    census = test_census_classes_every_model_leaf_and_names_no_leaf_the_model_lacks
+    strings = test_every_string_leaf_of_the_held_models_has_a_class_that_agrees_with_its_type
+    floors = test_every_number_leaf_that_takes_the_deleted_id_has_a_floor_row
+    num, txt = main._QSCRUB_TELEMETRY_NUM, main._QSCRUB_TELEMETRY_TEXT
+    check, mode, want = {
+        "m1a": (census, "team", ("model leaves the census does not class", "('t1a_telemetry', 'kills')")),
+        "m1b": (census, "team", ("model leaves the census does not class", "('point_timeline',)")),
+        "m2": (floors, "ffa", ("needs exactly one floor row", "('players', '*', 'telemetry', 'kills')")),
+        "m3": (floors, "team", ("needs exactly one floor row", "('t1a_telemetry', 'ping_avg')")),
+        "m4": (strings, "team", ("a model leaf without a row", "('t1a_telemetry', 'death_times')")),
+    }[mutant]
+    check(mode)                                          # the control: green on the tree
+    if mutant in ("m1a", "m1b", "m4"):
+        swap = {"m1a": (num, num - {"kills"}), "m4": (txt, txt - {"death_times"})}.get(mutant)
+        rows = []
+        for pat, cls in main._QSCRUB_LEAF_CLASS[mode]:
+            if mutant == "m1b" and frozenset({"point_timeline", "point_times"}) in pat:
+                continue
+            if swap is not None:
+                pat = tuple(swap[1] if s is swap[0] else s for s in pat)
+            rows.append((pat, cls))
+        assert rows != list(main._QSCRUB_LEAF_CLASS[mode]), "the mutant changed nothing"
+        monkeypatch.setitem(main._QSCRUB_LEAF_CLASS, mode, rows)
+    elif mutant == "m2":
+        monkeypatch.setitem(MODELS, "ffa", _ffa_report_with_unbounded_kills())
+    else:
+        monkeypatch.setitem(globals(), "number_takes", _number_takes_by_validation)
+    with pytest.raises(AssertionError) as e:
+        check(mode)
+    assert all(w in str(e.value) for w in want), str(e.value)[:600]
 
 
 @pytest.mark.parametrize("mode,pat", _floor_rows(), ids=["%s-%s" % (m, _label(p)) for m, p in _floor_rows()])
@@ -1347,7 +1454,7 @@ def _n6b_case(mode, label):
 @pytest.mark.parametrize("mode,order,label", N6B_ROWS, ids=["%s-%s-%s" % r for r in N6B_ROWS])
 def test_a_staying_participants_name_holding_a_deleted_id_is_left_nowhere_but_the_room_after_both_walks(mode, order, label):
     """B's name holds A's id. B's whole name is planted in turn in the note, each (c) leaf, each kind leaf, a third participant's name leaf and the room's leaf; A and B are deleted in either order. After both walks no stored leaf and no note holds B's name, except the room's stored leaf in the room rows."""
-    assert len(N6B_ROWS) == 194 and sum(r[0] == "ffa" for r in N6B_ROWS) == 104, len(N6B_ROWS)
+    assert len(N6B_ROWS) == 230 and sum(r[0] == "ffa" for r in N6B_ROWS) == 120, len(N6B_ROWS)  # JOIN-1 class 1: 194 + 2 orders x 18 (c) leaves = 230; ffa 104 + 2 x 8 = 120
     src, note, bname = _n6b_case(mode, label)
     out_body, out_note, _rec = _walk_steps(mode, src, note, ORDERS[order](IDS[0], IDS[1]))
     kept = [p for p, v in leaf_items(json.loads(out_body)) if type(v) is str and bname.casefold() in v.casefold()]

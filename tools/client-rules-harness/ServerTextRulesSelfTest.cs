@@ -161,6 +161,16 @@ namespace CompetitiveRounds
                 Check(r, "A7 anything after the object makes the body unreadable", TrRefusal(junk) == null, TrRefusal(junk));
                 string ctl = Env(404, " " + DetailBody("Player not found") + " ");
                 Check(r, "A7c control: whitespace around the object is allowed", TrRefusal(ctl) == "Player not found", TrRefusal(ctl));
+                // FIX 1 L4: only the maintenance answer is maintenance (main.py maintenance_gate)
+                string mt = IsMaintenance(503, "{\"error\": \"maintenance\", \"retry_after\": 30}") + ","
+                          + IsMaintenance(503, "{\"detail\":\"session_check_unavailable\"}") + ","
+                          + IsMaintenance(503, "{\"error\":\"read_replica\",\"detail\":\"x\"}") + ","
+                          + IsMaintenance(503, "<html>503 Service Unavailable</html>") + ","
+                          + IsMaintenance(503, null) + "," + IsMaintenance(500, "{\"error\":\"maintenance\"}") + ","
+                          + IsMaintenance(503, "{\"error\":{\"x\":\"maintenance\"}}") + ","
+                          + IsMaintenance(503, " {\"retry_after\":30,\"error\":\"maintenance\"} ");
+                Check(r, "A8 only a 503 whose error is maintenance raises the maintenance state",
+                      mt == "True,False,False,False,False,False,False,True", mt);
                 string nested = Env(409, "{\"meta\":{\"a\":[1,{\"b\":\"}\"}]},\"detail\":\"Sold out\"}");
                 Check(r, "A8 a nested value holding a brace in a string is skipped whole", TrRefusal(nested) == "Sold out",
                       TrRefusal(nested));
@@ -168,21 +178,32 @@ namespace CompetitiveRounds
 
             // -- B: a code is recognised only by equality with its field --------------
             {
+                // The album code is the structural subject: the server still sends
+                // it to older clients, but the music albums were withdrawn after
+                // community feedback (every purchase refunded in full), so the map
+                // shows nothing for it. The reader must still see it only by
+                // equality with detail.error (IsDetailError), which B4 proves.
+                const string AC = "music_purchase_requires_update";
                 string ctx = Env(426, "{\"detail\":{\"error\":\"different_refusal\",\"context\":\"music_purchase_requires_update\"}}");
-                Check(r, "B1 the album code inside ANOTHER refusal's context is not the album refusal",
-                      TrRefusal(ctx) == null, TrRefusal(ctx));
+                Check(r, "B1 the album code inside ANOTHER refusal's context is not that code",
+                      !IsDetailError(ctx, 426, AC) && TrRefusal(ctx) == null, TrRefusal(ctx));
                 Check(r, "B1n negative control: the round-2 substring rule answered yes here", R2Album(ctx), R2Album(ctx).ToString());
                 string wf = Env(426, "{\"detail\":{\"code\":\"music_purchase_requires_update\"}}");
-                Check(r, "B2 the code in a field other than detail.error is not recognised", TrRefusal(wf) == null, TrRefusal(wf));
+                Check(r, "B2 the code in a field other than detail.error is not recognised",
+                      !IsDetailError(wf, 426, AC) && TrRefusal(wf) == null, TrRefusal(wf));
                 Check(r, "B2n negative control: the round-2 substring rule answered yes here", R2Album(wf), R2Album(wf).ToString());
                 string uo = Env(426, "{\"detail\":{\"error\":\"something_new\",\"hint\":\"music_purchase_requires_update\"}}");
-                Check(r, "B3 an unknown object detail maps to nothing", TrRefusal(uo) == null, TrRefusal(uo));
+                Check(r, "B3 an unknown object detail maps to nothing",
+                      !IsDetailError(uo, 426, AC) && TrRefusal(uo) == null, TrRefusal(uo));
                 Check(r, "B3n negative control: the round-2 substring rule answered yes here", R2Album(uo), R2Album(uo).ToString());
                 string ok = Env(426, "{\"detail\":{\"error\":\"music_purchase_requires_update\",\"required\":\"1.41.0\"}}");
-                Check(r, "B4 control: detail.error equal to the album code is the album refusal",
-                      TrRefusal(ok) == "This album requires a newer mod version", TrRefusal(ok));
+                Check(r, "B4 control: detail.error equal to the album code is that code",
+                      IsDetailError(ok, 426, AC), "");
+                Check(r, "B4w the withdrawn album code maps to no text",
+                      TrRefusal(ok) == null, TrRefusal(ok));
                 string top = Env(426, "{\"error\":\"music_purchase_requires_update\"}");
-                Check(r, "B5 the album code as a top-level error is not the album refusal", TrRefusal(top) == null, TrRefusal(top));
+                Check(r, "B5 the album code as a top-level error is not that code",
+                      !IsDetailError(top, 426, AC) && TrRefusal(top) == null, TrRefusal(top));
 
                 string pc = Env(409, "{\"detail\":{\"error\":\"price_changed\",\"price\":1200}}");
                 Check(r, "B6 price_changed is detail.error on a 409", IsDetailError(pc, 409, "price_changed"), "");
@@ -257,7 +278,7 @@ namespace CompetitiveRounds
                 Check(r, "C5 es: a protocol template reaches its row with the hole filled",
                       fces == "frame_count debe estar entre 2 y 12", fces);
                 string alb = TrRefusal(Env(426, "{\"detail\":{\"error\":\"music_purchase_requires_update\"}}"));
-                Check(r, "C6 es: the album refusal reaches its row", alb != null && alb != "This album requires a newer mod version", alb);
+                Check(r, "C6 es: the withdrawn album code maps to no text in Spanish either", alb == null, alb);
                 I18n.HarnessLocale = "en";
             }
 

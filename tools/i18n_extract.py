@@ -71,6 +71,16 @@ FILES = [
     "MatchTracker.cs", "VanillaFixes.cs", "QuickChat.cs",
     # Player Cards (Sept 10): the Collection tab + Settings rows.
     "PlayerCardsUI.cs", "PcLabels.cs",
+    # Ask 15 (the admin menu reorganised): the launcher, verdict, page and
+    # caption labels live in table initializers (harvested below), never at
+    # a call site — NativeUI passes them to CreateButton/CreateText as
+    # variables.
+    "AdminMenuRules.cs",
+    # ADMIN-UI-1: the admin pages and their words
+    "AdminPageRules.cs", "NativeUI.Admin.cs",
+    # Ask 14 (the player report form): the form, the admins' viewer and their
+    # rules file. Every text is an I18n.Tr or I18n.TrF literal.
+    "PlayerReportRules.cs", "PlayerReportUI.cs",
     # Spectator mode (Aug 6 item 13) — new files with user-visible Tr() text.
     "SpectatorHud.cs", "SpectatorJoiner.cs", "SpectatorSync.cs",
     # Esc-menu leave confirm (Aug 12, DC #1).
@@ -86,8 +96,10 @@ FILES = [
     "InfoViz.cs",
     # Esc-menu LEAVE MATCH row (Aug 30) — labels + honest leave copy.
     "EscLeaveRow.cs",
-    # Music feature (Sept 2) — download status lines (MusicAssets), the
-    # now-playing credit format (MusicEngine). MusicCatalog/MusicEntitlements
+    # Music feature (Sept 2) — the now-playing credit format (MusicEngine);
+    # MusicAssets has held no display text since its download path went
+    # (the albums were withdrawn), and stays listed so any new text is
+    # harvested. MusicCatalog/MusicEntitlements
     # deliberately absent: album/track/artist text stays raw (#368) and their
     # log lines are not user-visible.
     "MusicAssets.cs", "MusicEngine.cs",
@@ -152,8 +164,7 @@ FILES = [
     # FfaReadmitEntryRules.cs is absent on purpose: pure rules, no text.
     "FfaReadmit.cs",
     # Item 19 (two default avatars by queue kind): the switch, unusable and
-    # recovery notices, the portrait-grid legend and the preset option
-    # labels, all at I18n.Tr/TrF sites. Its sibling AvatarDefaultRules.cs is
+    # recovery notices and the preset label, all at I18n.Tr/TrF sites. Its sibling AvatarDefaultRules.cs is
     # deliberately absent: pure decision code with no display text.
     "AvatarDefaults.cs",
     # Keybinds (item 17): the Controls page, the key names, the refusal
@@ -169,6 +180,21 @@ FILES = [
     # Recent Series FFA labels, all I18n.Tr/TrF sites in a Unity-free rules
     # file the client rules harness executes.
     "ServerTextRules.cs",
+    # The ban lane (ask 2026-11-13): the band, the ban page and its mail to
+    # the admins (BanUI), the unlock notice (BanState), and the appeal
+    # refusals and the countdown formatter (BanRules, a Unity-free rules
+    # file the client rules harness executes). A ban reason is an admin's
+    # text and never reaches a Tr site.
+    "BanRules.cs", "BanState.cs", "BanUI.cs",
+    # The Bans page (ask 2026-11-24): the row, editor and links texts
+    # (BanListRules, the rest of BanRules) and the two windows (BanAdminUI).
+    # Names, reasons, details and regions never reach a Tr site.
+    "BanListRules.cs", "BanAdminUI.cs",
+    # Ask 5 (the ask of 25 Nov: the choices stand under the game's own
+    # preset grid): the three choices' words and the red ring's line, all
+    # I18n.Tr/TrF sites. Its sibling AvatarGridRules.cs is absent on purpose:
+    # pure rules, no display text (the tile's digit is an identity string).
+    "AvatarGridControls.cs",
 ]
 
 # call(...) sites and which ARGUMENT POSITIONS carry display text (wave-2
@@ -185,6 +211,9 @@ SITES = [
     (re.compile(r'CompetitiveUI\.ShowNotification(?:Critical)?\s*\('), (0,)),
     (re.compile(r'(?<![.\w])ShowNotification(?:Critical)?\s*\('), (0,)),
     (re.compile(r'(?<![.\w])QueueNotification\s*\('), (0,)),
+    # CLIENT-FOLD-6 FIX 1 M1: an admin page's toast goes through ShowAdminNotification (the same slot,
+    # the same translation); moving a site there must not retire its key either
+    (re.compile(r'(?:CompetitiveUI\.|(?<![.\w]))ShowAdminNotification\s*\('), (0,)),
     (re.compile(r'ShowInfoPopup\s*\('), (0, 1)),
     (re.compile(r'(?<![.\w])SettingsToggle\s*\('), (4,)),
     # Player Cards consent rows (c4): PlayerCardsUI.SettingsRow(parent, name,
@@ -265,6 +294,15 @@ SHORT_WHOLE_LINES = frozenset({
     "payload_too_large",
     # the Recent Series FFA score cell ("#1 of 6"), the whole cell
     "#1 of {0}",
+    # CLIENT-FOLD-4-FIX2 M9: whole templates of the admin and ban pages whose only
+    # words stand in their places. Each is read through I18n.TrCF with its own
+    # context (a list caption, a chart column, a word list, a region row), so the
+    # punctuation is the catalogue's and every use has its own key.
+    "{0} ({1})",
+    "{0}: {1}",
+    "{0}, {1}",
+    "{0} {1}",
+    "{0} - {1}",
     # SESSION-STATS-1 (RULING-5): the "Your play" page's tile values, each the
     # whole value cell beside its own label (SessionReportModel: "Shots per
     # magazine" 4 of 6, "Reload time" 1.60 s, the reaction tiles -90 ms), never
@@ -819,6 +857,29 @@ def harvest_source(fn: str, src: str, found: dict, sites: dict) -> None:
                 # $-string body, so the hole is the catalogue key's own.
                 if looks_translatable(s, allow_braces=True):
                     note_table(s, "SHOP_TAB_DESCS")
+
+    # Ask 15 (AdminMenuRules.cs): the admin menu's labels live in initializer
+    # tables — new Launcher(id, LABEL, ...), new Verdict(LABEL, ...) and the
+    # string arrays HeaderLaunchers / PageLabels — and reach
+    # I18n.Tr through variables in NativeUI (Tr(variable) is invisible to
+    # call-site harvesting, #295a). Harvest the literals, the SHOP_TAB_DESCS
+    # pattern; the Launcher's FIRST literal is a GameObject id, skipped.
+    if fn == "AdminMenuRules.cs":
+        for m in re.finditer(r'new Launcher\(\s*"(?:[^"\\]|\\.)*"\s*,\s*"((?:[^"\\]|\\.)*)"', src):
+            s = lf(unescape(m.group(1)))
+            if looks_translatable(s):
+                note_table(s, "AdminMenuRules.Launchers")
+        for m in re.finditer(r'new Verdict\(\s*"((?:[^"\\]|\\.)*)"', src):
+            s = lf(unescape(m.group(1)))
+            if looks_translatable(s):
+                note_table(s, "AdminMenuRules.Verdicts")
+        for name in ("HeaderLaunchers", "PageLabels"):
+            block = re.search(name + r"\s*=\s*\{(.*?)\};", src, re.S)
+            if block:
+                for x in STR_LIT.finditer(block.group(1)):
+                    s = lf(unescape(x.group(1)))
+                    if looks_translatable(s):
+                        note_table(s, "AdminMenuRules." + name)
 
 
 def extract():

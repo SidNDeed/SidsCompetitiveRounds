@@ -47,6 +47,9 @@ namespace CompetitiveRounds
         // successor ticket is requested beside it (harness MT6-MT9).
         private static readonly SecureRouteRules.TicketLatch _latch = new SecureRouteRules.TicketLatch();
         private static HAuthTicket _ticket;
+        /// <summary>Where the held ticket goes (set with each request): the
+        /// ban route for a mint, the ordinary sign-in otherwise.</summary>
+        private static BanRules.TicketPurpose _ticketPurpose = BanRules.TicketPurpose.SignIn;
 
         /// <summary>The one-ticket latch, read (never driven) by the portal's
         /// session waits: whether a sign-in they depend on is still running.</summary>
@@ -107,12 +110,33 @@ namespace CompetitiveRounds
                     ApiClient.NoteTicketExchangeRefused();
                     return;
                 }
-                if (HasFreshToken || !_latch.MayRequest) return;
-                // Hammer until the FIRST session lands (enforced actions 401
-                // without one, so the startup window must be short); relax to
-                // a 60s pre-expiry refresh cadence once established.
-                float backoff = string.IsNullOrEmpty(SessionToken) ? 4f : 60f;
-                if (Time.realtimeSinceStartup - _lastAttemptAt < backoff) return;
+                // The ban lane (B5, B1): while this account is banned the
+                // lock's schedule (BanRules.Lock.WantsTicket) names the next
+                // ticket's purpose: a mint for the ban route, or, on the
+                // fallback, the ordinary sign-in in turn with the mint, one
+                // ticket per 300 s at most. OnWebTicket sends the ticket where
+                // its purpose says. Both branches only decide WHETHER to
+                // request; the one request below is the same held, latched
+                // ticket either way.
+                if (BanState.Locked)
+                {
+                    if (!_latch.MayRequest) return;
+                    float nowB = Time.realtimeSinceStartup;
+                    var purpose = BanState.WantsTicket(nowB);
+                    if (purpose == BanRules.TicketPurpose.None) return;
+                    BanState.NoteTicketRequested(purpose, nowB);
+                    _ticketPurpose = purpose;
+                }
+                else
+                {
+                    if (HasFreshToken || !_latch.MayRequest) return;
+                    // Hammer until the FIRST session lands (enforced actions 401
+                    // without one, so the startup window must be short); relax to
+                    // a 60s pre-expiry refresh cadence once established.
+                    float backoff = string.IsNullOrEmpty(SessionToken) ? 4f : 60f;
+                    if (Time.realtimeSinceStartup - _lastAttemptAt < backoff) return;
+                    _ticketPurpose = BanRules.TicketPurpose.SignIn;
+                }
                 _lastAttemptAt = Time.realtimeSinceStartup;
                 if (_webTicketCb == null)
                     _webTicketCb = Callback<GetTicketForWebApiResponse_t>.Create(OnWebTicket);
@@ -149,7 +173,15 @@ namespace CompetitiveRounds
                 }
                 string hex = BitConverter.ToString(cb.m_rgubTicket, 0, cb.m_cubTicket).Replace("-", "");
                 Plugin.Log.LogInfo($"[STEAM-AUTH] web ticket minted ({cb.m_cubTicket} bytes) — exchanging for session");
-                ApiClient.PostSteamAuth(hex, outcome => EndTicket(serial, outcome));
+                // A locked client exchanges a mint ticket for a ban session;
+                // every other ticket (a sign-in ticket of the fallback, or one
+                // requested before the lock) goes to the ordinary sign-in. A
+                // ticket the sign-in refused was cancelled when its exchange
+                // ended, so the ticket sent here is never that one.
+                if (BanState.Locked && _ticketPurpose == BanRules.TicketPurpose.Mint)
+                    ApiClient.PostSteamBanned(hex, outcome => EndTicket(serial, outcome));
+                else
+                    ApiClient.PostSteamAuth(hex, outcome => EndTicket(serial, outcome));
             }
             catch (Exception ex)
             {
@@ -168,6 +200,10 @@ namespace CompetitiveRounds
         {
             string line = _latch.End(serial, outcome, CancelHeldTicket, out bool failed);
             if (line == null) return;
+            // The lock's exchange slot (BanRules.Lock): freed when the held
+            // ticket's exchange ends here. A ticket the latch abandons
+            // without an end frees it after Lock.InFlightBoundSeconds.
+            try { BanState.NoteExchangeEnded(); } catch { }
             if (failed) Plugin.Log.LogWarning(line);
             else Plugin.Log.LogInfo(line);
         }
@@ -206,6 +242,15 @@ namespace CompetitiveRounds
         /// <summary>Server rejected our session (hard-enforce mode) — drop it so
         /// the next MaybeRefresh mints a fresh ticket immediately.</summary>
         public static void InvalidateSession()
+        {
+            SessionToken = null;
+            _sessionExpiresAt = -1f;
+            _lastAttemptAt = -999f;
+        }
+
+        /// <summary>The ban has ended (BanState.Unlock): the next tick requests
+        /// a sign-in ticket at once instead of waiting out the backoff.</summary>
+        internal static void ResumeAfterBan()
         {
             SessionToken = null;
             _sessionExpiresAt = -1f;

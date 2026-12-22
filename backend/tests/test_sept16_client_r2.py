@@ -6491,6 +6491,10 @@ def test_r5_the_status_channel_reports_before_every_callback():
                 out.append(("report", i))
             elif "callback(" in ln and "Action<bool" not in ln:
                 out.append(("call", i))
+            elif re.search(r"[(,]\s*callback\s*\)", ln):
+                # the raw callback handed to a callee, which invokes it:
+                # counted as a call, so it too must follow a report
+                out.append(("call", i))
         return out
 
     def claim(s):
@@ -6501,9 +6505,11 @@ def test_r5_the_status_channel_reports_before_every_callback():
             return False
         ev = events(b)
         calls = [e for e in ev if e[0] == "call"]
-        if len(calls) < 5:
-            return False                      # the five exits must all be there
-            # (verified reads added the fifth: the read-gate hold's refusal)
+        if len(calls) != 6:
+            return False                      # the six exits, and no other
+            # (verified reads added the fifth: the read-gate hold's refusal;
+            # the ban lock the sixth: BuildRequest's refusal at each attempt).
+            # Exact: a GetRequest with five exits or seven fails here.
         for idx, (kind, _line) in enumerate(ev):
             if kind != "call":
                 continue
@@ -6515,20 +6521,43 @@ def test_r5_the_status_channel_reports_before_every_callback():
 
     # the default keeps every other caller exactly as it was
     assert "Action<long> onResponseCode = null)" in api
-    # and exactly one caller passes it
-    assert api.count("onResponseCode: ") == 1
+    # and the callers that pass it are named, in file order: the team series
+    # poll, and since ask 14 the player report form's three reads (the games
+    # list, the admin list and the log view), whose answer row depends on the
+    # code (PlayerReportRules.FindAnswer); since ADMIN-UI-1 the admin pages'
+    # one read (FetchAdminRead: the Overview and the Log), whose words depend
+    # on the code (AdminPageRules.NoneWord: after a 404, "not recorded yet").
+    owners, member = [], "<file scope>"
+    for line in api.split("\n"):
+        m = _CS_MEMBER.match(line)
+        if m:
+            member = m.group(1)
+        if "onResponseCode: " in line:
+            owners.append(member)
+    assert owners == ["FetchReportableGames", "FetchPlayerReports", "FetchPlayerReportLog",
+                      "FetchAdminRead", "PollTeamSeriesStatusReadOnly"], owners
     assert _member_owning(api, "onResponseCode: code =>") == "PollTeamSeriesStatusReadOnly"
 
     # MUTATION: the report on the answered exit goes, so the status the banner
-    # prints is whatever the previous request left behind
+    # prints is whatever the previous request left behind.
+    # Verified reads moved the answered exit inside the read-gate retry loop,
+    # two blocks deeper than it was; FIX 1 L3 then put the measured-status
+    # hold between the report and the callback, which now sits in a
+    # try/finally. The anchor takes that whole shape, so it stands exactly
+    # once, in the answered exit's block, and the mutant removes only the
+    # report line.
+    r5_report = "                        if (onResponseCode != null) onResponseCode(request.responseCode);\n"
+    r5_answered = (
+        r5_report
+        + "                        long heldStatus = _answerStatus;   // FIX 1 L3: the completion's notes read the measured status\n"
+        "                        _answerStatus = request.responseCode;\n"
+        "                        try\n"
+        "                        {\n"
+        "                            callback(success, success")
+    assert api.count(r5_answered) == 1, "R5 the answered exit's anchor does not stand exactly once"
     _assert_discriminating(
         claim, api,
-        _mutate(api,
-                # Verified reads moved the answered exit inside the read-gate
-                # retry loop, two blocks deeper than it was.
-                "                        if (onResponseCode != null) onResponseCode(request.responseCode);\n"
-                "                        callback(success, success",
-                "                        callback(success, success",
+        _mutate(api, r5_answered, r5_answered[len(r5_report):],
                 "R5 the answered exit stops reporting its code"),
         "R5 every GetRequest exit reports its code before the callback")
 
@@ -6556,6 +6585,21 @@ def test_r5_the_status_channel_reports_before_every_callback():
                 "                    callback(false, rgFail); yield break;",
                 "R5 the read-gate refusal drops its report"),
         "R5 the read-gate refusal reports before its callback")
+
+    # MUTATION 4: the build refusal's exit (the ban lock, checked at each
+    # attempt) is removed, report and callback alike; every call left still
+    # follows a report, so only the exact count fails it
+    _assert_discriminating(
+        claim, api,
+        _mutate(api,
+                "                if (built == null)\n"
+                "                {\n"
+                "                    if (onResponseCode != null) onResponseCode(0);\n"
+                "                    callback(false, refusalNow); yield break;\n"
+                "                }\n",
+                "",
+                "R5 the build refusal's exit is removed"),
+        "R5 the exact count sees a removed exit")
 
     # NEGATIVE CONTROL: rewording the sink's own comment changes no ordering
     assert claim(_mutate(api, "Both pre-wire refusals report 0 before the callback",

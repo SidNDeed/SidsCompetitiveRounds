@@ -217,7 +217,11 @@ def member_name(decl):
 
 
 def spans(clean):
+    # One owner tuple per stack state, shared by every character it owns: a tuple per
+    # character held the whole tree at about 2.1 GB per process, so the test's two
+    # concurrent census workers met their capped run's limit and printed no summary.
     owner, stack, start = [None] * len(clean), [], 0
+    cur = None   # the owner of the stack as it stands; None after a push or a pop
     for i, c in enumerate(clean):
         top = stack[-1][0] if stack else "ns"
         if c == "{":
@@ -229,28 +233,31 @@ def spans(clean):
                 stack.append(("namespace", ""))
             elif top == "class":
                 stack.append(("member", member_name(decl)))
-                chain = tuple(e[1] for e in stack if e[0] == "class")
+                own = (tuple(e[1] for e in stack if e[0] == "class"), stack[-1][1])
                 for k in range(start, i):
-                    owner[k] = (chain, stack[-1][1])
+                    owner[k] = own
             else:
                 stack.append(("block", ""))
+            cur = None
             start = i + 1
         elif c == "}":
             if stack:
                 stack.pop()
+            cur = None
             start = i + 1
         elif c == ";":
             if top == "class":
                 decl = clean[start:i]
                 name = member_name(decl) if ("=>" in decl or "(" in decl) else "field:" + member_name(decl.split("=")[0])
-                chain = tuple(e[1] for e in stack if e[0] == "class")
+                own = (tuple(e[1] for e in stack if e[0] == "class"), name)
                 for k in range(start, i + 1):
-                    owner[k] = (chain, name)
+                    owner[k] = own
             start = i + 1
         if owner[i] is None:
-            chain = tuple(e[1] for e in stack if e[0] == "class")
-            mem = next((e[1] for e in reversed(stack) if e[0] == "member"), "?")
-            owner[i] = (chain, mem)
+            if cur is None:
+                cur = (tuple(e[1] for e in stack if e[0] == "class"),
+                       next((e[1] for e in reversed(stack) if e[0] == "member"), "?"))
+            owner[i] = cur
     return owner, len(stack)
 
 

@@ -8,7 +8,7 @@ namespace CompetitiveRounds
     /// server's shop row only gates PURCHASE; a music sku the compiled catalog
     /// does not know is dropped before any render/partition [F3], and the
     /// per-file sizes + SHA-256 here — not filename presence — are the validity
-    /// authority for downloaded assets (MusicAssets builds its install manifest
+    /// authority for album files on disk (MusicAssets builds its manifest
     /// from these rows) [F22]/[F23].
     ///
     /// Album/track names and the artist credit are AUTHORED text: they render
@@ -51,9 +51,9 @@ namespace CompetitiveRounds
 
         // ── Catalog — APPEND ONLY. Sizes/hashes are the mastering pipeline's
         // ground truth (plugin/music/manifest.json — ar1 = album 1, ar2 = album 2
-        // tracks 1-12, ar3 = album 2 tracks 13-14 appended); regenerate on
-        // any re-master and bump MusicAssets.ASSET_REVISION in the same change —
-        // changed bytes are a NEW immutable asset release, never a re-upload.
+        // tracks 1-12, ar3 = album 2 tracks 13-14 appended). The albums were
+        // withdrawn; these rows validate the files already on a seat's disk
+        // under music/<MusicAssets.ASSET_REVISION>/.
         internal static readonly MusicAlbumDef[] Albums = new[]
         {
             new MusicAlbumDef

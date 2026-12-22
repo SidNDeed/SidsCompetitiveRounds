@@ -38,6 +38,8 @@ PORTAL_TOKEN = "rg-portal-token-" + "a" * 32
 FILL = {
     "/api/v1/bug-reports/{report_id}": ({"report_id": "00000000-0000-4000-8000-000000000001"}, {}),
     "/api/v1/bug-reports/{report_id}/log": ({"report_id": "00000000-0000-4000-8000-000000000001"}, {}),
+    "/api/v1/admin/player-reports/{report_id}/log": (
+        {"report_id": "00000000-0000-4000-8000-000000000003"}, {}),
     "/api/v1/admin/quarantine/triage/{mode}/{group_id}": (
         {"mode": "ffa", "group_id": "00000000-0000-4000-8000-000000000002"}, {}),
     "/api/v1/admin/pc/trades": ({}, {"steam_id": PLAYER_ID}),
@@ -66,6 +68,8 @@ ONE_OF = "Give exactly one of match_id or stable_game_key"
 NON_AUTH_ANSWER = {
     "/api/v1/bug-reports/{report_id}": (404, "Bug report not found"),
     "/api/v1/bug-reports/{report_id}/log": (404, "Bug report not found"),
+    # the player report's log view (ask 14): signed for a report this schema does not hold
+    "/api/v1/admin/player-reports/{report_id}/log": (404, {"error": "report_not_found"}),
     "/api/v1/i18n/history": (404, "unknown key"),
     # the four admin evidence views (admin evidence report landing, 2026-10-29):
     # signed with no target, the handler's one-of answer follows the signature
@@ -213,14 +217,20 @@ def test_the_same_status_for_another_cause_is_not_the_missing_rows_answer():
 
 
 def test_every_class_member_was_exercised():
-    """The parametrisation is the class list: 37 + 7, none dropped."""
+    """The parametrisation is the class list: 39 + 7, none dropped."""
     # admin evidence report re-land (2026-10-29): the four admin evidence views
     # (seat, card, combat, identity-clock) join ADMIN_SIGNED; 22 before.
     # MODLOG-1: the moderator log read (/api/v1/admin/modlog) joins; 26 before.
     # ALT-BAN-1: the links read (/api/v1/admin/bans/links, main.py admin_ban_links) joins; 27 before.
     # ADMIN-OVERVIEW-1: the admin pages' three reads join; 28 before.
+    # ask 14 (the player report form), on the client fold: the admin list and
+    # the log view join ADMIN_SIGNED; 26 before on the fold's base.
+    # The trial join of the client fold and the stack (claude/b11-trial-1201):
+    # 26 on main 07087fe3, the stack's five and the fold's two, read from the
+    # joined read_gate.ADMIN_SIGNED: 33.
+    # Landing 2 on main (22 Dec 2026): main's 37 and the fold's two.
     # the mod's Cheats tab: its six reads (/api/v1/admin/cheat-tab/) join; 31 before.
-    assert len(ADMIN_ROUTES) == len(read_gate.ADMIN_SIGNED) == 37
+    assert len(ADMIN_ROUTES) == len(read_gate.ADMIN_SIGNED) == 39
     # those six by name: the count alone takes a route renamed in the router and the class at once
     assert {r.path for r in ADMIN_ROUTES if "cheat-tab" in r.path} == {
         "/api/v1/admin/cheat-tab/" + read

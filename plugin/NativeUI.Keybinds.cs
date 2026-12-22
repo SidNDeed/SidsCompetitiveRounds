@@ -437,6 +437,7 @@ namespace CompetitiveRounds
             rec.LastLabel = label;
             rec.LastValue = face;
             rec.LastPainted = label + ": " + face;
+            PoolBinding.Bind(rec.Row, rec.Key + "|" + rec.LastLabel);   // SETTINGS-R4 G18: as SettingsPaintRow
             UIFactory.SetTextNoHook(rec.Label, label);
             UIFactory.SetTextNoHook(rec.FaceTxt, face);
             bool writable = Keybinds.RowsWritable;

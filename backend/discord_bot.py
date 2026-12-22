@@ -6145,6 +6145,18 @@ def _pct(n, d):
     return (n / d * 100.0) if d else 0.0
 
 
+def _ratio_part(label, num, den):
+    """One ratio of a game's stats line (client fold fix 1, R2-M1). Both
+    operands recorded: "Hit 40% (4/10)", as before. One of them not recorded
+    (None): "Hit not recorded", never a 0 that was not measured. Neither
+    recorded: "" (the part is left out)."""
+    if num is None and den is None:
+        return ""
+    if num is None or den is None:
+        return f"{label} not recorded"
+    return f"{label} {_pct(num, den):.0f}% ({num}/{den})"
+
+
 def _style_axes(ax):
     ax.set_facecolor(_CHART_BG)
     ax.tick_params(colors=_CHART_MUTED, labelsize=9)
@@ -7549,8 +7561,12 @@ async def cmd_game(ctx, code: str):
             lines.append(" · ".join(result_bits))
         bf, bh = p.get("bullets_fired"), p.get("bullets_hit")
         ba, bs = p.get("blocks_activated"), p.get("blocks_successful")
-        if bf or ba:
-            lines.append(f"Hit {_pct(bh, bf):.0f}% ({bh or 0}/{bf or 0}) · Block {_pct(bs, ba):.0f}% ({bs or 0}/{ba or 0})")
+        # Client fold fix 1 (R2-M1): a ratio is printed only when both of its
+        # operands were recorded; one not recorded (None) beside a recorded one
+        # reads "not recorded", never a measured 0.
+        _ratios = [x for x in (_ratio_part("Hit", bh, bf), _ratio_part("Block", bs, ba)) if x]
+        if _ratios and (bf or ba or any(x.endswith("not recorded") for x in _ratios)):
+            lines.append(" · ".join(_ratios))
         perf = []
         if p.get("fps_avg"):
             perf.append(f"{p['fps_avg']} fps")

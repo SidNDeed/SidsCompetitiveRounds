@@ -396,8 +396,9 @@ namespace CompetitiveRounds
             get { try { return S.menuSilenced; } catch { return false; } }
         }
 
-        /// <summary>Bootstrap (Plugin.DoInitialize, after MusicAssets.Initialize
-        /// so tier trees are resolved before any AudioSource exists).</summary>
+        /// <summary>Bootstrap (Plugin.DoInitialize). The local album folder is
+        /// resolved later, and only on the broadcast seat with
+        /// BroadcastCustomMusic on (TickBroadcastEdges).</summary>
         internal static void Initialize()
         {
             if (_initialized) return;
@@ -958,6 +959,11 @@ namespace CompetitiveRounds
                     SafeLog(LogLevel.Info, $"[MUSIC] TogglePreview: no preview for {albumSku}/{trackIdx}");
                     return;
                 }
+                if (!BroadcastPredicate())
+                {
+                    SafeLog(LogLevel.Info, "[MUSIC] preview refused: album files play only on the broadcast seat with BroadcastCustomMusic on");
+                    return;
+                }
                 // lag-332 v6 §2.2/§2.4 previewSlot: ownership changes ONLY once
                 // the preview clip is RESIDENT. An uncached preview becomes the
                 // Pending slot: its request starts now and PollClipLoads opens
@@ -1015,6 +1021,7 @@ namespace CompetitiveRounds
 
         private static void StartPreviewOwnership(TrackRef t)
         {
+            if (!BroadcastPredicate()) return;   // previews are album files: only under the predicate
             try
             {
                 var s = S;
@@ -1974,6 +1981,7 @@ namespace CompetitiveRounds
                     // download stalled) must not hold silent ownership
                     // unbounded — the menu music it displaced comes back.
                     if (rt - s.previewStartedRt > 12f) { StopPreviewAndRestoreInternal("preview-load-timeout"); return; }
+                    if (!BroadcastPredicate()) { StopPreviewAndRestoreInternal("broadcast-predicate-off"); return; }
                     var key = "p:" + s.previewTrack.Value;
                     if (Clips.TryGetValue(key, out var e))
                     {
@@ -2001,7 +2009,7 @@ namespace CompetitiveRounds
                     }
                     else
                     {
-                        // Path became available after EnsureTier finished.
+                        // Path became available (the tier validated on disk).
                         var album = MusicCatalog.Get(s.previewTrack.Value.Sku);
                         if (album != null && album.Tracks != null && s.previewTrack.Value.Idx < album.Tracks.Length)
                         {
@@ -2095,7 +2103,16 @@ namespace CompetitiveRounds
 
         // ── broadcast [§7] ───────────────────────────────────────────────
 
-        private static bool BroadcastPredicate()
+        /// <summary>THE broadcast condition, and its only statement: the
+        /// broadcast identity AND the BroadcastCustomMusic setting. Album files
+        /// are read, loaded and played only while it holds - MusicAssets hands
+        /// out the album folder through it (MusicAssets.Root), the stream probe
+        /// and the test script's album steps start only under it, and its fall
+        /// (TickBroadcastEdges) forgets the folder and ends pending loads.
+        /// Cost per call: a latched bool on the broadcast seat (elsewhere a
+        /// short ordinal scan of the compiled account list), a null check and
+        /// a config entry's field read; no allocation.</summary>
+        internal static bool BroadcastPredicate()
         {
             try { return BroadcastMode.IsBroadcastIdentity && Plugin.BroadcastCustomMusic != null && Plugin.BroadcastCustomMusic.Value; }
             catch { return false; }
@@ -2119,20 +2136,41 @@ namespace CompetitiveRounds
             S.queueSignature = null;    // selection override flips with the predicate
             if (now)
             {
-                // Identity resolution: full-tier bootstrap + the background
-                // lease so menu/idle playback ticks while unfocused [F18].
-                try { if (!MusicAssets.TierReady(MusicTier.Full)) MusicAssets.EnsureTier(MusicTier.Full, "broadcast-identity"); } catch { }
+                // Identity resolution: the background lease so menu/idle
+                // playback ticks while unfocused [F18]. The albums play only
+                // from files already on this seat's disk; nothing is fetched.
+                // Without a valid full tier no track ever loads, the mode
+                // stays Loading (non-owned) and the game's own soundtrack plays.
                 try { S.broadcastHeld = RunInBackgroundLease.Acquire("broadcast-music"); } catch { }
-                SafeLog(LogLevel.Info, "[MUSIC] broadcast custom-music predicate ON");
+                // The ONLY call that resolves the local album folder: under
+                // the broadcast predicate's rising edge. On every other seat
+                // the music root stays null, and MusicAssets hands it out only
+                // while the predicate holds, so nothing under it is read.
+                try { MusicAssets.Initialize(); } catch { }
+                bool fullOnDisk = false;
+                try { fullOnDisk = MusicAssets.TierReady(MusicTier.Full); } catch { }
+                SafeLog(LogLevel.Info, fullOnDisk
+                    ? "[MUSIC] broadcast custom-music predicate ON - album files on disk are valid; playing them"
+                    : "[MUSIC] broadcast custom-music predicate ON - album files on disk are absent or not valid; the game's own soundtrack plays (nothing is downloaded)");
             }
-            else if (S.broadcastHeld)
+            else
             {
-                // [I2] clear held ONLY on a successful restore — a failed
-                // release keeps the flag, and the STEADY-STATE (no-edge)
-                // branch above retries the Release on every subsequent tick
-                // until it lands (this edge branch runs only once per flip).
-                try { if (RunInBackgroundLease.Release("broadcast-music")) S.broadcastHeld = false; } catch { }
+                if (S.broadcastHeld)
+                {
+                    // [I2] clear held ONLY on a successful restore — a failed
+                    // release keeps the flag, and the STEADY-STATE (no-edge)
+                    // branch above retries the Release on every subsequent tick
+                    // until it lands (this edge branch runs only once per flip).
+                    try { if (RunInBackgroundLease.Release("broadcast-music")) S.broadcastHeld = false; } catch { }
+                }
                 SafeLog(LogLevel.Info, "[MUSIC] broadcast custom-music predicate OFF");
+                // The fall: the album folder is forgotten (the state of a seat
+                // where the predicate never held; the next rising edge resolves
+                // it again) and every album load not yet opened ends. The
+                // engine's own playback is repaired below; the stream probe and
+                // the test script stop on their own ticks.
+                try { MusicAssets.ClearRoot(); } catch { }
+                try { DropPendingAlbumLoads(); } catch (Exception ex) { SafeLog(LogLevel.Warning, "[MUSIC] pending album loads at the fall: " + ex.Message); }
             }
             RepairAfterBroadcastEdge(now);
             return true;
@@ -2158,8 +2196,13 @@ namespace CompetitiveRounds
             // e.g. a broadcast-only track surviving into the post-broadcast
             // queue. Restoration submits intent through Reconcile, which
             // re-validates against the post-edge universe, so ending the
-            // preview here is sufficient to fence the snapshot.
-            if (s.previewTrack.HasValue) StopPreviewAndRestoreInternal(rising ? "broadcast-rising" : "broadcast-falling");
+            // preview here is sufficient to fence the snapshot. A PENDING
+            // preview ends the same way on both edges: StopPreviewAndRestoreInternal
+            // clears the pending intent and returns before the restore when
+            // none is live, so after this line previewPending is null and no
+            // completion that arrives later can start it. The generation
+            // steps on every edge, in every case.
+            if (s.previewTrack.HasValue || s.previewPending.HasValue) StopPreviewAndRestoreInternal(rising ? "broadcast-rising" : "broadcast-falling");
             else s.previewGen++;
             EnsureQueueCurrent();
             if (!s.current.HasValue) return;
@@ -2172,6 +2215,48 @@ namespace CompetitiveRounds
             s.mainPausedByUs = false; s.currentPrematureRetried = false;
             s.currentEnded = false;
             s.queueIndex = -1;
+        }
+
+        /// <summary>The broadcast predicate's fall, for the loads
+        /// RepairAfterBroadcastEdge leaves (it ends a preview and stops a
+        /// current outside the new queue; at the fall no album is in that
+        /// queue on this seat, so the engine's own album playback stops there).
+        /// Every album request whose open has not run (GetContent never
+        /// invoked) is aborted and disposed - D10's pre-open class, on which
+        /// no clip can depend - and its entry leaves Clips with no tombstone,
+        /// so the next rising edge may request the key again. A request on
+        /// which a read threw, or whose dispose throws, is rooted instead
+        /// (D10/R16, the conservative direction), cancelled first by
+        /// RootFailed, so none stays in flight. An entry already opened
+        /// keeps its request and clip for the process (D1): its clip streams
+        /// from the request's memory buffer and reads nothing more from disk.
+        /// One log line when anything was pending.</summary>
+        private static void DropPendingAlbumLoads()
+        {
+            List<ClipEntry> pending = null;
+            foreach (var kv in Clips)
+            {
+                var e = kv.Value;
+                if (e.Req == null || e.Clip != null || e.Failed || e.GetContentInvoked) continue;
+                (pending ?? (pending = new List<ClipEntry>())).Add(e);
+            }
+            if (pending == null) return;
+            int dropped = 0, rooted = 0;
+            for (int i = 0; i < pending.Count; i++)
+            {
+                var e = pending[i];
+                if (e.ReadThrew) { RootFailed(e, e.Req, null, "broadcast predicate fell; a request read had thrown"); rooted++; continue; }
+                var req = e.Req;
+                e.Req = null; e.Downloaded = false;
+                try { req.Abort(); } catch { }
+                try { req.Dispose(); }
+                catch (Exception ex) { RootFailed(e, req, null, "broadcast predicate fell; dispose threw: " + ex.Message); rooted++; continue; }
+                NoteCompressedBytes(e.Key, -1);
+                if (e.Key != null && Clips.TryGetValue(e.Key, out var listed) && ReferenceEquals(listed, e)) Clips.Remove(e.Key);
+                dropped++;
+            }
+            ClipStateGeneration++;
+            SafeLog(LogLevel.Info, $"[MUSIC] broadcast custom-music predicate OFF - album loads not yet opened ended: dropped={dropped} rooted={rooted}");
         }
 
         // ── selection / queue ────────────────────────────────────────────
@@ -2273,8 +2358,8 @@ namespace CompetitiveRounds
             EnsureQueueCurrent();
             s.selectionNonEmpty = s.queue.Count > 0;
             s.hasReadyTrack = ScanHasReadyTrack();
-            // Tier triggers + residency-window requests for a selection that
-            // wants files we don't hold (requests only — never a decode).
+            // Residency-window local-file loads for a selection that wants
+            // clips we don't hold (requests only — never a decode).
             if (s.selectionNonEmpty && !s.hasReadyTrack) KickDesiredLoads();
         }
 
@@ -2613,6 +2698,7 @@ namespace CompetitiveRounds
             if (s.faultPending || s.faultDurable) return;   // [I7]/R15
             var h = _host;
             if (h == null || h.Main == null || !s.current.HasValue) return;
+            if (!IsVanillaSku(s.current.Value.Sku) && !BroadcastPredicate()) return;   // album playback only under the predicate
             var m = h.Main;
             try
             {
@@ -2854,6 +2940,9 @@ namespace CompetitiveRounds
         {
             if (IsVanillaSku(t.Sku))
                 return (t.Idx >= 0 && t.Idx < S.vanillaTracks.Count) ? S.vanillaTracks[t.Idx].Clip : null;
+            // An album clip opened earlier stays in memory (D1); it is handed
+            // to playback only while the broadcast predicate holds.
+            if (!BroadcastPredicate()) return null;
             return Clips.TryGetValue(t.ToString(), out var e) ? e.Clip : null;
         }
 
@@ -3030,9 +3119,16 @@ namespace CompetitiveRounds
         /// rooted for the process (RootedFailedEntry: never played, never
         /// bound, never released) and the key's tombstone is STICKY. Callers
         /// run the recovery tail themselves (§7 2-1). Never called inside an
-        /// enumeration of Clips (it removes from it).</summary>
+        /// enumeration of Clips (it removes from it). THE BOUND: no rooted
+        /// request is in flight. A request whose open never ran may still be
+        /// reading its file (a send that threw, a read that threw, a dispose
+        /// that threw): it is cancelled HERE, before it is rooted. One whose
+        /// open ran had finished its read first (OpenStreamedClip takes only
+        /// a finished read) and is left as it is, since its clip may stream
+        /// from its buffer (D1/D10). Abort on a finished request does nothing.</summary>
         private static void RootFailed(ClipEntry e, UnityWebRequest req, AudioClip clip, string why)
         {
+            if (req != null && !e.GetContentInvoked) { try { req.Abort(); } catch { } }
             e.Failed = true;
             e.Req = null; e.Clip = null; e.Downloaded = false;
             if (e.Key != null && Clips.TryGetValue(e.Key, out var listed) && ReferenceEquals(listed, e)) Clips.Remove(e.Key);
@@ -3290,76 +3386,15 @@ namespace CompetitiveRounds
             if (album == null || album.Tracks == null || t.Idx < 0 || t.Idx >= album.Tracks.Length) return;
             string path = null;
             try { path = MusicAssets.PathFor(album.Tracks[t.Idx].PreviewFile); } catch { }
-            if (path == null) { try { MusicAssets.EnsureTier(MusicTier.Previews, "preview"); } catch { } return; }
+            if (path == null) return;   // previews tier not valid on disk; nothing is fetched
             EnsureClipLoading("p:" + t, path);
-        }
-
-        /// <summary>Music-tab status line (design v2 §2.3.2 — replaces the
-        /// Prepare affordance): what the desired set's requests are doing for the
-        /// desired custom keys. null = nothing to say (every desired key is
-        /// open). Not a control: a RETRYABLE failed key is retried by that
-        /// track's own Play (ClearTombstone), the tier install by the Shop; a
-        /// STICKY key (D10) has its own line and nothing retries it (R10).</summary>
-        internal static string MusicStatusLine()
-        {
-            try
-            {
-                var keys = _desiredScratch;
-                int n = DesiredKeys(keys);
-                int total = 0, ready = 0, loading = 0;
-                float progress = 0f;
-                for (int i = 0; i < n; i++)
-                {
-                    if (keys[i].StartsWith("p:", StringComparison.Ordinal)) continue;
-                    total++;
-                    if (!Clips.TryGetValue(keys[i], out var e)) continue;
-                    if (e.Clip != null) { ready++; continue; }
-                    if (e.Failed || e.Req == null) continue;
-                    loading++;
-                    float p = 1f;
-                    if (!e.Downloaded) { try { p = e.Req.downloadProgress; } catch { p = 0f; } }
-                    progress += Mathf.Clamp01(p);
-                }
-                // r3 MEDIUM 2 / r5 MEDIUM 6: EVERY failed non-preview key counts
-                // exactly once — a RETRYABLE tombstone or a Failed entry on the
-                // retry line; a STICKY tombstone (D10) on its own line (R10:
-                // a click retries nothing, so the line promises nothing). The
-                // retry line wins while any retryable key exists (it is the
-                // actionable one); the sticky line shows once none is left.
-                var failedKeys = new HashSet<string>(StringComparer.Ordinal);
-                var stickyKeys = new HashSet<string>(StringComparer.Ordinal);
-                foreach (var tk in StickyTombstones) if (!tk.StartsWith("p:", StringComparison.Ordinal)) stickyKeys.Add(tk);
-                foreach (var tk in Tombstones) if (!tk.StartsWith("p:", StringComparison.Ordinal) && !stickyKeys.Contains(tk)) failedKeys.Add(tk);
-                foreach (var kv in Clips) if (kv.Value.Failed && !kv.Key.StartsWith("p:", StringComparison.Ordinal) && !stickyKeys.Contains(kv.Key)) failedKeys.Add(kv.Key);
-                if (failedKeys.Count > 0) return I18n.TrF("Music failed to load ({0}) — play the track to retry", failedKeys.Count);
-                if (stickyKeys.Count > 0) return I18n.Tr("Unavailable until the game restarts");
-                if (total == 0 || ready == total) return null;
-                if (loading > 0)
-                {
-                    int pct = Mathf.Clamp(Mathf.RoundToInt(progress / loading * 100f), 0, 99);
-                    return I18n.TrF("Loading music ({0}%)", pct);
-                }
-                // Nothing requested for an unresolved key: the full tier is not
-                // on disk. MusicAssets.TierStatusLine speaks while a download or
-                // a failure is in progress; this line covers the quiet case.
-                bool tierReady = false;
-                try { tierReady = MusicAssets.TierReady(MusicTier.Full); } catch { }
-                if (!tierReady)
-                {
-                    string tier = null;
-                    try { tier = MusicAssets.TierStatusLine(); } catch { }
-                    return string.IsNullOrEmpty(tier) ? I18n.Tr("Music files not installed") : null;
-                }
-                return I18n.TrF("Loading music ({0} of {1} ready)", ready, total);
-            }
-            catch { return null; }
         }
 
         /// <summary>Start (or re-check) a custom track's clip load. Returns
         /// true when a load is now in flight. Validation authority is the
         /// compiled manifest via MusicAssets.PathFor — a null path means the
-        /// tier is not installed/validated, so the tier trigger fires instead
-        /// [F12][F22].</summary>
+        /// tier is not valid on disk, and the track simply does not load
+        /// (nothing is fetched) [F12][F22].</summary>
         private static bool KickLoad(TrackRef t)
         {
             if (IsVanillaSku(t.Sku)) return false;
@@ -3369,11 +3404,7 @@ namespace CompetitiveRounds
             if (a == null || a.Tracks == null || t.Idx >= a.Tracks.Length) return false;
             string path = null;
             try { path = MusicAssets.PathFor(a.Tracks[t.Idx].OggFile); } catch { }
-            if (path == null)
-            {
-                try { if (!MusicAssets.TierReady(MusicTier.Full)) MusicAssets.EnsureTier(MusicTier.Full, "selection"); } catch { }
-                return false;
-            }
+            if (path == null) return false;
             EnsureClipLoading(key, path);
             return true;
         }
@@ -3389,6 +3420,10 @@ namespace CompetitiveRounds
         /// gate.</summary>
         private static void EnsureClipLoading(string key, string path, bool selfTest = false)
         {
+            // Every request made here reads an album file under the music
+            // root, so none starts unless the broadcast predicate holds NOW -
+            // whatever path a caller kept from an earlier PathFor.
+            if (!BroadcastPredicate()) return;
             bool resident = Clips.ContainsKey(key) || HasRootedRecord(key);
             bool forced = _tsForceDuplicateOnce;
             _tsForceDuplicateOnce = false;
@@ -4059,16 +4094,6 @@ namespace CompetitiveRounds
                 // resubmits intent through Reconcile, which re-validates.
                 s.previewGen++;
                 if (s.previewTrack.HasValue) StopPreviewAndRestoreInternal("entitlements-changed");
-                // Full-tier trigger on ownership (design §3).
-                bool ownsAny = false;
-                var albums = MusicCatalog.Albums;
-                if (albums != null)
-                    for (int i = 0; i < albums.Length; i++)
-                        if (albums[i] != null && IsAlbumPlayable(albums[i].Sku) && !IsVanillaSku(albums[i].Sku)) { ownsAny = true; break; }
-                if (ownsAny)
-                {
-                    try { if (!MusicAssets.TierReady(MusicTier.Full)) MusicAssets.EnsureTier(MusicTier.Full, "entitlement"); } catch { }
-                }
                 // Ownership LOSS is deterministic and immediate [F15]: stop a
                 // now-unplayable current track. Its clips stay resident (D:
                 // nothing releases); selection and PlayTrack refuse the album,
@@ -4521,9 +4546,11 @@ namespace CompetitiveRounds
 
         // ── [Music] TestScript — engine exercise (design v2 §2.5; oracles §7 2-8) ──
         // Broadcast identity only (TestOpenTab's gate; that tick re-reads the cfg
-        // file every 2 s) — EXCEPT a script of nothing but `openall`, which runs
-        // on any seat (R1: the D12 gate opens requests and clips and plays
-        // nothing; the desktop owner-run gate must be reachable). One script
+        // file every 2 s). A script with any step that names an album file or
+        // starts album playback (TsStepNamesAlbumFiles: openall included) runs
+        // only while the broadcast predicate holds: it is refused at its start
+        // with one line, and a run under way when the predicate falls ends at
+        // once with its `end` line (reason=broadcast-predicate-off). One script
         // runs per DISTINCT cfg value; the value present at launch runs too (a
         // value written before launch runs at startup). Steps run one at a
         // time; a step ends when its oracle is decided and logs
@@ -4573,12 +4600,23 @@ namespace CompetitiveRounds
                 _tsSteps.Clear();
                 foreach (var part in raw.Split(';')) { var p = part.Trim(); if (p.Length > 0) _tsSteps.Add(p); }
                 if (_tsSteps.Count == 0) return;
-                // R1: the broadcast-identity guard applies to every verb EXCEPT
-                // openall, judged once here at the script's start (a script is
-                // admitted whole; identity is fixed for the process).
-                if (!BroadcastMode.IsBroadcastIdentity && !TsOpenAllOnly())
+                // The broadcast-identity guard applies to every script, judged
+                // once here at its start (a script is admitted whole; identity
+                // is fixed for the process).
+                if (!BroadcastMode.IsBroadcastIdentity)
                 {
-                    LogOnce("ts-seat:" + raw, "[MUSIC-SELFTEST] ignored on this seat: only a script of nothing but `openall` runs outside the broadcast identity", true);
+                    LogOnce("ts-seat:" + raw, "[MUSIC-SELFTEST] ignored on this seat: the test script runs on the broadcast seat only", true);
+                    _tsSteps.Clear();
+                    return;
+                }
+                // A script that names album files needs the broadcast predicate
+                // too, now and on every tick of its run (below).
+                _tsAlbumScript = false;
+                for (int i = 0; i < _tsSteps.Count; i++)
+                    if (TsStepNamesAlbumFiles(_tsSteps[i])) { _tsAlbumScript = true; break; }
+                if (_tsAlbumScript && !BroadcastPredicate())
+                {
+                    LogOnce("ts-predicate:" + raw, "[MUSIC-SELFTEST] ignored: steps that name album files run on the broadcast seat only, with BroadcastCustomMusic on", true);
                     _tsSteps.Clear();
                     return;
                 }
@@ -4588,8 +4626,52 @@ namespace CompetitiveRounds
                 TsBegin();
                 return;
             }
+            if (_tsAlbumScript && !BroadcastPredicate()) { TsStopForPredicate(); return; }
             try { TsRun(); }
             catch (Exception ex) { TsEnd(false, "exception: " + ex.Message); }
+        }
+
+        /// <summary>True when the run of this script names album files.</summary>
+        private static bool _tsAlbumScript;
+
+        /// <summary>The verbs that name an album file or start album playback
+        /// (every named step works on a custom album; openall opens every
+        /// catalog file). `play` and `select` count unless their album is the
+        /// game's own soundtrack. Every other verb (loop, shuffle, seek, stall,
+        /// unstall, stop, play-pause, skip, prev, use-vanilla, stop-preview,
+        /// wait, level) names no album file.</summary>
+        private static readonly HashSet<string> TsAlbumVerbs = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "album", "preview", "fail", "reset", "s1", "s2", "s3", "s4", "s4neg", "s5", "s5-release", "s6", "s6neg", "openall",
+        };
+
+        private static bool TsStepNamesAlbumFiles(string step)
+        {
+            string s = (step ?? "").Trim();
+            int colon = s.IndexOf(':');
+            string name = (colon < 0 ? s : s.Substring(0, colon)).Trim().ToLowerInvariant();
+            string arg = colon < 0 ? "" : s.Substring(colon + 1).Trim();
+            if (TsAlbumVerbs.Contains(name)) return true;
+            if (name == "play" || name == "select")
+            {
+                int cut = name == "play" ? arg.LastIndexOf('/') : arg.IndexOf(':');
+                string sku = cut < 0 ? arg : arg.Substring(0, cut);
+                return !IsVanillaSku(sku);
+            }
+            return false;
+        }
+
+        /// <summary>Ends a run whose album steps lost the broadcast predicate:
+        /// the operator's selection, loop and shuffle are restored (quietly)
+        /// and ONE line is written, the run's `end` line. The engine's own
+        /// album playback has already been ended by the predicate's edge.</summary>
+        private static void TsStopForPredicate()
+        {
+            int step = _tsNo;
+            string name = _tsName;
+            _tsIdx = -1;
+            TsRestore(true);
+            SafeLog(LogLevel.Info, $"[MUSIC-SELFTEST] end pass={_tsPass} fail={_tsFail} reason=broadcast-predicate-off (at step={step} {name}: steps that name album files run on the broadcast seat only, with BroadcastCustomMusic on)");
         }
 
         private static float TsRt => Time.realtimeSinceStartup;
@@ -4599,14 +4681,6 @@ namespace CompetitiveRounds
         private static bool TsStartedOn(string key) => S.mode == MusicMode.Custom && S.currentStarted && TsCurrentKey() == key && TsMainPlaying();
         private static MusicDeliveryTap TsTap() { var h = _host; return h != null ? h.Tap : null; }
         private static int TsOpens(string key) => OpenCounts.TryGetValue(key, out var n) ? n : 0;
-        /// <summary>R1: true when every step of the parsed script is the
-        /// `openall` verb (no argument) — the one script any seat runs.</summary>
-        private static bool TsOpenAllOnly()
-        {
-            for (int i = 0; i < _tsSteps.Count; i++)
-                if (!string.Equals(_tsSteps[i].Trim(), "openall", StringComparison.OrdinalIgnoreCase)) return false;
-            return _tsSteps.Count > 0;
-        }
         private static string TsKey(int idx) => _tsAlbum + "/" + idx;
         private static bool TsSandboxLive() { try { var gt = GM_Test.instance; return gt != null && gt.isActiveAndEnabled; } catch { return false; } }
         private static string TsVanilla(bool menu)
@@ -4680,15 +4754,16 @@ namespace CompetitiveRounds
         /// deselected, one selected before it is selected again), then loop and
         /// shuffle. One persistence write and one Reconcile for the set; the
         /// setters' own Reconcile for the two flags. A preview a failed step
-        /// left running is stopped first.</summary>
-        private static void TsRestore()
+        /// left running is stopped first. `quiet` (TsStopForPredicate) writes
+        /// no line of its own; a restore that throws still logs.</summary>
+        private static void TsRestore(bool quiet = false)
         {
             try
             {
                 var tap = TsTap(); if (tap != null) tap.Frozen = false;
                 if (S.previewTrack.HasValue || S.previewPending.HasValue) StopPreviewAndRestoreInternal("self-test-end");
                 var snap = _tsSnapDeselected;
-                if (snap == null) SafeLog(LogLevel.Warning, "[MUSIC-SELFTEST] no snapshot — selection left as the script set it");
+                if (snap == null) { if (!quiet) SafeLog(LogLevel.Warning, "[MUSIC-SELFTEST] no snapshot — selection left as the script set it"); }
                 else
                 {
                     RefreshDeselectedCache();
@@ -4704,7 +4779,7 @@ namespace CompetitiveRounds
                 if (LoopEnabled != _tsSnapLoop) LoopEnabled = _tsSnapLoop;
                 if (ShuffleEnabled != _tsSnapShuffle) ShuffleEnabled = _tsSnapShuffle;
                 TsClearRetryableTombstones();
-                SafeLog(LogLevel.Info, $"[MUSIC-SELFTEST] restored: deselected={S.deselected.Count} loop={LoopEnabled} shuffle={ShuffleEnabled}");
+                if (!quiet) SafeLog(LogLevel.Info, $"[MUSIC-SELFTEST] restored: deselected={S.deselected.Count} loop={LoopEnabled} shuffle={ShuffleEnabled}");
             }
             catch (Exception ex) { SafeLog(LogLevel.Warning, "[MUSIC-SELFTEST] restore failed: " + ex.Message); }
         }
@@ -4944,6 +5019,9 @@ namespace CompetitiveRounds
             _tsName = (colon < 0 ? step : step.Substring(0, colon)).Trim().ToLowerInvariant();
             _tsArg = colon < 0 ? "" : step.Substring(colon + 1).Trim();
             _tsNo++; _tsPhase = 0; _tsT0 = TsRt;
+            // Each album step starts only while the broadcast predicate holds
+            // (its end line names this step).
+            if (TsStepNamesAlbumFiles(step) && !BroadcastPredicate()) { TsStopForPredicate(); return; }
             string sku; int idx;
             switch (_tsName)
             {

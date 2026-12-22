@@ -21,6 +21,7 @@ import asyncio
 import inspect
 import json
 import re
+import sys
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -30,7 +31,7 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 import main
-from schemas import MatchHistoryEntry, MatchReport
+from schemas import MatchHistoryEntry, MatchReport, TeamPlayerTelemetry
 from _cs_structure import method_spans, strip_comments_only
 
 PLUGIN = Path(__file__).resolve().parents[2] / "plugin"
@@ -89,6 +90,10 @@ def match_row(mid, p1, p2, *, minute, series_id=None, session_uuid=None, ranked=
         "p2_bullets_fired": 36, "p2_bullets_hit": 10, "p2_blocks_activated": 3,
         "p2_blocks_successful": 1, "p2_keys_pressed": 400, "p2_active_seconds": 90.0,
         "p2_damage_dealt": 120, "p2_deaths": 2,
+        # migration 191's death causes, recorded as none (landing 2 fix R2:
+        # 1v1 kills are derived only where both were recorded)
+        "p1_deaths_boundary": 0, "p1_deaths_own_bullet": 0,
+        "p2_deaths_boundary": 0, "p2_deaths_own_bullet": 0,
     }
     if not telemetry:
         tele = {k: None for k in tele}
@@ -272,7 +277,7 @@ class FakeDb:
     def __init__(self, *, matches=None, players=None, cards=None, ffa_cards=None, gold=None,
                  rating_history=None, team_matches=None, team_tele=None, ffa_match=None,
                  ffa_players=None, series_row=None, team_series_row=None, fail_rating=False,
-                 watched=None):
+                 watched=None, ovt_matches=None, ovt_tele=None):
         self.statements = []
         # Round 2 M4: spectate games with the accounts holding a watched grant of each
         self.watched = WATCHED if watched is None else watched
@@ -284,6 +289,10 @@ class FakeDb:
         self.rating_history = RATING_HISTORY if rating_history is None else rating_history
         self.team_matches = TEAM_MATCHES if team_matches is None else team_matches
         self.team_tele = TEAM_TELE if team_tele is None else team_tele
+        # ask 9: 1v2 games and their per-seat telemetry rows (migration 403);
+        # none in the stock world, so every older test keeps its 1v2 miss
+        self.ovt_matches = [] if ovt_matches is None else ovt_matches
+        self.ovt_tele = [] if ovt_tele is None else ovt_tele
         self.ffa_match = FFA_MATCH if ffa_match is None else ffa_match
         self.ffa_players = FFA_PLAYERS if ffa_players is None else ffa_players
         self.series_row = SERIES_ROW if series_row is None else series_row
@@ -384,6 +393,11 @@ class FakeDb:
                 if str(m["id"]) == key and m["invalidated_at"] is None and cpid in seats:
                     sid_ = str(m["series_id"]) if m["series_id"] is not None else None
                     return _Res([{"report_kind": "team", "series_id": sid_}])
+            for m in self.ovt_matches:
+                seats = {str(m[k]) for k in ("solo_id", "duo_a_id", "duo_b_id") if m[k] is not None}
+                if str(m["id"]) == key and m["invalidated_at"] is None and cpid in seats:
+                    sid_ = str(m["series_id"]) if m["series_id"] is not None else None
+                    return _Res([{"report_kind": "ovt", "series_id": sid_}])
             if (str(self.ffa_match["id"]) == key and self.ffa_match["invalidated_at"] is None
                     and any(str(p["player_id"]) == cpid and not p["absent"] for p in self.ffa_players)):
                 return _Res([{"report_kind": "ffa", "series_id": None}])
@@ -476,7 +490,19 @@ class FakeDb:
         if "FROM ovt_matches om" in sql:
             assert "CAST(:cpid AS uuid) IN (om.solo_id, om.duo_a_id, om.duo_b_id)" in sql, \
                 "1v2 statement lost the participant predicate"
-            return _Res([])
+            assert "om.invalidated_at IS NULL" in sql and "COUNT(*) OVER () AS total_rows" in sql
+            key, cpid = params["key"], params["cpid"]
+            if "om.series_id = CAST(:key AS uuid)" in sql:
+                rows = [m for m in self.ovt_matches if str(m["series_id"]) == key]
+            else:
+                rows = [m for m in self.ovt_matches if str(m["id"]) == key]
+            rows = [m for m in rows if m["invalidated_at"] is None
+                    and cpid in {str(m[k]) for k in ("solo_id", "duo_a_id", "duo_b_id") if m[k] is not None}]
+            rows.sort(key=lambda m: m["started_at"], reverse=True)
+            return _Res(self._with_total(rows)[: int(params["lim"])])
+        if "FROM ovt_match_telemetry ot" in sql:
+            mids = set(params["mids"])
+            return _Res([t for t in self.ovt_tele if str(t["match_id"]) in mids])
         if "FROM ffa_matches fm" in sql:
             assert "fm.invalidated_at IS NULL" in sql
             assert ("EXISTS (SELECT 1 FROM ffa_match_players fpx WHERE fpx.match_id = fm.id "
@@ -711,11 +737,13 @@ def test_ranked_series_envelope(session_ok):
     assert "picks_capped" not in g1
     assert g1["end_build"] == {CALLER: ["BombsAway", "Barrage"], OPP: ["Leach"]}
     assert g1["end_stats"] == {CALLER: END_STATS, OPP: END_STATS}
+    # ask 9: 1v1 kills are the OTHER fighter's recorded deaths, derived on the
+    # server now (the client used to), so `kills` reads the same in every mode
     assert g1["totals"] == {
         CALLER: {"shots": 30, "hits": 15, "blocks": 6, "blocks_ok": 4, "keys": 500,
-                 "damage": 250, "deaths": 1, "active_s": 100.5},
+                 "damage": 250, "deaths": 1, "kills": 2, "active_s": 100.5},
         OPP: {"shots": 36, "hits": 10, "blocks": 3, "blocks_ok": 1, "keys": 400,
-              "damage": 120, "deaths": 2, "active_s": 90.0}}
+              "damage": 120, "deaths": 2, "kills": 1, "active_s": 90.0}}
     # game 2 was reported with the players swapped: still keyed by steam id
     assert resp["games"][1]["scores"] == {OPP: 2, CALLER: 1}
     # set_summary ONCE per set, from the series row + the linked snapshot
@@ -1288,7 +1316,8 @@ def _worst_1v1_world(n_games=30, card_prefix=None):
 
 def _worst_team_world():
     """24 2v2 games of one series, four players, every telemetry row 300
-    samples, 400 cards each."""
+    samples (the migration-403 kills series and 300 death marks too), 300
+    point events per game. No card: the picks are the 1v1 and FFA worlds'."""
     series = str(uuid.uuid4())
     team_row = dict(TEAM_SERIES_ROW, id=series, t1a_id=PID_A, t1b_id=PID_C, t2a_id=PID_B, t2b_id=PID_X)
     matches, tele = [], []
@@ -1299,13 +1328,18 @@ def _worst_team_world():
                         "invalidated_at": None, "t1a_id": PID_A, "t1b_id": PID_C, "t2a_id": PID_B, "t2b_id": PID_X,
                         "t1_rounds_won": 3, "t2_rounds_won": 2, "t1_points_total": 9, "t2_points_total": 8,
                         "t1a_end_stats": BIG_END_STATS, "t1b_end_stats": BIG_END_STATS,
-                        "t2a_end_stats": BIG_END_STATS, "t2b_end_stats": BIG_END_STATS, **_room_cols()})
+                        "t2a_end_stats": BIG_END_STATS, "t2b_end_stats": BIG_END_STATS,
+                        "point_timeline": _big_pairs(300, 3), "point_times": _big_stream(300, 12),
+                        **_room_cols()})
         for pid in (PID_A, PID_B, PID_C, PID_X):
             tele.append({"match_id": mid, "player_id": pid, "fps_timeline": _big_stream(300, 333),
                          "ping_timeline": _big_stream(300, 333), "hit_timeline": _big_pairs(300, 3333),
                          "block_timeline": _big_pairs(300, 3333), "damage_dealt_timeline": _big_stream(300, 3333),
                          "bullets_fired": 999999, "bullets_hit": 999999, "blocks_activated": 999999,
-                         "blocks_successful": 999999, "keys_pressed": 9999999, "active_seconds": 3599.9})
+                         "blocks_successful": 999999, "keys_pressed": 9999999, "active_seconds": 3599.9,
+                         "damage_dealt": 9999999, "kills": 1999, "deaths": 1999,
+                         "kill_timeline": _big_stream(300, 3),
+                         "death_times": ",".join(str(i * 12) for i in range(300))})
     players = [{"id": p, "steam_id": s, "display_name": LONG_NAME}
                for p, s in ((PID_A, CALLER), (PID_B, OPP), (PID_C, OTHER), (PID_X, XSTEAM))]
     return FakeDb(team_series_row=team_row, team_matches=matches, team_tele=tele, players=players, gold=[]), series
@@ -1345,10 +1379,13 @@ def _picks(resp):
 
 def test_envelope_stays_under_the_documented_bound_for_worst_case_shapes(session_ok):
     """MEDIUM (size): the bound is a literal here on purpose — widening a cap
-    in main.py must fail THIS line, not move it (#391)."""
+    in main.py must fail THIS line, not move it (#391). The shapes are the
+    largest and their counters ordinary: the last game is never dropped, so one
+    game of extreme samples can exceed the bound (measured with the other
+    stated sizes, test_the_stated_worst_sizes_are_the_measured_ones)."""
     assert main._REPORT_MAX_BYTES == 512 * 1024
     assert main._REPORT_MAX_GAMES == 24
-    assert main._REPORT_SAMPLE_PAIRS_BUDGET == 12288 and main._REPORT_SAMPLES_MAX == 128 and main._REPORT_SAMPLES_MIN == 16
+    assert main._REPORT_SAMPLE_PAIRS_BUDGET == 13824 and main._REPORT_SAMPLES_MAX == 128 and main._REPORT_SAMPLES_MIN == 16
     assert main._REPORT_CARD_BUDGET == 1024 and main._REPORT_CARDS_MAX == 32 and main._REPORT_CARDS_MIN == 8
     assert main._REPORT_DEATHS_MAX == 48 and main._REPORT_CARD_NAME_MAX == 40 and main._REPORT_NAME_MAX == 32
 
@@ -1364,7 +1401,7 @@ def test_envelope_stays_under_the_documented_bound_for_worst_case_shapes(session
         assert len(g["deaths"]) <= main._REPORT_DEATHS_MAX
         for tls in g["timelines"].values():
             for name, v in tls.items():
-                assert len(v) <= 32, (name, len(v))          # 12288 // (24 x 2 x 8)
+                assert len(v) <= 32, (name, len(v))          # 13824 // (24 x 2 x 9)
                 assert v[-1][0] == 3600.0, "decimation keeps the last sample (#318)"
         for cards in g["end_build"].values():
             assert len(cards) <= main._REPORT_CARDS_MAX and all(len(c) <= 40 for c in cards)
@@ -1393,7 +1430,8 @@ def test_control_without_the_caps_the_same_world_breaks_the_bound(session_ok, mo
     """Negative control (#391): lift the budgets and the identical fixture
     serialises far past the bound BEFORE the fit step — the caps are what
     size it. With the fit step in place even the uncapped world fits, because
-    the fit is the guarantee and the caps are the sizing (r2)."""
+    the fit holds the bound for more than one game and the caps are the sizing
+    (r2)."""
     monkeypatch.setattr(main, "_REPORT_SAMPLES_MIN", 10 ** 6)
     monkeypatch.setattr(main, "_REPORT_SAMPLES_MAX", 10 ** 6)
     monkeypatch.setattr(main, "_REPORT_CARDS_MIN", 10 ** 6)
@@ -1419,6 +1457,20 @@ def test_samples_are_index_stamped_over_the_duration():
     assert main._report_samples("1,2,3", 0) is None, "no duration -> no timeline, never a fake grid"
 
 
+def test_a_non_finite_sample_is_skipped_and_the_report_renders(session_ok):
+    """Landing 2 fix R11: a stored timeline token that parses to a non-finite
+    float (inf, -inf, nan, 1e999) is skipped like a malformed one, before the
+    integer conversion; its index is kept, and the report renders."""
+    assert main._report_samples("5,inf,7", 30) == [[10.0, 5], [30.0, 7]]
+    assert main._report_samples("5,-inf,nan,1e999,7", 50) == [[10.0, 5], [50.0, 7]]
+    assert main._report_samples("10:inf,20:9", 90, 1) == [[90.0, 9]]
+    assert main._report_samples("inf,-inf", 30) is None
+    rows = [dict(MATCHES[0], p1_fps_timeline="60,inf,61", p1_damage_timeline="0,-inf,250")]
+    g = _call(FakeDb(matches=rows), CALLER, match=M1)["games"][0]
+    assert g["timelines"][CALLER]["fps"] == [[40.0, 60], [120.0, 61]]
+    assert g["timelines"][CALLER]["damage"] == [[40.0, 0], [120.0, 250]]
+
+
 def test_decimation_keeps_first_and_last_and_the_true_positions():
     pairs = [[float(i + 1), i * 10] for i in range(300)]
     out = main._report_decimate(pairs, 32)
@@ -1432,6 +1484,28 @@ def test_decimation_keeps_first_and_last_and_the_true_positions():
     assert main._report_sample_cap(24, 4) == 16 and main._report_sample_cap(1, 10) == 128
     assert main._report_card_cap(1, 2) == 32 and main._report_card_cap(24, 2) == 21
     assert main._report_card_cap(24, 4) == 10 and main._report_card_cap(1, 10) == 32
+
+
+def test_the_sample_budget_comment_is_true_for_a_full_ffa_lobby():
+    """Landing 2 fix R12: the sizing comment over the report's caps states the
+    sample pairs of every report, an FFA lobby of _REPORT_MAX_GAMES games
+    included, and each figure it states is the code's own arithmetic: inside
+    the budget up to 96 player-games, past it only in an FFA lobby, at most
+    34,560 pairs there."""
+    text = Path(main.__file__).read_text(encoding="utf-8")
+    start = text.index("#   sample pairs  <= _REPORT_SAMPLE_PAIRS_BUDGET")
+    block = text[start:text.index("_REPORT_STREAMS_PER_PLAYER = ", start)]
+    budget, streams = main._REPORT_SAMPLE_PAIRS_BUDGET, main._REPORT_STREAMS_PER_PLAYER
+
+    def pairs(games, players):
+        return main._report_sample_cap(games, players) * games * players * streams
+
+    for games in range(1, main._REPORT_MAX_GAMES + 1):
+        for players in range(1, 11):
+            assert (pairs(games, players) <= budget) == (games * players <= 96), (games, players)
+    assert pairs(main._REPORT_MAX_GAMES, 10) == 34560
+    assert "16 x 24 x 10 x 9 = 34,560" in block and "at most 96 player-games" in block
+    assert "_report_fit" in block and "always ONE game" not in block
 
 
 def test_points_become_scores_and_deaths():
@@ -1569,9 +1643,18 @@ def test_dividers_and_diagnostics_are_translated():
     model = PLUGIN / "SessionReportModel.cs"
     build = _cs_body(model, "internal static Model Build(Envelope env)")
     assert '"G" + gi.ToString(INV)' not in build, "the bare untranslated G<n> is gone"
-    assert "TeamScoreLabel(" in build and "FfaScoreLabel(" in build
-    team = _cs_body(model, "private static string TeamScoreLabel(Model m, Game g, int gi, bool longForm)")
-    assert "I18n.TrF(" in team
+    assert "ScoreLine(" in build and "FfaScoreLabel(" in build
+    # ask 9 stage C: one score line for every two-sided kind - the sides' own
+    # coloured names (SideNames), the winner's score in the side's tint
+    score = _cs_body(model, "private static string ScoreLine(Model m, int sa, int sb, Game g = null)")
+    assert "SideNameIn(m, 0, g)" in score and "Tinted(m.SideTints[0], a)" in score and "Tinted(m.SideTints[1], b)" in score
+    # round 1 L1: a game's heading names the members who played that game
+    side_in = _cs_body(model, "private static string SideNameIn(Model m, int si, Game g)")
+    assert "m.SideNames[si]" in side_in and "HasCards(g, id)" in side_in
+    assert "ScoreLine(m, sa, sb, g)" in build, "the game dividers name the game's own players"
+    # round 1 M2: one window per rate panel, named under its own title
+    assert 'I18n.TrF("{0} s window", Mathf.RoundToInt(wHit))' in build and "RollingRatio(hits, shots, wHit, MIN_SHOTS)" in build
+    assert "windowNote" not in build, "no shared window note across the rate panels"
     ffa = _cs_body(model, "private static string FfaScoreLabel(Model m, Game g, int gi, bool longForm)")
     assert "I18n.TrF(" in ffa
     # rolled picks: parsed (the parser lives in the Unity-free rules file since
@@ -1597,9 +1680,9 @@ def test_the_bound_is_enforced_not_estimated(session_ok, monkeypatch):
     of 40 four-byte code points in both `picks` and `end_build` put the 1v1
     worst case far over _REPORT_MAX_BYTES. The envelope is measured on the way
     out exactly as FastAPI emits it and the OLDEST games are dropped until it
-    fits, counted in `games_omitted`. A single maximal ten-player FFA game fits
-    without dropping - the loop's precondition. Negative control: with the fit
-    step disabled the same 1v1 world is over the bound (#391)."""
+    fits or one game is left, counted in `games_omitted`. A maximal ten-player
+    FFA game of ordinary counters is under the bound by itself. Negative control:
+    with the fit step disabled the same 1v1 world is over the bound (#391)."""
     wide = "\U0001F600" * 60            # cut to _REPORT_CARD_NAME_MAX code points, 4 B each
     world = _worst_1v1_world(card_prefix=wide)          # ONE world: the game ids must match below
     fitted = _call(world, CALLER, session=BIG_SESSION)
@@ -1613,6 +1696,122 @@ def test_the_bound_is_enforced_not_estimated(session_ok, monkeypatch):
     assert fitted["games"] == raw["games"][-kept:], "the newest games survive; the oldest are dropped"
     ffa = _call(_worst_ffa_world(card_prefix=wide), CALLER, match=FFA1)
     assert len(ffa["games"]) == 1 and _wire_bytes(ffa) <= main._REPORT_MAX_BYTES, _wire_bytes(ffa)
+
+
+# ── the stated bounds are the true ones (landing 2, the report's caps) ────────
+
+def _sizing_comment():
+    """The comment over the report's caps, as one line of text."""
+    text = Path(main.__file__).read_text(encoding="utf-8")
+    start = text.index("# ── the byte budget ")
+    lines = text[start:text.index("_REPORT_STREAMS_PER_PLAYER = ", start)].split("\n")
+    return " ".join(" ".join(line.lstrip("#") for line in lines).split())
+
+
+def _extreme_streams():
+    """A seat's stored streams, each of as many tokens of 1e308 as its column
+    takes: 512 characters, or 1,024 for damage, hits and blocks. A token of
+    the hits or the blocks has two sides."""
+    def full(token, width):
+        return ",".join([token] * ((width + 1) // (len(token) + 1)))
+    single, longer, sides = full("1e308", 512), full("1e308", 1024), full("1e308:1e308", 1024)
+    assert single.count("1e308") == 85 and len(single) <= 512 < min(len(longer), len(sides)) <= 1024
+    return dict(fps_timeline=single, ping_timeline=single, kill_timeline=single,
+                damage_dealt_timeline=longer, hit_timeline=sides, block_timeline=sides)
+
+
+def _games_of_extreme_samples(n_games):
+    """2v2 games of one series whose four seats carry such streams. The intake
+    keeps them as they are sent."""
+    sent = _extreme_streams()
+    kept = TeamPlayerTelemetry(**sent).model_dump()
+    assert {k: kept[k] for k in sent} == sent, "the intake bounds a stream's text, not its values"
+    db, series = _worst_team_world()
+    db.team_matches = db.team_matches[-n_games:]
+    for t in db.team_tele:
+        t.update(sent)
+    return db, series
+
+
+def _ffa_game_of_extreme_samples():
+    """One FFA game whose ten seats carry such streams."""
+    db = _worst_ffa_world()
+    for p in db.ffa_players:
+        assert set(_extreme_streams()) <= set(p)
+        p.update(_extreme_streams())
+    return db
+
+
+def test_a_sample_pair_has_no_byte_ceiling_and_the_texts_name_what_holds_the_bytes(session_ok):
+    """A pair carries int(float(token)) whole: 21 digits for 1e20, 309 for the
+    largest finite token. So a budget of pairs is no budget of bytes: one game
+    of such tokens is inside the pair budget and over the byte bound.
+    _report_fit holds the byte bound by dropping games, and never drops the
+    last one. The comment over the caps and _report_fit's docstring say so."""
+    assert main._report_samples("1e20", 3600) == [[3600.0, 10 ** 20]] and len(str(10 ** 20)) == 21
+    [[_t, value]] = main._report_samples("1e308", 3600)
+    assert value == int(1e308) and len(str(value)) == 309 == len(str(int(sys.float_info.max)))
+    for n_games in (1, 3):
+        db, series = _games_of_extreme_samples(n_games)
+        resp = _call(db, CALLER, series=series)
+        assert len(resp["games"]) == 1 and resp["games_omitted"] == n_games - 1, "the last game is never dropped"
+        assert _pairs(resp) <= main._REPORT_SAMPLE_PAIRS_BUDGET and _wire_bytes(resp) > main._REPORT_MAX_BYTES
+    said = _sizing_comment()
+    for words in ('"1e20" gives 21 digits', '"1e308" gives 309', "except that the LAST game is never dropped",
+                  "one game of extreme samples can exceed the bound"):
+        assert words in said, "the comment over the caps does not say: %s" % words
+    assert "The LAST game is kept whatever it weighs" in " ".join(main._report_fit.__doc__.split())
+
+
+def test_the_stated_picks_bound_is_the_caps_own_arithmetic():
+    """The picks of an envelope stay inside _REPORT_CARD_BUDGET up to 128
+    player-games. Past that the floor of 8 binds, and 24 games of ten players
+    keep 1,920. The comment over the caps and _report_card_cap's docstring
+    state both figures."""
+    def picks(games, players):
+        return main._report_card_cap(games, players) * games * players
+
+    shapes = [(g, p) for g in range(1, 25) for p in range(1, 11)]
+    for games, players in shapes:
+        assert (picks(games, players) <= 1024) == (games * players <= 128), (games, players)
+    assert max(picks(g, p) for g, p in shapes) == picks(24, 10) == 1920
+    for said in (_sizing_comment(), " ".join(main._report_card_cap.__doc__.split())):
+        assert "128 player-games" in said and "8 x 24 x 10 = 1,920" in said, said
+
+
+def test_the_stated_worst_sizes_are_the_measured_ones(session_ok, monkeypatch):
+    """Every size the comment over the caps states, measured again on the
+    world it names: each is within two per cent, the games kept by the fit
+    step are the stated number, and the two games it puts over the bound are
+    over it."""
+    wide = "\U0001F600" * 60
+    team, series = _worst_team_world()
+    extreme, extreme_series = _games_of_extreme_samples(1)
+    over = [_call(extreme, CALLER, series=extreme_series),
+            _call(_ffa_game_of_extreme_samples(), CALLER, match=FFA1)]
+    assert min(_wire_bytes(resp) for resp in over) > main._REPORT_MAX_BYTES
+    wide_1v1 = _worst_1v1_world(card_prefix=wide)
+    fitted = _call(wide_1v1, CALLER, session=BIG_SESSION)
+    sizes = [(r"24-game 1v1 ([\d,]+) B", _call(_worst_1v1_world(), CALLER, session=BIG_SESSION)),
+             (r"24-game 2v2 ([\d,]+) B", _call(team, CALLER, series=series)),
+             (r"10-player FFA ([\d,]+) B", _call(_worst_ffa_world(), CALLER, match=FFA1)),
+             (r"an ordinary BO3 ([\d,]+) B", _call(FakeDb(), CALLER, series=SERIES)),
+             (r'Over the bound: one game of "1e308" samples as long as each column takes \(512 characters; 1,024 '
+              r"for hits, blocks, damage\): ([\d,]+) B in 2v2", over[0]),
+             (r"B in 2v2, ([\d,]+) B in an FFA of ten\.", over[1]),
+             (r"keeps \d+ games \(([\d,]+) B\) after it", fitted),
+             (r"one maximal FFA game is ([\d,]+) B", _call(_worst_ffa_world(card_prefix=wide), CALLER, match=FFA1))]
+    monkeypatch.setattr(main, "_report_fit", lambda env: env)
+    sizes.append((r"the same 1v1 world is ([\d,]+) B before the fit step", _call(wide_1v1, CALLER, session=BIG_SESSION)))
+    said, wrong = _sizing_comment(), []
+    for words, resp in sizes:
+        stated = [int(n.replace(",", "")) for n in re.findall(words, said)]
+        assert len(stated) == 1, (words, stated)
+        measured = _wire_bytes(resp)
+        if abs(stated[0] - measured) > 0.02 * measured:
+            wrong.append("%s: stated %d, measured %d" % (words, stated[0], measured))
+    assert not wrong, wrong
+    assert re.findall(r"keeps (\d+) games", said) == [str(len(fitted["games"]))]
 
 
 def test_build_blocks_measure_their_card_text():
@@ -1728,7 +1927,7 @@ def test_builds_are_one_block_per_game_with_chips_in_pick_order():
     assert "continue;" not in loop.replace("if (!g.Scores.ContainsKey(pid) && !HasCards(g, pid)) continue;", ""), \
         "no other path skips a game or a player"
     head = _cs_body(model, "private static string BlockHeader(Model m, Game g, int number)")
-    assert "ScoreLine(" in head and "TeamScoreLabel(" in head and "FfaScoreLabel(" in head
+    assert "ScoreLine(" in head and "SideScores(" in head and "FfaScoreLabel(" in head
     assert 'I18n.TrF("length {0}", Clock(g.DurationS))' in build, "the game's length in the block header"
 
 
@@ -1823,7 +2022,8 @@ def test_the_totals_pages_draw_one_element_per_data_type():
     assert "DrawStrip(" in _cs_body(view, "private static void DrawSetPage(Rect body, SessionReportModel.Model m)")
     assert "DrawTiles(" in _cs_body(view, "private static void DrawSetPage(Rect body, SessionReportModel.Model m)")
     assert _cs_body(view, "private static void DrawPlayersPage(Rect body, SessionReportModel.Model m)").count("DrawTable(") == 2
-    assert _cs_body(view, "private static void DrawPerGamePage(Rect body, SessionReportModel.Model m)").count("DrawBars(") == 2
+    # ask 9 stage C: damage, kills, deaths, hit % and block % per game
+    assert _cs_body(view, "private static void DrawPerGamePage(Rect body, SessionReportModel.Model m)").count("DrawBars(") == 5
     prog = _cs_body(view, "private static void DrawProgressPage(Rect body, SessionReportModel.Model m)")
     assert "DrawTable(" in prog and prog.count("DrawBars(") == 2
     model = PLUGIN / "SessionReportModel.cs"
@@ -1876,7 +2076,7 @@ def test_an_unrecorded_race_target_is_unknown_never_guessed():
     assert 'I18n.TrF("race target not recorded for {0} of {1} games", unknown, env.Games.Count)' in race
     panel = _cs_body(PLUGIN / "SessionReportView.cs",
                      "private static void DrawPanel(Rect r, SessionReportModel.Panel p, SessionReportModel.Model m, bool marks)")
-    assert "if (!string.IsNullOrEmpty(p.Note))" in panel and "+ p.Note +" in panel
+    assert "if (!string.IsNullOrEmpty(p.Note))" in panel and "p.NoteRich" in panel
 
 
 def test_the_race_grid_is_one_line_per_round_and_the_thin_line_is_gated():
@@ -1893,7 +2093,7 @@ def test_a_game_names_only_the_players_who_played_it():
     rosters, so a player can have no score key in a game. Every rendered
     score of a game - its timeline divider, its builds block header and the
     set's race line, which reuses the header - comes from the presence rules
-    the client harness executes (SessionReportRules.PairScores, SideScore,
+    the client harness executes (SessionReportRules.SideScores, SideScoreOf,
     Standings), which omit a player with no key; the model keeps no getter
     that reads a missing key as 0. The harness's "presence" cases hold the
     rules; this holds that the model renders through them."""
@@ -1904,12 +2104,13 @@ def test_a_game_names_only_the_players_who_played_it():
     ffa = _cs_body(model, "private static string FfaScoreLabel(Model m, Game g, int gi, bool longForm)")
     assert "var order = Standings(g, m.Players);" in ffa
     assert "m.Players.Count; i++" not in ffa, "the label enumerates the game's standings, not the roster"
-    team = _cs_body(model, "private static string TeamScoreLabel(Model m, Game g, int gi, bool longForm)")
-    assert "SideScore(g, m.Players, 1, out p1)" in team and "SideScore(g, m.Players, 2, out p2)" in team
+    score = _cs_body(model, "private static string ScoreLine(Model m, int sa, int sb, Game g = null)")
+    assert "Scores" not in score, "the score line prints the side scores it is handed; it reads no key itself"
     header = _cs_body(model, "private static string BlockHeader(Model m, Game g, int number)")
-    assert "if (PairScores(g, m.Players, out sa, out sb))" in header
+    assert "if (SideScores(m.Kind, g, m.Players, m.Sides, out sa, out sb, out ia, out ib))" in header
     build = _cs_body(model, "internal static Model Build(Envelope env)")
-    assert build.count("if (PairScores(g, m.Players, out sa, out sb))") == 1
+    assert build.count("if (SideScores(m.Kind, g, m.Players, m.Sides, out sa, out sb, out ia, out ib))") == 1
+    assert "TeamScoreLabel" not in build and "PairScores" not in build, "one presence rule for every two-sided kind (ask 9)"
     assert "if (m.Players.Count == 2)" not in build.split("m.Spans.Add(sp);")[0]
 
 
@@ -2773,9 +2974,12 @@ def test_an_empty_chart_says_whether_the_set_or_the_mode_lacks_it():
     make = _cs_body(model, "private static Bars MakeBars(string title")
     assert "if (!any) b.Missing = missing;" in make
     players = _cs_body(view, "private static void DrawPlayersPage(Rect body, SessionReportModel.Model m)")
-    assert "m.Combat, m.Combat.Missing);" in players and "m.Play, m.Play.Missing);" in players
+    # ask 9 stage C: the view draws the model's composed (muted) copies; the
+    # texts themselves still come from MissingText above
+    assert "m.Combat, m.Combat.MissingRich);" in players and "m.Play, m.Play.MissingRich);" in players
     strip = _cs_body(view, "private static void DrawStrip(Rect r, SessionReportModel.Model m)")
-    assert '"<color=#8FA3B8>" + m.StripMissing + "</color>"' in strip
+    assert "m.StripMissingRich" in strip
+    assert "8FA3B8" not in strip_comments_only(view.read_text(encoding="utf-8")), "the muted ink is the theme token"
 
 
 def _carries_lists():
@@ -2839,11 +3043,14 @@ def _sat_value(k):
 class _Saturated(dict):
     """A row in which every column is populated, except the `drop` suffixes."""
 
-    def __init__(self, drop=()):
+    def __init__(self, drop=(), **over):
         super().__init__()
         self.drop = tuple(drop)
+        self.over = over      # ask 9: a column pinned to one value (the 1v2 telemetry seat)
 
     def __getitem__(self, k):
+        if k in self.over:
+            return self.over[k]
         return None if self.drop and k.endswith(self.drop) else _sat_value(k)
 
     def get(self, k, default=None):
@@ -2863,6 +3070,10 @@ def _loader_metrics(monkeypatch, consts, mode, drop=(), strip=()):
     loaders name every seat in `scores`, so an envelope without scores is
     built by emptying that key)."""
     async def _rows(db, sql, params):
+        if "FROM ovt_match_telemetry ot" in sql:
+            # ask 9 (migration 403): the 1v2 telemetry row is the SOLO seat's;
+            # the shared saturated player_id is 2v2's t1a, no 1v2 seat
+            return [_Saturated(drop, player_id=str(uuid.uuid5(_SAT_NS, "solo_id")))]
         return [_Saturated(drop)]
     monkeypatch.setattr(main, "_report_rows", _rows)
     key, cpid = _SAT_MID, str(uuid.uuid5(_SAT_NS, "caller"))
@@ -2923,14 +3134,17 @@ def test_the_modes_carry_lists_are_what_the_server_loaders_read(monkeypatch):
                                     "client only", sorted(lists[mode] - got))
     # Control: the saturation is what produces a metric - the 1v2 loader with
     # its damage timelines empty carries no damage at all.
-    bare = _loader_metrics(monkeypatch, consts, "OVT", drop=("_damage_timeline",))
+    # ask 9: a 1v2 game has two damage sources now, the match row's CSVs and the
+    # telemetry row's damage_dealt_timeline (migration 403); both empty = no damage
+    bare = _loader_metrics(monkeypatch, consts, "OVT", drop=("_damage_timeline", "damage_dealt_timeline"))
     assert consts["MET_DAMAGE"] not in bare and consts["MET_DAMAGE"] in lists["OVT"], sorted(bare)
 
 
 def test_a_team_or_1v2_set_without_scores_reads_not_recorded_for_this_set(monkeypatch):
     """Round 3 L1: the 2v2 and 1v2 loaders put end scores on every game, and
-    those scores are the whole of those modes' score race (FinishRace's
-    dots), so both modes carry MET_SCORE. An envelope of either mode whose
+    those scores are the race's dots (FinishRace) - the whole race until a
+    game recorded under migration 403 brings the sides' point stream (ask 9)
+    - so both modes carry MET_SCORE. An envelope of either mode whose
     games carry no scores (the loader's own envelope with `scores` emptied)
     has no score race, and the race panel's text is MissingText(kind,
     MET_SCORE): with the metric in the mode's list that is "not recorded for
@@ -2940,7 +3154,10 @@ def test_a_team_or_1v2_set_without_scores_reads_not_recorded_for_this_set(monkey
     score = consts["MET_SCORE"]
     for mode in ("TEAM", "OVT"):
         full = _loader_metrics(monkeypatch, consts, mode)
-        bare = _loader_metrics(monkeypatch, consts, mode, strip=("scores",))
+        # ask 9: a game recorded under migration 403 also carries the sides' point
+        # stream, so the scoreless envelope has those columns empty as well
+        bare = _loader_metrics(monkeypatch, consts, mode, drop=("point_times", "point_timeline"),
+                               strip=("scores",))
         assert score in full, (mode, "control: the loader's envelope carries scores")
         assert score not in bare, (mode, sorted(bare))
         assert score in lists[mode], (mode, "the race would read 'not supported for this mode'")
@@ -2949,4 +3166,423 @@ def test_a_team_or_1v2_set_without_scores_reads_not_recorded_for_this_set(monkey
     race = _cs_body(PLUGIN / "SessionReportModel.cs",
                     "private static void FinishRace(Model m, Envelope env, string missing)")
     assert "if (p.Lines.Count == 0 && p.Dots.Count == 0) { p.Missing = missing; return; }" in race
-    assert "g.Scores.TryGetValue(pid, out v)" in race, "the dots are the games' end scores"
+    # ask 9 stage C: one dot per SIDE, from the side's recorded score (SideScoreOf), in every two-sided kind
+    assert "SideScoreOf(g, m.Players, m.Sides[si], out at)" in race, "the dots are the sides' end scores"
+
+
+# ── ask 9: one data model for every mode (migration 403) ─────────────────────
+
+OVT1 = str(uuid.uuid4())
+OVT_MATCH_ROW = {
+    "id": OVT1, "series_id": None, "started_at": T0, "ended_at": T0 + timedelta(seconds=300),
+    "duration_s": 300, "invalidated_at": None,
+    "solo_id": PID_A, "duo_a_id": PID_B, "duo_b_id": PID_C,
+    "solo_rounds_won": 2, "duo_rounds_won": 3, "solo_points_total": 6, "duo_points_total": 9,
+    "solo_damage_timeline": "0,50,80", "duo_a_damage_timeline": None, "duo_b_damage_timeline": None,
+    "solo_end_stats": END_STATS, "duo_a_end_stats": None, "duo_b_end_stats": None,
+    "rules": None, "solo_extra_pick": False,
+    # the point events, solo on the left (migration 403)
+    "point_timeline": "0:1,1:1,1:2", "point_times": "30,120,210",
+    **_room_cols(),
+}
+OVT_TELE_ROW = {"match_id": OVT1, "player_id": PID_A, "fps_timeline": "60,61", "ping_timeline": "20,22",
+                "hit_timeline": "4:2,8:5", "block_timeline": "1:1,2:1", "damage_dealt_timeline": "0,100",
+                "bullets_fired": 8, "bullets_hit": 5, "blocks_activated": 2, "blocks_successful": 1,
+                "keys_pressed": 40, "active_seconds": 150.0,
+                "damage_dealt": 100, "kills": 1, "deaths": 2, "kill_timeline": "0,1", "death_times": "30,210"}
+
+
+def test_a_2v2_game_carries_the_1v1_facts_once_recorded(session_ok):
+    """Ask 9: a 2v2 game recorded under migration 403 carries each team's score
+    stream on every member, the recorded death marks, and per-player damage,
+    kills and deaths in `totals` - the 1v1 facts, in the 1v1 keys."""
+    tm = dict(TEAM_MATCHES[0], point_timeline="1:0,1:1,2:1", point_times="40,95,150")
+    tele = dict(TEAM_TELE[0], damage_dealt=300, kills=2, deaths=1, kill_timeline="0,1,2", death_times="95")
+    resp = _call(FakeDb(team_matches=[tm], team_tele=[tele]), CALLER, series=TEAM_SERIES)
+    g = resp["games"][0]
+    assert g["timelines"][CALLER]["score"] == [[40.0, 1], [95.0, 1], [150.0, 2]]
+    assert g["timelines"][OTHER]["score"] == g["timelines"][CALLER]["score"], "a team-mate carries the team's stream"
+    assert g["timelines"][OPP]["score"] == [[40.0, 0], [95.0, 1], [150.0, 1]]
+    assert g["timelines"][CALLER]["kills"] == [[100.0, 0], [200.0, 1], [300.0, 2]]
+    assert "score" in g["available"] and "kills" in g["available"]
+    assert g["totals"][CALLER] == {"shots": 10, "hits": 6, "keys": 80, "active_s": 200.0,
+                                   "damage": 300, "deaths": 1, "kills": 2}
+    # the recorded marks, not the 1v1 inference (a team's point ends on its LAST death)
+    assert g["deaths"] == [{"t": 95.0, "id": CALLER}]
+
+
+def test_a_2v2_game_before_the_columns_reads_as_before(session_ok):
+    """Control (#391): the stock fixture rows carry none of the new columns, so
+    the game has no score stream, no marks and counters only - what every 2v2
+    game recorded before migration 403 still reads as."""
+    g = _call(FakeDb(), CALLER, series=TEAM_SERIES)["games"][0]
+    assert "score" not in g["timelines"][CALLER] and g["deaths"] == []
+    assert g["totals"] == {CALLER: {"shots": 10, "hits": 6, "keys": 80, "active_s": 200.0}}
+
+
+def test_a_1v2_game_fills_the_same_slot_shape(session_ok):
+    """Ask 9: the 1v2 loader reads ovt_match_telemetry as the 2v2 loader reads
+    its table (fps, ping, hit, block and damage streams, counters, kills,
+    deaths); the point events give the solo and the duo their score streams;
+    a seat without a telemetry row keeps the match row's damage CSV."""
+    resp = _call(FakeDb(ovt_matches=[OVT_MATCH_ROW], ovt_tele=[OVT_TELE_ROW]), CALLER, match=OVT1)
+    assert _no_room_leak(resp)
+    assert resp["kind"] == "ovt"
+    assert {p["id"]: p["team"] for p in resp["players"]} == {CALLER: 1, OPP: 2, OTHER: 2}
+    g = resp["games"][0]
+    assert g["match_id"] == OVT1 and g["scores"] == {CALLER: 2, OPP: 3, OTHER: 3}
+    tl = g["timelines"][CALLER]
+    assert tl["fps"] == [[150.0, 60], [300.0, 61]] and tl["ping"] == [[150.0, 20], [300.0, 22]]
+    assert tl["shots"] == [[150.0, 4], [300.0, 8]] and tl["blocks_ok"] == [[150.0, 1], [300.0, 1]]
+    assert tl["damage"] == [[150.0, 0], [300.0, 100]], "the telemetry row's stream wins over the match row's"
+    assert tl["kills"] == [[150.0, 0], [300.0, 1]]
+    assert tl["score"] == [[30.0, 0], [120.0, 1], [210.0, 1]]
+    assert g["timelines"][OPP]["score"] == [[30.0, 1], [120.0, 1], [210.0, 2]]
+    assert g["timelines"][OPP]["score"] == g["timelines"][OTHER]["score"], "both duo seats carry the duo's stream"
+    assert g["totals"][CALLER] == {"shots": 8, "hits": 5, "blocks": 2, "blocks_ok": 1, "keys": 40,
+                                   "active_s": 150.0, "damage": 100, "kills": 1, "deaths": 2}
+    assert OPP not in g["totals"], "a seat without a row has no counters (NULL is absent, #257)"
+    assert g["deaths"] == [{"t": 30.0, "id": CALLER}, {"t": 210.0, "id": CALLER}]
+    assert g["available"] == ["blocks", "blocks_ok", "damage", "fps", "hits", "kills", "ping", "score", "shots"]
+
+
+def test_a_1v2_seat_without_telemetry_keeps_the_match_rows_damage(session_ok):
+    g = _call(FakeDb(ovt_matches=[OVT_MATCH_ROW]), CALLER, match=OVT1)["games"][0]
+    assert g["timelines"][CALLER]["damage"] == [[100.0, 0], [200.0, 50], [300.0, 80]]
+    assert g["totals"] == {} and "score" in g["available"] and g["deaths"] == []
+
+
+def test_1v1_kills_are_the_opponents_deaths_minus_the_boundary_and_own_bullet(session_ok):
+    """Ask 9: the server derives 1v1 kills so `kills` reads the same in every
+    mode; a death the boundary or the fighter's own bullet caused is nobody's
+    kill, and no recorded deaths means no kills claim; nor do causes that were
+    not recorded (landing 2 fix R2)."""
+    rows = [dict(MATCHES[0], p2_deaths=5, p2_deaths_boundary=2, p2_deaths_own_bullet=1, p1_deaths=None)]
+    g = _call(FakeDb(matches=rows), CALLER, match=M1)["games"][0]
+    assert g["totals"][CALLER]["kills"] == 2
+    assert "kills" not in g["totals"][OPP], "unknown while this fighter's deaths were not recorded"
+    assert main._report_1v1_kills(1, 3, 0) == 0, "never negative"
+    assert main._report_1v1_kills(None, 0, 0) is None
+    assert main._report_1v1_kills(4, 0, 0) == 4, "causes recorded as none"
+    assert main._report_1v1_kills(4, None, None) is None, "causes not recorded (before 191): no kills value"
+    assert main._report_1v1_kills(4, 0, None) is None and main._report_1v1_kills(4, None, 0) is None
+
+
+def test_1v1_kills_need_both_cause_counters_recorded(session_ok):
+    """Landing 2 fix R2: a kills value is derived only for a game whose death
+    causes were recorded. Before migration 191 both cause counters are NULL:
+    not recorded, never zero, so the game carries no kills value, which is
+    what main's report gives; one NULL counter is the same. Causes recorded
+    as zero derive the kills (the control)."""
+    for boundary, own in ((None, None), (0, None), (None, 0)):
+        rows = [dict(MATCHES[0], p2_deaths=3, p2_deaths_boundary=boundary, p2_deaths_own_bullet=own)]
+        g = _call(FakeDb(matches=rows), CALLER, match=M1)["games"][0]
+        assert "kills" not in g["totals"][CALLER], (boundary, own)
+        assert g["totals"][CALLER]["deaths"] == 1, "the recorded counters stand"
+    rows = [dict(MATCHES[0], p2_deaths=3, p2_deaths_boundary=0, p2_deaths_own_bullet=0)]
+    g = _call(FakeDb(matches=rows), CALLER, match=M1)["games"][0]
+    assert g["totals"][CALLER]["kills"] == 3
+
+
+def test_recorded_death_marks_are_time_ordered_and_capped():
+    sid_of = {"a": "1", "b": "2"}
+    slots = [{"pid": "a", "death_times": "12.4,47"}, {"pid": "b", "death_times": "30"}]
+    assert main._report_death_events(slots, sid_of) == [{"t": 12.4, "id": "1"}, {"t": 30.0, "id": "2"},
+                                                        {"t": 47.0, "id": "1"}]
+    assert main._report_death_events([{"pid": "a", "death_times": None}], sid_of) == []
+    assert main._report_death_events([{"pid": "a", "death_times": "x,,5"}], sid_of) == [{"t": 5.0, "id": "1"}]
+    many = [{"pid": "a", "death_times": ",".join(str(i) for i in range(100))}]
+    assert len(main._report_death_events(many, sid_of)) == main._REPORT_DEATHS_MAX
+    # Codex ASK9-R1 M3: "nan"/"inf"/"1e999" parse as floats strict JSON cannot carry
+    assert main._report_death_events([{"pid": "a", "death_times": "nan,inf,-inf,1e999,5"}], sid_of) \
+        == [{"t": 5.0, "id": "1"}]
+    sa, sb, d = main._report_points("nan,47,inf,1e999", "1:0,1:1,2:1,2:2", "1", "2")
+    assert sa == [[47.0, 1]] and sb == [[47.0, 1]]
+    assert len(d) == 2 and all(e["t"] == 47.0 for e in d), d
+
+
+def test_a_class_r_blob_keeps_the_seats_own_telemetry_and_drops_the_reporters_observations():
+    """Codex ASK9-R1 M2: a readmitted reporter's partial view covers the new
+    facts too, so a class R settle NULLs them (and the point events) in both
+    team modes, while a peer's own heartbeat telemetry stays."""
+    import inspect
+    import schemas
+    t = schemas.TeamPlayerTelemetry(fps_timeline="60,61", ping_avg=20, bullets_fired=10,
+                                    damage_dealt_timeline="0,50", damage_dealt=50, kills=1, deaths=2,
+                                    kill_timeline="0,1", death_times="30,90")
+    r = main._class_r_blob(t)
+    assert (r.fps_timeline, r.ping_avg, r.bullets_fired) == ("60,61", 20, 10)
+    assert (r.damage_dealt_timeline, r.damage_dealt, r.kills, r.deaths, r.kill_timeline, r.death_times) \
+        == (None,) * 6
+    assert t.kills == 1, "a copy, never in place"
+    assert main._class_r_blob(None) is None
+    assert set(main._CLASS_R_BLOB_FIELDS) == {"damage_dealt_timeline", "damage_dealt", "kills", "deaths",
+                                             "kill_timeline", "death_times"}
+    src = inspect.getsource(main._class_r_report)
+    assert '"point_timeline": None, "point_times": None' in src
+    for k in ("t1a_telemetry", "t1b_telemetry", "t2a_telemetry", "t2b_telemetry",
+              "solo_telemetry", "duo_a_telemetry", "duo_b_telemetry"):
+        assert k in src, k
+
+
+def test_the_sides_of_a_game_follow_the_slots_teams():
+    sid_of = {"a": "1", "b": "2", "c": "3"}
+    assert main._report_sides([{"pid": "a", "team": 1}, {"pid": "b", "team": 2}, {"pid": "c", "team": 2}],
+                              sid_of) == (["1"], ["2", "3"])
+    assert main._report_sides([{"pid": "a"}, {"pid": "b"}], sid_of) == (["1"], ["2"])
+    assert main._report_sides([{"pid": "a"}, {"pid": "b"}, {"pid": "c"}], sid_of) == ([], []), "FFA has no sides"
+    assert main._report_sides([{"pid": "a"}, {"pid": "zz"}], sid_of) == (["1"], []), "an unknown pid is no side"
+
+
+def test_every_mode_builds_the_same_slot_keys():
+    """Ask 9: the slot a loader builds has the same keys in every mode; a fact a
+    mode lacks is None, never a missing key, and a full totals strip has the
+    same nine counters whichever mode recorded them."""
+    assert set(main._report_slot("p", 1, 2).keys()) == {
+        "pid", "rounds", "points", "fps", "ping", "hit", "block", "dmg", "killtl",
+        "end_stats", "totals", "xp", "death_times"}
+    assert set(main._report_totals(1, 1, 1, 1, 1, 1.0, 1, 1, 1).keys()) == {
+        "shots", "hits", "blocks", "blocks_ok", "keys", "active_s", "damage", "deaths", "kills"}
+
+
+# ── ask 9 stage B: the client sends what migration 403 stores (#635) ─────────
+
+def _cs_json_keys(body):
+    """The JSON keys a StringBuilder writer emits: the \\"key\\": fragments of its
+    interpolated strings, read as TEXT (#635: both sides' literals, not two
+    careful readings)."""
+    return set(re.findall(r'\\"([a-z_0-9]+)\\":', body))
+
+
+def test_the_team_telemetry_blob_names_exactly_the_servers_fields():
+    """#635: the keys the 2v2/1v2 blob writer emits (its own plus the shared
+    combat-facts helper's) and TeamPlayerTelemetry's fields are ONE list; the
+    FFA entry's inline blob calls the same helper inside its telemetry object."""
+    import schemas
+    api = PLUGIN / "ApiClient.cs"
+    blob = _cs_body(api, "private static void AppendTeamTelemetry(StringBuilder sb, string slot, TeamTelemetry t)")
+    facts = _cs_body(api, "private static void AppendCombatFacts(StringBuilder sb, TeamTelemetry t)")
+    assert "AppendCombatFacts(sb, t);" in blob
+    keys = _cs_json_keys(blob) | _cs_json_keys(facts)
+    fields = set(schemas.TeamPlayerTelemetry.model_fields)
+    assert keys == fields, sorted(keys ^ fields)
+    assert _cs_json_keys(facts) == {"damage_dealt", "kills", "deaths", "kill_timeline", "death_times"}
+    ffa = _cs_body(api, "public static void ReportFfaMatch(")
+    tele_open = ffa.index('\\"telemetry\\":{')   # the C# literal, read as text
+    assert tele_open < ffa.index("AppendCombatFacts(sb, t);") < ffa.index("AppendEndStats(sb, p.endStats);")
+
+
+def test_the_2v2_and_1v2_reports_carry_the_point_events_and_the_1v2_seat_blobs():
+    """#635 for the report bodies: the point pair the writers emit is a field of
+    the matching server model, and the 1v2 report writes one blob per seat
+    under the schema's slot names, all before the frozen canonicals."""
+    import schemas
+    api = PLUGIN / "ApiClient.cs"
+    points = _cs_body(api, "private static void AppendPointEvents(StringBuilder sb, string pointTimeline, string pointTimes)")
+    assert _cs_json_keys(points) == {"point_timeline", "point_times"}
+    team = _cs_body(api, "public static void ReportTeamMatch(")
+    ovt = _cs_body(api, "public static void ReportOvtMatch(")
+    assert "AppendPointEvents(sb, pointTimeline, pointTimes);" in team
+    assert "AppendPointEvents(sb, pointTimeline, pointTimes);" in ovt
+    for model in (schemas.TeamMatchReport, schemas.OvtMatchReport):
+        assert {"point_timeline", "point_times"} <= set(model.model_fields)
+    for seat in ("solo", "duo_a", "duo_b"):
+        assert f'AppendTeamTelemetry(sb, "{seat}", ' in ovt
+        assert f"{seat}_telemetry" in schemas.OvtMatchReport.model_fields
+    assert team.index("AppendPointEvents(") < team.index("string canonical =")
+    assert ovt.index("AppendPointEvents(") < ovt.index("string canonical =")
+
+
+def test_the_combat_ledger_credits_kills_the_way_the_server_derives_1v1_kills():
+    """A kind-0 death credits the damager whose record is the health-zero
+    frame's own (round 1 F1: identity with the frame, never a time window), an
+    unattributed one the victim's sole opponent (round 1 F5: the server's 1v1
+    rule); a boundary or own-bullet death credits nobody (_report_1v1_kills);
+    every death is a mark on the point markers' clock; every seat samples on
+    the 3 s tick from one origin (round 1 F4); a held seat's return moves its
+    facts to the new actor (round 1 F3); the ledger resets at both game-start
+    hooks."""
+    die = _cs_body(PLUGIN / "CombatTelemetry.cs", "private static void Prefix(HealthHandler __instance)")
+    assert "CombatLedger.RecordDeath(data.view.OwnerActorNr, killer);" in die
+    assert "KillCreditRules.Credit(kind, has, stamp.frame, Time.frameCount, applying," in die
+    assert "bool applying = has && Applying.IsApplying(data.view.ViewID, Time.frameCount);" in die
+    assert "fresh && stamp.damagerActor" not in die, "no time-window credit (round 1 F1)"
+    assert "int sole = SoleOpponentOf(data.view.OwnerActorNr, victimTeam);" in die
+    tele = (PLUGIN / "CombatTelemetry.cs").read_text(encoding="utf-8")
+    sole = _cs_body(PLUGIN / "CombatTelemetry.cs", "private static int SoleOpponentOf(int victimActor, int victimTeam)")
+    assert "if (!OneVsOneRoom()) return -1;" in sole, "the inference runs in a plain 1v1 room only (round 2 HIGH 2)"
+    assert "if (Diag2v2.IsOvt() || Diag2v2.IsFfa()) return false;" in tele
+    assert 'return props == null || !props.ContainsKey("cr_ff");' in tele, "a 2v2 team room (cr_ff) is not a 1v1 room"
+    rules = (PLUGIN / "KillCreditRules.cs").read_text(encoding="utf-8")
+    assert "if (hasRecord && recordApplying && recordFrame == deathFrame && recordActor >= 0)" in rules
+    assert "return recordTeam != victimTeam ? recordActor : -1;" in rules
+    assert "return soleOpponentActor;" in rules
+    assert "if (fighters != 2 || !victimSeen || foe < 0 || foeTeam == victimTeam) return -1;" in rules, \
+        "the sole opponent needs exactly two fighters (round 2 HIGH 2)"
+    assert "if (byView.TryGetValue(view, out e) && e.Frame != frame) e.Depth = 0;" in rules, \
+        "a depth left from an earlier frame heals at the next call (round 2 HIGH 1)"
+    ledger = (PLUGIN / "CombatLedger.cs").read_text(encoding="utf-8")
+    assert "DeathTimes.Add(GameStateWatcher.SecondsSinceMatchStart())" in ledger
+    assert "if (killerActor >= 0 && killerActor != victimActor) SeatFor(killerActor).Kills++;" in ledger
+    assert "foreach (var kv in seats) kv.Value.KillTimeline.Add(kv.Value.Kills);" in ledger
+    assert "for (int i = 0; i < ticks; i++) s.KillTimeline.Add(0);" in ledger, "a late seat is backfilled to the shared origin (round 1 F4)"
+    assert "internal static void Rebind(int oldActor, int newActor)" in ledger
+    hold = (PLUGIN / "TeamHoldWriter.cs").read_text(encoding="utf-8")
+    assert "CombatLedger.Rebind(cut.Actor, k.BoundActor);" in hold, "the ledger follows a held seat's return (round 1 F3)"
+    watcher = (PLUGIN / "GameStateWatcher.cs").read_text(encoding="utf-8")
+    assert "try { CombatLedger.Sample(); } catch { }" in watcher
+    assert watcher.count("CombatLedger.Reset();") == 2, "both game-start resets"
+    stamp = _cs_body(PLUGIN / "CombatTelemetry.cs",
+                     "private static void Prefix(HealthHandler __instance, Player damagingPlayer,")
+    assert "damagerActor = dActor," in stamp and "damagerTeam = dTeam," in stamp
+    assert "frame = Time.frameCount," in stamp, "the record carries its frame (round 1 F1)"
+    assert "Applying.Enter(data.view.ViewID, Time.frameCount);" in stamp, "the call is applying from the prefix (round 1 F1)"
+    post = _cs_body(PLUGIN / "CombatTelemetry.cs", "private static void Postfix(HealthHandler __instance, float __state)")
+    assert "Applying.Exit(" not in post, "the release is not the postfix's (round 2 HIGH 1)"
+    fin = _cs_body(PLUGIN / "CombatTelemetry.cs",
+                   "private static Exception Finalizer(HealthHandler __instance, float __state, Exception __exception)")
+    assert "if (data != null && data.view != null) Applying.Exit(data.view.ViewID);" in fin
+    assert "return __exception;" in fin, "the finalizer keeps the original exception"
+    assert "[HarmonyFinalizer]" in tele
+
+
+def _decl_bounds(model, field):
+    """(ge, le, max_length) as `field` of `model` declares them."""
+    ge = le = ml = None
+    for m in model.model_fields[field].metadata:
+        ge = getattr(m, "ge", ge)
+        le = getattr(m, "le", le)
+        ml = getattr(m, "max_length", ml)
+    return ge, le, ml
+
+
+def _num(v):
+    return str(int(v)) if float(v).is_integer() else repr(v)
+
+
+def _emissions(body):
+    """{json key: [the source line of each emission]} of a StringBuilder
+    writer, read as text."""
+    out = {}
+    for line in body.splitlines():
+        for key in re.findall(r'\\"([a-z_0-9]+)\\":', line):
+            out.setdefault(key, []).append(line)
+    return out
+
+
+def _bounded(line, key, ge, le, ml, clamp_default):
+    """True when the emission `line` of `key` cannot carry a value outside
+    (ge, le, ml): an explicit null, a Math.Min/Math.Max pair on exactly the
+    declared bounds, ClampTimeline to the declared length, or the shared
+    ActiveSecondsJson."""
+    if f'\\"{key}\\":null' in line:
+        return True
+    if ml is not None:
+        m = re.search(r"ClampTimeline\([^,()]+(?:,\s*(\d+))?\)", line)
+        return bool(m) and int(m.group(1) or clamp_default) == ml
+    if "ActiveSecondsJson(" in line:
+        return key == "active_seconds"
+    lo, hi = _num(ge), _num(le)
+    return (f"Math.Min({hi}, Math.Max({lo}, " in line) or (f"Math.Max({lo}, Math.Min({hi}, " in line)
+
+
+def test_the_telemetry_counters_are_clamped_to_the_schemas_upper_bounds():
+    """Round 1 F2, client fold fix 1 (H1 R5, M7): every key the 2v2/1v2 seat
+    blob writer, the FFA entry's inline blob and their shared AppendCombatFacts
+    emit, and both point fields of the 2v2 and 1v2 reports, is bounded to its
+    field's declaration in schemas.py (read here, never restated): a counter
+    by Math.Min/Math.Max on its ge and le, a CSV by ClampTimeline to its
+    max_length, active_seconds by ActiveSecondsJson (its bound, and null when
+    not finite). The writers bound the reporter's own counters and each peer's
+    relayed room property alike, so no value the reporter sends can be one the
+    server takes as not recorded."""
+    import schemas
+    api_path = PLUGIN / "ApiClient.cs"
+    api = api_path.read_text(encoding="utf-8")
+    clamp_sig = re.search(r"private static string ClampTimeline\(string t, int max = (\d+)\)", api)
+    assert clamp_sig, "ClampTimeline's default length is no longer declared"
+    clamp_default = int(clamp_sig.group(1))
+    blob = _cs_body(api_path, "private static void AppendTeamTelemetry(StringBuilder sb, string slot, TeamTelemetry t)")
+    facts = _cs_body(api_path, "private static void AppendCombatFacts(StringBuilder sb, TeamTelemetry t)")
+    ffa = _cs_body(api_path, "public static void ReportFfaMatch(")
+    tele_open = ffa.index('\\"telemetry\\":{') + len('\\"telemetry\\":{')
+    ffa_blob = ffa[tele_open:ffa.index("AppendEndStats(sb, p.endStats);")]
+    seconds = _cs_body(api_path, "private static string ActiveSecondsJson(float seconds)")
+    tel = schemas.TeamPlayerTelemetry
+    ge, le, _ml = _decl_bounds(tel, "active_seconds")
+    assert f"Math.Min({_num(le)}f, Math.Max({_num(ge)}f, seconds))" in seconds, seconds
+    assert 'if (float.IsNaN(seconds) || float.IsInfinity(seconds)) return "null";' in seconds, seconds
+    # The shared writer: called once in each blob, where the FFA blob is open.
+    assert blob.count("AppendCombatFacts(sb, t);") == 1
+    assert ffa_blob.count("AppendCombatFacts(sb, t);") == 1
+    checked = set()
+    for name, body, whole in (("seat blob", blob, True), ("FFA inline blob", ffa_blob, False),
+                              ("AppendCombatFacts", facts, False)):
+        emitted = _emissions(body)
+        if whole:
+            assert set(emitted) | set(_emissions(facts)) == set(tel.model_fields), name
+        for key, lines in emitted.items():
+            assert key in tel.model_fields, (name, key)
+            ge, le, ml = _decl_bounds(tel, key)
+            bad = [ln.strip() for ln in lines if not _bounded(ln, key, ge, le, ml, clamp_default)]
+            assert not bad, (name, key, (ge, le, ml), bad)
+            assert any(f'\\"{key}\\":null' not in ln for ln in lines), (name, key, "never sends a value")
+            checked.add(key)
+    assert checked == set(tel.model_fields), sorted(set(tel.model_fields) - checked)
+    assert {"damage_dealt", "kills", "deaths", "kill_timeline", "death_times"} <= set(_emissions(facts))
+    # The point pair: one writer, bounded to both report models' declaration,
+    # and the only place the 2v2 and 1v2 reports write it.
+    points = _cs_body(api_path, "private static void AppendPointEvents(StringBuilder sb, string pointTimeline, string pointTimes)")
+    for key, lines in _emissions(points).items():
+        for model in (schemas.TeamMatchReport, schemas.OvtMatchReport):
+            g, l_, ml = _decl_bounds(model, key)
+            assert all(_bounded(ln, key, g, l_, ml, clamp_default) for ln in lines), (model.__name__, key, lines)
+    assert set(_emissions(points)) == {"point_timeline", "point_times"}
+    for sig in ("public static void ReportTeamMatch(", "public static void ReportOvtMatch("):
+        body = _cs_body(api_path, sig)
+        assert body.count("AppendPointEvents(sb, pointTimeline, pointTimes);") == 1, sig
+        assert not ({"point_timeline", "point_times"} & set(_emissions(body))), sig
+    dealt = _cs_body(PLUGIN / "CombatTelemetry.cs",
+                     "private static void AfterDealtDamage(CharacterStatModifiers __instance, Vector2 damage,")
+    assert dealt.index("if (damagedPlayer.TeamID == dealer.TeamID) return;") \
+        < dealt.index("CombatLedger.RecordDamage(") < dealt.index("if (!dealer.data.view.IsMine) return;"), \
+        "foe gate, then every dealer into the ledger, then the local-only tracker"
+
+
+def test_the_report_builders_fill_every_seat_blob_from_the_ledger():
+    """2v2 fills every seat that has a blob; 1v2 builds a blob per seat and
+    passes the three with the point pair (solo on the left); FFA fills deaths
+    only, keeping its signed kills; no builder invents a blob for a seat
+    without one (#257)."""
+    src = PLUGIN / "GameStateWatcher.cs"
+    team = _cs_body(src, "private static TeamReportPayload BuildTeamReportPayload(string reportRoomId, int duration)")
+    assert "CombatLedger.Fill(pp.ActorNumber, seatBlob)" in team
+    assert "PointEventsCsv(false, out string pointTl, out string pointTs);" in team
+    ovt = _cs_body(src, "private static bool TryReportOvtMatch(string reportRoomId, int duration)")
+    assert "CombatLedger.Fill(pp.ActorNumber, seatTele)" in ovt
+    assert "PointEventsCsv(soloTeam != 0, out string ovtPointTl, out string ovtPointTs);" in ovt
+    assert "soloTele: seatOf(soloSid), duoATele: seatOf(duoASid), duoBTele: seatOf(duoBSid)," in ovt
+    ffa = _cs_body(src, "private static bool TryReportFfaMatch(")
+    assert "if (tele != null) CombatLedger.Fill(pp.ActorNumber, tele, deathsOnly: true);" in ffa
+    submit = _cs_body(src, "private static void SubmitTeamReport(TeamReportPayload p)")
+    assert "pointTimeline: p.PointTimeline, pointTimes: p.PointTimes" in submit
+    swap = _cs_body(src, "private static void PointEventsCsv(bool swapSides, out string timeline, out string times)")
+    assert 'e.Substring(c + 1) + ":" + e.Substring(0, c)' in swap, "the swap keeps the stamps, flips the sides"
+
+
+def test_the_report_view_keeps_its_toggles_to_f5_and_reads_gaps_and_last_samples():
+    """Ask 9 stage C round 1: M3 the legend toggles are the F5 sitting's (the
+    broadcast playback hides nothing); M4/M5 the crosshair reads a sample's own
+    value at its x and no value across a rate line's gap; M6 card art is looked
+    up by the chip's own string, the canonical name not composed per draw."""
+    view = PLUGIN / "SessionReportView.cs"
+    whole = view.read_text(encoding="utf-8")
+    assert "private static bool SlotHidden(int pi) => interactive && pi >= 0" in whole
+    value_at = _cs_body(view, "private static float ValueAt(List<Vector2> pts, float x, bool step, float maxGap)")
+    assert "if (pts[hi].x <= x) return pts[hi].y;" in value_at
+    assert "pts[hi].x - pts[lo].x > maxGap" in value_at
+    assert "ValueAt(line.Pts, snap, line.Step, line.MaxGap)" in whole
+    get = _cs_body(view, "internal static Texture2D Get(string card)")
+    assert get.index("byCard.TryGetValue(card, out known)") < get.index("CardRarityLookup.GetCanonicalName(card)")
+    model = PLUGIN / "SessionReportModel.cs"
+    assert "public float MaxGap;" in model.read_text(encoding="utf-8")

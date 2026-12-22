@@ -70,7 +70,7 @@ def check_staged_together(src):
     body = stage[stage.index(head):]
     body = body[:body.index("});")]
     assert "{ CapabilityProp, CapabilityValue }" in body and "{ CapabilityPropV3, v3 }" in body, \
-        "cr_pois2 and cr_pois3 are not staged in one hashtable"
+        "cr_pois4 and cr_pois3 are not staged in one hashtable"
     assert "int v3 = V3PatchesLive ? CapabilityValue : 0;" in stage, "cr_pois3 is not tied to every v3 patch"
     live = _code(src[PS])
     m = re.search(r"internal static bool V3PatchesLive\s*\{\s*get\s*\{\s*return ([^;]*);", live)
@@ -442,6 +442,19 @@ V3_EXEMPT = {
     "StaleProjectileSweepPatch": "NoteRoundBoundary feeds ShadowDot's silence-report window only; no health",
     "EndScreenKillPatch": "v3 reads RefusesNow() as a state predicate (LiveReplica keeps a fighter's regular "
                           "tick out of the refusal window); its prefix's attachment does not change that read",
+    "PoisonWholeRoomStartPatch": "sets bug 472's verdict to 0 at game start on every machine; unattached, "
+                                 "the machine never stages cr_pois4 (VerdictPatchesLive), so in a room where it "
+                                 "fights the census judges 0 (vanilla, and no v3: V3On reads the verdict first); "
+                                 "a room where it only watches is unaffected, and nothing v3 applies changes "
+                                 "(test_poison_whole_room_gate_client.py, checks start and v3)",
+    "PoisonVerdictSendPatch": "sends bug 472's verdict ahead of a point boundary; unattached, the machine never "
+                              "stages cr_pois4 (VerdictPatchesLive), so in a room where it fights the census "
+                              "judges 0 and V3On is false; it never refuses the call and applies no damage "
+                              "(test_poison_whole_room_gate_client.py, checks send, order and start)",
+    "PoisonFirstPointPatch": "applies bug 472's verdict at a game's first call-in; unattached, the machine never "
+                             "stages cr_pois4 (VerdictPatchesLive), so in a room where it fights the census "
+                             "judges 0 and V3On is false; a postfix that never refuses the call and applies no "
+                             "damage (test_poison_whole_room_gate_client.py, check first_point)",
     "DamageNumbers": "NoteDirectDrop (v1.41.0 item 21) feeds the local damage-number display only, after "
                      "the committed tick's or the correction funnel's health write; it returns nothing to v3 "
                      "and writes no health, so its DoDamage/Heal attachment does not change what v3 applies",
@@ -741,8 +754,9 @@ CHECKS = {f.__name__: f for f in (
 
 # (check, file, old, new): one named mutation per check that must turn it red.
 MUTANTS = {
-    "check_staged_together": (PS, "                    { CapabilityPropV3, v3 }\n", ""),
-    "check_gate_reads_raw_cap": (PS, "v is int && (int)v == CapabilityValue", "v != null"),
+    "check_staged_together": (PS, "                    { CapabilityPropV3, v3 },\n", ""),
+    "check_gate_reads_raw_cap": (PS, "TryGetValue(CapabilityPropV3, out v)\n                        && v is int && (int)v == CapabilityValue;",
+                                 "TryGetValue(CapabilityPropV3, out v)\n                        && v != null;"),
     "check_rooms_stay_open": (PS, "                _v3RetakeDue = false;\n                _lastActivateSent",
                               "                PhotonNetwork.CurrentRoom.IsOpen = false;\n                _v3RetakeDue = false;\n                _lastActivateSent"),
     "check_targeted_sends": (PS, "new RaiseEventOptions { TargetActors = targets };",
@@ -880,7 +894,7 @@ HOOKS = {
     "PoisonPointBoundaryPatch.After": (PS, "internal static class PoisonPointBoundaryPatch",
                                     "private static void After(GM_ArmsRace __instance)"),
     "PoisonRpcStampPatch.Prefix": (PS, None,
-                                   "private static void Prefix(ExitGames.Client.Photon.Hashtable __0, out Frame __state)"),
+                                   "private static void Prefix(ExitGames.Client.Photon.Hashtable __0, Photon.Realtime.Player __1, out Frame __state)"),
     "PoisonRpcStampPatch.Finalizer": (PS, None, "private static Exception Finalizer(Frame __state, Exception __exception)"),
     "PoisonPhoenixBoundaryPatch.After": (PS, "internal static class PoisonPhoenixBoundaryPatch",
                                          "private static void After(HealthHandler __instance)"),
@@ -893,6 +907,11 @@ HOOKS = {
     "PoisonArmPatch.Finalizer": (PS, None, "private static Exception Finalizer(int __state, Exception __exception)"),
     "PoisonSync.PoisonEffectEnter": (PS, None, "internal static bool PoisonEffectEnter("),
     "PoisonSync.OnEvent": (PS, None, "private static void OnEvent("),
+    "PoisonSync.OnVerdictEventData": (PS, None, "private static void OnVerdictEventData("),
+    "PoisonVerdictSendPatch.Prefix": (PS, "internal static class PoisonVerdictSendPatch",
+                                      "private static void Prefix(string __1)"),
+    "PoisonFirstPointPatch.After": (PS, "internal static class PoisonFirstPointPatch",
+                                    "private static void After(MapManager __instance)"),
     "PoisonSync.Tick": (PS, None, "internal static void Tick()"),
     "PoisonSync.V3Upkeep": (PS, None, "private static void V3Upkeep("),
     "PoisonSync.FillPendingAll": (PS, None, "private static void FillPendingAll("),
@@ -910,7 +929,7 @@ HOOKS = {
 
 HOOK_ALLOWED = (
     "int id = -1;", "int id = -2;", "if (id < 0) return;", "return __exception;", "__state = 0;", "__state = _cur;",
-    "var f = new Frame();", "_cur = f;", "_cur = __state;", "if (e.Code != EventCode) return;",
+    "var f = new Frame();", "_cur = f;", "_cur = __state;", "if (e.Code != EventCode) return;", "if (e.Code != VerdictEventCode) return;",
     "prevArm = _currentArmClaim;", "ProjectileHit ph = null;", "PhotonView pv = null, vv = null;",
 )
 
@@ -1045,6 +1064,12 @@ HOOK_MUTANTS = {
                                  "PoisonSync.PoisonEffectExit(__state);"),
     "PoisonSync.PoisonEffectEnter": (PS, "            prevArm = _currentArmClaim;\n",
                                      "            prevArm = _currentArmClaim;\n            ArmEffect(null, null, null, hit);\n"),
+    "PoisonSync.OnVerdictEventData": (PS, "            try { OnVerdictEvent(e.Sender, e.CustomData); } catch { }",
+                                      "            OnVerdictEvent(e.Sender, e.CustomData);"),
+    "PoisonVerdictSendPatch.Prefix": (PS, 'HookGuard.Run(() => { if (__1 == "RPCA_NextRound" || PoisonSync.IsFirstPointCallIn(__1)) PoisonSync.SendVerdictBeforeBoundary(); });',
+                                      'if (__1 == "RPCA_NextRound" || PoisonSync.IsFirstPointCallIn(__1)) PoisonSync.SendVerdictBeforeBoundary();'),
+    "PoisonFirstPointPatch.After": (PS, "HookGuard.Run(() => PoisonSync.NoteFirstCallIn(__instance));",
+                                    "PoisonSync.NoteFirstCallIn(__instance);"),
     "PoisonSync.OnEvent": (PS, "            if (e.Code != EventCode) return;\n            try",
                            "            if (e.Code != EventCode) return;\n            V3Upkeep();\n            try"),
     "PoisonSync.Tick": (PS, "        internal static void Tick()\n        {\n            try",

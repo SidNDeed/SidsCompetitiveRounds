@@ -233,6 +233,38 @@ ENV_ALLOWED = {"PGCLIENTENCODING": "UTF8"}
 # record 441 -> 449, run 392 -> 400, test_zz 32 -> 40 (the stack's 1193, 448,
 # 399 and 39 plus 432's pair); every other count is unchanged. Computed from
 # the cost rule at the merge, not measured on a seat.
+# Re-frozen for ask 9 (migration 403 and its rollback file): the whole-module
+# runs on seat-4 at b96de352 (chunk 04a) and at aaac659f, on that lane's own
+# base, differed from the table before them at exactly the same four sites,
+# each by what one more file costs (_build applies 403: one psql start, one
+# pg_dump start, two _connect opens; test_zz applies
+# rollback_403_report_mode_parity.sql: one psql start, two _connect opens);
+# neither file has a d2_seed prerequisite. Taken onto the counts above at the
+# client fold: _connect 1157 -> 1161, record 439 -> 440, run 390 -> 391,
+# test_zz 30 -> 31; every other count is unchanged.
+# Re-frozen for ask 4 (migration 406 and its rollback file): that lane's
+# table counted one numbered file and one rollback file at the same costs,
+# neither with a d2_seed prerequisite (_connect 1129 -> 1133, record
+# 431 -> 432, run 382 -> 383, test_zz 24 -> 25, on its own base). Taken
+# onto the counts above at the client fold: _connect 1161 -> 1165, record
+# 440 -> 441, run 391 -> 392, test_zz 31 -> 32; every other count is
+# unchanged.
+# Re-frozen for ask 14 (migration 407 and its rollback file): that lane's
+# table counted one numbered file and one rollback file at the same costs,
+# neither with a d2_seed prerequisite (_connect 1129 -> 1133, record
+# 431 -> 432, run 382 -> 383, test_zz 24 -> 25, on its own base). Taken
+# onto the counts above at the client fold: _connect 1165 -> 1169, record
+# 441 -> 442, run 392 -> 393, test_zz 32 -> 33; every other count is
+# unchanged.
+# On the trial join of the client fold (claude/client-fold-1125, its tip
+# 27448294) with the stack's tip ff3766cd (claude/b11-trial-1201, 1 Dec 2026)
+# the thirteen pairs 403, 406, 407, 420, 426, 427, 428, 429, 430, 431, 432, 434
+# and 435 stand in one chain over the base 07087fe3's counts, each at 401's and
+# rollback_401's cost: _connect 1157 -> 1209, record 439 -> 452, run
+# 390 -> 403, test_zz 30 -> 43 (the stack's 1197, 449, 400 and 40 plus the
+# fold's three pairs; the fold's 1169, 442, 393 and 33 plus the stack's ten);
+# every other count is unchanged. Computed from the cost rule at the merge,
+# not measured on a seat.
 # On the closing commit of the stack claude/stack-1201 (2 Dec 2026), three
 # pairs join it: 436_admin_roster_ban_author_key.sql (ROSTER-OWNER-1),
 # 437_qclose_in_match_hold.sql (QCLOSE-1) and 438_room_exit_leaves.sql
@@ -243,11 +275,28 @@ ENV_ALLOWED = {"PGCLIENTENCODING": "UTF8"}
 # start, two _connect opens). So _connect 1197 -> 1209, record 449 -> 452,
 # run 400 -> 403, test_zz 40 -> 43; every other count is unchanged. Computed
 # from the cost rule at the closing, not measured on a seat.
+# On the backend pins of client fold 7 (claude/client-fold-1125, 5 Dec 2026)
+# the fold's tip f1a83592 (its pairs 403, 406 and 407) and main c1a6ba97 (the
+# stack claude/stack-1201's pairs 436, 437 and 438) stand in one tree. Counted
+# in that tree's backend/sql: the sixteen pairs 403, 406, 407, 420, 426, 427,
+# 428, 429, 430, 431, 432, 434, 435, 436, 437 and 438 (32 files) in one chain
+# over the base 07087fe3's counts, each at 401's and rollback_401's cost; SEEDS
+# names none of the six newer files and none has a resume file. So _connect
+# 1157 -> 1221, record 439 -> 455, run 390 -> 406, test_zz 30 -> 46; every
+# other count is unchanged. Computed from the cost rule on the merged tree,
+# not measured on a seat.
+# On the SQL fix of landing 2 (claude/l2fix-sql-1218, 18 Dec 2026) one file
+# joins: rollback_403_407_pair.sql, the one rollback of the entry that carries
+# 403 and 407. It is a rollback file with no numbered file and no resume file
+# of its own and no d2_seed prerequisite, at rollback_401's cost (one test_zz
+# start, two _connect opens). So _connect 1221 -> 1223, test_zz 46 -> 47;
+# every other count is unchanged. Computed from the cost rule, not measured on
+# a seat.
 # Then 444_async_lb_concede_repair.sql (TOUR-CONCEDE-1219), with no rollback
 # file, no d2_seed prerequisite (SEEDS names no 444 file) and no resume file:
 # the numbered file at 401's cost (one run start, one record start, two
-# _connect opens) and no rollback file's. So _connect 1209 -> 1211, record
-# 452 -> 453, run 403 -> 404, test_zz stays 43; every other count is
+# _connect opens) and no rollback file's. So _connect 1223 -> 1225, record
+# 455 -> 456, run 406 -> 407, test_zz stays 47; every other count is
 # unchanged. Computed from the cost rule and measured on a seat at teardown,
 # 19 Dec.
 # Then 447_rule_cheat.sql and its rollback file (the Cheats tab's server
@@ -264,16 +313,22 @@ ENV_ALLOWED = {"PGCLIENTENCODING": "UTF8"}
 # 1215 -> 1219, record 454 -> 455, run 405 -> 406, test_zz 44 -> 45; every other
 # count is unchanged. Computed from the cost rule and measured on a seat at
 # teardown, 22 Dec.
+# On landing 2's join with main (22 Dec 2026) both lines above stand in one tree:
+# main's 447 and 448 pairs, and the client's 403, 406 and 407 pairs with
+# rollback_403_407_pair.sql, over 98926126's counts. Two pairs at 447's cost and
+# the client's four steps as written above: _connect 1211 -> 1233, record
+# 453 -> 458, run 404 -> 409, test_zz 43 -> 49; every other count is unchanged.
+# Computed from the cost rule at the join, not measured on a seat.
 OPEN_COUNTS = {
-    "_admin": 315, "_clone_with_oid": 2, "_connect": 1219, "_fetchval": 6, "_orm": 1,
+    "_admin": 315, "_clone_with_oid": 2, "_connect": 1233, "_fetchval": 6, "_orm": 1,
     "_probe_problems": 2, "_r10_authid_reading": 1, "_r10_inplace_bound": 1,
     "_r10_outside_across_drop": 2, "_r10_routes": 1, "_r10_settings": 2, "_r9_databases": 1,
     "_template_problem": 3, "_whoami": 3}
 START_COUNTS = {
-    "_apply_tail": 2, "_blobs": 1, "_build": 1, "_build.<locals>.record": 455,
-    "_build.<locals>.run": 406, "_git": 2, "_route_run": 56,
+    "_apply_tail": 2, "_blobs": 1, "_build": 1, "_build.<locals>.record": 458,
+    "_build.<locals>.run": 409, "_git": 2, "_route_run": 56,
     "test_migrations_are_applied_from_the_object_store": 2,
-    "test_zz_rollback_and_resume_files_do_not_change_mail_inbox_rev": 45}
+    "test_zz_rollback_and_resume_files_do_not_change_mail_inbox_rev": 49}
 # What the two tables were counted over: the .sql files of backend/sql at the
 # run's revision (the harness's _files: the checkout's HEAD, or D2_SQL_REV), by
 # how many there are, by the newest numbered file with the files of its number,
@@ -282,9 +337,9 @@ START_COUNTS = {
 # 447's). A batch that adds a file writes this beside its counts; the refusal
 # prints the run's own.
 COUNTED_OVER = {
-    "files": 451,
+    "files": 458,
     "newest": ["448_admin_roster_test_account.sql", "rollback_448_admin_roster_test_account.sql"],
-    "names_sha256": "34bad719a05a2793fdb7084700eb8bf45e5f1dbe9687aecd635d55e6e7bba1f1"}
+    "names_sha256": "19a2f0aa078ab2f0d1c7b2f08d3015ffdea9063b4d9d5ecad2f7e9eb22fd72ef"}
 
 REUSE_REFUSAL = ("D2_REUSE_DB is set: the chain was not built in this run, so the run is not "
                  "one the packet cites (ruling FOUR-R11-A17 (g))")

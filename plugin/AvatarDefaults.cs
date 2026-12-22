@@ -21,7 +21,7 @@ namespace CompetitiveRounds
     ///
     /// Edges that call <see cref="Evaluate"/>: E1 the LoadFaces postfix, E2-E4,
     /// E6, E7, E11, E12 the Photon callbacks in Plugin.cs, E5 the CreatePlayer
-    /// prefix, E8 the three settings rows, E9 the SelectFace postfix, E13 the
+    /// prefix, E8 the three choices under the game's preset grid (AvatarGridControls), E9 the SelectFace postfix, E13 the
     /// deferred restoration on the throttled tick (fix pass 2). E10 (the
     /// swap key) is item 17's Keybinds registry, absent on this lane, so there
     /// is no swap reader and no fallback binding (design 2.5, sentence 3).</summary>
@@ -41,7 +41,6 @@ namespace CompetitiveRounds
         private static int deferredSelectEdges;
 
         private const string RingName = "CR_AvatarRing";
-        private const string LegendName = "CR_AvatarLegend";
 
         // ---------------------------------------------------------------
         // Reading the game
@@ -462,14 +461,14 @@ namespace CompetitiveRounds
         }
 
         // ---------------------------------------------------------------
-        // Settings support
+        // The choices on the game's preset grid (AvatarGridControls)
         // ---------------------------------------------------------------
 
-        /// <summary>A slot index as the dropdowns show it: -1 is "Not set",
-        /// players count presets from one.</summary>
+        /// <summary>A slot as a choice's words show it: -1 is "None"; the number
+        /// is AvatarGridRules.PresetNumber, the one rule the tile's digit uses too.</summary>
         internal static string PresetLabel(int v)
         {
-            return v < 0 ? I18n.Tr("Not set") : I18n.TrF("Preset {0}", v + 1);
+            return v < 0 ? I18n.Tr("None") : I18n.TrF("Preset {0}", AvatarGridRules.PresetNumber(v));
         }
 
         /// <summary>Is this slot usable as the vanilla default right now (the
@@ -481,61 +480,39 @@ namespace CompetitiveRounds
             return new AvatarRules().Usable(slot, AvatarFacing.Vanilla, ReadFaces(cch), ReadLoader());
         }
 
-        internal static string[] ModdedOptionIds()
+        /// <summary>Is this slot usable as the modded default right now (the same
+        /// derivation f uses: a never-authored preset is not).</summary>
+        internal static bool ModdedUsable(int slot)
         {
-            int slots = PortraitRender.PresetSlotCount();
-            var ids = new string[slots + 1];
-            for (int i = -1; i < slots; i++) ids[i + 1] = i.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            return ids;
+            var cch = CharacterCreatorHandler.instance;
+            if (cch == null) return false;
+            return new AvatarRules().Usable(slot, AvatarFacing.Modded, ReadFaces(cch), ReadLoader());
         }
 
-        internal static string[] ModdedOptionNames()
+        /// <summary>The slots the modded choice steps through: those usable as the
+        /// modded default (SetModded refuses any other). ADD 2, L4: the old settings
+        /// row, and this choice until then, offered every slot, a never-authored one
+        /// among them; f never applies such a nominee (AvatarDefaultRules.F, "unset,
+        /// out of domain, unauthored, not clean") and the room's case 2 announces it
+        /// as never customised, so offering it named a default that is never worn.</summary>
+        internal static bool[] ModdedAllowed()
         {
-            var ids = ModdedOptionIds();
-            var n = new string[ids.Length];
-            for (int i = 0; i < ids.Length; i++) n[i] = PresetLabel(ParseSlot(ids[i]));
-            return n;
+            var a = new bool[Math.Max(0, PortraitRender.PresetSlotCount())];
+            for (int i = 0; i < a.Length; i++) a[i] = ModdedUsable(i);
+            return a;
         }
 
-        /// <summary>Vanilla options: Not set, every slot (a slot that is not
-        /// vanilla-clean is listed with the reason and refused on pick), or the
-        /// empty-state line when no slot is clean yet.</summary>
-        internal static string[] VanillaOptionIds()
+        /// <summary>The slots the vanilla choice steps through: those usable as the
+        /// vanilla default (SetVanilla refuses any other).</summary>
+        internal static bool[] VanillaAllowed()
         {
-            int slots = PortraitRender.PresetSlotCount();
-            var ids = new List<string> { "-1" };
-            bool any = false;
-            for (int i = 0; i < slots; i++)
-            {
-                ids.Add(i.ToString(System.Globalization.CultureInfo.InvariantCulture));
-                if (VanillaUsable(i)) any = true;
-            }
-            if (!any) ids.Add("none");
-            return ids.ToArray();
+            var a = new bool[Math.Max(0, PortraitRender.PresetSlotCount())];
+            for (int i = 0; i < a.Length; i++) a[i] = VanillaUsable(i);
+            return a;
         }
 
-        internal static string[] VanillaOptionNames()
-        {
-            var ids = VanillaOptionIds();
-            var n = new string[ids.Length];
-            for (int i = 0; i < ids.Length; i++)
-            {
-                if (ids[i] == "none") { n[i] = I18n.Tr("No preset is free of modded items yet."); continue; }
-                int v = ParseSlot(ids[i]);
-                n[i] = (v < 0 || VanillaUsable(v)) ? PresetLabel(v)
-                     : I18n.TrF("Preset {0} — has items an unmodded player cannot see", v + 1);
-            }
-            return n;
-        }
-
-        internal static int ParseSlot(string id)
-        {
-            int v;
-            return int.TryParse(id, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out v) ? v : -1;
-        }
-
-        /// <summary>The three rows' writers. Each one is edge E8: it evaluates
-        /// f at the instant the setting changes.</summary>
+        /// <summary>The three choices' writers (AvatarGridControls.Step). Each one
+        /// is edge E8: it evaluates f at the instant the setting changes.</summary>
         internal static void SetAuto(bool on)
         {
             if (Plugin.AvatarAutoSwitch == null) return;
@@ -546,6 +523,7 @@ namespace CompetitiveRounds
         internal static void SetModded(int slot)
         {
             if (Plugin.AvatarModdedPreset == null) return;
+            if (slot >= 0 && !ModdedUsable(slot)) return;                 // a never-authored slot is refused
             Plugin.AvatarModdedPreset.Value = slot < 0 ? -1 : slot;
             Evaluate("E8-modded");
         }
@@ -559,7 +537,7 @@ namespace CompetitiveRounds
         }
 
         // ---------------------------------------------------------------
-        // The rings and the legend (design 2.6)
+        // The rings (design 2.6), the tiles' numbers and the choices
         // ---------------------------------------------------------------
 
         /// <summary>The per-frame tick, from CompetitiveRoundsBehaviour.Update
@@ -655,11 +633,23 @@ namespace CompetitiveRounds
             var faces = ReadFaces(cch);
             var loader = ReadLoader();
             var rules = new AvatarRules();
+            // ADD 2, L3: one truth for the tile and the words. Each slot's vanilla
+            // usability (and, if not usable, why) is read once; the ring below is red
+            // by AvatarGridRules.IsRed over it, and the line under the choices names
+            // the tiles AvatarGridRules.RedTiles finds by the same rule.
+            int slots = Math.Max(0, PortraitRender.PresetSlotCount());
+            var vanillaUsable = new bool[slots];
+            var vanillaWhy = new AvatarUnusable[slots];
+            for (int i = 0; i < slots; i++)
+            {
+                vanillaWhy[i] = rules.WhyUnusable(i, AvatarFacing.Vanilla, faces, loader);
+                vanillaUsable[i] = rules.Usable(i, AvatarFacing.Vanilla, faces, loader);
+            }
             foreach (var p in grid)
             {
                 int slot = p.transform.GetSiblingIndex();
                 bool isM = slot == s.Modded, isV = slot == s.Vanilla;
-                bool red = isV && !rules.Usable(slot, AvatarFacing.Vanilla, faces, loader);
+                bool red = AvatarGridRules.IsRed(slot, s.Vanilla, vanillaUsable);
                 Sprite spr = red ? ringRed : (isM && isV) ? ringBoth : isM ? ringGold : isV ? ringBlue : null;
                 var t = p.transform.Find(RingName);
                 if (spr == null) { if (t != null) t.gameObject.SetActive(false); continue; }
@@ -679,50 +669,14 @@ namespace CompetitiveRounds
                 ring.transform.SetAsLastSibling();
                 UIFactory.SetImageSprite(ring, spr);
             }
-            PaintLegend(grid[0].transform.parent);
+            AvatarGridControls.Paint(grid, s, vanillaUsable, vanillaWhy);
         }
 
-        /// <summary>One text block beneath the grid. It lives on the grid's
-        /// PARENT, never among the portraits: ShownFace walks the grid's
-        /// children and reads each one's Frame.</summary>
-        private static void PaintLegend(Transform gridParent)
+        /// <summary>A choice was just written: the rings, the numbers and the
+        /// choices follow at once, not on the next throttled tick.</summary>
+        internal static void RepaintNow()
         {
-            var host = gridParent != null ? gridParent.parent : null;
-            if (host == null) return;
-            var t = host.Find(LegendName);
-            object txt;
-            if (t == null)
-            {
-                txt = UIFactory.CreateText(LegendName, host, "", 14f, Color.white, UIFactory.AlignTopCenter,
-                    sizeDelta: new Vector2(620, 110));
-                var go = ((Component)txt).gameObject;
-                try
-                {
-                    var le = go.AddComponent(UIFactory.tLE);
-                    UIFactory.tLE.GetProperty("ignoreLayout", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)?.SetValue(le, true);
-                }
-                catch { }
-            }
-            else
-            {
-                txt = null;
-                foreach (var co in t.GetComponents<Component>())
-                    if (co != null && co.GetType().Name == "TextMeshProUGUI") { txt = co; break; }
-            }
-            if (txt == null) return;
-            var lrt = ((Component)txt).GetComponent<RectTransform>();
-            var grt = gridParent as RectTransform;
-            if (lrt != null && grt != null)
-            {
-                lrt.pivot = new Vector2(0.5f, 1f);
-                var r = grt.rect;
-                lrt.position = grt.TransformPoint(new Vector3(r.center.x, r.yMin - 6f, 0f));
-            }
-            UIFactory.SetTextRaw(txt, I18n.Tr("Avatar defaults") + "\n"
-                + "<color=#FFD94D>" + I18n.Tr("Gold ring: your modded default") + "</color>\n"
-                + "<color=#7FD4FF>" + I18n.Tr("Blue ring: your vanilla default") + "</color>\n"
-                + I18n.Tr("Both rings: this preset is both of your defaults") + "\n"
-                + "<color=#FF6B6B>" + I18n.Tr("Red ring: this preset has items an unmodded player cannot see, so it cannot be your vanilla default") + "</color>");
+            try { PaintRings(); } catch { }
         }
 
         private static void EnsureRings()

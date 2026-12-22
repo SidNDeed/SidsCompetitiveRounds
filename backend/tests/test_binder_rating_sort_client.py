@@ -184,6 +184,11 @@ def gate_only_the_click_writes_the_config(ui_src):
 REFRESH_SIG = "private static void RefreshBinder(ApiClient.PcMe me)"
 REFRESH_CALL = ("BinderSortRules.Refresh(binderSort, pendingBinderSort, "
                 "CurrentStandings(), keyed)")
+# The paint's one sort that orders no print: the ids of a card's other copies,
+# in the order of their text, so that the key of its Dupes button (DupesKey)
+# does not change when an answer brings the same copies in another order.
+COPY_IDS = ("var o = new List<string>(ids); o.Remove(p.print_id); "
+            "o.Sort(StringComparer.Ordinal);")
 
 
 def gate_the_refresh_runs_through_the_rules(ui_src):
@@ -194,8 +199,8 @@ def gate_the_refresh_runs_through_the_rules(ui_src):
     DropForSession leaves, is EXECUTED by the harness (bug 459 fix order 3:
     the four refresh cases and mutant 3). What the harness cannot see is held
     here: the paint calls it once, at the method's own level so it runs
-    whether or not there is a collection, copies back what it gives, and
-    resolves and sorts nothing of its own.
+    whether or not there is a collection, copies back what it gives, resolves
+    nothing itself and sorts nothing but the ids of one card's copies.
     """
     block = code_of(ui_src, REFRESH_SIG)
     raw = cs_block(ui_src, REFRESH_SIG)
@@ -211,7 +216,7 @@ def gate_the_refresh_runs_through_the_rules(ui_src):
         assert copy_back in block, "RefreshBinder does not apply %r" % copy_back
     assert block.index(REFRESH_CALL) < block.index("sorted.AddRange(refreshed.Order);")
     assert "BinderSortRules.Resolve(" not in block, "RefreshBinder resolves the restore itself"
-    assert ".Sort(" not in block, "RefreshBinder sorts on its own"
+    assert ".Sort(" not in block.replace(COPY_IDS, ""), "RefreshBinder sorts on its own"
 
 
 def gate_the_comparator_has_one_definition(ui_src):
@@ -417,6 +422,11 @@ MUTATIONS = [
       "Plugin.BinderSort.Value = \"Name\";")),
     ("the paint sorts the order a second time",
      gate_the_comparator_has_one_definition, UI,
+     ("                sorted.AddRange(refreshed.Order);",
+      "                sorted.AddRange(refreshed.Order);\n"
+      "                sorted.Sort((a, b) => string.CompareOrdinal(a.print_id, b.print_id));")),
+    ("the paint sorts the prints again beside the copies' ids",
+     gate_the_refresh_runs_through_the_rules, UI,
      ("                sorted.AddRange(refreshed.Order);",
       "                sorted.AddRange(refreshed.Order);\n"
       "                sorted.Sort((a, b) => string.CompareOrdinal(a.print_id, b.print_id));")),
