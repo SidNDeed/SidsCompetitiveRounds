@@ -1653,7 +1653,7 @@ A1_SHAPES = frozenset({
     'comprehension.ifs>Compare(left=Subscript,ops=[Eq],comparators=[Constant])',  # main.py:59926
     'comprehension.ifs>Compare(left=Subscript,ops=[Eq],comparators=[Name])',  # main.py:55359
     'comprehension.ifs>Compare(left=Subscript,ops=[NotEq],comparators=[Name])',  # main.py:55360
-    'comprehension.ifs>Compare(left=Subscript,ops=[NotEq],comparators=[Subscript])',  # main.py:59927
+    'comprehension.ifs>Compare(left=Subscript,ops=[NotEq],comparators=[Subscript])',  # main.py:60238
     'comprehension.ifs>Compare(left=Subscript,ops=[NotIn],comparators=[Name])',  # main.py:55418
     'comprehension.ifs>Name(id=str,ctx=Load)',  # main.py:82259
     'comprehension.ifs>Subscript(value=Name,slice=Constant,ctx=Load)',  # main.py:71264
