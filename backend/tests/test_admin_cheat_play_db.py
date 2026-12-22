@@ -14,7 +14,7 @@ target, against opponent O (D1 is three days before the test's day, D2 one day b
   G3 on D2, P first:   blocks not recorded; no seat record; 0 presses refused; a combat record that lost
                        aim inputs (70 volleys that may not be added).
   G4 (invalidated), G5 (casual), both on D2: every kind of evidence, large numbers. Never counted.
-  G0, sixty days ago:  one pick. Only in `build.all_time`.
+  G0, sixty days ago:  one pick and a seat record. Only the pick is ever read, in `build.all_time`.
 
 P was seen with the mod; G3's report names build 1.41.0, whose seat record never came ("lost"). One
 player more per cause, each with one game: S_BARE (the mod never signed in), S_OLD (S_OLD's report
@@ -184,6 +184,7 @@ async def _seed(live):
         await picks("g1", o, ("Mayhem", "Rare"))
         await picks("g2", p, ("Huge", "Uncommon"))
         await picks("g0", p, ("Mayhem", "Rare"))
+        await record("seat", "g0", p, o, {"imp": [400, 400, 0]})
 
         async def luck(player, day, source, coverage, rev, games, hands, slots, notrun, obs, exp, var):
             row = dict(s=player, d=day, src=source, cov=coverage, rev=rev, g=games, h=hands, sl=slots, nr=notrun)
@@ -250,10 +251,11 @@ def play(live):
 
 @pytest.fixture
 def weighed(held, monkeypatch):
-    """The made-up rule set with a weight family, three players of one volley enough for a band, and no band held."""
+    """The made-up rule set with a weight family, three players of one volley (one shot) enough for a band, and no band held."""
     monkeypatch.setitem(held.state, "rules", ("loaded", _Weighed(), None))
     monkeypatch.setattr(an, "AN_MIN_PLAYERS", 3)
     monkeypatch.setattr(an, "AN_MIN_VOLLEYS", 1)
+    monkeypatch.setattr(pl, "PL_USUAL_MIN_FACED", 1)
     monkeypatch.setattr(an, "_AN_CACHE", {})
     return held
 
@@ -287,6 +289,34 @@ def test_blocking_sums_and_days(weighed, play):
         "refused_state": "none", "refused": 0, "refused_games": 1,
         "used_reason": "not_recorded", "shots_reason": "not_recorded", "refused_reason": None,
         "used_why": "lost", "shots_why": "lost"}
+
+
+def _usual_rows(live, now):
+    async def go():
+        async with live.sm() as db:
+            return [dict(r) for r in await pl._pl_usual_rows(db, now)]
+    return live.run(go())
+
+
+def test_the_usual_share_of_blocks_over_the_players(weighed, live, play):
+    now = pl._pl_cp._cp_now()
+    rows = _usual_rows(live, now)
+    seen = {r["p"]: (int(r["faced"]), int(r["absorbed"])) for r in rows}
+    # P: G1's newest record 11 / 3 (its older one, 600, is not read) and G2 5 / 0; the records of another room
+    # (900), against a player who was not in G2 (800), of G4 and G5 (500 each) and of G0, sixty days ago (400),
+    # are not read. O: what reached O in G1. One game each for the player of `told` and for S_LOST.
+    want = {S_P: (16, 3), S_O: (700, 700), S_BAND[0]: (2, 0), S_LOST: (1, 0)}
+    assert {s: seen.get(str(i)) for s, i in play.ids.items() if str(i) in seen} == want
+    # the read carries the range over those rows (the data set may hold more players: the rule is the pure test's)
+    u = _play(weighed)["blocking"]["usual"]
+    assert u == pl.pl_usual(rows) and (u["state"], u["min_faced"], u["days"]) == ("ok", 1, 60) and u["players"] >= 4
+
+
+def test_a_player_no_shot_is_recorded_for_starts_no_read_of_the_range(weighed, play):
+    n = len(weighed.stmts)
+    u = _play(weighed, steam=S_BARE)["blocking"]["usual"]
+    assert (u["state"], u["reason"], u["players"], u["p50_share"]) == ("missing", "not_recorded", None, None)
+    assert _norm_src(pl.PL_USUAL_SQL) not in {_norm_run(s) for s in weighed.stmts[n:]}
 
 
 def test_a_window_of_one_day_holds_no_game_of_an_earlier_day(weighed, play):
@@ -516,5 +546,5 @@ def test_every_statement_of_the_two_modules_was_executed(weighed, play):
     _play(weighed)
     ran = {_norm_run(s) for s in weighed.stmts}
     mine = {n: v for m in (pl, an) for n, v in vars(m).items() if n.endswith("_SQL")}
-    assert len(mine) == 9, sorted(mine)
+    assert len(mine) == 10, sorted(mine)
     assert [n for n, s in mine.items() if _norm_src(s) not in ran] == []

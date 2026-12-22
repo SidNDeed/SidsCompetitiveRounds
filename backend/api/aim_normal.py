@@ -121,13 +121,13 @@ def an_hist_bound(hist, share):
 
 # -- the normal band -------------------------------------------------------------------
 
-def an_percentile(values, share):
+def an_percentile(values, share, digits=1):
     """The `share` percentile of `values`, linear between neighbours."""
     xs = sorted(values)
     place = share * (len(xs) - 1)
     i = int(place)
     j = min(i + 1, len(xs) - 1)
-    return round(xs[i] + (xs[j] - xs[i]) * (place - i), 1)
+    return round(xs[i] + (xs[j] - xs[i]) * (place - i), digits)
 
 
 def an_answer(consts_version, state, reason, players, bounds=(None, None, None)):

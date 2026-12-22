@@ -258,6 +258,69 @@ def pl_blocking(games, day_list, shots, refused, causes=None):
                       for d in day_list]}
 
 
+# -- the usual share of shots a block takes ---------------------------------------------
+
+# The least shots a player must have faced to be one of the range. The share seen over n shots wanders
+# around the player's own by sqrt(share * (1 - share) / n), at most 0.5 / sqrt(n): 100 shots keep that
+# within 5 points of 100. That holds for shots that stand alone; these come in volleys, and one block
+# can take several at once: over the stored days the games of one player varied 2.18 times as much as
+# shots that stand alone would (query C07, 22 Dec 2026). So 100 times that, rounded down to 200; the
+# same count found 38 players with as many shots, above the 30 a range needs.
+PL_USUAL_MIN_FACED = 200
+PL_USUAL_HELD = "usual_blocking"        # its place in aim_normal's cache, beside the bands of aim
+
+# Per player: the shots that reached them and those a block took, over the games of the tab's own kind
+# that ended in the days read, from the player's own newest record of each game, as PL_SHOTS_SQL.
+PL_USUAL_SQL = """
+WITH one AS (
+SELECT DISTINCT ON (g.match_id, e.seat_player_id) e.seat_player_id pid, e.payload->'imp' imp
+  FROM matches m
+  JOIN seat_evidence e ON e.attach_key = m.photon_room_id
+   AND e.seat_player_id IN (m.player1_id, m.player2_id) AND e.other_player_id IN (m.player1_id, m.player2_id)
+  JOIN seat_evidence_games g ON g.match_id = m.id AND g.stable_game_key = e.stable_game_key
+   AND g.pair_lo = LEAST(e.seat_player_id, e.other_player_id)
+   AND g.pair_hi = GREATEST(e.seat_player_id, e.other_player_id)
+ WHERE """ + _pl_cp.WINDOW_GAME + """
+ ORDER BY g.match_id, e.seat_player_id, e.received_at DESC, e.id DESC)
+SELECT CAST(one.pid AS text) p, sum(CAST(one.imp->>0 AS bigint)) faced, sum(CAST(one.imp->>1 AS bigint)) absorbed
+  FROM one WHERE one.imp->2 IS NOT NULL
+ GROUP BY one.pid ORDER BY one.pid LIMIT CAST(:lim AS int)"""
+
+
+def pl_usual_answer(state, reason, players, bounds=(None, None, None)):
+    """The one shape of the range, the aim band's with shares for its numbers."""
+    return {"state": state, "reason": reason, "p10_share": bounds[0], "p50_share": bounds[1], "p90_share": bounds[2],
+            "players": players, "min_players": _pl_an.AN_MIN_PLAYERS, "min_faced": PL_USUAL_MIN_FACED,
+            "days": _pl_an.AN_DAYS}
+
+
+def pl_usual(rows):
+    """The range over one row per player: each with enough shots counts once,
+    by their own share. `players` counts those, whether or not they are
+    enough players."""
+    shares = [int(r["absorbed"]) / int(r["faced"]) for r in rows if int(r["faced"]) >= max(1, PL_USUAL_MIN_FACED)]
+    if len(shares) < max(1, _pl_an.AN_MIN_PLAYERS):
+        return pl_usual_answer(PL_MISSING, "few_players", len(shares))
+    return pl_usual_answer(PL_OK, None, len(shares), [_pl_an.an_percentile(shares, s, 4) for s in (0.1, 0.5, 0.9)])
+
+
+async def _pl_usual_rows(db, now):
+    return await _pl_cp._cp_rows(db, PL_USUAL_SQL, {"since": _pl_cp._since(_pl_an.AN_DAYS, now), "now": now,
+                                                    "lim": _pl_an.AN_PLAYERS_MAX})
+
+
+async def pl_usual_blocks(db, now):
+    """The range over the aim band's days, held in the aim band's cache for
+    the same time. The read runs under the play read's own deadline; one that
+    fails is not held."""
+    held = _pl_an._AN_CACHE.get(PL_USUAL_HELD)
+    if held is not None and _pl_an._an_clock() < held[0]:
+        return dict(held[1])
+    usual = pl_usual(await _pl_usual_rows(db, now))
+    _pl_an._AN_CACHE[PL_USUAL_HELD] = (_pl_an._an_clock() + _pl_an.AN_CACHE_S, usual)
+    return dict(usual)
+
+
 # -- aim ----------------------------------------------------------------------------
 
 _PL_REFUSED = _pl_combat.IX["b5_tot"]["own_refused"]
@@ -491,10 +554,13 @@ async def build_play(db, args, now=None):
     # no record of the player's own aim, no version to compare it in
     aim["aim_normal"] = (await _pl_an.aim_normal(db, aim["consts_version"], day_list[-1], rows=_pl_cp._cp_rows)
                          if aim["consts_version"] is not None else _pl_an.an_missing(None, "not_recorded"))
+    blocking = pl_blocking(games, day_list, shots, refused, causes)
+    # no shot recorded for the player, nothing to hold against the range
+    blocking["usual"] = await pl_usual_blocks(db, now) if shots else pl_usual_answer(PL_MISSING, "not_recorded", None)
     body = {"generated_at": _pl_cp._ae._iso(now), "rules_state": rules_state, "rules_rev": rev, "days": days,
             "mode": "ranked_1v1", "player": {"steam_id": steam, "name": _pl_cp._cp_name(p["display_name"])},
             "games_played": played, "games_read": read, "games_capped": played > read,
-            "blocking": pl_blocking(games, day_list, shots, refused, causes),
+            "blocking": blocking,
             "aim": aim,
             "luck": await _pl_luck(db, pid, rules_state, rs, day_list, causes, hands),
             "offers_vs_taken": pl_offers(read, hands, taken, causes),

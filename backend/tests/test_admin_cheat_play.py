@@ -5,7 +5,7 @@ band, one measurement version at a time. Every number is worked out in the comme
 import asyncio
 import json
 import re
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -131,6 +131,68 @@ def test_blocking_tells_the_three_states_apart_and_names_each_count_of_games():
     assert t["games_played"] == 2
     assert [r["day"] for r in out["daily"]] == ["2026-01-01", "2026-01-02"]
     assert [out["daily"][1][k] for k in ("used", "faced", "absorbed", "refused")] == [None] * 4
+
+
+def _faced(*pairs):
+    return [{"p": str(i), "absorbed": a, "faced": f} for i, (a, f) in enumerate(pairs)]
+
+
+def test_the_usual_share_of_blocks_counts_each_player_once_and_is_missing_below_the_fixed_number(monkeypatch):
+    monkeypatch.setattr(an, "AN_MIN_PLAYERS", 3)
+    monkeypatch.setattr(pl, "PL_USUAL_MIN_FACED", 10)
+    # shares 0.1, 0.25 (of 400 shots: one player still) and 0.6; the fourth faced 9 shots, the fifth none
+    rows = _faced((1, 10), (100, 400), (6, 10), (9, 9), (0, 0))
+    u = pl.pl_usual(rows)
+    # places 0.2, 1 and 1.8 of the three: 0.1 + 0.2 * 0.15; 0.25; 0.25 + 0.8 * 0.35
+    assert (u["state"], u["reason"], u["p10_share"], u["p50_share"], u["p90_share"]) == ("ok", None, 0.13, 0.25, 0.53)
+    assert (u["players"], u["min_players"], u["min_faced"], u["days"]) == (3, 3, 10, 60)
+    monkeypatch.setattr(an, "AN_MIN_PLAYERS", 4)
+    few = pl.pl_usual(rows)
+    assert (few["state"], few["reason"], few["players"]) == ("missing", "few_players", 3)
+    assert [few[k] for k in ("p10_share", "p50_share", "p90_share")] == [None] * 3
+    # one shape, and the aim band's words for all but the numbers and the least volleys
+    assert list(few) == list(u) == ["state", "reason", "p10_share", "p50_share", "p90_share", "players", "min_players",
+                                    "min_faced", "days"]
+
+
+def test_a_player_who_blocked_nothing_is_a_share_of_zero_in_the_range(monkeypatch):
+    monkeypatch.setattr(an, "AN_MIN_PLAYERS", 1)
+    monkeypatch.setattr(pl, "PL_USUAL_MIN_FACED", 1)
+    u = pl.pl_usual(_faced((0, 5)))
+    assert (u["state"], u["players"], u["p10_share"], u["p50_share"], u["p90_share"]) == ("ok", 1, 0.0, 0.0, 0.0)
+
+
+def test_the_usual_share_is_read_once_until_its_time_is_up_and_a_failed_read_is_not_kept(monkeypatch):
+    monkeypatch.setattr(an, "_AN_CACHE", {})
+    monkeypatch.setattr(an, "AN_MIN_PLAYERS", 1)
+    monkeypatch.setattr(pl, "PL_USUAL_MIN_FACED", 1)
+    clock, asked, fails = [100.0], [], [True]
+    monkeypatch.setattr(an, "_an_clock", lambda: clock[0])
+
+    async def rows(db, sql, params):
+        asked.append((sql, params))
+        if fails[0]:
+            raise TimeoutError("made up")
+        return _faced((1, 4))
+    monkeypatch.setattr(pl._pl_cp, "_cp_rows", rows)
+    now = datetime(2026, 3, 2, 15, 0, tzinfo=timezone.utc)
+
+    def read():
+        return asyncio.run(pl.pl_usual_blocks(None, now))
+    with pytest.raises(TimeoutError):
+        read()
+    fails[0] = False
+    first = read()                                              # the failed read is not held
+    assert (first["p50_share"], len(asked)) == (0.25, 2)
+    # sixty UTC days with today: 30 of January from the 2nd on, 28 of February, 2 of March
+    assert asked[1] == (pl.PL_USUAL_SQL, {"since": datetime(2026, 1, 2, tzinfo=timezone.utc), "now": now, "lim": 5000})
+    first["p50_share"] = "changed by its reader"
+    assert read()["p50_share"] == 0.25 and len(asked) == 2      # held: no second read
+    # held beside the aim band's, under a name no measurement version has
+    assert list(an._AN_CACHE) == [pl.PL_USUAL_HELD] and not isinstance(pl.PL_USUAL_HELD, int)
+    clock[0] += an.AN_CACHE_S
+    read()
+    assert len(asked) == 3
 
 
 def _aim_row(rec, cv=1):
