@@ -86,9 +86,7 @@ _PHASE_KEYS = cm.PHASE_RULES
 # -- the envelope and the signature ----------------------------------------------
 
 def parse_envelope(payload) -> dict:
-    """The seat evidence envelope checks (contract, both steam ids, the stable
-    and attach keys, the signature's form), then the card bounds: a record of
-    at most the card cap, printable ASCII. Raises EvidenceRefused(400/413/422)."""
+    """seat_evidence.parse_envelope, then the card cap and printable ASCII. EvidenceRefused(400/413/422)."""
     env = se.parse_envelope(payload)
     if len(env["record_bytes"]) > W["record_max_bytes"]:
         raise EvidenceRefused(413, "record_bytes")
@@ -99,10 +97,12 @@ def parse_envelope(payload) -> dict:
 
 def parse_record(env: dict) -> dict:
     se.record_storable(env["record_text"])
+    rec = se.sev_loads(env["record_text"])      # not cm.parse_record_text, whose decode takes a doubled name
     try:
-        return cm.parse_record_text(env["record_text"])
+        cm.check_record(rec)
     except cm.Refusal as r:
         raise EvidenceRefused(422, r.field)
+    return rec
 
 
 def record_canonical(env: dict) -> str:

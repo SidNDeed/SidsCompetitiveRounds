@@ -10312,7 +10312,7 @@ async def _sev_claimed_seat(request) -> tuple[str, object]:
     """The body, read once, and the seat it names (empty when it names none):
     the session check needs the claimed seat before anything else happens."""
     try:
-        body = _json.loads(await request.body())
+        body = _sev.sev_body(await request.body())
     except Exception:
         return "", None
     seat = body.get("seat_steam_id") if isinstance(body, dict) else None

@@ -82,6 +82,8 @@ def parse_envelope(payload) -> dict:
     afterwards (verify_sig), so a 403 never depends on which field broke."""
     if not isinstance(payload, dict):
         raise EvidenceRefused(400, "body")
+    if isinstance(payload, _sev.SevTwice):
+        raise EvidenceRefused(400, "body_dup")
     if set(payload.keys()) != set(ENVELOPE_KEYS):
         raise EvidenceRefused(400, "envelope_keys")
     if not _sev._is_int(payload["contract"]) or payload["contract"] != CONTRACT:
@@ -116,15 +118,13 @@ _ATTACH_MAX = 64
 
 
 def parse_record(env: dict) -> dict:
-    """Parse and check the record of an envelope parse_envelope accepted."""
+    """Parse and check the record of an envelope parse_envelope accepted. Each
+    refusal is a 422: `record_json` from seat_evidence.record_storable; then
+    `record_dup`, `record_number` or `record_json` from the one strict decode,
+    seat_evidence.sev_loads; then the field that combat_measures.check_record
+    names. The dict returned is the one that check_record read."""
     _sev.record_storable(env["record_text"])
-    try:
-        rec = json.loads(env["record_text"], parse_float=_sev._refuse_float,
-                         parse_constant=_sev._refuse_float)
-    except EvidenceRefused:
-        raise
-    except ValueError:
-        raise EvidenceRefused(422, "record_json")
+    rec = _sev.sev_loads(env["record_text"])
     try:
         cm.check_record(rec)
     except cm.Refusal as r:

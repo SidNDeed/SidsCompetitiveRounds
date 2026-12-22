@@ -1304,12 +1304,12 @@ def test_no_other_api_module_reads_a_top_level_name_of_the_module():
     into every closure that reads json. Each top-level name here is read
     elsewhere only through main's `_tev.` and by the readers of TEAM_READERS,
     each with exactly the names it reads.
-    Mutants: one name given back its old spelling (`_team_members` ->
-    `_members`, which match_hold binds and reads); `import json as _te_json`
-    given back as a plain `import json` -> named here."""
+    Mutants: one name given a spelling that others read (`strict_loads` ->
+    `loads`, which every module that decodes JSON reads); `import json as
+    _te_json` given back as a plain `import json` -> named here."""
     api = os.path.join(HERE, "..", "api")
     mine = _module_names(os.path.join(api, "team_evidence.py"))
-    assert len(mine) > 90 and "_team_members" in mine, len(mine)
+    assert len(mine) > 90 and "strict_loads" in mine, len(mine)
     shared = {}
     for f in sorted(os.listdir(api)):
         if f.endswith(".py") and f != "team_evidence.py":

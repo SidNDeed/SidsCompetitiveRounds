@@ -144,27 +144,6 @@ def evc_kinds() -> dict:
 
 # -- the one strict decode (both layers: the body and the record) -------------
 
-class _Malformed(Exception):
-    def __init__(self, word: str):
-        super().__init__(word)
-        self.word = word
-
-
-def _team_members(pairs) -> dict:
-    """An object's members in their order; a name that appears twice in one
-    object is refused."""
-    out = {}
-    for name, value in pairs:
-        if name in out:
-            raise _Malformed("dup")
-        out[name] = value
-    return out
-
-
-def _no_number(_text):
-    raise _Malformed("number")
-
-
 def strict_loads(raw: str, at: str):
     """The JSON value of `raw`, decoded once and strictly: a member name that
     appears twice in one object at any depth, a number with a fraction or an
@@ -172,16 +151,14 @@ def strict_loads(raw: str, at: str):
     than the decoder takes, and any text that is not one JSON value are each
     refused 422 `team.record` (place `<at>_dup`, `<at>_number`, `<at>_depth`,
     `<at>_json`). The body of a route and the record inside it are decoded
-    here and nowhere else."""
+    here and nowhere else. The decode is the 1v1 records' own
+    (seat_evidence.sev_loads): its word `record_<why>` becomes the place."""
     try:
-        return _te_json.loads(raw, object_pairs_hook=_team_members, parse_float=_no_number,
-                          parse_constant=_no_number)
-    except _Malformed as ex:
-        raise TeamRefused(422, "team.record", at + "_" + ex.word)
+        return _tse.sev_loads(raw)
+    except _tse.EvidenceRefused as ex:
+        raise TeamRefused(422, "team.record", at + ex.field.removeprefix("record"))
     except RecursionError:
         raise TeamRefused(422, "team.record", at + "_depth")
-    except ValueError:
-        raise TeamRefused(422, "team.record", at + "_json")
 
 
 def stored_text(rec) -> str:

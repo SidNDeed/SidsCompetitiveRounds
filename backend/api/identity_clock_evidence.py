@@ -257,6 +257,8 @@ def ice_parse_envelope(payload) -> dict:
     own byte bound. Raises EvidenceRefused(400/413/422, field)."""
     if not isinstance(payload, dict):
         raise se.EvidenceRefused(400, "body")
+    if isinstance(payload, se.SevTwice):
+        raise se.EvidenceRefused(400, "body_dup")
     want = {"contract", "seat_steam_id", "other_steam_id", "stable_game_key",
             "attach_key", "record", "sig"}
     if set(payload.keys()) != want:
@@ -290,14 +292,12 @@ def ice_parse_envelope(payload) -> dict:
 
 
 def ice_parse_record(env: dict) -> dict:
+    """Parse and check the record of an envelope ice_parse_envelope accepted.
+    Each refusal is a 422: `record_json` from seat_evidence.record_storable;
+    then `record_dup`, `record_number` or `record_json` from the one strict
+    decode, seat_evidence.sev_loads; then the field ice_check_record names."""
     se.record_storable(env["record_text"])
-    try:
-        rec = json.loads(env["record_text"], parse_float=se._refuse_float,
-                         parse_constant=se._refuse_float)
-    except se.EvidenceRefused:
-        raise
-    except ValueError:
-        raise se.EvidenceRefused(422, "record_json")
+    rec = se.sev_loads(env["record_text"])
     ice_check_record(rec)
     return rec
 

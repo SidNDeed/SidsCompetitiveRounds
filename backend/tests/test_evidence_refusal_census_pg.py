@@ -1035,19 +1035,25 @@ def test_p2_a_record_holding_such_text_is_refused_before_the_store(live, monkeyp
                                     body=_signed(kind, "ranked_storable_01", value)))
         assert (out["status"], out["body"], stored) == (422, {"detail": "record_json"}, []), (value, out)
         _once(out, (kind, 422, "record_json", "1.41.0"))
-    body = _signed(kind, "ranked_storable_01", '"x"')                 # control: the same shape, ordinary text
+    out = live.run(_through_app(live, monkeypatch, kind=kind, patch=False,        # the same shape, ordinary text:
+                                body=_signed(kind, "ranked_storable_01", '"x"')))  # the decode's own word
+    assert (out["status"], out["body"], stored) == (422, {"detail": "record_dup"}, []), out
+    _once(out, (kind, 422, "record_dup", "1.41.0"))
+    body = _signed(kind, "ranked_storable_01")                        # control: no member written twice
     out = live.run(_through_app(live, monkeypatch, kind=kind, patch=False, body=body))
     assert (out["status"], out["delta"], stored) == (200, {}, [body["record"]]), out
 
 
 def test_p2_control_without_the_record_check_the_backstop_answers(live, monkeypatch, signing):
-    """The check of the test above taken out, against the real store: the jsonb cast of the record refuses the
-    escaped NUL, the app's handler answers that refusal, and nothing is stored."""
+    """The check of the test above taken out, and the strict decode with it (it refuses the doubled member that
+    carries the text here), against the real store: the jsonb cast of the record refuses the escaped NUL, the app's
+    handler answers that refusal, and nothing is stored."""
     def kept(stable):
         rows = live.run(sl._rows(live.sm, "SELECT count(*) AS n FROM seat_evidence WHERE stable_game_key = :k",
                                  k=stable))
         return rows[0]["n"]
     monkeypatch.setattr(main._sev, "record_storable", lambda record_text: None)
+    monkeypatch.setattr(main._sev, "sev_loads", json.loads)
     out = live.run(_through_app(live, monkeypatch, patch=False, body=_signed("seat", "ranked_storable_02", '"\\u0000"')))
     assert (out["status"], out["body"]) == (422, {"detail": "a value is not storable text"}), out
     _once(out, ("seat", 422, "internal", "1.41.0"))

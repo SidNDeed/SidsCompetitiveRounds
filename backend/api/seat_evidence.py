@@ -293,6 +293,8 @@ def parse_envelope(payload) -> dict:
     which field a malformed body broke."""
     if not isinstance(payload, dict):
         raise EvidenceRefused(400, "body")
+    if isinstance(payload, SevTwice):
+        raise EvidenceRefused(400, "body_dup")
     want = {"contract", "seat_steam_id", "other_steam_id", "stable_game_key",
             "attach_key", "record", "sig"}
     if set(payload.keys()) != want:
@@ -328,13 +330,7 @@ def parse_envelope(payload) -> dict:
 def parse_record(env: dict) -> dict:
     """Parse and check the record of an envelope parse_envelope accepted."""
     record_storable(env["record_text"])
-    try:
-        rec = json.loads(env["record_text"], parse_float=_refuse_float,
-                         parse_constant=_refuse_float)
-    except EvidenceRefused:
-        raise
-    except ValueError:
-        raise EvidenceRefused(422, "record_json")
+    rec = sev_loads(env["record_text"])
     check_record(rec)
     return rec
 
@@ -352,6 +348,53 @@ def record_storable(record_text: str) -> None:
 
 def _refuse_float(_text):
     raise EvidenceRefused(422, "record_number")
+
+
+def _sev_once(pairs) -> dict:
+    """One object of a record, its members in their order. A name that stands
+    twice in it is refused, with equal values too: json keeps the later value,
+    so the signed text would hold a value that no check read."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise EvidenceRefused(422, "record_dup")
+    return out
+
+
+def sev_loads(record_text: str):
+    """The JSON value of a record's text, decoded once and strictly. The one
+    decode of the seat, card, combat and identity clock records, and of the
+    team routes (team_evidence.strict_loads). Raises EvidenceRefused(422):
+    `record_dup` for a name that stands twice in one object at any depth (two
+    spellings of one name are one name), `record_number` for a fraction, an
+    exponent, NaN or an Infinity, `record_json` for a text that is not one
+    JSON value. Of several faults the first that the decoder meets is named;
+    an object's names are looked at when it closes."""
+    try:
+        return json.loads(record_text, object_pairs_hook=_sev_once, parse_float=_refuse_float,
+                          parse_constant=_refuse_float)
+    except ValueError:
+        raise EvidenceRefused(422, "record_json")
+
+
+class SevTwice(dict):
+    """A request body in which a name stands twice, holding the later value
+    of each name as json does. The four envelope checks refuse it by this
+    type, 400 `body_dup`."""
+
+
+def sev_body(raw):
+    """The JSON value of a request body (main._sev_claimed_seat). A body in
+    which a name stands twice comes back as SevTwice and raises nothing, so
+    the session check still comes first and the envelope check refuses it
+    after that. An object INSIDE the body stays the tuple of its pairs: no
+    field of the envelopes or of the compat outcome takes an object, and
+    their checks refuse a tuple with the word they have for a dict. So the
+    outer object alone costs a step in Python, however large the body is."""
+    value = json.loads(raw, object_pairs_hook=tuple)
+    if not isinstance(value, tuple):
+        return value
+    out = dict(value)
+    return out if len(out) == len(value) else SevTwice(out)
 
 
 def record_canonical(env: dict) -> str:

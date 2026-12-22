@@ -1413,19 +1413,21 @@ def _written_twice(record, value):
 def test_own_body_evidence_refuses_such_text_in_the_envelope_and_inside_the_record():
     """A record travels as a string that is a JSON text itself, so a walk over the envelope sees one string of
     plain letters. Each of the four records is checked for such text in its own escapes, a member that a repeated
-    name overwrites included; each text of each envelope is held to a pattern that takes no such character."""
+    name overwrites included; each text of each envelope is held to a pattern that takes no such character. The
+    same doubled member with storable text passes this check and gets the decode's word, `record_dup`."""
+    twice = (422, "record_dup")
     for kind, check, body in _evidence_kinds():
         assert _refusal(check, body) is None, kind                         # control: the body as it is
-        for value, want in (('"x"', None), ('"\\u0000"', (422, "record_json")), ('"\\ud800"', (422, "record_json")),
+        for value, want in (('"x"', twice), ('"\\u0000"', (422, "record_json")), ('"\\ud800"', (422, "record_json")),
                             ('{"a":["\\udfff"]}', (422, "record_json")), ('{"\\u0000":1}', (422, "record_json")),
-                            ('"\\\\u0000 \\ud83d\\ude00"', None)):
+                            ('"\\\\u0000 \\ud83d\\ude00"', twice)):
             got = _refusal(check, dict(body, record=_written_twice(body["record"], value)))
             assert got == want, (kind, value, got)
         for name in [k for k, v in body.items() if isinstance(v, str)]:
             for bad in ("\x00", "\ud800"):
                 got = _refusal(check, {**body, name: body[name][:-1] + bad})
                 assert got is not None and got[0] in (400, 422), (kind, name, bad, got)
-    # mutants: record_storable's look, or the call of it in any of the four -> the second value is accepted
+    # mutants: record_storable's look, or the call of it in any of the four -> the second value is `record_dup`
 
 
 def test_own_body_compat_holds_each_text_to_its_pattern():
