@@ -217,6 +217,27 @@ namespace CompetitiveRounds
                   FfaStartRules.UsedCountServes(false, 3, 0, 3, 0) && !FfaStartRules.UsedCountServes(true, 3, 0, 3, 0)
                   && !FfaStartRules.UsedCountServes(false, 2, 0, 3, 0) && !FfaStartRules.UsedCountServes(false, 3, 1, 3, 0));
 
+            // A load still waits when its point is over; the next point's count is
+            // here a second before the next point's load.
+            var over = new FfaStartRules.CountHold();
+            over.At(3, 1, 60f);
+            over.Arrive("L1", false, 60f, 2f, out gone);
+            over.At(3, 2, 61.5f);
+            Check(r, "the next point's count does not start a load of the point before",
+                  over.Due(true, 61.5f) == null && over.Due(true, 61.75f) == null && over.Due(true, 62.5f) == null);
+            Check(r, "the next point's load finds its count and drops it", over.Arrive("L2", true, 62.5f, 2f, out gone) && over.Drop() == "L1");
+            over.Arrive("L2", false, 70f, 2f, out gone);
+            over.At(3, 3, 71f);
+            Check(r, "with no newer load it still runs, its wait counted from the new point",
+                  over.Due(true, 72.5f) == null && over.Due(true, 73f) == "L2");
+            over.Arrive("L3", false, 80f, 2f, out gone);
+            over.At(3, 3, 81f);
+            Check(r, "control: in its own point the count starts it as before", over.Due(true, 81f) == null && over.Due(true, 81.25f) == "L3");
+            over.Arrive("S", false, 90f, 2f, out gone);
+            over.At(4, 0, 90.5f);
+            Check(r, "a new game's first load that was here before this client started the game: its count starts it as before",
+                  over.Due(true, 90.5f) == null && over.Due(true, 90.75f) == "S");
+
             // The host named the count early, before the prompt's load.
             var named = new Seat { Named = true };
             named.Arrive("P");

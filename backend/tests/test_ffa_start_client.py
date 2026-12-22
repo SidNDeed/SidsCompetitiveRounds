@@ -58,15 +58,18 @@ def check_token(src):
     """A load left out still counts as the level before the next map."""
     return (_need(_body(src, "private static void LoadSkipped("),
                   "if (mm.levels[i] == scene) mm.currentLevelID = i;", 'StartLine("load_dropped"')
-            + _need(_body(src, "private static bool CountHold("), "if (replaced != null) LoadSkipped(replaced, sceneName);"))
+            + _need(_body(src, "private static bool CountHold("), "if (replaced != null) LoadSkipped(replaced, sceneName);")
+            + _need(_body(src, "private static void HoldScene("),
+                    "if (!fresh && _heldRoom == room && _heldScene != sceneName) LoadSkipped(_heldScene, sceneName); _heldScene = sceneName;"))
 
 
 def check_count_hold(src):
     hold = _body(src, "private static bool CountHold(")
     tick = _body(src, "private static void CountHoldTick(")
-    return (_need(hold, "if (FfaLateEntry.HasLoadRecord()) return true;",
+    at = "_count.At(FfaMode.GameNumber, FfaLateEntry.PointK, Time.realtimeSinceStartup); "
+    return (_need(hold, "if (FfaLateEntry.HasLoadRecord()) return true;", at + "string replaced;",
                   "bool runs = _count.Arrive(sceneName, false, Time.realtimeSinceStartup, StampWaitS, out replaced);", "return runs;")
-            + _need(tick, "string s = _count.Due(FfaLateEntry.HasLoadRecord(), Time.realtimeSinceStartup);",
+            + _need(tick, at + "string s = _count.Due(FfaLateEntry.HasLoadRecord(), Time.realtimeSinceStartup);",
                     "if (s != null) LoadNow(s);")
             + _need(_body(src, "private static void DropHeld("), "_count.Drop();"))
 
@@ -173,7 +176,10 @@ MUTANTS = [
     ("every_run_drops", "FfaAssembly.LoadRan(sceneName);", ""),
     ("every_run_drops", "string was = _count.Drop();", "string was = _count.Scene;"),
     ("token", "if (mm.levels[i] == scene) mm.currentLevelID = i;", ""),
+    ("token", "if (!fresh && _heldRoom == room && _heldScene != sceneName) LoadSkipped(_heldScene, sceneName);", ""),
     ("count_hold", "if (s != null) LoadNow(s);", ""),
+    ("count_hold", "_count.At(FfaMode.GameNumber, FfaLateEntry.PointK, Time.realtimeSinceStartup);\n            string s", "string s"),
+    ("count_hold", "_count.At(FfaMode.GameNumber, FfaLateEntry.PointK, Time.realtimeSinceStartup);\n            string replaced", "string replaced"),
     ("lag_end", "_lagLoad = _loadSeq;", ""),
     ("lag_end", "FfaStartRules.LagLoadStands(_lagAtLoad, _lagLoad, _loadSeq)", "_lagAtLoad"),
     ("lag_carried_line", 'FfaAssembly.StartLine("lag_carried"', 'NoLine("lag_carried"'),

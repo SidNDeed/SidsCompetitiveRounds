@@ -1692,6 +1692,8 @@ namespace CompetitiveRounds
         private static void HoldScene(string room, string sceneName)
         {
             bool fresh = _heldScene == null;
+            // The held load is replaced: the others ran it, so it is the level before this one.
+            if (!fresh && _heldRoom == room && _heldScene != sceneName) LoadSkipped(_heldScene, sceneName);
             _heldScene = sceneName;
             _heldRoom = room;
             if (_holdPrinted != sceneName)
@@ -1711,6 +1713,7 @@ namespace CompetitiveRounds
             if (!FfaLateEntry.GatedRunning) return true;
             if (FfaLateEntry.OwnTicketServesLoad()) return true;
             if (FfaLateEntry.HasLoadRecord()) return true;
+            _count.At(FfaMode.GameNumber, FfaLateEntry.PointK, Time.realtimeSinceStartup);
             string replaced;
             bool runs = _count.Arrive(sceneName, false, Time.realtimeSinceStartup, StampWaitS, out replaced);
             if (replaced != null) LoadSkipped(replaced, sceneName);
@@ -1720,6 +1723,7 @@ namespace CompetitiveRounds
         private static void CountHoldTick()
         {
             if (_count.Scene == null) return;
+            _count.At(FfaMode.GameNumber, FfaLateEntry.PointK, Time.realtimeSinceStartup);
             string s = _count.Due(FfaLateEntry.HasLoadRecord(), Time.realtimeSinceStartup);
             if (s != null) LoadNow(s);
         }

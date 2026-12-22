@@ -17,7 +17,25 @@ namespace CompetitiveRounds
         internal sealed class CountHold
         {
             internal string Scene { get; private set; }
-            private float _until;
+            private float _until, _waitS;
+            private int _game, _k;
+            private bool _over;   // the point the waiting load arrived in is over
+
+            /// <summary>The point this client is at, told before each Arrive and
+            /// Due. When it moves on within a game, the count that comes next is
+            /// for the next load, not for the one that waits: that one waits its
+            /// time once more, and the next load drops it. A new game changes
+            /// nothing: its first load can be here before this client starts it,
+            /// and then the count is that load's own.</summary>
+            internal void At(int game, int k, float now)
+            {
+                bool moved = game == _game && k != _k;
+                _game = game;
+                _k = k;
+                if (!moved || Scene == null) return;
+                _over = true;
+                _until = now + _waitS;
+            }
 
             /// <summary>A load arrives. True: it runs now. False: it waits, and
             /// `replaced` names another load that waited until then.</summary>
@@ -33,6 +51,8 @@ namespace CompetitiveRounds
                 }
                 replaced = Scene;
                 Scene = scene;
+                _over = false;
+                _waitS = waitS;
                 _until = now + waitS;
                 return false;
             }
@@ -44,6 +64,7 @@ namespace CompetitiveRounds
             internal string Due(bool countHere, float now)
             {
                 if (Scene == null) return null;
+                if (_over) countHere = false;
                 if (countHere && now + SettleS < _until) _until = now + SettleS;
                 return now < _until ? null : Drop();
             }
