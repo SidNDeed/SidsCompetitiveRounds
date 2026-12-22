@@ -6659,6 +6659,14 @@ namespace CompetitiveRounds
                 Plugin.Log.LogError($"[POLL] 2v2 routing error: {ex.Message}");
             }
 
+            // A game of a 2v2, 1v2 or FFA room that got this far, by an error in
+            // the routing above or a property nobody could read, is not a 1v1 one.
+            if (shouldReport && HeldSeriesRule.NamesAnotherMode(photonRoomId))
+            {
+                shouldReport = false;
+                Plugin.Log.LogWarning($"[REPORT-ROUTE] room={photonRoomId} is not a 1v1 room; the game is not sent as a 1v1 result");
+            }
+
             // Bug #47: matchIsRanked races (opponent props lost on join, /mod/check
             // vs preflight-registration race) can leave the FIRST game of a sitting
             // flagged casual while a live ranked series for this exact pairing

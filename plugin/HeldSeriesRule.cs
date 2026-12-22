@@ -32,5 +32,17 @@ namespace CompetitiveRounds
                 || roomName.StartsWith(RoomModeLabels.FfaPrefix, StringComparison.Ordinal)) return false;
             return teamProperty || roomName.StartsWith(RoomModeLabels.TeamPrefix, StringComparison.Ordinal);
         }
+
+        /// <summary>True when the name is one the server gives a 2v2, 1v2 or FFA
+        /// room: no game played there is sent as a 1v1 result. A name that is not
+        /// known says nothing: no.</summary>
+        /// <param name="roomName">The name this seat joined the room under.</param>
+        internal static bool NamesAnotherMode(string roomName)
+        {
+            return !string.IsNullOrEmpty(roomName)
+                && (roomName.StartsWith(RoomModeLabels.TeamPrefix, StringComparison.Ordinal)
+                    || roomName.StartsWith(RoomModeLabels.OvtPrefix, StringComparison.Ordinal)
+                    || roomName.StartsWith(RoomModeLabels.FfaPrefix, StringComparison.Ordinal));
+        }
     }
 }

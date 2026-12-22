@@ -69,8 +69,42 @@ def test_a_1v1_game_is_reported_beside_a_held_2v2_series():
                                        "            // control\n            bool routedTeamMatch = false;\n", 1)) == []
 
 
+LAST = "if (shouldReport && HeldSeriesRule.NamesAnotherMode(photonRoomId)) { shouldReport = false;"
+
+
+def check_last_gate(src):
+    """Behind both routes (each ends in a catch that goes on) and before the send."""
+    body = _method(src, "private static void OnGameOver(int winnerTeam)", "ApiClient.ReportMatch(")
+    if body.count(LAST) != 1:
+        return ["a game of another mode's room can be sent as a 1v1 one"]
+    at = body.index(LAST)
+    probs = []
+    for route in ("[1v2] routing error", "[POLL] 2v2 routing error"):
+        if body.count(route) != 1 or body.index(route) > at:
+            probs.append("a route ends behind the gate: " + route)
+    if body.count("if (shouldReport) {") != 1 or body.index("if (shouldReport) {") < at:
+        probs.append("the send does not stand behind the gate")
+    if body.count("shouldReport = ") != 2:
+        probs.append("the word is changed again")
+    return probs
+
+
+def test_no_game_of_another_modes_room_is_sent_as_a_1v1_result():
+    src = _read(GSW)
+    assert check_last_gate(src) == []
+    gate = "if (shouldReport && HeldSeriesRule.NamesAnotherMode(photonRoomId))"
+    for old, new in (
+        (gate, "if (false)"),
+        (gate, gate.replace("photonRoomId", "PhotonNetwork.CurrentRoom?.Name")),
+        ("                shouldReport = false;\n", ""),
+        ("            if (shouldReport)\n", "            if (!isOfflineMatch && electedReporter)\n"),
+    ):
+        assert src.count(old) == 1, old
+        assert check_last_gate(src.replace(old, new)), "stayed green: %r" % (new or old)
+
+
 def test_the_rule_runs_in_the_harness(harness_run):  # noqa: F811
     suites = _suites(harness_run)
     assert "heldseries" in suites, "the HeldSeriesRule suite did not report"
     run, fail, verdict = suites["heldseries"]
-    assert (run, fail, verdict) == (48, 0, "PASS"), harness_run.stdout[-2000:]
+    assert (run, fail, verdict) == (58, 0, "PASS"), harness_run.stdout[-2000:]

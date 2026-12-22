@@ -46,6 +46,25 @@ namespace CompetitiveRounds
                 Check(r, where + " without an id", false, HeldSeriesRule.TeamSeriesSpeaks(name, property, null));
                 Check(r, where + " with an empty id", false, HeldSeriesRule.TeamSeriesSpeaks(name, property, ""));
             }
+            // room name, is it another mode's (its game is never a 1v1 result)
+            var names = new[]
+            {
+                new object[] { "team_abc", true },
+                new object[] { "ovt_abc", true },
+                new object[] { "ffa_abc", true },
+                new object[] { "ranked_13acb279b859", false },
+                new object[] { "sct-0a1b2c", false },
+                new object[] { "ABCDE", false },
+                new object[] { "Team_1", false },
+                new object[] { "xovt_1", false },
+                new object[] { "", false },
+                new object[] { null, false },
+            };
+            foreach (var row in names)
+            {
+                string name = (string)row[0];
+                Check(r, "another mode's room=" + (name == null ? "null" : "'" + name + "'"), (bool)row[1], HeldSeriesRule.NamesAnotherMode(name));
+            }
             return r;
         }
 
