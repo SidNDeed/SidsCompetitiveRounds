@@ -78525,7 +78525,7 @@ async def team_all_series_paged(
     page_size: int = Query(3, ge=1, le=20),
     participant_steam_id: str = Query(None, max_length=32),
     db: AsyncSession = Depends(get_db),
-    request: Request = None,
+    request: Request = None, response: _PcResponse = None,
 ):
     """Paginated feed of every completed 2v2 series. Drives the F5 'Recent 2v2
     Series' panel. Each series includes per-slot ratings + rating deltas +
@@ -78539,9 +78539,9 @@ async def team_all_series_paged(
     hides a sitting behind newer unrelated series; /team-history is too thin).
     Same public read either way — the unfiltered feed already exposes every
     row this filter can return."""
-    # Landing 2 fix R1: whether this caller reads a null counter as "not
-    # recorded" (the five counters of the telemetry map below).
-    reads_null = _reads_not_recorded(request)
+    if response is not None:   # the answer hangs on a request header: no cache keeps it, whatever the gate's mode
+        response.headers["Cache-Control"] = read_gate.NO_STORE
+    reads_null = _reads_not_recorded(request)   # landing 2 fix R1: a null counter is "not recorded" to this caller
     # Resolve the participant to a player id first (indexed lookup); an
     # unknown steam id is an empty page, not an error — the report engine
     # treats empty-but-200 as genuinely empty.
@@ -93741,7 +93741,7 @@ async def admin_overview_read(admin_steam_id: str = Query(...),
     writes that stamp), so a deleted account leaves the count. dcs counts the rows
     that record one disconnect (1v1 series, casual games, and 2v2 and 1v2 games that
     hold one); a leave from an FFA game has no such row. The wait_player_reports
-    pair is null until the player reports' table is on this server.
+    pair counts the open reports, as the signed list of player reports does.
 
     One answer is kept 20 s in the process and shared; one request builds it
     and the others wait for it. A question that fails on the database is 503
@@ -93813,9 +93813,9 @@ async def admin_player_file(admin_steam_id: str = Query(...),
                             db: AsyncSession = Depends(get_db)):
     """One player's file, admins alone: the admin signature over
     admin:{admin}:player_file:{target}. The keys are the contract's; a key
-    that is null is one this server does not measure (the reports, until
-    their table is here; the numbers of an account that is deleted or never
-    was). The rating, the rank and the level are the stats route's own
+    that is null is one this server does not measure (the numbers of an account
+    that is deleted or never was). A row of reports names no reporter, and
+    reports_by_players counts 30 days. The rating, rank and level are the stats route's own
     functions; dc_share is its leave share as a fraction (disconnects over
     decided ranked results plus disconnects), dc_share_usual the middle value
     of the live players with at least 20 ranked 1v1 games. A ban's how is
@@ -94286,13 +94286,13 @@ _CHEAT_TAB_BUILD = 1
 
 
 # Release-train verification plumbing, not a design mechanism: the build
-# marker of landing 2 (the player reports, player_reports.py, and the rest of
-# its batch). Build identity only. A code constant, equal on both boxes by
+# marker of the player reports: 1 landing 2 (player_reports.py and the rest of its
+# batch), 2 the report mends. Build identity only. A code constant, equal on both boxes by
 # construction, probed by the release train and read by nothing else (#306).
-# Reported on /health as `player_reports_build`; absent before it. The live
-# signal beside it: GET /api/v1/admin/player-reports?admin_steam_id=x with a
-# served X-Mod-Version answers 403 "Not an admin" on this build, before any
-# statement of the route (x is outside _MOD_TARGET_PATTERN), and 404 on the
-# build before it, which has no such route.
+# Reported on /health as `player_reports_build`; absent before 1. The live
+# signals beside it: GET /api/v1/admin/player-reports?admin_steam_id=x with a
+# served X-Mod-Version answers 403 "Not an admin" from 1 on, before any statement
+# of the route (x is outside _MOD_TARGET_PATTERN), and 404 before 1; the paged 2v2
+# history says Cache-Control no-store from 2 on, also with the read gate at off or log.
 # At the end of the file, so that no line key of this module moves.
-_PLAYER_REPORTS_BUILD = 1
+_PLAYER_REPORTS_BUILD = 2

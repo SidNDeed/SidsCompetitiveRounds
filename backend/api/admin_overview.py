@@ -53,7 +53,7 @@ LOG_ROWS = 10
 FILE_ROWS = 20
 USUAL_KEEP_S = 600.0     # the middle disconnect share moves slowly
 USUAL_MIN_GAMES = 20
-REPORT_TEXT = 200        # the length a player report's text is cut at (lane 407 fills the key)
+REPORT_TEXT = 200        # the length a player report's text is cut at
 
 # ── The moderator words, each in exactly one group ───────────────────────────
 # A day's moderator actions by group. Every word of modlog.ACTIONS stands in
@@ -128,16 +128,19 @@ SQL_NOW = (
 )
 
 # What waits for a moderator, and since when the oldest one waits. Each
-# predicate is its own list's. Player reports (lane 407) have no table on this
-# server: wait_player_reports and its time are null, filled HERE (and
-# reports_by_players and reports in player_file) when that lane lands.
+# predicate is its own list's. Player reports: the open ones, the open_total of
+# the signed report list (player_reports.COUNTS_SQL), read by migration 407's
+# index ix_player_reports_status_time.
 SQL_WAITING = (
-    "SELECT bug.n AS wait_bug_reports, bug.at AS wait_bug_reports_at,"
+    "SELECT rep.n AS wait_player_reports, rep.at AS wait_player_reports_at,"
+    "       bug.n AS wait_bug_reports, bug.at AS wait_bug_reports_at,"
     "       held.n AS wait_held, held.at AS wait_held_at,"
     "       flag.n AS wait_flagged, flag.at AS wait_flagged_at,"
     "       mail.n AS wait_mail_reports, mail.at AS wait_mail_reports_at,"
     "       cos.n AS wait_cosmetics, cos.at AS wait_cosmetics_at"
-    "  FROM (SELECT COUNT(*) AS n, MIN(created_at) AS at FROM bug_reports"
+    "  FROM (SELECT COUNT(*) AS n, MIN(created_at) AS at FROM player_reports"
+    "         WHERE status = 'open') rep,"
+    "       (SELECT COUNT(*) AS n, MIN(created_at) AS at FROM bug_reports"
     "         WHERE status = 'open' AND kind = 'report') bug,"
     "       (SELECT COUNT(*) AS n, MIN(created_at) AS at FROM match_report_quarantine"
     "         WHERE status = 'pending') held,"
@@ -150,7 +153,7 @@ SQL_WAITING = (
     "         WHERE (cs.status = 'pending'"
     "            OR (cs.status = 'approved' AND cs.placement_status = 'pending'))) cos"
 )
-_WAIT_KEYS = ("bug_reports", "held", "flagged", "mail_reports", "cosmetics")
+_WAIT_KEYS = ("player_reports", "bug_reports", "held", "flagged", "mail_reports", "cosmetics")
 
 # The thirty days, one row per (key, day) with something in it. A game is
 # counted on the UTC day of its ended_at; a voided game (invalidated_at) is
@@ -275,13 +278,16 @@ SQL_FILE_PLAYER = (
 
 # The player's 1v1 games (the matches rows the stats page counts), the decided
 # ranked series and legacy ranked games its win and loss numbers are made of,
-# the held reports that name them, and the series of theirs that a moderator
-# reversed (the moderator log's records of it). By the player's indexes of
+# the held reports that name them, the series of theirs that a moderator
+# reversed (the moderator log's records of it), and the different players who
+# reported them in the last 30 days, the signed report list's reporters_30d
+# (30 times 24 hours, player_report_rules.REPORTED_COUNT_DAYS; by migration
+# 407's index ix_player_reports_reported_time). By the player's indexes of
 # matches; ranked_series is read whole. On the primary on 24 Nov 2026, the
 # busiest player by disconnects, 1416 of his games: 15 to 30 ms with its pages
 # in memory, 555 ms on the first run of the day's connection.
 SQL_FILE_NUMBERS = (
-    "SELECT g.ranked, g.casual, g.legacy, s.decided, h.held, r.reversed"
+    "SELECT g.ranked, g.casual, g.legacy, s.decided, h.held, r.reversed, w.reporters"
     "  FROM (SELECT COUNT(*) FILTER (WHERE m.is_ranked) AS ranked,"
     "               COUNT(*) FILTER (WHERE NOT m.is_ranked) AS casual,"
     "               COUNT(*) FILTER (WHERE m.is_ranked AND m.series_id IS NULL"
@@ -296,7 +302,10 @@ SQL_FILE_NUMBERS = (
     "       (SELECT COUNT(DISTINCT COALESCE(CAST(aa.target_series_id AS text), CAST(aa.id AS text)))"
     "               AS reversed FROM admin_actions aa"
     "         WHERE aa.affected_steam_ids @> ARRAY[CAST(:sid AS text)]"
-    "           AND aa.action IN ('reverse_series', 'reverse_team_series')) r"
+    "           AND aa.action IN ('reverse_series', 'reverse_team_series')) r,"
+    "       (SELECT COUNT(DISTINCT pr.reporter_id) AS reporters FROM player_reports pr"
+    "         WHERE pr.reported_id = CAST(:pid AS uuid)"
+    "           AND pr.created_at > NOW() - (30 * INTERVAL '24 hours')) w"
 )
 
 # The middle disconnect share of every live player with at least
@@ -326,7 +335,9 @@ SQL_USUAL = (
 )
 
 # The player's bans (every one; an active one's how is "active" and its end
-# null) and chat mutes, newest first, at most FILE_ROWS of each.
+# null), chat mutes and the player reports that name them, of every status as in
+# the signed report list, newest first, at most FILE_ROWS of each. A report's
+# row holds its time, its reason (in `how`) and its text, never its reporter.
 SQL_FILE_RECORD = (
     "SELECT r.*, n.display_name AS by_name FROM ("
     "(SELECT 'ban' AS kind, pb.id::text AS rid, pb.banned_at AS at, pb.expires_at AS until,"
@@ -340,7 +351,12 @@ SQL_FILE_RECORD = (
     " UNION ALL "
     "(SELECT 'mute', m.id::text, m.created_at, m.expires_at, m.revoked_at, NULL, m.reason, m.muted_by_steam_id"
     "   FROM chat_mutes m WHERE m.steam_id = CAST(:sid AS text)"
-    "  ORDER BY m.created_at DESC, m.id DESC LIMIT CAST(:lim AS integer))) r"
+    "  ORDER BY m.created_at DESC, m.id DESC LIMIT CAST(:lim AS integer))"
+    " UNION ALL "
+    "(SELECT 'report', pr.id::text, pr.created_at, NULL, NULL, pr.reason, pr.details, NULL"
+    "   FROM player_reports pr"
+    "  WHERE pr.reported_id = (SELECT rd.id FROM players rd WHERE rd.steam_id = CAST(:sid AS text))"
+    "  ORDER BY pr.created_at DESC, pr.id DESC LIMIT CAST(:lim AS integer))) r"
     "  LEFT JOIN players n ON n.steam_id = r.by_id"
     " ORDER BY r.kind, r.at DESC, r.rid DESC"
 )
@@ -468,7 +484,6 @@ async def build(db, *, online, maintenance: bool, log, fresh_s: int, now: dateti
     out["maintenance"] = 1 if maintenance else 0
 
     w = (await db.execute(text(SQL_WAITING))).mappings().one()
-    out["wait_player_reports"], out["wait_player_reports_at"] = None, None   # lane 407, see SQL_WAITING
     for key in _WAIT_KEYS:
         out["wait_" + key] = int(w["wait_" + key])
         out[f"wait_{key}_at"] = iso(w[f"wait_{key}_at"])
@@ -650,7 +665,7 @@ async def player_file(db, sid: str, *, online, rank_info, level_from_xp, default
            "first_seen": iso(p["first_seen"]) if live else None,
            "mod_version": p["mod_version"] if live else None}
     numbers = dict.fromkeys(("rating", "rank", "level", "games_ranked", "games_casual", "dc_share"))
-    held = reversed_ = None
+    held = reversed_ = reporters = None
     if live:
         n = (await db.execute(text(SQL_FILE_NUMBERS), {"pid": p["id"], "sid": sid})).mappings().one()
         numbers.update({
@@ -659,10 +674,11 @@ async def player_file(db, sid: str, *, online, rank_info, level_from_xp, default
             "level": level_from_xp(p["total_xp"] or 0)[0],
             "games_ranked": int(n["ranked"]), "games_casual": int(n["casual"]),
             "dc_share": _share(int(p["dcs"]), int(n["decided"]) + int(n["legacy"]))})
+        reporters = int(n["reporters"])
         held, reversed_ = int(n["held"]), int(n["reversed"])
     out.update(numbers)
     out["dc_share_usual"] = await dc_share_usual(db)
-    out["reports_by_players"] = None      # lane 407, see SQL_WAITING
+    out["reports_by_players"] = reporters
     out["held"], out["reversed"] = held, reversed_
     rows = (await db.execute(text(SQL_FILE_RECORD), {
         "sid": sid, "lim": FILE_ROWS, "closer": closer})).mappings().all()
@@ -675,7 +691,8 @@ async def player_file(db, sid: str, *, online, rank_info, level_from_xp, default
                    for r in rows if r["kind"] == "ban"]
     out["mutes"] = [{"at": iso(r["at"]), "until": iso(r["until"]), "revoked_at": iso(r["ended_at"]),
                      "reason": r["reason"], "by_name": by(r)} for r in rows if r["kind"] == "mute"]
-    out["reports"] = None                 # lane 407: {at, kind, text cut at REPORT_TEXT}
+    out["reports"] = [{"at": iso(r["at"]), "kind": r["how"], "text": (r["reason"] or "")[:REPORT_TEXT]}
+                      for r in rows if r["kind"] == "report"]
     answer = await log(db, _log_filter(FILE_ROWS, sid))
     out["log"] = [{"at": x["at"], "actor": x["actor_name"] or "", "action": x["action_label"],
                    "why": x["reason"] or ""} for x in answer["rows"]]

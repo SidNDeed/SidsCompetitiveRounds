@@ -1339,6 +1339,7 @@ STATUS_409 = {
 # give them (generated; test_b5_status_positions_come_from_the_pinned_framework).
 FRAMEWORK_STATUS_POS = {
     'fastapi.HTTPException': 0,
+    'fastapi.Response': 1,
     'fastapi.responses.HTMLResponse': 1,
     'fastapi.responses.JSONResponse': 1,
     'fastapi.responses.PlainTextResponse': 1,
