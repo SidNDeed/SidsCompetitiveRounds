@@ -37,13 +37,13 @@ from pydantic import field_validator   # its own line: an import line is part of
 from database import RELEASE_POOL_OVERFLOW, RELEASE_POOL_SIZE, get_db, get_release_db
 from database import get_asm_db
 from identity_order import identity_lock_key
-from flag_evidence import fetch_flag_context_rows, flag_payload
+from flag_evidence import fetch_flag_context_rows, flag_payload; from flag_evidence import mode_flag_payloads  # noqa: E702 (one line: main.py's line keys stay put)
 import review_boot, seat_evidence as _sev   # review_boot FIRST: the review closure executes from source only
 import card_evidence as _cev
 import combat_evidence as _cbev, combat_player_events as _cpe
 import review_rules as _review_rules
 import identity_clock_evidence as _ice
-import conn_ranges as _conn_ranges
+import conn_ranges as _conn_ranges; import mode_evidence as _mode  # noqa: E702 (one line: main.py's line keys stay put)
 import build_manifest as _build_manifest   # standard library only: /health `build_manifest`
 import modlog as _modlog   # the moderator log's closed action list, labels and sentences (MODLOG-1)
 import discord_text as _dtext   # typed text in a Discord message the api composes (BOT-TEXT-ESCAPE-1)
@@ -5021,7 +5021,7 @@ async def review_worker_pass(session_factory, purge: bool):
     # The combat pass: the same published state, its own transactions per game.
     combat = await _cbev.games_pass(session_factory, state)
     combat_purged = await _cbev.purge_pass(session_factory) if purge else None
-    print(f"[COMBAT] games={combat} purge={combat_purged}", flush=True)
+    print(f"[COMBAT] games={combat} purge={combat_purged}", flush=True); await _mode.worker_step(session_factory, state, purge)  # noqa: E702 the 2v2 and FFA pass, last, and its purge: it never raises (one line: main.py's line keys stay put)
     return state.word, games, sittings, purged
 
 
@@ -8644,11 +8644,11 @@ async def get_recent_flags(
         None,
         description="Compatibility cursor used only by the pre-acknowledgement bot",
     ),
-    limit: int = Query(50, ge=1, le=200),
+    limit: int = Query(50, ge=1, le=200), modes: int = Query(0, ge=0, le=1),
     x_internal_key: str | None = Header(None, alias="X-Internal-Key"),
     db: AsyncSession = Depends(get_db),
 ):
-    """Durable bot-only queue for the #scr-admin evidence feed."""
+    """Durable bot-only queue for the #scr-admin evidence feed. modes=1 adds the unposted 2v2 and FFA flags, whose shape a bot that does not ask cannot print."""
     expected = os.getenv("API_SECRET_KEY", "")
     if not expected or x_internal_key != expected:
         raise HTTPException(status_code=403, detail="Invalid internal key")
@@ -8670,7 +8670,7 @@ async def get_recent_flags(
         rows = await fetch_flag_context_rows(
             db, "fm.discord_posted_at IS NULL", {},
             "fm.created_at ASC, fm.id ASC", limit)
-    return {"flags": [flag_payload(r) for r in rows]}
+    return {"flags": [flag_payload(r) for r in rows] + (await mode_flag_payloads(db, limit) if modes == 1 else [])}
 
 
 @app.post("/api/v1/internal/recent-flags/ack", tags=["Internal"])

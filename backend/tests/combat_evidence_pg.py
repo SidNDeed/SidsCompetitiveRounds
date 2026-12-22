@@ -31,6 +31,7 @@ M390_NAME = "390_combat_evidence.sql"
 M390 = os.path.join(cf_pg.SQL_DIR, M390_NAME)
 R390 = os.path.join(cf_pg.SQL_DIR, "rollback_390_combat_evidence.sql")
 M401 = os.path.join(cf_pg.SQL_DIR, sp.M401_NAME)
+M472 = os.path.join(cf_pg.SQL_DIR, sp.M472_NAME)
 CEV_TABLES = ("combat_contrib", "combat_evidence", "combat_games", "combat_player_daily")
 CEV_SWITCHES = ("combat_evidence_accept", "combat_evidence_purge", "combat_evidence_worker")
 
@@ -50,6 +51,12 @@ def read_401():
     two match_id indexes): held out of the seat build with 370 and 390, run
     whole after the 390 cycle, twice, the order production takes."""
     return io.open(M401, encoding="utf-8").read()
+
+
+def read_472():
+    """The 2v2 and FFA findings' migration: held out of the seat build with
+    370, 390 and 401, run whole last, twice."""
+    return io.open(M472, encoding="utf-8").read()
 
 
 M370 = os.path.join(cf_pg.SQL_DIR, sp.M370_NAME)
@@ -130,9 +137,13 @@ async def build(case, dsn):
     m401 = await snapshot(conn)
     await conn.execute(read_401())
     m401_again = await snapshot(conn)
+    await conn.execute(read_472())
+    m472 = await snapshot(conn)
+    await conn.execute(read_472())
+    m472_again = await snapshot(conn)
     return {"before": before, "first": first, "again": again, "rolled": rolled, "third": third,
             "planted": planted, "planted_rolled": planted_rolled, "fourth": fourth,
-            "m401": m401, "m401_again": m401_again}
+            "m401": m401, "m401_again": m401_again, "m472": m472, "m472_again": m472_again}
 
 
 # (scope, dedup key, rule id) planted around the namespace cycle. Seat keys
