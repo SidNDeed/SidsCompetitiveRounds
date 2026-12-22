@@ -334,6 +334,21 @@ def check_why_lost_sibling(rp):
     assert got["blk"][1].get("ref_why") == "lost" and got["aim2"][1].get("why") == "lost"
 
 
+def check_why_unread(rp):
+    """The seats statement did not answer (no facts of the game at all): nobody knows whether a seat record came, so
+    its values get no word. The combat record's are as ever, and a game of another kind still says so."""
+    shown = {"match_id": "g1", "scores": {A: 1, B: 1}, "totals": {}}
+
+    def mine(ranked):
+        game = {"id": "g1", "is_ranked": ranked, "slots": [{"pid": PA}, {"pid": PB}]}
+        return rp.rplay_game_parts(shown, game, mode="1v1", order=[A, B], reader=A, cpid=PA, facts=None,
+                                   records=[combat(PA, refused=3)])["blk"][0]
+    p = mine(True)
+    assert (p["ref_state"], p["refused"], p["hit_state"], p["echo_state"]) == ("ok", 3, "missing", "missing")
+    assert not {"hit_why", "echo_why"} & set(p), "a seat record that was not read was called lost"
+    assert mine(False)["hit_why"] == "mode"
+
+
 def check_why_counter_lost(rp):
     b = blk(rp, 1, records=[combat(PB, volleys=12)])
     assert b["state"] == "missing" and b.get("why") == "lost", "COUNTER-LOST"
@@ -527,7 +542,7 @@ MUTANTS = [
     (check_contract_keys, '    out["card_state"], out["card_why"] = ',
      '    out["unpair"] = 0\n    out["card_state"], out["card_why"] = ', "a key that is not in the contract: ['unpair']"),
     (check_other_modes, '''        out.update(rplay_missing("hit_state", _rplay_pw.pw_record(
-            came=seat is not None, sibling=combat is not None, **known)))
+            came=seat is not None, sibling=sibling, **known)))
 ''', '        out["hit_state"], out["faced"] = "none", 0\n', "a mode that records nothing was given a value"),
     (check_refused, '"own_refused") if rec else None', '"own_refused") if rec and not combat.get("purged") else None',
      "a purged record's stored refused count was hidden"),
@@ -555,6 +570,8 @@ MUTANTS = [
     (check_why_lost, 'return "old" if build < PW_FIRST_BUILD else "lost"',
      'return "old" if build < PW_FIRST_BUILD else None', "WORD-LOST"),
     (check_why_lost_sibling, "    if sibling:\n", "    if False:\n", "the player's other record is stored"),
+    (check_why_unread, "combat is not None and seat_read", "combat is not None",
+     "a seat record that was not read was called lost"),
     (check_why_counter_lost, "    if own_volleys:\n", "    if False:\n", "COUNTER-LOST"),
     (check_why_order, "    if sibling:\n", "    if sibling and build is None:\n", "the words' order"),
     # aim_normal.py's band

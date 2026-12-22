@@ -38,7 +38,8 @@ its two players are the game's two players. Of two records of one player for a
 game the newest received counts.
 
 A missing part carries a `why` word only when stored columns prove it
-(play_why.py); otherwise it carries none. The word `mode` stands for a game
+(play_why.py); otherwise it carries none, and so do a seat record's values when
+the seats statement did not answer. The word `mode` stands for a game
 that is no ranked 1v1 (matches.is_ranked, or another mode's table), and never
 for the used/ok counters, which every mode's table has. An aim part whose combat
 record is stored but does not hold the whole of the player's aim carries
@@ -154,15 +155,18 @@ def rplay_deleted_block(body_id):
             "ref_state": "missing", "echo_state": "missing", "card_state": "missing"}
 
 
-def rplay_block_part(body_id, *, mode, ranked, totals, seat, combat, never=False, build=None):
+def rplay_block_part(body_id, *, mode, ranked, totals, seat, combat, never=False, build=None, seat_read=True):
     """One player's `blk` part. `totals`: the body's stored counters of this
     player in this game; `seat`: the player's own seat record as
     rplay_facts gives it, or None; `combat`: the player's own row of the
-    combat loader ({"rec", "purged"}), or None."""
+    combat loader ({"rec", "purged"}), or None. `seat_read`: the seats statement
+    answered for this game. When it did not, nobody knows whether the seat
+    record came, so its values get no word."""
     rec = combat.get("rec") if combat else None
     rec = rec if isinstance(rec, dict) else None
     out = {"id": str(body_id)}
     known = {"ranked": ranked, "never": never, "build": build}
+    sibling = combat is not None and seat_read     # then the seat record did not come
 
     used, ok = rplay_int(totals.get("blocks")), rplay_int(totals.get("blocks_ok"))
     if used is None:
@@ -177,7 +181,7 @@ def rplay_block_part(body_id, *, mode, ranked, totals, seat, combat, never=False
     imp = seat["imp"] if seat else None
     if imp is None:
         out.update(rplay_missing("hit_state", _rplay_pw.pw_record(
-            came=seat is not None, sibling=combat is not None, **known)))
+            came=seat is not None, sibling=sibling, **known)))
     else:
         out["hit_state"] = "ok" if imp[0] else "none"
         out["faced"], out["absorbed"] = imp
@@ -194,7 +198,7 @@ def rplay_block_part(body_id, *, mode, ranked, totals, seat, combat, never=False
     echo = seat["echo"] if seat and not seat["purged"] else None
     if echo is None:
         out.update(rplay_missing("echo_state", _rplay_pw.pw_record(
-            came=seat is not None, purged=bool(seat and seat["purged"]), sibling=combat is not None, **known)))
+            came=seat is not None, purged=bool(seat and seat["purged"]), sibling=sibling, **known)))
     else:
         out["echo_state"], out["echo"] = ("ok" if echo else "none"), echo
 
@@ -375,7 +379,7 @@ def rplay_game_parts(shown, game, *, mode, order, reader, cpid, facts, records):
     names = [n for n in order if n in (shown.get("scores") or {})]
     ranked = mode == "1v1" and bool(game.get("is_ranked"))
     pids = rplay_pids(game, names, reader, cpid) if mode == "1v1" else {}
-    facts = facts or {}
+    seat_read, facts = facts is not None, facts or {}     # the statement has a row for every game it was asked
     blk, aim = [], []
     for name in names:
         if not pstats_live_id(name):
@@ -387,7 +391,7 @@ def rplay_game_parts(shown, game, *, mode, order, reader, cpid, facts, records):
         combat = next((r for r in records or () if ranked and str(r["seat"]) == pid), None)
         known = {"never": bool((facts.get("never") or {}).get(pid)),
                  "build": (facts.get("build") or {}).get(pid)}
-        blk.append(rplay_block_part(name, mode=mode, ranked=ranked, seat=seat, combat=combat,
+        blk.append(rplay_block_part(name, mode=mode, ranked=ranked, seat=seat, combat=combat, seat_read=seat_read,
                                     totals=(shown.get("totals") or {}).get(name) or {}, **known))
         aim.append(rplay_aim_part(name, combat=combat, seat_known=seat is not None, **known))
     return {"blk": blk, "aim2": aim} if ranked else {"blk": blk}
