@@ -184,13 +184,29 @@ def alerts(soft, monkeypatch):
     monkeypatch.setattr(main, "_alerts_rev", 0)
 
 
-async def _alert(sm, admin, message, category="info", minutes=None):
+class _Before:
+    """A session that runs `first` once ahead of its first statement."""
+
+    def __init__(self, db, first):
+        self._db, self._first = db, first
+
+    def __getattr__(self, name):
+        return getattr(self._db, name)
+
+    async def execute(self, *args, **kw):
+        first, self._first = self._first, None
+        if first is not None:
+            await first()
+        return await self._db.execute(*args, **kw)
+
+
+async def _alert(sm, admin, message, category="info", minutes=None, first=None):
     digest = hashlib.sha256(message.encode("utf-8")).hexdigest()[:16]
     req = main._AdminAlertCreateReq(
         admin_steam_id=admin, category=category, message=message, expires_minutes=minutes,
         hmac_signature=L._admin_sig(admin, "alert_create", f"{category}:{digest}"))
     async with sm() as db:
-        return await main.admin_alert_create(req, db=db)
+        return await main.admin_alert_create(req, db=_Before(db, first))
 
 
 async def _alert_ids(sm, message):
@@ -303,6 +319,40 @@ def test_two_alert_requests_at_once_give_one_alert(case, alerts, monkeypatch, fi
         assert [g["status"] for g in got] == ["ok", "ok"] and len(entered) == 1
 
 
+async def _nearly_five_minutes_old(sm, alert_id):
+    async with sm() as db:
+        await db.execute(text(
+            "UPDATE admin_alerts SET created_at = clock_timestamp() - INTERVAL '5 minutes'"
+            " + INTERVAL '4 seconds' WHERE id = :i"), {"i": alert_id})
+        await db.commit()
+
+
+async def _until_older(sm, alert_id):
+    for _ in range(100):                             # bound: about ten seconds
+        async with sm() as db:
+            if (await db.execute(text(
+                    "SELECT created_at < clock_timestamp() - INTERVAL '5 minutes'"
+                    " FROM admin_alerts WHERE id = :i"), {"i": alert_id})).scalar_one():
+                return
+        await asyncio.sleep(0.1)
+    raise AssertionError("the alert did not become five minutes old")
+
+
+def test_the_wait_for_a_connection_does_not_make_a_repeat_a_new_alert(case, alerts):
+    """The first alert is not yet five minutes old when the repeat arrives, and
+    it is older when the repeat gets its connection."""
+    message = "zz alert " + uuid.uuid4().hex
+
+    async def body(sm):
+        admin = await _new_admin(sm)
+        first = (await _alert(sm, admin, message))["alert_id"]
+        await _nearly_five_minutes_old(sm, first)
+        second = await _alert(sm, admin, message, first=lambda: _until_older(sm, first))
+        assert second["alert_id"] == first          # red before this change: a second alert
+        assert await _alert_ids(sm, message) == [first]
+    L._with_sm(case, body)
+
+
 @pytest.mark.parametrize("held", [True, False])
 def test_the_wait_for_the_lock_does_not_make_a_repeat_a_new_alert(case, alerts, held):
     """The first alert is about to be five minutes old when the repeat arrives;
@@ -317,21 +367,10 @@ def test_the_wait_for_the_lock_does_not_make_a_repeat_a_new_alert(case, alerts, 
         async with sm() as holder:
             await holder.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(CAST(:k AS text), 0))"),
                                  {"k": f"alert_create:{admin}:info:{digest}"})
-            async with sm() as db:
-                await db.execute(text(
-                    "UPDATE admin_alerts SET created_at = clock_timestamp() - INTERVAL '5 minutes'"
-                    " + INTERVAL '4 seconds' WHERE id = :i"), {"i": first})
-                await db.commit()
+            await _nearly_five_minutes_old(sm, first)
             task = asyncio.create_task(_alert(sm, admin, message)) if held else None
-            for _ in range(100):                     # bound: about ten seconds
-                async with sm() as db:
-                    old = (await db.execute(text(
-                        "SELECT created_at < clock_timestamp() - INTERVAL '5 minutes'"
-                        " FROM admin_alerts WHERE id = :i"), {"i": first})).scalar_one()
-                if old:
-                    break
-                await asyncio.sleep(0.1)
-            assert old and (not held or await _waiting(sm))
+            await _until_older(sm, first)
+            assert not held or await _waiting(sm)
             await holder.rollback()
         second = (await (task or _alert(sm, admin, message)))["alert_id"]
         assert (second == first) is held, (first, second)
@@ -356,6 +395,15 @@ async def _shown(sm):
     async with sm() as db:
         got = await main.alerts_active(db)
     return got["rev"], [a["id"] for a in got["alerts"]]
+
+
+async def _standing(sm):
+    """The alerts that stand now, by a read of the test's own, newest first."""
+    async with sm() as db:
+        return [int(i) for i in (await db.execute(text(
+            "SELECT id FROM admin_alerts WHERE revoked_at IS NULL"
+            " AND (expires_at IS NULL OR expires_at > clock_timestamp())"
+            " ORDER BY created_at DESC LIMIT 10"))).scalars()]
 
 
 def test_a_new_alert_is_shown_although_its_first_load_failed(case, alerts, monkeypatch):
@@ -386,9 +434,10 @@ def test_an_older_load_does_not_hide_a_newer_change(case, alerts, monkeypatch, w
         admin = await _new_admin(sm)
         ids = [(await _alert(sm, admin, "zz alert " + uuid.uuid4().hex))["alert_id"] for _ in range(3)]
         main._alerts_cache = None
-        known, wanted = set(ids), set(ids)
+        known, wanted, stood = set(ids), set(ids), []
 
         async def change():
+            stood.append((main._alerts_rev, await _standing(sm)))
             _load_fails_once(monkeypatch)
             with pytest.raises(RuntimeError, match="the list is not read"):
                 if what == "create":
@@ -410,8 +459,9 @@ def test_an_older_load_does_not_hide_a_newer_change(case, alerts, monkeypatch, w
         async with sm() as db:
             got = await main.alerts_active(_After(db, "LIMIT 10", change, times))
         assert main._alerts_rev == started + times
-        if times == 3:
-            assert main._alerts_cache is None and got["rev"] < main._alerts_rev, got
+        if times == 3:       # the last number and the last list that it read together
+            assert main._alerts_cache is None and stood[-1][0] == started + 2, (stood, started)
+            assert (got["rev"], [a["id"] for a in got["alerts"]]) == stood[-1], (got, stood)
         now, shown = await _shown(sm)
         assert set(shown) & known == wanted and now == main._alerts_rev, (shown, wanted)
         assert times == 3 or (got["rev"], [a["id"] for a in got["alerts"]]) == (now, shown), got
@@ -429,6 +479,59 @@ def test_the_first_list_and_its_revision_are_there_together(case, alerts):
             got = await main.alerts_active(_After(db, "EXTRACT(EPOCH", look))
         assert len(seen) == 1 and seen[0][0] > 0, seen
         assert got["rev"] == seen[0][0] == main._alerts_rev, (got, seen)
+    L._with_sm(case, body)
+
+
+def test_the_first_list_is_never_older_than_its_number(case, alerts):
+    """After a restart an alert is committed right behind the first read of the
+    list; the request that made it has not moved the revision yet."""
+    async def body(sm):
+        admin, made = await _new_admin(sm), []
+        await _alert(sm, admin, "zz earlier " + uuid.uuid4().hex)
+        main._alerts_cache, main._alerts_rev = None, 0
+
+        async def commit_one():
+            async with sm() as other:
+                made.append((await other.execute(text(
+                    "INSERT INTO admin_alerts (admin_steam_id, admin_name, category, message, created_at)"
+                    " SELECT :a, 'zz', 'info', :m, MAX(GREATEST(created_at, COALESCE(revoked_at, created_at)))"
+                    "        + INTERVAL '2 seconds' FROM admin_alerts"
+                    " RETURNING id, CAST(EXTRACT(EPOCH FROM created_at) AS bigint)"),
+                    {"a": admin, "m": "zz late " + uuid.uuid4().hex})).one())
+                await other.commit()
+        async with sm() as db:
+            got = await main.alerts_active(_After(db, "LIMIT 10", commit_one))
+        [(late, its_number)] = made
+        assert late not in [a["id"] for a in got["alerts"]], got
+        assert 0 < got["rev"] < its_number, (got, made)     # red before this change: the late alert's own number
+    L._with_sm(case, body)
+
+
+def test_an_overtaken_load_shows_no_ended_alert_in_the_place_of_a_standing_one(case, alerts):
+    """Ten alerts with an end stand ahead of an older one without. They end
+    behind a load's read, and one more is made and loaded. The first load reads
+    again, in the transaction that began before they ended."""
+    async def body(sm):
+        admin, made = await _new_admin(sm), []
+        async with sm() as db:                               # the other tests' alerts
+            await db.execute(text("UPDATE admin_alerts SET revoked_at = NOW() WHERE revoked_at IS NULL"))
+            await db.commit()
+        old = (await _alert(sm, admin, "zz stays " + uuid.uuid4().hex))["alert_id"]
+        for _ in range(10):
+            await _alert(sm, admin, "zz ends " + uuid.uuid4().hex, minutes=5)
+
+        async def change():
+            async with sm() as db:
+                await db.execute(text("UPDATE admin_alerts SET expires_at = clock_timestamp()"
+                                      " WHERE revoked_at IS NULL AND expires_at IS NOT NULL"))
+                await db.commit()
+            made.append((await _alert(sm, admin, "zz new " + uuid.uuid4().hex))["alert_id"])
+            assert (await _shown(sm))[1] == [made[0], old]
+        main._alerts_cache = None
+        async with sm() as db:
+            got = await main.alerts_active(_After(db, "LIMIT 10", change))
+        assert [a["id"] for a in got["alerts"]] == [made[0], old], (got, made, old)
+        assert (await _shown(sm))[1] == [made[0], old]       # red before this change: without the old one
     L._with_sm(case, body)
 
 

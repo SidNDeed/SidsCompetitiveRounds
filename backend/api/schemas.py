@@ -61,21 +61,21 @@ MATCH_LENGTH_MAX = 86400
 
 
 def _length_or_not_known(mode: str):
-    """The match_duration validator of the four report models. The client
-    measures the length with the PC's clock, which can be set during a game:
-    a whole number (86401.0 too) below 0 or above MATCH_LENGTH_MAX becomes None
-    ("not known") before the field's own bound is asked, so the report is not
-    refused for it. Every other value goes on to the field unchanged. A length
-    that is wrong but inside the bounds is not seen here."""
-    def known(cls, v, info):
+    """The match_duration validator of the four report models. The client measures the length
+    with the PC's clock, which can be set during a game: a whole number (86401.0 too) below 0 or
+    above MATCH_LENGTH_MAX becomes None ("not known") before the field's own bound is asked, so the
+    report is not refused for it. Every other value is read by the field, and a number that the
+    field reads out of a text ("86401") is held to MATCH_LENGTH_MAX too. A length that is wrong but
+    inside the bounds is not seen here."""
+    def known(cls, v, read, info):
         if not (type(v) is int or type(v) is float and v.is_integer()) or 0 <= v <= MATCH_LENGTH_MAX:
-            return v
-        # a longer number is no length of any clock and may be an account's id
-        sent = int(v) if abs(v) < 10 ** 10 else "a longer number"
-        print(f"[REPORT-LENGTH] {mode} room={info.data.get('photon_room_id')!r} "
-              f"sent={sent}: taken as not known")
+            v = read(v)
+            if v is None or v <= MATCH_LENGTH_MAX:
+                return v
+        sent = int(v) if abs(v) < 10 ** 10 else "a longer number"   # no clock's length; may be an account's id
+        print(f"[REPORT-LENGTH] {mode} room={info.data.get('photon_room_id')!r} sent={sent}: taken as not known")
         return None
-    return field_validator("match_duration", mode="before")(known)
+    return field_validator("match_duration", mode="wrap")(known)
 
 
 class PlayerMatchData(BaseModel):

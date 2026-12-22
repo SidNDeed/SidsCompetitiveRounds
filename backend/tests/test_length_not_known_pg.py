@@ -157,6 +157,43 @@ def test_a_fraction_is_refused_by_the_report():
     assert [(e["loc"], e["type"]) for e in refused.value.errors()] == [(("match_duration",), "int_from_float")]
 
 
+def _plain(mode):
+    """A valid report of `mode` by invented players. No database."""
+    four, sid = [L._sid() for _ in range(4)], uuid.uuid4()
+    if mode == "1v1":
+        return lh._report_1v1("ranked_lntext_000001_r1", a=four[0], b=four[1])
+    if mode == "2v2":
+        return lh._report_2v2(sid, "team_lntext_000001_r1", roster=four)
+    if mode == "1v2":
+        return schemas.OvtMatchReport(
+            series_id=str(sid), solo=lh._pd(four[0]), duo_a=lh._pd(four[1]), duo_b=lh._pd(four[2]),
+            solo_rounds_won=5, duo_rounds_won=1, winner_side=1,
+            photon_room_id="ovt_lntext_000001_r1", reported_by_steam_id=four[0])
+    return lh._report_ffa(sid, "ffa_lntext_r1", lh._ffa_game(four), four[0])
+
+
+@pytest.mark.parametrize("mode", list(ROUTES))
+def test_a_length_sent_as_a_text_is_held_to_the_same_bound(capsys, mode):
+    """The field reads the text as a number, and that number is asked too. The
+    strict form, in which held reports are read, refuses any text. No database."""
+    report = _plain(mode)
+    model, body = type(report), report.model_dump(mode="json")
+
+    def refused(sent, **how):
+        with pytest.raises(ValidationError) as ex:
+            model.model_validate_json(json.dumps({**body, "match_duration": sent}), **how)
+        return [e["type"] for e in ex.value.errors() if e["loc"] == ("match_duration",)]
+    capsys.readouterr()
+    assert model.model_validate({**body, "match_duration": "86400"}).match_duration == 86400
+    assert capsys.readouterr().out == ""
+    # red before this change: 86401
+    assert model.model_validate({**body, "match_duration": "86401"}).match_duration is None
+    assert capsys.readouterr().out == (
+        f"[REPORT-LENGTH] {mode} room={report.photon_room_id!r} sent=86401: taken as not known\n")
+    assert refused("-5") == ["greater_than_equal"]
+    assert refused("86401", strict=True) == refused("86400", strict=True) == ["int_type"]
+
+
 def _held(mode, **over):
     """A held report of `mode` as the production reader takes it (its row)."""
     body = {**(Q.base() if mode == "ffa" else Q._team(mode)), **over}
@@ -177,7 +214,7 @@ def test_the_held_report_reader_reads_a_length_as_the_report_does(capsys, mode):
     lines = capsys.readouterr().out.splitlines()
     assert [ln.split(" sent=")[1] for ln in lines if ln.startswith(f"[REPORT-LENGTH] {mode} ")] == [
         f"{n}: taken as not known" for n in (86401, -3000, 2147483648, 86401)]
-    for sent in (90000.5, 900.0, "900", True):
+    for sent in (90000.5, 900.0, "900", "86401", True):
         got = main._qdig_read_body(_held(mode, match_duration=sent))
         assert (got["ok"], got["why"]) == (False, "schema"), (sent, got)
 

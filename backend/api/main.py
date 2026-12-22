@@ -7009,17 +7009,21 @@ _alerts_rev: int = 0
 
 
 async def _alerts_load(db) -> tuple[int, list]:
-    """The revision (seeded on the first load) and the live rows read under it.
-    Both are kept in memory only if no create or revoke moved the revision
-    meanwhile; else it reads again, three times at most, and keeps nothing."""
+    """The revision (seeded on the first load, before the rows are read) and the live rows read
+    under it. Both are kept in memory only if no create or revoke moved the revision meanwhile;
+    else it reads again, three times at most, and keeps nothing."""
     global _alerts_cache, _alerts_rev
     for _ in range(3):
         rev = _alerts_rev
+        seen = rev or max(1, int((await db.execute(text(
+            "SELECT COALESCE(EXTRACT(EPOCH FROM MAX(GREATEST(created_at, "
+            "COALESCE(revoked_at, 'epoch'::timestamptz))))::bigint, 1) FROM admin_alerts"
+        ))).scalar() or 1))
         rows = (await db.execute(text("""
         SELECT id, admin_name, category, message, created_at, expires_at
           FROM admin_alerts
          WHERE revoked_at IS NULL
-           AND (expires_at IS NULL OR expires_at > NOW())
+           AND (expires_at IS NULL OR expires_at > clock_timestamp())
       ORDER BY created_at DESC
          LIMIT 10"""))).mappings().all()
         alerts = [{
@@ -7031,10 +7035,6 @@ async def _alerts_load(db) -> tuple[int, list]:
             # message LAST: free text stays at the tail for the client's manual parser.
             "message": r["message"] or "",
         } for r in rows]
-        seen = rev or max(1, int((await db.execute(text(
-            "SELECT COALESCE(EXTRACT(EPOCH FROM MAX(GREATEST(created_at, "
-            "COALESCE(revoked_at, 'epoch'::timestamptz))))::bigint, 1) FROM admin_alerts"
-        ))).scalar() or 1))
         if _alerts_rev == rev:
             _alerts_rev, _alerts_cache = seen, alerts
             break
@@ -54596,13 +54596,13 @@ class _AdminAlertCreateReq(BaseModel):
 
 @app.post("/api/v1/admin/alerts", tags=["Alerts"])
 async def admin_alert_create(req: _AdminAlertCreateReq, db: AsyncSession = Depends(get_db)):
+    arrived = datetime.now(timezone.utc)
     global _alerts_rev, _alerts_cache
     # Category from a closed Python set — never a Query enum (#188).
     if req.category not in ("outage", "issue", "update", "info"):
         raise HTTPException(400, "category must be outage|issue|update|info")
     msg = _re.sub(r"[\r\n]+", " ", (req.message or "")).strip()[:500]
-    if not msg:
-        raise HTTPException(400, "message required")
+    if not msg: raise HTTPException(400, "message required")  # noqa: E701
     # The canonical target binds category + a UTF-8 sha256 prefix of the
     # message (raw text cannot ride a colon-joined canonical) so a captured
     # create cannot be replayed with a different payload. The client computes
@@ -54610,7 +54610,7 @@ async def admin_alert_create(req: _AdminAlertCreateReq, db: AsyncSession = Depen
     msg_hash = hashlib.sha256(msg.encode("utf-8")).hexdigest()[:16]
     await _require_admin(db, req.admin_steam_id, "alert_create",
                          f"{req.category}:{msg_hash}", req.hmac_signature)
-    again = await _alert_repeat(db, req.admin_steam_id, req.category, msg, msg_hash)
+    again = await _alert_repeat(db, req.admin_steam_id, req.category, msg, msg_hash, arrived)
     if again is not None: return {"status": "ok", "alert_id": again, "rev": _alerts_rev}  # noqa: E701
     admin_name = (await db.execute(text("SELECT display_name FROM players WHERE steam_id = :sid"), {"sid": req.admin_steam_id})).scalar() or "Admin"
     exp_min = int(req.expires_minutes) if req.expires_minutes else 0
@@ -94530,21 +94530,21 @@ async def _presence_stored_after_start(db: AsyncSession, steam_id: str | None) -
 
 
 async def _alert_repeat(db: AsyncSession, admin_steam_id: str, category: str, message: str,
-                        msg_hash: str) -> int | None:
-    """admin_alert_create: the id of this admin's standing alert with the same
-    category and message, made less than five minutes before this request's
-    transaction began, or None. A lock on the three values comes first: a second
-    request at the same time looks only after the first has ended, and its wait
-    is not counted (now()). Writes nothing. Seeds the revision if need be."""
+                        msg_hash: str, arrived: datetime) -> int | None:
+    """admin_alert_create: the id of this admin's standing alert with the same category and
+    message, made less than five minutes before `arrived` (the route's beginning), or None. A lock
+    on the three values comes first: a second request at the same time looks only after the first
+    has ended, and no wait of a request, for a connection or for the lock, is counted. An alert
+    that has run out meanwhile is no repeat. Writes nothing. Seeds the revision if need be."""
     await db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(CAST(:k AS text), 0))"),
                      {"k": f"alert_create:{admin_steam_id}:{category}:{msg_hash}"})
     found = (await db.execute(text(
         "SELECT id FROM admin_alerts"
         " WHERE admin_steam_id = :sid AND category = :cat AND message = :msg"
         "   AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > clock_timestamp())"
-        "   AND created_at > now() - INTERVAL '5 minutes'"
+        "   AND created_at > CAST(:arrived AS timestamptz) - INTERVAL '5 minutes'"
         " ORDER BY id DESC LIMIT 1"
-    ), {"sid": admin_steam_id, "cat": category, "msg": message})).scalar()
+    ), {"sid": admin_steam_id, "cat": category, "msg": message, "arrived": arrived})).scalar()
     if found is not None and _alerts_cache is None:
         await _alerts_load(db)
     return None if found is None else int(found)
