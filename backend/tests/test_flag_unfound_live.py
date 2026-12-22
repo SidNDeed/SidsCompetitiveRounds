@@ -651,7 +651,9 @@ PURGE = {"seat": (se, "setting", se.purge_pass),
 
 @pytest.mark.parametrize("lane", sorted(PURGE))
 def test_a_purge_that_meets_a_held_row_ends_in_its_own_time_and_names_it(live, pair, lane, monkeypatch):  # noqa: F811
-    """Nothing is raised, so the worker goes on to the next lane; the next purge removes what this one left."""
+    """Nothing is raised, so the worker goes on to the next lane. It is told once that a purge failed, and the next purge
+    removes what this one left."""
+    monkeypatch.setitem(se._PURGES, "failed", False)
     monkeypatch.setattr(se, "JUDGING_LOCK_MS", 300)
     mod, setting, purge = PURGE[lane]
     monkeypatch.setattr(mod, setting, _switched_on)
@@ -667,9 +669,11 @@ def test_a_purge_that_meets_a_held_row_ends_in_its_own_time_and_names_it(live, p
             return [r["lists_purged_at"] for r in await _rows(
                 sm, "SELECT lists_purged_at FROM %s WHERE stable_game_key = :k" % TABLE[lane], k=key)]
         held = await _while_held(sm, key, lambda: purge(sm), hold)
-        return held, await left(), await purge(sm), await left()
-    held, during, free, after = live.run(go())
-    assert set(held) == {"error"} and during == [None], held
+        told = [se.purges_failed(), se.purges_failed()]
+        return held, told, await left(), await purge(sm), await left()
+    held, told, during, free, after = live.run(go())
+    assert set(held) == {"error"} and held["error"].endswith(" 55P03") and during == [None], held
+    assert told == [True, False] and se.purges_failed() is False
     assert free["lists"] >= 1 and "error" not in free and after == [], free
 
 

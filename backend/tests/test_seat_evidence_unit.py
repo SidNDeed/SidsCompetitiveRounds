@@ -9,6 +9,7 @@ repository. The public machinery that evaluates a revision is tested in
 test_review_rules.py over SYNTHETIC revisions."""
 
 import ast
+import asyncio
 import hashlib
 import inspect
 import json
@@ -426,6 +427,30 @@ def test_the_worker_starts_on_the_primary_branch_only_and_the_standby_says_so():
     assert "[REVIEW] worker=standby-disabled" in replica
     assert "[REVIEW] worker=primary" in primary
     assert "[REVIEW] worker=standby-disabled" not in primary
+
+
+def test_a_pass_whose_purge_failed_is_followed_by_one_that_purges_again(monkeypatch):
+    """The purges run about every 20 hours. One that failed is asked for again by the next pass, not a day later."""
+    main, asked = _main(), []
+    monkeypatch.setitem(se._PURGES, "failed", False)
+
+    class Ended(BaseException):
+        pass
+
+    async def one_pass(_sessions, purge):
+        asked.append(purge)
+        if len(asked) < 3:                                    # the first two passes' purges fail
+            async with se.purge_errors({}):
+                raise RuntimeError("made up")
+
+    async def no_sleep(_seconds):
+        if len(asked) == 5:
+            raise Ended
+    monkeypatch.setattr(main, "review_worker_pass", one_pass)
+    monkeypatch.setattr(main.asyncio, "sleep", no_sleep)
+    with pytest.raises(Ended):
+        asyncio.run(main.review_worker_loop())
+    assert asked == [True, True, True, False, False]
 
 
 def test_the_branch_check_sees_a_worker_on_the_replica():

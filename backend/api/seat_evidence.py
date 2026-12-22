@@ -617,13 +617,25 @@ async def purge_limits(db) -> None:
 @asynccontextmanager
 async def purge_errors(out):
     """Around a lane's purge: an error is not raised. The purge is rolled back
-    with its session, `out` holds the error's name alone, the worker prints it
-    and goes on to the next lane, and the next purge removes what this one left."""
+    with its session, `out` holds the error's name and the server's code of it
+    alone, the worker prints it and goes on to the next lane, and its next pass
+    runs the purges again (purges_failed)."""
     try:
         yield
     except Exception as exc:                  # noqa: BLE001 -- named in the worker's line
         out.clear()
-        out["error"] = type(exc).__name__
+        code = getattr(getattr(exc, "orig", None), "sqlstate", None)
+        out["error"] = type(exc).__name__ + (" " + code if code else "")
+        _PURGES["failed"] = True
+
+
+_PURGES = {"failed": False}
+
+
+def purges_failed() -> bool:
+    """Whether a lane's purge ended in an error since this was last asked."""
+    failed, _PURGES["failed"] = _PURGES["failed"], False
+    return failed
 
 
 async def stored_findings(db, dedup) -> dict:

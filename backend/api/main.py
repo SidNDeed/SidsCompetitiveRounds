@@ -5041,7 +5041,7 @@ async def review_worker_loop():
         try:
             purge = last_purge is None or time.monotonic() - last_purge > REVIEW_PURGE_EVERY_S
             await review_worker_pass(async_session, purge)
-            if purge:
+            if purge and not _sev.purges_failed():
                 last_purge = time.monotonic()
         except Exception as e:
             print(f"[REVIEW] pass error: {type(e).__name__}", flush=True)
