@@ -53,7 +53,9 @@ import modlog_census as C  # noqa: E402
 WRITER = "_modlog_write"
 MODULE_FILES = {m: os.path.join(API, m + ".py") for m in
                 ("main", "admin_evidence", "tournaments", "mail_discord", "match_hold",
-                 "auto_logs", "title_ladders", "player_reports")}
+                 "auto_logs", "title_ladders", "admin_cheat_page",   # the cheat reads' audit write (2026-12-20)
+                 "admin_cheat_tab",   # the mod's Cheats tab (2026-12-20)
+                 "player_reports")}   # the player report form (JOIN-1)
 
 
 def _pinned_fastapi():
@@ -227,11 +229,13 @@ def test_main_has_no_other_writer_of_admin_actions():
     assert src.count("INSERT INTO admin_actions") == 1
     assert "INSERT INTO admin_actions" in ast.get_source_segment(src, funcs[WRITER])
     for module in MODULE_FILES:
-        if module in ("main", "admin_evidence"):
+        if module in ("main", "admin_evidence", "admin_cheat_page"):
             continue
         assert "INSERT INTO admin_actions" not in open(MODULE_FILES[module], encoding="utf-8").read()
     ev = open(MODULE_FILES["admin_evidence"], encoding="utf-8").read()
     assert ev.count("INSERT INTO admin_actions") == 1   # _audit, the evidence report's read audit
+    cp = open(MODULE_FILES["admin_cheat_page"], encoding="utf-8").read()
+    assert cp.count("INSERT INTO admin_actions") == 1   # CP_AUDIT_SQL, run by audit_write (the cheat reads)
 
 
 def test_words_that_name_no_player_are_called_without_players_and_420_agrees():
@@ -795,6 +799,9 @@ CLOSED = {
         "a read that also keeps the server's own state on the way (a cache, a heartbeat, a poll's step, a delivery attempt, a session refresh), changing no moderator state on a player",
         (
             ('GET', '/api/v1/achievements/{key}/earners'),
+            ('GET', '/api/v1/admin/cheat-tab/findings'),
+            ('GET', '/api/v1/admin/cheat-tab/game'),
+            ('GET', '/api/v1/admin/cheat-tab/player'),
             ('GET', '/api/v1/admin/quarantine'),
             ('GET', '/api/v1/admin/quarantine/triage'),
             ('GET', '/api/v1/admin/quarantine/triage/{mode}/{group_id}'),
@@ -889,7 +896,12 @@ CLOSED = {
         ),
     ),
 }
-CLOSED_LENGTHS = {'automatic': 1, 'config': 25, 'gameplay': 93, 'own': 66, 'read_upkeep': 60, 'service': 27}   # the client fold 7 backend pins (5 Dec 2026): measured by closed_failures on the merged tree b804456f, gameplay 93 (main's 91 + LEAVE-FREE-1's two room exits) and own 66 (the client fold's player report submit)
+# The mod's Cheats tab (2026-12-20): read_upkeep 60 -> 63 by its game, player and findings reads (each
+# writes one read-audit row when it names a game or a player).
+# Landing 2 on main (22 Dec 2026), computed at the join: own 66 (the client's player report submit, by its line
+# below) and read_upkeep 63 (the Cheats tab's three). The client's line, kept as text:
+# CLOSED_LENGTHS = {'automatic': 1, 'config': 25, 'gameplay': 93, 'own': 66, 'read_upkeep': 60, 'service': 27}   # the client fold 7 backend pins (5 Dec 2026): measured by closed_failures on the merged tree b804456f, gameplay 93 (main's 91 + LEAVE-FREE-1's two room exits) and own 66 (the client fold's player report submit)
+CLOSED_LENGTHS = {'automatic': 1, 'config': 25, 'gameplay': 93, 'own': 66, 'read_upkeep': 63, 'service': 27}
 
 
 def closed_failures(census=None):

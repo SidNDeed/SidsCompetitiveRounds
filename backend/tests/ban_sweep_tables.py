@@ -180,6 +180,7 @@ TABLE_CLASSES = {
     "review_sitting_dirty": (LEFT, _EV),
     "room_exit_leaves": (LEFT, "a seat's confirmed exit from a room (LEAVE-FREE-1); history of what the account "
                                "did, and every reader acts for the room's other seats"),
+    "rule_cheat": (NO_LINK, "which cheat each rule of a revision is about"),
     "runtime_settings": (NO_LINK, _REG),
     "seat_evidence": (LEFT, _EV),
     "seat_evidence_findings": (NO_LINK, "rule findings"),

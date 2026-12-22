@@ -187,6 +187,21 @@ def test_one_pass_stays_affordable():
     plugin +1.40), no new binary directory; the ceiling moves from 72 to 80
     MiB, about 6 MiB of headroom at the join, and the fold of this branch into
     main takes the larger value.
+
+    Measured at the Cheats tab batch (claude/rz-tables-1221 on 8610c46c), 21
+    Dec 2026, by a probe calling this function on the LXC test seat over the
+    lane's synced tree (working files of a core.autocrlf=true checkout): 72.41
+    MiB across 1504 files (75923583 bytes; 71.33 MiB as committed blobs, and
+    main 98926126 reads 70.35 MiB as committed blobs over the 1446 of those
+    paths it holds), so the batch crosses 72 MiB. Every file is tracked (each
+    of the 1504 paths stands in git ls-tree of the measured commit), no new
+    binary directory (the 21 .png files are the Player Cards art under
+    backend/api/assets/pc; the rest are .py 737, .sql 449, .cs 191, .json
+    104, .yml 2): backend/tests 26.96 across 688, up 6.5 MiB and 201 files
+    since the last note; plugin 18.78 across 191, the Player Cards art 8.8
+    unchanged, backend/api 7.63 across 54, backend/sql 5.89 across 449, tools
+    3.28 across 89. The ceiling moves from 72 to 80 MiB, about 7.6 MiB of
+    headroom.
     """
     # Ceiling from the measured budget (fix pass 4, logs d4-fix4-walk-measure.log
     # and d4-fix4-walk-commit.log): the fix-pass-4 working tree on 9b8e3cb0 reads

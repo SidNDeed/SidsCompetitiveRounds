@@ -419,8 +419,8 @@ def test_the_deletion_s_plain_inserts_cannot_wait(src):
     uuid.uuid4). No .sql file gives the table another unique key, unique
     index or primary key; models.py gives it none; every INSERT INTO
     admin_actions in backend/api names its columns and either leaves the id
-    out (_modlog_write) or binds a fresh uuid.uuid4() (admin_evidence's
-    audit). Read below (_admin_actions_premise)."""
+    out (_modlog_write) or binds a fresh uuid.uuid4() (the audits of
+    admin_evidence and admin_cheat_page). Read below (_admin_actions_premise)."""
     ev = [e for e in src.events(mc.DELETION) if e[0] == "L"]
     a_at = next(i for i, e in enumerate(ev)
                 if e[4][0] == mc.DELETION and e[4][1].startswith(mc.PHASE_A_MARK))
@@ -554,10 +554,12 @@ def _admin_actions_premise():
             assert m.group(1), (fn, "an INSERT INTO admin_actions without its column list")
             if "id" in [c.strip().strip('"').lower() for c in m.group(2).split(",")]:
                 named_id.append(fn)
-    assert named_id == ["admin_evidence.py"], named_id
-    with open(os.path.join(mc.API, "admin_evidence.py"), encoding="utf-8") as fh:
-        ev_text = fh.read()
-    assert len(re.findall(r'"id":\s*str\(uuid\.uuid4\(\)\)', ev_text)) == 1, "the audit's id is not a fresh uuid4"
+    assert named_id == ["admin_cheat_page.py", "admin_evidence.py"], named_id
+    for fn in named_id:        # admin_cheat_page imports uuid under its own name
+        with open(os.path.join(mc.API, fn), encoding="utf-8") as fh:
+            ev_text = fh.read()
+        assert len(re.findall(r'"id":\s*str\((?:_cp_)?uuid\.uuid4\(\)\)', ev_text)) == 1, (
+            fn, "the audit's id is not a fresh uuid4")
 
 
 def test_every_site_that_rests_on_an_identity_key_names_whose_key_covers_whose_row(frozen):

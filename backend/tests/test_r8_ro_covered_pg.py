@@ -1488,6 +1488,9 @@ def test_census_complete_layer_frozen_whole():
         # opener of tests/test_title_ladder_hooks_live.py, and three complete: the dynamic name read of
         # api/schemas.py's not-recorded walk and the call and wrapper of tests/test_title_ladder_hooks_live.py.
         (fz.OBS_NOT_RECORDED_FROZEN, fz.OBS_NOT_RECORDED_COUNT, 1, 3),
+        # CHEAT_TAB_FROZEN (the Cheats tab's server side): ten complete forms of the four evidence modules, seven
+        # constructed and three alias; each one's judgement stands beside it in ro_census_frozen.py.
+        (fz.CHEAT_TAB_FROZEN, fz.CHEAT_TAB_COUNT, 0, 10),
     ]
     assert {f[0] for k, v in fz.OBS_NOT_RECORDED_FROZEN.items()
             if not k.endswith(ro_census.COMPLETE) for f in v} == {"opener"}
@@ -1502,6 +1505,9 @@ def test_census_complete_layer_frozen_whole():
     assert [f[0] for f in fz.REPORT_OBS_FROZEN["api/main.py"]] == ["dsntext", "dsntext"]
     assert fz.REPORT_OBS_FROZEN["api/main.py#complete"] == [("alias", "str __wrapped__")]
     assert set(fz.REPORT_OBS_FROZEN) == {"api/main.py", "api/main.py#complete"}
+    assert {f[0] for v in fz.CHEAT_TAB_FROZEN.values() for f in v} == {"alias", "constructed"}
+    assert set(fz.CHEAT_TAB_FROZEN) == {"api/%s.py#complete" % m for m in (
+        "card_evidence", "combat_evidence", "identity_clock_evidence", "seat_evidence")}
     for block, count, n_coarse, n_complete in BOTH_LAYER_BLOCKS:
         b_coarse = {k: v for k, v in block.items() if not k.endswith(ro_census.COMPLETE)}
         b_complete = {k: v for k, v in block.items() if k.endswith(ro_census.COMPLETE)}

@@ -21,14 +21,16 @@ and STARTS are the module's complete lists.
 
 A run of the WHOLE module asserts the counts per site (OPEN_COUNTS,
 START_COUNTS, frozen from a whole run on seat-4: admin scr_gate, CREATEDB, not
-a superuser, psql and pg_dump 16.15); a selection asserts the set and the
-sites, reports its counts without asserting them and says that it is
-partial. With D2_REUSE_DB set the chain is not built in the run: the window
-fails, such a run is not one the packet cites.
+a superuser, psql and pg_dump 16.15) and the SQL files they were counted over
+(COUNTED_OVER); a selection asserts the set and the sites, reports its counts
+without asserting them and says that it is partial. With D2_REUSE_DB set the
+chain is not built in the run: the window fails, such a run is not one the
+packet cites.
 """
 
 import asyncio
 import contextlib
+import hashlib
 import json
 import os
 
@@ -297,16 +299,47 @@ ENV_ALLOWED = {"PGCLIENTENCODING": "UTF8"}
 # 455 -> 456, run 406 -> 407, test_zz stays 47; every other count is
 # unchanged. Computed from the cost rule and measured on a seat at teardown,
 # 19 Dec.
+# Then 447_rule_cheat.sql and its rollback file (the Cheats tab's server
+# side), neither with a d2_seed prerequisite (SEEDS names no 447 file) and
+# neither with a resume file: the numbered file at 401's cost (one run start,
+# one record start, two _connect opens) and the rollback file at
+# rollback_401's (one test_zz start, two _connect opens). So _connect
+# 1211 -> 1215, record 453 -> 454, run 404 -> 405, test_zz 43 -> 44; every
+# other count is unchanged. Computed from the cost rule and measured on a
+# seat at teardown, 22 Dec.
+# Then 448_admin_roster_test_account.sql and its rollback file, neither with a
+# d2_seed prerequisite and neither with a resume file: a pair at 447's cost (one
+# run, one record and one test_zz start, four _connect opens). So _connect
+# 1215 -> 1219, record 454 -> 455, run 405 -> 406, test_zz 44 -> 45; every other
+# count is unchanged. Computed from the cost rule and measured on a seat at
+# teardown, 22 Dec.
+# On landing 2's join with main (22 Dec 2026) both lines above stand in one tree:
+# main's 447 and 448 pairs, and the client's 403, 406 and 407 pairs with
+# rollback_403_407_pair.sql, over 98926126's counts. Two pairs at 447's cost and
+# the client's four steps as written above: _connect 1211 -> 1233, record
+# 453 -> 458, run 404 -> 409, test_zz 43 -> 49; every other count is unchanged.
+# Computed from the cost rule at the join, not measured on a seat.
 OPEN_COUNTS = {
-    "_admin": 315, "_clone_with_oid": 2, "_connect": 1225, "_fetchval": 6, "_orm": 1,
+    "_admin": 315, "_clone_with_oid": 2, "_connect": 1233, "_fetchval": 6, "_orm": 1,
     "_probe_problems": 2, "_r10_authid_reading": 1, "_r10_inplace_bound": 1,
     "_r10_outside_across_drop": 2, "_r10_routes": 1, "_r10_settings": 2, "_r9_databases": 1,
     "_template_problem": 3, "_whoami": 3}
 START_COUNTS = {
-    "_apply_tail": 2, "_blobs": 1, "_build": 1, "_build.<locals>.record": 456,
-    "_build.<locals>.run": 407, "_git": 2, "_route_run": 56,
+    "_apply_tail": 2, "_blobs": 1, "_build": 1, "_build.<locals>.record": 458,
+    "_build.<locals>.run": 409, "_git": 2, "_route_run": 56,
     "test_migrations_are_applied_from_the_object_store": 2,
-    "test_zz_rollback_and_resume_files_do_not_change_mail_inbox_rev": 47}
+    "test_zz_rollback_and_resume_files_do_not_change_mail_inbox_rev": 49}
+# What the two tables were counted over: the .sql files of backend/sql at the
+# run's revision (the harness's _files: the checkout's HEAD, or D2_SQL_REV), by
+# how many there are, by the newest numbered file with the files of its number,
+# and by the SHA-256 of all the names, sorted, one a line. Every pair without a
+# seed costs the same, so the counts alone take one pair for another (446's for
+# 447's). A batch that adds a file writes this beside its counts; the refusal
+# prints the run's own.
+COUNTED_OVER = {
+    "files": 458,
+    "newest": ["448_admin_roster_test_account.sql", "rollback_448_admin_roster_test_account.sql"],
+    "names_sha256": "19a2f0aa078ab2f0d1c7b2f08d3015ffdea9063b4d9d5ecad2f7e9eb22fd72ef"}
 
 REUSE_REFUSAL = ("D2_REUSE_DB is set: the chain was not built in this run, so the run is not "
                  "one the packet cites (ruling FOUR-R11-A17 (g))")
@@ -321,6 +354,14 @@ async def _cluster(admin):
                 "system_identifier": str(row["system_identifier"])}
     finally:
         await conn.close()
+
+
+def counted_over(numbered, others):
+    """What a run over these SQL files counts, in COUNTED_OVER's form."""
+    names, newest = sorted([*numbered, *others]), max(numbered)
+    return {"files": len(names),
+            "newest": [newest] + sorted(n for n in others if newest[:4] in n),
+            "names_sha256": hashlib.sha256("".join(n + "\n" for n in names).encode()).hexdigest()}
 
 
 def partial_reasons(request):
@@ -358,11 +399,15 @@ def window_refusal(report, partial, reuse):
     if OPEN_COUNTS is None or START_COUNTS is None:
         return ("the count table is not frozen; measured opens per site %s, starts per site %s"
                 % (json.dumps(report["open_counts"]), json.dumps(report["start_counts"])))
+    wrong = []
     if report["open_counts"] != OPEN_COUNTS or report["start_counts"] != START_COUNTS:
-        return "the whole-module run's counts per site differ from the frozen table: %r" % ({
+        wrong.append("the whole-module run's counts per site differ from the frozen table: %r" % ({
             "opens": _delta(report["open_counts"], OPEN_COUNTS),
-            "starts": _delta(report["start_counts"], START_COUNTS)},)
-    return None
+            "starts": _delta(report["start_counts"], START_COUNTS)},))
+    if report.get("counted_over") != COUNTED_OVER:
+        wrong.append("the frozen table was counted over other SQL files: the run's %s, the table's %s"
+                     % (json.dumps(report.get("counted_over")), json.dumps(COUNTED_OVER)))
+    return "; ".join(wrong) or None
 
 
 def _delta(got, want):
@@ -379,6 +424,7 @@ def window_lines(cluster, report, partial):
         lines.append("R11-CAT-ID " + json.dumps(line, sort_keys=True, default=str))
     lines += ["R11-CAT-COUNTS opens " + json.dumps(report["open_counts"], default=str),
               "R11-CAT-COUNTS starts " + json.dumps(report["start_counts"], default=str),
+              "R11-CAT-COUNTS over " + json.dumps(report["counted_over"]),
               "R11-CAT-MAKERS " + json.dumps(report["makers"], default=str),
               "R11-CAT-MEMBERS " + json.dumps(report["members"], default=str),
               "R11-CAT-ENV libpq variables present at a start: %s" % report["env_present"],
@@ -416,6 +462,7 @@ def _cat_open_window(request):
         report = rec.set_report()
     finally:
         rec.thaw()
+    report["counted_over"] = counted_over(*mod._files())
     partial = partial_reasons(request)
     say(request, window_lines(cluster, report, partial))
     refusal = window_refusal(report, partial, os.environ.get("D2_REUSE_DB"))

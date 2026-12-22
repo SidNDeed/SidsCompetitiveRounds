@@ -64,7 +64,8 @@ OWNED = ("331_animal_title_ladders.sql",
          "431_ban_links.sql",
          "432_activity_hourly.sql",
          "434_pc_trade_gold.sql",
-         "435_admin_roster_grant.sql")
+         "435_admin_roster_grant.sql",
+         "448_admin_roster_test_account.sql")
 
 _ORDER_LINE = re.compile(r"^--\s*DEPLOY ORDER:\s*(.+)$", re.MULTILINE)
 

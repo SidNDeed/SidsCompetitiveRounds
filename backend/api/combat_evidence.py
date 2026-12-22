@@ -595,6 +595,47 @@ def q1_display(view, not_run="lists_purged") -> list:
     return out
 
 
+def _decoded_once(row):
+    """A stored record decoded exactly once (_sev.stored_json over the row's
+    `payload_text`): a stored JSON string stays a string, and so a fault of its stored shape ("record"),
+    never an object found by decoding it a second time. One that cannot be decoded is None (the same
+    fault)."""
+    try:
+        return _sev.stored_json(row, "payload")
+    except _sev.StoredJsonUnreadable:
+        return None
+
+
+def combat_record_fault(rec):
+    """Combat: the first fault of a stored combat record, or None: _sev.stored_fault over the layout's
+    field checks (an object's keys compared as a set; the amendment's keys exactly when its caps bit is
+    set), PURGED_LISTS purged together, check_record's cross-field
+    rule (a section claimed without the push section). Asked by admin_view, the cheat page's full view and
+    the calibration count."""
+    if not isinstance(rec, dict):
+        return "record"
+    try:
+        amend = bool(cm.amended(rec))
+    except Exception:                         # noqa: BLE001 -- the key the amendment reads
+        return "caps"
+    omits = {k for k in cm.KEYS if k in cm.SPEC and cm.SPEC[k][0] == "omit"}
+
+    def in_order(v):
+        order = list(cm.OMIT_KEYS)
+        return {k: v[k] for k in order} if isinstance(v, dict) and set(v) == set(order) else v
+    checks = [(k, (lambda k: lambda v: cm.check_field(k, in_order(v) if k in omits else v, amend))(k))
+              for k in cm.KEYS]
+    if amend:
+        checks += [(k, (lambda k: lambda v: cm.check_amended_field(k, v))(k)) for k in cm.A1_KEYS]
+
+    def rules(full):
+        if amend:
+            for section, needs in cm.A1_REQUIRES:
+                if full["caps"] & cm.W["caps"][section] and not full["caps"] & cm.W["caps"][needs]:
+                    raise cm.Refusal("caps.%s_without_%s" % (section, needs))
+    return _sev.stored_fault(rec, checks, purged=PURGED_LISTS, fill={k: [] for k in PURGED_LISTS}, rules=rules)
+
+
 async def admin_view(db, *, match_id=None, stable_game_key=None, rs=None) -> dict:
     """Every combat game under a stable key, or exactly the games attached to
     a match, one per canonical seat pair: the compared records with their
@@ -625,7 +666,7 @@ async def admin_view(db, *, match_id=None, stable_game_key=None, rs=None) -> dic
     for key in keys:
         rows = (await db.execute(text(
             "SELECT e.id, e.attach_key, e.seat_player_id, e.other_player_id, ps.steam_id seat_steam, "
-            "       po.steam_id other_steam, e.payload, e.header_mod_version, e.consts_version, "
+            "       po.steam_id other_steam, CAST(e.payload AS text) payload_text, e.header_mod_version, e.consts_version, "
             "       e.conflict_at, e.conflict_kind, e.received_at, e.lists_purged_at, e.payload_bytes "
             "  FROM combat_evidence e JOIN players ps ON ps.id = e.seat_player_id "
             "  JOIN players po ON po.id = e.other_player_id "
@@ -652,17 +693,25 @@ async def admin_view(db, *, match_id=None, stable_game_key=None, rs=None) -> dic
                         else ([] if unresolved else list(prow)))
             others = [r for r in prow if r not in compared]
             records = [{"seat": steam[r["seat_player_id"]], "other": steam[r["other_player_id"]],
-                        "rec": _jsonv(r["payload"])} for r in compared]
+                        "rec": _decoded_once(r)} for r in compared]
             view = None
             not_run = None
+            # rw (the pairing class): a compared record with a fault of its stored shape is marked and set aside;
+            # rx (one-sided view): the view is built over the healthy records alone, so one seat's malformed
+            # record never hides the other seat's own measurements; only a game with no healthy record
+            # has none
+            bad = {r["id"] for r in compared if combat_record_fault(_decoded_once(r)) is not None}
+            healthy = [x for x, r in zip(records, compared) if r["id"] not in bad]
             if unresolved:
                 not_run = "attachment_unresolved"
-            elif all(_has_lists(x["rec"]) for x in records):
-                view = cm.pair_view(records)
+            elif bad and not healthy:
+                not_run = "record_unreadable"
+            elif all(_has_lists(x["rec"]) for x in healthy):
+                view = cm.pair_view(healthy)
             else:
                 not_run = "lists_purged"
             findings = (await db.execute(text(
-                "SELECT rule_id, rules_rev, details, flag_id FROM seat_evidence_findings "
+                "SELECT rule_id, rules_rev, CAST(details AS text) details_text, flag_id FROM seat_evidence_findings "
                 "WHERE domain = 'combat' AND scope = 'game' AND dedup_key = :k ORDER BY rule_id"),
                 {"k": dedup_key(key, lo, hi)})).mappings().all()
             out["games"].append({
@@ -679,7 +728,8 @@ async def admin_view(db, *, match_id=None, stable_game_key=None, rs=None) -> dic
                              "received_at": r["received_at"].isoformat(),
                              "conflict_kind": r["conflict_kind"], "payload_bytes": r["payload_bytes"],
                              "lists_purged": r["lists_purged_at"] is not None,
-                             "record": _jsonv(r["payload"])} for r in compared],
+                             "record": _decoded_once(r),
+                             **({"record_unreadable": True} if r["id"] in bad else {})} for r in compared],
                 "other_attachment": [{"seat_steam_id": r["seat_steam"],
                                       "other_steam_id": r["other_steam"],
                                       "attach_key": r["attach_key"], "consts": r["consts_version"],
@@ -690,7 +740,7 @@ async def admin_view(db, *, match_id=None, stable_game_key=None, rs=None) -> dic
                 "view_not_run": not_run,
                 "display": q1_display(view, not_run),
                 "findings": [{"rule_id": f["rule_id"], "rules_rev": f["rules_rev"],
-                              "details": _jsonv(f["details"]),
+                              **_sev._shown_details(f),        # rv: decoded once (seat_evidence.stored_json)
                               "posted_flag_id": str(f["flag_id"]) if f["flag_id"] else None}
                              for f in findings],
             })
