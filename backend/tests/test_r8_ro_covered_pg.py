@@ -1491,6 +1491,8 @@ def test_census_complete_layer_frozen_whole():
         # CHEAT_TAB_FROZEN (the Cheats tab's server side): ten complete forms of the four evidence modules, seven
         # constructed and three alias; each one's judgement stands beside it in ro_census_frozen.py.
         (fz.CHEAT_TAB_FROZEN, fz.CHEAT_TAB_COUNT, 0, 10),
+        # ASM_LAG_FROZEN (the speed batch): the one coarse form of main.py _asm_run, its route's name compared with a word.
+        (fz.ASM_LAG_FROZEN, fz.ASM_LAG_COUNT, 1, 0),
     ]
     assert {f[0] for k, v in fz.OBS_NOT_RECORDED_FROZEN.items()
             if not k.endswith(ro_census.COMPLETE) for f in v} == {"opener"}
@@ -1505,6 +1507,7 @@ def test_census_complete_layer_frozen_whole():
     assert [f[0] for f in fz.REPORT_OBS_FROZEN["api/main.py"]] == ["dsntext", "dsntext"]
     assert fz.REPORT_OBS_FROZEN["api/main.py#complete"] == [("alias", "str __wrapped__")]
     assert set(fz.REPORT_OBS_FROZEN) == {"api/main.py", "api/main.py#complete"}
+    assert fz.ASM_LAG_FROZEN == {"api/main.py": [("opener", "str connect")]}
     assert {f[0] for v in fz.CHEAT_TAB_FROZEN.values() for f in v} == {"alias", "constructed"}
     assert set(fz.CHEAT_TAB_FROZEN) == {"api/%s.py#complete" % m for m in (
         "card_evidence", "combat_evidence", "identity_clock_evidence", "seat_evidence")}

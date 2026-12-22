@@ -4360,3 +4360,18 @@ CHEAT_TAB_COUNT = 10
 for _k, _v in CHEAT_TAB_FROZEN.items():
     FROZEN[_k] = list(FROZEN.get(_k, [])) + list(_v)
 FROZEN_COUNT = FROZEN_COUNT + CHEAT_TAB_COUNT
+
+# The speed batch at its join with small batch 1 (22 Dec 2026): one coarse form of api/main.py. _asm_run compares its
+# route's own name with the word "connect", to read the game of the lag step on that route alone. The census reads
+# every string constant that is spelled as an opener's name; this one is no callee, opens no connection and names no
+# database address, user or role. Frozen by hand, not by a re-derivation; FROZEN_COUNT is 926 after this block.
+ASM_LAG_FROZEN = {
+    'api/main.py': [
+        # _asm_run: lag = req.game if route == "connect" and req.step == "lag" else None
+        ('opener', 'str connect'),
+    ],
+}
+ASM_LAG_COUNT = 1
+for _k, _v in ASM_LAG_FROZEN.items():
+    FROZEN[_k] = list(FROZEN.get(_k, [])) + list(_v)
+FROZEN_COUNT = FROZEN_COUNT + ASM_LAG_COUNT
