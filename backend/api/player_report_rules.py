@@ -465,13 +465,15 @@ def log_refusal(found: bool, log_stored: bool, created_at, closed_at, now):
 def list_row(r, now) -> dict:
     """One row of the admin list from the list statement's columns. has_log
     applies log_readable, so a log past its day reads as no log here whether
-    or not its row is still stored."""
+    or not its row is still stored. details goes through log_redaction's rules
+    again, as clean_text applied them at the filing: a row filed before one of
+    the rules existed is served by it too."""
     return {
         "id": _plr_key(r["id"]),
         "created_at": utc_stamp(r["created_at"]),
         "status": r["status"],
         "reason": r["reason"],
-        "details": r["details"],
+        "details": _plr_redact.redact_credentials(r["details"]),
         "game_kind": r["game_kind"],
         "game_id": _plr_key(r["game_id"]),
         "game_ended_at": utc_stamp(r["game_ended_at"]),
