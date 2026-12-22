@@ -43,7 +43,7 @@ import card_evidence as _cev
 import combat_evidence as _cbev, combat_player_events as _cpe
 import review_rules as _review_rules
 import identity_clock_evidence as _ice
-import conn_ranges as _conn_ranges
+import conn_ranges as _conn_ranges, seen_play as _seen_play
 import build_manifest as _build_manifest   # standard library only: /health `build_manifest`
 import modlog as _modlog   # the moderator log's closed action list, labels and sentences (MODLOG-1)
 import discord_text as _dtext   # typed text in a Discord message the api composes (BOT-TEXT-ESCAPE-1)
@@ -8440,7 +8440,7 @@ async def health_check(db: AsyncSession = Depends(get_db)):
                               modlog_build=_MODLOG_BUILD, admin_overview_build=_ADMIN_OVERVIEW_BUILD, roster_owner_build=_ROSTER_OWNER_BUILD,
                               review_calibrate_build=_REVIEW_CALIBRATE_BUILD, qapply_build=_QAPPLY_BUILD, lfp_casual_build=_LFP_CASUAL_BUILD,
                               ban_sweep_build=_BAN_SWEEP_BUILD, ban_answers_build=_BAN_ANSWERS_BUILD, ban_record_build=_BAN_RECORD_BUILD,
-                              bot_text_build=_BOT_TEXT_BUILD, leave_free_build=_LEAVE_FREE_BUILD, query_text_build=_QUERY_TEXT_BUILD, storable_text_build=_STORABLE_TEXT_BUILD, cheat_tab_build=_CHEAT_TAB_BUILD, player_reports_build=_PLAYER_REPORTS_BUILD,
+                              bot_text_build=_BOT_TEXT_BUILD, leave_free_build=_LEAVE_FREE_BUILD, query_text_build=_QUERY_TEXT_BUILD, storable_text_build=_STORABLE_TEXT_BUILD, cheat_tab_build=_CHEAT_TAB_BUILD, player_reports_build=_PLAYER_REPORTS_BUILD, seen_play_build=_SEEN_PLAY_BUILD,
                               account_deletion_lock_build=_ACCOUNT_DELETION_LOCK_BUILD,
                               build_manifest=_build_manifest.health_word(),
                               review_eval=_review_rules.review_eval(),
@@ -8526,7 +8526,7 @@ async def health_check(db: AsyncSession = Depends(get_db)):
                               modlog_build=_MODLOG_BUILD, admin_overview_build=_ADMIN_OVERVIEW_BUILD, roster_owner_build=_ROSTER_OWNER_BUILD,
                               review_calibrate_build=_REVIEW_CALIBRATE_BUILD, qapply_build=_QAPPLY_BUILD, lfp_casual_build=_LFP_CASUAL_BUILD,
                               ban_sweep_build=_BAN_SWEEP_BUILD, ban_answers_build=_BAN_ANSWERS_BUILD, ban_record_build=_BAN_RECORD_BUILD,
-                              bot_text_build=_BOT_TEXT_BUILD, leave_free_build=_LEAVE_FREE_BUILD, query_text_build=_QUERY_TEXT_BUILD, storable_text_build=_STORABLE_TEXT_BUILD, cheat_tab_build=_CHEAT_TAB_BUILD, player_reports_build=_PLAYER_REPORTS_BUILD,
+                              bot_text_build=_BOT_TEXT_BUILD, leave_free_build=_LEAVE_FREE_BUILD, query_text_build=_QUERY_TEXT_BUILD, storable_text_build=_STORABLE_TEXT_BUILD, cheat_tab_build=_CHEAT_TAB_BUILD, player_reports_build=_PLAYER_REPORTS_BUILD, seen_play_build=_SEEN_PLAY_BUILD,
                               account_deletion_lock_build=_ACCOUNT_DELETION_LOCK_BUILD,
                               build_manifest=_build_manifest.health_word(),
                               review_eval=_review_rules.review_eval(),
@@ -11250,7 +11250,7 @@ async def submit_match(report: MatchReport, request: Request, db: AsyncSession =
         # ADVISORY, outside the frozen 7-field HMAC canonical, groups nothing
         # here — the report endpoint resolves sittings from this column only.
         session_uuid=report.session_uuid,
-        **_match_net_seat_values(report, reporter_is_p1),
+        **_match_net_seat_values(report, reporter_is_p1), **_seen_play.seenplay_columns(report, reporter_is_p1),
     )
     # Plain values for the duplicate answer, taken BEFORE anything can roll
     # back (a rollback expires every ORM object of this request).
@@ -85115,10 +85115,10 @@ _REPORT_1V1_SQL = """
            m.p1_damage_timeline, m.p2_damage_timeline,
            m.p1_end_stats, m.p2_end_stats,
            m.p1_bullets_fired, m.p1_bullets_hit, m.p1_blocks_activated, m.p1_blocks_successful,
-           m.p1_keys_pressed, m.p1_active_seconds, m.p1_damage_dealt, m.p1_deaths,
+           m.p1_keys_pressed, m.p1_active_seconds, m.p1_damage_dealt, m.p1_deaths, m.p1_seen_bullets_fired, m.p1_seen_bullets_hit, m.p1_seen_blocks_activated, m.p1_seen_blocks_successful, m.p1_seen_blocks_about,
            m.p1_deaths_boundary, m.p1_deaths_own_bullet,
            m.p2_bullets_fired, m.p2_bullets_hit, m.p2_blocks_activated, m.p2_blocks_successful,
-           m.p2_keys_pressed, m.p2_active_seconds, m.p2_damage_dealt, m.p2_deaths,
+           m.p2_keys_pressed, m.p2_active_seconds, m.p2_damage_dealt, m.p2_deaths, m.p2_seen_bullets_fired, m.p2_seen_bullets_hit, m.p2_seen_blocks_activated, m.p2_seen_blocks_successful, m.p2_seen_blocks_about,
            m.p2_deaths_boundary, m.p2_deaths_own_bullet,
            m.p1_xp_gained, m.p2_xp_gained,
            rs.rules AS rules,
@@ -85933,7 +85933,7 @@ async def _report_load_1v1(db, selector, key, cpid):
         games.append({
             "id": r["id"], "started_at": r["started_at"], "duration_s": r["duration_s"],
             "is_ranked": bool(r["is_ranked"]), "series_id": r["series_id"],
-            "rules": _rules_history(r["rules"]),
+            "rules": _rules_history(r["rules"]), "seen": _seen_play.seenplay_of_row(r),
             "point_times": r["point_times"], "point_timeline": r["point_timeline"],
             "slots": [
                 _report_slot(r["player1_id"], r["p1_rounds_won"], r["p1_points_total"],
@@ -93642,7 +93642,7 @@ async def _report_pstats_fit(db, stats, viewer, reader, cpid, mode, games, broad
     asked by the caller itself or by the broadcast seat naming a viewer
     (`broadcast`; the block comment above), one `pstats` part per participant
     attached after the fit, then report_play's `blk` and `aim2` parts in the
-    room that is left (they change neither `pstats` nor the games kept)."""
+    room that is left, then seen_play's `seen` parts (no step drops a game)."""
     envelope = _report_fit(envelope)
     if stats != "1" or (viewer is not None and not broadcast):
         return envelope
@@ -93670,8 +93670,8 @@ async def _report_pstats_fit(db, stats, viewer, reader, cpid, mode, games, broad
                                             unread=lambda why, mid=mid: print(f"[PSTATS-UNREAD] match {mid}: {why}"))
              for mid in kept}
     envelope = _session_stats.attach_pstats(envelope, parts, wire_bytes=_report_wire_bytes, max_bytes=_REPORT_MAX_BYTES)
-    return await _rplay.rplay_attach(db, envelope, mode, games, reader, cpid, records, max_bytes=_REPORT_MAX_BYTES,
-                                 wire_bytes=_report_wire_bytes)
+    envelope = await _rplay.rplay_attach(db, envelope, mode, games, reader, cpid, records, wire_bytes=_report_wire_bytes, max_bytes=_REPORT_MAX_BYTES)
+    return _seen_play.seenplay_attach(envelope, games, reader, cpid, live=_session_stats.pstats_live_id, max_bytes=_REPORT_MAX_BYTES, wire_bytes=_report_wire_bytes)
 
 
 # ── the session report's play figures build marker (SESSION-STATS-1) ─────────
@@ -94296,3 +94296,15 @@ _CHEAT_TAB_BUILD = 1
 # build before it, which has no such route.
 # At the end of the file, so that no line key of this module moves.
 _PLAYER_REPORTS_BUILD = 1
+
+
+# Release-train verification plumbing, not a design mechanism: the build
+# marker of R-009 (seen_play.py): a 1v1 report's five seen_* values are stored
+# in the ten columns of migration 449 and shown in the session report. This
+# build names those columns in every read and write of `matches`, so the
+# migration is on a box before this build is. Build identity only: no released
+# client sends the values, so nothing else a probe can read tells this build
+# from the one before it. A code constant, equal on both boxes by
+# construction, probed by the release train and read by nothing else (#306).
+# Reported on /health as `seen_play_build`; absent before it.
+_SEEN_PLAY_BUILD = 1

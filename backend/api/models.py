@@ -309,6 +309,20 @@ class Match(Base):
     p2_blocks_successful = Column(Integer, nullable=True)
     p2_keys_pressed = Column(Integer, nullable=True)
     p2_active_seconds = Column(Double, nullable=True)
+    # What the OTHER player's game counted about this side's player (migration
+    # 449, seen_play.py). Only the side that did not report has values; NULL =
+    # nobody counted, never 0. `about` = the block count can hold blocks the
+    # player did not press. Read by the session report and by nothing else.
+    p1_seen_bullets_fired = Column(Integer, nullable=True)
+    p1_seen_bullets_hit = Column(Integer, nullable=True)
+    p1_seen_blocks_activated = Column(Integer, nullable=True)
+    p1_seen_blocks_successful = Column(Integer, nullable=True)
+    p1_seen_blocks_about = Column(Boolean, nullable=True)
+    p2_seen_bullets_fired = Column(Integer, nullable=True)
+    p2_seen_bullets_hit = Column(Integer, nullable=True)
+    p2_seen_blocks_activated = Column(Integer, nullable=True)
+    p2_seen_blocks_successful = Column(Integer, nullable=True)
+    p2_seen_blocks_about = Column(Boolean, nullable=True)
     # Cumulative scoring timeline "p1Total:p2Total,..." (total = rounds*2+points)
     # in match-row p1/p2 orientation — drives the history score-hover graph.
     point_timeline = Column(String(512), nullable=True)

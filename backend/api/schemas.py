@@ -139,6 +139,30 @@ class MatchReport(BaseModel):
     opp_blocks_successful: int | None = Field(None, ge=0)
     opp_keys_pressed: int | None = Field(None, ge=0)
     opp_active_seconds: float | None = Field(None, ge=0, le=86400)
+    # R-009: what the reporter's game counted about the OTHER player while it
+    # ran, for an opponent whose own game sends nothing. Sent only for a counter
+    # that ran; `seen_blocks_about` is true when the block count can hold blocks
+    # the player did not press. Kept apart from opp_* on purpose: a non-zero
+    # opp_* value is read as proof that the opponent has the mod. Shown in the
+    # session report only (seen_play.py); all advisory, NOT in HMAC.
+    seen_bullets_fired: int | None = Field(None, ge=0, le=1_000_000)
+    seen_bullets_hit: int | None = Field(None, ge=0, le=1_000_000)
+    seen_blocks_activated: int | None = Field(None, ge=0, le=1_000_000)
+    seen_blocks_successful: int | None = Field(None, ge=0, le=1_000_000)
+    seen_blocks_about: bool | None = None
+
+    @field_validator("seen_bullets_fired", "seen_bullets_hit", "seen_blocks_activated",
+                     "seen_blocks_successful", "seen_blocks_about", mode="before")
+    @classmethod
+    def _seen_or_absent(cls, v, info):
+        """A bad side figure is dropped and the match report is taken: only a
+        whole number from 0 to 1,000,000 is a count, and only true or false is
+        an `about`. Everything else reads as absent, never as a refusal."""
+        if info.field_name == "seen_blocks_about":
+            return v if isinstance(v, bool) else None
+        whole = isinstance(v, int) and not isinstance(v, bool)
+        return v if whole and 0 <= v <= 1_000_000 else None
+
     point_timeline: str | None = Field(None, max_length=512)
     # July 21 — FPS/lag exploit telemetry (advisory anti-cheat, NOT in HMAC).
     # local_* = reporter's own counters; opp_* = sniffed off the opponent's
@@ -1613,6 +1637,12 @@ class HealthResponse(BaseModel):
     # code constant, equal on both roles by construction; probed by the
     # release train alone (#306). No default.
     player_reports_build: int
+    # seen_play_build: release-train verification plumbing, not a design
+    # mechanism (main._SEEN_PLAY_BUILD; 1 = this build stores a 1v1 report's
+    # seen_* values, migration 449, and shows them in the session report).
+    # Build identity only. A code constant, equal on both roles by
+    # construction; probed by the release train alone (#306). No default.
+    seen_play_build: int
     # ban_region_file: geo_region.file_word(): "absent" (no file staged),
     # "refused" (the staged one failed a check), the build month (YYYY-MM, UTC)
     # or "pending" (main._ban_region_word: not read within 0.5 s). Nothing of

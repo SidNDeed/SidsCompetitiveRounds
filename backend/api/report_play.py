@@ -392,7 +392,7 @@ def rplay_attach_parts(envelope, parts, head, *, max_bytes, wire_bytes):
 
 
 async def rplay_attach(db, envelope, mode, games, reader, cpid, records, *, max_bytes, wire_bytes):
-    """The route's last step with stats=1. `records` is what the combat loader
+    """The route's step after `pstats` with stats=1. `records` is what the combat loader
     returned for `pstats`, read once for both. The number of statements does not
     grow with the number of games: the seats statement for a 1v1 set, and when a
     ranked 1v1 game is shown the band's and the usual ranges', each only when
