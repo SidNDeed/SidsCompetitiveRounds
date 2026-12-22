@@ -11053,7 +11053,7 @@ async def submit_match(report: MatchReport, request: Request, db: AsyncSession =
     # sees active series only, so without this a result from such a sitting
     # found no series, made a fresh one and was paid.
     if await _pair_sitting_ended_by_ban(db, p1.id, p2.id, report.photon_room_id,
-                                        report.is_ranked):
+                                        report.is_ranked, report.session_uuid):
         _ban_gate_refused(request)
         raise HTTPException(status_code=409, detail="series_ended_by_ban")
     # Server-side ranked enforcement (bug #42). ranked_enabled defaults TRUE
@@ -11179,11 +11179,22 @@ async def submit_match(report: MatchReport, request: Request, db: AsyncSession =
             ), {"a": p1.id, "b": p2.id, "w": str(SERIES_REUSE_WINDOW_MIN)})).first()
             # Evidence rule 2 — opponent's mod is presence-LIVE right now.
             if _recent_series_evidence is not None or _presence_is_online(_opp_steam):
-                _via = "live series" if _recent_series_evidence is not None else "presence"
-                print(f"[MATCH] upgraded to ranked via {_via}: both mod users ranked-enabled, "
-                      f"client reported casual (race) (room={report.photon_room_id} "
-                      f"reporter={report.reported_by_steam_id})")
-                report.is_ranked = True
+                # A ranked game of a sitting the ban void ended is refused; what
+                # stands here is a report that says casual, from a room with no
+                # record, and the server cannot tell that sitting's late game
+                # from the first game of a new one. So it is not raised, and not
+                # refused either: recorded as the casual game it says it is.
+                if await _pair_sitting_ended_by_ban(
+                        db, p1.id, p2.id, report.photon_room_id, True, report.session_uuid):
+                    print(f"[MATCH] upgrade skipped: the pair's sitting was ended by a ban and "
+                          f"no newer series stands — kept casual (room={report.photon_room_id} "
+                          f"reporter={report.reported_by_steam_id})")
+                else:
+                    _via = "live series" if _recent_series_evidence is not None else "presence"
+                    print(f"[MATCH] upgraded to ranked via {_via}: both mod users ranked-enabled, "
+                          f"client reported casual (race) (room={report.photon_room_id} "
+                          f"reporter={report.reported_by_steam_id})")
+                    report.is_ranked = True
             else:
                 print(f"[MATCH] upgrade skipped: opponent {_opp_steam} not presence-live "
                       f"(mod not running) and no current-sitting series — kept casual "
@@ -11193,7 +11204,7 @@ async def submit_match(report: MatchReport, request: Request, db: AsyncSession =
     # client's word for the kind, and it is stricter for a ranked game. A game
     # the server itself made ranked above is asked again as what it is now.
     if _kind_raised and await _pair_sitting_ended_by_ban(
-            db, p1.id, p2.id, report.photon_room_id, True):
+            db, p1.id, p2.id, report.photon_room_id, True, report.session_uuid):
         _ban_gate_refused(request)
         raise HTTPException(status_code=409, detail="series_ended_by_ban")
 
@@ -52997,17 +53008,28 @@ _PAIR_SQL = ("((player1_id = :a AND player2_id = :b)"
              " OR (player1_id = :b AND player2_id = :a))")
 
 
-async def _pair_sitting_ended_by_ban(db, pid_a, pid_b, room, ranked: bool) -> bool:
+async def _pair_sitting_ended_by_ban(db, pid_a, pid_b, room, ranked: bool, stay=None) -> bool:
     """Whether a 1v1 report of this pair in `room` belongs to a sitting the ban
     void ended (FIX-2 class I a). ranked_series carries no room, so the
     sitting is resolved from the room's own binding, in this order:
 
       tournament room  bound to its bracket match's series (tournament_matches,
                        _TM_ROOM_MATCH_SQL): ended iff that series is.
-      a recorded game  of an ended series in this room: ended.
+      a recorded game  of an ended series: ended, when it is this game sent
+                       again (the same id) or a game of the same stay in the
+                       room (`stay`, the report's session_uuid, which the
+                       reporting client makes anew at each room entry). Not by
+                       the room's name: a private room's code is typed by the
+                       players and used again, and a later sitting under the
+                       same code is another room. `stay` is not signed; it can
+                       only add this refusal, and without it (an older client)
+                       the rules below answer.
       queue room       the room ledger (issued_room_regions, written only at
                        queue issuance for this pair): ended iff issued at or
-                       before the newest ban void V of the pair.
+                       before the newest ban void V of the pair. A report names
+                       its GAME, "{room}_{token}_r{rounds}", and the ledger the
+                       room, so the row is looked up under both names
+                       (_issued_room_candidates).
       private room     no binding: a RANKED report is ended iff no series of
                        the pair was created after V (preflight creates the new
                        sitting's series before its first game); a casual one
@@ -53032,13 +53054,17 @@ async def _pair_sitting_ended_by_ban(db, pid_a, pid_b, room, ranked: bool) -> bo
         if bound:
             return any(s in ids for s in bound if s)
         if (await db.execute(text(
-                "SELECT 1 FROM matches WHERE photon_room_id = :room"
-                " AND series_id = ANY(CAST(:ids AS uuid[])) LIMIT 1"),
-                {"room": room, "ids": ids})).first() is not None:
+                "SELECT 1 FROM matches WHERE series_id = ANY(CAST(:ids AS uuid[]))"
+                " AND (photon_room_id = :room OR session_uuid = CAST(:stay AS uuid)) LIMIT 1"),
+                {"room": room, "ids": ids,
+                 "stay": None if stay is None else str(stay)})).first() is not None:
             return True
+        rooms = _issued_room_candidates(room)
         issued = (await db.execute(text(
-            "SELECT issued_at FROM issued_room_regions WHERE room_name = :room AND " + _PAIR_SQL),
-            {"room": room, "a": pid_a, "b": pid_b})).scalar()
+            "SELECT issued_at FROM issued_room_regions"
+            " WHERE (room_name = :room_full OR room_name = :room_base) AND " + _PAIR_SQL),
+            {"room_full": rooms[0], "room_base": rooms[-1],
+             "a": pid_a, "b": pid_b})).scalar()
         if issued is not None:
             return not stamps or issued <= max(stamps)
     if not ranked:
