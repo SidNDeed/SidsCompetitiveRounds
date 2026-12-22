@@ -102,7 +102,7 @@ def test_d1_a_player_filtered_findings_read_records_its_default_limit_and_cursor
     body = _call("findings", "player=" + STEAM2, db)
     r, d = _row(db)
     assert body["limit"] == 50
-    want = {"days": 30, "limit": 50, "before": BEFORE_DEFAULT, "flags_only": 0, "cheat": None,
+    want = {"days": 30, "limit": 50, "before": BEFORE_DEFAULT, "flags_only": 0, "own_builds": 0, "cheat": None,
             "rule": None, "player": STEAM2}
     assert {k: d["asked"].get(k, "missing") for k in want} == want, d["asked"]
     assert d["asked"]["limit"] == body["limit"]

@@ -494,8 +494,8 @@ async def _seed_read(sm):
                 " WHERE created_at = NOW() AND affected_steam_ids = ARRAY[CAST(:p AS text)]"),
                 {"h": i, "p": p})
         await main._modlog_write(db, actor=m1, action="chat_mute", affected=[o], reason="insults")
-        await main._modlog_write(db, actor=m1, action="evidence_report", affected=[p],
-                                 details={"shape": "player"})
+        for word in ("evidence_report", "cheat_tab_read", "cheat_page_read"):
+            await main._modlog_write(db, actor=m1, action=word, affected=[p], details={"shape": "player"})
         await db.commit()
     return {"p": p, "o": o, "m1": m1, "m2": m2, "plan": plan}
 
@@ -583,8 +583,14 @@ async def check_filters(sm, w):
     assert (await _read(sm, player=p, since="2026-11-01T06:00:00Z"))["total"] == 6
     assert (await _read(sm, player=p, until="2026-11-01T06:00:00Z"))["total"] == 6
     reads = await _read(sm, player=p, include_reads=1)
-    assert reads["total"] == 13 and "evidence_report" in [c["action"] for c in reads["counts_by_action"]]
-    assert (await _read(sm, player=p, action="evidence_report"))["total"] == 1
+    kinds = ("evidence_report", "cheat_tab_read", "cheat_page_read")
+    assert reads["total"] == 15 and set(kinds) <= {c["action"] for c in reads["counts_by_action"]}
+    plain = await _read(sm, player=p)
+    assert plain["total"] == 12 and not set(kinds) & {c["action"] for c in plain["counts_by_action"]}
+    for word in kinds:
+        assert (await _read(sm, player=p, action=word))["total"] == 1, word
+    (row,) = (await _read(sm, player=p, action="cheat_tab_read"))["rows"]
+    assert (row["action_label"], row["sentence"]) == ("Cheats page read", "Read the Cheats page.")
 
 
 async def check_answer_shape(sm, w):

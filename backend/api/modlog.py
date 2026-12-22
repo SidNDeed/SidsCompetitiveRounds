@@ -16,7 +16,9 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 # word -> plain label. The words are exactly the ones the code writes, plus
-# the legacy word migration 028's comment names (reverse_match).
+# the legacy words no code writes any more: migration 028's comment names
+# reverse_match; cheat_page_read is the word of the Cheats web page, which
+# the page inside the mod replaced.
 ACTIONS: dict[str, str] = {
     # Bans
     "ban": "Ban",
@@ -79,13 +81,16 @@ ACTIONS: dict[str, str] = {
     "operator_key_issue": "Operator key issued",
     "operator_key_revoke": "Operator key revoked",
     "read_gate_mode": "Read gate mode set",
+    "own_test_build": "Our own test build",
     # Reads (not actions on a player; left out of the log unless asked for)
     "evidence_report": "Evidence report read",
+    "cheat_tab_read": "Cheats page read",
+    "cheat_page_read": "Cheats web page read",
 }
 
 # Rows that record a READ, not an action: the read leaves them out unless the
 # caller asks for them (include_reads, or the word in its action filter).
-READ_ACTIONS = frozenset({"evidence_report"})
+READ_ACTIONS = frozenset({"evidence_report", "cheat_tab_read", "cheat_page_read"})
 
 # The words whose records name no player (affected_steam_ids '{}'): a change
 # to the server or its content, a refused action, a rule-chosen or long list
@@ -94,7 +99,8 @@ READ_ACTIONS = frozenset({"evidence_report"})
 NAMES_NONE = frozenset({
     "alert_create", "alert_revoke", "ban_rate_blocked", "chat_lockdown",
     "chat_purge_channel", "chat_purge_user", "chat_spam_pattern", "chat_unmute_bridge", "item-artist",
-    "mail_broadcast", "operator_key_issue", "operator_key_revoke", "pc_snapshot", "pc_trade_review_params",
+    "mail_broadcast", "operator_key_issue", "operator_key_revoke", "own_test_build", "pc_snapshot",
+    "pc_trade_review_params",
     "read_gate_mode", "team_glicko_rebuild",
 })
 
@@ -457,6 +463,14 @@ def _sentence(word: str, details, ended=None) -> str:
     if word == "admin_remove":
         return ("Removed from the admin list. The account was deleted."
                 if d.get("cause") == "account_deleted" else "Removed from the admin list.")
+    if word == "own_test_build":
+        verb = "Removed a build from" if d.get("op") == "remove" else "Added a build to"
+        n = _num(d.get("finding"))
+        return f"{verb} the list of our own test builds" + (f" (finding {n})." if n else ".")
     if word == "evidence_report":
         return "Read an evidence report."
+    if word == "cheat_tab_read":
+        return "Read the Cheats page."
+    if word == "cheat_page_read":
+        return "Read the Cheats web page."
     return f"{label(word)}."

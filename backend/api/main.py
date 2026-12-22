@@ -28272,7 +28272,7 @@ async def admin_modlog(request: Request,
     text), since and until (ISO 8601), sort (time, action, actor), dir (asc,
     desc), limit (1 to 100, default 50), after (a row's `key`: the rows after
     that row in this sort and direction; 422 for a key this read did not make
-    for them), include_reads (the evidence report's read rows, left out
+    for them), include_reads (the rows of modlog.READ_ACTIONS, left out
     unless 1). There is no position paging.
     Answer: total (the records that match the filters, over all pages),
     counts_by_action [{action, label, count}] (count: the ACTIONS of that
