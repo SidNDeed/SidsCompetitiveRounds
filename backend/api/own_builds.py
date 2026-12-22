@@ -16,10 +16,10 @@ The states of one such finding (ob_state_of):
   unknown   no record of the game states a build id.
 
 Nothing here judges anything or changes a finding. The table is written only by
-ob_add() and ob_remove(), for the signed action of the Cheats tab. An answer never
-carries a whole build id: a caller gets the state, its words, whether the action
+ob_add() and ob_remove(), for the signed action of the Cheats tab. The tab's answers
+never carry a whole build id: a caller gets the state, its words, whether the action
 can apply, and the first digits of the builds that are ours (ob_block). The whole
-ids that a change moved go to the moderator log. A build comes onto the list only from a record
+ids that a change moved go to the moderator log, which an admin can read. A build comes onto the list only from a record
 of an account on the admin roster (ob_markable); once it is there, the account
 is not asked about again.
 
