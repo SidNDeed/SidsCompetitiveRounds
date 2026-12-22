@@ -13,6 +13,7 @@ from fastapi import HTTPException
 from fastapi.encoders import jsonable_encoder
 from starlette.requests import Request
 
+import admin_cheat_game as gm
 import admin_cheat_page as cp
 import admin_cheat_play as pl
 
@@ -34,7 +35,7 @@ async def answer_req(db, read, actor, req):
         if read == "findings":
             return await cp.build_findings(db, req, args=parsed[0])
         if read == "game":
-            return await cp.build_game(db, req, actor, args=parsed[0])
+            return await gm.cgp_with_play(db, await cp.build_game(db, req, actor, args=parsed[0]))
         if read == "play":
             return await pl.build_play(db, parsed[0])
         return await cp.build_player(db, req, actor, args=parsed[0])

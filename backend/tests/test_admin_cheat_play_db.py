@@ -258,6 +258,7 @@ def weighed(held, monkeypatch):
     monkeypatch.setattr(an, "AN_MIN_PLAYERS", 3)
     monkeypatch.setattr(an, "AN_MIN_VOLLEYS", 1)
     monkeypatch.setattr(pl, "PL_USUAL_MIN_FACED", 1)
+    monkeypatch.setattr(pl, "PL_ONE_LEAST", dict.fromkeys(pl.PL_ONE_LEAST, 1))
     monkeypatch.setattr(an, "_AN_CACHE", {})
     return held
 
@@ -303,7 +304,10 @@ def _usual_rows(live, now):
 def test_the_usual_share_of_blocks_over_the_players(weighed, live, play):
     now = pl._pl_cp._cp_now()
     rows = _usual_rows(live, now)
-    seen = {r["p"]: (int(r["faced"]), int(r["absorbed"])) for r in rows}
+    seen = {}                                   # one row per player and game
+    for r in rows:
+        n = seen.get(r["p"], (0, 0))
+        seen[r["p"]] = (n[0] + int(r["faced"]), n[1] + int(r["absorbed"]))
     # P: G1's newest record 11 / 3 (its older one, 600, is not read) and G2 5 / 0; the records of another room
     # (900), against a player who was not in G2 (800), of G4 and G5 (500 each) and of G0, sixty days ago (400),
     # are not read. O: what reached O in G1. One game each for the player of `told` and for S_LOST.
@@ -314,10 +318,16 @@ def test_the_usual_share_of_blocks_over_the_players(weighed, live, play):
     assert u == pl.pl_usual(rows) and (u["state"], u["min_faced"], u["days"]) == ("ok", 1, 60) and u["players"] >= 4
 
 
-def test_a_player_no_shot_is_recorded_for_starts_no_read_of_the_range(weighed, play):
-    n = len(weighed.stmts)
-    u = _play(weighed, steam=S_BARE)["blocking"]["usual"]
+def test_a_player_no_shot_is_recorded_for_is_held_against_no_range(weighed, play):
+    b = _play(weighed, steam=S_BARE)
+    u = b["blocking"]["usual"]
     assert (u["state"], u["reason"], u["players"], u["p50_share"]) == ("missing", "not_recorded", None, None)
+    # the ranges over single games are read for the list of games, and for a player without a game not at all
+    assert b["games_usual"]["block_share"]["state"] == "ok"
+    n = len(weighed.stmts)
+    pl._pl_an._AN_CACHE.clear()
+    b = _play(weighed, steam=S_NONE)
+    assert (b["games"], b["games_cut"], b["games_usual"]) == ([], False, None)
     assert _norm_src(pl.PL_USUAL_SQL) not in {_norm_run(s) for s in weighed.stmts[n:]}
 
 
@@ -548,5 +558,5 @@ def test_every_statement_of_the_two_modules_was_executed(weighed, play):
     _play(weighed)
     ran = {_norm_run(s) for s in weighed.stmts}
     mine = {n: v for m in (pl, an) for n, v in vars(m).items() if n.endswith("_SQL")}
-    assert len(mine) == 10, sorted(mine)
+    assert len(mine) == 14, sorted(mine)
     assert [n for n, s in mine.items() if _norm_src(s) not in ran] == []

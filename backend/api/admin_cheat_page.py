@@ -4613,7 +4613,7 @@ PLAYERS_SQL = """
 WITH """ + window_cte("m.id, m.player1_id, m.player2_id, m.photon_room_id, m.ended_at") + """,
 """ + BASE_CTES + """,
 f AS (SELECT f.id, f.rule_id, f.scope, f.domain, f.dedup_key, """ + details_cols() + """, f.flag_id, f.match_id,
-             m.player1_id, m.player2_id, m.photon_room_id room,
+             m.player1_id, m.player2_id, m.photon_room_id room, m.ended_at,
              """ + in_base_test("f.rule_id", "f.match_id") + """ in_base
         FROM seat_evidence_findings f JOIN m ON m.id = f.match_id
        WHERE f.rules_rev = CAST(:rev AS varchar)
@@ -4628,7 +4628,7 @@ gp AS (SELECT x.p, count(*) games FROM (
             AND """ + WINDOW_GAME + """) x
         GROUP BY x.p)
 SELECT f.id, f.rule_id, f.scope, f.domain, f.dedup_key, f.details, f.details_text, f.flag_id, f.match_id,
-       f.player1_id, f.player2_id, f.room, f.in_base,
+       f.player1_id, f.player2_id, f.room, f.ended_at, f.in_base,
        p1.steam_id s1, p1.display_name n1, p2.steam_id s2, p2.display_name n2,
        g1.games g1, g2.games g2
   FROM f
@@ -4640,16 +4640,20 @@ SELECT f.id, f.rule_id, f.scope, f.domain, f.dedup_key, f.details, f.details_tex
  LIMIT CAST(:scan AS int)"""
 
 
-def players_rows(rows, rules_by_id, orders, declared, limit):
+def players_rows(rows, rules_by_id, orders, declared, limit, day_list=()):
     """(the first `limit` players of `rows` (PLAYERS_SQL's) in the answer's
     order (players_order), how many players the rows hold). Words are made
-    for the players returned only."""
+    for the players returned only. `day_list`: the window's UTC days, oldest
+    first, that each player's `daily` counts the findings over."""
+    days_at = {d: i for i, d in enumerate(day_list)}
     acc = {}
     fires = fired_ids(rows, rules_by_id)
     check_games = {}          # rule id -> games where a finding of it names a player
     for r in rows:
         rule = rules_by_id.get(r["rule_id"])
         cheat = filed_cheat(declared, r["rule_id"])
+        ended = r.get("ended_at")
+        on_day = days_at.get(ended.astimezone(_dt.timezone.utc).date()) if ended is not None else None
         details = read_details(row_details(r))
         # the finding's about state; `state` stays the rule set's word (rules_words)
         about, marked, witness = "unknown", None, None
@@ -4665,8 +4669,12 @@ def players_rows(rows, rules_by_id, orders, declared, limit):
             a = acc.setdefault(str(pid), {"steam_id": s, "name": _cp_name(n),
                                           "games_played": int(games or 0), "games": set(),
                                           "findings": set(), "in_base": set(), "flags": set(), "by_cheat": {},
-                                          "classes": {}})
+                                          "classes": {}, "open_by_cheat": {}, "daily": [0] * len(day_list)})
             # R2 37: a finding counts once for a player, whatever the game's two columns hold
+            if r["id"] not in a["findings"]:
+                a["open_by_cheat"][cheat] = a["open_by_cheat"].get(cheat, 0) + 1
+                if on_day is not None:
+                    a["daily"][on_day] += 1
             a["findings"].add(r["id"])
             if r.get("in_base") is True:
                 a["in_base"].add(r["id"])
@@ -4691,6 +4699,10 @@ def players_rows(rows, rules_by_id, orders, declared, limit):
                          **_in_and_out(len(a["findings"]), len(a["in_base"])),
                          "by_cheat": {k: len(v) for k, v in sorted(a["by_cheat"].items(),
                                                                    key=lambda kv: CHEAT_KEYS.index(kv[0]))},
+                         # `by_cheat` counts games; these two count the row's `findings`, each once
+                         "open_by_cheat": [{"key": k, "findings": a["open_by_cheat"][k]} for k in CHEAT_KEYS
+                                           if k in a["open_by_cheat"]],
+                         "daily": a["daily"],
                          "by_check": a.get("by_check") or {}},
                         **split_games(a["classes"])))
     out.sort(key=players_order)
@@ -4719,10 +4731,11 @@ async def build_players(db, request, now=None):
     scan_capped = len(rows) > scan
     rows = rows[:scan]
     orders = await seat_orders(db, rows, rules_by_id)
-    players, found = await _cp_off_loop(players_rows, rows, rules_by_id, orders, declared, limit)
+    day_list = list(reversed(_day_list(days, now)))
+    players, found = await _cp_off_loop(players_rows, rows, rules_by_id, orders, declared, limit, day_list)
     body = {"generated_at": _ae._iso(now), "rules_state": state, "rules_rev": rev, "days": days,
             "own_builds": own_block(look, "left_out"), "sitting_checks_cut": len(cut),
-            "limit": limit, "scan_capped": scan_capped, "players": players,
+            "limit": limit, "scan_capped": scan_capped, "day_list": [d.isoformat() for d in day_list], "players": players,
             # rt T12, T26: two facts, apart. `players_total` is every eligible player the scan
             # found, and `more` says the list leaves out one of THEM; `scan_capped` says the scan
             # was cut, so there may be others it did not find

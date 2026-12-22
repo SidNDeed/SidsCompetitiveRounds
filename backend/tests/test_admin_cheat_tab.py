@@ -26,6 +26,7 @@ import json
 
 import pytest
 
+import admin_cheat_game as gm
 import admin_cheat_page as cp
 import admin_cheat_play as pl
 import admin_cheat_tab as tab
@@ -105,12 +106,16 @@ def door(monkeypatch):
             return {"made_up": read, "nested": {"n": [1, 2, 3]}}
         return build
 
+    async def with_play(d, body):               # the made-up body names no game to add the play of
+        return body
+
     monkeypatch.setattr(main, "ADMIN_HMAC_SECRET", SECRET)
     monkeypatch.setattr(main, "_is_admin_roster", roster)
     monkeypatch.setattr(main, "_is_banned", banned)
     monkeypatch.setitem(main.app.dependency_overrides, database.get_db, _get_db)
     for read in NAMES:
         monkeypatch.setattr(pl if read == "play" else cp, "build_" + read, recorder(read))
+    monkeypatch.setattr(gm, "cgp_with_play", with_play)
     return db, built
 
 

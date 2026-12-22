@@ -140,8 +140,8 @@ def _faced(*pairs):
 def test_the_usual_share_of_blocks_counts_each_player_once_and_is_missing_below_the_fixed_number(monkeypatch):
     monkeypatch.setattr(an, "AN_MIN_PLAYERS", 3)
     monkeypatch.setattr(pl, "PL_USUAL_MIN_FACED", 10)
-    # shares 0.1, 0.25 (of 400 shots: one player still) and 0.6; the fourth faced 9 shots, the fifth none
-    rows = _faced((1, 10), (100, 400), (6, 10), (9, 9), (0, 0))
+    # shares 0.1 (over two games), 0.25 (of 400 shots: one player still) and 0.6; the fourth faced 9 shots, the fifth none
+    rows = _faced((0, 4), (100, 400), (6, 10), (9, 9), (0, 0)) + [{"p": "0", "absorbed": 1, "faced": 6}]
     u = pl.pl_usual(rows)
     # places 0.2, 1 and 1.8 of the three: 0.1 + 0.2 * 0.15; 0.25; 0.25 + 0.8 * 0.35
     assert (u["state"], u["reason"], u["p10_share"], u["p50_share"], u["p90_share"]) == ("ok", None, 0.13, 0.25, 0.53)

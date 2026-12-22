@@ -361,6 +361,8 @@ def test_the_players_list_and_the_player_view_leave_them_out(loaded):
     loaded(_build_rule(), _plain_rule())
     world = _three_games()
     body = fa._run(cp.build_players(fa._DB(world), fa._Req(), now=NOW))
+    for p in body["players"]:                 # the row's two other counts of findings leave them out as `findings` does
+        assert sum(c["findings"] for c in p["open_by_cheat"]) == p["findings"], p
     assert {p["steam_id"]: p["findings"] for p in body["players"]} == {A1: 3, A2: 3}
     assert body["own_builds"]["words"] == "1 finding from our own test builds is not counted here."
     assert world.ran(cp.PLAYERS_SQL)[0]["own"] == [1]
