@@ -1,14 +1,17 @@
 """The limits of a started FFA sitting in which a player may come back
-(readmit_v1): its presence censuses are spaced by a floor under the client's
-own five seconds and do not count towards the writes cap, and the first `lag`
-of a game (a seat sat a point out) is taken outside that cap. Against a local
-PostgreSQL through cf_pg, one case schema per case; the clock is cf_asm's.
+(readmit_v1): a presence census under 3 s after the seat's last stored one is
+answered and not written, one under 1 s after the seat's last answer is
+refused before the lobby lock, none counts towards the writes cap, and the
+first `lag` of a game (a seat sat a point out) is taken outside that cap.
+Against a local PostgreSQL through cf_pg, one case schema per case; the clock
+is cf_asm's.
 
 Every assertion names its case in the first element of its message, as the
 other assembly tests do. The cap itself, in a sitting before its start, is
 S14 in test_ffa_assembly_pg.py.
 """
 
+import asyncio
 import os
 import random
 import sys
@@ -135,21 +138,158 @@ def test_one_seats_forty_minutes(monkeypatch):
     run_env(monkeypatch, body)
 
 
-def test_a_census_is_refused_only_under_the_floor(monkeypatch):
-    """AL2: 2 and 2.9 s after the last stored census the next answers 429 and
-    writes nothing; at 3.0 s, and at 4.9 s (a census sent on time that came
-    through faster than the one before it), it is stored."""
+async def _version(env, lob, slot):
+    """The seat row's version: a write that leaves every value as it was
+    moves it too."""
+    return await env.conn.fetchval(
+        "SELECT xmin::text FROM ffa_assembly_seats WHERE lobby_id = $1 AND slot = $2",
+        lob.lid, slot)
+
+
+async def _unwritten(env, lob, slot, t, tag):
+    """The seat's census at lobby age t answers 200 and writes nothing to its
+    row. Returns the answer."""
+    await env.at(lob, t)
+    before, version = await env.seat(lob, slot), await _version(env, lob, slot)
+    a = await _census_now(env, lob, slot, t)
+    after = await env.seat(lob, slot)
+    assert a.status == 200, (tag, t, a.status, a.body)
+    assert after == before, (tag + " row", t, A._changed(before, after))
+    assert await _version(env, lob, slot) == version, (tag + " no write", t)
+    return a
+
+
+def _timeless(a):
+    return {k: v for k, v in a.body.items() if k not in ("server_age_ms", "admit_left_ms")}
+
+
+def test_an_early_census_is_answered_and_not_written(monkeypatch):
+    """AL2: 2 and 2.9 s after the last stored census the next gets the answer
+    the stored one got, and nothing is written, `writes` and `census_at`
+    included; at 3.1 s, and at 4.9 s (a census sent on time that came through
+    faster than the one before it), it is stored."""
     async def body(env):
         lob = await R._rdm_lobby(env)
-        a = await _census(env, lob, SEAT, 100.0)
-        assert a.status == 200, ("AL2 first", a)
-        for t in (102.0, 102.9):
-            await env.at(lob, t)
-            await _refused(env, lob, SEAT, lambda: _census_now(env, lob, SEAT, t), "AL2 under the floor")
-        for t in (103.0, 107.9):
+        for at, later in ((100.0, 2.0), (120.0, 2.9)):
+            a = await _census(env, lob, SEAT, at)
+            assert a.status == 200 and a["status"] == "start_ok", ("AL2 first", at, a)
+            early = await _unwritten(env, lob, SEAT, at + later, "AL2 early")
+            assert _timeless(early) == _timeless(a), ("AL2 same answer", later, a, early)
+        for t in (140.0, 143.1, 148.0):
             a = await _census(env, lob, SEAT, t)
-            assert a.status == 200, ("AL2 from the floor on", t, a.status, a.body)
+            assert a.status == 200, ("AL2 on time", t, a.status, a.body)
             assert (await env.seat(lob, SEAT))["census_at"] == env.now, ("AL2 stored", t)
+    run_env(monkeypatch, body)
+
+
+def test_the_next_census_after_the_start_says_so(monkeypatch):
+    """AL6: seat 1's census is stored a second before another seat's `start`
+    is granted. Its next one comes 2 s after its last, is not written, and
+    its answer is the start."""
+    async def body(env):
+        lob = await env.lobby(4, admission=True, t=28.0)
+        await env.set_lobby(lob, readmit_v1=True)
+        await env.ready_all(lob, list(range(lob.n)))
+        a = await _census(env, lob, SEAT, 29.0)
+        assert a.status == 200 and a["status"] == "assembling", ("AL6 before the start", a)
+        await env.at(lob, 30.0)
+        a = await env.connect(lob, 0, "start")
+        assert a["status"] == "start_ok", ("AL6 granted", a)
+        await env.at(lob, 31.0)
+        before = await env.seat(lob, SEAT)
+        a = await _census_now(env, lob, SEAT, 31.0)
+        after = await env.seat(lob, SEAT)
+        assert a.status == 200 and a["status"] == "start_ok", ("AL6 told", a.status, a.body)
+        assert a["start_n"] == lob.n and len(a["granted"]) == lob.n, ("AL6 whole answer", a.body)
+        # What an early answer writes: the stamps of the first start_ok, while
+        # they are empty, and nothing else.
+        got = A._changed(before, after)
+        assert before["start_ok_at"] is None and "start_ok_at" in got, ("AL6 stamp", got)
+        assert got <= {"start_ok_at", "spawn_ok_at"}, ("AL6 nothing else", got)
+        # The next one on time is written.
+        a = await _census(env, lob, SEAT, 34.0)
+        assert a.status == 200 and (await env.seat(lob, SEAT))["census_at"] == env.now, \
+            ("AL6 stored", a)
+    run_env(monkeypatch, body)
+
+
+def test_a_loop_is_refused_before_the_lobby_lock(monkeypatch):
+    """AL7: another session holds the lobby row. Half a second after the
+    seat's last answer, a stored census's or an early one's, the next one
+    answers 429: it never came to the lock. One and a half seconds after it
+    the next one waits there until its time is spent (503, the control).
+    Neither writes anything."""
+    async def body(env):
+        lob = await R._rdm_lobby(env)
+        for t, stored, tag in ((100.0, True, "AL7 after a stored one"),
+                               (102.0, False, "AL7 after an early one")):
+            a = await _census(env, lob, SEAT, t)
+            assert a.status == 200, (tag, a)
+            assert ((await env.seat(lob, SEAT))["census_at"] == env.now) == stored, (tag, "stored")
+            for wait, want in ((0.5, 429), (1.5, 503)):
+                await env.at(lob, t + wait)
+                before = await env.seat(lob, SEAT)
+                conn, tr, _pid = await A._blocker(env, lob)
+                try:
+                    a = await _census_now(env, lob, SEAT, t + wait)
+                finally:
+                    await tr.rollback()
+                    await conn.close()
+                assert a.status == want, (tag, wait, a)
+                assert await env.seat(lob, SEAT) == before, (tag + " row", wait)
+        # Another seat's answers do not count for this one.
+        await env.at(lob, 110.0)
+        for slot in (SEAT, 2):
+            a = await _census_now(env, lob, slot, 110.0)
+            assert a.status == 200, ("AL7 each seat its own", slot, a)
+    run_env(monkeypatch, body)
+
+
+def test_two_censuses_of_one_seat_at_the_same_moment(monkeypatch):
+    """AL8: two are on their way at once and wait at the lobby lock together:
+    one is written; the other is answered without a write, or refused."""
+    async def body(env):
+        lob = await R._rdm_lobby(env)
+        await env.at(lob, 100.0)
+        written, real = [], main._asm_census_write
+
+        async def counted(*args, **kwargs):
+            written.append(1)
+            return await real(*args, **kwargs)
+        env.mp.setattr(main, "_asm_census_write", counted)
+        conn, tr, bpid = await A._blocker(env, lob)
+        try:
+            tasks = [asyncio.ensure_future(_census_now(env, lob, SEAT, 100.0)) for _ in (0, 1)]
+            assert await A._waiting_on(env, bpid) >= 1, "AL8 at the lock"
+            await asyncio.sleep(0.2)
+        finally:
+            await tr.rollback()
+            await conn.close()
+        got = sorted(a.status for a in await asyncio.gather(*tasks))
+        assert got in ([200, 200], [200, 429]), ("AL8 answers", got)
+        assert len(written) == 1, ("AL8 one written", len(written))
+        assert (await env.seat(lob, SEAT))["census_at"] == env.now, "AL8 stored"
+    run_env(monkeypatch, body)
+
+
+def test_the_marks_are_bounded_and_lost_marks_do_no_harm(monkeypatch):
+    """AL9: the process keeps one mark for each seat, at most
+    ASM_ANSWER_MARKS of them (the oldest goes) and none longer than a minute.
+    Without its mark (the api was restarted) a seat's next census goes to the
+    lock and is answered."""
+    async def body(env):
+        lob = await R._rdm_lobby(env)
+        env.mp.setattr(main, "ASM_ANSWER_MARKS", 3)
+
+        def marked():
+            return [lob.sids.index(sid) for lid, sid in main._ASM_LAST_ANSWERS if lid == lob.lid]
+        for t, slot, want in ((100.0, 0, [0]), (110.0, 1, [0, 1]), (120.0, 0, [1, 0]),
+                              (121.0, 2, [1, 0, 2]), (122.0, 3, [0, 2, 3]),
+                              (180.5, 3, [2, 3]), (300.0, 1, [1])):
+            a = await _census(env, lob, slot, t)
+            assert a.status == 200 and marked() == want, ("AL9 marks", t, slot, a.status, marked())
+        main._ASM_LAST_ANSWERS.clear()
+        await _unwritten(env, lob, 1, 300.4, "AL9 restarted")
     run_env(monkeypatch, body)
 
 
