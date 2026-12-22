@@ -273,9 +273,22 @@ def test_r11_res_sweep_production_settings_statements():
     # the 34 (ADMIN-OVERVIEW-1 part B above), at the lines they held on main
     # 98926126, and admin_overview.py is unchanged. The count moves from 34
     # to 38 for these four and no other reason.
+    # Judged, +1 (the usual ranges over single games, admin_cheat_play.
+    # PL_LIMIT_SQL): a transaction-local statement_timeout, its value bound
+    # as milliseconds the module computes from what is left of the read's
+    # deadline, never a request input. _pl_one_run sends it before each of
+    # the ranges' three statements and pl_games_usual once after them, with
+    # the page's own CP_STATEMENT_TIMEOUT_MS, all inside one savepoint, the
+    # last read of its page. Its callers are the Cheats tab's play and game
+    # reads (begin_snapshot's transaction) and the session report's
+    # rplay_usual; none commits after it, so the setting ends at the
+    # session's close, and at the savepoint's rollback when a statement
+    # fails. statement_timeout is a literal name with a pg_settings row,
+    # already measured, so `names` does not move. The count moves from 38 to
+    # 39 for this one and no other reason.
     assert names == {"lock_timeout", "statement_timeout",
                      "idle_in_transaction_session_timeout", "synchronous_commit"}, names
-    assert len(got) == 38, got
+    assert len(got) == 39, got
     assert [sql for _w, sql in got if "'statement_timeout', :st," in sql] == [
         "SELECT set_config('lock_timeout', :lt, true), "
         "set_config('statement_timeout', :st, true)"], got
