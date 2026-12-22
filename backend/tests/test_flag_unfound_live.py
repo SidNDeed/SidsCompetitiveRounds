@@ -564,12 +564,12 @@ class _SlowDayRS(_DayRS):
 
 
 def test_a_second_reading_that_is_too_slow_costs_no_finding_of_a_day(live, pair, monkeypatch):  # noqa: F811
-    """The rule's new finding is stored, and the older one is marked without a rule set: nobody can say that the check
-    finds nothing there. When the reading is done in time, the mark names the rule set."""
+    """The rule's new finding is stored and posted, and the older one is marked without a rule set: nobody can say that
+    the check finds nothing there. When the reading is done in time, the mark names the rule set."""
     monkeypatch.setattr(se, "JUDGING_STATEMENT_MS", 1000)
     monkeypatch.setitem(se._SITTINGS_RAN, "at", None)
     monkeypatch.setitem(se.LEVELS_OPEN, "sitting.made_up", {"level": 1})
-    rule = types.SimpleNamespace(id="r478d002", scope="sitting", effect="flag", post=False,
+    rule = types.SimpleNamespace(id="r478d002", scope="sitting", effect="flag", post=True, post_since=None,
                                  sitting=(types.SimpleNamespace(name="sitting.made_up"), {"window_days": 7}))
     lo, hi = pair.lo, pair.hi
     today = datetime.now(timezone.utc).date()
@@ -586,16 +586,57 @@ def test_a_second_reading_that_is_too_slow_costs_no_finding_of_a_day(live, pair,
         for wait in (5.0, 0.0):
             rs.wait = wait
             stats = await se.sitting_pass(sm, types.SimpleNamespace(ruleset=rs))
-            rows = await _rows(sm, "SELECT dedup_key, rules_rev, unfound_rev, unfound_at FROM seat_evidence_findings "
-                                   "WHERE rule_id = :r", r=rule.id)
+            rows = await _rows(sm, "SELECT dedup_key, rules_rev, unfound_rev, unfound_at, flag_id "
+                                   "FROM seat_evidence_findings WHERE rule_id = :r", r=rule.id)
             out.append((stats, {r["dedup_key"]: r for r in rows}))
         return out
     (slow, first), (fast, second) = live.run(go())
     assert (slow["evaluated"], slow["fired"], slow["rule_errors"]) == (1, 1, 1), slow
     assert first[new]["rules_rev"] == REVS[1] and first[new]["unfound_at"] is None
+    assert first[new]["flag_id"] is not None
     assert first[old]["unfound_at"] is not None and first[old]["unfound_rev"] is None
     assert (fast["evaluated"], fast["fired"], fast["rule_errors"]) == (1, 1, 0), fast
     assert (second[old]["rules_rev"], second[old]["unfound_rev"]) == (REVS[0], REVS[1])
+
+
+def test_a_second_reading_that_failed_is_not_tried_again_in_the_same_run(live, pair, monkeypatch):  # noqa: F811
+    """Two things ask for the reading: the day found again names one player and its stored finding names the other, and
+    an older flagged day is not found. The first asking fails, and that answer stands for both: the other player's item
+    is kept, and the older day is marked without a rule set."""
+    monkeypatch.setattr(se, "JUDGING_STATEMENT_MS", 1000)
+    monkeypatch.setitem(se._SITTINGS_RAN, "at", None)
+    monkeypatch.setitem(se.LEVELS_OPEN, "sitting.made_up", {"level": 1})
+    rule = types.SimpleNamespace(id="r478d003", scope="sitting", effect="flag", post=False,
+                                 sitting=(types.SimpleNamespace(name="sitting.made_up"), {"window_days": 7}))
+    lo, hi = pair.lo, pair.hi
+    today = datetime.now(timezone.utc).date()
+    old, new = ("%s|%s|%s" % (lo, hi, (today - timedelta(days=n)).isoformat()) for n in (2, 1))
+    asked = []
+
+    class Counted(_SlowDayRS):
+        def sitting_statement(self, *a):
+            asked.append(a)
+            return super().sitting_statement(*a)
+
+    async def on(*_a, **_k):
+        return "1"
+    monkeypatch.setattr(se, "setting", on)
+
+    async def go():
+        sm = live.sm
+        _fid, mid = await _by_hand(sm, "seat", lo, hi, rule.id, REVS[0], scope="sitting", dedup=old)
+        await _by_hand(sm, "seat", lo, hi, rule.id, REVS[1], scope="sitting", dedup=new,
+                       evidence='{"items": [{"n": 1, "subject_is_lo": false}]}')
+        stats = await se.sitting_pass(sm, types.SimpleNamespace(ruleset=Counted(REVS[1], rule, old, new, mid)))
+        rows = await _rows(sm, "SELECT dedup_key, details, unfound_rev, unfound_at FROM seat_evidence_findings "
+                               "WHERE rule_id = :r", r=rule.id)
+        return stats, {r["dedup_key"]: r for r in rows}
+    stats, got = live.run(go())
+    assert len(asked) == 2                                    # the rule's own reading, and one with the levels open
+    assert (stats["evaluated"], stats["fired"], stats["rule_errors"]) == (1, 1, 1), stats
+    assert [i["subject_is_lo"] for i in se._jsonv(got[new]["details"])["items"]] == [True, False]
+    assert got[new]["unfound_at"] is None
+    assert got[old]["unfound_at"] is not None and got[old]["unfound_rev"] is None
 
 
 # -- the migration -------------------------------------------------------------------------------

@@ -265,8 +265,8 @@ WORDS = (
     ("b4.game.records", "card records of the game", "count"),
     ("b4.game.paired", "whether both players sent a card record (1 yes, 0 no)", None),
     ("b4.pair.n", "hands both players recorded under the same view id", "count"),
-    ("b4.pair.unpair", "hands that could not be paired: recorded by one player only, or without the same "
-     "view id", "count"),
+    ("b4.pair.unpair", "hands that could not be paired: recorded by one player only, recorded twice by one "
+     "player, or without the same view id", "count"),
     ("b4.sc.norule", "cards marked as shared in a series without Same Cards", "count"),
     ("b4.sc.open", "Same Cards opening cards that differ between the two players", "count"),
     ("b4.sc.k", "later Same Cards cards that differ between the two players without a reason", "count"),

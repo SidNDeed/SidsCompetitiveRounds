@@ -474,10 +474,11 @@ MEASURES = (
      "count"),
     ("b4.game.records", "card records of the game", "count"),
     ("b4.game.paired", "whether both players sent a card record (1 yes, 0 no)", None),
-    # a hand pairs by its deal and the same view id in both records (card_measures.card_view)
+    # a hand pairs by its deal and the same view id in both records, each of which states it once
+    # (card_measures.card_view)
     ("b4.pair.n", "hands both players recorded under the same view id", "count"),
-    ("b4.pair.unpair", "hands that could not be paired: recorded by one player only, or without the same "
-     "view id", "count"),
+    ("b4.pair.unpair", "hands that could not be paired: recorded by one player only, recorded twice by one "
+     "player, or without the same view id", "count"),
     ("b4.pair.phase", "the number of the pick phase both players recorded", None),
     ("b4.pair.deal", "which deal of its pick phase both players recorded", None),
     ("b4.pair.slot", "cards of one hand that differ between the two records", "count"),

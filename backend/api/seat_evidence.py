@@ -1193,7 +1193,8 @@ async def sitting_pass(session_factory, state=None) -> dict:
     error of the second reading of the window (_sitting_judged) costs only what
     that reading was asked for: the findings are stored all the same, and the
     marks of this run name no revision. now() is one instant for the whole
-    transaction, so the statement and the removal mean the same days. The days are the window's less one: the window opens in
+    transaction, so the statement and the removal mean the same days.
+    The days are the window's less one: the window opens in
     the middle of its oldest day, so a sitting on that day is neither judged nor
     removed, and its finding stands as last judged until the purge. A posted
     finding is never removed: one on those days that the statement did not return is marked, with

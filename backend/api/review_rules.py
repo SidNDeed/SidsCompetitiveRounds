@@ -148,7 +148,8 @@ def _framed(domain: bytes, files: dict) -> str:
 
 class RefusedForNow(Refused):
     """A refusal that says nothing about the revision: the time ran out, or a
-    file could not be read. refresh_rules asks the same load again later."""
+    file could not be read or changed while it was read. refresh_rules asks the
+    same load again later."""
 
 
 def _check_time(deadline):
@@ -261,7 +262,7 @@ def _read_verified(path: str, ident: tuple, size: int, cap: int) -> bytes:
         fs = os.fstat(fd)
         if (not stat.S_ISREG(fs.st_mode) or _reparse(fs) or (fs.st_dev, fs.st_ino) != ident
                 or fs.st_size != size):
-            raise Refused("inventory", "file changed before read")
+            raise RefusedForNow("inventory", "file changed before read")
         chunks, left = [], cap + 1
         while left > 0:
             b = os.read(fd, left)
@@ -275,7 +276,7 @@ def _read_verified(path: str, ident: tuple, size: int, cap: int) -> bytes:
     finally:
         os.close(fd)
     if len(data) > cap or len(data) != size:
-        raise Refused("inventory", "file changed while read")
+        raise RefusedForNow("inventory", "file changed while read")
     return data
 
 

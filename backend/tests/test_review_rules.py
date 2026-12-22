@@ -725,9 +725,20 @@ def test_l3_a_file_changed_between_admission_and_read_is_refused(tmp_path, monke
                     f.write(b" ")
         return real(path, ident, size, cap)
     monkeypatch.setattr(rr, "_read_verified", swap)
-    with pytest.raises(rr.Refused) as e:
+    with pytest.raises(rr.RefusedForNow) as e:                    # and so it is loaded again later
         rr.load_dir(rdir)
     assert e.value.cls == "inventory" and "changed" in str(e.value)
+
+
+def test_l3_a_file_cut_short_while_it_is_read_is_refused_for_now(tmp_path, monkeypatch):
+    p = tmp_path / "plain.txt"
+    p.write_bytes(b"abc")
+    ident, size = _planned(str(p))
+    with monkeypatch.context() as m:
+        m.setattr(rr.os, "read", lambda _fd, _n: b"")
+        with pytest.raises(rr.RefusedForNow) as e:
+            rr._read_verified(str(p), ident, size, 64)
+    assert str(e.value) == "inventory: file changed while read"
 
 
 # -- round 2 L3: every platform reads through a NON-FOLLOWING handle ---------------

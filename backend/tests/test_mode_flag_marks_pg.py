@@ -126,8 +126,10 @@ def test_the_opponents_check_answers_only_with_the_opponents_counts(
 
 
 @both
-def test_a_failed_check_marks_nothing(world, make_state, posting, monkeypatch, mode):  # noqa: F811
-    """At its statement, or at the second one over the same days."""
+def test_a_failed_check_marks_nothing_and_a_failed_second_reading_names_no_rule_set(
+        world, make_state, posting, monkeypatch, mode):  # noqa: F811
+    """A check that fails at its own statement leaves everything as it was. One that fails at the second statement over
+    the same days was judged: the day it no longer finds is marked, and nobody says that nothing is found there."""
     st = make_state(mk.hit_rule(mode, post=True))
     one = _raised(world, mode, st)
     _hits(world, mode, "C", 20)
@@ -140,16 +142,46 @@ def test_a_failed_check_marks_nothing(world, make_state, posting, monkeypatch, m
                 raise RuntimeError("made up")
             return real(self, rule)
         return statement
-    for n in (1, 2):
+    for n, marked in ((1, False), (2, True)):
         del calls[:]
         monkeypatch.setattr(rr.Ruleset, "mode_statement", fails_at(n))
         out = world.run_pass(st)
-        assert (out["rule_errors"], len(calls)) == (1, n), out
-        assert world.findings() == [one]
+        assert (out["evaluated"], out["rule_errors"], len(calls)) == (int(marked), 1, n), out
+        (two,) = world.findings()
+        assert (two["unfound_at"] is not None, two["unfound_rev"]) == (marked, None)
+        assert {k: two[k] for k in TIMES} == {k: one[k] for k in TIMES}
     del calls[:]
     monkeypatch.setattr(rr.Ruleset, "mode_statement", fails_at(0))        # control: it fails nowhere
     assert world.run_pass(st)["rule_errors"] == 0 and len(calls) == 2
     assert world.findings()[0]["unfound_rev"] == st.ruleset.rev
+
+
+@both
+def test_a_second_reading_that_takes_all_the_time_left_costs_no_new_finding(
+        world, make_state, posting, monkeypatch, mode):  # noqa: F811
+    """The second statement would run past the end of the step. The day the same run found is stored and posted, and the
+    older one is marked without a rule set."""
+    st = make_state(mk.hit_rule(mode, post=True))
+    one = _raised(world, mode, st)
+    _hits(world, mode, "C", 20)
+    _count(world, mode, 6, "C", "bullets_hit", 60)                # another day is the high one now
+    real, calls = rr.Ruleset.mode_statement, []
+
+    def statement(self, rule):
+        calls.append(rule.id)
+        if len(calls) == 1:
+            return real(self, rule)
+        return "SELECT pg_sleep(60), CAST(:days_back AS int), CAST(:margin AS float), CAST(:z AS float)", {}
+    monkeypatch.setattr(rr.Ruleset, "mode_statement", statement)
+    out = world.run_pass(st, end=me._clock() + me.KEEP_S + 3)
+    assert len(calls) == 2
+    assert (out["evaluated"], out["fired"], out["rule_errors"], out["cut"]) == (1, 1, 1, 0), out
+    found = {f["id"]: f for f in world.findings()}
+    old = found.pop(one["id"])
+    (new,) = found.values()
+    assert new["dedup_key"].endswith("|" + str(world.day(6)))
+    assert new["flag_id"] is not None and new["unfound_at"] is None
+    assert old["unfound_at"] is not None and old["unfound_rev"] is None
 
 
 @both
