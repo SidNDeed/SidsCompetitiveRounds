@@ -319,6 +319,11 @@ CENSUS = {
     ('POST', '/api/v1/matches/identity-clock-evidence'): (NOT, 'gameplay', ()),  # main.submit_identity_clock_evidence
     ('POST', '/api/v1/matches/macro-evidence'): (NOT, 'gameplay', ()),  # main.submit_macro_evidence
     ('POST', '/api/v1/matches/seat-evidence'): (NOT, 'gameplay', ()),  # main.submit_seat_evidence
+    ('POST', '/api/v1/matches/team-evidence/card'): (NOT, 'gameplay', ()),  # main.submit_team_card_evidence
+    ('POST', '/api/v1/matches/team-evidence/combat'): (NOT, 'gameplay', ()),  # main.submit_team_combat_evidence
+    ('POST', '/api/v1/matches/team-evidence/identity-clock'): (NOT, 'gameplay', ()),  # main.submit_team_identity_clock_evidence
+    ('POST', '/api/v1/matches/team-evidence/movement'): (NOT, 'gameplay', ()),  # main.submit_team_movement_evidence
+    ('POST', '/api/v1/matches/team-evidence/seat'): (NOT, 'gameplay', ()),  # main.submit_team_seat_evidence
     ('GET', '/api/v1/mod-version'): (NOT, 'read', ()),  # main.get_mod_version
     ('GET', '/api/v1/mod/check/{steam_id}'): (NOT, 'read', ()),  # main.check_player_registered
     ('POST', '/api/v1/mod/toggle-ranked/{steam_id}'): (NOT, 'own', ()),  # main.toggle_ranked

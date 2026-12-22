@@ -120,6 +120,14 @@ ROUTES = {
                "rec": "ice_parse_record", "store": "ice_store_record"},
               "identity_clock_evidence_off"),
 }
+# The five team kinds (team_evidence, one shared intake): census word -> route.
+# The scenario tests above patch the four 1v1 modules' own steps; the team
+# routes' answers are held by test_team_evidence_pg.py.
+TEAM_ROUTES = {"teamseat": "submit_team_seat_evidence", "teamcard": "submit_team_card_evidence",
+               "teamcombat": "submit_team_combat_evidence",
+               "teamident": "submit_team_identity_clock_evidence",
+               "teammove": "submit_team_movement_evidence"}
+ALL_ROUTE_NAMES = {**{k: v[0] for k, v in ROUTES.items()}, **TEAM_ROUTES}
 REF = se.EvidenceRefused
 
 # scenario -> (what the patched module does, expected (status, counted field) or None)
@@ -593,7 +601,7 @@ def test_p1_the_routes_only_leave_the_field():
     function but _evc_leave, awaits none, and calls nothing unresolved."""
     nm = _names()
     names = _route_names()
-    assert sorted(names) == sorted(ROUTES) and all(names[k] == ROUTES[k][0] for k in ROUTES)
+    assert names == ALL_ROUTE_NAMES
     for kind, name in names.items():
         assert _census_reach(nm, name) == ({"_evc_leave"}, set(), []), (kind, name)
 
@@ -643,12 +651,46 @@ _SEAT_401 = ('        return _evc_leave(request, JSONResponse(status_code=401, '
              'content={"detail": "seat_session"}))')
 
 
+_SEAT_401_OWNERS = ("submit_seat_evidence", "submit_card_evidence", "submit_combat_evidence",
+                    "submit_identity_clock_evidence", "_team_evidence_intake")
+
+
+def _seat_401_returns(src):
+    """{owner: [line, ...]} of every return statement, in the syntax tree, whose value is the 401 answer of
+    _SEAT_401, by the top-level function that holds it. A comment or a string that spells the line is no
+    statement and is not counted."""
+    want = ast.dump(ast.parse(_SEAT_401.strip()[len("return "):], mode="eval").body)
+    found = {}
+    for top in ast.parse(src).body:
+        if isinstance(top, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for n in ast.walk(top):
+                if isinstance(n, ast.Return) and n.value is not None and ast.dump(n.value) == want:
+                    found.setdefault(top.name, []).append(n.lineno)
+    return found
+
+
 def _in_the_seat_route(src, line):
-    """`line` put before submit_seat_evidence's 401 answer (the first of the
-    four routes' identical 401 lines)."""
-    assert src.count(_SEAT_401) == 4
-    i = src.index(_SEAT_401)
-    return src[:i] + line + src[i:]
+    """`line` put before submit_seat_evidence's 401 answer. The 401 answer is
+    one return statement in each of five owners: the four 1v1 routes and the
+    team intake, _team_evidence_intake, which answers a missing session the
+    same way."""
+    found = _seat_401_returns(src)
+    assert {k: len(v) for k, v in found.items()} == {k: 1 for k in _SEAT_401_OWNERS}, found
+    lineno = found["submit_seat_evidence"][0]
+    lines = src.splitlines(keepends=True)
+    assert lines[lineno - 1] == _SEAT_401 + "\n", lines[lineno - 1]
+    return "".join(lines[:lineno - 1]) + line + "".join(lines[lineno - 1:])
+
+
+def test_the_401_census_counts_statements_not_text():
+    """Control of the census: a 401 return kept only as a comment, beside a
+    rewritten return, is not counted, and a second 401 return in one owner is
+    counted twice."""
+    body = _SEAT_401.strip()
+    src = ("async def submit_seat_evidence(request):\n    if x:\n" + "    " + _SEAT_401 + "\n"
+           "async def _team_evidence_intake(request):\n    if x:\n        # " + body + "\n"
+           "        return None\n    if y:\n" + "    " + _SEAT_401 + "\n    if z:\n" + "    " + _SEAT_401 + "\n")
+    assert _seat_401_returns(src) == {"submit_seat_evidence": [3], "_team_evidence_intake": [9, 11]}
 
 
 def _seat_and_card(src):
@@ -1157,9 +1199,19 @@ def test_b5_the_four_routes_write_only_through_their_store():
     for kind, (route, _attr, _n, _o) in ROUTES.items():
         src = sources[route]
         assert "INSERT" not in src and "UPDATE" not in src and "db.add" not in src, route
-        assert src.count("return _evc_leave(request, ") == 5, route
-        assert src.count('_evc_leave(request, field="internal")') == 1, route
-        assert src.count("except HTTPException:") == 1, route
+        # counted as statements in the syntax tree (a comment that spells one is not counted)
+        tree = ast.parse(src)
+        leaves = [n for n in ast.walk(tree) if isinstance(n, ast.Return) and isinstance(n.value, ast.Call)
+                  and getattr(n.value.func, "id", None) == "_evc_leave" and n.value.args
+                  and getattr(n.value.args[0], "id", None) == "request"]
+        assert len(leaves) == 5, (route, [n.lineno for n in leaves])
+        internal = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and getattr(n.func, "id", None) == "_evc_leave"
+                    and [ast.unparse(a) for a in n.args] == ["request"]
+                    and [ast.unparse(k) for k in n.keywords] == ["field='internal'"]]
+        assert len(internal) == 1, route
+        handlers = [h for h in ast.walk(tree) if isinstance(h, ast.ExceptHandler)
+                    and isinstance(h.type, ast.Name) and h.type.id == "HTTPException"]
+        assert len(handlers) == 1, route
     assert main._EVC_FLUSH_SQL.count("INSERT INTO evidence_refusal_daily ") == 1
 
 
@@ -1173,7 +1225,13 @@ def test_b5_each_kind_names_its_route_by_path():
         hits = [r for r in main.app.routes if getattr(r, "path", None) == path
                 and "POST" in getattr(r, "methods", ())]
         assert len(hits) == 1 and hits[0].endpoint is getattr(main, route), (kind, path)
-    assert sorted(main._EVC_PATH_KINDS.values()) == sorted(ROUTES)
+    assert sorted(main._EVC_PATH_KINDS.values()) == sorted(ALL_ROUTE_NAMES)
+    for kind, route in TEAM_ROUTES.items():
+        mod, path, parsers = main._EVC_KINDS[kind]
+        assert mod is main._tev and parsers, kind
+        hits = [r for r in main.app.routes if getattr(r, "path", None) == path
+                and "POST" in getattr(r, "methods", ())]
+        assert len(hits) == 1 and hits[0].endpoint is getattr(main, route), (kind, path)
 
 
 # -- the day the flush proofs name ------------------------------------------------------

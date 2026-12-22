@@ -1082,13 +1082,7 @@ PATH_OR_QUERY = {
 def test_real_what_reads_a_path_or_a_query_by_hand_is_known_and_holds_it():
     """A new reader fails here until it is named above. Those that take a value refuse such text by themselves. No
     route declares a cookie, or a model of its query: the edge would not see their names."""
-    readers = set()
-    for name in sorted(os.listdir(API_DIR)):
-        if name.endswith(".py") and name != "storable_text.py":
-            with open(os.path.join(API_DIR, name), encoding="utf-8") as fh:
-                src = fh.read()
-            for hit in re.finditer(r"request\.(?:query_params|path_params|url|cookies)\b|parse_qs|\bunquote|\bCookie\(", src):
-                readers.add((name, re.findall(r"^(?:async )?def (\w+)", src[:hit.start()], re.M)[-1]))
+    readers = _hand_readers(is_read=_is_path_or_query_read)
     assert readers == set(PATH_OR_QUERY)
     report, page = main._admin_evidence, types.SimpleNamespace(query_params=QueryParams("page=1%00"))
     for refuses in (lambda: report._aer_int(page, "page", 1, 1, 10 ** 6), lambda: report._aer_ident("ab12cd34ef5\x00"),
@@ -1133,6 +1127,7 @@ HAND_READERS = {
     ("main.py", "_pc_batch_body"): "STX_OWN_BODY",
     ("main.py", "bridge_stream_chat"): "STX_OWN_BODY",
     ("main.py", "_sev_claimed_seat"): "STX_OWN_BODY",
+    ("main.py", "_tev_claimed_seat"): "STX_OWN_BODY",
     ("main.py", "admin_register_card_census"): "STX_OWN_BODY",
     ("player_reports.py", "_read_body"): "STX_OWN_BODY",
     ("main.py", "pc_motion_upload"): "no JSON: its own type alone, a body of bytes",
@@ -1140,17 +1135,64 @@ HAND_READERS = {
 }
 
 
+def _is_body_read(node):
+    """A call `request.body()`, `.json()`, `.form()` or `.stream()`, in the syntax tree (so any spacing): the
+    stream counts wherever it goes, iterated in place or handed to a helper that reads it (_tev_claimed_seat
+    hands it to team_evidence.read_body, which caps it)."""
+    import ast
+    return (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+            and node.func.attr in ("body", "json", "form", "stream")
+            and isinstance(node.func.value, ast.Name) and node.func.value.id == "request")
+
+
+def _is_path_or_query_read(node):
+    """In the syntax tree: `request.query_params`, `.path_params`, `.url` or `.cookies`; a name or attribute
+    that holds `parse_qs` or begins `unquote` (the text scan's `parse_qs` and `\\bunquote`); a call of
+    `Cookie(...)`. An import line alone reads nothing and is not counted; the name's use is."""
+    import ast
+    if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "request" \
+            and node.attr in ("query_params", "path_params", "url", "cookies"):
+        return True
+    word = node.id if isinstance(node, ast.Name) else node.attr if isinstance(node, ast.Attribute) else None
+    if word is not None and ("parse_qs" in word or word.startswith("unquote")):
+        return True
+    return isinstance(node, ast.Call) and (getattr(node.func, "id", None) or getattr(node.func, "attr", None)) == "Cookie"
+
+
+def _hand_readers(sources=None, is_read=None):
+    """(file, top-level function) for every body read of the api (or every node `is_read` names); a read
+    outside any top-level function is owned by `<module>` (so it can never hide under a neighbour's name)."""
+    import ast
+    is_read = is_read or _is_body_read
+    readers = set()
+    if sources is None:
+        sources = {}
+        for name in sorted(os.listdir(API_DIR)):
+            if name.endswith(".py") and name != "storable_text.py":
+                with open(os.path.join(API_DIR, name), encoding="utf-8") as fh:
+                    sources[name] = fh.read()
+    for name, src in sources.items():
+        for top in ast.parse(src).body:
+            owner = top.name if isinstance(top, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) else "<module>"
+            if any(is_read(n) for n in ast.walk(top)):
+                readers.add((name, owner))
+    return readers
+
+
+def test_the_hand_reader_scan_sees_a_stream_handed_on_in_any_spacing():
+    """Control of the scan: a stream handed to a helper with a blank before its parentheses is a read; a name
+    that only mentions a stream is not."""
+    src = ("async def a(request):\n    return await helper(request.stream ())\n"
+           "async def b(request):\n    s = request.stream\n    return s\n"
+           "async def c(request):\n    return await request . body()\n")
+    assert _hand_readers({"x.py": src}) == {("x.py", "a"), ("x.py", "c")}
+
+
 def test_real_no_get_route_takes_a_body_and_the_hand_readers_are_known():
     """The edge reads no body of a GET or a HEAD, so no such route may take one: none has a body model, and
     none spells a function that reads a body by hand. A new hand reader fails here until it is named above, and
     a route that reads a JSON body by hand until it is in STX_OWN_BODY."""
-    readers = set()
-    for name in sorted(os.listdir(API_DIR)):
-        if name.endswith(".py") and name != "storable_text.py":
-            with open(os.path.join(API_DIR, name), encoding="utf-8") as fh:
-                src = fh.read()
-            for hit in re.finditer(r"await request\.(?:body|json|form)\(|in request\.stream\(", src):
-                readers.add((name, re.findall(r"^(?:async )?def (\w+)", src[:hit.start()], re.M)[-1]))
+    readers = _hand_readers()
     assert readers == set(HAND_READERS)
     gets = [r for r in main.app.routes if isinstance(r, APIRoute) and r.methods & {"GET", "HEAD"}]
     assert len(gets) > 100, len(gets)
@@ -1164,6 +1206,7 @@ def test_real_no_get_route_takes_a_body_and_the_hand_readers_are_known():
     assert {key for key, r in by_hand.items() if r.endpoint.__name__ not in no_json} == set(stx.STX_OWN_BODY) - {
         ("POST", "/api/v1/bug-reports")}                 # the one own body that a model reads: it cleans
     # mutant: a GET route with a body model, or one more `await request.body()` -> named here
+    # mutant: `in request.stream(` as the only stream form -> ('main.py', '_tev_claimed_seat') is not found
 
 
 def test_real_the_mended_routes_are_the_reports_the_client_keeps_and_sends_again():
@@ -1295,8 +1338,18 @@ def test_every_table_entry_is_a_route_and_names_its_line():
         assert (method, template) not in {(m, t) for m, t, _field, _why in stx.STX_EXEMPT}, template
 
 
+def _keywords_spelled(fn, spelled):
+    """How many keyword arguments of `fn`'s calls are `spelled`, read in the syntax tree (a comment or a string
+    that spells it is not counted; any spacing is)."""
+    import ast
+    import textwrap
+    want = ast.unparse(ast.parse("f(%s)" % spelled, mode="eval").body.keywords[0])
+    return sum(1 for n in ast.walk(ast.parse(textwrap.dedent(_source(fn)))) if isinstance(n, ast.keyword)
+               and ast.unparse(n) == want)
+
+
 def test_exempt_ban_reason_is_cleaned_where_the_entry_says():
-    assert _source(main.admin_ban).count("reason=_ban_nul_and_lone_surrogates_out(req.reason)") == 1
+    assert _keywords_spelled(main.admin_ban, "reason=_ban_nul_and_lone_surrogates_out(req.reason)") == 1
     assert main._ban_nul_and_lone_surrogates_out("a\x00\ud800b") == "ab"
     assert "_modlog_text(reason)" in _source(main._modlog_write)                   # its records
     assert main._modlog_text("a\x00\ud800") == "a��"
@@ -1311,7 +1364,7 @@ def test_exempt_ban_details_and_name_are_cleaned_by_the_model():
 
 def test_exempt_signup_region_is_cleaned_by_signup_region():
     assert tournaments._signup_region("e\x00u\ud800") == "eu"
-    assert _source(tournaments.signup).count("region_at_signup=_signup_region(req.region)") == 1
+    assert _keywords_spelled(tournaments.signup, "region_at_signup=_signup_region(req.region)") == 1
 
 
 def test_own_body_discard_batch_checks_its_key_and_ids_before_any_bind():

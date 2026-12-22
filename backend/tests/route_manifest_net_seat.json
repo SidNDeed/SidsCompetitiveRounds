@@ -3992,7 +3992,7 @@
           ],
           "main",
           "admin_register_game_file_digest",
-          "e3a12faa1f137a12164d8571f4d4debfd7d6cc41"
+          "90358bddf8293dc9402ad2c5cb2d95588e2ce4e7"
         ],
         [
           "/api/v1/admin/identity-clock-evidence",
@@ -4010,7 +4010,7 @@
           ],
           "main",
           "submit_identity_clock_evidence",
-          "7de8e2496450a0d2202579baff491888703243ae"
+          "0c2eb3fe74a325c5a07f063d5ea80045ef2505f8"
         ]
       ]
     },
@@ -4352,6 +4352,57 @@
           "50b1d5b50b3e9fe9c65116692002e10f51482cfd"
         ]
       ]
+    },
+    {
+      "classification": "statically-nonconsumer",
+      "reason": "team-game evidence, slice A1 (backend/api/team_evidence.py, migration 440; the five routes and their one intake, _team_evidence_intake, live in main.py), each route's reads named from this gate's own reached closure. No other api module reads a name that team_evidence binds at its top level, whether a helper's or an import's (test_team_evidence_pure holds this), so no route outside these five reaches it. These routes reach the 1v1 evidence helpers that team_evidence calls through _tse, _tcm, _tcbm and _tice (seat_evidence, card_measures, combat_measures, identity_clock_evidence), with the reads those modules' groups state. Each route reads steam_sessions (the verified-session check, main._strict_steam_session_ok), runtime_settings (the accept switch, team_evidence.team_setting), players (the seat's and the others' ids) and team_evidence (the first-kept rule, the conflict marker and the hourly count, team_evidence.store_team_record); it writes team_evidence and team_evidence_others and answers a fixed status body. Static source review: no route here reads a matches column, so no W1 private Match column is read by or reaches any output.",
+      "routes": [
+        [
+          "/api/v1/matches/team-evidence/seat",
+          [
+            "POST"
+          ],
+          "main",
+          "submit_team_seat_evidence",
+          "ec035fae18c7e8c0ceb239bf863504ab8999a81a"
+        ],
+        [
+          "/api/v1/matches/team-evidence/card",
+          [
+            "POST"
+          ],
+          "main",
+          "submit_team_card_evidence",
+          "064027894c920936b3316de87daabd9ccd71c2c9"
+        ],
+        [
+          "/api/v1/matches/team-evidence/combat",
+          [
+            "POST"
+          ],
+          "main",
+          "submit_team_combat_evidence",
+          "3cde2ccb147db7896020c07153d5e936bd435fa7"
+        ],
+        [
+          "/api/v1/matches/team-evidence/identity-clock",
+          [
+            "POST"
+          ],
+          "main",
+          "submit_team_identity_clock_evidence",
+          "544c39b0f5afc08604ea40ac5bc8b3cc60cace83"
+        ],
+        [
+          "/api/v1/matches/team-evidence/movement",
+          [
+            "POST"
+          ],
+          "main",
+          "submit_team_movement_evidence",
+          "66ba8a5cc690403512d5fad6cb5aacbd08f69483"
+        ]
+      ]
     }
   ],
   "entry_points": {
@@ -4364,7 +4415,7 @@
       [
         "main",
         "evidence_census_gate",
-        "24ccc1de1f82bb313ed2e914cf28ec33f97f936a"
+        "5b99a9cb86474d2f1c55898f2fd74bc84fc89b93"
       ],
       [
         "main",
@@ -4879,6 +4930,11 @@
     "GET /api/v1/admin/bans/ended -> main.admin_bans_ended",
     "GET /api/v1/admin/player-file -> main.admin_player_file",
     "POST /api/v1/admin/admins/add -> main.admin_roster_add",
-    "POST /api/v1/admin/admins/remove -> main.admin_roster_remove"
+    "POST /api/v1/admin/admins/remove -> main.admin_roster_remove",
+    "POST /api/v1/matches/team-evidence/seat -> main.submit_team_seat_evidence",
+    "POST /api/v1/matches/team-evidence/card -> main.submit_team_card_evidence",
+    "POST /api/v1/matches/team-evidence/combat -> main.submit_team_combat_evidence",
+    "POST /api/v1/matches/team-evidence/identity-clock -> main.submit_team_identity_clock_evidence",
+    "POST /api/v1/matches/team-evidence/movement -> main.submit_team_movement_evidence"
   ]
 }

@@ -1643,6 +1643,13 @@ class HealthResponse(BaseModel):
     # Build identity only. A code constant, equal on both roles by
     # construction; probed by the release train alone (#306). No default.
     seen_play_build: int
+    # team_evidence_build: release-train verification plumbing, not a design
+    # mechanism (main._TEAM_EVIDENCE_BUILD; 1 = this build has the five
+    # team-game evidence routes; whether they store is the runtime switch
+    # team_evidence_accept). Build identity only. A code constant, equal on
+    # both roles by construction; probed by the release train alone (#306).
+    # No default.
+    team_evidence_build: int
     # ban_region_file: geo_region.file_word(): "absent" (no file staged),
     # "refused" (the staged one failed a check), the build month (YYYY-MM, UTC)
     # or "pending" (main._ban_region_word: not read within 0.5 s). Nothing of
