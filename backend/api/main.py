@@ -4318,11 +4318,11 @@ async def lifespan(app: FastAPI):
         tasks.append(asyncio.create_task(_admin_evidence.warm_display_population()))
         yield
     finally:
+        tasks.extend(_shared_tasks.values())   # the kept answers' work under way ends with the rest
         for background_task in tasks:
             background_task.cancel()
         if tasks:
-            # Every task is awaited so cancellation can unwind any open
-            # database session before the event loop closes.
+            # Awaited, so that each can close its open database session first.
             await asyncio.gather(*tasks, return_exceptions=True)
         print("Competitive ROUNDS API shutting down")
 
@@ -15533,7 +15533,16 @@ async def get_card_stats(
     db: AsyncSession = Depends(get_db),
 ):
     """Get aggregated card statistics. Optionally filter to a single player and/or ranked/casual."""
+    # The rarity first: until the session is used it holds no connection.
+    rarity = await _shared_answer("card rarity", _card_rarity)
+    rows = await _card_stats_rows(db, sort_by, order, limit, min_picks, steam_id, is_ranked)
+    return [r.model_copy(update={"card_rarity": rarity.get(r.card_name, "Unknown")}) for r in rows]
 
+
+async def _card_stats_rows(db, sort_by, order, limit, min_picks, steam_id, is_ranked) -> list:
+    """The figures of /cards as CardStatEntry, worked out now, with no rarity
+    in them (card_rarity None). `limit` None: no limit. For one player each
+    table of cards is asked by that player only."""
     # Build WHERE clause for optional filters
     player_filter = ""
     ranked_filter = ""
@@ -15551,13 +15560,11 @@ async def get_card_stats(
     # Pass-rate aggregation. Filtered to the same player when requested so the
     # number reflects "how often THIS player passes on this card." Without a
     # player filter we pool across everyone — community-wide pass rate.
-    # Sept 1: the ranked filter now applies to offers too (via the match row —
-    # card_offers has no is_ranked column), so a ?is_ranked= call splits
-    # times_offered/pass_rate along with the pick metrics instead of silently
-    # returning the combined numbers beside ranked-only ones (#328's
-    # same-predicate rule). Unfiltered calls keep the old no-join plan.
-    # Only fixed fragments from these closed branches reach the f-string
-    # (#188 — never a request string).
+    # Sept 1: the ranked filter applies to offers too (via the match row —
+    # card_offers has no is_ranked column), so ?is_ranked= splits them along
+    # with the pick metrics (#328's same-predicate rule). Unfiltered calls
+    # keep the no-join plan. Only fixed fragments from these closed branches
+    # reach the f-string (#188 — never a request string).
     offer_join = ""
     offer_conds = []
     if steam_id:
@@ -15584,93 +15591,60 @@ async def get_card_stats(
             {offer_filter}
             GROUP BY co.card_name
         ),
-        rarity_votes AS (
-            -- Aug 7 item 2. card_rarity is a PER-PICK SNAPSHOT written by
-            -- whichever client reported the match, so one card accumulates
-            -- several stored rarities over its life (prod: 20 names carry >=2,
-            -- e.g. Drill Ammo = Rare x610 + Common x3 + Unknown x3). Grouping
-            -- by it emitted ONE ROW PER (name, rarity) -- 88 real cards came
-            -- back as 110 rows, and a minority-rarity row could win the sort
-            -- and colour the card wrongly. Count the votes instead.
-            SELECT card_name, card_rarity, COUNT(*) AS votes
-            FROM match_cards
-            GROUP BY card_name, card_rarity
+        builds AS (
+            -- One row a card, game and player, with how often that player took
+            -- the card in that game (match_cards is one row per pick, and a
+            -- card may be picked twice, #278). Every pick figure comes from it.
+            SELECT b.card_name, b.match_id, b.player_id, b.picks,
+                   m.winner_id = b.player_id AS won,
+                   m.invalidated_at IS NULL AS stands,
+                   CASE WHEN m.player1_id = b.player_id THEN m.p2_rounds_won
+                        ELSE m.p1_rounds_won END = 0 AS to_zero
+              FROM (SELECT mc.card_name, mc.match_id, mc.player_id,
+                           COUNT(*) AS picks
+                      FROM match_cards mc
+                     WHERE 1=1 {player_filter}
+                     GROUP BY mc.card_name, mc.match_id, mc.player_id) b
+              -- Each distinct count below is a GROUP BY of its own: PostgreSQL
+              -- can hash that, while COUNT(DISTINCT ...) sorts.
+              JOIN matches m ON m.id = b.match_id
+             WHERE 1=1 {ranked_filter}
         ),
-        rarity AS (
-            -- Elect the MODE. Computed over ALL match_cards rows, NOT the
-            -- filtered set: a card's rarity is a property of the CARD, so it
-            -- must not change when the caller filters to one player or to
-            -- ranked-only. Tie-break: a real rarity always beats 'Unknown'
-            -- (which only means the reporting client had not scanned the card
-            -- registry yet), then vote count, then name for determinism.
-            SELECT DISTINCT ON (card_name) card_name, card_rarity
-            FROM rarity_votes
-            ORDER BY card_name,
-                     (card_rarity IS NOT NULL AND card_rarity <> 'Unknown') DESC,
-                     votes DESC,
-                     card_rarity
+        per_card AS (
+            -- sweeps_with_card, Aug 31 (Sid): 5-0 wins with the card in the
+            -- WINNER's build; a game has one winner, so at most one row a card
+            -- and game counts. stacked_builds: builds with >= 2 of the card.
+            -- Both leave voided games out; picks and wins count them.
+            SELECT card_name,
+                   SUM(picks)::bigint AS times_picked,
+                   COALESCE(SUM(picks) FILTER (WHERE won), 0)::bigint AS wins_with_card,
+                   COUNT(*) FILTER (WHERE won AND stands AND to_zero) AS sweeps_with_card,
+                   COUNT(*) FILTER (WHERE stands AND picks >= 2) AS stacked_builds
+              FROM builds
+             GROUP BY card_name
         ),
-        sweeps AS (
-            -- Aug 31 (Sid): 5-0 match wins carrying this card in the WINNER's
-            -- build (the stats endpoint's sweep predicate: winner's opponent
-            -- seat took zero rounds). COUNT(DISTINCT match_id) — stacked
-            -- copies must not count one sweep twice. Same player/ranked
-            -- filters as the main body so the number answers the same
-            -- question the row does; casual+ranked combined when unfiltered.
-            SELECT mc.card_name, COUNT(DISTINCT mc.match_id) AS sweeps_with_card
-            FROM match_cards mc
-            JOIN matches m ON m.id = mc.match_id
-            WHERE m.winner_id = mc.player_id
-              AND m.invalidated_at IS NULL
-              AND CASE WHEN m.player1_id = mc.player_id THEN m.p2_rounds_won
-                       ELSE m.p1_rounds_won END = 0
-              {player_filter} {ranked_filter}
-            GROUP BY mc.card_name
+        card_matches AS (
+            SELECT d.card_name, COUNT(*) AS matches_appeared
+              FROM (SELECT card_name, match_id FROM builds GROUP BY card_name, match_id) d
+             GROUP BY d.card_name
         ),
-        stacks AS (
-            -- Aug 31 (Sid): builds that STACKED this card — >= 2 picks of the
-            -- same name by one player in one match (match_cards is one row
-            -- per pick, so the grain IS the stack; vanilla allowMultiple
-            -- makes duplicate picks legitimate, #278).
-            SELECT s.card_name, COUNT(*) AS stacked_builds
-            FROM (SELECT mc.match_id, mc.player_id, mc.card_name
-                    FROM match_cards mc
-                    JOIN matches m ON m.id = mc.match_id
-                   WHERE m.invalidated_at IS NULL {player_filter} {ranked_filter}
-                   GROUP BY mc.match_id, mc.player_id, mc.card_name
-                  HAVING COUNT(*) >= 2) s
-            GROUP BY s.card_name
+        card_players AS (
+            SELECT d.card_name, COUNT(*) AS unique_players
+              FROM (SELECT card_name, player_id FROM builds GROUP BY card_name, player_id) d
+             GROUP BY d.card_name
         )
         SELECT
-            mc.card_name,
-            COALESCE(r.card_rarity, 'Unknown') AS card_rarity,
-            COUNT(*) AS times_picked,
-            COUNT(DISTINCT mc.match_id) AS matches_appeared,
-            COUNT(DISTINCT mc.player_id) AS unique_players,
-            SUM(CASE WHEN m.winner_id = mc.player_id THEN 1 ELSE 0 END) AS wins_with_card,
-            ROUND(
-                SUM(CASE WHEN m.winner_id = mc.player_id THEN 1 ELSE 0 END)::numeric
-                / NULLIF(COUNT(*), 0), 4
-            ) AS win_rate,
+            c.card_name, c.times_picked, cm.matches_appeared, cp.unique_players, c.wins_with_card,
+            ROUND(c.wins_with_card::numeric / NULLIF(c.times_picked, 0), 4) AS win_rate,
             COALESCE(o.times_offered, 0) AS times_offered,
             COALESCE(o.pass_rate, 0)     AS pass_rate,
-            COALESCE(sw.sweeps_with_card, 0) AS sweeps_with_card,
-            COALESCE(st.stacked_builds, 0)   AS stacked_builds
-        FROM match_cards mc
-        JOIN matches m ON m.id = mc.match_id
-        LEFT JOIN offers o ON o.card_name = mc.card_name
-        LEFT JOIN rarity r ON r.card_name = mc.card_name
-        LEFT JOIN sweeps sw ON sw.card_name = mc.card_name
-        LEFT JOIN stacks st ON st.card_name = mc.card_name
-        WHERE 1=1 {player_filter} {ranked_filter}
-        -- r.card_rarity must stay in the GROUP BY: Postgres cannot infer the
-        -- functional dependency through a CTE. Since `rarity` is
-        -- DISTINCT ON (card_name) it adds no extra groups (same for the two
-        -- Aug 31 aggregates — both are GROUP BY card_name CTEs).
-        GROUP BY mc.card_name, r.card_rarity, o.times_offered, o.pass_rate,
-                 sw.sweeps_with_card, st.stacked_builds
-        HAVING COUNT(*) >= :min_picks
-        ORDER BY {_CARD_SORT_MAP.get(sort_by, "times_picked")} {"DESC" if order == "desc" else "ASC"}
+            c.sweeps_with_card, c.stacked_builds
+        FROM per_card c
+        JOIN card_matches cm ON cm.card_name = c.card_name
+        JOIN card_players cp ON cp.card_name = c.card_name
+        LEFT JOIN offers o ON o.card_name = c.card_name
+        WHERE c.times_picked >= :min_picks
+        ORDER BY {_CARD_SORT_MAP.get(sort_by, "times_picked")} {"DESC" if order == "desc" else "ASC"}, card_name
         LIMIT :limit
     """)
 
@@ -15679,7 +15653,7 @@ async def get_card_stats(
     return [
         CardStatEntry(
             card_name=r["card_name"],
-            card_rarity=r["card_rarity"],
+            card_rarity=None,
             times_picked=r["times_picked"],
             matches_appeared=r["matches_appeared"],
             unique_players=r["unique_players"],
@@ -15692,6 +15666,32 @@ async def get_card_stats(
         )
         for r in rows
     ]
+
+
+async def _card_rarity(db) -> dict:
+    """{card name: rarity} over ALL match_cards rows: a card's rarity is a
+    property of the CARD, so no filter of /cards changes it.
+
+    Aug 7 item 2: card_rarity is a PER-PICK SNAPSHOT written by whichever
+    client reported the match, so one card gathers several. The MODE is
+    elected: a real rarity beats 'Unknown' (the reporting client had not
+    scanned the card registry yet), then the votes, then the name.
+
+    Kept by _shared_answer: a card reported for the first time is not in the
+    map, and so 'Unknown' on the pages, until the map is renewed; a vote that
+    turns shows as late."""
+    rows = (await db.execute(text("""
+        SELECT DISTINCT ON (card_name) card_name, COALESCE(card_rarity, 'Unknown') AS rarity
+          FROM (SELECT card_name, card_rarity, COUNT(*) AS votes
+                  FROM match_cards
+                 GROUP BY card_name, card_rarity) v
+         -- card_name first: DISTINCT ON keeps the first row of each name.
+         ORDER BY card_name,
+                  (card_rarity IS NOT NULL AND card_rarity <> 'Unknown') DESC,
+                  votes DESC,
+                  card_rarity
+    """))).mappings().all()
+    return {r["card_name"]: r["rarity"] for r in rows}
 
 
 # ── Routes: Compare-tab stat boards (Aug 6 item 1) ─────────────────────────
@@ -94581,3 +94581,81 @@ def _bigint_pairs(ids: list, claims: list) -> dict:
     out together with the claim that stands beside it."""
     pairs = [(n, c) for n, c in zip(map(_bigint_id, ids), claims) if n is not None]
     return {"ids": [n for n, _c in pairs], "claims": [c for _n, c in pairs]}
+
+
+# ── One answer kept for every caller (CARDS-HELD) ──────────────────────────
+# For an answer that is the same for everybody and slow to work out. It goes by
+# its age ALONE: what could clear it (a report, a deletion, a new name) happens
+# on the primary, and the read-only box never hears of it. So what is kept holds
+# no name of a player and nothing of one caller, and nothing that decides gold,
+# a rating or a prize may ask here. The keys are the few written below, never a
+# request's text, so the maps stay small.
+SHARED_FRESH_S = 600.0    # younger than this: given, and nothing else happens
+SHARED_KEEP_S = 86400.0   # as old as this: not given any more, the caller waits
+SHARED_RETRY_S = 60.0     # from a failed work to the next one behind a kept answer
+_shared_kept: dict = {}     # key -> (when its work began, value)
+_shared_failed: dict = {}   # key -> when its last work failed
+_shared_tasks: dict = {}    # key -> its work under way; lifespan ends what is left
+_shared_turn = asyncio.Lock()   # one work at a time in this process, over all keys
+
+
+def _shared_clock() -> float:
+    """Monotonic seconds, in one place so that a test can set them."""
+    return time.monotonic()
+
+
+async def _shared_answer(key: str, work):
+    """The value of `await work(session)` for `key`. Every caller gets the
+    same object and changes nothing in it. `work` never asks here itself: it
+    runs with the one turn taken.
+
+    Kept and younger than SHARED_KEEP_S: given at once; from SHARED_FRESH_S on
+    one renewal runs behind it. Otherwise the caller waits for the work, with
+    all who ask for the same key meanwhile, and an error of the work reaches
+    them all. The shield: a caller who goes away does not end the work."""
+    now = _shared_clock()
+    kept, task = _shared_kept.get(key), _shared_tasks.get(key)
+    if kept is not None and now - kept[0] < SHARED_KEEP_S:
+        failed = _shared_failed.get(key)
+        if (now - kept[0] >= SHARED_FRESH_S and task is None
+                and (failed is None or now - failed >= SHARED_RETRY_S)):
+            _shared_start(key, work)
+        return kept[1]
+    return await asyncio.shield(task or _shared_start(key, work))
+
+
+def _shared_start(key: str, work):
+    """Start the work of `key`. The map holds the task until it has ended: the
+    event loop alone keeps only a weak reference to it."""
+    task = asyncio.create_task(_shared_run(key, work))
+    _shared_tasks[key] = task
+    task.add_done_callback(lambda done: _shared_ended(key, done))
+    return task
+
+
+async def _shared_run(key: str, work):
+    """The work itself, in a read-only transaction of its own: the session of
+    the request that started it may be gone before it ends. It waits for its
+    turn before it opens the session. 30 s is the limit of each statement,
+    not of the whole."""
+    from database import async_session
+    async with _shared_turn:
+        began = _shared_clock()
+        async with async_session() as db:
+            await db.execute(text("SET TRANSACTION READ ONLY"))
+            await db.execute(text("SET LOCAL statement_timeout = '30s'"))
+            value = await work(db)
+    _shared_kept[key] = (began, value)
+    _shared_failed.pop(key, None)
+    return value
+
+
+def _shared_ended(key: str, task) -> None:
+    """After every work: free its place; a failed one is noted and printed."""
+    if _shared_tasks.get(key) is task:
+        del _shared_tasks[key]
+    if task.cancelled() or task.exception() is None:
+        return
+    _shared_failed[key] = _shared_clock()
+    ex = task.exception()
+    print(f"[SHARED] {key}: not worked out: {type(ex).__name__}: {str(ex).partition(chr(10))[0][:200]}", flush=True)

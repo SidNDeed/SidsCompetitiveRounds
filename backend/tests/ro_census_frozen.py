@@ -515,14 +515,11 @@ FROZEN = {'api/admin_evidence.py': [('import', 'from sqlalchemy import text'),
                   '        '),
                  ('dsntext',
                   '\n'
-                  '        -- r.card_rarity must stay in the GROUP BY: Postgres cannot infer the\n'
-                  '        -- functional dependency through a CTE. Since `rarity` is\n'
-                  '        -- DISTINCT ON (card_name) it adds no extra groups (same for the two\n'
-                  '        -- Aug 31 aggregates — both are GROUP BY card_name CTEs).\n'
-                  '        GROUP BY mc.card_name, r.card_rarity, o.times_offered, o.pass_rate,\n'
-                  '                 sw.sweeps_with_card, st.stacked_builds\n'
-                  '        HAVING COUNT(*) >= :min_picks\n'
-                  '        ORDER BY '),
+                  '                     GROUP BY mc.card_name, mc.match_id, mc.player_id) b\n'
+                  '              -- Each distinct count below is a GROUP BY of its own: PostgreSQL\n'
+                  '              -- can hash that, while COUNT(DISTINCT ...) sorts.\n'
+                  '              JOIN matches m ON m.id = b.match_id\n'
+                  '             WHERE 1=1 '),
                  ('dsntext',
                   '\n'
                   '        SELECT id, solo_id FROM ovt_matches\n'
