@@ -801,26 +801,19 @@ _sitting_sql("counter", "counter.shots_hit", "t.bullets_hit")
 _sitting_sql("counter", "counter.blocks_activated", "t.blocks_activated")
 _sitting_sql("counter", "counter.blocks_successful", "t.blocks_successful")
 
-MODE_SCOPE_DIRTY = ("({s}, d) IN (SELECT player_id, day FROM review_mode_dirty "
-                    "WHERE mode = '{mode}' AND marked_at <= CAST(:snap AS timestamptz))")
-
 
 def _mode_rows(a, R, den, num):
-    """The mode's word and the CTE gd every mode operator reads: one row per
-    game and seat with its UTC day, and ok, whether the seat COUNTS: live, both
-    counters reported, something tried, no more successes than trials."""
-    word, games, seats = R(a["mode"], "mode").data
+    """The CTE gd every mode operator reads: one row per game and seat with its
+    UTC day, and ok, whether the seat COUNTS: live, both counters reported,
+    something tried, no more successes than trials."""
+    _word, games, seats = R(a["mode"], "mode").data
     (f,) = R(a[den], "counter").data
     (h,) = R(a[num], "counter").data
-    return word, f"""
+    return f"""
 WITH gm AS ({games}),
 g AS ({seats.format(f=f, h=h)}),
 gd AS (SELECT mid, ended_at, {DAY} d, pid, seat, side, live, f, h,
               COALESCE(live AND f > 0 AND h >= 0 AND h <= f, false) ok FROM g)"""
-
-
-def _mode_scope(mode, word, s):
-    return MODE_SCOPE_DIRTY.format(s=s, mode=word) if mode == "dirty" else SCOPE_DAYS_BACK
 
 
 def mode_operator(name, args, outputs):
@@ -840,7 +833,7 @@ def mode_rate_vs_own_days(a, R, mode):
     """Per (player, UTC day) of one mode: the player's pooled num/den rate that
     day against the same player's rate over every OTHER day of the window in
     the same mode. The player named is the player measured."""
-    word, rows = _mode_rows(a, R, "den", "num")
+    rows = _mode_rows(a, R, "den", "num")
     return f"""{rows},
 dy AS (SELECT pid, d, count(*) n, sum(f) aa, sum(h) hh,
               (array_agg(mid ORDER BY ended_at DESC, mid DESC))[1] last_mid,
@@ -857,7 +850,7 @@ SELECT pid subject, d, n games, aa trials, hh successes, rate, p own_rate, own_n
   FROM z
  WHERE n >= CAST(:min_games AS int) AND aa >= CAST(:min_trials AS int)
    AND own_aa >= CAST(:base_min AS int) AND rate >= p + CAST(:margin AS float)
-   AND z >= CAST(:z AS float) AND {_mode_scope(mode, word, "pid")}"""
+   AND z >= CAST(:z AS float) AND {SCOPE_DAYS_BACK}"""
 
 
 @mode_operator("mode.opponents_shortfall",
@@ -876,7 +869,7 @@ def mode_opponents_shortfall(a, R, mode):
     is a minimum of those, and one alone never names X. not_separable lists
     every other player the same rule names that day who shares a judged game
     with X."""
-    word, rows = _mode_rows(a, R, "trials", "successes")
+    rows = _mode_rows(a, R, "trials", "successes")
     return f"""{rows},
 tot AS (SELECT pid, sum(f) aa, sum(h) ss FROM gd WHERE ok GROUP BY pid),
 wx AS (SELECT x.pid x, o.pid o, sum(o.f) aa, sum(o.h) ss
@@ -906,7 +899,7 @@ ns AS (SELECT a.x, a.d, array_agg(DISTINCT CAST(b.x AS varchar)) others
 nd AS (SELECT fd.*, ns.others FROM fd LEFT JOIN ns ON ns.x = fd.x AND ns.d = fd.d)
 SELECT x subject, d, n games, opponents, short, aa trials, ss successes, ex expected, z, seat, last_mid,
        others not_separable
-  FROM nd WHERE {_mode_scope(mode, word, "x")}"""
+  FROM nd WHERE {SCOPE_DAYS_BACK}"""
 
 
 def sitting_binds(entry: Entry, args: dict) -> dict:

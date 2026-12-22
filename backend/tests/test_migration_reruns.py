@@ -372,7 +372,6 @@ def _472_prereq():
         "CREATE TABLE ffa_matches (id UUID PRIMARY KEY);",
         _one_statement("027_anticheat.sql", r"CREATE TABLE IF NOT EXISTS flagged_matches \(.*?\n\);"),
         _one_statement("368_seat_evidence.sql", r"CREATE TABLE IF NOT EXISTS seat_evidence_findings \(.*?\n\);"),
-        _one_statement("368_seat_evidence.sql", r"CREATE TABLE IF NOT EXISTS review_cursor \(.*?\n\);"),
         _one_statement("370_card_evidence.sql",
                        r"ALTER TABLE seat_evidence_findings\s+ADD COLUMN IF NOT EXISTS domain [^;]*;"),
         _one_statement("390_combat_evidence.sql",
@@ -383,8 +382,7 @@ def _472_prereq():
         "INSERT INTO flagged_matches (id, match_id, player_steam_ids, flag_reason) "
         "VALUES ('%s', '%s', ARRAY['76561199000000472'], 'review');" % (f, m),
         "INSERT INTO seat_evidence_findings (scope, domain, dedup_key, rule_id, rules_rev, match_id) VALUES "
-        "('sitting', 'seat', 'a|b|2026-12-01', 'R1', 'r', '%s'), ('game', 'card', 'card k', 'R2', 'r', NULL);" % m,
-        "INSERT INTO review_cursor (name) VALUES ('sittings');"])
+        "('sitting', 'seat', 'a|b|2026-12-01', 'R1', 'r', '%s'), ('game', 'card', 'card k', 'R2', 'r', NULL);" % m])
 
 
 PREREQ = {
@@ -621,7 +619,7 @@ PREREQ = {
     # tables over that row, so the first run writes the roster row and the second finds it.
     "435": _435_prereq(),
     # 472 gives seat_evidence_findings and flagged_matches the two modes'
-    # columns and checks, beside two tables and a cursor row (_472_prereq).
+    # columns and checks (_472_prereq).
     "472": _472_prereq(),
 }
 
@@ -655,8 +653,7 @@ TABLES = {
     "432": ("activity_hourly",),
     "434": ("pc_trades", "pc_trade_gold_pauses", "pc_trade_review_marks", "pc_trade_review_params"),
     "435": ("admin_users", "players"),
-    "472": ("review_mode_dirty", "review_mode_seen", "review_cursor", "seat_evidence_findings",
-            "flagged_matches", "team_matches", "ffa_matches"),
+    "472": ("seat_evidence_findings", "flagged_matches", "team_matches", "ffa_matches"),
 }
 
 MIGRATION_FILES = {

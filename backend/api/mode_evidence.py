@@ -8,15 +8,14 @@ UTC day and the last game of that day, and goes into seat_evidence_findings
 under the domain 'mode': the game's id in game_id, and match_id left null,
 since that column names a 1v1 match to every reader of the table.
 
-The pass follows the evidence worker's switch and judges the days whose games
-changed, on tables of its own: a stored game marks its players' day, each rule
-judges the marked days, and what the store holds of those days afterwards is
-that answer. A 2v2 game is folded once its series is completed, not when it is
-stored, since only then does it count. No finding is posted: MODE_POSTS
-names the modes whose findings may reach flagged_matches, and it names none,
-because the released in-game list shows no flag of these modes, so nobody
-could review one. A rule that asks for posting is judged and stored like any
-other; its post is refused here, whatever the revision says, and counted.
+The pass follows the evidence worker's switch. Every run judges each rule's
+whole window again and leaves the store holding that answer: any game stored,
+made invalid or completed since can change a player's own record, and with it
+the answer for any day. No finding is posted: MODE_POSTS names the modes whose
+findings may reach flagged_matches, and it names none, because the released
+in-game list shows no flag of these modes, so nobody could review one. A rule
+that asks for posting is judged and stored like any other; its post is refused
+here, whatever the revision says, and counted.
 """
 
 from __future__ import annotations
@@ -25,42 +24,13 @@ import json
 
 from sqlalchemy import text
 
-import seat_evidence as se      # first: it imports review_boot ahead of the review closure
-import review_rules as rr       # noqa: E402
+import seat_evidence as se
 
-MODE_CURSOR = "mode_sittings"
 MODE_POSTS = ()
-DAYS_PER_PASS = 500            # scheduling bounds: everything left is taken by a later pass
-GAMES_FOLDED_PER_PASS = 5000
+RULE_MS = 60000                # what one statement of the pass may take
 
-# Per mode: the games to fold (ranked, finished, stored inside the window and
-# at least the ready lag ago, not folded yet), who sits in them, and one game's
-# end with its players in seat order (as the mode's seat rows order them).
-FOLD_GAMES = {
-    "2v2": text(
-        "SELECT m.id, m.created_at, (m.ended_at AT TIME ZONE 'UTC')::date d FROM team_matches m "
-        "  JOIN team_series s ON s.id = m.series_id "
-        " WHERE m.created_at > now() - make_interval(days => CAST(:h AS int)) "
-        "   AND m.created_at <= now() - make_interval(secs => CAST(:lag AS int)) "
-        "   AND m.is_ranked IS TRUE AND m.ended_at IS NOT NULL AND s.status = 'completed' "
-        "   AND NOT EXISTS (SELECT 1 FROM review_mode_seen v WHERE v.mode = '2v2' AND v.game_id = m.id) "
-        " ORDER BY m.created_at, m.id LIMIT CAST(:lim AS int)"),
-    "ffa": text(
-        "SELECT m.id, m.created_at, (m.ended_at AT TIME ZONE 'UTC')::date d FROM ffa_matches m "
-        " WHERE m.created_at > now() - make_interval(days => CAST(:h AS int)) "
-        "   AND m.created_at <= now() - make_interval(secs => CAST(:lag AS int)) "
-        "   AND m.is_ranked IS TRUE AND m.ended_at IS NOT NULL "
-        "   AND NOT EXISTS (SELECT 1 FROM review_mode_seen v WHERE v.mode = 'ffa' AND v.game_id = m.id) "
-        " ORDER BY m.created_at, m.id LIMIT CAST(:lim AS int)"),
-}
-FOLD_SEATS = {
-    "2v2": text(
-        "SELECT m.id, unnest(ARRAY[m.t1a_id, m.t1b_id, m.t2a_id, m.t2b_id]) pid FROM team_matches m "
-        " WHERE m.id = ANY(CAST(:ids AS uuid[]))"),
-    "ffa": text(
-        "SELECT t.match_id id, t.player_id pid FROM ffa_match_players t "
-        " WHERE t.match_id = ANY(CAST(:ids AS uuid[]))"),
-}
+# Per mode: one game's end with its players in seat order (as the mode's seat
+# rows order them).
 GAME_PLAYERS = {
     "2v2": text(
         "SELECT p.id, p.steam_id, m.ended_at FROM team_matches m "
@@ -73,54 +43,6 @@ GAME_PLAYERS = {
         " WHERE m.id = CAST(:g AS uuid) ORDER BY p.steam_id COLLATE \"C\""),
 }
 FLAG_COLUMN = {"2v2": "team_match_id", "ffa": "ffa_match_id"}
-
-
-async def _fold(db, rs, limit: int) -> int:
-    """Mark the days of the games not folded yet, at most `limit` of each mode,
-    and record those games in review_mode_seen, in the caller's transaction. The
-    ledger is by game, not by a last time read: created_at is a transaction's
-    stamp, not its place in commit order, so a game committed after a later
-    -stamped one was folded is still found by its absence. A revision review_mode_seen was not filled under empties it, so the window
-    is read again under the new rules. Every player of a folded game is marked,
-    whatever his seat did: the check itself decides who counts. Returns the
-    games folded."""
-    await db.execute(text(
-        "INSERT INTO review_cursor (name) VALUES (:n) ON CONFLICT (name) DO NOTHING"),
-        {"n": MODE_CURSOR})
-    cur = (await db.execute(text(
-        "SELECT rules_rev FROM review_cursor WHERE name = :n FOR UPDATE"), {"n": MODE_CURSOR})).scalar()
-    if cur != rs.rev:
-        await db.execute(text("DELETE FROM review_mode_seen"))
-        await db.execute(text(
-            "UPDATE review_cursor SET rules_rev = :rev, updated_at = now() WHERE name = :n"),
-            {"rev": rs.rev, "n": MODE_CURSOR})
-    horizon = rs.mode_horizon_days()
-    await db.execute(text(
-        "DELETE FROM review_mode_seen WHERE created_at <= now() - make_interval(days => CAST(:h AS int))"),
-        {"h": horizon})
-    folded = 0
-    for mode, games_sql in FOLD_GAMES.items():
-        games = (await db.execute(games_sql, {"h": horizon, "lag": se.READY_LAG_S,
-                                              "lim": limit})).mappings().all()
-        if not games:
-            continue
-        ids = [str(g["id"]) for g in games]
-        day = {str(g["id"]): g["d"] for g in games}
-        seats = (await db.execute(FOLD_SEATS[mode], {"ids": ids})).mappings().all()
-        keys = sorted({(str(s["pid"]), day[str(s["id"])]) for s in seats})
-        await db.execute(text(
-            "INSERT INTO review_mode_dirty (mode, player_id, day) "
-            "SELECT CAST(:m AS varchar), k.p, k.d FROM unnest(CAST(:p AS uuid[]), CAST(:d AS date[])) k (p, d) "
-            "ON CONFLICT (mode, player_id, day) DO UPDATE SET marked_at = now()"),
-            {"m": mode, "p": [k[0] for k in keys], "d": [k[-1] for k in keys]})
-        await db.execute(text(
-            "INSERT INTO review_mode_seen (mode, game_id, created_at) "
-            "SELECT CAST(:m AS varchar), k.g, k.t "
-            "  FROM unnest(CAST(:g AS uuid[]), CAST(:t AS timestamptz[])) k (g, t) "
-            "ON CONFLICT (mode, game_id) DO NOTHING"),
-            {"m": mode, "g": ids, "t": [g["created_at"] for g in games]})
-        folded += len(games)
-    return folded
 
 
 async def upsert_mode_finding(db, mode: str, dedup_key: str, rule_id: str, rules_rev: str,
@@ -185,76 +107,66 @@ async def post_mode_finding(db, finding_id: int, rs) -> str:
     return "posted"
 
 
-# The unflagged findings of one rule on the judged days that its answer does not
-# hold. A day the window opens in is judged on part of its games, so nothing is
-# removed there.
+# The unflagged findings of one rule on the days its statement judged that its
+# answer does not hold. The day is the last part of the key (mode_items).
 NOT_PRODUCED = text(
-    "DELETE FROM seat_evidence_findings f USING review_mode_dirty k "
-    " WHERE f.domain = 'mode' AND f.rule_id = :rid AND f.flag_id IS NULL "
-    "   AND k.mode = CAST(:mode AS varchar) AND k.marked_at <= CAST(:snap AS timestamptz) "
-    "   AND k.day > (now() AT TIME ZONE 'UTC')::date - CAST(:window_days AS int) "
-    "   AND f.dedup_key = 'mode ' || k.mode || '|' || CAST(k.player_id AS text) || '|' || to_char(k.day, 'YYYY-MM-DD') "
-    "   AND NOT (f.dedup_key = ANY(CAST(:produced AS varchar[])))")
+    "DELETE FROM seat_evidence_findings "
+    " WHERE domain = 'mode' AND rule_id = :rid AND flag_id IS NULL "
+    "   AND substring(dedup_key from '[^|]*$') COLLATE \"C\" "
+    "       >= to_char((now() AT TIME ZONE 'UTC')::date - CAST(:days_back AS int), 'YYYY-MM-DD') "
+    "   AND NOT (dedup_key = ANY(CAST(:produced AS varchar[])))")
 
 
-async def mode_pass(session_factory, state=None, *, limit: int = DAYS_PER_PASS,
-                    mark_limit: int = GAMES_FOLDED_PER_PASS) -> dict:
-    """The revision's mode rules over the oldest marked days (at most `limit`
-    per pass; the rest wait for the next), each rule in its own transaction.
-    The marks are cleared only when every rule succeeded, so a failed rule is
-    retried. A finding of a judged day that its rule no longer names is removed
-    with it, unless it has a flag. A note opens nothing and is stored nowhere:
-    its hits are counted.
-    posts_refused counts the findings whose rule asks for a post."""
+async def mode_pass(session_factory, state=None) -> dict:
+    """Every mode rule of the revision over every day of its own window. A rule
+    judges one mode and runs in one transaction: its statement, the findings
+    it names stored, then the removal of its unflagged findings on the same
+    days that it did not name. An error rolls that rule back, removal
+    included, and the next rule runs. now() is one instant for the whole
+    transaction, so the statement and the removal mean the same days: the
+    window's less the one it opens in, which holds a part of its games. A
+    finding of an older day stands as last judged until the purge; one with a
+    flag, or of a rule this revision does not have, is never removed here.
+
+    evaluated counts the rules judged. A note opens nothing and is stored
+    nowhere: its hits are counted. posts_refused counts the findings whose
+    rule asks for a post."""
+    stats = {"evaluated": 0, "fired": 0, "notes": 0, "removed": 0, "rule_errors": 0, "posts_refused": 0}
     rs = state.ruleset if state is not None else None
     if rs is None or not rs.mode_rules:
-        return {"evaluated": 0, "fired": 0, "rule_errors": 0}
+        return stats
     async with session_factory() as db:
         if await se.setting(db, "seat_evidence_worker") != "1":
             return {"off": 1}
-        folded = await _fold(db, rs, mark_limit)
-        await db.commit()
-        snap = (await db.execute(text(
-            "SELECT marked_at FROM review_mode_dirty ORDER BY marked_at "
-            "OFFSET (CAST(:lim AS int) - 1) LIMIT 1"), {"lim": limit})).scalar()
-        if snap is None:
-            snap = (await db.execute(text("SELECT max(marked_at) FROM review_mode_dirty"))).scalar()
-        n = 0 if snap is None else (await db.execute(text(
-            "SELECT count(*) FROM review_mode_dirty WHERE marked_at <= :s"), {"s": snap})).scalar()
-    stats = {"folded_games": folded, "evaluated": int(n or 0), "fired": 0, "notes": 0, "rule_errors": 0,
-             "posts_refused": 0, "removed": 0}
-    if snap is None:
-        return stats
     for rule in rs.mode_rules:
         async with session_factory() as db:
             try:
-                fired = refused = 0
+                await db.execute(text("SELECT set_config('statement_timeout', CAST(:ms AS text), true)"),
+                                 {"ms": str(RULE_MS)})
                 sql, binds = rs.mode_statement(rule)
-                binds["snap"] = snap
+                binds["days_back"] = rule.sitting[1]["window_days"] - 1
                 rows = (await db.execute(text(sql), binds)).mappings().all()
                 items = rs.mode_items(rule, rows)
                 if rule.effect != "flag":
+                    stats["evaluated"] += 1
                     stats["notes"] += len(items)
                     continue
+                refused = 0
                 for mode, dedup, game_id, details in items:
                     fid = await upsert_mode_finding(db, mode, dedup, rule.id, rs.rev, game_id, details)
-                    fired += 1
                     if await post_mode_finding(db, fid, rs) == "refused":
                         refused += 1
                 removed = (await db.execute(NOT_PRODUCED, {
-                    "rid": rule.id, "mode": rr.mode_word(rule), "snap": snap,
-                    "window_days": rule.sitting[1]["window_days"], "produced": [i[1] for i in items]})).rowcount
+                    "rid": rule.id, "days_back": binds["days_back"], "produced": [i[1] for i in items]})).rowcount
                 await db.commit()
-                stats["fired"] += fired
-                stats["removed"] += removed
-                stats["posts_refused"] += refused
             except Exception:                 # noqa: BLE001 -- counted, next rule
                 await db.rollback()
                 stats["rule_errors"] += 1
-    if not stats["rule_errors"]:
-        async with session_factory() as db:
-            await db.execute(text("DELETE FROM review_mode_dirty WHERE marked_at <= :s"), {"s": snap})
-            await db.commit()
+                continue
+        stats["evaluated"] += 1
+        stats["fired"] += len(items)
+        stats["removed"] += removed
+        stats["posts_refused"] += refused
     return stats
 
 

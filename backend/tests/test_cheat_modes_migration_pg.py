@@ -40,10 +40,9 @@ def test_the_transaction_is_explicit_and_bounded(which):
     assert tuple(stmts[1:1 + n]) == reruns._391_TIMEOUTS
     assert reruns._391_hold_bound(stmts) <= reruns._391_HOLD_BOUND_S
     assert reruns._391_commit_waits_locally(stmts)
-    # one statement holds every lock on a table that stood before, right before COMMIT
-    assert stmts[-2].startswith("DO $")
-    for s in stmts[1 + n:-2]:
-        assert s.startswith(("CREATE TABLE IF NOT EXISTS review_mode_", "INSERT INTO review_cursor ")), s
+    # one statement holds every lock, right before COMMIT
+    (block,) = stmts[1 + n:-1]
+    assert block.startswith("DO $") and "CREATE TABLE" not in block
 
 
 def test_the_domain_check_is_judged_by_what_it_says():
@@ -85,12 +84,6 @@ def test_the_orm_says_what_the_migration_says():
     g = models.FlaggedMatch.__table__.c
     assert g.match_id.nullable and g.team_match_id.nullable and g.ffa_match_id.nullable
     assert [fk.ondelete for fk in g.team_match_id.foreign_keys] == ["CASCADE"]
-    for cls in (models.ReviewModeDirty, models.ReviewModeSeen):
-        t = cls.__table__
-        text = _flat(reruns._one_statement(FILES["migration"], r"CREATE TABLE IF NOT EXISTS %s \(.*?\n\);" % t.name))
-        assert "PRIMARY KEY (%s)" % ", ".join(c.name for c in t.primary_key.columns) in text
-        assert all(re.search(r"\b%s\b" % c.name, text) for c in t.columns)
-        assert "CHECK (mode IN ('2v2', 'ffa'))" in text
 
 
 # -- over a database ------------------------------------------------------------
@@ -210,14 +203,12 @@ def test_with_a_check_of_472_dropped_the_table_above_is_wrong(pg):
     assert all(refused is None for rows in got.values() for _name, refused in rows), got
 
 
-def test_the_rows_that_stood_read_as_1v1_and_the_cursor_has_its_row(pg):
+def test_the_rows_that_stood_read_as_1v1(pg):
     async def go(conn):
         await conn.execute(_sql("migration"))
-        return (await conn.fetch("SELECT mode, game_id, domain FROM seat_evidence_findings ORDER BY domain"),
-                await conn.fetch("SELECT name, rules_rev FROM review_cursor ORDER BY name"))
-    rows, cur = reruns._run(_over(go))
+        return await conn.fetch("SELECT mode, game_id, domain FROM seat_evidence_findings ORDER BY domain")
+    rows = reruns._run(_over(go))
     assert [tuple(r) for r in rows] == [("1v1", None, "card"), ("1v1", None, "seat")]
-    assert [tuple(r) for r in cur] == [("mode_sittings", None), ("sittings", None)]
 
 
 def test_a_deleted_game_takes_its_flag_with_it(pg):
@@ -267,18 +258,15 @@ def test_the_rollback_restores_the_shape_and_keeps_every_1v1_row(pg):
         await conn.execute(_sql("migration"))
         assert await _shape(conn) != before
         await conn.execute(CASES["a 2v2 finding"][0])
-        await conn.execute("INSERT INTO review_mode_dirty (mode, player_id, day) "
-                           "VALUES ('2v2', gen_random_uuid(), DATE '2026-12-01')")
         await conn.execute(_sql("rollback"))
         once = await _shape(conn)
         await conn.execute(_sql("rollback"))
         return (before, once, await _shape(conn),
                 await conn.fetchval("SELECT count(*) FROM seat_evidence_findings"),
-                await conn.fetchval("SELECT count(*) FROM flagged_matches"),
-                await conn.fetchval("SELECT string_agg(name, ',') FROM review_cursor"))
-    before, once, twice, findings, flags, cursor = reruns._run(_over(go))
+                await conn.fetchval("SELECT count(*) FROM flagged_matches"))
+    before, once, twice, findings, flags = reruns._run(_over(go))
     assert once == before and twice == before
-    assert (findings, flags, cursor) == (2, 1, "sittings")
+    assert (findings, flags) == (2, 1)
 
 
 def test_the_rollback_stops_while_a_flag_of_a_mode_stands(pg):
@@ -299,10 +287,11 @@ def test_the_rollback_stops_while_a_flag_of_a_mode_stands(pg):
     assert (flags, findings) == (2, 1)
 
 
-def test_the_rollback_runs_after_the_older_rollbacks_dropped_its_tables(pg):
+def test_the_rollback_runs_after_the_older_rollbacks_dropped_the_findings_table(pg):
     async def go(conn):
         await conn.execute(_sql("migration"))
-        await conn.execute("DROP TABLE seat_evidence_findings; DROP TABLE review_cursor")
+        await conn.execute("DROP TABLE seat_evidence_findings")
         await conn.execute(_sql("rollback"))
-        return await conn.fetchval("SELECT to_regclass('review_mode_dirty') IS NULL")
-    assert reruns._run(_over(go)) is True
+        return await conn.fetchval("SELECT count(*) FROM pg_attribute WHERE attrelid = 'flagged_matches'::regclass "
+                                   "AND attname IN ('team_match_id', 'ffa_match_id') AND NOT attisdropped")
+    assert reruns._run(_over(go)) == 0

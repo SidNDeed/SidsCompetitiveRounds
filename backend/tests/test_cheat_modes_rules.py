@@ -10,6 +10,7 @@ import json
 import os
 import re
 import sys
+import types
 
 import pytest
 
@@ -81,25 +82,21 @@ def test_a_revision_with_mode_rules_builds_and_keeps_them_apart_from_the_1v1_one
     assert ids == set(mk.ID_HIT.values()) | set(mk.ID_BLOCK.values())
     assert not ids & {r.id for r in ruleset.sitting_rules}
     assert [r.id for r in ruleset.sitting_rules] == [tk.ID_STEP]
-    assert ruleset.mode_horizon_days() == 40
 
 
-@pytest.mark.parametrize("form", ("dirty", "days_back"))
 @pytest.mark.parametrize("rid", sorted({**mk.ID_HIT}.values()) + sorted({**mk.ID_BLOCK}.values()))
-def test_a_mode_statement_has_typed_binds_and_no_lateral(ruleset, rid, form):
+def test_a_mode_statement_has_typed_binds_and_no_lateral(ruleset, rid):
     rule = ruleset.rule(rid)
-    sql, binds = ruleset.mode_statement(rule, form)
+    sql, binds = ruleset.mode_statement(rule)
     assert "LATERAL" not in sql.upper()
     for m in re.finditer(r"(?<!:):([a-z_]\w*)", sql):
         assert sql[:m.start()].endswith("CAST(") or "=> CAST(:" + m.group(1) in sql, m.group(0)
     used = set(re.findall(r"(?<!:):([a-z_]\w*)", sql))
-    assert used == set(binds) | ({"snap"} if form == "dirty" else {"days_back"})
+    assert used == set(binds) | {"days_back"}
     word = rr.mode_word(rule)
     games = {"2v2": ("team_matches", "ffa_matches"), "ffa": ("ffa_matches", "team_matches")}[word]
     assert games[0] in sql and games[1] not in sql
     assert "review_sitting_dirty" not in sql and re.search(r"FROM matches\b", sql) is None
-    if form == "dirty":
-        assert "review_mode_dirty" in sql and "mode = '%s'" % word in sql
 
 
 @pytest.mark.parametrize("mode, wants", (
@@ -126,7 +123,7 @@ def test_the_tuning_form_writes_every_value_in(tmp_path):
     for rid in (mk.ID_HIT["2v2"], mk.ID_BLOCK["ffa"]):
         out = rr.literal(os.path.join(store, "rules-" + rev), rid, 6)
         assert re.search(r"(?<!:):[a-z_]\w*", out) is None
-        assert "CAST(6 AS int)" in out and "review_mode_dirty" not in out
+        assert "CAST(6 AS int)" in out
 
 
 def test_the_block_operators_words_say_what_the_sum_runs_over():
@@ -210,7 +207,7 @@ def test_a_finding_names_the_player_the_place_and_the_day(ruleset):
 def test_no_mode_may_post():
     import mode_evidence as me
     assert me.MODE_POSTS == ()
-    assert set(me.FLAG_COLUMN) == set(me.FOLD_GAMES) == set(me.FOLD_SEATS) == set(me.GAME_PLAYERS) == set(mk.MODES)
+    assert set(me.FLAG_COLUMN) == set(me.GAME_PLAYERS) == set(mk.MODES)
 
 
 def test_the_worker_runs_the_mode_pass_last_on_the_published_state():
@@ -238,3 +235,80 @@ def test_a_failure_of_the_mode_pass_stays_inside_it(monkeypatch, capsys):
     monkeypatch.setattr(me, "mode_purge_pass", broken)
     asyncio.run(me.worker_step(None, None, True))
     assert "purge=error: RuntimeError" in capsys.readouterr().out
+
+
+class PassSession:
+    """A session of the pass: answers by a piece of the statement, and writes down what was sent, committed or undone."""
+
+    def __init__(self, log, answers):
+        self.log, self.answers = log, answers
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_a):
+        return False
+
+    async def commit(self):
+        self.log.append("commit")
+
+    async def rollback(self):
+        self.log.append("rollback")
+
+    async def execute(self, clause, params=None):
+        sql = " ".join(str(clause).split())
+        word, got = next((w, g) for w, g in self.answers if w in sql)
+        self.log.append(word)
+        got = got(params) if callable(got) else got
+        if isinstance(got, Exception):
+            raise got
+        return types.SimpleNamespace(
+            scalar=lambda: got, first=lambda: got, rowcount=got,
+            mappings=lambda: types.SimpleNamespace(all=lambda: got, first=lambda: got))
+
+
+def test_what_one_pass_sends(tmp_path, monkeypatch):
+    """One look at the switch; then per rule a time limit, the rule's own statement, two for each finding (its row, and
+    the look at whether it may be posted) and the removal, in one transaction. A rule that fails is undone alone."""
+    import asyncio
+
+    import mode_evidence as me
+    store, rev = tk.build_revision(tmp_path, mk.mode_doc(
+        mk.block_rule("2v2"), mk.block_rule("ffa", post=True), mk.hit_rule("ffa", effect="note")))
+    rs = rr.load_dir(os.path.join(store, "rules-" + rev))
+    row = {"subject": "p", "d": "2026-03-09", "games": 2, "trials": 9, "successes": 1, "expected": 5.0, "opponents": 2,
+           "short": 2, "rate": 0.1, "own_rate": 0.4, "seat": 1, "last_mid": "g", "not_separable": None}
+    asked, fail = [], []
+
+    def judged(params):
+        asked.append(params["days_back"])
+        return RuntimeError("made up") if len(asked) in fail else [row, dict(row, subject="q")]
+    stored = []
+
+    def put(params):
+        stored.append(params["rid"])
+        return (len(stored),)
+
+    def gone(params):
+        assert params["produced"] == ["mode %s|%s|2026-03-09" % (rr.mode_word(rs.rule(params["rid"])), p) for p in "pq"]
+        assert params["days_back"] == rs.rule(params["rid"]).sitting[1]["window_days"] - 1
+        return 1
+    answers = (("set_config('statement_timeout'", None), ("WITH gm AS", judged), ("INSERT INTO", put),
+               ("FOR UPDATE", lambda p: {"rule_id": stored[-1], "mode": rr.mode_word(rs.rule(stored[-1]))}),
+               ("DELETE FROM", gone), ("SELECT", "1"))
+    log = []
+
+    def run():
+        del log[:], asked[:]
+        return asyncio.run(me.mode_pass(lambda: PassSession(log, answers), rr.State(rev, rs)))
+    one = ["set_config('statement_timeout'", "WITH gm AS"]
+    kept = one + ["INSERT INTO", "FOR UPDATE"] * 2 + ["DELETE FROM", "commit"]
+    order = [one if r.effect == "note" else kept for r in rs.mode_rules]
+    assert sorted(map(len, order)) == [2, 8, 8]
+    assert run() == {"evaluated": 3, "fired": 4, "notes": 2, "removed": 2, "rule_errors": 0, "posts_refused": 2}
+    assert log == ["SELECT"] + [w for part in order for w in part] and asked == [39] * 3
+    fail.append(1 + order.index(kept))
+    out = run()
+    order[order.index(kept)] = one + ["rollback"]
+    assert log == ["SELECT"] + [w for part in order for w in part]
+    assert (out["evaluated"], out["fired"], out["removed"], out["rule_errors"]) == (2, 2, 1, 1)

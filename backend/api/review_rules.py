@@ -445,19 +445,15 @@ class Ruleset:
 
     # Mode rules (a player's day of 2v2 or FFA) run through the mode core the
     # revision bound; a revision with none binds none and judges nothing there.
+    # A mode statement has the one form: every day from :days_back on.
     def mode_items(self, rule, rows):
         return self.core[MODE_CORE].impl[0](rule, rows)
 
-    def mode_statement(self, rule, mode="dirty"):
-        return self.core[MODE_CORE].impl[1](rule, mode)
+    def mode_statement(self, rule):
+        return self.core[MODE_CORE].impl[1](rule, "days_back")
 
     def run_mode_selftest(self):
         return self.core[MODE_CORE].impl[-1](self)
-
-    def mode_horizon_days(self):
-        """The widest window any mode rule reads (None without mode rules)."""
-        days = [r.sitting[1]["window_days"] for r in self.mode_rules]
-        return max(days) if days else None
 
 
 def _finite(v) -> bool:
@@ -1014,10 +1010,9 @@ def mode_items(rule, rows):
 def mode_selftest(rs):
     """As sitting_selftest, for every mode rule."""
     for rule in rs.mode_rules:
-        for mode, extra in CALLER_BINDS.items():
-            sql, binds = rs.mode_statement(rule, mode)
-            if set(_BIND.findall(sql)) != set(binds) | extra:
-                raise Refused("selftest", "mode sitting binds")
+        sql, binds = rs.mode_statement(rule)
+        if set(_BIND.findall(sql)) != set(binds) | CALLER_BINDS["days_back"]:
+            raise Refused("selftest", "mode sitting binds")
 
 
 def evaluate_card(rs, subjects, budget=None):
@@ -1659,8 +1654,7 @@ def literal(rdir: str, rule_id: str, days_back: int) -> str:
     rule = rs.rule(rule_id)
     if rule is None or rule.scope not in ("sitting", "mode_sitting"):
         raise KeyError(rule_id)
-    build = rs.sitting_statement if rule.scope == "sitting" else rs.mode_statement
-    sql, binds = build(rule, "days_back")
+    sql, binds = rs.sitting_statement(rule, "days_back") if rule.scope == "sitting" else rs.mode_statement(rule)
     binds["days_back"] = int(days_back)
     for k in sorted(binds, key=len, reverse=True):
         v = binds[k]

@@ -89,11 +89,10 @@ class World:
 
     async def _start(self):
         async with self.sm() as db:
-            for t in ("seat_evidence_findings", "flagged_matches", "review_mode_dirty", "review_mode_seen",
+            for t in ("seat_evidence_findings", "flagged_matches",
                       "team_match_telemetry", "team_matches", "team_series", "ffa_match_players", "ffa_matches",
                       "ffa_lobbies"):
                 await db.execute(text("DELETE FROM " + t))
-            await db.execute(text("DELETE FROM review_cursor WHERE name = 'mode_sittings'"))
             ids = {}
             for n, s in STEAM.items():
                 ids[n] = (await main.get_or_create_player(db, s, "Made-up " + n)).id
@@ -170,7 +169,7 @@ class World:
     def judge(self, rule, make_state):
         """The rule's statement over every day of the window: {(name, day back): row}."""
         rs = make_state(rule).ruleset
-        sql, binds = rs.mode_statement(rs.rule(rule["id"]), "days_back")
+        sql, binds = rs.mode_statement(rs.rule(rule["id"]))
         back = {self.day(n): n for n in range(60)}
         return {(self.name[str(r["subject"])], back[r["d"]]): r for r in self.rows(sql, **binds, days_back=50)}
 
@@ -340,7 +339,7 @@ def test_the_list_of_the_ones_not_told_apart_is_the_same_read_by_game_as_by_oppo
         bad_day(world, mode, others=(other,), days=2)
     bad_day(world, mode, others=("D", "D"), days=4)
     rs = make_state(mk.block_rule(mode)).ruleset
-    sql, binds = rs.mode_statement(rs.rule(mk.ID_BLOCK[mode]), "days_back")
+    sql, binds = rs.mode_statement(rs.rule(mk.ID_BLOCK[mode]))
     pair = "FROM jg a JOIN jg b ON"
     assert sql.count(pair) == 1
     got, by_opponent = ([dict(r, not_separable=sorted(r["not_separable"] or [])) for r in sorted(
@@ -408,7 +407,7 @@ def test_the_pass_stores_one_finding_and_a_second_pass_changes_nothing(world, ma
     st = make_state(mk.block_rule(mode), mk.hit_rule(mode))
     first = world.run_pass(st)
     assert (first["fired"], first["rule_errors"], first["posts_refused"]) == (1, 0, 0), first
-    assert first["folded_games"] == 14
+    assert (first["evaluated"], first["removed"]) == (2, 0)
     (f,) = world.findings()
     c = str(world.ids["C"])
     assert (f["scope"], f["domain"], f["mode"], f["match_id"], f["flag_id"]) == ("sitting", "mode", mode, None, None)
@@ -425,33 +424,19 @@ def test_the_pass_stores_one_finding_and_a_second_pass_changes_nothing(world, ma
     seats = world.live.run(players())
     assert len(seats) == 4 and item["seat"] == 2 and seats[item["seat"]] == c
     again = world.run_pass(st)
-    assert (again["folded_games"], again["evaluated"], again["fired"]) == (0, 0, 0)
+    assert again == first                                  # the same answer, and nothing in the store says otherwise
     (g,) = world.findings()
     assert (g["id"], g["changed_at"]) == (f["id"], f["changed_at"])
     assert world.rows("SELECT 1 FROM flagged_matches") == []
 
 
-def test_the_days_of_one_mode_are_not_judged_in_the_other(world, make_state):
-    """The pass reads the marks of the rule's own mode: C's FFA day is marked, his 2v2 day is not."""
-    own_records(world, "2v2")
-    bad_day(world, "2v2")
-    st = make_state(mk.block_rule("2v2"))
-    world.run_pass(st)
-    world.do("DELETE FROM seat_evidence_findings")
-    world.do("INSERT INTO review_mode_dirty (mode, player_id, day) VALUES ('ffa', :p, :d)",
-             p=world.ids["C"], d=world.day(2))
-    out = world.run_pass(st)
-    assert (out["evaluated"], out["fired"]) == (1, 0) and world.findings() == []
-
-
-def test_a_2v2_game_is_folded_once_its_series_is_completed(world, make_state):
+def test_a_2v2_game_counts_once_its_series_is_completed(world, make_state):
     own_records(world, "2v2")
     bad_day(world, "2v2", status="active")
     st = make_state(mk.block_rule("2v2"))
-    assert (world.run_pass(st)["folded_games"], world.findings()) == (12, [])
+    assert (world.run_pass(st)["fired"], world.findings()) == (0, [])
     world.do("UPDATE team_series SET status = 'completed'")
-    out = world.run_pass(st)
-    assert (out["folded_games"], out["fired"]) == (2, 1) and len(world.findings()) == 1
+    assert world.run_pass(st)["fired"] == 1 and len(world.findings()) == 1
 
 
 def test_a_new_revision_reads_the_window_again(world, make_state):
@@ -460,7 +445,7 @@ def test_a_new_revision_reads_the_window_again(world, make_state):
     assert world.run_pass(make_state(mk.block_rule("ffa", post=False)))["fired"] == 1
     st = make_state(mk.block_rule("ffa", line="synthetic other line, seat {seat}"))
     out = world.run_pass(st)
-    assert (out["folded_games"], out["fired"]) == (14, 1)
+    assert (out["fired"], out["removed"]) == (1, 0)
     (f,) = world.findings()
     assert f["rules_rev"] == st.ruleset.rev
 
@@ -492,9 +477,7 @@ def test_the_flag_a_mode_would_open_holds_the_marked_player_alone(world, make_st
     det = se._jsonv(f["flag_details"])
     assert det["mode"] == mode and det["also_in_game"] == [STEAM[n] for n in "ABD"]
     assert det["not_separable"] == [str(world.ids["D"])]
-    # the same pass over the same day opens no second flag
-    world.do("DELETE FROM review_mode_seen")
-    world.run_pass(st)
+    world.run_pass(st)                                      # a second pass opens no second flag
     assert len(world.rows("SELECT 1 FROM flagged_matches")) == 2
 
     monkeypatch.setenv("API_SECRET_KEY", SECRET)
@@ -574,18 +557,17 @@ def test_a_game_made_invalid_after_its_findings_were_stored_is_out_of_every_list
                                                ("lobby_id", "ffa_matches")), g=game)[0]["i"])
     world.do("UPDATE %s SET invalidated_at = now(), invalidation_reason = 'made up' WHERE id = :i" % table, i=row)
     assert look() == invalid, "made invalid"
-    world.do("DELETE FROM review_mode_seen")                                      # the day is judged again
     again = world.run_pass(st)
-    assert (again["evaluated"] > 0, again["fired"], again["rule_errors"], again["removed"]) == (True, 0, 0, 0)
+    assert (again["evaluated"], again["fired"], again["rule_errors"], again["removed"]) == (2, 0, 0, 0)
     assert look() == invalid                                                      # a flagged finding is never removed
     world.do("UPDATE %s SET invalidated_at = NULL, invalidation_reason = NULL WHERE id = :i" % table, i=row)
     assert look() == valid
 
 
 @both
-def test_a_day_judged_again_that_no_longer_holds_loses_its_finding(world, make_state, mode):
-    """The game made invalid is not the one the finding names, so no list could tell; the day judged again does. The
-    findings of another day, and one with a flag, stay."""
+def test_a_day_that_no_longer_holds_loses_its_finding(world, make_state, mode):
+    """The game made invalid is not the one the finding names, so no list could tell; the next pass does. The
+    findings of another day, one with a flag, one of an older day than the window and one of another rule stay."""
     own_records(world, mode)
     bad_day(world, mode, c={"hits": 80})
     bad_day(world, mode, c={"hits": 80}, days=4)
@@ -604,12 +586,41 @@ def test_a_day_judged_again_that_no_longer_holds_loses_its_finding(world, make_s
              f=flag, g=of_day[1], p=[STEAM["C"]])
     world.do("UPDATE seat_evidence_findings SET flag_id = CAST(:f AS uuid) WHERE rule_id = :r "
              "AND dedup_key LIKE CAST(:k AS varchar)", f=flag, r=mk.ID_HIT[mode], k="%%|%s" % world.day(2))
-    world.do("DELETE FROM review_mode_seen")
+    kept = [(mk.ID_BLOCK[mode], 40), (mk.ID_MODE_NOTE, 2)]              # the window opens 40 days ago, in that day
+    for rid, back in kept:
+        world.do("INSERT INTO seat_evidence_findings (scope, domain, mode, game_id, dedup_key, rule_id, rules_rev, "
+                 "details) VALUES ('sitting', 'mode', :m, CAST(:g AS uuid), :k, :r, 'made-up', '{}')", m=mode,
+                 g=of_day[1], r=rid, k="mode %s|%s|%s" % (mode, uuid.uuid4(), world.day(back)))
     out = world.run_pass(st)
     assert (out["fired"], out["removed"], out["rule_errors"]) == (2, 1, 0)
     assert {(f["rule_id"], f["dedup_key"].rsplit("|", 1)[1]) for f in world.findings()} == {
         (mk.ID_HIT[mode], str(world.day(2))), (mk.ID_HIT[mode], str(world.day(4))),
-        (mk.ID_BLOCK[mode], str(world.day(4)))}
+        (mk.ID_BLOCK[mode], str(world.day(4)))} | {(r, str(world.day(back))) for r, back in kept}
+
+
+@both
+def test_a_game_made_invalid_changes_the_numbers_of_a_finding_that_names_another_game(world, make_state, mode):
+    """Three games of the day; the first is made invalid. The finding still holds, names the same last game, and its
+    next numbers are those of the two games left. A pass over a store nothing changed in moves no changed_at."""
+    own_records(world, mode)
+    bad_day(world, mode, others=("D", "E", "F"))
+    st = make_state(mk.block_rule(mode))
+
+    def stored():
+        (f,) = world.findings()
+        (item,) = se._jsonv(f["details"])["items"]
+        return f["game_id"], item["games"], f["changed_at"]
+    world.run_pass(st)
+    game, games, at = stored()
+    assert games == 3
+    world.run_pass(st)
+    assert stored() == (game, 3, at)
+    table = "team_matches" if mode == "2v2" else "ffa_matches"
+    world.do("UPDATE %s SET invalidated_at = now() WHERE id = (SELECT id FROM %s WHERE "
+             "(ended_at AT TIME ZONE 'UTC')::date = :d ORDER BY ended_at LIMIT 1)" % (table, table), d=world.day(2))
+    out = world.run_pass(st)
+    now = stored()
+    assert (out["fired"], out["removed"], now[:2], now[2] > at) == (1, 0, (game, 2), True)
 
 
 def test_a_note_is_counted_and_stored_nowhere(world, make_state):
@@ -619,45 +630,56 @@ def test_a_note_is_counted_and_stored_nowhere(world, make_state):
     assert (out["notes"], out["fired"]) == (1, 0) and world.findings() == []
 
 
-def test_a_failing_rule_stops_no_other_and_its_days_are_judged_again(world, make_state, monkeypatch):
+def test_a_failing_rule_stops_no_other_and_keeps_its_findings(world, make_state, monkeypatch):
+    """Each rule is one transaction: one that fails, at its statement or half way through its findings, leaves the
+    store as it was for that rule, its removal included, and the other rule's answer stands."""
     own_records(world, "2v2")
     bad_day(world, "2v2")
-    st = make_state(mk.hit_rule("2v2"), mk.block_rule("2v2"))
-    real = rr.Ruleset.mode_statement
+    bad_day(world, "2v2", days=4, c={"hits": 80})
+    st = make_state(mk.block_rule("2v2"), mk.hit_rule("2v2"))
+    first = world.run_pass(st)
+    assert (first["fired"], first["rule_errors"]) == (3, 0)
+    before = world.findings()
+    world.do("UPDATE team_matches SET invalidated_at = now() WHERE (ended_at AT TIME ZONE 'UTC')::date = :d",
+             d=world.day(4))
+
+    def of(rid, rows):
+        return [f for f in rows if f["rule_id"] == rid]
+    real, real_put = rr.Ruleset.mode_statement, me.upsert_mode_finding
 
     def broken(self, rule, *a, **k):
-        if rule.id == mk.ID_HIT["2v2"]:
+        if rule.id == mk.ID_BLOCK["2v2"]:
             raise RuntimeError("made up")
         return real(self, rule, *a, **k)
+
+    async def half(db, mode, key, rid, *a):
+        fid = await real_put(db, mode, key, rid, *a)
+        if rid == mk.ID_BLOCK["2v2"]:
+            await db.execute(text("UPDATE seat_evidence_findings SET rules_rev = 'half' WHERE id = :i"), {"i": fid})
+            raise RuntimeError("made up")
+        return fid
     monkeypatch.setattr(rr.Ruleset, "mode_statement", broken)
     out = world.run_pass(st)
-    assert (out["fired"], out["rule_errors"]) == (1, 1)
-    left = world.rows("SELECT count(*) n FROM review_mode_dirty")[0]["n"]
-    assert left == out["evaluated"] > 0
+    assert (out["evaluated"], out["fired"], out["removed"], out["rule_errors"]) == (1, 0, 1, 1)
+    assert world.findings() == of(mk.ID_BLOCK["2v2"], before)
     monkeypatch.setattr(rr.Ruleset, "mode_statement", real)
-    assert world.run_pass(st)["rule_errors"] == 0
-    assert world.rows("SELECT count(*) n FROM review_mode_dirty")[0]["n"] == 0
+    monkeypatch.setattr(me, "upsert_mode_finding", half)
+    out = world.run_pass(st)
+    assert out["rule_errors"] == 1 and world.findings() == of(mk.ID_BLOCK["2v2"], before)
+    monkeypatch.setattr(me, "upsert_mode_finding", real_put)
+    out = world.run_pass(st)
+    assert (out["fired"], out["removed"], out["rule_errors"]) == (1, 1, 0) and len(world.findings()) == 1
 
 
 def test_the_worker_switch_and_a_revision_without_mode_rules_leave_everything_alone(world, make_state):
     own_records(world, "2v2")
     plain = rr.State("none", types.SimpleNamespace(rev="r", mode_rules=[]))
-    assert world.run_pass(plain) == world.run_pass(None) == {"evaluated": 0, "fired": 0, "rule_errors": 0}
+    assert world.run_pass(plain) == world.run_pass(None) and not any(world.run_pass(None).values())
     world.do("UPDATE runtime_settings SET value = '0' WHERE key = 'seat_evidence_worker'")
     try:
         assert world.run_pass(make_state(mk.block_rule("2v2"))) == {"off": 1}
     finally:
         world.do("UPDATE runtime_settings SET value = '1' WHERE key = 'seat_evidence_worker'")
-    assert world.rows("SELECT 1 FROM review_mode_seen") == []
-
-
-def test_a_pass_judges_the_oldest_marks_and_leaves_the_rest_for_the_next(world, make_state):
-    own_records(world, "ffa")
-    bad_day(world, "ffa")
-    st = make_state(mk.block_rule("ffa"))
-    seen = [world.run_pass(st, limit=1, mark_limit=3) for _ in range(12)]
-    assert max(s["folded_games"] for s in seen) == 3 and sum(s["folded_games"] for s in seen) == 14
-    assert len(world.findings()) == 1
 
 
 def test_the_overviews_waiting_flags_are_the_ones_the_flag_list_shows(world, make_state, monkeypatch):
@@ -685,7 +707,7 @@ def test_the_counting_tools_pinned_statement_runs_and_counts_the_same_days(world
     bad_day(world, mode)
     rs = make_state(mk.block_rule(mode)).ruleset
     rule = rs.rule(mk.ID_BLOCK[mode])
-    sql, binds = rs.mode_statement(rule, "days_back")
+    sql, binds = rs.mode_statement(rule)
     pinned = rc.anchored_sitting_sql(sql)
     assert pinned is not None and "now()" not in pinned
     for at, want in ((world.now + timedelta(minutes=1), 1), (world.now - timedelta(days=30), 0)):
@@ -708,8 +730,6 @@ def test_each_purge_removes_its_own_findings_alone(world, make_state):
     world.do(old)
     assert world.live.run(me.mode_purge_pass(world.sm)) == {"findings": 1}
     assert [f["domain"] for f in world.rows("SELECT domain FROM seat_evidence_findings")] == ["seat"]
-    world.run_pass(make_state(mk.block_rule("2v2")))
-    world.do("DELETE FROM review_mode_seen")
     world.run_pass(make_state(mk.block_rule("2v2")))
     assert world.live.run(me.mode_purge_pass(world.sm)) == {"findings": 0}
     assert len(world.findings()) == 1
@@ -738,7 +758,6 @@ def test_a_deleted_accounts_finding_stays_and_names_nobody(world, make_state, mo
                       i=se._jsonv(before[0]["details"])["player"])
     assert p["steam_id"].startswith("deleted_") and p["deleted_at"] is not None and "C" != p["display_name"][-1]
     # judged again after the deletion: the same finding on the same player, his place read from the new order
-    world.do("DELETE FROM review_mode_seen")
     world.run_pass(make_state(mk.block_rule("ffa")))
     (after,) = world.findings()
     assert (after["id"], se._jsonv(after["details"])["player"]) == (

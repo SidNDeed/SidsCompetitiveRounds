@@ -44,7 +44,7 @@ def _sent(rs, rule):
     """The text the tool must send, written here from the revision's own: every now() bound to the anchor, the one
     read of the mode's game table bounded to the games created by it, through the columns the text reads."""
     word = rc.rr.mode_word(rule)
-    s = " ".join(rs.mode_statement(rule, "days_back")[0].split())
+    s = " ".join(rs.mode_statement(rule)[0].split())
     cols = ", ".join(sorted(set(re.findall(r"\bm\.([a-z_][a-z0-9_]*)", s))))
     anchor = "CAST(:calib_anchor AS timestamptz)"
     read = "FROM %s m " % TABLE[word]
@@ -63,7 +63,7 @@ def test_each_mode_rule_is_counted_by_its_own_pinned_statement(rs):
             if sql in want:
                 sent.append((want[sql].id, dict(b)))
                 return [dict(r) for r in ROWS[want[sql].id]]
-            if "review_mode_dirty" in sql or "gm AS" in sql:
+            if "gm AS" in sql:
                 raise AssertionError("a mode statement that is not the pinned one: " + sql[:90])
             return super()._answer(sql, b)
     tally = asyncio.run(rc.walk_db(rs, lambda: S(world), DAYS))
@@ -72,8 +72,7 @@ def test_each_mode_rule_is_counted_by_its_own_pinned_statement(rs):
         n = len(ROWS[rule.id])
         assert ("rule %s scope=mode_sitting class=flag sittings=%d rows=%d errors=0 read=ok" % (rule.id, n, n)
                 in lines), lines
-        assert (rule.id, dict(rs.mode_statement(rule, "days_back")[1], days_back=DAYS,
-                              calib_anchor=base.NOW_AT)) in sent
+        assert (rule.id, dict(rs.mode_statement(rule)[1], days_back=DAYS, calib_anchor=base.NOW_AT)) in sent
     assert "sitting rules read 5 of 5" in lines                     # the synthetic 1v1 rule and the four
     assert not any(ln.startswith("rules not counted") and not ln.endswith(" 0") for ln in lines)
 

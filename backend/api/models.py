@@ -1941,34 +1941,6 @@ class ReviewSeen(Base):
     seen_at = Column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
 
 
-class ReviewModeDirty(Base):
-    """A player's UTC day of one mode waiting for the mode rules (472)."""
-    __tablename__ = "review_mode_dirty"
-    __table_args__ = (
-        CheckConstraint("mode IN ('2v2', 'ffa')", name="review_mode_dirty_mode"),
-        Index("ix_review_mode_dirty_marked", "marked_at"),
-    )
-
-    mode = Column(String(8), primary_key=True)
-    player_id = Column(UUID(as_uuid=True), primary_key=True)
-    day = Column(Date, primary_key=True)
-    marked_at = Column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
-
-
-class ReviewModeSeen(Base):
-    """A 2v2 or FFA game already folded into review_mode_dirty (472)."""
-    __tablename__ = "review_mode_seen"
-    __table_args__ = (
-        CheckConstraint("mode IN ('2v2', 'ffa')", name="review_mode_seen_mode"),
-        Index("ix_review_mode_seen_created", "created_at"),
-    )
-
-    mode = Column(String(8), primary_key=True)
-    game_id = Column(UUID(as_uuid=True), primary_key=True)
-    created_at = Column(DateTime(timezone=True), nullable=False)
-    seen_at = Column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
-
-
 class ReviewCursor(Base):
     __tablename__ = "review_cursor"
 

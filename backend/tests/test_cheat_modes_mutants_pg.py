@@ -118,9 +118,6 @@ STATEMENT = {
     "a game of an unfinished series is counted": (
         t.test_a_game_that_does_not_count_is_out_of_both_checks, two, {"out": {"status": "active"}},
         swap((" AND s.status = 'completed'", ""))),
-    "the pass reads the other mode's marks": (
-        t.test_the_days_of_one_mode_are_not_judged_in_the_other, (None,), {},
-        swap(("mode = '2v2' AND marked_at", "marked_at"))),
 }
 
 
@@ -186,9 +183,11 @@ def test_a_member_that_keeps_a_game_made_invalid_later_is_seen(world, make_state
             world, make_state, monkeypatch, mode, void)
 
 
-REMOVAL = {"a flagged finding goes too": ("f.flag_id IS NULL", "TRUE"),
-           "the answer's own go": ("AND NOT (f.dedup_key = ANY", "AND (f.dedup_key = ANY"),
-           "nothing goes": ("k.mode = CAST(:mode AS varchar)", "k.mode || 'x' = CAST(:mode AS varchar)")}
+REMOVAL = {"a flagged finding goes too": ("flag_id IS NULL", "TRUE"),
+           "the answer's own go": ("AND NOT (dedup_key = ANY", "AND (dedup_key = ANY"),
+           "nothing goes": ("domain = 'mode'", "domain = 'no such'"),
+           "another rule's go": ("rule_id = :rid", "(rule_id = :rid OR TRUE)"),
+           "the day the window opens in goes": ("CAST(:days_back AS int)", "CAST(:days_back AS int) - 1")}
 
 
 @pytest.mark.parametrize("mode", mk.MODES)
@@ -197,7 +196,32 @@ def test_a_defect_of_the_removal_is_seen(world, make_state, monkeypatch, mode, n
     (old, new), sql = REMOVAL[name], str(me.NOT_PRODUCED)
     assert sql.count(old) == 1
     monkeypatch.setattr(me, "NOT_PRODUCED", text(sql.replace(old, new)))
-    seen_red(t.test_a_day_judged_again_that_no_longer_holds_loses_its_finding, world, make_state, mode)
+    seen_red(t.test_a_day_that_no_longer_holds_loses_its_finding, world, make_state, mode)
+
+
+def test_a_failed_rule_whose_findings_are_removed_is_seen(world, make_state, monkeypatch):  # noqa: F811
+    """The defect: the removal runs although the rule failed, over an answer that names nothing."""
+    src = inspect.getsource(me.mode_pass)
+    part = "                await db.rollback()\n"
+    assert src.count(part) == 1
+    ns = {}
+    exec(src.replace(part, part + "                await db.execute(NOT_PRODUCED, {'rid': rule.id, 'days_back': 39, "
+                                  "'produced': []})\n                await db.commit()\n"), me.__dict__, ns)
+    monkeypatch.setattr(me, "mode_pass", ns["mode_pass"])
+    with pytest.raises(AssertionError):
+        t.test_a_failing_rule_stops_no_other_and_keeps_its_findings(world, make_state, monkeypatch)
+
+
+def test_a_failed_rule_that_is_not_undone_is_seen(world, make_state, monkeypatch):  # noqa: F811
+    """The defect: what a rule wrote before it failed is kept."""
+    src = inspect.getsource(me.mode_pass)
+    part = "                await db.rollback()\n"
+    assert src.count(part) == 1
+    ns = {}
+    exec(src.replace(part, "                await db.commit()\n"), me.__dict__, ns)
+    monkeypatch.setattr(me, "mode_pass", ns["mode_pass"])
+    with pytest.raises(AssertionError):
+        t.test_a_failing_rule_stops_no_other_and_keeps_its_findings(world, make_state, monkeypatch)
 
 
 def test_a_feed_that_ignores_the_switch_is_seen(world, make_state, monkeypatch):  # noqa: F811

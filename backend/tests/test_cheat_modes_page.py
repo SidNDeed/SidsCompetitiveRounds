@@ -307,7 +307,7 @@ def sign(rs, rows=(), days=cp.BOUNDS["OVERVIEW_DAYS"]):
 
 
 def test_the_summary_gains_one_sentence_while_a_check_of_these_modes_is_loaded(load, full):
-    shown = ", in a list of their own that the next version of the tab shows."
+    shown = ", in a list of their own (older versions of the tab do not show that list)."
     assert sign(full)[0] == " Ranked 2v2 and FFA: 0 findings in the last 30 days" + shown
     assert sign(full, [{"total": 1}])[0] == " Ranked 2v2 and FFA: 1 finding in the last 30 days" + shown
     assert sign(full, [{"total": 3}], days=12)[0] == " Ranked 2v2 and FFA: 3 findings in the last 12 days" + shown
@@ -335,8 +335,8 @@ def test_the_sentence_counts_the_overviews_window_by_the_lists_own_statement(ful
 
 def test_a_count_that_failed_is_said_and_is_never_nought(full):
     said, db = sign(full, RuntimeError("made up"))
-    assert said == (" Ranked 2v2 and FFA: the findings of the last 30 days could not be counted this time. The next "
-                    "version of the tab shows them in a list of their own.")
+    assert said == (" Ranked 2v2 and FFA: the findings of the last 30 days could not be counted this time. They "
+                    "have a list of their own (older versions of the tab do not show that list).")
     assert db.log == ["savepoint", "undone"]
 
 

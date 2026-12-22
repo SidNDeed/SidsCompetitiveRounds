@@ -1,12 +1,11 @@
 -- rollback_472_cheat_modes.sql
 --
--- Removes what 472_cheat_modes.sql added: its two tables, its cursor row, the
--- columns, checks, keys and indexes it gave seat_evidence_findings and
--- flagged_matches, and puts back the domain check of 390 and the NOT NULL of
--- flagged_matches.match_id.
+-- Removes what 472_cheat_modes.sql added: the columns, checks, keys and
+-- indexes it gave seat_evidence_findings and flagged_matches; and puts back
+-- the domain check of 390 and the NOT NULL of flagged_matches.match_id.
 --
--- DEPLOY ORDER: THE API FIRST. Deploy an api that never names mode, game_id or
--- the two tables, then run this file.
+-- DEPLOY ORDER: THE API FIRST. Deploy an api that never names mode or game_id,
+-- then run this file.
 --
 -- WHAT IT LOSES. Every stored finding of a mode: the counters they were
 -- computed from stay, and the pass finds them again. A FLAG of a mode is a
@@ -28,7 +27,6 @@ DO $r472$
 DECLARE
   fnd regclass := to_regclass(format('%I.seat_evidence_findings', current_schema()));
   flg regclass := to_regclass(format('%I.flagged_matches', current_schema()));
-  cur regclass := to_regclass(format('%I.review_cursor', current_schema()));
   n   bigint;
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = fnd AND attname = 'mode' AND NOT attisdropped) THEN
@@ -58,11 +56,6 @@ BEGIN
     ALTER TABLE flagged_matches ALTER COLUMN match_id SET NOT NULL;
   END IF;
 
-  IF cur IS NOT NULL THEN
-    DELETE FROM review_cursor WHERE name = 'mode_sittings';
-  END IF;
-  DROP TABLE IF EXISTS review_mode_dirty;
-  DROP TABLE IF EXISTS review_mode_seen;
 END $r472$;
 
 COMMIT;

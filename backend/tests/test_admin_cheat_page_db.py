@@ -907,8 +907,8 @@ def test_mode_findings_go_out_under_their_own_key_and_change_no_other(live, data
         plain = every()
         assert all(m in (None, {"items": [], "total": 0}) for _r, m, _b in plain)
         assert "Ranked" not in signs[2] and signs[2].startswith("Judging is ") and signs == [signs[2] + (
-            " Ranked 2v2 and FFA: %d findings in the last 30 days, in a list of their own that the next version of "
-            "the tab shows." % n) for n in (0, 2)] + [signs[2]]
+            " Ranked 2v2 and FFA: %d findings in the last 30 days, in a list of their own (older versions of the "
+            "tab do not show that list)." % n) for n in (0, 2)] + [signs[2]]
         for (read, _m, a), (_r, _n, b) in zip(stored, plain):
             if read == "overview":
                 assert [r["judged"] for r in a.pop("modes")] == [True, False, True, True, False]
@@ -988,8 +988,8 @@ def test_mode_findings_that_cannot_be_read_cost_the_read_nothing_else(live, data
             assert answers() == [(None, b) for _m, b in whole], (name, ms)
             if name == "MODE_FINDINGS_SQL":
                 assert overview() == (said.partition(" Ranked ")[0] + " Ranked 2v2 and FFA: the findings of the last "
-                                      "30 days could not be counted this time. The next version of the tab shows them "
-                                      "in a list of their own.", over), ms
+                                      "30 days could not be counted this time. They have a list of their own (older "
+                                      "versions of the tab do not show that list).", over), ms
         slow = good["MODE_FINDINGS_SQL"].replace("SELECT f.id,", "SELECT pg_sleep(9), f.id,", 1)
         assert slow != good["MODE_FINDINGS_SQL"]
         bad("MODE_FINDINGS_SQL", "SELECT 1 / 0")

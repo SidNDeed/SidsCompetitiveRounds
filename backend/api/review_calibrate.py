@@ -988,7 +988,7 @@ class DbFetch:
 
     async def sittings(self, rs, rule):
         """One sitting or mode rule's own days-back statement (the revision's
-        text, sitting_statement or mode_statement, "days_back") with days back =
+        text, sitting_statement's "days_back" or mode_statement) with days back =
         the run's days and every now() bound to the anchor T0
         (anchored_sitting_sql), in a transaction of its own: ("ok", rows),
         or the word of how it ended otherwise ("unpinned": the text cannot
@@ -996,8 +996,8 @@ class DbFetch:
         ended it; "failed"), as the sitting pass counts a failed rule and
         goes on."""
         await self.anchor()
-        build = rs.mode_statement if rule.scope == "mode_sitting" else rs.sitting_statement
-        sql, binds = build(rule, "days_back")
+        sql, binds = (rs.mode_statement(rule) if rule.scope == "mode_sitting" else
+                      rs.sitting_statement(rule, "days_back"))
         sql = anchored_sitting_sql(sql)
         if sql is None:
             return ("unpinned", None)

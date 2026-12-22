@@ -3624,10 +3624,10 @@ async def mode_sign(db, rs, days, now):
         return int(rows[0]["total"]) if rows else 0
     n = await _mode_apart(db, count)
     if n is None:
-        return (" Ranked %s: the findings of the last %d days could not be counted this time. The next version of the "
-                "tab shows them in a list of their own." % (who, days))
-    return (" Ranked %s: %d finding%s in the last %d days, in a list of their own that the next version of the tab "
-            "shows." % (who, n, "" if n == 1 else "s", days))
+        return (" Ranked %s: the findings of the last %d days could not be counted this time. They have a list of "
+                "their own (older versions of the tab do not show that list)." % (who, days))
+    return (" Ranked %s: %d finding%s in the last %d days, in a list of their own (older versions of the tab do not "
+            "show that list)." % (who, n, "" if n == 1 else "s", days))
 
 
 async def _mode_entries(read, rows, by_id, declared):
