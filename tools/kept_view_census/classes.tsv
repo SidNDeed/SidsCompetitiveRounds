@@ -95,6 +95,9 @@ FfaMapScale.cs	FfaMapScale	RoomAdvertisesScaleCapability	ActiveFighters	V	scale 
 FfaMapScale.cs	FfaMapScale.MapTransition_SetStartPos_FfaScale_Patch	Postfix	IsMasterClient	N	log text only (FfaMapScale.cs:283-285)	
 FfaMapScale.cs	FfaMapScale.PlayerManager_MovePlayers_FfaScale_Patch	Prefix	KeptPlayers	V	compact kept-only pairing reads KeptPlayers() (surface 4, row 42)	
 FfaMapScale.cs	FfaMapScale.PlayerManager_MovePlayers_FfaScale_Patch	Prefix	players	V	compact kept-only pairing over KeptPlayers() (surface 4, row 42)	
+FfaNextCount.cs	FfaNextCount_Patch	Prefix	ActiveFighterCount	V	the next game's count over KeptPlayers(), as MasterPublishCount	
+FfaNextCount.cs	FfaNextCount_Patch	Prefix	KeptPlayers	V	the next game's count over KeptPlayers(), as MasterPublishCount	
+FfaNextCount.cs	FfaNextCount_Patch	Prefix	MasterMaySend	F	the master names the next game's count; MasterMaySend()	
 FfaMode.cs	CardBarHandler_AddCard_Ffa_Patch	Prefix	players	N	finds the local body (IsMine) only	
 FfaMode.cs	FfaMode	AlivePlayers	AlivePlayers	V	alive count over KeptPlayers() (surface 6)	
 FfaMode.cs	FfaMode	AlivePlayers	KeptPlayers	V	alive count over KeptPlayers() (surface 6)	

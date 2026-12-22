@@ -222,6 +222,19 @@ namespace CompetitiveRounds
                   FfaStartRules.RetryAfterS("HTTP 429: {\"detail\":\"x\"}\nRetry-After: 7") == 7
                   && FfaStartRules.RetryAfterS("HTTP 429: {\"detail\":\"Retry-After: 7\"}") == 0
                   && FfaStartRules.RetryAfterS("HTTP 429: x\nRetry-After: soon") == 0 && FfaStartRules.RetryAfterS(null) == 0);
+
+            // A released client (1.41.0) under a host that names the next count
+            // before the prompt's load as well.
+            var spared = new Seat { Drops = false };
+            spared.CountHere = true;
+            spared.Arrive("P");
+            for (int i = 0; i < 18; i++) spared.Picture();
+            Check(r, "a named count: 1.41.0 runs the prompt's load in its turn", spared.Ran.Count == 1 && spared.Current == "P" && !spared.Lagged);
+            spared.CountHere = true;
+            spared.Arrive("S");
+            for (int i = 0; i < 200; i++) spared.Picture();
+            spared.CallIn("S");
+            Check(r, "a named count: 1.41.0 is placed on S, with the common token", spared.Placed && !spared.Died && spared.Token == "P");
             return r;
         }
 

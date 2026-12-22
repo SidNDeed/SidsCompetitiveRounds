@@ -1383,10 +1383,11 @@ namespace CompetitiveRounds
         internal static FfaLateRules.ScaleRecord AppliedScale;
 
         /// <summary>The master's publish in a gated room (FfaMapScale), in place
-        /// of the room property: {lobby8, game, k, count} to the others.</summary>
-        internal static bool RaiseScale(int k, int count)
+        /// of the room property: {lobby8, game, k, count} to the others.
+        /// `gamesOn` is 1 for the game after this one (FfaNextCount).</summary>
+        internal static bool RaiseScale(int k, int count, int gamesOn = 0)
         {
-            int g = FfaMode.GameNumber;
+            int g = FfaMode.GameNumber + gamesOn;
             if (k == 0) _latchMaster[Key(g, 0)] = OwnActor();
             return Raise(EVT_SCALE, new object[] { Lobby8, g, k, count }, new RaiseEventOptions { Receivers = ReceiverGroup.Others });
         }

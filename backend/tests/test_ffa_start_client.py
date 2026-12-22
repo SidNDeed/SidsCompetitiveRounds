@@ -115,6 +115,22 @@ def check_receipt(src):
     return probs
 
 
+def check_next_count(src):
+    body = _body(src, "internal static class FfaNextCount_Patch")
+    probs = _need(_code(src), '[HarmonyPatch(typeof(GM_ArmsRace), "GameOverRematch")] internal static class FfaNextCount_Patch')
+    probs += _need(body, "private static void Prefix()",
+                   "if (!FfaMode.EngineActive() || !FfaAssembly.SittingGated() || !FfaLateEntry.MasterMaySend()) return;",
+                   "FfaLateEntry.RaiseScale(0, n, 1)")
+    return probs
+
+
+def check_count_message(src):
+    """The same event with the same four fields; only the game's number may be the next one's."""
+    return _need(_body(src, "internal static bool RaiseScale(int k, int count, int gamesOn = 0)"),
+                 "int g = FfaMode.GameNumber + gamesOn;",
+                 "return Raise(EVT_SCALE, new object[] { Lobby8, g, k, count },")
+
+
 CHECKS = {
     "every_run_drops": (check_every_run_drops, "FfaAssembly.cs"),
     "token": (check_token, "FfaAssembly.cs"),
@@ -124,6 +140,8 @@ CHECKS = {
     "beat": (check_beat, "FfaAssembly.cs"),
     "readmit_beat": (check_readmit_beat, "FfaReadmit.cs"),
     "receipt": (check_receipt, "FfaAssembly.cs"),
+    "next_count": (check_next_count, "FfaNextCount.cs"),
+    "count_message": (check_count_message, "FfaLateEntry.cs"),
 }
 
 MUTANTS = [
@@ -138,6 +156,9 @@ MUTANTS = [
     ("beat", "CensusAnswered(ok, code, resp);", ""),
     ("readmit_beat", "granted, FfaAssembly.CensusDue()", "granted, true"),
     ("receipt", "stop = FfaStartRules.ReceiptFinal(code);", "stop = code >= 400 && code < 500;"),
+    ("next_count", "FfaLateEntry.RaiseScale(0, n, 1)", "FfaLateEntry.RaiseScale(0, n)"),
+    ("next_count", " || !FfaLateEntry.MasterMaySend()", ""),
+    ("count_message", "FfaMode.GameNumber + gamesOn;", "FfaMode.GameNumber;"),
 ]
 
 
