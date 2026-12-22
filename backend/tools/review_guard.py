@@ -259,6 +259,8 @@ PINNED = {
     ("seat_evidence", "BIG"): 10_000_000,
     # the modes whose findings may be posted: none (mode_evidence's text)
     ("mode_evidence", "MODE_POSTS"): (),
+    # what a day rule's second reading leaves of the pass's step: time to store, mark and commit
+    ("mode_evidence", "KEEP_S"): 5,
     # the pair lane: the start-time rule of a 2v2 game, terms, time shares and sizes
     ("team_attach", "START_APART_S"): 5,
     ("team_attach", "GAME_DAYS"): 14,
