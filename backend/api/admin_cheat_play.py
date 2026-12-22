@@ -13,17 +13,10 @@ States. Every measure carries a state word:
   "missing"  not recorded: its numbers are null, never 0. `reason` always names
              the condition; `why` (`used_why` beside `used_state`, and so on)
              names the cause when stored data proves one for every game read,
-             and is absent otherwise. Its words are the session report's:
-    "nomod"  the player has never been seen with the mod (players.mod_seen_at
-             and players.mod_version are NULL) and no build is on the game;
-    "old"    the build on the game is from before the counter existed;
-    "gone"   the record came, and its lists were removed after the keeping time
-             (lists_purged_at);
-    "lost"   the build on the game records it, and no record came.
-             The build on a game is a record's header_mod_version, else
-             matches.reporter_mod_version for the player who reported it. A
-             fifth word of the session report, "mode", cannot occur: every game
-             read here is a ranked 1v1.
+             and is absent otherwise. The words and their proofs are
+             play_why.py's, the session report's too: "nomod", "old", "gone",
+             "lost". Its "mode" cannot occur: every game read here is a ranked
+             1v1.
 Every measure names its own count of games beside `games_played`, because the
 sources differ: right-click blocks come with the match report, the shots that
 reached the player from the seat record, refused presses and aim from the
@@ -42,21 +35,18 @@ still in them.
 from __future__ import annotations
 
 import json as _pl_json
-import re as _pl_re
 
 import admin_cheat_page as _pl_cp
 import aim_normal as _pl_an
 import card_measures as _pl_card
 import combat_measures as _pl_combat
+import play_why as _pl_pw
 
 PL_GAMES_MAX = 1000           # the newest window games read
 PL_CARD_NAMES_MAX = 500       # distinct card names of one player's picks
-PL_INT_MAX = 2 ** 53          # a larger stored count is not a count
 
 PL_OK, PL_NONE, PL_MISSING = "ok", "none", "missing"
 PL_SEATS = ("self", "other")  # whose record it is: the player's own, the opponent's
-# The first release whose client sends each: the report's own counters, the three records.
-PL_FIRST = {"used": (1, 30, 0), "seat": (1, 41, 0), "combat": (1, 41, 0), "card": (1, 41, 0)}
 PL_RARITIES = tuple(_pl_card.RARITIES)
 PL_TIERS = PL_RARITIES + ("unknown",)
 
@@ -69,30 +59,35 @@ SELECT m.id, (m.ended_at AT TIME ZONE 'UTC')::date AS day,
   FROM matches m WHERE m.id IN (SELECT id FROM pm)
  ORDER BY m.ended_at DESC, m.id LIMIT CAST(:lim AS int)""")
 
-# Both players of each game: ever seen with the mod, and the build the report itself names.
+# Both players of each game: `never` when the mod never signed in for the account (not
+# said of a deleted one), `filed` when it sent the match report, and the report's build.
 PL_BUILDS_SQL = """
 SELECT m.id AS match_id, (p.id = CAST(:pid AS uuid)) own,
-       (p.mod_seen_at IS NOT NULL OR p.mod_version IS NOT NULL OR p.deleted_at IS NOT NULL) seen,
-       CASE WHEN m.reported_by = p.id THEN m.reporter_mod_version END ver
+       (p.mod_seen_at IS NULL AND p.mod_version IS NULL AND p.steam_auth_seen_at IS NULL
+        AND p.deleted_at IS NULL) never,
+       (m.reported_by IS NOT DISTINCT FROM p.id) filed, m.reporter_mod_version ver
   FROM matches m JOIN players p ON p.id IN (m.player1_id, m.player2_id)
  WHERE m.id = ANY(CAST(:ids AS uuid[]))
  ORDER BY m.id, p.id LIMIT CAST(:lim AS int)"""
 
-# One record per game (the newest received, should a game hold more than one).
+# Both seats' records of a game, one a seat (the newest received, should a game hold
+# more than one): `own` true for the player's own. `told`: the opponent's build, as the
+# record names it.
 PL_SHOTS_SQL = """
-SELECT DISTINCT ON (g.match_id) g.match_id, CAST(e.payload->'imp' AS text) imp, e.header_mod_version ver
-  FROM seat_evidence e
-  JOIN seat_evidence_games g ON g.stable_game_key = e.stable_game_key
+SELECT DISTINCT ON (g.match_id, e.seat_player_id) g.match_id, (e.seat_player_id = CAST(:pid AS uuid)) own,
+       CAST(e.payload->'imp' AS text) imp, e.payload->>'other_build' told
+  FROM matches m
+  JOIN seat_evidence e ON e.attach_key = m.photon_room_id
+   AND e.seat_player_id IN (m.player1_id, m.player2_id) AND e.other_player_id IN (m.player1_id, m.player2_id)
+  JOIN seat_evidence_games g ON g.match_id = m.id AND g.stable_game_key = e.stable_game_key
    AND g.pair_lo = LEAST(e.seat_player_id, e.other_player_id)
    AND g.pair_hi = GREATEST(e.seat_player_id, e.other_player_id)
-  JOIN matches m ON m.id = g.match_id AND m.photon_room_id = e.attach_key
-   AND e.seat_player_id IN (m.player1_id, m.player2_id) AND e.other_player_id IN (m.player1_id, m.player2_id)
- WHERE e.seat_player_id = CAST(:pid AS uuid) AND g.match_id = ANY(CAST(:ids AS uuid[]))
- ORDER BY g.match_id, e.received_at DESC, e.id DESC LIMIT CAST(:lim AS int)"""
+ WHERE m.id = ANY(CAST(:ids AS uuid[]))
+ ORDER BY g.match_id, e.seat_player_id, e.received_at DESC, e.id DESC LIMIT CAST(:lim AS int)"""
 
 PL_COMBAT_SQL = """
-SELECT DISTINCT ON (g.match_id) g.match_id, e.consts_version cv, e.header_mod_version ver,
-       (e.lists_purged_at IS NOT NULL) purged,
+SELECT DISTINCT ON (g.match_id) g.match_id, e.consts_version cv,
+       (e.lists_purged_at IS NOT NULL) purged, CAST(e.payload->'tot_s' AS text) totals,
        CAST(e.payload->'caps' AS text) caps, CAST(e.payload->'drop' AS text) lost,
        CAST(e.payload->'a1s' AS text) hist, CAST(e.payload->'a1sum'->0 AS text) summed,
        CAST(e.payload->'gun_s' AS text) guns, CAST(e.payload->'b5_tot' AS text) blocks
@@ -108,7 +103,7 @@ SELECT DISTINCT ON (g.match_id) g.match_id, e.consts_version cv, e.header_mod_ve
 # Both seats' records of a game: `own` true for the player's own.
 PL_HANDS_SQL = """
 SELECT DISTINCT ON (g.match_id, e.seat_player_id) g.match_id,
-       (e.seat_player_id = CAST(:pid AS uuid)) own, e.header_mod_version ver,
+       (e.seat_player_id = CAST(:pid AS uuid)) own,
        (e.lists_purged_at IS NOT NULL) purged, CAST(e.payload->'hd' AS text) hands, CAST(e.payload->'cards' AS text) cards,
        CAST(e.payload->'omit' AS text) omitted, CAST(e.payload->'inc' AS text) inc
   FROM card_games g
@@ -154,9 +149,7 @@ def _pl_load(raw):
     return _pl_json.loads(raw) if isinstance(raw, str) else None
 
 
-def _pl_count(v):
-    """`v` when it is a stored count, else None."""
-    return v if isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= PL_INT_MAX else None
+_pl_count = _pl_an.an_count
 
 
 def _pl_counts(raw, width):
@@ -182,53 +175,45 @@ def _pl_reason(state, games_played, word="not_recorded"):
 
 # -- why a measure is missing ---------------------------------------------------------
 
-def _pl_version(v):
-    """A stored build as a tuple; None for one that is absent or not three or four dotted numbers."""
-    return tuple(int(x) for x in v.split(".")) if v and _pl_re.fullmatch(r"[0-9]{1,6}(\.[0-9]{1,6}){2,3}", v) else None
-
-
-def pl_cause(first, seen, version, came, purged=False):
-    """The proved cause for ONE game and one seat, or None. `version`: the build
-    on the game; `came`: a record of the measure's own lane is there. The words
-    are tried in this order."""
-    if version is None and not came and not seen:
-        return "nomod"
-    if version is not None and version < first:
-        return "old"
-    if came:
-        return "gone" if purged else None
-    return "lost" if version is not None else None
-
-
 def pl_one_word(words):
     """The cause of a whole part: the word when every game gives the same one."""
     ws = set(words)
     return ws.pop() if len(ws) == 1 else None
 
 
+def _pl_record_word(lane, records, known, lists=False):
+    """play_why's word for a value of the record `lane` of one seat of one
+    game. `records`: {lane: that seat's record or None}; `lists`: the value is
+    one of the lists that are removed after the keeping time."""
+    r = records[lane]
+    return _pl_pw.pw_record(came=r is not None, purged=bool(lists and r and r["purged"]),
+                            sibling=any(x is not None for k, x in records.items() if k != lane), **known)
+
+
 def pl_causes(games, builds, shots, combat, hands):
     """{measure: {game id: word or None}}; the card measures per seat."""
-    ver, seen = {}, {}
-    for r in builds:
-        seen[r["match_id"], r["own"]] = r["seen"]
-        ver[r["match_id"], r["own"]] = _pl_version(r["ver"])
-    cards = {(r["match_id"], r["own"]): r for r in hands}
-    shot_of, combat_of = {r["match_id"]: r for r in shots}, {r["match_id"]: r for r in combat}
-    for key, r in [((m, True), r) for d in (shot_of, combat_of) for m, r in d.items()] + list(cards.items()):
-        ver[key] = _pl_version(r["ver"]) or ver.get(key)
+    who = {(r["match_id"], r["own"]): r for r in builds}
+    shot_of, card_of = ({(r["match_id"], r["own"]): r for r in rows} for rows in (shots, hands))
+    combat_of = {(r["match_id"], True): r for r in combat}
     out = {k: {} for k in ("used", "shots", "refused", "aim", "gun") + PL_SEATS}
     for g in games:
         m = g["id"]
-        s, v = seen.get((m, True), True), ver.get((m, True))
-        out["used"][m] = pl_cause(PL_FIRST["used"], s, v, False)
-        out["shots"][m] = pl_cause(PL_FIRST["seat"], s, v, m in shot_of)
-        c = combat_of.get(m)
-        out["refused"][m] = out["aim"][m] = pl_cause(PL_FIRST["combat"], s, v, c is not None)
-        out["gun"][m] = pl_cause(PL_FIRST["combat"], s, v, c is not None, bool(c and c["purged"]))
         for seat in PL_SEATS:
             k = (m, seat == "self")
-            out[seat][m] = pl_cause(PL_FIRST["card"], seen.get(k, True), ver.get(k), k in cards,
-                                    bool(k in cards and cards[k]["purged"]))
+            p, told = who.get(k) or {}, (shot_of.get((m, seat != "self")) or {}).get("told")
+            known = {"never": bool(p.get("never")), "build": _pl_pw.pw_game_build(p.get("filed"), p.get("ver"), told)}
+            # the opponent's combat record is not read: only the player's own is
+            records = {"seat": shot_of.get(k), "combat": combat_of.get(k), "card": card_of.get(k)}
+            out[seat][m] = _pl_record_word("card", records, known, lists=True)
+            if seat != "self":
+                continue
+            out["shots"][m] = _pl_record_word("seat", records, known)
+            out["refused"][m] = out["aim"][m] = _pl_record_word("combat", records, known)
+            out["gun"][m] = _pl_record_word("combat", records, known, lists=True)
+            fired = _pl_counts(records["combat"]["totals"], len(_pl_combat.TOT)) if records["combat"] else None
+            out["used"][m] = _pl_pw.pw_counter(
+                record=any(x is not None for x in records.values()),
+                own_volleys=fired[_pl_combat.TOT["volleys"]] if fired else None, **known)
     return out
 
 
@@ -275,28 +260,7 @@ def pl_blocking(games, day_list, shots, refused, causes=None):
 
 # -- aim ----------------------------------------------------------------------------
 
-_PL_AIM_WIDTH = len(_pl_combat.SPEC["a1sum"][2])
-_PL_AIM_N, _PL_AIM_NO_SIGHT = _pl_combat.IX["a1sum"]["n"], _pl_combat.IX["a1sum"]["no_sight"]
 _PL_REFUSED = _pl_combat.IX["b5_tot"]["own_refused"]
-_PL_GUN_SPREAD, _PL_GUN_WIDTH = _pl_combat.GUN["spr"], len(_pl_combat.GUN)
-
-
-def _pl_aim_lost(row):
-    """True when the record says it lost inputs of the player's own aim set
-    (combat_measures' marks): its histogram is then a part, and is not added."""
-    caps = _pl_load(row["caps"])
-    if not _pl_combat.amended({"caps": caps}):
-        return False
-    lost = _pl_load(row["lost"])
-    if not isinstance(lost, list) or len(lost) != len(_pl_combat.DROP_FIELDS):
-        return True
-    return any(n and "a1s" in _pl_combat.A1_MARKS[f] for f, n in zip(_pl_combat.DROP_FIELDS, lost))
-
-
-def _pl_middle(values):
-    """The lower middle: always an observed value; None when empty."""
-    xs = sorted(values)
-    return xs[(len(xs) - 1) // 2] if xs else None
 
 
 def pl_aim(games_played, rows, causes=None):
@@ -309,21 +273,15 @@ def pl_aim(games_played, rows, causes=None):
     for r in rows:
         if r["cv"] != cv:
             continue
-        h = _pl_counts(r["hist"], _pl_an.AN_BINS)
-        s = _pl_load(r["summed"])
-        whole = isinstance(s, list) and len(s) == _PL_AIM_WIDTH and _pl_count(s[_PL_AIM_N]) is not None \
-            and _pl_count(s[_PL_AIM_NO_SIGHT]) is not None
-        if h is None or not whole or _pl_aim_lost(r):
+        whole = _pl_an.an_own_volleys(*(_pl_load(r[k]) for k in ("hist", "summed", "caps", "lost")))
+        if whole is None:
             partial += 1
             continue
         n_games += 1
-        hist = [a + b for a, b in zip(hist, h)]
-        volleys += s[_PL_AIM_N]
-        no_sight += s[_PL_AIM_NO_SIGHT]
-        for e in _pl_load(r["guns"]) or ():
-            spr = e[_PL_GUN_SPREAD] if isinstance(e, list) and len(e) == _PL_GUN_WIDTH else None
-            if _pl_count(spr) is not None:
-                spreads.append(spr)
+        hist = [a + b for a, b in zip(hist, whole[0])]
+        volleys += whole[1]
+        no_sight += whole[2]
+        spreads += _pl_an.an_spreads(_pl_load(r["guns"]))
     state = pl_state(n_games, volleys)
     lacks = "record_partial" if partial else "not_recorded"
     known, ok = state != PL_MISSING, state == PL_OK
@@ -340,7 +298,7 @@ def pl_aim(games_played, rows, causes=None):
             "middle_mrad": _pl_an.an_hist_bound(hist, 0.5) if ok else None,
             "bound80_mrad": _pl_an.an_hist_bound(hist, 0.8) if ok else None,
             "gun_state": g_state, "gun_reason": _pl_reason(g_state, games_played, lacks if state == PL_MISSING else "not_recorded"),
-            "gun_spread_mrad": _pl_middle(spreads), "gun_points": len(spreads)}
+            "gun_spread_mrad": _pl_an.an_lower_middle(spreads),"gun_points": len(spreads)}
     _pl_why(out, "state", causes.get("aim", {}).values())
     _pl_why(out, "gun_state", causes.get("gun", {}).values())
     return out
@@ -515,12 +473,12 @@ async def build_play(db, args, now=None):
     shot_rows, combat, hands, taken, builds = [], [], [], [], []
     if games:
         builds = await _pl_cp._cp_rows(db, PL_BUILDS_SQL, dict(mine, lim=read * len(PL_SEATS)))
-        shot_rows = await _pl_cp._cp_rows(db, PL_SHOTS_SQL, dict(mine, lim=read))
+        shot_rows = await _pl_cp._cp_rows(db, PL_SHOTS_SQL, dict(mine, lim=read * len(PL_SEATS)))
         combat = await _pl_cp._cp_rows(db, PL_COMBAT_SQL, dict(mine, lim=read))
         hands = await _pl_cp._cp_rows(db, PL_HANDS_SQL, dict(mine, lim=read * len(PL_SEATS)))
         # a game's picks fall in at most one row per stored rarity word
         taken = await _pl_cp._cp_rows(db, PL_TAKEN_SQL, dict(mine, lim=read * 8))
-    shots = {r["match_id"]: i for r in shot_rows for i in [_pl_counts(r["imp"], 3)] if i is not None}
+    shots = {r["match_id"]: i for r in shot_rows if r["own"] for i in [_pl_counts(r["imp"], 3)] if i is not None}
     causes = pl_causes(games, builds, shot_rows, combat, hands)
     refused = {r["match_id"]: b[_PL_REFUSED] for r in combat
                for b in [_pl_counts(r["blocks"], len(_pl_combat.IX["b5_tot"]))] if b is not None}

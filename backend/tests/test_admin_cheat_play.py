@@ -1,6 +1,6 @@
-"""The play read's arithmetic (admin_cheat_play.py, aim_normal.py), no database: the three states, the
-histogram's bounds, the band, one measurement version at a time. Every number is worked out in the
-comment beside it. The read against PostgreSQL is test_admin_cheat_play_db.py."""
+"""The play read's arithmetic (admin_cheat_play.py) and the rules it shares with the session report
+(aim_normal.py, play_why.py), no database: the three states, the causes, the histogram's bounds, the
+band, one measurement version at a time. Every number is worked out in the comment beside it. The read against PostgreSQL is test_admin_cheat_play_db.py."""
 
 import asyncio
 import json
@@ -15,6 +15,7 @@ import aim_normal as an
 import card_measures
 import combat_evidence_fixtures as cf
 import combat_measures as cm
+import play_why as pw
 
 PLUGIN = Path(__file__).resolve().parents[2] / "plugin"
 
@@ -47,6 +48,7 @@ def test_the_band_counts_each_player_once_and_is_missing_below_the_fixed_number(
     # middles: 2.5 (one bin 0..5), 27.5 (20..35), 58.3 (1 in 0..5 and 3 in 50..75: 50 + 25 * 1/3)
     hists = [_hist(b0=2), _hist(b3=700), _hist(b0=1, b5=3), [0] * 16]
     monkeypatch.setattr(an, "AN_MIN_PLAYERS", 3)
+    monkeypatch.setattr(an, "AN_MIN_VOLLEYS", 1)
     b = an.an_band(hists, 1)
     # places 0.2, 1 and 1.8 of the three: 2.5 + 0.2 * 25; 27.5; 27.5 + 0.8 * 30.8
     assert (b["state"], b["p10_mrad"], b["p50_mrad"], b["p90_mrad"]) == ("ok", 7.5, 27.5, 52.1)
@@ -57,9 +59,45 @@ def test_the_band_counts_each_player_once_and_is_missing_below_the_fixed_number(
     assert [b[k] for k in ("p10_mrad", "p50_mrad", "p90_mrad")] == [None] * 3
 
 
+def test_a_player_with_too_few_volleys_is_not_in_the_band(monkeypatch):
+    monkeypatch.setattr(an, "AN_MIN_PLAYERS", 1)
+    monkeypatch.setattr(an, "AN_MIN_VOLLEYS", 5)
+    few, enough = _hist(b0=4), _hist(b3=5)
+    b = an.an_band([few, enough], 1)
+    assert (b["players"], b["min_volleys"], b["p10_mrad"], b["p90_mrad"]) == (1, 5, 27.5, 27.5)
+    assert an.an_band([few], 1)["reason"] == "few_players"
+
+
+def test_a_band_that_could_not_be_read_is_missing_and_is_not_kept(monkeypatch):
+    monkeypatch.setattr(an, "_AN_CACHE", {})
+    monkeypatch.setattr(an, "AN_MIN_PLAYERS", 1)
+    monkeypatch.setattr(an, "AN_MIN_VOLLEYS", 1)
+    answers = [None, [{"h": _hist(b0=2)}]]
+
+    async def rows(db, sql, params):
+        return answers.pop(0)
+
+    def read():
+        return asyncio.run(an.aim_normal(None, 1, date(2026, 1, 9), rows=rows))
+    b = read()
+    assert (b["state"], b["reason"], b["players"], b["p50_mrad"]) == ("missing", "not_read", None, None)
+    b = read()                                              # the next request reads again
+    assert (b["state"], b["reason"], b["players"], b["p50_mrad"]) == ("ok", None, 1, 2.5)
+
+
+def test_the_band_has_one_shape_whatever_its_state(monkeypatch):
+    monkeypatch.setattr(an, "AN_MIN_PLAYERS", 1)
+    monkeypatch.setattr(an, "AN_MIN_VOLLEYS", 1)
+    keys = ["state", "reason", "consts_version", "p10_mrad", "p50_mrad", "p90_mrad", "players", "min_players",
+            "min_volleys", "days"]
+    assert list(an.an_band([_hist(b0=2)], 1)) == list(an.an_band([], 1)) == list(an.an_missing(1, "not_read")) == keys
+    assert an.an_missing(1, "not_read")["days"] == 60
+
+
 def test_the_band_is_read_once_per_version_until_its_time_is_up(monkeypatch):
     monkeypatch.setattr(an, "_AN_CACHE", {})
     monkeypatch.setattr(an, "AN_MIN_PLAYERS", 1)
+    monkeypatch.setattr(an, "AN_MIN_VOLLEYS", 1)
     clock, asked = [100.0], []
     monkeypatch.setattr(an, "_an_clock", lambda: clock[0])
 
@@ -71,11 +109,11 @@ def test_the_band_is_read_once_per_version_until_its_time_is_up(monkeypatch):
         return asyncio.run(an.aim_normal(None, cv, date(2026, 1, 9), rows=rows))
     first = read(1)
     first["p50_mrad"] = "changed by its reader"
-    assert read(1)["p50_mrad"] == 2.5 and [a["cv"] for a in asked] == [1]
-    assert read(2)["consts_version"] == 2 and [a["cv"] for a in asked] == [1, 2]
+    assert read(1)["p50_mrad"] == 2.5 and [a["an_cv"] for a in asked] == [1]
+    assert read(2)["consts_version"] == 2 and [a["an_cv"] for a in asked] == [1, 2]
     clock[0] += an.AN_CACHE_S
     read(1)
-    assert [a["cv"] for a in asked] == [1, 2, 1]
+    assert [a["an_cv"] for a in asked] == [1, 2, 1]
 
 
 def test_the_three_states():
@@ -137,28 +175,61 @@ def test_a_stored_row_that_is_not_counts_is_not_recorded(raw):
     assert pl._pl_counts("[1, 2, 3]", 3) == [1, 2, 3]
 
 
-V130, V141 = (1, 30, 0), (1, 41, 0)
+V140, V141 = (1, 40, 3), (1, 41, 0)
 
 
-@pytest.mark.parametrize("seen, version, came, purged, word", [
-    (False, None, False, False, "nomod"),
-    (True, (1, 40, 3), False, False, "old"),
-    (True, V141, True, True, "gone"),
-    (True, V141, False, False, "lost"),
-    (True, None, False, False, None),           # seen with the mod, but no build on the game: nothing proved
-    (True, V141, True, False, None),            # the record came: its value is unreadable, not lost
+@pytest.mark.parametrize("proof, word", [
+    ({"ranked": False}, "mode"),
+    ({"never": True}, "nomod"),
+    ({"build": V140}, "old"),
+    ({"build": V141}, "lost"),
+    ({"sibling": True}, "lost"),                            # the same player's other record of the game came
+    ({"came": True, "purged": True}, "gone"),
+    ({}, None),                                             # the mod signed in, no build on the game: nothing proved
+    ({"came": True, "build": V141}, None),                  # the record came: its value is unreadable, not lost
+    # two proofs at once
+    ({"ranked": False, "never": True}, "mode"),
+    ({"never": True, "build": V141}, "lost"),               # a build on the game outweighs an unstamped account
+    ({"never": True, "sibling": True}, "lost"),
+    ({"build": V140, "sibling": True}, "lost"),             # a build that sent one record sends the other
+    ({"came": True, "purged": True, "build": V140}, "gone"),
 ])
-def test_each_cause_is_proved_or_not_said(seen, version, came, purged, word):
-    assert pl.pl_cause(V141, seen, version, came, purged) == word
+def test_each_cause_is_proved_or_not_said(proof, word):
+    assert pw.pw_record(**proof) == word
 
 
-def test_the_causes_are_tried_in_their_order():
-    # a build from before the counter also sent no record: "old", never "lost"
-    assert pl.pl_cause(V141, True, (1, 40, 3), False) == "old"
-    # a build on the game outweighs a player row that was never stamped
-    assert pl.pl_cause(V141, False, V141, False) == "lost"
-    # the same build is new enough for the report's counters
-    assert pl.pl_cause(V130, True, (1, 40, 3), False) == "lost"
+@pytest.mark.parametrize("proof, word", [
+    ({"own_volleys": 8}, "lost"),                           # the player fired, so the counters did not arrive
+    ({"own_volleys": 0, "build": V141}, None),              # NULL also stands for a player who did nothing
+    ({"build": V141}, None), ({"build": V140}, None),
+    ({"never": True}, "nomod"),
+    ({"never": True, "build": V140}, None), ({"never": True, "record": True}, None),
+    ({"counted": False, "never": True}, "mode"),
+])
+def test_the_block_counters_cause_needs_a_record_in_which_the_player_fired(proof, word):
+    assert pw.pw_counter(**proof) == word
+
+
+def test_a_players_build_is_the_reports_or_what_the_opponents_record_names():
+    assert pw.pw_game_build(True, "1.40.3", "1.41.0|STANDALONE|abc") == V140
+    assert pw.pw_game_build(False, "1.40.3", "1.41.0|STANDALONE|abc") == V141
+    assert pw.pw_game_build(False, "1.40.3", None) is None
+
+
+def test_the_causes_of_a_game_come_from_the_right_seat():
+    """Game 1: the opponent sent the report (1.41.0) and a seat record that names the player's build, 1.40.3; nothing
+    of the player's own came."""
+    def rows(told):
+        return ([{"match_id": 1, "own": True, "never": False, "filed": False, "ver": "1.41.0"},
+                 {"match_id": 1, "own": False, "never": True, "filed": True, "ver": "1.41.0"}],
+                [{"match_id": 1, "own": False, "imp": None, "told": told}], [], [])
+    c = pl.pl_causes([{"id": 1}], *rows("1.40.3|STANDALONE|abc"))
+    assert {k: v[1] for k, v in c.items()} == {
+        "used": None, "shots": "old", "refused": "old", "aim": "old", "gun": "old", "self": "old", "other": "lost"}
+    # control: the record names no build
+    c = pl.pl_causes([{"id": 1}], *rows(""))
+    assert {k: v[1] for k, v in c.items()} == {
+        "used": None, "shots": None, "refused": None, "aim": None, "gun": None, "self": None, "other": "lost"}
 
 
 def test_a_part_says_a_cause_only_when_every_game_gives_it():
@@ -166,9 +237,11 @@ def test_a_part_says_a_cause_only_when_every_game_gives_it():
     assert pl.pl_one_word(["old", "lost"]) is pl.pl_one_word(["old", None]) is pl.pl_one_word([]) is None
 
 
-@pytest.mark.parametrize("raw, want", [("1.41.0", V141), (None, None), ("", None), ("1.41.0-beta", None), ("1.41", None)])
+@pytest.mark.parametrize("raw, want", [
+    ("1.41.0", V141), ("1.41.0|STANDALONE|abc", V141), ("1.41.0.2", (1, 41, 0, 2)),
+    (None, None), ("", None), ("1.41.0-beta", None), ("1.41", None), ("a.b.c", None)])
 def test_a_stored_build_that_is_not_dotted_digits_is_no_build(raw, want):
-    assert pl._pl_version(raw) == want
+    assert pw.pw_build(raw) == want
 
 
 def test_a_measured_part_never_carries_a_cause():

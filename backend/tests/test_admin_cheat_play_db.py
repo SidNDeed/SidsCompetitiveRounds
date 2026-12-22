@@ -6,7 +6,8 @@ target, against opponent O (D1 is three days before the test's day, D2 one day b
 
   G1 on D1, P first:   4 right-click blocks; 11 shots reached P, 3 absorbed; 2 presses refused; a whole
                        aim record: 2 volleys in 0..5 mrad, 4 in 20..35, 2 in 35..50, 2 of the 8 without
-                       sight, gun spread 10 and 30; one hand of P's in P's own record, one in O's.
+                       sight, gun spread 10 and 30; one hand of P's in P's own record, one in O's. An
+                       older seat record of P's stands beside the newest, stored after it.
   G2 on D1, P second:  0 right-click blocks (O used 9); 5 shots reached P, 0 absorbed; no combat and no card
                        record. A second stable key names G2 too, but its record is of another room; a third
                        names it with G2's room, but its records are of P against a player who was not in G2.
@@ -16,9 +17,11 @@ target, against opponent O (D1 is three days before the test's day, D2 one day b
   G0, sixty days ago:  one pick. Only in `build.all_time`.
 
 P was seen with the mod; G3's report names build 1.41.0, whose seat record never came ("lost"). One
-player more per cause, each with one game: S_BARE (never seen with the mod), S_OLD (the report names
-1.40.3), S_GONE (records whose lists were removed), S_LOST (the seat record's header names 1.41.0, the
-other records never came), S_SEEN (seen with the mod, no build on the game: no cause is proved).
+player more per cause, each with one game: S_BARE (the mod never signed in), S_OLD (S_OLD's report
+names 1.40.3), S_TOLD (the opponent sent the report, and a seat record that names S_TOLD's build,
+1.40.3), S_GONE (records whose lists were removed), S_LOST (the seat record came, the other records
+never did), S_SEEN (seen with the mod, no build on the game: no cause is proved), S_AUTH (the same,
+known only by the mod's sign-in).
 
 Live cases FAIL rather than skip unless SEAT_EVIDENCE_TEST_PG_OPTOUT=1.
 """
@@ -41,6 +44,7 @@ from test_admin_cheat_tab_db import _sig, _tab, held  # noqa: F401 (held: the ta
 
 S_P, S_O, S_NONE, S_BARE = "1000000000009501", "1000000000009502", "1000000000009503", "1000000000009504"
 S_OLD, S_GONE, S_LOST, S_SEEN = "1000000000009505", "1000000000009506", "1000000000009507", "1000000000009508"
+S_AUTH, S_TOLD = "1000000000009509", "1000000000009510"
 S_BAND = ("1000000000009511", "1000000000009512", "1000000000009513")
 MILLION = 1000000
 
@@ -55,6 +59,7 @@ def _combat(hist, no_sight=0, spr=(), refused=0, **lost):
         rec["a1s"][i] = n
     rec["a1sum"][0] = [sum(hist.values()), 0, 0, no_sight]
     rec["gun_s"] = [cf.gun(pt=i, spr=s) for i, s in enumerate(spr)]
+    rec["tot_s"] = cf.named_row("tot_s", volleys=sum(hist.values()))
     rec["b5_tot"] = cf.named_row("b5_tot", own_refused=refused, own_blocks=77, contacts=88)
     return cf.amend(rec, **lost) if lost else rec
 
@@ -80,10 +85,11 @@ async def _seed(live):
     noon = datetime.now(timezone.utc).replace(hour=12, minute=0, second=0, microsecond=0)
     d1, d2 = noon - timedelta(days=3), noon - timedelta(days=1)
     async with sm() as db:
-        for s in (S_P, S_O, S_NONE, S_BARE, S_OLD, S_GONE, S_LOST, S_SEEN) + S_BAND:
+        for s in (S_P, S_O, S_NONE, S_BARE, S_OLD, S_GONE, S_LOST, S_SEEN, S_AUTH, S_TOLD) + S_BAND:
             ids[s] = (await main.get_or_create_player(db, s, "Made-up " + s[-2:])).id
-        for s in (S_P, S_O, S_OLD, S_GONE, S_LOST, S_SEEN):
+        for s in (S_P, S_O, S_OLD, S_GONE, S_LOST, S_SEEN, S_TOLD):
             await db.execute(text("UPDATE players SET mod_seen_at = now() WHERE id = :i"), {"i": ids[s]})
+        await db.execute(text("UPDATE players SET steam_auth_seen_at = now() WHERE id = :i"), {"i": ids[S_AUTH]})
         await db.commit()
     p, o = ids[S_P], ids[S_O]
     lo, hi = sorted((p, o), key=str)
@@ -101,7 +107,7 @@ async def _seed(live):
             out.games[name] = (row["id"], room)
             return row["id"]
 
-        async def record(lane, name, seat, other, payload, room=None, key=None, ver=None, purged=False):
+        async def record(lane, name, seat, other, payload, room=None, key=None, ver=None, purged=False, hours_ago=0):
             """One record of `lane`, attached to the game `name` as its lane's pass attaches it."""
             mid, own_room = out.games[name]
             key, body = key or "pl" + lane[:2] + name, json.dumps(payload)
@@ -114,8 +120,9 @@ async def _seed(live):
                      **({"x": extra[1]} if extra else {})))
             await db.execute(text(
                 "UPDATE %s_evidence SET header_mod_version = :v, lists_purged_at = CASE WHEN CAST(:g AS boolean) "
-                "THEN now() END WHERE stable_game_key = :k AND seat_player_id = :s" % lane),
-                {"v": ver, "g": purged, "k": key, "s": seat})
+                "THEN now() END, received_at = now() - make_interval(hours => CAST(:ago AS int)) "
+                "WHERE stable_game_key = :k AND seat_player_id = :s" % lane),
+                {"v": ver, "g": purged, "ago": hours_ago, "k": key, "s": seat})
             a, b = sorted((seat, other), key=str)
             await db.execute(text(
                 "INSERT INTO %s (stable_game_key, pair_lo, pair_hi, match_id, processed_at, evaluated_rev) "
@@ -141,6 +148,10 @@ async def _seed(live):
         await match("gone", d2, ids[S_GONE], ids[S_BAND[0]], (None, None), ver="1.41.0")
         await match("lost", d2, ids[S_BAND[0]], ids[S_LOST], (None, None))
         await match("seen", d2, ids[S_SEEN], ids[S_BAND[0]], (None, None))
+        await match("auth", d2, ids[S_AUTH], ids[S_BAND[0]], (None, None))
+        await match("told", d2, ids[S_BAND[0]], ids[S_TOLD], (None, None), ver="1.41.0")
+        await record("seat", "told", ids[S_BAND[0]], ids[S_TOLD],
+                     {"imp": [2, 0, 2], "other_build": "1.40.3|STANDALONE|abc"}, ver="1.41.0")
         gone = _combat({3: 8}, refused=1)
         del gone["gun_s"]
         await record("combat", "gone", ids[S_GONE], ids[S_BAND[0]], gone, ver="1.41.0", purged=True)
@@ -148,6 +159,7 @@ async def _seed(live):
         await record("seat", "lost", ids[S_LOST], ids[S_BAND[0]], {"imp": [1, 0, 1]}, ver="1.41.0")
 
         await record("seat", "g1", p, o, {"imp": [11, 3, 8]})
+        await record("seat", "g1", p, o, {"imp": [600, 600, 0]}, key="plseolder", hours_ago=1)
         await record("seat", "g1", o, p, {"imp": [700, 700, 0]})          # what reached O
         await record("seat", "g2", p, o, {"imp": [5, 0, 5]})
         await record("seat", "g2", p, o, {"imp": [900, 900, 0]}, room="plroom_of_another_game", key="plseother")
@@ -210,10 +222,10 @@ async def _seed(live):
         await aim_day(ids[S_BAND[1]], out.d1, {3: 700})
         await aim_day(ids[S_BAND[2]], out.d1, {0: 1})
         await aim_day(ids[S_BAND[2]], out.d2, {5: 3})
-        # never read: the other seat's measure, another version, a day outside the thirty
+        # never read: the other seat's measure, another version, a day outside the sixty
         await aim_day(ids[S_BAND[0]], out.d1, {15: 900}, source="meas")
         await aim_day(ids[S_BAND[0]], out.d2, {15: 900}, cv=2)
-        await aim_day(ids[S_BAND[0]], out.d1 - timedelta(days=40), {15: 900})
+        await aim_day(ids[S_BAND[0]], out.d1 - timedelta(days=70), {15: 900})
 
         async def finding(name, scope, domain, dedup, rule, items, rev=REV):
             await db.execute(text(
@@ -238,9 +250,10 @@ def play(live):
 
 @pytest.fixture
 def weighed(held, monkeypatch):
-    """The made-up rule set with a weight family, three players enough for a band, and no band held."""
+    """The made-up rule set with a weight family, three players of one volley enough for a band, and no band held."""
     monkeypatch.setitem(held.state, "rules", ("loaded", _Weighed(), None))
     monkeypatch.setattr(an, "AN_MIN_PLAYERS", 3)
+    monkeypatch.setattr(an, "AN_MIN_VOLLEYS", 1)
     monkeypatch.setattr(an, "_AN_CACHE", {})
     return held
 
@@ -381,13 +394,16 @@ def _whys(body):
 
 @pytest.mark.parametrize("steam, want", [
     (S_BARE, dict.fromkeys(("used", "shots", "refused", "aim", "gun", "luck", "luck_self", "shown_self"), "nomod")),
-    # 1.40.3 sends the report's counters, and none of the three records
-    (S_OLD, dict(dict.fromkeys(("shots", "refused", "aim", "gun", "luck", "luck_self", "shown_self"), "old"), used="lost")),
-    # the lists alone are removed: the histogram and the refused presses still stand, the seat record never came
+    # 1.40.3 sends the report's counters, and none of the three records; no record shows that the player fired
+    (S_OLD, dict(dict.fromkeys(("shots", "refused", "aim", "gun", "luck", "luck_self", "shown_self"), "old"), used=None)),
+    # the same, with the build from the opponent's seat record; the report's own 1.41.0 is the opponent's
+    (S_TOLD, dict(dict.fromkeys(("shots", "refused", "aim", "gun", "luck", "luck_self", "shown_self"), "old"), used=None)),
+    # the lists alone are removed: the histogram (8 volleys) and the refused presses still stand, the seat record never came
     (S_GONE, {"used": "lost", "shots": "lost", "refused": None, "aim": None, "gun": "gone", "luck": "gone",
               "luck_self": "gone", "shown_self": "gone"}),
-    # the opponent reported the game: the build is the seat record's own header
-    (S_LOST, dict(dict.fromkeys(("used", "refused", "aim", "gun", "luck", "luck_self", "shown_self"), "lost"), shots=None)),
+    # the player's seat record came: a build that sends it sends the others. No record shows that the player fired
+    (S_LOST, dict(dict.fromkeys(("refused", "aim", "gun", "luck", "luck_self", "shown_self"), "lost"), used=None, shots=None)),
+    (S_AUTH, dict.fromkeys(("used", "shots", "refused", "aim", "gun", "luck", "luck_self", "shown_self"))),
     (S_SEEN, dict.fromkeys(("used", "shots", "refused", "aim", "gun", "luck", "luck_self", "shown_self"))),
     (S_NONE, dict.fromkeys(("used", "shots", "refused", "aim", "gun", "luck", "luck_self", "shown_self")))])
 def test_each_missing_part_names_its_cause_from_the_stored_columns(weighed, play, steam, want):
