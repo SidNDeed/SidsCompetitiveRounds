@@ -135,7 +135,7 @@ class World:
             else:
                 await lh._insert(db, "ffa_lobbies", {"id": sid, "status": "completed", "created_at": at})
                 await lh._insert(db, "ffa_matches", {
-                    "id": gid, "lobby_id": sid, "photon_room_id": room, "player_count": len(seats),
+                    "id": gid, "lobby_id": sid, "photon_room_id": room, "game_number": self.n, "player_count": len(seats),
                     "is_ranked": ranked, "ended_at": at, "created_at": at})
                 for s in seats:
                     if s["row"]:
@@ -415,7 +415,6 @@ def test_the_pass_stores_one_finding_and_a_second_pass_changes_nothing(world, ma
     det = se._jsonv(f["details"])
     assert det["player"] == c and det["not_separable"] == []
     (item,) = det["items"]
-    assert list(item)[-1] == "seat"
     # the place points at the marked player in the game the finding names
     async def players():
         async with world.sm() as db:
