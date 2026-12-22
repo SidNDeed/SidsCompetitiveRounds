@@ -149,6 +149,8 @@ namespace CompetitiveRounds
                 if (n == 0)
                     n = RoomActors.ActiveFighterCount();   // census: scale by fighters, not actors
                 n = Math.Max(2, n);
+                // The count named before the rematch prompt's load stands (FfaNextCount).
+                if (gatedRoom && k == 0) n = FfaLateEntry.FirstMapCount(FfaMode.GameNumber, n);
 
                 // Capture BOTH identities BEFORE sending. If we sent first and
                 // only then found LocalPlayer null, the property would already

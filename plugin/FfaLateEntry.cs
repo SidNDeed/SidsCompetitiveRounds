@@ -1402,7 +1402,25 @@ namespace CompetitiveRounds
         internal static bool RaiseNextCount(int count)
         {
             int g = FfaMode.GameNumber + 1;
+            NameFirstMap(g, count);
             return Raise(EVT_SCALE, new object[] { Lobby8, g, 0, count, 1 }, new RaiseEventOptions { Receivers = ReceiverGroup.Others });
+        }
+
+        // The count named early in this room, and its game: the first one stands.
+        private static int _namedGame, _namedCount;
+
+        private static void NameFirstMap(int game, int count)
+        {
+            if (_namedGame == game) return;
+            _namedGame = game;
+            _namedCount = count;
+        }
+
+        /// <summary>What a host sends for a game's first map, early and at the
+        /// start (FfaStartRules.FirstMapCount).</summary>
+        internal static int FirstMapCount(int game, int counted)
+        {
+            return FfaStartRules.FirstMapCount(_namedGame, _namedCount, game, counted);
         }
 
         private static void OnScale(EventData e)
@@ -1424,12 +1442,19 @@ namespace CompetitiveRounds
                 return;
             }
             var r = new FfaLateRules.ScaleRecord { Game = game, K = k, Count = count, From = e.Sender, Confirmed = readGranted, Early = N(a, 4, 0) != 0 };
-            // The count of the game's own start takes an early one's place, also after a host change.
-            _scale.RemoveAll(x => x.Game == game && x.K == k && (x.Early || x.From == e.Sender));
-            _scale.Add(r);
-            if (r.Early) FfaAssembly.StartLine("next_count_kept", "count=" + I(count));
             var ap = AppliedScale;
-            if (ap != null && FfaLateRules.ScaleLate(ap.Game, ap.K, ap.Count, r)) LagOutStart("scale_late", false);
+            if (r.Early)
+            {
+                if (!FfaStartRules.EarlyCountKept(_scale.Exists(x => x.Game == game && x.K == k && !x.Early),
+                                                  ap != null && ap.Game == game && ap.K == k)) return;
+                NameFirstMap(game, count);
+                FfaAssembly.StartLine("next_count_kept", "count=" + I(count));
+            }
+            // One count a point: the newest from a sender this client has judged, also after
+            // a host change (the new host sends its own just before its own load).
+            _scale.RemoveAll(x => x.Game == game && x.K == k && (r.Confirmed || x.Early || x.From == e.Sender));
+            _scale.Add(r);
+            if (ap != null && FfaStartRules.OtherCountSitsOut(k) && FfaLateRules.ScaleLate(ap.Game, ap.K, ap.Count, r)) LagOutStart("scale_late", false);
         }
 
         private static void ConfirmProvisionalScale()
@@ -1472,7 +1497,8 @@ namespace CompetitiveRounds
                 if (r.Confirmed && r.Game == g && (!kKnown || r.K == k) && r.Count == d.Count) { hit = r; break; }
             FfaLateRules.ConsumeScale(_scale, g, kKnown ? k : int.MaxValue - 1);
             var used = AppliedScale;
-            if (d.Count < 0 && used != null && FfaStartRules.UsedCountServes(_scale.Count > 0, used.Game, used.K, g, k)) return used.Count;
+            bool refusedHere = d.Why == "conflict" || d.Why == "unconfirmed";
+            if (d.Count < 0 && used != null && FfaStartRules.UsedCountServes(refusedHere, used.Game, used.K, g, k)) return used.Count;
             if (d.Count < 0)
             {
                 JoinTimeline.Step("scale_refused", "why=" + (d.Why ?? "none"));
@@ -1481,7 +1507,22 @@ namespace CompetitiveRounds
                 return -1;
             }
             AppliedScale = new FfaLateRules.ScaleRecord { Game = g, K = hit != null ? hit.K : k, Count = d.Count, From = hit != null ? hit.From : -1, Confirmed = true };
+            EndLagAtLoad(g, k);
             return d.Count;
+        }
+
+        /// <summary>A load finished with its count. When this point's stamped
+        /// call-in was paired before that and waits for this map, it left LAG_OUT
+        /// standing on the load before (LagLoadStands): the state ends here, as it
+        /// would have at the call-in, and before the death that is 1.2 s behind.</summary>
+        private static void EndLagAtLoad(int g, int k)
+        {
+            var h = _lastHold;
+            var mm = MapManager.instance;
+            bool waits = h != null && h.Done && h.Paired != null && h.G == g && h.K == k && mm != null && mm.currentLevelID != h.MapId;
+            if (!_lagOut || !FfaStartRules.LagEndsAtLoad(_lagAtLoad, waits)) return;
+            LagOutEnd("callin");
+            if (_lagG == g && _lagK == k) PublishLag(FfaStartRules.LagGameSaid(g, k), 0);
         }
 
         /// <summary>The ticket path's applied count (the master's own load).</summary>
@@ -2342,6 +2383,7 @@ namespace CompetitiveRounds
             _readmitEnteredGame = 0;
             LagOutEnd("room_exit");
             _scale.Clear();
+            _namedGame = 0;
             _latchMaster.Clear();
             AppliedScale = null;
             _hold = null;

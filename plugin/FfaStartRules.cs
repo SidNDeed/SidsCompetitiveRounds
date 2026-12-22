@@ -83,11 +83,48 @@ namespace CompetitiveRounds
 
         /// <summary>A load that finds no count of its own: the count that the load
         /// before it used serves it too when that one was for the same point (the
-        /// rematch prompt's load took the new game's count) and no newer count
-        /// is here.</summary>
-        internal static bool UsedCountServes(bool newerHere, int usedGame, int usedK, int game, int k)
+        /// rematch prompt's load took the new game's count). Not when a count of
+        /// this point was here that the load could not use; one of another point
+        /// says nothing.</summary>
+        internal static bool UsedCountServes(bool refusedHere, int usedGame, int usedK, int game, int k)
         {
-            return !newerHere && usedGame == game && usedK == k;
+            return !refusedHere && usedGame == game && usedK == k;
+        }
+
+        /// <summary>Whether the host names the next count early at the end of
+        /// this game. Not at the end of game 1: a client then begins game 2 only
+        /// after another one's answer to the prompt, and the prompt's load is
+        /// there before that answer unless the host stalls.</summary>
+        internal static bool EarlyCountDue(int game)
+        {
+            return game >= 2;
+        }
+
+        /// <summary>Whether an early count that arrives is kept: not beside the
+        /// count of the start itself, and not after a load used one.</summary>
+        internal static bool EarlyCountKept(bool startCountHere, bool usedForThisPoint)
+        {
+            return !startCountHere && !usedForThisPoint;
+        }
+
+        /// <summary>The count of a game's first map: the one named early for that
+        /// game, by this host or by the one before it, else the players counted
+        /// now. 1.41.0 keeps two hosts' counts side by side and sits the point
+        /// out when they differ, or when a later one differs from the one it
+        /// used. The number only sizes the map, so a player who left in between
+        /// may still be in it.</summary>
+        internal static int FirstMapCount(int namedGame, int named, int game, int counted)
+        {
+            return named > 0 && namedGame == game ? named : counted;
+        }
+
+        /// <summary>Whether a count that differs from the one a load has used puts
+        /// this client out of the point. Not at point 0: the host sends that
+        /// count in the same step as the map load it is for, and that load uses
+        /// it. A later point's load has no second one behind it.</summary>
+        internal static bool OtherCountSitsOut(int k)
+        {
+            return k > 0;
         }
 
         // ------------------------------------------------------------ sitting a point out
@@ -99,6 +136,15 @@ namespace CompetitiveRounds
         internal static bool LagLoadStands(bool atLoad, int lagLoad, int lastLoad)
         {
             return atLoad && lagLoad == lastLoad;
+        }
+
+        /// <summary>Whether LAG_OUT ends at a load that had its count: only when it
+        /// began at an earlier load, and this point's call-in was paired before
+        /// this load finished and still waits for its map. No other call-in of
+        /// the point comes that could end it.</summary>
+        internal static bool LagEndsAtLoad(bool atLoad, bool callInWaits)
+        {
+            return atLoad && callInWaits;
         }
 
         /// <summary>LAG_OUT ended at the call-in of the very point that cr_lag

@@ -150,8 +150,39 @@ def check_next_count(src):
     probs = _need(_code(src), '[HarmonyPatch(typeof(GM_ArmsRace), "GameOverRematch")] internal static class FfaNextCount_Patch')
     probs += _need(body, "private static void Prefix()",
                    "if (!FfaMode.EngineActive() || !FfaAssembly.SittingGated() || !FfaLateEntry.MasterMaySend()) return;",
-                   "FfaLateEntry.RaiseNextCount(n)")
+                   "if (!FfaStartRules.EarlyCountDue(FfaMode.GameNumber)) return;",
+                   "n = FfaLateEntry.FirstMapCount(FfaMode.GameNumber + 1, n); if (FfaLateEntry.RaiseNextCount(n))")
     return probs
+
+
+def check_start_count(src):
+    """The start's count is the number named early: it is taken before the host sends it and
+    before it arms its own ticket with it."""
+    body = _body(src, "public static void MasterPublishCount(int k)")
+    probs = _need(body, "n = Math.Max(2, n); if (gatedRoom && k == 0) n = FfaLateEntry.FirstMapCount(FfaMode.GameNumber, n);")
+    if not probs and not body.index("FirstMapCount(") < body.index("RaiseScale(k, n)") < body.index("ticketCount = n;"):
+        probs.append("the count is sent before it is settled")
+    return probs
+
+
+def check_named(src):
+    """The first number named in a room for a game stands, whoever named it, and goes with the room."""
+    code = _code(src)
+    return (_need(_body(src, "internal static bool RaiseNextCount(int count)"), "NameFirstMap(g, count);")
+            + _need(_body(src, "private static void NameFirstMap("), "if (_namedGame == game) return; _namedGame = game; _namedCount = count;")
+            + _need(_body(src, "internal static int FirstMapCount("),
+                    "return FfaStartRules.FirstMapCount(_namedGame, _namedCount, game, counted);")
+            + _need(_body(src, "private static void OnScale("), "NameFirstMap(game, count);")
+            + _need(code[code.index("internal static void OnRoomLeft(string room)"):], "_scale.Clear(); _namedGame = 0;"))
+
+
+def check_lag_at_load(src):
+    """A call-in that was paired while its map still loaded: a good load ends the state."""
+    return (_need(_body(src, "internal static int ConsumeLoadCount("), "EndLagAtLoad(g, k); return d.Count;")
+            + _need(_body(src, "private static void EndLagAtLoad("),
+                    "h.Done && h.Paired != null && h.G == g && h.K == k && mm != null && mm.currentLevelID != h.MapId;",
+                    "if (!_lagOut || !FfaStartRules.LagEndsAtLoad(_lagAtLoad, waits)) return;",
+                    'LagOutEnd("callin"); if (_lagG == g && _lagK == k) PublishLag(FfaStartRules.LagGameSaid(g, k), 0);'))
 
 
 def check_count_message(src):
@@ -163,11 +194,15 @@ def check_count_message(src):
             + _need(_body(src, "internal static bool RaiseNextCount(int count)"), "int g = FfaMode.GameNumber + 1;",
                     "return Raise(EVT_SCALE, new object[] { Lobby8, g, 0, count, 1 },")
             + _need(_body(src, "private static void OnScale("), "Early = N(a, 4, 0) != 0 };",
-                    "_scale.RemoveAll(x => x.Game == game && x.K == k && (x.Early || x.From == e.Sender)); _scale.Add(r);")
+                    "if (!FfaStartRules.EarlyCountKept(_scale.Exists(x => x.Game == game && x.K == k && !x.Early), "
+                    "ap != null && ap.Game == game && ap.K == k)) return;",
+                    "_scale.RemoveAll(x => x.Game == game && x.K == k && (r.Confirmed || x.Early || x.From == e.Sender)); _scale.Add(r);",
+                    "if (ap != null && FfaStartRules.OtherCountSitsOut(k) && FfaLateRules.ScaleLate(ap.Game, ap.K, ap.Count, r))")
             + _need(_body(src, "internal static bool HasLoadRecord("), "if (r.Confirmed && !r.Early && r.Game == g")
             + _need(_body(src, "internal static int ConsumeLoadCount("),
-                    "FfaLateRules.ConsumeScale(_scale, g, kKnown ? k : int.MaxValue - 1); var used = AppliedScale; if (d.Count < 0 && used != null "
-                    "&& FfaStartRules.UsedCountServes(_scale.Count > 0, used.Game, used.K, g, k)) return used.Count;"))
+                    "FfaLateRules.ConsumeScale(_scale, g, kKnown ? k : int.MaxValue - 1); var used = AppliedScale; "
+                    'bool refusedHere = d.Why == "conflict" || d.Why == "unconfirmed"; if (d.Count < 0 && used != null '
+                    "&& FfaStartRules.UsedCountServes(refusedHere, used.Game, used.K, g, k)) return used.Count;"))
 
 
 def check_lag_said(src):
@@ -199,6 +234,9 @@ CHECKS = {
     "count_message": (check_count_message, "FfaLateEntry.cs"),
     "lag_said": (check_lag_said, "FfaLateEntry.cs"),
     "settle": (check_settle, "FfaStartRules.cs"),
+    "start_count": (check_start_count, "FfaMapScale.cs"),
+    "named": (check_named, "FfaLateEntry.cs"),
+    "lag_at_load": (check_lag_at_load, "FfaLateEntry.cs"),
 }
 
 MUTANTS = [
@@ -230,9 +268,20 @@ MUTANTS = [
     ("next_count", " || !FfaLateEntry.MasterMaySend()", ""),
     ("count_message", "FfaMode.GameNumber + 1;", "FfaMode.GameNumber;"),
     ("count_message", "{ Lobby8, g, 0, count, 1 }", "{ Lobby8, g, 0, count }"),
-    ("count_message", "(x.Early || x.From == e.Sender)", "x.From == e.Sender"),
+    ("count_message", "(r.Confirmed || x.Early || x.From == e.Sender)", "x.From == e.Sender"),
     ("count_message", " && !r.Early", ""),
-    ("count_message", "UsedCountServes(_scale.Count > 0,", "UsedCountServes(false,"),
+    ("count_message", "UsedCountServes(refusedHere,", "UsedCountServes(_scale.Count > 0,"),
+    ("count_message", "FfaStartRules.OtherCountSitsOut(k) && ", ""),
+    ("count_message", "ap != null && ap.Game == game && ap.K == k)) return;", "false)) return;"),
+    ("next_count", "if (!FfaStartRules.EarlyCountDue(FfaMode.GameNumber)) return;", ""),
+    ("next_count", "n = FfaLateEntry.FirstMapCount(FfaMode.GameNumber + 1, n);", ""),
+    ("start_count", "if (gatedRoom && k == 0) n = FfaLateEntry.FirstMapCount(FfaMode.GameNumber, n);", ""),
+    ("named", "NameFirstMap(g, count);", ""),
+    ("named", "NameFirstMap(game, count);", ""),
+    ("named", "if (_namedGame == game) return;", ""),
+    ("named", "_namedGame = 0;", ""),
+    ("lag_at_load", "EndLagAtLoad(g, k);", ""),
+    ("lag_at_load", " && mm.currentLevelID != h.MapId", ""),
     ("lag_said", "if (_lagG == h.G && _lagK == h.K) PublishLag(FfaStartRules.LagGameSaid(h.G, h.K), 0);", ""),
     ("lag_said", "if (PointK == 1 && LagGame > 0) PublishLag(LagGame, 0);", ""),
     ("settle", "if (countHere && now + SettleS < _until) _until = now + SettleS;", "if (countHere) _until = now;"),

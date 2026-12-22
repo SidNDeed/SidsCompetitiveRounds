@@ -95,7 +95,11 @@ namespace CompetitiveRounds
                 _unloaded.Add(Current);
                 _loadSeq++;
                 bool again = Drops && FfaStartRules.UsedCountServes(false, 3, _usedPoint, 3, _point);
-                if (CountHere || Named) _usedPoint = _point;
+                if (CountHere || Named)
+                {
+                    _usedPoint = _point;
+                    if (Drops && FfaStartRules.LagEndsAtLoad(_atLoad, _waits != null && _waits != Current)) _lag = false;
+                }
                 else if (!again)
                 {
                     _lag = true;
@@ -106,6 +110,21 @@ namespace CompetitiveRounds
                 CountHere = Named = false;
                 Token = _level;
                 Current = _level = scene;
+                if (_waits != scene) return;
+                _waits = null;
+                Died = _lag;
+                _point++;
+                Placed = true;
+            }
+
+            private string _waits;
+
+            /// <summary>The master's call-in, paired in the picture in which its map
+            /// is still loading: the game waits for that map.</summary>
+            internal void CallInAhead(string scene)
+            {
+                if (_lag && !FfaStartRules.LagLoadStands(_atLoad, _lagLoad, _loadSeq)) _lag = false;
+                _waits = scene;
             }
 
             /// <summary>The master's call-in for a map, with a valid stamp.</summary>
@@ -116,6 +135,37 @@ namespace CompetitiveRounds
                 Died = _lag;
                 _point++;
                 Placed = Current == scene && !_unloaded.Contains(scene);
+            }
+        }
+
+        /// <summary>One client's count records (FfaLateEntry.OnScale and
+        /// ConsumeLoadCount) with the rules' own functions. Released: 1.41.0,
+        /// which does not read the mark.</summary>
+        private sealed class Counts
+        {
+            internal bool Released;
+            internal bool Out;
+            private readonly List<FfaLateRules.ScaleRecord> _held = new List<FfaLateRules.ScaleRecord>();
+            private FfaLateRules.ScaleRecord _used;
+
+            internal void Hear(int from, int k, int count, bool early)
+            {
+                var r = new FfaLateRules.ScaleRecord { Game = 3, K = k, Count = count, From = from, Confirmed = true, Early = early && !Released };
+                if (r.Early && !FfaStartRules.EarlyCountKept(_held.Exists(x => x.K == k && !x.Early), _used != null && _used.K == k)) return;
+                _held.RemoveAll(x => x.K == k && (!Released || x.From == from));
+                _held.Add(r);
+                if (_used != null && (Released || FfaStartRules.OtherCountSitsOut(k)) && FfaLateRules.ScaleLate(3, _used.K, _used.Count, r)) Out = true;
+            }
+
+            internal int Load(int k)
+            {
+                var d = FfaLateRules.ScaleDecision(_held, 3, k, true);
+                FfaLateRules.ConsumeScale(_held, 3, k);
+                bool refused = d.Why == "conflict" || d.Why == "unconfirmed";
+                if (d.Count < 0 && !Released && _used != null && FfaStartRules.UsedCountServes(refused, 3, _used.K, 3, k)) return _used.Count;
+                if (d.Count < 0) { _used = null; Out = true; return -1; }
+                _used = new FfaLateRules.ScaleRecord { Game = 3, K = k, Count = d.Count, Confirmed = true };
+                return d.Count;
             }
         }
 
@@ -254,7 +304,63 @@ namespace CompetitiveRounds
             left.CallIn("P");
             Check(r, "an early count, and the host is gone: P runs with it, and the seat plays there", left.Ran.Count == 1 && left.Placed && !left.Died);
 
+            // The count records. Four fighters at the prompt, one leaves before the start.
+            Check(r, "the start sends the number named early for its game, and counts when none was",
+                  FfaStartRules.FirstMapCount(3, 4, 3, 3) == 4 && FfaStartRules.FirstMapCount(2, 4, 3, 3) == 3 && FfaStartRules.FirstMapCount(0, 0, 3, 3) == 3);
+            Check(r, "nothing is named early at the end of game 1", !FfaStartRules.EarlyCountDue(1) && FfaStartRules.EarlyCountDue(2));
+            foreach (bool released in new[] { true, false })
+            {
+                string who = released ? "1.41.0: " : "this version: ";
+                var used = new Counts { Released = released };
+                used.Hear(1, 0, 4, true);
+                bool first = used.Load(0) == 4;
+                used.Hear(1, 0, FfaStartRules.FirstMapCount(3, 4, 3, 3), false);
+                Check(r, who + "a fighter leaves after the early count was used: nobody sits out", first && used.Load(0) == 4 && !used.Out);
+                var held = new Counts { Released = released };
+                held.Hear(1, 0, 4, true);
+                held.Hear(2, 0, FfaStartRules.FirstMapCount(3, 4, 3, 3), false);
+                Check(r, who + "the host leaves and the next one is of this version: the two counts agree", held.Load(0) == 4 && !held.Out);
+            }
+            var left0 = new Counts { Released = true };
+            left0.Hear(1, 0, 4, true);
+            left0.Hear(2, 0, 3, false);
+            Check(r, "known and left: the next host is on 1.41.0 and counts anew, a 1.41.0 client sits point 0 out", left0.Load(0) == -1 && left0.Out);
+            var anew = new Counts();
+            anew.Hear(1, 0, 4, true);
+            bool ran = anew.Load(0) == 4;
+            anew.Hear(2, 0, 3, false);
+            Check(r, "the same on this version, the early count already used: the start's load takes the new one", ran && !anew.Out && anew.Load(0) == 3 && !anew.Out);
+            var late = new Counts();
+            late.Hear(2, 0, 3, false);
+            late.Hear(1, 0, 4, true);
+            Check(r, "an early count behind the start's own is not kept", late.Load(0) == 3 && !late.Out);
+            late.Hear(1, 0, 4, true);
+            Check(r, "nor after a load used that one", !late.Out && late.Load(0) == 3);
+            var hosts = new Counts();
+            hosts.Hear(1, 0, 4, false);
+            hosts.Hear(2, 0, 3, false);
+            Check(r, "two hosts' own counts for one point: the newer one, and nobody sits out", hosts.Load(0) == 3 && !hosts.Out);
+            var ahead = new Counts();
+            ahead.Hear(1, 0, 4, false);
+            ahead.Load(0);
+            ahead.Hear(1, 1, 5, false);
+            Check(r, "the count of the next point is here: point 0's second load still uses point 0's, and the next keeps its own",
+                  ahead.Load(0) == 4 && !ahead.Out && ahead.Load(1) == 5 && !ahead.Out);
+            ahead.Hear(2, 1, 4, false);
+            Check(r, "after point 0 a count that differs from the used one still sits the point out", ahead.Out);
+
             // Sitting out: a bad load, then a good one.
+            var behind = new Seat();
+            behind.Arrive("P");
+            behind.Picture(2.1f);
+            behind.CountHere = true;
+            behind.Arrive("S");
+            behind.CallInAhead("S");
+            bool stood = behind.Lagged;
+            behind.Picture();
+            Check(r, "the call-in is paired while its good map still loads: the state ends at that load", stood && behind.Placed && !behind.Died);
+            Check(r, "without such a call-in, or when it did not begin at a load, a load ends nothing",
+                  !FfaStartRules.LagEndsAtLoad(true, false) && !FfaStartRules.LagEndsAtLoad(false, true));
             var slow = new Seat();
             slow.Arrive("P");
             slow.Picture(2.1f);

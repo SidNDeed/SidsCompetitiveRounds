@@ -16,6 +16,11 @@ namespace CompetitiveRounds
     /// knows the mark lets the prompt's load wait all the same, because the new
     /// game's own load drops it; it uses the early count only when that load has
     /// waited its time out (FfaLateEntry.OnScale, HasLoadRecord).
+    /// The start sends the same number again even when a player left in between,
+    /// and so does a host of this version that takes over (FirstMapCount). Left:
+    /// this host leaves between the two and the next host is on 1.41.0. That one
+    /// counts anew, and a 1.41.0 client that holds both numbers sits point 0 out.
+    /// At the end of game 1 nothing is named (EarlyCountDue).
     /// The prompt's load itself stays: if the host is gone before it starts the
     /// new game, that map is the one the others play on.</summary>
     [HarmonyPatch(typeof(GM_ArmsRace), "GameOverRematch")]
@@ -26,7 +31,8 @@ namespace CompetitiveRounds
             try
             {
                 if (!FfaMode.EngineActive() || !FfaAssembly.SittingGated() || !FfaLateEntry.MasterMaySend()) return;
-                // The same number FfaMapScale.MasterPublishCount sends at the start.
+                if (!FfaStartRules.EarlyCountDue(FfaMode.GameNumber)) return;
+                // Counted as FfaMapScale.MasterPublishCount counts at the start.
                 int n = 0;
                 var kept = RoomActors.KeptPlayers();
                 if (kept != null)
@@ -34,6 +40,7 @@ namespace CompetitiveRounds
                         if (p != null && p.gameObject != null) n++;
                 if (n == 0) n = RoomActors.ActiveFighterCount();
                 if (n < 2) n = 2;
+                n = FfaLateEntry.FirstMapCount(FfaMode.GameNumber + 1, n);
                 if (FfaLateEntry.RaiseNextCount(n)) FfaAssembly.StartLine("next_count", "count=" + n);
             }
             catch { }
