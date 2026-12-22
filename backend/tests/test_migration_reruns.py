@@ -54,6 +54,7 @@ import title_ladders_lane_schema as _lane  # noqa: E402
 import d2_seed  # noqa: E402
 import d2_seed_data  # noqa: E402
 import finding_first_found as fff  # noqa: E402
+import flag_unfound_pg as fuf  # noqa: E402
 
 try:
     import asyncpg
@@ -440,6 +441,8 @@ PREREQ = {
     "448": _448_prereq(),
     # The first-found column on 368's findings table (_fff_prereq).
     fff.NUMBER: _fff_prereq(),
+    # The two unfound columns and the index on flag_id, on the same table and rows.
+    fuf.NUMBER: _fff_prereq(),
     "331": """
         CREATE TABLE players (
             id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -731,6 +734,7 @@ TABLES = {
     "472": ("seat_evidence_findings", "flagged_matches", "team_matches", "ffa_matches"),
     "475": ("team_evidence", "team_evidence_games", "rule_pair"),
     fff.NUMBER: (fff.TABLE,),
+    fuf.NUMBER: (fff.TABLE,),
     "491": ("runtime_settings",),
 }
 
@@ -765,6 +769,7 @@ MIGRATION_FILES = {
     "472": "472_cheat_modes.sql",
     "475": "475_team_evidence_games.sql",
     fff.NUMBER: fff.NAME,
+    fuf.NUMBER: fuf.NAME,
     "491": "491_player_reports_closed.sql",
 }
 
@@ -932,7 +937,7 @@ async def _apply_twice(number, *, between=None, prereq_extra="", cleanup=None):
 
 @pytest.mark.parametrize("number", ["331", "332", "333", "336", "337", "365", "366", "377", "391", "396",
                                     "397", "398", "399", "401", "415", "416", "419", "421", "426", "427", "431", "432",
-                                    "434", "435", "440", "448", "472", "475", fff.NUMBER, "491"])
+                                    "434", "435", "440", "448", "472", "475", fff.NUMBER, fuf.NUMBER, "491"])
 def test_a_second_run_writes_no_row(number):
     """Applied twice, back to back, on the state the first run left."""
     applied = _run(_apply_twice(number))
@@ -946,7 +951,7 @@ def test_a_second_run_writes_no_row(number):
 
 @pytest.mark.parametrize("number", ["331", "332", "333", "336", "337", "365", "366", "377", "391", "396",
                                     "397", "398", "399", "401", "415", "416", "419", "421", "426", "427", "431", "432",
-                                    "434", "435", "440", "448", "472", "475", fff.NUMBER, "491"])
+                                    "434", "435", "440", "448", "472", "475", fff.NUMBER, fuf.NUMBER, "491"])
 def test_a_second_run_leaves_every_row_byte_identical(number):
     """The value half of the bar, stated separately so a failure says which
     of the two properties broke."""
@@ -961,7 +966,7 @@ def test_a_second_run_leaves_every_row_byte_identical(number):
 
 @pytest.mark.parametrize("number", ["331", "332", "333", "336", "337", "365", "366", "377", "391", "396",
                                     "397", "398", "399", "401", "410", "415", "416", "419", "421", "426", "427", "431", "432",
-                                    "434", "435", "440", "448", "472", "475", fff.NUMBER, "491"])
+                                    "434", "435", "440", "448", "472", "475", fff.NUMBER, fuf.NUMBER, "491"])
 def test_a_second_run_replaces_no_constraint_or_index(number):
     """OIDs, not definitions. A dropped-and-recreated constraint has the same
     definition, a new OID, and cost an ACCESS EXCLUSIVE lock plus a validating
@@ -982,7 +987,7 @@ def test_a_second_run_replaces_no_constraint_or_index(number):
 
 @pytest.mark.parametrize("number", ["331", "332", "333", "336", "337", "365", "366", "377", "391", "396",
                                     "397", "398", "399", "401", "410", "415", "416", "419", "421", "426", "427", "431", "432",
-                                    "434", "435", "440", "448", "472", "475", fff.NUMBER, "491"])
+                                    "434", "435", "440", "448", "472", "475", fff.NUMBER, fuf.NUMBER, "491"])
 def test_a_second_run_removes_no_relation_from_the_database(number):
     """THE THIRD MEASUREMENT, AND THE ONE THE OTHER TWO CANNOT MAKE.
 
@@ -2017,7 +2022,7 @@ _BYSTANDERS = {
 
 _LOCK_CASES = [(number, table, who)
                for number in ("331", "332", "333", "336", "377", "391", "396", "397", "398", "399",
-                              "401", "410", "415", "416", "472", fff.NUMBER)
+                              "401", "410", "415", "416", "472", fff.NUMBER, fuf.NUMBER)
                for table in TABLES[number]
                for who in sorted(_HOLDERS)]
 
