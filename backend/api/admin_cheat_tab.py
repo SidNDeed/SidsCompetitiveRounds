@@ -33,7 +33,8 @@ build of one finding on the list of our own test builds, or takes it off
 (own_builds.py). It requires steps 1 and 2, its signature's target being the
 finding's number and `own` as sent, `{finding_id}:{own}`. A change and its one
 row in the moderator log are one transaction; a call that changes nothing
-writes nothing. The answer and the log hold neither a build id nor the note.
+writes nothing. The note is the reason in that row; the answer does not repeat it,
+and neither of the two holds a build id.
 """
 
 from __future__ import annotations
@@ -291,10 +292,10 @@ async def cheat_tab_own_build(finding_id: str = _CtQuery(...), own: str = _CtQue
     from main import _modlog_write, _require_admin       # late import: main mounts this module
     await _ct_cp.cp_limits(db)
     await _require_admin(db, admin_steam_id, CT_OWN_BUILD_ACTION, "%s:%s" % (finding_id, own), hmac_signature)
-    fid, add, text = _ct_own_args(finding_id, own, note)
-    status, changed, block = await _ct_own_change(db, fid, add, text, admin_steam_id)
+    fid, add, why = _ct_own_args(finding_id, own, note)
+    status, changed, block = await _ct_own_change(db, fid, add, why, admin_steam_id)
     if changed:
-        await _modlog_write(db, actor=admin_steam_id, action="own_test_build",
+        await _modlog_write(db, actor=admin_steam_id, action="own_test_build", reason=why,
                             details={"op": "add" if add else "remove", "finding": fid, "builds": changed})
         await db.commit()
     else:
