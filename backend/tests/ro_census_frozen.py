@@ -4234,7 +4234,7 @@ FROZEN_COUNT = FROZEN_COUNT + REPORT_OBS_COUNT
 # statement. Frozen by hand, not by a re-derivation; FROZEN_COUNT is 915 after this block (911 before it).
 OBS_NOT_RECORDED_FROZEN = {
     'api/schemas.py#complete': [
-        # schemas.py:2212, the not-recorded name walk: getattr(model, name, None) reads a declared field of the
+        # schemas.py:2217, the not-recorded name walk: getattr(model, name, None) reads a declared field of the
         #  validated report model; the name comes from the model's own model_fields, never from the request body
         ('dynamic', 'getattr(model, name, None)'),
     ],
