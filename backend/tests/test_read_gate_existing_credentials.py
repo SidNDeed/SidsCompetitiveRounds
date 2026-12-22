@@ -53,11 +53,12 @@ FILL = {
     # ALT-BAN-1: the links route declares target_steam_id required (Query(...)), as pc/trades
     # declares steam_id; without it the request is refused 422 before the handler's check runs.
     "/api/v1/admin/bans/links": ({}, {"target_steam_id": PLAYER_ID}),
-    # the mod's Cheats tab: its game read and its player read each require the argument
+    # the mod's Cheats tab: its game read, its player read and its play read each require the argument
     # that is their signature's target (admin_cheat_tab.CT_TARGET_PARAM); without it the
     # answer after a passed check is 400 bad_argument
     "/api/v1/admin/cheat-tab/game": ({}, {"match_id": "00000000-0000-4000-8000-000000000003"}),
     "/api/v1/admin/cheat-tab/player": ({}, {"steam_id": PLAYER_ID}),
+    "/api/v1/admin/cheat-tab/play": ({}, {"steam_id": PLAYER_ID}),
 }
 
 # Measured: the handler's answer after a passed check, for a row the schema
@@ -217,7 +218,7 @@ def test_the_same_status_for_another_cause_is_not_the_missing_rows_answer():
 
 
 def test_every_class_member_was_exercised():
-    """The parametrisation is the class list: 39 + 7, none dropped."""
+    """The parametrisation is the class list: 40 + 7, none dropped."""
     # admin evidence report re-land (2026-10-29): the four admin evidence views
     # (seat, card, combat, identity-clock) join ADMIN_SIGNED; 22 before.
     # MODLOG-1: the moderator log read (/api/v1/admin/modlog) joins; 26 before.
@@ -230,10 +231,11 @@ def test_every_class_member_was_exercised():
     # joined read_gate.ADMIN_SIGNED: 33.
     # Landing 2 on main (22 Dec 2026): main's 37 and the fold's two.
     # the mod's Cheats tab: its six reads (/api/v1/admin/cheat-tab/) join; 31 before.
-    assert len(ADMIN_ROUTES) == len(read_gate.ADMIN_SIGNED) == 39
-    # those six by name: the count alone takes a route renamed in the router and the class at once
+    # its seventh, the play read, joins; 39 before.
+    assert len(ADMIN_ROUTES) == len(read_gate.ADMIN_SIGNED) == 40
+    # those seven by name: the count alone takes a route renamed in the router and the class at once
     assert {r.path for r in ADMIN_ROUTES if "cheat-tab" in r.path} == {
         "/api/v1/admin/cheat-tab/" + read
-        for read in ("overview", "cheats", "findings", "players", "player", "game")}
+        for read in ("overview", "cheats", "findings", "players", "player", "play", "game")}
     assert len(PORTAL_ROUTES) == len(read_gate.PORTAL) == 7
     assert set(NON_AUTH_ANSWER) <= set(read_gate.ADMIN_SIGNED) | set(read_gate.PORTAL)
