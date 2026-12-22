@@ -180,8 +180,8 @@ def _pl_reason(state, games_played, word="not_recorded"):
 # -- why a measure is missing ---------------------------------------------------------
 
 def _pl_version(v):
-    """A stored build as a tuple; None for one that is absent or not dotted digits."""
-    return tuple(int(x) for x in v.split(".")) if v and _pl_re.fullmatch(r"[0-9]{1,6}(\.[0-9]{1,6}){1,3}", v) else None
+    """A stored build as a tuple; None for one that is absent or not three or four dotted numbers."""
+    return tuple(int(x) for x in v.split(".")) if v and _pl_re.fullmatch(r"[0-9]{1,6}(\.[0-9]{1,6}){2,3}", v) else None
 
 
 def pl_cause(first, seen, version, came, purged=False):

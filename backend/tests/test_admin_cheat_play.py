@@ -165,7 +165,7 @@ def test_a_part_says_a_cause_only_when_every_game_gives_it():
     assert pl.pl_one_word(["old", "lost"]) is pl.pl_one_word(["old", None]) is pl.pl_one_word([]) is None
 
 
-@pytest.mark.parametrize("raw, want", [("1.41.0", V141), (None, None), ("", None), ("1.41.0-beta", None), ("x", None)])
+@pytest.mark.parametrize("raw, want", [("1.41.0", V141), (None, None), ("", None), ("1.41.0-beta", None), ("1.41", None)])
 def test_a_stored_build_that_is_not_dotted_digits_is_no_build(raw, want):
     assert pl._pl_version(raw) == want
 
