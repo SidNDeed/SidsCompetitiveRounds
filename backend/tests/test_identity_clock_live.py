@@ -374,7 +374,9 @@ def test_shadow_then_posting_advisory_only(live, signing, revs):
     assert f2[0]["rules_rev"] == revs.armed.ruleset.rev and f2[0]["flag_id"] is not None
     mine = [f for f in flags if se._jsonv(f["flag_details"]).get("rule_id") == tu.ID_PT]
     assert len(mine) == 1 and mine[0]["auto_invalidated"] is False
-    assert se._jsonv(mine[0]["flag_details"])["line"].startswith("synthetic point 0 ")
+    # a point sets one player's record against the other's: about both
+    assert se._jsonv(mine[0]["flag_details"])["line"].startswith(
+        "(about both players, or not known which) synthetic point 0 ")
     assert after[0] == mid[0] + 1 and stats[2]["evaluated"] == 0
     assert g[0]["evaluated_rev"] == revs.armed.ruleset.rev and g[0]["finalized_at"] is not None
 

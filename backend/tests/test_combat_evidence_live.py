@@ -479,7 +479,10 @@ def test_bar12_shadow_then_armed_and_bar11_counted_once_then_paired(live, signin
     (flag,) = flags
     assert flag["flag_reason"] == "review" and flag["auto_invalidated"] is False
     det = ce._jsonv(flag["flag_details"])
-    assert det["rule_id"] == ID_COMBAT and det["line"].startswith("synthetic combat ")
+    assert det["rule_id"] == ID_COMBAT and det["about_steam_ids"] == [a, a]
+    own, seen = det["line"].split("\n")                    # one line an item: the player's own record, the other's
+    assert own.startswith("(about player %s) synthetic combat " % a)
+    assert seen.startswith("(about player %s; a value is from the other player's record) synthetic combat " % a)
 
 
 def test_m1_one_stable_key_under_two_seat_pairs_never_crosses(live, signing, revs):

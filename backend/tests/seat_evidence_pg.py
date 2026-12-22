@@ -183,6 +183,12 @@ async def case(prefix="sev"):
     """A built, sealed case schema; yields (case, sessionmaker, (first, again))."""
     async with harness.CaseSchema(DSN, prefix) as c:
         snaps = await build(c, DSN)
+        # The seat lane's purge names the findings' domain, which 370 adds: 370's
+        # own statement for that column, and nothing else of it. The builds that
+        # apply 370 whole call `build` and not this.
+        with io.open(os.path.join(os.path.dirname(M368), M370_NAME), encoding="utf-8") as f:
+            (domain,) = [s for s in lh._split_sql(f.read()) if "ADD COLUMN IF NOT EXISTS domain" in s]
+        await c.conn.execute(domain)
         await c.seal()
         engine = harness.bound_engine(DSN, c.schema)
         try:

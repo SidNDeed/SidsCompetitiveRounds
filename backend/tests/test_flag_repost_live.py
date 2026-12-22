@@ -37,8 +37,12 @@ async def _open_flag(sm, lo, hi, posted):
 
 
 async def _again(sm, key, lo, hi, rev, n):
+    """One judging. Both records are there, so the game is final after the first
+    one and the same rule set would not judge it again: it is opened before each."""
     rs = _RS(rev)
     rs.fire = [(RID, n)]
+    await _exec(sm, "UPDATE seat_evidence_games SET signature = '', finalized_at = NULL WHERE stable_game_key = :k",
+                k=key)
     await _judge(sm, "seat", key, lo, hi, rs)
 
 

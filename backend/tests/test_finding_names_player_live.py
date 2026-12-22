@@ -87,10 +87,11 @@ def test_a_flag_is_answered_for_the_player_it_names(live, pair, sets, lane, name
     assert _details(two) == _details(one)
 
 
-# what a lane's pass compares to see that nothing of a game moved; one rule set judges a game again only where it did
-MOVED = {"seat": "UPDATE seat_evidence_games SET signature = '' WHERE stable_game_key = :k",
-         "identity": "UPDATE identity_clock_games SET signature = '' WHERE stable_game_key = :k",
-         "combat": "UPDATE combat_games SET readiness_sig = '' WHERE stable_game_key = :k"}
+# One rule set judges a game again only while the game is not final and only where what the lane's pass compares moved.
+# Both records are there from the first judging on, so the game is final at once: the case opens it again.
+MOVED = {"seat": "UPDATE seat_evidence_games SET signature = '', finalized_at = NULL WHERE stable_game_key = :k",
+         "identity": "UPDATE identity_clock_games SET signature = '', finalized_at = NULL WHERE stable_game_key = :k",
+         "combat": "UPDATE combat_games SET readiness_sig = '', finalized_at = NULL WHERE stable_game_key = :k"}
 
 
 @pytest.mark.parametrize("lane", LANES)

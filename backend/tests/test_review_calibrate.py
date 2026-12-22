@@ -169,7 +169,8 @@ DAY0 = date(2026, 3, 5)
 
 def hand(dup=0, heldrej=0, spx=0, *, recorder=SEAT_P, dealer=SEAT_Q, w=0,
          obs=(3, 1, 0), exp=(2.5, 1.25, 0.25), var=(1.5, 0.75, 0.125), n=5):
-    row = {"b4.hand.dup": dup, "b4.hand.heldrej": heldrej, "b4.hand.spx": spx}
+    # ds0 None: not known whose game dealt it, so the hand names nobody (card_measures.card_subjects)
+    row = {"b4.hand.dup": dup, "b4.hand.heldrej": heldrej, "b4.hand.spx": spx, "b4.hand.ds0": None}
     meta = {"recorder": recorder, "dealer": dealer, "w": w, "profile": PROFILE, "weighed": True,
             "exp": (list(obs), list(exp), list(var)), "n": n}
     return row, meta

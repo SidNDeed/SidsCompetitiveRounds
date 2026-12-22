@@ -57,7 +57,7 @@ def rs(tmp_path_factory):
 
 def h(dup, held, spx="w"):
     row, meta = base.hand()
-    row = {DUP: dup, HELD: held, SPX: spx}
+    row.update({DUP: dup, HELD: held, SPX: spx})
     return row, meta
 
 

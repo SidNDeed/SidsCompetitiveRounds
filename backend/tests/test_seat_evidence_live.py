@@ -536,12 +536,12 @@ def test_a8_shadow_then_posting_from_post_since_and_the_bot_prints_the_line(live
     det = se._jsonv(flags[0]["flag_details"])
     rule = revs.armed.ruleset.rule(tk.ID_GAP)
     want = revs.armed.ruleset.render_line(rule, se._jsonv(f2[new][0]["details"])["items"])
+    assert want.startswith("synthetic gap ")
     # the gap rule sets one player's figure against the other's: about both
     want = "\n".join("(about both players, or not known which) " + said for said in want.split("\n"))
     assert det["line"] == want and det["rule_id"] == tk.ID_GAP
     assert det["about_steam_ids"] == [None] * len(det["items"])
     assert det["rules_rev"] == revs.armed.ruleset.rev
-    assert want.startswith("synthetic gap ")
     assert _bot_line()(flags[0]["flag_details"]) == want
     assert after[0] == before[0] + 1                              # a repeat pass adds nothing
     assert stats[2]["evaluated"] == 0
