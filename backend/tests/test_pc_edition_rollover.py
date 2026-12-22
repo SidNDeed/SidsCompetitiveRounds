@@ -271,14 +271,18 @@ async def _posts(sm):
 # ── the negative control: the day before the boundary ────────────────────
 
 def test_a_future_boundary_changes_nothing():
+    """The planned end is worked out from the clock. A typed date is ahead only
+    until its day: 2026-12-21 stood here, and the case went red on that day."""
     async def go():
-        engine, sm = await _fresh(_utc(2026, 12, 21))
+        planned = (_dt.datetime.now(_dt.timezone.utc).replace(microsecond=0)
+                   + _dt.timedelta(days=30))
+        engine, sm = await _fresh(planned)
         try:
             assert await _roll(sm) is None
             rows = await _editions(sm)
             assert len(rows) == 1
             assert rows[0]["ended_at"] is None
-            assert rows[0]["ends_at_planned"] == _utc(2026, 12, 21)
+            assert rows[0]["ends_at_planned"] == planned
             assert list(await _posts(sm)) == []
         finally:
             await engine.dispose()
