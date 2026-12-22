@@ -14815,31 +14815,31 @@ async def get_player_matches(
     # Podium maps only for the ladders some opponent wears a podium title from.
     _pmap, _pmap2, _pmapf = await _podium_maps_for(db, (r["opp_title_sku"] for r in rows))
 
-    entries = []
-    for row in rows:
-        # Get cards for this player in this match
-        cards_result = await db.execute(
-            select(MatchCard)
-            .where(MatchCard.match_id == row["match_id"], MatchCard.player_id == player.id)
-            .order_by(MatchCard.round_number, MatchCard.pick_order)
-        )
-        cards = [
-            {"card_name": c.card_name, "card_rarity": c.card_rarity,
-             "pick_order": c.pick_order, "round_number": c.round_number}
-            for c in cards_result.scalars().all()
-        ]
+    # Both players' cards of the page's games, at most 200 games a question.
+    picks: dict[tuple[str, str], list] = {}
+    for at in range(0, len(rows), 200):
+        pick_rows = (await db.execute(text("""
+            SELECT match_id, player_id, card_name, card_rarity, pick_order, round_number
+              FROM match_cards
+             WHERE match_id = ANY(CAST(:mids AS uuid[]))
+             ORDER BY match_id, player_id, round_number, pick_order, id
+        """), {"mids": [str(r["match_id"]) for r in rows[at:at + 200]]})).mappings().all()
+        for c in pick_rows:
+            picks.setdefault((str(c["match_id"]), str(c["player_id"])), []).append({
+                "card_name": c["card_name"],
+                "card_rarity": c["card_rarity"],
+                "pick_order": c["pick_order"],
+                "round_number": c["round_number"],
+            })
 
-        # Get opponent's cards in this match
-        opp_cards_result = await db.execute(
-            select(MatchCard)
-            .where(MatchCard.match_id == row["match_id"], MatchCard.player_id == row["opp_id"])
-            .order_by(MatchCard.round_number, MatchCard.pick_order)
-        )
-        opp_cards = [
-            {"card_name": c.card_name, "card_rarity": c.card_rarity,
-             "pick_order": c.pick_order, "round_number": c.round_number}
-            for c in opp_cards_result.scalars().all()
-        ]
+    entries = []
+    for n, row in enumerate(rows):
+        if n % 200 == 0:
+            await asyncio.sleep(0)   # other requests get a turn before each 200 games
+        # A side with no stored card in the game has an empty list.
+        _mid = str(row["match_id"])
+        cards = picks.get((_mid, str(player.id)), [])
+        opp_cards = picks.get((_mid, str(row["opp_id"])), [])
 
         # Compute series score from the requesting player's perspective
         series_id_str = row["series_id"] if "series_id" in row.keys() else None
