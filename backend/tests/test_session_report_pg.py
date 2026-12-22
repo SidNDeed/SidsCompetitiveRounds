@@ -46,8 +46,8 @@ only (a lab in any other schema fails it) - so the lab refuses to build while
 any other schema holds tables, and every file that does not apply is kept with
 its error for the replay test to print. The build costs one btree fsync per
 index, which on a busy seat is minutes, so it is done ONCE per migration set:
-public.sr_lab_ready records the hash of the migration files and models.py it
-was built from, and a build of any other hash (or an interrupted one, which
+public.sr_lab_ready records the hash of the migration files, models.py and this
+file's own seed, and a build of any other hash (or an interrupted one, which
 has no mark) is dropped with the schema and rebuilt.
 Every run seeds its own players (fresh steam ids)
 and games (fresh uuids), and every report statement is scoped by the caller's
@@ -279,8 +279,17 @@ _STRAY_SQL = """
 """
 
 
+def _seed_text():
+    """This file's text that says what a run puts into the lab: all above the schema's part, then the seed with
+    the insert it uses."""
+    whole = Path(__file__).read_text(encoding="utf-8")
+    return whole[:whole.index("\n# -- the schema -")] + whole[
+        whole.index("\nasync def _ins("):whole.index("\n_LAB = {}")]
+
+
 def _build_hash():
     h = hashlib.sha1(_BUILD_VERSION.encode())
+    h.update(_seed_text().encode())
     for p in _migration_files():
         h.update(p.name.encode())
         h.update(p.read_bytes())
@@ -683,6 +692,18 @@ def _ids(*keys):
 
 
 # -- the tests ----------------------------------------------------------------
+
+def test_another_seed_is_another_lab(monkeypatch):
+    """Rows an earlier form of the seed left behind are never read by this one."""
+    seed = _seed_text()
+    for piece in ("\nV1_GAMES = {", "\nasync def _ins(", "\nasync def _seed(", "await whole.commit()"):
+        assert piece in seed, piece
+    assert "\ndef test_" not in seed
+    before = _build_hash()
+    assert _build_hash() == before
+    monkeypatch.setitem(globals(), "_seed_text", lambda: seed + "# another row\n")
+    assert _build_hash() != before, "the lab of another seed was taken for this one's"
+
 
 def test_the_schema_replay_is_named(lab):
     """Not an assertion about the report: the files the replay could not apply

@@ -71,11 +71,13 @@ def mutated(old, new):
 # -- planted rows --------------------------------------------------------------------
 
 def fact_row(*, reporter=PA, version="1.41.2", never=(), seat=None, imp=(11, 0, 11), sent=(),
-             omit="0", other_build="", purged=False):
-    """One row of the seats statement for the game "g1" of A and B."""
+             omit="0", other_build="", purged=False, fights=()):
+    """One row of the seats statement for the game "g1" of A and B. `fights`: the players whose combat record of
+    the game is stored, attached or not."""
     other = {PA: PB, PB: PA}.get(seat)
     row = {"match_id": "g1", "player1_id": PA, "player2_id": PB, "reported_by": reporter,
            "reporter_mod_version": version, "p1_never": PA in never, "p2_never": PB in never,
+           "p1_combat": PA in fights, "p2_combat": PB in fights,
            "seat_player_id": seat, "imp": None, "blk_sent": None, "blk_omit": None,
            "other_build": None, "lists_purged_at": None}
     if other:
@@ -349,6 +351,30 @@ def check_why_unread(rp):
     assert mine(False)["hit_why"] == "mode"
 
 
+def check_why_unattached(rp):
+    """A report opened right after a game: the combat record is stored and the worker's pass has not attached it, so
+    the loader does not have it. Its values get no word, and no reason either: nobody has read the record."""
+    for row in (fact_row(fights=(PA,)), fact_row(seat=PA, other_build="1.41.0|STANDALONE|abc", fights=(PA,))):
+        got = parts(rp, rows=[row])
+        (p, b), (q, c) = got["blk"], got["aim2"]
+        assert p["ref_state"] == "missing" and "ref_why" not in p, "a combat record that is stored was called lost"
+        assert (q["state"], q["spr_state"]) == ("missing", "missing")
+        assert not {"why", "spr_why"} & set(q), "an aim that is stored was called lost"
+        assert not {"reason", "spr_reason"} & set(q), "a record that was not read was called partial"
+    # control, in the second row: the other player had such a build too, and no record of theirs is stored
+    assert (b.get("ref_why"), c.get("why"), c.get("spr_why")) == ("lost",) * 3
+
+
+def check_why_unattached_sibling(rp):
+    """The stored combat record proves as much as an attached one: the player's seat record did not come, and the
+    account did have the mod."""
+    a, b = parts(rp, rows=[fact_row(reporter=None, version=None, fights=(PB,))])["blk"]
+    assert b.get("hit_why") == b.get("echo_why") == "lost", "the stored combat record says nothing of the seat record"
+    assert not {"hit_why", "echo_why"} & set(a)
+    b = blk(rp, 1, rows=[fact_row(never=(PB,), fights=(PB,))])
+    assert b["state"] == "missing" and "why" not in b, "an account whose record is stored was called one without the mod"
+
+
 def check_why_counter_lost(rp):
     b = blk(rp, 1, records=[combat(PB, volleys=12)])
     assert b["state"] == "missing" and b.get("why") == "lost", "COUNTER-LOST"
@@ -570,8 +596,21 @@ MUTANTS = [
     (check_why_lost, 'return "old" if build < PW_FIRST_BUILD else "lost"',
      'return "old" if build < PW_FIRST_BUILD else None', "WORD-LOST"),
     (check_why_lost_sibling, "    if sibling:\n", "    if False:\n", "the player's other record is stored"),
-    (check_why_unread, "combat is not None and seat_read", "combat is not None",
-     "a seat record that was not read was called lost"),
+    (check_why_unread, "came and seat_read", "came", "a seat record that was not read was called lost"),
+    (check_why_unattached, "    came = combat is not None or combat_stored\n", "    came = combat is not None\n",
+     "a combat record that is stored was called lost"),
+    (check_why_unattached, 'p1: bool(r["p1_combat"])', 'p1: bool(r["p2_combat"])',
+     "a combat record that is stored was called lost"),
+    (check_why_unattached, '"came": combat is not None or combat_stored', '"came": combat is not None',
+     "an aim that is stored was called lost"),
+    (check_why_unattached, "partial=combat is not None", 'partial=known["came"]',
+     "a record that was not read was called partial"),
+    (check_why_unattached, "partial=aim is None and combat is not None", 'partial=aim is None and known["came"]',
+     "a record that was not read was called partial"),
+    (check_why_unattached_sibling, "sibling = came and seat_read", "sibling = combat is not None and seat_read",
+     "the stored combat record says nothing of the seat record"),
+    (check_why_unattached_sibling, "record=seat is not None or came", "record=seat is not None or combat is not None",
+     "an account whose record is stored was called one without the mod"),
     (check_why_counter_lost, "    if own_volleys:\n", "    if False:\n", "COUNTER-LOST"),
     (check_why_order, "    if sibling:\n", "    if sibling and build is None:\n", "the words' order"),
     # aim_normal.py's band
@@ -897,7 +936,9 @@ def test_the_room_key_is_compared_and_never_leaves_the_server():
     head, rest = sql.split(" FROM ", 1)
     for word in ("photon_room", "attach_key", "room", "steam_id", "*"):
         assert word not in head, word
-    assert sql.count("photon_room_id") == 1 and "rpe.attach_key = rpm.photon_room_id" in rest
+    assert sql.count("photon_room_id") == 3
+    for record in ("rpe", "rpc1", "rpc2"):          # the seat record, and each player's combat record
+        assert "%s.attach_key = rpm.photon_room_id" % record in rest, record
     assert "steam_id" not in aim_normal.AN_SQL
     db = sr.FakeDb(play_seats={sr.M1: [seat_row(PA, [6, 0, 6])]})
     env = sr._call(db, A, series=sr.SERIES, stats="1")

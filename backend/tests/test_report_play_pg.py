@@ -26,6 +26,7 @@ import pytest
 from sqlalchemy import text
 
 import aim_normal
+import combat_evidence
 import combat_evidence_fixtures as cfx
 import combat_player_events
 import main
@@ -82,17 +83,26 @@ async def _seed(conn):
 
     lo, hi = sorted((P, Q))
 
-    async def fight(key, refused, at):
+    async def fight(key, refused, at, *, game=G1, seat=P, other=Q, attached=True):
         rec = cfx.empty_record()
         rec["a1s"], rec["a1sum"][0] = _bins(b3=4, b4=5, b10=1), [10, 1, 1, 3]
         rec["b5_tot"] = cfx.named_row("b5_tot", own_refused=refused)
         key = "%s_%s" % (RUN, key)
-        await ins(conn, "combat_evidence", stable_game_key=key, attach_key=ROOM[G1], seat_player_id=P,
-                  other_player_id=Q, consts_version=1, payload=json.dumps(rec), received_at=at)
-        await ins(conn, "combat_games", stable_game_key=key, pair_lo=lo, pair_hi=hi, match_id=G1)
+        await ins(conn, "combat_evidence", stable_game_key=key, attach_key=ROOM[game], seat_player_id=seat,
+                  other_player_id=other, consts_version=1, payload=json.dumps(rec), received_at=at)
+        if attached:
+            await ins(conn, "combat_games", stable_game_key=key, pair_lo=lo, pair_hi=hi, match_id=game)
     await fight("co1", 70, early)
     await fight("c1", 3, pg.T0)
     await fight("co2", 80, early)
+    # G2's record is stored and no pass of the worker has attached it. Each of the next four names somebody who did
+    # not play the game of its room; the last is Quinn's own record of G4.
+    await fight("c2", 6, pg.T0, game=G2, attached=False)
+    await fight("x1", 1, pg.T0, game=G4, other=X, attached=False)
+    await fight("x2", 1, pg.T0, game=G4, seat=X, attached=False)
+    await fight("y1", 1, pg.T0, seat=Q, other=X, attached=False)
+    await fight("y2", 1, pg.T0, seat=X, other=P, attached=False)
+    await fight("c4", 1, pg.T0, game=G4, seat=Q, other=P, attached=False)
 
     await conn.execute("DELETE FROM combat_player_daily")
 
@@ -178,6 +188,14 @@ def check_facts(rp):
     assert f[G2]["build"] == {P: (1, 41, 2)} and f[G1]["build"] == {P: (1, 41, 2), Q: (1, 41, 0)}
 
 
+def check_combat_stored(rp):
+    f = _facts(rp)
+    assert f[G3]["combat"] == {P: False, Q: False}, "a combat record of another room was counted for this game"
+    assert f[G4]["combat"] == {P: False, Q: True} and f[G1]["combat"] == {P: True, Q: False}, \
+        "a combat record about another player was counted for this game"
+    assert f[G2]["combat"] == {P: True, Q: False}, "a combat record that is not attached yet was not seen"
+
+
 def _band_rows(rp):
     rows = _with_db(lambda db: rp.rplay_rows(db, rp._rplay_an.AN_SQL, {
         "an_cv": 1, "an_today": TODAY, "an_days": 60, "an_least": 0, "an_lim": 5000}))
@@ -212,6 +230,18 @@ MUTANTS = [
      "an older record of the same seat was read for this game"),
     (check_one_row_per_seat, "SELECT DISTINCT ON (rpm.id, rpe.seat_player_id) ", "SELECT ",
      "older records of a seat take places in the limit"),
+    (check_combat_stored, "rpc1.attach_key = rpm.photon_room_id", "TRUE",
+     "a combat record of another room was counted for this game"),
+    (check_combat_stored, "rpc2.attach_key = rpm.photon_room_id", "TRUE",
+     "a combat record of another room was counted for this game"),
+    (check_combat_stored, "rpc1.other_player_id = rpm.player2_id", "TRUE",
+     "a combat record about another player was counted for this game"),
+    (check_combat_stored, "rpc2.other_player_id = rpm.player1_id", "TRUE",
+     "a combat record about another player was counted for this game"),
+    (check_combat_stored, "rpc1.seat_player_id = rpm.player1_id", "TRUE",
+     "a combat record about another player was counted for this game"),
+    (check_combat_stored, "rpc2.seat_player_id = rpm.player2_id", "TRUE",
+     "a combat record about another player was counted for this game"),
     (check_band_version, "d.consts_version = CAST(:an_cv AS smallint)", "CAST(:an_cv AS smallint) IS NOT NULL",
      "another measurement version is in the band"),
     (check_band_source, "d.source = 'self'", "TRUE", "what the other player measured is in the band"),
@@ -219,8 +249,8 @@ MUTANTS = [
     (check_band_sums, "GROUP BY d.subject_player_id", "GROUP BY d.subject_player_id, d.utc_day",
      "the days and coverages are not summed per player"),
 ]
-CHECKS = [check_room, check_pair, check_newest_seat, check_one_row_per_seat, check_facts, check_band_version,
-          check_band_source, check_band_days, check_band_sums]
+CHECKS = [check_room, check_pair, check_newest_seat, check_one_row_per_seat, check_facts, check_combat_stored,
+          check_band_version, check_band_source, check_band_days, check_band_sums]
 
 
 @pytest.mark.parametrize("check", CHECKS, ids=lambda c: c.__name__)
@@ -382,6 +412,47 @@ def test_the_combat_loader_gives_the_newest_record_of_a_seat_first(monkeypatch):
                         sql.replace(", e.received_at DESC, e.id DESC", ", e.id"))
     with pytest.raises(AssertionError, match="an older combat record of the same seat comes first"):
         check_newest_fight()
+
+
+def test_the_lookup_of_the_stored_combat_records_has_its_index():
+    async def ask(db):
+        return (await db.execute(text(
+            "SELECT indexdef FROM pg_indexes WHERE schemaname = current_schema() "
+            "AND indexname = 'ix_combat_evidence_attach'"))).scalar()
+    assert "(attach_key)" in (_with_db(ask) or "")
+
+
+def test_a_report_before_the_workers_pass_calls_no_record_lost(monkeypatch):
+    """The same report twice, the worker's visit of the game between them: first the stored combat record's values
+    are missing without a word, then they are there."""
+    async def _ok(request, steam_id, db):
+        return steam_id == STEAM[P]
+    monkeypatch.setattr(main, "_strict_steam_session_ok", _ok)
+
+    def read():
+        aim_normal._AN_CACHE.clear()
+        try:
+            env = pg._report(STEAM[P], match=G2, stats="1")
+        finally:
+            aim_normal._AN_CACHE.clear()
+        (game,) = [g for g in env["games"] if g["match_id"] == G2]
+        return game["blk"], game["aim2"]
+
+    async def visit(db):
+        lo, hi = sorted((P, Q))
+        got = await combat_evidence.evaluate_game(db, "%s_c2" % RUN, uuid.UUID(lo), uuid.UUID(hi), None)
+        await db.commit()
+        return got[0]
+    (mine, theirs), (aim, _other) = read()
+    assert (mine["ref_state"], aim["state"], aim["spr_state"]) == ("missing",) * 3
+    assert "ref_why" not in mine and not {"why", "spr_why", "reason", "spr_reason"} & set(aim), \
+        "a record that waits for the worker was called lost"
+    # controls: of what is not stored the words are said, before the visit and after it
+    assert (mine["hit_why"], theirs["ref_why"]) == ("lost", "nomod")
+    assert _with_db(visit) == "attached"
+    (mine, theirs), (aim, _other) = read()
+    assert (mine["ref_state"], mine["refused"], aim["state"], aim["n"]) == ("ok", 6, "ok", 10)
+    assert (mine["hit_why"], theirs["ref_why"]) == ("lost", "nomod")
 
 
 def test_the_route_answers_from_the_stored_rows(monkeypatch, capsys):

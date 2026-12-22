@@ -39,7 +39,9 @@ game the newest received counts.
 
 A missing part carries a `why` word only when stored columns prove it
 (play_why.py); otherwise it carries none, and so do a seat record's values when
-the seats statement did not answer. The word `mode` stands for a game
+the seats statement did not answer, and a combat record's values when the
+record is stored and the worker's pass has not attached it to its game yet (a
+report opened right after the game). The word `mode` stands for a game
 that is no ranked 1v1 (matches.is_ranked, or another mode's table), and never
 for the used/ok counters, which every mode's table has. An aim part whose combat
 record is stored but does not hold the whole of the player's aim carries
@@ -64,7 +66,10 @@ RPLAY_USUAL_MS = 2000             # what one report may spend on the band, and a
 # The newest seat record of each of a game's two players, or one row with the
 # seat columns NULL when the game has none: at most two rows per game, so the
 # limit of four never cuts one. The game's room key is compared here and never
-# selected.
+# selected. `p1_combat`, `p2_combat`: a combat record of that player about the
+# other one is stored for this room, attached to the game or not; found by
+# ix_combat_evidence_attach (attach_key, migration 390). Several of them for one
+# player are one row here too.
 RPLAY_SEATS_SQL = (
     "SELECT DISTINCT ON (rpm.id, rpe.seat_player_id) "
     " rpm.id AS match_id, rpm.player1_id, rpm.player2_id, rpm.reported_by, "
@@ -73,12 +78,17 @@ RPLAY_SEATS_SQL = (
     "  AND rp1.mod_version IS NULL) AS p1_never, "
     " (rp2.id IS NOT NULL AND rp2.steam_auth_seen_at IS NULL AND rp2.mod_seen_at IS NULL "
     "  AND rp2.mod_version IS NULL) AS p2_never, "
+    " (rpc1.id IS NOT NULL) AS p1_combat, (rpc2.id IS NOT NULL) AS p2_combat, "
     " rpe.seat_player_id, rpe.payload->'imp' AS imp, rpe.payload->'blk_sent' AS blk_sent, "
     " rpe.payload->'omit'->>'blk_sent' AS blk_omit, rpe.payload->>'other_build' AS other_build, "
     " rpe.lists_purged_at "
     "FROM matches rpm "
     "LEFT JOIN players rp1 ON rp1.id = rpm.player1_id "
     "LEFT JOIN players rp2 ON rp2.id = rpm.player2_id "
+    "LEFT JOIN combat_evidence rpc1 ON rpc1.attach_key = rpm.photon_room_id "
+    " AND rpc1.seat_player_id = rpm.player1_id AND rpc1.other_player_id = rpm.player2_id "
+    "LEFT JOIN combat_evidence rpc2 ON rpc2.attach_key = rpm.photon_room_id "
+    " AND rpc2.seat_player_id = rpm.player2_id AND rpc2.other_player_id = rpm.player1_id "
     "LEFT JOIN seat_evidence rpe ON rpe.attach_key = rpm.photon_room_id "
     " AND ((rpe.seat_player_id = rpm.player1_id AND rpe.other_player_id = rpm.player2_id) "
     "  OR (rpe.seat_player_id = rpm.player2_id AND rpe.other_player_id = rpm.player1_id)) "
@@ -155,23 +165,26 @@ def rplay_deleted_block(body_id):
             "ref_state": "missing", "echo_state": "missing", "card_state": "missing"}
 
 
-def rplay_block_part(body_id, *, mode, ranked, totals, seat, combat, never=False, build=None, seat_read=True):
+def rplay_block_part(body_id, *, mode, ranked, totals, seat, combat, never=False, build=None, seat_read=True,
+                     combat_stored=False):
     """One player's `blk` part. `totals`: the body's stored counters of this
     player in this game; `seat`: the player's own seat record as
     rplay_facts gives it, or None; `combat`: the player's own row of the
     combat loader ({"rec", "purged"}), or None. `seat_read`: the seats statement
     answered for this game. When it did not, nobody knows whether the seat
-    record came, so its values get no word."""
+    record came, so its values get no word. `combat_stored`: the player's own
+    combat record is stored, whether the loader has it or not."""
     rec = combat.get("rec") if combat else None
     rec = rec if isinstance(rec, dict) else None
     out = {"id": str(body_id)}
     known = {"ranked": ranked, "never": never, "build": build}
-    sibling = combat is not None and seat_read     # then the seat record did not come
+    came = combat is not None or combat_stored
+    sibling = came and seat_read     # then the seat record did not come
 
     used, ok = rplay_int(totals.get("blocks")), rplay_int(totals.get("blocks_ok"))
     if used is None:
         out.update(rplay_missing("state", _rplay_pw.pw_counter(
-            never=never, build=build, record=seat is not None or combat is not None,
+            never=never, build=build, record=seat is not None or came,
             own_volleys=rplay_field(rec, "tot_s", "volleys") if rec else None)))
     else:
         out["state"], out["used"] = ("ok" if used else "none"), used
@@ -191,7 +204,7 @@ def rplay_block_part(body_id, *, mode, ranked, totals, seat, combat, never=False
     refused = rplay_field(rec, "b5_tot", "own_refused") if rec else None
     if refused is None:
         out.update(rplay_missing("ref_state", _rplay_pw.pw_record(
-            came=combat is not None, sibling=seat is not None, **known)))
+            came=came, sibling=seat is not None, **known)))
     else:
         out["ref_state"], out["refused"] = ("ok" if refused else "none"), refused
 
@@ -209,18 +222,20 @@ def rplay_block_part(body_id, *, mode, ranked, totals, seat, combat, never=False
 
 # -- one player's aim part -----------------------------------------------------------
 
-def rplay_aim_part(body_id, *, combat, seat_known=False, never=False, build=None):
+def rplay_aim_part(body_id, *, combat, seat_known=False, never=False, build=None, combat_stored=False):
     """One player's `aim2` part on a ranked 1v1 game, from that player's own
-    combat record. `seat_known`: the player's own seat record is stored."""
+    combat record. `seat_known`: the player's own seat record is stored;
+    `combat_stored`: so is the combat record, whether the loader has it or not.
+    Only a record that was read can be said to be partial."""
     out = {"id": str(body_id)}
     rec = combat.get("rec") if combat else None
     rec = rec if isinstance(rec, dict) else {}
     rows = rec.get("a1sum")
     aim = _rplay_an.an_own_volleys(rec.get("a1s"), rows[0] if isinstance(rows, list) and rows else None,
                                    rec.get("caps"), rec.get("drop"))
-    known = {"came": combat is not None, "never": never, "build": build, "sibling": seat_known}
+    known = {"came": combat is not None or combat_stored, "never": never, "build": build, "sibling": seat_known}
     if aim is None:
-        out.update(rplay_missing("state", _rplay_pw.pw_record(**known), partial=known["came"]))
+        out.update(rplay_missing("state", _rplay_pw.pw_record(**known), partial=combat is not None))
     elif aim[1]:
         hist, n, no_sight = aim
         out.update({"state": "ok", "consts_version": rplay_int(rec.get("consts")),
@@ -233,7 +248,7 @@ def rplay_aim_part(body_id, *, combat, seat_known=False, never=False, build=None
     spr = None if aim is None or purged else _rplay_an.an_lower_middle(_rplay_an.an_spreads(rec.get("gun_s")))
     if spr is None:
         out.update(rplay_missing("spr_state", _rplay_pw.pw_record(purged=purged, **known),
-                                 partial=aim is None and known["came"]))
+                                 partial=aim is None and combat is not None))
     else:
         out["spr_state"], out["spr"] = "ok", spr
     return out
@@ -335,15 +350,17 @@ def rplay_seat(row):
 
 
 def rplay_facts(rows):
-    """{match id: {"seat": {pid: rplay_seat}, "never": {pid: bool}, "build":
-    {pid: (major, minor, patch)}}} from the rows of the seats statement. Of
-    two seat records of one player for a game the first row counts: the
-    statement gives the newest first."""
+    """{match id: {"seat": {pid: rplay_seat}, "never": {pid: bool}, "combat":
+    {pid: bool}, "build": {pid: (major, minor, patch)}}} from the rows of the
+    seats statement. Of two seat records of one player for a game the first row
+    counts: the statement gives the newest first. `combat`: a combat record of
+    the player for the game is stored."""
     out = {}
     for r in rows or ():
         p1, p2 = str(r["player1_id"]), str(r["player2_id"])
         f = out.setdefault(str(r["match_id"]), {
-            "seat": {}, "never": {p1: bool(r["p1_never"]), p2: bool(r["p2_never"])}, "build": {}})
+            "seat": {}, "never": {p1: bool(r["p1_never"]), p2: bool(r["p2_never"])},
+            "combat": {p1: bool(r["p1_combat"]), p2: bool(r["p2_combat"])}, "build": {}})
         seat = str(r["seat_player_id"]) if r["seat_player_id"] is not None else None
         first = seat is not None and seat not in f["seat"]
         if first:
@@ -390,7 +407,8 @@ def rplay_game_parts(shown, game, *, mode, order, reader, cpid, facts, records):
         seat = (facts.get("seat") or {}).get(pid) if ranked else None
         combat = next((r for r in records or () if ranked and str(r["seat"]) == pid), None)
         known = {"never": bool((facts.get("never") or {}).get(pid)),
-                 "build": (facts.get("build") or {}).get(pid)}
+                 "build": (facts.get("build") or {}).get(pid),
+                 "combat_stored": ranked and bool((facts.get("combat") or {}).get(pid))}
         blk.append(rplay_block_part(name, mode=mode, ranked=ranked, seat=seat, combat=combat, seat_read=seat_read,
                                     totals=(shown.get("totals") or {}).get(name) or {}, **known))
         aim.append(rplay_aim_part(name, combat=combat, seat_known=seat is not None, **known))
