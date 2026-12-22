@@ -23,7 +23,9 @@
 -- right table with the right columns and condition, and that it is valid.
 -- STOPPED HALF WAY: the indexes built so far stay and do no harm. A build that was stopped leaves an index that is not valid,
 -- and IF NOT EXISTS passes over it, as it passes over an index of that name with another definition. The last step refuses
--- both and names them. The way out is the rollback file, then this file again. A second run of a finished file changes nothing.
+-- both and names them. NOT VALID: the way out is the rollback file, then this file again. DEFINED OTHERWISE: that index is not
+-- this file's, and the rollback file refuses it too and drops nothing; look at it, rename or drop it by hand, then run this
+-- file again. A second run of a finished file changes nothing.
 
 CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_ranked_series_player1_status
     ON ranked_series (player1_id, status);
@@ -97,8 +99,9 @@ BEGIN
                         '(status)::text', 'status') = w.d);
   IF wrong_ IS NOT NULL THEN
     RAISE EXCEPTION '495: post-check FAILED: missing, not valid or defined otherwise: %', wrong_
-      USING HINT = 'Missing: run this file again. Not valid or defined otherwise: run '
-                   'rollback_495_player_and_feed_indexes.sql, then this file again.';
+      USING HINT = 'Missing: run this file again. Not valid: run rollback_495_player_and_feed_indexes.sql, '
+                   'then this file again. Defined otherwise: that rollback refuses it too; look at it, '
+                   'rename or drop it by hand, then run this file again.';
   END IF;
   RAISE NOTICE '495: post-check OK: eight indexes ready';
 END

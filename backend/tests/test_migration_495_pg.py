@@ -61,6 +61,13 @@ async def _state(conn):
     return {r["name"]: (r["tab"], r["oid"], r["valid"]) for r in await conn.fetch(STATE, list(WANT))}
 
 
+async def _all_indexes(conn):
+    """Every index of the case's schema: name to oid."""
+    return {r["name"]: r["oid"] for r in await conn.fetch(
+        "SELECT c.relname AS name, c.oid FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid"
+        " WHERE c.relnamespace = (SELECT oid FROM pg_namespace WHERE nspname = current_schema())")}
+
+
 def _case(body):
     cf_pg.require_live_pg()
 
@@ -85,18 +92,19 @@ def test_the_file_makes_the_eight_and_a_second_run_changes_nothing():
 
 
 def test_the_rollback_drops_the_eight_and_no_other_and_runs_twice():
-    count = ("SELECT count(*) FROM pg_indexes WHERE schemaname = current_schema()"
-             "   AND tablename = ANY($1::text[])")
-
+    """Every index of the schema is compared, one on a table that 495 does not
+    touch among them."""
     async def body(c):
-        tabs = sorted(set(WANT.values()))
         await _apply(c.conn, FILE)
-        before = await c.conn.fetchval(count, tabs)
-        await _apply(c.conn, BACK)
-        assert await _state(c.conn) == {}
-        assert await c.conn.fetchval(count, tabs) == before - 8
-        await _apply(c.conn, BACK)
-        assert await c.conn.fetchval(count, tabs) == before - 8
+        await c.conn.execute("CREATE INDEX unrelated_to_495 ON players (display_name)")
+        try:
+            before = await _all_indexes(c.conn)
+            assert set(WANT) < set(before) and "unrelated_to_495" in before
+            for _ in range(2):
+                await _apply(c.conn, BACK)
+                assert await _all_indexes(c.conn) == {n: o for n, o in before.items() if n not in WANT}
+        finally:
+            await c.conn.execute("DROP INDEX unrelated_to_495")     # the case's drop admits no object made after the seal
         await _apply(c.conn, FILE)
     _case(body)
 
@@ -110,18 +118,49 @@ def test_the_rollback_drops_the_eight_and_no_other_and_runs_twice():
      "CREATE INDEX idx_ffa_matches_ended ON ffa_matches (ended_at) WHERE invalidated_at IS NOT NULL"),
     ("idx_team_series_completed",
      "CREATE INDEX idx_team_series_completed ON ranked_series (completed_at) WHERE status = 'completed'"),
-], ids=["columns", "no condition", "other condition", "other table"])
-def test_the_last_step_refuses_an_index_of_the_name_that_is_defined_otherwise(name, ddl):
+    ("idx_spectate_leases_game_all",
+     "CREATE UNIQUE INDEX idx_spectate_leases_game_all ON spectate_leases (game_id)"),
+], ids=["columns", "no condition", "other condition", "other table", "unique"])
+def test_both_files_refuse_an_index_of_the_name_that_is_defined_otherwise(name, ddl):
+    """495's last step names it, and so does the rollback, before its first
+    DROP: that index and the other seven still stand."""
     async def body(c):
         await _apply(c.conn, FILE)
         await c.conn.execute("DROP INDEX %s" % name)
         await c.conn.execute(ddl)
+        before = await _all_indexes(c.conn)
         with pytest.raises(asyncpg.RaiseError) as ex:
             await _apply(c.conn, FILE)
         assert ex.value.args[0].endswith("defined otherwise: %s" % name), str(ex.value)   # args[0]: without the HINT
-        await _apply(c.conn, BACK)
+        with pytest.raises(asyncpg.RaiseError) as ex:
+            await _apply(c.conn, BACK)
+        assert ex.value.args[0].endswith("not the index of migration 495: %s" % name), str(ex.value)
+        assert await _all_indexes(c.conn) == before
+        await c.conn.execute("DROP INDEX %s" % name)       # by hand, as both hints say
         await _apply(c.conn, FILE)
         assert {n: s[0] for n, s in (await _state(c.conn)).items()} == WANT
+    _case(body)
+
+
+def test_the_rollback_refuses_a_name_that_leads_to_another_schema():
+    """A temporary table's index hides the one of 495: DROP INDEX by name
+    would take the temporary one."""
+    async def body(c):
+        await _apply(c.conn, FILE)
+        before = await _all_indexes(c.conn)
+        await c.conn.execute("CREATE TEMP TABLE gold_transactions (reference_id text)")
+        try:
+            await c.conn.execute("CREATE INDEX idx_gold_tx_reference ON pg_temp.gold_transactions (reference_id)"
+                                 " WHERE reference_id IS NOT NULL")
+            with pytest.raises(asyncpg.RaiseError) as ex:
+                await _apply(c.conn, BACK)
+            assert ex.value.args[0].endswith("not the index of migration 495: idx_gold_tx_reference"), str(ex.value)
+            assert await c.conn.fetchval("SELECT to_regclass('pg_temp.idx_gold_tx_reference') IS NOT NULL")
+            assert await _all_indexes(c.conn) == before
+        finally:
+            await c.conn.execute("DROP TABLE pg_temp.gold_transactions")
+        await _apply(c.conn, BACK)
+        assert await _state(c.conn) == {}
     _case(body)
 
 
