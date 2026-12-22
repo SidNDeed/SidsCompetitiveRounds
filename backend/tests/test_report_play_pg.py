@@ -22,6 +22,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from sqlalchemy import text
 
 import aim_normal
 import combat_evidence_fixtures as cfx
@@ -230,6 +231,30 @@ def test_statement(check):
 def test_statement_mutant_reds(check, old, new, reason):
     with pytest.raises(AssertionError, match=reason):
         check(trp.mutated(old, new))
+
+
+def test_a_slow_band_is_cut_at_its_own_time_and_the_limit_goes_no_further(monkeypatch):
+    """The band's statement ends at the report's time for it and only its own value is missing; the statement after a
+    band, read or cut, has another limit."""
+    monkeypatch.setattr(report_play, "RPLAY_USUAL_MS", 700)
+    whole = aim_normal.AN_SQL
+
+    async def limit(db):
+        return (await db.execute(text("SELECT current_setting('statement_timeout')"))).scalar()
+
+    async def ask(db):
+        before = await limit(db)
+        band = await report_play.rplay_band(db)
+        return band["reason"], before, await limit(db), dict(db.info)
+    try:
+        for sql, want in ((whole, "few_players"), ("SELECT pg_sleep(9) AS h", "not_read")):
+            aim_normal._AN_CACHE.clear()
+            monkeypatch.setattr(aim_normal, "AN_SQL", sql)
+            reason, before, after, info = _with_db(ask)
+            assert (reason, info) == (want, {})
+            assert after == ("5s" if sql is whole else before), (before, after)
+    finally:
+        aim_normal._AN_CACHE.clear()
 
 
 def check_newest_fight():

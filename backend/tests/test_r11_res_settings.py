@@ -286,10 +286,10 @@ def test_r11_res_sweep_production_settings_statements():
     # fails. statement_timeout is a literal name with a pg_settings row,
     # already measured, so `names` does not move. The count moves from 38 to
     # 39 for this one and no other reason.
-    # The game read's play (admin_cheat_game.cgp_with_play) sends the same
-    # constant before each of its statements, in a savepoint of its own, and
-    # puts the page's limit back before that ends: no form more, so the count
-    # stays 39.
+    # The game read's play (admin_cheat_game.cgp_with_play) and the session
+    # report's band (report_play.rplay_band) send the same constant before
+    # each of their statements, in a savepoint of their own, and put the
+    # page's limit back before that ends: no form more, so the count stays 39.
     assert names == {"lock_timeout", "statement_timeout",
                      "idle_in_transaction_session_timeout", "synchronous_commit"}, names
     assert len(got) == 39, got

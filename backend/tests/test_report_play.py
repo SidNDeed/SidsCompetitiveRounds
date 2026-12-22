@@ -471,7 +471,8 @@ def check_usual_together(rp):
 
 
 def check_usual_time(rp):
-    """Each of the ranges' statements gets what is left of two seconds; the page's own five are put back last."""
+    """The band's statement gets two seconds, and each of the ranges' what is left of another two; the page's own
+    five are put back after either."""
     aim_normal._AN_CACHE.clear()
     db = sr.FakeDb()
     db.info = {}
@@ -479,7 +480,8 @@ def check_usual_time(rp):
         m.setattr(report_play._rplay_pl._pl_cp, "_cp_clock", lambda: 50.0)
         ranked_answer(rp, db)
     limits = [p["ms"] for s, p in db.statements if s == norm(report_play._rplay_pl.PL_LIMIT_SQL)]
-    assert limits == ["2000", "2000", "2000", "5000"], "a report may wait longer than its time for the ranges"
+    assert limits[:2] == ["2000", "5000"], "a report may wait longer than its time for the band"
+    assert limits[2:] == ["2000", "2000", "2000", "5000"], "a report may wait longer than its time for the ranges"
     assert db.info == {}, "the ranges' deadline was left on the session"
 
 
@@ -569,6 +571,9 @@ MUTANTS = [
     (check_usual_together, "_rplay_an._AN_CACHE.pop(_rplay_pl.PL_ONE_HELD, None)", "pass",
      "the range over players was lost"),
     (check_usual_time, "    if isinstance(info, dict):                 #", "    if False:     #",
+     "a report may wait longer than its time for the band"),
+    (check_usual_time, "limited=True)", "limited=False)", "a report may wait longer than its time for the band"),
+    (check_usual_time, "    with rplay_time(db):\n        usual = ", "    if True:\n        usual = ",
      "a report may wait longer than its time for the ranges"),
     (check_usual_time, "info.pop(_rplay_pl", "info.get(_rplay_pl", "the ranges' deadline was left on the session"),
     (check_attach, "        if size + grow > max_bytes:\n", "        if False:\n", "the parts went over the bound"),
@@ -728,11 +733,11 @@ def added_statements(n):
 
 
 def check_added_statements():
-    """Four, and while the usual ranges are not held their three, each after its own time limit, and the limit put
-    back. added_statements() empties the memory before each call."""
+    """Three, and while they are not held the band's and the ranges' three, each after its own time limit, and the limit
+    put back after either. added_statements() empties the memory before each call."""
     pl = report_play._rplay_pl
     want = [norm(s) for s in (main._REPORT_ROSTER_SQL, main._REPORT_COMBAT_RECORDS_SQL,
-                              main._rplay.RPLAY_SEATS_SQL, aim_normal.AN_SQL,
+                              main._rplay.RPLAY_SEATS_SQL, pl.PL_LIMIT_SQL, aim_normal.AN_SQL, pl.PL_LIMIT_SQL,
                               pl.PL_LIMIT_SQL, pl.PL_ONE_GAMES_SQL, pl.PL_LIMIT_SQL, pl.PL_USUAL_SQL,
                               pl.PL_LIMIT_SQL, pl.PL_ONE_AIM_SQL, pl.PL_LIMIT_SQL)]
     assert added_statements(1) == want

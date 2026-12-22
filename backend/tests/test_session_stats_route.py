@@ -1544,17 +1544,23 @@ def _usual_statements():
                                pl.PL_LIMIT_SQL, pl.PL_ONE_AIM_SQL, pl.PL_LIMIT_SQL)]
 
 
+def _band_statements():
+    """What the band costs while it is not held: its statement after its own time limit, and the limit put back."""
+    limit = _norm(report_play._rplay_pl.PL_LIMIT_SQL)
+    return [limit, _norm(aim_normal.AN_SQL), limit]
+
+
 def test_ff_with_the_word_a_kept_ranked_1v1_set_costs_exactly_these_statements(ok_sessions):
     """C6: with stats=1 and kept ranked 1v1 games the route issues the plain
     report's statements, in order, then exactly these: the roster's, the one
-    loader's, R-008's seats and band, and the usual ranges' while none is
-    held. The real loader and builder run."""
+    loader's, R-008's seats, and the band's and the usual ranges' while none
+    is held. The real loader and builder run."""
     plain, _ = _statements(_LoaderDb, sr.CALLER, series=sr.SERIES)
     asked, body = _statements(_LoaderDb, sr.CALLER, series=sr.SERIES, stats="1")
     assert [p["state"] for g in body["games"] for p in g["pstats"]] == ["ok", "ok"] * 3
     assert asked[:len(plain)] == plain, "F-F: the plain report's statements moved with the word"
     assert asked[len(plain):] == [_norm(main._REPORT_ROSTER_SQL), _norm(main._REPORT_COMBAT_RECORDS_SQL),
-                                  _norm(report_play.RPLAY_SEATS_SQL), _norm(aim_normal.AN_SQL)] + _usual_statements(), \
+                                  _norm(report_play.RPLAY_SEATS_SQL)] + _band_statements() + _usual_statements(), \
         "F-F: the word did not cost exactly the roster, the loader, the seats, the band and the usual ranges"
 
 

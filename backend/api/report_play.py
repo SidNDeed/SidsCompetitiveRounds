@@ -50,13 +50,15 @@ manifest folds a module's names into the fingerprint of each route that
 reaches the same name.
 """
 
+from contextlib import contextmanager as _rplay_context
+
 import admin_cheat_play as _rplay_pl
 import aim_normal as _rplay_an
 import play_why as _rplay_pw
 
 RPLAY_MATCHES_MAX = 24            # the session report's games
 RPLAY_KIND_ECHO = 3               # a blk_sent entry's kind for an Echo block (the client's own code)
-RPLAY_USUAL_MS = 2000             # what one report may spend on the usual ranges, all statements together
+RPLAY_USUAL_MS = 2000             # what one report may spend on the band, and again on the usual ranges together
 
 # The newest seat record of each of a game's two players, or one row with the
 # seat columns NULL when the game has none: at most two rows per game, so the
@@ -232,24 +234,49 @@ def rplay_consts_version():
 
 # -- the statements --------------------------------------------------------------------
 
-async def rplay_rows(db, sql, params):
+async def rplay_rows(db, sql, params, limited=False):
     """The rows of one of RPLAY_STATEMENTS, or None when it failed. It runs in
     a savepoint, so a failure costs these parts and never the report that
-    released clients read."""
+    released clients read. `limited`: under the time limit of rplay_time, and
+    the limit is put back as pl_games_usual puts it back."""
     from sqlalchemy import text
     try:
         async with db.begin_nested():
-            return (await db.execute(text(sql), params)).mappings().all()
+            if not limited:
+                return (await db.execute(text(sql), params)).mappings().all()
+            rows = await _rplay_pl._pl_one_run(db, sql, params)
+            await db.execute(text(_rplay_pl.PL_LIMIT_SQL), {"ms": str(_rplay_pl._pl_cp.CP_STATEMENT_TIMEOUT_MS)})
+            return rows
     except Exception as ex:
         name = next((n for n, s in RPLAY_STATEMENTS.items() if s == sql), "?")
         print(f"[RPLAY-UNREAD] {name}: {type(ex).__name__}")
         return None
 
 
+@_rplay_context
+def rplay_time(db):
+    """RPLAY_USUAL_MS for the statements inside that admin_cheat_play._pl_one_run
+    sends, all together: it takes its limits from the session's deadline, and a
+    report has none of its own."""
+    info = getattr(db, "info", None)
+    if isinstance(info, dict):                 # _pl_one_run keeps PL_ONE_KEEP_MS of this for its page
+        info[_rplay_pl._pl_cp._CP_DEADLINE] = _rplay_pl._pl_cp._cp_clock() + (
+            RPLAY_USUAL_MS + _rplay_pl.PL_ONE_KEEP_MS) / 1000.0
+    try:
+        yield
+    finally:
+        if isinstance(info, dict):
+            info.pop(_rplay_pl._pl_cp._CP_DEADLINE, None)
+
+
 async def rplay_band(db):
     """The normal band of the current measurement version, today (UTC)."""
     from datetime import datetime, timezone
-    return await _rplay_an.aim_normal(db, rplay_consts_version(), datetime.now(timezone.utc).date(), rows=rplay_rows)
+
+    async def rows(session, sql, params):
+        return await rplay_rows(session, sql, params, limited=True)
+    with rplay_time(db):
+        return await _rplay_an.aim_normal(db, rplay_consts_version(), datetime.now(timezone.utc).date(), rows=rows)
 
 
 def rplay_held(name):
@@ -267,13 +294,8 @@ async def rplay_usual(db):
     one, blocks = rplay_held(_rplay_pl.PL_ONE_HELD), rplay_held(_rplay_pl.PL_USUAL_HELD)
     if one and not blocks and one[1]["block_share"]["reason"] != "not_read":
         _rplay_an._AN_CACHE.pop(_rplay_pl.PL_ONE_HELD, None)     # the two are read together, never one alone
-    info = getattr(db, "info", None)
-    if isinstance(info, dict):                 # pl_games_usual keeps PL_ONE_KEEP_MS of this for its page
-        info[_rplay_pl._pl_cp._CP_DEADLINE] = _rplay_pl._pl_cp._cp_clock() + (
-            RPLAY_USUAL_MS + _rplay_pl.PL_ONE_KEEP_MS) / 1000.0
-    usual = await _rplay_pl.pl_games_usual(db, datetime.now(timezone.utc))
-    if isinstance(info, dict):
-        info.pop(_rplay_pl._pl_cp._CP_DEADLINE, None)
+    with rplay_time(db):
+        usual = await _rplay_pl.pl_games_usual(db, datetime.now(timezone.utc))
     blocks = rplay_held(_rplay_pl.PL_USUAL_HELD)
     return {"usual": usual, "blk_normal": dict(blocks[1]) if blocks else
             _rplay_pl.pl_usual_answer("missing", "not_read", None)}
