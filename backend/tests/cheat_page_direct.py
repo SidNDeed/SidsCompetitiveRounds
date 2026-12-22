@@ -14,6 +14,7 @@ from fastapi.encoders import jsonable_encoder
 from starlette.requests import Request
 
 import admin_cheat_page as cp
+import admin_cheat_play as pl
 
 
 def request(params=None):
@@ -34,6 +35,8 @@ async def answer_req(db, read, actor, req):
             return await cp.build_findings(db, req, args=parsed[0])
         if read == "game":
             return await cp.build_game(db, req, actor, args=parsed[0])
+        if read == "play":
+            return await pl.build_play(db, parsed[0])
         return await cp.build_player(db, req, actor, args=parsed[0])
     await cp.page_read(req, db, read, actor)
     if read == "overview":

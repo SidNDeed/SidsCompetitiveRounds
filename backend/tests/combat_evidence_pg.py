@@ -52,6 +52,13 @@ def read_401():
     return io.open(M401, encoding="utf-8").read()
 
 
+def read_473():
+    """The Cheats tab's read indexes: held out of the seat build because they
+    index 368's tables, run whole at the end of this build, twice, the order
+    production takes."""
+    return io.open(os.path.join(cf_pg.SQL_DIR, sp.M473_NAME), encoding="utf-8").read()
+
+
 M370 = os.path.join(cf_pg.SQL_DIR, sp.M370_NAME)
 
 
@@ -130,6 +137,8 @@ async def build(case, dsn):
     m401 = await snapshot(conn)
     await conn.execute(read_401())
     m401_again = await snapshot(conn)
+    await conn.execute(read_473())
+    await conn.execute(read_473())
     return {"before": before, "first": first, "again": again, "rolled": rolled, "third": third,
             "planted": planted, "planted_rolled": planted_rolled, "fourth": fourth,
             "m401": m401, "m401_again": m401_again}

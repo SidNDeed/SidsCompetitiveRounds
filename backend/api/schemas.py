@@ -1603,7 +1603,7 @@ class HealthResponse(BaseModel):
     storable_text_build: int
     # cheat_tab_build: release-train verification plumbing, not a design
     # mechanism (main._CHEAT_TAB_BUILD; 1 = this build serves the mod's Cheats
-    # tab: six admin-signed reads under /api/v1/admin/cheat-tab/). Build
+    # tab: seven admin-signed reads under /api/v1/admin/cheat-tab/). Build
     # identity only. A code constant, equal on both roles by construction;
     # probed by the release train alone (#306). No default.
     cheat_tab_build: int
