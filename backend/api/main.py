@@ -524,15 +524,15 @@ PODIUM_TITLES = {
 # `refresh_failed` records whether the LAST attempt to refresh these ids
 # completed. It is what tells a renderer (which may serve the kept copy)
 # apart from an award decision (which may not) — see _podium_map_for_award.
-_podium_cache: dict = {"at": 0.0, "ok": False, "ids": [], "map": {},
-                       "refresh_failed": False}
+_podium_cache: dict = {"at": 0.0, "ok": False, "ids": [], "map": {}, "refresh_failed": False}
+_ANY_RANKED_GAME_WITHOUT_SERIES_SQL = "((SELECT id FROM matches WHERE is_ranked AND series_id IS NULL ORDER BY id LIMIT 1) IS NOT NULL)"  # asked before each of the 1v1 board's five joins of every player to every game; why it has this form: migration 489's header
 
 # Item d: the same LEADERBOARD_ACTIVE_DAYS filter the boards apply, so the
 # titles and the doubled bonus follow the ACTIVE top 3 (a returning player's
 # first presence ping refreshes last_seen; the next 60 s refresh re-grants).
 # The window is the typed bind CAST(:active_days AS integer) inside
 # make_interval — never interpolated (c3 E).
-_PODIUM_QUERY = """
+_PODIUM_QUERY = f"""
     WITH series_stats AS (
         SELECT sub.player_id, COUNT(*) AS total
         FROM (
@@ -546,7 +546,7 @@ _PODIUM_QUERY = """
         FROM players p
         LEFT JOIN matches m ON (m.player1_id = p.id OR m.player2_id = p.id)
             AND m.is_ranked = true AND m.series_id IS NULL
-        GROUP BY p.id
+        WHERE {_ANY_RANKED_GAME_WITHOUT_SERIES_SQL} GROUP BY p.id
     ),
     combined AS (
         SELECT p.id AS player_id,
@@ -4502,42 +4502,58 @@ async def team_queue_cleanup_loop():
                     if _group_game_in_progress(str(sid)) and not srow[1]:
                         print(f"[TEAM-QUEUE-CLEANUP] stale-series cancel VETOED, game in progress: {sid}")
                         continue
-                    await _assert_no_service_subject(
-                        db, affected_player_ids=list(srow[2:6]))
-                    # Freshness recheck AT UPDATE TIME (Codex review find): the
-                    # discovery SELECT above is unlocked — a poll can refresh a
-                    # 61s-stale heartbeat between it and this UPDATE. Cancel
-                    # only if NO member row is fresh right now.
-                    cancelled = await db.execute(
-                        text("""UPDATE team_series ts
-                               SET status='cancelled', invalidated_at=NOW(),
-                                   invalidation_reason='stale_queue_rows'
-                               WHERE ts.id=:sid
-                                 AND ts.status='active'
-                                 AND ts.spawn_confirmations < 4
-                                 AND NOT EXISTS (
-                                     SELECT 1 FROM team_queue tq2
-                                      WHERE tq2.series_id = ts.id
-                                        AND tq2.last_polled >= NOW() - INTERVAL '60 seconds')
-                                 -- QCLOSE-1: the stored in-match hold.
-                                 AND NOT """ + _QCLOSE_HELD_TEAM_TS + """
-                               RETURNING ts.id"""),
-                        {"sid": sid},
-                    )
-                    # Dispose the cancelled series' queue rows IN THE SAME
-                    # transaction (Codex round-3 find 1): committing the cancel
-                    # separately opened a window where a returning client's
-                    # poll — which never used to check series status — could
-                    # ready_join a cancelled, unreportable series, and its
-                    # freshly-refreshed rows then dodged the stale sweep
-                    # forever. Series-before-members lock order matches
-                    # _lock_queue_group_for_player, so no inversion.
-                    if cancelled.fetchall():
-                        await db.execute(
-                            text("DELETE FROM team_queue WHERE series_id = :sid"),
-                            {"sid": sid},
-                        )
-                        await _reconcile_team_series_bets(db, sid, "stale_queue_rows cancel")
+                    # One series, one savepoint, one commit: what a refusal or an
+                    # error undoes is this series' work alone, the pass goes on
+                    # with the next one, and no two series' bettors are held at
+                    # once (#204). The cancel, the queue rows and the refunds are
+                    # one transaction, so a pass that stops leaves a series
+                    # either as it was or finished.
+                    try:
+                        async with db.begin_nested():
+                            await _assert_no_service_subject(
+                                db, affected_player_ids=list(srow[2:6]))
+                            # Freshness recheck AT UPDATE TIME (Codex review find): the
+                            # discovery SELECT above is unlocked — a poll can refresh a
+                            # 61s-stale heartbeat between it and this UPDATE. Cancel
+                            # only if NO member row is fresh right now.
+                            cancelled = await db.execute(
+                                text("""UPDATE team_series ts
+                                       SET status='cancelled', invalidated_at=NOW(),
+                                           invalidation_reason='stale_queue_rows'
+                                       WHERE ts.id=:sid
+                                         AND ts.status='active'
+                                         AND ts.spawn_confirmations < 4
+                                         AND NOT EXISTS (
+                                             SELECT 1 FROM team_queue tq2
+                                              WHERE tq2.series_id = ts.id
+                                                AND tq2.last_polled >= NOW() - INTERVAL '60 seconds')
+                                         -- QCLOSE-1: the stored in-match hold.
+                                         AND NOT """ + _QCLOSE_HELD_TEAM_TS + """
+                                       RETURNING ts.id"""),
+                                {"sid": sid},
+                            )
+                            # Dispose the cancelled series' queue rows IN THE SAME
+                            # transaction (Codex round-3 find 1): committing the cancel
+                            # separately opened a window where a returning client's
+                            # poll — which never used to check series status — could
+                            # ready_join a cancelled, unreportable series, and its
+                            # freshly-refreshed rows then dodged the stale sweep
+                            # forever. Series-before-members lock order matches
+                            # _lock_queue_group_for_player, so no inversion.
+                            _cancelled = cancelled.fetchall()
+                            if _cancelled:
+                                await db.execute(
+                                    text("DELETE FROM team_queue WHERE series_id = :sid"),
+                                    {"sid": sid},
+                                )
+                                await _reconcile_team_series_bets(db, sid, "stale_queue_rows cancel")
+                        await db.commit()
+                    except Exception as ex:
+                        await db.rollback()
+                        print(f"[TEAM-QUEUE-CLEANUP] stale series left for the next pass: {sid}: "
+                              f"{type(ex).__name__}: {(str(ex).splitlines() or [''])[0]}")
+                        continue
+                    if _cancelled:
                         print(f"[TEAM-QUEUE-CLEANUP] stale series cancelled + rows cleared: {sid}")
                 await db.commit()
         except Exception as e:
@@ -4584,24 +4600,33 @@ async def team_queue_cleanup_loop():
                         # keeps a series whose pings still land.
                         if _group_game_positively_live(str(hsid)) and not hrow[5]:
                             continue
-                        await _assert_no_service_subject(
-                            db, affected_player_ids=list(hrow[1:5]))
                         # One short transaction per husk (#204 — a wide pass
                         # holding bettor rows across series is exactly the
                         # deadlock shape the per-player rebuild hit): cancel,
-                        # reconcile, commit, next.
-                        done = (await db.execute(text("""
-                            UPDATE team_series
-                               SET status='cancelled', invalidated_at=NOW(),
-                                   invalidation_reason='rowless_husk'
-                             WHERE id=:sid AND status='active'
-                               AND NOT """ + _QCLOSE_HELD_TEAM + """
-                             RETURNING id
-                        """), {"sid": hsid})).scalar()
+                        # reconcile, commit, next. The savepoint keeps a refusal
+                        # or an error to its own husk, as in the stale arm.
+                        try:
+                            async with db.begin_nested():
+                                await _assert_no_service_subject(
+                                    db, affected_player_ids=list(hrow[1:5]))
+                                done = (await db.execute(text("""
+                                    UPDATE team_series
+                                       SET status='cancelled', invalidated_at=NOW(),
+                                           invalidation_reason='rowless_husk'
+                                     WHERE id=:sid AND status='active'
+                                       AND NOT """ + _QCLOSE_HELD_TEAM + """
+                                     RETURNING id
+                                """), {"sid": hsid})).scalar()
+                                if done:
+                                    await _reconcile_team_series_bets(db, hsid, "rowless husk sweep")
+                            await db.commit()
+                        except Exception as ex:
+                            await db.rollback()
+                            print(f"[TEAM-QUEUE-CLEANUP] rowless husk left for the next pass: {hsid}: "
+                                  f"{type(ex).__name__}: {(str(ex).splitlines() or [''])[0]}")
+                            continue
                         if done:
-                            await _reconcile_team_series_bets(db, hsid, "rowless husk sweep")
                             print(f"[TEAM-QUEUE-CLEANUP] rowless active husk cancelled: {hsid}")
-                        await db.commit()
         except Exception as e:
             print(f"[TEAM-QUEUE-CLEANUP] rowless-husk error: {e}")
         try:
@@ -5741,7 +5766,6 @@ async def queue_cleanup_loop():
                                                WHERE q.series_id = s.id
                                                  AND q.last_polled >= NOW() - INTERVAL '15 minutes')"""))
                 ).mappings().all()
-                dead_series_ids = []
                 for c in dead_cand:
                     # Boot guard (round-6 gate class): the presence map is
                     # process-local and EMPTY for ~210s after a restart —
@@ -5751,34 +5775,43 @@ async def queue_cleanup_loop():
                         break
                     if any(_presence_is_online(s) for s in (c["sids"] or [])):
                         continue
-                    await _assert_no_service_subject(
-                        db, affected_player_ids=[c["solo_id"], c["duo_a_id"], c["duo_b_id"]])
-                    upd = await db.execute(
-                        text("""UPDATE ovt_series
-                                   SET status = 'canceled', invalidated_at = NOW(),
-                                       invalidation_reason = 'janitor_dead_lock'
-                                 WHERE id = :sid AND status = 'active'
-                                   AND NOT """ + _QCLOSE_HELD_OVT + """
-                                RETURNING id"""), {"sid": c["id"]})
-                    if upd.fetchall():
-                        dead_series_ids.append(c["id"])
-                for sid in dead_series_ids:
-                    print(f"[OVT-CLEANUP] Zero-game dead lock canceled: series {sid}")
-                # Clear the canceled locks' queue rows in the same tick instead
-                # of leaving ready_join husks for the 30-min sweep. Series row is
-                # already locked by the UPDATE above (series-before-queue-members
-                # cross-table order); SKIP LOCKED skips rows a live poll holds —
-                # that poll's own dead-test resets them the moment it runs.
-                if dead_series_ids:
-                    await db.execute(
-                        text("""DELETE FROM ovt_queue
-                            WHERE player_id IN (
-                                SELECT player_id FROM ovt_queue
-                                WHERE series_id = ANY(:sids)
-                                FOR UPDATE SKIP LOCKED
-                            )"""),
-                        {"sids": dead_series_ids},
-                    )
+                    # One series, one savepoint, one commit, as in the 2v2 stale
+                    # arm. The canceled lock's queue rows go in the same
+                    # transaction instead of staying ready_join husks for the
+                    # 60-minute sweep. The UPDATE has locked the series row
+                    # (series-before-queue-members cross-table order); SKIP LOCKED
+                    # skips a row a live poll holds: that poll's own dead-test
+                    # resets it the moment it runs.
+                    try:
+                        async with db.begin_nested():
+                            await _assert_no_service_subject(
+                                db, affected_player_ids=[c["solo_id"], c["duo_a_id"], c["duo_b_id"]])
+                            upd = await db.execute(
+                                text("""UPDATE ovt_series
+                                           SET status = 'canceled', invalidated_at = NOW(),
+                                               invalidation_reason = 'janitor_dead_lock'
+                                         WHERE id = :sid AND status = 'active'
+                                           AND NOT """ + _QCLOSE_HELD_OVT + """
+                                        RETURNING id"""), {"sid": c["id"]})
+                            _dead = upd.fetchall()
+                            if _dead:
+                                await db.execute(
+                                    text("""DELETE FROM ovt_queue
+                                        WHERE player_id IN (
+                                            SELECT player_id FROM ovt_queue
+                                            WHERE series_id = :sid
+                                            FOR UPDATE SKIP LOCKED
+                                        )"""),
+                                    {"sid": c["id"]},
+                                )
+                        await db.commit()
+                    except Exception as ex:
+                        await db.rollback()
+                        print(f"[OVT-CLEANUP] dead lock left for the next pass: {c['id']}: "
+                              f"{type(ex).__name__}: {(str(ex).splitlines() or [''])[0]}")
+                        continue
+                    if _dead:
+                        print(f"[OVT-CLEANUP] Zero-game dead lock canceled: series {c['id']}")
                 # Abandoned mid-series sweep (July 22 forensics): a series with
                 # >=1 played game whose trio never finished stays 'active'
                 # forever otherwise — and the continuation live-lookup has no
@@ -5833,8 +5866,12 @@ async def queue_cleanup_loop():
                                    -- next poll auto-rejoins by design.
                                    OR (q.status = 'searching'
                                        AND q.last_polled < NOW() - INTERVAL '75 seconds'))
+                              -- IS NOT DISTINCT FROM, not '=': with no series
+                              -- row at all the joined status is NULL, '='
+                              -- made this whole condition NULL, and nothing
+                              -- ever took such a row.
                               AND NOT (q.status = 'ready_join'
-                                       AND s.status = 'active')
+                                       AND s.status IS NOT DISTINCT FROM 'active')
                               -- Aug 6 item 9: 'lobby' rows point at
                               -- ovt_LOBBIES, so s.* is NULL for them and they
                               -- reach this sweep on age alone. That is the
@@ -5900,7 +5937,6 @@ async def queue_cleanup_loop():
                                                WHERE q.series_id = l.id
                                                  AND q.last_polled >= NOW() - INTERVAL '15 minutes')"""))
                 ).mappings().all()
-                ffa_dead_ids = []
                 for c in ffa_dead_cand:
                     # Boot guard — same rule as the ovt sweep above (round-6
                     # gate class): an empty post-restart presence map is not
@@ -5909,34 +5945,52 @@ async def queue_cleanup_loop():
                         break
                     if any(_presence_is_online(s) for s in (c["sids"] or [])):
                         continue
-                    await _assert_no_service_subject(
-                        db, affected_player_ids=list(c["member_ids"] or []))
-                    upd = await db.execute(
-                        text("""UPDATE ffa_lobbies
-                                   SET status = 'canceled', invalidated_at = NOW(),
-                                       invalidation_reason = 'janitor_dead_lock',"""
-                             + _FFA_CLOSE_RECORD_SET + """
-                                 WHERE id = :lid AND status = 'active'
-                                   AND start_granted_at IS NULL
-                                   AND NOT """ + _QCLOSE_HELD_FFA + """
-                                RETURNING id"""),
-                        {"lid": c["id"], "rec_path": "janitor_dead_lock",
-                         "rec_trigger": "janitor"})
-                    if upd.fetchall():
-                        ffa_dead_ids.append(c["id"])
-                for lid in ffa_dead_ids:
-                    await _reconcile_ffa_lobby_bets(db, lid, "janitor dead lock")
-                    print(f"[FFA-CLEANUP] Zero-game dead lobby canceled: {lid}")
-                if ffa_dead_ids:
-                    await db.execute(
-                        text("""DELETE FROM ffa_queue
-                            WHERE player_id IN (
-                                SELECT player_id FROM ffa_queue
-                                WHERE series_id = ANY(:lids)
-                                FOR UPDATE SKIP LOCKED
-                            )"""),
-                        {"lids": ffa_dead_ids},
-                    )
+                    # One lobby, one savepoint, one commit, for this closer and the
+                    # two below: what a refusal or an error undoes is this
+                    # lobby's work alone, the pass goes on with the next one, and
+                    # no two lobbies' bettors are held at once (#204). The close,
+                    # the bets' reconcile and the queue rows are one transaction.
+                    # A pass that stops in the middle of a lobby therefore leaves
+                    # it active with its bets open, and the next pass takes it
+                    # whole. The queue rows go in the same transaction because a
+                    # member's poll that meets a closed lobby with his row still
+                    # standing puts every member back to searching. SKIP LOCKED:
+                    # a row somebody holds is left to the sweep below.
+                    try:
+                        async with db.begin_nested():
+                            await _assert_no_service_subject(
+                                db, affected_player_ids=list(c["member_ids"] or []))
+                            upd = await db.execute(
+                                text("""UPDATE ffa_lobbies
+                                           SET status = 'canceled', invalidated_at = NOW(),
+                                               invalidation_reason = 'janitor_dead_lock',"""
+                                     + _FFA_CLOSE_RECORD_SET + """
+                                         WHERE id = :lid AND status = 'active'
+                                           AND start_granted_at IS NULL
+                                           AND NOT """ + _QCLOSE_HELD_FFA + """
+                                        RETURNING id"""),
+                                {"lid": c["id"], "rec_path": "janitor_dead_lock",
+                                 "rec_trigger": "janitor"})
+                            _ffa_dead = upd.fetchall()
+                            if _ffa_dead:
+                                await _reconcile_ffa_lobby_bets(db, c["id"], "janitor dead lock")
+                                await db.execute(
+                                    text("""DELETE FROM ffa_queue
+                                        WHERE player_id IN (
+                                            SELECT player_id FROM ffa_queue
+                                            WHERE series_id = :lid
+                                            FOR UPDATE SKIP LOCKED
+                                        )"""),
+                                    {"lid": c["id"]},
+                                )
+                        await db.commit()
+                    except Exception as ex:
+                        await db.rollback()
+                        print(f"[FFA-CLEANUP] dead lobby left for the next pass: {c['id']}: "
+                              f"{type(ex).__name__}: {(str(ex).splitlines() or [''])[0]}")
+                        continue
+                    if _ffa_dead:
+                        print(f"[FFA-CLEANUP] Zero-game dead lobby canceled: {c['id']}")
                 # ── ready_join backstop (the "stuck in the queue" incident) ──
                 # A ready_join row makes _locked_in_other_queue treat the player
                 # as mid-match, so they cannot join ANY queue in ANY mode. The
@@ -6013,21 +6067,39 @@ async def queue_cleanup_loop():
                     if _group_game_in_progress(r[0]) and not r[2]:
                         print(f"[FFA-CLEANUP] dispersed close VETOED, game in progress: {r[0]}")
                         continue
-                    await _assert_no_service_subject(
-                        db, affected_player_ids=list(r[1] or []))
-                    # QCLOSE-1: the stored hold rides this statement, and the
-                    # reconcile follows only a row it returned.
-                    _qc_disp = (await db.execute(text(
-                        "UPDATE ffa_lobbies SET status='completed', completed_at=NOW(),"
-                        + _FFA_CLOSE_RECORD_SET +
-                        " WHERE id = :lid AND status = 'active'"
-                        " AND NOT " + _QCLOSE_HELD_FFA +
-                        " RETURNING id"),
-                        {"lid": r[0], "rec_path": "dispersed_close", "rec_trigger": "janitor"})).first()
-                    if _qc_disp is None:
-                        print(f"[FFA-CLEANUP] dispersed close returned no row (stored hold, or no longer active): {r[0]}")
+                    # One lobby, one savepoint, one commit: see the dead lock above.
+                    try:
+                        async with db.begin_nested():
+                            await _assert_no_service_subject(
+                                db, affected_player_ids=list(r[1] or []))
+                            # QCLOSE-1: the stored hold rides this statement, and the
+                            # reconcile follows only a row it returned.
+                            _qc_disp = (await db.execute(text(
+                                "UPDATE ffa_lobbies SET status='completed', completed_at=NOW(),"
+                                + _FFA_CLOSE_RECORD_SET +
+                                " WHERE id = :lid AND status = 'active'"
+                                " AND NOT " + _QCLOSE_HELD_FFA +
+                                " RETURNING id"),
+                                {"lid": r[0], "rec_path": "dispersed_close", "rec_trigger": "janitor"})).first()
+                            if _qc_disp is None:
+                                print(f"[FFA-CLEANUP] dispersed close returned no row (stored hold, or no longer active): {r[0]}")
+                                continue
+                            await _reconcile_ffa_lobby_bets(db, r[0], "dispersed close")
+                            await db.execute(
+                                text("""DELETE FROM ffa_queue
+                                    WHERE player_id IN (
+                                        SELECT player_id FROM ffa_queue
+                                        WHERE series_id = :lid
+                                        FOR UPDATE SKIP LOCKED
+                                    )"""),
+                                {"lid": r[0]},
+                            )
+                        await db.commit()
+                    except Exception as ex:
+                        await db.rollback()
+                        print(f"[FFA-CLEANUP] dispersed lobby left for the next pass: {r[0]}: "
+                              f"{type(ex).__name__}: {(str(ex).splitlines() or [''])[0]}")
                         continue
-                    await _reconcile_ffa_lobby_bets(db, r[0], "dispersed close")
                     print(f"[FFA-CLEANUP] Dispersed lobby closed (no game in window): {r[0]}")
 
                 # Fast path for the whole lobby having quit ROUNDS: the presence
@@ -6054,19 +6126,37 @@ async def queue_cleanup_loop():
                     if _group_game_in_progress(qrow["id"]):
                         print(f"[FFA-CLEANUP] quiet close VETOED, game in progress: {qrow['id']}")
                         continue
-                    await _assert_no_service_subject(
-                        db, affected_player_ids=list(qrow["member_ids"] or []))
-                    _qc_quiet = (await db.execute(text(
-                        "UPDATE ffa_lobbies SET status='completed', completed_at=NOW(),"
-                        + _FFA_CLOSE_RECORD_SET +
-                        " WHERE id=:lid AND status='active'"
-                        " AND NOT " + _QCLOSE_HELD_FFA +
-                        " RETURNING id"),
-                        {"lid": qrow["id"], "rec_path": "quiet_close", "rec_trigger": "janitor"})).first()
-                    if _qc_quiet is None:
-                        print(f"[FFA-CLEANUP] quiet close returned no row (stored hold, or no longer active): {qrow['id']}")
+                    # One lobby, one savepoint, one commit: see the dead lock above.
+                    try:
+                        async with db.begin_nested():
+                            await _assert_no_service_subject(
+                                db, affected_player_ids=list(qrow["member_ids"] or []))
+                            _qc_quiet = (await db.execute(text(
+                                "UPDATE ffa_lobbies SET status='completed', completed_at=NOW(),"
+                                + _FFA_CLOSE_RECORD_SET +
+                                " WHERE id=:lid AND status='active'"
+                                " AND NOT " + _QCLOSE_HELD_FFA +
+                                " RETURNING id"),
+                                {"lid": qrow["id"], "rec_path": "quiet_close", "rec_trigger": "janitor"})).first()
+                            if _qc_quiet is None:
+                                print(f"[FFA-CLEANUP] quiet close returned no row (stored hold, or no longer active): {qrow['id']}")
+                                continue
+                            await _reconcile_ffa_lobby_bets(db, qrow["id"], "nobody online close")
+                            await db.execute(
+                                text("""DELETE FROM ffa_queue
+                                    WHERE player_id IN (
+                                        SELECT player_id FROM ffa_queue
+                                        WHERE series_id = :lid
+                                        FOR UPDATE SKIP LOCKED
+                                    )"""),
+                                {"lid": qrow["id"]},
+                            )
+                        await db.commit()
+                    except Exception as ex:
+                        await db.rollback()
+                        print(f"[FFA-CLEANUP] quiet lobby left for the next pass: {qrow['id']}: "
+                              f"{type(ex).__name__}: {(str(ex).splitlines() or [''])[0]}")
                         continue
-                    await _reconcile_ffa_lobby_bets(db, qrow["id"], "nobody online close")
                     print(f"[FFA-CLEANUP] Abandoned lobby closed (nobody online): {qrow['id']}")
 
                 # (Removed, July 30 audit item 3: a second 3h closer keyed on
@@ -6161,13 +6251,17 @@ async def queue_cleanup_loop():
                             -- expiry, dead-lock/dispersed closes), which
                             -- unlocks these rows for the next tick.
                             WHERE (q.last_polled < NOW() - INTERVAL '60 minutes'
-                                   -- Aug 9 queue audit: searching rows at 75s
-                                   -- (janitor-driven twin of the poll-driven
-                                   -- prune — see the ovt sweep's note above).
+                                   -- Aug 9 queue audit: searching rows at 75s.
+                                   -- The only prune of a silent search: the
+                                   -- FFA poll sweeps nobody else's row.
                                    OR (q.status = 'searching'
                                        AND q.last_polled < NOW() - INTERVAL '75 seconds'))
+                              -- IS NOT DISTINCT FROM, not '=': with no lobby
+                              -- row at all the joined status is NULL, '='
+                              -- made this whole condition NULL, and nothing
+                              -- ever took such a row.
                               AND NOT (q.status = 'ready_join'
-                                       AND l.status = 'active')
+                                       AND l.status IS NOT DISTINCT FROM 'active')
                             FOR UPDATE OF q SKIP LOCKED
                         )
                         RETURNING steam_id, status"""))
@@ -12488,7 +12582,7 @@ async def get_leaderboard(
             FROM players p
             LEFT JOIN matches m ON (m.player1_id = p.id OR m.player2_id = p.id)
                 AND m.is_ranked = true AND m.series_id IS NULL
-            GROUP BY p.id
+            WHERE {_ANY_RANKED_GAME_WITHOUT_SERIES_SQL} GROUP BY p.id
         ),
         combined AS (
             SELECT
@@ -12580,7 +12674,7 @@ async def get_leaderboard(
 
     # Total players who qualify -- as SHOWN: same deleted_at and activity
     # terms as the page query (item d), so the total counts the board's rows.
-    count_query = text("""
+    count_query = text(f"""
         WITH series_stats AS (
             SELECT sub.player_id, COUNT(*) AS total
             FROM (
@@ -12594,7 +12688,7 @@ async def get_leaderboard(
             FROM players p
             LEFT JOIN matches m ON (m.player1_id = p.id OR m.player2_id = p.id)
                 AND m.is_ranked = true AND m.series_id IS NULL
-            GROUP BY p.id
+            WHERE {_ANY_RANKED_GAME_WITHOUT_SERIES_SQL} GROUP BY p.id
         ),
         combined AS (
             SELECT p.id AS player_id,
@@ -14127,7 +14221,7 @@ async def get_player_stats(
     try:
         async with db.begin_nested():
             # 1v1 — same series+legacy CTE the board and _PODIUM_QUERY use.
-            srow = (await db.execute(text("""
+            srow = (await db.execute(text(f"""
                 WITH series_stats AS (
                     SELECT sub.player_id, COUNT(*) AS total
                     FROM (
@@ -14141,7 +14235,7 @@ async def get_player_stats(
                     FROM players p
                     LEFT JOIN matches m ON (m.player1_id = p.id OR m.player2_id = p.id)
                         AND m.is_ranked = true AND m.series_id IS NULL
-                    GROUP BY p.id
+                    WHERE {_ANY_RANKED_GAME_WITHOUT_SERIES_SQL} GROUP BY p.id
                 ),
                 combined AS (
                     SELECT p.id AS player_id,
@@ -21669,6 +21763,7 @@ async def queue_join(req: QueueJoinRequest, request: Request, db: AsyncSession =
     Join the ranked matchmaking queue.
     Upserts the player into ranked_queue with status='searching'.
     """
+    await _left_room_free(request, db, req.steam_id)
     await _check_steam_session(request, req.steam_id, db)
     await _assert_no_service_subject(db, affected_steam_ids=[req.steam_id])
     _presence_touch(req.steam_id)
@@ -21711,7 +21806,7 @@ async def queue_join(req: QueueJoinRequest, request: Request, db: AsyncSession =
     _other = await _locked_in_other_queue(db, player.id, "ranked_queue")
     if _other:
         raise HTTPException(status_code=409, detail=await _held_seat_refusal(
-            db, player.id, "You're in a live match in another mode", " - finish it first"))
+            db, player.id, "You're in a live match in another mode", " - finish it first", request=request))
 
     # Get their current rating
     rating_result = await db.execute(
@@ -32324,13 +32419,13 @@ _PC_POOL_MEMBER_SQL = """(p.deleted_at IS NULL
 # last CTE for `_PC_BOARD_RANKS_SQL` to append its own SELECT. `top` moved
 # above `series` for the same reason; no CTE here reads another except
 # `board`, which reads the two above it, so the order is free to change.
-_PC_BOARD_CTE_SQL = """
+_PC_BOARD_CTE_SQL = f"""
     legacy AS (
         SELECT p.id AS player_id, COUNT(m.id) AS total
           FROM players p
           JOIN matches m ON (m.player1_id = p.id OR m.player2_id = p.id)
                         AND m.is_ranked = true AND m.series_id IS NULL
-         GROUP BY p.id
+         WHERE {_ANY_RANKED_GAME_WITHOUT_SERIES_SQL} GROUP BY p.id
     ),
     board_series AS (
         SELECT s.player_id, COUNT(*) AS total
@@ -54915,6 +55010,7 @@ def _continuation_hold(prior, room):
 async def team_queue_join(req: TeamQueueJoinRequest, request: Request, db: AsyncSession = Depends(get_db)):
     """Upsert player into team_queue. Snapshots their 2v2 + 1v1 ratings so the
     balancer at lock-time uses queue-join values (not drifted live ratings)."""
+    await _left_room_free(request, db, req.steam_id)
     await _check_steam_session(request, req.steam_id, db)
     await _assert_no_service_subject(db, affected_steam_ids=[req.steam_id])
     _presence_touch(req.steam_id)
@@ -54931,7 +55027,7 @@ async def team_queue_join(req: TeamQueueJoinRequest, request: Request, db: Async
     _other = await _locked_in_other_queue(db, player.id, "team_queue")
     if _other:
         raise HTTPException(status_code=409, detail=await _held_seat_refusal(
-            db, player.id, "You're in a live match in another mode", " - finish it first"))
+            db, player.id, "You're in a live match in another mode", " - finish it first", request=request))
     # SAME-mode guards. Codex r3 f2 (HIGH): the caller's row is LOCKED first
     # so the checks and the upsert below are one atomic step — the old
     # unlocked pre-check let a hosted Start convert the row to 'matched' in
@@ -54952,7 +55048,7 @@ async def team_queue_join(req: TeamQueueJoinRequest, request: Request, db: Async
     if _mine is not None and _mine["status"] in ("matched", "ready", "ready_join"):
         if await _lease_live_mode(db, player.id) is not None:
             raise HTTPException(status_code=409, detail=await _held_seat_refusal(
-                db, player.id, "You're locked into a 2v2 match", " - finish or leave it first"))
+                db, player.id, "You're locked into a 2v2 match", " - finish or leave it first", request=request))
     if _mine is not None and _mine["status"] == "lobby":
         # Open-lobby guard (Aug 6 item 9): _locked_in_other_queue cannot cover
         # this — the lease mode IS 'team', so it returns None for a 2v2
@@ -59642,6 +59738,7 @@ class _OvtQueueJoinReq(BaseModel):
 async def ovt_queue_join(req: _OvtQueueJoinReq, request: Request, db: AsyncSession = Depends(get_db)):
     """Join the 1v2 manual lobby (consent queue — no Elo band). Idempotent per
     player; re-joining refreshes preferences and the poll timestamp."""
+    await _left_room_free(request, db, req.steam_id)
     await _check_steam_session(request, req.steam_id, db)
     await _assert_no_service_subject(db, affected_steam_ids=[req.steam_id])
     # Identity gate (round-14 find 1, subsumes the round-13 usage-site ban
@@ -59656,7 +59753,7 @@ async def ovt_queue_join(req: _OvtQueueJoinReq, request: Request, db: AsyncSessi
     _other = await _locked_in_other_queue(db, player.id, "ovt_queue")
     if _other:
         raise HTTPException(status_code=409, detail=await _held_seat_refusal(
-            db, player.id, "You're in a live match in another mode", " - finish it first"))
+            db, player.id, "You're in a live match in another mode", " - finish it first", request=request))
     # Same-mode husk clear as FFA (migration 174): the lease bounds the
     # CROSS-mode block, but 1v2's own upsert preserves a locked row's
     # lifecycle, so without this a player whose lease has lapsed stays
@@ -59992,8 +60089,8 @@ async def ovt_queue_poll(steam_id: str, request: Request, db: AsyncSession = Dep
              WHERE status = 'searching' AND last_polled < NOW() - INTERVAL '75 seconds'
              FOR UPDATE SKIP LOCKED)
     """))
-    # Own-group exclusion — same rationale as the FFA poll's 3h sweep
-    # (Codex sitting-over review find 4).
+    # Own-group exclusion: SKIP LOCKED does not skip our own locks, so a >3h
+    # group's poll would delete its rows here, before the self-heal below.
     await db.execute(text("""
         DELETE FROM ovt_queue WHERE player_id IN (
             SELECT player_id FROM ovt_queue
@@ -62238,6 +62335,9 @@ ASM_START_HOLD_S = 30             # the start barrier's lease (sent in the paylo
 ASM_ADMIT_LATE_S = 140            # A, the admission deadline, from T0
 ASM_JOIN_CAP_S = 125              # a fallback room's outer join deadline
 ASM_PRESENCE_PERIOD_S = 5         # the granted seats' presence census period
+ASM_PRESENCE_MIN_GAP_S = 3        # under this after the last stored one a presence census is answered, not written
+ASM_ANSWER_MIN_GAP_S = 1          # under this after the seat's last answer it is refused before the lobby lock
+ASM_ANSWER_MARKS = 1000           # at most this many seats' last answers are kept, none longer than a minute
 ASM_LATE_WAIT_S = 6               # the master's bounded wait for a late body
 ASM_EPOCH_ACK_S = 2               # the master's epoch acknowledgement wait (V10, N7)
 ASM_STAMP_WAIT_S = 2              # a receiver's hold for the call-in stamp (V10, N7)
@@ -62247,19 +62347,16 @@ ASM_CAPS_TOKEN = "ffa_asm1"       # assembly_v1 capability token (ffa_queue.caps
 ADM_CAPS_TOKEN = "ffa_adm1"       # admission_v1 capability token
 ADM_PRODUCTION_ENABLED = True     # production from 1.41.0 (A7); False is the rollback: admission_v1 then also needs every member in ffa_g3_seats
 RDM_CAPS_TOKEN = "ffa_rdm1"       # readmit_v1 capability token (FFA mid-game readmission, V3 P4.6)
-# Values the design states in prose without a sec3.2 name. Named here so no
-# literal repeats; none of them substitutes for a sec3.2 name above.
+# Values the design states in prose without a sec3.2 name: named so no literal repeats; none replaces a name above.
 ASM_WRITES_CAP = 170              # I2: a write that finds writes >= 170 answers 429
 ASM_WITNESS_FRESH_S = 10          # I2 writer 4: a current witness's census is at most 10 s old
 ASM_NOTICE_WINDOW_MIN = 60        # sec3.4 the notice: excluded within the last hour
 ASM_DEADLINE_FLOOR_MS = 200       # sec3.3: under 200 ms left at checkout -> 503 stage=pool
 ASM_SLOW_COMMIT_MS = 4000         # sec3.3: a route whose total passes 4 s prints slow_commit
-# The lock wait's bound sits this far under the statement's. PostgreSQL reports
-# the timeout that finished first, and a statement timer armed at the
-# statement's start with the lock timer's duration always finishes before the
-# lock timer armed at the lock wait's start: with equal values a lock wait
-# could only ever answer stage=stmt, never the stage=lock the deadline's own
-# 55P03 row names (S54 (i)). A tighter lock bound, never a looser one.
+# The lock wait's bound sits this far under the statement's. PostgreSQL reports the timeout that finished first, and a
+# statement timer armed at the statement's start with the lock timer's duration always finishes before the lock timer
+# armed at the lock wait's start: with equal values a lock wait could only ever answer stage=stmt, never the stage=lock
+# the deadline's own 55P03 row names (S54 (i)). A tighter lock bound, never a looser one.
 ASM_LOCK_MARGIN_MS = 100
 
 # The closers' record (I3, V11:729-853): the eight columns every statement that
@@ -63648,6 +63745,7 @@ async def ffa_queue_join(req: _FfaQueueJoinReq, request: Request, db: AsyncSessi
     """Join the FFA queue (consent queue — no Elo band). Idempotent per
     player; re-joining refreshes the display fields and poll timestamp but
     never resets a locked row (same contract as the 1v2 join)."""
+    await _left_room_free(request, db, req.steam_id)
     await _check_steam_session(request, req.steam_id, db)
     await _assert_no_service_subject(db, affected_steam_ids=[req.steam_id])
     # Identity gate (round-14 find 1, subsumes the round-13 usage-site ban
@@ -63700,7 +63798,7 @@ async def ffa_queue_join(req: _FfaQueueJoinReq, request: Request, db: AsyncSessi
     _other = await _locked_in_other_queue(db, player.id, "ffa_queue")
     if _other:
         raise HTTPException(status_code=409, detail=await _held_seat_refusal(
-            db, player.id, "You're in a live match in another mode", " - finish it first"))
+            db, player.id, "You're in a live match in another mode", " - finish it first", request=request))
     # Clear an unleased husk BEFORE the upsert (migration 174). The upsert
     # below deliberately preserves a LOCKED row's lifecycle, which is correct
     # for a live lobby and catastrophic for a dead one: the row survives, the
@@ -64061,7 +64159,7 @@ async def _lobby_snapshot_fields(db: AsyncSession, mode: str, player_id) -> dict
 
 
 async def _lobby_enroll_caller(db: AsyncSession, mode: str, player, req, lobby_id,
-                               mod_version=None) -> None:
+                               mod_version=None, request=None) -> None:
     """Move the caller's queue row into `lobby_id` under the already-held lobby
     lock. Direct port of _ffa_lobby_enroll_caller, including its CAS ladder:
     only a MISSING row or a 'searching' row may become a lobby membership. A
@@ -64118,7 +64216,7 @@ async def _lobby_enroll_caller(db: AsyncSession, mode: str, player, req, lobby_i
         raise HTTPException(409, "Leave your current lobby first")
     if mine is not None and mine["status"] != "searching":
         raise HTTPException(409, await _held_seat_refusal(
-            db, player.id, f"You're locked into another {cfg['label']} game", " — finish or leave it first"))
+            db, player.id, f"You're locked into another {cfg['label']} game", " — finish or leave it first", request=request))
     # A1 r2 (derived commitment oracle): this function ENDS in a formation
     # lease acquisition, so it is a commitment point — and every check
     # above reads only THIS mode's queue table. A player whose row here is
@@ -64144,7 +64242,7 @@ async def _lobby_enroll_caller(db: AsyncSession, mode: str, player, req, lobby_i
         print(f"[LEASE] {cfg['label']} lobby enroll refused for {req.steam_id}: "
               f"{_enrol_bad[1]}")
         raise HTTPException(409, await _held_seat_refusal(
-            db, player.id, "You're already in another match", " — finish or leave it first"))
+            db, player.id, "You're already in another match", " — finish or leave it first", request=request))
     snap = await _lobby_snapshot_fields(db, mode, player.id)
     _pref_col = "preferred_team" if mode == "team" else "preferred_side"
     _pref_val = getattr(req, "preferred_team" if mode == "team" else "preferred_side", None)
@@ -64272,6 +64370,7 @@ async def _lobby_entry_after_commit(db: AsyncSession, entry: _LobbyEntry, cfg: d
 
 async def _lobby_create_impl(mode: str, req: _LobbyCreateReq, request: Request,
                              db: AsyncSession) -> dict:
+    await _left_room_free(request, db, req.steam_id)
     entry = await _lobby_create_core(mode, req, request, db)
     await db.commit()
     return await _lobby_entry_after_commit(db, entry, _lobby_cfg(mode))
@@ -64297,7 +64396,7 @@ async def _lobby_create_core(mode: str, req: _LobbyCreateReq, request: Request,
         raise HTTPException(409, "Your match is still running - rejoin it or wait for the hold to end")
     _other = await _locked_in_other_queue(db, player.id, cfg["queue"])
     if _other:
-        raise HTTPException(409, await _held_seat_refusal(db, player.id, "You're in a live match in another mode", " - finish it first"))
+        raise HTTPException(409, await _held_seat_refusal(db, player.id, "You're in a live match in another mode", " - finish it first", request=request))
     _pw = _lobby_password_hash(req.password)
     lobby_id = uuid.uuid4()
     # A brand-new row is invisible to every other transaction until commit, so
@@ -64308,7 +64407,7 @@ async def _lobby_create_core(mode: str, req: _LobbyCreateReq, request: Request,
         VALUES (:lid, 'open', 0, '{{}}', :host, NOW(), :pw)
     """), {"lid": lobby_id, "host": player.id, "pw": _pw})
     await _lobby_enroll_caller(db, mode, player, req, lobby_id,
-                               mod_version=_request_mod_version(request))
+                               mod_version=_request_mod_version(request), request=request)
     return _LobbyEntry({"status": "ok", "lobby_id": str(lobby_id), "has_password": bool(_pw),
                         "max_players": cfg["players"]}, lobby_id, player.id,
                        f"[{cfg['label']}-LOBBY] {req.steam_id} opened lobby {lobby_id}"
@@ -64317,6 +64416,7 @@ async def _lobby_create_core(mode: str, req: _LobbyCreateReq, request: Request,
 
 async def _lobby_join_impl(mode: str, req: _LobbyJoinReq, request: Request,
                            db: AsyncSession) -> dict:
+    await _left_room_free(request, db, req.steam_id)
     entry = await _lobby_join_core(mode, req, request, db)
     await _invite_bump(db, entry.bump)
     await db.commit()
@@ -64351,7 +64451,7 @@ async def _lobby_join_core(mode: str, req: _LobbyJoinReq, request: Request,
         raise HTTPException(409, "Your match is still running - rejoin it or wait for the hold to end")
     _other = await _locked_in_other_queue(db, player.id, cfg["queue"])
     if _other:
-        raise HTTPException(409, await _held_seat_refusal(db, player.id, "You're in a live match in another mode", " - finish it first"))
+        raise HTTPException(409, await _held_seat_refusal(db, player.id, "You're in a live match in another mode", " - finish it first", request=request))
     # Lobby-first lock, then prune/count/enroll under it: without the lock two
     # joins at capacity-1 would both pass the count check.
     lrow = (await db.execute(text(
@@ -64411,7 +64511,7 @@ async def _lobby_join_core(mode: str, req: _LobbyJoinReq, request: Request,
         # Idempotent rejoin — short-circuit so the capacity check can't 409
         # our own existing seat.
         await _lobby_enroll_caller(db, mode, player, req, lobby_id,
-                                   mod_version=_request_mod_version(request))
+                                   mod_version=_request_mod_version(request), request=request)
         # Eviction runs on this path too, after the caller's commit: if the
         # FIRST enrollment's best-effort eviction failed, the recovery rejoin
         # is the only later actor that can repair the cross-queue ghost.
@@ -64429,7 +64529,7 @@ async def _lobby_join_core(mode: str, req: _LobbyJoinReq, request: Request,
             and not _mod_version_at_least(_request_mod_version(request), ROOM_RULES_MIN_VERSION)):
         raise HTTPException(409, "rules_unsupported")
     await _lobby_enroll_caller(db, mode, player, req, lobby_id,
-                               mod_version=_request_mod_version(request))
+                               mod_version=_request_mod_version(request), request=request)
     return _LobbyEntry({"status": "ok", "lobby_id": str(lobby_id),
                         "player_count": len(live) + 1, "max_players": cfg["players"]},
                        lobby_id, player.id,
@@ -66082,6 +66182,7 @@ _FFA_LOBBY_QUEUE_CFG = {"queue": "ffa_queue", "label": "FFA"}
 @app.post("/api/v1/ffa/lobby/create", tags=["FFA Queue"])
 async def ffa_lobby_create(req: _FfaLobbyCreateReq, request: Request, db: AsyncSession = Depends(get_db)):
     """Open a host lobby. The caller becomes host and its only member."""
+    await _left_room_free(request, db, req.steam_id)
     entry = await _ffa_lobby_create_core(req, request, db)
     await db.commit()
     return await _lobby_entry_after_commit(db, entry, _FFA_LOBBY_QUEUE_CFG)
@@ -66101,7 +66202,7 @@ async def _ffa_lobby_create_core(req: _FfaLobbyCreateReq, request: Request,
         raise HTTPException(404, "Player not registered")
     _other = await _locked_in_other_queue(db, player.id, "ffa_queue")
     if _other:
-        raise HTTPException(409, await _held_seat_refusal(db, player.id, "You're in a live match in another mode", " - finish it first"))
+        raise HTTPException(409, await _held_seat_refusal(db, player.id, "You're in a live match in another mode", " - finish it first", request=request))
     lobby_id = uuid.uuid4()
     # Brand-new row: invisible to every other transaction until commit, so
     # inserting it first IS the lobby-first order for the enroll below.
@@ -66121,6 +66222,7 @@ async def _ffa_lobby_create_core(req: _FfaLobbyCreateReq, request: Request,
 @app.post("/api/v1/ffa/lobby/join", tags=["FFA Queue"])
 async def ffa_lobby_join(req: _FfaLobbyJoinReq, request: Request, db: AsyncSession = Depends(get_db)):
     """Join an open host lobby from the browser."""
+    await _left_room_free(request, db, req.steam_id)
     entry = await _ffa_lobby_join_core(req, request, db)
     await _invite_bump(db, entry.bump)
     await db.commit()
@@ -66150,7 +66252,7 @@ async def _ffa_lobby_join_core(req: _FfaLobbyJoinReq, request: Request,
         raise HTTPException(400, "Invalid lobby_id")
     _other = await _locked_in_other_queue(db, player.id, "ffa_queue")
     if _other:
-        raise HTTPException(409, await _held_seat_refusal(db, player.id, "You're in a live match in another mode", " - finish it first"))
+        raise HTTPException(409, await _held_seat_refusal(db, player.id, "You're in a live match in another mode", " - finish it first", request=request))
     # Lobby-first lock, then prune/count/enroll under it (find 4: join must
     # revalidate open + capacity under the lobby lock, or two joins at 9/10
     # both pass and produce 11).
@@ -68736,11 +68838,9 @@ def _asm_admit_left_ms(ctx) -> int:
 
 
 async def _asm_answer_plan(ctx, pid, *, vans=None, info=None) -> dict:
-    """The answer for the caller's state after this transaction's writes. It
-    runs before the COMMIT, because it writes spawn_ok_at and start_ok_at and
-    a carried seat's lock_offered_at in L' (first write wins);
-    _asm_answer_build adds the clock fields and a reformed lock payload after
-    the COMMIT."""
+    """The answer for the caller's state after this transaction's writes. It runs before the COMMIT, because it writes
+    spawn_ok_at and start_ok_at (for an early census only where they are empty) and a carried seat's lock_offered_at
+    in L' (first write wins); _asm_answer_build adds the clock fields and a reformed lock payload after the COMMIT."""
     me = ctx.seat_of(pid)
     lob = ctx.lobby
     st = _asm_state_of(lob, me)
@@ -68776,8 +68876,10 @@ async def _asm_answer_plan(ctx, pid, *, vans=None, info=None) -> dict:
         ep = await _asm_epoch(ctx)
         if ep is not None:
             ans["epoch"] = ep
-        await _asm_stamp(ctx, pid, "spawn_ok_at")
-        await _asm_stamp(ctx, pid, "start_ok_at")
+        if me["spawn_ok_at"] is None or not info.get("early"):
+            await _asm_stamp(ctx, pid, "spawn_ok_at")
+        if me["start_ok_at"] is None or not info.get("early"):
+            await _asm_stamp(ctx, pid, "start_ok_at")
         return plan
     if st == "C":
         if lob["status"] != "active":
@@ -68900,29 +69002,30 @@ def _asm_deadline_answer(route, lobby_id, stage, t0):
     return JSONResponse(status_code=503, content={"error": "asm_deadline"})
 
 
-async def _asm_lock(db, lobby_id, steam_id, *, route, t0, cap=True, expire=True):
-    """Writer 3's locking, keyed on the lobby the URL names (sec3.2): the
-    lobby row FOR NO KEY UPDATE through _ffa_lock_lobby_slot (so k is the
-    locked row's own next game); the live caller identity and seat row re-read
-    below that lock, 404 with no write when either is gone; the writes cap (429); the
-    lobby's queue rows in UUID order (with the readmit caller appended to that
-    same sorted set); then the expiry once A has passed.
-    Never _lock_queue_group_for_player, which follows the caller's queue row
-    to another lobby (sec1.4). Lobby row first, queue rows second (#207)."""
+async def _asm_lock(db, lobby_id, steam_id, *, route, t0, cap=True, expire=True, lag=None):
+    """Writer 3's locking, keyed on the lobby the URL names (sec3.2): the lobby row FOR NO KEY UPDATE through
+    _ffa_lock_lobby_slot (so k is the locked row's own next game); the live caller identity and seat row re-read
+    below that lock, 404 with no write when either is gone; the writes cap (429; `lag` is the game a `lag` step
+    names); the lobby's queue rows in UUID order (with the readmit caller appended to that same sorted set); then
+    the expiry once A has passed. Never _lock_queue_group_for_player, which follows the caller's queue row to
+    another lobby (sec1.4). Lobby row first, queue rows second (#207)."""
     lob, k = await _ffa_lock_lobby_slot(db, lobby_id)
     if lob is None:
         raise HTTPException(404, "No seat in that lobby")
     seat = (await db.execute(text(
-        "SELECT s.player_id, s.writes FROM ffa_assembly_seats s"
+        "SELECT s.player_id, s.writes, s.lag_games FROM ffa_assembly_seats s"
         "  JOIN players p ON p.id = s.player_id"
         " WHERE s.lobby_id = :lid AND p.steam_id = :sid AND p.deleted_at IS NULL"),
         {"lid": lobby_id, "sid": steam_id})).mappings().first()
     if seat is None:
         raise HTTPException(404, "No seat in that lobby")
     pid = seat["player_id"]
-    started_readmit = route in ("assembly", "readmit") \
-        and lob["status"] == "active" and bool(lob["readmit_v1"]) \
-        and lob["start_granted_at"] is not None
+    # In a started sitting with readmit_v1 a game's first `lag` is outside the cap, however long the sitting lasts.
+    # k + 1 is an honest number too: k moves only when a game's report settles, and the next game starts meanwhile.
+    # A repeat falls under the cap as before; its 429 costs an honest client nothing, its game stands already.
+    first_lag = lag is not None and k - 1 <= lag <= k + 1 and lag not in seat["lag_games"]
+    started_readmit = (first_lag or route in ("assembly", "readmit")) and lob["status"] == "active" \
+        and bool(lob["readmit_v1"]) and lob["start_granted_at"] is not None
     if not started_readmit:
         if cap and int(seat["writes"] or 0) >= ASM_WRITES_CAP:
             raise HTTPException(429, "Too many assembly writes for this seat")
@@ -68935,46 +69038,47 @@ async def _asm_lock(db, lobby_id, steam_id, *, route, t0, cap=True, expire=True)
     ctx.expected_game = k
     ctx.now, ctx.mono = await _asm_clock(db)
     if expire:
-        ctx.prints.extend(_asm_log_expired(ctx, await _ffa_expire_admissions(
-            db, lobby_id, now=ctx.now)))
+        ctx.prints.extend(_asm_log_expired(ctx, await _ffa_expire_admissions(db, lobby_id, now=ctx.now)))
     await ctx.reload()
     return ctx, pid
 
 
-async def _asm_run(route, lobby_id, steam_id, request, db, work, req, *, pre=None):
-    """The shared transaction of the connect, assembly and release routes: the
-    checkout and the deadline's timeouts, the session check, the locks, `work`
-    (every write and the answer plan), the pre-COMMIT check, ONE COMMIT, then
-    the prints, the refund flush and the answer. An HTTPException (401, 404,
-    422, 429) rolls back and propagates. A lock or statement timeout, or a
-    budget spent before the COMMIT, rolls back and answers 503 asm_deadline.
-    What a rollback undoes is everything after the session check except a
-    `pre` step's own COMMIT: the release's marker and lease unit is durable
-    once its pre-step commits and survives any later answer (M1); the connect
-    and assembly routes have no pre-step, so theirs leave no write. Nothing
-    bounds the COMMIT itself (R39); a total over ASM_SLOW_COMMIT_MS is
-    printed.
+# When a seat's last presence census was answered, (lobby, Steam id) -> time.monotonic(), the oldest first. One process
+# serves these routes. A restart forgets the marks: the next census of each seat then goes to the lock.
+_ASM_LAST_ANSWERS = {}
 
-    The connect and assembly routes can reach a REFORM, a formation, so each
-    attempt takes the identity barrier of the lobby's seats before the locks
-    (_asm_identity_phase; A1's identity -> lobby row -> queue rows). When the
-    REFORM finds a carried identity it does not hold (ctx.reform_due: the set
-    moved past discovery), the attempt rolls back and rediscovers; the last
-    of FORMATION_MAX_ATTEMPTS commits the route's own writes without the
-    REFORM, which the lobby's next trigger decides again. The release route
-    runs no verdict and takes no barrier."""
+
+async def _asm_run(route, lobby_id, steam_id, request, db, work, req, *, pre=None):
+    """The shared transaction of the connect, assembly and release routes: the checkout and the deadline's timeouts,
+    the session check, the refusal of a census that follows its seat's last answer too soon, the locks, `work` (every
+    write and the answer plan), the pre-COMMIT check, ONE COMMIT, then the prints, the refund flush and the answer. An
+    HTTPException (401, 404, 422, 429) rolls back and propagates. A lock or statement timeout, or a budget spent before
+    the COMMIT, rolls back and answers 503 asm_deadline. What a rollback undoes is everything after the session check
+    except a `pre` step's own COMMIT: the release's marker and lease unit is durable once its pre-step commits and
+    survives any later answer (M1); the connect and assembly routes have no pre-step, so theirs leave no write. Nothing
+    bounds the COMMIT itself (R39); a total over ASM_SLOW_COMMIT_MS is printed.
+
+    The connect and assembly routes can reach a REFORM, a formation, so each attempt takes the identity barrier of the
+    lobby's seats before the locks (_asm_identity_phase; A1's identity -> lobby row -> queue rows). When the REFORM
+    finds a carried identity it does not hold (ctx.reform_due: the set moved past discovery), the attempt rolls back
+    and rediscovers; the last of FORMATION_MAX_ATTEMPTS commits the route's own writes without the REFORM, which the
+    lobby's next trigger decides again. The release route runs no verdict and takes no barrier."""
     t0 = time.monotonic()
     pre_ms = 0
     try:
         for attempt in range(1, FORMATION_MAX_ATTEMPTS + 1):
             await _asm_begin(db, t0)
             await _check_steam_session(request, steam_id, db)
+            answered = _ASM_LAST_ANSWERS.get((lobby_id, steam_id)) if route == "assembly" else None
+            if answered is not None and time.monotonic() - answered < ASM_ANSWER_MIN_GAP_S:
+                raise HTTPException(429, "Census too soon after the last answer")
             if pre is not None:
                 await pre(db, t0)
             if route != "release":
                 if await _asm_identity_phase(db, lobby_id, t0=t0):
                     await _asm_begin(db, t0, stage="identity")
-            ctx, pid = await _asm_lock(db, lobby_id, steam_id, route=route, t0=t0,
+            lag = req.game if route == "connect" and req.step == "lag" else None
+            ctx, pid = await _asm_lock(db, lobby_id, steam_id, route=route, t0=t0, lag=lag,
                                        cap=(route != "release"), expire=(route != "release"))
             if route == "readmit" and req.step in ("claim", "bind", "entered"):
                 attempts = (await db.execute(text(
@@ -69012,19 +69116,23 @@ async def _asm_run(route, lobby_id, steam_id, request, db, work, req, *, pre=Non
         return _asm_deadline_answer(route, lobby_id, stage, t0)
     total = _asm_elapsed_ms(t0)
     if total > ASM_SLOW_COMMIT_MS:
-        print(f"[FFA-ASM] lobby {_asm_id8(lobby_id)} slow_commit route={route} "
-              f"ms={total} pre_ms={pre_ms}")
+        print(f"[FFA-ASM] lobby {_asm_id8(lobby_id)} slow_commit route={route} ms={total} pre_ms={pre_ms}")
     ctx.emit()
     if ctx.refund_flush:
         try:
             await _flush_lobby_bet_refunds(db, "ffa", ctx.lid)
         except Exception as _fx:
-            print(f"[LOBBY-BETS] post-dissolve refund flush failed for ffa lobby "
-                  f"{ctx.lid}: {_fx}")
+            print(f"[LOBBY-BETS] post-dissolve refund flush failed for ffa lobby {ctx.lid}: {_fx}")
     if plan.get("release") is not None:
         return plan["release"]
     if plan.get("readmit") is not None:
         return plan["readmit"]
+    if route == "assembly" and ctx.presence:
+        mark = time.monotonic()
+        _ASM_LAST_ANSWERS.pop((lobby_id, steam_id), None)      # so that the newest stands last
+        _ASM_LAST_ANSWERS[(lobby_id, steam_id)] = mark
+        while len(_ASM_LAST_ANSWERS) > ASM_ANSWER_MARKS or mark - next(iter(_ASM_LAST_ANSWERS.values())) > 60:
+            _ASM_LAST_ANSWERS.pop(next(iter(_ASM_LAST_ANSWERS)))
     return await _asm_answer_build(db, ctx, plan, steam_id)
 
 
@@ -69248,32 +69356,26 @@ async def _asm_connect_work(ctx, pid, req) -> dict:
 # -- Writer 4: the assembly POST (the census) --------------------------------
 
 async def _asm_census_write(ctx, me, state, req, resolved, anon, seen_at) -> None:
-    """The census columns, replaced together, and the sender's claim (A-D).
-    `resolved` is [(slot, a, b, k)] for the entries whose s names a member of
-    this lobby; every other entry only counts in census_anon (V4, V3-F2)."""
-    if ctx.lobby["status"] == "active" and bool(ctx.lobby["readmit_v1"]) \
-            and ctx.lobby["start_granted_at"] is not None \
-            and me["census_at"] is not None \
-            and (ctx.now - me["census_at"]).total_seconds() < ASM_PRESENCE_PERIOD_S:
-        raise HTTPException(429, "Presence census is too frequent")
+    """The census columns, replaced together, and the sender's claim (A-D). `resolved` is [(slot, a, b, k)] for the
+    entries whose s names a member of this lobby; every other entry only counts in census_anon (V4, V3-F2)."""
     p = {"lid": ctx.lid, "pid": me["player_id"], "now": ctx.now, "seen": seen_at,
          "cs": [r[0] for r in resolved], "ca": [r[1] for r in resolved],
          "cn": sorted({r[0] for r in resolved if r[2] == 0}),
          "cu": sorted({r[0] for r in resolved if r[3] == 0}),
-         "anon": anon, "reg": req.region, "g": req.game, "ep": req.epoch_seen,
-         "cms": req.client_ms}
+         "anon": anon, "reg": req.region, "g": req.game, "ep": req.epoch_seen, "cms": req.client_ms}
     sets = ["census_slots = CAST(:cs AS smallint[])", "census_actors = CAST(:ca AS smallint[])",
             "census_nobody = CAST(:cn AS smallint[])", "census_unkept = CAST(:cu AS smallint[])",
             "census_anon = CAST(:anon AS smallint)", "census_region = CAST(:reg AS varchar)",
             "census_game = CAST(:g AS smallint)", "census_at = CAST(:now AS timestamptz)",
             "census_seen_at = CAST(:seen AS timestamptz)", "epoch_seen = CAST(:ep AS smallint)",
-            "client_ms = CAST(:cms AS integer)", "writes = writes + 1"]
+            "client_ms = CAST(:cms AS integer)"]
+    if not ctx.presence:   # a seat sends its presence census to the end of the sitting: it does not spend the cap
+        sets.append("writes = writes + 1")
     if state in ("A", "B", "C", "D"):
         sets += ["actor_claim = CAST(:cl AS smallint)", "claim_region = CAST(:reg AS varchar)"]
         p["cl"] = req.actor
-    # V3 P4.1 (RJ2-H7): in a readmission lobby, the receipt time of a census
-    # this seat sent listing its own slot with its own bound actor, from its
-    # bound region, is the seat's last server evidence of presence.
+    # V3 P4.1 (RJ2-H7): in a readmission lobby, the receipt time of a census this seat sent listing its own slot with
+    # its own bound actor, from its bound region, is the seat's last server evidence of presence.
     if await _asm_readmit_on(ctx.db, ctx.lobby) and me["actor_nr"] is not None \
             and req.region == me["actor_region"] \
             and any(r[0] == int(me["slot"]) and r[1] == int(me["actor_nr"]) for r in resolved):
@@ -69284,17 +69386,20 @@ async def _asm_census_write(ctx, me, state, req, resolved, anon, seen_at) -> Non
 
 
 async def _asm_assembly_work(ctx, pid, req) -> dict:
-    """Writer 4 inside the route's transaction: the echo check, the census,
-    then the cell (the binding and body rules and the verdict in A; the
-    late-body and gone rules and the admission check after a grant), then
-    the answer plan."""
+    """Writer 4 inside the route's transaction: the echo check, the census, then the cell (the binding and body rules
+    and the verdict in A; the late-body and gone rules and the admission check after a grant), then the answer plan."""
     me = ctx.seat_of(pid)
     state = _asm_state_of(ctx.lobby, me)
     lob = ctx.lobby
+    ctx.presence = lob["status"] == "active" and bool(lob["readmit_v1"]) and lob["start_granted_at"] is not None
     at_receipt_ms = int(((ctx.now - lob["created_at"]).total_seconds()
                          - (ctx.mono - ctx.t0)) * 1000)
     if req.seen_age_ms > at_receipt_ms:
         raise HTTPException(422, "seen_age_ms is later than the server's age at receipt")
+    if ctx.presence and me["census_at"] is not None \
+            and (ctx.now - me["census_at"]).total_seconds() < ASM_PRESENCE_MIN_GAP_S:
+        # Too early to be written, but the start may have been granted since the seat last asked: it is told so.
+        return await _asm_answer_plan(ctx, pid, info={"early": True})
     by_steam = {s["seat_steam_id"]: s for s in ctx.seats}
     resolved, anon = [], 0
     for e in req.census:
@@ -69340,16 +69445,13 @@ _ASM_RELEASE_MARK_SQL = (
     " WHERE lobby_id = :lid AND player_id = :pid AND released_at IS NULL")
 _ASM_RELEASE_LEASE_SQL = (
     "DELETE FROM queue_leases WHERE player_id = :pid AND mode = 'ffa' AND group_id = :lid")
-# How many REFORM hops a release follows from the lobby it names (R2-H1-L1):
-# FORMATION_MAX_ATTEMPTS bounds one trigger's attempts, not a chain, so the
-# chain gets its own bound. A REFORM carries only READY and SPAWNING seats,
-# and the verdict decides one only with a PENDING or LEFT seat present
-# (_ffa_assembly_verdict), so L' has fewer seats than L; a REFORM carries at
-# least FFA_MIN_PLAYERS seats (_asm_apply_decision dissolves below that) and
-# no lobby holds more than FFA_MAX_PLAYERS, so one chain has at most
-# FFA_MAX_PLAYERS - FFA_MIN_PLAYERS edges (merge pass 6: the earlier bound of
-# 4 was shorter than a valid chain). A chain still going at the bound is
-# answered 409, never 200 (_asm_release_work).
+# How many REFORM hops a release follows from the lobby it names (R2-H1-L1): FORMATION_MAX_ATTEMPTS bounds one
+# trigger's attempts, not a chain, so the chain gets its own bound. A REFORM carries only READY and SPAWNING seats, and
+# the verdict decides one only with a PENDING or LEFT seat present (_ffa_assembly_verdict), so L' has fewer seats than
+# L; a REFORM carries at least FFA_MIN_PLAYERS seats (_asm_apply_decision dissolves below that) and no lobby holds more
+# than FFA_MAX_PLAYERS, so one chain has at most FFA_MAX_PLAYERS - FFA_MIN_PLAYERS edges (merge pass 6: the earlier
+# bound of 4 was shorter than a valid chain). A chain still going at the bound is answered 409, never 200
+# (_asm_release_work).
 _ASM_RELEASE_CARRY_HOPS = FFA_MAX_PLAYERS - FFA_MIN_PLAYERS
 
 
@@ -69830,18 +69932,15 @@ async def _ffa_attach_asm_notice(db, steam_id, out):
     if not isinstance(out, dict):
         return out
     try:
-        pid = (await db.execute(text("SELECT id FROM players WHERE steam_id = :sid"),
-                                {"sid": steam_id})).scalar()
-        if pid is None:
-            return out
         row = (await db.execute(text(
             "SELECT s.lobby_id, l.reformed_to, l.short_started_at"
             "  FROM ffa_assembly_seats s JOIN ffa_lobbies l ON l.id = s.lobby_id"
-            " WHERE s.player_id = :pid AND s.verdict = 'excluded'"
+            " WHERE s.player_id = (SELECT id FROM players WHERE steam_id = :sid)"
+            "   AND s.verdict = 'excluded'"
             "   AND s.notice_seen_at IS NULL"
             "   AND s.verdict_at > NOW() - make_interval(mins => CAST(:w AS integer))"
             " ORDER BY s.verdict_at DESC LIMIT 1"),
-            {"pid": pid, "w": ASM_NOTICE_WINDOW_MIN})).mappings().first()
+            {"sid": steam_id, "w": ASM_NOTICE_WINDOW_MIN})).mappings().first()
     except Exception as ex:
         await _asm_rollback(db)
         print(f"[FFA-ASM] notice read failed: {type(ex).__name__}")
@@ -71586,56 +71685,28 @@ async def _ffa_queue_poll_inner(steam_id: str, request: Request, db: AsyncSessio
     locked = await _lock_group_snapshot(db, "ffa_queue", steam_id)
     if locked is None:
         return {"status": "not_in_queue", "queue_count": 0}
-    me = (await db.execute(text(
-        "SELECT * FROM ffa_queue WHERE steam_id = :sid"
-    ), {"sid": steam_id})).mappings().first()
+    await _assert_no_service_subject(
+        db, affected_player_ids=[locked["player_id"]], affected_steam_ids=[steam_id])
+    # The heartbeat and the caller's row in one statement: the group lock
+    # above holds that row, so nothing changes it between the two.
+    me = (await db.execute(
+        text("UPDATE ffa_queue SET last_polled = NOW() WHERE player_id = :pid RETURNING *"),
+        {"pid": locked["player_id"]},
+    )).mappings().first()
     if me is None:
         await db.commit()
         return {"status": "not_in_queue", "queue_count": 0}
-    await _assert_no_service_subject(
-        db, affected_player_ids=[me["player_id"]], affected_steam_ids=[steam_id])
-    await db.execute(
-        text("UPDATE ffa_queue SET last_polled = NOW() WHERE player_id = :pid"),
-        {"pid": me["player_id"]},
-    )
 
-    # Ghost prune (75s survives a backend redeploy; 3h husks) — same shape and
-    # SKIP LOCKED reasoning as the ovt poll.
-    await db.execute(text("""
-        DELETE FROM ffa_queue WHERE player_id IN (
-            SELECT player_id FROM ffa_queue
-             WHERE status = 'searching' AND last_polled < NOW() - INTERVAL '75 seconds'
-             FOR UPDATE SKIP LOCKED)
-    """))
-    # Own-group exclusion (Codex sitting-over review find 4): SKIP LOCKED
-    # does not skip OUR transaction's locks, so a >3h wedged group's own
-    # poll would delete its grouped rows here and the sitting-over self-heal
-    # below would see zero members and never close the lobby. The caller's
-    # group is the self-heal's to dissolve; this sweep owns everyone else's.
-    #
-    # LIVE-HOLD EXEMPTION (migration 325). This age is the LOBBY's, not the
-    # hold's: matched_at is stamped when the seat was bound, so a long sitting
-    # -- a score_target=10 game inside its scaled ceiling -- carries rows older
-    # than three hours while running perfectly. A 130 s hold granted in such a
-    # lobby is therefore ALREADY past this predicate the moment it is written,
-    # and any unrelated searching player's poll would delete it: the returner
-    # then gets not_in_queue with no trace. The first draft of 325 reasoned
-    # that "a 130 s hold is two orders of magnitude inside three hours" and
-    # left this sweep alone -- wrong, because it compared the hold's age to a
-    # threshold measured against the LOBBY's. clock_timestamp(), not NOW():
-    # NOW() is frozen at transaction start, which would widen the window by
-    # however long this poll has been running.
-    await db.execute(text("""
-        DELETE FROM ffa_queue WHERE player_id IN (
-            SELECT player_id FROM ffa_queue
-             WHERE status != 'searching' AND matched_at IS NOT NULL
-               AND matched_at < NOW() - INTERVAL '3 hours'
-               AND series_id IS DISTINCT FROM :my_series
-               AND NOT (held_until IS NOT NULL
-                        AND held_lobby IS NOT DISTINCT FROM series_id
-                        AND held_until > clock_timestamp())
-             FOR UPDATE SKIP LOCKED)
-    """), {"my_series": me["series_id"]})
+    # This poll sweeps nobody else's row. A searching row whose client has
+    # been silent for 75s goes in queue_cleanup_loop, each minute, whether or
+    # not anybody polls; until then no lock takes it (_FFA_CANDIDATE_SQL reads
+    # rows polled within 10s) and no count below includes it.
+    # No prune by the age of matched_at. That is the time the LOBBY was
+    # locked, so in a sitting of more than three hours it is old for every
+    # seat at once, and any other player's poll deleted the rows of a game
+    # that was being played. A locked row is freed when its lobby leaves
+    # 'active' (queue_cleanup_loop, each minute), or by its own seat's poll
+    # once that seat's lease has lapsed (below).
 
     # Absolute 30-min searching cap (July 28, Sid item 1 — parity with the
     # 1v1/2v2 polls). Explicit 'expired' status so the client shows WHY the
@@ -72011,9 +72082,9 @@ async def _ffa_queue_poll_inner(steam_id: str, request: Request, db: AsyncSessio
         return await _ffa_poll_locked_payload(db, me["series_id"], steam_id)
 
     # A1 phase 1 -- COMMIT the independent preflight before forming. The
-    # presence touch, the last_polled heartbeat, the ghost/husk prunes and the
-    # ping-map refresh are maintenance this poll owes whether or not it locks a
-    # lobby. Committing also releases the caller's own row lock, which the
+    # presence touch, the last_polled heartbeat and the ping-map refresh are
+    # maintenance this poll owes whether or not it locks a lobby.
+    # Committing also releases the caller's own row lock, which the
     # barrier below requires: the roster contains identities we do not hold.
     await db.commit()
 
@@ -72027,21 +72098,22 @@ async def _ffa_queue_poll_inner(steam_id: str, request: Request, db: AsyncSessio
     rows = (await db.execute(
         text(_FFA_CANDIDATE_SQL),
         dict(_cand_binds, only=None))).mappings().all()
-    fresh_count = (await db.execute(text(
-        "SELECT COUNT(*) FROM ffa_queue WHERE status = 'searching'"
-        "   AND last_polled > NOW() - INTERVAL '75 seconds'"
-        "   AND NOT (steam_id = ANY(CAST(:service_ids AS text[])))"
-    ), {"service_ids": sorted(SPECTATE_BROADCAST_STEAM_IDS)})).scalar() or 0
-
+    # Two counts, one statement, so both are of the same rows: `fresh` is what
+    # the player is told, `pool` drives the gather window.
+    #
     # Authoritative pool size: PLAIN count. It deliberately disagrees with
     # len(rows), which is capped by the mode's LIMIT and excludes banned,
     # service and already-committed seats -- the pool is what the player is
     # waiting in, not what this poll is allowed to lock (re-review find 4).
-    pool10 = (await db.execute(text(
-        "SELECT COUNT(*) FROM ffa_queue WHERE status = 'searching'"
-        "   AND last_polled > NOW() - INTERVAL '10 seconds'"
+    _counts = (await db.execute(text(
+        "SELECT COUNT(*) AS fresh,"
+        "       COUNT(*) FILTER (WHERE last_polled > NOW() - INTERVAL '10 seconds') AS pool"
+        "  FROM ffa_queue WHERE status = 'searching'"
+        "   AND last_polled > NOW() - INTERVAL '75 seconds'"
         "   AND NOT (steam_id = ANY(CAST(:service_ids AS text[])))"
-    ), {"service_ids": sorted(SPECTATE_BROADCAST_STEAM_IDS)})).scalar() or 0
+    ), {"service_ids": sorted(SPECTATE_BROADCAST_STEAM_IDS)})).mappings().first()
+    fresh_count = int(_counts["fresh"])
+    pool10 = int(_counts["pool"])
     if pool10 < FFA_MIN_PLAYERS:
         # Pool genuinely below the minimum — the gather window restarts when
         # it next reaches 3 (module state, see the FFA_GATHER constants).
@@ -89799,6 +89871,8 @@ async def invite_send(req: _InviteSendReq, request: Request, db: AsyncSession = 
     me = await _mail_caller(request, db)
     key = _mail_parse_key(req.idempotency_key)
     fp = _invite_request_fp("send", None, me["id"], req)
+    if not (req.lobby_id or "").strip():  # a challenge makes a lobby for the caller
+        await _left_room_free(request, db, me["steam_id"])
     await _mail_lock_identities(db, me["steam_id"], handles={me["steam_id"]: me["id"]})
     await _mail_lock_sender(db, me["id"])
     prior = await _invite_prior(db, me["id"], key, fp)
@@ -90019,6 +90093,7 @@ async def invite_accept(invite_id: str, req: _InviteAcceptReq, request: Request,
     key = _mail_parse_key(req.idempotency_key)
     iid, iid_text = _invite_path_id(invite_id)
     fp = _invite_request_fp("accept", iid_text, me["id"], req)
+    await _left_room_free(request, db, me["steam_id"])
     await _enrollment_identity_gate(db, me["steam_id"])
     prior = await _invite_prior(db, me["id"], key, fp)
     if prior is not None:
@@ -92770,6 +92845,96 @@ async def ban_appeal_thread(request: Request, cursor: str = Query(""),
         raise
 
 
+# --- Who has left a 1v2 or 2v2 room is free at his next request (report 481) ---
+#
+# A 1v2 or 2v2 seat's lease outlives the player's exit from the room: the away
+# rule (_lf_away_ping) frees it after LF_AWAY_PINGS_RELEASE pings, one a minute.
+# The server can know sooner. From inside a room that holds seats the client
+# beats every ten seconds, in fights and in picks (match_hold_beat), and the
+# player's own request to queue or to make a lobby shows that his line to this
+# server works: a last beat older than _LEFT_ROOM_QUIET_S then says that he is
+# not in that room.
+#
+# The proof, all of it on record, judged inside the one DELETE:
+#   - the request carries his own session, verified and current (the strict
+#     reading; _session_seat takes a lapsed one). The beats ask for the same:
+#     with a lapsed session the beats of somebody who plays are refused, and
+#     he would look as if he had left;
+#   - the lease is a team or ovt lease and its group is a SERIES (a lobby's
+#     group is no series; 1v1 and free-for-all have ways of their own);
+#   - the room of that series holds seats (hold_v2, for the room it is in);
+#   - his beat from that ROOM is younger than the lease's last renewal. Every
+#     writer of a lease keeps renewed_at at or after acquired_at, so he was in
+#     the room under this lease, and no in-match ping came after that beat. It
+#     is found by room name and player, never by series_id: in the second
+#     series of a room the client's beats still name the first one;
+#   - that beat is older than _LEFT_ROOM_QUIET_S;
+#   - no live held seat of his (_S2_LIVE_HOLD_SQL): the others wait for him.
+# What the proof does not cover is refused as before, and the away rule goes on
+# counting: a client that sends no beats, and an in-match ping that came after
+# the last beat.
+_LEFT_ROOM_QUIET_S = 25
+_LEFT_ROOM_PROOF_SQL = (
+    "EXISTS (SELECT 1"
+    "          FROM (SELECT 'team' AS mode, id, hold_v2, hold_room, photon_room_id FROM team_series"
+    "                UNION ALL"
+    "                SELECT 'ovt' AS mode, id, hold_v2, hold_room, photon_room_id FROM ovt_series) _s"
+    "          JOIN match_seat_presence _b ON _b.room_name = _s.hold_room"
+    "         WHERE _s.mode = l.mode AND _s.id = l.group_id"
+    "           AND _s.hold_v2 AND _s.hold_room = _s.photon_room_id"
+    "           AND _b.player_id = l.player_id"
+    "           AND _b.present_at > l.renewed_at{quiet})"
+    " AND NOT " + _S2_LIVE_HOLD_SQL.format(col="l.player_id"))
+_LEFT_ROOM_WHERE_SQL = (
+    " WHERE p.steam_id = :sid AND p.id = l.player_id AND "
+    + _LEFT_ROOM_PROOF_SQL.format(
+        quiet=" AND _b.present_at < clock_timestamp() - make_interval(secs => CAST(:quiet_s AS integer))"))
+_LEFT_ROOM_READ_SQL = "SELECT 1 FROM queue_leases l, players p" + _LEFT_ROOM_WHERE_SQL
+_LEFT_ROOM_FREE_SQL = (
+    "DELETE FROM queue_leases l USING players p" + _LEFT_ROOM_WHERE_SQL
+    + " RETURNING l.mode, l.group_id")
+
+
+async def _left_room_free(request, db: AsyncSession, steam_id: str) -> None:
+    """Free the caller's OWN 1v2 or 2v2 seat when the record proves that he has
+    left its room (the block above). The FIRST step of every route that makes
+    or joins a queue or a lobby, in its OWN COMMITTED transaction, before the
+    route takes any lock: identity key, one DELETE, commit; the route then takes
+    the identity key again and runs as it always did.
+
+    WHY NOT AT THE REFUSALS: there the lobby and queue rows are locked already.
+    A report that settles holds the series, takes the queue rows and then the
+    leases (_lf_settle_release); a DELETE held across the route's queue lock
+    would wait the other way round. This step holds the identity key and the
+    lease, nothing else, and waits for nothing after the lease.
+
+    It writes nothing else: no leave record, series, rating, bet or count. The
+    first read takes no lock; most callers hold no such seat and end there. The
+    DELETE judges the whole proof again, under the key and on the lease row as
+    it stands when its lock is granted, so of two requests at once one frees the
+    seat and the other finds none.
+
+    A ban or a deleted account found at the key is the route's own refusal and
+    is raised. Any other failure is rolled back and logged, and the route goes
+    on as before: the seat keeps its expiry and the away rule."""
+    if await _strict_steam_session_ok(request, steam_id, db):
+        keys = {"sid": steam_id, "quiet_s": _LEFT_ROOM_QUIET_S}
+        try:
+            if (await db.execute(text(_LEFT_ROOM_READ_SQL), keys)).first() is not None:
+                await _enrollment_identity_gate(db, steam_id)
+                freed = (await db.execute(text(_LEFT_ROOM_FREE_SQL), keys)).first()
+                await db.commit()
+                if freed is not None:
+                    print(f"[LEASE] released at the next request, the room was left: "
+                          f"{steam_id} ({freed[0]} {freed[1]})")
+        except HTTPException:
+            raise
+        except Exception as ex:
+            await db.rollback()
+            print(f"[LEASE] left-room release failed for {steam_id}; the seat keeps its "
+                  f"expiry and the away rule: {type(ex).__name__}")
+
+
 # --- The wait a held-seat refusal names (bug reports 468 and 469) ----------
 #
 # A 409 raised because the caller's OWN live lease holds a seat (its own
@@ -92819,18 +92984,42 @@ async def ban_appeal_thread(request: Request, cursor: str = Query(""),
 # window (expires_at - renewed_at) is above LEASE_TTL_POLLING: a game lease.
 # A seat lease and every ranked lease answer the site's base text unchanged.
 #
-# The one read below takes no lock and writes nothing; the refusal's other
-# statements are the base's. It runs inside a savepoint, as _lease_live_mode
+# A 1v2 or 2v2 SERIES seat says more, for there the server knows more (report
+# 481; the lease's group is a series, not a lobby):
+#  - a live held seat of his: the others wait for him, and the text says so,
+#    with no number;
+#  - the whole proof of _left_room_free but the age of his last beat, under the
+#    session that proof asks for: a request _LEFT_ROOM_QUIET_S after that beat
+#    finds the seat free, so the text says "half a minute";
+#  - else, with his own session, the away rule: each of his pings counts one
+#    (_lf_away_ping), one a minute, so N is the smaller of the lease's rest and
+#    the pings still missing (LF_AWAY_PINGS_RELEASE less away_pings). With no
+#    session of his no ping counts, and N is the lease's rest;
+#  - the words about a round that had just started are left out: the pings that
+#    follow an in-match ping free the seat long before that window ends.
+#
+# The one read of the lease below takes no lock and writes nothing; whose
+# session the request carries is read as at every other gate, only for a series
+# seat and only when a token came along; the refusal's other statements are the
+# base's. The read runs inside a savepoint, as _lease_live_mode
 # reads the same table (#235), and a failure of it answers the base text with
 # one log line: the read can add words to a refusal, never change its status.
 # Each answer that names minutes prints one line, `[HELD-SEAT] wait mode=<mode>
 # minutes=<N>`, holding no account, name, room or series; an answer of the
-# base text prints none. Those lines are the count of refusals that named a wait.
+# base text prints none. Those lines are the count of refusals that named a
+# wait in minutes; "half a minute" and a waiting game print a line of their own.
 _HELD_SEAT_LEASE_SQL = (
     "SELECT mode,"
     "       EXTRACT(EPOCH FROM (expires_at - clock_timestamp())) AS left_s,"
-    "       EXTRACT(EPOCH FROM (expires_at - renewed_at)) AS window_s"
-    "  FROM queue_leases"
+    "       EXTRACT(EPOCH FROM (expires_at - renewed_at)) AS window_s,"
+    "       away_pings,"
+    "       (SELECT p.steam_id FROM players p WHERE p.id = l.player_id) AS steam_id,"
+    "       ((mode = 'team' AND EXISTS (SELECT 1 FROM team_series ts WHERE ts.id = l.group_id))"
+    "        OR (mode = 'ovt' AND EXISTS (SELECT 1 FROM ovt_series os WHERE os.id = l.group_id)))"
+    "       AS in_series,"
+    "       (" + _LEFT_ROOM_PROOF_SQL.format(quiet="") + ") AS left_but_age,"
+    "       " + _S2_LIVE_HOLD_SQL.format(col="l.player_id") + " AS held"
+    "  FROM queue_leases l"
     " WHERE player_id = :pid AND expires_at > clock_timestamp()")
 
 
@@ -92843,24 +93032,31 @@ def _held_seat_minutes(left_seconds, window_seconds) -> int:
     return min(n, cap)
 
 
-def _held_seat_text(first: str, n: int) -> str:
+def _held_seat_text(first: str, n: int, in_series: bool = False) -> str:
     """The detail that names N minutes. M is the in-game window in whole
     minutes, from LEASE_TTL_INGAME; when N is M - 2 or less the sentence
     also names the one case that lengthens the lease after the read (an
-    in-match ping sent before the player left)."""
+    in-match ping sent before the player left). A 1v2 or 2v2 series seat is
+    not told that (the block above)."""
     m = max(1, math.ceil(LEASE_TTL_INGAME / 60))
     words = f"{first}. If you already left it, this clears by itself in about {n} min"
+    if in_series:
+        return words + "."
     if n <= m - 2:
         words += f" (about {m} if a round had just started when you left)"
     return words + "."
 
 
-async def _held_seat_refusal(db: AsyncSession, player_id, first: str, tail: str) -> str:
+async def _held_seat_refusal(db: AsyncSession, player_id, first: str, tail: str,
+                             *, request=None) -> str:
     """The detail of a 409 raised because the caller's own live lease holds a
     seat. `first + tail` is the site's base text, answered unchanged unless
     the caller's live lease is a game lease (see the block above); then
     _held_seat_text with N, the minutes that lease had left as this
-    transaction read it. Never raises: any failure answers the base text."""
+    transaction read it, or for a 1v2 or 2v2 series seat what the block above
+    says of one. `request` tells whose session asks; _ffa_lobby_enroll_caller
+    has none to give, for a lease of another mode was refused before it. Never
+    raises: any failure answers the base text."""
     try:
         async with db.begin_nested():
             row = (await db.execute(text(_HELD_SEAT_LEASE_SQL),
@@ -92870,11 +93066,21 @@ async def _held_seat_refusal(db: AsyncSession, player_id, first: str, tail: str)
         if not game:
             return first + tail
         n = _held_seat_minutes(row["left_s"], row["window_s"])
+        if row["in_series"]:
+            if row["held"]:
+                print(f"[HELD-SEAT] game waits mode={row['mode']}")
+                return (f"{first}. Your game is still waiting for you - rejoin it,"
+                        " or try again when the wait is over.")
+            if row["left_but_age"] and await _strict_steam_session_ok(request, row["steam_id"], db):
+                print(f"[HELD-SEAT] half a minute mode={row['mode']}")
+                return f"{first}. If you already left it, try again in half a minute."
+            if await _session_seat(request, db) == row["steam_id"]:
+                n = min(n, max(1, LF_AWAY_PINGS_RELEASE - row["away_pings"]))
         print(f"[HELD-SEAT] wait mode={row['mode']} minutes={n}")
     except Exception as ex:
         print(f"[LEASE] held-seat wait read failed (answering the base text): {ex}")
         return first + tail
-    return _held_seat_text(first, n)
+    return _held_seat_text(first, n, row["in_series"])
 
 
 # -- Held match reports of a deleted account (item 43) -------------------------

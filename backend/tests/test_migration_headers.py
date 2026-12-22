@@ -47,7 +47,12 @@ API_DIR = pathlib.Path(__file__).resolve().parents[1] / "api"
 # 434 (trading with gold: four columns, five CHECKs, the replaced guard and
 # three tables, every step inside a guard) likewise.
 # 435 (one row on the admin roster, a data migration with no code change)
-# likewise. 491 (one value of runtime_settings, a data migration with no code
+# likewise.
+# 489 (the partial index of ranked games without a series) likewise: its one
+# DDL statement is built CONCURRENTLY, which cannot stand in a guard block, so
+# like 333 it guards no DDL on the catalog and is not a subject of the omission
+# arm.
+# 491 (one value of runtime_settings, a data migration with no code
 # change) likewise.
 # 492 (the same value, set back) likewise.
 OWNED = ("331_animal_title_ladders.sql",
@@ -68,6 +73,7 @@ OWNED = ("331_animal_title_ladders.sql",
          "434_pc_trade_gold.sql",
          "435_admin_roster_grant.sql",
          "448_admin_roster_test_account.sql",
+         "489_matches_ranked_no_series_index.sql",
          "491_player_reports_closed.sql",
          "492_player_reports_open.sql")
 
