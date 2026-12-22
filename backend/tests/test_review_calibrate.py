@@ -387,9 +387,9 @@ def test_skipped_games_are_counted_by_word_and_never_as_walked(planted):
     assert "rules not counted: 0" in lines
 
 
-# summary, snapshots, fired line, domains, ambiguous, sitting rules read, not counted,
+# summary, snapshots, fired line, domains, voided, ambiguous, sitting rules read, not counted,
 # the measures head, end
-REPORT_FIXED = 1 + 1 + 1 + 4 + 1 + 1 + 1 + 1 + 1      # four domains: card, identity, combat, seat
+REPORT_FIXED = 1 + 1 + 1 + 4 + 1 + 1 + 1 + 1 + 1 + 1      # four domains: card, identity, combat, seat
 
 
 def test_the_report_ends_with_its_end_line_once_and_the_count_lines_are_unchanged(planted):
@@ -978,7 +978,7 @@ class RecordingSession:
             assert set(b) == {"t0", "cut", "lag", "n"} and b["t0"] == self.now and b["n"] >= 1
             if key is None:
                 return []
-            return [{"k": key, "lo": LO, "hi": HI, "mid": mid, "recent": True, "tied": False}]
+            return [{"k": key, "lo": LO, "hi": HI, "mid": mid, "recent": True, "tied": False, "voided": False}]
         if "FROM card_evidence WHERE" in sql:
             assert b["k"] == KEY_C
             return [{"id": 1, "seat_player_id": LO, "other_player_id": HI, "attach_key": ROOM_C,
@@ -1514,7 +1514,7 @@ CUT_HEAD = ("run cut (deadline): games read 4 (card 4, identity 0, combat 0, sea
 
 def _reads_as_whole(line):
     return line.startswith(("run whole", "rule ", "domain ", "rules not counted", "fired ",
-                            "ambiguous ", "snapshots", "sitting rules read", "measure"))
+                            "voided ", "ambiguous ", "snapshots", "sitting rules read", "measure"))
 
 
 def test_a_run_its_deadline_ends_says_it_was_cut_and_no_count_reads_as_whole(planted):

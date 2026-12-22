@@ -290,7 +290,7 @@ JUDGED = {
     # texts, each field filled by each of its values, are scanned as J12's are (j13_scan_failures below).
     "review_calibrate.items:1042": {
         "reading": "VALUE", "requested": True,
-        "values": {"review_calibrate|_CALIB_PAGE_SQL": "de5f7c23345d171e",
+        "values": {"review_calibrate|_CALIB_PAGE_SQL": "1da4462770ab0d47",
                    "review_calibrate|_CALIB_AFTER": "bf7fa4e453f80889",
                    "review_calibrate|CALIB_PAGE_MAX": "27badc983df1780b",
                    "review_calibrate|_TABLES.values": "ff28b612632b9972"},
