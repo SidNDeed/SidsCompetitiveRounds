@@ -1,0 +1,460 @@
+"""A leave report that names no series but says how old its observation is
+(`seen_ago_s`), through the real handler against a PostgreSQL built from the
+migrations; and the 1v1 poll that forms a pair.
+
+The report is filed for the ONE series of the pair that was open at the leave,
+and refused with 403 otherwise. Each course has a pair of players of its own
+in one shared schema; every row's time is counted back from the DATABASE's
+clock. A course returns the answer's status, the series a dc_events row was
+written for, and the leaver's ranked_dc_count.
+
+Two courses let another session commit between the route's two asks. They act
+inside the service-account check that follows the choice of the series, where
+the route holds no row lock yet.
+
+LADDER_TEST_PG_DSN names the database; without it the cases FAIL (the gate of
+test_title_ladder_hooks_live.py, whose schema builder this file shares).
+"""
+
+import asyncio
+import datetime as dt
+import time
+import uuid
+
+import pytest
+from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
+
+import main
+import test_title_ladder_hooks_live as live
+
+STEAM_BASE = 76561190040700000
+MINUTE, HOUR, DAY = 60, 3600, 86400
+
+
+class Pair:
+    """Two players: `a` reports, `b` left."""
+
+    def __init__(self, sm, steams, ids):
+        self.sm = sm
+        self.steam_a, self.steam_b = steams
+        self.a, self.b = (ids[s] for s in steams)
+
+    async def series(self, *, issued, seen=None, ended=None, invalidated=None,
+                     reason=None, granted=True, tournament=False):
+        """A series of the pair with its grants. Every time is seconds before
+        now, by the database's clock. Three points were scored, so the
+        evidence rule is satisfied."""
+        async with self.sm() as db:
+            now = (await db.execute(text("SELECT clock_timestamp()"))).scalar_one()
+
+            def ago(s):
+                return now - dt.timedelta(seconds=s)
+            status = ("completed" if ended is not None
+                      else "abandoned" if invalidated is not None else "active")
+            row = {"id": uuid.uuid4(), "player1_id": self.a, "player2_id": self.b,
+                   "status": status, "created_at": ago(issued),
+                   "last_activity_at": ago(issued if seen is None else seen),
+                   "live_p1_points": 2, "live_p2_points": 1, "is_tournament": tournament}
+            if ended is not None:
+                row["completed_at"] = ago(ended)
+            if invalidated is not None:
+                row.update(invalidated_at=ago(invalidated), invalidation_reason=reason)
+            await live._insert(db, "ranked_series", row)
+            if granted:
+                await self.grant(db, row["id"], ago(issued), ago(issued if seen is None else seen))
+            await db.commit()
+        return row["id"]
+
+    async def grant(self, db, sid, issued_at, last_seen_at):
+        await db.execute(text(
+            "INSERT INTO series_dc_grants"
+            " (holder_id, counterparty_id, series_id, issued_at, last_seen_at)"
+            " VALUES (:a, :b, :s, :i, :l), (:b, :a, :s, :i, :l)"),
+            {"a": self.a, "b": self.b, "s": sid, "i": issued_at, "l": last_seen_at})
+
+    async def report(self, ago=None, series=None):
+        """(status code, the answer or the refusal's text)."""
+        async with self.sm() as db:
+            try:
+                kw = {} if ago is None else {"seen_ago_s": str(ago)}
+                body = await main.report_disconnect(
+                    live._FakeRequest(), self.steam_a, self.steam_b,
+                    None if series is None else str(series), db, **kw)
+                return 200, body["status"]
+            except main.HTTPException as ex:
+                return ex.status_code, ex.detail
+
+    async def counted(self):
+        """(the series a leave of `b` is filed for, `b`'s count)."""
+        async with self.sm() as db:
+            rows = (await db.execute(text(
+                "SELECT series_id FROM dc_events WHERE disconnected_player_id = :b"
+                "  ORDER BY id"), {"b": self.b})).scalars().all()
+            n = (await db.execute(text(
+                "SELECT COALESCE(ranked_dc_count, 0) FROM players WHERE id = :b"),
+                {"b": self.b})).scalar_one()
+        return [str(r) for r in rows], n
+
+
+NOT_ONE = (403, "no single series of this pair was open at the leave")
+NOTHING = ([], 0)
+
+
+@pytest.fixture(scope="module")
+def world():
+    """One schema for the file. `world(course)` runs one course on a new pair."""
+    live._require_live_pg()
+    from soft_check_standin import SoftCheckStandIn
+
+    async def _admit(*_a, **_k):
+        return True
+
+    loop = asyncio.new_event_loop()
+    case = live._case()
+    made = iter(range(1, 1000))
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(main, "_check_steam_session", SoftCheckStandIn())
+        mp.setattr(main, "_strict_steam_session_ok", _admit)
+        mp.delenv("DC_REQUIRE_VERIFIED_SEAT", raising=False)
+        schema, sm = loop.run_until_complete(case.__aenter__())
+
+        async def _pair():
+            steams = [str(STEAM_BASE + next(made)) for _ in range(2)]
+            return Pair(sm, steams, await live._seed(sm, wear={}, plain=tuple(steams)))
+
+        def run(course):
+            async def _go():
+                return await course(await _pair())
+            return loop.run_until_complete(_go())
+        run.schema, run.pair = schema, _pair
+        try:
+            yield run
+        finally:
+            loop.run_until_complete(case.__aexit__(None, None, None))
+            loop.close()
+
+
+# -- the courses of the order -------------------------------------------------
+
+def test_a_report_sent_forty_minutes_later_is_counted_once_for_its_series(world):
+    async def course(p):
+        await p.series(issued=7 * DAY, ended=7 * DAY - HOUR)
+        sid = await p.series(issued=60 * MINUTE, seen=55 * MINUTE)
+        first = await p.report(ago=40 * MINUTE)
+        again = await p.report(ago=41 * MINUTE)
+        return sid, first, again, await p.counted()
+    sid, first, again, counted = world(course)
+    assert first == (200, "recorded")
+    assert again == (200, "already_recorded")
+    assert counted == ([str(sid)], 1)
+
+
+def test_a_leave_of_a_sitting_that_a_new_one_replaced_is_counted_nowhere(world):
+    """The control on the same state: a report without the value is filed for
+    the running series, in which nobody left."""
+    async def course(p):
+        await p.series(issued=60 * MINUTE, invalidated=10 * MINUTE,
+                       reason=main.PRUNE_REASON_NO_MATCH)
+        new = await p.series(issued=5 * MINUTE)
+        aged = await p.report(ago=40 * MINUTE)
+        after = await p.counted()
+        plain = await p.report()
+        return new, aged, after, plain, await p.counted()
+    new, aged, after, plain, control = world(course)
+    assert aged == NOT_ONE
+    assert after == NOTHING
+    assert plain == (200, "recorded") and control == ([str(new)], 1)
+
+
+def test_the_same_series_resumed_since_is_counted_beside_many_old_ones(world):
+    async def course(p):
+        for week in range(1, 6):
+            await p.series(issued=week * 7 * DAY, ended=week * 7 * DAY - HOUR)
+        sid = await p.series(issued=3 * HOUR, seen=2 * MINUTE)
+        return sid, await p.report(ago=40 * MINUTE), await p.counted()
+    sid, answer, counted = world(course)
+    assert answer == (200, "recorded")
+    assert counted == ([str(sid)], 1)
+
+
+def test_a_game_whose_series_was_never_granted_is_not_counted_on_last_weeks(world):
+    """This game's own request for a series failed, so the pair's newest grant
+    is the finished series of last week. The control on the same state: the
+    single try without the value counts the leave there."""
+    async def course(p):
+        old = await p.series(issued=7 * DAY, ended=7 * DAY - HOUR)
+        aged = await p.report(ago=40 * MINUTE)
+        after = await p.counted()
+        plain = await p.report()
+        return old, aged, after, plain, await p.counted()
+    old, aged, after, plain, control = world(course)
+    assert aged == NOT_ONE
+    assert after == NOTHING
+    assert plain == (200, "recorded") and control == ([str(old)], 1)
+
+
+def test_two_series_open_at_the_leave_are_one_too_many(world):
+    """The first was resumed after the second had begun, so the pair had not
+    moved on from either."""
+    async def course(p):
+        await p.series(issued=3 * HOUR, seen=50 * MINUTE)
+        await p.series(issued=60 * MINUTE)
+        return await p.report(ago=40 * MINUTE), await p.counted()
+    assert world(course) == (NOT_ONE, NOTHING)
+
+
+def test_a_series_broken_off_before_the_next_one_is_not_open_at_a_later_leave(world):
+    """An evening of two leaves: the first series was left in its first game
+    and nobody closed it; half an hour later the pair met again, and that
+    game was left too."""
+    async def course(p):
+        first = await p.series(issued=41 * MINUTE)
+        second = await p.series(issued=11 * MINUTE)
+        return first, second, await p.report(ago=1 * MINUTE), await p.counted()
+    _first, second, answer, counted = world(course)
+    assert answer == (200, "recorded")
+    assert counted == ([str(second)], 1)
+
+
+def test_a_forfeited_tournament_series_does_not_stand_beside_every_later_one(world):
+    """It stays active for good, with both of its ends empty."""
+    async def course(p):
+        await p.series(issued=30 * DAY, tournament=True)
+        sid = await p.series(issued=60 * MINUTE)
+        return sid, await p.report(ago=40 * MINUTE), await p.counted()
+    sid, answer, counted = world(course)
+    assert answer == (200, "recorded")
+    assert counted == ([str(sid)], 1)
+
+
+def test_a_pair_without_any_grant_is_not_guessed_about(world):
+    async def course(p):
+        await p.series(issued=60 * MINUTE, granted=False)
+        return await p.report(ago=40 * MINUTE), await p.counted()
+    assert world(course) == (NOT_ONE, NOTHING)
+
+
+@pytest.mark.parametrize("wrong_by", [-5, 0, 5])
+def test_an_age_a_few_seconds_wrong_gives_the_same_answer(world, wrong_by):
+    """The leave came 3 s after the series was issued. An age 5 s too old puts
+    it 2 s before the issue."""
+    async def course(p):
+        sid = await p.series(issued=40 * MINUTE + 3)
+        return sid, await p.report(ago=40 * MINUTE + wrong_by), await p.counted()
+    sid, answer, counted = world(course)
+    assert answer == (200, "recorded")
+    assert counted == ([str(sid)], 1)
+
+
+def test_a_leave_well_before_the_series_was_issued_is_not_its(world):
+    """The control of the test above: the tolerance ends."""
+    async def course(p):
+        await p.series(issued=40 * MINUTE)
+        return await p.report(ago=41 * MINUTE), await p.counted()
+    assert world(course) == (NOT_ONE, NOTHING)
+
+
+def test_a_series_that_ended_after_the_leave_was_open_at_it(world):
+    async def course(p):
+        sid = await p.series(issued=60 * MINUTE, ended=20 * MINUTE)
+        return sid, await p.report(ago=40 * MINUTE), await p.counted()
+    sid, answer, counted = world(course)
+    assert answer == (200, "recorded") and counted == ([str(sid)], 1)
+
+
+def test_a_series_that_ended_a_moment_after_the_leave_was_open_at_it(world):
+    """The end came 2 s after the leave, and the age is 3 s too small: the
+    moment worked out lies 1 s behind the end."""
+    async def course(p):
+        sid = await p.series(issued=60 * MINUTE, ended=40 * MINUTE - 2)
+        return sid, await p.report(ago=40 * MINUTE - 3), await p.counted()
+    sid, answer, counted = world(course)
+    assert answer == (200, "recorded") and counted == ([str(sid)], 1)
+
+
+def test_the_word_for_no_series_counts_only_beside_an_age(world):
+    """Alone it is a malformed id, as it is to a server that does not know it:
+    such a report is dropped by its client and not filed by a guess."""
+    async def course(p):
+        sid = await p.series(issued=60 * MINUTE)
+        alone = await p.report(series=main.DC_AT_LEAVE_SERIES)
+        before = await p.counted()
+        return sid, alone, before, await p.report(ago=40 * MINUTE, series="at-leave"), await p.counted()
+    sid, alone, before, aged, counted = world(course)
+    assert alone == (400, "invalid series id") and before == NOTHING
+    assert aged == (200, "recorded") and counted == ([str(sid)], 1)
+
+
+def test_the_moment_is_the_databases_and_not_the_api_clocks(world, monkeypatch):
+    """The api container's clock two hours ahead: by it the series of the test
+    above would have ended before the leave."""
+    class _Ahead(dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return dt.datetime.now(tz) + dt.timedelta(hours=2)
+
+    async def course(p):
+        sid = await p.series(issued=60 * MINUTE, ended=20 * MINUTE)
+        monkeypatch.setattr(main, "datetime", _Ahead)
+        return sid, await p.report(ago=40 * MINUTE), await p.counted()
+    sid, answer, counted = world(course)
+    assert answer == (200, "recorded") and counted == ([str(sid)], 1)
+
+
+def test_a_named_series_that_holds_is_judged_as_without_the_value(world):
+    """A day old by its age, the series an hour: read, this would be a 403."""
+    async def course(p):
+        sid = await p.series(issued=60 * MINUTE)
+        return sid, await p.report(ago=DAY, series=sid), await p.counted()
+    sid, answer, counted = world(course)
+    assert answer == (200, "recorded") and counted == ([str(sid)], 1)
+
+
+def test_a_named_series_of_another_pair_leaves_the_judgement_to_the_age(world):
+    """A name that does not hold is no name. The leave is counted for the
+    pair's own series that was open then; where only last week's finished one
+    stands, it is refused, though that is the pair's newest grant."""
+    async def course(p):
+        other, late = await world.pair(), await world.pair()
+        foreign = await other.series(issued=60 * MINUTE)
+        await p.series(issued=7 * DAY, ended=7 * DAY - HOUR)
+        sid = await p.series(issued=60 * MINUTE)
+        await late.series(issued=7 * DAY, ended=7 * DAY - HOUR)
+        return (sid, await p.report(ago=40 * MINUTE, series=foreign), await p.counted(),
+                await late.report(ago=40 * MINUTE, series=foreign), await late.counted(),
+                await other.counted())
+    sid, mine, counted, refused, late, other = world(course)
+    assert mine == (200, "recorded") and counted == ([str(sid)], 1)
+    assert refused == NOT_ONE and late == NOTHING
+    assert other == NOTHING
+
+
+# -- what is committed between the two asks -----------------------------------
+
+def _between_the_asks(monkeypatch, action):
+    """Run `action` once, right after the route chose its series."""
+    real, done = main._assert_no_service_subject, []
+
+    async def _spy(db, affected_player_ids=(), affected_steam_ids=()):
+        await real(db, affected_player_ids, affected_steam_ids)
+        if affected_player_ids and not done:
+            done.append(1)
+            await action()
+    monkeypatch.setattr(main, "_assert_no_service_subject", _spy)
+    return done
+
+
+class _Deadlock(Exception):
+    sqlstate = "40P01"
+
+
+@pytest.mark.parametrize("deadlock", [False, True])
+def test_every_ask_of_one_report_judges_the_same_moment(world, monkeypatch, deadlock):
+    """The two asks of one attempt judge one value, to the microsecond. An
+    attempt that follows a deadlock reads the clock anew and takes off what
+    has passed since the request arrived: here an hour of the process's clock,
+    in which the database's hardly moved, so its moment lies an hour earlier.
+    The series ends in between; it was open at the leave."""
+    passed, moments = [0.0], []
+
+    class _Clock:
+        def __getattr__(self, name):
+            return getattr(time, name)
+
+        def monotonic(self):
+            return time.monotonic() + passed[0]
+    monkeypatch.setattr(main, "time", _Clock())
+    ask = main._dc_series_open_at
+
+    async def _heard(db, reporter_id, disconnected_id, left_at):
+        moments.append(left_at)
+        return await ask(db, reporter_id, disconnected_id, left_at)
+    monkeypatch.setattr(main, "_dc_series_open_at", _heard)
+
+    async def course(p):
+        sid = await p.series(issued=3 * HOUR)
+
+        async def end_it():
+            async with p.sm() as db:
+                await db.execute(text(
+                    "UPDATE ranked_series SET status = 'completed',"
+                    " completed_at = clock_timestamp() WHERE id = :s"), {"s": sid})
+                await db.commit()
+            if deadlock:
+                passed[0] = float(HOUR)
+                raise DBAPIError("SELECT 1", {}, _Deadlock("deadlock detected"))
+        done = _between_the_asks(monkeypatch, end_it)
+        return sid, await p.report(ago=0), done, await p.counted()
+    sid, answer, done, counted = world(course)
+    assert done == [1]
+    assert answer == (200, "recorded") and counted == ([str(sid)], 1)
+    assert len(moments) == (3 if deadlock else 2)
+    assert moments[-1] == moments[-2]
+    if deadlock:
+        assert abs((moments[0] - moments[1]).total_seconds() - HOUR) < 60
+
+
+def test_a_grant_committed_since_the_first_ask_is_seen_under_the_pairs_lock(world, monkeypatch):
+    """A second sitting whose transaction began before the leave is committed
+    after the first ask. Its grant is older than the resumed series' own, so
+    the newest grant is unchanged and only the second ask can see that two
+    were open. The count is given back."""
+    async def course(p):
+        await p.series(issued=3 * HOUR, seen=1 * MINUTE)
+
+        async def commit_another():
+            await p.series(issued=50 * MINUTE)
+        done = _between_the_asks(monkeypatch, commit_another)
+        return await p.report(ago=40 * MINUTE), done, await p.counted()
+    answer, done, counted = world(course)
+    assert done == [1]
+    assert answer == NOT_ONE and counted == NOTHING
+
+
+# -- the wire -----------------------------------------------------------------
+
+def test_the_route_reads_the_value_from_the_query(world):
+    async def course(p):
+        sid = await p.series(issued=60 * MINUTE)
+        base = {"reporter_steam_id": p.steam_a, "disconnected_steam_id": p.steam_b}
+        out = []
+        async with live._app(world.schema) as client:
+            for raw in ("-1", "1.5", "86401", "", "2400"):
+                r = await client.post("/api/v1/report-disconnect", params=dict(base, seen_ago_s=raw))
+                out.append((r.status_code, r.json().get("detail") or r.json().get("status")))
+                if raw == "":
+                    before = await p.counted()
+        return sid, out, before, await p.counted()
+    sid, out, before, counted = world(course)
+    assert out[:4] == [(400, "invalid seen_ago_s")] * 4 and before == NOTHING
+    assert out[4] == (200, "recorded") and counted == ([str(sid)], 1)
+
+
+# -- the poll that forms the pair ---------------------------------------------
+
+def test_a_pair_formed_in_this_very_poll_says_not_ready(world):
+    async def course(p):
+        async with p.sm() as db:
+            for pid, steam in ((p.a, p.steam_a), (p.b, p.steam_b)):
+                await live._insert(db, "ranked_queue", {
+                    "player_id": pid, "steam_id": steam, "display_name": steam,
+                    "rating": 1500.0, "rating_deviation": 350.0, "status": "searching",
+                    "region": "us", "ready": False, "ranked_only": False,
+                    "joined_at": None, "last_polled": None})   # None: NOW()
+            await db.commit()
+
+        async def poll(steam):
+            async with p.sm() as db:
+                r = await main.queue_poll(steam, live._FakeRequest(), db)
+                return r.status, r.my_ready, r.opponent_ready
+        formed = await poll(p.steam_a)
+        async with p.sm() as db:
+            await db.execute(text("UPDATE ranked_queue SET ready = TRUE WHERE player_id = :a"),
+                             {"a": p.a})
+            await db.commit()
+        return formed, await poll(p.steam_a), await poll(p.steam_b)
+    formed, mine, theirs = world(course)
+    assert formed == ("matched", False, False)
+    assert mine == ("matched", True, False)
+    assert theirs == ("matched", False, True)

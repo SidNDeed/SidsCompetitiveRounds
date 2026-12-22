@@ -35,7 +35,7 @@ A1_SPANS = (
     ('main.py', 20803, '_region_current', 33),
     ('main.py', 20815, '_region_volumes', 113),
     ('main.py', 20837, '_group_region', 706),
-    ('main.py', 22223, 'queue_poll', 2650),
+    ('main.py', 22223, 'queue_poll', 2670),  # TWO-SHORT-1V1: my_ready on the four returns that carry opponent_ready (3 * 6 + 2 = +20)
     ('main.py', 31440, '_bet_fighter_tax', 88),
     ('main.py', 31459, '_credit_bet_fighter_tax', 129),  # MDPL class C: the lane's count at 1b1ecbe6 (+16)
     ('main.py', 31489, '_credit_team_bet_fighter_tax', 125),  # MDPL class C: the lane's count at 1b1ecbe6 (+10)
@@ -91,7 +91,7 @@ A1_SPANS = (
 )
 
 
-A1_NODES = 20572  # MDPL class C: 20183 + 100, the five spans' lane nodes, + 209, the three helpers' spans (26 + 47 + 136), + 26 (team_queue_poll's peer count check) + 54 (QCLOSE-1 item 7, _ffa_queue_poll_inner)
+A1_NODES = 20592  # MDPL class C: 20183 + 100, the five spans' lane nodes, + 209, the three helpers' spans (26 + 47 + 136), + 26 (team_queue_poll's peer count check) + 54 (QCLOSE-1 item 7, _ffa_queue_poll_inner) + 20 (TWO-SHORT-1V1, queue_poll's my_ready)
 
 
 A1_SHAPES = frozenset({
@@ -759,6 +759,7 @@ A1_SHAPES = frozenset({
     "Call.keywords>keyword(arg='my_pid',value=Name)",  # main.py:22569
     "Call.keywords>keyword(arg='my_pid',value=Subscript)",  # main.py:59980
     "Call.keywords>keyword(arg='my_ready',value=Call)",  # main.py:55651
+    "Call.keywords>keyword(arg='my_ready',value=Constant)",  # main.py:22896 TWO-SHORT-1V1: a pair formed in this poll, no seat has pressed Ready
     "Call.keywords>keyword(arg='now',value=Call)",  # main.py:20905
     "Call.keywords>keyword(arg='now',value=Name)",  # main.py:57823
     "Call.keywords>keyword(arg='only',value=Constant)",  # main.py:22789
@@ -816,7 +817,7 @@ A1_SHAPES = frozenset({
     "Call.keywords>keyword(arg='room_region',value=Name)",  # main.py:55649
     "Call.keywords>keyword(arg='rules',value=Call)",  # main.py:22682
     "Call.keywords>keyword(arg='rules',value=Name)",  # main.py:22575
-    "Call.keywords>keyword(arg='rules_prop',value=Call)",  # main.py:22683
+    "Call.keywords>keyword(arg='rules_prop',value=Call)",  # main.py:22693
     "Call.keywords>keyword(arg='seconds',value=Name)",  # main.py:22416
     "Call.keywords>keyword(arg='separators',value=Tuple)",  # main.py:62588
     "Call.keywords>keyword(arg='series_id',value=Call)",  # main.py:22677
@@ -1678,7 +1679,7 @@ A1_SHAPES = frozenset({
     'keyword.value>Call(func=Name,args=[BoolOp],keywords=[])',  # main.py:55426
     'keyword.value>Call(func=Name,args=[Call],keywords=[])',  # main.py:55420
     'keyword.value>Call(func=Name,args=[Constant|Name],keywords=[])',  # main.py:22682
-    'keyword.value>Call(func=Name,args=[Name],keywords=[])',  # main.py:22683
+    'keyword.value>Call(func=Name,args=[Name],keywords=[])',  # main.py:22693
     'keyword.value>Call(func=Name,args=[Name|Subscript],keywords=[])',  # main.py:59970
     'keyword.value>Call(func=Name,args=[Subscript],keywords=[])',  # main.py:55344
     'keyword.value>Compare(left=Name,ops=[Is],comparators=[Constant])',  # main.py:22915
@@ -4338,6 +4339,7 @@ A1_POSITIONS = frozenset({
     ('False', 'const', 'queue_poll', ('body[24]', 'body[9]', 'body[9]', 'test', 'comparators[0]')),
     ('False', 'const', 'queue_poll', ('body[28]', 'body[19]', 'test', 'comparators[0]')),
     ('False', 'const', 'queue_poll', ('body[28]', 'body[21]', 'value', 'keywords[5]', 'value')),
+    ('False', 'const', 'queue_poll', ('body[28]', 'body[21]', 'value', 'keywords[6]', 'value')),
     ('False', 'const', 'team_queue_poll', ('body[18]', 'body[3]', 'value')),
     ('False', 'const', 'team_queue_poll', ('body[19]', 'body[11]', 'body[5]', 'value', 'keywords[8]', 'value', 'args[0]', 'values[1]')),
     ('False', 'const', 'team_queue_poll', ('body[19]', 'body[14]', 'body[1]', 'body[12]', 'test', 'comparators[0]')),
@@ -5547,7 +5549,7 @@ A1_ORDERS = frozenset({
     ('637f5f6b11b92711', 'order', '_ffa_queue_poll_inner', ('body[33]', 'body[6]', 'body[3]')),
     ('639334b4bb1bb8f3', 'order', 'ovt_queue_poll', ('body[21]', 'body[13]')),
     ('63b3468e0e932972', 'order', '_team_relock_existing_series', ('body[7]',)),
-    ('63d118cf8c1889a6', 'order', 'queue_poll', ('body[24]', 'body[10]', 'body[5]')),
+    ('b6d92048938c8254', 'order', 'queue_poll', ('body[24]', 'body[10]', 'body[5]')),
     ('63e2390d50e6aa40', 'order', '_latch_sql', ('body[0]',)),
     ('63fafd90bb41b7a5', 'order', 'ovt_queue_poll', ('body[16]', 'body[1]')),
     ('644dfb44f5c651c8', 'order', '_group_region', ('body[2]', 'body[5]', 'body[1]', 'body[0]', 'handlers[0]', 'body[0]')),
@@ -5691,7 +5693,7 @@ A1_ORDERS = frozenset({
     ('8036d16d98649b98', 'order', '_reconcile_team_series_bets', ('body[1]', 'body[0]', 'body[3]')),
     ('8041ecda31276bec', 'order', '_rules_for_queue_match', ('body[3]',)),
     ('8079878614c822d8', 'order', '_group_region', ('body[2]', 'body[3]', 'body[2]')),
-    ('80b96236d696c06a', 'order', 'queue_poll', ('body[24]', 'body[12]')),
+    ('c2d7d01c289b6d9a', 'order', 'queue_poll', ('body[24]', 'body[12]')),
     ('810d8e72f1a15705', 'order', '_ffa_queue_poll_inner', ('body[34]', 'body[1]')),
     ('8162f92d0239df4b', 'order', '_ffa_queue_poll_inner', ('body[13]', 'body[6]')),
     ('8168a16f5b649dac', 'order', 'queue_poll', ('body[24]', 'body[3]', 'body[0]')),
@@ -5801,7 +5803,7 @@ A1_ORDERS = frozenset({
     ('96b1a78d06a40241', 'order', '_ffa_queue_poll_inner', ('body[21]',)),
     ('96bb3a520e7f7e57', 'order', '_ffa_roster_clears_proximity_floor', ('body[1]',)),
     ('975a27cc6eca7ea8', 'order', '_ffa_queue_poll_inner', ('body[30]',)),
-    ('97d424f4b4e3c6ce', 'order', 'queue_poll', ('body[28]', 'body[21]')),
+    ('4afe5454a753bfb5', 'order', 'queue_poll', ('body[28]', 'body[21]')),
     ('97ea4c26d2ae1062', 'order', 'ovt_queue_poll', ('body[16]', 'body[9]', 'body[2]', 'body[0]')),
     ('9812fffd17b6165d', 'order', '_group_region', ('body[2]', 'body[8]')),
     ('981e34c1f1f869ed', 'order', '_team_series_resumable', ('body[3]',)),
@@ -5831,7 +5833,7 @@ A1_ORDERS = frozenset({
     ('9d5bb1ece11143b8', 'order', 'queue_poll', ('body[23]',)),
     ('9da2dd160723efc1', 'order', 'ovt_queue_poll', ('body[16]', 'body[11]', 'body[3]')),
     ('9dab07ea32f8273e', 'order', '_clean_map', ()),
-    ('9de56f351c13893f', 'order', 'queue_poll', ('body[24]', 'body[9]', 'body[14]')),
+    ('04c23af3f9ade92f', 'order', 'queue_poll', ('body[24]', 'body[9]', 'body[14]')),
     ('9df6827a93cfaabd', 'order', '_group_region', ('body[2]', 'handlers[0]', 'body[0]')),
     ('9dfdc15a38a6e26c', 'order', '_stamp_team_series_colors', ()),
     ('9e11a85977e0c12d', 'order', '_asm_sqlstate', ('body[4]',)),

@@ -1674,6 +1674,12 @@ class QueuePollResponse(BaseModel):
     opponent_name: str | None = None
     opponent_rating: float | None = None
     opponent_ready: bool = False
+    # Whether the server holds THIS player as ready, from the row the same
+    # poll read under its lock (false in the poll that forms the pair: it has
+    # just written the row so). Set in `matched` and `ready_join`; null in
+    # every other status, where there is no match to be ready for. A client
+    # that finds it missing or null was not told and keeps what it shows.
+    my_ready: bool | None = None
     room_name: str | None = None
     photon_region: str | None = None
     # Pre-created ranked_series id (ready_join only) — lets the poll-path client
