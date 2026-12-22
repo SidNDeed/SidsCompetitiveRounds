@@ -755,6 +755,7 @@ FROZEN = {'api/admin_evidence.py': [('import', 'from sqlalchemy import text'),
                   '    '),
                  ('dsntext',
                   "Take the pair's current-series row lock at the top of a match report.\n"
+                  '    Returns that series, or None when the pair has none.\n'
                   '\n'
                   '    Lock-only: the authoritative load happens later in the report, and holding\n'
                   '    the row means it cannot change underneath that load. Taking it here, the\n'
