@@ -139,6 +139,9 @@ namespace CompetitiveRounds
         /// held departure is suppressed whichever of the prefix and the leave
         /// callback runs first, even after the hold ended.</summary>
         private static readonly HashSet<int> _held = new HashSet<int>();
+        /// <summary>The room and game of the drop that ended on this client;
+        /// kept until the room is left (TeamHoldRules.EndRuns).</summary>
+        private static string _endedRoom, _endedG;
 
         /// <summary>The state at the last boundary this client passed (S3
         /// step 7): the scoreboard and every slot's deck at that point start.</summary>
@@ -206,6 +209,7 @@ namespace CompetitiveRounds
             try
             {
                 if (!TeamHoldRules.Flagged(TeamHoldWriter.CurrentRoom())) return false;
+                if (EndRuns(p)) return true;
                 return TeamHoldRules.HoldGate.DecideOnce(p.ActorNumber, () => Read(p));
             }
             catch { return false; }
@@ -239,6 +243,12 @@ namespace CompetitiveRounds
                     OnSecondDeparture(p);
                     return true;
                 }
+                if (EndRuns(p))
+                {
+                    _held.Add(p.ActorNumber);
+                    Plugin.Log.LogInfo(TAG + " departure after the end actor=" + p.ActorNumber.ToString(CultureInfo.InvariantCulture));
+                    return true;
+                }
                 if (!Classify(p)) return false;
                 _held.Add(p.ActorNumber);
                 // The cascade prefix suppresses on the same memo, so from here
@@ -270,9 +280,19 @@ namespace CompetitiveRounds
         internal static bool HoldsAnother(Photon.Realtime.Player p)
         {
             if (p != null && _held.Contains(p.ActorNumber)) return true;
+            if (EndRuns(p)) return true;
             var c = _cut;
             return c != null && p != null && p.ActorNumber != c.Actor && !RoomActors.IsSpectatorReplicated(p)
                    && string.Equals(TeamHoldWriter.CurrentRoom(), c.Room, StringComparison.Ordinal);
+        }
+
+        /// <summary>A fighter leaving after a drop of the running game ended
+        /// here: that end is already under way.</summary>
+        private static bool EndRuns(Photon.Realtime.Player p)
+        {
+            return p != null && _endedRoom != null
+                   && TeamHoldRules.EndRuns(_endedRoom, _endedG, TeamHoldWriter.CurrentRoom(),
+                                            TeamHoldWriter.RoomProp(TeamHoldRules.KEY_TGID), !RoomActors.IsSpectatorReplicated(p));
         }
 
         /// <summary>The drop cut (S1 step 7): every input the outcome of today
@@ -319,6 +339,11 @@ namespace CompetitiveRounds
         private static void OnSecondDeparture(Photon.Realtime.Player p)
         {
             Plugin.Log.LogInfo(TAG + " second departure actor=" + (p != null ? p.ActorNumber.ToString(CultureInfo.InvariantCulture) : "?"));
+            // The master's end of the first drop may have arrived in this same
+            // frame: then that is what ended it, not this leave.
+            bool told = false;
+            try { told = TeamHoldLoop.EndIfTold(); } catch { }
+            if (told) return;
             try { TeamHoldLoop.EndLocal(Time.unscaledTime, null, "second_departure"); } catch { }
         }
 
@@ -330,6 +355,8 @@ namespace CompetitiveRounds
             var cut = _cut;
             if (cut == null) return;
             _cut = null;
+            _endedRoom = cut.Room;
+            _endedG = cut.G;
             TeamHoldLoop.NoteEnded(cut, reason == "second_departure");
             Plugin.Log.LogInfo(TAG + " ended reason=" + (reason ?? "") + " slot=" + cut.Slot.ToString(CultureInfo.InvariantCulture)
                 + " g=" + (cut.G ?? ""));
@@ -392,6 +419,7 @@ namespace CompetitiveRounds
         {
             _cut = null;
             _purged = _resolved = false;
+            _endedRoom = _endedG = null;
             _held.Clear();
             _bNames.Clear();
             _bR0 = _bR1 = _bP0 = _bP1 = 0;
@@ -430,6 +458,51 @@ namespace CompetitiveRounds
         /// <summary>Holds this client has ended or released ("{G}:{slot}"): a
         /// cr_th still naming one of them no longer fences this client.</summary>
         private static readonly HashSet<string> _ended = new HashSet<string>(StringComparer.Ordinal);
+
+        /// <summary>What the property events told about cr_th, with their
+        /// sender (TeamHoldRules.ToldEnd).</summary>
+        private static readonly TeamHoldRules.ToldEnd _told = new TeamHoldRules.ToldEnd();
+        private static bool _hooked;
+
+        private static void Hook()
+        {
+            if (_hooked || PhotonNetwork.NetworkingClient == null) return;
+            PhotonNetwork.NetworkingClient.EventReceived += OnEvent;
+            _hooked = true;
+        }
+
+        /// <summary>Every property event of a flagged room that carries cr_th
+        /// as a room key: its value, its sender and the master of this moment.
+        /// One log line each; a hold writes a handful of values.</summary>
+        private static void OnEvent(EventData e)
+        {
+            try
+            {
+                if (e == null || e.Code != Photon.Realtime.EventCode.PropertiesChanged) return;
+                var target = e[Photon.Realtime.ParameterCode.TargetActorNr];
+                if (target is int && (int)target != 0) return;   // a player's keys
+                var props = e[Photon.Realtime.ParameterCode.Properties] as Hashtable;
+                if (props == null || !props.ContainsKey(TeamHoldRules.KEY_TH) || !TeamHoldRules.Flagged(TeamHoldWriter.CurrentRoom())) return;
+                string th = props[TeamHoldRules.KEY_TH] as string;
+                var m = PhotonNetwork.MasterClient;
+                int master = m != null ? m.ActorNumber : -1;
+                _told.Note(th, e.Sender, master);
+                Plugin.Log.LogInfo(TeamHold.TAG + " room value " + (th ?? "") + " sender=" + e.Sender.ToString(CultureInfo.InvariantCulture)
+                    + " master=" + master.ToString(CultureInfo.InvariantCulture));
+            }
+            catch { }
+        }
+
+        /// <summary>Ends this client's wait when the master told the end of
+        /// its drop. Asked in every frame of a wait, and first of all when
+        /// another fighter leaves.</summary>
+        internal static bool EndIfTold()
+        {
+            var cut = TeamHold.Cut;
+            if (cut == null || !_told.Ends(cut.G, cut.Slot)) return false;
+            TeamHold.Expire("not_held");
+            return true;
+        }
 
         /// <summary>The boundary checkpoint this seat posts in every beat
         /// (S3 step 7); empty until a boundary has been recorded.</summary>
@@ -514,6 +587,7 @@ namespace CompetitiveRounds
             _endingCut = null;
             _thSent = null;
             _ended.Clear();
+            _told.Reset();
         }
 
         private static string HoldName(string g, int slot) { return (g ?? "") + ":" + slot.ToString(CultureInfo.InvariantCulture); }
@@ -539,6 +613,7 @@ namespace CompetitiveRounds
             string room = TeamHoldWriter.CurrentRoom();
             if (!TeamHoldRules.Flagged(room)) return;
             if (!string.Equals(room, _room, StringComparison.Ordinal)) { Reset(); _room = room; }
+            Hook();
             double now = Now;
             Beat(now, room);
             var cut = TeamHold.Cut;
@@ -559,6 +634,7 @@ namespace CompetitiveRounds
                 catch (Exception ex) { Plugin.Log.LogWarning(TeamHold.TAG + " writer error: " + ex.Message); EndLocal(now, null, "writer_error"); return; }
             }
             _wasMaster = master;
+            if (EndIfTold()) return;
 
             string thRaw = TeamHoldWriter.RoomProp(TeamHoldRules.KEY_TH);
             TeamHoldRules.HoldKey k;
@@ -570,7 +646,7 @@ namespace CompetitiveRounds
                 if (!string.Equals(thRaw, _obsTh, StringComparison.Ordinal)) { ForgetRead(); _obsTh = thRaw; }
                 if (k.State == 'p') _ceil.SawP(now);
                 else if (!string.IsNullOrEmpty(k.HoldId)) VerifyRead(now, k.HoldId);
-                var v = TeamHoldRules.Verify(k, _server);
+                var v = _told.Judge(thRaw, k, _server);
                 if (v == TeamHoldRules.Verdict.End) { EndLocal(now, k, "unverified_" + k.State); return; }
                 if (v == TeamHoldRules.Verdict.Act)
                 {
@@ -707,8 +783,9 @@ namespace CompetitiveRounds
             acts.AddRange(_writer.Tick(now));
             Perform(acts, cut);
             // A writer that ended for its own reason (a refusal, no answer,
-            // no signer) wrote x without a hold id, which no client can
-            // verify; this client expires at once rather than at its ceiling.
+            // no signer) wrote x without a hold id, which no server read can
+            // show; this client expires at once rather than at its ceiling,
+            // and the other seats as they receive that x (EndIfTold).
             var w = _writer;
             if (w != null && w.P == TeamHoldRules.Writer.Phase.Done && w.EndReason != null && TeamHold.Cut == cut)
                 TeamHold.Expire(w.EndReason);

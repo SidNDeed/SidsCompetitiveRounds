@@ -60,20 +60,28 @@ namespace CompetitiveRounds.Stage2Harness
         }
 
         /// <summary>A client's local end time under the ceilings, given the
-        /// room states it reads over time and its own server reads.</summary>
-        private static double ClientEnds(double dropAt, Func<double, R.HoldKey> room, Func<double, N.StateAnswer> server, double until)
+        /// room states it reads over time and its own server reads. Actor 2 is
+        /// the room's master; <paramref name="sender"/> names who sent the
+        /// value of a moment (the master when null).</summary>
+        private static double ClientEnds(double dropAt, Func<double, R.HoldKey> room, Func<double, N.StateAnswer> server, double until,
+                                         Func<double, int> sender = null)
         {
             var c = new R.Ceilings();
+            var told = new R.ToldEnd();
+            string last = null;
             c.SawP(dropAt);
             int n = (int)Math.Round((until - dropAt) * 10);
             for (int i = 0; i <= n; i++)
             {
                 double t = dropAt + i / 10.0;
                 var k = room(t);
+                string th = k != null ? k.Format() : null;
+                if (th != null && th != last) { told.Note(th, sender != null ? sender(t) : 2, 2); last = th; }
+                if (told.Ends("g-7", 1)) return t;
                 if (k != null)
                 {
                     if (k.State == 'p') c.SawP(t);
-                    var v = R.Verify(k, server(t));
+                    var v = told.Judge(th, k, server(t));
                     if (v == R.Verdict.End) return t;
                     if (v == R.Verdict.Act)
                     {
@@ -234,7 +242,8 @@ namespace CompetitiveRounds.Stage2Harness
                 Expect("none", R.FenceWaits(""), false)));
 
             // T2.9: an unbound transport, and an old box answering 404 to every
-            // hold route: the writer ends at once and every client by 10 s.
+            // hold route: the writer ends at once, and every client as it
+            // receives the writer's x.
             Add("t29_unbound_transport", () =>
             {
                 N.Send = null;
@@ -251,7 +260,7 @@ namespace CompetitiveRounds.Stage2Harness
                 R.HoldKey fk; R.TryParseHold(finalRoom, out fk);
                 double end = ClientEnds(0, t => fk, t => null, 60);
                 return All(Expect("writer x", rig.LastState(), 'x'), Expect("writer at once", rig.DoneAt, 0.0),
-                           Expect("client within 10 s", end >= 0 && end <= 10.05, true));
+                           Expect("client at once", end, 0.0));
             });
             Add("t29_old_box_404", () =>
             {
@@ -267,8 +276,124 @@ namespace CompetitiveRounds.Stage2Harness
                 R.HoldKey fk; R.TryParseHold(rig.Th[rig.Th.Count - 1], out fk);
                 double end = ClientEnds(0, t => fk, t => sa, 60);
                 return All(Expect("writer x", rig.LastState(), 'x'), Expect("state read", parsed, false),
-                           Expect("client within 10 s", end >= 0 && end <= 10.05, true));
+                           Expect("client at once", end, 0.0));
             });
+
+            // The end told without a hold id. The open is refused 0.2 s after
+            // the drop (held seats switched off): the master ends, and every
+            // other seat as it receives the x. The two values are the ones
+            // that v1.41.0 writes, and no server read shows the x.
+            Add("t2_told_end", () =>
+            {
+                var rig = new WriterRig();
+                rig.Run(0, rig.W.OnDrop(0, 1, 0, "g-7", 2, "req-7"));
+                rig.Run(0.2, rig.W.OnOpen(0.2, 200, new N.OpenAnswer { Opened = false, Reason = "switched_off" }));
+                R.HoldKey p, x;
+                R.TryParseHold(rig.Th[0], out p); R.TryParseHold(rig.Th[rig.Th.Count - 1], out x);
+                double end = ClientEnds(0, t => t < 0.2 ? p : x, t => null, 60);
+                return All(Expect("values", string.Join(" ", rig.Th), ":1:0:g-7:p:0:0:2:0 :1:0:g-7:x:1:0:2:0"),
+                           Expect("reason", rig.W.EndReason, "refused:switched_off"), Expect("master ends", rig.DoneAt, 0.2),
+                           Expect("another seat ends", end, 0.2), Expect("no server read shows it", R.Verify(x, null), R.Verdict.Inert));
+            });
+            // The master's x of another slot or another game says nothing.
+            Add("t2_told_other_drop", () =>
+            {
+                var t = new R.ToldEnd();
+                bool before = t.Ends("g-7", 1);
+                t.Note(Room('p', 0, "").Format(), 2, 2);
+                bool p = t.Ends("g-7", 1);
+                t.Note(Room('x', 1, "").Format(), 2, 2);
+                return All(Expect("nothing told", before, false), Expect("p", p, false), Expect("this drop", t.Ends("g-7", 1), true),
+                           Expect("another slot", t.Ends("g-7", 0), false), Expect("another game", t.Ends("g-8", 1), false),
+                           Expect("no game known", t.Ends(null, 1), false));
+            });
+            // An x from a seat that is not the master says nothing, also when
+            // its writer field holds the master's number (Room writes 2), and
+            // neither does one whose sender is not known: the ceiling ends the
+            // wait, as before the rule.
+            Add("t2_told_not_master", () =>
+            {
+                Func<double, R.HoldKey> room = t => t < 0.2 ? Room('p', 0, "") : Room('x', 1, "");
+                double other = ClientEnds(0, room, t => null, 60, t => t < 0.2 ? 2 : 4);
+                double unknown = ClientEnds(0, room, t => null, 60, t => t < 0.2 ? 2 : 0);
+                return All(Expect("writer field", room(1).Writer, 2), Expect("another seat's x", other >= 9.95 && other <= 10.05, true),
+                           Expect("no sender", unknown >= 9.95 && unknown <= 10.05, true));
+            });
+            // An o the server does not know: from another seat it is inert
+            // and the ceiling stays; from the master it ends the wait, and an
+            // o the server shows acts whoever sent it.
+            Add("t2_unknown_o_not_master", () =>
+            {
+                Func<double, R.HoldKey> room = t => t < 0.2 ? Room('p', 0, "") : Room('o', 1, "h9");
+                double other = ClientEnds(0, room, t => new N.StateAnswer(), 60, t => t < 0.2 ? 2 : 4);
+                double master = ClientEnds(0, room, t => new N.StateAnswer(), 60);
+                var shown = new R.ToldEnd(); shown.Note(Room('o', 1).Format(), 4, 2);
+                return All(Expect("another seat's o", other >= 9.95 && other <= 10.05, true), Expect("the master's o", master, 0.2),
+                           Expect("an o the server shows", shown.Judge(Room('o', 1).Format(), Room('o', 1), Server('o', 1)), R.Verdict.Act));
+            });
+            // The master sent a value with a hold id for this drop: the
+            // server's answer decides, whatever x comes after it.
+            Add("t2_told_after_id", () =>
+            {
+                var t = new R.ToldEnd();
+                t.Note(Room('o', 1).Format(), 2, 2); bool o = t.Ends("g-7", 1);
+                t.Note(Room('x', 2).Format(), 2, 2); bool withId = t.Ends("g-7", 1);
+                t.Note(Room('x', 3, "").Format(), 2, 2); bool bare = t.Ends("g-7", 1);
+                double server = ClientEnds(0, q => q < 1 ? Room('o', 1) : Room('x', 2), q => q < 3 ? Server('o', 1) : Server('x', 2), 60);
+                t.Reset();
+                t.Note(Room('x', 1, "").Format(), 2, 2);
+                return All(Expect("o", o, false), Expect("x with the id", withId, false), Expect("x without one after it", bare, false),
+                           Expect("ends by the server's answer", server, 3.0), Expect("after a new room", t.Ends("g-7", 1), true));
+            });
+            // The master changes inside the wait and the new one finds the
+            // hold closed: its x carries the first writer's number and counts,
+            // because the new master sent it; a late x of the first one does
+            // not. An x received while its sender was the master stays told
+            // when that master leaves in the same frame.
+            Add("t2_told_master_changed", () =>
+            {
+                var rig = new WriterRig { Answer = op => op == R.Writer.Op.GetByRoom ? Tuple.Create(200, (object)Server('x', 2)) : null };
+                rig.Run(0, rig.W.OnPromoted(0, Room('p', 0, ""), "req-8"));
+                string x = rig.Th[rig.Th.Count - 1];
+                var promoted = new R.ToldEnd(); promoted.Note(x, 3, 3);
+                var late = new R.ToldEnd(); late.Note(x, 2, 3);
+                return All(Expect("value", x, ":1:0:g-7:x:2:120:2:0"), Expect("sent by the new master", promoted.Ends("g-7", 1), true),
+                           Expect("late, by the old one", late.Ends("g-7", 1), false));
+            });
+            // After the end the seats leave one after the other. For the ones
+            // still there: no new hold (the classifier alone would open one
+            // each time), and one report for the whole room.
+            Add("t2_end_runs", () =>
+            {
+                var pin = TeamPin();
+                Func<R.DropCut, int> reports = c => R.ExpiryActions(c, null).Count(a => a == R.ExpiryOp.ReportPrompt || a == R.ExpiryOp.ReportFloor);
+                int posted = 0, opened = 0, wouldOpen = 0;
+                foreach (var kind in new[] { R.DcKind.StandDown, R.DcKind.Prompt, R.DcKind.Fallback })
+                    posted += reports(new R.DropCut { Mode = R.MODE_TEAM, Slot = 1, G = "g-7", Eligibility = kind });
+                foreach (int slot in new[] { 0, 2 })
+                {
+                    var i = Admitted(pin);
+                    i.Slot = slot; i.Uid = "100" + (slot + 1);
+                    i.Trd = R.TrdAppend("", "g-7", 1, 'h'); i.Th = Room('x', 1, "").Format();
+                    bool holds = R.HoldGate.Decide(i);
+                    if (holds) wouldOpen++;
+                    if (R.EndRuns("team_ab12", "g-7", "team_ab12", i.Tgid, true) || !holds) continue;
+                    opened++;
+                    posted += reports(new R.DropCut { Mode = R.MODE_TEAM, Slot = slot, G = "g-7", Eligibility = R.DcKind.Prompt });
+                }
+                return All(Expect("the classifier alone", wouldOpen, 2), Expect("new holds", opened, 0), Expect("reports", posted, 1),
+                           Expect("game over since", R.EndRuns("team_a", "g-7", "team_a", "g-7:g", true), true),
+                           Expect("spectator", R.EndRuns("team_a", "g-7", "team_a", "g-7:s", false), false),
+                           Expect("next game", R.EndRuns("team_a", "g-7", "team_a", "g-8:s", true), false),
+                           Expect("another room", R.EndRuns("team_a", "g-7", "team_b", "g-7:s", true), false),
+                           Expect("no end here", R.EndRuns(null, null, null, "g-7:s", true), false));
+            });
+            // The glue asks the rules: the property event is noted with its
+            // sender, the told end is looked at in every frame of a wait and
+            // before a second departure is given as the reason; every end
+            // leaves its mark, and a later departure meets it first.
+            Add("t2_told_wired", () => Expect("wired", Stage2Replay.TeamHoldLoop.ToldEndWired, true));
+            Add("t2_end_runs_wired", () => Expect("wired", Stage2Replay.TeamHoldLoop.EndRunsWired, true));
         }
     }
 }

@@ -134,6 +134,39 @@ MUTANTS = [
     ("M2.E", "K2", "rules", [
         ("if (server == null) return Verdict.Inert;", "if (server == null) server = new TeamHoldNet.StateAnswer();")],
      "t23_read_pending", "t23_verified_o"),
+    # K2, the end told without a hold id and what follows it (lane-added):
+    # one mutant a condition, then the glue that asks the rules.
+    ("M2.T1", "K2", "rules", [
+        ("else if (k.State == 'x' && _withId != drop) _told = drop;", "")],
+     "t2_told_end", "t23_verified_o"),
+    ("M2.T2", "K2", "rules", [
+        ("if (sender <= 0 || sender != master || !TryParseHold(th, out k)) return;", "if (!TryParseHold(th, out k)) return;")],
+     "t2_told_not_master", "t2_told_end"),
+    ("M2.T3", "K2", "rules", [
+        ("if (sender <= 0 || sender != master || !TryParseHold(th, out k)) return;",
+         "if (!TryParseHold(th, out k) || k.Writer != master) return;")],
+     "t2_told_not_master", "t2_told_end"),
+    ("M2.T4", "K2", "rules", [
+        ("&& _told == Drop(g, slot); }", "&& _told != null; }")],
+     "t2_told_other_drop", "t2_told_end"),
+    ("M2.T5", "K2", "rules", [
+        ("else if (k.State == 'x' && _withId != drop) _told = drop;", "else if (k.State == 'x') _told = drop;")],
+     "t2_told_after_id", "t2_told_end"),
+    ("M2.T6", "K2", "rules", [
+        ("return v == Verdict.End && _foreign != null && _foreign == th ? Verdict.Inert : v;", "return v;")],
+     "t2_unknown_o_not_master", "t2_told_end"),
+    ("M2.T7", "K2", "rules", [
+        ("return tgid == GidValue(endedG, true) || tgid == GidValue(endedG, false);", "return false;")],
+     "t2_end_runs", "t2_told_end"),
+    ("M2.T8", "K2", "writer", [
+        ("            if (EndIfTold()) return;\n", "")],
+     "t2_told_wired", "t2_told_end"),
+    ("M2.T9", "K2", "writer", [
+        ("            if (told) return;\n", "")],
+     "t2_told_wired", "t2_told_end"),
+    ("M2.T10", "K2", "writer", [
+        ("                if (EndRuns(p)) return true;\n", "")],
+     "t2_end_runs_wired", "t2_told_end"),
     # H1: production replay outcomes and their release/admission gates.
     ('M-H1f-route', "K3", "return", [('                else End("room_left", TeamHoldNet.ReturnEndReason(_route.S.ToString(), "room_left"));', '                else { }')], 't3_replay_route_left', 't3_replay_completed_exit'),
     ('M-H1a', "K3", 'writer', [(
@@ -749,6 +782,43 @@ def gameover_report_source(text):
         + "Reported = true; return new TeamReportPayload { LocalIsReporter = true }; }\n"
         + member("private static string HeldCensusSid(") + "} }\n")
 
+def in_order(text, *parts):
+    """True when every part occurs in text, each after the one before it."""
+    at = 0
+    for part in parts:
+        at = text.find(part, at)
+        if at < 0:
+            return False
+        at += len(part)
+    return True
+
+
+def told_end_wired(writer):
+    """TeamHoldRules.ToldEnd is fed and asked where a wait is decided."""
+    loop = writer[writer.index("internal static class TeamHoldLoop"):]
+    event = extract_member(loop, "private static void OnEvent(EventData e)")
+    ask = extract_member(loop, "internal static bool EndIfTold()")
+    tick = extract_member(loop, "internal static void Tick()")
+    second = extract_member(writer, "private static void OnSecondDeparture(")
+    return (in_order(event, "EventCode.PropertiesChanged) return;", "PhotonNetwork.MasterClient;", "_told.Note(th, e.Sender, master);")
+            and in_order(ask, "_told.Ends(cut.G, cut.Slot)", 'TeamHold.Expire("not_held");')
+            and in_order(tick, "Hook();\n", "if (EndIfTold()) return;\n", "var v = _told.Judge(thRaw, k, _server);\n")
+            and in_order(second, "told = TeamHoldLoop.EndIfTold();", "if (told) return;\n", '"second_departure"'))
+
+
+def end_runs_wired(writer):
+    """TeamHoldRules.EndRuns: every end marks its game, and a later departure
+    meets the mark before the memo, the classifier and a new cut."""
+    expire = extract_member(writer, "internal static void Expire(string reason)")
+    classify = extract_member(writer, "internal static bool Classify(")
+    another = extract_member(writer, "internal static bool HoldsAnother(")
+    leave = extract_member(writer, "internal static bool OnLeave(")
+    return (in_order(expire, "_endedRoom = cut.Room;\n", "_endedG = cut.G;\n", "TeamHoldExpiry.Run(cut, reason);")
+            and in_order(classify, "if (EndRuns(p)) return true;\n", "TeamHoldRules.HoldGate.DecideOnce(")
+            and in_order(another, "if (EndRuns(p)) return true;\n", "var c = _cut;")
+            and in_order(leave, "if (EndRuns(p))\n", "return true;", "if (!Classify(p)) return false;", "new TeamHoldRules.DropCut"))
+
+
 def gen_production(overrides):
     def read(key):
         with open(overrides.get(key, os.path.join(PLUGIN, FILES[key])), encoding="utf-8-sig") as f:
@@ -778,10 +848,13 @@ internal static bool ActivationWired = %s;
 }
 internal static partial class TeamHoldLoop {
 internal static bool SurvivorWired = %s;
+internal static bool ToldEndWired = %s;
+internal static bool EndRunsWired = %s;
 %s
 }
 }
-""" % (str(activation_wired).lower(), "\n".join(members), str(survivor_wired).lower(), "\n".join(loop)) + gameover_report_source(read("watcher"))
+""" % (str(activation_wired).lower(), "\n".join(members), str(survivor_wired).lower(),
+       str(told_end_wired(writer)).lower(), str(end_runs_wired(writer)).lower(), "\n".join(loop)) + gameover_report_source(read("watcher"))
 
 def build(work, tag, overrides):
     out = os.path.join(work, tag)

@@ -428,6 +428,58 @@ namespace CompetitiveRounds
             return Verdict.Inert;
         }
 
+        /// <summary>The end the master tells without a hold id: its open was
+        /// refused or got no answer. No server read can show such an end, so
+        /// Verify leaves it inert. Whether the master sent it is read from
+        /// the property event (its sender against the room's master at the
+        /// moment of receipt), never from the value's own writer field. Once
+        /// the master sent a value with a hold id for a drop, the server's
+        /// answer decides that drop and this rule says nothing.</summary>
+        internal sealed class ToldEnd
+        {
+            private string _told, _withId, _foreign;
+
+            internal void Reset() { _told = _withId = _foreign = null; }
+
+            private static string Drop(string g, int slot) { return g + ":" + I(slot); }
+
+            /// <summary>One property event that carries cr_th, in the order
+            /// of receipt. A sender that is not known (0) tells nothing.</summary>
+            internal void Note(string th, int sender, int master)
+            {
+                _foreign = sender > 0 && sender != master ? th : null;
+                HoldKey k;
+                if (sender <= 0 || sender != master || !TryParseHold(th, out k)) return;
+                string drop = Drop(k.G, k.Slot);
+                if (!string.IsNullOrEmpty(k.HoldId)) _withId = drop;
+                else if (k.State == 'x' && _withId != drop) _told = drop;
+            }
+
+            /// <summary>The wait on the drop of <paramref name="slot"/> in
+            /// game <paramref name="g"/> is over.</summary>
+            internal bool Ends(string g, int slot) { return !string.IsNullOrEmpty(g) && _told == Drop(g, slot); }
+
+            /// <summary>Verify, with one exception: an o or c that the server
+            /// does not show ends a wait only when the master sent it; from
+            /// any other seat it is inert.</summary>
+            internal Verdict Judge(string th, HoldKey room, TeamHoldNet.StateAnswer server)
+            {
+                var v = Verify(room, server);
+                return v == Verdict.End && _foreign != null && _foreign == th ? Verdict.Inert : v;
+            }
+        }
+
+        /// <summary>After the end of a drop every seat leaves on its own clock
+        /// (the vanilla body waits two seconds), so a seat can see another one
+        /// go while it still stands in the room. Such a departure of the same
+        /// game in the same room is held and nothing else: no new hold, no
+        /// second outcome. Spectators are not concerned.</summary>
+        internal static bool EndRuns(string endedRoom, string endedG, string room, string tgid, bool leaverIsFighter)
+        {
+            if (!leaverIsFighter || string.IsNullOrEmpty(endedRoom) || string.IsNullOrEmpty(endedG) || room != endedRoom) return false;
+            return tgid == GidValue(endedG, true) || tgid == GidValue(endedG, false);
+        }
+
         /// <summary>The local ceilings (RJS-M1), every client: 10 s from the
         /// first p to a verified o; hold_s + 20 s from a verified o; 60 s for
         /// bind and entry from a verified c. Witness timing only shortens.</summary>
