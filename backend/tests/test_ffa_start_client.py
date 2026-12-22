@@ -119,6 +119,13 @@ def check_lost_post(src):
     probs += _need(_body(src, "private static IEnumerator PresenceLoop("),
                    "if (FfaStartRules.LoopRuns(_presenceHost, Plugin.Instance)) yield break; _presenceHost = Plugin.Instance;",
                    "finally { _presenceHost = null; }")
+    probs += _need(_body(src, "internal IEnumerator Run("),
+                   "if (!FfaStartRules.InFlight(_startInFlight, now - _startSentRt) && now - _startSentRt >= period) SendStart();")
+    probs += _need(_body(src, "private static bool ReleaseInFlight("),
+                   "return FfaStartRules.InFlight(_releaseInFlight, Time.realtimeSinceStartup - _releaseSentRt);")
+    probs += _need(_body(src, "private static void SendRelease("), "if (ReleaseInFlight() || string.IsNullOrEmpty(_releaseLobby)) return;",
+                   "_releaseInFlight = true; _releaseSentRt = Time.realtimeSinceStartup;")
+    probs += _need(_body(src, "internal static bool ResendRelease("), "if (!ReleaseInFlight()) SendRelease();")
     return probs
 
 
@@ -213,6 +220,10 @@ MUTANTS = [
     ("lost_post", "now >= next && !CensusInFlight()", "now >= next && !_censusInFlight"),
     ("lost_post", "if (!FfaStartRules.LoopRuns(_loopHost, Plugin.Instance))", "if (_loopHost == null)"),
     ("lost_post", "if (FfaStartRules.LoopRuns(_presenceHost, Plugin.Instance)) yield break;", "if (_presenceHost != null) yield break;"),
+    ("lost_post", "!FfaStartRules.InFlight(_startInFlight, now - _startSentRt)", "!_startInFlight"),
+    ("lost_post", "if (ReleaseInFlight() ||", "if (_releaseInFlight ||"),
+    ("lost_post", "if (!ReleaseInFlight()) SendRelease();", "if (!_releaseInFlight) SendRelease();"),
+    ("lost_post", "_releaseSentRt = Time.realtimeSinceStartup;", ""),
     ("readmit_beat", "granted, FfaAssembly.CensusDue()", "granted, true"),
     ("receipt", "stop = FfaStartRules.ReceiptFinal(code);", "stop = code >= 400 && code < 500;"),
     ("next_count", "FfaLateEntry.RaiseNextCount(n)", "FfaLateEntry.RaiseScale(0, n)"),

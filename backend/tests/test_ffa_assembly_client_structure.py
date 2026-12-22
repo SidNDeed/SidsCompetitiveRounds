@@ -699,7 +699,8 @@ def test_k50_exit_routes_release_and_leave():
         "leave_else": l_at >= 0 and any(k == "else" for k, _ in heads(ex, l_at)),
         "clears": "ApiClient.FfaClientClears();" in rl,
         "room_set": "ReleaseRoom = lobby;" in rl,
-        "single_flight": norm(masked(sr)[1:]).startswith("if (_releaseInFlight"),
+        "single_flight": norm(masked(sr)[1:]).startswith("if (ReleaseInFlight() ||")
+        and "FfaStartRules.InFlight(_releaseInFlight, " in kept(block("FfaAssembly.cs", "bool ReleaseInFlight(")),
         "timeout": "timeout: PostTimeout" in srk,
         "cap3": bool(re.search(r"if \(tryNo >= 3\)", srk)) and "\"dropped\"" in srk,
         "gone404": bool(re.search(r"code == 404 \? \"gone\"", srk)),
@@ -1337,7 +1338,8 @@ def test_k21_k22_k41_barrier_run():
         "lease": sorted(lease), "renewing": sorted(ren), "no_game_time": not re.search(r"\bTime\.time\b",
                                                                                           masked(fa)),
         "cadence": bool(re.search(r"float period = LatestIsAssemblingPending0\(\) \? 2f : 5f;", bk))
-        and bool(re.search(r"if \(!_startInFlight && now - _startSentRt >= period\)\s*SendStart\(\);", bk)),
+        and bool(re.search(r"if \(!FfaStartRules\.InFlight\(_startInFlight, now - _startSentRt\) "
+                           r"&& now - _startSentRt >= period\)\s*SendStart\(\);", bk)),
         "first_frame": bool(re.search(r"float _startSentRt = -999f;", kept(fa))),
         "latest": "a.Status == \"assembling\" && a.Pending == 0" in lat and "_latest" in lat,
         "step3": bool(re.search(r"while \(!FfaLateEntry\.MasterKept\(\)\)", bk)),

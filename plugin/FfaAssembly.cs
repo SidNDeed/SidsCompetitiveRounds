@@ -1568,7 +1568,7 @@ namespace CompetitiveRounds
                             yield break;
                         }
                         float period = LatestIsAssemblingPending0() ? 2f : 5f;
-                        if (!_startInFlight && now - _startSentRt >= period)
+                        if (!FfaStartRules.InFlight(_startInFlight, now - _startSentRt) && now - _startSentRt >= period)
                             SendStart();
                         yield return null;
                     }
@@ -2020,6 +2020,7 @@ namespace CompetitiveRounds
         private static string _releaseWhy;
         private static int _releaseTries;
         private static bool _releaseInFlight;
+        private static float _releaseSentRt = -999f;
         internal static string ReleaseRoom;
 
         /// <summary>Writer 8 (V11, N10): the client clears FfaLeaveQueue
@@ -2040,12 +2041,19 @@ namespace CompetitiveRounds
             SendRelease();
         }
 
+        /// <summary>As CensusInFlight, for the release's post.</summary>
+        private static bool ReleaseInFlight()
+        {
+            return FfaStartRules.InFlight(_releaseInFlight, Time.realtimeSinceStartup - _releaseSentRt);
+        }
+
         private static void SendRelease()
         {
-            if (_releaseInFlight || string.IsNullOrEmpty(_releaseLobby)) return;
+            if (ReleaseInFlight() || string.IsNullOrEmpty(_releaseLobby)) return;
             string lobby = _releaseLobby, why = _releaseWhy;
             int tryNo = ++_releaseTries;
             _releaseInFlight = true;
+            _releaseSentRt = Time.realtimeSinceStartup;
             string json = "{\"steam_id\":\"" + Esc(SteamId()) + "\",\"why\":\"" + why + "\"}";
             ApiClient.AsmPost(ApiClient.BaseUrl + "/api/v1/ffa/lobby/" + lobby + "/release", json, (ok, resp) =>
             {
@@ -2081,7 +2089,7 @@ namespace CompetitiveRounds
         internal static bool ResendRelease()
         {
             if (string.IsNullOrEmpty(_releaseLobby)) return false;
-            if (!_releaseInFlight) SendRelease();
+            if (!ReleaseInFlight()) SendRelease();
             return true;
         }
 

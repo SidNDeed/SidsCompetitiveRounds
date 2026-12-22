@@ -873,8 +873,8 @@ row("K21", N("k21"), [
 
 row("K22", N("k21"), [
     M("sent_once", "K22 cadence",
-      R(FA, _RUN, "if (!_startInFlight && now - _startSentRt >= period)",
-        "if (!_startInFlight && now - _startSentRt >= period && _startSentRt < 0f)")),
+      R(FA, _RUN, "if (!FfaStartRules.InFlight(_startInFlight, now - _startSentRt) && now - _startSentRt >= period)",
+        "if (!FfaStartRules.InFlight(_startInFlight, now - _startSentRt) && now - _startSentRt >= period && _startSentRt < 0f)")),
     M("period_one", "K22 cadence", R(FA, _RUN, "float period = LatestIsAssemblingPending0() ? 2f : 5f;", "float period = 1f;")),
     M("reads_start_answer", "K22 cadence",
       R(FA, ("private static bool LatestIsAssemblingPending0(",), "var a = _latest;", "var a = _startLatest;")),
