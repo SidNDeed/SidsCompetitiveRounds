@@ -3488,7 +3488,7 @@ def test_the_clients_token_canonicals_are_the_ones_the_server_checks(monkeypatch
     # Merged round 3 (RJ Stage 2 5a805a02, K1): the one call sits in
     # ExecuteDcPlan and reads the plan's fields; still no token and false.
     assert ("ApiClient.ReportTeamSeriesDc(plan.SeriesId, plan.MyId, plan.DcSteamId, plan.T1Points, plan.T2Points,\n"
-            "                                                 plan.ObservedRoom, false);" in plugin)
+            "                                                 plan.ObservedRoom, false, plan.Survivors?.Count ?? 0);" in plugin)
     assert "TeamTokenForReport(" not in plugin, "Plugin.cs reads the report's token again"
     assert "dcToken" not in plugin, "Plugin.cs passes a token to ReportTeamSeriesDc again"
     start = api.index("public static void ReportTeamSeriesDc(")

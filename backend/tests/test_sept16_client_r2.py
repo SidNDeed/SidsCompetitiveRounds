@@ -811,7 +811,7 @@ def test_h1_the_fallback_never_probes_the_series_state_endpoint():
 
     # Fire posts, directly, and nothing else reaches the network from it
     fire = ra[ra.index("private static void Fire(string reason)"):]
-    assert "ApiClient.ReportTeamSeriesDc(series, reporter, dc, 0, 0, room, true);" in fire
+    assert "ApiClient.ReportTeamSeriesDc(series, reporter, dc, 0, 0, room, true, _watchSeats);" in fire
     assert "/state" not in fire
     assert fire.count("ApiClient.") == 1
 
@@ -845,9 +845,9 @@ def test_h1_the_fallback_never_probes_the_series_state_endpoint():
     # the mutation that reopens it: put the probe back on the fallback path
     _assert_discriminating(
         claim, ra,
-        _mutate(ra, "                ApiClient.ReportTeamSeriesDc(series, reporter, dc, 0, 0, room, true);",
+        _mutate(ra, "                ApiClient.ReportTeamSeriesDc(series, reporter, dc, 0, 0, room, true, _watchSeats);",
                 "                ApiClient.ReadTeamSeriesStatusOnce(series, (ok, status) => {\n"
-                "                    ApiClient.ReportTeamSeriesDc(series, reporter, dc, 0, 0, room, true); });",
+                "                    ApiClient.ReportTeamSeriesDc(series, reporter, dc, 0, 0, room, true, _watchSeats); });",
                 "H1 destructive pre-check"),
         "H1 no state-endpoint probe")
 
@@ -2024,7 +2024,7 @@ def test_the_dc_report_is_retried_and_carries_the_room_it_was_observed_in():
     # passes straight through the bug-245 resume fence.
     def room_claim(s):
         return ("string dcRoom = observedRoom;" in s
-                and "string observedRoom = null, bool fallback = false)" in s)
+                and "string observedRoom = null, bool fallback = false, int seatsLeft = 0)" in s)
 
     _assert_discriminating(
         room_claim, src,
@@ -2034,7 +2034,7 @@ def test_the_dc_report_is_retried_and_carries_the_room_it_was_observed_in():
     plug = _src("Plugin.cs")
     # Merged round 3 (RJ Stage 2 5a805a02, K1): the one call is ExecuteDcPlan's,
     # over the plan's fields.
-    assert "ApiClient.ReportTeamSeriesDc(plan.SeriesId, plan.MyId, plan.DcSteamId, plan.T1Points, plan.T2Points,\n                                                 plan.ObservedRoom, false);" in plug
+    assert "ApiClient.ReportTeamSeriesDc(plan.SeriesId, plan.MyId, plan.DcSteamId, plan.T1Points, plan.T2Points,\n                                                 plan.ObservedRoom, false, plan.Survivors?.Count ?? 0);" in plug
     # and the room is captured at the OBSERVATION, before either arm can leave:
     # BuildDcPlan reads it in the leave frame, before the decision, into the
     # plan; both arms of ExecuteDcPlan send the plan's room and never read the
@@ -2046,7 +2046,7 @@ def test_the_dc_report_is_retried_and_carries_the_room_it_was_observed_in():
     ex = plug[plug.index("internal static void ExecuteDcPlan(DcPlan plan)"):]
     ex = ex[:ex.index("/// <summary>The 2v2 DC decision of a departure")]
     assert ex.index("DcReportSync.ArmFallback(") < ex.index("ApiClient.ReportTeamSeriesDc(")
-    assert ex.count("plan.ObservedRoom, plan.Survivors);") == 1 and ex.count("plan.ObservedRoom, false);") == 1
+    assert ex.count("plan.ObservedRoom, plan.Survivors);") == 1 and ex.count("plan.ObservedRoom, false, plan.Survivors?.Count ?? 0);") == 1
     assert "CurrentRoom" not in ex
 
 

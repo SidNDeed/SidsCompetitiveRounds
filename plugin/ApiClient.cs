@@ -16861,11 +16861,14 @@ namespace CompetitiveRounds
         /// reading `PhotonNetwork.CurrentRoom` at that point would send an empty
         /// hint — which the endpoint treats as an old client and lets through the
         /// bug-245 resume fence. Null keeps the old read-it-here behaviour for any
-        /// caller that has no observation to name.</para></summary>
+        /// caller that has no observation to name.</para>
+        ///
+        /// <para><paramref name="seatsLeft"/>: how many fighters were still in the room
+        /// at that leave, this seat counted (SeatsLeft).</para></summary>
         public static void ReportTeamSeriesDc(
             string seriesId, string reporterSteamId, string dcPlayerSteamId,
             int t1PointsTotal, int t2PointsTotal,
-            string observedRoom = null, bool fallback = false)
+            string observedRoom = null, bool fallback = false, int seatsLeft = 0)
         {
             // THE ZERO FORM IS ENFORCED HERE AND NOWHERE ELSE, in either lane.
             // Against a server that predates the deferral, a fallback carrying real
@@ -17006,6 +17009,7 @@ namespace CompetitiveRounds
                          $"&t2_points_total={t2PointsTotal}" +
                          $"&photon_room_id={UnityWebRequest.EscapeURL(dcRoom)}" +
                          (fallback ? "&is_fallback=true" : "") +
+                         SeatsLeft.Word(seatsLeft) +
                          $"&hmac_sig={UnityWebRequest.EscapeURL(sig)}";
             // v1.41.0 beta round 5, finding F25 (round 6, findings F27 and F28):
             // the token of the physical game this seat is in, read HERE, as the

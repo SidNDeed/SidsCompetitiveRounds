@@ -1548,6 +1548,7 @@ namespace CompetitiveRounds
         private static string _watchSeries;
         private static int _watchActor = -1;
         private static string _watchReporter, _watchDc, _watchRoom;
+        private static int _watchSeats;   // the fighters left in the room at that leave
         private static string _watchOutcome = "";
         private static bool _watchGone, _watchSettled, _watchHeldLogged, _watchWaitLogged;
 
@@ -1709,6 +1710,7 @@ namespace CompetitiveRounds
                 _watchReporter = reporterSteamId;
                 _watchDc = dcSteamId;
                 _watchRoom = observedRoom ?? "";
+                _watchSeats = fighterSeats.Count;
                 _watchOutcome = OutcomeOf(elected, seriesId);   // it may already have spoken
                 _watchGone = false;
                 _watchSettled = false;
@@ -1771,7 +1773,7 @@ namespace CompetitiveRounds
         internal static void ResetForRoomChange()
         {
             _watchSeries = null; _watchActor = -1;
-            _watchReporter = null; _watchDc = null; _watchRoom = null;
+            _watchReporter = null; _watchDc = null; _watchRoom = null; _watchSeats = 0;
             _watchOutcome = ""; _watchGone = false; _watchSettled = false;
             _watchHeldLogged = false; _watchWaitLogged = false;
         }
@@ -1869,7 +1871,7 @@ namespace CompetitiveRounds
                 + "itself, and the state endpoint that looks like a read CANCELS series");
             try
             {
-                ApiClient.ReportTeamSeriesDc(series, reporter, dc, 0, 0, room, true);
+                ApiClient.ReportTeamSeriesDc(series, reporter, dc, 0, 0, room, true, _watchSeats);
             }
             catch (Exception ex) { Plugin.Log.LogWarning("[2v2-DC] fallback dispatch failed: " + ex.Message); }
         }

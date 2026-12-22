@@ -5129,7 +5129,7 @@ namespace CompetitiveRounds
                     // is read inside ApiClient.ReportTeamSeriesDc as the report is
                     // built, for a prompt report only, and logged there.
                     ApiClient.ReportTeamSeriesDc(plan.SeriesId, plan.MyId, plan.DcSteamId, plan.T1Points, plan.T2Points,
-                                                 plan.ObservedRoom, false);
+                                                 plan.ObservedRoom, false, plan.Survivors?.Count ?? 0);
                     Plugin.Log.LogInfo($"[2v2-DC] reporter={plan.MyId} dc={plan.DcSteamId} series={plan.SeriesId} "
                         + $"pts={plan.T1Points}/{plan.T2Points} census={plan.Census} room={plan.ObservedRoom} (prompt)");
                     return;
