@@ -61225,7 +61225,7 @@ async def _settle_ovt_report(db: AsyncSession, report: OvtMatchReport, *,
     # preserve, so it's NOT authoritative for round attribution.
     if {solo_id, duo_a_id, duo_b_id} != {series["solo_id"], series["duo_a_id"], series["duo_b_id"]}:
         raise HTTPException(403, "Reported players do not match the series")
-
+    if report.reported_by_steam_id not in steams: raise HTTPException(400, "Reporter must be one of the three participants")  # noqa: E701
     # The id this report's match row gets if it is recorded. The answer to a
     # game already on record carries it too, exactly as it always has.
     match_id = uuid.uuid4()
@@ -71209,15 +71209,20 @@ async def _qapply_unit(kind: str):
         _QAPPLY_UNIT.reset(tok)
 
 
-async def _ffa_settle_due_windows_for_report(db, lobby_id_text) -> None:
-    """The report route's settlement of its own lobby's expired windows,
-    before the report it carries. A malformed id settles nothing (the body
-    refuses it next)."""
+async def _ffa_settle_due_windows_for_report(db, report) -> None:
+    """The report route's settlement of its own lobby's expired windows, before the report it
+    carries. Only for a report that names its reporter, winner and distinct players and whose
+    reporter is in the lobby's frozen roster, where a seat that left still is. Any other settles
+    nothing here, and the body gives it the answer it gives today."""
     try:
-        lid = UUID(str(lobby_id_text))
+        lid = UUID(str(report.lobby_id))
     except (ValueError, TypeError):
         return
-    await _ffa_settle_due_windows(db, lid)
+    if _ffa_check_participants(report) is None and (await db.execute(text(
+            "SELECT 1 FROM ffa_lobbies l JOIN players p ON p.id = ANY(l.member_ids)"
+            " WHERE l.id = :lid AND p.steam_id = :me AND p.deleted_at IS NULL"),
+            {"lid": lid, "me": report.reported_by_steam_id})).first() is not None:
+        await _ffa_settle_due_windows(db, lid)
 
 
 _RDM_DUE_WINDOWS_SQL = (
@@ -71228,13 +71233,8 @@ _RDM_DUE_WINDOWS_SQL = (
 
 
 async def _ffa_settle_due_windows(db, lobby_id=None) -> int:
-    """Settle every expired journal window (of one lobby, or all): the report
-    route of that lobby runs this before its own report, and the janitor runs
-    it for every lobby. Per window: the choice is read under the lobby and
-    window locks and rolled back, then _ffa_settle_report settles the chosen
-    payload through the same code as a direct report, re-checking the window
-    and the choice under its own locks (#208). Idempotent: settled_at is
-    written once. Returns the number settled."""
+    """Settle every expired journal window: of one lobby (before a report of it, above) or of
+    all (the janitor), each through _ffa_settle_window. Returns the number settled."""
     now, _m = await _asm_clock(db)
     due = (await db.execute(text(_RDM_DUE_WINDOWS_SQL),
                             {"now": now, "lid": lobby_id})).mappings().all()
@@ -73528,7 +73528,7 @@ async def submit_ffa_match(report: FfaMatchReport, request: Request, db: AsyncSe
     canonical_form = _verify_ffa_hmac(report)
     if not canonical_form: raise HTTPException(403, "Invalid FFA match signature")  # noqa: E701
     if _rdm_journal is None and _qapply is None:
-        await _ffa_settle_due_windows_for_report(db, report.lobby_id)
+        await _ffa_settle_due_windows_for_report(db, report)
     # Bans part 2a (S4, BAN-R5): on both paths (a request, and a journaled
     # payload settled with none), a report whose reporter or any listed player
     # is actively banned is refused before anything is written.

@@ -537,6 +537,109 @@ def test_an_ffa_report_settles_the_due_windows_only_behind_its_signature(case, s
     L._with_sm(case, body)
 
 
+async def _new_ffa_lobby(sm):
+    """An active lobby of four, and a fifth player outside it: (lobby id, the four, the fifth)."""
+    who = await _players(sm, 5)
+    steams = [s for s, _ in who]
+    return await lh._ffa_lobby(sm, dict(who), steams[:4]), steams[:4], steams[4]
+
+
+@pytest.mark.parametrize("what,want", [
+    ("reporter outside the lobby", (403, "Report must cover exactly the lobby roster")),
+    ("reporter not in the report", (400, "Reporter is not a participant")),
+    ("winner not in the report", (400, "Winner is not among the players")),
+    ("one player twice", (400, "Need at least two distinct players")),
+    ("no such lobby", (404, "Lobby not found")),
+    ("no lobby id", (400, "Invalid lobby_id format")),    # control: green with and without the change
+])
+def test_an_ffa_report_that_does_not_fit_its_lobby_settles_no_window(case, soft, monkeypatch, what, want):
+    """The answers are the ones the route gave before; only the settlement ahead of them is gone."""
+    settled = []
+
+    async def settle(db, lobby_id=None):
+        settled.append(lobby_id)
+        return 0
+    monkeypatch.setattr(main, "_ffa_settle_due_windows", settle)
+
+    async def body(sm):
+        lobby, four, fifth = await _new_ffa_lobby(sm)
+        seats = [fifth] + four[1:] if what == "reporter outside the lobby" else list(four)
+        report = lh._report_ffa(lobby, "zz-ffa-" + uuid.uuid4().hex[:8], lh._ffa_game(seats), seats[0])
+        if what == "reporter not in the report":
+            report.reported_by_steam_id = fifth
+        elif what == "winner not in the report":
+            report.winner_steam_id = fifth
+        elif what == "one player twice":
+            report.players[1].steam_id = four[0]
+        elif what == "no such lobby":
+            report.lobby_id = str(uuid.uuid4())
+        elif what == "no lobby id":
+            report.lobby_id = "none"
+        report.hmac_signature = L._sig(main._ffa_hmac_canonical(report, True))
+        await L._expect_refused_no_row(
+            sm, lambda db: main.submit_ffa_match(report, L._req("/api/v1/ffa/matches"), db=db), want)
+        assert settled == [], settled
+    L._with_sm(case, body)
+
+
+@pytest.mark.parametrize("left", [False, True])
+def test_a_seat_of_the_lobby_still_settles_its_windows_ahead_of_its_report(case, soft, monkeypatch, left):
+    """Control: green with and without the change. left: the lobby is completed and the reporter has
+    no queue row, as after a leave; the lobby's roster still names the seat."""
+    class Settled(Exception):
+        pass
+    settled = []
+
+    async def settle(db, lobby_id=None):
+        settled.append(lobby_id)
+        raise Settled()
+    monkeypatch.setattr(main, "_ffa_settle_due_windows", settle)
+
+    async def body(sm):
+        lobby, four, _ = await _new_ffa_lobby(sm)
+        async with sm() as db:
+            assert (await db.execute(text(
+                "SELECT count(*) FROM ffa_queue q JOIN players p ON p.id = q.player_id WHERE p.steam_id = :s"),
+                {"s": four[3]})).scalar() == 0
+            if left:
+                await db.execute(text("UPDATE ffa_lobbies SET status = 'completed' WHERE id = :i"), {"i": lobby})
+                await db.commit()
+        report = lh._report_ffa(lobby, "zz-ffa-" + uuid.uuid4().hex[:8], lh._ffa_game(four), four[0])
+        report.reported_by_steam_id = four[3]
+        report.hmac_signature = L._sig(main._ffa_hmac_canonical(report, True))
+        async with sm() as db:
+            with pytest.raises(Settled):
+                await main.submit_ffa_match(report, L._req("/api/v1/ffa/matches"), db=db)
+        assert settled == [lobby], settled
+    L._with_sm(case, body)
+
+
+# -- a 1v2 report comes from one of its three players -------------------------
+
+@pytest.mark.parametrize("seat", [None, 0, 1, 2])
+def test_a_1v2_report_from_outside_its_three_players_is_refused(case, opened, monkeypatch, seat):
+    """seat None: a fourth player reports. Without the change the game is recorded and paid.
+    The seats 0 to 2 are controls: recorded with and without the change."""
+    monkeypatch.setattr(main, "_podium_cache",
+                        {**main._podium_cache, "at": 0.0, "ok": False, "ids": [], "map": {}})
+
+    async def body(sm):
+        three, _, series = await L._ovt_world(sm)
+        (fourth, _), = await _players(sm, 1)
+        report = L._ovt_report(series, *three, fourth if seat is None else three[seat])
+
+        def send(db):
+            return main.submit_ovt_match(report, L._req("/api/v1/ovt/matches"), db=db)
+        if seat is None:
+            await L._expect_refused_no_row(sm, send, (400, "Reporter must be one of the three participants"))
+            assert await L._ovt_rows(sm, series) == 0
+        else:
+            async with sm() as db:
+                assert (await send(db)).message != "Already recorded"
+            assert await L._ovt_rows(sm, series) == 1
+    L._with_sm(case, body)
+
+
 # -- four reads that no game client makes require the internal key ------------
 
 KEY = "route-requirements-internal-key"
