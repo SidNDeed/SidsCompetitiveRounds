@@ -6571,6 +6571,13 @@ namespace CompetitiveRounds
                     roomIsCrFf = rp != null && rp.ContainsKey("cr_ff");
                 }
                 catch { }
+                // An id left over from an earlier 2v2 says nothing about this game: in
+                // a 1v1 room it is reported as the 1v1 game it is.
+                if (hasSeries && !HeldSeriesRule.TeamSeriesSpeaks(photonRoomId, roomIsCrFf, ApiClient.ActiveTeamSeriesId))
+                {
+                    hasSeries = false;
+                    Plugin.Log.LogInfo($"[2v2-REPORT-ROUTE] the held 2v2 series {ApiClient.ActiveTeamSeriesId} is not this room's; the game keeps its own report");
+                }
                 Plugin.Log.LogInfo($"[2v2-REPORT-ROUTE] shouldReport={shouldReport} ActiveTeamSeriesId={(hasSeries ? ApiClient.ActiveTeamSeriesId : "(null)")} PlayerList.Length={playerListLen} cr_ff={roomIsCrFf}");
 
                 if (teamReportEligible && hasSeries)
