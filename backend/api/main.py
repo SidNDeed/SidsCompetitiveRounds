@@ -53170,30 +53170,30 @@ async def _pair_sitting_ended_by_ban(db, pid_a, pid_b, room, ranked: bool, stay=
       tournament room  bound to its bracket match's series (tournament_matches,
                        _TM_ROOM_MATCH_SQL): ended iff that series is.
       a recorded game  of an ended series: ended, when it is this game sent
-                       again (the same id) or a game of the same stay in the
-                       room (`stay`, the report's session_uuid, which the
-                       reporting client makes anew at each room entry). Not by
-                       the room's name: a private room's code is typed by the
-                       players and used again, and a later sitting under the
-                       same code is another room. `stay` is not signed; it can
-                       only add this refusal, and without it (an older client)
-                       the rules below answer.
+                       again (the same id) or a game of the same stay (`stay`,
+                       the report's session_uuid, made anew by the client at
+                       each room entry; unsigned, so it only adds this refusal,
+                       and without it the rules below answer). Not by the
+                       room's name: a private room's code is typed again later.
       queue room       the room ledger (issued_room_regions, written only at
-                       queue issuance for this pair): ended iff issued at or
-                       before the newest ban void V of the pair. A report names
-                       its GAME, "{room}_{token}_r{rounds}", and the ledger the
-                       room, so the row is looked up under both names
-                       (_issued_room_candidates).
+                       queue issuance for this pair; a report names its GAME,
+                       "{room}_{token}_r{rounds}", so the row is looked up
+                       under both names, _issued_room_candidates): ended,
+                       ranked or casual, iff issued at or before the newest
+                       ban void V of the pair, or no series of the pair was
+                       created after V: issuance finds or makes the series in
+                       the room's own transaction, so a sitting after the ban
+                       has one. What stays: once it has, a late first report
+                       from a room issued while the ban waited is admitted.
       private room     no binding: a RANKED report is ended iff no series of
                        the pair was created after V (preflight creates the new
                        sitting's series before its first game); a casual one
                        is judged by the recorded-game rule only.
 
-    V: the void is stamped with the START of the ban's transaction. A series,
-    and its queue room, that the pair made while the ban waited for their
-    identity keys was ended by it all the same, and carries a later stamp than
-    the void. So V is the newest `invalidated_at` or `created_at` of the ended
-    series: no ended series counts as created after V.
+    V: the void is stamped with the START of the ban's transaction, and a series
+    made while the ban waited for the identity keys, ended by it all the same, is
+    stamped later. So V is the newest `invalidated_at` or `created_at` of the
+    ended series: no ended series counts as created after V.
 
     False whenever the pair has no series the void ended, so a pair no ban ever
     touched pays nothing for this. Reads only; the caller holds the pair's
@@ -53223,10 +53223,10 @@ async def _pair_sitting_ended_by_ban(db, pid_a, pid_b, room, ranked: bool, stay=
         issued = (await db.execute(text(
             "SELECT issued_at FROM issued_room_regions"
             " WHERE (room_name = :room_full OR room_name = :room_base) AND " + _PAIR_SQL),
-            {"room_full": rooms[0], "room_base": rooms[-1],
-             "a": pid_a, "b": pid_b})).scalar()
-        if issued is not None:
-            return not stamps or issued <= max(stamps)
+            {"room_full": rooms[0], "room_base": rooms[-1], "a": pid_a, "b": pid_b})).scalar()
+        ranked = ranked or issued is not None
+        if issued is not None and stamps and issued <= max(stamps):
+            return True
     if not ranked:
         return False
     if not stamps:
