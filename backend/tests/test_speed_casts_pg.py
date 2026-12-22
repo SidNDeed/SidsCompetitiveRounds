@@ -216,6 +216,147 @@ def test_an_empty_page_is_an_empty_page(monkeypatch, call, key):
     inv_pg.case(monkeypatch, body, prefix="spd")
 
 
+# == rows of one moment =======================================================================
+
+SCRAMBLED = (12, 10, 13, 11)     # the order of writing: neither the ids' order nor its reverse
+
+
+async def _solo_ties(env):
+    """Four 1v1 series that ended at one moment; four games and four bets of
+    the series _u(12), those too of one moment."""
+    a, b, *bettors = await env.players(6)
+    now = dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=1)
+    async with env.sm() as db:
+        for n in SCRAMBLED:
+            db.add(models.RankedSeries(
+                id=_u(n), player1_id=a.id, player2_id=b.id, status="completed", winner_id=a.id,
+                p1_series_wins=2, p2_series_wins=0, p1_rating_change=5.0, p2_rating_change=-5.0, completed_at=now))
+            await db.flush()
+        for n in SCRAMBLED:
+            db.add(models.Match(id=_game(n), player1_id=a.id, player2_id=b.id, p1_rounds_won=5, p2_rounds_won=2,
+                                winner_id=a.id, is_ranked=True, series_id=_u(12), ended_at=now))
+            await db.flush()
+        await db.commit()
+    for n, p in enumerate(bettors):
+        await env.conn.execute(
+            "INSERT INTO bets (player_id, series_id, bet_on_player_id, amount, odds_multiplier, created_at,"
+            " settled_at, payout, settlement_kind) VALUES ($1, $2, $3, $4, 1.5, $5, $5, 750, 'won')",
+            p.id, _u(12), a.id, 100 + n, now)
+
+
+async def _team_ties(env):
+    """Four 2v2 series that ended at one moment and four games of _u(12)."""
+    slots = dict(zip(("t1a_id", "t1b_id", "t2a_id", "t2b_id"), (p.id for p in await env.players(4))))
+    now = dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=1)
+    async with env.sm() as db:
+        for n in SCRAMBLED:
+            db.add(models.TeamSeries(id=_u(n), status="completed", winner_team=1, t1_series_wins=2,
+                                     completed_at=now, **slots))
+            await db.flush()
+        for n in SCRAMBLED:
+            db.add(models.TeamMatch(id=_game(n), series_id=_u(12), t1_rounds_won=5, t2_rounds_won=1, winner_team=1,
+                                    ended_at=now, **slots))
+            await db.flush()
+        await db.commit()
+
+
+def _page(page, size):
+    return lambda db: main.team_all_series_paged(page=page, page_size=size, participant_steam_id=None, db=db)
+
+
+def _limited(limit):
+    return lambda db: main.get_recent_series(minutes=60, limit=limit, db=db)
+
+
+async def _asks_the_index_of_the_end(env, mark, call, index):
+    """With whole-table reads and full sorts priced out, the read walks
+    `index` and sorts by the id only within one moment."""
+    with _recording(env, mark) as sent:
+        await env.ok(call)
+    assert len(sent) == 1, sent
+    off = ("enable_seqscan", "enable_bitmapscan", "enable_sort")
+    for name in off:
+        await env.conn.execute("SET %s = off" % name)
+    try:
+        out = json.loads(await env.conn.fetchval("EXPLAIN (FORMAT JSON) " + sent[0][0], *sent[0][1]))
+    finally:
+        for name in off:
+            await env.conn.execute("RESET %s" % name)
+    nodes = list(_nodes(out[0]["Plan"]))
+    assert index in [n.get("Index Name") for n in nodes], out
+    assert "Incremental Sort" in [n["Node Type"] for n in nodes], out
+
+
+def test_series_games_and_bets_of_one_moment_come_in_the_order_of_their_ids(monkeypatch):
+    async def body(env):
+        await _solo_ties(env)
+        want = [str(_u(n)) for n in (13, 12, 11, 10)]
+        for limit in (1, 2, 3, 4):
+            ans = await env.ok(_limited(limit))
+            assert [s["series_id"] for s in ans["series"]] == want[:limit], limit
+        first = _first(ans, 12)
+        assert first["game_codes"] == [_code(n) for n in (10, 11, 12, 13)]
+        assert [b["amount"] for b in first["bets"]] == [103, 102, 101, 100]
+        await _asks_the_index_of_the_end(env, "ORDER BY rs.completed_at DESC, rs.id DESC", _limited(2),
+                                         "idx_ranked_series_completed")
+    inv_pg.case(monkeypatch, body, prefix="spd")
+
+
+def test_2v2_series_and_games_of_one_moment_come_in_the_order_of_their_ids(monkeypatch):
+    """The pages together hold each series once."""
+    async def body(env):
+        await _team_ties(env)
+        pages = [await env.ok(_page(n, 1)) for n in range(4)]
+        assert [[s["series_id"] for s in p["series"]] for p in pages] == [[str(_u(n))] for n in (13, 12, 11, 10)]
+        ans = await env.ok(lambda db: main.team_series_recent(minutes=60, db=db))
+        assert _first(ans, 12)["game_codes"] == [_code(n) for n in (10, 11, 12, 13)]
+        await _asks_the_index_of_the_end(env, "ORDER BY s.completed_at DESC, s.id DESC", _page(0, 2),
+                                         "idx_team_series_completed")
+    inv_pg.case(monkeypatch, body, prefix="spd")
+
+
+async def _ffa_ties(env):
+    """Four ranked FFA games that ended at one moment."""
+    now = dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=1)
+    for n in SCRAMBLED:
+        await env.conn.execute(
+            "INSERT INTO ffa_matches (id, photon_room_id, player_count, is_ranked, ended_at, game_number)"
+            " VALUES ($1, $2, 3, TRUE, $3, 1)", _u(n), "tie_%d" % n, now)
+
+
+async def _ovt_ties(env):
+    """Four 1v2 series that ended at one moment."""
+    solo, duo_a, duo_b = await env.players(3)
+    now = dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=1)
+    for n in SCRAMBLED:
+        await env.conn.execute(
+            "INSERT INTO ovt_series (id, solo_id, duo_a_id, duo_b_id, status, winner_side, completed_at)"
+            " VALUES ($1, $2, $3, $4, 'completed', 1, $5)", _u(n), solo.id, duo_a.id, duo_b.id, now)
+
+
+def test_ffa_games_of_one_moment_stand_on_one_page_each(monkeypatch):
+    def page(n):
+        return lambda db: main.ffa_recent(page=n, page_size=2, ranked=True, participant_steam_id=None, db=db)
+
+    async def body(env):
+        await _ffa_ties(env)
+        pages = [[m["match_id"] for m in (await env.ok(page(n)))["matches"]] for n in (0, 1)]
+        assert pages == [[str(_u(13)), str(_u(12))], [str(_u(11)), str(_u(10))]]
+        await _asks_the_index_of_the_end(env, "ORDER BY m.ended_at DESC, m.id DESC", page(0), "idx_ffa_matches_ended")
+    inv_pg.case(monkeypatch, body, prefix="spd")
+
+
+def test_the_feed_of_the_other_modes_orders_rows_of_one_moment_by_their_ids(monkeypatch):
+    """Each mode is written after the one before it, so it ended later and
+    fills the two places."""
+    async def body(env):
+        for mode, world in (("ffa", _ffa_ties), ("1v2", _ovt_ties), ("2v2", _team_ties)):
+            await world(env)
+            ans = await env.ok(lambda db: main.get_recent_multimode_series(minutes=60, limit=2, db=db))
+            assert [(e["mode"], e["id"]) for e in ans["entries"]] == [(mode, str(_u(13))), (mode, str(_u(12)))]
+    inv_pg.case(monkeypatch, body, prefix="spd")
+
+
 def test_the_podium_title_goes_to_the_three_and_leaves_the_fourth(monkeypatch):
     """_sync_podium_holders swallows an error: the holders themselves are read."""
     sku = main.TITLE_PODIUM_SKU

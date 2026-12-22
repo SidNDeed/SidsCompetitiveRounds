@@ -24746,7 +24746,7 @@ async def get_recent_series(
           -- once the rating change is written.
           AND rs.p1_rating_change IS NOT NULL
           AND rs.p2_rating_change IS NOT NULL
-        ORDER BY rs.completed_at DESC
+        ORDER BY rs.completed_at DESC, rs.id DESC
         LIMIT :limit
     """)
     rows = (await db.execute(query, {"cutoff": cutoff, "limit": limit})).mappings().all()
@@ -24766,7 +24766,7 @@ async def get_recent_series(
             "JOIN players bp ON bp.id = b.player_id "
             "JOIN players bo ON bo.id = b.bet_on_player_id "
             "WHERE b.series_id = ANY(CAST(:ids AS uuid[])) "
-            "ORDER BY b.settled_at DESC NULLS LAST, b.created_at DESC"
+            "ORDER BY b.settled_at DESC NULLS LAST, b.created_at DESC, b.id DESC"
         ), {"ids": series_ids})).mappings().all()
         for br in bet_rows:
             # Refunded bets are not wins or losses — hide them entirely.
@@ -24799,7 +24799,7 @@ async def get_recent_series(
         for gr in (await db.execute(text(
             "SELECT series_id::text AS sid, id FROM matches"
             " WHERE series_id = ANY(CAST(:ids AS uuid[])) AND invalidated_at IS NULL"
-            " ORDER BY ended_at ASC"
+            " ORDER BY ended_at ASC, id ASC"
         ), {"ids": series_ids})).mappings().all():
             games_by_series.setdefault(gr["sid"], []).append(
                 str(gr["id"]).replace("-", "")[:12].upper())
@@ -25575,7 +25575,7 @@ async def get_recent_multimode_series(
           JOIN players p2a ON p2a.id = s.t2a_id
           JOIN players p2b ON p2b.id = s.t2b_id
          WHERE s.status = 'completed' AND s.completed_at >= :cut
-         ORDER BY s.completed_at DESC LIMIT :lim
+         ORDER BY s.completed_at DESC, s.id DESC LIMIT :lim
     """), {"cut": cutoff, "lim": limit})).mappings().all()
     t_ids = [r["id"] for r in t_rows]
     t_bets: dict = {}
@@ -25623,7 +25623,7 @@ async def get_recent_multimode_series(
           JOIN players pa ON pa.id = s.duo_a_id
           JOIN players pb ON pb.id = s.duo_b_id
          WHERE s.status = 'completed' AND s.completed_at >= :cut
-         ORDER BY s.completed_at DESC LIMIT :lim
+         ORDER BY s.completed_at DESC, s.id DESC LIMIT :lim
     """), {"cut": cutoff, "lim": limit})).mappings().all():
         solo = str(r["solo_name"])
         duo = str(r["duo_a_name"]) + " + " + str(r["duo_b_name"])
@@ -25651,7 +25651,7 @@ async def get_recent_multimode_series(
           LEFT JOIN players pw ON pw.id = m.winner_id
           LEFT JOIN ffa_lobbies l ON l.id = m.lobby_id
          WHERE m.invalidated_at IS NULL AND m.is_ranked = TRUE AND m.ended_at >= :cut
-         ORDER BY m.ended_at DESC LIMIT :lim
+         ORDER BY m.ended_at DESC, m.id DESC LIMIT :lim
     """), {"cut": cutoff, "lim": limit})).mappings().all()
     lobby_ids = [r["lobby_id"] for r in f_rows if r["lobby_id"] is not None]
     f_bets: dict = {}
@@ -26164,7 +26164,7 @@ async def get_recent_chat(
     whichever channel is busiest.
     Soft-deleted rows are excluded — the deleted_at column ships ahead of any
     removal UI (D16 groundwork) precisely so this filter exists from day one."""
-    _want = [c for c in (channels or "").lower().split(",") if c in CHAT_CHANNELS_ALLOWED]
+    _want = [c for c in (channels or "").lower().split(",") if c in CHAT_CHANNELS_ALLOWED]   # the only ones written: _persist_chat holds the one INSERT, its callers pass one of these
     _chans = list(dict.fromkeys(_want or CHAT_CHANNELS_ALLOWED))   # each once: one arm of the read below for each
     # PER-CHANNEL FAIRNESS (Aug-3). The old query was one
     # `ORDER BY created_at DESC LIMIT :limit` across every requested channel,
@@ -75288,7 +75288,7 @@ async def ffa_recent(page: int = Query(0, ge=0), page_size: int = Query(5, ge=1,
           LEFT JOIN players pw ON pw.id = m.winner_id
           LEFT JOIN ffa_lobbies l ON l.id = m.lobby_id
          WHERE m.invalidated_at IS NULL AND m.is_ranked = :rk""" + participant_clause + """
-         ORDER BY m.ended_at DESC
+         ORDER BY m.ended_at DESC, m.id DESC
          LIMIT :lim OFFSET :off
     """), {"lim": page_size, "off": page * page_size, "rk": ranked, **extra_params})).mappings().all()
     match_ids = [r["id"] for r in matches]
@@ -78679,7 +78679,7 @@ async def team_series_recent(minutes: int = Query(5, ge=1, le=60), db: AsyncSess
         for gr in (await db.execute(text(
             "SELECT series_id::text AS sid, id FROM team_matches"
             " WHERE series_id = ANY(CAST(:ids AS uuid[])) AND invalidated_at IS NULL"
-            " ORDER BY ended_at ASC"
+            " ORDER BY ended_at ASC, id ASC"
         ), {"ids": [str(r["series_id"]) for r in rows]})).mappings().all():
             _codes.setdefault(gr["sid"], []).append(
                 str(gr["id"]).replace("-", "")[:12].upper())
@@ -78815,7 +78815,7 @@ async def team_all_series_paged(
           LEFT JOIN glicko_ratings v2a ON v2a.player_id = s.t2a_id
           LEFT JOIN glicko_ratings v2b ON v2b.player_id = s.t2b_id
          WHERE s.status = 'completed'""" + participant_clause + """
-         ORDER BY s.completed_at DESC
+         ORDER BY s.completed_at DESC, s.id DESC
          LIMIT :lim OFFSET :off
     """)
     page_params = {"lim": page_size, "off": page * page_size}
