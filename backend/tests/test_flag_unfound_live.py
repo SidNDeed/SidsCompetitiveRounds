@@ -13,6 +13,7 @@ sitting pass in test_seat_evidence_live.py. Rules, players, keys and rooms are
 MADE UP; Steam ids are synthetic 16-digit ids (no Steam account has 16
 digits)."""
 
+import asyncio
 import json
 import types
 import uuid
@@ -20,6 +21,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 
 import combat_evidence as cbe
 import combat_evidence_fixtures as cfx
@@ -425,6 +427,123 @@ def test_the_cheat_page_and_the_admin_list_say_the_same_of_a_flag(live, pair, mo
     assert len(got) == 1 and got[0]["now"] == {"state": "gone", "words": gone}
     # the first line of the text today's clients print, and the text itself unchanged after it
     assert own and got[0]["evidence_summary"] == gone + "\n" + own
+
+
+# -- a finding that another session holds ----------------------------------------------------------
+
+HOLD = "SELECT 1 FROM seat_evidence_findings WHERE id = :i FOR UPDATE"
+
+
+async def _while_held(sm, finding_id, work):
+    """What `work` begins answers while another session holds the finding's row; the word "waits" when it does not end."""
+    async with sm() as holder:
+        assert (await holder.execute(text(HOLD), {"i": finding_id})).scalar() == 1
+        try:
+            return await asyncio.wait_for(work(), 20)
+        except asyncio.TimeoutError:
+            return "waits"
+        finally:
+            await holder.rollback()
+
+
+async def _flagged(sm, lane, lo, hi, rid):
+    """A game judged once, with its one flagged finding: (key, finding)."""
+    key, _mid, _room = await _game(sm, lane, lo, hi)
+    rs = _RS(REVS[0])
+    rs.fire = [(rid, 1)]
+    await _judge(sm, lane, key, lo, hi, rs)
+    f = await _finding(sm, _dedup(lane, key, lo, hi), rid)
+    assert f["flag_id"] is not None
+    return key, f
+
+
+@pytest.mark.parametrize("lane", LANES)
+def test_a_judging_does_not_wait_without_an_end_for_a_held_finding(live, pair, lane, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(se, "JUDGING_LOCK_MS", 300)
+    lo, hi, rid = pair.lo, pair.hi, RULES[lane][0].id
+
+    async def go():
+        sm = live.sm
+        key, f = await _flagged(sm, lane, lo, hi, rid)
+
+        async def again():
+            try:
+                await _judge(sm, lane, key, lo, hi, _RS(REVS[1]))
+            except DBAPIError as ex:
+                return "lock timeout" in str(ex)
+            return "judged"
+        held = await _while_held(sm, f["id"], again)
+        between = await _finding(sm, _dedup(lane, key, lo, hi), rid)
+        return held, between == f, await again(), await _finding(sm, _dedup(lane, key, lo, hi), rid)
+    held, unchanged, free, after = live.run(go())
+    assert held is True and unchanged
+    assert free == "judged" and after["unfound_rev"] == REVS[1]            # the next pass judges it
+
+
+def test_a_held_finding_costs_the_pass_one_game(live, pair, monkeypatch):  # noqa: F811
+    """The game after the held one is judged, and the held one is counted."""
+    monkeypatch.setattr(se, "JUDGING_LOCK_MS", 300)
+    lo, hi, rid = pair.lo, pair.hi, RULES["seat"][0].id
+
+    async def on(*_a, **_k):
+        return "1"
+
+    async def go():
+        sm = live.sm
+        (k1, f1), (k2, _f2) = await _flagged(sm, "seat", lo, hi, rid), await _flagged(sm, "seat", lo, hi, rid)
+        monkeypatch.setattr(se, "setting", on)
+        monkeypatch.setattr(se, "_CANDIDATES", text(
+            "SELECT stable_game_key, pair_lo, pair_hi, now() FROM seat_evidence_games "
+            "WHERE stable_game_key IN ('%s', '%s') AND CAST(:rev AS varchar) IS NOT NULL "
+            "ORDER BY stable_game_key = '%s' DESC LIMIT CAST(:lim AS int)" % (k1, k2, k1)))
+        state = types.SimpleNamespace(ruleset=_RS(REVS[1]))
+        got = await _while_held(sm, f1["id"], lambda: se.games_pass(sm, state))
+        return got, [(await _finding(sm, _dedup("seat", k, lo, hi), rid))["unfound_rev"] for k in (k1, k2)]
+    got, marks = live.run(go())
+    assert got != "waits" and got["evaluated"] == 1, got
+    assert sum(n for k, n in got.items() if k.startswith("error:")) == 1, got
+    assert marks == [None, REVS[1]]
+
+
+class _DayRS(_RS):
+    """A rule set with one day rule, whose statement finds nothing."""
+    def __init__(self, rev, rule):
+        super().__init__(rev, [rule])
+        self.sitting_rules = [rule]
+
+    def sitting_statement(self, _rule, _name):
+        return "SELECT 1 AS n WHERE CAST(:days_back AS int) < 0", {}
+
+    def sitting_items(self, _rule, _rows):
+        return []
+
+
+def test_a_held_finding_of_a_day_costs_the_pass_one_rule(live, pair, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(se, "JUDGING_LOCK_MS", 300)
+    monkeypatch.setitem(se._SITTINGS_RAN, "at", None)
+    rule = types.SimpleNamespace(id="r478d001", scope="sitting", effect="flag",
+                                 sitting=(types.SimpleNamespace(name="sitting.made_up"), {"window_days": 7}))
+    lo, hi = pair.lo, pair.hi
+    dedup = "%s|%s|%s" % (lo, hi, datetime.now(timezone.utc).date().isoformat())
+
+    async def on(*_a, **_k):
+        return "1"
+    monkeypatch.setattr(se, "setting", on)
+
+    async def row(sm):
+        return (await _rows(sm, "SELECT id, unfound_at FROM seat_evidence_findings WHERE rule_id = :r", r=rule.id))[0]
+
+    async def go():
+        sm = live.sm
+        await _by_hand(sm, "seat", lo, hi, rule.id, REVS[0], scope="sitting", dedup=dedup)
+        state = types.SimpleNamespace(ruleset=_DayRS(REVS[1], rule))
+        got = await _while_held(sm, (await row(sm))["id"], lambda: se.sitting_pass(sm, state))
+        held = await row(sm)
+        return got, held["unfound_at"], await se.sitting_pass(sm, state), (await row(sm))["unfound_at"]
+    got, unmarked, after, marked = live.run(go())
+    assert got != "waits" and (got["evaluated"], got["rule_errors"]) == (0, 1), got
+    assert unmarked is None
+    assert (after["evaluated"], after["rule_errors"]) == (1, 0) and marked is not None
 
 
 # -- the migration -------------------------------------------------------------------------------

@@ -214,3 +214,22 @@ def test_the_page_puts_now_on_its_flags_and_on_a_findings_flag(monkeypatch):
     (5, 2, False, "5 stored findings are in no list here: no rule set is loaded; 2 of them raised a flag.")])
 def test_the_sentence_about_earlier_rule_sets(n, flagged, loaded, words):
     assert cp.history_words(n, flagged, loaded) == words
+
+
+def test_the_admin_list_holds_the_finding_against_the_evidence_it_shows(monkeypatch):
+    """The list has read an open flag that names one player. Before its second read the finding is produced again for
+    the other player and the flag is written with it: that answer is not said beside the evidence the list shows."""
+    monkeypatch.setattr(fn, "_fn_flag_payload", lambda r: {"id": str(r["id"]), "evidence_summary": "made-up text"})
+
+    class Db:
+        async def execute(self, _sql, _binds):
+            rows = [_row(rules_rev="rnew", details=_ev(HI), flag_details=_ev(HI))]
+            return types.SimpleNamespace(mappings=lambda: types.SimpleNamespace(all=lambda: rows))
+
+    def said(evidence):
+        out = asyncio.run(fn.fn_admin_payloads(Db(), [{"id": FLAG, "flag_details": evidence}], RS))
+        return out[0]["now"]["state"], out[0]["evidence_summary"]
+    none, found = "No answer of the current rules is recorded here.", "The current rules still find this."
+    assert said(_ev(LO)) == ("no_answer", none + "\nmade-up text")
+    assert said(_ev(LO, rules_rev="rold")) == ("no_answer", none + " This flag is from earlier rules.\nmade-up text")
+    assert said(_ev(HI)) == ("found", found + "\nmade-up text")          # control: the same player

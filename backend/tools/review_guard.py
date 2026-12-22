@@ -246,6 +246,9 @@ PINNED = {
     ("seat_evidence", "GAME_EXPIRY_DAYS"): 14,
     ("seat_evidence", "GAMES_PER_PASS"): 500,
     ("seat_evidence", "DETAILS_MAX_BYTES"): 2048,
+    # the time a judging may wait for a held row and one of its statements may run
+    ("seat_evidence", "JUDGING_LOCK_MS"): 5000,
+    ("seat_evidence", "JUDGING_STATEMENT_MS"): 60000,
     ("seat_evidence", "FINDING_RETENTION_DAYS"): 365,
     ("seat_evidence", "COMPAT_ROWS_SHOWN"): 10,
     # rw (the pairing class): the seat record layout's list cap and count bound, reached through the
@@ -260,7 +263,10 @@ PINNED = {
     ("team_attach", "LATE_WAIT_DAYS"): 7,
     ("team_attach", "STEP_S"): 60,
     ("team_attach", "PURGE_S"): 15,
+    ("team_attach", "ATTACH_S"): 30,
+    ("team_attach", "VISIT_S"): 5,
     ("team_attach", "GAME_S"): 20,
+    ("team_attach", "PUT_OFF_S"): 2,
     ("team_attach", "GAMES_PER_PASS"): 500,
     ("team_attach", "LIST_ROWS_PER_PASS"): 5000,
     ("team_attach", "ITEMS_MAX"): 20,

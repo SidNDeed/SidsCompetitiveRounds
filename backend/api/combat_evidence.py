@@ -387,6 +387,7 @@ async def evaluate_game(db, key: str, lo, hi, rs) -> tuple:
             sig = None
         else:
             dedup = dedup_key(key, lo, hi)
+            await _sev.judging_limits(db)
             stored = await _sev.stored_findings(db, dedup)
             rows_of = _sev.row_reader(rs, lambda: cm.combat_subjects(cm.pair_view(records)))
             produced = set()

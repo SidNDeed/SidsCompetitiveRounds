@@ -65,6 +65,8 @@ FINDING_RETENTION_DAYS = 365
 GAMES_PER_PASS = 500           # a scheduling bound: everything left is taken by a later pass
 SITTING_PASS_EVERY_S = 0       # the sitting rules run at most this often in a process; 0: in every worker pass
 SWITCHES = ("seat_evidence_accept", "seat_evidence_worker", "seat_evidence_purge")
+JUDGING_LOCK_MS = 5000         # a judging waits this long for a row or a table that another session holds
+JUDGING_STATEMENT_MS = 60000   # and one of its statements runs this long
 COMPAT_ROWS_SHOWN = 10
 
 _STEAM = re.compile(r"\d{15,20}")
@@ -587,6 +589,19 @@ def answered_about(rows, named) -> bool:
     return bool(mine) and all(oks and all(oks) for oks in mine)
 
 
+_JUDGING_LIMITS = text("SELECT set_config('lock_timeout', CAST(:lt AS text), true),"
+                       " set_config('statement_timeout', CAST(:st AS text), true)")
+
+
+async def judging_limits(db) -> None:
+    """From here to the end of the transaction no statement waits without an
+    end. Every game, and every rule of a day, is judged in a transaction of its
+    own (games_pass, sitting_pass and those of the other lanes): one that runs
+    into a limit is rolled back and counted as an error, the next one is judged,
+    and a later pass asks for this one again."""
+    await db.execute(_JUDGING_LIMITS, {"lt": str(JUDGING_LOCK_MS), "st": str(JUDGING_STATEMENT_MS)})
+
+
 async def stored_findings(db, dedup) -> dict:
     """The stored findings of one game's key: {rule id: (details, the id of the
     flag it raised or None, the rule set it was written under)}."""
@@ -988,6 +1003,7 @@ async def evaluate_one(db, key: str, lo, hi, registry, rs) -> tuple:
             rs.evaluate_game, records, dict(match), registry, None, tally)
         errors = raised
         dedup = "%s|%s|%s" % (key, lo, hi)
+        await judging_limits(db)
         stored = await stored_findings(db, dedup)
         rows_of = row_reader(rs, lambda: _game_rows(rs, records, dict(match), registry))
         produced = set()
@@ -1201,6 +1217,7 @@ async def sitting_pass(session_factory, state=None) -> dict:
                 # All that may read the whole window again stands before the first
                 # write: post_finding locks a posted finding's flag until the
                 # commit, and a verdict on that flag waits for it.
+                await judging_limits(db)
                 details = await _sitting_details(db, rs, rule, days_back, found)
                 marks = await unfound_ready(db)
                 answered = await _sitting_answered(db, rs, rule, days) if marks else []

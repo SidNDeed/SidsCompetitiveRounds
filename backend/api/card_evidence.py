@@ -622,6 +622,7 @@ async def _evaluate(db, rs, view, touched, key, lo, hi, match_id) -> tuple:
         findings = [(rule, [(k, dict(it, notes=[ln for _r, ln in notes])) for k, it in items])
                     for rule, items in findings]
     row_of = {ctx.i: ctx for rows in subjects.values() for ctx in rows}
+    await se.judging_limits(db)
     stored = await se.stored_findings(db, game_dedup[1])
     rows_of = se.row_reader(rs, lambda: subjects)
     fired, produced = await _post_findings(

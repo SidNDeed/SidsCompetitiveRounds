@@ -197,10 +197,15 @@ def fn_words(state, rules_rev, rev) -> str:
     return words
 
 
-async def fn_read(run, flag_ids, rs, today) -> dict:
+async def fn_read(run, flag_ids, rs, today, shown=None) -> dict:
     """{flag id: {"state", "words"}} for the flags of `flag_ids` that have
     one. No statement is sent with no flag or no rule set. A flag that more
-    than one finding names gets no answer (none is written so)."""
+    than one finding names gets no answer (none is written so).
+
+    `shown`: {flag id: evidence}, what the caller has read and will show beside
+    the words. It is then what the finding is held against: between the two
+    reads an open flag may have been written again and name another player. A
+    caller that reads all of its answer in one snapshot needs none."""
     ids = sorted({str(i) for i in flag_ids if i})
     if rs is None or not ids:
         return {}
@@ -209,6 +214,8 @@ async def fn_read(run, flag_ids, rs, today) -> dict:
         by_flag.setdefault(str(row["flag_id"]), []).append(row)
     out = {}
     for fid, rows in by_flag.items():
+        if shown is not None:
+            rows = [dict(r, flag_details=shown.get(fid)) for r in rows]
         state = fn_state(rows[0], rs, today) if len(rows) == 1 else None
         if state is not None:
             # the rule set of the flag's own evidence; the finding's where the flag does not say
@@ -225,7 +232,8 @@ async def fn_admin_payloads(db, rows, rs) -> list:
     async def run(sql, binds):
         return [dict(r) for r in (await db.execute(_fn_text(sql), binds)).mappings().all()]
     out = [_fn_flag_payload(r) for r in rows]
-    said = await fn_read(run, [p["id"] for p in out], rs, _fn_dt.datetime.now(_fn_dt.timezone.utc).date())
+    said = await fn_read(run, [p["id"] for p in out], rs, _fn_dt.datetime.now(_fn_dt.timezone.utc).date(),
+                         shown={p["id"]: r["flag_details"] for p, r in zip(out, rows)})
     for p in out:
         p["now"] = said.get(p["id"])
         if p["now"] is not None:

@@ -304,9 +304,13 @@ def test_r11_res_sweep_production_settings_statements():
     # always rolled back, so both limits end with it. The names are literal and
     # already measured. The count moves from 42 to 43 for this one and no other
     # reason.
+    # Judged, +1. seat_evidence.judging_limits sets the same two, transaction-local,
+    # before the first statement of a judging that reads or writes the findings: one
+    # text for the seat, card, combat, identity and day judgings. The count moves
+    # from 43 to 44 for this one and no other reason.
     assert names == {"lock_timeout", "statement_timeout",
                      "idle_in_transaction_session_timeout", "synchronous_commit"}, names
-    assert len(got) == 43, got
+    assert len(got) == 44, got
     assert [sql for _w, sql in got if "'statement_timeout', :st," in sql] == [
         "SELECT set_config('lock_timeout', :lt, true), "
         "set_config('statement_timeout', :st, true)"], got

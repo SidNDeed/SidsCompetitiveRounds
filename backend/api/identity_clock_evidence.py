@@ -637,6 +637,7 @@ async def ice_evaluate_one(db, key: str, lo, hi, regs, rs) -> tuple:
         findings, _fired, raised = await asyncio.to_thread(rs.evaluate_identity, views, regs, None, tally)
         errors = raised
         dedup = ice_dedup_key(key, lo, hi)
+        await se.judging_limits(db)
         stored = await se.stored_findings(db, dedup)
         rows_of = se.row_reader(rs, lambda: icm.icm_subjects(views, regs))
         produced = set()
