@@ -63,7 +63,8 @@ class _World(fa._World):
         if sql == ob.OB_TABLE_SQL:
             return [{"t": self.table}]
         if sql == ob.ob_scan_sql(cp.WINDOW_GAME):
-            return sorted((f for f in self.findings if f["rule_id"] in p["rules"]), key=lambda f: -f["id"])[:p["lim"]]
+            return sorted((f for f in self.findings if f["rule_id"] in p["rules"] and f["ended_at"] >= p["since"]),
+                          key=lambda f: -f["id"])[:p["lim"]]
         if sql == ob.OB_FINDING_SQL:
             return [f for f in self.findings if f["id"] == p["id"] and f["rules_rev"] == p["rev"]]
         if sql == ob.OB_RECORDS_SQL:
@@ -83,7 +84,12 @@ class _World(fa._World):
         if sql == cp.RULE_STATS_SQL:
             return self._stats(p)
         if sql == cp.RULE_DAILY_SQL:
-            return []
+            out = {}
+            for f in self.findings:
+                key = (f["rule_id"], f["ended_at"].date())
+                r = out.setdefault(key, {"rule_id": key[0], "day": key[1], "n": 0, "n_own": 0})
+                r["n_own" if f["id"] in p["own"] else "n"] += 1
+            return list(out.values())
         if sql == cp.CHEATS_NAMED_SQL:
             return [f for f in self.findings if f["rule_id"] in p["rules"]]
         if sql == cp.DAYS_SQL:
@@ -281,6 +287,50 @@ def test_the_cheat_list_counts_them_beside_the_open_findings(loaded):
     assert (body["sitting_checks_cut"], body["games_judged_all"]) == (0, 0)
 
 
+def _days_of(world):
+    """(the answer over 7 days, the check on builds' `daily` and `daily_own`): 30 days, the oldest first."""
+    body = _cheats(world)
+    (d,) = [x for c in body["cheats"] for x in c["checks"] if x["rule_id"] == BUILD]
+    assert len(d["daily"]) == len(d["daily_own"]) == 30
+    return body, d["daily"], d["daily_own"]
+
+
+def _older(world, *fids):
+    for f in world.findings:
+        if f["id"] in fids:
+            f["ended_at"] = fa.ENDED - dt.timedelta(days=20)
+    return world
+
+
+def test_a_marked_build_leaves_the_days_that_are_older_than_the_window_too(loaded):
+    loaded(_build_rule(), _plain_rule())
+    world = _older(_three_games(), 1, 4)                          # 20 days ago: our build's finding and an open one
+    body, daily, own = _days_of(world)
+    assert (daily[9], own[9], daily[29], own[29]) == (1, 1, 1, 0) and (sum(daily), sum(own)) == (2, 1)
+    assert body["own_builds"] == {"ready": True, "checks": 1, "findings": 0, "partial": False, "words": None}
+    assert body["daily_own_partial"] is False and len(world.ran(ob.ob_scan_sql(cp.WINDOW_GAME))) == 1
+    assert world.ran(cp.RULE_STATS_SQL)[0]["own"] == []           # the window's counts take the window's findings
+
+
+def test_days_that_were_cut_say_so_and_leave_the_window_whole(loaded, monkeypatch):
+    loaded(_build_rule())
+    monkeypatch.setitem(cp.BOUNDS, "SITTING_SCAN", 1)
+    body, daily, own = _days_of(_older(_three_games(), 3, 4))     # two older games, judged after the window's one
+    assert body["daily_own_partial"] is True
+    assert (body["own_builds"]["findings"], body["own_builds"]["partial"]) == (1, False)
+    assert (daily[29], own[29], daily[9], own[9]) == (0, 1, 2, 0)
+
+
+@pytest.mark.parametrize("kw", [dict(table=False), dict(unmarked=True)])
+def test_the_days_without_a_marked_build_hold_every_finding(loaded, kw):
+    loaded(_build_rule(), _plain_rule())
+    world = _three_games(table=kw.get("table", True))
+    if kw.get("unmarked"):
+        world.listed = set()
+    body, daily, own = _days_of(world)
+    assert (daily, own, body["daily_own_partial"]) == ([0] * 29 + [3], [0] * 30, False)
+
+
 def _named_world(own):
     """One game whose finding names its first player by the identity records."""
     return _World(findings=[fa._row(BUILD, {"items": [{"seat": 0}]}, id=9, s1=A1, s2=A2)], records=fa._recs_ab(),
@@ -304,7 +354,7 @@ def test_the_count_fields_of_a_game_note_are_null(loaded):
     loaded(note)
     (d,) = [x for c in _cheats(_World())["cheats"] for x in c["checks"]]
     assert [d[k] for k in ("open_findings", "open_games", "own_build_findings", "players_named",
-                           "players_named_partial")] == [None] * 5
+                           "players_named_partial", "daily", "daily_own")] == [None] * 7
 
 
 def test_the_players_list_and_the_player_view_leave_them_out(loaded):

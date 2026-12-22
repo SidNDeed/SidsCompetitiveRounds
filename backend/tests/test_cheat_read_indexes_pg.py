@@ -274,7 +274,7 @@ _MATCH = "'%s'" % uuid.UUID("00000000-0000-0000-0000-000000000000")      # repla
 _WINDOW = {"since": "now() - interval '30 days'", "now": "now()", "rev": "'%s'" % REV}
 _ONE_GAME = {"mid": _MATCH, "id": _MATCH, "rev": "'%s'" % REV, "lim": "200"}
 _ONE_RULE = dict(_WINDOW, rules="'{%s}'" % RARE, not_rules="NULL", before="NULL", pid="NULL", flags_only="false",
-                 lim="51")
+                 own="'{}'", lim="51")
 
 # read -> (the index it is made for, the statement the read sends, its binds as literals)
 PLANS = {

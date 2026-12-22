@@ -2557,7 +2557,9 @@ SELECT CAST('all' AS text), CAST('all' AS text), count(*), CAST(NULL AS bigint),
   FROM m """ + JUDGED_ALL_JOINS + """
  WHERE """ + JUDGED_ALL
 RULE_DAILY_SQL = """
-SELECT f.rule_id, (m.ended_at AT TIME ZONE 'UTC')::date AS day, count(*) n
+SELECT f.rule_id, (m.ended_at AT TIME ZONE 'UTC')::date AS day,
+       count(*) FILTER (WHERE NOT (f.id = ANY(CAST(:own AS bigint[])))) n,
+       count(*) FILTER (WHERE f.id = ANY(CAST(:own AS bigint[]))) n_own
   FROM seat_evidence_findings f JOIN matches m ON m.id = f.match_id
  WHERE """ + WINDOW_GAME + """
    AND f.rules_rev = CAST(:rev AS varchar)
@@ -2710,7 +2712,17 @@ async def build_cheats(db, days, now=None):
     declared = await declared_cheats(db, rev)
     cut = set()
     sit = await sitting_base(db, rules_by_id, since, now, cut=cut)
-    look = await own_look(db, rs, rules_by_id, since, now)
+    # `daily` always covers DAILY_DAYS, so our own builds are looked for over those days, and the window's
+    # part is taken out by the start of WINDOW_GAME. The look is cut by the finding's number, not by the day,
+    # so when it was cut the window gets a look of its own.
+    daily_since = _since(BOUNDS["DAILY_DAYS"], now)
+    look = daily_look = await own_look(db, rs, rules_by_id, daily_since, now)
+    if since > daily_since:
+        if daily_look["partial"]:
+            look = await own_look(db, rs, rules_by_id, since, now)
+        else:
+            mine = [r for r in daily_look["rows"] if r["ended_at"] >= since]
+            look = dict(daily_look, rows=mine, ids=[int(r["id"]) for r in mine])
     judged = {r["lane"]: r for r in await _cp_rows(db, JUDGED_SQL, dict(sit, since=since, now=now, rev=rev))}
     games_total = int((judged.get("games") or {}).get("n") or 0)
     stats, by_cheat, sit_judged, cheat_judged, judged_all = {}, {}, {}, {}, {}
@@ -2719,10 +2731,11 @@ async def build_cheats(db, days, now=None):
                                                      rev=rev, own=look["ids"])):
         {"rule": stats, "cheat": by_cheat, "judged": sit_judged, "cheat_judged": cheat_judged,
          "all": judged_all}[r["kind"]][r["k"]] = r
-    daily_since = _since(BOUNDS["DAILY_DAYS"], now)
-    daily = {}
-    for r in await _cp_rows(db, RULE_DAILY_SQL, {"since": daily_since, "now": now, "rev": rev}):
+    daily, daily_own = {}, {}
+    for r in await _cp_rows(db, RULE_DAILY_SQL, {"since": daily_since, "now": now, "rev": rev,
+                                                 "own": sorted({*daily_look["ids"], *look["ids"]})}):
         daily.setdefault(r["rule_id"], {})[r["day"]] = int(r["n"])
+        daily_own.setdefault(r["rule_id"], {})[r["day"]] = int(r.get("n_own") or 0)
     days_old_first = list(reversed(_day_list(BOUNDS["DAILY_DAYS"], now)))
     named = {}               # rule id -> the players an open finding names
     marked, read = (await _cheats_marked(db, rs, rules_by_id, since, now, look["ids"], named)
@@ -2774,7 +2787,9 @@ async def build_cheats(db, days, now=None):
             "little_data": n_rev is not None and n_rev < BOUNDS["LITTLE_DATA_GAMES"],
             "counted": counted,
             "counted_words": note_words(rule),
+            # per day the open findings, and beside them those about our own test builds
             "daily": ([daily.get(rule.id, {}).get(d, 0) for d in days_old_first] if counted else None),
+            "daily_own": ([daily_own.get(rule.id, {}).get(d, 0) for d in days_old_first] if counted else None),
         })
         groups[doc["cheat"]].append(doc)
     # one rule set at a time: every row above is of the loaded revision;
@@ -2794,7 +2809,8 @@ async def build_cheats(db, days, now=None):
                        "games_judged_by_checks": int((cheat_judged.get(key) or {}).get("n") or 0),
                        "checks": groups[key]})
     body = {"generated_at": _ae._iso(now), "days": days, "rules_rev": rev, "rules_state": state,
-            "own_builds": own_block(look, "beside"), "sitting_checks_cut": len(cut),
+            "own_builds": own_block(look, "beside"), "daily_own_partial": daily_look["partial"],
+            "sitting_checks_cut": len(cut),
             "games_judged": {l: int((judged.get(l) or {}).get("n") or 0) for l in LANES},
             "games_judged_this_rule_set": {l: int((judged.get(l) or {}).get("n_rev") or 0) for l in LANES},
             "games_judged_any": int((judged.get("any") or {}).get("n") or 0),

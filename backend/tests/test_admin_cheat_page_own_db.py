@@ -61,10 +61,10 @@ def _record(s, key, room, seat, other, sha):
           {"k": key, "r": room, "s": seat, "o": other, "h": sha})
 
 
-def _game(s, key, one, sha, other, other_sha):
+def _game(s, key, one, sha, other, other_sha, ended=None):
     """(match id, finding id): one game of `one` against `other`, with their seat records and a finding of BUILD."""
     room = "cfcown_" + key
-    mid = s.match(p1=one, p2=other, room=room)
+    mid = s.match(p1=one, p2=other, room=room, ended=ended)
     _record(s, key, room, one, other, sha)
     if other_sha is not None:
         _record(s, key, room, other, one, other_sha)
@@ -111,6 +111,31 @@ def test_our_build_is_left_out_everywhere_on_every_account_and_another_build_is_
         assert OURS not in json.dumps(_get(live, "findings", own_builds="1"))
         assert _run_on(live, lambda run: ob.ob_remove(run, [OURS])) == 1
         assert {i["id"] for i in _get(live, "findings")["items"]} == ids
+
+
+def test_a_marked_build_of_twenty_days_ago_is_out_of_the_days_of_a_seven_day_read(live, table):
+    s, admin, lo, hi = table, live.ids["admin"], live.ids["lo"], live.ids["hi"]
+    then = s.now - timedelta(days=20)
+    _game(s, "own9", lo, OURS, hi, RELEASED, ended=then)
+    _game(s, "own10", admin, OTHER, lo, RELEASED, ended=then)
+    _game(s, "own11", admin, OURS, lo, RELEASED)
+    at = (then.date() - s.now.date()).days + 29
+
+    def days():
+        body = _get(live, "cheats", days="7")
+        d = _docs(body)[R_BUILD]
+        return body, d["daily"], d["daily_own"]
+    with _rules(live, BUILD):
+        body, daily, own = days()
+        assert (daily[at], sum(daily), sum(own), body["daily_own_partial"]) == (2, 3, 0, False)
+        assert _run_on(live, lambda run: ob.ob_add(run, [OURS], None, S_ADMIN)) == 1
+        body, after, own = days()
+        assert (after[at], own[at], sum(after), sum(own)) == (1, 1, 1, 2)
+        assert [a + b for a, b in zip(after, own)] == daily
+        assert body["own_builds"]["findings"] == 1                  # the window's one, not the older one
+        _file(live, "rollback_485_own_test_builds.sql")
+        body, daily, own = days()
+        assert (sum(daily), sum(own), body["own_builds"]["ready"]) == (3, 0, False)
 
 
 def _by_day(live, steam, pid):
