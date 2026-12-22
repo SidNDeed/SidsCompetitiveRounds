@@ -602,7 +602,10 @@ async def _evaluate(db, rs, view, touched, key, lo, hi, match_id) -> tuple:
     finding the game or those windows own that this evaluation did not
     produce is retired (_retire_findings) -- unless a rule raised: it gave no
     answer and the evaluator says how many raised, not which, so then nothing
-    is retired, of the game or of a window. Returns (fired, rule errors)."""
+    is retired, of the game or of a window. A game without a view is no such
+    case: its lists are purged, no rule was asked about it and only a window
+    rule can have raised, so what another revision wrote of the game goes all
+    the same and the windows' findings stay. Returns (fired, rule errors)."""
     wins, owned = await _windows(db, touched, rs)
     windows = [cm.window_row(agg) for _k, agg in wins]
     subjects = cm.card_subjects(view if view is not None else {}, windows)
@@ -630,6 +633,8 @@ async def _evaluate(db, rs, view, touched, key, lo, hi, match_id) -> tuple:
         await _retire_findings(db, rs.rev, produced, own,
                                stale_games=[] if view is not None else [game_dedup[1]],
                                stale_prefixes=prefixes)
+    elif view is None:
+        await _retire_findings(db, rs.rev, produced, stale_games=[game_dedup[1]])
     # The flagged ones stand and are marked (seat_evidence.settle_unfound): the
     # game's when its view was derived, for the card rules judged on a game that
     # answered for the player the finding names, or for every row where it does

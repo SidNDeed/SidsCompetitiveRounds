@@ -1058,6 +1058,62 @@ def test_m3_what_another_revision_wrote_is_retired_when_the_current_one_produces
     assert ev == (r1 if purge else r2) and p2 == p1
 
 
+def test_a_purged_games_own_finding_goes_while_a_window_rule_raises(live, revs, monkeypatch):
+    """Two games of one pair, judged under the first rule set. The lists of one
+    are purged; the other is judged under the second rule set, so that windows
+    stand there. The purged game is visited while the window rule raises: what
+    the first rule set wrote of the game goes, every window's finding stays the
+    row it was, and the next pass has nothing to do for the game."""
+    first, second = revs.shadow.ruleset, revs.again.ruleset
+
+    async def go():
+        sm, games = live.sm, []
+        a, b = _steams()
+        ids = await _players(sm, a, b)
+        _ra, _rb, c = _pair()
+        dup = k.on_census(k.dup_record(), c)
+        await _register(sm, k.census_dump(c.cards))
+        for key in ("ranked_cardpw_000001", "ranked_cardpw_000002"):
+            await _store(sm, ids, a, b, key, dup)
+            await _store(sm, ids, b, a, key, k.mirror(dup))
+            await _match(sm, ids, a, b, key + "_r5", sc="off")
+            games.append(await _pair_of(sm, key))
+
+        async def visit(game, rules):
+            async with sm() as db:
+                st = await ce.evaluate_card_game(db, *game, rules)
+                await db.commit()
+            return st
+
+        async def stored():
+            rows = await _rows(sm, "SELECT scope, id, dedup_key, rule_id, rules_rev, computed_at, "
+                                   "       CAST(details AS text) AS details FROM seat_evidence_findings "
+                                   "WHERE domain = 'card' AND (dedup_key = :g OR dedup_key LIKE :p OR "
+                                   "      dedup_key LIKE :q) ORDER BY id", g=ce.game_key(*games[0]),
+                               p=_dealer_prefix(ids[a]) + "%", q=_dealer_prefix(ids[b]) + "%")
+            return [[dict(r) for r in rows if r["scope"] == scope] for scope in ("game", "sitting")]
+        for game in games:
+            await visit(game, first)
+        await _exec(sm, "UPDATE card_evidence SET received_at = now() - interval '200 days' "
+                        "WHERE stable_game_key = :k", k=games[0][0])
+        await ce.purge_pass(sm)
+        await visit(games[1], second)
+        before, waits = await stored(), games[0][0] in await _candidates(sm, revs.again)
+        try:
+            ra.answer(monkeypatch, second, k.ID_WIN, "raises")
+            st = await visit(games[0], second)
+        finally:
+            ra.answer(monkeypatch, second, k.ID_WIN, "real")
+        return before, waits, st, await stored(), games[0][0] in await _candidates(sm, revs.again)
+    (game, windows), waits, st, (game_after, windows_after), waits_after = live.run(go())
+    assert game and {r["rules_rev"] for r in game} == {first.rev} and waits       # control: it was there, and waited
+    assert windows and {r["rules_rev"] for r in windows} == {second.rev}
+    assert st[0] == "final" and st[2] >= 1, st                                    # control: the window rule raised
+    assert game_after == []
+    assert windows_after == windows
+    assert waits_after is False
+
+
 async def _flagged(sm, ids, rule_id):
     """The flagged card findings of one rule about these players, with the marks."""
     return await _rows(sm, "SELECT f.scope, f.dedup_key, f.rules_rev, f.unfound_rev, f.unfound_at, f.computed_at, "
