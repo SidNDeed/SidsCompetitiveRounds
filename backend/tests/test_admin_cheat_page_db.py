@@ -63,6 +63,7 @@ sys.path.insert(0, HERE)
 import admin_cheat_page as cp
 import cp_active  # noqa: E402
 import cheat_page_direct  # noqa: E402
+import finding_first_found as fff  # noqa: E402
 import rule_cheat_fixture  # noqa: E402
 import review_measures as rm  # noqa: E402
 import seat_evidence_pg as sp  # noqa: E402
@@ -939,6 +940,8 @@ TABLES_READ = ("admin_actions", "card_evidence", "card_games", "combat_evidence"
                "runtime_settings", "seat_evidence", "seat_evidence_findings", "seat_evidence_games")
 # made by this release's own migration (447), so a list of the live columns read before it holds no such table
 NEW_TABLES = {"rule_cheat"}
+# the column a later migration adds (finding_first_found.py), absent from the same list for the same reason
+NEW_COLUMNS = {(fff.TABLE, fff.COLUMN)}
 _TABLE_REF = re.compile(r"\b(?:FROM|JOIN|INTO)\s+([a-z_][a-z0-9_]*)\b(?!\()", re.I)
 
 
@@ -996,6 +999,8 @@ def test_d_the_case_schema_matches_the_live_columns(live):
     named = {t for s in texts for t in _TABLE_REF.findall(s)} & set(case)
     assert NEW_TABLES <= named, sorted(named)
     named -= NEW_TABLES
+    assert all(c in case[t] for t, c in NEW_COLUMNS)
+    case = {t: {c: u for c, u in cols.items() if (t, c) not in NEW_COLUMNS} for t, cols in case.items()}
     diffs = column_differences(sorted(named | set(TABLES_READ)), case, live_cols)
     extra = sorted("%s.%s" % (t, c) for t in TABLES_READ for c in live_cols.get(t, {}) if c not in case.get(t, {}))
     print("LIVE-COLUMNS: tables named %s; differences: %s; live columns the case lacks: %s"

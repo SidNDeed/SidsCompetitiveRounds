@@ -884,6 +884,80 @@ def test_a_restored_sitting_has_its_finding_back_at_the_next_pass(live, revs):
     assert (gone, back) == ([0, 0], [1, 1])
 
 
+async def _found_times(sm, ids, a, b):
+    """The pair's one step finding: its id, its revision and its three times."""
+    lo, hi = sorted([str(ids[a]), str(ids[b])])
+    got = await _rows(sm, "SELECT id, rules_rev, first_found_at, computed_at, changed_at FROM seat_evidence_findings "
+                          "WHERE scope = 'sitting' AND rule_id = :r AND dedup_key LIKE :k",
+                      r=tk.ID_STEP, k="%s|%s|%%" % (lo, hi))
+    assert len(got) == 1, got
+    return dict(got[0])
+
+
+def test_a_later_pass_leaves_a_findings_first_time_alone(live, revs):
+    """Two passes of one revision, then the same finding with other details:
+    computed_at moves each time and changed_at with the details (the controls);
+    first_found_at stays where the first pass put it."""
+    a, b = "1000000000000671", "1000000000000672"
+
+    async def go():
+        sm = live.sm
+        ids = await _players(sm, a, b)
+        await _step_sitting(sm, ids, a, b, 2, "ft")
+        await se.sitting_pass(sm, revs.shadow)
+        one = await _found_times(sm, ids, a, b)
+        await se.sitting_pass(sm, revs.shadow)
+        two = await _found_times(sm, ids, a, b)
+        key = (await _sitting_found(sm, ids, a, b, tk.ID_STEP))[0]["dedup_key"]
+        async with sm() as db:
+            await se.upsert_finding(db, "sitting", key, tk.ID_STEP, revs.shadow.ruleset.rev, None, {"items": []})
+            await db.commit()
+        return one, two, await _found_times(sm, ids, a, b)
+    one, two, three = live.run(go())
+    assert one["first_found_at"] == one["computed_at"] == one["changed_at"]
+    assert one["id"] == two["id"] == three["id"] and one["rules_rev"] == two["rules_rev"]
+    assert one["computed_at"] < two["computed_at"] < three["computed_at"]
+    assert two["changed_at"] == one["changed_at"] < three["changed_at"]
+    assert two["first_found_at"] == three["first_found_at"] == one["first_found_at"]
+
+
+def test_a_new_rule_set_leaves_a_findings_first_time_alone(live, revs):
+    a, b = "1000000000000673", "1000000000000674"
+
+    async def go():
+        sm = live.sm
+        ids = await _players(sm, a, b)
+        await _step_sitting(sm, ids, a, b, 2, "fr")
+        await se.sitting_pass(sm, revs.shadow)
+        one = await _found_times(sm, ids, a, b)
+        await se.sitting_pass(sm, revs.armed)
+        return one, await _found_times(sm, ids, a, b)
+    one, two = live.run(go())
+    assert (one["rules_rev"], two["rules_rev"]) == (revs.shadow.ruleset.rev, revs.armed.ruleset.rev)
+    assert one["rules_rev"] != two["rules_rev"] and one["id"] == two["id"]
+    assert one["computed_at"] < two["computed_at"]
+    assert two["first_found_at"] == one["first_found_at"]
+
+
+def test_a_finding_that_vanished_and_came_back_has_a_new_first_time(live, revs):
+    a, b = "1000000000000675", "1000000000000676"
+
+    async def go():
+        sm = live.sm
+        ids = await _players(sm, a, b)
+        await _step_sitting(sm, ids, a, b, 2, "fv")
+        await se.sitting_pass(sm, revs.shadow)
+        one = await _found_times(sm, ids, a, b)
+        await _invalidate(sm, ids, a, b)
+        await se.sitting_pass(sm, revs.shadow)
+        await _invalidate(sm, ids, a, b, on=False)
+        await se.sitting_pass(sm, revs.shadow)
+        return one, await _found_times(sm, ids, a, b)
+    one, two = live.run(go())
+    assert two["id"] > one["id"]
+    assert two["first_found_at"] == two["computed_at"] > one["first_found_at"]
+
+
 def test_a_finding_follows_the_ladder_when_only_other_pairs_play(live, revs):
     """C's games against D reach the ladder's quantile; then A and B alone
     play, the quantile passes C's rate, and C's finding is gone with no game

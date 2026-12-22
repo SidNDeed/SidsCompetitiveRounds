@@ -1859,6 +1859,10 @@ class SeatEvidenceFinding(Base):
     rules_rev = Column(String(16), nullable=False)
     match_id = Column(UUID(as_uuid=True), nullable=True)
     details = Column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    # Migration 476: when the row was first written. The database's default writes it; no statement of the api
+    # names it in an INSERT or an UPDATE, so no later pass moves it. computed_at is the last pass that produced
+    # the finding, changed_at the last one whose details differed.
+    first_found_at = Column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
     computed_at = Column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
     changed_at = Column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
     flag_id = Column(UUID(as_uuid=True), nullable=True)

@@ -53,6 +53,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import title_ladders_lane_schema as _lane  # noqa: E402
 import d2_seed  # noqa: E402
 import d2_seed_data  # noqa: E402
+import finding_first_found as fff  # noqa: E402
 
 try:
     import asyncpg
@@ -358,7 +359,28 @@ def _435_prereq():
         " VALUES ('%s', '76561199000000435', 'Seat');" % ids.pop())
 
 
+# Three stored findings of three domains, each with the times of a different
+# history: (domain, dedup key, computed_at, changed_at). The third holds the
+# two the other way round, which two overlapped transactions can leave.
+_FFF_ROWS = (("seat", "a|b|2026-11-20", "2026-12-20 10:00:00+00", "2026-11-21 09:00:00+00"),
+             ("card", "card k", "2026-12-20 10:00:00+00", "2026-12-20 10:00:00+00"),
+             ("combat", "combat k", "2026-12-01 08:00:00+00", "2026-12-01 08:00:05+00"))
+
+
+def _fff_prereq():
+    """368's findings table as 368 writes it (read out of the file), with 370's
+    domain column, over the rows of _FFF_ROWS."""
+    return "\n".join([
+        _one_statement("368_seat_evidence.sql", r"CREATE TABLE IF NOT EXISTS seat_evidence_findings \(.*?\n\);"),
+        _one_statement("370_card_evidence.sql",
+                       r"ALTER TABLE seat_evidence_findings\s+ADD COLUMN IF NOT EXISTS domain [^;]*;"),
+        "INSERT INTO seat_evidence_findings (scope, domain, dedup_key, rule_id, rules_rev, computed_at, changed_at) "
+        "VALUES " + ", ".join("('game', '%s', '%s', 'R1', 'r', '%s', '%s')" % r for r in _FFF_ROWS) + ";"])
+
+
 PREREQ = {
+    # The first-found column on 368's findings table (_fff_prereq).
+    fff.NUMBER: _fff_prereq(),
     "331": """
         CREATE TABLE players (
             id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -623,6 +645,7 @@ TABLES = {
     "432": ("activity_hourly",),
     "434": ("pc_trades", "pc_trade_gold_pauses", "pc_trade_review_marks", "pc_trade_review_params"),
     "435": ("admin_users", "players"),
+    fff.NUMBER: (fff.TABLE,),
 }
 
 MIGRATION_FILES = {
@@ -651,6 +674,7 @@ MIGRATION_FILES = {
     "432": "432_activity_hourly.sql",
     "434": "434_pc_trade_gold.sql",
     "435": "435_admin_roster_grant.sql",
+    fff.NUMBER: fff.NAME,
 }
 
 
@@ -817,7 +841,7 @@ async def _apply_twice(number, *, between=None, prereq_extra="", cleanup=None):
 
 @pytest.mark.parametrize("number", ["331", "332", "333", "336", "337", "365", "366", "377", "391", "396",
                                     "397", "398", "399", "401", "415", "416", "419", "421", "426", "427", "431", "432",
-                                    "434", "435"])
+                                    "434", "435", fff.NUMBER])
 def test_a_second_run_writes_no_row(number):
     """Applied twice, back to back, on the state the first run left."""
     applied = _run(_apply_twice(number))
@@ -831,7 +855,7 @@ def test_a_second_run_writes_no_row(number):
 
 @pytest.mark.parametrize("number", ["331", "332", "333", "336", "337", "365", "366", "377", "391", "396",
                                     "397", "398", "399", "401", "415", "416", "419", "421", "426", "427", "431", "432",
-                                    "434", "435"])
+                                    "434", "435", fff.NUMBER])
 def test_a_second_run_leaves_every_row_byte_identical(number):
     """The value half of the bar, stated separately so a failure says which
     of the two properties broke."""
@@ -846,7 +870,7 @@ def test_a_second_run_leaves_every_row_byte_identical(number):
 
 @pytest.mark.parametrize("number", ["331", "332", "333", "336", "337", "365", "366", "377", "391", "396",
                                     "397", "398", "399", "401", "410", "415", "416", "419", "421", "426", "427", "431", "432",
-                                    "434", "435"])
+                                    "434", "435", fff.NUMBER])
 def test_a_second_run_replaces_no_constraint_or_index(number):
     """OIDs, not definitions. A dropped-and-recreated constraint has the same
     definition, a new OID, and cost an ACCESS EXCLUSIVE lock plus a validating
@@ -867,7 +891,7 @@ def test_a_second_run_replaces_no_constraint_or_index(number):
 
 @pytest.mark.parametrize("number", ["331", "332", "333", "336", "337", "365", "366", "377", "391", "396",
                                     "397", "398", "399", "401", "410", "415", "416", "419", "421", "426", "427", "431", "432",
-                                    "434", "435"])
+                                    "434", "435", fff.NUMBER])
 def test_a_second_run_removes_no_relation_from_the_database(number):
     """THE THIRD MEASUREMENT, AND THE ONE THE OTHER TWO CANNOT MAKE.
 
@@ -1256,6 +1280,116 @@ def test_377_keeps_its_statistics_object_across_a_second_run():
     assert applied.objects_second.get(key) == applied.objects_first[key], (
         "377's second run replaced or removed stx_matches_pair: %r -> %r"
         % (applied.objects_first[key], applied.objects_second.get(key)))
+
+
+async def _fff_over(steps):
+    """The findings table of _fff_prereq in a fresh schema, then each step in
+    turn: a text is executed, a callable awaited on the connection. The answers
+    of the callables, in order."""
+    schema = "mfff_%s" % uuid.uuid4().hex[:10]
+    conn = await asyncpg.connect(DSN)
+    try:
+        await conn.execute('CREATE SCHEMA "%s"' % schema)
+        await conn.execute('SET search_path TO "%s"' % schema)
+        await conn.execute(PREREQ[fff.NUMBER])
+        out = []
+        for step in steps:
+            if callable(step):
+                out.append(await step(conn))
+            else:
+                await conn.execute(step)
+        return out
+    finally:
+        try:
+            await conn.execute("ROLLBACK")
+        except Exception:
+            pass
+        try:
+            await conn.execute('DROP SCHEMA IF EXISTS "%s" CASCADE' % schema)
+        finally:
+            await conn.close()
+
+
+async def _fff_times(conn):
+    """{dedup key: the first time, as UTC text}."""
+    return {r["k"]: r["t"] for r in await conn.fetch(
+        "SELECT dedup_key k, to_char(first_found_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS') t "
+        "FROM seat_evidence_findings")}
+
+
+async def _fff_column(conn):
+    row = await conn.fetchrow(
+        "SELECT data_type t, is_nullable n, column_default d FROM information_schema.columns "
+        "WHERE table_schema = current_schema() AND table_name = $1 AND column_name = $2", fff.TABLE, fff.COLUMN)
+    return None if row is None else (row["t"], row["n"], row["d"])
+
+
+def test_first_found_is_filled_with_the_earliest_time_a_row_still_holds():
+    column, times = _run(_fff_over([migration_text(fff.NUMBER), _fff_column, _fff_times]))
+    assert column == ("timestamp with time zone", "NO", "now()"), column
+    assert times == {"a|b|2026-11-20": "2026-11-21 09:00:00",     # changed_at, the earlier of the two
+                     "card k": "2026-12-20 10:00:00",
+                     "combat k": "2026-12-01 08:00:00"}, times      # computed_at, where that is the earlier
+
+
+def test_first_found_is_not_written_again_by_a_second_run_after_the_details_changed():
+    """Between the runs a pass writes a later computed_at and changed_at on
+    every row (read back, so that a second fill would show); the second run
+    leaves the first times as the first run filled them."""
+    async def later(conn):
+        await conn.execute("UPDATE seat_evidence_findings SET changed_at = '2026-12-21 07:00:00+00', "
+                           "computed_at = '2026-12-21 07:00:00+00', details = '{\"x\": 1}'::jsonb")
+        return await conn.fetchval("SELECT min(LEAST(computed_at, changed_at)) = '2026-12-21 07:00:00+00' "
+                                   "FROM seat_evidence_findings")
+    sql = migration_text(fff.NUMBER)
+    before, moved, after = _run(_fff_over([sql, _fff_times, later, sql, _fff_times]))
+    assert moved is True
+    assert after == before, (before, after)
+    assert before["a|b|2026-11-20"] == "2026-11-21 09:00:00", before
+
+
+def test_first_found_takes_the_default_when_an_insert_does_not_name_it():
+    """The api that ran before the column inserts without it: the row takes the
+    time of its own transaction."""
+    async def old_insert(conn):
+        async with conn.transaction():
+            await conn.execute("INSERT INTO seat_evidence_findings (scope, dedup_key, rule_id, rules_rev, details) "
+                               "VALUES ('game', 'x|a|b', 'R9', 'r', '{}'::jsonb)")
+            return await conn.fetchval("SELECT first_found_at = now() AND first_found_at = computed_at "
+                                       "FROM seat_evidence_findings WHERE dedup_key = 'x|a|b'")
+    assert _run(_fff_over([migration_text(fff.NUMBER), old_insert])) == [True]
+
+
+def test_first_found_rollback_removes_the_column_and_the_file_applies_again():
+    rollback = fff.read(fff.ROLLBACK_NAME)
+    gone, again = _run(_fff_over([migration_text(fff.NUMBER), rollback, rollback, _fff_column,
+                                  migration_text(fff.NUMBER), _fff_column]))
+    assert gone is None
+    assert again == ("timestamp with time zone", "NO", "now()"), again
+
+
+@pytest.mark.parametrize("state,plant", [
+    ("another type", "ALTER TABLE seat_evidence_findings ADD COLUMN first_found_at TEXT NOT NULL DEFAULT 'x'"),
+    ("nullable", "ALTER TABLE seat_evidence_findings ADD COLUMN first_found_at TIMESTAMPTZ DEFAULT now()"),
+    ("no default", "ALTER TABLE seat_evidence_findings ADD COLUMN first_found_at TIMESTAMPTZ; "
+                   "UPDATE seat_evidence_findings SET first_found_at = now(); "
+                   "ALTER TABLE seat_evidence_findings ALTER COLUMN first_found_at SET NOT NULL"),
+    ("no table", "DROP TABLE seat_evidence_findings"),
+], ids=["another_type", "nullable", "no_default", "no_table"])
+def test_first_found_refuses_a_column_of_another_form_and_a_missing_table(state, plant):
+    with pytest.raises(asyncpg.PostgresError) as e:
+        _run(_fff_over([plant, migration_text(fff.NUMBER)]))
+    assert str(e.value).startswith("first_found_at: "), (state, str(e.value))
+
+
+@pytest.mark.parametrize("which", ["forward", "rollback"])
+def test_first_found_files_open_with_the_four_bounds_and_hold_one_statement(which):
+    name, verb = {"forward": (fff.NAME, "DO"), "rollback": (fff.ROLLBACK_NAME, "ALTER")}[which]
+    stmts = _top_level_statements(fff.read(name))
+    assert [s.split()[0].upper() for s in stmts] == ["BEGIN", "SET", "SET", "SET", "SET", verb, "COMMIT"], stmts
+    assert [" ".join(s.split()) for s in stmts[1:5]] == [
+        "SET LOCAL lock_timeout = '5s'", "SET LOCAL idle_in_transaction_session_timeout = '5s'",
+        "SET LOCAL statement_timeout = '25s'", "SET LOCAL synchronous_commit = local"]
 
 
 async def _391_column(conn):
@@ -1792,7 +1926,7 @@ _BYSTANDERS = {
 
 _LOCK_CASES = [(number, table, who)
                for number in ("331", "332", "333", "336", "377", "391", "396", "397", "398", "399",
-                              "401", "410", "415", "416")
+                              "401", "410", "415", "416", fff.NUMBER)
                for table in TABLES[number]
                for who in sorted(_HOLDERS)]
 
