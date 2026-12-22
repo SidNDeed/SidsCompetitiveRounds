@@ -529,7 +529,9 @@ async def _replay(conn, statements):
 
 async def _widen(conn, schema):
     """Every column a model maps, on its table: added nullable and
-    default-free where the replayed DDL did not make it."""
+    default-free where the replayed DDL did not make it. 472 runs whole first,
+    for the reason test_title_ladder_hooks_live._widen gives."""
+    await conn.execute(io.open(os.path.join(SQL_DIR, "472_cheat_modes.sql"), encoding="utf-8").read())
     dialect = postgresql.dialect()
     added = []
     for table in models.Base.metadata.sorted_tables:

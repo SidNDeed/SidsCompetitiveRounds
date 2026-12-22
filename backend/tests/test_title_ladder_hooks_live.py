@@ -288,7 +288,13 @@ async def _replay(conn, statements):
 
 async def _widen(conn, schema):
     """Every column a model maps, on the table it maps it to: added nullable
-    and default-free where the replayed DDL did not make it."""
+    and default-free where the replayed DDL did not make it.
+
+    472 runs whole first. Its one block is refused in the first pass, before the
+    ORM's tables stand; the loop below would then add its NOT NULL column in
+    another shape, and 472's own last check would rightly refuse that shape in
+    the second pass. Production has none of its columns before it."""
+    await conn.execute(io.open(os.path.join(SQL_DIR, "472_cheat_modes.sql"), encoding="utf-8").read())
     dialect = postgresql.dialect()
     for table in models.Base.metadata.sorted_tables:
         have = {r["column_name"] for r in await conn.fetch(

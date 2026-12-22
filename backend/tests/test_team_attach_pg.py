@@ -166,7 +166,7 @@ class World:
                     await lh._insert(db, "ffa_lobbies", {"id": sid, "status": "completed", "created_at": at})
                     await lh._insert(db, "ffa_matches", {
                         "id": gid, "lobby_id": sid, "photon_room_id": room, "player_count": len(who),
-                        "is_ranked": True, "ended_at": at, "created_at": at})
+                        "game_number": 1, "is_ranked": True, "ended_at": at, "created_at": at})
                     for n in who:
                         await lh._insert(db, "ffa_match_players", {
                             "match_id": gid, "player_id": self.ids[n], "absent": n in absent, "left_early": n in gone})
