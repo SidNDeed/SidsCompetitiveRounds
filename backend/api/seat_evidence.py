@@ -38,6 +38,7 @@ import asyncio
 import hashlib
 import hmac
 import json
+import math
 import re
 import time
 from datetime import datetime, timedelta, timezone
@@ -498,16 +499,48 @@ def flag_rule_ids(rs, scope) -> list:
     return [r.id for r in rs.rules if r.scope == scope and r.effect == "flag"]
 
 
+def answered_rules(tally, ids) -> list:
+    """Of the rules `ids`, those that answered every row they ranged over in one
+    judging, and ranged over at least one (`tally`: what the evaluator filled,
+    review_rules._tally_answers). A check over a value that is not known does
+    not fire and does not fail; it answers nothing for that row. The tally does
+    not say whose row that was, so a rule that left one open is not among them."""
+    counts = [(rid, tally.get(rid)) for rid in ids]
+    return [rid for rid, t in counts if t and t["rows"] and t["answered"] == t["rows"]]
+
+
+def whom_named(details):
+    """The sides a stored finding names (true: the pair's lower id), from its
+    list `subject_is_lo` or from that word of each item; None where the list of
+    items is cut or an item does not say it: the finding may then be about
+    either player."""
+    stored = dict(_jsonv(details) or {})
+    items = list(stored.get("items") or [])
+    said = list(stored.get("subject_is_lo") or [it.get("subject_is_lo") for it in items])
+    if not items or stored.get("truncated") or len(said) != len(items):
+        return None
+    return set(said) if all(isinstance(side, bool) for side in said) else None
+
+
+def answered_about(rows, named) -> bool:
+    """Whether a check answered for every side in `named`: each has at least one
+    row that may be about it, and every such row was answered. `rows` holds
+    (side, answered) of each row, the side None where the row leaves it open."""
+    mine = [[ok for side, ok in rows if side is None or side == who] for who in named]
+    return bool(mine) and all(oks and all(oks) for oks in mine)
+
+
 async def settle_unfound(db, scope, keys, produced, rev, judged, errors) -> None:
     """After a judging of `keys` (finding keys of one scope): every flagged
     finding it produced (`produced`, (key, rule id)) is cleared of its mark,
     and every flagged finding of those keys it did not produce is marked.
 
-    The mark names the revision only for a rule in `judged` and only when no
-    check of the judging failed (`errors`, a count that does not say which
-    check it was). Otherwise the mark holds the time alone: the finding was
-    not produced, and nobody can say what the check would have answered. A
-    mark that says the same already is left as it stands."""
+    The mark names the revision only for a rule in `judged` (the caller's: the
+    rules that answered, answered_rules) and only when no check of the judging
+    failed (`errors`, a count that does not say which check it was). Otherwise
+    the mark holds the time alone: the finding was not produced, and nobody can
+    say what the check would have answered. A mark that says the same already
+    is left as it stands."""
     if not keys or not await unfound_ready(db):
         return
     pairs = sorted(produced)
@@ -708,8 +741,9 @@ async def evaluate_one(db, key: str, lo, hi, registry, rs) -> tuple:
     if records and not purged:
         # Off the event loop: evaluation is CPU work bounded by the
         # revision's work cap.
+        tally = {}
         findings, _fired, errors = await asyncio.to_thread(
-            rs.evaluate_game, records, dict(match), registry)
+            rs.evaluate_game, records, dict(match), registry, None, tally)
         dedup = "%s|%s|%s" % (key, lo, hi)
         produced = set()
         for rule, det in findings:
@@ -722,7 +756,7 @@ async def evaluate_one(db, key: str, lo, hi, registry, rs) -> tuple:
             "AND flag_id IS NULL AND NOT (rule_id = ANY(CAST(:ids AS varchar[])))"),
             {"k": dedup, "ids": sorted(produced) or [""]})
         await settle_unfound(db, "game", [dedup], {(dedup, rid) for rid in produced}, rev,
-                             flag_rule_ids(rs, "game"), errors)
+                             answered_rules(tally, flag_rule_ids(rs, "game")), errors)
         evaluated = rev
     await db.execute(text(
         "UPDATE seat_evidence_games SET match_id = :m, signature = :s, processed_at = now(), "
@@ -783,17 +817,63 @@ _SITTING_NOT_PRODUCED = text(
     "      >= to_char((now() AT TIME ZONE 'UTC')::date - CAST(:days_back AS int), 'YYYY-MM-DD') "
     "  AND NOT (dedup_key = ANY(CAST(:produced AS varchar[])))")
 # The posted findings of the same rule and days that the run did not produce are
-# marked instead (see _UNFOUND): the rule's statement answered for every sitting
-# of those days, so the mark names the revision.
+# marked instead (see _UNFOUND); the mark names the revision for the keys in
+# :answered alone (_sitting_answered).
+_SITTING_LEFT = text(
+    "SELECT dedup_key, details FROM seat_evidence_findings "
+    "WHERE scope = 'sitting' AND rule_id = :rid AND flag_id IS NOT NULL AND dedup_key NOT LIKE '% %' "
+    "  AND substring(dedup_key from '[^|]*$') COLLATE \"C\" "
+    "      >= to_char((now() AT TIME ZONE 'UTC')::date - CAST(:days_back AS int), 'YYYY-MM-DD') "
+    "  AND NOT (dedup_key = ANY(CAST(:produced AS varchar[])))")
 _SITTING_UNFOUND = text(
-    "UPDATE seat_evidence_findings SET unfound_rev = CAST(:rev AS varchar), unfound_at = clock_timestamp() "
+    "UPDATE seat_evidence_findings SET "
+    "  unfound_rev = CASE WHEN dedup_key = ANY(CAST(:answered AS varchar[])) THEN CAST(:rev AS varchar) END, "
+    "  unfound_at = clock_timestamp() "
     "WHERE scope = 'sitting' AND rule_id = :rid AND flag_id IS NOT NULL AND dedup_key NOT LIKE '% %' "
     "  AND substring(dedup_key from '[^|]*$') COLLATE \"C\" "
     "      >= to_char((now() AT TIME ZONE 'UTC')::date - CAST(:days_back AS int), 'YYYY-MM-DD') "
     "  AND NOT (dedup_key = ANY(CAST(:produced AS varchar[]))) "
-    "  AND (unfound_at IS NULL OR unfound_at < computed_at "
-    "       OR unfound_rev IS DISTINCT FROM CAST(:rev AS varchar))")
+    "  AND (unfound_at IS NULL OR unfound_at < computed_at OR unfound_rev IS DISTINCT FROM "
+    "       CASE WHEN dedup_key = ANY(CAST(:answered AS varchar[])) THEN CAST(:rev AS varchar) END)")
+# A day rule's statement returns what fires and nothing else, so a day it could
+# not judge (counters not reported, too little of the player's own record) looks
+# like a day with nothing to find. The same statement with its LEVELS open, the
+# binds below in place of the rule's own, returns every day it can judge: a
+# comparison with infinity is true of every known number and of no unknown one.
+# The binds that say how much must be known (games, trials, the player's own
+# record, opponents) stay the rule's. An operator that is not here is answered
+# for nowhere. mode_evidence reads the rows of its own two operators.
+LEVELS_OPEN = {
+    "sitting.rate_vs_own": {"quantile": 0.0, "margin": -math.inf},
+    "sitting.binomial_vs_own": {"z": math.inf},
+    "sitting.step_ratio": {"low": math.inf},
+    "mode.rate_vs_own_days": {"margin": -math.inf, "z": -math.inf},
+    "mode.opponents_shortfall": {"short_z": math.inf, "z": math.inf},
+}
 _SITTINGS_RAN = {"at": None}   # this process's last run of the sitting rules (time.monotonic)
+
+
+async def _sitting_rows(db, rs, rule, days_back, opened):
+    """The rows of a sitting rule's statement over the days from `days_back` on,
+    with the binds of `opened` in place of the rule's own."""
+    sql, binds = rs.sitting_statement(rule, "days_back")
+    binds.update(opened, days_back=days_back)
+    return (await db.execute(text(sql), binds)).mappings().all()
+
+
+async def _sitting_answered(db, rs, rule, days) -> list:
+    """The keys of the rule's flagged findings on the days of `days` (the binds
+    of the removal) that the run did not produce and that its statement could
+    judge for every player the finding names; for both where the finding does
+    not say. With no such finding nothing further is read."""
+    left = (await db.execute(_SITTING_LEFT, days)).all()
+    opened = LEVELS_OPEN.get(rule.sitting[0].name)
+    if not left or opened is None:
+        return []
+    rows = await _sitting_rows(db, rs, rule, days["days_back"], opened)
+    judged = {key: {it["subject_is_lo"] for it in items} for key, _mid, items in rs.sitting_items(rule, rows)}
+    return [key for key, named, sides in ((k, whom_named(det), judged.get(k, set())) for k, det in left)
+            if len(sides) == SEATS or (named is not None and named <= sides)]
 
 
 async def sitting_pass(session_factory, state=None) -> dict:
@@ -811,9 +891,10 @@ async def sitting_pass(session_factory, state=None) -> dict:
     are the window's less one: the window opens in the middle of its oldest
     day, so a sitting on that day is neither judged nor removed, and its
     finding stands as last judged until the purge. A posted finding is never
-    removed: one on those days that the statement did not return is marked
-    (unfound_rev), and one it returned is cleared of its mark. Nor is a finding
-    of a rule this revision does not have.
+    removed: one on those days that the statement did not return is marked, with
+    the revision only where the statement could judge it (_sitting_answered),
+    and one it returned is cleared of its mark. Nor is a finding of a rule this
+    revision does not have.
 
     Runs at most every SITTING_PASS_EVERY_S seconds in a process; a call
     inside that time returns {"skipped": 1} and judges nothing. `evaluated`
@@ -832,22 +913,21 @@ async def sitting_pass(session_factory, state=None) -> dict:
     for rule in rs.sitting_rules:
         async with session_factory() as db:
             try:
-                sql, binds = rs.sitting_statement(rule, "days_back")
-                binds["days_back"] = rule.sitting[1]["window_days"] - 1
-                rows = (await db.execute(text(sql), binds)).mappings().all()
+                days_back = rule.sitting[1]["window_days"] - 1
+                rows = await _sitting_rows(db, rs, rule, days_back, {})
                 produced = []
                 for dedup, mid, items in rs.sitting_items(rule, rows):
                     fid = await upsert_finding(db, "sitting", dedup, rule.id, rs.rev, mid,
                                                {"items": items})
                     await post_finding(db, fid, rs)
                     produced.append(dedup)
-                removed = (await db.execute(_SITTING_NOT_PRODUCED, {
-                    "rid": rule.id, "days_back": binds["days_back"], "produced": produced})).rowcount
+                days = {"rid": rule.id, "days_back": days_back, "produced": produced}
+                removed = (await db.execute(_SITTING_NOT_PRODUCED, days)).rowcount
                 if await unfound_ready(db):
                     await db.execute(_FOUND_AGAIN, {"s": "sitting", "pk": produced,
                                                     "pr": [rule.id for _k in produced]})
-                    await db.execute(_SITTING_UNFOUND, {"rid": rule.id, "rev": rs.rev, "produced": produced,
-                                                        "days_back": binds["days_back"]})
+                    answered = await _sitting_answered(db, rs, rule, days)
+                    await db.execute(_SITTING_UNFOUND, dict(days, rev=rs.rev, answered=answered))
                 await db.commit()
             except Exception:                 # noqa: BLE001 -- counted, next rule
                 await db.rollback()

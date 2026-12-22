@@ -53,18 +53,23 @@ LANES = tuple(sorted(RULES))
 
 class _RS:
     """A rule set whose answers the case writes: `fire` is what the next
-    judging returns, (rule id, n) pairs, `errors` its count of failed checks."""
+    judging returns, (rule id, n) pairs, `errors` its count of failed checks.
+    Every check answers both rows of a judging, except as `counts` says: rule
+    id -> (rows, answered)."""
     params = {}
 
     def __init__(self, rev, rules=None):
         self.rev = rev
         self.rules = [r for lane in LANES for r in RULES[lane]] if rules is None else rules
-        self.fire, self.errors = [], 0
+        self.fire, self.errors, self.counts = [], 0, {}
 
     def rule(self, rid):
         return next((r for r in self.rules if r.id == rid), None)
 
-    def _answer(self, *_a):
+    def _answer(self, *a):
+        for r in self.rules:                                # the last argument is the caller's tally
+            rows, answered = self.counts.get(r.id, (2, 2))
+            a[-1][r.id] = {"rows": rows, "answered": answered, "broken": 0}
         return ([(self.rule(rid), {"items": [{"n": n}]}) for rid, n in self.fire], len(self.fire), self.errors)
 
     evaluate_game = evaluate_identity = evaluate_combat = _answer

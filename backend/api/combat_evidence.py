@@ -41,6 +41,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import text
 
 import combat_measures as cm
+import review_rules as rr
 import seat_evidence as _sev
 
 CONTRACT = cm.W["contract"]
@@ -242,6 +243,39 @@ def dedup_key(key: str, lo, hi) -> str:
     return "%s%s|%s|%s" % (DEDUP_PREFIX, key, lo, hi)
 
 
+def _rows_answered(rs, rule, subjects) -> list:
+    """(side, answered) of every row a combat rule ranges over: whom the check
+    speaks about on it (true: the pair's lower id; None: the row leaves it
+    open), as evaluate_combat says it of an item, and whether the check gave an
+    answer there."""
+    about = cm.finding_about(rule.subject, rr._names_read(rule.when))
+    memo = {}
+    return [(cm.about_is_lo(ctx, about), rr.eval_pred(rule.when, ctx, memo, rs, None) is not None)
+            for ctx in subjects.get(rule.subject, ())]
+
+
+async def _answered_rules(db, dedup, records, rs, tally, produced) -> list:
+    """The flag rules this judging answered for (seat_evidence.settle_unfound's
+    `judged`): those that answered every row, and those that did not produce the
+    game's flagged finding, left some row open, and answered every row that may
+    be about a player the finding names. Only for the second kind are rows read
+    again. A finding that does not name its player waits for every row."""
+    ids = _sev.flag_rule_ids(rs, "combat")
+    whole = _sev.answered_rules(tally, ids)
+    part = sorted(set(ids) - set(whole) - set(produced))
+    left = (await db.execute(text(
+        "SELECT rule_id, details FROM seat_evidence_findings WHERE domain = 'combat' AND scope = 'game' "
+        "AND dedup_key = :k AND flag_id IS NOT NULL AND rule_id = ANY(CAST(:ids AS varchar[]))"),
+        {"k": dedup, "ids": part})).all() if part else []
+    named = [(rs.rule(rid), sides) for rid, sides in ((r[0], _sev.whom_named(r[1])) for r in left)
+             if sides is not None]
+    if not named:
+        return whole
+    subjects = cm.combat_subjects(cm.pair_view(records))
+    return whole + [rule.id for rule, sides in named
+                    if _sev.answered_about(_rows_answered(rs, rule, subjects), sides)]
+
+
 # A game is a candidate when it has work: with no revision, while it is
 # open and either unattached or holding another number of records than its
 # last pass saw (a game holds at most one record per seat and a stored
@@ -364,6 +398,7 @@ async def evaluate_game(db, key: str, lo, hi, rs) -> tuple:
     evaluated = None
     findings = None
     faults = {}
+    tally = {}
     other_keys = [r["id"] for r in rows if match is not None and r["attach_key"] != attach]
     if other_keys:
         faults["other_attach_key"] = other_keys
@@ -373,7 +408,7 @@ async def evaluate_game(db, key: str, lo, hi, rs) -> tuple:
                 faults[str(r["seat"])] = {"own_gun": cm.rebuild_faults(r["rec"], "s"),
                                           "other_gun": cm.rebuild_faults(r["rec"], "o"),
                                           "sections": cm.section_faults(r["rec"])}
-            findings, _fired, errors = rs.evaluate_combat(records)
+            findings, _fired, errors = rs.evaluate_combat(records, None, tally)
         except Exception as exc:              # noqa: BLE001 -- stored; the records stay
             faults["derive"] = type(exc).__name__
             findings = None
@@ -395,8 +430,9 @@ async def evaluate_game(db, key: str, lo, hi, rs) -> tuple:
                 "DELETE FROM seat_evidence_findings WHERE domain = 'combat' AND scope = 'game' "
                 "AND dedup_key = :k AND flag_id IS NULL AND NOT (rule_id = ANY(CAST(:ids AS varchar[])))"),
                 {"k": dedup, "ids": sorted(produced) or [""]})
+            judged = () if errors else await _answered_rules(db, dedup, records, rs, tally, produced)
             await _sev.settle_unfound(db, "game", [dedup], {(dedup, rid) for rid in produced}, rev,
-                                      _sev.flag_rule_ids(rs, "combat"), errors)
+                                      judged, errors)
             await _write_contributions(db, key, lo, hi, records, match, paired)
             evaluated = rev
     # Final once the match is known and either a record has lost its lists

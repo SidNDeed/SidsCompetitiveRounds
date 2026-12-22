@@ -1069,6 +1069,40 @@ def test_a_flagged_card_finding_says_what_a_later_rule_set_finds(live, revs):
     assert [r["unfound_rev"] for r in win3] == [None] * len(win3)
 
 
+@pytest.mark.parametrize("known", (False, True), ids=("a hand with an unnamed slot", "every slot named"))
+def test_a_flagged_card_finding_the_check_cannot_test_whole_has_no_answer(live, revs, known):
+    """The dup check finds nothing on the hands it can read under the later
+    rule set. With a slot of another hand not named it has no answer for that
+    hand, and the finding does not say whose hand it was about, so the mark
+    names no rule set. The second case is the control."""
+    async def go():
+        sm = live.sm
+        a, b = _steams()
+        ids = await _players(sm, a, b)
+        key = "ranked_cardna_00000%d" % known
+        _ra, _rb, c = _pair()
+        dup = k.on_census(k.dup_record(), c)
+        if not known:
+            dup["hd"][2][6][4] = -1
+        await _register(sm, k.census_dump(c.cards))
+        await _store(sm, ids, a, b, key, dup)
+        await _store(sm, ids, b, a, key, k.mirror(dup))
+        await _match(sm, ids, a, b, key + "_r5", sc="off")
+        _key, lo, hi = await _pair_of(sm, key)
+        out = []
+        for name in ("armed", "moved"):
+            async with sm() as db:
+                st = await ce.evaluate_card_game(db, key, lo, hi, getattr(revs, name).ruleset)
+                await db.commit()
+            assert st[2] == 0 and st[3] is True, (name, st)
+            out.append(await _flagged(sm, ids, k.ID_DUP))
+        return out
+    (first,), (later,) = live.run(go())
+    assert first["unfound_at"] is None and first["flag_id"] is not None          # control: the first hand raised it
+    assert later["unfound_rev"] == (revs.moved.ruleset.rev if known else None)
+    assert later["unfound_at"] > later["computed_at"] == first["computed_at"]
+
+
 def test_m3_the_oracle_differs_from_a_stale_store(live, revs):
     """Control on the oracle itself: before R2 visits, the store holds what
     R1 wrote, which the R2 oracle does not."""
@@ -1267,10 +1301,10 @@ def test_m2_a_raising_evaluator_is_recorded_and_the_queue_advances_then_heals(li
     def raising(rs_obj):
         orig = rs_obj.evaluate_card
 
-        def evaluate_card(subjects, budget=None):
+        def evaluate_card(subjects, budget=None, tally=None):
             if current.get("k") in targets:
                 raise RuntimeError("synthetic evaluator fault")
-            return orig(subjects, budget)
+            return orig(subjects, budget, tally)
         return evaluate_card
     monkeypatch.setattr(ce, "_VISIT_HOOK", hook)
     monkeypatch.setattr(faulty.ruleset, "evaluate_card", raising(faulty.ruleset))

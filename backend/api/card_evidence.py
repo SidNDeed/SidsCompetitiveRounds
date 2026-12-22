@@ -598,7 +598,8 @@ async def _evaluate(db, rs, view, touched, key, lo, hi, match_id) -> tuple:
     wins, owned = await _windows(db, touched, rs)
     windows = [cm.window_row(agg) for _k, agg in wins]
     subjects = cm.card_subjects(view if view is not None else {}, windows)
-    findings, notes, _fired, errors = await asyncio.to_thread(rs.evaluate_card, subjects)
+    tally = {}
+    findings, notes, _fired, errors = await asyncio.to_thread(rs.evaluate_card, subjects, None, tally)
     game_dedup = ("game", game_key(key, lo, hi))
 
     def dedup_of(k):
@@ -616,12 +617,14 @@ async def _evaluate(db, rs, view, touched, key, lo, hi, match_id) -> tuple:
                            stale_games=[] if view is not None else [game_dedup[1]],
                            stale_prefixes=prefixes)
     # The flagged ones stand and are marked (seat_evidence.settle_unfound): the
-    # game's when its view was derived, for the card rules judged on a game. A
-    # window is judged on the days read so far under this revision, which need
-    # not be all of them, so no window rule is answered for.
+    # game's when its view was derived, for the card rules judged on a game that
+    # answered every row (a stored card finding does not say whom it is about,
+    # so one open row leaves it without an answer). A window is judged on the
+    # days read so far under this revision, which need not be all of them, so no
+    # window rule is answered for.
     if view is not None:
-        judged = [r.id for r in rs.rules
-                  if r.scope == "card" and r.effect == "flag" and r.subject != cm.WINDOW_SUBJECT]
+        judged = se.answered_rules(tally, [
+            r.id for r in rs.rules if r.scope == "card" and r.effect == "flag" and r.subject != cm.WINDOW_SUBJECT])
         await se.settle_unfound(db, "game", [game_dedup[1]],
                                 {(kk, rid) for s, kk, rid in produced if s == "game"}, rs.rev, judged, errors)
     await se.settle_unfound(db, "sitting", owned,

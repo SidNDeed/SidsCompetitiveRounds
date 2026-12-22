@@ -96,9 +96,12 @@ async def post_mode_finding(db, finding_id: int, rs) -> str:
                  "also_in_game": [p["steam_id"] for p in players if p["id"] != marked[0]["id"]]})
     det = json.dumps(flag)
     if f["flag_id"] is not None:
+        # A reviewed flag keeps the details its verdict was given on, as in
+        # seat_evidence.post_finding.
         await db.execute(text(
             "UPDATE flagged_matches SET flag_details = CAST(:d AS jsonb) "
-            "WHERE id = :fid AND flag_details IS DISTINCT FROM CAST(:d AS jsonb)"),
+            "WHERE id = :fid AND reviewed_at IS NULL "
+            "  AND flag_details IS DISTINCT FROM CAST(:d AS jsonb)"),
             {"d": det, "fid": f["flag_id"]})
         return "updated"
     fid = (await db.execute(text(
@@ -120,6 +123,55 @@ NOT_PRODUCED = text(
     "   AND substring(dedup_key from '[^|]*$') COLLATE \"C\" "
     "       >= to_char((now() AT TIME ZONE 'UTC')::date - CAST(:days_back AS int), 'YYYY-MM-DD') "
     "   AND NOT (dedup_key = ANY(CAST(:produced AS varchar[])))")
+# The flagged ones of the same rule and days stand. They are marked as
+# seat_evidence's are (its columns unfound_rev and unfound_at), with the
+# revision only for the keys in :answered (_settle_days).
+FLAGGED_LEFT = text(
+    "SELECT dedup_key FROM seat_evidence_findings "
+    " WHERE domain = 'mode' AND scope = 'sitting' AND rule_id = :rid AND flag_id IS NOT NULL "
+    "   AND substring(dedup_key from '[^|]*$') COLLATE \"C\" "
+    "       >= to_char((now() AT TIME ZONE 'UTC')::date - CAST(:days_back AS int), 'YYYY-MM-DD') "
+    "   AND NOT (dedup_key = ANY(CAST(:produced AS varchar[])))")
+UNFOUND = text(
+    "UPDATE seat_evidence_findings SET "
+    "  unfound_rev = CASE WHEN dedup_key = ANY(CAST(:answered AS varchar[])) THEN CAST(:rev AS varchar) END, "
+    "  unfound_at = clock_timestamp() "
+    " WHERE domain = 'mode' AND scope = 'sitting' AND rule_id = :rid AND flag_id IS NOT NULL "
+    "   AND substring(dedup_key from '[^|]*$') COLLATE \"C\" "
+    "       >= to_char((now() AT TIME ZONE 'UTC')::date - CAST(:days_back AS int), 'YYYY-MM-DD') "
+    "   AND NOT (dedup_key = ANY(CAST(:produced AS varchar[]))) "
+    "   AND (unfound_at IS NULL OR unfound_at < computed_at OR unfound_rev IS DISTINCT FROM "
+    "        CASE WHEN dedup_key = ANY(CAST(:answered AS varchar[])) THEN CAST(:rev AS varchar) END)")
+
+
+async def _day_rows(timed, rs, rule, days_back, opened):
+    """The rows of a mode rule's statement over the days from `days_back` on,
+    with the binds of `opened` in place of the rule's own."""
+    sql, binds = rs.mode_statement(rule)
+    binds.update(opened, days_back=days_back)
+    return (await timed.execute(text(sql), binds)).mappings().all()
+
+
+async def _settle_days(timed, rs, rule, days) -> None:
+    """After a run of one rule over the days of `days` (the removal's binds):
+    every flagged finding it produced is cleared of its mark, and every other
+    flagged one of those days is marked. The mark names the revision where the
+    rule's statement, run once more with its levels open
+    (seat_evidence.LEVELS_OPEN), returns the finding's key: its player's day
+    was judged and did not fire. A key it does not return is a day that could
+    not be judged, and that mark holds the time alone. With no such finding
+    nothing further is read."""
+    if not await se.unfound_ready(timed):
+        return
+    await timed.execute(se._FOUND_AGAIN, {"s": "sitting", "pk": days["produced"],
+                                          "pr": [rule.id for _k in days["produced"]]})
+    left = {r[0] for r in (await timed.execute(FLAGGED_LEFT, days)).all()}
+    if not left:
+        return
+    opened = se.LEVELS_OPEN.get(rule.sitting[0].name)
+    rows = [] if opened is None else await _day_rows(timed, rs, rule, days["days_back"], opened)
+    judged = {item[1] for item in rs.mode_items(rule, rows)}
+    await timed.execute(UNFOUND, dict(days, rev=rs.rev, answered=sorted(left & judged)))
 
 
 class OutOfTime(Exception):
@@ -164,7 +216,10 @@ async def mode_pass(session_factory, state=None, end=None) -> dict:
     transaction, so the statement and the removal mean the same days: the
     window's less the one it opens in, which holds a part of its games. A
     finding of an older day stands as last judged until the purge; one with a
-    flag, or of a rule this revision does not have, is never removed here.
+    flag, or of a rule this revision does not have, is never removed here. A
+    flagged one the run did not name is marked (_settle_days), which takes the
+    rule's statement a second time out of the same step; with no flagged
+    finding left over it does not run.
 
     evaluated counts the rules judged. A rule that was not keeps the findings
     it had, and is counted as one of three: rule_errors, cut (out of time
@@ -198,10 +253,8 @@ async def mode_pass(session_factory, state=None, end=None) -> dict:
         async with session_factory() as db:
             timed = _Timed(db, end)
             try:
-                sql, binds = rs.mode_statement(rule)
-                binds["days_back"] = rule.sitting[1]["window_days"] - 1
-                rows = (await timed.execute(text(sql), binds)).mappings().all()
-                items = rs.mode_items(rule, rows)
+                days_back = rule.sitting[1]["window_days"] - 1
+                items = rs.mode_items(rule, await _day_rows(timed, rs, rule, days_back, {}))
                 if rule.effect != "flag":
                     stats["evaluated"] += 1
                     stats["notes"] += len(items)
@@ -211,8 +264,9 @@ async def mode_pass(session_factory, state=None, end=None) -> dict:
                     fid = await upsert_mode_finding(timed, mode, dedup, rule.id, rs.rev, game_id, details)
                     if await post_mode_finding(timed, fid, rs) == "refused":
                         refused += 1
-                removed = (await timed.execute(NOT_PRODUCED, {
-                    "rid": rule.id, "days_back": binds["days_back"], "produced": [i[1] for i in items]})).rowcount
+                days = {"rid": rule.id, "days_back": days_back, "produced": [i[1] for i in items]}
+                removed = (await timed.execute(NOT_PRODUCED, days)).rowcount
+                await _settle_days(timed, rs, rule, days)
                 await db.commit()
             except Exception as exc:          # noqa: BLE001 -- counted, next rule
                 await db.rollback()

@@ -266,8 +266,8 @@ class PassSession:
 
 def test_what_one_pass_sends(tmp_path, monkeypatch):
     """One look at the switch; then per rule its own statement, two for each finding (its row, and the look at whether
-    it may be posted) and the removal, in one transaction, a time limit before each. A rule that fails is undone
-    alone."""
+    it may be posted), the removal and the look for the flag's columns (this session has none), in one transaction, a
+    time limit before each. A rule that fails is undone alone."""
     import asyncio
 
     import mode_evidence as me
@@ -302,9 +302,10 @@ def test_what_one_pass_sends(tmp_path, monkeypatch):
         return asyncio.run(me.mode_pass(lambda: PassSession(log, answers), rr.State(rev, rs)))
     limit = "set_config('statement_timeout'"
     one = [limit, "WITH gm AS"]
-    kept = one + [limit, "INSERT INTO", limit, "FOR UPDATE"] * 2 + [limit, "DELETE FROM", "commit"]
+    kept = one + [limit, "INSERT INTO", limit, "FOR UPDATE"] * 2 + [limit, "DELETE FROM", limit, "SELECT",
+                                                                              "commit"]
     order = [one if r.effect == "note" else kept for r in rs.mode_rules]
-    assert sorted(map(len, order)) == [2, 13, 13]
+    assert sorted(map(len, order)) == [2, 15, 15]
     assert run() == {"evaluated": 3, "fired": 4, "notes": 2, "removed": 2, "rule_errors": 0, "cut": 0, "not_run": 0,
                      "posts_refused": 2}
     assert log == [limit, "SELECT"] + [w for part in order for w in part] and asked == [39] * 3
@@ -353,7 +354,7 @@ class SlowSession:
         if took > self.limit:
             raise Cut("made up")
         got = [] if rule else 1
-        return types.SimpleNamespace(first=lambda: "1", rowcount=got,
+        return types.SimpleNamespace(first=lambda: "1", scalar=lambda: 0, rowcount=got,
                                      mappings=lambda: types.SimpleNamespace(all=lambda: got))
 
 

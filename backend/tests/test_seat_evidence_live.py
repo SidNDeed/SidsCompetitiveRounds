@@ -901,10 +901,12 @@ async def _raise_flag(sm, fid, mid):
 
 
 def test_a_flagged_sitting_says_what_the_next_run_finds(live, revs):
-    """A flagged sitting the rule no longer returns is marked with the rule set
-    that judged it, and cleared when it is returned again. Beside it, three the
-    run does not answer for: one of another rule on the same key, one on a day
-    before those the run judges, and one whose key is a card window's."""
+    """A flagged sitting whose day the rule can judge and does not return is
+    marked with the rule set that judged it. With its games made invalid there
+    is nothing left to judge, and the mark holds the time alone. Returned
+    again, it is cleared. Beside it, three the run does not answer for: one of
+    another rule on the same key, one on a day before those the run judges, and
+    one whose key is a card window's."""
     a, b = "1000000000000681", "1000000000000682"
     rule = revs.shadow.ruleset.rule(tk.ID_STEP)
     window, rev = rule.sitting[1]["window_days"], revs.shadow.ruleset.rev
@@ -925,27 +927,90 @@ def test_a_flagged_sitting_says_what_the_next_run_finds(live, revs):
         for fid in [f["id"]] + beside:
             await _raise_flag(sm, fid, f["match_id"])
         out = []
-        for on in (None, True, False):
-            if on is not None:
-                await _invalidate(sm, ids, a, b, on=on)
+        for step, void in ((120, False), (40, False), (40, True), (120, False)):
+            await _seen_batches(sm, ids, a, b, step)
+            await _invalidate(sm, ids, a, b, on=void)
             s = await se.sitting_pass(sm, revs.shadow)
             assert not s.get("rule_errors") and s["evaluated"] == 1, s
             out.append(await _marks(sm, f["id"]))
         return out, [await _marks(sm, i) for i in beside]
-    (found, gone, back), beside = live.run(go())
+    (found, gone, unknown, back), beside = live.run(go())
     assert (found["rules_rev"], found["unfound_rev"], found["unfound_at"]) == (rev, None, None)
     assert gone["unfound_rev"] == rev and gone["unfound_at"] > gone["computed_at"]
     assert gone["flag_id"] == found["flag_id"] is not None
+    assert unknown["unfound_rev"] is None and unknown["unfound_at"] > gone["unfound_at"]
+    assert unknown["computed_at"] == gone["computed_at"] == found["computed_at"]
     assert (back["unfound_rev"], back["unfound_at"]) == (None, None)
     assert [(m["unfound_rev"], m["unfound_at"]) for m in beside] == [(None, None)] * 3
 
 
-async def _found_times(sm, ids, a, b):
-    """The pair's one step finding: its id, its revision and its three times."""
+async def _seen_batches(sm, ids, a, b, later):
+    """The reporter's counts of a _step_sitting: 40 in the first two games, `later` in the last two."""
+    async with sm() as db:
+        n = (await db.execute(text(
+            "UPDATE matches SET p1_obs_batches = CASE WHEN photon_room_id ~ '_r[23]$' THEN CAST(:n AS int) ELSE 40 END "
+            "WHERE player1_id = :a AND player2_id = :b"), {"n": later, "a": ids[a], "b": ids[b]})).rowcount
+        await db.commit()
+    assert n == 4
+
+
+async def _shots(sm, ids, a, b, first, second):
+    """Each seat's shots (fired, hit) in every game of the pair; None: not reported."""
+    f, s = first or (None, None), second or (None, None)
+    async with sm() as db:
+        n = (await db.execute(text(
+            "UPDATE matches SET p1_bullets_fired = CAST(:f1 AS int), p1_bullets_hit = CAST(:h1 AS int), "
+            "  p2_bullets_fired = CAST(:f2 AS int), p2_bullets_hit = CAST(:h2 AS int) "
+            "WHERE player1_id = :a AND player2_id = :b"),
+            {"f1": f[0], "h1": f[1], "f2": s[0], "h2": s[1], "a": ids[a], "b": ids[b]})).rowcount
+        await db.commit()
+    assert n == 3
+
+
+LOW, HIGH = (100, 0), (100, 100)
+
+
+@pytest.mark.parametrize("n,first,second,judged", [
+    (0, LOW, LOW, True),                       # both known
+    (1, LOW, None, True),                      # the player named is known, the other one is not
+    (2, None, LOW, False),                     # the other one is known, the player named is not
+    (3, None, None, False)])
+def test_a_flagged_sitting_is_answered_for_the_player_it_names(live, revs, n, first, second, judged):
+    """The rate rule finds the first player's sitting. Later his counters say
+    something else, or nothing at all: only the first is an answer. The times
+    of the finding itself stay in every case."""
+    a, b, c, d = ("10000000000078%d%d" % (n, i) for i in range(4))
+    rev = revs.rate.ruleset.rev
+
+    async def go():
+        sm = live.sm
+        ids = await _players(sm, a, b, c, d)
+        await _shot_sitting(sm, ids, a, b, 2, "na%d" % n, 3, HIGH, LOW)
+        await _shot_sitting(sm, ids, c, d, 2, "nb%d" % n, 12, HIGH, HIGH)       # keeps the ladder's quantile high
+        await se.sitting_pass(sm, revs.rate)
+        (f,) = await _sitting_found(sm, ids, a, b, tk.ID_RATE)
+        lo = sorted([str(ids[a]), str(ids[b])])[0]
+        assert [it["subject_is_lo"] for it in se._jsonv(f["details"])["items"]] == [str(ids[a]) == lo]
+        await _raise_flag(sm, f["id"], f["match_id"])
+        one = await _found_times(sm, ids, a, b, tk.ID_RATE)
+        await _shots(sm, ids, a, b, first, second)
+        s = await se.sitting_pass(sm, revs.rate)
+        assert s["rule_errors"] == 0, s
+        two, mark = await _found_times(sm, ids, a, b, tk.ID_RATE), await _marks(sm, f["id"])
+        for x, y in ((a, b), (c, d)):                       # out of the ladder the other tests read
+            await _invalidate(sm, ids, x, y)
+        return one, two, mark
+    one, two, mark = live.run(go())
+    assert one == two
+    assert mark["unfound_at"] > mark["computed_at"] and mark["unfound_rev"] == (rev if judged else None)
+
+
+async def _found_times(sm, ids, a, b, rule_id=tk.ID_STEP):
+    """The pair's one finding of the rule: its id, its revision and its three times."""
     lo, hi = sorted([str(ids[a]), str(ids[b])])
     got = await _rows(sm, "SELECT id, rules_rev, first_found_at, computed_at, changed_at FROM seat_evidence_findings "
                           "WHERE scope = 'sitting' AND rule_id = :r AND dedup_key LIKE :k",
-                      r=tk.ID_STEP, k="%s|%s|%%" % (lo, hi))
+                      r=rule_id, k="%s|%s|%%" % (lo, hi))
     assert len(got) == 1, got
     return dict(got[0])
 

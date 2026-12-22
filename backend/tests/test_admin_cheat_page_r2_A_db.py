@@ -49,7 +49,9 @@ class _PassRS:
     def rule(self, rid):
         return next((r for r in RULES if r.id == rid), None)
 
-    def evaluate_identity(self, views, regs):
+    def evaluate_identity(self, views, regs, budget=None, tally=None):
+        if tally is not None:
+            tally.update({r.id: {"rows": 1, "answered": 1, "broken": 0} for r in RULES})
         return [(self.rule(rid), det) for rid, det in self.fire], len(self.fire), 0
 
     def render_line(self, rule, items):
