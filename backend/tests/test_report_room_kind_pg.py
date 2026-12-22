@@ -388,3 +388,40 @@ def test_pg_k2_control_a_private_room_with_one_setting_off_is_casual(opened):
             return await _games(sm), await _rows(sm, "SELECT count(*) FROM ranked_series")
     games, series = live._run(_go())
     assert [(g[1], g[2]) for g in games] == [(False, None)] * 2 and series == [(0,)], (games, series)
+
+
+# -- K3: the repeat of the game that closed the match ---------------------------
+
+async def _closed_by_play():
+    """A timed match played to its end, then its last game delivered again and
+    a further game reported from the same room."""
+    async with live._case() as (schema, sm):
+        ids = await _players(sm)
+        tour = await _bracket(sm, "sync", ids[P1], ids[P2])
+        first = await _report(sm, tour["room"] + "_120000_r1", ranked=True)
+        last = await _report(sm, tour["room"] + "_120500_r2", ranked=True)
+        assert (_verdict(first), _verdict(last)) == ((200, "active"), (200, "completed")), (first, last)
+        assert (await _match_row(sm, tour))[0] == "completed"
+        before = await _tables(schema)
+        again = await _report(sm, tour["room"] + "_120500_r2", ranked=True)
+        changed = _changed(before, await _tables(schema))
+        other = await _report(sm, tour["room"] + "_121000_r3", ranked=True)
+        return last[0], again, changed, _verdict(other), _changed(before, await _tables(schema))
+
+
+def test_pg_k3_a_repeat_of_the_game_that_closed_the_match_is_already_recorded(opened, hook_calls):
+    """RED BEFORE: 409 "Tournament match is closed", though the game stands."""
+    live._require_live_pg()
+    last, again, changed, _other, _c = live._run(_closed_by_play())
+    assert _verdict(again) == (200, "duplicate"), again
+    assert again[0].message == "already recorded (duplicate)" and again[0].match_id == last.match_id, again
+    assert (again[0].winner_steam_id, again[0].series_score) == (P1, "2-0"), again
+    assert (again[0].xp_gained, again[0].gold_gained) == (0, 0) and changed == {}, (again, changed)
+    assert len(hook_calls) == 2, hook_calls
+
+
+def test_pg_k3_control_another_game_in_the_closed_room_is_refused(opened):
+    """CONTROL."""
+    live._require_live_pg()
+    _last, _again, _c, other, changed = live._run(_closed_by_play())
+    assert other == CLOSED and changed == {}, (other, changed)

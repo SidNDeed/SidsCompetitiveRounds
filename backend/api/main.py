@@ -10981,6 +10981,20 @@ async def submit_match(report: MatchReport, request: Request, db: AsyncSession =
         _room_tm_status = await _lock_room_bracket_match(
             db, report.photon_room_id)
         if _room_tm_status in _TM_CLOSED_STATES:
+            # The match's LAST game closes it, so a second delivery of that
+            # game's report (its first answer was lost) arrives here. A game
+            # that stands under this report's key is answered as recorded,
+            # which reads only; the key and the ids are taken as plain values
+            # before the rollback expires the two players.
+            _repeat_key = (report.photon_room_id, p1.id, p2.id,
+                           p1.id if report.reported_by_steam_id == report.player1.steam_id else p2.id)
+            if (await db.execute(text(
+                    "SELECT 1 FROM matches WHERE photon_room_id = :r"
+                    " AND player1_id = :a AND player2_id = :b"),
+                    {"r": _repeat_key[0], "a": _repeat_key[1],
+                     "b": _repeat_key[2]})).first() is not None:
+                await db.rollback()
+                return await _duplicate_match_response(db, *_repeat_key)
             print(f"[MATCH] rejected report from a closed bracket match's "
                   f"room (room={report.photon_room_id}, status="
                   f"{_room_tm_status}, reporter="
