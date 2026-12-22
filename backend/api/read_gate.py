@@ -200,10 +200,6 @@ WRITE_ON_GET: dict[str, str] = {
     "/api/v1/broadcast/target": "stream-post upkeep writes the stream post state",
     "/api/v1/music/ratings/mine": "session-reached and folds matured ratings (UPDATE, DELETE, "
                                   "commit)",
-    "/api/v1/mail/inbox": "session-reached and syncs podium title holders through the sender "
-                          "colours",
-    "/api/v1/mail/{message_id}": "session-reached and syncs podium title holders through the "
-                                 "sender colours",
     "/api/v1/tournaments/players/{steam_id}/penalty": "the handler recomputes the penalty row "
                                                       "and commits",
     "/api/v1/pc/face/preview": "session-reached: the caller's own card is drawn by the bot's "
@@ -214,11 +210,6 @@ WRITE_ON_GET: dict[str, str] = {
 # Routes test_write_on_get_inventory flags that are NOT write-on-get, each
 # with the exact writer bindings it explains and why the gate may act on the
 # route. A route that gains a writer not named here fails the inventory.
-_PODIUM = frozenset({"_sync_podium_holders"})
-_R_PODIUM = ("derived-state upkeep: the podium title holders are recomputed from the "
-             "rating tables alone, idempotently, in their own session, and every board "
-             "read and the match-submit path performs the same sync; a refused unverified "
-             "read defers it to the next verified read and changes no outcome")
 _R_NAME = ("`ready` is a name in this handler that the closure walk also resolves to the "
            "tournaments module's ready-check route, and through it to that route's "
            "player-session check (_check_steam_session, whose one-time arming stamp is "
@@ -237,25 +228,8 @@ _R_HOLD = ("PLAYER: the caller's own hold rows, read under the verified session 
            "handler itself requires (match_hold._require_verified_session); the "
            "handler rolls back and writes nothing of its own")
 WRITE_REVIEWED: dict[str, tuple[frozenset, str]] = {
-    "/api/v1/achievements/{key}/earners": (_PODIUM, _R_PODIUM),
-    "/api/v1/chat/recent": (_PODIUM, _R_PODIUM),
-    "/api/v1/ffa/leaderboard": (_PODIUM, _R_PODIUM),
-    "/api/v1/ffa/lobbies": (_PODIUM, _R_PODIUM),
-    "/api/v1/ffa/recent": (_PODIUM, _R_PODIUM),
-    "/api/v1/leaderboard": (_PODIUM, _R_PODIUM),
-    "/api/v1/ovt/leaderboard": (_PODIUM, _R_PODIUM),
-    "/api/v1/ovt/lobbies": (_PODIUM, _R_PODIUM),
-    "/api/v1/players/{steam_id}": (_PODIUM, _R_PODIUM),
-    "/api/v1/players/{steam_id}/matches": (_PODIUM, _R_PODIUM),
-    "/api/v1/presence/online": (_PODIUM, _R_PODIUM),
-    "/api/v1/records": (_PODIUM, _R_PODIUM),
-    "/api/v1/team/all-series-paged": (_PODIUM, _R_PODIUM),
-    "/api/v1/team/leaderboard": (_PODIUM, _R_PODIUM),
-    "/api/v1/team/lobbies": (_PODIUM, _R_PODIUM),
-    "/api/v1/spectate/games": (_PODIUM | {"ready", "_check_steam_session"},
-                               _R_PODIUM + "; " + _R_NAME),
-    "/api/v1/tournaments/current": (_PODIUM | {"ready", "_check_steam_session"},
-                                    _R_PODIUM + "; " + _R_NAME),
+    "/api/v1/spectate/games": (frozenset({"ready", "_check_steam_session"}), _R_NAME),
+    "/api/v1/tournaments/current": (frozenset({"ready", "_check_steam_session"}), _R_NAME),
     "/api/v1/music/ratings": (frozenset({"_music_ratings_fold"}),
                               "derived-state upkeep: the fold publishes matured ratings, "
                               "which every read already computes exactly through the "
@@ -282,7 +256,6 @@ WRITE_REVIEWED: dict[str, tuple[frozenset, str]] = {
                                            _R_STAMP + "; " + _R_HOLD),
     "/api/v1/internal/chat/mod-actions": (frozenset({"internal_chat_mod_actions"}),
                                           _R_INTERNAL),
-    "/api/v1/internal/chat/since": (_PODIUM, _R_INTERNAL),
     "/api/v1/internal/pc/events/pending": (frozenset({"internal_pc_events_pending"}),
                                            _R_INTERNAL),
     "/api/v1/internal/pc/face/preview/{player_ref}/{locale}": (
@@ -428,9 +401,11 @@ PLAYER: frozenset = frozenset({
     "/api/v1/h2h/{steam_id}/{opponent_steam_id}",
     "/api/v1/invites/pending",
     "/api/v1/mail/blocks",
+    "/api/v1/mail/inbox",
     "/api/v1/mail/sent",
     "/api/v1/mail/settings",
     "/api/v1/mail/status",
+    "/api/v1/mail/{message_id}",
     "/api/v1/match/hold/by-room",
     "/api/v1/match/hold/{hold_id}/state",
     "/api/v1/pc/card",

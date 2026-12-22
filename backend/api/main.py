@@ -521,15 +521,16 @@ PODIUM_TITLES = {
 # DESC. Shared by the 'title_podium' dynamic title and the Top-3 x3 match XP
 # multiplier. Keys/values are str(player_id) so UUIDs from text() queries and
 # ORM lookups compare equal.
-# `refresh_failed` records whether the LAST attempt to refresh these ids
-# completed. It is what tells a renderer (which may serve the kept copy)
-# apart from an award decision (which may not) — see _podium_map_for_award.
+# `refresh_failed` is True while an attempt to replace this copy has failed
+# and no read has filled it since. It is what tells a renderer (which may serve
+# the kept copy) apart from an award decision (which may not) — see
+# _podium_map_for_award.
 _podium_cache: dict = {"at": 0.0, "ok": False, "ids": [], "map": {},
                        "refresh_failed": False}
 
 # Item d: the same LEADERBOARD_ACTIVE_DAYS filter the boards apply, so the
 # titles and the doubled bonus follow the ACTIVE top 3 (a returning player's
-# first presence ping refreshes last_seen; the next 60 s refresh re-grants).
+# first presence ping refreshes last_seen; the next janitor pass re-grants).
 # The window is the typed bind CAST(:active_days AS integer) inside
 # make_interval — never interpolated (c3 E).
 _PODIUM_QUERY = """
@@ -572,35 +573,33 @@ async def _sync_podium_holders(sku: str, player_ids: list) -> None:
     idempotently grant to the ids given, and REVOKE from everyone else (bug
     325 — an ex-podium holder equipping the item rendered as no title at all,
     so the grant-forever model read as broken, not as a trophy). Runs in its
-    OWN session so it can commit without touching the caller's transaction
-    (the cache refresh fires from arbitrary request contexts, including the
-    match-submit path).
+    OWN session so it can commit without touching the caller's transaction.
+
+    Two callers, and no read: the janitor for the three boards on every pass
+    (_podium_janitor_step), and the 1v1 series award when its own look at the
+    podium read the database again (_podium_map_for_award). A list or a
+    profile that is only read never reaches this.
 
     Fail-safe direction: called only after a SUCCESSFUL podium SELECT, and
     revokes nothing when the podium came back EMPTY — a transient empty read
     (e.g. a ratings-table rebuild, #76) must cost at worst a stale holder
     (the old status quo), never a mass revoke. A 1-2 entry podium is a real
     young-board state and DOES revoke: the board visibly has no third seat.
-    Re-entry self-heals — the next board read re-grants."""
+    Re-entry self-heals — the next janitor pass re-grants."""
     if not player_ids:
         return
     if IS_REPLICA:
+        # The standby writes nothing and runs no janitor; the PRIMARY keeps
+        # the holders. A title is shown by _display_title_sync from the
+        # podium map, never from this row, so a read here loses nothing.
         _replica_skip("podium_grant")
-        # THE reason replica mode cannot be a scheduler switch. This helper is
-        # reached from fifteen GET routes, and the edge's read allowlist
-        # demonstrably routes two of them — /leaderboard and
-        # /players/{id}/matches. On a replica the INSERT raises, and because
-        # this runs in its OWN session and swallows its own exception below, it
-        # fails SILENTLY: no 500, no signal, just a log line every 60s per
-        # board forever. The read-routing acceptance test was "smoke every
-        # endpoint, zero 500s", which cannot see this class at all.
-        # Skipping costs nothing: the sync is idempotent, the PRIMARY performs
-        # it from its own traffic, and display is decided at render time by
-        # _display_title_sync rather than by this row.
         return
     try:
         from database import async_session
         async with async_session() as gdb:
+            # No wait below is longer than this: one that is ends the sync,
+            # is printed, and the next janitor pass makes it again.
+            await gdb.execute(text("SET LOCAL lock_timeout = '2s'"))
             # P2: system grants are resolved-house provenance (beneficiary
             # NULL, paid/rate 0) so they can never fall into a future
             # artist's legacy live-attribution fallback.
@@ -627,12 +626,13 @@ async def _sync_podium_holders(sku: str, player_ids: list) -> None:
             # can never wait on a players row: this sync is AWAITED from
             # inside request handlers
             # that already hold row locks. A match report holds the two
-            # players' rows FOR NO KEY UPDATE and then awaits _podium_map;
-            # if this session then WAITED on one of those very rows, the
-            # request would be waiting on itself through a second session —
-            # not a Postgres-visible deadlock, just a hang that blocks the
-            # result/rating/gold commit. A skipped row is retried by the next
-            # cache refresh (<= 60s), which is exactly the revoke's tempo.
+            # players' rows FOR NO KEY UPDATE and then awaits its look at the
+            # podium (_podium_map_for_award); if this session then WAITED on
+            # one of those very rows, the request would be waiting on itself
+            # through a second session — not a Postgres-visible deadlock, just
+            # a hang that blocks the result/rating/gold commit. A skipped row
+            # is retried by the next janitor pass, a minute later, which is
+            # exactly the revoke's tempo.
             # (The DELETE needs no such guard: removing a player_items row
             # locks only that row — the FK points FROM player_items TO
             # players, and deleting a referencing row takes no lock on the
@@ -686,6 +686,7 @@ async def _podium_player_ids(db: AsyncSession) -> list:
     below are a completed read or a copy kept past its bound."""
     now = time.monotonic()
     if not _podium_cache["ok"] or now - _podium_cache["at"] > 60:
+        before = _podium_cache["at"]
         try:
             # Savepoint (#235): "failures serve the stale copy" is only true if
             # the failure stays local. This contains its own exception, so
@@ -697,8 +698,7 @@ async def _podium_player_ids(db: AsyncSession) -> list:
             ids = [str(r) for r in rows]
             _podium_cache["ids"] = ids
             _podium_cache["map"] = {pid: i + 1 for i, pid in enumerate(ids)}
-            # Set on SUCCESS ONLY, and BEFORE the title grant so a title-grant
-            # failure does not invalidate a podium we did fetch.
+            # Set on SUCCESS ONLY.
             # Setting them in the failure path (as this did) had two effects,
             # and the second is the worse one: it served an unfetched copy for
             # 60s, AND it made `usable()` — the freshness guard the title-grant
@@ -713,30 +713,23 @@ async def _podium_player_ids(db: AsyncSession) -> list:
             _podium_cache["ok"] = True
             _podium_cache["at"] = now
             # The read completed, so the copy below is current. Cleared here
-            # and nowhere else, so this field answers exactly one question:
-            # did the most recent attempt to refresh these ids finish?
+            # and by the janitor's read (_podium_sync_board), so this field
+            # answers one question: is the copy one that a later read tried to
+            # replace and could not?
             _podium_cache["refresh_failed"] = False
         except Exception as ex:
             print(f"[PODIUM] cache refresh failed: {ex}")
-            _podium_cache["refresh_failed"] = True
+            # Only while the copy is still the one from before this read. When
+            # another read filled it meanwhile (the janitor's, each minute),
+            # the copy is fresh, and this failure says nothing about it.
+            if _podium_cache["at"] == before:
+                _podium_cache["refresh_failed"] = True
             # Cold: never once populated, so `ids` below is [] — which is not
             # "nobody is on the podium" but "we do not know". Callers that
             # award on this must not be handed the first as if it were the
             # second.
             if not _podium_cache["ok"]:
                 raise
-        else:
-            # The title sync is OUTSIDE the read's try on purpose. It opens its
-            # own session and writes shop rows; its failure says nothing about
-            # whether the podium read completed, and inside the try it would
-            # have marked a podium we did fetch as unfetched — the same
-            # conflation `refresh_failed` exists to prevent. It is logged and
-            # dropped here, which is what the previous shape did with it too
-            # (`ok`/`at` were already stamped before it ran).
-            try:
-                await _grant_podium_titles(ids)
-            except Exception as ex:
-                print(f"[PODIUM] holder sync after refresh failed: {ex}")
     return _podium_cache["ids"]
 
 
@@ -757,18 +750,36 @@ async def _podium_map_for_award(db: AsyncSession) -> dict:
     old truth; a payment that reads membership from a copy kept past its
     bound pays for a position the player may no longer hold, and there is no
     later pass that corrects it. So when the refresh did not complete, this
-    refuses with a retryable 503 instead of answering from the kept copy.
+    refuses with a retryable 503 instead of answering from the kept copy, and
+    in the same way when there is no copy yet and the first read fails.
 
     What the refusal costs (#430): the caller is a match report, nothing in it
     has committed when this is asked, and the client's outbox redelivers a
     5xx. A redelivery, against a silent overpayment or underpayment that
     stands permanently."""
-    await _podium_player_ids(db)
+    read_at = _podium_cache["at"]
+    try:
+        await _podium_player_ids(db)
+    except Exception as ex:
+        # It raises only when no read has ever filled the copy.
+        print("[PODIUM] refusing an award decision: no podium has been read "
+              f"yet ({type(ex).__name__})")
+        raise HTTPException(status_code=503, detail="podium_unavailable") from ex
     if _podium_cache["refresh_failed"]:
         print("[PODIUM] refusing an award decision on a podium copy whose "
               "refresh did not complete")
         raise HTTPException(status_code=503, detail="podium_unavailable")
-    return _podium_cache["map"]
+    podium = _podium_cache["map"]
+    if _podium_cache["at"] != read_at:
+        # The copy was read again during this look, so the 1v1 title follows it
+        # at once, in a session of its own. A failure of that write says nothing
+        # about the podium just read: it is printed, the award goes on, and
+        # the janitor's next pass makes the title right.
+        try:
+            await _grant_podium_titles(_podium_cache["ids"])
+        except Exception as ex:
+            print(f"[PODIUM] holder sync after refresh failed: {ex}")
+    return podium
 
 
 # ── Per-mode placement titles (Aug 12 item 2, migration 216) ───────────────
@@ -823,30 +834,20 @@ _PODIUM_FFA_QUERY = """
 """
 
 
-async def _grant_mode_podium_titles(sku: str, player_ids: list) -> None:
-    """Per-mode wrapper — see _sync_podium_holders (grant + revoke, bug 325).
-    Reached from the routed mode boards (/ffa/leaderboard, /team/leaderboard,
-    /ovt/leaderboard, /ffa/recent, /team/all-series-paged); the replica skip
-    and the own-session commit both live in the shared helper."""
-    await _sync_podium_holders(sku, player_ids)
-
-
 async def _mode_podium_map(db: AsyncSession, cache: dict, clause, sku: str) -> dict:
     """{str(player_id): 1|2|3} for one mode's podium. 60s TTL.
 
     A refresh failure serves the last GOOD copy and does NOT raise — unlike the
     1v1 `_podium_player_ids`, every consumer here is cosmetic (title render,
-    player card, and the ladder bootstrap which explicitly must not take down a
-    leaderboard), and `_sync_podium_holders` already refuses to revoke on an
-    empty podium. Raising would spend a leaderboard to protect a badge.
-    What it does NOT do any more is record a failure as a success: see below.
+    player card, and the ladder boards' warm-up, which explicitly must not
+    take down a leaderboard). Raising would spend a leaderboard to protect a
+    badge.
 
     SAVEPOINT-wrapped (#235): these run from render paths that can sit inside a
     match-report transaction, and under asyncpg a caught statement error would
     otherwise leave that transaction aborted — so 'serve the stale copy' would
-    be a lie and the report would 500. It also covers the deploy-order window
-    before migration 216 has seeded the skus: the grant is a separate session,
-    but the SELECT here must not poison a live report either way."""
+    be a lie and the report would 500. It only reads: the titles of the podium
+    it finds are given and taken back by _podium_janitor_step."""
     now = time.monotonic()
     if not cache.get("ok") or now - cache["at"] > 60:
         try:
@@ -867,7 +868,6 @@ async def _mode_podium_map(db: AsyncSession, cache: dict, clause, sku: str) -> d
             # defeated that guard across two thirds of the surface it protects.
             cache["ok"] = True
             cache["at"] = now
-            await _grant_mode_podium_titles(sku, ids)
         except Exception as ex:
             print(f"[PODIUM] {sku} cache refresh failed: {ex}")
     return cache["map"]
@@ -901,16 +901,15 @@ async def _podium_maps_for(db: AsyncSession, skus) -> tuple[dict, dict, dict]:
 
 
 def _podium_maps_cached(skus) -> tuple[dict, dict, dict]:
-    """READ-ONLY twin of _podium_maps_for for render sites that must not write.
+    """Twin of _podium_maps_for for render sites that may not ask the database.
 
-    The refreshing lookups above can grant or revoke the podium cosmetics
-    (_sync_podium_holders) when their 60 s cache has expired; a hover
-    profile card (Sept 6 item a) is a plain read and may not do that on
-    another player's behalf. This returns whatever the three caches hold
-    right now -- the boards refresh them -- and an empty map when a ladder's
-    cache is cold or older than _PODIUM_CACHED_MAX_AGE_S (round 2: a map the
-    boards have not refreshed for that long may name an ex-holder), in which
-    case the title renders by its static name."""
+    The lookups above read it again when their 60 s cache has expired; a hover
+    profile card (Sept 6 item a) may not wait for that. This returns whatever
+    the three caches hold right now -- the boards and, on the primary, the
+    janitor's podium step refresh them -- and an empty map when a ladder's
+    cache is cold or older than _PODIUM_CACHED_MAX_AGE_S (round 2: a map not
+    refreshed for that long may name an ex-holder), in which case the title
+    renders by its static name."""
     s = {x for x in skus if x}
     now = time.monotonic()
 
@@ -938,32 +937,73 @@ def _podium_maps_cached(skus) -> tuple[dict, dict, dict]:
 _PODIUM_CACHED_MAX_AGE_S = 600.0
 
 
-async def bootstrap_mode_podium_titles(db: AsyncSession) -> None:
-    """Grant the 2v2/FFA podium titles to whoever currently tops those boards.
+async def warm_mode_podium_maps(db: AsyncSession) -> None:
+    """Read the 2v2 and FFA podiums into this process's cache, whether or not
+    a row of the answer wears one of their titles.
 
-    THE GRANT CANNOT BOOTSTRAP ITSELF (Codex round 3, HIGH). The only path that
-    reaches `_grant_mode_podium_titles` is `_mode_podium_map`, and every caller
-    of that was gated on somebody ALREADY wearing the sku — `_podium_maps_for`
-    filters on the skus present in the response, and `get_player_stats`'s branch
-    fires only when the title is the player's EQUIPPED one. Nobody can wear a
-    title nobody has been granted, so after migration 216 the two new skus would
-    have been owned by exactly zero players, forever, with no error anywhere.
-
-    The 1v1 `title_podium` never showed this because it was seeded and granted
-    long before those guards existed — which is precisely why the copied shape
-    looked correct.
-
-    Called UNCONDITIONALLY from the two ladder boards, which is the one place
-    the podium is the whole point of the request. Both maps are 60s-cached and
-    serve stale on failure, so the cost is one query per minute per ladder, and
-    the render-time guards above stay exactly as they are.
+    The two ladder boards call it, so that _podium_maps_cached (the profile
+    card on hover, which reads no database) has a copy also in a process
+    whose janitor does not run. It grants nothing: _podium_janitor_step
+    does, for all three boards, whoever wears what. Both maps are cached for
+    60 s and a failed read serves the last good copy.
     """
     for fn, name in ((_podium_map_2v2, "2v2"), (_podium_map_ffa, "ffa")):
         try:
             await fn(db)
         except Exception as ex:
-            # Never let a cosmetic grant take down a leaderboard.
-            print(f"[PODIUM] {name} bootstrap failed: {ex}")
+            # Never let a badge take down a leaderboard.
+            print(f"[PODIUM] {name} read failed: {ex}")
+
+
+async def _podium_sync_board(db: AsyncSession, cache: dict, clause, sku: str) -> None:
+    """One board of _podium_janitor_step: read its podium now, whatever the
+    cache's age, keep it as this process's copy, and make the title's holders
+    equal to it. A failed read raises before the copy or a holder is touched."""
+    now = time.monotonic()
+    async with db.begin_nested():
+        rows = (await db.execute(clause, {"active_days": LEADERBOARD_ACTIVE_DAYS})).scalars().all()
+    ids = [str(r) for r in rows]
+    cache["ids"] = ids
+    cache["map"] = {pid: i + 1 for i, pid in enumerate(ids)}
+    cache["ok"] = True
+    cache["at"] = now
+    if "refresh_failed" in cache:          # the 1v1 copy, which the award asks about
+        cache["refresh_failed"] = False
+    await _sync_podium_holders(sku, ids)
+
+
+async def _podium_janitor_step() -> None:
+    """Janitor, every pass: the three podium titles go to the present top 3 of
+    their boards and are taken back from everyone else.
+
+    One process at a time: the pass holds an advisory lock of its own in a
+    transaction that ends after the last board, and a process that does not
+    get it does nothing this pass. Each podium is read UNDER the lock and its
+    holders are written and committed (_sync_podium_holders, a session of its
+    own) before the lock is given back, so a second process never writes from
+    a podium older than the holders it finds. Nothing here waits without an
+    end: the lock is a try, a read ends after 10 s, a write waits 2 s for a
+    row. Each board has a try of its own: a failure is printed and costs
+    neither the other boards nor the janitor's other steps."""
+    from database import async_session
+    async with async_session() as db:
+        got = (await db.execute(text("SELECT pg_try_advisory_xact_lock(hashtext('podium_sync'))"))).scalar_one()
+        if not got:
+            return
+        await db.execute(text("SET LOCAL statement_timeout = '10s'"))
+        try:
+            await _podium_sync_board(db, _podium_cache, text(_PODIUM_QUERY), TITLE_PODIUM_SKU)
+        except Exception as ex:
+            print(f"[PODIUM] 1v1 janitor sync failed: {type(ex).__name__}: {ex}")
+        try:
+            await _podium_sync_board(db, _podium_2v2_cache, text(_PODIUM_2V2_QUERY), TITLE_PODIUM_2V2_SKU)
+        except Exception as ex:
+            print(f"[PODIUM] 2v2 janitor sync failed: {type(ex).__name__}: {ex}")
+        try:
+            await _podium_sync_board(db, _podium_ffa_cache, text(_PODIUM_FFA_QUERY), TITLE_PODIUM_FFA_SKU)
+        except Exception as ex:
+            print(f"[PODIUM] ffa janitor sync failed: {type(ex).__name__}: {ex}")
+        await db.rollback()                # gives the lock back; this session wrote nothing
 
 
 # ── Presence (mod clients online, v1.29) ───────────────────────
@@ -6528,6 +6568,13 @@ async def queue_cleanup_loop():
                     await db.commit()
         except Exception as e:
             print(f"[QUEUE-CLEANUP] stranded-bet sweep error: {e}")
+        # The podium titles (1v1, 2v2, FFA): held by each board's top 3, given
+        # and taken back here and by no read. Last on purpose: a title may
+        # come a moment late, no step above may.
+        try:
+            await _podium_janitor_step()
+        except Exception as e:
+            print(f"[PODIUM] janitor step error: {type(e).__name__}: {e}")
 
 
 app = FastAPI(
@@ -12559,8 +12606,8 @@ async def _h2h_profile_block(db, target_id, target_steam_id) -> H2HProfileBlock 
     rating = float(row["rating"]) if row["rating"] is not None else 1500.0
     rd = float(row["rd"]) if row["rd"] is not None else 350.0
     colors = await _rank_colors(db)
-    # Review a-H1: the cached, non-refreshing maps -- this read must never grant
-    # or revoke a cosmetic (the refreshing lookup can, through the podium sync).
+    # Review a-H1: the cached, non-refreshing maps -- this read never waits for
+    # a podium read (the refreshing lookup can ask the database again).
     pmap, pmap2, pmapf = _podium_maps_cached((row["title_sku"],))
     pkey = str(target_id)
     title, title_color = _display_title_sync(
@@ -59389,7 +59436,8 @@ OVT_REPORT_ROOM_LOCK_CLASS = 391120
 # NOT _podium_map (1v1-only) and deliberately does NOT grant title_podium: that
 # shop item is defined as the 1v1 podium, and cross-granting would silently
 # widen an existing cosmetic's meaning.
-# `refresh_failed`: same role as the 1v1 podium cache's field — see there.
+# `refresh_failed`: same role as the 1v1 podium cache's field — see there. The
+# janitor has no 1v2 title to keep and never fills this copy; only a look does.
 _ovt_podium_cache: dict = {"at": 0.0, "ok": False, "ids": [],
                            "refresh_failed": False}
 
@@ -59445,8 +59493,8 @@ async def _ovt_podium_ids(db: AsyncSession) -> list:
             # was never fetched, and records the failure as a fresh result.
             _ovt_podium_cache["ok"] = True
             _ovt_podium_cache["at"] = now
-            # The read completed, so the ids below are current. Set here and
-            # nowhere else: this field answers one question only — did the
+            # The read completed, so the ids below are current. Cleared here
+            # and nowhere else: this field answers one question only — did the
             # most recent refresh attempt finish?
             _ovt_podium_cache["refresh_failed"] = False
         except Exception as ex:
@@ -59464,12 +59512,19 @@ async def _ovt_podium_ids_for_award(db: AsyncSession) -> list:
     sink multiplies XP — and the gold derived from it — on membership of this
     list, so a copy kept past its 60s bound pays a podium bonus for standings
     that have since changed, with nothing downstream to correct it. When the
-    refresh did not complete, refuse with a retryable 503.
+    refresh did not complete, refuse with a retryable 503, and in the same way
+    when there is no copy yet and the first read fails.
 
     Refusal cost (#430): the sink has committed nothing when this is asked,
     and the client's outbox redelivers a 5xx, weighed against a mispayment
     that stands."""
-    await _ovt_podium_ids(db)
+    try:
+        await _ovt_podium_ids(db)
+    except Exception as ex:
+        # It raises only when no read has ever filled the copy.
+        print("[OVT-PODIUM] refusing an award decision: no podium has been read "
+              f"yet ({type(ex).__name__})")
+        raise HTTPException(status_code=503, detail="podium_unavailable") from ex
     if _ovt_podium_cache["refresh_failed"]:
         print("[OVT-PODIUM] refusing an award decision on a podium copy whose "
               "refresh did not complete")
@@ -75169,10 +75224,9 @@ async def ffa_leaderboard(limit: int = 200, min_games: int = 1, sort_by: str = "
     """), {"ming": max(1, min_games), "lim": max(1, min(limit, 500)),
            "active_days": LEADERBOARD_ACTIVE_DAYS, "include_inactive": include_inactive})).mappings().all()
     _colors = await _rank_colors(db)
-    # Unconditional: this is where the FFA podium title gets granted at all.
-    # See bootstrap_mode_podium_titles — the render-time guard below cannot
-    # grant, because it only fires for a sku somebody already wears.
-    await bootstrap_mode_podium_titles(db)
+    # Keeps the hover card's copy of the mode podiums fresh; it grants nothing
+    # (the janitor does, _podium_janitor_step).
+    await warm_mode_podium_maps(db)
     _pmap, _pmap2, _pmapf = await _podium_maps_for(db, (r["title_sku"] for r in rows))
     entries = []
     for i, r in enumerate(rows):
@@ -79090,11 +79144,9 @@ async def team_leaderboard(
     rows = (await db.execute(q, {"min_series": min_series, "limit": limit,
                                  "active_days": LEADERBOARD_ACTIVE_DAYS, "include_inactive": include_inactive})).mappings().all()
     _colors = await _rank_colors(db)
-    # Podium maps only for the ladders some row wears a podium title from.
-    # Unconditional: this is where the 2v2 podium title gets granted at all.
-    # See bootstrap_mode_podium_titles — the render-time guard below cannot
-    # grant, because it only fires for a sku somebody already wears.
-    await bootstrap_mode_podium_titles(db)
+    # Keeps the hover card's copy of the mode podiums fresh; it grants nothing
+    # (the janitor does, _podium_janitor_step).
+    await warm_mode_podium_maps(db)
     _pmap, _pmap2, _pmapf = await _podium_maps_for(db, (r["title_sku"] for r in rows))
     entries = []
     for idx, r in enumerate(rows, start=1):

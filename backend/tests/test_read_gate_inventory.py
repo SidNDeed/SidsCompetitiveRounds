@@ -477,8 +477,6 @@ WRITE_ON_GET_REQUIRES: dict[str, tuple[str, str]] = {
     "/api/v1/pc/packs/result": _SESSION,
     "/api/v1/broadcast/target": _SESSION,
     "/api/v1/music/ratings/mine": _SESSION,
-    "/api/v1/mail/inbox": _SESSION,
-    "/api/v1/mail/{message_id}": _SESSION,
     "/api/v1/tournaments/players/{steam_id}/penalty": ("internal key", ""),
     "/api/v1/pc/face/preview": _SESSION,
 }
@@ -601,12 +599,11 @@ READS_ONLY = frozenset("/api/v1/" + t for t in (
     "players/{steam_id}/similar", "players/{steam_id}/vs/{opponent_steam_id}/top-cards",
     "team/players/{steam_id}/team-stats", "team/players/{steam_id}/team-matches",
     "series/recent", "series/recent-multimode", "ffa/recent", "ovt/recent",
-    "team/all-series-paged", "team/series/recent"))
+    "team/all-series-paged", "team/series/recent",
+    "players/{steam_id}", "presence/online", "chat/recent",
+    "ffa/lobbies", "ovt/lobbies", "team/lobbies"))
 # every GET under these is one of them
 READS_ONLY_FAMILIES = ("/api/v1/cards/", "/api/v1/compare/", "/api/v1/achievements/")
-# grants and revokes the podium titles in a session of its own, and only where
-# the api may write (test_the_podium_sync_writes_nothing_where_it_may_not)
-READS_ONLY_ALLOWED = frozenset({"_sync_podium_holders"})
 
 
 def check_reads_only(routes, flagged, wanted=READS_ONLY):
@@ -617,7 +614,7 @@ def check_reads_only(routes, flagged, wanted=READS_ONLY):
     problems += [f"{p} is not listed" for p in sorted(paths - wanted)
                  if p.startswith(READS_ONLY_FAMILIES)]
     for p in sorted(wanted & paths):
-        writers = set(flagged.get(p, ())) - READS_ONLY_ALLOWED
+        writers = set(flagged.get(p, ()))
         if writers:
             problems.append(f"{p} reaches {sorted(writers)}")
     return problems
@@ -656,7 +653,7 @@ def test_the_podium_sync_writes_nothing_where_it_may_not(monkeypatch, may_write)
 #
 # Design section 3.2 named 30 trunk GET templates PLAYER (every GET whose
 # handler reaches a player-session primitive). Each is mapped here to the
-# class it holds. 16 are PLAYER. The other 14 are WRITE_ON_GET: each is both
+# class it holds. 18 are PLAYER. The other 12 are WRITE_ON_GET: each is both
 # session-reached and a writer, and requirement 3 classes such a route
 # WRITE_ON_GET, where the gate takes no action in any stage and the handler's
 # own session requirement stands exactly as on trunk (each one's write is
@@ -688,12 +685,12 @@ DESIGN_PLAYER_30 = {
     "/api/v1/broadcast/target": C_WOG,
     "/api/v1/broadcast/report-status": C_PLAYER,
     "/api/v1/report": C_PLAYER,
-    "/api/v1/mail/inbox": C_WOG,
+    "/api/v1/mail/inbox": C_PLAYER,
     "/api/v1/mail/sent": C_PLAYER,
     "/api/v1/mail/status": C_PLAYER,
     "/api/v1/mail/blocks": C_PLAYER,
     "/api/v1/mail/settings": C_PLAYER,
-    "/api/v1/mail/{message_id}": C_WOG,
+    "/api/v1/mail/{message_id}": C_PLAYER,
 }
 
 # The stage 2 match hold (the RJ server lane, 2026-10-28) added three GET
@@ -702,7 +699,7 @@ DESIGN_PLAYER_30 = {
 # are PLAYER (their one writer, the session check's arming stamp, is reviewed
 # in read_gate.WRITE_REVIEWED); mine records the offered attempt row and
 # offered_at on the caller's live hold, committed before the answer, so it is
-# WRITE_ON_GET like the design's 14. They are reconciled here beside the
+# WRITE_ON_GET like the design's 12. They are reconciled here beside the
 # design's rows, so the live PLAYER set is still exactly the mapped PLAYER
 # rows and nothing else.
 STAGE2_HOLD_PLAYER = {
@@ -792,7 +789,7 @@ def test_design_player_30_mapping():
     counts = {}
     for c in DESIGN_PLAYER_30.values():
         counts[c] = counts.get(c, 0) + 1
-    assert counts == {C_PLAYER: 16, C_WOG: 14}, counts
+    assert counts == {C_PLAYER: 18, C_WOG: 12}, counts
     assert len(STAGE2_HOLD_PLAYER) == 3
     assert sorted(STAGE2_HOLD_PLAYER.values()) == sorted([C_PLAYER, C_PLAYER, C_WOG])
     assert not set(STAGE2_HOLD_PLAYER) & set(DESIGN_PLAYER_30)

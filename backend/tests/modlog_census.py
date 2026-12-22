@@ -61,7 +61,7 @@ CENSUS = {
     ('POST', '/api/v1/internal/moderation-cases/{case_id}/act'): (MOD, 'mail_case', (('main', '_moderation_case_act'), ('main', '_apply_ban_core'), )),  # main.internal_moderation_case_act
     ('GET', '/api/v1/achievements/definitions'): (NOT, 'read', ()),  # main.get_achievement_definitions
     ('POST', '/api/v1/achievements/unlock'): (NOT, 'gameplay', ()),  # main.unlock_achievement
-    ('GET', '/api/v1/achievements/{key}/earners'): (NOT, 'read_upkeep', ()),  # main.get_achievement_earners
+    ('GET', '/api/v1/achievements/{key}/earners'): (NOT, 'read', ()),  # main.get_achievement_earners
     ('GET', '/api/v1/achievements/{steam_id}'): (NOT, 'read', ()),  # main.get_player_achievements
     ('GET', '/api/v1/admin/actions'): (NOT, 'read', ()),  # main.admin_list_actions
     ('GET', '/api/v1/admin/admins'): (NOT, 'read', ()),  # main.admin_list_admins
@@ -158,7 +158,7 @@ CENSUS = {
     ('POST', '/api/v1/chat/moderate/spam-patterns/add'): (NOT, 'config', (('main', 'chat_moderate_spam_pattern_add'), )),  # main.chat_moderate_spam_pattern_add
     ('POST', '/api/v1/chat/moderate/spam-patterns/revoke'): (NOT, 'config', (('main', 'chat_moderate_spam_pattern_revoke'), )),  # main.chat_moderate_spam_pattern_revoke
     ('POST', '/api/v1/chat/post'): (NOT, 'own', (('main', '_chat_censor_strike'), )),  # main.post_chat_from_discord
-    ('GET', '/api/v1/chat/recent'): (NOT, 'read_upkeep', ()),  # main.get_recent_chat
+    ('GET', '/api/v1/chat/recent'): (NOT, 'read', ()),  # main.get_recent_chat
     ('POST', '/api/v1/client/compat-outcome'): (NOT, 'own', ()),  # main.submit_compat_outcome
     ('GET', '/api/v1/compare/nemesis'): (NOT, 'read', ()),  # main.get_compare_nemesis
     ('GET', '/api/v1/compare/player-nemesis'): (NOT, 'read', ()),  # main.get_compare_player_nemesis
@@ -168,8 +168,8 @@ CENSUS = {
     ('POST', '/api/v1/discord-team-bets'): (NOT, 'gameplay', ()),  # main.place_discord_team_bet
     ('POST', '/api/v1/ffa/bets'): (NOT, 'gameplay', ()),  # main.place_ffa_bet
     ('GET', '/api/v1/ffa/bettable'): (NOT, 'read', ()),  # main.ffa_bettable
-    ('GET', '/api/v1/ffa/leaderboard'): (NOT, 'read_upkeep', ()),  # main.ffa_leaderboard
-    ('GET', '/api/v1/ffa/lobbies'): (NOT, 'read_upkeep', ()),  # main.ffa_lobby_browser
+    ('GET', '/api/v1/ffa/leaderboard'): (NOT, 'read', ()),  # main.ffa_leaderboard
+    ('GET', '/api/v1/ffa/lobbies'): (NOT, 'read', ()),  # main.ffa_lobby_browser
     ('POST', '/api/v1/ffa/lobbies/{lobby_id}/live-points'): (NOT, 'gameplay', ()),  # main.update_ffa_live_points
     ('POST', '/api/v1/ffa/lobby/create'): (NOT, 'gameplay', ()),  # main.ffa_lobby_create
     ('POST', '/api/v1/ffa/lobby/join'): (NOT, 'gameplay', ()),  # main.ffa_lobby_join
@@ -187,7 +187,7 @@ CENSUS = {
     ('GET', '/api/v1/ffa/queue/poll/{steam_id}'): (NOT, 'read_upkeep', ()),  # main.ffa_queue_poll
     ('GET', '/api/v1/ffa/queue/recent-joins'): (NOT, 'read', ()),  # main.ffa_queue_recent_joins
     ('GET', '/api/v1/ffa/readmit/offer'): (NOT, 'read_upkeep', ()),  # main.ffa_readmit_offer
-    ('GET', '/api/v1/ffa/recent'): (NOT, 'read_upkeep', ()),  # main.ffa_recent
+    ('GET', '/api/v1/ffa/recent'): (NOT, 'read', ()),  # main.ffa_recent
     ('GET', '/api/v1/h2h/{steam_id}/{opponent_steam_id}'): (NOT, 'read', ()),  # main.h2h_summary
     ('GET', '/api/v1/health'): (NOT, 'read', ()),  # main.health_check
     ('GET', '/api/v1/i18n/approved'): (NOT, 'read_upkeep', ()),  # main.i18n_approved_list
@@ -216,7 +216,7 @@ CENSUS = {
     ('POST', '/api/v1/internal/chat/mirrors'): (NOT, 'service', ()),  # main.internal_chat_mirrors
     ('GET', '/api/v1/internal/chat/mod-actions'): (NOT, 'read_upkeep', ()),  # main.internal_chat_mod_actions
     ('POST', '/api/v1/internal/chat/mod-actions/ack'): (NOT, 'service', ()),  # main.internal_chat_mod_actions_ack
-    ('GET', '/api/v1/internal/chat/since'): (NOT, 'read_upkeep', ()),  # main.internal_chat_since
+    ('GET', '/api/v1/internal/chat/since'): (NOT, 'read', ()),  # main.internal_chat_since
     # The mod's Cheats tab (admin_cheat_tab.py), 2026-12-20: six reads behind the admin signature. Its audit
     # rows go to admin_actions through admin_cheat_page's own audit_write (CP_AUDIT_SQL), never through
     # _modlog_write, so no row names writers. A read that names one game or one player (game, player, and
@@ -279,7 +279,7 @@ CENSUS = {
     ('POST', '/api/v1/invites/{invite_id}/accept'): (NOT, 'gameplay', ()),  # main.invite_accept
     ('POST', '/api/v1/invites/{invite_id}/cancel'): (NOT, 'gameplay', ()),  # main.invite_cancel
     ('POST', '/api/v1/invites/{invite_id}/decline'): (NOT, 'gameplay', ()),  # main.invite_decline
-    ('GET', '/api/v1/leaderboard'): (NOT, 'read_upkeep', ()),  # main.get_leaderboard
+    ('GET', '/api/v1/leaderboard'): (NOT, 'read', ()),  # main.get_leaderboard
     ('POST', '/api/v1/lfp-ping'): (NOT, 'gameplay', ()),  # main.lfp_ping
     ('POST', '/api/v1/lobby-bets'): (NOT, 'gameplay', ()),  # main.place_lobby_bet
     ('POST', '/api/v1/lobby-bets/cancel'): (NOT, 'gameplay', ()),  # main.cancel_lobby_bet
@@ -288,13 +288,13 @@ CENSUS = {
     ('GET', '/api/v1/mail/blocks'): (NOT, 'read', ()),  # main.mail_blocks_list
     ('POST', '/api/v1/mail/blocks'): (NOT, 'own', ()),  # main.mail_block_add
     ('DELETE', '/api/v1/mail/blocks/{steam_id}'): (NOT, 'own', ()),  # main.mail_block_remove
-    ('GET', '/api/v1/mail/inbox'): (NOT, 'read_upkeep', ()),  # main.mail_inbox
+    ('GET', '/api/v1/mail/inbox'): (NOT, 'read', ()),  # main.mail_inbox
     ('GET', '/api/v1/mail/sent'): (NOT, 'read', ()),  # main.mail_sent
     ('GET', '/api/v1/mail/settings'): (NOT, 'read', ()),  # main.mail_settings_get
     ('PUT', '/api/v1/mail/settings'): (NOT, 'own', ()),  # main.mail_settings_put
     ('GET', '/api/v1/mail/status'): (NOT, 'read', ()),  # main.mail_status
     ('DELETE', '/api/v1/mail/{message_id}'): (NOT, 'own', ()),  # main.mail_delete
-    ('GET', '/api/v1/mail/{message_id}'): (NOT, 'read_upkeep', ()),  # main.mail_detail
+    ('GET', '/api/v1/mail/{message_id}'): (NOT, 'read', ()),  # main.mail_detail
     ('POST', '/api/v1/mail/{message_id}/read'): (NOT, 'own', ()),  # main.mail_read
     ('POST', '/api/v1/mail/{message_id}/reply'): (NOT, 'own', ()),  # main.mail_reply
     ('POST', '/api/v1/mail/{message_id}/report'): (NOT, 'own', ()),  # main.mail_report
@@ -322,8 +322,8 @@ CENSUS = {
     ('POST', '/api/v1/music/rate'): (NOT, 'own', ()),  # main.music_rate
     ('GET', '/api/v1/music/ratings'): (NOT, 'read_upkeep', ()),  # main.music_ratings_public
     ('GET', '/api/v1/music/ratings/mine'): (NOT, 'read_upkeep', ()),  # main.music_ratings_mine
-    ('GET', '/api/v1/ovt/leaderboard'): (NOT, 'read_upkeep', ()),  # main.ovt_leaderboard
-    ('GET', '/api/v1/ovt/lobbies'): (NOT, 'read_upkeep', ()),  # main.ovt_lobby_browser
+    ('GET', '/api/v1/ovt/leaderboard'): (NOT, 'read', ()),  # main.ovt_leaderboard
+    ('GET', '/api/v1/ovt/lobbies'): (NOT, 'read', ()),  # main.ovt_lobby_browser
     ('POST', '/api/v1/ovt/lobby/create'): (NOT, 'gameplay', ()),  # main.ovt_lobby_create
     ('POST', '/api/v1/ovt/lobby/join'): (NOT, 'gameplay', ()),  # main.ovt_lobby_join
     ('POST', '/api/v1/ovt/lobby/kick'): (NOT, 'gameplay', ()),  # main.ovt_lobby_kick
@@ -374,7 +374,7 @@ CENSUS = {
     ('POST', '/api/v1/players/link-discord'): (NOT, 'own', ()),  # main.link_discord
     ('GET', '/api/v1/players/search'): (NOT, 'read', ()),  # main.search_players
     ('POST', '/api/v1/players/unblock'): (NOT, 'own', ()),  # main.unblock_player
-    ('GET', '/api/v1/players/{steam_id}'): (NOT, 'read_upkeep', ()),  # main.get_player_stats
+    ('GET', '/api/v1/players/{steam_id}'): (NOT, 'read', ()),  # main.get_player_stats
     ('POST', '/api/v1/players/{steam_id}/active-color'): (NOT, 'own', ()),  # main.set_active_color
     ('POST', '/api/v1/players/{steam_id}/active-cursor-color'): (NOT, 'own', ()),  # main.set_active_cursor_color
     ('POST', '/api/v1/players/{steam_id}/active-player-color'): (NOT, 'own', ()),  # main.set_active_player_color
@@ -392,7 +392,7 @@ CENSUS = {
     ('GET', '/api/v1/players/{steam_id}/gold-sources'): (NOT, 'read', ()),  # main.get_gold_sources
     ('POST', '/api/v1/players/{steam_id}/hide-gold'): (NOT, 'own', ()),  # main.set_hide_gold
     ('GET', '/api/v1/players/{steam_id}/inventory'): (NOT, 'read', ()),  # main.get_inventory
-    ('GET', '/api/v1/players/{steam_id}/matches'): (NOT, 'read_upkeep', ()),  # main.get_player_matches
+    ('GET', '/api/v1/players/{steam_id}/matches'): (NOT, 'read', ()),  # main.get_player_matches
     ('GET', '/api/v1/players/{steam_id}/matches/summary'): (NOT, 'read', ()),  # main.get_player_matches_summary
     ('POST', '/api/v1/players/{steam_id}/nametag-toggle'): (NOT, 'own', ()),  # main.toggle_nametag_style
     ('GET', '/api/v1/players/{steam_id}/ovt-history'): (NOT, 'read', ()),  # main.player_ovt_history
@@ -406,7 +406,7 @@ CENSUS = {
     ('GET', '/api/v1/players/{steam_id}/team-history'): (NOT, 'read', ()),  # main.player_team_history
     ('GET', '/api/v1/players/{steam_id}/title-ladders'): (NOT, 'read', ()),  # title_ladders.get_title_ladders
     ('GET', '/api/v1/players/{steam_id}/vs/{opponent_steam_id}/top-cards'): (NOT, 'read', ()),  # main.get_h2h_top_cards
-    ('GET', '/api/v1/presence/online'): (NOT, 'read_upkeep', ()),  # main.presence_online
+    ('GET', '/api/v1/presence/online'): (NOT, 'read', ()),  # main.presence_online
     ('GET', '/api/v1/presence/ping'): (NOT, 'read_upkeep', ()),  # main.presence_ping
     ('GET', '/api/v1/queue/count'): (NOT, 'read', ()),  # main.queue_count
     ('POST', '/api/v1/queue/decline'): (NOT, 'gameplay', ()),  # main.queue_decline
@@ -421,7 +421,7 @@ CENSUS = {
     ('GET', '/api/v1/rating-preview/2v2'): (NOT, 'read', ()),  # main.get_rating_preview_2v2
     ('GET', '/api/v1/rating-preview/ffa'): (NOT, 'read', ()),  # main.get_rating_preview_ffa
     ('GET', '/api/v1/read-gate/probe'): (NOT, 'read', ()),  # main.read_gate_probe
-    ('GET', '/api/v1/records'): (NOT, 'read_upkeep', ()),  # main.get_records_board
+    ('GET', '/api/v1/records'): (NOT, 'read', ()),  # main.get_records_board
     ('GET', '/api/v1/release-notes/full/{locale}'): (NOT, 'read', ()),  # main.release_notes_full
     ('GET', '/api/v1/release-notes/{locale}'): (NOT, 'read', ()),  # main.release_notes_localized
     ('GET', '/api/v1/releases/recent'): (NOT, 'read', ()),  # main.get_recent_releases
@@ -438,16 +438,16 @@ CENSUS = {
     ('POST', '/api/v1/shop/purchase'): (NOT, 'own', ()),  # main.purchase_item
     ('GET', '/api/v1/shop/sales-board'): (NOT, 'read', ()),  # main.shop_sales_board
     ('POST', '/api/v1/spectate/close'): (NOT, 'gameplay', ()),  # main.spectate_close
-    ('GET', '/api/v1/spectate/games'): (NOT, 'read_upkeep', ()),  # main.spectate_games
+    ('GET', '/api/v1/spectate/games'): (NOT, 'read', ()),  # main.spectate_games
     ('POST', '/api/v1/spectate/grant'): (NOT, 'gameplay', ()),  # main.spectate_grant
     ('POST', '/api/v1/spectate/heartbeat'): (NOT, 'gameplay', ()),  # main.spectate_heartbeat
     ('POST', '/api/v1/spectate/leave'): (NOT, 'gameplay', ()),  # main.spectate_leave
     ('POST', '/api/v1/spectate/participant-attest'): (NOT, 'gameplay', ()),  # main.spectate_participant_attest
     ('POST', '/api/v1/spectate/validate'): (NOT, 'gameplay', ()),  # main.spectate_validate
     ('POST', '/api/v1/team-bets'): (NOT, 'gameplay', ()),  # main.place_team_bet
-    ('GET', '/api/v1/team/all-series-paged'): (NOT, 'read_upkeep', ()),  # main.team_all_series_paged
-    ('GET', '/api/v1/team/leaderboard'): (NOT, 'read_upkeep', ()),  # main.team_leaderboard
-    ('GET', '/api/v1/team/lobbies'): (NOT, 'read_upkeep', ()),  # main.team_lobby_browser
+    ('GET', '/api/v1/team/all-series-paged'): (NOT, 'read', ()),  # main.team_all_series_paged
+    ('GET', '/api/v1/team/leaderboard'): (NOT, 'read', ()),  # main.team_leaderboard
+    ('GET', '/api/v1/team/lobbies'): (NOT, 'read', ()),  # main.team_lobby_browser
     ('POST', '/api/v1/team/lobby/create'): (NOT, 'gameplay', ()),  # main.team_lobby_create
     ('POST', '/api/v1/team/lobby/join'): (NOT, 'gameplay', ()),  # main.team_lobby_join
     ('POST', '/api/v1/team/lobby/kick'): (NOT, 'gameplay', ()),  # main.team_lobby_kick
