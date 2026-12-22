@@ -4391,42 +4391,58 @@ async def team_queue_cleanup_loop():
                     if _group_game_in_progress(str(sid)) and not srow[1]:
                         print(f"[TEAM-QUEUE-CLEANUP] stale-series cancel VETOED, game in progress: {sid}")
                         continue
-                    await _assert_no_service_subject(
-                        db, affected_player_ids=list(srow[2:6]))
-                    # Freshness recheck AT UPDATE TIME (Codex review find): the
-                    # discovery SELECT above is unlocked — a poll can refresh a
-                    # 61s-stale heartbeat between it and this UPDATE. Cancel
-                    # only if NO member row is fresh right now.
-                    cancelled = await db.execute(
-                        text("""UPDATE team_series ts
-                               SET status='cancelled', invalidated_at=NOW(),
-                                   invalidation_reason='stale_queue_rows'
-                               WHERE ts.id=:sid
-                                 AND ts.status='active'
-                                 AND ts.spawn_confirmations < 4
-                                 AND NOT EXISTS (
-                                     SELECT 1 FROM team_queue tq2
-                                      WHERE tq2.series_id = ts.id
-                                        AND tq2.last_polled >= NOW() - INTERVAL '60 seconds')
-                                 -- QCLOSE-1: the stored in-match hold.
-                                 AND NOT """ + _QCLOSE_HELD_TEAM_TS + """
-                               RETURNING ts.id"""),
-                        {"sid": sid},
-                    )
-                    # Dispose the cancelled series' queue rows IN THE SAME
-                    # transaction (Codex round-3 find 1): committing the cancel
-                    # separately opened a window where a returning client's
-                    # poll — which never used to check series status — could
-                    # ready_join a cancelled, unreportable series, and its
-                    # freshly-refreshed rows then dodged the stale sweep
-                    # forever. Series-before-members lock order matches
-                    # _lock_queue_group_for_player, so no inversion.
-                    if cancelled.fetchall():
-                        await db.execute(
-                            text("DELETE FROM team_queue WHERE series_id = :sid"),
-                            {"sid": sid},
-                        )
-                        await _reconcile_team_series_bets(db, sid, "stale_queue_rows cancel")
+                    # One series, one savepoint, one commit: what a refusal or an
+                    # error undoes is this series' work alone, the pass goes on
+                    # with the next one, and no two series' bettors are held at
+                    # once (#204). The cancel, the queue rows and the refunds are
+                    # one transaction, so a pass that stops leaves a series
+                    # either as it was or finished.
+                    try:
+                        async with db.begin_nested():
+                            await _assert_no_service_subject(
+                                db, affected_player_ids=list(srow[2:6]))
+                            # Freshness recheck AT UPDATE TIME (Codex review find): the
+                            # discovery SELECT above is unlocked — a poll can refresh a
+                            # 61s-stale heartbeat between it and this UPDATE. Cancel
+                            # only if NO member row is fresh right now.
+                            cancelled = await db.execute(
+                                text("""UPDATE team_series ts
+                                       SET status='cancelled', invalidated_at=NOW(),
+                                           invalidation_reason='stale_queue_rows'
+                                       WHERE ts.id=:sid
+                                         AND ts.status='active'
+                                         AND ts.spawn_confirmations < 4
+                                         AND NOT EXISTS (
+                                             SELECT 1 FROM team_queue tq2
+                                              WHERE tq2.series_id = ts.id
+                                                AND tq2.last_polled >= NOW() - INTERVAL '60 seconds')
+                                         -- QCLOSE-1: the stored in-match hold.
+                                         AND NOT """ + _QCLOSE_HELD_TEAM_TS + """
+                                       RETURNING ts.id"""),
+                                {"sid": sid},
+                            )
+                            # Dispose the cancelled series' queue rows IN THE SAME
+                            # transaction (Codex round-3 find 1): committing the cancel
+                            # separately opened a window where a returning client's
+                            # poll — which never used to check series status — could
+                            # ready_join a cancelled, unreportable series, and its
+                            # freshly-refreshed rows then dodged the stale sweep
+                            # forever. Series-before-members lock order matches
+                            # _lock_queue_group_for_player, so no inversion.
+                            _cancelled = cancelled.fetchall()
+                            if _cancelled:
+                                await db.execute(
+                                    text("DELETE FROM team_queue WHERE series_id = :sid"),
+                                    {"sid": sid},
+                                )
+                                await _reconcile_team_series_bets(db, sid, "stale_queue_rows cancel")
+                        await db.commit()
+                    except Exception as ex:
+                        await db.rollback()
+                        print(f"[TEAM-QUEUE-CLEANUP] stale series left for the next pass: {sid}: "
+                              f"{type(ex).__name__}: {(str(ex).splitlines() or [''])[0]}")
+                        continue
+                    if _cancelled:
                         print(f"[TEAM-QUEUE-CLEANUP] stale series cancelled + rows cleared: {sid}")
                 await db.commit()
         except Exception as e:
@@ -4473,24 +4489,33 @@ async def team_queue_cleanup_loop():
                         # keeps a series whose pings still land.
                         if _group_game_positively_live(str(hsid)) and not hrow[5]:
                             continue
-                        await _assert_no_service_subject(
-                            db, affected_player_ids=list(hrow[1:5]))
                         # One short transaction per husk (#204 — a wide pass
                         # holding bettor rows across series is exactly the
                         # deadlock shape the per-player rebuild hit): cancel,
-                        # reconcile, commit, next.
-                        done = (await db.execute(text("""
-                            UPDATE team_series
-                               SET status='cancelled', invalidated_at=NOW(),
-                                   invalidation_reason='rowless_husk'
-                             WHERE id=:sid AND status='active'
-                               AND NOT """ + _QCLOSE_HELD_TEAM + """
-                             RETURNING id
-                        """), {"sid": hsid})).scalar()
+                        # reconcile, commit, next. The savepoint keeps a refusal
+                        # or an error to its own husk, as in the stale arm.
+                        try:
+                            async with db.begin_nested():
+                                await _assert_no_service_subject(
+                                    db, affected_player_ids=list(hrow[1:5]))
+                                done = (await db.execute(text("""
+                                    UPDATE team_series
+                                       SET status='cancelled', invalidated_at=NOW(),
+                                           invalidation_reason='rowless_husk'
+                                     WHERE id=:sid AND status='active'
+                                       AND NOT """ + _QCLOSE_HELD_TEAM + """
+                                     RETURNING id
+                                """), {"sid": hsid})).scalar()
+                                if done:
+                                    await _reconcile_team_series_bets(db, hsid, "rowless husk sweep")
+                            await db.commit()
+                        except Exception as ex:
+                            await db.rollback()
+                            print(f"[TEAM-QUEUE-CLEANUP] rowless husk left for the next pass: {hsid}: "
+                                  f"{type(ex).__name__}: {(str(ex).splitlines() or [''])[0]}")
+                            continue
                         if done:
-                            await _reconcile_team_series_bets(db, hsid, "rowless husk sweep")
                             print(f"[TEAM-QUEUE-CLEANUP] rowless active husk cancelled: {hsid}")
-                        await db.commit()
         except Exception as e:
             print(f"[TEAM-QUEUE-CLEANUP] rowless-husk error: {e}")
         try:
@@ -5630,7 +5655,6 @@ async def queue_cleanup_loop():
                                                WHERE q.series_id = s.id
                                                  AND q.last_polled >= NOW() - INTERVAL '15 minutes')"""))
                 ).mappings().all()
-                dead_series_ids = []
                 for c in dead_cand:
                     # Boot guard (round-6 gate class): the presence map is
                     # process-local and EMPTY for ~210s after a restart —
@@ -5640,34 +5664,43 @@ async def queue_cleanup_loop():
                         break
                     if any(_presence_is_online(s) for s in (c["sids"] or [])):
                         continue
-                    await _assert_no_service_subject(
-                        db, affected_player_ids=[c["solo_id"], c["duo_a_id"], c["duo_b_id"]])
-                    upd = await db.execute(
-                        text("""UPDATE ovt_series
-                                   SET status = 'canceled', invalidated_at = NOW(),
-                                       invalidation_reason = 'janitor_dead_lock'
-                                 WHERE id = :sid AND status = 'active'
-                                   AND NOT """ + _QCLOSE_HELD_OVT + """
-                                RETURNING id"""), {"sid": c["id"]})
-                    if upd.fetchall():
-                        dead_series_ids.append(c["id"])
-                for sid in dead_series_ids:
-                    print(f"[OVT-CLEANUP] Zero-game dead lock canceled: series {sid}")
-                # Clear the canceled locks' queue rows in the same tick instead
-                # of leaving ready_join husks for the 30-min sweep. Series row is
-                # already locked by the UPDATE above (series-before-queue-members
-                # cross-table order); SKIP LOCKED skips rows a live poll holds —
-                # that poll's own dead-test resets them the moment it runs.
-                if dead_series_ids:
-                    await db.execute(
-                        text("""DELETE FROM ovt_queue
-                            WHERE player_id IN (
-                                SELECT player_id FROM ovt_queue
-                                WHERE series_id = ANY(:sids)
-                                FOR UPDATE SKIP LOCKED
-                            )"""),
-                        {"sids": dead_series_ids},
-                    )
+                    # One series, one savepoint, one commit, as in the 2v2 stale
+                    # arm. The canceled lock's queue rows go in the same
+                    # transaction instead of staying ready_join husks for the
+                    # 60-minute sweep. The UPDATE has locked the series row
+                    # (series-before-queue-members cross-table order); SKIP LOCKED
+                    # skips a row a live poll holds: that poll's own dead-test
+                    # resets it the moment it runs.
+                    try:
+                        async with db.begin_nested():
+                            await _assert_no_service_subject(
+                                db, affected_player_ids=[c["solo_id"], c["duo_a_id"], c["duo_b_id"]])
+                            upd = await db.execute(
+                                text("""UPDATE ovt_series
+                                           SET status = 'canceled', invalidated_at = NOW(),
+                                               invalidation_reason = 'janitor_dead_lock'
+                                         WHERE id = :sid AND status = 'active'
+                                           AND NOT """ + _QCLOSE_HELD_OVT + """
+                                        RETURNING id"""), {"sid": c["id"]})
+                            _dead = upd.fetchall()
+                            if _dead:
+                                await db.execute(
+                                    text("""DELETE FROM ovt_queue
+                                        WHERE player_id IN (
+                                            SELECT player_id FROM ovt_queue
+                                            WHERE series_id = :sid
+                                            FOR UPDATE SKIP LOCKED
+                                        )"""),
+                                    {"sid": c["id"]},
+                                )
+                        await db.commit()
+                    except Exception as ex:
+                        await db.rollback()
+                        print(f"[OVT-CLEANUP] dead lock left for the next pass: {c['id']}: "
+                              f"{type(ex).__name__}: {(str(ex).splitlines() or [''])[0]}")
+                        continue
+                    if _dead:
+                        print(f"[OVT-CLEANUP] Zero-game dead lock canceled: series {c['id']}")
                 # Abandoned mid-series sweep (July 22 forensics): a series with
                 # >=1 played game whose trio never finished stays 'active'
                 # forever otherwise — and the continuation live-lookup has no
@@ -5789,7 +5822,6 @@ async def queue_cleanup_loop():
                                                WHERE q.series_id = l.id
                                                  AND q.last_polled >= NOW() - INTERVAL '15 minutes')"""))
                 ).mappings().all()
-                ffa_dead_ids = []
                 for c in ffa_dead_cand:
                     # Boot guard — same rule as the ovt sweep above (round-6
                     # gate class): an empty post-restart presence map is not
@@ -5798,34 +5830,52 @@ async def queue_cleanup_loop():
                         break
                     if any(_presence_is_online(s) for s in (c["sids"] or [])):
                         continue
-                    await _assert_no_service_subject(
-                        db, affected_player_ids=list(c["member_ids"] or []))
-                    upd = await db.execute(
-                        text("""UPDATE ffa_lobbies
-                                   SET status = 'canceled', invalidated_at = NOW(),
-                                       invalidation_reason = 'janitor_dead_lock',"""
-                             + _FFA_CLOSE_RECORD_SET + """
-                                 WHERE id = :lid AND status = 'active'
-                                   AND start_granted_at IS NULL
-                                   AND NOT """ + _QCLOSE_HELD_FFA + """
-                                RETURNING id"""),
-                        {"lid": c["id"], "rec_path": "janitor_dead_lock",
-                         "rec_trigger": "janitor"})
-                    if upd.fetchall():
-                        ffa_dead_ids.append(c["id"])
-                for lid in ffa_dead_ids:
-                    await _reconcile_ffa_lobby_bets(db, lid, "janitor dead lock")
-                    print(f"[FFA-CLEANUP] Zero-game dead lobby canceled: {lid}")
-                if ffa_dead_ids:
-                    await db.execute(
-                        text("""DELETE FROM ffa_queue
-                            WHERE player_id IN (
-                                SELECT player_id FROM ffa_queue
-                                WHERE series_id = ANY(:lids)
-                                FOR UPDATE SKIP LOCKED
-                            )"""),
-                        {"lids": ffa_dead_ids},
-                    )
+                    # One lobby, one savepoint, one commit, for this closer and the
+                    # two below: what a refusal or an error undoes is this
+                    # lobby's work alone, the pass goes on with the next one, and
+                    # no two lobbies' bettors are held at once (#204). The close,
+                    # the bets' reconcile and the queue rows are one transaction.
+                    # A pass that stops in the middle of a lobby therefore leaves
+                    # it active with its bets open, and the next pass takes it
+                    # whole. The queue rows go in the same transaction because a
+                    # member's poll that meets a closed lobby with his row still
+                    # standing puts every member back to searching. SKIP LOCKED:
+                    # a row somebody holds is left to the sweep below.
+                    try:
+                        async with db.begin_nested():
+                            await _assert_no_service_subject(
+                                db, affected_player_ids=list(c["member_ids"] or []))
+                            upd = await db.execute(
+                                text("""UPDATE ffa_lobbies
+                                           SET status = 'canceled', invalidated_at = NOW(),
+                                               invalidation_reason = 'janitor_dead_lock',"""
+                                     + _FFA_CLOSE_RECORD_SET + """
+                                         WHERE id = :lid AND status = 'active'
+                                           AND start_granted_at IS NULL
+                                           AND NOT """ + _QCLOSE_HELD_FFA + """
+                                        RETURNING id"""),
+                                {"lid": c["id"], "rec_path": "janitor_dead_lock",
+                                 "rec_trigger": "janitor"})
+                            _ffa_dead = upd.fetchall()
+                            if _ffa_dead:
+                                await _reconcile_ffa_lobby_bets(db, c["id"], "janitor dead lock")
+                                await db.execute(
+                                    text("""DELETE FROM ffa_queue
+                                        WHERE player_id IN (
+                                            SELECT player_id FROM ffa_queue
+                                            WHERE series_id = :lid
+                                            FOR UPDATE SKIP LOCKED
+                                        )"""),
+                                    {"lid": c["id"]},
+                                )
+                        await db.commit()
+                    except Exception as ex:
+                        await db.rollback()
+                        print(f"[FFA-CLEANUP] dead lobby left for the next pass: {c['id']}: "
+                              f"{type(ex).__name__}: {(str(ex).splitlines() or [''])[0]}")
+                        continue
+                    if _ffa_dead:
+                        print(f"[FFA-CLEANUP] Zero-game dead lobby canceled: {c['id']}")
                 # ── ready_join backstop (the "stuck in the queue" incident) ──
                 # A ready_join row makes _locked_in_other_queue treat the player
                 # as mid-match, so they cannot join ANY queue in ANY mode. The
@@ -5902,21 +5952,39 @@ async def queue_cleanup_loop():
                     if _group_game_in_progress(r[0]) and not r[2]:
                         print(f"[FFA-CLEANUP] dispersed close VETOED, game in progress: {r[0]}")
                         continue
-                    await _assert_no_service_subject(
-                        db, affected_player_ids=list(r[1] or []))
-                    # QCLOSE-1: the stored hold rides this statement, and the
-                    # reconcile follows only a row it returned.
-                    _qc_disp = (await db.execute(text(
-                        "UPDATE ffa_lobbies SET status='completed', completed_at=NOW(),"
-                        + _FFA_CLOSE_RECORD_SET +
-                        " WHERE id = :lid AND status = 'active'"
-                        " AND NOT " + _QCLOSE_HELD_FFA +
-                        " RETURNING id"),
-                        {"lid": r[0], "rec_path": "dispersed_close", "rec_trigger": "janitor"})).first()
-                    if _qc_disp is None:
-                        print(f"[FFA-CLEANUP] dispersed close returned no row (stored hold, or no longer active): {r[0]}")
+                    # One lobby, one savepoint, one commit: see the dead lock above.
+                    try:
+                        async with db.begin_nested():
+                            await _assert_no_service_subject(
+                                db, affected_player_ids=list(r[1] or []))
+                            # QCLOSE-1: the stored hold rides this statement, and the
+                            # reconcile follows only a row it returned.
+                            _qc_disp = (await db.execute(text(
+                                "UPDATE ffa_lobbies SET status='completed', completed_at=NOW(),"
+                                + _FFA_CLOSE_RECORD_SET +
+                                " WHERE id = :lid AND status = 'active'"
+                                " AND NOT " + _QCLOSE_HELD_FFA +
+                                " RETURNING id"),
+                                {"lid": r[0], "rec_path": "dispersed_close", "rec_trigger": "janitor"})).first()
+                            if _qc_disp is None:
+                                print(f"[FFA-CLEANUP] dispersed close returned no row (stored hold, or no longer active): {r[0]}")
+                                continue
+                            await _reconcile_ffa_lobby_bets(db, r[0], "dispersed close")
+                            await db.execute(
+                                text("""DELETE FROM ffa_queue
+                                    WHERE player_id IN (
+                                        SELECT player_id FROM ffa_queue
+                                        WHERE series_id = :lid
+                                        FOR UPDATE SKIP LOCKED
+                                    )"""),
+                                {"lid": r[0]},
+                            )
+                        await db.commit()
+                    except Exception as ex:
+                        await db.rollback()
+                        print(f"[FFA-CLEANUP] dispersed lobby left for the next pass: {r[0]}: "
+                              f"{type(ex).__name__}: {(str(ex).splitlines() or [''])[0]}")
                         continue
-                    await _reconcile_ffa_lobby_bets(db, r[0], "dispersed close")
                     print(f"[FFA-CLEANUP] Dispersed lobby closed (no game in window): {r[0]}")
 
                 # Fast path for the whole lobby having quit ROUNDS: the presence
@@ -5943,19 +6011,37 @@ async def queue_cleanup_loop():
                     if _group_game_in_progress(qrow["id"]):
                         print(f"[FFA-CLEANUP] quiet close VETOED, game in progress: {qrow['id']}")
                         continue
-                    await _assert_no_service_subject(
-                        db, affected_player_ids=list(qrow["member_ids"] or []))
-                    _qc_quiet = (await db.execute(text(
-                        "UPDATE ffa_lobbies SET status='completed', completed_at=NOW(),"
-                        + _FFA_CLOSE_RECORD_SET +
-                        " WHERE id=:lid AND status='active'"
-                        " AND NOT " + _QCLOSE_HELD_FFA +
-                        " RETURNING id"),
-                        {"lid": qrow["id"], "rec_path": "quiet_close", "rec_trigger": "janitor"})).first()
-                    if _qc_quiet is None:
-                        print(f"[FFA-CLEANUP] quiet close returned no row (stored hold, or no longer active): {qrow['id']}")
+                    # One lobby, one savepoint, one commit: see the dead lock above.
+                    try:
+                        async with db.begin_nested():
+                            await _assert_no_service_subject(
+                                db, affected_player_ids=list(qrow["member_ids"] or []))
+                            _qc_quiet = (await db.execute(text(
+                                "UPDATE ffa_lobbies SET status='completed', completed_at=NOW(),"
+                                + _FFA_CLOSE_RECORD_SET +
+                                " WHERE id=:lid AND status='active'"
+                                " AND NOT " + _QCLOSE_HELD_FFA +
+                                " RETURNING id"),
+                                {"lid": qrow["id"], "rec_path": "quiet_close", "rec_trigger": "janitor"})).first()
+                            if _qc_quiet is None:
+                                print(f"[FFA-CLEANUP] quiet close returned no row (stored hold, or no longer active): {qrow['id']}")
+                                continue
+                            await _reconcile_ffa_lobby_bets(db, qrow["id"], "nobody online close")
+                            await db.execute(
+                                text("""DELETE FROM ffa_queue
+                                    WHERE player_id IN (
+                                        SELECT player_id FROM ffa_queue
+                                        WHERE series_id = :lid
+                                        FOR UPDATE SKIP LOCKED
+                                    )"""),
+                                {"lid": qrow["id"]},
+                            )
+                        await db.commit()
+                    except Exception as ex:
+                        await db.rollback()
+                        print(f"[FFA-CLEANUP] quiet lobby left for the next pass: {qrow['id']}: "
+                              f"{type(ex).__name__}: {(str(ex).splitlines() or [''])[0]}")
                         continue
-                    await _reconcile_ffa_lobby_bets(db, qrow["id"], "nobody online close")
                     print(f"[FFA-CLEANUP] Abandoned lobby closed (nobody online): {qrow['id']}")
 
                 # (Removed, July 30 audit item 3: a second 3h closer keyed on

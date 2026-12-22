@@ -741,16 +741,16 @@ row("S27b", "test_s27b_a_committed_baseline_reform", [
 _NOREC = '" dissolve_path = ffa_lobbies.dissolve_path "'
 _CLOSERS = [
     ("janitor_dead_lock", "S28 dead",
-     L(39, "invalidation_reason = 'janitor_dead_lock',\"\"\"")
-     + L(29, '+ _FFA_CLOSE_RECORD_SET + """')),
+     L(47, "invalidation_reason = 'janitor_dead_lock',\"\"\"")
+     + L(37, '+ _FFA_CLOSE_RECORD_SET + """')),
     ("dispersed_close", "S28 dispersed",
-     L(20, "_qc_disp = (await db.execute(text(")
-     + L(24, "\"UPDATE ffa_lobbies SET status='completed', completed_at=NOW(),\"")
-     + L(24, "+ _FFA_CLOSE_RECORD_SET +")),
+     L(28, "_qc_disp = (await db.execute(text(")
+     + L(32, "\"UPDATE ffa_lobbies SET status='completed', completed_at=NOW(),\"")
+     + L(32, "+ _FFA_CLOSE_RECORD_SET +")),
     ("quiet_close", "S28 quiet",
-     L(20, "_qc_quiet = (await db.execute(text(")
-     + L(24, "\"UPDATE ffa_lobbies SET status='completed', completed_at=NOW(),\"")
-     + L(24, "+ _FFA_CLOSE_RECORD_SET +")),
+     L(28, "_qc_quiet = (await db.execute(text(")
+     + L(32, "\"UPDATE ffa_lobbies SET status='completed', completed_at=NOW(),\"")
+     + L(32, "+ _FFA_CLOSE_RECORD_SET +")),
     ("member_deleted", "S28 member_deleted",
      L(22, 'invalidated_at=NOW(),""" + _FFA_CLOSE_RECORD_SET + """')
      + L(16, "WHERE id=:lid AND status='active' AND games_played = 0")
@@ -983,42 +983,42 @@ row("S35", "test_s35_dissolve_releases_the_pending_seats", [
 # -- S36a-k: one sub-row per closer, all on the one started-lobby node -------
 _S36 = "test_s36_every_closer_on_a_started_lobby"
 _JAN_SEL = L(31, "AND l.start_granted_at IS NULL")
-_JAN_UPD = L(35, "AND start_granted_at IS NULL")
+_JAN_UPD = L(43, "AND start_granted_at IS NULL")
 row("S36a", _S36, [
     M("drop_the_grant_terms", "S36 a", E(MAIN, _JAN_SEL, ""), E(MAIN, _JAN_UPD, ""),
       note="row 1's two terms, the candidate query's and the UPDATE's: either alone is "
            "masked by the other"),
 ], T("not_is_not_null",
      E(MAIN, _JAN_SEL, L(31, "AND NOT (l.start_granted_at IS NOT NULL)")),
-     E(MAIN, _JAN_UPD, L(35, "AND NOT (start_granted_at IS NOT NULL)"))))
+     E(MAIN, _JAN_UPD, L(43, "AND NOT (start_granted_at IS NOT NULL)"))))
 
 _CANCEL_ZERO = ("\"UPDATE ffa_lobbies SET status='completed', completed_at=NOW(),\"",
                 "\"UPDATE ffa_lobbies SET status=CASE WHEN games_played = 0 THEN 'canceled'"
                 " ELSE 'completed' END, completed_at=NOW(),\"")
 _DISP_WHERE = L(24, "WHERE l.status = 'active'") + L(26, "AND COALESCE(")
-_DISP_UPD = (L(20, "_qc_disp = (await db.execute(text(")
-             + L(24, "\"UPDATE ffa_lobbies SET status='completed', completed_at=NOW(),\""))
+_DISP_UPD = (L(28, "_qc_disp = (await db.execute(text(")
+             + L(32, "\"UPDATE ffa_lobbies SET status='completed', completed_at=NOW(),\""))
 row("S36b", _S36, [
     M("candidate_excludes_started", "S36 b",
       E(MAIN, _DISP_WHERE, L(24, "WHERE l.status = 'active'")
         + L(26, "AND l.start_granted_at IS NULL") + L(26, "AND COALESCE("))),
     M("zero_games_cancels", "S36 b", E(MAIN, _DISP_UPD, _DISP_UPD.replace(*_CANCEL_ZERO))),
 ], T("named_local",
-     E(MAIN, _DISP_UPD, L(20, "_disp_lid = r[0]") + _DISP_UPD),
+     E(MAIN, _DISP_UPD, L(28, "_disp_lid = r[0]") + _DISP_UPD),
      E(MAIN, '{"lid": r[0], "rec_path": "dispersed_close"', '{"lid": _disp_lid, "rec_path": "dispersed_close"'),
      E(MAIN, '_reconcile_ffa_lobby_bets(db, r[0], "dispersed close")',
        '_reconcile_ffa_lobby_bets(db, _disp_lid, "dispersed close")')))
 
 _QUIET_WHERE = (L(21, "WHERE l.status = 'active'")
                 + L(23, "AND l.created_at < NOW() - INTERVAL '6 minutes'"))
-_QUIET_UPD = (L(20, "_qc_quiet = (await db.execute(text(")
-              + L(24, "\"UPDATE ffa_lobbies SET status='completed', completed_at=NOW(),\""))
+_QUIET_UPD = (L(28, "_qc_quiet = (await db.execute(text(")
+              + L(32, "\"UPDATE ffa_lobbies SET status='completed', completed_at=NOW(),\""))
 row("S36c", _S36, [
     M("candidate_excludes_started", "S36 c",
       E(MAIN, _QUIET_WHERE, _QUIET_WHERE + L(23, "AND l.start_granted_at IS NULL"))),
     M("zero_games_cancels", "S36 c", E(MAIN, _QUIET_UPD, _QUIET_UPD.replace(*_CANCEL_ZERO))),
 ], T("named_local",
-     E(MAIN, _QUIET_UPD, L(20, '_quiet_lid = qrow["id"]') + _QUIET_UPD),
+     E(MAIN, _QUIET_UPD, L(28, '_quiet_lid = qrow["id"]') + _QUIET_UPD),
      E(MAIN, '{"lid": qrow["id"], "rec_path": "quiet_close"', '{"lid": _quiet_lid, "rec_path": "quiet_close"'),
      E(MAIN, '_reconcile_ffa_lobby_bets(db, qrow["id"], "nobody online close")',
        '_reconcile_ffa_lobby_bets(db, _quiet_lid, "nobody online close")')))

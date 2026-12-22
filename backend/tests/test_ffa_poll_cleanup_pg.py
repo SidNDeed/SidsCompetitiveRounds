@@ -147,3 +147,290 @@ def test_the_janitor_keeps_a_running_long_sitting_and_frees_a_finished_one(monke
         assert await seat_rows(env, finished) == 0
         assert await seat_rows(env, closed) == 0
     q.run(monkeypatch, body)
+
+
+# -- 2: one lobby, one savepoint, one commit ----------------------------------
+
+QUIET_DONE = "Abandoned lobby closed (nobody online)"
+
+
+async def three_lobbies(env, kind):
+    """Three lobbies that one closer of the pass takes, a 100-gold wager on
+    each, as (lobby, bettor id)."""
+    age = {"dead": 1900.0, "dispersed": 3700.0, "quiet": 600.0}[kind]
+    out = []
+    for _ in range(3):
+        lob = await env.lobby(4, t=age, gated=False)
+        if kind == "dead":
+            await q.age_queue(env, lob, polled_s=1200)
+        bettor, _sid = await env.bettor()
+        await env.wager(lob, bettor, lob.pids[0])
+        out.append((lob, bettor))
+    return out
+
+
+async def money(env, lob, bettor):
+    """(is the wager settled, refunds in the ledger, the stake still taken)"""
+    (bet,) = await env.bets(lob)
+    spent = await env.conn.fetchval("SELECT gold_spent FROM players WHERE id = $1", bettor)
+    return bet["settled_at"] is not None, await env.refunds(lob), spent
+
+
+STAKE_TAKEN = (False, 0, 100)
+STAKE_BACK = (True, 1, 0)
+
+
+def refuse_the_first(env, groups):
+    """The service check refuses whichever of `groups` ({id: its player ids})
+    the pass asks about first, and that one again each time after. So the
+    refused one is never the last, whatever order the reads return."""
+    real = main._assert_no_service_subject
+    seen = {}
+
+    async def check(db, affected_player_ids=(), affected_steam_ids=()):
+        ids = {str(p) for p in affected_player_ids or ()}
+        for gid, pids in groups.items():
+            if ids & {str(p) for p in pids}:
+                if seen.setdefault("gid", gid) == gid:
+                    raise HTTPException(status_code=403, detail="service_account_forbidden")
+        return await real(db, affected_player_ids=affected_player_ids,
+                          affected_steam_ids=affected_steam_ids)
+    env.mp.setattr(main, "_assert_no_service_subject", check)
+    return seen
+
+
+@pytest.mark.parametrize("kind, closed_as", [
+    ("dead", ("canceled", "janitor_dead_lock")),
+    ("dispersed", ("completed", "dispersed_close")),
+    ("quiet", ("completed", "quiet_close"))])
+def test_one_refused_lobby_does_not_stop_the_others(monkeypatch, kind, closed_as):
+    """The gated=False lobbies still carry seat rows, so the close record
+    names the closer that took each."""
+    async def body(env):
+        three = await three_lobbies(env, kind)
+        seen = refuse_the_first(env, {lob.lid: lob.pids for lob, _b in three})
+        await q.tick(env, main.queue_cleanup_loop)
+        assert "gid" in seen, "no closer looked at the lobbies"
+        for lob, bettor in three:
+            r = await env.lobby_row(lob)
+            if lob.lid == seen["gid"]:
+                assert r["status"] == "active", r["status"]
+                assert await seat_rows(env, lob) == 4
+                assert await money(env, lob, bettor) == STAKE_TAKEN
+            else:
+                assert (r["status"], r["dissolve_path"]) == closed_as
+                assert await seat_rows(env, lob) == 0
+                assert await money(env, lob, bettor) == STAKE_BACK
+        said = [ln for ln in env.lines
+                if "%s lobby left for the next pass: %s" % (kind, seen["gid"]) in ln]
+        assert len(said) == 1 and "service_account_forbidden" in said[0], said
+    q.run(monkeypatch, body)
+
+
+async def stopped_in_the_second(env, fn):
+    """One pass that is stopped (the task ends, as on a restart) in the second
+    of three quiet lobbies, after that lobby's stake was already moved and
+    before its commit. Returns (the three, the closed ones)."""
+    three = await three_lobbies(env, "quiet")
+    ids = {lob.lid for lob, _b in three}
+    real = main._reconcile_ffa_lobby_bets
+    calls = []
+
+    async def reconcile(db, lobby_id, reason, *a, **k):
+        await real(db, lobby_id, reason, *a, **k)
+        if lobby_id in ids:
+            calls.append(lobby_id)
+            if len(calls) == 2:
+                raise q._StopTick()
+    env.mp.setattr(main, "_reconcile_ffa_lobby_bets", reconcile)
+    try:
+        await q.tick(env, fn())
+    finally:
+        env.mp.setattr(main, "_reconcile_ffa_lobby_bets", real)
+    assert len(calls) == 2, calls
+    done = [(lob, b) for lob, b in three if (await env.lobby_row(lob))["status"] != "active"]
+    return three, done
+
+
+def test_a_pass_stopped_in_the_second_of_three_pays_every_stake_once(monkeypatch):
+    async def body(env):
+        three, done = await stopped_in_the_second(env, lambda: main.queue_cleanup_loop)
+        # The first is finished, the second and the third are as they were.
+        assert len(done) == 1, len(done)
+        for lob, bettor in three:
+            want = STAKE_BACK if (lob, bettor) in done else STAKE_TAKEN
+            assert await money(env, lob, bettor) == want
+        # No member of the closed one meets it with his seat row standing.
+        lob, _b = done[0]
+        assert await seat_rows(env, lob) == 0
+        a = await poll_as(env, lob.sids[0])
+        assert a["status"] == "not_in_queue", a
+        # The next pass finishes the rest; the first one's stake stays paid once.
+        await q.tick(env, main.queue_cleanup_loop)
+        for lob, bettor in three:
+            assert (await env.lobby_row(lob))["status"] == "completed"
+            assert await money(env, lob, bettor) == STAKE_BACK
+    q.run(monkeypatch, body)
+
+
+def test_no_two_lobbies_are_closed_in_one_transaction(monkeypatch):
+    async def body(env):
+        await three_lobbies(env, "quiet")
+        with Raw(env) as raw:
+            await q.tick(env, main.queue_cleanup_loop)
+        closes = [sum(s.startswith("UPDATE ffa_lobbies SET status='completed'") for s in txn)
+                  for txn in raw.transactions]
+        assert sum(closes) == 3 and max(closes) == 1, [n for n in closes if n]
+    q.run(monkeypatch, body)
+
+
+async def refused_commit(env, fn):
+    """The commit of the first quiet lobby fails. Returns (the three, its id)."""
+    three = await three_lobbies(env, "quiet")
+    ids = {lob.lid for lob, _b in three}
+    real, real_commit = main._reconcile_ffa_lobby_bets, cf_asm.RecSession.commit
+    state = {"gid": None, "armed": False}
+
+    async def reconcile(db, lobby_id, reason, *a, **k):
+        await real(db, lobby_id, reason, *a, **k)
+        if lobby_id in ids and state["gid"] is None:
+            state.update(gid=lobby_id, armed=True)
+
+    async def commit(self):
+        if state["armed"]:
+            state["armed"] = False
+            raise RuntimeError("the commit failed")
+        await real_commit(self)
+    env.mp.setattr(main, "_reconcile_ffa_lobby_bets", reconcile)
+    env.mp.setattr(cf_asm.RecSession, "commit", commit)
+    await q.tick(env, fn())
+    assert state["gid"] is not None and not state["armed"], state
+    return three, state["gid"]
+
+
+def said_closed(env, lid):
+    return sum(QUIET_DONE in ln and str(lid) in ln for ln in env.lines)
+
+
+def test_closed_is_said_only_after_the_commit(monkeypatch):
+    async def body(env):
+        three, gid = await refused_commit(env, lambda: main.queue_cleanup_loop)
+        for lob, bettor in three:
+            closed = lob.lid != gid
+            assert ((await env.lobby_row(lob))["status"] == "completed") is closed
+            assert await money(env, lob, bettor) == (STAKE_BACK if closed else STAKE_TAKEN)
+            assert said_closed(env, lob.lid) == (1 if closed else 0)
+    q.run(monkeypatch, body)
+
+
+# The quiet close's own lines, for the mutants (each stands once in the loop).
+_FAILED = 'print(f"[FFA-CLEANUP] quiet lobby left for the next pass: '
+_COMMIT = (" " * 24 + "await db.commit()\n" + " " * 20 + "except Exception as ex:\n"
+           + " " * 24 + "await db.rollback()\n" + " " * 24 + _FAILED)
+_PAID = 'await _reconcile_ffa_lobby_bets(db, qrow["id"], "nobody online close")\n'
+_ROWS = (_PAID + " " * 28 + "await db.execute(\n"
+         + " " * 32 + 'text("""DELETE FROM ffa_queue\n'
+         + " " * 36 + "WHERE player_id IN (\n"
+         + " " * 40 + "SELECT player_id FROM ffa_queue\n"
+         + " " * 40 + "WHERE series_id = :lid\n")
+
+
+def loop_mutant(old, new):
+    return lambda: q.mutant(main.queue_cleanup_loop, old, new)
+
+
+def test_mutant_a_refusal_that_ends_the_pass_is_red(monkeypatch):
+    async def body(env):
+        three = await three_lobbies(env, "quiet")
+        refuse_the_first(env, {lob.lid: lob.pids for lob, _b in three})
+        await q.tick(env, loop_mutant(_FAILED, "raise; " + _FAILED)())
+        got = [(await env.lobby_row(lob))["status"] for lob, _b in three]
+        print("RED refusal-ends-the-pass", got)
+        assert got == ["active"] * 3, got
+    q.run(monkeypatch, body)
+
+
+def test_mutant_no_commit_for_each_lobby_is_red(monkeypatch):
+    async def body(env):
+        _three, done = await stopped_in_the_second(
+            env, loop_mutant(_COMMIT, _COMMIT.replace("await db.commit()", "pass", 1)))
+        print("RED no-commit-per-lobby", len(done))
+        assert done == []
+    q.run(monkeypatch, body)
+
+
+def test_mutant_the_queue_rows_left_behind_is_red(monkeypatch):
+    async def body(env):
+        _three, done = await stopped_in_the_second(
+            env, loop_mutant(_ROWS, _ROWS[:-1] + " AND FALSE\n"))
+        (lob, _b), = done
+        a = await poll_as(env, lob.sids[0])
+        print("RED rows-left-behind", await seat_rows(env, lob), a["status"])
+        assert a["status"] == "searching", a
+    q.run(monkeypatch, body)
+
+
+def test_mutant_closed_said_before_the_commit_is_red(monkeypatch):
+    async def body(env):
+        early = 'print(f"[FFA-CLEANUP] %s: {qrow[\'id\']}")\n' % QUIET_DONE
+        _three, gid = await refused_commit(
+            env, loop_mutant(_PAID, _PAID + " " * 28 + early))
+        print("RED said-before-the-commit", said_closed(env, gid))
+        assert said_closed(env, gid) == 1
+    q.run(monkeypatch, body)
+
+
+async def team_wager(env, gid):
+    bettor, _sid = await env.bettor()
+    await env.conn.execute("UPDATE players SET gold_spent = 100 WHERE id = $1", bettor)
+    await env.conn.execute(
+        "INSERT INTO gold_transactions (player_id, amount, reason, reference_id, created_at)"
+        " VALUES ($1, -100, 'team_bet_stake', $2, now())", bettor, str(gid))
+    await env.conn.execute(
+        "INSERT INTO team_bets (player_id, team_series_id, bet_on_team, amount, odds_multiplier)"
+        " VALUES ($1, $2, 1, 100, 2.0)", bettor, gid)
+    return bettor
+
+
+@pytest.mark.parametrize("made, reason, called", [
+    ({"age_s": 600, "room_s": 500, "polled_s": 120}, "stale_queue_rows", "stale series"),
+    ({"age_s": 7200, "room_s": 7200}, "rowless_husk", "rowless husk")])
+def test_one_refused_2v2_series_does_not_stop_the_others(monkeypatch, made, reason, called):
+    async def body(env):
+        groups, bettors = {}, {}
+        for _ in range(3):
+            gid, ps = await q.team_group(env, **made)
+            groups[gid] = [pid for pid, _sid in ps]
+            bettors[gid] = await team_wager(env, gid)
+        seen = refuse_the_first(env, groups)
+        await q.tick(env, main.team_queue_cleanup_loop)
+        for gid in groups:
+            kept = gid == seen["gid"]
+            assert await q.row(env, "team", gid) == (
+                ("active", None) if kept else ("cancelled", reason))
+            settled = await env.conn.fetchval(
+                "SELECT settled_at IS NOT NULL FROM team_bets WHERE team_series_id = $1", gid)
+            spent = await env.conn.fetchval(
+                "SELECT gold_spent FROM players WHERE id = $1", bettors[gid])
+            assert (settled, spent) == ((False, 100) if kept else (True, 0))
+        assert sum("%s left for the next pass: %s" % (called, seen["gid"]) in ln
+                   for ln in env.lines) == 1
+    q.run(monkeypatch, body)
+
+
+def test_one_refused_1v2_series_does_not_stop_the_others(monkeypatch):
+    async def body(env):
+        groups = {}
+        for _ in range(3):
+            gid, ps = await q.ovt_group(env, age_s=2400, polled_s=1200)
+            groups[gid] = [pid for pid, _sid in ps]
+        seen = refuse_the_first(env, groups)
+        await q.tick(env, main.queue_cleanup_loop)
+        for gid in groups:
+            kept = gid == seen["gid"]
+            assert await q.row(env, "ovt", gid) == (
+                ("active", None) if kept else ("canceled", "janitor_dead_lock"))
+            left = await env.conn.fetchval(
+                "SELECT count(*) FROM ovt_queue WHERE series_id = $1", gid)
+            assert left == (3 if kept else 0)
+    q.run(monkeypatch, body)
