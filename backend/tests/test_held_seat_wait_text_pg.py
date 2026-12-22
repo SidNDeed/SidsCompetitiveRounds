@@ -1188,7 +1188,10 @@ def test_b5_409_reader_add1_c_the_status_set_on_a_response():
 # trade refusal (outdated, counterparty_outdated, a gold term, transfer_conflict),
 # none a held seat. The deleted-account gate of Accept and Credit (QSCRUB) adds
 # one answer, _qscrub_action_gate, not a held seat.
+# The Cheats tab's own-build action adds two (not_a_build_check, no_admin_build),
+# neither a held seat.
 STATUS_409 = {
+    'admin_cheat_tab.py:_ct_own_change': 2,
     'admin_evidence.py:_aer_serve': 1,
     'auto_logs.py:run_auto_log_prune': 1,
     'card_evidence.py:store_record': 1,
@@ -1340,6 +1343,7 @@ STATUS_409 = {
 # give them (generated; test_b5_status_positions_come_from_the_pinned_framework).
 FRAMEWORK_STATUS_POS = {
     'fastapi.HTTPException': 0,
+    'fastapi.Response': 1,
     'fastapi.responses.HTMLResponse': 1,
     'fastapi.responses.JSONResponse': 1,
     'fastapi.responses.PlainTextResponse': 1,
@@ -1754,6 +1758,7 @@ TRIPWIRE_LEASE = {
     'match_hold.py': 2,
 }
 TRIPWIRE_409 = {
+    'admin_cheat_tab.py': 2,
     'admin_evidence.py': 1,
     'auto_logs.py': 1,
     'card_evidence.py': 1,

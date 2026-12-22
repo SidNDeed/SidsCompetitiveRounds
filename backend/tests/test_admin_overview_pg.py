@@ -300,11 +300,11 @@ async def check_lockdown_and_alert(db):
 
 async def report(db, reporter, reported, at, status="open", **extra):
     """One player report filed at `at`; a closed one was closed then."""
-    values = {"reason": "cheating", "game_kind": "1v1", "details": ""}
+    values = {"reason": "cheating", "game_kind": "1v1", "details": "", **({} if status == "open" else {"closed_at": at})}
     values.update(extra)
     return await ins(db, "player_reports", id=uuid.uuid4(), reporter_id=reporter, reported_id=reported, created_at=at,
                      game_id=uuid.uuid4(), game_ended_at=at, status=status,
-                     closed_at=None if status == "open" else at, **values)
+                     **values)      # no closing time for an open one: the shared insert writes NOW() for a None
 
 
 async def check_waiting(db):
