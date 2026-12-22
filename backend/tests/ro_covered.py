@@ -1296,8 +1296,8 @@ REFUSER_GRANTS = {
     # UPDATE ovt_queue alone (rb-measure-2)
     "main.py:18753": ("UPDATE ovt_queue", "DELETE ovt_queue"),
     # then main.py:18756 (ffa_queue FOR UPDATE, a WRITERS lock), 42501
-    # under UPDATE ffa_lobbies alone (rb-measure-2); then main.py:71604
-    # (DELETE FROM ffa_queue ... FOR UPDATE SKIP LOCKED), 42501 under those
+    # under UPDATE ffa_lobbies alone (rb-measure-2); then the FFA poll's prune
+    # (DELETE FROM ffa_queue ... FOR UPDATE SKIP LOCKED; gone from the poll since), 42501 under those
     # two (r8-w30b-sr-widen-measure-1)
     # then main.py:69758 (UPDATE ffa_assembly_seats), 42501 under the grants before it (r8-w30b-sr-widen-measure-2)
     "main.py:19771": (
