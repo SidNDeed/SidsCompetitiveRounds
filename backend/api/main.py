@@ -61774,7 +61774,9 @@ ASM_START_HOLD_S = 30             # the start barrier's lease (sent in the paylo
 ASM_ADMIT_LATE_S = 140            # A, the admission deadline, from T0
 ASM_JOIN_CAP_S = 125              # a fallback room's outer join deadline
 ASM_PRESENCE_PERIOD_S = 5         # the granted seats' presence census period
-ASM_PRESENCE_MIN_GAP_S = 3        # the server's floor under it, not a design value: a census sent on time may arrive early
+ASM_PRESENCE_MIN_GAP_S = 3        # under this after the last stored one a presence census is answered, not written
+ASM_ANSWER_MIN_GAP_S = 1          # under this after the seat's last answer it is refused before the lobby lock
+ASM_ANSWER_MARKS = 1000           # at most this many seats' last answers are kept, none longer than a minute
 ASM_LATE_WAIT_S = 6               # the master's bounded wait for a late body
 ASM_EPOCH_ACK_S = 2               # the master's epoch acknowledgement wait (V10, N7)
 ASM_STAMP_WAIT_S = 2              # a receiver's hold for the call-in stamp (V10, N7)
@@ -61790,12 +61792,10 @@ ASM_WITNESS_FRESH_S = 10          # I2 writer 4: a current witness's census is a
 ASM_NOTICE_WINDOW_MIN = 60        # sec3.4 the notice: excluded within the last hour
 ASM_DEADLINE_FLOOR_MS = 200       # sec3.3: under 200 ms left at checkout -> 503 stage=pool
 ASM_SLOW_COMMIT_MS = 4000         # sec3.3: a route whose total passes 4 s prints slow_commit
-# The lock wait's bound sits this far under the statement's. PostgreSQL reports
-# the timeout that finished first, and a statement timer armed at the
-# statement's start with the lock timer's duration always finishes before the
-# lock timer armed at the lock wait's start: with equal values a lock wait
-# could only ever answer stage=stmt, never the stage=lock the deadline's own
-# 55P03 row names (S54 (i)). A tighter lock bound, never a looser one.
+# The lock wait's bound sits this far under the statement's. PostgreSQL reports the timeout that finished first, and a
+# statement timer armed at the statement's start with the lock timer's duration always finishes before the lock timer
+# armed at the lock wait's start: with equal values a lock wait could only ever answer stage=stmt, never the stage=lock
+# the deadline's own 55P03 row names (S54 (i)). A tighter lock bound, never a looser one.
 ASM_LOCK_MARGIN_MS = 100
 
 # The closers' record (I3, V11:729-853): the eight columns every statement that
@@ -68272,11 +68272,9 @@ def _asm_admit_left_ms(ctx) -> int:
 
 
 async def _asm_answer_plan(ctx, pid, *, vans=None, info=None) -> dict:
-    """The answer for the caller's state after this transaction's writes. It
-    runs before the COMMIT, because it writes spawn_ok_at and start_ok_at and
-    a carried seat's lock_offered_at in L' (first write wins);
-    _asm_answer_build adds the clock fields and a reformed lock payload after
-    the COMMIT."""
+    """The answer for the caller's state after this transaction's writes. It runs before the COMMIT, because it writes
+    spawn_ok_at and start_ok_at (for an early census only where they are empty) and a carried seat's lock_offered_at
+    in L' (first write wins); _asm_answer_build adds the clock fields and a reformed lock payload after the COMMIT."""
     me = ctx.seat_of(pid)
     lob = ctx.lobby
     st = _asm_state_of(lob, me)
@@ -68312,8 +68310,10 @@ async def _asm_answer_plan(ctx, pid, *, vans=None, info=None) -> dict:
         ep = await _asm_epoch(ctx)
         if ep is not None:
             ans["epoch"] = ep
-        await _asm_stamp(ctx, pid, "spawn_ok_at")
-        await _asm_stamp(ctx, pid, "start_ok_at")
+        if me["spawn_ok_at"] is None or not info.get("early"):
+            await _asm_stamp(ctx, pid, "spawn_ok_at")
+        if me["start_ok_at"] is None or not info.get("early"):
+            await _asm_stamp(ctx, pid, "start_ok_at")
         return plan
     if st == "C":
         if lob["status"] != "active":
@@ -68477,33 +68477,35 @@ async def _asm_lock(db, lobby_id, steam_id, *, route, t0, cap=True, expire=True,
     return ctx, pid
 
 
+# When a seat's last presence census was answered, (lobby, Steam id) -> time.monotonic(), the oldest first. One process
+# serves these routes. A restart forgets the marks: the next census of each seat then goes to the lock.
+_ASM_LAST_ANSWERS = {}
+
+
 async def _asm_run(route, lobby_id, steam_id, request, db, work, req, *, pre=None):
-    """The shared transaction of the connect, assembly and release routes: the
-    checkout and the deadline's timeouts, the session check, the locks, `work`
-    (every write and the answer plan), the pre-COMMIT check, ONE COMMIT, then
-    the prints, the refund flush and the answer. An HTTPException (401, 404,
-    422, 429) rolls back and propagates. A lock or statement timeout, or a
-    budget spent before the COMMIT, rolls back and answers 503 asm_deadline.
-    What a rollback undoes is everything after the session check except a
-    `pre` step's own COMMIT: the release's marker and lease unit is durable
-    once its pre-step commits and survives any later answer (M1); the connect
-    and assembly routes have no pre-step, so theirs leave no write. Nothing
+    """The shared transaction of the connect, assembly and release routes: the checkout and the deadline's timeouts,
+    the session check, the refusal of a census that follows its seat's last answer too soon, the locks, `work` (every
+    write and the answer plan), the pre-COMMIT check, ONE COMMIT, then the prints, the refund flush and the answer. An
+    HTTPException (401, 404, 422, 429) rolls back and propagates. A lock or statement timeout, or a budget spent before
+    the COMMIT, rolls back and answers 503 asm_deadline. What a rollback undoes is everything after the session check
+    except a `pre` step's own COMMIT: the release's marker and lease unit is durable once its pre-step commits and
+    survives any later answer (M1); the connect and assembly routes have no pre-step, so theirs leave no write. Nothing
     bounds the COMMIT itself (R39); a total over ASM_SLOW_COMMIT_MS is printed.
 
-    The connect and assembly routes can reach a REFORM, a formation, so each
-    attempt takes the identity barrier of the lobby's seats before the locks
-    (_asm_identity_phase; A1's identity -> lobby row -> queue rows). When the
-    REFORM finds a carried identity it does not hold (ctx.reform_due: the set
-    moved past discovery), the attempt rolls back and rediscovers; the last
-    of FORMATION_MAX_ATTEMPTS commits the route's own writes without the
-    REFORM, which the lobby's next trigger decides again. The release route
-    runs no verdict and takes no barrier."""
+    The connect and assembly routes can reach a REFORM, a formation, so each attempt takes the identity barrier of the
+    lobby's seats before the locks (_asm_identity_phase; A1's identity -> lobby row -> queue rows). When the REFORM
+    finds a carried identity it does not hold (ctx.reform_due: the set moved past discovery), the attempt rolls back
+    and rediscovers; the last of FORMATION_MAX_ATTEMPTS commits the route's own writes without the REFORM, which the
+    lobby's next trigger decides again. The release route runs no verdict and takes no barrier."""
     t0 = time.monotonic()
     pre_ms = 0
     try:
         for attempt in range(1, FORMATION_MAX_ATTEMPTS + 1):
             await _asm_begin(db, t0)
             await _check_steam_session(request, steam_id, db)
+            answered = _ASM_LAST_ANSWERS.get((lobby_id, steam_id)) if route == "assembly" else None
+            if answered is not None and time.monotonic() - answered < ASM_ANSWER_MIN_GAP_S:
+                raise HTTPException(429, "Census too soon after the last answer")
             if pre is not None:
                 await pre(db, t0)
             if route != "release":
@@ -68548,19 +68550,23 @@ async def _asm_run(route, lobby_id, steam_id, request, db, work, req, *, pre=Non
         return _asm_deadline_answer(route, lobby_id, stage, t0)
     total = _asm_elapsed_ms(t0)
     if total > ASM_SLOW_COMMIT_MS:
-        print(f"[FFA-ASM] lobby {_asm_id8(lobby_id)} slow_commit route={route} "
-              f"ms={total} pre_ms={pre_ms}")
+        print(f"[FFA-ASM] lobby {_asm_id8(lobby_id)} slow_commit route={route} ms={total} pre_ms={pre_ms}")
     ctx.emit()
     if ctx.refund_flush:
         try:
             await _flush_lobby_bet_refunds(db, "ffa", ctx.lid)
         except Exception as _fx:
-            print(f"[LOBBY-BETS] post-dissolve refund flush failed for ffa lobby "
-                  f"{ctx.lid}: {_fx}")
+            print(f"[LOBBY-BETS] post-dissolve refund flush failed for ffa lobby {ctx.lid}: {_fx}")
     if plan.get("release") is not None:
         return plan["release"]
     if plan.get("readmit") is not None:
         return plan["readmit"]
+    if route == "assembly" and ctx.presence:
+        mark = time.monotonic()
+        _ASM_LAST_ANSWERS.pop((lobby_id, steam_id), None)      # so that the newest stands last
+        _ASM_LAST_ANSWERS[(lobby_id, steam_id)] = mark
+        while len(_ASM_LAST_ANSWERS) > ASM_ANSWER_MARKS or mark - next(iter(_ASM_LAST_ANSWERS.values())) > 60:
+            _ASM_LAST_ANSWERS.pop(next(iter(_ASM_LAST_ANSWERS)))
     return await _asm_answer_build(db, ctx, plan, steam_id)
 
 
@@ -68786,12 +68792,6 @@ async def _asm_connect_work(ctx, pid, req) -> dict:
 async def _asm_census_write(ctx, me, state, req, resolved, anon, seen_at) -> None:
     """The census columns, replaced together, and the sender's claim (A-D). `resolved` is [(slot, a, b, k)] for the
     entries whose s names a member of this lobby; every other entry only counts in census_anon (V4, V3-F2)."""
-    # In a started sitting with readmit_v1 a seat sends its census to the end: spaced here, never counted in `writes`.
-    presence = ctx.lobby["status"] == "active" and bool(ctx.lobby["readmit_v1"]) \
-        and ctx.lobby["start_granted_at"] is not None
-    if presence and me["census_at"] is not None \
-            and (ctx.now - me["census_at"]).total_seconds() < ASM_PRESENCE_MIN_GAP_S:
-        raise HTTPException(429, "Presence census is too frequent")
     p = {"lid": ctx.lid, "pid": me["player_id"], "now": ctx.now, "seen": seen_at,
          "cs": [r[0] for r in resolved], "ca": [r[1] for r in resolved],
          "cn": sorted({r[0] for r in resolved if r[2] == 0}),
@@ -68803,7 +68803,7 @@ async def _asm_census_write(ctx, me, state, req, resolved, anon, seen_at) -> Non
             "census_game = CAST(:g AS smallint)", "census_at = CAST(:now AS timestamptz)",
             "census_seen_at = CAST(:seen AS timestamptz)", "epoch_seen = CAST(:ep AS smallint)",
             "client_ms = CAST(:cms AS integer)"]
-    if not presence:
+    if not ctx.presence:   # a seat sends its presence census to the end of the sitting: it does not spend the cap
         sets.append("writes = writes + 1")
     if state in ("A", "B", "C", "D"):
         sets += ["actor_claim = CAST(:cl AS smallint)", "claim_region = CAST(:reg AS varchar)"]
@@ -68820,17 +68820,20 @@ async def _asm_census_write(ctx, me, state, req, resolved, anon, seen_at) -> Non
 
 
 async def _asm_assembly_work(ctx, pid, req) -> dict:
-    """Writer 4 inside the route's transaction: the echo check, the census,
-    then the cell (the binding and body rules and the verdict in A; the
-    late-body and gone rules and the admission check after a grant), then
-    the answer plan."""
+    """Writer 4 inside the route's transaction: the echo check, the census, then the cell (the binding and body rules
+    and the verdict in A; the late-body and gone rules and the admission check after a grant), then the answer plan."""
     me = ctx.seat_of(pid)
     state = _asm_state_of(ctx.lobby, me)
     lob = ctx.lobby
+    ctx.presence = lob["status"] == "active" and bool(lob["readmit_v1"]) and lob["start_granted_at"] is not None
     at_receipt_ms = int(((ctx.now - lob["created_at"]).total_seconds()
                          - (ctx.mono - ctx.t0)) * 1000)
     if req.seen_age_ms > at_receipt_ms:
         raise HTTPException(422, "seen_age_ms is later than the server's age at receipt")
+    if ctx.presence and me["census_at"] is not None \
+            and (ctx.now - me["census_at"]).total_seconds() < ASM_PRESENCE_MIN_GAP_S:
+        # Too early to be written, but the start may have been granted since the seat last asked: it is told so.
+        return await _asm_answer_plan(ctx, pid, info={"early": True})
     by_steam = {s["seat_steam_id"]: s for s in ctx.seats}
     resolved, anon = [], 0
     for e in req.census:
@@ -68876,16 +68879,13 @@ _ASM_RELEASE_MARK_SQL = (
     " WHERE lobby_id = :lid AND player_id = :pid AND released_at IS NULL")
 _ASM_RELEASE_LEASE_SQL = (
     "DELETE FROM queue_leases WHERE player_id = :pid AND mode = 'ffa' AND group_id = :lid")
-# How many REFORM hops a release follows from the lobby it names (R2-H1-L1):
-# FORMATION_MAX_ATTEMPTS bounds one trigger's attempts, not a chain, so the
-# chain gets its own bound. A REFORM carries only READY and SPAWNING seats,
-# and the verdict decides one only with a PENDING or LEFT seat present
-# (_ffa_assembly_verdict), so L' has fewer seats than L; a REFORM carries at
-# least FFA_MIN_PLAYERS seats (_asm_apply_decision dissolves below that) and
-# no lobby holds more than FFA_MAX_PLAYERS, so one chain has at most
-# FFA_MAX_PLAYERS - FFA_MIN_PLAYERS edges (merge pass 6: the earlier bound of
-# 4 was shorter than a valid chain). A chain still going at the bound is
-# answered 409, never 200 (_asm_release_work).
+# How many REFORM hops a release follows from the lobby it names (R2-H1-L1): FORMATION_MAX_ATTEMPTS bounds one
+# trigger's attempts, not a chain, so the chain gets its own bound. A REFORM carries only READY and SPAWNING seats, and
+# the verdict decides one only with a PENDING or LEFT seat present (_ffa_assembly_verdict), so L' has fewer seats than
+# L; a REFORM carries at least FFA_MIN_PLAYERS seats (_asm_apply_decision dissolves below that) and no lobby holds more
+# than FFA_MAX_PLAYERS, so one chain has at most FFA_MAX_PLAYERS - FFA_MIN_PLAYERS edges (merge pass 6: the earlier
+# bound of 4 was shorter than a valid chain). A chain still going at the bound is answered 409, never 200
+# (_asm_release_work).
 _ASM_RELEASE_CARRY_HOPS = FFA_MAX_PLAYERS - FFA_MIN_PLAYERS
 
 
