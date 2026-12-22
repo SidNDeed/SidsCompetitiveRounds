@@ -6629,7 +6629,7 @@ app.include_router(title_ladders.router)
 # after replica_write_gate below.
 import admin_evidence as _admin_evidence
 app.include_router(_admin_evidence.router)
-import admin_cheat_tab as _admin_cheat_tab; app.include_router(_admin_cheat_tab.cheat_tab_router)  # noqa: E702 (the mod's Cheats tab: six admin-signed reads; one line keeps main.py's line keys)
+import admin_cheat_tab as _admin_cheat_tab; app.include_router(_admin_cheat_tab.cheat_tab_router)  # noqa: E702 (the mod's Cheats tab: seven admin-signed reads; one line keeps main.py's line keys)
 
 # ── Version gate ───────────────────────────────────────────────
 # Clients send X-Mod-Version on every request. If the version is below
@@ -94275,7 +94275,7 @@ _STORABLE_TEXT_BUILD = 1
 
 
 # Release-train verification plumbing, not a design mechanism: the build
-# marker of the mod's Cheats tab (admin_cheat_tab.py): six admin-signed reads
+# marker of the mod's Cheats tab (admin_cheat_tab.py): seven admin-signed reads
 # under /api/v1/admin/cheat-tab/. Build identity only. A code constant, equal
 # on both boxes by construction, probed by the release train and read by
 # nothing else (#306). Reported on /health as `cheat_tab_build`; absent before

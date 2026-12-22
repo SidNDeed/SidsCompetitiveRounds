@@ -67,7 +67,7 @@ _cp_log = _cp_logging.getLogger("admin_cheat_page")
 
 # -- Paths and bounds ----------------------------------------------------------
 
-READS = ("overview", "cheats", "findings", "game", "player", "players")
+READS = ("overview", "cheats", "findings", "game", "player", "players", "play")
 
 CP_SLOW = "cheat_page_slow"
 CP_AUDIT_REFUSED = "audit_unavailable"
@@ -87,7 +87,7 @@ CP_LOCK_SQLSTATE = "55P03"               # PostgreSQL lock_not_available (lock_t
 # query parameters that name it. A request that sends one of them (non-empty)
 # gets its audit row before any row is read. The findings read has no game
 # filter; its player filter names one player.
-CP_TARGETS = {"game": ("match_id",), "player": ("id",), "findings": ("player",)}
+CP_TARGETS = {"game": ("match_id",), "player": ("id",), "findings": ("player",), "play": ("id",)}
 CP_ASKED_MAX = 16                        # parameters kept in an audit row's "asked"
 CP_ASKED_CHARS = 64                      # characters kept of each name and value
 CP_ASKED_OTHERS = "others"               # "asked"'s list of the query names that have no key of their own: [[name, value], ...]
@@ -1784,6 +1784,8 @@ CP_ARGS = {
              ("full", lambda r: _int_arg(r, "full", 0, 0, 1))),
     "player": (("id", _player_id_arg),
                ("days", lambda r: _days(r, 30))),
+    "play": (("id", _player_id_arg),               # admin_cheat_play.build_play
+             ("days", lambda r: _days(r, 30))),
     "findings": (("days", lambda r: _days(r, 30)),
                  ("limit", lambda r: _int_arg(r, "limit", BOUNDS["LIMIT_DEFAULT"], 1, BOUNDS["LIMIT_MAX"])),
                  # R2 44: no `before`, no bound; the largest accepted `before` is the largest bigint

@@ -806,6 +806,7 @@ CLOSED = {
             ('GET', '/api/v1/achievements/{key}/earners'),
             ('GET', '/api/v1/admin/cheat-tab/findings'),
             ('GET', '/api/v1/admin/cheat-tab/game'),
+            ('GET', '/api/v1/admin/cheat-tab/play'),
             ('GET', '/api/v1/admin/cheat-tab/player'),
             ('GET', '/api/v1/admin/quarantine'),
             ('GET', '/api/v1/admin/quarantine/triage'),
