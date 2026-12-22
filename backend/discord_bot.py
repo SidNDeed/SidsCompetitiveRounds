@@ -13501,13 +13501,42 @@ async def poll_quarantine_digest():
         print(f"[QDIGEST] iteration error: {type(e).__name__}: {e}")
 
 
+def _mode_flag_embed(f):
+    """The embed of a 2v2 or FFA flag: the marked player first, the rest of the
+    game after, the check's own line. Always advisory: no check of these modes
+    changes a game."""
+    players = f.get("players") or []
+    marked = [p for p in players if p.get("marked")]
+    rest = [p for p in players if not p.get("marked")]
+
+    def who(p):
+        return f"{_escape_md(p.get('name'), 40)}: {_flag_embed_text(p.get('steam_id'), 40)}"
+    dur = f.get("duration_seconds")
+    state = "currently invalidated" if f.get("match_invalidated") else "currently valid"
+    embed = discord.Embed(
+        title=f"R {'2v2' if f['mode'] == '2v2' else 'FFA'} game flagged: `{f['flag_reason']}`",
+        description=(
+            f"{'Ranked' if f.get('is_ranked') else 'Casual'}, "
+            f"{f'{int(dur)}s' if dur is not None else 'length not recorded'}\n"
+            f"Status: **advisory (manual review)**; {state}\n"
+            f"Game code: `{f.get('game_code') or 'not recorded'}` | Game ID: `{f['game_id']}`"),
+        color=0x16A085,
+        timestamp=datetime.fromisoformat(f["created_at"].replace("Z", "+00:00")) if f.get("created_at") else None,
+    )
+    embed.add_field(name="Marked player", value="\n".join(who(p) for p in marked) or "not recorded", inline=False)
+    embed.add_field(name="Also in the game", value="\n".join(who(p) for p in rest[:15]) or "not recorded", inline=False)
+    embed.add_field(name="Detector evidence", value=_flag_embed_text(_review_flag_line(f.get("flag_details")), 700),
+                    inline=False)
+    return embed
+
+
 @tasks.loop(seconds=60)
 async def poll_anticheat_flags():
     """Poll the API for new flagged_matches entries and post them to #scr-admin."""
     if not http_session or not API_SECRET_KEY or not ADMIN_CHANNEL_ID:
         return
     try:
-        params = {"limit": 50}
+        params = {"limit": 50, "modes": 1}
         async with http_session.get(
             f"{API_BASE_URL}/api/v1/internal/recent-flags",
             params=params,
@@ -13556,6 +13585,13 @@ async def poll_anticheat_flags():
             else:
                 return
         try:
+            if f.get("mode") in ("2v2", "ffa"):
+                await channel.send(embed=_mode_flag_embed(f), allowed_mentions=discord.AllowedMentions.none())
+                _flag_posts_pending_ack[flag_id] = evidence_revision
+                if not await _ack_anticheat_flag(flag_id, evidence_revision):
+                    return
+                _flag_posts_pending_ack.pop(flag_id, None)
+                continue
             color, emoji = _flag_color_and_emoji(f["flag_reason"], f["auto_invalidated"])
             mode = "Ranked" if f.get("is_ranked") else "Casual"
             dur = f.get("duration_seconds")
