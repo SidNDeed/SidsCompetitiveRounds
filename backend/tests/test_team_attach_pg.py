@@ -386,6 +386,61 @@ def check_an_emptied_list_takes_the_findings_away(w):
     assert w.judge()["judged"] == 1 and w.found() == []
 
 
+def _found_once(w):
+    """A judged game with one combat finding (returned), and beside it a card finding no judging of it produces."""
+    g = w.game("ffa", "ffa_x_r7")
+    w.combat("ffa", "ffa_x_000007", HIT)
+    w.listed(ttp.AIM)
+    w.attach()
+    w.judge()
+    (was,) = w.findings()
+    w.do("INSERT INTO seat_evidence_findings (scope, domain, mode, game_id, dedup_key, rule_id, rules_rev, details) "
+         "SELECT scope, domain, mode, game_id, replace(dedup_key, '|combat|', '|card|'), :r, rules_rev, details "
+         "  FROM seat_evidence_findings", r=ttp.DUP)
+    assert len(w.findings()) == 2
+    return g, was
+
+
+def _judged_again(w, g):
+    """Has the game judged once more; the fault words the combat kind left."""
+    w.do("UPDATE team_evidence_games SET evaluated_rev = 'older'")
+    assert w.judge()["judged"] == 1
+    return {f["word"] for f in w.row(g)["judged"]["combat"]["faults"]}
+
+
+def check_a_rule_that_raises_keeps_the_findings_of_its_kind_alone(w):
+    g, was = _found_once(w)
+    rule = w.rs.rule(ttp.AIM)
+    rule.show = w.rs.rule(ttp.RAISES).show
+    assert _judged_again(w, g) == {"rule.failed"}
+    assert w.findings() == [was]                             # untouched; the card finding is cleaned as ever
+    assert w.judge()["judged"] == 0                          # and the game is not taken again for it
+    assert w.listed() == "replaced" and w.judge()["judged"] == 1 and w.found() == []
+
+
+def check_a_pair_whose_judging_raises_keeps_the_findings_of_its_kind(w):
+    g, was = _found_once(w)
+    real = ta.tp._judge_pair
+
+    def broken(*a):
+        raise RuntimeError("made up")
+    ta.tp._judge_pair = broken
+    try:
+        words = _judged_again(w, g)
+    finally:
+        ta.tp._judge_pair = real
+    assert words == {"pair.failed"} and w.findings() == [was]
+
+
+def check_a_fault_that_is_no_error_keeps_nothing(w):
+    """Two records of B: B's pairs are left out, no rule raised, and the finding about B goes."""
+    g, _was = _found_once(w)
+    w.do("UPDATE team_evidence_games SET states = jsonb_set(states, ARRAY[CAST(:p AS text), 'combat'], "
+         "       to_jsonb(CAST('twice' AS text)))", p=w.ids["B"])
+    assert _judged_again(w, g) == {"pair.left_out"}
+    assert w.findings() == []
+
+
 def check_a_late_record_has_the_game_judged_again(w):
     w.game("ffa", "ffa_x_r7")
     w.combat("ffa", "ffa_x_000007", HIT, send="AC")
@@ -635,6 +690,14 @@ MUTANTS = [
      "nothing_is_judged_without_a_list"),
     ("findings-stay", "\"   AND NOT ((dedup_key || ' ' || rule_id)", "\"   AND ((dedup_key || ' ' || rule_id)",
      "an_emptied_list_takes_the_findings_away"),
+    ("raised-kind-cleaned", "for kind in tp.KINDS if kind not in raised", "for kind in tp.KINDS",
+     "a_rule_that_raises_keeps_the_findings_of_its_kind_alone"),
+    ("raised-keeps-every-kind", "for kind in tp.KINDS if kind not in raised", "for kind in tp.KINDS if not raised",
+     "a_rule_that_raises_keeps_the_findings_of_its_kind_alone"),
+    ("failed-pair-cleaned", "NO_ANSWER = (\"rule.failed\", \"pair.failed\")", "NO_ANSWER = (\"rule.failed\",)",
+     "a_pair_whose_judging_raises_keeps_the_findings_of_its_kind"),
+    ("any-fault-keeps", "if any(f[\"word\"] in NO_ANSWER for f in a[\"faults\"])", "if a[\"faults\"]",
+     "a_fault_that_is_no_error_keeps_nothing"),
     ("late-unseen", "\"   AND (g.signature IS DISTINCT FROM g.judged_signature \"", "\"   AND (false \"",
      "a_late_record_has_the_game_judged_again"),
     ("wait-never-over", "\"     OR (NOT g.late_over AND g.ended_at < now()", "\"     OR (false AND g.ended_at < now()",

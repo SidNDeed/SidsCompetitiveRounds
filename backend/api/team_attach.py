@@ -427,6 +427,11 @@ DROP_FINDINGS = text(
     " WHERE domain = 'mode' AND scope = 'game' AND flag_id IS NULL "
     "   AND dedup_key = ANY(CAST(:keys AS varchar[])) "
     "   AND NOT ((dedup_key || ' ' || rule_id) = ANY(CAST(:produced AS text[])))")
+# team_pairs' fault words for an error: a listed rule raised on a pair, or the
+# judging of a pair raised as a whole. The others name a record that is not
+# there or not readable, an entry of the list that cannot run, or a seat that
+# was turned round (which is an answer).
+NO_ANSWER = ("rule.failed", "pair.failed")
 JUDGED = text(
     "UPDATE team_evidence_games SET evaluated_rev = CAST(:ev AS varchar), judged_signature = signature, "
     "       judged = CAST(:judged AS jsonb), pools_missing = CAST(:pools AS text[]), "
@@ -532,7 +537,9 @@ def judged_line(answers: dict) -> dict:
 async def store_answers(db, load: dict, answers: dict, rs, ev: str) -> str:
     """The findings of one game, in the caller's transaction: "judged", or
     "moved" when the records are not the ones that were judged, and then nothing
-    is written. Findings are written in order of key and rule."""
+    is written. Findings are written in order of key and rule. The game's
+    unflagged findings that this judging did not produce are removed, except
+    those of a kind in which an error left a pair without an answer (NO_ANSWER)."""
     mode, gid = load["mode"], load["id"]
     key = {"mode": mode, "g": gid}
     row = (await db.execute(LOCK_GAME, dict(key, late=LATE_WAIT_DAYS, days=GAME_DAYS))).mappings().first()
@@ -547,8 +554,10 @@ async def store_answers(db, load: dict, answers: dict, rs, ev: str) -> str:
                          finding_details(f, used, kind == "combat" and load["late_over"])))
     for k, rid, details in sorted(rows, key=lambda x: x[:2]):
         await db.execute(STORE_FINDING, dict(key, k=k, rid=rid, rev=rs.rev, d=json.dumps(details)))
+    raised = {kind for kind, a in answers.items() if any(f["word"] in NO_ANSWER for f in a["faults"])}
     await db.execute(DROP_FINDINGS, {
-        "keys": [finding_key(mode, gid, kind, p) for kind in tp.KINDS for p in load["game"]["players"]],
+        "keys": [finding_key(mode, gid, kind, p) for kind in tp.KINDS if kind not in raised
+                 for p in load["game"]["players"]],
         "produced": [k + " " + rid for k, rid, _d in rows]})
     await db.execute(JUDGED, dict(key, ev=ev, judged=json.dumps(judged_line(answers)), pools=load["pools_missing"]))
     return "judged"
