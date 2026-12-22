@@ -124,6 +124,14 @@ def test_the_cause_is_said_where_it_is_known():
     assert _said("rec.tot_o.emit", None)[0] == _said("rec.b5_tot.own_gaps_below_cd", 0)[0] == "not known"
 
 
+# -- every other number ------------------------------------------------------------------------------
+
+def test_every_measures_number_is_shown_as_it_is_stored():
+    names = {n for n, e in rm.REGISTRY.items() if e.kind == "measure"} - cp.INDEX_MEASURES
+    said = {n: cp.item_numbers({"x": 17}, {}, {"x": n}, {}, ())[0] for n in names}
+    assert len(said) > 100 and {n for n, v in said.items() if v["value"] != 17 or v["unreadable"]} == set()
+
+
 # -- a number that is only a lower bound -------------------------------------------------------------
 
 def test_at_least_stands_before_the_number_the_finding_marks():
