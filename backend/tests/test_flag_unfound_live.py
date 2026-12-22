@@ -737,7 +737,8 @@ class _SlowDayRS(_DayRS):
 
 def test_a_second_reading_that_is_too_slow_costs_no_finding_of_a_day(live, pair, monkeypatch):  # noqa: F811
     """The rule's new finding is stored and posted, and the older one is marked without a rule set: nobody can say that
-    the check finds nothing there. When the reading is done in time, the mark names the rule set."""
+    the check finds nothing there. When the reading is done in time, the mark names the rule set, and a later reading
+    that is too slow again leaves that mark as it is."""
     monkeypatch.setattr(se, "JUDGING_STATEMENT_MS", 1000)
     monkeypatch.setitem(se._SITTINGS_RAN, "at", None)
     monkeypatch.setitem(se.LEVELS_OPEN, "sitting.made_up", {"level": 1})
@@ -755,20 +756,22 @@ def test_a_second_reading_that_is_too_slow_costs_no_finding_of_a_day(live, pair,
         sm = live.sm
         _fid, mid = await _by_hand(sm, "seat", lo, hi, rule.id, REVS[0], scope="sitting", dedup=old)
         rs, out = _SlowDayRS(REVS[1], rule, old, new, mid), []
-        for wait in (5.0, 0.0):
+        for wait in (5.0, 0.0, 5.0):
             rs.wait = wait
             stats = await se.sitting_pass(sm, types.SimpleNamespace(ruleset=rs))
             rows = await _rows(sm, "SELECT dedup_key, rules_rev, unfound_rev, unfound_at, flag_id "
                                    "FROM seat_evidence_findings WHERE rule_id = :r", r=rule.id)
             out.append((stats, {r["dedup_key"]: r for r in rows}))
         return out
-    (slow, first), (fast, second) = live.run(go())
+    (slow, first), (fast, second), (again, third) = live.run(go())
     assert (slow["evaluated"], slow["fired"], slow["rule_errors"]) == (1, 1, 1), slow
     assert first[new]["rules_rev"] == REVS[1] and first[new]["unfound_at"] is None
     assert first[new]["flag_id"] is not None
     assert first[old]["unfound_at"] is not None and first[old]["unfound_rev"] is None
     assert (fast["evaluated"], fast["fired"], fast["rule_errors"]) == (1, 1, 0), fast
     assert (second[old]["rules_rev"], second[old]["unfound_rev"]) == (REVS[0], REVS[1])
+    assert (again["evaluated"], again["fired"], again["rule_errors"]) == (1, 1, 1), again
+    assert third[old] == second[old]
 
 
 def test_a_second_reading_that_failed_is_not_tried_again_in_the_same_run(live, pair, monkeypatch):  # noqa: F811

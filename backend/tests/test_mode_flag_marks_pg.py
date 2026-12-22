@@ -129,7 +129,8 @@ def test_the_opponents_check_answers_only_with_the_opponents_counts(
 def test_a_failed_check_marks_nothing_and_a_failed_second_reading_names_no_rule_set(
         world, make_state, posting, monkeypatch, mode):  # noqa: F811
     """A check that fails at its own statement leaves everything as it was. One that fails at the second statement over
-    the same days was judged: the day it no longer finds is marked, and nobody says that nothing is found there."""
+    the same days was judged: the day it no longer finds is marked, and nobody says that nothing is found there. Where
+    an earlier run of the same rule set could say so, that stands, until a reading finds the day cannot be judged."""
     st = make_state(mk.hit_rule(mode, post=True))
     one = _raised(world, mode, st)
     _hits(world, mode, "C", 20)
@@ -153,7 +154,44 @@ def test_a_failed_check_marks_nothing_and_a_failed_second_reading_names_no_rule_
     del calls[:]
     monkeypatch.setattr(rr.Ruleset, "mode_statement", fails_at(0))        # control: it fails nowhere
     assert world.run_pass(st)["rule_errors"] == 0 and len(calls) == 2
-    assert world.findings()[0]["unfound_rev"] == st.ruleset.rev
+    (said,) = world.findings()
+    assert said["unfound_rev"] == st.ruleset.rev
+    del calls[:]
+    monkeypatch.setattr(rr.Ruleset, "mode_statement", fails_at(2))
+    assert world.run_pass(st)["rule_errors"] == 1 and world.findings() == [said]
+    monkeypatch.setattr(rr.Ruleset, "mode_statement", real)
+    _hits(world, mode, "C", None)
+    assert world.run_pass(st)["rule_errors"] == 0
+    (unknown,) = world.findings()
+    assert unknown["unfound_at"] is not None and unknown["unfound_rev"] is None
+
+
+def _noted(calls, word, real):
+    async def put(*a):
+        calls.append(word)
+        return await real(*a)
+    return put
+
+
+@both
+def test_the_days_are_read_again_before_anything_is_written(world, make_state, posting, monkeypatch, mode):  # noqa: F811
+    """A posted finding's flag is locked from its writing to the commit, and a moderator's verdict on it waits that
+    long. So the second reading, which may take a minute, stands before the first write."""
+    st = make_state(mk.hit_rule(mode, post=True))
+    _raised(world, mode, st)
+    _hits(world, mode, "C", 20)
+    _count(world, mode, 6, "C", "bullets_hit", 60)                # one day is found, an older one is left over
+    real, calls = rr.Ruleset.mode_statement, []
+
+    def statement(self, rule):
+        calls.append("read")
+        return real(self, rule)
+    monkeypatch.setattr(rr.Ruleset, "mode_statement", statement)
+    monkeypatch.setattr(me, "upsert_mode_finding", _noted(calls, "store", me.upsert_mode_finding))
+    monkeypatch.setattr(me, "post_mode_finding", _noted(calls, "post", me.post_mode_finding))
+    out = world.run_pass(st)
+    assert (out["fired"], out["rule_errors"]) == (1, 0), out
+    assert calls == ["read", "read", "store", "post"]
 
 
 @both

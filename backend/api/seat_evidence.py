@@ -1162,7 +1162,9 @@ _SITTING_NOT_PRODUCED = text(
     "  AND NOT (dedup_key = ANY(CAST(:produced AS varchar[])))")
 # The posted findings of the same rule and days that the run did not produce are
 # marked instead (see _UNFOUND); the mark names the revision for the keys in
-# :answered alone (_sitting_answered).
+# :answered alone (_sitting_answered). After a second reading that failed
+# (:failed) nothing new is known of these days, so a mark that names this
+# revision stands as an earlier run made it.
 _SITTING_LEFT = text(
     "SELECT dedup_key, details FROM seat_evidence_findings "
     "WHERE scope = 'sitting' AND rule_id = :rid AND flag_id IS NOT NULL AND dedup_key NOT LIKE '% %' "
@@ -1182,7 +1184,9 @@ _SITTING_UNFOUND = text(
     "      >= to_char((now() AT TIME ZONE 'UTC')::date - CAST(:days_back AS int), 'YYYY-MM-DD') "
     "  AND NOT (dedup_key = ANY(CAST(:produced AS varchar[]))) "
     "  AND (unfound_at IS NULL OR unfound_at < computed_at OR unfound_rev IS DISTINCT FROM "
-    "       CASE WHEN dedup_key = ANY(CAST(:answered AS varchar[])) THEN CAST(:rev AS varchar) END)")
+    "       CASE WHEN dedup_key = ANY(CAST(:answered AS varchar[])) THEN CAST(:rev AS varchar) END) "
+    "  AND NOT (CAST(:failed AS boolean) AND unfound_rev IS NOT DISTINCT FROM CAST(:rev AS varchar) "
+    "           AND unfound_at >= computed_at)")
 # A day rule's statement returns what fires and nothing else, so a day it could
 # not judge (counters not reported, too little of the player's own record) looks
 # like a day with nothing to find. The same statement with its LEVELS open, the
@@ -1268,9 +1272,10 @@ async def sitting_pass(session_factory, state=None) -> dict:
     of that rule's unposted findings on the same days that it did not return.
     A statement's error rolls back that rule alone, its removal included; an
     error of the second reading of the window (_sitting_judged) costs only what
-    that reading was asked for: the findings are stored all the same, and the
-    marks of this run name no revision. now() is one instant for the whole
-    transaction, so the statement and the removal mean the same days.
+    that reading was asked for: the findings are stored all the same, the marks
+    this run makes name no revision, and one that names this revision already
+    stands. now() is one instant for the whole transaction, so the statement
+    and the removal mean the same days.
     The days are the window's less one: the window opens in
     the middle of its oldest day, so a sitting on that day is neither judged nor
     removed, and its finding stands as last judged until the purge. A posted
@@ -1320,7 +1325,7 @@ async def sitting_pass(session_factory, state=None) -> dict:
                 if marks:
                     await db.execute(_FOUND_AGAIN, {"s": "sitting", "pk": produced,
                                                     "pr": [rule.id for _k in produced]})
-                    await db.execute(_SITTING_UNFOUND, dict(days, rev=rs.rev, answered=answered))
+                    await db.execute(_SITTING_UNFOUND, dict(days, rev=rs.rev, answered=answered, failed=bool(failed)))
                 await db.commit()
             except Exception:                 # noqa: BLE001 -- counted, next rule
                 await db.rollback()

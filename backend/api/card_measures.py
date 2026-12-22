@@ -1066,6 +1066,15 @@ def _own_hands(rf, rows, gen):
     return out
 
 
+def _own_twice(rf):
+    """Whether a record states one of its own player's hands, by phase and deal,
+    more than once: which of them was dealt cannot be told, so the game's Same
+    Cards hands are not compared at all. Without that hand alone, a hand that
+    would not have been compared could come in its place."""
+    own = [(e[0], e[1]) for e in rf.rec["hd"] if e[2] == 0]
+    return len(own) - len(set(own)) > 0
+
+
 def _same_cards(facts, per_rec_rows, two, series_sc) -> dict:
     """The Same Cards measures against the series row's frozen rule: shared
     slots stated under an off rule, opening hands that differ where both were
@@ -1089,7 +1098,7 @@ def _same_cards(facts, per_rec_rows, two, series_sc) -> dict:
         out["b4.sc.norule"] = None if unknown else stated
         return out
     out["b4.sc.norule"] = 0
-    if not two or any(rf.lossy for rf in facts):
+    if not two or any(rf.lossy or _own_twice(rf) for rf in facts):
         return out
     a, b = facts
     oa = _own_hands(a, per_rec_rows[0], GEN["opening"])

@@ -570,6 +570,23 @@ def test_same_cards_rule_measures():
     assert k.view([("a", "b", full)], [], "off")["game"]["b4.sc.norule"] == 0
 
 
+@pytest.mark.parametrize("side", (0, 1))
+def test_same_cards_compares_nothing_where_a_record_states_an_own_hand_twice(side):
+    """Which of the two was dealt cannot be told. A hand of the other player is not read here: stated twice it changes
+    nothing."""
+    c = k.fixture_census("game2_held_samecards")
+    rec = k.on_census(k.fixture_record("game2_held_samecards"), c)
+
+    def figures(*twice):
+        recs = [copy.deepcopy(rec), copy.deepcopy(rec)]
+        for j in twice:
+            recs[side]["hd"].insert(j, copy.deepcopy(rec["hd"][j]))
+        game = k.view([("a", "b", recs[0]), ("b", "a", recs[1])], [c], "on")["game"]
+        return game["b4.sc.norule"], game["b4.sc.open"], game["b4.sc.k"]
+    assert [e[2] for e in rec["hd"]] == [1, 0, 0] and figures() == (0, 0, 0)
+    assert [figures(j) for j in range(3)] == [(0, 0, 0), (0, None, None), (0, None, None)]
+
+
 
 
 def test_two_records_pair_by_dealer_phase_deal_and_view():

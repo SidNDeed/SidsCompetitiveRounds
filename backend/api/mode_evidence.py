@@ -31,7 +31,7 @@ MODE_POSTS = ()
 STEP_S = 120                   # the step's statements together, the purge's among them
 PURGE_S = 30                   # the purge's
 STATEMENT_S = 60               # one statement
-KEEP_S = 5                     # what a rule's second reading leaves of the step: time to mark and to commit
+KEEP_S = 5                     # what a rule's second reading leaves of the step: time to store, mark and commit
 LIMIT_SQL = text("SELECT set_config('statement_timeout', CAST(:ms AS text), true)")
 _clock = time.monotonic
 
@@ -126,7 +126,9 @@ NOT_PRODUCED = text(
     "   AND NOT (dedup_key = ANY(CAST(:produced AS varchar[])))")
 # The flagged ones of the same rule and days stand. They are marked as
 # seat_evidence's are (its columns unfound_rev and unfound_at), with the
-# revision only for the keys in :answered (_settle_days).
+# revision only for the keys in :answered (_answered_days). After a second
+# reading that failed (:failed) nothing new is known of these days, so a mark
+# that names this revision stands as an earlier run made it.
 FLAGGED_LEFT = text(
     "SELECT dedup_key FROM seat_evidence_findings "
     " WHERE domain = 'mode' AND scope = 'sitting' AND rule_id = :rid AND flag_id IS NOT NULL "
@@ -142,7 +144,9 @@ UNFOUND = text(
     "       >= to_char((now() AT TIME ZONE 'UTC')::date - CAST(:days_back AS int), 'YYYY-MM-DD') "
     "   AND NOT (dedup_key = ANY(CAST(:produced AS varchar[]))) "
     "   AND (unfound_at IS NULL OR unfound_at < computed_at OR unfound_rev IS DISTINCT FROM "
-    "        CASE WHEN dedup_key = ANY(CAST(:answered AS varchar[])) THEN CAST(:rev AS varchar) END)")
+    "        CASE WHEN dedup_key = ANY(CAST(:answered AS varchar[])) THEN CAST(:rev AS varchar) END) "
+    "   AND NOT (CAST(:failed AS boolean) AND unfound_rev IS NOT DISTINCT FROM CAST(:rev AS varchar) "
+    "            AND unfound_at >= computed_at)")
 
 
 async def _day_rows(timed, rs, rule, days_back, opened):
@@ -153,38 +157,29 @@ async def _day_rows(timed, rs, rule, days_back, opened):
     return (await timed.execute(text(sql), binds)).mappings().all()
 
 
-async def _settle_days(timed, rs, rule, days) -> int:
-    """After a run of one rule over the days of `days` (the removal's binds):
-    every flagged finding it produced is cleared of its mark, and every other
-    flagged one of those days is marked. The mark names the revision where the
-    rule's statement, run once more with its levels open
-    (seat_evidence.LEVELS_OPEN), returns the finding's key: its player's day
-    was judged and did not fire. A key it does not return is a day that could
-    not be judged, and that mark holds the time alone. With no such finding
-    nothing further is read.
+async def _answered_days(timed, rs, rule, days) -> tuple:
+    """The keys of the rule's flagged findings on the days of `days` (the binds
+    of the removal) that the run did not produce and that its statement could
+    judge, and how many second readings failed: 0 or 1. The statement, run once
+    more with its levels open (seat_evidence.LEVELS_OPEN), returns such a key:
+    its player's day was judged and did not fire. A key it does not return is a
+    day that could not be judged. With no such finding nothing further is read.
 
     That second reading runs in a savepoint and ends KEEP_S before the step
-    does. One that fails or is cut costs its own answer alone: the marks hold
-    the time and no revision, and the rule's findings stand. It is not tried
-    again in this run. Returns how many second readings failed: 0 or 1."""
-    if not await se.unfound_ready(timed):
-        return 0
-    await timed.execute(se._FOUND_AGAIN, {"s": "sitting", "pk": days["produced"],
-                                          "pr": [rule.id for _k in days["produced"]]})
+    does. One that fails or is cut costs its own answer alone: no key is
+    answered for, and the rule's findings are stored all the same. It is not
+    tried again in this run."""
     left = {r[0] for r in (await timed.execute(FLAGGED_LEFT, days)).all()}
-    if not left:
-        return 0
     opened = se.LEVELS_OPEN.get(rule.sitting[0].name)
     rows, failed = [], 0
-    if opened is not None:
+    if left and opened is not None:
         try:
             async with timed.db.begin_nested():
                 rows = await _day_rows(_Timed(timed.db, timed.end - KEEP_S), rs, rule, days["days_back"], opened)
         except Exception:                     # noqa: BLE001 -- counted by the pass, the rule's findings stand
             failed = 1
     judged = {item[1] for item in rs.mode_items(rule, rows)}
-    await timed.execute(UNFOUND, dict(days, rev=rs.rev, answered=sorted(left & judged)))
-    return failed
+    return sorted(left & judged), failed
 
 
 class OutOfTime(Exception):
@@ -222,17 +217,18 @@ _TURN = {"next": None}
 
 async def mode_pass(session_factory, state=None, end=None) -> dict:
     """Every mode rule of the revision over every day of its own window. A rule
-    judges one mode and runs in one transaction: its statement, the findings
-    it names stored, then the removal of its unflagged findings on the same
-    days that it did not name. An error rolls that rule back, removal
+    judges one mode and runs in one transaction: its statement and all that
+    reads the days again, the findings it names stored, then the removal of its
+    unflagged findings on the same days that it did not name. An error rolls that rule back, removal
     included, and the next rule runs. now() is one instant for the whole
     transaction, so the statement and the removal mean the same days: the
     window's less the one it opens in, which holds a part of its games. A
     finding of an older day stands as last judged until the purge; one with a
     flag, or of a rule this revision does not have, is never removed here. A
-    flagged one the run did not name is marked (_settle_days), which takes the
-    rule's statement a second time out of the same step; with no flagged
-    finding left over it does not run.
+    flagged one the run named is cleared of its mark, and one it did not name
+    is marked, with the revision where the statement could judge its day
+    (_answered_days). That takes the rule's statement a second time out of the
+    same step; with no flagged finding left over it does not run.
 
     evaluated counts the rules judged. A rule that was not keeps the findings
     it had, and is counted as one of three: rule_errors, cut (out of time
@@ -273,14 +269,22 @@ async def mode_pass(session_factory, state=None, end=None) -> dict:
                     stats["evaluated"] += 1
                     stats["notes"] += len(items)
                     continue
+                days = {"rid": rule.id, "days_back": days_back, "produced": [i[1] for i in items]}
+                # All that may read the days again stands before the first write:
+                # post_mode_finding locks a posted finding's flag until the
+                # commit, and a verdict on that flag waits for it.
+                marks = await se.unfound_ready(timed)
+                answered, failed = await _answered_days(timed, rs, rule, days) if marks else ([], 0)
                 refused = 0
                 for mode, dedup, game_id, details in items:
                     fid = await upsert_mode_finding(timed, mode, dedup, rule.id, rs.rev, game_id, details)
                     if await post_mode_finding(timed, fid, rs) == "refused":
                         refused += 1
-                days = {"rid": rule.id, "days_back": days_back, "produced": [i[1] for i in items]}
                 removed = (await timed.execute(NOT_PRODUCED, days)).rowcount
-                failed = await _settle_days(timed, rs, rule, days)
+                if marks:
+                    await timed.execute(se._FOUND_AGAIN, {"s": "sitting", "pk": days["produced"],
+                                                          "pr": [rule.id for _k in days["produced"]]})
+                    await timed.execute(UNFOUND, dict(days, rev=rs.rev, answered=answered, failed=bool(failed)))
                 await db.commit()
             except Exception as exc:          # noqa: BLE001 -- counted, next rule
                 await db.rollback()
