@@ -106,25 +106,41 @@ namespace CompetitiveRounds
                     _atLoad = true;
                     _lagLoad = _loadSeq;
                     _lagPoint = _point;
+                    if (Drops && FfaStartRules.CallInThrough(3, _waitsPoint, 3, _point, Id(_waits), Id(Current))) _dies = true;
                 }
                 CountHere = Named = false;
                 Token = _level;
                 Current = _level = scene;
                 if (_waits != scene) return;
                 _waits = null;
-                Died = _lag;
+                Died = _lag && _dies;
+                _dies = false;
                 _point++;
                 Placed = true;
             }
 
             private string _waits;
+            private int _waitsPoint;
+            /// <summary>The own death that a client out of the point owes: it is
+            /// set at the call-in when the client is out by then.</summary>
+            private bool _dies;
+
+            private readonly List<string> _ids = new List<string>();
+            private int Id(string scene)
+            {
+                if (scene == null) return -1;
+                if (!_ids.Contains(scene)) _ids.Add(scene);
+                return _ids.IndexOf(scene);
+            }
 
             /// <summary>The master's call-in, paired in the picture in which its map
             /// is still loading: the game waits for that map.</summary>
             internal void CallInAhead(string scene)
             {
                 if (_lag && !FfaStartRules.LagLoadStands(_atLoad, _lagLoad, _loadSeq)) _lag = false;
+                _dies = _lag;
                 _waits = scene;
+                _waitsPoint = _point;
             }
 
             /// <summary>The master's call-in for a map, with a valid stamp.</summary>
@@ -157,6 +173,22 @@ namespace CompetitiveRounds
                 if (_used != null && (Released || FfaStartRules.OtherCountSitsOut(k)) && FfaLateRules.ScaleLate(3, _used.K, _used.Count, r)) Out = true;
             }
 
+            /// <summary>A count that is here before the first grant list: nobody
+            /// can judge its sender yet.</summary>
+            internal void HearUnjudged(int from, int k, int count)
+            {
+                _held.RemoveAll(x => x.K == k && x.From == from);
+                _held.Add(new FfaLateRules.ScaleRecord { Game = 3, K = k, Count = count, From = from });
+            }
+
+            /// <summary>The first grant list is here and names these.</summary>
+            internal void Named(params int[] actors)
+            {
+                Func<int, bool> named = from => Array.IndexOf(actors, from) >= 0;
+                if (!Released) { FfaStartRules.ConfirmCounts(_held, named); return; }
+                foreach (var x in _held) if (named(x.From)) x.Confirmed = true;
+            }
+
             internal int Load(int k)
             {
                 var d = FfaLateRules.ScaleDecision(_held, 3, k, true);
@@ -183,6 +215,27 @@ namespace CompetitiveRounds
             return s;
         }
 
+        /// <summary>A joining client: two loads are held before its own game has
+        /// started, the call-in for the second one comes, then its game starts and
+        /// the load runs. AtOnce: the left-out load's level is the current one from
+        /// then on, also when both name one map. True: the player was placed on a
+        /// map that is there.</summary>
+        private static bool HeldTwice(string first, string second, bool atOnce, out string token)
+        {
+            var left = new FfaStartRules.LeftOut();
+            string level = "the menu";
+            bool mapThere = false, waits = true, placed = false;
+            if (left.Skip(first, second) || atOnce) level = first;
+            Action look = () => { if (waits && level == second) { waits = false; placed = mapThere; } };
+            look();                                     // the call-in, while the load is still held
+            token = level;                              // the load runs: the map takes the level before it
+            level = second;
+            mapThere = true;
+            if (left.OwnLevelBefore(second)) token = second;
+            look();
+            return placed;
+        }
+
         internal static SelfTestResult SelfTest()
         {
             var r = new SelfTestResult();
@@ -198,6 +251,19 @@ namespace CompetitiveRounds
             now.Picture();
             now.CallIn("N1");
             Check(r, "the next point places it too", now.Placed && !now.Died);
+
+            // A joining client holds two loads: the token every other client has, and it is placed.
+            string tok;
+            Check(r, "two held loads of two maps: placed, with the first one as the level before", HeldTwice("P", "S", false, out tok) && tok == "P");
+            Check(r, "two held loads of one map: placed, with the map itself as the level before", HeldTwice("X", "X", false, out tok) && tok == "X");
+            Check(r, "control: its level at once lets the call-in through before the map is there", !HeldTwice("X", "X", true, out tok) && tok == "X");
+            var lo = new FfaStartRules.LeftOut();
+            bool one = !lo.Skip("X", "X") && !lo.OwnLevelBefore("L") && lo.OwnLevelBefore("X") && !lo.OwnLevelBefore("X");
+            bool newer = !lo.Skip("X", "X") && lo.Skip("X", "T") && !lo.OwnLevelBefore("X");
+            lo.Skip("X", "X");
+            lo.Clear();
+            Check(r, "a map named twice is known at its own load, once, and not when a newer load took its place or the holds were dropped",
+                  one && newer && !lo.OwnLevelBefore("X"));
 
             // The controls: 1.41.0's order gives the report's picture, and the
             // duplicate guard alone does not mend it.
@@ -340,6 +406,25 @@ namespace CompetitiveRounds
             hosts.Hear(1, 0, 4, false);
             hosts.Hear(2, 0, 3, false);
             Check(r, "two hosts' own counts for one point: the newer one, and nobody sits out", hosts.Load(0) == 3 && !hosts.Out);
+            // The same two counts, both here before the first grant list.
+            foreach (bool released in new[] { true, false })
+            {
+                var early2 = new Counts { Released = released };
+                early2.HearUnjudged(1, 0, 5);
+                early2.HearUnjudged(2, 0, 4);
+                early2.Named(1, 2);
+                int took = early2.Load(0);
+                Check(r, released ? "control: 1.41.0 holds two hosts' counts from before the list and sits point 0 out"
+                                  : "two hosts' counts from before the list: the newer one, and nobody sits out",
+                      released ? took == -1 && early2.Out : took == 4 && !early2.Out);
+            }
+            var other = new Counts();
+            other.HearUnjudged(1, 0, 5);
+            other.HearUnjudged(2, 0, 4);
+            other.HearUnjudged(1, 1, 6);
+            other.Named(1);
+            Check(r, "a newer count of a sender that the list does not name takes nothing away, nor does one of another point",
+                  other.Load(0) == 5 && !other.Out && other.Load(1) == 6 && !other.Out);
             var ahead = new Counts();
             ahead.Hear(1, 0, 4, false);
             ahead.Load(0);
@@ -361,6 +446,22 @@ namespace CompetitiveRounds
             Check(r, "the call-in is paired while its good map still loads: the state ends at that load", stood && behind.Placed && !behind.Died);
             Check(r, "without such a call-in, or when it did not begin at a load, a load ends nothing",
                   !FfaStartRules.LagEndsAtLoad(true, false) && !FfaStartRules.LagEndsAtLoad(false, true));
+            // The other order: the call-in is through, then the load gives up its wait.
+            foreach (bool drops in new[] { false, true })
+            {
+                var given = new Seat { Drops = drops };
+                given.Arrive("S");
+                given.CallInAhead("S");
+                bool played = !given.Lagged;
+                given.Picture(2.1f);
+                Check(r, drops ? "the call-in is through while its map waits for a count that never comes: out of the point, the own player dies"
+                               : "control: 1.41.0 leaves that player alive on a map of another size",
+                      played && given.Lagged && given.Placed && given.Died == drops);
+            }
+            Check(r, "a call-in of another point or game, one that has not run, or one whose map is there: no death at the load",
+                  FfaStartRules.CallInThrough(3, 1, 3, 1, 7, 8) && !FfaStartRules.CallInThrough(3, 1, 3, 1, -1, 8)
+                  && !FfaStartRules.CallInThrough(2, 1, 3, 1, 7, 8) && !FfaStartRules.CallInThrough(3, 0, 3, 1, 7, 8)
+                  && !FfaStartRules.CallInThrough(3, 1, 3, 1, 8, 8));
             var slow = new Seat();
             slow.Arrive("P");
             slow.Picture(2.1f);

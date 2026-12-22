@@ -1236,6 +1236,8 @@ namespace CompetitiveRounds
             }
             _callInCount++;
             _lastCallInLevel = mapId;
+            _callInG = FfaMode.GameNumber;
+            _callInK = PointK;
             if (!FfaAssembly.SittingGated() || RoomActors.LocalIsSpectator) return;
             FfaAssembly.AfterCallIn();
             if (_lagOut)
@@ -1265,7 +1267,8 @@ namespace CompetitiveRounds
 
         /// <summary>This client cannot know the call-in master's set, or the
         /// scale, of the point: it sits the point out (its own player dies at
-        /// once, or at the point's call-in when the state starts at its load),
+        /// once; when the state starts at a load, at the point's call-in, or
+        /// behind that load when the call-in has run already),
         /// sends no master decision, files no report of the game, and says so.</summary>
         internal static void LagOutStart(string why, bool atLoad)
         {
@@ -1459,8 +1462,7 @@ namespace CompetitiveRounds
 
         private static void ConfirmProvisionalScale()
         {
-            foreach (var r in _scale)
-                if (!r.Confirmed && FfaLateRules.IsKindS(r.From, FfaAssembly.Granted)) r.Confirmed = true;
+            FfaStartRules.ConfirmCounts(_scale, from => FfaLateRules.IsKindS(from, FfaAssembly.Granted));
         }
 
         /// <summary>The master's own ticket serves this load (the count hold
@@ -1503,12 +1505,24 @@ namespace CompetitiveRounds
             {
                 JoinTimeline.Step("scale_refused", "why=" + (d.Why ?? "none"));
                 AppliedScale = null;
-                if (d.LagOut) LagOutStart("scale", true);
+                if (d.LagOut)
+                {
+                    LagOutStart("scale", true);
+                    // The own player dies at the point's call-in (OnCallInObserved). When that
+                    // one is through already and waits for this map, it dies behind this load.
+                    if (CallInThrough(g, k)) ScheduleOwnDeath();
+                }
                 return -1;
             }
             AppliedScale = new FfaLateRules.ScaleRecord { Game = g, K = hit != null ? hit.K : k, Count = d.Count, From = hit != null ? hit.From : -1, Confirmed = true };
             EndLagAtLoad(g, k);
             return d.Count;
+        }
+
+        private static bool CallInThrough(int g, int k)
+        {
+            var mm = MapManager.instance;
+            return mm != null && FfaStartRules.CallInThrough(_callInG, _callInK, g, k, _lastCallInLevel, mm.currentLevelID);
         }
 
         /// <summary>A load finished with its count. When this point's stamped
@@ -1868,7 +1882,8 @@ namespace CompetitiveRounds
         private static float _lateArmedRt;
         private static int _lateGame;
         private static int _callInCount;
-        private static int _lastCallInLevel = -1;
+        private static int _lastCallInLevel = -1;   // the last call-in that ran here, and its point
+        private static int _callInG, _callInK;
         private static int _snapK = -1;
         private static object[] _pendingSnap;
         private static int _pendingCallIns;
@@ -2388,6 +2403,7 @@ namespace CompetitiveRounds
             AppliedScale = null;
             _hold = null;
             _lastHold = null;
+            _lastCallInLevel = -1;
             CallInBypass = false;
             CallInHeldNow = false;
             _fenceEpisode = false;

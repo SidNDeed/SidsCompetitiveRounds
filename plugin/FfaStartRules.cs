@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 
 namespace CompetitiveRounds
@@ -127,7 +128,65 @@ namespace CompetitiveRounds
             return k > 0;
         }
 
+        // ------------------------------------------------------------ a load left out
+
+        /// <summary>A load that the other clients ran and this one leaves out counts
+        /// as the level before the load in its place. The game asks the current
+        /// level for two things: the map's token, and whether the map of a waiting
+        /// call-in is there. When both loads name one map, its level as the current
+        /// one would let its call-in through before the map is there, and the player
+        /// would never be placed: the token is then set once the map has loaded.</summary>
+        internal sealed class LeftOut
+        {
+            private string _twice;
+
+            /// <summary>True: the left-out load's level is the current one from now
+            /// on. False: both name one map.</summary>
+            internal bool Skip(string scene, string by)
+            {
+                _twice = scene == by ? by : null;
+                return _twice == null;
+            }
+
+            /// <summary>A map has loaded: true, once, for the one named twice.</summary>
+            internal bool OwnLevelBefore(string loaded)
+            {
+                if (_twice == null || loaded != _twice) return false;
+                _twice = null;
+                return true;
+            }
+
+            internal void Clear() { _twice = null; }
+        }
+
+        /// <summary>The counts kept before the first grant list, once that list
+        /// is here: those of a sender that it names are judged now. Of two for
+        /// one point the newest stays, as of two that come later: after a change
+        /// of host both can be here, and the new host's is the one its own load
+        /// is for. Two that differ would put this client out of the point.</summary>
+        internal static void ConfirmCounts(List<FfaLateRules.ScaleRecord> records, Func<int, bool> named)
+        {
+            foreach (var r in records)
+                if (!r.Confirmed && named(r.From)) r.Confirmed = true;
+            for (int i = records.Count - 2; i >= 0; i--)
+                for (int j = i + 1; j < records.Count; j++)
+                {
+                    if (!records[j].Confirmed || records[j].Game != records[i].Game || records[j].K != records[i].K) continue;
+                    records.RemoveAt(i);
+                    break;
+                }
+        }
+
         // ------------------------------------------------------------ sitting a point out
+
+        /// <summary>Whether this point's call-in has run on this client (callMap
+        /// is not -1) and waits only for its map: the game holds it until that map
+        /// is the current one. A load that puts the client out of the point then
+        /// has no later call-in at which its own player would die.</summary>
+        internal static bool CallInThrough(int callGame, int callK, int game, int k, int callMap, int currentMap)
+        {
+            return callMap >= 0 && callGame == game && callK == k && callMap != currentMap;
+        }
 
         /// <summary>Whether LAG_OUT that began at a load still stands at a paired
         /// call-in: only while that load is the last one this client finished.

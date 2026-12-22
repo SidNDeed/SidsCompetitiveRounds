@@ -1651,6 +1651,7 @@ namespace CompetitiveRounds
         private static string _holdPrinted;
         private static bool _replayBypass;
         private static readonly FfaStartRules.CountHold _count = new FfaStartRules.CountHold();
+        private static readonly FfaStartRules.LeftOut _leftOut = new FfaStartRules.LeftOut();
 
         /// <summary>The prefix's decision: true lets the load run.</summary>
         internal static bool LoadGate(string sceneName)
@@ -1700,8 +1701,9 @@ namespace CompetitiveRounds
         private static void HoldScene(string room, string sceneName)
         {
             bool fresh = _heldScene == null;
-            // The held load is replaced: the others ran it, so it is the level before this one.
-            if (!fresh && _heldRoom == room && _heldScene != sceneName) LoadSkipped(_heldScene, sceneName);
+            // The held load is replaced: the others ran it, so it is the level before this one,
+            // also when both name the same map (a new host can draw the one the old host drew).
+            if (!fresh && _heldRoom == room) LoadSkipped(_heldScene, sceneName);
             _heldScene = sceneName;
             _heldRoom = room;
             if (_holdPrinted != sceneName)
@@ -1766,14 +1768,26 @@ namespace CompetitiveRounds
         /// readiness token (MapManager.OnLevelFinishedLoading, Map.LoadedForAll),
         /// and the map's moving parts start only while the clients' tokens agree.
         /// So the level left out counts as the current one until the next map is
-        /// there, which is what every client that ran it has.</summary>
+        /// there, which is what every client that ran it has; when that next map
+        /// is the same one, only its token says so (FfaStartRules.LeftOut).</summary>
         private static void LoadSkipped(string scene, string by)
         {
+            bool now = _leftOut.Skip(scene, by);
             var mm = MapManager.instance;
-            if (mm != null && mm.levels != null)
+            if (now && mm != null && mm.levels != null)
                 for (int i = 0; i < mm.levels.Length; i++)
                     if (mm.levels[i] == scene) mm.currentLevelID = i;
             StartLine("load_dropped", "scene=" + scene + " newer=" + by);
+        }
+
+        /// <summary>A map has loaded and has not yet told the others the level
+        /// before it (Map.Start does): one whose load came twice in a row has
+        /// itself as that level, as on every client that ran both.</summary>
+        internal static void MapLoaded(UnityEngine.SceneManagement.Scene scene)
+        {
+            var mm = MapManager.instance;
+            if (mm == null || mm.currentMap == null || mm.currentMap.Scene != scene) return;
+            if (_leftOut.OwnLevelBefore(scene.name)) mm.currentMap.Map.levelID = mm.currentLevelID;
         }
 
         // ------------------------------------------------------------ the start's own log lines (report 483)
@@ -1833,6 +1847,7 @@ namespace CompetitiveRounds
             _heldRoom = null;
             _holdPrinted = null;
             _count.Drop();
+            _leftOut.Clear();
         }
 
         /// <summary>The load hold's lease (the barrier's, K41): a held scene
@@ -2332,6 +2347,17 @@ namespace CompetitiveRounds
                 if (int.TryParse(part.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out v)) list.Add(v);
             }
             return list;
+        }
+    }
+
+    /// <summary>A map has loaded (FfaAssembly.MapLoaded).</summary>
+    [HarmonyPatch(typeof(MapManager), "OnLevelFinishedLoading")]
+    internal static class FfaAssembly_MapLoaded_Patch
+    {
+        private static void Postfix(UnityEngine.SceneManagement.Scene scene)
+        {
+            try { FfaAssembly.MapLoaded(scene); }
+            catch { }
         }
     }
 

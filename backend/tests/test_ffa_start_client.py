@@ -60,7 +60,7 @@ def check_token(src):
                   "if (mm.levels[i] == scene) mm.currentLevelID = i;", 'StartLine("load_dropped"')
             + _need(_body(src, "private static bool CountHold("), "if (replaced != null) LoadSkipped(replaced, sceneName);")
             + _need(_body(src, "private static void HoldScene("),
-                    "if (!fresh && _heldRoom == room && _heldScene != sceneName) LoadSkipped(_heldScene, sceneName); _heldScene = sceneName;"))
+                    "if (!fresh && _heldRoom == room) LoadSkipped(_heldScene, sceneName); _heldScene = sceneName;"))
 
 
 def check_count_hold(src):
@@ -214,6 +214,36 @@ def check_lag_said(src):
                     "PointK++; _bdDirty = true; if (PointK == 1 && LagGame > 0) PublishLag(LagGame, 0);"))
 
 
+def check_counts_confirmed(src):
+    """The counts from before the first grant list: judged by it, and the newest of two stays."""
+    return _need(_body(src, "private static void ConfirmProvisionalScale("),
+                 "FfaStartRules.ConfirmCounts(_scale, from => FfaLateRules.IsKindS(from, FfaAssembly.Granted));")
+
+
+def check_death_at_load(src):
+    """A load without a count whose point's call-in is through: the own player dies behind it."""
+    return (_need(_body(src, "internal static int ConsumeLoadCount("),
+                  'LagOutStart("scale", true); if (CallInThrough(g, k)) ScheduleOwnDeath();')
+            + _need(_body(src, "private static bool CallInThrough("),
+                    "FfaStartRules.CallInThrough(_callInG, _callInK, g, k, _lastCallInLevel, mm.currentLevelID);")
+            + _need(_body(src, "internal static void OnCallInObserved("),
+                    "_lastCallInLevel = mapId; _callInG = FfaMode.GameNumber; _callInK = PointK;")
+            + _need(_body(src, "internal static void OnRoomLeft("), "_lastCallInLevel = -1;"))
+
+
+def check_named_twice(src):
+    """Two loads in a row that name one map: its level is not the current one before it has loaded."""
+    return (_need(_body(src, "private static void LoadSkipped("), "bool now = _leftOut.Skip(scene, by);",
+                  "if (now && mm != null && mm.levels != null)")
+            + _need(_body(src, "internal static void MapLoaded("),
+                    "mm.currentMap == null || mm.currentMap.Scene != scene) return; "
+                    "if (_leftOut.OwnLevelBefore(scene.name)) mm.currentMap.Map.levelID = mm.currentLevelID;")
+            + _need(_code(src), "[HarmonyPatch(typeof(MapManager), \"OnLevelFinishedLoading\")] internal static class FfaAssembly_MapLoaded_Patch")
+            + _need(_body(src, "internal static class FfaAssembly_MapLoaded_Patch"),
+                    "private static void Postfix(UnityEngine.SceneManagement.Scene scene)", "FfaAssembly.MapLoaded(scene);")
+            + _need(_body(src, "private static void DropHeld("), "_leftOut.Clear();"))
+
+
 def check_settle(src):
     return _need(_body(src, "internal string Due("),
                  "if (countHere && now + SettleS < _until) _until = now + SettleS; return now < _until ? null : Drop();")
@@ -237,13 +267,17 @@ CHECKS = {
     "start_count": (check_start_count, "FfaMapScale.cs"),
     "named": (check_named, "FfaLateEntry.cs"),
     "lag_at_load": (check_lag_at_load, "FfaLateEntry.cs"),
+    "counts_confirmed": (check_counts_confirmed, "FfaLateEntry.cs"),
+    "death_at_load": (check_death_at_load, "FfaLateEntry.cs"),
+    "named_twice": (check_named_twice, "FfaAssembly.cs"),
 }
 
 MUTANTS = [
     ("every_run_drops", "FfaAssembly.LoadRan(sceneName);", ""),
     ("every_run_drops", "string was = _count.Drop();", "string was = _count.Scene;"),
     ("token", "if (mm.levels[i] == scene) mm.currentLevelID = i;", ""),
-    ("token", "if (!fresh && _heldRoom == room && _heldScene != sceneName) LoadSkipped(_heldScene, sceneName);", ""),
+    ("token", "if (!fresh && _heldRoom == room) LoadSkipped(_heldScene, sceneName);", ""),
+    ("token", "if (!fresh && _heldRoom == room)", "if (!fresh && _heldRoom == room && _heldScene != sceneName)"),
     ("count_hold", "if (s != null) LoadNow(s);", ""),
     ("count_hold", "_count.At(FfaMode.GameNumber, FfaLateEntry.PointK, Time.realtimeSinceStartup);\n            string s", "string s"),
     ("count_hold", "_count.At(FfaMode.GameNumber, FfaLateEntry.PointK, Time.realtimeSinceStartup);\n            string replaced", "string replaced"),
@@ -280,6 +314,14 @@ MUTANTS = [
     ("named", "NameFirstMap(game, count);", ""),
     ("named", "if (_namedGame == game) return;", ""),
     ("named", "_namedGame = 0;", ""),
+    ("counts_confirmed", "FfaStartRules.ConfirmCounts(_scale, from => FfaLateRules.IsKindS(from, FfaAssembly.Granted));",
+     "foreach (var r in _scale) if (FfaLateRules.IsKindS(r.From, FfaAssembly.Granted)) r.Confirmed = true;"),
+    ("death_at_load", "if (CallInThrough(g, k)) ScheduleOwnDeath();", ""),
+    ("death_at_load", "_lastCallInLevel, mm.currentLevelID);", "_lastCallInLevel, -1);"),
+    ("death_at_load", "_callInK = PointK;", ""),
+    ("named_twice", "if (now && mm != null", "if (mm != null"),
+    ("named_twice", "if (_leftOut.OwnLevelBefore(scene.name)) mm.currentMap.Map.levelID = mm.currentLevelID;", ""),
+    ("named_twice", "_leftOut.Clear();", ""),
     ("lag_at_load", "EndLagAtLoad(g, k);", ""),
     ("lag_at_load", " && mm.currentLevelID != h.MapId", ""),
     ("lag_said", "if (_lagG == h.G && _lagK == h.K) PublishLag(FfaStartRules.LagGameSaid(h.G, h.K), 0);", ""),
