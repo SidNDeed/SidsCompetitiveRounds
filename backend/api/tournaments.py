@@ -1751,8 +1751,11 @@ async def _enqueue_match_ready_notices(db: AsyncSession, t: "Tournament",
                 return
             info = {}
             for r in (await db.execute(text(
-                "SELECT ts.id::text AS sig_id, ts.player_id, p.steam_id, p.display_name "
+                "SELECT ts.id::text AS sig_id, ts.player_id, p.steam_id, p.display_name, "
+                "       tn.payload::jsonb ->> 'match_id' AS told_match_id "
                 "  FROM tournament_signups ts JOIN players p ON p.id = ts.player_id "
+                "  LEFT JOIN tournament_notices tn ON tn.tournament_id = ts.tournament_id "
+                "       AND tn.player_id = ts.player_id AND tn.notice_type = 'match_ready' "
                 " WHERE ts.id = ANY(CAST(:ids AS uuid[]))"),
                 {"ids": [str(m.p1_signup_id), str(m.p2_signup_id)]})).mappings().all():
                 info[r["sig_id"]] = r
@@ -1763,6 +1766,8 @@ async def _enqueue_match_ready_notices(db: AsyncSession, t: "Tournament",
             dl_ts = (int(m.deadline_at.timestamp())
                      if (t.kind == "async" and m.deadline_at) else None)
             for me, opp in ((a, b), (b, a)):
+                if me["told_match_id"] == str(m.id):
+                    continue  # the notice names this match already; the upsert would only lock its row
                 payload = json.dumps({
                     "kind": t.kind,
                     "label": f"{_kind_label(t.kind)} tournament",
@@ -3763,9 +3768,9 @@ async def tournament_tick() -> None:
                     # or whose notice insert failed inside its non-fatal
                     # savepoint — with the bot's legacy ready-DM deleted,
                     # such a match would never be revisited and its players
-                    # would run out the deadline unnotified. The upsert's
-                    # same-match_id conflict predicate makes this a pure
-                    # no-op for every already-enqueued (or delivered) row,
+                    # would run out the deadline unnotified. A player whose
+                    # notice names the match already (delivered or not) is
+                    # left out after one read, with no write and no lock on it,
                     # so sweeping every currently-ready match each tick is
                     # cheap (a bracket holds at most ~31 matches).
                     # FOR UPDATE SKIP LOCKED (r4 find 3): a report completing
