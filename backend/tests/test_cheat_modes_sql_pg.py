@@ -671,6 +671,25 @@ def test_a_failing_rule_stops_no_other_and_keeps_its_findings(world, make_state,
     assert (out["fired"], out["removed"], out["rule_errors"]) == (1, 1, 0) and len(world.findings()) == 1
 
 
+def test_a_statement_ended_at_its_time_is_counted_as_cut_and_keeps_its_findings(world, make_state, monkeypatch):
+    """The time limit is the server's own: one check's statement sleeps past it. The other check is judged."""
+    own_records(world, "2v2")
+    bad_day(world, "2v2")
+    st = make_state(mk.block_rule("2v2"), mk.hit_rule("2v2"))
+    world.run_pass(st)
+    before = world.findings()
+    assert mk.ID_BLOCK["2v2"] in {f["rule_id"] for f in before}
+    real = rr.Ruleset.mode_statement
+    sleeps = ("SELECT pg_sleep(30), CAST(:days_back AS int)", {})
+    monkeypatch.setattr(rr.Ruleset, "mode_statement",
+                        lambda self, rule: sleeps if rule.id == mk.ID_BLOCK["2v2"] else real(self, rule))
+    monkeypatch.setattr(me, "STATEMENT_S", 2)
+    out = world.run_pass(st)
+    assert (out["evaluated"], out["cut"], out["rule_errors"], out["not_run"]) == (1, 1, 0, 0)
+    assert [f for f in world.findings() if f["rule_id"] == mk.ID_BLOCK["2v2"]] == [
+        f for f in before if f["rule_id"] == mk.ID_BLOCK["2v2"]]
+
+
 def test_the_worker_switch_and_a_revision_without_mode_rules_leave_everything_alone(world, make_state):
     own_records(world, "2v2")
     plain = rr.State("none", types.SimpleNamespace(rev="r", mode_rules=[]))

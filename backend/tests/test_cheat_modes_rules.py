@@ -226,7 +226,7 @@ def test_a_failure_of_the_mode_pass_stays_inside_it(monkeypatch, capsys):
     async def broken(*_a, **_k):
         raise RuntimeError("made up")
 
-    async def purged(_sf):
+    async def purged(_sf, _end):
         return {"findings": 0}
     monkeypatch.setattr(me, "mode_pass", broken)
     monkeypatch.setattr(me, "mode_purge_pass", purged)
@@ -238,7 +238,7 @@ def test_a_failure_of_the_mode_pass_stays_inside_it(monkeypatch, capsys):
 
 
 class PassSession:
-    """A session of the pass: answers by a piece of the statement, and writes down what was sent, committed or undone."""
+    """A session of the pass: answers by a piece of the statement, and writes down what was sent, committed, undone."""
 
     def __init__(self, log, answers):
         self.log, self.answers = log, answers
@@ -268,8 +268,9 @@ class PassSession:
 
 
 def test_what_one_pass_sends(tmp_path, monkeypatch):
-    """One look at the switch; then per rule a time limit, the rule's own statement, two for each finding (its row, and
-    the look at whether it may be posted) and the removal, in one transaction. A rule that fails is undone alone."""
+    """One look at the switch; then per rule its own statement, two for each finding (its row, and the look at whether
+    it may be posted) and the removal, in one transaction, a time limit before each. A rule that fails is undone
+    alone."""
     import asyncio
 
     import mode_evidence as me
@@ -299,16 +300,142 @@ def test_what_one_pass_sends(tmp_path, monkeypatch):
     log = []
 
     def run():
+        monkeypatch.setitem(me._TURN, "next", None)
         del log[:], asked[:]
         return asyncio.run(me.mode_pass(lambda: PassSession(log, answers), rr.State(rev, rs)))
-    one = ["set_config('statement_timeout'", "WITH gm AS"]
-    kept = one + ["INSERT INTO", "FOR UPDATE"] * 2 + ["DELETE FROM", "commit"]
+    limit = "set_config('statement_timeout'"
+    one = [limit, "WITH gm AS"]
+    kept = one + [limit, "INSERT INTO", limit, "FOR UPDATE"] * 2 + [limit, "DELETE FROM", "commit"]
     order = [one if r.effect == "note" else kept for r in rs.mode_rules]
-    assert sorted(map(len, order)) == [2, 8, 8]
-    assert run() == {"evaluated": 3, "fired": 4, "notes": 2, "removed": 2, "rule_errors": 0, "posts_refused": 2}
-    assert log == ["SELECT"] + [w for part in order for w in part] and asked == [39] * 3
+    assert sorted(map(len, order)) == [2, 13, 13]
+    assert run() == {"evaluated": 3, "fired": 4, "notes": 2, "removed": 2, "rule_errors": 0, "cut": 0, "not_run": 0,
+                     "posts_refused": 2}
+    assert log == [limit, "SELECT"] + [w for part in order for w in part] and asked == [39] * 3
     fail.append(1 + order.index(kept))
     out = run()
     order[order.index(kept)] = one + ["rollback"]
-    assert log == ["SELECT"] + [w for part in order for w in part]
+    assert log == [limit, "SELECT"] + [w for part in order for w in part]
     assert (out["evaluated"], out["fired"], out["removed"], out["rule_errors"]) == (2, 2, 1, 1)
+
+
+class Cut(Exception):
+    sqlstate = "57014"
+
+
+class SlowSession:
+    """A session whose statements take the seconds `took` says, on a clock of the test's own; the server ends a
+    statement at the limit set before it."""
+
+    def __init__(self, world):
+        self.w, self.limit, self.rule = world, None, None
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_a):
+        return False
+
+    async def commit(self):
+        self.w.log.append("commit")
+        self.w.judged.append(self.rule)
+
+    async def rollback(self):
+        self.w.log.append("rollback")
+
+    async def execute(self, clause, params=None):
+        w, sql = self.w, " ".join(str(clause).split())
+        if "statement_timeout" in sql:
+            self.limit = int(params["ms"]) / 1000.0
+            return None
+        rule = params.get("rule")
+        self.rule = rule or self.rule
+        took = w.took.get(rule, 0) if rule else w.took.get("P", 0) if "changed_at <" in sql else 0
+        assert self.limit is not None and self.limit <= 60
+        w.log.append((rule or sql.split()[0], self.limit))
+        w.now += min(took, self.limit)
+        if took > self.limit:
+            raise Cut("made up")
+        got = [] if rule else 1
+        return types.SimpleNamespace(first=lambda: "1", rowcount=got,
+                                     mappings=lambda: types.SimpleNamespace(all=lambda: got))
+
+
+@pytest.fixture
+def slow(monkeypatch):
+    import mode_evidence as me
+    w = types.SimpleNamespace(now=1000.0, log=[], judged=[], took={}, me=me)
+    monkeypatch.setattr(me, "_clock", lambda: w.now)
+    monkeypatch.setitem(me._TURN, "next", None)
+    rules = [types.SimpleNamespace(id=n, effect="flag", sitting=(None, {"window_days": 9})) for n in "ABCD"]
+    w.rules = rules
+    rs = types.SimpleNamespace(rev="r", mode_rules=rules, mode_items=lambda _r, _rows: [],
+                               mode_statement=lambda r: ("SELECT a statement of a check", {"rule": r.id}))
+    w.state = types.SimpleNamespace(ruleset=rs)
+
+    def step(purge=False, **took):
+        import asyncio
+        w.took, w.log[:], w.judged[:] = took, [], []
+        at = w.now
+        asyncio.run(me.worker_step(lambda: SlowSession(w), w.state, purge))
+        w.spent = w.now - at
+        return [x[0] for x in w.log if x[0] in tuple("ABCD")]
+    w.step = step
+    return w
+
+
+def _line(capsys):
+    return capsys.readouterr().out.strip()
+
+
+def _bad_rows(slow, monkeypatch, bad):
+    def items(rule, _rows):
+        if rule.id in bad:
+            raise RuntimeError("made up")
+        return []
+    monkeypatch.setattr(slow.state.ruleset, "mode_items", items)
+
+
+def test_the_step_takes_no_more_than_its_time_and_says_what_it_left(slow, capsys):
+    """A is ended at a statement's limit, B at what is left of the step, C and D never begin."""
+    assert slow.step(A=500, B=500) == ["A", "B"]
+    assert slow.spent == slow.me.STEP_S == 120
+    out = _line(capsys)
+    assert "'evaluated': 0" in out and "'rule_errors': 0, 'cut': 2, 'not_run': 2" in out
+    assert slow.log.count("rollback") == 2 and "commit" not in slow.log
+
+
+def test_an_error_a_cut_and_a_check_never_begun_are_told_apart(slow, monkeypatch, capsys):
+    _bad_rows(slow, monkeypatch, "A")
+    assert slow.step(A=50, B=20, C=500) == ["A", "B", "C"]
+    out = _line(capsys)
+    assert "'evaluated': 1" in out and "'rule_errors': 1, 'cut': 1, 'not_run': 1" in out
+    assert slow.log.count("rollback") == 2 and slow.log.count("commit") == 1
+
+
+def test_the_purge_comes_first_inside_the_same_time_and_says_when_it_was_cut(slow, capsys):
+    assert slow.step(purge=True, P=20) == list("ABCD")
+    assert [x[0] for x in slow.log if x != "commit"][:3] == ["SELECT", "DELETE", "SELECT"]
+    assert _line(capsys).endswith("purge={'findings': 1}")
+    slow.me._TURN["next"] = None
+    assert slow.step(purge=True, P=500, A=500, B=500) == ["A", "B"]
+    assert slow.spent == 120 and dict(x for x in slow.log if x != "rollback")["DELETE"] == slow.me.PURGE_S == 30
+    out = _line(capsys)
+    assert out.endswith("purge={'cut': 1}") and "'cut': 2, 'not_run': 2" in out
+
+
+def test_a_check_that_is_cut_every_time_stops_no_other(slow, capsys):
+    """Whichever two checks take all their time in every round, the other two are judged within any three rounds, and
+    those two each come first in some round."""
+    for bad in ("AB", "AC", "AD", "BC", "BD", "CD"):
+        slow.me._TURN["next"] = None
+        began, judged = [], []
+        for _ in range(8):
+            began.append(slow.step(**{b: 500 for b in bad})[0])
+            judged.append(set(slow.judged))
+        assert all(set().union(*judged[i:i + 3]) == set("ABCD") - set(bad) for i in range(6)), (bad, judged)
+        assert set(began) >= set(bad), (bad, began)
+
+
+def test_the_beginning_moves_on(slow):
+    """Nothing cut: every check runs, and the next one begins."""
+    assert [slow.step() for _ in range(5)] == [list("ABCD"), list("BCDA"), list("CDAB"), list("DABC"), list("ABCD")]

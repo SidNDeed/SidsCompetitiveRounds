@@ -21,13 +21,18 @@ here, whatever the revision says, and counted.
 from __future__ import annotations
 
 import json
+import time
 
 from sqlalchemy import text
 
 import seat_evidence as se
 
 MODE_POSTS = ()
-RULE_MS = 60000                # what one statement of the pass may take
+STEP_S = 120                   # the step's statements together, the purge's among them
+PURGE_S = 30                   # the purge's
+STATEMENT_S = 60               # one statement
+LIMIT_SQL = text("SELECT set_config('statement_timeout', CAST(:ms AS text), true)")
+_clock = time.monotonic
 
 # Per mode: one game's end with its players in seat order (as the mode's seat
 # rows order them).
@@ -117,7 +122,40 @@ NOT_PRODUCED = text(
     "   AND NOT (dedup_key = ANY(CAST(:produced AS varchar[])))")
 
 
-async def mode_pass(session_factory, state=None) -> dict:
+class OutOfTime(Exception):
+    """The step's time is used up, so the statement was not sent."""
+
+
+class _Timed:
+    """A session whose every statement may take STATEMENT_S, and never past `end`."""
+
+    def __init__(self, db, end):
+        self.db, self.end = db, end
+
+    async def execute(self, sql, params=None):
+        left = int(min(STATEMENT_S, self.end - _clock()) * 1000)
+        if left < 1:
+            raise OutOfTime()
+        await self.db.execute(LIMIT_SQL, {"ms": str(left)})
+        return await self.db.execute(sql, params or {})
+
+
+def _was_cut(exc) -> bool:
+    """True for OutOfTime, and for a statement the server ended at its time limit (query_canceled)."""
+    todo = [exc]
+    while todo:
+        e = todo.pop()
+        if isinstance(e, OutOfTime) or getattr(e, "sqlstate", None) == "57014":
+            return True
+        todo += [x for x in (getattr(e, "orig", None), getattr(e, "__cause__", None)) if x is not None]
+    return False
+
+
+# The check the next pass begins with. It lives in this process: after a restart the first check begins again.
+_TURN = {"next": None}
+
+
+async def mode_pass(session_factory, state=None, end=None) -> dict:
     """Every mode rule of the revision over every day of its own window. A rule
     judges one mode and runs in one transaction: its statement, the findings
     it names stored, then the removal of its unflagged findings on the same
@@ -128,24 +166,39 @@ async def mode_pass(session_factory, state=None) -> dict:
     finding of an older day stands as last judged until the purge; one with a
     flag, or of a rule this revision does not have, is never removed here.
 
-    evaluated counts the rules judged. A note opens nothing and is stored
-    nowhere: its hits are counted. posts_refused counts the findings whose
-    rule asks for a post."""
-    stats = {"evaluated": 0, "fired": 0, "notes": 0, "removed": 0, "rule_errors": 0, "posts_refused": 0}
+    evaluated counts the rules judged. A rule that was not keeps the findings
+    it had, and is counted as one of three: rule_errors, cut (out of time
+    while it ran), not_run (no time was left to begin it; `end` is the clock's
+    second the step ends). The next pass begins with the first of this one's
+    cut or not run rules that did not begin this one, else with the second:
+    the beginning moves on every time and passes over no waiting rule, so a
+    rule that is cut every time keeps no other from the full time.
+
+    A note opens nothing and is stored nowhere: its hits are counted.
+    posts_refused counts the findings whose rule asks for a post."""
+    stats = {"evaluated": 0, "fired": 0, "notes": 0, "removed": 0, "rule_errors": 0, "cut": 0, "not_run": 0,
+             "posts_refused": 0}
     rs = state.ruleset if state is not None else None
     if rs is None or not rs.mode_rules:
         return stats
+    end = _clock() + STEP_S if end is None else end
     async with session_factory() as db:
-        if await se.setting(db, "seat_evidence_worker") != "1":
+        if await se.setting(_Timed(db, end), "seat_evidence_worker") != "1":
             return {"off": 1}
-    for rule in rs.mode_rules:
+    rules = list(rs.mode_rules)
+    first = next((i for i, r in enumerate(rules) if r.id == _TURN["next"]), 0)
+    order, waiting = rules[first:] + rules[:first], []
+    for rule in order:
+        if end - _clock() < 0.001:
+            stats["not_run"] += 1
+            waiting.append(rule)
+            continue
         async with session_factory() as db:
+            timed = _Timed(db, end)
             try:
-                await db.execute(text("SELECT set_config('statement_timeout', CAST(:ms AS text), true)"),
-                                 {"ms": str(RULE_MS)})
                 sql, binds = rs.mode_statement(rule)
                 binds["days_back"] = rule.sitting[1]["window_days"] - 1
-                rows = (await db.execute(text(sql), binds)).mappings().all()
+                rows = (await timed.execute(text(sql), binds)).mappings().all()
                 items = rs.mode_items(rule, rows)
                 if rule.effect != "flag":
                     stats["evaluated"] += 1
@@ -153,30 +206,42 @@ async def mode_pass(session_factory, state=None) -> dict:
                     continue
                 refused = 0
                 for mode, dedup, game_id, details in items:
-                    fid = await upsert_mode_finding(db, mode, dedup, rule.id, rs.rev, game_id, details)
-                    if await post_mode_finding(db, fid, rs) == "refused":
+                    fid = await upsert_mode_finding(timed, mode, dedup, rule.id, rs.rev, game_id, details)
+                    if await post_mode_finding(timed, fid, rs) == "refused":
                         refused += 1
-                removed = (await db.execute(NOT_PRODUCED, {
+                removed = (await timed.execute(NOT_PRODUCED, {
                     "rid": rule.id, "days_back": binds["days_back"], "produced": [i[1] for i in items]})).rowcount
                 await db.commit()
-            except Exception:                 # noqa: BLE001 -- counted, next rule
+            except Exception as exc:          # noqa: BLE001 -- counted, next rule
                 await db.rollback()
-                stats["rule_errors"] += 1
+                if _was_cut(exc):
+                    stats["cut"] += 1
+                    waiting.append(rule)
+                else:
+                    stats["rule_errors"] += 1
                 continue
         stats["evaluated"] += 1
         stats["fired"] += len(items)
         stats["removed"] += removed
         stats["posts_refused"] += refused
+    _TURN["next"] = ([r for r in waiting if r is not order[0]] or order[1:] or order)[0].id
     return stats
 
 
 async def worker_step(session_factory, state, purge: bool) -> None:
-    """The worker's one call: the pass, the purge when asked, and the line of
+    """The worker's one call: the purge when asked, the pass, and the line of
     both. Whatever fails here is counted by its type and stays here, so the
-    1v1, card, combat and identity passes of the same round never see it."""
+    1v1, card, combat and identity passes of the same round never see it.
+
+    The worker sleeps after a round ends, so this step's time puts off the
+    next round's passes. Its statements take STEP_S at most, all together, the
+    purge's PURGE_S of them; the wait for a database connection and for a
+    commit is outside that bound. The purge, asked for about once a day, comes
+    first: at the end it could be left without time for another day."""
+    end = _clock() + STEP_S
     out = {}
-    for name, step in (("sittings", lambda: mode_pass(session_factory, state)),
-                       ("purge", lambda: mode_purge_pass(session_factory) if purge else None)):
+    for name, step in (("purge", lambda: mode_purge_pass(session_factory, end) if purge else None),
+                       ("sittings", lambda: mode_pass(session_factory, state, end))):
         try:
             job = step()
             out[name] = await job if job is not None else None
@@ -185,15 +250,24 @@ async def worker_step(session_factory, state, purge: bool) -> None:
     print(f"[MODES] sittings={out['sittings']} purge={out['purge']}", flush=True)
 
 
-async def mode_purge_pass(session_factory) -> dict:
+async def mode_purge_pass(session_factory, end=None) -> dict:
     """Retention: a finding of a mode with no flag, a year after it last changed
-    (the 1v1 findings' term). The 1v1 purge leaves these rows alone."""
+    (the 1v1 findings' term). The 1v1 purge leaves these rows alone. {"cut": 1}
+    when its time ended first; nothing is removed then."""
+    end = min(_clock() + PURGE_S, _clock() + STEP_S if end is None else end)
     async with session_factory() as db:
-        if await se.setting(db, "seat_evidence_purge") != "1":
-            return {"off": 1}
-        n = (await db.execute(text(
-            "DELETE FROM seat_evidence_findings WHERE domain = 'mode' AND flag_id IS NULL "
-            "  AND changed_at < now() - make_interval(days => CAST(:d AS int))"),
-            {"d": se.FINDING_RETENTION_DAYS})).rowcount
-        await db.commit()
+        timed = _Timed(db, end)
+        try:
+            if await se.setting(timed, "seat_evidence_purge") != "1":
+                return {"off": 1}
+            n = (await timed.execute(text(
+                "DELETE FROM seat_evidence_findings WHERE domain = 'mode' AND flag_id IS NULL "
+                "  AND changed_at < now() - make_interval(days => CAST(:d AS int))"),
+                {"d": se.FINDING_RETENTION_DAYS})).rowcount
+            await db.commit()
+        except Exception as exc:              # noqa: BLE001 -- only the time limit is an answer here
+            if not _was_cut(exc):
+                raise
+            await db.rollback()
+            return {"cut": 1}
     return {"findings": n}
