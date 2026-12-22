@@ -481,6 +481,7 @@ class _FakeTable:
     def __init__(self, games=1, failing=False, gate=None):
         self.games, self.failing, self.gate = games, failing, gate
         self.asked = self.opened = 0
+        self.sent = []
 
     def __call__(self):
         self.opened += 1
@@ -493,7 +494,10 @@ class _FakeTable:
         return False
 
     async def execute(self, statement):
-        assert str(statement) == main._CARD_OFFER_ALL_SQL
+        self.sent.append(str(statement))
+        if self.sent[-1].startswith("SET LOCAL statement_timeout "):
+            return self
+        assert self.sent[-1] == main._CARD_OFFER_ALL_SQL
         self.asked += 1
         await (self.gate.wait() if self.gate else asyncio.sleep(0))
         if self.failing:
@@ -537,6 +541,29 @@ def test_first_callers_wait_for_one_read(monkeypatch):
         db = _FakeTable()
         await asyncio.gather(*[main._card_offer_totals(db) for _ in range(20)])
         assert db.asked == 20
+    asyncio.run(go())
+
+
+def test_the_read_of_everyone_has_a_limit_of_its_own():
+    """No database. The read holds the lock every other caller waits for, so it
+    may not run without an end."""
+    db = _FakeTable()
+    asyncio.run(main._card_offer_totals(db))
+    assert db.sent == ["SET LOCAL statement_timeout = '15s'", main._CARD_OFFER_ALL_SQL,
+                       "SET LOCAL statement_timeout TO DEFAULT"]
+
+
+def test_pg_the_limit_of_everyones_read_ends_with_it():
+    """The request goes on in the same transaction, under the limit it had."""
+    cf_pg.require_live_pg()
+
+    async def go():
+        async with cf_pg.case("offerhands") as (_c, sm):
+            async with sm() as db:
+                before = (await db.execute(main.text("SHOW statement_timeout"))).scalar()
+                await main._card_offer_totals_read(db)
+                assert before != "15s"
+                assert (await db.execute(main.text("SHOW statement_timeout"))).scalar() == before
     asyncio.run(go())
 
 

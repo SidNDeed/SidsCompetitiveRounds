@@ -15839,9 +15839,8 @@ _CARD_KEPT_RATE_CTE = """
                        FROM unnest(CAST(:offer_cards AS text[]), CAST(:offer_counts AS bigint[]),
                                    CAST(:offer_picks AS bigint[])) AS k(card_name, offered, picked)),""" + _CARD_RATE_CTE
 
-# Everyone's offers and picks by card and by the match's is_ranked. It groups the
-# whole table and so writes temporary files (22 Dec 2026, on the standby: about
-# one second and 42 MB); that is why the figures are kept.
+# Everyone's offers and picks by card and the match's is_ranked. The figures are kept, for
+# it groups the whole table (22 Dec 2026, standby: one second, 42 MB of temporary files).
 _CARD_OFFER_ALL_SQL = f"""
     WITH offer_rows AS (SELECT co.* FROM card_offers co),
     {_CARD_OFFER_HANDS_CTE}
@@ -15864,14 +15863,16 @@ def _card_offer_totals_kept(max_age_s):
 
 
 async def _card_offer_totals_read(db: AsyncSession) -> dict:
-    """Reads everyone's offers and keeps the sums. The caller holds
-    _CARD_OFFER_TOTALS_LOCK. If the read raises, what was kept before stays."""
+    """Reads everyone's offers in at most 15 seconds and keeps the sums; the session goes on under its own limit. The
+    caller holds _CARD_OFFER_TOTALS_LOCK. If the read raises, what was kept before stays."""
     began = time.monotonic()
     totals: dict = {None: {}, "true": {}, "false": {}}
+    await db.execute(text("SET LOCAL statement_timeout = '15s'"))
     for r in (await db.execute(text(_CARD_OFFER_ALL_SQL))).mappings().all():
         for scope in (None, "true" if r["ranked"] else "false"):
             offered, picked = totals[scope].get(r["card_name"], (0, 0))
             totals[scope][r["card_name"]] = (offered + r["offered"], picked + r["picked"])
+    await db.execute(text("SET LOCAL statement_timeout TO DEFAULT"))
     _CARD_OFFER_TOTALS_CACHE["totals"] = (began, totals)
     return totals
 
@@ -15895,11 +15896,10 @@ async def _card_offer_totals(db: AsyncSession) -> dict:
     change it.
 
     Figures younger than _CARD_OFFER_TOTALS_TTL_S are returned as they are.
-    Older ones are returned too, and one task reads new ones behind the
-    callers. Only with nothing kept (after a start), or with figures of
-    _CARD_OFFER_TOTALS_MAX_AGE_S or more, does a caller wait for a read. It
-    looks again under the lock, so callers that wait together cause one read;
-    if that read raises, the next of them reads."""
+    Older ones are returned too, and one task reads new ones behind the callers.
+    Only with nothing kept (after a start), or with figures of _CARD_OFFER_TOTALS_MAX_AGE_S or more, does a caller
+    wait for a read. It looks again under the lock, so callers that wait together cause one read; if that read
+    raises, the next of them reads."""
     fresh = _card_offer_totals_kept(_CARD_OFFER_TOTALS_TTL_S)
     if fresh is not None:
         return fresh
