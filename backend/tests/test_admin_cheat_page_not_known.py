@@ -39,7 +39,7 @@ ic.seat.cad_step_bucket ic.seat.send_cfg_changes ic.seat.fit_photon_ppm ic.seat.
 ic.seat.fit_photon_points ic.seat.fit_photon_span_ms b4.sc.k b4.sc.open b4.pair.slot b4.pair.pick b4.pair.held
 b4.report.picks.self.rec b4.report.picks.self.rep b4.report.picks.meas.rec b4.report.picks.meas.rep
 b5.ctl.press_after_shot rec.b5_vol.contacts rec.b5_vol.contacts_in_own_window b4.hand.dealer_same
-match.refused_figures
+match.refused_figures b3.hm.ratio_pm b3.hm.packages b3.hm.max_ratio_pm b3.hm.hist
 """.split()
 AIM = ["rec.a1sum.%s.%s" % (s, f) for s in ("a1s", "a1p", "a1m", "a1n")
        for f in ("n", "no_sight", "mean", "sd", "size")]
@@ -116,6 +116,10 @@ def test_the_cause_is_said_where_it_is_known():
     assert _said("b1.react.first", None)[0] == "not known (no such moment was seen, or not at an even pace)"
     assert _said("b1.react.err", 3142)[0] == "not known (the aim was not measured, or not at an even pace)"
     assert _said("rec.a3_tot.plain_turn", None)[0] == "not known (no such change, or this record does not hold it)"
+    # a homing figure of a record that lost bullet updates
+    lost = "bullet updates were lost while recording"
+    assert _said("b3.hm.packages", None)[0] == "not known (%s)" % lost
+    assert all(lost in _said("b3.hm." + k, None)[0] for k in ("ratio_pm", "hist", "max_ratio_pm"))
     # these measures' own words give the cause already
     assert _said("rec.tot_o.emit", None)[0] == _said("rec.b5_tot.own_gaps_below_cd", 0)[0] == "not known"
 

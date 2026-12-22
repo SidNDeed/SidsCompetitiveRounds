@@ -1183,6 +1183,11 @@ _NO_READING = (
     ("the block was never sent", None, ("b5.ctl.press",)),
     ("no shot before this block is known for certain", None, ("b5.ctl.press_after_shot",)),
     ("the list of these shots is not complete", None, ("rec.b5_vol.contacts", "rec.b5_vol.contacts_in_own_window")),
+    ("bullet updates were lost while recording", None, ("b3.hm.packages",)),
+    ("bullet updates were lost while recording, or the record's version is not read", None, (
+        "b3.hm.ratio_pm", "b3.hm.hist")),
+    ("no homing bullet was listed, bullet updates were lost while recording, or the list could not be used", None, (
+        "b3.hm.max_ratio_pm",)),
     ("one of its two moments was not recorded", None, (
         "b5.chain.dmg_transit", "b5.chain.hp_to_frame", "b5.chain.decision_to_screen")),
     ("the other record's list of blocks is missing or was cut", None, ("seat.blocks_unrecorded_by_other",)),

@@ -306,7 +306,8 @@ COMBAT_WIRE = {
 # is the layout above exactly, key for key and byte for byte. `marks` names,
 # per loss counter of the `drop` row, the inputs a non-zero count leaves
 # incomplete: a list or histogram key, or `key.part` for one field of a
-# list. `counted` gives three lists their never-trimmed whole-game totals.
+# list (its row for `pack` is replaced where the marks are read, below).
+# `counted` gives three lists their never-trimmed whole-game totals.
 # Pinned by the sha256 of its literal value, as the layout is.
 COMBAT_WIRE_A1 = {
     "caps": {"reaction": 16, "amendment": 32},
@@ -509,7 +510,15 @@ TOTAL_FIELDS = WA["totals"]
 A1_COUNTED = dict(WA["counted"])
 RX_LISTS = WA["reaction_lists"]
 MASK_UNKNOWN = WA["mask_unknown"]
-A1_MARKS = dict(WA["marks"])
+# The marks as this server reads them: the pinned table's, except for a lost package. A
+# package is one update of a bullet's velocity, and the client works out only the turn of a
+# homing bullet from it (SyncRead, DrainPackages). In a client that does not mark the gap the
+# turn after a lost package is measured over the whole gap and comes out too high; in one that
+# does, that turn is missing. The four residual lists the pinned row names come from the hit
+# messages (HitBody, DrainResiduals), which count their own losses in `res`: a lost package
+# takes nothing from them. The row stays in the pinned table and is read nowhere else.
+HOMING_INPUTS = ("p3hm", "p3ht")
+A1_MARKS = dict(WA["marks"], pack=HOMING_INPUTS)
 # `p3top` under the amendment: the mask's lowest value is the never-scanned one.
 P3TOP_AMENDED = tuple((f[0], MASK_UNKNOWN, f[2]) if f[0] == "mask" else f for f in SPEC["p3top"][3])
 # The second revision (section f): the four lists whose amended rows are wider, their
@@ -1744,11 +1753,11 @@ def _noted(d, **extra) -> dict:
 def a1_marks(rec) -> dict:
     """Per input, the counters that leave it incomplete in an amended record
     (an empty dict for any other record): each non-zero loss counter of the
-    `drop` row names the inputs it marks (the pinned `marks`), and a counted
-    list whose listed plus omitted entries differ from its never-trimmed
-    whole-game total is marked by that total's name (for `b5_h` this is the
-    amendment's comparison of the list with its total; a reaction list is
-    counted only while the reaction bit is set)."""
+    `drop` row names the inputs it marks (the pinned `marks`, with the row for
+    `pack` replaced), and a counted list whose listed plus omitted entries
+    differ from its never-trimmed whole-game total is marked by that total's
+    name (for `b5_h` this is the amendment's comparison of the list with its
+    total; a reaction list is counted only while the reaction bit is set)."""
     if rec is None or not amended(rec):
         return {}
     out = {}
@@ -2157,7 +2166,8 @@ def deaths(own_rec, other_rec) -> list:
 RECORD_ROWS = ("tb_tot", "tot_s", "tot_o", "p3n", "p3self", "b5_tot", "r_tot")
 # The four reaction-and-aim sets, in layout order; `a1sum` holds one row per set.
 A1_SETS = tuple(k for k in KEYS if SPEC[k][0] == "hist" and k.startswith("a"))
-# The bullet-path inputs a loss counter can mark (the `b3` view shows their marks).
+# The bullet-path inputs a loss counter can mark (the `b3` view shows their marks,
+# and beside them those of the homing inputs).
 P3_MARKED = ("p3top", "p3dp0", "p3an0", "p3dp1", "p3an1")
 
 
@@ -2289,6 +2299,7 @@ def pair_view(records: list) -> dict:
     for r in records:
         rec = r["rec"]
         seat, other = str(r["seat"]), str(r["other"])
+        lost = _marks_for(rec, HOMING_INPUTS)
         view["points"].append({"seat": seat,
                                "rows": [_point_row(rec, e[TB["pt"]]) for e in rec["tb"]],
                                "omitted": rec["omit"]["tb"], "label": LABEL_SELF})
@@ -2299,10 +2310,11 @@ def pair_view(records: list) -> dict:
                            "homing_top": [_named(e, SPEC["p3ht"][3]) for e in rec["p3ht"]],
                            "homing_hist": list(rec["p3hm"]),
                            "tb_not_run": "trimmed" if rec["omit"]["p3tb"] else None,
-                           "hm_not_run": "trimmed" if rec["omit"]["p3ht"] else None,
+                           "hm_not_run": ("incomplete" if lost else
+                                          "trimmed" if rec["omit"]["p3ht"] else None),
                            "omitted": {k: rec["omit"][k] for k in ("p3top", "p3tb", "p3ht")}})
-        _noted(view["b3"][-1], incomplete={k: v for k, v in a1_marks(rec).items()
-                                           if k.split(".")[0] in P3_MARKED})
+        _noted(view["b3"][-1], incomplete=dict({k: v for k, v in a1_marks(rec).items()
+                                                if k.split(".")[0] in P3_MARKED}, **lost))
         # The reaction lists are NOT-COLLECTED (no rows) unless the reaction
         # bit is set, whatever the lists hold.
         rx = has_rx(rec)
@@ -2648,8 +2660,12 @@ def combat_subjects(view: dict) -> dict:
         add("combat.b3", b)
         for r in b["target_bounces"]:
             add("combat.tbounce", dict(r, measuring_seat=b["measuring_seat"], subject=b["subject"]))
+        # With a package lost the row stays and its two figures are withheld (None): a
+        # check over it is not answered, which is not the same as a game without homing.
+        blank = dict(ratio_pm=None, n=None) if b["hm_not_run"] == "incomplete" else {}
         for r in b["homing_top"]:
-            add("combat.homing", dict(r, measuring_seat=b["measuring_seat"], subject=b["subject"]))
+            add("combat.homing", dict(r, measuring_seat=b["measuring_seat"], subject=b["subject"],
+                                      **blank))
     for x in view["react"]:
         inc = x.get("incomplete", {})
         for account, rows, subject, key in (("self", x["own"], x["seat"], RX_LISTS[0]),
@@ -3431,7 +3447,8 @@ def m_b3_tb_min_gap(ctx, p):
 @cmeasure("b3.hm.max_ratio_pm", "combat.b3", consts=True)
 def m_b3_hm_max_ratio(ctx, p):
     """The largest homing turn ratio (per mille of the code's bound) the
-    measuring seat listed; None when its list was trimmed or is empty."""
+    measuring seat listed; None when its list was trimmed or is empty, or a
+    package was lost."""
     if ctx.row["hm_not_run"] or not _row_consts_ok(ctx, "measuring_seat"):
         return None
     vals = [r["ratio_pm"] for r in ctx.row["homing_top"]]
@@ -3440,7 +3457,9 @@ def m_b3_hm_max_ratio(ctx, p):
 
 @cmeasure("b3.hm.hist", "combat.b3", consts=True)
 def m_b3_hm_hist(ctx, p):
-    if not _row_consts_ok(ctx, "measuring_seat"):
+    """The turns counted by size. None when a package was lost; a trimmed list
+    takes nothing from it (it is never trimmed itself)."""
+    if ctx.row["hm_not_run"] == "incomplete" or not _row_consts_ok(ctx, "measuring_seat"):
         return None
     return ctx.row["homing_hist"]
 

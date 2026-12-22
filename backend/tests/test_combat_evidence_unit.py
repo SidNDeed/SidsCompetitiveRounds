@@ -3023,6 +3023,122 @@ def test_a1_the_never_scanned_mask_joins_no_steering_class_and_marks_are_counted
     assert cm.list_gap(fx.empty_record(), "b5_h") == "uncounted"                     # legacy
 
 
+def _homing_answers(rec):
+    """Every answer read from the homing inputs of a record with one homing bullet."""
+    subs = cm.combat_subjects(cm.pair_view(fx.records(None, rec)))
+    (row,), (b3,), (whole,) = subs["combat.homing"], subs["combat.b3"], subs["combat.record"]
+    m = _measure_fn
+    return {"ratio": m("b3.hm.ratio_pm")(row, None), "packages": m("b3.hm.packages")(row, None),
+            "largest": m("b3.hm.max_ratio_pm")(b3, None), "hist": m("b3.hm.hist")(b3, None),
+            "listed": m("rec.listed")(whole, None)["p3ht"]}
+
+
+def _homing_record(omit_ht=0, **drop):
+    rec = fx.amend(_steer_record(omit_ht=omit_ht)[0], **drop)
+    cm.check_record(rec)
+    return rec
+
+
+def _homing_as_stored():
+    _pid, _s_rel, ratio, n = fx.steering_set()["homing"][0]["entry"]
+    return {"ratio": ratio, "packages": n, "largest": ratio, "hist": [0, 0, 1, 0, 0, 0, 0, 0, 0, 0], "listed": 1}
+
+
+NO_HOMING = dict.fromkeys(("ratio", "packages", "largest", "hist", "listed"))
+
+
+def test_a1_no_lost_package_leaves_the_homing_answers_as_they_were():
+    rec, pinned = _steer_record()
+    want = {"measuring_seat": B, "subject": A, "label": cm.LABEL_MEAS,
+            "counts": {f[0]: 0 for f in cm.SPEC["p3n"][1]}, "top": [],
+            "target_bounces": [cm._named(rec["p3tb"][0], cm.SPEC["p3tb"][3])],
+            "homing_top": [cm._named(rec["p3ht"][0], cm.SPEC["p3ht"][3])],
+            "homing_hist": [0, 0, 1, 0, 0, 0, 0, 0, 0, 0], "tb_not_run": None, "hm_not_run": None,
+            "omitted": {"p3top": 0, "p3tb": 0, "p3ht": 0}}
+    (b3,) = cm.pair_view(fx.records(None, _homing_record()))["b3"]
+    assert json.dumps(b3) == json.dumps(want)
+    assert _homing_answers(_homing_record()) == _homing_as_stored()
+    # another counter of the row takes nothing from the homing figures
+    assert _homing_answers(_homing_record(res=1)) == _homing_as_stored()
+
+
+def test_a1_a_record_without_the_drop_row_answers_as_every_other_figure_of_it_does():
+    rec, _pinned = _steer_record()
+    assert not cm.amended(rec) and cm.DROP_KEY not in rec
+    (b3,) = cm.pair_view(fx.records(None, rec))["b3"]
+    assert b3["hm_not_run"] is None and "incomplete" not in b3
+    assert _homing_answers(rec) == _homing_as_stored()
+
+
+def test_a1_a_lost_package_leaves_the_homing_row_without_a_figure():
+    assert _homing_answers(_homing_record(pack=1)) == NO_HOMING
+    assert _homing_answers(_homing_record(pack=9999999)) == NO_HOMING
+
+
+def test_a1_a_lost_package_in_a_trimmed_record_leaves_no_histogram_either():
+    trimmed = _homing_answers(_homing_record(omit_ht=1))
+    assert trimmed == dict(_homing_as_stored(), largest=None, listed=None)           # control: as before
+    assert _homing_answers(_homing_record(omit_ht=1, pack=1)) == NO_HOMING
+
+
+def test_a1_a_lost_package_is_the_reason_the_view_shows():
+    (b3,) = cm.pair_view(fx.records(None, _homing_record(pack=2)))["b3"]
+    assert b3["hm_not_run"] == "incomplete"
+    assert b3["incomplete"] == {"p3hm": ["pack"], "p3ht": ["pack"]}
+    (both,) = cm.pair_view(fx.records(None, _homing_record(pack=2, mask_unscanned=1)))["b3"]
+    assert both["incomplete"] == {"p3top.mask": ["mask_unscanned"], "p3hm": ["pack"], "p3ht": ["pack"]}
+
+
+def test_a1_a_lost_package_takes_nothing_from_the_residual_lists():
+    residual = ("p3dp0", "p3an0", "p3dp1", "p3an1")
+
+    def meas(**drop):
+        rec = _homing_record(**drop)
+        for i, k in enumerate(residual):
+            rec[k][i] = i + 1
+        (c,) = [c for c in cm.contributions(fx.records(None, rec)) if c["source"] == "meas"]
+        return ({k: c["sums"][k] for k in residual if k in c["sums"]},
+                {k: c["withheld"][k] for k in residual if k in c["withheld"]})
+    whole = meas()
+    assert set(whole[0]) == set(residual) and whole[1] == {}
+    assert meas(pack=3) == whole
+    assert meas(res=1) == ({}, {k: ["res"] for k in residual})                       # control
+    # the pinned table itself is as it was
+    assert dict(cm.WA["marks"])["pack"] == residual
+    assert {k: v for k, v in cm.A1_MARKS.items() if k != "pack"} == {
+        k: v for k, v in cm.WA["marks"] if k != "pack"}
+
+
+ID_TURN, ID_STILL = "r0000c0a1", "r0000c0a2"
+
+
+def test_a1_a_lost_package_is_no_finding_and_no_clean_answer(tmp_path):
+    """Two made-up checks that are each other's opposite: with a package lost
+    neither fires and neither counts as answered."""
+    doc = tk.synthetic_doc()
+    for rid, op in ((ID_TURN, "gt"), (ID_STILL, "le")):
+        doc["rules"].append({"id": rid, "scope": "combat", "subject": "combat.homing", "effect": "flag",
+                             "post": False, "post_since": None,
+                             "when": tk.cmp(tk.M("b3.hm.ratio_pm"), op, tk.V(777)),
+                             "show": [["n", "b3.hm.packages"]], "line": "synthetic {n}"})
+
+    def game(ratio, **drop):
+        rec = _homing_record(**drop)
+        rec["p3ht"][0][cm.IX["p3ht"]["ratio_pm"]] = ratio
+        return fx.records(None, rec)
+    whole, still, lost = game(900), game(20), game(900, pack=1)
+    store, rev = tk.build_revision(tmp_path, doc, tk.quiet_cases() + [
+        {"combat": whole, "fire": [ID_TURN]}, {"combat": still, "fire": [ID_STILL]},
+        {"combat": lost, "fire": []}], name="homing")
+    rs = rr.load_dir(os.path.join(store, "rules-" + rev))
+    tally = {}
+    assert rs.evaluate_combat(whole, None, tally)[1:] == ([ID_TURN], 0)
+    assert {t["answered"] for t in tally.values()} == {1}                            # control
+    tally = {}
+    assert rs.evaluate_combat(lost, None, tally) == ([], [], 0)
+    assert tally == {rid: {"rows": 1, "answered": 0, "broken": 0} for rid in (ID_TURN, ID_STILL)}
+
+
 def test_a1_a_chain_operand_of_minus_one_is_not_run():
     v, s = fx.r_sections_pair()
     (row0,) = [c for c in cm.pair_view(fx.records(v, s))["chains"] if c["victim"] == A][0]["rows"]
