@@ -697,10 +697,19 @@ def test_marking_a_finding_lists_its_admins_build_and_writes_one_log_row(door):
     assert world.ran(ob.OB_ADD_SQL) == [{"shas": [OTHER], "note": "made-up note", "by": A1}]
     assert db.log == ["LOG ROW", "COMMIT"] and r.headers.get("Cache-Control") == "no-store"
     (row,) = db.logged
-    assert (row["a"], row["act"], row["aff"]) == (A1, "own_test_build", [])
+    assert (row["a"], row["act"], row["aff"], row["r"]) == (A1, "own_test_build", [], "made-up note")
     assert json.loads(row["d"]) == {"op": "add", "finding": 4, "builds": 1}
-    for text in (r.text, json.dumps(row, default=str)):
-        assert OTHER not in text and "made-up note" not in text
+    assert OTHER not in r.text and "made-up note" not in r.text and OTHER not in json.dumps(row, default=str)
+
+
+@pytest.mark.parametrize("finding_id,own,op", [("4", "1", "add"), ("1", "0", "remove")])
+@pytest.mark.parametrize("sent,kept", [(dict(note="  made-up note "), "made-up note"), (dict(note="  "), None), ({}, None)])
+def test_the_note_stands_as_the_reason_in_the_moderator_log_both_ways(door, finding_id, own, op, sent, kept):
+    db = door(_three_games())
+    r = _press(finding_id, own, **sent)
+    assert r.status_code == 200 and "made-up note" not in r.text, r.text
+    (row,) = db.logged
+    assert row["r"] == kept and json.loads(row["d"]) == {"op": op, "finding": int(finding_id), "builds": 1}
 
 
 def test_pressing_again_changes_nothing_and_writes_no_row(door):
