@@ -71281,23 +71281,51 @@ async def _ffa_settle_due_windows_for_report(db, report) -> None:
 
 
 _RDM_DUE_WINDOWS_SQL = (
-    "SELECT w.lobby_id, w.game FROM ffa_report_windows w"
+    "SELECT w.lobby_id, w.game, w.settle_after FROM ffa_report_windows w"
     " WHERE w.settled_at IS NULL AND w.settle_after <= CAST(:now AS timestamptz)"
     "   AND (CAST(:lid AS uuid) IS NULL OR w.lobby_id = CAST(:lid AS uuid))"
-    " ORDER BY w.settle_after LIMIT 50")
+    "   AND (CAST(:at AS timestamptz) IS NULL OR (w.settle_after, w.lobby_id, w.game)"
+    "        > (CAST(:at AS timestamptz), CAST(:at_lid AS uuid), CAST(:at_game AS smallint)))"
+    " ORDER BY w.settle_after, w.lobby_id, w.game LIMIT 50")
+# The janitor's pass over the due windows ends after the window that reaches
+# this; the next pass begins behind it (_rdm_due_behind: the place, in the order
+# above, of the last window looked at; None: in front). One process's own
+# memory: a new start begins in front.
+RDM_DUE_PASS_S = 30.0
+_rdm_due_behind = None
 
 
 async def _ffa_settle_due_windows(db, lobby_id=None) -> int:
     """Settle every expired journal window: of one lobby (before a report of it, above) or of
-    all (the janitor), each through _ffa_settle_window. Returns the number settled."""
+    all (the janitor), each through _ffa_settle_window. Returns the number settled.
+
+    A window that does not settle stays where it is, due as before, so both go on behind the
+    last one they looked at, fifty at a time, until none is left. The janitor's pass may end
+    before that (RDM_DUE_PASS_S, or an error) and keeps its place; a pass that finds none behind it leaves
+    the next one to begin in front."""
+    global _rdm_due_behind
+    began = time.monotonic()
     now, _m = await _asm_clock(db)
-    due = (await db.execute(text(_RDM_DUE_WINDOWS_SQL),
-                            {"now": now, "lid": lobby_id})).mappings().all()
-    await db.rollback()
+    behind = _rdm_due_behind if lobby_id is None else None
     done = 0
-    for w in due:
-        if await _ffa_settle_window(db, w["lobby_id"], int(w["game"])):
-            done += 1
+    while True:
+        at, at_lid, at_game = behind or (None, None, None)
+        due = (await db.execute(text(_RDM_DUE_WINDOWS_SQL),
+                                {"now": now, "lid": lobby_id,
+                                 "at": at, "at_lid": at_lid, "at_game": at_game})).mappings().all()
+        await db.rollback()
+        for w in due:
+            if await _ffa_settle_window(db, w["lobby_id"], int(w["game"])):
+                done += 1
+            behind = (w["settle_after"], w["lobby_id"], int(w["game"]))
+            if lobby_id is None:
+                _rdm_due_behind = behind
+                if time.monotonic() - began >= RDM_DUE_PASS_S:
+                    return done
+        if len(due) < 50:
+            break
+    if lobby_id is None:
+        _rdm_due_behind = None
     return done
 
 
