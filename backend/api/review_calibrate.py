@@ -340,6 +340,8 @@ try:
     import card_measures as cm
     import combat_measures as cbm
     import review_rules as rr
+    import identity_clock_measures as icm
+    import review_measures as rm
     import card_evidence as ce
     import combat_evidence as cev
     import identity_clock_evidence as ice
@@ -1408,7 +1410,7 @@ class Tally:
         rules = self._scope("identity")
         for rule in rules:
             self._count(rule, lambda s: s.evaluate_identity(views, regs))
-        self._units(lambda: rr.icm.icm_subjects(views, regs), rules)
+        self._units(lambda: icm.icm_subjects(views, regs), rules)
 
     def _combat(self, records):
         rules = self._scope("combat")
@@ -1425,9 +1427,9 @@ class Tally:
         def subjects():
             # the units review_rules.evaluate_game ranges over (review_rules.py:836-843)
             cache = {}
-            return {"seat": [rr.rm.Ctx(records, i, match, registry, self.rs.params, cache)
+            return {"seat": [rm.Ctx(records, i, match, registry, self.rs.params, cache)
                              for i in range(len(records))],
-                    "game": [rr.rm.Ctx(records, None, match, registry, self.rs.params, cache)]}
+                    "game": [rm.Ctx(records, None, match, registry, self.rs.params, cache)]}
         self._units(subjects, rules)
 
     def _units(self, build, rules):

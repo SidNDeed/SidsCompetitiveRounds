@@ -310,3 +310,59 @@ def test_ru_36_no_stop_writes_the_whole_report_control(monkeypatch, capsys):
     out = capsys.readouterr().out.splitlines()
     assert code == 0 and outside == [] and given_back
     assert len(out) > 1 and out != [rc.cohort_cut_line("stopped")]
+
+
+# -- the binds of a sitting rule's page statement are the names the statement holds -------------------------------
+
+def _sit_step():
+    """A made-up step_ratio specification: 1 for each argument the case does not name."""
+    entry = rc.rm.REGISTRY["sitting.step_ratio"]
+    args = dict({n: 1 for n, _k in entry.args}, filters=[], window_days=9, num="reporter.observed_batches",
+                den="row.duration_s", min_den=60)
+    names = [args[n] for n, k in entry.args if k in ("side", "row", "reporter")]
+    return entry, args, {n: rc.rm.REGISTRY[n] for n in names}
+
+
+@pytest.mark.parametrize("kind", ["rate", "step"])
+def test_a_sitting_statements_binds_are_the_names_it_holds(kind):
+    from types import SimpleNamespace
+
+    import cp_active
+    spec = cp_active.sit_spec(days=9) if kind == "rate" else _sit_step()
+    sql, binds = cp.sitting_games_sql(SimpleNamespace(sitting=spec))
+    lag = rc.rm.CONTRACT_BOUNDS["ready_lag_s"]
+    want = {"window_days": 9, "lag_s": lag} if kind == "rate" else {"window_days": 9, "lag_s": lag, "min_den": 60}
+    assert binds == want, binds
+    built = rc.rm.sitting_binds(spec[0], spec[1])
+    assert set(built) > set(want)                    # the operator's other binds are left out: the statement has none
+    named = set(rc.rr._BIND.findall(sql))
+    assert named == set(want) | {"since", "now", "pid"}, named      # those three are the caller's
+
+
+def test_a_binomial_statement_gets_no_bind_it_does_not_name():
+    """The operator's `z` is a bind of the pass's own statement; the page's holds no :z, so it gets none."""
+    from types import SimpleNamespace
+    entry = rc.rm.REGISTRY["sitting.binomial_vs_own"]
+    args = dict({n: 1 for n, _k in entry.args}, successes="side.shots_hit", trials="side.shots_fired",
+                stratify="side.opponent_ping_avg", edges=[3], strata_label="made_up", filters=[], window_days=9, z=2)
+    # the rule compiler takes these arguments (it refuses a label outside its own form), so a page can hold the rule
+    spec = rc.rr._compile_sitting({"op": entry.name, "args": args}, lambda name, _kind=None: rc.rm.REGISTRY[name])
+    assert spec[:2] == (entry, args)
+    sql, binds = cp.sitting_games_sql(SimpleNamespace(sitting=spec))
+    assert rc.rm.sitting_binds(entry, args)["z"] == 2 and ":z" not in sql
+    assert binds == {"window_days": 9, "lag_s": rc.rm.CONTRACT_BOUNDS["ready_lag_s"]}, binds
+
+
+def test_a_plain_word_of_the_statement_is_no_bind(monkeypatch):
+    """A name is a bind only behind its colon: an operator's bind that the statement holds as a plain word (a table,
+    a type) is left out."""
+    import re
+    from types import SimpleNamespace
+
+    import cp_active
+    real = rc.rm.sitting_binds
+    monkeypatch.setattr(rc.rm, "sitting_binds", lambda entry, args: dict(real(entry, args), matches=1, uuid=2))
+    sql, binds = cp.sitting_games_sql(SimpleNamespace(sitting=cp_active.sit_spec(days=9)))
+    for word in ("matches", "uuid"):         # a word of its own, never behind a colon
+        assert re.search(r"(?<![:\w])%s\b" % word, sql) and not re.search(r":%s\b" % word, sql), word
+    assert binds == {"window_days": 9, "lag_s": rc.rm.CONTRACT_BOUNDS["ready_lag_s"]}, binds

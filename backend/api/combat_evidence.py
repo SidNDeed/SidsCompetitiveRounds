@@ -618,19 +618,21 @@ def combat_record_fault(rec):
         amend = bool(cm.amended(rec))
     except Exception:                         # noqa: BLE001 -- the key the amendment reads
         return "caps"
-    omits = {k for k in cm.KEYS if cm.SPEC.get(k, ("",))[0] == "omit"}
+    omits = {k for k in cm.KEYS if k in cm.SPEC and cm.SPEC[k][0] == "omit"}
 
     def in_order(v):
         order = list(cm.OMIT_KEYS)
         return {k: v[k] for k in order} if isinstance(v, dict) and set(v) == set(order) else v
-    checks = ([(k, (lambda k: lambda v: cm.check_field(k, in_order(v) if k in omits else v, amend))(k))
-               for k in cm.KEYS]
-              + [(k, (lambda k: lambda v: cm.check_amended_field(k, v))(k)) for k in (cm.A1_KEYS if amend else ())])
+    checks = [(k, (lambda k: lambda v: cm.check_field(k, in_order(v) if k in omits else v, amend))(k))
+              for k in cm.KEYS]
+    if amend:
+        checks += [(k, (lambda k: lambda v: cm.check_amended_field(k, v))(k)) for k in cm.A1_KEYS]
 
     def rules(full):
-        for section, needs in (cm.A1_REQUIRES if amend else ()):
-            if full["caps"] & cm.W["caps"][section] and not full["caps"] & cm.W["caps"][needs]:
-                raise cm.Refusal("caps.%s_without_%s" % (section, needs))
+        if amend:
+            for section, needs in cm.A1_REQUIRES:
+                if full["caps"] & cm.W["caps"][section] and not full["caps"] & cm.W["caps"][needs]:
+                    raise cm.Refusal("caps.%s_without_%s" % (section, needs))
     return _sev.stored_fault(rec, checks, purged=PURGED_LISTS, fill={k: [] for k in PURGED_LISTS}, rules=rules)
 
 

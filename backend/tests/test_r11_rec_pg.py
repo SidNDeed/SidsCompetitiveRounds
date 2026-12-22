@@ -579,3 +579,25 @@ def test_r11_cat_window_refusal_reuse_and_partial():
         assert "not frozen" in cw.window_refusal(ok, [], None)
     else:
         assert "differ from the frozen table" in cw.window_refusal(ok, [], None)
+
+
+def test_r11_cat_window_counts_are_of_their_own_sql_files():
+    """The counts say how many files, not which. With the frozen counts, a run over this
+    checkout's own SQL files is taken; the same counts over another pair in the newest one's
+    place (446's for 447's, the same cost) are refused, and so is a run that does not say
+    what it counted over."""
+    names = [n for n in os.listdir(os.path.join(BACKEND, "sql")) if n.endswith(".sql")]
+
+    def refusal(names):
+        numbered = [n for n in names if re.match(r"^\d{3}_", n)]
+        over = cw.counted_over(numbered, [n for n in names if n not in numbered])
+        return cw.window_refusal(dict(whole, counted_over=over), [], None)
+
+    whole = {"active": True, "starts_active": True, "violations": [], "opens": 1,
+             "open_counts": cw.OPEN_COUNTS, "start_counts": cw.START_COUNTS}
+    assert refusal(names) is None
+    newest = max(n for n in names if n[:1].isdigit())[:-len(".sql")]
+    other = [n.replace(newest, "446_review_judged") for n in names]
+    assert len(other) == len(names) and other != names
+    assert "counted over other SQL files" in refusal(other)
+    assert "counted over other SQL files" in cw.window_refusal(whole, [], None)
