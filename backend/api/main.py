@@ -17175,7 +17175,7 @@ async def check_player_registered(steam_id: str, db: AsyncSession = Depends(get_
 async def toggle_ranked(steam_id: str, request: Request, enabled: bool = Query(...),
                         sig: str | None = Query(None),
                         display_name: str | None = Query(None, max_length=64),
-                        name_sig: str | None = Query(None),
+                        name_sig: str | None = Query(None), order: str | None = None, order_sig: str | None = None,
                         db: AsyncSession = Depends(get_db)):
     """Toggle a player's ranked mode on or off. Auto-registers if needed.
     HMAC signs 'toggle-ranked:{steam_id}:{true|false}' (F5: was unauthenticated —
@@ -17190,7 +17190,7 @@ async def toggle_ranked(steam_id: str, request: Request, enabled: bool = Query(.
     before. It can only ever set a name, never clear one. This is the launch
     sync and the first server contact a fresh install makes, so carrying the
     name here is what stops a new player being registered under their raw
-    Steam ID."""
+    Steam ID. `order` and `order_sig`: _ranked_in_order."""
     # MDPL-GATE-REREAD-1 (b): P's deletion key (PLAYER_DELETION_LOCK_CLASS), SHARED, through
     # _player_deletion_key_shared_bounded, as the request's FIRST statement: nothing runs before
     # it (the session check, whose arming backfill can write P's players row, comes after), so
@@ -17236,7 +17236,7 @@ async def toggle_ranked(steam_id: str, request: Request, enabled: bool = Query(.
         _clean = _clean_display_name(display_name, steam_id)
         if _clean and player.deleted_at is None:
             player.display_name = _clean
-
+    enabled = await _ranked_in_order(db, player, enabled, order, order_sig)
     player.ranked_enabled = enabled
     await _mark_mod_seen(db, player, stamp_version=True)
     await db.commit()
@@ -94799,3 +94799,52 @@ def _ovt_played_on(series, games_recorded: int, in_window: bool):
         return False, (f"{beyond} games are recorded beyond the series' score, "
                        f"past the {OVT_SERIES_MAX_GAMES} of one more sitting")
     return True, None
+
+
+# The newest order number taken from each account for the Ranked switch, for each
+# of its last three runs of the client. In memory on purpose: a request that is still
+# waiting here ends with this process, and the api runs one worker. The oldest
+# entry leaves when the list is full; what that costs is today's behaviour.
+_RANKED_ORDERS_MAX = 5000
+_ranked_orders: dict = {}
+
+
+async def _ranked_in_order(db: AsyncSession, player, enabled: bool, order, order_sig) -> bool:
+    """The Ranked setting that holds after this request, judged under the
+    player's row lock, which the caller's commit ends.
+
+    A request whose client gave up on it can still be carried out later, after a
+    newer one. `order` is "<run>:<number>": `run` names one start of the client
+    (8 to 32 characters of 0-9a-f), `number` goes up with each request of that
+    run. A number below the newest one taken from the same run changes nothing,
+    and the answer carries the stored setting. Numbers of two runs are not
+    compared: there the later arrival holds, as it does for a request without an
+    order, or with one whose `order_sig` (over
+    'toggle-ranked-order:{steam_id}:{true|false}:{order}') does not verify.
+
+    The stored value replaces the one read before the wait: the store that
+    follows is left out when it equals the loaded value, so a request that had
+    waited behind another one could otherwise change nothing."""
+    from sqlalchemy.orm.attributes import set_committed_value
+    stored = bool((await db.execute(text(
+        "SELECT ranked_enabled FROM players WHERE id = CAST(:pid AS uuid) FOR NO KEY UPDATE"
+    ), {"pid": str(player.id)})).scalar_one())
+    set_committed_value(player, "ranked_enabled", stored)
+    steam_id = player.steam_id
+    parts = _re.fullmatch(r"([0-9a-f]{8,32}):([1-9][0-9]{0,8})", order or "")
+    if parts is None or not _verify_action_sig(
+            f"toggle-ranked-order:{steam_id}:{str(enabled).lower()}:{order}", order_sig):
+        return enabled
+    run, number = parts.group(1), int(parts.group(2))
+    # the account's last three runs, so that a request of the run before a restart is known too
+    runs = _ranked_orders[steam_id] = _ranked_orders.pop(steam_id, {})
+    newest = runs.pop(run, 0)
+    runs[run] = max(newest, number)
+    if len(runs) > 3:
+        del runs[next(iter(runs))]
+    if len(_ranked_orders) > _RANKED_ORDERS_MAX:
+        del _ranked_orders[next(iter(_ranked_orders))]
+    if number < newest:
+        print(f"[RANKED] request {number} of {steam_id} came after {newest}: nothing changed")
+        return stored
+    return enabled
