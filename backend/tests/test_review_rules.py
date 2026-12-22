@@ -11,6 +11,7 @@ import json
 import os
 import shutil
 import sys
+import types
 
 import pytest
 
@@ -28,6 +29,7 @@ def fresh(monkeypatch, tmp_path):
     """A clean loader state and an empty review root."""
     monkeypatch.setattr(rr, "_STATE", rr.State("absent"))
     monkeypatch.setattr(rr, "_KEY", None)
+    monkeypatch.setattr(rr, "_AGAIN", rr._Again())
     monkeypatch.setattr(rr, "_LOGGED", None)
     root = tmp_path / "root"
     root.mkdir()
@@ -194,6 +196,84 @@ def test_the_deadline_refuses(tmp_path, monkeypatch):
     with pytest.raises(rr.Refused) as e:
         rr.load_dir(rdir)
     assert e.value.cls == "work"
+
+
+# -- a load refused for time or for an unreadable file is tried again ------------------
+
+def _loads(fresh, tmp_path, monkeypatch):
+    """A pointed revision whose loads run on a clock of this test's own.
+    Returns (rev, the clock, the times of the loads)."""
+    rdir, rev = _built(tmp_path)
+    _into_root(fresh, rdir)
+    tk.point(fresh, "rules-" + rev)
+    now, asked, real = [0], [], rr.load_dir
+
+    def load_dir(path):
+        asked.append(now[0])
+        return real(path)
+    monkeypatch.setattr(rr, "load_dir", load_dir)
+    monkeypatch.setattr(rr, "time", types.SimpleNamespace(monotonic=lambda: now[0]))
+    return rev, now, asked
+
+
+def _no_time(monkeypatch):
+    monkeypatch.setitem(rr._BOUNDS, "deadline_s", -1)
+
+
+def _no_file(monkeypatch):
+    def entries(*_a):
+        raise PermissionError("made up")
+    monkeypatch.setattr(rr, "_entries", entries)
+
+
+@pytest.mark.parametrize("cls,cause", [("work", _no_time), ("unreadable", _no_file)])
+def test_a_load_refused_for_time_or_a_file_is_tried_again_a_bounded_number_of_times(
+        fresh, tmp_path, capsys, monkeypatch, cls, cause):
+    _rev, now, asked = _loads(fresh, tmp_path, monkeypatch)
+    most, pause = rr._BOUNDS["tries_max"], rr._BOUNDS["retry_pause_s"]
+    cause(monkeypatch)
+    capsys.readouterr()
+    for _ in range(most * most):
+        assert rr.refresh_rules().word == rr.health_word() == "refused"
+        now[0] += pause // 2
+    assert [b - a for a, b in zip(asked, asked[1:])] == [pause * n for n in range(1, most)]
+    last = ", no further try until the api starts again or the pointer or its target changes"
+    said = ["%s: try %d of %d%s" % (cls, n, most, ", tries again" if n < most else last)
+            for n in range(1, most + 1)]
+    assert rr.current_rules().reason == said[-1]
+    log = [ln for ln in capsys.readouterr().out.splitlines() if ln.startswith("[REVIEW] rules")]
+    assert log == ["[REVIEW] rules: refused (%s)" % s for s in said]
+
+
+@pytest.mark.parametrize("cause", [_no_time, _no_file])
+def test_the_next_try_loads_a_revision_that_was_refused_for_now(fresh, tmp_path, monkeypatch, cause):
+    rev, now, asked = _loads(fresh, tmp_path, monkeypatch)
+    with monkeypatch.context() as m:
+        cause(m)
+        assert rr.refresh_rules().word == "refused"
+    assert rr.refresh_rules().word == "refused" and len(asked) == 1       # not before its pause is over
+    now[0] += rr._BOUNDS["retry_pause_s"]
+    st = rr.refresh_rules()
+    assert (st.word, st.reason) == (rev, None)
+    now[0] += rr._BOUNDS["retry_pause_s"] * rr._BOUNDS["tries_max"]
+    assert rr.refresh_rules() is st and len(asked) == 2                   # loaded: never asked again
+
+
+@pytest.mark.parametrize("cls,detail", [("malformed", "x"), ("digest", "x"), ("stale", "x"),
+                                        ("selftest", "x"), ("work", "selftest work")])
+def test_any_other_refusal_is_loaded_once(fresh, tmp_path, monkeypatch, cls, detail):
+    _rev, now, _asked = _loads(fresh, tmp_path, monkeypatch)
+    loads = []
+
+    def load_dir(path):
+        loads.append(path)
+        raise rr.Refused(cls, detail)
+    monkeypatch.setattr(rr, "load_dir", load_dir)
+    for _ in range(3):
+        st = rr.refresh_rules()
+        assert (st.word, st.reason) == ("refused", cls)
+        now[0] += rr._BOUNDS["retry_pause_s"] * rr._BOUNDS["tries_max"]
+    assert len(loads) == 1
 
 
 def test_the_digest_is_framed_and_injective():
@@ -795,6 +875,17 @@ def test_l5_after_the_purge_aggregates_and_availability_are_always_rendered():
     assert v["unavailable"] == list(rm.UNAVAILABLE_PURGED)
     full = rm.game_view(tk.game(), tk.MATCH, tk.registry_of(tk.game()), None)   # control
     assert full["lists"] == "present" and full["unavailable"] == []
+
+
+def test_a_drift_of_fewer_than_two_points_reads_none_in_the_admin_view():
+    g = tk.game()
+    rate = g[1]["rec"]["drift"][0]
+    keys = ("a_sees_b_cppm", "b_sees_a_cppm", "sum_cppm")
+    v = rm.game_view(g, tk.MATCH, tk.registry_of(g), None)["drift"]
+    assert [v[x] for x in keys] == [rate, rate, rate + rate]       # control: both lines were measured
+    g[0]["rec"]["drift"] = [0, 1, 0]
+    v = rm.game_view(g, tk.MATCH, tk.registry_of(g), None)["drift"]
+    assert [v[x] for x in keys] == [None, rate, None]
 
 
 def test_l6_a_one_sided_game_states_the_old_seat_build_as_unknown():

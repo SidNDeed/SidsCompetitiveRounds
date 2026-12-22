@@ -579,13 +579,16 @@ def m_age_excess(ctx, p):
     return _record_age(ctx)["excess_ms"] if ctx.two else None
 
 
-def _drift_rate(ctx, i):
-    """The drift one record measured; None without both records, and None when
-    fewer than two points gave no line (the rate then reads 0)."""
-    if not ctx.two:
-        return None
-    rate, points, _jumps = ctx.records[i]["rec"]["drift"]
+def _drift_of(rec):
+    """The drift one record measured; None when fewer than two points gave no
+    line (the rate then reads 0)."""
+    rate, points, _jumps = rec["drift"]
     return rate if points - 1 > 0 else None
+
+
+def _drift_rate(ctx, i):
+    """_drift_of one record of the game; None without both records."""
+    return _drift_of(ctx.records[i]["rec"]) if ctx.two else None
 
 
 @measure("game.drift_first", "game")
@@ -1092,8 +1095,9 @@ def game_view(records: list, match, registry, params) -> dict:
             view["age_sum"] = s
             if s["sum_median"] is not None:
                 l_hat = s["sum_median"] // 2
-        ra, rb = a["drift"][0], b["drift"][0]
-        view["drift"] = {"a_sees_b_cppm": ra, "b_sees_a_cppm": rb, "sum_cppm": ra + rb,
+        ra, rb = _drift_of(a), _drift_of(b)
+        view["drift"] = {"a_sees_b_cppm": ra, "b_sees_a_cppm": rb,
+                         "sum_cppm": None if ra is None or rb is None else ra + rb,
                          "sign": "positive = the measured seat's stamp clock runs fast"}
     view["case_table"] = []
     for i, victim_r in enumerate(records):

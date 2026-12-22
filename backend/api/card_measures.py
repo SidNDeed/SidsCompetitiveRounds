@@ -972,6 +972,12 @@ def _locally_rejected(census, name, held, gl, earlier):
     return _rejects_local(census, cand, held, gl)
 
 
+def _stated_twice(rf, key):
+    """Whether a record states the hand of one dealer, phase and deal more than
+    once: which of them the other record holds cannot be told, so it is no pair."""
+    return sum(1 for e in rf.rec["hd"] if (rf.player(e[2]), e[0], e[1]) == key) - 1 > 0
+
+
 def card_view(records, registry, series_sc=None, weights=None, report=None) -> dict:
     """Every row the card rules and the admin read see for one game: hands,
     phases, records, pairs of hands, the game. `records` are dicts with
@@ -1015,7 +1021,8 @@ def card_view(records, registry, series_sc=None, weights=None, report=None) -> d
         paired, unpaired = 0, 0
         for key in sorted(set(ha) | set(hb), key=str):
             x, y = ha.get(key), hb.get(key)
-            if x is None or y is None or x[1]["vid"] < 0 or x[1]["vid"] != y[1]["vid"]:
+            if (x is None or y is None or x[1]["vid"] < 0 or x[1]["vid"] != y[1]["vid"]
+                    or _stated_twice(a, key) or _stated_twice(b, key)):
                 unpaired += 1
                 continue
             paired += 1

@@ -63,7 +63,7 @@ CONTRACT_BOUNDS = {
     "pred_depth_max": 6,
     "cases_max": 256,
     "work_max": 200000,
-    "deadline_s": 10,
+    "deadline_s": 10, "tries_max": 9, "retry_pause_s": 120,
     "line_max": 400,
     "places_default": 3,
     "round_places": 4,
@@ -146,9 +146,14 @@ def _framed(domain: bytes, files: dict) -> str:
     return h.hexdigest()
 
 
+class RefusedForNow(Refused):
+    """A refusal that says nothing about the revision: the time ran out, or a
+    file could not be read. refresh_rules asks the same load again later."""
+
+
 def _check_time(deadline):
     if time.monotonic() > deadline:
-        raise Refused("work", "deadline")
+        raise RefusedForNow("work", "deadline")
 
 
 def _entries(path: str, deadline: float, plan: list):
@@ -223,18 +228,18 @@ def _open_nofollow(path: str) -> int:
         try:
             return os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         except OSError as e:
-            raise Refused("unreadable", type(e).__name__)
+            raise RefusedForNow("unreadable", type(e).__name__)
     if os.name != "nt" or _K32 is None:
         raise Refused("platform", "no non-following open on this platform")
     h = _K32.CreateFileW(path, _NT["read"], _NT["share"], None, _NT["existing"],
                          _NT["no_follow"], None)
     if h is None or h == wintypes.HANDLE(-1).value:
-        raise Refused("unreadable", "OSError")
+        raise RefusedForNow("unreadable", "OSError")
     try:
         buf = ctypes.create_unicode_buffer(_NT["buffer"])
         n = _K32.GetFinalPathNameByHandleW(h, buf, _NT["buffer"], 0)
         if n == 0 or n >= _NT["buffer"]:
-            raise Refused("unreadable", "final path")
+            raise RefusedForNow("unreadable", "final path")
         if not _nt_final(path, buf.value):
             raise Refused("inventory", "final path")
         fd = msvcrt.open_osfhandle(h, os.O_RDONLY | os.O_BINARY)
@@ -266,7 +271,7 @@ def _read_verified(path: str, ident: tuple, size: int, cap: int) -> bytes:
             left -= len(b)
         data = b"".join(chunks)
     except OSError as e:
-        raise Refused("unreadable", type(e).__name__)
+        raise RefusedForNow("unreadable", type(e).__name__)
     finally:
         os.close(fd)
     if len(data) > cap or len(data) != size:
@@ -284,7 +289,7 @@ def _inventory(rdir: str, deadline: float) -> dict:
     try:
         st = os.lstat(rdir)
     except OSError as e:
-        raise Refused("unreadable", type(e).__name__)
+        raise RefusedForNow("unreadable", type(e).__name__)
     if stat.S_ISLNK(st.st_mode) or _reparse(st) or not stat.S_ISDIR(st.st_mode):
         raise Refused("inventory", "not a directory")
     plan = []
@@ -312,7 +317,7 @@ def _inventory(rdir: str, deadline: float) -> dict:
             else:
                 raise Refused("inventory", "unexpected entry")
     except OSError as e:
-        raise Refused("unreadable", type(e).__name__)
+        raise RefusedForNow("unreadable", type(e).__name__)
     plan.sort()
     if sum(p[2] for p in plan) > _BOUNDS["total_bytes_max"]:
         raise Refused("inventory", "aggregate bytes")
@@ -1423,7 +1428,7 @@ def _code_files(names, api_dir=None) -> dict:
                 with open(path, "rb") as f:
                     raw = f.read(_BOUNDS["rules_bytes_max"] + 1)
             except OSError as e:
-                raise Refused("unreadable", "code file " + type(e).__name__)
+                raise RefusedForNow("unreadable", "code file " + type(e).__name__)
         else:
             mod, raw = rb.LOADED.get(stem, (None, b""))
             if mod is None or sys.modules.get(stem) is not mod:
@@ -1575,8 +1580,37 @@ class State:
         self.reason = reason
 
 
+class _Again:
+    """The loads of one pointer target that were refused for now: how many,
+    and when the target is loaded again. Each pause is longer than the one
+    before. After the last try none is planned and the refusal stands, as
+    every other refusal does from the start."""
+
+    def __init__(self):
+        self.tries_done = 0
+        self.next_try = None
+
+    def try_again(self) -> bool:
+        """Whether the target is to be loaded again now; yes once per try."""
+        due = self.next_try is not None and time.monotonic() >= self.next_try
+        if due:
+            self.next_try = None
+        return due
+
+    def refused(self, cls) -> str:
+        """One more load refused for now: the reason, with the count of tries."""
+        self.tries_done += 1
+        if self.tries_done < _BOUNDS["tries_max"]:
+            self.next_try = time.monotonic() + _BOUNDS["retry_pause_s"] * self.tries_done
+        return "%s: try %d of %d%s" % (
+            cls, self.tries_done, _BOUNDS["tries_max"],
+            ", no further try until the api starts again or the pointer or its target changes"
+            if self.next_try is None else ", tries again")
+
+
 _STATE = State("absent")
 _KEY = None
+_AGAIN = _Again()
 _LOCK = threading.Lock()
 _LOGGED = None
 
@@ -1642,14 +1676,18 @@ def _pointer_key(base) -> tuple:
 def refresh_rules() -> State:
     """Re-read the pointer; when it or its target changed, validate the new
     target completely and publish the outcome in one assignment. A load in
-    progress elsewhere answers the state already published."""
-    global _STATE, _KEY
+    progress elsewhere answers the state already published. A target refused
+    for now is loaded again, by the same checks, when its next try is due
+    (_Again); any other refusal stands until the pointer or its target changes."""
+    global _STATE, _KEY, _AGAIN
     if not _LOCK.acquire(blocking=False):
         return _STATE
     try:
         base = rules_root()
         key, target = _pointer_key(base)
-        if key == _KEY:
+        if key != _KEY:
+            _AGAIN = _Again()
+        elif not _AGAIN.try_again():
             return _STATE
         if key == ("absent",):
             new = State("absent")
@@ -1659,6 +1697,8 @@ def refresh_rules() -> State:
             try:
                 rs = load_dir(os.path.join(base, target))
                 new = State(rs.rev, rs)
+            except RefusedForNow as e:
+                new = State("refused", reason=_AGAIN.refused(e.cls))
             except Refused as e:
                 new = State("refused", reason=e.cls)
             except Exception as e:            # noqa: BLE001 -- any other failure refuses

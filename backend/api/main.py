@@ -5006,14 +5006,14 @@ async def review_worker_pass(session_factory, purge: bool):
     and use it for the whole pass, attach and evaluate games, run the sitting
     rules, purge when asked, and print the pass lines. With no valid revision
     it attaches records to matches and purges, evaluates nothing and opens
-    nothing; the pass line then names the word (absent or refused)."""
+    nothing; the pass line then names the word and a refusal's reason."""
     state = await asyncio.to_thread(_review_rules.refresh_rules)
     games = await _sev.games_pass(session_factory, state)
     sittings = await _sev.sitting_pass(session_factory, state)
     purged = await _sev.purge_pass(session_factory) if purge else None
     identity = await _ice.ice_games_pass(session_factory, state)
     identity_purged = await _ice.ice_purge_pass(session_factory) if purge else None
-    print(_review_pass_line(state.word, games, sittings), flush=True)
+    print(_review_pass_line(f"{state.word} ({state.reason})" if state.reason else state.word, games, sittings), flush=True)
     print(f"[SEAT-EVIDENCE] games={games} sittings={sittings} purge={purged}", flush=True)
     print(f"[IDENTITY-CLOCK] games={identity} purge={identity_purged}", flush=True)
     # The card pass, then the combat pass: the same published state, their own transactions per game.

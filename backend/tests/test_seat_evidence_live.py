@@ -670,9 +670,10 @@ def test_a4_an_actually_unreadable_revision_is_refused_everywhere_and_changes_no
         return readable, st, again, word, log, before, after, g, s, control
     readable, st, again, word, log, before, after, g, s, control = live.run(go())
     assert readable is False                                      # the file really was unreadable
-    assert (st.word, st.reason) == ("refused", "unreadable") and again is st
+    said = "unreadable: try 1 of %d, tries again" % rr._BOUNDS["tries_max"]
+    assert (st.word, st.reason) == ("refused", said) and again is st
     assert word == "refused"
-    assert log == ["[REVIEW] rules: refused (unreadable)"]        # logged once, class only
+    assert log == ["[REVIEW] rules: refused (%s)" % said]         # logged once, class and count only
     assert before == after and g["evaluated"] == 0 and s["evaluated"] == 0
     assert control[1][1] > control[0][1]                          # the negative control
 

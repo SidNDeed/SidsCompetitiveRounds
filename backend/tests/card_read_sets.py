@@ -1496,7 +1496,9 @@ class Analysis:
             out = set()
             for x in self.ev(base, fn, site, scopes):
                 if x.startswith("E:"):
-                    out |= self._entry_whole(x[2:])     # a slice of an entry moves its positions
+                    # a slice of an entry from its front leaves every position where it was; any other moves them
+                    front = sl.lower is None and sl.step is None
+                    out |= {x} if front else self._entry_whole(x[2:])
                 elif x in (REC, OMIT, AGG, SELF) or x in KEYED or x == DD:
                     raise Unsupported("slice of a record-derived structure (%s) at line %d" % (x, node.lineno))
                 else:

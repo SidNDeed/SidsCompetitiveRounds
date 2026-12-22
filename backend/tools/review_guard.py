@@ -234,6 +234,7 @@ PINNED = {
         "files_max": 64, "total_bytes_max": 16777216, "rules_bytes_max": 1048576,
         "selftest_bytes_max": 4194304, "data_bytes_max": 8388608, "rules_max": 200,
         "pred_depth_max": 6, "cases_max": 256, "work_max": 200000, "deadline_s": 10,
+        "tries_max": 9, "retry_pause_s": 120,      # a load refused for time or an unreadable file, tried again
         "line_max": 400, "places_default": 3, "round_places": 4, "render_items_max": 6,
         "id_hex": 8, "rev_hex": 12, "nonce_bytes": 16, "digest_hex": 64, "data_name_max": 40,
         "pointer_bytes_max": 64, "frame_bytes": 8, "format": 1},

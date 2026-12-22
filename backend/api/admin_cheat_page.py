@@ -2757,7 +2757,16 @@ async def build_overview(db, now=None):
     elif rules["state"] == "absent":
         summary = "This server has no rule set loaded right now."
     else:
-        summary = "This server could not load the rule set (%s)." % (reason or "refused")
+        # a refused rule set takes the place of the one loaded before it, so no check runs in either case
+        said = reason or "refused"
+        if said.endswith(", tries again"):
+            rest = "The server tries again by itself."
+        elif said == "pointer":
+            rest = "They stay off until the server's pointer names a rule set it can read."
+        else:
+            rest = "They stay off at least until the api starts again or a changed rule set is put in place."
+        summary = ("The checks are NOT running: this server could not load the rule set (%s). %s"
+                   % (said.partition(",")[0], rest))
     days = BOUNDS["OVERVIEW_DAYS"]
     rules_by_id = {r.id: r for r in rs.rules} if loaded else {}
     cut = set()

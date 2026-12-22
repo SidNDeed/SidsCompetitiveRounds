@@ -453,13 +453,17 @@ def _branch_sites(co):
 
 def _numbered(codes, measured):
     """Every site of the measured functions with its identity (function,
-    line, n): n numbers the sites of one line of one function in code
-    order."""
-    nth = {}
+    line, n): the line is counted within the function (its `def` is line 0),
+    so an edit elsewhere in the module moves none; n numbers the sites of
+    one line of one function in code order."""
+    nth, first = {}, {}
+    for c, fname in codes.items():
+        first[fname] = min(first.get(fname, c.co_firstlineno), c.co_firstlineno)
     for c, fname in sorted(codes.items(), key=lambda kv: (kv[1], kv[0].co_firstlineno, kv[0].co_name)):
         if fname not in measured:
             continue
-        for offset, line, arms, nxt, ins in _branch_sites(c):
+        for offset, at, arms, nxt, ins in _branch_sites(c):
+            line = None if at is None else at - first[fname]
             n = nth[(fname, line)] = nth.get((fname, line), 0) + 1
             yield fname, line, n, c, offset, arms, nxt, ins
 

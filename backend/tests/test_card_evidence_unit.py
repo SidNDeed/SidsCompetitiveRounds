@@ -586,6 +586,18 @@ def test_two_records_pair_by_dealer_phase_deal_and_view():
     assert v["game"]["b4.pair.n"] == 3 and v["game"]["b4.pair.unpair"] == 1
 
 
+@pytest.mark.parametrize("side", (0, 1))
+def test_a_hand_one_record_states_twice_is_no_pair(side):
+    """Which of the two hands the other record holds cannot be told."""
+    full = k.fixture_record("full_game")
+    recs = [full, k.mirror(full)]
+    recs[side]["hd"].insert(1, copy.deepcopy(recs[side]["hd"][1]))
+    v = k.view([("a", "b", recs[0]), ("b", "a", recs[1])])
+    twice = tuple(full["hd"][1][:2])
+    assert v["game"]["b4.pair.n"] == 3 and v["game"]["b4.pair.unpair"] == 1
+    assert twice not in {(m["o"], m["k"]) for _r, m in v["pairs"]}
+
+
 def test_coverage_is_paired_only_when_both_records_name_each_other():
     full = k.fixture_record("full_game")
     c = k.fixture_census("full_game")
@@ -1167,7 +1179,10 @@ def test_m1_the_analysis_sees_a_new_read_the_catalog_lacks():
     edits = (('"b4.hand.phase": f["o"]', '"b4.hand.phase": len(sl)', "b4.hand.phase", "sl"),
              ('_bits(f["src"], len(f["sl"]))', '_bits(f["src"], len(f["sp"]))', "b4.sc.norule", "sp"),
              ('"b4.rec.index": rf.i', '"b4.rec.index": len(rec["ap"])', "b4.rec.index", "ap"),
-             ('"b4.ph.role": w', '"b4.ph.role": w if not rf.first_lost else -1', "b4.ph.role", "first"),
+             ('"b4.ph.role": None if w < 0 else w', '"b4.ph.role": None if w < 0 or rf.first_lost else w',
+              "b4.ph.role", "first"),
+             # a slice of a hand entry that is not one from its front: positions no longer hold
+             ('hn = e[:WIDTH["hd"]]', 'hn = e[0:WIDTH["hd"]]', "b4.hand.phase", "sl"),
              # a control decision over a stated omission count
              ('    if series_sc is None or rule < 0:', '    if series_sc is None or rule < 0 or not rf.ph_ok:',
               "b4.sc.rule", "ph"))

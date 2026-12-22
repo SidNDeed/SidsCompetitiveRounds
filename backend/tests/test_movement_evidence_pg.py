@@ -625,8 +625,9 @@ def test_a_pass_that_is_held_up_ends_and_the_step_behind_it_runs(live, monkeypat
                        (main._mode, ("worker_step",)), (main._tatt, ("worker_step",))):
         for name in names:
             monkeypatch.setattr(mod, name, step(mod.__name__ + "." + name))
-    monkeypatch.setattr(main._review_rules, "refresh_rules", lambda: types.SimpleNamespace(word="absent"))
-    monkeypatch.setattr(main, "_review_pass_line", lambda *_args: "")
+    refused = types.SimpleNamespace(word="refused", reason="work: try 1 of 9, tries again")
+    monkeypatch.setattr(main._review_rules, "refresh_rules", lambda: refused)
+    monkeypatch.setattr(main, "_review_pass_line", lambda word, *_args: "pass line: " + word)
     monkeypatch.setattr(mve, "MVE_PASS_LOCK", lock)
     monkeypatch.setattr(mve, "MVE_PASS_STATEMENT", statement)
 
@@ -639,7 +640,9 @@ def test_a_pass_that_is_held_up_ends_and_the_step_behind_it_runs(live, monkeypat
                 await holder.rollback()
     live.run(go())
     assert ran[-2:] == ["mode_evidence.worker_step", "team_attach.worker_step"]
-    assert "[MOVEMENT-EVIDENCE] {'error': " in capsys.readouterr().out
+    printed = capsys.readouterr().out
+    assert "[MOVEMENT-EVIDENCE] {'error': " in printed
+    assert "pass line: refused (work: try 1 of 9, tries again)" in printed    # the pass names a refusal's reason
     assert set(live.run(mve.mve_retention_pass(live.sm, True))) == {"attached", "lists", "expired"}
 
 
