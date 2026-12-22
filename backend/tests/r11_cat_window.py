@@ -258,23 +258,29 @@ ENV_ALLOWED = {"PGCLIENTENCODING": "UTF8"}
 # 1211 -> 1215, record 453 -> 454, run 404 -> 405, test_zz 43 -> 44; every
 # other count is unchanged. Computed from the cost rule and measured on a
 # seat at teardown, 22 Dec.
+# Then 448_admin_roster_test_account.sql and its rollback file, neither with a
+# d2_seed prerequisite and neither with a resume file: a pair at 447's cost (one
+# run, one record and one test_zz start, four _connect opens). So _connect
+# 1215 -> 1219, record 454 -> 455, run 405 -> 406, test_zz 44 -> 45; every other
+# count is unchanged. Computed from the cost rule and measured on a seat at
+# teardown, 22 Dec.
 # Then 472_cheat_modes.sql and its rollback file (2v2 and FFA findings),
 # neither with a d2_seed prerequisite (SEEDS names no 472 file) and neither
 # with a resume file: the numbered file at 401's cost (one run start, one
 # record start, two _connect opens) and the rollback file at rollback_401's
-# (one test_zz start, two _connect opens). So _connect 1215 -> 1219, record
-# 454 -> 455, run 405 -> 406, test_zz 44 -> 45; every other count is
+# (one test_zz start, two _connect opens). So _connect 1219 -> 1223, record
+# 455 -> 456, run 406 -> 407, test_zz 45 -> 46; every other count is
 # unchanged. Computed from the cost rule, not measured on a seat yet.
 OPEN_COUNTS = {
-    "_admin": 315, "_clone_with_oid": 2, "_connect": 1219, "_fetchval": 6, "_orm": 1,
+    "_admin": 315, "_clone_with_oid": 2, "_connect": 1223, "_fetchval": 6, "_orm": 1,
     "_probe_problems": 2, "_r10_authid_reading": 1, "_r10_inplace_bound": 1,
     "_r10_outside_across_drop": 2, "_r10_routes": 1, "_r10_settings": 2, "_r9_databases": 1,
     "_template_problem": 3, "_whoami": 3}
 START_COUNTS = {
-    "_apply_tail": 2, "_blobs": 1, "_build": 1, "_build.<locals>.record": 455,
-    "_build.<locals>.run": 406, "_git": 2, "_route_run": 56,
+    "_apply_tail": 2, "_blobs": 1, "_build": 1, "_build.<locals>.record": 456,
+    "_build.<locals>.run": 407, "_git": 2, "_route_run": 56,
     "test_migrations_are_applied_from_the_object_store": 2,
-    "test_zz_rollback_and_resume_files_do_not_change_mail_inbox_rev": 45}
+    "test_zz_rollback_and_resume_files_do_not_change_mail_inbox_rev": 46}
 # What the two tables were counted over: the .sql files of backend/sql at the
 # run's revision (the harness's _files: the checkout's HEAD, or D2_SQL_REV), by
 # how many there are, by the newest numbered file with the files of its number,
@@ -283,8 +289,8 @@ START_COUNTS = {
 # 447's). A batch that adds a file writes this beside its counts; the refusal
 # prints the run's own.
 COUNTED_OVER = {
-    "files": 451, "newest": ["472_cheat_modes.sql", "rollback_472_cheat_modes.sql"],
-    "names_sha256": "2fdf0a14969d1b5759086ffe615f7ea6a89831eb0a2184efd47ca351768fb114"}
+    "files": 453, "newest": ["472_cheat_modes.sql", "rollback_472_cheat_modes.sql"],
+    "names_sha256": "521677d52126a938d7cb85f308eb08fe62895cc7a36837425ebc63362e3a2e8d"}
 
 REUSE_REFUSAL = ("D2_REUSE_DB is set: the chain was not built in this run, so the run is not "
                  "one the packet cites (ruling FOUR-R11-A17 (g))")
