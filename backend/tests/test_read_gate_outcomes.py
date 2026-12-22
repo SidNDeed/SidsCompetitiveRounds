@@ -914,7 +914,7 @@ def test_mod_version_without_advert_for_older_clients(env, sent):
 def test_mod_version_advert_for_1410_and_later(env, sent):
     env.stub.mode_row = "log"
     body = _get(env, "/api/v1/mod-version", version=sent).json()
-    assert set(body) == MOD_VERSION_KEYS | {"read_gate", "read_gate_open"}, body
+    assert set(body) == MOD_VERSION_KEYS | {"read_gate", "read_gate_open", "leave_seen_ago"}, body
     assert body["read_gate"] == "log"
     assert body["read_gate_open"] == read_gate.ungated_templates(main.app.routes)
 
