@@ -899,8 +899,9 @@ fd AS (SELECT su.*, gx.n, gx.last_mid, gx.seat FROM su JOIN gx ON gx.x = su.x AN
         WHERE gx.n >= CAST(:min_games AS int) AND su.aa >= CAST(:min_trials AS int)
           AND su.short > 1 AND su.short >= CAST(:min_opponents AS int)
           AND su.z <= CAST(:z AS float)),
+jg AS (SELECT DISTINCT x, d, mid FROM jr),
 ns AS (SELECT a.x, a.d, array_agg(DISTINCT CAST(b.x AS varchar)) others
-         FROM jr a JOIN jr b ON b.mid = a.mid AND b.x <> a.x
+         FROM jg a JOIN jg b ON b.mid = a.mid AND b.x <> a.x
          JOIN fd ON fd.x = b.x AND fd.d = b.d GROUP BY a.x, a.d),
 nd AS (SELECT fd.*, ns.others FROM fd LEFT JOIN ns ON ns.x = fd.x AND ns.d = fd.d)
 SELECT x subject, d, n games, opponents, short, aa trials, ss successes, ex expected, z, seat, last_mid,
