@@ -6136,9 +6136,9 @@ async def queue_cleanup_loop():
                             -- expiry, dead-lock/dispersed closes), which
                             -- unlocks these rows for the next tick.
                             WHERE (q.last_polled < NOW() - INTERVAL '60 minutes'
-                                   -- Aug 9 queue audit: searching rows at 75s
-                                   -- (janitor-driven twin of the poll-driven
-                                   -- prune — see the ovt sweep's note above).
+                                   -- Aug 9 queue audit: searching rows at 75s.
+                                   -- The only prune of a silent search: the
+                                   -- FFA poll sweeps nobody else's row.
                                    OR (q.status = 'searching'
                                        AND q.last_polled < NOW() - INTERVAL '75 seconds'))
                               AND NOT (q.status = 'ready_join'
@@ -69452,18 +69452,15 @@ async def _ffa_attach_asm_notice(db, steam_id, out):
     if not isinstance(out, dict):
         return out
     try:
-        pid = (await db.execute(text("SELECT id FROM players WHERE steam_id = :sid"),
-                                {"sid": steam_id})).scalar()
-        if pid is None:
-            return out
         row = (await db.execute(text(
             "SELECT s.lobby_id, l.reformed_to, l.short_started_at"
             "  FROM ffa_assembly_seats s JOIN ffa_lobbies l ON l.id = s.lobby_id"
-            " WHERE s.player_id = :pid AND s.verdict = 'excluded'"
+            " WHERE s.player_id = (SELECT id FROM players WHERE steam_id = :sid)"
+            "   AND s.verdict = 'excluded'"
             "   AND s.notice_seen_at IS NULL"
             "   AND s.verdict_at > NOW() - make_interval(mins => CAST(:w AS integer))"
             " ORDER BY s.verdict_at DESC LIMIT 1"),
-            {"pid": pid, "w": ASM_NOTICE_WINDOW_MIN})).mappings().first()
+            {"sid": steam_id, "w": ASM_NOTICE_WINDOW_MIN})).mappings().first()
     except Exception as ex:
         await _asm_rollback(db)
         print(f"[FFA-ASM] notice read failed: {type(ex).__name__}")
@@ -71208,27 +71205,22 @@ async def _ffa_queue_poll_inner(steam_id: str, request: Request, db: AsyncSessio
     locked = await _lock_group_snapshot(db, "ffa_queue", steam_id)
     if locked is None:
         return {"status": "not_in_queue", "queue_count": 0}
-    me = (await db.execute(text(
-        "SELECT * FROM ffa_queue WHERE steam_id = :sid"
-    ), {"sid": steam_id})).mappings().first()
+    await _assert_no_service_subject(
+        db, affected_player_ids=[locked["player_id"]], affected_steam_ids=[steam_id])
+    # The heartbeat and the caller's row in one statement: the group lock
+    # above holds that row, so nothing changes it between the two.
+    me = (await db.execute(
+        text("UPDATE ffa_queue SET last_polled = NOW() WHERE player_id = :pid RETURNING *"),
+        {"pid": locked["player_id"]},
+    )).mappings().first()
     if me is None:
         await db.commit()
         return {"status": "not_in_queue", "queue_count": 0}
-    await _assert_no_service_subject(
-        db, affected_player_ids=[me["player_id"]], affected_steam_ids=[steam_id])
-    await db.execute(
-        text("UPDATE ffa_queue SET last_polled = NOW() WHERE player_id = :pid"),
-        {"pid": me["player_id"]},
-    )
 
-    # Ghost prune (75s survives a backend redeploy) — same shape and
-    # SKIP LOCKED reasoning as the ovt poll.
-    await db.execute(text("""
-        DELETE FROM ffa_queue WHERE player_id IN (
-            SELECT player_id FROM ffa_queue
-             WHERE status = 'searching' AND last_polled < NOW() - INTERVAL '75 seconds'
-             FOR UPDATE SKIP LOCKED)
-    """))
+    # This poll sweeps nobody else's row. A searching row whose client has
+    # been silent for 75s goes in queue_cleanup_loop, each minute, whether or
+    # not anybody polls; until then no lock takes it (_FFA_CANDIDATE_SQL reads
+    # rows polled within 10s) and no count below includes it.
     # No prune by the age of matched_at. That is the time the LOBBY was
     # locked, so in a sitting of more than three hours it is old for every
     # seat at once, and any other player's poll deleted the rows of a game
@@ -71610,9 +71602,9 @@ async def _ffa_queue_poll_inner(steam_id: str, request: Request, db: AsyncSessio
         return await _ffa_poll_locked_payload(db, me["series_id"], steam_id)
 
     # A1 phase 1 -- COMMIT the independent preflight before forming. The
-    # presence touch, the last_polled heartbeat, the ghost/husk prunes and the
-    # ping-map refresh are maintenance this poll owes whether or not it locks a
-    # lobby. Committing also releases the caller's own row lock, which the
+    # presence touch, the last_polled heartbeat and the ping-map refresh are
+    # maintenance this poll owes whether or not it locks a lobby.
+    # Committing also releases the caller's own row lock, which the
     # barrier below requires: the roster contains identities we do not hold.
     await db.commit()
 
@@ -71626,21 +71618,22 @@ async def _ffa_queue_poll_inner(steam_id: str, request: Request, db: AsyncSessio
     rows = (await db.execute(
         text(_FFA_CANDIDATE_SQL),
         dict(_cand_binds, only=None))).mappings().all()
-    fresh_count = (await db.execute(text(
-        "SELECT COUNT(*) FROM ffa_queue WHERE status = 'searching'"
-        "   AND last_polled > NOW() - INTERVAL '75 seconds'"
-        "   AND NOT (steam_id = ANY(CAST(:service_ids AS text[])))"
-    ), {"service_ids": sorted(SPECTATE_BROADCAST_STEAM_IDS)})).scalar() or 0
-
+    # Two counts, one statement, so both are of the same rows: `fresh` is what
+    # the player is told, `pool` drives the gather window.
+    #
     # Authoritative pool size: PLAIN count. It deliberately disagrees with
     # len(rows), which is capped by the mode's LIMIT and excludes banned,
     # service and already-committed seats -- the pool is what the player is
     # waiting in, not what this poll is allowed to lock (re-review find 4).
-    pool10 = (await db.execute(text(
-        "SELECT COUNT(*) FROM ffa_queue WHERE status = 'searching'"
-        "   AND last_polled > NOW() - INTERVAL '10 seconds'"
+    _counts = (await db.execute(text(
+        "SELECT COUNT(*) AS fresh,"
+        "       COUNT(*) FILTER (WHERE last_polled > NOW() - INTERVAL '10 seconds') AS pool"
+        "  FROM ffa_queue WHERE status = 'searching'"
+        "   AND last_polled > NOW() - INTERVAL '75 seconds'"
         "   AND NOT (steam_id = ANY(CAST(:service_ids AS text[])))"
-    ), {"service_ids": sorted(SPECTATE_BROADCAST_STEAM_IDS)})).scalar() or 0
+    ), {"service_ids": sorted(SPECTATE_BROADCAST_STEAM_IDS)})).mappings().first()
+    fresh_count = int(_counts["fresh"])
+    pool10 = int(_counts["pool"])
     if pool10 < FFA_MIN_PLAYERS:
         # Pool genuinely below the minimum — the gather window restarts when
         # it next reaches 3 (module state, see the FFA_GATHER constants).

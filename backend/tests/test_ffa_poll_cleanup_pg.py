@@ -434,3 +434,144 @@ def test_one_refused_1v2_series_does_not_stop_the_others(monkeypatch):
                 "SELECT count(*) FROM ovt_queue WHERE series_id = $1", gid)
             assert left == (3 if kept else 0)
     q.run(monkeypatch, body)
+
+
+# -- 3: fewer statements in the poll ------------------------------------------
+
+async def open_lobby(env):
+    lob = await env.lobby(3, t=5.0, gated=False)
+    await env.conn.execute("DELETE FROM ffa_assembly_seats WHERE lobby_id = $1", lob.lid)
+    await env.set_lobby(lob, status="open")
+    await env.conn.execute(
+        "UPDATE ffa_queue SET status = 'lobby', slot = NULL, matched_at = NULL,"
+        "  room_name = NULL, room_region = NULL WHERE series_id = $1", lob.lid)
+    return lob.sids[0]
+
+
+async def locked_lobby(env):
+    lob = await env.lobby(3, t=5.0, gated=False)
+    await env.conn.execute("DELETE FROM ffa_assembly_seats WHERE lobby_id = $1", lob.lid)
+    return lob.sids[0]
+
+
+async def one_search(env):
+    return (await searcher(env))[1]
+
+
+# What one poll sends, without the session check (three more in production)
+# and with the service account's id cached. Before this change: 15, 26, 29.
+@pytest.mark.parametrize("shape, status, sent", [
+    (one_search, "searching", 10),
+    (open_lobby, "lobby", 22),
+    (locked_lobby, "ready_join", 25)])
+def test_the_statements_of_one_poll(monkeypatch, shape, status, sent):
+    async def body(env):
+        sid = await shape(env)
+        await poll_as(env, sid)                       # fills the service id cache
+        with Raw(env) as raw:
+            a = await poll_as(env, sid)
+        assert a["status"] == status, a
+        print("POLL", status, len(raw.statements))
+        for s in raw.statements:
+            print("   ", s[:110])
+        assert not [s for s in raw.statements if s.startswith("DELETE FROM ffa_queue")]
+        assert len(raw.statements) == sent, len(raw.statements)
+        # The locks stay: the caller's identity, his row, and the lobby's.
+        assert sum("pg_advisory_xact_lock" in s for s in raw.statements) == \
+            (1 if status == "searching" else 3)
+        assert sum(s.startswith("SELECT 1 FROM ffa_queue") and s.endswith("FOR UPDATE")
+                   for s in raw.statements) == (1 if status == "searching" else 3)
+        assert sum(s.startswith("SELECT 1 FROM ffa_lobbies") and s.endswith("FOR UPDATE")
+                   for s in raw.statements) == (0 if status == "searching" else 1)
+    q.run(monkeypatch, body)
+
+
+async def filled(env):
+    """The caller, two others polled 30 and 60 s ago, one silent for 90 s and
+    a service account polled just now. Returns the caller's steam id."""
+    _p, caller = await searcher(env)
+    for ago in (30, 60, 90):
+        await searcher(env, polled_s=ago)
+    _p, service = await searcher(env)
+    env.mp.setattr(main, "SPECTATE_BROADCAST_STEAM_IDS", {service})
+    return caller
+
+
+def test_the_answer_of_a_search_is_as_before(monkeypatch):
+    """Control, green before and after: the whole answer on one filled queue,
+    written out. The silent one and the service account are not counted."""
+    async def body(env):
+        a = await poll_as(env, await filled(env))
+        assert a.body == {"status": "searching", "queue_count": 3, "players_needed": 3,
+                          "gather_seconds_left": -1}, a
+    q.run(monkeypatch, body)
+
+
+async def gather_after(env, fn=None):
+    """The gather window's start after a poll of `filled`, from a window that
+    stood open: only the caller was heard within 10 s, so it closes."""
+    sid = await filled(env)
+    if fn is not None:
+        env.mp.setattr(main, "_ffa_queue_poll_inner", fn)
+        fn.__globals__["_ffa_gather_started_mono"] = env.mono - 5
+    env.mp.setattr(main, "_ffa_gather_started_mono", env.mono - 5)
+    await poll_as(env, sid)
+    return (fn.__globals__ if fn is not None else vars(main))["_ffa_gather_started_mono"]
+
+
+def test_the_gather_window_reads_the_ten_second_pool(monkeypatch):
+    async def body(env):
+        assert await gather_after(env) is None
+    q.run(monkeypatch, body)
+
+
+def test_mutant_the_pool_counted_at_75_seconds_is_red(monkeypatch):
+    async def body(env):
+        fn = q.mutant(main._ffa_queue_poll_inner, "INTERVAL '10 seconds') AS pool",
+                      "INTERVAL '75 seconds') AS pool")
+        got = await gather_after(env, fn)
+        print("RED pool-at-75", got)
+        assert got is not None
+    q.run(monkeypatch, body)
+
+
+def test_a_silent_search_waits_for_the_janitor(monkeypatch):
+    """A poll leaves the silent row alone and does not count it; the next
+    pass takes it, and leaves the one that still polls."""
+    async def body(env):
+        silent, _sid = await searcher(env, polled_s=90)
+        caller, sid = await searcher(env)
+        a = await poll_as(env, sid)
+        assert a["queue_count"] == 1, a
+
+        async def standing():
+            return {r[0] for r in await env.conn.fetch(
+                "SELECT player_id FROM ffa_queue WHERE player_id = ANY($1::uuid[])",
+                [silent, caller])}
+        assert await standing() == {silent, caller}
+        await q.tick(env, main.queue_cleanup_loop)
+        assert await standing() == {caller}
+    q.run(monkeypatch, body)
+
+
+def test_the_heartbeat_is_written_and_a_service_account_writes_none(monkeypatch):
+    """Control, green before and after: the poll moves the caller's
+    last_polled; the service account's is refused before the write."""
+    async def body(env):
+        pid, sid = await searcher(env, polled_s=8)
+
+        async def age():
+            return await env.conn.fetchval(
+                "SELECT EXTRACT(EPOCH FROM clock_timestamp() - last_polled)::float8"
+                " FROM ffa_queue WHERE player_id = $1", pid)
+        assert await age() >= 8
+        await poll_as(env, sid)
+        assert await age() < 8
+        await env.conn.execute(
+            "UPDATE ffa_queue SET last_polled = clock_timestamp() - interval '8 seconds'"
+            " WHERE player_id = $1", pid)
+        env.mp.setattr(main, "SPECTATE_BROADCAST_STEAM_IDS", {sid})
+        a = await env.poll(None, 0, steam_id=sid)
+        assert (a.status, a.body) == (403, "service_account_forbidden"), a
+        assert await age() >= 8
+    q.run(monkeypatch, body)

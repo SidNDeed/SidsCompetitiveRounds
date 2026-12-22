@@ -831,7 +831,8 @@ _NOTICE_SET = ('        out["asm_notice"] = {"lobby_id": str(row["lobby_id"]), "
                '    return out\n')
 _NOTICE_SQL = ('            "SELECT s.lobby_id, l.reformed_to, l.short_started_at"\n'
                '            "  FROM ffa_assembly_seats s JOIN ffa_lobbies l ON l.id = s.lobby_id"\n'
-               '            " WHERE s.player_id = :pid AND s.verdict = \'excluded\'"\n'
+               '            " WHERE s.player_id = (SELECT id FROM players WHERE steam_id = :sid)"\n'
+               '            "   AND s.verdict = \'excluded\'"\n'
                '            "   AND s.notice_seen_at IS NULL"\n'
                '            "   AND s.verdict_at > NOW() - make_interval(mins => CAST(:w AS integer))"\n'
                '            " ORDER BY s.verdict_at DESC LIMIT 1"),\n')
@@ -843,8 +844,9 @@ row("S29", "test_s29_the_notice", [
       E(MAIN, _NOTICE_SET, _NOTICE_SET.replace(
           "    return out\n",
           '        await db.execute(text("UPDATE ffa_assembly_seats SET notice_seen_at = NOW()"\n'
-          '                              " WHERE lobby_id = :l AND player_id = :p"),\n'
-          '                         {"l": row["lobby_id"], "p": pid})\n'
+          '                              " WHERE lobby_id = :l AND player_id ="\n'
+          '                              " (SELECT id FROM players WHERE steam_id = :p)"),\n'
+          '                         {"l": row["lobby_id"], "p": steam_id})\n'
           '        await db.commit()\n'
           '    return out\n'))),
 ], T("cte_read",
@@ -852,7 +854,8 @@ row("S29", "test_s29_the_notice", [
        '            "WITH cand AS ("\n'
        '            "SELECT s.lobby_id, l.reformed_to, l.short_started_at, s.verdict_at"\n'
        '            "  FROM ffa_assembly_seats s JOIN ffa_lobbies l ON l.id = s.lobby_id"\n'
-       '            " WHERE s.player_id = :pid AND s.verdict = \'excluded\'"\n'
+       '            " WHERE s.player_id = (SELECT id FROM players WHERE steam_id = :sid)"\n'
+       '            "   AND s.verdict = \'excluded\'"\n'
        '            "   AND s.notice_seen_at IS NULL"\n'
        '            "   AND s.verdict_at > NOW() - make_interval(mins => CAST(:w AS integer)))"\n'
        '            " SELECT lobby_id, reformed_to, short_started_at FROM cand"\n'
