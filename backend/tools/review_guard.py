@@ -246,7 +246,7 @@ PINNED = {
     ("review_rules", "EXIT_USAGE"): 2,
     ("seat_evidence", "GAME_EXPIRY_DAYS"): 14,
     ("seat_evidence", "GAMES_PER_PASS"): 500,
-    ("seat_evidence", "FAILED_KEPT"): 2000,
+    ("seat_evidence", "FAILED_KEPT_DAYS"): 7,
     ("seat_evidence", "DETAILS_MAX_BYTES"): 2048,
     # the time a judging may wait for a held row and one of its statements may run
     ("seat_evidence", "JUDGING_LOCK_MS"): 5000,

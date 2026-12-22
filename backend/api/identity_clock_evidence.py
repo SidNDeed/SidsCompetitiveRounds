@@ -505,16 +505,17 @@ _ICE_CANDIDATES = text(
     "  LEFT JOIN identity_clock_games g ON g.stable_game_key = e.stable_game_key "
     "   AND g.pair_lo = LEAST(e.seat_player_id, e.other_player_id) "
     "   AND g.pair_hi = GREATEST(e.seat_player_id, e.other_player_id) "
+    "  LEFT JOIN unnest(CAST(:fk AS text[]), CAST(:ft AS timestamptz[])) AS u(k, t) "
+    "    ON u.k = CAST(e.stable_game_key AS text) "
+    "            || '|' || CAST(LEAST(e.seat_player_id, e.other_player_id) AS text) "
+    "            || '|' || CAST(GREATEST(e.seat_player_id, e.other_player_id) AS text) "
     " WHERE g.finalized_at IS NULL "
     "    OR (CAST(:rev AS varchar) IS NOT NULL "
     "        AND g.evaluated_rev IS DISTINCT FROM CAST(:rev AS varchar) "
     "        AND e.lists_purged_at IS NULL) "
     " GROUP BY e.stable_game_key, LEAST(e.seat_player_id, e.other_player_id), "
     "          GREATEST(e.seat_player_id, e.other_player_id) "
-    " ORDER BY array_position(CAST(:failed AS text[]), CAST(e.stable_game_key AS text) "
-    "            || '|' || CAST(LEAST(e.seat_player_id, e.other_player_id) AS text) "
-    "            || '|' || CAST(GREATEST(e.seat_player_id, e.other_player_id) AS text)) NULLS FIRST, "
-    "          min(g.processed_at) NULLS FIRST, rx LIMIT CAST(:lim AS int)")
+    " ORDER BY GREATEST(min(g.processed_at), min(u.t)) NULLS FIRST, rx LIMIT CAST(:lim AS int)")
 
 
 async def ice_fit_for(db, seat_id, proc) -> tuple:
@@ -676,15 +677,15 @@ async def ice_evaluate_one(db, key: str, lo, hi, regs, rs) -> tuple:
 async def ice_games_pass(session_factory, state=None, limit: int = ICE_GAMES_PER_PASS) -> dict:
     """Identity games waiting for work, each in its own transaction so one bad
     game cannot hold back the rest. `state` is review_rules' published state. A
-    game whose visit failed stands behind the others in the next pass (seat_evidence.failed_games)."""
+    visit that failed sends its game to the end of the queue like any other
+    (seat_evidence.failed_games)."""
     rs = state.ruleset if state is not None else None
     stats = {"evaluated": 0, "fired": 0, "rule_errors": 0}
     async with session_factory() as db:
         if await ice_setting(db, "identity_clock_evidence_worker") != "1":
             return {"off": 1}
-        cands = (await db.execute(_ICE_CANDIDATES, {"lim": limit,
-                                                    "rev": rs.rev if rs else None,
-                                                    "failed": se.failed_games("identity")})).all()
+        cands = (await db.execute(_ICE_CANDIDATES, dict(se.failed_games("identity"), lim=limit,
+                                                        rev=rs.rev if rs else None))).all()
         regs = await ice_registries(db)
     for key, lo, hi, _rx in cands:
         async with session_factory() as db:

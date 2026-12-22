@@ -64,7 +64,7 @@ LIST_RETENTION_DAYS = 120
 COMPAT_RETENTION_DAYS = 365
 FINDING_RETENTION_DAYS = 365
 GAMES_PER_PASS = 500           # a scheduling bound: everything left is taken by a later pass
-FAILED_KEPT = 2000             # the keys of failed games a lane remembers: more than one pass takes
+FAILED_KEPT_DAYS = 7           # the time of a failed visit is remembered this long (failed_games)
 SITTING_PASS_EVERY_S = 0       # the sitting rules run at most this often in a process; 0: in every worker pass
 SWITCHES = ("seat_evidence_accept", "seat_evidence_worker", "seat_evidence_purge")
 JUDGING_LOCK_MS = 5000         # a judging waits this long for a row or a table that another session holds
@@ -935,43 +935,64 @@ async def _registry(db) -> set:
     return {(r[0], r[1], r[2], r[3]) for r in rows}
 
 
-# The games of a lane whose last visit failed, the newest failure last: a visit
-# that fails is rolled back, so the game's row keeps no time of it and would
-# stand first in every pass. The next pass asks for these games behind all
-# others. This orders the tries and does not bound them, nothing is stored, and
-# no reader sees it. A visit that ends without an error takes its game out.
-# A game that is no candidate any more (its records are purged) goes by the cap
-# alone (FAILED_KEPT), the oldest failure first.
-_FAILED_GAMES = {"seat": {}, "combat": {}, "identity": {}}
+# The games of a lane whose last visit failed, each with the time of that visit:
+# lane -> key -> time. A visit that ends writes its time on the game's row
+# (processed_at). One that fails is rolled back and leaves no time there, so its
+# game would stand first in every pass; its time is kept here. The candidate
+# query orders by the later of the two (failed_games), so there is one queue and
+# every visit, ended or failed, sends its game to the end of it. Nothing is
+# stored and no reader sees it.
+# There is no cap by count: a key pushed out would stand first again and could
+# keep the others out. What bounds the memory is that a game has one entry at
+# most, and that an entry goes when a visit ends or when it is FAILED_KEPT_DAYS
+# old. That age is safe: a game that still waits for work has been visited again
+# long before (failed_games says when), so an entry of that age is of a game that
+# waits no more, its records purged; and if the worker was off that long, its
+# games stand first once, as after a restart. Twenty-five thousand entries take
+# about seven megabytes here and are about four in the query's binds.
+_FAILED_GAMES = {}
 
 
-def failed_games(lane) -> list:
-    """The keys "stable key|lower id|higher id" for the candidate query, the
-    oldest failure first. They live in this process: after a restart the order
-    begins anew, no game is lost, and every failed one is asked for again. What
-    that costs: failing games can fill the first pass after a restart, each of
-    them once; then they stand behind the others again. A key that left by the
-    cap is an ordinary candidate in the same way until it fails again."""
-    return list(_FAILED_GAMES[lane])
+def failed_games(lane) -> dict:
+    """The two binds of a lane's candidate query: the keys (their parts as text,
+    joined by a bar) and the time of each one's failed visit. A key stands there
+    once, so joining them adds no row.
+
+    GUARANTEED, in one process with the worker on: a game that waits for work is
+    visited again after at most N / GAMES_PER_PASS passes, rounded up, where N is
+    the number of games that wait for work at any time until then, itself
+    included, because each other game can stand before it once and then stands
+    behind it. A restart forgets these times: each failed game may then stand
+    before the others once more, and none is lost.
+
+    The times here are this process's and processed_at is the database's, two
+    readings of one host's clock. Were they some seconds apart, a game's place
+    would move by the games visited in those seconds, and nothing else: the times
+    are compared for the order and for the age, and decide no result."""
+    kept = _FAILED_GAMES.setdefault(lane, {})
+    oldest = datetime.now(timezone.utc) - timedelta(days=FAILED_KEPT_DAYS)
+    for key in [k for k, at in kept.items() if at < oldest]:
+        del kept[key]
+    return {"fk": list(kept), "ft": list(kept.values())}
 
 
-def visit_ended(lane, key, lo, hi) -> None:
-    _FAILED_GAMES[lane].pop("%s|%s|%s" % (key, lo, hi), None)
+def visit_ended(lane, *key) -> None:
+    """A visit of the game ended, or its failure was recorded on the game's row."""
+    _FAILED_GAMES.setdefault(lane, {}).pop("|".join(str(part) for part in key), None)
 
 
-def visit_failed(lane, key, lo, hi) -> None:
-    visit_ended(lane, key, lo, hi)
-    kept = _FAILED_GAMES[lane]
-    kept["%s|%s|%s" % (key, lo, hi)] = None
-    for old in list(kept)[:-FAILED_KEPT]:
-        del kept[old]
+def visit_failed(lane, *key) -> None:
+    """A visit of the game failed and its row has no time of it. `key` is what
+    the lane's candidate query puts together, part by part."""
+    _FAILED_GAMES.setdefault(lane, {})["|".join(str(part) for part in key)] = datetime.now(timezone.utc)
 
 
-# Games waiting for work, least recently processed first; those in :failed
-# (failed_games) stand behind all others, in its order. With a revision
-# loaded: every game not yet final, and every final game still holding its
-# lists whose last evaluation was under another revision. With none: only
-# games not yet attached to their match (attachment continues; nothing is
+# Games waiting for work, the one visited longest ago first, whether that visit
+# ended (processed_at) or failed (:fk and :ft, failed_games); GREATEST passes
+# over a time that is missing, and a game never visited stands before all. With
+# a revision loaded: every game not yet final, and every final game still
+# holding its lists whose last evaluation was under another revision. With none:
+# only games not yet attached to their match (attachment continues; nothing is
 # evaluated).
 _CANDIDATES = text(
     "SELECT e.stable_game_key k, LEAST(e.seat_player_id, e.other_player_id) lo, "
@@ -980,15 +1001,16 @@ _CANDIDATES = text(
     "  LEFT JOIN seat_evidence_games g ON g.stable_game_key = e.stable_game_key "
     "   AND g.pair_lo = LEAST(e.seat_player_id, e.other_player_id) "
     "   AND g.pair_hi = GREATEST(e.seat_player_id, e.other_player_id) "
+    "  LEFT JOIN unnest(CAST(:fk AS text[]), CAST(:ft AS timestamptz[])) AS u(k, t) "
+    "    ON u.k = CAST(e.stable_game_key AS text) "
+    "            || '|' || CAST(LEAST(e.seat_player_id, e.other_player_id) AS text) "
+    "            || '|' || CAST(GREATEST(e.seat_player_id, e.other_player_id) AS text) "
     " WHERE (CAST(:rev AS varchar) IS NULL AND g.finalized_at IS NULL AND g.match_id IS NULL) "
     "    OR (CAST(:rev AS varchar) IS NOT NULL AND (g.finalized_at IS NULL "
     "        OR (g.evaluated_rev IS DISTINCT FROM CAST(:rev AS varchar) AND e.lists_purged_at IS NULL))) "
     " GROUP BY e.stable_game_key, LEAST(e.seat_player_id, e.other_player_id), "
     "          GREATEST(e.seat_player_id, e.other_player_id) "
-    " ORDER BY array_position(CAST(:failed AS text[]), CAST(e.stable_game_key AS text) "
-    "            || '|' || CAST(LEAST(e.seat_player_id, e.other_player_id) AS text) "
-    "            || '|' || CAST(GREATEST(e.seat_player_id, e.other_player_id) AS text)) NULLS FIRST, "
-    "          min(g.processed_at) NULLS FIRST, rx LIMIT CAST(:lim AS int)")
+    " ORDER BY GREATEST(min(g.processed_at), min(u.t)) NULLS FIRST, rx LIMIT CAST(:lim AS int)")
 
 
 def attached_records(rows, match) -> tuple:
@@ -1121,16 +1143,15 @@ def _has_lists(rec) -> bool:
 async def games_pass(session_factory, state=None, limit: int = GAMES_PER_PASS) -> dict:
     """Games waiting for work, each in its own transaction so one bad game
     cannot hold back the rest. `state` is review_rules' published state; its
-    ruleset is None unless a revision is loaded. A game whose visit failed
-    stands behind the others in the next pass (failed_games)."""
+    ruleset is None unless a revision is loaded. A visit that failed sends its
+    game to the end of the queue like any other (failed_games)."""
     rs = state.ruleset if state is not None else None
     stats = {"evaluated": 0, "fired": 0, "rule_errors": 0}
     async with session_factory() as db:
         if await setting(db, "seat_evidence_worker") != "1":
             return {"off": 1}
-        cands = (await db.execute(_CANDIDATES, {"lim": limit,
-                                                "rev": rs.rev if rs else None,
-                                                "failed": failed_games("seat")})).all()
+        cands = (await db.execute(_CANDIDATES, dict(failed_games("seat"), lim=limit,
+                                                    rev=rs.rev if rs else None))).all()
         registry = await _registry(db)
     for key, lo, hi, _rx in cands:
         async with session_factory() as db:

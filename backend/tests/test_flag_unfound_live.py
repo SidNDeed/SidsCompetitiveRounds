@@ -497,7 +497,7 @@ def test_a_held_finding_costs_the_pass_one_game(live, pair, monkeypatch):  # noq
         monkeypatch.setattr(se, "_CANDIDATES", text(
             "SELECT stable_game_key, pair_lo, pair_hi, now() FROM seat_evidence_games "
             "WHERE stable_game_key IN ('%s', '%s') AND CAST(:rev AS varchar) IS NOT NULL "
-            "AND CAST(:failed AS text[]) IS NOT NULL "
+            "AND CAST(:fk AS text[]) IS NOT NULL AND CAST(:ft AS timestamptz[]) IS NOT NULL "
             "ORDER BY stable_game_key = '%s' DESC LIMIT CAST(:lim AS int)" % (k1, k2, k1)))
         state = types.SimpleNamespace(ruleset=_RS(REVS[1]))
         got = await _while_held(sm, f1["id"], lambda: se.games_pass(sm, state))
@@ -519,10 +519,9 @@ GAMES = {"seat": "seat_evidence_games", "identity": "identity_clock_games", "com
 
 @pytest.fixture
 def fresh(monkeypatch):
-    """Each lane's list of failed games as a new process has it; called, it is emptied again."""
+    """The memory of failed visits as a new process has it; called, it is emptied again."""
     def empty():
-        for lane in LANES:
-            monkeypatch.setitem(se._FAILED_GAMES, lane, {})
+        monkeypatch.setattr(se, "_FAILED_GAMES", {})
     empty()
     return empty
 
@@ -531,11 +530,11 @@ async def _switched_on(*_a, **_k):
     return "1"
 
 
-async def _first_games(sm, lane, lo, hi, days):
-    """Two games nobody judged, received `days` days ago and one day less: older than every other one of
-    the lane, so they are the first two of a pass."""
+async def _first_games(sm, lane, lo, hi, days, n=2):
+    """`n` games nobody judged, received `days` days ago and each one a day later than the one before: older
+    than every other one of the lane, so they are the first of a pass, in this order."""
     keys = []
-    for ago in (days, days - 1):
+    for ago in range(days, days - n, -1):
         key, _mid, _room = await _game(sm, lane, lo, hi)
         await _exec(sm, "UPDATE %s SET received_at = now() - make_interval(days => CAST(:d AS int)) "
                         "WHERE stable_game_key = :k" % TABLE[lane], d=ago, k=key)
@@ -543,16 +542,28 @@ async def _first_games(sm, lane, lo, hi, days):
     return keys
 
 
+async def _waiting(sm, lane):
+    """How many games of the lane wait for work under the made-up rule set."""
+    query = {"seat": se._CANDIDATES, "identity": ice._ICE_CANDIDATES, "combat": cbe._CANDIDATES}[lane]
+    async with sm() as db:
+        return len((await db.execute(query, dict(se.failed_games(lane), lim=100000, rev=REVS[1]))).all())
+
+
 def _made_up_visits(monkeypatch, lane):
-    """The lane's pass with a made-up visit: a function that runs a pass of `limit` games and returns the
-    keys it asked for, and the set of the keys whose visit fails."""
+    """The lane's pass with a made-up visit that ends as an unfinished game's does: it writes the visit's time
+    and the game goes on waiting for work. Returned: a function that runs a pass of `limit` games and returns
+    the keys it asked for, and the set of the keys whose visit fails."""
     mod, setting, visit, games_pass = PASS[lane]
     asked, failing = [], set()
 
-    async def made_up(_db, key, *_a):
+    async def made_up(db, key, lo, hi, *_a):
         asked.append(key)
         if key in failing:
             raise ValueError("made up")
+        await db.execute(text(
+            "INSERT INTO %s (stable_game_key, pair_lo, pair_hi, processed_at) VALUES (:k, :lo, :hi, now()) "
+            "ON CONFLICT (stable_game_key, pair_lo, pair_hi) DO UPDATE SET processed_at = now()" % GAMES[lane]),
+            {"k": key, "lo": lo, "hi": hi})
         return "made_up", 0, 0, False
 
     async def round_of(sm, limit):
@@ -564,36 +575,65 @@ def _made_up_visits(monkeypatch, lane):
     return round_of, failing
 
 
-def test_a_failed_game_goes_to_the_end_and_leaves_by_a_visit_that_ended_or_by_the_cap(fresh, monkeypatch):
-    assert se.FAILED_KEPT > max(se.GAMES_PER_PASS, cbe.GAMES_PER_PASS, ice.ICE_GAMES_PER_PASS)
-    monkeypatch.setattr(se, "FAILED_KEPT", 3)
-    for lane in LANES:
-        for key in "abca":                                  # a fails again: behind b and c now
-            se.visit_failed(lane, key, 1, 2)
-        assert se.failed_games(lane) == ["b|1|2", "c|1|2", "a|1|2"], lane
-        se.visit_failed(lane, "d", 1, 2)                    # over the cap: the oldest failure leaves
-        assert se.failed_games(lane) == ["c|1|2", "a|1|2", "d|1|2"], lane
-        for key in "ab":                                    # b is not in the list: nothing happens
-            se.visit_ended(lane, key, 1, 2)
-        assert se.failed_games(lane) == ["c|1|2", "d|1|2"], lane
+def test_the_time_of_a_failed_visit_is_kept_until_a_visit_ends_or_it_is_too_old(fresh):
+    def kept(lane):
+        binds = se.failed_games(lane)
+        assert set(binds) == {"fk", "ft"} and len(binds["fk"]) == len(binds["ft"])
+        return dict(zip(binds["fk"], binds["ft"]))
+    now, day = datetime.now(timezone.utc), timedelta(days=1)
+    assert kept("made up") == {}                            # a lane nobody has named before
+    for n in range(3000):                                   # no cap by count
+        se.visit_failed("made up", n)
+    se.visit_failed("made up", "a", 1, 2), se.visit_failed("another", "a", 1, 2)
+    assert len(kept("made up")) == 3001 and list(kept("another")) == ["a|1|2"]
+    times = se._FAILED_GAMES["made up"]
+    times["0"] = times["1"] = now - se.FAILED_KEPT_DAYS * day + timedelta(minutes=5)
+    times["2"] = now - se.FAILED_KEPT_DAYS * day - timedelta(minutes=5)
+    se.visit_failed("made up", 1)                           # it fails again: the time is the new visit's
+    se.visit_ended("made up", 3), se.visit_ended("made up", "of no failed game")
+    got = kept("made up")
+    assert len(got) == 2999 and not {"2", "3"} & set(got) and got["0"] == times["0"] < now
+    assert got["1"] >= now
 
 
 @pytest.mark.parametrize("lane", LANES)
-def test_a_game_whose_visit_failed_stands_behind_the_others_and_is_still_asked(live, pair, fresh, lane,  # noqa: F811
-                                                                               monkeypatch):
+def test_a_failed_game_is_asked_again_within_the_promised_passes(live, pair, fresh, lane,  # noqa: F811
+                                                                 monkeypatch):
+    """Among games that never fail and never finish, more of them than a pass takes. The number of passes is the
+    one failed_games promises: the games that wait for work, by those a pass takes, rounded up."""
     round_of, failing = _made_up_visits(monkeypatch, lane)
 
     async def go():
         sm = live.sm
-        first, second = await _first_games(sm, lane, pair.lo, pair.hi, 10)
+        first, *others = await _first_games(sm, lane, pair.lo, pair.hi, 20, 4)
         failing.add(first)
-        out = [await round_of(sm, 1), await round_of(sm, 1), await round_of(sm, 500)]
-        failing.clear()
-        return first, second, out + [await round_of(sm, 500), await round_of(sm, 1)]
-    first, second, got = live.run(go())
-    assert got[:2] == [[first], [second]]                   # it fails, and the next pass begins with the other
-    assert got[2][0] == second and got[2][-1] == first      # behind every other one, and asked
-    assert got[3][-1] == first and got[4] == [first]        # its visit ended: an ordinary candidate again
+        passes = -(-await _waiting(sm, lane) // 2)
+        return first, others, await round_of(sm, 2), [await round_of(sm, 2) for _n in range(passes)]
+    first, others, begun, later = live.run(go())
+    assert begun == [first, others[0]] and len(later) >= 2
+    assert first in [key for asked in later for key in asked]
+    assert later[0] == others[1:]                           # and it does not come before its turn
+
+
+@pytest.mark.parametrize("lane", LANES)
+@pytest.mark.parametrize("more", (0, 2500))
+def test_failing_games_do_not_keep_a_good_one_out(live, pair, fresh, lane, more, monkeypatch):  # noqa: F811
+    """Five older games that fail every time, a pass of two, and one younger game that does not. All six are asked
+    within the promised number of passes, also when `more` other games fail after each pass."""
+    round_of, failing = _made_up_visits(monkeypatch, lane)
+
+    async def go():
+        sm = live.sm
+        *bad, good = await _first_games(sm, lane, pair.lo, pair.hi, 30, 6)
+        failing.update(bad)
+        asked = []
+        for _n in range(-(-await _waiting(sm, lane) // 2)):
+            asked += await round_of(sm, 2)
+            for i in range(more):
+                se.visit_failed(lane, "another%d" % i, pair.lo, pair.hi)
+        return good, asked
+    good, asked = live.run(go())
+    assert good in asked and failing <= set(asked), asked
 
 
 @pytest.mark.parametrize("lane", LANES)
@@ -605,7 +645,7 @@ def test_a_restart_forgets_the_order_and_every_failed_game_is_asked_again(live, 
     async def go():
         sm = live.sm
         other, _mid, _room = await _game(sm, lane, pair.lo, pair.hi)
-        failing.update(await _first_games(sm, lane, pair.lo, pair.hi, 12))
+        failing.update(await _first_games(sm, lane, pair.lo, pair.hi, 40))
         out = [await round_of(sm, 2), await round_of(sm, 500)]
         fresh()                                             # the list as a new process has it
         return other, out + [await round_of(sm, 2), await round_of(sm, 1)]
@@ -626,7 +666,7 @@ def test_a_held_game_row_costs_the_pass_one_game_in_its_own_time(live, pair, fre
 
     async def go():
         sm = live.sm
-        first, second = await _first_games(sm, lane, lo, hi, 14)
+        first, second = await _first_games(sm, lane, lo, hi, 50)
         await _exec(sm, "INSERT INTO %s (stable_game_key, pair_lo, pair_hi) VALUES (:k, :lo, :hi)" % table,
                     k=first, lo=lo, hi=hi)
         state = types.SimpleNamespace(ruleset=_RS(REVS[1]))
@@ -634,13 +674,43 @@ def test_a_held_game_row_costs_the_pass_one_game_in_its_own_time(live, pair, fre
                                 "SELECT 1 FROM %s WHERE stable_game_key = :i FOR UPDATE" % table)
         under = [[r["evaluated_rev"] for r in await _rows(
             sm, "SELECT evaluated_rev FROM %s WHERE stable_game_key = :k" % table, k=k)] for k in (first, second)]
-        failed = se.failed_games(lane)
+        failed = se.failed_games(lane)["fk"]
         await _judge(sm, lane, first, lo, hi, _RS(REVS[1]))
         return got, under, failed == ["%s|%s|%s" % (first, lo, hi)]
     got, under, behind = live.run(go())
     assert got != "waits" and got["evaluated"] == 1, got
     assert sum(n for k, n in got.items() if k.startswith("error:")) == 1, got
     assert under == [[None], [REVS[1]]] and behind
+
+
+def test_a_card_game_whose_failure_cannot_be_recorded_does_not_keep_the_others_out(live, pair, fresh,  # noqa: F811
+                                                                                   monkeypatch):
+    """Another session holds the game row of the first card game, so its visit fails and the failure cannot be
+    recorded on it either. The next pass begins with the other game. Once the row is free the first one is visited
+    in its turn and nothing is remembered of it."""
+    monkeypatch.setattr(se, "JUDGING_LOCK_MS", 300)
+    monkeypatch.setattr(cev, "setting", _switched_on)
+    monkeypatch.setattr(cev, "_PARKED", dict(cev._PARKED))
+    asked = []
+    monkeypatch.setattr(cev, "_VISIT_HOOK", asked.append)
+    lo, hi = pair.lo, pair.hi
+
+    async def go():
+        sm = live.sm
+        first, second = await _first_games(sm, "card", lo, hi, 60)
+        await _exec(sm, "INSERT INTO card_games (stable_game_key, pair_lo, pair_hi) VALUES (:k, :lo, :hi)",
+                    k=first, lo=lo, hi=hi)
+
+        async def two():
+            return [await cev.games_pass(sm, None, 1), await cev.games_pass(sm, None, 1)]
+        got = await _while_held(sm, first, two, "SELECT 1 FROM card_games WHERE stable_game_key = :i FOR UPDATE")
+        under, kept = list(asked), se.failed_games("card")["fk"]
+        await cev.games_pass(sm, None, 500)
+        return first, second, got, under, kept == ["%s|%s|%s" % (first, lo, hi)], asked[len(under):]
+    first, second, got, under, remembered, later = live.run(go())
+    assert got != "waits" and got[0].get("fault_unrecorded") == 1 and "fault_unrecorded" not in got[1], got
+    assert under == [first, second] and remembered
+    assert first in later and se.failed_games("card")["fk"] == []
 
 
 PURGE = {"seat": (se, "setting", se.purge_pass),

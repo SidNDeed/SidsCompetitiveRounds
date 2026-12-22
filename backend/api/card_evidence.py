@@ -251,7 +251,11 @@ def _inputs_fp(rows, gens) -> str:
                     for r in sorted(rows, key=lambda r: r["gen"]))
 
 
-# Games waiting for work, least recently processed first. With a revision:
+# Games waiting for work, the one visited longest ago first. A visit's time is
+# processed_at, on the game's row whether the visit ended or its failure was
+# recorded (_fault); a failure that could not be recorded has its time in :fk and
+# :ft (seat_evidence.failed_games), which moves the game's place and nothing
+# else: the retry and the park below read the row alone. With a revision:
 # every game not yet final; every game not judged under this revision that
 # still holds its lists, or still holds what another revision derived from it
 # (its lists purged: the visit retires that and judges nothing, so the game is
@@ -283,6 +287,8 @@ _CANDIDATES = text(
     "          GREATEST(e.seat_player_id, e.other_player_id)) "
     "SELECT f.k, f.lo, f.hi, f.fp FROM f "
     "  LEFT JOIN card_games g ON g.stable_game_key = f.k AND g.pair_lo = f.lo AND g.pair_hi = f.hi "
+    "  LEFT JOIN unnest(CAST(:fk AS text[]), CAST(:ft AS timestamptz[])) AS u(k, t) "
+    "    ON u.k = CAST(f.k AS text) || '|' || CAST(f.lo AS text) || '|' || CAST(f.hi AS text) "
     " WHERE (g.retry_at IS NULL OR g.retry_at <= now()) "
     "   AND ((CAST(:rev AS varchar) IS NULL AND g.finalized_at IS NULL AND g.match_id IS NULL) "
     "    OR (CAST(:rev AS varchar) IS NOT NULL AND (g.finalized_at IS NULL "
@@ -298,7 +304,7 @@ _CANDIDATES = text(
     "        AND g.fault_rev IS NOT DISTINCT FROM CAST(:rev AS varchar) "
     "        AND g.fault_inputs IS NOT DISTINCT FROM f.fp "
     "        AND g.processed_at > now() - make_interval(secs => CAST(:reprobe AS int))) "
-    " ORDER BY g.processed_at NULLS FIRST, f.rx LIMIT CAST(:lim AS int)")
+    " ORDER BY GREATEST(g.processed_at, u.t) NULLS FIRST, f.rx LIMIT CAST(:lim AS int)")
 
 _MATCH = text(
     "SELECT m.id, m.ended_at, m.photon_room_id, "
@@ -851,7 +857,9 @@ async def _fault(session_factory, key, lo, hi, rev, word, is_operational, fp) ->
     game. Nothing is finalized, signed or stamped evaluated. The limits of a
     judging (seat_evidence.judging_limits) ended with the visit's rollback and
     are set here again: a record that runs into one is rolled back, the pass
-    counts it (fault_unrecorded) and goes on, and the game is visited again."""
+    counts it (fault_unrecorded), keeps the visit's time in the process
+    (seat_evidence.visit_failed) and goes on, and the game is visited again
+    when its turn comes."""
     async with session_factory() as db:
         await se.judging_limits(db)
         b = {"k": key, "lo": lo, "hi": hi}
@@ -885,7 +893,7 @@ async def games_pass(session_factory, state=None, limit: int = None) -> dict:
         if await setting(db, "card_evidence_worker") != "1":
             return {"off": 1}
         cands = (await db.execute(_CANDIDATES, {
-            "lim": limit or CARD_LIMITS["games_per_pass"], "rev": rev,
+            **se.failed_games("card"), "lim": limit or CARD_LIMITS["games_per_pass"], "rev": rev,
             "cap": CARD_FAULT_LIMITS["attempts"], "reprobe": CARD_RETRY_LIMITS["reprobe_s"]})).all()
     for key, lo, hi, fp in cands:
         failure = None
@@ -896,6 +904,7 @@ async def games_pass(session_factory, state=None, limit: int = None) -> dict:
                         _VISIT_HOOK(key)
                     st, fired, errors, done = await evaluate_card_game(db, key, lo, hi, rs)
                     await db.commit()
+                    se.visit_ended("card", key, lo, hi)
                 except Exception:
                     try:
                         await db.rollback()
@@ -911,7 +920,9 @@ async def games_pass(session_factory, state=None, limit: int = None) -> dict:
             stats[word] = stats.get(word, 0) + 1
             try:
                 await _fault(session_factory, key, lo, hi, rev, st, failed, fp)
-            except Exception:                 # noqa: BLE001 -- counted; the game is visited again
+                se.visit_ended("card", key, lo, hi)      # the row has the visit's time now
+            except Exception:                 # noqa: BLE001 -- counted; the game is visited again in its turn
+                se.visit_failed("card", key, lo, hi)
                 stats["fault_unrecorded"] = stats.get("fault_unrecorded", 0) + 1
         stats[st] = stats.get(st, 0) + 1
         stats["evaluated"] += 1 if done else 0

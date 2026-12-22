@@ -258,6 +258,10 @@ _CANDIDATES = text(
     "  LEFT JOIN combat_games g ON g.stable_game_key = e.stable_game_key "
     "   AND g.pair_lo = LEAST(e.seat_player_id, e.other_player_id) "
     "   AND g.pair_hi = GREATEST(e.seat_player_id, e.other_player_id) "
+    "  LEFT JOIN unnest(CAST(:fk AS text[]), CAST(:ft AS timestamptz[])) AS u(k, t) "
+    "    ON u.k = CAST(e.stable_game_key AS text) "
+    "            || '|' || CAST(LEAST(e.seat_player_id, e.other_player_id) AS text) "
+    "            || '|' || CAST(GREATEST(e.seat_player_id, e.other_player_id) AS text) "
     " GROUP BY e.stable_game_key, LEAST(e.seat_player_id, e.other_player_id), "
     "          GREATEST(e.seat_player_id, e.other_player_id), g.finalized_at, g.match_id, "
     "          g.evaluated_rev, g.records_n, g.processed_at "
@@ -267,10 +271,7 @@ _CANDIDATES = text(
     "        OR (g.evaluated_rev IS DISTINCT FROM CAST(:rev AS varchar) "
     "            AND bool_or(e.lists_purged_at IS NULL)) "
     "        OR count(*) > g.records_n)) "
-    " ORDER BY array_position(CAST(:failed AS text[]), CAST(e.stable_game_key AS text) "
-    "            || '|' || CAST(LEAST(e.seat_player_id, e.other_player_id) AS text) "
-    "            || '|' || CAST(GREATEST(e.seat_player_id, e.other_player_id) AS text)) NULLS FIRST, "
-    "          g.processed_at NULLS FIRST, rx LIMIT CAST(:lim AS int)")
+    " ORDER BY GREATEST(g.processed_at, min(u.t)) NULLS FIRST, rx LIMIT CAST(:lim AS int)")
 
 
 async def _readiness(db, key, lo, hi, rows, match):
@@ -502,16 +503,15 @@ async def _reroll_daily(db, subject, day):
 async def games_pass(session_factory, state=None, limit: int = GAMES_PER_PASS) -> dict:
     """Combat games waiting for work, each in its own transaction so one bad
     game cannot hold back the rest. `state` is review_rules' published state;
-    its ruleset is None unless a revision is loaded. A game whose visit failed
-    stands behind the others in the next pass (seat_evidence.failed_games)."""
+    its ruleset is None unless a revision is loaded. A visit that failed sends its
+    game to the end of the queue like any other (seat_evidence.failed_games)."""
     rs = state.ruleset if state is not None else None
     stats = {"evaluated": 0, "fired": 0, "rule_errors": 0}
     async with session_factory() as db:
         if await setting(db, "combat_evidence_worker") != "1":
             return {"off": 1}
-        cands = (await db.execute(_CANDIDATES, {"lim": limit,
-                                                "rev": rs.rev if rs else None,
-                                                "failed": _sev.failed_games("combat")})).all()
+        cands = (await db.execute(_CANDIDATES, dict(_sev.failed_games("combat"), lim=limit,
+                                                    rev=rs.rev if rs else None))).all()
     for key, lo, hi, _rx in cands:
         async with session_factory() as db:
             try:

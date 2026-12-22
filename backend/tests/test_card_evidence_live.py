@@ -1186,6 +1186,7 @@ def test_a_held_card_finding_ends_the_visit_in_its_own_time_and_the_game_is_judg
     monkeypatch.setattr(ce, "_CANDIDATES", text(         # this game alone, whether it waits or not
         "SELECT stable_game_key, pair_lo, pair_hi, seen_inputs FROM card_games WHERE stable_game_key = '%s' "
         "AND CAST(:rev AS varchar) IS NOT NULL AND CAST(:cap AS int) > 0 AND CAST(:reprobe AS int) > 0 "
+        "AND CAST(:fk AS text[]) IS NOT NULL AND CAST(:ft AS timestamptz[]) IS NOT NULL "
         "LIMIT CAST(:lim AS int)" % key))
 
     async def go():
@@ -1241,6 +1242,7 @@ def test_the_record_of_a_failed_card_visit_ends_in_its_own_time_and_the_next_gam
     monkeypatch.setattr(ce, "_CANDIDATES", text(         # these two games, the held one first
         "SELECT stable_game_key, pair_lo, pair_hi, seen_inputs FROM card_games WHERE stable_game_key IN ('%s', '%s') "
         "AND CAST(:rev AS varchar) IS NOT NULL AND CAST(:cap AS int) > 0 AND CAST(:reprobe AS int) > 0 "
+        "AND CAST(:fk AS text[]) IS NOT NULL AND CAST(:ft AS timestamptz[]) IS NOT NULL "
         "ORDER BY stable_game_key LIMIT CAST(:lim AS int)" % keys))
 
     def fails(_key):
@@ -1681,7 +1683,7 @@ async def _candidates(sm, state):
     rev = state.ruleset.rev if state is not None else None
     async with sm() as db:
         return [r[0] for r in (await db.execute(ce._CANDIDATES, {
-            "lim": 100000, "rev": rev, "cap": ce.CARD_FAULT_LIMITS["attempts"],
+            **ce.se.failed_games("card"), "lim": 100000, "rev": rev, "cap": ce.CARD_FAULT_LIMITS["attempts"],
             "reprobe": ce.CARD_RETRY_LIMITS["reprobe_s"]})).all()]
 
 
