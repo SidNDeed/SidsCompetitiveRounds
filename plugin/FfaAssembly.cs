@@ -952,7 +952,7 @@ namespace CompetitiveRounds
 
         // ------------------------------------------------------------ arrival (item 1)
 
-        private static bool _loopRunning;
+        private static object _loopHost;   // the host that runs the assembly loop
         private static float _arrivedRt;
 
         /// <summary>For a gated room, beside the spawn start in
@@ -998,7 +998,7 @@ namespace CompetitiveRounds
             string lobby = l.Lobby;
             string json = ConnectBody("arrived", extra);
             try { Plugin.Instance.StartCoroutine(ArriveRun(lobby, json)); } catch { }
-            if (!_loopRunning)
+            if (!FfaStartRules.LoopRuns(_loopHost, Plugin.Instance))
             {
                 try { Plugin.Instance.StartCoroutine(AssemblyLoop(room, lobby)); } catch { }
             }
@@ -1105,11 +1105,17 @@ namespace CompetitiveRounds
 
         private static bool _censusInFlight;
 
-        /// <summary>One census POST, single-flight: the flag is cleared only in
-        /// the callback (K23).</summary>
+        /// <summary>The flag is cleared only in the callback (K23); a post that
+        /// never calls it stops counting (FfaStartRules.InFlight).</summary>
+        private static bool CensusInFlight()
+        {
+            return FfaStartRules.InFlight(_censusInFlight, Time.realtimeSinceStartup - _lastCensusRt);
+        }
+
+        /// <summary>One census POST, single-flight.</summary>
         private static bool SendCensus(string lobby, string why)
         {
-            if (_censusInFlight) return false;
+            if (CensusInFlight()) return false;
             _censusInFlight = true;
             _lastCensusRt = Time.realtimeSinceStartup;
             Post("assembly", why, lobby, CensusBody(), (ok, code, resp) =>
@@ -1171,7 +1177,7 @@ namespace CompetitiveRounds
         /// to 5 s after a failure (sec3.3).</summary>
         private static IEnumerator AssemblyLoop(string room, string lobby)
         {
-            _loopRunning = true;
+            _loopHost = Plugin.Instance;
             try
             {
                 float start = Time.realtimeSinceStartup;
@@ -1186,7 +1192,7 @@ namespace CompetitiveRounds
                     bool started = false;
                     try { started = FfaMode.GameStartedInRoom; } catch { }
                     if (started) break;
-                    if (now >= next && !_censusInFlight)
+                    if (now >= next && !CensusInFlight())
                     {
                         bool failed = false, done = false;
                         _censusInFlight = true;
@@ -1206,14 +1212,14 @@ namespace CompetitiveRounds
                     yield return null;
                 }
             }
-            finally { _loopRunning = false; }
+            finally { _loopHost = null; }
             if (IsAdmissionRoom(room) && _latestStatus == "start_ok")
             {
                 try { Plugin.Instance.StartCoroutine(PresenceLoop(room, lobby)); } catch { }
             }
         }
 
-        private static bool _presenceRunning;
+        private static object _presenceHost;   // the host that runs the presence loop
 
         /// <summary>The presence loop (admission rooms): after a short
         /// start_ok, every granted seat POSTs its census on the beat
@@ -1223,8 +1229,8 @@ namespace CompetitiveRounds
         /// non-empty.</summary>
         private static IEnumerator PresenceLoop(string room, string lobby)
         {
-            if (_presenceRunning) yield break;
-            _presenceRunning = true;
+            if (FfaStartRules.LoopRuns(_presenceHost, Plugin.Instance)) yield break;
+            _presenceHost = Plugin.Instance;
             try
             {
                 while (CurrentRoomName() == room && RoomLobbyId == lobby)
@@ -1238,7 +1244,7 @@ namespace CompetitiveRounds
                     yield return new WaitForSecondsRealtime(0.25f);
                 }
             }
-            finally { _presenceRunning = false; }
+            finally { _presenceHost = null; }
         }
 
         private static readonly Dictionary<int, int> _callinCensus = new Dictionary<int, int>();
@@ -1250,6 +1256,8 @@ namespace CompetitiveRounds
         {
             var late = FfaLateEntry.LateList;
             if (late == null || late.Count == 0 || string.IsNullOrEmpty(RoomLobbyId)) return;
+            // Not due yet: the beat brings the census the server will take.
+            if (!FfaStartRules.CallInSends(ReadmitLobby && FfaLateEntry.HoldsGrant, CensusDue())) return;
             bool any = false;
             foreach (var e in late)
             {

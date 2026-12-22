@@ -132,6 +132,34 @@ namespace CompetitiveRounds
             return refusedInRow == 1 ? Math.Max(AgainS, asked) : Math.Max(BeatS, asked);
         }
 
+        /// <summary>Whether a call-in posts its own census now. Where this seat's
+        /// beat runs for the whole sitting (a granted seat of a readmission
+        /// lobby) only when the beat is due: the server refuses an earlier one,
+        /// and each refusal moves the next beat. Elsewhere always.</summary>
+        internal static bool CallInSends(bool beatRuns, bool due)
+        {
+            return !beatRuns || due;
+        }
+
+        /// <summary>A post sent this long ago (two seconds over its own timeout)
+        /// is not on its way any more, answered or not.</summary>
+        internal const float LostS = 6f;
+
+        /// <summary>Whether the post behind `flag`, sent `sinceS` ago, still keeps
+        /// the next one back. Its callback clears the flag; a coroutine that ends
+        /// before it (a scene change destroys the mod's host) never calls it.</summary>
+        internal static bool InFlight(bool flag, float sinceS)
+        {
+            return flag && sinceS < LostS;
+        }
+
+        /// <summary>Whether a loop that `loopHost` started still runs: only on the
+        /// host of now. A destroyed host's coroutines end without their finally.</summary>
+        internal static bool LoopRuns(object loopHost, object host)
+        {
+            return loopHost != null && ReferenceEquals(loopHost, host);
+        }
+
         /// <summary>Whether a receipt's failed answer ends its tries: any 4xx but
         /// 429, which says "later".</summary>
         internal static bool ReceiptFinal(int code)

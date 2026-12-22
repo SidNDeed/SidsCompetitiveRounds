@@ -288,6 +288,18 @@ namespace CompetitiveRounds
             Check(r, "or after the answer's own wait", FfaStartRules.CensusWaitS(1, 4) == 4f && FfaStartRules.CensusWaitS(1, 900) == 30f);
             Check(r, "refused again: back to the beat", FfaStartRules.CensusWaitS(2, 0) == 5.5f && FfaStartRules.CensusWaitS(9, 7) == 7f);
             Check(r, "taken: the beat", FfaStartRules.CensusWaitS(0, 0) == 5.5f);
+            float worst = 0f;
+            for (int i = 1; i <= 11; i++) worst = Math.Max(worst, LongestGap(i * 0.5f, true));
+            Check(r, "a call-in at any time between two beats: the server's last census stays fresh", worst < 6f);
+            Check(r, "control: a call-in that posts at once 1 s after a beat makes it over 7 s old", LongestGap(1f, false) > 7f);
+            Check(r, "control: 3.8 s after a beat, over 10 s", LongestGap(3.8f, false) > 10f);
+            Check(r, "without a beat of its own a call-in always posts", FfaStartRules.CallInSends(false, false));
+            Check(r, "a post keeps the next one back until its timeout is over",
+                  FfaStartRules.InFlight(true, 0f) && FfaStartRules.InFlight(true, 4.5f) && !FfaStartRules.InFlight(false, 0f));
+            Check(r, "a post that never called back does not keep it back for good", !FfaStartRules.InFlight(true, FfaStartRules.LostS));
+            object host = new object();
+            Check(r, "a loop runs on its own host only, and not after that host is gone",
+                  FfaStartRules.LoopRuns(host, host) && !FfaStartRules.LoopRuns(host, new object()) && !FfaStartRules.LoopRuns(null, host));
             Check(r, "a receipt tries again after a 429", !FfaStartRules.ReceiptFinal(429));
             Check(r, "a receipt ends at any other 4xx, and not at a 503 or a lost answer",
                   FfaStartRules.ReceiptFinal(400) && FfaStartRules.ReceiptFinal(404) && FfaStartRules.ReceiptFinal(422)
@@ -313,6 +325,40 @@ namespace CompetitiveRounds
             spared.CallIn("S");
             Check(r, "an early count: 1.41.0 is placed on S, with the common token", spared.Placed && !spared.Died && spared.Token == "P");
             return r;
+        }
+
+        /// <summary>A granted seat of a readmission lobby, 40 s from a census the
+        /// server took, with one call-in `at` seconds after it (0.05 s each way):
+        /// the longest time between two censuses taken. `rule` false: the call-in
+        /// posts whether the beat is due or not.</summary>
+        private static float LongestGap(float at, bool rule)
+        {
+            const float Way = 0.05f;
+            float from = 0f, wait = FfaStartRules.BeatS, taken = Way, longest = 0f;
+            int refused = 0;
+            bool called = false;
+            for (int i = 0; i < 4000; i++)
+            {
+                float t = i * 0.01f;
+                bool due = t - from >= wait;
+                bool callIn = !called && t >= at;
+                if (callIn) called = true;
+                if (!due && !(callIn && (!rule || FfaStartRules.CallInSends(true, due)))) continue;
+                float got = t + Way;
+                if (got - taken < 5f)
+                {
+                    refused++;
+                    from = got + Way;
+                    wait = FfaStartRules.CensusWaitS(refused, 0);
+                    continue;
+                }
+                longest = Math.Max(longest, got - taken);
+                taken = got;
+                refused = 0;
+                from = t;
+                wait = FfaStartRules.BeatS;
+            }
+            return longest;
         }
 
         /// <summary>How many of 10 minutes' censuses the server refuses when every

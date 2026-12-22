@@ -102,6 +102,26 @@ def check_beat(src):
     return probs
 
 
+def check_callin_census(src):
+    """A call-in's census waits for the beat where a beat runs."""
+    return _need(_body(src, "internal static void AfterCallIn("),
+                 "if (!FfaStartRules.CallInSends(ReadmitLobby && FfaLateEntry.HoldsGrant, CensusDue())) return; bool any = false;")
+
+
+def check_lost_post(src):
+    """A census that never calls back, and a loop whose host is gone, end by themselves."""
+    probs = _need(_body(src, "private static bool CensusInFlight("),
+                  "return FfaStartRules.InFlight(_censusInFlight, Time.realtimeSinceStartup - _lastCensusRt);")
+    probs += _need(_body(src, "private static bool SendCensus("), "if (CensusInFlight()) return false;")
+    probs += _need(_body(src, "private static IEnumerator AssemblyLoop("), "if (now >= next && !CensusInFlight())",
+                   "_loopHost = Plugin.Instance;", "finally { _loopHost = null; }")
+    probs += _need(_body(src, "internal static void OnArrived("), "if (!FfaStartRules.LoopRuns(_loopHost, Plugin.Instance))")
+    probs += _need(_body(src, "private static IEnumerator PresenceLoop("),
+                   "if (FfaStartRules.LoopRuns(_presenceHost, Plugin.Instance)) yield break; _presenceHost = Plugin.Instance;",
+                   "finally { _presenceHost = null; }")
+    return probs
+
+
 def check_readmit_beat(src):
     return _need(_code(src), "FfaReadmitEntryRules.PresenceDue(readmit, room != null, granted, FfaAssembly.CensusDue())")
 
@@ -164,6 +184,8 @@ CHECKS = {
     "lag_end": (check_lag_end, "FfaLateEntry.cs"),
     "lag_carried_line": (check_lag_carried_line, "FfaLateEntry.cs"),
     "beat": (check_beat, "FfaAssembly.cs"),
+    "callin_census": (check_callin_census, "FfaAssembly.cs"),
+    "lost_post": (check_lost_post, "FfaAssembly.cs"),
     "readmit_beat": (check_readmit_beat, "FfaReadmit.cs"),
     "receipt": (check_receipt, "FfaAssembly.cs"),
     "next_count": (check_next_count, "FfaNextCount.cs"),
@@ -185,6 +207,12 @@ MUTANTS = [
     ("lag_carried_line", 'FfaAssembly.StartLine("lag_carried"', 'NoLine("lag_carried"'),
     ("beat", 'if (CensusDue()) SendCensus(lobby, "presence");', 'SendCensus(lobby, "presence");'),
     ("beat", "CensusAnswered(ok, code, resp);", ""),
+    ("callin_census", "if (!FfaStartRules.CallInSends(ReadmitLobby && FfaLateEntry.HoldsGrant, CensusDue())) return;", ""),
+    ("callin_census", "ReadmitLobby && FfaLateEntry.HoldsGrant, CensusDue()", "true, CensusDue()"),
+    ("lost_post", "if (CensusInFlight()) return false;", "if (_censusInFlight) return false;"),
+    ("lost_post", "now >= next && !CensusInFlight()", "now >= next && !_censusInFlight"),
+    ("lost_post", "if (!FfaStartRules.LoopRuns(_loopHost, Plugin.Instance))", "if (_loopHost == null)"),
+    ("lost_post", "if (FfaStartRules.LoopRuns(_presenceHost, Plugin.Instance)) yield break;", "if (_presenceHost != null) yield break;"),
     ("readmit_beat", "granted, FfaAssembly.CensusDue()", "granted, true"),
     ("receipt", "stop = FfaStartRules.ReceiptFinal(code);", "stop = code >= 400 && code < 500;"),
     ("next_count", "FfaLateEntry.RaiseNextCount(n)", "FfaLateEntry.RaiseScale(0, n)"),
