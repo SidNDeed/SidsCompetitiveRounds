@@ -163,6 +163,12 @@ def check_newest_seat(rp):
     assert _facts(rp)[G1]["seat"][P]["imp"] == (11, 4), "an older record of the same seat was read for this game"
 
 
+def check_one_row_per_seat(rp):
+    """G1's room holds three records of P: they take one place in the limit, never three."""
+    rows = _with_db(lambda db: rp.rplay_rows(db, rp.RPLAY_SEATS_SQL, {"rp_ids": [G1, G2, G3, G4], "rp_n": 96}))
+    assert rows is not None and len(rows) == 4, "older records of a seat take places in the limit"
+
+
 def check_facts(rp):
     f = _facts(rp)
     assert f[G4]["seat"] == {P: {"imp": (6, 2), "echo": None, "purged": True}}
@@ -202,6 +208,8 @@ MUTANTS = [
      "a record about another player was read for this game"),
     (check_newest_seat, "rpe.received_at DESC, rpe.id DESC", "rpe.id",
      "an older record of the same seat was read for this game"),
+    (check_one_row_per_seat, "SELECT DISTINCT ON (rpm.id, rpe.seat_player_id) ", "SELECT ",
+     "older records of a seat take places in the limit"),
     (check_band_version, "d.consts_version = CAST(:an_cv AS smallint)", "CAST(:an_cv AS smallint) IS NOT NULL",
      "another measurement version is in the band"),
     (check_band_source, "d.source = 'self'", "TRUE", "what the other player measured is in the band"),
@@ -209,8 +217,8 @@ MUTANTS = [
     (check_band_sums, "GROUP BY d.subject_player_id", "GROUP BY d.subject_player_id, d.utc_day",
      "the days and coverages are not summed per player"),
 ]
-CHECKS = [check_room, check_pair, check_newest_seat, check_facts, check_band_version, check_band_source, check_band_days,
-          check_band_sums]
+CHECKS = [check_room, check_pair, check_newest_seat, check_one_row_per_seat, check_facts, check_band_version,
+          check_band_source, check_band_days, check_band_sums]
 
 
 @pytest.mark.parametrize("check", CHECKS, ids=lambda c: c.__name__)

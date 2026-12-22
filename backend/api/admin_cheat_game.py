@@ -34,6 +34,7 @@ CGP_BLOCK_KINDS = ("own", "effects", "echo", "other")
 CGP_KIND_OF = {0: 0, 1: 1, 3: 2}        # the record's kind of a block -> its place in CGP_BLOCK_KINDS
 CGP_ECHO = 3
 CGP_ROUND = 2                           # a round won counts this much in the line of points
+CGP_PICKS_MAX = 200                     # the card names of both players together
 
 CGP_MATCH_SQL = """
 SELECT m.id, m.is_ranked, m.player1_id, m.player2_id, m.p1_rounds_won, m.p2_rounds_won,
@@ -125,8 +126,10 @@ def cgp_block_at(row, word):
         at.append([ms + (later if kind == CGP_ECHO else 0), CGP_KIND_OF.get(kind, len(CGP_BLOCK_KINDS) - 1)])
     at.sort()
     cut = row["cut"]
-    return dict(_cgp_part(at, len(at), None), at=[[ms - at[0][0], kind] for ms, kind in at],
-                cut=int(cut) if isinstance(cut, str) and cut.isascii() and cut.isdigit() else None)
+    cut = int(cut) if isinstance(cut, str) and cut.isascii() and cut.isdigit() else None
+    if not at and cut != 0:             # an empty list is no block only when none was left out of it
+        return dict(_cgp_part(None, None, word), at=None, cut=cut)
+    return dict(_cgp_part(at, len(at), None), at=[[ms - at[0][0], kind] for ms, kind in at], cut=cut)
 
 
 def cgp_rounds(points, times, won):
@@ -167,9 +170,10 @@ def _cgp_seen_by(rows, first):
     return [dict(r) if first else dict(r, own=not r["own"]) for r in rows]
 
 
-def cgp_player(g, side, seats, combat, hands, builds, luck_off, luck, picks):
+def cgp_player(g, side, seats, combat, hands, builds, luck_off, luck, picks, picks_cut=False):
     """One player's part. `seats`, `hands`, `builds`: the game's rows, `own`
-    true for this player's; `combat`: this player's own record's row."""
+    true for this player's; `combat`: this player's own record's row;
+    `picks_cut`: the game holds more card names than `picks` was read from."""
     mid, col = g["id"], lambda name: g[side + "_" + name]
     causes = _cgp_pl.pl_causes([{"id": mid}], builds, seats, combat, hands)
     said = {k: v.get(mid) for k, v in causes.items()}
@@ -189,7 +193,7 @@ def cgp_player(g, side, seats, combat, hands, builds, luck_off, luck, picks):
         "block_at": cgp_block_at(mine, said["shots"]),
         "aim": {k: v for k, v in aim.items() if k != "edges_mrad" and not k.startswith("games_")},
         "luck": _cgp_pl.pl_luck_of(luck_off, luck, causes, hands),
-        "build": build["window"],
+        "build": dict(build["window"], partial=picks_cut),
         "ping": cgp_ping(col("ping_avg"), col("ping_max"), col("ping_timeline"), said["used"])}
 
 
@@ -210,10 +214,11 @@ async def build_game_play(db, match_id, now=None):
     combat = [await run(db, _cgp_pl.PL_COMBAT_SQL, {"pid": p, "ids": [match_id], "lim": 1}) for p in pids]
     hands = await run(db, _cgp_pl.PL_HANDS_SQL, first)
     luck = [] if luck_off is not None else await run(db, CGP_LUCK_SQL, dict(one, rev=rev))
-    picks = await run(db, CGP_PICKS_SQL, dict(one, lim=_cgp_pl.PL_CARD_NAMES_MAX))
+    picks = await run(db, CGP_PICKS_SQL, dict(one, lim=CGP_PICKS_MAX + 1))
+    picks_cut, picks = len(picks) > CGP_PICKS_MAX, picks[:CGP_PICKS_MAX]
     players = [cgp_player(g, "p%d" % (i + 1), _cgp_seen_by(seats, i == 0), combat[i], _cgp_seen_by(hands, i == 0),
                           _cgp_seen_by(builds, i == 0), luck_off, [r for r in luck if str(r["pid"]) == p],
-                          [r for r in picks if str(r["pid"]) == p]) for i, p in enumerate(pids)]
+                          [r for r in picks if str(r["pid"]) == p], picks_cut) for i, p in enumerate(pids)]
     return dict({"state": "ok", "reason": None, "edges_mrad": list(_cgp_an.AN_EDGES),
                  "build_buckets": _cgp_pl.pl_build([])["buckets"], "block_kinds": list(CGP_BLOCK_KINDS),
                  "players": players},

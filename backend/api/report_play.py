@@ -58,11 +58,13 @@ RPLAY_MATCHES_MAX = 24            # the session report's games
 RPLAY_KIND_ECHO = 3               # a blk_sent entry's kind for an Echo block (the client's own code)
 RPLAY_USUAL_MS = 2000             # what one report may spend on the usual ranges, all statements together
 
-# One row per seat record of a game, the newest first, or one row with the seat
-# columns NULL when the game has none. The game's room key is compared here and
-# never selected.
+# The newest seat record of each of a game's two players, or one row with the
+# seat columns NULL when the game has none: at most two rows per game, so the
+# limit of four never cuts one. The game's room key is compared here and never
+# selected.
 RPLAY_SEATS_SQL = (
-    "SELECT rpm.id AS match_id, rpm.player1_id, rpm.player2_id, rpm.reported_by, "
+    "SELECT DISTINCT ON (rpm.id, rpe.seat_player_id) "
+    " rpm.id AS match_id, rpm.player1_id, rpm.player2_id, rpm.reported_by, "
     " rpm.reporter_mod_version, "
     " (rp1.id IS NOT NULL AND rp1.steam_auth_seen_at IS NULL AND rp1.mod_seen_at IS NULL "
     "  AND rp1.mod_version IS NULL) AS p1_never, "
@@ -78,7 +80,7 @@ RPLAY_SEATS_SQL = (
     " AND ((rpe.seat_player_id = rpm.player1_id AND rpe.other_player_id = rpm.player2_id) "
     "  OR (rpe.seat_player_id = rpm.player2_id AND rpe.other_player_id = rpm.player1_id)) "
     "WHERE rpm.id = ANY(CAST(:rp_ids AS uuid[])) "
-    "ORDER BY rpm.id, rpe.received_at DESC, rpe.id DESC LIMIT CAST(:rp_n AS integer)")
+    "ORDER BY rpm.id, rpe.seat_player_id, rpe.received_at DESC, rpe.id DESC LIMIT CAST(:rp_n AS integer)")
 
 # Every statement that reads a stored row. The usual ranges' own time limit
 # (admin_cheat_play.PL_LIMIT_SQL) reads none.

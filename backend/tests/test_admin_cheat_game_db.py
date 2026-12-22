@@ -72,6 +72,7 @@ async def _add(live, play):
         await aim("d", play.ids[S_BAND[2]], {5: 4})
         await aim("e", play.ids[S_BAND[0]], {15: 9}, source="meas")       # never read: the other seat's measure,
         await aim("f", play.ids[S_BAND[0]], {15: 9}, cv=2)                # another version
+        await aim("g", play.ids[S_BAND[1]], {}, day=play.d2)              # a later game without an aim: no place taken
         # a second finding that names O, in G1, which was never posted
         await run("INSERT INTO seat_evidence_findings (scope, domain, dedup_key, rule_id, rules_rev, match_id, "
                   " details, computed_at, changed_at) VALUES ('sitting', 'seat', :dk, :r, :rev, :m, "
@@ -116,8 +117,34 @@ def test_one_game_shows_how_both_players_played(weighed, pictures):
     assert (luck["self"]["hands"], luck["self"]["rarities"][0]["expected"]) == (1, 1.0)
     assert (b["luck"]["self"]["state"], b["luck"]["self"]["reason"]) == ("missing", "not_weighed")
     assert (a["build"]["total_picks"], b["build"]["total_picks"], len(a["build"]["counts"])) == (2, 1, 7)
+    assert (a["build"]["partial"], b["build"]["partial"]) == (False, False)
     assert (g["rounds_state"], g["rounds_partial"], len(g["rounds"])) == ("ok", False, 8)
     assert g["rounds"][1] == {"number": 2, "winner": "p2", "end_s": 45, "seconds": 25}
+
+
+def test_a_game_with_more_card_names_than_are_read_says_so(weighed, pictures, monkeypatch):
+    monkeypatch.setattr(gm, "CGP_PICKS_MAX", 1)
+    assert [x["build"]["partial"] for x in _game(weighed, pictures, "g1")["players"]] == [True, True]
+
+
+def test_the_ranges_say_when_older_games_were_left_out(weighed, pictures, monkeypatch):
+    pl._pl_an._AN_CACHE.clear()
+    monkeypatch.setattr(pl, "PL_ONE_AIMS_MAX", 4)
+    b = _play(weighed)
+    # four games hold an aim and four are read: the later one that holds none is not one of them
+    assert (b["games_usual"]["partial"], b["games_usual"]["aim_middle_mrad"]["games"]) == (False, 4)
+    assert b["blocking"]["usual"]["players_capped"] is False
+    pl._pl_an._AN_CACHE.clear()
+    monkeypatch.setattr(pl, "PL_ONE_AIMS_MAX", 3)
+    u = _play(weighed)["games_usual"]
+    assert (u["partial"], u["aim_middle_mrad"]["games"]) == (True, 3)
+    pl._pl_an._AN_CACHE.clear()
+    monkeypatch.setattr(pl, "PL_ONE_AIMS_MAX", 10000)
+    monkeypatch.setattr(pl, "PL_ONE_GAMES_MAX", 1)
+    b = _play(weighed)
+    assert (b["games_usual"]["partial"], b["blocking"]["usual"]["players_capped"]) == (True, True)
+    assert b["games_usual"]["block_share"]["games"] <= 2                    # one game, a value for each player at most
+    pl._pl_an._AN_CACHE.clear()
 
 
 def test_what_a_game_does_not_hold_is_null_and_never_zero(weighed, pictures):
@@ -191,11 +218,29 @@ def test_the_players_games_with_a_few_values_each(weighed, pictures, monkeypatch
     # a game nobody worked through has no count at all, and without a rule set no game has one
     (seen,) = _play(weighed, steam=S_SEEN)["games"]
     assert (seen["judged"], seen["findings"], seen["posted"]) == (False, None, None)
+    # several findings of the days read are in O's games; with one of them read, no game's count is known
+    assert _play(weighed, steam=S_O)["games_findings_partial"] is False
+    with monkeypatch.context() as m:
+        m.setitem(pl._pl_cp.BOUNDS, "SITTING_SCAN", 1)
+        part = _play(weighed, steam=S_O)
+        assert part["games_findings_partial"] is True and part["findings_daily"]["partial"] is True
+        assert {(r["findings"], r["posted"]) for r in part["games"]} == {(None, None)}
+        assert True in {r["judged"] for r in part["games"]}
     monkeypatch.setitem(weighed.state, "rules", ("absent", None, "no rule set"))
     assert {(r["judged"], r["findings"]) for r in _play(weighed)["games"]} == {(None, None)}
     monkeypatch.setattr(pl, "PL_GAMES_SHOWN", 1)
     b = _play(weighed)
     assert [r["match_id"] for r in b["games"]] == order[:1] and b["games_cut"] is True
+
+
+def test_the_records_behind_the_list_of_games_are_opened_off_the_event_loop(weighed, pictures, monkeypatch):
+    sent, off = [], pl._pl_cp._cp_off_loop
+
+    async def seen(fn, *args):
+        sent.append(fn.__name__)
+        return await off(fn, *args)
+    monkeypatch.setattr(pl._pl_cp, "_cp_off_loop", seen)
+    assert len(_play(weighed)["games"]) == 3 and sent.count("pl_games") == 1
 
 
 def test_every_statement_of_the_game_picture_was_executed(weighed, pictures):

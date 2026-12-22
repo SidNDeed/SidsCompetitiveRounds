@@ -65,6 +65,12 @@ def test_no_list_of_blocks_is_missing_and_an_empty_one_is_no_block(row, state, w
     assert out["cut"] == (0 if state == "none" else None)
 
 
+@pytest.mark.parametrize("cut, told", [("3", 3), (None, None), ("x", None)])
+def test_an_empty_list_of_blocks_is_no_zero_when_blocks_were_left_out_of_it(cut, told):
+    out = gm.cgp_block_at(_seat([], cut=cut), None)
+    assert out == {"state": "missing", "reason": "not_recorded", "at": None, "cut": told}
+
+
 # -- the rounds --------------------------------------------------------------------------------------------------
 
 def test_the_rounds_come_from_the_line_of_points():
@@ -110,6 +116,46 @@ def test_a_stored_zero_enters_no_range_of_pings(monkeypatch):
     assert (u["ping_ms"]["p50"], u["ping_ms"]["players"]) == (48, 1)
     assert (u["hit_share"]["p50"], u["hit_share"]["players"]) == (0.25, 1)
     assert u["block_share"]["reason"] == "few_players" and u["partial"] is False
+
+
+def test_each_of_the_three_readings_says_when_it_left_games_out(monkeypatch):
+    monkeypatch.setattr(an, "AN_MIN_PLAYERS", 1)
+    monkeypatch.setattr(pl, "PL_ONE_GAMES_MAX", 1)
+    monkeypatch.setattr(pl, "PL_ONE_AIMS_MAX", 2)
+    blocks = pl.pl_one_range("block_share", [])
+    game = {"p1": "a", "fired1": 40, "hit1": 10, "ping1": 30, "p2": "b", "fired2": 40, "hit2": 10, "ping2": 48}
+    aims = [{"p": p, "hist": json.dumps([20] + [0] * 15)} for p in "abc"]
+    assert pl.pl_one_usual([game], blocks, aims[:2])["partial"] is False
+    more_games, more_aims = pl.pl_one_usual([game] * 2, blocks, []), pl.pl_one_usual([game], blocks, aims)
+    assert (more_games["partial"], more_games["hit_share"]["games"]) == (True, 2)       # two players' one game each
+    assert (more_aims["partial"], more_aims["aim_middle_mrad"]["games"]) == (True, 2)
+    assert pl.pl_one_usual([game], blocks, [], True)["partial"] is True
+    # the blocks' reading: the row without a player says how many games it found
+    shot = {"p": "a", "faced": 40, "absorbed": 10}
+    for found, cut in ((1, False), (2, True)):
+        over, single = pl._pl_usual_both([{"p": None, "faced": found, "absorbed": 0}, shot])
+        assert (over["players_capped"], single["games"], single["p50"]) == (cut, 1, 0.25)
+
+
+def _listed(judged, named, cut, combat=()):
+    game = {"id": "g1", "ended_at": NOW, "opponent": "Made-up 02", "bullets": None, "hit": None, "ping": None}
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(cp._ae, "_code", lambda mid: "code of " + str(mid))
+        (row,) = pl.pl_games([game], {}, combat, judged, named, cut)
+    return row["judged"], row["findings"], row["posted"]
+
+
+def test_no_game_has_a_count_of_findings_when_only_a_part_of_them_was_read():
+    assert _listed({"g1"}, {}, False) == (True, 0, 0)
+    assert _listed({"g1"}, {"g1": [2, 1]}, False) == (True, 2, 1)
+    assert _listed({"g1"}, {}, True) == _listed({"g1"}, {"g1": [2, 1]}, True) == (True, None, None)
+
+
+def test_only_the_records_of_the_games_listed_are_opened():
+    broken = {"match_id": "g2", "cv": pl.PL_CONSTS_NOW, "hist": "not json", "summed": None, "caps": None, "lost": None}
+    assert _listed({"g1"}, {}, False, [broken]) == (True, 0, 0)
+    with pytest.raises(ValueError):                             # control: the listed game's own record is opened
+        _listed({"g1"}, {}, False, [dict(broken, match_id="g1")])
 
 
 class _Usual:

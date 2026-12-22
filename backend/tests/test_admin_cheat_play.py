@@ -151,8 +151,8 @@ def test_the_usual_share_of_blocks_counts_each_player_once_and_is_missing_below_
     assert (few["state"], few["reason"], few["players"]) == ("missing", "few_players", 3)
     assert [few[k] for k in ("p10_share", "p50_share", "p90_share")] == [None] * 3
     # one shape, and the aim band's words for all but the numbers and the least volleys
-    assert list(few) == list(u) == ["state", "reason", "p10_share", "p50_share", "p90_share", "players", "min_players",
-                                    "min_faced", "days"]
+    assert list(few) == list(u) == ["state", "reason", "p10_share", "p50_share", "p90_share", "players",
+                                    "players_capped", "min_players", "min_faced", "days"]
 
 
 def test_a_player_who_blocked_nothing_is_a_share_of_zero_in_the_range(monkeypatch):
@@ -185,7 +185,7 @@ def test_the_usual_share_is_read_once_until_its_time_is_up_and_a_failed_read_is_
     first = read()                                              # the failed read is not held
     assert (first["p50_share"], len(asked)) == (0.25, 2)
     # sixty UTC days with today: 30 of January from the 2nd on, 28 of February, 2 of March
-    assert asked[1] == (pl.PL_USUAL_SQL, {"since": datetime(2026, 1, 2, tzinfo=timezone.utc), "now": now, "lim": 5000})
+    assert asked[1] == (pl.PL_USUAL_SQL, {"since": datetime(2026, 1, 2, tzinfo=timezone.utc), "now": now, "lim": 5001})
     first["p50_share"] = "changed by its reader"
     assert read()["p50_share"] == 0.25 and len(asked) == 2      # held: no second read
     # held beside the aim band's, under a name no measurement version has

@@ -288,12 +288,15 @@ def pl_blocking(games, day_list, shots, refused, causes=None):
 PL_USUAL_MIN_FACED = 200
 PL_USUAL_HELD = "usual_blocking"        # its place in aim_normal's cache, beside the bands of aim
 
-# Per player and game: the shots that reached them and those a block took, over the newest :lim games of
-# the tab's own kind that ended in the days read, from the player's own newest record of each game, as
-# PL_SHOTS_SQL. pl_usual adds a player's games up; pl_one_range takes each by itself.
+# Per player and game: the shots that reached them and those a block took, from the player's own newest
+# record of each game, as PL_SHOTS_SQL, over the games of the tab's own kind that ended in the days read:
+# the newest of them, one less than :lim. The one row without a player holds the number of games found, up
+# to :lim, so that a cut is seen (_pl_usual_both). pl_usual adds a player's games up and only then asks
+# for the least shots; pl_one_range takes each game by itself.
 PL_USUAL_SQL = """
 WITH newest AS (
-SELECT m.id, m.photon_room_id, m.player1_id, m.player2_id FROM matches m WHERE """ + _pl_cp.WINDOW_GAME + """
+SELECT m.id, m.photon_room_id, m.player1_id, m.player2_id, row_number() OVER (ORDER BY m.ended_at DESC, m.id DESC) nth
+  FROM matches m WHERE """ + _pl_cp.WINDOW_GAME + """
  ORDER BY m.ended_at DESC, m.id DESC LIMIT CAST(:lim AS int)),
 one AS (
 SELECT DISTINCT ON (g.match_id, e.seat_player_id) e.seat_player_id pid, e.payload->'imp' imp
@@ -303,40 +306,49 @@ SELECT DISTINCT ON (g.match_id, e.seat_player_id) e.seat_player_id pid, e.payloa
   JOIN seat_evidence_games g ON g.match_id = m.id AND g.stable_game_key = e.stable_game_key
    AND g.pair_lo = LEAST(e.seat_player_id, e.other_player_id)
    AND g.pair_hi = GREATEST(e.seat_player_id, e.other_player_id)
+ WHERE m.nth < CAST(:lim AS int)
  ORDER BY g.match_id, e.seat_player_id, e.received_at DESC, e.id DESC)
-SELECT CAST(one.pid AS text) p, CAST(one.imp->>0 AS bigint) faced, CAST(one.imp->>1 AS bigint) absorbed
+SELECT CAST(NULL AS text) p, count(*) faced, CAST(0 AS bigint) absorbed FROM newest
+UNION ALL
+SELECT CAST(one.pid AS text), CAST(one.imp->>0 AS bigint), CAST(one.imp->>1 AS bigint)
   FROM one WHERE one.imp->2 IS NOT NULL"""
 
 
-def pl_usual_answer(state, reason, players, bounds=(None, None, None)):
-    """The one shape of the range, the aim band's with shares for its numbers."""
+def pl_usual_answer(state, reason, players, bounds=(None, None, None), capped=False):
+    """The one shape of the range, the aim band's with shares for its numbers.
+    `players_capped`: older games of the days were left out, so there may be
+    more such players; None when no player was counted because none was read."""
     return {"state": state, "reason": reason, "p10_share": bounds[0], "p50_share": bounds[1], "p90_share": bounds[2],
-            "players": players, "min_players": _pl_an.AN_MIN_PLAYERS, "min_faced": PL_USUAL_MIN_FACED,
-            "days": _pl_an.AN_DAYS}
+            "players": players, "players_capped": None if players is None else capped,
+            "min_players": _pl_an.AN_MIN_PLAYERS, "min_faced": PL_USUAL_MIN_FACED, "days": _pl_an.AN_DAYS}
 
 
-def pl_usual(rows):
+def pl_usual(rows, capped=False):
     """The range over the players of `rows` (one row per player and game):
     each with enough shots counts once, by their own share. `players` counts
-    those, whether or not they are enough players."""
+    those, whether or not they are enough players; `capped`: older games are
+    not among the rows."""
     faced, absorbed = {}, {}
     for r in rows:
         faced[r["p"]] = faced.get(r["p"], 0) + int(r["faced"])
         absorbed[r["p"]] = absorbed.get(r["p"], 0) + int(r["absorbed"])
     shares = [absorbed[p] / n for p, n in faced.items() if n >= max(1, PL_USUAL_MIN_FACED)]
     if len(shares) < max(1, _pl_an.AN_MIN_PLAYERS):
-        return pl_usual_answer(PL_MISSING, "few_players", len(shares))
-    return pl_usual_answer(PL_OK, None, len(shares), [_pl_an.an_percentile(shares, s, 4) for s in (0.1, 0.5, 0.9)])
+        return pl_usual_answer(PL_MISSING, "few_players", len(shares), capped=capped)
+    return pl_usual_answer(PL_OK, None, len(shares), [_pl_an.an_percentile(shares, s, 4) for s in (0.1, 0.5, 0.9)],
+                           capped)
 
 
 async def _pl_usual_rows(db, now, run=None):
     return await (run or _pl_cp._cp_rows)(db, PL_USUAL_SQL, {
-        "since": _pl_cp._since(_pl_an.AN_DAYS, now), "now": now, "lim": PL_ONE_GAMES_MAX})
+        "since": _pl_cp._since(_pl_an.AN_DAYS, now), "now": now, "lim": PL_ONE_GAMES_MAX + 1})
 
 
 def _pl_usual_both(rows):
     """One reading, two ranges: over the players, and over their single games."""
-    return pl_usual(rows), pl_one_range("block_share", [
+    cut = any(r["p"] is None and int(r["faced"]) > PL_ONE_GAMES_MAX for r in rows)
+    rows = [r for r in rows if r["p"] is not None]
+    return pl_usual(rows, cut), pl_one_range("block_share", [
         (r["p"], int(r["faced"]), pl_share(int(r["absorbed"]), int(r["faced"]))) for r in rows if int(r["faced"])])
 
 
@@ -369,6 +381,7 @@ async def pl_usual_blocks(db, now):
 PL_ONE_LEAST = {"hit_share": 20, "block_share": 20, "aim_middle_mrad": 20, "ping_ms": 0}
 PL_ONE_DIGITS = {"hit_share": 4, "block_share": 4, "aim_middle_mrad": 1, "ping_ms": 0}
 PL_ONE_GAMES_MAX = 5000       # the newest games of the days read
+PL_ONE_AIMS_MAX = 2 * PL_ONE_GAMES_MAX  # their two players' aims
 PL_ONE_HELD = "usual_one_game"          # its place in aim_normal's cache
 PL_ONE_AGAIN_S = 60.0         # a read that failed is not tried again before
 PL_ONE_KEEP_MS = 3000         # of the read's time, left for what follows the range
@@ -384,12 +397,13 @@ SELECT CAST(m.player1_id AS text) p1, m.p1_bullets_fired fired1, m.p1_bullets_hi
  ORDER BY m.ended_at DESC, m.id DESC LIMIT CAST(:lim AS int)"""
 
 # The aim histogram of each game as its lane's pass stores it for the daily sums, so that no combat
-# record is opened. One row per game and player.
+# record is opened. One row per game and player, and a game without an aim takes no place in the limit.
 PL_ONE_AIM_SQL = """
 SELECT CAST(c.subject_player_id AS text) p, CAST(c.sums->'a1s' AS text) hist
   FROM combat_contrib c
  WHERE c.source = 'self' AND c.consts_version = CAST(:cv AS smallint)
    AND c.utc_day >= CAST(:d0 AS date) AND c.utc_day <= CAST(:d1 AS date)
+   AND jsonb_path_exists(c.sums, '$.a1s[*] ? (@ > 0)')
  ORDER BY c.utc_day DESC, c.stable_game_key, c.subject_player_id LIMIT CAST(:lim AS int)"""
 
 
@@ -429,9 +443,10 @@ def pl_share(part, whole):
     return round(part / whole, 4) if whole and part is not None else None
 
 
-def pl_one_usual(games, blocks, aims):
+def pl_one_usual(games, blocks, aims, cut=False):
     """The four ranges from the rows of the two statements and the range of
-    the block shares, which comes with the reading of `blocking.usual`."""
+    the block shares, which comes with the reading of `blocking.usual`; `cut`:
+    that reading left out older games. `partial`: one of the readings did."""
     hits, pings, middles = [], [], []
     for g in games[:PL_ONE_GAMES_MAX]:
         for side in ("1", "2"):
@@ -441,11 +456,11 @@ def pl_one_usual(games, blocks, aims):
                 hits.append((pid, g["fired" + side], share))
             if ping:                             # a stored 0 is no measured ping
                 pings.append((pid, None, ping))
-    for r in aims:
+    for r in aims[:PL_ONE_AIMS_MAX]:
         bins = _pl_counts(r["hist"], _pl_an.AN_BINS)
         if bins is not None and sum(bins):
             middles.append((r["p"], sum(bins), _pl_an.an_hist_bound(bins, 0.5)))
-    return {"days": _pl_an.AN_DAYS, "partial": len(games) > PL_ONE_GAMES_MAX,
+    return {"days": _pl_an.AN_DAYS, "partial": cut or len(games) > PL_ONE_GAMES_MAX or len(aims) > PL_ONE_AIMS_MAX,
             "hit_share": pl_one_range("hit_share", hits), "block_share": blocks,
             "aim_middle_mrad": pl_one_range("aim_middle_mrad", middles), "ping_ms": pl_one_range("ping_ms", pings)}
 
@@ -475,11 +490,11 @@ async def pl_games_usual(db, now):
         try:
             async with db.begin_nested():
                 games = await _pl_one_run(db, PL_ONE_GAMES_SQL, {"since": since, "now": now, "lim": PL_ONE_GAMES_MAX + 1})
-                blocks = (await _pl_usual_held(db, now, _pl_one_run))[2]
+                _until, players, blocks = await _pl_usual_held(db, now, _pl_one_run)
                 aims = await _pl_one_run(db, PL_ONE_AIM_SQL, {
-                    "cv": PL_CONSTS_NOW, "d0": since.date(), "d1": now.date(), "lim": 2 * PL_ONE_GAMES_MAX})
+                    "cv": PL_CONSTS_NOW, "d0": since.date(), "d1": now.date(), "lim": PL_ONE_AIMS_MAX + 1})
                 await _pl_cp._cp_rows(db, PL_LIMIT_SQL, {"ms": str(_pl_cp.CP_STATEMENT_TIMEOUT_MS)})
-            usual = await _pl_cp._cp_off_loop(pl_one_usual, games, blocks, aims)
+            usual = await _pl_cp._cp_off_loop(pl_one_usual, games, blocks, aims, players["players_capped"])
         except Exception as ex:
             _pl_cp._cp_log.warning("the ranges over single games were not read: %s", type(ex).__name__)
             usual = dict({"days": _pl_an.AN_DAYS, "partial": False},
@@ -706,23 +721,26 @@ async def _pl_findings_daily(db, pid, steam, rules_state, rs, now, named):
 
 # -- the games, one by one ------------------------------------------------------------
 
-def pl_games(games, shots, combat, judged, named):
+def pl_games(games, shots, combat, judged, named, cut=False):
     """One row per game of `games`, newest first: a few values of the player in
     that game, None where not recorded. `judged`: the ids of the games worked
     through under the loaded rule set, or None without one; `named`: {game id:
     [findings that name the player, those of them posted]}. A game nobody
-    judged has no count of findings, never 0."""
-    whole = {}
+    judged has no count of findings, never 0; nor has any game when `cut` says
+    that `named` was made from a part of the findings."""
+    whole, shown = {}, {g["id"] for g in games}
     for r in combat:
+        if r["match_id"] not in shown or r["cv"] != PL_CONSTS_NOW:
+            continue
         aims = _pl_an.an_own_volleys(*(_pl_load(r[k]) for k in ("hist", "summed", "caps", "lost")))
-        if aims is not None and r["cv"] == PL_CONSTS_NOW:
+        if aims is not None:
             whole[r["match_id"]] = aims
     out = []
     for g in games:
         gid = str(g["id"])
         imp, aims = shots.get(g["id"]), whole.get(g["id"])
         seen = None if judged is None else gid in judged or gid in named
-        count = named.get(gid, (0, 0)) if seen else (None, None)
+        count = named.get(gid, (0, 0)) if seen and not cut else (None, None)
         bullets = _pl_count(g["bullets"])
         out.append({"match_id": gid, "code": _pl_cp._ae._code(g["id"]), "ended_at": _pl_cp._ae._iso(g["ended_at"]),
                     "opponent": _pl_cp._cp_name(g["opponent"]),
@@ -784,6 +802,8 @@ async def build_play(db, args, now=None):
     if newest and rs is not None:
         judged = {str(r["id"]) for r in await _pl_cp._cp_rows(db, PL_JUDGED_SQL, {
             "ids": mine["ids"][:PL_GAMES_SHOWN], "rev": rev, "lim": PL_GAMES_SHOWN})}
-    body.update(games=pl_games(newest, shots, combat, judged, named), games_cut=played > len(newest),
+    cut = body["findings_daily"]["partial"]
+    body.update(games=await _pl_cp._cp_off_loop(pl_games, newest, shots, combat, judged, named, cut),
+                games_findings_partial=cut, games_cut=played > len(newest),
                 games_usual=await pl_games_usual(db, now) if newest else None)
     return _pl_cp.cp_whole(db, body)

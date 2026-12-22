@@ -304,6 +304,9 @@ def _usual_rows(live, now):
 def test_the_usual_share_of_blocks_over_the_players(weighed, live, play):
     now = pl._pl_cp._cp_now()
     rows = _usual_rows(live, now)
+    (found,) = [r for r in rows if r["p"] is None]              # how many games the reading found
+    rows = [r for r in rows if r["p"] is not None]
+    assert int(found["faced"]) >= len({r["p"] for r in rows}) / 2
     seen = {}                                   # one row per player and game
     for r in rows:
         n = seen.get(r["p"], (0, 0))
