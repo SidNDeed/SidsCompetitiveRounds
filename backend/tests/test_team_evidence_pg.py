@@ -278,10 +278,10 @@ def test_a_record_is_stored_once_with_one_row_per_slot_and_a_retry_is_already_re
 def test_a_changed_record_for_the_same_kind_key_and_seat_is_a_payload_conflict(live):
     seat, *others = _ids(2, 3)
     ids = live.run(_players(live.sm, seat, *others))
-    first = _env("movement", "1v2", fx.movement_record(2), seat, others, "room_tev_b_000101")
+    first = _env("movement", "ffa", fx.movement_record(2), seat, others, "room_tev_b_000101")
     changed = fx.movement_record(2)
     changed["s"]["n"] = 161
-    second = _env("movement", "1v2", changed, seat, others, "room_tev_b_000101")
+    second = _env("movement", "ffa", changed, seat, others, "room_tev_b_000101")
     assert live.run(_store(live.sm, first, ids))[0] == 200
     status, body = live.run(_store(live.sm, second, ids))
     assert (status, body["detail"], body["at"]) == (409, "team.conflict", "payload")
@@ -457,13 +457,63 @@ def test_each_route_stores_its_kind_and_refuses_before_any_work_without_a_sessio
         body = fx.body(kind, "2v2", rec, seat=seat, others_=others, key="room_tev_j_000101")
         assert live.run(_post(live.sm, kind, body, None))[0] == 401, kind
         assert live.run(_post(live.sm, kind, body, token)) == (200, {"status": "stored"}), kind
-    combat = fx.body("combat", "2v2", fx.combat_record(3), seat=seat, others_=others,
-                     key="room_tev_j_000101")
-    status, ans = live.run(_post(live.sm, "combat", combat, token))
-    assert (status, ans["detail"]) == (404, "team.kind")
     rows = live.run(_rows(live.sm, "SELECT kind FROM team_evidence WHERE evidence_key = 'room_tev_j_000101'"))
-    # one row per accepted kind, each kind once (combat is refused above and stores none)
-    assert sorted(r["kind"] for r in rows) == sorted(te.ACCEPTED_KINDS) and len(te.ACCEPTED_KINDS) == 4
+    # one row per kind, each kind once
+    assert sorted(r["kind"] for r in rows) == ["card", "combat", "identity_clock", "movement", "seat"]
+
+
+def test_a_second_amendment_combat_record_and_a_1v2_envelope_store_nothing(live, signing):
+    """Through the combat route: a signed record whose caps carry the second
+    wire amendment's bit is 404 `team.wire`, and a signed 1v2 envelope is 400
+    `team.mode`. Neither stores a row, and the refusal census has both words
+    in its closed vocabulary. Control: the same record without the bit, in
+    2v2, is stored."""
+    seat, *others = _ids(23, 4)
+    live.run(_players(live.sm, seat, *others))
+    token = live.run(_session(live.sm, seat))
+    key = "room_tev_w_000101"
+    rec = fx.combat_record(3)
+    rec["s"]["caps"] = 127
+    body = fx.body("combat", "2v2", rec, seat=seat, others_=others, key=key)
+    assert live.run(_post(live.sm, "combat", body, token)) == (
+        404, {"detail": "team.wire", "at": "s.caps"})
+    body = fx.body("combat", "1v2", fx.combat_record(2), seat=seat, others_=others[:2], key=key)
+    assert live.run(_post(live.sm, "combat", body, token)) == (400, {"detail": "team.mode"})
+    assert live.run(_scalar(live.sm, _count_key(key))) == 0
+    assert live.run(_scalar(live.sm, "SELECT count(*) FROM team_evidence WHERE mode NOT IN ('2v2', 'ffa')")) == 0
+    assert main._evc_field("team.wire") == "team.wire" and main._evc_field("team.mode") == "team.mode"
+    body = fx.body("combat", "2v2", fx.combat_record(3), seat=seat, others_=others, key=key)
+    assert live.run(_post(live.sm, "combat", body, token)) == (200, {"status": "stored"})
+
+
+@pytest.mark.parametrize("column,bad,good", [("mode", "1v2", "ffa"),
+                                             ("match_table", "ovt_matches", "ffa_matches")])
+def test_440s_own_checks_refuse_the_1v2_words(live, column, bad, good):
+    """The table's CHECKs, reached without the api: an UPDATE of a stored row
+    to the 1v2 mode, or to its game table, is refused by the constraint of
+    that column. Control: the FFA word is taken. Each statement is rolled
+    back."""
+    from sqlalchemy.exc import IntegrityError
+    case = {"mode": 24, "match_table": 25}[column]
+    seat, *others = _ids(case, 2)
+    ids = live.run(_players(live.sm, seat, *others))
+    key = "room_tev_x%d_000101" % case
+    env = _env("movement", "ffa", fx.movement_record(1), seat, others, key)
+    assert live.run(_store(live.sm, env, ids)) == (200, {"status": "stored"})
+
+    async def _set(value):
+        async with live.sm() as db:
+            try:
+                r = await db.execute(text("UPDATE team_evidence SET %s = :v WHERE evidence_key = :k" % column),
+                                     {"v": value, "k": key})
+                return r.rowcount
+            except IntegrityError as ex:
+                return str(ex.orig)
+            finally:
+                await db.rollback()
+    assert live.run(_set(good)) == 1
+    refused = live.run(_set(bad))
+    assert isinstance(refused, str) and "team_evidence_%s_check" % column in refused, refused
 
 
 def test_the_switch_off_answers_503_and_stores_nothing(live, signing):
@@ -617,8 +667,9 @@ def test_the_largest_request_of_each_kind_is_stored_and_one_byte_more_is_413(liv
     """BODY_CAPS of the pure test, written here again: at exactly the cap the
     request is stored through the route; one byte more of padding outside the
     record is 413 `team.cap`, with zero rows and no decode."""
-    cap = {"seat": 229854, "card": 156126, "identity_clock": 180712, "movement": 31202}[kind]
-    case = {"seat": 16, "card": 17, "identity_clock": 18, "movement": 19}[kind]
+    cap = {"seat": 229854, "card": 156126, "combat": 328160, "identity_clock": 180712,
+           "movement": 31202}[kind]
+    case = {"seat": 16, "card": 17, "combat": 26, "identity_clock": 18, "movement": 19}[kind]
     seat, *others = _ids(case, 10)
     live.run(_players(live.sm, seat))
     token = live.run(_session(live.sm, seat))

@@ -9,14 +9,14 @@
 --                           three with another canon_digest is refused, and
 --                           stamps conflict_at / conflict_kind on this row
 --                           once. kind: seat, card, combat, identity_clock,
---                           movement. mode: 2v2, 1v2, ffa. digest is the
+--                           movement. mode: 2v2, ffa. digest is the
 --                           sha256 of the record's bytes; canon_digest the
 --                           sha256 of the whole signed canonical, which
 --                           decides whether a repeat is the same record.
 --                           match_table, match_id and attached_at stay NULL
 --                           until a later part of the slice attaches records
 --                           to their game row; no foreign key on match_id,
---                           because it names a row of one of three tables.
+--                           because it names a row of one of two tables.
 --   team_evidence_others    one row per other fighter of a record, by slot
 --                           1..9 (slot 0 is the seat itself). other_player_id
 --                           is NULL when the Steam id names no player.
@@ -67,7 +67,7 @@ BEGIN
         id             BIGSERIAL   PRIMARY KEY,
         kind           VARCHAR(16) NOT NULL
                        CHECK (kind IN ('seat', 'card', 'combat', 'identity_clock', 'movement')),
-        mode           VARCHAR(4)  NOT NULL CHECK (mode IN ('2v2', '1v2', 'ffa')),
+        mode           VARCHAR(4)  NOT NULL CHECK (mode IN ('2v2', 'ffa')),
         evidence_key   VARCHAR(60) NOT NULL,
         seat_player_id UUID        NOT NULL,
         n_others       SMALLINT    NOT NULL CHECK (n_others BETWEEN 1 AND 9),
@@ -77,7 +77,7 @@ BEGIN
         n_bytes        INT         NOT NULL,
         received_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
         match_table    VARCHAR(16) NULL
-                       CHECK (match_table IN ('team_matches', 'ovt_matches', 'ffa_matches')),
+                       CHECK (match_table IN ('team_matches', 'ffa_matches')),
         match_id       UUID        NULL,
         attached_at    TIMESTAMPTZ NULL,
         conflict_at    TIMESTAMPTZ NULL,

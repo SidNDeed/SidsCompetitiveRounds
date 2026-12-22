@@ -20,12 +20,18 @@ What it never does: its statements read and write only `team_evidence` and
 match, a series, a rating, gold or a flag. A record is a statement by the seat
 that sent it; nothing here judges one.
 
+The modes are 2v2 and FFA. 1v2 is neither judged nor recorded, so an
+envelope that names it is refused with the word of any unknown mode, 400
+`team.mode`.
+
+The combat kind is open on this tree's combat wire: the layout and its first
+amendment. A second wire amendment adds four values to the death rows and
+marks its records with a caps bit of its own (COMBAT_A2_BIT). It is not in
+this tree, so a record that carries that bit is refused 404 `team.wire` and
+nothing of it is stored.
+
 Not here yet (later parts of the slice): the attach of records to their game
-row, the key's fill on the game row (with the wave-0 slice's column), the
-retention passes and the readers. The combat kind's team form is
-checked here on this tree's combat wire, but its death rows take four more
-values from a wire amendment that is not in this tree yet, so the kind is not
-open: its route answers 404 `team.kind` (see ACCEPTED_KINDS).
+row, the retention passes and the readers.
 """
 
 from __future__ import annotations
@@ -48,16 +54,14 @@ SCHEMA = 1
 TEAM_BUILD = 1
 TEAM_SIGN_PREFIX = "team-evidence:v1:"
 TEAM_KINDS = ("seat", "card", "combat", "identity_clock", "movement")
-# THE ONE LINE THAT OPENS THE COMBAT KIND: add "combat" here once the second
-# combat wire amendment (the four death-row values) is in this tree and the
-# combat team form below carries them. Until then a combat envelope is
-# answered 404 `team.kind`.
-ACCEPTED_KINDS = ("seat", "card", "identity_clock", "movement")
-TEAM_MODES = ("2v2", "1v2", "ffa")
+# The kinds whose routes store. A kind of TEAM_KINDS that is not named here is
+# closed: its route answers 404 `team.kind`.
+ACCEPTED_KINDS = ("seat", "card", "combat", "identity_clock", "movement")
+TEAM_MODES = ("2v2", "ffa")
 # The number of others each mode's roster has (contract 2.3: 1..9 others;
-# 2v2 is four fighters, 1v2 three, FFA up to ten). A roster of another
-# length is refused 400 `team.others`.
-ROSTER = {"2v2": (3, 3), "1v2": (2, 2), "ffa": (1, 9)}
+# 2v2 is four fighters, FFA up to ten). A roster of another length is refused
+# 400 `team.others`.
+ROSTER = {"2v2": (3, 3), "ffa": (1, 9)}
 OTHERS_MAX = 9
 LATE_MAX = 9
 HOURLY_CAP = 40
@@ -248,8 +252,8 @@ def parse_team_envelope(payload, route_kind: str) -> dict:
     if not isinstance(kind, str) or kind != route_kind or kind not in TEAM_KINDS:
         raise TeamRefused(400, "team.kind")
     if kind not in ACCEPTED_KINDS:
-        # A kind whose form is not open yet: 404, which today's client queue
-        # keeps for its next launch until the record's expiry.
+        # A closed kind: 404, which today's client queue keeps for its next
+        # launch until the record's expiry.
         raise TeamRefused(404, "team.kind", "not_open")
     seat = payload["seat_steam_id"]
     if not isinstance(seat, str) or not _TEAM_STEAM.fullmatch(seat):
@@ -481,8 +485,8 @@ def _check_movement(rec, k: int, mode: str) -> None:
 # (0 none, 1 self, 1+j slot j) and a death row's force senders name a slot
 # (0 this seat, j slot j, -1 empty). The amendment's keys follow `omit` in the
 # part that holds them when the self part's caps carry the amendment bit.
-# The death rows' four values of the second wire amendment are not in this
-# tree, which is why the combat kind is not in ACCEPTED_KINDS.
+# The second wire amendment's four death-row values are not in this tree; a
+# record that says it carries them is refused by _check_combat_wire.
 COMBAT_SELF = ("schema", "consts", "caps", "t0", "t0_src", "frame_p50_us", "cost", "l_hat",
                "tb_tot", "tb", "gun_s", "tot_s", "ivl_s", "cx_s", "sh_s", "p3self", "b5_s",
                "b5_r", "push_s", "vchg", "bsel", "ch_s", "bd_s")
@@ -494,6 +498,9 @@ COMBAT_SPLIT = {"b5_tot": (("b5_tot_s", (0, 2, 3)), ("b5_tot_o", (1, 4, 5, 6, 7)
                 "r_tot": (("r_tot_s", (0, 2, 3, 4, 6)), ("r_tot_o", (1, 5, 7)))}
 COMBAT_A1_SELF = ("drop", "cost_a1")
 COMBAT_A1_OTHER = ("a1_tot",)
+# The caps bit of the second wire amendment, the next one above the first
+# amendment's highest (combat_measures.COMBAT_WIRE_A1, caps_hi 63).
+COMBAT_A2_BIT = 64
 
 
 def _combat_order(part: str) -> list:
@@ -549,11 +556,22 @@ def _check_combat_part(part, keys, amend, k, at):
             raise TeamRefused(422, "team.record", at + "." + key)
 
 
+def _check_combat_wire(s) -> None:
+    """A self part whose caps carry the second amendment's bit and none above
+    it (64..127) is refused 404 `team.wire`: a form this server does not read
+    yet, answered with a closed kind's status. Any other caps value outside
+    the wire is the form check's to refuse, 422 `team.record`."""
+    caps = s.get("caps") if isinstance(s, dict) else None
+    if _tse._is_int(caps) and COMBAT_A2_BIT <= caps < 2 * COMBAT_A2_BIT:
+        raise TeamRefused(404, "team.wire", "s.caps")
+
+
 def _check_combat(rec, k: int, mode: str) -> None:
     if not isinstance(rec, dict) or list(rec.keys()) != list(TEAM_KEYS):
         raise TeamRefused(422, "team.record", "keys")
     if not _tse._is_int(rec["schema"]) or rec["schema"] != SCHEMA:
         raise TeamRefused(422, "team.record", "schema")
+    _check_combat_wire(rec["s"])
     amend = isinstance(rec["s"], dict) and _tcbm.amended(rec["s"])
     keys_s = _combat_order("s") + (list(COMBAT_A1_SELF) if amend else [])
     keys_o = _combat_order("o") + (list(COMBAT_A1_OTHER) if amend else [])
@@ -702,7 +720,8 @@ def parse_team_record(env: dict) -> dict:
     """The record of an accepted envelope, decoded once by strict_loads and
     checked against its kind's team form. The object returned is the one
     the checks read; store_team_record binds its serialization (stored_text).
-    Raises TeamRefused(422, "team.record", <place>)."""
+    Raises TeamRefused(422, "team.record", <place>), or for a combat record of
+    the second wire amendment TeamRefused(404, "team.wire", "s.caps")."""
     try:
         _tse.record_storable(env["record_text"])
     except _tse.EvidenceRefused:

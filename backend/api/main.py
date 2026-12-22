@@ -93930,8 +93930,8 @@ _STORABLE_TEXT_BUILD = 1
 #
 # Five POST routes, one per record kind, each the twin of its 1v1 route. Each
 # reads its body with _tev_claimed_seat and hands it to the same intake,
-# _team_evidence_intake, with its route's kind word. The combat kind's route
-# answers 404 `team.kind` until team_evidence opens it.
+# _team_evidence_intake, with its route's kind word. A combat record of the
+# second wire amendment is answered 404 `team.wire` (team_evidence).
 
 
 async def _tev_claimed_seat(request, kind: str):
@@ -93950,7 +93950,7 @@ async def _tev_claimed_seat(request, kind: str):
 
 
 async def _team_evidence_intake(request, db, kind: str, seat: str, body, refused=None):
-    """One seat's record of one kind for one game of 2v2, 1v2 or FFA
+    """One seat's record of one kind for one game of 2v2 or FFA
     (contract team-evidence-v1). Before anything else the route's reader
     (_tev_claimed_seat: storable_text's STX_OWN_BODY names it) bounds the
     body's bytes, decodes it once, and holds the seat's spelling; its refusal
@@ -94020,8 +94020,8 @@ async def submit_team_card_evidence(request: Request, db: AsyncSession = Depends
 
 @app.post("/api/v1/matches/team-evidence/combat", tags=["Matches"])
 async def submit_team_combat_evidence(request: Request, db: AsyncSession = Depends(get_db)):
-    """A combat record of a team game (_team_evidence_intake): 404 `team.kind`
-    until the combat kind is open (team_evidence.ACCEPTED_KINDS)."""
+    """A combat record of a team game (_team_evidence_intake): 404 `team.wire`
+    for a record of the second wire amendment (team_evidence.COMBAT_A2_BIT)."""
     seat, body, refused = await _tev_claimed_seat(request, "combat")
     return await _team_evidence_intake(request, db, "combat", seat, body, refused)
 

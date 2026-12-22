@@ -38,7 +38,7 @@ EVIDENCE_KEY = "room_team_test_000417"
 VECTORS_PATH = os.path.join(HERE, "data", "team_evidence_vectors.json")
 CARD_FIXTURE = os.path.join(HERE, "fixtures", "card_evidence", "full_game.record.txt")
 COMBAT_FIXTURE = os.path.join(HERE, "fixtures", "combat_evidence_a1", "seat1.rec.txt")
-FIGHTERS = {"2v2": 4, "1v2": 3, "ffa": 6}
+FIGHTERS = {"2v2": 4, "ffa": 6}
 
 
 def dumps(obj) -> str:
@@ -213,9 +213,8 @@ def _vector(name, kind, mode, rec, k):
 
 
 def build_vectors() -> dict:
-    """Every kind in every team mode, the combat kind included: its team form
-    is checked on this tree's combat wire, and its vectors move when the
-    wire amendment that opens the kind lands."""
+    """Every kind in every team mode. The combat vectors are of this tree's
+    combat wire (its first amendment, caps 63)."""
     out = []
     for kind in te.TEAM_KINDS:
         for mode, n in FIGHTERS.items():

@@ -65,25 +65,49 @@ def _read_refused(raw: bytes, kind: str, declared=None):
 # -- each kind's team form ---------------------------------------------------------
 
 @pytest.mark.parametrize("kind", te.ACCEPTED_KINDS)
-@pytest.mark.parametrize("mode,k", [("2v2", 3), ("1v2", 2), ("ffa", 1), ("ffa", 5), ("ffa", 9)])
+@pytest.mark.parametrize("mode,k", [("2v2", 3), ("ffa", 1), ("ffa", 2), ("ffa", 5), ("ffa", 9)])
 def test_each_kind_is_accepted_in_its_team_form(kind, mode, k):
     _accept(kind, mode, fx.record_for(kind, mode, k))
 
 
-def test_the_combat_kind_answers_404_until_its_one_line_opens_it(monkeypatch):
-    """The combat team form is checked, but the kind is not open: its route
-    answers 404 `team.kind`. Adding "combat" to ACCEPTED_KINDS is the one
-    change that opens it (the same well-formed record is then accepted)."""
-    rec = fx.combat_record(3)
-    r = _refused("combat", "2v2", rec, step="env")
+def test_all_five_kinds_are_open_the_combat_kind_too(monkeypatch):
+    """The accepted kinds are the five written here, and a combat record of
+    this tree's wire passes in both modes. The other direction: a kind taken
+    out of ACCEPTED_KINDS is answered 404 `team.kind` at the envelope."""
+    assert te.ACCEPTED_KINDS == ("seat", "card", "combat", "identity_clock", "movement")
+    for mode, k in (("2v2", 3), ("ffa", 9)):
+        rec = fx.combat_record(k)
+        assert rec["s"]["caps"] == 63
+        _accept("combat", mode, rec)
+    monkeypatch.setattr(te, "ACCEPTED_KINDS", ("seat", "card", "identity_clock", "movement"))
+    r = _refused("combat", "2v2", fx.combat_record(3), step="env")
     assert (r.status, r.field, r.at) == (404, "team.kind", "not_open")
-    monkeypatch.setattr(te, "ACCEPTED_KINDS", te.ACCEPTED_KINDS + ("combat",))
+
+
+@pytest.mark.parametrize("caps", [64, 95, 96, 127])
+def test_a_combat_record_with_the_second_amendments_bit_is_refused_with_its_own_word(caps):
+    """Bit 64 in the self part's caps, with or without the bits below it, is
+    404 `team.wire` at `s.caps`, whatever else the record holds: a death row
+    four values wider gets the same answer. Controls: 63 is accepted, and a
+    value above the bit's own range is the form check's 422."""
+    rec = fx.combat_record(3)
     _accept("combat", "2v2", rec)
+    rec["s"]["caps"] = caps
+    r = _refused("combat", "2v2", rec)
+    assert (r.status, r.field, r.at) == (404, "team.wire", "s.caps")
+    assert te.answer_body(r) == {"detail": "team.wire", "at": "s.caps"}
+    wide = fx.clone(rec)
+    wide["s"]["bd_s"] = [[0] * 99]
+    r = _refused("combat", "2v2", wide)
+    assert (r.status, r.field, r.at) == (404, "team.wire", "s.caps")
+    for other in (128, 128 + caps, -1, True, "127"):
+        rec["s"]["caps"] = other
+        r = _refused("combat", "2v2", rec)
+        assert (r.status, r.field) == (422, "team.record"), other
 
 
 @pytest.mark.parametrize("k,mode", [(1, "ffa"), (3, "ffa"), (9, "ffa")])
-def test_the_combat_team_form_on_this_trees_wire(monkeypatch, k, mode):
-    monkeypatch.setattr(te, "ACCEPTED_KINDS", te.ACCEPTED_KINDS + ("combat",))
+def test_the_combat_team_form_on_this_trees_wire(k, mode):
     rec = fx.combat_record(k)
     _accept("combat", mode, rec)
     bad = fx.clone(rec)
@@ -113,8 +137,7 @@ def test_an_other_key_inside_the_self_part_is_refused():
     assert _refused("identity_clock", "2v2", rec).at.startswith("s.")
 
 
-def test_the_part_count_must_equal_the_others_count(monkeypatch):
-    monkeypatch.setattr(te, "ACCEPTED_KINDS", te.ACCEPTED_KINDS + ("combat",))
+def test_the_part_count_must_equal_the_others_count():
     for kind, make in (("movement", fx.movement_record), ("combat", fx.combat_record)):
         rec = make(3)
         short, over = fx.clone(rec), fx.clone(rec)
@@ -204,8 +227,7 @@ def test_identity_clock_omit_counts_stay_with_their_parts():
     _accept("identity_clock", "2v2", rec)
 
 
-def test_combat_omit_counts_stay_with_their_parts(monkeypatch):
-    monkeypatch.setattr(te, "ACCEPTED_KINDS", te.ACCEPTED_KINDS + ("combat",))
+def test_combat_omit_counts_stay_with_their_parts():
     rec = fx.combat_record(3)
     rec["s"]["omit"]["gun_o"] = 1                           # gun_o is an other-part list
     assert _refused("combat", "2v2", rec).at == "s.omit.gun_o"
@@ -304,15 +326,32 @@ def test_envelope_refusals_each_with_its_word(edit, field, status):
     te.parse_team_envelope(_good(), "movement")
 
 
+# -- the modes: 2v2 and FFA only ------------------------------------------------------
+
+@pytest.mark.parametrize("kind", ["seat", "card", "combat", "identity_clock", "movement"])
+def test_a_1v2_envelope_is_refused_with_the_word_of_any_unknown_mode(kind):
+    """1v2 is neither judged nor recorded. A signed, well-formed record of
+    three fighters under the mode `1v2` gets the very answer of a mode that
+    never existed, 400 `team.mode` with no place, before its record is read.
+    Control: the same record under `ffa` is accepted."""
+    assert te.TEAM_MODES == ("2v2", "ffa") and tuple(te.ROSTER) == ("2v2", "ffa")
+    rec = fx.record_for(kind, "ffa", 2)
+    answers = []
+    for mode in ("1v2", "zz9"):
+        r = _refused(kind, mode, rec, step="env")
+        answers.append((r.status, te.answer_body(r)))
+    assert answers == [(400, {"detail": "team.mode"})] * 2
+    _accept(kind, "ffa", rec)
+
+
 # -- R2: the roster's length is the mode's --------------------------------------------
 
 @pytest.mark.parametrize("mode,good,bad", [
     ("2v2", [3], [1, 2, 4, 9]),
-    ("1v2", [2], [1, 3, 9]),
     ("ffa", [1, 2, 9], [10]),
 ])
 def test_the_number_of_others_is_the_modes(mode, good, bad):
-    """2v2 has three others, 1v2 two, FFA 1..9 (contract 2.3). Each bad
+    """2v2 has three others, FFA 1..9 (contract 2.3). Each bad
     count carries that many `o` parts, so only the roster rule can refuse it,
     before the signature is read."""
     for k in good:
@@ -713,11 +752,11 @@ def test_the_cap_is_self_plus_k_others():
 
 def test_the_canonical_is_the_contract_string_field_by_field():
     rec = fx.movement_record(2)
-    b = fx.body("movement", "1v2", rec)
+    b = fx.body("movement", "ffa", rec)
     env = te.parse_team_envelope(b, "movement")
     h = lambda s: hashlib.sha256(s).hexdigest()  # noqa: E731
     want = ("team-evidence:v1:movement:" + fx.SEAT + ":" + fx.OTHERS9[0] + "," + fx.OTHERS9[1]
-            + ":" + h(fx.EVIDENCE_KEY.encode()) + ":1v2:" + h(b["record"].encode()))
+            + ":" + h(fx.EVIDENCE_KEY.encode()) + ":ffa:" + h(b["record"].encode()))
     assert te.team_canonical(env) == want
     assert te.canon_digest(env) == h(want.encode())
 
@@ -757,8 +796,7 @@ def test_the_vectors_file_is_what_the_fixtures_build():
     assert _vectors() == fx.vectors_text()
 
 
-def test_every_vector_is_accepted_and_its_canonical_rebuilt(monkeypatch):
-    monkeypatch.setattr(te, "ACCEPTED_KINDS", te.TEAM_KINDS)
+def test_every_vector_is_accepted_and_its_canonical_rebuilt():
     doc = json.loads(_vectors())
     assert doc["contract"] == te.TEAM_CONTRACT
     seen = set()
@@ -776,7 +814,8 @@ def test_every_vector_is_accepted_and_its_canonical_rebuilt(monkeypatch):
         assert len(ins["others"]) + 1 == v["fighters"]
         assert b["record"] == text
         seen.add((v["kind"], v["mode"]))
-    assert seen >= {(k, m) for k in te.TEAM_KINDS for m in te.TEAM_MODES}
+    assert seen == {(k, m) for k in ("seat", "card", "combat", "identity_clock", "movement")
+                    for m in ("2v2", "ffa")}
     names = {v["name"] for v in doc["vectors"]}
     assert {"seat_ffa10_rounds10", "card_ffa10_po10_tot10", "card_2v2_name_escaped",
             "movement_ffa_late9", "seat_2v2_omit_all"} <= names
@@ -832,12 +871,10 @@ PINNED = {
 
 
 @pytest.mark.parametrize("name", sorted(PINNED))
-def test_one_vector_of_each_kind_is_pinned_by_written_values(name, monkeypatch):
+def test_one_vector_of_each_kind_is_pinned_by_written_values(name):
     """The module's canonical, digest and signature of the vector equal the
-    written values. The combat kind is not open (its route answers 404); its
-    pin is here so that the combat wire amendment's change of these bytes
-    shows in that amendment's diff, and the pin moves with it."""
-    monkeypatch.setattr(te, "ACCEPTED_KINDS", te.TEAM_KINDS)
+    written values. The combat pin is of the first amendment's bytes; a
+    change of them by the second one shows in that amendment's diff."""
     canonical, digest, sig = PINNED[name]
     v = {x["name"]: x for x in json.loads(_vectors())["vectors"]}[name]
     assert v["canonical"] == canonical
@@ -928,6 +965,25 @@ def test_the_literal_scan_skips_comments_and_reads_doubled_quotes():
     assert got == ["a--b", "x", "it's"], got
 
 
+def _check_words(text, column):
+    """The literals of `CHECK (<column> IN (...))` in 440, in their order."""
+    import re
+    found = re.findall(r"CHECK \(%s IN \(([^)]*)\)\)" % column, text)
+    assert len(found) == 1, (column, found)
+    return _sql_literals(found[0])
+
+
+def test_440s_checks_name_the_modes_the_kinds_and_the_game_tables():
+    """The words 440 lets into a row, written here: the two modes, the five
+    kinds, and the game tables of those two modes. The module's own names are
+    held to the same words, so neither side takes a mode the other refuses."""
+    text = _sql("440_team_evidence.sql")
+    assert _check_words(text, "mode") == ["2v2", "ffa"] == list(te.TEAM_MODES)
+    assert _check_words(text, "kind") == ["seat", "card", "combat", "identity_clock", "movement"]
+    assert set(te.ACCEPTED_KINDS) == set(_check_words(text, "kind"))
+    assert _check_words(text, "match_table") == ["team_matches", "ffa_matches"]
+
+
 def _do_body(text):
     """The DO block's lines with every comment cut off, a whole-line one and a
     trailing one, so a statement kept only in a comment is not counted. The
@@ -969,7 +1025,7 @@ def test_440s_keys_to_players_are_its_last_statements():
     assert re.findall(r"\$\w*\$", text) == ["$$", "$$"]
     assert not re.search(r"(?<![\w'])[eE]'", text)
     literals = _sql_literals(text)
-    assert len(literals) == 20, literals
+    assert len(literals) == 18, literals
     assert [s for s in literals if "--" in s] == [], literals
     assert _players_problems(text) == []
     # mutant: the seat's key written inline in its CREATE TABLE, as before
