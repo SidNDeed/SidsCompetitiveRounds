@@ -19,6 +19,7 @@ scratch module and require it to report the planted defect.
 from __future__ import annotations
 
 import ast
+import asyncio
 import re
 import textwrap
 from pathlib import Path
@@ -515,6 +516,74 @@ def test_write_on_get_controls(tmp_path):
 ])
 def test_write_markers_shapes(source, expected):
     assert write_markers(source) == expected
+
+
+# -- reads that never write ---------------------------------------------------
+#
+# The boards, the histories, the card tables, the comparisons and the
+# achievement lists. An entry in WRITE_ON_GET or a new writer in WRITE_REVIEWED
+# does not clear one of these: a write belongs in another route.
+READS_ONLY = frozenset("/api/v1/" + t for t in (
+    "leaderboard", "ffa/leaderboard", "ovt/leaderboard", "team/leaderboard",
+    "records", "rank-tiers",
+    "cards", "cards/top-pickers", "cards/pickers-summary", "cards/leaders-summary",
+    "compare/nemesis", "compare/player-nemesis",
+    "achievements/definitions", "achievements/{steam_id}", "achievements/{key}/earners",
+    "players/{steam_id}/matches", "players/{steam_id}/matches/summary",
+    "players/{steam_id}/rating-history", "players/{steam_id}/ffa-history",
+    "players/{steam_id}/ovt-history", "players/{steam_id}/team-history",
+    "players/{steam_id}/similar", "players/{steam_id}/vs/{opponent_steam_id}/top-cards",
+    "team/players/{steam_id}/team-stats", "team/players/{steam_id}/team-matches",
+    "series/recent", "series/recent-multimode", "ffa/recent", "ovt/recent",
+    "team/all-series-paged", "team/series/recent"))
+# every GET under these is one of them
+READS_ONLY_FAMILIES = ("/api/v1/cards/", "/api/v1/compare/", "/api/v1/achievements/")
+# grants and revokes the podium titles in a session of its own, and only where
+# the api may write (test_the_podium_sync_writes_nothing_where_it_may_not)
+READS_ONLY_ALLOWED = frozenset({"_sync_podium_holders"})
+
+
+def check_reads_only(routes, flagged, wanted=READS_ONLY):
+    """What is wrong with the routes that may only read: gone, not listed, or
+    reaching a writer."""
+    paths = {r.path for r in _get_routes(routes)}
+    problems = [f"{p} is no GET route" for p in sorted(wanted - paths)]
+    problems += [f"{p} is not listed" for p in sorted(paths - wanted)
+                 if p.startswith(READS_ONLY_FAMILIES)]
+    for p in sorted(wanted & paths):
+        writers = set(flagged.get(p, ())) - READS_ONLY_ALLOWED
+        if writers:
+            problems.append(f"{p} reaches {sorted(writers)}")
+    return problems
+
+
+def test_reads_only():
+    _, flagged = check_write_on_get(main.app.routes)
+    assert check_reads_only(main.app.routes, flagged) == []
+    # controls: a route that writes, one that is gone, one that nobody listed
+    state = "/api/v1/team/series/{series_id}/state"
+    found = check_reads_only(main.app.routes, flagged, READS_ONLY | {state, "/api/v1/zz"})
+    assert found[0] == "/api/v1/zz is no GET route"
+    assert len(found) == 2 and found[1].startswith(state + " reaches [")
+    assert check_reads_only(main.app.routes, flagged, READS_ONLY - {"/api/v1/cards/top-pickers"}) == [
+        "/api/v1/cards/top-pickers is not listed"]
+
+
+@pytest.mark.parametrize("may_write", [False, True])
+def test_the_podium_sync_writes_nothing_where_it_may_not(monkeypatch, may_write):
+    import database
+    opened = []
+
+    class Stop(Exception):
+        pass
+
+    def session():
+        opened.append(1)
+        raise Stop()
+    monkeypatch.setattr(database, "async_session", session)
+    monkeypatch.setattr(main, "IS_REPLICA", not may_write)
+    asyncio.run(main._sync_podium_holders("title_podium", ["00000000-0000-0000-0000-000000000001"]))
+    assert opened == ([1] if may_write else [])
 
 
 # -- requirement 5: the design's 30 PLAYER templates, reconciled --------------
