@@ -578,6 +578,132 @@ def check_the_day_pass_leaves_a_pair_finding_alone(w):
     assert w.found() == [(ttp.AIM, "B")]
 
 
+# -- a row another session holds --------------------------------------------------------------------
+
+LIMITS = {"VISIT_S": 0.4, "GAME_S": 1.5, "PUT_OFF_S": 0.4}
+PASS_S = 8                                                   # the time of a whole pass in these checks
+
+
+def _held(w, gid, work):
+    """What the pass `work` begins answers, with short limits, while another session holds the row of the game `gid`
+    (None: the whole table a judging reads the other players from); of one that raised, or did not end at all, the name
+    of the error."""
+    hold = ("SELECT 1 FROM team_evidence_games WHERE game_id = CAST(:g AS uuid) FOR UPDATE" if gid else
+            "LOCK TABLE team_evidence_others IN ACCESS EXCLUSIVE MODE")
+
+    async def go():
+        async with w.sm() as holder:
+            await holder.execute(text(hold), {"g": gid} if gid else {})
+            try:
+                return await asyncio.wait_for(work(me._clock() + PASS_S), PASS_S * 3)
+            except Exception as ex:           # noqa: BLE001 -- told by its name, so the check fails by its assertion
+                return {"raised": type(ex).__name__}
+            finally:
+                await holder.rollback()
+    real = {k: getattr(ta, k) for k in LIMITS}
+    for k, v in LIMITS.items():
+        setattr(ta, k, v)
+    try:
+        return w.run(go())
+    finally:
+        for k, v in real.items():
+            setattr(ta, k, v)
+
+
+def _asked(name, work):
+    """The games for which `work` calls the module's `name`, in their order."""
+    real, got = getattr(ta, name), []
+
+    async def spy(db, mode, game_id):
+        got.append(str(game_id))
+        return await real(db, mode, game_id)
+    setattr(ta, name, spy)
+    try:
+        work()
+    finally:
+        setattr(ta, name, real)
+    return got
+
+
+def _two(w):
+    """Two games with work; the first one is asked first."""
+    first, second = w.game("ffa", "ffa_a_r1", days=1), w.game("ffa", "ffa_b_r1")
+    w.combat("ffa", "ffa_a_000001", HIT)
+    w.combat("ffa", "ffa_b_000001", HIT)
+    w.listed(ttp.AIM)
+    w.attach()
+    return first, second
+
+
+def _judge_held(w, gid):
+    got = _held(w, gid, lambda end: ta.judge_pass(w.sm, w.state, end))
+    return {k: got.get(k) for k in ("judged", "invalid", "cut", "errors", "not_put_off", "left")}
+
+
+def check_a_held_row_ends_in_its_own_time_and_the_next_game_is_judged(w):
+    """Neither the storing nor the date to ask again can be written for the first game."""
+    first, second = _two(w)
+    assert _judge_held(w, first) == {"judged": 1, "invalid": 0, "cut": 1, "errors": 0, "not_put_off": 1, "left": 0}
+    assert [str(f["game_id"]) for f in w.findings()] == [second]
+    assert w.row(first)["retry_at"] is None and w.row(first)["judged_at"] is None
+
+
+def check_a_held_row_of_an_invalid_game_holds_up_no_other(w):
+    first, second = _two(w)
+    w.do("UPDATE ffa_matches SET invalidated_at = now() WHERE id = CAST(:g AS uuid)", g=first)
+    assert _judge_held(w, first) == {"judged": 1, "invalid": 1, "cut": 0, "errors": 0, "not_put_off": 1, "left": 0}
+    assert [str(f["game_id"]) for f in w.findings()] == [second]
+
+
+def check_reads_that_wait_end_in_the_games_own_time(w):
+    """Neither game can be read; both get their date, and nothing of the round is left."""
+    _two(w)
+    assert _judge_held(w, None) == {"judged": 0, "invalid": 0, "cut": 2, "errors": 0, "not_put_off": 0, "left": 0}
+    assert w.one("SELECT count(*) FROM team_evidence_games WHERE retry_at > now()") == 2
+
+
+def check_a_game_without_a_date_is_judged_after_the_others(w):
+    """It would be the first by its row; the next round takes it last, and judges it once its row is free."""
+    first, _second = _two(w)
+    _judge_held(w, first)
+    late = w.game("ffa", "ffa_c_r1")
+    w.combat("ffa", "ffa_c_000001", HIT)
+    w.attach()
+    assert _asked("load_game", w.judge) == [late, first]
+    assert len(w.findings()) == 3 and w.row(first)["judged_at"] is not None
+
+
+def check_a_held_row_is_visited_in_its_own_time_and_after_the_others(w):
+    first, second = _two(w)
+    again = "UPDATE team_evidence_games SET processed_at = NULL"
+    w.do(again)
+    got = _held(w, first, lambda end: ta.attach_pass(w.sm, end))
+    assert [got.get(k) for k in ("visited", "errors", "left")] == [1, 1, 0]
+    w.do(again)
+    assert _asked("attach_game", w.attach) == [second, first]
+    w.do(again)
+    assert _asked("attach_game", w.attach) == [first, second]               # visited since: the row's own order
+
+
+def check_the_attaching_leaves_the_judging_its_part(w):
+    left, real = {}, {n: getattr(ta, n) for n in ("purge_pass", "attach_pass", "judge_pass")}
+
+    def stand_in(name):
+        async def run(*args):
+            left[name] = args[-1] - me._clock()
+            return {}
+        return run
+    for n in real:
+        setattr(ta, n, stand_in(n))
+    try:
+        w.run(ta.worker_step(w.sm, w.state, True))
+    finally:
+        for n, fn in real.items():
+            setattr(ta, n, fn)
+    assert [round(left[n]) for n in ("purge_pass", "attach_pass", "judge_pass")] == [ta.PURGE_S, ta.ATTACH_S, ta.STEP_S]
+    assert ta.STEP_S - ta.PURGE_S - ta.ATTACH_S >= 10 and ta.VISIT_S < ta.ATTACH_S
+
+
 # -- retention ------------------------------------------------------------------------------------
 
 def check_untied_records_go_and_tied_ones_lose_their_lists(w):
@@ -721,6 +847,26 @@ MUTANTS = [
      "\"DELETE FROM team_evidence WHERE false \"", "untied_records_go_and_tied_ones_lose_their_lists"),
     ("step-raises", "        except Exception as e:                # noqa: BLE001 -- named, never raised",
      "        except ZeroDivisionError as e:", "the_worker_step_never_raises"),
+    ("storing-takes-the-step", "store_answers(me._Timed(db, until),", "store_answers(me._Timed(db, end),",
+     "a_held_row_ends_in_its_own_time_and_the_next_game_is_judged"),
+    ("reading-takes-the-step", "load_game(me._Timed(db, until),", "load_game(me._Timed(db, end),",
+     "reads_that_wait_end_in_the_games_own_time"),
+    ("put-off-takes-the-step", "min(end, me._clock() + PUT_OFF_S)", "end",
+     "a_held_row_ends_in_its_own_time_and_the_next_game_is_judged"),
+    ("failed-put-off-ends-the-pass",
+     "    except Exception:                         # noqa: BLE001 -- counted by the caller,",
+     "    except ZeroDivisionError:                 #",
+     "a_held_row_of_an_invalid_game_holds_up_no_other"),
+    ("failed-game-first-again", "sorted(games, key=lambda g: g in _LATER[step])", "games",
+     "a_game_without_a_date_is_judged_after_the_others"),
+    ("visit-takes-the-step", "min(end, me._clock() + VISIT_S)", "end",
+     "a_held_row_is_visited_in_its_own_time_and_after_the_others"),
+    ("failed-visit-first-again", "        _LATER[\"attach\"].add(game)\n", "",
+     "a_held_row_is_visited_in_its_own_time_and_after_the_others"),
+    ("visited-stays-last", "        _LATER[\"attach\"].discard(game)\n", "",
+     "a_held_row_is_visited_in_its_own_time_and_after_the_others"),
+    ("attaching-takes-the-step", "min(end, me._clock() + ATTACH_S)", "end",
+     "the_attaching_leaves_the_judging_its_part"),
 ]
 
 

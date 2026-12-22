@@ -430,19 +430,22 @@ def check_an_old_judging_says_nothing_about_todays_records(mp):
     assert [k["word"] for k in c["checks"]] == ["not_judged", "finding"]          # a finding that stands is named
 
 
+DECLARED = cp.declared_cheats                                # the real one; read_game puts a stand-in there
+
+
 def game_row(**over):
     return dict({"mode": "ffa", "id": uuid.UUID(GAME), "ended_at": AT, "is_ranked": True, "series_id": None,
                  "valid": True}, **over)
 
 
-def read_game(mp, rows, answers=None, raw=GAME.replace("-", ""), seen=None):
+def read_game(mp, rows, answers=None, raw=GAME.replace("-", ""), seen=None, declared=None):
     worker(mp)
     rs = revision(rule())
     mp.setattr(cp, "loaded_rules", lambda: ("loaded", rs, None))
 
     async def none(*_a):
         return {}
-    mp.setattr(cp, "declared_cheats", none)
+    mp.setattr(cp, "declared_cheats", declared or none)
     db = session({tm.TM_BY_ID_SQL: rows, tm.TM_BY_CODE_SQL: rows, cp.MODE_PLAYERS_SQL: seats(), **READY,
                   tm.TM_FFA_SEATS_SQL: [{"player_id": uuid.UUID(p), "absent": False, "left_early": False} for p in P],
                   **(answers or {})})
@@ -497,6 +500,8 @@ def check_a_game_read_before_the_tables_are_there(mp):
         t = body["team_game"]
         assert (body["mode_findings"], t["state"], t["words"], t["word"]) == (None, state, words, None)
         assert len(t["players"]) == 4
+        said = {k["word"] for p in t["players"] for k in p["checks"]}
+        assert said == ({"not_judged"} if state == "not_ready" else set())
 
 
 def by_player(body):
@@ -542,6 +547,43 @@ def check_the_rest_of_the_game_read_has_the_reads_own_time(mp):
     at = [i for i, (sql, _b) in enumerate(sent) if sql == str(cp._cp_text(cp.MODE_PLAYERS_SQL))][0]
     last = [b for sql, b in sent[:at] if sql == str(cp._cp_text(cp.MODE_LIMIT_SQL))][-1]
     assert last == {"ms": str(cp.CP_STATEMENT_TIMEOUT_MS)}
+
+
+def limits_of(db):
+    """[(the time limit in force, or None, the statement)] of what was sent, the limits' own statements left out."""
+    out, last = [], None
+    for sql, binds in db.binds:
+        if sql == str(cp._cp_text(cp.MODE_LIMIT_SQL)):
+            last = binds["ms"]
+        else:
+            out.append((last, sql))
+            last = None
+    return out
+
+
+def check_the_judging_of_a_game_has_a_short_time_and_the_page_gets_its_own_back(mp):
+    """A limit stands before each statement of the judging, the two of the declared cheats among them; the players'
+    first statement and whatever comes after the judging have the page's own."""
+    own, seen = str(cp.CP_STATEMENT_TIMEOUT_MS), []
+    read_game(mp, [game_row()], dict(FULL, **{cp.RULE_CHEAT_TABLE_SQL: [{"t": True}]}), seen=seen, declared=DECLARED)
+    sent = limits_of(seen[0])
+    asked = [sql for _ms, sql in sent]
+    assert sent[asked.index(str(cp._cp_text(cp.MODE_PLAYERS_SQL)))][0] == own
+    judging = sent[asked.index(str(cp._cp_text(tm.TM_WORD_SQL))):]
+    assert str(cp._cp_text(cp.RULE_CHEAT_SQL)) in [sql for _ms, sql in judging]
+    assert all(ms is not None and int(ms) <= cp.CP_MODE_MS for ms, _sql in judging)
+    assert seen[0].binds[-1] == (str(cp._cp_text(cp.MODE_LIMIT_SQL)), {"ms": own})
+
+
+def check_a_judging_that_fails_leaves_the_game_and_its_players(mp):
+    """Whichever statement fails: nothing is said of the judging, "not judged" neither."""
+    for sql in (tm.TM_WORD_SQL, tm.TM_ROW_SQL, tm.TM_GAME_FINDINGS_SQL):
+        body = read_game(mp, [game_row()], dict(FULL, **{sql: RuntimeError("made up")}))
+        t = body["team_game"]
+        assert (body["game"]["game_id"], body["mode_findings"], t["state"], t["words"], t["word"], t["word_words"]) == (
+            GAME, None, "unread", "This could not be read this time.", None, None)
+        assert [(p["steam_id"], p["checks"], p["records"]) for p in t["players"]] == [(s, [], []) for s in STEAMS]
+        assert (t["near"], t["judged_at"]) == ([], None)
 
 
 
@@ -615,8 +657,14 @@ MUTANTS = [
     ("unreadable-names-nobody", tm, "tm_game", 'named = {tuple(r["dedup_key"].split("|")[2:]) for r in stored}',
      'named = {(r["dedup_key"].split("|")[2], p) for r, p, _d in tm_named(stored)}',
      "a_finding_that_cannot_be_read_still_stands_for_its_player"),
-    ("short-time-left-on", tm, "tm_game", "await read(_tm_cp.MODE_LIMIT_SQL,", "dict(",
+    ("short-time-left-on", tm, "tm_game", "await own_limit()\n    seats = ", "seats = ",
      "the_rest_of_the_game_read_has_the_reads_own_time"),
+    ("declared-without-the-limit", tm, "tm_game", "declared_cheats(db, rev, read)", "declared_cheats(db, rev)",
+     "the_judging_of_a_game_has_a_short_time_and_the_page_gets_its_own_back"),
+    ("page-limit-not-back", tm, "tm_game", "await own_limit()\n        if got is None:", "if got is None:",
+     "the_judging_of_a_game_has_a_short_time_and_the_page_gets_its_own_back"),
+    ("unread-is-not-judged", tm, "tm_game", 'if teams["state"] == "unread":', "if False:",
+     "a_judging_that_fails_leaves_the_game_and_its_players"),
     ("old-judging-speaks", tm, "tm_game_players", "judged if current and played else {}", "judged if played else {}",
      "an_old_judging_says_nothing_about_todays_records"),
     ("sat-out-judged", tm, "tm_game_players", "judged if current and played else {}", "judged if current else {}",

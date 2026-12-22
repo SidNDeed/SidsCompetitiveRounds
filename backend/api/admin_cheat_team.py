@@ -29,7 +29,8 @@ could have made a finding from the records that were there. It is never said of
 one whom `raised` names, nor of a game in which it names anybody: a check failed
 there.
 
-Every statement that reads a window runs under admin_cheat_page._mode_apart.
+Every statement that reads a window runs under admin_cheat_page._mode_apart, and so does what the judging and the
+findings say of one game: when they cannot be read, the game and its players are still answered.
 Typed binds, no LATERAL join.
 """
 
@@ -435,7 +436,8 @@ def tm_near(judged, current):
 async def tm_game(db, raw, now):
     """The body of the game read for a 2v2 or FFA game. `raw`: 12 or 32 hex, as the read parsed it; no 1v1 game has
     it. 404, the answer of the 1v1 look alone, unless exactly one game is found: also when the look here fails or runs
-    out of time. `mode_findings` is null when the game's findings are not shown, and `team_game` says why."""
+    out of time. `mode_findings` is null when the game's findings are not shown, and `team_game` says why. The game and
+    its players are the answer itself: they stand when what the judging says of them could not be read ("unread")."""
     async def find(read):
         return await read(TM_BY_ID_SQL if len(raw) == 32 else TM_BY_CODE_SQL, {"v": raw})
     rows = await _tm_cp._mode_apart(db, find)
@@ -449,33 +451,50 @@ async def tm_game(db, raw, now):
 
     async def read(sql, binds):
         return await _tm_cp._cp_rows(db, sql, binds)
-    # _mode_apart left its own short limit on the transaction; the rest is this read's own answer and has its limit
-    await read(_tm_cp.MODE_LIMIT_SQL, {"ms": str(int(_tm_cp.CP_STATEMENT_TIMEOUT_MS))})
+
+    async def own_limit():
+        """The read's own time limit again: _mode_apart leaves its short one on the transaction."""
+        await read(_tm_cp.MODE_LIMIT_SQL, {"ms": str(int(_tm_cp.CP_STATEMENT_TIMEOUT_MS))})
+    await own_limit()
     seats = await read(_tm_cp.MODE_PLAYERS_SQL, {"teams": [gid] if mode == "2v2" else [],
                                                  "ffas": [gid] if mode == "ffa" else []})
     ffa = await read(TM_FFA_SEATS_SQL, {"g": gid}) if mode == "ffa" else []
-    row, findings, named, whole = {}, None, set(), True
+
+    async def judging(read):
+        """(the game's word, its row, its findings, whom they name, whether all of them are shown)"""
+        said = (await read(TM_WORD_SQL, _tm_binds(rs, teams, mode=mode, g=gid)))[0]["word"]
+        row = (await read(TM_ROW_SQL, {"mode": mode, "g": gid, "ev": teams["ev"]}) or [{}])[0]
+        keys = ["pair %s|%s|%s|%s" % (mode, gid, k, p["pid"]) for k in _tm_cp.PAIR_KINDS for p in seats]
+        stored = await read(TM_GAME_FINDINGS_SQL, {"rev": rev, "keys": keys, "lim": _tm_cp.BOUNDS["GAME_FINDINGS"]})
+        if not stored:
+            return said, row, {"items": [], "total": 0}, set(), True
+        findings = await _tm_cp._mode_entries(read, stored, {r.id: r for r in rs.rules},
+                                              await _tm_cp.declared_cheats(db, rev, read))
+        # by the key alone, one of `keys`: a finding whose details cannot be read still stands for its player
+        named = {tuple(r["dedup_key"].split("|")[2:]) for r in stored}
+        whole = findings["total"] <= len(stored)
+        return said, row, findings, named, whole
+    said, row, findings, named, whole = None, {}, None, set(), True
     if g["is_ranked"] is not True:
         said, words = "not_ranked", "Not judged: this game is not ranked."
     elif g["valid"] is not True:
         said, words = "invalid", "This game was made invalid. What was found in it is not shown."
     elif teams["state"] != "ok":
-        said = words = None
+        words = None
     else:
-        said = (await read(TM_WORD_SQL, _tm_binds(rs, teams, mode=mode, g=gid)))[0]["word"]
+        got = await _tm_cp._mode_apart(db, judging)
+        await own_limit()
+        if got is None:
+            teams = dict(teams, state="unread")
+        else:
+            said, row, findings, named, whole = got
         words = TM_GAME_WORDS.get(said)
-        row = (await read(TM_ROW_SQL, {"mode": mode, "g": gid, "ev": teams["ev"]}) or [{}])[0]
-        findings = {"items": [], "total": 0}
-        keys = ["pair %s|%s|%s|%s" % (mode, gid, k, p["pid"]) for k in _tm_cp.PAIR_KINDS for p in seats]
-        stored = await read(TM_GAME_FINDINGS_SQL, {"rev": rev, "keys": keys, "lim": _tm_cp.BOUNDS["GAME_FINDINGS"]})
-        if stored:
-            findings = await _tm_cp._mode_entries(read, stored, {r.id: r for r in rs.rules},
-                                                  await _tm_cp.declared_cheats(db, rev))
-            # by the key alone, one of `keys`: a finding whose details cannot be read still stands for its player
-            named = {tuple(r["dedup_key"].split("|")[2:]) for r in stored}
-            whole = findings["total"] <= len(stored)
     current = said in TM_JUDGED and row.get("holds") is True
     judged = _tm_object(row.get("judged"))
+    players = tm_game_players(mode, seats, ffa, row, named, current, whole)
+    if teams["state"] == "unread":
+        for p in players:
+            p["checks"] = []                 # it was not read whether anybody was judged: no word, "not judged" neither
     iso = _tm_cp._ae._iso
     body = {"generated_at": iso(now), "rules_state": rules_state, "rules_rev": rev,
             "game": {"match_id": None, "game_id": gid, "code": _tm_cp._ae._code(gid), "ended_at": iso(g["ended_at"]),
@@ -488,7 +507,6 @@ async def tm_game(db, raw, now):
                               looked_at=iso(row.get("first_seen_at")),
                               # the worker also stamps a judging that did not end (team_attach.PUT_OFF)
                               judged_at=None if "put_off" in judged else iso(row.get("judged_at")),
-                              near=tm_near(judged, current),
-                              players=tm_game_players(mode, seats, ffa, row, named, current, whole)),
+                              near=tm_near(judged, current), players=players),
             **_tm_cp.GENERAL_NOTES}
     return _tm_cp.cp_whole(db, body)

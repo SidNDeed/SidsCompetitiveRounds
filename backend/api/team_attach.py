@@ -59,7 +59,10 @@ ROW_DAYS = se.FINDING_RETENTION_DAYS
 
 STEP_S = 60                    # the whole step, judging included; the day pass has its own
 PURGE_S = 15                   # the purge's share of it
-GAME_S = 20                    # the judging of one game
+ATTACH_S = 30                  # the attaching's, so that the judging has a part of every round
+VISIT_S = 5                    # one game's visit when it is attached
+GAME_S = 20                    # one game's judging: its reads, the pairs and the storing together
+PUT_OFF_S = 2                  # the date that a game which could not be judged is asked again
 GAMES_PER_PASS = 500
 LIST_ROWS_PER_PASS = 5000
 ITEMS_MAX = 20                 # of one finding
@@ -601,9 +604,25 @@ async def store_answers(db, load: dict, answers: dict, rs, ev: str) -> str:
 
 # -- the passes ----------------------------------------------------------------------------------
 
+# The games whose last turn left nothing on their row: a visit that failed, or a
+# judging that ended without an answer and without a date to ask again. The next
+# round takes them after the others, so one game cannot begin every round and
+# use up its time. Kept in this process: after a restart the row's own order
+# holds until the game fails once more.
+_LATER = {"attach": set(), "judge": set()}
+
+
+def _in_turn(step: str, games) -> list:
+    """The candidates in the order they came, those of _LATER last. A game that is
+    no candidate any more is forgotten."""
+    games = [tuple(g) for g in games]
+    _LATER[step].intersection_update(games)
+    return sorted(games, key=lambda g: g in _LATER[step])
+
+
 async def attach_pass(session_factory, end) -> dict:
     """Opens the games that ended since, then visits the games with work. A game
-    that fails is counted, and the next one runs."""
+    that fails, or that is not done in VISIT_S, is counted, and the next one runs."""
     stats = {"opened": 0, "visited": 0, "attached": 0, "errors": 0, "left": 0}
     async with session_factory() as db:
         timed = me._Timed(db, end)
@@ -616,34 +635,48 @@ async def attach_pass(session_factory, end) -> dict:
         games = (await timed.execute(ATTACH_CANDIDATES, {
             "late": LATE_WAIT_DAYS, "days": GAME_DAYS, "margin": MARGIN_S,
             "lim": GAMES_PER_PASS})).all()
-    for i, (mode, game_id) in enumerate(games):
+    for i, game in enumerate(_in_turn("attach", games)):
         if me._clock() >= end:
             stats["left"] = len(games) - i
             break
+        _LATER["attach"].add(game)
         async with session_factory() as db:
             try:
-                got = await attach_game(me._Timed(db, end), mode, game_id)
+                got = await attach_game(me._Timed(db, min(end, me._clock() + VISIT_S)), *game)
                 await db.commit()
             except Exception:                 # noqa: BLE001 -- counted, next game
                 await db.rollback()
                 stats["errors"] += 1
                 continue
+        _LATER["attach"].discard(game)
         stats["visited"] += 1
         stats["attached"] += got["attached"]
     return stats
 
 
-async def _put_off(session_factory, mode, game_id, word: str) -> None:
+async def _put_off(session_factory, game: tuple, word: str, end) -> bool:
     """A game that cannot be judged now is asked again in a day, so that it does
-    not take the time of the others in every round."""
-    async with session_factory() as db:
-        await db.execute(PUT_OFF, {"mode": mode, "g": str(game_id), "word": word})
-        await db.commit()
+    not take the time of the others in every round. False when that could not be
+    written in PUT_OFF_S, whatever the reason: nothing is raised, the game stays
+    in _LATER, and each later round tries it again after the others."""
+    try:
+        async with session_factory() as db:
+            await me._Timed(db, min(end, me._clock() + PUT_OFF_S)).execute(
+                PUT_OFF, {"mode": game[0], "g": str(game[1]), "word": word})
+            await db.commit()
+    except Exception:                         # noqa: BLE001 -- counted by the caller, next game
+        return False
+    _LATER["judge"].discard(game)
+    return True
 
 
 async def judge_pass(session_factory, state, end) -> dict:
-    """Judges the games that need it with the loaded revision and its list."""
-    stats = {"judged": 0, "fired": 0, "moved": 0, "invalid": 0, "cut": 0, "errors": 0, "left": 0}
+    """Judges the games that need it with the loaded revision and its list. One
+    game has GAME_S for its reads, its judging and the storing together, then
+    PUT_OFF_S for the date to ask again; `not_put_off` counts the games that did
+    not get that date."""
+    stats = {"judged": 0, "fired": 0, "moved": 0, "invalid": 0, "cut": 0, "errors": 0, "left": 0,
+             "not_put_off": 0}
     rs = state.ruleset if state is not None else None
     if rs is None:
         return {"no_rules": 1}
@@ -656,31 +689,34 @@ async def judge_pass(session_factory, state, end) -> dict:
         games = (await timed.execute(JUDGE_CANDIDATES, {
             "ev": ev, "listed": sorted({e["mode"] for e in entries}), "kinds": list(tp.KINDS),
             "lim": GAMES_PER_PASS})).all()
-    for i, (mode, game_id) in enumerate(games):
+    for i, game in enumerate(_in_turn("judge", games)):
         if me._clock() >= end:
             stats["left"] = len(games) - i
             break
         until = min(end, me._clock() + GAME_S)
+        _LATER["judge"].add(game)
         try:
             async with session_factory() as db:
-                load = await load_game(me._Timed(db, end), mode, game_id)
+                load = await load_game(me._Timed(db, until), *game)
             if load is None:
                 stats["invalid"] += 1
-                await _put_off(session_factory, mode, game_id, "invalid")
+                stats["not_put_off"] += not await _put_off(session_factory, game, "invalid", end)
                 continue
             answers = await asyncio.to_thread(judge_load, load, rs, entries,
                                               lambda until=until: me._clock() >= until)
             async with session_factory() as db:
-                word = await store_answers(me._Timed(db, end), load, answers, rs, ev)
+                word = await store_answers(me._Timed(db, until), load, answers, rs, ev)
                 await (db.commit() if word == "judged" else db.rollback())
         except Exception as exc:              # noqa: BLE001 -- counted, next game
             cut = isinstance(exc, tp.Stopped) or me._was_cut(exc)
             stats["cut" if cut else "errors"] += 1
             if me._clock() < end:             # the step's own end is no fault of this game
-                await _put_off(session_factory, mode, game_id, "cut" if cut else type(exc).__name__)
+                stats["not_put_off"] += not await _put_off(
+                    session_factory, game, "cut" if cut else type(exc).__name__, end)
             continue
         stats[word] += 1
         if word == "judged":
+            _LATER["judge"].discard(game)
             stats["fired"] += sum(len(a["findings"]) for a in answers.values())
     return stats
 
@@ -726,14 +762,15 @@ async def purge_pass(session_factory, end) -> dict:
 
 async def worker_step(session_factory, state, purge: bool) -> None:
     """The worker's one call. Its statements and its judging take STEP_S at most,
-    all together; the wait for a connection, a commit, and the pair that was
-    being judged when the time ended are outside that bound. Whatever fails here
-    is named in the line and stays here."""
+    all together, the attaching ATTACH_S of them, so that games which cannot be
+    visited never keep the judging from its part. The wait for a connection, a
+    commit, and the pair that was being judged when the time ended are outside
+    that bound. Whatever fails here is named in the line and stays here."""
     end = me._clock() + STEP_S
     out = {}
     for name, step in (("purge", (lambda: purge_pass(session_factory, min(end, me._clock() + PURGE_S)))
                         if purge else None),
-                       ("attach", lambda: attach_pass(session_factory, end)),
+                       ("attach", lambda: attach_pass(session_factory, min(end, me._clock() + ATTACH_S))),
                        ("judge", lambda: judge_pass(session_factory, state, end))):
         try:
             out[name] = await step() if step is not None else None

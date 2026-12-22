@@ -1420,17 +1420,21 @@ RULE_CHEAT_TABLE_SQL = "SELECT to_regclass('rule_cheat') IS NOT NULL t"
 RULE_CHEAT_SQL = "SELECT rule_id, cheat FROM rule_cheat WHERE rules_rev = CAST(:rev AS text)"
 
 
-async def declared_cheats(db, rev):
+async def declared_cheats(db, rev, read=None):
     """{rule id: declared cheat key} of revision `rev` (only rows whose cheat
     is a declared key); {} with no revision or before migration 447 made the
-    table (every finding is then unlabelled)."""
+    table (every finding is then unlabelled). `read`: the read of a piece of its
+    own (_mode_apart), so that both statements have that piece's time limit."""
     if rev is None:
         return {}
-    have = await _cp_rows(db, RULE_CHEAT_TABLE_SQL)
+    if read is None:
+        async def read(sql, binds):
+            return await _cp_rows(db, sql, binds)
+    have = await read(RULE_CHEAT_TABLE_SQL, {})
     if not have or not have[0].get("t"):
         return {}
     out = {}
-    for r in await _cp_rows(db, RULE_CHEAT_SQL, {"rev": rev}):
+    for r in await read(RULE_CHEAT_SQL, {"rev": rev}):
         if r.get("cheat") in DECLARED_KEYS and isinstance(r.get("rule_id"), str):
             out[r["rule_id"]] = r["cheat"]
     return out

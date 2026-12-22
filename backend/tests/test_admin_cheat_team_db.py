@@ -7,6 +7,7 @@ SEAT_EVIDENCE_TEST_PG_OPTOUT=1 (seat_evidence_pg.require_live_pg). MUTANTS holds
 text without it; the check must then fail by its own assertion.
 """
 
+import asyncio
 import inspect
 import json
 import os
@@ -39,6 +40,7 @@ class Tab(tap.World):
 
     def __init__(self, live, mp):
         super().__init__(live)
+        self.mp = mp
         self.rs.rules = [r for r in self.rs.rules if r.id in (ttp.AIM, ttp.DUP)]
         for r in self.rs.rules:
             r.sitting, r.post, r.post_since, r.line, r.raw = None, False, None, None, {}
@@ -308,6 +310,50 @@ def check_a_server_without_the_tables_answers_all_the_same(w):
         "not_ready", None, 4)
 
 
+# -- what cannot be read -------------------------------------------------------------------------------------------
+
+def _held(w, table, work):
+    """What `work` answers while another session holds the whole table, and each piece of a read has one second."""
+    w.mp.setattr(cp, "CP_MODE_MS", 1000)
+
+    async def go():
+        async with w.sm() as holder:
+            await holder.execute(text("LOCK TABLE %s IN ACCESS EXCLUSIVE MODE" % table))
+            try:
+                return await asyncio.wait_for(work(), 30)
+            finally:
+                await holder.rollback()
+    return w.run(go())
+
+
+def check_a_game_whose_judging_cannot_be_read_is_still_answered(w):
+    g = w.played()
+    raw = g.replace("-", "")
+    for table in ("team_evidence_games", "seat_evidence_findings"):
+        status, body = _held(w, table, lambda: direct.call(w.sm, "game", ADMIN, match_id=raw))
+        assert status == 200, (table, body)
+        t = body["team_game"]
+        assert (t["state"], t["words"], t["word"], t["word_words"], body["mode_findings"]) == (
+            "unread", "This could not be read this time.", None, None, None), table
+        assert body["game"]["game_id"] == g
+        assert [p["steam_id"] for p in t["players"]] == [tap.STEAM[n] for n in "ABCD"]
+        assert [(p["checks"], p["records"]) for p in t["players"]] == [([], [])] * 4
+        assert (t["near"], t["looked_at"], t["judged_at"]) == ([], None, None)
+    assert w.get("game", match_id=raw)["team_game"]["word"] == "finding"
+
+
+def check_the_reads_own_limit_stands_after_the_judging(w):
+    raw = w.played().replace("-", "")
+
+    async def go():
+        async with w.sm() as db:
+            await cp.begin_snapshot(db)
+            state = (await tm.tm_game(db, raw, w.now))["team_game"]["state"]
+            return state, (await db.execute(text("SELECT current_setting('statement_timeout')"))).scalar()
+    assert w.run(go()) == ("ok", "5s")
+    assert _held(w, "team_evidence_games", go) == ("unread", "5s")
+
+
 # -- the index of each read ----------------------------------------------------------------------------------------
 
 UUID0 = "00000000-0000-0000-0000-000000000001"
@@ -412,6 +458,12 @@ CODE = [
     ("no-second-look", cp, "build_game", "if exc.status_code != 404:", "if True:", "an_ffa_finding_is_in_every_read"),
     ("answered-unstored", tap.ta, "judged_line", '"answered":', '"made_up":',
      "the_worker_stores_whom_it_answered_about"),
+    ("judging-under-the-pages-limit", tm, "tm_game", "await _tm_cp._mode_apart(db, judging)", "await judging(read)",
+     "a_game_whose_judging_cannot_be_read_is_still_answered"),
+    ("unread-is-not-judged", tm, "tm_game", 'if teams["state"] == "unread":', "if False:",
+     "a_game_whose_judging_cannot_be_read_is_still_answered"),
+    ("short-limit-stays", tm, "tm_game", "await own_limit()\n        if got is None:", "if got is None:",
+     "the_reads_own_limit_stands_after_the_judging"),
 ]
 
 
