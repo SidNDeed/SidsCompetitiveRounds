@@ -217,6 +217,34 @@ def test_a_named_player_who_is_not_in_the_game_marks_nobody(full):
     assert it["unreadable"] is True and not any(p["marked"] for p in it["players"])
 
 
+def with_marks(row, marks):
+    """`row` with the list `at_least` beside its items, as a 1v1 finding stores it."""
+    return dict(row, details_text=json.dumps(dict(json.loads(row["details_text"]), at_least=marks)))
+
+
+@pytest.mark.parametrize("mode", mk.MODES)
+def test_a_number_that_is_a_lower_bound_says_so_as_in_a_1v1_finding(full, mode):
+    rule = full.rule(mk.ID_BLOCK[mode])
+    row = stored(rule, mode)
+    plain = cp.mode_item(row, seats(), {}, rule, {})
+    got = cp.mode_item(with_marks(row, [["blocks", "d"]]), seats(), {}, rule, {})
+    (was,), (nums,) = plain["numbers"], got["numbers"]
+    # the marked number alone is said otherwise; the marked day is no number and stays the day it is
+    assert nums == [dict(n, value="at least 120") if n["name"] == "blocks" else n for n in was]
+    assert {n["name"]: n["value"] for n in nums}["d"] == "2026-03-09"
+    assert dict(got, numbers=None) == dict(plain, numbers=None)
+
+
+@pytest.mark.parametrize("marks", (None, False, [], [[]], [None], [False], ["blocks"], [["other"]],
+                                   [["blocks"], []], {"0": ["blocks"]}))
+def test_without_a_lower_bound_the_entry_is_what_it_was(full, marks):
+    """No such list, or one that marks nothing of the item: the answer is the same text."""
+    rule = full.rule(mk.ID_BLOCK["2v2"])
+    row = stored(rule, "2v2")
+    assert json.dumps(cp.mode_item(with_marks(row, marks), seats(), {}, rule, {})) == json.dumps(
+        cp.mode_item(row, seats(), {}, rule, {}))
+
+
 def test_a_revision_with_no_mode_check_reads_nothing(load):
     import asyncio
     for rs in (None, load()):

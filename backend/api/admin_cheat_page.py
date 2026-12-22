@@ -4339,14 +4339,18 @@ def mode_item(row, seats, names, rule, declared):
     players.sort(key=lambda p: (p["marked"] is not True, p["seat"]))
     units = rule_show_units(rule) if rule is not None else {}
     cols = dict(getattr(rule, "show", None) or ())
+    bounds = beside_items(details, "at_least")   # as in finding_item: the labels of each item's lower bounds
     numbers = []
-    for it in (details["items"] if got else ()):
+    for i, it in enumerate(details["items"] if got else ()):
+        least = bounds[i] if bounds is not None and isinstance(bounds[i], list) else ()
         nums = []
         for k, val in it.items():
             if k == SEAT_KEY:
                 continue
             words, unit = units.get(k, (None, None))
             value, bad = sitting_value(cols.get(k), val)
+            if k in least and not bad and _plain_number(value):
+                value = AT_LEAST % _bound_text(value)
             nums.append({"name": k, "label": words, "measure": None, "value": value, "unit": unit, "unreadable": bad})
         numbers.append(nums)
     sentence = UNREADABLE_SENTENCE if not got else "A check of an older rule set."
