@@ -15535,7 +15535,7 @@ async def get_card_stats(
     """Get aggregated card statistics. Optionally filter to a single player and/or ranked/casual."""
     # The rarity first: until the session is used it holds no connection.
     rarity = await _shared_answer("card rarity", _card_rarity)
-    rows = await _card_stats_rows(db, sort_by, order, limit, min_picks, steam_id, is_ranked)
+    rows = await (_card_stats_rows(db, sort_by, order, limit, min_picks, steam_id, is_ranked) if steam_id else _cards_shared(is_ranked, sort_by, order, min_picks, limit))
     return [r.model_copy(update={"card_rarity": rarity.get(r.card_name, "Unknown")}) for r in rows]
 
 
@@ -16355,14 +16355,23 @@ async def get_card_pickers_summary(
     'card|name|picks|winrate' pipe-CSV strings (the client parses pipe
     strings natively; nesting per-card arrays would hit JsonUtility's silent
     nested-array failure, #25). Display names are ADVERSARIAL input (#156):
-    a literal '|' in a name would shift every later field, so pipes are
-    stripped from names before assembly. Win rate is per MATCH like
-    /cards/top-pickers. Full-table aggregate — same cost class as /cards,
-    which already aggregates all of match_cards per call."""
+    a literal '|' would shift every later field, so _shared_names strips it.
+    Win rate is per MATCH like /cards/top-pickers. Player ids and figures are
+    kept (_shared_answer), names are read for each answer."""
+    kept = await _shared_answer("card pickers", _card_pickers_rows)
+    names = await _shared_names(db, {row[1] for row in kept})
+    return CardPickersSummaryResponse(entries=[
+        f"{card}|{names[pid]}|{picks}|{rate}"
+        for card, pid, picks, rate in _shared_living(kept, names, limit_per_card)])
+
+
+async def _card_pickers_rows(db) -> tuple:
+    """(card, player id, picks, win rate) of the first _PICKERS_KEPT ranks of
+    each card: by picks, then won games, then the player's id."""
     rows = (await db.execute(text("""
         WITH per AS (
             -- Tombstoned players are filtered HERE, before ROW_NUMBER, so a
-            -- deleted account can't consume one of a card's top-N slots.
+            -- deleted account can't consume one of a card's ranks.
             SELECT mc.card_name, mc.player_id,
                    COUNT(*) AS picks,
                    COUNT(DISTINCT mc.match_id) AS games,
@@ -16374,24 +16383,15 @@ async def get_card_pickers_summary(
              GROUP BY mc.card_name, mc.player_id
         ),
         ranked_per AS (
-            SELECT per.*,
-                   ROW_NUMBER() OVER (PARTITION BY per.card_name
-                                      ORDER BY per.picks DESC, per.wins DESC) AS rn
+            SELECT per.*, ROW_NUMBER() OVER (PARTITION BY card_name
+                              ORDER BY picks DESC, wins DESC, player_id) AS rn
               FROM per
         )
-        SELECT r.card_name, p.display_name, p.steam_id, r.picks, r.games, r.wins
-          FROM ranked_per r
-          JOIN players p ON p.id = r.player_id
-         WHERE r.rn <= :lim
-         ORDER BY r.card_name ASC, r.rn ASC
-    """), {"lim": limit_per_card})).mappings().all()
-    entries = []
-    for r in rows:
-        name = (r["display_name"] or r["steam_id"] or "").replace("|", "/")
-        games = int(r["games"] or 0)
-        wr = round(int(r["wins"] or 0) / games, 4) if games > 0 else 0.0
-        entries.append(f"{r['card_name']}|{name}|{int(r['picks'] or 0)}|{wr}")
-    return CardPickersSummaryResponse(entries=entries)
+        SELECT card_name, player_id, picks, games, wins FROM ranked_per
+         WHERE rn <= :lim ORDER BY card_name ASC, rn ASC
+    """), {"lim": _PICKERS_KEPT})).mappings().all()
+    # games is 1 or more: a row of `per` has a game
+    return tuple((r["card_name"], r["player_id"], r["picks"], round(r["wins"] / r["games"], 4)) for r in rows)
 
 
 @app.get("/api/v1/cards/leaders-summary", response_model=CardLeadersSummaryResponse, tags=["Cards"])
@@ -16402,27 +16402,39 @@ async def get_card_leaders_summary(
     """Sept 1 (Sid — Compare > Cards rework): per-card top players by 5-0
     SWEEPS and by match WINS, for every card in one call, as 'card|name|count'
     pipe-CSV rows (pipe-flattened for the same #25 nested-array reason as
-    /cards/pickers-summary; pipes stripped from names, #156). The sweep
-    predicate is the /cards sweeps CTE's, per (card, player): a match the
-    player WON where the loser's seat took zero rounds, distinct matches,
-    invalidated matches and tombstoned players excluded BEFORE ROW_NUMBER so
-    a deleted account can't consume a top-N slot. Casual+ranked combined —
-    the client renders these beside the combined bar boards."""
+    /cards/pickers-summary; pipes stripped from names, #156). Casual+ranked
+    combined: the client renders these beside the combined bar boards. Player
+    ids and counts are kept (_shared_answer), names are read for each answer."""
+    kept = await _shared_answer("card leaders", _card_leaders_rows)
+    names = await _shared_names(db, {row[1] for row in kept})
+    out: dict = {"s": [], "w": []}
+    for (grp, card), pid, n in _shared_living(kept, names, limit_per_card):
+        out[grp].append(f"{card}|{names[pid]}|{n}")
+    return CardLeadersSummaryResponse(sweepers=out["s"], winners=out["w"])
+
+
+async def _card_leaders_rows(db) -> tuple:
+    """((group, card), player id, count) of the first _LEADERS_KEPT ranks of
+    each card: group 's' by sweeps, then 'w' by wins. A sweep is what /cards
+    counts: a game the player WON in which the other seat took zero rounds.
+    Invalidated games and tombstoned players are out BEFORE ROW_NUMBER, so a
+    deleted account can't consume a rank."""
     rows = (await db.execute(text("""
-        WITH per AS (
-            SELECT mc.card_name, mc.player_id,
-                   COUNT(DISTINCT mc.match_id) FILTER (
-                       WHERE m.winner_id = mc.player_id) AS wins,
-                   COUNT(DISTINCT mc.match_id) FILTER (
-                       WHERE m.winner_id = mc.player_id
-                         AND CASE WHEN m.player1_id = mc.player_id
-                                  THEN m.p2_rounds_won
-                                  ELSE m.p1_rounds_won END = 0) AS sweeps
+        WITH won AS (   -- one row a card and won game; the game's id gives the rest
+            SELECT mc.card_name, m.winner_id AS player_id,
+                   CASE WHEN m.player1_id = m.winner_id THEN m.p2_rounds_won
+                        ELSE m.p1_rounds_won END = 0 AS to_zero
               FROM match_cards mc
-              JOIN matches m ON m.id = mc.match_id
-              JOIN players pp ON pp.id = mc.player_id AND pp.deleted_at IS NULL
+              JOIN matches m ON m.id = mc.match_id AND m.winner_id = mc.player_id
              WHERE m.invalidated_at IS NULL
-             GROUP BY mc.card_name, mc.player_id
+             GROUP BY mc.card_name, m.id
+        ),
+        per AS (
+            SELECT w.card_name, w.player_id, COUNT(*) AS wins,
+                   COUNT(*) FILTER (WHERE w.to_zero) AS sweeps
+              FROM won w
+              JOIN players pp ON pp.id = w.player_id AND pp.deleted_at IS NULL
+             GROUP BY w.card_name, w.player_id
         ),
         sw AS (
             SELECT per.*, ROW_NUMBER() OVER (PARTITION BY card_name
@@ -16432,26 +16444,14 @@ async def get_card_leaders_summary(
         wn AS (
             SELECT per.*, ROW_NUMBER() OVER (PARTITION BY card_name
                               ORDER BY wins DESC, sweeps DESC, player_id) AS rn
-              FROM per WHERE wins > 0
+              FROM per
         )
-        SELECT 's' AS grp, s.card_name, p.display_name, p.steam_id,
-               s.sweeps AS n, s.rn
-          FROM sw s JOIN players p ON p.id = s.player_id
-         WHERE s.rn <= :lim
+        SELECT 's' AS grp, card_name, player_id, sweeps AS n, rn FROM sw WHERE rn <= :lim
         UNION ALL
-        SELECT 'w' AS grp, w.card_name, p.display_name, p.steam_id,
-               w.wins AS n, w.rn
-          FROM wn w JOIN players p ON p.id = w.player_id
-         WHERE w.rn <= :lim
+        SELECT 'w' AS grp, card_name, player_id, wins AS n, rn FROM wn WHERE rn <= :lim
          ORDER BY grp, card_name ASC, rn ASC
-    """), {"lim": limit_per_card})).mappings().all()
-    sweepers: list[str] = []
-    winners: list[str] = []
-    for r in rows:
-        name = (r["display_name"] or r["steam_id"] or "").replace("|", "/")
-        row = f"{r['card_name']}|{name}|{int(r['n'] or 0)}"
-        (sweepers if r["grp"] == "s" else winners).append(row)
-    return CardLeadersSummaryResponse(sweepers=sweepers, winners=winners)
+    """), {"lim": _LEADERS_KEPT})).mappings().all()
+    return tuple(((r["grp"], r["card_name"]), r["player_id"], int(r["n"])) for r in rows)
 
 
 @app.get("/api/v1/players/{steam_id}/ranked-friends", response_model=RankedFriendsResponse, tags=["Players"])
@@ -94659,3 +94659,53 @@ def _shared_ended(key: str, task) -> None:
     _shared_failed[key] = _shared_clock()
     ex = task.exception()
     print(f"[SHARED] {key}: not worked out: {type(ex).__name__}: {str(ex).partition(chr(10))[0][:200]}", flush=True)
+
+
+async def _cards_shared(is_ranked, sort_by, order, min_picks, limit) -> list:
+    """The figures of /cards without a player. The whole list is kept once for
+    each of the three questions of `is_ranked`, in the database's order of the
+    names, and is filtered, sorted and cut here. Equal figures stand by name,
+    whichever way the figure is sorted (Python's sort is stable, `reverse`
+    included). The entries are the kept ones: the route copies them."""
+    kind = is_ranked if is_ranked in ("true", "false") else None
+
+    async def work(db):
+        return tuple(await _card_stats_rows(db, "card_name", "asc", None, 0, None, kind))
+
+    kept = await _shared_answer(f"cards ranked={kind}", work)
+    rows = [r for r in kept if r.times_picked >= min_picks]
+    by, down = _CARD_SORT_MAP.get(sort_by, "times_picked"), order == "desc"
+    if by == "win_rate":
+        rows.sort(key=lambda r: r.win_rate, reverse=down)
+    elif by == "times_picked":
+        rows.sort(key=lambda r: r.times_picked, reverse=down)
+    elif down:
+        rows.reverse()
+    return rows[:limit]
+
+
+async def _shared_names(db, ids) -> dict:
+    """{player id: name to show, without '|'} of those among `ids` who are not
+    deleted, read now."""
+    rows = (await db.execute(text(
+        "SELECT id, display_name, steam_id FROM players"
+        " WHERE id = ANY(CAST(:ids AS uuid[])) AND deleted_at IS NULL"), {"ids": list(ids)})).mappings().all()
+    return {r["id"]: (r["display_name"] or r["steam_id"] or "").replace("|", "/") for r in rows}
+
+
+def _shared_living(rows, names: dict, limit: int):
+    """The first `limit` rows of each group (row[0]) whose player (row[1]) is
+    in `names`, in the order of `rows`: who is not in it gives the place to
+    the next one kept."""
+    given: dict = {}
+    for row in rows:
+        if row[1] in names and given.get(row[0], 0) < limit:
+            given[row[0]] = given.get(row[0], 0) + 1
+            yield row
+
+
+# Ranks kept for each card and group: the most the route gives (8) and four to
+# spare for players deleted since. With more than the spare ones deleted, a card
+# can show fewer until the renewal.
+_LEADERS_KEPT = 12
+_PICKERS_KEPT = 9   # the same for the pickers: the route gives 5 at most
