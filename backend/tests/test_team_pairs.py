@@ -515,6 +515,27 @@ def check_the_records_are_reported_with_no_rule_listed():
                               P[2]: {"card": "missing", "combat": "missing"}}
 
 
+def check_a_missing_record_is_a_count_with_its_possible_causes():
+    game = [r for r in combat_game(P[:5]) if r["seat"] in (P[0], P[1])]
+    out = run(P[:5], game, [listed(AIM, 0)], one_sided=True,
+              absent={P[2]: {"combat": "not_attached"}, P[3]: {"combat": "not_recording"},
+                      P[0]: {"combat": "left_early"}})         # P0's record is here: not missing
+    combat = [m for m in out["missing"] if m["kind"] == "combat"]
+    assert combat == [
+        {"kind": "combat", "player": P[2], "cause": "not_attached", "possible": ["not_attached"]},
+        {"kind": "combat", "player": P[3], "cause": "not_recording", "possible": ["not_recording"]},
+        {"kind": "combat", "player": P[4], "cause": "not_known",
+         "possible": ["never_sent", "lost", "not_attached", "not_recording"]}]
+    assert out["counts"]["missing"] == {
+        "card": {"not_known": 5}, "combat": {"not_attached": 1, "not_recording": 1, "not_known": 1}}
+    assert out["findings"] == []                         # not even with no witness asked for
+    # a cause the stored data cannot show is not taken from the caller
+    for word in ("never_sent", "lost", 5, ["x"]):
+        out = built(run, P[:5], game, [listed(AIM)], absent={P[4]: {"combat": word}})
+        assert out["counts"]["missing"]["combat"] == {"not_known": 3}
+        assert {"word": "absent.entry", "kind": "combat", "player": P[4]} in out["faults"]
+
+
 def check_an_unreadable_record_leaves_out_its_own_pairs_only():
     good = combat_game(P[:5], hits=HITS)
     whole = good[2]["rec"]
@@ -635,6 +656,12 @@ MUTANTS = [
     ("any-mode", "if mode not in MODES:", "if False:", "a_third_mode_is_refused"),
     ("missing-reads-clean", "\"result\": \"not_run\"}", "\"result\": \"none\"}",
      "a_missing_record_is_not_a_clean_result"),
+    ("missing-cause-dropped", "absent.get(p, {}).get(kind, \"not_known\")", "\"not_known\"",
+     "a_missing_record_is_a_count_with_its_possible_causes"),
+    ("any-cause-taken", "if not isinstance(cause, str) or cause not in ABSENT:", "if False:",
+     "a_missing_record_is_a_count_with_its_possible_causes"),
+    ("given-counted-missing", "if out[\"records\"][p][kind] != \"missing\":", "if False:",
+     "a_missing_record_is_a_count_with_its_possible_causes"),
     ("one-sided-always", "judged = bool(built) and one_sided", "judged = bool(built)",
      "a_missing_record_is_not_a_clean_result"),
     ("malformed-reads-given", "state[seat][kind] = \"malformed\"", "state[seat][kind] = \"given\"",

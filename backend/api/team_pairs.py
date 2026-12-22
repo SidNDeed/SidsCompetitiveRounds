@@ -28,6 +28,8 @@ Entry point: judge_game(). In:
             WITHOUT being counted as omitted; empty unless the caller says so.
   one_sided whether a pair with one readable record is judged from it. When
             False such a pair is left out.
+  absent    player id -> kind -> why the caller's stored data says that record
+            is not here: a key of ABSENT other than `not_known`.
 
 Out: a dict of plain values.
 
@@ -39,9 +41,13 @@ Out: a dict of plain values.
             record could answer). `none` and `not_run` are different answers.
   records   per player and kind: given, missing, twice (two records, neither
             read) or malformed (given, and at least one pair unreadable).
+  missing   one entry per record that is not here: kind, player, the `cause`
+            that `absent` states, else `not_known`, and `possible`, every
+            cause that stays open. It is a count about records, never a
+            statement about the player, and no finding rests on it.
   faults    what was left out and why.
-  counts    below_need, turned, unnamed (rows that fired and name nobody) and
-            rule_errors.
+  counts    below_need, turned, unnamed (rows that fired and name nobody),
+            rule_errors and missing (kind -> cause -> how many).
 
 A pair's 1v1 form. A list row that names a third player is removed and
 counted in the record's `omit`, so the sealed measures that need the whole
@@ -88,6 +94,16 @@ NAMED_BY = {
     "combat.aim": "subject", "combat.b3": "subject", "combat.tbounce": "subject",
     "combat.homing": "subject", "combat.react": "subject", "combat.interval": "subject",
     "combat.top": None,
+}
+# Why a record is not here -> the causes that stay open. A record that was
+# never sent and one that was lost on the way leave the same stored data, so
+# neither is a word a caller may state; both stay open under `not_known`.
+ABSENT = {
+    "not_attached": ("not_attached",),      # stored, not tied to its game yet
+    "not_recording": ("not_recording",),    # played without the mod or with an older version
+    "left_early": ("left_early",),          # the player left the game before its end
+    "intake_off": ("intake_off",),          # the server took no team records then
+    "not_known": ("never_sent", "lost", "not_attached", "not_recording"),
 }
 # Subjects whose rows exist only when both records do: a side alone is then
 # read from the whole row with the other side's values taken out (_one_side).
@@ -454,6 +470,25 @@ def _take_records(records, out: dict) -> dict:
     return taken
 
 
+def _missing(players: list, absent, out: dict) -> None:
+    """One entry per record that is not here, and their count by cause. A cause
+    that is not a word of ABSENT reads `not_known` and leaves a fault word."""
+    absent = absent if isinstance(absent, dict) else {}
+    absent = {str(p): why for p, why in absent.items() if isinstance(why, dict)}
+    for kind in KINDS:
+        tally = out["counts"]["missing"][kind] = {}
+        for p in players:
+            if out["records"][p][kind] != "missing":
+                continue
+            cause = absent.get(p, {}).get(kind, "not_known")
+            if not isinstance(cause, str) or cause not in ABSENT:
+                out["faults"].append({"word": "absent.entry", "kind": kind, "player": p})
+                cause = "not_known"
+            out["missing"].append({"kind": kind, "player": p, "cause": cause,
+                                   "possible": list(ABSENT[cause])})
+            tally[cause] = tally.get(cause, 0) + 1
+
+
 def _pair_record(taken: dict, kind: str, seat: str, other, uncounted, state: dict):
     """(`seat`'s record of the pair in the 1v1 form or None, why not or None).
     `other` None asks for the seat's card record alone."""
@@ -483,18 +518,20 @@ def _pair_record(taken: dict, kind: str, seat: str, other, uncounted, state: dic
 
 
 def judge_game(mode, players, records, rs, rules, *, most, teams=None, registry=None,
-               uncounted=(), one_sided=False) -> dict:
+               uncounted=(), one_sided=False, absent=None) -> dict:
     """See the module text for the inputs and the output."""
     players = sorted({str(p) for p in players})
     out = {"mode": _plain(mode), "findings": [], "answers": [],
-           "records": {p: {kind: "missing" for kind in KINDS} for p in players}, "faults": [],
-           "counts": {"below_need": 0, "turned": 0, "unnamed": 0, "rule_errors": 0}}
+           "records": {p: {kind: "missing" for kind in KINDS} for p in players},
+           "missing": [], "faults": [],
+           "counts": {"below_need": 0, "turned": 0, "unnamed": 0, "rule_errors": 0, "missing": {}}}
     taken = _take_records(records, out)
     if mode not in MODES:
         out["faults"].append({"word": "mode"})
     elif not 1 < len(players) <= PLAYERS_MAX:
         out["faults"].append({"word": "players"})
     else:
+        _missing(players, absent, out)
         teams = {str(p): team for p, team in (teams or {}).items()}
         for kind, listed in _listed(rules, mode, rs, out).items():
             if listed:
