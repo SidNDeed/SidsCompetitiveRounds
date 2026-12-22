@@ -24,11 +24,11 @@ The modes are 2v2 and FFA. 1v2 is neither judged nor recorded, so an
 envelope that names it is refused with the word of any unknown mode, 400
 `team.mode`.
 
-The combat kind is open on this tree's combat wire: the layout and its first
-amendment. A second wire amendment adds four values to the death rows and
-marks its records with a caps bit of its own (COMBAT_A2_BIT). It is not in
-this tree, so a record that carries that bit is refused 404 `team.wire` and
-nothing of it is stored.
+The combat kind has no form check of its own: each other part is joined with
+the self part to the 1v1 record of that pair, and
+combat_measures.check_record, the 1v1 route's check, decides (_check_combat).
+A wire amendment that combat_measures knows is taken here as it is there; a
+caps bit it does not know is refused 422 `team.record`.
 
 Not here yet (later parts of the slice): the attach of records to their game
 row, the retention passes and the readers.
@@ -473,13 +473,12 @@ def _check_movement(rec, k: int, mode: str) -> None:
                 raise TeamRefused(422, "team.record", at + "." + key)
 
 
-# Combat (contract 4.3), built on this tree's wire (COMBAT_WIRE and its first
-# amendment). Two rows are split and renamed, `bsel.target` names a slot
-# (0 none, 1 self, 1+j slot j) and a death row's force senders name a slot
-# (0 this seat, j slot j, -1 empty). The amendment's keys follow `omit` in the
-# part that holds them when the self part's caps carry the amendment bit.
-# The second wire amendment's four death-row values are not in this tree; a
-# record that says it carries them is refused by _check_combat_wire.
+# Combat (contract 4.3). What stands here is only what a team record has of its
+# own: which part holds a key, the rows that are split and renamed, and the slot
+# numbers (`bsel.target`: 0 none, 1 self, 1+j slot j; a death row's force
+# senders: 0 this seat, j slot j, -1 empty). Which keys a record has, in what
+# order, and what each may hold is combat_measures' alone (wire_keys,
+# check_record). An amendment's keys follow `omit` in the part that holds them.
 COMBAT_SELF = ("schema", "consts", "caps", "t0", "t0_src", "frame_p50_us", "cost", "l_hat",
                "tb_tot", "tb", "gun_s", "tot_s", "ivl_s", "cx_s", "sh_s", "p3self", "b5_s",
                "b5_r", "push_s", "vchg", "bsel", "ch_s", "bd_s")
@@ -488,97 +487,121 @@ COMBAT_OTHER = ("a1s", "a1p", "a1m", "a1n", "a1sum", "rx_s", "rx_o", "gun_o", "t
                 "p3tb", "p3ht", "b5_o", "b5_h", "b5_c", "push_o", "ch_o", "bd_o")
 # SPLIT rows: the 1v1 key, and the positions each part takes, under its name.
 COMBAT_SPLIT = {"b5_tot": (("b5_tot_s", (0, 2, 3)), ("b5_tot_o", (1, 4, 5, 6, 7))),
-                "r_tot": (("r_tot_s", (0, 2, 3, 4, 6)), ("r_tot_o", (1, 5, 7)))}
+                "r_tot": (("r_tot_s", (0, 2, 3, 4, 6)), ("r_tot_o", (1, 5, 7))),
+                # the third amendment's totals: this seat's own velocity runs, and how
+                # far back its kept positions reached for that other's volleys
+                "a3_tot": (("a3_tot_s", (2, 3)), ("a3_tot_o", (0, 1)))}
+# The first amendment's keys by part.
 COMBAT_A1_SELF = ("drop", "cost_a1")
 COMBAT_A1_OTHER = ("a1_tot",)
-# The caps bit of the second wire amendment, the next one above the first
-# amendment's highest (combat_measures.COMBAT_WIRE_A1, caps_hi 63).
-COMBAT_A2_BIT = 64
+# Every key an amendment adds that the self part holds (`bsrc`: this seat's own
+# blocks and absorbed bullets by source). An added key that stands neither here
+# nor in COMBAT_SPLIT is whole in each other part, a key of a later amendment
+# included: the 1v1 record of a pair then has it as it was sent.
+COMBAT_ADDED_SELF = COMBAT_A1_SELF + ("bsrc",)
 
 
-def _combat_order(part: str) -> list:
-    """The part's keys in the 1v1 order, a split row in its 1v1 place."""
-    keys = []
-    for key in _tcbm.KEYS:
+def _combat_order(part: str, keys=_tcbm.KEYS) -> list:
+    """What `part` ("s" or "o") holds of the 1v1 keys `keys`, in their order, a
+    split row in its 1v1 place. `omit` stands in both parts."""
+    own, names = part == "s", []
+    for key in keys:
         if key in COMBAT_SPLIT:
-            keys.append(COMBAT_SPLIT[key][0 if part == "s" else 1][0])
-        elif key == "omit" or key in (COMBAT_SELF if part == "s" else COMBAT_OTHER):
-            keys.append(key)
-    return keys
+            names.append(COMBAT_SPLIT[key][0 if own else 1][0])
+        elif key == "omit" or (key in COMBAT_SELF or key in COMBAT_ADDED_SELF) == own:
+            names.append(key)
+    return names
 
 
-def _combat_fields(key: str, amend: bool, k: int):
-    fields = []
-    for f in _tcbm.fields_of(key, amend, False):
-        name, lo, hi = f[0], f[1], f[2]
-        if key == "bsel" and name == "target":
-            hi = k + 1
-        elif key in ("bd_s", "bd_o") and name.endswith("_snd"):
-            hi = k
-        fields.append((name, lo, hi) + tuple(f[3:]))
-    return tuple(fields)
+def combat_row(key: str, s: dict, o: dict):
+    """The value of the 1v1 key `key` (any but `omit`) of this seat and one
+    other, out of the self part and that other's part; a split row is put
+    together again. Raises ValueError when a half has another length."""
+    if key not in COMBAT_SPLIT:
+        return (s if key in COMBAT_SELF or key in COMBAT_ADDED_SELF else o)[key]
+    halves = COMBAT_SPLIT[key]
+    row = [None] * sum(len(places) for _name, places in halves)
+    for part, (name, places) in zip((s, o), halves):
+        if len(part[name]) != len(places):
+            raise ValueError(name)
+        for place, v in zip(places, part[name]):
+            row[place] = v
+    return row
 
 
-def _combat_key_ok(key: str, v, amend: bool, k: int) -> bool:
-    for one, parts in COMBAT_SPLIT.items():
-        for name, positions in parts:
-            if key == name:
-                fields = [_tcbm.SPEC[one][1][i] for i in positions]
-                return _tcbm._row_ok(v, fields)
-    if key in ("bsel", "bd_s", "bd_o"):
-        spec = _tcbm.SPEC[key]
-        fields = _combat_fields(key, amend, k)
-        if not (isinstance(v, list) and len(v) <= spec[1]
-                and all(_tcbm._row_ok(x, fields) for x in v)):
-            return False
-        return not (amend and key in _tcbm.DEATH_LISTS) or all(_tcbm._forces_ok(x, key) for x in v)
-    if key in _tcbm.A1_KEYS:
-        return _tcbm.check_amended_field(key, v)
-    return _tcbm.check_field(key, v, amend)
+def _as_other(rows, places, first: int, k: int):
+    """The rows of a list with each slot in `places` that names one of the k
+    others (`first` to first + k - 1) turned into `first`, the 1v1 word for the
+    other player. Every other value stays, one past the last slot too, and so
+    does a row of another form: check_record refuses them."""
+    if not isinstance(rows, list):
+        return rows
+    return [[first if i in places and _tse._is_int(v) and first <= v < first + k else v
+             for i, v in enumerate(row)] if isinstance(row, list) else row for row in rows]
 
 
-def _check_combat_part(part, keys, amend, k, at):
+def _combat_roles(part: dict, amend: bool, k: int) -> dict:
+    """The part with 1v1 roles in the place of its slots; the part itself is
+    not written."""
+    out = dict(part)
+    if "bsel" in out:
+        out["bsel"] = _as_other(out["bsel"], (_tcbm.IX["bsel"]["target"],), 2, k)
+    for key in (_tcbm.DEATH_LISTS if amend else ()):
+        if key in out:
+            senders = [_tcbm.IX_A1[key]["f%d_snd" % (n + 1)] for n in range(_tcbm.FORCE_SLOTS)]
+            out[key] = _as_other(out[key], senders, 1, k)
+    return out
+
+
+def _check_combat_part(part, keys, side: int, at: str) -> None:
+    """What must hold before two parts can be joined: the part's keys in their
+    order, the form of its `omit`, and the length of its halves of the split
+    rows (`side`: 0 the self part, 1 an other part)."""
     if not isinstance(part, dict):
         raise TeamRefused(422, "team.record", at)
     if list(part.keys()) != keys:
         missing = [key for key in keys if key not in part]
         extra = [key for key in part if key not in keys]
         raise TeamRefused(422, "team.record", at + "." + (missing or extra or ["key_order"])[0])
-    for key in keys:
-        if not _combat_key_ok(key, part[key], amend, k):
-            raise TeamRefused(422, "team.record", at + "." + key)
-
-
-def _check_combat_wire(s) -> None:
-    """A self part whose caps carry the second amendment's bit and none above
-    it (64..127) is refused 404 `team.wire`: a form this server does not read
-    yet, answered with a closed kind's status. Any other caps value outside
-    the wire is the form check's to refuse, 422 `team.record`."""
-    caps = s.get("caps") if isinstance(s, dict) else None
-    if _tse._is_int(caps) and COMBAT_A2_BIT <= caps < 2 * COMBAT_A2_BIT:
-        raise TeamRefused(404, "team.wire", "s.caps")
+    if not _tcbm.check_field("omit", part["omit"], False):
+        raise TeamRefused(422, "team.record", at + ".omit")
+    for halves in COMBAT_SPLIT.values():
+        name, places = halves[side]
+        if name in part and not (isinstance(part[name], list) and len(part[name]) == len(places)):
+            raise TeamRefused(422, "team.record", at + "." + name)
 
 
 def _check_combat(rec, k: int, mode: str) -> None:
+    """The team form, then combat_measures.check_record on the 1v1 record of
+    this seat and each other in turn. The place of a refusal is the part and the
+    1v1 key; a wrong value in a split row is named by the row's 1v1 key at the
+    other part it was joined with."""
     if not isinstance(rec, dict) or list(rec.keys()) != list(TEAM_KEYS):
         raise TeamRefused(422, "team.record", "keys")
     if not _tse._is_int(rec["schema"]) or rec["schema"] != SCHEMA:
         raise TeamRefused(422, "team.record", "schema")
-    _check_combat_wire(rec["s"])
-    amend = isinstance(rec["s"], dict) and _tcbm.amended(rec["s"])
-    keys_s = _combat_order("s") + (list(COMBAT_A1_SELF) if amend else [])
-    keys_o = _combat_order("o") + (list(COMBAT_A1_OTHER) if amend else [])
-    _check_combat_part(rec["s"], keys_s, amend, k, "s")
+    wire = _tcbm.wire_keys(rec["s"])
+    _check_combat_part(rec["s"], _combat_order("s", wire), 0, "s")
     if not isinstance(rec["o"], list) or len(rec["o"]) != k:
         raise TeamRefused(422, "team.record", "o")
+    names = _combat_order("o", wire)
     for j, part in enumerate(rec["o"]):
-        _check_combat_part(part, keys_o, amend, k, "o[%d]" % j)
+        _check_combat_part(part, names, 1, "o[%d]" % j)
     _check_x(rec["x"])
     _check_omit_owner(rec, COMBAT_SELF, COMBAT_OTHER)
-    caps = rec["s"]["caps"]
-    for section, needs in (_tcbm.A1_REQUIRES if amend else ()):
-        if caps & _tcbm.W["caps"][section] and not caps & _tcbm.W["caps"][needs]:
-            raise TeamRefused(422, "team.record", "s.caps")
+    amend = _tcbm.amended(rec["s"])
+    own = _combat_roles(rec["s"], amend, k)
+    for j, part in enumerate(rec["o"]):
+        other = _combat_roles(part, amend, k)
+        # the part that owns a list counts it; the other's counter is 0 (above)
+        omit = {name: (own if name in COMBAT_SELF else other)["omit"][name] for name in _tcbm.OMIT_KEYS}
+        one = {key: omit if key == "omit" else combat_row(key, own, other) for key in wire}
+        try:
+            _tcbm.check_record(one)
+        except _tcbm.Refusal as r:
+            key = r.field.split(".")[0]           # `caps.<section>_without_push` is the caps' refusal
+            at = "s" if key in COMBAT_SELF or key in COMBAT_ADDED_SELF else "o[%d]" % j
+            raise TeamRefused(422, "team.record", at + "." + key)
 
 
 # Card (contract 4.2): the 1v1 card record, schema 1 or 2, with every role
@@ -713,8 +736,7 @@ def parse_team_record(env: dict) -> dict:
     """The record of an accepted envelope, decoded once by strict_loads and
     checked against its kind's team form. The object returned is the one
     the checks read; store_team_record binds its serialization (stored_text).
-    Raises TeamRefused(422, "team.record", <place>), or for a combat record of
-    the second wire amendment TeamRefused(404, "team.wire", "s.caps")."""
+    Raises TeamRefused(422, "team.record", <place>)."""
     try:
         _tse.record_storable(env["record_text"])
     except _tse.EvidenceRefused:

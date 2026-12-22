@@ -84,22 +84,17 @@ def test_all_five_kinds_are_open_the_combat_kind_too(monkeypatch):
     assert (r.status, r.field, r.at) == (404, "team.kind", "not_open")
 
 
-@pytest.mark.parametrize("caps", [64, 95, 96, 127])
-def test_a_combat_record_with_the_second_amendments_bit_is_refused_with_its_own_word(caps):
-    """Bit 64 in the self part's caps, with or without the bits below it, is
-    404 `team.wire` at `s.caps`, whatever else the record holds: a death row
-    four values wider gets the same answer. Controls: 63 is accepted, and a
-    value above the bit's own range is the form check's 422."""
+@pytest.mark.parametrize("caps,place", [(64, "s.drop"), (95, "s.drop"), (96, "s.bd_s"), (127, "s.bd_s")])
+def test_a_later_amendments_bit_on_a_record_of_the_first_is_a_form_error(caps, place):
+    """Without the first amendment's bit its keys do not belong there; with it
+    the death rows lack the second's four values. Control: 63 is accepted.
+    Records that do carry them: test_team_combat_wire.py."""
     rec = fx.combat_record(3)
     _accept("combat", "2v2", rec)
     rec["s"]["caps"] = caps
     r = _refused("combat", "2v2", rec)
-    assert (r.status, r.field, r.at) == (404, "team.wire", "s.caps")
-    assert te.answer_body(r) == {"detail": "team.wire", "at": "s.caps"}
-    wide = fx.clone(rec)
-    wide["s"]["bd_s"] = [[0] * 99]
-    r = _refused("combat", "2v2", wide)
-    assert (r.status, r.field, r.at) == (404, "team.wire", "s.caps")
+    assert (r.status, r.field, r.at) == (422, "team.record", place)
+    assert te.answer_body(r) == {"detail": "team.record", "at": place}
     for other in (128, 128 + caps, -1, True, "127"):
         rec["s"]["caps"] = other
         r = _refused("combat", "2v2", rec)
@@ -1291,12 +1286,12 @@ def _names_read(path):
 # A further reader, and a name of this list that is no longer read, are both red below.
 TEAM_READERS = {
     "CARD_SCHEMAS": ["team_pairs.py"],
-    "COMBAT_A1_SELF": ["team_pairs.py"],
     "COMBAT_SELF": ["team_pairs.py"],
     "COMBAT_SPLIT": ["team_pairs.py"],
     "OTHERS_MAX": ["team_pairs.py"],
     "SWITCH": ["team_attach.py"],
     "TEAM_KINDS": ["team_attach.py"],
+    "combat_row": ["team_pairs.py"],
 }
 
 

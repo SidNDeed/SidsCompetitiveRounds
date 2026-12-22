@@ -479,12 +479,12 @@ def test_each_route_stores_its_kind_and_refuses_before_any_work_without_a_sessio
     assert sorted(r["kind"] for r in rows) == ["card", "combat", "identity_clock", "movement", "seat"]
 
 
-def test_a_second_amendment_combat_record_and_a_1v2_envelope_store_nothing(live, signing):
+def test_a_combat_record_of_another_form_and_a_1v2_envelope_store_nothing(live, signing):
     """Through the combat route: a signed record whose caps carry the second
-    wire amendment's bit is 404 `team.wire`, and a signed 1v2 envelope is 400
-    `team.mode`. Neither stores a row, and the refusal census has both words
-    in its closed vocabulary. Control: the same record without the bit, in
-    2v2, is stored."""
+    wire amendment's bit while its death rows lack that amendment's values is
+    422 `team.record`, and a signed 1v2 envelope is 400 `team.mode`. Neither
+    stores a row, and the refusal census has both words in its closed
+    vocabulary. Control: the record with those values, in 2v2, is stored."""
     seat, *others = _ids(23, 4)
     live.run(_players(live.sm, seat, *others))
     token = live.run(_session(live.sm, seat))
@@ -493,13 +493,15 @@ def test_a_second_amendment_combat_record_and_a_1v2_envelope_store_nothing(live,
     rec["s"]["caps"] = 127
     body = fx.body("combat", "2v2", rec, seat=seat, others_=others, key=key)
     assert live.run(_post(live.sm, "combat", body, token)) == (
-        404, {"detail": "team.wire", "at": "s.caps"})
+        422, {"detail": "team.record", "at": "s.bd_s"})
     body = fx.body("combat", "1v2", fx.combat_record(2), seat=seat, others_=others[:2], key=key)
     assert live.run(_post(live.sm, "combat", body, token)) == (400, {"detail": "team.mode"})
     assert live.run(_scalar(live.sm, _count_key(key))) == 0
     assert live.run(_scalar(live.sm, "SELECT count(*) FROM team_evidence WHERE mode NOT IN ('2v2', 'ffa')")) == 0
-    assert main._evc_field("team.wire") == "team.wire" and main._evc_field("team.mode") == "team.mode"
-    body = fx.body("combat", "2v2", fx.combat_record(3), seat=seat, others_=others, key=key)
+    assert main._evc_field("team.record") == "team.record" and main._evc_field("team.mode") == "team.mode"
+    for part, name in [(rec["s"], "bd_s")] + [(o, "bd_o") for o in rec["o"]]:
+        part[name] = [row + [0, 0, 0, 0] for row in part[name]]
+    body = fx.body("combat", "2v2", rec, seat=seat, others_=others, key=key)
     assert live.run(_post(live.sm, "combat", body, token)) == (200, {"status": "stored"})
 
 

@@ -94314,8 +94314,8 @@ _SEEN_PLAY_BUILD = 1
 #
 # Five POST routes, one per record kind, each the twin of its 1v1 route. Each
 # reads its body with _tev_claimed_seat and hands it to the same intake,
-# _team_evidence_intake, with its route's kind word. A combat record of the
-# second wire amendment is answered 404 `team.wire` (team_evidence).
+# _team_evidence_intake, with its route's kind word. A combat record is held to
+# the 1v1 route's own form check, pair by pair (team_evidence._check_combat).
 
 
 async def _tev_claimed_seat(request, kind: str):
@@ -94404,8 +94404,8 @@ async def submit_team_card_evidence(request: Request, db: AsyncSession = Depends
 
 @app.post("/api/v1/matches/team-evidence/combat", tags=["Matches"])
 async def submit_team_combat_evidence(request: Request, db: AsyncSession = Depends(get_db)):
-    """A combat record of a team game (_team_evidence_intake): 404 `team.wire`
-    for a record of the second wire amendment (team_evidence.COMBAT_A2_BIT)."""
+    """A combat record of a team game (_team_evidence_intake), in the form the
+    1v1 route takes for each pair (team_evidence._check_combat)."""
     seat, body, refused = await _tev_claimed_seat(request, "combat")
     return await _team_evidence_intake(request, db, "combat", seat, body, refused)
 

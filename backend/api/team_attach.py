@@ -498,8 +498,14 @@ def judge_load(load: dict, rs, entries: list, stop) -> dict:
 def finding_details(finding: dict, used: list, one_sided: bool) -> dict:
     """A finding's stored details: whom it is about, who could answer, who says
     so, which records of the kind were read, and at most ITEMS_MAX items inside
-    DETAILS_MAX_BYTES; `items_cut` says how many are left out."""
-    items = list(finding["items"])
+    DETAILS_MAX_BYTES; `items_cut` says how many are left out. `at_least` (per
+    item the labels of the numbers that are only a lower bound) stands beside the
+    items where the finding has it, one entry for each item kept.
+    `subject_is_lo` is not taken over: it compares the two ids of one 1v1 pair,
+    these items come from several pairs, and `player` says whom they are about."""
+    items, lows = list(finding["items"]), list(finding.get("at_least") or [])
+    if len(lows) != len(items):
+        lows = []                            # such a list does not say which item it means
     out = {"player": finding["player"], "kind": finding["kind"], "asked": finding["asked"],
            "witnesses": finding["witnesses"], "own": finding["own"], "own_asked": finding["own_asked"],
            "records": used, "one_sided": one_sided, "items": items[:ITEMS_MAX]}
@@ -507,6 +513,9 @@ def finding_details(finding: dict, used: list, one_sided: bool) -> dict:
         cut = len(items) - len(out["items"])
         if cut:
             out["items_cut"] = cut
+        out.pop("at_least", None)
+        if out["items"] and lows:
+            out["at_least"] = lows[:len(out["items"])]
         if not out["items"] or len(json.dumps(out)) <= DETAILS_MAX_BYTES:
             return out
         out["items"] = out["items"][:-1]

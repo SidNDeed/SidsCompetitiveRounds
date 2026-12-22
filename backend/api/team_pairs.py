@@ -37,7 +37,9 @@ Out: a dict of plain values.
 
   findings  what a caller may store: kind, rule, player, asked, witnesses,
             own, own_asked, items (each `show` once, with the partners of the
-            pairs it came from and how often).
+            pairs it came from and how often), and where an item shows a
+            number that is only a lower bound `at_least`: per item the labels
+            of such numbers.
   answers   one entry per listed rule and player, findings included, with
             `result`: finding, below_need, turned, none, or not_run (no
             record could answer). `none` and `not_run` are different answers.
@@ -71,6 +73,7 @@ import math
 
 import card_measures as cm
 import combat_measures as cbm
+import review_measures as rm
 import review_rules as rr
 import team_evidence as te
 
@@ -153,8 +156,8 @@ def rebuild_combat(rec: dict, slot: int) -> dict:
             out[key] = {name: s[key][name] + o[key][name] for name in cbm.OMIT_KEYS}
         else:
             out[key] = (s if key in te.COMBAT_SELF else o)[key]
-    for key in (cbm.A1_KEYS if amend else ()):
-        out[key] = (s if key in te.COMBAT_A1_SELF else o)[key]
+    for key in cbm.added_keys(s):
+        out[key] = te.combat_row(key, s, o)
     out["bsel"] = _bounce_rows(out, k, slot)
     for key in (cbm.DEATH_LISTS if amend else ()):
         out[key] = _death_rows(out, key, k, slot)
@@ -394,14 +397,18 @@ def _merge(kind: str, players: list, listed: list, seen: dict, most, out: dict) 
             if result == "finding":
                 kept = [it for it in c["items"] if it[0] not in turned] or c["items"]
                 finding = {key: v for key, v in answer.items() if key != "result"}
-                out["findings"].append(dict(finding, items=_items(kept)))
+                items = _items(kept)
+                finding.update(rr._with_bounds({"items": [it["show"] for it in items]}), items=items)
+                out["findings"].append(finding)
 
 
 def _items(pairs: list) -> list:
-    """Each distinct `show` once, in order of first appearance."""
+    """Each distinct `show` once, in order of first appearance. A number that
+    is only a lower bound is not the same as that number counted whole."""
     out = {}
     for partner, show in pairs:
-        it = out.setdefault(json.dumps(show, sort_keys=True), {"show": show, "with": [], "n": 0})
+        low = [label for label, v in show.items() if isinstance(v, rm.AtLeast)]
+        it = out.setdefault(json.dumps([show, low], sort_keys=True), {"show": show, "with": [], "n": 0})
         it["n"] += 1
         if partner is not None and partner not in it["with"]:
             it["with"].append(partner)
