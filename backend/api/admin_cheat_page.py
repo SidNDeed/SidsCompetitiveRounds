@@ -245,9 +245,10 @@ _SHOT_ZERO = {
     ("tot_o", "why_gate_reloading"): "magazines of the other player with a shot let through while reloading, not "
                                      "counted here (only their own record does)",
 }
+# A call that ended at once (nothing is recorded then) is in neither calls nor total_us; every other call is in both.
 _COST_WORDS = (
-    ("calls", "times the recording code ran", "count"),
-    ("total_us", "the total time the recording code took", "microseconds"),
+    ("calls", "times the recording code ran (a call that ended at once is not counted)", "count"),
+    ("total_us", "how long the counted runs of the recording code took in all", "microseconds"),
     ("max_us", "the longest recorded runs of the recording code, added up", "microseconds"),
     ("faults", "errors inside the recording code", "count"),
 )
