@@ -6463,7 +6463,9 @@ async def queue_cleanup_loop():
                     await db.commit()
                 # 1v1: settle catch-up only — a completed, non-reversed series
                 # whose bet-settle savepoint rolled back. Refunds for stalled/
-                # abandoned 1v1 series stay the _prune_stale_series job.
+                # abandoned 1v1 series stay the _prune_stale_series job. One
+                # exception: a stake that a ban could not give back. No sweep
+                # reads it; the ban's record says how many there are.
                 stranded_1v1 = (await db.execute(text("""
                     SELECT b.id AS bet_id, b.player_id, b.bet_on_player_id, b.amount,
                            b.odds_multiplier, rs.winner_id, rs.id AS series_id,
@@ -41889,7 +41891,9 @@ async def _return_stake_exactly(db: AsyncSession, player_id, amount,
     RAISES `StakeRefundRefused` rather than paying part of it. Every caller
     CLAIMS the stake with a conditional `UPDATE ... RETURNING` in THIS
     transaction, so the raise takes the claim down with it and the wager goes
-    back to unsettled for the next pass to find.
+    back to unsettled for the next pass to find. The ban is the exception
+    (`_refund_series_bets_each`): no later pass reads its void series, so the
+    ban's record and its answer say how many stakes stayed open.
 
     WHAT A REFUSAL COSTS IS THE THING TO JUDGE IT BY (#430), and it is not the
     same at the four kinds of call site. Each is named from a resolved caller
@@ -41923,7 +41927,8 @@ async def _return_stake_exactly(db: AsyncSession, player_id, amount,
     The per-bettor loop inside `_refund_series_bets` is not a fifth shape: its
     claim covers every bettor of one series in one statement, so a refusal
     there is that series, atomically, and it is the caller above it that
-    decides what the series costs.
+    decides what the series costs. A ban does not go that way: it pays bet by
+    bet (`_refund_series_bets_each`), and a refusal there costs the one bet.
 
     The ledger row is added AFTER the balance has moved, so neither half of
     the record can be committed without the other, whichever path called.
@@ -42004,6 +42009,52 @@ async def _refund_series_bets(db: AsyncSession, sid, reason: str = "refund_aband
         await _return_stake_exactly(db, r.player_id, r.amount,
                                     reason=reason, reference_id=str(sid))
     return len(claimed)
+
+
+async def _refund_series_bets_each(db: AsyncSession, sid, reason: str = "refund_abandoned") -> tuple:
+    """_refund_series_bets for a caller that must go on when one stake cannot
+    go back: a ban, which would otherwise answer with an error for as long as
+    one bettor's balance does not cover that bettor's stake.
+
+    The bettors in the same order (player_id as text, then the bet's id), each
+    bet in its own savepoint: the claim, the balance and the ledger row stand
+    or fall together, so a stake is never marked as returned without its gold.
+
+    One refusal ends one bet only: a balance that does not cover the stake
+    (StakeRefundRefused). That bet stays unsettled. No sweep of this file
+    reads the bets of an 'abandoned' series, so the printed line asks for an
+    operator. Every other error goes to the caller, the service hold among
+    them: it is asked for all bettors before the first write. Returns (how
+    many stakes went back, how many stayed open). Does not commit."""
+    open_bets = (await db.execute(text(
+        "SELECT id, player_id, amount FROM bets WHERE series_id = :sid AND settled_at IS NULL"
+        " ORDER BY player_id::text, id"
+    ), {"sid": str(sid)})).all()
+    await _assert_no_service_subject(
+        db, affected_player_ids=[b.player_id for b in open_bets])
+    paid = left_open = 0
+    for bet_id, player_id, amount in open_bets:
+        try:
+            async with db.begin_nested():
+                claimed = (await db.execute(text(
+                    "UPDATE bets SET settled_at = NOW(), payout = amount, settlement_kind = 'refunded'"
+                    " WHERE id = :bid AND settled_at IS NULL RETURNING amount"
+                ), {"bid": bet_id})).scalar()
+                if claimed is None:
+                    continue
+                await _return_stake_exactly(db, player_id, claimed, reason=reason,
+                                            reference_id=str(sid))
+                # Inside the savepoint: a ledger row added and not yet written
+                # would outlive its rollback (#187).
+                await db.flush()
+        except StakeRefundRefused:
+            # Not the exception's own text: it names the account.
+            print(f"[SERIES] void series {sid}: bet {bet_id} over {amount} gold could not go back "
+                  f"and stays open; needs an operator")
+            left_open += 1
+            continue
+        paid += 1
+    return paid, left_open
 
 
 async def _prune_stale_series(db: AsyncSession) -> int:
@@ -53321,7 +53372,7 @@ async def _ban_void_lock(db: AsyncSession, pid) -> dict:
     return found
 
 
-async def _ban_void_apply(db: AsyncSession, pid, found: dict) -> None:
+async def _ban_void_apply(db: AsyncSession, pid, found: dict) -> int:
     """Bans part 2a (S4, BAN-R5), second half: end as void every record
     _ban_void_lock found and locked, so the other players are free at once.
     Each UPDATE re-checks the status. Games recorded before the ban stand;
@@ -53329,7 +53380,8 @@ async def _ban_void_apply(db: AsyncSession, pid, found: dict) -> None:
       - FFA: an unstarted lobby 'canceled' (member_banned), a played one
         'completed' (member_banned_played), bets reconciled; the other
         members' rows go back to searching (account deletion's statements);
-      - 1v1: unsettled bets refunded, status 'abandoned' (member_banned); the
+      - 1v1: unsettled bets refunded one by one (one that cannot go back stays
+        open and does not end the ban), status 'abandoned' (member_banned); the
         partner's queue row matched with the account is deleted;
       - 2v2: status 'cancelled' (member_banned), bets reconciled, and the
         group dissolved by _dissolve_group_rows, the one disposition
@@ -53342,8 +53394,11 @@ async def _ban_void_apply(db: AsyncSession, pid, found: dict) -> None:
     function and transaction, by the release of the lease that held it (the
     voided FFA lobby's group leases; the 1v1 partner's ranked lease), as
     _dissolve_group_rows does for a 2v2 or 1v2 group: a seat put back to
-    searching with its lease still held looks free and cannot be formed."""
+    searching with its lease still held looks free and cannot be formed.
+
+    Returns how many stakes of the 1v1 series it ended stayed open."""
     ended = 0
+    left_open = 0
     for _lid in found["ffa"]:
         _ended = (await db.execute(text(
             """UPDATE ffa_lobbies SET status='canceled', invalidation_reason='member_banned',
@@ -53382,7 +53437,7 @@ async def _ban_void_apply(db: AsyncSession, pid, found: dict) -> None:
         if _ended is None:
             continue
         ended += 1
-        await _refund_series_bets(db, _sid)
+        left_open += (await _refund_series_bets_each(db, _sid))[1]
         _partners = (await db.execute(text(
             "DELETE FROM ranked_queue WHERE matched_with = :pid AND player_id IN"
             " (SELECT CASE WHEN player1_id = :pid THEN player2_id ELSE player1_id END"
@@ -53418,6 +53473,7 @@ async def _ban_void_apply(db: AsyncSession, pid, found: dict) -> None:
             {"ids": [str(g) for g in _voided]})
     if ended:
         print(f"[BAN] ended {ended} open record(s) of the banned account as void")
+    return left_open
 
 
 _LOBBY_SEAT_TABLES = {"ffa": ("ffa_queue", "ffa_lobbies"),
@@ -53553,6 +53609,9 @@ async def _apply_ban_core(db: AsyncSession, *, admin_steam_id: str, target_steam
         "SELECT id FROM players WHERE steam_id = :sid"
     ), {"sid": target_steam_id})).scalar()
     _ban_inv_ended = []
+    # How many stakes on the account's 1v1 series this ban could not give back,
+    # for its record and its answer; without one, both read as before.
+    _open_stakes = {}
     if _bpid is not None:
         # Migration 416's change: an open-lobby seat the ban removes ends the
         # invites it sent for that lobby, under the lobby row's lock. Each such
@@ -53584,7 +53643,9 @@ async def _apply_ban_core(db: AsyncSession, *, admin_steam_id: str, target_steam
                 # and before the 2v2 and 1v2 lobby rows (deletion's order).
                 _ban_void_found = await _ban_void_lock(db, _bpid)
         # ...and ended as void, before the queue rows below.
-        await _ban_void_apply(db, _bpid, _ban_void_found)
+        _left_open = await _ban_void_apply(db, _bpid, _ban_void_found)
+        if _left_open:
+            _open_stakes = {"stakes_left_open": _left_open}
         # ALL-status row delete (round-18 find 1). Round 15's pair-DISSOLUTION
         # branch was racy because it did partner WRITES from a status-filtered
         # snapshot; a bare unconditional DELETE of the banned player's own
@@ -53696,9 +53757,9 @@ async def _apply_ban_core(db: AsyncSession, *, admin_steam_id: str, target_steam
         await _modlog_write(
             db, actor=admin_steam_id, action="ban_repeat", target_steam_id=target_steam_id,
             affected=[target_steam_id], reason=record_reason,
-            details={**(record_details or {}), "active_reason": existing,
+            details={**(record_details or {}), **_open_stakes, "active_reason": existing,
                      "expires_at": _ban_end_iso(_end["expires_at"]) if _end else None})
-        return {"status": "already_banned", "reason": existing,
+        return {**_open_stakes, "status": "already_banned", "reason": existing,
                 "expires_at": _ban_end_iso(_end["expires_at"]) if _end else None,
                 "seconds_left": (int(_end["seconds_left"])
                                  if _end and _end["seconds_left"] is not None else None)}
@@ -53742,7 +53803,7 @@ async def _apply_ban_core(db: AsyncSession, *, admin_steam_id: str, target_steam
     # `expires_at`, on every new ban, the end the row was written with (under
     # the cap, migration 418, a ban sent with no length ends at its start plus
     # the maximum, and the record states that end).
-    _details = {**(record_details or {}), "reason": _ban_reason, "permanent": _ban_end is None,
+    _details = {**(record_details or {}), **_open_stakes, "reason": _ban_reason, "permanent": _ban_end is None,
                 "expires_at": _ban_end_iso(_ban_end)}
     if length_sent:
         _details["duration_minutes"] = duration_minutes
@@ -53764,7 +53825,7 @@ async def _apply_ban_core(db: AsyncSession, *, admin_steam_id: str, target_steam
     # end is exactly the length ahead: seconds_left is the length in seconds.
     _ban_len_s = (int(duration_minutes) * 60 if duration_minutes is not None
                   else BAN_MAX_HOURS * 3600)
-    return {"status": "banned", "steam_id": target_steam_id, "reason": _ban_reason,
+    return {**_open_stakes, "status": "banned", "steam_id": target_steam_id, "reason": _ban_reason,
             "expires_at": _ban_end_iso(_ban_end),
             "seconds_left": _ban_len_s}
 
@@ -53811,7 +53872,9 @@ async def admin_ban(req: _AdminBanReq, _slot=Depends(_pc_writer_slot), db: Async
     plus the maximum (the latter for null; a 422 naming the latter if NOW()
     plus the length passes it), its reason kept, no side effect of a new ban
     repeated, one admin_actions "ban_length" row holding the old and the new
-    end, and answers "length_changed". Every answer ends with expires_at
+    end, and answers "length_changed". When stakes on the target's 1v1 series
+    could not go back, the answer begins with their number, stakes_left_open;
+    otherwise it has no such key. Every answer ends with expires_at
     (UTC ISO 8601 with Z) and seconds_left (an integer); both are null only
     for a ban row written before migration 418, which gives it an end. A lone surrogate in the reason of a new ban is taken out before the writer (never refused for it): the ban row, its record and the answer carry the text so stored."""
     _mod_target_or_422(req.target_steam_id, "target_steam_id")   # before the signature, the reads, the locks and the gate (r13)
@@ -88706,7 +88769,10 @@ async def _moderation_case_act(db: AsyncSession, *, case_id: str, actor_steam_id
             details={"case_id": str(cid), "kind": case["kind"], "action": action,
                      "hours": hours, "reason": reason_txt, "via": via,
                      "actor_name": (actor_name or "")[:64], "role": role})
-    return {"status": "ok", "case_id": str(cid), "kind": case["kind"], "action": action,
+    # The ban core's own key, only when a stake could not go back.
+    open_stakes = ({"stakes_left_open": res["stakes_left_open"]}
+                   if action == "ban" and "stakes_left_open" in res else {})
+    return {**open_stakes, "status": "ok", "case_id": str(cid), "kind": case["kind"], "action": action,
             "resolution": resolution, "subject_steam_id": subject_sid,
             "subject_name": case["subject_name"]}
 
