@@ -12997,18 +12997,18 @@ async def get_player_stats(
     # Top cards by pick count, with pass-rate from card_offers (additive — old
     # matches without offer rows just yield times_offered=0, pass_rate=0).
     cards_query = text("""
-        WITH offers AS (
-            SELECT card_name,
-                   COUNT(*) AS times_offered,
-                   ROUND(
-                       (1.0 - SUM(CASE WHEN was_picked THEN 1 ELSE 0 END)::numeric
-                            / NULLIF(COUNT(*), 0)),
-                       4
-                   ) AS pass_rate
-            FROM card_offers
-            WHERE player_id = :pid
-            GROUP BY card_name
-        )
+        WITH offer_rows AS (
+            -- This player's stored rows of every match: ranked, casual and
+            -- invalidated alike, the scope times_picked has below (matches
+            -- is joined there without a filter). By player alone, so a hand
+            -- is never cut.
+            SELECT co.* FROM card_offers co
+            WHERE co.player_id = :pid
+        ),
+        /* The hand rule and both figures are _CARD_PASS_RATE_CTE, shared with
+         * get_card_stats: a card counts once per match and round, and only in
+         * a round of a genuine hand. */
+        """ + _CARD_PASS_RATE_CTE + """
         SELECT
             mc.card_name,
             COUNT(*) AS times_picked,
@@ -15543,35 +15543,44 @@ async def get_card_stats(
     # card_offers has no is_ranked column), so a ?is_ranked= call splits
     # times_offered/pass_rate along with the pick metrics instead of silently
     # returning the combined numbers beside ranked-only ones (#328's
-    # same-predicate rule). Unfiltered calls keep the old no-join plan.
+    # same-predicate rule).
     # Only fixed fragments from these closed branches reach the f-string
     # (#188 — never a request string).
-    offer_join = ""
-    offer_conds = []
     if steam_id:
-        offer_conds.append("co.player_id = (SELECT id FROM players WHERE steam_id = :steam_id)")
-    if is_ranked == "true":
-        offer_join = "JOIN matches mo ON mo.id = co.match_id"
-        offer_conds.append("mo.is_ranked = true")
-    elif is_ranked == "false":
-        offer_join = "JOIN matches mo ON mo.id = co.match_id"
-        offer_conds.append("mo.is_ranked = false")
-    offer_filter = ("WHERE " + " AND ".join(offer_conds)) if offer_conds else ""
-
-    query = text(f"""
-        WITH offers AS (
-            SELECT co.card_name,
-                   COUNT(*) AS times_offered,
-                   ROUND(
-                       (1.0 - SUM(CASE WHEN co.was_picked THEN 1 ELSE 0 END)::numeric
-                            / NULLIF(COUNT(*), 0)),
-                       4
-                   ) AS pass_rate
+        offer_join = ""
+        offer_filter = "WHERE co.player_id = (SELECT id FROM players WHERE steam_id = :steam_id)"
+        if is_ranked == "true":
+            offer_join = "JOIN matches mo ON mo.id = co.match_id"
+            offer_filter += " AND mo.is_ranked = true"
+        elif is_ranked == "false":
+            offer_join = "JOIN matches mo ON mo.id = co.match_id"
+            offer_filter += " AND mo.is_ranked = false"
+        offers_cte = f"""
+        offer_rows AS (
+            SELECT co.*
             FROM card_offers co
             {offer_join}
             {offer_filter}
-            GROUP BY co.card_name
         ),
+        {_CARD_PASS_RATE_CTE}"""
+    else:
+        # Everyone's offers: the kept figures (_card_offer_totals says how old
+        # they can be). The picks below are read live.
+        kept = (await _card_offer_totals(db))[is_ranked if is_ranked in ("true", "false") else None]
+        params["offer_cards"] = list(kept)
+        params["offer_counts"] = [offered for offered, _picked in kept.values()]
+        params["offer_picks"] = [picked for _offered, picked in kept.values()]
+        offers_cte = _CARD_KEPT_RATE_CTE
+
+    query = text(f"""
+        WITH
+        -- The hand rule is _CARD_OFFER_HANDS_CTE and the rate _CARD_RATE_CTE,
+        -- both shared with a player's top cards: a card counts once per match,
+        -- player and round, and only in a round of a genuine hand. The scopes
+        -- are by player and by match alone, so they never cut a hand.
+        -- Invalidated matches count here as they do in times_picked below;
+        -- only sweeps and stacks leave them out.
+        {offers_cte},
         rarity_votes AS (
             -- Aug 7 item 2. card_rarity is a PER-PICK SNAPSHOT written by
             -- whichever client reported the match, so one card accumulates
@@ -15802,6 +15811,140 @@ _RECORDS_CARDS_CTE = """
         GROUP BY mc.match_id, mc.player_id
     )
 """
+# The genuine hands of card_offers: ONE rule for Luckiest and both pass rates.
+# The reader's own scope stands before it as `offer_rows`, by match or player
+# only, never by card or was_picked (a hand would look smaller). A card is one
+# row per match, player and round, picked if any of its rows is: two client paths
+# stored the picked card (r1 finding 2, prod: 24,816 duplicate rows). A round needs
+# >= 3 distinct cards: opening-pick recovery stored the chosen card alone (r1 finding
+# 3, prod: 11,298 one-card rounds). Round size is a WINDOW, never a dedup-to-itself
+# join: two unindexed CTEs joined on 3 columns ran 3+ minutes on prod, nested-loop.
+_CARD_OFFER_HANDS_CTE = """
+    offer_cards AS (SELECT r.match_id, r.player_id, r.round_number, r.card_name, BOOL_OR(r.was_picked) AS was_picked
+                      FROM offer_rows r GROUP BY r.match_id, r.player_id, r.round_number, r.card_name),
+    offer_sizes AS (SELECT c.*, COUNT(*) OVER (PARTITION BY c.match_id, c.player_id, c.round_number) AS round_size
+                      FROM offer_cards c),
+    offer_hands AS (SELECT s.* FROM offer_sizes s WHERE s.round_size >= 3)"""
+# Both figures of a card from its counts; `offer_totals` stands before it, with no card of 0 offers.
+_CARD_RATE_CTE = """
+    offers AS (SELECT t.card_name, t.offered AS times_offered,
+                      ROUND(1.0 - t.picked::numeric / t.offered, 4) AS pass_rate
+                 FROM offer_totals t)"""
+_CARD_PASS_RATE_CTE = _CARD_OFFER_HANDS_CTE + """,
+    offer_totals AS (SELECT h.card_name, COUNT(*) AS offered, COUNT(*) FILTER (WHERE h.was_picked) AS picked
+                       FROM offer_hands h GROUP BY h.card_name),""" + _CARD_RATE_CTE
+# The same figures from counts that _card_offer_totals has kept.
+_CARD_KEPT_RATE_CTE = """
+    offer_totals AS (SELECT k.card_name, k.offered, k.picked
+                       FROM unnest(CAST(:offer_cards AS text[]), CAST(:offer_counts AS bigint[]),
+                                   CAST(:offer_picks AS bigint[])) AS k(card_name, offered, picked)),""" + _CARD_RATE_CTE
+
+# How many ranges of match_id the read of everyone's offers is cut into (see _CARD_OFFER_RANGE_SQL).
+_CARD_OFFER_SLICES = 16
+
+
+def _uuid_slice(column: str, i: int, n: int) -> str:
+    """The condition for range i of n equal ranges of a uuid column. n is at
+    least 2 and divides 256. The first range has no lower and the last no
+    upper bound, and each bound is one range's end and the next one's start,
+    so every uuid is in exactly one range."""
+    step = 256 // n
+    bounds = []
+    if i > 0:
+        bounds.append(f"{column} >= '{i * step:02x}000000-0000-0000-0000-000000000000'")
+    if i < n - 1:
+        bounds.append(f"{column} < '{(i + 1) * step:02x}000000-0000-0000-0000-000000000000'")
+    return " AND ".join(bounds)
+
+
+# Everyone's offers and picks by card and by the match's is_ranked, one statement
+# for each range of match_id. Grouping the table by hand in one piece needs far more
+# than work_mem and wrote about 40 MB of temporary files a call; a range has a hash
+# and a sort of a sixteenth of the rows. A hand belongs to one match, so no range
+# cuts one. The statements run one after the other: joined by UNION ALL into one,
+# their summed cost passed jit_above_cost on the standby (22 Dec 2026). card_offers.match_id
+# is NOT NULL and references matches; a row without a match would be in no range.
+_CARD_OFFER_RANGE_SQL = tuple(f"""
+    WITH offer_rows AS (SELECT co.* FROM card_offers co WHERE {_uuid_slice("co.match_id", i, _CARD_OFFER_SLICES)}),
+    {_CARD_OFFER_HANDS_CTE}
+    SELECT h.card_name,
+           h.match_id IN (SELECT mo.id FROM matches mo
+                           WHERE mo.is_ranked AND {_uuid_slice("mo.id", i, _CARD_OFFER_SLICES)}) AS ranked,
+           COUNT(*) AS offered, COUNT(*) FILTER (WHERE h.was_picked) AS picked
+      FROM offer_hands h GROUP BY 1, 2
+""" for i in range(_CARD_OFFER_SLICES))
+# One entry, "totals": (monotonic time at which its read began, what _card_offer_totals returns).
+_CARD_OFFER_TOTALS_CACHE: dict = {}
+_CARD_OFFER_TOTALS_LOCK = asyncio.Lock()       # held by whoever reads, a caller or the task
+_CARD_OFFER_TOTALS_TASKS: set = set()          # the task that reads behind the callers, while it runs
+_CARD_OFFER_TOTALS_TTL_S = 600                 # from this age on they are read again behind the callers
+_CARD_OFFER_TOTALS_MAX_AGE_S = 6 * 3600        # from this age on they are not served
+
+
+def _card_offer_totals_kept(max_age_s):
+    """The kept figures if they are younger than max_age_s, else None."""
+    hit = _CARD_OFFER_TOTALS_CACHE.get("totals")
+    return hit[1] if hit is not None and time.monotonic() - hit[0] < max_age_s else None
+
+
+async def _card_offer_totals_read(db: AsyncSession) -> dict:
+    """Reads the ranges, adds them up and keeps the sums. The caller holds
+    _CARD_OFFER_TOTALS_LOCK. If any range raises, nothing is kept and what was
+    kept before stays.
+
+    Each statement sees the database as it is when that statement starts, so
+    the sums are of no single moment: a game reported during the read is in
+    them or not, depending on whether its range had been read. All rows of a
+    match are in one range, so one statement sees them together and no match
+    is counted twice."""
+    began = time.monotonic()
+    totals: dict = {None: {}, "true": {}, "false": {}}
+    for statement in _CARD_OFFER_RANGE_SQL:
+        for r in (await db.execute(text(statement))).mappings().all():
+            for scope in (None, "true" if r["ranked"] else "false"):
+                offered, picked = totals[scope].get(r["card_name"], (0, 0))
+                totals[scope][r["card_name"]] = (offered + r["offered"], picked + r["picked"])
+    _CARD_OFFER_TOTALS_CACHE["totals"] = (began, totals)
+    return totals
+
+
+async def _card_offer_totals_refresh():
+    """The read behind the callers, on a session of its own. A failure is
+    logged and the old figures stay; the next caller starts another read."""
+    try:
+        from database import async_session
+        async with _CARD_OFFER_TOTALS_LOCK:
+            if _card_offer_totals_kept(_CARD_OFFER_TOTALS_TTL_S) is None:
+                async with async_session() as db:
+                    await _card_offer_totals_read(db)
+    except Exception as exc:
+        print(f"[CARD-OFFERS] everyone's offers not read again, the kept figures stay: {type(exc).__name__}: {exc}")
+
+
+async def _card_offer_totals(db: AsyncSession) -> dict:
+    """{None: every match, "true": ranked ones, "false": casual ones}, each
+    {card_name: (offered, picked)} over all players. The caller must not
+    change it.
+
+    Figures younger than _CARD_OFFER_TOTALS_TTL_S are returned as they are.
+    Older ones are returned too, and one task reads new ones behind the
+    callers. Only with nothing kept (after a start), or with figures of
+    _CARD_OFFER_TOTALS_MAX_AGE_S or more, does a caller wait for a read. It
+    looks again under the lock, so callers that wait together cause one read;
+    if that read raises, the next of them reads."""
+    fresh = _card_offer_totals_kept(_CARD_OFFER_TOTALS_TTL_S)
+    if fresh is not None:
+        return fresh
+    kept = _card_offer_totals_kept(_CARD_OFFER_TOTALS_MAX_AGE_S)
+    if kept is not None:
+        if not _CARD_OFFER_TOTALS_TASKS:
+            task = asyncio.create_task(_card_offer_totals_refresh())
+            _CARD_OFFER_TOTALS_TASKS.add(task)
+            task.add_done_callback(_CARD_OFFER_TOTALS_TASKS.discard)
+        return kept
+    async with _CARD_OFFER_TOTALS_LOCK:
+        kept = _card_offer_totals_kept(_CARD_OFFER_TOTALS_MAX_AGE_S)
+        return kept if kept is not None else await _card_offer_totals_read(db)
 
 
 def _rec_half_score(rounds, pts) -> str:
@@ -16031,13 +16174,7 @@ async def get_records_board(
         # actor able to FORGE offers is the reporter, i.e. exactly the
         # population this board can display.
         #
-        # dedup (r1 finding 2, prod: 24,816 duplicate rows): the log path
-        # synthesizes the picked card and EndPick then appends the full
-        # candidate set containing it again — without DISTINCT the rare%
-        # depends on WHICH card was picked. real_rounds (r1 finding 3, prod:
-        # 11,298 one-card rounds): opening-pick recovery writes only the
-        # chosen card, an unusable 1/1 sample — a genuine candidate set has
-        # >= 3 distinct cards.
+        # The hand rule (dedup, real rounds) is _CARD_OFFER_HANDS_CTE.
         q = f"""
             WITH rarity_map AS (
                 SELECT v.card_name,
@@ -16064,27 +16201,15 @@ async def get_records_board(
                                             WHERE rex.match_id = mc.match_id)) v
                  GROUP BY v.card_name
             ),
-            dedup AS (
-                SELECT DISTINCT co.match_id, co.player_id, co.round_number, co.card_name
-                  FROM card_offers co
-            ),
-            counted AS (
-                /* Round size via a WINDOW, never a dedup-to-itself join: two
-                 * unindexed materialized CTEs joined on 3 columns went
-                 * nested-loop on prod and ran 3+ minutes before being
-                 * cancelled; this form is sub-second on the same data. */
-                SELECT d.*, COUNT(*) OVER (
-                    PARTITION BY d.match_id, d.player_id, d.round_number) AS round_size
-                  FROM dedup d
-            ),
+            offer_rows AS (SELECT co.* FROM card_offers co),
+            {_CARD_OFFER_HANDS_CTE},
             offer_stats AS (
                 SELECT c.match_id, c.player_id, COUNT(*) AS n,
                        COUNT(*) FILTER (WHERE rm.rarity = 'Rare') AS rares,
                        LEFT(STRING_AGG(REPLACE(c.card_name, '|', '/'), '|'
                                   ORDER BY c.round_number, c.card_name), 2000) AS cards
-                  FROM counted c
+                  FROM offer_hands c
                   LEFT JOIN rarity_map rm ON rm.card_name = c.card_name
-                 WHERE c.round_size >= 3
                  GROUP BY c.match_id, c.player_id
             ),
             seat AS (

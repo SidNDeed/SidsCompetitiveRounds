@@ -127,13 +127,13 @@ STX_OWN_BODY = {
         "each before its first bind",
     # The five team kinds (slice A1): one reader and one intake, lines at the join with R-226 and R-009.
     ("POST", "/api/v1/matches/team-evidence/seat"):
-        "main.py:94321 _tev_claimed_seat (team_evidence.read_body: the byte cap, one strict decode, the "
-        "seat's spelling), then main.py:94336 _team_evidence_intake: the session check (94360), "
-        "team_evidence.parse_team_envelope (94365) and parse_team_record (94368), before any bind",
-    ("POST", "/api/v1/matches/team-evidence/card"): "main.py:94321 as team-evidence/seat",
-    ("POST", "/api/v1/matches/team-evidence/combat"): "main.py:94321 as team-evidence/seat",
-    ("POST", "/api/v1/matches/team-evidence/identity-clock"): "main.py:94321 as team-evidence/seat",
-    ("POST", "/api/v1/matches/team-evidence/movement"): "main.py:94321 as team-evidence/seat",
+        "main.py:94446 _tev_claimed_seat (team_evidence.read_body: the byte cap, one strict decode, the "
+        "seat's spelling), then main.py:94461 _team_evidence_intake: the session check (94485), "
+        "team_evidence.parse_team_envelope (94490) and parse_team_record (94493), before any bind",
+    ("POST", "/api/v1/matches/team-evidence/card"): "main.py:94446 as team-evidence/seat",
+    ("POST", "/api/v1/matches/team-evidence/combat"): "main.py:94446 as team-evidence/seat",
+    ("POST", "/api/v1/matches/team-evidence/identity-clock"): "main.py:94446 as team-evidence/seat",
+    ("POST", "/api/v1/matches/team-evidence/movement"): "main.py:94446 as team-evidence/seat",
 }
 
 # The fields that clean such text on purpose, by (method, route template, field); each is a name of the root
