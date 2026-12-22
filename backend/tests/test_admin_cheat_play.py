@@ -136,6 +136,54 @@ def test_a_stored_row_that_is_not_counts_is_not_recorded(raw):
     assert pl._pl_counts("[1, 2, 3]", 3) == [1, 2, 3]
 
 
+V130, V141 = (1, 30, 0), (1, 41, 0)
+
+
+@pytest.mark.parametrize("seen, version, came, purged, word", [
+    (False, None, False, False, "nomod"),
+    (True, (1, 40, 3), False, False, "old"),
+    (True, V141, True, True, "gone"),
+    (True, V141, False, False, "lost"),
+    (True, None, False, False, None),           # seen with the mod, but no build on the game: nothing proved
+    (True, V141, True, False, None),            # the record came: its value is unreadable, not lost
+])
+def test_each_cause_is_proved_or_not_said(seen, version, came, purged, word):
+    assert pl.pl_cause(V141, seen, version, came, purged) == word
+
+
+def test_the_causes_are_tried_in_their_order():
+    # a build from before the counter also sent no record: "old", never "lost"
+    assert pl.pl_cause(V141, True, (1, 40, 3), False) == "old"
+    # a build on the game outweighs a player row that was never stamped
+    assert pl.pl_cause(V141, False, V141, False) == "lost"
+    # the same build is new enough for the report's counters
+    assert pl.pl_cause(V130, True, (1, 40, 3), False) == "lost"
+
+
+def test_a_part_says_a_cause_only_when_every_game_gives_it():
+    assert pl.pl_one_word(["old", "old"]) == "old"
+    assert pl.pl_one_word(["old", "lost"]) is pl.pl_one_word(["old", None]) is pl.pl_one_word([]) is None
+
+
+@pytest.mark.parametrize("raw, want", [("1.41.0", V141), (None, None), ("", None), ("1.41.0-beta", None), ("x", None)])
+def test_a_stored_build_that_is_not_dotted_digits_is_no_build(raw, want):
+    assert pl._pl_version(raw) == want
+
+
+def test_a_measured_part_never_carries_a_cause():
+    out = pl.pl_blocking([{"id": 1, "day": date(2026, 1, 1), "used": 0}], [], {}, {},
+                         {"used": {1: "lost"}, "shots": {1: "lost"}})["total"]
+    assert (out["used_state"], out["used_reason"], "used_why" in out) == ("none", None, False)
+    assert (out["shots_state"], out["shots_reason"], out["shots_why"]) == ("missing", "not_recorded", "lost")
+    assert (out["refused_reason"], "refused_why" in out) == ("not_recorded", False)      # missing, nothing proved
+
+
+def test_the_guns_spread_can_be_gone_while_the_histogram_stands():
+    a = pl.pl_aim(1, [_aim_row(_volleys(8))], {"aim": {1: None}, "gun": {1: "gone"}})
+    assert (a["state"], "why" in a, a["gun_state"], a["gun_why"], a["gun_spread_mrad"]) == (
+        "ok", False, "missing", "gone", None)
+
+
 def test_hands_dealt_that_could_not_be_weighed_are_missing_and_said():
     row = {"games": 1, "hands": 0, "slots": 0, "notrun": 6}
     p = pl.pl_luck_seat(row)

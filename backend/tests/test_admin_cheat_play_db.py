@@ -14,6 +14,11 @@ target, against opponent O (D1 is three days before the test's day, D2 one day b
   G4 (invalidated), G5 (casual), both on D2: every kind of evidence, large numbers. Never counted.
   G0, sixty days ago:  one pick. Only in `build.all_time`.
 
+P was seen with the mod; G3's report names build 1.41.0, whose seat record never came ("lost"). One
+player more per cause, each with one game: S_BARE (never seen with the mod), S_OLD (the report names
+1.40.3), S_GONE (records whose lists were removed), S_LOST (the seat record's header names 1.41.0, the
+other records never came), S_SEEN (seen with the mod, no build on the game: no cause is proved).
+
 Live cases FAIL rather than skip unless SEAT_EVIDENCE_TEST_PG_OPTOUT=1.
 """
 
@@ -34,6 +39,7 @@ from test_admin_cheat_page_db import (REV, OLD_REV, R_COMBAT, R_SIT, S_ADMIN, _R
 from test_admin_cheat_tab_db import _sig, _tab, held  # noqa: F401 (held: the tab's fixture)
 
 S_P, S_O, S_NONE, S_BARE = "1000000000009501", "1000000000009502", "1000000000009503", "1000000000009504"
+S_OLD, S_GONE, S_LOST, S_SEEN = "1000000000009505", "1000000000009506", "1000000000009507", "1000000000009508"
 S_BAND = ("1000000000009511", "1000000000009512", "1000000000009513")
 MILLION = 1000000
 
@@ -73,25 +79,28 @@ async def _seed(live):
     noon = datetime.now(timezone.utc).replace(hour=12, minute=0, second=0, microsecond=0)
     d1, d2 = noon - timedelta(days=3), noon - timedelta(days=1)
     async with sm() as db:
-        for s in (S_P, S_O, S_NONE, S_BARE) + S_BAND:
+        for s in (S_P, S_O, S_NONE, S_BARE, S_OLD, S_GONE, S_LOST, S_SEEN) + S_BAND:
             ids[s] = (await main.get_or_create_player(db, s, "Made-up " + s[-2:])).id
+        for s in (S_P, S_O, S_OLD, S_GONE, S_LOST, S_SEEN):
+            await db.execute(text("UPDATE players SET mod_seen_at = now() WHERE id = :i"), {"i": ids[s]})
         await db.commit()
     p, o = ids[S_P], ids[S_O]
     lo, hi = sorted((p, o), key=str)
     out = types.SimpleNamespace(ids=ids, d1=d1.date(), d2=d2.date(), games={})
     async with sm() as db:
-        async def match(name, at, first, second, blocks, ranked=True, invalid=False):
+        async def match(name, at, first, second, blocks, ranked=True, invalid=False, ver=None):
             room = "plroom_%s_%s" % (name, uuid.uuid4().hex[:8])
             row = await lh._insert(db, "matches", {
                 "player1_id": first, "player2_id": second, "photon_room_id": room, "is_ranked": ranked,
                 "p1_rounds_won": 5, "p2_rounds_won": 3, "winner_id": first, "reported_by": first, "ended_at": at,
+                "reporter_mod_version": ver,
                 "p1_blocks_activated": blocks[0], "p2_blocks_activated": blocks[1]})
             if invalid:
                 await db.execute(text("UPDATE matches SET invalidated_at = now() WHERE id = :i"), {"i": row["id"]})
             out.games[name] = (row["id"], room)
             return row["id"]
 
-        async def record(lane, name, seat, other, payload, room=None, key=None):
+        async def record(lane, name, seat, other, payload, room=None, key=None, ver=None, purged=False):
             """One record of `lane`, attached to the game `name` as its lane's pass attaches it."""
             mid, own_room = out.games[name]
             key, body = key or "pl" + lane[:2] + name, json.dumps(payload)
@@ -103,10 +112,15 @@ async def _seed(live):
                 dict({"k": key, "r": room or own_room, "s": seat, "o": other, "p": body, "h": _sha(body)},
                      **({"x": extra[1]} if extra else {})))
             await db.execute(text(
+                "UPDATE %s_evidence SET header_mod_version = :v, lists_purged_at = CASE WHEN CAST(:g AS boolean) "
+                "THEN now() END WHERE stable_game_key = :k AND seat_player_id = :s" % lane),
+                {"v": ver, "g": purged, "k": key, "s": seat})
+            a, b = sorted((seat, other), key=str)
+            await db.execute(text(
                 "INSERT INTO %s (stable_game_key, pair_lo, pair_hi, match_id, processed_at, evaluated_rev) "
                 "VALUES (:k, :lo, :hi, :m, now(), :rev) ON CONFLICT DO NOTHING"
                 % ("seat_evidence_games" if lane == "seat" else lane + "_games")),
-                {"k": key, "lo": lo, "hi": hi, "m": mid, "rev": REV})
+                {"k": key, "lo": a, "hi": b, "m": mid, "rev": REV})
 
         async def picks(name, player, *cards):
             for i, (card, rarity) in enumerate(cards):
@@ -117,11 +131,20 @@ async def _seed(live):
 
         await match("g1", d1, p, o, (4, 9))
         await match("g2", d1 + timedelta(hours=1), o, p, (9, 0))
-        await match("g3", d2, p, o, (None, 9))
+        await match("g3", d2, p, o, (None, 9), ver="1.41.0")
         await match("g4", d2, p, o, (500, 9), invalid=True)
         await match("g5", d2, p, o, (500, 9), ranked=False)
         await match("g0", noon - timedelta(days=60), p, o, (500, 9))
         await match("bare", d2, ids[S_BARE], ids[S_BAND[0]], (None, None))
+        await match("old", d2, ids[S_OLD], ids[S_BAND[0]], (None, None), ver="1.40.3")
+        await match("gone", d2, ids[S_GONE], ids[S_BAND[0]], (None, None), ver="1.41.0")
+        await match("lost", d2, ids[S_BAND[0]], ids[S_LOST], (None, None))
+        await match("seen", d2, ids[S_SEEN], ids[S_BAND[0]], (None, None))
+        gone = _combat({3: 8}, refused=1)
+        del gone["gun_s"]
+        await record("combat", "gone", ids[S_GONE], ids[S_BAND[0]], gone, ver="1.41.0", purged=True)
+        await record("card", "gone", ids[S_GONE], ids[S_BAND[0]], {"omit": {"hd": 0}, "inc": 0}, ver="1.41.0", purged=True)
+        await record("seat", "lost", ids[S_LOST], ids[S_BAND[0]], {"imp": [1, 0, 1]}, ver="1.41.0")
 
         await record("seat", "g1", p, o, {"imp": [11, 3, 8]})
         await record("seat", "g1", o, p, {"imp": [700, 700, 0]})          # what reached O
@@ -229,18 +252,22 @@ def test_blocking_sums_and_days(weighed, play):
     assert b["blocking"]["total"] == {
         "games_played": 3, "used_state": "ok", "used": 4, "used_games": 2,
         "shots_state": "ok", "faced": 16, "absorbed": 3, "shots_games": 2,
-        "refused_state": "ok", "refused": 2, "refused_games": 2}
+        "refused_state": "ok", "refused": 2, "refused_games": 2,
+        "used_reason": None, "shots_reason": None, "refused_reason": None}
     rows = {r.pop("day"): r for r in b["blocking"]["daily"]}
     assert len(rows) == 7 and list(rows) == sorted(rows)
     assert rows[play.d1.isoformat()] == {
         "games_played": 2, "used_state": "ok", "used": 4, "used_games": 2,
         "shots_state": "ok", "faced": 16, "absorbed": 3, "shots_games": 2,
-        "refused_state": "ok", "refused": 2, "refused_games": 1}
+        "refused_state": "ok", "refused": 2, "refused_games": 1,
+        "used_reason": None, "shots_reason": None, "refused_reason": None}
     # D2 holds G3 alone: two measures not recorded, the third measured and zero
     assert rows[play.d2.isoformat()] == {
         "games_played": 1, "used_state": "missing", "used": None, "used_games": 0,
         "shots_state": "missing", "faced": None, "absorbed": None, "shots_games": 0,
-        "refused_state": "none", "refused": 0, "refused_games": 1}
+        "refused_state": "none", "refused": 0, "refused_games": 1,
+        "used_reason": "not_recorded", "shots_reason": "not_recorded", "refused_reason": None,
+        "used_why": "lost", "shots_why": "lost"}
 
 
 def test_a_window_of_one_day_holds_no_game_of_an_earlier_day(weighed, play):
@@ -339,6 +366,34 @@ def test_findings_per_day_leave_out_what_names_the_other_player(weighed, play):
     assert {c["rule_id"]: sum(c["daily"]) for c in o["checks"]} == {R_COMBAT: 2, R_SIT: 1}
 
 
+def _whys(body):
+    b, a, l, o = body["blocking"]["total"], body["aim"], body["luck"], body["offers_vs_taken"]
+    return {"used": b.get("used_why"), "shots": b.get("shots_why"), "refused": b.get("refused_why"),
+            "aim": a.get("why"), "gun": a.get("gun_why"), "luck": l.get("why"), "luck_self": l["self"].get("why"),
+            "shown_self": o["self"].get("shown_why")}
+
+
+@pytest.mark.parametrize("steam, want", [
+    (S_BARE, dict.fromkeys(("used", "shots", "refused", "aim", "gun", "luck", "luck_self", "shown_self"), "nomod")),
+    # 1.40.3 sends the report's counters, and none of the three records
+    (S_OLD, dict(dict.fromkeys(("shots", "refused", "aim", "gun", "luck", "luck_self", "shown_self"), "old"), used="lost")),
+    # the lists alone are removed: the histogram and the refused presses still stand, the seat record never came
+    (S_GONE, {"used": "lost", "shots": "lost", "refused": None, "aim": None, "gun": "gone", "luck": "gone",
+              "luck_self": "gone", "shown_self": "gone"}),
+    # the opponent reported the game: the build is the seat record's own header
+    (S_LOST, dict(dict.fromkeys(("used", "refused", "aim", "gun", "luck", "luck_self", "shown_self"), "lost"), shots=None)),
+    (S_SEEN, dict.fromkeys(("used", "shots", "refused", "aim", "gun", "luck", "luck_self", "shown_self"))),
+    (S_NONE, dict.fromkeys(("used", "shots", "refused", "aim", "gun", "luck", "luck_self", "shown_self")))])
+def test_each_missing_part_names_its_cause_from_the_stored_columns(weighed, play, steam, want):
+    assert _whys(_play(weighed, steam=steam)) == want
+
+
+def test_the_other_seats_cause_is_that_seats_own(weighed, play):
+    # S_OLD's opponent was never seen with the mod
+    o = _play(weighed, steam=S_OLD)
+    assert (o["offers_vs_taken"]["other"]["shown_why"], o["luck"]["other"]["why"]) == ("nomod", "nomod")
+
+
 # the counts of games, records and players behind a measure: true whether or not there is evidence
 BASES = {"games_played", "games_read", "used_games", "shots_games", "refused_games", "games_recorded",
          "games_partial", "games_other_version", "gun_points", "shown_games", "shown_games_partial", "taken_games",
@@ -367,6 +422,8 @@ def test_a_player_with_no_evidence_is_missing_everywhere_and_never_zero(weighed,
     leaves = list(_walk(parts))
     states = [(p, v) for p, v in leaves if str(p[-1]).endswith("state")]
     assert len(states) > 20 and [x for x in states if x[1] != "missing"] == []
+    seen = dict(leaves)                             # every missing state names its condition
+    assert [p for p, _v in states if not seen[p[:-1] + (p[-1][:-len("state")] + "reason",)]] == []
     zeros = [(p, v) for p, v in leaves if v == 0 and not isinstance(v, bool) and p[-1] not in BASES]
     assert zeros == []
     # control: the same walk over P, who has evidence, does find other states
@@ -437,5 +494,5 @@ def test_every_statement_of_the_two_modules_was_executed(weighed, play):
     _play(weighed)
     ran = {_norm_run(s) for s in weighed.stmts}
     mine = {n: v for m in (pl, an) for n, v in vars(m).items() if n.endswith("_SQL")}
-    assert len(mine) == 8, sorted(mine)
+    assert len(mine) == 9, sorted(mine)
     assert [n for n, s in mine.items() if _norm_src(s) not in ran] == []
