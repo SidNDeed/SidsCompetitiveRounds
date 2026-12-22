@@ -32,11 +32,12 @@ async def _add(live, play):
         # P: 200 bullets, 50 hits, 80 seconds, ping 48, highest 112 by the report's own counter. O: only pings came
         await run("UPDATE matches SET p1_bullets_fired = 200, p1_bullets_hit = 50, p1_active_seconds = 80, "
                   " p1_ping_avg = 48, p1_ping_max = 112, p2_ping_avg = 60, p2_ping_timeline = '55,130,70', "
-                  " point_timeline = CAST(:pt AS text), point_times = CAST(:tm AS text) WHERE id = :i",
-                  pt=POINTS, tm=TIMES, i=g1)
+                  " point_timeline = CAST(:pt AS text), point_times = CAST(:tm AS text), reporter_mod_version = '1.39.4' "
+                  " WHERE id = :i", pt=POINTS, tm=TIMES, i=g1)
         # four players' single games: hit shares 0.25 (P in G1), 0.5, 0.1 and 0.4
         for name, side, fired, hit in (("seen", "p1", 40, 20), ("old", "p1", 100, 10), ("auth", "p1", 50, 20)):
-            await run("UPDATE matches SET %s_bullets_fired = :f, %s_bullets_hit = :h WHERE id = :i" % (side, side),
+            await run("UPDATE matches SET %s_bullets_fired = :f, %s_bullets_hit = :h, reporter_mod_version = "
+                      " COALESCE(reporter_mod_version, '1.39.4') WHERE id = :i" % (side, side),
                       f=fired, h=hit, i=play.games[name][0])
         # P's own blocks in G1: one, its Echo 205 ms later, another after a second across the clock's wrap; 2 left out
         t0 = 2 ** 31 - 648
@@ -159,6 +160,30 @@ def test_what_a_game_does_not_hold_is_null_and_never_zero(weighed, pictures):
     assert len(states) >= 2 * 12 and [x for x in states if x[1] != "missing"] == []
     assert [(p, v) for p, v in leaves if v == 0 and not isinstance(v, bool) and p[-1] not in BASES] == []
     assert g["players"][0]["hits"]["why"] == "nomod"
+
+
+def test_bullets_from_a_client_before_the_lifetime_totals_floor_make_no_share(weighed, live, pictures):
+    """G1 as a report of 1.39.3 would have stored it: no share in the game, none in the list, no place in the range."""
+    def report_of(ver):
+        async def go():
+            async with live.sm() as db:
+                await db.execute(text("UPDATE matches SET reporter_mod_version = :v WHERE id = :i"),
+                                 {"v": ver, "i": pictures.games["g1"][0]})
+                await db.commit()
+        live.run(go())
+        pl._pl_an._AN_CACHE.clear()
+    try:
+        report_of("1.39.3")
+        g = _game(weighed, pictures, "g1")
+        assert g["players"][0]["hits"] == {"state": "missing", "reason": "old_counting", "fired": None, "hit": None,
+                                           "share": None}
+        assert g["players"][0]["rate"]["reason"] == "old_counting" and g["players"][1]["hits"]["reason"] == "not_recorded"
+        assert g["usual"]["hit_share"]["players"] == 3 and g["usual"]["ping_ms"]["players"] == 2
+        row = next(r for r in _play(weighed)["games"] if r["match_id"] == str(pictures.games["g1"][0]))
+        assert (row["fired"], row["hit_share"], row["hit_share_reason"], row["ping_ms"]) == (None, None, "old_counting", 48)
+    finally:
+        report_of("1.39.4")
+    assert _game(weighed, pictures, "g1")["usual"]["hit_share"]["players"] == 4                          # control
 
 
 def test_a_casual_game_has_no_play(weighed, pictures):

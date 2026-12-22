@@ -65,7 +65,7 @@ SELECT m.id, m.ended_at, (m.ended_at AT TIME ZONE 'UTC')::date AS day,
             ELSE m.p2_bullets_hit END hit,
        CASE WHEN m.player1_id = CAST(:pid AS uuid) THEN m.p1_ping_avg
             ELSE m.p2_ping_avg END ping,
-       o.display_name opponent, count(*) OVER () total
+       m.reporter_mod_version ver, o.display_name opponent, count(*) OVER () total
   FROM matches m
   LEFT JOIN players o ON o.id = CASE WHEN m.player1_id = CAST(:pid AS uuid) THEN m.player2_id
                                      ELSE m.player1_id END
@@ -392,7 +392,8 @@ PL_LIMIT_SQL = "SELECT set_config('statement_timeout', CAST(:ms AS text), true) 
 
 PL_ONE_GAMES_SQL = """
 SELECT CAST(m.player1_id AS text) p1, m.p1_bullets_fired fired1, m.p1_bullets_hit hit1, m.p1_ping_avg ping1,
-       CAST(m.player2_id AS text) p2, m.p2_bullets_fired fired2, m.p2_bullets_hit hit2, m.p2_ping_avg ping2
+       CAST(m.player2_id AS text) p2, m.p2_bullets_fired fired2, m.p2_bullets_hit hit2, m.p2_ping_avg ping2,
+       m.reporter_mod_version ver
   FROM matches m WHERE """ + _pl_cp.WINDOW_GAME + """
  ORDER BY m.ended_at DESC, m.id DESC LIMIT CAST(:lim AS int)"""
 
@@ -443,16 +444,28 @@ def pl_share(part, whole):
     return round(part / whole, 4) if whole and part is not None else None
 
 
+PL_OLD_BULLETS = "old_counting"         # the reason of bullets that pl_bullets_clean leaves out
+
+
+def pl_bullets_clean(version):
+    """Whether a game's stored bullets make a hit share: `version` is the reporter's, and the lifetime totals' own rule
+    decides (main.BULLET_STATS_CLEAN_MIN_VERSION). A client before it counted hits it had counted no shot for, and a
+    game that names no version is taken as one of those, as there."""
+    from main import BULLET_STATS_CLEAN_MIN_VERSION, _parse_version     # late import: main mounts this read
+    return _parse_version(version or "0") >= _parse_version(BULLET_STATS_CLEAN_MIN_VERSION)
+
+
 def pl_one_usual(games, blocks, aims, cut=False):
     """The four ranges from the rows of the two statements and the range of
     the block shares, which comes with the reading of `blocking.usual`; `cut`:
     that reading left out older games. `partial`: one of the readings did."""
     hits, pings, middles = [], [], []
     for g in games[:PL_ONE_GAMES_MAX]:
+        clean = pl_bullets_clean(g["ver"])
         for side in ("1", "2"):
             pid, ping = g["p" + side], _pl_count(g["ping" + side])
             share = pl_share(_pl_count(g["hit" + side]), _pl_count(g["fired" + side]))
-            if share is not None:
+            if share is not None and clean:
                 hits.append((pid, g["fired" + side], share))
             if ping:                             # a stored 0 is no measured ping
                 pings.append((pid, None, ping))
@@ -757,7 +770,8 @@ def pl_games(games, shots, combat, judged, named, cut=False):
     through under the loaded rule set, or None without one; `named`: {game id:
     [findings that name the player, those of them posted]}. A game nobody
     judged has no count of findings, never 0; nor has any game when `cut` says
-    that `named` was made from a part of the findings."""
+    that `named` was made from a part of the findings. `hit_share_reason` says
+    why recorded bullets give no share (pl_bullets_clean), else None."""
     whole, shown = {}, {g["id"] for g in games}
     for r in combat:
         if r["match_id"] not in shown or r["cv"] != PL_CONSTS_NOW:
@@ -772,10 +786,13 @@ def pl_games(games, shots, combat, judged, named, cut=False):
         seen = None if judged is None else gid in judged or gid in named
         count = named.get(gid, (0, 0)) if seen and not cut else (None, None)
         bullets = _pl_count(g["bullets"])
+        old = bullets is not None and not pl_bullets_clean(g["ver"])
+        bullets = None if old else bullets
         out.append({"match_id": gid, "code": _pl_cp._ae._code(g["id"]), "ended_at": _pl_cp._ae._iso(g["ended_at"]),
                     "opponent": _pl_cp._cp_name(g["opponent"]),
                     "judged": seen, "findings": count[0], "posted": count[1],
                     "fired": bullets, "hit_share": pl_share(_pl_count(g["hit"]), bullets),
+                    "hit_share_reason": PL_OLD_BULLETS if old else None,
                     "faced": imp[0] if imp else None, "block_share": pl_share(imp[1], imp[0]) if imp else None,
                     "volleys": aims[1] if aims else None,
                     "aim_middle_mrad": _pl_an.an_hist_bound(aims[0], 0.5) if aims else None,

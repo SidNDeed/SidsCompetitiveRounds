@@ -37,7 +37,7 @@ CGP_ROUND = 2                           # a round won counts this much in the li
 CGP_PICKS_MAX = 200                     # the card names of both players together
 
 CGP_MATCH_SQL = """
-SELECT m.id, m.is_ranked, m.player1_id, m.player2_id, m.p1_rounds_won, m.p2_rounds_won,
+SELECT m.id, m.is_ranked, m.player1_id, m.player2_id, m.p1_rounds_won, m.p2_rounds_won, m.reporter_mod_version ver,
        m.p1_bullets_fired, m.p1_bullets_hit, m.p1_active_seconds, m.p1_blocks_activated,
        m.p1_ping_avg, m.p1_ping_max, m.p1_ping_timeline,
        m.p2_bullets_fired, m.p2_bullets_hit, m.p2_active_seconds, m.p2_blocks_activated,
@@ -82,15 +82,20 @@ def _cgp_part(value, happened, word):
     return dict(out, why=word) if value is None and word else out
 
 
-def cgp_hits(fired, hit, word):
+def cgp_hits(fired, hit, word, clean=True):
+    """`clean` False: the stored bullets were counted the older way (admin_cheat_play.pl_bullets_clean)."""
     fired = _cgp_pl._pl_count(fired)
+    if fired is not None and not clean:
+        return {"state": _cgp_pl.PL_MISSING, "reason": _cgp_pl.PL_OLD_BULLETS, "fired": None, "hit": None, "share": None}
     return dict(_cgp_part(fired, fired, word), fired=fired, hit=_cgp_pl._pl_count(hit) if fired is not None else None,
                 share=_cgp_pl.pl_share(_cgp_pl._pl_count(hit), fired))
 
 
-def cgp_rate(fired, seconds, word):
-    """Bullets a second of the fight; missing when either is not recorded."""
+def cgp_rate(fired, seconds, word, clean=True):
+    """Bullets a second of the fight; missing when either is not recorded, or the bullets are none to count by."""
     fired = _cgp_pl._pl_count(fired)
+    if fired is not None and not clean:
+        return {"state": _cgp_pl.PL_MISSING, "reason": _cgp_pl.PL_OLD_BULLETS, "active_s": None, "per_second": None}
     known = fired if seconds is not None else None
     return dict(_cgp_part(known, known, word), active_s=round(seconds, 1) if known is not None else None,
                 per_second=round(fired / seconds, 2) if known is not None and seconds > 0 else None)
@@ -184,10 +189,11 @@ def cgp_player(g, side, seats, combat, hands, builds, luck_off, luck, picks, pic
                                   {mid: b5[_cgp_pl._PL_REFUSED]} if b5 else {}, causes)
     aim = _cgp_pl.pl_aim(1, combat, causes)
     build = _cgp_pl.pl_build([{"card_name": p["card_name"], "n_window": p["n"], "n_all": 0} for p in picks])
+    clean = _cgp_pl.pl_bullets_clean(g["ver"])
     return {
         "side": side,
-        "hits": cgp_hits(col("bullets_fired"), col("bullets_hit"), said["used"]),
-        "rate": cgp_rate(col("bullets_fired"), col("active_seconds"), said["used"]),
+        "hits": cgp_hits(col("bullets_fired"), col("bullets_hit"), said["used"], clean),
+        "rate": cgp_rate(col("bullets_fired"), col("active_seconds"), said["used"], clean),
         "blocks": dict({k: v for k, v in sums.items() if not k.endswith("games") and k != "games_played"},
                        share=_cgp_pl.pl_share(imp[1], imp[0]) if imp else None),
         "block_at": cgp_block_at(mine, said["shots"]),

@@ -386,7 +386,8 @@ def check_band_volleys(rp):
 
 # What the ranges' three statements answer: two sides of one game, three players' shots that arrived, one aim.
 USUAL_ROWS = {
-    "usual_games": [{"p1": PA, "fired1": 40, "hit1": 10, "ping1": 30, "p2": PB, "fired2": 20, "hit2": 10, "ping2": 0}],
+    "usual_games": [{"p1": PA, "fired1": 40, "hit1": 10, "ping1": 30, "p2": PB, "fired2": 20, "hit2": 10, "ping2": 0,
+                     "ver": "1.39.4"}],
     "usual_blocks": [{"p": "pa", "faced": 30, "absorbed": 3}, {"p": "pb", "faced": 250, "absorbed": 50},
                      {"p": "pc", "faced": 250, "absorbed": 100}],
     "usual_aims": [{"p": PA, "hist": json.dumps(hist_of(b3=20))}]}

@@ -31,6 +31,39 @@ def test_a_counter_that_is_not_recorded_is_null_and_a_measured_zero_is_zero():
         assert (r["state"], r["active_s"], r["per_second"]) == ("missing", None, None)
 
 
+OLD = {"state": "missing", "reason": "old_counting"}
+
+
+def test_bullets_counted_the_older_way_are_no_share_and_no_rate():
+    for fired, hit in ((200, 50), (0, 0)):
+        assert gm.cgp_hits(fired, hit, "lost", False) == dict(OLD, fired=None, hit=None, share=None)
+        assert gm.cgp_rate(fired, 80.0, "lost", False) == dict(OLD, active_s=None, per_second=None)
+    # bullets that never came stay what they were: not recorded, with the proved cause
+    assert gm.cgp_hits(None, None, "nomod", False) == gm.cgp_hits(None, None, "nomod")
+    assert gm.cgp_rate(None, 80.0, "nomod", False) == gm.cgp_rate(None, 80.0, "nomod")
+
+
+def test_the_lifetime_totals_own_rule_says_whose_bullets_count(monkeypatch):
+    import main
+    floor = main.BULLET_STATS_CLEAN_MIN_VERSION
+    assert [pl.pl_bullets_clean(v) for v in (floor, "1.41.0", "2.0")] == [True] * 3
+    assert [pl.pl_bullets_clean(v) for v in (None, "", "1.34.0", "1.39.3", "made up")] == [False] * 5
+    monkeypatch.setattr(main, "BULLET_STATS_CLEAN_MIN_VERSION", "1.41.0")            # one source: moved there, moved here
+    assert [pl.pl_bullets_clean(v) for v in (floor, "1.41.0")] == [False, True]
+
+
+@pytest.mark.parametrize("ver, want", (("1.39.4", 0.25), ("1.39.3", None), (None, None)))
+def test_the_game_read_asks_the_rule_for_both_players(ver, want):
+    g = dict({"%s_%s" % (s, k): v for s in ("p1", "p2") for k, v in (
+        ("bullets_fired", 200), ("bullets_hit", 50), ("active_seconds", 80.0), ("blocks_activated", 4), ("ping_avg", 48),
+        ("ping_max", 112), ("ping_timeline", None))}, id="g1", ver=ver)
+    for side in ("p1", "p2"):
+        p = gm.cgp_player(g, side, [], [], [], [], "no_rules", [], [])
+        assert p["hits"]["share"] == want and p["rate"]["per_second"] == (2.5 if want else None)
+        assert [p[k]["reason"] for k in ("hits", "rate")] == [None if want else "old_counting"] * 2
+        assert p["ping"]["avg_ms"] == 48
+
+
 def test_a_ping_of_zero_is_not_recorded_and_the_highest_says_where_it_comes_from():
     assert gm.cgp_ping(0, 0, "0,0", "lost") == {"state": "missing", "reason": "not_recorded", "avg_ms": None,
                                                 "max_ms": None, "max_from": None}
@@ -111,7 +144,8 @@ def test_every_player_weighs_the_same_and_a_game_below_the_least_count_is_out(mo
 
 def test_a_stored_zero_enters_no_range_of_pings(monkeypatch):
     monkeypatch.setattr(an, "AN_MIN_PLAYERS", 1)
-    game = {"p1": "a", "fired1": None, "hit1": None, "ping1": 0, "p2": "b", "fired2": 40, "hit2": 10, "ping2": 48}
+    game = {"p1": "a", "fired1": None, "hit1": None, "ping1": 0, "p2": "b", "fired2": 40, "hit2": 10, "ping2": 48,
+            "ver": "1.39.4"}
     u = pl.pl_one_usual([game], pl.pl_one_range("block_share", []), [])
     assert (u["ping_ms"]["p50"], u["ping_ms"]["players"]) == (48, 1)
     assert (u["hit_share"]["p50"], u["hit_share"]["players"]) == (0.25, 1)
@@ -123,7 +157,8 @@ def test_each_of_the_three_readings_says_when_it_left_games_out(monkeypatch):
     monkeypatch.setattr(pl, "PL_ONE_GAMES_MAX", 1)
     monkeypatch.setattr(pl, "PL_ONE_AIMS_MAX", 2)
     blocks = pl.pl_one_range("block_share", [])
-    game = {"p1": "a", "fired1": 40, "hit1": 10, "ping1": 30, "p2": "b", "fired2": 40, "hit2": 10, "ping2": 48}
+    game = {"p1": "a", "fired1": 40, "hit1": 10, "ping1": 30, "p2": "b", "fired2": 40, "hit2": 10, "ping2": 48,
+            "ver": "1.39.4"}
     aims = [{"p": p, "hist": json.dumps([20] + [0] * 15)} for p in "abc"]
     assert pl.pl_one_usual([game], blocks, aims[:2])["partial"] is False
     more_games, more_aims = pl.pl_one_usual([game] * 2, blocks, []), pl.pl_one_usual([game], blocks, aims)
@@ -135,6 +170,25 @@ def test_each_of_the_three_readings_says_when_it_left_games_out(monkeypatch):
     for found, cut in ((1, False), (2, True)):
         over, single = pl._pl_usual_both([{"p": None, "faced": found, "absorbed": 0}, shot])
         assert (over["players_capped"], single["games"], single["p50"]) == (cut, 1, 0.25)
+
+
+def test_a_game_counted_the_older_way_is_in_no_range_of_hit_shares(monkeypatch):
+    monkeypatch.setattr(an, "AN_MIN_PLAYERS", 1)
+    game = {"p1": "a", "fired1": 40, "hit1": 10, "ping1": 30, "p2": "b", "fired2": 40, "hit2": 10, "ping2": 48}
+    blocks = pl.pl_one_range("block_share", [])
+    u = pl.pl_one_usual([dict(game, ver=v) for v in ("1.39.3", None, "1.39.4")], blocks, [])
+    assert (u["hit_share"]["games"], u["ping_ms"]["games"]) == (2, 6)               # its pings are as good as any
+
+
+@pytest.mark.parametrize("ver, want", (("1.39.4", (40, 0.25, None)), ("1.39.3", (None, None, "old_counting")),
+                                       (None, (None, None, "old_counting"))))
+def test_a_listed_game_says_why_its_bullets_make_no_share(ver, want):
+    game = {"id": "g1", "ended_at": NOW, "opponent": "Made-up 02", "bullets": 40, "hit": 10, "ping": 48, "ver": ver}
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(cp._ae, "_code", lambda mid: "code of " + str(mid))
+        rows = pl.pl_games([game, dict(game, bullets=None, hit=None)], {}, (), None, {})
+    assert [(r["fired"], r["hit_share"], r["hit_share_reason"]) for r in rows] == [want, (None, None, None)]
+    assert rows[0]["ping_ms"] == 48
 
 
 def _listed(judged, named, cut, combat=()):
