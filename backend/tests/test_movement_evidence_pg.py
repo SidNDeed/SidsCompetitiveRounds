@@ -607,6 +607,46 @@ def test_the_census_knows_the_route_and_counts_each_word_as_itself():
     assert main._evc_field("s.a_name_of_its_own") == "unlisted"
 
 
+@pytest.mark.parametrize("lock,statement", (("200ms", "15s"), ("15s", "200ms")),
+                         ids=("the lock limit", "the statement limit"))
+def test_a_pass_that_is_held_up_ends_and_the_step_behind_it_runs(live, monkeypatch, capsys, lock, statement):
+    """Another session holds the table. The pass ends at either limit, its error
+    stands in the worker's line, and the 2v2 and FFA step runs. The other steps
+    are stand-ins that note their turn."""
+    ran = []
+
+    def step(name):
+        async def run(*_args, **_kw):
+            ran.append(name)
+        return run
+    for mod, names in ((main._sev, ("games_pass", "sitting_pass", "purge_pass")),
+                       (main._ice, ("ice_games_pass", "ice_purge_pass")),
+                       (main._cev, ("games_pass", "purge_pass")), (main._cbev, ("games_pass", "purge_pass")),
+                       (main._mode, ("worker_step",)), (main._tatt, ("worker_step",))):
+        for name in names:
+            monkeypatch.setattr(mod, name, step(mod.__name__ + "." + name))
+    monkeypatch.setattr(main._review_rules, "refresh_rules", lambda: types.SimpleNamespace(word="absent"))
+    monkeypatch.setattr(main, "_review_pass_line", lambda *_args: "")
+    monkeypatch.setattr(mve, "MVE_PASS_LOCK", lock)
+    monkeypatch.setattr(mve, "MVE_PASS_STATEMENT", statement)
+
+    async def go():
+        async with live.sm() as holder:
+            await holder.execute(text("LOCK TABLE movement_evidence IN ACCESS EXCLUSIVE MODE"))
+            try:
+                await asyncio.wait_for(main.review_worker_pass(live.sm, True), 10)
+            finally:
+                await holder.rollback()
+    live.run(go())
+    assert ran[-2:] == ["mode_evidence.worker_step", "team_attach.worker_step"]
+    assert "[MOVEMENT-EVIDENCE] {'error': " in capsys.readouterr().out
+    assert set(live.run(mve.mve_retention_pass(live.sm, True))) == {"attached", "lists", "expired"}
+
+
+def test_the_limits_of_a_pass_are_seconds():
+    assert (mve.MVE_PASS_LOCK, mve.MVE_PASS_STATEMENT) == ("3s", "15s")
+
+
 def test_the_review_worker_runs_the_retention_pass_with_its_purge_word():
     """Read in the source of main's worker, as the card and combat lanes read
     theirs; the pass is awaited after the combat pass's two steps and before the

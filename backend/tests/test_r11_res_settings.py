@@ -290,9 +290,18 @@ def test_r11_res_sweep_production_settings_statements():
     # report's band (report_play.rplay_band) send the same constant before
     # each of their statements, in a savepoint of their own, and put the
     # page's limit back before that ends: no form more, so the count stays 39.
+    # Judged, +3. main._card_offer_totals_read (everyone's card offers) sends
+    # SET LOCAL statement_timeout = '15s' before its one read and SET LOCAL
+    # statement_timeout TO DEFAULT after it: the request goes on in the same
+    # transaction under the limit it had; the task behind the callers has a
+    # session of its own. movement_evidence.mve_retention_pass sets lock_timeout
+    # and statement_timeout as the first statement of its own transaction, the
+    # values bound from two constants. Every name is literal, transaction-local
+    # and already measured, so `names` does not move. The count moves from 39
+    # to 42 for these three and no other reason.
     assert names == {"lock_timeout", "statement_timeout",
                      "idle_in_transaction_session_timeout", "synchronous_commit"}, names
-    assert len(got) == 39, got
+    assert len(got) == 42, got
     assert [sql for _w, sql in got if "'statement_timeout', :st," in sql] == [
         "SELECT set_config('lock_timeout', :lt, true), "
         "set_config('statement_timeout', :st, true)"], got

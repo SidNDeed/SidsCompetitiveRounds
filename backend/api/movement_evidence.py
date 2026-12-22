@@ -43,6 +43,8 @@ MVE_SWITCH = "movement_evidence_accept"
 MVE_OFF_WORD = "movement_evidence_off"   # the answer's word while the switch is off
 MVE_EXPIRY_DAYS = 14                     # a record that no match was found for
 MVE_LIST_DAYS = 120                      # the lists of any record
+MVE_PASS_LOCK = "3s"         # a store holds its row for milliseconds; a longer hold is left to the next pass
+MVE_PASS_STATEMENT = "15s"   # about two rows a ranked game: far under a second is usual, and the pass sends three
 
 # The words a refused record is answered with: the place inside the record,
 # the one other part written `o`. Any other place is answered `record`.
@@ -202,9 +204,16 @@ async def mve_keep_records(db, purge: bool) -> dict:
 async def mve_retention_pass(session_factory, purge: bool) -> dict:
     """mve_keep_records in one transaction of its own. The accept switch is not
     read: stored records keep their limits while the route is off. Without the
-    table it does nothing. An error is returned as its class name, not raised."""
+    table it does nothing. Each statement ends at the two limits, which last as
+    long as the transaction. An error, a limit reached too, is returned as its
+    class name and not raised: the worker prints it, goes on to the 2v2 and FFA
+    step, and the next pass does what this one left."""
     try:
         async with session_factory() as db:
+            await db.execute(_mve_text(
+                "SELECT set_config('lock_timeout', CAST(:lt AS text), true), "
+                "set_config('statement_timeout', CAST(:st AS text), true)"),
+                {"lt": MVE_PASS_LOCK, "st": MVE_PASS_STATEMENT})
             if not (await db.execute(_mve_text(
                     "SELECT to_regclass('movement_evidence') IS NOT NULL"))).scalar():
                 return {"no_table": 1}
