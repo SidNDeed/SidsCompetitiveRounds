@@ -24,8 +24,10 @@ accepted only when that session is known, unexpired and Steam-verified for it
 
 WHO READS A REPORT. The three admin routes, each requiring an admin account
 (_is_admin) and an admin signature over its own action word and target
-(_verify_admin_hmac). No route returns a report, a count of reports or a
-report's state to a player; the reported player is sent nothing; the submit's
+(_verify_admin_hmac). The admin pages' overview and player file
+(admin_overview.py) require the same two: they count the open reports and show
+one player's, and no reporter. No route returns a report, a count of reports or
+a report's state to a player; the reported player is sent nothing; the submit's
 answer carries no id; the bot has no reader here.
 
 THE TWO GET ROUTES FOR PLAYERS AND ADMINS NEVER WRITE. The only statements that
@@ -60,12 +62,14 @@ from fastapi import Depends as _plr_depends
 from fastapi import HTTPException as _PlrHttpError
 from fastapi import Query as _plr_query
 from fastapi import Request as _PlrRequest
+from fastapi import Response as _PlrResponse
 from fastapi.responses import PlainTextResponse as _PlrPlainText
 from pydantic import BaseModel as _PlrModel
 from sqlalchemy import text as _plr_sql
 from sqlalchemy.ext.asyncio import AsyncSession as _PlrDb
 
 from database import get_db as _plr_get_db
+from read_gate import NO_STORE as _PLR_NO_STORE
 from read_gate import ReadGateRoute as _PlrGateRoute
 
 import player_report_rules as _plr
@@ -370,9 +374,11 @@ async def submit_player_report(request: _PlrRequest, db: _PlrDb = _plr_depends(_
 
 
 @plr_router.get("/api/v1/player-reports/games")
-async def my_reportable_games(request: _PlrRequest, db: _PlrDb = _plr_depends(_plr_get_db)):
+async def my_reportable_games(request: _PlrRequest, response: _PlrResponse, db: _PlrDb = _plr_depends(_plr_get_db)):
     """The caller's own recent games with each game's other players: what the
-    form offers, and exactly what the submit accepts."""
+    form offers, and exactly what the submit accepts. The answer is the
+    caller's alone, so no cache keeps it."""
+    response.headers["Cache-Control"] = _PLR_NO_STORE
     steam_id = await _player_gate(request, db, None)
     reporter_id = (await db.execute(_plr_sql(PLAYER_SQL), {"s": steam_id})).scalar()
     if reporter_id is None:
@@ -571,6 +577,11 @@ async def admin_close_player_report(
     refusal = _plr.closer_refusal(closer_live)
     if refusal is not None:
         _plr_refuse(refusal)
+    # The grant once more, under the locks: it can be taken back, or its holder
+    # banned, while this request waits for them. An admin with no players row
+    # passes here as above.
+    if not await main._is_admin(db, req.admin_steam_id):
+        raise _PlrHttpError(403, "Not an admin")
     actor = main._mail_identity_to_write(rows, req.admin_steam_id)
     admin_id = (rows.get(req.admin_steam_id) or {}).get("id")
     closed = (await db.execute(_plr_sql(CLOSE_SQL), {

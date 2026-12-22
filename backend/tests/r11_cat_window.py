@@ -375,16 +375,19 @@ ENV_ALLOWED = {"PGCLIENTENCODING": "UTF8"}
 # Then 477_movement_evidence.sql and its rollback file, a pair at the same cost:
 # _connect 1273 -> 1277, record 468 -> 469, run 419 -> 420, test_zz 59 -> 60.
 # Computed, not measured on a seat.
+# Then main's 492_player_reports_open.sql and its rollback file, a pair at the
+# same cost: _connect 1277 -> 1281, record 469 -> 470, run 420 -> 421, test_zz
+# 60 -> 61. Computed, not measured on a seat.
 OPEN_COUNTS = {
-    "_admin": 315, "_clone_with_oid": 2, "_connect": 1277, "_fetchval": 6, "_orm": 1,
+    "_admin": 315, "_clone_with_oid": 2, "_connect": 1281, "_fetchval": 6, "_orm": 1,
     "_probe_problems": 2, "_r10_authid_reading": 1, "_r10_inplace_bound": 1,
     "_r10_outside_across_drop": 2, "_r10_routes": 1, "_r10_settings": 2, "_r9_databases": 1,
     "_template_problem": 3, "_whoami": 3}
 START_COUNTS = {
-    "_apply_tail": 2, "_blobs": 1, "_build": 1, "_build.<locals>.record": 469,
-    "_build.<locals>.run": 420, "_git": 2, "_route_run": 56,
+    "_apply_tail": 2, "_blobs": 1, "_build": 1, "_build.<locals>.record": 470,
+    "_build.<locals>.run": 421, "_git": 2, "_route_run": 56,
     "test_migrations_are_applied_from_the_object_store": 2,
-    "test_zz_rollback_and_resume_files_do_not_change_mail_inbox_rev": 60}
+    "test_zz_rollback_and_resume_files_do_not_change_mail_inbox_rev": 61}
 # What the two tables were counted over: the .sql files of backend/sql at the
 # run's revision (the harness's _files: the checkout's HEAD, or D2_SQL_REV), by
 # how many there are, by the newest numbered file with the files of its number,
@@ -393,9 +396,9 @@ START_COUNTS = {
 # 447's). A batch that adds a file writes this beside its counts; the refusal
 # prints the run's own.
 COUNTED_OVER = {
-    "files": 480,
-    "newest": ["491_player_reports_closed.sql", "rollback_491_player_reports_closed.sql"],
-    "names_sha256": "5548622a59e46dd8f6771a98268f288d16ae250a1141baba580d88c7885b6239"}
+    "files": 482,
+    "newest": ["492_player_reports_open.sql", "rollback_492_player_reports_open.sql"],
+    "names_sha256": "849b9f78a471bdb090f320340db3cdd23cc4995b98ace2b0a010d444833bd327"}
 
 REUSE_REFUSAL = ("D2_REUSE_DB is set: the chain was not built in this run, so the run is not "
                  "one the packet cites (ruling FOUR-R11-A17 (g))")

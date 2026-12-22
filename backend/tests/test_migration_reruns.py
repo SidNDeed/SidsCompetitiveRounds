@@ -435,6 +435,11 @@ def _491_prereq():
         + "\nINSERT INTO runtime_settings (key, value) VALUES (%s), ('another_key', '1');" % "), (".join(rows))
 
 
+def _492_prereq():
+    """What 491 leaves: its own prerequisite with the row closed."""
+    return _491_prereq() + "\nUPDATE runtime_settings SET value = '0' WHERE key = 'player_reports_accept';"
+
+
 PREREQ = {
     # 448 enters one more, by its account number, and appends its log row: the
     # account is read from 448, so the first run writes both rows.
@@ -699,6 +704,9 @@ PREREQ = {
     # 491 sets one row of runtime_settings from 1 to 0: the table over 407's two
     # rows, so the first run writes the row and the second finds it closed.
     "491": _491_prereq(),
+    # 492 sets the row from 0 to 1: the first run writes the row and the second
+    # finds it open.
+    "492": _492_prereq(),
 }
 
 # The tables whose CONTENT this file is responsible for. Fingerprinted
@@ -739,6 +747,7 @@ TABLES = {
     fff.NUMBER: (fff.TABLE,),
     fuf.NUMBER: (fff.TABLE,),
     "491": ("runtime_settings",),
+    "492": ("runtime_settings",),
 }
 
 MIGRATION_FILES = {
@@ -775,6 +784,7 @@ MIGRATION_FILES = {
     fff.NUMBER: fff.NAME,
     fuf.NUMBER: fuf.NAME,
     "491": "491_player_reports_closed.sql",
+    "492": "492_player_reports_open.sql",
 }
 
 
@@ -941,7 +951,7 @@ async def _apply_twice(number, *, between=None, prereq_extra="", cleanup=None):
 
 @pytest.mark.parametrize("number", ["331", "332", "333", "336", "337", "365", "366", "377", "391", "396",
                                     "397", "398", "399", "401", "415", "416", "419", "421", "426", "427", "431", "432",
-                                    "434", "435", "440", "448", "472", "475", "477", fff.NUMBER, fuf.NUMBER, "491"])
+                                    "434", "435", "440", "448", "472", "475", "477", fff.NUMBER, fuf.NUMBER, "491", "492"])
 def test_a_second_run_writes_no_row(number):
     """Applied twice, back to back, on the state the first run left."""
     applied = _run(_apply_twice(number))
@@ -955,7 +965,7 @@ def test_a_second_run_writes_no_row(number):
 
 @pytest.mark.parametrize("number", ["331", "332", "333", "336", "337", "365", "366", "377", "391", "396",
                                     "397", "398", "399", "401", "415", "416", "419", "421", "426", "427", "431", "432",
-                                    "434", "435", "440", "448", "472", "475", "477", fff.NUMBER, fuf.NUMBER, "491"])
+                                    "434", "435", "440", "448", "472", "475", "477", fff.NUMBER, fuf.NUMBER, "491", "492"])
 def test_a_second_run_leaves_every_row_byte_identical(number):
     """The value half of the bar, stated separately so a failure says which
     of the two properties broke."""
@@ -970,7 +980,7 @@ def test_a_second_run_leaves_every_row_byte_identical(number):
 
 @pytest.mark.parametrize("number", ["331", "332", "333", "336", "337", "365", "366", "377", "391", "396",
                                     "397", "398", "399", "401", "410", "415", "416", "419", "421", "426", "427", "431", "432",
-                                    "434", "435", "440", "448", "472", "475", "477", fff.NUMBER, fuf.NUMBER, "491"])
+                                    "434", "435", "440", "448", "472", "475", "477", fff.NUMBER, fuf.NUMBER, "491", "492"])
 def test_a_second_run_replaces_no_constraint_or_index(number):
     """OIDs, not definitions. A dropped-and-recreated constraint has the same
     definition, a new OID, and cost an ACCESS EXCLUSIVE lock plus a validating
@@ -991,7 +1001,7 @@ def test_a_second_run_replaces_no_constraint_or_index(number):
 
 @pytest.mark.parametrize("number", ["331", "332", "333", "336", "337", "365", "366", "377", "391", "396",
                                     "397", "398", "399", "401", "410", "415", "416", "419", "421", "426", "427", "431", "432",
-                                    "434", "435", "440", "448", "472", "475", "477", fff.NUMBER, fuf.NUMBER, "491"])
+                                    "434", "435", "440", "448", "472", "475", "477", fff.NUMBER, fuf.NUMBER, "491", "492"])
 def test_a_second_run_removes_no_relation_from_the_database(number):
     """THE THIRD MEASUREMENT, AND THE ONE THE OTHER TWO CANNOT MAKE.
 

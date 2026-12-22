@@ -1394,6 +1394,7 @@ def test_b5_the_team_409_pin_turns_red_on_a_swapped_status():
 # give them (generated; test_b5_status_positions_come_from_the_pinned_framework).
 FRAMEWORK_STATUS_POS = {
     'fastapi.HTTPException': 0,
+    'fastapi.Response': 1,
     'fastapi.responses.HTMLResponse': 1,
     'fastapi.responses.JSONResponse': 1,
     'fastapi.responses.PlainTextResponse': 1,

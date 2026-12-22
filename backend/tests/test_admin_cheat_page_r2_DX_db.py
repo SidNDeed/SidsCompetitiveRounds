@@ -75,9 +75,22 @@ def test_d12_live_a_nul_in_a_selector_after_sixteen_names_is_the_audited_400(liv
 
 # -- D6 -----------------------------------------------------------------------------------------------------
 
+CREATE_ROLE_SKIP = ("this case creates a database role of its own, and the test login %s may not: it is neither a "
+                    "superuser nor CREATEROLE; it runs where the login may")
+
+
 def test_d6_live_a_role_granted_only_the_read_columns_runs_the_anchored_text(live):
     import review_calibrate as rc
     from datetime import datetime, timezone
+
+    async def may_create_a_role():
+        async with live.sm() as db:
+            return tuple((await db.execute(text(
+                "SELECT rolname::text, rolsuper OR rolcreaterole FROM pg_catalog.pg_roles"
+                " WHERE rolname = current_user"))).one())
+    me, able = live.run(may_create_a_role())
+    if not able:
+        pytest.skip(CREATE_ROLE_SKIP % me)
     role = "r2dx_counter_" + uuid.uuid4().hex[:8]
     probe = ("SELECT count(*) AS n FROM matches m WHERE m.photon_room_id = :room "
              "AND m.ended_at <= now()")
