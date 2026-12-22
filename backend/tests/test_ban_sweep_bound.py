@@ -214,7 +214,7 @@ def _census_line(rows):
 # total :985, _card :1076, sittings :1008, read_cohort :1863. Their texts and pinned digests did not move.
 # The sitting pass over the whole window (claude/judge2a-1221): the sitting statement stands at
 # seat_evidence.sitting_pass:718. The marking and clearing statements are gone and the removal is new.
-# The marks of flagged findings (migration 478) stand above it in the module: the same statement, at :800.
+# The marks of flagged findings (migration 478) stand above it in the module: the same statement, at :813.
 CENSUS_LINE = {"bounded": 32, "expanded": 124, "judged": 4, "read": 123, "remaining": 14}
 
 
@@ -278,7 +278,7 @@ JUDGED = {
         "causes": ["attribute: v.column"], "tables": ["matches"],
         "reason": "the place runs SEAT_BASELINE_SQL or PAIR_BASELINE_SQL, each a literal formatted at import "
                   "with _SELECT_LIST"},
-    "seat_evidence.sitting_pass:800": {
+    "seat_evidence.sitting_pass:813": {
         "reading": "TEMPLATES", "reason": "a rule's argument reaches a sitting statement's text only as a registry "
                                           "name given to R, through _pop, or as the length of a list argument "
                                           "written by %d"},

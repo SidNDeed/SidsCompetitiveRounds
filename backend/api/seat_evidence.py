@@ -546,13 +546,26 @@ async def post_finding(db, finding_id: int, rs) -> str:
     det = _dumps(review_flag_payload(rs, rule, f["id"], dict(_jsonv(f["details"]) or {})))
     if f["flag_id"] is not None:
         # A reviewed flag keeps the details its verdict was given on. A change
-        # of an open flag's details raises discord_evidence_revision in the
-        # database (trg_flag_discord_evidence_revision), whoever writes it.
-        await db.execute(text(
+        # of an open flag's details raises discord_evidence_revision and
+        # empties discord_posted_at in the database
+        # (trg_flag_discord_evidence_revision), whoever writes it: new
+        # evidence is posted again. Details that another rule set wrote are
+        # rewritten without that: the flag gets back the time it had, by a
+        # statement the trigger does not fire on. One that was never posted
+        # had none, and is posted. The row is locked before that time is read,
+        # so an acknowledgement is either in it or refused for its revision.
+        was = (await db.execute(text(
+            "SELECT flag_details ->> 'rules_rev' rules_rev, discord_posted_at FROM flagged_matches "
+            "WHERE id = :fid FOR NO KEY UPDATE"), {"fid": f["flag_id"]})).mappings().first()
+        written = (await db.execute(text(
             "UPDATE flagged_matches SET flag_details = CAST(:d AS jsonb) "
             "WHERE id = :fid AND reviewed_at IS NULL "
             "  AND flag_details IS DISTINCT FROM CAST(:d AS jsonb)"),
-            {"d": det, "fid": f["flag_id"]})
+            {"d": det, "fid": f["flag_id"]})).rowcount
+        if written and was["rules_rev"] != rs.rev and was["discord_posted_at"] is not None:
+            await db.execute(text(
+                "UPDATE flagged_matches SET discord_posted_at = CAST(:at AS timestamptz) WHERE id = :fid"),
+                {"at": was["discord_posted_at"], "fid": f["flag_id"]})
         return "updated"
     fid = (await db.execute(text(
         "INSERT INTO flagged_matches (id, match_id, series_id, player_steam_ids, flag_reason, "
