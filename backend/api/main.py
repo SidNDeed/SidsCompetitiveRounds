@@ -24485,9 +24485,9 @@ async def set_discord_username(
 
 
 @app.get("/api/v1/players/by-discord/{discord_id}", tags=["Discord"])
-async def get_player_by_discord(discord_id: str, db: AsyncSession = Depends(get_db)):
+async def get_player_by_discord(discord_id: str, x_internal_key: str | None = Header(None, alias="X-Internal-Key"), db: AsyncSession = Depends(get_db)):
     """Look up a player by their linked Discord ID."""
-    result = await db.execute(select(Player).where(Player.discord_id == discord_id))
+    _require_internal_key(x_internal_key); result = await db.execute(select(Player).where(Player.discord_id == discord_id))  # noqa: E702
     player = result.scalar_one_or_none()
     if not player:
         raise HTTPException(status_code=404, detail="No player linked to this Discord account")
@@ -51792,19 +51792,19 @@ async def list_bug_reports(
 async def recent_bug_report_events(
     seconds: int = Query(90, ge=10, le=600),
     unnotified: bool = Query(False),
-    db: AsyncSession = Depends(get_db),
+    x_internal_key: str | None = Header(None, alias="X-Internal-Key"), db: AsyncSession = Depends(get_db),
 ):
     """Bot-poll endpoint. Returns bug_report_events joined to bug_reports +
     the reporter's player row so the bot can DM the reporter without extra
     lookups. Includes status changes AND comments — bot decides which
     event_types to act on.
-
     unnotified=true (v1.29, bug #38): instead of a rolling time window,
     return events not yet acked via /internal/bug-reports/events/ack (up to
     7 days back). The old window approach dropped every event that landed
     while the bot was restarting/deploying — which is exactly when comment
     sweeps happen — so DMs looked 'inconsistent'. Ack-based delivery makes
     them at-least-once."""
+    _require_internal_key(x_internal_key)
     # kind = 'report' on BOTH arms, for the same reason recent_bug_reports
     # filters it -- and this one matters more. An automatic post-match log
     # upload (kind='auto', migration 336) is not a ticket the player filed:
@@ -51926,14 +51926,14 @@ async def ack_bug_report_posted(
 async def recent_bug_reports(
     seconds: int = Query(60, ge=10, le=600),
     unposted: bool = Query(False),
-    db: AsyncSession = Depends(get_db),
+    x_internal_key: str | None = Header(None, alias="X-Internal-Key"), db: AsyncSession = Depends(get_db),
 ):
     """Bot-poll endpoint. Returns reports filed in the last N seconds, minus
     logs/comments — only the metadata + description that's safe to post in
     a public-ish Discord channel.
-
     unposted=true (v1.29): ack-based variant — reports not yet posted to the
     feed channel (up to 7 days back), so a bot restart can't drop one."""
+    _require_internal_key(x_internal_key)
     if unposted:
         # kind = 'report' on BOTH arms. This is the feed the bot turns into
         # #bug-reports posts, and an automatic log upload is not something to

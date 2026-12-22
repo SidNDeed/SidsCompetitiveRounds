@@ -450,6 +450,72 @@ def test_write_on_get_inventory(capsys):
         assert writers and reason.strip(), t
 
 
+# What each GET that writes requires. "session": the walk over names reaches
+# a player-session check from the handler; the walk can take a name for
+# another function's (SESSION_REVIEWED), so this is no proof that the route
+# refuses. "internal key": the handler itself calls _require_internal_key.
+# "nothing": it answers anyone, for the reason given. None of them says that
+# the check comes before the write.
+_SESSION = ("session", "")
+WRITE_ON_GET_REQUIRES: dict[str, tuple[str, str]] = {
+    "/api/v1/team/series/{series_id}/state": (
+        "nothing", "the four clients of an assembly poll it; what it cancels is decided by the "
+                   "series' own row and clock, not by who asks"),
+    "/api/v1/series/active": (
+        "nothing", "the open bet list; what it prunes is decided by the series' age, not by who asks"),
+    "/api/v1/queue/poll/{steam_id}": _SESSION,
+    "/api/v1/team/queue/poll/{steam_id}": _SESSION,
+    "/api/v1/ovt/queue/poll/{steam_id}": _SESSION,
+    "/api/v1/ffa/queue/poll/{steam_id}": _SESSION,
+    "/api/v1/ffa/readmit/offer": _SESSION,
+    "/api/v1/match/hold/mine": _SESSION,
+    "/api/v1/team/lobby/state": _SESSION,
+    "/api/v1/team/lobby/resolve": _SESSION,
+    "/api/v1/ovt/lobby/state": _SESSION,
+    "/api/v1/ovt/lobby/resolve": _SESSION,
+    "/api/v1/presence/ping": _SESSION,
+    "/api/v1/pc/packs/result": _SESSION,
+    "/api/v1/broadcast/target": _SESSION,
+    "/api/v1/music/ratings/mine": _SESSION,
+    "/api/v1/mail/inbox": _SESSION,
+    "/api/v1/mail/{message_id}": _SESSION,
+    "/api/v1/tournaments/players/{steam_id}/penalty": ("internal key", ""),
+    "/api/v1/pc/face/preview": _SESSION,
+}
+
+
+def check_write_on_get_requires(routes, table=None) -> list[str]:
+    """What is wrong with the table above: a route of the class it does not
+    name, one it names that is not of the class, a requirement the handler
+    does not show, and a "nothing" without a reason."""
+    table = WRITE_ON_GET_REQUIRES if table is None else table
+    by_path = {r.path: r for r in _get_routes(routes)}
+    problems = [f"{p} does not say what it requires" for p in sorted(set(read_gate.WRITE_ON_GET) - set(table))]
+    problems += [f"{p} is not WRITE_ON_GET" for p in sorted(set(table) - set(read_gate.WRITE_ON_GET))]
+    for p in sorted(set(table) & set(by_path)):
+        need, why = table[p]
+        key = M._binding_key(by_path[p].endpoint)
+        shown = {"session": lambda: bool(set(M._reached([key])) & SESSION_PRIMITIVES),
+                 "internal key": lambda: "_require_internal_key(" in M._segment(*key),
+                 "nothing": lambda: bool(why.strip())}[need]()
+        if not shown:
+            problems.append(f"{p} does not show: {need}")
+    return problems
+
+
+def test_each_get_that_writes_names_what_it_requires():
+    assert check_write_on_get_requires(main.app.routes) == []
+    # controls: a route left out, one that is not of the class, a requirement that is not there
+    active, board = "/api/v1/series/active", "/api/v1/leaderboard"
+    short = {p: v for p, v in WRITE_ON_GET_REQUIRES.items() if p != active}
+    assert check_write_on_get_requires(main.app.routes, short) == [f"{active} does not say what it requires"]
+    more = {**WRITE_ON_GET_REQUIRES, board: ("nothing", "control")}
+    assert check_write_on_get_requires(main.app.routes, more) == [f"{board} is not WRITE_ON_GET"]
+    for wrong in (("internal key", ""), ("nothing", " ")):
+        assert check_write_on_get_requires(main.app.routes, {**WRITE_ON_GET_REQUIRES, active: wrong}) == [
+            f"{active} does not show: {wrong[0]}"]
+
+
 def test_write_on_get_controls(tmp_path):
     # removing the required route from the class is reported
     smaller = {k: v for k, v in read_gate.WRITE_ON_GET.items()

@@ -17,11 +17,13 @@ for _p in (API, HERE):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+import httpx  # noqa: E402
 import pytest  # noqa: E402
-from fastapi import HTTPException  # noqa: E402
+from fastapi import FastAPI, HTTPException  # noqa: E402
 from sqlalchemy import text  # noqa: E402
 
 import main  # noqa: E402
+import tournaments  # noqa: E402
 from ban_sweep_pg_bounds import bounded_pg  # noqa: E402,F401  (autouse: every session bounded)
 import test_ban_sweep_live as L  # noqa: E402
 from test_ban_sweep_live import case, soft  # noqa: E402,F401  (fixtures)
@@ -394,4 +396,111 @@ def test_an_ffa_report_settles_the_due_windows_only_behind_its_signature(case, s
             with pytest.raises(Settled):
                 await send(db)
         assert seen == ["session", "settle"]
+    L._with_sm(case, body)
+
+
+# -- four reads that no game client makes require the internal key ------------
+
+KEY = "route-requirements-internal-key"
+
+
+async def _get(sm, handler, path, url, key=None):
+    """One GET of `handler` alone, without the app's middleware and read gate:
+    what is seen is the handler's own requirement."""
+    app = FastAPI()
+    app.get(path)(handler)
+
+    async def db():
+        async with sm() as s:
+            yield s
+    app.dependency_overrides[main.get_db] = db
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://routes.test") as client:
+        r = await client.get(url, headers={"X-Internal-Key": key} if key else {})
+    return r.status_code, r.json()
+
+
+async def _only_with_the_key(monkeypatch, sm, *where):
+    """Refused without the key, with another one and with none configured, and
+    no table changed; returns the answer with the key."""
+    before = await L._digest(sm)
+    refused = (403, {"detail": "Invalid internal key"})
+    monkeypatch.setenv("API_SECRET_KEY", KEY)
+    assert await _get(sm, *where) == refused
+    assert await _get(sm, *where, key=KEY + "x") == refused
+    monkeypatch.delenv("API_SECRET_KEY")
+    assert await _get(sm, *where, key=KEY) == refused
+    assert await L._digest(sm) == before
+    monkeypatch.setenv("API_SECRET_KEY", KEY)
+    status, answer = await _get(sm, *where, key=KEY)
+    assert status == 200, answer
+    return answer
+
+
+def test_the_by_discord_lookup_requires_the_internal_key(case, soft, monkeypatch):
+    async def body(sm):
+        sid = L._sid()
+        discord = "1000" + sid[-6:]
+        async with sm() as db:
+            await L._player(db, sid, discord_id=discord)
+            await db.commit()
+        got = await _only_with_the_key(monkeypatch, sm, main.get_player_by_discord,
+                                       "/by-discord/{discord_id}", "/by-discord/" + discord)
+        assert got == {"steam_id": sid, "display_name": "bs-" + sid[-4:], "discord_id": discord,
+                       "rating": 1500.0, "peak_rating": 1500.0, "level": 0}
+        assert await _get(sm, main.get_player_by_discord, "/by-discord/{discord_id}",
+                          "/by-discord/9", key=KEY) == (
+            404, {"detail": "No player linked to this Discord account"})
+    L._with_sm(case, body)
+
+
+def test_the_two_bug_feeds_require_the_internal_key(case, soft, monkeypatch):
+    async def body(sm):
+        sid = L._sid()
+        rid, eid, number = uuid.uuid4(), uuid.uuid4(), 900000 + int(sid[-6:])
+        async with sm() as db:
+            await L._player(db, sid, discord_id="1000" + sid[-6:])
+            rep = await lh._insert(db, "bug_reports", {
+                "id": rid, "bug_number": number, "steam_id": sid, "display_name": "zz reporter",
+                "mod_version": "9.9.9", "severity": "medium", "category": "other", "status": "open",
+                "description": "zz description", "kind": "report"})
+            ev = await lh._insert(db, "bug_report_events", {
+                "id": eid, "bug_report_id": rid, "actor_steam_id": "1", "actor_name": "zz actor",
+                "event_type": "comment", "comment": "zz comment"})
+            await db.commit()
+        got = await _only_with_the_key(monkeypatch, sm, main.recent_bug_reports,
+                                       "/recent", "/recent?unposted=true")
+        assert [r for r in got["reports"] if r["id"] == str(rid)] == [{
+            "id": str(rid), "bug_number": number, "created_at": rep["created_at"].isoformat(),
+            "steam_id": sid, "display_name": "zz reporter", "mod_version": "9.9.9",
+            "severity": "medium", "category": "other", "status": "open",
+            "description": "zz description"}]
+        got = await _only_with_the_key(monkeypatch, sm, main.recent_bug_report_events,
+                                       "/events", "/events?unnotified=true")
+        assert [e for e in got["events"] if e["event_id"] == str(eid)] == [{
+            "event_id": str(eid), "bug_report_id": str(rid), "bug_number": number,
+            "description_snippet": "zz description", "reporter_steam_id": sid,
+            "reporter_discord_id": "1000" + sid[-6:], "reporter_name": "bs-" + sid[-4:],
+            "actor_steam_id": "1", "actor_name": "zz actor", "event_type": "comment",
+            "old_status": None, "new_status": None, "comment": "zz comment",
+            "created_at": ev["created_at"].isoformat()}]
+    L._with_sm(case, body)
+
+
+def test_the_penalty_read_requires_the_internal_key(case, soft, monkeypatch):
+    """This one writes: the penalty row is made by the call with the key only."""
+    async def body(sm):
+        [(sid, pid)] = await _players(sm, 1)
+
+        async def rows():
+            async with sm() as db:
+                return (await db.execute(text(
+                    "SELECT count(*) FROM player_tournament_penalty WHERE player_id = :p"),
+                    {"p": pid})).scalar()
+        assert await rows() == 0
+        got = await _only_with_the_key(monkeypatch, sm, tournaments.player_penalty,
+                                       "/penalty/{steam_id}", "/penalty/" + sid)
+        assert got == {"steam_id": sid, "cached_penalty_pct": 0.0, "signups_90d": 0,
+                       "missed_90d": 0, "no_show_last_at": None}
+        assert await rows() == 1
     L._with_sm(case, body)
