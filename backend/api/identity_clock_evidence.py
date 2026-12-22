@@ -739,6 +739,68 @@ def _fit_out(fit):
                                          "span_ms": f[3]}) for c, f in fit.items()}
 
 
+# The purged lists read as empty by the cross-field rules of a stored record
+_ICE_EMPTY = {"asm": [], "hp": [], "rpc_o": [], "cad_b": [], "pt_s": [], "pt_o": [],
+              "ldir": {part: [0, 0, 0, []] for part in IC_LDIR_PARTS}}
+
+
+def ice_record_fault(rec):
+    """Identity: the first fault of a stored identity record (se.stored_fault over RECORD_SPEC, the
+    ICE_PURGED_LISTS purged together, ice_check_invariants), or None. Asked by
+    ice_admin_view, the cheat page's full view and the calibration count."""
+    return se.stored_fault(rec, [(k, (lambda c: lambda v: se.stored_spec_ok(c, v))(c)) for k, c in RECORD_SPEC],
+                           purged=ICE_PURGED_LISTS, fill=_ICE_EMPTY, rules=ice_check_invariants)
+
+
+async def ice_views_shown(db, key, rows) -> list:
+    """ice_views for the admin view, over records already found readable. A seat record is read only when it
+    names the same two seats and has no fault of its stored shape (se.record_fault); any other states no
+    build and relays none, and costs the view nothing."""
+    seats = {}
+    for r in (await db.execute(text(
+            "SELECT seat_player_id, other_player_id, attach_key, build_version, build_variant, build_commit, "
+            "       dll_sha256, CAST(payload AS text) payload_text FROM seat_evidence WHERE stable_game_key = :k"),
+            {"k": key})).mappings().all():
+        rec, bad = se.shown_json(r, "payload")
+        if not bad and se.record_fault(rec) is None:
+            seats[(r["seat_player_id"], r["other_player_id"], r["attach_key"])] = (r, rec)
+    views = []
+    for r in rows:
+        own = seats.get((r["seat_player_id"], r["other_player_id"], r["attach_key"]))
+        oth = seats.get((r["other_player_id"], r["seat_player_id"], r["attach_key"]))
+        build = None
+        if own is not None and own[0]["build_version"] is not None:
+            b = own[0]
+            build = (b["build_version"], b["build_variant"] or "", b["build_commit"] or "", b["dll_sha256"] or "")
+        fit, fit_rows = await ice_fit_for(db, r["seat_player_id"], r["post_proc"])
+        views.append({"seat": r["seat_player_id"], "other": r["other_player_id"],
+                      "rec": se.stored_json(r, "payload"), "header_version": r["header_mod_version"],
+                      "conflict": r["conflict_at"] is not None, "conn_class": r["conn_class"],
+                      "conn_ranges": r["conn_ranges"], "post_clock": r["post_clock"], "seat_build": build,
+                      "relayed_build": (oth[1].get("other_build") or None) if oth is not None else None,
+                      "fit": fit, "fit_rows": fit_rows})
+    return views
+
+
+def ice_pair_by_attach(views, rows, regs) -> dict:
+    """rx (pairing before attachment): the pairing of the identity views `views` (one per row of `rows`,
+    in order) taken over each attach key's records alone, so two records of one pair and stable key that
+    name different rooms (different games, before attachment picks one) are never paired with each
+    other. Once attached, every named record carries the match's key: one group, the whole pairing. Each
+    point's `seat` names its view's index in `views`."""
+    groups = {}
+    for i, r in enumerate(rows):
+        groups.setdefault(r["attach_key"], []).append(i)
+    points, paired = [], 0
+    for idx in groups.values():
+        got = icm.icm_pair_view([views[i] for i in idx], regs)
+        paired += got["paired"]
+        points += [dict(p, seat=idx[p["seat"]]) if isinstance(p, dict) and isinstance(p.get("seat"), int)
+                   and not isinstance(p.get("seat"), bool) and p["seat"] < len(idx) else p
+                   for p in got["points"]]
+    return {"points": points, "paired": paired}
+
+
 async def ice_admin_view(db, *, match_id=None, stable_game_key=None) -> dict:
     """Every identity record of the game (attached or not), the server's
     observations of each first post, each seat process's clock fit, the
@@ -761,7 +823,7 @@ async def ice_admin_view(db, *, match_id=None, stable_game_key=None) -> dict:
     for key in keys:
         rows = (await db.execute(text(
             "SELECT e.id, e.seat_player_id, e.other_player_id, ps.steam_id seat_steam, "
-            "       po.steam_id other_steam, e.attach_key, e.payload, e.header_mod_version, "
+            "       po.steam_id other_steam, e.attach_key, CAST(e.payload AS text) payload_text, e.header_mod_version, "
             "       e.conflict_at, e.conflict_kind, e.conn_class, e.conn_ranges, e.post_clock, "
             "       e.post_proc, e.received_at, e.lists_purged_at, e.payload_bytes "
             "  FROM identity_clock_evidence e JOIN players ps ON ps.id = e.seat_player_id "
@@ -780,13 +842,22 @@ async def ice_admin_view(db, *, match_id=None, stable_game_key=None) -> dict:
                     {"m": g["match_id"]})).mappings().first()
             named, _other = se.attached_records(prs, match)
             shown = named if match is not None else list(prs)
-            views = await ice_views(db, key, shown)
-            pair = icm.icm_pair_view(views, regs)
+            # ru: each record decoded once; the views read the records that are objects, and one that cannot
+            # be decoded is listed, marked, and costs no other record; fits and points name the index of
+            # their own record in `records` (rv, se.identity_record_positions)
+            # rw: a stored value with a fault of its stored shape (ice_record_fault) is unreadable as well
+            stored = {r["id"]: (lambda v: (v[0], v[1] or ice_record_fault(v[0]) is not None))(
+                se.shown_json(r, "payload")) for r in prs}
+            compared = [r for r in shown if not stored[r["id"]][1]]
+            views = await ice_views_shown(db, key, compared)
+            pair = ice_pair_by_attach(views, compared, regs)       # rx: pairing within one attach key
             findings = (await db.execute(text(
-                "SELECT rule_id, rules_rev, details, flag_id FROM seat_evidence_findings "
+                "SELECT rule_id, rules_rev, CAST(details AS text) details_text, flag_id FROM seat_evidence_findings "
                 "WHERE scope = 'game' AND dedup_key = :k ORDER BY rule_id"),
                 {"k": ice_dedup_key(key, lo, hi)})).mappings().all()
-            out["games"].append({
+            at = {r["id"]: i for i, r in enumerate(prs)}
+            own = [at[r["id"]] for r in compared]
+            out["games"].append(se.identity_record_positions({
                 "stable_game_key": key,
                 "match_id": str(match["id"]) if match else None,
                 "attached": match is not None,
@@ -799,14 +870,16 @@ async def ice_admin_view(db, *, match_id=None, stable_game_key=None) -> dict:
                              "conn_ranges": r["conn_ranges"], "post_clock": r["post_clock"],
                              "payload_bytes": r["payload_bytes"],
                              "lists_purged": r["lists_purged_at"] is not None,
-                             "record": se._jsonv(r["payload"])} for r in prs],
+                             "record": stored[r["id"]][0],
+                             **({"record_unreadable": True} if stored[r["id"]][1] else {})} for r in prs],
                 "fits": [{"seat_index": i, "fit": _fit_out(v["fit"])} for i, v in enumerate(views)],
+                **({"compared_records": own} if len(compared) != len(shown) else {}),
                 "points": pair["points"],
                 "paired_points": pair["paired"],
                 "unavailable": ICE_UNAVAILABLE_ONE_SIDED if len(views) < ICE_SEATS else [],
                 "findings": [{"rule_id": f["rule_id"], "rules_rev": f["rules_rev"],
-                              "details": se._jsonv(f["details"]),
+                              **se._shown_details(f),
                               "posted_flag_id": str(f["flag_id"]) if f["flag_id"] else None}
                              for f in findings],
-            })
+            }, own))
     return out

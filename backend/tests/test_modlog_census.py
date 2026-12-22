@@ -53,7 +53,8 @@ import modlog_census as C  # noqa: E402
 WRITER = "_modlog_write"
 MODULE_FILES = {m: os.path.join(API, m + ".py") for m in
                 ("main", "admin_evidence", "tournaments", "mail_discord", "match_hold",
-                 "auto_logs", "title_ladders")}
+                 "auto_logs", "title_ladders", "admin_cheat_page",   # the cheat reads' audit write (2026-12-20)
+                 "admin_cheat_tab")}   # the mod's Cheats tab (2026-12-20)
 
 
 def _pinned_fastapi():
@@ -227,11 +228,13 @@ def test_main_has_no_other_writer_of_admin_actions():
     assert src.count("INSERT INTO admin_actions") == 1
     assert "INSERT INTO admin_actions" in ast.get_source_segment(src, funcs[WRITER])
     for module in MODULE_FILES:
-        if module in ("main", "admin_evidence"):
+        if module in ("main", "admin_evidence", "admin_cheat_page"):
             continue
         assert "INSERT INTO admin_actions" not in open(MODULE_FILES[module], encoding="utf-8").read()
     ev = open(MODULE_FILES["admin_evidence"], encoding="utf-8").read()
     assert ev.count("INSERT INTO admin_actions") == 1   # _audit, the evidence report's read audit
+    cp = open(MODULE_FILES["admin_cheat_page"], encoding="utf-8").read()
+    assert cp.count("INSERT INTO admin_actions") == 1   # CP_AUDIT_SQL, run by audit_write (the cheat reads)
 
 
 def test_words_that_name_no_player_are_called_without_players_and_420_agrees():
@@ -780,6 +783,9 @@ CLOSED = {
         "a read that also keeps the server's own state on the way (a cache, a heartbeat, a poll's step, a delivery attempt, a session refresh), changing no moderator state on a player",
         (
             ('GET', '/api/v1/achievements/{key}/earners'),
+            ('GET', '/api/v1/admin/cheat-tab/findings'),
+            ('GET', '/api/v1/admin/cheat-tab/game'),
+            ('GET', '/api/v1/admin/cheat-tab/player'),
             ('GET', '/api/v1/admin/quarantine'),
             ('GET', '/api/v1/admin/quarantine/triage'),
             ('GET', '/api/v1/admin/quarantine/triage/{mode}/{group_id}'),
@@ -874,7 +880,9 @@ CLOSED = {
         ),
     ),
 }
-CLOSED_LENGTHS = {'automatic': 1, 'config': 25, 'gameplay': 93, 'own': 65, 'read_upkeep': 60, 'service': 27}
+# The mod's Cheats tab (2026-12-20): read_upkeep 60 -> 63 by its game, player and findings reads (each
+# writes one read-audit row when it names a game or a player).
+CLOSED_LENGTHS = {'automatic': 1, 'config': 25, 'gameplay': 93, 'own': 65, 'read_upkeep': 63, 'service': 27}
 
 
 def closed_failures(census=None):

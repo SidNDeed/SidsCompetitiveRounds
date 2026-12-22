@@ -938,6 +938,52 @@ def _norm_pair(a, b):
     return (a, b) if str(a) < str(b) else (b, a)
 
 
+# -- read-only: the admin view, and the stored-record helpers it, the other lanes' views and the cheat page share.
+# No pass of the worker calls anything below this line.
+
+
+class StoredJsonUnreadable(Exception):
+    """A stored JSON value that cannot be decoded in this process (an integer
+    longer than it converts, too deep a nesting), or a stored record that is
+    not an object where one is read as a record."""
+
+
+def stored_json(row, name):
+    """ru (the one-decode class): the stored JSON column `name` of a row, decoded
+    exactly once. A statement of this module or identity_clock_evidence reads
+    such a column as text, named `<name>_text`: that text is decoded here
+    (SQL NULL stays None). A row without it carries the value its reader
+    already decoded (a caller's rows), which is never decoded again, so a
+    stored JSON string stays that string. A text that cannot be decoded
+    raises StoredJsonUnreadable."""
+    t = name + "_text"
+    if t not in row:
+        return row[name]
+    v = row[t]
+    if not isinstance(v, (str, bytes)):
+        return v
+    try:
+        return json.loads(v)
+    except (ValueError, RecursionError):
+        raise StoredJsonUnreadable(name) from None
+
+
+def shown_json(row, name):
+    """(the stored value decoded once, False), or (None, True) when it cannot
+    be decoded: an admin view shows the value and marks only that one."""
+    try:
+        return stored_json(row, name), False
+    except StoredJsonUnreadable:
+        return None, True
+
+
+def _shown_details(f) -> dict:
+    """A finding's details as an admin view lists them: decoded once; one that cannot be is null and
+    marked `details_unreadable`."""
+    value, bad = shown_json(f, "details")
+    return {"details": value, **({"details_unreadable": True} if bad else {})}
+
+
 async def admin_view(db, *, match_id=None, stable_game_key=None, rs=None) -> dict:
     """Both records of a game, its findings (rule id, revision, details, the
     posted flag), the comparison computed now (descriptions only; the
@@ -958,7 +1004,7 @@ async def admin_view(db, *, match_id=None, stable_game_key=None, rs=None) -> dic
     for key in keys:
         rows = (await db.execute(text(
             "SELECT e.id, e.attach_key, e.seat_player_id, e.other_player_id, ps.steam_id seat_steam, "
-            "       po.steam_id other_steam, e.payload, e.header_mod_version, e.conflict_at, "
+            "       po.steam_id other_steam, CAST(e.payload AS text) payload_text, e.header_mod_version, e.conflict_at, "
             "       e.conflict_kind, e.received_at, e.lists_purged_at, e.payload_bytes "
             "  FROM seat_evidence e JOIN players ps ON ps.id = e.seat_player_id "
             "  JOIN players po ON po.id = e.other_player_id "
@@ -981,22 +1027,30 @@ async def admin_view(db, *, match_id=None, stable_game_key=None, rs=None) -> dic
             # metadata stay, and only the list-derived parts read unavailable.
             named, _other = attached_records(rs_rows, match)
             view_rows = named if match is not None else rs_rows
+            # ru: each record decoded once (shown_json); the comparison reads the records that are objects,
+            # and one that cannot be decoded is listed, marked, and costs no other record
+            # rw: a record with a fault of its stored shape (record_fault) is unreadable too
+            shown = {r["id"]: (lambda v: (v[0], v[1] or not view_readable(v[0])))(shown_json(r, "payload"))
+                     for r in rs_rows}
+            compared = [r for r in view_rows if not shown[r["id"]][1]]
             records = [{"seat": r["seat_player_id"], "other": r["other_player_id"],
-                        "rec": _jsonv(r["payload"]), "header_version": r["header_mod_version"],
-                        "conflict": r["conflict_at"] is not None} for r in view_rows]
+                        "rec": shown[r["id"]][0], "header_version": r["header_mod_version"],
+                        "conflict": r["conflict_at"] is not None} for r in compared]
             view = rm.game_view(records, dict(match) if match else None, registry,
                                 rs.params if rs is not None else None)
             named_ids = {r["id"] for r in named}
             dedup = "%s|%s|%s" % (key, lo, hi)
             findings = (await db.execute(text(
-                "SELECT rule_id, rules_rev, details, flag_id FROM seat_evidence_findings "
+                "SELECT rule_id, rules_rev, CAST(details AS text) details_text, flag_id FROM seat_evidence_findings "
                 "WHERE scope = 'game' AND dedup_key = :k ORDER BY rule_id"), {"k": dedup})).mappings().all()
             compat = (await db.execute(text(
                 "SELECT p.steam_id, c.outcome, c.other_plugin_count, c.other_plugins, c.mod_version, "
                 "       c.received_at FROM client_compat_events c JOIN players p ON p.id = c.player_id "
-                "WHERE c.player_id IN (:a, :b) ORDER BY c.received_at DESC LIMIT CAST(:lim AS int)"),
+                "WHERE c.player_id IN (:a, :b) ORDER BY c.received_at DESC, c.id DESC LIMIT CAST(:lim AS int)"),
                 {"a": lo, "b": hi, "lim": COMPAT_ROWS_SHOWN})).mappings().all()
-            out["games"].append({
+            at = {r["id"]: i for i, r in enumerate(rs_rows)}
+            own = [at[r["id"]] for r in compared]
+            out["games"].append(seat_record_positions({
                 "stable_game_key": key,
                 "match_id": str(match["id"]) if match else None,
                 "attached": match is not None,
@@ -1007,15 +1061,182 @@ async def admin_view(db, *, match_id=None, stable_game_key=None, rs=None) -> dic
                              "conflict_kind": r["conflict_kind"], "payload_bytes": r["payload_bytes"],
                              "lists_purged": r["lists_purged_at"] is not None,
                              "names_the_match": (r["id"] in named_ids) if match else None,
-                             "record": _jsonv(r["payload"])} for r in rs_rows],
+                             "record": shown[r["id"]][0],
+                             **({"record_unreadable": True} if shown[r["id"]][1] else {})} for r in rs_rows],
                 "comparison": view,
+                **({"compared_records": own} if len(compared) != len(view_rows) else {}),
                 "findings": [{"rule_id": f["rule_id"], "rules_rev": f["rules_rev"],
-                              "details": _jsonv(f["details"]),
+                              **_shown_details(f),
                               "posted_flag_id": str(f["flag_id"]) if f["flag_id"] else None}
                              for f in findings],
                 "compat": [{"steam_id": c["steam_id"], "outcome": c["outcome"],
                             "other_plugin_count": c["other_plugin_count"],
                             "other_plugins": c["other_plugins"], "mod_version": c["mod_version"],
                             "received_at": c["received_at"].isoformat()} for c in compat],
-            })
+            }, own))
     return out
+
+
+# ONE shape check per record type, for a STORED record. Every lane's admin view (before it compares the
+# records), the cheat page's full view (cp_record_fault) and the calibration count ask the same function:
+# seat_evidence.record_fault, identity_clock_evidence.ice_record_fault, card_evidence.card_record_fault,
+# combat_evidence.combat_record_fault. Each is the lane's intake check, read as stored: every key of
+# the layout present (an optional key may be absent; the retention purge's lists are either all present
+# or all absent, never some), no other key, every value inside its own field check, and the lane's
+# cross-field rules over the record (with the purged lists read as empty). A stored object's keys are
+# compared as a set (jsonb keeps its own key order), at every depth. A record with a fault is set
+# aside alone by those readers. The passes do not ask it: intake refused such a record already.
+
+def stored_spec_ok(check, v):
+    """The record check `check` (one of this module's combinators _I _N _S _ENUM _A _L _O, which
+    identity_clock_evidence's spec uses too) over the stored value `v`, an object's keys compared as a
+    set at every depth."""
+    kind = getattr(check, "__qualname__", "").split(".")[0]
+    names = getattr(getattr(check, "__code__", None), "co_freevars", ())
+    cells = dict(zip(names, (c.cell_contents for c in (getattr(check, "__closure__", None) or ()))))
+    if kind == "_O" and "spec" in cells:
+        spec = cells["spec"]
+        return (isinstance(v, dict) and set(v) == {k for k, _c in spec}
+                and all(stored_spec_ok(c, v[k]) for k, c in spec))
+    if kind == "_A" and "parts" in cells:
+        parts = cells["parts"]
+        return isinstance(v, list) and len(v) == len(parts) and all(stored_spec_ok(p, x) for p, x in zip(parts, v))
+    if kind == "_L" and "entry" in cells:
+        return isinstance(v, list) and len(v) <= cells["cap"] and all(stored_spec_ok(cells["entry"], x) for x in v)
+    if kind == "_N" and "inner" in cells:
+        return v is None or stored_spec_ok(cells["inner"], v)
+    return bool(check(v))
+
+
+def stored_fault(rec, checks, *, optional=(), purged=(), fill=None, rules=None):
+    """The first fault of the stored record `rec` against one lane's layout, or None. `checks` is the
+    layout in order, (key, a test of the stored value); `optional` keys may be absent; `purged` keys are
+    all present or all absent, and `fill` gives each its value as empty; `rules` (the lane's cross-field
+    rules) is called on the record with any purged key filled and raises for a fault. A fault names a key, "record" when `rec` is no object, or
+    "rules" when the cross-field rules refuse (or raise)."""
+    if not isinstance(rec, dict):
+        return "record"
+    keys = [k for k, _c in checks]
+    extra = [k for k in rec if k not in keys]
+    if extra:
+        return str(extra[0])
+    held = [k for k in purged if k in rec]       # any purged key held: every purged key is required
+    for key, ok in checks:
+        if key not in rec:
+            if key in optional or (not held and key in purged):
+                continue
+            return key
+        try:
+            good = ok(rec[key])
+        except Exception:                     # noqa: BLE001 -- a check that cannot read the value
+            good = False
+        if not good:
+            return key
+    if rules is not None:
+        full = dict(rec)
+        if not held:
+            full.update({k: fill[k] for k in purged})
+        try:
+            rules(full)
+        except Exception:                     # noqa: BLE001 -- refused, or unreadable to the rules
+            return "rules"
+    return None
+
+
+def _seat_rules(rec):
+    for name in ("dll", "game_dll"):
+        sha, state = rec[name]
+        if (state == "ok") != bool(sha):
+            raise EvidenceRefused(422, name)
+    check_events(rec)
+
+
+def record_fault(rec):
+    """Seat: the first fault of a stored seat record (stored_fault over RECORD_SPEC, `end` optional, the
+    five event lists purged together, check_record's cross-field rules),
+    or None."""
+    return stored_fault(rec, [(k, (lambda c: lambda v: stored_spec_ok(c, v))(c)) for k, c in RECORD_SPEC],
+                        optional=OPTIONAL_KEYS, purged=LIST_ORDER, fill={k: [] for k in LIST_ORDER},
+                        rules=_seat_rules)
+
+
+def view_readable(rec) -> bool:
+    """A decoded seat record a view compares: one with no fault (record_fault)."""
+    return record_fault(rec) is None
+
+
+# rv (record indexes): a view entry with every per-record position its view computed over the records it
+# compared moved to the index of the record it came from in entry["records"]. `own[j]` is the index in
+# entry["records"] of the j-th record compared; a position naming no compared record becomes null. One
+# shared mover, one function per view: seat_evidence.admin_view, identity_clock_evidence.ice_admin_view and
+# the cheat page's full view (card rows; seat and identity entries arrive already moved).
+
+def _moved_positions(rows, key, own):
+    """`rows` with each row's `key` moved from a compared position to its listed record's index."""
+    pos = dict(enumerate(own))
+    if not isinstance(rows, list):
+        return rows
+    return [dict(r, **{key: pos.get(r[key])}) if isinstance(r, dict) and key in r else r for r in rows]
+
+
+def seat_record_positions(entry: dict, own: list) -> dict:
+    """Seat: the comparison's aggregates (one slot per listed record, null for one not compared) and its
+    case rows' `victim_index`."""
+    comp = entry.get("comparison")
+    if not isinstance(comp, dict):
+        return entry
+    comp = dict(comp)
+    if isinstance(comp.get("aggregates"), list):
+        slots = [None for _listed in entry.get("records") or []]
+        for j, a in enumerate(comp["aggregates"]):
+            at = own[j] if j < len(own) else None
+            if at is not None and at < len(slots):
+                slots[at] = a
+        comp["aggregates"] = slots
+    if comp.get("case_table") is not None:       # a comparison without a case table gains no key
+        comp["case_table"] = _moved_positions(comp["case_table"], "victim_index", own)
+    entry["comparison"] = comp
+    return entry
+
+
+def identity_record_positions(entry: dict, own: list) -> dict:
+    """Identity clock: the clock fits' `seat_index` and the points' `seat`."""
+    entry["fits"] = _moved_positions(entry.get("fits"), "seat_index", own)
+    entry["points"] = _moved_positions(entry.get("points"), "seat", own)
+    return entry
+
+
+# rw W26: every card row field that names a compared record by its position (card_measures.card_view:
+# the hand rows' and phase rows' recorder, the record rows' index); a test reads card_view for `rf.i`
+CARD_POSITION_FIELDS = (("hands", "b4.hand.recorder"), ("phases", "b4.ph.recorder"), ("records", "b4.rec.index"))
+
+
+def card_record_positions(entry: dict, own: list) -> dict:
+    """Card: every CARD_POSITION_FIELDS field of the view's rows (measures.hands, .phases, .records)."""
+    if isinstance(entry.get("measures"), dict):
+        m = dict(entry["measures"])
+        for rows, field in CARD_POSITION_FIELDS:
+            m[rows] = _moved_positions(m.get(rows), field, own)
+        entry["measures"] = m
+    return entry
+
+
+RECORD_POSITIONS = {"seat": seat_record_positions, "identity_clock": identity_record_positions,
+                    "card": card_record_positions}
+
+
+def keep_records(entry: dict, lane: str, keep: list) -> dict:
+    """rw V6: the view entry `entry` of `lane` with its `records` cut to the indexes `keep` (in that
+    order), and every position its view names moved with them: each record-index field of the lane
+    (RECORD_POSITIONS, the same movers the views use) and `compared_records`. A position naming a record
+    that is cut becomes null. A lane whose rows name no record by position (combat) moves nothing."""
+    old = entry.get("records")
+    if not isinstance(old, list):
+        return entry
+    at = {i: n for n, i in enumerate(keep)}
+    own = [at.get(i) for i in range(len(old))]
+    entry = dict(entry, records=[old[i] for i in keep])
+    if isinstance(entry.get("compared_records"), list):
+        entry["compared_records"] = [at.get(i) if isinstance(i, int) else None for i in entry["compared_records"]]
+    mover = RECORD_POSITIONS.get(lane)
+    return mover(entry, own) if mover is not None else entry
