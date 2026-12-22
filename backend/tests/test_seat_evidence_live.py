@@ -403,7 +403,8 @@ def test_m10_the_match_commits_while_every_worker_statement_fails(live, monkeypa
     monkeypatch.setattr(main, "_check_steam_session", no_session_check)
     monkeypatch.setattr(revs.shadow.ruleset, "sitting_statement", _broken_statement, raising=False)
     monkeypatch.setattr(se, "_CANDIDATES", text(
-        "SELECT * FROM sev_no_such_table WHERE 1 = CAST(:lim AS int) AND CAST(:rev AS varchar) IS NULL"))
+        "SELECT * FROM sev_no_such_table WHERE 1 = CAST(:lim AS int) AND CAST(:rev AS varchar) IS NULL "
+        "AND CAST(:failed AS text[]) IS NULL"))
     room = "ranked_sevm10_000001_r1"
 
     async def go():

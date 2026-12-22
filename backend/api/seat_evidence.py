@@ -41,6 +41,7 @@ import json
 import math
 import re
 import time
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import text
@@ -63,6 +64,7 @@ LIST_RETENTION_DAYS = 120
 COMPAT_RETENTION_DAYS = 365
 FINDING_RETENTION_DAYS = 365
 GAMES_PER_PASS = 500           # a scheduling bound: everything left is taken by a later pass
+FAILED_KEPT = 2000             # the keys of failed games a lane remembers: more than one pass takes
 SITTING_PASS_EVERY_S = 0       # the sitting rules run at most this often in a process; 0: in every worker pass
 SWITCHES = ("seat_evidence_accept", "seat_evidence_worker", "seat_evidence_purge")
 JUDGING_LOCK_MS = 5000         # a judging waits this long for a row or a table that another session holds
@@ -598,8 +600,30 @@ async def judging_limits(db) -> None:
     end. Every game, and every rule of a day, is judged in a transaction of its
     own (games_pass, sitting_pass and those of the other lanes): one that runs
     into a limit is rolled back and counted as an error, the next one is judged,
-    and a later pass asks for this one again."""
+    and a later pass asks for this one again. It is the first statement of a
+    game's visit in every lane and of the record of a failed card visit
+    (card_evidence._fault). A day's rule runs it after its first reading of the
+    window, which locks no row (sitting_pass)."""
     await db.execute(_JUDGING_LIMITS, {"lt": str(JUDGING_LOCK_MS), "st": str(JUDGING_STATEMENT_MS)})
+
+
+async def purge_limits(db) -> None:
+    """The first statement of a lane's purge: it waits for a held row or table
+    no longer than a judging does. How long it runs is not limited: its
+    statements go over whole tables, and one that is cut removes nothing."""
+    await db.execute(_JUDGING_LIMITS, {"lt": str(JUDGING_LOCK_MS), "st": "0"})
+
+
+@asynccontextmanager
+async def purge_errors(out):
+    """Around a lane's purge: an error is not raised. The purge is rolled back
+    with its session, `out` holds the error's name alone, the worker prints it
+    and goes on to the next lane, and the next purge removes what this one left."""
+    try:
+        yield
+    except Exception as exc:                  # noqa: BLE001 -- named in the worker's line
+        out.clear()
+        out["error"] = type(exc).__name__
 
 
 async def stored_findings(db, dedup) -> dict:
@@ -899,7 +923,40 @@ async def _registry(db) -> set:
     return {(r[0], r[1], r[2], r[3]) for r in rows}
 
 
-# Games waiting for work, least recently processed first. With a revision
+# The games of a lane whose last visit failed, the newest failure last: a visit
+# that fails is rolled back, so the game's row keeps no time of it and would
+# stand first in every pass. The next pass asks for these games behind all
+# others. This orders the tries and does not bound them, nothing is stored, and
+# no reader sees it. A visit that ends without an error takes its game out.
+# A game that is no candidate any more (its records are purged) goes by the cap
+# alone (FAILED_KEPT), the oldest failure first.
+_FAILED_GAMES = {"seat": {}, "combat": {}, "identity": {}}
+
+
+def failed_games(lane) -> list:
+    """The keys "stable key|lower id|higher id" for the candidate query, the
+    oldest failure first. They live in this process: after a restart the order
+    begins anew, no game is lost, and every failed one is asked for again. What
+    that costs: failing games can fill the first pass after a restart, each of
+    them once; then they stand behind the others again. A key that left by the
+    cap is an ordinary candidate in the same way until it fails again."""
+    return list(_FAILED_GAMES[lane])
+
+
+def visit_ended(lane, key, lo, hi) -> None:
+    _FAILED_GAMES[lane].pop("%s|%s|%s" % (key, lo, hi), None)
+
+
+def visit_failed(lane, key, lo, hi) -> None:
+    visit_ended(lane, key, lo, hi)
+    kept = _FAILED_GAMES[lane]
+    kept["%s|%s|%s" % (key, lo, hi)] = None
+    for old in list(kept)[:-FAILED_KEPT]:
+        del kept[old]
+
+
+# Games waiting for work, least recently processed first; those in :failed
+# (failed_games) stand behind all others, in its order. With a revision
 # loaded: every game not yet final, and every final game still holding its
 # lists whose last evaluation was under another revision. With none: only
 # games not yet attached to their match (attachment continues; nothing is
@@ -915,7 +972,11 @@ _CANDIDATES = text(
     "    OR (CAST(:rev AS varchar) IS NOT NULL AND (g.finalized_at IS NULL "
     "        OR (g.evaluated_rev IS DISTINCT FROM CAST(:rev AS varchar) AND e.lists_purged_at IS NULL))) "
     " GROUP BY e.stable_game_key, LEAST(e.seat_player_id, e.other_player_id), "
-    "          GREATEST(e.seat_player_id, e.other_player_id) ORDER BY min(g.processed_at) NULLS FIRST, rx LIMIT CAST(:lim AS int)")
+    "          GREATEST(e.seat_player_id, e.other_player_id) "
+    " ORDER BY array_position(CAST(:failed AS text[]), CAST(e.stable_game_key AS text) "
+    "            || '|' || CAST(LEAST(e.seat_player_id, e.other_player_id) AS text) "
+    "            || '|' || CAST(GREATEST(e.seat_player_id, e.other_player_id) AS text)) NULLS FIRST, "
+    "          min(g.processed_at) NULLS FIRST, rx LIMIT CAST(:lim AS int)")
 
 
 def attached_records(rows, match) -> tuple:
@@ -942,6 +1003,7 @@ async def evaluate_one(db, key: str, lo, hi, registry, rs) -> tuple:
     GAME_EXPIRY_DAYS, or its lists were purged. A game with no match is never
     final; the purge removes it after expiry. With no revision it attaches and
     evaluates nothing. Returns (state, fired, rule errors, evaluated)."""
+    await judging_limits(db)
     await db.execute(text(
         "INSERT INTO seat_evidence_games (stable_game_key, pair_lo, pair_hi) "
         "VALUES (:k, :lo, :hi) ON CONFLICT DO NOTHING"), {"k": key, "lo": lo, "hi": hi})
@@ -1003,7 +1065,6 @@ async def evaluate_one(db, key: str, lo, hi, registry, rs) -> tuple:
             rs.evaluate_game, records, dict(match), registry, None, tally)
         errors = raised
         dedup = "%s|%s|%s" % (key, lo, hi)
-        await judging_limits(db)
         stored = await stored_findings(db, dedup)
         rows_of = row_reader(rs, lambda: _game_rows(rs, records, dict(match), registry))
         produced = set()
@@ -1048,21 +1109,25 @@ def _has_lists(rec) -> bool:
 async def games_pass(session_factory, state=None, limit: int = GAMES_PER_PASS) -> dict:
     """Games waiting for work, each in its own transaction so one bad game
     cannot hold back the rest. `state` is review_rules' published state; its
-    ruleset is None unless a revision is loaded."""
+    ruleset is None unless a revision is loaded. A game whose visit failed
+    stands behind the others in the next pass (failed_games)."""
     rs = state.ruleset if state is not None else None
     stats = {"evaluated": 0, "fired": 0, "rule_errors": 0}
     async with session_factory() as db:
         if await setting(db, "seat_evidence_worker") != "1":
             return {"off": 1}
         cands = (await db.execute(_CANDIDATES, {"lim": limit,
-                                                "rev": rs.rev if rs else None})).all()
+                                                "rev": rs.rev if rs else None,
+                                                "failed": failed_games("seat")})).all()
         registry = await _registry(db)
     for key, lo, hi, _rx in cands:
         async with session_factory() as db:
             try:
                 st, fired, errors, done = await evaluate_one(db, key, lo, hi, registry, rs)
                 await db.commit()
+                visit_ended("seat", key, lo, hi)
             except Exception as exc:          # noqa: BLE001 -- counted, next game
+                visit_failed("seat", key, lo, hi)
                 await db.rollback()
                 st, fired, errors, done = "error:" + type(exc).__name__, 0, 0, False
         stats[st] = stats.get(st, 0) + 1
@@ -1261,7 +1326,8 @@ async def purge_pass(session_factory) -> dict:
     never attached after GAME_EXPIRY_DAYS; compat rows and unposted seat
     findings after a year. flagged_matches rows are never removed."""
     out = {}
-    async with session_factory() as db:
+    async with purge_errors(out), session_factory() as db:
+        await purge_limits(db)
         if await setting(db, "seat_evidence_purge") != "1":
             return {"off": 1}
         out["lists"] = (await db.execute(text(

@@ -267,7 +267,10 @@ _CANDIDATES = text(
     "        OR (g.evaluated_rev IS DISTINCT FROM CAST(:rev AS varchar) "
     "            AND bool_or(e.lists_purged_at IS NULL)) "
     "        OR count(*) > g.records_n)) "
-    " ORDER BY g.processed_at NULLS FIRST, rx LIMIT CAST(:lim AS int)")
+    " ORDER BY array_position(CAST(:failed AS text[]), CAST(e.stable_game_key AS text) "
+    "            || '|' || CAST(LEAST(e.seat_player_id, e.other_player_id) AS text) "
+    "            || '|' || CAST(GREATEST(e.seat_player_id, e.other_player_id) AS text)) NULLS FIRST, "
+    "          g.processed_at NULLS FIRST, rx LIMIT CAST(:lim AS int)")
 
 
 async def _readiness(db, key, lo, hi, rows, match):
@@ -291,6 +294,7 @@ async def evaluate_game(db, key: str, lo, hi, rs) -> tuple:
     revision loaded, re-derives when the readiness signature or the revision
     changed. A derivation that raises is stored as a fault of the game and
     leaves every record in place. Returns (state, fired, errors, evaluated)."""
+    await _sev.judging_limits(db)
     await db.execute(text(
         "INSERT INTO combat_games (stable_game_key, pair_lo, pair_hi) "
         "VALUES (:k, :lo, :hi) ON CONFLICT DO NOTHING"), {"k": key, "lo": lo, "hi": hi})
@@ -387,7 +391,6 @@ async def evaluate_game(db, key: str, lo, hi, rs) -> tuple:
             sig = None
         else:
             dedup = dedup_key(key, lo, hi)
-            await _sev.judging_limits(db)
             stored = await _sev.stored_findings(db, dedup)
             rows_of = _sev.row_reader(rs, lambda: cm.combat_subjects(cm.pair_view(records)))
             produced = set()
@@ -499,20 +502,24 @@ async def _reroll_daily(db, subject, day):
 async def games_pass(session_factory, state=None, limit: int = GAMES_PER_PASS) -> dict:
     """Combat games waiting for work, each in its own transaction so one bad
     game cannot hold back the rest. `state` is review_rules' published state;
-    its ruleset is None unless a revision is loaded."""
+    its ruleset is None unless a revision is loaded. A game whose visit failed
+    stands behind the others in the next pass (seat_evidence.failed_games)."""
     rs = state.ruleset if state is not None else None
     stats = {"evaluated": 0, "fired": 0, "rule_errors": 0}
     async with session_factory() as db:
         if await setting(db, "combat_evidence_worker") != "1":
             return {"off": 1}
         cands = (await db.execute(_CANDIDATES, {"lim": limit,
-                                                "rev": rs.rev if rs else None})).all()
+                                                "rev": rs.rev if rs else None,
+                                                "failed": _sev.failed_games("combat")})).all()
     for key, lo, hi, _rx in cands:
         async with session_factory() as db:
             try:
                 st, fired, errors, done = await evaluate_game(db, key, lo, hi, rs)
                 await db.commit()
+                _sev.visit_ended("combat", key, lo, hi)
             except Exception as exc:          # noqa: BLE001 -- counted, next game
+                _sev.visit_failed("combat", key, lo, hi)
                 await db.rollback()
                 st, fired, errors, done = "error:" + type(exc).__name__, 0, 0, False
         stats[st] = stats.get(st, 0) + 1
@@ -532,7 +539,8 @@ async def purge_pass(session_factory) -> dict:
     and daily rows after AGG_RETENTION_DAYS, and so do this lane's unposted
     findings (domain 'combat'; the seat purge leaves them to this lane)."""
     out = {}
-    async with session_factory() as db:
+    async with _sev.purge_errors(out), session_factory() as db:
+        await _sev.purge_limits(db)
         if await setting(db, "combat_evidence_purge") != "1":
             return {"off": 1}
         out["lists"] = (await db.execute(text(

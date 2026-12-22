@@ -622,7 +622,6 @@ async def _evaluate(db, rs, view, touched, key, lo, hi, match_id) -> tuple:
         findings = [(rule, [(k, dict(it, notes=[ln for _r, ln in notes])) for k, it in items])
                     for rule, items in findings]
     row_of = {ctx.i: ctx for rows in subjects.values() for ctx in rows}
-    await se.judging_limits(db)
     stored = await se.stored_findings(db, game_dedup[1])
     rows_of = se.row_reader(rs, lambda: subjects)
     fired, produced = await _post_findings(
@@ -666,6 +665,7 @@ async def evaluate_card_game(db, key: str, lo, hi, rs) -> tuple:
     (state, fired, rule errors, evaluated)."""
     lim = CARD_LIMITS
     b = {"k": key, "lo": lo, "hi": hi}
+    await se.judging_limits(db)
     await db.execute(text(
         "INSERT INTO card_games (stable_game_key, pair_lo, pair_hi) VALUES (:k, :lo, :hi) "
         "ON CONFLICT DO NOTHING"), b)
@@ -848,8 +848,12 @@ async def _fault(session_factory, key, lo, hi, rev, word, is_operational, fp) ->
     revision and the inputs (_FAULT_COUNT). The inputs recorded are the ones
     the candidate query read before the visit (fp), never a later reading:
     an input committed after that read differs from them and wakes a parked
-    game. Nothing is finalized, signed or stamped evaluated."""
+    game. Nothing is finalized, signed or stamped evaluated. The limits of a
+    judging (seat_evidence.judging_limits) ended with the visit's rollback and
+    are set here again: a record that runs into one is rolled back, the pass
+    counts it (fault_unrecorded) and goes on, and the game is visited again."""
     async with session_factory() as db:
+        await se.judging_limits(db)
         b = {"k": key, "lo": lo, "hi": hi}
         await db.execute(text(
             "INSERT INTO card_games (stable_game_key, pair_lo, pair_hi) VALUES (:k, :lo, :hi) "
@@ -932,7 +936,8 @@ async def purge_pass(session_factory) -> dict:
     rows, and a finding a flag points at, are never removed."""
     lim = CARD_LIMITS
     out = {}
-    async with session_factory() as db:
+    async with se.purge_errors(out), session_factory() as db:
+        await se.purge_limits(db)
         if await setting(db, "card_evidence_purge") != "1":
             return {"off": 1}
         out["lists"] = (await db.execute(text(

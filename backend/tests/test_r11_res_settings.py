@@ -304,9 +304,11 @@ def test_r11_res_sweep_production_settings_statements():
     # always rolled back, so both limits end with it. The names are literal and
     # already measured. The count moves from 42 to 43 for this one and no other
     # reason.
-    # Judged, +1. seat_evidence.judging_limits sets the same two, transaction-local,
-    # before the first statement of a judging that reads or writes the findings: one
-    # text for the seat, card, combat, identity and day judgings. The count moves
+    # Judged, +1. seat_evidence.judging_limits sets the same two, transaction-local:
+    # the first statement of a game's visit in the seat, card, combat and identity
+    # lanes and of the record of a failed card visit, and before a day rule's second
+    # reading. purge_limits sends the same text as the first statement of those
+    # lanes' purges, with no statement limit. One text for all. The count moves
     # from 43 to 44 for this one and no other reason.
     # Judged, +2: a transaction-local statement_timeout with its value bound as
     # milliseconds, for 2v2 and FFA. mode_evidence.LIMIT_SQL is sent before every

@@ -1232,6 +1232,50 @@ def test_a_held_card_finding_ends_the_visit_in_its_own_time_and_the_game_is_judg
     assert (g2["evaluated_rev"], g2["op_attempts"], g2["retry_at"], g2["derive_fault"]) == (moved, 0, None, None)
 
 
+def test_the_record_of_a_failed_card_visit_ends_in_its_own_time_and_the_next_game_is_visited(live, revs, monkeypatch):
+    """The visits of two games fail, and another session holds the first one's
+    game row. Its failure cannot be recorded: counted, and the second game's is.
+    Once the row is free the first one's is recorded too."""
+    monkeypatch.setattr(ce.se, "JUDGING_LOCK_MS", 300)
+    keys = ("ranked_cardrec_000001", "ranked_cardrec_000002")
+    monkeypatch.setattr(ce, "_CANDIDATES", text(         # these two games, the held one first
+        "SELECT stable_game_key, pair_lo, pair_hi, seen_inputs FROM card_games WHERE stable_game_key IN ('%s', '%s') "
+        "AND CAST(:rev AS varchar) IS NOT NULL AND CAST(:cap AS int) > 0 AND CAST(:reprobe AS int) > 0 "
+        "ORDER BY stable_game_key LIMIT CAST(:lim AS int)" % keys))
+
+    def fails(_key):
+        raise ConnectionError("made up")
+    monkeypatch.setattr(ce, "_VISIT_HOOK", fails)
+
+    async def go():
+        sm = live.sm
+        ids = await _players(sm, "1000000000000893", "1000000000000894")
+        lo, hi = sorted(ids.values())
+        for key in keys:
+            await _exec(sm, "INSERT INTO card_games (stable_game_key, pair_lo, pair_hi) VALUES (:k, :lo, :hi)",
+                        k=key, lo=lo, hi=hi)
+
+        async def tries():
+            return [(await _rows(sm, WROW, k=key))[0]["op_attempts"] for key in keys]
+        async with sm() as holder:
+            assert (await holder.execute(text(
+                "SELECT 1 FROM card_games WHERE stable_game_key = :k FOR UPDATE"), {"k": keys[0]})).scalar() == 1
+            try:
+                held = await asyncio.wait_for(ce.games_pass(sm, revs.shadow), 20)
+            except asyncio.TimeoutError:
+                held = "waits"
+            finally:
+                await holder.rollback()
+        during = await tries()
+        free = await ce.games_pass(sm, revs.shadow)
+        return held, during, free, await tries()
+    held, during, free, after = live.run(go())
+    assert held != "waits", "a held game row is waited for without an end"
+    assert (held["operational"], held.get("fault_unrecorded"), during) == (2, 1, [0, 1]), held
+    assert free["operational"] == 2 and not free.get("fault_unrecorded"), free
+    assert after == [1, 2]
+
+
 @pytest.mark.parametrize("n,record,unnamed,known", ((0, "own", 3, False), (1, "other", 2, True), (2, "own", 2, False),
                                                     (3, "own", None, True)), ids=(
     "an unnamed slot in their own other hand", "one in the other player's own record",
