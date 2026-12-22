@@ -542,3 +542,94 @@ def test_m6_identities_gained_or_lost_are_not_retained_moves():
 def test_m6_an_identity_twice_in_one_result_is_refused():
     with pytest.raises(AssertionError):
         fx.retained_triples(_m6_entries() + _m6_entries()[:1], _m6_render)
+
+
+# -- the attribute names the connection census freezes are read as they were judged ------------------------
+
+# The census freezes a row `str NAME` as the literal alone (ro_census.py, the kind `alias`), so an edit of the
+# getattr around it is not seen there. This holds the call for the rows of CHEAT_TAB_FROZEN over this module: per
+# name, the constant default the read was judged with.
+JUDGED_READS = {"__closure__": None, "__code__": None, "__qualname__": ""}
+
+
+def _alias_read_faults(source, rows):
+    """What differs from the judged reads, [] when nothing does. `rows` is the frozen rows of seat_evidence.py.
+    Each `str NAME` row is known here, and its name is read once in the module: inside stored_spec_ok, as
+    getattr(check, NAME, the judged constant), `check` being the function's parameter and bound by nothing
+    else in it. The code object is read for co_freevars alone, with an empty tuple for none."""
+    tree = ast.parse(source)
+    parent = {c: n for n in ast.walk(tree) for c in ast.iter_child_nodes(n)}
+    out, names = [], [f[1] for f in rows if f[0] == "alias"]
+    fns = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "stored_spec_ok"]
+    if len(fns) != 1:
+        return ["stored_spec_ok is defined %d times" % len(fns)]
+    fn = fns[0]
+    bound = [n for n in ast.walk(fn) if (isinstance(n, ast.arg) and n.arg == "check")
+             or (isinstance(n, ast.Name) and n.id == "check" and not isinstance(n.ctx, ast.Load))]
+    if bound != [fn.args.args[0]]:
+        out.append("check is not the parameter alone")
+    for row in names:
+        name = row[len("str "):]
+        if not row.startswith("str ") or name not in JUDGED_READS:
+            out.append("no judgement for the row %r" % row)
+            continue
+        reads = [n for n in ast.walk(tree) if (isinstance(n, ast.Constant) and n.value == name)
+                 or (isinstance(n, ast.Attribute) and n.attr == name)]
+        if len(reads) != 1 or not isinstance(reads[0], ast.Constant):
+            out.append("%s is read %d times" % (name, len(reads)))
+            continue
+        call, up = parent[reads[0]], reads[0]
+        while up is not None and up is not fn:
+            up = parent.get(up)
+        default = JUDGED_READS[name]
+        if not (up is fn and isinstance(call, ast.Call) and isinstance(call.func, ast.Name)
+                and call.func.id == "getattr" and not call.keywords and len(call.args) == 3
+                and call.args[1] is reads[0]
+                and isinstance(call.args[0], ast.Name) and call.args[0].id == "check"
+                and isinstance(call.args[2], ast.Constant) and call.args[2].value == default
+                and type(call.args[2].value) is type(default)):
+            out.append("%s is not read as judged: %s" % (name, ast.unparse(call)))
+        elif name == "__code__" and ast.unparse(parent[call]) != "getattr(%s, 'co_freevars', ())" % ast.unparse(call):
+            out.append("the code object is read for something else: %s" % ast.unparse(parent[call]))
+    return out
+
+
+def _frozen_rows():
+    import ro_census_frozen
+    return ro_census_frozen.CHEAT_TAB_FROZEN["api/seat_evidence.py#complete"]
+
+
+def test_the_frozen_attribute_names_are_read_as_they_were_judged():
+    rows = _frozen_rows()
+    assert sorted(f[1] for f in rows if f[0] == "alias") == sorted("str " + n for n in JUDGED_READS)
+    assert _alias_read_faults(_read(API, "seat_evidence.py"), rows) == []
+
+
+CODE_READ, CLOSURE_READ = 'getattr(check, "__code__", None)', 'getattr(check, "__closure__", None)'
+QUAL_READ = 'getattr(check, "__qualname__", "")'
+
+
+@pytest.mark.parametrize("old, new, says", [
+    # a default that is no constant is evaluated whether or not the attribute is there
+    (CODE_READ, 'getattr(check, "__code__", asyncio.get_running_loop().get_debug())', "__code__ is not read"),
+    (CLOSURE_READ, 'getattr(check, "__closure__", os.environ)', "__closure__ is not read"),
+    (QUAL_READ, 'getattr(check, "__qualname__", os.getcwd())', "__qualname__ is not read"),
+    (QUAL_READ, 'getattr(check, "__qualname__", None)', "__qualname__ is not read"),
+    (CODE_READ, 'getattr(v, "__code__", None)', "__code__ is not read"),
+    (CODE_READ, 'getattr(check, "__code__")', "__code__ is not read"),
+    (CODE_READ, "check.__code__", "__code__ is read 1 times"),
+    ('"co_freevars"', '"co_consts"', "the code object is read for something else"),
+    (QUAL_READ, 'getattr(check, "__qualname__", getattr(check, "__closure__", ""))', "__closure__ is read 2 times"),
+    ("    kind = " + QUAL_READ, "    check = v\n    kind = " + QUAL_READ, "check is not the parameter alone"),
+], ids=["code-default", "closure-default", "qualname-default", "other-constant", "other-object", "no-default",
+        "attribute", "other-part", "second-read", "rebound"])
+def test_an_edit_of_a_judged_read_is_seen(old, new, says):
+    src = _read(API, "seat_evidence.py")
+    assert src.count(old) == 1, old
+    got = _alias_read_faults(src.replace(old, new), _frozen_rows())
+    assert any(g.startswith(says) for g in got), got
+
+
+def test_a_frozen_name_with_no_judgement_is_refused():
+    rows = list(_frozen_rows()) + [("alias", "str __globals__")]
+    assert _alias_read_faults(_read(API, "seat_evidence.py"), rows) == ["no judgement for the row 'str __globals__'"]

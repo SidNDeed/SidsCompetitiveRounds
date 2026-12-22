@@ -213,3 +213,35 @@ def test_each_rules_inputs_are_the_units_that_hold_its_measures(rs, tmp_path):
             want[r.id] = sum(1 for ctx in units[r.subject] if held(ctx))
         assert {rid: tally.counts[rid]["inputs"] for rid in want} == want, scope
         assert max(want.values()) >= 1, (scope, want)
+
+
+@pytest.mark.parametrize("n", [1, 3])
+def test_the_seat_units_follow_the_number_of_records(rs, n):
+    """One unit a record, whatever their number. The note over seat.record_conflict reads a measure every
+    record has: its `inputs` is the number of records."""
+    records, match = kit.game(one_sided=(n == 1)), dict(kit.MATCH)
+    if n == 3:
+        records.append(dict(records[0], seat="70000000-0000-0000-0000-0000000fa0c9"))
+    registry = kit.registry_of(records)
+    tally = rc.Tally(rs)
+    _rules, got = _built_units(tally, lambda: tally._seat((records, match, registry)))
+    assert [c.i for c in got["seat"]] == list(range(n)) and [c.i for c in got["game"]] == [None]
+    for i, c in enumerate(got["seat"]):
+        assert _slots(c) == _slots(rc.rr.rm.Ctx(records, i, match, registry, rs.params, {})), i
+    counted = rc.Tally(rs)
+    counted._seat((records, match, registry))
+    assert (len(records), counted.counts[kit.ID_NOTE]["inputs"]) == (n, n)
+
+
+def test_an_identity_game_whose_subjects_cannot_be_built_counts_no_unit(tmp_path):
+    """The subjects are built inside _units, which counts none when that raises: a record of no shape ends as
+    the rule's own error, never as an exception of the walk."""
+    root, rev = base.build_planted(tmp_path)
+    irs = rc.rr.load_dir(os.path.join(root, "rules-" + rev))
+    with pytest.raises(KeyError):
+        rc.icm.icm_subjects([{}], {})
+    tally = rc.Tally(irs)
+    assert tally._identity(([{}], {})) is None
+    row = tally.counts[base.ID_IDB]
+    assert (row["evaluated"], row["errors"], row["inputs"]) == (1, 1, 0)
+    assert all(sp["present"] == 0 for sp in tally.spread.values())

@@ -337,3 +337,16 @@ def test_a_sitting_statements_binds_are_the_names_it_holds(kind):
     assert set(built) > set(want)                    # the operator's other binds are left out: the statement has none
     named = set(rc.rr._BIND.findall(sql))
     assert named == set(want) | {"since", "now", "pid"}, named      # those three are the caller's
+
+
+def test_a_binomial_statement_gets_no_bind_it_does_not_name():
+    """The operator's `z` is a bind of the pass's own statement; the page's holds no :z, so it gets none."""
+    from types import SimpleNamespace
+    entry = rc.rm.REGISTRY["sitting.binomial_vs_own"]
+    args = dict({n: 1 for n, _k in entry.args}, successes="side.shots_hit", trials="side.shots_fired",
+                stratify="side.opponent_ping_avg", edges=[3], strata_label="made up", filters=[], window_days=9, z=2)
+    names = [args[n] for n, k in entry.args if k in ("side", "row", "reporter")]
+    sql, binds = cp.sitting_games_sql(SimpleNamespace(
+        sitting=(entry, args, {n: rc.rm.REGISTRY[n] for n in names})))
+    assert rc.rm.sitting_binds(entry, args)["z"] == 2 and ":z" not in sql
+    assert binds == {"window_days": 9, "lag_s": rc.rm.CONTRACT_BOUNDS["ready_lag_s"]}, binds

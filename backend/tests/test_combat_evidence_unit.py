@@ -3128,3 +3128,16 @@ def test_a_section_without_its_needed_section_is_a_fault_of_an_amended_record_on
         assert off(dict(legacy, caps=bits[section])) is None
         assert ce.combat_record_fault(dict(legacy, caps=bits[section])) is None
     assert on(dict(amended, caps=cm.CAPS_AMEND)) is None       # neither section claimed
+
+
+def test_an_amended_record_that_claims_both_sections_without_push_is_a_fault():
+    """The section's bit is asked for alone, whatever else the caps claim: chain and death together, without
+    push, are refused as each is by itself."""
+    bits, rec = cm.W["caps"], fx.amend(fx.empty_record())
+    both = cm.CAPS_AMEND | bits["chain"] | bits["death"]
+    assert both == 44
+    assert ce.combat_record_fault(dict(rec, caps=both)) == "rules"
+    for more in (cm.CAPS_RX, bits["vchg"], cm.CAPS_RX | bits["vchg"]):
+        for claimed in (both, cm.CAPS_AMEND | bits["chain"], cm.CAPS_AMEND | bits["death"]):
+            assert ce.combat_record_fault(dict(rec, caps=claimed | more)) == "rules", claimed | more
+            assert ce.combat_record_fault(dict(rec, caps=claimed | more | bits["push"])) is None, claimed | more
