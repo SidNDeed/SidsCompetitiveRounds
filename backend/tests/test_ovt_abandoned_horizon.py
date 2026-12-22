@@ -1768,9 +1768,9 @@ def test_the_janitor_lock_census_sees_orm_locks_and_not_only_sql():
     assert not any(r["func"] == "_lf_sweep_release" for r in census["waits"]), census["waits"]
     assert [r["func"] for r in census["declines"]].count("_alt_retention_batch") == 3, census["declines"]
     assert [r["func"] for r in census["declines"]].count("_ban_retention_batch") == 2, census["declines"]
-    assert len(census["declines"]) == 52, census["declines"]
+    assert len(census["declines"]) == 54, census["declines"]   # FFA-POLL + 2: the queue rows of the dispersed and of the quiet close (queue_cleanup_loop); before it 52
     assert len(census["waits"]) == 32, census["waits"]   # 25 before the queue-row lock became visible
-    assert len(census["decline_sites"]) == 49, census["decline_sites"]
+    assert len(census["decline_sites"]) == 51, census["decline_sites"]   # FFA-POLL + 2: the queue rows of the dispersed and of the quiet close (queue_cleanup_loop); before it 49
     assert len(census["wait_sites"]) == 29, census["wait_sites"]   # 22 before: the four queue-row lock literals
 
 

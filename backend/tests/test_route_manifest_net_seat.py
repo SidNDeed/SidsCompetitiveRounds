@@ -2383,7 +2383,16 @@ def test_the_helper_closure_stays_affordable():
     # none executed by the route, and no code binding of the program is in
     # any closure. The bound moves to 261, ~5% over the measurement, for that
     # reason and no other.
-    assert all_median <= 261, f"median closure {all_median} of {total}"
+    # Small batch 1 and the speed batch at their join (2026-12-22): 262 measured
+    # at POST /api/v1/admin/mail/broadcast, position 233 of 466 (260 at small
+    # batch 1's join, POST /api/v1/team/queue/leave there). No route is new. 415
+    # routes stand, 34 gain one name, 17 gain 3 to 16, all by name: the question
+    # the 1v1 board asks first (_ANY_RANKED_GAME_WITHOUT_SERIES_SQL, 38 routes),
+    # the release of a room its player has left with the session check in it
+    # (_left_room_free, 12 routes) and the assembly's two shortest gaps (4). No
+    # route crossed into a hub. The bound moves to 275, ~5% over the
+    # measurement, for that reason and no other.
+    assert all_median <= 275, f"median closure {all_median} of {total}"
     # Card trading (2026-09-26): measured 73 / 151 / 457 of 2648 indexed
     # bindings over 372 routes, against 72 / 140 / 457 of 2567 over 365 for
     # the same walk with the same route seeds over main 7541261's backend/api.
