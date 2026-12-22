@@ -236,6 +236,7 @@ def check_named_twice(src):
     return (_need(_body(src, "private static void LoadSkipped("), "bool now = _leftOut.Skip(scene, by);",
                   "if (now && mm != null && mm.levels != null)")
             + _need(_body(src, "internal static void MapLoaded("),
+                    "{ if (!_mapLoadedSaid) { _mapLoadedSaid = true; Plugin.Log.LogInfo(",
                     "mm.currentMap == null || mm.currentMap.Scene != scene) return; "
                     "if (_leftOut.OwnLevelBefore(scene.name)) mm.currentMap.Map.levelID = mm.currentLevelID;")
             + _need(_code(src), "[HarmonyPatch(typeof(MapManager), \"OnLevelFinishedLoading\")] internal static class FfaAssembly_MapLoaded_Patch")
@@ -322,6 +323,7 @@ MUTANTS = [
     ("named_twice", "if (now && mm != null", "if (mm != null"),
     ("named_twice", "if (_leftOut.OwnLevelBefore(scene.name)) mm.currentMap.Map.levelID = mm.currentLevelID;", ""),
     ("named_twice", "_leftOut.Clear();", ""),
+    ("named_twice", "if (!_mapLoadedSaid)", "if (_mapLoadedSaid)"),
     ("lag_at_load", "EndLagAtLoad(g, k);", ""),
     ("lag_at_load", " && mm.currentLevelID != h.MapId", ""),
     ("lag_said", "if (_lagG == h.G && _lagK == h.K) PublishLag(FfaStartRules.LagGameSaid(h.G, h.K), 0);", ""),

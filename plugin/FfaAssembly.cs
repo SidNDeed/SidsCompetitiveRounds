@@ -1652,6 +1652,7 @@ namespace CompetitiveRounds
         private static bool _replayBypass;
         private static readonly FfaStartRules.CountHold _count = new FfaStartRules.CountHold();
         private static readonly FfaStartRules.LeftOut _leftOut = new FfaStartRules.LeftOut();
+        private static bool _mapLoadedSaid;
 
         /// <summary>The prefix's decision: true lets the load run.</summary>
         internal static bool LoadGate(string sceneName)
@@ -1785,6 +1786,11 @@ namespace CompetitiveRounds
         /// itself as that level, as on every client that ran both.</summary>
         internal static void MapLoaded(UnityEngine.SceneManagement.Scene scene)
         {
+            if (!_mapLoadedSaid)
+            {
+                _mapLoadedSaid = true;   // one line a start: this patch is attached and runs
+                Plugin.Log.LogInfo("[FFA-ASM] map loaded: seen, first=" + scene.name);
+            }
             var mm = MapManager.instance;
             if (mm == null || mm.currentMap == null || mm.currentMap.Scene != scene) return;
             if (_leftOut.OwnLevelBefore(scene.name)) mm.currentMap.Map.levelID = mm.currentLevelID;
