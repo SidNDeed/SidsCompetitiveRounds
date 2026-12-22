@@ -298,7 +298,7 @@ def pl_aim(games_played, rows, causes=None):
             "middle_mrad": _pl_an.an_hist_bound(hist, 0.5) if ok else None,
             "bound80_mrad": _pl_an.an_hist_bound(hist, 0.8) if ok else None,
             "gun_state": g_state, "gun_reason": _pl_reason(g_state, games_played, lacks if state == PL_MISSING else "not_recorded"),
-            "gun_spread_mrad": _pl_an.an_lower_middle(spreads),"gun_points": len(spreads)}
+            "gun_spread_mrad": _pl_an.an_lower_middle(spreads), "gun_points": len(spreads)}
     _pl_why(out, "state", causes.get("aim", {}).values())
     _pl_why(out, "gun_state", causes.get("gun", {}).values())
     return out
