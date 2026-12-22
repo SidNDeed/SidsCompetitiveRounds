@@ -24126,6 +24126,7 @@ async def report_casual_dc(
                       and len(_grid) <= 64):
         print(f"[DC] ignoring game_room_id {_grid!r}: does not name room {room_id!r}")
         _grid = ""
+    await _check_steam_session(request, reporter_steam_id, db)
     await _assert_no_service_subject(
         db, affected_steam_ids=[reporter_steam_id, leaver_steam_id])
     reporter = (await db.execute(select(Player).where(Player.steam_id == reporter_steam_id))).scalar_one_or_none()
@@ -24133,7 +24134,6 @@ async def report_casual_dc(
         raise HTTPException(status_code=404, detail="Player not found")
     if reporter.steam_id == leaver_steam_id:
         raise HTTPException(status_code=400, detail="Cannot report yourself")
-    await _check_steam_session(request, reporter_steam_id, db)
     # LEAVE-FREE-1 B7 (FLAG 3, the careful arm): a leave counts when the game
     # reached two points (pts >= 2 or rounds >= 1), then at any score. A
     # report with no score, or below the bar, answers 200 and writes nothing:
@@ -58689,6 +58689,11 @@ async def team_series_continuation(req: _TeamContinuationReq, db: AsyncSession =
     steams = [req.t1a_steam, req.t1b_steam, req.t2a_steam, req.t2b_steam]
     if len(set(steams)) != 4:
         raise HTTPException(400, "Need four distinct players")
+    if req.reporter_steam_id not in steams:
+        raise HTTPException(403, "Reporter not part of the match")
+    numeric = [s for s in steams if s.isdigit()]
+    if numeric and req.reporter_steam_id != min(numeric, key=int):
+        raise HTTPException(403, "Reporter must be the lowest Steam ID")
     # Round-19 find 2: identity locks so the ban gate below is ordered
     # against ban issuance, not a point read. Through _identity_lock_many
     # since A1 r2: this is the OTHER funnel named in _team_quartet_lock's
@@ -58700,11 +58705,6 @@ async def team_series_continuation(req: _TeamContinuationReq, db: AsyncSession =
     for _cc_sid in steams:
         if (await _is_banned(db, _cc_sid)) is not None:
             raise HTTPException(409, "Continuation refused: a participant is banned")
-    if req.reporter_steam_id not in steams:
-        raise HTTPException(403, "Reporter not part of the match")
-    numeric = [s for s in steams if s.isdigit()]
-    if numeric and req.reporter_steam_id != min(numeric, key=int):
-        raise HTTPException(403, "Reporter must be the lowest Steam ID")
 
     rows = (await db.execute(
         select(Player.id, Player.steam_id).where(Player.steam_id.in_(steams))
@@ -73316,10 +73316,10 @@ async def submit_ffa_match(report: FfaMatchReport, request: Request, db: AsyncSe
     # replay carries a request.
     if _rdm_journal is None and _qapply is None:
         await _check_steam_session(request, report.reported_by_steam_id, db)
-        await _ffa_settle_due_windows_for_report(db, report.lobby_id)
     canonical_form = _verify_ffa_hmac(report)
-    if not canonical_form:
-        raise HTTPException(403, "Invalid FFA match signature")
+    if not canonical_form: raise HTTPException(403, "Invalid FFA match signature")  # noqa: E701
+    if _rdm_journal is None and _qapply is None:
+        await _ffa_settle_due_windows_for_report(db, report.lobby_id)
     # Bans part 2a (S4, BAN-R5): on both paths (a request, and a journaled
     # payload settled with none), a report whose reporter or any listed player
     # is actively banned is refused before anything is written.

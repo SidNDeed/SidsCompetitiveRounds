@@ -18,6 +18,7 @@ for _p in (API, HERE):
         sys.path.insert(0, _p)
 
 import pytest  # noqa: E402
+from fastapi import HTTPException  # noqa: E402
 from sqlalchemy import text  # noqa: E402
 
 import main  # noqa: E402
@@ -26,6 +27,7 @@ import test_ban_sweep_live as L  # noqa: E402
 from test_ban_sweep_live import case, soft  # noqa: E402,F401  (fixtures)
 import test_title_ladder_hooks_live as lh  # noqa: E402
 from test_title_ladder_hooks_live import opened  # noqa: E402,F401  (fixture)
+from soft_check_standin import SoftCheckStandIn  # noqa: E402
 
 
 async def _players(sm, n):
@@ -37,6 +39,10 @@ async def _players(sm, n):
             out.append((sid, await L._player(db, sid)))
         await db.commit()
     return out
+
+
+def _no_session(*args, **kw):
+    raise HTTPException(401, "session_required")
 
 
 # -- a report filed as casual soon after a restart ----------------------------
@@ -300,4 +306,92 @@ def test_a_revoked_alert_is_gone_although_the_load_behind_it_failed(case, alerts
                 await main.admin_alert_revoke(req, db=db)
         now, shown = await _shown(sm)
         assert aid not in shown and now > rev, (aid, shown, rev, now)
+    L._with_sm(case, body)
+
+
+# -- the caller's own check stands before the reads behind it -----------------
+
+def test_a_casual_dc_report_asks_for_the_session_before_it_reads_a_player(case, soft, monkeypatch):
+    async def body(sm):
+        [(rep, _), (lv, _)] = await _players(sm, 2)
+
+        def report(db, reporter, leaver):
+            return L._call(main.report_casual_dc, request=L._req("/api/v1/casual-dc"),
+                           reporter_steam_id=reporter, leaver_steam_id=leaver,
+                           room_id="zz_room_" + uuid.uuid4().hex[:8], pts="2", rounds="0", db=db)
+        nobody = L._sid()
+        monkeypatch.setattr(main, "_check_steam_session", SoftCheckStandIn(behave=_no_session))
+        for who in (nobody, lv):
+            await L._expect_refused_no_row(sm, lambda db: report(db, who, lv), (401, "session_required"))
+        # controls: with a session the two answers behind it are today's
+        monkeypatch.setattr(main, "_check_steam_session", SoftCheckStandIn())
+        await L._expect_refused_no_row(sm, lambda db: report(db, nobody, lv), (404, "Player not found"))
+        await L._expect_refused_no_row(sm, lambda db: report(db, rep, rep), (400, "Cannot report yourself"))
+    L._with_sm(case, body)
+
+
+def test_a_2v2_continuation_checks_its_reporter_before_it_takes_a_lock(case, soft, monkeypatch):
+    async def body(sm):
+        steams = [s for s, _ in await _players(sm, 5)]
+        four, room = steams[:4], "zz-cont-" + uuid.uuid4().hex[:8]
+        await L._ban(sm, four[3])
+        taken = []
+        real = main._identity_lock_many
+
+        async def recorded(db, sids, **kw):
+            taken.append(list(sids))
+            return await real(db, sids, **kw)
+        monkeypatch.setattr(main, "_identity_lock_many", recorded)
+
+        def ask(db, reporter):
+            return main.team_series_continuation(main._TeamContinuationReq(
+                reporter_steam_id=reporter, room_id=room, t1a_steam=four[0], t1b_steam=four[1],
+                t2a_steam=four[2], t2b_steam=four[3],
+                hmac_signature=L._sig("team-continuation:" + ":".join(four + [room, reporter]))), db=db)
+        await L._expect_refused_no_row(sm, lambda db: ask(db, steams[4]),
+                                       (403, "Reporter not part of the match"))
+        await L._expect_refused_no_row(sm, lambda db: ask(db, four[1]),
+                                       (403, "Reporter must be the lowest Steam ID"))
+        assert taken == []
+        # control: the right reporter gets today's answer about the banned member, behind the lock
+        await L._expect_refused_no_row(sm, lambda db: ask(db, four[0]),
+                                       (409, "Continuation refused: a participant is banned"))
+        assert taken == [four]
+    L._with_sm(case, body)
+
+
+def test_an_ffa_report_settles_the_due_windows_only_behind_its_signature(case, soft, monkeypatch):
+    class Settled(Exception):
+        pass
+    seen = []
+
+    async def settle(db, lobby_id):
+        seen.append("settle")
+        raise Settled()
+
+    def session(*args, **kw):
+        seen.append("session")
+    monkeypatch.setattr(main, "_ffa_settle_due_windows_for_report", settle)
+    monkeypatch.setattr(main, "_check_steam_session", SoftCheckStandIn(behave=session))
+
+    async def body(sm):
+        steams = [s for s, _ in await _players(sm, 4)]
+        lobby, room = uuid.uuid4(), "zz-ffa-" + uuid.uuid4().hex[:8]
+        report = lh._report_ffa(lobby, room, lh._ffa_game(steams), steams[0])
+        canonical = ":".join(
+            ["ffa", str(lobby), room, steams[0], "true", steams[0], "4"]
+            + [f"{s}:{r}:{p}:0" for s, (r, p) in zip(steams, ((5, 10), (3, 6), (2, 4), (1, 2)))])
+
+        def send(db):
+            return main.submit_ffa_match(report, L._req("/api/v1/ffa/matches"), db=db)
+        report.hmac_signature = "0" * 64
+        await L._expect_refused_no_row(sm, send, (403, "Invalid FFA match signature"))
+        assert seen == ["session"]
+        # control: a signed report reaches the settlement, behind the session check
+        seen.clear()
+        report.hmac_signature = L._sig(canonical)
+        async with sm() as db:
+            with pytest.raises(Settled):
+                await send(db)
+        assert seen == ["session", "settle"]
     L._with_sm(case, body)
