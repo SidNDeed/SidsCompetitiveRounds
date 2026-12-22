@@ -370,6 +370,20 @@ def test_a_cut_look_alone_makes_the_days_a_part(loaded, monkeypatch):
     assert (f["findings"], f["own_builds_partial"], f["partial"]) == (1, True, True)
 
 
+@pytest.mark.parametrize("scan,state,reason,findings,partial", [
+    (1, "missing", "findings_cut", None, True), (2, "none", None, 0, False)])
+def test_no_finding_counted_beside_findings_left_out_is_missing_and_not_zero(loaded, monkeypatch, scan, state, reason,
+                                                                             findings, partial):
+    """Two findings of a check that is not loaded: with a read of one, the other may be of any check."""
+    loaded(_build_rule())
+    monkeypatch.setitem(cp.BOUNDS, "SITTING_SCAN", scan)
+    world = _World(findings=[_finding(5, PLAIN, 1), _finding(4, PLAIN, 2)])
+    world.__class__, world.judged = _PlayWorld, 8
+    f = fa._run(pl._pl_findings_daily(fa._DB(world), fa.PA, A1, "loaded", fa._RS([_build_rule()]), NOW))
+    assert (f["state"], f["reason"], f["findings"], f["partial"]) == (state, reason, findings, partial)
+    assert (f["games_judged"], f["checks"], f["own_builds_partial"]) == (8, [], False)
+
+
 @pytest.mark.parametrize("cap,cut", [(3, 1), (4, 0)])
 @pytest.mark.parametrize("judged,state,reason", [(8, "ok", None), (0, "missing", "not_judged")])
 def test_the_play_reads_days_say_which_sitting_checks_games_were_cut(loaded, monkeypatch, cap, cut, judged, state, reason):

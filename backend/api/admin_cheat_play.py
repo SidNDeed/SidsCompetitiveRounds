@@ -419,8 +419,9 @@ async def _pl_luck(db, pid, rules_state, rs, day_list, causes, hand_rows):
 
 def _pl_hands_of(row):
     """(hands, cards shown per tier, partial) of the player's hands in one
-    record, or None when the record holds none. A hand is the player's by its
-    role: 0 in their own record, 1 in the opponent's."""
+    record, or None when its lists are not there. A hand is the player's by its
+    role: 0 in their own record, 1 in the opponent's; one of unknown role (-1)
+    may be the player's, so it makes the record a part."""
     hands, cards = _pl_load(row["hands"]), _pl_load(row["cards"])
     if not isinstance(hands, list) or not isinstance(cards, list):
         return None
@@ -429,22 +430,25 @@ def _pl_hands_of(row):
     for e in hands:
         f = _pl_card._hand_fields(e)
         if f["w"] != role:
+            short = short or f["w"] == -1
             continue
         n += 1
-        short = short or len(f["sl"]) < f["n"]      # the hand had more cards than its list holds
+        # the hand had more cards than its list holds; one of no card is a hand whose cards were not captured
+        # (CardDrawEvidenceCore.cs: opened by a spawn that is not kept, it closes empty), never a hand of none
+        short = short or len(f["sl"]) < max(1, f["n"])
         for ix in f["sl"]:
             shown[tier.get(ix, "unknown")] += 1
     omitted, inc = _pl_load(row["omitted"]), _pl_load(row["inc"])
     # hands left out, cards of a hand left out, or a collector that missed something, the first pick included
     partial = (short or any((omitted or {}).get(k) for k in ("hd", "sl"))
                or bool((inc or 0) & _pl_card.INC["all"]))
-    return (n, shown, partial) if n else None
+    return n, shown, partial
 
 
 def pl_offers(games_played, hand_rows, taken_rows, causes=None):
     """Per seat: the cards of the player's hands by rarity, and the cards the
-    match report says they took in the SAME games. No card read is "none" only
-    when every record is whole; beside a part it is "missing", its counts null."""
+    match report says they took in the SAME games. No card read is "missing",
+    its counts null, and never "none": a hand that was read has a card."""
     taken = {}
     for r in taken_rows:
         t = taken.setdefault(r["match_id"], dict.fromkeys(PL_TIERS, 0))
@@ -452,26 +456,25 @@ def pl_offers(games_played, hand_rows, taken_rows, causes=None):
         t[word if word in PL_RARITIES else "unknown"] += int(r["n"])
     out = {"games_played": games_played}
     for seat in PL_SEATS:
-        got = {}
+        got, lacking = {}, False            # lacking: a record that is a part holds no hand of the player's
         for r in hand_rows:
             try:
                 h = _pl_hands_of(r) if r["own"] == (seat == "self") else None
             except (TypeError, LookupError, ValueError, AttributeError):
                 h = None                    # a record of another shape: its hands are not recorded
-            if h is not None:
+            if h is not None and h[0]:
                 got[r["match_id"]] = h
+            elif h is not None:
+                lacking = lacking or h[2]
         both = [taken[m] for m in got if m in taken]
         shown = {t: sum(h[1][t] for h in got.values()) for t in PL_TIERS}
         took = {t: sum(x[t] for x in both) for t in PL_TIERS}
-        s_state, t_state = pl_state(len(got), sum(shown.values())), pl_state(len(both), sum(took.values()))
-        n_partial = sum(1 for h in got.values() if h[2])
-        if s_state == PL_NONE and n_partial:
-            s_state = PL_MISSING
-        known = s_state != PL_MISSING
+        known = any(shown.values())
+        s_state, t_state = PL_OK if known else PL_MISSING, pl_state(len(both), sum(took.values()))
         out[seat] = {
             "shown_state": s_state,
-            "shown_reason": _pl_reason(s_state, games_played, "record_partial" if got else "not_recorded"),
-            "shown_games": len(got), "shown_games_partial": n_partial,
+            "shown_reason": _pl_reason(s_state, games_played, "record_partial" if got or lacking else "not_recorded"),
+            "shown_games": len(got), "shown_games_partial": sum(1 for h in got.values() if h[2]),
             "hands": sum(h[0] for h in got.values()) if got else None,
             "cards_shown": sum(shown.values()) if known else None,
             "taken_state": t_state, "taken_reason": _pl_reason(t_state, games_played, "not_recorded" if got else "no_hands"),
@@ -508,7 +511,8 @@ async def _pl_findings_daily(db, pid, steam, rules_state, rs, now):
     out or the look for those about our own test builds was cut
     (`own_builds_partial`: such findings may then be counted here), and
     `sitting_checks_cut`, the sitting checks with more games than are read
-    (`games_judged` may then be too low)."""
+    (`games_judged` may then be too low). Findings left out and none counted
+    is "missing" (`findings_cut`), not "none"."""
     n_days = _pl_cp.BOUNDS["DAILY_DAYS"]
     days = [d.isoformat() for d in reversed(_pl_cp._day_list(n_days, now))]
     out = {"state": PL_MISSING, "reason": None, "days": days, "games_judged": None, "findings": None,
@@ -539,10 +543,11 @@ async def _pl_findings_daily(db, pid, steam, rules_state, rs, now):
         c = checks.setdefault(rule.id, {"rule_id": rule.id, "label": _pl_cp.rule_label(rule),
                                         "cheat": it["check"]["cheat"], "daily": [0] * n_days})
         c["daily"][at[it["game"]["ended_at"][:10]]] += 1
-    total = sum(sum(c["daily"]) for c in checks.values())
-    return dict(out, state=PL_OK if total else PL_NONE, games_judged=judged["all"], findings=total,
-                partial=len(rows) > scan or look["partial"], own_builds_partial=look["partial"],
-                checks=[checks[k] for k in sorted(checks)])
+    total, cut_rows = sum(sum(c["daily"]) for c in checks.values()), len(rows) > scan
+    out.update(games_judged=judged["all"], partial=cut_rows or look["partial"], own_builds_partial=look["partial"])
+    if cut_rows and not total:
+        return dict(out, reason="findings_cut")
+    return dict(out, state=PL_OK if total else PL_NONE, findings=total, checks=[checks[k] for k in sorted(checks)])
 
 
 # -- /play --------------------------------------------------------------------------

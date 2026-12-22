@@ -368,10 +368,11 @@ def test_hands_that_entered_no_sum_are_not_said_to_be_unrecorded():
     assert [pl.pl_luck_seat(None, listed)["reason"] for listed in (True, False)] == ["not_weighed", "not_recorded"]
 
 
-def _hand_row(omit=None, inc=0, own=True, slots=(0, 1), n=2, match_id=1):
+def _hand_row(omit=None, inc=0, own=True, slots=(0, 1), n=2, match_id=1, role=None):
     hand = [0] * 18
     f = card_measures._hand_fields(list(range(18)))         # name -> its place in a hand's row
-    hand[f["w"]], hand[f["n"]], hand[f["sl"]], hand[f["sp"]] = 0 if own else 1, n, list(slots), []
+    role = role if role is not None else 0 if own else 1
+    hand[f["w"]], hand[f["n"]], hand[f["sl"]], hand[f["sp"]] = role, n, list(slots), []
     return {"match_id": match_id, "own": own, "hands": json.dumps([hand]), "cards": json.dumps([[0, "Aa", 0], [1, "Bb", 2]]),
             "omitted": json.dumps(dict({"hd": 0, "sl": 0}, **(omit or {}))), "inc": json.dumps(inc)}
 
@@ -397,15 +398,33 @@ def _shown(*rows):
     dict(slots=(), n=0, inc=2)])                    # the collector missed something
 def test_no_card_read_from_a_part_of_a_record_is_missing_and_not_zero(row):
     assert _shown(_hand_row(**row)) == ("missing", "record_partial", None, [None] * 4, 1, 1, 1)
-    # beside a whole record of no card it is still not proved
-    whole = _hand_row(slots=(), n=0, match_id=2)
-    assert _shown(_hand_row(**row), whole)[:4] == ("missing", "record_partial", None, [None] * 4)
     # beside cards that were read the counts stand, and the part is said
     assert _shown(_hand_row(**row), _hand_row(match_id=2)) == ("ok", None, 2, [1, 0, 1, 0], 2, 1, 2)
 
 
-def test_no_card_in_whole_records_is_a_true_zero():
-    assert _shown(_hand_row(slots=(), n=0)) == ("none", None, 0, [0, 0, 0, 0], 1, 0, 1)
+def test_a_hand_of_no_card_is_one_whose_cards_were_not_captured():
+    # the collector closes a hand opened by a spawn it does not keep with n 0 and an empty list
+    assert _shown(_hand_row(slots=(), n=0)) == ("missing", "record_partial", None, [None] * 4, 1, 1, 1)
+    assert _shown(_hand_row(slots=(), n=0), _hand_row(match_id=2)) == ("ok", None, 2, [1, 0, 1, 0], 2, 1, 2)
+
+
+@pytest.mark.parametrize("omit, role, reason", [
+    ({"hd": 1}, 1, "record_partial"),               # hands were left out; the one that stands is the opponent's
+    (None, -1, "record_partial"),                   # a hand of unknown role may be the player's
+    (None, 1, "not_recorded")])                     # control: a whole record that holds the opponent's hand alone
+def test_a_part_without_a_hand_of_the_player_is_said_and_counts_for_nothing(omit, role, reason):
+    row = _hand_row(omit, role=role)
+    assert _shown(row) == ("missing", reason, None, [], 0, 0, None)
+    s = pl.pl_offers(1, [row], [{"match_id": 1, "rarity": "Rare", "n": 3}])["self"]
+    assert (s["taken_state"], s["taken_reason"], s["cards_taken"]) == ("missing", "no_hands", None)
+    # beside a hand that was read the word is not needed
+    assert _shown(row, _hand_row(match_id=2))[:5] == ("ok", None, 2, [1, 0, 1, 0], 1)
+
+
+def test_a_hand_of_unknown_role_beside_the_players_makes_the_record_a_part():
+    row = _hand_row()
+    row["hands"] = json.dumps(json.loads(row["hands"]) + json.loads(_hand_row(role=-1)["hands"]))
+    assert _shown(row) == ("ok", None, 2, [1, 0, 1, 0], 1, 1, 1)
 
 
 def test_a_hand_with_fewer_cards_listed_than_it_had_is_a_part():
