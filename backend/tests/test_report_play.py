@@ -49,7 +49,8 @@ RANGES = ("hit_share", "block_share", "aim_middle_mrad", "ping_ms")
 def no_band(reason, players):
     """The normal band without a number, in the one shape both pages get."""
     return {"state": "missing", "reason": reason, "consts_version": 1, "p10_mrad": None, "p50_mrad": None,
-            "p90_mrad": None, "players": players, "min_players": 30, "min_volleys": 100, "days": 60}
+            "p90_mrad": None, "players": players, "players_capped": None if players is None else False,
+            "min_players": 30, "min_volleys": 100, "days": 60}
 
 
 def mutated(old, new):
@@ -354,7 +355,7 @@ THREE = [hist_of(b1=10), hist_of(b3=10), hist_of(b2=10)]      # middles 7.5, 27.
 
 # places 0.2, 1 and 1.8 of the three: 7.5 + 0.2 * 7.5; 15; 15 + 0.8 * 12.5
 THREE_BAND = {"state": "ok", "reason": None, "consts_version": 1, "p10_mrad": 9.0, "p50_mrad": 15.0, "p90_mrad": 25.0,
-              "players": 3, "min_players": 3, "min_volleys": 10, "days": 60}
+              "players": 3, "players_capped": False, "min_players": 3, "min_volleys": 10, "days": 60}
 
 
 def band(rp, hists, players, volleys):
@@ -889,5 +890,5 @@ def test_the_statements_are_named_to_the_health_probe():
     for sql in report_play.RPLAY_STATEMENTS.values():
         assert sql in main._SESSION_REPORT_STATEMENTS and "EXISTS (" + sql + ")" in main._SESSION_REPORT_PROBE
         assert "LATERAL" not in sql.upper()
-    assert {"rp_ids", "rp_n", "an_cv", "an_today", "an_days", "an_lim", "since", "now", "lim", "cv", "d0",
+    assert {"rp_ids", "rp_n", "an_cv", "an_today", "an_days", "an_least", "an_lim", "since", "now", "lim", "cv", "d0",
             "d1"} <= set(main._SESSION_REPORT_BINDS)

@@ -178,7 +178,7 @@ def check_facts(rp):
 
 def _band_rows(rp):
     rows = _with_db(lambda db: rp.rplay_rows(db, rp._rplay_an.AN_SQL, {
-        "an_cv": 1, "an_today": TODAY, "an_days": 60, "an_lim": 5000}))
+        "an_cv": 1, "an_today": TODAY, "an_days": 60, "an_least": 0, "an_lim": 5000}))
     assert rows is not None, "the band statement failed"
     return sorted([int(n or 0) for n in r["h"]] for r in rows)
 

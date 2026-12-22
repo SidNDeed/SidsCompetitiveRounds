@@ -39,15 +39,19 @@ AN_DAYS = 60                  # the UTC days the band reads, today included
 # of 73 players with a reading in 60 days, 71 have 100 volleys and 50 have 500.
 AN_MIN_PLAYERS = 30           # fewer such players than this: no band
 AN_MIN_VOLLEYS = 100          # a player with fewer volleys in the window is not counted
-AN_PLAYERS_MAX = 5000         # players read (in the order of their random ids)
+AN_PLAYERS_MAX = 5000         # players counted at most (in the order of their random ids); more are said
 AN_CACHE_S = 600.0            # how long one process answers the band it read last
 
+# Only the players with :an_least volleys leave the database (as an_band counts them: a bin that is not stored
+# is 0), so the limit cuts players of the band and nobody else.
 AN_SQL = ("SELECT CAST(d.subject_player_id AS text) p, ARRAY["
           + ", ".join("sum(CAST(d.sums->'a1s'->>%d AS bigint))" % i for i in range(AN_BINS))
           + "] h FROM combat_player_daily d "
           "WHERE d.source = 'self' AND d.consts_version = CAST(:an_cv AS smallint) "
           "AND d.utc_day > CAST(:an_today AS date) - CAST(:an_days AS int) AND d.utc_day <= CAST(:an_today AS date) "
-          "GROUP BY d.subject_player_id ORDER BY d.subject_player_id LIMIT CAST(:an_lim AS int)")
+          "GROUP BY d.subject_player_id HAVING sum("
+          + " + ".join("COALESCE(CAST(d.sums->'a1s'->>%d AS bigint), 0)" % i for i in range(AN_BINS))
+          + ") >= CAST(:an_least AS bigint) ORDER BY d.subject_player_id LIMIT CAST(:an_lim AS int)")
 
 _an_clock = _an_time.monotonic
 _AN_CACHE = {}                # measurement version -> (clock second it ends, the band)
@@ -130,24 +134,28 @@ def an_percentile(values, share, digits=1):
     return round(xs[i] + (xs[j] - xs[i]) * (place - i), digits)
 
 
-def an_answer(consts_version, state, reason, players, bounds=(None, None, None)):
-    """The one shape of the band, in both pages."""
+def an_answer(consts_version, state, reason, players, bounds=(None, None, None), capped=False):
+    """The one shape of the band, in both pages. `players_capped`: there are
+    more such players than the AN_PLAYERS_MAX counted here; None when no
+    player was counted because none was read."""
     return {"state": state, "reason": reason, "consts_version": consts_version,
             "p10_mrad": bounds[0], "p50_mrad": bounds[1], "p90_mrad": bounds[2],
-            "players": players, "min_players": AN_MIN_PLAYERS, "min_volleys": AN_MIN_VOLLEYS, "days": AN_DAYS}
+            "players": players, "players_capped": None if players is None else capped,
+            "min_players": AN_MIN_PLAYERS, "min_volleys": AN_MIN_VOLLEYS, "days": AN_DAYS}
 
 
-def an_missing(consts_version, reason, players=None):
-    return an_answer(consts_version, "missing", reason, players)
+def an_missing(consts_version, reason, players=None, capped=False):
+    return an_answer(consts_version, "missing", reason, players, capped=capped)
 
 
-def an_band(hists, consts_version):
+def an_band(hists, consts_version, capped=False):
     """The band over one histogram per player. `players` counts those with
-    enough volleys, whether or not they are enough players."""
+    enough volleys, whether or not they are enough players; `capped`: more
+    such players are stored than `hists` holds."""
     mids = [an_hist_bound(h, 0.5) for h in hists if sum(h) >= max(1, AN_MIN_VOLLEYS)]
     if len(mids) < max(1, AN_MIN_PLAYERS):
-        return an_missing(consts_version, "few_players", len(mids))
-    return an_answer(consts_version, "ok", None, len(mids), [an_percentile(mids, s) for s in (0.1, 0.5, 0.9)])
+        return an_missing(consts_version, "few_players", len(mids), capped)
+    return an_answer(consts_version, "ok", None, len(mids), [an_percentile(mids, s) for s in (0.1, 0.5, 0.9)], capped)
 
 
 async def _an_rows(db, sql, params):
@@ -165,9 +173,10 @@ async def aim_normal(db, consts_version, today, *, rows=_an_rows):
     if held is not None and _an_clock() < held[0]:
         return dict(held[1])
     got = await rows(db, AN_SQL, {"an_cv": consts_version, "an_today": today, "an_days": AN_DAYS,
-                                  "an_lim": AN_PLAYERS_MAX})
+                                  "an_least": max(1, AN_MIN_VOLLEYS), "an_lim": AN_PLAYERS_MAX + 1})
     if got is None:
         return an_missing(consts_version, "not_read")
-    band = an_band([[int(n or 0) for n in r["h"]] for r in got], consts_version)
+    band = an_band([[int(n or 0) for n in r["h"]] for r in got[:AN_PLAYERS_MAX]], consts_version,
+                   len(got) > AN_PLAYERS_MAX)
     _AN_CACHE[consts_version] = (_an_clock() + AN_CACHE_S, band)
     return dict(band)
