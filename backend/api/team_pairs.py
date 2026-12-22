@@ -30,6 +30,8 @@ Entry point: judge_game(). In:
             False such a pair is left out.
   absent    player id -> kind -> why the caller's stored data says that record
             is not here: a key of ABSENT other than `not_known`.
+  stop      a function without arguments, asked before each pair. When it says
+            True the judging ends with Stopped and gives no answer at all.
 
 Out: a dict of plain values.
 
@@ -111,6 +113,10 @@ TWO_RECORD_ROWS = ("combat.block", "combat.refill")
 
 # Where a card row holds its slots (card_measures unpacks these rows by place).
 CARD_SLOTS = {"ph": (1,), "hd": (2, 3), "ap": (0,)}
+
+
+class Stopped(Exception):
+    """The caller's `stop` ended the judging before its last pair."""
 
 
 # -- the 1v1 record of one pair ----------------------------------------------
@@ -518,7 +524,7 @@ def _pair_record(taken: dict, kind: str, seat: str, other, uncounted, state: dic
 
 
 def judge_game(mode, players, records, rs, rules, *, most, teams=None, registry=None,
-               uncounted=(), one_sided=False, absent=None) -> dict:
+               uncounted=(), one_sided=False, absent=None, stop=None) -> dict:
     """See the module text for the inputs and the output."""
     players = sorted({str(p) for p in players})
     out = {"mode": _plain(mode), "findings": [], "answers": [],
@@ -537,6 +543,8 @@ def judge_game(mode, players, records, rs, rules, *, most, teams=None, registry=
             if listed:
                 seen = {}
                 for pair in _pairs(kind, mode, players, teams, out):
+                    if stop is not None and stop():
+                        raise Stopped()
                     _one_pair(kind, pair, taken, listed, rs, registry or {}, uncounted, one_sided,
                               seen, out)
                 _merge(kind, players, listed, seen, most, out)

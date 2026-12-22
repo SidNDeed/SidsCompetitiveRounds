@@ -1,0 +1,679 @@
+"""The pair lane against a real PostgreSQL 16: its migration, which record is
+tied to which game, when a game is judged and judged again, what is kept, what
+is removed.
+
+The schema is the combat evidence lane's build (370, 390, 401 and 472 whole),
+then 440 and this lane's migration. NUMBER is the one place that holds this
+migration's number. Games, players, records, rules and levels are MADE UP
+(test_team_pairs holds the rules and the record builder).
+
+Live cases FAIL rather than skip unless SEAT_EVIDENCE_TEST_PG_OPTOUT=1
+(seat_evidence_pg.require_live_pg). MUTANTS names, for each rule, the module's
+text without it; the check must then fail by its own assertion.
+"""
+
+import asyncio
+import contextlib
+import io
+import json
+import os
+import sys
+import threading
+import types
+import uuid
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import async_sessionmaker
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "api"))
+sys.path.insert(0, HERE)
+
+import cf_pg  # noqa: E402
+import ladder_pg_harness as harness  # noqa: E402
+import main  # noqa: E402
+import mode_evidence as me  # noqa: E402
+import review_rules as rr  # noqa: E402
+import rule_pair as rp  # noqa: E402
+import seat_evidence_pg as sp  # noqa: E402
+import team_attach as ta  # noqa: E402
+import test_team_pairs as ttp  # noqa: E402
+import test_title_ladder_hooks_live as lh  # noqa: E402
+
+NUMBER = "475"
+UP = os.path.join(cf_pg.SQL_DIR, NUMBER + "_team_evidence_games.sql")
+DOWN = os.path.join(cf_pg.SQL_DIR, "rollback_" + NUMBER + "_team_evidence_games.sql")
+M440 = os.path.join(cf_pg.SQL_DIR, "440_team_evidence.sql")
+SOURCE = os.path.join(HERE, "..", "api", "team_attach.py")
+OWN = ("team_evidence_games", "rule_pair")
+NAMES = "ABCDEF"
+STEAM = {n: "765611900000093%02d" % (10 + i) for i, n in enumerate(NAMES)}
+REV = "0123456789ab"
+
+
+def _read(path):
+    return io.open(path, encoding="utf-8").read()
+
+
+async def _shape(conn):
+    names = list(OWN) + ["team_evidence", "team_evidence_others"]
+    got = [await conn.fetch(sql, names) for sql in (
+        "SELECT table_name, column_name, data_type, is_nullable, column_default FROM information_schema.columns "
+        " WHERE table_schema = current_schema() AND table_name = ANY($1::text[]) ORDER BY 1, 2",
+        "SELECT t.relname, c.conname, pg_get_constraintdef(c.oid) FROM pg_constraint c "
+        "  JOIN pg_class t ON t.oid = c.conrelid WHERE c.connamespace = current_schema()::regnamespace "
+        "   AND t.relname = ANY($1::text[]) ORDER BY 1, 2",
+        "SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = current_schema() "
+        "   AND tablename = ANY($1::text[]) ORDER BY 1")]
+    return [[tuple(r) for r in rows] for rows in got]
+
+
+@contextlib.asynccontextmanager
+async def _case():
+    import combat_evidence_pg as cpg
+    async with harness.CaseSchema(sp.DSN, "pairs") as c:
+        await cpg.build(c, sp.DSN)
+        run = c.conn.execute
+        await run(_read(M440))
+        await run(_read(UP))
+        snaps = [await _shape(c.conn)]
+        for path in (UP, DOWN, DOWN, UP):
+            await run(_read(path))
+            snaps.append(await _shape(c.conn))
+        await c.seal()
+        engine = harness.bound_engine(sp.DSN, c.schema)
+        try:
+            yield async_sessionmaker(engine, expire_on_commit=False), snaps
+        finally:
+            await engine.dispose()
+
+
+@pytest.fixture(scope="module")
+def live():
+    sp.require_live_pg()
+    loop = asyncio.new_event_loop()
+    cm = _case()
+    sm, snaps = loop.run_until_complete(cm.__aenter__())
+    try:
+        yield types.SimpleNamespace(run=loop.run_until_complete, sm=sm, snaps=snaps)
+    finally:
+        loop.run_until_complete(cm.__aexit__(None, None, None))
+        loop.close()
+
+
+class World:
+    """The tables of one check, emptied when it starts, with six players."""
+
+    def __init__(self, live):
+        self.live, self.sm, self.run = live, live.sm, live.run
+        self.now = datetime.now(timezone.utc).replace(microsecond=0)
+        self.ids = self.run(self._start())
+        self.name = {v: n for n, v in self.ids.items()}
+        self.rs = ttp.ruleset()
+        self.rs.rev = REV
+        self.state = rr.State(REV, self.rs)
+
+    async def _start(self):
+        async with self.sm() as db:
+            for t in ("seat_evidence_findings", "flagged_matches", "team_evidence", "team_evidence_games",
+                      "rule_pair", "team_match_telemetry", "team_matches", "team_series", "ffa_match_players",
+                      "ffa_matches", "ffa_lobbies"):
+                await db.execute(text("DELETE FROM " + t))
+            for key in ("seat_evidence_worker", "seat_evidence_purge"):
+                await db.execute(text(
+                    "INSERT INTO runtime_settings (key, value) VALUES (:k, '1') "
+                    "ON CONFLICT (key) DO UPDATE SET value = '1'"), {"k": key})
+            ids = {n: str((await main.get_or_create_player(db, s, "Made-up " + n)).id) for n, s in STEAM.items()}
+            await db.execute(text("UPDATE players SET mod_version = '1.41.0' WHERE steam_id = ANY(:s)"),
+                             {"s": list(STEAM.values())})
+            await db.commit()
+        return ids
+
+    def rows(self, sql, **p):
+        async def go():
+            async with self.sm() as db:
+                return [dict(r) for r in (await db.execute(text(sql), p)).mappings().all()]
+        return self.run(go())
+
+    def one(self, sql, **p):
+        (row,) = self.rows(sql, **p)
+        return next(iter(row.values()))
+
+    def do(self, sql, **p):
+        async def go():
+            async with self.sm() as db:
+                n = (await db.execute(text(sql), p)).rowcount
+                await db.commit()
+                return n
+        return self.run(go())
+
+    def game(self, mode, room, who="ABCD", days=0, reporter="A", absent="", gone=""):
+        """A ranked game that ended 20 minutes, or `days` days, ago."""
+        gid, sid = uuid.uuid4(), uuid.uuid4()
+        at = self.now - timedelta(days=days, minutes=20)
+
+        async def go():
+            async with self.sm() as db:
+                if mode == "2v2":
+                    slots = dict(zip(("t1a_id", "t1b_id", "t2a_id", "t2b_id"), (self.ids[n] for n in who)))
+                    await lh._insert(db, "team_series", {"id": sid, **slots, "status": "completed", "created_at": at})
+                    await lh._insert(db, "team_matches", {
+                        "id": gid, "series_id": sid, **slots, "winner_team": 1, "photon_room_id": room,
+                        "reported_by": self.ids[reporter], "is_ranked": True, "ended_at": at, "created_at": at})
+                else:
+                    await lh._insert(db, "ffa_lobbies", {"id": sid, "status": "completed", "created_at": at})
+                    await lh._insert(db, "ffa_matches", {
+                        "id": gid, "lobby_id": sid, "photon_room_id": room, "player_count": len(who),
+                        "is_ranked": True, "ended_at": at, "created_at": at})
+                    for n in who:
+                        await lh._insert(db, "ffa_match_players", {
+                            "match_id": gid, "player_id": self.ids[n], "absent": n in absent, "left_early": n in gone})
+                await db.commit()
+        self.run(go())
+        return str(gid)
+
+    def record(self, mode, key, seat, others, t0=None, kind="combat", payload=None, days=0):
+        """One stored record; `others` in slot order, a name without a player reads as null."""
+        payload = payload or {"schema": 1, "s": {"t0": t0}, "o": [{} for _ in others], "x": {"late": 0}}
+
+        async def go():
+            async with self.sm() as db:
+                rid = (await db.execute(text(
+                    "INSERT INTO team_evidence (kind, mode, evidence_key, seat_player_id, n_others, payload, digest, "
+                    "  canon_digest, n_bytes, received_at) VALUES (:kind, :mode, :key, CAST(:seat AS uuid), :n, "
+                    "  CAST(:p AS jsonb), repeat('a', 64), repeat('b', 64), 2, now() - make_interval(days => :days)) "
+                    "RETURNING id"), {"kind": kind, "mode": mode, "key": key, "seat": self.ids[seat], "days": days,
+                                      "n": len(others), "p": json.dumps(payload)})).scalar()
+                for i, o in enumerate(others):
+                    await db.execute(text(
+                        "INSERT INTO team_evidence_others (evidence_id, slot, other_player_id) "
+                        "VALUES (:e, :s, CAST(:o AS uuid))"), {"e": rid, "s": i + 1, "o": self.ids.get(o)})
+                await db.commit()
+                return int(rid)
+        return self.run(go())
+
+    def combat(self, mode, keys, hits, who="ABCD", send=None):
+        """Real combat records of a game: `hits` holds (measurer, measured) names."""
+        ids = [self.ids[n] for n in who]
+        for r in ttp.combat_game(ids, hits={(self.ids[a], self.ids[b]) for a, b in hits}):
+            seat = self.name[r["seat"]]
+            if send is None or seat in send:
+                self.record(mode, keys if isinstance(keys, str) else keys[seat], seat,
+                            [self.name[o] for o in r["others"]], payload=r["rec"])
+
+    def tied(self):
+        """record id -> game id, for every tied record."""
+        return {r["id"]: str(r["match_id"]) for r in
+                self.rows("SELECT id, match_id FROM team_evidence WHERE match_id IS NOT NULL")}
+
+    def attach(self):
+        return self.run(ta.attach_pass(self.sm, me._clock() + 60))
+
+    def judge(self):
+        return self.run(ta.judge_pass(self.sm, self.state, me._clock() + 60))
+
+    def listed(self, *rules, mode="ffa"):
+        doc = {"rules_rev": REV, "pairs": [dict(ttp.listed(r, mode=mode), most=0.6) for r in rules]}
+
+        async def go():
+            async with self.sm() as db:
+                return await rp.import_rule_pair(db, self.rs, doc, replace=True)
+        return self.run(go())["status"]
+
+    def found(self):
+        return [(r["rule_id"], self.name[r["details"]["player"]]) for r in self.findings()]
+
+    def findings(self):
+        out = self.rows("SELECT * FROM seat_evidence_findings WHERE domain = 'mode' ORDER BY dedup_key, rule_id")
+        return [dict(r, details=ta.se._jsonv(r["details"])) for r in out]
+
+    def row(self, gid):
+        (r,) = self.rows("SELECT * FROM team_evidence_games WHERE game_id = CAST(:g AS uuid)", g=gid)
+        return {k: ta.se._jsonv(v) if k in ("seen", "states", "faults", "judged") else v for k, v in r.items()}
+
+
+# -- the migration ---------------------------------------------------------------------
+
+def test_the_migration_applies_twice_rolls_back_twice_and_applies_again(live):
+    first, again, down, down_again, back = live.snaps
+    assert again == first == back and down == down_again
+    assert {r[0] for r in first[0]} == {*OWN, "team_evidence", "team_evidence_others"}
+    assert {r[0] for r in down[0]} == {"team_evidence", "team_evidence_others"}
+    gone = {tuple(r[:2]) for r in first[0]} - {tuple(r[:2]) for r in down[0]}
+    assert {c for t, c in gone if t == "team_evidence"} == {"lists_purged_at"}
+
+
+# -- which game -------------------------------------------------------------------------
+
+def check_an_ffa_record_is_tied_by_the_games_number(w):
+    g = w.game("ffa", "ffa_x_r7", absent="D")
+    key = "ffa_x_000007"
+    mine = w.record("ffa", key, "A", ["B", "D", "F", "-"])
+    ghost, other = w.record("ffa", key, "D", ["A"]), w.record("ffa", "ffa_x_000008", "B", ["A"])
+    assert w.attach()["attached"] == 1 and w.tied() == {mine: g}
+    assert [r["attached"] for r in w.rows(
+        "SELECT attached FROM team_evidence_others WHERE evidence_id = :i ORDER BY slot", i=mine)] \
+        == [True, False, False, False]                       # D sat out, F is not of the game, one is unknown
+    assert {ghost, other}.isdisjoint(w.tied())
+
+
+def check_a_2v2_record_is_tied_by_its_start(w):
+    g1, g2 = w.game("2v2", "tm_x_120000_r3"), w.game("2v2", "tm_x_121000_r3")
+    at = {"A1": 5000, "A2": 605000, "B1": 6000, "B2": 604000, "C1": 300000}
+    keys = {"A1": "tm_x_120000", "A2": "tm_x_121000", "B1": "tm_x_120003", "B2": "tm_x_121007", "C1": "tm_x_120500"}
+    r = {n: w.record("2v2", keys[n], n[0], ["B" if n[0] == "A" else "A"], at[n]) for n in at}
+    w.record("2v2", "tm_y_120000", "B", ["A"], 6000)         # another room
+    w.attach()
+    assert w.tied() == {r["A1"]: g1, r["B1"]: g1, r["A2"]: g2, r["B2"]: g2}
+
+
+def check_a_tied_record_is_never_moved(w):
+    g = w.game("ffa", "ffa_x_r7")
+    rid = w.record("ffa", "ffa_x_000007", "A", ["B"])
+    w.attach()
+    was = w.rows("SELECT match_table, match_id, attached_at FROM team_evidence")
+
+    async def again():
+        async with w.sm() as db:
+            n = (await db.execute(ta.TIE_RECORDS, {"t": "ffa_matches", "g": str(uuid.uuid4()), "ids": [rid]})).rowcount
+            await db.commit()
+            return n
+    assert w.run(again()) == 0
+    assert w.rows("SELECT match_table, match_id, attached_at FROM team_evidence") == was
+    assert was[0]["match_table"] == "ffa_matches" and str(was[0]["match_id"]) == g
+
+
+def check_only_ranked_valid_ended_games_are_opened(w):
+    good = w.game("ffa", "ffa_a_r1")
+    for i, sql in enumerate(("is_ranked = false", "invalidated_at = now()", "ended_at = now()",
+                             "ended_at = now() - interval '15 days'")):
+        w.do("UPDATE ffa_matches SET " + sql + " WHERE id = CAST(:g AS uuid)", g=w.game("ffa", "ffa_b%d_r1" % i))
+    void = w.game("2v2", "tm_x_120000_r3")
+    w.do("UPDATE team_series SET invalidated_at = now()")
+    w.attach()
+    assert [str(r["game_id"]) for r in w.rows("SELECT game_id FROM team_evidence_games")] == [good] and void
+
+
+# -- the record that is not there ---------------------------------------------------------
+
+def check_the_first_pass_keeps_what_the_server_had_seen(w):
+    g = w.game("ffa", "ffa_x_r7", absent="D")
+    w.attach()
+    first = w.row(g)["seen"]
+    assert {w.name[p] for p in first} == set("ABC")
+    assert first[w.ids["A"]]["mod_version"] == "1.41.0" and set(first[w.ids["A"]]) \
+        == {"mod_version", "mod_seen_at", "last_seen"}
+    w.do("UPDATE players SET mod_version = '1.99.0' WHERE id = CAST(:p AS uuid)", p=w.ids["A"])
+    w.record("ffa", "ffa_x_000007", "A", ["B"])
+    assert w.attach()["visited"] == 1 and w.row(g)["seen"] == first
+
+
+def check_every_record_of_the_game_has_a_state(w):
+    g = w.game("2v2", "tm_x_120000_r3")
+    w.record("2v2", "tm_x_120000", "A", ["B"], 5000)
+    w.record("2v2", "tm_x_130000", "B", ["A"], 3605000)      # the room's one game, and too far from it
+    w.record("2v2", "tm_x_120001", "C", ["A"], 5001)
+    w.record("2v2", "tm_x_120002", "C", ["A"], 5002)
+    w.attach()
+    got = {w.name[p]: s["combat"] for p, s in w.row(g)["states"].items()}
+    assert got == {"A": "given", "B": "not_attached", "C": "twice", "D": "not_recording"}
+    assert w.row(g)["faults"] == [{"word": "record.twice", "kind": "combat", "player": w.ids["C"]}]
+
+
+def check_a_room_is_asked_for_one_day_around_the_game(w):
+    g, far = w.game("2v2", "tm_x_120000_r3"), w.game("2v2", "tm_x_110000_r3", days=3)
+    w.record("2v2", "tm_x_130000", "B", ["A"], 5000)
+    w.attach()
+    assert w.row(g)["states"][w.ids["B"]]["combat"] == "not_attached" and far
+
+
+def check_a_record_of_a_room_with_two_games_speaks_before_the_version(w):
+    g, other = w.game("2v2", "tm_x_120000_r3"), w.game("2v2", "tm_x_121000_r3")
+    w.record("2v2", "tm_x_130000", "B", ["A"], 3605000)      # no anchor, so it cannot say which game it is of
+    w.attach()
+    for gid in (g, other):
+        got = {w.name[p]: s["combat"] for p, s in w.row(gid)["states"].items()}
+        assert got == {"A": "not_recording", "B": "not_known", "C": "not_recording", "D": "not_recording"}
+
+
+# -- judging ---------------------------------------------------------------------------------
+
+HIT = {("A", "B"), ("C", "B")}
+
+
+def check_a_finding_is_stored_and_a_second_round_changes_nothing(w):
+    g = w.game("ffa", "ffa_x_r7")
+    w.combat("ffa", "ffa_x_000007", HIT)
+    w.listed(ttp.AIM)
+    w.attach()
+    assert w.judge()["judged"] == 1 and w.found() == [(ttp.AIM, "B")]
+    (f,) = w.findings()
+    assert (f["scope"], f["mode"], str(f["game_id"]), f["match_id"], f["rules_rev"]) == ("game", "ffa", g, None, REV)
+    assert f["dedup_key"] == "pair ffa|%s|combat|%s" % (g, w.ids["B"])
+    assert {w.name[p] for p in f["details"]["witnesses"]} == {"A", "C"} and len(f["details"]["records"]) == 4
+    assert w.judge()["judged"] == 0 and w.findings() == [f]
+    assert w.one("SELECT count(*) FROM flagged_matches") == 0
+
+
+def check_a_2v2_game_is_judged_by_its_own_list(w):
+    w.game("2v2", "tm_x_120000_r3")
+    keys = {"A": "tm_x_120000", "B": "tm_x_120001", "C": "tm_x_120002", "D": "tm_x_120003"}
+    w.combat("2v2", keys, {("A", "C"), ("B", "C")})
+    w.do("UPDATE team_evidence SET payload = jsonb_set(payload, '{s,t0}', '7000')")
+    w.listed(ttp.AIM)                                        # listed for FFA alone
+    w.attach()
+    assert len(w.tied()) == 4 and w.judge()["judged"] == 0
+    w.listed(ttp.AIM, mode="2v2")
+    assert w.judge()["judged"] == 1 and w.found() == [(ttp.AIM, "C")]
+
+
+def check_nothing_is_judged_without_a_list(w):
+    w.game("ffa", "ffa_x_r7")
+    w.combat("ffa", "ffa_x_000007", HIT)
+    w.attach()
+    assert w.judge()["judged"] == 0 and w.found() == []
+
+
+def check_an_emptied_list_takes_the_findings_away(w):
+    w.game("ffa", "ffa_x_r7")
+    w.combat("ffa", "ffa_x_000007", HIT)
+    w.listed(ttp.AIM)
+    w.attach()
+    w.judge()
+    assert w.found() and w.listed() == "replaced"
+    assert w.judge()["judged"] == 1 and w.found() == []
+
+
+def check_a_late_record_has_the_game_judged_again(w):
+    w.game("ffa", "ffa_x_r7")
+    w.combat("ffa", "ffa_x_000007", HIT, send="AC")
+    w.listed(ttp.AIM)
+    w.attach()
+    assert w.judge()["judged"] == 1 and w.found() == []      # a pair with one record is left out
+    w.combat("ffa", "ffa_x_000007", HIT, send="B")
+    assert w.attach()["attached"] == 1 and w.judge()["judged"] == 1
+    assert w.found() == [(ttp.AIM, "B")]
+
+
+def check_after_the_wait_one_record_is_enough(w):
+    g = w.game("ffa", "ffa_x_r7")
+    w.combat("ffa", "ffa_x_000007", HIT, send="AC")
+    w.listed(ttp.AIM)
+    w.attach()
+    w.judge()
+    assert w.found() == [] and not w.row(g)["late_over"]
+    w.do("UPDATE team_evidence_games SET ended_at = now() - interval '8 days'")
+    assert w.attach()["visited"] == 1 and w.judge()["judged"] == 1
+    assert w.found() == [(ttp.AIM, "B")] and w.findings()[0]["details"]["one_sided"] is True
+
+
+def check_an_invalid_game_is_not_judged_and_keeps_its_findings(w):
+    w.game("ffa", "ffa_x_r7")
+    w.combat("ffa", "ffa_x_000007", HIT)
+    w.listed(ttp.AIM)
+    w.attach()
+    w.judge()
+    w.do("UPDATE ffa_matches SET invalidated_at = now()")
+    w.listed(ttp.REFUSED)
+    got = w.judge()
+    assert (got["judged"], got["invalid"]) == (0, 1) and w.found() == [(ttp.AIM, "B")]
+
+
+def check_an_answer_over_other_records_is_dropped(w):
+    g = w.game("ffa", "ffa_x_r7")
+    w.combat("ffa", "ffa_x_000007", HIT, send="ABC")
+    w.listed(ttp.AIM)
+    w.attach()
+
+    async def store(load):
+        async with w.sm() as db:
+            entries = await rp.read_list(db, REV)
+            word = await ta.store_answers(db, load, ta.judge_load(load, w.rs, entries, None), w.rs, "ev")
+            await db.commit()
+            return word
+
+    async def read():
+        async with w.sm() as db:
+            return await ta.load_game(db, "ffa", g)
+    old = w.run(read())
+    w.combat("ffa", "ffa_x_000007", HIT, send="D")
+    w.attach()
+    assert w.run(store(old)) == "moved" and w.found() == []
+    assert w.run(store(w.run(read()))) == "judged" and w.found() == [(ttp.AIM, "B")]
+
+
+def check_two_records_of_one_player_are_not_read(w):
+    g = w.game("ffa", "ffa_x_r7")
+    w.combat("ffa", "ffa_x_000007", HIT)
+    w.listed(ttp.AIM)
+    w.attach()
+    w.do("UPDATE team_evidence_games SET states = jsonb_set(states, ARRAY[CAST(:p AS text), 'combat'], "
+         "       to_jsonb(CAST('twice' AS text)))", p=w.ids["B"])
+    w.judge()
+    assert w.found() == [] and w.row(g)["judged"]["combat"]["records"][w.ids["B"]] == "twice"
+
+
+def check_the_judging_runs_off_the_event_loop(w):
+    w.game("ffa", "ffa_x_r7")
+    w.combat("ffa", "ffa_x_000007", HIT)
+    w.listed(ttp.AIM)
+    w.attach()
+    seen, real = [], ta.judge_load
+
+    def spy(*a):
+        seen.append(threading.get_ident())
+        return real(*a)
+    ta.judge_load = spy
+    try:
+        w.judge()
+    finally:
+        ta.judge_load = real
+    assert len(seen) == 1 and seen[0] != threading.get_ident()
+
+
+def check_a_game_out_of_time_waits_a_day_and_holds_up_no_other(w):
+    slow, quick = w.game("ffa", "ffa_a_r1", days=1), w.game("ffa", "ffa_b_r1")
+    w.combat("ffa", "ffa_a_000001", HIT)
+    w.combat("ffa", "ffa_b_000001", HIT)
+    w.listed(ttp.AIM)
+    w.attach()
+    real = ta.judge_load
+
+    def load(held, rs, entries, stop):
+        return real(held, rs, entries, (lambda: True) if held["id"] == slow else stop)
+    ta.judge_load = load
+    try:
+        got = w.judge()
+        assert (got["cut"], got["judged"], got["errors"]) == (1, 1, 0)
+        assert [str(f["game_id"]) for f in w.findings()] == [quick] and w.row(slow)["retry_at"] is not None
+        assert w.judge()["cut"] == 0
+    finally:
+        ta.judge_load = real
+    w.do("UPDATE team_evidence_games SET retry_at = now()")
+    assert w.judge()["judged"] == 1 and len(w.findings()) == 2
+
+
+def check_no_time_left_judges_nothing(w):
+    w.game("ffa", "ffa_x_r7")
+    w.combat("ffa", "ffa_x_000007", HIT)
+    w.listed(ttp.AIM)
+    w.attach()
+    try:
+        got = w.run(ta.judge_pass(w.sm, w.state, me._clock()))
+    except me.OutOfTime:
+        got = "out of time"
+    assert got == "out of time" and w.found() == []
+    assert w.one("SELECT count(*) FROM team_evidence_games WHERE judged_at IS NOT NULL") == 0
+
+
+def check_the_day_pass_leaves_a_pair_finding_alone(w):
+    w.game("ffa", "ffa_x_r7")
+    w.combat("ffa", "ffa_x_000007", HIT)
+    w.listed(ttp.AIM)
+    w.attach()
+    w.judge()
+
+    async def day():
+        async with w.sm() as db:
+            await db.execute(me.NOT_PRODUCED, {"rid": ttp.AIM, "days_back": 700000, "produced": []})
+            await db.commit()
+    w.run(day())
+    assert w.found() == [(ttp.AIM, "B")]
+
+
+# -- retention ------------------------------------------------------------------------------------
+
+def check_untied_records_go_and_tied_ones_lose_their_lists(w):
+    g = w.game("ffa", "ffa_x_r7")
+    w.combat("ffa", "ffa_x_000007", HIT)
+    w.record("ffa", "nowhere_000001", "A", ["B"], days=13)
+    w.record("ffa", "nowhere_000002", "A", ["B"], days=15)
+    w.listed(ttp.AIM)
+    w.attach()
+    w.judge()
+    w.do("UPDATE team_evidence SET received_at = now() - interval '121 days' WHERE match_id IS NOT NULL")
+
+    def purge():
+        return w.run(ta.purge_pass(w.sm, me._clock() + 60))
+    got = purge()
+    assert (got["untied"], got["lists"], got["games"]) == (1, 4, 0) and purge()["lists"] == 0
+    for r in w.rows("SELECT payload FROM team_evidence WHERE match_id IS NOT NULL"):
+        rec = ta.se._jsonv(r["payload"])
+        assert not set(ta.PURGED["combat"]) & {*rec["s"], *(k for o in rec["o"] for k in o)}
+        assert len(rec["o"]) == 3 and "t0" in rec["s"] and rec["x"] == {"late": 0}
+    w.listed(ttp.REFUSED)                                    # nothing to judge it from any more
+    assert w.judge()["judged"] == 0 and w.found() == [(ttp.AIM, "B")]
+    w.do("UPDATE team_evidence_games SET ended_at = now() - interval '366 days'")
+    assert purge()["games"] == 1 and w.rows("SELECT 1 FROM team_evidence_games") == [] and g
+
+
+def check_the_worker_step_never_raises(w):
+    class Broken:
+        def __call__(self):
+            raise RuntimeError("made up")
+    try:
+        w.run(ta.worker_step(Broken(), w.state, True))
+        w.do("UPDATE runtime_settings SET value = '0' WHERE key IN ('seat_evidence_worker', 'seat_evidence_purge')")
+        w.game("ffa", "ffa_x_r7")
+        w.run(ta.worker_step(w.sm, w.state, True))
+    except Exception as ex:               # noqa: BLE001 -- a raise is the failed check
+        raise AssertionError("raised %r" % (ex,))
+    assert w.rows("SELECT 1 FROM team_evidence_games") == []
+
+
+# -- the plans over a filled table ----------------------------------------------------------------
+
+FILL = """
+    INSERT INTO team_evidence (kind, mode, evidence_key, seat_player_id, n_others, payload, digest, canon_digest,
+                               n_bytes, received_at, match_table, match_id)
+    SELECT k.kind, CASE WHEN r.n % 2 = 0 THEN 'ffa' ELSE '2v2' END,
+           'fill_' || r.n || '_' || lpad(CAST(s.n AS text), 6, '0'), CAST(:p AS uuid), 3, '{}'::jsonb,
+           repeat('a', 64), repeat('b', 64), 2, now() - make_interval(hours => r.n),
+           CASE WHEN r.n > 48 THEN CASE WHEN r.n % 2 = 0 THEN 'ffa_matches' ELSE 'team_matches' END END,
+           CASE WHEN r.n > 48 THEN gen_random_uuid() END
+      FROM generate_series(1, 2500) r(n), generate_series(1, 4) s(n), unnest(ARRAY['seat', 'card', 'combat']) k(kind)
+"""
+PLANS = {
+    "records_of_a_2v2_room": ("RECORDS_2V2", {"mode": "2v2", "room": "fill_77"}, "ix_team_evidence_room"),
+    "records_of_an_ffa_game": ("RECORDS_FFA", {"mode": "ffa", "room": "fill_78", "key": "fill_78_000002"},
+                               "ix_team_evidence_room"),
+    "games_with_work": ("ATTACH_CANDIDATES", {"late": 7, "days": 14, "margin": 300, "lim": 500}, "ix_team_evidence_"),
+}
+
+
+@pytest.mark.parametrize("name", sorted(PLANS))
+def test_no_plan_reads_the_whole_record_table(live, name):
+    """30,000 made-up records over 2,500 rooms and 100 days, 40 visited games."""
+    statement, binds, index = PLANS[name]
+    w = World(live)
+    w.do(FILL, p=w.ids["A"])
+    w.do("INSERT INTO team_evidence_games (mode, game_id, record_key, ended_at, processed_at) "
+         "SELECT 'ffa', gen_random_uuid(), 'fill_' || n || '_000001', now() - interval '1 hour', now() "
+         "  FROM generate_series(1, 40) n")
+    w.do("ANALYZE team_evidence")
+    w.do("ANALYZE team_evidence_games")
+    plan = "\n".join(str(next(iter(r.values())))
+                     for r in w.rows("EXPLAIN (ANALYZE, BUFFERS) " + getattr(ta, statement).text, **binds))
+    print("\n" + name + "\n" + plan)                         # the seat's output is the record of the plan
+    assert index in plan and "Seq Scan on team_evidence e" not in plan
+
+
+CHECKS = {name[6:]: fn for name, fn in list(globals().items()) if name.startswith("check_")}
+
+ASKED = ("        timed = me._Timed(db, %s)\n        if await se.setting(timed, \"seat_evidence_worker\") != \"1\":\n"
+         "            return {\"off\": 1}\n        entries")
+MUTANTS = [
+    ("absent-tied", "WHERE t.match_id = m.id AND NOT t.absent ORDER BY t.player_id) players",
+     "WHERE t.match_id = m.id ORDER BY t.player_id) players", "an_ffa_record_is_tied_by_the_games_number"),
+    ("unpadded", "|| lpad(substring(m.photon_room_id from '_r(\\\\d+)$'), CAST(:digits AS int), '0') END",
+     "|| substring(m.photon_room_id from '_r(\\\\d+)$') || left(CAST(CAST(:digits AS int) AS text), 0) END",
+     "an_ffa_record_is_tied_by_the_games_number"),
+    ("slots-unread", "COALESCE(other_player_id = ANY(CAST(:players AS uuid[])), false)",
+     "(CAST(:players AS uuid[]) IS NOT NULL)", "an_ffa_record_is_tied_by_the_games_number"),
+    ("anchor-alone", "START_APART_S = 60", "START_APART_S = None", "a_2v2_record_is_tied_by_its_start"),
+    ("tied-again", " WHERE id = ANY(CAST(:ids AS bigint[])) AND match_id IS NULL\")",
+     " WHERE id = ANY(CAST(:ids AS bigint[]))\")", "a_tied_record_is_never_moved"),
+    ("casual-opened", "\" WHERE m.is_ranked IS TRUE AND m.invalidated_at IS NULL AND l.invalidated_at IS NULL \"",
+     "\" WHERE m.invalidated_at IS NULL AND l.invalidated_at IS NULL \"", "only_ranked_valid_ended_games_are_opened"),
+    ("void-series-opened", "\" WHERE m.is_ranked IS TRUE AND m.invalidated_at IS NULL AND s.invalidated_at IS NULL \"",
+     "\" WHERE m.is_ranked IS TRUE AND m.invalidated_at IS NULL \"", "only_ranked_valid_ended_games_are_opened"),
+    ("sent-forgotten", "sent={(r[\"kind\"], r[\"seat\"]) for r in records})", "sent=set())",
+     "a_record_of_a_room_with_two_games_speaks_before_the_version"),
+    ("any-day", "ROOM_DAYS = 1 ", "ROOM_DAYS = 9 ", "a_room_is_asked_for_one_day_around_the_game"),
+    ("seen-renewed", "\"UPDATE team_evidence_games SET states = COALESCE(",
+     "\"UPDATE team_evidence_games SET seen = '{}'::jsonb, states = COALESCE(",
+     "the_first_pass_keeps_what_the_server_had_seen"),
+    ("states-unwritten", "states=json.dumps(states), faults=", "states=\"{}\", faults=",
+     "every_record_of_the_game_has_a_state"),
+    ("always-again", "\"   AND (g.signature IS DISTINCT FROM g.judged_signature \"", "\"   AND (true \"",
+     "a_finding_is_stored_and_a_second_round_changes_nothing"),
+    ("every-mode", "\"listed\": sorted({e[\"mode\"] for e in entries})", "\"listed\": list(tp.MODES)",
+     "a_2v2_game_is_judged_by_its_own_list"),
+    ("no-list-judged", "\"listed\": sorted({e[\"mode\"] for e in entries})", "\"listed\": list(tp.MODES)",
+     "nothing_is_judged_without_a_list"),
+    ("findings-stay", "\"   AND NOT ((dedup_key || ' ' || rule_id)", "\"   AND ((dedup_key || ' ' || rule_id)",
+     "an_emptied_list_takes_the_findings_away"),
+    ("late-unseen", "\"   AND (g.signature IS DISTINCT FROM g.judged_signature \"", "\"   AND (false \"",
+     "a_late_record_has_the_game_judged_again"),
+    ("wait-never-over", "\"     OR (NOT g.late_over AND g.ended_at < now()", "\"     OR (false AND g.ended_at < now()",
+     "after_the_wait_one_record_is_enough"),
+    ("invalid-judged", "if row is None or game is None or not game[\"valid\"]:", "if row is None or game is None:",
+     "an_invalid_game_is_not_judged_and_keeps_its_findings"),
+    ("moved-stored", "row[\"signature\"] != load[\"signature\"]", "False", "an_answer_over_other_records_is_dropped"),
+    ("twice-reads-missing", "for kind, p in sorted(twice)] * 2", "for kind, p in sorted(twice)] * 0",
+     "two_records_of_one_player_are_not_read"),
+    ("on-the-loop", "await asyncio.to_thread(judge_load, load, rs, entries,", "judge_load(load, rs, entries,",
+     "the_judging_runs_off_the_event_loop"),
+    ("asked-every-round", "\"   AND (g.retry_at IS NULL OR g.retry_at <= now()) \"", "\"\"",
+     "a_game_out_of_time_waits_a_day_and_holds_up_no_other"),
+    ("asked-past-the-end", ASKED % "end", ASKED % "end + 60",
+     "no_time_left_judges_nothing"),
+    ("day-pass-scope", "VALUES ('game', 'mode', CAST(:mode AS varchar)", "VALUES ('sitting', 'mode', CAST(:mode AS varchar)",
+     "the_day_pass_leaves_a_pair_finding_alone"),
+    ("purged-judged", "\"                    AND e.lists_purged_at IS NOT NULL) \"",
+     "\"                    AND false) \"", "untied_records_go_and_tied_ones_lose_their_lists"),
+    ("untied-kept", "\"DELETE FROM team_evidence WHERE match_id IS NULL \"",
+     "\"DELETE FROM team_evidence WHERE false \"", "untied_records_go_and_tied_ones_lose_their_lists"),
+    ("step-raises", "        except Exception as e:                # noqa: BLE001 -- named, never raised",
+     "        except ZeroDivisionError as e:", "the_worker_step_never_raises"),
+]
+
+
+@pytest.mark.parametrize("name", sorted(CHECKS))
+def test_the_pass_holds(live, name):
+    CHECKS[name](World(live))
+
+
+@pytest.mark.parametrize("name,old,new,check", MUTANTS, ids=[m[0] for m in MUTANTS])
+def test_a_mutant_is_caught(live, monkeypatch, name, old, new, check):
+    source = _read(SOURCE)
+    assert source.count(old) == 1, "the mutant's text is not in the module exactly once"
+    CHECKS[check](World(live))                                       # green on the module itself
+    mutant = types.ModuleType("team_attach_mutant")
+    mutant.__file__ = SOURCE
+    exec(compile(source.replace(old, new), "team_attach_mutant.py", "exec", dont_inherit=True), mutant.__dict__)
+    monkeypatch.setattr(sys.modules[__name__], "ta", mutant)
+    with pytest.raises(AssertionError):
+        CHECKS[check](World(live))

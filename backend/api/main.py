@@ -43,7 +43,7 @@ import card_evidence as _cev
 import combat_evidence as _cbev, combat_player_events as _cpe
 import review_rules as _review_rules
 import identity_clock_evidence as _ice, team_evidence as _tev
-import conn_ranges as _conn_ranges, seen_play as _seen_play; import mode_evidence as _mode  # noqa: E702 (one line: main.py's line keys stay put)
+import conn_ranges as _conn_ranges, seen_play as _seen_play; import mode_evidence as _mode, team_attach as _tatt  # noqa: E702 (one line: main.py's line keys stay put)
 import build_manifest as _build_manifest   # standard library only: /health `build_manifest`
 import modlog as _modlog   # the moderator log's closed action list, labels and sentences (MODLOG-1)
 import discord_text as _dtext   # typed text in a Discord message the api composes (BOT-TEXT-ESCAPE-1)
@@ -5023,7 +5023,7 @@ async def review_worker_pass(session_factory, purge: bool):
     # The combat pass: the same published state, its own transactions per game.
     combat = await _cbev.games_pass(session_factory, state)
     combat_purged = await _cbev.purge_pass(session_factory) if purge else None
-    print(f"[COMBAT] games={combat} purge={combat_purged}", flush=True); await _mode.worker_step(session_factory, state, purge)  # noqa: E702 the 2v2 and FFA pass, last, and its purge: it never raises (one line: main.py's line keys stay put)
+    print(f"[COMBAT] games={combat} purge={combat_purged}", flush=True); await _mode.worker_step(session_factory, state, purge); await _tatt.worker_step(session_factory, state, purge)  # noqa: E702 the 2v2 and FFA pass, last, and its purge: it never raises (one line: main.py's line keys stay put)
     return state.word, games, sittings, purged
 
 

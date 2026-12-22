@@ -1295,6 +1295,8 @@ TEAM_READERS = {
     "COMBAT_SELF": ["team_pairs.py"],
     "COMBAT_SPLIT": ["team_pairs.py"],
     "OTHERS_MAX": ["team_pairs.py"],
+    "SWITCH": ["team_attach.py"],
+    "TEAM_KINDS": ["team_attach.py"],
 }
 
 

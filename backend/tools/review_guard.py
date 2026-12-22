@@ -128,7 +128,8 @@ API = "backend/api/"
 JUDGING = ("review_measures", "review_rules", "identity_clock_measures", "card_measures",
            "combat_measures")
 ROOTED = {"seat_evidence": None, "identity_clock_evidence": None, "card_evidence": None,
-          "combat_evidence": None, "mode_evidence": None, "main": ("review_worker_loop", "review_worker_pass",
+          "combat_evidence": None, "mode_evidence": None, "team_attach": None, "team_pairs": None,
+          "rule_pair": None, "team_evidence": None, "main": ("review_worker_loop", "review_worker_pass",
                                           "review_rules_refresh_loop", "_review_pass_line")}
 REVIEW_NAMES = {"rm", "rr", "_review_rules", "review_measures", "review_rules"}
 REVIEW_PARAMS = {"rs", "state", "ruleset"}
@@ -165,6 +166,12 @@ SELECTORS = frozenset({
     "sitting", "card", "core.card",
     # the 2v2 and FFA lane: the rule scope word and its two argument kinds
     "mode_sitting", "mode", "counter",
+    # the pair lane (team_attach, team_pairs): the two modes, whom a row is
+    # about, the state words of a record and of a game, a side's own fields
+    "2v2", "ffa", "owner", "partner", "given", "twice", "judged", "finding",
+    "not_attached", "not_recording", "left_early", "intake_off", "not_known",
+    "result", "end", "clock", "frame_bound", "owner_only", "meas_only", "self", "meas", "ph", "hd",
+    "card.hand", "card.pair", "card.record", "card.phase", "combat.block", "combat.refill",
     "sub", "unhonoured", "v", "validate", "window_days", "{", "}",
     # reached through followed bindings since fix pass 3 (the resolver now
     # sees a tuple's members): the public format's file names, the record's
@@ -247,6 +254,23 @@ PINNED = {
     ("seat_evidence", "BIG"): 10_000_000,
     # the modes whose findings may be posted: none (mode_evidence's text)
     ("mode_evidence", "MODE_POSTS"): (),
+    # the pair lane: the start-time rule of a 2v2 game, terms, time shares and sizes
+    ("team_attach", "START_APART_S"): 60,
+    ("team_attach", "GAME_DAYS"): 14,
+    ("team_attach", "LATE_WAIT_DAYS"): 7,
+    ("team_attach", "STEP_S"): 60,
+    ("team_attach", "PURGE_S"): 15,
+    ("team_attach", "GAME_S"): 20,
+    ("team_attach", "GAMES_PER_PASS"): 500,
+    ("team_attach", "LIST_ROWS_PER_PASS"): 5000,
+    ("team_attach", "ITEMS_MAX"): 20,
+    ("team_attach", "KEY_DIGITS"): 6,
+    ("team_attach", "ROOM_DAYS"): 1,
+    ("team_attach", "DETAILS_MAX_BYTES"): 4096,
+    ("team_attach", "FAULTS_KEPT"): 20,
+    ("team_attach", "MARGIN_S"): 300,
+    ("team_pairs", "PLAYERS_MAX"): 10,
+    ("team_pairs", "TURNED_LEAST"): 2,
     ("main", "REVIEW_PASS_S"): 600,
     ("main", "REVIEW_FIRST_PASS_S"): 90,
     ("main", "REVIEW_PURGE_EVERY_S"): 72000,

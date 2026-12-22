@@ -367,7 +367,8 @@ def test_no_statement_of_the_api_assigns_the_first_found_time():
         cols = assigned_columns(src).get("seat_evidence_findings") if "seat_evidence_findings" in src else None
         if cols:
             writers[name] = cols
-    assert set(writers) == {"seat_evidence.py", "card_evidence.py", "combat_evidence.py", "mode_evidence.py"}, sorted(writers)
+    assert set(writers) == {"seat_evidence.py", "card_evidence.py", "combat_evidence.py", "mode_evidence.py",
+                            "team_attach.py"}, sorted(writers)
     assert not [n for n, cols in writers.items() if "first_found_at" in cols], writers
     assert all({"computed_at", "changed_at"} <= cols for cols in writers.values()), writers
     # control: the reading sees the column where a statement assigns it
