@@ -77,6 +77,7 @@ def test_the_state_is_the_first_one_whose_fact_is_stored(over, want):
 
 
 WINDOW, MODE = "card win s|a|b|c|2026-01-19", "mode 2v2|p|2026-01-19"
+PAIR = "pair 2v2|g|combat|p"
 
 
 @pytest.mark.parametrize("flag,finding,key,found,unfound", [
@@ -107,6 +108,7 @@ WINDOW, MODE = "card win s|a|b|c|2026-01-19", "mode 2v2|p|2026-01-19"
     # the key names the player
     (_ev(), _ev(n=7), WINDOW, True, True),
     (_ev(), _ev(n=7), MODE, True, True),
+    (_ev(), _ev(n=7), PAIR, True, True),
     # what cannot be read
     (None, _ev(LO), None, False, False), ([], _ev(LO), None, False, False), ({}, {}, None, False, True),
     ({"items": [1]}, _ev(LO), None, False, False),

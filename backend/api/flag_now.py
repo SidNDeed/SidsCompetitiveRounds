@@ -130,7 +130,7 @@ def _fn_names(doc):
 
 def _fn_key_names(dedup_key) -> bool:
     """Whether the finding's key itself names its one player."""
-    return dedup_key.startswith("mode ") or _fn_se.window_player(dedup_key) is not None
+    return dedup_key.startswith(("mode ", "pair ")) or _fn_se.window_player(dedup_key) is not None
 
 
 def _fn_found_covers(row) -> bool:
