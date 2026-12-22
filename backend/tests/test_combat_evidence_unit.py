@@ -3051,3 +3051,93 @@ def test_the_seat_purge_leaves_the_combat_findings_to_this_lane():
     assert ours.count("seat_evidence_findings") == 1
     assert ce.AGG_RETENTION_DAYS == ce._sev.FINDING_RETENTION_DAYS
     assert "domain 'combat'" in ce.purge_pass.__doc__
+
+
+# -- the stored record's check list, held to the layout key by key --------------------------------------
+
+def _handed_checks(rec, monkeypatch):
+    """What combat_record_fault hands the shared stored-shape check for `rec`: (checks, rules)."""
+    got = []
+
+    def take(_rec, checks, *, optional=(), purged=(), fill=None, rules=None):
+        got.append((checks, rules))
+    with monkeypatch.context() as mp:
+        mp.setattr(ce._sev, "stored_fault", take)
+        assert ce.combat_record_fault(rec) is None
+    ((checks, rules),) = got
+    return checks, rules
+
+
+def _outcome(call, *a):
+    try:
+        return bool(call(*a))
+    except Exception as e:                    # noqa: BLE001 -- the outcome under comparison
+        return type(e)
+
+
+@pytest.mark.parametrize("amend", [False, True], ids=["legacy", "amended"])
+def test_the_stored_check_list_is_the_layouts_checks_for_every_key(monkeypatch, amend):
+    """combat_record_fault's list holds one check per key of KEYS in order, then, only for an amended record,
+    one per amendment key; every check answers as the layout's own check does over the same value, an omit
+    object read as a set."""
+    rec = fx.amend(fx.empty_record()) if amend else fx.empty_record()
+    assert cm.amended(rec) is amend
+    checks, _rules = _handed_checks(rec, monkeypatch)
+    assert [k for k, _c in checks] == list(cm.KEYS) + (list(cm.A1_KEYS) if amend else [])
+    omit_keys = [k for k, spec in cm.W["spec"] if spec[0] == "omit"]
+    assert omit_keys == ["omit"] and len(checks) == len(set(k for k, _c in checks))
+    for k, check in checks:
+        own = rec[k]
+        assert _outcome(check, own) is True, k
+        if k in omit_keys:
+            turned = {x: own[x] for x in reversed(list(own))}
+            assert list(turned) != list(own) and _outcome(cm.check_field, k, turned, amend) is False
+            assert _outcome(check, turned) is True             # the set of keys decides, not their order
+            assert _outcome(check, {x: own[x] for x in list(own)[1:]}) is False
+        for v in (own, None, 7, -1, 63, 10 ** 12, "x", "", [], {}, [7], [None], True):
+            want = _outcome(cm.check_amended_field, k, v) if k in cm.A1_KEYS else _outcome(cm.check_field, k, v, amend)
+            assert _outcome(check, v) == want, (k, v)
+        # the caps value says whether the amendment's keys belong: without it the first of them is the fault
+        named = cm.A1_KEYS[0] if amend and k == "caps" else k
+        assert ce.combat_record_fault(dict(rec, **{k: "x"})) == named
+        assert ce.combat_record_fault({x: v for x, v in rec.items() if x != k}) == named
+
+
+def test_the_amendments_keys_belong_to_an_amended_record_alone():
+    legacy, amended = fx.empty_record(), fx.amend(fx.empty_record())
+    assert ce.combat_record_fault(legacy) is None and ce.combat_record_fault(amended) is None
+    for k in cm.A1_KEYS:
+        assert ce.combat_record_fault(dict(legacy, **{k: amended[k]})) == k
+
+
+def test_a_section_without_its_needed_section_is_a_fault_of_an_amended_record_only(monkeypatch):
+    """The cross-field rule: with the amendment every (section, needs) of the layout is refused when claimed
+    alone and accepted with its need; without the amendment the rule asks nothing."""
+    bits = cm.W["caps"]
+    amended, legacy = fx.amend(fx.empty_record()), fx.empty_record()
+    _checks, on = _handed_checks(amended, monkeypatch)
+    _checks, off = _handed_checks(legacy, monkeypatch)
+    assert len(cm.A1_REQUIRES) == 2
+    for section, needs in cm.A1_REQUIRES:
+        alone = cm.CAPS_AMEND | bits[section]
+        with pytest.raises(cm.Refusal, match="caps.%s_without_%s" % (section, needs)):
+            on(dict(amended, caps=alone))
+        assert ce.combat_record_fault(dict(amended, caps=alone)) == "rules"
+        assert on(dict(amended, caps=alone | bits[needs])) is None
+        assert ce.combat_record_fault(dict(amended, caps=alone | bits[needs])) is None
+        assert off(dict(legacy, caps=bits[section])) is None
+        assert ce.combat_record_fault(dict(legacy, caps=bits[section])) is None
+    assert on(dict(amended, caps=cm.CAPS_AMEND)) is None       # neither section claimed
+
+
+def test_an_amended_record_that_claims_both_sections_without_push_is_a_fault():
+    """The section's bit is asked for alone, whatever else the caps claim: chain and death together, without
+    push, are refused as each is by itself."""
+    bits, rec = cm.W["caps"], fx.amend(fx.empty_record())
+    both = cm.CAPS_AMEND | bits["chain"] | bits["death"]
+    assert both == 44
+    assert ce.combat_record_fault(dict(rec, caps=both)) == "rules"
+    for more in (cm.CAPS_RX, bits["vchg"], cm.CAPS_RX | bits["vchg"]):
+        for claimed in (both, cm.CAPS_AMEND | bits["chain"], cm.CAPS_AMEND | bits["death"]):
+            assert ce.combat_record_fault(dict(rec, caps=claimed | more)) == "rules", claimed | more
+            assert ce.combat_record_fault(dict(rec, caps=claimed | more | bits["push"])) is None, claimed | more

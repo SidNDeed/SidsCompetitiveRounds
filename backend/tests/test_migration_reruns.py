@@ -358,6 +358,23 @@ def _435_prereq():
         " VALUES ('%s', '76561199000000435', 'Seat');" % ids.pop())
 
 
+def _448_prereq():
+    """admin_users, admin_actions (with 420's two columns) and players, with one
+    players row of the account 448 enters (read from 448, never typed here)."""
+    s448 = (SQL_DIR / "448_admin_roster_test_account.sql").read_text(encoding="utf-8")
+    sids = set(re.findall(r"p\.steam_id = '(\d{17})'", s448))
+    assert len(sids) == 1, sids
+    return (
+        "CREATE TABLE admin_users (steam_id TEXT PRIMARY KEY, granted_by_steam_id TEXT,"
+        " granted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), notes TEXT);\n"
+        "CREATE TABLE admin_actions (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), admin_steam_id TEXT NOT NULL,"
+        " action TEXT NOT NULL, target_steam_id TEXT, target_match_id UUID, target_series_id UUID, details JSONB,"
+        " created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), affected_steam_ids TEXT[], reason TEXT);\n"
+        "CREATE TABLE players (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), steam_id VARCHAR(20) NOT NULL UNIQUE,"
+        " display_name VARCHAR(64) NOT NULL, deleted_at TIMESTAMPTZ);\n"
+        "INSERT INTO players (steam_id, display_name) VALUES ('%s', 'Seat');" % sids.pop())
+
+
 PREREQ = {
     "331": """
         CREATE TABLE players (
@@ -595,6 +612,9 @@ PREREQ = {
     "440": ("CREATE TABLE players (id UUID PRIMARY KEY);\n"
             "CREATE TABLE runtime_settings (key VARCHAR(64) PRIMARY KEY, value TEXT NOT NULL,"
             " updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW());"),
+    # 448 enters one more, by its account number, and appends its log row: the
+    # account is read from 448, so the first run writes both rows.
+    "448": _448_prereq(),
 }
 
 # The tables whose CONTENT this file is responsible for. Fingerprinted
@@ -628,6 +648,7 @@ TABLES = {
     "434": ("pc_trades", "pc_trade_gold_pauses", "pc_trade_review_marks", "pc_trade_review_params"),
     "435": ("admin_users", "players"),
     "440": ("team_evidence", "team_evidence_others", "runtime_settings"),
+    "448": ("admin_users", "admin_actions", "players"),
 }
 
 MIGRATION_FILES = {
@@ -657,6 +678,7 @@ MIGRATION_FILES = {
     "434": "434_pc_trade_gold.sql",
     "435": "435_admin_roster_grant.sql",
     "440": "440_team_evidence.sql",
+    "448": "448_admin_roster_test_account.sql",
 }
 
 
@@ -823,7 +845,7 @@ async def _apply_twice(number, *, between=None, prereq_extra="", cleanup=None):
 
 @pytest.mark.parametrize("number", ["331", "332", "333", "336", "337", "365", "366", "377", "391", "396",
                                     "397", "398", "399", "401", "415", "416", "419", "421", "426", "427", "431", "432",
-                                    "434", "435", "440"])
+                                    "434", "435", "440", "448"])
 def test_a_second_run_writes_no_row(number):
     """Applied twice, back to back, on the state the first run left."""
     applied = _run(_apply_twice(number))
@@ -837,7 +859,7 @@ def test_a_second_run_writes_no_row(number):
 
 @pytest.mark.parametrize("number", ["331", "332", "333", "336", "337", "365", "366", "377", "391", "396",
                                     "397", "398", "399", "401", "415", "416", "419", "421", "426", "427", "431", "432",
-                                    "434", "435", "440"])
+                                    "434", "435", "440", "448"])
 def test_a_second_run_leaves_every_row_byte_identical(number):
     """The value half of the bar, stated separately so a failure says which
     of the two properties broke."""
@@ -852,7 +874,7 @@ def test_a_second_run_leaves_every_row_byte_identical(number):
 
 @pytest.mark.parametrize("number", ["331", "332", "333", "336", "337", "365", "366", "377", "391", "396",
                                     "397", "398", "399", "401", "410", "415", "416", "419", "421", "426", "427", "431", "432",
-                                    "434", "435", "440"])
+                                    "434", "435", "440", "448"])
 def test_a_second_run_replaces_no_constraint_or_index(number):
     """OIDs, not definitions. A dropped-and-recreated constraint has the same
     definition, a new OID, and cost an ACCESS EXCLUSIVE lock plus a validating
@@ -873,7 +895,7 @@ def test_a_second_run_replaces_no_constraint_or_index(number):
 
 @pytest.mark.parametrize("number", ["331", "332", "333", "336", "337", "365", "366", "377", "391", "396",
                                     "397", "398", "399", "401", "410", "415", "416", "419", "421", "426", "427", "431", "432",
-                                    "434", "435", "440"])
+                                    "434", "435", "440", "448"])
 def test_a_second_run_removes_no_relation_from_the_database(number):
     """THE THIRD MEASUREMENT, AND THE ONE THE OTHER TWO CANNOT MAKE.
 

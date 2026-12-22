@@ -1599,6 +1599,12 @@ class HealthResponse(BaseModel):
     # edge). Build identity only. A code constant, equal on both roles by
     # construction; probed by the release train alone (#306). No default.
     storable_text_build: int
+    # cheat_tab_build: release-train verification plumbing, not a design
+    # mechanism (main._CHEAT_TAB_BUILD; 1 = this build serves the mod's Cheats
+    # tab: six admin-signed reads under /api/v1/admin/cheat-tab/). Build
+    # identity only. A code constant, equal on both roles by construction;
+    # probed by the release train alone (#306). No default.
+    cheat_tab_build: int
     # team_evidence_build: release-train verification plumbing, not a design
     # mechanism (main._TEAM_EVIDENCE_BUILD; 1 = this build has the five
     # team-game evidence routes; whether they store is the runtime switch

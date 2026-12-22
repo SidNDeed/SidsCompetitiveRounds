@@ -1481,11 +1481,17 @@ def test_census_complete_layer_frozen_whole():
         # MOTION_SIZE_FROZEN (COSMETIC-ANIM-1, Q3 ruled (a)): the one complete constructed form of main.py
         # pc_face_motion_atlas, the atlas key's call over two key builders that read nothing else.
         (fz.MOTION_SIZE_FROZEN, fz.MOTION_SIZE_COUNT, 0, 1),
+        # CHEAT_TAB_FROZEN (the Cheats tab's server side): ten complete forms of the four evidence modules, seven
+        # constructed and three alias; each one's judgement stands beside it in ro_census_frozen.py.
+        (fz.CHEAT_TAB_FROZEN, fz.CHEAT_TAB_COUNT, 0, 10),
     ]
     assert {f[0] for v in fz.ALT_BAN_STEAM_FROZEN.values() for f in v} == {"dsntext"}
     assert set(fz.ALT_BAN_STEAM_FROZEN) == {"api/main.py"}
     assert {f[0] for v in fz.MOTION_SIZE_FROZEN.values() for f in v} == {"constructed"}
     assert set(fz.MOTION_SIZE_FROZEN) == {"api/main.py#complete"}
+    assert {f[0] for v in fz.CHEAT_TAB_FROZEN.values() for f in v} == {"alias", "constructed"}
+    assert set(fz.CHEAT_TAB_FROZEN) == {"api/%s.py#complete" % m for m in (
+        "card_evidence", "combat_evidence", "identity_clock_evidence", "seat_evidence")}
     for block, count, n_coarse, n_complete in BOTH_LAYER_BLOCKS:
         b_coarse = {k: v for k, v in block.items() if not k.endswith(ro_census.COMPLETE)}
         b_complete = {k: v for k, v in block.items() if k.endswith(ro_census.COMPLETE)}

@@ -287,6 +287,12 @@ def run(coro):
     return asyncio.run(coro)
 
 
+def _has_rule_line(lines, head):
+    """A counted rule's line: `head` and then its inputs field (the field's
+    own counts are held by test_review_calibrate_measures.py)."""
+    return any(re.fullmatch(re.escape(head) + r" inputs=\d+", ln) for ln in lines)
+
+
 # -- the counting core ----------------------------------------------------------------------
 
 def test_each_rule_is_counted_alone_over_the_planted_games(planted):
@@ -298,7 +304,8 @@ def test_each_rule_is_counted_alone_over_the_planted_games(planted):
     assert got[ID_RAISE] == (3, 0, 1)
     assert got[ID_IDB] == (2, 1, 0)
     assert got[ID_CMB] == (2, 1, 0)
-    assert ID_GAME not in got and tally.uncounted == 1
+    # the game rule is counted in the seat domain, which this fake gives no game
+    assert got[ID_GAME] == (0, 0, 0) and tally.uncounted == 0
 
 
 def test_the_full_ruleset_would_change_the_counts(planted, monkeypatch):
@@ -350,8 +357,8 @@ def test_fired_counts_a_note_rule_and_each_rule_line_names_its_class(tmp_path):
     tally = run(rc.calibrate_walk(rs, FakeFetch(planted_items())))
     assert counts(tally)[ID_DUP] == (3, 1, 0) and counts(tally)[ID_HELD] == (3, 1, 0)
     lines = rc.calibrate_render(tally)
-    assert "rule %s scope=card class=note evaluated=3 fired=1 errors=0" % ID_DUP in lines
-    assert "rule %s scope=card class=flag evaluated=3 fired=1 errors=0" % ID_HELD in lines
+    assert _has_rule_line(lines, "rule %s scope=card class=note evaluated=3 fired=1 errors=0" % ID_DUP)
+    assert _has_rule_line(lines, "rule %s scope=card class=flag evaluated=3 fired=1 errors=0" % ID_HELD)
 
 
 def test_the_one_rule_copy_holds_only_that_rule_and_leaves_the_ruleset_alone(planted):
@@ -373,12 +380,16 @@ def test_skipped_games_are_counted_by_word_and_never_as_walked(planted):
     assert "domain card walked=3 windows=1 skipped=2 nomatch=1 purged=1" in lines
     assert "domain identity walked=2 skipped=1 unnamed=1" in lines
     assert "domain combat walked=2 skipped=0" in lines
-    assert "rule %s scope=card class=flag evaluated=3 fired=0 errors=1" % ID_RAISE in lines
-    assert "ambiguous (tied earliest match, not counted): card 0, identity 0, combat 0" in lines
-    assert "game and sitting rules not counted: 1" in lines
+    assert "domain seat walked=0 skipped=0" in lines
+    assert _has_rule_line(lines, "rule %s scope=card class=flag evaluated=3 fired=0 errors=1" % ID_RAISE)
+    assert "ambiguous (tied earliest match, not counted): card 0, identity 0, combat 0, seat 0" in lines
+    assert "sitting rules read 0 of 0" in lines
+    assert "rules not counted: 0" in lines
 
 
-REPORT_FIXED = 1 + 1 + len(rc.DOMAINS) + 1 + 1 + 1   # summary, fired line, domains, ambiguous, uncounted, end
+# summary, snapshots, fired line, domains, ambiguous, sitting rules read, not counted,
+# the measures head, end
+REPORT_FIXED = 1 + 1 + 1 + 4 + 1 + 1 + 1 + 1 + 1      # four domains: card, identity, combat, seat
 
 
 def test_the_report_ends_with_its_end_line_once_and_the_count_lines_are_unchanged(planted):
@@ -389,13 +400,17 @@ def test_the_report_ends_with_its_end_line_once_and_the_count_lines_are_unchange
     tally = run(rc.calibrate_walk(rs, FakeFetch(planted_items())))
     lines = rc.calibrate_render(tally)
     assert _tail(lines) == "report end" and lines.count("report end") < 2
-    assert len(lines) == REPORT_FIXED + len(tally.rules)
-    assert lines[0] == ("run whole: games read 10 of 10 (card 5 of 5, identity 3 of 3, "
-                        "combat 2 of 2)")
-    assert lines[1] == "fired counts flag and note rules alike; each rule line names its class"
-    assert [ln.split()[1] for ln in lines[2:2 + len(tally.rules)]] == [r.id for r in tally.rules]
-    assert lines[-3].startswith("ambiguous (tied earliest match, not counted): ")
-    assert lines[-2] == "game and sitting rules not counted: 1"
+    assert len(lines) == REPORT_FIXED + len(tally.rules) + len(tally.spread)
+    assert lines[0] == ("run whole: games read 10 (card 5, identity 3, combat 2, seat 0); "
+                        "start count 10 (card 5, identity 3, combat 2, seat 0)")
+    assert lines[1] == "snapshots: anchor unknown, snapshots 0, longest 0.0 s"
+    assert lines[2] == "fired counts flag and note rules alike; each rule line names its class"
+    assert [ln.split()[1] for ln in lines[3:3 + len(tally.rules)]] == [r.id for r in tally.rules]
+    m = -2 - len(tally.spread)                     # the measures head (test_review_calibrate_measures.py)
+    assert lines[m] == "measures: %d" % len(tally.spread)
+    assert lines[m - 3].startswith("ambiguous (tied earliest match, not counted): ")
+    assert lines[m - 2] == "sitting rules read 0 of 0"
+    assert lines[m - 1] == "rules not counted: 0"
 
 
 class _Writes:
@@ -446,10 +461,11 @@ def test_a_cancelled_selection_reads_unknown_and_keeps_the_finished_totals(plant
     fetch = FakeFetch(planted_items(), hang="identity")
     run(rc.bounded(rc.calibrate_walk(rs, fetch, tally=tally), tally, time.monotonic() + 0.3))
     assert tally.cut == "deadline"
-    assert tally.totals == {"card": 5, "identity": None, "combat": None}
+    assert tally.totals == {"card": 5, "identity": None, "combat": None, "seat": None}
     head = rc.calibrate_render(tally)[0]
-    assert head.startswith("run cut (deadline): games read 0 of unknown (card 0 of 5, "
-                           "identity 0 of unknown, combat 0 of unknown); "), head
+    assert head.startswith("run cut (deadline): games read 0 (card 0, identity 0, combat 0, seat 0); "
+                           "start count unknown (card 5, identity unknown, combat unknown, "
+                           "seat unknown); "), head
 
 
 # -- the card windows -----------------------------------------------------------------------
@@ -773,10 +789,11 @@ def shape_faults(sql):
 
 def tool_statements():
     """Every SQL text the tool's module holds."""
-    out = [rc._GAMES_SQL.format(t=t) for t in rc._TABLES.values()]
+    out = [rc.calib_page_sql(d, after) for d in rc._TABLES for after in (False, True)]
+    out += [rc.calib_count_sql(d) for d in rc._TABLES]
     out += [rc._CARD_ROWS.text, rc._CARD_MATCH.text, rc._ICE_ROWS.text, rc._ICE_MATCH.text,
             rc._COMBAT_ROWS.text, rc._COMBAT_MATCH.text, rc._AT_SQL, rc._NOW_SQL]
-    out += [rc.cohort_sql(d) for d in rc.DOMAINS]
+    out += [rc.cohort_sql(d) for d in rc.COHORT_DOMAINS]
     return out
 
 
@@ -948,12 +965,19 @@ class RecordingSession:
     def _answer(self, sql, b):
         if sql == rc._NOW_SQL:
             return [{"now": self.now}]
+        if sql.startswith("SELECT count(*) AS n FROM ( SELECT DISTINCT"):
+            assert set(b) == {"t0", "cut"} and b["t0"] == self.now
+            return [{"n": 0 if " seat_evidence e " in sql else 1}]
         if sql.startswith("WITH cand AS") and "CAST(:cut AS timestamptz)" in sql:
             table = sql.split(" FROM ", 1)[1].split()[0]
             key, mid = {"card_evidence": (KEY_C, MATCH_C),
                         "identity_clock_evidence": (KEY_I, MATCH_I),
-                        "combat_evidence": (KEY_B, MATCH_B)}[table]
-            assert set(b) == {"cut", "lag"}
+                        "combat_evidence": (KEY_B, MATCH_B),
+                        "seat_evidence": (None, None)}[table]
+            # one page: the first (no key before it), bounded, pinned to the anchor
+            assert set(b) == {"t0", "cut", "lag", "n"} and b["t0"] == self.now and b["n"] >= 1
+            if key is None:
+                return []
             return [{"k": key, "lo": LO, "hi": HI, "mid": mid, "recent": True, "tied": False}]
         if "FROM card_evidence WHERE" in sql:
             assert b["k"] == KEY_C
@@ -1004,14 +1028,18 @@ def test_every_statement_the_walk_sends_is_an_approved_shape_and_it_ends_with_a_
     tally = run(rc.walk_db(rs, lambda: sess, 41))
     printed = capsys.readouterr()
     sqls = [s for s, _b in sess.log]
-    assert sqls[-1] == "ROLLBACK" and sqls.count("ROLLBACK") == 1 and "COMMIT" not in sqls
+    # short snapshots: the anchor, one total and one page per domain, each its own transaction
+    assert sqls[-1] == "ROLLBACK" and sqls.count("ROLLBACK") == tally.snapshots and "COMMIT" not in sqls
+    assert tally.snapshots == 9                 # the anchor, then four start counts and four pages
     bad = [(s[:80], shape_faults(s)) for s in sqls if shape_faults(s)]
     assert bad == [], bad
     # every domain was read through to evaluation
+    # (the fake's seat selection is empty: the seat domain has its own test file)
     assert {d: v["walked"] for d, v in tally.domains.items()} == {"card": 1, "identity": 1,
-                                                                    "combat": 1}
+                                                                    "combat": 1, "seat": 0}
     selections = [b for s, b in sess.log if s.startswith("WITH cand AS")]
-    assert len(selections) == 3 and all(b["cut"] == NOW_AT - timedelta(days=41) for b in selections)
+    assert len(selections) == 4                 # one page each: card, identity, combat, seat
+    assert all(b["cut"] == NOW_AT - timedelta(days=41) for b in selections)
     assert counts(tally)[ID_CMB] == (1, 1, 0)
     out = "\n".join(rc.calibrate_render(tally) + [printed.out, printed.err])
     for ident in (KEY_C, KEY_I, KEY_B, ROOM_C, ROOM_I, ROOM_B, LO, HI, MATCH_C, MATCH_I, MATCH_B,
@@ -1055,13 +1083,14 @@ def test_a_game_whose_earliest_eligible_matches_tie_is_counted_ambiguous_and_now
             return rows
     sess = S()
     tally = run(rc.walk_db(rs, lambda: sess, 41))
-    assert tally.ambiguous == {"card": 1, "identity": 0, "combat": 0}
+    assert tally.ambiguous == {"card": 1, "identity": 0, "combat": 0, "seat": 0}
     assert tally.domains["card"] == {"walked": 0, "skipped": {}}
     assert counts(tally)[ID_DUP] == (0, 0, 0)
     assert not any("FROM card_evidence WHERE" in s for s, _b in sess.log)
     lines = rc.calibrate_render(tally)
-    assert "ambiguous (tied earliest match, not counted): card 1, identity 0, combat 0" in lines
-    assert lines[0].startswith("run whole: games read 3 of 3 (card 1 of 1, ")
+    assert "ambiguous (tied earliest match, not counted): card 1, identity 0, combat 0, seat 0" in lines
+    assert lines[0] == ("run whole: games read 3 (card 1, identity 1, combat 1, seat 0); "
+                        "start count 3 (card 1, identity 1, combat 1, seat 0)"), lines[0]
 
 
 def test_a_tied_game_outside_the_window_is_counted_outside_and_not_ambiguous(planted):
@@ -1085,13 +1114,14 @@ def test_a_tied_game_outside_the_window_is_counted_outside_and_not_ambiguous(pla
     sess = S()
     tally = run(rc.walk_db(rs, lambda: sess, 41))
     assert tally.domains["card"] == {"walked": 0, "skipped": {"outside": 1}}
-    assert tally.ambiguous == {"card": 0, "identity": 0, "combat": 0}
+    assert tally.ambiguous == {"card": 0, "identity": 0, "combat": 0, "seat": 0}
     for d in rc.DOMAINS:
         v = tally.domains[d]
         assert v["walked"] + sum(v["skipped"].values()) + tally.ambiguous[d] == tally.totals[d]
     lines = rc.calibrate_render(tally)
-    assert "ambiguous (tied earliest match, not counted): card 0, identity 0, combat 0" in lines
-    assert lines[0].startswith("run whole: games read 3 of 3 (card 1 of 1, ")
+    assert "ambiguous (tied earliest match, not counted): card 0, identity 0, combat 0, seat 0" in lines
+    assert lines[0] == ("run whole: games read 3 (card 1, identity 1, combat 1, seat 0); "
+                        "start count 3 (card 1, identity 1, combat 1, seat 0)"), lines[0]
     doc = " ".join(rc.__doc__.split())
     assert ("A read game whose canonical match ended at or before the cutoff is counted as "
             "`outside`, tied or not.") in doc
@@ -1103,7 +1133,8 @@ def test_the_selection_states_the_tie_and_a_total_order_in_its_statement():
     """[10]: the canonical pick orders by the match id after the end time
     (one result under every plan) and the statement returns whether the
     earliest end is shared; the cohort's statement the same."""
-    for sql in [rc._GAMES_SQL.format(t="card_evidence"), rc.cohort_sql("card")]:
+    for sql in [rc.calib_page_sql("card", False), rc.calib_page_sql("card", True),
+                rc.cohort_sql("card")]:
         flat = " ".join(sql.split())
         assert "ORDER BY x.k, x.lo, x.hi, x.ended, x.mid" in flat
         assert "AND y.ended = x.ended) AS ties" in flat
@@ -1123,16 +1154,18 @@ def test_the_days_cutoff_is_computed_in_utc_and_bound_as_a_time_stamp_with_zone(
     sess.now = now
     run(rc.walk_db(rs, lambda: sess, 1))
     cuts = [b["cut"] for s, b in sess.log if s.startswith("WITH cand AS")]
-    assert cuts == [datetime(2026, 3, 7, 12, 0, tzinfo=timezone.utc)] * 3
+    assert cuts == [datetime(2026, 3, 7, 12, 0, tzinfo=timezone.utc)] * 4     # one page per domain
     assert all(c.utcoffset() == timedelta(0) for c in cuts)
-    for sql in [rc._GAMES_SQL.format(t="card_evidence")] + [rc.cohort_sql(d) for d in rc.DOMAINS]:
+    for sql in ([rc.calib_page_sql("card", False), rc.calib_count_sql("card")]
+                + [rc.cohort_sql(d) for d in rc.COHORT_DOMAINS]):
         assert "make_interval(days" not in sql and "CAST(:cut AS timestamptz)" in sql
 
 
 def test_a_purged_record_is_skipped_by_its_own_word(planted):
     _path, rs = planted
     sess = RecordingSession()
-    sess.card_rec = {k: v for k, v in sess.card_rec.items() if k != ce.LIST_KEYS[0]}
+    # the retention purge takes every list together (one list gone alone is outside the stored shape)
+    sess.card_rec = {k: v for k, v in sess.card_rec.items() if k not in ce.LIST_KEYS}
     tally = run(rc.walk_db(rs, lambda: sess, 41))
     assert tally.domains["card"] == {"walked": 0, "skipped": {"purged": 1}}
 
@@ -1326,7 +1359,10 @@ def test_a_disposal_that_swallows_its_cancellation_is_abandoned_after_the_close_
     assert eng.cancelled == 1, eng.cancelled
 
 
-_RAISES_OUTSIDE_THE_CENSUS = ("utc_cutoff", "bounded")
+# ru U34 U35: _calib_rows raises _CalibUnreadable for one game; _calib_read_one, its only caller's wrapper, turns it
+# into that game's `unreadable` skip, so it never leaves the walk and names no failure word
+# rv V29: _calib_readable's raise is caught per game; rv V17: _on_term's raise is caught by _put
+_RAISES_OUTSIDE_THE_CENSUS = ("utc_cutoff", "bounded", "_calib_readable", "_on_term")
 
 
 def _raise_places(tree):
@@ -1471,13 +1507,14 @@ def test_the_outer_bound_leaves_room_for_the_tools_own_slack():
 
 # -- the bounded run ------------------------------------------------------------------------
 
-CUT_HEAD = ("run cut (deadline): games read 4 of 10 (card 4 of 5, identity 0 of 3, combat 0 of 2); "
+CUT_HEAD = ("run cut (deadline): games read 4 (card 4, identity 0, combat 0, seat 0); "
+            "start count 10 (card 5, identity 3, combat 2, seat 0); "
             "card windows evaluated 0 of none rebuilt; every count below covers only what was read")
 
 
 def _reads_as_whole(line):
-    return line.startswith(("run whole", "rule ", "domain ", "game and sitting", "fired ",
-                            "ambiguous "))
+    return line.startswith(("run whole", "rule ", "domain ", "rules not counted", "fired ",
+                            "ambiguous ", "snapshots", "sitting rules read", "measure"))
 
 
 def test_a_run_its_deadline_ends_says_it_was_cut_and_no_count_reads_as_whole(planted):
@@ -1489,10 +1526,10 @@ def test_a_run_its_deadline_ends_says_it_was_cut_and_no_count_reads_as_whole(pla
     assert tally.domains["identity"]["walked"] == tally.domains["combat"]["walked"] == 0
     lines = rc.calibrate_render(tally)
     assert lines[0] == CUT_HEAD
-    assert len(lines) == REPORT_FIXED + len(tally.rules)
+    assert len(lines) == REPORT_FIXED + len(tally.rules) + len(tally.spread)
     assert all(line.startswith("cut ") for line in _middle(lines)) and _tail(lines) == "report end"
     assert not any(_reads_as_whole(line) for line in lines)
-    assert "cut rule %s scope=card class=flag evaluated=3 fired=1 errors=0" % ID_DUP in lines
+    assert _has_rule_line(lines, "cut rule %s scope=card class=flag evaluated=3 fired=1 errors=0" % ID_DUP)
     assert "cut domain card walked=3 windows=0 skipped=1 nomatch=1" in lines
 
 
@@ -1503,8 +1540,8 @@ def test_a_run_its_deadline_does_not_reach_reads_every_game_and_says_whole(plant
     tally = run(rc.calibrate_walk(rs, fetch, deadline_at=10 ** 6, clock=lambda: fetch.now))
     lines = rc.calibrate_render(tally)
     assert tally.cut is None and fetch.closed == list(rc.DOMAINS)
-    assert lines[0] == ("run whole: games read 10 of 10 (card 5 of 5, identity 3 of 3, "
-                        "combat 2 of 2)")
+    assert lines[0] == ("run whole: games read 10 (card 5, identity 3, combat 2, seat 0); "
+                        "start count 10 (card 5, identity 3, combat 2, seat 0)")
     assert not any(line.startswith("cut") for line in lines)
 
 
@@ -1536,6 +1573,83 @@ def test_a_deadline_inside_the_window_rebuild_says_none_rebuilt(planted):
     assert "card windows evaluated 0 of none rebuilt" in rc.calibrate_render(tally)[0]
 
 
+@pytest.mark.parametrize("last, cut", [(1, "deadline"), (0, None)], ids=["past", "control"])
+def test_r1_45_the_last_card_window_evaluated_past_the_deadline_cuts_the_run(planted, last, cut):
+    """r1 line 45, the window sibling: the rebuild reads the clock six times,
+    the evaluation once before each of the four windows (all before the
+    deadline); the clock then reads `last`: 1 means the fourth window's
+    evaluation ran past the deadline, so the run is cut, never whole (every
+    window evaluated is still counted). Control: 0, the run is whole."""
+    _path, rs = planted
+    tally = rc.Tally(rs)
+    for _kind, payload in window_items()["card"]:
+        tally.game("card", payload)
+    ticks = iter([0] * 6 + [0] * 4 + [last])
+    tally.finish(deadline_at=1, clock=lambda: next(ticks))
+    assert (tally.windows, tally.windows_total, tally.cut) == (4, 4, cut)
+    assert counts(tally)[ID_WIN][0] == 4
+    head = rc.calibrate_render(tally)[0]
+    if cut:
+        assert head.startswith("run cut (deadline): ") and "card windows evaluated 4 of 4" in head, head
+    else:
+        assert head.startswith("run whole: "), head
+
+
+class _CohortEngine:
+    async def dispose(self):
+        pass
+
+
+class _CohortSession:
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    async def rollback(self):
+        pass
+
+
+@pytest.mark.parametrize("hold, whole", [(0.6, False), (0.0, True)], ids=["past", "control"])
+def test_r1_45_a_cohort_whose_processing_ends_past_the_deadline_is_not_reported(monkeypatch, hold, whole):
+    """r1 line 45, the cohort sibling: the cohort's read returns only after
+    `hold` seconds of work that does not await (the timer cannot cancel it)
+    against a deadline 0.3 s away. Past the deadline the run is cut (no
+    result, so no cohort is reported as whole); control: the result."""
+    monkeypatch.setattr(rc, "calibrate_session_factory",
+                        lambda d, **k: (_CohortEngine(), lambda: _CohortSession()))
+    got_t = ("2026-03-08T12:00:00Z", {"card": [], "identity": [], "combat": []},
+             {"card": 0, "identity": 0, "combat": 0})
+
+    async def slow_read(db, days, at=None, rev=None):
+        time.sleep(hold)                       # work that does not await
+        return got_t
+    monkeypatch.setattr(rc, "read_cohort", slow_read)
+    monkeypatch.setitem(rc._STOP, "word", None)
+    got = rc._run_loop(rc._run_cohort(5, time.monotonic() + 0.3))
+    assert got == (got_t if whole else None)
+
+
+def test_r1_47_the_games_read_come_from_the_pages_and_the_start_count_is_named_as_such(planted):
+    """r1 line 47: the start count is a statement of its own snapshot; a game
+    committed after it can be on a page. A walk whose start count says 0
+    games and whose pages hold one reads one game: the summary states the
+    games read from the pages and names the other figure the start count,
+    so no whole run reads `1 of 0`."""
+    _path, rs = planted
+
+    class F(FakeFetch):
+        async def total(self, domain):
+            return 0
+
+    tally = run(rc.calibrate_walk(rs, F({"card": [("game", (view(hand(dup=3)), DAY0))]})))
+    lines = rc.calibrate_render(tally)
+    assert tally.cut is None
+    assert lines[0] == ("run whole: games read 1 (card 1, identity 0, combat 0, seat 0); "
+                        "start count 0 (card 0, identity 0, combat 0, seat 0)"), lines[0]
+
+
 def test_a_stop_signal_ends_the_walk_after_the_game_in_hand_and_the_run_says_so(
         planted, monkeypatch):
     _path, rs = planted
@@ -1545,7 +1659,8 @@ def test_a_stop_signal_ends_the_walk_after_the_game_in_hand_and_the_run_says_so(
     tally = run(rc.calibrate_walk(rs, fetch))
     lines = rc.calibrate_render(tally)
     assert tally.cut == "stopped" and fetch.closed == ["card"]
-    assert lines[0].startswith("run cut (stopped): games read 2 of 10 (card 2 of 5, identity 0 of 3")
+    assert lines[0].startswith("run cut (stopped): games read 2 (card 2, identity 0, combat 0, seat 0); "
+                               "start count 10 (card 5, identity 3, combat 2, seat 0); "), lines[0]
     assert all(line.startswith("cut ") for line in _middle(lines)) and _tail(lines) == "report end"
     assert not any(_reads_as_whole(line) for line in lines)
 
@@ -1852,7 +1967,7 @@ def _cohort_members():
 
 def _cohort_differs(ctx):
     async def fake(days, deadline_at=None, at=None, rev=None):
-        return GOOD_AT, _cohort_members(), {d: 0 for d in rc.DOMAINS}
+        return GOOD_AT, _cohort_members(), {d: 0 for d in rc.COHORT_DOMAINS}
     ctx.mp.setattr(rc, "_run_cohort", fake)
     return {"argv": _check_argv(digest=HEX_TOKEN), "tokens": [TOKEN, HEX_TOKEN, "c0h0"],
             "code": rc.EXIT_REFUSED, "out": ["refused (cohort differs)"]}
@@ -1866,13 +1981,74 @@ def _cohort_cut(mode):
         ctx.mp.setattr(rc, "_run_cohort", fake)
         argv = _check_argv(digest=HEX_TOKEN) if mode == "check" else ["--cohort", "--days", "5"]
         return {"argv": argv, "tokens": [HEX_TOKEN], "code": rc.EXIT_REFUSED,
-                "out": ["cohort cut (deadline): nothing counted"]}
+                "out": ["cohort cut (deadline): nothing counted; complete no"]}
     return build
+
+
+def _cohort_past_deadline(mode):
+    """Round 2, finding 41: the read ends in time, then the digest (cohort)
+    or the classification (check) ends past the deadline (the planted
+    clock jumps when it has run): a cohort run is cut, a check says
+    `complete no`, and either exits EXIT_REFUSED."""
+    def build(ctx):
+        m = ("cohortkey" + TOKEN, "70000000-0000-0000-0000-0000000c0d01",
+             "70000000-0000-0000-0000-0000000c0d02", False, GOOD_REV, False, False, False)
+        members = {"card": [m], "identity": [], "combat": []}
+        digest = rc.cohort_digest(members)
+        tick = [0.0]
+
+        async def fake(days, deadline_at=None, at=None, rev=None):
+            return GOOD_AT, members, {d: 0 for d in rc.COHORT_DOMAINS}
+        bump = rc.cohort_digest if mode == "cohort" else rc.calibrate_classify
+
+        def bumped(*a, **k):
+            out = bump(*a, **k)
+            tick[0] = 1e18
+            return out
+        ctx.mp.setattr(rc, "_run_cohort", fake)
+        ctx.mp.setattr(rc, "_calib_timer", lambda: tick[0])
+        ctx.mp.setattr(rc, bump.__name__, bumped)
+        if mode == "cohort":
+            return {"argv": ["--cohort", "--days", "5"], "tokens": [TOKEN], "code": rc.EXIT_REFUSED,
+                    "out": ["cohort cut (deadline): nothing counted; complete no"]}
+        return {"argv": _check_argv(digest=digest), "tokens": [TOKEN], "code": rc.EXIT_REFUSED,
+                "out": ["cohort check rev %s at %s: members 1; evaluated 1; waiting 0; purged 0; failed 0 "
+                        "(card only); ambiguous 0; complete no" % (GOOD_REV, GOOD_AT),
+                        "cohort card members 1 evaluated 1 waiting 0 purged 0 failed 0",
+                        "cohort identity members 0 evaluated 0 waiting 0 purged 0 failed not available",
+                        "cohort combat members 0 evaluated 0 waiting 0 purged 0 failed not available; "
+                        "derive marks without a revision 0",
+                        "report end"]}
+    return build
+
+
+def _cohort_differs_past_deadline(ctx):
+    """Lane DX, D9: the check's digest differs AND was computed past the
+    deadline (the planted clock jumps when the digest has run): the refusal
+    says `complete no` too."""
+    tick = [0.0]
+    real = rc.cohort_digest
+
+    async def fake(days, deadline_at=None, at=None, rev=None):
+        return GOOD_AT, _cohort_members(), {d: 0 for d in rc.COHORT_DOMAINS}
+
+    def bumped(*a, **k):
+        out = real(*a, **k)
+        tick[0] = 1e18
+        return out
+    ctx.mp.setattr(rc, "_run_cohort", fake)
+    ctx.mp.setattr(rc, "_calib_timer", lambda: tick[0])
+    ctx.mp.setattr(rc, "cohort_digest", bumped)
+    return {"argv": _check_argv(digest=HEX_TOKEN), "tokens": [TOKEN, HEX_TOKEN, "c0h0"],
+            "code": rc.EXIT_REFUSED, "out": ["refused (cohort differs); complete no"]}
 
 
 COHORT_CENSUS = [
     ("cohort-differs", "cohort differs", _cohort_differs),
+    ("cohort-differs-past-deadline", "cohort differs", _cohort_differs_past_deadline),
     ("cohort-cut-cohort", "cohort cut", _cohort_cut("cohort")),
+    ("cohort-past-deadline-cohort", "cohort cut", _cohort_past_deadline("cohort")),
+    ("cohort-past-deadline-check", "cohort cut", _cohort_past_deadline("check")),
 ]
 COHORT_VARIANTS = [
     ("cohort-cut-check", "cohort cut", _cohort_cut("check")),
@@ -2426,7 +2602,7 @@ def test_the_cohort_digest_is_order_independent_state_independent_and_domain_sen
     assert rc.cohort_digest({"card": [_m(CK)], "identity": [_m(CK3)], "combat": []}) \
         != rc.cohort_digest(a)
     assert re.fullmatch(r"[0-9a-f]{64}", rc.cohort_digest(a))
-    assert rc.cohort_digest({d_: [] for d_ in rc.DOMAINS}) == hashlib.sha256(b"").hexdigest()
+    assert rc.cohort_digest({d_: [] for d_ in rc.COHORT_DOMAINS}) == hashlib.sha256(b"").hexdigest()
 
 
 def test_a_members_state_is_purged_then_evaluated_then_failed_then_waiting():
@@ -2450,8 +2626,8 @@ def test_the_cohort_read_binds_t_and_its_utc_cutoff_and_returns_its_text():
             seen.append(b)
             return FakeResult([dict(enumerate(tied_row))])
     at, members, ambiguous = run(rc.read_cohort(Db(), 29, GOOD_AT, GOOD_REV))
-    assert at == GOOD_AT and members == {d: [] for d in rc.DOMAINS}
-    assert ambiguous == {d: 1 for d in rc.DOMAINS}
+    assert at == GOOD_AT and members == {d: [] for d in rc.COHORT_DOMAINS}
+    assert ambiguous == {d: 1 for d in rc.COHORT_DOMAINS}
     t = datetime(2026, 3, 5, 10, 20, 30, tzinfo=timezone.utc)
     assert [b["at"] for b in seen] == [t] * 3
     assert [b["cut"] for b in seen] == [t - timedelta(days=29)] * 3
@@ -2500,7 +2676,7 @@ def test_a_failure_counts_only_where_the_row_ties_it_to_the_revision():
     assert check[3] == ("cohort combat members 2 evaluated 0 waiting 2 purged 0 failed not available; "
                         "derive marks without a revision 1")
     assert rc.FAILURE_RECORDED == {"card": True, "identity": False, "combat": False}
-    flat = {d: " ".join(rc.cohort_sql(d).split()) for d in rc.DOMAINS}
+    flat = {d: " ".join(rc.cohort_sql(d).split()) for d in rc.COHORT_DOMAINS}
     assert "g.derive_fault IS NOT NULL AND g.fault_rev = CAST(:rev AS varchar)" in flat["card"]
     assert "false AS failed" in flat["identity"] and "false AS failed" in flat["combat"]
     assert "((g.record_faults -> 'derive') IS NOT NULL) AS marked" in flat["combat"]
@@ -2781,39 +2957,61 @@ def test_live_every_per_game_statement_ran_in_all_three_domains(walked):
     """[8]: the populated walk ran every per-game statement at least once."""
     missing = [name for name, hit in SHAPES.items() if not any(hit(s) for s in walked.log)]
     assert missing == []
-    assert sum(1 for s in walked.log if SHAPES["selection"](s)) == 3
+    assert sum(1 for s in walked.log if SHAPES["selection"](s)) == 4    # one page per domain, four domains
 
 
 async def _fake_items(rs):
     """One evaluation input per domain, read by the tool's own DbFetch from
     the RecordingSession's planted rows: the same records as the planting."""
     sess = RecordingSession()
-    f = rc.DbFetch(sess, WALK_DAYS)
-    card = await f._card(rs, KEY_C, LO, HI, MATCH_C, None)
+    f = rc.DbFetch(lambda: sess, WALK_DAYS)
+    await f.anchor()
+    card = f._built(rs, await f._card(sess, KEY_C, LO, HI, MATCH_C, None))
     regs_ = await rc.ice.ice_registries(sess)
-    ident = await f._identity(rs, KEY_I, LO, HI, MATCH_I, regs_)
-    cmb = await f._combat(rs, KEY_B, LO, HI, MATCH_B, None)
+    ident = f._built(rs, await f._identity(sess, KEY_I, LO, HI, MATCH_I, regs_))
+    cmb = f._built(rs, await f._combat(sess, KEY_B, LO, HI, MATCH_B, None))
     assert card[0] == ident[0] == cmb[0] == "game"
     return card, ident, cmb
 
 
 def test_live_the_counts_are_what_the_planted_rules_give(walked, planted):
-    """The live walk's whole report equals the report of the same walk over
-    the same records handed in directly (two card games of the one record on
-    one day, the outside game skipped by its word, the tied game ambiguous,
-    one identity game, one combat game); and the cycle rule fires once."""
+    """The live walk's rule counts equal those of the same walk over the same
+    records handed in directly (two card games of the one record on one day,
+    the outside game skipped by its word, the tied game ambiguous, one
+    identity game, one combat game): what both sides can state. The cycle
+    rule fires once. The whole report is compared by
+    test_r1_53_live_the_report_equals_the_direct_walks_rendered_with_the_same_anchor_and_snapshots."""
     _path, rs = planted
-    card, ident, cmb = run(_fake_items(rs))
-    expected = run(rc.calibrate_walk(rs, FakeFetch({"card": [card, ("skip", "outside"), card, rc.AMBIGUOUS],
-                                          "identity": [ident], "combat": [cmb]})))
-    tally = walked.tally
+    tally, expected = walked.tally, _direct_walk(rs)
     assert tally.cut is None and not tally.abandoned
-    assert rc.calibrate_render(tally) == rc.calibrate_render(expected)
+    assert counts(tally) == counts(expected) and len(counts(tally)) == 7
+    assert tally.domains == expected.domains and tally.ambiguous == expected.ambiguous
     assert counts(tally)[ID_CMB] == (1, 1, 0)
     assert counts(tally)[ID_DUP][0] == 2 and counts(tally)[ID_IDB][0] == 1
     assert counts(tally)[ID_WIN][0] == tally.windows == tally.windows_total
-    assert rc.calibrate_render(tally)[0] == ("run whole: games read 6 of 6 (card 4 of 4, identity 1 of 1, "
-                                   "combat 1 of 1)")
+    assert rc.calibrate_render(tally)[0] == ("run whole: games read 6 (card 4, identity 1, combat 1, seat 0); "
+                                             "start count 6 (card 4, identity 1, combat 1, seat 0)")
+
+
+def _direct_walk(rs):
+    """The same walk over the planted records handed in directly."""
+    card, ident, cmb = run(_fake_items(rs))
+    return run(rc.calibrate_walk(rs, FakeFetch({"card": [card, ("skip", "outside"), card, rc.AMBIGUOUS],
+                                                "identity": [ident], "combat": [cmb]})))
+
+
+def test_r1_53_live_the_report_equals_the_direct_walks_rendered_with_the_same_anchor_and_snapshots(
+        walked, planted):
+    """r1 line 53: the direct walk has no database, so its anchor is unknown
+    and it took no snapshots; the live walk read an anchor and took
+    transactions. Both are rendered with the live walk's anchor, snapshot
+    count and longest transaction, and then the WHOLE reports are equal."""
+    _path, rs = planted
+    tally, expected = walked.tally, _direct_walk(rs)
+    assert tally.anchor is not None and tally.snapshots > 0
+    assert (expected.anchor, expected.snapshots) == (None, 0)
+    expected.anchor, expected.snapshots, expected.longest = tally.anchor, tally.snapshots, tally.longest
+    assert rc.calibrate_render(tally) == rc.calibrate_render(expected)
 
 
 def test_live_a_game_whose_canonical_match_is_outside_the_days_is_counted_outside(walked):
@@ -2828,22 +3026,23 @@ def test_live_a_game_whose_earliest_matches_tie_is_ambiguous_and_not_counted(wal
     """[10]: CT's two records name two matches that ended at the same
     instant: the tool does not choose; the game is on the ambiguous line."""
     t = walked.tally
-    assert t.ambiguous == {"card": 1, "identity": 0, "combat": 0}
-    assert ("ambiguous (tied earliest match, not counted): card 1, identity 0, combat 0"
+    assert t.ambiguous == {"card": 1, "identity": 0, "combat": 0, "seat": 0}
+    assert ("ambiguous (tied earliest match, not counted): card 1, identity 0, combat 0, seat 0"
             in rc.calibrate_render(t))
 
 
 def test_live_the_selection_reads_a_tied_old_canonical_match_as_outside_and_not_a_game_without_a_recent_match(
         live, planted, walked):
     """[10] (ORDER-R3-FIX-3 G1), through the tool's own statement and walk on
-    the database. Planted inside one transaction that is rolled back: game TO,
+    the database. Planted and COMMITTED (the walk reads in transactions of its
+    own), then removed: game TO,
     whose two OLDEST named matches end at the same instant 15 days ago (before
     the cutoff: one room holding a match of each player order, named by the
     first seat's record) and whose third named match ended 2 hours ago (after
     it, named by the second seat's record); game NO, whose only named match
     ended 15 days ago. The selection gives
     ONE row for TO (`recent` false, `tied` true) and none for NO; the walk
-    over the same transaction counts TO once under `outside`, not on the
+    counts TO once under `outside`, not on the
     ambiguous line, and NO in no count: the games read grow by one."""
     import test_title_ladder_hooks_live as lh
     _path, rs = planted
@@ -2852,31 +3051,43 @@ def test_live_the_selection_reads_a_tied_old_canonical_match_as_outside_and_not_
     room = {n: "calibroom_r3_%s_q7z" % n for n in ("to1", "to3", "no1")}
 
     async def go():
-        async with live.sm() as db:
-            now = (await db.execute(text("SELECT now()"))).scalar()
-            old, recent = now - timedelta(days=15), now - timedelta(hours=2)
-            for r, ended, p1, p2 in (("to1", old, a, b), ("to1", old, b, a), ("to3", recent, a, b),
-                                     ("no1", old, a, b)):
-                row = await lh._insert(db, "matches", {
-                    "player1_id": p1, "player2_id": p2, "photon_room_id": room[r], "is_ranked": True,
-                    "p1_rounds_won": 5, "p2_rounds_won": 3, "winner_id": a, "reported_by": a})
-                await db.execute(text("UPDATE matches SET ended_at = :e, created_at = :e WHERE id = :i"),
-                                 {"e": ended, "i": row["id"]})
-            for k, r, s, o in (("to", "to1", a, b), ("to", "to3", b, a), ("no", "no1", a, b)):
-                await db.execute(text(
-                    "INSERT INTO card_evidence (stable_game_key, attach_key, seat_player_id, "
-                    "  other_player_id, pool_digest, deal_profile, payload, payload_sha256, received_at) "
-                    "SELECT :k, :r, :s, :o, pool_digest, deal_profile, payload, payload_sha256, received_at "
-                    "  FROM card_evidence WHERE stable_game_key = :src AND attach_key = :srcr"),
-                    {"k": key[k], "r": room[r], "s": s, "o": o, "src": LK["c1"], "srcr": LR["c1"]})
-            rows = (await db.execute(text(rc._GAMES_SQL.format(t=rc._TABLES["card"])), {
-                "cut": now - timedelta(days=WALK_DAYS), "lag": rc._LAGS["card"]})).all()
+        try:
+            async with live.sm() as db:
+                now = (await db.execute(text("SELECT now()"))).scalar()
+                old, recent = now - timedelta(days=15), now - timedelta(hours=2)
+                for r, ended, p1, p2 in (("to1", old, a, b), ("to1", old, b, a), ("to3", recent, a, b),
+                                         ("no1", old, a, b)):
+                    row = await lh._insert(db, "matches", {
+                        "player1_id": p1, "player2_id": p2, "photon_room_id": room[r], "is_ranked": True,
+                        "p1_rounds_won": 5, "p2_rounds_won": 3, "winner_id": a, "reported_by": a})
+                    await db.execute(text("UPDATE matches SET ended_at = :e, created_at = :e WHERE id = :i"),
+                                     {"e": ended, "i": row["id"]})
+                for k, r, s, o in (("to", "to1", a, b), ("to", "to3", b, a), ("no", "no1", a, b)):
+                    await db.execute(text(
+                        "INSERT INTO card_evidence (stable_game_key, attach_key, seat_player_id, "
+                        "  other_player_id, pool_digest, deal_profile, payload, payload_sha256, received_at) "
+                        "SELECT :k, :r, :s, :o, pool_digest, deal_profile, payload, payload_sha256, received_at "
+                        "  FROM card_evidence WHERE stable_game_key = :src AND attach_key = :srcr"),
+                        {"k": key[k], "r": room[r], "s": s, "o": o, "src": LK["c1"], "srcr": LR["c1"]})
+                await db.commit()
+            async with live.sm() as db:
+                t0 = (await db.execute(text("SELECT now()"))).scalar()
+                rows = (await db.execute(text(rc.calib_page_sql("card", False)), {
+                    "t0": t0, "cut": t0 - timedelta(days=WALK_DAYS), "lag": rc._LAGS["card"],
+                    "n": 1000})).all()
             mine = {r[0]: (r[4], r[5]) for r in rows if r[0] in key.values()}
-
-            @contextlib.asynccontextmanager
-            async def same():
-                yield db
-            tally = await rc.walk_db(rs, same, WALK_DAYS, time.monotonic() + 120)
+            engine, factory = rc.calibrate_session_factory(60, url=live.url, extra_settings=live.settings)
+            try:
+                tally = await rc.walk_db(rs, factory, WALK_DAYS, time.monotonic() + 120)
+            finally:
+                await engine.dispose()
+        finally:
+            async with live.sm() as db:
+                await db.execute(text("DELETE FROM card_evidence WHERE stable_game_key IN (:a, :b)"),
+                                 {"a": key["to"], "b": key["no"]})
+                await db.execute(text("DELETE FROM matches WHERE photon_room_id IN (:a, :b, :c)"),
+                                 {"a": room["to1"], "b": room["to3"], "c": room["no1"]})
+                await db.commit()
         return mine, tally
     mine, tally = live.run(go())
     assert mine == {key["to"]: (False, True)}, mine

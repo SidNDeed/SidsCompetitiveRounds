@@ -650,6 +650,10 @@ COMPOSED = {
     ('tournaments.py', 'sql', 'tournament match'): 'a SQL advisory-lock key, never shown',
     ('tournaments.py', 'sql', 'tournament lifecycle'): 'a SQL advisory-lock key, never shown',
     ('main.py', 'sql', 'sct'): 'an internal cache, limit or room key, never shown',
+    # admin_cheat_page.py BASE_CTES and in_base_test: 'sitting:' || rule_id is a sitting check's base key in
+    # the CTEs base and map, compared only in joins (base.b = map.base) inside the Cheats tab's count
+    # statement; no select list returns it, so it never leaves the database.
+    ('admin_cheat_page.py', 'sql', 'sitting'): 'an internal cache, limit or room key, never shown',
     ('main.py', 'sql', 'Edition'):
         'pc_editions.name, which no route selects; never sent to the client',
     ('main.py', 'sql', 'begins Edition'): 'a Discord message or admin alert, not a client surface',
@@ -781,6 +785,11 @@ COMPOSED = {
         "a developer tool's report, not a client surface",
     ('pc_face.py', 'reason', 'rect differs'):
         "a developer tool's report, not a client surface",
+    # rule_cheat.py import_rule_cheat: {"k": "rule_cheat:" + rs.rev} is the bind value of
+    # pg_advisory_xact_lock(hashtext(:k)), serializing one revision's import; sent to the database only,
+    # as card_evidence's and seat_evidence's lock keys are.
+    ('rule_cheat.py', 'k', 'rule cheat'):
+        'an internal cache, limit or room key, never shown',
     ('seat_evidence.py', 'k', 'seat evidence'):
         'an internal cache, limit or room key, never shown',
     ('tournaments.py', 'c', 'The Synchronized tournament locked for time you didn mark as available'):

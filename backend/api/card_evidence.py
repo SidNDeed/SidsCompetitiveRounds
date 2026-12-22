@@ -943,6 +943,40 @@ def _jsonable(view) -> dict:
             "not_run_because": view["uncovered"]}
 
 
+def _decoded_once(row):
+    """A stored record decoded exactly once (se.stored_json over the row's
+    `payload_text`): a stored JSON string stays a string, and so a fault of its stored shape ("record"),
+    never an object found by decoding it a second time. One that cannot be decoded is None (the same
+    fault)."""
+    try:
+        return se.stored_json(row, "payload")
+    except se.StoredJsonUnreadable:
+        return None
+
+
+def _card_rules(rec):
+    """card_measures.check_record's cross-field rules over a stored record (its key order aside)."""
+    if not cm._refs(rec) <= {c[0] for c in rec["cards"]}:
+        raise cm.Refusal("cards_named")
+    if rec["inc"] & cm.INC["first"] and (rec["po"] or any(x is not None for x in rec["held0"])):
+        raise cm.Refusal("inc_first")
+
+
+def card_record_fault(rec):
+    """Card: the first fault of a stored card record (se.stored_fault over the layout's field checks, an
+    object's keys compared as a set, the optional keys, LIST_KEYS purged together, check_record's
+    cross-field rules), or None. Asked by admin_view, the cheat page's full view and the calibration count."""
+    omit = cm.W["omit_keys"]
+
+    def in_order(v):
+        return {k: v[k] for k in omit} if isinstance(v, dict) and set(v) == set(omit) else v
+    checks = [(k, (lambda f, k: lambda v: f(in_order(v) if k == "omit" else v))(cm._FIELD[k], k))
+              for k in cm.W["keys"]]
+    return se.stored_fault(rec, checks, optional=tuple(cm.W["optional"]), purged=LIST_KEYS,
+                           fill={"cards": [], "held0": [None] * cm.WIDTH["held0"], "ph": [], "hd": [], "ap": []},
+                           rules=_card_rules)
+
+
 async def admin_view(db, *, match_id=None, stable_game_key=None, rs=None) -> dict:
     """Both card records of a game, the measures computed now, the stored
     hand and phase rows, contributions and findings (rule id, revision,
@@ -971,7 +1005,7 @@ async def admin_view(db, *, match_id=None, stable_game_key=None, rs=None) -> dic
     for key in keys:
         rows = (await db.execute(text(
             "SELECT e.id, e.attach_key, e.seat_player_id, e.other_player_id, ps.steam_id seat_steam, "
-            "       po.steam_id other_steam, e.payload, e.pool_digest, e.pool_state, e.deal_profile, "
+            "       po.steam_id other_steam, CAST(e.payload AS text) payload_text, e.pool_digest, e.pool_state, e.deal_profile, "
             "       e.conflict_at, e.conflict_kind, e.received_at, e.lists_purged_at, e.payload_bytes "
             "  FROM card_evidence e JOIN players ps ON ps.id = e.seat_player_id "
             "  JOIN players po ON po.id = e.other_player_id "
@@ -989,7 +1023,16 @@ async def admin_view(db, *, match_id=None, stable_game_key=None, rs=None) -> dic
                     "SELECT photon_room_id FROM matches WHERE id = :m"), {"m": g["match_id"]})).scalar()}
             named, _other = se.attached_records(prs, match)
             view_rows = named if match is not None else prs
-            records = [r for r in _records(view_rows) if _has_lists(r["rec"])]
+            # rw (the pairing class): a record is compared only with no fault of its stored shape
+            # (card_record_fault) and its lists held; one with a fault is listed and marked. Every
+            # position the view computes over the compared records is moved to the index of its record
+            # in `records` (se.card_record_positions)
+            fault = {r["id"]: card_record_fault(_decoded_once(r)) for r in prs}
+            compared = [r for r in view_rows if fault[r["id"]] is None and _has_lists(_decoded_once(r))]
+            records = [{"seat": str(r["seat_player_id"]), "other": str(r["other_player_id"]),
+                        "rec": _decoded_once(r), "conflict": r["conflict_at"] is not None} for r in compared]
+            at = {r["id"]: i for i, r in enumerate(prs)}
+            own = [at[r["id"]] for r in compared]
             registry = await _registry(db, {r["pool_digest"] for r in prs if r["pool_digest"]})
             report = await _report(db, match["id"]) if match is not None else None
             view = cm.card_view(records, registry, g["series_sc"] if g else None,
@@ -1006,10 +1049,10 @@ async def admin_view(db, *, match_id=None, stable_game_key=None, rs=None) -> dic
                 "       utc_day, " + ", ".join(_DAILY_COLS) + " FROM card_contrib WHERE " + _WHERE_GAME
                 + " ORDER BY rules_rev, subject_player_id, source"), b)).mappings().all()
             findings = (await db.execute(text(
-                "SELECT rule_id, rules_rev, details, flag_id FROM seat_evidence_findings "
+                "SELECT rule_id, rules_rev, CAST(details AS text) details_text, flag_id FROM seat_evidence_findings "
                 "WHERE domain = 'card' AND scope = 'game' AND dedup_key = :d ORDER BY rule_id"),
                 {"d": game_key(key, lo, hi)})).mappings().all()
-            out["games"].append({
+            out["games"].append(se.card_record_positions({
                 "stable_game_key": key,
                 "match_id": str(match["id"]) if match else None,
                 "series_sc": g["series_sc"] if g else None,
@@ -1024,7 +1067,9 @@ async def admin_view(db, *, match_id=None, stable_game_key=None, rs=None) -> dic
                              "payload_bytes": r["payload_bytes"],
                              "lists_purged": r["lists_purged_at"] is not None,
                              "names_the_match": (r["id"] in {x["id"] for x in named}) if match else None,
-                             "record": se._jsonv(r["payload"])} for r in prs],
+                             "record": _decoded_once(r),
+                             **({"record_unreadable": True} if fault[r["id"]] is not None else {})} for r in prs],
+                **({"compared_records": own} if len(compared) != len(view_rows) else {}),
                 "measures": _jsonable(view),
                 "hand_rows": [dict(h, recorder_player_id=str(h["recorder_player_id"]),
                                    dealer_player_id=str(h["dealer_player_id"]) if h["dealer_player_id"] else None,
@@ -1035,8 +1080,8 @@ async def admin_view(db, *, match_id=None, stable_game_key=None, rs=None) -> dic
                                        subject_player_id=str(c["subject_player_id"]),
                                        utc_day=c["utc_day"].isoformat()) for c in contrib],
                 "findings": [{"rule_id": f["rule_id"], "rules_rev": f["rules_rev"],
-                              "details": se._jsonv(f["details"]),
+                              **se._shown_details(f),          # rv: decoded once (seat_evidence.stored_json)
                               "posted_flag_id": str(f["flag_id"]) if f["flag_id"] else None}
                              for f in findings],
-            })
+            }, own))
     return out
