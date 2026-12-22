@@ -82,7 +82,8 @@ def revs(tmp_path_factory):
     def state(rev):
         rs = rr.load_dir(os.path.join(store, "rules-" + rev))
         return rr.State(rs.rev, rs)
-    return types.SimpleNamespace(store=store, shadow=state(shadow), armed=state(armed))
+    _store, rate = tk.build_revision(tmp, tk.rate_doc(), name="rate")
+    return types.SimpleNamespace(store=store, shadow=state(shadow), armed=state(armed), rate=state(rate))
 
 
 @pytest.fixture
@@ -829,6 +830,107 @@ def test_finding3_a_failing_sitting_rule_keeps_the_dirty_rows_for_the_next_pass(
     failed, kept, found = live.run(go())
     assert failed["rule_errors"] >= 1 and kept > 0, (failed, kept)
     assert found == 1
+
+
+# -- the stored sitting findings are what the rules say on today's data ----------
+
+async def _shot_sitting(sm, ids, a, b, days_ago, tag, games, a_shots, b_shots):
+    """`games` ranked games of one pair on one UTC day, each seat's shots
+    (fired, hit) the same in every one."""
+    for g in range(games):
+        mid = await _match(sm, ids, a, b, "ranked_sevsh%s_0000%02d_r8" % (tag, g),
+                           p1_bullets_fired=a_shots[0], p1_bullets_hit=a_shots[1],
+                           p2_bullets_fired=b_shots[0], p2_bullets_hit=b_shots[1])
+        async with sm() as db:
+            await db.execute(text(
+                "UPDATE matches SET ended_at = t.stamp, created_at = t.stamp FROM ("
+                "  SELECT date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' "
+                "    - make_interval(days => CAST(:d AS int)) + make_interval(hours => 12, mins => CAST(:g AS int)) AS stamp"
+                ") t WHERE id = :i"), {"d": days_ago, "g": g, "i": mid})
+            await db.commit()
+
+
+async def _invalidate(sm, ids, a, b, on=True):
+    """What an admin's reversal of a series writes on its games, or its undoing."""
+    async with sm() as db:
+        n = (await db.execute(text(
+            "UPDATE matches SET invalidated_at = CASE WHEN :on THEN now() END, "
+            "  invalidation_reason = CASE WHEN :on THEN 'admin_reverse' END "
+            "WHERE player1_id = :a AND player2_id = :b"), {"on": on, "a": ids[a], "b": ids[b]})).rowcount
+        await db.commit()
+    assert n > 0
+
+
+async def _sitting_found(sm, ids, a, b, rule_id):
+    lo, hi = sorted([str(ids[a]), str(ids[b])])
+    return await _rows(sm, "SELECT id, dedup_key, rules_rev, match_id, details, flag_id FROM seat_evidence_findings "
+                           "WHERE scope = 'sitting' AND rule_id = :r AND dedup_key LIKE :k ORDER BY dedup_key",
+                       r=rule_id, k="%s|%s|%%" % (lo, hi))
+
+
+def test_a_reversed_sitting_loses_its_finding_at_the_next_pass(live, revs):
+    a, b = "1000000000000611", "1000000000000612"
+
+    async def go():
+        sm = live.sm
+        ids = await _players(sm, a, b)
+        await _step_sitting(sm, ids, a, b, 2, "ra")
+        s1 = await se.sitting_pass(sm, revs.shadow)
+        fired = await _sitting_found(sm, ids, a, b, tk.ID_STEP)
+        await _invalidate(sm, ids, a, b)
+        s2 = await se.sitting_pass(sm, revs.shadow)
+        return s1, s2, len(fired), await _sitting_found(sm, ids, a, b, tk.ID_STEP)
+    s1, s2, fired, left = live.run(go())
+    assert not s1.get("rule_errors") and not s2.get("rule_errors"), (s1, s2)
+    assert fired == 1                                             # the control: it was there to lose
+    assert left == []
+
+
+def test_a_restored_sitting_has_its_finding_back_at_the_next_pass(live, revs):
+    """Restored after a pass saw it reversed, whether an earlier pass had seen
+    it whole (the first pair) or not (the second)."""
+    a, b, c, d = "1000000000000621", "1000000000000622", "1000000000000623", "1000000000000624"
+
+    async def go():
+        sm = live.sm
+        ids = await _players(sm, a, b, c, d)
+        await _step_sitting(sm, ids, a, b, 2, "rb")
+        await se.sitting_pass(sm, revs.shadow)
+        await _step_sitting(sm, ids, c, d, 2, "rc")
+        await _invalidate(sm, ids, a, b)
+        await _invalidate(sm, ids, c, d)
+        await se.sitting_pass(sm, revs.shadow)
+        gone = [len(await _sitting_found(sm, ids, x, y, tk.ID_STEP)) for x, y in ((a, b), (c, d))]
+        await _invalidate(sm, ids, a, b, on=False)
+        await _invalidate(sm, ids, c, d, on=False)
+        await se.sitting_pass(sm, revs.shadow)
+        back = [len(await _sitting_found(sm, ids, x, y, tk.ID_STEP)) for x, y in ((a, b), (c, d))]
+        return gone, back
+    gone, back = live.run(go())
+    assert (gone, back) == ([0, 0], [1, 1])
+
+
+def test_a_finding_follows_the_ladder_when_only_other_pairs_play(live, revs):
+    """C's games against D reach the ladder's quantile; then A and B alone
+    play, the quantile passes C's rate, and C's finding is gone with no game
+    of C or D changed."""
+    a, b, c, d = "1000000000000631", "1000000000000632", "1000000000000633", "1000000000000634"
+
+    async def go():
+        sm = live.sm
+        ids = await _players(sm, a, b, c, d)
+        await _shot_sitting(sm, ids, c, d, 1, "cd", 3, (100, 30), (100, 5))
+        s1 = await se.sitting_pass(sm, revs.rate)
+        before = await _sitting_found(sm, ids, c, d, tk.ID_RATE)
+        await _shot_sitting(sm, ids, a, b, 1, "ab", 12, (100, 80), (100, 70))
+        s2 = await se.sitting_pass(sm, revs.rate)
+        return (s1, s2, before, await _sitting_found(sm, ids, c, d, tk.ID_RATE),
+                await _sitting_found(sm, ids, a, b, tk.ID_RATE))
+    s1, s2, before, after, other = live.run(go())
+    assert not s1.get("rule_errors") and not s2.get("rule_errors"), (s1, s2)
+    assert len(before) == 1 and se._jsonv(before[0]["details"])["items"][0]["rate"] == 0.3  # it fired on C's rate
+    assert len(other) == 1                                         # the ladder's new head fires in its place
+    assert after == []
 
 
 # -- retention and the compat outcome ------------------------------------------
