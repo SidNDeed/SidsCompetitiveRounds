@@ -4027,6 +4027,28 @@ async def _min_version_autoraise_restore():
     return True
 
 
+def _min_version_hold(value: str | None, now: datetime) -> str | None:
+    """What the row `min_mod_version_hold_until` of runtime_settings says to the
+    auto-raise loop: None (raise by the rule), "until" (a time still to come)
+    or "unreadable". Both words hold the raise.
+
+    None for a missing row, an empty value and a time that has passed. A value
+    is a time only with its offset from UTC ("2026-12-23T08:00:00Z"): without
+    one it could mean an hour of another zone, and a raise that comes too early
+    shuts players out, where one that waits does not. So whatever cannot be
+    read holds, until the row is corrected or removed."""
+    value = (value or "").strip()
+    if not value:
+        return None
+    try:
+        until = datetime.fromisoformat(value)
+    except ValueError:
+        return "unreadable"
+    if until.tzinfo is None:
+        return "unreadable"
+    return "until" if until > now else None
+
+
 async def min_version_autoraise_loop():
     """Sid's auto-raise rule (Aug 22): once 10+ UNIQUE players have been
     seen on LATEST_MOD_VERSION and NO player on an older version has been
@@ -4036,6 +4058,12 @@ async def min_version_autoraise_loop():
     carry no version to compare and the HTTP header gate already covers their
     requests. Once effective reaches LATEST, later passes keep restoring the
     durable setting inside the compiled-to-latest safe range.
+
+    THE HOLD: while the row `min_mod_version_hold_until` holds
+    (_min_version_hold), a pass raises nothing. It is set at a ship, on the
+    primary, BEFORE the build with the new LATEST_MOD_VERSION starts there; a
+    pass that has read the row already is not stopped by a later one. The hold
+    stops raises alone: the stored floor is still restored on every pass.
 
     ACCEPTED-RESIDUAL REGISTER (falsifiable; worst cases stated exactly):
     - Post-boot window: until this loop FIRST merges the stored floor
@@ -4069,12 +4097,30 @@ async def min_version_autoraise_loop():
     )
     holdout_params = {"latest": LATEST_MOD_VERSION,
                       "mins": str(QUIET_MINUTES)}
+    hold_said = None  # the value the log has named: once for each, not at every pass
     while True:
         _cancelled = False
         try:
             # This must precede every other DB action and the in-memory
             # no-op check: a transient boot read heals within one sweep.
             if not await _min_version_autoraise_restore():
+                continue
+            # Before anything a raise is decided from.
+            async with async_session() as db:
+                hold_value = (await db.execute(text(
+                    "SELECT value FROM runtime_settings"
+                    " WHERE key = 'min_mod_version_hold_until'"
+                ))).scalar()
+            hold = _min_version_hold(hold_value, datetime.now(timezone.utc))
+            if hold is not None:
+                if hold_value != hold_said:
+                    hold_said = hold_value
+                    if hold == "until":
+                        print(f"[MINVER] auto-raise on hold until {hold_value[:64]!r}")
+                    else:
+                        print(f"[MINVER] WARNING: min_mod_version_hold_until is not a time with "
+                              f"an offset: {hold_value[:64]!r}; nothing is raised until the row "
+                              f"is corrected or removed")
                 continue
             if _parse_version(MIN_MOD_VERSION_EFFECTIVE) >= _parse_version(LATEST_MOD_VERSION):
                 continue
@@ -4139,7 +4185,7 @@ async def min_version_autoraise_loop():
             raise
         finally:
             # `finally`, NOT a trailing statement. This sleep used to sit
-            # outside the try, and the try contains SIX `continue`s — every one
+            # outside the try, and the try held SIX `continue`s then — every one
             # of them skipped it. The steady state after a successful raise is
             # the second continue (`effective >= LATEST`), which is true
             # FOREVER, so this loop span at full speed issuing a SELECT per

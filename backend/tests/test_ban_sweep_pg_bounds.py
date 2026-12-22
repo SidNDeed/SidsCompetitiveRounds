@@ -5,9 +5,9 @@ database files, that is the test_ban_sweep_*_pg.py files and
 test_ban_sweep_live.py (which holds their shared database fixture).
 
 Which files MAY import it: the named set OTHER_LANE_IMPORTERS, files of other
-lanes whose sessions are to run under the same bounds. It holds one name,
-test_lfp_casual_pg.py: its sessions take a per-player advisory lock, and they
-are to run bounded like the ban sweep's.
+lanes whose sessions are to run under the same bounds: test_lfp_casual_pg.py,
+whose sessions take a per-player advisory lock, and the files of single fixes
+that run on the ban sweep's database fixture.
 
 The census is exact in both directions. A ban sweep database file that does
 not import the fixture is unbounded. A file that imports it and is neither a
@@ -24,7 +24,7 @@ import os
 HERE = os.path.dirname(os.path.abspath(__file__))
 FIXTURE_MODULE = "ban_sweep_pg_bounds"
 FIXTURE = "bounded_pg"
-OTHER_LANE_IMPORTERS = frozenset({"test_lfp_casual_pg.py"})
+OTHER_LANE_IMPORTERS = frozenset({"test_lfp_casual_pg.py", "test_min_version_hold_pg.py"})
 
 
 def _lane_database_files(names):
