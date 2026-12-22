@@ -11414,34 +11414,34 @@ async def submit_match(report: MatchReport, request: Request, db: AsyncSession =
             glicko.games_in_period += 1
             glicko.updated_at = datetime.now(timezone.utc)
 
-    # Aggregate the reporter's hit/block counters into their lifetime totals (v1.23).
-    # Only the reporter has these numbers — the higher Steam ID's client never sees match
-    # completion — so Hit % / Block % are one-sided totals accumulated from whichever side
-    # happened to report each match. Incoming fields are Optional and default to 0.
+    # Lifetime hit/block totals, BOTH players of this game (since 479). One seat
+    # reports a 1v1 game, the lower Steam ID, and its report holds both seats'
+    # counters: _loc its own, _opp the last ones the other game sent it. Adding
+    # only _loc left out every game that the other seat had reported.
     #
-    # July 21 counting-fix gate: the hit-counting semantics (direct hits only)
-    # and the block spec changed in 1.34.0, and migration 135 zeroed every
-    # lifetime counter. Old clients keep reporting old-semantics numbers for
-    # weeks after ship — letting them accumulate would repollute the reset
-    # counters, so only >= STATS_CLEAN_MIN_VERSION reporters feed the
-    # lifetime totals. The header is guaranteed present on real submits
-    # (REQUIRE_MOD_VERSION); _parse_version returns (0,) on garbage → fails
-    # closed. Per-match p1_/p2_ columns still store for every client.
+    # A pair (tries, hits) is added whole or not at all, so both halves of a rate
+    # come from the same games. A side with nothing recorded is None (_side) and
+    # adds nothing, which is not the same as a recorded 0.
+    # Only a report that inserted its match row gets here: a repeat
+    # and an invalidated report have returned above.
+    #
+    # The counting changed twice, in 1.34.0 (blocks) and 1.39.4 (bullets, #308), so
+    # each pair has its floor, and an older reporter feeds neither seat. The version
+    # is the REPORTER's. For the other seat, a reporter from 1.39.4 on sends bullets
+    # as null unless that game named the same way of counting; blocks carry no such
+    # word, and a stored damage number stands in: no client before 1.34.0 sent one.
     _reporter_ver = _parse_version(_current_mod_version.get() or "0")
-    # #308 part 5: bullets and blocks now clear SEPARATE floors. Blocks have been
-    # correct since 1.34.0; bullets only became correct in the release named by
-    # BULLET_STATS_CLEAN_MIN_VERSION. One `if` for both would either keep feeding
-    # broken bullet counts or throw away four releases of valid block counts.
-    if _reporter_ver >= _parse_version(BULLET_STATS_CLEAN_MIN_VERSION):
-        if report.local_bullets_fired:
-            reporter.bullets_fired = (reporter.bullets_fired or 0) + report.local_bullets_fired
-        if report.local_bullets_hit:
-            reporter.bullets_hit = (reporter.bullets_hit or 0) + report.local_bullets_hit
-    if _reporter_ver >= _parse_version(STATS_CLEAN_MIN_VERSION):
-        if report.local_blocks_activated:
-            reporter.blocks_activated = (reporter.blocks_activated or 0) + report.local_blocks_activated
-        if report.local_blocks_successful:
-            reporter.blocks_successful = (reporter.blocks_successful or 0) + report.local_blocks_successful
+    _bul_ok = _reporter_ver >= _parse_version(BULLET_STATS_CLEAN_MIN_VERSION)
+    _blk_ok = _reporter_ver >= _parse_version(STATS_CLEAN_MIN_VERSION)
+    _other = p2 if reporter_is_p1 else p1
+    for _seatrow, _cnt, _blk_known in ((reporter, _loc, True),
+                                    (_other, _opp, _opp_cmb[0] is not None)):
+        if _bul_ok and _cnt[0] is not None and _cnt[1] is not None:
+            _seatrow.bullets_fired = (_seatrow.bullets_fired or 0) + _cnt[0]
+            _seatrow.bullets_hit = (_seatrow.bullets_hit or 0) + _cnt[1]
+        if _blk_ok and _blk_known and _cnt[2] is not None and _cnt[3] is not None:
+            _seatrow.blocks_activated = (_seatrow.blocks_activated or 0) + _cnt[2]
+            _seatrow.blocks_successful = (_seatrow.blocks_successful or 0) + _cnt[3]
     # Input-rate accumulators (v1.29 Compare tab: avg keystrokes/sec). Only
     # accumulate when BOTH values are present and sane — a keys count with no
     # timebase (or vice versa) would skew the lifetime average. The

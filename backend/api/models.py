@@ -128,14 +128,14 @@ class Player(Base):
     mail_discord_relay = Column(Boolean, nullable=False,
                                 server_default=FetchedValue())
     # Lifetime gun accuracy + block success counters (migration 038).
-    # Accumulated from each submitted non-invalidated match's local_* fields on the reporter.
+    # Accumulated from each accepted 1v1 report, both seats (the reporter alone before 479).
     bullets_fired = Column(BigInteger, nullable=False, default=0)
     bullets_hit = Column(BigInteger, nullable=False, default=0)
     blocks_activated = Column(BigInteger, nullable=False, default=0)
     blocks_successful = Column(BigInteger, nullable=False, default=0)
     # Lifetime input-rate counters (migration 102, v1.29 Compare tab).
     # Accumulated from the reporter's per-match local_keys_pressed /
-    # local_active_seconds — same one-sided pattern as bullets_fired.
+    # local_active_seconds: the reporter's seat only.
     keys_pressed_total = Column(BigInteger, nullable=False, default=0)
     active_seconds_total = Column(Double, nullable=False, default=0)
     # Win-streak achievement counters (migration 112, v1.30 item 2). Updated on

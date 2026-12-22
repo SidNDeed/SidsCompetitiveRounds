@@ -4496,6 +4496,62 @@
    "keys": [],
    "phases": []
   },
+  "submit_match | ORM _seatrow.blocks_activated = | 0": {
+   "class": "UPGRADE",
+   "entries": [
+    "submit_match"
+   ],
+   "fallback": "UPGRADE",
+   "held": [
+    "players"
+   ],
+   "keys": [],
+   "phases": [
+    "A"
+   ]
+  },
+  "submit_match | ORM _seatrow.blocks_successful = | 0": {
+   "class": "UPGRADE",
+   "entries": [
+    "submit_match"
+   ],
+   "fallback": "UPGRADE",
+   "held": [
+    "players"
+   ],
+   "keys": [],
+   "phases": [
+    "A"
+   ]
+  },
+  "submit_match | ORM _seatrow.bullets_fired = | 0": {
+   "class": "UPGRADE",
+   "entries": [
+    "submit_match"
+   ],
+   "fallback": "UPGRADE",
+   "held": [
+    "players"
+   ],
+   "keys": [],
+   "phases": [
+    "A"
+   ]
+  },
+  "submit_match | ORM _seatrow.bullets_hit = | 0": {
+   "class": "UPGRADE",
+   "entries": [
+    "submit_match"
+   ],
+   "fallback": "UPGRADE",
+   "held": [
+    "players"
+   ],
+   "keys": [],
+   "phases": [
+    "A"
+   ]
+  },
   "submit_match | ORM loser.casual_win_streak = | 0": {
    "class": "UPGRADE",
    "entries": [
@@ -4553,62 +4609,6 @@
    ]
   },
   "submit_match | ORM reporter.active_seconds_total = | 0": {
-   "class": "UPGRADE",
-   "entries": [
-    "submit_match"
-   ],
-   "fallback": "UPGRADE",
-   "held": [
-    "players"
-   ],
-   "keys": [],
-   "phases": [
-    "A"
-   ]
-  },
-  "submit_match | ORM reporter.blocks_activated = | 0": {
-   "class": "UPGRADE",
-   "entries": [
-    "submit_match"
-   ],
-   "fallback": "UPGRADE",
-   "held": [
-    "players"
-   ],
-   "keys": [],
-   "phases": [
-    "A"
-   ]
-  },
-  "submit_match | ORM reporter.blocks_successful = | 0": {
-   "class": "UPGRADE",
-   "entries": [
-    "submit_match"
-   ],
-   "fallback": "UPGRADE",
-   "held": [
-    "players"
-   ],
-   "keys": [],
-   "phases": [
-    "A"
-   ]
-  },
-  "submit_match | ORM reporter.bullets_fired = | 0": {
-   "class": "UPGRADE",
-   "entries": [
-    "submit_match"
-   ],
-   "fallback": "UPGRADE",
-   "held": [
-    "players"
-   ],
-   "keys": [],
-   "phases": [
-    "A"
-   ]
-  },
-  "submit_match | ORM reporter.bullets_hit = | 0": {
    "class": "UPGRADE",
    "entries": [
     "submit_match"
