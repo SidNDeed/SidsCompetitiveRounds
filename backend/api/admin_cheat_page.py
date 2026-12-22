@@ -1678,14 +1678,42 @@ def pair_rules(rs):
     return view
 
 
-def page_modes(rs):
-    """/overview `modes`. A mode with checks of its own is judged only while the loaded revision `rs` holds one; its
-    words then say where its findings are, and hold for a client that does not draw them."""
+def is_pair_check(rule):
+    """True for a check that can also judge a ranked 2v2 or FFA game pair by pair: the list of those (rule_pair) takes
+    only checks of card and combat records that make findings. That it can be listed does not say that it is."""
+    return getattr(rule, "scope", None) in ("card", "combat") and getattr(rule, "effect", None) == "flag"
+
+
+def mode_scopes(rs):
+    """The scopes the findings of 2v2 and FFA can have under the revision `rs`: "sitting" (a player's day) while it
+    holds a check of such days, "game" (one game, judged pair by pair) while it holds a check that can judge pairs."""
+    rules = rs.rules if rs is not None else ()
+    return [s for s, of in (("sitting", is_mode_rule), ("game", is_pair_check)) if any(of(r) for r in rules)]
+
+
+def day_modes(rs):
+    """The modes ("2v2", "ffa") of which the revision `rs` holds a check of a player's day."""
     import review_rules as _rr
-    held = {MODE_NAMES[_rr.mode_word(r)][0] for r in (rs.rules if rs is not None else ()) if is_mode_rule(r)}
+    return {_rr.mode_word(r) for r in (rs.rules if rs is not None else ()) if is_mode_rule(r)}
+
+
+MODES_NOT_READ = "Whether these games are judged could not be read this time."
+
+
+def page_modes(rs, looked=()):
+    """/overview `modes`. A mode is judged while the loaded revision `rs` holds a check of its days, or once a game of
+    it was judged pair by pair under that revision (`looked`, mode_looked's answer; None: it could not be read, and a
+    mode with no check of its days then says so). The words say where its findings are, and hold for a client that
+    does not draw them."""
+    held = {MODE_NAMES[m][0] for m in day_modes(rs) | set(looked or ())}
     names = dict(MODE_NAMES.values())
-    return [dict(m, judged=True, words="Judged: %s games. Their findings are listed apart from the 1v1 lists."
-                 % names[m["mode"]]) if m["mode"] in held else dict(m) for m in CHEAT_PAGE_MODES]
+
+    def one(m):
+        if m["mode"] in held:
+            return dict(m, judged=True, words="Judged: %s games. Their findings are listed apart from the 1v1 lists."
+                        % names[m["mode"]])
+        return dict(m, words=MODES_NOT_READ) if looked is None and m["mode"] in names else dict(m)
+    return [one(m) for m in CHEAT_PAGE_MODES]
 
 
 _CP_SEEN = {}       # rule set revision -> when this process first saw it loaded
@@ -2762,7 +2790,8 @@ async def build_overview(db, now=None):
     checks = rule_grades(rs, 0)
     plugins, plugins_capped = await overview_plugins(db, rs, _since(days, now), now)
     state, _rev = rules_words(word, rs)
-    summary += await mode_sign(db, all_rules, days, now)                  # the last statements of the read
+    looked = await mode_looked(db, all_rules)                             # the last statements of the read
+    summary += await mode_sign(db, all_rules, days, now, looked)
     body = {"generated_at": _ae._iso(now), "rules_state": state, "rules_rev": rev,
             "head": head_windows(day_rows), "own_builds": own_block(look, "beside"),
             "sitting_checks_cut": len(cut),
@@ -2778,7 +2807,7 @@ async def build_overview(db, now=None):
                         "on_since_words": ("The api first saw this rule set loaded at this time "
                                            "(an api restart moves it later).") if since else None,
                         "held_checks": 0, "held_words": None},
-            "modes": page_modes(all_rules),
+            "modes": page_modes(all_rules, looked),
             "days": day_rows, "coverage": coverage, "history": history}
     return cp_whole(db, body)
 
@@ -4146,6 +4175,26 @@ def finding_flag(row):
             "reviewed_at": _ae._iso(row.get("flag_reviewed")), "reason": row.get("flag_reason")}
 
 
+def item_numbers(item, units, shown, cols, low, scope=None):
+    """The numbers one stored item shows, each with its words: `units` is rule_show_units' answer, `shown`
+    rule_show_measures', `cols` the sitting output of a label, `low` the labels whose number is only a lower bound."""
+    nums = []
+    for k, val in item.items():
+        name = shown.get(k)
+        # the record index is no value
+        if name in INDEX_MEASURES or _writers_key(k, val, scope):
+            continue
+        words, unit = units.get(k, (None, None))
+        value, bad = sitting_value(cols[k], val) if k in cols else measure_value(val)
+        said = None if bad else no_reading(name, value)
+        if said is not None:
+            value, unit = said, None
+        elif k in low and not bad and _plain_number(value):
+            value = AT_LEAST % _bound_text(value)
+        nums.append({"name": k, "label": words, "measure": name, "value": value, "unit": unit, "unreadable": bad})
+    return nums
+
+
 def finding_item(row, rules_by_id, rs, *, orders=None, declared=None, builds=None):
     """One finding as the page shows it (CONTRACT.md, /findings item; the rx
     fields of TAB-CONTRACT.md). `orders` is seat_orders(...)'s answer, for
@@ -4171,23 +4220,9 @@ def finding_item(row, rules_by_id, rs, *, orders=None, declared=None, builds=Non
     numbers, unreadable_items = [], []
     for i, it in enumerate(raw_items):
         low = bounds[i] if bounds is not None and isinstance(bounds[i], list) else ()
-        nums = []
-        for k, val in it.items():
-            name = shown.get(k)
-            # the record index is no value
-            if name in INDEX_MEASURES or _writers_key(k, val, row.get("scope")):
-                continue
-            words, unit = units.get(k, (None, None))
-            value, bad = sitting_value(cols[k], val) if k in cols else measure_value(val)
-            said = None if bad else no_reading(name, value)
-            if said is not None:
-                value, unit = said, None
-            elif k in low and not bad and _plain_number(value):
-                value = AT_LEAST % _bound_text(value)
-            nums.append({"name": k, "label": words, "measure": name, "value": value, "unit": unit,
-                         "unreadable": bad})
-            if bad and i not in unreadable_items:
-                unreadable_items.append(i)
+        nums = item_numbers(it, units, shown, cols, low, row.get("scope"))
+        if any(n["unreadable"] for n in nums):
+            unreadable_items.append(i)
         numbers.append(nums)
     notes = [] if unreadable else _str_notes(details.get("notes"))
     had = set(notes)                         # rt T15: a set, never a scan of the list
@@ -4252,11 +4287,14 @@ def finding_item(row, rules_by_id, rs, *, orders=None, declared=None, builds=Non
             "plugin": plugin, "flag": finding_flag(row), "build": (builds or {}).get(fid)}
 
 
-# -- mode_findings: a player's day in ranked 2v2 or ranked FFA -------------------------------
+# -- mode_findings: ranked 2v2 and ranked FFA, a player's day and one game judged pair by pair ---------
 #
-# The findings of the checks of scope mode_sitting (mode_evidence writes them). A row carries no match id: its game is
-# a team_matches or ffa_matches row (game_id), the last game of the day it is about. The window is that game's end,
-# and a game made invalid, or whose series or lobby was, is in no window, as WINDOW_GAME has it for a 1v1 game.
+# Two kinds of finding stand here, each row once. Scope 'sitting': a check of scope mode_sitting about a player's day
+# (mode_evidence writes them). Scope 'game': a card or combat check about a player in one game, judged from the
+# records of each two of its players (team_attach writes them). A row carries no match id: its game is a team_matches
+# or ffa_matches row (game_id), for a day the last game of it. The window is that game's end, and a game made
+# invalid, or whose series or lobby was, is in no window, as WINDOW_GAME has it for a 1v1 game. `scopes` is
+# mode_scopes' answer: a scope the revision has no check for is not listed.
 MODE_FINDINGS_SQL = """
 SELECT f.id, f.mode, f.game_id, f.scope, f.domain, f.dedup_key, f.rule_id, f.rules_rev, """ + details_cols() + """,
        f.first_found_at, f.computed_at, f.changed_at, f.flag_id, COALESCE(t.ended_at, a.ended_at) ended_at,
@@ -4267,7 +4305,7 @@ SELECT f.id, f.mode, f.game_id, f.scope, f.domain, f.dedup_key, f.rule_id, f.rul
   LEFT JOIN ffa_matches a ON f.mode = 'ffa' AND a.id = f.game_id
   LEFT JOIN ffa_lobbies l ON l.id = a.lobby_id
   LEFT JOIN flagged_matches fm ON fm.id = f.flag_id
- WHERE f.domain = 'mode' AND f.scope = 'sitting'
+ WHERE f.domain = 'mode' AND f.scope = ANY(CAST(:scopes AS varchar[]))
    AND f.rules_rev = CAST(:rev AS varchar)
    AND COALESCE(t.is_ranked, a.is_ranked) IS TRUE
    AND COALESCE(t.invalidated_at, s.invalidated_at, a.invalidated_at, l.invalidated_at) IS NULL
@@ -4295,6 +4333,15 @@ SELECT x.match_id, p.id, p.steam_id, p.display_name,
 # The time limit of the next statement, for the open transaction only, as begin_snapshot's SET LOCAL sets the read's.
 MODE_LIMIT_SQL = "SELECT set_config('statement_timeout', CAST(:ms AS text), true)"
 MODE_OTHERS_SQL = "SELECT id, steam_id, display_name FROM players WHERE id = ANY(CAST(:ids AS uuid[]))"
+# The modes of which a game was judged pair by pair under the loaded revision. A game's `judged` is {} when no listed
+# check was of its mode, and {"put_off": ...} while its judging failed: neither of them looked at the game.
+# `evaluated_rev` is the revision, then what else the judging depended on, each after a '|'.
+MODE_LOOKED_SQL = """
+SELECT v.mode
+  FROM (VALUES ('2v2'), ('ffa')) v(mode)
+ WHERE EXISTS (SELECT 1 FROM team_evidence_games g
+                WHERE g.mode = v.mode AND split_part(g.evaluated_rev, '|', 1) = CAST(:rev AS varchar)
+                  AND g.judged <> CAST('{}' AS jsonb) AND (g.judged -> 'put_off') IS NULL)"""
 
 
 def _player_id(v):
@@ -4332,11 +4379,8 @@ def mode_item(row, seats, names, rule, declared):
     if got and got[0] not in {str(p["pid"]) for p in seats}:
         got = None                           # the player it names sits in no place of its game
     marked, day, others = got or (None, None, [])
-    key, name = MODE_NAMES[row["mode"]]
-    players = [{"steam_id": p["steam_id"], "name": _cp_name(p["display_name"]), "seat": int(p["place"]),
-                "team": int(p["place"]) // 2 + 1 if row["mode"] == "2v2" else None,
-                "marked": str(p["pid"]) == marked if got else None} for p in seats]
-    players.sort(key=lambda p: (p["marked"] is not True, p["seat"]))
+    name = MODE_NAMES[row["mode"]][1]
+    players = _mode_players(row, seats, marked)
     units = rule_show_units(rule) if rule is not None else {}
     cols = dict(getattr(rule, "show", None) or ())
     bounds = beside_items(details, "at_least")   # as in finding_item: the labels of each item's lower bounds
@@ -4355,21 +4399,98 @@ def mode_item(row, seats, names, rule, declared):
         numbers.append(nums)
     sentence = UNREADABLE_SENTENCE if not got else "A check of an older rule set."
     if got and rule is not None:
-        who = next((p["name"] or p["steam_id"] for p in players if p["marked"]), None) or "One player"
+        who = _marked_name(players)
         parts = [_day_words(rule, it, who, "", "%s in %s" % (day, name), True) for it in details["items"]
                  if sitting_kind(rule) in SITTING_KINDS]
         sentence = _day_sentence(parts) or "%s on %s in %s. %s" % (who, day, name, rule_sentence(rule))
+    return _mode_entry(row, rule, declared, "mode_sitting", players, day, sentence, numbers, not got,
+                       [{"steam_id": (names.get(p) or {}).get("steam_id"),
+                         "name": _cp_name((names.get(p) or {}).get("display_name"))} for p in others])
+
+
+def _mode_players(row, seats, marked):
+    """The players of a 2v2 or FFA game with their places, the marked one first; `marked` None marks nobody."""
+    players = [{"steam_id": p["steam_id"], "name": _cp_name(p["display_name"]), "seat": int(p["place"]),
+                "team": int(p["place"]) // 2 + 1 if row["mode"] == "2v2" else None,
+                "marked": str(p["pid"]) == marked if marked is not None else None} for p in seats]
+    return sorted(players, key=lambda p: (p["marked"] is not True, p["seat"]))
+
+
+def _marked_name(players):
+    return next((p["name"] or p["steam_id"] for p in players if p["marked"]), None) or "One player"
+
+
+def _mode_entry(row, rule, declared, scope, players, day, sentence, numbers, unreadable, not_separable):
+    """The keys an entry of `mode_findings` has, whichever of the two kinds of finding it is."""
     cheat = filed_cheat(declared, row["rule_id"])
     return {"id": int(row["id"]), "found_at": _ae._iso(row["first_found_at"]), "changed_at": _ae._iso(row["changed_at"]),
-            "scope": "mode_sitting", "lane": finding_lane(row), "rules_rev": row["rules_rev"],
-            "match_id": None, "mode": key, "day": day,
+            "scope": scope, "lane": finding_lane(row), "rules_rev": row["rules_rev"],
+            "match_id": None, "mode": MODE_NAMES[row["mode"]][0], "day": day,
             "game": {"game_id": str(row["game_id"]), "code": _ae._code(row["game_id"]),
                      "ended_at": _ae._iso(row["ended_at"])},
-            "about_state": "named" if got else "unknown", "players": players,
-            "not_separable": [{"steam_id": (names.get(p) or {}).get("steam_id"),
-                               "name": _cp_name((names.get(p) or {}).get("display_name"))} for p in others],
+            "about_state": "unknown" if unreadable else "named", "players": players, "not_separable": not_separable,
             "check": finding_check(rule, row["rule_id"], cheat), "sentence": sentence, "numbers": numbers,
-            "unreadable": not got, "flag": finding_flag(row)}
+            "unreadable": unreadable, "flag": finding_flag(row)}
+
+
+PAIR_KINDS = {"card": "card records", "combat": "combat records"}
+
+
+def pair_marked(row, details):
+    """The marked player's id of a finding about one game judged pair by pair, or None when the stored row cannot be
+    read: the key `pair <mode>|<game>|<kind>|<player>`, the row and the details' `kind` and `player` are records of
+    the same finding and must agree, and what the entry says of the other players' records must be there."""
+    parts = (row.get("dedup_key") or "").split("|")
+    if (details is None or len(parts) != 4 or parts[:2] != ["pair %s" % row.get("mode"), str(row.get("game_id"))]
+            or parts[2] not in PAIR_KINDS or details.get("kind") != parts[2]
+            or not _player_id(parts[3]) or details.get("player") != parts[3]):
+        return None
+    lists = [details.get("asked"), details.get("witnesses")] + [i.get("with") for i in details["items"]]
+    if (not all(isinstance(ids, list) and all(_player_id(p) for p in ids) for ids in lists)
+            or not all(isinstance(i.get("show"), dict) for i in details["items"])):
+        return None
+    return parts[3]
+
+
+def pair_item(row, seats, _names, rule, declared):
+    """One finding about a player in one game of ranked 2v2 or ranked FFA, judged from the records of each two of its
+    players: the keys of mode_item, no day, and `pair`: the kind of record, how many of the other players' records
+    could show it and do, whether the player's own record was asked and shows it, whether a pair with one record was
+    judged, how many items were left out, and per item the players of the pairs it was seen in."""
+    details = read_details(row_details(row))
+    marked = pair_marked(row, details)
+    named = {str(p["pid"]): {"steam_id": p["steam_id"], "name": _cp_name(p["display_name"])} for p in seats}
+    if marked not in named:
+        marked = None                        # the player it names sits in no place of its game
+    players = _mode_players(row, seats, marked)
+    if marked is None:
+        return dict(_mode_entry(row, rule, declared, "mode_pair", players, None, UNREADABLE_SENTENCE, [], True, []),
+                    pair=None)
+    units = rule_show_units(rule) if rule is not None else {}
+    shown = rule_show_measures(rule) if rule is not None else {}
+    bounds = beside_items(details, "at_least")   # as in finding_item: the labels of each item's lower bounds
+    numbers = [item_numbers(it["show"], units, shown, {},
+                            bounds[i] if bounds is not None and isinstance(bounds[i], list) else ())
+               for i, it in enumerate(details["items"])]
+    asked, seen = len(details["asked"]), len(details["witnesses"])
+    own, own_asked, one = (details.get(k) is True for k in ("own", "own_asked", "one_sided"))
+    cut = details.get("items_cut") if _is_count(details.get("items_cut")) else 0
+    words = [rule_sentence(rule) if rule is not None else "A check of an older rule set.",
+             "About %s in one game of %s, judged from the %s of each two of its players."
+             % (_marked_name(players), MODE_NAMES[row["mode"]][1], PAIR_KINDS[details["kind"]]),
+             "It is in the records of %d of the %d other player%s whose record could show it%s."
+             % (seen, asked, "" if asked == 1 else "s", ", and in the player's own record" if own else
+                ", and not in the player's own record" if own_asked else "")]
+    if one:
+        words.append("Two players of whom one record was there were judged from that one.")
+    if cut:
+        words.append("%d more of what was seen %s not stored." % (cut, "was" if cut == 1 else "were"))
+    out = _mode_entry(row, rule, declared, "mode_pair", players, None, " ".join(words), numbers, False, [])
+    return dict(out, pair={
+        "kind": details["kind"], "asked": asked, "witnesses": seen, "own": own, "own_asked": own_asked,
+        "one_sided": one, "items_cut": cut,
+        "items": [{"with": [named.get(p, {"steam_id": None, "name": None}) for p in it["with"]],
+                   "times": it.get("n") if _is_count(it.get("n")) else None} for it in details["items"]]})
 
 
 async def _mode_apart(db, work):
@@ -4397,18 +4518,18 @@ async def _mode_apart(db, work):
 
 
 def _mode_binds(rs, since, now, **over):
-    return {"rev": rs.rev, "since": since, "now": now, "rules": None, "not_rules": None, "pid": None,
-            "flags_only": False, "lim": BOUNDS["MODE_FINDINGS"], **over}
+    return {"rev": rs.rev, "scopes": mode_scopes(rs), "since": since, "now": now, "rules": None, "not_rules": None,
+            "pid": None, "flags_only": False, "lim": BOUNDS["MODE_FINDINGS"], **over}
 
 
 async def mode_findings(db, rs, since, now, declared=None, *, pid=None, rules=None, not_rules=None, flags_only=False):
-    """{"items", "total"}: the loaded revision's findings of the window about a day in ranked 2v2 or ranked FFA,
-    newest first, at most BOUNDS["MODE_FINDINGS"] of the `total`; with `pid`, those whose game that player was in.
-    `rs` is the whole loaded rule set; one with no check of these modes has no finding, and nothing is read. None
-    when they could not be read this time (_mode_apart)."""
-    by_id = {r.id: r for r in (rs.rules if rs is not None else ()) if is_mode_rule(r)}
-    if not by_id:
+    """{"items", "total"}: the loaded revision's findings of the window about ranked 2v2 and ranked FFA, those about a
+    day and those about one game together, newest first, at most BOUNDS["MODE_FINDINGS"] of the `total`; with `pid`,
+    those whose game that player was in. `rs` is the whole loaded rule set; one with no check that can judge these
+    modes has no finding, and nothing is read. None when they could not be read this time (_mode_apart)."""
+    if not mode_scopes(rs):
         return {"items": [], "total": 0}
+    by_id = {r.id: r for r in rs.rules}
 
     async def work(read):
         rows = await read(MODE_FINDINGS_SQL, _mode_binds(rs, since, now, rules=rules, not_rules=not_rules, pid=pid,
@@ -4420,12 +4541,23 @@ async def mode_findings(db, rs, since, now, declared=None, *, pid=None, rules=No
     return await _mode_apart(db, work)
 
 
-async def mode_sign(db, rs, days, now):
-    """What judging.summary says of these modes while the loaded rule set holds a check of them, else "": how many
-    findings `mode_findings` would hold over the overview's `days`, by the same statement. A client that does not
-    know that key draws the summary, cut at 300 characters, and so is not left to say that nothing was found."""
-    import review_rules as _rr
-    held = {_rr.mode_word(r) for r in (rs.rules if rs is not None else ()) if is_mode_rule(r)}
+async def mode_looked(db, rs):
+    """The modes ("2v2", "ffa") of which a game was judged pair by pair under the loaded revision; None when it could
+    not be read this time. A revision with no check that can judge pairs judged none, and nothing is read."""
+    if "game" not in mode_scopes(rs):
+        return set()
+
+    async def look(read):
+        return {r["mode"] for r in await read(MODE_LOOKED_SQL, {"rev": rs.rev})}
+    return await _mode_apart(db, look)
+
+
+async def mode_sign(db, rs, days, now, looked=()):
+    """What judging.summary says of the modes that are judged (as page_modes has it; both when `looked` is None),
+    else "": how many findings `mode_findings` would hold over the overview's `days`, by the same statement. A client
+    that does not know that key draws the summary, cut at 300 characters, and so is not left to say that nothing was
+    found."""
+    held = day_modes(rs) | set(MODE_NAMES if looked is None else looked)
     if not held:
         return ""
     who = " and ".join(w for m, w in (("2v2", "2v2"), ("ffa", "FFA")) if m in held)
@@ -4451,8 +4583,9 @@ async def _mode_entries(read, rows, by_id, declared):
     ids = sorted({p for r in rows for p in (mode_marked(r, read_details(row_details(r))) or (0, 0, ()))[2]})
     if ids:
         names = {str(p["id"]): p for p in await read(MODE_OTHERS_SQL, {"ids": ids})}
-    return {"items": [mode_item(r, seats.get(str(r["game_id"]), []), names, by_id.get(r["rule_id"]), declared)
-                      for r in rows], "total": int(rows[0]["total"])}
+    return {"items": [(pair_item if r["scope"] == "game" else mode_item)(
+        r, seats.get(str(r["game_id"]), []), names, by_id.get(r["rule_id"]), declared)
+        for r in rows], "total": int(rows[0]["total"])}
 
 
 def _rules_of_cheat(declared, cheat):

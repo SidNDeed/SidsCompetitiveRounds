@@ -265,7 +265,8 @@ def test_a_place_that_takes_a_pair_finding_for_a_days_is_seen(world, make_state,
         bent_purge(monkeypatch, "dedup_key NOT LIKE 'mode %'")
     else:
         mod, name, part = {"the removal": (me, "NOT_PRODUCED", " AND scope = 'sitting'"),
-                           "the page": (cp, "MODE_FINDINGS_SQL", " AND f.scope = 'sitting'")}[place]
+                           "the page": (cp, "MODE_FINDINGS_SQL",
+                                        " AND f.scope = ANY(CAST(:scopes AS varchar[]))")}[place]
         sql = getattr(mod, name)
         assert str(sql).count(part) == 1
         bent = str(sql).replace(part, "")

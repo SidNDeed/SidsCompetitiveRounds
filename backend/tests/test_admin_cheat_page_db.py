@@ -1018,6 +1018,74 @@ def test_mode_findings_that_cannot_be_read_cost_the_read_nothing_else(live, data
             live.run(_sql(live, sql))
 
 
+async def _store_pair(live, w, who, rev=REV):
+    """A finding about `who` in the FFA game, of a combat check, as team_attach stores it."""
+    async with live.sm() as db:
+        await db.execute(text(
+            "INSERT INTO seat_evidence_findings (scope, domain, mode, game_id, dedup_key, rule_id, rules_rev, details, "
+            "  computed_at, changed_at) VALUES ('game', 'mode', 'ffa', :g, :k, :r, :rev, CAST(:d AS jsonb), "
+            "  now() - interval '9 days', now() - interval '9 days')"),
+            {"g": w.ffa, "k": "pair ffa|%s|combat|%s" % (w.ffa, w.pid[who]), "r": R_COMBAT, "rev": rev,
+             "d": json.dumps({"player": w.pid[who], "kind": "combat", "asked": [w.pid["A"], w.pid["B"]],
+                              "witnesses": [w.pid["B"]], "own": False, "own_asked": True, "records": [],
+                              "one_sided": False, "items": [{"show": {"ms": 3}, "with": [w.pid["B"]], "n": 1}],
+                              "at_least": [["ms"]]})})
+        await db.commit()
+
+
+def test_the_findings_of_games_judged_pair_by_pair_stand_beside_those_of_a_day(live, data):
+    """The list, its total, the overview's sentence and its `modes`, by what team_evidence_games and the stored
+    findings hold; a finding of an older rule set changes none of them."""
+    saved = live.state["rules"]
+    w = live.run(_seed_modes(live))
+
+    def modes():
+        st, body = _get(live, "overview")
+        assert st == 200, body
+        said = {r["mode"]: (r["judged"], r["words"]) for r in body["modes"]}
+        return said["ranked_2v2"], said["ffa"], body["judging"]["summary"].partition(" Ranked ")[2].partition(" in ")[0]
+
+    def lists():
+        out = []
+        for read, args in (("findings", {}), ("findings", {"rule": R_COMBAT}), ("player", {"id": S_D})):
+            st, body = _get(live, read, **args)
+            assert st == 200, body
+            out.append(([(i["scope"], i["players"][0]["steam_id"]) for i in body["mode_findings"]["items"]],
+                        body["mode_findings"]["total"]))
+        return out
+    off = (False, "Not judged yet.")
+    on = "Judged: %s games. Their findings are listed apart from the 1v1 lists."
+    try:
+        assert modes() == (off, off, "")
+        # rows of games nobody judged under this rule set: nothing listed for the mode, put off, of an older one
+        for judged, rev in (("{}", REV), ('{"put_off": "failed"}', REV), ('{"combat": {}}', OLD_REV), (None, None)):
+            live.run(_sql(live, "INSERT INTO team_evidence_games (mode, game_id, ended_at, evaluated_rev, judged) VALUES "
+                          "('ffa', :g, now(), :v, CAST(:j AS jsonb))", g=uuid.uuid4(), j=judged,
+                          v=rev and rev + "|made|up"))
+            assert modes() == (off, off, ""), (judged, rev)
+        live.run(_store_pair(live, w, "D", OLD_REV))
+        assert modes() == (off, off, "") and lists() == [([], 0)] * 3
+        live.run(_sql(live, "INSERT INTO team_evidence_games (mode, game_id, ended_at, evaluated_rev, judged) VALUES "
+                      "('ffa', :g, now(), :v, CAST('{\"combat\": {}}' AS jsonb))", g=w.ffa, v=REV + "|made|up"))
+        assert modes() == (off, (True, on % "ranked FFA"), "FFA: 0 findings")
+        live.run(_store_pair(live, w, "C"))
+        assert modes()[2] == "FFA: 1 finding" and lists() == [([("mode_pair", S_C)], 1)] * 3
+        # beside the findings of a day: each once, and the filters see both
+        live.state["rules"] = ("loaded", _ModeRS(), None)
+        live.run(_store_modes(live, w))
+        assert modes() == ((True, on % "ranked 2v2"), (True, on % "ranked FFA"), "2v2 and FFA: 3 findings")
+        both = ([("mode_sitting", S_C), ("mode_sitting", S_A), ("mode_pair", S_C)], 3)
+        assert lists() == [both, ([("mode_pair", S_C)], 1), both]
+        it = _get(live, "findings", rule=R_COMBAT)[1]["mode_findings"]["items"][0]
+        assert (it["unreadable"], it["day"], it["numbers"][0][0]["value"], it["pair"]["witnesses"], it["pair"]["asked"]) == (
+            False, None, "at least 3", 1, 2)
+    finally:
+        live.state["rules"] = saved
+        for sql in ("DELETE FROM seat_evidence_findings WHERE domain = 'mode'", "DELETE FROM team_evidence_games",
+                    "DELETE FROM flagged_matches WHERE match_id IS NULL"):
+            live.run(_sql(live, sql))
+
+
 def _bend(monkeypatch, name, old, new):
     sql = getattr(cp, name)
     assert sql.count(old) == 1, (name, old)
@@ -1068,7 +1136,8 @@ SQL_BUILDERS = {"_days_sql", "_coverage_sql", "_judged_sql", "_records_sql", "_j
 # Round rx added the declared-cheat read: RULE_CHEAT_TABLE_SQL and RULE_CHEAT_SQL (25 *_SQL strings).
 # The 2v2 and FFA lane added MODE_FINDINGS_SQL, MODE_PLAYERS_SQL, MODE_OTHERS_SQL and
 # MODE_LIMIT_SQL, which sets the time those three may take (29 *_SQL strings).
-MODULE_STATEMENTS = 40
+# The findings of games judged pair by pair added MODE_LOOKED_SQL (30 *_SQL strings).
+MODULE_STATEMENTS = 41
 
 
 def _note_keys(v):
@@ -1203,8 +1272,8 @@ TABLES_READ = ("admin_actions", "card_evidence", "card_games", "combat_evidence"
                "flagged_matches", "identity_clock_evidence", "identity_clock_games", "matches", "players",
                "runtime_settings", "seat_evidence", "seat_evidence_findings", "seat_evidence_games",
                "team_matches", "team_series")
-# made by this release's own migration (447), so a list of the live columns read before it holds no such table
-NEW_TABLES = {"rule_cheat"}
+# made by migrations 447 and 475, so a list of the live columns read before them holds no such table
+NEW_TABLES = {"rule_cheat", "team_evidence_games"}
 # the columns migration 472 adds to two of the tables, later than the reading of the live columns
 # and those of finding_first_found.py and flag_unfound_pg.py, absent from the same list for the same reason
 NEW_COLUMNS = {("seat_evidence_findings", "mode"), ("seat_evidence_findings", "game_id"),

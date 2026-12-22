@@ -625,8 +625,9 @@ def test_a_game_made_invalid_changes_the_numbers_of_a_finding_that_names_another
 @both
 def test_a_pair_finding_is_no_days_finding(world, make_state, mode):
     """A finding about two players of one game (scope game, key 'pair ...'), of a rule the pass runs and the revision
-    that is loaded: the pass leaves it, the page neither lists nor counts it, the 1v1 purge leaves it and the modes'
-    own purge takes it when it is old. The last part of its key sorts after every day's date."""
+    that is loaded: the pass leaves it, the page neither lists nor counts it (this revision holds no check that can
+    judge pairs; test_admin_cheat_page_db.py has one that does), the 1v1 purge leaves it and the modes' own purge
+    takes it when it is old. The last part of its key sorts after every day's date."""
     own_records(world, mode)
     bad_day(world, mode)
     st = make_state(mk.block_rule(mode))
