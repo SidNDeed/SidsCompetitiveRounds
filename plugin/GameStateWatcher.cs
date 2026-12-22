@@ -5632,7 +5632,7 @@ namespace CompetitiveRounds
                 if (line != null) Plugin.Log.LogInfo(line);
                 if (teamTokenOwed && s.Read) TryPublishTeamToken(s.R1 == 0 && s.R2 == 0);
             }
-            catch (Exception ex) { Plugin.Log.LogWarning($"{TeamGameNumber.LogTag} game token tick error: {ex.Message}"); }
+            catch (Exception ex) { if (!VanillaFixSupport.SaidLately("TickTeamToken")) Plugin.Log.LogWarning($"{TeamGameNumber.LogTag} game token tick error: {ex.Message}"); }
         }
 
         /// <summary>Round 5, finding F25: the host's publish of the game's
@@ -8514,10 +8514,11 @@ namespace CompetitiveRounds
         /// own catch can do without calling anything).</summary>
         private static int achLogFailures;
 
-        /// <summary>A log line that cannot throw.</summary>
+        /// <summary>A log line that cannot throw. The same text again within five
+        /// seconds is left out: a fault of the poll comes ten times a second.</summary>
         private static void SafeAchLog(string message)
         {
-            try { Plugin.Log.LogInfo("[ACH] " + message); } catch { achLogFailures++; }
+            try { if (VanillaFixSupport.SaidLately(message)) return; Plugin.Log.LogInfo("[ACH] " + message); } catch { achLogFailures++; }
         }
 
 

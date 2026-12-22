@@ -203,6 +203,8 @@
     <Compile Include="../../plugin/FfaStartRules.cs" />
     <Compile Include="FfaStartRulesSelfTest.cs" />
     <Compile Include="../../plugin/FfaLateRules.cs" />
+    <Compile Include="../../plugin/StageRefusals.cs" />
+    <Compile Include="StageRefusalsSelfTest.cs" />
   </ItemGroup>
 
 </Project>

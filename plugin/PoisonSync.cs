@@ -281,10 +281,14 @@ namespace CompetitiveRounds
         private static bool _stageFailedPermanently;
         private static bool _deferLogged;
         private static int _stateWaitLines;
+        private static readonly StageRefusals _refusals = new StageRefusals("[POISON-CAP]",
+            "the shared poison rule, which makes every screen agree on poison damage");
 
         /// <summary>Stage the capability property BEFORE ever joining a room, so it
         /// rides the join operation itself. Called from Plugin.Awake (after Harmony
-        /// patching, so PatchesLive is known) and retried from the persistent tick.
+        /// patching, so PatchesLive is known), retried from the persistent tick, and
+        /// called once more by the fence in front of every join (GrowPreJoinSyncPatch):
+        /// an online room joined before a tick could stage has it too.
         ///
         /// The two state rules here are load-bearing:
         ///
@@ -321,7 +325,8 @@ namespace CompetitiveRounds
                 // the advertisement with an IN-ROOM write, the racy path this
                 // protocol forbids. The tick retry above runs only after
                 // DoInitialize, so the verdict is always in by the time it stages —
-                // this gate closes the Awake path, and only that one. Deliberately
+                // this gate closes the Awake path and a join made before the verdict:
+                // that room is played without the capability. Deliberately
                 // BELOW the PatchesLive arm so the loud "did NOT attach" failure
                 // still fires at Awake rather than a few seconds later (#83).
                 // Swept here although the review flagged cr_dc2 and cr_saw1: a flag
@@ -333,17 +338,22 @@ namespace CompetitiveRounds
                         _deferLogged = true;
                         Plugin.Log.LogInfo("[POISON-CAP] deferred staging " + CapabilityProp
                             + " (" + source + ") — the compatibility verdict is not in yet; "
-                            + "the first post-verdict tick stages it");
+                            + "the first join or tick after it, outside a room, stages it");
                     }
                     return;
                 }
+                // The fence is asked on a seat that the verdict disabled, too, and
+                // there RevokeCapability had nothing to withdraw yet.
+                if (Plugin.modDisabled) { _stageFailedPermanently = true; return; }
 
                 if (PhotonNetwork.InRoom)
                 {
-                    Plugin.Log.LogError("[POISON-CAP] refusing to stage while in a room ("
-                        + source + ") — an in-room write is the racy path this protocol forbids");
+                    string refused = _refusals.InRoom(PhotonNetwork.CurrentRoom?.Name);
+                    if (refused != null) Plugin.Log.LogWarning(refused);
                     return;
                 }
+                string left = _refusals.Left();
+                if (left != null) Plugin.Log.LogInfo(left);
 
                 // Disconnected/PeerCreated alone was the right set while this staged
                 // at Awake and nowhere else. It became a trap the moment the gate

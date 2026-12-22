@@ -99,17 +99,25 @@ namespace CompetitiveRounds
             return exception;
         }
 
+        /// <summary>Whether a line of this name was let through less than five
+        /// seconds ago; if not, it is let through now.</summary>
+        internal static bool SaidLately(string name)
+        {
+            float now = Time.realtimeSinceStartup;
+            lock (Sync)
+            {
+                float last;
+                if (LastErrors.TryGetValue(name, out last) && now - last < 5f) return true;
+                LastErrors[name] = now;
+                return false;
+            }
+        }
+
         internal static void LogError(string name, Exception exception)
         {
             try
             {
-                float now = Time.realtimeSinceStartup;
-                lock (Sync)
-                {
-                    float last;
-                    if (LastErrors.TryGetValue(name, out last) && now - last < 5f) return;
-                    LastErrors[name] = now;
-                }
+                if (SaidLately(name)) return;
 
                 Plugin.Log.LogWarning(
                     "[VANILLA-FIX] " + name + " error: " +
@@ -421,6 +429,8 @@ namespace CompetitiveRounds
         internal static bool PatchesLive;
 
         private static bool _staged, _stageFailedPermanently, _deferLogged;
+        private static readonly StageRefusals _refusals = new StageRefusals("[SAW-CAP]",
+            "the saw repair, which makes a saw skip dead players when it picks its target");
         private static string _lastLogKey = "";
         private static int _verdictFrame = -1;
         private static bool _verdict;
@@ -467,10 +477,12 @@ namespace CompetitiveRounds
                 }
                 if (PhotonNetwork.InRoom)
                 {
-                    Plugin.Log.LogError("[SAW-CAP] refusing to stage while in a room ("
-                        + source + ") — an in-room write is the racy path this protocol forbids");
+                    string refused = _refusals.InRoom(PhotonNetwork.CurrentRoom?.Name);
+                    if (refused != null) Plugin.Log.LogWarning(refused);
                     return;
                 }
+                string left = _refusals.Left();
+                if (left != null) Plugin.Log.LogInfo(left);
                 var st = PhotonNetwork.NetworkClientState;
                 if (st != Photon.Realtime.ClientState.Disconnected
                     && st != Photon.Realtime.ClientState.PeerCreated
@@ -3147,6 +3159,8 @@ namespace CompetitiveRounds
         private static bool _staged;
         private static bool _stageFailedPermanently;
         private static bool _deferLogged;
+        private static readonly StageRefusals _refusals = new StageRefusals("[GROW-CAP]",
+            "the even growth of Grow bullets, which does not depend on a player's frame rate");
 
         /// <summary>Identical state rules to PoisonSync.StageCapability (#287):
         /// refuse in-room, merge only from an IDLE client state, one-shot, retried
@@ -3204,13 +3218,17 @@ namespace CompetitiveRounds
                     }
                     return;
                 }
+                // As in PoisonSync: the fence is asked on a disabled seat, too.
+                if (Plugin.modDisabled) { _stageFailedPermanently = true; return; }
 
                 if (PhotonNetwork.InRoom)
                 {
-                    Plugin.Log.LogError("[GROW-CAP] refusing to stage while in a room ("
-                        + source + ") — an in-room write is the racy path this protocol forbids");
+                    string refused = _refusals.InRoom(PhotonNetwork.CurrentRoom?.Name);
+                    if (refused != null) Plugin.Log.LogWarning(refused);
                     return;
                 }
+                string left = _refusals.Left();
+                if (left != null) Plugin.Log.LogInfo(left);
 
                 // #287's actual invariant is "never merge MID-JOIN" (a merge
                 // landing after LoadBalancingClient snapshots enterRoomParams
@@ -3584,32 +3602,31 @@ namespace CompetitiveRounds
                 // seconds of process startup.
                 GrowNormalize.StageCapability("pre-join");
                 GrowNormalize.SyncRankedIntent("pre-join");
-                // cr_saw1 rides the same fence for the same reason: a join racing
-                // the first post-attach tick would otherwise snapshot no saw prop
-                // at all and the seat reads incapable for that whole room, which
-                // drops the WHOLE room to vanilla targeting.
-                SawTargetSync.StageCapability("pre-join");
-                // And the 2v2 DC election generation, for the same ordering reason:
-                // a survivor whose cr_dc2 is not in the join snapshot reads as a seat
-                // running the older election, which drops the WHOLE room to the floor
-                // rule for that sitting.
-                DcReportSync.StageCapability("pre-join");
-                // ALL FOUR calls above now refuse before the compatibility verdict,
-                // not just the Grow pair: a capability staged by a seat the verdict
-                // then disables can only be withdrawn by an in-room write, which is
-                // the racy path every one of these protocols forbids. Each logs its
-                // own deferral once, so the refusal is readable rather than inferred
-                // from an absence.
-                // #379's capability rides the same fence, for the same reason
-                // and with the same one-shot self-guard: a join racing the
-                // first post-compat tick would otherwise snapshot no cr_wcd1
-                // and the seat stays incapable for that whole room. The class
-                // name on this patch is GROW's only because it was written
-                // first — the fence is a property of the join op, not of a
-                // feature.
-                WeaponCooldownReset.StageCapability("pre-join");
             }
             catch (Exception ex) { VanillaFixSupport.LogError("GrowPreJoinSync", ex); }
+            // EVERY StageCapability of the plugin is called here, for the same reason,
+            // and each in its own try: an exception that leaves one of them (a class
+            // that cannot be initialised throws at the call, outside the stager's own
+            // catch) does not keep the others out of this join. They all refuse before
+            // the compatibility verdict: a capability staged by a seat the verdict then
+            // disables can only be withdrawn by an in-room write, which is the racy
+            // path every one of these protocols forbids. The first refusal after the
+            // verdict says once what this seat did not announce there (StageRefusals). The
+            // class name on this patch is GROW's only because it was written first —
+            // the fence is a property of the join op, not of a feature.
+            // cr_saw1: one seat without it drops the WHOLE room to vanilla targeting.
+            try { SawTargetSync.StageCapability("pre-join"); }
+            catch (Exception ex) { VanillaFixSupport.LogError("GrowPreJoinSync(saw)", ex); }
+            // cr_dc2: a survivor without it drops the WHOLE room to the floor rule.
+            try { DcReportSync.StageCapability("pre-join"); }
+            catch (Exception ex) { VanillaFixSupport.LogError("GrowPreJoinSync(dc)", ex); }
+            // cr_wcd1 (#379).
+            try { WeaponCooldownReset.StageCapability("pre-join"); }
+            catch (Exception ex) { VanillaFixSupport.LogError("GrowPreJoinSync(weapon)", ex); }
+            // cr_pois2 and cr_pois3: with the tick alone, an online room joined before a
+            // tick could stage was played without them. Offline the rule never runs.
+            try { PoisonSync.StageCapability("pre-join"); }
+            catch (Exception ex) { VanillaFixSupport.LogError("GrowPreJoinSync(poison)", ex); }
         }
 
         [HarmonyCleanup]
@@ -3717,6 +3734,8 @@ namespace CompetitiveRounds
 
         private static bool _staged;
         private static bool _stageFailedPermanently;
+        private static readonly StageRefusals _refusals = new StageRefusals("[WPN-CD]",
+            "the gun reset, which makes every gun ready at the start of a round");
         private static string _lastLogKey = "";
 
         /// <summary>Identical state rules to GrowNormalize.StageCapability
@@ -3742,10 +3761,12 @@ namespace CompetitiveRounds
 
                 if (PhotonNetwork.InRoom)
                 {
-                    Plugin.Log.LogError("[WPN-CD] refusing to stage while in a room ("
-                        + source + ") — an in-room write is the racy path this protocol forbids");
+                    string refused = _refusals.InRoom(PhotonNetwork.CurrentRoom?.Name);
+                    if (refused != null) Plugin.Log.LogWarning(refused);
                     return;
                 }
+                string left = _refusals.Left();
+                if (left != null) Plugin.Log.LogInfo(left);
 
                 var st = PhotonNetwork.NetworkClientState;
                 if (st != Photon.Realtime.ClientState.Disconnected

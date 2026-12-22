@@ -2088,8 +2088,8 @@ def test_the_dc_election_capability_follows_the_pre_join_protocol():
 
     _assert_discriminating(
         claim, ra,
-        _mutate(ra, "                if (PhotonNetwork.InRoom)\n                {\n                    Plugin.Log.LogError(\"[2v2-DC] refusing to stage \" + CapabilityProp",
-                "                if (false)\n                {\n                    Plugin.Log.LogError(\"[2v2-DC] refusing to stage \" + CapabilityProp",
+        _mutate(ra, "                if (PhotonNetwork.InRoom)\n                {\n                    string refused = _refusals.InRoom(",
+                "                if (false)\n                {\n                    string refused = _refusals.InRoom(",
                 "cr_dc2 staging"),
         "cr_dc2 pre-join protocol")
 

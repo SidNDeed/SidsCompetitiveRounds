@@ -1271,6 +1271,8 @@ namespace CompetitiveRounds
         internal const int OutcomeCapabilityValue = 1;
 
         private static bool _staged, _stageFailedPermanently, _deferLogged;
+        private static readonly StageRefusals _refusals = new StageRefusals("[2v2-DC]",
+            "the newer rule for who reports a player that leaves a 2v2");
 
         /// <summary>Stage PRE-JOIN only. An in-room write is present locally
         /// immediately and may reach peers after they have already evaluated a
@@ -1311,11 +1313,12 @@ namespace CompetitiveRounds
                 }
                 if (PhotonNetwork.InRoom)
                 {
-                    Plugin.Log.LogError("[2v2-DC] refusing to stage " + CapabilityProp
-                        + " while in a room (" + source + ") — an in-room write is the racy "
-                        + "path this protocol forbids");
+                    string refused = _refusals.InRoom(PhotonNetwork.CurrentRoom?.Name);
+                    if (refused != null) Plugin.Log.LogWarning(refused);
                     return;
                 }
+                string left = _refusals.Left();
+                if (left != null) Plugin.Log.LogInfo(left);
                 var st = PhotonNetwork.NetworkClientState;
                 if (st != Photon.Realtime.ClientState.Disconnected
                     && st != Photon.Realtime.ClientState.PeerCreated

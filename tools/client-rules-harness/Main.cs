@@ -236,6 +236,8 @@ namespace CompetitiveRounds.Harness
 
             // Report 483: the start of an FFA game.
             if (!RunSuite("ffastart", quiet, ref totalRun, ref totalFail, ref suites, () => { var r = FfaStartRulesCases.SelfTest(); return new Suite(r.Passed + r.Failed, r.Failed, r.Report.ToString()); })) return 2;
+            // The stagers of the pre-join capabilities: one line per stay in a room.
+            if (!RunSuite("stagerefusals", quiet, ref totalRun, ref totalFail, ref suites, () => { var r = StageRefusalsCases.SelfTest(); return new Suite(r.Passed + r.Failed, r.Failed, r.Report.ToString()); })) return 2;
 
             string verdict = suites > 0 && totalRun > 0 && totalFail == 0 ? "PASS" : "FAIL";
             Console.WriteLine("client-rules-harness suites=" + suites

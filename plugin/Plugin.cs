@@ -3636,7 +3636,7 @@ namespace CompetitiveRounds
             }
             catch (Exception ex)
             {
-                Plugin.Log.LogError($"Poll error: {ex.Message}");
+                if (!VanillaFixSupport.SaidLately("GameStateWatcher.Poll")) Plugin.Log.LogError($"Poll error: {ex.Message}");
             }
             // Release B §1: the in-room head-to-head line. Reads the opponent
             // id Poll's TryResolveOpponent just resolved; self-gated to one
