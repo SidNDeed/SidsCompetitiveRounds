@@ -19,6 +19,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "api"))
 sys.path.insert(0, HERE)
 
 import cheat_modes_kit as mk  # noqa: E402
+import day_sums_old_form as old_sums  # noqa: E402
 import review_measures as rm  # noqa: E402
 import review_rules as rr  # noqa: E402
 import review_testkit as tk  # noqa: E402
@@ -56,6 +57,8 @@ def _statement(op, args, mode):
 @pytest.mark.parametrize("op, mode", sorted(BASE_1V1))
 def test_a_1v1_statement_and_its_binds_are_unchanged(op, mode):
     sql, binds = _statement(op, ARGS_1V1[op], mode)
+    if op == "sitting.binomial_vs_own":      # its sums are made another way; test_day_sums_pg.py compares the two
+        sql = old_sums.old_form(sql)
     body = sql + "\n" + json.dumps(binds, sort_keys=True)
     assert hashlib.sha256(body.encode()).hexdigest() == BASE_1V1[op, mode]
 

@@ -824,7 +824,10 @@ def sit_binomial_vs_own(a, R, mode):
     """Per (subject, opponent, UTC day): successes against trials, as a
     binomial deviation from the subject's own record in every other sitting,
     first within the same stratum of the stratify measure (when that history
-    meets the base floor), else over all of the subject's other sittings."""
+    meets the base floor), else over all of the subject's other sittings.
+    The record of the other sittings is the subject's sum less the sitting's
+    own: each sum is made once, whatever the number of sittings. Where nothing
+    is left it is null, as a sum over no row is."""
     t1, t2 = R(a["trials"], "side").data
     s1, s2 = R(a["successes"], "side").data
     x1, x2 = R(a["stratify"], "side").data
@@ -845,15 +848,18 @@ s AS (SELECT mid, v, o, {DAY} d, ended_at, ba, bs, {bucket} bk
         FROM g WHERE ba > 0 AND bs IS NOT NULL AND bs >= 0 AND bs <= ba),
 sit AS (SELECT v, o, d, count(*) n, sum(ba) aa, sum(bs) ss, mode() WITHIN GROUP (ORDER BY bk) bk,
                (array_agg(mid ORDER BY ended_at DESC))[1] last_mid FROM s GROUP BY v, o, d),
+sb AS (SELECT v, o, d, bk, sum(ba) aa, sum(bs) ss FROM s GROUP BY v, o, d, bk),
+tb AS (SELECT v, bk, sum(aa) aa, sum(ss) ss FROM sb GROUP BY v, bk),
+ta AS (SELECT v, sum(aa) aa, sum(ss) ss FROM sb GROUP BY v),
 base AS (SELECT x.*,
-   (SELECT sum(y.bs)::float / NULLIF(sum(y.ba), 0) FROM s y
-     WHERE x.bk >= 0 AND y.v = x.v AND y.bk = x.bk AND NOT (y.o = x.o AND y.d = x.d)) pb,
-   (SELECT sum(y.ba) FROM s y
-     WHERE x.bk >= 0 AND y.v = x.v AND y.bk = x.bk AND NOT (y.o = x.o AND y.d = x.d)) nb,
-   (SELECT sum(y.bs)::float / NULLIF(sum(y.ba), 0) FROM s y
-     WHERE y.v = x.v AND NOT (y.o = x.o AND y.d = x.d)) pa,
-   (SELECT sum(y.ba) FROM s y WHERE y.v = x.v AND NOT (y.o = x.o AND y.d = x.d)) na
-   FROM sit x WHERE x.n >= CAST(:min_games AS int) AND x.aa >= CAST(:min_trials AS int)),
+   CAST(tb.ss - sb.ss AS bigint)::float / NULLIF(CAST(tb.aa - sb.aa AS bigint), 0) pb,
+   NULLIF(CAST(tb.aa - sb.aa AS bigint), 0) nb,
+   CAST(ta.ss - x.ss AS bigint)::float / NULLIF(CAST(ta.aa - x.aa AS bigint), 0) pa,
+   NULLIF(CAST(ta.aa - x.aa AS bigint), 0) na
+   FROM sit x JOIN ta ON ta.v = x.v
+   LEFT JOIN sb ON x.bk >= 0 AND sb.v = x.v AND sb.o = x.o AND sb.d = x.d AND sb.bk = x.bk
+   LEFT JOIN tb ON x.bk >= 0 AND tb.v = x.v AND tb.bk = x.bk
+  WHERE x.n >= CAST(:min_games AS int) AND x.aa >= CAST(:min_trials AS int)),
 z AS (SELECT v, o, d, n, aa, ss, bk, last_mid,
              CASE WHEN nb >= CAST(:base_min AS int) THEN pb
                   WHEN na >= CAST(:base_min AS int) THEN pa END p,
