@@ -495,7 +495,7 @@ def test_an_older_load_does_not_hide_a_newer_change(case, alerts, monkeypatch, w
                         await main.admin_alert_revoke(req, db=db)
         started = main._alerts_rev
         async with sm() as db:
-            got = await main.alerts_active(_After(db, "LIMIT 10", change, times))
+            got = await main.alerts_active(_After(db, "ORDER BY created_at DESC", change, times))
         assert main._alerts_rev == started + times
         assert main._alerts_cache is not None      # red before this change with three
         now, shown = await _shown(sm)
@@ -536,7 +536,7 @@ def test_the_first_list_is_never_older_than_its_number(case, alerts):
                     {"a": admin, "m": "zz late " + uuid.uuid4().hex})).one())
                 await other.commit()
         async with sm() as db:
-            got = await main.alerts_active(_After(db, "LIMIT 10", commit_one))
+            got = await main.alerts_active(_After(db, "ORDER BY created_at DESC", commit_one))
         [(late, its_number)] = made
         assert late not in [a["id"] for a in got["alerts"]], got
         assert 0 < got["rev"] < its_number, (got, made)     # red before this change: the late alert's own number
@@ -544,10 +544,9 @@ def test_the_first_list_is_never_older_than_its_number(case, alerts):
 
 
 def test_an_overtaken_load_shows_no_ended_alert_in_the_place_of_a_standing_one(case, alerts):
-    """A hundred alerts with an end, as many as the list holds, stand ahead of
-    an older one without. They end behind a load's read, and one more is made
-    and loaded. The first load reads again, in the transaction that began
-    before they ended."""
+    """A hundred alerts with an end stand ahead of an older one without. They
+    end behind a load's read, and one more is made and loaded. The first load
+    reads again, in the transaction that began before they ended."""
     async def body(sm):
         admin, made = await _new_admin(sm), []
         async with sm() as db:                               # the other tests' alerts
@@ -570,8 +569,8 @@ def test_an_overtaken_load_shows_no_ended_alert_in_the_place_of_a_standing_one(c
             assert (await _shown(sm))[1] == [made[0], old]
         main._alerts_cache = None
         async with sm() as db:
-            got = await main.alerts_active(_After(db, "LIMIT 10", change))
-        assert [a["id"] for a in got["alerts"]] == [made[0], old], (got, made, old)     # red before this change: without the old one
+            got = await main.alerts_active(_After(db, "ORDER BY created_at DESC", change))
+        assert [a["id"] for a in got["alerts"]] == [made[0], old], (got, made, old)
         assert (await _shown(sm))[1] == [made[0], old]
     L._with_sm(case, body)
 
@@ -593,6 +592,29 @@ def test_every_standing_alert_is_shown_newest_first(case, alerts):
         assert shown == newest_first, (shown, newest_first)      # red before this change: the last two are missing
         await asyncio.sleep(4.5)
         assert await _shown(sm) == (rev, newest_first[1:])
+    L._with_sm(case, body)
+
+
+def test_an_old_alert_that_stands_is_shown_when_a_hundred_newer_ones_have_run_out(case, alerts):
+    """The list is kept in memory while the hundred stand. When they have run
+    out, the older one is in the answer, without another read."""
+    async def body(sm):
+        admin = await _new_admin(sm)
+        async with sm() as db:                               # the other tests' alerts
+            await db.execute(text("UPDATE admin_alerts SET revoked_at = NOW() WHERE revoked_at IS NULL"))
+            await db.commit()
+        old = (await _alert(sm, admin, "zz stays " + uuid.uuid4().hex))["alert_id"]
+        async with sm() as db:
+            await db.execute(text(
+                "INSERT INTO admin_alerts (admin_steam_id, admin_name, category, message, created_at, expires_at)"
+                " SELECT :a, 'zz', 'info', 'zz ends ' || n, clock_timestamp(), clock_timestamp() + INTERVAL '4 seconds'"
+                "   FROM generate_series(1, 100) AS n"), {"a": admin})
+            await db.commit()
+        main._alerts_cache = None
+        rev, shown = await _shown(sm)
+        assert len(shown) == 101 and shown[-1] == old, (len(shown), shown[-1], old)     # red before this change: a hundred, without it
+        await asyncio.sleep(4.5)
+        assert await _shown(sm) == (rev, [old])
     L._with_sm(case, body)
 
 

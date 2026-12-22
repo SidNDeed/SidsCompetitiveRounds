@@ -363,6 +363,43 @@ def test_a_stake_on_a_tournaments_series_that_cannot_go_back_refuses_the_whole_b
     assert seen.bets == [OPEN, OPEN, OPEN] and seen.ledger == [[], [], []], vars(seen)
 
 
+def _ends_behind_the_search(sm, w, ended):
+    """For _ban: another connection ends the series when the ban has found it
+    and has not locked it yet, as the sweep of series without a game does."""
+    async def end_it():
+        async with sm() as other:
+            ended.extend((await other.execute(text(
+                "UPDATE ranked_series SET status = 'abandoned', invalidated_at = clock_timestamp(),"
+                " invalidation_reason = 'no_match_reported' WHERE id = :i AND status = 'active'"
+                " RETURNING id"), {"i": w.series})).scalars().all())
+            await other.commit()
+    return lambda db: _After(db, "SELECT id FROM ranked_series WHERE status IN", end_it)
+
+
+@pytest.mark.parametrize("names,left", [("this series", 0), ("a newer series", 1), ("no series", 1)])
+def test_a_partners_hold_goes_by_the_series_it_names_when_the_queue_row_is_gone(
+        case, soft, names, left):  # noqa: F811
+    """The clean-up of the queue has deleted y's row already. A hold that names
+    the series with the banned account goes; one of another game, or one that
+    names none, stays."""
+    ended = []
+
+    async def body(sm):
+        w = await _world(sm, COVERED)
+        async with sm() as db:
+            newer = (await lh._insert(db, "ranked_series", {
+                "id": uuid.uuid4(), "player1_id": w.y, "player2_id": await L._player(db, L._sid()),
+                "status": "active"}))["id"]
+            group = {"this series": w.series, "a newer series": newer, "no series": None}[names]
+            await L._lease(db, w.y, "ranked", group)
+            await db.commit()
+        answer = await _ban(sm, w, "admin_ban", _ends_behind_the_search(sm, w, ended))
+        return group, answer, await _rows(sm, "SELECT mode, group_id FROM queue_leases WHERE player_id = :y", y=w.y)
+    group, answer, held = L._with_sm(case, body)
+    assert len(ended) == 1 and answer["status"] == "banned", (ended, answer)
+    assert held == [("ranked", group)] * left, held      # red before this change for this series: the hold stayed
+
+
 def test_a_series_that_ends_between_the_bans_search_and_its_lock_still_frees_the_partner(
         case, soft, capsys):  # noqa: F811
     """Another connection ends the series when the ban has found it and has not
@@ -377,15 +414,7 @@ def test_a_series_that_ends_between_the_bans_search_and_its_lock_still_frees_the
                 await lh._insert(db, "ranked_queue", {"player_id": a, "status": "matched", "matched_with": b})
             await L._lease(db, w.y, "ranked", None)
             await db.commit()
-
-        async def end_it():
-            async with sm() as other:
-                ended.extend((await other.execute(text(
-                    "UPDATE ranked_series SET status = 'abandoned', invalidated_at = clock_timestamp(),"
-                    " invalidation_reason = 'no_match_reported' WHERE id = :i AND status = 'active'"
-                    " RETURNING id"), {"i": w.series})).scalars().all())
-                await other.commit()
-        answer = await _ban(sm, w, "admin_ban", lambda db: _After(db, "SELECT id FROM ranked_series WHERE status IN", end_it))
+        answer = await _ban(sm, w, "admin_ban", _ends_behind_the_search(sm, w, ended))
         held = await _rows(sm, "SELECT (SELECT count(*) FROM ranked_queue WHERE player_id IN (:x, :y)),"
                                " (SELECT count(*) FROM queue_leases WHERE player_id = :y)", x=w.x, y=w.y)
         return answer, held, await _seen(sm, w)

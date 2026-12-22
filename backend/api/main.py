@@ -7024,8 +7024,8 @@ async def _alerts_load(db) -> None:
           FROM admin_alerts
          WHERE revoked_at IS NULL
            AND (expires_at IS NULL OR expires_at > clock_timestamp())
-      ORDER BY created_at DESC
-         LIMIT 100"""))).mappings().all()
+      ORDER BY created_at DESC"""
+        ))).mappings().all()
         alerts = [{
             "id": int(r["id"]),
             "category": r["category"],
@@ -53591,8 +53591,8 @@ async def _ban_void_apply(db: AsyncSession, pid, found: dict) -> int:
             "DELETE FROM ranked_queue WHERE matched_with = :pid AND player_id IN"
             " (SELECT CASE WHEN player1_id = :pid THEN player2_id ELSE player1_id END"
             "    FROM ranked_series WHERE id = :sid) RETURNING player_id"), {"pid": pid, "sid": _sid})).scalars().all()
-        for _x in _partners:
-            await db.execute(text("DELETE FROM queue_leases WHERE player_id = :pid AND mode = 'ranked'"), {"pid": _x})
+        await db.execute(text("DELETE FROM queue_leases WHERE mode = 'ranked' AND (player_id = ANY(:freed) OR (group_id = :sid AND"
+                              " player_id <> :pid AND expires_at > clock_timestamp()))"), {"freed": _partners, "sid": _sid, "pid": pid})   # a standing hold that names this series goes also when the row is gone already
     _voided = []
     for _mode, _cancel in (
             ("team", "UPDATE team_series SET status='cancelled', invalidated_at=NOW(),"
