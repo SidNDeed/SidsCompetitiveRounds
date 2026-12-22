@@ -947,8 +947,9 @@ async def _registry(db) -> set:
 # most, and that an entry goes when a visit ends or when it is FAILED_KEPT_DAYS
 # old. That age is safe: a game that still waits for work has been visited again
 # long before (failed_games says when), so an entry of that age is of a game that
-# waits no more, its records purged; and if the worker was off that long, its
-# games stand first once, as after a restart. Twenty-five thousand entries take
+# waits no more: its records are purged, or the loaded rules do not ask for it.
+# Should it wait again, or was the worker off that long, it stands early once,
+# as after a restart. Twenty-five thousand entries take
 # about seven megabytes here and are about four in the query's binds.
 _FAILED_GAMES = {}
 
@@ -959,11 +960,14 @@ def failed_games(lane) -> dict:
     once, so joining them adds no row.
 
     GUARANTEED, in one process with the worker on: a game that waits for work is
-    visited again after at most N / GAMES_PER_PASS passes, rounded up, where N is
-    the number of games that wait for work at any time until then, itself
-    included, because each other game can stand before it once and then stands
-    behind it. A restart forgets these times: each failed game may then stand
-    before the others once more, and none is lost.
+    visited again after at most N / GAMES_PER_PASS passes, rounded up, that visit
+    every game they took, where N is the number of games that wait for work at
+    any time until then, itself included, because each other game can stand
+    before it once and then stands behind it. A game never visited stands before
+    all, so N has an end only while fewer than GAMES_PER_PASS new ones come in
+    each pass. A pass that breaks off changes the count and not the order. A
+    restart forgets these times: each failed game may then stand before the
+    others once more, and none is lost.
 
     The times here are this process's and processed_at is the database's, two
     readings of one host's clock. Were they some seconds apart, a game's place
