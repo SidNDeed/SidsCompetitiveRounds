@@ -2925,7 +2925,7 @@ def test_r9_gate_statement_order_is_bound():
     # _guard_identities' nine keys at 71e83a2e replaced its eight
     # LEAVE-FREE-1 (ruling of 2026-12-02T01:54:15Z): 260 keys, 7a1349a027260198, until
     # the six lease-site keys of the two continuations moved two statements down
-    assert (len(orders), digest) == (260, "bdf2ac57c9a33447"), (len(orders), digest)
+    assert (len(orders), digest) == (260, "3ab51dcdf3c203c5"), (len(orders), digest)
     assert _gg.ORDERED in _gg.ORDER_BINDINGS
     assert _gg.GATE_ORDERS <= _gg.ORDER_BINDINGS
     on = _gg.ORDER_BINDINGS
