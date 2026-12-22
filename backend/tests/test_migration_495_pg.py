@@ -142,6 +142,31 @@ def test_both_files_refuse_an_index_of_the_name_that_is_defined_otherwise(name, 
     _case(body)
 
 
+def test_the_rollback_refuses_an_index_that_a_constraint_holds():
+    """An exclusion constraint of the name, on the same table and columns, in
+    the place the file drops last. PostgreSQL drops no such index by itself, so
+    without the look the file would stop there with the other seven gone."""
+    name = "idx_ranked_series_player1_status"
+
+    async def body(c):
+        assert _statements(BACK)[-1].split()[-1].rstrip(";") == name
+        await _apply(c.conn, FILE)
+        await c.conn.execute("DROP INDEX %s" % name)
+        await c.conn.execute("ALTER TABLE ranked_series ADD CONSTRAINT %s EXCLUDE USING btree"
+                             " (player1_id WITH =, status WITH =)" % name)
+        before = await _all_indexes(c.conn)
+        assert set(WANT) < set(before)
+        # red before this change: DependentObjectsStillExistError at the last DROP
+        with pytest.raises(asyncpg.RaiseError) as ex:
+            await _apply(c.conn, BACK)
+        assert ex.value.args[0].endswith("not the index of migration 495: %s" % name), str(ex.value)
+        assert await _all_indexes(c.conn) == before
+        await c.conn.execute("ALTER TABLE ranked_series DROP CONSTRAINT %s" % name)
+        await _apply(c.conn, FILE)
+        assert {n: s[0] for n, s in (await _state(c.conn)).items()} == WANT
+    _case(body)
+
+
 def test_the_rollback_refuses_a_name_that_leads_to_another_schema():
     """A temporary table's index hides the one of 495: DROP INDEX by name
     would take the temporary one."""
