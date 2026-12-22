@@ -544,15 +544,30 @@ def could_find(answer: dict, need: int) -> bool:
     return len(answer["asked"]) >= need if need > 0 else bool(answer["asked"] or answer["own_asked"])
 
 
+def raised_faults(answer: dict) -> list:
+    """The faults of one kind's judging that are an error (NO_ANSWER)."""
+    return [f for f in answer["faults"] if f["word"] in NO_ANSWER]
+
+
 def judged_line(answers: dict) -> dict:
     """What the game's row keeps of the judging: per kind which records were
-    read, the counts, `answered` (the players at least one listed rule could have
-    made a finding about: the Cheats tab says "no finding" of these alone), and
-    the first faults with how many there were."""
-    return {kind: {"records": {p: s[kind] for p, s in a["records"].items()}, "counts": a["counts"],
-                   "answered": sorted({x["player"] for x in a["answers"] if could_find(x, a["need"][x["rule"]])}),
-                   "faults": a["faults"][:FAULTS_KEPT], "faults_n": len(a["faults"])}
-            for kind, a in answers.items()}
+    read, the counts (`rule_errors`: every error, of one rule or of a whole
+    pair), `raised` (the players of a pair on which a rule, or the judging as a
+    whole, raised), `answered` (the players at least one listed rule could have
+    made a finding about, and on none of whose pairs anything raised: the Cheats
+    tab says "no finding" of these alone), and the first faults with how many
+    there were."""
+    out = {}
+    for kind, a in answers.items():
+        raised = raised_faults(a)
+        lost = {p for f in raised for p in f["players"]}
+        who = {x["player"] for x in a["answers"]
+               if x["player"] not in lost and could_find(x, a["need"][x["rule"]])}
+        out[kind] = {"records": {p: s[kind] for p, s in a["records"].items()},
+                     "counts": dict(a["counts"], rule_errors=len(raised)),
+                     "answered": sorted(who), "raised": sorted(lost),
+                     "faults": a["faults"][:FAULTS_KEPT], "faults_n": len(a["faults"])}
+    return out
 
 
 async def store_answers(db, load: dict, answers: dict, rs, ev: str) -> str:
@@ -575,7 +590,7 @@ async def store_answers(db, load: dict, answers: dict, rs, ev: str) -> str:
                          finding_details(f, used, kind == "combat" and load["late_over"])))
     for k, rid, details in sorted(rows, key=lambda x: x[:2]):
         await db.execute(STORE_FINDING, dict(key, k=k, rid=rid, rev=rs.rev, d=json.dumps(details)))
-    raised = {kind for kind, a in answers.items() if any(f["word"] in NO_ANSWER for f in a["faults"])}
+    raised = {kind for kind, a in answers.items() if raised_faults(a)}
     await db.execute(DROP_FINDINGS, {
         "keys": [finding_key(mode, gid, kind, p) for kind in tp.KINDS if kind not in raised
                  for p in load["game"]["players"]],

@@ -25,7 +25,9 @@ own columns: `evaluated_rev` is the `ev` a game was judged under and begins with
 the revision, `judged` holds one part per kind of record that was judged, and
 `states` one word per player and kind. "Judged and nothing found" is said only
 of the players `judged` names in `answered`: those about whom at least one check
-could have made a finding from the records that were there.
+could have made a finding from the records that were there. It is never said of
+one whom `raised` names, nor of a game in which it names anybody: a check failed
+there.
 
 Every statement that reads a window runs under admin_cheat_page._mode_apart.
 Typed binds, no LATERAL join.
@@ -50,7 +52,7 @@ TM_STATE_WORDS = {
 TM_GAME_WORDS = {
     "finding": "Judged: a finding stands.",
     "no_finding": "Judged: no finding.",
-    "no_answer": "Judged, but too few records are there to say that nothing was found.",
+    "no_answer": "Judged, but not enough could be read or checked to say that nothing was found.",
     "answer_not_known": "Judged, no finding. Which players an answer was made about was not stored.",
     "judge_again": ("Judged before; its records, the list of checks or the code changed since, so it is judged "
                     "again."),
@@ -78,7 +80,7 @@ TM_RECORD_WORDS = {
 TM_PLAYER_WORDS = {
     "finding": "A finding names this player.",
     "no_finding": "Checked, no finding.",
-    "no_answer": "Too few records are there to say that nothing was found about this player.",
+    "no_answer": "Not enough could be read or checked to say that nothing was found about this player.",
     "answer_not_known": "Not known whether this player could be checked.",
     "not_judged": "Not judged.",
 }
@@ -101,6 +103,14 @@ w AS (SELECT CAST('2v2' AS text) AS mode, m.id FROM team_matches m LEFT JOIN tea
               SELECT 1 FROM ffa_match_players x
                WHERE x.match_id = m.id AND x.player_id = CAST(:pid AS uuid) AND NOT x.absent)))"""
 _TM_ONE = "\nw AS (SELECT CAST(:mode AS text) AS mode, CAST(:g AS uuid) AS id)"
+# Whether the stored judging of either kind names somebody under KEY; with :pid, that player.
+_TM_NAMES = """(CASE WHEN CAST(:pid AS uuid) IS NULL
+                              THEN COALESCE(e.judged #> '{card,KEY}', '[]') <> '[]'
+                                   OR COALESCE(e.judged #> '{combat,KEY}', '[]') <> '[]'
+                              ELSE COALESCE(e.judged #> '{card,KEY}', '[]')
+                                     @> to_jsonb(CAST(CAST(:pid AS uuid) AS text))
+                                   OR COALESCE(e.judged #> '{combat,KEY}', '[]')
+                                     @> to_jsonb(CAST(CAST(:pid AS uuid) AS text)) END)"""
 # The games of `w`, each with its one word (TM_GAME_WORDS), of one player with :pid. The findings are read by the unique
 # index that begins with (domain, scope), the game rows by their primary key (mode, game_id), the records of a game by
 # ix_team_evidence_match. A stored finding of the loaded revision comes first: the list shows it, so no other word may
@@ -122,13 +132,8 @@ g AS (SELECT w.mode, w.id,
                     AND (e.judged -> 'card' IS NOT NULL OR e.judged -> 'combat' IS NOT NULL) THEN
                  CASE
                    WHEN e.judged_signature IS DISTINCT FROM e.signature THEN 'judge_again'
-                   WHEN (CASE WHEN CAST(:pid AS uuid) IS NULL
-                              THEN COALESCE(e.judged #> '{card,answered}', '[]') <> '[]'
-                                   OR COALESCE(e.judged #> '{combat,answered}', '[]') <> '[]'
-                              ELSE COALESCE(e.judged #> '{card,answered}', '[]')
-                                     @> to_jsonb(CAST(CAST(:pid AS uuid) AS text))
-                                   OR COALESCE(e.judged #> '{combat,answered}', '[]')
-                                     @> to_jsonb(CAST(CAST(:pid AS uuid) AS text)) END) THEN 'no_finding'
+                   WHEN """ + _TM_NAMES.replace("KEY", "answered") + """
+                        AND NOT """ + _TM_NAMES.replace("KEY", "raised") + """ THEN 'no_finding'
                    WHEN (e.judged -> 'card' IS NULL OR e.judged #> '{card,answered}' IS NOT NULL)
                         AND (e.judged -> 'combat' IS NULL OR e.judged #> '{combat,answered}' IS NOT NULL)
                      THEN 'no_answer'
@@ -286,6 +291,14 @@ async def tm_games(db, teams, rs, since, now, pid=None):
     return dict(body, modes=modes) if modes is not None else dict(tm_state({"state": "unread"}), modes=None)
 
 
+def tm_judged(team_games):
+    """mode -> its judged games, out of tm_games' answer; None when they were not read."""
+    if team_games["modes"] is None:
+        return None
+    mode = {key: m for m, (key, _name) in _tm_cp.MODE_NAMES.items()}
+    return {mode[m["mode"]]: m["games_judged"] for m in team_games["modes"]}
+
+
 def tm_named(rows):
     """[(row, marked player's id, the day or None)] of the findings that can be read, in the order of `rows`."""
     out = []
@@ -306,7 +319,7 @@ def tm_ranked(named, declared):
         if day is None:
             a["games"].add(str(r["game_id"]))
         else:
-            a["days"].add((r["mode"], day))
+            a["days"].add(day)               # one date, also when both modes have a finding of it
         a["modes"][r["mode"]] = a["modes"].get(r["mode"], 0) + 1
         cheat = _tm_cp.filed_cheat(declared, r["rule_id"])
         a["cheats"][cheat] = a["cheats"].get(cheat, 0) + 1
@@ -319,13 +332,13 @@ async def tm_players(db, teams, rs, since, now, declared, limit):
     empty = {"players": None, "players_total": None, "more": None, "findings_total": None, "findings_unnamed": None,
              "scan_capped": None}
     body = dict(tm_state(teams), **empty)
+    if teams["state"] == "unread":
+        return body
+    if teams["state"] == "not_ready" and not _tm_cp.day_modes(rs):
+        return body                          # no finding can stand, and none was counted
     if rs is None:
         return dict(body, players=[], players_total=0, more=False, findings_total=0, findings_unnamed=0,
                     scan_capped=False)
-    if teams["state"] == "unread":
-        return body
-    if teams["state"] == "not_ready" and not any(_tm_cp.is_mode_rule(r) for r in rs.rules):
-        return body                          # no finding can stand, and none was counted
 
     async def work(read):
         rows = await read(_tm_cp.MODE_FINDINGS_SQL, _tm_cp._mode_binds(rs, since, now, lim=TM_SCAN))
@@ -381,7 +394,8 @@ def tm_player_word(judged, kind, pid, named, whole=True):
 def tm_game_players(mode, seats, ffa, row, named, current, whole=True):
     """The players of one game in the order of their places, each with a word per kind of record. `current` False: the
     game's stored judging is not one of the loaded rule set over the records it has now, so it says nothing here (a
-    finding that stands is still named)."""
+    finding that stands is still named). Nor does it of a player who sat the game out: the worker judges only those who
+    played."""
     states, seen, judged = (_tm_object(row.get(k)) for k in ("states", "seen", "judged"))
     sat = {str(r["player_id"]): r for r in ffa}
     out = []
@@ -391,13 +405,14 @@ def tm_game_players(mode, seats, ffa, row, named, current, whole=True):
         kinds = kinds if isinstance(kinds, dict) else {}
         records = [{"kind": k, "name": TM_KIND_NAMES[k], "word": kinds[k], "words": TM_RECORD_WORDS.get(kinds[k])}
                    for k in TM_KINDS if isinstance(kinds.get(k), str)]
+        played = mode == "2v2" or (pid in sat and not sat[pid]["absent"])
         checks = []
         for k in _tm_cp.PAIR_KINDS:
-            word = tm_player_word(judged if current else {}, k, pid, named, whole)
+            word = tm_player_word(judged if current and played else {}, k, pid, named, whole)
             checks.append({"kind": k, "name": TM_KIND_NAMES[k], "word": word, "words": TM_PLAYER_WORDS[word]})
         out.append({"steam_id": p["steam_id"], "name": _tm_cp._cp_name(p["display_name"]), "seat": int(p["place"]),
                     "team": int(p["place"]) // 2 + 1 if mode == "2v2" else None,
-                    "played": mode == "2v2" or (pid in sat and not sat[pid]["absent"]),
+                    "played": played,
                     "left_early": bool(sat[pid]["left_early"]) if pid in sat else None,
                     "mod_version_seen": had.get("mod_version") if isinstance(had, dict) else None,
                     "records": records, "checks": checks})
@@ -406,7 +421,7 @@ def tm_game_players(mode, seats, ffa, row, named, current, whole=True):
 
 def tm_near(judged, current):
     """Per judged kind, what fired and is no finding: `below_need` (too few other players' records show it) and
-    `turned` (one record alone disagrees with everybody), and the checks that failed."""
+    `turned` (one record alone disagrees with everybody), and how often a check, or the judging of a pair, failed."""
     out = []
     for k in (_tm_cp.PAIR_KINDS if current else ()):
         counts = judged[k].get("counts") if isinstance(judged.get(k), dict) else None
@@ -470,7 +485,9 @@ async def tm_game(db, raw, now):
             "mode_findings": findings,
             "team_game": dict(tm_state(teams), word=said, word_words=words,
                               kinds_listed=list(teams["listed"].get(mode, ())),
-                              looked_at=iso(row.get("first_seen_at")), judged_at=iso(row.get("judged_at")),
+                              looked_at=iso(row.get("first_seen_at")),
+                              # the worker also stamps a judging that did not end (team_attach.PUT_OFF)
+                              judged_at=None if "put_off" in judged else iso(row.get("judged_at")),
                               near=tm_near(judged, current),
                               players=tm_game_players(mode, seats, ffa, row, named, current, whole)),
             **_tm_cp.GENERAL_NOTES}

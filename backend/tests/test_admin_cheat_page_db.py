@@ -1118,15 +1118,17 @@ def test_the_findings_of_games_judged_pair_by_pair_stand_beside_those_of_a_day(l
                       "VALUES (:v, :r, 'ffa', 'combat', 'owner', 1, 0.5)", v=rev, r=R_COMBAT))
     off = (False, "Not judged yet.")
     on = "Judged: %s games. Their findings are listed apart from the 1v1 lists."
+    none = (True, "Each game is judged once its records are there. No game of the last 30 days is judged now.")
     try:
         assert modes() == (off, off, "")
         listed(OLD_REV)
         live.run(_store_pair(live, w, "D", OLD_REV))
         assert modes() == (off, off, "") and lists() == [([], 0)] * 3
         listed(REV)
-        assert modes() == (off, (True, on % "ranked FFA"), "FFA: 0 findings")
+        assert modes() == (off, none, "FFA: no game of the last 30 days is judged now.")
         live.run(_store_pair(live, w, "C"))
-        assert modes()[2] == "FFA: 1 finding" and lists() == [([("mode_pair", S_C)], 1)] * 3
+        assert modes() == (off, (True, on % "ranked FFA"), "FFA: 1 finding")
+        assert lists() == [([("mode_pair", S_C)], 1)] * 3
         # beside the findings of a day: each once, and the filters see both
         live.state["rules"] = ("loaded", _ModeRS(), None)
         live.run(_store_modes(live, w))

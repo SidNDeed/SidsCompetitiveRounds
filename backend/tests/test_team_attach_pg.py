@@ -696,7 +696,7 @@ MUTANTS = [
      "a_rule_that_raises_keeps_the_findings_of_its_kind_alone"),
     ("failed-pair-cleaned", "NO_ANSWER = (\"rule.failed\", \"pair.failed\")", "NO_ANSWER = (\"rule.failed\",)",
      "a_pair_whose_judging_raises_keeps_the_findings_of_its_kind"),
-    ("any-fault-keeps", "if any(f[\"word\"] in NO_ANSWER for f in a[\"faults\"])", "if a[\"faults\"]",
+    ("any-fault-keeps", "if raised_faults(a)}", "if a[\"faults\"]}",
      "a_fault_that_is_no_error_keeps_nothing"),
     ("late-unseen", "\"   AND (g.signature IS DISTINCT FROM g.judged_signature \"", "\"   AND (false \"",
      "a_late_record_has_the_game_judged_again"),

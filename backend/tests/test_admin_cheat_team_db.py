@@ -228,6 +228,19 @@ def check_no_finding_is_said_of_an_answer_alone(w):
     assert w.words(w.get("player", id=tap.STEAM["D"])) == {"no_answer": 1}
 
 
+def check_a_failed_check_is_never_no_finding(w):
+    """The judging raised on a pair of A; D was answered about: neither the game nor A is said to be without a finding.
+    One that stands is said all the same."""
+    w.played()
+    w.answered("A", "D")
+    w.do("UPDATE team_evidence_games SET judged = jsonb_set(judged, '{combat,raised}', CAST(:v AS jsonb))",
+         v=json.dumps([w.ids["A"]]))
+    assert w.words(w.get("overview")) == {"finding": 1}
+    w.do(NO_FINDING)
+    assert w.words(w.get("overview")) == {"no_answer": 1}
+    assert [w.words(w.get("player", id=tap.STEAM[n])) for n in "AD"] == [{"no_answer": 1}, {"no_finding": 1}]
+
+
 def check_the_worker_stores_whom_it_answered_about(w):
     g = w.played()
     who = w.row(g)["judged"]["combat"].get("answered")
@@ -370,6 +383,8 @@ MUTANTS = [
      "each_word_of_a_game"),
     ("not-visited-is-no-record", tm, WORD, "WHEN e.states IS NULL", "WHEN false", "each_word_of_a_game"),
     ("no-answer-hidden", tm, WORD, "THEN 'no_answer'", "THEN 'no_finding'", "each_word_of_a_game"),
+    ("failed-check-hidden", tm, WORD, "AND NOT (CASE", "AND NOT (false AND CASE",
+     "a_failed_check_is_never_no_finding"),
     ("not-stored-hidden", tm, WORD, "ELSE 'answer_not_known'", "ELSE 'no_answer'", "each_word_of_a_game"),
     ("no-record-hidden", tm, WORD, "THEN 'no_record'", "THEN 'waiting'", "each_word_of_a_game"),
     ("every-record", tm, ("TM_RECORDS_SQL",), "p.player = CAST(CAST(:pid AS uuid) AS text)", "true",

@@ -120,14 +120,25 @@ def test_a_mode_is_judged_only_while_the_loaded_revision_holds_a_check_of_it(loa
 
 def test_a_mode_is_judged_while_the_list_of_pair_checks_names_it(load, full):
     """Without a check of its days: by the list alone, and a list that could not be read (None) is said."""
-    rs, off = load(), (False, NOT_YET)
+    rs, off, some = load(), (False, NOT_YET), {"2v2": 1, "ffa": 2}
     team, ffa = (judged(full)[k] for k in ("ranked_2v2", "ffa"))
-    assert cp.MODES_NOT_READ != NOT_YET and judged(rs, {"ffa"}) == dict(judged(rs), ffa=ffa)
-    assert judged(rs, {"2v2", "ffa"}) == judged(full) == judged(full, None) == judged(full, {"2v2"})
+    assert cp.MODES_NOT_READ != NOT_YET and judged(rs, {"ffa"}, some) == dict(judged(rs), ffa=ffa)
+    assert judged(rs, {"2v2", "ffa"}, some) == judged(full) == judged(full, None) == judged(full, {"2v2"})
     assert judged(rs, set())["ranked_2v2"] == off
     assert judged(rs, None) == dict(judged(rs), ranked_2v2=(False, cp.MODES_NOT_READ), ffa=(False, cp.MODES_NOT_READ))
     half = judged(load(mk.hit_rule("2v2")), None)
     assert (half["ranked_2v2"], half["ffa"]) == (team, (False, cp.MODES_NOT_READ))
+
+
+def test_a_listed_mode_in_which_no_judged_game_is_known_says_so(load, full):
+    """`judged` stays the list's; the words do not say that its games were judged. A check of its days keeps its own."""
+    none = (True, "Each game is judged once its records are there. No game of the last 30 days is judged now.")
+    not_read = (True, "Each game is judged once its records are there. How many are judged could not be read this time.")
+    ffa = judged(full)["ffa"]
+    for games, want in (({"2v2": 5, "ffa": 0}, none), (None, not_read), ({"2v2": 0, "ffa": 1}, ffa)):
+        assert judged(load(), {"ffa"}, games)["ffa"] == want
+        assert judged(full, {"ffa"}, games) == judged(full)
+        assert len(want[1]) <= SUMMARY_CUT
 
 
 # -- no helper files the lane under another ----------------------------------------------------------------------------
@@ -394,9 +405,27 @@ def test_the_summary_names_a_mode_the_list_of_pair_checks_names(load):
     for listed, want in (({"ffa"}, " Ranked FFA: 2 "), ({"2v2", "ffa"}, " Ranked 2v2 and FFA: 2 "),
                          (None, " Ranked 2v2 and FFA: 2 ")):
         assert sign(rs, [{"total": 2}], listed=listed)[0].startswith(want)
-    assert sign(load(mk.hit_rule("2v2")), listed={"ffa"})[0].startswith(" Ranked 2v2 and FFA: 0 ")
+    assert sign(load(mk.hit_rule("2v2")), listed={"ffa"}, judged={"ffa": 1})[0].startswith(" Ranked 2v2 and FFA: 0 ")
     said, db = sign(rs, listed=set())
     assert (said, db.sent) == ("", [])
+
+
+def test_the_summary_says_no_nought_of_a_mode_in_which_no_judged_game_is_known(load):
+    """None judged: that, and no count is asked for it. Not known: that, unless a finding stands. The mode with a check
+    of its days keeps its nought beside it."""
+    rs, half, both = load(), load(mk.hit_rule("2v2")), {"2v2", "ffa"}
+    none = " Ranked %s: no game of the last 30 days is judged now."
+    unread = " Ranked %s: how many games are judged could not be read."
+    nought = (" Ranked 2v2: 0 findings in the last 30 days, in a list of their own (older versions of the tab do not "
+              "show that list).")
+    said, db = sign(rs, listed={"ffa"}, judged={"2v2": 0, "ffa": 0})
+    assert (said, db.sent) == (none % "FFA", [])
+    assert sign(rs, listed=both, judged={"2v2": 0, "ffa": 0})[0] == none % "2v2 and FFA"
+    assert sign(rs, listed={"ffa"})[0] == unread % "FFA" and sign(rs, listed=None)[0] == unread % "2v2 and FFA"
+    assert sign(half, listed=both, judged={"2v2": 0, "ffa": 0})[0] == nought + none % "FFA"
+    assert sign(half, listed=both)[0] == nought + unread % "FFA"
+    assert sign(rs, listed={"ffa"}, judged={"ffa": 3})[0].startswith(" Ranked FFA: 0 findings ")
+    assert sign(rs, [{"total": 2}], listed=both, judged={"2v2": 0, "ffa": 3})[0].startswith(" Ranked FFA: 2 findings ")
 
 
 def test_the_sentence_counts_the_overviews_window_by_the_lists_own_statement(full, monkeypatch):
@@ -420,9 +449,9 @@ def test_a_count_that_failed_is_said_and_is_never_nought(full):
     assert db.log == ["savepoint", "undone"]
 
 
-def test_the_whole_summary_stays_inside_the_clients_cut(full):
+def test_the_whole_summary_stays_inside_the_clients_cut(full, load):
     """The longest text there is: a revision word of the one length the loader takes, all four workers on, a count of
-    ten digits; and the same with the count that failed."""
+    ten digits; the same with the count that failed; and with a second sentence about the other mode."""
     src = inspect.getsource(cp.build_overview)
     head = "Judging is ON: rule set %s is loaded; %d of 4 evidence workers run (%s)."
     off = "Judging is OFF: rule set %s is loaded but every evidence worker is switched off."
@@ -432,3 +461,6 @@ def test_the_whole_summary_stays_inside_the_clients_cut(full):
     for first in (head % (rev, 4, ", ".join(cp.LANES)), off % rev):
         for rows in ([{"total": 9999999999}], RuntimeError("made up")):
             assert len(first + sign(full, rows)[0]) <= SUMMARY_CUT
+        for rows, games in (([{"total": 9999999999}], {"ffa": 0}), ([], None), (RuntimeError("made up"), {"ffa": 0})):
+            said = sign(load(mk.hit_rule("2v2")), rows, listed={"ffa"}, judged=games)[0]
+            assert "FFA" in said and len(first + said) <= SUMMARY_CUT

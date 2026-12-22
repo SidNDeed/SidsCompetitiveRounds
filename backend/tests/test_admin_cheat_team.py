@@ -260,10 +260,17 @@ def check_counts_that_were_not_read_are_null(mp):
         assert (body["state"], body["modes"]) == ("unread", None)
 
 
+def check_the_judged_games_of_each_mode_are_handed_on(mp):
+    """What the overview's `modes` and summary are told: by the rule set's word of a mode; not read is no nought."""
+    body = asyncio.run(tm.tm_games(session({tm.TM_COUNTS_SQL: WORDS, tm.TM_RECORDS_SQL: RECORDS}), OK, revision(), AT, AT))
+    assert tm.tm_judged(body) == {"2v2": 0, "ffa": 15}
+    assert tm.tm_judged({"state": "unread", "words": "x", "modes": None}) is None
+
+
 GAME_SENTENCES = {
     "finding": "Judged: a finding stands.",
     "no_finding": "Judged: no finding.",
-    "no_answer": "Judged, but too few records are there to say that nothing was found.",
+    "no_answer": "Judged, but not enough could be read or checked to say that nothing was found.",
     "answer_not_known": "Judged, no finding. Which players an answer was made about was not stored.",
     "judge_again": "Judged before; its records, the list of checks or the code changed since, so it is judged again.",
     "put_off": "The judging did not end. It is tried again a day later.",
@@ -285,7 +292,7 @@ RECORD_SENTENCES = {
 PLAYER_SENTENCES = {
     "finding": "A finding names this player.",
     "no_finding": "Checked, no finding.",
-    "no_answer": "Too few records are there to say that nothing was found about this player.",
+    "no_answer": "Not enough could be read or checked to say that nothing was found about this player.",
     "answer_not_known": "Not known whether this player could be checked.",
     "not_judged": "Not judged."}
 
@@ -350,6 +357,22 @@ def check_nobody_is_claimed_when_nothing_could_be_read(mp):
         assert (got["state"], got["players"], got["findings_total"], db.sent) == (state, None, None, [])
 
 
+def check_no_rule_set_makes_no_nought_of_what_was_not_read(mp):
+    for teams, want in ((NOT_READY, None), (UNREAD, None), (dict(OK, listed={}), 0)):
+        db = session()
+        got = asyncio.run(tm.tm_players(db, teams, None, AT, AT, {}, 50))
+        assert (got["state"], got["players"], got["players_total"], got["findings_total"], db.sent) == (
+            teams["state"], want if want is None else [], want, want, [])
+
+
+def check_one_date_is_one_day(mp):
+    """A finding of the same date in each mode, and one of the next date."""
+    days = [({"mode": m, "game_id": GAME, "rule_id": "r1"}, C, d) for m, d in (
+        ("2v2", "2026-12-20"), ("ffa", "2026-12-20"), ("ffa", "2026-12-21"))]
+    ((pid, a),) = tm.tm_ranked(days, {})
+    assert (pid, a["findings"], len(a["days"]), len(a["games"])) == (C, 3, 2, 0)
+
+
 def check_the_details_are_read_off_the_loop(mp):
     seen = []
 
@@ -395,6 +418,12 @@ def check_the_players_of_one_game(mp):
     assert [p["team"] for p in one_game(STORED, mode="2v2")] == [1, 1, 2, 2]
 
 
+def check_a_player_who_sat_the_game_out_was_not_judged(mp):
+    """D is absent: not judged, but a finding that names D is not hidden. C played, and no answer was made about C."""
+    assert [p["checks"][1]["word"] for p in one_game(STORED)[2:]] == ["no_answer", "not_judged"]
+    assert one_game(STORED, named={("combat", D)})[3]["checks"][1]["word"] == "finding"
+
+
 def check_an_old_judging_says_nothing_about_todays_records(mp):
     a, _b, c, _d = one_game(STORED, current=False, named={("combat", C)})
     assert [k["word"] for k in a["checks"]] == ["not_judged", "not_judged"]
@@ -415,6 +444,7 @@ def read_game(mp, rows, answers=None, raw=GAME.replace("-", ""), seen=None):
         return {}
     mp.setattr(cp, "declared_cheats", none)
     db = session({tm.TM_BY_ID_SQL: rows, tm.TM_BY_CODE_SQL: rows, cp.MODE_PLAYERS_SQL: seats(), **READY,
+                  tm.TM_FFA_SEATS_SQL: [{"player_id": uuid.UUID(p), "absent": False, "left_early": False} for p in P],
                   **(answers or {})})
     if seen is not None:
         seen.append(db)
@@ -439,6 +469,15 @@ def check_the_read_of_one_game(mp):
     assert {p["steam_id"]: p["checks"][1]["word"] for p in t["players"]} == dict(
         zip(STEAMS, ("no_finding", "no_answer", "finding", "no_answer")))
     json.dumps(body, allow_nan=False)
+
+
+def check_a_judging_that_did_not_end_has_no_time(mp):
+    def at(judged, word):
+        t = read_game(mp, [game_row()], {tm.TM_WORD_SQL: [{"word": word}], tm.TM_ROW_SQL: [
+            dict(STORED, first_seen_at=AT, judged_at=AT, holds=False, judged=json.dumps(judged))]})["team_game"]
+        return t["word"], t["judged_at"] is None, t["looked_at"] is None
+    assert at({"put_off": "cut"}, "put_off") == ("put_off", True, False)
+    assert at({"combat": {"answered": [A]}}, "no_finding") == ("no_finding", False, False)
 
 
 def check_a_game_that_does_not_count_shows_no_finding(mp):
@@ -578,8 +617,18 @@ MUTANTS = [
      "a_finding_that_cannot_be_read_still_stands_for_its_player"),
     ("short-time-left-on", tm, "tm_game", "await read(_tm_cp.MODE_LIMIT_SQL,", "dict(",
      "the_rest_of_the_game_read_has_the_reads_own_time"),
-    ("old-judging-speaks", tm, "tm_game_players", "judged if current else {}", "judged",
+    ("old-judging-speaks", tm, "tm_game_players", "judged if current and played else {}", "judged if played else {}",
      "an_old_judging_says_nothing_about_todays_records"),
+    ("sat-out-judged", tm, "tm_game_players", "judged if current and played else {}", "judged if current else {}",
+     "a_player_who_sat_the_game_out_was_not_judged"),
+    ("put-off-timed", tm, "tm_game", 'None if "put_off" in judged else iso(row.get("judged_at"))',
+     'iso(row.get("judged_at"))', "a_judging_that_did_not_end_has_no_time"),
+    ("day-per-mode", tm, "tm_ranked", 'a["days"].add(day)', 'a["days"].add((r["mode"], day))', "one_date_is_one_day"),
+    ("no-rule-set-nought", tm, "tm_players", 'if teams["state"] == "not_ready" and not _tm_cp.day_modes(rs):',
+     'if rs is not None and teams["state"] == "not_ready" and not _tm_cp.day_modes(rs):',
+     "no_rule_set_makes_no_nought_of_what_was_not_read"),
+    ("not-read-is-nought", tm, "tm_judged", "return None", "return {m: 0 for m in _tm_cp.MODE_NAMES}",
+     "the_judged_games_of_each_mode_are_handed_on"),
     ("absent-played", tm, "tm_game_players", '(pid in sat and not sat[pid]["absent"])', "(pid in sat)",
      "the_players_of_one_game"),
     ("invalid-shown", tm, "tm_game", 'elif g["valid"] is not True:', "elif False:",

@@ -72,12 +72,38 @@ def check_the_number_is_the_lists_own_for_each_rule():
         assert ta.judged_line({"combat": dict(kept, need=need)})["combat"]["answered"] == who
 
 
-def judged(need, hits, seats):
+def real(rules, hits, seats):
     """The real judging of an FFA game after the wait for late records, with the records of `seats` alone."""
     records = [r for r in ttp.combat_game(P, hits=hits) if r["seat"] in seats]
     load = {"mode": "ffa", "game": {"players": P, "team": {}}, "records": records, "registry": {}, "late_over": True,
             "absent": {}}
-    out = ta.judge_load(load, ttp.ruleset(), [dict(ttp.listed(ttp.AIM, need), most=0.6)], lambda: False)
+    return ta.judge_load(load, ttp.ruleset(), [dict(r, most=0.6) for r in rules], lambda: False)
+
+
+def check_a_check_that_raised_is_no_answer_about_the_pair():
+    """The real judging: the check raises on the pair of the first two players and answers on every other pair. A second
+    check that answers on all of them does not stand for it."""
+    raises, aim = ttp.listed(ttp.RAISES), ttp.listed(ttp.AIM)
+    for rules in ([raises], [raises, aim]):
+        out = real(rules, {(P[1], P[0])}, set(P))
+        assert [f["word"] for f in out["combat"]["faults"]] == ["rule.failed"]
+        kept = ta.judged_line(out)["combat"]
+        assert (kept["answered"], kept["raised"], kept["counts"]["rule_errors"]) == (sorted(P[2:]), sorted(P[:2]), 1)
+
+
+def check_a_pair_that_raised_as_a_whole_is_no_answer():
+    """Such a fault names no rule, and is counted. A fault that is no error takes no answer away."""
+    kind = {"records": {}, "counts": {"below_need": 2, "rule_errors": 0}, "need": {"r1": 1},
+            "answers": [answer("none", ["C"]), answer("none", ["A"], player="C")]}
+    for word, who, lost in (("pair.failed", ["C"], ["A", "B"]), ("pair.left_out", ["A", "C"], [])):
+        faults = [{"word": word, "kind": "combat", "players": ["A", "B"]}]
+        kept = ta.judged_line({"combat": dict(kind, faults=faults)})["combat"]
+        assert (kept["answered"], kept["raised"], kept["counts"]) == (
+            who, lost, {"below_need": 2, "rule_errors": 1 if lost else 0}), word
+
+
+def judged(need, hits, seats):
+    out = real([ttp.listed(ttp.AIM, need)], hits, seats)
     said = {a["player"]: (a["result"], a["asked"]) for a in out["combat"]["answers"]}
     return said, ta.judged_line(out)["combat"]["answered"]
 
@@ -117,6 +143,14 @@ MUTANTS = [
      "the_number_is_the_lists_own_for_each_rule"),
     ("as-it-was", "could_find", RETURN, 'return answer["result"] != "not_run"',
      "the_real_judging_gives_these_states"),
+    ("raised-answers", "judged_line", 'x["player"] not in lost and ', "",
+     "a_check_that_raised_is_no_answer_about_the_pair"),
+    ("raised-unstored", "judged_line", '"raised": sorted(lost)', '"raised": []',
+     "a_check_that_raised_is_no_answer_about_the_pair"),
+    ("failed-pair-uncounted", "judged_line", 'dict(a["counts"], rule_errors=len(raised))', 'a["counts"]',
+     "a_pair_that_raised_as_a_whole_is_no_answer"),
+    ("every-fault-is-an-error", "raised_faults", ' if f["word"] in NO_ANSWER', "",
+     "a_pair_that_raised_as_a_whole_is_no_answer"),
 ]
 
 

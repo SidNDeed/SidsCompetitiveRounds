@@ -1690,17 +1690,31 @@ def day_modes(rs):
 
 
 MODES_NOT_READ = "Whether these games are judged could not be read this time."
+PAIRS_NONE = "Each game is judged once its records are there. No game of the last %d days is judged now."
+PAIRS_NOT_COUNTED = "Each game is judged once its records are there. How many are judged could not be read this time."
 
 
-def page_modes(rs, listed=()):
+def unjudged_modes(rs, listed, judged):
+    """The modes that have no check of a player's day and of which no judged game is known: mode -> 0, or None when that
+    could not be read. `listed` as in page_modes; `judged` is admin_cheat_team.tm_judged's answer."""
+    judged = judged or {}
+    alone = set(MODE_NAMES if listed is None else listed) - day_modes(rs)
+    return {m: judged.get(m) for m in alone if not judged.get(m)}
+
+
+def page_modes(rs, listed=(), judged=None):
     """/overview `modes`. A mode is judged while the loaded revision `rs` holds a check of its days, or while its list
     of pair checks names the mode (`listed`, admin_cheat_team.tm_listed; None: it could not be read, and a mode with
     no check of its days then says so). The words say where its findings are, and hold for a client that does not draw
-    them."""
+    them; of a mode in which no judged game is known (unjudged_modes) they say that instead."""
     held = {MODE_NAMES[m][0] for m in day_modes(rs) | set(listed or ())}
     names = dict(MODE_NAMES.values())
+    none = {MODE_NAMES[m][0]: n for m, n in unjudged_modes(rs, listed, judged).items()}
 
     def one(m):
+        if m["mode"] in held and m["mode"] in none:
+            return dict(m, judged=True, words=PAIRS_NOT_COUNTED if none[m["mode"]] is None else
+                        PAIRS_NONE % BOUNDS["OVERVIEW_DAYS"])
         if m["mode"] in held:
             return dict(m, judged=True, words="Judged: %s games. Their findings are listed apart from the 1v1 lists."
                         % names[m["mode"]])
@@ -2786,8 +2800,9 @@ async def build_overview(db, now=None):
     import admin_cheat_team as _tm
     teams = await _tm.tm_look(db, all_rules)
     listed = _tm.tm_listed(teams, all_rules)
-    summary += await mode_sign(db, all_rules, days, now, listed)
     team_games = await _tm.tm_games(db, teams, all_rules, _since(days, now), now)
+    judged = _tm.tm_judged(team_games)
+    summary += await mode_sign(db, all_rules, days, now, listed, judged)
     body = {"generated_at": _ae._iso(now), "rules_state": state, "rules_rev": rev,
             "head": head_windows(day_rows), "own_builds": own_block(look, "beside"),
             "sitting_checks_cut": len(cut),
@@ -2803,7 +2818,7 @@ async def build_overview(db, now=None):
                         "on_since_words": ("The api first saw this rule set loaded at this time "
                                            "(an api restart moves it later).") if since else None,
                         "held_checks": 0, "held_words": None},
-            "modes": page_modes(all_rules, listed),
+            "modes": page_modes(all_rules, listed, judged),
             "days": day_rows, "coverage": coverage, "history": history, "team_games": team_games}
     return cp_whole(db, body)
 
@@ -4520,15 +4535,22 @@ async def mode_findings(db, rs, since, now, declared=None, *, pid=None, rules=No
     return await _mode_apart(db, work)
 
 
-async def mode_sign(db, rs, days, now, listed=()):
+async def mode_sign(db, rs, days, now, listed=(), judged=None):
     """What judging.summary says of the modes that are judged (as page_modes has it; both when `listed` is None), else
     "": how many findings `mode_findings` would hold over the overview's `days`, by the same statement. A client that
     does not know that key draws the summary, cut at 300 characters, and so is not left to say that nothing was
-    found."""
+    found. "0 findings" is not said of a mode in which no judged game is known (unjudged_modes)."""
     held = day_modes(rs) | set(MODE_NAMES if listed is None else listed)
     if not held:
         return ""
-    who = " and ".join(w for m, w in (("2v2", "2v2"), ("ffa", "FFA")) if m in held)
+
+    def names(modes):
+        return " and ".join(w for m, w in (("2v2", "2v2"), ("ffa", "FFA")) if m in modes)
+    none = unjudged_modes(rs, listed, judged)
+    nought = {m for m, n in none.items() if n is not None}
+    more = " Ranked %s: no game of the last %d days is judged now." % (names(nought), days) if nought else ""
+    if nought == held:
+        return more
 
     async def count(read):
         rows = await read(MODE_FINDINGS_SQL, _mode_binds(rs, _since(days, now), now, lim=1))
@@ -4536,9 +4558,15 @@ async def mode_sign(db, rs, days, now, listed=()):
     n = await _mode_apart(db, count)
     if n is None:
         return (" Ranked %s: the findings of the last %d days could not be counted this time. They have a list of "
-                "their own (older versions of the tab do not show that list)." % (who, days))
+                "their own (older versions of the tab do not show that list)." % (names(held), days))
+    unknown = set(none) - nought if n == 0 else set()
+    if unknown:
+        more += " Ranked %s: how many games are judged could not be read." % names(unknown)
+    told = held - nought - unknown
+    if not told:
+        return more
     return (" Ranked %s: %d finding%s in the last %d days, in a list of their own (older versions of the tab do not "
-            "show that list)." % (who, n, "" if n == 1 else "s", days))
+            "show that list)." % (names(told), n, "" if n == 1 else "s", days)) + more
 
 
 async def _mode_entries(read, rows, by_id, declared):
