@@ -14,14 +14,15 @@ check never reaches the verifier therefore fails here.
 
 A valid credential must answer 200 -- except the routes in NON_AUTH_ANSWER,
 whose path or query names a row this schema does not hold; for those the
-handler's answer after a PASSED check is its not-found (asserted exactly,
-with the verifier's True recorded).
+handler's answer after a PASSED check is its not-found (asserted exactly, the
+status and the detail, with the verifier's True recorded).
 """
 from __future__ import annotations
 
 import uuid
 from datetime import datetime, timedelta, timezone
 
+import httpx
 import pytest
 from fastapi.routing import APIRoute
 
@@ -58,22 +59,33 @@ FILL = {
 }
 
 # Measured: the handler's answer after a passed check, for a row the schema
-# does not hold. Anything else (including 200) fails.
+# does not hold: its status AND its detail, so that the same status for another
+# cause (a signer answered 404 admin_not_found before the row is looked for) is
+# not taken for it. Anything else (including 200) fails.
+ONE_OF = "Give exactly one of match_id or stable_game_key"
 NON_AUTH_ANSWER = {
-    "/api/v1/bug-reports/{report_id}": 404,
-    "/api/v1/bug-reports/{report_id}/log": 404,
-    "/api/v1/i18n/history": 404,
+    "/api/v1/bug-reports/{report_id}": (404, "Bug report not found"),
+    "/api/v1/bug-reports/{report_id}/log": (404, "Bug report not found"),
+    "/api/v1/i18n/history": (404, "unknown key"),
     # the four admin evidence views (admin evidence report landing, 2026-10-29):
     # signed with no target, the handler's one-of answer follows the signature
-    "/api/v1/admin/seat-evidence": 400,
-    "/api/v1/admin/card-evidence": 400,
-    "/api/v1/admin/combat-evidence": 400,
-    "/api/v1/admin/identity-clock-evidence": 400,
+    "/api/v1/admin/seat-evidence": (400, ONE_OF),
+    "/api/v1/admin/card-evidence": (400, ONE_OF),
+    "/api/v1/admin/combat-evidence": (400, ONE_OF),
+    "/api/v1/admin/identity-clock-evidence": (400, ONE_OF),
     # ALT-BAN-1: signed for an account with no ban, the links route answers no_active_ban
-    "/api/v1/admin/bans/links": 404,
+    "/api/v1/admin/bans/links": (404, "no_active_ban"),
     # the Cheats tab's game read, signed for a game this schema does not hold
-    "/api/v1/admin/cheat-tab/game": 404,
+    "/api/v1/admin/cheat-tab/game": (404, "not_found"),
 }
+
+
+def _passed(path, answer):
+    """Is `answer` what this route gives after a passed check: 200, or its entry above?"""
+    if path not in NON_AUTH_ANSWER:
+        return answer.status_code == 200
+    status, detail = NON_AUTH_ANSWER[path]
+    return answer.status_code == status and answer.json() == {"detail": detail}
 
 
 def _routes(names):
@@ -172,8 +184,7 @@ def test_admin_signed_class_requires_signature(client, monkeypatch, route):
     valid = client.get(url, params={**extra, who: K.ADMIN_ID,
                                     sig: K.admin_sign(action, target)}, headers=h)
     assert any(s[3] is True for s in seen), (route.path, seen)
-    expected = NON_AUTH_ANSWER.get(route.path, 200)
-    assert valid.status_code == expected, (route.path, valid.status_code, valid.text[:300])
+    assert _passed(route.path, valid), (route.path, valid.status_code, valid.text[:300])
     # the gate itself never refused: no refused census row for this route;
     # the signed reads were counted as such (both parameter spellings)
     assert not K.census_rows(route=route.path, refused=True)
@@ -191,9 +202,14 @@ def test_portal_class_requires_token(client, route):
     wrong = client.get(url, params=extra, headers={**h, "X-Portal-Token": "rg-portal-not-issued"})
     assert wrong.status_code == 401, (route.path, wrong.status_code)
     valid = client.get(url, params=extra, headers={**h, "X-Portal-Token": PORTAL_TOKEN})
-    assert valid.status_code == NON_AUTH_ANSWER.get(route.path, 200), (
-        route.path, valid.status_code, valid.text[:300])
+    assert _passed(route.path, valid), (route.path, valid.status_code, valid.text[:300])
     assert not K.census_rows(route=route.path, refused=True)
+
+
+def test_the_same_status_for_another_cause_is_not_the_missing_rows_answer():
+    for path, (status, detail) in NON_AUTH_ANSWER.items():
+        assert _passed(path, httpx.Response(status, json={"detail": detail})), path
+        assert not _passed(path, httpx.Response(status, json={"detail": "admin_not_found"})), path
 
 
 def test_every_class_member_was_exercised():
@@ -205,5 +221,9 @@ def test_every_class_member_was_exercised():
     # ADMIN-OVERVIEW-1: the admin pages' three reads join; 28 before.
     # the mod's Cheats tab: its six reads (/api/v1/admin/cheat-tab/) join; 31 before.
     assert len(ADMIN_ROUTES) == len(read_gate.ADMIN_SIGNED) == 37
+    # those six by name: the count alone takes a route renamed in the router and the class at once
+    assert {r.path for r in ADMIN_ROUTES if "cheat-tab" in r.path} == {
+        "/api/v1/admin/cheat-tab/" + read
+        for read in ("overview", "cheats", "findings", "players", "player", "game")}
     assert len(PORTAL_ROUTES) == len(read_gate.PORTAL) == 7
     assert set(NON_AUTH_ANSWER) <= set(read_gate.ADMIN_SIGNED) | set(read_gate.PORTAL)
