@@ -56419,9 +56419,9 @@ async def team_series_spawn_confirm(
           FROM team_series WHERE id = :sid
     """), {"sid": sid_uuid})).first()
     if series_roster:
-        await _assert_no_service_subject(
-            db, affected_player_ids=list(series_roster))
-
+        await _assert_no_service_subject(db, affected_player_ids=list(series_roster))
+        if pid not in series_roster:
+            raise HTTPException(403, "Not a member of that series")
     # Idempotent atomic update: only increment if this player hasn't already
     # been recorded. asyncpg + jsonb @> for membership.
     # asyncpg's parameter parser collides with PostgreSQL's `::` cast operator

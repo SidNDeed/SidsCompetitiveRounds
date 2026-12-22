@@ -21,9 +21,20 @@ from sqlalchemy import text  # noqa: E402
 import main  # noqa: E402
 from ban_sweep_pg_bounds import bounded_pg  # noqa: E402,F401  (autouse: every session bounded)
 import test_ban_sweep_live as L  # noqa: E402
-from test_ban_sweep_live import case  # noqa: E402,F401  (fixture)
+from test_ban_sweep_live import case, soft  # noqa: E402,F401  (fixtures)
 import test_title_ladder_hooks_live as lh  # noqa: E402
 from test_title_ladder_hooks_live import opened  # noqa: E402,F401  (fixture)
+
+
+async def _players(sm, n):
+    """n new players in ascending order: [(steam id, player id)]."""
+    async with sm() as db:
+        out = []
+        for _ in range(n):
+            sid = L._sid()
+            out.append((sid, await L._player(db, sid)))
+        await db.commit()
+    return out
 
 
 # -- a report filed as casual soon after a restart ----------------------------
@@ -83,3 +94,26 @@ def test_a_casual_report_after_a_restart_reads_the_stored_presence(
     word = "upgraded to ranked via stored presence" if ranked else "upgrade skipped"
     # with ranked off the upgrade is not looked at, and nothing is printed
     assert any(word in ln for ln in lines) is not what.endswith(" off"), lines
+
+
+# -- a spawn confirmation comes from a member of the series -------------------
+
+def test_a_spawn_confirm_from_outside_the_series_is_refused(case, soft):
+    async def body(sm):
+        who = await _players(sm, 5)
+        steams = [s for s, _ in who]
+        sid = await lh._team_series(sm, dict(who), "zz-spawn-" + uuid.uuid4().hex[:8], roster=steams[:4])
+
+        def confirm(db, steam, series=sid):
+            return L._call(main.team_series_spawn_confirm, series_id=str(series), steam_id=steam,
+                           hmac_sig=L._sig(f"{steam}:{series}:spawn"), db=db)
+        await L._expect_refused_no_row(sm, lambda db: confirm(db, steams[4]),
+                                       (403, "Not a member of that series"))
+        # controls: a member is counted once, and a series that is not there is still a 404
+        for want in ({"confirmations": 1, "status": "active", "already_recorded": False},
+                     {"confirmations": 1, "status": "active", "already_recorded": True}):
+            async with sm() as db:
+                assert await confirm(db, steams[3]) == want
+        await L._expect_refused_no_row(sm, lambda db: confirm(db, steams[4], uuid.uuid4()),
+                                       (404, "Series not found"))
+    L._with_sm(case, body)
