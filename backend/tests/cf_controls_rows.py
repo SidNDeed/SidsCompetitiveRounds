@@ -862,25 +862,30 @@ row("S29", "test_s29_the_notice", [
 _PROJ_RET = '        out["candidates"] = cands\n        return token, out\n'
 _PROJ_EXC = ('        return token, out\n'
              '    except Exception:\n'
-             '        return token, {"v": 1, "error": True}\n')
-_PROJ_LOOP = ('        for key in ("sum_b", "sum_pick", "worst_b", "worst_pick", "gain", "max_regret"):\n'
-              '            out[key] = _region_int(raw.get(key))\n')
+             '        return token, {"v": 2, "error": True}\n')
+_PROJ_GAIN = '        out["gain"] = _region_int(raw.get("gain"))\n'
+_PROJ_STATE = '                          "state": state if state in _REGION_SEAT_STATES else None})\n'
 row("S30", "test_s30_the_region_projection", [
     M("pass_raw_through", "S30 keys",
-      E(MAIN, _PROJ_RET, _PROJ_RET.replace("return token, out", "return token, dict(raw, v=1)"))),
+      E(MAIN, _PROJ_RET, _PROJ_RET.replace("return token, out", "return token, dict(raw, v=2)"))),
     M("keep_the_id", "S30 seats",
       E(MAIN, '            seats.append({"slot": int(slot_of[sid]),\n',
         '            seats.append({"id": sid, "slot": int(slot_of[sid]),\n')),
+    M("keep_a_seats_ping", "S30 seats",
+      E(MAIN, _PROJ_STATE, _PROJ_STATE.replace(
+          "else None})\n",
+          'else None,\n                          "cost_b": _region_int(s.get("cost_b"))})\n'))),
+    M("keep_a_sum_of_pings", "S30 keys",
+      E(MAIN, _PROJ_GAIN,
+        _PROJ_GAIN + '        out["sum_b"] = _region_int(raw.get("sum_b"))\n')),
     M("keep_the_exception_text", "S30 error form",
       E(MAIN, _PROJ_EXC, _PROJ_EXC.replace(
-          '    except Exception:\n        return token, {"v": 1, "error": True}\n',
+          '    except Exception:\n        return token, {"v": 2, "error": True}\n',
           '    except Exception as _exc:\n'
-          '        return token, {"v": 1, "error": True, "text": str(_exc)}\n'))),
-], T("comprehension",
-     E(MAIN, _PROJ_LOOP,
-       '        out.update({key: _region_int(raw.get(key))\n'
-       '                    for key in ("sum_b", "sum_pick", "worst_b", "worst_pick", "gain",\n'
-       '                                "max_regret")})\n')))
+          '        return token, {"v": 2, "error": True, "text": str(_exc)}\n'))),
+], T("update_call",
+     E(MAIN, _PROJ_GAIN,
+       '        out.update({"gain": _region_int(raw.get("gain"))})\n')))
 
 # -- S31 -------------------------------------------------------------------
 _EARLY = ('    if (ctx.now - lob["created_at"]).total_seconds() < ASM_EARLY_S:\n'

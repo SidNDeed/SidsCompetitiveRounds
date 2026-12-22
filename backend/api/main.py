@@ -20920,9 +20920,9 @@ async def _group_region(db, rows, legacy_pick, label, *, current=None, room="",
     no other member has measured never wins a baseline tie
     (region_pick._baseline). Volumes for the last tie-break are the 45-day
     match counts (_region_volumes). Never raises; one [GROUP-REGION] line
-    per issuance on EVERY branch, refusals included — the maps outlive the
-    queue rows by an hour at most, so the line is the record of what the
-    rule saw."""
+    per issuance on EVERY branch, refusals included: the pick, the rule
+    that gave it and each seat's map state, without player ids and without
+    pings (error= is the exception's own text)."""
     pick, why, detail = legacy_pick, "error", {}
     try:
         ids = [r["player_id"] for r in rows]
@@ -20968,15 +20968,15 @@ async def _group_region(db, rows, legacy_pick, label, *, current=None, room="",
     def _c(v):
         return "-" if v is None else v
     seats = detail.get("seats") or []
-    members_txt = ",".join(
-        f"{s.get('id')}:{s.get('state')}:{_c(s.get('cost_b'))}/{_c(s.get('cost_pick'))}"
+    members_txt = "".join(
+        f"[{s.get('state')}]"
         for s in seats) or "-"
     print(f"[GROUP-REGION] {label} room={room} pick={pick} why={why} "
           f"baseline={_c(detail.get('baseline'))} legacy={legacy_pick} n={_c(detail.get('n'))} "
-          f"sum_b={_c(detail.get('sum_b'))} sum_pick={_c(detail.get('sum_pick'))} "
-          f"worst_b={_c(detail.get('worst_b'))} worst_pick={_c(detail.get('worst_pick'))} "
-          f"gain={_c(detail.get('gain'))} regret={_c(detail.get('max_regret'))} "
-          f"tie={_c(detail.get('tie'))} members={members_txt}"
+          # gain counts seats; seats= is each seat's map state in seat order.
+          # The rule's sums and costs are milliseconds and are not printed.
+          f"gain={_c(detail.get('gain'))} "
+          f"tie={_c(detail.get('tie'))} seats={members_txt}"
           + (f" error={detail.get('error')}" if why == "error" else ""))
     if explain is not None:
         # I5 (the connect-failure design): the caller keeps the pick's own
@@ -21012,20 +21012,25 @@ def _region_projection(why, raw, slot_of) -> tuple:
     tokens else 'other'; an error keeps no text at all; region codes must match
     ^[a-z]{2,8}$; integers are clamped to 0-100000; a seat whose id is not in
     `slot_of` (str(player_id) -> roster slot) is dropped, so no UUID, Steam id
-    or free text survives. Never raises: anything unexpected is the error form."""
+    or free text survives. No key holds a ping or a number of milliseconds
+    computed from pings: the maps are deleted after an hour and this row is
+    not. What stays is the baseline and how a tie for it was settled, how
+    many seats there were, how many of them gain by the pick and by each
+    candidate (`gain` counts seats), which arm admitted a candidate, and the
+    state of each seat's map. "v": 2 is this form. Never raises: anything
+    unexpected is the error form."""
     token = why if why in _REGION_WHY_TOKENS else "other"
     try:
         if why == "error" or not isinstance(raw, dict) or "error" in raw:
-            return token, {"v": 1, "error": True}
+            return token, {"v": 2, "error": True}
         tie = raw.get("tie")
         out = {
-            "v": 1,
+            "v": 2,
             "baseline": _region_code(raw.get("baseline")),
             "tie": tie if tie in ("measured", "lexical") else None,
             "n": _region_int(raw.get("n")),
         }
-        for key in ("sum_b", "sum_pick", "worst_b", "worst_pick", "gain", "max_regret"):
-            out[key] = _region_int(raw.get(key))
+        out["gain"] = _region_int(raw.get("gain"))
         seats = []
         for s in raw.get("seats") or []:
             if not isinstance(s, dict):
@@ -21035,9 +21040,7 @@ def _region_projection(why, raw, slot_of) -> tuple:
                 continue
             state = s.get("state")
             seats.append({"slot": int(slot_of[sid]),
-                          "state": state if state in _REGION_SEAT_STATES else None,
-                          "cost_b": _region_int(s.get("cost_b")),
-                          "cost_pick": _region_int(s.get("cost_pick"))})
+                          "state": state if state in _REGION_SEAT_STATES else None})
         out["seats"] = seats
         cands = []
         for c in raw.get("candidates") or []:
@@ -21047,15 +21050,12 @@ def _region_projection(why, raw, slot_of) -> tuple:
             if code is None:
                 continue
             adm = c.get("admitted_by")
-            cands.append({"region": code, "sum": _region_int(c.get("sum")),
-                          "worst": _region_int(c.get("worst")),
-                          "gain": _region_int(c.get("gain")),
-                          "max_regret": _region_int(c.get("max_regret")),
+            cands.append({"region": code, "gain": _region_int(c.get("gain")),
                           "admitted_by": adm if adm in ("majority", "bounded") else None})
         out["candidates"] = cands
         return token, out
     except Exception:
-        return token, {"v": 1, "error": True}
+        return token, {"v": 2, "error": True}
 
 
 def _pick_region_by_pings(p1, p2, ladder_pick, refs=()):
@@ -21109,9 +21109,9 @@ def _pick_region_by_pings(p1, p2, ladder_pick, refs=()):
     Returns (pick, why, worst_ms, detail); why in pings / no-maps / no-overlap
     / unbounded / bound / margin. detail is empty unless both maps share a
     region; then it names the candidate the maps prefer, both seats' numbers
-    at it and at L ("-" where unmeasured) and both bounds, so the pick line
-    stays reconstructible after the queue rows are gone whenever the rung had
-    anything to weigh."""
+    at it and at L ("-" where unmeasured) and both bounds. _pick_room_region
+    prints detail's first word alone, the candidate: the numbers after it
+    are pings, and it neither prints nor stores them."""
     if not p1 or not p2:
         return ladder_pick, "no-maps", None, ""
     common = sorted(set(p1) & set(p2))
@@ -21381,16 +21381,16 @@ def _pick_room_region(my_region, my_home, opp_region, opp_home, room_name="",
     else:
         refs = _region_home_refs(mh, oh, m1, m2)
         chosen, why, worst, detail = _pick_region_by_pings(m1, m2, ladder, refs=refs)
-    # The decision line carries the candidate and both seats' numbers whenever
-    # the maps shared a region, and the home references (refs=, in the
-    # caller's seat order) whenever the rung ran: the maps leave with the
-    # queue rows, so this print is the only record of what the rung saw
-    # (2026-09-09: a day of picks was not reconstructible).
-    tail = f" {detail}" if detail else ""
+    # The decision line names the regions the decision was between: the
+    # ladder's answer (pick= itself when the ladder decided), the candidate
+    # whenever the maps shared a region, and the home references (refs=, in
+    # the caller's seat order) whenever the rung ran. It holds no ping: the
+    # maps leave with the queue rows, and a printed number would not.
+    tail = f" {detail.split(' ', 1)[0]}" if detail else ""
     if refs:
         tail += f" refs={','.join(refs)}"
     if why == "pings":
-        print(f"[QUEUE-REGION] room={room_name} pick={chosen} rung=pings worst={worst} ladder={ladder}{tail}")
+        print(f"[QUEUE-REGION] room={room_name} pick={chosen} rung=pings ladder={ladder}{tail}")
     else:
         print(f"[QUEUE-REGION] room={room_name} pick={chosen} rung=ladder why={why}{tail}")
     # home_ok: for each home token sent, whether anything confirmed it (y or

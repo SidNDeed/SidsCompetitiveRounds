@@ -747,46 +747,11 @@ _N_CENSUS_ROWS = {
           "detail.get('n')",
           'print(f"[GROUP-REGION] {label} room={room} pick={pick} why={why} '
           "baseline={_c(detail.get('baseline'))} legacy={legacy_pi"),
-         (81,
-          22,
-          'Load',
-          'Call.args',
-          "detail.get('sum_b')",
-          'print(f"[GROUP-REGION] {label} room={room} pick={pick} why={why} '
-          "baseline={_c(detail.get('baseline'))} legacy={legacy_pi"),
-         (81,
-          57,
-          'Load',
-          'Call.args',
-          "detail.get('sum_pick')",
-          'print(f"[GROUP-REGION] {label} room={room} pick={pick} why={why} '
-          "baseline={_c(detail.get('baseline'))} legacy={legacy_pi"),
-         (82,
-          24,
-          'Load',
-          'Call.args',
-          "detail.get('worst_b')",
-          'print(f"[GROUP-REGION] {label} room={room} pick={pick} why={why} '
-          "baseline={_c(detail.get('baseline'))} legacy={legacy_pi"),
-         (82,
-          63,
-          'Load',
-          'Call.args',
-          "detail.get('worst_pick')",
-          'print(f"[GROUP-REGION] {label} room={room} pick={pick} why={why} '
-          "baseline={_c(detail.get('baseline'))} legacy={legacy_pi"),
          (83,
           21,
           'Load',
           'Call.args',
           "detail.get('gain')",
-          'print(f"[GROUP-REGION] {label} room={room} pick={pick} why={why} '
-          "baseline={_c(detail.get('baseline'))} legacy={legacy_pi"),
-         (83,
-          53,
-          'Load',
-          'Call.args',
-          "detail.get('max_regret')",
           'print(f"[GROUP-REGION] {label} room={room} pick={pick} why={why} '
           "baseline={_c(detail.get('baseline'))} legacy={legacy_pi"),
          (84,
@@ -834,45 +799,17 @@ _N_CENSUS_ROWS = {
          (92, 22, 'Load', 'Tuple.elts', 'detail', 'return (pick, why, detail)')),
     ('main._group_region', 's'):
         ((77,
-          11,
-          'Load',
-          'FormattedValue.value',
-          "s.get('id')",
-          'members_txt = '
-          '\',\'.join((f"{s.get(\'id\')}:{s.get(\'state\')}:{_c(s.get(\'cost_b\'))}/{_c(s.get(\'cost_pick\'))}" '
-          'for s in seats)'),
-         (77,
-          25,
+          12,
           'Load',
           'FormattedValue.value',
           "s.get('state')",
-          'members_txt = '
-          '\',\'.join((f"{s.get(\'id\')}:{s.get(\'state\')}:{_c(s.get(\'cost_b\'))}/{_c(s.get(\'cost_pick\'))}" '
-          'for s in seats)'),
-         (77,
-          45,
-          'Load',
-          'Call.args',
-          "s.get('cost_b')",
-          'members_txt = '
-          '\',\'.join((f"{s.get(\'id\')}:{s.get(\'state\')}:{_c(s.get(\'cost_b\'))}/{_c(s.get(\'cost_pick\'))}" '
-          'for s in seats)'),
-         (77,
-          67,
-          'Load',
-          'Call.args',
-          "s.get('cost_pick')",
-          'members_txt = '
-          '\',\'.join((f"{s.get(\'id\')}:{s.get(\'state\')}:{_c(s.get(\'cost_b\'))}/{_c(s.get(\'cost_pick\'))}" '
-          'for s in seats)'),
+          'members_txt = \'\'.join((f"[{s.get(\'state\')}]" for s in seats)) or \'-\''),
          (78,
           12,
           'Store',
           'comprehension.target',
           's',
-          'members_txt = '
-          '\',\'.join((f"{s.get(\'id\')}:{s.get(\'state\')}:{_c(s.get(\'cost_b\'))}/{_c(s.get(\'cost_pick\'))}" '
-          'for s in seats)')),
+          'members_txt = \'\'.join((f"[{s.get(\'state\')}]" for s in seats)) or \'-\'')),
     ('main._group_region', 'seats'):
         ((75, 4, 'Store', 'Assign.targets', 'seats', "seats = detail.get('seats') or []"),
          (78,
@@ -880,9 +817,7 @@ _N_CENSUS_ROWS = {
           'Load',
           'comprehension.iter',
           'seats',
-          'members_txt = '
-          '\',\'.join((f"{s.get(\'id\')}:{s.get(\'state\')}:{_c(s.get(\'cost_b\'))}/{_c(s.get(\'cost_pick\'))}" '
-          'for s in seats)')),
+          'members_txt = \'\'.join((f"[{s.get(\'state\')}]" for s in seats)) or \'-\'')),
     ('main._region_current', 'return'):
         ((5, 'return', 'return None'), (6, 'return', 'return (player_id, stored[0], stored[1], stored[2])')),
 }
