@@ -348,7 +348,7 @@ def _row(rule, items, scope="game", dk=None):
     return {"id": 501, "rule_id": rule.id, "scope": scope, "domain": "seat",
             "dedup_key": dk or "identity key1|%s|%s" % (PA, PB), "rules_rev": "rev1",
             "match_id": "1b2c3d4e-0000-4000-8000-000000000001", "details": {"items": items},
-            "computed_at": None, "changed_at": None, "flag_id": None, "ended_at": None,
+            "first_found_at": None, "computed_at": None, "changed_at": None, "flag_id": None, "ended_at": None,
             "is_ranked": True, "series_id": None, "player1_id": PA, "player2_id": PB, "room": "room-x",
             "s1": STEAM_A, "n1": "PlayerA", "s2": STEAM_B, "n2": "PlayerB"}
 

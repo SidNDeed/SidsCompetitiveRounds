@@ -88,7 +88,8 @@ def _sitting(kind="sitting.binomial_vs_own", rid="r0b0b0b0b"):
 
 def _row(rule_id, details, scope="game", dk=DK, **over):
     r = {"id": 501, "rule_id": rule_id, "scope": scope, "domain": "seat", "dedup_key": dk, "rules_rev": "rev1",
-         "match_id": MID, "details": details, "computed_at": ENDED, "changed_at": ENDED, "flag_id": None,
+         "match_id": MID, "details": details, "first_found_at": ENDED,
+         "computed_at": ENDED, "changed_at": ENDED, "flag_id": None,
          "ended_at": ENDED, "is_ranked": True, "series_id": None, "player1_id": PA, "player2_id": PB,
          "room": ROOM, "s1": STEAM_A, "n1": "PlayerA", "s2": STEAM_B, "n2": "PlayerB",
          "flag_created": None, "flag_reviewed": None, "flag_reason": None, "g1": 3, "g2": 3}

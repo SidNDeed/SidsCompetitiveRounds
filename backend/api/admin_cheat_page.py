@@ -2011,7 +2011,12 @@ COVERAGE_SQL = _coverage_sql()
 LAST_PASS_SQL = " UNION ALL ".join(
     "SELECT CAST('%s' AS text) lane, max(processed_at) at FROM %s" % (l, PROGRESS_TABLE[l]) for l in LANES)
 SWITCHES_SQL = "SELECT key, value FROM runtime_settings WHERE key = ANY(CAST(:keys AS varchar[]))"
-FIRST_FINDING_SQL = ("SELECT min(computed_at) FROM seat_evidence_findings "
+# first_found_at (migration 476) is the time a finding's stored row was first written: no later pass and no
+# later rule set moves it, while computed_at is the last pass that produced it. The answer's found_at, a check's
+# and a cheat's last_fired (the newest first time among the window's findings) and this read take it. A row kept
+# under a later rule set keeps its first time, so first_finding_at says when the oldest finding that the loaded
+# rule set still holds was first found, and can lie before that rule set was loaded.
+FIRST_FINDING_SQL = ("SELECT min(first_found_at) FROM seat_evidence_findings "
                      "WHERE rules_rev = CAST(:rev AS varchar)")
 # Findings of earlier rule sets are history: one count on the overview, and
 # no other count or list of the page reads them (every finding read below
@@ -2329,7 +2334,7 @@ DAYS_SQL = _days_sql()
 RULE_STATS_SQL = """
 WITH """ + window_cte("m.id, m.player1_id, m.player2_id, m.ended_at") + """,
 """ + BASE_CTES + """,
-fm AS (SELECT f.rule_id, COALESCE(dc.cheat, 'unlabelled') cheat, f.match_id, f.computed_at,
+fm AS (SELECT f.rule_id, COALESCE(dc.cheat, 'unlabelled') cheat, f.match_id, f.first_found_at,
               m.player1_id, m.player2_id,
               """ + in_base_test("f.rule_id", "f.match_id") + """ in_base,
               """ + counted_base_test("f.rule_id", "f.match_id") + """ fires
@@ -2341,13 +2346,13 @@ pp AS (SELECT rule_id, player1_id p FROM fm UNION ALL SELECT rule_id, player2_id
 pc AS (SELECT rule_id, count(DISTINCT p) players FROM pp GROUP BY rule_id)
 SELECT CAST('rule' AS text) kind, fm.rule_id k, count(*) n,
        count(DISTINCT fm.match_id) FILTER (WHERE fm.fires) games,
-       max(fm.computed_at) last_at, max(pc.players) players,
+       max(fm.first_found_at) last_at, max(pc.players) players,
        count(*) FILTER (WHERE fm.in_base) n_in
   FROM fm LEFT JOIN pc ON pc.rule_id = fm.rule_id
  GROUP BY fm.rule_id
 UNION ALL
 SELECT CAST('cheat' AS text), fm.cheat, count(*), count(DISTINCT fm.match_id) FILTER (WHERE fm.fires),
-       max(fm.computed_at),
+       max(fm.first_found_at),
        CAST(NULL AS bigint), count(*) FILTER (WHERE fm.in_base)
   FROM fm GROUP BY fm.cheat
 UNION ALL
@@ -2621,7 +2626,7 @@ def row_details(row):
 
 FINDINGS_SELECT = """
 SELECT f.id, f.scope, f.domain, f.dedup_key, f.rule_id, f.rules_rev, f.match_id, """ + details_cols() + """,
-       f.computed_at, f.changed_at, f.flag_id,
+       f.first_found_at, f.computed_at, f.changed_at, f.flag_id,
        m.ended_at, m.is_ranked, m.series_id, m.player1_id, m.player2_id, m.photon_room_id room,
        p1.steam_id s1, p1.display_name n1, p2.steam_id s2, p2.display_name n2,
        fm.created_at flag_created, fm.reviewed_at flag_reviewed, fm.flag_reason
@@ -2996,6 +3001,7 @@ def game_key_of(lane, dedup_key):
 # Per finding id (`fid`): the lane's game row of the finding's key and pair, beside the finding's own
 # rules_rev (`frev`), computed_at (`fat`) and domain (`fdom`), read in the read's one snapshot, so that
 # proof (b) of checked_order stands on the stored finding whatever columns the read's own rows carry.
+# The proof takes computed_at, the time of the finding's LAST evaluation, never first_found_at.
 GAME_ROW_SQL = {"identity_clock": (
     "SELECT w.fid, g.stable_game_key k, CAST(g.pair_lo AS text) lo, CAST(g.pair_hi AS text) hi, "
     "g.records_n n, g.match_id mid, g.finalized_at fin, g.evaluated_rev ev, g.processed_at pat, "
@@ -3328,7 +3334,7 @@ def finding_item(row, rules_by_id, rs, *, orders=None, declared=None):
                 "ended_at": _ae._iso(row["ended_at"]),
                 "mode": "ranked_1v1" if row.get("is_ranked") else "casual_1v1",
                 "series_id": str(row["series_id"]) if row.get("series_id") else None}
-    return {"id": fid, "found_at": _ae._iso(row["computed_at"]),
+    return {"id": fid, "found_at": _ae._iso(row["first_found_at"]),
             "changed_at": _ae._iso(row["changed_at"]), "scope": row["scope"],
             "lane": finding_lane(row), "rules_rev": row["rules_rev"],
             "about_state": state, "recorded_by": recorded_by,
