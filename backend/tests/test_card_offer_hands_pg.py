@@ -10,8 +10,8 @@ main._CARD_OFFER_HANDS_CTE:
   - a round counts only when it holds at least three distinct cards (released
     clients store the first hand as the picked card alone).
 
-Everyone's figures (get_card_stats without a player) are read in ranges of
-match_id and kept (main._card_offer_totals): from ten minutes on they are still
+Everyone's figures (get_card_stats without a player) are read in one statement
+and kept (main._card_offer_totals): from ten minutes on they are still
 served while one task reads them again, up to six hours. One player's are read
 at each call.
 
@@ -289,48 +289,9 @@ def test_pg_the_ranked_filter_still_splits_the_offers():
                              D: (1, 0.0), E: (1, 1.0)}
 
 
-# Ids at the ends of the ranges that everyone's offers are read in, and one
-# step beside them.
-EDGE_IDS = [uuid.UUID(s) for s in (
-    "00000000-0000-0000-0000-000000000000", "0fffffff-ffff-ffff-ffff-ffffffffffff",
-    "10000000-0000-0000-0000-000000000000", "10000000-0000-0000-0000-000000000001",
-    "7fffffff-ffff-ffff-ffff-ffffffffffff", "80000000-0000-0000-0000-000000000000",
-    "efffffff-ffff-ffff-ffff-ffffffffffff", "f0000000-0000-0000-0000-000000000000",
-    "ffffffff-ffff-ffff-ffff-ffffffffffff")]
-
-
-def test_pg_a_match_at_the_edge_of_a_range_counts_once():
-    """One hand in each of nine matches, two of them ranked."""
-    games = [_match({1: [(A, T), (A, T), (B, F), (C, F)]}, mid=mid, ranked=i in (2, 8))
-             for i, mid in enumerate(EDGE_IDS)]
-    _expect(_read(*games), {A: (9, 0.0), B: (9, 1.0), C: (9, 1.0)})
-    ranked = _read(*games, ranked_filter="true")
-    assert (ranked["everyone"][A], ranked["everyone"][B]) == ((2, 0.0), (2, 1.0))
-    casual = _read(*games, ranked_filter="false")
-    assert (casual["everyone"][A], casual["everyone"][B]) == ((7, 0.0), (7, 1.0))
-
-
-def test_pg_every_uuid_is_in_exactly_one_range():
-    """The ranges themselves, asked of PostgreSQL: the edges and 2,000 random
-    ids, for the number of ranges in use and for two others."""
-    cf_pg.require_live_pg()
-    rng = random.Random(28401)
-    some = EDGE_IDS + [uuid.UUID(int=rng.getrandbits(128)) for _ in range(2000)]
-
-    async def go():
-        async with cf_pg.case("offerhands") as (c, _sm):
-            for n in (main._CARD_OFFER_SLICES, 2, 256):
-                hits = " + ".join("CAST((%s) AS integer)" % main._uuid_slice("x.u", i, n)
-                                  for i in range(n))
-                rows = await c.conn.fetch(
-                    "SELECT %s AS hits FROM unnest(CAST($1 AS uuid[])) AS x(u)" % hits, some)
-                assert [r["hits"] for r in rows] == [1] * 2009, n
-    asyncio.run(go())
-
-
-def test_pg_the_columns_the_ranges_rely_on_are_never_null():
-    """A row with a null match_id would be in no range, and a match with a null
-    is_ranked would be read as casual. The schema allows neither."""
+def test_pg_the_columns_everyones_read_relies_on_are_never_null():
+    """A row with a null match_id, or of a match with a null is_ranked, would be
+    read as casual. The schema allows neither."""
     cf_pg.require_live_pg()
 
     async def go():
@@ -354,7 +315,7 @@ def test_pg_the_columns_the_ranges_rely_on_are_never_null():
 
 
 # The same rule in its plain form, over the whole scope at once: what everyone's
-# figures were read with before they were read in ranges.
+# figures were read with before they were kept.
 REFERENCE = """
     WITH offer_rows AS (SELECT co.* FROM card_offers co %s),
     offer_cards AS (SELECT r.match_id, r.player_id, r.round_number, r.card_name, BOOL_OR(r.was_picked) AS was_picked
@@ -400,8 +361,7 @@ def _shapes(rows):
 
 
 def test_pg_generated_tables_give_what_the_plain_form_gives():
-    """Forty seeded tables in twelve matches (four at the edges of ranges, half
-    of them ranked): everyone's three figures and one player's three equal
+    """Forty seeded tables in twelve matches, half of them ranked: everyone's three figures and one player's three equal
     REFERENCE's for every card."""
     cf_pg.require_live_pg()
 
@@ -410,7 +370,7 @@ def test_pg_generated_tables_give_what_the_plain_form_gives():
         async with cf_pg.case("offerhands") as (c, sm):
             ids = await _players(sm, ME, OPP, THIRD)
             rng = random.Random(28402)
-            mids = [EDGE_IDS[i] for i in (0, 1, 2, 8)]
+            mids = [uuid.UUID(int=i) for i in range(4)]
             mids += [uuid.UUID(int=rng.getrandbits(128)) for _ in range(8)]
             for i, mid in enumerate(mids):
                 await _plant_match(c.conn, mid, ids[ME], ids[OPP], BASE + timedelta(minutes=i),
@@ -471,12 +431,12 @@ class _CountingSession:
         self.db, self.asked = db, 0
 
     async def execute(self, statement, *args, **kw):
-        self.asked += str(statement) in main._CARD_OFFER_RANGE_SQL
+        self.asked += str(statement) == main._CARD_OFFER_ALL_SQL
         return await self.db.execute(statement, *args, **kw)
 
 
 def test_pg_everyones_figures_are_kept_and_one_players_are_not(monkeypatch):
-    """One read of sixteen statements serves all, ranked and casual. A later
+    """One read serves all, ranked and casual. A later
     game shows for the player at once. For everyone it shows after the read
     behind the callers, which uses a session of its own."""
     cf_pg.require_live_pg()
@@ -496,7 +456,7 @@ def test_pg_everyones_figures_are_kept_and_one_players_are_not(monkeypatch):
             async with sm() as raw:
                 db = _CountingSession(raw)
                 got = [(await _card_stats(db, None, s))[A] for s in (None, "true", "false")]
-                assert (got, db.asked) == ([(1, 0.0), (1, 0.0), (0, 0.0)], 16)
+                assert (got, db.asked) == ([(1, 0.0), (1, 0.0), (0, 0.0)], 1)
                 await _plant_offers(c.conn, [(mids[1], ids[ME], 1, card, p) for card, p in hand])
                 clock["now"] += 599
                 assert (await _card_stats(db, ME))[A] == (2, 0.0)
@@ -507,20 +467,20 @@ def test_pg_everyones_figures_are_kept_and_one_players_are_not(monkeypatch):
                 assert await _settle() == 1
                 assert (await _card_stats(db))[A] == (2, 0.0)
                 assert (await _card_stats(db, None, "false"))[A] == (1, 0.0)
-                assert db.asked == 16
+                assert db.asked == 1
     asyncio.run(go())
 
 
-class _FakeRanges:
+class _FakeTable:
     """No database: a session, and the factory that opens it. It answers the
-    statement of each range after a turn of the event loop (or when `gate`
-    opens) with `games` times the rows below; while `failing`, range 9 raises."""
+    read after a turn of the event loop (or when `gate` opens) with `games`
+    times the rows below; while `failing`, it raises."""
 
-    ROWS = {0: [(A, True, 3, 1)], 5: [(A, True, 1, 0), (B, False, 2, 2)], 15: [(A, False, 5, 2)]}
+    ROWS = [(A, True, 4, 1), (B, False, 2, 2), (A, False, 5, 2)]
 
     def __init__(self, games=1, failing=False, gate=None):
         self.games, self.failing, self.gate = games, failing, gate
-        self.asked, self.opened = [], 0
+        self.asked = self.opened = 0
 
     def __call__(self):
         self.opened += 1
@@ -533,13 +493,13 @@ class _FakeRanges:
         return False
 
     async def execute(self, statement):
-        i = main._CARD_OFFER_RANGE_SQL.index(str(statement))
-        self.asked.append(i)
+        assert str(statement) == main._CARD_OFFER_ALL_SQL
+        self.asked += 1
         await (self.gate.wait() if self.gate else asyncio.sleep(0))
-        if self.failing and i == 9:
+        if self.failing:
             raise RuntimeError("planted")
         self.rows = [{"card_name": card, "ranked": ranked, "offered": n * self.games,
-                      "picked": p * self.games} for card, ranked, n, p in self.ROWS.get(i, [])]
+                      "picked": p * self.games} for card, ranked, n, p in self.ROWS]
         return self
 
     def mappings(self):
@@ -562,67 +522,64 @@ def _sums(games):
             "false": {A: (5 * games, 2 * games), B: (2 * games, 2 * games)}}
 
 
-ONCE = list(range(16))
-
-
 def test_first_callers_wait_for_one_read(monkeypatch):
-    """No database. Twenty callers with nothing kept: each range is asked once,
-    in turn, and all get its sums. Control: where nothing is kept for any time,
+    """No database. Twenty callers with nothing kept: the table is read once
+    and all get its sums. Control: where nothing is kept for any time,
     twenty reads."""
     async def go():
-        db = _FakeRanges()
+        db = _FakeTable()
         got = await asyncio.gather(*[main._card_offer_totals(db) for _ in range(20)])
-        assert db.asked == ONCE and got == [_sums(1)] * 20
+        assert db.asked == 1 and got == [_sums(1)] * 20
         assert await _settle() == 0
         _forget_kept()
         monkeypatch.setattr(main, "_CARD_OFFER_TOTALS_TTL_S", 0)
         monkeypatch.setattr(main, "_CARD_OFFER_TOTALS_MAX_AGE_S", 0)
-        db = _FakeRanges()
+        db = _FakeTable()
         await asyncio.gather(*[main._card_offer_totals(db) for _ in range(20)])
-        assert db.asked == ONCE * 20
+        assert db.asked == 20
     asyncio.run(go())
 
 
 def test_old_figures_are_served_while_one_task_reads_new_ones(monkeypatch):
     """No database. At 599 s nothing is read. At 600 s twenty callers all get
     the old figures and read nothing themselves; one session is opened behind
-    them and reads each range once; then the new figures are served."""
+    them and reads the table once; then the new figures are served."""
     clock = _clock(monkeypatch)
-    behind = _FakeRanges(games=2)
+    behind = _FakeTable(games=2)
     monkeypatch.setattr(database, "async_session", behind)
 
     async def go():
-        await main._card_offer_totals(_FakeRanges())
+        await main._card_offer_totals(_FakeTable())
         clock["now"] += 599
         assert await main._card_offer_totals(_Untouched()) == _sums(1)
         assert (await _settle(), behind.opened) == (0, 0)
         clock["now"] += 1
         got = await asyncio.gather(*[main._card_offer_totals(_Untouched()) for _ in range(20)])
         assert got == [_sums(1)] * 20
-        assert (await _settle(), behind.opened, behind.asked) == (1, 1, ONCE)
+        assert (await _settle(), behind.opened, behind.asked) == (1, 1, 1)
         assert await main._card_offer_totals(_Untouched()) == _sums(2)
         assert (await _settle(), behind.opened) == (0, 1)
     asyncio.run(go())
 
 
 def test_a_failed_read_behind_the_callers_keeps_the_old_figures(monkeypatch, capsys):
-    """No database. The tenth range raises: one line is logged, the old figures
+    """No database. The read raises: one line is logged, the old figures
     stay whole, and the next caller starts another read."""
     clock = _clock(monkeypatch)
-    behind = _FakeRanges(games=2, failing=True)
+    behind = _FakeTable(games=2, failing=True)
     monkeypatch.setattr(database, "async_session", behind)
 
     async def go():
-        await main._card_offer_totals(_FakeRanges())
+        await main._card_offer_totals(_FakeTable())
         clock["now"] += 600
         capsys.readouterr()
         assert await main._card_offer_totals(_Untouched()) == _sums(1)
-        assert (await _settle(), behind.asked) == (1, ONCE[:10])
+        assert (await _settle(), behind.asked) == (1, 1)
         lines = [x for x in capsys.readouterr().out.splitlines() if x.startswith("[CARD-OFFERS]")]
         assert len(lines) == 1 and lines[0].endswith("RuntimeError: planted")
-        behind.failing, behind.asked = False, []
+        behind.failing, behind.asked = False, 0
         assert await main._card_offer_totals(_Untouched()) == _sums(1)
-        assert (await _settle(), behind.opened, behind.asked) == (1, 2, ONCE)
+        assert (await _settle(), behind.opened, behind.asked) == (1, 2, 1)
         assert await main._card_offer_totals(_Untouched()) == _sums(2)
     asyncio.run(go())
 
@@ -632,17 +589,17 @@ def test_figures_of_six_hours_are_not_served(monkeypatch):
     six hours the caller waits and reads on its own session. The task that the
     first of the two started comes after that read and opens no session."""
     clock = _clock(monkeypatch)
-    behind = _FakeRanges(games=2)
+    behind = _FakeTable(games=2)
     monkeypatch.setattr(database, "async_session", behind)
 
     async def go():
-        await main._card_offer_totals(_FakeRanges())
+        await main._card_offer_totals(_FakeTable())
         clock["now"] += 21599
         assert await main._card_offer_totals(_Untouched()) == _sums(1)
         clock["now"] += 1
-        own = _FakeRanges(games=3)
+        own = _FakeTable(games=3)
         assert await main._card_offer_totals(own) == _sums(3)
-        assert own.asked == ONCE
+        assert own.asked == 1
         await _settle()
         assert behind.opened == 0
         assert await main._card_offer_totals(_Untouched()) == _sums(3)
@@ -656,14 +613,14 @@ def test_a_caller_that_must_wait_takes_the_read_already_running(monkeypatch):
 
     async def go():
         gate = asyncio.Event()
-        behind = _FakeRanges(games=2, gate=gate)
+        behind = _FakeTable(games=2, gate=gate)
         monkeypatch.setattr(database, "async_session", behind)
-        await main._card_offer_totals(_FakeRanges())
+        await main._card_offer_totals(_FakeTable())
         clock["now"] += 600
         assert await main._card_offer_totals(_Untouched()) == _sums(1)
         for _ in range(5):
             await asyncio.sleep(0)
-        assert behind.asked == [0]
+        assert behind.asked == 1
         clock["now"] += 21000
         late = asyncio.create_task(main._card_offer_totals(_Untouched()))
         for _ in range(5):
@@ -671,35 +628,21 @@ def test_a_caller_that_must_wait_takes_the_read_already_running(monkeypatch):
         assert not late.done()
         gate.set()
         assert await late == _sums(2)
-        assert (await _settle(), behind.asked) in ((0, ONCE), (1, ONCE))
+        assert await _settle() in (0, 1) and behind.asked == 1
     asyncio.run(go())
 
 
 def test_a_failed_first_read_keeps_nothing_and_the_next_caller_reads_again():
-    """No database. Not even the sums of the ranges before the failure stay."""
+    """No database."""
     async def go():
-        db = _FakeRanges(failing=True)
+        db = _FakeTable(failing=True)
         with pytest.raises(RuntimeError, match="planted"):
             await main._card_offer_totals(db)
         assert main._CARD_OFFER_TOTALS_CACHE == {}
-        db.failing, db.asked = False, []
+        db.failing, db.asked = False, 0
         assert await main._card_offer_totals(db) == _sums(1)
-        assert db.asked == ONCE
+        assert db.asked == 1
     asyncio.run(go())
-
-
-def test_the_sixteen_statements_ask_for_the_ranges_with_open_ends():
-    """No database. Statement i asks both tables for range i and for no other;
-    the first has no lower and the last no upper bound."""
-    sql = main._CARD_OFFER_RANGE_SQL
-    assert len(sql) == 16
-    for i, one in enumerate(sql):
-        assert one.count("(SELECT co.* FROM card_offers co WHERE %s)," % main._uuid_slice("co.match_id", i, 16)) == 1
-        assert one.count("WHERE mo.is_ranked AND %s) AS ranked" % main._uuid_slice("mo.id", i, 16)) == 1
-        assert (one.count(">= '"), one.count("< '")) == (0 if i == 0 else 2, 0 if i == 15 else 2)
-        assert "UNION" not in one
-    assert "co.match_id < '10000000-0000-0000-0000-000000000000')" in sql[0]
-    assert "co.match_id >= 'f0000000-0000-0000-0000-000000000000')" in sql[15]
 
 
 def test_every_reader_of_card_offers_takes_the_shared_hands():
@@ -715,9 +658,10 @@ def test_every_reader_of_card_offers_takes_the_shared_hands():
         assert src.count("FROM card_offers") == 1, handler.__name__
         assert src.count("offer_rows AS (") == 1, handler.__name__
         assert src.count(shared) == 1, handler.__name__
-    # The fourth: everyone's offers, the whole rule in the statement of each range.
-    for one in main._CARD_OFFER_RANGE_SQL:
-        assert (one.count("FROM card_offers"), one.count(main._CARD_OFFER_HANDS_CTE)) == (1, 1)
+    # The fourth: everyone's offers, over the whole table.
+    everyone = main._CARD_OFFER_ALL_SQL
+    assert everyone.count("offer_rows AS (SELECT co.* FROM card_offers co),") == 1
+    assert (everyone.count("FROM card_offers"), everyone.count(main._CARD_OFFER_HANDS_CTE)) == (1, 1)
     # One formula for the rate, after the shared hands and after the kept counts.
     assert main._CARD_PASS_RATE_CTE.startswith(main._CARD_OFFER_HANDS_CTE)
     assert main._CARD_PASS_RATE_CTE.endswith(main._CARD_RATE_CTE)

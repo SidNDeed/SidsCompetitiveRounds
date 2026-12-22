@@ -15839,40 +15839,16 @@ _CARD_KEPT_RATE_CTE = """
                        FROM unnest(CAST(:offer_cards AS text[]), CAST(:offer_counts AS bigint[]),
                                    CAST(:offer_picks AS bigint[])) AS k(card_name, offered, picked)),""" + _CARD_RATE_CTE
 
-# How many ranges of match_id the read of everyone's offers is cut into (see _CARD_OFFER_RANGE_SQL).
-_CARD_OFFER_SLICES = 16
-
-
-def _uuid_slice(column: str, i: int, n: int) -> str:
-    """The condition for range i of n equal ranges of a uuid column. n is at
-    least 2 and divides 256. The first range has no lower and the last no
-    upper bound, and each bound is one range's end and the next one's start,
-    so every uuid is in exactly one range."""
-    step = 256 // n
-    bounds = []
-    if i > 0:
-        bounds.append(f"{column} >= '{i * step:02x}000000-0000-0000-0000-000000000000'")
-    if i < n - 1:
-        bounds.append(f"{column} < '{(i + 1) * step:02x}000000-0000-0000-0000-000000000000'")
-    return " AND ".join(bounds)
-
-
-# Everyone's offers and picks by card and by the match's is_ranked, one statement
-# for each range of match_id. Grouping the table by hand in one piece needs far more
-# than work_mem and wrote about 40 MB of temporary files a call; a range has a hash
-# and a sort of a sixteenth of the rows. A hand belongs to one match, so no range
-# cuts one. The statements run one after the other: joined by UNION ALL into one,
-# their summed cost passed jit_above_cost on the standby (22 Dec 2026). card_offers.match_id
-# is NOT NULL and references matches; a row without a match would be in no range.
-_CARD_OFFER_RANGE_SQL = tuple(f"""
-    WITH offer_rows AS (SELECT co.* FROM card_offers co WHERE {_uuid_slice("co.match_id", i, _CARD_OFFER_SLICES)}),
+# Everyone's offers and picks by card and by the match's is_ranked. It groups the
+# whole table and so writes temporary files (22 Dec 2026, on the standby: about
+# one second and 42 MB); that is why the figures are kept.
+_CARD_OFFER_ALL_SQL = f"""
+    WITH offer_rows AS (SELECT co.* FROM card_offers co),
     {_CARD_OFFER_HANDS_CTE}
-    SELECT h.card_name,
-           h.match_id IN (SELECT mo.id FROM matches mo
-                           WHERE mo.is_ranked AND {_uuid_slice("mo.id", i, _CARD_OFFER_SLICES)}) AS ranked,
+    SELECT h.card_name, h.match_id IN (SELECT mo.id FROM matches mo WHERE mo.is_ranked) AS ranked,
            COUNT(*) AS offered, COUNT(*) FILTER (WHERE h.was_picked) AS picked
       FROM offer_hands h GROUP BY 1, 2
-""" for i in range(_CARD_OFFER_SLICES))
+"""
 # One entry, "totals": (monotonic time at which its read began, what _card_offer_totals returns).
 _CARD_OFFER_TOTALS_CACHE: dict = {}
 _CARD_OFFER_TOTALS_LOCK = asyncio.Lock()       # held by whoever reads, a caller or the task
@@ -15888,22 +15864,14 @@ def _card_offer_totals_kept(max_age_s):
 
 
 async def _card_offer_totals_read(db: AsyncSession) -> dict:
-    """Reads the ranges, adds them up and keeps the sums. The caller holds
-    _CARD_OFFER_TOTALS_LOCK. If any range raises, nothing is kept and what was
-    kept before stays.
-
-    Each statement sees the database as it is when that statement starts, so
-    the sums are of no single moment: a game reported during the read is in
-    them or not, depending on whether its range had been read. All rows of a
-    match are in one range, so one statement sees them together and no match
-    is counted twice."""
+    """Reads everyone's offers and keeps the sums. The caller holds
+    _CARD_OFFER_TOTALS_LOCK. If the read raises, what was kept before stays."""
     began = time.monotonic()
     totals: dict = {None: {}, "true": {}, "false": {}}
-    for statement in _CARD_OFFER_RANGE_SQL:
-        for r in (await db.execute(text(statement))).mappings().all():
-            for scope in (None, "true" if r["ranked"] else "false"):
-                offered, picked = totals[scope].get(r["card_name"], (0, 0))
-                totals[scope][r["card_name"]] = (offered + r["offered"], picked + r["picked"])
+    for r in (await db.execute(text(_CARD_OFFER_ALL_SQL))).mappings().all():
+        for scope in (None, "true" if r["ranked"] else "false"):
+            offered, picked = totals[scope].get(r["card_name"], (0, 0))
+            totals[scope][r["card_name"]] = (offered + r["offered"], picked + r["picked"])
     _CARD_OFFER_TOTALS_CACHE["totals"] = (began, totals)
     return totals
 
