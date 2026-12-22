@@ -14,6 +14,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "api"))
 sys.path.insert(0, HERE)
 
 import admin_cheat_page as cp  # noqa: E402
+import admin_cheat_play as pl  # noqa: E402
 import cp_active  # noqa: E402
 import own_builds as ob  # noqa: E402
 import test_admin_cheat_page_fix_c as fc  # noqa: E402
@@ -109,6 +110,28 @@ def test_our_build_on_an_admins_account_is_left_out_everywhere_and_nowhere_else(
         assert OURS not in json.dumps(_get(live, "findings", own_builds="1"))
         assert _run_on(live, lambda run: ob.ob_remove(run, [OURS])) == 1
         assert {i["id"] for i in _get(live, "findings")["items"]} == ids
+
+
+def _by_day(live, steam, pid):
+    async def go():
+        async with live.sm() as db:
+            word, rs, _why = cp.loaded_rules()
+            return await pl._pl_findings_daily(db, str(pid), steam, cp.rules_words(word, rs)[0], rs, cp._cp_now())
+    return live.run(go())
+
+
+def test_the_play_reads_findings_by_day_leave_our_own_test_build_out(live, table):
+    s, admin = table, live.ids["admin"]
+    mid, _own = _game(s, "own7", admin, OURS, live.ids["lo"], RELEASED)
+    s.finding(fc.R_COMBAT, mid, [{"ms": 0}])
+    s.progress("combat_games", mid, REV)
+    with _rules(live, BUILD):
+        before = _by_day(live, S_ADMIN, admin)
+        assert {c["rule_id"]: sum(c["daily"]) for c in before["checks"]} == {R_BUILD: 1, fc.R_COMBAT: 1}
+        assert _run_on(live, lambda run: ob.ob_add(run, [OURS], None, S_ADMIN)) == 1
+        after = _by_day(live, S_ADMIN, admin)
+        assert {c["rule_id"]: sum(c["daily"]) for c in after["checks"]} == {fc.R_COMBAT: 1}
+        assert (before["findings"], after["findings"], after["games_judged"]) == (2, 1, before["games_judged"])
 
 
 def test_a_marked_build_is_read_from_the_findings_own_game(live, table):

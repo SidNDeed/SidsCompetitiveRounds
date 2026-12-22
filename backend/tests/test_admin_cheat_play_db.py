@@ -97,11 +97,13 @@ async def _seed(live):
     async with sm() as db:
         async def match(name, at, first, second, blocks, ranked=True, invalid=False, ver=None):
             room = "plroom_%s_%s" % (name, uuid.uuid4().hex[:8])
+            # lh._insert writes NOW() for a None it is given, so what a match may leave empty is set after it
             row = await lh._insert(db, "matches", {
                 "player1_id": first, "player2_id": second, "photon_room_id": room, "is_ranked": ranked,
-                "p1_rounds_won": 5, "p2_rounds_won": 3, "winner_id": first, "reported_by": first, "ended_at": at,
-                "reporter_mod_version": ver,
-                "p1_blocks_activated": blocks[0], "p2_blocks_activated": blocks[1]})
+                "p1_rounds_won": 5, "p2_rounds_won": 3, "winner_id": first, "reported_by": first, "ended_at": at})
+            await db.execute(text("UPDATE matches SET reporter_mod_version = :v, p1_blocks_activated = :b1, "
+                                  "p2_blocks_activated = :b2 WHERE id = :i"),
+                             {"v": ver, "b1": blocks[0], "b2": blocks[1], "i": row["id"]})
             if invalid:
                 await db.execute(text("UPDATE matches SET invalidated_at = now() WHERE id = :i"), {"i": row["id"]})
             out.games[name] = (row["id"], room)
