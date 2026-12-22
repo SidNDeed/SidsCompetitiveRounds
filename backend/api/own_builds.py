@@ -7,18 +7,20 @@ finding itself does not hold it, so it is read from the records the finding's
 game was judged from: those of the finding's stable key, room and pair.
 
 The states of one such finding (ob_state_of):
-  own       a build of the game is on the list, every listed build of the game
-            was run by an account on the admin roster, and every other record
-            of the game states a registered build;
-  listed    a build of the game is on the list, and one of those two does not
-            hold: a full finding;
+  own       a build of the game is on the list, whichever account ran it, and
+            every other record of the game states a registered build;
+  listed    a build of the game is on the list, and another record of the game
+            states a build that is neither on it nor registered, or states
+            none: a full finding;
   unlisted  no build of the game is on the list;
   unknown   no record of the game states a build id.
 
 Nothing here judges anything or changes a finding. The table is written only by
 ob_add() and ob_remove(), for the signed action of the Cheats tab. No function hands
 out a build id for an answer: a caller gets the state, its words and whether
-the action can apply (ob_block).
+the action can apply (ob_block). A build comes onto the list only from a record
+of an account on the admin roster (ob_markable); once it is there, the account
+is not asked about again.
 
 `run` is the caller's way to send one statement: await run(sql, binds) -> a
 list of dicts (the page's own, which holds each statement to the read's
@@ -106,11 +108,9 @@ def ob_state_of(recs, listed) -> str:
     """The state of one finding from its game's records (the module docstring)."""
     if not any(r.get("sha") for r in recs):
         return OB_UNKNOWN
-    ours = [r for r in recs if r.get("sha") in listed]
-    if not ours:
+    if not any(r.get("sha") in listed for r in recs):
         return OB_UNLISTED
-    if (all(r.get("on_roster") is True for r in ours)
-            and all(r.get("registered") is True for r in recs if r.get("sha") not in listed)):
+    if all(r.get("registered") is True for r in recs if r.get("sha") not in listed):
         return OB_OWN
     return OB_LISTED
 

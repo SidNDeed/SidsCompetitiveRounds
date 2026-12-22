@@ -4,9 +4,10 @@
 -- own test builds. One row per build: the SHA-256 of its dll (the value a
 -- record of seat_evidence states as dll_sha256), a note, the admin who marked
 -- it and when. The cheat page leaves a finding of the check on unreleased
--- builds out of its counts when the build of the game is in this table and its
--- account is on the admin roster (own_builds.py). No finding, record, match or
--- rating is read or changed by this file.
+-- builds out of its counts when a build of the game is in this table, on
+-- whichever account, and every other build of the game is a registered one
+-- (own_builds.py). No finding, record, match or rating is read or changed by
+-- this file.
 --
 -- STARTS EMPTY. Rows come and go only by the signed admin action of the mod's
 -- Cheats tab (POST /api/v1/admin/cheat-tab/own-build), which writes one row in

@@ -125,11 +125,13 @@ def loaded(monkeypatch):
 
 def _three_games(**kw):
     """Game 1: our build on an admin's account, the opponent on a released one. Game 2: the same build on another
-    account. Game 1 also has a finding of another check, and game 3 a build nobody listed."""
+    account, against a build nobody listed (the last record). Game 1 also has a finding of another check, and game 3 a
+    build nobody listed."""
     return _World(
         findings=[_finding(1, BUILD, 1), _finding(2, PLAIN, 1), _finding(3, BUILD, 2), _finding(4, BUILD, 3)],
         seats=[_rec(1, fa.PA, OURS, on_roster=True), _rec(1, fa.PB, RELEASED, registered=True),
-               _rec(2, fa.PA, OURS), _rec(3, fa.PA, OTHER, on_roster=True)], listed=[OURS], **kw)
+               _rec(2, fa.PA, OURS), _rec(3, fa.PA, OTHER, on_roster=True), _rec(2, fa.PB, OTHER)],
+        listed=[OURS], **kw)
 
 
 # -- which finding is about our own test build -------------------------------------------------------------------
@@ -138,8 +140,10 @@ def _three_games(**kw):
     ([_rec(1, "A", OURS, on_roster=True)], "own"),
     ([_rec(1, "A", OURS, on_roster=True), _rec(1, "B", RELEASED, registered=True)], "own"),
     ([_rec(1, "A", OURS, on_roster=True), _rec(1, "B", OURS, on_roster=True)], "own"),
-    ([_rec(1, "A", OURS)], "listed"),                                                        # another account
-    ([_rec(1, "A", OURS, on_roster=True), _rec(1, "B", OURS)], "listed"),
+    ([_rec(1, "A", OURS)], "own"),                                                           # on every account
+    ([_rec(1, "A", OURS), _rec(1, "B", RELEASED, registered=True)], "own"),
+    ([_rec(1, "A", OURS, on_roster=True), _rec(1, "B", OURS)], "own"),
+    ([_rec(1, "A", OURS), _rec(1, "B", OTHER, on_roster=True)], "listed"),
     ([_rec(1, "A", OURS, on_roster=True), _rec(1, "B", OTHER)], "listed"),                   # a second build
     ([_rec(1, "A", OURS, on_roster=True), _rec(1, "B", None)], "listed"),
     ([_rec(1, "A", OTHER, on_roster=True)], "unlisted"),
@@ -191,6 +195,16 @@ def test_the_list_leaves_our_own_builds_out_and_says_how_many(loaded):
                         "can_unmark": True}
     assert build[4] == {"state": "unlisted", "words": None, "can_mark": True, "can_unmark": False}
     assert OURS not in json.dumps(body, default=str) and OTHER not in json.dumps(body, default=str)
+
+
+def test_a_marked_build_is_left_out_on_an_account_that_is_no_admins(loaded):
+    loaded(_build_rule(), _plain_rule())
+    world = _three_games()
+    world.seats.pop()                                             # game 2 without the build nobody listed
+    body = _findings(world)
+    assert sorted(it["id"] for it in body["items"]) == [2, 4] and body["own_builds"]["findings"] == 2
+    it = {i["id"]: i for i in _findings(world, own_builds="1")["items"]}[3]
+    assert it["build"] == {"state": "own", "words": "our own test build", "can_mark": False, "can_unmark": True}
 
 
 def test_the_filter_shows_them_with_their_words_and_their_own_time_and_reason(loaded):

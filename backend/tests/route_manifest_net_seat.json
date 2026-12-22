@@ -4280,7 +4280,7 @@
           ],
           "admin_cheat_tab",
           "cheat_tab_cheats",
-          "175999c1d03edfdaf291af34d9d6ebdb4eda37c0"
+          "6c623189eafa950e11aec035fae6aad3896c135e"
         ],
         [
           "/api/v1/admin/cheat-tab/findings",
@@ -4289,7 +4289,7 @@
           ],
           "admin_cheat_tab",
           "cheat_tab_findings",
-          "3185a2cd7c013ccfa146dedd0f66fc2b208cdfa2"
+          "d53432b1f5bbe84a11512856958ac06df6030e9d"
         ],
         [
           "/api/v1/admin/cheat-tab/game",
@@ -4298,7 +4298,7 @@
           ],
           "admin_cheat_tab",
           "cheat_tab_game",
-          "0bbe397e71125c6a3f81efeebf82449d257c4dec"
+          "fd229c86c65f34a8f37b7ac5b6df43ed0667608f"
         ],
         [
           "/api/v1/admin/cheat-tab/overview",
@@ -4307,7 +4307,7 @@
           ],
           "admin_cheat_tab",
           "cheat_tab_overview",
-          "3ee0c6f201e59261bbdea77d3bb95152571a5b5d"
+          "f90bc71691c550d0d38b4f58b99df8837e761dbe"
         ],
         [
           "/api/v1/admin/cheat-tab/play",
@@ -4316,7 +4316,7 @@
           ],
           "admin_cheat_tab",
           "cheat_tab_play",
-          "b33fd6bd594ee84cba44506d164acd80d2c2e4ee"
+          "3c5a401f4272338fc4f9304ae9821c5cc673dd22"
         ],
         [
           "/api/v1/admin/cheat-tab/player",
@@ -4325,7 +4325,7 @@
           ],
           "admin_cheat_tab",
           "cheat_tab_player",
-          "2f86672ae91753840f8875c6feb5f2d42c48d0b1"
+          "82d3eb457f888b53f3da17d1d5e8c41b904ef617"
         ],
         [
           "/api/v1/admin/cheat-tab/players",
@@ -4334,7 +4334,7 @@
           ],
           "admin_cheat_tab",
           "cheat_tab_players",
-          "6dcc6828cb28d51958b837cdbcc3f708da259667"
+          "c4a159324c2de9bd3370f91f7cbd282402fee4b5"
         ]
       ]
     },
@@ -4349,7 +4349,7 @@
           ],
           "admin_cheat_tab",
           "cheat_tab_own_build",
-          "06210d9515fa863eff256f96d1bdd878eb71b736"
+          "50b1d5b50b3e9fe9c65116692002e10f51482cfd"
         ]
       ]
     }

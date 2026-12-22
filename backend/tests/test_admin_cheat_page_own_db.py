@@ -83,24 +83,25 @@ def _run_on(live, fn):
     return live.run(go())
 
 
-def test_our_build_on_an_admins_account_is_left_out_everywhere_and_nowhere_else(live, table):
+def test_our_build_is_left_out_everywhere_on_every_account_and_another_build_is_not(live, table):
     s, admin, lo, hi = table, live.ids["admin"], live.ids["lo"], live.ids["hi"]
     _m1, own = _game(s, "own1", admin, OURS, lo, RELEASED)
     _m2, elsewhere = _game(s, "own2", lo, OURS, hi, RELEASED)
     _m3, unlisted = _game(s, "own3", admin, OTHER, lo, RELEASED)
+    _m5, beside = _game(s, "own8", lo, OURS, hi, OTHER)             # our build against one nobody listed
     m4, other_check = _m1, s.finding(fc.R_COMBAT, _m1, [{"ms": 0}])
-    ids = {own, elsewhere, unlisted, other_check}
+    ids = {own, elsewhere, unlisted, beside, other_check}
     with _rules(live, BUILD):
         assert _run_on(live, lambda run: ob.ob_add(run, [OURS], "made-up", S_ADMIN)) == 1
         assert _run_on(live, lambda run: ob.ob_add(run, [OURS], None, S_ADMIN)) == 0             # already there
         body = _get(live, "findings")
-        assert {i["id"] for i in body["items"]} == ids - {own} and body["own_builds"]["findings"] == 1
+        assert {i["id"] for i in body["items"]} == ids - {own, elsewhere} and body["own_builds"]["findings"] == 2
         states = {i["id"]: (i["build"] or {}).get("state") for i in _get(live, "findings", own_builds="1")["items"]}
-        assert states == {own: "own", elsewhere: "listed", unlisted: "unlisted", other_check: None}
+        assert states == {own: "own", elsewhere: "own", unlisted: "unlisted", beside: "listed", other_check: None}
         d = _docs(_get(live, "cheats"))[R_BUILD]
-        assert [d[k] for k in ("times_fired", "open_findings", "own_build_findings", "open_games")] == [3, 2, 1, 2]
+        assert [d[k] for k in ("times_fired", "open_findings", "own_build_findings", "open_games")] == [4, 2, 2, 2]
         head = _get(live, "overview")["head"]["30"]
-        assert (head["findings"], head["own_build_findings"], head["open_findings"]) == (4, 1, 3)
+        assert (head["findings"], head["own_build_findings"], head["open_findings"]) == (5, 2, 3)
         rows = {p["steam_id"]: p["findings"] for p in _get(live, "players")["players"]}
         assert rows[S_ADMIN] == 2                                  # the unlisted build and the other check
         me = _get(live, "player", id=S_ADMIN)
