@@ -194,7 +194,7 @@ async def _seed(live):
                  "d": json.dumps({"items": items})})
         await finding("g1", "game", "combat", "combat plk1|%s|%s" % (lo, hi), R_COMBAT, [{"ms": 3}])
         await finding("g3", "game", "combat", "combat plk3|%s|%s" % (lo, hi), R_COMBAT, [{"ms": 3}])
-        await finding("g3", "game", "combat", "combat plk3|%s|%s" % (lo, hi), R_COMBAT, [{"ms": 3}], rev=OLD_REV)
+        await finding("g3", "game", "combat", "combat plkold|%s|%s" % (lo, hi), R_COMBAT, [{"ms": 3}], rev=OLD_REV)
         # a check about O alone (its subject is O)
         await finding("g2", "sitting", "seat", "%s|%s|%s" % (lo, hi, out.d1.isoformat()), R_SIT,
                       [{"subject_is_lo": lo == o, "r": 0.61, "o": 0.32}])
