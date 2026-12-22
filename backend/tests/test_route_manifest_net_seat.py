@@ -2390,9 +2390,9 @@ def test_the_helper_closure_stays_affordable():
     # the 1v1 board asks first (_ANY_RANKED_GAME_WITHOUT_SERIES_SQL, 38 routes),
     # the release of a room its player has left with the session check in it
     # (_left_room_free, 12 routes) and the assembly's two shortest gaps (4). No
-    # route crossed into a hub. The bound moves to 275, ~5% over the
-    # measurement, for that reason and no other.
-    assert all_median <= 275, f"median closure {all_median} of {total}"
+    # route crossed into a hub. The bound is the measurement itself, with no room
+    # above it: the next name that moves this median is read before it passes.
+    assert all_median <= 262, f"median closure {all_median} of {total}"
     # Card trading (2026-09-26): measured 73 / 151 / 457 of 2648 indexed
     # bindings over 372 routes, against 72 / 140 / 457 of 2567 over 365 for
     # the same walk with the same route seeds over main 7541261's backend/api.
