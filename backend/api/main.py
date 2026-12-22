@@ -21404,6 +21404,7 @@ async def queue_join(req: QueueJoinRequest, request: Request, db: AsyncSession =
     Join the ranked matchmaking queue.
     Upserts the player into ranked_queue with status='searching'.
     """
+    await _left_room_free(request, db, req.steam_id)
     await _check_steam_session(request, req.steam_id, db)
     await _assert_no_service_subject(db, affected_steam_ids=[req.steam_id])
     _presence_touch(req.steam_id)
@@ -54576,6 +54577,7 @@ def _continuation_hold(prior, room):
 async def team_queue_join(req: TeamQueueJoinRequest, request: Request, db: AsyncSession = Depends(get_db)):
     """Upsert player into team_queue. Snapshots their 2v2 + 1v1 ratings so the
     balancer at lock-time uses queue-join values (not drifted live ratings)."""
+    await _left_room_free(request, db, req.steam_id)
     await _check_steam_session(request, req.steam_id, db)
     await _assert_no_service_subject(db, affected_steam_ids=[req.steam_id])
     _presence_touch(req.steam_id)
@@ -59300,6 +59302,7 @@ class _OvtQueueJoinReq(BaseModel):
 async def ovt_queue_join(req: _OvtQueueJoinReq, request: Request, db: AsyncSession = Depends(get_db)):
     """Join the 1v2 manual lobby (consent queue — no Elo band). Idempotent per
     player; re-joining refreshes preferences and the poll timestamp."""
+    await _left_room_free(request, db, req.steam_id)
     await _check_steam_session(request, req.steam_id, db)
     await _assert_no_service_subject(db, affected_steam_ids=[req.steam_id])
     # Identity gate (round-14 find 1, subsumes the round-13 usage-site ban
@@ -63184,6 +63187,7 @@ async def ffa_queue_join(req: _FfaQueueJoinReq, request: Request, db: AsyncSessi
     """Join the FFA queue (consent queue — no Elo band). Idempotent per
     player; re-joining refreshes the display fields and poll timestamp but
     never resets a locked row (same contract as the 1v2 join)."""
+    await _left_room_free(request, db, req.steam_id)
     await _check_steam_session(request, req.steam_id, db)
     await _assert_no_service_subject(db, affected_steam_ids=[req.steam_id])
     # Identity gate (round-14 find 1, subsumes the round-13 usage-site ban
@@ -63808,6 +63812,7 @@ async def _lobby_entry_after_commit(db: AsyncSession, entry: _LobbyEntry, cfg: d
 
 async def _lobby_create_impl(mode: str, req: _LobbyCreateReq, request: Request,
                              db: AsyncSession) -> dict:
+    await _left_room_free(request, db, req.steam_id)
     entry = await _lobby_create_core(mode, req, request, db)
     await db.commit()
     return await _lobby_entry_after_commit(db, entry, _lobby_cfg(mode))
@@ -63853,6 +63858,7 @@ async def _lobby_create_core(mode: str, req: _LobbyCreateReq, request: Request,
 
 async def _lobby_join_impl(mode: str, req: _LobbyJoinReq, request: Request,
                            db: AsyncSession) -> dict:
+    await _left_room_free(request, db, req.steam_id)
     entry = await _lobby_join_core(mode, req, request, db)
     await _invite_bump(db, entry.bump)
     await db.commit()
@@ -65618,6 +65624,7 @@ _FFA_LOBBY_QUEUE_CFG = {"queue": "ffa_queue", "label": "FFA"}
 @app.post("/api/v1/ffa/lobby/create", tags=["FFA Queue"])
 async def ffa_lobby_create(req: _FfaLobbyCreateReq, request: Request, db: AsyncSession = Depends(get_db)):
     """Open a host lobby. The caller becomes host and its only member."""
+    await _left_room_free(request, db, req.steam_id)
     entry = await _ffa_lobby_create_core(req, request, db)
     await db.commit()
     return await _lobby_entry_after_commit(db, entry, _FFA_LOBBY_QUEUE_CFG)
@@ -65657,6 +65664,7 @@ async def _ffa_lobby_create_core(req: _FfaLobbyCreateReq, request: Request,
 @app.post("/api/v1/ffa/lobby/join", tags=["FFA Queue"])
 async def ffa_lobby_join(req: _FfaLobbyJoinReq, request: Request, db: AsyncSession = Depends(get_db)):
     """Join an open host lobby from the browser."""
+    await _left_room_free(request, db, req.steam_id)
     entry = await _ffa_lobby_join_core(req, request, db)
     await _invite_bump(db, entry.bump)
     await db.commit()
@@ -89122,6 +89130,8 @@ async def invite_send(req: _InviteSendReq, request: Request, db: AsyncSession = 
     me = await _mail_caller(request, db)
     key = _mail_parse_key(req.idempotency_key)
     fp = _invite_request_fp("send", None, me["id"], req)
+    if not (req.lobby_id or "").strip():  # a challenge makes a lobby for the caller
+        await _left_room_free(request, db, me["steam_id"])
     await _mail_lock_identities(db, me["steam_id"], handles={me["steam_id"]: me["id"]})
     await _mail_lock_sender(db, me["id"])
     prior = await _invite_prior(db, me["id"], key, fp)
@@ -89342,6 +89352,7 @@ async def invite_accept(invite_id: str, req: _InviteAcceptReq, request: Request,
     key = _mail_parse_key(req.idempotency_key)
     iid, iid_text = _invite_path_id(invite_id)
     fp = _invite_request_fp("accept", iid_text, me["id"], req)
+    await _left_room_free(request, db, me["steam_id"])
     await _enrollment_identity_gate(db, me["steam_id"])
     prior = await _invite_prior(db, me["id"], key, fp)
     if prior is not None:
@@ -92091,6 +92102,96 @@ async def ban_appeal_thread(request: Request, cursor: str = Query(""),
     except HTTPException:
         _ban_gate_refused(request)  # the one refusal line (BAN-R12): the route template, nothing else
         raise
+
+
+# --- Who has left a 1v2 or 2v2 room is free at his next request (report 481) ---
+#
+# A 1v2 or 2v2 seat's lease outlives the player's exit from the room: the away
+# rule (_lf_away_ping) frees it after LF_AWAY_PINGS_RELEASE pings, one a minute.
+# The server can know sooner. From inside a room that holds seats the client
+# beats every ten seconds, in fights and in picks (match_hold_beat), and the
+# player's own request to queue or to make a lobby shows that his line to this
+# server works: a last beat older than _LEFT_ROOM_QUIET_S then says that he is
+# not in that room.
+#
+# The proof, all of it on record, judged inside the one DELETE:
+#   - the request carries his own session, verified and current (the strict
+#     reading; _session_seat takes a lapsed one). The beats ask for the same:
+#     with a lapsed session the beats of somebody who plays are refused, and
+#     he would look as if he had left;
+#   - the lease is a team or ovt lease and its group is a SERIES (a lobby's
+#     group is no series; 1v1 and free-for-all have ways of their own);
+#   - the room of that series holds seats (hold_v2, for the room it is in);
+#   - his beat from that ROOM is younger than the lease's last renewal. Every
+#     writer of a lease keeps renewed_at at or after acquired_at, so he was in
+#     the room under this lease, and no in-match ping came after that beat. It
+#     is found by room name and player, never by series_id: in the second
+#     series of a room the client's beats still name the first one;
+#   - that beat is older than _LEFT_ROOM_QUIET_S;
+#   - no live held seat of his (_S2_LIVE_HOLD_SQL): the others wait for him.
+# What the proof does not cover is refused as before, and the away rule goes on
+# counting: a client that sends no beats, and an in-match ping that came after
+# the last beat.
+_LEFT_ROOM_QUIET_S = 25
+_LEFT_ROOM_PROOF_SQL = (
+    "EXISTS (SELECT 1"
+    "          FROM (SELECT 'team' AS mode, id, hold_v2, hold_room, photon_room_id FROM team_series"
+    "                UNION ALL"
+    "                SELECT 'ovt' AS mode, id, hold_v2, hold_room, photon_room_id FROM ovt_series) _s"
+    "          JOIN match_seat_presence _b ON _b.room_name = _s.hold_room"
+    "         WHERE _s.mode = l.mode AND _s.id = l.group_id"
+    "           AND _s.hold_v2 AND _s.hold_room = _s.photon_room_id"
+    "           AND _b.player_id = l.player_id"
+    "           AND _b.present_at > l.renewed_at{quiet})"
+    " AND NOT " + _S2_LIVE_HOLD_SQL.format(col="l.player_id"))
+_LEFT_ROOM_WHERE_SQL = (
+    " WHERE p.steam_id = :sid AND p.id = l.player_id AND "
+    + _LEFT_ROOM_PROOF_SQL.format(
+        quiet=" AND _b.present_at < clock_timestamp() - make_interval(secs => CAST(:quiet_s AS integer))"))
+_LEFT_ROOM_READ_SQL = "SELECT 1 FROM queue_leases l, players p" + _LEFT_ROOM_WHERE_SQL
+_LEFT_ROOM_FREE_SQL = (
+    "DELETE FROM queue_leases l USING players p" + _LEFT_ROOM_WHERE_SQL
+    + " RETURNING l.mode, l.group_id")
+
+
+async def _left_room_free(request, db: AsyncSession, steam_id: str) -> None:
+    """Free the caller's OWN 1v2 or 2v2 seat when the record proves that he has
+    left its room (the block above). The FIRST step of every route that makes
+    or joins a queue or a lobby, in its OWN COMMITTED transaction, before the
+    route takes any lock: identity key, one DELETE, commit; the route then takes
+    the identity key again and runs as it always did.
+
+    WHY NOT AT THE REFUSALS: there the lobby and queue rows are locked already.
+    A report that settles holds the series, takes the queue rows and then the
+    leases (_lf_settle_release); a DELETE held across the route's queue lock
+    would wait the other way round. This step holds the identity key and the
+    lease, nothing else, and waits for nothing after the lease.
+
+    It writes nothing else: no leave record, series, rating, bet or count. The
+    first read takes no lock; most callers hold no such seat and end there. The
+    DELETE judges the whole proof again, under the key and on the lease row as
+    it stands when its lock is granted, so of two requests at once one frees the
+    seat and the other finds none.
+
+    A ban or a deleted account found at the key is the route's own refusal and
+    is raised. Any other failure is rolled back and logged, and the route goes
+    on as before: the seat keeps its expiry and the away rule."""
+    if await _strict_steam_session_ok(request, steam_id, db):
+        keys = {"sid": steam_id, "quiet_s": _LEFT_ROOM_QUIET_S}
+        try:
+            if (await db.execute(text(_LEFT_ROOM_READ_SQL), keys)).first() is not None:
+                await _enrollment_identity_gate(db, steam_id)
+                freed = (await db.execute(text(_LEFT_ROOM_FREE_SQL), keys)).first()
+                await db.commit()
+                if freed is not None:
+                    print(f"[LEASE] released at the next request, the room was left: "
+                          f"{steam_id} ({freed[0]} {freed[1]})")
+        except HTTPException:
+            raise
+        except Exception as ex:
+            await db.rollback()
+            print(f"[LEASE] left-room release failed for {steam_id}; the seat keeps its "
+                  f"expiry and the away rule: {type(ex).__name__}")
 
 
 # --- The wait a held-seat refusal names (bug reports 468 and 469) ----------
