@@ -843,8 +843,10 @@ def _calib_value(v):
     None. An integer (bool refused) is kept as it is, whatever its size, so a
     stored integer too large for a float is counted, ordered and compared as
     itself (Python compares an int with a float exactly); a float is kept
-    when finite. Nothing is converted, so no exception reaches the count."""
-    if isinstance(v, bool):
+    when finite. Nothing is converted, so no exception reaches the count. A
+    number that is only a lower bound (a cut list's count) is no sample: its
+    true value is not known."""
+    if isinstance(v, bool) or rm.exact(v) is None:
         return None
     if isinstance(v, int):
         return v

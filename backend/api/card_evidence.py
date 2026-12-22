@@ -987,7 +987,8 @@ def card_record_fault(rec):
 
     def in_order(v):
         return {k: v[k] for k in omit} if isinstance(v, dict) and set(v) == set(omit) else v
-    checks = [(k, (lambda f, k: lambda v: f(in_order(v) if k == "omit" else v))(cm._FIELD[k], k))
+    fields = cm.field_checks(rec)
+    checks = [(k, (lambda f, k: lambda v: f(in_order(v) if k == "omit" else v))(fields[k], k))
               for k in cm.W["keys"]]
     return se.stored_fault(rec, checks, optional=tuple(cm.W["optional"]), purged=LIST_KEYS,
                            fill={"cards": [], "held0": [None] * cm.WIDTH["held0"], "ph": [], "hd": [], "ap": []},

@@ -610,14 +610,14 @@ def _decoded_once(row):
 
 def combat_record_fault(rec):
     """Combat: the first fault of a stored combat record, or None: _sev.stored_fault over the layout's
-    field checks (an object's keys compared as a set; the amendment's keys exactly when its caps bit is
+    field checks (an object's keys compared as a set; each amendment's keys exactly when its caps bit is
     set), PURGED_LISTS purged together, check_record's cross-field
     rule (a section claimed without the push section). Asked by admin_view, the cheat page's full view and
     the calibration count."""
     if not isinstance(rec, dict):
         return "record"
     try:
-        amend = bool(cm.amended(rec))
+        amend, health = bool(cm.amended(rec)), cm.health_rows(rec)
     except Exception:                         # noqa: BLE001 -- the key the amendment reads
         return "caps"
     omits = {k for k in cm.KEYS if k in cm.SPEC and cm.SPEC[k][0] == "omit"}
@@ -625,10 +625,12 @@ def combat_record_fault(rec):
     def in_order(v):
         order = list(cm.OMIT_KEYS)
         return {k: v[k] for k in order} if isinstance(v, dict) and set(v) == set(order) else v
-    checks = [(k, (lambda k: lambda v: cm.check_field(k, in_order(v) if k in omits else v, amend))(k))
+    checks = [(k, (lambda k: lambda v: cm.check_field(k, in_order(v) if k in omits else v, amend, health))(k))
               for k in cm.KEYS]
     if amend:
-        checks += [(k, (lambda k: lambda v: cm.check_amended_field(k, v))(k)) for k in cm.A1_KEYS]
+        checks += [(k, (lambda k: lambda v: cm.check_amended_field(k, v))(k)) for k in cm.added_keys(rec)]
+    if cm.aim_source(rec):
+        checks = [(k, cm.aim_caps_ok if k == "caps" else check) for k, check in checks]
 
     def rules(full):
         if amend:

@@ -401,6 +401,53 @@ COMBAT_WIRE_A2 = {
     "kind": {"die": 0, "phoenix": 1},
 }
 
+# The third wire amendment: the aim error without the game's own upward term,
+# the source of each block and of each absorbed bullet, how far back the own
+# positions reached, and the ordinary velocity runs. One capability bit
+# above the second amendment's, valid only beside the first amendment's own bit
+# (without that bit the caps bound stays the layout's) and with or without the
+# health bit. A record that carries it has more never-trimmed keys, in the
+# order of `keys`, after the first amendment's: per aim set a histogram over the
+# layout's own bins, per aim set a summary row, one row of counts by source, and
+# one row of `totals`.
+# `sets` names each set of the first two keys beside the layout's set taken from
+# the same samples: a loss counter that marks that set marks this one as well.
+# The two are different angles and are never added together. `counts` are the
+# summary's two counts; its other fields are angles and stand for nothing in a
+# set without a sample.
+# `short` names, per set of the other seat's volleys, the total that counts the
+# samples whose span began before the oldest own position kept. `span` is that
+# span (one-way delays, milliseconds more) and `kept_before` the positions, one a
+# frame, a record without the bit was made with.
+# `runs`: under the bit the velocity list and its whole-game count hold every run
+# but the ordinary ones (the game's own move step alone), counted in `plain` beside
+# the largest turn of one; `most` is where a client's whole-game count ends.
+# The bit also says that the reaction sampler had one pace to keep. It takes one
+# sample a frame at most, so it kept it where the median frame was no longer than
+# `paced_frame_us`. The measurement version stays. Pinned by its literal's sha256.
+COMBAT_WIRE_A3 = {
+    "caps": {"aim_source": 128},
+    "caps_hi": 255,
+    "keys": ("a2h", "a2sum", "bsrc", "a3_tot"),
+    "rows": 4,
+    "sets": (("a2s", "a1s"), ("a2p", "a1p"), ("a2m", "a1m"), ("a2n", "a1n")),
+    "bins": 16,
+    "bin": (0, 99999),
+    "summary": (("n", 0, 99999), ("mean", -3142, 3142), ("sd", 0, 3142),
+                ("up_mean", -3142, 3142), ("up_sd", 0, 3142), ("skip", 0, 99999)),
+    "counts": ("n", "skip"),
+    "sources": (("right", 0, 99999), ("echo", 0, 99999), ("charge", 0, 99999),
+                ("card", 0, 99999), ("revive", 0, 99999),
+                ("abs_right", 0, 99999), ("abs_echo", 0, 99999), ("abs_charge", 0, 99999),
+                ("abs_card", 0, 99999), ("abs_revive", 0, 99999), ("abs_unsure", 0, 99999)),
+    "totals": (("a1m_short", 0, 99999), ("a1n_short", 0, 99999),
+               ("plain", 0, 9999999), ("plain_turn", 0, 3142)),
+    "short": (("a1m", "a1m_short"), ("a1n", "a1n_short")),
+    "span": (("a1m", 2, 0), ("a1n", 3, 100)),
+    "kept_before": 64, "paced_frame_us": 34000,
+    "runs": {"list": "vchg", "count": ("r_tot", "vchg"), "plain": "plain", "turn": "plain_turn", "most": 9999},
+}
+
 W = COMBAT_WIRE
 SPEC = dict(W["spec"])
 KEYS = tuple(k for k, _s in W["spec"])
@@ -488,6 +535,15 @@ A2_WIDENED = dict(WA2["widened"])
 A2_FIELDS = {k: AMENDED_FIELDS[k] + tuple(extra) for k, extra in WA2["widened"]}
 IX_A2 = {k: _index(f) for k, f in A2_FIELDS.items()}
 
+# The third amendment's names, all read from its pinned value.
+WA3 = COMBAT_WIRE_A3
+CAPS_AIM_SOURCE = WA3["caps"]["aim_source"]
+A3_KEYS = WA3["keys"]
+LEVEL_HIST_KEY, LEVEL_SUM_KEY, BLOCK_SOURCE_KEY, A3_TOTAL_KEY = A3_KEYS
+A3_SETS = WA3["sets"]
+RUN_LIST, RUN_COUNT = WA3["runs"]["list"], WA3["runs"]["count"]
+PLAIN_RUNS, PLAIN_TURN, RUNS_MOST = WA3["runs"]["plain"], WA3["runs"]["turn"], WA3["runs"]["most"]
+
 
 def fields_of(key, amend, health):
     """The field list of list `key`'s rows: the layout's own, or with
@@ -530,6 +586,24 @@ def health_rows(rec) -> bool:
     the four health fields; every other record is checked as before (a
     health bit without the first amendment's is refused at `caps`)."""
     return amended(rec) and bool(rec["caps"] & CAPS_HEALTH)
+
+
+def aim_source(rec) -> bool:
+    """Whether a record carries the third amendment: its caps carry the aim
+    and source bit beside the first amendment's bit. The bit alone is refused
+    at `caps`."""
+    return amended(rec) and bool(rec["caps"] & CAPS_AIM_SOURCE)
+
+
+def added_keys(rec) -> tuple:
+    """The keys a record carries after `omit`, in order: the first amendment's
+    under its bit, then the third's under its own. None for any other record."""
+    return (A1_KEYS if amended(rec) else ()) + (A3_KEYS if aim_source(rec) else ())
+
+
+def wire_keys(rec) -> tuple:
+    """Every key of a record, in the order it is written and checked."""
+    return KEYS + added_keys(rec)
 
 
 def has_rx(rec) -> bool:
@@ -611,8 +685,23 @@ def _count_row_ok(v, n) -> bool:
     return isinstance(v, list) and len(v) == n and all(_int_ok(x, lo, hi) for x in v)
 
 
+def aim_caps_ok(v) -> bool:
+    """Whether `v` is inside the caps bound of a record of the third amendment.
+    check_field does not know this bound: a caller that checks a caps value
+    without the record's added keys refuses the third amendment's bit."""
+    return _int_ok(v, CAPS_AIM_SOURCE, WA3["caps_hi"])
+
+
+def _level_hists_ok(v) -> bool:
+    lo, hi = WA3["bin"]
+    return (isinstance(v, list) and len(v) == WA3["rows"]
+            and all(isinstance(r, list) and len(r) == WA3["bins"]
+                    and all(_int_ok(x, lo, hi) for x in r) for r in v))
+
+
 def check_amended_field(key, v) -> bool:
-    """Whether `v` is inside the amendment's bounds for its key `key`."""
+    """Whether `v` is inside the bounds of the amendment that adds the key
+    `key` (the first or the third)."""
     if key == DROP_KEY:
         return _count_row_ok(v, len(DROP_FIELDS))
     if key == TOTAL_KEY:
@@ -620,6 +709,15 @@ def check_amended_field(key, v) -> bool:
     if key == COST_A1_KEY:
         return (isinstance(v, list) and len(v) == WA["cost_rows"]
                 and all(_row_ok(x, SPEC["cost"][2]) for x in v))
+    if key == LEVEL_HIST_KEY:
+        return _level_hists_ok(v)
+    if key == LEVEL_SUM_KEY:
+        return (isinstance(v, list) and len(v) == WA3["rows"]
+                and all(_row_ok(x, WA3["summary"]) for x in v))
+    if key == BLOCK_SOURCE_KEY:
+        return _row_ok(v, WA3["sources"])
+    if key == A3_TOTAL_KEY:
+        return _row_ok(v, WA3["totals"])
     return False
 
 
@@ -639,21 +737,28 @@ def check_record(rec) -> None:
 
     A record whose caps also carry the health bit (the second amendment)
     has the same keys; its two death lists hold rows with the four health
-    fields after the amended ones, each inside its bound."""
+    fields after the amended ones, each inside its bound.
+
+    A record whose caps carry the third amendment's bit beside the first's
+    must carry the third's keys after the first's; a key of the third without
+    the bit, or the bit without one of its keys, is refused by that key's
+    name."""
     if not isinstance(rec, dict):
         raise Refusal("record")
     amend = amended(rec)
     health = health_rows(rec)
-    want = KEYS + A1_KEYS if amend else KEYS
+    aim = aim_source(rec)
+    want = wire_keys(rec)
     keys = list(rec.keys())
     if keys != list(want):
         missing = [k for k in want if k not in rec]
         extra = [k for k in keys if k not in want]
         raise Refusal((missing or extra or ["key_order"])[0])
     for key in KEYS:
-        if not check_field(key, rec[key], amend, health):
+        if not (aim_caps_ok(rec[key]) if aim and key == "caps"
+                else check_field(key, rec[key], amend, health)):
             raise Refusal(key)
-    for key in (A1_KEYS if amend else ()):
+    for key in added_keys(rec):
         if not check_amended_field(key, rec[key]):
             raise Refusal(key)
     for section, needs in (A1_REQUIRES if amend else ()):
@@ -752,14 +857,15 @@ def budget_record(rec: dict, limit: int | None = None) -> str:
             before the own gun's on a full tie. Every removal adds one to that
             list's `omit` count.
 
-    An amended record's amendment keys are serialized after `omit`, in
-    their order, and never trimmed: their bytes count against the bound and
-    the removal rule runs unchanged on the rest.
+    An amended record's amendment keys (the first amendment's, then the
+    third's under its bit) are serialized after `omit`, in their order, and
+    never trimmed: their bytes count against the bound and the removal rule
+    runs unchanged on the rest.
 
     Deterministic: the same input gives the same bytes."""
     limit = RECORD_MAX_BYTES if limit is None else limit
     out = {}
-    for k in KEYS + (A1_KEYS if amended(rec) else ()):
+    for k in wire_keys(rec):
         v = rec[k]
         out[k] = [list(x) if isinstance(x, list) else x for x in v] if isinstance(v, list) else v
     omit = {k: rec["omit"][k] for k in OMIT_KEYS}
@@ -825,6 +931,19 @@ def max_width_record(amend, health) -> dict:
     return out
 
 
+def max_width_aim_source() -> dict:
+    """max_width_record for a record of the third amendment: every capability
+    bit set, and the third amendment's keys at their widest after the first's."""
+    out = max_width_record(True, True)
+    out["caps"] = WA3["caps_hi"]
+    wide = _widest(*WA3["bin"])
+    out[LEVEL_HIST_KEY] = [[wide for _b in range(WA3["bins"])] for _r in range(WA3["rows"])]
+    out[LEVEL_SUM_KEY] = [_max_row(WA3["summary"]) for _r in range(WA3["rows"])]
+    out[BLOCK_SOURCE_KEY] = _max_row(WA3["sources"])
+    out[A3_TOTAL_KEY] = _max_row(WA3["totals"])
+    return out
+
+
 def max_width_group(key: str) -> list:
     s = SPEC[key]
     return [_max_row(s[3]), [_max_row(s[5]) for _i in range(s[4])],
@@ -846,7 +965,16 @@ def byte_proof(amend, health) -> dict:
                          largest and fewer than this many protected groups
                          (each with its own point and separators) the record
                          is under it."""
-    nt = len(dumps(max_width_record(amend, health)))
+    return _proof_of(max_width_record(amend, health))
+
+
+def aim_source_proof() -> dict:
+    """byte_proof for a record of the third amendment."""
+    return _proof_of(max_width_aim_source())
+
+
+def _proof_of(widest) -> dict:
+    nt = len(dumps(widest))
     group = max(len(dumps(max_width_group(k))) for k, _c in W["protect"])
     point = len(dumps(_max_row(SPEC["tb"][3])))
     per = group + point + GROUP_SEPARATORS
@@ -1219,8 +1347,10 @@ def direction(owner_rec, meas_rec, compatible) -> dict:
                      "meas": _named(meas_rec["tot_o"], SPEC["tot_o"][1]) if meas_rec else None,
                      "diff": None, "not_run": None if owner_rec and meas_rec else "missing_record"}
     if owner_rec is not None and meas_rec is not None:
-        out["totals"]["diff"] = {"d_" + f: owner_rec["tot_s"][TOT[f]] - meas_rec["tot_o"][TOT[f]]
-                                 for f in TOTALS_COMPARED}
+        totals = {"d_" + f: owner_rec["tot_s"][TOT[f]] - meas_rec["tot_o"][TOT[f]] for f in TOTALS_COMPARED}
+        ends = (owner_rec["tot_s"][TOT["gap_minus_rexp_min"]], meas_rec["tot_o"][TOT["gap_minus_rexp_min"]])
+        # a magazine never emptied has no gap to compare; whether the totals differ is read before that
+        out["totals"]["diff"] = dict(totals, d_gap_minus_rexp_min=None) if W["gap_none"] in ends else totals
     out["cx"] = {"self": [_named(e, SPEC["cx_s"][3]) for e in owner_rec["cx_s"]] if owner_rec else None,
                  "meas": [_named(e, SPEC["cx_o"][3]) for e in meas_rec["cx_o"]] if meas_rec else None,
                  "self_omitted": owner_rec["omit"]["cx_s"] if owner_rec else None,
@@ -1244,7 +1374,7 @@ def direction(owner_rec, meas_rec, compatible) -> dict:
             found.update(r["differs_by"])
         if out["attacks"]["d_emit_msgs"]:
             found.add("attacks")
-        if out["totals"]["diff"] and any(out["totals"]["diff"].values()):
+        if out["totals"]["diff"] and any(totals.values()):
             found.add("totals")
         if any(st["diff"] and any(st["diff"].values()) for st in out["stat"]):
             found.add("stat")
@@ -1494,10 +1624,19 @@ def _refill_diff(self_cycle, meas_cycle) -> dict:
     return out
 
 
+def _frame_bound(*recs):
+    """How far apart two seats can see one moment for their frames alone: one
+    frame of each, by the seat's own median frame time, in whole milliseconds
+    rounded up. None when a seat counted no frame."""
+    us = [r["frame_p50_us"] for r in recs]
+    return -(-sum(us) // 1000) if all(us) else None
+
+
 def blocks(victim_rec, shooter_rec) -> list:
     """The victim's own block windows against the shooter's copy of them, by
     the block key (stamp, kind, ordinal). The predicted-window difference is
-    given with its frame bound: the two seats' recorded frame lengths."""
+    given with its frame bound: one frame of each seat (the window's frame COUNTS,
+    `fr` on both rows, are no length)."""
     if victim_rec is None or shooter_rec is None:
         return []
     S, O = IX["b5_s"], IX["b5_o"]
@@ -1517,14 +1656,20 @@ def blocks(victim_rec, shooter_rec) -> list:
         else:
             o = cand[0]
             row["meas"] = _named(o, SPEC["b5_o"][3])
-            fb = e[S["fr"]] + o[O["fr"]]
+            fb = _frame_bound(victim_rec, shooter_rec)
             row["d_open"] = o[O["open_c"]] - e[S["open"]]
             row["d_len"] = (o[O["len_c"]] - e[S["len"]]) if min(o[O["len_c"]], e[S["len"]]) >= 0 else None
             row["d_len_g"] = ((o[O["len_cg"]] - e[S["len_g"]])
                               if min(o[O["len_cg"]], e[S["len_g"]]) >= 0 else None)
             row["d_pred"] = e[S["open"]] - o[O["o_pred"]]
-            row["d_pred_lo"], row["d_pred_hi"] = row["d_pred"] - fb, row["d_pred"] + fb
+            row["d_pred_lo"], row["d_pred_hi"] = ((None, None) if fb is None else
+                                                  (row["d_pred"] - fb, row["d_pred"] + fb))
             row["frame_bound"] = fb
+            if e[S["open"]] == _top("b5_s", "open"):
+                # the own block never opened, or was never sent: no opening to time
+                row.update(d_open=None, d_pred=None, d_pred_lo=None, d_pred_hi=None)
+            if o[O["open_c"]] == _top("b5_o", "open_c"):
+                row["d_open"] = None     # the copy never started this block
         rows.append(row)
     return rows
 
@@ -1630,7 +1775,9 @@ def section_faults(rec) -> list:
     """Each addendum section against its whole-game count: a section the
     record says it did not fill must be empty, with a zero count and a zero
     omitted count; a filled one lists its entries plus its omitted count up to
-    that count."""
+    that count. Under the third amendment the ordinary velocity runs stand in
+    their own total: one in the list, a turn without a run, or either total of a
+    section not filled is a fault of that total."""
     faults = []
     rt = IX["r_tot"]
     for name, parts in W["sections"]:
@@ -1641,7 +1788,33 @@ def section_faults(rec) -> list:
                     faults.append("caps_" + key)
             elif len(rec[key]) + rec["omit"][key] != total:
                 faults.append(key)
+    if aim_source(rec):
+        tot, cause = _named(rec[A3_TOTAL_KEY], WA3["totals"]), IX[RUN_LIST]["cause"]
+        if (tot[PLAIN_TURN] and not tot[PLAIN_RUNS]
+                or tot[PLAIN_RUNS] and not has_cap(rec, RUN_LIST)
+                or any(e[cause] == W["cause"]["gravity"] for e in rec[RUN_LIST])):
+            faults.append(PLAIN_RUNS)
     return faults
+
+
+def _short(tot, p50, lag) -> dict:
+    """Per set of the other seat's volleys, the fields that say the own positions
+    did not reach back over the set's span; a set they reached is absent. `tot`
+    is a record's row of third amendment totals by name: a sample counted short
+    decides. With None (an older record) the span worked out from the latency
+    estimate is set against the median frame time and the positions such
+    a record was made with; with either of the two not known both are short."""
+    if tot is not None:
+        return {s: [f] for s, f in WA3["short"] if tot[f]}
+    kept = WA3["kept_before"] * p50
+    return {s: ["frame_p50_us", "l_hat"] for s, delays, more in WA3["span"]
+            if not p50 or lag < 0 or kept < (delays * lag + more) * PER_MILLE}
+
+
+def positions_short(rec) -> dict:
+    """_short of a stored record."""
+    return _short(_named(rec[A3_TOTAL_KEY], WA3["totals"]) if aim_source(rec) else None,
+                  rec["frame_p50_us"], rec["l_hat"])
 
 
 # Every retained list an absence is decided from, with the never-trimmed
@@ -1802,8 +1975,8 @@ def chains(victim_rec, shooter_rec) -> list:
     rows = []
     for k, e in zip(vic, victim_rec["ch_s"]):
         row = {"pid": k[0], "s_init": k[1], "cord": k[2], "hp_d": e[S["hp_d"]],
-               "rcv_to_hp": wrap(e[S["t_hp"]] - e[S["t_rcv"]]),
-               "hp_to_frame": wrap(e[S["t_frame"]] - e[S["t_hp"]]),
+               "rcv_to_hp": _span(e[S["t_rcv"]], e[S["t_hp"]]),
+               "hp_to_frame": _span(e[S["t_hp"]], e[S["t_frame"]]),
                "dec_to_msg": None, "msg_transit": None, "dmg_transit": None,
                "decision_to_screen": None, "not_run": base}
         if force:
@@ -1821,11 +1994,15 @@ def chains(victim_rec, shooter_rec) -> list:
                     gaps.update(dec_to_msg="no_decision", decision_to_screen="no_decision")
                 else:
                     row["dec_to_msg"] = wrap(o[O["t_msg"]] - o[O["t_dec"]])
-                    row["decision_to_screen"] = wrap(e[S["t_frame"]] - o[O["t_dec"]])
+                    row["decision_to_screen"] = _span(o[O["t_dec"]], e[S["t_frame"]])
+                    if row["decision_to_screen"] is None:
+                        gaps["decision_to_screen"] = "no_frame"
                 if o[O["t_dmg"]] == none:
                     gaps["dmg_transit"] = "no_damage"
                 else:
-                    row["dmg_transit"] = wrap(e[S["t_dmg_rcv"]] - o[O["t_dmg"]])
+                    row["dmg_transit"] = _span(o[O["t_dmg"]], e[S["t_dmg_rcv"]])
+                    if row["dmg_transit"] is None:
+                        gaps["dmg_transit"] = "no_receipt"
                 if force and not amended(shooter_rec):
                     gaps["frc_transit"] = "not_collected"
                 elif force and (e[frc_rcv] < 0 or o[frc] < 0):
@@ -1989,6 +2166,13 @@ def _cost_sum(rows):
     return {f[0]: sum(c[f[0]] for c in cost) for f in SPEC["cost"][2]}
 
 
+def _level_summary(e) -> dict:
+    """One set's summary row of the third amendment by field name: its two
+    counts, and its angles, each None for a set without a sample."""
+    v = _named(e, WA3["summary"])
+    return v if v["n"] else {k: (v[k] if k in WA3["counts"] else None) for k in v}
+
+
 def _record_row(rec, seat, other, faults):
     """One record's own whole-game statements: frame time, the latency
     estimate, the collectors' cost, the whole-game rows, the summaries of the
@@ -1996,7 +2180,11 @@ def _record_row(rec, seat, other, faults):
     non-zero omitted count is trimmed: its listed count is no whole count).
     An amended record adds its loss counters, its never-trimmed totals, the
     added collectors' cost beside `cost`, and `incomplete` (its marks, when
-    it has any); any other record's row has none of these keys."""
+    it has any); any other record's row has none of these keys. A record of the
+    third amendment adds its summaries by set, its counts by source and its
+    totals; a row without them holds none of the three keys. `r_tot` is the row as
+    the record states it: under that amendment its velocity count leaves the
+    ordinary runs to the totals."""
     amend = amended(rec)
     row = {"seat": seat, "other": other, "consts": rec["consts"], "caps": rec["caps"],
            "t0": rec["t0"], "t0_src": rec["t0_src"],
@@ -2009,6 +2197,11 @@ def _record_row(rec, seat, other, faults):
         row.update({DROP_KEY: dict(zip(DROP_FIELDS, rec[DROP_KEY])),
                     TOTAL_KEY: dict(zip(TOTAL_FIELDS, rec[TOTAL_KEY])),
                     COST_A1_KEY: _cost_sum(rec[COST_A1_KEY])})
+    if aim_source(rec):
+        row.update({LEVEL_SUM_KEY: {new: _level_summary(e) for (new, _old), e
+                                    in zip(A3_SETS, rec[LEVEL_SUM_KEY])},
+                    BLOCK_SOURCE_KEY: _named(rec[BLOCK_SOURCE_KEY], WA3["sources"]),
+                    A3_TOTAL_KEY: _named(rec[A3_TOTAL_KEY], WA3["totals"])})
     _noted(row, incomplete=a1_marks(rec))
     for k in RECORD_ROWS:
         row[k] = _named(rec[k], SPEC[k][1])
@@ -2118,8 +2311,10 @@ def pair_view(records: list) -> dict:
                               "copy": [_named(e, SPEC["rx_o"][3]) for e in rec["rx_o"]] if rx else [],
                               "omitted": {k: rec["omit"][k] for k in ("rx_s", "rx_o")},
                               "not_run": None if rx else "not_collected"})
+        # `even_pace`: the third amendment's bit, and frames short enough to keep its pace.
         _noted(view["react"][-1], incomplete={k: v for k, v in a1_marks(rec).items()
-                                              if k.split(".")[0] in RX_LISTS})
+                                              if k.split(".")[0] in RX_LISTS},
+               even_pace=aim_source(rec) and 0 < rec["frame_p50_us"] <= WA3["paced_frame_us"])
         view["interval"].append({"seat": seat, "other": other,
                                  "own": [_named(e, SPEC["ivl_s"][3]) for e in rec["ivl_s"]],
                                  "copy": [_named(e, SPEC["ivl_o"][3]) for e in rec["ivl_o"]]})
@@ -2147,6 +2342,66 @@ def pair_view(records: list) -> dict:
     return view
 
 
+# -- stand-ins: numbers the wire writes where there was nothing to read ---------------
+#
+# None of them is a reading, so none reaches a check as one: each answers None.
+#   a field's highest wire value: a block that never opened, a hit with no
+#       predicted block to time it against, an aim error of a player with no
+#       aim (a value cut at that bound is no reading either);
+#   `gap_none`: a gun whose magazine was never emptied;
+#   `chain_none`: a stage of a hit that never came;
+#   0: the length of a frame where no frame was counted, and every count of a
+#       list the record's own capability bits say was not collected.
+
+def _top(key, field):
+    """The highest value the layout lets `field` of the list `key` hold."""
+    return SPEC[key][3][IX[key][field]][2]
+
+
+def _span(start, end):
+    """`end` minus `start` on the stamp clock; None when either never came."""
+    none = WA["chain_none"]
+    return None if start == none or end == none else wrap(end - start)
+
+
+STAND_INS = {
+    ("tot_s", "gap_minus_rexp_min"): W["gap_none"],
+    ("tot_o", "gap_minus_rexp_min"): W["gap_none"],
+    # Counts the client keeps for the other side of the same row, or cannot reach:
+    # attack messages exist only for the other player's gun, gate calls and their
+    # reload state only for the own one, and a press the game accepted is never
+    # below its cooldown. Each reads 0 in every record.
+    ("tot_s", "atk_msg"): 0, ("tot_o", "emit"): 0, ("tot_o", "gate"): 0,
+    ("tot_o", "why_gate_reloading"): 0, ("b5_tot", "own_gaps_below_cd"): 0,
+    ("b5_h", "pred_since"): _top("b5_h", "pred_since"),
+    ("rx_s", "err"): _top("rx_s", "err"),
+    # The health at a death: no measure reads it yet. One that does takes its
+    # stand-in from here (a count that was not finite or did not fit).
+    ("bd_s", "hp"): HEALTH_NONE, ("bd_s", "hp_max"): HEALTH_NONE,
+    ("bd_o", "hp"): HEALTH_NONE, ("bd_o", "hp_max"): HEALTH_NONE,
+}
+# The list each count belongs to, for the lists only some records collect.
+COLLECTED = {("r_tot", count): key for _name, parts in W["sections"] for key, count in parts}
+COLLECTED.update({(TOTAL_KEY, count): key for key, count in WA["counted"] if key in RX_LISTS})
+COLLECTED[(TOTAL_KEY, TOTAL_FIELDS[-1])] = RX_LISTS[0]        # the sampler's own sample count
+# The whole-game sums the client adds up from the point rows it kept: with more
+# points than that list holds they are sums of a part.
+KEPT_POINTS = {("tb_tot", f): SPEC["tb"][1]
+               for f in ("real", "game", "srv", "frames", "slow", "ramp", "clamp")}
+
+
+def _uncollected(row) -> set:
+    """The lists a record's capability bits say were not collected."""
+    out = {key for name, parts in W["sections"] if not row["caps"] & W["caps"][name]
+           for key, _count in parts}
+    return out if row["caps"] & CAPS_RX else out | set(RX_LISTS)
+
+
+def _aim_summary(v) -> dict:
+    """One aim set's summary; with no sample there is no mean and no spread."""
+    return v if v["n"] else dict(v, mean=None, sd=None)
+
+
 # -- evaluation subjects and the public measures ------------------------------------
 
 class CombatCtx:
@@ -2159,6 +2414,123 @@ class CombatCtx:
         self.row = row
         self.view = view
         self.module = None
+
+
+# Which field of a subject's row names a player, and as what:
+#   own       the row is about this player's own gun, aim, block, clock or death;
+#   hit       this player was hit. The shot was the other player's, and which of
+#             the two a check is about is the check's own matter;
+#   recorder  this player's record states the row. It holds fields about both.
+# `measuring_seat` names who wrote a row down, never whom it is about.
+ROW_PLAYER = {
+    "combat.direction": ("owner", "own"), "combat.cycle": ("owner", "own"),
+    "combat.shot": ("owner", "own"), "combat.refill": ("owner", "own"),
+    "combat.regen": ("owner", "own"), "combat.stat": ("owner", "own"),
+    "combat.vchange": ("owner", "own"), "combat.bounce": ("owner", "own"),
+    "combat.point": ("seat", "own"), "combat.death": ("seat", "own"),
+    "combat.refused": ("seat", "own"), "combat.block": ("victim", "own"),
+    "combat.aim": ("subject", "own"), "combat.b3": ("subject", "own"),
+    "combat.top": ("subject", "own"), "combat.tbounce": ("subject", "own"),
+    "combat.homing": ("subject", "own"), "combat.react": ("subject", "own"),
+    "combat.interval": ("subject", "own"),
+    "combat.contact": ("victim", "hit"), "combat.push": ("victim", "hit"),
+    "combat.chain": ("victim", "hit"),
+    "combat.record": ("seat", "recorder"),
+}
+
+
+def row_player(ctx):
+    """The player a subject's row names, or None when the row does not say."""
+    field, _role = ROW_PLAYER[ctx.i[0]]
+    player = ctx.row.get(field)
+    return None if player is None else str(player)
+
+
+def row_player_role(subject) -> str:
+    """As what the rows of `subject` name their player (own, hit, recorder)."""
+    return ROW_PLAYER[subject][1]
+
+
+def row_player_is_lo(ctx):
+    """Whether the player a row names is the lower id of the game's pair (the
+    first of the view's sorted seats); None for a row that names nobody."""
+    player = row_player(ctx)
+    return None if player is None else player == ctx.view["seats"][0]
+
+
+# Whom one measure speaks about:
+#   row     the player its row names;
+#   other   the other player of the game;
+#   open    not decided: it compares the two games, or a cause in either of them
+#           moves it;
+#   none    nobody: it says how the record was made.
+# Without an entry here a measure speaks about the row's player where the row is
+# that player's own, and is open where the row holds facts about both.
+MEASURE_ABOUT = {
+    "rec.r_tot.vchg": "row", "rec.r_tot.bsel": "row", "rec.r_tot.death_own": "row",
+    "rec.r_tot.death_other": "other",
+    "rec.b5_tot.own_blocks": "row", "rec.b5_tot.own_refused": "row",
+    "rec.b5_tot.own_gaps_below_cd": "row",
+    "rec.b5_tot.other_blocks": "other", "rec.b5_tot.other_gaps_below_cd": "other",
+    "rec.p3n.seen": "other", "rec.p3n.steer": "other", "rec.p3n.edge": "other",
+    "rec.p3n.target": "other", "rec.p3n.sync": "other",
+    "rec.caps": "none", "rec.t0": "none", "rec.t0_src": "none", "rec.l_hat": "none",
+    "rec.frame_p50_us": "none", "rec.listed": "none", "rec.faults": "none",
+    # a block as the two games saw it, and the shooter's copy of it: either game
+    # can move the difference
+    "b5.pair.d_open": "open", "b5.pair.d_len": "open", "b5.pair.d_len_g": "open",
+    "b5.pair.d_pred_lo": "open", "b5.pair.d_pred_hi": "open", "b5.pair.frame_bound": "open",
+    "b5.ctl.cd_c": "open", "b5.ctl.gap_prev_s": "open", "b5.ctl.len_cg": "open",
+    "b5.ctl.started": "open", "b5.ctl.reopen_c": "open", "b5.ctl.ta": "open",
+    "b5.ctl.o_pred": "open",
+    # hits before a death and its place in the two records: the shooter's or the
+    # dead player's game
+    "death.boundary.recent_hits": "open", "death.boundary.push_unlisted": "open",
+    "death.boundary.d_px": "open",
+}
+for _k, _who in (("tot_s", "row"), ("p3self", "row"), ("tb_tot", "row"), ("tot_o", "other")):
+    MEASURE_ABOUT.update({"rec.%s.%s" % (_k, _fd[0]): _who for _fd in SPEC[_k][1]})
+for _k in ("cost", COST_A1_KEY):
+    MEASURE_ABOUT.update({"rec.%s.%s" % (_k, _fd[0]): "none" for _fd in SPEC["cost"][2]})
+MEASURE_ABOUT.update({"rec.omitted." + _k: "none" for _k in LISTS})
+MEASURE_ABOUT.update({"rec.%s.%s" % (DROP_KEY, _f): "none" for _f in DROP_FIELDS})
+# The aim sets one by one: the recording seat's own shots and presses, then the
+# other seat's volleys as this seat measured them.
+for _k, _who in zip(A1_SETS, ("row", "row", "other", "other")):
+    MEASURE_ABOUT.update({"rec.a1sum.%s.%s" % (_k, _f): _who for _f in ("n", "no_sight", "mean", "sd", "size")})
+# The third amendment's aim sets, each about the player its older set is about, and the blocks and stopped
+# bullets by source, which are the recording player's own.
+for _k, _old in A3_SETS:
+    MEASURE_ABOUT.update({"rec.%s.%s.%s" % (LEVEL_SUM_KEY, _k, _fd[0]): MEASURE_ABOUT["rec.a1sum.%s.n" % _old]
+                          for _fd in WA3["summary"]})
+MEASURE_ABOUT.update({"rec.%s.%s" % (BLOCK_SOURCE_KEY, _fd[0]): "row" for _fd in WA3["sources"]})
+# Its totals: how far back the kept positions reached says how the record was made; the velocity runs are
+# those of the recording player's own bullets.
+MEASURE_ABOUT.update({"rec.%s.%s" % (A3_TOTAL_KEY, _f): "none" for _s, _f in WA3["short"]})
+MEASURE_ABOUT.update({"rec.%s.%s" % (A3_TOTAL_KEY, _f): "row" for _f in (PLAIN_RUNS, PLAIN_TURN)})
+MEASURE_ABOUT["rec.vchg.caused"] = "row"
+ROLE_ABOUT = {"own": "row", "hit": "open", "recorder": "open"}
+
+
+def measure_about(subject, name) -> str:
+    """Whom measure `name` speaks about on a row of `subject`: row, other, open
+    or none, as listed above."""
+    return MEASURE_ABOUT.get(name, ROLE_ABOUT[row_player_role(subject)])
+
+
+def finding_about(subject, names) -> str:
+    """Whom a check speaks about whose condition reads the measures `names`: row
+    or other when every one of them that speaks about a player says the same,
+    open in every other case."""
+    said = {measure_about(subject, name) for name in names} - {"none"}
+    return said.pop() if len(said) == 1 else "open"
+
+
+def about_is_lo(ctx, about):
+    """Whether the player a check speaks about on this row is the lower id of the
+    pair; None where the check, or the row, leaves that open."""
+    is_lo = row_player_is_lo(ctx)
+    return None if is_lo is None else {"row": is_lo, "other": not is_lo}.get(about)
 
 
 def combat_subjects(view: dict) -> dict:
@@ -2199,11 +2571,16 @@ def combat_subjects(view: dict) -> dict:
         for r in c["rows"]:
             add("combat.contact", dict(r, victim=c["victim"]))
     for b in view["b3"]:
+        # The client samples only projectiles the OTHER player owns, on that
+        # player's own message, so every entry is one of `subject`'s.
         for r in b["top"]:
-            add("combat.top", dict(r, measuring_seat=b["measuring_seat"]))
+            add("combat.top", dict(r, measuring_seat=b["measuring_seat"], subject=b["subject"]))
     # A reaction row's values are withheld (None) when a loss counter marks
     # them: a ray at its collider cap marks every value read from sight, a
-    # lost volley stamp marks the first-volley time.
+    # lost volley stamp marks the first-volley time. All three are withheld too
+    # where the sampler's pace followed the frame rate: each is read from the
+    # sample that first saw the other body, and that sample came later the
+    # slower the pace.
     sight = WA["sight_counter"]
     for r in view["b1"]:
         add("combat.aim", r)
@@ -2232,7 +2609,7 @@ def combat_subjects(view: dict) -> dict:
         for account, rows, subject, key in (("self", x["own"], x["seat"], RX_LISTS[0]),
                                             ("meas", x["copy"], x["other"], RX_LISTS[1])):
             withheld = {}
-            if sight in inc.get(key, ()):
+            if sight in inc.get(key, ()) or not x.get("even_pace"):
                 withheld.update(aim_on=None, first=None, err=None)
             if key + ".first" in inc:
                 withheld["first"] = None
@@ -2781,40 +3158,54 @@ def m_death_d_px(ctx, p):
 # record subject's `rec.listed.<key>` (None while the list is trimmed) and
 # `rec.omitted.<key>`.
 
-def _gen(name, subject, key, *, consts, clock, sub=None):
+def _gen(name, subject, key, *, consts, clock, sub=None, stand_in=None, collected=None, kept=None, plus=None):
     """Register `name` as the value of row field `key` (inside the row's
     `sub` dict when given). `clock` names a clock field (a negative value is
     unmeasured), `consts` a field read only once the row's constants are
-    known; every registration states both (no default decides)."""
+    known; every registration states both (no default decides). `stand_in` is
+    the number the wire writes for no reading, `collected` the list a count
+    belongs to (no count where that list was not collected) and `kept` the most
+    points a sum over the kept points covers: each answers None instead. `plus`
+    names the third amendment's total a record of it keeps apart from this count: it
+    is added, up to where an older client's count ends, so every record counts alike."""
     def fn(ctx, p):
         row = ctx.row if sub is None else ctx.row.get(sub)
         v = None if row is None else row.get(key)
-        if clock and v is not None and v < 0:
+        if v is None or v == stand_in:
+            return None
+        if clock and v < 0:
+            return None
+        if collected is not None and collected in _uncollected(ctx.row):
+            return None
+        if kept is not None and row["points"] > kept:
             return None
         if consts and not _row_consts_ok(ctx, "measuring_seat" if "measuring_seat" in ctx.row
                                          else "seat"):
             return None
-        return v
+        return v if plus is None or A3_TOTAL_KEY not in ctx.row else min(v + ctx.row[A3_TOTAL_KEY][plus], RUNS_MOST)
     cmeasure(name, subject, consts=consts, field=[sub, key, clock])(fn)
     return fn
 
 
-for _f in ("slow", "ramp", "clamp", "frames", "dt_med_us", "dt_max_us", "real", "game", "srv",
-           "ps"):
+for _f in ("slow", "ramp", "clamp", "frames", "real", "game", "srv", "ps"):
     _gen("tb.point." + _f, "combat.point", _f, consts=False, clock=False)
-for _f in ("cd", "gap_prev", "len_g", "reopen", "scale_pm", "press", "fr"):
+for _f in ("dt_med_us", "dt_max_us"):              # a point with no counted frame states 0 for both
+    _gen("tb.point." + _f, "combat.point", _f, consts=False, clock=False, stand_in=0)
+for _f in ("cd", "gap_prev", "len_g", "reopen", "scale_pm"):
     _gen("b5.ctl." + _f, "combat.block", _f, clock=_f in ("gap_prev", "len_g"), sub="self", consts=False)
+_gen("b5.ctl.fr", "combat.block", "fr", sub="self", consts=False, clock=False, stand_in=0)   # never closed: 0
 for _f in ("cd_c", "gap_prev_s", "len_cg", "started", "reopen_c", "ta", "o_pred"):
     _gen("b5.ctl." + _f, "combat.block", _f, clock=_f in ("gap_prev_s", "len_cg"), sub="meas", consts=False)
 _gen("b5.pair.d_len_g", "combat.block", "d_len_g", consts=False, clock=False)
 _gen("b5.pair.frame_bound", "combat.block", "frame_bound", consts=False, clock=False)
-_gen("b5.contact.pred_since", "combat.contact", "pred_since", consts=False, clock=False)
+_gen("b5.contact.pred_since", "combat.contact", "pred_since", consts=False, clock=False,
+     stand_in=STAND_INS["b5_h", "pred_since"])
 _gen("b5.contact.contact_to_decision", "combat.contact", "contact_to_decision", consts=False, clock=False)
 _gen("b5.refused.since_prev", "combat.refused", "since_prev", clock=True, consts=False)
 _gen("b5.refused.cd", "combat.refused", "cd", consts=False, clock=False)
 for _f in ("aim_on", "first"):
     _gen("b1.react." + _f, "combat.react", _f, clock=True, consts=False)
-_gen("b1.react.err", "combat.react", "err", consts=True, clock=False)
+_gen("b1.react.err", "combat.react", "err", consts=True, clock=False, stand_in=STAND_INS["rx_s", "err"])
 _gen("b1.react.account", "combat.react", "account", consts=False, clock=False)
 for _f in ("gmin", "cexp_min"):
     _gen("b2.ivl." + _f, "combat.interval", _f, clock=True, consts=False)
@@ -2828,15 +3219,20 @@ _gen("b3.hm.packages", "combat.homing", "n", consts=False, clock=False)
 _gen("b3.top.d_along", "combat.top", "d_along", consts=True, clock=False)
 _gen("b3.top.ang", "combat.top", "ang", consts=True, clock=False)
 _gen("b3.top.dt", "combat.top", "dt", consts=False, clock=False)
+_added = {RUN_COUNT: PLAIN_RUNS}
 for _k in RECORD_ROWS:
     for _fd in SPEC[_k][1]:
-        _gen("rec.%s.%s" % (_k, _fd[0]), "combat.record", _fd[0], sub=_k, consts=False, clock=False)
+        _gen("rec.%s.%s" % (_k, _fd[0]), "combat.record", _fd[0], sub=_k, consts=False, clock=False,
+             stand_in=STAND_INS.get((_k, _fd[0])), collected=COLLECTED.get((_k, _fd[0])),
+             kept=KEPT_POINTS.get((_k, _fd[0])), plus=_added.get((_k, _fd[0])))
 for _fd in SPEC["cost"][2]:
     _gen("rec.cost." + _fd[0], "combat.record", _fd[0], sub="cost", consts=False, clock=False)
 for _k in LISTS:
-    _gen("rec.omitted." + _k, "combat.record", _k, sub="omitted", consts=False, clock=False)
-for _f in ("frame_p50_us", "caps", "t0", "t0_src"):
+    _gen("rec.omitted." + _k, "combat.record", _k, sub="omitted", consts=False, clock=False,
+         collected=_k)
+for _f in ("caps", "t0", "t0_src"):
     _gen("rec." + _f, "combat.record", _f, consts=False, clock=False)
+_gen("rec.frame_p50_us", "combat.record", "frame_p50_us", consts=False, clock=False, stand_in=0)
 for _fd in SPEC["gun_s"][3]:
     if _fd[0] == "pt":
         continue
@@ -2849,28 +3245,78 @@ _gen("rec.l_hat", "combat.record", "l_hat", clock=True, consts=False)
 for _f in DROP_FIELDS:
     _gen("rec.%s.%s" % (DROP_KEY, _f), "combat.record", _f, sub=DROP_KEY, consts=False, clock=False)
 for _f in TOTAL_FIELDS:
-    _gen("rec.%s.%s" % (TOTAL_KEY, _f), "combat.record", _f, sub=TOTAL_KEY, consts=False, clock=False)
+    _gen("rec.%s.%s" % (TOTAL_KEY, _f), "combat.record", _f, sub=TOTAL_KEY, consts=False, clock=False,
+         collected=COLLECTED.get((TOTAL_KEY, _f)))
 for _fd in SPEC["cost"][2]:
     _gen("rec.%s.%s" % (COST_A1_KEY, _fd[0]), "combat.record", _fd[0], sub=COST_A1_KEY, consts=False, clock=False)
+
+
+@cmeasure("b5.ctl.press", "combat.block")
+def m_block_press(ctx, p):
+    """The own press relative to its block's stamp. None for a press whose block
+    was never sent: that row has no key, its stamp and press are both written
+    as 0 and it never opened."""
+    own = ctx.row["self"]
+    if own["open"] == _top("b5_s", "open") and not ctx.row["tb"] and not own["press"]:
+        return None
+    return own["press"]
 
 
 @cmeasure("rec.listed", "combat.record")
 def m_rec_listed(ctx, p):
     """Per list: its listed count when the list is whole, None (NOT-RUN)
-    while the budgeter trimmed it."""
-    return {k: (None if ctx.row["omitted"][k] or k in ctx.row.get("incomplete", ()) else n)
+    while the budgeter trimmed it or the record did not collect it."""
+    bare = _uncollected(ctx.row)
+    return {k: (None if ctx.row["omitted"][k] or k in ctx.row.get("incomplete", ()) or k in bare else n)
             for k, n in ctx.row["listed"].items()}
 
 
 @cmeasure("rec.a1sum", "combat.record", consts=True)
 def m_rec_a1sum(ctx, p):
     """The four sets' summaries; None (NOT-RUN) with another version or the
-    summaries marked incomplete, and a set marked incomplete answers None
-    in its place."""
+    summaries marked incomplete, and a set marked incomplete, or whose span
+    the positions kept did not cover, answers None in its place."""
     inc = ctx.row.get("incomplete", {})
     if not _row_consts_ok(ctx, "seat") or "a1sum" in inc:
         return None
-    return {s: (None if s in inc else v) for s, v in ctx.row["a1sum"].items()}
+    short = _row_short(ctx)
+    return {s: (None if s in inc or s in short else _aim_summary(v)) for s, v in ctx.row["a1sum"].items()}
+
+
+def _row_short(ctx) -> dict:
+    """_short of a record subject's row."""
+    return _short(ctx.row.get(A3_TOTAL_KEY), ctx.row["frame_p50_us"], ctx.row["l_hat"])
+
+
+def _contact_volleys(ctx, *, in_window):
+    """How many separate volleys the contacts of this record's own player belong
+    to. Projectiles of one shot carry one init stamp, by which the client itself
+    tells one volley from the next, so a shotgun's pellets count once and the
+    shots of a burst count each. `in_window`: only the contacts the record
+    counted as soon after the player's own block, which are the ones with the
+    smallest time since it. None while the list is cut, and where a contact
+    counted here has no known projectile."""
+    tot = ctx.row["b5_tot"]
+    rows = next((c["rows"] for c in ctx.view["contacts"] if c["victim"] == str(ctx.row["seat"])), None)
+    if rows is None or ctx.row["omitted"]["b5_c"] or len(rows) != tot["contacts"]:
+        return None
+    if in_window:
+        if any(r["since_c"] is None for r in rows):
+            return None
+        timed = sorted((r for r in rows if r["since_c"] >= 0), key=lambda r: r["since_c"])
+        rows = timed[:tot["contacts_in_own_window"]]
+    stamps = [r["s_init"] for r in rows]
+    return len(set(stamps)) if all(stamps) else None
+
+
+@cmeasure("rec.b5_vol.contacts", "combat.record")
+def m_contact_volleys(ctx, p):
+    return _contact_volleys(ctx, in_window=False)
+
+
+@cmeasure("rec.b5_vol.contacts_in_own_window", "combat.record")
+def m_window_volleys(ctx, p):
+    return _contact_volleys(ctx, in_window=True)
 
 
 @cmeasure("rec.faults", "combat.record")
@@ -2878,6 +3324,52 @@ def m_rec_faults(ctx, p):
     """Every rebuild and section fault of the record, flattened and sorted."""
     f = ctx.row["faults"]
     return sorted(f["own_gun"] + f["other_gun"] + f["sections"])
+
+
+def _level_part(kind, beside, part):
+    """Register one figure of one set's summary under the third amendment.
+    None on a record without the amendment, with another version, with the
+    layout's summaries or the set `beside` marked incomplete or its span not
+    covered (the same samples feed both), and for an angle of a set without a
+    sample."""
+    @cmeasure("rec.%s.%s.%s" % (LEVEL_SUM_KEY, kind, part), "combat.record", consts=True,
+              field=[LEVEL_SUM_KEY, kind, part])
+    def fn(ctx, p):
+        sums = ctx.row.get(LEVEL_SUM_KEY)
+        inc = ctx.row.get("incomplete", {})
+        if sums is None or not _row_consts_ok(ctx, "seat") or "a1sum" in inc or beside in inc:
+            return None
+        return None if beside in _row_short(ctx) else sums[kind][part]
+    return fn
+
+
+def _run_part(name, sub, key, *, needs=None):
+    """Register one figure of the velocity runs under the third amendment: the
+    field `key` of the row's `sub`. None on a record without the amendment, with
+    the velocity list not collected or marked incomplete, and where the total
+    `needs` is nought (no run to take a largest turn of)."""
+    @cmeasure(name, "combat.record", field=[sub, key])
+    def fn(ctx, p):
+        tot = ctx.row.get(A3_TOTAL_KEY)
+        if tot is None or RUN_LIST in _uncollected(ctx.row) or RUN_LIST in ctx.row.get("incomplete", {}):
+            return None
+        return None if needs is not None and not tot[needs] else ctx.row[sub][key]
+    return fn
+
+
+for _new, _old in A3_SETS:
+    for _fd in WA3["summary"]:
+        _level_part(_new, _old, _fd[0])
+for _fd in WA3["sources"]:
+    _gen("rec.%s.%s" % (BLOCK_SOURCE_KEY, _fd[0]), "combat.record", _fd[0], sub=BLOCK_SOURCE_KEY,
+         consts=False, clock=False)
+for _s, _f in WA3["short"]:
+    _gen("rec.%s.%s" % (A3_TOTAL_KEY, _f), "combat.record", _f, sub=A3_TOTAL_KEY, consts=False, clock=False)
+# The ordinary runs, the largest turn of one, and every other run. The count of
+# all of them keeps the older name (`rec.r_tot.vchg`) and its meaning.
+_run_part("rec.%s.%s" % (A3_TOTAL_KEY, PLAIN_RUNS), A3_TOTAL_KEY, PLAIN_RUNS)
+_run_part("rec.%s.%s" % (A3_TOTAL_KEY, PLAIN_TURN), A3_TOTAL_KEY, PLAIN_TURN, needs=PLAIN_RUNS)
+_run_part("rec.vchg.caused", *RUN_COUNT)
 
 
 @cmeasure("b3.tb.min_gap", "combat.b3", consts=True)
@@ -2933,7 +3425,76 @@ def m_death_push_unlisted(ctx, p):
     return sum(1 for h in hits if h["push_listed"] is False)
 
 
+# -- the aim summaries one by one, and a press after a shot ----------------------------
+
+def _aim_part(kind, part, *, sampled):
+    """`rec.a1sum.<kind>.<part>`: one figure of one aim set's summary. `kind`: the
+    recording seat's own shots (`a1s`) and presses (`a1p`), or the other seat's
+    volleys as measured here (`a1m`, `a1n`). None with another version, with the
+    set or the summaries marked incomplete, with a span the positions kept did
+    not cover, and for a mean, a spread or a size of no sample. The mean is signed:
+    errors to both sides cancel in it. `size` is the root mean square, which they do
+    not cancel in."""
+    @cmeasure("rec.a1sum.%s.%s" % (kind, part), "combat.record", consts=True, field=["a1sum", kind, part])
+    def fn(ctx, p):
+        inc = ctx.row.get("incomplete", {})
+        if not _row_consts_ok(ctx, "seat") or "a1sum" in inc or kind in inc or kind in _row_short(ctx):
+            return None
+        v = ctx.row["a1sum"][kind]
+        if sampled and not v["n"]:
+            return None
+        return dict(v, size=round(math.sqrt(v["mean"] * v["mean"] + v["sd"] * v["sd"])))[part]
+    return fn
+
+
+for _s in A1_SETS:
+    for _f in ("n", "no_sight"):
+        _aim_part(_s, _f, sampled=False)
+    for _f in ("mean", "sd", "size"):
+        _aim_part(_s, _f, sampled=True)
+
+
+def _shots_received(ctx):
+    """The stamps of the OTHER seat's shots as the blocking seat's own record
+    holds them, or None while that list is not known to be whole: a cycle or a
+    shot missing, or shots that no cycle lists (no ammunition, a separate gun)."""
+    for d in ctx.view["directions"]:
+        tot = d["totals"]["meas"]
+        if d["owner"] == ctx.row["victim"] or tot is None:
+            continue
+        cycles = [c["meas"] for c in d["cycles"] if c["meas"] is not None]
+        if (tot["noammo"] or tot["separate"] or len(cycles) != tot["cycles"]
+                or not all(c["complete"] for c in cycles)):
+            return None
+        return [s["stamp"] for c in d["cycles"] for s in c["shots"] if s["meas"] is not None]
+    return None
+
+
+@cmeasure("b5.ctl.press_after_shot", "combat.block")
+def m_block_press_after_shot(ctx, p):
+    """How long after the other player's latest shot this block was pressed. Both
+    stamps are the shared server clock, each as its own seat estimates it; the
+    shot's way over the network lies inside the time. None for a block that was
+    never sent, with no earlier shot, and while the shots are not all listed.
+    It describes: a shot seen coming and a guess at the right moment read the same."""
+    own = ctx.row["self"]
+    shots = _shots_received(ctx)
+    if shots is None or not (ctx.row["tb"] or own["press"]):
+        return None
+    pressed = wrap(ctx.row["tb"] + own["press"])
+    ages = [a for a in (wrap(pressed - s) for s in shots) if a >= 0]
+    return min(ages) if ages else None
+
+
 # -- contributions (histograms per game, per subject and source) -----------------------
+
+def level_hists(rec) -> dict:
+    """The third amendment's histograms of a record, by the layout's set each
+    stands beside: (its own name, its bins). Empty for any other record."""
+    if not aim_source(rec):
+        return {}
+    return {old: (new, bins) for (new, old), bins in zip(A3_SETS, rec[LEVEL_HIST_KEY])}
+
 
 def contributions(records: list) -> list:
     """Per subject seat: its own statements (SELF) from its own record, and
@@ -2941,17 +3502,25 @@ def contributions(records: list) -> list:
     with the contributing record's measurement version. Sums of different
     versions are never added together. A set an amended record marks
     incomplete joins no sum: it is left out of `sums` and named, with its
-    counters, in `withheld`."""
+    counters, in `withheld`. So is a set whose span the positions kept did not
+    cover, in any record, with the fields that say so. A record of the third
+    amendment adds its own histograms under their own names, never into the older
+    ones, each summed or withheld as the set it stands beside."""
     out = []
     for r in records:
         rec = r["rec"]
-        marks = a1_marks(rec)
+        marks, level = a1_marks(rec), level_hists(rec)
+        for k, why in positions_short(rec).items():
+            marks[k] = marks.get(k, []) + why
         for subject, source, sets in ((r["seat"], "self", ("a1s", "a1p")),
                                       (r["other"], "meas", ("a1m", "a1n", "p3dp0", "p3an0",
                                                             "p3dp1", "p3an1"))):
+            sums = {k: list(rec[k]) for k in sets if k not in marks}
+            sums.update({level[k][0]: list(level[k][1]) for k in sets if k in level and k not in marks})
+            withheld = {k: marks[k] for k in sets if k in marks}
+            withheld.update({level[k][0]: marks[k] for k in sets if k in level and k in marks})
             out.append({"subject": subject, "source": source, "consts": rec["consts"],
-                        "sums": {k: list(rec[k]) for k in sets if k not in marks},
-                        "withheld": {k: marks[k] for k in sets if k in marks}})
+                        "sums": sums, "withheld": withheld})
     return out
 
 

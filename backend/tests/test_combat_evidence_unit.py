@@ -2420,8 +2420,9 @@ def full_pair():
     victim["p3top"] = [fx.named_row("p3top", pid=3, s_rel=0, d_perp=5, d_along=2, ang=1, dt=117,
                                     speed=8000, mask=0)]
     # The reaction lists are read only under the reaction bit, which travels
-    # only in an amended record: the victim is one (the shooter is not).
-    fx.amend(victim)
+    # only in an amended record: the victim is one (the shooter is not). Their
+    # values need the one pace of the third amendment, which it carries too.
+    fx.third(fx.amend(victim))
     return victim, shooter
 
 
@@ -2992,7 +2993,7 @@ def test_a1_mutant_the_marks_reach_the_measures():
     assert m("rec.%s.aim" % cm.DROP_KEY)(rec, None) == 1
     (c,) = [c for c in cm.contributions(fx.records(victim, shooter)) if c["subject"] == A
             and c["source"] == "self"]
-    assert c["sums"] == {} and c["withheld"] == {"a1p": ["aim"], "a1s": ["aim"]}
+    assert c["sums"] == {} and c["withheld"] == {k: ["aim"] for k in ("a1p", "a1s", "a2p", "a2s")}
 
 
 def test_a1_the_never_scanned_mask_joins_no_steering_class_and_marks_are_counted():

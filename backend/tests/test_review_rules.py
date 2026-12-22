@@ -282,7 +282,8 @@ M2_CLOSURE_CHANGES = [
      '        return [r for r in self.rules if r.scope == "game"][::-1]\n'),
     ("budget_tick", "review_rules.py", "        self.left -= 1\n", "        self.left -= 0\n"),
     ("module_constant", "review_measures.py", "WINDOW_KINDS = (0, 2, 3)\n", "WINDOW_KINDS = (0, 2)\n"),
-    ("sql_template", "review_measures.py", "review_sitting_dirty", "review_sitting_dirty "),
+    ("sql_template", "review_measures.py", "d >= (now() AT TIME ZONE 'UTC')::date",
+     "d >=  (now() AT TIME ZONE 'UTC')::date"),
     ("unreferenced_code", "review_measures.py", "SEATS = 2      # the two seats of a game\n",
      "SEATS = 2      # the two seats of a game\n\n\ndef _never_called():\n    return None\n"),
     ("comment_only", "review_measures.py", "# -- registration helpers",
@@ -470,7 +471,8 @@ def test_the_sitting_statement_has_typed_binds_and_no_lateral(tmp_path):
     rule = rs.rule(tk.ID_STEP)
     sql, binds = rs.sitting_statement(rule)
     assert "LATERAL" not in sql.upper()
-    assert ":snap" in sql and "review_sitting_dirty" in sql
+    assert ":days_back" in sql and ":snap" not in sql and "review_sitting_dirty" not in sql
+    assert (sql, binds) == rs.sitting_statement(rule, "days_back")
     assert binds["window_days"] == 9 and binds["post_follow"] == 1
     assert binds["lag_s"] == rm.CONTRACT_BOUNDS["ready_lag_s"]
 

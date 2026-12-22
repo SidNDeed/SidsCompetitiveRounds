@@ -153,7 +153,7 @@ def test_a2_the_rows_need_the_bit_and_the_bit_needs_the_first_amendment():
     over = fx.clone(v)
     over["caps"] = cm.WA2["caps_hi"]
     cm.check_record(over)                                           # every bit: accepted
-    over["caps"] = (cm.WA2["caps_hi"] + 1) | cm.CAPS_AMEND | cm.CAPS_HEALTH  # past the bound, both bits kept
+    over["caps"] = 256 | cm.CAPS_AMEND | cm.CAPS_HEALTH             # a bit no amendment has, both bits kept
     assert _refused(over) == "caps"
 
 

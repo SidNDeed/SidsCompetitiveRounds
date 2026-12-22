@@ -159,7 +159,7 @@ _SEL_OPS = (ast.Eq, ast.NotEq, ast.In, ast.NotIn)
 # outside this set in a comparison is refused.
 SELECTORS = frozenset({
     "1", "REVISION", "__main__", "__pycache__", "abs", "absent", "add", "all", "any", "b",
-    "build", "core.game", "data", "dirty", "edges", "eq", "expr", "filters", "flag", "game",
+    "build", "core.game", "data", "edges", "eq", "expr", "filters", "flag", "game",
     "ge", "gt", "honoured", "int", "json", "label", "le", "list", "literal", "lt", "m",
     "missing", "ne", "not", "note", "nt", "num", "open", "params", "pointer", "posix",
     "post_rows", "read", "refused", "identity", "rel", "reporter", "row", "rules-none", "seat", "side",
@@ -287,6 +287,7 @@ PINNED = {
         "origin_patchers": 3, "origin_other": 4, "origin_none": 5, "origin_unreadable": 6,
         "boot": 0, "start": 1, "pick": 2, "over": 3, "unknown": -1},
     ("identity_clock_measures", "ICM_GAME"): {"move_step_ms": 20, "hold_frames": 10},
+    ("identity_clock_measures", "ICM_SEND"): {"flight_ms": 60000},
     ("card_evidence", "CARD_LIMITS"): {"games_per_pass": 500, "expiry_days": 14,
                                        "list_retention_days": 120, "derived_retention_days": 400,
                                        "unregistered_days": 30, "admin_rows": 50},
@@ -310,6 +311,9 @@ PINNED = {
 PINNED_SHA = {
     ("card_measures", "CARD_WIRE"):
         "d6ded319fd6a81a1a5d6819412f7c2d6743256d0f78a98e0aaea82970818ba68",
+    # The second card schema: what it adds to a phase row and to a hand row.
+    ("card_measures", "CARD_WIRE_2"):
+        "853f6909d5b9f8e47fd88d42ca4ac566f065e9a2301b91ac789de65143327ed3",
     # The combat wire layout (field bounds, list caps, tier order, enum codes)
     # and its amendment, pinned the same way.
     ("combat_measures", "COMBAT_WIRE"):
@@ -319,6 +323,10 @@ PINNED_SHA = {
     # The second amendment (lane HD: the health fields of a death row).
     ("combat_measures", "COMBAT_WIRE_A2"):
         "7ac073549c36697f4f281bd302c5dcb34af84175a23f23db1ad2223d6af97ba1",
+    # The third amendment (the aim without the lift of the game, the source of a block, and how far back
+    # the own positions reached beside the ordinary velocity runs).
+    ("combat_measures", "COMBAT_WIRE_A3"):
+        "ca52ef1742d8a24146adbb98659be84f47e657ac0d3dd7c64d6c6ff1a09c559f",
     # rw (the pairing class): the identity record's wire layout, reached through its stored shape check
     ("identity_clock_evidence", "IC_WIRE"):
         "f79a037a03b1a4c6c6eb47f7e3a0bd0cfd765411fb140a617d07770b74d85324",

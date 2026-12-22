@@ -91,14 +91,36 @@ def icm_known(v):
 
 # -- the clock fit (SERVER-MEASURED) --------------------------------------------
 
-def icm_unwrap(raw: list) -> list:
-    """Photon server stamps (wrapping signed int) as a running unwrapped series."""
-    if not raw:
-        return []
-    out = [raw[0]]
-    for prev, cur in zip(raw, raw[1:]):
-        out.append(out[-1] + rm.wrap_diff(cur, prev))
-    return out
+# The client drops an evidence send that is not answered by then, and reads the
+# clock header as it builds the send: no reading is older than this when it
+# arrives.
+ICM_SEND = {"flight_ms": 60000}
+
+
+def icm_photon_pieces(xs: list, raw: list) -> list:
+    """Photon server stamps (wrapping signed int) against the api's receive
+    times `xs`, as unwrapped pieces [(times, stamps)] of one server each.
+
+    A stamp step belongs to its receive-time step while the two differ by no
+    more than that receive-time step and one send's longest flight together. A
+    late arrival moves a step by at most the flight, and a clock between a
+    stopped one and one at double speed by at most the step, so neither ends a
+    piece. A stamp of another server's clock ends it, except where that clock
+    happens to stand inside the bound. A clock beyond double speed ends its
+    pieces too: the program's own two clocks are never cut and show that."""
+    pieces = []
+    for x, stamp in zip(xs, raw):
+        if pieces:
+            times, stamps, last = pieces[-1]
+            gap = x - times[-1]
+            off = rm.wrap_diff(stamp - last[0], gap)
+            if abs(off) <= gap + ICM_SEND["flight_ms"]:
+                times.append(x)
+                stamps.append(stamps[-1] + gap + off)
+                last[0] = stamp
+                continue
+        pieces.append(([x], [stamp], [stamp]))
+    return [(times, stamps) for times, stamps, _last in pieces]
 
 
 def icm_fit(xs: list, ys: list):
@@ -129,14 +151,24 @@ def icm_fit(xs: list, ys: list):
     return rate, err, n, span
 
 
+def icm_fit_longest(pieces: list):
+    """The fit of the one piece with the most points (of equals, the longest
+    span, then the earliest), with that piece's own points and span; None when
+    no piece defines a slope."""
+    fits = [icm_fit(times, stamps) for times, stamps in pieces]
+    return max((f for f in fits if f is not None), key=lambda f: (f[2], f[3]), default=None)
+
+
 def icm_fit_all(samples: list) -> dict:
     """samples: [(received_ms, sw_ms, unity_ms, photon_ts)] of one seat process,
-    in receive order. One fit per clock."""
+    in receive order. One fit per clock. The stopwatch and the game clock are
+    that process's own and run on through every game, so each is one series; the
+    server's stamp is another machine's clock and changes with the server."""
     xs = [s[0] for s in samples]
     cols = list(zip(*[s[1:] for s in samples])) if samples else [[], [], []]
     sw, unity, photon = (list(c) for c in cols)
     return {"sw": icm_fit(xs, sw), "unity": icm_fit(xs, unity),
-            "photon": icm_fit(xs, icm_unwrap(photon))}
+            "photon": icm_fit_longest(icm_photon_pieces(xs, photon))}
 
 
 # -- subjects -------------------------------------------------------------------
@@ -318,30 +350,64 @@ def icm_plug_names(ctx, p):
     return sorted(ctx.r["rec"]["plug"])
 
 
+class IcmCut(list):
+    """A name list that is known to be cut: every name it holds was there, and
+    a name it does not hold may have been."""
+
+
+def icm_names(names, cut) -> list:
+    """The distinct names, sorted; an IcmCut when the list is known to be cut."""
+    out = sorted(set(names))
+    return IcmCut(out) if cut else out
+
+
+def _census(ctx):
+    """The counts of the loaded code files; None when that count never ran (the
+    record then states 0 files, and with them 0 patched methods, while a
+    running game always has some)."""
+    n = icm_named("asm_n", ctx.r["rec"]["asm_n"])
+    return n if n["total"] else None
+
+
+def _census_field(ctx, field):
+    n = _census(ctx)
+    return None if n is None else n[field]
+
+
+def _census_rows(ctx, key):
+    """The rows of a list that count fills; None when they were removed by age
+    or the count never ran."""
+    rows = ctx.r["rec"].get(key)
+    return None if rows is None or _census(ctx) is None else [icm_named(key, e) for e in rows]
+
+
 @_seat("asm_total")
 def icm_asm_total(ctx, p):
-    return icm_named("asm_n", ctx.r["rec"]["asm_n"])["total"]
+    return _census_field(ctx, "total")
 
 
 @_seat("asm_dynamic")
 def icm_asm_dynamic(ctx, p):
-    return icm_named("asm_n", ctx.r["rec"]["asm_n"])["dynamic"]
+    return _census_field(ctx, "dynamic")
 
 
 @_seat("asm_added")
 def icm_asm_added(ctx, p):
-    return icm_named("asm_n", ctx.r["rec"]["asm_n"])["added"]
+    return _census_field(ctx, "added")
 
 
 @_seat("asm_removed")
 def icm_asm_removed(ctx, p):
-    return icm_named("asm_n", ctx.r["rec"]["asm_n"])["removed"]
+    return _census_field(ctx, "removed")
 
 
 def _origin_count(ctx, code):
-    if ctx.r["rec"].get("asm") is None:
+    """How many code files came from one place; a lower bound when files are
+    missing from the list, because any of them may have come from there."""
+    rows = _census_rows(ctx, "asm")
+    if rows is None:
         return None
-    return sum(1 for e in ctx.r["rec"]["asm"] if icm_named("asm", e)["origin"] == code)
+    return rm.at_least(sum(1 for e in rows if e["origin"] == code), ctx.r["rec"]["omit"]["asm"])
 
 
 @_seat("asm_origin_other")
@@ -361,9 +427,8 @@ def icm_asm_origin_unreadable(ctx, p):
 
 @_seat("asm_names")
 def icm_asm_names(ctx, p):
-    if ctx.r["rec"].get("asm") is None:
-        return None
-    return sorted({icm_named("asm", e)["name"] for e in ctx.r["rec"]["asm"]})
+    rows = _census_rows(ctx, "asm")
+    return None if rows is None else icm_names([e["name"] for e in rows], ctx.r["rec"]["omit"]["asm"])
 
 
 @_seat("asm_omitted")
@@ -455,57 +520,72 @@ def icm_ldir_truncated(ctx, p):
 
 @_seat("hp_foreign_methods")
 def icm_hp_foreign(ctx, p):
-    if ctx.r["rec"].get("hp") is None:
+    rows = _census_rows(ctx, "hp")
+    if rows is None:
         return None
-    return sum(1 for e in ctx.r["rec"]["hp"] if icm_named("hp", e)["owners"])
+    return rm.at_least(sum(1 for e in rows if e["owners"]), ctx.r["rec"]["omit"]["hp"])
 
 
 @_seat("hp_owner_names")
 def icm_hp_owner_names(ctx, p):
-    if ctx.r["rec"].get("hp") is None:
-        return None
-    return sorted({o for e in ctx.r["rec"]["hp"] for o in icm_named("hp", e)["owners"]})
+    rows = _census_rows(ctx, "hp")
+    return None if rows is None else icm_names([o for e in rows for o in e["owners"]], ctx.r["rec"]["omit"]["hp"])
 
 
 @_seat("hp_all_patched")
 def icm_hp_all_patched(ctx, p):
-    return icm_named("hp_all", ctx.r["rec"]["hp_all"])["patched"]
+    return None if _census(ctx) is None else icm_named("hp_all", ctx.r["rec"]["hp_all"])["patched"]
 
 
 @_seat("hp_all_owner_names")
 def icm_hp_all_owner_names(ctx, p):
-    return sorted(icm_named("hp_all", ctx.r["rec"]["hp_all"])["owners"])
+    """The owners of every patch; the record states how many there are beside
+    the names it lists."""
+    if _census(ctx) is None:
+        return None
+    a = icm_named("hp_all", ctx.r["rec"]["hp_all"])
+    return icm_names(a["owners"], a["owners_n"] > len(a["owners"]))
 
 
 @_seat("rpc_names")
 def icm_rpc_names(ctx, p):
     """OTHER-SEAT-MEASURED: the call names this seat received from the other
     seat (a statement about the other seat's sending code's behaviour)."""
-    if ctx.r["rec"].get("rpc_o") is None:
+    rows = ctx.r["rec"].get("rpc_o")
+    if rows is None:
         return None
-    return sorted({icm_named("rpc_o", e)["name"] for e in ctx.r["rec"]["rpc_o"]})
+    return icm_names([icm_named("rpc_o", e)["name"] for e in rows], ctx.r["rec"]["omit"]["rpc_o"])
 
 
 @_seat("rpc_total")
 def icm_rpc_total(ctx, p):
     if ctx.r["rec"].get("rpc_o") is None:
         return None
-    return sum(icm_named("rpc_o", e)["n"] for e in ctx.r["rec"]["rpc_o"])
+    return rm.at_least(sum(icm_named("rpc_o", e)["n"] for e in ctx.r["rec"]["rpc_o"]),
+                       ctx.r["rec"]["omit"]["rpc_o"])
+
+
+def _send_cfg(ctx):
+    """The connection's rates at both ends of the game and how often the update
+    rate changed. A rate of 0 is one the client could not read; changes are
+    counted against the start rate, so without it none were."""
+    return icm_named("send_cfg", ctx.r["rec"]["send_cfg"])
 
 
 @_seat("send_cfg_changes")
 def icm_send_cfg_changes(ctx, p):
-    return icm_named("send_cfg", ctx.r["rec"]["send_cfg"])["changes"]
+    c = _send_cfg(ctx)
+    return c["changes"] if c["ser_start"] else None
 
 
 @_seat("ser_rate_start")
 def icm_ser_rate_start(ctx, p):
-    return icm_named("send_cfg", ctx.r["rec"]["send_cfg"])["ser_start"]
+    return _send_cfg(ctx)["ser_start"] or None
 
 
 @_seat("ser_rate_end")
 def icm_ser_rate_end(ctx, p):
-    return icm_named("send_cfg", ctx.r["rec"]["send_cfg"])["ser_end"]
+    return _send_cfg(ctx)["ser_end"] or None
 
 
 def _gclk(ctx):
@@ -563,19 +643,21 @@ def icm_tdg_unexplained(ctx, p):
 @_seat("cad_step_ratio", "params.ic_cad")
 def icm_cad_step_ratio(ctx, p):
     s = icm_cad_step(ctx, p)
-    return None if s is None else s[1]
+    return None if s is None else rm.at_least(s[1], ctx.r["rec"]["omit"]["cad_b"])
 
 
 @_seat("cad_step_bucket", "params.ic_cad")
 def icm_cad_step_bucket(ctx, p):
     s = icm_cad_step(ctx, p)
-    return None if s is None else s[0]
+    return None if s is None or ctx.r["rec"]["omit"]["cad_b"] else s[0]
 
 
 def icm_cad_step(ctx, p):
     """OTHER-SEAT-MEASURED: the largest ratio between the median of bucket
     median gaps in the window before a bucket and in the window from it, and
-    the bucket where it occurs; unknown without two full windows."""
+    the bucket where it occurs; unknown without two full windows. The client
+    cuts this list at its end, so the kept buckets stand as they were and the
+    step found is one that happened; a larger one may lie in the missing part."""
     if ctx.r["rec"].get("cad_b") is None:
         return None
     w = int(p["window"])
@@ -812,9 +894,16 @@ def _own_field(name):
 
 ICM_SEEN_ENTRIES = tuple(_seen_field(n) for n in (
     "aim_first", "shot_first", "in_first", "move_first", "td_max", "td_sat", "gap_max", "n_pk",
-    "dist_start", "pub_fps"))
+    "dist_start"))
 ICM_OWN_ENTRIES = tuple(_own_field(n) for n in (
     "map_wait", "rel", "mv_frames", "mv_ft_max_us", "mv_t"))
+
+
+@_pt("seen_pub_fps")
+def icm_pt_seen_pub_fps(ctx, p):
+    """The frame rate this seat published; None when nothing was published and
+    for 0, which is published without a measurement."""
+    return None if ctx.seen is None else icm_known(ctx.seen["pub_fps"]) or None
 
 
 @_pt("seen_ps_age")
@@ -848,8 +937,11 @@ def icm_pt_wall_minus_game(ctx, p):
 @rm.operator("op.ic_any_outside", (("a", "expr"), ("set", "list")))
 def icm_op_any_outside(a, values):
     """Whether any member of a list measure is outside a named list (the named
-    list is the revision's); unknown when the measure is unknown."""
+    list is the revision's); unknown when the measure is unknown, and when a
+    list known to be cut holds no such member (a missing one may be)."""
     if a is None:
         return None
     allowed = set(values)
-    return any(x not in allowed for x in a)
+    if any(x not in allowed for x in a):
+        return True
+    return None if isinstance(a, IcmCut) else False

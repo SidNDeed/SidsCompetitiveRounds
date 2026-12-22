@@ -84,6 +84,19 @@ CARD_WIRE = {
               "paired": "paired", "on": "on", "off": "off"},
 }
 
+# The second schema of the same record: a phase row and a hand row each carry
+# one more value, last. `sk` says that a held pick replaced the deal of the phase, `rg` why the hand
+# was dealt (the first hand of the phase; a further hand while a pick was still
+# owed; a further hand with no cause the mod knows). Every other key and every
+# other value is the first schema's, so all of them are checked and read by the
+# same code. Pinned by the sha256 of its literal value, as the layout is.
+CARD_WIRE_2 = {
+    "schema": 2,
+    "widths": {"ph": 8, "hd": 19},
+    "sk": (0, 1),
+    "rg": (0, 2, 3),
+}
+
 W = CARD_WIRE
 CAPS = W["caps"]
 WIDTH = W["widths"]
@@ -312,6 +325,38 @@ _FIELD = {"schema": _f_schema, "g": _f_g, "end": _f_end, "ns": _f_ns, "pool": _f
           "cost": _f_cost, "omit": _f_omit}
 
 
+def _f_schema_2(v):
+    return _int(v) and v == CARD_WIRE_2["schema"]
+
+
+def _longer_rows(v, key, added) -> bool:
+    """Whether `v` is a list of the second schema's `key` rows: each one value
+    longer, the added value one of `added`, and the rest rows the first schema
+    takes."""
+    n = WIDTH[key]
+    return (isinstance(v, list)
+            and all(isinstance(e, list) and len(e) == CARD_WIRE_2["widths"][key] for e in v)
+            and all(_int(e[n]) and e[n] in added for e in v)
+            and _FIELD[key]([e[:n] for e in v]))
+
+
+def _f_ph_2(v):
+    return _longer_rows(v, "ph", CARD_WIRE_2["sk"])
+
+
+def _f_hd_2(v):
+    return _longer_rows(v, "hd", CARD_WIRE_2["rg"])
+
+
+_FIELD_2 = dict(_FIELD, schema=_f_schema_2, ph=_f_ph_2, hd=_f_hd_2)
+
+
+def field_checks(rec) -> dict:
+    """The checker of each record key, by the schema the record states. Any
+    schema but the second is judged as the first, whose own check refuses it."""
+    return _FIELD_2 if isinstance(rec, dict) and _f_schema_2(rec.get("schema")) else _FIELD
+
+
 def record_keys(rec) -> list:
     return [k for k in W["keys"] if k not in W["optional"] or k in rec]
 
@@ -344,8 +389,9 @@ def check_record(rec) -> None:
         missing = [k for k in want if k not in rec]
         extra = [k for k in keys if k not in W["keys"]]
         raise Refusal((missing or extra or ["key_order"])[0])
+    checks = field_checks(rec)
     for key in want:
-        if not _FIELD[key](rec[key]):
+        if not checks[key](rec[key]):
             raise Refusal(key)
     named = {c[0] for c in rec["cards"]}
     if not _refs(rec) <= named:
@@ -571,7 +617,7 @@ class RecFacts:
 
 
 def _hand_fields(e):
-    o, k, w, wp, an, n, sl, sp_n, sp, pk, pi, ds, src, sq, vid, gl, gen, hn = e
+    o, k, w, wp, an, n, sl, sp_n, sp, pk, pi, ds, src, sq, vid, gl, gen, hn = e[:WIDTH["hd"]]
     return {"o": o, "k": k, "w": w, "wp": wp, "an": an, "n": n, "sl": sl, "sp_n": sp_n, "sp": sp,
             "pk": pk, "pi": pi, "ds": ds, "src": src, "sq": sq, "vid": vid, "gl": gl, "gen": gen,
             "hn": hn}
@@ -702,6 +748,22 @@ PICK_RULES = ("b4.pick.out", "b4.pick.slot", "b4.pick.who")
 PHASE_RULES = ("b4.ph.dvp", "b4.ph.picker", "b4.ph.notdone")
 
 
+def _dealer_same(rf, f, dealer_rf, dealer_self):
+    """For a hand the OTHER player was dealt: whether that player's own record of
+    the same deal shows the same cards, slot by slot. None for the recorder's
+    own hand, and where that record or that deal is missing, either list is not
+    whole, or a card has no name."""
+    if dealer_self is None or dealer_rf is None or rf.lossy or dealer_rf.lossy:
+        return None
+    if not (covered(rf.ok, _NAMED) and covered(dealer_rf.ok, _NAMED)):
+        return None
+    if len(f["sl"]) != f["n"] or len(dealer_self["sl"]) != dealer_self["n"]:
+        return None
+    mine = [rf.names.get(x) for x in f["sl"]]
+    theirs = [dealer_rf.names.get(x) for x in dealer_self["sl"]]
+    return int(mine == theirs) if all(mine) and all(theirs) else None
+
+
 def _hand_row(rf, f, other_rf, dealer_self, series_sc):
     """One hand entry of one record, as measures."""
     rec = rf.rec
@@ -760,6 +822,7 @@ def _hand_row(rf, f, other_rf, dealer_self, series_sc):
                 and all(row[k] == 0 for k in HAND_RULES))
     exp = expectation(census, sl, held, f["gl"], weights) if eligible else None
     row["b4.hand.eligible"] = int(exp is not None)
+    row["b4.hand.dealer_same"] = _dealer_same(rf, f, other_rf, dealer_self)
     _gate(row, rf.ok)
     meta = {"recorder": rf.seat, "dealer": rf.player(w), "w": w, "o": f["o"], "k": f["k"], "n": n,
             "exp": exp, "vid": f["vid"], "profile": rf.profile, "census": census,
@@ -769,13 +832,13 @@ def _hand_row(rf, f, other_rf, dealer_self, series_sc):
 
 def _phase_rows(rf):
     rows = []
-    ph = rf.rec["ph"]
+    ph = [e[:WIDTH["ph"]] for e in rf.rec["ph"]]      # without the second schema's added value
     by_o = {e[0]: e for e in ph}
     po = rf.rec["po"]
     po_ok = (not rf.first_lost and len(po) == W["players"] and sorted(po) == list(range(W["players"])))
     for idx, e in enumerate(ph):
         o, w, picks, rs, ro, nd, done = e
-        row = {"b4.ph.recorder": rf.i, "b4.ph.phase": o, "b4.ph.role": w,
+        row = {"b4.ph.recorder": rf.i, "b4.ph.phase": o, "b4.ph.role": None if w < 0 else w,
                "b4.ph.last": int(idx == len(ph) - 1)}
         row["b4.ph.dvp"] = None if rf.lossy else nd - picks
         # only a record that states its game was cut exempts its last phase;
@@ -816,7 +879,7 @@ def _report_surplus(rf, role, report):
             continue
         pk, sl = f["pk"], f["sl"]
         name = rf.names.get(sl[pk]) if 0 <= pk < len(sl) and sl[pk] >= 0 else None
-        if name is None:
+        if not name:
             return None, None
         mine[name] = mine.get(name, 0) + 1
     theirs = {}
@@ -858,18 +921,43 @@ def _pair_name(rf, ix):
     return rf.names.get(ix)
 
 
+def _names_differ(x, y):
+    """Whether two records name different cards; None where either could not
+    name its card (the client writes an empty name for a pool slot it could not
+    read), so that one unread name never counts as another card."""
+    return x != y if x and y else None
+
+
+def _pick_differs(a_rf, ea, b_rf, eb):
+    """Whether two records of one hand state different picks: another slot, or
+    the same slot with another card in it. None where the slots agree and a
+    record could not name the card."""
+    if ea["pk"] != eb["pk"]:
+        return int(ea["pk"] != eb["pk"])
+    inside = [0 <= e["pk"] < len(e["sl"]) for e in (ea, eb)]
+    if not all(inside):
+        return int(any(inside))
+    d = _names_differ(_pair_name(a_rf, ea["sl"][ea["pk"]]), _pair_name(b_rf, eb["sl"][eb["pk"]]))
+    return None if d is None else int(d)
+
+
 def _slot_diff(a_rf, a_sl, b_rf, b_sl):
     if any(x < 0 for x in a_sl) or any(x < 0 for x in b_sl):
         return None
-    diff = abs(len(a_sl) - len(b_sl))
-    for x, y in zip(a_sl, b_sl):
-        if _pair_name(a_rf, x) != _pair_name(b_rf, y):
-            diff += 1
-    return diff
+    diffs = [_names_differ(_pair_name(a_rf, x), _pair_name(b_rf, y)) for x, y in zip(a_sl, b_sl)]
+    return None if None in diffs else abs(len(a_sl) - len(b_sl)) + sum(diffs)
 
 
-def _held_names(rf, held):
-    return None if held is None else sorted(rf.names.get(h, "") for h in held)
+def _held_differs(a_rf, a_held, b_rf, b_held):
+    """Whether two records state different held cards for one player; None where
+    a held list is unknown, or where lists of one length hold a card without a
+    name."""
+    if a_held is None or b_held is None:
+        return None
+    if len(a_held) != len(b_held):
+        return int(len(a_held) != len(b_held))
+    na, nb = [_pair_name(a_rf, h) for h in a_held], [_pair_name(b_rf, h) for h in b_held]
+    return int(sorted(na) != sorted(nb)) if all(na) and all(nb) else None
 
 
 def _locally_rejected(census, name, held, gl, earlier):
@@ -942,12 +1030,9 @@ def card_view(records, registry, series_sc=None, weights=None, report=None) -> d
             if a.lossy or b.lossy:
                 prow["b4.pair.pick"] = None
             else:
-                pa = _pair_name(a, ea["sl"][ea["pk"]]) if 0 <= ea["pk"] < len(ea["sl"]) else None
-                pb = _pair_name(b, eb["sl"][eb["pk"]]) if 0 <= eb["pk"] < len(eb["sl"]) else None
-                prow["b4.pair.pick"] = int(ea["pk"] != eb["pk"] or pa != pb)
+                prow["b4.pair.pick"] = _pick_differs(a, ea, b, eb)
             prow["b4.pair.spawn"] = None if (a.lossy or b.lossy) else int(ea["sp_n"] != eb["sp_n"])
-            na, nb = _held_names(a, x[1]["held"]), _held_names(b, y[1]["held"])
-            prow["b4.pair.held"] = None if na is None or nb is None else int(na != nb)
+            prow["b4.pair.held"] = _held_differs(a, x[1]["held"], b, y[1]["held"])
             _gate(prow, both)
             pairs.append((prow, {"dealer": key[0], "o": key[1], "k": key[2]}))
         complete = a.hd_ok and b.hd_ok
@@ -1003,19 +1088,18 @@ def _same_cards(facts, per_rec_rows, two, series_sc) -> dict:
     oa = _own_hands(a, per_rec_rows[0], GEN["opening"])
     ob = _own_hands(b, per_rec_rows[1], GEN["opening"])
     if oa and ob:
-        diff = 0
         ea, eb = oa[0][0], ob[0][0]
         if any(x < 0 for x in ea["sl"]) or any(x < 0 for x in eb["sl"]):
             diff = None
         else:
             ba, bb = _bits(ea["src"], len(ea["sl"])), _bits(eb["src"], len(eb["sl"]))
-            for j in range(min(len(ea["sl"]), len(eb["sl"]))):
-                if ba[j] and bb[j] and a.names.get(ea["sl"][j]) != b.names.get(eb["sl"][j]):
-                    diff += 1
+            diffs = [_names_differ(a.names.get(ea["sl"][j]), b.names.get(eb["sl"][j]))
+                     for j in range(min(len(ea["sl"]), len(eb["sl"]))) if ba[j] and bb[j]]
+            diff = None if None in diffs else sum(diffs)
         out["b4.sc.open"] = diff
     la = _own_hands(a, per_rec_rows[0], GEN["later"])
     lb = {e["sq"]: (e, m) for e, m in _own_hands(b, per_rec_rows[1], GEN["later"]) if e["sq"] > 0}
-    total = 0
+    total, compared = 0, 0
     for ea, ma in la:
         hit = lb.get(ea["sq"])
         if hit is None:
@@ -1028,8 +1112,12 @@ def _same_cards(facts, per_rec_rows, two, series_sc) -> dict:
         for j in range(min(len(ea["sl"]), len(eb["sl"]))):
             if not (ba[j] and bb[j]):
                 continue
+            compared += 1
             na, nb = a.names.get(ea["sl"][j]), b.names.get(eb["sl"][j])
-            if na == nb:
+            differ = _names_differ(na, nb)
+            if differ is None:
+                return dict(out, **{"b4.sc.k": None})
+            if not differ:
                 continue
             ra = _locally_rejected(a.census, nb, ma["held"], ea["gl"], set(ea["sl"][:j]))
             rb = _locally_rejected(b.census, na, mb["held"], eb["gl"], set(eb["sl"][:j]))
@@ -1037,7 +1125,8 @@ def _same_cards(facts, per_rec_rows, two, series_sc) -> dict:
                 return dict(out, **{"b4.sc.k": None})
             if not ra and not rb:
                 total += 1
-    out["b4.sc.k"] = total
+    # no later slot that both records call shared: nothing was compared
+    out["b4.sc.k"] = total if compared else None
     return out
 
 
@@ -1126,7 +1215,8 @@ def card_subjects(view, windows=()) -> dict:
 MEASURES = {
     "card.hand": ("b4.hand.recorder", "b4.hand.meas", "b4.hand.phase", "b4.hand.deal",
                   "b4.hand.n", "b4.hand.n_exp", "b4.hand.n_reg") + HAND_RULES
-                 + ("b4.hand.ds0",) + PICK_RULES + ("b4.hand.picked", "b4.hand.notrun", "b4.hand.eligible"),
+                 + ("b4.hand.ds0",) + PICK_RULES + ("b4.hand.picked", "b4.hand.notrun", "b4.hand.eligible",
+                                                    "b4.hand.dealer_same"),
     "card.phase": ("b4.ph.recorder", "b4.ph.phase", "b4.ph.role", "b4.ph.last") + PHASE_RULES,
     "card.record": ("b4.rec.index", "b4.rec.inc", "b4.rec.conflict", "b4.rec.unreg",
                     "b4.rec.census", "b4.rec.hands", "b4.rec.cut", "b4.rec.notrun_hands", "b4.rec.uncovered",
@@ -1182,6 +1272,7 @@ NEEDS = {
     "b4.pair.phase": (), "b4.pair.deal": (), "b4.pair.slot": _NAMED, "b4.pair.pick": _NAMED,
     "b4.pair.spawn": _HAND, "b4.pair.held": _HELD,
 }
+NEEDS.update({"b4.hand.dealer_same": _NAMED})
 NEEDS.update({name: _NAMED + ("first",) for name in REPORT_PICKS})
 NEEDS.update({name: CONTRIB_NEEDS for name in MEASURES[WINDOW_SUBJECT]})
 

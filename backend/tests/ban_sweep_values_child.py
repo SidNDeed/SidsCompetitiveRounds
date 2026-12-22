@@ -10,8 +10,7 @@ is how a module-level receiver of a str or pattern method is confirmed by type. 
 failure of every request of that module, never a skip. With a main text file, main is that text (a mutant)
 compiled into a module registered as `main` before anything imports it. The request "__sitting__" lists
 review_measures' registry for the judged sitting place (J11): each sitting operator's name, and every part of
-every entry of the kinds side, row, reporter and population, with POP_BASE, DAY, SCOPE_DIRTY and
-SCOPE_DAYS_BACK."""
+every entry of the kinds side, row, reporter and population, with POP_BASE, DAY and SCOPE_DAYS_BACK."""
 import importlib
 import json
 import re
@@ -57,7 +56,7 @@ def _sitting():
             out["operators"].append([entry.name, entry.impl[0].__name__])
         elif kind in ("side", "row", "reporter", "population"):
             out["parts"][entry.name] = [kind, [str(x) for x in (entry.data or [])]]
-    for c in ("POP_BASE", "DAY", "SCOPE_DIRTY", "SCOPE_DAYS_BACK"):
+    for c in ("POP_BASE", "DAY", "SCOPE_DAYS_BACK"):
         out["constants"][c] = getattr(rm, c)
     return out
 

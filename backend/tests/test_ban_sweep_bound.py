@@ -453,7 +453,7 @@ def test_j10_the_handle_read_is_judged_by_its_callers(base):
 
 
 # ---- J11: seat_evidence.sitting_pass, judged by its templates ------------------------------------------
-SITTING_READING = {"lock_words": [], "tables": ["matches", "ranked_series", "review_sitting_dirty"],
+SITTING_READING = {"lock_words": [], "tables": ["matches", "ranked_series"],
                    "digest": "8e84ef65b8c9525f"}
 
 

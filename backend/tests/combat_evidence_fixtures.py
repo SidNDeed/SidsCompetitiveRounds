@@ -415,6 +415,18 @@ def amend(rec, rx=True, **drop):
     return rec
 
 
+def third(rec, **totals):
+    """An amended record given the third amendment (in place, returned): its caps
+    bit and its keys, every value nought but the `totals` named."""
+    rec["caps"] |= cm.CAPS_AIM_SOURCE
+    rec[cm.LEVEL_HIST_KEY] = [[0] * cm.WA3["bins"] for _s in cm.A3_SETS]
+    rec[cm.LEVEL_SUM_KEY] = [_zero_row(cm.WA3["summary"]) for _s in cm.A3_SETS]
+    rec[cm.BLOCK_SOURCE_KEY] = _zero_row(cm.WA3["sources"])
+    rec[cm.A3_TOTAL_KEY] = [totals.pop(f[0], 0) for f in cm.WA3["totals"]]
+    assert not totals, totals
+    return rec
+
+
 def max_width_protected(n_groups=4):
     """A record whose never-trimmed part is at its widest (cm.max_width_record,
     omit counts left room to grow at the same width), with `n_groups`

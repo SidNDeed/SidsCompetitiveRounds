@@ -80,6 +80,33 @@ def _register(entry: Entry) -> Entry:
     return entry
 
 
+class AtLeast:
+    """Marks a number that is known only as a lower bound: the list it was
+    counted from is cut, so the true number is this one or a greater one."""
+
+
+class AtLeastInt(AtLeast, int):
+    """A whole number that is a lower bound; stored and shown as a plain one."""
+
+
+class AtLeastFloat(AtLeast, float):
+    """A fraction that is a lower bound; stored and shown as a plain one."""
+
+
+def at_least(v, cut):
+    """`v` itself, or marked as a lower bound where `cut` (something counted is
+    missing from the list)."""
+    if not cut:
+        return v
+    return AtLeastInt(v) if isinstance(v, int) else AtLeastFloat(v)
+
+
+def exact(v):
+    """`v`, or None where it is only a lower bound: a distance, a sum or a
+    difference of one has no known value."""
+    return None if isinstance(v, AtLeast) else v
+
+
 # -- registration helpers ------------------------------------------------------
 
 def measure(name, subject, family=None):
@@ -254,7 +281,7 @@ def one_record_view(victim: dict, shooter, two_way_l, p_case: dict, p_one: dict)
         "honour_edge_ms": edge,
         "honour_edge_label": "observed_upper_bound",
         "honoured_n": len(honoured),
-        "uncertainty_ms": None if rtt_s is None else (rtt_v + rtt_s) // 2,
+        "uncertainty_ms": (rtt_v + rtt_s) // 2 if rtt_v and rtt_s else None,
         "uncertainty_rtt_source": rtt_src,
         "l_hat_ms": l_hat, "l_hat_source": l_src,
         "due": sum(1 for d in unh if l_hat + p_one["due_margin_ms"] <= d <= p_one["due_hi_ms"]),
@@ -284,31 +311,38 @@ def age_sum(a: dict, b: dict, p) -> dict:
     common = sorted(set(ba) & set(bb))
     mins = [ba[i][4] + bb[i][4] for i in common]
     p50s = [ba[i][5] + bb[i][5] for i in common]
-    budget = None if p is None else (a["rtt"][0] + b["rtt"][0]) // 2 + p["budget_slack_ms"]
+    # a ping average of 0 is a record that took no ping: no budget from it
+    pings = a["rtt"][0] and b["rtt"][0]
+    budget = (a["rtt"][0] + b["rtt"][0]) // 2 + p["budget_slack_ms"] if p is not None and pings else None
     mid = median(p50s)
     return {"buckets": len(common), "min_sum_median": median(mins), "sum_median": mid,
             "budget_ms": budget,
             "excess_ms": None if (mid is None or budget is None) else mid - budget}
 
 
-def blocks_missing(victim: dict, shooter: dict, p: dict) -> int:
+def blocks_missing(victim: dict, shooter: dict, p: dict):
     """Window-opening blocks the victim sent that the shooter never recorded
-    receiving. A shooter list with omissions cannot prove an absence, and a
-    block inside the in-flight span before the victim's latest stamp is
-    excluded (it may still have been in flight at game end)."""
+    receiving; None when the shooter's list has omissions, which cannot prove an
+    absence. A block inside the in-flight span before the victim's latest stamp
+    is excluded (it may still have been in flight at game end). With the
+    victim's own blocks omitted the count is a lower bound; with received hits
+    omitted it is one when an excluded block hangs on the latest stamp. That
+    stamp can only be later than the one kept, so a counted block stays one."""
     if shooter["omit"]["blk_recv"]:
-        return 0
+        return None
+    short = victim["omit"]["blk_sent"]
     recv = {(e[0], e[1], e[2]) for e in shooter["blk_recv"]}
     stamps = [e[0] for e in victim["blk_sent"]] + [e[1] for e in victim["hit_recv"]]
     if not stamps:
-        return 0
+        return at_least(0, short)
     latest = stamps[0]
     for s in stamps:
         if wrap_diff(s, latest) > 0:
             latest = s
-    return sum(1 for b in victim["blk_sent"]
-               if b[1] in WINDOW_KINDS and (b[0], b[1], b[2]) not in recv
-               and wrap_diff(latest, b[0]) > p["in_flight_ms"])
+    unseen = [wrap_diff(latest, b[0]) for b in victim["blk_sent"]
+              if b[1] in WINDOW_KINDS and (b[0], b[1], b[2]) not in recv]
+    late = [d for d in unseen if d > p["in_flight_ms"]]
+    return at_least(len(late), short or (victim["omit"]["hit_recv"] and len(late) != len(unseen)))
 
 
 # -- the evaluation context ----------------------------------------------------
@@ -439,12 +473,15 @@ def m_observed_hits(ctx, p):
 @measure("seat.published_fps", "seat")
 def m_published_fps(ctx, p):
     pub = ctx.r["rec"]["other_pub"]
-    return None if pub is None else pub[0]
+    return None if pub is None else pub[0] or None      # 0: published without a measurement
 
 
 @measure("seat.cadence_interval_median", "seat")
 def m_cadence_interval(ctx, p):
-    return ctx.r["rec"]["cad"][1]
+    """The median time between two of the other seat's batches; None when no
+    gap was measured (the four gap figures then all read 0)."""
+    cad = ctx.r["rec"]["cad"]
+    return cad[1] if any(cad[:-1]) else None
 
 
 @measure("seat.rounds_recorded", "seat")
@@ -473,19 +510,32 @@ def m_other_received_hits(ctx, p):
     return None if ctx.pair_other is None else ctx.pair_other["rec"]["imp"][0]
 
 
+def _case_count(ctx, cls):
+    """How many of this seat's blocks fall into class `cls`; None without the other
+    record, and None with received hits missing (a block's class may be another
+    then). A lower bound where the seat's own blocks are missing, or where a
+    block is undecided for the other seat's cut list."""
+    if ctx.pair_other is None:
+        return None
+    counts, omit = _case_table(ctx)["counts"], ctx.r["rec"]["omit"]
+    if omit["hit_recv"]:
+        return None
+    return at_least(counts[cls], omit["blk_sent"] or counts["incomplete"])
+
+
 @measure("seat.blocks_case_a_late", "seat", "params.case_table")
 def m_blocks_late(ctx, p):
-    return None if ctx.pair_other is None else _case_table(ctx)["counts"]["late_single"]
+    return _case_count(ctx, "late_single")
 
 
 @measure("seat.blocks_case_b", "seat", "params.case_table")
 def m_blocks_b(ctx, p):
-    return None if ctx.pair_other is None else _case_table(ctx)["counts"]["b"]
+    return _case_count(ctx, "b")
 
 
 @measure("seat.blocks_case_c", "seat", "params.case_table")
 def m_blocks_c(ctx, p):
-    return None if ctx.pair_other is None else _case_table(ctx)["counts"]["c"]
+    return _case_count(ctx, "c")
 
 
 @measure("seat.shooter_block_faults", "seat", "params.case_table")
@@ -527,21 +577,29 @@ def m_age_excess(ctx, p):
     return _record_age(ctx)["excess_ms"] if ctx.two else None
 
 
+def _drift_rate(ctx, i):
+    """The drift one record measured; None without both records, and None when
+    fewer than two points gave no line (the rate then reads 0)."""
+    if not ctx.two:
+        return None
+    rate, points, _jumps = ctx.records[i]["rec"]["drift"]
+    return rate if points - 1 > 0 else None
+
+
 @measure("game.drift_first", "game")
 def m_drift_first(ctx, p):
-    return ctx.records[0]["rec"]["drift"][0] if ctx.two else None
+    return _drift_rate(ctx, 0)
 
 
 @measure("game.drift_second", "game")
 def m_drift_second(ctx, p):
-    return ctx.records[1]["rec"]["drift"][0] if ctx.two else None
+    return _drift_rate(ctx, 1)
 
 
 @measure("game.drift_sum", "game")
 def m_drift_sum(ctx, p):
-    if not ctx.two:
-        return None
-    return ctx.records[0]["rec"]["drift"][0] + ctx.records[1]["rec"]["drift"][0]
+    first, second = _drift_rate(ctx, 0), _drift_rate(ctx, 1)
+    return None if first is None or second is None else first + second
 
 
 @measure("game.drift_sign", "game")
@@ -557,10 +615,25 @@ def _num(v):
     return v
 
 
+def _bound_cmp(bound, rel, b):
+    """What a lower bound says about the true number against `b`: nothing until
+    the bound has come up to `b` (ge, lt) or above it (the others); the true
+    number is there or further up, so the answer stands from then on."""
+    if rel in ("ge", "lt"):
+        decided = _num(bound) >= _num(b)
+    elif rel in ("gt", "le", "eq", "ne"):
+        decided = _num(bound) > _num(b)
+    else:
+        raise ValueError("unknown relation")
+    return rel in ("gt", "ge", "ne") if decided else None
+
+
 @operator("op.cmp", (("a", "expr"), ("rel", "rel"), ("b", "expr")))
 def op_cmp(a, rel, b):
-    if a is None or b is None:
+    if a is None or exact(b) is None:
         return None
+    if isinstance(a, AtLeast):
+        return _bound_cmp(a, rel, b)
     if rel == "eq":
         return a == b
     if rel == "ne":
@@ -588,7 +661,7 @@ def op_truth(a):
 
 @operator("op.in_set", (("a", "expr"), ("set", "list")))
 def op_in_set(a, values):
-    return None if a is None else a in values
+    return None if exact(a) is None else a in values
 
 
 # -- sitting measures: per-game SQL over committed match rows -------------------
@@ -615,10 +688,8 @@ POP_BASE = ("m.is_ranked IS TRUE AND m.invalidated_at IS NULL"
             " AND m.ended_at > now() - make_interval(days => CAST(:window_days AS int))"
             " AND m.ended_at <= now() - make_interval(secs => CAST(:lag_s AS int))")
 DAY = "(ended_at AT TIME ZONE 'UTC')::date"
-# Which sittings a statement returns: the worker's dirty set, or (the tuning
-# tool only) the days back from today.
-SCOPE_DIRTY = ("(LEAST({s}, {o}), GREATEST({s}, {o}), d) IN (SELECT pair_lo, pair_hi, day "
-               "FROM review_sitting_dirty WHERE marked_at <= CAST(:snap AS timestamptz))")
+# Which sittings a statement returns: those of the days back from today, whoever
+# asks (the two passes of the worker and the tuning tool).
 SCOPE_DAYS_BACK = "d >= (now() AT TIME ZONE 'UTC')::date - CAST(:days_back AS int)"
 
 
@@ -632,8 +703,11 @@ def _pop(filters, R):
     return " ".join(joins), " AND ".join(wheres)
 
 
-def _scope(mode, s, o):
-    return SCOPE_DIRTY.format(s=s, o=o) if mode == "dirty" else SCOPE_DAYS_BACK
+def _scope(mode):
+    """The days a statement returns, by the caller's word for them: there is one."""
+    if mode != "days_back":
+        raise ValueError("unknown days")
+    return SCOPE_DAYS_BACK
 
 
 @sitting_operator("sitting.rate_vs_own",
@@ -678,7 +752,7 @@ SELECT a subject, b opponent, d, n, n_all, n_q, rate, own_rate, other_n, last_mi
        (SELECT q_value FROM lad) q_value
   FROM fl
  WHERE (other_n < CAST(:other_min AS int) OR rate >= own_rate + CAST(:margin AS float))
-   AND {_scope(mode, "a", "b")}"""
+   AND {_scope(mode)}"""
 
 
 @sitting_operator("sitting.binomial_vs_own",
@@ -730,7 +804,7 @@ SELECT v subject, o opponent, d, n, aa trials, ss successes, bk stratum, p, basi
        (ss - aa * p) / sqrt(aa * p * (1 - p)) z, last_mid
   FROM z
  WHERE p > 0 AND p < 1 AND (ss - aa * p) / sqrt(aa * p * (1 - p)) <= CAST(:z AS float)
-   AND {_scope(mode, "v", "o")}"""
+   AND {_scope(mode)}"""
 
 
 @sitting_operator("sitting.step_ratio",
@@ -765,7 +839,7 @@ st AS (SELECT meas, subj, d, mid, ended_at, post / pre ratio FROM w
           AND (post / pre < CAST(:low AS float) OR post / pre > CAST(:high AS float)))
 SELECT meas subject, subj opponent, d, count(*) steps, min(ratio) min_ratio, max(ratio) max_ratio,
        (array_agg(mid ORDER BY ended_at DESC))[1] last_mid
-  FROM st WHERE {_scope(mode, "meas", "subj")} GROUP BY meas, subj, d"""
+  FROM st WHERE {_scope(mode)} GROUP BY meas, subj, d"""
 
 
 # -- mode sittings: a player's UTC day of ranked 2v2 or ranked FFA ---------------

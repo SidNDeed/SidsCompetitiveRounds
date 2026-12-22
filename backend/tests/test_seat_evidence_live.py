@@ -390,7 +390,7 @@ def test_m3_both_seats_and_two_passes_racing_on_separate_connections(live, signi
 
 # -- M10 / B11: the match path never waits on, or fails with, this lane ---------
 
-def _broken_statement(rule, mode="dirty"):
+def _broken_statement(rule, mode="days_back"):
     return "SELECT * FROM sev_no_such_table WHERE 1 = CAST(:days_back AS int)", {}
 
 
@@ -1144,7 +1144,7 @@ def test_a_failing_rule_loses_nothing_and_the_other_rules_finish(live, revs, mon
                 "rate": await _plant(sm, PLANT_PAIR, tk.ID_RATE, 1)}
         whole = rs.sitting_statement
         monkeypatch.setattr(rs, "sitting_statement",
-                            lambda rule, mode="dirty": (_broken_statement if rule.id == tk.ID_STEP else whole)(
+                            lambda rule, mode="days_back": (_broken_statement if rule.id == tk.ID_STEP else whole)(
                                 rule, mode), raising=False)
         failed = await se.sitting_pass(sm, revs.rate)
         left = await _left(sm, fids)

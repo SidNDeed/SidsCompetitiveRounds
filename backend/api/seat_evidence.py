@@ -403,14 +403,24 @@ def budget_record(rec: dict, limit: int = RECORD_MAX_BYTES) -> str:
 
 
 def bounded_details(details: dict) -> dict:
-    """A finding's details, at most DETAILS_MAX_BYTES serialized."""
+    """A finding's details, at most DETAILS_MAX_BYTES serialized. A cut finding
+    keeps, beside the items it keeps, their entries of `subject_is_lo` (whom
+    each item's row names) and of `at_least` (which of its numbers are lower
+    bounds), so a cut list never shifts either to another item."""
     body = _dumps(details)
     if len(body) <= DETAILS_MAX_BYTES:
         return details
     items = list(details.get("items") or [])
-    while items and len(_dumps({"items": items, "truncated": True})) > DETAILS_MAX_BYTES:
+    beside = {k: list(details[k]) for k in ("subject_is_lo", "at_least") if details.get(k)}
+
+    def cut():
+        return dict({"items": items, "truncated": True}, **{k: v for k, v in beside.items() if v})
+
+    while items and len(_dumps(cut())) > DETAILS_MAX_BYTES:
         items.pop()
-    return {"items": items, "truncated": True}
+        for v in beside.values():
+            del v[len(items):]
+    return cut()
 
 
 # -- database passes (the worker; primary only) ------------------------------
