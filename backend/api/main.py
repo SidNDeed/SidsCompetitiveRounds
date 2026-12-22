@@ -7534,7 +7534,7 @@ async def replica_write_gate(request: Request, call_next):
 # Registered LAST, so it is the outermost http middleware: a request under
 # /api/v1/internal/evidence-report/ without the internal key is refused here
 # with the report's one refusal body before maintenance or any other layer
-# answers. Every other path passes through it untouched.
+# answers. Every other path passes; the moment it arrived is noted for the routes.
 app.middleware("http")(_admin_evidence.evidence_key_gate)
 
 
@@ -23563,15 +23563,15 @@ async def report_disconnect(
     malformed id.
     """
     # The moment of the leave is the moment this request arrived less the age
-    # it states. It is taken here once, before anything can wait, and every ask
-    # of every attempt judges this one value.
+    # it states. The outermost layer (evidence_key_gate) notes the arrival, before
+    # another layer can wait, and every ask of every attempt judges this one value.
     # The api and PostgreSQL run on one host (docker-compose.yml), so one clock serves.
     # The api stamps a completion (completed_at); the database stamps the grants
     # and the sweep's end of a series (invalidated_at). The age is in whole
     # seconds, and the moment is no finer than that. The client sends a duration
     # and no time of its own, so its clock is not compared with the server's.
-    # The session takes its connection only at the first statement, later than this.
-    left_at = datetime.now(timezone.utc)
+    # A call past the layers, as a test makes it, arrives here.
+    left_at = getattr(getattr(request, "state", None), "arrived_at", None) or datetime.now(timezone.utc)
     seen_ago = _dc_seen_ago(seen_ago_s)
     if seen_ago is not None and series_id == DC_AT_LEAVE_SERIES:
         series_id = None
@@ -54595,8 +54595,8 @@ class _AdminAlertCreateReq(BaseModel):
 
 
 @app.post("/api/v1/admin/alerts", tags=["Alerts"])
-async def admin_alert_create(req: _AdminAlertCreateReq, db: AsyncSession = Depends(get_db)):
-    arrived = datetime.now(timezone.utc)
+async def admin_alert_create(req: _AdminAlertCreateReq, db: AsyncSession = Depends(get_db), request: Request = None):
+    arrived = getattr(getattr(request, "state", None), "arrived_at", None) or datetime.now(timezone.utc)   # as in report_disconnect
     global _alerts_rev, _alerts_cache
     # Category from a closed Python set — never a Query enum (#188).
     if req.category not in ("outage", "issue", "update", "info"):
@@ -94532,9 +94532,9 @@ async def _presence_stored_after_start(db: AsyncSession, steam_id: str | None) -
 async def _alert_repeat(db: AsyncSession, admin_steam_id: str, category: str, message: str,
                         msg_hash: str, arrived: datetime) -> int | None:
     """admin_alert_create: the id of this admin's standing alert with the same category and
-    message, made less than five minutes before `arrived` (the route's beginning), or None. A lock
+    message, made less than five minutes before `arrived` (the request's arrival), or None. A lock
     on the three values comes first: a second request at the same time looks only after the first
-    has ended, and no wait of a request, for a connection or for the lock, is counted. An alert
+    has ended, and no wait for the body, a connection or the lock is counted. An alert
     that has run out meanwhile is no repeat. Writes nothing. Seeds the revision if need be."""
     await db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(CAST(:k AS text), 0))"),
                      {"k": f"alert_create:{admin_steam_id}:{category}:{msg_hash}"})

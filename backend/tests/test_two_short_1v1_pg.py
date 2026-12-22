@@ -464,6 +464,34 @@ def test_a_grant_committed_since_the_first_ask_is_seen_under_the_pairs_lock(worl
 
 # -- the wire -----------------------------------------------------------------
 
+def test_a_leave_is_counted_although_its_series_ends_before_the_route_begins(world, monkeypatch):
+    """The request has arrived and waits in a layer ahead of the route. The
+    series that was open at the leave (age 0) is completed meanwhile."""
+    real, waited = main._storable_text.stx_gate, []
+
+    async def course(p):
+        sid = await p.series(issued=60 * MINUTE)
+
+        async def gate(request, call_next):
+            waited.append(1)
+            await asyncio.sleep(0.5)
+            async with p.sm() as db:
+                await db.execute(text(
+                    "UPDATE ranked_series SET status = 'completed',"
+                    " completed_at = clock_timestamp() WHERE id = :s"), {"s": sid})
+                await db.commit()
+            await asyncio.sleep(0.5)
+            return await real(request, call_next)
+        monkeypatch.setattr(main._storable_text, "stx_gate", gate)
+        async with live._app(world.schema) as client:
+            r = await client.post("/api/v1/report-disconnect", params={
+                "reporter_steam_id": p.steam_a, "disconnected_steam_id": p.steam_b, "seen_ago_s": "0"})
+        return sid, (r.status_code, r.json().get("detail") or r.json().get("status")), await p.counted()
+    sid, answer, counted = world(course)
+    assert waited == [1]
+    assert answer == (200, "recorded") and counted == ([str(sid)], 1)       # red before this change: NOT_ONE
+
+
 def test_the_route_reads_the_value_from_the_query(world):
     async def course(p):
         sid = await p.series(issued=60 * MINUTE)

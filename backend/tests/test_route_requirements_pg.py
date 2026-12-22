@@ -6,6 +6,7 @@ route gives when the requirement is met.
 """
 import asyncio
 import hashlib
+import json
 import os
 import sys
 import time
@@ -375,6 +376,32 @@ def test_the_wait_for_the_lock_does_not_make_a_repeat_a_new_alert(case, alerts, 
         second = (await (task or _alert(sm, admin, message)))["alert_id"]
         assert (second == first) is held, (first, second)
         assert await _alert_ids(sm, message) == ([first] if held else [first, second])
+    L._with_sm(case, body)
+
+
+def test_the_wait_for_the_body_does_not_make_a_repeat_a_new_alert(case, alerts):
+    """The first alert is not yet five minutes old when the repeat arrives, and
+    it is older when the repeat's body has come in whole."""
+    message = "zz alert " + uuid.uuid4().hex
+
+    async def body(sm):
+        admin = await _new_admin(sm)
+        first = (await _alert(sm, admin, message))["alert_id"]
+        await _nearly_five_minutes_old(sm, first)
+        digest = hashlib.sha256(message.encode("utf-8")).hexdigest()[:16]
+        sent = json.dumps({"admin_steam_id": admin, "category": "info", "message": message,
+                           "hmac_signature": L._admin_sig(admin, "alert_create", f"info:{digest}")}).encode()
+
+        async def slowly():
+            yield sent[:10]
+            await _until_older(sm, first)
+            yield sent[10:]
+        async with lh._app(case) as client:
+            r = await client.post("/api/v1/admin/alerts", content=slowly(),
+                                  headers={"Content-Type": "application/json"})
+        assert r.status_code == 200, r.text
+        assert r.json()["alert_id"] == first        # red before this change: a second alert
+        assert await _alert_ids(sm, message) == [first]
     L._with_sm(case, body)
 
 
