@@ -993,8 +993,11 @@ def visit_failed(lane, *key) -> None:
 
 # Games waiting for work, the one visited longest ago first, whether that visit
 # ended (processed_at) or failed (:fk and :ft, failed_games); GREATEST passes
-# over a time that is missing, and a game never visited stands before all. With
-# a revision loaded: every game not yet final, and every final game still
+# over a time that is missing, and a game never visited stands before all. So a
+# new game is taken in the next pass while fewer than GAMES_PER_PASS new ones
+# wait, and a game visited before waits at most as many passes (main.
+# REVIEW_PASS_S apart) as GAMES_PER_PASS goes into the number that wait. With a
+# revision loaded: every game not yet final, and every final game still
 # holding its lists whose last evaluation was under another revision. With none:
 # only games not yet attached to their match (attachment continues; nothing is
 # evaluated).
