@@ -7008,37 +7008,37 @@ _alerts_cache: list | None = None
 _alerts_rev: int = 0
 
 
-async def _alerts_load(db) -> list:
-    """(Re)build the cache from live rows; seeds the rev on first load."""
+async def _alerts_load(db) -> tuple[int, list]:
+    """The revision (seeded on the first load) and the live rows read under it.
+    Both are kept in memory only if no create or revoke moved the revision
+    meanwhile; else it reads again, three times at most, and keeps nothing."""
     global _alerts_cache, _alerts_rev
-    rows = (await db.execute(text("""
+    for _ in range(3):
+        rev = _alerts_rev
+        rows = (await db.execute(text("""
         SELECT id, admin_name, category, message, created_at, expires_at
           FROM admin_alerts
          WHERE revoked_at IS NULL
            AND (expires_at IS NULL OR expires_at > NOW())
       ORDER BY created_at DESC
          LIMIT 10"""))).mappings().all()
-    _alerts_cache = [
-        {
+        alerts = [{
             "id": int(r["id"]),
             "category": r["category"],
             "admin_name": r["admin_name"] or "Admin",
             "created_at": r["created_at"].isoformat() if r["created_at"] else "",
             "expires_at": r["expires_at"].isoformat() if r["expires_at"] else "",
-            # message LAST: user-authored free text, keep it at the tail for
-            # the client's manual parser (same key-order discipline as
-            # presence_online, and it is sliced string-aware regardless).
+            # message LAST: free text stays at the tail for the client's manual parser.
             "message": r["message"] or "",
-        }
-        for r in rows
-    ]
-    if _alerts_rev == 0:
-        seed = (await db.execute(text(
+        } for r in rows]
+        seen = rev or max(1, int((await db.execute(text(
             "SELECT COALESCE(EXTRACT(EPOCH FROM MAX(GREATEST(created_at, "
             "COALESCE(revoked_at, 'epoch'::timestamptz))))::bigint, 1) FROM admin_alerts"
-        ))).scalar()
-        _alerts_rev = max(1, int(seed or 1))
-    return _alerts_cache
+        ))).scalar() or 1))
+        if _alerts_rev == rev:
+            _alerts_rev, _alerts_cache = seen, alerts
+            break
+    return seen, alerts
 
 
 # ── Rate limiting + body-size cap (F7/F9 hardening) ─────────────────────────
@@ -54585,13 +54585,13 @@ async def alerts_active(db: AsyncSession = Depends(get_db)):
     notice must survive maintenance 503s) and _VERSION_GATE_BYPASS (below-min
     clients are a prime audience); deliberately NOT rate-limit-bypassed —
     three separate lists, three separate decisions (#285)."""
-    global _alerts_cache
-    if _alerts_cache is None:
-        await _alerts_load(db)
+    rev, alerts = _alerts_rev, _alerts_cache
+    if alerts is None:
+        rev, alerts = await _alerts_load(db)
     now_iso = datetime.now(timezone.utc).isoformat()
-    live = [a for a in (_alerts_cache or [])
+    live = [a for a in alerts
             if not a["expires_at"] or a["expires_at"] > now_iso]
-    return {"rev": _alerts_rev, "alerts": live}
+    return {"rev": rev, "alerts": live}
 
 
 class _AdminAlertCreateReq(BaseModel):
@@ -56635,10 +56635,10 @@ async def team_series_spawn_confirm(
         SELECT t1a_id, t1b_id, t2a_id, t2b_id
           FROM team_series WHERE id = :sid
     """), {"sid": sid_uuid})).first()
-    if series_roster:
-        await _assert_no_service_subject(db, affected_player_ids=list(series_roster))
-        if pid not in series_roster:
-            raise HTTPException(403, "Not a member of that series")
+    if series_roster is None: raise HTTPException(404, "Series not found")  # noqa: E701
+    await _assert_no_service_subject(db, affected_player_ids=list(series_roster))
+    if pid not in series_roster:
+        raise HTTPException(403, "Not a member of that series")
     # Idempotent atomic update: only increment if this player hasn't already
     # been recorded. asyncpg + jsonb @> for membership.
     # asyncpg's parameter parser collides with PostgreSQL's `::` cast operator
@@ -81764,11 +81764,11 @@ def _qdig_strict_model(model, pl):
     """The settlement's own model over the WHOLE body, in pydantic's strict
     form for JSON input: no field of any level reaches code after the reader
     converted from another JSON type (a numeric string, a float, true/false
-    where an int is wanted, and the like are refused), so a field this
-    reader does not check by hand is still checked by type, and a field the
-    model gains later is too. The body is the decoded JSON object; it is
-    validated as JSON text so a time is read from its string form, as the
-    capture stored it. Any refusal is the word "schema"."""
+    where an int is wanted, and the like are refused; a whole match_duration
+    outside its bounds, 86401.0 too, is None: schemas._length_or_not_known),
+    so a field not checked by hand here, or gained later, is checked by type.
+    The body, a decoded object, is validated as JSON text, so a time is read
+    from its string form as stored. Any refusal is the word "schema"."""
     try:
         return model.model_validate_json(_json.dumps(pl), strict=True)
     except Exception:
@@ -94540,17 +94540,17 @@ async def _presence_stored_after_start(db: AsyncSession, steam_id: str | None) -
 async def _alert_repeat(db: AsyncSession, admin_steam_id: str, category: str, message: str,
                         msg_hash: str) -> int | None:
     """admin_alert_create: the id of this admin's standing alert with the same
-    category and message from the last five minutes, or None. A transaction
-    lock on the three values comes first, so a second request at the same
-    time looks only after the first has committed or rolled back. Writes
-    nothing. The revision is seeded here when this process has not yet."""
+    category and message, made less than five minutes before this request's
+    transaction began, or None. A lock on the three values comes first: a second
+    request at the same time looks only after the first has ended, and its wait
+    is not counted (now()). Writes nothing. Seeds the revision if need be."""
     await db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(CAST(:k AS text), 0))"),
                      {"k": f"alert_create:{admin_steam_id}:{category}:{msg_hash}"})
     found = (await db.execute(text(
         "SELECT id FROM admin_alerts"
         " WHERE admin_steam_id = :sid AND category = :cat AND message = :msg"
         "   AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > clock_timestamp())"
-        "   AND created_at > clock_timestamp() - INTERVAL '5 minutes'"
+        "   AND created_at > now() - INTERVAL '5 minutes'"
         " ORDER BY id DESC LIMIT 1"
     ), {"sid": admin_steam_id, "cat": category, "msg": message})).scalar()
     if found is not None and _alerts_cache is None:

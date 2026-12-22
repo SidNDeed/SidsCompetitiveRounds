@@ -4,6 +4,7 @@ is no number is refused, with no table changed.
 
     LADDER_TEST_PG_DSN = the lane database
 """
+import json
 import os
 import sys
 import uuid
@@ -25,6 +26,7 @@ import schemas  # noqa: E402
 from ban_sweep_pg_bounds import bounded_pg  # noqa: E402,F401  (autouse: every session bounded)
 import test_ban_sweep_live as L  # noqa: E402
 from test_ban_sweep_live import case  # noqa: E402,F401  (fixture)
+import test_qdig_reader as Q  # noqa: E402
 import test_title_ladder_hooks_live as lh  # noqa: E402
 from test_title_ladder_hooks_live import opened  # noqa: E402,F401  (fixture)
 
@@ -114,6 +116,10 @@ async def _stored(sm, mode, room):
     (59, 59),
     (86400, 86400),
     (86401, None),
+    (900.0, 900),            # control: a whole number inside the bounds, written with a point
+    (86401.0, None),         # red without the change: stored as 86401
+    (-3000.0, None),         # red without the change: refused
+    (2147483648.0, None),    # red without the change: too large for the column
 ])
 @pytest.mark.parametrize("mode", list(ROUTES))
 def test_a_report_is_recorded_whatever_length_the_clock_gave(
@@ -129,7 +135,7 @@ def test_a_report_is_recorded_whatever_length_the_clock_gave(
     if kept is not None:
         assert lines == []
     else:
-        assert lines == [f"[REPORT-LENGTH] {mode} room='{room}' sent={sent}: taken as not known"]
+        assert lines == [f"[REPORT-LENGTH] {mode} room='{room}' sent={int(sent)}: taken as not known"]
 
 
 def test_the_log_line_does_not_repeat_a_long_number(capsys):
@@ -142,18 +148,38 @@ def test_the_log_line_does_not_repeat_a_long_number(capsys):
             f"[REPORT-LENGTH] 1v1 room='ranked_lnlong_000001_r1' sent={said}: taken as not known\n")
 
 
-def test_a_fraction_is_refused_by_the_report_and_by_the_held_report_reader():
-    """90000.5 is above one day and still refused, not "not known": by the
-    model as the route reads it and by the strict reader of held reports. No
-    database. Control: green with and without the change."""
+def test_a_fraction_is_refused_by_the_report():
+    """90000.5 is above one day and still refused, not "not known". No database.
+    Control: green with and without the change."""
     body = lh._report_1v1("ranked_lnfrac_000001_r1", a="1", b="2").model_dump(mode="json")
     with pytest.raises(ValidationError) as refused:
         schemas.MatchReport.model_validate({**body, "match_duration": 90000.5})
     assert [(e["loc"], e["type"]) for e in refused.value.errors()] == [(("match_duration",), "int_from_float")]
-    with pytest.raises(main._QdigMalformed, match="schema"):
-        main._qdig_strict_model(schemas.MatchReport, {**body, "match_duration": 90000.5})
-    # the same body with a whole number is taken by the strict reader
-    assert main._qdig_strict_model(schemas.MatchReport, {**body, "match_duration": 900}).match_duration == 900
+
+
+def _held(mode, **over):
+    """A held report of `mode` as the production reader takes it (its row)."""
+    body = {**(Q.base() if mode == "ffa" else Q._team(mode)), **over}
+    return Q._row("ffa" if mode == "ffa" else "team", json.dumps(body))
+
+
+@pytest.mark.parametrize("mode", ["ffa", "2v2", "1v2"])
+def test_the_held_report_reader_reads_a_length_as_the_report_does(capsys, mode):
+    """Through _qdig_read_body, which picks the mode's own model. A whole number
+    outside the bounds is taken as not known however it is written (86401.0 and
+    -3000.0: red without the change); a fraction, and a whole number inside the
+    bounds written with a point, are refused. No database."""
+    for sent in (86401.0, -3000.0, 2147483648.0, 86401, 900, None):
+        got = main._qdig_read_body(_held(mode, match_duration=sent))
+        assert got["ok"] is True and got["shape"] == mode, (sent, got)
+        if mode == "ffa":
+            assert got["report"].match_duration == (900 if sent == 900 else None), sent
+    lines = capsys.readouterr().out.splitlines()
+    assert [ln.split(" sent=")[1] for ln in lines if ln.startswith(f"[REPORT-LENGTH] {mode} ")] == [
+        f"{n}: taken as not known" for n in (86401, -3000, 2147483648, 86401)]
+    for sent in (90000.5, 900.0, "900", True):
+        got = main._qdig_read_body(_held(mode, match_duration=sent))
+        assert (got["ok"], got["why"]) == (False, "schema"), (sent, got)
 
 
 @pytest.mark.parametrize("mode", list(ROUTES))
