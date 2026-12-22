@@ -17,10 +17,11 @@ open.
   * mutant: one savepoint round all bets of the series instead of one for
     each: the two good stakes stay out too.
 
-A series of a tournament is left alone by the ban: status, score and bets stay,
-and after the ban the pair plays on in it. Both forms of the refund hold all
-bets, taken in one order, before a balance is written, and ask the service hold
-with the bettors' Steam ids of today.
+A series of a tournament is void too, but there every stake goes back or none:
+one that cannot go back refuses the ban, and nothing is written. A forfeit
+without a ban gives all stakes back or none as well. Both forms of the refund
+hold all bets, taken in one order, before a balance is written, and ask the
+service hold with the bettors' Steam ids of today.
 
 The frame (case schema, ids, signatures, seeding) is test_ban_sweep_live's.
 Each case uses one session at a time, so no statement waits for another; only
@@ -45,9 +46,11 @@ for _p in (API, HERE):
 
 import pytest  # noqa: E402
 from fastapi import HTTPException  # noqa: E402
-from sqlalchemy import text  # noqa: E402
+from sqlalchemy import select, text  # noqa: E402
 
 import main  # noqa: E402
+import tournaments  # noqa: E402
+from models import TournamentMatch  # noqa: E402
 import test_ban_sweep_live as L  # noqa: E402
 from test_ban_sweep_live import case, soft  # noqa: E402,F401  (the module's schema; HMAC keys)
 import test_title_ladder_hooks_live as lh  # noqa: E402
@@ -233,11 +236,14 @@ def test_mutant_one_savepoint_round_all_bets_leaves_the_good_stakes_out_too(
     assert seen.bets == [OPEN, OPEN, OPEN] and seen.ledger == [[], [], []], vars(seen)
 
 
-# A series of a tournament: the ban leaves it to its match's deadline.
+# A series of a tournament: every stake goes back, or the ban is refused whole.
+
+COVERED = ((20, 120), (10, 10), (30, 130))
+
 
 async def _bracket(sm, w):
     """The series of `w` as the running first match of a bracket, x in seat 1
-    and y in seat 2, at 0-1. The match's id and its room."""
+    and y in seat 2, at 0-1. The match's id and the two signups'."""
     async with sm() as db:
         await db.execute(text("UPDATE tournaments SET status = 'completed' WHERE status = 'running'"))
         tour = (await lh._insert(db, "tournaments", {
@@ -247,89 +253,153 @@ async def _bracket(sm, w):
                  for p in (w.x, w.y)]
         await db.execute(text("UPDATE ranked_series SET is_tournament = TRUE, tournament_id = :t,"
                               " p2_series_wins = 1 WHERE id = :i"), {"t": tour, "i": w.series})
-        room = "sct-" + uuid.uuid4().hex[:12]
         match = (await lh._insert(db, "tournament_matches", {
             "tournament_id": tour, "round": 1, "bracket_side": "W", "slot_idx": 0, "status": "ready",
-            "p1_signup_id": seats[0], "p2_signup_id": seats[1], "series_id": w.series,
-            "photon_room_name": room}))["id"]
+            "p1_signup_id": seats[0], "p2_signup_id": seats[1], "series_id": w.series}))["id"]
         await db.commit()
-    return match, room
+    return match, seats
+
+
+async def _ordinary(sm, w, spent, stake=40, bettor=None, series=None):
+    """x against a third player in an active ordinary series, with one bet of
+    `stake` on it: by `bettor`, or by a new account that has spent `spent`. The
+    series' id."""
+    series = series or uuid.uuid4()
+    async with sm() as db:
+        z = await L._player(db, L._sid())
+        if bettor is None:
+            bettor = uuid.uuid4()
+            await L._player(db, L._sid(), id=bettor, gold_earned=1000, gold_spent=spent)
+        await lh._insert(db, "ranked_series", {"id": series, "player1_id": w.x, "player2_id": z,
+                                               "status": "active"})
+        await lh._insert(db, "bets", {"player_id": bettor, "series_id": series, "bet_on_player_id": z,
+                                      "amount": stake, "odds_multiplier": 1.5})
+        await db.commit()
+    return series
+
+
+async def _match_row(sm, match):
+    return await _rows(sm, "SELECT status, winner_signup_id FROM tournament_matches WHERE id = :m", m=match)
 
 
 async def _series_row(sm, series):
-    return await _rows(sm, "SELECT status, p1_series_wins, p2_series_wins, invalidated_at, invalidation_reason"
-                           " FROM ranked_series WHERE id = :i", i=series)
+    return await _rows(sm, "SELECT status, p1_series_wins, p2_series_wins, invalidated_at IS NOT NULL,"
+                           " invalidation_reason FROM ranked_series WHERE id = :i", i=series)
 
 
 @pytest.mark.parametrize("route", ROUTES)
-def test_a_ban_leaves_a_tournaments_series_and_its_bets_and_ends_the_other_one(case, soft, route):  # noqa: F811
-    """One of the tournament series' stakes is not covered; the ban's answer
-    and its record say nothing of it. x's ordinary series ends as before, and
-    y's place in the queue is free."""
+def test_a_ban_ends_a_tournaments_series_and_gives_every_stake_back(case, soft, route):  # noqa: F811
+    """A stake on x's ordinary series beside it cannot go back: it alone stays
+    open, and the ban goes through. y's place in the queue is free."""
     async def body(sm):
-        w = await _world(sm, UNCOVERED)
-        match, _room = await _bracket(sm, w)
-        other, bettor = uuid.uuid4(), uuid.uuid4()
+        w = await _world(sm, COVERED)
+        match, _seats = await _bracket(sm, w)
+        other = await _ordinary(sm, w, spent=5)
         async with sm() as db:
-            z = await L._player(db, L._sid())
-            await L._player(db, L._sid(), id=bettor, gold_earned=1000, gold_spent=40)
-            await lh._insert(db, "ranked_series", {"id": other, "player1_id": w.x, "player2_id": z,
-                                                   "status": "active"})
-            await lh._insert(db, "bets", {"player_id": bettor, "series_id": other, "bet_on_player_id": z,
-                                          "amount": 40, "odds_multiplier": 1.5})
             for a, b in ((w.x, w.y), (w.y, w.x)):
                 await lh._insert(db, "ranked_queue", {"player_id": a, "status": "matched", "matched_with": b})
             await L._lease(db, w.y, "ranked", None)
             await db.commit()
-        before = await _seen(sm, w)
         answer = await _ban(sm, w, route)
-        held = await _rows(sm, "SELECT (SELECT count(*) FROM ranked_queue WHERE player_id IN (:x, :y)),"
-                               " (SELECT count(*) FROM queue_leases WHERE player_id = :y)", x=w.x, y=w.y)
         return SimpleNamespace(
-            answer=answer, record=await _records(sm, w), before=before, seen=await _seen(sm, w), held=held,
+            sid=str(w.series), answer=answer, record=await _records(sm, w), seen=await _seen(sm, w),
             series=await _series_row(sm, w.series), other=await _series_row(sm, other),
-            match=await _rows(sm, "SELECT status, winner_signup_id FROM tournament_matches WHERE id = :m", m=match),
-            back=await _rows(sm, "SELECT b.settlement_kind, p.gold_spent FROM bets b JOIN players p"
+            match=await _match_row(sm, match),
+            held=await _rows(sm, "SELECT (SELECT count(*) FROM ranked_queue WHERE player_id IN (:x, :y)),"
+                                 " (SELECT count(*) FROM queue_leases WHERE player_id = :y)", x=w.x, y=w.y),
+            left=await _rows(sm, "SELECT b.settled_at IS NULL, p.gold_spent FROM bets b JOIN players p"
                                  " ON p.id = b.player_id WHERE b.series_id = :i", i=other))
     got = L._with_sm(case, body)
-    # red before this change: the series was 'abandoned' and the two covered stakes went back
-    assert got.series == [("active", 0, 1, None, None)] and got.match == [("ready", None)], vars(got)
-    assert got.seen.bets == [OPEN, OPEN, OPEN] and got.seen.ledger == [[], [], []], vars(got.seen)
-    assert got.seen.gold == got.before.gold, (got.before.gold, got.seen.gold)
+    # red before this change: the tournament's series stayed active and its three bets stayed open
+    assert got.series == [("abandoned", 0, 1, True, "member_banned")], got.series
+    assert got.match == [("ready", None)], got.match
+    assert got.seen.bets == [(True, "refunded", 20), (True, "refunded", 10), (True, "refunded", 30)], got.seen.bets
+    assert got.seen.gold == [(1000, 100), (1000, 0), (1000, 100)], got.seen.gold
+    assert got.seen.ledger == [[(n, "refund_abandoned", got.sid)] for n in (20, 10, 30)], got.seen.ledger
     key, value = SAYS[route]
-    assert got.answer[key] == value and list(got.answer) == ANSWER_KEYS[route], got.answer
-    assert got.record == [("ban", None, RECORD_KEYS[route])], got.record
+    assert got.answer[key] == value and got.answer["stakes_left_open"] == 1, got.answer
+    assert got.record == [("ban", "1", sorted(RECORD_KEYS[route] + ["stakes_left_open"]))], got.record
     assert got.seen.bans == [(True, True)], got.seen.bans
-    assert got.other[0][0] == "abandoned" and got.other[0][4] == "member_banned", got.other
-    assert got.other[0][3] is not None and got.back == [("refunded", 0)], (got.other, got.back)
+    assert got.other == [("abandoned", 0, 0, True, "member_banned")] and got.left == [(True, 5)], vars(got)
     assert got.held == [(0, 0)], got.held
 
 
-def test_after_the_ban_the_pairs_next_report_counts_in_the_same_series(case, soft, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(main, "MATCH_HMAC_SECRET", "")
-
+@pytest.mark.parametrize("route", ROUTES)
+def test_a_stake_on_a_tournaments_series_that_cannot_go_back_refuses_the_whole_ban(
+        case, soft, route):  # noqa: F811
+    """No table changes: not the ban, not the two covered stakes, not x's
+    ordinary series beside it with its covered stake."""
     async def body(sm):
         w = await _world(sm, UNCOVERED)
-        _match, room = await _bracket(sm, w)
-        await _ban(sm, w, "admin_ban")
+        await _bracket(sm, w)
+        await _ordinary(sm, w, spent=40)
+        before = await L._digest(sm)
+        with pytest.raises(main.StakeRefundRefused):    # red before this change: the ban goes through
+            await _ban(sm, w, route)
+        after = await L._digest(sm)
+        return sorted(t for t in before if before[t] != after.get(t)), await _seen(sm, w)
+    changed, seen = L._with_sm(case, body)
+    assert changed == [], changed
+    assert seen.bans == [] and seen.series == [("active", None)], vars(seen)
+    assert seen.bets == [OPEN, OPEN, OPEN] and seen.ledger == [[], [], []], vars(seen)
+
+
+@pytest.mark.parametrize("ordinary_id", ["before", "after"])
+@pytest.mark.parametrize("spent", [10, 5], ids=["covers_one", "covers_none"])
+def test_a_bettors_stake_on_the_tournaments_series_is_asked_before_the_one_on_an_ordinary_series(
+        case, soft, capsys, spent, ordinary_id):  # noqa: F811
+    """One account has 10 on each of x's two series. The ordinary series' id
+    stands before or after the tournament's, and the answer is the same. A
+    balance that covers one stake pays the tournament's; the ban stands and the
+    other stake stays open. One that covers neither refuses the ban whole, and
+    no line says that a stake stayed open."""
+    async def body(sm):
+        w = await _world(sm, ((10, spent),))
+        await _bracket(sm, w)
+        near = uuid.UUID(int=w.series.int + (1 if ordinary_id == "after" else -1))
+        other = await _ordinary(sm, w, spent, stake=10, bettor=w.pids[0], series=near)
+        before = await L._digest(sm)
+        try:
+            answer = await _ban(sm, w, "admin_ban")
+        except main.StakeRefundRefused:
+            answer = None
+        after = await L._digest(sm)
+        return SimpleNamespace(
+            answer=answer, changed=sorted(t for t in before if before[t] != after.get(t)),
+            tour=await _series_row(sm, w.series), other=await _series_row(sm, other),
+            bets=await _rows(sm, "SELECT series_id = :i, settled_at IS NOT NULL FROM bets WHERE player_id = :p"
+                                 " ORDER BY 1", i=w.series, p=w.pids[0]),
+            gold=await _rows(sm, "SELECT gold_spent FROM players WHERE id = :p", p=w.pids[0]))
+    got = L._with_sm(case, body)
+    lines = [ln for ln in capsys.readouterr().out.splitlines() if "needs an operator" in ln]
+    if spent == 10:
+        # red for [before] when each series is paid as it is ended: the ordinary stake takes the cover
+        assert got.answer and got.answer["stakes_left_open"] == 1, vars(got)
+        assert got.bets == [(False, False), (True, True)] and got.gold == [(0,)], vars(got)
+        assert got.tour[0][0] == got.other[0][0] == "abandoned" and len(lines) == 1, (vars(got), lines)
+    else:
+        assert got.answer is None and got.changed == [], vars(got)
+        assert got.bets == [(False, False), (True, False)] and got.gold == [(5,)], vars(got)
+        # red for [before] then: the line was printed and the ban undone
+        assert lines == [], lines
+
+
+def test_control_a_forfeit_without_a_ban_gives_all_stakes_back_or_none(case, soft):  # noqa: F811
+    async def body(sm):
+        w = await _world(sm, UNCOVERED)
+        match, seats = await _bracket(sm, w)
         async with sm() as db:
-            await db.execute(text("UPDATE player_bans SET unbanned_at = NOW() WHERE steam_id = :s"), {"s": w.xs})
-            await db.execute(text("UPDATE players SET ranked_enabled = TRUE WHERE id IN (:x, :y)"),
-                             {"x": w.x, "y": w.y})
-            await db.commit()
-        report = L._report(w.xs, w.ys, w.xs, True)        # x wins this game
-        report.photon_room_id = room + "_120000_r1"
-        async with sm() as db:
-            # red before this change: 409 series_ended_by_ban comes out here
-            await main.submit_match(report, L._req("/api/v1/matches"), db=db)
-        games = await _rows(sm, "SELECT series_id FROM matches WHERE photon_room_id = :r", r=report.photon_room_id)
-        pair = await _rows(sm, "SELECT id FROM ranked_series WHERE player1_id IN (:x, :y)"
-                               " AND player2_id IN (:x, :y)", x=w.x, y=w.y)
-        return w, games, pair, await _series_row(sm, w.series), await _seen(sm, w)
-    w, games, pair, series, seen = L._with_sm(case, body)
-    assert games == [(w.series,)] and pair == [(w.series,)], (w.series, games, pair)
-    assert series == [("active", 1, 1, None, None)], series
-    assert seen.bets == [OPEN, OPEN, OPEN], seen.bets
+            m = (await db.execute(select(TournamentMatch).where(
+                TournamentMatch.id == match).with_for_update())).scalar_one()
+            m.status, m.winner_signup_id = "forfeit", seats[1]
+            with pytest.raises(main.StakeRefundRefused):
+                await tournaments._apply_terminal_transitions(db, m, seats[1])
+            await db.rollback()
+        return await _match_row(sm, match), await _seen(sm, w)
+    match, seen = L._with_sm(case, body)
+    assert match == [("ready", None)], match
+    assert seen.bets == [OPEN, OPEN, OPEN] and seen.ledger == [[], [], []], vars(seen)
+    assert seen.gold == [(1000, 120), (1000, 5), (1000, 130)], seen.gold
 
 
 @pytest.mark.parametrize("form", ["_refund_series_bets", "_refund_series_bets_each"])

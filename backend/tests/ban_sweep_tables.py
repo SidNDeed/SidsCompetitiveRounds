@@ -32,7 +32,7 @@ TABLE_CLASSES = {
     "ban_sessions": (LEFT, "the ban session of an account under an active ban (BAN-MAIL-1); minted only under a "
                            "ban, it opens the three ban routes alone and is judged by the active ban each request"),
     "bets": (LIVE, "an unsettled 1v1 wager on a series the account plays ends with the series (the void "
-                   "refunds it; on a tournament's series it stands until the bracket match is decided); the account's own wager on another's series settles by a game it is not in"),
+                   "refunds it); the account's own wager on another's series settles by a game it is not in"),
     "booster_grants": (LEFT, "the booster gold grant ledger"),
     "bridge_mutes": (LEFT, "chat bridge mutes; moderation records"),
     "bridge_spam_patterns": (LEFT, "spam patterns; only the adding actor is named"),
@@ -170,8 +170,7 @@ TABLE_CLASSES = {
     "queue_leases": (LIVE, "a matchmaking or seat lease"),
     "rank_role_colors": (NO_LINK, _REG),
     "ranked_queue": (LIVE, "the account's 1v1 queue row"),
-    "ranked_series": (LIVE, "a live 1v1 series the account plays (the status census); a tournament's series stays, "
-                             "because a ban costs its match only at the deadline (TOURNAMENT-SETTLE part 3)"),
+    "ranked_series": (LIVE, "a live 1v1 series the account plays (the status census)"),
     "rating_history": (LEFT, "rating history; a ledger"),
     "record_exclusions": (LEFT, "record exclusions; moderation records"),
     "release_notes_i18n": (LEFT, "translated release notes; only the translator is named"),

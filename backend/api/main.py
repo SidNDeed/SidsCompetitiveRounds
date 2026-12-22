@@ -42060,8 +42060,8 @@ async def _return_stake_exactly(db: AsyncSession, player_id, amount,
     The per-bettor loop inside `_refund_series_bets` is not a fifth shape: its
     claim covers every bettor of one series in one statement, so a refusal
     there is that series, atomically, and it is the caller above it that
-    decides what the series costs. A ban does not go that way: it pays bet by
-    bet (`_refund_series_bets_each`), and a refusal there costs the one bet.
+    decides what the series costs. A ban pays an ordinary series bet by bet
+    (`_refund_series_bets_each`), and a refusal there costs the one bet.
 
     The ledger row is added AFTER the balance has moved, so neither half of
     the record can be committed without the other, whichever path called.
@@ -42169,8 +42169,8 @@ async def _refund_series_bets_each(db: AsyncSession, sid, reason: str = "refund_
     an 'abandoned' series, so the printed line asks for an operator. Every
     other error goes to the caller, the service hold among them: it is asked
     for all bettors before the first bet is written. Returns (how many stakes
-    went back, how many stayed open). Does not commit. A tournament's series
-    does not come here: the ban leaves its bets as they are."""
+    went back, how many stayed open). Does not commit. A ban brings only an
+    ordinary series here; a tournament's goes to _refund_series_bets."""
     open_bets = (await db.execute(text(
         "SELECT b.id, b.player_id, b.amount, p.steam_id FROM bets b JOIN players p ON p.id = b.player_id"
         " WHERE b.series_id = :sid AND b.settled_at IS NULL ORDER BY b.player_id::text, b.id FOR NO KEY UPDATE OF b"
@@ -53081,8 +53081,8 @@ async def _pair_sitting_ended_by_ban(db, pid_a, pid_b, room, ranked: bool) -> bo
                        queue issuance for this pair): ended iff issued at or
                        before the newest ban void V of the pair.
       private room     no binding: a RANKED report is ended iff no series of
-                       the pair was created, and none of a tournament sat down to, after V
-                       (preflight does either before a sitting's first game); a casual one
+                       the pair was created after V (preflight creates the new
+                       sitting's series before its first game); a casual one
                        is judged by the recorded-game rule only.
 
     False whenever the pair has no series the void ended, so a pair no ban ever
@@ -53118,8 +53118,8 @@ async def _pair_sitting_ended_by_ban(db, pid_a, pid_b, room, ranked: bool) -> bo
     if not stamps:
         return True
     newer = (await db.execute(text(
-        "SELECT 1 FROM ranked_series WHERE " + _PAIR_SQL + " AND (created_at > :v OR (tournament_id IS NOT NULL"
-        " AND status = 'active' AND last_activity_at > :v)) LIMIT 1"), {"a": pid_a, "b": pid_b, "v": max(stamps)})).first()
+        "SELECT 1 FROM ranked_series WHERE " + _PAIR_SQL + " AND created_at > :v LIMIT 1"),
+        {"a": pid_a, "b": pid_b, "v": max(stamps)})).first()
     return newer is None
 
 
@@ -53459,7 +53459,7 @@ async def _ban_active_by_wall_clock(db: AsyncSession, ban_id) -> bool:
 
 # Bans part 2a (F2, BAN-R4/R5/R22): every status each record table is written
 # with, classed ONCE. "live": the record still holds its members, and a ban of
-# any member ends it as void, a tournament's 1v1 series excepted (_ban_void_apply).
+# any member ends it as void (_ban_void_lock/_ban_void_apply read this table).
 # "open_lobby": a lobby that has not started; the ban removes the account as an
 # ordinary leave does (BAN-R21). "terminal": the record holds nobody. A status
 # word the code writes to one of these tables and this table does not class
@@ -53526,9 +53526,8 @@ async def _ban_void_apply(db: AsyncSession, pid, found: dict) -> int:
       - FFA: an unstarted lobby 'canceled' (member_banned), a played one
         'completed' (member_banned_played), bets reconciled; the other
         members' rows go back to searching (account deletion's statements);
-      - 1v1: bets refunded one by one (one that cannot go back stays open and does not end the
-        ban), status 'abandoned' (member_banned), not for a series of a tournament
-        (its match's deadline decides); the partner's queue row matched with the account is deleted;
+      - 1v1: unsettled bets refunded, status 'abandoned' (member_banned); the
+        partner's queue row matched with the account is deleted;
       - 2v2: status 'cancelled' (member_banned), bets reconciled, and the
         group dissolved by _dissolve_group_rows, the one disposition
         authority (a hosted group released and its lobby canceled, a public
@@ -53541,10 +53540,8 @@ async def _ban_void_apply(db: AsyncSession, pid, found: dict) -> int:
     voided FFA lobby's group leases; the 1v1 partner's ranked lease), as
     _dissolve_group_rows does for a 2v2 or 1v2 group: a seat put back to
     searching with its lease still held looks free and cannot be formed.
-
-    Returns how many stakes of the 1v1 series it ended stayed open."""
-    ended = 0
-    left_open = 0
+    Returns how many stakes of ordinary 1v1 series could not go back and stayed open."""
+    ended, left_open, _ended_1v1 = 0, 0, []
     for _lid in found["ffa"]:
         _ended = (await db.execute(text(
             """UPDATE ffa_lobbies SET status='canceled', invalidation_reason='member_banned',
@@ -53579,20 +53576,23 @@ async def _ban_void_apply(db: AsyncSession, pid, found: dict) -> int:
         _ended = (await db.execute(text(
             "UPDATE ranked_series SET status = 'abandoned', invalidated_at = NOW(),"
             " invalidation_reason = 'member_banned' WHERE id = :sid AND status = 'active'"
-            " AND tournament_id IS NULL RETURNING id"), {"sid": _sid})).scalar()
-        if _ended is not None:
-            ended += 1
+            " RETURNING id, tournament_id"), {"sid": _sid})).first()
+        if _ended is None:
+            continue
+        ended += 1
+        _ended_1v1.append((_sid, _ended.tournament_id))
+        if _ended.tournament_id is not None:  # of a tournament: a stake that cannot go back refuses the ban
+            await _refund_series_bets(db, _sid)
+    for _sid, _tour in _ended_1v1:  # after every tournament's: a balance that covers one of a bettor's two stakes pays the tournament's
+        if _tour is None:
             left_open += (await _refund_series_bets_each(db, _sid))[1]
-        # A tournament's series stays with its score and bets; the partner's seat is freed all the same.
         _partners = (await db.execute(text(
             "DELETE FROM ranked_queue WHERE matched_with = :pid AND player_id IN"
             " (SELECT CASE WHEN player1_id = :pid THEN player2_id ELSE player1_id END"
-            "    FROM ranked_series WHERE id = :sid)"
-            " RETURNING player_id"), {"pid": pid, "sid": _sid})).scalars().all()
+            "    FROM ranked_series WHERE id = :sid) RETURNING player_id"), {"pid": pid, "sid": _sid})).scalars().all()
         for _x in _partners:
             await db.execute(text(
-                "DELETE FROM queue_leases WHERE player_id = :pid AND mode = 'ranked'"),
-                {"pid": _x})
+                "DELETE FROM queue_leases WHERE player_id = :pid AND mode = 'ranked'"), {"pid": _x})
     _voided = []
     for _mode, _cancel in (
             ("team", "UPDATE team_series SET status='cancelled', invalidated_at=NOW(),"
@@ -54018,7 +54018,7 @@ async def admin_ban(req: _AdminBanReq, _slot=Depends(_pc_writer_slot), db: Async
     plus the maximum (the latter for null; a 422 naming the latter if NOW()
     plus the length passes it), its reason kept, no side effect of a new ban
     repeated, one admin_actions "ban_length" row holding the old and the new
-    end, and answers "length_changed". When stakes on the target's 1v1 series
+    end, and answers "length_changed". When stakes on the target's ordinary 1v1 series
     could not go back, the answer begins with their number, stakes_left_open;
     otherwise it has no such key. Every answer ends with expires_at
     (UTC ISO 8601 with Z) and seconds_left (an integer); both are null only
