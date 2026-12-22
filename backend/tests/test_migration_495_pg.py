@@ -1,0 +1,155 @@
+"""Migration 495 on PostgreSQL: its eight indexes, its last step, its rollback.
+
+Each case builds a schema of its own (cf_pg.case with with_355=False never
+comes from the pool) and runs the file as psql does, one statement at a time,
+each index build outside of a transaction. CF_TEST_PG_DSN names the database;
+unset, the cases fail (cf_pg.require_live_pg)."""
+
+import asyncio
+import os
+import sys
+
+import asyncpg
+import pytest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "api"))
+sys.path.insert(0, HERE)
+
+import cf_pg  # noqa: E402
+import ladder_pg_harness as harness  # noqa: E402
+from test_migration_headers import _top_level_statements  # noqa: E402
+
+SQL = os.path.join(HERE, "..", "sql")
+FILE = "495_player_and_feed_indexes.sql"
+BACK = "rollback_495_player_and_feed_indexes.sql"
+WANT = {   # written here, not read from the file
+    "idx_ranked_series_player1_status": "ranked_series",
+    "idx_ranked_series_player2_status": "ranked_series",
+    "idx_ranked_series_completed": "ranked_series",
+    "idx_team_series_completed": "team_series",
+    "idx_ovt_series_completed": "ovt_series",
+    "idx_ffa_matches_ended": "ffa_matches",
+    "idx_gold_tx_reference": "gold_transactions",
+    "idx_spectate_leases_game_all": "spectate_leases",
+}
+STATE = ("SELECT c.relname AS name, t.relname AS tab, c.oid, i.indisvalid AS valid"
+         "  FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid JOIN pg_class t ON t.oid = i.indrelid"
+         " WHERE c.relnamespace = (SELECT oid FROM pg_namespace WHERE nspname = current_schema())"
+         "   AND c.relname = ANY($1::text[])")
+
+
+def _statements(name):
+    with open(os.path.join(SQL, name), encoding="utf-8") as fh:
+        return _top_level_statements(fh.read())
+
+
+async def _apply(conn, name):
+    """The file, stopping at the first refused statement as the migrate
+    wrapper's psql does; the open transaction then ends with the connection's
+    ROLLBACK."""
+    try:
+        for s in _statements(name):
+            await conn.execute(s)
+    except asyncpg.PostgresError:
+        if conn.is_in_transaction():
+            await conn.execute("ROLLBACK")
+        raise
+
+
+async def _state(conn):
+    return {r["name"]: (r["tab"], r["oid"], r["valid"]) for r in await conn.fetch(STATE, list(WANT))}
+
+
+def _case(body):
+    cf_pg.require_live_pg()
+
+    async def go():
+        async with cf_pg.case("m495", with_355=False) as (c, _sm):
+            await c.seal()
+            await body(c)
+    asyncio.run(go())
+
+
+def test_the_file_makes_the_eight_and_a_second_run_changes_nothing():
+    async def body(c):
+        await _apply(c.conn, BACK)
+        assert await _state(c.conn) == {}, "the build's own indexes were not dropped"
+        await _apply(c.conn, FILE)
+        first = await _state(c.conn)
+        assert {n: s[0] for n, s in first.items()} == WANT, first
+        assert all(s[2] for s in first.values()), first
+        await _apply(c.conn, FILE)
+        assert await _state(c.conn) == first, "a second run made an index again"
+    _case(body)
+
+
+def test_the_rollback_drops_the_eight_and_no_other_and_runs_twice():
+    count = ("SELECT count(*) FROM pg_indexes WHERE schemaname = current_schema()"
+             "   AND tablename = ANY($1::text[])")
+
+    async def body(c):
+        tabs = sorted(set(WANT.values()))
+        await _apply(c.conn, FILE)
+        before = await c.conn.fetchval(count, tabs)
+        await _apply(c.conn, BACK)
+        assert await _state(c.conn) == {}
+        assert await c.conn.fetchval(count, tabs) == before - 8
+        await _apply(c.conn, BACK)
+        assert await c.conn.fetchval(count, tabs) == before - 8
+        await _apply(c.conn, FILE)
+    _case(body)
+
+
+@pytest.mark.parametrize("name,ddl", [
+    ("idx_ranked_series_player1_status",
+     "CREATE INDEX idx_ranked_series_player1_status ON ranked_series (player1_id)"),
+    ("idx_ovt_series_completed",
+     "CREATE INDEX idx_ovt_series_completed ON ovt_series (completed_at)"),
+    ("idx_ffa_matches_ended",
+     "CREATE INDEX idx_ffa_matches_ended ON ffa_matches (ended_at) WHERE invalidated_at IS NOT NULL"),
+    ("idx_team_series_completed",
+     "CREATE INDEX idx_team_series_completed ON ranked_series (completed_at) WHERE status = 'completed'"),
+], ids=["columns", "no condition", "other condition", "other table"])
+def test_the_last_step_refuses_an_index_of_the_name_that_is_defined_otherwise(name, ddl):
+    async def body(c):
+        await _apply(c.conn, FILE)
+        await c.conn.execute("DROP INDEX %s" % name)
+        await c.conn.execute(ddl)
+        with pytest.raises(asyncpg.RaiseError) as ex:
+            await _apply(c.conn, FILE)
+        assert ex.value.args[0].endswith("defined otherwise: %s" % name), str(ex.value)   # args[0]: without the HINT
+        await _apply(c.conn, BACK)
+        await _apply(c.conn, FILE)
+        assert {n: s[0] for n, s in (await _state(c.conn)).items()} == WANT
+    _case(body)
+
+
+def test_the_last_step_refuses_a_build_that_was_stopped():
+    """The index left by the stopped build has the right table, column and
+    condition: only that it is not valid tells it apart."""
+    async def body(c):
+        await _apply(c.conn, FILE)
+        await c.conn.execute("DROP INDEX idx_gold_tx_reference")
+        build = [s for s in _statements(FILE) if "idx_gold_tx_reference" in s and s.startswith("CREATE")]
+        assert len(build) == 1, build
+        side = await harness.connect_bound(c.dsn, c.schema)
+        try:
+            await side.execute("BEGIN")
+            await side.execute("LOCK TABLE gold_transactions IN ROW EXCLUSIVE MODE")   # a writer's lock
+            await c.conn.execute("SET statement_timeout = '1500ms'")
+            with pytest.raises(asyncpg.QueryCanceledError):
+                await c.conn.execute(build[0])
+            await c.conn.execute("RESET statement_timeout")
+            await side.execute("ROLLBACK")
+        finally:
+            await side.close()
+        left = await _state(c.conn)
+        assert left["idx_gold_tx_reference"][2] is False, left
+        with pytest.raises(asyncpg.RaiseError) as ex:
+            await _apply(c.conn, FILE)
+        assert ex.value.args[0].endswith("defined otherwise: idx_gold_tx_reference"), str(ex.value)
+        await _apply(c.conn, BACK)
+        await _apply(c.conn, FILE)
+        assert all(s[2] for s in (await _state(c.conn)).values())
+    _case(body)
